@@ -57,6 +57,37 @@ test("FT1/FT2 diálogo tem quatro passos e torna grupo obrigatório sem pedir sl
   assert.doesNotMatch(html, /slug|papéis|roles/i);
 });
 
+test("FT1/FT2 passos feitos mostram somente o resumo escolhido", async () => {
+  const { createRoot } = await import("react-dom/client");
+  const container = dom.doc.createElement("div");
+  dom.doc.body.appendChild(container);
+  const root = createRoot(container as unknown as Element);
+  try {
+    await React.act(async () => root.render(<NewOrganizationDialog onClose={() => undefined} onCreated={() => undefined} groups={groups} plans={plans} />));
+    const select = elements(container, (element) => element.localName === "select")[0];
+    const organizationName = elements(container, (element) => element.localName === "input" && propsOf(element).className === "ui-input")[0];
+    assert.ok(select && organizationName);
+    await React.act(async () => {
+      (propsOf(select).onChange as (event: { currentTarget: { value: string } }) => void)({ currentTarget: { value: "group-1" } });
+      (propsOf(organizationName).onChange as (event: { currentTarget: { value: string } }) => void)({ currentTarget: { value: "Filial Norte" } });
+    });
+    for (let index = 0; index < 3; index += 1) {
+      const next = button(container, "Continuar");
+      assert.ok(next);
+      await React.act(async () => (propsOf(next).onClick as () => void)());
+    }
+    const summaries = elements(container, (element) => propsOf(element).className === "ui-steps__resumo");
+    assert.equal(summaries.length, 3);
+    assert.deepEqual(summaries.map((element) => text(element)), ["Grupo Norte", "Filial Norte", "Concluir depois"]);
+    const doneBodies = elements(container, (element) => propsOf(element).className === "ui-steps__item ui-steps__item--done")
+      .map((item) => text(item));
+    assert.equal(doneBodies.some((body) => body.includes("Grupo obrigatório") || body.includes("Nome da organização") || body.includes("Plano opcional")), false);
+  } finally {
+    await React.act(async () => root.unmount());
+    dom.doc.body.removeChild(container);
+  }
+});
+
 test("FT8 Alterar fica desligado durante o envio e não troca o passo corrente", async () => {
   const { createRoot } = await import("react-dom/client");
   const previous = globalThis.fetch;
