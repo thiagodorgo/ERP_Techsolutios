@@ -1,0 +1,482 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Sidebar · Pátio Sul ERP · referência do shell da organização</title>
+<link rel="icon" href="data:,">
+<style>
+/* ==========================================================================================================
+   REFERÊNCIA RENDERIZADA da sidebar da marca Pátio Sul ERP no shell da organização (CLAUDE.md §11; bloco
+   B-MARCA-LOGIN-SIDEBAR, fatia S1, passo 2 da seção 6.3 do plano).
+   - O desenho é o modelo aprovado pelo dono em 27/11/2026 (D-DONO-2711-SIDEBAR-MODELO-VIDEO), na maquete da
+     plataforma, aplicado ao menu que JÁ existe no shell da organização: grupos, itens, ordem e ícones saem do
+     buildSidebarNav da origin/main 201c503892ecb734883af9d86fe97246bb0c8c62 para o perfil de administrador (7 grupos,
+     52 itens), sem itens escondidos e sem o Painel do grupo. O menu rola dentro da sidebar.
+   - Respostas do dono aplicadas (27/11): sb-03 amarelo · sb-04 sidebar (sem barra de cima) · sb-05 topo ·
+     sb-06 contadores reais · sb-07 flutua. A sb-01 vale para o console da plataforma; aqui ficam os 7 grupos.
+   - Dois estados: aberta (236 px) e recolhida (74 px). O botão redondo da borda alterna; com #recolhida no fim
+     do endereço, a página abre recolhida.
+   - Números de exemplo: 7 não lidas e 120 aprovações pendentes (aparece "99+"). No sistema, só número
+     real, das leituras que o AppShell já faz; zero não aparece.
+   - Cor só por variável: os tokens --ps-* do DESIGN_SYSTEM.md (seção "Marca Pátio Sul ERP") e os da sidebar
+     (plano 4.1 com a Emenda 2, E2.4). Os valores de apoio sem token no plano estão marcados como "apoio".
+   - Nomes fictícios: "Organização Exemplo" e "Usuário Exemplo".
+   - Os links não navegam (é uma referência); clicar num item só move o destaque.
+   - Montada por um Claude (D-DESIGN-SO-CLAUDE), fora do repositório, a partir da maquete aprovada, que não entra
+     no repositório. Abaixo da tela, a "camada de revisão" é nota para quem confere e não faz parte da tela.
+   ========================================================================================================== */
+*,*::before,*::after{box-sizing:border-box}
+html,body{margin:0}
+html{-webkit-text-size-adjust:100%}
+
+/* ---------- tokens ---------- */
+:root{
+  /* pilha de fontes do sistema (frontend/src/styles/tokens/tokens.css, l.70-71) */
+  --font-sans:Inter,ui-sans-serif,system-ui,-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;
+  --font-mono:"Roboto Mono","SFMono-Regular",Consolas,monospace;
+  /* marca, já na main (fatia L, tokens.css) */
+  --ps-grafite:#3A3E3E;
+  --ps-grafite-fundo:#2B2E2E;
+  --ps-painel:linear-gradient(155deg,#6F7373 0%,#4C5050 45%,#2B2E2E 100%);
+  --ps-amarelo:#FDC300;
+  --ps-sobre-amarelo:#1A1A1A;
+  --ps-superficie:#FFFFFF;
+  --ps-texto:#232626;
+  --ps-texto-mudo:#585C5C;
+  --ps-fio:#E4E4E0;
+  /* sidebar: plano, seção 4.1, com a Emenda 2 (E2.4) */
+  --ps-sb-vidro:linear-gradient(180deg,rgba(78,82,82,.66),rgba(36,39,39,.78));
+  --ps-sb-desfoque:blur(18px) saturate(140%);
+  --ps-sb-solido:#34383A;
+  --ps-sb-texto:#DCDCD8;
+  --ps-sb-texto-forte:#FFFFFF;
+  --ps-sb-rotulo:rgba(255,255,255,.80);
+  --ps-sb-contador:#BF0000;
+  --ps-sb-ok:#5BD66B;
+  --ps-sb-ativo-fundo:#FDC300;
+  --ps-sb-ativo-texto:#1A1A1A;
+  /* apoio: valores literais da maquete, SEM token no plano (o dev decide: classe .ps-sb… em marca.css ou --ps-sb-*, só acréscimo) */
+  --ps-sb-brasa:radial-gradient(42% 60% at 6% 100%,rgba(184,64,30,.45),rgba(184,64,30,0) 70%);
+  --ps-sb-borda:rgba(255,255,255,.11);
+  --ps-sb-sombra:inset 0 1px 0 rgba(255,255,255,.09),0 18px 40px rgba(0,0,0,.35);
+  --ps-sb-fio:rgba(255,255,255,.09);
+  --ps-sb-realce:rgba(255,255,255,.06);
+  --ps-sb-realce-hover:rgba(255,255,255,.08);
+  --ps-sb-btn-borda:rgba(255,255,255,.13);
+  --ps-sb-btn-hover:rgba(255,255,255,.13);
+  --ps-sb-btn-icone:#E9E9E6;
+  --ps-sb-marca-fundo:rgba(0,0,0,.28);
+  --ps-sb-marca-borda:rgba(255,255,255,.10);
+  --ps-sb-campo-fundo:rgba(0,0,0,.24);
+  --ps-sb-campo-texto:rgba(255,255,255,.60);
+  --ps-sb-campo-hover:rgba(255,255,255,.20);
+  --ps-sb-kbd-borda:rgba(255,255,255,.20);
+  --ps-sb-kbd-texto:rgba(255,255,255,.62);
+  --ps-sb-traco:rgba(255,255,255,.16);
+  --ps-sb-rolagem:rgba(255,255,255,.20);
+  --ps-sb-borda-botao:#F4F4F2;
+  --ps-sb-borda-botao-sombra:0 2px 8px rgba(0,0,0,.35);
+  --ps-conteudo-fundo:#F7F7F5;
+  --ps-conteudo-sombra:0 18px 40px rgba(0,0,0,.25);
+}
+
+body{background:var(--ps-grafite-fundo);color:var(--ps-texto);font-family:var(--font-sans);font-size:14px;line-height:1.5;-webkit-font-smoothing:antialiased}
+button{font:inherit}
+.ps-sr,
+[data-estado="recolhida"] .ps-sb__texto,
+[data-estado="recolhida"] .ps-sb__busca-texto,
+[data-estado="recolhida"] .ps-sb__nome,
+[data-estado="recolhida"] .ps-sb__info{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0 0 0 0);clip-path:inset(50%);white-space:nowrap;border:0}
+
+/* ---------- a tela: o shell solto (sb-07 = flutua) ---------- */
+.ps-palco{position:relative;height:100vh;min-height:600px;overflow:hidden}
+.ps-shell{position:absolute;inset:0;display:flex;background:var(--ps-painel)}
+.ps-shell::before{content:"";position:absolute;inset:0;background:var(--ps-sb-brasa);pointer-events:none}
+
+/* ---------- a sidebar: painel de vidro grafite, solto da borda ---------- */
+.ps-sb{position:relative;z-index:2;flex-shrink:0;width:236px;min-height:0;margin:12px 0 12px 12px;display:flex;flex-direction:column;
+  color:var(--ps-sb-texto);background:var(--ps-sb-vidro);border:1px solid var(--ps-sb-borda);border-radius:18px;box-shadow:var(--ps-sb-sombra);
+  -webkit-backdrop-filter:var(--ps-sb-desfoque);backdrop-filter:var(--ps-sb-desfoque);transition:width .18s ease}
+.ps-sb[data-estado="recolhida"]{width:74px}
+@supports not ((backdrop-filter:blur(1px)) or (-webkit-backdrop-filter:blur(1px))){.ps-sb{background:var(--ps-sb-solido)}}
+@media (prefers-reduced-motion:reduce){.ps-sb{transition:none}}
+.ps-sb :focus-visible{outline:2px solid var(--ps-amarelo);outline-offset:2px}
+
+/* botão de recolher/expandir, redondo, na borda (o ÚNICO botão com esse nome) */
+.ps-sb__borda{position:absolute;top:22px;right:-12px;z-index:3;width:24px;height:24px;padding:0;border:0;border-radius:50%;display:grid;place-items:center;
+  background:var(--ps-sb-borda-botao);color:var(--ps-texto);box-shadow:var(--ps-sb-borda-botao-sombra);cursor:pointer}
+.ps-sb__borda:hover{background:var(--ps-amarelo)}
+/* aberta: a área de 44 px da borda termina na borda do cartão (x 216..260); o sino fica 14 px à esquerda para caber (decisão do dono, 28/11) */
+.ps-sb__borda::before{content:"";position:absolute;left:50%;top:50%;width:44px;height:44px;transform:translate(calc(-50% - 9px),-50%)}
+/* recolhida: a área de 44 px da borda sobe 4 px e fica do lado de dentro do cartão (x 54..98), sem encostar na do sino */
+[data-estado="recolhida"] .ps-sb__borda::before{transform:translate(calc(-50% - 9px),calc(-50% - 4px))}
+/* foco da borda: filete escuro dos dois lados do anel amarelo, que cruza a sidebar e o cartão claro */
+.ps-sb__borda:focus-visible{box-shadow:0 0 0 6px var(--ps-sobre-amarelo),var(--ps-sb-borda-botao-sombra)}
+.ps-sb__chev-e,.ps-sb__chev-d{display:block;line-height:0}
+.ps-sb__chev-d,[data-estado="recolhida"] .ps-sb__chev-e{display:none}
+[data-estado="recolhida"] .ps-sb__chev-d{display:block}
+
+/* topo: marca + nome da organização + sino */
+.ps-sb__topo{display:flex;align-items:center;gap:10px;padding:14px 38px 10px 12px}
+[data-estado="recolhida"] .ps-sb__topo{flex-direction:column;gap:8px;padding:14px 0 6px}
+.ps-sb__marca{flex-shrink:0;width:38px;height:38px;display:grid;place-items:center;border-radius:11px;background:var(--ps-sb-marca-fundo);border:1px solid var(--ps-sb-marca-borda)}
+.ps-sb__marca img{display:block;width:32px;height:32px;object-fit:contain}
+.ps-sb__nome{flex:1;min-width:0;line-height:1.15}
+.ps-sb__nome b{display:block;font-size:15px;font-weight:800;letter-spacing:-.01em;color:var(--ps-sb-texto-forte)}
+.ps-sb__org{display:block;margin-top:2px;font-size:11px;font-weight:600;color:var(--ps-sb-rotulo);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+
+/* botões pequenos (sino, aparência): desenho de 32 px, área de clique de 44 px */
+.ps-sb__btn{position:relative;flex-shrink:0;width:32px;height:32px;padding:0;display:grid;place-items:center;border-radius:10px;
+  border:1px solid var(--ps-sb-btn-borda);background:var(--ps-sb-realce);color:var(--ps-sb-btn-icone);cursor:pointer;text-decoration:none}
+.ps-sb__btn:hover{background:var(--ps-sb-btn-hover)}
+.ps-alvo::before{content:"";position:absolute;left:50%;top:50%;width:max(44px,100%);height:max(44px,100%);transform:translate(-50%,-50%)}
+/* áreas que se tocam: a de cima fica por cima da de baixo (aparência > busca > itens do menu) */
+.ps-sb__usuario .ps-alvo::before{z-index:2}
+.ps-sb__busca::before{z-index:1}
+.ps-sb__bolha{position:absolute;top:-6px;right:-6px;min-width:18px;height:18px;padding:0 4px;border-radius:9px;display:grid;place-items:center;
+  background:var(--ps-sb-contador);color:var(--ps-sb-texto-forte);font-size:10px;font-weight:800;line-height:1;border:2px solid var(--ps-sb-solido)}
+
+/* quem entrou (sb-05 = topo): iniciais, nome, perfil e o gatilho de aparência; não é botão */
+.ps-sb__usuario{display:flex;align-items:center;gap:10px;min-width:0;margin:2px 10px 10px;padding:9px 10px;border-radius:13px;background:var(--ps-sb-realce);border:1px solid var(--ps-sb-fio)}
+[data-estado="recolhida"] .ps-sb__usuario{flex-direction:column;gap:12px;margin:2px auto 10px;padding:0;background:none;border:0}
+.ps-sb__avatar{position:relative;flex-shrink:0;width:34px;height:34px;border-radius:50%;display:grid;place-items:center;background:var(--ps-amarelo);color:var(--ps-sobre-amarelo);font-size:12.5px;font-weight:800}
+.ps-sb__avatar::after{content:"";position:absolute;right:-1px;bottom:-1px;width:10px;height:10px;border-radius:50%;background:var(--ps-sb-ok);border:2px solid var(--ps-grafite)}
+.ps-sb__info{flex:1;min-width:0;line-height:1.2}
+.ps-sb__info b{display:block;font-size:13px;color:var(--ps-sb-texto-forte);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.ps-sb__info small{display:block;font-size:11px;color:var(--ps-sb-rotulo);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+
+/* busca: abre a paleta de comandos (Ctrl+K continua) */
+.ps-sb__busca{position:relative;flex-shrink:0;display:flex;align-items:center;gap:8px;width:calc(100% - 20px);height:36px;margin:0 10px 6px;padding:0 10px;
+  border-radius:10px;border:1px solid var(--ps-sb-fio);background:var(--ps-sb-campo-fundo);color:var(--ps-sb-campo-texto);font-size:12.5px;text-align:left;cursor:pointer}
+.ps-sb__busca:hover{border-color:var(--ps-sb-campo-hover)}
+.ps-sb__busca svg{flex-shrink:0}
+.ps-sb__busca-texto{flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.ps-sb__kbd{flex-shrink:0;margin-left:auto;padding:2px 5px;border-radius:5px;border:1px solid var(--ps-sb-kbd-borda);color:var(--ps-sb-kbd-texto);font:600 10px/1.2 var(--font-mono)}
+[data-estado="recolhida"] .ps-sb__busca{width:44px;margin:0 auto 4px;padding:0;justify-content:center}
+[data-estado="recolhida"] .ps-sb__kbd{display:none}
+
+/* o menu: um único nav, "Menu principal"; rola por dentro */
+.ps-sb__menu{flex:1;min-height:0;overflow-y:auto;padding:0 10px 10px;scrollbar-width:thin;scrollbar-color:var(--ps-sb-rolagem) transparent}
+/* o Tab traz o item à vista com folga para o anel de foco inteiro (contorno de 2 px + afastamento de 2 px) */
+.ps-sb__menu{scroll-padding-block:4px}
+[data-estado="recolhida"] .ps-sb__menu{padding:0 0 10px}
+.ps-sb__grupo{margin-top:12px}
+.ps-sb__rotulo{margin:0;padding:2px 10px 6px;font-size:10px;font-weight:800;letter-spacing:.16em;text-transform:uppercase;white-space:nowrap;color:var(--ps-sb-rotulo)}
+[data-estado="recolhida"] .ps-sb__rotulo{width:30px;height:1px;margin:4px auto 8px;padding:0;font-size:0;letter-spacing:0;overflow:hidden;background:var(--ps-sb-traco)}
+.ps-sb__lista{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:2px}
+[data-estado="recolhida"] .ps-sb__lista{align-items:center}
+
+/* item: link de 44 px; ativo em faixa amarela cheia (sb-03) */
+.ps-sb__item{position:relative;display:flex;align-items:center;gap:11px;width:100%;height:44px;padding:0 10px;border:0;border-radius:10px;
+  background:transparent;color:var(--ps-sb-texto);font:500 13.5px/1.2 var(--font-sans);text-align:left;text-decoration:none;cursor:pointer}
+.ps-sb__item svg{flex-shrink:0}
+.ps-sb__item:hover{background:var(--ps-sb-realce-hover);color:var(--ps-sb-texto-forte)}
+.ps-sb__texto{flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.ps-sb__cont{flex-shrink:0;min-width:20px;height:20px;padding:0 6px;border-radius:10px;display:grid;place-items:center;
+  background:var(--ps-sb-contador);color:var(--ps-sb-texto-forte);font-size:11px;font-weight:800;line-height:1}
+.ps-sb__item[aria-current="page"],.ps-amostra .ps-sb__item[data-ativo]{background:var(--ps-sb-ativo-fundo);color:var(--ps-sb-ativo-texto);font-weight:700}
+.ps-sb__item[aria-current="page"] .ps-sb__cont,.ps-amostra .ps-sb__item[data-ativo] .ps-sb__cont{background:var(--ps-sb-ativo-texto);color:var(--ps-sb-ativo-fundo)}
+[data-estado="recolhida"] .ps-sb__item{width:44px;padding:0;justify-content:center}
+[data-estado="recolhida"] .ps-sb__cont{position:absolute;top:2px;right:0;min-width:17px;height:17px;padding:0 4px;font-size:9.5px;border:2px solid var(--ps-sb-solido)}
+
+/* Sair: por último, à parte, fora das listas e fora da área que rola */
+.ps-sb__fim{flex-shrink:0;padding:8px 10px 10px;border-top:1px solid var(--ps-sb-fio)}
+[data-estado="recolhida"] .ps-sb__fim{display:flex;justify-content:center;padding:8px 0 10px}
+
+/* ---------- o conteúdo: cartão claro, solto (ilustrativo; a S1 não muda as telas) ---------- */
+.ps-conteudo{position:relative;z-index:1;flex:1;min-width:0;margin:12px;border-radius:18px;background:var(--ps-conteudo-fundo);box-shadow:var(--ps-conteudo-sombra);overflow:hidden}
+.ps-ilustra{display:grid;gap:14px;padding:22px 26px}
+.ps-ilustra i{display:block;border-radius:7px;background:var(--ps-fio)}
+.ps-ilustra__cab{display:flex;align-items:center;gap:12px;min-height:52px}
+.ps-ilustra__tit{display:grid;gap:8px;flex:1}
+.ps-ilustra__tit i:first-child{width:220px;height:18px}
+.ps-ilustra__tit i:last-child{width:340px;height:10px}
+.ps-ilustra__acao{width:120px;height:36px;border-radius:10px;border:1px solid var(--ps-fio);background:var(--ps-superficie)}
+.ps-ilustra__kpis{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px}
+.ps-ilustra__grade{display:grid;grid-template-columns:minmax(0,1.5fr) minmax(0,1fr);gap:12px}
+.ps-ilustra__card{background:var(--ps-superficie);border:1px solid var(--ps-fio);border-radius:14px;padding:14px 16px;display:grid;gap:10px;align-content:start}
+.ps-ilustra__kpis .ps-ilustra__card{height:96px}
+.ps-ilustra__grade .ps-ilustra__card{height:300px}
+.ps-ilustra__card i{height:10px}
+.ps-ilustra__card i:nth-child(1){width:46%}
+.ps-ilustra__card i:nth-child(2){width:30%;height:22px}
+.ps-ilustra__card i:nth-child(3){width:64%}
+
+/* ---------- camada de revisão (fora da tela) ---------- */
+.ps-revisao{--rev-fundo:#ECEBE6;--rev-cartao:#FFFFFF;--rev-linha:#D6D4CD;--rev-codigo:#F4F3EF;--rev-fio:#EFEFEB;
+  background:var(--rev-fundo);color:var(--ps-texto);border-top:4px solid var(--ps-amarelo);padding:32px 16px 56px}
+.ps-revisao__wrap{max-width:1180px;margin:0 auto;display:grid;gap:16px}
+.ps-revisao h2{margin:0;font-size:20px;font-weight:800;letter-spacing:-.01em}
+.ps-revisao h3{margin:0 0 8px;font-size:15px;font-weight:800}
+.ps-revisao p{margin:0;max-width:92ch;font-size:13.5px}
+.ps-revisao__cartao{background:var(--rev-cartao);border:1px solid var(--rev-linha);border-radius:16px;padding:16px 18px;min-width:0}
+.ps-revisao ul,.ps-revisao ol{margin:0;padding-left:20px;display:grid;gap:6px;font-size:13.5px}
+.ps-revisao code{font:600 12px var(--font-mono);background:var(--rev-codigo);padding:1px 5px;border-radius:5px;overflow-wrap:anywhere}
+.ps-motivo{color:var(--ps-texto-mudo)}
+.ps-rolagem-x{overflow-x:auto}
+.ps-tabela{width:100%;min-width:640px;border-collapse:collapse;font-size:13px}
+.ps-tabela th,.ps-tabela td{text-align:left;padding:7px 10px;border-bottom:1px solid var(--rev-fio);vertical-align:top}
+.ps-tabela th{font-size:11px;letter-spacing:.08em;text-transform:uppercase;color:var(--ps-texto-mudo)}
+.ps-cor{display:inline-block;width:14px;height:14px;margin-right:6px;border-radius:4px;vertical-align:-2px;border:1px solid var(--rev-linha)}
+.ps-amostra{display:flex;flex-wrap:wrap;gap:18px;align-items:flex-start}
+.ps-amostra figure{margin:0}
+.ps-amostra figcaption{max-width:236px;margin-top:6px;font-size:12px;color:var(--ps-texto-mudo)}
+.ps-amostra__painel{display:flex;flex-direction:column;gap:2px;padding:10px;border-radius:18px;background:var(--ps-sb-solido);color:var(--ps-sb-texto)}
+.ps-amostra__painel[data-estado="aberta"]{width:236px}
+.ps-amostra__painel[data-estado="recolhida"]{width:74px;align-items:center}
+.ps-amostra__sinos{flex-direction:row;gap:18px;padding:16px 14px 12px}
+@media (max-width:720px){.ps-revisao{padding-inline:16px}}
+</style>
+</head>
+<body>
+<div class="ps-palco">
+  <div class="ps-shell" data-flutua="sim">
+    <aside class="ps-sb" id="ps-sb" data-estado="aberta">
+      <button type="button" class="ps-sb__borda" aria-controls="ps-sb" aria-expanded="true" aria-label="Recolher menu" title="Recolher menu"><span class="ps-sb__chev-e"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="m15 18-6-6 6-6"></path></svg></span><span class="ps-sb__chev-d"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="m9 18 6-6-6-6"></path></svg></span></button>
+      <div class="ps-sb__topo">
+        <span class="ps-sb__marca"><img src="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAMAAAADACAYAAABS3GwHAAAAGXRFWHRTb2Z0d2FyZQBBZG9iZSBJbWFnZVJlYWR5ccllPAAAA4RpVFh0WE1MOmNvbS5hZG9iZS54bXAAAAAAADw/eHBhY2tldCBiZWdpbj0i77u/IiBpZD0iVzVNME1wQ2VoaUh6cmVTek5UY3prYzlkIj8+IDx4OnhtcG1ldGEgeG1sbnM6eD0iYWRvYmU6bnM6bWV0YS8iIHg6eG1wdGs9IkFkb2JlIFhNUCBDb3JlIDUuNS1jMDIxIDc5LjE1NTc3MiwgMjAxNC8wMS8xMy0xOTo0NDowMCAgICAgICAgIj4gPHJkZjpSREYgeG1sbnM6cmRmPSJodHRwOi8vd3d3LnczLm9yZy8xOTk5LzAyLzIyLXJkZi1zeW50YXgtbnMjIj4gPHJkZjpEZXNjcmlwdGlvbiByZGY6YWJvdXQ9IiIgeG1sbnM6eG1wTU09Imh0dHA6Ly9ucy5hZG9iZS5jb20veGFwLzEuMC9tbS8iIHhtbG5zOnN0UmVmPSJodHRwOi8vbnMuYWRvYmUuY29tL3hhcC8xLjAvc1R5cGUvUmVzb3VyY2VSZWYjIiB4bWxuczp4bXA9Imh0dHA6Ly9ucy5hZG9iZS5jb20veGFwLzEuMC8iIHhtcE1NOk9yaWdpbmFsRG9jdW1lbnRJRD0ieG1wLmRpZDphNTlkNjRjMS0zNjAwLWEwNGQtYmVkMS0yOTE0Njg3ODk5YWMiIHhtcE1NOkRvY3VtZW50SUQ9InhtcC5kaWQ6RDlBODgxQkUxMThBMTFFQ0JCNjRCRjgwQkUwQjYyM0YiIHhtcE1NOkluc3RhbmNlSUQ9InhtcC5paWQ6RDlBODgxQkQxMThBMTFFQ0JCNjRCRjgwQkUwQjYyM0YiIHhtcDpDcmVhdG9yVG9vbD0iQWRvYmUgUGhvdG9zaG9wIENDIDIwMTQgKFdpbmRvd3MpIj4gPHhtcE1NOkRlcml2ZWRGcm9tIHN0UmVmOmluc3RhbmNlSUQ9InhtcC5paWQ6NzI1YTZiNGEtMDdkMS1iZjQ0LWJiZTgtMmRmMTFkMTc4YWI3IiBzdFJlZjpkb2N1bWVudElEPSJhZG9iZTpkb2NpZDpwaG90b3Nob3A6MzIyZTg5MWEtMTE4Ny0xMWVjLWI0MWMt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" alt="" width="32" height="32"></span>
+        <div class="ps-sb__nome"><b>Pátio Sul</b><small class="ps-sb__org" title="Organização Exemplo">Organização Exemplo</small></div>
+        <a class="ps-sb__btn ps-sb__sino ps-alvo" href="/notifications" title="Notificações"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M10.268 21a2 2 0 0 0 3.464 0"></path><path d="M3.262 15.326A1 1 0 0 0 4 17h16a1 1 0 0 0 .74-1.673C19.41 13.956 18 12.499 18 8A6 6 0 0 0 6 8c0 4.499-1.411 5.956-2.738 7.326"></path></svg><span class="ps-sb__bolha" aria-hidden="true">7</span><span class="ps-sr">Notificações, 7 não lidas</span></a>
+      </div>
+      <div class="ps-sb__usuario">
+        <span class="ps-sb__avatar" aria-hidden="true">UE</span>
+        <div class="ps-sb__info"><b>Usuário Exemplo</b><small>Administrador</small></div>
+        <button type="button" class="ps-sb__btn ps-alvo" aria-label="Aparência das telas" title="Aparência das telas" aria-haspopup="menu" aria-expanded="false"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M12 22a1 1 0 0 1 0-20 10 9 0 0 1 10 9 5 5 0 0 1-5 5h-2.25a1.75 1.75 0 0 0-1.4 2.8l.3.4a1.75 1.75 0 0 1-1.4 2.8z"></path><circle cx="13.5" cy="6.5" r=".5" fill="currentColor"></circle><circle cx="17.5" cy="10.5" r=".5" fill="currentColor"></circle><circle cx="6.5" cy="12.5" r=".5" fill="currentColor"></circle><circle cx="8.5" cy="7.5" r=".5" fill="currentColor"></circle></svg></button>
+      </div>
+      <button type="button" class="ps-sb__busca ps-alvo" aria-keyshortcuts="Control+K"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="m21 21-4.34-4.34"></path><circle cx="11" cy="11" r="8"></circle></svg><span class="ps-sb__busca-texto">Buscar ou ir para…</span><kbd class="ps-sb__kbd" aria-hidden="true">Ctrl K</kbd></button>
+      <nav class="ps-sb__menu" aria-label="Menu principal">
+        <div class="ps-sb__grupo" role="group" aria-labelledby="ps-g1">
+          <p class="ps-sb__rotulo" id="ps-g1" aria-hidden="true">VISÃO GERAL</p>
+          <ul class="ps-sb__lista">
+            <li><a class="ps-sb__item" href="/dashboard" data-icone="LayoutDashboard" aria-current="page"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><rect width="7" height="9" x="3" y="3" rx="1"></rect><rect width="7" height="5" x="14" y="3" rx="1"></rect><rect width="7" height="9" x="14" y="12" rx="1"></rect><rect width="7" height="5" x="3" y="16" rx="1"></rect></svg><span class="ps-sb__texto">Dashboard</span></a></li>
+          </ul>
+        </div>
+        <div class="ps-sb__grupo" role="group" aria-labelledby="ps-g2">
+          <p class="ps-sb__rotulo" id="ps-g2" aria-hidden="true">OPERAÇÃO</p>
+          <ul class="ps-sb__lista">
+            <li><a class="ps-sb__item" href="/work-orders" data-icone="ClipboardList"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><rect width="8" height="4" x="8" y="2" rx="1" ry="1"></rect><path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2"></path><path d="M12 11h4"></path><path d="M12 16h4"></path><path d="M8 11h.01"></path><path d="M8 16h.01"></path></svg><span class="ps-sb__texto">Ordens de Serviço</span></a></li>
+            <li><a class="ps-sb__item" href="/operations/dispatches" data-icone="Send"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M14.536 21.686a.5.5 0 0 0 .937-.024l6.5-19a.496.496 0 0 0-.635-.635l-19 6.5a.5.5 0 0 0-.024.937l7.93 3.18a2 2 0 0 1 1.112 1.11z"></path><path d="m21.854 2.147-10.94 10.939"></path></svg><span class="ps-sb__texto">Despachos</span></a></li>
+            <li><a class="ps-sb__item" href="/operations/map" data-icone="MapPin"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M20 10c0 4.993-5.539 10.193-7.399 11.799a1 1 0 0 1-1.202 0C9.539 20.193 4 14.993 4 10a8 8 0 0 1 16 0"></path><circle cx="12" cy="10" r="3"></circle></svg><span class="ps-sb__texto">Mapa Operacional</span></a></li>
+            <li><a class="ps-sb__item" href="/operations/quotes" data-icone="Calculator"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><rect width="16" height="20" x="4" y="2" rx="2"></rect><line x1="8" x2="16" y1="6" y2="6"></line><line x1="16" x2="16" y1="14" y2="18"></line><path d="M16 10h.01"></path><path d="M12 10h.01"></path><path d="M8 10h.01"></path><path d="M12 14h.01"></path><path d="M8 14h.01"></path><path d="M12 18h.01"></path><path d="M8 18h.01"></path></svg><span class="ps-sb__texto">Orçamentos</span></a></li>
+            <li><a class="ps-sb__item" href="/approvals" data-icone="CheckCircle" aria-label="Aprovações, 120 pendentes"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M21.801 10A10 10 0 1 1 17 3.335"></path><path d="m9 11 3 3L22 4"></path></svg><span class="ps-sb__texto">Aprovações</span><span class="ps-sb__cont" aria-hidden="true">99+</span></a></li>
+            <li><a class="ps-sb__item" href="/operations/checklists" data-icone="ListChecks"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="m3 17 2 2 4-4"></path><path d="m3 7 2 2 4-4"></path><path d="M13 6h8"></path><path d="M13 12h8"></path><path d="M13 18h8"></path></svg><span class="ps-sb__texto">Checklists</span></a></li>
+          </ul>
+        </div>
+        <div class="ps-sb__grupo" role="group" aria-labelledby="ps-g3">
+          <p class="ps-sb__rotulo" id="ps-g3" aria-hidden="true">FROTA</p>
+          <ul class="ps-sb__lista">
+            <li><a class="ps-sb__item" href="/cadastros/viaturas" data-icone="Truck"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M14 18V6a2 2 0 0 0-2-2H4a2 2 0 0 0-2 2v11a1 1 0 0 0 1 1h2"></path><path d="M15 18H9"></path><path d="M19 18h2a1 1 0 0 0 1-1v-3.65a1 1 0 0 0-.22-.624l-3.48-4.35A1 1 0 0 0 17.52 8H14"></path><circle cx="17" cy="18" r="2"></circle><circle cx="7" cy="18" r="2"></circle></svg><span class="ps-sb__texto">Viaturas</span></a></li>
+            <li><a class="ps-sb__item" href="/fleet/fuel" data-icone="Fuel"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><line x1="3" x2="15" y1="22" y2="22"></line><line x1="4" x2="14" y1="9" y2="9"></line><path d="M14 22V4a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v18"></path><path d="M14 13h2a2 2 0 0 1 2 2v2a2 2 0 0 0 2 2a2 2 0 0 0 2-2V9.83a2 2 0 0 0-.59-1.42L18 5"></path></svg><span class="ps-sb__texto">Abastecimento</span></a></li>
+            <li><a class="ps-sb__item" href="/fleet/maintenance" data-icone="Wrench"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.77-3.77a6 6 0 0 1-7.94 7.94l-6.91 6.91a2.12 2.12 0 0 1-3-3l6.91-6.91a6 6 0 0 1 7.94-7.94l-3.76 3.76z"></path></svg><span class="ps-sb__texto">Manutenção</span></a></li>
+            <li><a class="ps-sb__item" href="/fleet/fines" data-icone="Gavel"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="m14.5 12.5-8 8a2.119 2.119 0 1 1-3-3l8-8"></path><path d="m16 16 6-6"></path><path d="m8 8 6-6"></path><path d="m9 7 8 8"></path><path d="m21 11-8-8"></path></svg><span class="ps-sb__texto">Multas</span></a></li>
+            <li><a class="ps-sb__item" href="/fleet/insurance" data-icone="ShieldCheck"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.24-2.72a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1z"></path><path d="m9 12 2 2 4-4"></path></svg><span class="ps-sb__texto">Seguros</span></a></li>
+            <li><a class="ps-sb__item" href="/fleet/damages" data-icone="AlertTriangle"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3"></path><path d="M12 9v4"></path><path d="M12 17h.01"></path></svg><span class="ps-sb__texto">Danos</span></a></li>
+            <li><a class="ps-sb__item" href="/fleet/statement" data-icone="BookUser"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M15 13a3 3 0 1 0-6 0"></path><path d="M4 19.5v-15A2.5 2.5 0 0 1 6.5 2H19a1 1 0 0 1 1 1v18a1 1 0 0 1-1 1H6.5a1 1 0 0 1 0-5H20"></path><circle cx="12" cy="8" r="2"></circle></svg><span class="ps-sb__texto">Extrato do Profissional</span></a></li>
+          </ul>
+        </div>
+        <div class="ps-sb__grupo" role="group" aria-labelledby="ps-g4">
+          <p class="ps-sb__rotulo" id="ps-g4" aria-hidden="true">GESTÃO</p>
+          <ul class="ps-sb__lista">
+            <li><a class="ps-sb__item" href="/cadastros/clientes" data-icone="Contact"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M16 2v2"></path><path d="M7 22v-2a2 2 0 0 1 2-2h6a2 2 0 0 1 2 2v2"></path><path d="M8 2v2"></path><circle cx="12" cy="11" r="3"></circle><rect x="3" y="4" width="18" height="18" rx="2"></rect></svg><span class="ps-sb__texto">Clientes</span></a></li>
+            <li><a class="ps-sb__item" href="/cadastros/filiais" data-icone="Building2"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M6 22V4a2 2 0 0 1 2-2h8a2 2 0 0 1 2 2v18Z"></path><path d="M6 12H4a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"></path><path d="M18 9h2a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2h-2"></path><path d="M10 6h4"></path><path d="M10 10h4"></path><path d="M10 14h4"></path><path d="M10 18h4"></path></svg><span class="ps-sb__texto">Filiais</span></a></li>
+            <li><a class="ps-sb__item" href="/cadastros/fornecedores" data-icone="Factory"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M12 16h.01"></path><path d="M16 16h.01"></path><path d="M3 19a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V8.5a.5.5 0 0 0-.769-.422l-4.462 2.844A.5.5 0 0 1 15 10.5v-2a.5.5 0 0 0-.769-.422L9.77 10.922A.5.5 0 0 1 9 10.5V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2z"></path><path d="M8 16h.01"></path></svg><span class="ps-sb__texto">Fornecedores</span></a></li>
+            <li><a class="ps-sb__item" href="/cadastros/equipes" data-icone="UsersRound"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M18 21a8 8 0 0 0-16 0"></path><circle cx="10" cy="8" r="5"></circle><path d="M22 20c0-3.37-2-6.5-4-8a5 5 0 0 0-.45-8.3"></path></svg><span class="ps-sb__texto">Equipes</span></a></li>
+            <li><a class="ps-sb__item" href="/cadastros/profissionais" data-icone="IdCard"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M16 10h2"></path><path d="M16 14h2"></path><path d="M6.17 15a3 3 0 0 1 5.66 0"></path><circle cx="9" cy="11" r="2"></circle><rect x="2" y="5" width="20" height="14" rx="2"></rect></svg><span class="ps-sb__texto">Profissionais</span></a></li>
+            <li><a class="ps-sb__item" href="/cadastros/servicos" data-icone="ConciergeBell"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M3 20a1 1 0 0 1-1-1v-1a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v1a1 1 0 0 1-1 1Z"></path><path d="M20 16a8 8 0 1 0-16 0"></path><path d="M12 4v4"></path><path d="M10 4h4"></path></svg><span class="ps-sb__texto">Serviços</span></a></li>
+            <li><a class="ps-sb__item" href="/cadastros/tabelas-valores" data-icone="Coins"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><circle cx="8" cy="8" r="6"></circle><path d="M18.09 10.37A6 6 0 1 1 10.34 18"></path><path d="M7 6h1v4"></path><path d="m16.71 13.88.7.71-2.82 2.82"></path></svg><span class="ps-sb__texto">Tabela de Valores</span></a></li>
+            <li><a class="ps-sb__item" href="/cadastros/tarifas" data-icone="Tags"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="m15 5 6.3 6.3a2.4 2.4 0 0 1 0 3.4L17 19"></path><path d="M9.586 5.586A2 2 0 0 0 8.172 5H3a1 1 0 0 0-1 1v5.172a2 2 0 0 0 .586 1.414L8.29 18.29a2.426 2.426 0 0 0 3.42 0l3.58-3.58a2.426 2.426 0 0 0 0-3.42z"></path><circle cx="6.5" cy="9.5" r=".5" fill="currentColor"></circle></svg><span class="ps-sb__texto">Tarifas</span></a></li>
+            <li><a class="ps-sb__item" href="/cadastros/tags" data-icone="Tag"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M12.586 2.586A2 2 0 0 0 11.172 2H4a2 2 0 0 0-2 2v7.172a2 2 0 0 0 .586 1.414l8.704 8.704a2.426 2.426 0 0 0 3.42 0l6.58-6.58a2.426 2.426 0 0 0 0-3.42z"></path><circle cx="7.5" cy="7.5" r=".5" fill="currentColor"></circle></svg><span class="ps-sb__texto">Tags</span></a></li>
+            <li><a class="ps-sb__item" href="/cadastros/pontos-interesse" data-icone="MapPin"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M20 10c0 4.993-5.539 10.193-7.399 11.799a1 1 0 0 1-1.202 0C9.539 20.193 4 14.993 4 10a8 8 0 0 1 16 0"></path><circle cx="12" cy="10" r="3"></circle></svg><span class="ps-sb__texto">Pontos de Interesse</span></a></li>
+            <li><a class="ps-sb__item" href="/inventory" data-icone="Package"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M11 21.73a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73z"></path><path d="M12 22V12"></path><polyline points="3.29 7 12 12 20.71 7"></polyline><path d="m7.5 4.27 9 5.15"></path></svg><span class="ps-sb__texto">Estoque</span></a></li>
+            <li><a class="ps-sb__item" href="/finance/commissions" data-icone="Wallet"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M19 7V4a1 1 0 0 0-1-1H5a2 2 0 0 0 0 4h15a1 1 0 0 1 1 1v4h-3a2 2 0 0 0 0 4h3a1 1 0 0 0 1-1v-2a1 1 0 0 0-1-1"></path><path d="M3 5v14a2 2 0 0 0 2 2h15a1 1 0 0 0 1-1v-4"></path></svg><span class="ps-sb__texto">Remunerações</span></a></li>
+            <li><a class="ps-sb__item" href="/finance" data-icone="Receipt"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M4 2v20l2-1 2 1 2-1 2 1 2-1 2 1 2-1 2 1V2l-2 1-2-1-2 1-2-1-2 1-2-1-2 1Z"></path><path d="M16 8h-6a2 2 0 1 0 0 4h4a2 2 0 1 1 0 4H8"></path><path d="M12 17.5v-11"></path></svg><span class="ps-sb__texto">Financeiro</span></a></li>
+            <li><a class="ps-sb__item" href="/finance?aba=rec" data-icone="HandCoins"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M11 15h2a2 2 0 1 0 0-4h-3c-.6 0-1.1.2-1.4.6L3 17"></path><path d="m7 21 1.6-1.4c.3-.4.8-.6 1.4-.6h4c1.1 0 2.1-.4 2.8-1.2l4.6-4.4a2 2 0 0 0-2.75-2.91l-4.2 3.9"></path><path d="m2 16 6 6"></path><circle cx="16" cy="9" r="2.9"></circle><circle cx="6" cy="5" r="3"></circle></svg><span class="ps-sb__texto">Cobranças</span></a></li>
+            <li><a class="ps-sb__item" href="/finance?aba=pag" data-icone="CreditCard"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><rect width="20" height="14" x="2" y="5" rx="2"></rect><line x1="2" x2="22" y1="10" y2="10"></line></svg><span class="ps-sb__texto">Pagamentos</span></a></li>
+            <li><a class="ps-sb__item" href="/finance/cheques" data-icone="Banknote"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><rect width="20" height="12" x="2" y="6" rx="2"></rect><circle cx="12" cy="12" r="2"></circle><path d="M6 12h.01M18 12h.01"></path></svg><span class="ps-sb__texto">Cheques</span></a></li>
+            <li><a class="ps-sb__item" href="/finance/fechamento" data-icone="CalendarCheck"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M8 2v4"></path><path d="M16 2v4"></path><rect width="18" height="18" x="3" y="4" rx="2"></rect><path d="M3 10h18"></path><path d="m9 16 2 2 4-4"></path></svg><span class="ps-sb__texto">Fechamento do mês</span></a></li>
+          </ul>
+        </div>
+        <div class="ps-sb__grupo" role="group" aria-labelledby="ps-g5">
+          <p class="ps-sb__rotulo" id="ps-g5" aria-hidden="true">PÁTIOS</p>
+          <ul class="ps-sb__lista">
+            <li><a class="ps-sb__item" href="/patios/painel" data-icone="LayoutPanelTop"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><rect width="18" height="7" x="3" y="3" rx="1"></rect><rect width="7" height="7" x="3" y="14" rx="1"></rect><rect width="7" height="7" x="14" y="14" rx="1"></rect></svg><span class="ps-sb__texto">Painel</span></a></li>
+            <li><a class="ps-sb__item" href="/patios/patios" data-icone="Warehouse"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M18 21V10a1 1 0 0 0-1-1H7a1 1 0 0 0-1 1v11"></path><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V8a2 2 0 0 1 1.132-1.803l7.95-3.974a2 2 0 0 1 1.837 0l7.948 3.974A2 2 0 0 1 22 8z"></path><path d="M6 13h12"></path><path d="M6 17h12"></path></svg><span class="ps-sb__texto">Pátios</span></a></li>
+            <li><a class="ps-sb__item" href="/patios/processos" data-icone="FileStack"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M21 7h-3a2 2 0 0 1-2-2V2"></path><path d="M21 6v6.5c0 .8-.7 1.5-1.5 1.5h-7c-.8 0-1.5-.7-1.5-1.5v-9c0-.8.7-1.5 1.5-1.5H17Z"></path><path d="M7 8v8.8c0 .3.2.6.4.8.2.2.5.4.8.4H15"></path><path d="M3 12v8.8c0 .3.2.6.4.8.2.2.5.4.8.4H11"></path></svg><span class="ps-sb__texto">Processos</span></a></li>
+            <li><a class="ps-sb__item" href="/patios/liberacoes" data-icone="Unlock"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><rect width="18" height="11" x="3" y="11" rx="2" ry="2"></rect><path d="M7 11V7a5 5 0 0 1 9.9-1"></path></svg><span class="ps-sb__texto">Liberações</span></a></li>
+            <li><a class="ps-sb__item" href="/patios/leiloes" data-icone="Gavel"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="m14.5 12.5-8 8a2.119 2.119 0 1 1-3-3l8-8"></path><path d="m16 16 6-6"></path><path d="m8 8 6-6"></path><path d="m9 7 8 8"></path><path d="m21 11-8-8"></path></svg><span class="ps-sb__texto">Leilões</span></a></li>
+            <li><a class="ps-sb__item" href="/patios/perfis" data-icone="Scale"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="m16 16 3-8 3 8c-.87.65-1.92 1-3 1s-2.13-.35-3-1Z"></path><path d="m2 16 3-8 3 8c-.87.65-1.92 1-3 1s-2.13-.35-3-1Z"></path><path d="M7 21h10"></path><path d="M12 3v18"></path><path d="M3 7h2c2 0 5-1 7-2 2 1 5 2 7 2h2"></path></svg><span class="ps-sb__texto">Perfis Normativos</span></a></li>
+            <li><a class="ps-sb__item" href="/patios/tarifas" data-icone="Coins"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><circle cx="8" cy="8" r="6"></circle><path d="M18.09 10.37A6 6 0 1 1 10.34 18"></path><path d="M7 6h1v4"></path><path d="m16.71 13.88.7.71-2.82 2.82"></path></svg><span class="ps-sb__texto">Tabela de Valores</span></a></li>
+          </ul>
+        </div>
+        <div class="ps-sb__grupo" role="group" aria-labelledby="ps-g6">
+          <p class="ps-sb__rotulo" id="ps-g6" aria-hidden="true">TELEMETRIA</p>
+          <ul class="ps-sb__lista">
+            <li><a class="ps-sb__item" href="/telemetria/quilometragem" data-icone="Gauge"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="m12 14 4-4"></path><path d="M3.34 19a10 10 0 1 1 17.32 0"></path></svg><span class="ps-sb__texto">Quilometragem</span></a></li>
+            <li><a class="ps-sb__item" href="/telemetria/acessos" data-icone="Smartphone"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><rect width="14" height="20" x="5" y="2" rx="2" ry="2"></rect><path d="M12 18h.01"></path></svg><span class="ps-sb__texto">Acessos</span></a></li>
+            <li><a class="ps-sb__item" href="/telemetria/recusas" data-icone="Ban"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><circle cx="12" cy="12" r="10"></circle><path d="m4.9 4.9 14.2 14.2"></path></svg><span class="ps-sb__texto">Recusas</span></a></li>
+            <li><a class="ps-sb__item" href="/telemetria/dispositivos" data-icone="Tablet"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><rect width="16" height="20" x="4" y="2" rx="2" ry="2"></rect><line x1="12" x2="12.01" y1="18" y2="18"></line></svg><span class="ps-sb__texto">Dispositivos</span></a></li>
+            <li><a class="ps-sb__item" href="/telemetria/rastreamento" data-icone="Route"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><circle cx="6" cy="19" r="3"></circle><path d="M9 19h8.5a3.5 3.5 0 0 0 0-7h-11a3.5 3.5 0 0 1 0-7H15"></path><circle cx="18" cy="5" r="3"></circle></svg><span class="ps-sb__texto">Rastreamento</span></a></li>
+          </ul>
+        </div>
+        <div class="ps-sb__grupo" role="group" aria-labelledby="ps-g7">
+          <p class="ps-sb__rotulo" id="ps-g7" aria-hidden="true">ADMINISTRAÇÃO</p>
+          <ul class="ps-sb__lista">
+            <li><a class="ps-sb__item" href="/users" data-icone="Users"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"></path><path d="M16 3.128a4 4 0 0 1 0 7.744"></path><path d="M22 21v-2a4 4 0 0 0-3-3.87"></path><circle cx="9" cy="7" r="4"></circle></svg><span class="ps-sb__texto">Usuários</span></a></li>
+            <li><a class="ps-sb__item" href="/controle/usuarios/acessos" data-icone="LogIn"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="m10 17 5-5-5-5"></path><path d="M15 12H3"></path><path d="M15 3h4a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2h-4"></path></svg><span class="ps-sb__texto">Acessos</span></a></li>
+            <li><a class="ps-sb__item" href="/controle/usuarios/sessoes" data-icone="MonitorSmartphone"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M18 8V6a2 2 0 0 0-2-2H4a2 2 0 0 0-2 2v7a2 2 0 0 0 2 2h8"></path><path d="M10 19v-3.96 3.15"></path><path d="M7 19h5"></path><rect width="6" height="10" x="16" y="12" rx="2"></rect></svg><span class="ps-sb__texto">Sessões</span></a></li>
+            <li><a class="ps-sb__item" href="/notifications" data-icone="Bell" aria-label="Notificações, 7 não lidas"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M10.268 21a2 2 0 0 0 3.464 0"></path><path d="M3.262 15.326A1 1 0 0 0 4 17h16a1 1 0 0 0 .74-1.673C19.41 13.956 18 12.499 18 8A6 6 0 0 0 6 8c0 4.499-1.411 5.956-2.738 7.326"></path></svg><span class="ps-sb__texto">Notificações</span><span class="ps-sb__cont" aria-hidden="true">7</span></a></li>
+            <li><a class="ps-sb__item" href="/controle/notificacoes" data-icone="BellRing"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M10.268 21a2 2 0 0 0 3.464 0"></path><path d="M22 8c0-2.3-.8-4.3-2-6"></path><path d="M3.262 15.326A1 1 0 0 0 4 17h16a1 1 0 0 0 .74-1.673C19.41 13.956 18 12.499 18 8A6 6 0 0 0 6 8c0 4.499-1.411 5.956-2.738 7.326"></path><path d="M4 2C2.8 3.7 2 5.7 2 8"></path></svg><span class="ps-sb__texto">Central de Notificações</span></a></li>
+            <li><a class="ps-sb__item" href="/administrator/checklists" data-icone="ClipboardList"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><rect width="8" height="4" x="8" y="2" rx="1" ry="1"></rect><path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2"></path><path d="M12 11h4"></path><path d="M12 16h4"></path><path d="M8 11h.01"></path><path d="M8 16h.01"></path></svg><span class="ps-sb__texto">Modelos de Checklist</span></a></li>
+            <li><a class="ps-sb__item" href="/administrator/settings" data-icone="Settings"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z"></path><circle cx="12" cy="12" r="3"></circle></svg><span class="ps-sb__texto">Configurações</span></a></li>
+            <li><a class="ps-sb__item" href="/audit" data-icone="ScrollText"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M15 12h-5"></path><path d="M15 8h-5"></path><path d="M19 17V5a2 2 0 0 0-2-2H4"></path><path d="M8 21h12a2 2 0 0 0 2-2v-1a1 1 0 0 0-1-1H11a1 1 0 0 0-1 1v1a2 2 0 1 1-4 0V5a2 2 0 1 0-4 0v2a1 1 0 0 0 1 1h3"></path></svg><span class="ps-sb__texto">Auditoria</span></a></li>
+            <li><a class="ps-sb__item" href="/administrator/subscription" data-icone="CreditCard"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><rect width="20" height="14" x="2" y="5" rx="2"></rect><line x1="2" x2="22" y1="10" y2="10"></line></svg><span class="ps-sb__texto">Minha assinatura</span></a></li>
+          </ul>
+        </div>
+      </nav>
+      <div class="ps-sb__fim">
+        <button type="button" class="ps-sb__item ps-sb__sair"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="m16 17 5-5-5-5"></path><path d="M21 12H9"></path><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"></path></svg><span class="ps-sb__texto">Sair</span></button>
+      </div>
+    </aside>
+    <main class="ps-conteudo" aria-label="Conteúdo da página">
+      <div class="ps-ilustra" aria-hidden="true">
+        <div class="ps-ilustra__cab"><div class="ps-ilustra__tit"><i></i><i></i></div><span class="ps-ilustra__acao"></span><span class="ps-ilustra__acao"></span></div>
+        <div class="ps-ilustra__kpis"><div class="ps-ilustra__card"><i></i><i></i></div><div class="ps-ilustra__card"><i></i><i></i></div><div class="ps-ilustra__card"><i></i><i></i></div><div class="ps-ilustra__card"><i></i><i></i></div></div>
+        <div class="ps-ilustra__grade"><div class="ps-ilustra__card"><i></i><i></i><i></i></div><div class="ps-ilustra__card"><i></i><i></i><i></i></div></div>
+      </div>
+    </main>
+  </div>
+</div>
+
+<section class="ps-revisao" aria-labelledby="ps-rev-titulo">
+  <div class="ps-revisao__wrap">
+    <h2 id="ps-rev-titulo">Camada de revisão</h2>
+    <p>Nota para quem confere. Não faz parte da tela. A tela é o bloco acima, do tamanho da janela.</p>
+
+    <div class="ps-revisao__cartao">
+      <h3>O que a tela mostra</h3>
+      <ul>
+        <li>A sidebar do modelo aprovado em 27/11/2026, aplicada ao menu que já existe no shell da organização, no perfil de administrador.</li>
+        <li>O menu é o que o <code>buildSidebarNav</code> da <code>origin/main</code> <code>201c5038</code> devolve para o administrador, sem itens escondidos e sem o Painel do grupo: <b>7 grupos e 52 itens</b>, na mesma ordem e com os mesmos ícones. O menu rola dentro da sidebar.</li>
+        <li>Dois estados: <b>aberta (236 px)</b>, como a página abre, e <b>recolhida (74 px)</b>, pelo botão redondo da borda ou com <code>#recolhida</code> no fim do endereço.</li>
+        <li>Sem barra de cima (sb-04): a busca abre a paleta de comandos, e o atalho Ctrl+K continua; o sino leva a <code>/notifications</code> e só aparece para quem tem <code>notifications:read</code>.</li>
+        <li>Em cima (sb-05): a marca "Pátio Sul" com o nome da organização ativa na linha pequena ("Organização Exemplo", fictício), e logo abaixo quem entrou: iniciais, nome (fictício) e perfil, com o gatilho "Aparência das telas" à direita. O "Sair" é o último botão, à parte.</li>
+        <li>Números de exemplo: <b>7 não lidas</b> (no sino e em Notificações) e <b>120 aprovações pendentes</b> (aparece "99+"). No sistema, só número real, das leituras que o AppShell já faz; zero não aparece; erro de leitura não mostra contador.</li>
+        <li>Item ativo de exemplo: Dashboard. Clicar em outro item move o destaque; os links não navegam.</li>
+        <li>O painel do menu de aparência, com o gatilho no alto, tem de abrir <b>para baixo</b> (hoje ele abre para cima, a partir do rodapé).</li>
+      </ul>
+    </div>
+
+    <div class="ps-revisao__cartao">
+      <h3>Contador e sino, estado por estado</h3>
+
+      <div class="ps-amostra" aria-hidden="true">
+        <figure><div class="ps-amostra__painel" data-estado="aberta"><div class="ps-sb__item"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M21.801 10A10 10 0 1 1 17 3.335"></path><path d="m9 11 3 3L22 4"></path></svg><span class="ps-sb__texto">Aprovações</span><span class="ps-sb__cont">5</span></div><div class="ps-sb__item"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M21.801 10A10 10 0 1 1 17 3.335"></path><path d="m9 11 3 3L22 4"></path></svg><span class="ps-sb__texto">Aprovações</span><span class="ps-sb__cont">99+</span></div><div class="ps-sb__item"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M21.801 10A10 10 0 1 1 17 3.335"></path><path d="m9 11 3 3L22 4"></path></svg><span class="ps-sb__texto">Aprovações</span></div><div class="ps-sb__item" data-ativo><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M21.801 10A10 10 0 1 1 17 3.335"></path><path d="m9 11 3 3L22 4"></path></svg><span class="ps-sb__texto">Aprovações</span><span class="ps-sb__cont">3</span></div></div>
+          <figcaption>Aberta, de cima para baixo: 5 · 120 (mostra 99+) · 0 (sem contador) · item ativo com 3 (fundo escuro, número amarelo).</figcaption></figure>
+        <figure><div class="ps-amostra__painel" data-estado="recolhida"><div class="ps-sb__item"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M21.801 10A10 10 0 1 1 17 3.335"></path><path d="m9 11 3 3L22 4"></path></svg><span class="ps-sb__texto">Aprovações</span><span class="ps-sb__cont">5</span></div><div class="ps-sb__item"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M21.801 10A10 10 0 1 1 17 3.335"></path><path d="m9 11 3 3L22 4"></path></svg><span class="ps-sb__texto">Aprovações</span><span class="ps-sb__cont">99+</span></div><div class="ps-sb__item"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M21.801 10A10 10 0 1 1 17 3.335"></path><path d="m9 11 3 3L22 4"></path></svg><span class="ps-sb__texto">Aprovações</span></div><div class="ps-sb__item" data-ativo><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M21.801 10A10 10 0 1 1 17 3.335"></path><path d="m9 11 3 3L22 4"></path></svg><span class="ps-sb__texto">Aprovações</span><span class="ps-sb__cont">3</span></div></div>
+          <figcaption>Recolhida: o mesmo contador vai para o canto do ícone.</figcaption></figure>
+        <figure><div class="ps-amostra__painel ps-amostra__sinos" data-estado="aberta"><div class="ps-sb__btn"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M10.268 21a2 2 0 0 0 3.464 0"></path><path d="M3.262 15.326A1 1 0 0 0 4 17h16a1 1 0 0 0 .74-1.673C19.41 13.956 18 12.499 18 8A6 6 0 0 0 6 8c0 4.499-1.411 5.956-2.738 7.326"></path></svg></div><div class="ps-sb__btn"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M10.268 21a2 2 0 0 0 3.464 0"></path><path d="M3.262 15.326A1 1 0 0 0 4 17h16a1 1 0 0 0 .74-1.673C19.41 13.956 18 12.499 18 8A6 6 0 0 0 6 8c0 4.499-1.411 5.956-2.738 7.326"></path></svg><span class="ps-sb__bolha">7</span></div><div class="ps-sb__btn"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M10.268 21a2 2 0 0 0 3.464 0"></path><path d="M3.262 15.326A1 1 0 0 0 4 17h16a1 1 0 0 0 .74-1.673C19.41 13.956 18 12.499 18 8A6 6 0 0 0 6 8c0 4.499-1.411 5.956-2.738 7.326"></path></svg><span class="ps-sb__bolha">99+</span></div></div>
+          <figcaption>Sino: 0 (sem bolha) · 7 · 120 (99+).</figcaption></figure>
+      </div>
+    </div>
+
+    <div class="ps-revisao__cartao">
+      <h3>Variáveis da sidebar (plano 4.1 com a Emenda 2)</h3>
+      <div class="ps-rolagem-x">
+        <table class="ps-tabela">
+          <thead><tr><th>Token</th><th>Valor</th><th>Uso</th><th>Origem</th></tr></thead>
+          <tbody>
+            <tr><td><code>--ps-sb-vidro</code></td><td><span class="ps-cor" style="background:var(--ps-sb-vidro)"></span><code>linear-gradient(180deg, rgba(78,82,82,.66), rgba(36,39,39,.78))</code></td><td>fundo de vidro da sidebar</td><td>plano 4.1</td></tr>
+            <tr><td><code>--ps-sb-desfoque</code></td><td><code>blur(18px) saturate(140%)</code></td><td>o desfoque do vidro (18 px do plano; a maquete soma saturate)</td><td>plano 4.1</td></tr>
+            <tr><td><code>--ps-sb-solido</code></td><td><span class="ps-cor" style="background:var(--ps-sb-solido)"></span><code>#34383A</code></td><td>reserva sem vidro; anel do contador e da bolha</td><td>E2.4</td></tr>
+            <tr><td><code>--ps-sb-texto</code></td><td><span class="ps-cor" style="background:var(--ps-sb-texto)"></span><code>#DCDCD8</code></td><td>texto e ícone do item</td><td>plano 4.1</td></tr>
+            <tr><td><code>--ps-sb-texto-forte</code></td><td><span class="ps-cor" style="background:var(--ps-sb-texto-forte)"></span><code>#FFFFFF</code></td><td>item sob o mouse, marca, nome, número do contador</td><td>plano 4.1</td></tr>
+            <tr><td><code>--ps-sb-rotulo</code></td><td><span class="ps-cor" style="background:var(--ps-sb-rotulo)"></span><code>rgba(255,255,255,.80)</code></td><td>rótulo de grupo (e, aqui, a linha da organização e o perfil)</td><td>E2.4</td></tr>
+            <tr><td><code>--ps-sb-contador</code></td><td><span class="ps-cor" style="background:var(--ps-sb-contador)"></span><code>#BF0000</code></td><td>FUNDO da pílula do contador e da bolha do sino, com número branco</td><td>E2.4</td></tr>
+            <tr><td><code>--ps-sb-ok</code></td><td><span class="ps-cor" style="background:var(--ps-sb-ok)"></span><code>#5BD66B</code></td><td>ponto do avatar</td><td>E2.4</td></tr>
+            <tr><td><code>--ps-sb-ativo-fundo</code></td><td><span class="ps-cor" style="background:var(--ps-sb-ativo-fundo)"></span><code>#FDC300</code></td><td>item ativo</td><td>sb-03</td></tr>
+            <tr><td><code>--ps-sb-ativo-texto</code></td><td><span class="ps-cor" style="background:var(--ps-sb-ativo-texto)"></span><code>#1A1A1A</code></td><td>texto do item ativo; fundo do contador sobre o ativo</td><td>sb-03</td></tr>
+          </tbody>
+        </table>
+      </div>
+      <p style="margin-top:10px">Os valores de apoio (bordas, realces, sombras, o campo da busca, o botão da borda, a brasa do fundo e o cartão claro) são os literais da maquete, listados no bloco <code>:root</code> deste arquivo como "apoio". Na tela, cor só por variável.</p>
+    </div>
+
+    <div class="ps-revisao__cartao">
+      <h3>Fixos da seção 4.4, como estão aqui</h3>
+      <ul>
+        <li>236 px aberta e 74 px recolhida, com transição (sem transição para quem pede menos movimento).</li>
+        <li>Grupos com rótulo pequeno; recolhida, o rótulo vira um traço e o grupo continua com nome acessível.</li>
+        <li>Itens como link, com <code>aria-current="page"</code> no ativo (um só).</li>
+        <li>Contador ao lado do item e, recolhida, no canto do ícone; "99+" acima de 99; zero não aparece; o número tem nome acessível.</li>
+        <li>Foco visível em amarelo.</li>
+        <li>Um único <code>nav</code>, com o nome "Menu principal".</li>
+        <li>Todo alvo com 44 px de área de clique: o item tem 44 px de altura; os botões pequenos mantêm o desenho e ganham área invisível.</li>
+        <li>Um único botão "Recolher menu", que vira "Expandir menu", com <code>aria-expanded</code>.</li>
+        <li>Recolhida, o nome de cada item é texto acessível (não só o <code>title</code>).</li>
+        <li>"Sair" fora das listas de menu, desenhado à parte, como botão.</li>
+      </ul>
+    </div>
+
+    <div class="ps-revisao__cartao">
+      <h3>Diferenças em relação à maquete, com o motivo</h3>
+      <ol>
+          <li><b>Menu:</b> os 7 grupos e 52 itens REAIS do shell da organização, na ordem e com os ícones do buildSidebarNav (perfil administrador); a maquete mostra os grupos da plataforma. <span class="ps-motivo">Motivo: 6.3 passo 2; a sb-01 vale só para o console (E1.6: no shell da organização os 7 grupos ficam).</span></li>
+          <li><b>Linha pequena da marca:</b> traz o nome da organização ativa (&quot;Organização Exemplo&quot;), em caixa normal, 11 px, cortado com reticências e com o nome inteiro ao passar o mouse; a maquete diz &quot;PLATAFORMA&quot; em caixa alta espaçada. <span class="ps-motivo">Motivo: E1.4 (o nome da organização vai para essa linha). A caixa normal é leitura minha, declarada: medido na largura de 108 px, o estilo da maquete mostra 13 letras do nome e este, 17.</span></li>
+          <li><b>Cor do texto pequeno do alto:</b> a linha da organização e o perfil de quem entrou usam --ps-sb-rotulo (80% de branco); na maquete, 52% e 56%. <span class="ps-motivo">Motivo: o mesmo motivo da E2.4: medido na tela, com os valores da maquete dão 3,21:1 e 3,23:1 no alto do vidro; com --ps-sb-rotulo, 5,20:1 e 4,78:1 (extensão minha, declarada).</span></li>
+          <li><b>Sino:</b> link para /notifications com o número de não lidas (aqui, 7 de exemplo), só para quem tem notifications:read; na maquete é botão com &quot;3&quot; fixo. <span class="ps-motivo">Motivo: 6.3 passo 5, E1.4, E1.5 e C11 (só número real).</span></li>
+          <li><b>Contadores:</b> os de exemplo da maquete (&quot;1&quot;, &quot;1&quot;, &quot;3&quot;) dão lugar aos dois contadores reais do shell: não lidas (sino e Notificações) e aprovações pendentes (aqui, 120 de exemplo, que aparece &quot;99+&quot;); zero não aparece. <span class="ps-motivo">Motivo: sb-06 (E1.5), C11 e 4.4.</span></li>
+          <li><b>Bloco de quem entrou:</b> não é botão (sem a seta de abrir o perfil e sem o realce ao passar o mouse); no lugar da seta fica o gatilho &quot;Aparência das telas&quot;. <span class="ps-motivo">Motivo: 4.4 (sem função nova: não há tela de perfil) e sb-05 = topo (o gatilho acompanha o nome, plano l.232).</span></li>
+          <li><b>Nome e perfil:</b> &quot;Usuário Exemplo&quot; e &quot;Administrador&quot; (o rótulo do perfil no shell da organização); a maquete traz &quot;Administrador&quot; e &quot;Admin Plataforma&quot;. <span class="ps-motivo">Motivo: 6.3 passo 6 (o nome vem da sessão; nada de nome fixo de reserva).</span></li>
+          <li><b>Recolhida: gatilho de aparência:</b> fica embaixo das iniciais; na maquete a seta some na recolhida. <span class="ps-motivo">Motivo: o gatilho existe nos dois estados hoje (AppShell.tsx l.223 e l.231) e a S1 não tira função (T-S10).</span></li>
+          <li><b>Itens do menu:</b> são links com aria-current=&quot;page&quot; no ativo; na maquete são botões. <span class="ps-motivo">Motivo: C10 e 4.4.</span></li>
+          <li><b>Altura do item:</b> 44 px (aberta e recolhida); na maquete, 40 px na aberta. <span class="ps-motivo">Motivo: 4.4 e C9.</span></li>
+          <li><b>Alvos pequenos:</b> sino e aparência (32 px), busca (36 px de altura) e botão da borda (24 px) mantêm o desenho e ganham área de clique invisível de 44 px; a do botão da borda cresce mais para fora, para não encostar na do sino. <span class="ps-motivo">Motivo: 4.4 e C9.</span></li>
+          <li><b>Rótulo de grupo:</b> 80% de branco (--ps-sb-rotulo); na maquete, 44%. <span class="ps-motivo">Motivo: E2.4 (2,66:1 no alto do vidro).</span></li>
+          <li><b>Ponto do avatar:</b> #5BD66B (--ps-sb-ok); na maquete, #3BB54A. <span class="ps-motivo">Motivo: E2.4.</span></li>
+          <li><b>Reserva sem vidro:</b> onde o navegador não tem backdrop-filter, a sidebar fica no sólido #34383A (--ps-sb-solido, regra @supports); a maquete não tem reserva. <span class="ps-motivo">Motivo: E2.4 e 6.3 passo 7.</span></li>
+          <li><b>Sair:</b> botão à parte, fixo no pé da sidebar, fora da área que rola e sem o rótulo GERAL; na maquete é o último item do grupo GERAL. <span class="ps-motivo">Motivo: 4.4 (Sair fora das listas, desenhado à parte), sb-05 (Sair no fim) e os 7 grupos ficam (sem GERAL). Fixo no pé, leitura minha, declarada: a 1440×900 o menu mostra 641 px de 2.633, e no fim da rolagem o Sair sumiria da vista.</span></li>
+          <li><b>Marca:</b> o logo não é botão; na maquete, leva à Visão Geral e, recolhida, expande. <span class="ps-motivo">Motivo: 4.4 (sem função nova) e um único botão &quot;Recolher menu&quot;/&quot;Expandir menu&quot; (T-S1).</span></li>
+          <li><b>Um só nav:</b> um único nav, &quot;Menu principal&quot;, só com os grupos; o sino, a busca, a aparência e o Sair ficam fora dele; na maquete a sidebar inteira é um nav &quot;Menu da plataforma&quot;. <span class="ps-motivo">Motivo: 4.4 (um nav com nome) e T-S2 (as rotas desenhadas no nav = as do buildSidebarNav, sem o sino repetido).</span></li>
+          <li><b>Recolhida: nomes:</b> o nome de cada item, da busca, do Sair, da marca e de quem entrou continua na árvore de acessibilidade (texto escondido só da vista; nos itens com contador, aria-label com o rótulo e o número exato), e o title vem junto nos itens; na maquete, só o title. <span class="ps-motivo">Motivo: 4.4 e 6.3 passo 8.</span></li>
+          <li><b>Ícones:</b> os do lucide-react da ref (traço 2), pelo nome do appSidebarNav.ts; a maquete desenha os seus, com traço 1,9. <span class="ps-motivo">Motivo: o padrão do sistema (D-TELAS-SEGUEM-O-PADRAO): o componente usa os ícones que o menu já declara.</span></li>
+          <li><b>Fonte:</b> a pilha do sistema (--font-sans do tokens.css: Inter se instalada, senão a do sistema), sem baixar fonte da rede; a maquete baixa a Inter do Google Fonts. <span class="ps-motivo">Motivo: referência autocontida e o padrão do sistema (o frontend não baixa fonte).</span></li>
+          <li><b>Conteúdo:</b> o cartão claro só com blocos neutros, sem texto; a maquete mostra as telas da plataforma. <span class="ps-motivo">Motivo: a S1 não muda as telas; o conteúdo da maquete tem dados de exemplo da plataforma, que não entram.</span></li>
+      </ol>
+    </div>
+  </div>
+</section>
+
+<script>
+(function () {
+  var sb = document.getElementById('ps-sb');
+  var borda = sb.querySelector('.ps-sb__borda');
+  var comTitulo = sb.querySelectorAll('.ps-sb__menu .ps-sb__item, .ps-sb__sair, .ps-sb__busca');
+  function nome(el) { var t = el.querySelector('.ps-sb__texto, .ps-sb__busca-texto'); return t && t.firstChild ? t.firstChild.textContent.trim() : ''; }
+  function aplica(recolhida) {
+    var rotulo = recolhida ? 'Expandir menu' : 'Recolher menu';
+    sb.setAttribute('data-estado', recolhida ? 'recolhida' : 'aberta');
+    borda.setAttribute('aria-expanded', recolhida ? 'false' : 'true');
+    borda.setAttribute('aria-label', rotulo);
+    borda.setAttribute('title', rotulo);
+    Array.prototype.forEach.call(comTitulo, function (el) {
+      if (recolhida) el.setAttribute('title', nome(el)); else el.removeAttribute('title');
+    });
+  }
+  aplica(window.location.hash === '#recolhida');
+  borda.addEventListener('click', function () { aplica(sb.getAttribute('data-estado') !== 'recolhida'); });
+  window.addEventListener('hashchange', function () { aplica(window.location.hash === '#recolhida'); });
+  // Referência: os links não navegam; clicar num item do menu só move o destaque (aria-current).
+  sb.addEventListener('click', function (ev) {
+    var a = ev.target.closest('a');
+    if (!a) return;
+    ev.preventDefault();
+    if (!a.closest('.ps-sb__menu')) return;
+    var atual = sb.querySelector('.ps-sb__menu [aria-current="page"]');
+    if (atual) atual.removeAttribute('aria-current');
+    a.setAttribute('aria-current', 'page');
+  });
+})();
+</script>
+</body>
+</html>
