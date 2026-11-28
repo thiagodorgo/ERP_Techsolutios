@@ -136,3 +136,73 @@ test("T-L20 os dois logos medem 709 × 259 e 709 × 258: nenhum tem a faixa do s
   assert.ok(amarelo.height / 304 < 266 / 304, "o amarelo para antes da faixa do site");
   assert.ok(escuro.height / Math.round((1262 * 709) / 2958) < 1107 / 1262, "o escuro para antes da faixa do site");
 });
+
+// B-MARCA-LOGIN-SIDEBAR (fatia S1) — as guardas de arquivo da sidebar.
+//   T-S9  cor só por token: nenhum hexadecimal (nem rgb/rgba/hsl) em `components/shell/Sidebar.tsx` nem em
+//         `layouts/AppShell.tsx`;
+//   T-S15 a sidebar e o fundo do shell ficam em GRAFITE nas 3 cores (E3.r1.3): em `marca.css`, nenhuma regra das classes do
+//         shell e da sidebar (`.ps-palco`, `.ps-shell`, `.ps-sb`, `.ps-sb__*`, `.ps-conteudo`) lê um dos 7 tokens que trocam
+//         por `data-tema`; e em `tokens.css` nenhum `--ps-sb-*` é redefinido dentro de `:root[data-tema=…]`. Os tokens que
+//         essas classes leem existem no `:root`.
+
+/** Os 7 tokens que os blocos `:root[data-tema=…]` trocam, medidos na `main` da S1 (E3.r1.3). */
+const TOKENS_QUE_TROCAM = ["--ps-grafite", "--ps-grafite-fundo", "--ps-painel", "--ps-painel-texto", "--ps-brasa", "--ps-cartao-borda", "--ps-cartao-sombra"];
+const SHELL_SELECTOR = /\.ps-(?:palco|shell|sb|conteudo)(?![a-z-])|\.ps-sb__/;
+
+/** As regras de primeiro nível do CSS (seletor e corpo), sem comentário; `@supports`/`@media` entram com o corpo interno. */
+function rulesOf(css: string): Array<{ readonly selector: string; readonly body: string }> {
+  const bare = css.replace(/\/\*[\s\S]*?\*\//g, "");
+  const rules: Array<{ selector: string; body: string }> = [];
+  for (const match of bare.matchAll(/([^{}]+)\{([^{}]*)\}/g)) rules.push({ selector: match[1].trim(), body: match[2] });
+  return rules;
+}
+
+test("T-S9 guarda de cor: nenhum hexadecimal nem rgb/hsl solto no Sidebar.tsx nem no AppShell.tsx", () => {
+  const COLOR_LITERAL = /#[0-9a-f]{3,8}\b|\b(?:rgba?|hsla?)\(/gi;
+  for (const file of ["components/shell/Sidebar.tsx", "layouts/AppShell.tsx"]) {
+    const hits = withoutComments(read(file)).match(COLOR_LITERAL) ?? [];
+    assert.deepEqual(hits, [], `${file}: cor escrita solta`);
+  }
+});
+
+test("T-S15 a sidebar e o shell só leem tokens fixos: nenhum dos 7 tokens que trocam, e nenhum --ps-sb-* num bloco data-tema", () => {
+  const marca = read("styles/marca.css");
+  const shellRules = rulesOf(marca).filter((rule) => SHELL_SELECTOR.test(rule.selector));
+  assert.ok(shellRules.length >= 30, `regras do shell e da sidebar em marca.css: ${shellRules.length}`);
+  const root = tokensOf(read("styles/tokens/tokens.css"), ":root");
+  for (const rule of shellRules) {
+    for (const token of TOKENS_QUE_TROCAM) {
+      assert.doesNotMatch(rule.body, new RegExp(String.raw`var\(\s*${token}\s*[,)]`), `${rule.selector} lê ${token}, que troca com a cor do sistema`);
+    }
+    for (const match of rule.body.matchAll(/var\(\s*(--[a-z0-9-]+)/g)) {
+      if (match[1].startsWith("--ps-")) assert.ok(root.has(match[1]), `${rule.selector}: ${match[1]} não existe no :root do tokens.css`);
+    }
+  }
+  // O fundo do shell e o anel do ponto leem os tokens fixos de apoio.
+  const body = (selector: string) => shellRules.filter((rule) => rule.selector.split(",").map((part) => part.trim()).includes(selector)).map((rule) => rule.body).join(";");
+  assert.match(body(".ps-shell"), /background:\s*var\(--ps-sb-fundo-shell\)/, "o fundo do shell é o token fixo");
+  assert.match(body(".ps-sb__avatar::after"), /var\(--ps-sb-anel-ponto\)/, "o anel do ponto é o token fixo");
+  assert.equal(root.get("--ps-sb-fundo-shell"), root.get("--ps-painel"), "o fundo fixo vale o degradê grafite de hoje");
+  assert.equal(root.get("--ps-sb-anel-ponto"), root.get("--ps-grafite"), "o anel fixo vale o grafite de hoje");
+  // Nenhum --ps-sb-* troca por data-tema.
+  const css = read("styles/tokens/tokens.css");
+  const bare = css.replace(/\/\*[\s\S]*?\*\//g, "");
+  const themed = [...bare.matchAll(/:root\[data-tema=[^\]]+\]\s*\{([^}]*)\}/g)].map((match) => match[1]).join("\n");
+  assert.ok(themed.length > 0, "os blocos data-tema existem");
+  assert.doesNotMatch(themed, /--ps-sb-/, "nenhum --ps-sb-* dentro de :root[data-tema=…]");
+  assert.doesNotMatch(themed, /--ps-conteudo-/, "nenhum --ps-conteudo-* dentro de :root[data-tema=…]");
+});
+
+// M-01 da revisão rev-663 — a linha da organização (`.ps-sb__org`, 11 px) é TEXTO e precisa de 4,5:1 no pior trecho do
+// vidro. Com `--ps-sb-rotulo` (branco a 80%) ela media 3,51:1; ela passa a ler o branco cheio de `--ps-sb-texto-forte`.
+// `--ps-sb-rotulo` não muda: os rótulos de grupo e o perfil continuam nele.
+test("T-S16 a linha da organização lê --ps-sb-texto-forte, opaco, e não o branco a 80% de --ps-sb-rotulo (M-01)", () => {
+  const rules = rulesOf(read("styles/marca.css")).filter((rule) => rule.selector.split(",").map((part) => part.trim()).includes(".ps-sb__org"));
+  assert.ok(rules.length > 0, "a regra .ps-sb__org existe");
+  const body = rules.map((rule) => rule.body).join(";");
+  assert.match(body, /(?:^|;|\s)color:\s*var\(--ps-sb-texto-forte\)/, "a cor da linha da organização é --ps-sb-texto-forte");
+  assert.doesNotMatch(body, /var\(--ps-sb-rotulo\)/, "a linha da organização não lê o branco a 80%");
+  const root = tokensOf(read("styles/tokens/tokens.css"), ":root");
+  assert.equal(root.get("--ps-sb-texto-forte"), "#ffffff", "o token é branco opaco");
+  assert.equal(root.get("--ps-sb-rotulo"), "rgba(255,255,255,.80)", "--ps-sb-rotulo não mudou");
+});

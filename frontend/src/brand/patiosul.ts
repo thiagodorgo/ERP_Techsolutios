@@ -11,3 +11,8 @@ export const PATIOSUL_LOGO_ALT = "Pátio Sul Brasil";
 
 export const PATIOSUL_LOGO_LOGIN = new URL("./patiosul-logo-login.png", import.meta.url).href;
 export const PATIOSUL_LOGO_LOGIN_ESCURO = new URL("./patiosul-logo-login-escuro.png", import.meta.url).href;
+
+// B-MARCA-LOGIN-SIDEBAR (fatia S1) — o ícone do trilho da sidebar: 192 × 192, transparente, sem domínio (seção 4.2 do
+// plano); é o mesmo PNG que a referência aprovada embute (docs/claude-code-handoff/screen-refs/sidebar-patiosul.reference.html).
+export const PATIOSUL_MARCA_CURTA = "Pátio Sul";
+export const PATIOSUL_ICONE = new URL("./patiosul-icone.png", import.meta.url).href;
