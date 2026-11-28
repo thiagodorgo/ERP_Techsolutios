@@ -41,7 +41,7 @@ export function OrganizationActionBar({ organization, permissions, actionsAllowe
 }
 
 export function OrganizationSetupMissing({ organization, permissions, actionsAllowed, onAction }: OrganizationActionsProps) {
-  if (organization.setup.complete || organization.setup.missing.length === 0) return null;
+  if (organization.system || organization.setup.complete || organization.setup.missing.length === 0) return null;
   const can = (permission: string) => permissions.includes(permission);
   const canCompleteBilling = can("platform:billing:manage") && can("platform:billing:read");
   return <section className="platform-organizations__setup-missing" aria-label="Cadastro incompleto">

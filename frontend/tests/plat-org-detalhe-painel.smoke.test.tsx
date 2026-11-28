@@ -104,6 +104,22 @@ test("FS3 organização de sistema não oferece ações", () => {
   assert.doesNotMatch(html, /Editar nome|Suspender|Reativar|Criar administrador|Concluir cadastro/);
 });
 
+test("A-01 organização de sistema nunca aparece com cadastro incompleto", () => {
+  const systemIncomplete = { ...ORGANIZATION_SYSTEM, setup: { complete: false, missing: ["plan", "profile"] as const } };
+  const list = renderToString(<MemoryRouter><PlatformTenantsView rows={composePlatformOrganizations([systemIncomplete], overview)} /></MemoryRouter>);
+  const panel = renderToString(
+    <MemoryRouter>
+      <OrganizationDetailPanelView
+        organization={systemIncomplete}
+        data={{ detail: { ...DETAIL_A, id: systemIncomplete.id, name: systemIncomplete.name }, source: "api", forbidden: false, notFound: false }}
+        permissions={["platform:billing:manage", "platform:billing:read"]}
+      />
+    </MemoryRouter>,
+  );
+  assert.doesNotMatch(list, /title="Cadastro incompleto"|>incompleto</i);
+  assert.doesNotMatch(panel, /aria-label="Cadastro incompleto"|<h3>Cadastro incompleto<\/h3>/);
+});
+
 test("FP1 linha aberta mantém o detalhe imediatamente abaixo", () => {
   const rows = composePlatformOrganizations([ORGANIZATION_A], overview);
   const html = renderToString(<MemoryRouter><PlatformTenantsView rows={rows} expandedId={ORGANIZATION_A.id} renderDetail={() => <div>PAINEL-REAL</div>} /></MemoryRouter>);
