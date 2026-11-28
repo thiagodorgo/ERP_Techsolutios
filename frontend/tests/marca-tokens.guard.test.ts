@@ -192,3 +192,17 @@ test("T-S15 a sidebar e o shell só leem tokens fixos: nenhum dos 7 tokens que t
   assert.doesNotMatch(themed, /--ps-sb-/, "nenhum --ps-sb-* dentro de :root[data-tema=…]");
   assert.doesNotMatch(themed, /--ps-conteudo-/, "nenhum --ps-conteudo-* dentro de :root[data-tema=…]");
 });
+
+// M-01 da revisão rev-663 — a linha da organização (`.ps-sb__org`, 11 px) é TEXTO e precisa de 4,5:1 no pior trecho do
+// vidro. Com `--ps-sb-rotulo` (branco a 80%) ela media 3,51:1; ela passa a ler o branco cheio de `--ps-sb-texto-forte`.
+// `--ps-sb-rotulo` não muda: os rótulos de grupo e o perfil continuam nele.
+test("T-S16 a linha da organização lê --ps-sb-texto-forte, opaco, e não o branco a 80% de --ps-sb-rotulo (M-01)", () => {
+  const rules = rulesOf(read("styles/marca.css")).filter((rule) => rule.selector.split(",").map((part) => part.trim()).includes(".ps-sb__org"));
+  assert.ok(rules.length > 0, "a regra .ps-sb__org existe");
+  const body = rules.map((rule) => rule.body).join(";");
+  assert.match(body, /(?:^|;|\s)color:\s*var\(--ps-sb-texto-forte\)/, "a cor da linha da organização é --ps-sb-texto-forte");
+  assert.doesNotMatch(body, /var\(--ps-sb-rotulo\)/, "a linha da organização não lê o branco a 80%");
+  const root = tokensOf(read("styles/tokens/tokens.css"), ":root");
+  assert.equal(root.get("--ps-sb-texto-forte"), "#ffffff", "o token é branco opaco");
+  assert.equal(root.get("--ps-sb-rotulo"), "rgba(255,255,255,.80)", "--ps-sb-rotulo não mudou");
+});

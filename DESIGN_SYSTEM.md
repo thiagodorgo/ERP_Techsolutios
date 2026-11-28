@@ -77,7 +77,7 @@ a referência do login é `docs/claude-code-handoff/screen-refs/login-patiosul.r
 | `--ps-perigo`, `--ps-perigo-fundo`, `--ps-perigo-borda` | `#B42318`, `#FDECEA`, `#E9B8B0` | faixa de erro do login |
 | `--ps-sb-vidro` | degradê vertical de `rgba(78,82,82,.66)` a `rgba(36,39,39,.78)`, com desfoque de 18 px | o vidro da sidebar |
 | `--ps-sb-solido` | `#34383A` | a sidebar sem vidro (navegador sem `backdrop-filter`) |
-| `--ps-sb-texto` e `--ps-sb-texto-forte` | `#DCDCD8` e `#FFFFFF` | item; item sob o mouse e nome |
+| `--ps-sb-texto` e `--ps-sb-texto-forte` | `#DCDCD8` e `#FFFFFF` | item; item sob o mouse, nome e linha da organização (texto de 11 px: o branco a 80% media 3,51 para 1 no pior trecho do vidro, M-01) |
 | `--ps-sb-rotulo` | `rgba(255,255,255,.80)` | rótulo de grupo, como TEXTO |
 | `--ps-sb-contador` | `#BF0000` | FUNDO da pílula do contador, com número branco (6,53 para 1) |
 | `--ps-sb-ok` | `#5BD66B` | ponto "tudo no ar", elemento gráfico |
