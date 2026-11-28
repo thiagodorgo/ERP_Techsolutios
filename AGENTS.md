@@ -678,6 +678,35 @@ Norma permanente (não só de uma rodada). Substitui, onde aplicável, a aprova�
    do dono e continua até ele dizer outra coisa. **Nenhum texto antigo foi apagado** (§A2): todos continuam escritos
    e voltam a valer inteiros, sem outra mudança, se o dono desfizer estas decisões.
 
+   **A ESCADA DE MODELOS E DE ESFORÇO (decisão do dono, 2026-11-28, recebida depois das 16:21:12 —
+   `D-DONO-2811-ESCADA-MODELOS-ESFORCO`).** Nas palavras do dono (fala literal, com os erros de digitação): *"Você só vai usar o Qwen4 max em demanda pontuais e de extrema gravidade semelhante e na mesma categoria do fable, o uso normal eh o 3.8 medium, com um pouco mais de demanda usa o 3.8 max, ainda mais demanda aciona o 4 medium e depois o 4 max. documente isso, o codex e o claude vao fucionar assim tambem"*. A hora é a medida no registro do orquestrador. **Sobe-se um degrau SÓ quando o de baixo não basta, e a subida se DECLARA** no lançamento e no registro: quem roda num degrau **não sobe sozinho** — se a tarefa pedir mais, grava e para.
+
+   | Degrau | Qwen | Codex | Claude |
+   |---|---|---|---|
+   | **1. uso normal** | Qwen 3.8, esforço médio | Sol, esforço médio | Opus, esforço médio |
+   | **2. um pouco mais de demanda** | Qwen 3.8, esforço máximo | Sol, esforço máximo | Opus, esforço máximo |
+   | **3. ainda mais demanda** | Qwen 4, esforço médio | Astra, esforço médio | Fable, esforço médio |
+   | **4. extrema gravidade, pontual** | Qwen 4, esforço máximo | Astra, esforço máximo | Fable, esforço máximo |
+
+   **Leituras do orquestrador, declaradas como tal (§A6), que o dono pode desfazer:** (1) **"max" é o ESFORÇO**, não
+   o modelo — os dois Qwen se chamam Max, e a fala alterna modelo e esforço (medium e max em cada um dos dois); é o
+   maior nível que o modelo e o lançador aceitam. **Hoje o lançador aceita até `high`**, e o Qwen 3.8 documenta
+   `xhigh` como o máximo dele: **aceitar o `xhigh` é um ajuste técnico do lançador, a fazer**; (2) **as colunas do
+   Codex e do Claude são o mapeamento que o dono mandou** (*"o codex e o claude vao fucionar assim tambem"*), com o
+   **Astra** no lugar do Qwen 4 e o **Fable** no topo do Claude; (3) **os degraus 3 e 4 são os "modelos de topo"**
+   da decisão das 15:10 (`D-DONO-2811-TOPO-SO-ALTA-GRAVIDADE-E-ESFORCO`), e o **degrau 4 é a "extrema gravidade"**
+   dela — perda de dado, vazamento entre organizações, permissão quebrada, dinheiro errado.
+
+   **ESTA DECISÃO REFINA A `D-DONO-2811-TOPO-SO-ALTA-GRAVIDADE-E-ESFORCO` E RESOLVE O CARTÃO `qwen-modelo`.** Ela **não revoga nada** da
+   `D-DONO-2811-TOPO-SO-ALTA-GRAVIDADE-E-ESFORCO`: dá a **ordem de subida** que ela não detalhava, com o **nível
+   menor em esforço médio como degrau 1** e o **topo nos degraus 3 e 4**. E **resolve o cartão `qwen-modelo`** — o
+   **"qwen4" clicado às 15:15:42 de 28/11 NÃO é o padrão**: o padrão é o degrau 1, e o Qwen 4 entra **só pelos
+   degraus 3 e 4, na ordem**, o que confirma com a ordem escrita a `D-DONO-2711-QWEN-38-PADRAO` (*"o 4 max so para
+   tarefas extremas, usar o 3.8 max no geral"*). **A escada de FALLBACK do item 6-bis é outra coisa e continua
+   inteira** — esta é a escada de **subida por demanda**. O que já estava rodando termina como foi lançado,
+   declarado. **Nenhum texto antigo foi apagado** (§A2): se o dono desfizer esta decisão, o parágrafo acima volta a
+   valer inteiro, sem outra mudança.
+
    **Gemini, pelo Antigravity** (declaração do dono, 2026-10-13, `D-GEMINI-PRO-NIVEL-CODEX`; e decisão do dono,
    2026-10-14, `D-GEMINI-SEGUNDO-REVISOR`): o **Gemini Pro** equivale ao nível menor e entra pela assinatura ou, desde 2026-10-17, pela **API paga com
    teto em dólar por tarefa autorizado pelo dono** (`D-GEMINI-PRO-API-TETO`). **Leitura do orquestrador, declarada (§A6):** o **Gemini Flash** fica abaixo do nível menor e não
