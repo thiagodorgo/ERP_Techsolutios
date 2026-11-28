@@ -136,3 +136,48 @@
   --ps-painel: linear-gradient(155deg, #1C1C1C 0%, #0E0E0E 45%, #000000 100%);
   --ps-cartao-sombra: 0 12px 34px rgba(0, 0, 0, .60);
 }
+
+/* B-MARCA-LOGIN-SIDEBAR (fatia S1) — tokens da sidebar e do shell da organização (DESIGN_SYSTEM.md, seção "Marca Pátio Sul
+   ERP", tabela da sidebar). SÓ ACRÉSCIMO e SÓ AQUI: nenhum `--ps-sb-*` entra num bloco `:root[data-tema=…]`, porque a
+   sidebar e o fundo do shell ficam em grafite nas 3 cores do sistema até as aparências Branca e Preta da sidebar serem
+   aprovadas (E3.r1.3, `P-MARCA-SIDEBAR-BRANCA-PRETA`). Os valores são os da referência aprovada
+   (docs/claude-code-handoff/screen-refs/sidebar-patiosul.reference.html). */
+:root {
+  /* plano 4.1, com a Emenda 2 (E2.4) */
+  --ps-sb-vidro: linear-gradient(180deg, rgba(78, 82, 82, .66), rgba(36, 39, 39, .78));
+  --ps-sb-desfoque: blur(18px) saturate(140%);
+  --ps-sb-solido: #34383A;
+  --ps-sb-texto: #DCDCD8;
+  --ps-sb-texto-forte: #FFFFFF;
+  --ps-sb-rotulo: rgba(255, 255, 255, .80);
+  --ps-sb-contador: #BF0000;
+  --ps-sb-ok: #5BD66B;
+  --ps-sb-ativo-fundo: #FDC300;
+  --ps-sb-ativo-texto: #1A1A1A;
+  /* fixos nas 3 cores: o fundo do shell (o degradê grafite de hoje) e o anel do ponto do avatar (E3.r1.3) */
+  --ps-sb-fundo-shell: linear-gradient(155deg, #6F7373 0%, #4C5050 45%, #2B2E2E 100%);
+  --ps-sb-anel-ponto: #3A3E3E;
+  /* apoio: os literais da maquete aprovada, como a referência os lista */
+  --ps-sb-brasa: radial-gradient(42% 60% at 6% 100%, rgba(184, 64, 30, .45), rgba(184, 64, 30, 0) 70%);
+  --ps-sb-borda: rgba(255, 255, 255, .11);
+  --ps-sb-sombra: inset 0 1px 0 rgba(255, 255, 255, .09), 0 18px 40px rgba(0, 0, 0, .35);
+  --ps-sb-fio: rgba(255, 255, 255, .09);
+  --ps-sb-realce: rgba(255, 255, 255, .06);
+  --ps-sb-realce-hover: rgba(255, 255, 255, .08);
+  --ps-sb-btn-borda: rgba(255, 255, 255, .13);
+  --ps-sb-btn-hover: rgba(255, 255, 255, .13);
+  --ps-sb-btn-icone: #E9E9E6;
+  --ps-sb-marca-fundo: rgba(0, 0, 0, .28);
+  --ps-sb-marca-borda: rgba(255, 255, 255, .10);
+  --ps-sb-campo-fundo: rgba(0, 0, 0, .24);
+  --ps-sb-campo-texto: rgba(255, 255, 255, .60);
+  --ps-sb-campo-hover: rgba(255, 255, 255, .20);
+  --ps-sb-kbd-borda: rgba(255, 255, 255, .20);
+  --ps-sb-kbd-texto: rgba(255, 255, 255, .62);
+  --ps-sb-traco: rgba(255, 255, 255, .16);
+  --ps-sb-rolagem: rgba(255, 255, 255, .20);
+  --ps-sb-borda-botao: #F4F4F2;
+  --ps-sb-borda-botao-sombra: 0 2px 8px rgba(0, 0, 0, .35);
+  --ps-conteudo-fundo: #F7F7F5;
+  --ps-conteudo-sombra: 0 18px 40px rgba(0, 0, 0, .25);
+}
