@@ -1,8 +1,9 @@
-import { Bell, ChevronDown, ChevronRight, LogOut, Package, Search } from "lucide-react";
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { NavLink, Navigate, Outlet, useLocation, useNavigate } from "react-router-dom";
+import { Navigate, Outlet, useLocation, useNavigate } from "react-router-dom";
 
+import { PATIOSUL_MARCA_CURTA } from "../brand/patiosul";
 import { CommandPalette, useCommandPalette } from "../components/command-palette";
+import { Sidebar, activeSidebarPath, type SidebarCount } from "../components/shell";
 import { AppearanceMenu } from "../modules/appearance";
 import { useGroupPanelMenuScope } from "../modules/group-panel/useGroupPanelMenuScope";
 import { useNavigationMenu } from "../modules/navigation/useNavigationMenu";
@@ -11,20 +12,12 @@ import { listAllPendingApprovals } from "../modules/work-orders/approval.service
 import { useAuth } from "../providers/AuthProvider";
 import { usePermissions } from "../providers/PermissionProvider";
 import { useTenantContext } from "../providers/TenantProvider";
-import { ROLE_SUBTITLE, buildSidebarNav, computeHiddenNavPaths, currentNavTitle, roleKindFor } from "./appSidebarNav";
+import { ROLE_SUBTITLE, buildSidebarNav, computeHiddenNavPaths, roleKindFor } from "./appSidebarNav";
 
-const NAVY = "#0D1B2A";
-const ACTIVE = "#2563EB";
-const NAV_IDLE = "#9FB4CC";
-const GROUP_LABEL = "#41607A";
-// Mesmo gatilho do "Recolher menu" do topo da barra (28 px, fundo translúcido).
-const APPEARANCE_TRIGGER_STYLE = { width: 28, height: 28, borderRadius: 8, background: "rgba(255,255,255,.06)", border: "none", display: "flex", alignItems: "center", justifyContent: "center", cursor: "pointer", flexShrink: 0, color: NAV_IDLE, padding: 0 } as const;
-
-function initials(name?: string): string {
-  if (!name) return "RS";
-  const parts = name.trim().split(/\s+/);
-  return ((parts[0]?.[0] ?? "") + (parts[1]?.[0] ?? "")).toUpperCase() || "RS";
-}
+// B-MARCA-LOGIN-SIDEBAR (fatia S1) — o shell da organização com a sidebar da marca Pátio Sul ERP (components/shell/Sidebar),
+// no modelo aprovado (docs/claude-code-handoff/screen-refs/sidebar-patiosul.reference.html). Sem barra de cima (sb-04): a busca
+// e o sino ficam na sidebar. Continuam exatamente como estavam: as três guardas, o cálculo do menu, as leituras dos dois
+// contadores, a paleta de comandos e a ação de sair (limpar a organização, sair e ir para /login, nessa ordem).
 
 export function AppShell() {
   const { isAuthenticated, isLoading, session, signOut } = useAuth();
@@ -127,139 +120,40 @@ export function AppShell() {
   if (!isAuthenticated) return <Navigate to="/login" replace />;
   if (!activeContext) return <Navigate to="/select-context" replace />;
 
-  const userName = session?.user?.name ?? "Rafael Souza";
   const orgName = activeContext.tenantName ?? activeContext.tenantId ?? "Organização";
-  const sidebarWidth = collapsed ? 74 : 236;
+  // Contadores REAIS por rota: Notificações = não lidas (F10); Aprovações = pendências da organização (F11). Zero não aparece.
+  const counts: Record<string, SidebarCount> = {
+    "/notifications": { value: unread, unit: "não lidas" },
+    "/approvals": { value: pendingApprovals, unit: "pendentes" },
+  };
 
   return (
-    <div style={{ height: "100vh", display: "flex", background: "#F1F5F9" }}>
-      {/* SIDEBAR */}
-      <aside style={{ width: sidebarWidth, flexShrink: 0, background: NAVY, display: "flex", flexDirection: "column", borderRight: "1px solid rgba(255,255,255,.06)", transition: "width .16s ease" }}>
-        <div style={{ padding: "16px 14px", display: "flex", alignItems: "center", justifyContent: collapsed ? "center" : "space-between", gap: 12, borderBottom: "1px solid rgba(255,255,255,.06)" }}>
-          {collapsed ? (
-            // Colapsada — espelha `.logo-toggle` do protótipo (ERP Web.dc.html:37-41): o LOGO É o botão de
-            // expandir. Um ÚNICO elemento (não o ícone + um botão de 28px sobrepostos em 74px, que era o bug do
-            // "botão atrás do ícone"). No hover, o ícone-logo some e aparece a seta de expandir.
-            <button
-              type="button"
-              title="Expandir menu"
-              aria-label="Expandir menu"
-              onClick={() => setCollapsed(false)}
-              className="sidebar-logo-toggle"
-              style={{ width: 36, height: 36, borderRadius: 10, border: "1px solid #33475B", background: "transparent", display: "flex", alignItems: "center", justifyContent: "center", cursor: "pointer", flexShrink: 0, padding: 0 }}
-            >
-              {/* colapsado = cinza (#E2E8F0), como o protótipo (expandido é verde #7BE084) */}
-              <svg className="ic-logo" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#E2E8F0" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
-                <path d="M12 21V11" /><path d="M12 11c-4 0-7-2.6-7.8-6.4C8 4 11 6 12 9.6" /><path d="M12 9.6C13 6 16 4 19.8 4.6 19 8.4 16 11 12 11" />
-              </svg>
-              <ChevronRight className="ic-back" size={16} style={{ color: "#E2E8F0" }} />
-            </button>
-          ) : (
-            <>
-              <div style={{ display: "flex", alignItems: "center", gap: 10, minWidth: 0 }}>
-                <div style={{ width: 34, height: 34, borderRadius: 10, border: "1px solid #33475B", display: "flex", alignItems: "center", justifyContent: "center", flexShrink: 0 }}>
-                  <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#7BE084" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
-                    <path d="M12 21V11" /><path d="M12 11c-4 0-7-2.6-7.8-6.4C8 4 11 6 12 9.6" /><path d="M12 9.6C13 6 16 4 19.8 4.6 19 8.4 16 11 12 11" />
-                  </svg>
-                </div>
-                <div style={{ lineHeight: 1.15, whiteSpace: "nowrap" }}>
-                  <div style={{ fontSize: 14, fontWeight: 800, color: "#fff" }}>TechSolutions</div>
-                  <div style={{ fontSize: 10, color: "#5E8C86", fontWeight: 600, letterSpacing: ".12em" }}>PLATAFORMA ERP</div>
-                </div>
-              </div>
-              <button type="button" title="Recolher menu" aria-label="Recolher menu" onClick={() => setCollapsed((c) => !c)} style={{ width: 28, height: 28, borderRadius: 8, background: "rgba(255,255,255,.06)", border: "none", display: "flex", alignItems: "center", justifyContent: "center", cursor: "pointer", flexShrink: 0, color: NAV_IDLE }}>
-                <ChevronDown size={15} style={{ transform: "rotate(90deg)" }} />
-              </button>
-            </>
-          )}
-        </div>
-
-        <nav style={{ flex: 1, minHeight: 0, overflowY: "auto", padding: 12 }}>
-          {nav.map((group) => (
-            <div key={group.label} style={{ marginBottom: 6 }}>
-              {!collapsed ? (
-                <div style={{ fontSize: 10, fontWeight: 700, letterSpacing: ".1em", color: GROUP_LABEL, padding: "14px 10px 7px", whiteSpace: "nowrap" }}>{group.label}</div>
-              ) : (
-                <div style={{ height: 12 }} />
-              )}
-              {group.items.map((item) => {
-                // Badges REAIS por rota: Notificações = não lidas (F10); Aprovações = pendências
-                // do tenant (F11). Demais itens sem badge (nunca literal — mata P-011).
-                const badgeValue =
-                  item.path === "/notifications" ? unread : item.path === "/approvals" ? pendingApprovals : 0;
-                return (
-                  <NavLink
-                    key={item.path}
-                    to={item.path}
-                    title={collapsed ? item.label : undefined}
-                    style={({ isActive }) => ({
-                      display: "flex",
-                      alignItems: "center",
-                      gap: 11,
-                      padding: "9px 11px",
-                      borderRadius: 9,
-                      marginBottom: 2,
-                      textDecoration: "none",
-                      justifyContent: collapsed ? "center" : "flex-start",
-                      background: isActive ? ACTIVE : "transparent",
-                      color: isActive ? "#fff" : NAV_IDLE,
-                      fontWeight: isActive ? 700 : 600,
-                    })}
-                  >
-                    <item.icon size={18} style={{ flexShrink: 0 }} />
-                    {!collapsed ? <span style={{ fontSize: 13.5, flex: 1 }}>{item.label}</span> : null}
-                    {!collapsed && badgeValue ? (
-                      <span style={{ minWidth: 18, height: 18, padding: "0 5px", borderRadius: 99, background: "#EF4444", color: "#fff", fontSize: 10.5, fontWeight: 800, display: "flex", alignItems: "center", justifyContent: "center" }}>{badgeValue > 99 ? "99+" : badgeValue}</span>
-                    ) : null}
-                  </NavLink>
-                );
-              })}
-            </div>
-          ))}
-        </nav>
-
-        <div style={{ flexShrink: 0, padding: 12, borderTop: "1px solid rgba(255,255,255,.06)", display: "flex", flexDirection: collapsed ? "column" : "row", alignItems: "center", gap: 10 }}>
-          <div style={{ width: 34, height: 34, borderRadius: "50%", background: "#1E3A5F", display: "flex", alignItems: "center", justifyContent: "center", color: "#9DC3E6", fontSize: 12, fontWeight: 800, flexShrink: 0 }}>{initials(userName)}</div>
-          {collapsed ? <AppearanceMenu triggerStyle={APPEARANCE_TRIGGER_STYLE} /> : null}
-          {!collapsed ? (
-            <>
-              <div style={{ flex: 1, minWidth: 0 }}>
-                <div style={{ fontSize: 12.5, fontWeight: 700, color: "#fff", whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>{userName}</div>
-                <div style={{ fontSize: 10.5, color: "#5B7A96", whiteSpace: "nowrap" }}>{ROLE_SUBTITLE[roleKind]}</div>
-              </div>
-              {/* B-APARENCIA-USUARIO — a aparência pessoal de cada tela fica no menu do usuário (D-APARENCIA-RESPOSTAS (c)), para todo papel. */}
-              <AppearanceMenu triggerStyle={APPEARANCE_TRIGGER_STYLE} />
-              <button type="button" aria-label="Sair" onClick={() => { clearContext(); signOut(); navigate("/login", { replace: true }); }} style={{ background: "none", border: "none", color: GROUP_LABEL, cursor: "pointer", display: "flex", flexShrink: 0 }}>
-                <LogOut size={16} />
-              </button>
-            </>
-          ) : null}
-        </div>
-      </aside>
-
-      {/* MAIN */}
-      <div style={{ flex: 1, minWidth: 0, display: "flex", flexDirection: "column", background: "#F1F5F9" }}>
-        <header style={{ flexShrink: 0, height: 60, background: "#fff", borderBottom: "1px solid #E2E8F0", display: "flex", alignItems: "center", justifyContent: "space-between", padding: "0 24px" }}>
-          <div style={{ fontSize: 17, fontWeight: 800, color: "#0F172A" }}>{currentNavTitle(nav, location.pathname)}</div>
-          <div style={{ display: "flex", alignItems: "center", gap: 14 }}>
-            <button type="button" onClick={openPalette} aria-label="Abrir busca de páginas (Ctrl+K)" style={{ display: "flex", alignItems: "center", gap: 9, width: 280, padding: "8px 13px", background: "#F1F5F9", borderRadius: 10, border: "none", cursor: "pointer", textAlign: "left" }}>
-              <Search size={16} style={{ color: "#94A3B8" }} />
-              <span style={{ fontSize: 13, color: "#94A3B8", flex: 1 }}>Buscar pedidos, itens, clientes…</span>
-              <span className="command-kbd" aria-hidden>Ctrl K</span>
-            </button>
-            <div style={{ display: "flex", alignItems: "center", gap: 7, padding: "7px 11px", border: "1px solid #E2E8F0", borderRadius: 10, cursor: "pointer" }}>
-              <Package size={15} style={{ color: "#64748B" }} />
-              <span style={{ fontSize: 12.5, fontWeight: 700, color: "#334155", whiteSpace: "nowrap", maxWidth: 160, overflow: "hidden", textOverflow: "ellipsis" }}>{orgName}</span>
-              <ChevronDown size={14} style={{ color: "#94A3B8" }} />
-            </div>
-            <div style={{ position: "relative", width: 38, height: 38, borderRadius: 10, background: "#F1F5F9", display: "flex", alignItems: "center", justifyContent: "center", color: "#475569", cursor: "pointer" }}>
-              <Bell size={18} />
-              {unread > 0 ? <span style={{ position: "absolute", top: 6, right: 7, width: 8, height: 8, borderRadius: "50%", background: "#EF4444", border: "1.5px solid #fff" }} /> : null}
-            </div>
+    <div className="ps-palco">
+      <div className="ps-shell">
+        <Sidebar
+          navLabel="Menu principal"
+          brand={PATIOSUL_MARCA_CURTA}
+          organizationName={orgName}
+          groups={nav}
+          activePath={activeSidebarPath(nav, location.pathname, location.search)}
+          counts={counts}
+          userName={session?.user?.name}
+          roleLabel={ROLE_SUBTITLE[roleKind]}
+          collapsed={collapsed}
+          onToggleCollapsed={() => setCollapsed((value) => !value)}
+          onSignOut={() => {
+            clearContext();
+            signOut();
+            navigate("/login", { replace: true });
+          }}
+          onOpenSearch={openPalette}
+          bell={notificationContext ? { href: "/notifications", unread } : null}
+          appearance={<AppearanceMenu />}
+        />
+        <div className="ps-conteudo">
+          <div className="scrl ps-conteudo__rolagem">
+            <Outlet />
           </div>
-        </header>
-        <div className="scrl" style={{ flex: 1, minHeight: 0, overflowY: "auto", padding: 24 }}>
-          <Outlet />
         </div>
       </div>
 
