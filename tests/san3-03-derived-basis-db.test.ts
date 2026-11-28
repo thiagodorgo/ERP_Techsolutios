@@ -195,10 +195,15 @@ if (!connectionString) {
   test("T-STO-db-8 · a evidência pesa pelo created_at, como os anexos, mesmo guardada depois do período", async () => withFixture(async (ctx) => {
     const depois = new Date(ctx.periodEnd.getTime() + 1);
     const fimDepois = new Date(Date.UTC(depois.getUTCFullYear(), depois.getUTCMonth() + 1, 0, 23, 59, 59, 999));
+    // §E2.8 item 1 (C2-Q4-01) — a hora do aparelho (`local_created_at`) cai num mês DIFERENTE do
+    // `created_at` nas duas evidências, em direções opostas: relógio adiantado na que pesa neste
+    // período e atrasado na que pesa no seguinte. O rateio usa o registro no servidor: trocando o
+    // filtro por `local_created_at`, as duas somas mudam (3900 e 3940) e o caso fica vermelho.
+    const horaDoAparelhoFutura = new Date(fimDepois.getTime() + 1);
     await ctx.client.attachment.create({ data: { ...genericAttachment(ctx.tenantA, 3_000, ctx.periodStart), uploaded_at: depois } });
     await ctx.client.attachment.create({ data: genericAttachment(ctx.tenantA, 40, depois) });
-    await ctx.client.mobileEvidence.create({ data: storedEvidence(ctx, 5_000, ctx.periodStart, depois) });
-    await ctx.client.mobileEvidence.create({ data: storedEvidence(ctx, 900, depois, depois) });
+    await ctx.client.mobileEvidence.create({ data: storedEvidence(ctx, 5_000, ctx.periodStart, depois, horaDoAparelhoFutura) });
+    await ctx.client.mobileEvidence.create({ data: storedEvidence(ctx, 900, depois, depois, ctx.periodStart) });
     const noPeriodo = await ctx.repository.sumUsageBasis(ctx.periodStart, ctx.periodEnd, [ctx.tenantA]);
     assert.deepEqual(storage(noPeriodo), { [ctx.tenantA]: 8_000 });
     const noSeguinte = await ctx.repository.sumUsageBasis(depois, fimDepois, [ctx.tenantA]);
@@ -305,7 +310,7 @@ function damageAttachment(ctx: Context, sizeBytes: number | null) {
   return { tenant_id: ctx.tenantA, damage_id: ctx.damage, file_url: "memory://damage", size_bytes: sizeBytes, metadata: {}, created_at: ctx.periodStart };
 }
 
-function storedEvidence(ctx: Context, sizeBytes: number, createdAt: Date, storedAt: Date) {
+function storedEvidence(ctx: Context, sizeBytes: number, createdAt: Date, storedAt: Date, localCreatedAt: Date = createdAt) {
   return {
     tenant_id: ctx.tenantA,
     actor_user_id: ctx.userA,
@@ -315,7 +320,7 @@ function storedEvidence(ctx: Context, sizeBytes: number, createdAt: Date, stored
     kind: "photo",
     metadata: {},
     fingerprint_sha256: "a".repeat(64),
-    local_created_at: createdAt,
+    local_created_at: localCreatedAt,
     file_status: "stored",
     file_id: crypto.randomUUID(),
     storage_provider: "local",
