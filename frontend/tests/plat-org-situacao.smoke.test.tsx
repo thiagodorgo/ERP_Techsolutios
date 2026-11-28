@@ -100,10 +100,12 @@ test("AD1 organização suspensa mantém Criar administrador desligado e o cliqu
   await page.unmount();
 });
 
-test("AD1-b ativa com administrador mantém a ação e AD1-c sistema não oferece", () => {
+test("AD1-b ativa com administrador não oferece o botão; sem administrador oferece ligado; AD1-c sistema não oferece", () => {
   const active = renderToString(<MemoryRouter><OrganizationDetailPanelView organization={{ ...ORGANIZATION_A, setup: { complete: true, missing: [] } }} data={detail} permissions={["platform:users:create_admin"]} /></MemoryRouter>);
-  assert.match(active, /Criar administrador/);
-  assert.doesNotMatch(active, /disabled=""/);
+  assert.doesNotMatch(active, /Criar administrador/);
+  const semAdmin = renderToString(<MemoryRouter><OrganizationDetailPanelView organization={ORGANIZATION_A} data={detail} permissions={["platform:users:create_admin"]} /></MemoryRouter>);
+  assert.match(semAdmin, /Criar administrador/);
+  assert.doesNotMatch(semAdmin, /disabled=""/);
   const system = renderToString(<MemoryRouter><OrganizationDetailPanelView organization={ORGANIZATION_SYSTEM} data={{ ...detail, detail: { ...DETAIL_A, id: ORGANIZATION_SYSTEM.id, name: ORGANIZATION_SYSTEM.name } }} permissions={["platform:users:create_admin"]} /></MemoryRouter>);
   assert.doesNotMatch(system, /Criar administrador/);
 });

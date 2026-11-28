@@ -16,10 +16,12 @@ type Action = OrganizationPanelAction | null;
 
 export function OrganizationAdminAction({ organization, onOpen }: { readonly organization: PlatformOrganization; readonly onOpen: () => void }) {
   const adminBlocked = organization.status !== "active";
+  const adminExists = !organization.setup.missing.includes("admin");
   function openAdmin() {
     if (adminBlocked) return;
     onOpen();
   }
+  if (adminExists) return null;
   return <button type="button" className="pat-btn" disabled={adminBlocked} title={adminBlocked ? "Reative a organização para criar administrador" : undefined} onClick={openAdmin}>Criar administrador</button>;
 }
 
