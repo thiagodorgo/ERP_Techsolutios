@@ -172,7 +172,7 @@ test("T-S15 a sidebar e o shell só leem tokens fixos: nenhum dos 7 tokens que t
   const root = tokensOf(read("styles/tokens/tokens.css"), ":root");
   for (const rule of shellRules) {
     for (const token of TOKENS_QUE_TROCAM) {
-      assert.doesNotMatch(rule.body, new RegExp(`var\(\s*${token}\s*[,)]`), `${rule.selector} lê ${token}, que troca com a cor do sistema`);
+      assert.doesNotMatch(rule.body, new RegExp(String.raw`var\(\s*${token}\s*[,)]`), `${rule.selector} lê ${token}, que troca com a cor do sistema`);
     }
     for (const match of rule.body.matchAll(/var\(\s*(--[a-z0-9-]+)/g)) {
       if (match[1].startsWith("--ps-")) assert.ok(root.has(match[1]), `${rule.selector}: ${match[1]} não existe no :root do tokens.css`);

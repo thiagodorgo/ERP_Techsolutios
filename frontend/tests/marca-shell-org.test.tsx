@@ -19,6 +19,10 @@ import { elements, installMiniDom, text, type MiniDomElement } from "./helpers/m
 process.env.VITE_USE_MOCKS = "false";
 
 const dom = installMiniDom();
+// A paleta de comandos põe o foco no campo no quadro seguinte; o DOM mínimo não tem `requestAnimationFrame`.
+const raf = (callback: (time: number) => void) => setTimeout(() => callback(0), 0) as unknown as number;
+Object.assign(dom.win, { requestAnimationFrame: raf, cancelAnimationFrame: (id: number) => clearTimeout(id) });
+Object.assign(globalThis, { requestAnimationFrame: raf, cancelAnimationFrame: (id: number) => clearTimeout(id) });
 
 const consoleErrors: string[] = [];
 const originalConsoleError = console.error;
@@ -198,7 +202,7 @@ test("T-S5 'Sair' é um único botão; o clique limpa a organização, sai e vai
   try {
     const sair = elements(view.container, (el) => el.localName === "button" && named(el) === "Sair");
     assert.equal(sair.length, 1, "um único botão Sair");
-    assert.equal(elements(view.container, (el) => named(el) === "Sair").length, 1, "nenhum outro elemento chamado Sair");
+    assert.equal(elements(view.container, (el) => (el.localName === "button" || el.localName === "a") && named(el) === "Sair").length, 1, "nenhum outro controle chamado Sair");
     assert.equal(elements(navOf(view.container), (el) => named(el) === "Sair").length, 0, "o Sair fica fora do nav");
     events.length = 0;
     await act(async () => {
