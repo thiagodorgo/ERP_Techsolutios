@@ -47,3 +47,9 @@ test("A-03 linha inclui a borda nos 44 px e selo mede no máximo 20 px", () => {
   assert.match(css, /\.platform-organizations \.pat-ab-row,\.platform-organizations \.pat-ab-row td\{[^}]*height:43px;max-height:43px;/);
   assert.match(css, /\.platform-organizations \.pat-ab-row \.ui-badge\{[^}]*height:20px;max-height:20px;[^}]*min-height:0;[^}]*box-sizing:border-box/);
 });
+
+test("A-05 remove o chip morto e conserva o foco da busca e do filtro", () => {
+  const css = readFileSync(new URL("src/styles/app.css", ROOT), "utf8");
+  assert.doesNotMatch(css, /platform-organizations__filter-chip/);
+  assert.match(css, /\.platform-organizations__search input:focus-visible,\.platform-organizations__filters select:focus-visible\{outline:2px solid var\(--color-core-primary\);outline-offset:2px\}/);
+});
