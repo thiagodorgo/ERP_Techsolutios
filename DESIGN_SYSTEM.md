@@ -88,6 +88,34 @@ ponto "tudo no ar" em `#3BB54A`, que ficam em 2,66 e 2,50 para 1 no alto da side
 tabela, as contas sobre os tokens dão 4,96 (rótulo) e 3,57 (ponto) no alto e 9,95 e 7,92 na base; sem o vidro, sobre o
 sólido, 8,24 e 6,36. A medida na tela renderizada é do aceite da sidebar.
 
+### Tokens novos da sidebar e do shell da organização (fatia S1, 2026-11-28)
+
+A referência é `docs/claude-code-handoff/screen-refs/sidebar-patiosul.reference.html`. Todos ficam só no `:root`: nenhum
+entra num bloco `data-tema`, porque a sidebar e o fundo do shell ficam em grafite nas 3 cores do sistema até as aparências
+Branca e Preta da sidebar serem aprovadas (`P-MARCA-SIDEBAR-BRANCA-PRETA`). As classes do shell e da sidebar não leem
+nenhum dos 7 tokens que trocam com a cor do sistema (guarda T-S15). Os de apoio são os literais da maquete aprovada.
+
+| Token | Valor | Uso |
+|---|---|---|
+| `--ps-sb-desfoque` | `blur(18px) saturate(140%)` | o desfoque do vidro da sidebar |
+| `--ps-sb-fundo-shell` | o degradê da Grafite: 155 graus, `#6F7373`, `#4C5050` a 45%, `#2B2E2E` | fundo do shell, fixo nas 3 cores (no lugar do `--ps-painel`, que troca) |
+| `--ps-sb-anel-ponto` | `#3A3E3E` | anel do ponto do avatar, fixo nas 3 cores (no lugar do `--ps-grafite`, que troca) |
+| `--ps-sb-brasa` | `rgba(184,64,30,.45)`, em degradê radial no canto de baixo | o calor no fundo do shell |
+| `--ps-sb-borda` | `rgba(255,255,255,.11)` | borda do painel da sidebar |
+| `--ps-sb-sombra` | `inset 0 1px 0 rgba(255,255,255,.09), 0 18px 40px rgba(0,0,0,.35)` | sombra do painel da sidebar |
+| `--ps-sb-fio` | `rgba(255,255,255,.09)` | linha fina (bloco de quem entrou, busca, Sair) |
+| `--ps-sb-realce` e `--ps-sb-realce-hover` | `rgba(255,255,255,.06)` e `rgba(255,255,255,.08)` | fundo dos botões pequenos e do bloco de quem entrou; item sob o mouse |
+| `--ps-sb-btn-borda` e `--ps-sb-btn-hover` | `rgba(255,255,255,.13)` | borda e fundo sob o mouse do sino e do gatilho de aparência |
+| `--ps-sb-btn-icone` | `#E9E9E6` | ícone do sino e do gatilho de aparência |
+| `--ps-sb-marca-fundo` e `--ps-sb-marca-borda` | `rgba(0,0,0,.28)` e `rgba(255,255,255,.10)` | a moldura do ícone da marca |
+| `--ps-sb-campo-fundo`, `--ps-sb-campo-texto` e `--ps-sb-campo-hover` | `rgba(0,0,0,.24)`, `rgba(255,255,255,.60)` e `rgba(255,255,255,.20)` | o campo da busca |
+| `--ps-sb-kbd-borda` e `--ps-sb-kbd-texto` | `rgba(255,255,255,.20)` e `rgba(255,255,255,.62)` | a tecla "Ctrl K" |
+| `--ps-sb-traco` | `rgba(255,255,255,.16)` | o traço que substitui o rótulo do grupo na recolhida |
+| `--ps-sb-rolagem` | `rgba(255,255,255,.20)` | a barra de rolagem do menu |
+| `--ps-sb-borda-botao` e `--ps-sb-borda-botao-sombra` | `#F4F4F2` e `0 2px 8px rgba(0,0,0,.35)` | o botão redondo de recolher, na borda |
+| `--ps-conteudo-fundo` e `--ps-conteudo-sombra` | `#F7F7F5` e `0 18px 40px rgba(0,0,0,.25)` | o cartão claro do conteúdo |
+| `--text-strong` | `#0f172a` | o título de `/approvals`: o `#0F172A` do protótipo promovido a token (J-002), sem mudar a cor na tela; os outros títulos seguem em `--text-primary` |
+
 ### Tokens de apoio do login (da maquete aprovada)
 
 | Token | Valor (Grafite) | Uso |
