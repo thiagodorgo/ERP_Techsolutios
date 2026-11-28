@@ -6,6 +6,7 @@ import { createPlatformTenant, createTenantAdminUser, getPlatformTenantById, lis
 import type { CreatePlatformOrganizationResult, CreateTenantInput, PlatformCatalogPlan, PlatformEconomicGroup, PlatformOrganization, PlatformPlan } from "../platform.types";
 import { OrganizationSetupDialog } from "./OrganizationSetupDialog";
 import { OrganizationAdminDialog } from "./OrganizationAdminDialog";
+import { OrganizationSetupMissing } from "./OrganizationDetailPanel";
 
 type CatalogState = "loading" | "ready" | "forbidden" | "error";
 
@@ -35,10 +36,8 @@ export function NewOrganizationResultView({ result, onClose, permissions = [] }:
     <div className="ui-alert ui-alert--info"><strong>Organização criada.</strong> Os complementos abaixo refletem o retorno real da provisão.</div>
     <ul>{(["group", "profile", "subscription", "admin"] as const).map((key) => <li key={key}>{key === "group" ? "Grupo" : key === "profile" ? "Dados da empresa" : key === "subscription" ? "Plano" : "Administrador"}: {result.provisioning[key].status === "done" ? "Concluído" : result.provisioning[key].status === "failed" ? "Falhou" : "Pendente"}</li>)}</ul>
     {result.temporaryPassword ? <div className="platform-organizations__temporary-password"><p>A senha provisória aparece somente agora.</p><code aria-label="Senha provisória">{result.temporaryPassword}</code><button type="button" className="pat-btn" onClick={() => void copyPassword()}>{copied ? "Copiada" : "Copiar"}</button></div> : null}
+    {organization ? <OrganizationSetupMissing organization={organization} permissions={permissions} actionsAllowed onAction={(action) => { if (action === "setup-plan") setSetup("plan"); else if (action === "setup-profile") setSetup("profile"); else if (action === "admin") setAdmin(true); }} /> : null}
     <div className="platform-organizations__dialog-actions">
-      {organization?.setup.missing.includes("plan") && permissions.includes("platform:billing:manage") && permissions.includes("platform:billing:read") ? <button type="button" className="pat-btn pat-btn--primary" onClick={() => setSetup("plan")}>Escolher plano</button> : null}
-      {organization?.setup.missing.includes("profile") && permissions.includes("platform:billing:manage") && permissions.includes("platform:billing:read") ? <button type="button" className="pat-btn pat-btn--primary" onClick={() => setSetup("profile")}>Preencher</button> : null}
-      {organization?.setup.missing.includes("admin") && permissions.includes("platform:users:create_admin") ? <button type="button" className="pat-btn pat-btn--primary" onClick={() => setAdmin(true)}>Criar administrador</button> : null}
       <button type="button" className="pat-btn" onClick={onClose}>Fechar</button>
     </div>
   </>;

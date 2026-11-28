@@ -574,6 +574,11 @@ test("PL9 o resultado da criação lista o que falta pela mesma peça", async ()
   assert.deepEqual(before.filter((label) => ["Escolher plano", "Preencher", "Criar administrador"].includes(label)), []);
   read.resolve(json(200, ORGANIZATION_A));
   await settle();
+  const missing = elements(container, (element) => element.getAttribute("aria-label") === "Cadastro incompleto")[0];
+  assert.ok(missing, "o resultado reutiliza a peça de cadastro incompleto");
+  const missingItems = elements(missing, (element) => element.localName === "li");
+  assert.equal(missingItems.length, 3);
+  assert.equal(missingItems.every((item) => elements(item, (element) => element.localName === "button").length === 1), true);
   const after = elements(container, (element) => element.localName === "button").map((element) => text(element));
   assert.deepEqual(after.filter((label) => ["Escolher plano", "Preencher", "Criar administrador"].includes(label)).sort(), ["Criar administrador", "Escolher plano", "Preencher"]);
   assert.equal(posts, 0, "o resultado nunca repete o POST da organização");
