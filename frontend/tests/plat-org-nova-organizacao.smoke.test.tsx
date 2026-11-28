@@ -182,6 +182,7 @@ test("FT7-plano abre o complemento do plano pela tela real e relê o setup", asy
     await settle();
     await React.act(async () => button(page.container, "Ligar o plano").click()); await settle();
     assert.equal(tenantGets, 2, "o setup é relido depois de ligar o plano");
+    assert.match(text(page.container), /Plano ligado\./);
   } finally { await page.unmount(); }
 });
 
@@ -191,7 +192,7 @@ test("FT7-perfil abre o complemento dos dados pela tela real e relê o setup", a
     const url = String(input); const method = init?.method ?? "GET";
     if (method === "GET" && url.endsWith(`/platform/tenants/${ORGANIZATION_A.id}`)) { tenantGets += 1; return jsonResponse({ data: ORGANIZATION_A }); }
     if (url.endsWith("/billing-profile") && method === "GET") return jsonResponse({ data: profile });
-    if (url.endsWith("/billing-profile") && method === "PUT") return jsonResponse({ data: { ...profile, complete: true, missing: [] } });
+    if (url.endsWith("/billing-profile") && method === "PUT") return jsonResponse({ data: profile });
     return jsonResponse({ error: { code: "sem_fixture" } }, 599);
   }) as typeof fetch);
   try {
@@ -202,6 +203,7 @@ test("FT7-perfil abre o complemento dos dados pela tela real e relê o setup", a
     assert.doesNotMatch(text(page.container), /Escolher plano ·|Criar administrador em/);
     await React.act(async () => button(page.container, "Salvar dados da empresa").click()); await settle();
     assert.equal(tenantGets, 2, "o setup é relido depois de salvar os dados");
+    assert.match(text(page.container), /Dados da empresa salvos\. Ainda faltam campos para concluir o cadastro\./);
   } finally { await page.unmount(); }
 });
 

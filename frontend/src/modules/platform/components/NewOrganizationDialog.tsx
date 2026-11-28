@@ -30,7 +30,7 @@ export function NewOrganizationResultView({ result, onClose, permissions = [] }:
     await globalThis.navigator.clipboard.writeText(result.temporaryPassword);
     setCopied(true);
   }
-  if (setup && organization) return <OrganizationSetupDialog organization={organization} item={setup} permissions={permissions} onClose={() => setSetup(null)} onChanged={async () => { await refreshOrganization(); setSetup(null); }} />;
+  if (setup && organization) return <OrganizationSetupDialog organization={organization} item={setup} permissions={permissions} onClose={() => setSetup(null)} onChanged={refreshOrganization} />;
   if (admin && organization) return <OrganizationAdminDialog organization={organization} onClose={() => setAdmin(false)} onConfirm={(input) => createTenantAdminUser(organization.id, input)} onDone={() => { setAdmin(false); void refreshOrganization(); }} />;
   return <>
     <div className="ui-alert ui-alert--info"><strong>Organização criada.</strong> Os complementos abaixo refletem o retorno real da provisão.</div>

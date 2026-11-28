@@ -86,6 +86,7 @@ export function OrganizationDetailPanel({ organization, returnSearch = "", permi
   const [action, setAction] = useState<Action>(null);
   const close = () => setAction(null);
   const done = async () => { close(); await state.refresh(false); onRefreshList(); };
+  const refreshAfterSetup = async () => { await state.refresh(false); onRefreshList(); };
   const openAction = (next: Exclude<Action, null>) => {
     if (next !== "status") { setAction(next); return; }
     void state.refresh(false).then((fresh) => {
@@ -98,7 +99,7 @@ export function OrganizationDetailPanel({ organization, returnSearch = "", permi
     {action === "edit" ? <OrganizationEditNameDialog organization={organization} onClose={close} onConfirm={async (name) => { await updatePlatformTenant(organization.id, { name }); await done(); }} /> : null}
     {action === "status" ? <OrganizationStatusDialog organization={organization} detail={state.data} onClose={close} onRefresh={async () => { await state.refresh(false); }} onConfirm={async (input) => { await updatePlatformTenantStatus(organization.id, input); await done(); }} /> : null}
     {action === "admin" ? <OrganizationAdminDialog organization={organization} onClose={close} onConfirm={async (input) => createTenantAdminUser(organization.id, input)} onDone={() => void done()} /> : null}
-    {action === "setup-plan" ? <OrganizationSetupDialog organization={organization} item="plan" permissions={permissions} onClose={close} onChanged={() => done()} /> : null}
-    {action === "setup-profile" ? <OrganizationSetupDialog organization={organization} item="profile" permissions={permissions} onClose={close} onChanged={() => done()} /> : null}
+    {action === "setup-plan" ? <OrganizationSetupDialog organization={organization} item="plan" permissions={permissions} onClose={close} onChanged={refreshAfterSetup} /> : null}
+    {action === "setup-profile" ? <OrganizationSetupDialog organization={organization} item="profile" permissions={permissions} onClose={close} onChanged={refreshAfterSetup} /> : null}
   </>;
 }
