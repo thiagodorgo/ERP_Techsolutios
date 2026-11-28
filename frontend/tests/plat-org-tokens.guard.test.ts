@@ -41,3 +41,9 @@ test("A-04 selo da organização pode encolher sem ultrapassar a célula", () =>
   assert.match(css, /\.platform-organizations \.pat-ab-row \.ui-badge\{[^}]*flex:0 1 auto;[^}]*min-width:0;[^}]*overflow:hidden;[^}]*text-overflow:ellipsis;[^}]*white-space:nowrap[^}]*\}/);
   assert.match(css, /\.platform-organizations \.pat-ab-row \.platform-organizations__status \.ui-badge\{display:none\}/);
 });
+
+test("A-03 linha inclui a borda nos 44 px e selo mede no máximo 20 px", () => {
+  const css = readFileSync(new URL("src/styles/app.css", ROOT), "utf8");
+  assert.match(css, /\.platform-organizations \.pat-ab-row,\.platform-organizations \.pat-ab-row td\{[^}]*height:43px;max-height:43px;/);
+  assert.match(css, /\.platform-organizations \.pat-ab-row \.ui-badge\{[^}]*height:20px;max-height:20px;[^}]*min-height:0;[^}]*box-sizing:border-box/);
+});
