@@ -123,8 +123,8 @@ export function AppShell() {
   const orgName = activeContext.tenantName ?? activeContext.tenantId ?? "Organização";
   // Contadores REAIS por rota: Notificações = não lidas (F10); Aprovações = pendências da organização (F11). Zero não aparece.
   const counts: Record<string, SidebarCount> = {
-    "/notifications": { value: unread, unit: "não lidas" },
-    "/approvals": { value: pendingApprovals, unit: "pendentes" },
+    "/notifications": { value: unread, unit: "não lidas", unitOne: "não lida" },
+    "/approvals": { value: pendingApprovals, unit: "pendentes", unitOne: "pendente" },
   };
 
   return (
