@@ -32,6 +32,8 @@ test("FS1 confirmação apresenta contagem consultada, nome atual e motivo", () 
   assert.match(html, /Motivo/);
   assert.match(html, /impede o acesso e encerra sessões/);
   assert.match(html, /ui-button--danger/);
+  assert.match(html, /class="ui-button ui-button--danger ui-button--md"/);
+  assert.doesNotMatch(html, /class="pat-btn ui-button--danger"/);
   assert.match(html, />Suspender</);
   assert.doesNotMatch(html, />Confirmar</);
 });
