@@ -257,7 +257,7 @@ test("FP2 resposta de A não entra na página direta de B", async () => {
   await page.unmount();
 });
 
-test("FP9 grade tem sete células, detalhe colspan 7, coluna final 22 px e nenhuma ação na linha", () => {
+test("FP9 grade tem sete células, detalhe colspan 7, coluna final 22 px e larguras percentuais", () => {
   const rows = composePlatformOrganizations([ORGANIZATION_A], overview);
   const html = renderToString(<MemoryRouter><PlatformTenantsView rows={rows} expandedId={ORGANIZATION_A.id} renderDetail={() => <div>DETALHE</div>} /></MemoryRouter>);
   const summary = html.match(/<tr class="pat-ab-row"[^]*?<\/tr>/)?.[0] ?? "";
@@ -265,5 +265,8 @@ test("FP9 grade tem sete células, detalhe colspan 7, coluna final 22 px e nenhu
   assert.match(html, /colSpan="7"/);
   assert.match(html, /width:22px/);
   assert.doesNotMatch(summary, /<button|<a |AÇÃO/);
-  for (const width of ["30.216% - 6.647px", "19.424% - 4.273px", "9.353% - 2.058px", "12.230% - 2.691px"]) assert.match(html, new RegExp(width.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")));
+  const widths = ["30.216%", "19.424%", "19.424%", "9.353%", "9.353%", "12.230%"];
+  for (const width of widths) assert.match(html, new RegExp(width.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")));
+  assert.equal(widths.some((width) => width.includes("calc(")), false);
+  assert.doesNotMatch(html, /calc\(/);
 });

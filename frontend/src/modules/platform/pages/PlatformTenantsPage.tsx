@@ -23,12 +23,12 @@ const NUMBER_FORMAT = new Intl.NumberFormat("pt-BR");
 const DATE_FORMAT = new Intl.DateTimeFormat("pt-BR", { day: "2-digit", month: "2-digit", year: "numeric", timeZone: "America/Sao_Paulo" });
 
 const widths = {
-  organization: "calc(30.216% - 6.647px)",
-  group: "calc(19.424% - 4.273px)",
-  status: "calc(19.424% - 4.273px)",
-  users: "calc(9.353% - 2.058px)",
-  modules: "calc(9.353% - 2.058px)",
-  createdAt: "calc(12.230% - 2.691px)",
+  organization: "30.216%",
+  group: "19.424%",
+  status: "19.424%",
+  users: "9.353%",
+  modules: "9.353%",
+  createdAt: "12.230%",
 } as const;
 
 const mediumWidths = {
