@@ -12,8 +12,8 @@ import { PATIOSUL_ICONE } from "../../brand/patiosul";
 
 export type SidebarItem = { readonly label: string; readonly path: string; readonly icon: LucideIcon };
 export type SidebarGroup = { readonly label: string; readonly items: readonly SidebarItem[] };
-/** Contador de um item: o número real e a unidade que vai no nome acessível ("pendentes", "não lidas"). */
-export type SidebarCount = { readonly value: number; readonly unit: string };
+/** Contador de um item: o número real e a unidade que vai no nome acessível ("pendentes", "não lidas"; no singular, `unitOne`). */
+export type SidebarCount = { readonly value: number; readonly unit: string; readonly unitOne?: string };
 
 export type SidebarProps = {
   readonly id?: string;
@@ -122,7 +122,7 @@ export function Sidebar({
             className="ps-sb__btn ps-sb__sino ps-alvo"
             to={bell.href}
             title="Notificações"
-            aria-label={bellCount ? `Abrir notificações, ${Math.floor(bell.unread)} não lidas` : "Abrir notificações"}
+            aria-label={bellCount ? `Abrir notificações, ${Math.floor(bell.unread)} ${Math.floor(bell.unread) === 1 ? "não lida" : "não lidas"}` : "Abrir notificações"}
           >
             <Bell size={16} aria-hidden="true" focusable="false" />
             {bellCount ? (
@@ -174,7 +174,7 @@ export function Sidebar({
                         className="ps-sb__item"
                         to={item.path}
                         aria-current={item.path === activePath ? "page" : undefined}
-                        aria-label={shown && count ? `${item.label}, ${Math.floor(count.value)} ${count.unit}` : undefined}
+                        aria-label={shown && count ? `${item.label}, ${Math.floor(count.value)} ${Math.floor(count.value) === 1 && count.unitOne ? count.unitOne : count.unit}` : undefined}
                         title={collapsed ? item.label : undefined}
                       >
                         <Icon size={18} aria-hidden="true" focusable="false" />
