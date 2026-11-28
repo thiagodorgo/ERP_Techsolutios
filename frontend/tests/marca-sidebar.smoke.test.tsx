@@ -29,7 +29,7 @@ const GROUPS = [
   { label: "ADMINISTRAÇÃO", items: [{ label: "Notificações", path: "/notifications", icon: Bell }] },
 ];
 
-type Counts = Record<string, { value: number; unit: string }>;
+type Counts = Record<string, { value: number; unit: string; unitOne?: string }>;
 
 function render({ collapsed = false, counts = {} as Counts, activePath = "/dashboard" as string | null } = {}): string {
   return renderToString(
@@ -104,6 +104,11 @@ test("T-S4 contador: 0 não aparece, 5 mostra '5', 120 mostra '99+', o número e
     // A bolha do sino segue a mesma regra.
     assert.match(html, /<span class="ps-sb__bolha" aria-hidden="true">5<\/span>/);
   }
+  // 1 vai no singular, no item e no sino ("1 pendente", "1 não lida").
+  const one = render({ counts: { "/approvals": { value: 1, unit: "pendentes", unitOne: "pendente" }, "/notifications": { value: 1, unit: "não lidas", unitOne: "não lida" } } });
+  assert.match(one, /aria-label="Aprovações, 1 pendente"/);
+  assert.match(one, /aria-label="Notificações, 1 não lida"/);
+  assert.match(one, /aria-label="Abrir notificações, 1 não lida"/);
   const zero = render({ counts: {} });
   assert.doesNotMatch(zero, /ps-sb__cont|ps-sb__bolha/, "sem contagem, nenhum contador nem bolha");
 });
