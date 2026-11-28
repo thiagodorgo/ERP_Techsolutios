@@ -400,3 +400,195 @@
     min-height: 52px;
   }
 }
+
+/* ==========================================================================================================
+   B-MARCA-LOGIN-SIDEBAR (fatia S1) — o shell da organização e a sidebar da marca (components/shell/Sidebar.tsx).
+   Alvo: docs/claude-code-handoff/screen-refs/sidebar-patiosul.reference.html (a V4 aprovada em 28/11; CLAUDE.md §11).
+   COR SÓ POR TOKEN, e só tokens FIXOS: estas classes não leem nenhum dos tokens que trocam por `data-tema`; a sidebar e o
+   fundo do shell ficam em grafite nas 3 cores do sistema (E3.r1.3, `P-MARCA-SIDEBAR-BRANCA-PRETA`; guarda T-S15).
+   Diferenças técnicas em relação à referência, declaradas:
+   - o vidro (fundo + desfoque) mora num `::before` da sidebar, não nela: um `backdrop-filter` no próprio painel faria dele
+     o bloco de contenção dos filhos `position: fixed`, e a camada que fecha o menu de aparência no clique fora deixaria de
+     cobrir a tela inteira;
+   - o gatilho do menu de aparência é o botão do `AppearanceMenu` (modules/appearance, intocado): o desenho de `.ps-sb__btn`
+     chega a ele pelo encaixe `.ps-sb__aparencia`, e o painel, que abria para cima a partir do rodapé, abre para baixo do
+     gatilho no alto (E3.3 leitura 5);
+   - o conteúdo da tela rola dentro do cartão claro (`.ps-conteudo__rolagem`, com o `.scrl` de sempre).
+   ========================================================================================================== */
+.ps-sr,
+.ps-sb[data-estado="recolhida"] .ps-sb__texto,
+.ps-sb[data-estado="recolhida"] .ps-sb__busca-texto,
+.ps-sb[data-estado="recolhida"] .ps-sb__nome,
+.ps-sb[data-estado="recolhida"] .ps-sb__info {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  clip-path: inset(50%);
+  white-space: nowrap;
+  border: 0;
+}
+
+/* ---------- a tela: o shell solto (sb-07 = flutua) ---------- */
+.ps-palco { position: relative; height: 100vh; min-height: 600px; overflow: hidden; font-family: var(--font-sans); }
+.ps-shell { position: absolute; inset: 0; display: flex; background: var(--ps-sb-fundo-shell); }
+.ps-shell::before { content: ""; position: absolute; inset: 0; background: var(--ps-sb-brasa); pointer-events: none; }
+
+/* ---------- a sidebar: painel de vidro grafite, solto da borda ---------- */
+.ps-sb {
+  position: relative; z-index: 2; flex-shrink: 0; width: 236px; min-height: 0; margin: 12px 0 12px 12px;
+  display: flex; flex-direction: column; color: var(--ps-sb-texto); font-size: 14px; line-height: 1.5;
+  border: 1px solid var(--ps-sb-borda); border-radius: 18px; box-shadow: var(--ps-sb-sombra); transition: width .18s ease;
+  -webkit-font-smoothing: antialiased;
+}
+.ps-sb::before {
+  content: ""; position: absolute; inset: 0; z-index: -1; border-radius: inherit; pointer-events: none;
+  background: var(--ps-sb-vidro); -webkit-backdrop-filter: var(--ps-sb-desfoque); backdrop-filter: var(--ps-sb-desfoque);
+}
+.ps-sb[data-estado="recolhida"] { width: 74px; }
+@supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) { .ps-sb::before { background: var(--ps-sb-solido); } }
+@media (prefers-reduced-motion: reduce) { .ps-sb { transition: none; } }
+.ps-sb button { font: inherit; }
+.ps-sb :focus-visible:not([role="menu"] *) { outline: 2px solid var(--ps-amarelo); outline-offset: 2px; }
+
+/* botão de recolher/expandir, redondo, na borda (o ÚNICO botão com esse nome) */
+.ps-sb__borda {
+  position: absolute; top: 22px; right: -12px; z-index: 3; width: 24px; height: 24px; padding: 0; border: 0; border-radius: 50%;
+  display: grid; place-items: center; background: var(--ps-sb-borda-botao); color: var(--ps-texto);
+  box-shadow: var(--ps-sb-borda-botao-sombra); cursor: pointer;
+}
+.ps-sb__borda:hover { background: var(--ps-amarelo); }
+/* aberta: a área de 44 px da borda termina na borda do cartão; o sino fica 14 px à esquerda para caber (V4, 28/11) */
+.ps-sb__borda::before { content: ""; position: absolute; left: 50%; top: 50%; width: 44px; height: 44px; transform: translate(calc(-50% - 9px), -50%); }
+/* recolhida: a área de 44 px da borda sobe 4 px e fica do lado de dentro do cartão, sem encostar na do sino */
+.ps-sb[data-estado="recolhida"] .ps-sb__borda::before { transform: translate(calc(-50% - 9px), calc(-50% - 4px)); }
+/* foco da borda: filete escuro dos dois lados do anel amarelo, que cruza a sidebar e o cartão claro */
+.ps-sb__borda:focus-visible { box-shadow: 0 0 0 6px var(--ps-sobre-amarelo), var(--ps-sb-borda-botao-sombra); }
+.ps-sb__chev-e,
+.ps-sb__chev-d { display: block; line-height: 0; }
+.ps-sb__chev-d,
+.ps-sb[data-estado="recolhida"] .ps-sb__chev-e { display: none; }
+.ps-sb[data-estado="recolhida"] .ps-sb__chev-d { display: block; }
+
+/* topo: marca + nome da organização + sino */
+.ps-sb__topo { display: flex; align-items: center; gap: 10px; padding: 14px 38px 10px 12px; }
+.ps-sb[data-estado="recolhida"] .ps-sb__topo { flex-direction: column; gap: 8px; padding: 14px 0 6px; }
+.ps-sb__marca {
+  flex-shrink: 0; width: 38px; height: 38px; display: grid; place-items: center; border-radius: 11px;
+  background: var(--ps-sb-marca-fundo); border: 1px solid var(--ps-sb-marca-borda);
+}
+.ps-sb__marca img { display: block; width: 32px; height: 32px; object-fit: contain; }
+.ps-sb__nome { flex: 1; min-width: 0; line-height: 1.15; }
+.ps-sb__nome b { display: block; font-size: 15px; font-weight: 800; letter-spacing: -.01em; color: var(--ps-sb-texto-forte); }
+.ps-sb__org {
+  display: block; margin-top: 2px; font-size: 11px; font-weight: 600; color: var(--ps-sb-rotulo);
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+
+/* botões pequenos (sino, aparência): desenho de 32 px, área de clique de 44 px */
+.ps-sb__btn,
+.ps-sb__aparencia button[aria-haspopup="menu"] {
+  position: relative; flex-shrink: 0; width: 32px; height: 32px; padding: 0; display: grid; place-items: center; border-radius: 10px;
+  border: 1px solid var(--ps-sb-btn-borda); background: var(--ps-sb-realce); color: var(--ps-sb-btn-icone); cursor: pointer; text-decoration: none;
+}
+.ps-sb__btn:hover,
+.ps-sb__aparencia button[aria-haspopup="menu"]:hover { background: var(--ps-sb-btn-hover); }
+.ps-alvo::before,
+.ps-sb__aparencia button[aria-haspopup="menu"]::before {
+  content: ""; position: absolute; left: 50%; top: 50%; width: max(44px, 100%); height: max(44px, 100%); transform: translate(-50%, -50%);
+}
+/* áreas que se tocam: a de cima fica por cima da de baixo (aparência > busca > itens do menu) */
+.ps-sb__usuario .ps-alvo::before,
+.ps-sb__aparencia button[aria-haspopup="menu"]::before { z-index: 2; }
+.ps-sb__busca::before { z-index: 1; }
+.ps-sb__bolha {
+  position: absolute; top: -6px; right: -6px; min-width: 18px; height: 18px; padding: 0 4px; border-radius: 9px; display: grid; place-items: center;
+  background: var(--ps-sb-contador); color: var(--ps-sb-texto-forte); font-size: 10px; font-weight: 800; line-height: 1; border: 2px solid var(--ps-sb-solido);
+}
+
+/* quem entrou (sb-05 = topo): iniciais, nome, perfil e o gatilho de aparência; não é botão */
+.ps-sb__usuario {
+  display: flex; align-items: center; gap: 10px; min-width: 0; margin: 2px 10px 10px; padding: 9px 10px; border-radius: 13px;
+  background: var(--ps-sb-realce); border: 1px solid var(--ps-sb-fio);
+}
+.ps-sb[data-estado="recolhida"] .ps-sb__usuario { flex-direction: column; gap: 12px; margin: 2px auto 10px; padding: 0; background: none; border: 0; }
+.ps-sb__avatar {
+  position: relative; flex-shrink: 0; width: 34px; height: 34px; border-radius: 50%; display: grid; place-items: center;
+  background: var(--ps-amarelo); color: var(--ps-sobre-amarelo); font-size: 12.5px; font-weight: 800;
+}
+.ps-sb__avatar::after {
+  content: ""; position: absolute; right: -1px; bottom: -1px; width: 10px; height: 10px; border-radius: 50%;
+  background: var(--ps-sb-ok); border: 2px solid var(--ps-sb-anel-ponto);
+}
+.ps-sb__info { flex: 1; min-width: 0; line-height: 1.2; }
+.ps-sb__info b { display: block; font-size: 13px; color: var(--ps-sb-texto-forte); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ps-sb__info small { display: block; font-size: 11px; color: var(--ps-sb-rotulo); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ps-sb__aparencia { position: relative; flex-shrink: 0; display: flex; }
+/* o painel do menu de aparência abre PARA BAIXO do gatilho no alto, dentro da janela (E3.3 leitura 5) */
+.ps-sb__aparencia [role="menu"] { top: calc(100% + 10px) !important; bottom: auto !important; max-height: min(560px, calc(100vh - 220px)) !important; }
+
+/* busca: abre a paleta de comandos (Ctrl+K continua) */
+.ps-sb__busca {
+  position: relative; flex-shrink: 0; display: flex; align-items: center; gap: 8px; width: calc(100% - 20px); height: 36px; margin: 0 10px 6px;
+  padding: 0 10px; border-radius: 10px; border: 1px solid var(--ps-sb-fio); background: var(--ps-sb-campo-fundo); color: var(--ps-sb-campo-texto);
+  font-size: 12.5px; text-align: left; cursor: pointer;
+}
+.ps-sb__busca:hover { border-color: var(--ps-sb-campo-hover); }
+.ps-sb__busca svg { flex-shrink: 0; }
+.ps-sb__busca-texto { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ps-sb__kbd {
+  flex-shrink: 0; margin-left: auto; padding: 2px 5px; border-radius: 5px; border: 1px solid var(--ps-sb-kbd-borda); color: var(--ps-sb-kbd-texto);
+  font: 600 10px/1.2 var(--font-mono);
+}
+.ps-sb[data-estado="recolhida"] .ps-sb__busca { width: 44px; margin: 0 auto 4px; padding: 0; justify-content: center; }
+.ps-sb[data-estado="recolhida"] .ps-sb__kbd { display: none; }
+
+/* o menu: um único nav, "Menu principal"; rola por dentro, com folga para o anel de foco inteiro */
+.ps-sb__menu {
+  flex: 1; min-height: 0; overflow-y: auto; padding: 0 10px 10px; scrollbar-width: thin; scrollbar-color: var(--ps-sb-rolagem) transparent;
+  scroll-padding-block: 4px;
+}
+.ps-sb[data-estado="recolhida"] .ps-sb__menu { padding: 0 0 10px; }
+.ps-sb__grupo { margin-top: 12px; }
+.ps-sb__rotulo {
+  margin: 0; padding: 2px 10px 6px; font-size: 10px; font-weight: 800; letter-spacing: .16em; text-transform: uppercase; white-space: nowrap;
+  color: var(--ps-sb-rotulo);
+}
+.ps-sb[data-estado="recolhida"] .ps-sb__rotulo {
+  width: 30px; height: 1px; margin: 4px auto 8px; padding: 0; font-size: 0; letter-spacing: 0; overflow: hidden; background: var(--ps-sb-traco);
+}
+.ps-sb__lista { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 2px; }
+.ps-sb[data-estado="recolhida"] .ps-sb__lista { align-items: center; }
+
+/* item: link de 44 px; ativo em faixa amarela cheia (sb-03) */
+.ps-sb__item {
+  position: relative; display: flex; align-items: center; gap: 11px; width: 100%; height: 44px; padding: 0 10px; border: 0; border-radius: 10px;
+  background: transparent; color: var(--ps-sb-texto); font: 500 13.5px/1.2 var(--font-sans); text-align: left; text-decoration: none; cursor: pointer;
+}
+.ps-sb__item svg { flex-shrink: 0; }
+.ps-sb__item:hover { background: var(--ps-sb-realce-hover); color: var(--ps-sb-texto-forte); }
+.ps-sb__texto { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ps-sb__cont {
+  flex-shrink: 0; min-width: 20px; height: 20px; padding: 0 6px; border-radius: 10px; display: grid; place-items: center;
+  background: var(--ps-sb-contador); color: var(--ps-sb-texto-forte); font-size: 11px; font-weight: 800; line-height: 1;
+}
+.ps-sb__item[aria-current="page"] { background: var(--ps-sb-ativo-fundo); color: var(--ps-sb-ativo-texto); font-weight: 700; }
+.ps-sb__item[aria-current="page"] .ps-sb__cont { background: var(--ps-sb-ativo-texto); color: var(--ps-sb-ativo-fundo); }
+.ps-sb[data-estado="recolhida"] .ps-sb__item { width: 44px; padding: 0; justify-content: center; }
+.ps-sb[data-estado="recolhida"] .ps-sb__cont {
+  position: absolute; top: 2px; right: 0; min-width: 17px; height: 17px; padding: 0 4px; font-size: 9.5px; border: 2px solid var(--ps-sb-solido);
+}
+
+/* Sair: por último, à parte, fora das listas e fora da área que rola */
+.ps-sb__fim { flex-shrink: 0; padding: 8px 10px 10px; border-top: 1px solid var(--ps-sb-fio); }
+.ps-sb[data-estado="recolhida"] .ps-sb__fim { display: flex; justify-content: center; padding: 8px 0 10px; }
+
+/* ---------- o conteúdo: cartão claro, solto; a tela rola dentro dele ---------- */
+.ps-conteudo {
+  position: relative; z-index: 1; flex: 1; min-width: 0; margin: 12px; border-radius: 18px; background: var(--ps-conteudo-fundo);
+  box-shadow: var(--ps-conteudo-sombra); overflow: hidden; display: flex; flex-direction: column;
+}
+.ps-conteudo__rolagem { flex: 1; min-height: 0; overflow-y: auto; padding: 24px; }
