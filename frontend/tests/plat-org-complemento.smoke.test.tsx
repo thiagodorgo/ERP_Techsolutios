@@ -627,3 +627,22 @@ test("PL11 depois de uma saída sem ligar, Ligar o plano envia de novo", async (
     assert.equal(puts, firstFailure === "get" ? 1 : 2);
   }
 });
+
+test("PF14 leitura falha: nenhum controle do diálogo escreve", async () => {
+  let puts = 0;
+  const page = await mountDialog((async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = String(input); const method = init?.method ?? "GET";
+    if (url.endsWith("/billing-profile") && method === "GET") return json(500, { code: "profile_unavailable" });
+    if (url.endsWith("/billing-profile") && method === "PUT") { puts += 1; return json(200, PROFILE); }
+    return json(599, { code: "sem_fixture" });
+  }) as typeof fetch, { item: "profile" });
+  const labels = [...new Set(elements(page.container, (element) => element.localName === "button").map((element) => text(element)).filter((label) => label.trim() !== ""))];
+  for (const label of labels) {
+    const botao = button(page.container, label);
+    if (!botao) continue;
+    await act(async () => { const handler = propsOf(botao).onClick as (() => void) | undefined; if (handler) handler(); });
+    await settle();
+  }
+  console.log(`MEDIDA PF14 puts=${puts} botoes=${labels.length}`);
+  assert.equal(puts, 0);
+});
