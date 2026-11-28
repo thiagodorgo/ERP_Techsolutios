@@ -7312,7 +7312,7 @@ As entradas abaixo vêm do registro do orquestrador fora do repositório (`~/erp
 > Fonte: registro do orquestrador fora do repositório (`~/erp-pausa-2026-10-03/REGISTRO-PENDENTE.md`, l.7462 a l.7469) e a memória de trabalho `feedback-topo-e-esforco-so-alta-gravidade-2811` (seção "A escada de escalonamento"). **A fala é transcrita LITERAL, com os erros de digitação** ("eh", "demanda pontuais", "fucionar").
 
 - **A fala do dono (literal, recebida DEPOIS das 16:21:12, no chat):** *"Você só vai usar o Qwen4 max em demanda pontuais e de extrema gravidade semelhante e na mesma categoria do fable, o uso normal eh o 3.8 medium, com um pouco mais de demanda usa o 3.8 max, ainda mais demanda aciona o 4 medium e depois o 4 max. documente isso, o codex e o claude vao fucionar assim tambem"*.
-- **A ESCADA.** Sobe-se um degrau **só quando o de baixo não basta**, e a subida **se declara** no lançamento e no registro. Quem roda num degrau **não sobe sozinho**: se a tarefa pedir mais, **grava e para**.
+- **A ESCADA.** **Leitura do orquestrador, declarada como tal (§A6), que o dono pode desfazer — não faz parte da fala literal do dono:** sobe-se um degrau **só quando o de baixo não basta**, e a subida **se declara** no lançamento e no registro. Quem roda num degrau **não sobe sozinho**: se a tarefa pedir mais, **grava e para** (a mesma leitura está repetida, como leitura, no item 4 da lista abaixo).
 
   | Degrau | Qwen | Codex | Claude |
   |---|---|---|---|
