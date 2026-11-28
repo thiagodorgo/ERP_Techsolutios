@@ -645,6 +645,68 @@ Norma permanente (não só de uma rodada). Substitui, onde aplicável, a aprova�
    `D-PORTEIRO-POS-MERGE`), a rodada do `B-GOV-ELENCO` que bateu no limite do Fable e do Opus na mesma
    sessão, e o conteúdo obrigatório da nota de substituição ("por que o Fable faltou").
 
+   **O TOPO SÓ EM PROBLEMA PONTUAL DE ALTA GRAVIDADE, O ESFORÇO PADRÃO MÉDIO E O QWEN COMO CASA PAR DO CLAUDE E DO
+   CODEX (decisões do dono, 2026-11-28 à tarde — `D-DONO-2811-TOPO-SO-ALTA-GRAVIDADE-E-ESFORCO` e
+   `D-DONO-2811-QWEN-MESMO-NIVEL`).** Nas palavras do dono, em três mensagens:
+   *"o Qwen fica no mesmo nivel do claude e codex"* (recebida antes das **15:01:39**);
+   *"E ajuste o uso o esforço dos modelos, inclusive o seu, o framework, os modelos de topo, é só para problemas pontuais de alta gravidade."* (recebida entre **15:06:52** e **15:12:46**);
+   e *"onde eu disse framework, entenda Fable."* (recebida entre **15:12:46** e **15:13:24**).
+   As horas são as medidas no registro do orquestrador; as falas são literais, com os erros de digitação, e cada uma fica inteira, byte a byte, dentro das suas aspas.
+
+   **Leituras do orquestrador, declaradas como tal (§A6), que o dono pode desfazer:** (1) **os modelos de TOPO — o
+   Fable, o Qwen 4 Max e o GPT-6 Astra — só entram em problema pontual de ALTA GRAVIDADE:** perda de dado,
+   vazamento entre organizações, permissão quebrada, dinheiro errado, ou a decisão de desenho que trava um conserto
+   desses. **Plano e emenda de rotina vão ao NÍVEL MENOR**, com crítica de outra casa; (2) **o esforço padrão de todo
+   braço é o MÉDIO**, que é o piso do lançador, e **o alto só entra em problema grave, declarado** no lançamento e no
+   registro — nunca por hábito; (3) **os subagentes rodam em esforço médio e em menor número** (no Claude Code, os
+   subagentes e os fluxos; no Codex, os subagentes que o braço invoca), e fluxo com várias lentes só quando o risco
+   pede; (4) **o Qwen é uma casa inteira, par do Claude e do Codex** — no cruzamento "um faz, o outro verifica"
+   (item 11) ele verifica os dois e é verificado por eles, em todo papel que ocupam (plano, crítica, dev,
+   pré-revisão, conferência, cadeira, inspetor e porteiro); no nível, **o Qwen 4 Max é o topo** e **o Qwen 3.8 Max é
+   o nível menor**, como o Opus e o Sol.
+
+   **PREVALÊNCIA DESTAS DUAS DECISÕES SOBRE O TEXTO ANTIGO (2026-11-28):** enquanto elas valerem, **onde o
+   cabeçalho deste item manda o TOPO rodar "só no plano e em toda reprovação de junta"
+   (`D-TOPO-NO-PLANO-E-EM-TODA-REPROVACAO`), vale o topo SÓ em problema pontual de alta gravidade**; e **onde a
+   `D-DONO-2811-TOPO-QWEN4` (a decisão das 08:07 de 28/11) e o parágrafo de prevalência acima mandam o Qwen 4 Max
+   cobrir "o plano de bloco novo, a emenda com decisão de desenho e a auditoria do topo depois de junta", vale que
+   ele É o modelo do topo, mas só entra nesses papéis quando o problema é pontual e de alta gravidade.** O que muda
+   é **QUANDO** o topo entra, nunca **QUEM** é: o topo continua no Qwen 4 Max, e a escada do item 6-bis continua
+   valendo. Continuam valendo também, sem mudança: o cruzamento do item 11, o design só no Claude, o Gemini nunca
+   revisor único, e a regra de 22/11 (`D-DONO-2211-J2S-CADEIRAS-CLAUDE`, as cadeiras da junta no Claude) —
+   **leitura do orquestrador, declarada:** a frase "o Qwen fica no mesmo nível" não muda a regra das cadeiras, que é
+   do dono e continua até ele dizer outra coisa. **Nenhum texto antigo foi apagado** (§A2): todos continuam escritos
+   e voltam a valer inteiros, sem outra mudança, se o dono desfizer estas decisões.
+
+   **A ESCADA DE MODELOS E DE ESFORÇO (decisão do dono, 2026-11-28, recebida depois das 16:21:12 —
+   `D-DONO-2811-ESCADA-MODELOS-ESFORCO`).** Nas palavras do dono (fala literal, com os erros de digitação): *"Você só vai usar o Qwen4 max em demanda pontuais e de extrema gravidade semelhante e na mesma categoria do fable, o uso normal eh o 3.8 medium, com um pouco mais de demanda usa o 3.8 max, ainda mais demanda aciona o 4 medium e depois o 4 max. documente isso, o codex e o claude vao fucionar assim tambem"*. A hora é a medida no registro do orquestrador. **Leitura do orquestrador, declarada como tal (§A6), que o dono pode desfazer — não faz parte da fala literal do dono:** **sobe-se um degrau SÓ quando o de baixo não basta, e a subida se DECLARA** no lançamento e no registro; quem roda num degrau **não sobe sozinho** — se a tarefa pedir mais, grava e para.
+
+   | Degrau | Qwen | Codex | Claude |
+   |---|---|---|---|
+   | **1. uso normal** | Qwen 3.8, esforço médio | Sol, esforço médio | Opus, esforço médio |
+   | **2. um pouco mais de demanda** | Qwen 3.8, esforço máximo | Sol, esforço máximo | Opus, esforço máximo |
+   | **3. ainda mais demanda** | Qwen 4, esforço médio | Astra, esforço médio | Fable, esforço médio |
+   | **4. extrema gravidade, pontual** | Qwen 4, esforço máximo | Astra, esforço máximo | Fable, esforço máximo |
+
+   **Leituras do orquestrador, declaradas como tal (§A6), que o dono pode desfazer:** (1) **"max" é o ESFORÇO**, não
+   o modelo — os dois Qwen se chamam Max, e a fala alterna modelo e esforço (medium e max em cada um dos dois); é o
+   maior nível que o modelo e o lançador aceitam. **Hoje o lançador aceita até `high`**, e o Qwen 3.8 documenta
+   `xhigh` como o máximo dele: **aceitar o `xhigh` é um ajuste técnico do lançador, a fazer**; (2) **as colunas do
+   Codex e do Claude são o mapeamento que o dono mandou** (*"o codex e o claude vao fucionar assim tambem"*), com o
+   **Astra** no lugar do Qwen 4 e o **Fable** no topo do Claude; (3) **os degraus 3 e 4 são os "modelos de topo"**
+   da decisão das 15:10 (`D-DONO-2811-TOPO-SO-ALTA-GRAVIDADE-E-ESFORCO`), e o **degrau 4 é a "extrema gravidade"**
+   dela — perda de dado, vazamento entre organizações, permissão quebrada, dinheiro errado.
+
+   **ESTA DECISÃO REFINA A `D-DONO-2811-TOPO-SO-ALTA-GRAVIDADE-E-ESFORCO` E RESOLVE O CARTÃO `qwen-modelo`.** Ela **não revoga nada** da
+   `D-DONO-2811-TOPO-SO-ALTA-GRAVIDADE-E-ESFORCO`: dá a **ordem de subida** que ela não detalhava, com o **nível
+   menor em esforço médio como degrau 1** e o **topo nos degraus 3 e 4**. E **resolve o cartão `qwen-modelo`** — o
+   **"qwen4" clicado às 15:15:42 de 28/11 NÃO é o padrão**: o padrão é o degrau 1, e o Qwen 4 entra **só pelos
+   degraus 3 e 4, na ordem**, o que confirma com a ordem escrita a `D-DONO-2711-QWEN-38-PADRAO` (*"o 4 max so para
+   tarefas extremas, usar o 3.8 max no geral"*). **A escada de FALLBACK do item 6-bis é outra coisa e continua
+   inteira** — esta é a escada de **subida por demanda**. O que já estava rodando termina como foi lançado,
+   declarado. **Nenhum texto antigo foi apagado** (§A2): se o dono desfizer esta decisão, o parágrafo acima volta a
+   valer inteiro, sem outra mudança.
+
    **Gemini, pelo Antigravity** (declaração do dono, 2026-10-13, `D-GEMINI-PRO-NIVEL-CODEX`; e decisão do dono,
    2026-10-14, `D-GEMINI-SEGUNDO-REVISOR`): o **Gemini Pro** equivale ao nível menor e entra pela assinatura ou, desde 2026-10-17, pela **API paga com
    teto em dólar por tarefa autorizado pelo dono** (`D-GEMINI-PRO-API-TETO`). **Leitura do orquestrador, declarada (§A6):** o **Gemini Flash** fica abaixo do nível menor e não
@@ -1003,6 +1065,31 @@ Norma permanente (não só de uma rodada). Substitui, onde aplicável, a aprova�
    - **(7) Executor por fatia (M6).** Uma linha no diário, para medir. Entrega é decidida pelo marcador do diário, nunca pelo código de saída (M4, já aplicada na ferramenta, fora do repositório).
    - **O que continua:** o item 10 inteiro. Este item não reabre re-junta nem refaz cadeira; a M7 da análise não entra. **Leitura do redator (`gov-3110-opus`), declarada (§A6):** Descumprir este item não é, por si, defeito grave: vai para a triagem do item 10(3).
    - **Risco assumido, declarado:** fazer todo o cruzamento custa tempo. A auditoria estimou, sem medir, de 57 a 102 minutos a mais por bloco de infra, sem contar tokens.
+
+12. **JUNTA DE 3 CADEIRAS, UMA VOTAÇÃO, SEM PORTEIRO (decisão do dono, 2026-11-28 — `D-DONO-2811-JUNTA-TRES-CADEIRAS-SEM-PORTEIRO`).** Nas palavras do dono:
+   *"Claude, vamos simplificar a arquitetura dessas juntas. É o seguinte, junta é com três cadeiras somente, independente se é dinheiro ou não. Por exemplo, as cadeiras estão voltando duas cadeiras aprovaram, a terceira achou problemas, a correção vai em cima dos achados da terceira cadeira, corrigiu, testou, segue o fluxo. Não volta mais para o começo, tá entendendo? E por nós estar usando CI/CD, aqui vamos excluir o porteiro. Não é necessário o porteiro. Fez os testes ali na junta, megeou, segue o fluxo. Consegue me entender? Sim ou não? Me faça uma proposta sem mexer nos arquivos ainda."*
+   E, nas respostas dele à proposta do orquestrador: *"O inspetor, que confere o terreno antes da junta: vira um checklist meu, por comando. As conferências antes da junta tira-las. A crítica do plano, manter só nos blocos de dinheiro e de permissão"*; e depois, *"pode fazer"*.
+
+   **PREVALÊNCIA DESTE ITEM.** Onde este item divergir da **§C2 item 8** (o porteiro pós-merge), da **§C2 item 2** (`D-EMENDA-ANTES-DO-CODIGO`, no passo da revisão do plano para emendas), dos **itens 1 e 1-bis** desta §C7 (o quórum e o `inspetor-de-terreno-da-junta`), do **1-ter(b)** (o quórum por risco), do **item 4** (os ciclos e a auditoria da máquina), do **P4** (o mandato ≤3 itens, no teto de itens por cadeira e na divisão de uma cadeira em duas — inclusive a linha "Máximo 3 itens" do mandato-modelo), dos **itens 8, 9, 10 e 11** — nestes, **tanto no que tratam de conferência antes da junta quanto nas partes pós-junta que contradizem este item: o item 9(3) ("A cadeira vermelha é refeita") e as ordens de refazer que o seguem, o passo 6 do item 10(3) ("Merge, depois porteiro") e o item 10(4) ("Quando se refaz uma cadeira")** — e do **§10** (a DoD, no passo da limpeza depois do porteiro), **vale este item**. **Nenhum texto antigo foi apagado** (§A2): todos continuam escritos e voltam a valer inteiros, sem outra mudança, se o dono desfizer esta decisão. A proposta abaixo é o **texto do orquestrador** aprovado pelo dono — **leitura do orquestrador, declarada (§A6)**.
+
+   **Como se lê cada prevalência, item por item (2026-11-28; a mesma leitura do registro em `agent-orchestration/controle/decisoes.md`):**
+   - **Sobre a §C2 item 2:** a emenda continua entrando **como emenda escrita do plano antes do código**, com o critério de aceite e os caminhos afetados; o que muda é o passo da revisão — fora dos blocos de **dinheiro e de permissão**, a emenda **não passa mais por crítica de plano** (nem `critico-adversarial`, nem revisor independente), pelo (6) abaixo. Nos blocos de dinheiro e de permissão, a crítica do plano **continua**.
+   - **Sobre o P4:** onde o P4 manda a cadeira com mais de 3 itens virar **duas cadeiras**, e a linha do mandato-modelo crava "Máximo 3 itens", vale o (2) abaixo — **a junta continua com 3 cadeiras e cada cadeira leva mais itens**, com a evidência gravada aos poucos (P1). O resto do P4 (medir ≠ julgar, logs longos só no arquivo de evidência) e P1 a P8 **continuam valendo inteiros** ((8) abaixo).
+   - **Sobre as partes pós-junta dos itens 9 e 10:** não há ciclo seguinte por reprovação de cadeira — o fluxo é **uma votação, um conserto, uma verificação, merge** ((3) abaixo). O item 9 continua valendo **dentro** desse fluxo único: as ordens de refazer dele (o item 9(3)) e os dois casos do item 10(4) são lidos como **volta ao dev**, não como re-junta, e **as cadeiras verdes nunca são refeitas**. O passo 6 do item 10(3) ("Merge, depois porteiro") cede ao **checklist do orquestrador pós-merge** ((7) abaixo).
+
+   - **(1) Quando há junta.** Continua como hoje: a **trava automática, fail-closed** (item 10(2)) manda para junta o bloco que mexe com **dinheiro, vazamento entre organizações, permissão, perda de dado ou porta externa**. **O resto tem 1 revisor mais o CI** (os níveis "revisão reforçada" e "revisão simples" do item 10(1)).
+   - **(2) A junta tem SEMPRE 3 cadeiras**, cada uma com uma competência. **Acaba a divisão em 4 ou 5 cadeiras.** Se o bloco tem muito a medir, **cada cadeira leva mais itens**, e a evidência continua sendo gravada aos poucos (**P1**). Vale **independente de ser dinheiro ou não** — é a letra da fala do dono.
+   - **(3) UMA VOTAÇÃO SÓ.**
+     - **as 3 verdes: merge**;
+     - **alguma vermelha:** um **dev que não achou** conserta **SÓ os achados das cadeiras vermelhas**, com **teste que fica vermelho sem o conserto**. Um **verificador de outro modelo** roda os comandos de cada achado, confere o **CI inteiro** e confere que o conserto **ficou dentro dos achados**. Se o conserto passou disso, **volta ao dev para encolher, e a junta não volta**. Com isso verde, vem o merge;
+     - **as cadeiras verdes não são refeitas, e a junta não volta ao começo.** O item 9 continua valendo **dentro** deste fluxo único, lido por este item.
+   - **(4) O `inspetor-de-terreno-da-junta` vira um CHECKLIST DO ORQUESTRADOR, por comando, antes da junta.** **Não há mais agente inspetor.** O checklist confere: o **CI do objeto concluído** (ausência de CI bloqueia o start); **um worktree e um banco descartável por cadeira que mede**; **nenhuma afirmação de ata anterior herdada como fato**; e a **inelegibilidade por nome**. **Nenhum critério do item 1-bis foi descartado** — o que muda é quem mede e como.
+
+   - **(5) Saem as conferências antes da junta.** A própria junta **é** a conferência. **A pré-revisão de roteiro fixo antes da junta também sai** (item 11(5), passo 1 do item 10(3)) — **leitura do orquestrador, declarada (§A6)**, porque ela é uma conferência antes da junta.
+   - **(6) A crítica do plano fica SÓ nos blocos de dinheiro e de permissão.** Nos demais não há `critico-adversarial` sobre o plano. Isto encolhe o 1-ter(b), que mandava atacar o plano apenas nos blocos de invariante.
+   - **(7) O porteiro sai.** No lugar dele, um **checklist do orquestrador, por comando, logo depois do merge**: a **árvore do merge igual à do objeto testado**, o **CI da `main`**, a **limpeza** (§C5) e o **registro**. **O corpo do agente `porteiro-pos-merge` fica onde está** (`.claude/agents/` e o espelho `.agents/agents/`): ele só **deixa de ser chamado**. A etapa 8 da §C2 passa a ser este checklist.
+   - **(8) O que continua inteiro:** quem acha não conserta (§C7.4-bis); o verificador de outro modelo (item 11); **P1 a P8**; as paradas imediatas irredutíveis (§C7.5); e a **trava automática do nível** (item 10(2)).
+   - **Risco assumido, declarado:** sem o porteiro, **quem entrega o merge confere o próprio merge**, por checklist e por comando; e sem as conferências antes da junta, **o primeiro olhar independente sobre o objeto é a cadeira**. A mitigação que sobra é o **CI inteiro**, o **checklist do terreno**, o **verificador de outro modelo** e o **checklist pós-merge**.
 
 ## 8. GitHub Flow & governança de commits
 
