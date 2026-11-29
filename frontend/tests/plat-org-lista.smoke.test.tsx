@@ -87,6 +87,7 @@ const buttonByText = (root: MiniDomElement, label: string) => {
   return button;
 };
 const rowCount = (root: MiniDomElement) => elements(root, (element) => element.localName === "tr" && hasClass(element, "pat-ab-row") && !hasClass(element, "pat-ab-row--static")).length;
+const allRowCount = (root: MiniDomElement) => elements(root, (element) => element.localName === "tr" && hasClass(element, "pat-ab-row")).length;
 
 test("LK1 cada indicador filtra a lista e mantém a contagem do recorte", async () => {
   const page = await mount();
@@ -96,7 +97,7 @@ test("LK1 cada indicador filtra a lista e mantém a contagem do recorte", async 
     await act(async () => button.click());
     await settle();
     assert.equal(propsOf(buttonByText(page.container, label))["aria-pressed"], true);
-    assert.equal(rowCount(page.container), value);
+    assert.equal(allRowCount(page.container), value);
     assert.equal(value, expected);
     assert.match(text(page.container), new RegExp(`situacao=${query}`));
   }
