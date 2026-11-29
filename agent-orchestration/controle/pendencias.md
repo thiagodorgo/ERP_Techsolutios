@@ -18649,6 +18649,7 @@ Origem de todas: o diário do orquestrador fora do repositório (`REGISTRO-PENDE
 - **fato (medido pela pré-revisão):** com o foco dentro do painel, o Esc não fecha (`openCount 1`); com o foco na linha, fecha.
 - **critério de encerramento:** o Esc fecha o painel aberto também com o foco dentro dele, e o foco volta à linha, com teste de teclado.
 - **apenso (2026-11-28, Emenda 1.7, fato N7):** o `Modal` de `components/ui` também não fecha com Esc; a maquete fecha (l.1373). Pela leitura do código, nenhum dos 5 diálogos da tela de organizações fecha com Esc; a medida no navegador é da conferência do #646. É anterior ao bloco (o `Modal` sem tecla vem de `fb0ea65ba`, de 26/05/2026), e a pergunta ao dono é o cartão `esc-dialogos` (`D-ORQUESTRADOR-2811-CARTOES-ABERTOS`).
+- **apenso (2026-11-28, Emenda 1.9, A-13):** além do Esc, o `Modal` da biblioteca precisa levar o foco para o diálogo, prender o Tab enquanto ele estiver aberto e devolver o foco ao botão que o abriu. A peça fica em `frontend/src/components/ui`, fora do permitido no #646, e alcança todos os diálogos. O bloco dono é `B-BIBLIOTECA-DIALOGOS-ESC-E-FOCO`, que reúne este tratamento de foco com a resposta do dono a `esc-dialogos` = (a): um bloco próprio da biblioteca dá o Esc a todos os diálogos de uma vez.
 
 ## P-PLAT-ORG-ROTA-MODULOS-SEM-LINK (2026-11-28) — a página de módulos da organização não tem link em tela nenhuma — BAIXA
 
@@ -18670,3 +18671,59 @@ Origem de todas: o diário do orquestrador fora do repositório (`REGISTRO-PENDE
 - **origem:** P646-34 da pré-revisão do #646 (fora do repositório), triagem da E1.7.1 e 11.8 da Emenda 1.7. O plano do bloco pede nomes de fixture neutros nos testes. Registrada pelo C28 da Emenda 1.7.
 - **fato:** `frontend/tests/platform-tenant-detail.smoke.test.tsx` tinha, numa fixture, o nome e o e-mail de uma pessoa (os valores não se repetem aqui).
 - **fechamento:** commit `10e4437d7` do ramo `feat/plat-org-real-b` (PR #646). Prova, em `frontend/`: `grep -o -E '[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[a-z]{2,}' tests/platform-tenant-detail.smoke.test.tsx | grep -v -c -E '@example\.(com|org|net)$'` = `0` no objeto final, conferido pela `conf-646-qw`.
+
+## P-PLAT-ORG-FUNDO-SELECAO-TOKEN (2026-11-28) — o fundo da linha selecionada exige token que a biblioteca ainda não tem — BAIXA
+
+- **status:** ABERTA · **gravidade:** BAIXA · **escopo:** resíduo A-06 da Emenda 1.9 do #646, fora do permitido do bloco · **dono:** `B-MARCA` · **bloqueia:** não.
+- **origem:** Emenda 1.9 §1.1, A-06.
+- **fato:** o C21.6 manda repetir por token o fundo de seleção da biblioteca, mas a biblioteca usa `#eff6ff` literal em `frontend/src/styles/app.css` e não existe token com esse valor; `frontend/src/styles/tokens/**` era proibido no #646, e a guarda da tela proíbe introduzir cor literal na regra escopada.
+- **critério de encerramento:** criar ou escolher, no bloco dono, um token do design system para o fundo de seleção e usá-lo na linha aberta, sem cor literal, com a guarda de tokens verde.
+
+## P-PLAT-ORG-CONTRASTE-TEXTOS (2026-11-28) — três textos da tela ficam abaixo de 4,5:1 — BAIXA
+
+- **status:** ABERTA · **gravidade:** BAIXA · **escopo:** resíduo A-07 da Emenda 1.9 do #646; duas peças são preexistentes da biblioteca e o terceiro texto depende de token novo · **dono:** `B-MARCA` · **bloqueia:** não.
+- **origem:** Emenda 1.9 §1.1, A-07.
+- **fato:** o parecer mediu contrastes de 4,14:1, 2,56:1 e 4,34:1. Dois textos vêm de `KpiStatCard` e `PageHeader`, em `frontend/src/components/patterns/**`; o selo precisa de um verde mais escuro. A decisão de tokens é a mesma de `P-PLAT-ORG-ICONE-FUNDO-DA-MAQUETE`.
+- **critério de encerramento:** os três textos alcançam pelo menos 4,5:1 nas aparências do sistema, usando tokens da biblioteca e teste de contraste; nenhuma cor literal nasce na tela.
+
+## P-PLAT-ORG-SENHA-PROVISORIA-TEXTO (2026-11-28) — o aviso da senha provisória do administrador fala em técnico — BAIXA
+
+- **status:** ABERTA · **gravidade:** BAIXA · **escopo:** resíduo A-12 da Emenda 1.9 do #646; módulo de usuários fora do permitido · **dono:** `B-USERS-TEXTO-SENHA-PROVISORIA` · **bloqueia:** não.
+- **origem:** Emenda 1.9 §1.1, A-12.
+- **fato:** ao criar um administrador, o aviso compartilhado diz que a senha serve para o técnico criar a própria senha. O texto vem de `frontend/src/modules/users/users.adapter.ts`, e o diálogo compartilhado não recebe uma mensagem específica por contexto.
+- **critério de encerramento:** o aviso exibido para administrador usa o perfil correto, sem quebrar os outros chamadores do diálogo compartilhado, com teste de tela para cada contexto afetado.
+
+## P-PLAT-TENANTS-CREATE-PASSOS-SEM-CHAVE (2026-11-28) — o POST de organizações executa passos sem exigir as permissões próprias — ALTA
+
+- **status:** ABERTA · **gravidade:** ALTA (permissão) · **escopo:** `pre-existente` no PR #642, já na `main`; o #646 não toca `src/**` · **dono:** `B-PLAT-TENANTS-CREATE-PASSOS-SEM-CHAVE`, bloco próprio de permissão com junta completa, logo depois do #646 · **bloqueia:** não bloqueia o #646.
+- **origem:** achado C1-04 da junta do #646.
+- **fato:** `POST /api/v1/platform/tenants`, em `src/modules/platform/platform.routes.ts`, tem como porta somente `platform:tenants:create`, mas o fluxo composto cria administrador, assinatura e perfil sem exigir também `platform:users:create_admin` e `platform:billing:manage`. A sonda da junta enviou somente leitura e criação de organização e recebeu 201 com os quatro passos concluídos. O defeito está latente hoje porque os papéis de plataforma recebem o catálogo inteiro.
+- **critério de encerramento:** o bloco dono decide e implementa, por emenda e junta completa, as permissões de cada passo composto; teste de rota fica vermelho quando uma chave exigida falta e verde somente com as chaves autorizadas, sem ampliar o catálogo dos papéis.
+
+## P-PLAT-ORG-MODULOS-ERRO-SEM-RETRY (2026-11-28) — 403 aparece como módulos não encontrados e o erro não oferece nova tentativa — MÉDIA
+
+- **status:** ABERTA · **gravidade:** MÉDIA · **escopo:** `pre-existente` em `frontend/src/modules/platform/pages/PlatformTenantModulesPage.tsx`, igual antes do #646 · **dono:** `B-PLAT-ORG-MODULOS-ESTADOS` · **bloqueia:** não.
+- **origem:** achado C2-06 da junta do #646.
+- **fato:** no navegador, um GET 403 mostra `Módulos não encontrados` com texto de sessão ou permissão; um 500 mostra o mesmo título. Nenhum dos estados oferece `Tentar novamente`.
+- **critério de encerramento:** 403 usa o estado obrigatório `Acesso não permitido`; falha recuperável mostra erro sem fingir ausência de dado e oferece nova tentativa, com testes de tela para 403 e 5xx.
+
+## P-PLAT-OVERVIEW-TOCOUNT-NAO-NUMERO (2026-11-28) — o adaptador da visão geral transforma contagem inválida em zero — BAIXA
+
+- **status:** ABERTA · **gravidade:** BAIXA · **escopo:** `pre-existente` em `frontend/src/modules/platform/platform-overview.adapter.ts`, sem diff no #646 · **dono:** `B-PLAT-OVERVIEW-CONTAGENS` · **bloqueia:** não.
+- **origem:** achado C2-03 da junta do #646.
+- **fato:** `toCount` transforma qualquer valor que não seja número em `0`. Na sonda, `userCount: null` virou soma parcial em vez de contagem indisponível; o estado `—` só apareceu quando a linha inteira faltou. A API real hoje envia número.
+- **critério de encerramento:** valor ausente ou inválido continua distinguível de zero até a UI e aparece como indisponível, com teste do adaptador e da página.
+
+## P-PLAT-ALVOS-TOQUE-MENORES-44 (2026-11-28) — botões e campos da biblioteca ficam abaixo de 44 px em 390 px — BAIXA
+
+- **status:** ABERTA · **gravidade:** BAIXA de acessibilidade · **escopo:** `pre-existente`; as alturas vêm de `.pat-btn` e dos campos da biblioteca, sem mudança no #646 · **dono:** `B-BIBLIOTECA-ALVOS-TOQUE-44` · **bloqueia:** não.
+- **origem:** achado C2-07 da junta do #646.
+- **fato:** a 390 px, a junta mediu alvos entre 29 e 40 px, inclusive botão principal, busca, seletor, links de ação e salvar; ficam abaixo do mínimo de 44 px exigido para toque.
+- **critério de encerramento:** todas as superfícies interativas afetadas medem pelo menos 44 por 44 px em 390 px, por correção na biblioteca e sem ajuste local repetido, com teste de navegador.
+
+## P-TESTE-EN3B-CORRIDA-INTERMITENTE (2026-11-28) — a corrida EN3b falhou uma vez na main e passou na nova execução — BAIXA
+
+- **status:** ABERTA · **gravidade:** BAIXA de teste intermitente · **escopo:** `pre-existente`; observado na `main` depois do #653 · **dono:** `B-TESTES-EN3B-CORRIDA-INTERMITENTE` · **bloqueia:** não.
+- **origem:** CI da `main` no head `df35b5cc9`, run `46208181403`, tentativa 1; comparação com o CI do #646, run `46224180562`.
+- **fato:** o teste `EN3b: corrida do G14 — dono liga outro provedor sem commitar, enable espera e vira 409`, em `tests/ass-08c3-provider-routes-db.test.ts`, falhou na primeira tentativa do job `backend-postgres` da `main` (`# tests 1535`, `# pass 1534`, `# fail 1`, `# skipped 0`) e passou quando o job foi executado novamente. No CI do #646 passou nos dois jobs de backend.
+- **critério de encerramento:** a trilha de testes reproduz e elimina a intermitência sem afrouxar a asserção; o mesmo teste passa em rodadas repetidas de `backend` e `backend-postgres`, preservando a propriedade da corrida.

@@ -27,15 +27,15 @@
 
 | | qtde |
 |---|---:|
-| Cabecalhos `## P-` | **1504** |
-| IDs distintos | 1489 |
-| **ABERTAS** | **1159** |
+| Cabecalhos `## P-` | **1512** |
+| IDs distintos | 1497 |
+| **ABERTAS** | **1167** |
 | — das quais **diferidas** (balde C) | 61 |
-| — das quais **ativas nesta rodada** | **1098** |
+| — das quais **ativas nesta rodada** | **1106** |
 | **CONTRADITORIAS** (exigem decisao) | **0** |
 | FECHADAS | 341 |
 
-> O placar conta **cabecalhos**, nao pendencias distintas: **1504 cabecalhos para 1489 IDs**, porque
+> O placar conta **cabecalhos**, nao pendencias distintas: **1512 cabecalhos para 1497 IDs**, porque
 > **10 IDs aparecem mais de uma vez** (emendas apensadas, §A2). Quem citar "N pendencias abertas"
 > deve dizer qual das duas reguas esta usando.
 
@@ -70,7 +70,7 @@
 | ID | linha | severidade | dono | titulo |
 |---|--:|---|---|---|
 
-## ABERTAS · balde A — material — 445
+## ABERTAS · balde A — material — 447
 
 | ID | linha | severidade | dono | titulo |
 |---|--:|---|---|---|
@@ -519,8 +519,10 @@
 | `P-EVIDENCIA-SEM-TELA` | 18533 | MÉDIA | sim | P-EVIDENCIA-SEM-TELA (2026-11-28) — a evidência do app é legível por rota, mas nenhuma t |
 | `P-PLAT-ORG-PLANO-SO-SE-AUSENTE-NO-SERVIDOR` | 18605 | ALTA | sim | P-PLAT-ORG-PLANO-SO-SE-AUSENTE-NO-SERVIDOR (2026-11-28) — o servidor aceita o PUT de ass |
 | `P-PLAT-ORG-PERFIL-PUT-SEM-GUARDA-NO-SERVIDOR` | 18615 | ALTA | sim | P-PLAT-ORG-PERFIL-PUT-SEM-GUARDA-NO-SERVIDOR (2026-11-28) — o PUT dos dados da empresa g |
+| `P-PLAT-TENANTS-CREATE-PASSOS-SEM-CHAVE` | 18696 | ALTA | sim | P-PLAT-TENANTS-CREATE-PASSOS-SEM-CHAVE (2026-11-28) — o POST de organizações executa pas |
+| `P-PLAT-ORG-MODULOS-ERRO-SEM-RETRY` | 18703 | MÉDIA | sim | P-PLAT-ORG-MODULOS-ERRO-SEM-RETRY (2026-11-28) — 403 aparece como módulos não encontrado |
 
-## ABERTAS · balde B — processo/registro — 653
+## ABERTAS · balde B — processo/registro — 659
 
 | ID | linha | severidade | dono | titulo |
 |---|--:|---|---|---|
@@ -1176,7 +1178,13 @@
 | `P-PLAT-LAYOUT-RODAPE-PERFIL-FIXO` | 18631 | BAIXA | sim | P-PLAT-LAYOUT-RODAPE-PERFIL-FIXO (2026-11-28) — o rodapé da barra da plataforma diz "Sup |
 | `P-WEB-PAGE-HEADING-ROW-NAO-MEDIDO` | 18638 | BAIXA | sim | P-WEB-PAGE-HEADING-ROW-NAO-MEDIDO (2026-11-28) — 42 arquivos do front usam o cabeçalho e |
 | `P-PLAT-ORG-ESC-NO-PAINEL` | 18645 | BAIXA | sim | P-PLAT-ORG-ESC-NO-PAINEL (2026-11-28) — com o foco dentro do painel aberto da lista, o E |
-| `P-PLAT-ORG-ROTA-MODULOS-SEM-LINK` | 18653 | BAIXA | sim | P-PLAT-ORG-ROTA-MODULOS-SEM-LINK (2026-11-28) — a página de módulos da organização não t |
+| `P-PLAT-ORG-ROTA-MODULOS-SEM-LINK` | 18654 | BAIXA | sim | P-PLAT-ORG-ROTA-MODULOS-SEM-LINK (2026-11-28) — a página de módulos da organização não t |
+| `P-PLAT-ORG-FUNDO-SELECAO-TOKEN` | 18675 | BAIXA | sim | P-PLAT-ORG-FUNDO-SELECAO-TOKEN (2026-11-28) — o fundo da linha selecionada exige token q |
+| `P-PLAT-ORG-CONTRASTE-TEXTOS` | 18682 | BAIXA | sim | P-PLAT-ORG-CONTRASTE-TEXTOS (2026-11-28) — três textos da tela ficam abaixo de 4,5:1 — B |
+| `P-PLAT-ORG-SENHA-PROVISORIA-TEXTO` | 18689 | BAIXA | sim | P-PLAT-ORG-SENHA-PROVISORIA-TEXTO (2026-11-28) — o aviso da senha provisória do administ |
+| `P-PLAT-OVERVIEW-TOCOUNT-NAO-NUMERO` | 18710 | BAIXA | sim | P-PLAT-OVERVIEW-TOCOUNT-NAO-NUMERO (2026-11-28) — o adaptador da visão geral transforma  |
+| `P-PLAT-ALVOS-TOQUE-MENORES-44` | 18717 | BAIXA | sim | P-PLAT-ALVOS-TOQUE-MENORES-44 (2026-11-28) — botões e campos da biblioteca ficam abaixo  |
+| `P-TESTE-EN3B-CORRIDA-INTERMITENTE` | 18724 | BAIXA | sim | P-TESTE-EN3B-CORRIDA-INTERMITENTE (2026-11-28) — a corrida EN3b falhou uma vez na main e |
 
 ## ABERTAS · balde C — DIFERIDO-LEVE (lista nominal, vetavel) — 61
 
@@ -1587,5 +1595,5 @@
 | `P-LEILAO-AVALIACAO-RODADA-COM-RESULTADO` | 18175 | ALTA | sim | P-LEILAO-AVALIACAO-RODADA-COM-RESULTADO (2026-11-24) — avaliação de rodada com resultado |
 | `P-AWS-CLOUDFRONT-CONTA-VERIFICADA` | 18247 | ALTA | sim | P-AWS-CLOUDFRONT-CONTA-VERIFICADA (2026-11-24) — a conta precisava de verificação para c |
 | `P-EVIDENCIA-METADADO-EM-MEMORIA` | 18315 | — | sim | P-EVIDENCIA-METADADO-EM-MEMORIA (2026-11-27) — o metadado aceito da evidência e a trilha |
-| `P-TESTE-T40-NOME-23-ENDPOINTS` | 18660 | BAIXA | sim | P-TESTE-T40-NOME-23-ENDPOINTS (2026-11-28) — o nome do T40 dizia 23 endpoints, e a asser |
-| `P-TESTE-FIXTURE-COM-NOME-DE-PESSOA` | 18667 | BAIXA | sim | P-TESTE-FIXTURE-COM-NOME-DE-PESSOA (2026-11-28) — a fixture do teste do detalhe da organ |
+| `P-TESTE-T40-NOME-23-ENDPOINTS` | 18661 | BAIXA | sim | P-TESTE-T40-NOME-23-ENDPOINTS (2026-11-28) — o nome do T40 dizia 23 endpoints, e a asser |
+| `P-TESTE-FIXTURE-COM-NOME-DE-PESSOA` | 18668 | BAIXA | sim | P-TESTE-FIXTURE-COM-NOME-DE-PESSOA (2026-11-28) — a fixture do teste do detalhe da organ |
