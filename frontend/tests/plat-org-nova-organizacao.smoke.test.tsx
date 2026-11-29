@@ -17,7 +17,7 @@ const dom = installMiniDom();
 
 const groups: PlatformEconomicGroup[] = [{ id: "group-1", name: "Grupo Norte", memberCount: 2 }];
 const plans: PlatformCatalogPlan[] = [{ id: "plan-1", code: "business", name: "Plano Regional Teste", active: true, currentVersion: { version: 3, validFrom: "2026-11-01" } }];
-const profile = { complete: false, missing: ["email"], legalName: "Empresa Existente", document: "00000000000191", email: null, address: { postalCode: null, street: null, number: null, district: null, city: null, cityIbge: null, state: null }, paymentMethod: "pix" } as const;
+const profile = { complete: false, missing: ["email"], legalName: "Empresa Existente", document: "11222333000181", email: null, address: { postalCode: null, street: null, number: null, district: null, city: null, cityIbge: null, state: null }, paymentMethod: "pix" } as const;
 const result: CreatePlatformOrganizationResult = {
   organization: ORGANIZATION_A,
   provisioning: { group: { status: "done" }, profile: { status: "skipped" }, subscription: { status: "skipped" }, admin: { status: "skipped" } },

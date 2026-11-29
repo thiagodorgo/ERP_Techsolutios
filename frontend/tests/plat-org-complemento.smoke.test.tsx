@@ -30,7 +30,7 @@ const settle = async () => {
 
 const PROFILE_INPUT = {
   legalName: "Empresa Teste Ltda",
-  document: "00000000000191",
+  document: "11222333000181",
   email: "cobranca@example.invalid",
   address: { postalCode: "01001000", street: "Rua A", number: "1", district: "Centro", city: "São Paulo", cityIbge: "3550308", state: "SP" },
   paymentMethod: "undefined",
