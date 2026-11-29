@@ -27,15 +27,15 @@
 
 | | qtde |
 |---|---:|
-| Cabecalhos `## P-` | **1496** |
-| IDs distintos | 1481 |
-| **ABERTAS** | **1152** |
+| Cabecalhos `## P-` | **1504** |
+| IDs distintos | 1489 |
+| **ABERTAS** | **1159** |
 | — das quais **diferidas** (balde C) | 61 |
-| — das quais **ativas nesta rodada** | **1091** |
+| — das quais **ativas nesta rodada** | **1098** |
 | **CONTRADITORIAS** (exigem decisao) | **0** |
-| FECHADAS | 340 |
+| FECHADAS | 341 |
 
-> O placar conta **cabecalhos**, nao pendencias distintas: **1496 cabecalhos para 1481 IDs**, porque
+> O placar conta **cabecalhos**, nao pendencias distintas: **1504 cabecalhos para 1489 IDs**, porque
 > **10 IDs aparecem mais de uma vez** (emendas apensadas, §A2). Quem citar "N pendencias abertas"
 > deve dizer qual das duas reguas esta usando.
 
@@ -70,7 +70,7 @@
 | ID | linha | severidade | dono | titulo |
 |---|--:|---|---|---|
 
-## ABERTAS · balde A — material — 444
+## ABERTAS · balde A — material — 445
 
 | ID | linha | severidade | dono | titulo |
 |---|--:|---|---|---|
@@ -508,18 +508,19 @@
 | `P-MARCA-DESIGN-SYSTEM` | 18266 | MÉDIA | sim | P-MARCA-DESIGN-SYSTEM (2026-11-25) — a base de design ainda diz "azul industrial", contr |
 | `P-COBRANCA-DEMONSTRATIVOS-POR-MES` | 18279 | MÉDIA | sim | P-COBRANCA-DEMONSTRATIVOS-POR-MES (2026-11-25) — o quadro "Demonstrativos por mês e situ |
 | `P-PLANOS-MODULOS-LEILAO-REVENDA-TEARDOWN-TEXT` | 18306 | MÉDIA | sim | P-PLANOS-MODULOS-LEILAO-REVENDA-TEARDOWN-TEXT (2026-11-27) — o teardown de `tests/leilao |
-| `P-PLAT-CONTADOR-COBRANCA-VENCIDA` | 18342 | MÉDIA | sim | P-PLAT-CONTADOR-COBRANCA-VENCIDA (2026-11-27) — o contador de cobranças vencidas no menu |
-| `P-PLAT-AVISOS-SEM-FONTE` | 18348 | MÉDIA | sim | P-PLAT-AVISOS-SEM-FONTE (2026-11-27) — o sino do console da plataforma não tem serviço d |
-| `P-CLAMAV-FRESHCLAM-SO-NO-BOOT` | 18372 | ALTA | sim | P-CLAMAV-FRESHCLAM-SO-NO-BOOT (2026-11-27) — a base do antivírus só é checada no boot do |
-| `P-SESSAO-DIR-TROCA-SOZINHA` | 18397 | MÉDIA | sim | P-SESSAO-DIR-TROCA-SOZINHA (2026-11-27) — o resolvedor de pasta de sessão da orquestraçã |
-| `P-CLAMAV-IDADE-PELA-PUBLICACAO` | 18406 | ALTA | sim | P-CLAMAV-IDADE-PELA-PUBLICACAO (2026-11-28) — o portão do antivírus mede a idade da base |
-| `P-REPO-NOMES-DE-RECURSO-NA-MAIN` | 18424 | MÉDIA | sim | P-REPO-NOMES-DE-RECURSO-NA-MAIN (2026-11-28) — a `main` já tem nome de recurso de nuvem  |
-| `P-EVIDENCIA-FORA-DA-FRANQUIA` | 18454 | MÉDIA | sim | P-EVIDENCIA-FORA-DA-FRANQUIA (2026-11-28) — os bytes do arquivo da evidência do app não  |
-| `P-CLAMAV-VOLTA-72H` | 18509 | ALTA | sim | P-CLAMAV-VOLTA-72H (2026-11-28) — o limite de idade da base do antivírus está em 168 h d |
-| `P-PLAT-ORG-PLANO-SO-SE-AUSENTE-NO-SERVIDOR` | 18534 | ALTA | sim | P-PLAT-ORG-PLANO-SO-SE-AUSENTE-NO-SERVIDOR (2026-11-28) — o servidor aceita o PUT de ass |
-| `P-PLAT-ORG-PERFIL-PUT-SEM-GUARDA-NO-SERVIDOR` | 18544 | ALTA | sim | P-PLAT-ORG-PERFIL-PUT-SEM-GUARDA-NO-SERVIDOR (2026-11-28) — o PUT dos dados da empresa g |
+| `P-PLAT-CONTADOR-COBRANCA-VENCIDA` | 18349 | MÉDIA | sim | P-PLAT-CONTADOR-COBRANCA-VENCIDA (2026-11-27) — o contador de cobranças vencidas no menu |
+| `P-PLAT-AVISOS-SEM-FONTE` | 18355 | MÉDIA | sim | P-PLAT-AVISOS-SEM-FONTE (2026-11-27) — o sino do console da plataforma não tem serviço d |
+| `P-CLAMAV-FRESHCLAM-SO-NO-BOOT` | 18379 | ALTA | sim | P-CLAMAV-FRESHCLAM-SO-NO-BOOT (2026-11-27) — a base do antivírus só é checada no boot do |
+| `P-SESSAO-DIR-TROCA-SOZINHA` | 18404 | MÉDIA | sim | P-SESSAO-DIR-TROCA-SOZINHA (2026-11-27) — o resolvedor de pasta de sessão da orquestraçã |
+| `P-CLAMAV-IDADE-PELA-PUBLICACAO` | 18413 | ALTA | sim | P-CLAMAV-IDADE-PELA-PUBLICACAO (2026-11-28) — o portão do antivírus mede a idade da base |
+| `P-REPO-NOMES-DE-RECURSO-NA-MAIN` | 18431 | MÉDIA | sim | P-REPO-NOMES-DE-RECURSO-NA-MAIN (2026-11-28) — a `main` já tem nome de recurso de nuvem  |
+| `P-EVIDENCIA-FORA-DA-FRANQUIA` | 18461 | MÉDIA | sim | P-EVIDENCIA-FORA-DA-FRANQUIA (2026-11-28) — os bytes do arquivo da evidência do app não  |
+| `P-CLAMAV-VOLTA-72H` | 18516 | ALTA | sim | P-CLAMAV-VOLTA-72H (2026-11-28) — o limite de idade da base do antivírus está em 168 h d |
+| `P-EVIDENCIA-SEM-TELA` | 18533 | MÉDIA | sim | P-EVIDENCIA-SEM-TELA (2026-11-28) — a evidência do app é legível por rota, mas nenhuma t |
+| `P-PLAT-ORG-PLANO-SO-SE-AUSENTE-NO-SERVIDOR` | 18605 | ALTA | sim | P-PLAT-ORG-PLANO-SO-SE-AUSENTE-NO-SERVIDOR (2026-11-28) — o servidor aceita o PUT de ass |
+| `P-PLAT-ORG-PERFIL-PUT-SEM-GUARDA-NO-SERVIDOR` | 18615 | ALTA | sim | P-PLAT-ORG-PERFIL-PUT-SEM-GUARDA-NO-SERVIDOR (2026-11-28) — o PUT dos dados da empresa g |
 
-## ABERTAS · balde B — processo/registro — 647
+## ABERTAS · balde B — processo/registro — 653
 
 | ID | linha | severidade | dono | titulo |
 |---|--:|---|---|---|
@@ -1146,30 +1147,36 @@
 | `P-PLANOS-MODULOS-MEMORIA-DOIS-ARMAZENS` | 18285 | BAIXA | sim | P-PLANOS-MODULOS-MEMORIA-DOIS-ARMAZENS (2026-11-27) — em modo memória, a porta de módulo |
 | `P-PLANOS-MODULOS-PORTA-COM-ASSINATURA` | 18292 | BAIXA | sim | P-PLANOS-MODULOS-PORTA-COM-ASSINATURA (2026-11-27) — com assinatura em vigor, só o plano |
 | `P-PLANOS-MODULOS-ETIQUETAS-CONSOLE-SAN3-05` | 18299 | BAIXA | sim | P-PLANOS-MODULOS-ETIQUETAS-CONSOLE-SAN3-05 (2026-11-27) — 6 rotas do console de organiza |
-| `P-EVIDENCIA-METADADO-EM-MEMORIA` | 18315 | — | sim | P-EVIDENCIA-METADADO-EM-MEMORIA (2026-11-27) — o metadado aceito da evidência e a trilha |
-| `P-STORAGE-FORCE-PATH-STYLE-COERCE` | 18323 | BAIXA | sim | P-STORAGE-FORCE-PATH-STYLE-COERCE (2026-11-27) — `CHECKLIST_STORAGE_S3_FORCE_PATH_STYLE= |
-| `P-KPI-REFERENCIA-PROVEDOR-EVIDENCIA` | 18329 | BAIXA | sim | P-KPI-REFERENCIA-PROVEDOR-EVIDENCIA (2026-11-27) — o painel de KPI cita o provedor da ev |
-| `P-EVIDENCIA-TRILHA-SANEADOR-CHAVES` | 18335 | BAIXA | sim | P-EVIDENCIA-TRILHA-SANEADOR-CHAVES (2026-11-27) — o saneador da trilha da evidência não  |
-| `P-PLAT-BUSCA-SEM-FUNCAO` | 18354 | BAIXA | sim | P-PLAT-BUSCA-SEM-FUNCAO (2026-11-27) — a busca do console da plataforma é só um desenho, |
-| `P-MARCA-SIDEBAR-BRANCA-PRETA` | 18360 | BAIXA | sim | P-MARCA-SIDEBAR-BRANCA-PRETA (2026-11-27) — a sidebar só tem desenho aprovado em grafite |
-| `P-DOCS-NOME-CUSTO-DA-NUVEM` | 18366 | BAIXA | sim | P-DOCS-NOME-CUSTO-DA-NUVEM (2026-11-27) — documentos vigentes ainda dizem "Cloud Billing |
-| `P-ITEM27-TRILHA-ORG-SEM-ATOR` | 18380 | BAIXA | sim | P-ITEM27-TRILHA-ORG-SEM-ATOR (2026-11-27) — a trilha `tenant.modules_changed` da organiz |
-| `P-PLANO-SAN3-TABELA-41-SEM-MARCA` | 18388 | BAIXA | sim | P-PLANO-SAN3-TABELA-41-SEM-MARCA (2026-11-28) — a tabela do §4.1 do portão não sustenta, |
-| `P-MARCA-MENU-APARENCIA-A11Y` | 18416 | BAIXA | sim | P-MARCA-MENU-APARENCIA-A11Y (2026-11-28) — a estrutura ARIA do painel de cores do sistem |
-| `P-RATEIO-PERIODO-POR-TABELA-SEM-TESTE` | 18438 | BAIXA | sim | P-RATEIO-PERIODO-POR-TABELA-SEM-TESTE (2026-11-28) — o filtro de período do rateio do cu |
-| `P-WO-LEITURA-DB-COMENTARIOS-DEFASADOS` | 18447 | BAIXA | sim | P-WO-LEITURA-DB-COMENTARIOS-DEFASADOS (2026-11-28) — os comentários do teste de leitura  |
-| `P-SAN305-T11G-SEM-COMPLETUDE` | 18463 | BAIXA | sim | P-SAN305-T11G-SEM-COMPLETUDE (2026-11-28) — o censo T11g confere que a tabela declarada  |
-| `P-KPI-VELOCIDADE-ROTULOS-SOBREPOSTOS` | 18471 | BAIXA | sim | P-KPI-VELOCIDADE-ROTULOS-SOBREPOSTOS (2026-11-28) — 11 dos 12 rótulos de data do gráfico |
-| `P-KPI-PAINEL-ICONE-404` | 18479 | BAIXA | sim | P-KPI-PAINEL-ICONE-404 (2026-11-28) — o painel de KPI não declara ícone: toda abertura e |
-| `P-KPI-CARTOES-LINGUAGEM-DE-DONO` | 18487 | BAIXA | sim | P-KPI-CARTOES-LINGUAGEM-DE-DONO (2026-11-28) — 4 BAIXO de linguagem e de forma nos cartõ |
-| `P-PLAT-ORG-MODULOS-TELA-RESTOS` | 18499 | BAIXA | sim | P-PLAT-ORG-MODULOS-TELA-RESTOS (2026-11-27) — o que a cláusula de módulos da organização |
-| `P-WEB-FAVICON-AUSENTE` | 18517 | BAIXA | sim | P-WEB-FAVICON-AUSENTE (2026-11-28) — o site publicado não tem ícone de aba: a conferênci |
-| `P-PLAT-ORG-ICONE-FUNDO-DA-MAQUETE` | 18526 | BAIXA | sim | P-PLAT-ORG-ICONE-FUNDO-DA-MAQUETE (2026-11-28) — o fundo colorido do ícone dos indicador |
-| `P-PLAT-ORG-DIALOGO-SUSPENDER-DA-MAQUETE` | 18553 | BAIXA | sim | P-PLAT-ORG-DIALOGO-SUSPENDER-DA-MAQUETE (2026-11-28) — o diálogo de suspender da maquete |
-| `P-PLAT-LAYOUT-RODAPE-PERFIL-FIXO` | 18560 | BAIXA | sim | P-PLAT-LAYOUT-RODAPE-PERFIL-FIXO (2026-11-28) — o rodapé da barra da plataforma diz "Sup |
-| `P-WEB-PAGE-HEADING-ROW-NAO-MEDIDO` | 18567 | BAIXA | sim | P-WEB-PAGE-HEADING-ROW-NAO-MEDIDO (2026-11-28) — 42 arquivos do front usam o cabeçalho e |
-| `P-PLAT-ORG-ESC-NO-PAINEL` | 18574 | BAIXA | sim | P-PLAT-ORG-ESC-NO-PAINEL (2026-11-28) — com o foco dentro do painel aberto da lista, o E |
-| `P-PLAT-ORG-ROTA-MODULOS-SEM-LINK` | 18582 | BAIXA | sim | P-PLAT-ORG-ROTA-MODULOS-SEM-LINK (2026-11-28) — a página de módulos da organização não t |
+| `P-STORAGE-FORCE-PATH-STYLE-COERCE` | 18330 | BAIXA | sim | P-STORAGE-FORCE-PATH-STYLE-COERCE (2026-11-27) — `CHECKLIST_STORAGE_S3_FORCE_PATH_STYLE= |
+| `P-KPI-REFERENCIA-PROVEDOR-EVIDENCIA` | 18336 | BAIXA | sim | P-KPI-REFERENCIA-PROVEDOR-EVIDENCIA (2026-11-27) — o painel de KPI cita o provedor da ev |
+| `P-EVIDENCIA-TRILHA-SANEADOR-CHAVES` | 18342 | BAIXA | sim | P-EVIDENCIA-TRILHA-SANEADOR-CHAVES (2026-11-27) — o saneador da trilha da evidência não  |
+| `P-PLAT-BUSCA-SEM-FUNCAO` | 18361 | BAIXA | sim | P-PLAT-BUSCA-SEM-FUNCAO (2026-11-27) — a busca do console da plataforma é só um desenho, |
+| `P-MARCA-SIDEBAR-BRANCA-PRETA` | 18367 | BAIXA | sim | P-MARCA-SIDEBAR-BRANCA-PRETA (2026-11-27) — a sidebar só tem desenho aprovado em grafite |
+| `P-DOCS-NOME-CUSTO-DA-NUVEM` | 18373 | BAIXA | sim | P-DOCS-NOME-CUSTO-DA-NUVEM (2026-11-27) — documentos vigentes ainda dizem "Cloud Billing |
+| `P-ITEM27-TRILHA-ORG-SEM-ATOR` | 18387 | BAIXA | sim | P-ITEM27-TRILHA-ORG-SEM-ATOR (2026-11-27) — a trilha `tenant.modules_changed` da organiz |
+| `P-PLANO-SAN3-TABELA-41-SEM-MARCA` | 18395 | BAIXA | sim | P-PLANO-SAN3-TABELA-41-SEM-MARCA (2026-11-28) — a tabela do §4.1 do portão não sustenta, |
+| `P-MARCA-MENU-APARENCIA-A11Y` | 18423 | BAIXA | sim | P-MARCA-MENU-APARENCIA-A11Y (2026-11-28) — a estrutura ARIA do painel de cores do sistem |
+| `P-RATEIO-PERIODO-POR-TABELA-SEM-TESTE` | 18445 | BAIXA | sim | P-RATEIO-PERIODO-POR-TABELA-SEM-TESTE (2026-11-28) — o filtro de período do rateio do cu |
+| `P-WO-LEITURA-DB-COMENTARIOS-DEFASADOS` | 18454 | BAIXA | sim | P-WO-LEITURA-DB-COMENTARIOS-DEFASADOS (2026-11-28) — os comentários do teste de leitura  |
+| `P-SAN305-T11G-SEM-COMPLETUDE` | 18470 | BAIXA | sim | P-SAN305-T11G-SEM-COMPLETUDE (2026-11-28) — o censo T11g confere que a tabela declarada  |
+| `P-KPI-VELOCIDADE-ROTULOS-SOBREPOSTOS` | 18478 | BAIXA | sim | P-KPI-VELOCIDADE-ROTULOS-SOBREPOSTOS (2026-11-28) — 11 dos 12 rótulos de data do gráfico |
+| `P-KPI-PAINEL-ICONE-404` | 18486 | BAIXA | sim | P-KPI-PAINEL-ICONE-404 (2026-11-28) — o painel de KPI não declara ícone: toda abertura e |
+| `P-KPI-CARTOES-LINGUAGEM-DE-DONO` | 18494 | BAIXA | sim | P-KPI-CARTOES-LINGUAGEM-DE-DONO (2026-11-28) — 4 BAIXO de linguagem e de forma nos cartõ |
+| `P-PLAT-ORG-MODULOS-TELA-RESTOS` | 18506 | BAIXA | sim | P-PLAT-ORG-MODULOS-TELA-RESTOS (2026-11-27) — o que a cláusula de módulos da organização |
+| `P-WEB-FAVICON-AUSENTE` | 18524 | BAIXA | sim | P-WEB-FAVICON-AUSENTE (2026-11-28) — o site publicado não tem ícone de aba: a conferênci |
+| `P-EVIDENCIA-CAMPO-SEM-LEITOR` | 18541 | BAIXA | sim | P-EVIDENCIA-CAMPO-SEM-LEITOR (2026-11-28) — a evidência de escopo `field` (sem OS) é gua |
+| `P-EVIDENCIA-TRILHA-EM-MEMORIA` | 18549 | BAIXA | sim | P-EVIDENCIA-TRILHA-EM-MEMORIA (2026-11-28) — os eventos `evidence.upload.*` continuam só |
+| `P-EVIDENCIA-OBJETO-ORFAO` | 18557 | BAIXA | sim | P-EVIDENCIA-OBJETO-ORFAO (2026-11-28) — objeto no armazenamento sem linha na tabela: o q |
+| `P-EVIDENCIA-LISTA-SEM-PAGINACAO` | 18565 | BAIXA | sim | P-EVIDENCIA-LISTA-SEM-PAGINACAO (2026-11-28) — a lista da evidência por OS não pagina, i |
+| `P-EVIDENCIA-SHA-DECLARADO-NAO-CONFERIDO` | 18573 | BAIXA | sim | P-EVIDENCIA-SHA-DECLARADO-NAO-CONFERIDO (2026-11-28) — o SHA-256 declarado no manifesto  |
+| `P-CHECKLIST-RECIBOS-EM-MEMORIA` | 18581 | BAIXA | sim | P-CHECKLIST-RECIBOS-EM-MEMORIA (2026-11-28) — o mapa de recibos do sync de checklist tem |
+| `P-DOCS-UPLOAD-PROVEDOR-LOCAL-DEFASADO` | 18589 | BAIXA | sim | P-DOCS-UPLOAD-PROVEDOR-LOCAL-DEFASADO (2026-11-28) — `docs/mobile-sync-contracts.md` ain |
+| `P-PLAT-ORG-ICONE-FUNDO-DA-MAQUETE` | 18597 | BAIXA | sim | P-PLAT-ORG-ICONE-FUNDO-DA-MAQUETE (2026-11-28) — o fundo colorido do ícone dos indicador |
+| `P-PLAT-ORG-DIALOGO-SUSPENDER-DA-MAQUETE` | 18624 | BAIXA | sim | P-PLAT-ORG-DIALOGO-SUSPENDER-DA-MAQUETE (2026-11-28) — o diálogo de suspender da maquete |
+| `P-PLAT-LAYOUT-RODAPE-PERFIL-FIXO` | 18631 | BAIXA | sim | P-PLAT-LAYOUT-RODAPE-PERFIL-FIXO (2026-11-28) — o rodapé da barra da plataforma diz "Sup |
+| `P-WEB-PAGE-HEADING-ROW-NAO-MEDIDO` | 18638 | BAIXA | sim | P-WEB-PAGE-HEADING-ROW-NAO-MEDIDO (2026-11-28) — 42 arquivos do front usam o cabeçalho e |
+| `P-PLAT-ORG-ESC-NO-PAINEL` | 18645 | BAIXA | sim | P-PLAT-ORG-ESC-NO-PAINEL (2026-11-28) — com o foco dentro do painel aberto da lista, o E |
+| `P-PLAT-ORG-ROTA-MODULOS-SEM-LINK` | 18653 | BAIXA | sim | P-PLAT-ORG-ROTA-MODULOS-SEM-LINK (2026-11-28) — a página de módulos da organização não t |
 
 ## ABERTAS · balde C — DIFERIDO-LEVE (lista nominal, vetavel) — 61
 
@@ -1237,7 +1244,7 @@
 | `P-O6R-B05-REDIS-HOST-DNS-DIFERIDO` | 3754 | — | **a atribuir** | P-O6R-B05-REDIS-HOST-DNS-DIFERIDO (2026-08-15 — bloco B-O6R-05) |
 | `P-REDIS-DEV-LIXO-DE-FILA` | 3798 | — | **a atribuir** | P-REDIS-DEV-LIXO-DE-FILA (2026-08-15 — achado lateral da junta do PR #353) |
 
-## FECHADAS — 340
+## FECHADAS — 341
 
 | ID | linha | severidade | dono | titulo |
 |---|--:|---|---|---|
@@ -1579,5 +1586,6 @@
 | `P-LEILAO-LOTE-RODADA-COM-RESULTADO` | 18150 | ALTA | sim | P-LEILAO-LOTE-RODADA-COM-RESULTADO (2026-11-24) — preparação e lote aceitam rodada já co |
 | `P-LEILAO-AVALIACAO-RODADA-COM-RESULTADO` | 18175 | ALTA | sim | P-LEILAO-AVALIACAO-RODADA-COM-RESULTADO (2026-11-24) — avaliação de rodada com resultado |
 | `P-AWS-CLOUDFRONT-CONTA-VERIFICADA` | 18247 | ALTA | sim | P-AWS-CLOUDFRONT-CONTA-VERIFICADA (2026-11-24) — a conta precisava de verificação para c |
-| `P-TESTE-T40-NOME-23-ENDPOINTS` | 18589 | BAIXA | sim | P-TESTE-T40-NOME-23-ENDPOINTS (2026-11-28) — o nome do T40 dizia 23 endpoints, e a asser |
-| `P-TESTE-FIXTURE-COM-NOME-DE-PESSOA` | 18596 | BAIXA | sim | P-TESTE-FIXTURE-COM-NOME-DE-PESSOA (2026-11-28) — a fixture do teste do detalhe da organ |
+| `P-EVIDENCIA-METADADO-EM-MEMORIA` | 18315 | — | sim | P-EVIDENCIA-METADADO-EM-MEMORIA (2026-11-27) — o metadado aceito da evidência e a trilha |
+| `P-TESTE-T40-NOME-23-ENDPOINTS` | 18660 | BAIXA | sim | P-TESTE-T40-NOME-23-ENDPOINTS (2026-11-28) — o nome do T40 dizia 23 endpoints, e a asser |
+| `P-TESTE-FIXTURE-COM-NOME-DE-PESSOA` | 18667 | BAIXA | sim | P-TESTE-FIXTURE-COM-NOME-DE-PESSOA (2026-11-28) — a fixture do teste do detalhe da organ |
