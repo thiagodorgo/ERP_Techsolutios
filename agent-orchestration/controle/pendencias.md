@@ -13111,6 +13111,7 @@ Designação do orquestrador (17/11/2026, na pré-revisão do #582): o bloco don
 - **encerramento:** nenhuma rolagem horizontal da página em 390 px, com o shell colapsado, provada por teste no navegador.
 - **apenso 2026-11-11 (V533-P2 da conferência visual `visual-533` do #533, `revisoes/visual-533/parecer.md`, fora do repositório):** com o diálogo "Aprovar orçamento" aberto em 390 px, `scrollWidth` 872 contra `clientWidth` 390. Na emulação de celular, a sobreposição fixa do `Modal` vai parar fora da tela e as linhas da lista de Orçamentos não ficam ao alcance: hoje o fluxo dos itens 40 e 41 é só de desktop. O diálogo isolado em 390 px cabe inteiro.
 
+- **apenso (2026-11-28, Emenda 1.7 do `B-PLAT-ORG-REAL`, PR #646 — P646-32 da pré-revisão, pré-existente):** a barra lateral fixa de 236 px de `frontend/src/layouts/PlatformLayout.tsx`, que não recolhe, faz as páginas da plataforma rolarem de lado em 390 px, igual na base: `scrollWidth` 862 em `/platform/tenants`, 795 em `/platform/overview` e 804 em `/platform/cloud-billing`, as duas últimas sem nenhuma mudança do PR, e o diff do PR no layout é vazio (roteiro `s4-overflow.mjs` da pré-revisão). A adaptação da tabela de organizações em tela estreita, que essa rolagem mascarava, virou conserto do próprio PR (C33), medida pela largura do conteúdo, e não da janela. Relacionada: `P-WEB-CONSOLE-CELULAR`.
 ## P-SAN3-10B-BATERIA-B8-FORMATOS (2026-11-04) — a bateria B8 não pega três formatos de linha — BAIXA
 
 - **status:** ABERTA · **escopo:** ressalva da conferência do PR #500 · **dono:** `B-SAN3-10b` (próxima volta) · **PR-alvo:** o PR da próxima volta do `B-SAN3-10b` · **bloqueia:** não.
@@ -14267,11 +14268,12 @@ Designação do orquestrador (17/11/2026, na pré-revisão do #582): o bloco don
 
 ## P-SAN3-18-TELA-MODULOS-DA-ORG-ENGANA (2026-11-11) — a tela de módulos da organização mostra "habilitado" e não avisa do 409 — MÉDIA
 
-- **status:** ABERTA · **escopo:** `dentro-do-bloco` (o 409 nasce no `B-SAN3-18`; a tela é anterior) · **dono:** `B-SAN3-18b` · **bloqueia:** não.
+- **status:** FECHADA (PR #646, Emenda 1.6; prova: FM1 a FM4 verdes no CI do head final) · **escopo:** `dentro-do-bloco` (o 409 nasce no `B-SAN3-18`; a tela é anterior) · **dono:** `B-SAN3-18b` · **bloqueia:** não.
 - **origem:** R2-03 da crítica r2 do plano, opção (a): sem abrir front num bloco de permissão. O §0 item 6 do plano v2 vale como "a tela continua mostrando a lista antiga e não avisa do 409".
 - **prova:** `frontend/src/modules/platform/pages/PlatformTenantModulesPage.tsx:44-47` — `saveModules()` sem `try/catch`; o selo "habilitado" sai do estado LOCAL (l.83). Com o 409 a promessa rejeita sem nada na tela, e o GET da mesma tela lê o repositório em memória, não `tenants.modules`.
 - **teste de encerramento:** a tela mostra o estado de erro (§7) no 409 e avisa que os módulos mudam pela assinatura; o selo sai da resposta do servidor.
 - **apenso 2026-11-27 (`B-PLANOS-MODULOS`, `D-PLANOS-MODULOS-PORTA-REAL`):** a porta passa a responder **200** para organização SEM assinatura (grava e devolve a lista relida) e **409** só com assinatura em vigor. A tela tem de tratar os dois: o selo e o estado da chave saem da resposta do servidor; 200 recarrega a lista; 409 mostra o aviso de que os módulos mudam pela assinatura (plano do bloco, §6; Emenda 1.6 do plano do PR-b). O teste de encerramento acima passa a valer com os dois casos.
+- **apenso de fechamento (27/11, Emenda 1.6 do `B-PLAT-ORG-REAL`, PR #646):** a prova acima fica como estava, é do estado anterior da tela. A cláusula da E1.6.2 põe `applyServerModules` na página: o 200 recarrega o selo e a chave com a lista que o servidor devolveu, e qualquer falha devolve o selo à última lista lida do servidor. O 409 `module_change_requires_subscription` mostra "Alteração não concluída" e o aviso da assinatura; 400, 422 e 409 de outro motivo dizem "Não foi possível salvar os módulos. Nada foi alterado."; rede caída e 5xx dizem "Não foi possível confirmar se os módulos foram salvos. Recarregue a página para ver a situação atual.", porque o resultado é desconhecido. Evidência: `frontend/tests/plat-org-modulos.smoke.test.tsx`, FM1 a FM4, página real com dublê só na fronteira HTTP — sem a cláusula `# tests 4 # fail 4` (por comportamento), com a cláusula `# pass 4 # fail 0` no worktree, e verdes no CI do head final. O que ficou de fora da cláusula está na `P-PLAT-ORG-MODULOS-TELA-RESTOS`.
 
 ## P-SAN3-18-PORTAL-SEM-GATE (2026-11-11) — os portais do proprietário e da autoridade ficam fora do gate de módulo — BAIXA
 
@@ -17195,6 +17197,7 @@ Origem de todas: o diário do orquestrador fora do repositório (`REGISTRO-PENDE
 - **N e forma:** `can` e `hasAny` passam para `isPlatformAdmin` (papel "Super Admin" OU `platform:tenants:read`); `auth.adapter.ts:391` mapeia `super_admin` e `platform_admin` para o mesmo rótulo.
 - **critério de encerramento:** os guards de plataforma do front valem só a permissão que o login devolve, com teste por tela.
 
+- **apenso (2026-11-28, Emenda 1.7 do `B-PLAT-ORG-REAL`, PR #646 — P646-04 da pré-revisão):** neste PR o atalho chegou a oferecer ação de escrita. No head `139cdfdda`, uma sessão só com `platform:tenants:read` e `platform:billing:read` via o botão "Nova organização" e as 4 ações do painel da organização; na base, a mesma sessão via 0 ação (roteiro `s8-foco.mjs` da pré-revisão). O servidor recusaria a escrita, porque exige o papel de plataforma e a permissão explícita, mas a tela oferecia o que a pessoa não pode fazer. Hoje o efeito é latente: só `super_admin` e `platform_admin` recebem a leitura de plataforma, e com o catálogo inteiro. **O que o #646 fez (C04):** as telas de organização passaram à conferência estrita (`permissions.includes(...)`), sem ler o `can()`, e a página de módulos só mostra o salvar com `platform:modules:manage`. Nas outras telas, o `can()` e o `hasAny()` continuam liberando tudo a quem tem `platform:tenants:read`: `frontend/src/providers/**` e `frontend/src/navigation/**` eram PROIBIDOS no PR-b. Relacionada: `P-DASH-PERFIL-SUPER-ADMIN-ATALHO-UI`.
 ## P-CLOUD-CHARGE-ROUTER-ORFAO (2026-11-17) — `cloud-charge.routes.ts` está exportado e não montado — BAIXA
 
 - **status:** ABERTA · **gravidade:** BAIXA (9 portões fora do app; o censo da plataforma não os vê até alguém montar o roteador) · **escopo:** `pre-existente` (superado por `D-COBRANCA-ASSINATURA-FRANQUIA`) · **dono:** a limpeza das chaves órfãs `platform:cloud-charge-rules:*` e `platform:cloud-charges:*` · **gatilho:** essa limpeza · **bloqueia:** não.
@@ -18500,13 +18503,15 @@ Origem de todas: o diário do orquestrador fora do repositório (`REGISTRO-PENDE
 - **por que importa:** o §C3 item 0 faz do `Kpis/index.html` a ENTREGA, e o painel é lido pelo dono. Cartão com trilha técnica é o mesmo defeito que a Parte B §3 proíbe na tela: termo técnico onde quem lê não é técnico.
 - **critério de encerramento:** o próximo marco de KPI reescreve os cartões na linguagem do dono (N1); fecha as DUAS partes do N2 — o título do cartão do #648 não diz além do PR (traz o limite "sem assinatura") **e** a origem dos títulos dos cartões passa a ser declarada no diário do marco, como já é a dos resumos; corrige a citação de fonte do #639 (N3); e acerta a linha do diário (N4) — com o guard `tests/kpi-dashboard-charts.test.ts` verde e o `FROZEN` byte a byte igual ao JSON.
 
-## P-PLAT-ORG-MODULOS-TELA-RESTOS (2026-11-27) — o que a cláusula de módulos da organização não cobriu — BAIXA — ENTRADA DE REFERÊNCIA
+## P-PLAT-ORG-MODULOS-TELA-RESTOS (2026-11-27) — o que a cláusula de módulos da organização não cobriu — BAIXA
 
 - **status:** ABERTA · **gravidade:** BAIXA de tela · **escopo:** resíduo da Emenda 1.6 do `B-PLAT-ORG-REAL` (PR #646) · **dono:** o orquestrador, que a passa ao próximo bloco de tela da plataforma · **bloqueia:** não.
-- **origem:** cartão `modulos-lista-vazia` da página de decisões, respondido pelo dono às 22:08 de 27/11 (= **confirmar**: antes de salvar a lista vazia, a tela pede confirmação), e a cláusula E1.6.2 da Emenda 1.6.
-- **AVISO DE DUPLICIDADE, declarado (§A2, sem consolidação silenciosa):** a entrada COMPLETA desta pendência **já está escrita no ramo aberto do PR #646** (`feat/plat-org-real-b`), em `agent-orchestration/controle/pendencias.md` e no índice gerado, e entra na `main` com aquele PR. A conferência de completude da madrugada (item 14 da §2b) mediu que o id NÃO existe na `main`, e o mandato deste PR de registro manda registrá-lo; esta é, portanto, uma entrada de REFERÊNCIA, com o resumo do fato, e não uma segunda redação. **Quem mergear por último remove a duplicada** e fica com a completa (a do #646), que traz os 5 itens com as linhas do head final.
-- **resumo do fato (para a `main` não ficar sem ele até o #646 entrar):** a cláusula E1.6.2 cobre o selo, a chave e as mensagens depois do PATCH; ficaram de fora dela, de propósito, 5 pontos da tela de módulos da organização — (1) o texto cru do erro de rede aparece na tela; (2) qualquer falha da leitura é chamada de "Módulos não encontrados"; (3) a lista vazia salva sem pedir confirmação e, com o `B-PLANOS-MODULOS` na `main` desde as 21:08 de 27/11, isso desliga TODOS os módulos da organização — é decisão de produto, e o dono já respondeu **confirmar**, então a tela passa a pedir confirmação (o conserto vai no #646); (4) o botão Salvar não se desliga durante o envio, e um duplo clique gera dois PATCH (leitura do código, não medido); (5) não há aviso de sucesso depois do 200. Os itens 1 e 2 são anteriores ao bloco (já estavam na base `8719cf045`).
-- **critério de encerramento:** cada item tem conserto com teste de tela, ou decisão registrada do dono que o dispensa; o item 3 só fecha com a confirmação implementada. A entrada duplicada some no merge do #646.
+- **origem:** E1.6.2 da Emenda 1.6. A cláusula cobre o selo, a chave e as mensagens depois do PATCH; os cinco pontos abaixo ficam de fora dela, de propósito. As linhas citadas são as do head final do PR #646 em `frontend/src/modules/platform/pages/PlatformTenantModulesPage.tsx`.
+- **itens:** (1) a l.28 mostra o texto cru do erro de rede; (2) a l.65 chama qualquer falha do GET de "Módulos não encontrados"; (3) a lista vazia sai sem pedir confirmação, e com o `B-PLANOS-MODULOS` isso desliga tudo — é decisão de produto e vai ao dono num cartão da página de decisões, não trava o PR-b; (4) o botão Salvar (l.78) não se desliga durante o envio, então um duplo clique gera dois PATCH (leitura do código, não medido); (5) não há aviso de sucesso depois do 200.
+- **anterioridade:** os itens 1 e 2 já existiam antes do bloco (na base `8719cf045`, l.31 e l.57).
+- **critério de encerramento:** cada item tem conserto com teste de tela, ou decisão registrada do dono que o dispensa; o item 3 só fecha com a resposta do dono.
+
+- **apenso (2026-11-28, PR #646):** item 3 resolvido na Emenda 1.7 (E1.7.5).
 
 ## P-CLAMAV-VOLTA-72H (2026-11-28) — o limite de idade da base do antivírus está em 168 h de forma provisória em produção e tem de voltar a 72 h quando o fornecedor publicar base nova — ALTA
 
@@ -18588,3 +18593,139 @@ Origem de todas: o diário do orquestrador fora do repositório (`REGISTRO-PENDE
 - **fato (medido no ramo):** `docs/mobile-sync-contracts.md:402` diz *"Status B-108: parcial endurecido; upload multipart local/dev apos metadata sync, com **provider local protegido**, scanner testavel e auditoria segura sem expor storage interno."* O provedor local protegido do B-108, que gravava no diretório temporário do servidor, SAIU do código no `B-EVIDENCIA-DURAVEL` — o próprio `docs/api.md:206` já diz isso ("o provedor local protegido do B-108, que gravava no diretorio temporario do servidor, saiu do codigo"), e o upload grava pelo provedor da D-014, o mesmo dos anexos de OS (S3 em produção).
 - **por que não foi consertado neste bloco, declarado:** o §A1.6 do plano pôs as duas seções da evidência deste documento no PERMITIDO da F6, mas ENUMEROU as frases que o bloco muda (a idempotência, as 4 chaves recusadas, a persistência fora do manifesto, os erros seguros do upload) e escreveu que "nenhuma outra seção do documento muda". A l.402 não está entre as enumeradas. Editá-la seria mudança não mandada; deixar de registrá-la seria consolidação silenciosa. Ficou o registro.
 - **critério de encerramento:** a linha passa a nomear o provedor real (o da D-014, o mesmo dos anexos de OS) e a situação real do contrato, por quem tocar a seção — sem mudar nenhuma outra frase.
+
+## P-PLAT-ORG-ICONE-FUNDO-DA-MAQUETE (2026-11-28) — o fundo colorido do ícone dos indicadores da maquete usa tokens que o CSS do front não tem — BAIXA
+
+- **status:** ABERTA · **gravidade:** BAIXA de tela (classificação do redator do registro, declarada — §A6; a pré-revisão deu MEDIO ao conjunto P646-21, de 8 subitens, e não deu gravidade a este subitem: é a cor de fundo de um ícone, sem dado nem regra) · **escopo:** subitem 2 do P646-21 da pré-revisão do #646, `dentro-do-bloco` (a base tinha o ícone colorido, e no PR-b ele ficou cinza neutro; a E1.5.5 proíbe a cor literal), adiado por conflito (§A2), e não por tamanho · **dono:** o bloco `B-MARCA`, na fatia que levar ao CSS do sistema os tokens da base de cores (proposta da Emenda 1.7; o redator a mantém, e o orquestrador pode trocá-la — §A6) · **PR-alvo:** o PR dessa fatia · **bloqueia:** não.
+- **origem:** P646-21, subitem 2, da pré-revisão do #646 (fora do repositório), triagem da E1.7.1 e C21 da Emenda 1.7 do `B-PLAT-ORG-REAL`; o conflito está em `D-PLAT-ORG-B-E17-ICONE-FUNDO-VALE-A-E155`. Registrada pelo C28 da Emenda 1.7.
+- **fato:** a maquete do lote, aprovada pelo dono em 24/11, pinta o fundo do ícone de cada indicador com `var(--success-soft)`, `var(--danger-soft)`, `var(--warning-soft)`, `var(--primary-soft)` e `var(--violet-soft)`. Nenhum dos cinco existe em `frontend/src` (0 ocorrência na `main` `80e9fc4ba` e no ramo `b52b9ed83`, medido pelo redator). A E1.5.5 do plano só admite token já existente e medido, sem cor literal nem paleta derivada do logo. No head `139cdfdda`, o fundo do ícone era cinza neutro (pré-revisão).
+- **terreno que andou:** desde o #655, o `:root` de `frontend/src/styles/tokens/tokens.css` tem quatro tokens de fundo (`--ps-grafite-fundo`, `--ps-ok-fundo`, `--ps-perigo-fundo` e `--ps-aviso-fundo`); nenhum tem o nome dos cinco da maquete. Usá-los aqui é decisão do bloco dono, não deste registro.
+- **critério de encerramento:** os indicadores da lista de organizações ganham o fundo colorido do ícone que a maquete aprovada desenha, com tokens que existem no CSS (sem cor literal), conferido nas três aparências de cor do sistema.
+
+## P-PLAT-ORG-PLANO-SO-SE-AUSENTE-NO-SERVIDOR (2026-11-28) — o servidor aceita o PUT de assinatura por cima de uma assinatura que já existe e apaga o contrato negociado; a tela do #646 fecha o caminho, o servidor não — ALTA
+
+- **status:** ABERTA · **gravidade:** ALTA (classificação do redator do registro, declarada — §A6; a fonte não deu gravidade: é o resíduo no servidor de um achado grave da classe "erra dinheiro", hoje latente, porque nenhuma tela chega a esse caminho depois do C02 da Emenda 1.7) · **escopo:** `pre-existente` (o serviço de assinatura, `src/modules/subscription-billing/plans/subscriptions.service.ts`; `src/**` é PROIBIDO no PR-b, e o diff do #646 tem 0 caminho em `src/`, medido no ramo `b52b9ed83`) · **dono:** um bloco novo de backend, `B-ASS-ESCRITA-SEGURA-DA-PLATAFORMA` (id proposto pela Emenda 1.7; o bloco ainda não existe; o redator mantém o id, e o orquestrador pode trocá-lo — §A6), com junta completa (escrita de dinheiro) · **PR-alvo:** o PR desse bloco · **bloqueia:** não.
+- **origem:** P646-02 da pré-revisão do #646 (fora do repositório), triagem da E1.7.1 e C02 da Emenda 1.7 do `B-PLAT-ORG-REAL`. Registrada pelo C28 da Emenda 1.7.
+- **fato (medido pela pré-revisão, no head `139cdfdda`):** um clique na tela trocou o plano `starter` por `business`; numa organização com contrato negociado, o preço próprio `150.00` virou nulo, o vencimento passou de 5 para 10 dias e a nota sumiu.
+- **fato (medido por execução pela `crit-e17-q4`: o 422 do 2º PUT do mesmo dia, contra a API da `main` em memória; a troca da assinatura de dia anterior, no serviço, com o repositório em memória):** o PUT por cima de uma assinatura de dia anterior fecha a anterior e perde o preço negociado (15000 centavos para nulo), o vencimento (5 para 10) e a nota; o 2º PUT do mesmo dia responde 422 `subscription_retroactive` e deixa a assinatura intacta.
+- **o que o #646 já faz (C02):** a tela só liga plano onde não há assinatura: relê a assinatura no clique, não envia o PUT se ela existir ou se a leitura falhar, e o corpo é só `{planCode, validFrom}`. Pela porta da API, o servidor continua trocando às cegas (o fato acima).
+- **liga-se a:** é pré-requisito da tela de contrato da pergunta `plano-troca-tela` (`D-ORQUESTRADOR-2811-CARTOES-ABERTOS`, cartão (3)), se o dono a quiser; e à irmã `P-PLAT-ORG-PERFIL-PUT-SEM-GUARDA-NO-SERVIDOR`, do mesmo bloco dono.
+- **critério de encerramento:** o servidor deixa de trocar às cegas uma assinatura que já existe (a Emenda 1.7 propõe aceitar este PUT só quando não há assinatura), com teste que fica vermelho sem o conserto, por junta completa; a forma é decisão de desenho do bloco.
+
+## P-PLAT-ORG-PERFIL-PUT-SEM-GUARDA-NO-SERVIDOR (2026-11-28) — o PUT dos dados da empresa grava o corpo inteiro: um corpo incompleto apaga o que estava preenchido, e não há volta — ALTA
+
+- **status:** ABERTA · **gravidade:** ALTA (classificação do redator do registro, declarada — §A6; a fonte não deu gravidade: é o resíduo no servidor de um achado grave da classe "perde dado", hoje latente, porque a tela do #646 só salva por cima de uma leitura boa, C01 da Emenda 1.7) · **escopo:** `pre-existente` (é contrato declarado na rota: `src/modules/subscription-billing/statements/statements.platform.routes.ts:543`, "PUT incompleto é rascunho aceito", na `main` `80e9fc4ba`; `src/**` é PROIBIDO no PR-b) · **dono:** o mesmo bloco novo, `B-ASS-ESCRITA-SEGURA-DA-PLATAFORMA` (id proposto pela Emenda 1.7, mantido pelo redator — §A6), com junta completa (perda de dado) · **PR-alvo:** o PR desse bloco · **bloqueia:** não.
+- **origem:** P646-01 da pré-revisão do #646 (fora do repositório), triagem da E1.7.1 (Revisão 1) e C01 da Emenda 1.7 do `B-PLAT-ORG-REAL`. Registrada pelo C28 da Emenda 1.7.
+- **fato (medido pela pré-revisão, no head `139cdfdda`):** com a leitura do perfil falhando, a tela mandou um PUT com `document`, `email` e `address` nulos, e o servidor respondeu 200; o perfil passou de completo a incompleto, e a tela disse "concluídos". Com a leitura só atrasada 5 s, o efeito foi o mesmo.
+- **fato (leitura de código da Emenda 1.7, não executada):** a trilha da gravação guarda só `complete`, `missingCount` e `paymentMethod` (o dado pessoal fica fora, por desenho), então não há volta. Qualquer cliente que mande o corpo incompleto apaga o perfil.
+- **o que o #646 já faz (C01):** o diálogo só salva por cima de uma leitura boa, com os 11 campos, e o corpo leva o perfil lido com só o que a pessoa mudou.
+- **critério de encerramento:** o servidor não anula campo preenchido sem um sinal explícito de limpeza, ou a escrita passa a ter volta; a forma é decisão de desenho do bloco; com teste que fica vermelho sem o conserto, por junta completa.
+
+## P-PLAT-ORG-DIALOGO-SUSPENDER-DA-MAQUETE (2026-11-28) — o diálogo de suspender da maquete descreve o corte do PR-d; até lá, a tela fica com o texto de hoje — BAIXA
+
+- **status:** ABERTA · **gravidade:** BAIXA de tela (classificação do redator do registro, declarada — §A6; a fonte não deu gravidade: o texto de hoje é verdadeiro, e o que falta é a composição da maquete) · **escopo:** o PR-d do `B-PLAT-ORG-REAL` (a maquete marca 5 dos 6 itens da lista com "vem no PR-d") · **dono:** o PR-d do `B-PLAT-ORG-REAL`, que entrega o corte e, com ele, o texto e o botão "Suspender e cortar tudo" · **PR-alvo:** o PR-d · **bloqueia:** não.
+- **origem:** C06 da Emenda 1.7 do `B-PLAT-ORG-REAL` (Revisão 1) e triagem da E1.7.1; o conflito está em `D-PLAT-ORG-B-E17-SUSPENDER-E-O-PR-D`. Registrada pelo C28 da Emenda 1.7.
+- **fato:** o diálogo de suspender da maquete aprovada lista o que a suspensão corta (a equipe, o portal do proprietário, o portal da autoridade, os rastreadores, os avisos e as rotinas automáticas); 5 dos 6 itens levam a marca "vem no PR-d", e o aviso dos veículos fala do proprietário e da autoridade, cujos portais só param no PR-d. No PR-b, o texto ao suspender não muda e o botão diz "Suspender".
+- **critério de encerramento:** o PR-d entrega o corte e, junto, o diálogo de suspender com a composição da maquete (a lista, o aviso dos veículos e o botão "Suspender e cortar tudo"), com teste de tela; o aviso dos veículos só entra com a recusa da liberação medida nos três caminhos (equipe, proprietário e autoridade).
+
+## P-PLAT-LAYOUT-RODAPE-PERFIL-FIXO (2026-11-28) — o rodapé da barra da plataforma diz "Super-administrador" para qualquer sessão, até a só de leitura — BAIXA
+
+- **status:** ABERTA · **gravidade:** BAIXA de tela (classificação do redator do registro, declarada — §A6; a fonte não deu gravidade: é rótulo, não dá permissão) · **escopo:** `pre-existente` (rótulo fixo em `frontend/src/layouts/PlatformLayout.tsx:242-244`, igual no `139cdfdda`, na `main` `80e9fc4ba` e no ramo `b52b9ed83`; `frontend/src/layouts/**` é PROIBIDO no PR-b) · **dono:** o bloco de shell que a `P-WEB-SHELL-CELULAR-ROLA-DE-LADO` já propõe (proposta da Emenda 1.7, mantida pelo redator — §A6) · **PR-alvo:** o primeiro PR desse bloco · **bloqueia:** não.
+- **origem:** fato fora do mandato da reprodução do P646-04, na pré-revisão do #646 (fora do repositório), levado à triagem da E1.7.1 e à 11.8 da Emenda 1.7 do `B-PLAT-ORG-REAL`. Registrada pelo C28 da Emenda 1.7.
+- **fato:** o rodapé da barra lateral da plataforma mostra "Admin Plataforma" e "Super-administrador" em qualquer sessão, inclusive na que só lê. São textos fixos do layout, não lidos da sessão.
+- **critério de encerramento:** o rodapé mostra o perfil que veio da sessão (no rótulo de UI, §3 do contrato), ou deixa de mostrar perfil, com teste de tela numa sessão só de leitura.
+
+## P-WEB-PAGE-HEADING-ROW-NAO-MEDIDO (2026-11-28) — 42 arquivos do front usam o cabeçalho em linha que, na tela de organizações, esticava o botão; ninguém mediu os outros — BAIXA
+
+- **status:** ABERTA · **gravidade:** BAIXA (pendência de medição; classificação do redator do registro, declarada — §A6) · **escopo:** `pre-existente` (as regras `.page-heading` e `.page-heading--row` de `frontend/src/styles/app.css` são anteriores ao bloco; `git grep -l -F 'page-heading page-heading--row'` em `frontend/src` dá 42 arquivos na base `8719cf045`, na `main` `80e9fc4ba` e no ramo `b52b9ed83`, medido pelo redator) · **dono:** o lote de telas com o dono (`D-DONO-2011-UMA-TELA-POR-LOTE`): cada tela do lote mede o seu cabeçalho · **PR-alvo:** o PR de cada tela do lote · **bloqueia:** não.
+- **origem:** precisão do P646-15 da pré-revisão do #646 (fora do repositório), triagem da E1.7.1 e 11.8 da Emenda 1.7 do `B-PLAT-ORG-REAL`. Registrada pelo C28 da Emenda 1.7.
+- **fato (medido pela pré-revisão na tela de organizações, a 1440 px):** a regra `.page-heading` (`display: grid`, `app.css:351`) vence a `.page-heading--row` (`:96`, que põe em linha), e o botão "Nova organização" ficava esticado, com 478 px, embaixo do subtítulo. O #646 trocou esse cabeçalho pelo `PageHeader` da biblioteca (C15). Ninguém mediu se o botão estica nas outras telas que usam a mesma classe. Abaixo de 768 px o `app.css` empilha o cabeçalho por desenho, então o peso do achado está na largura de computador.
+- **critério de encerramento:** cada tela que usa `page-heading page-heading--row` tem o cabeçalho medido no navegador quando passar pelo seu lote (título e subtítulo, com as ações à direita, §11 item 4 do contrato), e a que esticar o botão é consertada no PR da própria tela.
+
+## P-PLAT-ORG-ESC-NO-PAINEL (2026-11-28) — com o foco dentro do painel aberto da lista, o Esc não fecha o painel — BAIXA
+
+- **status:** ABERTA · **gravidade:** BAIXA de teclado (a pré-revisão a deu como INFO, pré-existente; classificação do redator do registro, declarada — §A6) · **escopo:** `pre-existente` (o `onKeyDown` fica só no `<tr>` de `frontend/src/components/dense-list/DenseExpandableRow.tsx`, desde o `B-SAN3-12b`; o diff do PR-b nesse arquivo só acrescenta `expandable`) · **dono:** o PR-c do `B-PLAT-ORG-REAL`, o próximo que toca estas telas · **PR-alvo:** o PR-c · **bloqueia:** não.
+- **origem:** P646-41 da pré-revisão do #646 (INFO, fora do repositório) e triagem da E1.7.1 da Emenda 1.7 do `B-PLAT-ORG-REAL`. Registrada pelo C28 da Emenda 1.7.
+- **fato (medido pela pré-revisão):** com o foco dentro do painel, o Esc não fecha (`openCount 1`); com o foco na linha, fecha.
+- **critério de encerramento:** o Esc fecha o painel aberto também com o foco dentro dele, e o foco volta à linha, com teste de teclado.
+- **apenso (2026-11-28, Emenda 1.7, fato N7):** o `Modal` de `components/ui` também não fecha com Esc; a maquete fecha (l.1373). Pela leitura do código, nenhum dos 5 diálogos da tela de organizações fecha com Esc; a medida no navegador é da conferência do #646. É anterior ao bloco (o `Modal` sem tecla vem de `fb0ea65ba`, de 26/05/2026), e a pergunta ao dono é o cartão `esc-dialogos` (`D-ORQUESTRADOR-2811-CARTOES-ABERTOS`).
+- **apenso (2026-11-28, Emenda 1.9, A-13):** além do Esc, o `Modal` da biblioteca precisa levar o foco para o diálogo, prender o Tab enquanto ele estiver aberto e devolver o foco ao botão que o abriu. A peça fica em `frontend/src/components/ui`, fora do permitido no #646, e alcança todos os diálogos. O bloco dono é `B-BIBLIOTECA-DIALOGOS-ESC-E-FOCO`, que reúne este tratamento de foco com a resposta do dono a `esc-dialogos` = (a): um bloco próprio da biblioteca dá o Esc a todos os diálogos de uma vez.
+- **apenso de correção da junção (2026-11-29, Emenda 1.9, A-13):** o A-13 é **MÉDIO**: o tratamento de foco precisa entrar no diálogo, prender o Tab e voltar ao botão que abriu. A pendência-mãe segue **BAIXA** para o Esc do painel. O bloco `B-BIBLIOTECA-DIALOGOS-ESC-E-FOCO`, ligado à resposta `esc-dialogos` = (a), é o bloco que fecha os dois.
+
+## P-PLAT-ORG-ROTA-MODULOS-SEM-LINK (2026-11-28) — a página de módulos da organização não tem link em tela nenhuma — BAIXA
+
+- **status:** ABERTA · **gravidade:** BAIXA de navegação (a pré-revisão a deu como INFO, pré-existente; classificação do redator do registro, declarada — §A6) · **escopo:** `pre-existente` (igual na base `8719cf045` e no head do PR) · **dono:** o PR-c do `B-PLAT-ORG-REAL`, o próximo que toca estas telas · **PR-alvo:** o PR-c · **bloqueia:** não.
+- **origem:** P646-42 da pré-revisão do #646 (INFO, fora do repositório) e triagem da E1.7.1 da Emenda 1.7 do `B-PLAT-ORG-REAL`. Registrada pelo C28 da Emenda 1.7.
+- **fato:** a rota `/platform/tenants/:tenantId/modules` existe (`frontend/src/App.tsx:258`, na `main` `80e9fc4ba` e no ramo `b52b9ed83`), e nenhuma tela leva a ela: só se chega pelo endereço.
+- **critério de encerramento:** a página de módulos da organização ganha um caminho na tela, com teste que segue o link até ela; ou a rota sai, por decisão registrada.
+
+## P-TESTE-T40-NOME-23-ENDPOINTS (2026-11-28) — o nome do T40 dizia 23 endpoints, e a asserção é 80 — FECHADA
+
+- **status:** FECHADA no PR #646 (Emenda 1.7 do `B-PLAT-ORG-REAL`, carona do C09; vale no merge) · **gravidade:** BAIXA de teste (a pré-revisão a deu como BAIXO) · **escopo:** `pre-existente` (nome e asserção iguais na base `8719cf045`) · **dono:** o dev da Emenda 1.7 · **bloqueia:** não mais.
+- **origem:** P646-33 da pré-revisão do #646 (fora do repositório), triagem da E1.7.1, C09 e 11.8 da Emenda 1.7. Registrada pelo C28 da Emenda 1.7.
+- **fato:** em `frontend/tests/san3-06b-navegacao-plataforma.test.ts`, o nome do T40 dizia "inventário conserva 23 endpoints", e a asserção é `endpoints sob /api/v1/platform = 80`.
+- **fechamento:** commit `853599e51` do ramo `feat/plat-org-real-b` (fatia F2, C09, PR #646), que dá ao teste o nome literal da E1.7.6: `T40 módulos não vaza código interno e inventário conserva 80 endpoints`. Prova, em `frontend/`: `grep -cF 'T40 módulos não vaza código interno e inventário conserva 80 endpoints' tests/san3-06b-navegacao-plataforma.test.ts` = `1` e `grep -c 'conserva 23 endpoints' tests/san3-06b-navegacao-plataforma.test.ts` = `0`, medidos pelo redator no ramo `b52b9ed83` (por `git show`); a `conf-646-qw` repete no objeto final.
+
+## P-TESTE-FIXTURE-COM-NOME-DE-PESSOA (2026-11-28) — a fixture do teste do detalhe da organização usava nome e e-mail de pessoa — FECHADA
+
+- **status:** FECHADA no PR #646 (Emenda 1.7 do `B-PLAT-ORG-REAL`, que a previa como carona do C11; vale no merge) · **gravidade:** BAIXA de teste (a pré-revisão a deu como BAIXO) · **escopo:** `pre-existente` (a linha está na base `8719cf045`, l.152, desde o commit `179b52c28`, de 2026-07-21, PR #256) · **dono:** o dev da Emenda 1.7 · **bloqueia:** não mais.
+- **origem:** P646-34 da pré-revisão do #646 (fora do repositório), triagem da E1.7.1 e 11.8 da Emenda 1.7. O plano do bloco pede nomes de fixture neutros nos testes. Registrada pelo C28 da Emenda 1.7.
+- **fato:** `frontend/tests/platform-tenant-detail.smoke.test.tsx` tinha, numa fixture, o nome e o e-mail de uma pessoa (os valores não se repetem aqui).
+- **fechamento:** commit `10e4437d7` do ramo `feat/plat-org-real-b` (PR #646). Prova, em `frontend/`: `grep -o -E '[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[a-z]{2,}' tests/platform-tenant-detail.smoke.test.tsx | grep -v -c -E '@example\.(com|org|net)$'` = `0` no objeto final, conferido pela `conf-646-qw`.
+
+## P-PLAT-ORG-FUNDO-SELECAO-TOKEN (2026-11-28) — o fundo da linha selecionada exige token que a biblioteca ainda não tem — BAIXA
+
+- **status:** ABERTA · **gravidade:** BAIXA · **escopo:** resíduo A-06 da Emenda 1.9 do #646, fora do permitido do bloco · **dono:** `B-MARCA` · **bloqueia:** não.
+- **origem:** Emenda 1.9 §1.1, A-06.
+- **fato:** o C21.6 manda repetir por token o fundo de seleção da biblioteca, mas a biblioteca usa `#eff6ff` literal em `frontend/src/styles/app.css` e não existe token com esse valor; `frontend/src/styles/tokens/**` era proibido no #646, e a guarda da tela proíbe introduzir cor literal na regra escopada.
+- **critério de encerramento:** criar ou escolher, no bloco dono, um token do design system para o fundo de seleção e usá-lo na linha aberta, sem cor literal, com a guarda de tokens verde.
+- **apenso de correção da junção (2026-11-29, Emenda 1.9, A-06):** **Conflito declarado (§A2): a regra do C21.6 pede o que o PERMITIDO não deixa criar.** O critério de encerramento completo é criar um token novo para o fundo de seleção, ou o dono decidir aceitar o fundo do hover.
+
+## P-PLAT-ORG-CONTRASTE-TEXTOS (2026-11-28) — três textos da tela ficam abaixo de 4,5:1 — BAIXA
+
+- **status:** ABERTA · **gravidade:** BAIXA · **escopo:** resíduo A-07 da Emenda 1.9 do #646; duas peças são preexistentes da biblioteca e o terceiro texto depende de token novo · **dono:** `B-MARCA` · **bloqueia:** não.
+- **origem:** Emenda 1.9 §1.1, A-07.
+- **fato:** o parecer mediu contrastes de 4,14:1, 2,56:1 e 4,34:1. Dois textos vêm de `KpiStatCard` e `PageHeader`, em `frontend/src/components/patterns/**`; o selo precisa de um verde mais escuro. A decisão de tokens é a mesma de `P-PLAT-ORG-ICONE-FUNDO-DA-MAQUETE`.
+- **critério de encerramento:** os três textos alcançam pelo menos 4,5:1 nas aparências do sistema, usando tokens da biblioteca e teste de contraste; nenhuma cor literal nasce na tela.
+
+## P-PLAT-ORG-SENHA-PROVISORIA-TEXTO (2026-11-28) — o aviso da senha provisória do administrador fala em técnico — BAIXA
+
+- **status:** ABERTA · **gravidade:** BAIXA · **escopo:** resíduo A-12 da Emenda 1.9 do #646; módulo de usuários fora do permitido · **dono:** `B-USERS-TEXTO-SENHA-PROVISORIA` · **bloqueia:** não.
+- **origem:** Emenda 1.9 §1.1, A-12.
+- **fato:** ao criar um administrador, o aviso compartilhado diz que a senha serve para o técnico criar a própria senha. O texto vem de `frontend/src/modules/users/users.adapter.ts`, e o diálogo compartilhado não recebe uma mensagem específica por contexto.
+- **critério de encerramento:** o aviso exibido para administrador usa o perfil correto, sem quebrar os outros chamadores do diálogo compartilhado, com teste de tela para cada contexto afetado.
+
+## P-PLAT-TENANTS-CREATE-PASSOS-SEM-CHAVE (2026-11-28) — o POST de organizações executa passos sem exigir as permissões próprias — ALTA
+
+- **status:** ABERTA · **gravidade:** ALTA (permissão) · **escopo:** `pre-existente` no PR #642, já na `main`; o #646 não toca `src/**` · **dono:** `B-PLAT-TENANTS-CREATE-PASSOS-SEM-CHAVE`, bloco próprio de permissão com junta completa, logo depois do #646 · **bloqueia:** não bloqueia o #646.
+- **origem:** achado C1-04 da junta do #646.
+- **fato:** `POST /api/v1/platform/tenants`, em `src/modules/platform/platform.routes.ts`, tem como porta somente `platform:tenants:create`, mas o fluxo composto cria administrador, assinatura e perfil sem exigir também `platform:users:create_admin` e `platform:billing:manage`. A sonda da junta enviou somente leitura e criação de organização e recebeu 201 com os quatro passos concluídos. O defeito está latente hoje porque os papéis de plataforma recebem o catálogo inteiro.
+- **critério de encerramento:** o bloco dono decide e implementa, por emenda e junta completa, as permissões de cada passo composto; teste de rota fica vermelho quando uma chave exigida falta e verde somente com as chaves autorizadas, sem ampliar o catálogo dos papéis.
+
+## P-PLAT-ORG-MODULOS-ERRO-SEM-RETRY (2026-11-28) — 403 aparece como módulos não encontrados e o erro não oferece nova tentativa — MÉDIA
+
+- **status:** ABERTA · **gravidade:** MÉDIA · **escopo:** `pre-existente` em `frontend/src/modules/platform/pages/PlatformTenantModulesPage.tsx`, igual antes do #646 · **dono:** `B-PLAT-ORG-MODULOS-ESTADOS` · **bloqueia:** não.
+- **origem:** achado C2-06 da junta do #646.
+- **fato:** no navegador, um GET 403 mostra `Módulos não encontrados` com texto de sessão ou permissão; um 500 mostra o mesmo título. Nenhum dos estados oferece `Tentar novamente`.
+- **critério de encerramento:** 403 usa o estado obrigatório `Acesso não permitido`; falha recuperável mostra erro sem fingir ausência de dado e oferece nova tentativa, com testes de tela para 403 e 5xx.
+
+## P-PLAT-OVERVIEW-TOCOUNT-NAO-NUMERO (2026-11-28) — o adaptador da visão geral transforma contagem inválida em zero — BAIXA
+
+- **status:** ABERTA · **gravidade:** BAIXA · **escopo:** `pre-existente` em `frontend/src/modules/platform/platform-overview.adapter.ts`, sem diff no #646 · **dono:** `B-PLAT-OVERVIEW-CONTAGENS` · **bloqueia:** não.
+- **origem:** achado C2-03 da junta do #646.
+- **fato:** `toCount` transforma qualquer valor que não seja número em `0`. Na sonda, `userCount: null` virou soma parcial em vez de contagem indisponível; o estado `—` só apareceu quando a linha inteira faltou. A API real hoje envia número.
+- **critério de encerramento:** valor ausente ou inválido continua distinguível de zero até a UI e aparece como indisponível, com teste do adaptador e da página.
+
+## P-PLAT-ALVOS-TOQUE-MENORES-44 (2026-11-28) — botões e campos da biblioteca ficam abaixo de 44 px em 390 px — BAIXA
+
+- **status:** ABERTA · **gravidade:** BAIXA de acessibilidade · **escopo:** `pre-existente`; as alturas vêm de `.pat-btn` e dos campos da biblioteca, sem mudança no #646 · **dono:** `B-BIBLIOTECA-ALVOS-TOQUE-44` · **bloqueia:** não.
+- **origem:** achado C2-07 da junta do #646.
+- **fato:** a 390 px, a junta mediu alvos entre 29 e 40 px, inclusive botão principal, busca, seletor, links de ação e salvar; ficam abaixo do mínimo de 44 px exigido para toque.
+- **critério de encerramento:** todas as superfícies interativas afetadas medem pelo menos 44 por 44 px em 390 px, por correção na biblioteca e sem ajuste local repetido, com teste de navegador.
+
+## P-TESTE-EN3B-CORRIDA-INTERMITENTE (2026-11-28) — a corrida EN3b falhou uma vez na main e passou na nova execução — BAIXA
+
+- **status:** ABERTA · **gravidade:** BAIXA de teste intermitente · **escopo:** `pre-existente`; observado na `main` depois do #653 · **dono:** `B-TESTES-EN3B-CORRIDA-INTERMITENTE` · **bloqueia:** não.
+- **origem:** CI da `main` no head `df35b5cc9`, run `46208181403`, tentativa 1; comparação com o CI do #646, run `46224180562`.
+- **fato:** o teste `EN3b: corrida do G14 — dono liga outro provedor sem commitar, enable espera e vira 409`, em `tests/ass-08c3-provider-routes-db.test.ts`, falhou na primeira tentativa do job `backend-postgres` da `main` (`# tests 1535`, `# pass 1534`, `# fail 1`, `# skipped 0`) e passou quando o job foi executado novamente. No CI do #646 passou nos dois jobs de backend.
+- **critério de encerramento:** a trilha de testes reproduz e elimina a intermitência sem afrouxar a asserção; o mesmo teste passa em rodadas repetidas de `backend` e `backend-postgres`, preservando a propriedade da corrida.
