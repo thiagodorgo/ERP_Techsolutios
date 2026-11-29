@@ -18650,6 +18650,7 @@ Origem de todas: o diário do orquestrador fora do repositório (`REGISTRO-PENDE
 - **critério de encerramento:** o Esc fecha o painel aberto também com o foco dentro dele, e o foco volta à linha, com teste de teclado.
 - **apenso (2026-11-28, Emenda 1.7, fato N7):** o `Modal` de `components/ui` também não fecha com Esc; a maquete fecha (l.1373). Pela leitura do código, nenhum dos 5 diálogos da tela de organizações fecha com Esc; a medida no navegador é da conferência do #646. É anterior ao bloco (o `Modal` sem tecla vem de `fb0ea65ba`, de 26/05/2026), e a pergunta ao dono é o cartão `esc-dialogos` (`D-ORQUESTRADOR-2811-CARTOES-ABERTOS`).
 - **apenso (2026-11-28, Emenda 1.9, A-13):** além do Esc, o `Modal` da biblioteca precisa levar o foco para o diálogo, prender o Tab enquanto ele estiver aberto e devolver o foco ao botão que o abriu. A peça fica em `frontend/src/components/ui`, fora do permitido no #646, e alcança todos os diálogos. O bloco dono é `B-BIBLIOTECA-DIALOGOS-ESC-E-FOCO`, que reúne este tratamento de foco com a resposta do dono a `esc-dialogos` = (a): um bloco próprio da biblioteca dá o Esc a todos os diálogos de uma vez.
+- **apenso de correção da junção (2026-11-29, Emenda 1.9, A-13):** o A-13 é **MÉDIO**: o tratamento de foco precisa entrar no diálogo, prender o Tab e voltar ao botão que abriu. A pendência-mãe segue **BAIXA** para o Esc do painel. O bloco `B-BIBLIOTECA-DIALOGOS-ESC-E-FOCO`, ligado à resposta `esc-dialogos` = (a), é o bloco que fecha os dois.
 
 ## P-PLAT-ORG-ROTA-MODULOS-SEM-LINK (2026-11-28) — a página de módulos da organização não tem link em tela nenhuma — BAIXA
 
@@ -18678,6 +18679,7 @@ Origem de todas: o diário do orquestrador fora do repositório (`REGISTRO-PENDE
 - **origem:** Emenda 1.9 §1.1, A-06.
 - **fato:** o C21.6 manda repetir por token o fundo de seleção da biblioteca, mas a biblioteca usa `#eff6ff` literal em `frontend/src/styles/app.css` e não existe token com esse valor; `frontend/src/styles/tokens/**` era proibido no #646, e a guarda da tela proíbe introduzir cor literal na regra escopada.
 - **critério de encerramento:** criar ou escolher, no bloco dono, um token do design system para o fundo de seleção e usá-lo na linha aberta, sem cor literal, com a guarda de tokens verde.
+- **apenso de correção da junção (2026-11-29, Emenda 1.9, A-06):** **Conflito declarado (§A2): a regra do C21.6 pede o que o PERMITIDO não deixa criar.** O critério de encerramento completo é criar um token novo para o fundo de seleção, ou o dono decidir aceitar o fundo do hover.
 
 ## P-PLAT-ORG-CONTRASTE-TEXTOS (2026-11-28) — três textos da tela ficam abaixo de 4,5:1 — BAIXA
 
