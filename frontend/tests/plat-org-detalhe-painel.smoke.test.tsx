@@ -90,6 +90,20 @@ test("FP6 painel 403 retira dados e ações", () => {
   assert.doesNotMatch(html, /Editar nome|Plano Regional Teste/);
 });
 
+test("C2-08 painel 404 mostra Organização não encontrada", () => {
+  const html = renderToString(
+    <MemoryRouter>
+      <OrganizationDetailPanelView
+        organization={ORGANIZATION_A}
+        data={{ detail: null, source: "fallback", forbidden: false, notFound: true }}
+        permissions={["platform:tenants:update"]}
+      />
+    </MemoryRouter>,
+  );
+  assert.match(html, /Organização não encontrada/);
+  assert.doesNotMatch(html, /Não foi possível carregar a organização|Editar nome|Plano Regional Teste/);
+});
+
 test("FS3 organização de sistema não oferece ações", () => {
   const html = renderToString(
     <MemoryRouter>
