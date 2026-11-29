@@ -17,7 +17,7 @@ export const ORGANIZATION_SYSTEM = {
   createdAt: "2026-11-20T12:00:00.000Z",
   system: true,
   group: null,
-  setup: { complete: true, missing: [] },
+  setup: { complete: false, missing: ["admin"] },
 } as const;
 
 export const DETAIL_A = {
