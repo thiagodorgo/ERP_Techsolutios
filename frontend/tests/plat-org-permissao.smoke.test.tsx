@@ -133,8 +133,12 @@ test("PM2 cada chave liga só a sua ação", async () => {
     const page = await mount("list", permissions);
     await openListPanel(page.container);
     const actions = buttonTexts(page.container).filter((label) => known.includes(label as (typeof known)[number]));
-    console.log(`MEDIDA PM2 ${permission}=${JSON.stringify(actions)}`);
+    const detail = await mount("detail", permissions);
+    const detailActions = buttonTexts(detail.container).filter((label) => known.includes(label as (typeof known)[number]));
+    const detailExpected = expected.filter((label) => label !== "Nova organização");
+    console.log(`MEDIDA PM2 ${permission} lista=${JSON.stringify(actions)} detalhe=${JSON.stringify(detailActions)}`);
     assert.deepEqual(actions, expected);
+    assert.deepEqual(detailActions, detailExpected);
   }
 });
 
