@@ -335,3 +335,23 @@ test("detalhe da organização: estado 404 mostra 'Organização não encontrada
   assert.doesNotMatch(html, /Techsolutions BH/);
   assert.doesNotMatch(html, /Tenant/);
 });
+
+test("C2-05 página direta distingue organização ausente de falha do serviço", async () => {
+  globalThis.fetch = (async () => new Response(JSON.stringify({ error: { code: "platform_tenant_not_found" } }), {
+    status: 404,
+    headers: { "content-type": "application/json" },
+  })) as typeof fetch;
+  const missingPage = await mountDetailPage();
+  assert.match(text(missingPage.container), /Organização não encontrada/);
+  assert.doesNotMatch(text(missingPage.container), /Não foi possível carregar a organização/);
+  await missingPage.unmount();
+
+  globalThis.fetch = (async () => new Response(JSON.stringify({ error: { code: "internal_error" } }), {
+    status: 500,
+    headers: { "content-type": "application/json" },
+  })) as typeof fetch;
+  const failedPage = await mountDetailPage();
+  assert.match(text(failedPage.container), /Não foi possível carregar a organização/);
+  assert.doesNotMatch(text(failedPage.container), /Organização não encontrada/);
+  await failedPage.unmount();
+});

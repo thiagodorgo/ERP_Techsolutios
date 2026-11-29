@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import { useAutoRefresh } from "../../hooks/useAutoRefresh";
 import { useAuth } from "../../providers/AuthProvider";
+import { ApiError } from "../../services/api/client";
 import { getPlatformTenantDetail } from "./platform-tenant-detail.service";
 import { emptyTenantDetail, type PlatformTenantDetailData } from "./platform-tenant-detail.types";
 import { getPlatformTenantById } from "./platform.service";
@@ -61,9 +62,19 @@ export function usePlatformOrganizationDetail(organizationId: string | undefined
       const next = { organization, data, loading: false, stale: false };
       setState(next);
       return next;
-    } catch {
+    } catch (error) {
       let next = state;
       if (cycle === generation.current) {
+        if (error instanceof ApiError && error.status === 404) {
+          next = {
+            organization: null,
+            data: { ...emptyTenantDetail("api"), notFound: true },
+            loading: false,
+            stale: false,
+          };
+          setState(next);
+          return next;
+        }
         setState((current) => {
           next = background && current.data.detail ? { ...current, loading: false, stale: true } : { organization: null, data: emptyTenantDetail("fallback"), loading: false, stale: false };
           return next;
