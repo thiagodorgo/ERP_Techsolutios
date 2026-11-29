@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import test from "node:test";
 
 import React from "react";
@@ -12,6 +13,7 @@ import type { PlatformOverviewData } from "../src/modules/platform/platform-over
 import { ORGANIZATION_A, ORGANIZATION_SYSTEM } from "./helpers/plat-org.fixture";
 import { elements, installMiniDom, propsOf, text, type MiniDomElement } from "./helpers/mini-dom";
 
+const ROOT = new URL("../", import.meta.url);
 const dom = installMiniDom();
 
 const ORGANIZATION_B = {
@@ -52,10 +54,12 @@ test("T1 organizações exibem somente o payload real em português", () => {
   assert.doesNotMatch(html, /Techsolutions BH|Tenant|MRR|uptime/i);
 });
 
-test("T2 resposta 403 produz estado de acesso não permitido", () => {
+test("T2 resposta 403 produz estado de acesso não permitido e desliga o auto-refresh", () => {
   const html = renderToString(<MemoryRouter><PlatformTenantsScreen rows={[]} status="forbidden" /></MemoryRouter>);
   assert.match(html, /Acesso não permitido/);
   assert.doesNotMatch(html, /Organização A/);
+  const hook = readFileSync(new URL("src/modules/platform/usePlatformOverview.ts", ROOT), "utf8");
+  assert.match(hook, /useAutoRefresh\(refresh, \{ enabled: !data\.forbidden \}\)/);
 });
 
 test("T3 falha do backend não fabrica contagens", () => {
