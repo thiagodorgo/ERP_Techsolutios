@@ -39,7 +39,7 @@ test("C25 linha estática neutraliza cursor e hover fora da tela de organizaçõ
 test("A-04 selo da organização pode encolher sem ultrapassar a célula", () => {
   const css = readFileSync(new URL("src/styles/app.css", ROOT), "utf8");
   assert.match(css, /\.platform-organizations \.pat-ab-row \.ui-badge\{[^}]*flex:0 1 auto;[^}]*min-width:0;[^}]*overflow:hidden;[^}]*text-overflow:ellipsis;[^}]*white-space:nowrap[^}]*\}/);
-  assert.match(css, /\.platform-organizations \.pat-ab-row \.platform-organizations__status \.ui-badge\{display:none\}/);
+  assert.doesNotMatch(css, /\.platform-organizations \.pat-ab-row \.platform-organizations__status \.ui-badge\{display:none\}/);
 });
 
 test("A-03 linha inclui a borda nos 44 px e selo mede no máximo 20 px", () => {

@@ -286,3 +286,13 @@ test("FP9 grade tem sete células, detalhe colspan 7, coluna final 22 px e largu
   assert.equal(widths.some((width) => width.includes("calc(")), false);
   assert.doesNotMatch(html, /calc\(/);
 });
+
+test("C2-04 densidade estreita reserva largura útil para a situação", () => {
+  const rows = composePlatformOrganizations([ORGANIZATION_A], overview);
+  const html = renderToString(<MemoryRouter><PlatformTenantsView rows={rows} density="narrow" /></MemoryRouter>);
+  assert.match(html, /width:60%/);
+  assert.match(html, /width:40%/);
+  assert.match(html, /SITUAÇÃO/);
+  assert.match(html, /Ativa/);
+  assert.match(html, /incompleto/);
+});
