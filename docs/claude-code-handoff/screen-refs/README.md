@@ -35,6 +35,14 @@ seção "Marca Pátio Sul ERP". Abaixo de 900 px de largura a tela vira uma colu
 entra sem a linha do site, porque o repositório é público (`P-MARCA-LOGO-SEM-SITE`): é a única diferença em relação às
 imagens aprovadas, além do alvo de 44 px do "Esqueci minha senha".
 
+**Sidebar da marca Pátio Sul ERP no shell da organização (HTML; decisão do dono, 2026-11-27,
+`D-DONO-2711-SIDEBAR-MODELO-VIDEO`, e a V4 escolhida em 2026-11-28, CLAUDE.md §11):** a referência da sidebar é
+`sidebar-patiosul.reference.html`: painel de vidro grafite, solto da borda, sem barra de cima (a busca e o sino ficam na
+sidebar), aberta (236 px) e recolhida (74 px, com `#recolhida` no fim do endereço), com os 7 grupos do menu do administrador.
+A sidebar e o fundo do shell ficam em grafite nas 3 cores do sistema até as aparências Branca e Preta da sidebar serem
+aprovadas (`P-MARCA-SIDEBAR-BRANCA-PRETA`). Os nomes e os números são de exemplo; a "camada de revisão" no rodapé é nota
+para quem confere e não faz parte da tela.
+
 **Custo da nuvem (decisão do dono, 2026-11-27, resposta `sb-08`):**
 a tela Custo da nuvem é a que as três referências chamam Cloud Billing; o título dentro delas e o nome dos arquivos ficam como estão; na tela vale o rótulo novo.
 As três são `Cloud Billing.reference.html`, `platform-cloud-billing-3opcoes.reference.html` e `web/cloud-billing.png`.

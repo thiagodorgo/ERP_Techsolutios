@@ -198,7 +198,7 @@ export function ApprovalQueueCard({
 function QueueHeader({ count }: { count: number | null }) {
   return (
     <div style={{ marginBottom: 18 }}>
-      <div style={{ fontSize: 20, fontWeight: 800, color: "#0F172A" }}>Fila de Aprovações</div>
+      <h1 style={{ fontSize: "var(--text-xl)", fontWeight: 800, color: "var(--text-strong)", margin: 0 }}>Fila de Aprovações</h1>
       <div style={{ fontSize: 13, color: "#64748B", marginTop: 2 }}>
         {count === null ? SUBTITLE : `${count} ${count === 1 ? "aprovação aguardando decisão" : "aprovações aguardando decisão"}`}
       </div>
