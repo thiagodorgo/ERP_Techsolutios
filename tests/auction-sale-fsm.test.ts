@@ -102,7 +102,7 @@ async function completeInspection(tenantId: string, processId: string, inspected
     missingEquipment: "nenhum",
     signatureStatus: "ABSENT",
   } as never);
-  await impound.addInspectionPhoto({ tenantId, processId, inspectionId: inspection.id, set: "FRONT", fileUrl: "https://arquivos.invalid/frente.jpg", occurredAt: new Date() });
+  await impound.addInspectionPhoto({ tenantId, processId, inspectionId: inspection.id, stage: "ENTRY", position: "FRONT", fileUrl: "https://arquivos.invalid/frente.jpg", occurredAt: new Date() });
   await impound.completeInspection({ tenantId, processId, occurredAt: new Date() });
 }
 

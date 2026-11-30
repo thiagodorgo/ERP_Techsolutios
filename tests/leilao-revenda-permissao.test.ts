@@ -74,7 +74,7 @@ async function seedResale(): Promise<Resale> {
   await impound.assignSpotAtomic({ tenantId, processId: opened.id, spotId: spot.id, occurredAt: new Date() });
   impound.setProfileRequiredSetsForTests(tenantId, profileId, ["FRONT"]);
   const inspection = await impound.upsertInspection({ tenantId, processId: opened.id, inspectedAt: new Date(), bodyworkState: "Sem avarias", paintState: "Original", tiresState: "Bom", internalObjects: "nenhum", missingEquipment: "nenhum", signatureStatus: "ABSENT" } as never);
-  await impound.addInspectionPhoto({ tenantId, processId: opened.id, inspectionId: inspection.id, set: "FRONT", fileUrl: "https://arquivos.invalid/frente.jpg", occurredAt: new Date() });
+  await impound.addInspectionPhoto({ tenantId, processId: opened.id, inspectionId: inspection.id, stage: "ENTRY", position: "FRONT", fileUrl: "https://arquivos.invalid/frente.jpg", occurredAt: new Date() });
   await impound.completeInspection({ tenantId, processId: opened.id, occurredAt: new Date() });
   await getMemoryChargeRepositoryForTests().createManualCharge({ tenantId, processId: opened.id, kind: "REMOVAL", quantity: "1.00", unitAmount: "150.00", totalAmount: "150.00", currency: "BRL", occurredAt: new Date() });
   const base = { tenantId, processId: opened.id, actorId: undefined };

@@ -19,7 +19,8 @@ import type {
   InspectionPhotoAttachment,
   IntakeInspection,
   IntakeState,
-  PhotoSetCode,
+  PhotoPosition,
+  PhotoStage,
   SignatureStatus,
   UpsertIntakeInspectionInput,
 } from "./impound.intake.types.js";
@@ -569,25 +570,32 @@ export class PrismaImpoundRepository implements ImpoundRepository {
         storage_provider: input.storageProvider ?? null,
         storage_key: input.storageKey ?? null,
         file_url: input.fileUrl,
+        size_bytes: input.sizeBytes ?? null,
         status: "stored",
-        metadata: { set: input.set },
+        metadata: { stage: input.stage, position: input.position },
         uploaded_by: input.actorId ?? null,
         created_by: input.actorId ?? null,
       },
     });
-    // PHOTO_SET encadeado na MESMA tx (prova hash) — {set, attachmentId}.
+    // PHOTO_SET encadeado na MESMA tx (prova hash) — etapa/posição + attachmentId.
     const locked = await this.lockProcess(input.tenantId, input.processId);
     if (!locked) {
       throw new ImpoundError(404, "IMPOUND_NOT_FOUND", "not_found", "Custody process was not found.");
     }
     const { process } = await this.insertEventTx(input.tenantId, input.processId, locked.custody_seq_head, locked.custody_hash_head, {
       type: "PHOTO_SET",
-      payload: { set: input.set, attachmentId: attachment.id },
+      payload: { stage: input.stage, position: input.position, attachmentId: attachment.id },
       occurredAt: input.occurredAt,
       actorId: input.actorId,
     });
     return {
-      photo: { id: attachment.id, set: input.set, fileUrl: attachment.file_url, status: attachment.status, createdAt: attachment.created_at },
+      photo: {
+        id: attachment.id,
+        stage: input.stage,
+        position: input.position,
+        status: attachment.status,
+        createdAt: attachment.created_at,
+      },
       process,
     };
   }
@@ -599,8 +607,8 @@ export class PrismaImpoundRepository implements ImpoundRepository {
     });
     return rows.map((row) => ({
       id: row.id,
-      set: photoSetFromMetadata(row.metadata),
-      fileUrl: row.file_url,
+      stage: photoStageFromMetadata(row.metadata),
+      position: photoPositionFromMetadata(row.metadata),
       status: row.status,
       createdAt: row.created_at,
     }));
@@ -631,8 +639,10 @@ export class PrismaImpoundRepository implements ImpoundRepository {
     if (!row) return undefined;
     return {
       attachmentId: row.id,
+      tenantId: row.tenant_id,
       fileName: row.file_name ?? undefined,
       contentType: row.content_type ?? undefined,
+      sizeBytes: row.size_bytes ?? undefined,
       storageProvider: row.storage_provider ?? undefined,
       storageKey: row.storage_key ?? undefined,
       status: row.status,
@@ -666,7 +676,9 @@ export class PrismaImpoundRepository implements ImpoundRepository {
     if (!process) return undefined;
     const inspection = await this.findInspectionByProcess(tenantId, processId);
     const storedSets = inspection
-      ? [...new Set((await this.listInspectionPhotos(tenantId, inspection.id)).map((photo) => photo.set))]
+      ? [...new Set((await this.listInspectionPhotos(tenantId, inspection.id))
+        .filter((photo) => photo.stage === "ENTRY")
+        .map((photo) => photo.position))]
       : [];
     const profile = await this.client.jurisdictionProfile.findFirst({
       where: { tenant_id: tenantId, id: process.profile_id },
@@ -1044,13 +1056,25 @@ function mapInspection(record: InspectionRecord): IntakeInspection {
   };
 }
 
-// metadata.set do Attachment (validado no upload) → SET code. Metadata corrompida cai como string crua (o
-// verify/completude só conta o que casar com os conjuntos obrigatórios; nunca confia em set desconhecido).
-function photoSetFromMetadata(metadata: unknown): PhotoSetCode {
-  if (metadata && typeof metadata === "object" && "set" in metadata) {
-    return String((metadata as { readonly set?: unknown }).set ?? "") as PhotoSetCode;
+// Metadados stage/position do Attachment são validados no upload. Linhas antigas com metadata.set são lidas
+// como ENTRY para compatibilidade; a completude só conta posições que casem com o perfil.
+function photoStageFromMetadata(metadata: unknown): PhotoStage {
+  if (metadata && typeof metadata === "object" && "stage" in metadata) {
+    return String((metadata as { readonly stage?: unknown }).stage ?? "") as PhotoStage;
   }
-  return "" as PhotoSetCode;
+  return "ENTRY";
+}
+
+function photoPositionFromMetadata(metadata: unknown): PhotoPosition {
+  if (metadata && typeof metadata === "object") {
+    if ("position" in metadata) {
+      return String((metadata as { readonly position?: unknown }).position ?? "") as PhotoPosition;
+    }
+    if ("set" in metadata) {
+      return String((metadata as { readonly set?: unknown }).set ?? "") as PhotoPosition;
+    }
+  }
+  return "" as PhotoPosition;
 }
 
 // JurisdictionProfile.required_photo_sets (Json) → string[] | null (default federal quando null/inválido).

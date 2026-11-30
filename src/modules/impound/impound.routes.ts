@@ -1,9 +1,12 @@
+import type { Readable } from "node:stream";
+
 import { Router, type Response } from "express";
 
 import { createPersistentRbacContextMiddleware } from "../core-saas/middleware/persistent-rbac-context.middleware.js";
 import { requirePermission } from "../core-saas/middleware/rbac.middleware.js";
 import { tenantContextMiddleware } from "../core-saas/middleware/tenant-context.middleware.js";
 import { handleAsyncRoute } from "../core-saas/routes/http.js";
+import { sendVerifiedFile } from "../evidence/serve-verified-file.js";
 import { ImpoundController, type ImpoundServiceResolver } from "./impound.controller.js";
 import { createDefaultImpoundService } from "./impound.service.js";
 import { NotificationController, type NotificationServiceResolver } from "./impound.notifications.controller.js";
@@ -17,6 +20,12 @@ type ControllerResult = {
   readonly status?: number;
   readonly body?: unknown;
   readonly data?: unknown;
+  readonly file?: {
+    readonly body: Buffer | Readable;
+    readonly fileName: string;
+    readonly mimeType: string;
+    readonly sizeBytes?: number;
+  };
 };
 
 // D-Ω5P-IMP-05 — impound:transition é permissão PRÓPRIA (≠ update): dirigir a FSM é ato de peso jurídico/
@@ -66,6 +75,13 @@ export function createImpoundRouter(
     requirePermission(IMPOUND_PERMISSIONS.create),
     handleAsyncRoute(async (request, response) => {
       sendResult(response, await controller.create(request));
+    }),
+  );
+  router.get(
+    "/impound-processes/:processId/inspection/photos/:photoId/download",
+    requirePermission(IMPOUND_PERMISSIONS.read),
+    handleAsyncRoute(async (request, response) => {
+      sendResult(response, await controller.downloadInspectionPhoto(request));
     }),
   );
   router.get(
@@ -222,5 +238,10 @@ export function createImpoundRouter(
 }
 
 function sendResult(response: Response, result: ControllerResult): void {
+  if (result.file) {
+    response.status(result.status ?? 200);
+    void sendVerifiedFile(response, result.file);
+    return;
+  }
   response.status(result.status ?? 200).json(result.body ?? { data: result.data });
 }

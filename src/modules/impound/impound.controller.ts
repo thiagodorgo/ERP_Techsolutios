@@ -1,5 +1,9 @@
 import type { Request } from "express";
 
+import {
+  isMultipartAttachmentRequest,
+  parseMultipartAttachmentRequest,
+} from "../attachments/attachment.storage.js";
 import { recordRequestAuditBestEffort } from "../core-saas/audit/audit-request-context.js";
 import { requireTenantContext } from "../core-saas/middleware/rbac.middleware.js";
 import { readRouteParam } from "../core-saas/routes/http.js";
@@ -15,6 +19,7 @@ import {
   toIntakeInspectionDto,
 } from "./impound.intake.dto.js";
 import type { ImpoundService } from "./impound.service.js";
+import { ImpoundError } from "./impound.types.js";
 
 export type ImpoundServiceResolver = () => Promise<ImpoundService>;
 
@@ -113,17 +118,31 @@ export class ImpoundController {
 
   async addInspectionPhoto(request: Request) {
     const [service, actor] = await this.resolveServiceWithActor(request);
-    const photo = await service.addInspectionPhoto(actor, readRouteParam(request.params.processId), request.body ?? {});
-    // §2.8: só id/set no metadata de auditoria (nunca fileUrl/storage_key/PII).
+    if (!isMultipartAttachmentRequest(request)) {
+      throw new ImpoundError(400, "IMPOUND_INVALID", "multipart_required", "Inspection photo upload requires multipart/form-data.");
+    }
+    const processId = readRouteParam(request.params.processId);
+    const photo = await service.addInspectionPhoto(actor, processId, await parseMultipartAttachmentRequest(request));
+    // §2.8: só id/etapa/posição no metadata de auditoria (nunca fileUrl/storage_key/PII).
     await recordRequestAuditBestEffort(request, {
       action: "impound.inspection.photo_added",
       resourceType: "impound_intake_inspection_photo",
       resourceId: photo.id,
       outcome: "success",
       severity: "info",
-      metadata: { set: photo.set },
+      metadata: { stage: photo.stage, position: photo.position },
     });
-    return { status: 201, data: toInspectionPhotoDto(photo) };
+    return { status: 201, data: toInspectionPhotoDto(photo, processId) };
+  }
+
+  async downloadInspectionPhoto(request: Request) {
+    const [service, actor] = await this.resolveServiceWithActor(request);
+    const file = await service.getInspectionPhotoDownload(
+      actor,
+      readRouteParam(request.params.processId),
+      readRouteParam(request.params.photoId),
+    );
+    return { file };
   }
 
   async completeInspection(request: Request) {

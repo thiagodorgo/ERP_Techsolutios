@@ -40,12 +40,13 @@ export function toIntakeInspectionDto(inspection: IntakeInspection) {
   };
 }
 
-// §2.8: só id/set/fileUrl/status/createdAt — o storage_key/opacos NUNCA voltam.
-export function toInspectionPhotoDto(photo: InspectionPhoto) {
+// §2.8: allowlist sem file_url/storage_key/provider/checksum; o arquivo só sai pela rota autenticada.
+export function toInspectionPhotoDto(photo: InspectionPhoto, processId: string) {
   return {
     id: photo.id,
-    set: photo.set,
-    fileUrl: photo.fileUrl,
+    stage: photo.stage,
+    position: photo.position,
+    downloadPath: `/api/v1/impound-processes/${encodeURIComponent(processId)}/inspection/photos/${encodeURIComponent(photo.id)}/download`,
     status: photo.status,
     createdAt: photo.createdAt.toISOString(),
   };
@@ -54,7 +55,7 @@ export function toInspectionPhotoDto(photo: InspectionPhoto) {
 export function toInspectionViewDto(view: InspectionView) {
   return {
     inspection: toIntakeInspectionDto(view.inspection),
-    photos: view.photos.map(toInspectionPhotoDto),
+    photos: view.photos.map((photo) => toInspectionPhotoDto(photo, view.inspection.processId)),
     requiredSets: [...view.requiredSets],
     complete: view.complete,
   };

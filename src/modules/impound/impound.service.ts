@@ -1,4 +1,13 @@
 import { env } from "../../config/env.js";
+import {
+  deleteStoredAttachmentFile,
+  resolveStoredAttachmentDownload,
+  saveAttachmentFile,
+  type AttachmentDownload,
+  type AttachmentUpload,
+} from "../attachments/attachment.storage.js";
+import { readChecklistStorageConfig } from "../checklists/storage/checklist-storage.factory.js";
+import { UploadGateError, uploadGateStatus, verifyUploadContent } from "../evidence/upload-gate.js";
 import { normalizePlateKey } from "../portal-shared/index.js";
 import type { OccupancyService } from "../yard/yard.service.js";
 import { getMemoryYardRepositoryForTests } from "../yard/yard.service.js";
@@ -10,11 +19,11 @@ import {
 } from "./impound.intake.js";
 import type { InspectionPhoto, InspectionPhotoAttachment, IntakeInspection } from "./impound.intake.types.js";
 import {
-  parseFileUrl,
   parseInspectedAt,
   parseNullableDate,
   parseNullableOdometer,
-  parsePhotoSetCode,
+  parsePhotoPosition,
+  parsePhotoStage,
   parseSignatureStatus,
 } from "./impound.intake.validators.js";
 import { InMemoryImpoundRepository, type ImpoundRepository } from "./impound.repository.js";
@@ -366,28 +375,75 @@ export class ImpoundService {
     });
   }
 
-  // Anexa 1 foto (conjunto SET) à vistoria → cria Attachment (status=stored) + encadeia PHOTO_SET (prova hash).
-  async addInspectionPhoto(actor: ImpoundActorContext, processId: string, body: RawRecord): Promise<InspectionPhoto> {
+  // Anexa 1 arquivo verificado à etapa/posição da vistoria. O cliente nunca fornece file_url/storage_key:
+  // os bytes passam pelo gate único (sniff→AV), depois pelo storage tenant-scoped e só então viram Attachment.
+  async addInspectionPhoto(actor: ImpoundActorContext, processId: string, upload: AttachmentUpload): Promise<InspectionPhoto> {
     const process = await this.get(actor, processId);
     const inspection = await this.repository.findInspectionByProcess(actor.tenantId, process.id);
     if (!inspection) {
       throw new ImpoundError(409, "IMPOUND_INSPECTION_REQUIRED", "inspection_required", "Register the intake inspection before attaching photos.");
     }
-    const { photo } = await this.repository.addInspectionPhoto({
-      tenantId: actor.tenantId,
-      processId: process.id,
-      inspectionId: inspection.id,
-      set: parsePhotoSetCode(body.set),
-      fileUrl: parseFileUrl(body.file_url ?? body.fileUrl),
-      fileName: optionalString(body.file_name ?? body.fileName, 260),
-      contentType: optionalString(body.content_type ?? body.contentType, 160),
-      checksumSha256: optionalString(body.checksum_sha256 ?? body.checksumSha256, 128),
-      storageProvider: optionalString(body.storage_provider ?? body.storageProvider, 80),
-      storageKey: optionalString(body.storage_key ?? body.storageKey, 512),
-      actorId: actor.userId,
-      occurredAt: new Date(),
+    const stage = parsePhotoStage(upload.stage);
+    const position = parsePhotoPosition(stage, upload.position);
+    const verification = await verifyUploadContent({
+      via: "V7",
+      buffer: upload.file.buffer,
+      declaredMimeType: upload.file.mimeType,
+      allowedMimeTypes: readChecklistStorageConfig().allowedMimeTypes,
+      scan: {
+        tenantId: actor.tenantId,
+        evidenceId: inspection.id,
+        clientEvidenceId: upload.clientActionId ?? "",
+      },
+    }).catch((error: unknown) => {
+      throw toImpoundPhotoGateError(error);
     });
-    return photo;
+    const stored = await saveAttachmentFile({
+      tenantId: actor.tenantId,
+      entityType: "impound_intake_inspection",
+      entityId: inspection.id,
+      upload: upload.file,
+      verification,
+    });
+    try {
+      const { photo } = await this.repository.addInspectionPhoto({
+        tenantId: actor.tenantId,
+        processId: process.id,
+        inspectionId: inspection.id,
+        stage,
+        position,
+        fileUrl: stored.fileUrl,
+        fileName: stored.fileName,
+        contentType: stored.contentType,
+        sizeBytes: stored.sizeBytes,
+        checksumSha256: stored.checksum,
+        storageProvider: stored.storageProvider,
+        storageKey: stored.storageKey,
+        actorId: actor.userId,
+        occurredAt: new Date(),
+      });
+      return photo;
+    } catch (error) {
+      await deleteStoredAttachmentFile(stored.storageKey, stored.storageProvider);
+      throw error;
+    }
+  }
+
+  async getInspectionPhotoDownload(
+    actor: ImpoundActorContext,
+    processId: string,
+    attachmentId: string,
+  ): Promise<AttachmentDownload> {
+    const process = await this.get(actor, processId);
+    const attachment = await this.repository.getInspectionPhotoAttachment(
+      actor.tenantId,
+      process.id,
+      parseRequiredUuid(attachmentId, "attachmentId"),
+    );
+    if (!attachment) {
+      throw new ImpoundError(404, "IMPOUND_PHOTO_NOT_FOUND", "photo_not_found", "Inspection photo was not found.");
+    }
+    return resolveStoredAttachmentDownload(attachment);
   }
 
   // Marca a vistoria completa → valida completude (dados mínimos + conjuntos obrigatórios) ANTES + encadeia
@@ -524,4 +580,16 @@ export function resetImpoundRuntimeForTests(): void {
 async function createPrismaImpoundService(): Promise<ImpoundService> {
   const { createPrismaImpoundRepository } = await import("./impound-prisma.repository.js");
   return new ImpoundService(await createPrismaImpoundRepository());
+}
+
+function toImpoundPhotoGateError(error: unknown): unknown {
+  if (!(error instanceof UploadGateError)) return error;
+  const status = uploadGateStatus(error.kind);
+  if (status === 422) {
+    return new ImpoundError(422, "IMPOUND_PHOTO_REJECTED", "evidence_rejected", "Inspection photo failed the malware scan.");
+  }
+  if (status === 503) {
+    return new ImpoundError(503, "IMPOUND_PHOTO_SCAN_UNAVAILABLE", "scan_unavailable", "Inspection photo scanner is unavailable; retry later.");
+  }
+  return new ImpoundError(415, "IMPOUND_PHOTO_UNSUPPORTED_MEDIA_TYPE", error.kind, error.detail);
 }

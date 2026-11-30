@@ -52,6 +52,7 @@ import {
 import { saveAttachmentFile } from "../src/modules/attachments/attachment.storage.js";
 import { createUploadVerificationForTests } from "../src/modules/evidence/upload-gate.js";
 import type { ImpoundActorContext } from "../src/modules/impound/impound.types.js";
+import { seedInspectionPhoto } from "./helpers/impound-photo-seed.js";
 
 const TENANT = randomUUID();
 const LOG_SECRET = "test-portal-log-secret";
@@ -162,13 +163,14 @@ async function seedPhoto(processId: string, buffer: Buffer, mimeType: string): P
     // (jimp) e o tipo declarado bate com eles.
     verification: createUploadVerificationForTests(buffer, mimeType === "image/png" ? "image/png" : "image/jpeg"),
   });
-  await impound.addInspectionPhoto(actor(), processId, {
-    set: "FRONT",
-    file_url: stored.fileUrl,
-    file_name: stored.fileName,
-    content_type: stored.contentType,
-    storage_provider: stored.storageProvider,
-    storage_key: stored.storageKey,
+  await seedInspectionPhoto(actor(), processId, "FRONT", {
+    fileUrl: stored.fileUrl,
+    fileName: stored.fileName,
+    contentType: stored.contentType,
+    sizeBytes: stored.sizeBytes,
+    checksumSha256: stored.checksum,
+    storageProvider: stored.storageProvider,
+    storageKey: stored.storageKey,
   });
 }
 
@@ -406,13 +408,14 @@ test("T9 [B-O6R-07b] foto cuja storage_key aponta para OUTRO tenant → not_foun
 
   // A linha do processo (tenant do portal) aponta para a chave ALHEIA — é o que as rotas de pátio
   // permitem hoje, porque aceitam `storage_key` do corpo.
-  await impound.addInspectionPhoto(actor(), seeded.processId, {
-    set: "FRONT",
-    file_url: foreign.fileUrl,
-    file_name: foreign.fileName,
-    content_type: foreign.contentType,
-    storage_provider: foreign.storageProvider,
-    storage_key: foreign.storageKey,
+  await seedInspectionPhoto(actor(), seeded.processId, "FRONT", {
+    fileUrl: foreign.fileUrl,
+    fileName: foreign.fileName,
+    contentType: foreign.contentType,
+    sizeBytes: foreign.sizeBytes,
+    checksumSha256: foreign.checksum,
+    storageProvider: foreign.storageProvider,
+    storageKey: foreign.storageKey,
   });
 
   await withApp(service, async (baseUrl) => {

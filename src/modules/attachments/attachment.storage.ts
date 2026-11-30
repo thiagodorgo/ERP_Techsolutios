@@ -30,6 +30,8 @@ export type AttachmentUpload = {
   readonly entityId: string;
   readonly clientActionId?: string;
   readonly description?: string;
+  readonly stage?: string;
+  readonly position?: string;
   readonly file: {
     readonly buffer: Buffer;
     readonly originalName: string;
@@ -150,12 +152,16 @@ export async function parseMultipartAttachmentRequest(request: Request): Promise
       const description = fields.get("description")?.trim();
       const entityType = (fields.get("entity_type")?.trim() ?? fields.get("entityType")?.trim() ?? "").slice(0, 64);
       const entityId = fields.get("entity_id")?.trim() ?? fields.get("entityId")?.trim() ?? "";
+      const stage = fields.get("stage")?.trim();
+      const position = fields.get("position")?.trim() ?? fields.get("set")?.trim();
 
       resolve({
         entityType,
         entityId,
         clientActionId: clientActionIdRaw || undefined,
         description: description ? description.slice(0, 2000) : undefined,
+        stage: stage || undefined,
+        position: position || undefined,
         file: { buffer: Buffer.concat(chunks), originalName: fileName, mimeType, sizeBytes },
       });
     });
@@ -209,6 +215,17 @@ export async function deleteStoredAttachmentFile(
 }
 
 export async function resolveAttachmentDownload(attachment: Attachment): Promise<AttachmentDownload> {
+  return resolveStoredAttachmentDownload(attachment);
+}
+
+export async function resolveStoredAttachmentDownload(attachment: {
+  readonly tenantId: string;
+  readonly fileName?: string;
+  readonly contentType?: string;
+  readonly sizeBytes?: number;
+  readonly storageProvider?: string;
+  readonly storageKey?: string;
+}): Promise<AttachmentDownload> {
   const storageProvider = normalizeStorageProvider(attachment.storageProvider);
   const storageKey = attachment.storageKey;
   if (!storageProvider || !storageKey) {

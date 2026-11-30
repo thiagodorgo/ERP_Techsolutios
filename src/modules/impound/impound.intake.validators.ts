@@ -1,8 +1,14 @@
 import { ImpoundError } from "./impound.types.js";
 import {
+  AUXILIARY_PHOTO_POSITIONS,
+  ENTRY_PHOTO_POSITIONS,
+  EXIT_PHOTO_POSITIONS,
   PHOTO_SET_CODES,
+  PHOTO_STAGES,
   SIGNATURE_STATUSES,
+  type PhotoPosition,
   type PhotoSetCode,
+  type PhotoStage,
   type SignatureStatus,
 } from "./impound.intake.types.js";
 
@@ -13,6 +19,32 @@ export function parsePhotoSetCode(value: unknown): PhotoSetCode {
     throw new ImpoundError(400, "IMPOUND_INVALID", "invalid_photo_set", `set must be one of: ${PHOTO_SET_CODES.join(", ")}.`);
   }
   return normalized as PhotoSetCode;
+}
+
+export function parsePhotoStage(value: unknown): PhotoStage {
+  const normalized = typeof value === "string" ? value.trim().toUpperCase() : "";
+  if (!(PHOTO_STAGES as readonly string[]).includes(normalized)) {
+    throw new ImpoundError(400, "IMPOUND_INVALID", "invalid_photo_stage", `stage must be one of: ${PHOTO_STAGES.join(", ")}.`);
+  }
+  return normalized as PhotoStage;
+}
+
+export function parsePhotoPosition(stage: PhotoStage, value: unknown): PhotoPosition {
+  const normalized = typeof value === "string" ? value.trim().toUpperCase() : "";
+  const allowed = stage === "ENTRY"
+    ? ENTRY_PHOTO_POSITIONS
+    : stage === "EXIT"
+      ? EXIT_PHOTO_POSITIONS
+      : AUXILIARY_PHOTO_POSITIONS;
+  if (!(allowed as readonly string[]).includes(normalized)) {
+    throw new ImpoundError(
+      400,
+      "IMPOUND_INVALID",
+      "invalid_photo_position",
+      `position is not valid for stage ${stage}.`,
+    );
+  }
+  return normalized as PhotoPosition;
 }
 
 export function parseSignatureStatus(value: unknown): SignatureStatus | undefined {
@@ -71,16 +103,4 @@ export function parseRequiredPhotoSets(value: unknown): PhotoSetCode[] | null {
     throw new ImpoundError(400, "IMPOUND_INVALID", "invalid_required_photo_sets", "required_photo_sets must be an array of set codes.");
   }
   return value.map((entry) => parsePhotoSetCode(entry));
-}
-
-// URL da foto (referência de armazenamento). Obrigatória; o storage_key/opacos NUNCA voltam no DTO.
-export function parseFileUrl(value: unknown): string {
-  const normalized = typeof value === "string" ? value.trim() : "";
-  if (!normalized) {
-    throw new ImpoundError(400, "IMPOUND_INVALID", "required_field", "file_url is required for an intake photo.");
-  }
-  if (normalized.length > 2048) {
-    throw new ImpoundError(400, "IMPOUND_INVALID", "field_too_long", "file_url must be at most 2048 characters.");
-  }
-  return normalized;
 }
