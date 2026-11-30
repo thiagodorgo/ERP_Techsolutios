@@ -1,10 +1,11 @@
-import { Pencil, Plus, RefreshCw } from "lucide-react";
+import { Pencil, Plus, RefreshCw, Search } from "lucide-react";
 import type { CSSProperties } from "react";
 import { useMemo, useState } from "react";
 
 import type { DenseColumn } from "../../../../components/dense-list";
 import { DenseListPagination, DenseTable, DENSE_LIST_FETCH_LIMIT, useDenseList } from "../../../../components/dense-list";
-import { Alert, Button, Card, Chip, EmptyState, SearchBar, Skeleton } from "../../../../components/ui";
+import { PageHeader } from "../../../../components/patterns";
+import { Alert, Button, Card, Chip, EmptyState, Skeleton } from "../../../../components/ui";
 import { useAutoRefresh } from "../../../../hooks/useAutoRefresh";
 import { useAuth } from "../../../../providers/AuthProvider";
 import { usePermissions } from "../../../../providers/PermissionProvider";
@@ -21,7 +22,8 @@ import type { VehicleTypeActiveFilter, VehicleTypeItem, VehicleTypesFilters } fr
 import { useVehicleTypes } from "../useVehicleTypes";
 
 // Lista de "Tipos de Veículo" (B-LEG-M12-06) — ligada ao endpoint real /api/v1/vehicle-types.
-// Carrega a janela de trabalho (limit) uma vez; busca/ordenação/paginação são client-side.
+// Padrão D-PADRAO-BLOCOS-CLICAVEIS (tela-modelo WorkOrdersPage/Financeiro): PageHeader, blocos de
+// situação clicáveis que filtram e a linha da lista abre o detalhe embaixo, sem botão de ação na linha.
 const STABLE_FILTERS: VehicleTypesFilters = { search: "", isActive: "all", limit: DENSE_LIST_FETCH_LIMIT };
 
 // Situação de cadastro (isActive) — MASCULINO (tipo de veículo), como fornecedor.
@@ -31,8 +33,6 @@ const ACTIVE_TABS: readonly { value: VehicleTypeActiveFilter; label: string }[] 
   { value: "inactive", label: "Inativos" },
 ];
 
-const filterRowStyle: CSSProperties = { display: "flex", alignItems: "center", gap: "var(--space-8)", flexWrap: "wrap" };
-const filterLabelStyle: CSSProperties = { fontSize: "var(--text-xs)", color: "var(--text-secondary)", fontWeight: 700, textTransform: "uppercase", letterSpacing: ".04em" };
 const countStyle: CSSProperties = { fontSize: "var(--text-sm)", color: "var(--text-secondary)", fontWeight: 700 };
 const mutedStyle: CSSProperties = { color: "var(--text-secondary)" };
 const descriptionCellStyle: CSSProperties = { maxWidth: 320, display: "inline-block", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", verticalAlign: "bottom" };
@@ -47,6 +47,7 @@ export function VehicleTypesPage() {
 
   const [editing, setEditing] = useState<VehicleTypeItem | null>(null);
   const [modalOpen, setModalOpen] = useState(false);
+  const [expandedId, setExpandedId] = useState<string | null>(null);
 
   // B-LEG-M12-06 — permissão própria: vehicle_types:manage cobre criar e editar.
   const canManage = can("vehicle_types:manage");
@@ -61,6 +62,17 @@ export function VehicleTypesPage() {
     }),
     [activeContext, session?.accessToken],
   );
+
+  // Contagens dos blocos de situação, derivadas da janela REAL carregada (D-007 — nada fabricado).
+  const statusCounts = useMemo(() => {
+    let active = 0;
+    let inactive = 0;
+    for (const vehicleType of items) {
+      if (vehicleType.isActive) active += 1;
+      else inactive += 1;
+    }
+    return { all: items.length, active, inactive };
+  }, [items]);
 
   function openCreate() {
     setEditing(null);
@@ -113,47 +125,75 @@ export function VehicleTypesPage() {
       sortValue: (vehicleType) => getVehicleTypeStatusLabel(vehicleType.isActive),
       render: (vehicleType) => <Chip tone={getVehicleTypeStatusTone(vehicleType.isActive)}>{getVehicleTypeStatusLabel(vehicleType.isActive)}</Chip>,
     },
-    {
-      key: "actions",
-      header: "Ações",
-      render: (vehicleType) =>
-        canManage ? (
-          <div className="work-orders-row-actions" onClick={(event) => event.stopPropagation()}>
-            <Button
-              type="button"
-              size="sm"
-              variant="secondary"
-              aria-label={`Editar tipo de veículo ${vehicleType.name}`}
-              onClick={() => openEdit(vehicleType)}
-            >
-              <Pencil size={14} aria-hidden /> Editar
-            </Button>
-          </div>
-        ) : (
-          <span style={countStyle}>—</span>
-        ),
-    },
   ];
 
   const dense = useDenseList<VehicleTypeItem>({ items, columns, filter: filterVehicleTypes, defaultSort: { key: "name", dir: "asc" } });
 
+  function toggleRow(vehicleType: VehicleTypeItem) {
+    setExpandedId((current) => (current === vehicleType.id ? null : vehicleType.id));
+  }
+
+  function renderDetail(vehicleType: VehicleTypeItem) {
+    return (
+      <div className="pat-ab-detail-content">
+        <div className="pat-ab-detail-grid pat-ab-detail-grid--2">
+          <div className="pat-ab-detail-col">
+            <span className="pat-ab-detail-field">
+              <span className="pat-ab-detail-label">Categoria</span>
+              <span className="pat-ab-detail-val">
+                <Chip tone="info">{getVehicleCategoryLabel(vehicleType.category)}</Chip>
+              </span>
+            </span>
+            <span className="pat-ab-detail-field">
+              <span className="pat-ab-detail-label">Situação</span>
+              <span className="pat-ab-detail-val">
+                <Chip tone={getVehicleTypeStatusTone(vehicleType.isActive)}>{getVehicleTypeStatusLabel(vehicleType.isActive)}</Chip>
+              </span>
+            </span>
+          </div>
+          <div className="pat-ab-detail-col">
+            <span className="pat-ab-detail-field">
+              <span className="pat-ab-detail-label">Descrição</span>
+              <span className="pat-ab-detail-val">{vehicleType.description ?? "—"}</span>
+            </span>
+          </div>
+        </div>
+        {canManage ? (
+          <div className="pat-ab-detail-actions">
+            <button type="button" className="pat-btn" onClick={() => openEdit(vehicleType)}>
+              <Pencil size={15} aria-hidden="true" /> Editar tipo
+            </button>
+          </div>
+        ) : null}
+      </div>
+    );
+  }
+
   return (
     <section className="page-stack work-orders-page">
-      <header className="page-heading page-heading--row">
-        <div>
-          <span>Cadastros</span>
-          <h1>Tipos de Veículo</h1>
-          <p>Tipos de veículo da organização — nome, categoria fixa e situação.</p>
-        </div>
-        <div className="work-orders-actions">
-          <SearchBar value={dense.search} onChange={dense.setSearch} placeholder="Buscar por nome, categoria ou descrição…" />
-          {canManage ? (
-            <Button type="button" onClick={openCreate}>
-              <Plus size={16} aria-hidden /> Novo tipo
-            </Button>
-          ) : null}
-        </div>
-      </header>
+      <PageHeader
+        kicker="Cadastros"
+        title="Tipos de Veículo"
+        subtitle="Tipos de veículo da organização — nome, categoria fixa e situação."
+        actions={
+          <>
+            <div className="pat-header-search">
+              <Search size={15} aria-hidden="true" style={{ flexShrink: 0 }} />
+              <input
+                value={dense.search}
+                onChange={(event) => dense.setSearch(event.target.value)}
+                placeholder="Buscar por nome, categoria ou descrição…"
+                aria-label="Buscar tipos de veículo"
+              />
+            </div>
+            {canManage ? (
+              <button type="button" className="pat-btn pat-btn--primary" onClick={openCreate}>
+                <Plus size={15} aria-hidden="true" /> Novo tipo
+              </button>
+            ) : null}
+          </>
+        }
+      />
 
       {error ? (
         <Alert title="Não foi possível carregar os tipos de veículo" tone="warning">
@@ -161,20 +201,22 @@ export function VehicleTypesPage() {
         </Alert>
       ) : null}
 
-      <div style={filterRowStyle}>
-        <span style={filterLabelStyle}>Situação</span>
-        {ACTIVE_TABS.map((tab) => (
-          <Button
-            key={tab.value}
-            type="button"
-            size="sm"
-            variant={dense.status === tab.value ? "primary" : "ghost"}
-            aria-pressed={dense.status === tab.value}
-            onClick={() => dense.setStatus(tab.value)}
-          >
-            {tab.label}
-          </Button>
-        ))}
+      <div className="pat-os-tabs" role="group" aria-label="Situação" style={{ flexWrap: "wrap" }}>
+        {ACTIVE_TABS.map((tab) => {
+          const count = tab.value === "all" ? statusCounts.all : tab.value === "active" ? statusCounts.active : statusCounts.inactive;
+          return (
+            <button
+              key={tab.value}
+              type="button"
+              className={dense.status === tab.value ? "pat-os-tab pat-os-tab--active" : "pat-os-tab"}
+              aria-pressed={dense.status === tab.value}
+              onClick={() => dense.setStatus(tab.value)}
+            >
+              {tab.label}
+              <b style={{ marginLeft: 6 }}>{count}</b>
+            </button>
+          );
+        })}
         {error ? (
           <Button type="button" size="sm" variant="secondary" onClick={() => void refresh()}>
             <RefreshCw size={14} aria-hidden /> Tentar novamente
@@ -202,7 +244,21 @@ export function VehicleTypesPage() {
 
         {!error && dense.total > 0 ? (
           <>
-            <DenseTable rows={dense.visibleItems} keyForRow={(vehicleType) => vehicleType.id} columns={columns} sort={dense.sort} onSort={dense.toggleSort} />
+            <div className="ui-table-wrap">
+              <DenseTable
+                rows={dense.visibleItems}
+                keyForRow={(vehicleType) => vehicleType.id}
+                columns={columns}
+                sort={dense.sort}
+                onSort={dense.toggleSort}
+                onRowClick={toggleRow}
+                expandedKey={expandedId}
+                renderDetail={renderDetail}
+                cellTitle={(vehicleType, columnKey) =>
+                  columnKey === "name" ? vehicleType.name : columnKey === "description" ? vehicleType.description ?? undefined : undefined
+                }
+              />
+            </div>
             <DenseListPagination
               page={dense.page}
               pageSize={dense.pageSize}
