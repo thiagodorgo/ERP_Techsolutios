@@ -1,5 +1,9 @@
 # API_CONTRACTS.md — Contratos REST `/api/v1` (ERP Techsolutions)
 
+## Migração M11 — contrato ainda não operacional
+
+O bloco `B-LEG-M11-01` registra em `docs/migracao-legado/m11/contrato.md` o inventário de identidade, categorias, telas e permissões do sistema anterior. O registro é **não operacional**: não cria endpoint, payload, status HTTP nem permissão ativa. Os endpoints futuros entram neste arquivo somente no bloco funcional que os implementar; até lá, valem apenas as rotas existentes de usuários e papéis e suas guardas reais no backend.
+
 > SUPERADO por `D-COBRANCA-ASSINATURA-FRANQUIA` (2026-10-30): preço passa a ser assinatura e franquia; o texto histórico de markup cloud abaixo fica preservado apenas para rastreabilidade.
 
 > **O que é este arquivo.** Índice navegável dos contratos REST do backend (Node.js + TypeScript,
