@@ -40,23 +40,32 @@ export function normalizeLegacyDescription(value: string): string {
     .trim();
 }
 
+// Palavra INTEIRA: a palavra-chave só casa como token inteiro da descrição normalizada, nunca por
+// substring. "motorhome"/"automotor" não casam "moto"; "carroceria" não casa "carro"; "vanguarda"/
+// "caravana" não casam "van". Nome sem correspondência -> null (área de espera), nunca chuta categoria.
+// As palavras-chave são [a-z0-9-]+ (hífen é literal em regex), por isso o escape é desnecessário aqui.
+function matchesWholeWord(text: string, keyword: string): boolean {
+  return new RegExp("(?:^|[^a-z0-9])" + keyword + "(?:$|[^a-z0-9])").test(text);
+}
+
 export function mapLegacyVehicleTypeDescription(description: string): VehicleCategory | null {
   const normalized = normalizeLegacyDescription(description);
   if (!normalized) return null;
 
-  if (MOTORCYCLE_KEYWORDS.some((keyword) => normalized.includes(keyword))) return "MOTORCYCLE";
-  if (TRUCK_KEYWORDS.some((keyword) => normalized.includes(keyword))) return "TRUCK";
-  if (CAR_KEYWORDS.some((keyword) => normalized.includes(keyword))) return "CAR";
+  if (MOTORCYCLE_KEYWORDS.some((keyword) => matchesWholeWord(normalized, keyword))) return "MOTORCYCLE";
+  if (TRUCK_KEYWORDS.some((keyword) => matchesWholeWord(normalized, keyword))) return "TRUCK";
+  if (CAR_KEYWORDS.some((keyword) => matchesWholeWord(normalized, keyword))) return "CAR";
   return null;
 }
 
 export function mapLegacyVehicleType(input: LegacyVehicleTypeInput): LegacyVehicleTypeMapping {
-  if (input.deleted === true) {
-    return { input, category: null, status: "deleted" };
-  }
   const category = mapLegacyVehicleTypeDescription(input.description);
-  return category === null
-    ? { input, category: null, status: "unmatched" }
+  if (category === null) {
+    // Sem categoria derivada (palavra inteira) -> área de espera, nunca chuta categoria (nem apagado).
+    return { input, category: null, status: "unmatched" };
+  }
+  return input.deleted === true
+    ? { input, category, status: "deleted" }
     : { input, category, status: "matched" };
 }
 
@@ -64,9 +73,11 @@ export function mapLegacyVehicleTypes(inputs: readonly LegacyVehicleTypeInput[])
   return inputs.map(mapLegacyVehicleType);
 }
 
-// O M14 consome apenas as linhas "matched": cria um VehicleType ativo (name=description,
-// category=category) e grava a correspondência no LegacyRecordMap. "unmatched" vai para a área de
-// espera da migração; "deleted" vai para o histórico (is_active=false, nunca em lançamento novo).
+// O M14 consome as linhas "matched": cria um VehicleType ativo (name=description, category=category)
+// e grava a correspondência no LegacyRecordMap. "unmatched" vai para a área de espera da migração;
+// "deleted" vai para o histórico (is_active=false, nunca em lançamento novo) e CARREGA a categoria
+// derivada da descrição — vehicle_types.category é NOT NULL, e categoria não é chutada: apagado sem
+// descrição reconhecível cai em "unmatched" (área de espera).
 export function partitionLegacyVehicleTypes(mappings: readonly LegacyVehicleTypeMapping[]): {
   readonly matched: readonly LegacyVehicleTypeMapping[];
   readonly unmatched: readonly LegacyVehicleTypeMapping[];

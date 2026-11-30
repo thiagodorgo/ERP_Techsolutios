@@ -35,9 +35,9 @@ test("mapLegacyVehicleTypeDescription: descrição sem correspondência → null
   assert.equal(mapLegacyVehicleTypeDescription(""), null);
 });
 
-test("mapLegacyVehicleType: apagado vira status deleted (histórico, nunca lançamento novo)", () => {
+test("mapLegacyVehicleType: apagado vira status deleted com a categoria derivada (histórico category NOT NULL)", () => {
   const deleted: LegacyVehicleTypeInput = { legacyId: 99, description: "Moto", deleted: true };
-  assert.deepEqual(mapLegacyVehicleType(deleted), { input: deleted, category: null, status: "deleted" });
+  assert.deepEqual(mapLegacyVehicleType(deleted), { input: deleted, category: "MOTORCYCLE", status: "deleted" });
 });
 
 test("a fixture inteira mapeia: 84 matched, 4 unmatched (área de espera), 0 deleted", () => {
@@ -57,4 +57,22 @@ test("toda categoria derivada é uma categoria FIXA do ERP (guard de sanidade)",
       assert.ok(["MOTORCYCLE", "CAR", "TRUCK"].includes(mapping.category), `categoria inválida: ${mapping.category}`);
     }
   }
+});
+
+test("mapLegacyVehicleTypeDescription: palavra INTEIRA — Motorhome/automotor/carroceria/vanguarda não chutam categoria (área de espera)", () => {
+  assert.equal(mapLegacyVehicleTypeDescription("Motorhome"), null);
+  assert.equal(mapLegacyVehicleTypeDescription("Veiculo automotor"), null);
+  assert.equal(mapLegacyVehicleTypeDescription("Carroceria"), null);
+  assert.equal(mapLegacyVehicleTypeDescription("Vanguarda"), null);
+  assert.equal(mapLegacyVehicleTypeDescription("Caravana"), null);
+  assert.equal(mapLegacyVehicleTypeDescription("Motor-casa"), null);
+});
+
+test("mapLegacyVehicleTypeDescription: palavra INTEIRA — Caminhao com motor → TRUCK (a palavra 'caminhao' vence, não a substring 'moto')", () => {
+  assert.equal(mapLegacyVehicleTypeDescription("Caminhao com motor"), "TRUCK");
+});
+
+test("mapLegacyVehicleType: apagado SEM correspondência vai para a área de espera (nunca chuta categoria)", () => {
+  const deletedUnknown: LegacyVehicleTypeInput = { legacyId: 100, description: "Aeronave", deleted: true };
+  assert.deepEqual(mapLegacyVehicleType(deletedUnknown), { input: deletedUnknown, category: null, status: "unmatched" });
 });
