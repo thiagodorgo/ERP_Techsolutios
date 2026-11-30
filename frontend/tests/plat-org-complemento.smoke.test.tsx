@@ -30,9 +30,14 @@ const settle = async () => {
 
 const PROFILE_INPUT = {
   legalName: "Empresa Teste Ltda",
+  tradeName: "Empresa Teste",
+  stateRegistration: "ISENTO",
   document: "11222333000181",
   email: "cobranca@example.invalid",
-  address: { postalCode: "01001000", street: "Rua A", number: "1", district: "Centro", city: "São Paulo", cityIbge: "3550308", state: "SP" },
+  phone: "+55 11 0000-0000",
+  address: { postalCode: "01001000", street: "Rua A", number: "1", complement: "Conjunto 1", district: "Centro", city: "São Paulo", cityIbge: "3550308", state: "SP" },
+  contact: { name: "Contato Teste", email: "contato@example.invalid", phone: "+55 11 0000-0001" },
+  accountant: { name: "Contabilidade Teste", email: "contador@example.invalid", phone: "+55 11 0000-0002" },
   paymentMethod: "undefined",
 } as const;
 
@@ -167,7 +172,7 @@ test("PF1 leitura falha não deixa salvar", async () => {
   assert.equal(puts, 0);
 });
 
-test("PF2 leitura pendente não deixa salvar e depois preenche os 11 campos", async () => {
+test("PF2 leitura pendente não deixa salvar e depois preenche os 21 controles", async () => {
   const pending = deferred<Response>();
   let puts = 0;
   const page = await mountDialog((async (input: RequestInfo | URL, init?: RequestInit) => {
@@ -181,7 +186,7 @@ test("PF2 leitura pendente não deixa salvar e depois preenche os 11 campos", as
   assert.equal(puts, 0);
   pending.resolve(json(200, PROFILE));
   await settle();
-  assert.equal(elements(page.container, (element) => element.localName === "input" || element.localName === "select").length, 11);
+  assert.equal(elements(page.container, (element) => element.localName === "input" || element.localName === "select").length, 21);
   assert.equal(propsOf(button(page.container, "Salvar dados da empresa")!).disabled, false);
   assert.equal(String(propsOf(control(page.container, "Razão social")!).value), PROFILE.legalName);
 });
@@ -318,7 +323,7 @@ test("PF9 Tentar novamente refaz a leitura", async () => {
   assert.ok(retry);
   await act(async () => retry.click()); await settle();
   assert.equal(gets, 2);
-  assert.equal(elements(page.container, (element) => element.localName === "input").length, 10);
+  assert.equal(elements(page.container, (element) => element.localName === "input").length, 20);
   assert.ok(button(page.container, "Salvar dados da empresa"));
 });
 
