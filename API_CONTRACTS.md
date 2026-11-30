@@ -918,7 +918,7 @@ Fonte: `src/modules/dashboard/dashboard.routes.ts`.
 ### 3.8 Cadastros & Comercial
 
 Fontes: `customers/`, `vehicles/`, `suppliers/`, `service-catalog/`, `price-tables/`,
-`service-quotes/` (+ `service-quote-items/`), `tags/`, `pois/`, `operator-profiles/`.
+`service-quotes/` (+ `service-quote-items/`), `tags/`, `vehicle-types/`, `pois/`, `operator-profiles/`.
 
 | Método | Caminho | Permissão RBAC | Descrição |
 |---|---|---|---|
@@ -933,6 +933,7 @@ Fontes: `customers/`, `vehicles/`, `suppliers/`, `service-catalog/`, `price-tabl
 | POST | `/service-quotes/:id/share` | `service_quotes:update` | Compartilha orçamento. |
 | GET/POST/PATCH/DELETE | `/service-quotes/:serviceQuoteId/items` (+ `/:itemId`) | `service_quotes:read`/`create`/`update` | Itens do orçamento. |
 | GET/POST/GET:id/PATCH:id | `/tags` | `tags:read`/`create`/`update` | Tags (+ CRUD padrão). |
+| GET/POST/GET:id/PATCH:id | `/vehicle-types` | `vehicle_types:read`/`manage` | Tipos de veículo (cadastro com categoria fixa MOTORCYCLE/CAR/TRUCK; name natural key → 409 duplicate_name; desativação lógica via is_active). |
 | GET/POST/GET:id/PATCH:id | `/pois` | `pois:read`/`create`/`update` | Pontos de interesse (mapa) (+ CRUD padrão). |
 | GET/POST/GET:id/PATCH:id | `/operator-profiles` | `operator_profiles:read`/`create`/`update` | Perfis de operador de campo (CNH/consentimento) (+ CRUD padrão). |
 
