@@ -132,10 +132,12 @@ if (!connectionString) {
 
     const map = await grants();
     for (const role of READ_ROLES) {
-      assert.deepEqual(map[role] ?? [], ["vehicle_types:read"], `read concedido a ${role}`);
-    }
-    for (const role of MANAGE_ROLES) {
-      assert.deepEqual((map[role] ?? []).sort(), ["vehicle_types:manage", "vehicle_types:read"], `manage+read concedidos a ${role}`);
+      const keys = (map[role] ?? []).slice().sort();
+      if ((MANAGE_ROLES as readonly string[]).includes(role)) {
+        assert.deepEqual(keys, ["vehicle_types:manage", "vehicle_types:read"], `manage+read concedidos a ${role}`);
+      } else {
+        assert.deepEqual(keys, ["vehicle_types:read"], `read concedido a ${role}`);
+      }
     }
     for (const [role, keys] of Object.entries(map)) {
       assert.ok((READ_ROLES as readonly string[]).includes(role), `nenhum grant fora da lista: ${role} ${keys.join(",")}`);
