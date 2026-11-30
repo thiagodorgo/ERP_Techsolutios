@@ -1777,6 +1777,10 @@ model ServiceCatalog {
   custody_profile_id         String?     @db.Uuid
   estimated_duration_minutes Int?
   base_price                 Decimal?    @db.Decimal(12, 2)
+  // B-LEG-M03-02 — termos quantitativos do item cobravel. Zero preserva a semantica legada:
+  // sem franquia em free_allowance e sem limite em quantity_cap; null = ainda nao configurado.
+  free_allowance             Decimal?    @db.Decimal(20, 6)
+  quantity_cap               Decimal?    @db.Decimal(20, 6)
   status                     String      @default("active")
   is_active                  Boolean     @default(true)
   created_by                 String?     @db.Uuid
@@ -1848,6 +1852,9 @@ model Tariff {
   currency           String          @default("BRL")
   origin             String
   rule               String?
+  // B-LEG-M03-02 — modalidade operacional canônica da tarifa. Nullable mantém tarifas antigas válidas.
+  // Valores permitidos vivem no CHECK SQL: DAILY|UNIT|DISTANCE|HOURLY|AMOUNT.
+  billing_mode       String?
   valid_from         DateTime?       @db.Timestamptz(6)
   valid_to           DateTime?       @db.Timestamptz(6)
   status             String          @default("active")
