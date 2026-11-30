@@ -42,21 +42,21 @@ CREATE TABLE "impound_process_documents" (
 CREATE UNIQUE INDEX "impound_process_documents_tenant_id_id_key"
   ON "impound_process_documents"("tenant_id", "id");
 -- Um documento (tenant, document_id) tem exatamente UMA versão N.
-CREATE UNIQUE INDEX "impound_process_documents_document_version_key"
+CREATE UNIQUE INDEX "impound_process_documents_tenant_id_document_id_version_key"
   ON "impound_process_documents"("tenant_id", "document_id", "version");
-CREATE INDEX "impound_process_documents_process_document_idx"
+CREATE INDEX "impound_process_documents_tenant_id_process_id_document_id_idx"
   ON "impound_process_documents"("tenant_id", "process_id", "document_id");
-CREATE INDEX "impound_process_documents_document_type_idx"
+CREATE INDEX "impound_process_documents_tenant_id_document_type_idx"
   ON "impound_process_documents"("tenant_id", "document_type");
 
 ALTER TABLE "impound_process_documents"
   ADD CONSTRAINT "impound_process_documents_tenant_id_fkey"
   FOREIGN KEY ("tenant_id") REFERENCES "tenants"("id") ON DELETE RESTRICT ON UPDATE CASCADE;
 ALTER TABLE "impound_process_documents"
-  ADD CONSTRAINT "impound_process_documents_process_fkey"
+  ADD CONSTRAINT "impound_process_documents_tenant_id_process_id_fkey"
   FOREIGN KEY ("tenant_id", "process_id") REFERENCES "impound_processes"("tenant_id", "id") ON DELETE RESTRICT ON UPDATE CASCADE;
 ALTER TABLE "impound_process_documents"
-  ADD CONSTRAINT "impound_process_documents_issued_by_fkey"
+  ADD CONSTRAINT "impound_process_documents_tenant_id_issued_by_fkey"
   FOREIGN KEY ("tenant_id", "issued_by") REFERENCES "users"("tenant_id", "id") ON DELETE RESTRICT ON UPDATE CASCADE;
 
 CREATE OR REPLACE FUNCTION public."impound_process_documents_block_mutation"() RETURNS trigger LANGUAGE plpgsql AS $impound_doc_immut$ BEGIN RAISE EXCEPTION 'impound_process_documents is append-only: % is forbidden. A document version is a formal act and cannot be edited or removed.', TG_OP USING ERRCODE = 'restrict_violation'; END; $impound_doc_immut$;

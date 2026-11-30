@@ -28,9 +28,9 @@ const POLICY = "impound_process_documents_tenant_isolation";
 const INDEXES = [
   "impound_process_documents_pkey",
   "impound_process_documents_tenant_id_id_key",
-  "impound_process_documents_document_version_key",
-  "impound_process_documents_process_document_idx",
-  "impound_process_documents_document_type_idx",
+  "impound_process_documents_tenant_id_document_id_version_key",
+  "impound_process_documents_tenant_id_process_id_document_id_idx",
+  "impound_process_documents_tenant_id_document_type_idx",
 ] as const;
 
 const CHECKS = [
@@ -42,8 +42,8 @@ const CHECKS = [
 ] as const;
 
 const FKS = [
-  "impound_process_documents_issued_by_fkey",
-  "impound_process_documents_process_fkey",
+  "impound_process_documents_tenant_id_issued_by_fkey",
+  "impound_process_documents_tenant_id_process_id_fkey",
   "impound_process_documents_tenant_id_fkey",
 ] as const;
 
