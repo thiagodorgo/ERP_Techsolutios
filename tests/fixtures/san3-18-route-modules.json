@@ -101,6 +101,7 @@
  "GET /api/v1/impound-processes/:processId/custody-history": "{patios}",
  "GET /api/v1/impound-processes/:processId/events": "{patios}",
  "GET /api/v1/impound-processes/:processId/inspection": "{patios}",
+ "GET /api/v1/impound-processes/:processId/inspection/photos/:photoId/download": "{patios}",
  "GET /api/v1/impound-processes/:processId/notifications": "{patios}",
  "GET /api/v1/impound-processes/:processId/online-payment": "{patios}",
  "GET /api/v1/impound-processes/:processId/online-payments": "{patios}",
