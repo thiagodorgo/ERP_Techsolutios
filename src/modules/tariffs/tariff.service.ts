@@ -16,6 +16,7 @@ import {
   parseLimit,
   parseOffset,
   parseOptionalDate,
+  parseOptionalBillingMode,
   parseOptionalName,
   parseOptionalRule,
   parseOptionalSearch,
@@ -93,6 +94,7 @@ export class TariffService {
       currency: parseCurrency(body.currency),
       origin: parseOrigin(body.origin),
       rule: parseOptionalRule(body.rule),
+      billingMode: parseOptionalBillingMode(body.billing_mode ?? body.billingMode),
       validFrom: parseOptionalDate(body.valid_from ?? body.validFrom, "validFrom"),
       validTo: parseOptionalDate(body.valid_to ?? body.validTo, "validTo"),
       // Sem máquina de estado (RN-CAD-009): status é campo livre; default "active".
@@ -126,6 +128,7 @@ export class TariffService {
       currency: body.currency === undefined ? undefined : parseCurrency(body.currency),
       origin: body.origin === undefined ? undefined : parseOrigin(body.origin),
       rule: parseOptionalRule(body.rule),
+      billingMode: parseOptionalBillingMode(body.billing_mode ?? body.billingMode),
       validFrom: parseOptionalDate(body.valid_from ?? body.validFrom, "validFrom"),
       validTo: parseOptionalDate(body.valid_to ?? body.validTo, "validTo"),
       status: parseOptionalStatus(body.status),
