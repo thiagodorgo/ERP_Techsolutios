@@ -97,6 +97,23 @@ export async function sha256File(filePath) {
   return digest.digest("hex");
 }
 
+export async function countFileLines(filePath) {
+  let newlines = 0;
+  let lastByte = null;
+  for await (const chunk of createReadStream(filePath)) {
+    const buffer = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+    for (let offset = 0; offset < buffer.length; ) {
+      const found = buffer.indexOf(0x0a, offset);
+      if (found === -1) break;
+      newlines += 1;
+      offset = found + 1;
+    }
+    if (buffer.length > 0) lastByte = buffer[buffer.length - 1];
+  }
+  if (lastByte !== null && lastByte !== 0x0a) newlines += 1;
+  return newlines;
+}
+
 export function resolveWithinRoot(root, relativeFile, tableName = "arquivo") {
   if (typeof relativeFile !== "string" || relativeFile === "" || path.isAbsolute(relativeFile)) {
     fail(`arquivo da tabela ${tableName} deve ser caminho relativo`);
@@ -120,6 +137,19 @@ export function createSafeFileHasher(filesRoot) {
   };
 }
 
+export function createSafeFileLineCounter(filesRoot) {
+  const root = realpathSync(filesRoot);
+  const rootPrefix = `${root}${path.sep}`;
+
+  return async (relativeFile, tableName) => {
+    const candidate = resolveWithinRoot(root, relativeFile, tableName);
+    if (lstatSync(candidate).isSymbolicLink()) fail(`arquivo da tabela ${tableName} não pode ser link simbólico`);
+    const real = realpathSync(candidate);
+    if (!real.startsWith(rootPrefix)) fail(`arquivo da tabela ${tableName} sai da área privada`);
+    return countFileLines(real);
+  };
+}
+
 export async function buildManifest({
   receipt,
   tableInventoryText,
@@ -127,6 +157,7 @@ export async function buildManifest({
   expectedTableCount = 88,
   expectedTotalRows = 1_127_662,
   hashFile,
+  lineCounter,
 }) {
   assertExactKeys(receipt, ["snapshot", "tables"], "recebimento");
   assertExactKeys(
@@ -136,6 +167,7 @@ export async function buildManifest({
   );
   if (!Array.isArray(receipt.tables)) fail("tables deve ser uma lista");
   if (typeof hashFile !== "function") fail("hashFile é obrigatório");
+  if (typeof lineCounter !== "function") fail("lineCounter é obrigatório");
 
   const snapshot = receipt.snapshot;
   for (const key of ["id", "captured_at", "encoding", "timezone"]) {
@@ -171,7 +203,10 @@ export async function buildManifest({
   for (const table of receipt.tables) {
     const rows = parseNonNegativeInteger(table.rows, `rows de ${table.name}`);
     const sha256 = await hashFile(table.file, table.name);
+    const lines = await lineCounter(table.file, table.name);
     if (!SHA256.test(sha256)) fail(`hash inválido para ${table.name}`);
+    if (!Number.isSafeInteger(lines) || lines < 0) fail(`contagem física inválida para ${table.name}`);
+    if (lines !== rows) fail(`linhas físicas de ${table.name} (${lines}) diferem da contagem declarada (${rows})`);
     tables.push({ name: table.name, rows, sha256 });
   }
   tables.sort((left, right) => left.name.localeCompare(right.name));
@@ -202,6 +237,11 @@ export async function buildManifest({
   if (schema.length !== 330) fail(`manifesto de esquema deve ter 330 colunas; recebeu ${schema.length}`);
   const alwaysEmpty = schema.filter((item) => item.always_empty).length;
   if (alwaysEmpty !== 59) fail(`manifesto de esquema deve marcar 59 colunas sempre vazias; recebeu ${alwaysEmpty}`);
+
+  const certifiedSchemaSha256 = createHash("sha256").update(schemaInventoryText, "utf8").digest("hex");
+  if (certifiedSchemaSha256 !== snapshot.schema_sha256) {
+    fail("snapshot.schema_sha256 não confere com o manifesto de esquema");
+  }
 
   const zeroLineTables = ["feriados_municipais", "log_navegacao", "notificacao", "veiculos_renajud"];
   for (const tableName of zeroLineTables) {
@@ -263,6 +303,7 @@ async function main(argv) {
     expectedTableCount,
     expectedTotalRows,
     hashFile: createSafeFileHasher(args.get("--files-root")),
+    lineCounter: createSafeFileLineCounter(args.get("--files-root")),
   });
   writeFileSync(args.get("--output"), `${JSON.stringify(manifest, null, 2)}\n`, { encoding: "utf8", flag: "wx" });
   process.stdout.write(

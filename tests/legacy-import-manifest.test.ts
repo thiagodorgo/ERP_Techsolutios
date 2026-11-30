@@ -1,15 +1,16 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
-import { readFileSync } from "node:fs";
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { mkdirSync, readFileSync } from "node:fs";
+import { writeFile } from "node:fs/promises";
 import path from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 
 import {
   buildManifest,
+  countFileLines,
   createSafeFileHasher,
+  createSafeFileLineCounter,
   parseDelimited,
   resolveWithinRoot,
   sha256File,
@@ -39,6 +40,11 @@ function syntheticHash(relativeFile: string): Promise<string> {
   return Promise.resolve(createHash("sha256").update(`fixture:${relativeFile}`).digest("hex"));
 }
 
+function syntheticLineCounter(receipt: { tables: Array<{ name: string; rows: number }> }): (_file: string, tableName: string) => Promise<number> {
+  const rowsByName = new Map(receipt.tables.map((table) => [table.name, table.rows]));
+  return (_file, tableName) => Promise.resolve(rowsByName.get(tableName) ?? 0);
+}
+
 function validReceipt() {
   return {
     snapshot: {
@@ -46,7 +52,7 @@ function validReceipt() {
       captured_at: "2026-11-30T00:00:00Z",
       encoding: "utf8mb4",
       timezone: "UTC",
-      schema_sha256: createHash("sha256").update("synthetic-schema").digest("hex"),
+      schema_sha256: createHash("sha256").update(schemaInventoryText, "utf8").digest("hex"),
     },
     tables: tables.map((table) => ({
       name: table.table,
@@ -57,11 +63,13 @@ function validReceipt() {
 }
 
 test("B-LEG-M14-01: manifesto sintético fecha 88 tabelas, 1.127.662 linhas e hashes", async () => {
+  const receipt = validReceipt();
   const manifest = await buildManifest({
-    receipt: validReceipt(),
+    receipt,
     tableInventoryText,
     schemaInventoryText,
     hashFile: syntheticHash,
+    lineCounter: syntheticLineCounter(receipt),
   });
 
   assert.equal(manifest.summary.table_count, 88);
@@ -75,14 +83,26 @@ test("B-LEG-M14-01: paridade recusa tabela ausente e soma divergente", async () 
   const missingTable = validReceipt();
   missingTable.tables.pop();
   await assert.rejects(
-    buildManifest({ receipt: missingTable, tableInventoryText, schemaInventoryText, hashFile: syntheticHash }),
+    buildManifest({
+      receipt: missingTable,
+      tableInventoryText,
+      schemaInventoryText,
+      hashFile: syntheticHash,
+      lineCounter: syntheticLineCounter(missingTable),
+    }),
     /paridade de tabelas falhou/,
   );
 
   const wrongTotal = validReceipt();
   wrongTotal.tables[0].rows += 1;
   await assert.rejects(
-    buildManifest({ receipt: wrongTotal, tableInventoryText, schemaInventoryText, hashFile: syntheticHash }),
+    buildManifest({
+      receipt: wrongTotal,
+      tableInventoryText,
+      schemaInventoryText,
+      hashFile: syntheticHash,
+      lineCounter: syntheticLineCounter(wrongTotal),
+    }),
     /soma de linhas deve ser 1127662; recebeu 1127663/,
   );
 });
@@ -99,6 +119,7 @@ test("B-LEG-M14-01: snapshot da virada com contagem nova por tabela é aceito qu
     schemaInventoryText,
     expectedTotalRows: 1_127_663,
     hashFile: syntheticHash,
+    lineCounter: syntheticLineCounter(cutoverReceipt),
   });
 
   assert.equal(manifest.summary.row_count, 1_127_663);
@@ -106,11 +127,13 @@ test("B-LEG-M14-01: snapshot da virada com contagem nova por tabela é aceito qu
 });
 
 test("B-LEG-M14-01: esquema cobre 330/330 itens, 59 vazios e quatro tabelas sem linhas", async () => {
+  const receipt = validReceipt();
   const manifest = await buildManifest({
-    receipt: validReceipt(),
+    receipt,
     tableInventoryText,
     schemaInventoryText,
     hashFile: syntheticHash,
+    lineCounter: syntheticLineCounter(receipt),
   });
   assert.equal(manifest.summary.schema_item_count, 330);
   assert.equal(manifest.summary.always_empty_schema_items, 59);
@@ -137,6 +160,7 @@ test("B-LEG-M14-01: uma das quatro tabelas formais com linha reprova mesmo com s
       tableInventoryText: inventoryWithSameCounts,
       schemaInventoryText,
       hashFile: syntheticHash,
+      lineCounter: syntheticLineCounter(wrongZeroLineTable),
     }),
     /feriados_municipais deve constar com zero linhas/,
   );
@@ -145,12 +169,14 @@ test("B-LEG-M14-01: uma das quatro tabelas formais com linha reprova mesmo com s
 test("B-LEG-M14-01: coluna do inventário sem manifesto reprova", async () => {
   const schemaLines = schemaInventoryText.trimEnd().split(/\r?\n/);
   const incompleteSchema = `${[schemaLines[0], ...schemaLines.slice(2)].join("\n")}\n`;
+  const receipt = validReceipt();
   await assert.rejects(
     buildManifest({
-      receipt: validReceipt(),
+      receipt,
       tableInventoryText,
       schemaInventoryText: incompleteSchema,
       hashFile: syntheticHash,
+      lineCounter: syntheticLineCounter(receipt),
     }),
     /manifesto de esquema deve ter 330 colunas; recebeu 329/,
   );
@@ -167,6 +193,7 @@ test("B-LEG-M14-01: allowlist e varredura recusam segredo antes de gerar saída"
       tableInventoryText,
       schemaInventoryText,
       hashFile: syntheticHash,
+      lineCounter: syntheticLineCounter(receiptWithSecretField),
     }),
     /snapshot contém campos não permitidos: access_key/,
   );
@@ -179,6 +206,7 @@ test("B-LEG-M14-01: allowlist e varredura recusam segredo antes de gerar saída"
       tableInventoryText,
       schemaInventoryText,
       hashFile: syntheticHash,
+      lineCounter: syntheticLineCounter(receiptWithPrivateKey),
     }),
     /material sensível recusado/,
   );
@@ -197,28 +225,66 @@ test("B-LEG-M14-01: arquivo de tabela não aceita caminho absoluto nem travessia
 test("B-LEG-M14-01: hasher real calcula SHA-256 do conteudo do arquivo", async () => {
   const content = "fixture-sintetico-do-hasher-real";
   const expected = createHash("sha256").update(content).digest("hex");
-  const staging = await mkdtemp(path.join(tmpdir(), "legacy-import-hasher-"));
-  try {
-    const tableFile = path.join(staging, "tabela.ndjson");
-    await writeFile(tableFile, content, "utf8");
-    assert.equal(await sha256File(tableFile), expected);
-  } finally {
-    await rm(staging, { recursive: true, force: true });
-  }
+  const staging = path.join(repoRoot, "tests", "tmp-legacy-import-manifest");
+  mkdirSync(staging, { recursive: true });
+  const tableFile = path.join(staging, "tabela.ndjson");
+  await writeFile(tableFile, content, "utf8");
+  assert.equal(await sha256File(tableFile), expected);
 });
 
 test("B-LEG-M14-01: hasher seguro resolve o arquivo real e recusa travessia", async () => {
   const content = "fixture-sintetico-do-hasher-seguro";
   const expected = createHash("sha256").update(content).digest("hex");
-  const staging = await mkdtemp(path.join(tmpdir(), "legacy-import-hasher-safe-"));
-  try {
-    await writeFile(path.join(staging, "tabela.ndjson"), content, "utf8");
-    const hashFile = createSafeFileHasher(staging);
-    assert.equal(await hashFile("tabela.ndjson", "tabela"), expected);
-    await assert.rejects(hashFile("../fora.ndjson", "tabela"), /sai da \u00e1rea privada/);
-  } finally {
-    await rm(staging, { recursive: true, force: true });
-  }
+  const staging = path.join(repoRoot, "tests", "tmp-legacy-import-manifest");
+  mkdirSync(staging, { recursive: true });
+  await writeFile(path.join(staging, "tabela.ndjson"), content, "utf8");
+  const hashFile = createSafeFileHasher(staging);
+  assert.equal(await hashFile("tabela.ndjson", "tabela"), expected);
+  await assert.rejects(hashFile("../fora.ndjson", "tabela"), /sai da \u00e1rea privada/);
+});
+
+test("B-LEG-M14-01: contador de linhas físicas conta NDJSON real", async () => {
+  const staging = path.join(repoRoot, "tests", "tmp-legacy-import-manifest");
+  mkdirSync(staging, { recursive: true });
+  const tableFile = path.join(staging, "contagem.ndjson");
+  await writeFile(tableFile, '{"a":1}\n{"a":2}\n', "utf8");
+  assert.equal(await countFileLines(tableFile), 2);
+  await writeFile(tableFile, '{"a":1}', "utf8");
+  assert.equal(await countFileLines(tableFile), 1);
+});
+
+test("B-LEG-M14-01: pacote fisicamente truncado reprova pela contagem de linhas", async () => {
+  const staging = path.join(repoRoot, "tests", "tmp-legacy-import-manifest");
+  mkdirSync(path.join(staging, "tables"), { recursive: true });
+  const receipt = validReceipt();
+  const firstTable = receipt.tables[0];
+  firstTable.rows = 42;
+  await writeFile(path.join(staging, "tables", `${firstTable.name}.ndjson`), "{}\n", "utf8");
+  await assert.rejects(
+    buildManifest({
+      receipt,
+      tableInventoryText,
+      schemaInventoryText,
+      hashFile: createSafeFileHasher(staging),
+      lineCounter: createSafeFileLineCounter(staging),
+    }),
+    /linhas físicas de .* diferem da contagem declarada/,
+  );
+});
+
+test("B-LEG-M14-01: schema_sha256 divergente do manifesto de esquema reprova", async () => {
+  const receipt = validReceipt();
+  receipt.snapshot.schema_sha256 = createHash("sha256").update("esquema-trocado").digest("hex");
+  await assert.rejects(
+    buildManifest({
+      receipt,
+      tableInventoryText,
+      schemaInventoryText,
+      hashFile: syntheticHash,
+      lineCounter: syntheticLineCounter(receipt),
+    }),
+    /schema_sha256 não confere com o manifesto de esquema/,
+  );
 });
 
 test("B-LEG-M14-01: contrato registra quatro pedidos datados como pendentes, sem afirmar envio", () => {
