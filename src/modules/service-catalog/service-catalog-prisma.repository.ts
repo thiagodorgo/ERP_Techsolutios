@@ -28,6 +28,8 @@ export class PrismaServiceCatalogRepository implements ServiceCatalogRepository 
           requires_destination: input.requiresDestination ?? false,
           estimated_duration_minutes: input.estimatedDurationMinutes ?? null,
           base_price: input.basePrice ?? null,
+          free_allowance: input.freeAllowance ?? null,
+          quantity_cap: input.quantityCap ?? null,
           status: input.status || "active",
           is_active: input.isActive ?? true,
           created_by: input.createdBy ?? null,
@@ -91,6 +93,8 @@ export class PrismaServiceCatalogRepository implements ServiceCatalogRepository 
           requires_destination: input.requiresDestination,
           estimated_duration_minutes: nullable(input.estimatedDurationMinutes),
           base_price: nullable(input.basePrice),
+          free_allowance: nullable(input.freeAllowance),
+          quantity_cap: nullable(input.quantityCap),
           status: input.status,
           is_active: input.isActive,
           updated_by: nullable(input.updatedBy),
@@ -160,6 +164,8 @@ function mapServiceCatalogRecord(record: {
   readonly requires_destination: boolean;
   readonly estimated_duration_minutes: number | null;
   readonly base_price: Prisma.Decimal | null;
+  readonly free_allowance: Prisma.Decimal | null;
+  readonly quantity_cap: Prisma.Decimal | null;
   readonly status: string;
   readonly is_active: boolean;
   readonly created_by: string | null;
@@ -177,6 +183,8 @@ function mapServiceCatalogRecord(record: {
     requiresDestination: record.requires_destination,
     estimatedDurationMinutes: record.estimated_duration_minutes ?? undefined,
     basePrice: record.base_price == null ? undefined : Number(record.base_price),
+    freeAllowance: record.free_allowance == null ? undefined : Number(record.free_allowance),
+    quantityCap: record.quantity_cap == null ? undefined : Number(record.quantity_cap),
     status: record.status,
     isActive: record.is_active,
     createdBy: record.created_by ?? undefined,
