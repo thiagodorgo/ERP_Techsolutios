@@ -422,29 +422,33 @@ export async function createPrismaYardRepository(): Promise<RlsPrismaYardReposit
 }
 
 function buildYardWhere(input: ListYardInput): Prisma.YardWhereInput {
+  // B-LEG-M01-10 (A1) — os dois filtros de OR (fiscal incompleto e busca) compõem-se por AND. Antes, os dois
+  // spreads com a chave `OR` colidiam: quando havia busca, o OR da busca sobrescrevia o OR do missing_fiscal.
+  const conditions: Prisma.YardWhereInput[] = [];
+  if (input.missingFiscal) {
+    conditions.push({
+      OR: [
+        { document: null },
+        { city_ibge_code: null },
+        { bank_code: null },
+        { bank_agency: null },
+        { bank_account: null },
+      ],
+    });
+  }
+  if (input.search) {
+    conditions.push({
+      OR: [
+        { name: { contains: input.search, mode: "insensitive" } },
+        { address: { contains: input.search, mode: "insensitive" } },
+      ],
+    });
+  }
   return {
     tenant_id: input.tenantId,
     ...(input.branchId !== undefined ? { branch_id: input.branchId } : {}),
     ...(input.active !== undefined ? { active: input.active } : {}),
-    ...(input.missingFiscal
-      ? {
-          OR: [
-            { document: null },
-            { city_ibge_code: null },
-            { bank_code: null },
-            { bank_agency: null },
-            { bank_account: null },
-          ],
-        }
-      : {}),
-    ...(input.search
-      ? {
-          OR: [
-            { name: { contains: input.search, mode: "insensitive" } },
-            { address: { contains: input.search, mode: "insensitive" } },
-          ],
-        }
-      : {}),
+    ...(conditions.length > 0 ? { AND: conditions } : {}),
   };
 }
 

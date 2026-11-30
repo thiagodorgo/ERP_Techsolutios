@@ -3,9 +3,9 @@ import { useState } from "react";
 
 import { Alert, Button, Checkbox, Input, Modal, Select } from "../../../../components/ui";
 import { ApiError } from "../../../../services/api/client";
-import { validateYard } from "../yards.adapter";
+import { buildYardUpdatePatch, validateYard } from "../yards.adapter";
 import { createYard, updateYard } from "../yards.service";
-import type { YardCreatePayload, YardField, YardItem, YardsApiContext } from "../yards.types";
+import type { YardCreatePayload, YardField, YardFormDraft, YardItem, YardsApiContext } from "../yards.types";
 
 const DEFAULT_TIMEZONE = "America/Sao_Paulo";
 
@@ -148,36 +148,39 @@ export function YardFormModal({
     setSaving(true);
     try {
       if (isEdit && yard) {
-        const updated = await updateYard(context, yard.id, {
-          name: payload.name,
-          address: payload.address,
-          timezone: payload.timezone,
-          capacityHint: capacityHint.trim() ? Number(capacityHint.trim()) : null,
+        // B-LEG-M01-10 (A2) — manda SÓ os campos alterados (undefined = mantém). Campo intocado não vira
+        // `null`: editar só o nome preserva CNPJ, IBGE, dados bancários e coordenadas.
+        const draft: YardFormDraft = {
+          name,
+          address,
+          timezone,
+          capacityHint,
           active,
-          document: payload.document ?? null,
-          legalName: payload.legalName ?? null,
-          tradeName: payload.tradeName ?? null,
-          cityIbgeCode: payload.cityIbgeCode ?? null,
-          street: payload.street ?? null,
-          addressNumber: payload.addressNumber ?? null,
-          addressComplement: payload.addressComplement ?? null,
-          addressNeighborhood: payload.addressNeighborhood ?? null,
-          addressCity: payload.addressCity ?? null,
-          addressState: payload.addressState ?? null,
-          zipCode: payload.zipCode ?? null,
-          phone: payload.phone ?? null,
-          email: payload.email ?? null,
-          managerName: payload.managerName ?? null,
-          managerDocument: payload.managerDocument ?? null,
-          bankCode: payload.bankCode ?? null,
-          bankAgency: payload.bankAgency ?? null,
-          bankAgencyDigit: payload.bankAgencyDigit ?? null,
-          bankAccount: payload.bankAccount ?? null,
-          bankAccountDigit: payload.bankAccountDigit ?? null,
-          bankAccountType: payload.bankAccountType ?? null,
-          latitude: payload.latitude ?? null,
-          longitude: payload.longitude ?? null,
-        });
+          document,
+          legalName,
+          tradeName,
+          cityIbgeCode,
+          street,
+          addressNumber,
+          addressComplement,
+          addressNeighborhood,
+          addressCity,
+          addressState,
+          zipCode,
+          phone,
+          email,
+          managerName,
+          managerDocument,
+          bankCode,
+          bankAgency,
+          bankAgencyDigit,
+          bankAccount,
+          bankAccountDigit,
+          bankAccountType,
+          latitude,
+          longitude,
+        };
+        const updated = await updateYard(context, yard.id, buildYardUpdatePatch(yard, draft));
         onSaved(updated ?? undefined);
       } else {
         const created = await createYard(context, payload);

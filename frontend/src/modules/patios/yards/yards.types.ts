@@ -188,6 +188,39 @@ export type YardUpdatePayload = {
 
 export type YardField = "name" | "address" | "timezone" | "capacityHint" | "document" | "legalName" | "tradeName" | "cityIbgeCode" | "street" | "addressNumber" | "addressComplement" | "addressNeighborhood" | "addressCity" | "addressState" | "zipCode" | "phone" | "email" | "managerName" | "managerDocument" | "bankCode" | "bankAgency" | "bankAgencyDigit" | "bankAccount" | "bankAccountDigit" | "bankAccountType" | "latitude" | "longitude";
 
+// B-LEG-M01-10 (A2) — rascunho cru do formulário de edição (strings + active). É a matéria-prima do diff
+// "mande só os campos alterados", que evita limpar o que a tela não carregou.
+export type YardFormDraft = {
+  readonly name: string;
+  readonly address: string;
+  readonly timezone: string;
+  readonly capacityHint: string;
+  readonly active: boolean;
+  readonly document: string;
+  readonly legalName: string;
+  readonly tradeName: string;
+  readonly cityIbgeCode: string;
+  readonly street: string;
+  readonly addressNumber: string;
+  readonly addressComplement: string;
+  readonly addressNeighborhood: string;
+  readonly addressCity: string;
+  readonly addressState: string;
+  readonly zipCode: string;
+  readonly phone: string;
+  readonly email: string;
+  readonly managerName: string;
+  readonly managerDocument: string;
+  readonly bankCode: string;
+  readonly bankAgency: string;
+  readonly bankAgencyDigit: string;
+  readonly bankAccount: string;
+  readonly bankAccountDigit: string;
+  readonly bankAccountType: string;
+  readonly latitude: string;
+  readonly longitude: string;
+};
+
 export type YardFieldError = {
   readonly field: YardField;
   readonly message: string;

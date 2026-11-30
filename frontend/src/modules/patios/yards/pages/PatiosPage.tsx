@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 
 import { DENSE_LIST_FETCH_LIMIT } from "../../../../components/dense-list";
 import { useAutoRefresh } from "../../../../hooks/useAutoRefresh";
@@ -14,6 +14,7 @@ import type { PatiosViewProps } from "../components/aparencias/patiosAparencias.
 import { YardFormModal } from "../components/YardFormModal";
 import type { YardItem, YardsFilters } from "../yards.types";
 import { useYards } from "../useYards";
+import { getYard, listYardsFromApi } from "../yards.service";
 
 // Funções puras da tela (TELAS PR-D), agora no módulo compartilhado das aparências; seguem exportadas daqui.
 export { computeYardKpis, occupancyTone, shouldShowInvite } from "../components/aparencias/patiosAparencias.shared";
@@ -30,6 +31,9 @@ export { computeYardKpis, occupancyTone, shouldShowInvite } from "../components/
 // Esta página é o CONTÊINER: chama UMA vez o cadastro, o resumo e a auto-atualização e passa os mesmos dados à
 // aparência escolhida — trocar de aparência não repete requisição.
 const STABLE_FILTERS: YardsFilters = { search: "", isActive: "all", limit: DENSE_LIST_FETCH_LIMIT };
+// B-LEG-M01-10 (A3) — filtro "Sem dado fiscal" do SERVIDOR, carregado SOB DEMANDA (preserva o contrato
+// "um fetch só" do cadastro na abertura).
+const MISSING_FISCAL_FILTERS: YardsFilters = { ...STABLE_FILTERS, missingFiscal: true };
 
 export function PatiosPage() {
   const { session } = useAuth();
@@ -42,6 +46,9 @@ export function PatiosPage() {
 
   const [editing, setEditing] = useState<YardItem | null>(null);
   const [modalOpen, setModalOpen] = useState(false);
+  const [missingOnly, setMissingOnly] = useState(false);
+  // B-LEG-M01-10 (A3) — contagem e itens de "Sem dado fiscal" vêm do FILTRO DO SERVIDOR (?missing_fiscal=true).
+  const [missingFiscal, setMissingFiscal] = useState<{ items: YardItem[]; total: number }>({ items: [], total: 0 });
 
   const canCreate = can("yard:create");
   const canUpdate = can("yard:update");
@@ -57,13 +64,34 @@ export function PatiosPage() {
     [activeContext, session?.accessToken],
   );
 
+  useEffect(() => {
+    if (!missingOnly) return;
+    let cancelled = false;
+    void (async () => {
+      const data = await listYardsFromApi(context, MISSING_FISCAL_FILTERS);
+      if (!cancelled) setMissingFiscal({ items: data.items, total: data.pagination.total });
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [missingOnly, context]);
+
   function openCreate() {
     setEditing(null);
     setModalOpen(true);
   }
 
-  function openEdit(yard: YardItem) {
-    setEditing(yard);
+  async function openEdit(yard: YardItem) {
+    // B-LEG-M01-10 (A2) — carrega o pátio COMPLETO (GET do detalhe) antes de editar: o item da lista não
+    // traz fiscais/bancários e o formulário os zeraria. Em falha, abre com o item da lista — o diff de
+    // campos (buildYardUpdatePatch) impede a perda de dado de qualquer forma.
+    let full: YardItem | null = null;
+    try {
+      full = await getYard(context, yard.id);
+    } catch {
+      full = null;
+    }
+    setEditing(full ?? yard);
     setModalOpen(true);
   }
 
@@ -72,10 +100,17 @@ export function PatiosPage() {
     setEditing(null);
   }
 
+  const serverTotal = missingOnly ? (missingFiscal.total || missingFiscal.items.length) : pagination.total || items.length;
+  const partialWindow = missingOnly ? missingFiscal.total > missingFiscal.items.length : pagination.total > items.length;
+
   const viewProps: PatiosViewProps = {
     items,
-    serverTotal: pagination.total || items.length,
-    partialWindow: pagination.total > items.length,
+    missingFiscalItems: missingFiscal.items,
+    missingFiscalTotal: missingFiscal.total,
+    missingOnly,
+    onToggleMissingOnly: () => setMissingOnly((value) => !value),
+    serverTotal,
+    partialWindow,
     loading,
     error,
     onRetry: () => void refresh(),

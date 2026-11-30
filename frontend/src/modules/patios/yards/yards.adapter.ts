@@ -3,6 +3,7 @@ import type {
   YardAreaKind,
   YardCreatePayload,
   YardFieldError,
+  YardFormDraft,
   YardItem,
   YardOccupancy,
   YardPricingMode,
@@ -14,6 +15,7 @@ import type {
   YardsData,
   YardsFilters,
   YardsPagination,
+  YardUpdatePayload,
   YardVehicleClass,
 } from "./yards.types";
 
@@ -183,6 +185,84 @@ export function validateYard(input: YardCreatePayload): YardFieldError[] {
 /** B-LEG-M01-10 — "Pátios sem dado fiscal": sem CNPJ/CPF, sem código IBGE ou sem dados bancários. */
 export function isYardMissingFiscal(yard: YardItem): boolean {
   return !yard.document || !yard.cityIbgeCode || !yard.bankCode || !yard.bankAgency || !yard.bankAccount;
+}
+
+/**
+ * B-LEG-M01-10 (A3) — KPIs derivados SÓ de dados reais. `missingFiscalTotal` vem do servidor
+ * (GET /yards?missing_fiscal=true) e NUNCA do item da lista, que não carrega os campos fiscais.
+ */
+export function computeYardKpis(items: readonly YardItem[], missingFiscalTotal = 0) {
+  const ativos = items.filter((yard) => yard.active);
+  return {
+    total: items.length,
+    ativos: ativos.length,
+    inativos: items.length - ativos.length,
+    capacidadePrevista: ativos.reduce((sum, yard) => sum + (yard.capacityHint ?? 0), 0),
+    semCapacidade: ativos.filter((yard) => yard.capacityHint === null).length,
+    semDadoFiscal: missingFiscalTotal,
+  };
+}
+
+/**
+ * B-LEG-M01-10 (A2) — PATCH de edição com SÓ os campos alterados (undefined = mantém; null = limpa).
+ * Corrige a perda de dado: a tela abria o formulário com o item da LISTA (sem fiscais/bancários) e
+ * mandava `null` em tudo que não carregou, limpando CNPJ, IBGE, banco e coordenadas. Campo intocado
+ * não entra no payload.
+ */
+export function buildYardUpdatePatch(initial: YardItem, draft: YardFormDraft): YardUpdatePayload {
+  const patch: Record<string, unknown> = {};
+
+  const writeText = (key: string, draftValue: string, initialValue: string | null | undefined) => {
+    const trimmed = draftValue.trim();
+    if (trimmed === (initialValue ?? "")) return;
+    patch[key] = trimmed === "" ? null : trimmed;
+  };
+  const writeNumber = (key: string, draftValue: string, initialValue: number | null | undefined) => {
+    const trimmed = draftValue.trim();
+    if (trimmed === "") {
+      if ((initialValue ?? null) !== null) patch[key] = null;
+      return;
+    }
+    const parsed = Number(trimmed);
+    if (parsed !== initialValue) patch[key] = parsed;
+  };
+
+  const name = draft.name.trim();
+  if (name !== initial.name) patch.name = name;
+  const address = draft.address.trim();
+  if (address !== initial.address) patch.address = address;
+  const timezone = draft.timezone.trim() || "America/Sao_Paulo";
+  if (timezone !== initial.timezone) patch.timezone = timezone;
+
+  writeText("document", draft.document, initial.document);
+  writeText("legalName", draft.legalName, initial.legalName);
+  writeText("tradeName", draft.tradeName, initial.tradeName);
+  writeText("cityIbgeCode", draft.cityIbgeCode, initial.cityIbgeCode);
+  writeText("street", draft.street, initial.street);
+  writeText("addressNumber", draft.addressNumber, initial.addressNumber);
+  writeText("addressComplement", draft.addressComplement, initial.addressComplement);
+  writeText("addressNeighborhood", draft.addressNeighborhood, initial.addressNeighborhood);
+  writeText("addressCity", draft.addressCity, initial.addressCity);
+  writeText("addressState", draft.addressState, initial.addressState);
+  writeText("zipCode", draft.zipCode, initial.zipCode);
+  writeText("phone", draft.phone, initial.phone);
+  writeText("email", draft.email, initial.email);
+  writeText("managerName", draft.managerName, initial.managerName);
+  writeText("managerDocument", draft.managerDocument, initial.managerDocument);
+  writeText("bankCode", draft.bankCode, initial.bankCode);
+  writeText("bankAgency", draft.bankAgency, initial.bankAgency);
+  writeText("bankAgencyDigit", draft.bankAgencyDigit, initial.bankAgencyDigit);
+  writeText("bankAccount", draft.bankAccount, initial.bankAccount);
+  writeText("bankAccountDigit", draft.bankAccountDigit, initial.bankAccountDigit);
+  writeText("bankAccountType", draft.bankAccountType, initial.bankAccountType);
+
+  writeNumber("capacityHint", draft.capacityHint, initial.capacityHint);
+  writeNumber("latitude", draft.latitude, initial.latitude);
+  writeNumber("longitude", draft.longitude, initial.longitude);
+
+  if (draft.active !== initial.active) patch.active = draft.active;
+
+  return patch as YardUpdatePayload;
 }
 
 function normalizeDigits(value: string | null | undefined): string {

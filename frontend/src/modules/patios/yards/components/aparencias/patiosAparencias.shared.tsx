@@ -4,7 +4,7 @@ import { useMemo, useState } from "react";
 
 import { DEFAULT_PAGE_SIZE, paginate } from "../../../../../components/dense-list";
 import type { PatiosDashboardSummary, YardOccupancySummary } from "../../../dashboard/dashboard.types";
-import { isYardMissingFiscal } from "../../yards.adapter";
+export { computeYardKpis } from "../../yards.adapter";
 import type { YardItem, YardsApiContext } from "../../yards.types";
 
 // B-APARENCIA-USUARIO — o que as 3 aparências de Pátios (A Padrão, B Analítica, C Mesa de pátio) compartilham.
@@ -26,18 +26,6 @@ export function occupancyBandTag(pct: number): { label: string; bg: string; fg: 
   return { label: "saudável", bg: "#DCFCE7", fg: "#15803D" };
 }
 
-/** KPIs derivados SÓ de dados reais. `summary` ausente/negado → recai nas contagens do cadastro (honesto). */
-export function computeYardKpis(items: readonly YardItem[]) {
-  const ativos = items.filter((yard) => yard.active);
-  return {
-    total: items.length,
-    ativos: ativos.length,
-    inativos: items.length - ativos.length,
-    capacidadePrevista: ativos.reduce((sum, yard) => sum + (yard.capacityHint ?? 0), 0),
-    semCapacidade: ativos.filter((yard) => yard.capacityHint === null).length,
-    semDadoFiscal: items.filter((yard) => isYardMissingFiscal(yard)).length,
-  };
-}
 
 /** Convite do protótipo: só com 1 pátio REAL (total do servidor), sem filtro e para quem pode criar. */
 export function shouldShowInvite(input: {
@@ -125,6 +113,12 @@ export function timezoneLabel(timezone: string): string {
 
 export type PatiosViewProps = {
   readonly items: readonly YardItem[];
+  /** B-LEG-M01-10 (A3) — lista filtrada no servidor (GET /yards?missing_fiscal=true). */
+  readonly missingFiscalItems: readonly YardItem[];
+  /** B-LEG-M01-10 (A3) — contagem de "sem dado fiscal" vinda do servidor (pagination.total). */
+  readonly missingFiscalTotal: number;
+  readonly missingOnly: boolean;
+  readonly onToggleMissingOnly: () => void;
   readonly serverTotal: number;
   readonly partialWindow: boolean;
   readonly loading: boolean;

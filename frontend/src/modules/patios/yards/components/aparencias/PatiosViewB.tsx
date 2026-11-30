@@ -4,7 +4,7 @@ import { Link, useNavigate } from "react-router-dom";
 
 import { KpiStatCard, PageHeader, StatusPill, TablePager } from "../../../../../components/patterns";
 import type { PatiosDashboardSummary } from "../../../dashboard/dashboard.types";
-import { getYardActiveLabel, isYardMissingFiscal } from "../../yards.adapter";
+import { getYardActiveLabel } from "../../yards.adapter";
 import {
   ACTIVE_TONE,
   ActiveFilterChip,
@@ -73,15 +73,15 @@ function applyTarget(rows: readonly YardRow[], target: Target | null): YardRow[]
   if (target === "ativos") return rows.filter((row) => row.yard.active);
   if (target === "criticos") return rows.filter((row) => row.band === "critica");
   if (target === "bloqueadas") return rows.filter((row) => (row.occupancy?.blockedSpots ?? 0) > 0);
-  if (target === "sem-dado-fiscal") return rows.filter((row) => isYardMissingFiscal(row.yard));
+  // "sem-dado-fiscal" já chega filtrado pelo SERVIDOR (missingFiscalItems) — sem filtro client-side.
   return [...rows];
 }
 
-export function PatiosViewB({ items, serverTotal, partialWindow, loading, error, onRetry, summary, summaryDenied, canCreate, canUpdate, onCreate, onEdit, apiContext }: PatiosViewProps) {
+export function PatiosViewB({ items, missingFiscalItems, missingFiscalTotal, missingOnly, onToggleMissingOnly, serverTotal, partialWindow, loading, error, onRetry, summary, summaryDenied, canCreate, canUpdate, onCreate, onEdit, apiContext }: PatiosViewProps) {
   const navigate = useNavigate();
-  const rows = useMemo(() => buildYardRows(items, summary), [items, summary]);
+  const rows = useMemo(() => buildYardRows(missingOnly ? missingFiscalItems : items, summary), [items, missingFiscalItems, missingOnly, summary]);
   const totals = useMemo(() => networkTotals(summary), [summary]);
-  const kpis = useMemo(() => computeYardKpis(items), [items]);
+  const kpis = useMemo(() => computeYardKpis(items, missingFiscalTotal), [items, missingFiscalTotal]);
   const hasOccupancy = totals.total > 0;
   const kpisUnavailable = Boolean(error) && items.length === 0;
   const windowNote = partialWindow ? " · na janela carregada" : "";
@@ -96,6 +96,12 @@ export function PatiosViewB({ items, serverTotal, partialWindow, loading, error,
 
   const critical = rows.filter((row) => row.band === "critica");
   const pickTarget = (next: Target) => {
+    if (next === "sem-dado-fiscal") {
+      onToggleMissingOnly();
+      setTarget(null);
+      list.setOpenId(null);
+      return;
+    }
     setTarget((current) => (current === next ? null : next));
     list.setOpenId(null);
     if (next === "ocupadas") list.setSort({ key: "occupancy", dir: "desc" });
@@ -231,7 +237,7 @@ export function PatiosViewB({ items, serverTotal, partialWindow, loading, error,
             )}
           </span>
         </div>
-        <ActiveFilterChip label={target ? TARGET_LABEL[target] : null} onClear={() => setTarget(null)} />
+        <ActiveFilterChip label={target ? TARGET_LABEL[target] : missingOnly ? TARGET_LABEL["sem-dado-fiscal"] : null} onClear={() => (target ? setTarget(null) : onToggleMissingOnly())} />
 
         <table className="pat-ab-table">
           <colgroup>

@@ -4,7 +4,7 @@ import { Fragment, useMemo, useState } from "react";
 import { Link } from "react-router-dom";
 
 import { PageHeader, StatusPill, TablePager } from "../../../../../components/patterns";
-import { getYardActiveLabel, isYardMissingFiscal } from "../../yards.adapter";
+import { getYardActiveLabel } from "../../yards.adapter";
 import {
   ACTIVE_TONE,
   ActiveFilterChip,
@@ -51,7 +51,6 @@ function applyFilters(rows: readonly YardRow[], situation: Situation, target: Ta
   if (target === "criticos") result = result.filter((row) => row.band === "critica");
   if (target === "bloqueadas") result = result.filter((row) => (row.occupancy?.blockedSpots ?? 0) > 0);
   if (target === "inativos") result = result.filter((row) => !row.yard.active);
-  if (target === "sem-dado-fiscal") result = result.filter((row) => isYardMissingFiscal(row.yard));
   return result;
 }
 
@@ -86,8 +85,8 @@ function SummaryBlock({
   );
 }
 
-export function PatiosViewC({ items, serverTotal, loading, error, onRetry, summary, canCreate, canUpdate, onCreate, onEdit, apiContext }: PatiosViewProps) {
-  const rows = useMemo(() => buildYardRows(items, summary), [items, summary]);
+export function PatiosViewC({ items, missingFiscalItems, missingFiscalTotal, missingOnly, onToggleMissingOnly, serverTotal, loading, error, onRetry, summary, canCreate, canUpdate, onCreate, onEdit, apiContext }: PatiosViewProps) {
+  const rows = useMemo(() => buildYardRows(missingOnly ? missingFiscalItems : items, summary), [items, missingFiscalItems, missingOnly, summary]);
   const [situation, setSituation] = useState<Situation>("todos");
   const [target, setTarget] = useState<Target | null>(null);
   const [selectedId, setSelectedId] = useState<string | null>(null);
@@ -101,13 +100,19 @@ export function PatiosViewC({ items, serverTotal, loading, error, onRetry, summa
     criticos: rows.filter((row) => row.band === "critica").length,
     bloqueadas: rows.filter((row) => (row.occupancy?.blockedSpots ?? 0) > 0).length,
     inativos: rows.filter((row) => !row.yard.active).length,
-    "sem-dado-fiscal": rows.filter((row) => isYardMissingFiscal(row.yard)).length,
+    "sem-dado-fiscal": missingFiscalTotal,
   };
   const show = (value: number) => (hasData ? value : "—");
 
   // Quadro: o pátio escolhido; sem escolha, o primeiro da lista visível (referência: começa num pátio).
   const selected = rows.find((row) => row.yard.id === selectedId)?.yard ?? list.visible[0]?.yard ?? null;
   const pickTarget = (next: Target | null) => {
+    if (next === "sem-dado-fiscal") {
+      onToggleMissingOnly();
+      setTarget(null);
+      list.setOpenId(null);
+      return;
+    }
     setTarget((current) => (next === null || current === next ? null : next));
     list.setOpenId(null);
   };
@@ -140,7 +145,7 @@ export function PatiosViewC({ items, serverTotal, loading, error, onRetry, summa
             <SummaryBlock icon={AlertTriangle} color="#B91C1C" bg="#FEF2F2" value={show(counts.criticos)} label="Ocupação crítica (>85%)" pressed={target === "criticos"} onClick={() => pickTarget("criticos")} />
             <SummaryBlock icon={Ban} color="#B45309" bg="#FFFBEB" value={show(counts.bloqueadas)} label="Com vagas bloqueadas" pressed={target === "bloqueadas"} onClick={() => pickTarget("bloqueadas")} />
             <SummaryBlock icon={Ban} color="#64748B" bg="#F1F5F9" value={show(counts.inativos)} label="Pátios inativos" pressed={target === "inativos"} onClick={() => pickTarget("inativos")} />
-            <SummaryBlock icon={AlertTriangle} color="#B45309" bg="#FFFBEB" value={show(counts["sem-dado-fiscal"])} label="Sem dado fiscal" pressed={target === "sem-dado-fiscal"} onClick={() => pickTarget("sem-dado-fiscal")} />
+            <SummaryBlock icon={AlertTriangle} color="#B45309" bg="#FFFBEB" value={show(counts["sem-dado-fiscal"])} label="Sem dado fiscal" pressed={missingOnly} onClick={() => pickTarget("sem-dado-fiscal")} />
           </>
         )}
       </div>
@@ -176,7 +181,7 @@ export function PatiosViewC({ items, serverTotal, loading, error, onRetry, summa
               )}
             </span>
           </div>
-          <ActiveFilterChip label={target ? TARGET_LABEL[target] : null} onClear={() => pickTarget(null)} />
+          <ActiveFilterChip label={target ? TARGET_LABEL[target] : missingOnly ? TARGET_LABEL["sem-dado-fiscal"] : null} onClear={() => (target ? pickTarget(null) : onToggleMissingOnly())} />
 
           <table className="pat-ab-table">
             <colgroup>
