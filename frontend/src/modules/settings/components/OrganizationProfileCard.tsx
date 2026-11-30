@@ -74,7 +74,7 @@ export function OrganizationProfileCard({ context, canUpdate }: Props) {
     {error ? <Alert title="Dados cadastrais indisponíveis" tone="warning">{error}</Alert> : null}
     {profile && !loading ? <>
       <div style={gridStyle}>
-        <Field label="Razão social do cadastro" value={profile.legalName} disabled={!canUpdate || saving} onChange={(value) => patch({ legalName: value || null })} />
+        <Field label="Nome empresarial cadastrado" value={profile.legalName} disabled={!canUpdate || saving} onChange={(value) => patch({ legalName: value || null })} />
         <Field label="Nome fantasia" value={profile.tradeName} disabled={!canUpdate || saving} onChange={(value) => patch({ tradeName: value || null })} />
         <Field label="CNPJ ou CPF" value={profile.document} disabled={!canUpdate || saving} onChange={(value) => patch({ document: value || null })} />
         <Field label="Inscrição estadual" value={profile.stateRegistration} disabled={!canUpdate || saving} onChange={(value) => patch({ stateRegistration: value || null })} />
