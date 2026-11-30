@@ -28,6 +28,7 @@ import {
 } from "./price-table.validators.js";
 import { buildTariffOverlapChecker, type TariffOverlapChecker } from "./price-table-resolution.js";
 import { getMemoryTariffRepositoryForTests } from "../tariffs/tariff.service.js";
+import { isVehicleCategory } from "../vehicle-types/vehicle-types.types.js";
 
 type RawRecord = Record<string, unknown>;
 
@@ -97,7 +98,16 @@ export class PriceTableService {
     }
 
     const nextScope = parseOptionalScope(body.scope);
-    const nextVehicleCategory = parseOptionalVehicleCategory(body.vehicle_category ?? body.vehicleCategory);
+    const rawVehicleCategory = body.vehicle_category ?? body.vehicleCategory;
+    // A3 (B-LEG-M12-06): valor gravado antes do PR com app-code livre (ex.: "MOTO") é preservado quando o
+    // PATCH reenvia a MESMA categoria (no-op) — não é escrita nova, não afrouxa o enum. Valor diferente ou
+    // novo segue validado contra MOTORCYCLE|CAR|TRUCK.
+    const nextVehicleCategory =
+      typeof rawVehicleCategory === "string" &&
+      rawVehicleCategory.trim().toUpperCase() === current.vehicleCategory &&
+      !isVehicleCategory(current.vehicleCategory)
+        ? undefined
+        : parseOptionalVehicleCategory(rawVehicleCategory);
     const nextValidFrom = parseOptionalDate(body.valid_from ?? body.validFrom, "validFrom");
     const nextValidTo = parseOptionalDate(body.valid_to ?? body.validTo, "validTo");
 

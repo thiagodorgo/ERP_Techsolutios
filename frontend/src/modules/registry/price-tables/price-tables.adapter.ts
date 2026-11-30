@@ -91,6 +91,34 @@ export function validatePriceTable(input: PriceTableCreatePayload): PriceTableFi
   return errors;
 }
 
+// B-LEG-M12-06 — lista curada de categorias FIXAS do cadastro de tipos de veículo (espelho do
+// VEHICLE_CATEGORIES do backend; a autoridade é o backend).
+export const VEHICLE_CATEGORY_VALUES = ["MOTORCYCLE", "CAR", "TRUCK"] as const;
+
+export function isCuratedVehicleCategory(value: string | null | undefined): boolean {
+  return typeof value === "string" && (VEHICLE_CATEGORY_VALUES as readonly string[]).includes(value);
+}
+
+// B-LEG-M12-06 (A3) — na edição, categoria legada fora do conjunto fixo NÃO é reenviada quando não foi
+// tocada: omitir do PATCH preserva o valor gravado (o backend valida contra o enum fixo e recusaria o
+// app-code antigo). Categoria alterada (ou criação) é enviada normalizada.
+export function resolveVehicleCategoryForUpdate(
+  current: string | null | undefined,
+  selected: string | undefined,
+): string | undefined {
+  const normalizedSelected = selected?.trim() ? selected.trim().toUpperCase() : undefined;
+  const normalizedCurrent = current?.trim() ? current.trim().toUpperCase() : undefined;
+  if (
+    normalizedSelected !== undefined &&
+    normalizedCurrent !== undefined &&
+    normalizedSelected === normalizedCurrent &&
+    !isCuratedVehicleCategory(normalizedCurrent)
+  ) {
+    return undefined;
+  }
+  return normalizedSelected;
+}
+
 // Status de publicação (token técnico -> rótulo PT-BR; nunca exibir o token cru). Tabela é FEMININO.
 const STATUS_LABEL: Record<PriceTableStatus, string> = {
   draft: "Rascunho",

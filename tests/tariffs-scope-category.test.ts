@@ -512,3 +512,30 @@ test("DTO expõe scope + scopeLabel PT-BR + vehicleCategory; nunca tenant_id", a
   assert.equal("tenant_id" in dto, false, "§allowlist: DTO never exposes tenant_id");
   assert.equal("tenantId" in dto, false, "§allowlist: DTO never exposes tenantId");
 });
+
+// ── A3 (B-LEG-M12-06): tratamento de tabela legada com categoria fora do enum fixo ─────────────────────
+test("A3: editar tabela legada com categoria fora do enum fixo preserva o valor quando inalterado; valor novo fora do enum → 400", async () => {
+  const { InMemoryPriceTableRepository } = await import("../src/modules/price-tables/price-table.repository.js");
+  const { PriceTableService } = await import("../src/modules/price-tables/price-table.service.js");
+  const repo = new InMemoryPriceTableRepository();
+  const svc = new PriceTableService(repo);
+  const ctx = actor();
+  const legacy = await repo.create({
+    tenantId: ctx.tenantId,
+    name: "Legada-" + randomUUID(),
+    currency: "BRL",
+    version: 1,
+    status: "draft",
+    isActive: true,
+    vehicleCategory: "MOTO",
+  });
+  // Reenvio da MESMA categoria legada (no-op) → preserva, sem 400.
+  const updated = await svc.update(ctx, legacy.id, { name: "Legada renomeada", vehicle_category: "MOTO" });
+  assert.equal(updated.name, "Legada renomeada");
+  assert.equal(updated.vehicleCategory, "MOTO");
+  // Categoria legada DIFERENTE (outro app-code livre) → 400 invalid_vehicle_category.
+  await assert.rejects(
+    () => svc.update(ctx, legacy.id, { vehicle_category: "AUTOMOVEL" }),
+    (e: unknown) => e instanceof PriceTableError && e.statusCode === 400 && e.reason === "invalid_vehicle_category",
+  );
+});
