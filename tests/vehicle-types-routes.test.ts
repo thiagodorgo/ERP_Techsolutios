@@ -180,6 +180,30 @@ test("[permissão] POST sem vehicle_types:manage → 403; GET sem headers → 40
   });
 });
 
+
+test("[permissão] PATCH sem vehicle_types:manage → 403 (prova de que o PATCH exige manage, não read)", async () => {
+  await withVehicleTypesApi(async ({ baseUrl, seed }) => {
+    const created = await requestJson(baseUrl, "/api/v1/vehicle-types", {
+      method: "POST",
+      headers: authHeaders(seed.tenantA, seed.managerA, "manager"),
+      body: { name: "Pickup", category: "CAR" },
+    });
+    const patchPath = "/api/v1/vehicle-types/" + created.body.data.id;
+    const asViewer = await requestJson(baseUrl, patchPath, {
+      method: "PATCH",
+      headers: authHeaders(seed.tenantA, seed.viewerA, "viewer"),
+      body: { category: "TRUCK" },
+    });
+    const asOperator = await requestJson(baseUrl, patchPath, {
+      method: "PATCH",
+      headers: authHeaders(seed.tenantA, seed.operatorA, "operator"),
+      body: { category: "TRUCK" },
+    });
+
+    assert.equal(asViewer.status, 403);
+    assert.equal(asOperator.status, 403);
+  });
+});
 type SeedData = {
   readonly tenantA: Tenant;
   readonly tenantB: Tenant;
