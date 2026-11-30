@@ -37,8 +37,9 @@ if (!connectionString) {
   test(`${MIGRATION}: colunas de yards, tabelas novas, RLS FORCE, índices únicos e zero GRANT`, async () => {
     assert.equal(/GRANT/i.test(migrationSql), false, "a migração não traz GRANT");
 
+    const columnArrayLiteral = YARD_COLUMNS.map((name) => `'${name}'`).join(", ");
     const missing = (await prisma.$queryRawUnsafe(`
-      SELECT unnest(${JSON.stringify(YARD_COLUMNS)}::text[]) AS col
+      SELECT unnest(ARRAY[${columnArrayLiteral}]::text[]) AS col
       EXCEPT
       SELECT column_name FROM information_schema.columns
         WHERE table_schema = 'public' AND table_name = 'yards'
