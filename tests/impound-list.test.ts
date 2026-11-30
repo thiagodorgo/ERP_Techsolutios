@@ -172,6 +172,31 @@ test("lista: busca de servidor não vaza dado de outra organização", async () 
   assert.equal(cross.total, 0);
 });
 
+// ── busca por placa normalizada (Mercosul com/sem hífen) — achado 4 do verificador ────────────────────────
+test("lista: busca por placa normaliza hífen (ZZZ-9Z99 acha ZZZ9Z99 gravada)", async () => {
+  const service = setup();
+  const a = actor();
+  const repo = getMemoryImpoundRepositoryForTests();
+
+  repo.seedProcessForTests(bareProcess(a.tenantId, { vehiclePlate: "ZZZ9Z99" }));
+
+  const withHyphen = await service.list(a, { search: "ZZZ-9Z99" });
+  assert.equal(withHyphen.total, 1);
+  assert.equal(withHyphen.items[0].vehiclePlate, "ZZZ9Z99");
+});
+
+// ── busca global também casa autoridade solicitante — achado 5 do verificador (regressão da tela) ─────────
+test("lista: busca global casa autoridade solicitante (placa OU autoridade)", async () => {
+  const service = setup();
+  const a = actor();
+  const repo = getMemoryImpoundRepositoryForTests();
+
+  repo.seedProcessForTests(bareProcess(a.tenantId, { originAuthority: "Autoridade de Trânsito Municipal", vehiclePlate: "XXX0001" }));
+
+  const byAuthority = await service.list(a, { search: "municipal" });
+  assert.equal(byAuthority.total, 1);
+});
+
 // ── validadores ────────────────────────────────────────────────────────────────────────────────────────────
 test("validadores: fila e período inválidos rejeitam; período default é entry", async () => {
   const service = setup();

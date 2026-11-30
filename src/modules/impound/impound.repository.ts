@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 
+import { normalizePlateKey } from "../portal-shared/portal-crypto.js";
 import type { YardRepository } from "../yard/yard.repository.js";
 import { computeEventHash, genesisHash, type CrossAnchor } from "./impound.hashchain.js";
 import type {
@@ -711,7 +712,9 @@ type DailySuspensionRecord = {
   readonly reason: string;
 };
 
-// B-LEG-M01-02 — busca de servidor multi-campo (placa, chassi, RENAVAM, fabricante, modelo, cor).
+// B-LEG-M01-02 — busca de servidor multi-campo (placa normalizada, chassi, RENAVAM, fabricante, modelo, cor,
+// autoridade solicitante). A autoridade entra para preservar a regressão da tela (a busca global do velho casa
+// placa OU autoridade).
 // Dependências futuras (docto de remoção bloco 03, proprietário M08) entram aqui quando os campos existirem.
 function matchesSearch(process: ImpoundProcess, search: string): boolean {
   const fields = [
@@ -721,8 +724,16 @@ function matchesSearch(process: ImpoundProcess, search: string): boolean {
     process.vehicleBrand,
     process.vehicleModel,
     process.vehicleColor,
+    process.originAuthority,
   ];
-  return fields.some((value) => value !== undefined && value.toLowerCase().includes(search));
+  if (fields.some((value) => value !== undefined && value.toLowerCase().includes(search))) return true;
+
+  // Placa normalizada (Mercosul com/sem hífen): a busca "ZZZ-9Z99" tem de achar "ZZZ9Z99" gravada, e vice-versa.
+  const normalizedSearch = normalizePlateKey(search);
+  if (normalizedSearch.length > 0 && process.vehiclePlate !== undefined) {
+    return normalizePlateKey(process.vehiclePlate).includes(normalizedSearch);
+  }
+  return false;
 }
 
 // Filtro de período. "entry" filtra entered_at (inclusive; periodEnd = fim do dia UTC — aceite 009, dia 15

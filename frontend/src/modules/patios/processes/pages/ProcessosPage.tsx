@@ -3,8 +3,8 @@ import type { CSSProperties } from "react";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { Link } from "react-router-dom";
 
-import type { DenseColumn } from "../../../../components/dense-list";
-import { DenseListPagination, DenseTable, DENSE_LIST_FETCH_LIMIT, useDenseList } from "../../../../components/dense-list";
+import { DEFAULT_PAGE_SIZE, DenseListPagination, DenseTable, PAGE_SIZE_OPTIONS, sortItems } from "../../../../components/dense-list";
+import type { DenseColumn, DenseListSort } from "../../../../components/dense-list";
 import { Alert, Button, Card, EmptyState, SearchBar, Select, Skeleton } from "../../../../components/ui";
 import { useAutoRefresh } from "../../../../hooks/useAutoRefresh";
 import { useAuth } from "../../../../providers/AuthProvider";
@@ -18,10 +18,10 @@ import { formatDate, getVehicleLabel, STATUS_OPTIONS } from "../processes.adapte
 import type { ImpoundQueueFilter, ProcessListItem, ProcessesFilters, ProcessStatusFilter } from "../processes.types";
 import { useProcesses } from "../useProcesses";
 
-// Ω5P PR-08a — Processos de custódia (dense-list ligada a GET /api/v1/impound-processes). B-LEG-M01-02: a
-// busca multi-campo, a fila, a situação e o pátio vão para o SERVIDOR (total real); a dense-list ordena e
-// pagina client-side sobre a janela carregada (DENSE_LIST_FETCH_LIMIT). Backend é a autoridade de RBAC (403 real);
-// a criação manual mínima é gated por impound:create.
+// Ω5P PR-08a — Processos de custódia ligada a GET /api/v1/impound-processes. B-LEG-M01-02: a busca multi-campo,
+// a fila, a situação, o pátio E a paginação (offset/limit) vão para o SERVIDOR — o total é o do servidor e a
+// página 101+ é alcançável pela tela. Backend é a autoridade de RBAC (403 real); a criação manual mínima é
+// gated por impound:create.
 const filterRowStyle: CSSProperties = { display: "flex", alignItems: "flex-end", gap: "var(--space-8)", flexWrap: "wrap" };
 const countStyle: CSSProperties = { fontSize: "var(--text-sm)", color: "var(--text-secondary)", fontWeight: 700 };
 const mutedStyle: CSSProperties = { color: "var(--text-secondary)" };
@@ -35,12 +35,19 @@ export function ProcessosPage() {
   const [statusFilter, setStatusFilter] = useState<ProcessStatusFilter>("all");
   const [yardFilter, setYardFilter] = useState("");
   const [modalOpen, setModalOpen] = useState(false);
+  const [sort, setSort] = useState<DenseListSort | null>({ key: "enteredAt", dir: "desc" });
+  const [page, setPage] = useState(1);
+  const [pageSize, setPageSize] = useState(DEFAULT_PAGE_SIZE);
 
-  // B-LEG-M01-02 — filtros vão para o servidor (busca multi-campo, fila, situação, pátio). A dense-list fica
-  // responsável por ordenação/paginação client-side sobre a janela carregada (DENSE_LIST_FETCH_LIMIT).
+  // Filtro novo trocado → volta para a primeira página (o servidor é a fonte da página).
+  useEffect(() => {
+    setPage(1);
+  }, [serverSearch, queueFilter, statusFilter, yardFilter]);
+
+  // B-LEG-M01-02 — filtros e PAGINAÇÃO vão para o servidor (busca multi-campo, fila, situação, pátio, offset/limit).
   const filters = useMemo<ProcessesFilters>(
-    () => ({ status: statusFilter, yardId: yardFilter, plate: "", queue: queueFilter, search: serverSearch, limit: DENSE_LIST_FETCH_LIMIT }),
-    [statusFilter, yardFilter, queueFilter, serverSearch],
+    () => ({ status: statusFilter, yardId: yardFilter, plate: "", queue: queueFilter, search: serverSearch, limit: pageSize, offset: (page - 1) * pageSize }),
+    [statusFilter, yardFilter, queueFilter, serverSearch, page, pageSize],
   );
   const { items, pagination, loading, error, refresh } = useProcesses(filters);
   useAutoRefresh(refresh, { enabled: Boolean(activeContext) });
@@ -73,12 +80,9 @@ export function ProcessosPage() {
 
   const yardNameById = useMemo(() => new Map(yards.map((yard) => [yard.id, yard.name])), [yards]);
 
-  // A dense-list controla busca (placa)+ordenação+paginação; a situação (14 estados) e o pátio são filtros próprios
-  // — o vocabulário "all/active/inactive" da dense-list não cobre os estados de custódia. isActive é ignorado aqui.
-  // Filtros de situação/pátio/busca/fila já foram aplicados no SERVIDOR — a dense-list só ordena/pagina.
-  const filterAdapter = useCallback((rows: readonly ProcessListItem[]): ProcessListItem[] => [...rows], []);
-
-  const columns: DenseColumn<ProcessListItem>[] = [
+  // Filtros de situação/pátio/busca/fila/paginação já foram aplicados no SERVIDOR. A ordenação é aplicada sobre a
+  // página carregada (o servidor ordena por criação, descendente).
+  const columns = useMemo<DenseColumn<ProcessListItem>[]>(() => [
     {
       key: "vehicle",
       header: "Identificação",
@@ -156,11 +160,19 @@ export function ProcessosPage() {
         </div>
       ),
     },
-  ];
+  ], [yardNameById]);
 
-  const dense = useDenseList<ProcessListItem>({ items, columns, filter: filterAdapter, defaultSort: { key: "enteredAt", dir: "desc" } });
+  const sortedItems = useMemo(() => sortItems(items, columns, sort), [items, columns, sort]);
 
-  const hasAnyFilter = dense.hasActiveFilters || serverSearch.trim().length > 0 || queueFilter !== "all" || statusFilter !== "all" || yardFilter.length > 0;
+  const toggleSort = useCallback((key: string) => {
+    setSort((current) => (current && current.key === key && current.dir === "asc" ? { key, dir: "desc" } : { key, dir: "asc" }));
+  }, []);
+
+  const totalPages = Math.max(1, Math.ceil(pagination.total / pageSize));
+  const pageStart = pagination.total === 0 ? 0 : (page - 1) * pageSize + 1;
+  const pageEnd = Math.min(page * pageSize, pagination.total);
+
+  const hasAnyFilter = serverSearch.trim().length > 0 || queueFilter !== "all" || statusFilter !== "all" || yardFilter.length > 0;
 
   return (
     <section className="page-stack work-orders-page">
@@ -219,33 +231,35 @@ export function ProcessosPage() {
         title="Processos"
         action={
           <span style={countStyle}>
-            {dense.total} registro(s)
-            {pagination.total > items.length ? ` · janela: primeiros ${items.length} de ${pagination.total}` : ""}
+            {pagination.total} registro(s)
           </span>
         }
       >
         {loading && items.length === 0 ? <Skeleton lines={5} /> : null}
 
-        {!loading && !error && dense.total === 0 ? (
+        {!loading && !error && pagination.total === 0 ? (
           <EmptyState
             title="Nenhum processo de custódia"
             detail={hasAnyFilter ? "Ajuste a busca, a situação ou o pátio para encontrar processos." : "Os processos nascem da solicitação de remoção da autoridade. Você também pode registrar um processo manualmente."}
           />
         ) : null}
 
-        {!error && dense.total > 0 ? (
+        {!error && pagination.total > 0 ? (
           <>
-            <DenseTable rows={dense.visibleItems} keyForRow={(process) => process.id} columns={columns} sort={dense.sort} onSort={dense.toggleSort} />
+            <DenseTable rows={sortedItems} keyForRow={(process) => process.id} columns={columns} sort={sort} onSort={toggleSort} />
             <DenseListPagination
-              page={dense.page}
-              pageSize={dense.pageSize}
-              pageSizeOptions={dense.pageSizeOptions}
-              total={dense.total}
-              totalPages={dense.totalPages}
-              pageStart={dense.pageStart}
-              pageEnd={dense.pageEnd}
-              onPageChange={dense.setPage}
-              onPageSizeChange={dense.setPageSize}
+              page={page}
+              pageSize={pageSize}
+              pageSizeOptions={PAGE_SIZE_OPTIONS}
+              total={pagination.total}
+              totalPages={totalPages}
+              pageStart={pageStart}
+              pageEnd={pageEnd}
+              onPageChange={setPage}
+              onPageSizeChange={(size) => {
+                setPageSize(size);
+                setPage(1);
+              }}
             />
           </>
         ) : null}

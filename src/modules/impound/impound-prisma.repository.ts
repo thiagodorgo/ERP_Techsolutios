@@ -871,7 +871,25 @@ export async function createPrismaImpoundRepository(): Promise<RlsPrismaImpoundR
 
 function buildWhere(input: ListImpoundProcessInput): Prisma.ImpoundProcessWhereInput {
   const search = input.search?.trim();
+  const normalizedPlate = search ? normalizePlateKey(search) : undefined;
   const enteredAt = buildEnteredAtRange(input);
+
+  let searchOr: Prisma.ImpoundProcessWhereInput[] | undefined;
+  if (search) {
+    searchOr = [
+      { vehicle_plate: { contains: search, mode: "insensitive" } },
+      { vehicle_chassis: { contains: search, mode: "insensitive" } },
+      { vehicle_renavam: { contains: search, mode: "insensitive" } },
+      { vehicle_brand: { contains: search, mode: "insensitive" } },
+      { vehicle_model: { contains: search, mode: "insensitive" } },
+      { vehicle_color: { contains: search, mode: "insensitive" } },
+      { origin_authority: { contains: search, mode: "insensitive" } },
+    ];
+    if (normalizedPlate && normalizedPlate !== search) {
+      searchOr.push({ vehicle_plate: { contains: normalizedPlate, mode: "insensitive" } });
+    }
+  }
+
   return {
     tenant_id: input.tenantId,
     ...(input.statuses !== undefined ? { status: { in: [...input.statuses] } } : {}),
@@ -879,18 +897,7 @@ function buildWhere(input: ListImpoundProcessInput): Prisma.ImpoundProcessWhereI
     ...(input.profileId !== undefined ? { profile_id: input.profileId } : {}),
     ...(input.plate !== undefined ? { vehicle_plate: input.plate } : {}),
     ...(input.authority !== undefined ? { origin_authority: { contains: input.authority, mode: "insensitive" } } : {}),
-    ...(search
-      ? {
-          OR: [
-            { vehicle_plate: { contains: search, mode: "insensitive" } },
-            { vehicle_chassis: { contains: search, mode: "insensitive" } },
-            { vehicle_renavam: { contains: search, mode: "insensitive" } },
-            { vehicle_brand: { contains: search, mode: "insensitive" } },
-            { vehicle_model: { contains: search, mode: "insensitive" } },
-            { vehicle_color: { contains: search, mode: "insensitive" } },
-          ],
-        }
-      : {}),
+    ...(searchOr ? { OR: searchOr } : {}),
     ...(enteredAt !== undefined ? { entered_at: enteredAt } : {}),
   };
 }
