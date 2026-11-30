@@ -157,6 +157,51 @@ test("service-catalog persiste service_type + requires_destination e o DTO retor
   }
 });
 
+test("B-LEG-M03-02: catálogo persiste franquia e teto quantitativos sem perder casas decimais", async () => {
+  process.env.CORE_SAAS_PERSISTENCE = "memory";
+  const { createMemoryServiceCatalogService, resetServiceCatalogRuntimeForTests, toServiceCatalogDto } = await import(
+    "../src/modules/service-catalog/index.js"
+  );
+  const service = createMemoryServiceCatalogService();
+  const manager = actor(randomUUID(), randomUUID(), ["manager"], [
+    "service_catalog:read",
+    "service_catalog:create",
+    "service_catalog:update",
+  ]);
+
+  try {
+    const created = await service.create(manager, {
+      name: "Diaria de patio",
+      free_allowance: "2.500001",
+      quantity_cap: 30,
+    });
+    assert.equal(created.freeAllowance, 2.500001);
+    assert.equal(created.quantityCap, 30);
+
+    const dto = toServiceCatalogDto(created);
+    assert.equal(dto.freeAllowance, 2.500001);
+    assert.equal(dto.quantityCap, 30);
+
+    const updated = await service.update(manager, created.id, {
+      free_allowance: 3,
+      quantity_cap: "45.25",
+    });
+    assert.equal(updated.freeAllowance, 3);
+    assert.equal(updated.quantityCap, 45.25);
+
+    await assert.rejects(
+      () => service.create(manager, { name: "Franquia invalida", free_allowance: -1 }),
+      /freeAllowance must be a number greater than or equal to zero/,
+    );
+    await assert.rejects(
+      () => service.create(manager, { name: "Teto invalido", quantity_cap: Number.POSITIVE_INFINITY }),
+      /quantityCap must be a number greater than or equal to zero/,
+    );
+  } finally {
+    resetServiceCatalogRuntimeForTests();
+  }
+});
+
 function actor(
   tenantId: string,
   userId: string,
