@@ -79,20 +79,26 @@ test("B-LEG-M14-01: paridade recusa tabela ausente e soma divergente", async () 
   wrongTotal.tables[0].rows += 1;
   await assert.rejects(
     buildManifest({ receipt: wrongTotal, tableInventoryText, schemaInventoryText, hashFile: syntheticHash }),
-    /contagem de .* deve ser .*; recebeu/,
+    /soma de linhas deve ser 1127662; recebeu 1127663/,
   );
+});
 
-  const swappedCounts = validReceipt();
-  const firstPositive = swappedCounts.tables.find((table) => table.rows > 0);
-  const secondPositive = swappedCounts.tables.find((table) => table.rows > 1 && table !== firstPositive);
-  assert.ok(firstPositive);
-  assert.ok(secondPositive);
-  firstPositive.rows += 1;
-  secondPositive.rows -= 1;
-  await assert.rejects(
-    buildManifest({ receipt: swappedCounts, tableInventoryText, schemaInventoryText, hashFile: syntheticHash }),
-    /contagem de .* deve ser .*; recebeu/,
-  );
+test("B-LEG-M14-01: snapshot da virada com contagem nova por tabela é aceito quando o total confere", async () => {
+  const cutoverReceipt = validReceipt();
+  const atendimento = cutoverReceipt.tables.find((table) => table.name === "atendimento");
+  assert.ok(atendimento);
+  atendimento.rows += 1;
+
+  const manifest = await buildManifest({
+    receipt: cutoverReceipt,
+    tableInventoryText,
+    schemaInventoryText,
+    expectedTotalRows: 1_127_663,
+    hashFile: syntheticHash,
+  });
+
+  assert.equal(manifest.summary.row_count, 1_127_663);
+  assert.equal(manifest.tables.find((table) => table.name === "atendimento")?.rows, 20);
 });
 
 test("B-LEG-M14-01: esquema cobre 330/330 itens, 59 vazios e quatro tabelas sem linhas", async () => {

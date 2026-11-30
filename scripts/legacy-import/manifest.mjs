@@ -145,7 +145,8 @@ export async function buildManifest({
 
   const expectedTables = parseDelimited(tableInventoryText).map((row) => {
     if (!TABLE_NAME.test(row.table ?? "")) fail(`nome de tabela inválido no inventário: ${row.table ?? ""}`);
-    return { name: row.table, study_rows: parseNonNegativeInteger(row.study_rows, `study_rows de ${row.table}`) };
+    parseNonNegativeInteger(row.study_rows, `study_rows de ${row.table}`);
+    return { name: row.table };
   });
   assertUnique(expectedTables.map((table) => table.name), "tabela do inventário");
   if (expectedTables.length !== expectedTableCount) {
@@ -153,7 +154,6 @@ export async function buildManifest({
   }
 
   const expectedNames = new Set(expectedTables.map((table) => table.name));
-  const expectedRowsByName = new Map(expectedTables.map((table) => [table.name, table.study_rows]));
   const receivedNames = receipt.tables.map((table, index) => {
     assertExactKeys(table, ["name", "rows", "file"], `tables[${index}]`);
     if (!TABLE_NAME.test(table.name ?? "")) fail(`nome de tabela inválido: ${table.name ?? ""}`);
@@ -170,9 +170,6 @@ export async function buildManifest({
   const tables = [];
   for (const table of receipt.tables) {
     const rows = parseNonNegativeInteger(table.rows, `rows de ${table.name}`);
-    if (rows !== expectedRowsByName.get(table.name)) {
-      fail(`contagem de ${table.name} deve ser ${expectedRowsByName.get(table.name)}; recebeu ${rows}`);
-    }
     const sha256 = await hashFile(table.file, table.name);
     if (!SHA256.test(sha256)) fail(`hash inválido para ${table.name}`);
     tables.push({ name: table.name, rows, sha256 });

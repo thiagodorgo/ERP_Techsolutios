@@ -1,6 +1,6 @@
 # Contrato de recebimento do legado
 
-Bloco: `B-LEG-M14-01`  
+Bloco: `B-LEG-M14-01`
 Versão: `legacy-receipt@2026-11-30.b-leg-m14-01`
 
 ## Estado e limite deste bloco
