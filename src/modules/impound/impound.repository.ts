@@ -228,12 +228,17 @@ export class InMemoryImpoundRepository implements ImpoundRepository {
   }
 
   async listProcesses(input: ListImpoundProcessInput): Promise<ListImpoundProcessResult> {
+    const search = input.search?.trim().toLowerCase();
+    const authority = input.authority?.trim().toLowerCase();
     const filtered = [...this.processes.values()]
       .filter((process) => process.tenantId === input.tenantId)
-      .filter((process) => input.status === undefined || process.status === input.status)
+      .filter((process) => input.statuses === undefined || (input.statuses as readonly string[]).includes(process.status))
       .filter((process) => input.yardId === undefined || process.yardId === input.yardId)
       .filter((process) => input.profileId === undefined || process.profileId === input.profileId)
       .filter((process) => input.plate === undefined || (process.vehiclePlate ?? "").toUpperCase() === input.plate.toUpperCase())
+      .filter((process) => search === undefined || matchesSearch(process, search))
+      .filter((process) => authority === undefined || (process.originAuthority ?? "").toLowerCase().includes(authority))
+      .filter((process) => matchesPeriod(process, input))
       .sort((left, right) => right.createdAt.getTime() - left.createdAt.getTime());
     return {
       items: filtered.slice(input.offset, input.offset + input.limit),
@@ -625,6 +630,12 @@ export class InMemoryImpoundRepository implements ImpoundRepository {
     this.profileRequiredSets.set(`${tenantId}:${profileId}`, sets);
   }
 
+  // B-LEG-M01-02 — test-only: insere um processo ARBITRÁRIO (status/enteredAt/createdAt) para exercitar a
+  // listagem de servidor (total, paginação, filtros, busca) sem dirigir a FSM inteira. Não é superfície de produto.
+  seedProcessForTests(process: ImpoundProcess): void {
+    this.processes.set(process.id, process);
+  }
+
   async findProfileRequiredSets(tenantId: string, profileId: string): Promise<readonly string[] | null> {
     return this.profileRequiredSets.get(`${tenantId}:${profileId}`) ?? null;
   }
@@ -699,3 +710,36 @@ type DailySuspensionRecord = {
   readonly endedAt?: Date;
   readonly reason: string;
 };
+
+// B-LEG-M01-02 — busca de servidor multi-campo (placa, chassi, RENAVAM, fabricante, modelo, cor).
+// Dependências futuras (docto de remoção bloco 03, proprietário M08) entram aqui quando os campos existirem.
+function matchesSearch(process: ImpoundProcess, search: string): boolean {
+  const fields = [
+    process.vehiclePlate,
+    process.vehicleChassis,
+    process.vehicleRenavam,
+    process.vehicleBrand,
+    process.vehicleModel,
+    process.vehicleColor,
+  ];
+  return fields.some((value) => value !== undefined && value.toLowerCase().includes(search));
+}
+
+// Filtro de período. "entry" filtra entered_at (inclusive; periodEnd = fim do dia UTC — aceite 009, dia 15
+// incluso). "exit" depende da data de saída (liberação, bloco 06) e ainda não filtra: ver diário.
+function matchesPeriod(process: ImpoundProcess, input: ListImpoundProcessInput): boolean {
+  if ((input.periodField ?? "entry") !== "entry") return true;
+  const value = process.enteredAt;
+  if (value === undefined) {
+    return input.periodStart === undefined && input.periodEnd === undefined;
+  }
+  if (input.periodStart !== undefined && value.getTime() < input.periodStart.getTime()) return false;
+  if (input.periodEnd !== undefined && value.getTime() > endOfDayUtc(input.periodEnd).getTime()) return false;
+  return true;
+}
+
+function endOfDayUtc(date: Date): Date {
+  const copy = new Date(date.getTime());
+  copy.setUTCHours(23, 59, 59, 999);
+  return copy;
+}

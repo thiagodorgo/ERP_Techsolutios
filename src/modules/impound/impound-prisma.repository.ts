@@ -870,13 +870,46 @@ export async function createPrismaImpoundRepository(): Promise<RlsPrismaImpoundR
 }
 
 function buildWhere(input: ListImpoundProcessInput): Prisma.ImpoundProcessWhereInput {
+  const search = input.search?.trim();
+  const enteredAt = buildEnteredAtRange(input);
   return {
     tenant_id: input.tenantId,
-    ...(input.status !== undefined ? { status: input.status } : {}),
+    ...(input.statuses !== undefined ? { status: { in: [...input.statuses] } } : {}),
     ...(input.yardId !== undefined ? { yard_id: input.yardId } : {}),
     ...(input.profileId !== undefined ? { profile_id: input.profileId } : {}),
     ...(input.plate !== undefined ? { vehicle_plate: input.plate } : {}),
+    ...(input.authority !== undefined ? { origin_authority: { contains: input.authority, mode: "insensitive" } } : {}),
+    ...(search
+      ? {
+          OR: [
+            { vehicle_plate: { contains: search, mode: "insensitive" } },
+            { vehicle_chassis: { contains: search, mode: "insensitive" } },
+            { vehicle_renavam: { contains: search, mode: "insensitive" } },
+            { vehicle_brand: { contains: search, mode: "insensitive" } },
+            { vehicle_model: { contains: search, mode: "insensitive" } },
+            { vehicle_color: { contains: search, mode: "insensitive" } },
+          ],
+        }
+      : {}),
+    ...(enteredAt !== undefined ? { entered_at: enteredAt } : {}),
   };
+}
+
+// B-LEG-M01-02 — filtro de período. "entry" filtra entered_at (periodEnd = fim do dia UTC incluso).
+// "exit" depende da data de saída (liberação, bloco 06) e não filtra ainda — ver diário.
+function buildEnteredAtRange(input: ListImpoundProcessInput): Prisma.ImpoundProcessWhereInput["entered_at"] {
+  if ((input.periodField ?? "entry") !== "entry") return undefined;
+  if (input.periodStart === undefined && input.periodEnd === undefined) return undefined;
+  return {
+    ...(input.periodStart !== undefined ? { gte: input.periodStart } : {}),
+    ...(input.periodEnd !== undefined ? { lte: endOfDayUtc(input.periodEnd) } : {}),
+  };
+}
+
+function endOfDayUtc(date: Date): Date {
+  const copy = new Date(date.getTime());
+  copy.setUTCHours(23, 59, 59, 999);
+  return copy;
 }
 
 type ProcessRecord = {

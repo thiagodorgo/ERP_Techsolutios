@@ -1,8 +1,12 @@
 import {
   CUSTODY_EVENT_TYPES,
+  IMPOUND_PERIOD_FIELDS,
+  IMPOUND_QUEUES,
   IMPOUND_STATUSES,
   ImpoundError,
   type CustodyEventType,
+  type ImpoundPeriodField,
+  type ImpoundQueue,
   type ImpoundStatus,
 } from "./impound.types.js";
 
@@ -157,4 +161,42 @@ export function parseOffset(value: unknown): number {
     throw new ImpoundError(400, "IMPOUND_FILTER_INVALID", "invalid_offset", "offset must be greater than or equal to zero.");
   }
   return parsed;
+}
+
+// B-LEG-M01-02 — parsers dos filtros de servidor da lista (fila, período, busca multi-campo).
+export function parseOptionalQueue(value: unknown): ImpoundQueue | undefined {
+  const normalized = optionalString(value);
+  if (normalized === undefined) return undefined;
+  const queue = normalized.toLowerCase();
+  if (!(IMPOUND_QUEUES as readonly string[]).includes(queue)) {
+    throw new ImpoundError(400, "IMPOUND_FILTER_INVALID", "invalid_queue", `queue must be one of: ${IMPOUND_QUEUES.join(", ")}.`);
+  }
+  return queue as ImpoundQueue;
+}
+
+export function parsePeriodField(value: unknown): ImpoundPeriodField {
+  const normalized = optionalString(value);
+  if (normalized === undefined) return "entry";
+  const field = normalized.toLowerCase();
+  if (!(IMPOUND_PERIOD_FIELDS as readonly string[]).includes(field)) {
+    throw new ImpoundError(400, "IMPOUND_FILTER_INVALID", "invalid_period_field", `period_field must be one of: ${IMPOUND_PERIOD_FIELDS.join(", ")}.`);
+  }
+  return field as ImpoundPeriodField;
+}
+
+// Aceita "YYYY-MM-DD" (meia-noite UTC) ou ISO completo. Data-only = início do dia UTC; o repositório
+// fecha o fim do dia no periodEnd (fim do dia incluso, aceite 009 do bloco).
+export function parseOptionalDate(value: unknown, field: string): Date | undefined {
+  const normalized = optionalString(value);
+  if (normalized === undefined) return undefined;
+  const date = new Date(normalized);
+  if (Number.isNaN(date.getTime())) {
+    throw new ImpoundError(400, "IMPOUND_FILTER_INVALID", "invalid_date", `${field} must be a valid date.`);
+  }
+  return date;
+}
+
+// Busca de servidor: string livre (o repositório aplica contains case-insensitive nos campos do bem).
+export function parseSearch(value: unknown): string | undefined {
+  return optionalString(value, 160);
 }

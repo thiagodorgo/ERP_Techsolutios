@@ -174,12 +174,32 @@ export type UpdateImpoundProcessInput = {
   readonly updatedBy?: string;
 };
 
+// B-LEG-M01-02 — filas da tela principal do velho (mesma grade, conjuntos de estados distintos). A fila
+// "em pátio" = custódia ativa + recepção + bloqueio + leilão (equivalente ao modo A do velho); "liberados"
+// = liberado (modo B). As filas R/O (outro destino/oficial de justiça) nascem no B-LEG-M01-01.
+export const IMPOUND_QUEUES = ["in_yard", "released"] as const;
+export type ImpoundQueue = (typeof IMPOUND_QUEUES)[number];
+
+// Filtro de período: "entry" usa a data de entrada (default, filas de pátio); "exit" usa a data de saída
+// (filas de saída — a data de saída nasce com a liberação, bloco 06; ver diário do B-LEG-M01-02).
+export const IMPOUND_PERIOD_FIELDS = ["entry", "exit"] as const;
+export type ImpoundPeriodField = (typeof IMPOUND_PERIOD_FIELDS)[number];
+
 export type ListImpoundProcessInput = {
   readonly tenantId: string;
-  readonly status?: ImpoundStatus;
+  // Conjunto de estados expandido: vem do parâmetro `status` (1 estado) OU `queue` (conjunto de fila).
+  readonly statuses?: readonly ImpoundStatus[];
   readonly yardId?: string;
   readonly profileId?: string;
   readonly plate?: string;
+  // Busca de servidor multi-campo (placa normalizada, chassi, RENAVAM, fabricante, modelo, cor).
+  readonly search?: string;
+  // Filtro de período. periodStart/periodEnd inclusive (periodEnd = fim do dia).
+  readonly periodStart?: Date;
+  readonly periodEnd?: Date;
+  readonly periodField?: ImpoundPeriodField;
+  // Filtro por autoridade solicitante.
+  readonly authority?: string;
   readonly limit: number;
   readonly offset: number;
 };

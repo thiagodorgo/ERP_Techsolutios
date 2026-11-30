@@ -45,6 +45,14 @@ export type SignatureStatus = "SIGNED" | "REFUSED" | "ABSENT";
 export type ProcessListItem = {
   readonly id: string;
   readonly vehiclePlate: string | null;
+  // B-LEG-M01-02 — colunas do velho. Chassi/fabricante/modelo/cor já existem no backend; lacre e docto de
+  // remoção são colunas PREPARADAS (null) — o dado nasce aditivamente nos blocos 01/03/04.
+  readonly vehicleChassis: string | null;
+  readonly vehicleBrand: string | null;
+  readonly vehicleModel: string | null;
+  readonly vehicleColor: string | null;
+  readonly seal: string | null;
+  readonly removalDocumentNumber: string | null;
   readonly vehicleUnidentified: boolean;
   readonly yardId: string | null;
   readonly profileId: string;
@@ -153,11 +161,20 @@ export type ProcessesData = {
 // Filtro de estado da dense-list ("all" ou um dos 14 estados). Vocabulário PT-BR vem do backend em statusLabel.
 export type ProcessStatusFilter = "all" | ImpoundStatus;
 
+export type ImpoundQueueFilter = "all" | "in_yard" | "released";
+
 export type ProcessesFilters = {
   readonly status: ProcessStatusFilter;
   readonly yardId: string;
   readonly plate: string;
   readonly limit?: number;
+  // B-LEG-M01-02 — filtros de servidor (busca multi-campo, fila, período, autoridade, paginação).
+  readonly search?: string;
+  readonly queue?: ImpoundQueueFilter;
+  readonly authority?: string;
+  readonly periodStart?: string;
+  readonly periodEnd?: string;
+  readonly offset?: number;
 };
 
 export type ProcessesApiContext = {

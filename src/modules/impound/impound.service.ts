@@ -23,6 +23,7 @@ import type {
   CustodyEvent,
   ImpoundActorContext,
   ImpoundProcess,
+  ImpoundQueue,
   ImpoundStatus,
   ListImpoundProcessResult,
 } from "./impound.types.js";
@@ -35,11 +36,15 @@ import {
   optionalString,
   parseLimit,
   parseOffset,
+  parseOptionalDate,
+  parseOptionalQueue,
   parseOptionalReason,
   parseOptionalStatus,
   parseOptionalUuid,
+  parsePeriodField,
   parsePlate,
   parseRequiredUuid,
+  parseSearch,
   parseStatus,
   readOptionalBoolean,
 } from "./impound.validators.js";
@@ -53,6 +58,17 @@ export type InspectionView = {
 
 type RawRecord = Record<string, unknown>;
 
+// B-LEG-M01-02 — expansão de fila → conjunto de estados. "em pátio" = custódia ativa + recepção + bloqueio +
+// leilão (espelha o modo A do velho). "liberados" = liberado (definitivo ou para reparo).
+function statusesForQueue(queue: ImpoundQueue): readonly ImpoundStatus[] {
+  switch (queue) {
+    case "in_yard":
+      return ["ACTIVE_CUSTODY", "RECEPTION", "JUDICIAL_HOLD", "AUCTION_ELIGIBLE", "AUCTION_PREP", "LOTTED", "AUCTIONED", "AUCTION_CLOSED"];
+    case "released":
+      return ["RELEASED", "RELEASED_FOR_REPAIR"];
+  }
+}
+
 export class ImpoundService {
   // occupancy é OPCIONAL: em PR-05 assignSpot é exercitado por teste com o OccupancyService de memória; o wire
   // HTTP (autoridade/impound dirige a alocação) é PR-06.
@@ -62,12 +78,20 @@ export class ImpoundService {
   ) {}
 
   async list(actor: ImpoundActorContext, query: RawRecord): Promise<ListImpoundProcessResult> {
+    const queue = parseOptionalQueue(query.queue);
+    const status = parseOptionalStatus(query.status);
+    const statuses = queue ? statusesForQueue(queue) : status ? [status] : undefined;
     return this.repository.listProcesses({
       tenantId: actor.tenantId,
-      status: parseOptionalStatus(query.status),
+      statuses,
       yardId: parseOptionalUuid(query.yard_id ?? query.yardId, "yardId"),
       profileId: parseOptionalUuid(query.profile_id ?? query.profileId, "profileId"),
       plate: parsePlate(query.plate ?? query.vehicle_plate),
+      search: parseSearch(query.search ?? query.q),
+      authority: optionalString(query.authority ?? query.origin_authority),
+      periodStart: parseOptionalDate(query.period_start ?? query.periodStart, "periodStart"),
+      periodEnd: parseOptionalDate(query.period_end ?? query.periodEnd, "periodEnd"),
+      periodField: parsePeriodField(query.period_field ?? query.periodField),
       limit: parseLimit(query.limit),
       offset: parseOffset(query.offset),
     });

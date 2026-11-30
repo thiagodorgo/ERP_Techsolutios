@@ -3,7 +3,7 @@ import type { CSSProperties } from "react";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { Link } from "react-router-dom";
 
-import type { DenseColumn, DenseListStatusFilter } from "../../../../components/dense-list";
+import type { DenseColumn } from "../../../../components/dense-list";
 import { DenseListPagination, DenseTable, DENSE_LIST_FETCH_LIMIT, useDenseList } from "../../../../components/dense-list";
 import { Alert, Button, Card, EmptyState, SearchBar, Select, Skeleton } from "../../../../components/ui";
 import { useAutoRefresh } from "../../../../hooks/useAutoRefresh";
@@ -14,15 +14,14 @@ import { listYardsFromApi } from "../../yards/yards.service";
 import type { YardItem } from "../../yards/yards.types";
 import { NovoProcessoModal } from "../components/NovoProcessoModal";
 import { ProcessStatusChip } from "../components/ProcessStatusChip";
-import { filterProcesses, formatDate, getVehicleLabel, STATUS_OPTIONS } from "../processes.adapter";
-import type { ProcessListItem, ProcessesFilters, ProcessStatusFilter } from "../processes.types";
+import { formatDate, getVehicleLabel, STATUS_OPTIONS } from "../processes.adapter";
+import type { ImpoundQueueFilter, ProcessListItem, ProcessesFilters, ProcessStatusFilter } from "../processes.types";
 import { useProcesses } from "../useProcesses";
 
-// Ω5P PR-08a — Processos de custódia (dense-list ligada a GET /api/v1/impound-processes). Carrega a janela (limit)
-// uma vez; filtros de estado/pátio/placa são client-side (padrão dos cadastros irmãos). Backend é a autoridade
-// de RBAC (403 real); a criação manual mínima é gated por impound:create.
-const STABLE_FILTERS: ProcessesFilters = { status: "all", yardId: "", plate: "", limit: DENSE_LIST_FETCH_LIMIT };
-
+// Ω5P PR-08a — Processos de custódia (dense-list ligada a GET /api/v1/impound-processes). B-LEG-M01-02: a
+// busca multi-campo, a fila, a situação e o pátio vão para o SERVIDOR (total real); a dense-list ordena e
+// pagina client-side sobre a janela carregada (DENSE_LIST_FETCH_LIMIT). Backend é a autoridade de RBAC (403 real);
+// a criação manual mínima é gated por impound:create.
 const filterRowStyle: CSSProperties = { display: "flex", alignItems: "flex-end", gap: "var(--space-8)", flexWrap: "wrap" };
 const countStyle: CSSProperties = { fontSize: "var(--text-sm)", color: "var(--text-secondary)", fontWeight: 700 };
 const mutedStyle: CSSProperties = { color: "var(--text-secondary)" };
@@ -31,13 +30,22 @@ export function ProcessosPage() {
   const { session } = useAuth();
   const { activeContext } = useTenantContext();
   const { can } = usePermissions();
-  const { items, pagination, loading, error, refresh } = useProcesses(STABLE_FILTERS);
-  useAutoRefresh(refresh, { enabled: Boolean(activeContext) });
-
-  const [yards, setYards] = useState<YardItem[]>([]);
+  const [serverSearch, setServerSearch] = useState("");
+  const [queueFilter, setQueueFilter] = useState<ImpoundQueueFilter>("all");
   const [statusFilter, setStatusFilter] = useState<ProcessStatusFilter>("all");
   const [yardFilter, setYardFilter] = useState("");
   const [modalOpen, setModalOpen] = useState(false);
+
+  // B-LEG-M01-02 — filtros vão para o servidor (busca multi-campo, fila, situação, pátio). A dense-list fica
+  // responsável por ordenação/paginação client-side sobre a janela carregada (DENSE_LIST_FETCH_LIMIT).
+  const filters = useMemo<ProcessesFilters>(
+    () => ({ status: statusFilter, yardId: yardFilter, plate: "", queue: queueFilter, search: serverSearch, limit: DENSE_LIST_FETCH_LIMIT }),
+    [statusFilter, yardFilter, queueFilter, serverSearch],
+  );
+  const { items, pagination, loading, error, refresh } = useProcesses(filters);
+  useAutoRefresh(refresh, { enabled: Boolean(activeContext) });
+
+  const [yards, setYards] = useState<YardItem[]>([]);
 
   const canCreate = can("impound:create");
 
@@ -67,13 +75,8 @@ export function ProcessosPage() {
 
   // A dense-list controla busca (placa)+ordenação+paginação; a situação (14 estados) e o pátio são filtros próprios
   // — o vocabulário "all/active/inactive" da dense-list não cobre os estados de custódia. isActive é ignorado aqui.
-  const filterAdapter = useCallback(
-    (rows: readonly ProcessListItem[], filters: { search: string; isActive: DenseListStatusFilter }) => {
-      void filters.isActive;
-      return filterProcesses(rows, { plate: filters.search, status: statusFilter, yardId: yardFilter });
-    },
-    [statusFilter, yardFilter],
-  );
+  // Filtros de situação/pátio/busca/fila já foram aplicados no SERVIDOR — a dense-list só ordena/pagina.
+  const filterAdapter = useCallback((rows: readonly ProcessListItem[]): ProcessListItem[] => [...rows], []);
 
   const columns: DenseColumn<ProcessListItem>[] = [
     {
@@ -86,6 +89,35 @@ export function ProcessosPage() {
           <strong>{getVehicleLabel(process)}</strong>
         </Link>
       ),
+    },
+    {
+      key: "brand",
+      header: "Fabricante",
+      sortable: true,
+      sortValue: (process) => process.vehicleBrand ?? "",
+      render: (process) => process.vehicleBrand || <span style={mutedStyle}>—</span>,
+    },
+    {
+      key: "model",
+      header: "Modelo",
+      sortable: true,
+      sortValue: (process) => process.vehicleModel ?? "",
+      render: (process) => process.vehicleModel || <span style={mutedStyle}>—</span>,
+    },
+    {
+      key: "color",
+      header: "Cor",
+      render: (process) => process.vehicleColor || <span style={mutedStyle}>—</span>,
+    },
+    {
+      key: "seal",
+      header: "Lacre",
+      render: (process) => process.seal || <span style={mutedStyle}>—</span>,
+    },
+    {
+      key: "removalDocument",
+      header: "Docto de remoção",
+      render: (process) => process.removalDocumentNumber || <span style={mutedStyle}>—</span>,
     },
     {
       key: "status",
@@ -128,7 +160,7 @@ export function ProcessosPage() {
 
   const dense = useDenseList<ProcessListItem>({ items, columns, filter: filterAdapter, defaultSort: { key: "enteredAt", dir: "desc" } });
 
-  const hasAnyFilter = dense.hasActiveFilters || statusFilter !== "all" || yardFilter.length > 0;
+  const hasAnyFilter = dense.hasActiveFilters || serverSearch.trim().length > 0 || queueFilter !== "all" || statusFilter !== "all" || yardFilter.length > 0;
 
   return (
     <section className="page-stack work-orders-page">
@@ -141,7 +173,7 @@ export function ProcessosPage() {
           <p>Veículos sob custódia da organização — situação, pátio, data de entrada e autoridade solicitante de cada processo.</p>
         </div>
         <div className="work-orders-actions">
-          <SearchBar value={dense.search} onChange={dense.setSearch} placeholder="Buscar por placa ou autoridade…" />
+          <SearchBar value={serverSearch} onChange={setServerSearch} placeholder="Buscar por placa, chassi, RENAVAM, fabricante, modelo ou cor…" />
           {canCreate ? (
             <Button type="button" onClick={() => setModalOpen(true)}>
               <Plus size={16} aria-hidden /> Novo processo
@@ -160,6 +192,11 @@ export function ProcessosPage() {
       ) : null}
 
       <div style={filterRowStyle}>
+        <Select label="Fila" value={queueFilter} onChange={(event) => setQueueFilter(event.target.value as ImpoundQueueFilter)}>
+          <option value="all">Todas as filas</option>
+          <option value="in_yard">Em pátio</option>
+          <option value="released">Liberados</option>
+        </Select>
         <Select label="Situação" value={statusFilter} onChange={(event) => setStatusFilter(event.target.value as ProcessStatusFilter)}>
           <option value="all">Todas as situações</option>
           {STATUS_OPTIONS.map((option) => (

@@ -87,6 +87,14 @@ export function toImpoundProcessListDto(result: ListImpoundProcessResult) {
     items: result.items.map((process) => ({
       id: process.id,
       vehiclePlate: process.vehiclePlate ?? null,
+      // B-LEG-M01-02 — colunas do velho. Fabricante/modelo/cor/chassi já existem no processo; lacre e docto de
+      // remoção são colunas PREPARADAS (null) — o dado nasce aditivamente nos blocos 01/03/04 (ver diário).
+      vehicleChassis: process.vehicleChassis ?? null,
+      vehicleBrand: process.vehicleBrand ?? null,
+      vehicleModel: process.vehicleModel ?? null,
+      vehicleColor: process.vehicleColor ?? null,
+      seal: null,
+      removalDocumentNumber: null,
       vehicleUnidentified: process.vehicleUnidentified,
       yardId: process.yardId ?? null,
       profileId: process.profileId,
