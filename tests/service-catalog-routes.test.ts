@@ -16,6 +16,8 @@ test("POST /service-catalog cria servico e retorna 201 com objeto completo", asy
         category: "guincho",
         estimated_duration_minutes: 90,
         base_price: 350.5,
+        free_allowance: 2.5,
+        quantity_cap: 30,
         status: "available",
       },
     });
@@ -25,6 +27,8 @@ test("POST /service-catalog cria servico e retorna 201 com objeto completo", asy
     assert.equal(created.body.data.category, "guincho");
     assert.equal(created.body.data.estimatedDurationMinutes, 90);
     assert.equal(created.body.data.basePrice, 350.5);
+    assert.equal(created.body.data.freeAllowance, 2.5);
+    assert.equal(created.body.data.quantityCap, 30);
     assert.equal(created.body.data.status, "available");
     assert.equal(created.body.data.isActive, true);
     assert.equal(created.body.data.tenant_id, undefined);
@@ -65,6 +69,8 @@ test("POST /service-catalog sem status usa 'active' por padrao e campos opcionai
     assert.equal(created.body.data.category, null);
     assert.equal(created.body.data.estimatedDurationMinutes, null);
     assert.equal(created.body.data.basePrice, null);
+    assert.equal(created.body.data.freeAllowance, null);
+    assert.equal(created.body.data.quantityCap, null);
   });
 });
 

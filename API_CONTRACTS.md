@@ -925,7 +925,7 @@ Fontes: `customers/`, `vehicles/`, `suppliers/`, `service-catalog/`, `price-tabl
 | GET/POST/GET:id/PATCH:id | `/customers` | `customers:read`/`create`/`update` | Clientes (+ CRUD padrão). |
 | GET/POST/GET:id/PATCH:id | `/vehicles` | `vehicles:read`/`create`/`update` | Veículos (+ CRUD padrão). |
 | GET/POST/GET:id/PATCH:id | `/suppliers` | `suppliers:read`/`create`/`update` | Fornecedores (+ CRUD padrão). |
-| GET/POST/GET:id/PATCH:id | `/service-catalog` | `service_catalog:read`/`create`/`update` | Catálogo de serviços (+ CRUD padrão). |
+| GET/POST/GET:id/PATCH:id | `/service-catalog` | `service_catalog:read`/`create`/`update` | Catálogo de serviços (+ CRUD padrão). `freeAllowance`/`free_allowance` e `quantityCap`/`quantity_cap` são quantidades opcionais não negativas, com até 6 casas; a resposta usa camelCase. Zero em `quantityCap` significa sem limite. |
 | GET/POST/GET:id/PATCH:id | `/price-tables` | `price_tables:read`/`create`/`update` | Tabelas de preço (+ CRUD padrão). |
 | GET/POST/GET:id/PATCH:id | `/service-quotes` | `service_quotes:read`/`create`/`update` | Orçamentos. |
 | PATCH | `/service-quotes/:id/status` | `service_quotes:update` | Muda status do orçamento. |
@@ -1219,7 +1219,7 @@ o estado atual não permite o salto.
 | GET/POST/GET/PATCH | `/yard-areas/:areaId` (+ `/spots`) · `/yard-spots/:spotId` | `yard:read`/`create`/`update` | Áreas e vagas do pátio. |
 | GET | `/jurisdiction-defaults` | `jurisdiction:read` | Defaults federais (prazos legais/diária/teto/checklist). |
 | GET/POST/GET:id/PATCH:id | `/jurisdiction-profiles` | `jurisdiction:read`/`create`/`update` | Perfis normativos (parametrização nacional). |
-| GET/POST/GET:id/PATCH:id | `/tariffs` | `tariffs:read`/`create`/`update` | Tabelas de tarifa (remoção/diária/adicionais). |
+| GET/POST/GET:id/PATCH:id | `/tariffs` | `tariffs:read`/`create`/`update` | Tabelas de tarifa (remoção/diária/adicionais). `billingMode`/`billing_mode` é opcional e normalizado para `DAILY`, `UNIT`, `DISTANCE`, `HOURLY` ou `AMOUNT`. |
 | GET/POST/GET:id/PATCH:id | `/impound-processes` | `impound:read`/`create`/`update` | Processo de custódia (núcleo). |
 | GET | `/impound-processes/:id/events` · `/verify` | `impound:read` | Eventos hash-chain / recomputa e verifica a cadeia (I2). |
 | POST | `/impound-processes/:id/transitions` | `impound:transition` | Salto da máquina de estados (I1–I3). |
