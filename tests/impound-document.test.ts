@@ -10,7 +10,12 @@ import {
   getMemoryImpoundDocumentRepositoryForTests,
   resetImpoundDocumentRuntimeForTests,
 } from "../src/modules/impound/impound.document.service.js";
-import { ImpoundDocumentError } from "../src/modules/impound/impound.document.types.js";
+import {
+  ImpoundDocumentError,
+  assertSafeDocumentPayload,
+  type AuctionDocumentSubject,
+  type ReleaseDocumentSubject,
+} from "../src/modules/impound/impound.document.types.js";
 import type { ImpoundActorContext } from "../src/modules/impound/impound.types.js";
 
 function actor(overrides: Partial<ImpoundActorContext> = {}): ImpoundActorContext {
@@ -27,8 +32,26 @@ function setup() {
   return { service: createMemoryImpoundDocumentService(), repository: getMemoryImpoundDocumentRepositoryForTests() };
 }
 
-function receiptPayload(recipient: string, value: string) {
-  return { recipientName: recipient, settledTotal: value, releasedAt: "2026-11-29T10:00:00.000Z" };
+// Retratos autoritativos que o servidor deriva (V1): o payload do ato formal NUNCA vem do cliente.
+const RELEASED_AT = "2026-11-29T10:00:00.000Z";
+
+function completedRelease(overrides: Partial<ReleaseDocumentSubject> = {}): ReleaseDocumentSubject {
+  return {
+    recipientName: "MARIA SOUZA",
+    releasedAt: new Date(RELEASED_AT),
+    settledTotal: "120.50",
+    ...overrides,
+  };
+}
+
+function effectiveSale(overrides: Partial<AuctionDocumentSubject> = {}): AuctionDocumentSubject {
+  return {
+    winnerRef: "ARR-001",
+    soldAmount: "1500.00",
+    roundNumber: 1,
+    saleNoteReference: "NOTA-LEILAO-1",
+    ...overrides,
+  };
 }
 
 // ── documentos versionados: fluxo feliz ─────────────────────────────────────────────────────────────
@@ -38,15 +61,17 @@ test("documento: cria v1, lista, lê e reimprime o retrato congelado", async () 
   const tenant = actor();
   const processId = randomUUID();
   repository.registerProcessForTests(tenant.tenantId, processId);
+  repository.registerCompletedReleaseForTests(tenant.tenantId, processId, completedRelease());
 
   const created = await service.createDocument(tenant, processId, {
     documentType: "RELEASE_RECEIPT",
     title: "Termo de liberação",
-    payload: receiptPayload("MARIA", "120.50"),
+    payload: { recipientName: "VALOR INJETADO PELO CLIENTE", settledTotal: "0.01" },
   });
   assert.equal(created.version, 1);
   assert.equal(created.reason, undefined);
-  assert.deepEqual(created.payload, receiptPayload("MARIA", "120.50"));
+  // O payload é o retrato DERIVADO do servidor — o corpo do cliente é ignorado.
+  assert.deepEqual(created.payload, { recipientName: "MARIA SOUZA", releasedAt: RELEASED_AT, settledTotal: "120.50" });
 
   const listed = await service.listDocuments(tenant, processId);
   assert.equal(listed.length, 1);
@@ -62,16 +87,16 @@ test("documento: nova versão registra motivo e preserva a versão anterior (rei
   const tenant = actor();
   const processId = randomUUID();
   repository.registerProcessForTests(tenant.tenantId, processId);
+  repository.registerCompletedReleaseForTests(tenant.tenantId, processId, completedRelease());
 
   const v1 = await service.createDocument(tenant, processId, {
     documentType: "RELEASE_RECEIPT",
     title: "Termo de liberação",
-    payload: receiptPayload("MARIA", "120.50"),
   });
 
   const v2 = await service.createDocumentVersion(tenant, processId, v1.documentId, {
     reason: "Correção do nome de quem retirou",
-    payload: receiptPayload("MARIA SOUZA", "120.50"),
+    payload: { recipientName: "VALOR INJETADO", settledTotal: "0.01" },
   });
   assert.equal(v2.version, 2);
   assert.equal(v2.documentId, v1.documentId);
@@ -80,8 +105,8 @@ test("documento: nova versão registra motivo e preserva a versão anterior (rei
   const versions = await service.listDocumentVersions(tenant, processId, v1.documentId);
   assert.deepEqual(versions.map((v) => v.version), [2, 1]);
   // Reimprimir a v1 traz exatamente o dado do momento da emissão — a v2 não reescreve a v1.
-  assert.deepEqual(versions.find((v) => v.version === 1)?.payload, receiptPayload("MARIA", "120.50"));
-  assert.deepEqual(versions.find((v) => v.version === 2)?.payload, receiptPayload("MARIA SOUZA", "120.50"));
+  assert.deepEqual(versions.find((v) => v.version === 1)?.payload, { recipientName: "MARIA SOUZA", releasedAt: RELEASED_AT, settledTotal: "120.50" });
+  assert.deepEqual(versions.find((v) => v.version === 2)?.payload, { recipientName: "MARIA SOUZA", releasedAt: RELEASED_AT, settledTotal: "120.50" });
 });
 
 test("documento: nova versão SEM motivo é recusada (400)", async () => {
@@ -89,15 +114,15 @@ test("documento: nova versão SEM motivo é recusada (400)", async () => {
   const tenant = actor();
   const processId = randomUUID();
   repository.registerProcessForTests(tenant.tenantId, processId);
+  repository.registerCompletedReleaseForTests(tenant.tenantId, processId, completedRelease());
 
   const v1 = await service.createDocument(tenant, processId, {
     documentType: "RELEASE_RECEIPT",
     title: "Termo de liberação",
-    payload: receiptPayload("MARIA", "120.50"),
   });
 
   await assert.rejects(
-    service.createDocumentVersion(tenant, processId, v1.documentId, { reason: "", payload: receiptPayload("MARIA", "120.50") }),
+    service.createDocumentVersion(tenant, processId, v1.documentId, { reason: "" }),
     (error: unknown) => (error as { statusCode?: number }).statusCode === 400,
   );
 });
@@ -107,18 +132,21 @@ test("documento: versões incrementam sem reescrever (1→2→3)", async () => {
   const tenant = actor();
   const processId = randomUUID();
   repository.registerProcessForTests(tenant.tenantId, processId);
+  repository.registerCompletedReleaseForTests(tenant.tenantId, processId, completedRelease());
 
   const v1 = await service.createDocument(tenant, processId, {
     documentType: "PAYMENT_RECEIPT",
     title: "Recibo de pagamento",
-    payload: { settledTotal: "100.00" },
   });
-  const v2 = await service.createDocumentVersion(tenant, processId, v1.documentId, { reason: "Ajuste de valor", payload: { settledTotal: "120.00" } });
-  const v3 = await service.createDocumentVersion(tenant, processId, v1.documentId, { reason: "Ajuste de data", payload: { settledTotal: "120.00", paidAt: "2026-11-30T00:00:00.000Z" } });
+  assert.deepEqual(v1.payload, { settledTotal: "120.50", paidAt: RELEASED_AT });
+
+  const v2 = await service.createDocumentVersion(tenant, processId, v1.documentId, { reason: "Ajuste de valor" });
+  const v3 = await service.createDocumentVersion(tenant, processId, v1.documentId, { reason: "Ajuste de data" });
 
   assert.deepEqual((await service.listDocumentVersions(tenant, processId, v1.documentId)).map((v) => v.version), [3, 2, 1]);
   assert.equal(v2.version, 2);
   assert.equal(v3.version, 3);
+  assert.deepEqual(v3.payload, { settledTotal: "120.50", paidAt: RELEASED_AT });
 });
 
 test("documento: cross-tenant não vaza (404)", async () => {
@@ -127,11 +155,11 @@ test("documento: cross-tenant não vaza (404)", async () => {
   const tenantB = actor();
   const processId = randomUUID();
   repository.registerProcessForTests(tenantA.tenantId, processId);
+  repository.registerCompletedReleaseForTests(tenantA.tenantId, processId, completedRelease());
 
   const created = await service.createDocument(tenantA, processId, {
     documentType: "RELEASE_RECEIPT",
     title: "Termo de liberação",
-    payload: receiptPayload("MARIA", "120.50"),
   });
 
   await assert.rejects(
@@ -144,29 +172,94 @@ test("documento: cross-tenant não vaza (404)", async () => {
   );
 });
 
-test("documento: payload com chave proibida é recusado (allowlist)", async () => {
+test("allowlist: chave proibida é recusada pelo assertSafeDocumentPayload", () => {
+  assert.throws(
+    () => assertSafeDocumentPayload({ recipientName: "MARIA", token: "secret" }),
+    (error: unknown) => error instanceof ImpoundDocumentError && error.statusCode === 400 && error.reason === "forbidden_payload_key",
+  );
+  assert.throws(
+    () => assertSafeDocumentPayload({ recipientName: "MARIA", nested: { storage_key: "x" } }),
+    (error: unknown) => error instanceof ImpoundDocumentError && error.statusCode === 400 && error.reason === "forbidden_payload_key",
+  );
+});
+
+// ── V1 — servidor é a autoridade do dado do ato formal ───────────────────────────────────────────────
+
+test("documento: termo de liberação SEM liberação COMPLETED é recusado (409 process_not_released)", async () => {
   const { service, repository } = setup();
   const tenant = actor();
   const processId = randomUUID();
   repository.registerProcessForTests(tenant.tenantId, processId);
 
   await assert.rejects(
-    service.createDocument(tenant, processId, {
-      documentType: "RELEASE_RECEIPT",
-      title: "Termo de liberação",
-      payload: { recipientName: "MARIA", token: "secret" },
-    }),
-    (error: unknown) => error instanceof ImpoundDocumentError && error.statusCode === 400 && error.reason === "forbidden_payload_key",
+    service.createDocument(tenant, processId, { documentType: "RELEASE_RECEIPT", title: "Termo de liberação" }),
+    (error: unknown) => error instanceof ImpoundDocumentError && error.statusCode === 409 && error.reason === "process_not_released",
   );
+});
+
+test("documento: recibo de pagamento SEM liberação quitada é recusado (409 process_not_settled)", async () => {
+  const { service, repository } = setup();
+  const tenant = actor();
+  const processId = randomUUID();
+  repository.registerProcessForTests(tenant.tenantId, processId);
 
   await assert.rejects(
-    service.createDocument(tenant, processId, {
-      documentType: "RELEASE_RECEIPT",
-      title: "Termo de liberação",
-      payload: { recipientName: "MARIA", nested: { storage_key: "x" } },
-    }),
-    (error: unknown) => error instanceof ImpoundDocumentError && error.statusCode === 400 && error.reason === "forbidden_payload_key",
+    service.createDocument(tenant, processId, { documentType: "PAYMENT_RECEIPT", title: "Recibo de pagamento" }),
+    (error: unknown) => error instanceof ImpoundDocumentError && error.statusCode === 409 && error.reason === "process_not_settled",
   );
+});
+
+test("documento: termo do arrematante SEM rodada SOLD é recusado (409 auction_not_sold)", async () => {
+  const { service, repository } = setup();
+  const tenant = actor();
+  const processId = randomUUID();
+  repository.registerProcessForTests(tenant.tenantId, processId);
+
+  await assert.rejects(
+    service.createDocument(tenant, processId, { documentType: "AUCTION_COMMITMENT_TERM", title: "Termo de compromisso do arrematante" }),
+    (error: unknown) => error instanceof ImpoundDocumentError && error.statusCode === 409 && error.reason === "auction_not_sold",
+  );
+});
+
+test("documento: termo do arrematante deriva winnerRef/soldAmount do servidor (cliente não injeta)", async () => {
+  const { service, repository } = setup();
+  const tenant = actor();
+  const processId = randomUUID();
+  repository.registerProcessForTests(tenant.tenantId, processId);
+  repository.registerEffectiveSaleForTests(tenant.tenantId, processId, effectiveSale());
+
+  const created = await service.createDocument(tenant, processId, {
+    documentType: "AUCTION_COMMITMENT_TERM",
+    title: "Termo de compromisso do arrematante",
+    payload: { winnerRef: "FALSO", soldAmount: "0.01" },
+  });
+
+  assert.deepEqual(created.payload, {
+    winnerRef: "ARR-001",
+    soldAmount: "1500.00",
+    roundNumber: 1,
+    saleNoteReference: "NOTA-LEILAO-1",
+  });
+});
+
+test("documento: correção de versão também deriva do servidor (cliente não injeta valor)", async () => {
+  const { service, repository } = setup();
+  const tenant = actor();
+  const processId = randomUUID();
+  repository.registerProcessForTests(tenant.tenantId, processId);
+  repository.registerCompletedReleaseForTests(tenant.tenantId, processId, completedRelease());
+
+  const v1 = await service.createDocument(tenant, processId, {
+    documentType: "PAYMENT_RECEIPT",
+    title: "Recibo de pagamento",
+  });
+
+  const v2 = await service.createDocumentVersion(tenant, processId, v1.documentId, {
+    reason: "Tentativa de injetar valor",
+    payload: { settledTotal: "0.01", paidAt: "1900-01-01T00:00:00.000Z" },
+  });
+
+  assert.deepEqual(v2.payload, { settledTotal: "120.50", paidAt: RELEASED_AT });
 });
 
 // ── Etiqueta QR assinada e opaca ─────────────────────────────────────────────────────────────────────
@@ -179,8 +272,10 @@ test("QR: emitir e resolver devolvem o processId do ator; código é opaco e ass
 
   const code = await service.issueQrCode(tenant, processId);
   assert.match(code, /^v1\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/);
-  // Opacidade: o código não carrega o processId cru, nem o tenant, nem chave proibida.
-  assert.ok(!code.includes(processId), "o código não expõe o processId cru");
+  // Opacidade: o código NÃO carrega placa/Renavam/nome/tenant/token. O processId é RECUPERÁVEL por
+  // base64url POR DESIGN (a resolução precisa dele) — UUID aleatório, não é segredo nem dado pessoal.
+  const payloadSegment = code.split(".")[1];
+  assert.equal(Buffer.from(payloadSegment, "base64url").toString("utf8"), processId);
   assert.ok(!code.includes(tenant.tenantId), "o código não expõe o tenant");
   assert.ok(!code.includes("token"), "o código não carrega token");
 

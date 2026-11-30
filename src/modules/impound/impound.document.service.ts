@@ -1,6 +1,13 @@
 import { env } from "../../config/env.js";
 import { InMemoryImpoundDocumentRepository, type ImpoundDocumentRepository } from "./impound.document.repository.js";
-import { ImpoundDocumentError, assertSafeDocumentPayload, isImpoundDocumentType, type ImpoundProcessDocument } from "./impound.document.types.js";
+import {
+  ImpoundDocumentError,
+  assertSafeDocumentPayload,
+  isImpoundDocumentType,
+  type DocumentPayload,
+  type ImpoundDocumentType,
+  type ImpoundProcessDocument,
+} from "./impound.document.types.js";
 import { deriveImpoundQrKey, signImpoundQrCode, verifyImpoundQrCode } from "./impound.qr-code.js";
 import type { ImpoundActorContext } from "./impound.types.js";
 import { assertNonEmptyString, parseRequiredUuid } from "./impound.validators.js";
@@ -36,7 +43,9 @@ export class ImpoundDocumentService {
     const validProcessId = await this.requireProcess(actor, processId);
     const documentType = parseDocumentType(body.documentType);
     const title = assertNonEmptyString(body.title, "title", 200);
-    const payload = assertSafeDocumentPayload(body.payload);
+    // V1 — o servidor é a autoridade do dado do ato formal: o payload é DERIVADO do estado do processo
+    // (liberação COMPLETED / rodada SOLD efetiva), nunca do corpo do cliente.
+    const payload = await this.resolveDocumentPayload(actor.tenantId, validProcessId, documentType);
 
     return this.repository.createDocument({
       tenantId: actor.tenantId,
@@ -59,7 +68,8 @@ export class ImpoundDocumentService {
 
     // Imutabilidade na prática: nunca UPDATE — correção é uma NOVA versão com motivo escrito obrigatório.
     const reason = assertNonEmptyString(body.reason, "reason", 500);
-    const payload = assertSafeDocumentPayload(body.payload);
+    // V1 — a correção também é um retrato DERIVADO do estado atual do processo; o cliente nunca injeta valor.
+    const payload = await this.resolveDocumentPayload(actor.tenantId, validProcessId, head.documentType);
 
     return this.repository.createDocumentVersion(
       {
@@ -93,6 +103,47 @@ export class ImpoundDocumentService {
       throw new ImpoundDocumentError(404, "IMPOUND_QR_NOT_FOUND", "qr_process_not_found", "QR code does not match any custody process in this organization.");
     }
     return processId;
+  }
+
+  // V1 — retrato autoritativo por tipo de ato. 409 quando o processo não está no estado que o ato formal exige
+  // (liberado/quitado para termos e recibo; arrematado para o termo do arrematante). O payload passa pela allowlist
+  // (§2.8) mesmo sendo construído pelo servidor: backstop estrutural contra chave proibida chegar ao banco.
+  private async resolveDocumentPayload(tenantId: string, processId: string, documentType: ImpoundDocumentType): Promise<DocumentPayload> {
+    switch (documentType) {
+      case "RELEASE_RECEIPT": {
+        const release = await this.repository.findCompletedReleaseSubject(tenantId, processId);
+        if (!release) {
+          throw new ImpoundDocumentError(409, "IMPOUND_DOCUMENT_PRECONDITION", "process_not_released", "Release receipt requires a completed release for this custody process.");
+        }
+        return assertSafeDocumentPayload({
+          recipientName: release.recipientName,
+          releasedAt: release.releasedAt.toISOString(),
+          settledTotal: release.settledTotal,
+        });
+      }
+      case "PAYMENT_RECEIPT": {
+        const release = await this.repository.findCompletedReleaseSubject(tenantId, processId);
+        if (!release) {
+          throw new ImpoundDocumentError(409, "IMPOUND_DOCUMENT_PRECONDITION", "process_not_settled", "Payment receipt requires a settled (completed) release for this custody process.");
+        }
+        return assertSafeDocumentPayload({
+          settledTotal: release.settledTotal,
+          paidAt: release.releasedAt.toISOString(),
+        });
+      }
+      case "AUCTION_COMMITMENT_TERM": {
+        const sale = await this.repository.findEffectiveSaleSubject(tenantId, processId);
+        if (!sale) {
+          throw new ImpoundDocumentError(409, "IMPOUND_DOCUMENT_PRECONDITION", "auction_not_sold", "Auction commitment term requires an effective sold round for this custody process.");
+        }
+        return assertSafeDocumentPayload({
+          winnerRef: sale.winnerRef,
+          soldAmount: sale.soldAmount,
+          roundNumber: sale.roundNumber,
+          ...(sale.saleNoteReference !== undefined ? { saleNoteReference: sale.saleNoteReference } : {}),
+        });
+      }
+    }
   }
 
   private async requireProcess(actor: ImpoundActorContext, processId: string): Promise<string> {

@@ -29,6 +29,22 @@ export type ImpoundProcessDocument = {
   readonly issuedAt: Date;
 };
 
+// B-LEG-M01-07 (conserto V1) — o servidor é a autoridade do dado do ato formal. Para os três tipos de documento,
+// o payload é DERIVADO do estado do processo (liberação COMPLETED ou rodada SOLD efetiva do leilão), nunca do corpo do
+// cliente. Estes são os retratos autoritativos que o repositório expõe ao serviço.
+export type ReleaseDocumentSubject = {
+  readonly recipientName: string;
+  readonly releasedAt: Date;
+  readonly settledTotal: string;
+};
+
+export type AuctionDocumentSubject = {
+  readonly winnerRef: string;
+  readonly soldAmount: string;
+  readonly roundNumber: number;
+  readonly saleNoteReference?: string;
+};
+
 export type CreateImpoundDocumentInput = {
   readonly tenantId: string;
   readonly processId: string;

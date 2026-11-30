@@ -1,6 +1,12 @@
 import { randomUUID } from "node:crypto";
 
-import type { CreateImpoundDocumentInput, CreateImpoundDocumentVersionInput, ImpoundProcessDocument } from "./impound.document.types.js";
+import type {
+  AuctionDocumentSubject,
+  CreateImpoundDocumentInput,
+  CreateImpoundDocumentVersionInput,
+  ImpoundProcessDocument,
+  ReleaseDocumentSubject,
+} from "./impound.document.types.js";
 
 export interface ImpoundDocumentRepository {
   processExists(tenantId: string, processId: string): Promise<boolean>;
@@ -9,6 +15,8 @@ export interface ImpoundDocumentRepository {
   listVersionsByDocumentId(tenantId: string, processId: string, documentId: string): Promise<readonly ImpoundProcessDocument[]>;
   createDocument(input: CreateImpoundDocumentInput): Promise<ImpoundProcessDocument>;
   createDocumentVersion(input: CreateImpoundDocumentVersionInput, nextVersion: number): Promise<ImpoundProcessDocument>;
+  findCompletedReleaseSubject(tenantId: string, processId: string): Promise<ReleaseDocumentSubject | undefined>;
+  findEffectiveSaleSubject(tenantId: string, processId: string): Promise<AuctionDocumentSubject | undefined>;
 
   reset?(): void;
 }
@@ -16,6 +24,8 @@ export interface ImpoundDocumentRepository {
 export class InMemoryImpoundDocumentRepository implements ImpoundDocumentRepository {
   private readonly processes = new Set<string>(); // `${tenantId}:${processId}`
   private readonly rows: ImpoundProcessDocument[] = [];
+  private readonly releaseSubjects = new Map<string, ReleaseDocumentSubject>();
+  private readonly saleSubjects = new Map<string, AuctionDocumentSubject>();
 
   async processExists(tenantId: string, processId: string): Promise<boolean> {
     return this.processes.has(`${tenantId}:${processId}`);
@@ -56,6 +66,14 @@ export class InMemoryImpoundDocumentRepository implements ImpoundDocumentReposit
     return row;
   }
 
+  async findCompletedReleaseSubject(tenantId: string, processId: string): Promise<ReleaseDocumentSubject | undefined> {
+    return this.releaseSubjects.get(`${tenantId}:${processId}`);
+  }
+
+  async findEffectiveSaleSubject(tenantId: string, processId: string): Promise<AuctionDocumentSubject | undefined> {
+    return this.saleSubjects.get(`${tenantId}:${processId}`);
+  }
+
   async createDocumentVersion(input: CreateImpoundDocumentVersionInput, nextVersion: number): Promise<ImpoundProcessDocument> {
     const row: ImpoundProcessDocument = {
       id: randomUUID(),
@@ -78,8 +96,18 @@ export class InMemoryImpoundDocumentRepository implements ImpoundDocumentReposit
     this.processes.add(`${tenantId}:${processId}`);
   }
 
+  registerCompletedReleaseForTests(tenantId: string, processId: string, subject: ReleaseDocumentSubject): void {
+    this.releaseSubjects.set(`${tenantId}:${processId}`, subject);
+  }
+
+  registerEffectiveSaleForTests(tenantId: string, processId: string, subject: AuctionDocumentSubject): void {
+    this.saleSubjects.set(`${tenantId}:${processId}`, subject);
+  }
+
   reset(): void {
     this.processes.clear();
     this.rows.length = 0;
+    this.releaseSubjects.clear();
+    this.saleSubjects.clear();
   }
 }

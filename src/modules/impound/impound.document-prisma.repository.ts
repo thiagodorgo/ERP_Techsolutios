@@ -2,9 +2,18 @@ import { randomUUID } from "node:crypto";
 
 import type { Prisma, PrismaClient } from "@prisma/client";
 
+import { findActiveSoldRound } from "../auction/auction.repository.js";
+import type { AuctionAttempt, AuctionOutcome } from "../auction/auction.types.js";
 import { withTenantRls } from "../../database/rls.js";
 import type { ImpoundDocumentRepository } from "./impound.document.repository.js";
-import type { CreateImpoundDocumentInput, CreateImpoundDocumentVersionInput, ImpoundDocumentType, ImpoundProcessDocument } from "./impound.document.types.js";
+import type {
+  AuctionDocumentSubject,
+  CreateImpoundDocumentInput,
+  CreateImpoundDocumentVersionInput,
+  ImpoundDocumentType,
+  ImpoundProcessDocument,
+  ReleaseDocumentSubject,
+} from "./impound.document.types.js";
 
 type PrismaExecutor = PrismaClient | Prisma.TransactionClient;
 
@@ -14,6 +23,59 @@ export class PrismaImpoundDocumentRepository implements ImpoundDocumentRepositor
   async processExists(tenantId: string, processId: string): Promise<boolean> {
     const process = await this.client.impoundProcess.findFirst({ where: { tenant_id: tenantId, id: processId }, select: { id: true } });
     return process !== null;
+  }
+
+  async findCompletedReleaseSubject(tenantId: string, processId: string): Promise<ReleaseDocumentSubject | undefined> {
+    const release = await this.client.impoundRelease.findFirst({
+      where: {
+        tenant_id: tenantId,
+        process_id: processId,
+        status: "COMPLETED",
+        recipient_name: { not: null },
+        released_at: { not: null },
+        settled_total: { not: null },
+      },
+      orderBy: { released_at: "desc" },
+      select: { recipient_name: true, released_at: true, settled_total: true },
+    });
+    if (!release || release.recipient_name === null || release.released_at === null || release.settled_total === null) {
+      return undefined;
+    }
+    return {
+      recipientName: release.recipient_name,
+      releasedAt: release.released_at,
+      settledTotal: release.settled_total.toFixed(2),
+    };
+  }
+
+  async findEffectiveSaleSubject(tenantId: string, processId: string): Promise<AuctionDocumentSubject | undefined> {
+    const rows = await this.client.auctionAttempt.findMany({
+      where: { tenant_id: tenantId, process_id: processId, outcome: { in: ["SOLD", "NO_PAYMENT"] } },
+      select: {
+        round_number: true,
+        outcome: true,
+        defaulted_sale_round: true,
+        winner_ref: true,
+        sold_amount: true,
+        sale_note_reference: true,
+      },
+    });
+    const activeRound = findActiveSoldRound(
+      rows.map((row) => ({
+        roundNumber: row.round_number,
+        outcome: row.outcome as AuctionOutcome,
+        defaultedSaleRound: row.defaulted_sale_round ?? undefined,
+      })) as unknown as AuctionAttempt[],
+    );
+    if (activeRound === undefined) return undefined;
+    const sold = rows.find((row) => row.outcome === "SOLD" && row.round_number === activeRound);
+    if (!sold || sold.winner_ref === null || sold.sold_amount === null) return undefined;
+    return {
+      winnerRef: sold.winner_ref,
+      soldAmount: sold.sold_amount.toFixed(2),
+      roundNumber: sold.round_number,
+      ...(sold.sale_note_reference !== null ? { saleNoteReference: sold.sale_note_reference } : {}),
+    };
   }
 
   async listDocumentsForProcess(tenantId: string, processId: string): Promise<readonly ImpoundProcessDocument[]> {
@@ -102,6 +164,14 @@ export class RlsPrismaImpoundDocumentRepository implements ImpoundDocumentReposi
 
   createDocumentVersion(input: CreateImpoundDocumentVersionInput, nextVersion: number): Promise<ImpoundProcessDocument> {
     return withTenantRls(this.prismaClient, input.tenantId, (tx) => new PrismaImpoundDocumentRepository(tx).createDocumentVersion(input, nextVersion));
+  }
+
+  findCompletedReleaseSubject(tenantId: string, processId: string): Promise<ReleaseDocumentSubject | undefined> {
+    return withTenantRls(this.prismaClient, tenantId, (tx) => new PrismaImpoundDocumentRepository(tx).findCompletedReleaseSubject(tenantId, processId));
+  }
+
+  findEffectiveSaleSubject(tenantId: string, processId: string): Promise<AuctionDocumentSubject | undefined> {
+    return withTenantRls(this.prismaClient, tenantId, (tx) => new PrismaImpoundDocumentRepository(tx).findEffectiveSaleSubject(tenantId, processId));
   }
 }
 
