@@ -1,0 +1,158 @@
+import "dotenv/config";
+
+import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
+import { readFileSync } from "node:fs";
+import path from "node:path";
+import test from "node:test";
+import { fileURLToPath } from "node:url";
+
+import type { PrismaClient } from "@prisma/client";
+import { withTenantRls } from "../src/database/rls.js";
+import { createEphemeralRole } from "./helpers/auth-identity-fixture.js";
+
+// -----------------------------------------------------------------------------------------------
+// B-LEG-M12-06 (D-MIG-TIPOS-VEICULO-A-E-B) — drill das migrações aditivas do cadastro de tipos de
+// veículo, contra o banco aplicado:
+//   20261130000000_add_vehicle_types             → tabela + RLS FORCE + chave única por tenant + FK;
+//   20261130010000_grant_vehicle_types_permissions → vehicle_types:read/manage provisionadas no banco.
+// Padrão: tests/patio-diaria-suspensao-migration-drill-db.test.ts (tabela/RLS) e
+//         tests/b-san3-12a-permissions-migration-drill-db.test.ts (grant/idempotência).
+// -----------------------------------------------------------------------------------------------
+
+const connectionString = process.env.DATABASE_URL;
+const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
+const TABLE_MIGRATION = "20261130000000_add_vehicle_types";
+const GRANT_MIGRATION = "20261130010000_grant_vehicle_types_permissions";
+const TABLE = "vehicle_types";
+const KEYS = ["vehicle_types:read", "vehicle_types:manage"] as const;
+const READ_ROLES = ["super_admin", "tenant_admin", "manager", "operator", "field_dispatcher", "technician", "field_technician", "viewer", "auditor"] as const;
+const MANAGE_ROLES = ["super_admin", "tenant_admin", "manager"] as const;
+
+let prismaPromise: Promise<PrismaClient> | undefined;
+
+function getPrisma(): Promise<PrismaClient> {
+  return (prismaPromise ??= import("../src/database/prisma.js").then((module) => module.prisma as PrismaClient));
+}
+
+const grantSql = () => readFileSync(path.join(ROOT, "prisma", "migrations", GRANT_MIGRATION, "migration.sql"), "utf8").replace(/\r\n/g, "\n");
+
+function grantBodyStatements(): string[] {
+  return grantSql()
+    .split("\n")
+    .filter((line) => !line.trimStart().startsWith("--"))
+    .join("\n")
+    .split(/;\s*\n/)
+    .map((s) => s.replace(/;\s*$/, "").trim())
+    .filter((s) => s && !/^(BEGIN|COMMIT)$/i.test(s));
+}
+
+async function grants(): Promise<Record<string, string[]>> {
+  const db = await getPrisma();
+  const rows = (await db.$queryRawUnsafe(
+    `SELECT r.key AS role, p.key AS permission
+       FROM role_permissions rp
+       JOIN roles r ON r.id = rp.role_id
+       JOIN permissions p ON p.id = rp.permission_id
+      WHERE p.key = ANY($1::text[])
+      ORDER BY 1, 2`,
+    [...KEYS],
+  )) as Array<{ role: string; permission: string }>;
+  const out: Record<string, string[]> = {};
+  for (const row of rows) (out[row.role] ??= []).push(row.permission);
+  return out;
+}
+
+if (!connectionString) {
+  test("B-LEG-M12-06 · drill exige DATABASE_URL", {
+    skip: "Defina DATABASE_URL para executar o drill das migrações de tipos de veículo.",
+  });
+} else {
+  test(`${TABLE_MIGRATION}: tabela, RLS FORCE, política por tenant, chave única por nome e FK`, async () => {
+    const db = await getPrisma();
+    const catalog = (await db.$queryRawUnsafe(`
+      SELECT
+        (SELECT count(*)::int FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+          WHERE n.nspname = 'public' AND c.relkind = 'r' AND c.relname = '${TABLE}') AS tables,
+        (SELECT count(*)::int FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+          WHERE n.nspname = 'public' AND c.relname = '${TABLE}' AND c.relrowsecurity AND c.relforcerowsecurity) AS forced,
+        (SELECT count(*)::int FROM pg_policies WHERE tablename = '${TABLE}'
+          AND qual LIKE '%app.current_tenant_id%' AND with_check LIKE '%app.current_tenant_id%') AS policies,
+        (SELECT count(*)::int FROM pg_indexes WHERE tablename = '${TABLE}' AND indexname = '${TABLE}_tenant_id_name_key') AS unique_name,
+        (SELECT count(*)::int FROM pg_constraint WHERE conname = '${TABLE}_tenant_id_fkey' AND contype = 'f') AS fk_tenant
+    `)) as Array<{ tables: number; forced: number; policies: number; unique_name: number; fk_tenant: number }>;
+    assert.deepEqual(catalog[0], { tables: 1, forced: 1, policies: 1, unique_name: 1, fk_tenant: 1 });
+  });
+
+  test(`${TABLE_MIGRATION}: leitura de outra organização sob RLS devolve 0 linhas`, async () => {
+    const db = await getPrisma();
+    const slug = `leg-vt-${randomUUID().replaceAll("-", "").slice(0, 10)}`;
+    const tenants = (await db.$queryRawUnsafe(
+      `INSERT INTO tenants (name, slug) VALUES ($1, $1) RETURNING id`,
+      slug,
+    )) as Array<{ id: string }>;
+    const tenantId = tenants[0]!.id;
+
+    await db.$executeRawUnsafe(
+      `INSERT INTO ${TABLE} (tenant_id, name, category) VALUES ($1::uuid, 'Moto', 'MOTORCYCLE')`,
+      tenantId,
+    );
+
+    const role = await createEphemeralRole(db, connectionString!);
+    try {
+      const posture = (await role.client.$queryRawUnsafe(
+        `SELECT rolsuper, rolbypassrls FROM pg_roles WHERE rolname = current_user`,
+      )) as Array<{ rolsuper: boolean; rolbypassrls: boolean }>;
+      assert.deepEqual(posture, [{ rolsuper: false, rolbypassrls: false }]);
+
+      const semGuc = (await role.client.$queryRawUnsafe(`SELECT count(*)::int AS n FROM ${TABLE}`)) as Array<{ n: number }>;
+      assert.equal(semGuc[0]!.n, 0, "sem GUC, a tabela devolve zero linhas");
+
+      const viaA = await withTenantRls(role.client, tenantId, async (tx) => {
+        return (await tx.$queryRawUnsafe(`SELECT count(*)::int AS n FROM ${TABLE}`)) as Array<{ n: number }>;
+      });
+      assert.equal(viaA[0]!.n, 1, "GUC da organização dona vê a própria linha");
+
+      const viaOther = await withTenantRls(role.client, randomUUID(), async (tx) => {
+        return (await tx.$queryRawUnsafe(`SELECT count(*)::int AS n FROM ${TABLE}`)) as Array<{ n: number }>;
+      });
+      assert.equal(viaOther[0]!.n, 0, "GUC de outra organização vê zero linhas");
+    } finally {
+      await role.drop();
+    }
+  });
+
+  test(`${GRANT_MIGRATION}: as 2 chaves existem e os grants batem com o catálogo`, async () => {
+    const db = await getPrisma();
+    const count = (await db.$queryRawUnsafe(
+      `SELECT count(*)::int AS n FROM permissions WHERE key = ANY($1::text[])`,
+      [...KEYS],
+    )) as Array<{ n: number }>;
+    assert.equal(count[0]!.n, 2, "vehicle_types:read e vehicle_types:manage existem no banco");
+
+    const map = await grants();
+    for (const role of READ_ROLES) {
+      assert.deepEqual(map[role] ?? [], ["vehicle_types:read"], `read concedido a ${role}`);
+    }
+    for (const role of MANAGE_ROLES) {
+      assert.deepEqual((map[role] ?? []).sort(), ["vehicle_types:manage", "vehicle_types:read"], `manage+read concedidos a ${role}`);
+    }
+    for (const [role, keys] of Object.entries(map)) {
+      assert.ok((READ_ROLES as readonly string[]).includes(role), `nenhum grant fora da lista: ${role} ${keys.join(",")}`);
+    }
+  });
+
+  test(`${GRANT_MIGRATION}: reaplicar o corpo não duplica nenhuma linha (idempotente)`, async () => {
+    const db = await getPrisma();
+    const before = (await db.$queryRawUnsafe(
+      `SELECT (SELECT count(*) FROM permissions)::int AS p, (SELECT count(*) FROM role_permissions)::int AS rp`,
+    )) as Array<{ p: number; rp: number }>;
+    const statements = grantBodyStatements();
+    assert.ok(statements.length >= 3, `corpo da migração lido: ${statements.length} sentença(s)`);
+    await db.$transaction(statements.map((statement: string) => db.$executeRawUnsafe(statement)));
+    const afterRows = (await db.$queryRawUnsafe(
+      `SELECT (SELECT count(*) FROM permissions)::int AS p, (SELECT count(*) FROM role_permissions)::int AS rp`,
+    )) as Array<{ p: number; rp: number }>;
+    assert.deepEqual(afterRows, before, "reaplicar o corpo é idempotente");
+  });
+}

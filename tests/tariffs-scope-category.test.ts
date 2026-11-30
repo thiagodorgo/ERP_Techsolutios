@@ -484,16 +484,20 @@ test("F4: resolveTariff enxerga além de 100 tabelas publicadas (alvo é o MAIS 
 });
 
 // ── DTO / validação dos novos eixos ──────────────────────────────────────────────────────────────────────
-test("scope inválido → 400; vehicle_category normaliza para app-code (uppercase)", async () => {
+test("scope inválido → 400; vehicle_category valida o enum FIXO e normaliza para app-code", async () => {
   const { pt } = reset();
   const ctx = actor();
   await assert.rejects(
     () => pt.create(ctx, { name: `T-${randomUUID()}`, scope: "POLICIA" }),
     (e: unknown) => e instanceof PriceTableError && e.statusCode === 400 && e.reason === "invalid_scope",
   );
-  const table = await pt.create(ctx, { name: `T-${randomUUID()}`, scope: "public_agreement", vehicle_category: "moto" });
+  await assert.rejects(
+    () => pt.create(ctx, { name: `T-${randomUUID()}`, vehicle_category: "moto" }),
+    (e: unknown) => e instanceof PriceTableError && e.statusCode === 400 && e.reason === "invalid_vehicle_category",
+  );
+  const table = await pt.create(ctx, { name: `T-${randomUUID()}`, scope: "public_agreement", vehicle_category: "motorcycle" });
   assert.equal(table.scope, PUBLIC, "scope is normalized to the uppercase enum");
-  assert.equal(table.vehicleCategory, "MOTO", "vehicle_category is normalized to app-code uppercase");
+  assert.equal(table.vehicleCategory, "MOTORCYCLE", "vehicle_category is normalized to the fixed app-code");
 });
 
 test("DTO expõe scope + scopeLabel PT-BR + vehicleCategory; nunca tenant_id", async () => {

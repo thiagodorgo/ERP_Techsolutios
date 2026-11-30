@@ -1,0 +1,57 @@
+import { useCallback, useEffect, useMemo, useState } from "react";
+
+import { useAuth } from "../../../providers/AuthProvider";
+import { useTenantContext } from "../../../providers/TenantProvider";
+import { listVehicleTypesFromApi } from "./vehicle-types.service";
+import type { VehicleTypesData, VehicleTypesFilters } from "./vehicle-types.types";
+
+// Hook de listagem de Tipos de Veículo. Carrega a janela (limit) uma vez; busca/situação/
+// ordenação/paginação são client-side na dense-list (mesmo padrão dos Cadastros irmãos).
+export function useVehicleTypes(filters: VehicleTypesFilters) {
+  const { session } = useAuth();
+  const { activeContext } = useTenantContext();
+  const [data, setData] = useState<VehicleTypesData>({ items: [], pagination: { limit: 20, offset: 0, total: 0 }, source: "api" });
+  const [loading, setLoading] = useState(false);
+  const [isRefreshing, setIsRefreshing] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  const context = useMemo(
+    () => ({
+      token: session?.accessToken,
+      tenantId: activeContext?.tenantId,
+      branchId: activeContext?.branchId,
+      role: activeContext?.role,
+      permissions: activeContext?.permissions,
+    }),
+    [activeContext, session?.accessToken],
+  );
+
+  // WS-UI-REFRESH — refresh(background): em segundo plano NÃO mostra o skeleton (mantém o dado atual
+  // visível, sem flicker no auto-refresh); só a 1ª carga / refresh explícito usa `loading`.
+  const refresh = useCallback(async (background = false) => {
+    if (!activeContext) return;
+
+    if (background) setIsRefreshing(true);
+    else setLoading(true);
+    setError(null);
+    const nextData = await listVehicleTypesFromApi(context, filters);
+    setData(nextData);
+    if (nextData.source === "fallback") setError(nextData.fallbackReason ?? "Fallback local ativo.");
+    setLoading(false);
+    setIsRefreshing(false);
+  }, [activeContext, context, filters]);
+
+  useEffect(() => {
+    void refresh();
+  }, [refresh]);
+
+  return {
+    items: data.items,
+    pagination: data.pagination,
+    source: data.source,
+    loading,
+    isRefreshing,
+    error,
+    refresh,
+  };
+}
