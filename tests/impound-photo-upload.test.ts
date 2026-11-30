@@ -104,15 +104,32 @@ test("etapa/posição: combinação inválida é recusada e foto de DOCUMENTS n�
     (error: unknown) => error instanceof ImpoundError && error.statusCode === 400 && error.reason === "invalid_photo_position",
   );
 
-  getMemoryImpoundRepositoryForTests().setProfileRequiredSetsForTests(currentActor.tenantId, process.profileId, ["FRONT"]);
+  const repository = getMemoryImpoundRepositoryForTests();
+  repository.setProfileRequiredSetsForTests(currentActor.tenantId, process.profileId, ["FRONT"]);
   await service.addInspectionPhoto(currentActor, process.id, {
     stage: "DOCUMENTS",
     position: "PHOTO_01",
     file: uploadFile(JPEG_BYTES, "documento.jpg", "image/jpeg"),
   });
+
+  // Prova direta da separação por etapa: foto de DOCUMENTS NÃO entra em storedSets (só ENTRY conta para os
+  // conjuntos obrigatórios). Sem este assert, remover o filtro stage === "ENTRY" no repositório deixava o teste verde.
+  const stateAfterDocuments = await repository.getIntakeState(currentActor.tenantId, process.id);
+  assert.deepEqual(stateAfterDocuments?.storedSets, []);
+  assert.deepEqual(stateAfterDocuments?.profileRequiredSets, ["FRONT"]);
+
   const view = await service.getInspection(currentActor, process.id);
   assert.equal(view.complete, false);
   assert.deepEqual(view.photos.map((photo) => [photo.stage, photo.position]), [["DOCUMENTS", "PHOTO_01"]]);
+
+  // Caso positivo: uma foto ENTRY na posição exigida ENTRA em storedSets e satisfaz o conjunto.
+  await service.addInspectionPhoto(currentActor, process.id, {
+    stage: "ENTRY",
+    position: "FRONT",
+    file: uploadFile(JPEG_BYTES, "frente.jpg", "image/jpeg"),
+  });
+  const stateAfterEntry = await repository.getIntakeState(currentActor.tenantId, process.id);
+  assert.deepEqual(stateAfterEntry?.storedSets, ["FRONT"]);
 });
 
 test("download autenticado respeita organização e devolve os mesmos bytes", async () => {
