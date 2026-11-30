@@ -1,14 +1,18 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 
 import {
   buildManifest,
+  createSafeFileHasher,
   parseDelimited,
   resolveWithinRoot,
+  sha256File,
 } from "../scripts/legacy-import/manifest.mjs";
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
@@ -188,6 +192,33 @@ test("B-LEG-M14-01: arquivo de tabela não aceita caminho absoluto nem travessia
     resolveWithinRoot(privateRoot, "tables/exemplo.ndjson", "exemplo"),
     path.resolve(privateRoot, "tables/exemplo.ndjson"),
   );
+});
+
+test("B-LEG-M14-01: hasher real calcula SHA-256 do conteudo do arquivo", async () => {
+  const content = "fixture-sintetico-do-hasher-real";
+  const expected = createHash("sha256").update(content).digest("hex");
+  const staging = await mkdtemp(path.join(tmpdir(), "legacy-import-hasher-"));
+  try {
+    const tableFile = path.join(staging, "tabela.ndjson");
+    await writeFile(tableFile, content, "utf8");
+    assert.equal(await sha256File(tableFile), expected);
+  } finally {
+    await rm(staging, { recursive: true, force: true });
+  }
+});
+
+test("B-LEG-M14-01: hasher seguro resolve o arquivo real e recusa travessia", async () => {
+  const content = "fixture-sintetico-do-hasher-seguro";
+  const expected = createHash("sha256").update(content).digest("hex");
+  const staging = await mkdtemp(path.join(tmpdir(), "legacy-import-hasher-safe-"));
+  try {
+    await writeFile(path.join(staging, "tabela.ndjson"), content, "utf8");
+    const hashFile = createSafeFileHasher(staging);
+    assert.equal(await hashFile("tabela.ndjson", "tabela"), expected);
+    await assert.rejects(hashFile("../fora.ndjson", "tabela"), /sai da \u00e1rea privada/);
+  } finally {
+    await rm(staging, { recursive: true, force: true });
+  }
 });
 
 test("B-LEG-M14-01: contrato registra quatro pedidos datados como pendentes, sem afirmar envio", () => {
