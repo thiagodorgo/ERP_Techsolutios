@@ -4376,15 +4376,25 @@ model TenantBillingProfile {
   id                String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
   tenant_id         String    @db.Uuid
   legal_name        String?
+  trade_name        String?
+  state_registration String?
   document          String?
   email             String?
+  phone             String?
   postal_code       String?
   street            String?
   number            String?
+  complement        String?
   district          String?
   city              String?
   city_ibge         String?
   state             String?
+  contact_name      String?
+  contact_email     String?
+  contact_phone     String?
+  accountant_name  String?
+  accountant_email String?
+  accountant_phone String?
   payment_method    String    @default("undefined") // pix | boleto | credit_card | debit_card | undefined (CHECK na migração)
   asaas_customer_id String?
   mp_customer_id    String?

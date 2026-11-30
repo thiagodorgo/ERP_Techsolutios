@@ -18,9 +18,14 @@ type PlanRead = "loading" | "absent" | "present" | "error";
 function editableProfile(value: PlatformBillingProfileInput): PlatformBillingProfileInput {
   return {
     legalName: value.legalName,
+    tradeName: value.tradeName,
+    stateRegistration: value.stateRegistration,
     document: value.document,
     email: value.email,
+    phone: value.phone,
     address: { ...value.address },
+    contact: { ...value.contact },
+    accountant: { ...value.accountant },
     paymentMethod: value.paymentMethod,
   };
 }
@@ -186,20 +191,34 @@ export function OrganizationSetupDialog({ organization, item, onClose, onChanged
     setProfile((current) => current ? { ...current, address: { ...current.address, [key]: value || null } } : current);
   }
 
+  function updateContact(group: "contact" | "accountant", key: "name" | "email" | "phone", value: string) {
+    setProfile((current) => current ? { ...current, [group]: { ...current[group], [key]: value || null } } : current);
+  }
+
   const profileContent = profileRead === "loading" ? <p>Carregando os dados da empresa…</p>
     : profileRead === "forbidden" ? <p>Seu perfil não consulta os dados de cobrança desta organização.</p>
       : profileRead === "error" ? <><p>Não foi possível carregar os dados da empresa. Nada pode ser salvo sem essa leitura.</p><button type="button" className="pat-btn" onClick={() => void loadProfile()}>Tentar novamente</button></>
         : profile ? <>
           <label className="ui-field"><span>Razão social</span><input className="ui-input" value={profile.legalName ?? ""} onChange={(event) => updateProfile({ legalName: event.currentTarget.value || null })} /></label>
+          <label className="ui-field"><span>Nome fantasia</span><input className="ui-input" value={profile.tradeName ?? ""} onChange={(event) => updateProfile({ tradeName: event.currentTarget.value || null })} /></label>
+          <label className="ui-field"><span>Inscrição estadual</span><input className="ui-input" value={profile.stateRegistration ?? ""} onChange={(event) => updateProfile({ stateRegistration: event.currentTarget.value || null })} /></label>
           <label className="ui-field"><span>Documento</span><input className="ui-input" value={profile.document ?? ""} onChange={(event) => updateProfile({ document: event.currentTarget.value || null })} /></label>
           <label className="ui-field"><span>E-mail de cobrança</span><input className="ui-input" value={profile.email ?? ""} onChange={(event) => updateProfile({ email: event.currentTarget.value || null })} /></label>
+          <label className="ui-field"><span>Telefone</span><input className="ui-input" value={profile.phone ?? ""} onChange={(event) => updateProfile({ phone: event.currentTarget.value || null })} /></label>
           <label className="ui-field"><span>CEP</span><input className="ui-input" value={profile.address.postalCode ?? ""} onChange={(event) => updateAddress("postalCode", event.currentTarget.value)} /></label>
           <label className="ui-field"><span>Logradouro</span><input className="ui-input" value={profile.address.street ?? ""} onChange={(event) => updateAddress("street", event.currentTarget.value)} /></label>
           <label className="ui-field"><span>Número</span><input className="ui-input" value={profile.address.number ?? ""} onChange={(event) => updateAddress("number", event.currentTarget.value)} /></label>
+          <label className="ui-field"><span>Complemento</span><input className="ui-input" value={profile.address.complement ?? ""} onChange={(event) => updateAddress("complement", event.currentTarget.value)} /></label>
           <label className="ui-field"><span>Bairro</span><input className="ui-input" value={profile.address.district ?? ""} onChange={(event) => updateAddress("district", event.currentTarget.value)} /></label>
           <label className="ui-field"><span>Cidade</span><input className="ui-input" value={profile.address.city ?? ""} onChange={(event) => updateAddress("city", event.currentTarget.value)} /></label>
           <label className="ui-field"><span>Código IBGE</span><input className="ui-input" value={profile.address.cityIbge ?? ""} onChange={(event) => updateAddress("cityIbge", event.currentTarget.value)} /></label>
           <label className="ui-field"><span>UF</span><input className="ui-input" value={profile.address.state ?? ""} onChange={(event) => updateAddress("state", event.currentTarget.value)} /></label>
+          <label className="ui-field"><span>Contato principal</span><input className="ui-input" value={profile.contact.name ?? ""} onChange={(event) => updateContact("contact", "name", event.currentTarget.value)} /></label>
+          <label className="ui-field"><span>E-mail do contato</span><input className="ui-input" value={profile.contact.email ?? ""} onChange={(event) => updateContact("contact", "email", event.currentTarget.value)} /></label>
+          <label className="ui-field"><span>Telefone do contato</span><input className="ui-input" value={profile.contact.phone ?? ""} onChange={(event) => updateContact("contact", "phone", event.currentTarget.value)} /></label>
+          <label className="ui-field"><span>Contador</span><input className="ui-input" value={profile.accountant.name ?? ""} onChange={(event) => updateContact("accountant", "name", event.currentTarget.value)} /></label>
+          <label className="ui-field"><span>E-mail do contador</span><input className="ui-input" value={profile.accountant.email ?? ""} onChange={(event) => updateContact("accountant", "email", event.currentTarget.value)} /></label>
+          <label className="ui-field"><span>Telefone do contador</span><input className="ui-input" value={profile.accountant.phone ?? ""} onChange={(event) => updateContact("accountant", "phone", event.currentTarget.value)} /></label>
           <label className="ui-field"><span>Forma de pagamento</span><select className="ui-input" value={profile.paymentMethod} onChange={(event) => updateProfile({ paymentMethod: event.currentTarget.value as PlatformBillingProfileInput["paymentMethod"] })}><option value="undefined">Não definida</option><option value="pix">Pix</option><option value="boleto">Boleto</option><option value="credit_card">Cartão de crédito</option><option value="debit_card">Cartão de débito</option></select></label>
           <p>Pode salvar incompleto: a filial continua como cadastro incompleto até preencher tudo.</p>
         </> : null;
