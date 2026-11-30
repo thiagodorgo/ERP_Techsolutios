@@ -88,6 +88,25 @@ export function parseOptionalBasePrice(value: unknown): number | undefined {
   return Math.round(parsed * 100) / 100;
 }
 
+export function parseOptionalQuantityTerm(
+  value: unknown,
+  field: "freeAllowance" | "quantityCap",
+): number | undefined {
+  if (value === undefined || value === null || value === "") return undefined;
+
+  const parsed = typeof value === "number" ? value : Number(String(value).trim());
+  if (!Number.isFinite(parsed) || parsed < 0) {
+    throw new ServiceCatalogError(
+      400,
+      "SERVICE_CATALOG_INVALID",
+      `invalid_${field === "freeAllowance" ? "free_allowance" : "quantity_cap"}`,
+      `${field} must be a number greater than or equal to zero.`,
+    );
+  }
+
+  return Math.round(parsed * 1_000_000) / 1_000_000;
+}
+
 export function readOptionalBoolean(value: unknown): boolean | undefined {
   if (value === undefined || value === null || value === "") return undefined;
   if (typeof value === "boolean") return value;
