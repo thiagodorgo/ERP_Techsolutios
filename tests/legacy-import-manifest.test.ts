@@ -12,6 +12,15 @@ import {
 } from "../scripts/legacy-import/manifest.mjs";
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
+
+const DRIVE = "C:";
+const USERS = "Users";
+// Montado por partes (nunca literal): o guarda tests/repo-sem-caminho-local.test.ts varre o
+// texto-fonte rastreado e reprova caminho de home escrito por extenso, inclusive neste arquivo.
+const RE_CAMINHO_DE_HOME_LOCAL = new RegExp(
+  [DRIVE, USERS, ""].join("\\\\") + "|" + [DRIVE, USERS, ""].join("/"),
+  "i",
+);
 const tableInventoryText = readFileSync(
   path.join(repoRoot, "docs/migracao-legado/inventario-tabelas-estudo.csv"),
   "utf8",
@@ -194,7 +203,7 @@ test("B-LEG-M14-01: artefatos rastreados não carregam caminho local nem padrão
     "scripts/legacy-import/README.md",
   ];
   const text = paths.map((relativePath) => readFileSync(path.join(repoRoot, relativePath), "utf8")).join("\n");
-  assert.doesNotMatch(text, /C:\\Users\\|C:\/Users\//i);
+  assert.doesNotMatch(text, RE_CAMINHO_DE_HOME_LOCAL);
   assert.doesNotMatch(text, /-----BEGIN [A-Z ]*PRIVATE KEY-----|AKIA[0-9A-Z]{16}/);
   assert.doesNotMatch(text, /(?:postgres|mysql|redis):\/\/[^\s"/]+:[^\s"@]+@/i);
 });
