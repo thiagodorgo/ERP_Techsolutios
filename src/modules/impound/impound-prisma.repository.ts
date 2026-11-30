@@ -11,6 +11,7 @@ import type {
   ChainSnapshot,
   CompleteInspectionResult,
   ImpoundRepository,
+  InvalidateInspectionPhotoResult,
 } from "./impound.repository.js";
 import type {
   AddInspectionPhotoInput,
@@ -19,6 +20,7 @@ import type {
   InspectionPhotoAttachment,
   IntakeInspection,
   IntakeState,
+  InvalidateInspectionPhotoInput,
   PhotoPosition,
   PhotoStage,
   SignatureStatus,
@@ -605,13 +607,16 @@ export class PrismaImpoundRepository implements ImpoundRepository {
       where: { tenant_id: tenantId, entity_type: "impound_intake_inspection", entity_id: inspectionId, status: "stored", deleted_at: null },
       orderBy: [{ created_at: "asc" }],
     });
-    return rows.map((row) => ({
-      id: row.id,
-      stage: photoStageFromMetadata(row.metadata),
-      position: photoPositionFromMetadata(row.metadata),
-      status: row.status,
-      createdAt: row.created_at,
-    }));
+    return rows.map(mapInspectionPhoto);
+  }
+
+  // vfd-013 — histórico lista stored + invalidated: a foto invalidada some da galeria/contagem, NUNCA do registro.
+  async listInspectionPhotosHistory(tenantId: string, inspectionId: string): Promise<readonly InspectionPhoto[]> {
+    const rows = await this.client.attachment.findMany({
+      where: { tenant_id: tenantId, entity_type: "impound_intake_inspection", entity_id: inspectionId, deleted_at: null },
+      orderBy: [{ created_at: "asc" }],
+    });
+    return rows.map(mapInspectionPhoto);
   }
 
   // Ω5P PR-17b — leitura ESTREITA de TODAS as fotos do PROCESSO (via a inspeção única do processo). [] se não há
@@ -646,6 +651,57 @@ export class PrismaImpoundRepository implements ImpoundRepository {
       storageProvider: row.storage_provider ?? undefined,
       storageKey: row.storage_key ?? undefined,
       status: row.status,
+    };
+  }
+
+  // vfd-013 — invalidação: status=invalidated + motivo/autor/data no metadata; NUNCA delete físico. O
+  // PHOTO_INVALIDATED entra na MESMA tx (append-only). Re-invalidar uma foto já invalidada → 404 (idempotente-para-frente).
+  async invalidateInspectionPhoto(input: InvalidateInspectionPhotoInput): Promise<InvalidateInspectionPhotoResult> {
+    const inspection = await this.client.intakeInspection.findFirst({
+      where: { tenant_id: input.tenantId, id: input.inspectionId, process_id: input.processId },
+    });
+    if (!inspection) {
+      throw new ImpoundError(404, "IMPOUND_INSPECTION_NOT_FOUND", "inspection_not_found", "Intake inspection was not found for this process.");
+    }
+    const row = await this.client.attachment.findFirst({
+      where: {
+        tenant_id: input.tenantId,
+        id: input.attachmentId,
+        entity_type: "impound_intake_inspection",
+        entity_id: input.inspectionId,
+        status: "stored",
+        deleted_at: null,
+      },
+    });
+    if (!row) {
+      throw new ImpoundError(404, "IMPOUND_PHOTO_NOT_FOUND", "photo_not_found", "Inspection photo was not found.");
+    }
+    const metadata = (row.metadata ?? {}) as Record<string, unknown>;
+    const updated = await this.client.attachment.update({
+      where: { id: row.id },
+      data: {
+        status: "invalidated",
+        metadata: {
+          ...metadata,
+          invalidatedReason: input.reason,
+          invalidatedBy: input.actorId ?? null,
+          invalidatedAt: input.occurredAt.toISOString(),
+        } as Prisma.InputJsonValue,
+      },
+    });
+    const locked = await this.lockProcess(input.tenantId, input.processId);
+    if (!locked) {
+      throw new ImpoundError(404, "IMPOUND_NOT_FOUND", "not_found", "Custody process was not found.");
+    }
+    const { process } = await this.insertEventTx(input.tenantId, input.processId, locked.custody_seq_head, locked.custody_hash_head, {
+      type: "PHOTO_INVALIDATED",
+      payload: { attachmentId: row.id, reason: input.reason },
+      occurredAt: input.occurredAt,
+      actorId: input.actorId,
+    });
+    return {
+      photo: mapInspectionPhoto(updated),
+      process,
     };
   }
 
@@ -840,6 +896,14 @@ export class RlsPrismaImpoundRepository implements ImpoundRepository {
 
   getInspectionPhotoAttachment(tenantId: string, processId: string, attachmentId: string): Promise<InspectionPhotoAttachment | undefined> {
     return withTenantRls(this.prismaClient, tenantId, (tx) => new PrismaImpoundRepository(tx).getInspectionPhotoAttachment(tenantId, processId, attachmentId));
+  }
+
+  invalidateInspectionPhoto(input: InvalidateInspectionPhotoInput): Promise<InvalidateInspectionPhotoResult> {
+    return withTenantRls(this.prismaClient, input.tenantId, (tx) => new PrismaImpoundRepository(tx).invalidateInspectionPhoto(input));
+  }
+
+  listInspectionPhotosHistory(tenantId: string, inspectionId: string): Promise<readonly InspectionPhoto[]> {
+    return withTenantRls(this.prismaClient, tenantId, (tx) => new PrismaImpoundRepository(tx).listInspectionPhotosHistory(tenantId, inspectionId));
   }
 
   completeInspection(input: CompleteInspectionInput): Promise<CompleteInspectionResult> {
@@ -1054,6 +1118,52 @@ function mapInspection(record: InspectionRecord): IntakeInspection {
     createdAt: record.created_at,
     updatedAt: record.updated_at,
   };
+}
+
+// Linha de foto da vistoria → InspectionPhoto público (campos de invalidação presentes quando houver).
+function mapInspectionPhoto(row: {
+  readonly id: string;
+  readonly metadata: unknown;
+  readonly status: string;
+  readonly created_at: Date;
+}): InspectionPhoto {
+  return {
+    id: row.id,
+    stage: photoStageFromMetadata(row.metadata),
+    position: photoPositionFromMetadata(row.metadata),
+    status: row.status,
+    createdAt: row.created_at,
+    invalidatedReason: photoInvalidatedReasonFromMetadata(row.metadata),
+    invalidatedBy: photoInvalidatedByFromMetadata(row.metadata),
+    invalidatedAt: photoInvalidatedAtFromMetadata(row.metadata),
+  };
+}
+
+function photoInvalidatedReasonFromMetadata(metadata: unknown): string | undefined {
+  if (metadata && typeof metadata === "object" && "invalidatedReason" in metadata) {
+    const value = (metadata as { readonly invalidatedReason?: unknown }).invalidatedReason;
+    return typeof value === "string" && value.length > 0 ? value : undefined;
+  }
+  return undefined;
+}
+
+function photoInvalidatedByFromMetadata(metadata: unknown): string | undefined {
+  if (metadata && typeof metadata === "object" && "invalidatedBy" in metadata) {
+    const value = (metadata as { readonly invalidatedBy?: unknown }).invalidatedBy;
+    return typeof value === "string" && value.length > 0 ? value : undefined;
+  }
+  return undefined;
+}
+
+function photoInvalidatedAtFromMetadata(metadata: unknown): Date | undefined {
+  if (metadata && typeof metadata === "object" && "invalidatedAt" in metadata) {
+    const value = (metadata as { readonly invalidatedAt?: unknown }).invalidatedAt;
+    if (typeof value === "string" || typeof value === "number") {
+      const date = new Date(value);
+      return Number.isNaN(date.getTime()) ? undefined : date;
+    }
+  }
+  return undefined;
 }
 
 // Metadados stage/position do Attachment são validados no upload. Linhas antigas com metadata.set são lidas

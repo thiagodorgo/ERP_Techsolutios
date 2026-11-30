@@ -15,6 +15,7 @@ import {
 } from "./impound.dto.js";
 import {
   toInspectionPhotoDto,
+  toInspectionPhotoHistoryDto,
   toInspectionViewDto,
   toIntakeInspectionDto,
 } from "./impound.intake.dto.js";
@@ -143,6 +144,34 @@ export class ImpoundController {
       readRouteParam(request.params.photoId),
     );
     return { file };
+  }
+
+  async invalidateInspectionPhoto(request: Request) {
+    const [service, actor] = await this.resolveServiceWithActor(request);
+    const processId = readRouteParam(request.params.processId);
+    const photo = await service.invalidateInspectionPhoto(
+      actor,
+      processId,
+      readRouteParam(request.params.photoId),
+      request.body ?? {},
+    );
+    // §2.8: só id/etapa/posição no metadata de auditoria (motivo fica SÓ na cadeia probatória).
+    await recordRequestAuditBestEffort(request, {
+      action: "impound.inspection.photo_invalidated",
+      resourceType: "impound_intake_inspection_photo",
+      resourceId: photo.id,
+      outcome: "success",
+      severity: "info",
+      metadata: { stage: photo.stage, position: photo.position },
+    });
+    return { data: toInspectionPhotoHistoryDto(photo, processId) };
+  }
+
+  async listInspectionPhotosHistory(request: Request) {
+    const [service, actor] = await this.resolveServiceWithActor(request);
+    const processId = readRouteParam(request.params.processId);
+    const photos = await service.listInspectionPhotosHistory(actor, processId);
+    return { body: photos.map((photo) => toInspectionPhotoHistoryDto(photo, processId)) };
   }
 
   async completeInspection(request: Request) {

@@ -9,6 +9,7 @@ import type {
   InspectionPhotoAttachment,
   IntakeInspection,
   IntakeState,
+  InvalidateInspectionPhotoInput,
   UpsertIntakeInspectionInput,
 } from "./impound.intake.types.js";
 import type {
@@ -44,6 +45,11 @@ export type AddInspectionPhotoResult = {
 };
 export type CompleteInspectionResult = {
   readonly inspection: IntakeInspection;
+  readonly process: ImpoundProcess;
+};
+
+export type InvalidateInspectionPhotoResult = {
+  readonly photo: InspectionPhoto;
   readonly process: ImpoundProcess;
 };
 
@@ -89,6 +95,10 @@ export interface ImpoundRepository {
   // Ω5P PR-17b — leitura ESTREITA do Attachment BRUTO de UMA foto (storage_key/provider) — SÓ chamada DEPOIS que
   // o opaqueRef do cliente já foi validado por HMAC. undefined = não encontrada/removida/fora do processo.
   getInspectionPhotoAttachment(tenantId: string, processId: string, attachmentId: string): Promise<InspectionPhotoAttachment | undefined>;
+  // vfd-013 — invalidação (nunca delete físico): marca status=invalidated + motivo/autor/data e encadeia
+  // PHOTO_INVALIDATED. Histórico lista stored + invalidated (a foto invalidada NÃO some da trilha).
+  invalidateInspectionPhoto(input: InvalidateInspectionPhotoInput): Promise<InvalidateInspectionPhotoResult>;
+  listInspectionPhotosHistory(tenantId: string, inspectionId: string): Promise<readonly InspectionPhoto[]>;
   completeInspection(input: CompleteInspectionInput): Promise<CompleteInspectionResult>;
   // Estado bruto para a guarda I3 (inspeção + conjuntos armazenados + conjuntos obrigatórios configurados).
   getIntakeState(tenantId: string, processId: string): Promise<IntakeState | undefined>;
@@ -511,6 +521,71 @@ export class InMemoryImpoundRepository implements ImpoundRepository {
       storageKey: photo.storageKey,
       status: photo.status,
     };
+  }
+
+  async invalidateInspectionPhoto(input: InvalidateInspectionPhotoInput): Promise<InvalidateInspectionPhotoResult> {
+    const process = await this.findProcessById(input.tenantId, input.processId);
+    if (!process) {
+      throw new ImpoundError(404, "IMPOUND_NOT_FOUND", "not_found", "Custody process was not found.");
+    }
+    const inspection = await this.findInspectionByProcess(input.tenantId, input.processId);
+    if (!inspection || inspection.id !== input.inspectionId) {
+      throw new ImpoundError(404, "IMPOUND_INSPECTION_NOT_FOUND", "inspection_not_found", "Intake inspection was not found for this process.");
+    }
+    const index = this.photos.findIndex(
+      (photo) =>
+        photo.tenantId === input.tenantId &&
+        photo.inspectionId === input.inspectionId &&
+        photo.id === input.attachmentId &&
+        photo.status === "stored",
+    );
+    if (index === -1) {
+      throw new ImpoundError(404, "IMPOUND_PHOTO_NOT_FOUND", "photo_not_found", "Inspection photo was not found.");
+    }
+    const stored = this.photos[index];
+    const updated: StoredInspectionPhoto = {
+      ...stored,
+      status: "invalidated",
+      invalidatedReason: input.reason,
+      invalidatedBy: input.actorId,
+      invalidatedAt: input.occurredAt,
+    };
+    this.photos[index] = updated;
+    // NUNCA delete físico: o blob (storageKey/provider) permanece; só o status muda e o evento entra na cadeia.
+    const { process: withEvent } = this.appendInternal(process, {
+      type: "PHOTO_INVALIDATED",
+      payload: { attachmentId: updated.id, reason: input.reason },
+      occurredAt: input.occurredAt,
+      actorId: input.actorId,
+    });
+    return {
+      photo: {
+        id: updated.id,
+        stage: updated.stage,
+        position: updated.position,
+        status: updated.status,
+        createdAt: updated.createdAt,
+        invalidatedReason: updated.invalidatedReason,
+        invalidatedBy: updated.invalidatedBy,
+        invalidatedAt: updated.invalidatedAt,
+      },
+      process: withEvent,
+    };
+  }
+
+  async listInspectionPhotosHistory(tenantId: string, inspectionId: string): Promise<readonly InspectionPhoto[]> {
+    return this.photos
+      .filter((photo) => photo.tenantId === tenantId && photo.inspectionId === inspectionId)
+      .map((photo) => ({
+        id: photo.id,
+        stage: photo.stage,
+        position: photo.position,
+        status: photo.status,
+        createdAt: photo.createdAt,
+        invalidatedReason: photo.invalidatedReason,
+        invalidatedBy: photo.invalidatedBy,
+        invalidatedAt: photo.invalidatedAt,
+      }));
   }
 
   async completeInspection(input: CompleteInspectionInput): Promise<CompleteInspectionResult> {

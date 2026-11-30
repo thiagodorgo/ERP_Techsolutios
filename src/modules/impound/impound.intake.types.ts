@@ -107,6 +107,9 @@ export type InspectionPhoto = {
   readonly position: PhotoPosition;
   readonly status: string;
   readonly createdAt: Date;
+  readonly invalidatedReason?: string;
+  readonly invalidatedBy?: string;
+  readonly invalidatedAt?: Date;
 };
 
 export type UpsertIntakeInspectionInput = {
@@ -161,6 +164,18 @@ export type AddInspectionPhotoInput = {
   readonly checksumSha256?: string;
   readonly storageProvider?: string;
   readonly storageKey?: string;
+  readonly actorId?: string;
+  readonly occurredAt: Date;
+};
+
+// Invalidação de foto (vfd-013 · D-MIG-FOTO-INVALIDA-NAO-APAGA): NUNCA apaga — marca status=invalidated,
+// grava motivo/autor/data e encadeia PHOTO_INVALIDATED na trilha append-only.
+export type InvalidateInspectionPhotoInput = {
+  readonly tenantId: string;
+  readonly processId: string;
+  readonly inspectionId: string;
+  readonly attachmentId: string;
+  readonly reason: string;
   readonly actorId?: string;
   readonly occurredAt: Date;
 };

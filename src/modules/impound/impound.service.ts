@@ -446,6 +446,37 @@ export class ImpoundService {
     return resolveStoredAttachmentDownload(attachment);
   }
 
+  // vfd-013 (D-MIG-FOTO-INVALIDA-NAO-APAGA) — invalida foto com motivo OBRIGATÓRIO; NUNCA apaga. A foto sai
+  // da contagem e da galeria principal (status=invalidated) e segue no histórico com autor/data/motivo.
+  async invalidateInspectionPhoto(actor: ImpoundActorContext, processId: string, photoId: string, body: RawRecord): Promise<InspectionPhoto> {
+    const process = await this.get(actor, processId);
+    const reason = assertNonEmptyString(body.reason, "reason", 500);
+    const inspection = await this.repository.findInspectionByProcess(actor.tenantId, process.id);
+    if (!inspection) {
+      throw new ImpoundError(404, "IMPOUND_INSPECTION_NOT_FOUND", "inspection_not_found", "No intake inspection registered for this process.");
+    }
+    const result = await this.repository.invalidateInspectionPhoto({
+      tenantId: actor.tenantId,
+      processId: process.id,
+      inspectionId: inspection.id,
+      attachmentId: parseRequiredUuid(photoId, "photoId"),
+      reason,
+      actorId: actor.userId,
+      occurredAt: new Date(),
+    });
+    return result.photo;
+  }
+
+  // Histórico de fotos (stored + invalidated) — a foto invalidada segue visível, com motivo/autor/data.
+  async listInspectionPhotosHistory(actor: ImpoundActorContext, processId: string): Promise<readonly InspectionPhoto[]> {
+    const process = await this.get(actor, processId);
+    const inspection = await this.repository.findInspectionByProcess(actor.tenantId, process.id);
+    if (!inspection) {
+      throw new ImpoundError(404, "IMPOUND_INSPECTION_NOT_FOUND", "inspection_not_found", "No intake inspection registered for this process.");
+    }
+    return this.repository.listInspectionPhotosHistory(actor.tenantId, inspection.id);
+  }
+
   // Marca a vistoria completa → valida completude (dados mínimos + conjuntos obrigatórios) ANTES + encadeia
   // INSPECTION. Depois disto a guarda I3 (RECEPTION→ACTIVE_CUSTODY) passa (defense-in-depth: a guarda re-checa).
   async completeInspection(actor: ImpoundActorContext, processId: string): Promise<IntakeInspection> {

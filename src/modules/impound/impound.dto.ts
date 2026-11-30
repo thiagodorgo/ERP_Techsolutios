@@ -32,6 +32,7 @@ const EVENT_TYPE_LABELS: Record<CustodyEventType, string> = {
   SPOT_MOVED: "Vaga movida",
   YARD_TRANSFER: "Transferência de pátio",
   PHOTO_SET: "Conjunto fotográfico",
+  PHOTO_INVALIDATED: "Foto invalidada",
   CHARGE_ACCRUAL: "Acúmulo de diária",
   NOTIFICATION: "Notificação",
   STATUS_CHANGE: "Mudança de estado",

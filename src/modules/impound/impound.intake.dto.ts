@@ -52,6 +52,16 @@ export function toInspectionPhotoDto(photo: InspectionPhoto, processId: string) 
   };
 }
 
+// Histórico (vfd-013): mesmo DTO da galeria + motivo/autor/data da invalidação (null quando não invalidada).
+export function toInspectionPhotoHistoryDto(photo: InspectionPhoto, processId: string) {
+  return {
+    ...toInspectionPhotoDto(photo, processId),
+    invalidatedReason: photo.invalidatedReason ?? null,
+    invalidatedBy: photo.invalidatedBy ?? null,
+    invalidatedAt: photo.invalidatedAt ? photo.invalidatedAt.toISOString() : null,
+  };
+}
+
 export function toInspectionViewDto(view: InspectionView) {
   return {
     inspection: toIntakeInspectionDto(view.inspection),

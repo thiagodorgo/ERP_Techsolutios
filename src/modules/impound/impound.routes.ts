@@ -84,6 +84,22 @@ export function createImpoundRouter(
       sendResult(response, await controller.downloadInspectionPhoto(request));
     }),
   );
+  // Histórico de fotos (vfd-013): stored + invalidated, com motivo/autor/data — leitura ampla.
+  router.get(
+    "/impound-processes/:processId/inspection/photos/history",
+    requirePermission(IMPOUND_PERMISSIONS.read),
+    handleAsyncRoute(async (request, response) => {
+      sendResult(response, await controller.listInspectionPhotosHistory(request));
+    }),
+  );
+  // Invalidação de foto (vfd-013): ato probatório de nível total — NUNCA apaga, só invalida (D-MIG-FOTO-INVALIDA-NAO-APAGA).
+  router.post(
+    "/impound-processes/:processId/inspection/photos/:photoId/invalidate",
+    requirePermission(IMPOUND_PERMISSIONS.transition),
+    handleAsyncRoute(async (request, response) => {
+      sendResult(response, await controller.invalidateInspectionPhoto(request));
+    }),
+  );
   router.get(
     "/impound-processes/:processId",
     requirePermission(IMPOUND_PERMISSIONS.read),
