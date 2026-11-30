@@ -1,0 +1,200 @@
+import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
+import { readFileSync } from "node:fs";
+import path from "node:path";
+import test from "node:test";
+import { fileURLToPath } from "node:url";
+
+import {
+  buildManifest,
+  parseDelimited,
+  resolveWithinRoot,
+} from "../scripts/legacy-import/manifest.mjs";
+
+const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
+const tableInventoryText = readFileSync(
+  path.join(repoRoot, "docs/migracao-legado/inventario-tabelas-estudo.csv"),
+  "utf8",
+);
+const schemaInventoryText = readFileSync(
+  path.join(repoRoot, "docs/migracao-legado/inventario-esquema-m14.csv"),
+  "utf8",
+);
+const tables = parseDelimited(tableInventoryText);
+
+function syntheticHash(relativeFile: string): Promise<string> {
+  return Promise.resolve(createHash("sha256").update(`fixture:${relativeFile}`).digest("hex"));
+}
+
+function validReceipt() {
+  return {
+    snapshot: {
+      id: "synthetic-study-snapshot",
+      captured_at: "2026-11-30T00:00:00Z",
+      encoding: "utf8mb4",
+      timezone: "UTC",
+      schema_sha256: createHash("sha256").update("synthetic-schema").digest("hex"),
+    },
+    tables: tables.map((table) => ({
+      name: table.table,
+      rows: Number(table.study_rows),
+      file: `tables/${table.table}.ndjson`,
+    })),
+  };
+}
+
+test("B-LEG-M14-01: manifesto sintético fecha 88 tabelas, 1.127.662 linhas e hashes", async () => {
+  const manifest = await buildManifest({
+    receipt: validReceipt(),
+    tableInventoryText,
+    schemaInventoryText,
+    hashFile: syntheticHash,
+  });
+
+  assert.equal(manifest.summary.table_count, 88);
+  assert.equal(manifest.summary.row_count, 1_127_662);
+  assert.match(manifest.summary.batch_sha256, /^[a-f0-9]{64}$/);
+  assert.equal(manifest.tables.length, 88);
+  assert.ok(manifest.tables.every((table) => /^[a-f0-9]{64}$/.test(table.sha256)));
+});
+
+test("B-LEG-M14-01: paridade recusa tabela ausente e soma divergente", async () => {
+  const missingTable = validReceipt();
+  missingTable.tables.pop();
+  await assert.rejects(
+    buildManifest({ receipt: missingTable, tableInventoryText, schemaInventoryText, hashFile: syntheticHash }),
+    /paridade de tabelas falhou/,
+  );
+
+  const wrongTotal = validReceipt();
+  wrongTotal.tables[0].rows += 1;
+  await assert.rejects(
+    buildManifest({ receipt: wrongTotal, tableInventoryText, schemaInventoryText, hashFile: syntheticHash }),
+    /contagem de .* deve ser .*; recebeu/,
+  );
+
+  const swappedCounts = validReceipt();
+  const firstPositive = swappedCounts.tables.find((table) => table.rows > 0);
+  const secondPositive = swappedCounts.tables.find((table) => table.rows > 1 && table !== firstPositive);
+  assert.ok(firstPositive);
+  assert.ok(secondPositive);
+  firstPositive.rows += 1;
+  secondPositive.rows -= 1;
+  await assert.rejects(
+    buildManifest({ receipt: swappedCounts, tableInventoryText, schemaInventoryText, hashFile: syntheticHash }),
+    /contagem de .* deve ser .*; recebeu/,
+  );
+});
+
+test("B-LEG-M14-01: esquema cobre 330/330 itens, 59 vazios e quatro tabelas sem linhas", async () => {
+  const manifest = await buildManifest({
+    receipt: validReceipt(),
+    tableInventoryText,
+    schemaInventoryText,
+    hashFile: syntheticHash,
+  });
+  assert.equal(manifest.summary.schema_item_count, 330);
+  assert.equal(manifest.summary.always_empty_schema_items, 59);
+  assert.equal(new Set(manifest.schema.map((item) => item.item_id)).size, 330);
+  for (const tableName of ["feriados_municipais", "log_navegacao", "notificacao", "veiculos_renajud"]) {
+    assert.equal(manifest.tables.find((table) => table.name === tableName)?.rows, 0);
+  }
+});
+
+test("B-LEG-M14-01: uma das quatro tabelas formais com linha reprova mesmo com soma preservada", async () => {
+  const wrongZeroLineTable = validReceipt();
+  const zeroLineTable = wrongZeroLineTable.tables.find((table) => table.name === "feriados_municipais");
+  const positiveTable = wrongZeroLineTable.tables.find((table) => table.name === "atendimento");
+  assert.ok(zeroLineTable);
+  assert.ok(positiveTable);
+  zeroLineTable.rows = 1;
+  positiveTable.rows -= 1;
+  const inventoryWithSameCounts = tableInventoryText
+    .replace(/^feriados_municipais;0$/m, "feriados_municipais;1")
+    .replace(/^atendimento;19$/m, "atendimento;18");
+  await assert.rejects(
+    buildManifest({
+      receipt: wrongZeroLineTable,
+      tableInventoryText: inventoryWithSameCounts,
+      schemaInventoryText,
+      hashFile: syntheticHash,
+    }),
+    /feriados_municipais deve constar com zero linhas/,
+  );
+});
+
+test("B-LEG-M14-01: coluna do inventário sem manifesto reprova", async () => {
+  const schemaLines = schemaInventoryText.trimEnd().split(/\r?\n/);
+  const incompleteSchema = `${[schemaLines[0], ...schemaLines.slice(2)].join("\n")}\n`;
+  await assert.rejects(
+    buildManifest({
+      receipt: validReceipt(),
+      tableInventoryText,
+      schemaInventoryText: incompleteSchema,
+      hashFile: syntheticHash,
+    }),
+    /manifesto de esquema deve ter 330 colunas; recebeu 329/,
+  );
+});
+
+test("B-LEG-M14-01: allowlist e varredura recusam segredo antes de gerar saída", async () => {
+  const receiptWithSecretField = {
+    ...validReceipt(),
+    snapshot: { ...validReceipt().snapshot, access_key: "valor-proibido" },
+  };
+  await assert.rejects(
+    buildManifest({
+      receipt: receiptWithSecretField,
+      tableInventoryText,
+      schemaInventoryText,
+      hashFile: syntheticHash,
+    }),
+    /snapshot contém campos não permitidos: access_key/,
+  );
+
+  const receiptWithPrivateKey = validReceipt();
+  receiptWithPrivateKey.snapshot.id = "-----BEGIN PRIVATE KEY-----";
+  await assert.rejects(
+    buildManifest({
+      receipt: receiptWithPrivateKey,
+      tableInventoryText,
+      schemaInventoryText,
+      hashFile: syntheticHash,
+    }),
+    /material sensível recusado/,
+  );
+});
+
+test("B-LEG-M14-01: arquivo de tabela não aceita caminho absoluto nem travessia", () => {
+  const privateRoot = path.resolve(repoRoot, "private-staging-fixture");
+  assert.throws(() => resolveWithinRoot(privateRoot, "../fora.ndjson", "exemplo"), /sai da área privada/);
+  assert.throws(() => resolveWithinRoot(privateRoot, path.resolve(repoRoot, "fora.ndjson"), "exemplo"), /caminho relativo/);
+  assert.equal(
+    resolveWithinRoot(privateRoot, "tables/exemplo.ndjson", "exemplo"),
+    path.resolve(privateRoot, "tables/exemplo.ndjson"),
+  );
+});
+
+test("B-LEG-M14-01: contrato registra quatro pedidos datados como pendentes, sem afirmar envio", () => {
+  const contract = readFileSync(path.join(repoRoot, "docs/migracao-legado/contrato.md"), "utf8");
+  const requestRows = contract.match(/^\| `REQ-M14-[^\n]+$/gm) ?? [];
+  assert.equal(requestRows.length, 4);
+  assert.ok(requestRows.every((row) => row.includes("2026-11-30")));
+  assert.ok(requestRows.every((row) => row.includes("PENDENTE_DE_ENVIO_E_RESPOSTA")));
+  assert.match(contract, /Não afirmam envio nem resposta que não ocorreu\./);
+});
+
+test("B-LEG-M14-01: artefatos rastreados não carregam caminho local nem padrão de segredo", () => {
+  const paths = [
+    "docs/migracao-legado/contrato.md",
+    "docs/migracao-legado/manifesto-entrada.md",
+    "docs/migracao-legado/inventario-tabelas-estudo.csv",
+    "docs/migracao-legado/inventario-esquema-m14.csv",
+    "scripts/legacy-import/manifest.mjs",
+    "scripts/legacy-import/README.md",
+  ];
+  const text = paths.map((relativePath) => readFileSync(path.join(repoRoot, relativePath), "utf8")).join("\n");
+  assert.doesNotMatch(text, /C:\\Users\\|C:\/Users\//i);
+  assert.doesNotMatch(text, /-----BEGIN [A-Z ]*PRIVATE KEY-----|AKIA[0-9A-Z]{16}/);
+  assert.doesNotMatch(text, /(?:postgres|mysql|redis):\/\/[^\s"/]+:[^\s"@]+@/i);
+});
