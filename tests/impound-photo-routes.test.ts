@@ -135,4 +135,3 @@ async function baseUrlOf(server: Server): Promise<string> {
 async function close(server: Server): Promise<void> {
   await new Promise<void>((resolve, reject) => server.close((error) => (error ? reject(error) : resolve())));
 }
-
