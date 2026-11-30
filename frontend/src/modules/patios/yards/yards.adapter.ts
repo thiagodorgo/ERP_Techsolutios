@@ -5,6 +5,10 @@ import type {
   YardFieldError,
   YardItem,
   YardOccupancy,
+  YardPricingMode,
+  YardPriceSheet,
+  YardPriceSheetItem,
+  YardPriceSheetWithItems,
   YardSpotItem,
   YardSpotStatus,
   YardsData,
@@ -143,7 +147,46 @@ export function validateYard(input: YardCreatePayload): YardFieldError[] {
     }
   }
 
+  const document = normalizeDigits(input.document);
+  if (document) {
+    if (document.length !== 11 && document.length !== 14) {
+      errors.push({ field: "document", message: "Documento deve ter 11 (CPF) ou 14 (CNPJ) dígitos." });
+    }
+  }
+
+  const zipCode = normalizeDigits(input.zipCode);
+  if (zipCode && zipCode.length !== 8) {
+    errors.push({ field: "zipCode", message: "CEP deve ter 8 dígitos." });
+  }
+
+  const phone = normalizeDigits(input.phone);
+  if (phone && phone.length !== 10 && phone.length !== 11) {
+    errors.push({ field: "phone", message: "Telefone deve ter 10 ou 11 dígitos (com DDD)." });
+  }
+
+  if (input.email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(input.email.trim())) {
+    errors.push({ field: "email", message: "E-mail inválido." });
+  }
+
+  for (const [field, value, bound] of [
+    ["latitude", input.latitude, 90],
+    ["longitude", input.longitude, 180],
+  ] as const) {
+    if (value !== undefined && value !== null && (!Number.isFinite(value) || Math.abs(value) > bound)) {
+      errors.push({ field, message: `${field === "latitude" ? "Latitude" : "Longitude"} fora do intervalo válido.` });
+    }
+  }
+
   return errors;
+}
+
+/** B-LEG-M01-10 — "Pátios sem dado fiscal": sem CNPJ/CPF, sem código IBGE ou sem dados bancários. */
+export function isYardMissingFiscal(yard: YardItem): boolean {
+  return !yard.document || !yard.cityIbgeCode || !yard.bankCode || !yard.bankAgency || !yard.bankAccount;
+}
+
+function normalizeDigits(value: string | null | undefined): string {
+  return (value ?? "").replace(/\D/g, "");
 }
 
 export function validateSpotCode(code: string): string | null {
@@ -183,6 +226,31 @@ function adaptYard(input: unknown): YardItem | null {
     active: readBoolean(item, ["active"]) ?? true,
     createdAt: readString(item, ["createdAt", "created_at"]) ?? new Date().toISOString(),
     updatedAt: readString(item, ["updatedAt", "updated_at"]) ?? readString(item, ["createdAt", "created_at"]) ?? new Date().toISOString(),
+    document: readString(item, ["document"]) ?? null,
+    legalName: readString(item, ["legalName", "legal_name"]) ?? null,
+    tradeName: readString(item, ["tradeName", "trade_name"]) ?? null,
+    cityIbgeCode: readString(item, ["cityIbgeCode", "city_ibge_code"]) ?? null,
+    street: readString(item, ["street"]) ?? null,
+    addressNumber: readString(item, ["addressNumber", "address_number"]) ?? null,
+    addressComplement: readString(item, ["addressComplement", "address_complement"]) ?? null,
+    addressNeighborhood: readString(item, ["addressNeighborhood", "address_neighborhood"]) ?? null,
+    addressCity: readString(item, ["addressCity", "address_city"]) ?? null,
+    addressState: readString(item, ["addressState", "address_state"]) ?? null,
+    zipCode: readString(item, ["zipCode", "zip_code"]) ?? null,
+    phone: readString(item, ["phone"]) ?? null,
+    email: readString(item, ["email"]) ?? null,
+    managerName: readString(item, ["managerName", "manager_name"]) ?? null,
+    managerDocument: readString(item, ["managerDocument", "manager_document"]) ?? null,
+    policeStationId: readString(item, ["policeStationId", "police_station_id"]) ?? null,
+    financialAccountId: readString(item, ["financialAccountId", "financial_account_id"]) ?? null,
+    bankCode: readString(item, ["bankCode", "bank_code"]) ?? null,
+    bankAgency: readString(item, ["bankAgency", "bank_agency"]) ?? null,
+    bankAgencyDigit: readString(item, ["bankAgencyDigit", "bank_agency_digit"]) ?? null,
+    bankAccount: readString(item, ["bankAccount", "bank_account"]) ?? null,
+    bankAccountDigit: readString(item, ["bankAccountDigit", "bank_account_digit"]) ?? null,
+    bankAccountType: readString(item, ["bankAccountType", "bank_account_type"]) ?? null,
+    latitude: readNumber(item, ["latitude"]) ?? null,
+    longitude: readNumber(item, ["longitude"]) ?? null,
   };
 }
 
@@ -289,4 +357,65 @@ function readBoolean(input: Record<string, unknown> | undefined, keys: readonly 
 
 function normalize(value: string): string {
   return value.trim().toLowerCase();
+}
+
+// B-LEG-M01-10 — adapters da planilha de custos do pátio. §allowlist: tenant_id NUNCA exposto.
+export function adaptYardPriceSheets(response: unknown): YardPriceSheet[] {
+  const payload = readRecord(response);
+  const source = readArray(payload?.items) ?? readArray(readRecord(payload?.data)?.items) ?? [];
+  return source.map((item) => mapYardPriceSheet(item)).filter((item): item is YardPriceSheet => Boolean(item));
+}
+
+export function adaptYardPriceSheet(response: unknown): YardPriceSheetWithItems | null {
+  const payload = readRecord(response);
+  return adaptYardPriceSheetWithItems(readRecord(payload?.data) ?? response);
+}
+
+export function adaptYardPriceSheetItems(response: unknown): YardPriceSheetItem[] {
+  const payload = readRecord(response);
+  const source = readArray(payload?.items) ?? readArray(readRecord(payload?.data)?.items) ?? [];
+  return source.map((item) => mapYardPriceSheetItem(item)).filter((item): item is YardPriceSheetItem => Boolean(item));
+}
+
+export function adaptYardPriceSheetItem(response: unknown): YardPriceSheetItem | null {
+  const payload = readRecord(response);
+  return mapYardPriceSheetItem(readRecord(payload?.data) ?? response);
+}
+
+function mapYardPriceSheet(input: unknown): YardPriceSheet | null {
+  const item = readRecord(input);
+  if (!item) return null;
+  const id = readString(item, ["id"]);
+  if (!id) return null;
+  return {
+    id,
+    yardId: readString(item, ["yardId", "yard_id"]) ?? "",
+    vehicleCategory: readString(item, ["vehicleCategory", "vehicle_category"]) ?? "",
+    createdAt: readString(item, ["createdAt", "created_at"]) ?? "",
+    updatedAt: readString(item, ["updatedAt", "updated_at"]) ?? "",
+  };
+}
+
+function mapYardPriceSheetItem(input: unknown): YardPriceSheetItem | null {
+  const item = readRecord(input);
+  if (!item) return null;
+  const id = readString(item, ["id"]);
+  if (!id) return null;
+  const rawMode = readString(item, ["pricingMode", "pricing_mode"]);
+  const pricingMode = (rawMode === "PERCENT" ? "PERCENT" : "VALUE") as YardPricingMode;
+  return {
+    id,
+    yardPriceSheetId: readString(item, ["yardPriceSheetId", "yard_price_sheet_id"]) ?? "",
+    name: readString(item, ["name"]) ?? "",
+    pricingMode,
+    pricingModeLabel: readString(item, ["pricingModeLabel"]) ?? (pricingMode === "PERCENT" ? "Percentual" : "Valor"),
+    value: readNumber(item, ["value"]) ?? 0,
+  };
+}
+
+function adaptYardPriceSheetWithItems(input: unknown): YardPriceSheetWithItems | null {
+  const sheet = mapYardPriceSheet(input);
+  if (!sheet) return null;
+  const items = readArray(readRecord(input)?.items) ?? [];
+  return { ...sheet, items: items.map((item) => mapYardPriceSheetItem(item)).filter((item): item is YardPriceSheetItem => Boolean(item)) };
 }

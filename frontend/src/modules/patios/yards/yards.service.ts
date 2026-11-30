@@ -8,6 +8,10 @@ import {
   adaptYardsResponse,
   adaptYardSpotResponse,
   adaptYardSpotsResponse,
+  adaptYardPriceSheet,
+  adaptYardPriceSheetItem,
+  adaptYardPriceSheetItems,
+  adaptYardPriceSheets,
 } from "./yards.adapter";
 import type {
   YardAreaCreatePayload,
@@ -16,6 +20,11 @@ import type {
   YardCreatePayload,
   YardItem,
   YardOccupancy,
+  YardPriceSheet,
+  YardPriceSheetCreatePayload,
+  YardPriceSheetItem,
+  YardPriceSheetItemCreatePayload,
+  YardPriceSheetWithItems,
   YardSpotCreatePayload,
   YardSpotItem,
   YardSpotUpdatePayload,
@@ -110,6 +119,39 @@ function buildQuery(params: Partial<YardsFilters>): string {
   if (search) query.set("search", search);
   if (params.isActive === "active") query.set("active", "true");
   if (params.isActive === "inactive") query.set("active", "false");
+  if (params.missingFiscal) query.set("missing_fiscal", "true");
   if (params.limit && Number.isFinite(params.limit)) query.set("limit", String(params.limit));
   return query.size ? `?${query.toString()}` : "";
+}
+
+// B-LEG-M01-10 — planilha de custos do pátio (associação pátio × tipo de veículo; itens Valor/Percentual).
+export async function listYardPriceSheets(context: YardsApiContext, yardId: string): Promise<YardPriceSheet[]> {
+  if (isMockMode()) return [];
+  const response = await apiRequest<unknown>(`/price-tables/yard-sheets?yard_id=${encodeURIComponent(yardId)}`, context);
+  return adaptYardPriceSheets(response);
+}
+
+export async function createYardPriceSheet(context: YardsApiContext, payload: YardPriceSheetCreatePayload): Promise<YardPriceSheet | null> {
+  const response = await apiRequest<unknown>("/price-tables/yard-sheets", { ...context, method: "POST", body: payload });
+  return adaptYardPriceSheet(response);
+}
+
+export async function getYardPriceSheet(context: YardsApiContext, sheetId: string): Promise<YardPriceSheetWithItems | null> {
+  const response = await apiRequest<unknown>(`/price-tables/yard-sheets/${sheetId}`, context);
+  return adaptYardPriceSheet(response);
+}
+
+export async function listYardPriceSheetItems(context: YardsApiContext, sheetId: string): Promise<YardPriceSheetItem[]> {
+  const response = await apiRequest<unknown>(`/price-tables/yard-sheets/${sheetId}/items`, context);
+  return adaptYardPriceSheetItems(response);
+}
+
+export async function createYardPriceSheetItem(context: YardsApiContext, sheetId: string, payload: YardPriceSheetItemCreatePayload): Promise<YardPriceSheetItem | null> {
+  const response = await apiRequest<unknown>(`/price-tables/yard-sheets/${sheetId}/items`, { ...context, method: "POST", body: payload });
+  return adaptYardPriceSheetItem(response);
+}
+
+export async function updateYardPriceSheetItem(context: YardsApiContext, itemId: string, payload: Partial<YardPriceSheetItemCreatePayload>): Promise<YardPriceSheetItem | null> {
+  const response = await apiRequest<unknown>(`/price-tables/yard-sheet-items/${itemId}`, { ...context, method: "PATCH", body: payload });
+  return adaptYardPriceSheetItem(response);
 }

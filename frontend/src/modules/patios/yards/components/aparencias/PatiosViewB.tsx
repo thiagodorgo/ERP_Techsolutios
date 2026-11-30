@@ -4,7 +4,7 @@ import { Link, useNavigate } from "react-router-dom";
 
 import { KpiStatCard, PageHeader, StatusPill, TablePager } from "../../../../../components/patterns";
 import type { PatiosDashboardSummary } from "../../../dashboard/dashboard.types";
-import { getYardActiveLabel } from "../../yards.adapter";
+import { getYardActiveLabel, isYardMissingFiscal } from "../../yards.adapter";
 import {
   ACTIVE_TONE,
   ActiveFilterChip,
@@ -38,7 +38,7 @@ import { YardSpotMiniMap } from "./YardSpotBoard";
 // como a A: nenhum gráfico é desenhado sem dado (D-007).
 
 type BandTab = "todos" | "critica" | "atencao" | "saudavel" | "inativo" | "ativos" | "inativos";
-type Target = "ativos" | "ocupadas" | "criticos" | "bloqueadas";
+type Target = "ativos" | "ocupadas" | "criticos" | "bloqueadas" | "sem-dado-fiscal";
 
 const BAND_TABS: readonly { value: BandTab; label: string }[] = [
   { value: "todos", label: "Todos" },
@@ -59,6 +59,7 @@ const TARGET_LABEL: Readonly<Record<Target, string>> = {
   ocupadas: "Ordenado por ocupação",
   criticos: "Ocupação crítica (acima de 85%)",
   bloqueadas: "Com vagas bloqueadas",
+  "sem-dado-fiscal": "Pátios sem dado fiscal",
 };
 
 function applyTab(rows: readonly YardRow[], tab: BandTab): YardRow[] {
@@ -72,6 +73,7 @@ function applyTarget(rows: readonly YardRow[], target: Target | null): YardRow[]
   if (target === "ativos") return rows.filter((row) => row.yard.active);
   if (target === "criticos") return rows.filter((row) => row.band === "critica");
   if (target === "bloqueadas") return rows.filter((row) => (row.occupancy?.blockedSpots ?? 0) > 0);
+  if (target === "sem-dado-fiscal") return rows.filter((row) => isYardMissingFiscal(row.yard));
   return [...rows];
 }
 
@@ -138,6 +140,7 @@ export function PatiosViewB({ items, serverTotal, partialWindow, loading, error,
             ativos={kpis.ativos}
             serverTotal={serverTotal}
             critical={critical}
+            semDadoFiscal={kpis.semDadoFiscal}
             onTarget={pickTarget}
             onReleases={() => navigate("/patios/liberacoes")}
           />
@@ -416,6 +419,7 @@ function AnalyticKpis({
   ativos,
   serverTotal,
   critical,
+  semDadoFiscal,
   onTarget,
   onReleases,
 }: {
@@ -424,6 +428,7 @@ function AnalyticKpis({
   readonly ativos: number;
   readonly serverTotal: number;
   readonly critical: readonly YardRow[];
+  readonly semDadoFiscal: number;
   readonly onTarget: (target: Target) => void;
   readonly onReleases: () => void;
 }) {
@@ -487,6 +492,16 @@ function AnalyticKpis({
         tag={summary.releaseQueueDepth > 0 ? { label: "revisar", bg: "#F3E8FF", fg: "#7E22CE" } : { label: "em dia", bg: "#DCFCE7", fg: "#15803D" }}
         onClick={onReleases}
         ariaLabel={`Liberações pendentes: ${summary.releaseQueueDepth} — abrir a fila de liberações`}
+      />
+      <KpiStatCard
+        icon={AlertTriangle}
+        iconColor="#B45309"
+        iconBg="#FFFBEB"
+        value={semDadoFiscal}
+        label="Sem dado fiscal"
+        hint="CNPJ, código IBGE ou dados bancários incompletos"
+        onClick={() => onTarget("sem-dado-fiscal")}
+        ariaLabel={`Pátios sem dado fiscal: ${semDadoFiscal} — filtrar a lista`}
       />
     </>
   );

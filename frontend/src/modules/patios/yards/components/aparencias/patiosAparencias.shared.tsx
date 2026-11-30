@@ -4,6 +4,7 @@ import { useMemo, useState } from "react";
 
 import { DEFAULT_PAGE_SIZE, paginate } from "../../../../../components/dense-list";
 import type { PatiosDashboardSummary, YardOccupancySummary } from "../../../dashboard/dashboard.types";
+import { isYardMissingFiscal } from "../../yards.adapter";
 import type { YardItem, YardsApiContext } from "../../yards.types";
 
 // B-APARENCIA-USUARIO — o que as 3 aparências de Pátios (A Padrão, B Analítica, C Mesa de pátio) compartilham.
@@ -34,6 +35,7 @@ export function computeYardKpis(items: readonly YardItem[]) {
     inativos: items.length - ativos.length,
     capacidadePrevista: ativos.reduce((sum, yard) => sum + (yard.capacityHint ?? 0), 0),
     semCapacidade: ativos.filter((yard) => yard.capacityHint === null).length,
+    semDadoFiscal: items.filter((yard) => isYardMissingFiscal(yard)).length,
   };
 }
 

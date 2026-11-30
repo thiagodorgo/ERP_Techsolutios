@@ -1,12 +1,12 @@
 import { AlertTriangle, ArrowRight, Gauge, MapPin, Pencil, Plus, PowerOff, Truck, Unlock } from "lucide-react";
-import { useMemo } from "react";
+import { useMemo, useState } from "react";
 import { Link } from "react-router-dom";
 
 import type { DenseColumn } from "../../../../../components/dense-list";
 import { useDenseList } from "../../../../../components/dense-list";
 import { KpiStatCard, PageHeader, StatusPill, TablePager } from "../../../../../components/patterns";
 import type { YardOccupancySummary } from "../../../dashboard/dashboard.types";
-import { filterYards, getYardActiveLabel } from "../../yards.adapter";
+import { filterYards, getYardActiveLabel, isYardMissingFiscal } from "../../yards.adapter";
 import type { YardActiveFilter, YardItem } from "../../yards.types";
 import {
   ACTIVE_TONE,
@@ -42,7 +42,9 @@ const SORT_COLUMNS: readonly DenseColumn<YardItem>[] = [
 ];
 
 export function PatiosViewA({ items, serverTotal, partialWindow, loading, error, onRetry, summary, summaryDenied, canCreate, canUpdate, onCreate, onEdit }: PatiosViewProps) {
-  const dense = useDenseList<YardItem>({ items, columns: SORT_COLUMNS, filter: filterYards, defaultSort: { key: "name", dir: "asc" } });
+  const [missingOnly, setMissingOnly] = useState(false);
+  const visibleItems = useMemo(() => (missingOnly ? items.filter(isYardMissingFiscal) : items), [items, missingOnly]);
+  const dense = useDenseList<YardItem>({ items: visibleItems, columns: SORT_COLUMNS, filter: filterYards, defaultSort: { key: "name", dir: "asc" } });
 
   // Ocupação REAL indexada por pátio (uma requisição). Ausente/negada → a coluna mostra a capacidade prevista.
   const occupancyByYard = useMemo(() => {
@@ -90,7 +92,7 @@ export function PatiosViewA({ items, serverTotal, partialWindow, loading, error,
 
       {/* KPIs de decisão — ocupação/custódia/liberações vêm do resumo REAL; sem impound:read recaem em contagens
           do cadastro (declarado no hint). Com erro e sem dado, não renderizam número nenhum. */}
-      <div style={{ display: "grid", gridTemplateColumns: "repeat(4,minmax(0,1fr))", gap: 12, marginBottom: 14 }} aria-live="polite">
+      <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit,minmax(170px,1fr))", gap: 12, marginBottom: 14 }} aria-live="polite">
         {loading && items.length === 0 ? (
           Array.from({ length: 4 }).map((_, index) => (
             <div key={index} className="pat-kpi" aria-hidden="true">
@@ -182,6 +184,17 @@ export function PatiosViewA({ items, serverTotal, partialWindow, loading, error,
                 tag={{ label: kpis.inativos > 0 ? "revisar" : "nenhum", bg: "#F1F5F9", fg: "#475569" }}
               />
             )}
+            <KpiStatCard
+              icon={AlertTriangle}
+              iconColor="#B45309"
+              iconBg="#FFFBEB"
+              value={kpis.semDadoFiscal}
+              label="Sem dado fiscal"
+              hint="CNPJ, código IBGE ou dados bancários incompletos"
+              onClick={() => setMissingOnly((value) => !value)}
+              ariaLabel={`Pátios sem dado fiscal: ${kpis.semDadoFiscal} — filtrar a lista`}
+              border={kpis.semDadoFiscal > 0 ? "#FCA5A5" : undefined}
+            />
           </>
         )}
       </div>

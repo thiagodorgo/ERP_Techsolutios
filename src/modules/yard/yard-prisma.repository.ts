@@ -47,6 +47,31 @@ export class PrismaYardRepository implements YardRepository {
           capacity_hint: input.capacityHint ?? null,
           timezone: input.timezone,
           active: input.active ?? true,
+          police_station_id: input.policeStationId ?? null,
+          financial_account_id: input.financialAccountId ?? null,
+          document: input.document ?? null,
+          legal_name: input.legalName ?? null,
+          trade_name: input.tradeName ?? null,
+          city_ibge_code: input.cityIbgeCode ?? null,
+          street: input.street ?? null,
+          address_number: input.addressNumber ?? null,
+          address_complement: input.addressComplement ?? null,
+          address_neighborhood: input.addressNeighborhood ?? null,
+          address_city: input.addressCity ?? null,
+          address_state: input.addressState ?? null,
+          zip_code: input.zipCode ?? null,
+          phone: input.phone ?? null,
+          email: input.email ?? null,
+          manager_name: input.managerName ?? null,
+          manager_document: input.managerDocument ?? null,
+          bank_code: input.bankCode ?? null,
+          bank_agency: input.bankAgency ?? null,
+          bank_agency_digit: input.bankAgencyDigit ?? null,
+          bank_account: input.bankAccount ?? null,
+          bank_account_digit: input.bankAccountDigit ?? null,
+          bank_account_type: input.bankAccountType ?? null,
+          latitude: input.latitude ?? null,
+          longitude: input.longitude ?? null,
           created_by: input.createdBy ?? null,
           updated_by: input.updatedBy ?? null,
         },
@@ -82,6 +107,31 @@ export class PrismaYardRepository implements YardRepository {
           capacity_hint: input.capacityHint,
           timezone: input.timezone,
           active: input.active,
+          police_station_id: input.policeStationId,
+          financial_account_id: input.financialAccountId,
+          document: input.document,
+          legal_name: input.legalName,
+          trade_name: input.tradeName,
+          city_ibge_code: input.cityIbgeCode,
+          street: input.street,
+          address_number: input.addressNumber,
+          address_complement: input.addressComplement,
+          address_neighborhood: input.addressNeighborhood,
+          address_city: input.addressCity,
+          address_state: input.addressState,
+          zip_code: input.zipCode,
+          phone: input.phone,
+          email: input.email,
+          manager_name: input.managerName,
+          manager_document: input.managerDocument,
+          bank_code: input.bankCode,
+          bank_agency: input.bankAgency,
+          bank_agency_digit: input.bankAgencyDigit,
+          bank_account: input.bankAccount,
+          bank_account_digit: input.bankAccountDigit,
+          bank_account_type: input.bankAccountType,
+          latitude: input.latitude,
+          longitude: input.longitude,
           updated_by: input.updatedBy,
         }),
       });
@@ -376,6 +426,17 @@ function buildYardWhere(input: ListYardInput): Prisma.YardWhereInput {
     tenant_id: input.tenantId,
     ...(input.branchId !== undefined ? { branch_id: input.branchId } : {}),
     ...(input.active !== undefined ? { active: input.active } : {}),
+    ...(input.missingFiscal
+      ? {
+          OR: [
+            { document: null },
+            { city_ibge_code: null },
+            { bank_code: null },
+            { bank_agency: null },
+            { bank_account: null },
+          ],
+        }
+      : {}),
     ...(input.search
       ? {
           OR: [
@@ -396,6 +457,31 @@ function mapYard(record: {
   readonly capacity_hint: number | null;
   readonly timezone: string;
   readonly active: boolean;
+  readonly police_station_id: string | null;
+  readonly financial_account_id: string | null;
+  readonly document: string | null;
+  readonly legal_name: string | null;
+  readonly trade_name: string | null;
+  readonly city_ibge_code: string | null;
+  readonly street: string | null;
+  readonly address_number: string | null;
+  readonly address_complement: string | null;
+  readonly address_neighborhood: string | null;
+  readonly address_city: string | null;
+  readonly address_state: string | null;
+  readonly zip_code: string | null;
+  readonly phone: string | null;
+  readonly email: string | null;
+  readonly manager_name: string | null;
+  readonly manager_document: string | null;
+  readonly bank_code: string | null;
+  readonly bank_agency: string | null;
+  readonly bank_agency_digit: string | null;
+  readonly bank_account: string | null;
+  readonly bank_account_digit: string | null;
+  readonly bank_account_type: string | null;
+  readonly latitude: Prisma.Decimal | null;
+  readonly longitude: Prisma.Decimal | null;
   readonly created_by: string | null;
   readonly updated_by: string | null;
   readonly created_at: Date;
@@ -410,6 +496,31 @@ function mapYard(record: {
     capacityHint: record.capacity_hint ?? undefined,
     timezone: record.timezone,
     active: record.active,
+    policeStationId: record.police_station_id ?? undefined,
+    financialAccountId: record.financial_account_id ?? undefined,
+    document: record.document ?? undefined,
+    legalName: record.legal_name ?? undefined,
+    tradeName: record.trade_name ?? undefined,
+    cityIbgeCode: record.city_ibge_code ?? undefined,
+    street: record.street ?? undefined,
+    addressNumber: record.address_number ?? undefined,
+    addressComplement: record.address_complement ?? undefined,
+    addressNeighborhood: record.address_neighborhood ?? undefined,
+    addressCity: record.address_city ?? undefined,
+    addressState: record.address_state ?? undefined,
+    zipCode: record.zip_code ?? undefined,
+    phone: record.phone ?? undefined,
+    email: record.email ?? undefined,
+    managerName: record.manager_name ?? undefined,
+    managerDocument: record.manager_document ?? undefined,
+    bankCode: record.bank_code ?? undefined,
+    bankAgency: record.bank_agency ?? undefined,
+    bankAgencyDigit: record.bank_agency_digit ?? undefined,
+    bankAccount: record.bank_account ?? undefined,
+    bankAccountDigit: record.bank_account_digit ?? undefined,
+    bankAccountType: record.bank_account_type ?? undefined,
+    latitude: record.latitude === null ? undefined : Number(record.latitude),
+    longitude: record.longitude === null ? undefined : Number(record.longitude),
     createdBy: record.created_by ?? undefined,
     updatedBy: record.updated_by ?? undefined,
     createdAt: record.created_at,

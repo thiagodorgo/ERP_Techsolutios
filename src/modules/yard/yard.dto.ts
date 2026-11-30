@@ -28,6 +28,9 @@ const SPOT_STATUS_LABELS: Record<SpotStatus, string> = {
 };
 
 // §allowlist: tenant_id NUNCA é exposto (resolvido pelo ator autenticado).
+// §allowlist: tenant_id NUNCA é exposto. Dados fiscais/bancários/contato saem SÓ no detalhe (GET/POST/PATCH
+// sob yard:read/create/update) — nunca na lista (toYardListDto). CPF/CNPJ e dados bancários são sensíveis
+// (leitura com permissão; a movimentação é M05).
 export function toYardDto(yard: Yard) {
   return {
     id: yard.id,
@@ -37,6 +40,31 @@ export function toYardDto(yard: Yard) {
     capacityHint: yard.capacityHint ?? null,
     timezone: yard.timezone,
     active: yard.active,
+    document: yard.document ?? null,
+    legalName: yard.legalName ?? null,
+    tradeName: yard.tradeName ?? null,
+    cityIbgeCode: yard.cityIbgeCode ?? null,
+    street: yard.street ?? null,
+    addressNumber: yard.addressNumber ?? null,
+    addressComplement: yard.addressComplement ?? null,
+    addressNeighborhood: yard.addressNeighborhood ?? null,
+    addressCity: yard.addressCity ?? null,
+    addressState: yard.addressState ?? null,
+    zipCode: yard.zipCode ?? null,
+    phone: yard.phone ?? null,
+    email: yard.email ?? null,
+    managerName: yard.managerName ?? null,
+    managerDocument: yard.managerDocument ?? null,
+    policeStationId: yard.policeStationId ?? null,
+    financialAccountId: yard.financialAccountId ?? null,
+    bankCode: yard.bankCode ?? null,
+    bankAgency: yard.bankAgency ?? null,
+    bankAgencyDigit: yard.bankAgencyDigit ?? null,
+    bankAccount: yard.bankAccount ?? null,
+    bankAccountDigit: yard.bankAccountDigit ?? null,
+    bankAccountType: yard.bankAccountType ?? null,
+    latitude: yard.latitude ?? null,
+    longitude: yard.longitude ?? null,
     createdBy: yard.createdBy ?? null,
     updatedBy: yard.updatedBy ?? null,
     createdAt: yard.createdAt.toISOString(),

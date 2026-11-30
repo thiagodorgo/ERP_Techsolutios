@@ -18,6 +18,7 @@ import { listProcessesByYard } from "../../processes/processes.service";
 import type { ProcessListItem } from "../../processes/processes.types";
 import { YardAreaFormModal } from "../components/YardAreaFormModal";
 import { YardFormModal } from "../components/YardFormModal";
+import { YardPriceSheetPanel } from "../components/YardPriceSheetPanel";
 import { YardSpotFormModal } from "../components/YardSpotFormModal";
 import { getYardActiveLabel, getYardActiveTone } from "../yards.adapter";
 import { getYard, getYardOccupancy, listYardAreas, listYardSpots } from "../yards.service";
@@ -310,6 +311,33 @@ export function PatioDetailPage() {
             </div>
           </header>
 
+          <Card title="Dados do pátio">
+            <div style={summaryGridStyle}>
+              <DetailStat label="CPF/CNPJ" value={yard.document ?? "—"} />
+              <DetailStat label="Razão social" value={yard.legalName ?? "—"} />
+              <DetailStat label="Nome fantasia" value={yard.tradeName ?? "—"} />
+              <DetailStat label="Código IBGE" value={yard.cityIbgeCode ?? "—"} />
+              <DetailStat label="Logradouro" value={yard.street ?? "—"} />
+              <DetailStat label="Número" value={yard.addressNumber ?? "—"} />
+              <DetailStat label="Complemento" value={yard.addressComplement ?? "—"} />
+              <DetailStat label="Bairro" value={yard.addressNeighborhood ?? "—"} />
+              <DetailStat label="Cidade" value={yard.addressCity ?? "—"} />
+              <DetailStat label="UF" value={yard.addressState ?? "—"} />
+              <DetailStat label="CEP" value={yard.zipCode ?? "—"} />
+              <DetailStat label="Telefone" value={yard.phone ?? "—"} />
+              <DetailStat label="E-mail" value={yard.email ?? "—"} />
+              <DetailStat label="Responsável" value={yard.managerName ?? "—"} />
+              <DetailStat label="CPF do responsável" value={yard.managerDocument ?? "—"} />
+              <DetailStat label="Banco" value={yard.bankCode ?? "—"} />
+              <DetailStat label="Agência" value={[yard.bankAgency, yard.bankAgencyDigit].filter(Boolean).join("-") || "—"} />
+              <DetailStat label="Conta" value={[yard.bankAccount, yard.bankAccountDigit].filter(Boolean).join("-") || "—"} />
+              <DetailStat label="Tipo de conta" value={yard.bankAccountType === "CONTA_POUPANCA" ? "Conta poupança" : yard.bankAccountType === "CONTA_CORRENTE" ? "Conta corrente" : "—"} />
+              <DetailStat label="Coordenadas" value={yard.latitude != null && yard.longitude != null ? `${yard.latitude}, ${yard.longitude}` : "—"} />
+            </div>
+          </Card>
+
+          <YardPriceSheetPanel yardId={yard.id} context={context} canCreate={canCreate} canUpdate={canUpdate} />
+
           <Card title="Ocupação">
             {occupancy ? (
               <div style={summaryGridStyle}>
@@ -496,6 +524,15 @@ export function PatioDetailPage() {
           A presença do param dirige a abertura (refresh/link compartilhado reabrem o modal no processo certo). */}
       {dossieProcessId ? <VehicleDossieModal processId={dossieProcessId} onClose={closeDossie} /> : null}
     </section>
+  );
+}
+
+function DetailStat({ label, value }: { readonly label: string; readonly value: string }) {
+  return (
+    <div style={{ background: "#fff", border: "1px solid #E2E8F0", borderRadius: 12, padding: 12 }}>
+      <div style={{ fontSize: 12, color: "#64748B" }}>{label}</div>
+      <div style={{ fontSize: 14, fontWeight: 700, color: "#0F172A", wordBreak: "break-word" }}>{value}</div>
+    </div>
   );
 }
 

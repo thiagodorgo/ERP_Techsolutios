@@ -4,7 +4,7 @@ import { Fragment, useMemo, useState } from "react";
 import { Link } from "react-router-dom";
 
 import { PageHeader, StatusPill, TablePager } from "../../../../../components/patterns";
-import { getYardActiveLabel } from "../../yards.adapter";
+import { getYardActiveLabel, isYardMissingFiscal } from "../../yards.adapter";
 import {
   ACTIVE_TONE,
   ActiveFilterChip,
@@ -29,7 +29,7 @@ import { YardSpotBoardPanel } from "./YardSpotBoard";
 // O quadro busca as vagas SÓ do pátio escolhido (as mesmas chamadas da página do pátio).
 
 type Situation = "todos" | "ativos" | "inativos";
-type Target = "criticos" | "bloqueadas" | "inativos";
+type Target = "criticos" | "bloqueadas" | "inativos" | "sem-dado-fiscal";
 
 const SITUATION_TABS: readonly { value: Situation; label: string }[] = [
   { value: "todos", label: "Todos" },
@@ -41,6 +41,7 @@ const TARGET_LABEL: Readonly<Record<Target, string>> = {
   criticos: "Ocupação crítica (acima de 85%)",
   bloqueadas: "Com vagas bloqueadas",
   inativos: "Pátios inativos",
+  "sem-dado-fiscal": "Pátios sem dado fiscal",
 };
 
 function applyFilters(rows: readonly YardRow[], situation: Situation, target: Target | null): YardRow[] {
@@ -50,6 +51,7 @@ function applyFilters(rows: readonly YardRow[], situation: Situation, target: Ta
   if (target === "criticos") result = result.filter((row) => row.band === "critica");
   if (target === "bloqueadas") result = result.filter((row) => (row.occupancy?.blockedSpots ?? 0) > 0);
   if (target === "inativos") result = result.filter((row) => !row.yard.active);
+  if (target === "sem-dado-fiscal") result = result.filter((row) => isYardMissingFiscal(row.yard));
   return result;
 }
 
@@ -99,6 +101,7 @@ export function PatiosViewC({ items, serverTotal, loading, error, onRetry, summa
     criticos: rows.filter((row) => row.band === "critica").length,
     bloqueadas: rows.filter((row) => (row.occupancy?.blockedSpots ?? 0) > 0).length,
     inativos: rows.filter((row) => !row.yard.active).length,
+    "sem-dado-fiscal": rows.filter((row) => isYardMissingFiscal(row.yard)).length,
   };
   const show = (value: number) => (hasData ? value : "—");
 
@@ -137,6 +140,7 @@ export function PatiosViewC({ items, serverTotal, loading, error, onRetry, summa
             <SummaryBlock icon={AlertTriangle} color="#B91C1C" bg="#FEF2F2" value={show(counts.criticos)} label="Ocupação crítica (>85%)" pressed={target === "criticos"} onClick={() => pickTarget("criticos")} />
             <SummaryBlock icon={Ban} color="#B45309" bg="#FFFBEB" value={show(counts.bloqueadas)} label="Com vagas bloqueadas" pressed={target === "bloqueadas"} onClick={() => pickTarget("bloqueadas")} />
             <SummaryBlock icon={Ban} color="#64748B" bg="#F1F5F9" value={show(counts.inativos)} label="Pátios inativos" pressed={target === "inativos"} onClick={() => pickTarget("inativos")} />
+            <SummaryBlock icon={AlertTriangle} color="#B45309" bg="#FFFBEB" value={show(counts["sem-dado-fiscal"])} label="Sem dado fiscal" pressed={target === "sem-dado-fiscal"} onClick={() => pickTarget("sem-dado-fiscal")} />
           </>
         )}
       </div>
