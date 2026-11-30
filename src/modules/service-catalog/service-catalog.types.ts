@@ -20,6 +20,8 @@ export type ServiceCatalog = {
   readonly requiresDestination: boolean;
   readonly estimatedDurationMinutes?: number;
   readonly basePrice?: number;
+  readonly freeAllowance?: number;
+  readonly quantityCap?: number;
   readonly status: string;
   readonly isActive: boolean;
   readonly createdBy?: string;
@@ -60,6 +62,8 @@ export type UpdateServiceCatalogInput = Partial<
     | "requiresDestination"
     | "estimatedDurationMinutes"
     | "basePrice"
+    | "freeAllowance"
+    | "quantityCap"
     | "status"
     | "isActive"
     | "updatedBy"
