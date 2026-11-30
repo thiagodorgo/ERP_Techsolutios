@@ -106,7 +106,7 @@ export class ImpoundDocumentService {
   }
 
   // V1 — retrato autoritativo por tipo de ato. 409 quando o processo não está no estado que o ato formal exige
-  // (liberado/quitado para termos e recibo; arrematado para o termo do arrematante). O payload passa pela allowlist
+  // (liberado para o termo de liberação; arrematado para o termo do arrematante). O payload passa pela allowlist
   // (§2.8) mesmo sendo construído pelo servidor: backstop estrutural contra chave proibida chegar ao banco.
   private async resolveDocumentPayload(tenantId: string, processId: string, documentType: ImpoundDocumentType): Promise<DocumentPayload> {
     switch (documentType) {
@@ -119,16 +119,6 @@ export class ImpoundDocumentService {
           recipientName: release.recipientName,
           releasedAt: release.releasedAt.toISOString(),
           settledTotal: release.settledTotal,
-        });
-      }
-      case "PAYMENT_RECEIPT": {
-        const release = await this.repository.findCompletedReleaseSubject(tenantId, processId);
-        if (!release) {
-          throw new ImpoundDocumentError(409, "IMPOUND_DOCUMENT_PRECONDITION", "process_not_settled", "Payment receipt requires a settled (completed) release for this custody process.");
-        }
-        return assertSafeDocumentPayload({
-          settledTotal: release.settledTotal,
-          paidAt: release.releasedAt.toISOString(),
         });
       }
       case "AUCTION_COMMITMENT_TERM": {

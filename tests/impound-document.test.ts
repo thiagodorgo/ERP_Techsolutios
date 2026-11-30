@@ -135,10 +135,10 @@ test("documento: versões incrementam sem reescrever (1→2→3)", async () => {
   repository.registerCompletedReleaseForTests(tenant.tenantId, processId, completedRelease());
 
   const v1 = await service.createDocument(tenant, processId, {
-    documentType: "PAYMENT_RECEIPT",
-    title: "Recibo de pagamento",
+    documentType: "RELEASE_RECEIPT",
+    title: "Termo de liberação",
   });
-  assert.deepEqual(v1.payload, { settledTotal: "120.50", paidAt: RELEASED_AT });
+  assert.deepEqual(v1.payload, { recipientName: "MARIA SOUZA", releasedAt: RELEASED_AT, settledTotal: "120.50" });
 
   const v2 = await service.createDocumentVersion(tenant, processId, v1.documentId, { reason: "Ajuste de valor" });
   const v3 = await service.createDocumentVersion(tenant, processId, v1.documentId, { reason: "Ajuste de data" });
@@ -146,7 +146,7 @@ test("documento: versões incrementam sem reescrever (1→2→3)", async () => {
   assert.deepEqual((await service.listDocumentVersions(tenant, processId, v1.documentId)).map((v) => v.version), [3, 2, 1]);
   assert.equal(v2.version, 2);
   assert.equal(v3.version, 3);
-  assert.deepEqual(v3.payload, { settledTotal: "120.50", paidAt: RELEASED_AT });
+  assert.deepEqual(v3.payload, { recipientName: "MARIA SOUZA", releasedAt: RELEASED_AT, settledTotal: "120.50" });
 });
 
 test("documento: cross-tenant não vaza (404)", async () => {
@@ -197,15 +197,16 @@ test("documento: termo de liberação SEM liberação COMPLETED é recusado (409
   );
 });
 
-test("documento: recibo de pagamento SEM liberação quitada é recusado (409 process_not_settled)", async () => {
+test("documento: recibo de pagamento é adiado até a quitação (M03-04) — PAYMENT_RECEIPT é recusado (400 invalid_document_type)", async () => {
   const { service, repository } = setup();
   const tenant = actor();
   const processId = randomUUID();
   repository.registerProcessForTests(tenant.tenantId, processId);
+  repository.registerCompletedReleaseForTests(tenant.tenantId, processId, completedRelease());
 
   await assert.rejects(
     service.createDocument(tenant, processId, { documentType: "PAYMENT_RECEIPT", title: "Recibo de pagamento" }),
-    (error: unknown) => error instanceof ImpoundDocumentError && error.statusCode === 409 && error.reason === "process_not_settled",
+    (error: unknown) => error instanceof ImpoundDocumentError && error.statusCode === 400 && error.reason === "invalid_document_type",
   );
 });
 
@@ -250,16 +251,16 @@ test("documento: correção de versão também deriva do servidor (cliente não 
   repository.registerCompletedReleaseForTests(tenant.tenantId, processId, completedRelease());
 
   const v1 = await service.createDocument(tenant, processId, {
-    documentType: "PAYMENT_RECEIPT",
-    title: "Recibo de pagamento",
+    documentType: "RELEASE_RECEIPT",
+    title: "Termo de liberação",
   });
 
   const v2 = await service.createDocumentVersion(tenant, processId, v1.documentId, {
     reason: "Tentativa de injetar valor",
-    payload: { settledTotal: "0.01", paidAt: "1900-01-01T00:00:00.000Z" },
+    payload: { recipientName: "VALOR INJETADO", settledTotal: "0.01" },
   });
 
-  assert.deepEqual(v2.payload, { settledTotal: "120.50", paidAt: RELEASED_AT });
+  assert.deepEqual(v2.payload, { recipientName: "MARIA SOUZA", releasedAt: RELEASED_AT, settledTotal: "120.50" });
 });
 
 // ── Etiqueta QR assinada e opaca ─────────────────────────────────────────────────────────────────────

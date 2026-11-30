@@ -50,7 +50,7 @@ model Tenant {
   impound_processes             ImpoundProcess[]
   custody_events                CustodyEvent[]
   intake_inspections            IntakeInspection[]
-  impound_process_documents     ImpoundProcessDocument[] // B-LEG-M01-07 — atos versionados (termo/recibo)
+  impound_process_documents     ImpoundProcessDocument[] // B-LEG-M01-07 — atos versionados (termo de liberação/termo do arrematante)
   process_charges               ProcessCharge[]
   impound_payment_intents       ImpoundPaymentIntent[] // B-PATIO-REC-01 — cobranças on-line da taxa de pátio
   impound_payment_refs          ImpoundPaymentRef[]    // B-PATIO-REC-01 — referência GLOBAL (só ids e datas)
@@ -3434,7 +3434,7 @@ model ImpoundProcess {
   outbox_events          ImpoundOutboxEvent[] // Ω5P PR-20 — fila de interop Sivec-ready (captura, nunca envio real)
   checklist_links        ImpoundProcessChecklistLink[] // Ω-VID PR-04 — vínculo dossiê↔checklist do guincho (AUTO/MANUAL)
   payment_intents        ImpoundPaymentIntent[] // B-PATIO-REC-01 — cobranças on-line da taxa de pátio
-  documents              ImpoundProcessDocument[] // B-LEG-M01-07 — atos versionados (termo/recibo) com versão imutável
+  documents              ImpoundProcessDocument[] // B-LEG-M01-07 — atos versionados (termo de liberação/termo do arrematante) com versão imutável
 
   @@unique([tenant_id, id])
   @@index([tenant_id, yard_id, status])
@@ -3466,8 +3466,8 @@ model ImpoundProcessChecklistLink {
   @@map("impound_process_checklist_links")
 }
 
-// B-LEG-M01-07 — Atos versionados do processo de custódia (termo de liberação, recibo de pagamento, termo de
-// compromisso do arrematante). Um "documento" é o grupo (document_id); cada VERSÃO é uma linha IMUTÁVEL: nunca
+// B-LEG-M01-07 — Atos versionados do processo de custódia (termo de liberação e termo de compromisso do
+// arrematante; recibo de pagamento adiado para a quitação — M03-04). Um "documento" é o grupo (document_id); cada VERSÃO é uma linha IMUTÁVEL: nunca
 // UPDATE/DELETE — correção = nova versão com `reason` obrigatório (CHECK estrutural na migração + trigger
 // append-only). Reimprimir lê a versão CONGELADA (payload + issued_at + issued_by), nunca o estado vivo do
 // processo — preserva quem retirou, data/hora e valor do momento da emissão.

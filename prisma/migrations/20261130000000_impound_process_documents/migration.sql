@@ -1,5 +1,5 @@
--- B-LEG-M01-07 — Atos versionados do processo de custódia (termo de liberação, recibo de pagamento, termo de
--- compromisso do arrematante). Tabela NOVA e aditiva: "impound_process_documents". Nenhuma tabela existente muda.
+-- B-LEG-M01-07 — Atos versionados do processo de custódia (termo de liberação e termo de compromisso do
+-- arrematante; recibo de pagamento adiado para a quitação — M03-04). Tabela NOVA e aditiva: "impound_process_documents". Nenhuma tabela existente muda.
 -- Nenhuma concessão de privilégio neste arquivo: o papel de execução recebe a tabela pelo privilégio padrão do
 -- migrador (scripts/db-runtime-role.sh).
 --

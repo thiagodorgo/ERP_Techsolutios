@@ -1,9 +1,9 @@
-// B-LEG-M01-07 — Atos versionados do processo de custódia (termo de liberação, recibo de pagamento, termo de
-// compromisso do arrematante). Tabela NOVA "impound_process_documents" (migration 20261130000000). Cada versão é
+// B-LEG-M01-07 — Atos versionados do processo de custódia (termo de liberação e termo de compromisso do
+// arrematante; recibo de pagamento adiado para a quitação — M03-04). Tabela NOVA "impound_process_documents" (migration 20261130000000). Cada versão é
 // IMUTÁVEL: correção = nova versão com reason obrigatório; reimprimir lê a versão congelada. document_type é
 // validado na APP (enum pequeno e aditivo-friendly — M03/M06 acrescentam tipos sem mexer na tabela).
 
-export const DOCUMENT_TYPES = ["RELEASE_RECEIPT", "PAYMENT_RECEIPT", "AUCTION_COMMITMENT_TERM"] as const;
+export const DOCUMENT_TYPES = ["RELEASE_RECEIPT", "AUCTION_COMMITMENT_TERM"] as const;
 export type ImpoundDocumentType = (typeof DOCUMENT_TYPES)[number];
 
 // §2.8/allowlist — o payload congelado é um JSONB-objeto e NUNCA carrega chave de segredo/infraestrutura

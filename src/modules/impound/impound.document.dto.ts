@@ -5,7 +5,6 @@ import type { ImpoundDocumentType, ImpoundProcessDocument } from "./impound.docu
 // de UI — AGENTS.md §B3): o termo técnico em inglês nunca aparece na tela.
 const DOCUMENT_TYPE_LABELS: Record<ImpoundDocumentType, string> = {
   RELEASE_RECEIPT: "Termo de liberação",
-  PAYMENT_RECEIPT: "Recibo de pagamento",
   AUCTION_COMMITMENT_TERM: "Termo de compromisso do arrematante",
 };
 

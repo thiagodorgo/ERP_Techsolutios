@@ -281,7 +281,7 @@ if (!connectionString) {
       const sobContexto = await withTenantRls(role.client as any, semente.tenantId, async (tx) => {
         await tx.$executeRawUnsafe(
           `INSERT INTO ${TABLE} (tenant_id, document_id, process_id, document_type, title, version, reason, payload, issued_by, issued_at)
-           VALUES ($1::uuid, gen_random_uuid(), $2::uuid, 'PAYMENT_RECEIPT', 'Recibo de pagamento', 1, NULL, '{"settledTotal":"120.50"}'::jsonb, NULL, now())`,
+           VALUES ($1::uuid, gen_random_uuid(), $2::uuid, 'RELEASE_RECEIPT', 'Termo de liberação', 1, NULL, '{"settledTotal":"120.50"}'::jsonb, NULL, now())`,
           semente.tenantId,
           semente.processId,
         );

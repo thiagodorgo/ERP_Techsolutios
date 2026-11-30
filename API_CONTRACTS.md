@@ -1223,7 +1223,7 @@ o estado atual não permite o salto.
 | GET/POST/GET:id/PATCH:id | `/impound-processes` | `impound:read`/`create`/`update` | Processo de custódia (núcleo). |
 | GET | `/impound-processes/:id/events` · `/verify` | `impound:read` | Eventos hash-chain / recomputa e verifica a cadeia (I2). |
 | POST | `/impound-processes/:id/transitions` | `impound:transition` | Salto da máquina de estados (I1–I3). |
-| GET | `/impound-processes/:id/documents` | `impound:read` | Atos versionados do processo (termos, recibo, termo do arrematante) — lista. |
+| GET | `/impound-processes/:id/documents` | `impound:read` | Atos versionados do processo (termo de liberação e termo do arrematante) — lista. |
 | POST | `/impound-processes/:id/documents` | `release:process` | Cria documento formal; o payload é DERIVADO do servidor (liberação COMPLETED / rodada SOLD efetiva), nunca do corpo do cliente. |
 | GET | `/impound-processes/:id/documents/:documentId` | `impound:read` | Lê a versão vigente de um documento. |
 | GET | `/impound-processes/:id/documents/:documentId/versions` | `impound:read` | Lista as versões (retrato congelado de cada emissão). |
