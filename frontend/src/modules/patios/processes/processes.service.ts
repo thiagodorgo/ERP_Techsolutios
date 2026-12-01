@@ -1,5 +1,5 @@
 import { isMockMode } from "../../../config/env";
-import { ApiError, apiRequest } from "../../../services/api/client";
+import { ApiError, apiBlobRequest, apiRequest } from "../../../services/api/client";
 import {
   adaptChecklistRunsResponse,
   adaptCustodyHistoryResponse,
@@ -26,6 +26,14 @@ import type {
 const EMPTY_PAGINATION = { limit: 20, offset: 0, total: 0 } as const;
 const PROCESS_PAGE_LIMIT = 100;
 const PROCESS_MAX_PAGES = 50;
+
+export async function downloadInspectionPhoto(context: ProcessesApiContext, downloadPath: string, signal: AbortSignal): Promise<Blob> {
+  if (!/^\/api\/v1\/impound-processes\/[^/?#]+\/inspection\/photos\/[^/?#]+\/download$/.test(downloadPath)) {
+    throw new Error("Foto de vistoria indisponível.");
+  }
+  const result = await apiBlobRequest(downloadPath.slice("/api/v1".length), { ...context, signal });
+  return result.blob;
+}
 
 // D-007: nunca fabricar linhas. Modo mock → dataset vazio (mock honesto); erro real → fallback vazio.
 export async function listProcessesFromApi(context: ProcessesApiContext, params: Partial<ProcessesFilters> = {}): Promise<ProcessesData> {

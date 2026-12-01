@@ -1,9 +1,12 @@
+import type { Readable } from "node:stream";
+
 import { Router, type Response } from "express";
 
 import { createPersistentRbacContextMiddleware } from "../core-saas/middleware/persistent-rbac-context.middleware.js";
 import { requirePermission } from "../core-saas/middleware/rbac.middleware.js";
 import { tenantContextMiddleware } from "../core-saas/middleware/tenant-context.middleware.js";
 import { handleAsyncRoute } from "../core-saas/routes/http.js";
+import { sendVerifiedFile } from "../evidence/serve-verified-file.js";
 import { ImpoundController, type ImpoundServiceResolver } from "./impound.controller.js";
 import { createDefaultImpoundService } from "./impound.service.js";
 import { NotificationController, type NotificationServiceResolver } from "./impound.notifications.controller.js";
@@ -19,6 +22,12 @@ type ControllerResult = {
   readonly status?: number;
   readonly body?: unknown;
   readonly data?: unknown;
+  readonly file?: {
+    readonly body: Buffer | Readable;
+    readonly fileName: string;
+    readonly mimeType: string;
+    readonly sizeBytes?: number;
+  };
 };
 
 // D-Ω5P-IMP-05 — impound:transition é permissão PRÓPRIA (≠ update): dirigir a FSM é ato de peso jurídico/
@@ -79,6 +88,29 @@ export function createImpoundRouter(
     requirePermission(IMPOUND_PERMISSIONS.grantLateEntry),
     handleAsyncRoute(async (request, response) => {
       sendResult(response, await controller.grantLateEntry(request));
+    }),
+  );
+  router.get(
+    "/impound-processes/:processId/inspection/photos/:photoId/download",
+    requirePermission(IMPOUND_PERMISSIONS.read),
+    handleAsyncRoute(async (request, response) => {
+      sendResult(response, await controller.downloadInspectionPhoto(request));
+    }),
+  );
+  // Histórico de fotos (vfd-013): stored + invalidated, com motivo/autor/data — leitura ampla.
+  router.get(
+    "/impound-processes/:processId/inspection/photos/history",
+    requirePermission(IMPOUND_PERMISSIONS.read),
+    handleAsyncRoute(async (request, response) => {
+      sendResult(response, await controller.listInspectionPhotosHistory(request));
+    }),
+  );
+  // Invalidação de foto (vfd-013): ato probatório de nível total — NUNCA apaga, só invalida (D-MIG-FOTO-INVALIDA-NAO-APAGA).
+  router.post(
+    "/impound-processes/:processId/inspection/photos/:photoId/invalidate",
+    requirePermission(IMPOUND_PERMISSIONS.transition),
+    handleAsyncRoute(async (request, response) => {
+      sendResult(response, await controller.invalidateInspectionPhoto(request));
     }),
   );
   router.get(
@@ -288,5 +320,10 @@ export function createImpoundRouter(
 }
 
 function sendResult(response: Response, result: ControllerResult): void {
+  if (result.file) {
+    response.status(result.status ?? 200);
+    void sendVerifiedFile(response, result.file);
+    return;
+  }
   response.status(result.status ?? 200).json(result.body ?? { data: result.data });
 }

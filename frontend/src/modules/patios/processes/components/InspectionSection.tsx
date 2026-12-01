@@ -1,9 +1,10 @@
 import { CheckCircle2, Circle } from "lucide-react";
 import type { CSSProperties } from "react";
 
-import { Chip, EmptyState } from "../../../../components/ui";
+import { Button, Chip, EmptyState } from "../../../../components/ui";
 import { formatDateTime, groupPhotosBySet } from "../processes.adapter";
-import type { InspectionView } from "../processes.types";
+import type { InspectionPhotoItem, InspectionView, ProcessesApiContext } from "../processes.types";
+import { useInspectionPhoto } from "../useInspectionPhoto";
 
 // Vistoria de recepção (LEITURA — art. 14 §1º). Dados do laudo + galeria de fotos AGRUPADA por conjunto (set) +
 // selo de completude (requiredSets/complete). §2.8: fileUrl é o único link de mídia (console autenticado). Sem
@@ -18,7 +19,9 @@ const thumbStyle: CSSProperties = { width: 120, height: 90, objectFit: "cover", 
 const completeRow: CSSProperties = { display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap", marginBottom: 12 };
 const requiredSetRow: CSSProperties = { display: "flex", alignItems: "center", gap: 6, fontSize: 13, color: "#334155" };
 
-export function InspectionSection({ view }: { readonly view: InspectionView }) {
+const defaultContext: ProcessesApiContext = {};
+
+export function InspectionSection({ view, context = defaultContext }: { readonly view: InspectionView; readonly context?: ProcessesApiContext }) {
   if (!view) {
     return (
       <EmptyState
@@ -86,15 +89,24 @@ export function InspectionSection({ view }: { readonly view: InspectionView }) {
             <div style={setTitle}>{`Conjunto ${group.set} · ${group.photos.length} ${group.photos.length === 1 ? "foto" : "fotos"}`}</div>
             <div style={galleryStyle}>
               {group.photos.map((photo) => (
-                <a key={photo.id} href={photo.fileUrl} target="_blank" rel="noreferrer" aria-label={`Abrir foto do conjunto ${group.set}`}>
-                  <img src={photo.fileUrl} alt={`Foto da vistoria — conjunto ${group.set}`} style={thumbStyle} loading="lazy" />
-                </a>
+                <InspectionPhoto key={photo.id} photo={photo} context={context} />
               ))}
             </div>
           </div>
         ))
       )}
     </div>
+  );
+}
+
+function InspectionPhoto({ photo, context }: { readonly photo: InspectionPhotoItem; readonly context: ProcessesApiContext }) {
+  const { state, retry } = useInspectionPhoto(photo.fileUrl, context);
+  if (state.status === "loading") return <span role="status">Carregando foto…</span>;
+  if (state.status === "error") return <div role="alert">{state.message} <Button variant="secondary" onClick={retry}>Tentar novamente</Button></div>;
+  return (
+    <a href={state.url} target="_blank" rel="noreferrer" aria-label={`Abrir foto do conjunto ${photo.set}`}>
+      <img src={state.url} alt={`Foto da vistoria — conjunto ${photo.set}`} style={thumbStyle} loading="lazy" />
+    </a>
   );
 }
 

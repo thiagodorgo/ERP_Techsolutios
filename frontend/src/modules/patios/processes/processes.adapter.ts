@@ -426,11 +426,13 @@ function adaptPhoto(input: unknown): InspectionPhotoItem | null {
   const item = readRecord(input);
   if (!item) return null;
   const id = readString(item, ["id"]);
-  const fileUrl = readString(item, ["fileUrl", "file_url"]);
+  const fileUrl = readString(item, ["downloadPath", "download_path", "fileUrl", "file_url"]);
   if (!id || !fileUrl) return null;
+  const stage = readString(item, ["stage"]);
+  const position = readString(item, ["position"]);
   return {
     id,
-    set: readString(item, ["set"]) ?? "GERAL",
+    set: position ?? stage ?? readString(item, ["set"]) ?? "GERAL",
     fileUrl,
     status: readString(item, ["status"]) ?? "stored",
     createdAt: readString(item, ["createdAt", "created_at"]) ?? new Date().toISOString(),

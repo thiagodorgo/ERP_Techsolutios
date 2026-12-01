@@ -4,7 +4,7 @@ import { Card } from "../../../../components/ui";
 import type { ChargeStatementView } from "../../charges/charges.types";
 import { GuiaDebitos } from "../../charges/components/GuiaDebitos";
 import { formatDateTime, getVehicleLabel } from "../processes.adapter";
-import type { ChecklistRunSummaryItem, CustodyEventItem, CustodyHistoryItem, InspectionView, ProcessDetail, VerifyResult } from "../processes.types";
+import type { ChecklistRunSummaryItem, CustodyEventItem, CustodyHistoryItem, InspectionView, ProcessDetail, ProcessesApiContext, VerifyResult } from "../processes.types";
 import { ChecklistRunsPanel } from "./ChecklistRunsPanel";
 import { CustodyHistoryPanel } from "./CustodyHistoryPanel";
 import { InspectionSection } from "./InspectionSection";
@@ -25,6 +25,7 @@ const metaLine: CSSProperties = { fontSize: 12, color: "#475569", margin: "2px 0
 const stack: CSSProperties = { display: "flex", flexDirection: "column", gap: 12 };
 
 export type DossiePrintDocumentProps = {
+  readonly context?: ProcessesApiContext;
   readonly process: ProcessDetail;
   // Ω-VID PR-10 (junta) — carimbo de EMISSÃO (o documento é temporal: status e diárias mudam) + organização emissora
   // (white-label, §allowlist: rótulo `tenantName`, nunca tenant_id). Passados pela casca (issuedAt = hora do print).
@@ -44,6 +45,7 @@ export type DossiePrintDocumentProps = {
 const noop = () => {};
 
 export function DossiePrintDocument({
+  context,
   process,
   issuedAt,
   orgName,
@@ -80,7 +82,7 @@ export function DossiePrintDocument({
         <ProcessIdentityCard process={process} yardName={yardName} currentSpot={currentSpot} />
 
         <Card title="Vistoria de recepção">
-          <InspectionSection view={inspection} />
+          <InspectionSection view={inspection} context={context} />
         </Card>
 
         <Card title="Integridade do registro">

@@ -156,7 +156,7 @@ export function ProcessoDossiePage() {
           <CustodyHistoryPanel items={historyItems} loading={historyLoading} error={historyError} onRetry={() => void reloadHistory()} />
 
           <Card title="Vistoria de recepção">
-            <InspectionSection view={inspection} />
+            <InspectionSection view={inspection} context={context} />
           </Card>
 
           {/* P-DOSSIE-PAGE-TABS — Checklist do Guincho (PR-08): só para quem tem checklist_runs:read (gate duplo). */}
