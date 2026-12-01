@@ -196,11 +196,20 @@ function toProcessBody(payload: ProcessUpdatePayload): Record<string, unknown> {
     ["vehicleRenavam", "vehicle_renavam"], ["vehicleBrand", "vehicle_brand"],
     ["vehicleModel", "vehicle_model"], ["vehicleColor", "vehicle_color"],
     ["vehicleYear", "vehicle_year"], ["vehicleTypeId", "vehicle_type_id"],
-    ["removalDocumentNumber", "removal_document_number"], ["originAgentName", "origin_agent_name"],
-    ["authorityCaseNumber", "authority_case_number"], ["incidentReportNumber", "incident_report_number"],
-    ["legalBasis", "legal_basis"],
+    ["removalDocumentNumber", "removal_document_number"], ["driverName", "driver_name"],
+    ["ownerName", "owner_name"], ["enteredAt", "entered_at"], ["entryDateReason", "entry_date_reason"],
+    ["originAgentName", "origin_agent_name"], ["authorityCaseNumber", "authority_case_number"],
+    ["incidentReportNumber", "incident_report_number"], ["legalBasis", "legal_basis"],
   ];
-  return Object.fromEntries(aliases.filter(([key]) => payload[key] !== undefined).map(([key, alias]) => [alias, payload[key]]));
+  const body = Object.fromEntries(aliases.filter(([key]) => payload[key] !== undefined).map(([key, alias]) => [alias, payload[key]]));
+  if (payload.ownerAddress) {
+    const addressAliases = { postalCode: "owner_postal_code", street: "owner_street", number: "owner_number", complement: "owner_complement", neighborhood: "owner_neighborhood", city: "owner_city", state: "owner_state", ibge: "owner_ibge" } as const;
+    for (const [key, alias] of Object.entries(addressAliases) as Array<[keyof typeof addressAliases, string]>) {
+      const value = payload.ownerAddress[key];
+      if (value?.trim()) body[alias] = value.trim();
+    }
+  }
+  return body;
 }
 
 // Exportada para o teste de contrato da tela (a página 2 tem de chegar ao servidor como offset; a ordenação também).

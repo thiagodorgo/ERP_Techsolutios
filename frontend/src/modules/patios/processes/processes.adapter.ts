@@ -11,6 +11,7 @@ import type {
   ProcessCreateFieldError,
   ProcessCreatePayload,
   ProcessDetail,
+  ProcessOwnerAddress,
   ProcessesData,
   ProcessesFilters,
   ProcessesPagination,
@@ -370,6 +371,9 @@ function adaptDetail(input: unknown): ProcessDetail | null {
     serviceOrderId: readString(item, ["serviceOrderId", "service_order_id"]) ?? null,
     custodyHashHead: readString(item, ["custodyHashHead", "custody_hash_head"]) ?? null,
     updatedAt: readString(item, ["updatedAt", "updated_at"]) ?? base.createdAt,
+    driverName: readString(item, ["driverName", "driver_name"]) ?? null,
+    ownerName: readString(readRecord(item["owner"]), ["name"]) ?? null,
+    ownerAddress: adaptOwnerAddress(readRecord(readRecord(item["owner"])?.["address"])),
   };
 }
 
@@ -494,6 +498,20 @@ function readBoolean(input: Record<string, unknown> | undefined, keys: readonly 
     if (value === "false") return false;
   }
   return undefined;
+}
+
+function adaptOwnerAddress(input: Record<string, unknown> | undefined): ProcessOwnerAddress | null {
+  if (!input) return null;
+  return {
+    postalCode: readString(input, ["postalCode", "postal_code"]) ?? undefined,
+    street: readString(input, ["street"]) ?? undefined,
+    number: readString(input, ["number"]) ?? undefined,
+    complement: readString(input, ["complement"]) ?? undefined,
+    neighborhood: readString(input, ["neighborhood"]) ?? undefined,
+    city: readString(input, ["city"]) ?? undefined,
+    state: readString(input, ["state"]) ?? undefined,
+    ibge: readString(input, ["ibge"]) ?? undefined,
+  };
 }
 
 function normalize(value: string): string {

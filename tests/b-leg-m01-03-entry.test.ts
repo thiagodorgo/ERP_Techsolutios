@@ -110,6 +110,7 @@ test("B-LEG-M01-03: conclusão do app leva chassi, RENAVAM, documento e motorist
   assert.equal(first.opened, true);
   assert.equal(second.opened, false);
   const process = await service.get(actor(tenantId), first.processId!);
+  assert.equal(process.vehiclePlate, "ABC1D23", "a placa vem normalizada e persistida na abertura pela OS");
   assert.equal(process.vehicleChassis, "9BWZZ");
   assert.equal(process.vehicleRenavam, "001234");
   assert.equal(process.removalDocumentNumber, "REM-42");
@@ -180,4 +181,42 @@ test("B-LEG-M01-03: PATCH permanece sob impound:update (papel somente leitura re
   } finally {
     await new Promise<void>((resolve, reject) => server.close((error) => error ? reject(error) : resolve()));
   }
+});
+
+test("B-LEG-M01-03 (A5): busca por chassi e RENAVAM formatados acha pela chave canônica", async () => {
+  const service = setup();
+  const a = actor();
+  await service.create(a, { profile_id: randomUUID(), origin_authority: "Órgão A", vehicle_chassis: "9bw zz z37 4vt 004251", vehicle_renavam: "001.234.567-89" });
+  assert.equal((await service.list(a, { search: "9bw zz z37 4vt 004251" })).total, 1);
+  assert.equal((await service.list(a, { search: "001.234.567-89" })).total, 1);
+  assert.equal((await service.list(a, { search: "9BWZZZ374VT004251" })).total, 1);
+});
+
+test("B-LEG-M01-03 (A6): escopo de concessão inválido é recusado com 400", async () => {
+  const service = setup();
+  const approver: ImpoundActorContext = { ...actor(), permissions: ["late_entry:grant"] };
+  await assert.rejects(
+    () => service.grantLateEntry(approver, { requester_user_id: randomUUID(), scope: "financial_title", reason: "Teste escopo" }),
+    (error: unknown) => error instanceof ImpoundError && error.statusCode === 400 && error.reason === "late_entry_scope_invalid",
+  );
+});
+
+test("B-LEG-M01-03 (SEG-1): reemissão no mesmo dia preserva aprovador e motivo originais no Prisma", async () => {
+  const { PrismaImpoundRepository } = await import("../src/modules/impound/impound-prisma.repository.js");
+  let stored: Record<string, unknown> | undefined;
+  const fake = {
+    impoundLateEntryGrant: {
+      upsert: async ({ create }: { create: Record<string, unknown> }) => {
+        if (stored) return stored; // update vazio (no-op) preserva a linha original
+        stored = { ...create, id: "grant-1", created_at: new Date() };
+        return stored;
+      },
+    },
+  };
+  const repo = new PrismaImpoundRepository(fake as never);
+  const first = await repo.createLateEntryGrant({ tenantId: "T", requesterUserId: "R", approverUserId: "approver-a", scope: "impound_entry", reason: "Motivo A", validOn: "2026-12-01" });
+  const second = await repo.createLateEntryGrant({ tenantId: "T", requesterUserId: "R", approverUserId: "approver-b", scope: "impound_entry", reason: "Motivo B", validOn: "2026-12-01" });
+  assert.equal(first.id, second.id);
+  assert.equal(second.approverUserId, "approver-a");
+  assert.equal(second.reason, "Motivo A");
 });

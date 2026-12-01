@@ -28,7 +28,12 @@ export class ViaCepProvider implements CepProvider {
       throw new CepError(503, "cep_provider_unavailable", "Serviço de CEP indisponível; digite o endereço manualmente.");
     }
     if (!response.ok) throw new CepError(503, "cep_provider_unavailable", "Serviço de CEP indisponível; digite o endereço manualmente.");
-    const body = await response.json() as Record<string, unknown>;
+    let body: Record<string, unknown>;
+    try {
+      body = await response.json() as Record<string, unknown>;
+    } catch {
+      throw new CepError(503, "cep_provider_unavailable", "Serviço de CEP indisponível; digite o endereço manualmente.");
+    }
     if (body.erro === true || body.erro === "true") return undefined;
     return {
       cep,

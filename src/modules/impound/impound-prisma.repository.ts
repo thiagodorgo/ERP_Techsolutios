@@ -2,7 +2,7 @@ import type { Prisma, PrismaClient } from "@prisma/client";
 
 import { endOfBusinessDay } from "../../config/business-time.js";
 import { setTenantRlsContext, withTenantRls } from "../../database/rls.js";
-import { normalizePlateKey } from "../portal-shared/portal-crypto.js";
+import { normalizeChassisKey, normalizePlateKey, normalizeRenavamKey } from "../portal-shared/portal-crypto.js";
 import { PrismaVehicleIdentityRepository } from "../vehicle-identities/vehicle-identity-prisma.repository.js";
 import { PrismaImpoundChecklistLinkRepository } from "./impound.checklist-link-prisma.repository.js";
 import { computeEventHash, genesisHash, type CrossAnchor } from "./impound.hashchain.js";
@@ -155,6 +155,7 @@ export class PrismaImpoundRepository implements ImpoundRepository {
           regime_daily_service_catalog_id: regime.daily_service_catalog_id,
           status: "IN_REMOVAL",
           origin_authority: input.originAuthority,
+          vehicle_plate: input.vehiclePlate ?? null,
           vehicle_chassis: input.vehicleChassis ?? null,
           vehicle_renavam: input.vehicleRenavam ?? null,
           removal_document_number: input.removalDocumentNumber ?? null,
@@ -382,12 +383,18 @@ export class PrismaImpoundRepository implements ImpoundRepository {
 
   async createLateEntryGrant(input: CreateLateEntryGrantInput): Promise<LateEntryGrant> {
     const validOn = new Date(`${input.validOn}T00:00:00.000Z`);
-    const row = await this.client.impoundLateEntryGrant.upsert({
-      where: { tenant_id_requester_user_id_scope_valid_on: { tenant_id: input.tenantId, requester_user_id: input.requesterUserId, scope: input.scope, valid_on: validOn } },
-      update: { approver_user_id: input.approverUserId, reason: input.reason },
-      create: { tenant_id: input.tenantId, requester_user_id: input.requesterUserId, approver_user_id: input.approverUserId, scope: input.scope, reason: input.reason, valid_on: validOn },
-    });
-    return { id: row.id, tenantId: row.tenant_id, requesterUserId: row.requester_user_id, approverUserId: row.approver_user_id, scope: "impound_entry", reason: row.reason, validOn: row.valid_on.toISOString().slice(0, 10), createdAt: row.created_at };
+    try {
+      // SEG-1 (VOLTA) — a reemissão no MESMO dia preserva o aprovador e o motivo ORIGINAIS (paridade com o
+      // repositório de memória): o update é vazio, o upsert só cria quando não existe.
+      const row = await this.client.impoundLateEntryGrant.upsert({
+        where: { tenant_id_requester_user_id_scope_valid_on: { tenant_id: input.tenantId, requester_user_id: input.requesterUserId, scope: input.scope, valid_on: validOn } },
+        update: {},
+        create: { tenant_id: input.tenantId, requester_user_id: input.requesterUserId, approver_user_id: input.approverUserId, scope: input.scope, reason: input.reason, valid_on: validOn },
+      });
+      return { id: row.id, tenantId: row.tenant_id, requesterUserId: row.requester_user_id, approverUserId: row.approver_user_id, scope: "impound_entry", reason: row.reason, validOn: row.valid_on.toISOString().slice(0, 10), createdAt: row.created_at };
+    } catch (error) {
+      throw translateImpoundError(error);
+    }
   }
 
   async findLateEntryGrant(tenantId: string, requesterUserId: string, scope: "impound_entry", validOn: string): Promise<LateEntryGrant | undefined> {
@@ -1009,6 +1016,15 @@ function buildWhere(input: ListImpoundProcessInput): Prisma.ImpoundProcessWhereI
     const hyphenatedPlate = normalizedPlate ? withPlateHyphen(normalizedPlate) : undefined;
     if (hyphenatedPlate && hyphenatedPlate !== search && hyphenatedPlate !== normalizedPlate) {
       searchOr.push({ vehicle_plate: { contains: hyphenatedPlate, mode: "insensitive" } });
+    }
+    // B-LEG-M01-03 (aceite 013) — chassi e RENAVAM formatados (espaços/pontuação) também casam a chave canônica.
+    const normalizedChassis = search ? normalizeChassisKey(search) : undefined;
+    if (normalizedChassis && normalizedChassis !== search) {
+      searchOr.push({ vehicle_chassis: { contains: normalizedChassis, mode: "insensitive" } });
+    }
+    const normalizedRenavam = search ? normalizeRenavamKey(search) : undefined;
+    if (normalizedRenavam && normalizedRenavam !== search) {
+      searchOr.push({ vehicle_renavam: { contains: normalizedRenavam, mode: "insensitive" } });
     }
   }
 

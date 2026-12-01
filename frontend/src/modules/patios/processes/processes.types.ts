@@ -85,6 +85,11 @@ export type ProcessDetail = ProcessListItem & {
   readonly serviceOrderId: string | null;
   readonly custodyHashHead: string | null;
   readonly updatedAt: string;
+  // B-LEG-M01-03 (aceite 017 / ENDERECO-E-CEP) — proprietário, endereço e motorista do contrato REST do detalhe.
+  // Opcionais no tipo para não quebrar os fixtures existentes; o adaptador os preenche a partir do DTO do detalhe.
+  readonly driverName?: string | null;
+  readonly ownerName?: string | null;
+  readonly ownerAddress?: ProcessOwnerAddress | null;
 };
 
 // Evento da cadeia de custódia (I2) — hashes/seq/prev_hash são PROVA (exibíveis). payload = dado do evento.
@@ -196,6 +201,18 @@ export type ProcessesApiContext = {
   readonly permissions?: string[];
 };
 
+// Endereço em partes (D-MIG-ENDERECO-EM-TODO-CADASTRO): todos os campos editáveis; CEP preenche, operador completa.
+export type ProcessOwnerAddress = {
+  readonly postalCode?: string;
+  readonly street?: string;
+  readonly number?: string;
+  readonly complement?: string;
+  readonly neighborhood?: string;
+  readonly city?: string;
+  readonly state?: string;
+  readonly ibge?: string;
+};
+
 // Criação manual MÍNIMA (R3): identidade + origin_authority (req) + profile_id (req) + yard_id (opcional).
 // D-Ω5P-09: bem não identificado exige justificativa (unidentifiedReason). O processo nasce IN_REMOVAL.
 export type ProcessCreatePayload = {
@@ -213,10 +230,7 @@ export type ProcessCreatePayload = {
   readonly removalDocumentNumber?: string;
   readonly driverName?: string;
   readonly ownerName?: string;
-  readonly ownerAddress?: {
-    readonly postalCode?: string; readonly street?: string; readonly number?: string; readonly complement?: string;
-    readonly neighborhood?: string; readonly city?: string; readonly state?: string; readonly ibge?: string;
-  };
+  readonly ownerAddress?: ProcessOwnerAddress;
   readonly vehicleUnidentified?: boolean;
   readonly unidentifiedReason?: string;
   readonly originAgentName?: string;
@@ -235,6 +249,11 @@ export type ProcessUpdatePayload = {
   readonly vehicleYear?: number | null;
   readonly vehicleTypeId?: string | null;
   readonly removalDocumentNumber?: string | null;
+  readonly driverName?: string | null;
+  readonly ownerName?: string | null;
+  readonly ownerAddress?: ProcessOwnerAddress;
+  readonly enteredAt?: string | null;
+  readonly entryDateReason?: string | null;
   readonly originAgentName?: string | null;
   readonly authorityCaseNumber?: string | null;
   readonly incidentReportNumber?: string | null;

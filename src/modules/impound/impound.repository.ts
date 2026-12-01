@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 
 import { endOfBusinessDay } from "../../config/business-time.js";
-import { normalizePlateKey } from "../portal-shared/portal-crypto.js";
+import { normalizeChassisKey, normalizePlateKey, normalizeRenavamKey } from "../portal-shared/portal-crypto.js";
 import type { YardRepository } from "../yard/yard.repository.js";
 import { computeEventHash, genesisHash, type CrossAnchor } from "./impound.hashchain.js";
 import type {
@@ -224,6 +224,7 @@ export class InMemoryImpoundRepository implements ImpoundRepository {
       enteredAt: undefined,
       frozenAt: undefined,
       originAuthority: input.originAuthority,
+      vehiclePlate: input.vehiclePlate,
       vehicleChassis: input.vehicleChassis,
       vehicleRenavam: input.vehicleRenavam,
       removalDocumentNumber: input.removalDocumentNumber,
@@ -802,8 +803,18 @@ function matchesSearch(process: ImpoundProcess, search: string): boolean {
 
   // Placa normalizada (Mercosul com/sem hífen): a busca "ZZZ-9Z99" tem de achar "ZZZ9Z99" gravada, e vice-versa.
   const normalizedSearch = normalizePlateKey(search);
-  if (normalizedSearch.length > 0 && process.vehiclePlate !== undefined) {
-    return normalizePlateKey(process.vehiclePlate).includes(normalizedSearch);
+  if (normalizedSearch.length > 0 && process.vehiclePlate !== undefined && normalizePlateKey(process.vehiclePlate).includes(normalizedSearch)) {
+    return true;
+  }
+  // B-LEG-M01-03 (aceite 013) — chassi e RENAVAM também casam pela chave canônica: busca "9bw zz" acha "9BWZZ",
+  // e "001.234.567-89" acha "00123456789".
+  const normalizedChassis = normalizeChassisKey(search);
+  if (normalizedChassis.length > 0 && process.vehicleChassis !== undefined && normalizeChassisKey(process.vehicleChassis).includes(normalizedChassis)) {
+    return true;
+  }
+  const normalizedRenavam = normalizeRenavamKey(search);
+  if (normalizedRenavam.length > 0 && process.vehicleRenavam !== undefined && normalizeRenavamKey(process.vehicleRenavam).includes(normalizedRenavam)) {
+    return true;
   }
   return false;
 }

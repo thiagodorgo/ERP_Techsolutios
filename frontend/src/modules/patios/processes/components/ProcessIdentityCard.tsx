@@ -3,7 +3,7 @@ import type { CSSProperties } from "react";
 
 import { Card } from "../../../../components/ui";
 import { formatDateTime } from "../processes.adapter";
-import type { ProcessDetail } from "../processes.types";
+import type { ProcessDetail, ProcessOwnerAddress } from "../processes.types";
 
 // Ω-VID PR-07 — Identificação/origem + Local de guarda extraídos da ProcessoDossiePage para reuso na aba "Visão
 // Geral" do VehicleDossieModal (mesmo conteúdo, sem duplicar). §allowlist: currentProcessId/tenant_id NUNCA
@@ -36,6 +36,9 @@ export function ProcessIdentityCard({
           <Info label="RENAVAM" value={process.vehicleRenavam ?? "—"} />
           <Info label="Tipo de veículo" value={vehicleTypeName ?? "—"} />
           <Info label="Documento de remoção" value={process.removalDocumentNumber ?? "—"} />
+          <Info label="Motorista" value={process.driverName ?? "—"} />
+          <Info label="Proprietário" value={process.ownerName ?? "—"} />
+          <Info label="Endereço do proprietário" value={formatOwnerAddress(process.ownerAddress)} />
           <Info label="Órgão / agente" value={process.originAgentName ?? "—"} />
           <Info label="Nº do procedimento" value={process.authorityCaseNumber ?? "—"} />
           <Info label="Nº do auto/BO" value={process.incidentReportNumber ?? "—"} />
@@ -65,6 +68,12 @@ function Info({ label, value }: { readonly label: string; readonly value: string
       <span style={valueStyle}>{value}</span>
     </div>
   );
+}
+
+function formatOwnerAddress(address: ProcessOwnerAddress | null | undefined): string {
+  if (!address) return "—";
+  const parts = [address.street, address.number, address.complement, address.neighborhood, address.city, address.state].filter(Boolean);
+  return parts.length > 0 ? parts.join(", ") : "—";
 }
 
 export default ProcessIdentityCard;
