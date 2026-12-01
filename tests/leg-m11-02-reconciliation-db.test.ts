@@ -11,6 +11,7 @@ import { withTenantRls } from "../src/database/rls.js";
 import { PrismaLegacyImportRepository } from "../src/modules/legacy-import/legacy-import-prisma.repository.js";
 import { PrismaLegacyUserReconciliationRepository } from "../src/modules/legacy-import/legacy-user-reconciliation-prisma.repository.js";
 import { LEGACY_USER_COLUMNS, reconcileLegacyUser, type LegacyUserRow } from "../src/modules/legacy-import/legacy-user-reconciliation.js";
+import { PrismaCoreSaasService } from "../src/modules/core-saas/services/prisma-core-saas.service.js";
 import { createEphemeralRole, type EphemeralRole } from "./helpers/auth-identity-fixture.js";
 
 const connectionString = process.env.DATABASE_URL;
@@ -61,6 +62,7 @@ if (!connectionString) {
       const replay = await users.persist(tenantId, { importBatchId: batch.id, businessTimeZone: "America/Sao_Paulo", decision });
       assert.equal(replay.id, first.id);
       assert.equal(first.status, "awaiting_invitation");
+      assert.equal(first.activity_source_ref, "evento-sintetico");
       assert.ok(first.user_id);
       ids.push(first.user_id!);
       const [counts] = await withTenantRls(h.role.client as PrismaClient, tenantId, (tx) => tx.$queryRawUnsafe<Array<{ reconciliations: number; users: number; credentials: number; sessions: number }>>(
@@ -74,6 +76,23 @@ if (!connectionString) {
     assert.equal(new Set(ids).size, 3, "a mesma chave antiga não reutiliza PK global entre organizações");
     assert.deepEqual(await countsWithoutContext(h.role.client), { reconciliations: 0, users: 0 });
     assert.equal((await users.listByTenant(tenants[0]!)).length, 1);
+    const core = new PrismaCoreSaasService(undefined, h.role.client as PrismaClient);
+    const summaries = await core.listLegacyUserSummariesForTenant(tenants[0]!);
+    assert.equal(summaries.length, 1);
+    assert.deepEqual(
+      {
+        status: summaries[0]!.status,
+        reason: summaries[0]!.reason,
+        name: summaries[0]!.name,
+        email: summaries[0]!.email,
+      },
+      {
+        status: "awaiting_invitation",
+        reason: "eligible_recent_activity",
+        name: "Pessoa Sintética",
+        email: "usuario@example.invalid",
+      },
+    );
   });
 }
 

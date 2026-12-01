@@ -23,6 +23,17 @@ export type User = {
   readonly createdAt: Date;
 };
 
+export type LegacyUserSummary = {
+  readonly reference: string;
+  readonly userId: string | null;
+  readonly name: string | null;
+  readonly email: string | null;
+  readonly status: string;
+  readonly reason: string;
+  readonly lastActivityAt: Date | null;
+  readonly nextAction: string;
+};
+
 // B-USERS-ACESSO-SEG (S2, UEM-01) — o usuário recém-criado e a senha PROVISÓRIA dele, devolvida UMA vez: só no
 // 201 da criação. Nenhuma leitura (`User`) carrega este campo, e o valor em claro não é guardado em lugar nenhum
 // (o banco tem só o hash). No modo memória não há credencial local, e o campo não vem.

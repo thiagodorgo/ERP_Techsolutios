@@ -32,6 +32,9 @@ export const PERMISSION_CATALOG = [
   // mantém a chave fora de todos os papéis de organização; só os dois perfis de plataforma
   // recebem o catálogo integral, e o banco persiste a concessão de super_admin na migração.
   "platform:legacy-import:read",
+  // B-LEG-M11-02 Q11/Q12 — resumo histórico em Usuários. A rota continua exigindo
+  // users.read e só inclui contas históricas quando esta chave também está presente.
+  "legacy_archive:read",
   "tenant.manage",
   "users.manage",
   "users.read",
@@ -1012,6 +1015,7 @@ export const ROLE_PERMISSIONS = {
     "billing:read",
     "dashboard:read",
     "users.read",
+    "legacy_archive:read",
     "audit.read",
     "audit:read",
     // Ω4C PR-11 (D-Ω4C-SESS-PERM) — auditor LÊ sessões ativas/acessos (investigação), mas NÃO revoga
