@@ -142,11 +142,16 @@ function issue(
   return { sourceTable: input.sourceTable, sourceKeyRef: input.sourceKeyRef, issueCode, severity, reason };
 }
 
+const MIN_PLAUSIBLE_BUSINESS_YEAR = 1900;
+const MAX_PLAUSIBLE_BUSINESS_YEAR = 2099;
+
 function parseBusinessDate(value: unknown): Date | null {
   if (value === null || value === "") return null;
   if (typeof value !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(value)) return null;
   const parsed = new Date(`${value}T12:00:00.000Z`);
   if (Number.isNaN(parsed.getTime()) || parsed.toISOString().slice(0, 10) !== value) return null;
+  const year = parsed.getUTCFullYear();
+  if (year < MIN_PLAUSIBLE_BUSINESS_YEAR || year > MAX_PLAUSIBLE_BUSINESS_YEAR) return null;
   return parsed;
 }
 

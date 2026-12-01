@@ -15,7 +15,7 @@ export function parseLegacyImportIssueFilters(query: Record<string, unknown>) {
 
 export function parseLegacyImportIssueResolution(body: unknown) {
   const value = body && typeof body === "object" ? body as Record<string, unknown> : {};
-  const state = requireEnum(value.state, ["resolved", "accepted", "promoted"] as const, "state_invalid");
+  const state = requireEnum(value.state, ["resolved", "accepted"] as const, "state_invalid");
   if (typeof value.resolution_note !== "string" || !value.resolution_note.trim() || value.resolution_note.length > 1000) {
     throw new LegacyImportIssueValidationError("resolution_note_required");
   }

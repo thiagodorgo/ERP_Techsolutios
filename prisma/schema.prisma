@@ -226,6 +226,7 @@ model User {
   team_memberships                 TeamMember[]            @relation("TeamMemberUser")
   operator_profile                 OperatorProfile?
   auth_identity_links              AuthIdentityLink[]
+  legacy_import_issue_resolutions  LegacyImportIssue[]    @relation("LegacyImportIssueResolver")
   tenant                           Tenant                  @relation(fields: [tenant_id], references: [id], onDelete: Restrict)
 
   @@unique([tenant_id, id])
@@ -4906,14 +4907,15 @@ model LegacyImportIssue {
   created_at       DateTime  @default(now()) @db.Timestamptz(6)
   updated_at       DateTime  @default(now()) @updatedAt @db.Timestamptz(6)
 
-  tenant       Tenant            @relation(fields: [tenant_id], references: [id], onDelete: Restrict)
-  import_batch LegacyImportBatch @relation(fields: [tenant_id, import_batch_id], references: [tenant_id, id], onDelete: Restrict)
+  tenant            Tenant            @relation(fields: [tenant_id], references: [id], onDelete: Restrict, map: "legacy_import_issues_tenant_fkey")
+  import_batch      LegacyImportBatch @relation(fields: [tenant_id, import_batch_id], references: [tenant_id, id], onDelete: Restrict, map: "legacy_import_issues_batch_fkey")
+  resolved_by_user  User?             @relation("LegacyImportIssueResolver", fields: [tenant_id, resolved_by], references: [tenant_id, id], onDelete: Restrict, map: "legacy_import_issues_resolver_fkey")
 
   @@unique([tenant_id, id])
   @@unique([tenant_id, import_batch_id, source_table, source_key_ref, issue_code], map: "legacy_import_issues_origin_code_key")
-  @@index([tenant_id, import_batch_id, state])
-  @@index([tenant_id, severity, state])
-  @@index([tenant_id, issue_code, created_at])
+  @@index([tenant_id, import_batch_id, state], map: "legacy_import_issues_tenant_batch_state_idx")
+  @@index([tenant_id, severity, state], map: "legacy_import_issues_tenant_severity_state_idx")
+  @@index([tenant_id, issue_code, created_at], map: "legacy_import_issues_tenant_code_created_idx")
   @@map("legacy_import_issues")
 }
 

@@ -20,6 +20,22 @@ test("B-LEG-M14-06 C1/C6: data impossível fica preservada e entra em espera", (
   assert.equal(result.preserveRecord, true);
 });
 
+test("B-LEG-M14-06 C1: ano fora da escala civil vira data nula com pendência", () => {
+  for (const year of ["0001", "1434", "9930"]) {
+    const result = classifyLegacyImportRow({
+      sourceTable: "veiculos",
+      sourceKeyRef: randomUUID(),
+      businessDateValue: `${year}-01-01`,
+      isClosedWithoutExit: false,
+      isAmbiguousOpenState: false,
+      isTestRow: false,
+    });
+    assert.equal(result.businessDate, null, `ano ${year} devia ficar sem data de negócio`);
+    assert.deepEqual(result.issues.map((issue) => issue.issueCode), ["DATE_IMPOSSIBLE"], `ano ${year}`);
+    assert.equal(result.preserveRecord, true, `ano ${year}`);
+  }
+});
+
 test("B-LEG-M14-06 C1: encerrado sem saída e aberto ambíguo geram códigos independentes", () => {
   const result = classifyLegacyImportRow({
     sourceTable: "veiculos",

@@ -9,7 +9,7 @@ export type LegacyImportIssueListFilters = {
 };
 
 export type ResolveLegacyImportIssueInput = {
-  readonly state: Extract<LegacyImportIssueState, "resolved" | "accepted" | "promoted">;
+  readonly state: Extract<LegacyImportIssueState, "resolved" | "accepted">;
   readonly resolutionNote: string;
   readonly actorUserId: string;
 };

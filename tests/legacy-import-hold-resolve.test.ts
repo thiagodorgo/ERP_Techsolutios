@@ -4,6 +4,7 @@ import test from "node:test";
 
 import { LegacyImportIssuesService } from "../src/modules/legacy-import/legacy-import-issues.service.js";
 import type { LegacyImportIssueRepository } from "../src/modules/legacy-import/legacy-import-issues.repository.js";
+import { parseLegacyImportIssueResolution } from "../src/modules/legacy-import/legacy-import-issues.validators.js";
 
 test("B-LEG-M14-06 C2/C5: decisão exige motivo e devolve somente projeção sem payload", async () => {
   const tenantId = randomUUID();
@@ -31,6 +32,13 @@ test("B-LEG-M14-06 C2/C5: decisão exige motivo e devolve somente projeção sem
     previousState: "open",
     nextState: "resolved",
   });
+});
+
+test("B-LEG-M14-06 C2: um único administrador não registra promoção na área de espera", () => {
+  assert.throws(
+    () => parseLegacyImportIssueResolution({ state: "promoted", resolution_note: "aprovado por um único administrador" }),
+    (error: unknown) => error instanceof Error && "reason" in error && error.reason === "state_invalid",
+  );
 });
 
 test("B-LEG-M14-06 C4: item blocking aberto impede encerrar o lote", async () => {
@@ -72,7 +80,7 @@ class MemoryIssueRepository implements LegacyImportIssueRepository {
 
   async list() { return []; }
   async countOpenBlockingIssues() { return this.openBlocking; }
-  async resolveIssue(tenantId: string, issueId: string, input: { state: "resolved" | "accepted" | "promoted"; resolutionNote: string; actorUserId: string }) {
+  async resolveIssue(tenantId: string, issueId: string, input: { state: "resolved" | "accepted"; resolutionNote: string; actorUserId: string }) {
     assert.equal(tenantId, this.tenantId);
     assert.equal(issueId, this.issueId);
     this.audit = {

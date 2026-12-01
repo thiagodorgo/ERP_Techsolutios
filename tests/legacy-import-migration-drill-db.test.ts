@@ -87,6 +87,7 @@ async function removeMigrationObjects(db: ReturnType<typeof createPrismaClient>)
   await db.$executeRawUnsafe('ALTER TABLE "historical_attachments" DROP CONSTRAINT "historical_attachments_tenant_id_import_batch_id_fkey"');
   await db.$executeRawUnsafe('ALTER TABLE "historical_links" DROP CONSTRAINT "historical_links_tenant_id_import_batch_id_fkey"');
   await db.$executeRawUnsafe('DROP TABLE "legacy_record_maps"');
+  await db.$executeRawUnsafe('DROP TABLE "legacy_import_issues"');
   await db.$executeRawUnsafe('DROP TABLE "legacy_import_batches"');
 }
 

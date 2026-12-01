@@ -59,6 +59,7 @@ if (!connectionString) {
     db = createPrismaClient(drillUrl);
     await removeMigrationObjects(db);
     assert.deepEqual(await migrationObjects(db), { tables: 0, permissions: 0, grants: 0 });
+    await seedDrillRoles(db);
 
     const statements = bodyStatements();
     for (let prefix = 1; prefix <= statements.length; prefix += 1) {
@@ -72,6 +73,11 @@ if (!connectionString) {
     await db.$transaction(statements.map((statement) => db!.$executeRawUnsafe(statement)));
     assert.deepEqual(await migrationObjects(db), { tables: 1, permissions: 3, grants: 5 });
   });
+}
+
+async function seedDrillRoles(db: ReturnType<typeof createPrismaClient>): Promise<void> {
+  await db.$executeRawUnsafe(`INSERT INTO roles (key, name, scope) VALUES ('tenant_admin', 'Admin da organização', 'tenant')`);
+  await db.$executeRawUnsafe(`INSERT INTO roles (key, name, scope) VALUES ('finance', 'Financeiro', 'tenant')`);
 }
 
 async function removeMigrationObjects(db: ReturnType<typeof createPrismaClient>): Promise<void> {

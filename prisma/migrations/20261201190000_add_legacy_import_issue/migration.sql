@@ -33,9 +33,9 @@ CREATE TABLE "legacy_import_issues" (
     OR
     ("state" <> 'open' AND "resolution_note" IS NOT NULL AND length(btrim("resolution_note")) > 0 AND "resolved_by" IS NOT NULL AND "resolved_at" IS NOT NULL)
   ),
-  CONSTRAINT "legacy_import_issues_tenant_fkey" FOREIGN KEY ("tenant_id") REFERENCES "tenants"("id") ON DELETE RESTRICT,
-  CONSTRAINT "legacy_import_issues_batch_fkey" FOREIGN KEY ("tenant_id", "import_batch_id") REFERENCES "legacy_import_batches"("tenant_id", "id") ON DELETE RESTRICT,
-  CONSTRAINT "legacy_import_issues_resolver_fkey" FOREIGN KEY ("tenant_id", "resolved_by") REFERENCES "users"("tenant_id", "id") ON DELETE RESTRICT
+  CONSTRAINT "legacy_import_issues_tenant_fkey" FOREIGN KEY ("tenant_id") REFERENCES "tenants"("id") ON DELETE RESTRICT ON UPDATE CASCADE,
+  CONSTRAINT "legacy_import_issues_batch_fkey" FOREIGN KEY ("tenant_id", "import_batch_id") REFERENCES "legacy_import_batches"("tenant_id", "id") ON DELETE RESTRICT ON UPDATE CASCADE,
+  CONSTRAINT "legacy_import_issues_resolver_fkey" FOREIGN KEY ("tenant_id", "resolved_by") REFERENCES "users"("tenant_id", "id") ON DELETE RESTRICT ON UPDATE CASCADE
 );
 
 CREATE UNIQUE INDEX "legacy_import_issues_tenant_id_id_key"
