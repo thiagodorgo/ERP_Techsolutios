@@ -135,3 +135,17 @@ test("B-LEG-M14-02 S3: a migração é aditiva, transacional e trava payload sen
   assert.match(migrationSql, /base64/);
   assert.match(migrationSql, /token/);
 });
+
+test("B-LEG-M14-02 S4: nomes físicos da migração cabem em 63 bytes e seguem o nome esperado pelo Prisma", () => {
+  const objectNames = [
+    ...migrationSql.matchAll(/CREATE (?:UNIQUE )?INDEX "([^"]+)"/g),
+    ...migrationSql.matchAll(/CONSTRAINT "([^"]+)"/g),
+    ...migrationSql.matchAll(/CREATE POLICY "([^"]+)"/g),
+  ].map((match) => match[1]!);
+  const overLimit = objectNames.filter((name) => Buffer.byteLength(name, "utf8") > 63);
+  assert.deepEqual(overLimit, []);
+  assert.match(
+    migrationSql,
+    /CREATE INDEX "historical_links_tenant_id_target_entity_type_target_entity_idx"/,
+  );
+});
