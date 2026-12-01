@@ -39,6 +39,31 @@ O recibo é JSON e fica fora do repositório:
 
 Somente essas chaves são aceitas. `file` é relativo à área privada e não pode escapar dela.
 
+## Formato de cada arquivo de tabela
+
+Cada `file` é um NDJSON em UTF-8, com fim de linha LF ou CRLF:
+
+```text
+{"$columns": ["coluna_a", "coluna_b"]}
+{"coluna_a": "...", "coluna_b": "..."}
+{"coluna_a": "...", "coluna_b": "..."}
+```
+
+- A 1ª linha é o cabeçalho, com as colunas da tabela no pacote recebido. Ele existe também na tabela sem linhas, para que o esquema dela seja medido.
+- Cada linha física depois do cabeçalho é um registro, e o registro tem exatamente as colunas do cabeçalho.
+- `rows` do recibo é o número de registros, contado fisicamente no arquivo (o cabeçalho não conta). O valor declarado não substitui a contagem.
+
+## Regra do `schema_sha256`
+
+O esquema é medido no pacote recebido, nunca no CSV do repositório:
+
+1. para cada tabela, as colunas vêm do cabeçalho do próprio arquivo;
+2. para toda tabela do inventário M14 (`inventario-esquema-m14.csv`), as colunas recebidas são exatamente as do inventário, sem falta nem sobra; somadas, são os 330 itens;
+3. o texto canônico do esquema recebido tem uma linha `tabela.coluna` por coluna de todas as tabelas do pacote, terminada em LF, com tabelas e colunas em ordem de unidade de código;
+4. `schema_sha256` é o SHA-256 desse texto em UTF-8.
+
+O fim de linha do pacote (LF ou CRLF) e a ordem das colunas no arquivo não mudam o valor. O gerador calcula o hash e recusa o lote se ele diferir do `schema_sha256` do recibo; a mensagem traz o valor calculado.
+
 ## Execução na virada ou em ensaio autorizado
 
 ```text
@@ -70,6 +95,10 @@ Ele não contém conteúdo de linha, caminho absoluto, endereço de armazenament
 - tabela ausente, inesperada ou duplicada;
 - soma de linhas diferente do total aprovado;
 - item ausente entre os 330 ou contagem de vazios diferente de 59;
+- linhas físicas de um arquivo de tabela em número diferente da contagem declarada no recibo;
+- `schema_sha256` diferente do calculado sobre o esquema recebido no pacote;
+- arquivo de tabela sem cabeçalho, linha que não é JSON, linha sem colunas (`{}`) ou registro com coluna a mais ou a menos que o cabeçalho;
+- coluna faltando ou sobrando numa tabela do inventário M14, comparada com o inventário;
 - qualquer uma das quatro tabelas M14 sem linhas fora da contagem zero;
 - hash ausente ou inválido;
 - caminho absoluto, travessia de diretório ou link simbólico;

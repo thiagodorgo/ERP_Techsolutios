@@ -5,6 +5,8 @@ import { pathToFileURL } from "node:url";
 
 const TABLE_NAME = /^[a-z][a-z0-9_]*$/;
 const SHA256 = /^[a-f0-9]{64}$/;
+const COLUMN_NAME = /^[\p{L}_][\p{L}\p{N}_]*$/u;
+const HEADER_KEY = "$columns";
 
 function fail(message) {
   throw new Error(message);
@@ -97,21 +99,109 @@ export async function sha256File(filePath) {
   return digest.digest("hex");
 }
 
-export async function countFileLines(filePath) {
-  let newlines = 0;
-  let lastByte = null;
+function compareCodeUnits(left, right) {
+  if (left < right) return -1;
+  if (left > right) return 1;
+  return 0;
+}
+
+function parseTableHeader(value, tableName) {
+  if (
+    value === null ||
+    typeof value !== "object" ||
+    Array.isArray(value) ||
+    Object.keys(value).length !== 1 ||
+    !Array.isArray(value[HEADER_KEY])
+  ) {
+    fail(`arquivo da tabela ${tableName}: a primeira linha deve ser o cabeçalho {"${HEADER_KEY}": [...]}`);
+  }
+  const columns = value[HEADER_KEY];
+  if (columns.length === 0) fail(`arquivo da tabela ${tableName}: cabeçalho sem colunas`);
+  for (const column of columns) {
+    if (typeof column !== "string" || !COLUMN_NAME.test(column)) {
+      fail(`arquivo da tabela ${tableName}: nome de coluna inválido no cabeçalho`);
+    }
+  }
+  assertUnique(columns, `coluna do cabeçalho de ${tableName}`);
+  return columns;
+}
+
+function assertRecordColumns(value, headerColumns, tableName, lineNumber) {
+  if (value === null || typeof value !== "object" || Array.isArray(value)) {
+    fail(`arquivo da tabela ${tableName}: linha ${lineNumber} não é um objeto JSON`);
+  }
+  const keys = Object.keys(value);
+  if (keys.length === 0) fail(`arquivo da tabela ${tableName}: linha ${lineNumber} sem colunas ({})`);
+  const extra = keys.filter((key) => !headerColumns.has(key)).length;
+  const missing = headerColumns.size - (keys.length - extra);
+  if (extra > 0 || missing > 0) {
+    fail(
+      `arquivo da tabela ${tableName}: linha ${lineNumber} não bate com o cabeçalho (faltam ${missing} colunas; sobram ${extra})`,
+    );
+  }
+}
+
+// Lê um arquivo de tabela do pacote: 1ª linha = cabeçalho {"$columns": [...]}, depois um registro JSON por
+// linha física (LF ou CRLF). Devolve as colunas lidas do próprio arquivo e a contagem física de registros.
+// Nenhum valor de linha sai daqui: as mensagens citam só tabela, número da linha e contagens.
+export async function readTableFile(filePath, tableName = "arquivo") {
+  let headerColumns = null;
+  let header = null;
+  let rows = 0;
+  let lineNumber = 0;
+
+  const handleLine = (bytes) => {
+    lineNumber += 1;
+    let text = bytes.toString("utf8");
+    if (text.endsWith("\r")) text = text.slice(0, -1);
+    let value;
+    try {
+      value = JSON.parse(text);
+    } catch {
+      fail(`arquivo da tabela ${tableName}: linha ${lineNumber} não é JSON válido`);
+    }
+    if (header === null) {
+      header = parseTableHeader(value, tableName);
+      headerColumns = new Set(header);
+      return;
+    }
+    assertRecordColumns(value, headerColumns, tableName, lineNumber);
+    rows += 1;
+  };
+
+  let pending = [];
   for await (const chunk of createReadStream(filePath)) {
     const buffer = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
-    for (let offset = 0; offset < buffer.length; ) {
+    let offset = 0;
+    for (;;) {
       const found = buffer.indexOf(0x0a, offset);
-      if (found === -1) break;
-      newlines += 1;
+      if (found === -1) {
+        if (offset < buffer.length) pending.push(buffer.subarray(offset));
+        break;
+      }
+      pending.push(buffer.subarray(offset, found));
+      handleLine(Buffer.concat(pending));
+      pending = [];
       offset = found + 1;
     }
-    if (buffer.length > 0) lastByte = buffer[buffer.length - 1];
   }
-  if (lastByte !== null && lastByte !== 0x0a) newlines += 1;
-  return newlines;
+  if (pending.length > 0) handleLine(Buffer.concat(pending));
+  if (header === null) fail(`arquivo da tabela ${tableName}: arquivo vazio, sem cabeçalho de colunas`);
+  return { columns: [...header], rows };
+}
+
+// Texto canônico do esquema RECEBIDO: uma linha `tabela.coluna` + LF por coluna, tabelas e colunas em
+// ordem de unidade de código. Não depende do fim de linha do pacote nem da ordem das colunas no arquivo.
+export function canonicalSchemaText(receivedTables) {
+  return receivedTables
+    .map((table) => ({ name: table.name, columns: [...table.columns].sort(compareCodeUnits) }))
+    .sort((left, right) => compareCodeUnits(left.name, right.name))
+    .flatMap((table) => table.columns.map((column) => `${table.name}.${column}\n`))
+    .join("");
+}
+
+export function receivedSchemaSha256(receivedTables) {
+  return createHash("sha256").update(canonicalSchemaText(receivedTables), "utf8").digest("hex");
 }
 
 export function resolveWithinRoot(root, relativeFile, tableName = "arquivo") {
@@ -137,7 +227,7 @@ export function createSafeFileHasher(filesRoot) {
   };
 }
 
-export function createSafeFileLineCounter(filesRoot) {
+export function createSafeTableReader(filesRoot) {
   const root = realpathSync(filesRoot);
   const rootPrefix = `${root}${path.sep}`;
 
@@ -146,7 +236,7 @@ export function createSafeFileLineCounter(filesRoot) {
     if (lstatSync(candidate).isSymbolicLink()) fail(`arquivo da tabela ${tableName} não pode ser link simbólico`);
     const real = realpathSync(candidate);
     if (!real.startsWith(rootPrefix)) fail(`arquivo da tabela ${tableName} sai da área privada`);
-    return countFileLines(real);
+    return readTableFile(real, tableName);
   };
 }
 
@@ -157,7 +247,7 @@ export async function buildManifest({
   expectedTableCount = 88,
   expectedTotalRows = 1_127_662,
   hashFile,
-  lineCounter,
+  tableReader,
 }) {
   assertExactKeys(receipt, ["snapshot", "tables"], "recebimento");
   assertExactKeys(
@@ -167,7 +257,7 @@ export async function buildManifest({
   );
   if (!Array.isArray(receipt.tables)) fail("tables deve ser uma lista");
   if (typeof hashFile !== "function") fail("hashFile é obrigatório");
-  if (typeof lineCounter !== "function") fail("lineCounter é obrigatório");
+  if (typeof tableReader !== "function") fail("tableReader é obrigatório");
 
   const snapshot = receipt.snapshot;
   for (const key of ["id", "captured_at", "encoding", "timezone"]) {
@@ -199,31 +289,19 @@ export async function buildManifest({
     fail(`paridade de tabelas falhou: faltam ${missing.length}; sobram ${extra.length}`);
   }
 
-  const tables = [];
-  for (const table of receipt.tables) {
-    const rows = parseNonNegativeInteger(table.rows, `rows de ${table.name}`);
-    const sha256 = await hashFile(table.file, table.name);
-    const lines = await lineCounter(table.file, table.name);
-    if (!SHA256.test(sha256)) fail(`hash inválido para ${table.name}`);
-    if (!Number.isSafeInteger(lines) || lines < 0) fail(`contagem física inválida para ${table.name}`);
-    if (lines !== rows) fail(`linhas físicas de ${table.name} (${lines}) diferem da contagem declarada (${rows})`);
-    tables.push({ name: table.name, rows, sha256 });
-  }
-  tables.sort((left, right) => left.name.localeCompare(right.name));
-  const totalRows = tables.reduce((total, table) => total + table.rows, 0);
-  if (tables.length !== expectedTableCount) fail(`manifesto deve ter ${expectedTableCount} tabelas`);
-  if (totalRows !== expectedTotalRows) {
-    fail(`soma de linhas deve ser ${expectedTotalRows}; recebeu ${totalRows}`);
-  }
-
   const rawSchema = parseDelimited(schemaInventoryText);
+  const inventoryColumnsByTable = new Map();
   const schema = rawSchema.map((row) => {
     const itemId = row.item_id ?? "";
     const separator = itemId.indexOf(".");
     if (separator <= 0 || separator === itemId.length - 1) fail(`item de esquema inválido: ${itemId}`);
     const sourceTable = itemId.slice(0, separator);
+    const sourceColumn = itemId.slice(separator + 1);
     if (!TABLE_NAME.test(sourceTable)) fail(`tabela inválida no item de esquema: ${itemId}`);
+    if (!COLUMN_NAME.test(sourceColumn)) fail(`coluna inválida no item de esquema: ${itemId}`);
     if (!expectedNames.has(sourceTable)) fail(`item de esquema aponta tabela fora do inventário: ${itemId}`);
+    if (!inventoryColumnsByTable.has(sourceTable)) inventoryColumnsByTable.set(sourceTable, new Set());
+    inventoryColumnsByTable.get(sourceTable).add(sourceColumn);
     return {
       item_id: itemId,
       source_table: sourceTable,
@@ -238,9 +316,57 @@ export async function buildManifest({
   const alwaysEmpty = schema.filter((item) => item.always_empty).length;
   if (alwaysEmpty !== 59) fail(`manifesto de esquema deve marcar 59 colunas sempre vazias; recebeu ${alwaysEmpty}`);
 
-  const certifiedSchemaSha256 = createHash("sha256").update(schemaInventoryText, "utf8").digest("hex");
-  if (certifiedSchemaSha256 !== snapshot.schema_sha256) {
-    fail("snapshot.schema_sha256 não confere com o manifesto de esquema");
+  // O esquema é medido no PACOTE RECEBIDO: as colunas vêm do cabeçalho de cada arquivo de tabela (e cada
+  // registro tem de bater com ele). Para toda tabela do inventário M14, as colunas recebidas são exatamente as
+  // do inventário — nem falta nem sobra. O inventário rastreado é o denominador, nunca a fonte do hash.
+  const tables = [];
+  const receivedSchema = [];
+  let inventoryItemsReceived = 0;
+  for (const table of receipt.tables) {
+    const rows = parseNonNegativeInteger(table.rows, `rows de ${table.name}`);
+    const sha256 = await hashFile(table.file, table.name);
+    const received = await tableReader(table.file, table.name);
+    if (!SHA256.test(sha256)) fail(`hash inválido para ${table.name}`);
+    if (received === null || typeof received !== "object" || !Array.isArray(received.columns)) {
+      fail(`leitura inválida do arquivo da tabela ${table.name}`);
+    }
+    if (!Number.isSafeInteger(received.rows) || received.rows < 0) fail(`contagem física inválida para ${table.name}`);
+    if (received.rows !== rows) {
+      fail(`linhas físicas de ${table.name} (${received.rows}) diferem da contagem declarada (${rows})`);
+    }
+    const receivedColumns = new Set(received.columns);
+    if (receivedColumns.size === 0 || receivedColumns.size !== received.columns.length) {
+      fail(`colunas recebidas inválidas para ${table.name}`);
+    }
+    const inventoryColumns = inventoryColumnsByTable.get(table.name);
+    if (inventoryColumns) {
+      const missingColumns = [...inventoryColumns].filter((column) => !receivedColumns.has(column));
+      const extraColumns = [...receivedColumns].filter((column) => !inventoryColumns.has(column));
+      if (missingColumns.length > 0 || extraColumns.length > 0) {
+        fail(
+          `esquema recebido de ${table.name} difere do inventário: faltam ${missingColumns.length}` +
+            `${missingColumns.length > 0 ? ` (${missingColumns.join(", ")})` : ""}; sobram ${extraColumns.length}` +
+            `${extraColumns.length > 0 ? ` (${extraColumns.join(", ")})` : ""}`,
+        );
+      }
+      inventoryItemsReceived += inventoryColumns.size;
+    }
+    tables.push({ name: table.name, rows, sha256 });
+    receivedSchema.push({ name: table.name, columns: [...receivedColumns] });
+  }
+  tables.sort((left, right) => left.name.localeCompare(right.name));
+  const totalRows = tables.reduce((total, table) => total + table.rows, 0);
+  if (tables.length !== expectedTableCount) fail(`manifesto deve ter ${expectedTableCount} tabelas`);
+  if (totalRows !== expectedTotalRows) {
+    fail(`soma de linhas deve ser ${expectedTotalRows}; recebeu ${totalRows}`);
+  }
+  if (inventoryItemsReceived !== schema.length) {
+    fail(`esquema recebido cobre ${inventoryItemsReceived} de ${schema.length} itens do inventário`);
+  }
+
+  const computedSchemaSha256 = receivedSchemaSha256(receivedSchema);
+  if (computedSchemaSha256 !== snapshot.schema_sha256) {
+    fail(`snapshot.schema_sha256 não confere com o esquema recebido no pacote (calculado: ${computedSchemaSha256})`);
   }
 
   const zeroLineTables = ["feriados_municipais", "log_navegacao", "notificacao", "veiculos_renajud"];
@@ -303,7 +429,7 @@ async function main(argv) {
     expectedTableCount,
     expectedTotalRows,
     hashFile: createSafeFileHasher(args.get("--files-root")),
-    lineCounter: createSafeFileLineCounter(args.get("--files-root")),
+    tableReader: createSafeTableReader(args.get("--files-root")),
   });
   writeFileSync(args.get("--output"), `${JSON.stringify(manifest, null, 2)}\n`, { encoding: "utf8", flag: "wx" });
   process.stdout.write(

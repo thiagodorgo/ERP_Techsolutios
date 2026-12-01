@@ -20,7 +20,7 @@ webhook.wh_referencia;COL;F3v2/dinheiro;correspondencia → LegacyRecordMap;sim;
 webhook.wh_resposta;COL;F3v2/dinheiro;historico → HistoricalRecord;nao;ativo;M14
 config.id;COL;F3v2/usuarios-cadastros;historico → HistoricalRecord;na;ativo;M14
 config.contador;COL;F3v2/usuarios-cadastros;historico → HistoricalRecord;na;ativo;M14
-config.token_check_tudo;COL;F3v2/usuarios-cadastros;historico → HistoricalRecord;na;sem_uso_no_codigo;M14
+config.token_check_tudo;COL;F3v2/usuarios-cadastros;credencial removida (cofre segregado);na;sem_uso_no_codigo;M14
 log.lg_id;COL;F3v2/usuarios-cadastros;correspondencia → LegacyRecordMap;na;ativo;M14
 log.lg_data;COL;F3v2/usuarios-cadastros;historico → HistoricalRecord;na;ativo;M14
 log.lg_hora;COL;F3v2/usuarios-cadastros;historico → HistoricalRecord;na;ativo;M14
@@ -215,7 +215,7 @@ perfil.pe_notif_a;COL;F3v2/usuarios-cadastros;historico → HistoricalRecord;na;
 perfil.pe_notif_e;COL;F3v2/usuarios-cadastros;historico → HistoricalRecord;na;so_leitura;M14
 token.id;COL;F3v2/usuarios-cadastros;historico → HistoricalRecord;na;sem_uso_no_codigo;M14
 token.nome;COL;F3v2/usuarios-cadastros;historico → HistoricalRecord;na;sem_uso_no_codigo;M14
-token.token;COL;F3v2/usuarios-cadastros;historico → HistoricalRecord;na;so_leitura;M14
+token.token;COL;F3v2/usuarios-cadastros;credencial removida (cofre segregado);na;so_leitura;M14
 token.ativo;COL;F3v2/usuarios-cadastros;historico → HistoricalRecord;na;so_leitura;M14
 duvidas.dv_id;COL;F3v2/usuarios-cadastros;correspondencia → LegacyRecordMap;na;ativo;M14
 duvidas.dv_topico;COL;F3v2/usuarios-cadastros;historico → HistoricalRecord;na;ativo;M14
