@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { setTimeout as delay } from "node:timers/promises";
 
 import React from "react";
 import { renderToString } from "react-dom/server";
@@ -12,12 +13,14 @@ import {
   adaptTrailResponse,
   dueLabel,
   formatBusinessDay,
+  issueTimestamp,
   readTarget,
   responseLabel,
   toNotifyQuery,
   todayBusinessDay,
   trailQuery,
 } from "../src/modules/patios/notifications/notifications.adapter";
+import { debounce } from "../src/modules/patios/notifications/debounce";
 import type { ToNotifyResult, TrailResult } from "../src/modules/patios/notifications/notifications.types";
 
 // B-LEG-M01-08 — tela "Notificações ao proprietário" e leitura dos DTOs. Dados sintéticos.
@@ -172,4 +175,24 @@ test("tela: a linha aberta mostra o detalhe logo abaixo (um por vez)", () => {
   const html = render(model({ openKey: "p-1:OWNER_INITIAL" }));
   assert.match(html, /detalhe da fila/);
   assert.match(html, /aria-expanded="true"/);
+});
+
+test("emissão: issuedAt usa a hora real do ato (nunca um instante futuro)", () => {
+  const now = new Date("2026-12-01T14:37:00.000Z");
+  assert.equal(issueTimestamp("2026-12-01", now), "2026-12-01T14:37:00.000Z");
+  assert.equal(issueTimestamp("2026-11-30", now), "2026-11-30T23:59:59-03:00");
+  assert.equal(issueTimestamp("", now), undefined);
+});
+
+test("debounce: dispara uma única vez depois que a digitação para", async () => {
+  let calls = 0;
+  const run = debounce(() => { calls += 1; }, 30);
+  run(); run(); run();
+  assert.equal(calls, 0);
+  await delay(70);
+  assert.equal(calls, 1);
+  run();
+  run.cancel();
+  await delay(70);
+  assert.equal(calls, 1);
 });

@@ -10,6 +10,7 @@ import { NotificationActions } from "../components/NotificationActions";
 import { dueLabel, formatInstantDate, readTarget, STATUS_TONES, vehicleLabel } from "../notifications.adapter";
 import type { NotificationsTarget, ToNotifyItem, TrailItem } from "../notifications.types";
 import { useNotificationQueues } from "../useNotificationQueues";
+import { useDebouncedValue } from "../useDebouncedValue";
 
 // B-LEG-M01-08 — /patios/notificacoes. CONTÊINER no padrão do `WorkOrdersPage` (a tela-modelo): estado navegável na
 // querystring (`?bloco=`, `?placa=`, `?pagina=`), uma chamada por mudança de filtro, auto-atualização em segundo plano,
@@ -17,6 +18,7 @@ import { useNotificationQueues } from "../useNotificationQueues";
 // emissão/dispensa exige impound:notify — o botão só aparece para quem tem, e o backend recusa quem não tem.
 
 const DEFAULT_PAGE_SIZE = 25;
+const PLATE_SEARCH_DEBOUNCE_MS = 350;
 
 function Field({ label, children }: { readonly label: string; readonly children: ReactNode }) {
   return (
@@ -39,7 +41,8 @@ export function NotificacoesPage() {
   const [pageSize, setPageSize] = useState(DEFAULT_PAGE_SIZE);
   const [openKey, setOpenKey] = useState<string | null>(null);
 
-  const { queue, trail, status, stale, lastUpdatedAt, refresh, context } = useNotificationQueues(target, plate, page, pageSize);
+  const debouncedPlate = useDebouncedValue(plate, PLATE_SEARCH_DEBOUNCE_MS);
+  const { queue, trail, status, stale, lastUpdatedAt, refresh, context } = useNotificationQueues(target, debouncedPlate, page, pageSize);
   useAutoRefresh(refresh, { enabled: Boolean(context.tenantId) });
 
   const write = (next: { bloco?: NotificationsTarget | null; placa?: string; pagina?: number }) => {

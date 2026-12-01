@@ -20,6 +20,10 @@ const MS_PER_DAY = 86_400_000;
 export const DUE_SOON_WINDOW_DAYS = 7;
 export const QUEUE_MAX_PAGE_SIZE = 100;
 export const QUEUE_DEFAULT_PAGE_SIZE = 25;
+// B-LEG-M01-08 (achado da conferência) — teto do número da página. Sem teto, OFFSET=(page-1)*pageSize
+// estoura o bigint do Postgres (P2010/22P02) em vez de responder 400. 1.000.000 de páginas × 100 = 1e8
+// linhas — muito além de qualquer uso real da tela e longe do limite do bigint.
+export const QUEUE_MAX_PAGE = 1_000_000;
 
 // Resumo do veículo do processo — só o que a fila mostra. Sem proprietário: o cadastro de pessoas do processo é do
 // M08 (ainda não está no ERP); o endereço para notificar segue a regra de endereço do dono quando o M08 entrar.
@@ -244,7 +248,7 @@ export function parseToNotifyQuery(query: RawQuery): ToNotifyQuery {
     window: window as ToNotifyWindow | undefined,
     kind: parseKind(query.kind),
     plate: parsePlate(query.plate),
-    page: parsePositiveInt(query.page, "page", 1),
+    page: parsePositiveInt(query.page, "page", 1, QUEUE_MAX_PAGE),
     pageSize: parsePositiveInt(query.pageSize ?? query.page_size, "pageSize", QUEUE_DEFAULT_PAGE_SIZE, QUEUE_MAX_PAGE_SIZE),
   };
 }
@@ -258,7 +262,7 @@ export function parseTrailQuery(query: RawQuery): TrailQuery {
     status: statusRaw as NotificationStatus | undefined,
     kind: parseKind(query.kind),
     plate: parsePlate(query.plate),
-    page: parsePositiveInt(query.page, "page", 1),
+    page: parsePositiveInt(query.page, "page", 1, QUEUE_MAX_PAGE),
     pageSize: parsePositiveInt(query.pageSize ?? query.page_size, "pageSize", QUEUE_DEFAULT_PAGE_SIZE, QUEUE_MAX_PAGE_SIZE),
   };
 }

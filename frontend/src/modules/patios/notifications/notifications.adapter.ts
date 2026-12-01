@@ -199,6 +199,15 @@ export function todayBusinessDay(now: Date = new Date()): string {
   return new Intl.DateTimeFormat("en-CA", { timeZone: "America/Sao_Paulo", year: "numeric", month: "2-digit", day: "2-digit" }).format(now);
 }
 
+// B-LEG-M01-08 — instante da emissão com a hora REAL do ato. A data vem do operador (para lançar emissão
+// retroativa); a hora não é fabricada: hoje = agora; data passada = fim daquele dia em São Paulo (nunca um
+// instante futuro — o T12:00:00 fixo gravava futuro antes do meio-dia de SP).
+export function issueTimestamp(issuedOn: string, now: Date = new Date()): string | undefined {
+  if (!issuedOn) return undefined;
+  if (issuedOn === todayBusinessDay(now)) return now.toISOString();
+  return `${issuedOn}T23:59:59-03:00`;
+}
+
 export function dueLabel(item: Pick<ToNotifyItem, "overdue" | "daysToDue">): string {
   if (item.overdue) {
     const days = Math.abs(item.daysToDue);

@@ -124,7 +124,10 @@ test("A4 · querystring inválida responde 400 com motivo estável", () => {
   assert.equal(reasons(() => parseToNotifyQuery({ pageSize: "1000" })), "400:invalid_pagination");
   assert.equal(reasons(() => parseTrailQuery({ status: "INVENTADA" })), "400:invalid_status");
   assert.equal(reasons(() => parseTrailQuery({ page: "0" })), "400:invalid_pagination");
+  assert.equal(reasons(() => parseToNotifyQuery({ page: "100000000000000000000" })), "400:invalid_pagination");
+  assert.equal(reasons(() => parseTrailQuery({ page: "1000001" })), "400:invalid_pagination");
   assert.deepEqual(parseTrailQuery({ status: "issued", kind: "owner_initial" }), { status: "ISSUED", kind: "OWNER_INITIAL", plate: undefined, page: 1, pageSize: 25 });
+  assert.equal(parseTrailQuery({ page: "1000000" }).page, 1_000_000, "teto da página permite 1.000.000");
 });
 
 // ── (2) serviço em memória: varredura → fila → emissão → trilha, por organização ───────────────────────────
@@ -334,6 +337,48 @@ test("A9 · arquivo do ofício pelo módulo de anexos: permissões do eixo do of
   assert.equal(await descriptor.get(stranger, document.id), undefined, "fora da organização = sem posse (404)");
 });
 
+test("A10 · ofício anulado recusa anexar e excluir arquivo no backend; o arquivo original continua baixável", async () => {
+  const { resetAttachmentRuntimeForTests } = await import("../src/modules/attachments/attachment.service.js");
+  const { resetAttachmentEntityResolverForTests } = await import("../src/modules/attachments/attachment-entity-resolver.js");
+  resetAttachmentRuntimeForTests();
+  resetAttachmentEntityResolverForTests();
+
+  await withApi(async ({ baseUrl, seed }) => {
+    const processId = await openProcess(seed.tenantA.id, new Date(Date.now() - 3 * MS_PER_DAY));
+    const base = `/api/v1/impound-processes/${processId}/received-documents`;
+    const admin = authHeaders(seed.tenantA, seed.adminA);
+
+    const created = await requestJson(baseUrl, base, { method: "POST", headers: admin, body: { receivedOn: "2026-11-02", description: "Ofício sintético" } });
+    assert.equal(created.status, 201);
+    const documentId = created.body.data.id as string;
+
+    const pdf = Buffer.from("%PDF-1.4\n% oficio sintetico\n");
+    const upload = await uploadAttachment(baseUrl, admin, "impound_received_document", documentId, "oficio.pdf", pdf, "application/pdf");
+    assert.equal(upload.status, 201, JSON.stringify(upload.body));
+    const attachmentId = upload.body.data.id as string;
+
+    const downloadBefore = await fetch(`${baseUrl}/api/v1/attachments/${attachmentId}/download`, { headers: admin });
+    assert.equal(downloadBefore.status, 200);
+    assert.deepEqual(Buffer.from(await downloadBefore.arrayBuffer()), pdf, "download devolve os bytes originais");
+
+    const voided = await requestJson(baseUrl, `${base}/${documentId}/void`, { method: "POST", headers: admin, body: { reason: "Lançado no processo errado" } });
+    assert.equal(voided.status, 200);
+    assert.equal(voided.body.data.voided, true);
+
+    const uploadAfterVoid = await uploadAttachment(baseUrl, admin, "impound_received_document", documentId, "oficio-apos-anular.pdf", pdf, "application/pdf");
+    assert.equal(uploadAfterVoid.status, 409, "anulado recusa anexar: " + JSON.stringify(uploadAfterVoid.body));
+    assert.equal(uploadAfterVoid.body.error.reason, "entity_voided");
+
+    const deleteAfterVoid = await requestJson(baseUrl, `/api/v1/attachments/${attachmentId}`, { method: "DELETE", headers: admin });
+    assert.equal(deleteAfterVoid.status, 409, "anulado recusa excluir arquivo: " + JSON.stringify(deleteAfterVoid.body));
+    assert.equal(deleteAfterVoid.body.error.reason, "entity_voided");
+
+    const downloadAfter = await fetch(`${baseUrl}/api/v1/attachments/${attachmentId}/download`, { headers: admin });
+    assert.equal(downloadAfter.status, 200, "o arquivo original continua baixável");
+    assert.deepEqual(Buffer.from(await downloadAfter.arrayBuffer()), pdf, "o arquivo original não foi apagado do disco");
+  });
+});
+
 // ── infraestrutura do app em memória ─────────────────────────────────────────────────────────────────────────
 type SeedData = { tenantA: Tenant; tenantB: Tenant; adminA: User; adminB: User; operatorA: User };
 
@@ -406,6 +451,24 @@ async function requestJson(
     headers: { "content-type": "application/json", ...options.headers },
     body: options.body === undefined ? undefined : JSON.stringify(options.body),
   });
+  const text = await response.text();
+  return { status: response.status, body: text ? JSON.parse(text) : null };
+}
+
+async function uploadAttachment(
+  baseUrl: string,
+  headers: Record<string, string>,
+  entityType: string,
+  entityId: string,
+  fileName: string,
+  content: Buffer,
+  mimeType: string,
+) {
+  const form = new FormData();
+  form.append("entity_type", entityType);
+  form.append("entity_id", entityId);
+  form.append("file", new Blob([content], { type: mimeType }), fileName);
+  const response = await fetch(`${baseUrl}/api/v1/attachments`, { method: "POST", headers, body: form });
   const text = await response.text();
   return { status: response.status, body: text ? JSON.parse(text) : null };
 }

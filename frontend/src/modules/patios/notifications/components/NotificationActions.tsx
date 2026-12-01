@@ -2,7 +2,7 @@ import { useState } from "react";
 
 import { Alert, Input, Select } from "../../../../components/ui";
 import { ApiError } from "../../../../services/api/client";
-import { CHANNEL_OPTIONS, todayBusinessDay } from "../notifications.adapter";
+import { CHANNEL_OPTIONS, issueTimestamp, todayBusinessDay } from "../notifications.adapter";
 import { issueNotification, waiveNotification } from "../notifications.service";
 import type { NotificationChannel, NotificationsApiContext } from "../notifications.types";
 
@@ -52,8 +52,8 @@ export function NotificationActions({
         await issueNotification(context, processId, notificationId, {
           channel,
           recipientRef: recipient.trim() || undefined,
-          // Meio-dia de São Paulo do dia escolhido: o dia não muda ao virar instante.
-          issuedAt: issuedOn ? `${issuedOn}T12:00:00-03:00` : undefined,
+          // Hora real do ato (a data escolhida fica; a hora não é fabricada — nunca grava instante futuro).
+          issuedAt: issueTimestamp(issuedOn),
         });
       } else if (mode === "waive") {
         await waiveNotification(context, processId, notificationId, reason.trim());
