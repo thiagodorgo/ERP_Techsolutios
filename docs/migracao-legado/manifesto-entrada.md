@@ -110,6 +110,11 @@ O JSON gerado contém:
 
 Ele não contém conteúdo de linha, caminho absoluto, endereço de armazenamento, credencial, nome de pessoa, documento, placa, e-mail ou valor financeiro.
 
+Erros de leitura do recibo e de JSON inválido são informados sem reproduzir caminhos ou conteúdo privado.
+Outras falhas operacionais (leitura, escrita e permissões de arquivos) retornam uma mensagem genérica;
+o operador confere os arquivos na área privada. O CLI não imprime a mensagem nativa nem a pilha desses erros.
+As recusas de validação abaixo continuam trazendo o motivo técnico.
+
 ## Falhas que interrompem o lote
 
 - tabela esperada ausente ou tabela não esperada, com o nome de cada uma; tabela duplicada;

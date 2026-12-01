@@ -8,8 +8,12 @@ const SHA256 = /^[a-f0-9]{64}$/;
 const COLUMN_NAME = /^[\p{L}_][\p{L}\p{N}_]*$/u;
 const HEADER_KEY = "$columns";
 
+// Só recusas produzidas pelo validador podem ser exibidas pelo CLI.
+// Erros nativos de I/O e parsing podem carregar caminhos e conteúdo privados.
+class ManifestValidationError extends Error {}
+
 function fail(message) {
-  throw new Error(message);
+  throw new ManifestValidationError(message);
 }
 
 function assertExactKeys(value, allowed, label) {
@@ -603,7 +607,18 @@ async function main(argv) {
   for (const key of required) if (!args.has(key)) fail(`argumento obrigatório ausente: ${key}`);
 
   const { readFile } = await import("node:fs/promises");
-  const receipt = JSON.parse(await readFile(args.get("--receipt"), "utf8"));
+  let receiptText;
+  try {
+    receiptText = await readFile(args.get("--receipt"), "utf8");
+  } catch {
+    fail("não foi possível ler o recibo privado");
+  }
+  let receipt;
+  try {
+    receipt = JSON.parse(receiptText);
+  } catch {
+    fail("recibo privado não é JSON válido");
+  }
   const tableInventoryText = await readFile(args.get("--table-inventory"), "utf8");
   const schemaInventoryText = await readFile(args.get("--schema-inventory"), "utf8");
   const expectedSchemaText = await readFile(args.get("--expected-schema"), "utf8");
@@ -630,7 +645,10 @@ async function main(argv) {
 const isCli = process.argv[1] && import.meta.url === pathToFileURL(path.resolve(process.argv[1])).href;
 if (isCli) {
   main(process.argv.slice(2)).catch((error) => {
-    process.stderr.write(`manifesto recusado: ${error instanceof Error ? error.message : "erro desconhecido"}\n`);
+    const message = error instanceof ManifestValidationError
+      ? error.message
+      : "falha operacional; confira os arquivos e as permissões na área privada";
+    process.stderr.write(`manifesto recusado: ${message}\n`);
     process.exitCode = 1;
   });
 }

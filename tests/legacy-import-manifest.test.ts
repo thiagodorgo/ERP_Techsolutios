@@ -838,6 +838,52 @@ test("B-LEG-M14-01: artefatos rastreados não carregam caminho local nem padrão
   assert.doesNotMatch(text, /(?:postgres|mysql|redis):\/\/[^\s"/]+:[^\s"@]+@/i);
 });
 
+// SEG-01: chama o comando real; só marcadores fictícios entram no recibo privado.
+for (const scenario of ["ausente", "json-invalido"] as const) {
+  test(`B-LEG-M14-01 (SEG-01): CLI não publica caminho ou conteúdo do recibo ${scenario}`, () => {
+    const dir = path.join(staging, `CANARIO_CAMINHO_M14-${scenario}`);
+    mkdirSync(dir, { recursive: true });
+    const receiptPath = path.join(dir, "recibo.json");
+    const outputPath = path.join(dir, "manifesto.json");
+    if (scenario === "json-invalido") writeFileSync(receiptPath, "CANARIO_PRIVADO_M14", "utf8");
+    const result = spawnSync(
+      process.execPath,
+      [
+        manifestScript, "--receipt", receiptPath,
+        "--table-inventory", tableInventoryPath, "--schema-inventory", schemaInventoryPath,
+        "--expected-schema", expectedSchemaPath, "--files-root", dir, "--output", outputPath,
+      ],
+      { cwd: repoRoot, encoding: "utf8", timeout: 120_000 },
+    );
+    assert.equal(result.status, 1);
+    assert.equal(result.stdout, "");
+    assert.doesNotMatch(result.stderr, /CANARIO_CAMINHO_M14|CANARIO_PRIVADO_M14/);
+    assert.ok(!result.stderr.includes(receiptPath), "caminho privado não deve sair em stderr");
+    assert.equal(
+      result.stderr,
+      scenario === "ausente"
+        ? "manifesto recusado: não foi possível ler o recibo privado\n"
+        : "manifesto recusado: recibo privado não é JSON válido\n",
+    );
+    assert.equal(existsSync(outputPath), false);
+  });
+}
+
+test("B-LEG-M14-01 (SEG-01): erro nativo do gerador não publica caminho privado", () => {
+  const missing = path.join(staging, "CANARIO_CAMINHO_M14-gerador", "ausente.sql");
+  const result = spawnSync(
+    process.execPath,
+    [manifestScript, "esquema-esperado", "--create-tables", missing,
+      "--column-modules", schemaInventoryPath, "--output", path.join(staging, "esquema-nao-gerado.csv")],
+    { cwd: repoRoot, encoding: "utf8", timeout: 120_000 },
+  );
+  assert.equal(result.status, 1);
+  assert.equal(result.stdout, "");
+  assert.doesNotMatch(result.stderr, /CANARIO_CAMINHO_M14/);
+  assert.equal(result.stderr, "manifesto recusado: falha operacional; confira os arquivos e as permissões na área privada\n");
+  assert.equal(existsSync(path.join(staging, "esquema-nao-gerado.csv")), false);
+});
+
 // Último teste do arquivo (os testes de um arquivo rodam em sequência): roda esta suíte num processo filho e
 // confere que ela não deixa a pasta temporária no repositório. Dentro do filho, este teste é pulado.
 test(
