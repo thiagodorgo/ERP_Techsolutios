@@ -75,6 +75,13 @@ export class InMemoryYardRepository implements YardRepository {
     const filtered = [...this.yards.values()]
       .filter((yard) => yard.tenantId === input.tenantId)
       .filter((yard) => input.branchId === undefined || yard.branchId === input.branchId)
+      .filter(
+        (yard) =>
+          input.allowedBranchIds === undefined ||
+          input.allowedYardIds === undefined ||
+          input.allowedYardIds.includes(yard.id) ||
+          (yard.branchId !== undefined && input.allowedBranchIds.includes(yard.branchId)),
+      )
       .filter((yard) => input.active === undefined || yard.active === input.active)
       .filter((yard) => matchesYardSearch(yard, input.search))
       .sort((left, right) => right.createdAt.getTime() - left.createdAt.getTime());

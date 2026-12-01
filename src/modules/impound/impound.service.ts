@@ -1,5 +1,11 @@
 import { deriveBusinessDate, parseBusinessDate } from "../../config/business-time.js";
 import { env } from "../../config/env.js";
+import {
+  canAccessScopedResource,
+  resolveActorAccessScope,
+  type EffectiveUserAccessScope,
+  type UserAccessScopeReader,
+} from "../core-saas/access-scope/user-access-scope.js";
 import { normalizePlateKey } from "../portal-shared/index.js";
 import type { OccupancyService } from "../yard/yard.service.js";
 import { getMemoryYardRepositoryForTests } from "../yard/yard.service.js";
@@ -99,6 +105,7 @@ export class ImpoundService {
   constructor(
     private readonly repository: ImpoundRepository,
     private readonly occupancy?: OccupancyService,
+    private readonly accessScopes?: UserAccessScopeReader,
   ) {}
 
   async list(actor: ImpoundActorContext, query: RawRecord): Promise<ListImpoundProcessResult> {
@@ -124,11 +131,19 @@ export class ImpoundService {
       periodStart = releasedWindowStart(new Date());
     }
 
+    const scope = await this.resolveScope(actor);
     return this.repository.listProcesses({
       tenantId: actor.tenantId,
       statuses,
       yardId: parseOptionalUuid(query.yard_id ?? query.yardId, "yardId"),
       profileId: parseOptionalUuid(query.profile_id ?? query.profileId, "profileId"),
+      ...(scope.organizationWide
+        ? {}
+        : {
+            allowedBranchIds: [...scope.branchIds],
+            allowedYardIds: [...scope.yardIds],
+            allowedProfileIds: [...scope.authorityIds],
+          }),
       plate: parsePlate(query.plate ?? query.vehicle_plate),
       search: parseSearch(query.search ?? query.q),
       authority: optionalString(query.authority ?? query.origin_authority),
@@ -149,6 +164,12 @@ export class ImpoundService {
     const vehicleChassis = optionalString(body.vehicle_chassis ?? body.vehicleChassis, 40);
     const vehicleRenavam = optionalString(body.vehicle_renavam ?? body.vehicleRenavam, 40);
     const unidentifiedReason = optionalString(body.unidentified_reason ?? body.unidentifiedReason, 500);
+    const yardId = parseOptionalUuid(body.yard_id ?? body.yardId, "yardId");
+    const profileId = parseRequiredUuid(body.profile_id ?? body.profileId, "profileId");
+    const scope = await this.resolveScope(actor);
+    if (!canAccessScopedResource(scope, { yardId, authorityId: profileId })) {
+      throw new ImpoundError(404, "IMPOUND_NOT_FOUND", "not_found", "Custody process was not found.");
+    }
 
     // D-Ω5P-09 / CHECK identity (app-level; belt-and-suspenders com o CHECK do banco).
     assertIdentity({ vehiclePlate, vehicleChassis, vehicleRenavam, vehicleUnidentified, unidentifiedReason });
@@ -165,8 +186,8 @@ export class ImpoundService {
       vehicleYear: nullableYear(body.vehicle_year ?? body.vehicleYear) ?? undefined,
       vehicleUnidentified,
       unidentifiedReason,
-      yardId: parseOptionalUuid(body.yard_id ?? body.yardId, "yardId"),
-      profileId: parseRequiredUuid(body.profile_id ?? body.profileId, "profileId"),
+      yardId,
+      profileId,
       originAuthority: assertNonEmptyString(body.origin_authority ?? body.originAuthority, "originAuthority", 200),
       originAgentName: optionalString(body.origin_agent_name ?? body.originAgentName, 160),
       authorityCaseNumber: optionalString(body.authority_case_number ?? body.authorityCaseNumber, 80),
@@ -229,7 +250,24 @@ export class ImpoundService {
     if (!process) {
       throw new ImpoundError(404, "IMPOUND_NOT_FOUND", "not_found", "Custody process was not found.");
     }
+    const scope = await this.resolveScope(actor);
+    if (!canAccessScopedResource(scope, { yardId: process.yardId, authorityId: process.profileId })) {
+      throw new ImpoundError(404, "IMPOUND_NOT_FOUND", "not_found", "Custody process was not found.");
+    }
     return process;
+  }
+
+  private async resolveScope(actor: ImpoundActorContext): Promise<EffectiveUserAccessScope> {
+    if (!this.accessScopes) {
+      return {
+        organizationWide: true,
+        branchIds: new Set(),
+        yardIds: new Set(),
+        teamIds: new Set(),
+        authorityIds: new Set(),
+      };
+    }
+    return resolveActorAccessScope(this.accessScopes, actor);
   }
 
   // PR-06 (D-Ω5P-REC-03) — abertura de custódia pelo SWEEP (ator = SISTEMA, fora do RBAC HTTP). Cria o processo
@@ -593,5 +631,13 @@ export function resetImpoundRuntimeForTests(): void {
 
 async function createPrismaImpoundService(): Promise<ImpoundService> {
   const { createPrismaImpoundRepository } = await import("./impound-prisma.repository.js");
-  return new ImpoundService(await createPrismaImpoundRepository());
+  const [{ prisma }, { RlsUserAccessScopeRepository }] = await Promise.all([
+    import("../../database/prisma.js"),
+    import("../core-saas/repositories/user-access-scope.repository.js"),
+  ]);
+  return new ImpoundService(
+    await createPrismaImpoundRepository(),
+    undefined,
+    new RlsUserAccessScopeRepository(prisma),
+  );
 }

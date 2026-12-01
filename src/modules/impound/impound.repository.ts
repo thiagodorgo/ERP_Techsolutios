@@ -241,6 +241,13 @@ export class InMemoryImpoundRepository implements ImpoundRepository {
       .filter((process) => input.statuses === undefined || (input.statuses as readonly string[]).includes(process.status))
       .filter((process) => input.yardId === undefined || process.yardId === input.yardId)
       .filter((process) => input.profileId === undefined || process.profileId === input.profileId)
+      .filter(
+        (process) =>
+          input.allowedYardIds === undefined ||
+          input.allowedProfileIds === undefined ||
+          (process.yardId !== undefined && input.allowedYardIds.includes(process.yardId)) ||
+          input.allowedProfileIds.includes(process.profileId),
+      )
       .filter((process) => input.plate === undefined || (process.vehiclePlate ?? "").toUpperCase() === input.plate.toUpperCase())
       .filter((process) => search === undefined || matchesSearch(process, search))
       .filter((process) => authority === undefined || (process.originAuthority ?? "").toLowerCase().includes(authority))

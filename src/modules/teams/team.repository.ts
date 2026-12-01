@@ -67,6 +67,7 @@ export class InMemoryTeamRepository implements TeamRepository {
   async list(input: ListTeamsInput): Promise<ListTeamsResult> {
     const filtered = this.sortedTeams()
       .filter((team) => team.tenantId === input.tenantId)
+      .filter((team) => input.allowedTeamIds === undefined || input.allowedTeamIds.includes(team.id))
       .filter((team) => input.isActive === undefined || team.isActive === input.isActive)
       .filter((team) => matchesSearch(team, input.search));
 

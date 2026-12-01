@@ -4,10 +4,14 @@ import test from "node:test";
 
 import {
   canAccessScopedResource,
-  canIssueErpSessionForCredential,
   resolveUserAccessScope,
 } from "../src/modules/core-saas/access-scope/user-access-scope.js";
 import { UserAccessScopeRepository } from "../src/modules/core-saas/repositories/user-access-scope.repository.js";
+import { verifyAccessToken } from "../src/modules/auth/index.js";
+import { ImpoundService } from "../src/modules/impound/impound.service.js";
+import { signAuthoritySession } from "../src/modules/portal-shared/portal-session.js";
+import { TeamService } from "../src/modules/teams/team.service.js";
+import { YardService } from "../src/modules/yard/yard.service.js";
 
 test("sem grant operacional falha fechado; sem filial não significa organização inteira", () => {
   const scope = resolveUserAccessScope([]);
@@ -48,6 +52,103 @@ test("filial, pátio, setor e autoridade exigem correspondência integral", () =
   assert.equal(canAccessScopedResource(scope, { yardId: "patio-b" }), false);
   assert.equal(canAccessScopedResource(scope, { teamId: "setor-b" }), false);
   assert.equal(canAccessScopedResource(scope, { authorityId: "autoridade-b" }), false);
+});
+
+test("um grant operacional correspondente autoriza recurso que também informa dimensões ancestrais", () => {
+  const yardScope = resolveUserAccessScope([{ type: "YARD", resourceId: "patio-a" }]);
+  const branchScope = resolveUserAccessScope([{ type: "BRANCH", resourceId: "filial-a" }]);
+
+  assert.equal(
+    canAccessScopedResource(yardScope, { branchId: "filial-a", yardId: "patio-a" }),
+    true,
+  );
+  assert.equal(
+    canAccessScopedResource(branchScope, { branchId: "filial-a", yardId: "patio-a" }),
+    true,
+  );
+});
+
+test("serviços reais aplicam grants do ator e não confiam em filtro opcional da query", async () => {
+  const yardCalls: unknown[] = [];
+  const impoundCalls: unknown[] = [];
+  const teamCalls: unknown[] = [];
+  const accessScopes = {
+    listByUserForTenant: async () => [
+      { scope_type: "BRANCH", branch_id: "filial-a" },
+      { scope_type: "YARD", yard_id: "patio-a" },
+      { scope_type: "TEAM", team_id: "setor-a" },
+      { scope_type: "AUTHORITY", jurisdiction_profile_id: "autoridade-a" },
+    ],
+  };
+  const yardRepository = {
+    listYards: async (input: unknown) => {
+      yardCalls.push(input);
+      return { items: [], total: 0, limit: 50, offset: 0 };
+    },
+    findYardById: async () => undefined,
+  };
+  const impoundRepository = {
+    listProcesses: async (input: unknown) => {
+      impoundCalls.push(input);
+      return { items: [], total: 0, limit: 50, offset: 0 };
+    },
+  };
+  const teamRepository = {
+    list: async (input: unknown) => {
+      teamCalls.push(input);
+      return { items: [], total: 0, limit: 50, offset: 0 };
+    },
+  };
+  const actor = { tenantId: "tenant-a", userId: "usuario-a", roles: [], permissions: [] };
+
+  await new YardService(yardRepository as never, accessScopes as never).list(actor, {});
+  await new ImpoundService(impoundRepository as never, undefined, accessScopes as never).list(actor, {});
+  await new TeamService(teamRepository as never, accessScopes as never).list(actor, {});
+
+  assert.deepEqual(yardCalls, [
+    {
+      tenantId: "tenant-a",
+      branchId: undefined,
+      allowedBranchIds: ["filial-a"],
+      allowedYardIds: ["patio-a"],
+      active: undefined,
+      search: undefined,
+      limit: 20,
+      offset: 0,
+    },
+  ]);
+  assert.deepEqual(impoundCalls, [
+    {
+      tenantId: "tenant-a",
+      statuses: undefined,
+      yardId: undefined,
+      profileId: undefined,
+      allowedBranchIds: ["filial-a"],
+      allowedYardIds: ["patio-a"],
+      allowedProfileIds: ["autoridade-a"],
+      plate: undefined,
+      search: undefined,
+      periodStart: undefined,
+      periodEnd: undefined,
+      periodField: "entry",
+      authority: undefined,
+      sortBy: undefined,
+      sortDir: undefined,
+      includeListColumns: true,
+      limit: 20,
+      offset: 0,
+    },
+  ]);
+  assert.deepEqual(teamCalls, [
+    {
+      tenantId: "tenant-a",
+      allowedTeamIds: ["setor-a"],
+      isActive: undefined,
+      search: undefined,
+      limit: 20,
+      offset: 0,
+    },
+  ]);
 });
 
 test("recorte legado de empresa preserva no mínimo a filial aprovada, sem ampliar para as irmãs", () => {
@@ -98,9 +199,15 @@ test("repositório executa toda consulta com organização e usuário no mesmo f
   ]);
 });
 
-test("credencial do portal da autoridade nunca recebe sessão ERP", () => {
-  assert.equal(canIssueErpSessionForCredential("AUTHORITY_PORTAL"), false);
-  assert.equal(canIssueErpSessionForCredential("ERP"), true);
+test("sessão real do portal da autoridade é recusada pelo verificador de token ERP", async () => {
+  const portalToken = await signAuthoritySession(
+    { credentialId: "credencial-sintetica" },
+    { secret: "segredo-sintetico-do-portal" },
+  );
+
+  await assert.rejects(() =>
+    verifyAccessToken(portalToken, { secret: "segredo-sintetico-do-erp" }),
+  );
 });
 
 test("migração prende tenant, forma exata do escopo, RLS e transação", async () => {

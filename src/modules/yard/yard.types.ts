@@ -92,6 +92,8 @@ export type UpdateYardInput = {
 export type ListYardInput = {
   readonly tenantId: string;
   readonly branchId?: string;
+  readonly allowedBranchIds?: readonly string[];
+  readonly allowedYardIds?: readonly string[];
   readonly active?: boolean;
   readonly search?: string;
   readonly limit: number;

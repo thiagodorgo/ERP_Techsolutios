@@ -372,16 +372,25 @@ export async function createPrismaYardRepository(): Promise<RlsPrismaYardReposit
 }
 
 function buildYardWhere(input: ListYardInput): Prisma.YardWhereInput {
+  const scoped = input.allowedBranchIds !== undefined && input.allowedYardIds !== undefined;
   return {
     tenant_id: input.tenantId,
     ...(input.branchId !== undefined ? { branch_id: input.branchId } : {}),
+    ...(scoped
+      ? {
+          OR: [
+            { id: { in: [...input.allowedYardIds!] } },
+            { branch_id: { in: [...input.allowedBranchIds!] } },
+          ],
+        }
+      : {}),
     ...(input.active !== undefined ? { active: input.active } : {}),
     ...(input.search
       ? {
-          OR: [
+          AND: [{ OR: [
             { name: { contains: input.search, mode: "insensitive" } },
             { address: { contains: input.search, mode: "insensitive" } },
-          ],
+          ] }],
         }
       : {}),
   };

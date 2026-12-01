@@ -111,6 +111,7 @@ export const CENSORED_TENANT_TABLES = [
   "third_party_vehicle_identities",
   "third_party_vehicle_identity_merge_events",
   "traccar_ingress_receipts",
+  "user_access_scopes",
   "user_creation_log",
   "user_deactivation_requests",
   "user_role_assignments",

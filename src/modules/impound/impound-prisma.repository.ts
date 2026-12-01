@@ -949,6 +949,21 @@ function buildWhere(input: ListImpoundProcessInput): Prisma.ImpoundProcessWhereI
 
   return {
     tenant_id: input.tenantId,
+    ...(input.allowedYardIds !== undefined && input.allowedProfileIds !== undefined
+      ? {
+          AND: [
+            {
+              OR: [
+                { yard_id: { in: [...input.allowedYardIds] } },
+                { profile_id: { in: [...input.allowedProfileIds] } },
+                ...(input.allowedBranchIds !== undefined
+                  ? [{ yard: { branch_id: { in: [...input.allowedBranchIds] } } }]
+                  : []),
+              ],
+            },
+          ],
+        }
+      : {}),
     ...(input.statuses !== undefined ? { status: { in: [...input.statuses] } } : {}),
     ...(input.yardId !== undefined ? { yard_id: input.yardId } : {}),
     ...(input.profileId !== undefined ? { profile_id: input.profileId } : {}),

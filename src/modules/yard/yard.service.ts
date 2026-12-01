@@ -1,4 +1,10 @@
 import { env } from "../../config/env.js";
+import {
+  canAccessScopedResource,
+  resolveActorAccessScope,
+  type EffectiveUserAccessScope,
+  type UserAccessScopeReader,
+} from "../core-saas/access-scope/user-access-scope.js";
 import { InMemoryYardRepository, type YardRepository } from "./yard.repository.js";
 import type {
   ListYardResult,
@@ -34,12 +40,19 @@ import {
 type RawRecord = Record<string, unknown>;
 
 export class YardService {
-  constructor(private readonly repository: YardRepository) {}
+  constructor(
+    private readonly repository: YardRepository,
+    private readonly accessScopes?: UserAccessScopeReader,
+  ) {}
 
   async list(actor: YardActorContext, query: RawRecord): Promise<ListYardResult> {
+    const scope = await this.resolveScope(actor);
     return this.repository.listYards({
       tenantId: actor.tenantId,
       branchId: parseOptionalUuid(query.branch_id ?? query.branchId, "branchId"),
+      ...(scope.organizationWide
+        ? {}
+        : { allowedBranchIds: [...scope.branchIds], allowedYardIds: [...scope.yardIds] }),
       active: readOptionalBoolean(query.active),
       search: parseOptionalSearch(query.search),
       limit: parseLimit(query.limit),
@@ -48,9 +61,14 @@ export class YardService {
   }
 
   async create(actor: YardActorContext, body: RawRecord): Promise<Yard> {
+    const branchId = parseOptionalUuid(body.branch_id ?? body.branchId, "branchId");
+    const scope = await this.resolveScope(actor);
+    if (!scope.organizationWide && (!branchId || !scope.branchIds.has(branchId))) {
+      throw new YardError(404, "YARD_NOT_FOUND", "not_found", "Yard was not found.");
+    }
     return this.repository.createYard({
       tenantId: actor.tenantId,
-      branchId: parseOptionalUuid(body.branch_id ?? body.branchId, "branchId"),
+      branchId,
       name: parseName(body.name),
       address: parseAddress(body.address),
       capacityHint: parseOptionalCapacityHint(body.capacity_hint ?? body.capacityHint) ?? undefined,
@@ -64,6 +82,10 @@ export class YardService {
   async get(actor: YardActorContext, yardId: string): Promise<Yard> {
     const yard = await this.repository.findYardById(actor.tenantId, parseRequiredUuid(yardId, "yardId"));
     if (!yard) {
+      throw new YardError(404, "YARD_NOT_FOUND", "not_found", "Yard was not found.");
+    }
+    const scope = await this.resolveScope(actor);
+    if (!canAccessScopedResource(scope, { branchId: yard.branchId, yardId: yard.id })) {
       throw new YardError(404, "YARD_NOT_FOUND", "not_found", "Yard was not found.");
     }
     return yard;
@@ -132,6 +154,7 @@ export class YardService {
     if (!area) {
       throw new YardError(404, "YARD_AREA_NOT_FOUND", "not_found", "Yard area was not found.");
     }
+    await this.get(actor, area.yardId);
     return area;
   }
 
@@ -196,6 +219,7 @@ export class YardService {
     if (!spot) {
       throw new YardError(404, "YARD_SPOT_NOT_FOUND", "not_found", "Yard spot was not found.");
     }
+    await this.getArea(actor, spot.areaId);
     return spot;
   }
 
@@ -220,6 +244,21 @@ export class YardService {
     await this.get(actor, yardId);
     return this.repository.listSpotsByYard({ tenantId: actor.tenantId, yardId: parseRequiredUuid(yardId, "yardId") });
   }
+
+  private async resolveScope(actor: YardActorContext): Promise<EffectiveUserAccessScope> {
+    if (!this.accessScopes) return resolveUserAccessScopeForLegacyRuntime();
+    return resolveActorAccessScope(this.accessScopes, actor);
+  }
+}
+
+function resolveUserAccessScopeForLegacyRuntime(): EffectiveUserAccessScope {
+  return {
+    organizationWide: true,
+    branchIds: new Set(),
+    yardIds: new Set(),
+    teamIds: new Set(),
+    authorityIds: new Set(),
+  };
 }
 
 // I1 — ocupação transacional. SERVIÇO ÚNICO (sem rota HTTP em PR-01; wire ao processo real = PR-06). Os métodos
@@ -294,7 +333,11 @@ export function resetYardRuntimeForTests(): void {
 
 async function createPrismaYardService(): Promise<YardService> {
   const { createPrismaYardRepository } = await import("./yard-prisma.repository.js");
-  return new YardService(await createPrismaYardRepository());
+  const [{ prisma }, { RlsUserAccessScopeRepository }] = await Promise.all([
+    import("../../database/prisma.js"),
+    import("../core-saas/repositories/user-access-scope.repository.js"),
+  ]);
+  return new YardService(await createPrismaYardRepository(), new RlsUserAccessScopeRepository(prisma));
 }
 
 async function createPrismaOccupancyService(): Promise<OccupancyService> {

@@ -28,6 +28,37 @@ export type ScopedResource = {
   readonly authorityId?: string | null;
 };
 
+export type PersistedUserAccessScope = {
+  readonly scope_type: string;
+  readonly branch_id?: string | null;
+  readonly yard_id?: string | null;
+  readonly team_id?: string | null;
+  readonly jurisdiction_profile_id?: string | null;
+};
+
+export interface UserAccessScopeReader {
+  listByUserForTenant(userId: string, tenantId: string): Promise<readonly PersistedUserAccessScope[]>;
+}
+
+export async function resolveActorAccessScope(
+  reader: UserAccessScopeReader,
+  actor: { readonly userId: string; readonly tenantId: string },
+): Promise<EffectiveUserAccessScope> {
+  const rows = await reader.listByUserForTenant(actor.userId, actor.tenantId);
+  return resolveUserAccessScope(
+    rows.map((row) => {
+      if (row.scope_type === "ORGANIZATION") return { type: "ORGANIZATION", resourceId: null };
+      if (row.scope_type === "BRANCH") return { type: "BRANCH", resourceId: row.branch_id ?? null };
+      if (row.scope_type === "YARD") return { type: "YARD", resourceId: row.yard_id ?? null };
+      if (row.scope_type === "TEAM") return { type: "TEAM", resourceId: row.team_id ?? null };
+      if (row.scope_type === "AUTHORITY") {
+        return { type: "AUTHORITY", resourceId: row.jurisdiction_profile_id ?? null };
+      }
+      throw new Error("unsupported_user_access_scope_type");
+    }),
+  );
+}
+
 export function resolveUserAccessScope(
   scopes: readonly UserAccessScope[],
 ): EffectiveUserAccessScope {
@@ -71,11 +102,5 @@ export function canAccessScopedResource(
     resource.authorityId ? scope.authorityIds.has(resource.authorityId) : null,
   ].filter((value): value is boolean => value !== null);
 
-  return dimensions.length > 0 && dimensions.every(Boolean);
-}
-
-// A credencial do portal da autoridade é uma fronteira separada. Um escopo AUTHORITY limita
-// dados, mas nunca transforma a credencial do portal em sessão do console ERP.
-export function canIssueErpSessionForCredential(kind: "ERP" | "AUTHORITY_PORTAL"): boolean {
-  return kind === "ERP";
+  return dimensions.some(Boolean);
 }

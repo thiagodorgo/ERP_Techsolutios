@@ -8,7 +8,10 @@ import type { PrismaClient } from "@prisma/client";
 
 import { createPrismaClient } from "../src/database/pg-connection.js";
 import { withTenantRls } from "../src/database/rls.js";
-import { UserAccessScopeRepository } from "../src/modules/core-saas/repositories/user-access-scope.repository.js";
+import {
+  RlsUserAccessScopeRepository,
+  UserAccessScopeRepository,
+} from "../src/modules/core-saas/repositories/user-access-scope.repository.js";
 import { createEphemeralRole, type EphemeralRole } from "./helpers/auth-identity-fixture.js";
 
 const connectionString = process.env.DATABASE_URL;
@@ -27,6 +30,10 @@ if (!connectionString) {
       if (role) await role.drop();
       if (tenantIds.length > 0) {
         await admin.userAccessScope.deleteMany({ where: { tenant_id: { in: tenantIds } } });
+        await admin.yard.deleteMany({ where: { tenant_id: { in: tenantIds } } });
+        await admin.team.deleteMany({ where: { tenant_id: { in: tenantIds } } });
+        await admin.jurisdictionProfile.deleteMany({ where: { tenant_id: { in: tenantIds } } });
+        await admin.branch.deleteMany({ where: { tenant_id: { in: tenantIds } } });
         await admin.user.deleteMany({ where: { tenant_id: { in: tenantIds } } });
         await admin.tenant.deleteMany({ where: { id: { in: tenantIds } } });
       }
@@ -43,11 +50,11 @@ if (!connectionString) {
     const adminRepository = new UserAccessScopeRepository(admin);
     for (const fixture of fixtures) {
       const rows = await adminRepository.listByUserForTenant(fixture.userId, fixture.tenantId);
-      assert.deepEqual(rows.map((row) => row.id), [fixture.scopeId]);
+      assert.deepEqual(new Set(rows.map((row) => row.scope_type)), new Set(["ORGANIZATION", "BRANCH", "YARD", "TEAM", "AUTHORITY"]));
     }
 
     assert.equal(
-      await adminRepository.findByIdForTenant(fixtures[1]!.scopeId, fixtures[0]!.tenantId),
+      await adminRepository.findByIdForTenant(fixtures[1]!.scopeIds[0]!, fixtures[0]!.tenantId),
       null,
       "conhecer o id de outra organização não autoriza a leitura",
     );
@@ -62,8 +69,54 @@ if (!connectionString) {
       return { own, forgedHeader };
     });
 
-    assert.deepEqual(visible.own.map((row) => row.id), [fixtures[0]!.scopeId]);
+    assert.equal(visible.own.length, 5);
     assert.deepEqual(visible.forgedHeader, []);
+
+    const effectiveRows = await new RlsUserAccessScopeRepository(role.client).listByUserForTenant(
+      fixtures[0]!.userId,
+      fixtures[0]!.tenantId,
+    );
+    assert.ok(
+      effectiveRows.some(
+        (row) => row.scope_type === "YARD" && row.yard_id === fixtures[0]!.siblingYardId,
+      ),
+      "grant de filial materializa também o pátio irmão da mesma filial",
+    );
+    assert.equal(
+      effectiveRows.some(
+        (row) => row.scope_type === "YARD" && row.yard_id === fixtures[1]!.yardId,
+      ),
+      false,
+      "grant de filial nunca materializa pátio de outra organização",
+    );
+
+    await assert.rejects(
+      admin.userAccessScope.create({
+        data: {
+          tenant_id: fixtures[0]!.tenantId,
+          user_id: fixtures[0]!.userId,
+          scope_type: "BRANCH",
+          branch_id: fixtures[1]!.branchId,
+          created_by: fixtures[0]!.userId,
+          updated_by: fixtures[0]!.userId,
+        },
+      }),
+      /foreign key|constraint/i,
+    );
+    await assert.rejects(
+      admin.userAccessScope.create({
+        data: {
+          tenant_id: fixtures[0]!.tenantId,
+          user_id: fixtures[0]!.userId,
+          scope_type: "YARD",
+          branch_id: fixtures[0]!.branchId,
+          yard_id: fixtures[0]!.yardId,
+          created_by: fixtures[0]!.userId,
+          updated_by: fixtures[0]!.userId,
+        },
+      }),
+      /check|constraint/i,
+    );
   });
 }
 
@@ -79,15 +132,18 @@ async function createFixture(admin: PrismaClient, tag: string) {
       email: `scope-${tag}-${suffix}@example.invalid`,
     },
   });
-  const scope = await admin.userAccessScope.create({
-    data: {
-      tenant_id: tenant.id,
-      user_id: user.id,
-      scope_type: "ORGANIZATION",
-      created_by: user.id,
-      updated_by: user.id,
-    },
-  });
+  const branch = await admin.branch.create({ data: { tenant_id: tenant.id, name: `Filial ${tag}`, code: `F-${suffix}` } });
+  const yard = await admin.yard.create({ data: { tenant_id: tenant.id, branch_id: branch.id, name: `Pátio ${tag}`, address: "Endereço sintético" } });
+  const siblingYard = await admin.yard.create({ data: { tenant_id: tenant.id, branch_id: branch.id, name: `Pátio irmão ${tag}`, address: "Endereço sintético" } });
+  const team = await admin.team.create({ data: { tenant_id: tenant.id, name: `Setor ${tag}-${suffix}` } });
+  const profile = await admin.jurisdictionProfile.create({ data: { tenant_id: tenant.id, name: `Autoridade ${tag}-${suffix}`, scope: "MUNICIPAL" } });
+  const scopes = await Promise.all([
+    admin.userAccessScope.create({ data: { tenant_id: tenant.id, user_id: user.id, scope_type: "ORGANIZATION", created_by: user.id, updated_by: user.id } }),
+    admin.userAccessScope.create({ data: { tenant_id: tenant.id, user_id: user.id, scope_type: "BRANCH", branch_id: branch.id, created_by: user.id, updated_by: user.id } }),
+    admin.userAccessScope.create({ data: { tenant_id: tenant.id, user_id: user.id, scope_type: "YARD", yard_id: yard.id, created_by: user.id, updated_by: user.id } }),
+    admin.userAccessScope.create({ data: { tenant_id: tenant.id, user_id: user.id, scope_type: "TEAM", team_id: team.id, created_by: user.id, updated_by: user.id } }),
+    admin.userAccessScope.create({ data: { tenant_id: tenant.id, user_id: user.id, scope_type: "AUTHORITY", jurisdiction_profile_id: profile.id, created_by: user.id, updated_by: user.id } }),
+  ]);
 
-  return { tenantId: tenant.id, userId: user.id, scopeId: scope.id };
+  return { tenantId: tenant.id, userId: user.id, branchId: branch.id, yardId: yard.id, siblingYardId: siblingYard.id, scopeIds: scopes.map((scope) => scope.id) };
 }
