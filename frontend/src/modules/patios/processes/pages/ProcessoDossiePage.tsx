@@ -136,7 +136,7 @@ export function ProcessoDossiePage() {
           <CustodyHistoryPanel items={historyItems} loading={historyLoading} error={historyError} onRetry={() => void reloadHistory()} />
 
           <Card title="Vistoria de recepção">
-            <InspectionSection view={inspection} />
+            <InspectionSection view={inspection} context={context} />
           </Card>
 
           {/* B-LEG-M01-08 — Ofícios recebidos (data, descrição, prazo de resposta e arquivo). Ler: impound:read;
