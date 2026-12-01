@@ -147,8 +147,7 @@ export const PERMISSION_CATALOG = [
   "yard:update",
   "jurisdiction:update",
   "impound:update",
-  "impound:correct_entry_date",
-  "late_entry:grant",
+  // As duas chaves abaixo pertencem ao catálogo legado congelado e entram uma vez pelo spread no fim.
   // impound:transition logo após update (eixo próprio da FSM — D-Ω5P-IMP-05).
   "impound:transition",
   // Ω5P PR-06 (D-Ω5P-REC-06) — impound:inspect (vistoria de recepção I3 — operador de recepção) + impound:allocate
@@ -1004,6 +1003,9 @@ export const ROLE_PERMISSIONS = {
     "notifications:read",
     "notifications:update",
     "customers:read",
+    // B-LEG-M02-01 / C03 — o técnico de pátio abre a vistoria vinculada à custódia pelo endpoint
+    // server-driven. O backend escolhe modelo/fase e continua sendo a autoridade final.
+    "impound:inspect",
     "vehicles:read",
     "teams:read",
     "service_catalog:read",
@@ -1044,13 +1046,12 @@ export const ROLE_PERMISSIONS = {
     // B-RDV-COMPROVANTE (§G.3, DONO P4) — o técnico de campo anexa o comprovante que fotografou ao
     // PRÓPRIO item de despesa (rota multipart própria; o lote continua recusando o tipo).
     "expense_receipt:attach",
-    // D-CHK-DISPATCH-CREATE — "answer-assigned" (RBAC_MATRIX:44) para o guincheiro = RESPONDER a uma run
-    // pré-criada pelo despacho: read (baixar a run da OS) + update (responder/marcar avaria/anexar) + complete
-    // (concluir) + acknowledge (assinatura de ciência). NÃO recebe `checklist_runs:create` — a criação da run é
-    // do despacho (efeito de domínio de field_dispatch:create) e dos caminhos operator/admins.
+    // D-CHK-DISPATCH-CREATE mantém a resposta às runs pré-criadas pelo despacho. B-LEG-M02-01/C03 acrescenta
+    // create somente para a porta server-driven do pátio, protegida também por impound:inspect.
     // B-SAN3-04a — item 15 (C2-04): RBAC_MATRIX.md:43 modelos = read para o Técnico de Campo (baixa o modelo publicado).
     "tenant_checklists:read",
     "checklist_runs:read",
+    "checklist_runs:create",
     "checklist_runs:update",
     "checklist_runs:complete",
     "checklist_runs:acknowledge",

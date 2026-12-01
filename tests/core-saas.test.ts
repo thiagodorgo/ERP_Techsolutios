@@ -121,8 +121,6 @@ const expectedPermissionCatalog = [
   "yard:update",
   "jurisdiction:update",
   "impound:update",
-  "impound:correct_entry_date",
-  "late_entry:grant",
   "impound:transition",
   "impound:inspect",
   "impound:allocate",
@@ -384,7 +382,6 @@ test("mantem roles padrao coerentes com o catalogo RBAC", () => {
     assert.equal(ROLE_PERMISSIONS[role].includes("sessions:read"), false);
     assert.equal(ROLE_PERMISSIONS[role].includes("sessions:revoke"), false);
   }
-
   // Ω4C PR-12 (D-Ω4C-TELE-PERM) — `telemetry:read` (console de Telemetria: acessos/km/rastreamento/recusas/
   // dispositivos) = gestão/despacho/auditoria: tenant_admin [auto] + manager + field_dispatcher + auditor +
   // admins. field_technician ENVIA telemetria (field_location:send) mas NÃO lê o console (backend autoridade).
@@ -395,17 +392,14 @@ test("mantem roles padrao coerentes com o catalogo RBAC", () => {
     assert.equal(ROLE_PERMISSIONS[role].includes("telemetry:read"), false);
   }
 
-  // D-CHK-DISPATCH-CREATE — `checklist_runs:create` = OPERADOR + admins (RBAC_MATRIX:44 operator=create/answer/
-  // complete-by-scope; field_technician=answer-assigned). No campo, a criação da run é EFEITO DE DOMÍNIO do
-  // despacho (field_dispatch:create), NÃO permissão do guincheiro → create fica FORA de field_technician,
-  // technician (paridade de campo) e manager (só operator+admins).
-  for (const role of ["operator", "super_admin", "tenant_admin", "platform_admin"] as const) {
+  // B-LEG-M02-01 amplia D-CHK-DISPATCH-CREATE somente no caminho server-driven do pátio: field_technician
+  // recebe create, mas a rota exige também impound:inspect e escolhe modelo/fase sem aceitar ids do corpo.
+  for (const role of ["operator", "field_technician", "super_admin", "tenant_admin", "platform_admin"] as const) {
     assert.equal(ROLE_PERMISSIONS[role].includes("checklist_runs:create"), true);
   }
   for (const role of [
     "manager",
     "technician",
-    "field_technician",
     "field_dispatcher",
     "finance",
     "inventory",
@@ -416,7 +410,7 @@ test("mantem roles padrao coerentes com o catalogo RBAC", () => {
     assert.equal(ROLE_PERMISSIONS[role].includes("checklist_runs:create"), false);
   }
   // "answer-assigned": o campo (field_technician + technician) RESPONDE a run pré-criada = read/update/complete/
-  // acknowledge (SEM create).
+  // acknowledge. O technician padrão segue SEM create; field_technician cria somente pela porta do pátio.
   for (const role of ["field_technician", "technician"] as const) {
     assert.equal(ROLE_PERMISSIONS[role].includes("checklist_runs:read"), true);
     assert.equal(ROLE_PERMISSIONS[role].includes("checklist_runs:update"), true);
@@ -596,7 +590,6 @@ test("mantem roles padrao coerentes com o catalogo RBAC", () => {
     "operator",
     "field_dispatcher",
     "technician",
-    "field_technician",
     "viewer",
     "auditor",
     "finance",
@@ -609,6 +602,11 @@ test("mantem roles padrao coerentes com o catalogo RBAC", () => {
     assert.equal(ROLE_PERMISSIONS[role].includes("impound:inspect"), false);
     assert.equal(ROLE_PERMISSIONS[role].includes("impound:allocate"), false);
     assert.equal(ROLE_PERMISSIONS[role].includes("impound:notify"), false);
+  }
+  // B-LEG-M02-01 / C03: o técnico de campo recebe somente a inspeção da custódia neste grupo.
+  assert.equal(ROLE_PERMISSIONS.field_technician.includes("impound:inspect"), true);
+  for (const permission of ["impound:create", "impound:update", "impound:transition", "impound:allocate", "impound:notify"] as const) {
+    assert.equal(ROLE_PERMISSIONS.field_technician.includes(permission), false);
   }
   // impound:manage NÃO existe (sem guard/rota = permissão morta — mesma disciplina do yard:manage diferido).
   assert.equal(PERMISSION_CATALOG.includes("impound:manage" as (typeof PERMISSION_CATALOG)[number]), false);

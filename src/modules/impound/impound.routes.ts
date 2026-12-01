@@ -211,6 +211,14 @@ export function createImpoundRouter(
       sendResult(response, await checklistLinkController.link(request));
     }),
   );
+  router.post(
+    "/impound-processes/:processId/checklist-runs",
+    requirePermission(IMPOUND_PERMISSIONS.inspect),
+    requirePermission("checklist_runs:create"),
+    handleAsyncRoute(async (request, response) => {
+      sendResult(response, await checklistLinkController.createYardChecklistRun(request));
+    }),
+  );
   router.get(
     "/impound-processes/:processId/checklist-runs",
     requirePermission(IMPOUND_PERMISSIONS.read),

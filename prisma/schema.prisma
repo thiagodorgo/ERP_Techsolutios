@@ -870,6 +870,7 @@ model ChecklistApplicabilityRule {
   service_catalog_id String?           @db.Uuid
   service_type       String?
   customer_id        String?           @db.Uuid
+  vehicle_inspection_type String?
   role               String            @default("generic")
   is_active          Boolean           @default(true)
   notes              String?
@@ -891,6 +892,7 @@ model ChecklistApplicabilityRule {
   @@unique([tenant_id, id])
   @@index([tenant_id])
   @@index([tenant_id, template_id])
+  @@index([tenant_id, vehicle_inspection_type, role])
   @@map("checklist_applicability_rules")
 }
 
