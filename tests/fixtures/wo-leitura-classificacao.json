@@ -649,6 +649,12 @@
   "GET /api/v1/vehicle-identities/:identityId": {
     "classe": "SEM-DADO-DE-OS"
   },
+  "GET /api/v1/vehicle-types": {
+    "classe": "SEM-DADO-DE-OS"
+  },
+  "GET /api/v1/vehicle-types/:vehicleTypeId": {
+    "classe": "SEM-DADO-DE-OS"
+  },
   "GET /api/v1/vehicles": {
     "classe": "SEM-DADO-DE-OS"
   },

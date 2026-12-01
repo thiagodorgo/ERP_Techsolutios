@@ -1019,10 +1019,13 @@ test(
         // (economic_group_managers, user_deactivation_requests).
         // B-EVIDENCIA-INDICE (F1) 147 → 148 — exatamente a tabela nova do bloco (mobile_evidences, migração
         // 20261127000000_add_mobile_evidences), que recebe DML pelo DEFAULT PRIVILEGES do script.
-        // B-LEG-M01-07: 148 → 149 — exatamente a tabela nova impound_process_documents.
-        // B-LEG-M01-10 (B-LEG-M01-10) 149 → 151 — exatamente as 2 tabelas novas (yard_price_sheets,
+        // B-LEG-M12-06 (D-MIG-TIPOS-VEICULO-A-E-B) 148 → 149 — exatamente a tabela nova do bloco (vehicle_types),
+        // que recebe DML pelo DEFAULT PRIVILEGES do script.
+        // B-LEG-M01-07 149 → 150 — exatamente a tabela nova do bloco (impound_process_documents),
+        // que recebe DML pelo DEFAULT PRIVILEGES do script.
+        // B-LEG-M01-10: 150 → 152 — exatamente as 2 tabelas novas (yard_price_sheets,
         // yard_price_sheet_items), que recebem DML pelo DEFAULT PRIVILEGES do script.
-        assert.match(first.stdout, new RegExp(`^${runtime}\\|f\\|f\\|f\\|f\\|0\\|0\\|151$`, "m"));
+        assert.match(first.stdout, new RegExp(`^${runtime}\\|f\\|f\\|f\\|f\\|0\\|0\\|152$`, "m"));
         const firstPassword = await admin.$queryRawUnsafe<Array<{ rolpassword: string | null }>>(
           `SELECT rolpassword FROM pg_authid WHERE rolname = ${literal(runtime)}`,
         );

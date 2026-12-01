@@ -25,7 +25,7 @@
  },
  "MIDDLEWARE /api/v1 · (anônima)": {
   "classe": "MIDDLEWARE",
-  "n": 119
+  "n": 121
  },
  "MIDDLEWARE /api/v1 · moduleGate": {
   "classe": "MIDDLEWARE",
@@ -33,7 +33,7 @@
  },
  "MIDDLEWARE /api/v1 · tenantContextMiddleware": {
   "classe": "MIDDLEWARE",
-  "n": 57
+  "n": 58
  },
  "MIDDLEWARE /api/v1/auth/identity-links · (anônima)": {
   "classe": "MIDDLEWARE",
@@ -1023,6 +1023,14 @@
   "classe": "LEITURA",
   "n": 1
  },
+ "ROTA GET /api/v1/vehicle-types": {
+  "classe": "LEITURA",
+  "n": 1
+ },
+ "ROTA GET /api/v1/vehicle-types/:vehicleTypeId": {
+  "classe": "LEITURA",
+  "n": 1
+ },
  "ROTA GET /api/v1/vehicles": {
   "classe": "LEITURA",
   "n": 1
@@ -1276,6 +1284,10 @@
   "n": 1
  },
  "ROTA PATCH /api/v1/vehicle-identities/:identityId": {
+  "classe": "SEM-ALCANCE-CAMPO",
+  "n": 1
+ },
+ "ROTA PATCH /api/v1/vehicle-types/:vehicleTypeId": {
   "classe": "SEM-ALCANCE-CAMPO",
   "n": 1
  },
@@ -1995,6 +2007,10 @@
   "classe": "SEM-ALCANCE-CAMPO",
   "n": 1
  },
+ "ROTA POST /api/v1/vehicle-types": {
+  "classe": "SEM-ALCANCE-CAMPO",
+  "n": 1
+ },
  "ROTA POST /api/v1/vehicles": {
   "classe": "SEM-ALCANCE-CAMPO",
   "n": 1
@@ -2097,7 +2113,7 @@
  },
  "ROTEADOR /api/v1": {
   "classe": "ROTEADOR",
-  "n": 62
+  "n": 63
  },
  "ROTEADOR /api/v1/audit-events": {
   "classe": "ROTEADOR",

@@ -25,13 +25,13 @@ const TIMEZONE_MAX = 64;
 const CODE_MAX = 40;
 
 const KINDS: readonly YardAreaKind[] = ["BLOCK", "CORRIDOR", "ROW"];
-const VEHICLE_CLASSES: readonly YardVehicleClass[] = ["ANY", "MOTORCYCLE", "HEAVY"];
+const VEHICLE_CLASSES: readonly YardVehicleClass[] = ["ANY", "MOTORCYCLE", "CAR", "TRUCK"];
 const SPOT_STATUSES: readonly YardSpotStatus[] = ["FREE", "OCCUPIED", "BLOCKED"];
 
 // Rótulos PT-BR de fallback (o backend já devolve *Label; a UI reusa e só cai aqui se ausente). Neutralidade
-// white-label: "Quadra/Corredor/Fileira", "Qualquer/Motocicleta/Pesado", "Livre/Ocupada/Bloqueada".
+// white-label: "Quadra/Corredor/Fileira", "Qualquer/Motocicleta/Automóvel/Caminhão-Pesado", "Livre/Ocupada/Bloqueada".
 const KIND_LABELS: Record<YardAreaKind, string> = { BLOCK: "Quadra", CORRIDOR: "Corredor", ROW: "Fileira" };
-const VEHICLE_CLASS_LABELS: Record<YardVehicleClass, string> = { ANY: "Qualquer veículo", MOTORCYCLE: "Motocicleta", HEAVY: "Pesado" };
+const VEHICLE_CLASS_LABELS: Record<YardVehicleClass, string> = { ANY: "Qualquer veículo", MOTORCYCLE: "Motocicleta", CAR: "Automóvel", TRUCK: "Caminhão / Pesado" };
 const SPOT_STATUS_LABELS: Record<YardSpotStatus, string> = { FREE: "Livre", OCCUPIED: "Ocupada", BLOCKED: "Bloqueada" };
 
 export function getKindLabel(kind: YardAreaKind | string | null | undefined): string {
