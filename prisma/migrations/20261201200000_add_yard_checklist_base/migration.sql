@@ -18,7 +18,7 @@ CREATE UNIQUE INDEX "checklist_applicability_rules_bucket_key"
     "tenant_id", "service_catalog_id", "service_type", "customer_id", "vehicle_inspection_type", "role"
   ) NULLS NOT DISTINCT
   WHERE "is_active" AND "deleted_at" IS NULL;
-CREATE INDEX "checklist_applicability_rules_tenant_id_vehicle_inspection_type_role_idx"
+CREATE INDEX "checklist_applicability_rules_vehicle_inspection_role_idx"
   ON "checklist_applicability_rules" ("tenant_id", "vehicle_inspection_type", "role");
 
 ALTER TABLE "checklist_applicability_rules" DROP CONSTRAINT "checklist_applicability_rules_role_chk";

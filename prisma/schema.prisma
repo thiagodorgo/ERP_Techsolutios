@@ -892,7 +892,7 @@ model ChecklistApplicabilityRule {
   @@unique([tenant_id, id])
   @@index([tenant_id])
   @@index([tenant_id, template_id])
-  @@index([tenant_id, vehicle_inspection_type, role])
+  @@index([tenant_id, vehicle_inspection_type, role], map: "checklist_applicability_rules_vehicle_inspection_role_idx")
   @@map("checklist_applicability_rules")
 }
 
