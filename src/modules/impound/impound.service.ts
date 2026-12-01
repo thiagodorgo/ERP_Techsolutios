@@ -349,7 +349,9 @@ export class ImpoundService {
 
   async update(actor: ImpoundActorContext, processId: string, body: RawRecord): Promise<ImpoundProcess> {
     await this.get(actor, processId);
-    const rawFinancialInstitution = body.financial_institution_id ?? body.financialInstitutionId;
+    const rawFinancialInstitution = Object.prototype.hasOwnProperty.call(body, "financial_institution_id")
+      ? body.financial_institution_id
+      : body.financialInstitutionId;
     const financeira =
       rawFinancialInstitution === undefined
         ? undefined
@@ -372,7 +374,7 @@ export class ImpoundService {
       incidentReportNumber: nullableString(body.incident_report_number ?? body.incidentReportNumber, 80),
       legalBasis: nullableString(body.legal_basis ?? body.legalBasis, 240),
       financialInstitutionId: financeira === undefined ? undefined : financeira ? financeira.id : null,
-      financialInstitutionName: financeira?.name,
+      financialInstitutionName: financeira === null ? null : financeira?.name,
       updatedBy: actor.userId,
     });
     if (!updated) {

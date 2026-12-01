@@ -182,7 +182,7 @@ export type UpdateImpoundProcessInput = {
   readonly legalBasis?: string | null;
   // B-LEG-M12-07 — vínculo da financeira (id + nome resolvido).
   readonly financialInstitutionId?: string | null;
-  readonly financialInstitutionName?: string;
+  readonly financialInstitutionName?: string | null;
   readonly updatedBy?: string;
 };
 

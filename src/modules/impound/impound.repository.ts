@@ -299,7 +299,8 @@ export class InMemoryImpoundRepository implements ImpoundRepository {
       incidentReportNumber: apply(current.incidentReportNumber, input.incidentReportNumber),
       legalBasis: apply(current.legalBasis, input.legalBasis),
       financialInstitutionId: input.financialInstitutionId === undefined ? current.financialInstitutionId : input.financialInstitutionId ?? undefined,
-      financialInstitutionName: input.financialInstitutionName === undefined ? current.financialInstitutionName : input.financialInstitutionName,
+      financialInstitutionName:
+        input.financialInstitutionName === undefined ? current.financialInstitutionName : input.financialInstitutionName ?? undefined,
       updatedBy: input.updatedBy ?? current.updatedBy,
       updatedAt: new Date(),
     };

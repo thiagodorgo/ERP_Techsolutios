@@ -266,3 +266,23 @@ test("create com financeira inexistente → 404 FINANCIAL_INSTITUTION_NOT_FOUND"
       error instanceof ImpoundError && error.statusCode === 404 && error.code === "FINANCIAL_INSTITUTION_NOT_FOUND",
   );
 });
+
+test("PATCH com financial_institution_id null remove a financeira do processo", async () => {
+  resetImpoundRuntimeForTests();
+  resetFinancialInstitutionRuntimeForTests();
+  const a = actor();
+  const finRepo = getMemoryFinancialInstitutionRepositoryForTests();
+  const fin = await finRepo.create({ tenantId: a.tenantId, name: "Banco Sintético" });
+  const service = createMemoryImpoundService();
+  const process = await service.create(a, {
+    profile_id: randomUUID(),
+    origin_authority: "Autoridade Municipal",
+    vehicle_plate: "ABC1D23",
+    financial_institution_id: fin.id,
+  });
+
+  const updated = await service.update(a, process.id, { financial_institution_id: null });
+
+  assert.equal(updated.financialInstitutionId, undefined);
+  assert.equal(updated.financialInstitutionName, undefined);
+});

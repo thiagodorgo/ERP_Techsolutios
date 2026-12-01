@@ -4,6 +4,8 @@ import test from "node:test";
 
 const MIGRATION_NAME = "20261202000000_add_financial_institutions";
 const MIGRATION_URL = new URL(`../prisma/migrations/${MIGRATION_NAME}/migration.sql`, import.meta.url);
+const SCHEMA_URL = new URL("../prisma/schema.prisma", import.meta.url);
+const CI_URL = new URL("../.github/workflows/ci.yml", import.meta.url);
 const READ_KEYS = ["financial_institutions:read", "financial_institutions:manage"];
 
 test("B-LEG-M12-07 M1: migração é transacional e concede as chaves aos papéis do bloco", async () => {
@@ -27,7 +29,18 @@ test("B-LEG-M12-07 M1: migração é transacional e concede as chaves aos papéi
   // B-LEG-M12-07 — vínculo do veículo financiado: coluna + FK composta tenant-first em impound_processes.
   assert.match(sql, /ALTER TABLE "impound_processes" ADD COLUMN "financial_institution_id" UUID/);
   assert.match(sql, /FOREIGN KEY \("tenant_id", "financial_institution_id"\)\s*\n\s*REFERENCES "financial_institutions"\("tenant_id", "id"\)/);
+  const schema = (await readFile(SCHEMA_URL, "utf8")).replaceAll("\r\n", "\n");
+  assert.match(
+    schema,
+    /financial_institution\s+FinancialInstitution\?\s+@relation\(fields: \[tenant_id, financial_institution_id\], references: \[tenant_id, id\], onDelete: Restrict\)/,
+    "o schema canônico deve preservar a mesma FK tenant-first da migração",
+  );
   assert.match(sql, /\nCOMMIT;\s*$/);
+});
+
+test("B-LEG-M12-07 M3: o drill de migração roda no job backend-postgres", async () => {
+  const workflow = (await readFile(CI_URL, "utf8")).replaceAll("\r\n", "\n");
+  assert.match(workflow, /SUITES="\$SUITES tests\/financial-institutions-migration-drill-db\.test\.ts"/);
 });
 
 test("B-LEG-M12-07 M2: catálogo PostgreSQL aplicado preserva a matriz de grants", async () => {
