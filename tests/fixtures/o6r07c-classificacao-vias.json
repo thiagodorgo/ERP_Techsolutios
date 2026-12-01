@@ -859,6 +859,18 @@
   "classe": "LEITURA",
   "n": 1
  },
+ "ROTA GET /api/v1/price-tables/yard-sheets": {
+  "classe": "LEITURA",
+  "n": 1
+ },
+ "ROTA GET /api/v1/price-tables/yard-sheets/:sheetId": {
+  "classe": "LEITURA",
+  "n": 1
+ },
+ "ROTA GET /api/v1/price-tables/yard-sheets/:sheetId/items": {
+  "classe": "LEITURA",
+  "n": 1
+ },
  "ROTA GET /api/v1/professional-statements": {
   "classe": "LEITURA",
   "n": 1
@@ -1220,6 +1232,10 @@
   "n": 1
  },
  "ROTA PATCH /api/v1/price-tables/:priceTableId": {
+  "classe": "SEM-ALCANCE-CAMPO",
+  "n": 1
+ },
+ "ROTA PATCH /api/v1/price-tables/yard-sheet-items/:itemId": {
   "classe": "SEM-ALCANCE-CAMPO",
   "n": 1
  },
@@ -1896,6 +1912,14 @@
   "n": 1
  },
  "ROTA POST /api/v1/price-tables": {
+  "classe": "SEM-ALCANCE-CAMPO",
+  "n": 1
+ },
+ "ROTA POST /api/v1/price-tables/yard-sheets": {
+  "classe": "SEM-ALCANCE-CAMPO",
+  "n": 1
+ },
+ "ROTA POST /api/v1/price-tables/yard-sheets/:sheetId/items": {
   "classe": "SEM-ALCANCE-CAMPO",
   "n": 1
  },
