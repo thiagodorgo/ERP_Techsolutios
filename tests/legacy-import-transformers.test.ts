@@ -35,7 +35,7 @@ test("B-LEG-M14-05: sanitiza credencial/base64, preserva o dia e produz hash det
   const first = transformLegacyRow(plan, row);
   const second = transformLegacyRow(plan, row);
   assert.equal(first.record.businessDate?.toISOString().slice(0, 10), "2026-01-31");
-  assert.equal(first.record.payload.secret, "credencial removida");
+  assert.equal("secret" in first.record.payload, false, "coluna de credencial não entra no payload (a projeção injeta o literal redigido)");
   assert.deepEqual(first.record.payload.photo, { availability: "pending_ingestion" });
   assert.equal(first.record.payload.amount, "1000");
   assert.equal("empty" in first.record.payload, false);

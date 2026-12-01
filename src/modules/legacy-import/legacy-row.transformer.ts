@@ -18,7 +18,6 @@ export type LegacyTransformedRow = {
   readonly moneyTransfers: Readonly<Record<string, string | null>>;
 };
 
-const CREDENTIAL_REMOVED = "credencial removida";
 const PAYLOAD_SCHEMA_VERSION = "legacy-historical@2026-12-01.b-leg-m14-05";
 
 export function transformLegacyRow(plan: LegacyTableTransform, row: LegacySourceRow): LegacyTransformedRow {
@@ -39,7 +38,6 @@ export function transformLegacyRow(plan: LegacyTableTransform, row: LegacySource
         if (value !== null && value !== "") throw new Error(`legacy_structure_only_has_value:${column.itemId}`);
         break;
       case "credential_removed":
-        payload[column.column] = CREDENTIAL_REMOVED;
         break;
       case "historical_attachment":
         if (value !== null && value !== "") {
