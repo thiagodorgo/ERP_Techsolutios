@@ -79,6 +79,8 @@ export class PrismaImpoundRepository implements ImpoundRepository {
           vehicle_model: input.vehicleModel ?? null,
           vehicle_color: input.vehicleColor ?? null,
           vehicle_year: input.vehicleYear ?? null,
+          vehicle_type_id: input.vehicleTypeId ?? null,
+          removal_document_number: input.removalDocumentNumber ?? null,
           vehicle_unidentified: input.vehicleUnidentified,
           unidentified_reason: input.unidentifiedReason ?? null,
           yard_id: input.yardId ?? null,
@@ -317,8 +319,10 @@ export class PrismaImpoundRepository implements ImpoundRepository {
   }
 
   async updateProcess(input: UpdateImpoundProcessInput): Promise<ImpoundProcess | undefined> {
+    const locked = await this.lockProcess(input.tenantId, input.processId);
+    if (!locked) return undefined;
     try {
-      const updated = await this.client.impoundProcess.updateManyAndReturn({
+      await this.client.impoundProcess.updateMany({
         where: { tenant_id: input.tenantId, id: input.processId },
         data: compact({
           vehicle_plate: input.vehiclePlate,
@@ -328,6 +332,8 @@ export class PrismaImpoundRepository implements ImpoundRepository {
           vehicle_model: input.vehicleModel,
           vehicle_color: input.vehicleColor,
           vehicle_year: input.vehicleYear,
+          vehicle_type_id: input.vehicleTypeId,
+          removal_document_number: input.removalDocumentNumber,
           origin_agent_name: input.originAgentName,
           authority_case_number: input.authorityCaseNumber,
           incident_report_number: input.incidentReportNumber,
@@ -335,7 +341,13 @@ export class PrismaImpoundRepository implements ImpoundRepository {
           updated_by: input.updatedBy,
         }),
       });
-      return updated[0] ? mapProcess(updated[0]) : undefined;
+      return (await this.insertEventTx(
+        input.tenantId,
+        input.processId,
+        locked.custody_seq_head,
+        locked.custody_hash_head,
+        input.event,
+      )).process;
     } catch (error) {
       throw translateImpoundError(error);
     }
@@ -933,6 +945,7 @@ function buildWhere(input: ListImpoundProcessInput): Prisma.ImpoundProcessWhereI
       { vehicle_brand: { contains: search, mode: "insensitive" } },
       { vehicle_model: { contains: search, mode: "insensitive" } },
       { vehicle_color: { contains: search, mode: "insensitive" } },
+      { removal_document_number: { contains: search, mode: "insensitive" } },
       { origin_authority: { contains: search, mode: "insensitive" } },
     ];
     if (normalizedPlate && normalizedPlate !== search) {
@@ -952,6 +965,7 @@ function buildWhere(input: ListImpoundProcessInput): Prisma.ImpoundProcessWhereI
     ...(input.statuses !== undefined ? { status: { in: [...input.statuses] } } : {}),
     ...(input.yardId !== undefined ? { yard_id: input.yardId } : {}),
     ...(input.profileId !== undefined ? { profile_id: input.profileId } : {}),
+    ...(input.vehicleTypeId !== undefined ? { vehicle_type_id: input.vehicleTypeId } : {}),
     ...(input.plate !== undefined ? { vehicle_plate: input.plate } : {}),
     ...(input.authority !== undefined ? { origin_authority: { contains: input.authority, mode: "insensitive" } } : {}),
     ...(searchOr ? { OR: searchOr } : {}),
@@ -1018,6 +1032,8 @@ type ProcessRecord = {
   readonly vehicle_model: string | null;
   readonly vehicle_color: string | null;
   readonly vehicle_year: number | null;
+  readonly vehicle_type_id: string | null;
+  readonly removal_document_number: string | null;
   readonly vehicle_unidentified: boolean;
   readonly unidentified_reason: string | null;
   readonly yard_id: string | null;
@@ -1060,6 +1076,8 @@ function mapProcess(record: ProcessRecord): ImpoundProcess {
     vehicleModel: record.vehicle_model ?? undefined,
     vehicleColor: record.vehicle_color ?? undefined,
     vehicleYear: record.vehicle_year ?? undefined,
+    vehicleTypeId: record.vehicle_type_id ?? undefined,
+    removalDocumentNumber: record.removal_document_number ?? undefined,
     vehicleUnidentified: record.vehicle_unidentified,
     unidentifiedReason: record.unidentified_reason ?? undefined,
     yardId: record.yard_id ?? undefined,

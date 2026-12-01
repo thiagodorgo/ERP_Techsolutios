@@ -17,10 +17,12 @@ export function ProcessIdentityCard({
   process,
   yardName,
   currentSpot,
+  vehicleTypeName,
 }: {
   readonly process: ProcessDetail;
   readonly yardName: string | null;
   readonly currentSpot: { readonly code: string } | null;
+  readonly vehicleTypeName?: string | null;
 }) {
   return (
     <>
@@ -32,6 +34,8 @@ export function ProcessIdentityCard({
           <Info label="Ano" value={process.vehicleYear != null ? String(process.vehicleYear) : "—"} />
           <Info label="Chassi" value={process.vehicleChassis ?? "—"} />
           <Info label="RENAVAM" value={process.vehicleRenavam ?? "—"} />
+          <Info label="Tipo de veículo" value={vehicleTypeName ?? "—"} />
+          <Info label="Documento de remoção" value={process.removalDocumentNumber ?? "—"} />
           <Info label="Órgão / agente" value={process.originAgentName ?? "—"} />
           <Info label="Nº do procedimento" value={process.authorityCaseNumber ?? "—"} />
           <Info label="Nº do auto/BO" value={process.incidentReportNumber ?? "—"} />

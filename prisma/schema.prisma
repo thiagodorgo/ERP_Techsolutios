@@ -2317,6 +2317,7 @@ model VehicleType {
   created_at  DateTime @default(now()) @db.Timestamptz(6)
   updated_at  DateTime @default(now()) @updatedAt @db.Timestamptz(6)
   tenant      Tenant   @relation(fields: [tenant_id], references: [id], onDelete: Restrict)
+  impound_processes ImpoundProcess[]
 
   @@unique([tenant_id, id])
   @@unique([tenant_id, name])
@@ -3409,6 +3410,8 @@ model ImpoundProcess {
   vehicle_model          String?
   vehicle_color          String?
   vehicle_year           Int?
+  vehicle_type_id        String?   @db.Uuid
+  removal_document_number String?
   vehicle_unidentified   Boolean   @default(false)
   unidentified_reason    String?
   yard_id                String?   @db.Uuid
@@ -3444,6 +3447,7 @@ model ImpoundProcess {
   regime_daily_service_catalog ServiceCatalog? @relation("ImpoundProcessRegimeDailyService", fields: [tenant_id, regime_daily_service_catalog_id], references: [tenant_id, id], onDelete: Restrict)
   service_order          WorkOrder?          @relation(fields: [tenant_id, service_order_id], references: [tenant_id, id], onDelete: Restrict)
   identity               ThirdPartyVehicleIdentity? @relation(fields: [tenant_id, identity_id], references: [tenant_id, id], onDelete: Restrict)
+  vehicle_type           VehicleType?         @relation(fields: [tenant_id, vehicle_type_id], references: [tenant_id, id], onDelete: Restrict)
   events                 CustodyEvent[]
   intake_inspection      IntakeInspection?   // Ω5P PR-06 — 1 vistoria de recepção por processo (I3)
   parked_spots           YardSpot[]          @relation("YardSpotCurrentProcess") // Ω5P PR-06 — FK dura da ocupação (I1)
@@ -3465,6 +3469,8 @@ model ImpoundProcess {
   @@unique([tenant_id, id])
   @@index([tenant_id, yard_id, status])
   @@index([tenant_id, vehicle_plate])
+  @@index([tenant_id, vehicle_type_id])
+  @@index([tenant_id, removal_document_number])
   @@index([tenant_id, status])
   @@map("impound_processes")
 }

@@ -156,6 +156,8 @@ export class InMemoryImpoundRepository implements ImpoundRepository {
       vehicleModel: input.vehicleModel,
       vehicleColor: input.vehicleColor,
       vehicleYear: input.vehicleYear,
+      vehicleTypeId: input.vehicleTypeId,
+      removalDocumentNumber: input.removalDocumentNumber,
       vehicleUnidentified: input.vehicleUnidentified,
       unidentifiedReason: input.unidentifiedReason,
       yardId: input.yardId,
@@ -241,6 +243,7 @@ export class InMemoryImpoundRepository implements ImpoundRepository {
       .filter((process) => input.statuses === undefined || (input.statuses as readonly string[]).includes(process.status))
       .filter((process) => input.yardId === undefined || process.yardId === input.yardId)
       .filter((process) => input.profileId === undefined || process.profileId === input.profileId)
+      .filter((process) => input.vehicleTypeId === undefined || process.vehicleTypeId === input.vehicleTypeId)
       .filter((process) => input.plate === undefined || (process.vehiclePlate ?? "").toUpperCase() === input.plate.toUpperCase())
       .filter((process) => search === undefined || matchesSearch(process, search))
       .filter((process) => authority === undefined || (process.originAuthority ?? "").toLowerCase().includes(authority))
@@ -272,9 +275,9 @@ export class InMemoryImpoundRepository implements ImpoundRepository {
   }
 
   async findLatestByPlate(tenantId: string, plate: string): Promise<ImpoundProcess | undefined> {
-    const target = plate.toUpperCase();
+    const target = normalizePlateKey(plate);
     return [...this.processes.values()]
-      .filter((process) => process.tenantId === tenantId && (process.vehiclePlate ?? "").toUpperCase() === target)
+      .filter((process) => process.tenantId === tenantId && normalizePlateKey(process.vehiclePlate ?? "") === target)
       .sort((left, right) => right.createdAt.getTime() - left.createdAt.getTime())[0];
   }
 
@@ -292,6 +295,8 @@ export class InMemoryImpoundRepository implements ImpoundRepository {
       vehicleModel: apply(current.vehicleModel, input.vehicleModel),
       vehicleColor: apply(current.vehicleColor, input.vehicleColor),
       vehicleYear: input.vehicleYear === undefined ? current.vehicleYear : input.vehicleYear ?? undefined,
+      vehicleTypeId: apply(current.vehicleTypeId, input.vehicleTypeId),
+      removalDocumentNumber: apply(current.removalDocumentNumber, input.removalDocumentNumber),
       originAgentName: apply(current.originAgentName, input.originAgentName),
       authorityCaseNumber: apply(current.authorityCaseNumber, input.authorityCaseNumber),
       incidentReportNumber: apply(current.incidentReportNumber, input.incidentReportNumber),
@@ -300,7 +305,7 @@ export class InMemoryImpoundRepository implements ImpoundRepository {
       updatedAt: new Date(),
     };
     this.processes.set(updated.id, updated);
-    return updated;
+    return this.appendInternal(updated, input.event).process;
   }
 
   async listEvents(tenantId: string, processId: string): Promise<readonly CustodyEvent[]> {
@@ -747,6 +752,7 @@ function matchesSearch(process: ImpoundProcess, search: string): boolean {
     process.vehicleBrand,
     process.vehicleModel,
     process.vehicleColor,
+    process.removalDocumentNumber,
     process.originAuthority,
   ];
   if (fields.some((value) => value !== undefined && value.toLowerCase().includes(search))) return true;

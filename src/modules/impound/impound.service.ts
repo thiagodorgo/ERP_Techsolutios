@@ -36,6 +36,7 @@ import {
   nullableYear,
   optionalString,
   parseLimit,
+  parseChassis,
   parseOffset,
   parseOptionalDate,
   parseOptionalQueue,
@@ -44,6 +45,7 @@ import {
   parseOptionalUuid,
   parsePeriodField,
   parsePlate,
+  parseRenavam,
   parseRequiredUuid,
   parseSearch,
   parseSortBy,
@@ -82,17 +84,6 @@ export function releasedWindowStart(now: Date): Date {
   return parseBusinessDate(civil);
 }
 
-const UNSUPPORTED_LIST_FILTERS = ["type", "vehicle_type", "vehicleType"] as const;
-
-function assertNoUnsupportedFilter(query: RawRecord): void {
-  for (const key of UNSUPPORTED_LIST_FILTERS) {
-    const value = query[key];
-    if (value !== undefined && value !== null && String(value).trim() !== "") {
-      throw new ImpoundError(400, "IMPOUND_FILTER_UNSUPPORTED", "vehicle_type_filter_unavailable", "The vehicle type filter is not available: the process has no vehicle type yet.");
-    }
-  }
-}
-
 export class ImpoundService {
   // occupancy é OPCIONAL: em PR-05 assignSpot é exercitado por teste com o OccupancyService de memória; o wire
   // HTTP (autoridade/impound dirige a alocação) é PR-06.
@@ -102,9 +93,6 @@ export class ImpoundService {
   ) {}
 
   async list(actor: ImpoundActorContext, query: RawRecord): Promise<ListImpoundProcessResult> {
-    // B-LEG-M01-02 — o filtro de TIPO de veículo (aceite 009) não tem dado no processo (não há coluna de tipo em
-    // impound_processes). Falha fechado: nunca ignora o parâmetro e devolve tudo como se tivesse filtrado.
-    assertNoUnsupportedFilter(query);
     const queue = parseOptionalQueue(query.queue);
     const status = parseOptionalStatus(query.status);
     // B-LEG-M01-02 (conserto do achado 2): fila + situação combinam por E. Quando os dois vêm, a situação
@@ -129,6 +117,7 @@ export class ImpoundService {
       statuses,
       yardId: parseOptionalUuid(query.yard_id ?? query.yardId, "yardId"),
       profileId: parseOptionalUuid(query.profile_id ?? query.profileId, "profileId"),
+      vehicleTypeId: parseOptionalUuid(query.vehicle_type_id ?? query.vehicleTypeId ?? query.vehicle_type ?? query.vehicleType ?? query.type, "vehicleTypeId"),
       plate: parsePlate(query.plate ?? query.vehicle_plate),
       search: parseSearch(query.search ?? query.q),
       authority: optionalString(query.authority ?? query.origin_authority),
@@ -146,8 +135,8 @@ export class ImpoundService {
   async create(actor: ImpoundActorContext, body: RawRecord): Promise<ImpoundProcess> {
     const vehicleUnidentified = readOptionalBoolean(body.vehicle_unidentified ?? body.vehicleUnidentified) ?? false;
     const vehiclePlate = parsePlate(body.vehicle_plate ?? body.vehiclePlate);
-    const vehicleChassis = optionalString(body.vehicle_chassis ?? body.vehicleChassis, 40);
-    const vehicleRenavam = optionalString(body.vehicle_renavam ?? body.vehicleRenavam, 40);
+    const vehicleChassis = parseChassis(body.vehicle_chassis ?? body.vehicleChassis);
+    const vehicleRenavam = parseRenavam(body.vehicle_renavam ?? body.vehicleRenavam);
     const unidentifiedReason = optionalString(body.unidentified_reason ?? body.unidentifiedReason, 500);
 
     // D-Ω5P-09 / CHECK identity (app-level; belt-and-suspenders com o CHECK do banco).
@@ -163,6 +152,8 @@ export class ImpoundService {
       vehicleModel: optionalString(body.vehicle_model ?? body.vehicleModel, 80),
       vehicleColor: optionalString(body.vehicle_color ?? body.vehicleColor, 40),
       vehicleYear: nullableYear(body.vehicle_year ?? body.vehicleYear) ?? undefined,
+      vehicleTypeId: parseOptionalUuid(body.vehicle_type_id ?? body.vehicleTypeId, "vehicleTypeId"),
+      removalDocumentNumber: optionalString(body.removal_document_number ?? body.removalDocumentNumber, 80),
       vehicleUnidentified,
       unidentifiedReason,
       yardId: parseOptionalUuid(body.yard_id ?? body.yardId, "yardId"),
@@ -321,23 +312,39 @@ export class ImpoundService {
   }
 
   async update(actor: ImpoundActorContext, processId: string, body: RawRecord): Promise<ImpoundProcess> {
-    await this.get(actor, processId);
-    // Metadado do bem/origem — NUNCA status (a FSM é o único caminho de status).
-    const updated = await this.repository.updateProcess({
-      tenantId: actor.tenantId,
-      processId: parseRequiredUuid(processId, "processId"),
+    const current = await this.get(actor, processId);
+    if (current.status === "IN_REMOVAL") {
+      throw new ImpoundError(409, "IMPOUND_CONFLICT", "process_not_confirmed", "Only a confirmed custody process can be corrected.");
+    }
+    const patch = {
       vehiclePlate: normalizePlatePatch(body.vehicle_plate ?? body.vehiclePlate),
-      vehicleChassis: nullableString(body.vehicle_chassis ?? body.vehicleChassis, 40),
-      vehicleRenavam: nullableString(body.vehicle_renavam ?? body.vehicleRenavam, 40),
+      vehicleChassis: normalizeChassisPatch(body.vehicle_chassis ?? body.vehicleChassis),
+      vehicleRenavam: normalizeRenavamPatch(body.vehicle_renavam ?? body.vehicleRenavam),
       vehicleBrand: nullableString(body.vehicle_brand ?? body.vehicleBrand, 80),
       vehicleModel: nullableString(body.vehicle_model ?? body.vehicleModel, 80),
       vehicleColor: nullableString(body.vehicle_color ?? body.vehicleColor, 40),
       vehicleYear: nullableYear(body.vehicle_year ?? body.vehicleYear),
+      vehicleTypeId: parseNullableUuid(body.vehicle_type_id ?? body.vehicleTypeId, "vehicleTypeId"),
+      removalDocumentNumber: nullableString(body.removal_document_number ?? body.removalDocumentNumber, 80),
       originAgentName: nullableString(body.origin_agent_name ?? body.originAgentName, 160),
       authorityCaseNumber: nullableString(body.authority_case_number ?? body.authorityCaseNumber, 80),
       incidentReportNumber: nullableString(body.incident_report_number ?? body.incidentReportNumber, 80),
       legalBasis: nullableString(body.legal_basis ?? body.legalBasis, 240),
+    };
+    const changedFields = changedPatchFields(current, patch);
+    if (changedFields.length === 0) return current;
+    // Metadado do bem/origem — NUNCA status (a FSM é o único caminho de status).
+    const updated = await this.repository.updateProcess({
+      tenantId: actor.tenantId,
+      processId: parseRequiredUuid(processId, "processId"),
+      ...patch,
       updatedBy: actor.userId,
+      event: {
+        type: "ADJUSTMENT",
+        payload: { fields: changedFields, reason: "metadata_corrected" },
+        occurredAt: new Date(),
+        actorId: actor.userId,
+      },
     });
     if (!updated) {
       throw new ImpoundError(404, "IMPOUND_NOT_FOUND", "not_found", "Custody process was not found.");
@@ -550,6 +557,34 @@ function normalizePlatePatch(value: unknown): string | null | undefined {
   if (value === undefined) return undefined;
   if (value === null || value === "") return null;
   return parsePlate(value) ?? null;
+}
+
+function normalizeChassisPatch(value: unknown): string | null | undefined {
+  if (value === undefined) return undefined;
+  if (value === null || value === "") return null;
+  return parseChassis(value) ?? null;
+}
+
+function normalizeRenavamPatch(value: unknown): string | null | undefined {
+  if (value === undefined) return undefined;
+  if (value === null || value === "") return null;
+  return parseRenavam(value) ?? null;
+}
+
+function parseNullableUuid(value: unknown, field: string): string | null | undefined {
+  if (value === undefined) return undefined;
+  if (value === null || value === "") return null;
+  return parseOptionalUuid(value, field) ?? null;
+}
+
+function changedPatchFields(
+  current: ImpoundProcess,
+  patch: Readonly<Record<string, string | number | null | undefined>>,
+): string[] {
+  return Object.entries(patch)
+    .filter(([field, value]) => value !== undefined && (current as unknown as Record<string, unknown>)[field] !== (value ?? undefined))
+    .map(([field]) => field)
+    .sort();
 }
 
 // Ω-VID PR-05 FIX-JUNTA (D-Ω-VID-05-SEED) — a placa CONFIRMADA na vistoria de recepção (o fiscal lê a placa do

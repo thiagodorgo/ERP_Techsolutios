@@ -87,6 +87,8 @@ export type ImpoundProcess = {
   readonly vehicleModel?: string;
   readonly vehicleColor?: string;
   readonly vehicleYear?: number;
+  readonly vehicleTypeId?: string;
+  readonly removalDocumentNumber?: string;
   readonly vehicleUnidentified: boolean;
   readonly unidentifiedReason?: string;
   readonly yardId?: string;
@@ -143,6 +145,8 @@ export type CreateImpoundProcessInput = {
   readonly vehicleModel?: string;
   readonly vehicleColor?: string;
   readonly vehicleYear?: number;
+  readonly vehicleTypeId?: string;
+  readonly removalDocumentNumber?: string;
   readonly vehicleUnidentified: boolean;
   readonly unidentifiedReason?: string;
   readonly yardId?: string;
@@ -170,11 +174,15 @@ export type UpdateImpoundProcessInput = {
   readonly vehicleModel?: string | null;
   readonly vehicleColor?: string | null;
   readonly vehicleYear?: number | null;
+  readonly vehicleTypeId?: string | null;
+  readonly removalDocumentNumber?: string | null;
   readonly originAgentName?: string | null;
   readonly authorityCaseNumber?: string | null;
   readonly incidentReportNumber?: string | null;
   readonly legalBasis?: string | null;
   readonly updatedBy?: string;
+  // Correção e evento ADJUSTMENT são persistidos na mesma operação/tx.
+  readonly event: CustodyEventDraft;
 };
 
 // B-LEG-M01-02 — filas da tela principal do velho (mesma grade, conjuntos de estados distintos). A fila
@@ -209,6 +217,7 @@ export type ListImpoundProcessInput = {
   readonly statuses?: readonly ImpoundStatus[];
   readonly yardId?: string;
   readonly profileId?: string;
+  readonly vehicleTypeId?: string;
   readonly plate?: string;
   // Busca de servidor multi-campo (placa normalizada, chassi, RENAVAM, fabricante, modelo, cor).
   readonly search?: string;

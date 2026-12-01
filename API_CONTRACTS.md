@@ -1221,7 +1221,7 @@ o estado atual não permite o salto.
 | GET | `/jurisdiction-defaults` | `jurisdiction:read` | Defaults federais (prazos legais/diária/teto/checklist). |
 | GET/POST/GET:id/PATCH:id | `/jurisdiction-profiles` | `jurisdiction:read`/`create`/`update` | Perfis normativos (parametrização nacional). |
 | GET/POST/GET:id/PATCH:id | `/tariffs` | `tariffs:read`/`create`/`update` | Tabelas de tarifa (remoção/diária/adicionais). `billingMode`/`billing_mode` é opcional e normalizado para `DAILY`, `UNIT`, `DISTANCE`, `HOURLY` ou `AMOUNT`. |
-| GET/POST/GET:id/PATCH:id | `/impound-processes` | `impound:read`/`create`/`update` | Processo de custódia (núcleo). |
+| GET/POST/GET:id/PATCH:id | `/impound-processes` | `impound:read`/`create`/`update` | Processo de custódia (núcleo). B-LEG-M01-03: criação/detalhe/correção incluem `vehicleTypeId` e `removalDocumentNumber`; a lista aceita `vehicle_type_id` e a busca inclui o documento. Placa, chassi e RENAVAM são persistidos em chave canônica. `PATCH` só corrige processo já confirmado, não altera o estado e grava `ADJUSTMENT` na cadeia na mesma transação. |
 | GET | `/impound-processes/:id/events` · `/verify` | `impound:read` | Eventos hash-chain / recomputa e verifica a cadeia (I2). |
 | POST | `/impound-processes/:id/transitions` | `impound:transition` | Salto da máquina de estados (I1–I3). |
 | GET | `/impound-processes/:id/documents` | `impound:read` | Atos versionados do processo (termo de liberação e termo do arrematante) — lista. |

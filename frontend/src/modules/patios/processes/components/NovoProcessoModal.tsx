@@ -7,6 +7,8 @@ import { listProfilesFromApi } from "../../profiles/profiles.service";
 import type { ProfileItem } from "../../profiles/profiles.types";
 import { listYardsFromApi } from "../../yards/yards.service";
 import type { YardItem } from "../../yards/yards.types";
+import { listVehicleTypesFromApi } from "../../../registry/vehicle-types/vehicle-types.service";
+import type { VehicleTypeItem } from "../../../registry/vehicle-types/vehicle-types.types";
 import { validateProcessCreate } from "../processes.adapter";
 import { createProcess } from "../processes.service";
 import type { ProcessCreateField, ProcessCreatePayload, ProcessDetail, ProcessesApiContext } from "../processes.types";
@@ -29,11 +31,20 @@ export function NovoProcessoModal({
 }) {
   const [profiles, setProfiles] = useState<ProfileItem[]>([]);
   const [yards, setYards] = useState<YardItem[]>([]);
+  const [vehicleTypes, setVehicleTypes] = useState<VehicleTypeItem[]>([]);
 
   const [profileId, setProfileId] = useState("");
   const [originAuthority, setOriginAuthority] = useState("");
   const [yardId, setYardId] = useState("");
   const [plate, setPlate] = useState("");
+  const [chassis, setChassis] = useState("");
+  const [renavam, setRenavam] = useState("");
+  const [brand, setBrand] = useState("");
+  const [model, setModel] = useState("");
+  const [color, setColor] = useState("");
+  const [year, setYear] = useState("");
+  const [vehicleTypeId, setVehicleTypeId] = useState("");
+  const [removalDocumentNumber, setRemovalDocumentNumber] = useState("");
   const [unidentified, setUnidentified] = useState(false);
   const [unidentifiedReason, setUnidentifiedReason] = useState("");
   const [legalBasis, setLegalBasis] = useState("");
@@ -51,6 +62,9 @@ export function NovoProcessoModal({
     void listYardsFromApi(context, { limit: 100 }).then((data) => {
       if (active) setYards(data.items);
     });
+    void listVehicleTypesFromApi(context, { limit: 100, isActive: "active" }).then((data) => {
+      if (active) setVehicleTypes(data.items);
+    });
     return () => {
       active = false;
     };
@@ -64,6 +78,14 @@ export function NovoProcessoModal({
       vehicleUnidentified: unidentified || undefined,
       unidentifiedReason: unidentified ? unidentifiedReason.trim() || undefined : undefined,
       vehiclePlate: !unidentified ? plate.trim() || undefined : undefined,
+      vehicleChassis: !unidentified ? chassis.trim() || undefined : undefined,
+      vehicleRenavam: !unidentified ? renavam.trim() || undefined : undefined,
+      vehicleBrand: brand.trim() || undefined,
+      vehicleModel: model.trim() || undefined,
+      vehicleColor: color.trim() || undefined,
+      vehicleYear: year ? Number(year) : undefined,
+      vehicleTypeId: vehicleTypeId || undefined,
+      removalDocumentNumber: removalDocumentNumber.trim() || undefined,
       legalBasis: legalBasis.trim() || undefined,
       authorityCaseNumber: caseNumber.trim() || undefined,
     };
@@ -161,6 +183,23 @@ export function NovoProcessoModal({
               {fieldErrors.vehiclePlate ? <small className="form-error">{fieldErrors.vehiclePlate}</small> : null}
             </div>
           )}
+
+          {!unidentified ? (
+            <>
+              <Input label="Chassi" value={chassis} maxLength={40} autoComplete="off" onChange={(event) => setChassis(event.target.value.toUpperCase())} />
+              <Input label="RENAVAM" value={renavam} maxLength={40} inputMode="numeric" autoComplete="off" onChange={(event) => setRenavam(event.target.value)} />
+            </>
+          ) : null}
+
+          <Select label="Tipo de veículo" value={vehicleTypeId} onChange={(event) => setVehicleTypeId(event.target.value)}>
+            <option value="">Definir depois</option>
+            {vehicleTypes.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}
+          </Select>
+          <Input label="Documento de remoção" value={removalDocumentNumber} maxLength={80} autoComplete="off" onChange={(event) => setRemovalDocumentNumber(event.target.value)} />
+          <Input label="Fabricante" value={brand} maxLength={80} onChange={(event) => setBrand(event.target.value)} />
+          <Input label="Modelo" value={model} maxLength={80} onChange={(event) => setModel(event.target.value)} />
+          <Input label="Cor" value={color} maxLength={40} onChange={(event) => setColor(event.target.value)} />
+          <Input label="Ano" value={year} type="number" min={1900} max={2200} onChange={(event) => setYear(event.target.value)} />
 
           <Select label="Pátio (opcional)" value={yardId} onChange={(event) => setYardId(event.target.value)}>
             <option value="">Definir depois</option>
