@@ -897,6 +897,8 @@ export const ROLE_PERMISSIONS = {
     "finance.manage",
     "finance.read",
     "legacy_archive:read_financial",
+    // B-LEG-M03-01 — preserva a tela de Serviços já concedida ao Financeiro; o novo gate exige poder + tela.
+    "screen:billing_catalog",
     "screen:financial_receipt_detail",
     "os.read",
     // B-SAN3-04a — P1/P2 do dono (D-SAN3-PLANO-OPCAO-B; CE-3/CE-5): RBAC_MATRIX.md:45 OS = read; :38 Clientes = read;

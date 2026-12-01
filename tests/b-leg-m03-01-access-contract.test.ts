@@ -87,6 +87,8 @@ test("matriz M03 preserva a autoridade sem quitação e separa Financeiro de cus
   assert.ok(finance.includes("legacy_archive:read_financial"));
   assert.ok(finance.includes("screen:financial_receipt_detail"));
   assert.ok(!finance.includes("charging:settle"));
+  assert.ok(ROLE_PERMISSIONS.finance.includes("service_catalog:read"));
+  assert.ok(ROLE_PERMISSIONS.finance.includes("screen:billing_catalog"));
   assert.equal(ROLE_PERMISSIONS.legacy_unit_authority_manager.includes("charging:settle"), false);
 });
 
