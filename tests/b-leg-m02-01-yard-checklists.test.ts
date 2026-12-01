@@ -138,6 +138,31 @@ test("caminhão sem OS cria entrada e vínculo AUTO no dossiê; segunda ativa re
   );
 });
 
+test("vistoria de saída cria run custody_exit e vínculo AUTO separado no dossiê", async () => {
+  const context = await setupYard();
+  const entry = await context.service.createYardChecklistRun(context.tenantActor, context.processId, { phase: "entry" });
+  const exit = await context.service.createYardChecklistRun(context.tenantActor, context.processId, { phase: "exit" });
+
+  assert.notEqual(exit.id, entry.id);
+  assert.equal(exit.relatedEntityType, "impound_process");
+  assert.equal(exit.relatedEntityId, context.processId);
+  assert.equal(exit.role, "custody_exit");
+
+  const dossier = await context.service.listChecklistRuns(context.tenantActor, context.processId);
+  assert.deepEqual(
+    dossier.map((item) => [item.id, item.role]),
+    [
+      [entry.id, "custody_yard"],
+      [exit.id, "custody_exit"],
+    ],
+  );
+
+  await assert.rejects(
+    context.service.createYardChecklistRun(context.tenantActor, context.processId, { phase: "exit" }),
+    (error: unknown) => error instanceof ImpoundChecklistLinkError && error.reason === "yard_checklist_already_active",
+  );
+});
+
 test("reenvio de entrada concluída cria versão e preserva a original", async () => {
   const context = await setupYard();
   const original = await context.service.createYardChecklistRun(context.tenantActor, context.processId, { phase: "entry" });
