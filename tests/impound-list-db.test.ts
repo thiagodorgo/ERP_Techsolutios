@@ -1,0 +1,286 @@
+import "dotenv/config";
+
+import assert from "node:assert/strict";
+import test from "node:test";
+
+// B-LEG-M01-02 (conserto da conferência do PR #670) — a consulta PRISMA nova de listagem (busca multi-campo,
+// fila, período e paginação) só tinha cobertura EM MEMÓRIA. O verificador (conf-pr670-cl-7) mediu duas mutações
+// VIVAS na consulta de produção: remover `tenant_id` do `buildWhere` passava 9/9 (inclusive o teste de isolamento
+// em memória, que não exercita o Prisma) e remover o RENAVAM do OR também passava 9/9. Este teste DB-gated fixa a
+// query real como regressão, no mesmo padrão de tests/impound-custody-history-db.test.ts (skip sem DATABASE_URL).
+
+const connectionString = process.env.DATABASE_URL;
+
+if (!connectionString) {
+  test("impound-list DB-gated requires DATABASE_URL and a migrated database", {
+    skip: "Set DATABASE_URL, start PostgreSQL and run migrations to execute this test.",
+  });
+} else {
+  test("listProcesses (prisma): busca por RENAVAM acha processo e não vaza outro tenant", async () => {
+    const { client, repo } = await bootstrap(connectionString);
+    const a = await seedTenant(client, uniq());
+    const b = await seedTenant(client, uniq());
+    try {
+      await seedProcess(client, a, { plate: "AAA1B22", renavam: "0043211122", authority: "Autoridade A" });
+      await seedProcess(client, b, { plate: "BBB2C33", renavam: "0055556677", authority: "Autoridade B" });
+
+      const found = await repo.listProcesses({ tenantId: a.tenantId, search: "432111", limit: 20, offset: 0 });
+      assert.equal(found.total, 1, "busca por RENAVAM acha o processo do tenant A");
+      assert.equal(found.items[0].vehicleRenavam, "0043211122");
+
+      const cross = await repo.listProcesses({ tenantId: b.tenantId, search: "432111", limit: 20, offset: 0 });
+      assert.equal(cross.total, 0, "a busca sob o tenant B não vaza o processo do tenant A");
+    } finally {
+      await teardown(client, a.tenantId);
+      await teardown(client, b.tenantId);
+      await client.$disconnect();
+    }
+  });
+
+  test("listProcesses (prisma): busca por placa normaliza hífen (ZZZ-9Z99 acha ZZZ9Z99)", async () => {
+    const { client, repo } = await bootstrap(connectionString);
+    const a = await seedTenant(client, uniq());
+    try {
+      await seedProcess(client, a, { plate: "ZZZ9Z99", authority: "Autoridade A" });
+
+      const found = await repo.listProcesses({ tenantId: a.tenantId, search: "ZZZ-9Z99", limit: 20, offset: 0 });
+      assert.equal(found.total, 1, "placa com hífen na busca acha a placa normalizada gravada");
+      assert.equal(found.items[0].vehiclePlate, "ZZZ9Z99");
+    } finally {
+      await teardown(client, a.tenantId);
+      await client.$disconnect();
+    }
+  });
+
+  test("listProcesses (prisma): busca sem hífen acha placa gravada com hífen", async () => {
+    const { client, repo } = await bootstrap(connectionString);
+    const a = await seedTenant(client, uniq());
+    try {
+      await seedProcess(client, a, { plate: "ABC-1D23", authority: "Autoridade A" });
+
+      const found = await repo.listProcesses({ tenantId: a.tenantId, search: "ABC1D23", limit: 20, offset: 0 });
+      assert.equal(found.total, 1, "busca pela grafia normalizada acha a placa gravada com hífen");
+      assert.equal(found.items[0].vehiclePlate, "ABC-1D23");
+    } finally {
+      await teardown(client, a.tenantId);
+      await client.$disconnect();
+    }
+  });
+
+  test("listProcesses (prisma): busca global casa autoridade solicitante", async () => {
+    const { client, repo } = await bootstrap(connectionString);
+    const a = await seedTenant(client, uniq());
+    try {
+      await seedProcess(client, a, { plate: "XXX0001", authority: "Autoridade de Trânsito Municipal" });
+
+      const found = await repo.listProcesses({ tenantId: a.tenantId, search: "municipal", limit: 20, offset: 0 });
+      assert.equal(found.total, 1, "a busca global casa a autoridade solicitante");
+    } finally {
+      await teardown(client, a.tenantId);
+      await client.$disconnect();
+    }
+  });
+
+  // ── VOLTA cl-14 (P5/P6/P7) e triagem do orquestrador: fila+situação, período de saída, fim do dia de negócio,
+  // ordenação, "Saída" e "Ent." na consulta PRISMA de produção (o serviço real sobre o repositório Prisma).
+  test("listProcesses (prisma): fila + situação filtra pelo conjunto de estados (P6)", async () => {
+    const { client, service } = await bootstrap(connectionString);
+    const a = await seedTenant(client, uniq());
+    try {
+      await seedProcess(client, a, { plate: "STC0001", authority: "A", status: "ACTIVE_CUSTODY" });
+      await seedProcess(client, a, { plate: "STC0002", authority: "A", status: "JUDICIAL_HOLD" });
+      await seedProcess(client, a, { plate: "STC0003", authority: "A", status: "IN_REMOVAL" });
+
+      const inYard = await service.list(actorOf(a), { queue: "in_yard" });
+      assert.deepEqual(inYard.items.map((p) => p.vehiclePlate).sort(), ["STC0001", "STC0002"], "em remoção não é 'em pátio'");
+      const hold = await service.list(actorOf(a), { queue: "in_yard", status: "JUDICIAL_HOLD" });
+      assert.equal(hold.total, 1, "fila E situação: só o bloqueio judicial");
+      assert.equal(hold.items[0].vehiclePlate, "STC0002");
+    } finally {
+      await teardown(client, a.tenantId);
+      await client.$disconnect();
+    }
+  });
+
+  test("listProcesses (prisma): período de saída usa a data de saída, não a de entrada (P5)", async () => {
+    const { client, service } = await bootstrap(connectionString);
+    const a = await seedTenant(client, uniq());
+    try {
+      const old = await seedProcess(client, a, { plate: "EXT0001", authority: "A", status: "RELEASED", enteredAt: new Date("2020-03-01T12:00:00Z") });
+      await seedRelease(client, a, old, new Date("2026-01-10T15:00:00Z"));
+      // Entrou em janeiro, saiu em março: não é saída de janeiro.
+      const late = await seedProcess(client, a, { plate: "EXT0002", authority: "A", status: "RELEASED", enteredAt: new Date("2026-01-05T12:00:00Z") });
+      await seedRelease(client, a, late, new Date("2026-03-02T15:00:00Z"));
+
+      const result = await service.list(actorOf(a), { queue: "released", period_start: "2026-01-01", period_end: "2026-01-31" });
+      assert.deepEqual(result.items.map((p) => p.vehiclePlate), ["EXT0001"]);
+      assert.equal(result.total, 1);
+    } finally {
+      await teardown(client, a.tenantId);
+      await client.$disconnect();
+    }
+  });
+
+  test("listProcesses (prisma): fim do dia de negócio de SP — 22:30 de 15/01 entra, 22:00 de 31/12 fica fora (P7)", async () => {
+    const { client, service } = await bootstrap(connectionString);
+    const a = await seedTenant(client, uniq());
+    try {
+      const inside = await seedProcess(client, a, { plate: "TZS1501", authority: "A", status: "RELEASED" });
+      await seedRelease(client, a, inside, new Date("2026-01-16T01:30:00Z")); // 15/01 22:30 em São Paulo
+      const before = await seedProcess(client, a, { plate: "TZS3112", authority: "A", status: "RELEASED" });
+      await seedRelease(client, a, before, new Date("2026-01-01T01:00:00Z")); // 31/12 22:00 em São Paulo
+
+      const result = await service.list(actorOf(a), { queue: "released", period_start: "2026-01-01", period_end: "2026-01-15" });
+      assert.deepEqual(result.items.map((p) => p.vehiclePlate), ["TZS1501"], "dias de negócio de São Paulo, nunca o dia UTC");
+    } finally {
+      await teardown(client, a.tenantId);
+      await client.$disconnect();
+    }
+  });
+
+  test("listProcesses (prisma): ordenação de servidor atravessa páginas, vazios no fim", async () => {
+    const { client, service } = await bootstrap(connectionString);
+    const a = await seedTenant(client, uniq());
+    try {
+      for (let i = 0; i < 3; i += 1) await seedProcess(client, a, { plate: `ZET000${i}`, authority: "A", brand: "ZETA" });
+      await seedProcess(client, a, { plate: "NUL0001", authority: "A" });
+      for (let i = 0; i < 2; i += 1) await seedProcess(client, a, { plate: `ALF000${i}`, authority: "A", brand: "ALFA" });
+
+      const first = await service.list(actorOf(a), { sort_by: "vehicle_brand", sort_dir: "asc", limit: 2, offset: 0 });
+      assert.equal(first.total, 6);
+      assert.deepEqual(first.items.map((p) => p.vehicleBrand), ["ALFA", "ALFA"], "a página 1 traz os primeiros do estoque inteiro");
+      const last = await service.list(actorOf(a), { sort_by: "vehicle_brand", sort_dir: "asc", limit: 2, offset: 4 });
+      assert.deepEqual(last.items.map((p) => p.vehicleBrand ?? null), ["ZETA", null], "vazio no fim");
+      const desc = await service.list(actorOf(a), { sort_by: "vehicle_brand", sort_dir: "desc", limit: 1, offset: 0 });
+      assert.equal(desc.items[0].vehicleBrand, "ZETA");
+    } finally {
+      await teardown(client, a.tenantId);
+      await client.$disconnect();
+    }
+  });
+
+  test("listProcesses (prisma): colunas Saída e Ent. (3 passagens anteriores = 4, o mesmo número do dossiê)", async () => {
+    const { client, service } = await bootstrap(connectionString);
+    const a = await seedTenant(client, uniq());
+    const b = await seedTenant(client, uniq());
+    try {
+      const identityA = await seedIdentity(client, a, "ENT1A23");
+      const identityB = await seedIdentity(client, b, "ENT1A23");
+      for (let i = 0; i < 3; i += 1) {
+        const previous = await seedProcess(client, a, { plate: "ENT1A23", authority: "A", status: "RELEASED", identityId: identityA });
+        await seedRelease(client, a, previous, new Date("2025-06-01T15:00:00Z"));
+      }
+      const currentId = await seedProcess(client, a, { plate: "ENT1A23", authority: "A", status: "ACTIVE_CUSTODY", identityId: identityA });
+      await seedProcess(client, b, { plate: "ENT1A23", authority: "B", status: "ACTIVE_CUSTODY", identityId: identityB });
+      await seedProcess(client, a, { plate: "SID0001", authority: "A", status: "ACTIVE_CUSTODY" });
+
+      const inYard = await service.list(actorOf(a), { queue: "in_yard" });
+      const current = inYard.items.find((p) => p.vehiclePlate === "ENT1A23");
+      assert.equal(current?.entryCount, 4, "3 passagens anteriores + a atual, só da organização A");
+      assert.equal(current?.releasedAt, undefined, "em pátio não tem saída");
+      assert.equal(inYard.items.find((p) => p.vehiclePlate === "SID0001")?.entryCount, 1, "sem identidade conta só a própria");
+
+      // O dossiê (Histórico de Custódias) lista as MESMAS 4 passagens ligadas.
+      const { RlsPrismaImpoundCustodyHistoryRepository } = await import("../src/modules/impound/impound.custody-history-prisma.repository.js");
+      const history = await new RlsPrismaImpoundCustodyHistoryRepository(client).listCustodyHistory(a.tenantId, currentId);
+      assert.equal(history.length, current?.entryCount, "a linha e o dossiê dizem o mesmo número");
+
+      const released = await service.list(actorOf(a), { queue: "released", period_start: "2025-06-01", period_end: "2025-06-01" });
+      assert.equal(released.total, 3);
+      assert.ok(released.items.every((p) => p.releasedAt?.toISOString() === "2025-06-01T15:00:00.000Z"));
+      assert.ok(released.items.every((p) => p.entryCount === 4));
+    } finally {
+      await teardown(client, a.tenantId);
+      await teardown(client, b.tenantId);
+      await client.$disconnect();
+    }
+  });
+}
+
+// ── infra (mesmo padrão de tests/impound-custody-history-db.test.ts) ─────────────────────────────────────────────
+function uniq(): string {
+  return `${Date.now()}-${Math.random().toString(16).slice(2)}`;
+}
+
+async function bootstrap(connection: string) {
+  const [{ createPrismaClient }, { RlsPrismaImpoundRepository }] = await Promise.all([
+    import("../src/database/pg-connection.js"),
+    import("../src/modules/impound/impound-prisma.repository.js"),
+  ]);
+  const { ImpoundService } = await import("../src/modules/impound/impound.service.js");
+  const client = createPrismaClient(connection);
+  const repo = new RlsPrismaImpoundRepository(client);
+  return { client, repo, service: new ImpoundService(repo) };
+}
+
+function actorOf(ctx: TenantCtx) {
+  return { tenantId: ctx.tenantId, userId: "00000000-0000-4000-8000-000000000001", roles: ["manager"], permissions: ["impound:read"] };
+}
+
+type TenantCtx = { tenantId: string; profileId: string };
+type BootstrapClient = Awaited<ReturnType<typeof bootstrap>>["client"];
+
+async function seedTenant(client: BootstrapClient, suffix: string): Promise<TenantCtx> {
+  const { withTenantRls } = await import("../src/database/rls.js");
+  const tenant = await client.tenant.create({ data: { name: `Impound List ${suffix}`, slug: `impound-list-${suffix}` } });
+  const profileId = await withTenantRls(client, tenant.id, async (tx) => {
+    const rows = await tx.$queryRaw<Array<{ id: string }>>`
+      INSERT INTO jurisdiction_profiles (tenant_id, name, scope) VALUES (${tenant.id}::uuid, ${`Perfil ${suffix}`}, 'PUBLIC_AGREEMENT') RETURNING id
+    `;
+    return rows[0].id;
+  });
+  return { tenantId: tenant.id, profileId };
+}
+
+async function seedProcess(
+  client: BootstrapClient,
+  ctx: TenantCtx,
+  input: { plate?: string; chassis?: string; renavam?: string; brand?: string; authority: string; status?: string; enteredAt?: Date; identityId?: string },
+): Promise<string> {
+  const { withTenantRls } = await import("../src/database/rls.js");
+  return withTenantRls(client, ctx.tenantId, async (tx) => {
+    const rows = await tx.$queryRaw<Array<{ id: string }>>`
+      INSERT INTO impound_processes
+        (tenant_id, profile_id, origin_authority, vehicle_plate, vehicle_chassis, vehicle_renavam, vehicle_brand, vehicle_unidentified, status, entered_at, identity_id)
+      VALUES
+        (${ctx.tenantId}::uuid, ${ctx.profileId}::uuid, ${input.authority}, ${input.plate ?? null}, ${input.chassis ?? null}, ${input.renavam ?? null}, ${input.brand ?? null}, false, ${input.status ?? "ACTIVE_CUSTODY"}, ${input.enteredAt ?? null}, ${input.identityId ?? null}::uuid)
+      RETURNING id
+    `;
+    return rows[0].id;
+  });
+}
+
+// Identidade de veículo (a ligação das passagens) — dado sintético.
+async function seedIdentity(client: BootstrapClient, ctx: TenantCtx, plateKey: string): Promise<string> {
+  const { withTenantRls } = await import("../src/database/rls.js");
+  return withTenantRls(client, ctx.tenantId, async (tx) => {
+    const rows = await tx.$queryRaw<Array<{ id: string }>>`
+      INSERT INTO third_party_vehicle_identities (tenant_id, plate_raw, plate_key) VALUES (${ctx.tenantId}::uuid, ${plateKey}, ${plateKey}) RETURNING id
+    `;
+    return rows[0].id;
+  });
+}
+
+// Saída consumada (impound_releases.released_at) de um processo semeado — dado sintético.
+async function seedRelease(client: BootstrapClient, ctx: TenantCtx, processId: string, releasedAt: Date): Promise<void> {
+  const { withTenantRls } = await import("../src/database/rls.js");
+  await withTenantRls(client, ctx.tenantId, async (tx) => {
+    await tx.$executeRaw`
+      INSERT INTO impound_releases (tenant_id, process_id, status, released_at, settled_total)
+      VALUES (${ctx.tenantId}::uuid, ${processId}::uuid, 'COMPLETED', ${releasedAt}, 0)
+    `;
+  });
+}
+
+// Teardown escopado por tenant que ESTE teste criou (FK-safe, triggers desligados via session_replication_role).
+// NUNCA mass-delete por wildcard — só as linhas do tenant semeado.
+async function teardown(client: BootstrapClient, tenantId: string): Promise<void> {
+  await client.$transaction(async (tx) => {
+    await tx.$executeRawUnsafe("SET LOCAL session_replication_role = 'replica'");
+    await tx.$executeRawUnsafe(`DELETE FROM impound_releases WHERE tenant_id = '${tenantId}'::uuid`);
+    await tx.$executeRawUnsafe(`DELETE FROM impound_processes WHERE tenant_id = '${tenantId}'::uuid`);
+    await tx.$executeRawUnsafe(`DELETE FROM third_party_vehicle_identities WHERE tenant_id = '${tenantId}'::uuid`);
+    await tx.$executeRawUnsafe(`DELETE FROM jurisdiction_profiles WHERE tenant_id = '${tenantId}'::uuid`);
+    await tx.$executeRawUnsafe(`DELETE FROM tenants WHERE id = '${tenantId}'::uuid`);
+  });
+}

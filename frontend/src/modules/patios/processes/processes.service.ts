@@ -169,12 +169,25 @@ function toCreateBody(payload: ProcessCreatePayload): Record<string, unknown> {
   return body;
 }
 
-function buildQuery(params: Partial<ProcessesFilters>): string {
+// Exportada para o teste de contrato da tela (a página 2 tem de chegar ao servidor como offset; a ordenação também).
+export function buildQuery(params: Partial<ProcessesFilters>): string {
   const query = new URLSearchParams();
   if (params.status && params.status !== "all") query.set("status", params.status);
+  if (params.queue && params.queue !== "all") query.set("queue", params.queue);
   if (params.yardId?.trim()) query.set("yard_id", params.yardId.trim());
   const plate = params.plate?.trim();
   if (plate) query.set("plate", plate);
+  const search = params.search?.trim();
+  if (search) query.set("search", search);
+  const authority = params.authority?.trim();
+  if (authority) query.set("authority", authority);
+  if (params.periodStart?.trim()) query.set("period_start", params.periodStart.trim());
+  if (params.periodEnd?.trim()) query.set("period_end", params.periodEnd.trim());
   if (params.limit && Number.isFinite(params.limit)) query.set("limit", String(params.limit));
+  if (Number.isFinite(params.offset) && (params.offset ?? 0) > 0) query.set("offset", String(params.offset));
+  if (params.sortBy) {
+    query.set("sort_by", params.sortBy);
+    query.set("sort_dir", params.sortDir === "desc" ? "desc" : "asc");
+  }
   return query.size ? `?${query.toString()}` : "";
 }

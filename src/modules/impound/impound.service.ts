@@ -1,3 +1,4 @@
+import { deriveBusinessDate, parseBusinessDate } from "../../config/business-time.js";
 import { env } from "../../config/env.js";
 import { normalizePlateKey } from "../portal-shared/index.js";
 import type { OccupancyService } from "../yard/yard.service.js";
@@ -23,6 +24,7 @@ import type {
   CustodyEvent,
   ImpoundActorContext,
   ImpoundProcess,
+  ImpoundQueue,
   ImpoundStatus,
   ListImpoundProcessResult,
 } from "./impound.types.js";
@@ -35,11 +37,17 @@ import {
   optionalString,
   parseLimit,
   parseOffset,
+  parseOptionalDate,
+  parseOptionalQueue,
   parseOptionalReason,
   parseOptionalStatus,
   parseOptionalUuid,
+  parsePeriodField,
   parsePlate,
   parseRequiredUuid,
+  parseSearch,
+  parseSortBy,
+  parseSortDir,
   parseStatus,
   readOptionalBoolean,
 } from "./impound.validators.js";
@@ -53,6 +61,38 @@ export type InspectionView = {
 
 type RawRecord = Record<string, unknown>;
 
+// B-LEG-M01-02 — expansão de fila → conjunto de estados. "em pátio" = custódia ativa + recepção + bloqueio +
+// leilão (espelha o modo A do velho). "liberados" = liberado (definitivo ou para reparo).
+function statusesForQueue(queue: ImpoundQueue): readonly ImpoundStatus[] {
+  switch (queue) {
+    case "in_yard":
+      return ["ACTIVE_CUSTODY", "RECEPTION", "JUDICIAL_HOLD", "AUCTION_ELIGIBLE", "AUCTION_PREP", "LOTTED", "AUCTIONED", "AUCTION_CLOSED"];
+    case "released":
+      return ["RELEASED", "RELEASED_FOR_REPAIR"];
+  }
+}
+
+// B-LEG-M01-02 — janela padrão da fila de liberados: as saídas desde o MESMO dia de negócio de 3 meses atrás, em São
+// Paulo (meia-noite local). Dia que não existe no mês de destino (31/05 → 31/02) cai no último dia desse mês.
+export function releasedWindowStart(now: Date): Date {
+  const [year, month, day] = deriveBusinessDate(now).split("-").map(Number);
+  const target = new Date(Date.UTC(year, month - 1 - 3, 1));
+  const lastDay = new Date(Date.UTC(target.getUTCFullYear(), target.getUTCMonth() + 1, 0)).getUTCDate();
+  const civil = `${target.getUTCFullYear()}-${String(target.getUTCMonth() + 1).padStart(2, "0")}-${String(Math.min(day, lastDay)).padStart(2, "0")}`;
+  return parseBusinessDate(civil);
+}
+
+const UNSUPPORTED_LIST_FILTERS = ["type", "vehicle_type", "vehicleType"] as const;
+
+function assertNoUnsupportedFilter(query: RawRecord): void {
+  for (const key of UNSUPPORTED_LIST_FILTERS) {
+    const value = query[key];
+    if (value !== undefined && value !== null && String(value).trim() !== "") {
+      throw new ImpoundError(400, "IMPOUND_FILTER_UNSUPPORTED", "vehicle_type_filter_unavailable", "The vehicle type filter is not available: the process has no vehicle type yet.");
+    }
+  }
+}
+
 export class ImpoundService {
   // occupancy é OPCIONAL: em PR-05 assignSpot é exercitado por teste com o OccupancyService de memória; o wire
   // HTTP (autoridade/impound dirige a alocação) é PR-06.
@@ -62,12 +102,42 @@ export class ImpoundService {
   ) {}
 
   async list(actor: ImpoundActorContext, query: RawRecord): Promise<ListImpoundProcessResult> {
+    // B-LEG-M01-02 — o filtro de TIPO de veículo (aceite 009) não tem dado no processo (não há coluna de tipo em
+    // impound_processes). Falha fechado: nunca ignora o parâmetro e devolve tudo como se tivesse filtrado.
+    assertNoUnsupportedFilter(query);
+    const queue = parseOptionalQueue(query.queue);
+    const status = parseOptionalStatus(query.status);
+    // B-LEG-M01-02 (conserto do achado 2): fila + situação combinam por E. Quando os dois vêm, a situação
+    // restringe o conjunto da fila; situação fora do conjunto da fila não casa nada.
+    const statuses = queue ? statusesForQueue(queue).filter((candidate) => status === undefined || candidate === status) : status ? [status] : undefined;
+
+    // B-LEG-M01-02 (conserto do achado 1): a fila de liberados filtra pela DATA DE SAÍDA (janela padrão de 3 meses);
+    // as demais filas filtram pela entrada. O campo explícito do cliente, quando enviado, prevalece.
+    const periodFieldRaw = query.period_field ?? query.periodField;
+    const periodField = periodFieldRaw !== undefined && String(periodFieldRaw).trim() !== ""
+      ? parsePeriodField(periodFieldRaw)
+      : queue === "released" ? "exit" : "entry";
+
+    let periodStart = parseOptionalDate(query.period_start ?? query.periodStart, "periodStart");
+    const periodEnd = parseOptionalDate(query.period_end ?? query.periodEnd, "periodEnd");
+    if (queue === "released" && periodField === "exit" && periodStart === undefined && periodEnd === undefined) {
+      periodStart = releasedWindowStart(new Date());
+    }
+
     return this.repository.listProcesses({
       tenantId: actor.tenantId,
-      status: parseOptionalStatus(query.status),
+      statuses,
       yardId: parseOptionalUuid(query.yard_id ?? query.yardId, "yardId"),
       profileId: parseOptionalUuid(query.profile_id ?? query.profileId, "profileId"),
       plate: parsePlate(query.plate ?? query.vehicle_plate),
+      search: parseSearch(query.search ?? query.q),
+      authority: optionalString(query.authority ?? query.origin_authority),
+      periodStart,
+      periodEnd,
+      periodField,
+      sortBy: parseSortBy(query.sort_by ?? query.sortBy),
+      sortDir: parseSortDir(query.sort_dir ?? query.sortDir),
+      includeListColumns: true,
       limit: parseLimit(query.limit),
       offset: parseOffset(query.offset),
     });
