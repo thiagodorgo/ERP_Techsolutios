@@ -12,6 +12,10 @@ export type CepProviderResolver = () => CepProvider;
 // consulta o CEP; o provedor default é o ViaCEP e os testes injetam um provedor falso.
 export function createGeoRouter(resolveProvider: CepProviderResolver = () => new ViaCepProvider()): Router {
   const router = Router();
+  // B-LEG-M12-11 — uma ÚNICA instância de CepService por router: o cache em memória do serviço
+  // precisa atravessar requisições (A-02 da conferência); criar a instância dentro do handler fazia
+  // cada requisição consultar o ViaCEP de novo.
+  const service = new CepService(resolveProvider());
   router.use(tenantContextMiddleware);
 
   router.get(
@@ -25,7 +29,6 @@ export function createGeoRouter(resolveProvider: CepProviderResolver = () => new
         return;
       }
 
-      const service = new CepService(resolveProvider());
       const address = await service.lookup(readRouteParam(request.params.cep));
       response.status(200).json({ data: address });
     }),

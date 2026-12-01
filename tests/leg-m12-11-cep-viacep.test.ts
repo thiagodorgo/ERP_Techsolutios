@@ -158,6 +158,18 @@ test("rota exige autenticação e rejeita CEP inválido", async () => {
   });
 });
 
+test("rota reaproveita o cache do mesmo CEP entre requisições reais", async () => {
+  const provider = okProvider();
+  await withApi(provider, async (baseUrl) => {
+    const first = await getCep(baseUrl, "/geo/cep/01001-000", LEGACY);
+    assert.equal(first.status, 200);
+    const second = await getCep(baseUrl, "/geo/cep/01001-000", LEGACY);
+    assert.equal(second.status, 200);
+    assert.equal(second.body.data.cep, "01001000");
+    assert.equal(provider.calls, 1, "a segunda requisição vem do cache, não do provedor");
+  });
+});
+
 test("rota devolve 404 para CEP não encontrado e 503 quando o provedor cai", async () => {
   const notFound = new FakeProvider(async () => { throw new CepError(404, "CEP_NOT_FOUND", "cep_not_found", "CEP não encontrado."); });
   await withApi(notFound, async (baseUrl) => {
