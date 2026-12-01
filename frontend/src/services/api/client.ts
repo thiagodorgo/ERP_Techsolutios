@@ -145,6 +145,9 @@ function buildAuthHeaders(options: RequestOptions, forceStoredToken = false): Re
   const token = forceStoredToken ? getStoredToken() : options.token ?? getStoredToken();
 
   if (token) headers.Authorization = `Bearer ${token}`;
+  if (typeof window !== "undefined" && window.location?.pathname) {
+    headers["X-Screen-Path"] = window.location.pathname;
+  }
 
   if (isMockMode()) {
     if (options.tenantId) headers["X-Tenant-Id"] = options.tenantId;
