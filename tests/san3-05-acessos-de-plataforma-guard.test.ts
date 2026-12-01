@@ -118,6 +118,10 @@ const SUMIDAS: ReadonlyMap<string, string> = new Map([
 // O que este bloco ACRESCENTOU ao inventário, com o motivo (nenhuma é acesso a tabela FORCE sem contexto).
 const NOVAS: ReadonlyMap<string, string> = new Map([
   [
+    k("L1", "src/modules/legacy-import/legacy-user-reconciliation-prisma.repository.ts", "-.putMap", "tx.legacyRecordMap", "legacyRecordMap.upsert", "legacy_record_maps", "PARAMETRO(tx)", "×1"),
+    "B-LEG-M11-02: putMap recebe exclusivamente o tx do callback de withTenantRls aberto em persist; o setter do GUC da organização é a primeira instrução da transação antes do upsert tenant-scoped.",
+  ],
+  [
     k("L1", "src/modules/work-orders/work-order-prisma.repository.ts", "PrismaWorkOrderRepository.assignFromDispatch", "tx.workOrder", "workOrder.findFirst", "work_orders", "$TRANSACTION-SEM-SETTER-PROVADO", "×1"),
     "B-O6R-07c-b1: `assignFromDispatch` (o despacho grava a atribuição, `D1-07c`) repete, linha a linha, o desenho de `PrismaWorkOrderRepository.assign` já congelado acima (`$transaction` interno, chamado só pelo `RlsPrismaWorkOrderRepository` dentro de `withTenantRls`, que seta o GUC antes); herda a mesma classificação suspeita, sem acesso novo sem contexto.",
   ],

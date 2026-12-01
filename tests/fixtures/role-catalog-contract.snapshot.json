@@ -88,6 +88,7 @@
       "platform:users:create_admin",
       "platform:health:read",
       "platform:legacy-import:read",
+      "legacy_archive:read",
       "tenant.manage",
       "users.manage",
       "users.read",
@@ -280,6 +281,7 @@
       "platform:vehicle-identity-unmerge:manage"
     ],
     "tenant_admin": [
+      "legacy_archive:read",
       "tenant.manage",
       "users.manage",
       "users.read",
@@ -775,6 +777,7 @@
       "platform:users:create_admin",
       "platform:health:read",
       "platform:legacy-import:read",
+      "legacy_archive:read",
       "tenant.manage",
       "users.manage",
       "users.read",
@@ -1174,6 +1177,7 @@
       "billing:read",
       "dashboard:read",
       "users.read",
+      "legacy_archive:read",
       "audit.read",
       "audit:read",
       "sessions:read",
