@@ -50,6 +50,7 @@ model Tenant {
   impound_processes             ImpoundProcess[]
   custody_events                CustodyEvent[]
   intake_inspections            IntakeInspection[]
+  impound_process_documents     ImpoundProcessDocument[] // B-LEG-M01-07 — atos versionados (termo de liberação/termo do arrematante)
   process_charges               ProcessCharge[]
   impound_payment_intents       ImpoundPaymentIntent[] // B-PATIO-REC-01 — cobranças on-line da taxa de pátio
   impound_payment_refs          ImpoundPaymentRef[]    // B-PATIO-REC-01 — referência GLOBAL (só ids e datas)
@@ -213,6 +214,7 @@ model User {
   work_order_checklists_added      WorkOrderChecklist[]    @relation("WorkOrderChecklistAddedBy")
   work_order_checklists_removed    WorkOrderChecklist[]    @relation("WorkOrderChecklistRemovedBy")
   custody_events                   CustodyEvent[]          @relation("CustodyEventActor")
+  impound_process_documents_issued ImpoundProcessDocument[] @relation("ImpoundProcessDocumentIssuer")
   role_assignments                 UserRoleAssignment[]
   led_teams                        Team[]                  @relation("TeamLeader")
   team_memberships                 TeamMember[]            @relation("TeamMemberUser")
@@ -3432,6 +3434,7 @@ model ImpoundProcess {
   outbox_events          ImpoundOutboxEvent[] // Ω5P PR-20 — fila de interop Sivec-ready (captura, nunca envio real)
   checklist_links        ImpoundProcessChecklistLink[] // Ω-VID PR-04 — vínculo dossiê↔checklist do guincho (AUTO/MANUAL)
   payment_intents        ImpoundPaymentIntent[] // B-PATIO-REC-01 — cobranças on-line da taxa de pátio
+  documents              ImpoundProcessDocument[] // B-LEG-M01-07 — atos versionados (termo de liberação/termo do arrematante) com versão imutável
 
   @@unique([tenant_id, id])
   @@index([tenant_id, yard_id, status])
@@ -3461,6 +3464,39 @@ model ImpoundProcessChecklistLink {
   @@unique([tenant_id, process_id, checklist_run_id])
   @@index([tenant_id, process_id])
   @@map("impound_process_checklist_links")
+}
+
+// B-LEG-M01-07 — Atos versionados do processo de custódia (termo de liberação e termo de compromisso do
+// arrematante; recibo de pagamento adiado para a quitação — M03-04). Um "documento" é o grupo (document_id); cada VERSÃO é uma linha IMUTÁVEL: nunca
+// UPDATE/DELETE — correção = nova versão com `reason` obrigatório (CHECK estrutural na migração + trigger
+// append-only). Reimprimir lê a versão CONGELADA (payload + issued_at + issued_by), nunca o estado vivo do
+// processo — preserva quem retirou, data/hora e valor do momento da emissão.
+// §2.8/allowlist: payload é JSONB-objeto SEM chave proibida (token/path/bucket/storage key/base64/tenant_id) —
+// CHECK na migração espelha mobile_evidences.metadata_keys_chk. tenant_id nunca sai no DTO. document_type é
+// validado na APP (enum pequeno e aditivo-friendly); labels PT-BR no DTO. process→RESTRICT (I9: ato nunca
+// cascateia; retenção ≥5 anos). tenant_id 1º em todo índice; RLS forced.
+model ImpoundProcessDocument {
+  id            String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenant_id     String   @db.Uuid
+  document_id   String   @db.Uuid
+  process_id    String   @db.Uuid
+  document_type String
+  title         String
+  version       Int
+  reason        String?
+  payload       Json
+  issued_by     String?  @db.Uuid
+  issued_at     DateTime @db.Timestamptz(6)
+  created_at    DateTime @default(now()) @db.Timestamptz(6)
+  tenant        Tenant         @relation(fields: [tenant_id], references: [id], onDelete: Restrict)
+  process       ImpoundProcess @relation(fields: [tenant_id, process_id], references: [tenant_id, id], onDelete: Restrict)
+  issuer_user   User?          @relation("ImpoundProcessDocumentIssuer", fields: [tenant_id, issued_by], references: [tenant_id, id], onDelete: Restrict)
+
+  @@unique([tenant_id, id])
+  @@unique([tenant_id, document_id, version])
+  @@index([tenant_id, process_id, document_id])
+  @@index([tenant_id, document_type])
+  @@map("impound_process_documents")
 }
 
 // Ω5P PR-16 — PortalAccessLog: trilha probatória IMUTÁVEL de TODO acesso à superfície PÚBLICA (I10 / modelo de

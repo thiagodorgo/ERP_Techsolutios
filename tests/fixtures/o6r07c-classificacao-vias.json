@@ -487,6 +487,18 @@
   "classe": "LEITURA",
   "n": 1
  },
+ "ROTA GET /api/v1/impound-processes/:processId/documents": {
+  "classe": "LEITURA",
+  "n": 1
+ },
+ "ROTA GET /api/v1/impound-processes/:processId/documents/:documentId": {
+  "classe": "LEITURA",
+  "n": 1
+ },
+ "ROTA GET /api/v1/impound-processes/:processId/documents/:documentId/versions": {
+  "classe": "LEITURA",
+  "n": 1
+ },
  "ROTA GET /api/v1/impound-processes/:processId/events": {
   "classe": "LEITURA",
   "n": 1
@@ -507,11 +519,19 @@
   "classe": "LEITURA",
   "n": 1
  },
+ "ROTA GET /api/v1/impound-processes/:processId/qr-label": {
+  "classe": "LEITURA",
+  "n": 1
+ },
  "ROTA GET /api/v1/impound-processes/:processId/release": {
   "classe": "LEITURA",
   "n": 1
  },
  "ROTA GET /api/v1/impound-processes/:processId/verify": {
+  "classe": "LEITURA",
+  "n": 1
+ },
+ "ROTA GET /api/v1/impound-qr/:code": {
   "classe": "LEITURA",
   "n": 1
  },
@@ -1552,6 +1572,14 @@
   "n": 1
  },
  "ROTA POST /api/v1/impound-processes/:processId/charges/settle": {
+  "classe": "SEM-ALCANCE-CAMPO",
+  "n": 1
+ },
+ "ROTA POST /api/v1/impound-processes/:processId/documents": {
+  "classe": "SEM-ALCANCE-CAMPO",
+  "n": 1
+ },
+ "ROTA POST /api/v1/impound-processes/:processId/documents/:documentId/versions": {
   "classe": "SEM-ALCANCE-CAMPO",
   "n": 1
  },
