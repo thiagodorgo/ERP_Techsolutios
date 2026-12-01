@@ -987,10 +987,6 @@
   "classe": "LEITURA",
   "n": 1
  },
- "ROTA GET /api/v1/tenant-settings/organization-profile": {
-  "classe": "LEITURA",
-  "n": 1
- },
  "ROTA GET /api/v1/tenant/checklist-components": {
   "classe": "LEITURA",
   "n": 1
@@ -2116,10 +2112,6 @@
   "n": 1
  },
  "ROTA PUT /api/v1/tenant-settings/:key": {
-  "classe": "SEM-ALCANCE-CAMPO",
-  "n": 1
- },
- "ROTA PUT /api/v1/tenant-settings/organization-profile": {
   "classe": "SEM-ALCANCE-CAMPO",
   "n": 1
  },

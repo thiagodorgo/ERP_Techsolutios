@@ -5,7 +5,6 @@ import { Alert, Badge, Button, EmptyState, Skeleton } from "../../../components/
 import { useAutoRefresh } from "../../../hooks/useAutoRefresh";
 import { usePermissions } from "../../../providers/PermissionProvider";
 import { TenantSettingsGroups } from "../components/TenantSettingsGroups";
-import { OrganizationProfileCard } from "../components/OrganizationProfileCard";
 import { useTenantSettings } from "../useTenantSettings";
 
 // Configurações da Organização (Ω2-e) — DATA-BACKED por parâmetros key-value reais
@@ -29,7 +28,7 @@ export function TenantSettingsPage() {
         <div>
           <span>Administrador</span>
           <h1>Configurações</h1>
-          <p>Parâmetros da organização, agrupados por categoria.</p>
+          <p>Parâmetros da organização — valores reais, agrupados por categoria.</p>
         </div>
         {canUpdate ? null : (
           <div className="work-orders-actions">
@@ -37,8 +36,6 @@ export function TenantSettingsPage() {
           </div>
         )}
       </header>
-
-      <OrganizationProfileCard context={context} canUpdate={canUpdate} />
 
       {error ? (
         <>
@@ -58,7 +55,7 @@ export function TenantSettingsPage() {
       {!loading && !error && items.length === 0 ? (
         <EmptyState
           title="Nenhum parâmetro configurado"
-          detail="Os parâmetros aparecem aqui quando forem configurados. A tela atualiza automaticamente."
+          detail="Os parâmetros da organização aparecem aqui assim que forem provisionados. A tela atualiza automaticamente."
         />
       ) : null}
 

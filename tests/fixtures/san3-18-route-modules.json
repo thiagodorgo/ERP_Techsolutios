@@ -224,7 +224,6 @@
  "GET /api/v1/telemetry/track": "{telemetry}",
  "GET /api/v1/tenant-settings": "NUCLEO",
  "GET /api/v1/tenant-settings/:key": "NUCLEO",
- "GET /api/v1/tenant-settings/organization-profile": "NUCLEO",
  "GET /api/v1/tenant/checklist-components": "{tenant_checklist}",
  "GET /api/v1/tenant/checklists": "{tenant_checklist}",
  "GET /api/v1/tenant/checklists/:checklistId": "{tenant_checklist}",
@@ -506,6 +505,5 @@
  "PUT /api/v1/platform/billing/providers/:provider/credentials": "PLATAFORMA",
  "PUT /api/v1/platform/billing/tenants/:tenantId/billing-profile": "PLATAFORMA",
  "PUT /api/v1/platform/billing/tenants/:tenantId/subscription": "PLATAFORMA",
- "PUT /api/v1/tenant-settings/:key": "NUCLEO",
- "PUT /api/v1/tenant-settings/organization-profile": "NUCLEO"
+ "PUT /api/v1/tenant-settings/:key": "NUCLEO"
 }

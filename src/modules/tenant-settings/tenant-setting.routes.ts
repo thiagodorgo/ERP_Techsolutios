@@ -4,11 +4,6 @@ import { createPersistentRbacContextMiddleware } from "../core-saas/middleware/p
 import { requirePermission } from "../core-saas/middleware/rbac.middleware.js";
 import { tenantContextMiddleware } from "../core-saas/middleware/tenant-context.middleware.js";
 import { handleAsyncRoute } from "../core-saas/routes/http.js";
-import {
-  mergeOrganizationProfileInput,
-  toOrganizationProfileDto,
-} from "../subscription-billing/billing-profile/billing-profile.js";
-import { createDefaultStatementRuntime } from "../subscription-billing/statements/statement.factory.js";
 import { TenantSettingController, type TenantSettingServiceResolver } from "./tenant-setting.controller.js";
 import { createDefaultTenantSettingService } from "./tenant-setting.service.js";
 
@@ -31,36 +26,6 @@ export function createTenantSettingsRouter(
 
   router.use(tenantContextMiddleware);
   router.use(createPersistentRbacContextMiddleware());
-
-  router.get(
-    "/tenant-settings/organization-profile",
-    requirePermission(TENANT_SETTING_PERMISSIONS.read),
-    handleAsyncRoute(async (request, response) => {
-      const tenantId = request.tenantContext?.tenantId ?? "";
-      const { billingProfiles } = await createDefaultStatementRuntime();
-      response.status(200).json({ data: toOrganizationProfileDto(await billingProfiles.find(tenantId)) });
-    }),
-  );
-
-  router.put(
-    "/tenant-settings/organization-profile",
-    requirePermission(TENANT_SETTING_PERMISSIONS.update),
-    handleAsyncRoute(async (request, response) => {
-      const tenantId = request.tenantContext?.tenantId ?? "";
-      const body = request.body && typeof request.body === "object" ? request.body as Record<string, unknown> : {};
-      const { billingProfiles, audit } = await createDefaultStatementRuntime();
-      const current = await billingProfiles.find(tenantId);
-      const saved = await billingProfiles.upsert(tenantId, mergeOrganizationProfileInput(current, body), new Date());
-      await audit.record({
-        tenantId,
-        actorId: request.actor?.userId ?? null,
-        action: "subscription_billing_profile.updated",
-        entityId: saved.id,
-        metadata: { source: "organization_settings" },
-      });
-      response.status(200).json({ data: toOrganizationProfileDto(saved) });
-    }),
-  );
 
   router.get(
     "/tenant-settings",

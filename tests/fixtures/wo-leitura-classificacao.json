@@ -622,9 +622,6 @@
   "GET /api/v1/tenant-settings/:key": {
     "classe": "NAO-ALCANCADA"
   },
-  "GET /api/v1/tenant-settings/organization-profile": {
-    "classe": "NAO-ALCANCADA"
-  },
   "GET /api/v1/tenant/checklist-components": {
     "classe": "SEM-DADO-DE-OS"
   },

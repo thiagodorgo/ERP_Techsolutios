@@ -12,31 +12,19 @@ export type BillingAddress = {
   readonly postalCode: string | null;
   readonly street: string | null;
   readonly number: string | null;
-  readonly complement?: string | null;
   readonly district: string | null;
   readonly city: string | null;
   readonly cityIbge: string | null;
   readonly state: string | null;
 };
 
-export type OrganizationContact = {
-  readonly name: string | null;
-  readonly email: string | null;
-  readonly phone: string | null;
-};
-
 export type TenantBillingProfile = {
   readonly id: string;
   readonly tenantId: string;
   readonly legalName: string | null;
-  readonly tradeName?: string | null;
-  readonly stateRegistration?: string | null;
   readonly document: string | null;
   readonly email: string | null;
-  readonly phone?: string | null;
   readonly address: BillingAddress;
-  readonly contact?: OrganizationContact;
-  readonly accountant?: OrganizationContact;
   readonly paymentMethod: BillingPaymentMethod;
   readonly asaasCustomerId: string | null;
   readonly mpCustomerId: string | null;
@@ -148,24 +136,10 @@ function optionalText(value: unknown, field: string, max: number): string | null
   return text === "" ? null : text;
 }
 
-function optionalEmail(value: unknown, field: string): string | null {
-  const email = optionalText(value, field, 254);
-  if (email !== null && !EMAIL.test(email)) throw new BillingProfileError(400, "invalid_field", `${field} is invalid.`);
-  return email;
-}
-
-function contactInput(value: unknown, field: string): OrganizationContact {
-  const contact = value && typeof value === "object" ? (value as Record<string, unknown>) : {};
-  return {
-    name: optionalText(contact.name, `${field}.name`, 200),
-    email: optionalEmail(contact.email, `${field}.email`),
-    phone: optionalText(contact.phone, `${field}.phone`, 30),
-  };
-}
-
 export function parseBillingProfileInput(body: Record<string, unknown>): BillingProfileInput {
   const address = body.address && typeof body.address === "object" ? (body.address as Record<string, unknown>) : {};
-  const email = optionalEmail(body.email, "email");
+  const email = optionalText(body.email, "email", 254);
+  if (email !== null && !EMAIL.test(email)) throw new BillingProfileError(400, "invalid_field", "email is invalid.");
   const postalRaw = optionalText(address.postalCode, "address.postalCode", 9);
   const postalCode = postalRaw === null ? null : postalRaw.replace(/\D/g, "");
   if (postalCode !== null && postalCode.length !== 8) throw new BillingProfileError(400, "invalid_field", "address.postalCode must have 8 digits.");
@@ -180,23 +154,17 @@ export function parseBillingProfileInput(body: Record<string, unknown>): Billing
   }
   return {
     legalName: optionalText(body.legalName, "legalName", 200),
-    tradeName: optionalText(body.tradeName, "tradeName", 200),
-    stateRegistration: optionalText(body.stateRegistration, "stateRegistration", 40),
     document: normalizeDocument(body.document),
     email,
-    phone: optionalText(body.phone, "phone", 30),
     address: {
       postalCode,
       street: optionalText(address.street, "address.street", 200),
       number: optionalText(address.number, "address.number", 20),
-      complement: optionalText(address.complement, "address.complement", 120),
       district: optionalText(address.district, "address.district", 120),
       city: optionalText(address.city, "address.city", 120),
       cityIbge,
       state,
     },
-    contact: contactInput(body.contact, "contact"),
-    accountant: contactInput(body.accountant, "accountant"),
     paymentMethod: method as BillingPaymentMethod,
   };
 }
@@ -220,38 +188,12 @@ export function toBillingProfileDto(tenantId: string, profile: TenantBillingProf
   return {
     tenantId,
     legalName: profile?.legalName ?? null,
-    tradeName: profile?.tradeName ?? null,
-    stateRegistration: profile?.stateRegistration ?? null,
     document: profile?.document ?? null,
     email: profile?.email ?? null,
-    phone: profile?.phone ?? null,
-    address: profile?.address ?? { postalCode: null, street: null, number: null, complement: null, district: null, city: null, cityIbge: null, state: null },
-    contact: profile?.contact ?? { name: null, email: null, phone: null },
-    accountant: profile?.accountant ?? { name: null, email: null, phone: null },
+    address: profile?.address ?? { postalCode: null, street: null, number: null, district: null, city: null, cityIbge: null, state: null },
     paymentMethod: profile?.paymentMethod ?? "undefined",
     complete: missing.length === 0,
     missing,
     updatedAt: profile?.updatedAt.toISOString() ?? null,
   };
-}
-
-/** Payload público da própria organização: sem tenant id, ids de provedor, credenciais ou referência de storage. */
-export function toOrganizationProfileDto(profile: TenantBillingProfile | null) {
-  const { tenantId: _tenantId, paymentMethod: _paymentMethod, missing: _missing, complete: _complete, ...publicProfile } =
-    toBillingProfileDto("internal", profile);
-  return publicProfile;
-}
-
-/** PUT parcial da própria organização: campos ausentes preservam o valor atual e forma de pagamento nunca muda aqui. */
-export function mergeOrganizationProfileInput(current: TenantBillingProfile | null, body: Record<string, unknown>): BillingProfileInput {
-  const base = toBillingProfileDto("internal", current);
-  const merged = {
-    ...base,
-    ...body,
-    address: { ...base.address, ...(body.address && typeof body.address === "object" ? body.address as Record<string, unknown> : {}) },
-    contact: { ...base.contact, ...(body.contact && typeof body.contact === "object" ? body.contact as Record<string, unknown> : {}) },
-    accountant: { ...base.accountant, ...(body.accountant && typeof body.accountant === "object" ? body.accountant as Record<string, unknown> : {}) },
-    paymentMethod: current?.paymentMethod ?? "undefined",
-  };
-  return parseBillingProfileInput(merged);
 }

@@ -493,67 +493,6 @@ test("T-ST-61: organização inexistente → 404; organização de sistema → 4
   });
 });
 
-test("T-LEG-M12-11-1: perfil cadastral aceita os campos legados e não devolve credencial fiscal", async () => {
-  await withApi(async (baseUrl) => {
-    const tenantId = await seedTenant();
-    const path = `/api/v1/platform/billing/tenants/${tenantId}/billing-profile`;
-    const response = await requestJson(baseUrl, path, {
-      method: "PUT",
-      headers: PLATFORM,
-      body: {
-        legalName: "Organização Exemplo Ltda",
-        tradeName: "Organização Exemplo",
-        stateRegistration: "ISENTO",
-        document: VALID_CNPJ,
-        email: "cadastro@exemplo.invalid",
-        phone: "+55 11 0000-0000",
-        address: { postalCode: "01310-100", complement: "Conjunto 1" },
-        contact: { name: "Contato Operacional", email: "contato@exemplo.invalid", phone: "+55 11 0000-0001" },
-        accountant: { name: "Contabilidade Exemplo", email: "contador@exemplo.invalid", phone: "+55 11 0000-0002" },
-        fiscalCredential: "never-public",
-        logoStorageKey: "never-public",
-      },
-    });
-    assert.equal(response.status, 200);
-    assert.equal(response.body.data.tradeName, "Organização Exemplo");
-    assert.equal(response.body.data.address.complement, "Conjunto 1");
-    assert.equal(response.body.data.contact.name, "Contato Operacional");
-    assert.equal(response.body.data.accountant.name, "Contabilidade Exemplo");
-    assert.equal("fiscalCredential" in response.body.data, false);
-    assert.equal("logoStorageKey" in response.body.data, false);
-    assert.equal(JSON.stringify(response.body).includes("never-public"), false);
-  });
-});
-
-test("T-LEG-M12-11-2: organização edita somente o perfil das próprias claims; payload não escolhe outra organização", async () => {
-  await withApi(async (baseUrl) => {
-    const tenantA = "ten_profile_a";
-    const tenantB = "ten_profile_b";
-    const path = "/api/v1/tenant-settings/organization-profile";
-    const saved = await requestJson(baseUrl, path, {
-      method: "PUT",
-      headers: asCustomer(tenantA, "tenant_admin"),
-      body: { tenantId: tenantB, tradeName: "Perfil da organização A", fiscalPassword: "never-public" },
-    });
-    assert.equal(saved.status, 200);
-    assert.equal(saved.body.data.tradeName, "Perfil da organização A");
-    assert.equal("tenantId" in saved.body.data, false);
-    assert.equal(JSON.stringify(saved.body).includes("never-public"), false);
-
-    const own = await requestJson(baseUrl, path, { headers: asCustomer(tenantA, "tenant_admin") });
-    const other = await requestJson(baseUrl, path, { headers: asCustomer(tenantB, "tenant_admin") });
-    assert.equal(own.body.data.tradeName, "Perfil da organização A");
-    assert.equal(other.body.data.tradeName, null);
-
-    const denied = await requestJson(baseUrl, path, {
-      method: "PUT",
-      headers: asCustomer(tenantA, "manager"),
-      body: { tradeName: "Não autorizado" },
-    });
-    assert.equal(denied.status, 403);
-  });
-});
-
 // ------------------------------------------------------------------------------- F9 · a organização (cliente)
 
 const MONEY_KEY = /price|amount|cost|margin|markup|unit|total|cents|balance|paid/i;

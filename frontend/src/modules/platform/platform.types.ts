@@ -33,29 +33,17 @@ export type PlatformBillingAddress = {
   readonly postalCode: string | null;
   readonly street: string | null;
   readonly number: string | null;
-  readonly complement: string | null;
   readonly district: string | null;
   readonly city: string | null;
   readonly cityIbge: string | null;
   readonly state: string | null;
 };
 
-export type OrganizationContact = {
-  readonly name: string | null;
-  readonly email: string | null;
-  readonly phone: string | null;
-};
-
 export type PlatformBillingProfileInput = {
   readonly legalName: string | null;
-  readonly tradeName: string | null;
-  readonly stateRegistration: string | null;
   readonly document: string | null;
   readonly email: string | null;
-  readonly phone: string | null;
   readonly address: PlatformBillingAddress;
-  readonly contact: OrganizationContact;
-  readonly accountant: OrganizationContact;
   readonly paymentMethod: "pix" | "boleto" | "credit_card" | "debit_card" | "undefined";
 };
 

@@ -9,7 +9,6 @@ const dom = installMiniDom();
 const React = await import("react");
 const { createRoot } = await import("react-dom/client");
 const { OrganizationSetupDialog } = await import("../src/modules/platform/components/OrganizationSetupDialog");
-const { OrganizationProfileCard } = await import("../src/modules/settings/components/OrganizationProfileCard");
 const { OrganizationDetailPanelView } = await import("../src/modules/platform/components/OrganizationDetailPanel");
 const { NewOrganizationResultView } = await import("../src/modules/platform/components/NewOrganizationDialog");
 const { MemoryRouter } = await import("react-router-dom");
@@ -31,14 +30,9 @@ const settle = async () => {
 
 const PROFILE_INPUT = {
   legalName: "Empresa Teste Ltda",
-  tradeName: "Empresa Teste",
-  stateRegistration: "ISENTO",
   document: "11222333000181",
   email: "cobranca@example.invalid",
-  phone: "+55 11 0000-0000",
-  address: { postalCode: "01001000", street: "Rua A", number: "1", complement: "Conjunto 1", district: "Centro", city: "São Paulo", cityIbge: "3550308", state: "SP" },
-  contact: { name: "Contato Teste", email: "contato@example.invalid", phone: "+55 11 0000-0001" },
-  accountant: { name: "Contabilidade Teste", email: "contador@example.invalid", phone: "+55 11 0000-0002" },
+  address: { postalCode: "01001000", street: "Rua A", number: "1", district: "Centro", city: "São Paulo", cityIbge: "3550308", state: "SP" },
   paymentMethod: "undefined",
 } as const;
 
@@ -167,13 +161,13 @@ test("PF1 leitura falha não deixa salvar", async () => {
     if (url.endsWith("/billing-profile") && method === "PUT") { puts += 1; return json(200, PROFILE); }
     return json(599, { code: "sem_fixture" });
   }) as typeof fetch, { item: "profile" });
-  const save = button(page.container, "Salvar dados da organização");
+  const save = button(page.container, "Salvar dados da empresa");
   assert.equal(save, undefined);
   assert.match(text(page.container), /Nada pode ser salvo sem essa leitura/);
   assert.equal(puts, 0);
 });
 
-test("PF2 leitura pendente não deixa salvar e depois preenche os 21 controles", async () => {
+test("PF2 leitura pendente não deixa salvar e depois preenche os 11 campos", async () => {
   const pending = deferred<Response>();
   let puts = 0;
   const page = await mountDialog((async (input: RequestInfo | URL, init?: RequestInit) => {
@@ -182,53 +176,14 @@ test("PF2 leitura pendente não deixa salvar e depois preenche os 21 controles",
     if (url.endsWith("/billing-profile") && method === "PUT") { puts += 1; return json(200, PROFILE); }
     return json(599, { code: "sem_fixture" });
   }) as typeof fetch, { item: "profile" });
-  const save = button(page.container, "Salvar dados da organização");
+  const save = button(page.container, "Salvar dados da empresa");
   assert.equal(save, undefined);
   assert.equal(puts, 0);
   pending.resolve(json(200, PROFILE));
   await settle();
-  assert.equal(elements(page.container, (element) => element.localName === "input" || element.localName === "select").length, 21);
-  assert.equal(propsOf(button(page.container, "Salvar dados da organização")!).disabled, false);
+  assert.equal(elements(page.container, (element) => element.localName === "input" || element.localName === "select").length, 11);
+  assert.equal(propsOf(button(page.container, "Salvar dados da empresa")!).disabled, false);
   assert.equal(String(propsOf(control(page.container, "Razão social")!).value), PROFILE.legalName);
-  assert.equal(String(propsOf(control(page.container, "CNPJ ou CPF")!).value), "11.222.333/0001-81");
-  assert.equal(String(propsOf(control(page.container, "CEP")!).value), "01001-000");
-  assert.match(text(page.container), /Dados da organização/);
-  assert.equal(elements(page.container, (element) => String(propsOf(element).className ?? "").split(" ").includes("organization-profile-grid")).length, 1);
-});
-
-test("PF2b máscaras mostram leitura brasileira e enviam somente dígitos", async () => {
-  let body: Record<string, unknown> | null = null;
-  const page = await mountDialog((async (input: RequestInfo | URL, init?: RequestInit) => {
-    const url = String(input); const method = init?.method ?? "GET";
-    if (url.endsWith("/billing-profile") && method === "GET") return json(200, PROFILE);
-    if (url.endsWith("/billing-profile") && method === "PUT") { body = JSON.parse(String(init?.body)); return json(200, PROFILE); }
-    return json(599, { code: "sem_fixture" });
-  }) as typeof fetch, { item: "profile" });
-  await change(control(page.container, "CNPJ ou CPF")!, "98.765.432/0001-10");
-  await change(control(page.container, "CEP")!, "01310-100");
-  await act(async () => button(page.container, "Salvar dados da organização")!.click());
-  await settle();
-  assert.equal(body?.document, "98765432000110");
-  assert.equal((body?.address as { postalCode?: string }).postalCode, "01310100");
-});
-
-test("PF2c o cartão da organização repete rótulos, máscaras e respiro do padrão", async () => {
-  if (cleanup) await cleanup();
-  globalThis.fetch = (async () => json(200, { ...PROFILE_INPUT, updatedAt: null })) as typeof fetch;
-  const container = dom.doc.createElement("div");
-  dom.doc.body.appendChild(container);
-  const root = createRoot(container as unknown as Element);
-  await act(async () => root.render(React.createElement(OrganizationProfileCard, { context: {}, canUpdate: true })));
-  await settle();
-  assert.equal(String(propsOf(control(container, "Razão social")!).value), PROFILE.legalName);
-  assert.equal(String(propsOf(control(container, "CNPJ ou CPF")!).value), "11.222.333/0001-81");
-  assert.equal(String(propsOf(control(container, "CEP")!).value), "01001-000");
-  assert.ok(control(container, "E-mail de cobrança"));
-  assert.equal(elements(container, (element) => String(propsOf(element).className ?? "").includes("organization-profile-grid")).length, 1);
-  assert.equal(elements(container, (element) => String(propsOf(element).className ?? "").includes("organization-profile-actions")).length, 1);
-  cleanup = null;
-  await act(async () => root.unmount());
-  container.parentNode?.removeChild(container);
 });
 
 test("PF3 o PUT leva o perfil lido inteiro e só troca a razão social", async () => {
@@ -243,7 +198,7 @@ test("PF3 o PUT leva o perfil lido inteiro e só troca a razão social", async (
     return json(599, { code: "sem_fixture" });
   }) as typeof fetch, { item: "profile" });
   await change(control(page.container, "Razão social")!, "Empresa Editada Ltda");
-  await act(async () => button(page.container, "Salvar dados da organização")!.click());
+  await act(async () => button(page.container, "Salvar dados da empresa")!.click());
   await settle();
   assert.deepEqual(body, { ...PROFILE_INPUT, legalName: "Empresa Editada Ltda" });
 });
@@ -256,7 +211,7 @@ test("PF4 sem a leitura permitida não há escrita", async () => {
     puts += 1;
     return json(200, PROFILE);
   }) as typeof fetch, { item: "profile", permissions: ["platform:billing:manage"] });
-  const save = button(page.container, "Salvar dados da organização");
+  const save = button(page.container, "Salvar dados da empresa");
   assert.equal(save, undefined);
   assert.match(text(page.container), /não consulta os dados de cobrança/);
   assert.equal(gets, 0);
@@ -271,9 +226,9 @@ test("PF5 salvos não é concluídos quando ainda faltam campos", async () => {
     if (url.endsWith("/billing-profile") && method === "PUT") return json(200, incomplete);
     return json(599, { code: "sem_fixture" });
   }) as typeof fetch, { item: "profile" });
-  await act(async () => button(page.container, "Salvar dados da organização")!.click());
+  await act(async () => button(page.container, "Salvar dados da empresa")!.click());
   await settle();
-  assert.match(text(page.container), /Dados da organização salvos\. Ainda faltam campos/);
+  assert.match(text(page.container), /Dados da empresa salvos\. Ainda faltam campos/);
   assert.doesNotMatch(text(page.container), /concluídos/i);
 });
 
@@ -315,11 +270,11 @@ test("PF7 recusa não apaga o que a pessoa digitou", async () => {
   const legalName = control(page.container, "Razão social");
   assert.ok(legalName);
   await change(legalName, "Empresa Editada Ltda");
-  const save = button(page.container, "Salvar dados da organização");
+  const save = button(page.container, "Salvar dados da empresa");
   assert.ok(save);
   await act(async () => save.click()); await settle();
   console.log(`MEDIDA PF7 gets=${gets} puts=${puts} valor=${String(propsOf(legalName).value)} texto=${text(page.container)}`);
-  assert.match(text(page.container), /Não foi possível salvar os dados da organização\. Nada foi alterado\./);
+  assert.match(text(page.container), /Não foi possível salvar os dados da empresa\. Nada foi alterado\./);
   assert.equal(String(propsOf(control(page.container, "Razão social")!).value), "Empresa Editada Ltda");
   assert.equal(gets, 1);
 });
@@ -338,12 +293,12 @@ test("PF8 sem confirmação, a tela relê", async () => {
       if (url.endsWith("/platform/billing/plans")) return json(200, []);
       return json(599, { code: "sem_fixture" });
     }) as typeof fetch, { item: "profile" });
-    const save = button(page.container, "Salvar dados da organização"); assert.ok(save);
+    const save = button(page.container, "Salvar dados da empresa"); assert.ok(save);
     await act(async () => save.click()); await settle();
     console.log(`MEDIDA PF8 ${failure} gets=${gets} texto=${text(page.container)}`);
     assert.equal(gets, 2, `${failure}: uma releitura`);
     assert.equal(control(page.container, "Razão social"), undefined, `${failure}: sem campo enquanto relê`);
-    assert.equal(button(page.container, "Salvar dados da organização"), undefined, `${failure}: sem botão enquanto relê`);
+    assert.equal(button(page.container, "Salvar dados da empresa"), undefined, `${failure}: sem botão enquanto relê`);
     reload.resolve(json(200, { ...PROFILE, legalName: `Relido ${failure}` }));
     await settle();
     assert.equal(String(propsOf(control(page.container, "Razão social")!).value), `Relido ${failure}`);
@@ -363,8 +318,8 @@ test("PF9 Tentar novamente refaz a leitura", async () => {
   assert.ok(retry);
   await act(async () => retry.click()); await settle();
   assert.equal(gets, 2);
-  assert.equal(elements(page.container, (element) => element.localName === "input").length, 20);
-  assert.ok(button(page.container, "Salvar dados da organização"));
+  assert.equal(elements(page.container, (element) => element.localName === "input").length, 10);
+  assert.ok(button(page.container, "Salvar dados da empresa"));
 });
 
 test("PF10 depois de salvar, a organização é relida", async () => {
@@ -376,7 +331,7 @@ test("PF10 depois de salvar, a organização é relida", async () => {
     if (url.endsWith("/platform/billing/plans")) return json(200, []);
     return json(599, { code: "sem_fixture" });
   }) as typeof fetch, { item: "profile", onChanged: () => { changed += 1; } });
-  await act(async () => button(page.container, "Salvar dados da organização")!.click()); await settle();
+  await act(async () => button(page.container, "Salvar dados da empresa")!.click()); await settle();
   console.log(`MEDIDA PF10 onChanged=${changed}`);
   assert.equal(changed, 1);
 });
@@ -391,7 +346,7 @@ test("PF11 dois cliques em salvar, um PUT", async () => {
     if (url.endsWith("/platform/billing/plans")) return json(200, []);
     return json(599, { code: "sem_fixture" });
   }) as typeof fetch, { item: "profile" });
-  await act(async () => { const save = button(page.container, "Salvar dados da organização")!; save.click(); save.click(); });
+  await act(async () => { const save = button(page.container, "Salvar dados da empresa")!; save.click(); save.click(); });
   await settle();
   console.log(`MEDIDA PF11 puts=${puts}`);
   assert.equal(puts, 1);
@@ -409,8 +364,8 @@ test("PF12 durante o envio, o salvar fica desligado e o clique forçado não env
     if (url.endsWith("/platform/billing/plans")) return json(200, []);
     return json(599, { code: "sem_fixture" });
   }) as typeof fetch, { item: "profile" });
-  await act(async () => button(page.container, "Salvar dados da organização")!.click()); await settle();
-  const save = button(page.container, "Salvar dados da organização")!;
+  await act(async () => button(page.container, "Salvar dados da empresa")!.click()); await settle();
+  const save = button(page.container, "Salvar dados da empresa")!;
   const disabled = propsOf(save).disabled;
   await act(async () => save.click()); await settle();
   console.log(`MEDIDA PF12 disabled=${String(disabled)} puts=${puts}`);
@@ -430,11 +385,11 @@ test("PF13 depois da recusa, salvar de novo envia", async () => {
       if (url.endsWith("/platform/billing/plans")) return json(200, []);
       return json(599, { code: "sem_fixture" });
     }) as typeof fetch, { item: "profile" });
-    await act(async () => button(page.container, "Salvar dados da organização")!.click()); await settle();
-    await act(async () => button(page.container, "Salvar dados da organização")!.click()); await settle();
+    await act(async () => button(page.container, "Salvar dados da empresa")!.click()); await settle();
+    await act(async () => button(page.container, "Salvar dados da empresa")!.click()); await settle();
     console.log(`MEDIDA PF13 first=${first} gets=${gets} puts=${puts} texto=${text(page.container)}`);
     assert.equal(puts, 2);
-    assert.match(text(page.container), /Dados da organização salvos\./);
+    assert.match(text(page.container), /Dados da empresa salvos\./);
   }
 });
 
