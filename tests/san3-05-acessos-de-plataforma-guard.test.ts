@@ -907,11 +907,12 @@ test("T13 · ratchet semântico: congelado com motivo por chave, 31 formas verme
     // (economic_group_managers e user_deactivation_requests) e os 2 models delas.
     // B-EVIDENCIA-INDICE (F1, migração 20261127000000_add_mobile_evidences autorizada pelo dono): 129 → 130 —
     // exatamente a 1 tabela FORCE nova (mobile_evidences) e o model dela (MobileEvidence).
-    // B-LEG-M01-07: 130 → 131 — exatamente a tabela FORCE nova impound_process_documents e o model
+    // B-LEG-M12-06 (D-MIG-TIPOS-VEICULO-A-E-B): 130 → 131 — exatamente a 1 tabela FORCE nova (vehicle_types) e o model dela (VehicleType).
+    // B-LEG-M01-07: 131 → 132 — exatamente a tabela FORCE nova impound_process_documents e o model
     // ImpoundProcessDocument, que guarda atos versionados e imutáveis por organização.
-    // B-LEG-M01-08: 131 → 132 — exatamente a tabela FORCE nova impound_received_documents e o model
+    // B-LEG-M01-08: 132 → 133 — exatamente a tabela FORCE nova impound_received_documents e o model
     // ImpoundReceivedDocument (ofícios recebidos pelo processo; anular nunca apaga).
-    assert.match(f2.stdout, /tabelas ENABLE=132 FORCE=132 · acessores Prisma em FORCE=132/);
+    assert.match(f2.stdout, /tabelas ENABLE=133 FORCE=133 · acessores Prisma em FORCE=133/);
     assert.match(f2.stdout, /"C2ForceDefault"/);
     for (const accessor of ["c2ForceQualified.findMany", "c2ForceDefault.findMany", "c2ForceControl.findMany"]) {
       assert.ok(f2.keys.some((key) => key.includes(`\t${accessor}\t`)), `${accessor} precisa entrar no inventário`);

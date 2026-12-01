@@ -951,6 +951,27 @@ export const NAVIGATION_REGISTRY: readonly NavigationItem[] = [
     ],
   },
   {
+    // B-LEG-M12-06 (D-MIG-TIPOS-VEICULO-A-E-B) — cadastro de tipos de veículo (cada tipo aponta para
+    // uma categoria fixa). Permissão própria: leitura ampla; escrita vehicle_types:manage (no guard da rota).
+    id: "registry.vehicleTypes",
+    label: "Tipos de Veículo",
+    description: "Cadastro de tipos de veículo, cada tipo apontando para uma categoria fixa.",
+    path: "/cadastros/tipos-veiculo",
+    icon: "Car",
+    group: "tenant",
+    order: 548,
+    status: "implemented",
+    requiredPermissions: [],
+    requiredModules: ["master_data"],
+    tenantOnly: true,
+    relatedEndpoints: [
+      "GET /api/v1/vehicle-types",
+      "POST /api/v1/vehicle-types",
+      "GET /api/v1/vehicle-types/:vehicleTypeId",
+      "PATCH /api/v1/vehicle-types/:vehicleTypeId",
+    ],
+  },
+  {
     id: "registry.pois",
     label: "Pontos de Interesse",
     description: "Cadastro de pontos de interesse.",

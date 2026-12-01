@@ -118,6 +118,7 @@ export const CENSORED_TENANT_TABLES = [
   "users",
   "vehicle_telemetry_events",
   "vehicle_tracking_bindings",
+  "vehicle_types",
   "vehicles",
   "work_order_assignments",
   "work_order_attachments",
