@@ -41,14 +41,14 @@ export function toIntakeInspectionDto(inspection: IntakeInspection) {
 }
 
 // §2.8: allowlist sem file_url/storage_key/provider/checksum; o arquivo só sai pela rota autenticada.
-// vfd-013: só a foto `stored` tem link de download (é a única que a rota serve); a invalidada sai com `null`.
+// A prova invalidada continua acessível no histórico do console autenticado.
 export function toInspectionPhotoDto(photo: InspectionPhoto, processId: string) {
   return {
     id: photo.id,
     stage: photo.stage,
     position: photo.position,
     downloadPath:
-      photo.status === "stored"
+      (photo.status === "stored" || photo.status === "invalidated")
         ? `/api/v1/impound-processes/${encodeURIComponent(processId)}/inspection/photos/${encodeURIComponent(photo.id)}/download`
         : null,
     status: photo.status,

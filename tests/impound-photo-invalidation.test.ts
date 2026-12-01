@@ -171,6 +171,23 @@ test("rota de invalidação: RBAC, motivo obrigatório e isolamento entre organi
     assert.equal(okBody.data.status, "invalidated");
     assert.equal("storageKey" in okBody.data, false);
     assert.equal("fileUrl" in okBody.data, false);
+
+    // R669-S1: a prova invalidada continua consultável apenas no histórico autenticado.
+    const history = await fetch(`${baseUrl}${route}/history`, { headers: headers(seed.tenantA, seed.managerA, "manager") });
+    assert.equal(history.status, 200);
+    const historyBody = await history.json();
+    const entry = historyBody.find((photo: { id: string }) => photo.id === photoId);
+    assert.equal(entry.status, "invalidated");
+    assert.equal(entry.downloadPath, `${route}/${photoId}/download`);
+    const download = await fetch(`${baseUrl}${entry.downloadPath}`, { headers: headers(seed.tenantA, seed.managerA, "manager") });
+    assert.equal(download.status, 200);
+    assert.deepEqual(Buffer.from(await download.arrayBuffer()), JPEG_BYTES);
+    const foreignDownload = await fetch(`${baseUrl}${entry.downloadPath}`, { headers: headers(seed.tenantB, seed.managerB, "manager") });
+    assert.equal(foreignDownload.status, 404);
+    const anonymous = await fetch(`${baseUrl}${entry.downloadPath}`);
+    assert.ok([401, 403].includes(anonymous.status));
+    const portalPhoto = await createMemoryImpoundService().getInspectionPhotoAttachmentForPortal(seed.tenantA.id, seed.processId, photoId);
+    assert.equal(portalPhoto, undefined, "o portal público não ganha acesso às fotos invalidadas");
   });
 });
 

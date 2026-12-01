@@ -18,7 +18,7 @@ import {
 } from "../src/modules/impound/impound.service.js";
 import { toInspectionPhotoDto } from "../src/modules/impound/impound.intake.dto.js";
 import { ImpoundError, type ImpoundActorContext } from "../src/modules/impound/impound.types.js";
-import { HTML_BYTES, JPEG_BYTES, uploadFile } from "./helpers/upload-fixtures.js";
+import { HTML_BYTES, JPEG_BYTES, PDF_BYTES, uploadFile } from "./helpers/upload-fixtures.js";
 
 function actor(tenantId = randomUUID()): ImpoundActorContext {
   return {
@@ -91,6 +91,34 @@ test("upload verificado: scanner infectado rejeita e não persiste", async () =>
     (error: unknown) => error instanceof ImpoundError && error.statusCode === 422 && error.reason === "evidence_rejected",
   );
   assert.equal((await getMemoryImpoundRepositoryForTests().listInspectionPhotos(currentActor.tenantId, inspection.id)).length, 0);
+});
+
+test("R669-S2: PDF não substitui imagem obrigatória de entrada nem ativa a custódia", async () => {
+  const { service, currentActor, process } = await setup();
+  const repository = getMemoryImpoundRepositoryForTests();
+  repository.setProfileRequiredSetsForTests(currentActor.tenantId, process.profileId, ["FRONT"]);
+  await service.transition(currentActor, process.id, { to: "RECEPTION" });
+  await service.saveInspection(currentActor, process.id, {
+    bodywork_state: "Bom", paint_state: "Boa", tires_state: "Bons",
+    internal_objects: "Nenhum", missing_equipment: "Nenhum", signature_status: "ABSENT",
+  });
+  await assert.rejects(
+    () => service.addInspectionPhoto(currentActor, process.id, {
+      stage: "ENTRY", position: "FRONT", file: uploadFile(PDF_BYTES, "documento.pdf", "application/pdf"),
+    }),
+    (error: unknown) => error instanceof ImpoundError && error.statusCode === 415,
+    "documento não é foto da frente do veículo",
+  );
+  assert.deepEqual((await repository.getIntakeState(currentActor.tenantId, process.id))?.storedSets, []);
+  await assert.rejects(() => service.completeInspection(currentActor, process.id),
+    (error: unknown) => error instanceof ImpoundError && error.statusCode === 409);
+  await assert.rejects(() => service.transition(currentActor, process.id, { to: "ACTIVE_CUSTODY" }),
+    (error: unknown) => error instanceof ImpoundError && error.statusCode === 409);
+  await service.addInspectionPhoto(currentActor, process.id, {
+    stage: "ENTRY", position: "FRONT", file: uploadFile(JPEG_BYTES, "frente.jpg", "image/jpeg"),
+  });
+  await service.completeInspection(currentActor, process.id);
+  assert.equal((await service.transition(currentActor, process.id, { to: "ACTIVE_CUSTODY" })).status, "ACTIVE_CUSTODY");
 });
 
 test("etapa/posição: combinação inválida é recusada e foto de DOCUMENTS não satisfaz conjunto de ENTRY", async () => {

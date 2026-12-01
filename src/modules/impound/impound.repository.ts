@@ -97,7 +97,7 @@ export interface ImpoundRepository {
   listInspectionPhotosByProcess(tenantId: string, processId: string): Promise<readonly InspectionPhoto[]>;
   // Ω5P PR-17b — leitura ESTREITA do Attachment BRUTO de UMA foto (storage_key/provider) — SÓ chamada DEPOIS que
   // o opaqueRef do cliente já foi validado por HMAC. undefined = não encontrada/removida/fora do processo.
-  getInspectionPhotoAttachment(tenantId: string, processId: string, attachmentId: string): Promise<InspectionPhotoAttachment | undefined>;
+  getInspectionPhotoAttachment(tenantId: string, processId: string, attachmentId: string, includeInvalidated?: boolean): Promise<InspectionPhotoAttachment | undefined>;
   // vfd-013 — invalidação (nunca delete físico): marca status=invalidated + motivo/autor/data e encadeia
   // PHOTO_INVALIDATED. Histórico lista stored + invalidated (a foto invalidada NÃO some da trilha).
   invalidateInspectionPhoto(input: InvalidateInspectionPhotoInput): Promise<InvalidateInspectionPhotoResult>;
@@ -523,7 +523,7 @@ export class InMemoryImpoundRepository implements ImpoundRepository {
   }
 
   // Ω5P PR-17b — Attachment BRUTO de UMA foto — SÓ chamado pelo owner-portal DEPOIS do opaqueRef já validado.
-  async getInspectionPhotoAttachment(tenantId: string, processId: string, attachmentId: string): Promise<InspectionPhotoAttachment | undefined> {
+  async getInspectionPhotoAttachment(tenantId: string, processId: string, attachmentId: string, includeInvalidated?: boolean): Promise<InspectionPhotoAttachment | undefined> {
     const inspection = await this.findInspectionByProcess(tenantId, processId);
     if (!inspection) return undefined;
     const photo = this.photos.find(
@@ -531,7 +531,7 @@ export class InMemoryImpoundRepository implements ImpoundRepository {
         candidate.tenantId === tenantId &&
         candidate.inspectionId === inspection.id &&
         candidate.id === attachmentId &&
-        candidate.status === "stored",
+        (candidate.status === "stored" || (includeInvalidated === true && candidate.status === "invalidated")),
     );
     if (!photo) return undefined;
     return {

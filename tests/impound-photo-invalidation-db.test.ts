@@ -19,7 +19,7 @@ import { JPEG_BYTES, uploadFile } from "./helpers/upload-fixtures.js";
 // `attachments_status_check` recusava o estado `invalidated`, e toda invalidação falhava em produção. Aqui o
 // repositório Prisma e o serviço de verdade invalidam uma foto, e o teste fica VERMELHO se a foto for apagada
 // (física ou logicamente), se continuar contando para a ativação da custódia, se aparecer na galeria principal,
-// se motivo/autor/data faltarem no histórico, se a cadeia de hash quebrar ou se o link de download sobreviver.
+// se motivo/autor/data faltarem no histórico, se a cadeia de hash quebrar ou se a prova ficar inacessível.
 // Dado sintético; teardown escopado por organização criada aqui (nunca mass-delete).
 
 const connectionString = process.env.DATABASE_URL;
@@ -85,14 +85,16 @@ if (!connectionString) {
       assert.equal(inHistory.invalidatedBy, actor.userId);
       assert.ok(inHistory.invalidatedAt instanceof Date && !Number.isNaN(inHistory.invalidatedAt.getTime()));
 
-      // Link de download escondido para a invalidada, e a rota de download responde 404.
+      // R669-S1: a prova segue acessível no histórico autenticado, com os mesmos bytes.
       const historyDto = toInspectionPhotoHistoryDto(inHistory, processId);
-      assert.equal(historyDto.downloadPath, null, "foto invalidada não expõe link de download");
+      assert.equal(historyDto.downloadPath, `/api/v1/impound-processes/${processId}/inspection/photos/${photo.id}/download`);
       assert.equal(historyDto.invalidatedReason, reason);
-      await assert.rejects(
-        () => service.getInspectionPhotoDownload(actor, processId, photo.id),
-        (error: unknown) => error instanceof ImpoundError && error.statusCode === 404 && error.reason === "photo_not_found",
-      );
+      const download = await service.getInspectionPhotoDownload(actor, processId, photo.id);
+      const chunks: Buffer[] = [];
+      if (Buffer.isBuffer(download.body)) chunks.push(download.body);
+      else for await (const chunk of download.body) chunks.push(Buffer.from(chunk));
+      assert.deepEqual(Buffer.concat(chunks), JPEG_BYTES);
+      assert.equal(await service.getInspectionPhotoAttachmentForPortal(actor.tenantId, processId, photo.id), undefined);
 
       // Trilha append-only: o upload continua provado e a invalidação entra encadeada, com motivo e autor.
       const events = await service.listEvents(actor, processId);

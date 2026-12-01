@@ -678,7 +678,7 @@ export class PrismaImpoundRepository implements ImpoundRepository {
   }
 
   // Ω5P PR-17b — Attachment BRUTO de UMA foto — SÓ chamado pelo owner-portal DEPOIS do opaqueRef já validado.
-  async getInspectionPhotoAttachment(tenantId: string, processId: string, attachmentId: string): Promise<InspectionPhotoAttachment | undefined> {
+  async getInspectionPhotoAttachment(tenantId: string, processId: string, attachmentId: string, includeInvalidated?: boolean): Promise<InspectionPhotoAttachment | undefined> {
     const inspection = await this.findInspectionByProcess(tenantId, processId);
     if (!inspection) return undefined;
     const row = await this.client.attachment.findFirst({
@@ -687,7 +687,7 @@ export class PrismaImpoundRepository implements ImpoundRepository {
         id: attachmentId,
         entity_type: "impound_intake_inspection",
         entity_id: inspection.id,
-        status: "stored",
+        status: includeInvalidated === true ? { in: ["stored", "invalidated"] } : "stored",
         deleted_at: null,
       },
     });
@@ -944,8 +944,8 @@ export class RlsPrismaImpoundRepository implements ImpoundRepository {
     return withTenantRls(this.prismaClient, tenantId, (tx) => new PrismaImpoundRepository(tx).listInspectionPhotosByProcess(tenantId, processId));
   }
 
-  getInspectionPhotoAttachment(tenantId: string, processId: string, attachmentId: string): Promise<InspectionPhotoAttachment | undefined> {
-    return withTenantRls(this.prismaClient, tenantId, (tx) => new PrismaImpoundRepository(tx).getInspectionPhotoAttachment(tenantId, processId, attachmentId));
+  getInspectionPhotoAttachment(tenantId: string, processId: string, attachmentId: string, includeInvalidated?: boolean): Promise<InspectionPhotoAttachment | undefined> {
+    return withTenantRls(this.prismaClient, tenantId, (tx) => new PrismaImpoundRepository(tx).getInspectionPhotoAttachment(tenantId, processId, attachmentId, includeInvalidated));
   }
 
   invalidateInspectionPhoto(input: InvalidateInspectionPhotoInput): Promise<InvalidateInspectionPhotoResult> {

@@ -459,7 +459,9 @@ export class ImpoundService {
       via: "V7",
       buffer: upload.file.buffer,
       declaredMimeType: upload.file.mimeType,
-      allowedMimeTypes: readChecklistStorageConfig().allowedMimeTypes,
+      allowedMimeTypes: readChecklistStorageConfig().allowedMimeTypes.filter(
+        (mime) => stage !== "ENTRY" || mime.startsWith("image/"),
+      ),
       scan: {
         tenantId: actor.tenantId,
         evidenceId: inspection.id,
@@ -509,6 +511,7 @@ export class ImpoundService {
       actor.tenantId,
       process.id,
       parseRequiredUuid(attachmentId, "attachmentId"),
+      true, // Console autenticado: inclui a prova invalidada do histórico. Portal mantém stored-only.
     );
     if (!attachment) {
       throw new ImpoundError(404, "IMPOUND_PHOTO_NOT_FOUND", "photo_not_found", "Inspection photo was not found.");
