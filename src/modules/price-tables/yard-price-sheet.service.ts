@@ -1,4 +1,5 @@
 import { env } from "../../config/env.js";
+import { memoryYardExists } from "../yard/yard.service.js";
 import { InMemoryYardPriceSheetRepository, type YardPriceSheetRepository } from "./yard-price-sheet.repository.js";
 import type {
   ListYardPriceSheetResult,
@@ -8,6 +9,7 @@ import type {
 } from "./yard-price-sheet.types.js";
 import { YardPriceSheetError } from "./yard-price-sheet.types.js";
 import {
+  assertPercentWithinBounds,
   parseItemName,
   parseLimit,
   parseOffset,
@@ -60,12 +62,13 @@ export class YardPriceSheetService {
 
   async createItem(actor: YardPriceSheetActorContext, sheetId: string, body: RawRecord): Promise<YardPriceSheetItem> {
     const sheet = await this.findSheet(actor, sheetId);
+    const pricingMode = parsePricingMode(body.pricing_mode ?? body.pricingMode);
     return this.repository.createItem({
       tenantId: actor.tenantId,
       yardPriceSheetId: sheet.id,
       name: parseItemName(body.name),
-      pricingMode: parsePricingMode(body.pricing_mode ?? body.pricingMode),
-      value: parseSheetItemValue(body.value),
+      pricingMode,
+      value: parseSheetItemValue(body.value, pricingMode),
       createdBy: actor.userId,
       updatedBy: actor.userId,
     });
@@ -76,12 +79,18 @@ export class YardPriceSheetService {
     if (!current) {
       throw new YardPriceSheetError(404, "YARD_PRICE_SHEET_ITEM_NOT_FOUND", "not_found", "Yard price sheet item was not found.");
     }
+    const name = parseOptionalItemName(body.name);
+    const pricingMode = parseOptionalPricingMode(body.pricing_mode ?? body.pricingMode);
+    // O teto do percentual vale para o estado FINAL do item: trocar só o modo para PERCENT confere o valor gravado.
+    const effectiveMode = pricingMode ?? current.pricingMode;
+    const value = parseOptionalSheetItemValue(body.value, effectiveMode);
+    assertPercentWithinBounds(value ?? current.value, effectiveMode);
     const updated = await this.repository.updateItem({
       tenantId: actor.tenantId,
       itemId: current.id,
-      name: parseOptionalItemName(body.name),
-      pricingMode: parseOptionalPricingMode(body.pricing_mode ?? body.pricingMode),
-      value: parseOptionalSheetItemValue(body.value),
+      name,
+      pricingMode,
+      value,
       updatedBy: actor.userId,
     });
     if (!updated) {
@@ -99,7 +108,7 @@ export class YardPriceSheetService {
   }
 }
 
-const memoryRepository = new InMemoryYardPriceSheetRepository();
+const memoryRepository = new InMemoryYardPriceSheetRepository(memoryYardExists);
 let defaultServicePromise: Promise<YardPriceSheetService> | undefined;
 
 export function createMemoryYardPriceSheetService(): YardPriceSheetService {

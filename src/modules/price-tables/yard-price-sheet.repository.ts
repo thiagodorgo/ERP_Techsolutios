@@ -22,11 +22,21 @@ export interface YardPriceSheetRepository {
   reset?(): void;
 }
 
+/** Confere se o pátio existe NA organização (o papel da FK composta (tenant_id, yard_id) no Postgres). */
+export type YardExistsLookup = (tenantId: string, yardId: string) => Promise<boolean>;
+
 export class InMemoryYardPriceSheetRepository implements YardPriceSheetRepository {
   private readonly sheets = new Map<string, YardPriceSheet>();
   private readonly items = new Map<string, YardPriceSheetItem>();
 
+  // B-LEG-M01-10 (achado 3) — paridade com o Postgres: lá a FK composta recusa planilha com pátio de outra
+  // organização (400 invalid_yard_reference); aqui a mesma recusa vem do lookup do pátio na memória.
+  constructor(private readonly yardExists?: YardExistsLookup) {}
+
   async createSheet(input: CreateYardPriceSheetInput): Promise<YardPriceSheet> {
+    if (this.yardExists && !(await this.yardExists(input.tenantId, input.yardId))) {
+      throw new YardPriceSheetError(400, "YARD_PRICE_SHEET_INVALID", "invalid_yard_reference", "The referenced yard does not exist for this tenant.");
+    }
     if (this.hasSheetKey(input.tenantId, input.yardId, input.vehicleCategory)) {
       throw new YardPriceSheetError(409, "YARD_PRICE_SHEET_CONFLICT", "duplicate_sheet", "A price sheet already exists for this yard and vehicle category.");
     }

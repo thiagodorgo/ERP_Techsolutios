@@ -30,10 +30,11 @@ export function parseItemName(value: unknown): string {
   return assertNonEmptyString(value, "name", 160);
 }
 
+// PATCH: campo AUSENTE (undefined) mantém; campo PRESENTE e inválido ("" ou tipo errado) responde 400 — nunca
+// 200 ignorando a alteração em silêncio (achado 2 da 2ª revisão do PR #666).
 export function parseOptionalItemName(value: unknown): string | undefined {
-  const normalized = optionalString(value);
-  if (normalized === undefined) return undefined;
-  return parseItemName(normalized);
+  if (value === undefined) return undefined;
+  return parseItemName(value);
 }
 
 export function parsePricingMode(value: unknown): PricingMode {
@@ -45,25 +46,56 @@ export function parsePricingMode(value: unknown): PricingMode {
 }
 
 export function parseOptionalPricingMode(value: unknown): PricingMode | undefined {
-  const normalized = optionalString(value);
-  if (normalized === undefined) return undefined;
-  return parsePricingMode(normalized);
+  if (value === undefined) return undefined;
+  return parsePricingMode(value);
 }
 
-export function parseSheetItemValue(value: unknown): number {
-  if (value === undefined || value === null || value === "") {
+// Teto da coluna `value` DECIMAL(12,2): 10 dígitos inteiros e 2 decimais. Acima disso o Postgres recusa (P2020) e a
+// memória aceitava — a validação vive aqui para os dois caminhos responderem o mesmo 400.
+export const SHEET_ITEM_VALUE_MAX = 9_999_999_999.99;
+export const SHEET_ITEM_PERCENT_MAX = 100;
+
+function invalidValue(message: string): YardPriceSheetError {
+  return new YardPriceSheetError(400, "YARD_PRICE_SHEET_INVALID", "invalid_value", message);
+}
+
+// B-LEG-M01-10 (achado 1, dinheiro) — o valor é número JSON ou texto numérico com ponto decimal. Recusa com 400:
+// ausente/vazio/só espaço (required_field), booleano, objeto, NaN/Infinito, negativo, mais de 2 casas decimais
+// (a coluna arredondaria em silêncio) e acima do teto da coluna. O percentual (PERCENT) vai de 0 a 100.
+export function parseSheetItemValue(value: unknown, pricingMode?: PricingMode): number {
+  if (value === undefined || value === null || (typeof value === "string" && value.trim() === "")) {
     throw new YardPriceSheetError(400, "YARD_PRICE_SHEET_INVALID", "required_field", "value is required.");
   }
-  const parsed = typeof value === "number" ? value : Number(value);
-  if (!Number.isFinite(parsed) || parsed < 0) {
-    throw new YardPriceSheetError(400, "YARD_PRICE_SHEET_INVALID", "invalid_value", "value must be a number greater than or equal to zero.");
+  let parsed: number;
+  if (typeof value === "number") {
+    parsed = value;
+  } else if (typeof value === "string" && /^[+-]?(\d+(\.\d*)?|\.\d+)$/.test(value.trim())) {
+    parsed = Number(value.trim());
+  } else {
+    throw invalidValue("value must be a number.");
   }
+  if (!Number.isFinite(parsed) || parsed < 0) {
+    throw invalidValue("value must be a number greater than or equal to zero.");
+  }
+  if (Math.abs(parsed * 100 - Math.round(parsed * 100)) > 1e-6) {
+    throw invalidValue("value must have at most 2 decimal places.");
+  }
+  if (parsed > SHEET_ITEM_VALUE_MAX) {
+    throw invalidValue(`value must be at most ${SHEET_ITEM_VALUE_MAX}.`);
+  }
+  assertPercentWithinBounds(parsed, pricingMode);
   return parsed;
 }
 
-export function parseOptionalSheetItemValue(value: unknown): number | undefined {
-  if (value === undefined || value === null || value === "") return undefined;
-  return parseSheetItemValue(value);
+export function assertPercentWithinBounds(value: number, pricingMode: PricingMode | undefined): void {
+  if (pricingMode === "PERCENT" && value > SHEET_ITEM_PERCENT_MAX) {
+    throw invalidValue(`value must be between 0 and ${SHEET_ITEM_PERCENT_MAX} when pricingMode is PERCENT.`);
+  }
+}
+
+export function parseOptionalSheetItemValue(value: unknown, pricingMode?: PricingMode): number | undefined {
+  if (value === undefined) return undefined;
+  return parseSheetItemValue(value, pricingMode);
 }
 
 export function parseRequiredUuid(value: unknown, field: string): string {

@@ -33,8 +33,15 @@ const SPOT_STATUS_LABELS: Record<SpotStatus, string> = {
 // (leitura com permissão; a movimentação é M05).
 // B-LEG-M01-10 (A5, fail-closed): dados bancários e CPF do responsável só saem quando o chamador tem a
 // permissão de gerenciar pátios (yard:create/update). O default é OMITIR — quem esquece o flag não vaza.
+// B-LEG-M01-10 (achado 5) — `document` aceita CPF (pessoa física, 11 dígitos) ou CNPJ (14). CPF é dado pessoal e
+// segue a MESMA regra do A5: só sai para quem gerencia pátios. CNPJ é dado público da empresa e sai para yard:read.
+export function isPersonalDocument(document: string | undefined): boolean {
+  return typeof document === "string" && document.replace(/\D/g, "").length === 11;
+}
+
 export function toYardDto(yard: Yard, options?: { readonly includeSensitive?: boolean }) {
   const includeSensitive = options?.includeSensitive === true;
+  const documentIsPersonal = isPersonalDocument(yard.document);
   const dto = {
     id: yard.id,
     branchId: yard.branchId ?? null,
@@ -43,7 +50,7 @@ export function toYardDto(yard: Yard, options?: { readonly includeSensitive?: bo
     capacityHint: yard.capacityHint ?? null,
     timezone: yard.timezone,
     active: yard.active,
-    document: yard.document ?? null,
+    ...(documentIsPersonal ? {} : { document: yard.document ?? null }),
     legalName: yard.legalName ?? null,
     tradeName: yard.tradeName ?? null,
     cityIbgeCode: yard.cityIbgeCode ?? null,
@@ -68,6 +75,7 @@ export function toYardDto(yard: Yard, options?: { readonly includeSensitive?: bo
   };
   if (includeSensitive) {
     Object.assign(dto, {
+      ...(documentIsPersonal ? { document: yard.document ?? null } : {}),
       managerDocument: yard.managerDocument ?? null,
       bankCode: yard.bankCode ?? null,
       bankAgency: yard.bankAgency ?? null,

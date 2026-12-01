@@ -219,6 +219,9 @@ export type YardFormDraft = {
   readonly bankAccountType: string;
   readonly latitude: string;
   readonly longitude: string;
+  /** Vínculos opcionais (ausentes no rascunho = o formulário não os mostrou; nunca viram `null`). */
+  readonly policeStationId?: string;
+  readonly financialAccountId?: string;
 };
 
 export type YardFieldError = {

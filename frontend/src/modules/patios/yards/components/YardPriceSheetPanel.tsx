@@ -2,12 +2,28 @@ import { Plus } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
 
 import { Alert, Button, Card, EmptyState, Input, Select, Skeleton } from "../../../../components/ui";
+import { parseDecimalBr, validateSheetItemValue } from "../yards.adapter";
 import { listYardPriceSheetItems, listYardPriceSheets, createYardPriceSheet, createYardPriceSheetItem, updateYardPriceSheetItem } from "../yards.service";
 import type { YardPriceSheet, YardPriceSheetItem, YardsApiContext } from "../yards.types";
 
 const rowStyle = { display: "flex", alignItems: "center", gap: 8, padding: "6px 0", borderBottom: "1px solid #E2E8F0", flexWrap: "wrap" as const };
 
-export function YardPriceSheetPanel({ yardId, context, canCreate, canUpdate }: { readonly yardId: string; readonly context: YardsApiContext; readonly canCreate: boolean; readonly canUpdate: boolean }) {
+// B-LEG-M01-10 (achado 4) — a planilha é do módulo de planilhas/tarifas: a tela molda pelas permissões
+// price_tables:read|create|update (as mesmas que o backend exige), nunca pelas do pátio. Criar planilha e criar
+// item pedem `create`; trocar o modo de um item pede `update`.
+export function YardPriceSheetPanel({
+  yardId,
+  context,
+  canRead,
+  canCreate,
+  canUpdate,
+}: {
+  readonly yardId: string;
+  readonly context: YardsApiContext;
+  readonly canRead: boolean;
+  readonly canCreate: boolean;
+  readonly canUpdate: boolean;
+}) {
   const [sheets, setSheets] = useState<YardPriceSheet[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -15,7 +31,10 @@ export function YardPriceSheetPanel({ yardId, context, canCreate, canUpdate }: {
   const [creating, setCreating] = useState(false);
 
   const load = useCallback(async () => {
-    if (!yardId) return;
+    if (!yardId || !canRead) {
+      setLoading(false);
+      return;
+    }
     setLoading(true);
     setError(null);
     try {
@@ -26,7 +45,7 @@ export function YardPriceSheetPanel({ yardId, context, canCreate, canUpdate }: {
     } finally {
       setLoading(false);
     }
-  }, [context, yardId]);
+  }, [canRead, context, yardId]);
 
   useEffect(() => {
     void load();
@@ -50,6 +69,13 @@ export function YardPriceSheetPanel({ yardId, context, canCreate, canUpdate }: {
     }
   }
 
+  if (!canRead) {
+    return (
+      <Card title="Planilha de custos do pátio">
+        <p style={{ color: "#64748B", fontSize: 13, margin: 0 }}>Seu perfil não tem acesso à planilha de custos.</p>
+      </Card>
+    );
+  }
   if (loading) return <Skeleton lines={3} />;
   if (error && sheets.length === 0) {
     return (
@@ -82,7 +108,7 @@ export function YardPriceSheetPanel({ yardId, context, canCreate, canUpdate }: {
       ) : (
         <div>
           {sheets.map((sheet) => (
-            <SheetRow key={sheet.id} sheet={sheet} context={context} canUpdate={canUpdate} />
+            <SheetRow key={sheet.id} sheet={sheet} context={context} canCreate={canCreate} canUpdate={canUpdate} />
           ))}
         </div>
       )}
@@ -90,7 +116,7 @@ export function YardPriceSheetPanel({ yardId, context, canCreate, canUpdate }: {
   );
 }
 
-function SheetRow({ sheet, context, canUpdate }: { readonly sheet: YardPriceSheet; readonly context: YardsApiContext; readonly canUpdate: boolean }) {
+function SheetRow({ sheet, context, canCreate, canUpdate }: { readonly sheet: YardPriceSheet; readonly context: YardsApiContext; readonly canCreate: boolean; readonly canUpdate: boolean }) {
   const [items, setItems] = useState<YardPriceSheetItem[]>([]);
   const [loadingItems, setLoadingItems] = useState(false);
   const [name, setName] = useState("");
@@ -117,10 +143,18 @@ function SheetRow({ sheet, context, canUpdate }: { readonly sheet: YardPriceShee
 
   async function addItem() {
     if (!name.trim() || !value.trim()) return;
+    // B-LEG-M01-10 (achado 1) — o campo aceita o formato brasileiro ("120,50"); converte ANTES de enviar e
+    // valida com as mesmas regras do servidor. `Number("120,50")` era NaN e virava 400 "value is required".
+    const invalid = validateSheetItemValue(value, mode);
+    const parsed = parseDecimalBr(value);
+    if (invalid || parsed === null) {
+      setLocalError(invalid ?? "Valor inválido.");
+      return;
+    }
     setBusy(true);
     setLocalError(null);
     try {
-      const created = await createYardPriceSheetItem(context, sheet.id, { name: name.trim(), pricingMode: mode, value: Number(value) });
+      const created = await createYardPriceSheetItem(context, sheet.id, { name: name.trim(), pricingMode: mode, value: parsed });
       if (created) {
         setItems((current) => [...current, created]);
         setName("");
@@ -136,11 +170,17 @@ function SheetRow({ sheet, context, canUpdate }: { readonly sheet: YardPriceShee
   async function toggleMode(item: YardPriceSheetItem) {
     if (!canUpdate) return;
     const next = item.pricingMode === "VALUE" ? "PERCENT" : "VALUE";
+    if (next === "PERCENT" && Number(item.value) > 100) {
+      setLocalError(`"${item.name}" vale mais de 100 — ajuste o valor antes de passar para percentual.`);
+      return;
+    }
+    setLocalError(null);
     try {
       const updated = await updateYardPriceSheetItem(context, item.id, { pricingMode: next });
       if (updated) setItems((current) => current.map((candidate) => (candidate.id === item.id ? updated : candidate)));
-    } catch {
-      /* mantém o valor anterior; backend é a autoridade */
+    } catch (err) {
+      // Mantém o valor anterior (o backend é a autoridade) e diz o motivo.
+      setLocalError(err instanceof Error ? err.message : "Não foi possível trocar o modo do item.");
     }
   }
 
@@ -172,7 +212,7 @@ function SheetRow({ sheet, context, canUpdate }: { readonly sheet: YardPriceShee
         </div>
       )}
 
-      {canUpdate ? (
+      {canCreate ? (
         <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
           <Input label="Item" value={name} onChange={(event) => setName(event.target.value)} maxLength={160} placeholder="Ex.: Diária" />
           <Select label="Modo" value={mode} onChange={(event) => setMode(event.target.value as "VALUE" | "PERCENT")}>

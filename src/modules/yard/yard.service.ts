@@ -83,7 +83,7 @@ export class YardService {
       phone: parseOptionalPhone(body.phone),
       email: parseOptionalEmail(body.email),
       managerName: parseOptionalText(body.manager_name ?? body.managerName, "managerName", 160),
-      managerDocument: parseOptionalDocument(body.manager_document ?? body.managerDocument),
+      managerDocument: parseOptionalDocument(body.manager_document ?? body.managerDocument, "managerDocument"),
       bankCode: parseOptionalText(body.bank_code ?? body.bankCode, "bankCode", 20),
       bankAgency: parseOptionalText(body.bank_agency ?? body.bankAgency, "bankAgency", 20),
       bankAgencyDigit: parseOptionalText(body.bank_agency_digit ?? body.bankAgencyDigit, "bankAgencyDigit", 10),
@@ -139,7 +139,7 @@ export class YardService {
       phone: parseNullableText(body.phone, parseOptionalPhone),
       email: parseNullableText(body.email, parseOptionalEmail),
       managerName: parseNullableText(body.manager_name ?? body.managerName, (value) => parseOptionalText(value, "managerName", 160)),
-      managerDocument: parseNullableText(body.manager_document ?? body.managerDocument, parseOptionalDocument),
+      managerDocument: parseNullableText(body.manager_document ?? body.managerDocument, (value) => parseOptionalDocument(value, "managerDocument")),
       bankCode: parseNullableText(body.bank_code ?? body.bankCode, (value) => parseOptionalText(value, "bankCode", 20)),
       bankAgency: parseNullableText(body.bank_agency ?? body.bankAgency, (value) => parseOptionalText(value, "bankAgency", 20)),
       bankAgencyDigit: parseNullableText(body.bank_agency_digit ?? body.bankAgencyDigit, (value) => parseOptionalText(value, "bankAgencyDigit", 10)),
@@ -283,7 +283,8 @@ export class YardService {
   }
 }
 
-// B-LEG-M01-10 — PATCH com null explícito LIMPA o campo (undefined = mantém). String e número opcionais.
+// B-LEG-M01-10 — PATCH com null explícito (ou texto vazio) LIMPA o campo; undefined mantém. Tipo errado NÃO limpa:
+// o parser lança 400 invalid_type antes de chegar aqui (achado 2 da 2ª revisão do PR #666).
 function parseNullableText<T>(value: unknown, parse: (value: unknown) => T | undefined): T | null | undefined {
   if (value === undefined) return undefined;
   if (value === null || value === "") return null;
@@ -338,6 +339,11 @@ export function createMemoryYardService(): YardService {
 
 export function createMemoryOccupancyService(): OccupancyService {
   return new OccupancyService(memoryRepository);
+}
+
+/** Existência do pátio na organização, no repositório em memória (usado pela planilha de custos em memória). */
+export async function memoryYardExists(tenantId: string, yardId: string): Promise<boolean> {
+  return Boolean(await memoryRepository.findYardById(tenantId, yardId));
 }
 
 export function getMemoryYardRepositoryForTests(): InMemoryYardRepository {

@@ -6,6 +6,8 @@ import { ApiError } from "../../../../services/api/client";
 import { buildYardUpdatePatch, validateYard } from "../yards.adapter";
 import { createYard, updateYard } from "../yards.service";
 import type { YardCreatePayload, YardField, YardFormDraft, YardItem, YardsApiContext } from "../yards.types";
+import { useYardLinkOptions, type YardLinkOption } from "../useYardLinkOptions";
+import { TIMEZONE_OPTIONS } from "./aparencias/patiosAparencias.shared";
 
 const DEFAULT_TIMEZONE = "America/Sao_Paulo";
 
@@ -37,11 +39,14 @@ const FIELD_ID: Record<string, string> = {
   bankAccountType: "yard-field-bank-account-type",
   latitude: "yard-field-latitude",
   longitude: "yard-field-longitude",
+  policeStationId: "yard-field-police-station",
+  financialAccountId: "yard-field-financial-account",
 };
 
 const gridStyle: CSSProperties = { display: "grid", gridTemplateColumns: "repeat(2, minmax(0, 1fr))", gap: "var(--space-12)" };
 const fullWidth: CSSProperties = { gridColumn: "1 / -1" };
 const sectionStyle: CSSProperties = { gridColumn: "1 / -1", marginTop: "var(--space-8)", fontSize: "var(--text-sm)", fontWeight: 700, color: "#334155" };
+const helperStyle: CSSProperties = { display: "block", marginTop: 4, color: "var(--text-secondary)", fontSize: "var(--text-xs)" };
 const footerStyle: CSSProperties = { display: "flex", justifyContent: "flex-end", gap: "var(--space-8)", marginTop: "var(--space-16)" };
 
 function textOrEmpty(value: string | null | undefined): string {
@@ -88,6 +93,9 @@ export function YardFormModal({
   const [bankAccountType, setBankAccountType] = useState(textOrEmpty(yard?.bankAccountType));
   const [latitude, setLatitude] = useState(yard?.latitude != null ? String(yard.latitude) : "");
   const [longitude, setLongitude] = useState(yard?.longitude != null ? String(yard.longitude) : "");
+  const [policeStationId, setPoliceStationId] = useState(textOrEmpty(yard?.policeStationId));
+  const [financialAccountId, setFinancialAccountId] = useState(textOrEmpty(yard?.financialAccountId));
+  const links = useYardLinkOptions(context, true);
   const [fieldErrors, setFieldErrors] = useState<Partial<Record<YardField, string>>>({});
   const [serverError, setServerError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
@@ -129,6 +137,8 @@ export function YardFormModal({
       bankAccountType: optional(bankAccountType),
       latitude: optionalNumber(latitude),
       longitude: optionalNumber(longitude),
+      policeStationId: optional(policeStationId),
+      financialAccountId: optional(financialAccountId),
     };
   }
 
@@ -179,6 +189,8 @@ export function YardFormModal({
           bankAccountType,
           latitude,
           longitude,
+          policeStationId,
+          financialAccountId,
         };
         const updated = await updateYard(context, yard.id, buildYardUpdatePatch(yard, draft));
         onSaved(updated ?? undefined);
@@ -213,7 +225,23 @@ export function YardFormModal({
           <div style={fullWidth}>
             <Field id={FIELD_ID.address} label="Endereço" required value={address} onChange={setAddress} error={fieldErrors.address} maxLength={240} autoComplete="off" helper="Ex.: Av. das Indústrias, 1000" />
           </div>
-          <Field id={FIELD_ID.timezone} label="Fuso horário" value={timezone} onChange={setTimezone} error={fieldErrors.timezone} maxLength={64} autoComplete="off" helper="Base do cálculo de diárias. Ex.: America/Sao_Paulo" />
+          <div>
+            {/* V2 — o fuso aparece pelo nome (ex.: "Brasília (UTC−3)"); o identificador técnico fica só no valor. */}
+            <Select id={FIELD_ID.timezone} label="Fuso horário" value={timezone} onChange={(event) => setTimezone(event.target.value)}>
+              {TIMEZONE_OPTIONS.some((option) => option.value === timezone) ? null : <option value={timezone}>{timezone}</option>}
+              {TIMEZONE_OPTIONS.map((option) => (
+                <option key={option.value} value={option.value}>
+                  {option.label}
+                </option>
+              ))}
+            </Select>
+            <small style={helperStyle}>Base do cálculo de diárias.</small>
+            {fieldErrors.timezone ? (
+              <small className="form-error" id={`${FIELD_ID.timezone}-error`}>
+                {fieldErrors.timezone}
+              </small>
+            ) : null}
+          </div>
           <Field id={FIELD_ID.capacityHint} label="Capacidade prevista" value={capacityHint} onChange={setCapacityHint} error={fieldErrors.capacityHint} maxLength={7} inputMode="numeric" helper="Referência (a capacidade real é a soma das vagas)." />
 
           <div style={sectionStyle}>Dados fiscais</div>
@@ -260,6 +288,26 @@ export function YardFormModal({
               </small>
             ) : null}
           </div>
+
+          <div style={sectionStyle}>Vínculos</div>
+          <LinkSelect
+            id={FIELD_ID.policeStationId}
+            label="Delegacia de referência"
+            helper="Cadastrada em Pontos de interesse."
+            value={policeStationId}
+            onChange={setPoliceStationId}
+            options={links.policeStations}
+            loading={links.loading}
+          />
+          <LinkSelect
+            id={FIELD_ID.financialAccountId}
+            label="Caixa (conta financeira)"
+            helper="Conta que recebe os valores do pátio."
+            value={financialAccountId}
+            onChange={setFinancialAccountId}
+            options={links.financialAccounts}
+            loading={links.loading}
+          />
 
           <div style={sectionStyle}>Coordenadas</div>
           <Field id={FIELD_ID.latitude} label="Latitude" value={latitude} onChange={setLatitude} error={fieldErrors.latitude} maxLength={12} inputMode="decimal" autoComplete="off" helper="Entre -90 e 90." />
@@ -329,6 +377,40 @@ function Field({
           {error}
         </small>
       ) : null}
+    </div>
+  );
+}
+
+function LinkSelect({
+  id,
+  label,
+  helper,
+  value,
+  onChange,
+  options,
+  loading,
+}: {
+  readonly id: string;
+  readonly label: string;
+  readonly helper: string;
+  readonly value: string;
+  readonly onChange: (value: string) => void;
+  readonly options: readonly YardLinkOption[];
+  readonly loading: boolean;
+}) {
+  const known = !value || options.some((option) => option.id === value);
+  return (
+    <div>
+      <Select id={id} label={label} value={value} onChange={(event) => onChange(event.target.value)}>
+        <option value="">Nenhum</option>
+        {known ? null : <option value={value}>Vínculo atual</option>}
+        {options.map((option) => (
+          <option key={option.id} value={option.id}>
+            {option.label}
+          </option>
+        ))}
+      </Select>
+      <small style={helperStyle}>{loading ? "Carregando opções…" : helper}</small>
     </div>
   );
 }

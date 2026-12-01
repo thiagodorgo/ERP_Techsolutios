@@ -176,10 +176,21 @@ export function parseOptionalSearch(value: unknown): string | undefined {
   return search.slice(0, 120);
 }
 
+// B-LEG-M01-10 (achado 2, perda de dado) — campo de TEXTO só aceita texto. Ausente ou null → undefined; texto →
+// aparado (vazio → undefined); qualquer outro tipo (número, booleano, objeto) → 400 invalid_type. Antes, o número
+// virava `undefined` e o PATCH o traduzia para `null`, APAGANDO o dado gravado com resposta 200.
+export function readTextInput(value: unknown, field: string): string | undefined {
+  if (value === undefined || value === null) return undefined;
+  if (typeof value !== "string") {
+    throw new YardError(400, "YARD_INVALID", "invalid_type", `${field} must be a string.`);
+  }
+  return value.trim() || undefined;
+}
+
 // B-LEG-M01-10 — validação dos campos fiscais/bancários/contato do cadastro de pátios (paridade CadPatios.php).
 // CPF/CNPJ com dígitos verificadores; CEP 8 dígitos; telefone só números com DDD; UF 2 letras; código IBGE 7 dígitos.
-export function parseOptionalDocument(value: unknown): string | undefined {
-  const normalized = optionalString(value);
+export function parseOptionalDocument(value: unknown, field = "document"): string | undefined {
+  const normalized = readTextInput(value, field);
   if (normalized === undefined) return undefined;
   const digits = normalized.replace(/\D/g, "");
   if (digits.length === 11) {
@@ -194,7 +205,7 @@ export function parseOptionalDocument(value: unknown): string | undefined {
 }
 
 export function parseOptionalZipCode(value: unknown): string | undefined {
-  const normalized = optionalString(value);
+  const normalized = readTextInput(value, "zipCode");
   if (normalized === undefined) return undefined;
   const digits = normalized.replace(/\D/g, "");
   if (!/^\d{8}$/.test(digits)) {
@@ -204,7 +215,7 @@ export function parseOptionalZipCode(value: unknown): string | undefined {
 }
 
 export function parseOptionalPhone(value: unknown): string | undefined {
-  const normalized = optionalString(value);
+  const normalized = readTextInput(value, "phone");
   if (normalized === undefined) return undefined;
   const digits = normalized.replace(/\D/g, "");
   if (!/^\d{10,11}$/.test(digits)) {
@@ -214,7 +225,7 @@ export function parseOptionalPhone(value: unknown): string | undefined {
 }
 
 export function parseOptionalEmail(value: unknown): string | undefined {
-  const normalized = optionalString(value);
+  const normalized = readTextInput(value, "email");
   if (normalized === undefined) return undefined;
   if (normalized.length > 254 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(normalized)) {
     throw new YardError(400, "YARD_INVALID", "invalid_email", "email must be a valid e-mail address.");
@@ -223,7 +234,7 @@ export function parseOptionalEmail(value: unknown): string | undefined {
 }
 
 export function parseOptionalUf(value: unknown): string | undefined {
-  const normalized = optionalString(value);
+  const normalized = readTextInput(value, "addressState");
   if (normalized === undefined) return undefined;
   const uf = normalized.toUpperCase();
   if (!/^[A-Z]{2}$/.test(uf)) {
@@ -233,7 +244,7 @@ export function parseOptionalUf(value: unknown): string | undefined {
 }
 
 export function parseOptionalCityIbgeCode(value: unknown): string | undefined {
-  const normalized = optionalString(value);
+  const normalized = readTextInput(value, "cityIbgeCode");
   if (normalized === undefined) return undefined;
   const digits = normalized.replace(/\D/g, "");
   if (!/^\d{7}$/.test(digits)) {
@@ -246,7 +257,7 @@ export const BANK_ACCOUNT_TYPES = ["CONTA_CORRENTE", "CONTA_POUPANCA"] as const;
 export type BankAccountType = (typeof BANK_ACCOUNT_TYPES)[number];
 
 export function parseOptionalBankAccountType(value: unknown): string | undefined {
-  const normalized = optionalString(value);
+  const normalized = readTextInput(value, "bankAccountType");
   if (normalized === undefined) return undefined;
   const upper = normalized.toUpperCase();
   if (!(BANK_ACCOUNT_TYPES as readonly string[]).includes(upper)) {
@@ -256,7 +267,14 @@ export function parseOptionalBankAccountType(value: unknown): string | undefined
 }
 
 function parseCoordinateInRange(value: unknown, field: string, bound: number): number {
-  const parsed = typeof value === "number" ? value : Number(value);
+  // Só número ou texto numérico; booleano/objeto (Number(true) = 1) é 400, nunca coordenada inventada.
+  if (typeof value !== "number" && typeof value !== "string") {
+    throw new YardError(400, "YARD_INVALID", "invalid_type", field + " must be a number.");
+  }
+  if (typeof value === "string" && !/^[+-]?(\d+(\.\d*)?|\.\d+)$/.test(value.trim())) {
+    throw new YardError(400, "YARD_INVALID", "invalid_coordinate", field + " must be a finite number within ±" + bound + ".");
+  }
+  const parsed = typeof value === "number" ? value : Number(value.trim());
   if (!Number.isFinite(parsed) || Math.abs(parsed) > bound) {
     throw new YardError(400, "YARD_INVALID", "invalid_coordinate", field + " must be a finite number within ±" + bound + ".");
   }
@@ -264,12 +282,12 @@ function parseCoordinateInRange(value: unknown, field: string, bound: number): n
 }
 
 export function parseOptionalLatitude(value: unknown): number | undefined {
-  if (value === undefined || value === null || value === "") return undefined;
+  if (value === undefined || value === null || (typeof value === "string" && value.trim() === "")) return undefined;
   return parseCoordinateInRange(value, "latitude", 90);
 }
 
 export function parseOptionalLongitude(value: unknown): number | undefined {
-  if (value === undefined || value === null || value === "") return undefined;
+  if (value === undefined || value === null || (typeof value === "string" && value.trim() === "")) return undefined;
   return parseCoordinateInRange(value, "longitude", 180);
 }
 
@@ -302,7 +320,7 @@ function isValidCnpj(digits: string): boolean {
 }
 
 export function parseOptionalText(value: unknown, field: string, maxLength: number): string | undefined {
-  const normalized = optionalString(value);
+  const normalized = readTextInput(value, field);
   if (normalized === undefined) return undefined;
   if (normalized.length > maxLength) {
     throw new YardError(400, "YARD_INVALID", "field_too_long", field + " must be at most " + maxLength + " characters.");

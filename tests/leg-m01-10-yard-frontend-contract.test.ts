@@ -118,3 +118,42 @@ test("B-LEG-M01-10 · A3: semDadoFiscal usa o total do filtro do servidor, não 
   assert.equal(kpis.semDadoFiscal, 7);
   assert.equal(computeYardKpis([itemSemFiscal]).semDadoFiscal, 0);
 });
+
+// -----------------------------------------------------------------------------------------------
+// B-LEG-M01-10 (volta-pr666-cl-16) — valor da planilha no formato brasileiro (achado 1), máscaras de
+// exibição (V3) e vínculos no PATCH (só quando o formulário os mostrou e mudaram).
+// -----------------------------------------------------------------------------------------------
+
+test("achado 1 · parseDecimalBr converte o formato brasileiro e recusa lixo", async () => {
+  const { parseDecimalBr, validateSheetItemValue } = await import("../frontend/src/modules/patios/yards/yards.adapter.js");
+  assert.equal(parseDecimalBr("120,50"), 120.5);
+  assert.equal(parseDecimalBr("1.234,56"), 1234.56);
+  assert.equal(parseDecimalBr("1.234"), 1234);
+  assert.equal(parseDecimalBr("120.5"), 120.5);
+  assert.equal(parseDecimalBr(" 7 "), 7);
+  assert.equal(parseDecimalBr("12a"), null);
+  assert.equal(parseDecimalBr("1,2,3"), null);
+  assert.equal(parseDecimalBr(""), null);
+  assert.equal(validateSheetItemValue("120,50", "VALUE"), null);
+  assert.match(validateSheetItemValue("-1", "VALUE") ?? "", /negativo/);
+  assert.match(validateSheetItemValue("1,005", "VALUE") ?? "", /2 casas/);
+  assert.match(validateSheetItemValue("150", "PERCENT") ?? "", /0 a 100/);
+  assert.equal(validateSheetItemValue("100", "PERCENT"), null);
+  assert.match(validateSheetItemValue("10.000.000.000,00", "VALUE") ?? "", /limite/);
+});
+
+test("V3 · máscaras de CNPJ, CPF, CEP e telefone", async () => {
+  const { formatDocumentBr, formatPhoneBr, formatZipCodeBr } = await import("../frontend/src/modules/patios/yards/yards.adapter.js");
+  assert.equal(formatDocumentBr("11222333000181"), "11.222.333/0001-81");
+  assert.equal(formatDocumentBr("52998224725"), "529.982.247-25");
+  assert.equal(formatZipCodeBr("01001000"), "01001-000");
+  assert.equal(formatPhoneBr("1933331200"), "(19) 3333-1200");
+  assert.equal(formatPhoneBr("19933331200"), "(19) 93333-1200");
+});
+
+test("vínculos · delegacia e caixa só entram no PATCH quando mudaram", () => {
+  const yard = makeYard({ policeStationId: "poi-1", financialAccountId: null });
+  assert.deepEqual(buildYardUpdatePatch(yard, makeDraft(yard, { policeStationId: "poi-1", financialAccountId: "" })), {});
+  assert.deepEqual(buildYardUpdatePatch(yard, makeDraft(yard, { policeStationId: "", financialAccountId: "acc-1" })), { policeStationId: null, financialAccountId: "acc-1" });
+  assert.deepEqual(buildYardUpdatePatch(yard, makeDraft(yard)), {}, "rascunho sem os vínculos não mexe neles");
+});

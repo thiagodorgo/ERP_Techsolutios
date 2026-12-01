@@ -182,11 +182,6 @@ export function validateYard(input: YardCreatePayload): YardFieldError[] {
   return errors;
 }
 
-/** B-LEG-M01-10 — "Pátios sem dado fiscal": sem CNPJ/CPF, sem código IBGE ou sem dados bancários. */
-export function isYardMissingFiscal(yard: YardItem): boolean {
-  return !yard.document || !yard.cityIbgeCode || !yard.bankCode || !yard.bankAgency || !yard.bankAccount;
-}
-
 /**
  * B-LEG-M01-10 (A3) — KPIs derivados SÓ de dados reais. `missingFiscalTotal` vem do servidor
  * (GET /yards?missing_fiscal=true) e NUNCA do item da lista, que não carrega os campos fiscais.
@@ -260,9 +255,72 @@ export function buildYardUpdatePatch(initial: YardItem, draft: YardFormDraft): Y
   writeNumber("latitude", draft.latitude, initial.latitude);
   writeNumber("longitude", draft.longitude, initial.longitude);
 
+  // Vínculos (delegacia e conta financeira): só entram quando o formulário os mostrou E mudaram.
+  if (draft.policeStationId !== undefined) writeText("policeStationId", draft.policeStationId, initial.policeStationId);
+  if (draft.financialAccountId !== undefined) writeText("financialAccountId", draft.financialAccountId, initial.financialAccountId);
+
   if (draft.active !== initial.active) patch.active = draft.active;
 
   return patch as YardUpdatePayload;
+}
+
+// ------------------------------------------------------------------------------------------------
+// B-LEG-M01-10 — valor da planilha de custos (achado 1, dinheiro). A tela usa o formato brasileiro
+// ("120,50", "1.234,56"); o servidor recebe número. Sem vírgula, o ponto é decimal ("120.5"), exceto no
+// formato de milhar ("1.234" = 1234). Mesmas regras do servidor: ≥ 0, até 2 casas, teto da coluna, e
+// percentual até 100.
+// ------------------------------------------------------------------------------------------------
+export const SHEET_ITEM_VALUE_MAX = 9_999_999_999.99;
+
+export function parseDecimalBr(text: string): number | null {
+  const raw = text.trim().replace(/\s+/g, "");
+  if (!raw) return null;
+  let normalized: string;
+  if (raw.includes(",")) {
+    if (!/^\d{1,3}(\.\d{3})*(,\d*)?$|^\d+(,\d*)?$/.test(raw)) return null;
+    normalized = raw.replace(/\./g, "").replace(",", ".");
+  } else if (/^\d{1,3}(\.\d{3})+$/.test(raw)) {
+    normalized = raw.replace(/\./g, "");
+  } else {
+    if (!/^\d+(\.\d*)?$|^\.\d+$/.test(raw)) return null;
+    normalized = raw;
+  }
+  const value = Number(normalized);
+  return Number.isFinite(value) ? value : null;
+}
+
+/** Mensagem PT-BR do valor inválido, ou `null` quando o valor serve. */
+export function validateSheetItemValue(text: string, mode: YardPricingMode): string | null {
+  if (!text.trim()) return "Informe o valor.";
+  if (/^\s*-/.test(text)) return "O valor não pode ser negativo.";
+  const value = parseDecimalBr(text);
+  if (value === null) return "Valor inválido. Use números, por exemplo 120,50.";
+  if (Math.abs(value * 100 - Math.round(value * 100)) > 1e-6) return "Use no máximo 2 casas decimais.";
+  if (value > SHEET_ITEM_VALUE_MAX) return "Valor acima do limite permitido.";
+  if (mode === "PERCENT" && value > 100) return "O percentual vai de 0 a 100.";
+  return null;
+}
+
+// ------------------------------------------------------------------------------------------------
+// B-LEG-M01-10 (V3) — máscaras de exibição. O dado gravado é só dígitos; a tela mostra o formato de leitura.
+// ------------------------------------------------------------------------------------------------
+export function formatDocumentBr(value: string | null | undefined): string {
+  const digits = normalizeDigits(value);
+  if (digits.length === 14) return digits.replace(/^(\d{2})(\d{3})(\d{3})(\d{4})(\d{2})$/, "$1.$2.$3/$4-$5");
+  if (digits.length === 11) return digits.replace(/^(\d{3})(\d{3})(\d{3})(\d{2})$/, "$1.$2.$3-$4");
+  return value ?? "";
+}
+
+export function formatZipCodeBr(value: string | null | undefined): string {
+  const digits = normalizeDigits(value);
+  return digits.length === 8 ? digits.replace(/^(\d{5})(\d{3})$/, "$1-$2") : value ?? "";
+}
+
+export function formatPhoneBr(value: string | null | undefined): string {
+  const digits = normalizeDigits(value);
+  if (digits.length === 10) return digits.replace(/^(\d{2})(\d{4})(\d{4})$/, "($1) $2-$3");
+  if (digits.length === 11) return digits.replace(/^(\d{2})(\d{5})(\d{4})$/, "($1) $2-$3");
+  return value ?? "";
 }
 
 function normalizeDigits(value: string | null | undefined): string {

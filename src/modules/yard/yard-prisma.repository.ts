@@ -609,6 +609,16 @@ function translateYardError(error: unknown): unknown {
   }
   if (isPrismaError(error, "P2003")) {
     const target = errorTarget(error);
+    // B-LEG-M01-10 (achado 3) — a FK de delegacia e a de conta financeira vêm ANTES de "yard": com o adaptador do
+    // driver, o nome da restrição vem ANINHADO em `meta.driverAdapterError.cause.constraint` (o `errorTarget` raso só
+    // via `modelName: "Yard"`) e o ramo do pátio respondia razão e mensagem enganosas. Medido no Postgres 16.
+    const constraint = errorConstraintText(error);
+    if (constraint.includes("police_station")) {
+      return new YardError(400, "YARD_INVALID", "invalid_police_station_reference", "The referenced police station does not exist for this tenant.");
+    }
+    if (constraint.includes("financial_account")) {
+      return new YardError(400, "YARD_INVALID", "invalid_financial_account_reference", "The referenced financial account does not exist for this tenant.");
+    }
     if (target.includes("branch")) {
       return new YardError(400, "YARD_INVALID", "invalid_branch_reference", "The referenced branch does not exist for this tenant.");
     }
@@ -638,6 +648,16 @@ function isUniqueViolation(error: unknown): boolean {
   const record = error as { readonly code?: unknown; readonly meta?: Record<string, unknown>; readonly message?: unknown };
   const haystack = `${String(record.code ?? "")} ${String(record.meta?.code ?? "")} ${String(record.meta?.message ?? "")} ${String(record.message ?? "")}`.toLowerCase();
   return haystack.includes("23505") || haystack.includes("yard_spots_tenant_current_process_key");
+}
+
+/** Texto inteiro do `meta` do erro do Prisma, inclusive o que vem aninhado do adaptador do driver. */
+function errorConstraintText(error: unknown): string {
+  const meta = (error as { readonly meta?: unknown }).meta ?? {};
+  try {
+    return JSON.stringify(meta).toLowerCase();
+  } catch {
+    return "";
+  }
 }
 
 function errorTarget(error: unknown): string {

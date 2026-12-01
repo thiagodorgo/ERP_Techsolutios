@@ -31,8 +31,8 @@ export { computeYardKpis, occupancyTone, shouldShowInvite } from "../components/
 // Esta página é o CONTÊINER: chama UMA vez o cadastro, o resumo e a auto-atualização e passa os mesmos dados à
 // aparência escolhida — trocar de aparência não repete requisição.
 const STABLE_FILTERS: YardsFilters = { search: "", isActive: "all", limit: DENSE_LIST_FETCH_LIMIT };
-// B-LEG-M01-10 (A3) — filtro "Sem dado fiscal" do SERVIDOR, carregado SOB DEMANDA (preserva o contrato
-// "um fetch só" do cadastro na abertura).
+// B-LEG-M01-10 (A3/N2) — filtro "Sem dado fiscal" do SERVIDOR (GET /yards?missing_fiscal=true): pedido UMA vez na
+// abertura (a contagem do bloco nunca afirma 0 sem dado), de novo depois de salvar e a cada auto-atualização.
 const MISSING_FISCAL_FILTERS: YardsFilters = { ...STABLE_FILTERS, missingFiscal: true };
 
 export function PatiosPage() {
@@ -41,14 +41,13 @@ export function PatiosPage() {
   const { can } = usePermissions();
   const { items, pagination, loading, error, refresh } = useYards(STABLE_FILTERS);
   const { summary, denied: summaryDenied } = usePatiosDashboardSummary();
-  useAutoRefresh(refresh, { enabled: Boolean(activeContext) });
   const { appearance } = useScreenAppearance("patios");
 
   const [editing, setEditing] = useState<YardItem | null>(null);
   const [modalOpen, setModalOpen] = useState(false);
   const [missingOnly, setMissingOnly] = useState(false);
   // B-LEG-M01-10 (A3) — contagem e itens de "Sem dado fiscal" vêm do FILTRO DO SERVIDOR (?missing_fiscal=true).
-  const [missingFiscal, setMissingFiscal] = useState<{ items: YardItem[]; total: number }>({ items: [], total: 0 });
+  const [missingFiscal, setMissingFiscal] = useState<{ items: YardItem[]; total: number; error: boolean }>({ items: [], total: 0, error: false });
 
   const canCreate = can("yard:create");
   const canUpdate = can("yard:update");
@@ -64,20 +63,31 @@ export function PatiosPage() {
     [activeContext, session?.accessToken],
   );
 
-  // B-LEG-M01-10 (N2) — a contagem de "Sem dado fiscal" é carregada NA ABERTURA (não só no clique),
-  // para o bloco não afirmar 0 sem dado. Falha degrada honestamente para 0 + lista vazia.
+  // B-LEG-M01-10 (N2/V8) — a contagem de "Sem dado fiscal" é carregada NA ABERTURA (não só no clique). Falha da
+  // consulta (o serviço devolve `source: "fallback"`) é ERRO declarado: o bloco mostra "—" e a lista filtrada mostra
+  // "Tentar de novo" — nunca 0 e "Nenhum pátio encontrado" como se fosse fato.
   const reloadMissingFiscal = useCallback(async () => {
     try {
       const data = await listYardsFromApi(context, MISSING_FISCAL_FILTERS);
-      setMissingFiscal({ items: data.items, total: data.pagination.total });
+      if (data.source === "fallback") setMissingFiscal({ items: [], total: 0, error: true });
+      else setMissingFiscal({ items: data.items, total: data.pagination.total, error: false });
     } catch {
-      setMissingFiscal({ items: [], total: 0 });
+      setMissingFiscal({ items: [], total: 0, error: true });
     }
   }, [context]);
 
   useEffect(() => {
     void reloadMissingFiscal();
   }, [reloadMissingFiscal]);
+
+  // A contagem fiscal entra na auto-atualização junto com o cadastro.
+  const refreshAll = useCallback(
+    async (background?: boolean) => {
+      await Promise.all([refresh(background), reloadMissingFiscal()]);
+    },
+    [refresh, reloadMissingFiscal],
+  );
+  useAutoRefresh(refreshAll, { enabled: Boolean(activeContext) });
 
   function openCreate() {
     setEditing(null);
@@ -110,6 +120,8 @@ export function PatiosPage() {
     items,
     missingFiscalItems: missingFiscal.items,
     missingFiscalTotal: missingFiscal.total,
+    missingFiscalError: missingFiscal.error,
+    onRetryMissingFiscal: () => void reloadMissingFiscal(),
     missingOnly,
     onToggleMissingOnly: () => setMissingOnly((value) => !value),
     serverTotal,
