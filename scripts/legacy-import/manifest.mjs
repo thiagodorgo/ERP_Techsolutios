@@ -152,11 +152,10 @@ export async function readTableFile(filePath, tableName = "arquivo") {
 
   const handleLine = (bytes) => {
     lineNumber += 1;
-    let text = bytes.toString("utf8");
-    if (text.endsWith("\r")) text = text.slice(0, -1);
+    // O CR de um fim de linha CRLF fica no texto: para o JSON ele é espaço em branco e não muda o valor.
     let value;
     try {
-      value = JSON.parse(text);
+      value = JSON.parse(bytes.toString("utf8"));
     } catch {
       fail(`arquivo da tabela ${tableName}: linha ${lineNumber} não é JSON válido`);
     }
