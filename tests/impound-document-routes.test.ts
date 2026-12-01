@@ -41,6 +41,42 @@ test("rotas de documento exigem autenticação, contexto e permissão (401/403)"
   });
 });
 
+test("rotas de documento: 403 por permissão em cada rota (cada gate no lugar certo)", async () => {
+  await withImpoundDocumentApi(async ({ baseUrl, seed }) => {
+    const processId = randomUUID();
+    const documentId = randomUUID();
+    const semLeitura = authHeaders(seed.tenantA, seed.adminA, "tenant_admin", ["release:process"]);
+    const soLeitura = authHeaders(seed.tenantA, seed.adminA, "tenant_admin", ["impound:read"]);
+
+    // Rotas de LEITURA (impound:read): ator só com release:process é recusado.
+    const ler = await requestJson(baseUrl, `/api/v1/impound-processes/${processId}/documents/${documentId}`, { headers: semLeitura });
+    assert.equal(ler.status, 403);
+    assert.equal(ler.body.error.reason, "permission_required");
+
+    const versoes = await requestJson(baseUrl, `/api/v1/impound-processes/${processId}/documents/${documentId}/versions`, { headers: semLeitura });
+    assert.equal(versoes.status, 403);
+    assert.equal(versoes.body.error.reason, "permission_required");
+
+    const qr = await requestJson(baseUrl, `/api/v1/impound-processes/${processId}/qr-label`, { headers: semLeitura });
+    assert.equal(qr.status, 403);
+    assert.equal(qr.body.error.reason, "permission_required");
+
+    const resolver = await requestJson(baseUrl, `/api/v1/impound-qr/qualquer`, { headers: semLeitura });
+    assert.equal(resolver.status, 403);
+    assert.equal(resolver.body.error.reason, "permission_required");
+
+    // Rota de ESCRITA (release:process): ator só com impound:read é recusado. Se POST /versions fosse
+    // rebaixado para impound:read, este ator passaria e o 403 sumiria — o teste fica vermelho.
+    const versionar = await requestJson(baseUrl, `/api/v1/impound-processes/${processId}/documents/${documentId}/versions`, {
+      method: "POST",
+      headers: soLeitura,
+      body: { reason: "Correção de grafia" },
+    });
+    assert.equal(versionar.status, 403);
+    assert.equal(versionar.body.error.reason, "permission_required");
+  });
+});
+
 test("rotas de documento: fluxo feliz das 7 rotas e cross-tenant 404", async () => {
   await withImpoundDocumentApi(async ({ baseUrl, seed, registerProcess, registerRelease }) => {
     const processId = randomUUID();
