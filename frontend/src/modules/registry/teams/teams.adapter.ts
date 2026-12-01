@@ -44,6 +44,7 @@ export function filterTeams(items: readonly Team[], filters: TeamsFilters): Team
   const search = normalize(filters.search);
 
   return items.filter((item) => {
+    if (filters.onlyWithoutMembers && (item.memberCount ?? item.members.length) !== 0) return false;
     if (filters.isActive === "active" && !item.isActive) return false;
     if (filters.isActive === "inactive" && item.isActive) return false;
     if (!search) return true;

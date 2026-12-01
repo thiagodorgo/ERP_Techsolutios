@@ -50,6 +50,7 @@ export function EquipesPage() {
   const [busyId, setBusyId] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
   const [users, setUsers] = useState<TenantUser[]>([]);
+  const [onlyWithoutMembers, setOnlyWithoutMembers] = useState(false);
 
   const canCreate = can("teams:create");
   const canUpdate = can("teams:update");
@@ -182,7 +183,12 @@ export function EquipesPage() {
     },
   ];
 
-  const dense = useDenseList<Team>({ items, columns, filter: filterTeams, defaultSort: { key: "name", dir: "asc" } });
+  const dense = useDenseList<Team>({
+    items,
+    columns,
+    filter: (teams, base) => filterTeams(teams, { search: base.search, isActive: base.isActive, onlyWithoutMembers }),
+    defaultSort: { key: "name", dir: "asc" },
+  });
 
   return (
     <section className="page-stack work-orders-page">
@@ -211,6 +217,8 @@ export function EquipesPage() {
           label="Usuários sem equipe"
           hint="usuários da organização sem vínculo de equipe"
           ariaLabel="Usuários sem equipe"
+          onClick={() => setOnlyWithoutMembers((value) => !value)}
+          pressed={onlyWithoutMembers}
         />
       </div>
 
@@ -239,6 +247,12 @@ export function EquipesPage() {
             {tab.label}
           </Button>
         ))}
+        {onlyWithoutMembers ? (
+          <span className="pat-filtro-chip">
+            Filtro: sem integrantes
+            <button type="button" aria-label="Tirar o filtro de equipes sem integrantes" onClick={() => setOnlyWithoutMembers(false)}>×</button>
+          </span>
+        ) : null}
         {error ? (
           <Button type="button" size="sm" variant="secondary" onClick={() => void refresh()}>
             <RefreshCw size={14} aria-hidden /> Tentar novamente

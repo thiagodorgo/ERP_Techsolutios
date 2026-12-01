@@ -39,6 +39,7 @@ export type TeamsStatusFilter = "all" | "active" | "inactive";
 export type TeamsFilters = {
   readonly search: string;
   readonly isActive: TeamsStatusFilter;
+  readonly onlyWithoutMembers?: boolean;
   // Janela de busca (parâmetro `limit` do backend); ordenação/paginação são client-side.
   readonly limit?: number;
 };
