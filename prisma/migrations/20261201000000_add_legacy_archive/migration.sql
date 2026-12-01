@@ -131,7 +131,7 @@ CREATE UNIQUE INDEX "historical_links_tenant_id_id_key"
   ON "historical_links"("tenant_id", "id");
 CREATE UNIQUE INDEX "historical_links_target_key"
   ON "historical_links"("tenant_id", "historical_record_id", "target_entity_type", "target_entity_id", "relation");
-CREATE INDEX "historical_links_tenant_id_target_entity_type_target_entity_id_idx"
+CREATE INDEX "historical_links_tenant_id_target_entity_type_target_entity_idx"
   ON "historical_links"("tenant_id", "target_entity_type", "target_entity_id");
 CREATE INDEX "historical_links_tenant_id_match_confidence_idx"
   ON "historical_links"("tenant_id", "match_confidence");

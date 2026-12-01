@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { writeFile } from "node:fs/promises";
 import path from "node:path";
 import test, { after, before } from "node:test";
@@ -14,7 +14,11 @@ import {
   createSafeTableReader,
   expectedSchemaCsv,
   expectedSchemaFromCreateTables,
+  formatManifestError,
+  MANIFEST_ERROR_CODES,
+  ManifestValidationError,
   parseDelimited,
+  parseExpectedSchema,
   readTableFile,
   resolveWithinRoot,
   sha256File,
@@ -94,8 +98,10 @@ function syntheticHash(relativeFile: string): Promise<string> {
 
 function syntheticTableReader(receipt: { tables: Array<{ name: string; rows: number }> }) {
   const rowsByName = new Map(receipt.tables.map((table) => [table.name, table.rows]));
-  return (_file: string, tableName: string) =>
-    Promise.resolve({ rows: rowsByName.get(tableName) ?? 0, columns: syntheticColumns(tableName) });
+  return (_file: string) => {
+    const tableName = _file.replace(/^tables\//, "").replace(/\.ndjson$/, "");
+    return Promise.resolve({ rows: rowsByName.get(tableName) ?? 0, columns: syntheticColumns(tableName) });
+  };
 }
 
 function validReceipt() {
@@ -236,7 +242,7 @@ test("B-LEG-M14-01: paridade recusa tabela ausente e soma divergente", async () 
       hashFile: syntheticHash,
       tableReader: syntheticTableReader(missingTable),
     }),
-    new RegExp(`paridade de tabelas falhou: faltam 1 \\(${removed.name}\\); sobram 0$`),
+    /TABELA_PARIDADE_FALHOU/,
   );
 
   const wrongTotal = validReceipt();
@@ -250,7 +256,7 @@ test("B-LEG-M14-01: paridade recusa tabela ausente e soma divergente", async () 
       hashFile: syntheticHash,
       tableReader: syntheticTableReader(wrongTotal),
     }),
-    /soma de linhas deve ser 1127662; recebeu 1127663/,
+    /SOMA_LINHAS_DIVERGENTE/,
   );
 });
 
@@ -312,7 +318,7 @@ test("B-LEG-M14-01: uma das quatro tabelas formais com linha reprova mesmo com s
       hashFile: syntheticHash,
       tableReader: syntheticTableReader(wrongZeroLineTable),
     }),
-    /feriados_municipais deve constar com zero linhas/,
+    /TABELA_ZERO_LINHAS_DIVERGENTE/,
   );
 });
 
@@ -329,7 +335,7 @@ test("B-LEG-M14-01: coluna do inventário sem manifesto reprova", async () => {
       hashFile: syntheticHash,
       tableReader: syntheticTableReader(receipt),
     }),
-    /manifesto de esquema deve ter 330 colunas; recebeu 329/,
+    /ITEM_ESQUEMA_CONTAGEM_DIVERGENTE/,
   );
 });
 
@@ -347,7 +353,7 @@ test("B-LEG-M14-01: allowlist e varredura recusam segredo antes de gerar saída"
       hashFile: syntheticHash,
       tableReader: syntheticTableReader(receiptWithSecretField),
     }),
-    /snapshot contém campos não permitidos: access_key/,
+    { message: "CAMPOS_NAO_PERMITIDOS" },
   );
 
   const receiptWithPrivateKey = validReceipt();
@@ -361,14 +367,14 @@ test("B-LEG-M14-01: allowlist e varredura recusam segredo antes de gerar saída"
       hashFile: syntheticHash,
       tableReader: syntheticTableReader(receiptWithPrivateKey),
     }),
-    /material sensível recusado/,
+    /MATERIAL_SENSIVEL/,
   );
 });
 
 test("B-LEG-M14-01: arquivo de tabela não aceita caminho absoluto nem travessia", () => {
   const privateRoot = path.resolve(repoRoot, "private-staging-fixture");
-  assert.throws(() => resolveWithinRoot(privateRoot, "../fora.ndjson", "exemplo"), /sai da área privada/);
-  assert.throws(() => resolveWithinRoot(privateRoot, path.resolve(repoRoot, "fora.ndjson"), "exemplo"), /caminho relativo/);
+  assert.throws(() => resolveWithinRoot(privateRoot, "../fora.ndjson", "exemplo"), /CAMINHO_ESCAPA_AREA_PRIVADA/);
+  assert.throws(() => resolveWithinRoot(privateRoot, path.resolve(repoRoot, "fora.ndjson"), "exemplo"), /CAMINHO_ABSOLUTO/);
   assert.equal(
     resolveWithinRoot(privateRoot, "tables/exemplo.ndjson", "exemplo"),
     path.resolve(privateRoot, "tables/exemplo.ndjson"),
@@ -391,7 +397,7 @@ test("B-LEG-M14-01: hasher seguro resolve o arquivo real e recusa travessia", as
   await writeFile(path.join(staging, "tabela.ndjson"), content, "utf8");
   const hashFile = createSafeFileHasher(staging);
   assert.equal(await hashFile("tabela.ndjson", "tabela"), expected);
-  await assert.rejects(hashFile("../fora.ndjson", "tabela"), /sai da área privada/);
+  await assert.rejects(hashFile("../fora.ndjson", "tabela"), /CAMINHO_ESCAPA_AREA_PRIVADA/);
 });
 
 test("B-LEG-M14-01: leitor de tabela conta registros físicos de NDJSON real (LF, CRLF e última linha sem quebra)", async () => {
@@ -399,13 +405,13 @@ test("B-LEG-M14-01: leitor de tabela conta registros físicos de NDJSON real (LF
   const tableFile = path.join(staging, "contagem.ndjson");
   const header = JSON.stringify({ $columns: ["a"] });
   await writeFile(tableFile, `${header}\n{"a":1}\n{"a":2}\n`, "utf8");
-  assert.deepEqual(await readTableFile(tableFile, "contagem"), { columns: ["a"], rows: 2 });
+  assert.deepEqual(await readTableFile(tableFile), { columns: ["a"], rows: 2 });
   await writeFile(tableFile, `${header}\r\n{"a":1}\r\n{"a":2}\r\n`, "utf8");
-  assert.deepEqual(await readTableFile(tableFile, "contagem"), { columns: ["a"], rows: 2 });
+  assert.deepEqual(await readTableFile(tableFile), { columns: ["a"], rows: 2 });
   await writeFile(tableFile, `${header}\n{"a":1}`, "utf8");
-  assert.deepEqual(await readTableFile(tableFile, "contagem"), { columns: ["a"], rows: 1 });
+  assert.deepEqual(await readTableFile(tableFile), { columns: ["a"], rows: 1 });
   await writeFile(tableFile, `${header}\n`, "utf8");
-  assert.deepEqual(await readTableFile(tableFile, "contagem"), { columns: ["a"], rows: 0 });
+  assert.deepEqual(await readTableFile(tableFile), { columns: ["a"], rows: 0 });
 });
 
 test("B-LEG-M14-01: pacote fisicamente truncado reprova pela contagem de linhas", async () => {
@@ -416,7 +422,7 @@ test("B-LEG-M14-01: pacote fisicamente truncado reprova pela contagem de linhas"
   atendimento.rows = 42;
   await assert.rejects(
     buildFromPackage(pkg, receipt, pkg.totalRows + 41),
-    /linhas físicas de atendimento \(1\) diferem da contagem declarada \(42\)/,
+    /LINHAS_FISICAS_DIVERGENTES/,
   );
 });
 
@@ -424,12 +430,12 @@ test("B-LEG-M14-01 (B1): arquivo com linhas sem colunas ({}) é recusado", async
   mkdirSync(staging, { recursive: true });
   const tableFile = path.join(staging, "vazio.ndjson");
   await writeFile(tableFile, `${JSON.stringify({ $columns: ["a"] })}\n{}\n`, "utf8");
-  await assert.rejects(readTableFile(tableFile, "vazio"), /vazio: linha 2 sem colunas \(\{\}\)/);
+  await assert.rejects(readTableFile(tableFile), /ARQUIVO_LINHA_SEM_COLUNAS/);
   await writeFile(tableFile, "{}\n{}\n", "utf8");
-  await assert.rejects(readTableFile(tableFile, "vazio"), /primeira linha deve ser o cabeçalho/);
+  await assert.rejects(readTableFile(tableFile), /ARQUIVO_CABECALHO_INVALIDO/);
 
   const pkg = writePackage("registros-vazios", { recordFor: () => ({}) });
-  await assert.rejects(buildFromPackage(pkg), /linha 2 sem colunas \(\{\}\)/);
+  await assert.rejects(buildFromPackage(pkg), /ARQUIVO_LINHA_SEM_COLUNAS/);
 });
 
 test("B-LEG-M14-01 (B1): coluna do inventário faltando no arquivo recebido é recusada", async () => {
@@ -440,7 +446,7 @@ test("B-LEG-M14-01 (B1): coluna do inventário faltando no arquivo recebido é r
   });
   await assert.rejects(
     buildFromPackage(pkg),
-    new RegExp(`esquema recebido de perfil difere do esquema esperado: faltam 1 \\(${dropped}\\); sobram 0`),
+    /ESQUEMA_RECEBIDO_DIVERGE/,
   );
 });
 
@@ -450,7 +456,7 @@ test("B-LEG-M14-01 (B1): coluna sobrando no arquivo recebido é recusada", async
   });
   await assert.rejects(
     buildFromPackage(pkg),
-    /esquema recebido de token difere do esquema esperado: faltam 0; sobram 1 \(coluna_extra\)/,
+    /ESQUEMA_RECEBIDO_DIVERGE/,
   );
 });
 
@@ -459,7 +465,7 @@ test("B-LEG-M14-01 (B1): registro com coluna a menos ou a mais que o cabeçalho 
     recordFor: (tableName, columns, index) =>
       Object.fromEntries(columns.slice(tableName === "log" ? 1 : 0).map((column) => [column, `sintetico-${index}`])),
   });
-  await assert.rejects(buildFromPackage(missing), /tabela log: linha 2 não bate com o cabeçalho \(faltam 1 colunas; sobram 0\)/);
+  await assert.rejects(buildFromPackage(missing), /ARQUIVO_LINHA_COLUNAS_DIVERGENTES/);
 
   const extra = writePackage("registro-longo", {
     recordFor: (tableName, columns, index) => ({
@@ -467,7 +473,7 @@ test("B-LEG-M14-01 (B1): registro com coluna a menos ou a mais que o cabeçalho 
       ...(tableName === "log" ? { fora_do_cabecalho: "x" } : {}),
     }),
   });
-  await assert.rejects(buildFromPackage(extra), /tabela log: linha 2 não bate com o cabeçalho \(faltam 0 colunas; sobram 1\)/);
+  await assert.rejects(buildFromPackage(extra), /ARQUIVO_LINHA_COLUNAS_DIVERGENTES/);
 });
 
 test("B-LEG-M14-01 (B1): schema_sha256 é calculado sobre o esquema recebido, nunca sobre o CSV do repositório", async () => {
@@ -480,7 +486,7 @@ test("B-LEG-M14-01 (B1): schema_sha256 é calculado sobre o esquema recebido, nu
   receiptWithRepositoryCsvHash.snapshot.schema_sha256 = createHash("sha256").update(schemaInventoryText, "utf8").digest("hex");
   await assert.rejects(
     buildFromPackage(pkg, receiptWithRepositoryCsvHash),
-    /snapshot\.schema_sha256 não confere com o esquema recebido no pacote/,
+    /SCHEMA_SHA256_DIVERGE_RECEBIDO/,
   );
 });
 
@@ -513,7 +519,7 @@ test("B-LEG-M14-01: schema_sha256 divergente do esquema recebido reprova", async
       hashFile: syntheticHash,
       tableReader: syntheticTableReader(receipt),
     }),
-    /schema_sha256 não confere com o esquema recebido no pacote/,
+    /SCHEMA_SHA256_DIVERGE_RECEBIDO/,
   );
 });
 
@@ -539,7 +545,7 @@ test("B-LEG-M14-01 (B2): o comando da virada recusa contagem declarada diferente
   atendimento.rows = 2;
   const run = runManifestCli(pkg, receipt, pkg.totalRows + 1);
   assert.equal(run.status, 1, run.stdout);
-  assert.match(run.stderr, /manifesto recusado: linhas físicas de atendimento \(1\) diferem da contagem declarada \(2\)/);
+  assert.match(run.stderr, /manifesto recusado: ERRO-M14:LINHAS_FISICAS_DIVERGENTES/);
   assert.equal(existsSync(run.outputPath), false);
 });
 
@@ -547,7 +553,7 @@ test("B-LEG-M14-01 (B1 + B2): o comando da virada recusa pacote com registros se
   const pkg = writePackage("cli-registros-vazios", { recordFor: () => ({}) });
   const run = runManifestCli(pkg, pkg.receipt, pkg.totalRows);
   assert.equal(run.status, 1, run.stdout);
-  assert.match(run.stderr, /manifesto recusado: arquivo da tabela .+: linha 2 sem colunas \(\{\}\)/);
+  assert.match(run.stderr, /manifesto recusado: ERRO-M14:ARQUIVO_LINHA_SEM_COLUNAS; linha 2/);
   assert.equal(existsSync(run.outputPath), false);
 });
 
@@ -599,7 +605,7 @@ test("B-LEG-M14-01 (régua completa): coluna que não existe no esquema completo
   });
   await assert.rejects(
     buildFromPackage(pkg),
-    /esquema recebido de itens_planilha difere do esquema esperado: faltam 0; sobram 1 \(coluna_fora_do_esquema\)/,
+    /ESQUEMA_RECEBIDO_DIVERGE/,
   );
 });
 
@@ -613,7 +619,7 @@ test("B-LEG-M14-01 (régua completa): coluna de outro módulo faltando é recusa
   });
   await assert.rejects(
     buildFromPackage(shared),
-    new RegExp(`esquema recebido de conta_corrente difere do esquema esperado: faltam 1 \\(${droppedShared}\\); sobram 0`),
+    /ESQUEMA_RECEBIDO_DIVERGE/,
   );
 
   assert.equal(inventoryColumnsByTable.has("uop"), false, "uop não tem coluna do M14");
@@ -623,7 +629,7 @@ test("B-LEG-M14-01 (régua completa): coluna de outro módulo faltando é recusa
   });
   await assert.rejects(
     buildFromPackage(other),
-    new RegExp(`esquema recebido de uop difere do esquema esperado: faltam 1 \\(${droppedOther}\\); sobram 0`),
+    /ESQUEMA_RECEBIDO_DIVERGE/,
   );
 });
 
@@ -634,16 +640,16 @@ test("B-LEG-M14-01 (régua completa): tabela inteira faltando ou não esperada �
   const rowsOfRemoved = pkg.receipt.tables.find((table) => table.name === "itens_planilha")?.rows ?? 0;
   await assert.rejects(
     buildFromPackage(pkg, withoutTable, pkg.totalRows - rowsOfRemoved),
-    /paridade de tabelas falhou: faltam 1 \(itens_planilha\); sobram 0$/,
+    /TABELA_PARIDADE_FALHOU/,
   );
 
   const withExtra = structuredClone(pkg.receipt);
   withExtra.tables.push({ name: "tabela_inesperada", rows: 0, file: "tables/tabela_inesperada.ndjson" });
-  await assert.rejects(buildFromPackage(pkg, withExtra), /paridade de tabelas falhou: faltam 0; sobram 1 \(tabela_inesperada\)$/);
+  await assert.rejects(buildFromPackage(pkg, withExtra), /TABELA_PARIDADE_FALHOU/);
 
   const run = runManifestCli(pkg, withoutTable, pkg.totalRows - rowsOfRemoved);
   assert.equal(run.status, 1, run.stdout);
-  assert.match(run.stderr, /manifesto recusado: paridade de tabelas falhou: faltam 1 \(itens_planilha\); sobram 0/);
+  assert.match(run.stderr, /manifesto recusado: ERRO-M14:TABELA_PARIDADE_FALHOU/);
   assert.equal(existsSync(run.outputPath), false);
 });
 
@@ -665,11 +671,11 @@ test("B-LEG-M14-01 (régua completa): a 2ª trava recusa recibo coerente com o p
   const declaredFromPackage = expectedSchemaSha256(received);
   assert.throws(
     () => checkSchemaSha256({ declared: declaredFromPackage, receivedSchema: received, expectedSchema: expected }),
-    new RegExp(`não confere com o esquema esperado completo \\(esperado: ${expectedSchemaSha256(expected)}\\)`),
+    /SCHEMA_SHA256_DIVERGE_ESPERADO/,
   );
   assert.throws(
     () => checkSchemaSha256({ declared: expectedSchemaSha256(expected), receivedSchema: received, expectedSchema: expected }),
-    /não confere com o esquema recebido no pacote/,
+    /SCHEMA_SHA256_DIVERGE_RECEBIDO/,
   );
   assert.deepEqual(
     checkSchemaSha256({ declared: expectedSchemaSha256(expected), receivedSchema: [...expected].reverse(), expectedSchema: expected }),
@@ -683,13 +689,13 @@ test("B-LEG-M14-01 (régua completa): esquema esperado que diverge do inventári
   assert.match(expectedSchemaText, /^token;token;M14$/m);
   await assert.rejects(
     buildManifest({ ...args, expectedSchemaText: expectedSchemaText.replace(/^token;token;M14$/m, "token;token;M01") }),
-    /esquema esperado e inventário M14 divergem: faltam 1 \(token\.token\) como M14; sobram 0/,
+    /ESQUEMA_ESPERADO_M14_DIVERGENTE/,
   );
   await assert.rejects(
     buildManifest({ ...args, expectedSchemaText: expectedSchemaText.replace(/^uop;.*\n/gm, "") }),
-    /esquema esperado e inventário de tabelas divergem: faltam 1 \(uop\); sobram 0/,
+    /ESQUEMA_ESPERADO_TABELAS_DIVERGENTES/,
   );
-  await assert.rejects(buildManifest({ ...args, expectedSchemaText: undefined }), /esquema esperado completo\) é obrigatório/);
+  await assert.rejects(buildManifest({ ...args, expectedSchemaText: undefined }), /ESQUEMA_ESPERADO_OBRIGATORIO/);
 });
 
 test("B-LEG-M14-01 (régua completa): esquema-esperado.csv é só metadado e fecha 88 tabelas, 1674 colunas e as 330 do M14", () => {
@@ -748,19 +754,19 @@ test("B-LEG-M14-01 (régua completa): o gerador lê só CREATE TABLE e emite tab
 
   assert.throws(
     () => expectedSchemaFromCreateTables(SYNTHETIC_CREATE_TABLES, SYNTHETIC_COLUMN_MODULES.replace(/^tabela_b\.b_nome;.*\n/m, "")),
-    /coluna sem módulo dono no mapa do estudo: tabela_b\.b_nome/,
+    /COLUNA_SEM_DONO/,
   );
   assert.throws(
     () => expectedSchemaFromCreateTables(SYNTHETIC_CREATE_TABLES, `${SYNTHETIC_COLUMN_MODULES}tabela_c.c_id;COL;s;t;nao;ativo;M01\n`),
-    /mapa do estudo tem coluna fora do esquema: tabela_c\.c_id/,
+    /COLUNA_FORA_DO_ESQUEMA/,
   );
   assert.throws(
     () => expectedSchemaFromCreateTables(SYNTHETIC_CREATE_TABLES.replace("  KEY `idx_b_nome`", "  ALGO `idx_b_nome`"), SYNTHETIC_COLUMN_MODULES),
-    /linha não reconhecida dentro de CREATE TABLE tabela_b/,
+    /CREATE_TABLE_LINHA_NAO_RECONHECIDA/,
   );
   assert.throws(
     () => expectedSchemaFromCreateTables("CREATE TABLE `tabela_a` (\n  `a_id` int,", SYNTHETIC_COLUMN_MODULES),
-    /CREATE TABLE sem fechamento: tabela_a/,
+    /CREATE_TABLE_SEM_FECHAMENTO/,
   );
 });
 
@@ -797,7 +803,7 @@ test("B-LEG-M14-01 (B4): manifesto-entrada.md documenta o formato do arquivo, a 
   // Régua corrigida: o esquema esperado COMPLETO, as recusas com o nome e o aceite das colunas de outros módulos.
   assert.match(doc, /`esquema-esperado\.csv`/);
   assert.match(failures, /coluna faltando ou sobrando em relação ao esquema esperado completo/);
-  assert.match(failures, /tabela esperada ausente ou tabela não esperada, com o nome/);
+  assert.match(failures, /tabela esperada ausente ou tabela não esperada/);
   assert.match(failures, /`schema_sha256` diferente do hash do esquema esperado completo/);
   assert.match(doc, /coluna de outro módulo numa tabela compartilhada é aceita/i);
   assert.match(doc, /--expected-schema docs\/migracao-legado\/esquema-esperado\.csv/);
@@ -836,6 +842,559 @@ test("B-LEG-M14-01: artefatos rastreados não carregam caminho local nem padrão
   assert.doesNotMatch(text, RE_CAMINHO_DE_HOME_LOCAL);
   assert.doesNotMatch(text, /-----BEGIN [A-Z ]*PRIVATE KEY-----|AKIA[0-9A-Z]{16}/);
   assert.doesNotMatch(text, /(?:postgres|mysql|redis):\/\/[^\s"/]+:[^\s"@]+@/i);
+});
+
+// SEG-01: chama o comando real; só marcadores fictícios entram no recibo privado.
+for (const scenario of ["ausente", "json-invalido"] as const) {
+  test(`B-LEG-M14-01 (SEG-01): CLI não publica caminho ou conteúdo do recibo ${scenario}`, () => {
+    const dir = path.join(staging, `CANARIO_CAMINHO_M14-${scenario}`);
+    mkdirSync(dir, { recursive: true });
+    const receiptPath = path.join(dir, "recibo.json");
+    const outputPath = path.join(dir, "manifesto.json");
+    if (scenario === "json-invalido") writeFileSync(receiptPath, "CANARIO_PRIVADO_M14", "utf8");
+    const result = spawnSync(
+      process.execPath,
+      [
+        manifestScript, "--receipt", receiptPath,
+        "--table-inventory", tableInventoryPath, "--schema-inventory", schemaInventoryPath,
+        "--expected-schema", expectedSchemaPath, "--files-root", dir, "--output", outputPath,
+      ],
+      { cwd: repoRoot, encoding: "utf8", timeout: 120_000 },
+    );
+    assert.equal(result.status, 1);
+    assert.equal(result.stdout, "");
+    assert.doesNotMatch(result.stderr, /CANARIO_CAMINHO_M14|CANARIO_PRIVADO_M14/);
+    assert.ok(!result.stderr.includes(receiptPath), "caminho privado não deve sair em stderr");
+    assert.equal(
+      result.stderr,
+      scenario === "ausente"
+        ? "manifesto recusado: ERRO-M14:RECIBO_ILEGIVEL\n"
+        : "manifesto recusado: ERRO-M14:RECIBO_JSON_INVALIDO\n",
+    );
+    assert.equal(existsSync(outputPath), false);
+  });
+}
+
+test("B-LEG-M14-01 (SEG-01): erro nativo do gerador não publica caminho privado", () => {
+  const missing = path.join(staging, "CANARIO_CAMINHO_M14-gerador", "ausente.sql");
+  const result = spawnSync(
+    process.execPath,
+    [manifestScript, "esquema-esperado", "--create-tables", missing,
+      "--column-modules", schemaInventoryPath, "--output", path.join(staging, "esquema-nao-gerado.csv")],
+    { cwd: repoRoot, encoding: "utf8", timeout: 120_000 },
+  );
+  assert.equal(result.status, 1);
+  assert.equal(result.stdout, "");
+  assert.doesNotMatch(result.stderr, /CANARIO_CAMINHO_M14/);
+  assert.equal(result.stderr, "manifesto recusado: falha operacional; confira os arquivos e as permissões na área privada\n");
+  assert.equal(existsSync(path.join(staging, "esquema-nao-gerado.csv")), false);
+});
+
+// Regressões dos achados SEG-02 e REC-01: sempre passam pelo CLI real.
+for (const scenario of ["nome-invalido", "chave-recibo", "chave-snapshot", "chave-tabela"] as const) {
+  test(`B-LEG-M14-01 (SEG-02): CLI recusa ${scenario} sem ecoar conteúdo privado`, () => {
+    const pkg = writePackage(`seg02-${scenario}`);
+    const receipt = structuredClone(pkg.receipt);
+    const marker = "CANARIO_PRIVADO_SINTETICO";
+    if (scenario === "nome-invalido") receipt.tables[0].name = marker;
+    if (scenario === "chave-recibo") Object.assign(receipt, { [marker]: "sintetico" });
+    if (scenario === "chave-snapshot") Object.assign(receipt.snapshot, { [marker]: "sintetico" });
+    if (scenario === "chave-tabela") Object.assign(receipt.tables[0], { [marker]: "sintetico" });
+    const result = runManifestCli(pkg, receipt, pkg.totalRows);
+    assert.equal(result.status, 1);
+    assert.equal(result.stdout, "");
+    assert.doesNotMatch(result.stderr, /CANARIO_PRIVADO_SINTETICO/);
+    assert.match(result.stderr, scenario === "nome-invalido" ? /ERRO-M14:TABELA_NOME_INVALIDO/ : /ERRO-M14:CAMPOS_NAO_PERMITIDOS/);
+    assert.equal(existsSync(result.outputPath), false);
+  });
+}
+
+const invalidSnapshotMetadata = [
+  ["captured_at", "ISTO_NAO_E_DATA"],
+  ["captured_at", "2026-11-30"],
+  ["captured_at", "2026-11-30T00:00:00"],
+  ["captured_at", "2026-02-29T00:00:00Z"],
+  ["captured_at", "2026-04-31T00:00:00Z"],
+  ["captured_at", "2026-11-30T24:00:00Z"],
+  ["captured_at", "2026-11-30T00:00:00+25:00"],
+  ["captured_at", "2026-11-30T00:00:00-00:00"],
+  ["timezone", "ISTO_NAO_E_FUSO"],
+  ["encoding", "ISTO_NAO_E_ENCODING"],
+  ["encoding", "latin1"],
+] as const;
+for (const [index, [field, value]] of invalidSnapshotMetadata.entries()) {
+  test(`B-LEG-M14-01 (REC-01): CLI recusa ${field} inválido caso ${index}`, () => {
+    const pkg = writePackage(`rec01-invalid-${index}`);
+    const receipt = structuredClone(pkg.receipt);
+    receipt.snapshot[field] = value;
+    const result = runManifestCli(pkg, receipt, pkg.totalRows);
+    assert.equal(result.status, 1, result.stdout);
+    assert.equal(result.stdout, "");
+    assert.match(result.stderr, new RegExp(`snapshot\\.${field}`));
+    assert.ok(!result.stderr.includes(value), "metadado privado inválido não sai no erro");
+    assert.equal(existsSync(result.outputPath), false);
+  });
+}
+
+for (const [index, metadata] of [
+  { captured_at: "2024-02-29T23:59:59.123Z", timezone: "UTC", encoding: "utf8mb4" },
+  { captured_at: "2026-11-30T01:00:00-03:00", timezone: "America/Sao_Paulo", encoding: "utf-8" },
+  { captured_at: "2026-11-30T01:00:00+05:30", timezone: "Asia/Kolkata", encoding: "utf8" },
+].entries()) {
+  test(`B-LEG-M14-01 (REC-01): CLI preserva metadados válidos caso ${index}`, () => {
+    const pkg = writePackage(`rec01-valid-${index}`);
+    const receipt = structuredClone(pkg.receipt);
+    Object.assign(receipt.snapshot, metadata);
+    const result = runManifestCli(pkg, receipt, pkg.totalRows);
+    assert.equal(result.status, 0, result.stderr);
+    const manifest = JSON.parse(readFileSync(result.outputPath, "utf8"));
+    assert.deepEqual(manifest.snapshot, receipt.snapshot);
+  });
+}
+
+// A-01 (emenda E-M14-01 item 3): byte que não é UTF-8 no NDJSON é RECUSADO com erro tipado, sem aceitar parcial.
+test("B-LEG-M14-01 (A-01): arquivo de tabela com byte fora do UTF-8 é recusado com erro tipado", async () => {
+  mkdirSync(staging, { recursive: true });
+  const tableFile = path.join(staging, "utf8-invalido.ndjson");
+  const header = Buffer.from(`${JSON.stringify({ $columns: ["a"] })}\n`, "utf8");
+  const invalidLine = Buffer.from([0x7b, 0x22, 0x61, 0x22, 0x3a, 0xff, 0x7d, 0x0a]);
+  writeFileSync(tableFile, Buffer.concat([header, invalidLine]));
+  await assert.rejects(readTableFile(tableFile), (error) => {
+    assert.equal(error instanceof ManifestValidationError, true);
+    assert.equal(error.code, "ARQUIVO_UTF8_INVALIDO");
+    assert.equal(error.line, 2);
+    return true;
+  });
+});
+
+test("B-LEG-M14-01 (A-01): o comando da virada recusa o lote inteiro quando um arquivo tem byte fora do UTF-8", () => {
+  const pkg = writePackage("a01-cli");
+  const corruptPath = path.join(pkg.filesRoot, "tables", "atendimento.ndjson");
+  const header = readFileSync(corruptPath, "utf8").split(/\r?\n/)[0];
+  const invalidLine = Buffer.from([0x7b, 0x22, 0x61, 0x22, 0x3a, 0xff, 0x7d, 0x0a]);
+  writeFileSync(corruptPath, Buffer.concat([Buffer.from(`${header}\n`, "utf8"), invalidLine]));
+  const run = runManifestCli(pkg, pkg.receipt, pkg.totalRows);
+  assert.equal(run.status, 1, run.stdout);
+  assert.match(run.stderr, /manifesto recusado: ERRO-M14:ARQUIVO_UTF8_INVALIDO; linha 2/);
+  assert.equal(existsSync(run.outputPath), false);
+});
+
+// E-M14-01 item 2: teste de propriedade. Parte 1 — o formatador ÚNICO só emite código, linha e campo para todos
+// os códigos de erro (catálogo gerado dos tipos de erro, não de uma lista à mão de mensagens).
+test("B-LEG-M14-01 (E-M14-01): o formatador único não ecoa sentinela em nenhum código de erro", () => {
+  const sentinel = "SENTINELA_PRIVADA_E_M14";
+  for (const code of MANIFEST_ERROR_CODES) {
+    const formatted = formatManifestError(new ManifestValidationError(code, { line: 7, field: sentinel }));
+    assert.match(formatted, new RegExp(`^ERRO-M14:${code}; linha 7$`), code);
+    assert.doesNotMatch(formatted, new RegExp(sentinel), code);
+    const withField = formatManifestError(new ManifestValidationError(code, { field: "snapshot.schema_sha256" }));
+    assert.match(withField, /campo snapshot\.schema_sha256/, code);
+  }
+  assert.equal(
+    formatManifestError(new Error(`nativo ${sentinel}`)),
+    "falha operacional; confira os arquivos e as permissões na área privada",
+  );
+});
+
+// E-M14-01 item 2: teste de propriedade. Parte 2 — o CLI/leitor reais nunca ecoam sentinela de valor, caminho ou
+// hash em stderr, stdout ou log.
+test("B-LEG-M14-01 (E-M14-01): o CLI nunca ecoa sentinela de valor, caminho ou hash", () => {
+  const sentinel = "SENTINELA_PRIVADA_E_M14";
+
+  const value = writePackage("prop-valor", {
+    recordFor: (_tableName, columns, index) => Object.fromEntries(columns.map((column) => [column, `${sentinel}-${index}`])),
+  });
+  const valueRun = runManifestCli(value, value.receipt, value.totalRows);
+  assert.equal(valueRun.status, 0, valueRun.stderr);
+  assert.doesNotMatch(valueRun.stdout, new RegExp(sentinel));
+  assert.doesNotMatch(valueRun.stderr, new RegExp(sentinel));
+
+  const pathPkg = writePackage("prop-caminho");
+  const pathReceipt = structuredClone(pathPkg.receipt);
+  pathReceipt.tables[0].file = path.resolve(repoRoot, sentinel, "fora.ndjson");
+  const pathRun = runManifestCli(pathPkg, pathReceipt, pathPkg.totalRows);
+  assert.equal(pathRun.status, 1, pathRun.stdout);
+  assert.doesNotMatch(pathRun.stderr, new RegExp(sentinel));
+  assert.match(pathRun.stderr, /ERRO-M14:CAMINHO_ABSOLUTO/);
+
+  const hashPkg = writePackage("prop-hash");
+  const hashReceipt = structuredClone(hashPkg.receipt);
+  hashReceipt.snapshot.schema_sha256 = sentinel;
+  const hashRun = runManifestCli(hashPkg, hashReceipt, hashPkg.totalRows);
+  assert.equal(hashRun.status, 1, hashRun.stdout);
+  assert.doesNotMatch(hashRun.stderr, new RegExp(sentinel));
+  assert.match(hashRun.stderr, /ERRO-M14:SNAPSHOT_SCHEMA_SHA256_INVALIDO/);
+
+  // HASH-LOG-01: divergência real de hash não pode publicar o hash calculado nem o esperado no stderr.
+  const hashMismatch = writePackage("prop-hash-divergente");
+  const mismatchReceipt = structuredClone(hashMismatch.receipt);
+  mismatchReceipt.snapshot.schema_sha256 = createHash("sha256").update("outro-esquema").digest("hex");
+  const mismatchRun = runManifestCli(hashMismatch, mismatchReceipt, hashMismatch.totalRows);
+  assert.equal(mismatchRun.status, 1, mismatchRun.stdout);
+  assert.doesNotMatch(mismatchRun.stderr, /[a-f0-9]{64}/);
+  assert.match(mismatchRun.stderr, /ERRO-M14:SCHEMA_SHA256_DIVERGE_RECEBIDO/);
+});
+// E-M14-01 itens 2 e 4 (adendo): o conjunto de caminhos de erro é GERADO do código.
+// P3 — varredura do fonte: todo fail() está no registro e não há emissor fora do ponto único.
+const manifestSource = readFileSync(manifestScript, "utf8");
+
+test("B-LEG-M14-01 (E-M14-01 item 4): o código declara e lança exatamente os códigos do registro e só o ponto único emite erro", () => {
+  const usedCodes = [...manifestSource.matchAll(/\bfail\("([A-Z0-9_]+)"/g)].map((match) => match[1]);
+  assert.ok(usedCodes.length > 0, "nenhum fail() encontrado no módulo");
+  const usedSet = new Set(usedCodes);
+  for (const code of usedSet) {
+    assert.ok(MANIFEST_ERROR_CODES.includes(code), `fail("${code}") fora de ERROR_CODES`);
+  }
+  for (const code of MANIFEST_ERROR_CODES) {
+    assert.ok(usedSet.has(code), `${code} declarado em ERROR_CODES mas nunca lançado`);
+  }
+  assert.doesNotMatch(manifestSource, /console\.(error|log|warn|info|debug|trace)/);
+  assert.doesNotMatch(manifestSource, /\blogger\b/);
+  const stderrWrites = manifestSource.match(/process\.stderr\.write/g) ?? [];
+  assert.equal(stderrWrites.length, 1, "process.stderr.write deve existir só no ponto único de erro");
+  const stderrIndex = manifestSource.indexOf("process.stderr.write");
+  const stderrWindow = manifestSource.slice(Math.max(0, stderrIndex - 150), stderrIndex + 150);
+  assert.match(stderrWindow, /writeCliError/);
+  assert.match(stderrWindow, /formatManifestError/);
+  const stdoutWrites = [...manifestSource.matchAll(/process\.stdout\.write/g)].map((match) => match.index ?? 0);
+  assert.equal(stdoutWrites.length, 2, "process.stdout.write só nas duas mensagens de sucesso");
+  for (const index of stdoutWrites) {
+    const window = manifestSource.slice(index, index + 300);
+    assert.match(window, /manifesto gerado:|esquema esperado gerado:/);
+    assert.doesNotMatch(window, /formatManifestError/);
+  }
+});
+
+// P4 — percurso em runtime: UM cenário por código, gerado do registro (completo), sem sentinela vazada.
+const TRAVERSAL_SENTINEL = "CANARIO_PER_CURSO_M14";
+
+function buildArgs(receipt: unknown) {
+  return {
+    receipt,
+    tableInventoryText,
+    schemaInventoryText,
+    expectedSchemaText,
+    hashFile: syntheticHash,
+    tableReader: syntheticTableReader(receipt as { tables: Array<{ name: string; rows: number }> }),
+  };
+}
+
+function readerFile(name: string, content: string | Buffer) {
+  const dir = path.join(staging, `percurso-${name}`);
+  mkdirSync(dir, { recursive: true });
+  const file = path.join(dir, "tabela.ndjson");
+  writeFileSync(file, content);
+  return file;
+}
+
+function assertRejectedCode(code: string, trigger: () => unknown | Promise<unknown>) {
+  return assert.rejects(
+    async () => {
+      await trigger();
+    },
+    (error: unknown) => {
+      assert.ok(error instanceof ManifestValidationError, `${code}: não é ManifestValidationError — ${String(error)}`);
+      assert.equal((error as ManifestValidationError).code, code);
+      assert.doesNotMatch(formatManifestError(error as ManifestValidationError), new RegExp(TRAVERSAL_SENTINEL));
+      return true;
+    },
+    code,
+  );
+}
+
+function assertCliError(code: string, argv: string[]) {
+  const result = spawnSync(process.execPath, [manifestScript, ...argv], { cwd: repoRoot, encoding: "utf8", timeout: 120_000 });
+  assert.equal(result.status, 1, result.stdout);
+  assert.equal(result.stdout, "");
+  assert.doesNotMatch(result.stderr, new RegExp(TRAVERSAL_SENTINEL));
+  assert.match(result.stderr, new RegExp(`ERRO-M14:${code}`));
+}
+
+const errorPathScenarios: Record<string, () => void | Promise<void>> = {
+  // Estrutura do recibo / argumentos de buildManifest
+  OBJETO_ESPERADO: () => assertRejectedCode("OBJETO_ESPERADO", () => buildManifest({ ...buildArgs(validReceipt()), receipt: 42 })),
+  CAMPOS_NAO_PERMITIDOS: () =>
+    assertRejectedCode("CAMPOS_NAO_PERMITIDOS", () => buildManifest({ ...buildArgs(validReceipt()), receipt: { ...validReceipt(), [TRAVERSAL_SENTINEL]: 1 } })),
+  RECEIPT_TABLES_LISTA: () =>
+    assertRejectedCode("RECEIPT_TABLES_LISTA", () => buildManifest({ ...buildArgs(validReceipt()), receipt: { ...validReceipt(), tables: TRAVERSAL_SENTINEL } })),
+  HASH_FILE_OBRIGATORIO: () =>
+    assertRejectedCode("HASH_FILE_OBRIGATORIO", () => buildManifest({ ...buildArgs(validReceipt()), hashFile: undefined })),
+  TABLE_READER_OBRIGATORIO: () =>
+    assertRejectedCode("TABLE_READER_OBRIGATORIO", () => buildManifest({ ...buildArgs(validReceipt()), tableReader: undefined })),
+  TABELA_NOME_INVALIDO: () => {
+    const receipt = validReceipt();
+    receipt.tables[0].name = TRAVERSAL_SENTINEL;
+    return assertRejectedCode("TABELA_NOME_INVALIDO", () => buildManifest(buildArgs(receipt)));
+  },
+  DUPLICADO: () => {
+    const receipt = validReceipt();
+    receipt.tables[1] = { ...receipt.tables[0] };
+    return assertRejectedCode("DUPLICADO", () => buildManifest(buildArgs(receipt)));
+  },
+  TABELA_PARIDADE_FALHOU: () => {
+    const receipt = validReceipt();
+    receipt.tables.pop();
+    return assertRejectedCode("TABELA_PARIDADE_FALHOU", () => buildManifest(buildArgs(receipt)));
+  },
+  // Snapshot
+  SNAPSHOT_CAMPO_OBRIGATORIO: () => {
+    const receipt = validReceipt();
+    receipt.snapshot.id = "";
+    return assertRejectedCode("SNAPSHOT_CAMPO_OBRIGATORIO", () => buildManifest(buildArgs(receipt)));
+  },
+  SNAPSHOT_CAPTURED_AT_INVALIDO: () => {
+    const receipt = validReceipt();
+    receipt.snapshot.captured_at = TRAVERSAL_SENTINEL;
+    return assertRejectedCode("SNAPSHOT_CAPTURED_AT_INVALIDO", () => buildManifest(buildArgs(receipt)));
+  },
+  SNAPSHOT_TIMEZONE_INVALIDO: () => {
+    const receipt = validReceipt();
+    receipt.snapshot.timezone = TRAVERSAL_SENTINEL;
+    return assertRejectedCode("SNAPSHOT_TIMEZONE_INVALIDO", () => buildManifest(buildArgs(receipt)));
+  },
+  SNAPSHOT_ENCODING_INVALIDO: () => {
+    const receipt = validReceipt();
+    receipt.snapshot.encoding = TRAVERSAL_SENTINEL;
+    return assertRejectedCode("SNAPSHOT_ENCODING_INVALIDO", () => buildManifest(buildArgs(receipt)));
+  },
+  SNAPSHOT_SCHEMA_SHA256_INVALIDO: () => {
+    const receipt = validReceipt();
+    receipt.snapshot.schema_sha256 = TRAVERSAL_SENTINEL;
+    return assertRejectedCode("SNAPSHOT_SCHEMA_SHA256_INVALIDO", () => buildManifest(buildArgs(receipt)));
+  },
+  MATERIAL_SENSIVEL: () => {
+    const receipt = validReceipt();
+    receipt.snapshot.id = "-----BEGIN PRIVATE KEY-----";
+    return assertRejectedCode("MATERIAL_SENSIVEL", () => buildManifest(buildArgs(receipt)));
+  },
+  // Inventário / esquema esperado
+  INVENTARIO_TABELA_INVALIDA: () =>
+    assertRejectedCode("INVENTARIO_TABELA_INVALIDA", () =>
+      buildManifest({ ...buildArgs(validReceipt()), tableInventoryText: `table;study_rows\n${TRAVERSAL_SENTINEL};0\n` }),
+    ),
+  INVENTARIO_CONTAGEM_DIVERGENTE: () =>
+    assertRejectedCode("INVENTARIO_CONTAGEM_DIVERGENTE", () =>
+      buildManifest({ ...buildArgs(validReceipt()), tableInventoryText: "table;study_rows\ntabela_a;0\n" }),
+    ),
+  ESQUEMA_ESPERADO_OBRIGATORIO: () =>
+    assertRejectedCode("ESQUEMA_ESPERADO_OBRIGATORIO", () => buildManifest({ ...buildArgs(validReceipt()), expectedSchemaText: undefined })),
+  ESQUEMA_ESPERADO_TABELAS_DIVERGENTES: () =>
+    assertRejectedCode("ESQUEMA_ESPERADO_TABELAS_DIVERGENTES", () =>
+      buildManifest({ ...buildArgs(validReceipt()), expectedSchemaText: expectedSchemaText.replace(/^uop;.*\n/gm, "") }),
+    ),
+  ESQUEMA_ESPERADO_M14_DIVERGENTE: () =>
+    assertRejectedCode("ESQUEMA_ESPERADO_M14_DIVERGENTE", () =>
+      buildManifest({ ...buildArgs(validReceipt()), expectedSchemaText: expectedSchemaText.replace(/^token;token;M14$/m, "token;token;M01") }),
+    ),
+  ITEM_ESQUEMA_INVALIDO: () =>
+    assertRejectedCode("ITEM_ESQUEMA_INVALIDO", () =>
+      buildManifest({
+        ...buildArgs(validReceipt()),
+        schemaInventoryText: `item_id;tipo;origem;descricao;status_erp;em_uso\n${TRAVERSAL_SENTINEL};COL;s;t;nao;ativo\n`,
+      }),
+    ),
+  ITEM_ESQUEMA_CONTAGEM_DIVERGENTE: () => {
+    const lines = schemaInventoryText.trimEnd().split(/\r?\n/);
+    return assertRejectedCode("ITEM_ESQUEMA_CONTAGEM_DIVERGENTE", () =>
+      buildManifest({ ...buildArgs(validReceipt()), schemaInventoryText: `${[lines[0], ...lines.slice(2)].join("\n")}\n` }),
+    );
+  },
+  ITEM_ESQUEMA_SEMPRE_VAZIAS_DIVERGENTE: () =>
+    assertRejectedCode("ITEM_ESQUEMA_SEMPRE_VAZIAS_DIVERGENTE", () =>
+      buildManifest({ ...buildArgs(validReceipt()), schemaInventoryText: schemaInventoryText.replace(/;sempre_vazia;/, ";ativo;") }),
+    ),
+  // Esquema esperado (parse)
+  ESQUEMA_ESPERADO_CABECALHO: () => assertRejectedCode("ESQUEMA_ESPERADO_CABECALHO", () => parseExpectedSchema("tabela;coluna\n")),
+  ESQUEMA_ESPERADO_TABELA_INVALIDA: () =>
+    assertRejectedCode("ESQUEMA_ESPERADO_TABELA_INVALIDA", () => parseExpectedSchema(`table;column;module\n${TRAVERSAL_SENTINEL};x;M14\n`)),
+  ESQUEMA_ESPERADO_COLUNA_INVALIDA: () =>
+    assertRejectedCode("ESQUEMA_ESPERADO_COLUNA_INVALIDA", () => parseExpectedSchema(`table;column;module\na;1${TRAVERSAL_SENTINEL};M14\n`)),
+  ESQUEMA_ESPERADO_MODULO_INVALIDO: () =>
+    assertRejectedCode("ESQUEMA_ESPERADO_MODULO_INVALIDO", () => parseExpectedSchema(`table;column;module\na;x;${TRAVERSAL_SENTINEL}\n`)),
+  ESQUEMA_ESPERADO_COLUNA_DUPLICADA: () =>
+    assertRejectedCode("ESQUEMA_ESPERADO_COLUNA_DUPLICADA", () => parseExpectedSchema("table;column;module\na;x;M14\na;x;M01\n")),
+  ESQUEMA_ESPERADO_SEM_COLUNAS: () => assertRejectedCode("ESQUEMA_ESPERADO_SEM_COLUNAS", () => parseExpectedSchema("table;column;module\n")),
+  // hash de esquema
+  SCHEMA_SHA256_DIVERGE_RECEBIDO: () =>
+    assertRejectedCode("SCHEMA_SHA256_DIVERGE_RECEBIDO", () =>
+      checkSchemaSha256({ declared: TRAVERSAL_SENTINEL, receivedSchema: [{ name: "a", columns: ["x"] }], expectedSchema: [{ name: "a", columns: ["x"] }] }),
+    ),
+  SCHEMA_SHA256_DIVERGE_ESPERADO: () =>
+    assertRejectedCode("SCHEMA_SHA256_DIVERGE_ESPERADO", () => {
+      const received = [{ name: "a", columns: ["x", "y"] }];
+      const expected = [{ name: "a", columns: ["x"] }];
+      return checkSchemaSha256({ declared: expectedSchemaSha256(received), receivedSchema: received, expectedSchema: expected });
+    }),
+  // caminho
+  CAMINHO_ABSOLUTO: () => assertRejectedCode("CAMINHO_ABSOLUTO", () => resolveWithinRoot(path.resolve("raiz"), path.resolve("absoluto"))),
+  CAMINHO_ESCAPA_AREA_PRIVADA: () =>
+    assertRejectedCode("CAMINHO_ESCAPA_AREA_PRIVADA", () => resolveWithinRoot(path.resolve("raiz"), `..${path.sep}fora`)),
+  SYMLINK_NAO_PERMITIDO: async () => {
+    const dir = path.join(staging, "percurso-symlink");
+    mkdirSync(path.join(dir, "files"), { recursive: true });
+    const targetDir = path.join(dir, "real");
+    mkdirSync(targetDir);
+    const link = path.join(dir, "files", "tabela.ndjson");
+    symlinkSync(targetDir, link, process.platform === "win32" ? "junction" : "dir");
+    await assertRejectedCode("SYMLINK_NAO_PERMITIDO", () => createSafeFileHasher(path.join(dir, "files"))("tabela.ndjson"));
+  },
+  // CSV
+  CSV_ASPA_SEM_FECHAMENTO: () => assertRejectedCode("CSV_ASPA_SEM_FECHAMENTO", () => parseDelimited(`"${TRAVERSAL_SENTINEL}`)),
+  CSV_CABECALHO_DUPLICADO: () => assertRejectedCode("CSV_CABECALHO_DUPLICADO", () => parseDelimited("a;a\n1;2\n")),
+  CSV_LINHA_IRREGULAR: () => assertRejectedCode("CSV_LINHA_IRREGULAR", () => parseDelimited(`a;b\n${TRAVERSAL_SENTINEL}\n`)),
+  // inteiros
+  INTEIRO_INVALIDO: () => {
+    const receipt = validReceipt();
+    receipt.tables[0].rows = TRAVERSAL_SENTINEL;
+    return assertRejectedCode("INTEIRO_INVALIDO", () => buildManifest(buildArgs(receipt)));
+  },
+  INTEIRO_EXCEDE_LIMITE: () => {
+    const receipt = validReceipt();
+    receipt.tables[0].rows = "999999999999999999999999";
+    return assertRejectedCode("INTEIRO_EXCEDE_LIMITE", () => buildManifest(buildArgs(receipt)));
+  },
+  // arquivo de tabela (leitor)
+  ARQUIVO_CABECALHO_INVALIDO: () => assertRejectedCode("ARQUIVO_CABECALHO_INVALIDO", () => readTableFile(readerFile("cab-invalido", `${JSON.stringify([1, 2])}\n`))),
+  ARQUIVO_CABECALHO_SEM_COLUNAS: () => assertRejectedCode("ARQUIVO_CABECALHO_SEM_COLUNAS", () => readTableFile(readerFile("cab-vazio", '{"$columns":[]}\n'))),
+  ARQUIVO_CABECALHO_COLUNA_INVALIDA: () =>
+    assertRejectedCode("ARQUIVO_CABECALHO_COLUNA_INVALIDA", () => readTableFile(readerFile("cab-col-invalida", `${JSON.stringify({ $columns: [`1${TRAVERSAL_SENTINEL}`] })}\n`))),
+  ARQUIVO_CABECALHO_COLUNA_DUPLICADA: () =>
+    assertRejectedCode("ARQUIVO_CABECALHO_COLUNA_DUPLICADA", () => readTableFile(readerFile("cab-col-dup", `${JSON.stringify({ $columns: ["a", "a"] })}\n`))),
+  ARQUIVO_LINHA_NAO_OBJETO: () => assertRejectedCode("ARQUIVO_LINHA_NAO_OBJETO", () => readTableFile(readerFile("linha-nao-objeto", '{"$columns":["a"]}\n42\n'))),
+  ARQUIVO_LINHA_SEM_COLUNAS: () => assertRejectedCode("ARQUIVO_LINHA_SEM_COLUNAS", () => readTableFile(readerFile("linha-vazia", '{"$columns":["a"]}\n{}\n'))),
+  ARQUIVO_LINHA_COLUNAS_DIVERGENTES: () =>
+    assertRejectedCode("ARQUIVO_LINHA_COLUNAS_DIVERGENTES", () => readTableFile(readerFile("linha-divergente", '{"$columns":["a"]}\n{"b":1}\n'))),
+  ARQUIVO_JSON_INVALIDO: () =>
+    assertRejectedCode("ARQUIVO_JSON_INVALIDO", () => readTableFile(readerFile("json-invalido", `{"$columns":["a"]}\n${TRAVERSAL_SENTINEL}\n`))),
+  ARQUIVO_UTF8_INVALIDO: () =>
+    assertRejectedCode("ARQUIVO_UTF8_INVALIDO", () =>
+      readTableFile(readerFile("utf8-invalido", Buffer.concat([Buffer.from('{"$columns":["a"]}\n'), Buffer.from([0x7b, 0x22, 0x61, 0x22, 0x3a, 0xff, 0x7d, 0x0a])]))),
+    ),
+  ARQUIVO_VAZIO: () => assertRejectedCode("ARQUIVO_VAZIO", () => readTableFile(readerFile("vazio", ""))),
+  // gerador do esquema esperado
+  CREATE_TABLE_NOME_INVALIDO: () =>
+    assertRejectedCode("CREATE_TABLE_NOME_INVALIDO", () => expectedSchemaFromCreateTables(`CREATE TABLE \`${TRAVERSAL_SENTINEL}\` (\n`, "")),
+  CREATE_TABLE_DUPLICADO: () =>
+    assertRejectedCode("CREATE_TABLE_DUPLICADO", () =>
+      expectedSchemaFromCreateTables("CREATE TABLE `a` (\n  `x` int\n)\nCREATE TABLE `a` (\n  `y` int\n)\n", ""),
+    ),
+  CREATE_TABLE_FORMATO_INVALIDO: () =>
+    assertRejectedCode("CREATE_TABLE_FORMATO_INVALIDO", () => expectedSchemaFromCreateTables("CREATE TABLE sem_backtick (\n", "")),
+  CREATE_TABLE_SEM_COLUNAS: () =>
+    assertRejectedCode("CREATE_TABLE_SEM_COLUNAS", () => expectedSchemaFromCreateTables("CREATE TABLE `a` (\n)\n", "")),
+  CREATE_TABLE_COLUNA_NOME_INVALIDO: () =>
+    assertRejectedCode("CREATE_TABLE_COLUNA_NOME_INVALIDO", () => expectedSchemaFromCreateTables(`CREATE TABLE \`a\` (\n  \`1${TRAVERSAL_SENTINEL}\` int\n)\n`, "")),
+  CREATE_TABLE_COLUNA_DUPLICADA: () =>
+    assertRejectedCode("CREATE_TABLE_COLUNA_DUPLICADA", () => expectedSchemaFromCreateTables("CREATE TABLE `a` (\n  `x` int,\n  `x` int\n)\n", "")),
+  CREATE_TABLE_LINHA_NAO_RECONHECIDA: () =>
+    assertRejectedCode("CREATE_TABLE_LINHA_NAO_RECONHECIDA", () => expectedSchemaFromCreateTables(`CREATE TABLE \`a\` (\n  ALGO ${TRAVERSAL_SENTINEL}\n)\n`, "")),
+  CREATE_TABLE_SEM_FECHAMENTO: () =>
+    assertRejectedCode("CREATE_TABLE_SEM_FECHAMENTO", () => expectedSchemaFromCreateTables("CREATE TABLE `a` (\n  `x` int", "")),
+  NENHUM_CREATE_TABLE: () => assertRejectedCode("NENHUM_CREATE_TABLE", () => expectedSchemaFromCreateTables("SELECT 1;\n", "")),
+  MODULO_INVALIDO: () =>
+    assertRejectedCode("MODULO_INVALIDO", () =>
+      expectedSchemaFromCreateTables("CREATE TABLE `a` (\n  `x` int\n)\n", `item_id;tipo;origem;descricao;status_erp;em_uso;modulo\na.x;COL;s;t;nao;ativo;${TRAVERSAL_SENTINEL}\n`),
+    ),
+  COLUNA_MULTIPLOS_DONOS: () =>
+    assertRejectedCode("COLUNA_MULTIPLOS_DONOS", () =>
+      expectedSchemaFromCreateTables(
+        "CREATE TABLE `a` (\n  `x` int\n)\n",
+        "item_id;tipo;origem;descricao;status_erp;em_uso;modulo\na.x;COL;s;t;nao;ativo;M01\na.x;COL;s;t;nao;ativo;M01\n",
+      ),
+    ),
+  COLUNA_SEM_DONO: () => assertRejectedCode("COLUNA_SEM_DONO", () => expectedSchemaFromCreateTables("CREATE TABLE `a` (\n  `x` int\n)\n", "")),
+  COLUNA_FORA_DO_ESQUEMA: () =>
+    assertRejectedCode("COLUNA_FORA_DO_ESQUEMA", () =>
+      expectedSchemaFromCreateTables(
+        "CREATE TABLE `a` (\n  `x` int\n)\n",
+        "item_id;tipo;origem;descricao;status_erp;em_uso;modulo\na.x;COL;s;t;nao;ativo;M01\nb.y;COL;s;t;nao;ativo;M01\n",
+      ),
+    ),
+  // hash/leitor dentro de buildManifest
+  HASH_INVALIDO: () => assertRejectedCode("HASH_INVALIDO", () => buildManifest({ ...buildArgs(validReceipt()), hashFile: async () => TRAVERSAL_SENTINEL })),
+  LEITURA_INVALIDA: () => assertRejectedCode("LEITURA_INVALIDA", () => buildManifest({ ...buildArgs(validReceipt()), tableReader: async () => null })),
+  CONTAGEM_FISICA_INVALIDA: () =>
+    assertRejectedCode("CONTAGEM_FISICA_INVALIDA", () =>
+      buildManifest({ ...buildArgs(validReceipt()), tableReader: async () => ({ rows: -1, columns: syntheticColumns("atendimento") }) }),
+    ),
+  LINHAS_FISICAS_DIVERGENTES: () =>
+    assertRejectedCode("LINHAS_FISICAS_DIVERGENTES", () =>
+      buildManifest({
+        ...buildArgs(validReceipt()),
+        tableReader: async (file: string) => ({ rows: 999999, columns: syntheticColumns(file.replace(/^tables\//, "").replace(/\.ndjson$/, "")) }),
+      }),
+    ),
+  COLUNAS_RECEBIDAS_INVALIDAS: () => {
+    const receipt = validReceipt();
+    return assertRejectedCode("COLUNAS_RECEBIDAS_INVALIDAS", () =>
+      buildManifest({
+        ...buildArgs(receipt),
+        tableReader: async (file: string) => {
+          const name = file.replace(/^tables\//, "").replace(/\.ndjson$/, "");
+          return { rows: receipt.tables.find((table) => table.name === name)?.rows ?? 0, columns: ["a", "a"] };
+        },
+      }),
+    );
+  },
+  ESQUEMA_RECEBIDO_DIVERGE: () => {
+    const receipt = validReceipt();
+    return assertRejectedCode("ESQUEMA_RECEBIDO_DIVERGE", () =>
+      buildManifest({
+        ...buildArgs(receipt),
+        tableReader: async (file: string) => {
+          const name = file.replace(/^tables\//, "").replace(/\.ndjson$/, "");
+          return { rows: receipt.tables.find((table) => table.name === name)?.rows ?? 0, columns: syntheticColumns(name).slice(1) };
+        },
+      }),
+    );
+  },
+  SOMA_LINHAS_DIVERGENTE: () => {
+    const receipt = validReceipt();
+    receipt.tables[0].rows += 1;
+    return assertRejectedCode("SOMA_LINHAS_DIVERGENTE", () => buildManifest(buildArgs(receipt)));
+  },
+  TABELA_ZERO_LINHAS_DIVERGENTE: () => {
+    const receipt = validReceipt();
+    const zero = receipt.tables.find((table) => table.name === "feriados_municipais");
+    const positive = receipt.tables.find((table) => table.name === "atendimento");
+    assert.ok(zero && positive);
+    zero.rows = 1;
+    positive.rows -= 1;
+    return assertRejectedCode("TABELA_ZERO_LINHAS_DIVERGENTE", () => buildManifest(buildArgs(receipt)));
+  },
+  // CLI: argumentos e recibo
+  ARGUMENTOS_PARES: () => {
+    assertCliError("ARGUMENTOS_PARES", ["--receipt"]);
+  },
+  ARGUMENTO_OBRIGATORIO: () => {
+    assertCliError("ARGUMENTO_OBRIGATORIO", ["--receipt", `${TRAVERSAL_SENTINEL}.json`]);
+  },
+  RECIBO_ILEGIVEL: () => {
+    assertCliError("RECIBO_ILEGIVEL", [
+      "--receipt", path.join(staging, "percurso-recipiente", `${TRAVERSAL_SENTINEL}.json`),
+      "--table-inventory", "x", "--schema-inventory", "x", "--expected-schema", "x", "--files-root", "x", "--output", "x",
+    ]);
+  },
+  RECIBO_JSON_INVALIDO: () => {
+    const dir = path.join(staging, "percurso-recipiente-json");
+    mkdirSync(dir, { recursive: true });
+    const receiptPath = path.join(dir, "recibo.json");
+    writeFileSync(receiptPath, TRAVERSAL_SENTINEL, "utf8");
+    assertCliError("RECIBO_JSON_INVALIDO", [
+      "--receipt", receiptPath,
+      "--table-inventory", "x", "--schema-inventory", "x", "--expected-schema", "x", "--files-root", "x", "--output", "x",
+    ]);
+  },
+};
+
+test("B-LEG-M14-01 (E-M14-01 item 2): todo código do registro tem um caminho exercitado e nenhum ecoa sentinela", async () => {
+  const missing = MANIFEST_ERROR_CODES.filter((code) => !Object.hasOwn(errorPathScenarios, code));
+  assert.deepEqual(missing, [], "códigos do registro sem cenário de percurso");
+  const extra = Object.keys(errorPathScenarios).filter((code) => !MANIFEST_ERROR_CODES.includes(code));
+  assert.deepEqual(extra, [], "cenários de percurso fora do registro");
+  for (const code of MANIFEST_ERROR_CODES) {
+    await errorPathScenarios[code]();
+  }
 });
 
 // Último teste do arquivo (os testes de um arquivo rodam em sequência): roda esta suíte num processo filho e
