@@ -1,4 +1,5 @@
 import type { Permission, Role } from "../core-saas/permissions/catalog.js";
+import { VEHICLE_CATEGORIES } from "../vehicle-types/vehicle-types.types.js";
 
 export type YardActorContext = {
   readonly tenantId: string;
@@ -11,7 +12,10 @@ export type YardActorContext = {
 export const YARD_AREA_KINDS = ["BLOCK", "CORRIDOR", "ROW"] as const;
 export type YardAreaKind = (typeof YARD_AREA_KINDS)[number];
 
-export const VEHICLE_CLASSES = ["ANY", "MOTORCYCLE", "HEAVY"] as const;
+// B-LEG-M12-06 — lista única: vaga/entrada herdam o MESMO domínio fixo do bloco de tipos de veículo
+// (MOTORCYCLE|CAR|TRUCK), mais ANY = "qualquer veículo" (ANY não é categoria de preço/tarifa).
+// HEAVY legado deixa de existir (→ TRUCK na migração aditiva de dados).
+export const VEHICLE_CLASSES = ["ANY", ...VEHICLE_CATEGORIES] as const;
 export type VehicleClass = (typeof VEHICLE_CLASSES)[number];
 
 export const SPOT_STATUSES = ["FREE", "OCCUPIED", "BLOCKED"] as const;

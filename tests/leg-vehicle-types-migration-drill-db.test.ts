@@ -28,6 +28,7 @@ const TABLE = "vehicle_types";
 const KEYS = ["vehicle_types:read", "vehicle_types:manage"] as const;
 const READ_ROLES = ["super_admin", "tenant_admin", "manager", "operator", "field_dispatcher", "technician", "field_technician", "viewer", "auditor"] as const;
 const MANAGE_ROLES = ["super_admin", "tenant_admin", "manager"] as const;
+const YARD_CLASS_MIGRATION = "20261130020000_yard_vehicle_class_category_map";
 
 let prismaPromise: Promise<PrismaClient> | undefined;
 
@@ -39,6 +40,18 @@ const grantSql = () => readFileSync(path.join(ROOT, "prisma", "migrations", GRAN
 
 function grantBodyStatements(): string[] {
   return grantSql()
+    .split("\n")
+    .filter((line) => !line.trimStart().startsWith("--"))
+    .join("\n")
+    .split(/;\s*\n/)
+    .map((s) => s.replace(/;\s*$/, "").trim())
+    .filter((s) => s && !/^(BEGIN|COMMIT)$/i.test(s));
+}
+
+const yardClassSql = () => readFileSync(path.join(ROOT, "prisma", "migrations", YARD_CLASS_MIGRATION, "migration.sql"), "utf8").replace(/\r\n/g, "\n");
+
+function yardClassStatements(): string[] {
+  return yardClassSql()
     .split("\n")
     .filter((line) => !line.trimStart().startsWith("--"))
     .join("\n")
@@ -156,5 +169,44 @@ if (!connectionString) {
       `SELECT (SELECT count(*) FROM permissions)::int AS p, (SELECT count(*) FROM role_permissions)::int AS rp`,
     )) as Array<{ p: number; rp: number }>;
     assert.deepEqual(afterRows, before, "reaplicar o corpo é idempotente");
+  });
+
+  test(`${YARD_CLASS_MIGRATION}: converte HEAVY→TRUCK em áreas/vagas e preserva ANY`, async () => {
+    const db = await getPrisma();
+    const slug = `leg-yc-${randomUUID().replaceAll("-", "").slice(0, 10)}`;
+    const tenants = (await db.$queryRawUnsafe(`INSERT INTO tenants (name, slug) VALUES ($1, $1) RETURNING id`, slug)) as Array<{ id: string }>;
+    const tenantId = tenants[0]!.id;
+
+    const yards = (await db.$queryRawUnsafe(
+      `INSERT INTO yards (tenant_id, name, address) VALUES ($1::uuid, 'Pátio drill', 'Rua X') RETURNING id`,
+      tenantId,
+    )) as Array<{ id: string }>;
+    const yardId = yards[0]!.id;
+
+    const areas = (await db.$queryRawUnsafe(
+      `INSERT INTO yard_areas (tenant_id, yard_id, kind, name, vehicle_class) VALUES ($1::uuid, $2::uuid, 'BLOCK', 'Quadra A', 'HEAVY') RETURNING id`,
+      tenantId,
+      yardId,
+    )) as Array<{ id: string }>;
+    const areaId = areas[0]!.id;
+
+    await db.$executeRawUnsafe(`INSERT INTO yard_spots (tenant_id, area_id, code, vehicle_class) VALUES ($1::uuid, $2::uuid, 'A-01', 'HEAVY')`, tenantId, areaId);
+    await db.$executeRawUnsafe(`INSERT INTO yard_spots (tenant_id, area_id, code, vehicle_class) VALUES ($1::uuid, $2::uuid, 'A-02', 'ANY')`, tenantId, areaId);
+
+    const statements = yardClassStatements();
+    assert.ok(statements.length >= 2, `corpo da migração lido: ${statements.length} sentença(s)`);
+    await db.$transaction(statements.map((statement: string) => db.$executeRawUnsafe(statement)));
+
+    const areaAfter = (await db.$queryRawUnsafe(
+      `SELECT vehicle_class FROM yard_areas WHERE id = $1::uuid`,
+      areaId,
+    )) as Array<{ vehicle_class: string }>;
+    assert.equal(areaAfter[0]!.vehicle_class, "TRUCK");
+
+    const spots = (await db.$queryRawUnsafe(
+      `SELECT code, vehicle_class FROM yard_spots WHERE area_id = $1::uuid ORDER BY code`,
+      areaId,
+    )) as Array<{ code: string; vehicle_class: string }>;
+    assert.deepEqual(spots, [{ code: "A-01", vehicle_class: "TRUCK" }, { code: "A-02", vehicle_class: "ANY" }]);
   });
 }

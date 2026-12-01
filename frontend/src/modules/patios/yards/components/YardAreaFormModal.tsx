@@ -16,7 +16,8 @@ const KIND_OPTIONS: readonly { value: YardAreaKind; label: string }[] = [
 const VEHICLE_CLASS_OPTIONS: readonly { value: YardVehicleClass; label: string }[] = [
   { value: "ANY", label: "Qualquer veículo" },
   { value: "MOTORCYCLE", label: "Motocicleta" },
-  { value: "HEAVY", label: "Pesado" },
+  { value: "CAR", label: "Automóvel" },
+  { value: "TRUCK", label: "Caminhão / Pesado" },
 ];
 
 const footerStyle: CSSProperties = { display: "flex", justifyContent: "flex-end", gap: "var(--space-8)", marginTop: "var(--space-16)" };

@@ -18,7 +18,8 @@ const KIND_LABELS: Record<YardAreaKind, string> = {
 const VEHICLE_CLASS_LABELS: Record<VehicleClass, string> = {
   ANY: "Qualquer veículo",
   MOTORCYCLE: "Motocicleta",
-  HEAVY: "Pesado",
+  CAR: "Automóvel",
+  TRUCK: "Caminhão / Pesado",
 };
 
 const SPOT_STATUS_LABELS: Record<SpotStatus, string> = {

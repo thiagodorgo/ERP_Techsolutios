@@ -13,7 +13,7 @@ const OCCUPIED_PROCESS_ID = "9f0c2b1a-aaaa-bbbb-cccc-1234567890ab";
 
 const SPOTS: YardSpotItem[] = [
   { id: "spot-free", areaId: "a1", code: "A-01", covered: true, vehicleClass: "ANY", vehicleClassLabel: "Qualquer veículo", status: "FREE", statusLabel: "Livre", currentProcessId: null },
-  { id: "spot-occ", areaId: "a1", code: "A-02", covered: false, vehicleClass: "HEAVY", vehicleClassLabel: "Pesado", status: "OCCUPIED", statusLabel: "Ocupada", currentProcessId: OCCUPIED_PROCESS_ID },
+  { id: "spot-occ", areaId: "a1", code: "A-02", covered: false, vehicleClass: "TRUCK", vehicleClassLabel: "Caminhão / Pesado", status: "OCCUPIED", statusLabel: "Ocupada", currentProcessId: OCCUPIED_PROCESS_ID },
   { id: "spot-blk", areaId: "a1", code: "A-03", covered: false, vehicleClass: "ANY", vehicleClassLabel: "Qualquer veículo", status: "BLOCKED", statusLabel: "Bloqueada", currentProcessId: null },
 ];
 

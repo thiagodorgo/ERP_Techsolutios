@@ -67,9 +67,9 @@ test("cria Área normalizando kind/vehicleClass e Vaga com status FREE", async (
   const services = setup();
   const a = actor();
   const yard = await services.yard.create(a, { name: "Pátio", address: "Rua X" });
-  const area = await services.yard.createArea(a, yard.id, { kind: "block", name: "Quadra A", vehicle_class: "heavy", covered: true });
+  const area = await services.yard.createArea(a, yard.id, { kind: "block", name: "Quadra A", vehicle_class: "truck", covered: true });
   assert.equal(area.kind, "BLOCK");
-  assert.equal(area.vehicleClass, "HEAVY");
+  assert.equal(area.vehicleClass, "TRUCK");
   assert.equal(area.covered, true);
   const spot = await services.yard.createSpot(a, area.id, { code: "A-01" });
   assert.equal(spot.status, "FREE");
@@ -87,7 +87,7 @@ test("Área com kind inválido → 400; Vaga com vehicleClass inválido → 400"
   );
   const area = await services.yard.createArea(a, yard.id, { kind: "row", name: "Fileira 1" });
   await assert.rejects(
-    () => services.yard.createSpot(a, area.id, { code: "R-1", vehicle_class: "truck" }),
+    () => services.yard.createSpot(a, area.id, { code: "R-1", vehicle_class: "bus" }),
     (e: unknown) => e instanceof YardError && e.statusCode === 400 && e.reason === "invalid_vehicle_class",
   );
 });

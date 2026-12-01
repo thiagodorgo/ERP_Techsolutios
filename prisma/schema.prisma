@@ -3221,7 +3221,7 @@ model Yard {
 
 // Ω5P PR-01 — Área hierárquica do pátio (árvore quadra→corredor→fileira). Self-ref via parent_id (onDelete
 // NoAction para o CASCADE do yard varrer a árvore num só statement). `kind` BLOCK|CORRIDOR|ROW e
-// `vehicle_class` ANY|MOTORCYCLE|HEAVY validados na APP. A @@unique(tenant,yard,parent,name) é natural-key
+// `vehicle_class` ANY|MOTORCYCLE|CAR|TRUCK validados na APP. A @@unique(tenant,yard,parent,name) é natural-key
 // soft (NULLs distintos no Postgres — unicidade de nome no topo fica no guard app-level do validator).
 model YardArea {
   id            String     @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid

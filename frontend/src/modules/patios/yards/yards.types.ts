@@ -5,7 +5,7 @@
 
 // Enums (inglês no código/claims; rótulo PT-BR vem do backend em *Label). App-validados; sem enum-CHECK no banco.
 export type YardAreaKind = "BLOCK" | "CORRIDOR" | "ROW";
-export type YardVehicleClass = "ANY" | "MOTORCYCLE" | "HEAVY";
+export type YardVehicleClass = "ANY" | "MOTORCYCLE" | "CAR" | "TRUCK";
 export type YardSpotStatus = "FREE" | "OCCUPIED" | "BLOCKED";
 // Status editável na UI (bloqueio operacional): OCCUPIED é READ-ONLY (alocação por processo = PR-06/08).
 export type YardSpotOperationalStatus = "FREE" | "BLOCKED";
