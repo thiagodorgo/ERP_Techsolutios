@@ -486,6 +486,7 @@ jobs:
           SUITES="$SUITES tests/leg-m11-02-reconciliation-db.test.ts"
           SUITES="$SUITES tests/leg-m11-02-migration-drill-db.test.ts"
           SUITES="$SUITES tests/b-leg-m11-03-migration-drill-db.test.ts"
+          SUITES="$SUITES tests/b-leg-m11-04-migration-drill-db.test.ts"
           node --test --import tsx $SUITES 2>&1 | tee postgres-subset.tap
 
       - name: Route HC1b latency suite alone
