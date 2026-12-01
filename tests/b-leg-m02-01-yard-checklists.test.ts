@@ -149,12 +149,10 @@ test("vistoria de saída cria run custody_exit e vínculo AUTO separado no dossi
   assert.equal(exit.role, "custody_exit");
 
   const dossier = await context.service.listChecklistRuns(context.tenantActor, context.processId);
+  assert.equal(dossier.length, 2);
   assert.deepEqual(
-    dossier.map((item) => [item.id, item.role]),
-    [
-      [entry.id, "custody_yard"],
-      [exit.id, "custody_exit"],
-    ],
+    Object.fromEntries(dossier.map((item) => [item.role, item.id])),
+    { custody_yard: entry.id, custody_exit: exit.id },
   );
 
   await assert.rejects(
