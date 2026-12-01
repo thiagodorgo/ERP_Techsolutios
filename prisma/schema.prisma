@@ -134,6 +134,7 @@ model Tenant {
   work_order_checklists         WorkOrderChecklist[]
   auth_identity_links           AuthIdentityLink[]
   user_creation_logs            UserCreationLog[]
+  legacy_user_reconciliations   LegacyUserReconciliation[]
   // B-ASS-02 — relacoes reversas exigidas pelo Prisma para as tabelas de assinatura (sem coluna em tenants).
   tenant_subscriptions          TenantSubscription[]
   tenant_subscription_addons    TenantSubscriptionAddon[]
@@ -225,6 +226,7 @@ model User {
   team_memberships                 TeamMember[]            @relation("TeamMemberUser")
   operator_profile                 OperatorProfile?
   auth_identity_links              AuthIdentityLink[]
+  legacy_user_reconciliations      LegacyUserReconciliation[]
   tenant                           Tenant                  @relation(fields: [tenant_id], references: [id], onDelete: Restrict)
 
   @@unique([tenant_id, id])
@@ -4779,6 +4781,7 @@ model HistoricalRecord {
   import_batch LegacyImportBatch?     @relation(fields: [tenant_id, import_batch_id], references: [tenant_id, id], onDelete: Restrict)
   attachments  HistoricalAttachment[]
   links        HistoricalLink[]
+  legacy_user_reconciliations LegacyUserReconciliation[]
 
   @@unique([tenant_id, id])
   @@unique([tenant_id, source_table, source_key], map: "historical_records_origin_key")
@@ -4877,6 +4880,7 @@ model LegacyImportBatch {
   historical_records     HistoricalRecord[]
   historical_attachments HistoricalAttachment[]
   historical_links       HistoricalLink[]
+  legacy_user_reconciliations LegacyUserReconciliation[]
 
   @@unique([tenant_id, id])
   @@index([tenant_id, state, created_at])
@@ -4909,4 +4913,42 @@ model LegacyRecordMap {
   @@index([tenant_id, import_batch_id])
   @@index([tenant_id, target_model, target_id])
   @@map("legacy_record_maps")
+}
+
+// B-LEG-M11-02 — decisão rastreável por conta antiga. A linha não é credencial nem grant:
+// registra a classificação fail-closed e liga, quando seguro, o cadastro INATIVO ao acervo.
+model LegacyUserReconciliation {
+  id                           String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenant_id                    String    @db.Uuid
+  source_system                String
+  source_table                 String
+  source_key                   String
+  status                       String
+  reason                       String
+  next_action                  String
+  normalized_email             String?
+  last_activity_at             DateTime? @db.Timestamptz(6)
+  cutoff_at                    DateTime  @db.Timestamptz(6)
+  business_timezone            String
+  organization_mapping_version String?
+  historical_record_id         String    @db.Uuid
+  user_id                      String?   @db.Uuid
+  import_batch_id              String    @db.Uuid
+  created_by                   String?   @db.Uuid
+  updated_by                   String?   @db.Uuid
+  created_at                   DateTime  @default(now()) @db.Timestamptz(6)
+  updated_at                   DateTime  @default(now()) @updatedAt @db.Timestamptz(6)
+
+  tenant            Tenant            @relation(fields: [tenant_id], references: [id], onDelete: Restrict)
+  historical_record HistoricalRecord  @relation(fields: [tenant_id, historical_record_id], references: [tenant_id, id], onDelete: Restrict)
+  user              User?             @relation(fields: [tenant_id, user_id], references: [tenant_id, id], onDelete: Restrict)
+  import_batch      LegacyImportBatch @relation(fields: [tenant_id, import_batch_id], references: [tenant_id, id], onDelete: Restrict)
+
+  @@unique([tenant_id, id])
+  @@unique([tenant_id, source_system, source_table, source_key], map: "legacy_user_reconciliations_origin_key")
+  @@index([tenant_id, status, created_at])
+  @@index([tenant_id, user_id])
+  @@index([tenant_id, historical_record_id])
+  @@index([tenant_id, import_batch_id])
+  @@map("legacy_user_reconciliations")
 }

@@ -39,10 +39,11 @@ const inventory = readFileSync(path.join(ROOT, "docs", "migracao-legado", "inven
 
 test("B-LEG-M14-02 S1: as 27 versões cobrem as 330 colunas uma vez, com anexo, estrutura e credencial explícitos", () => {
   assert.equal(inventory.length, 330);
-  assert.equal(Object.keys(LEGACY_ARCHIVE_PAYLOAD_SCHEMAS).length, 27);
+  const m14Schemas = Object.entries(LEGACY_ARCHIVE_PAYLOAD_SCHEMAS).filter(([table]) => table !== "usuarios");
+  assert.equal(m14Schemas.length, 27);
 
   const documented = new Map<string, string>();
-  for (const [table, schema] of Object.entries(LEGACY_ARCHIVE_PAYLOAD_SCHEMAS)) {
+  for (const [table, schema] of m14Schemas) {
     assert.equal(schema.version, `${table}@1`);
     const classes = [
       ["payload", schema.payloadFields],
@@ -70,7 +71,7 @@ test("B-LEG-M14-02 S1: as 27 versões cobrem as 330 colunas uma vez, com anexo, 
     ["config.token_check_tudo", "token.token"],
   );
   assert.deepEqual(
-    Object.entries(LEGACY_ARCHIVE_PAYLOAD_SCHEMAS)
+    m14Schemas
       .filter(([, schema]) => schema.structureOnly)
       .map(([table]) => table)
       .sort(),

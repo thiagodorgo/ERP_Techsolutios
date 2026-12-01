@@ -1,0 +1,117 @@
+import type { LegacyUserReconciliation, Prisma, PrismaClient } from "@prisma/client";
+
+import { withTenantRls } from "../../database/rls.js";
+import { assertLegacyArchiveProjection, LEGACY_ARCHIVE_SOURCE_SYSTEM, payloadSchemaVersion } from "../legacy-archive/legacy-archive.types.js";
+import { deterministicLegacyUserId, type LegacyUserDecision } from "./legacy-user-reconciliation.js";
+
+export type PersistLegacyUserDecisionInput = {
+  readonly importBatchId: string;
+  readonly businessTimeZone: string;
+  readonly decision: LegacyUserDecision;
+  readonly actorUserId?: string | null;
+};
+
+export class PrismaLegacyUserReconciliationRepository {
+  constructor(private readonly client: PrismaClient) {}
+
+  persist(tenantId: string, input: PersistLegacyUserDecisionInput): Promise<LegacyUserReconciliation> {
+    assertLegacyArchiveProjection("usuarios", input.decision.historicalPayload);
+    return withTenantRls(this.client, tenantId, async (tx) => {
+      const existing = await tx.legacyUserReconciliation.findFirst({
+        where: { tenant_id: tenantId, source_system: LEGACY_ARCHIVE_SOURCE_SYSTEM, source_table: "usuarios", source_key: input.decision.sourceKey },
+      });
+      if (existing) return existing;
+
+      let status = input.decision.status;
+      let reason = input.decision.reason;
+      let nextAction = input.decision.nextAction;
+      let targetUserId: string | null = null;
+      if (status === "awaiting_invitation") {
+        targetUserId = deterministicLegacyUserId(tenantId, input.decision.sourceKey);
+        const emailOwner = await tx.user.findFirst({
+          where: { tenant_id: tenantId, email: input.decision.normalizedEmail! },
+          select: { id: true },
+        });
+        if (emailOwner && emailOwner.id !== targetUserId) {
+          status = "identity_pending";
+          reason = "email_conflicts_with_current_user";
+          nextAction = "review_identity";
+          targetUserId = null;
+        }
+      }
+
+      const historical = await tx.historicalRecord.upsert({
+        where: { tenant_id_source_table_source_key: { tenant_id: tenantId, source_table: "usuarios", source_key: input.decision.sourceKey } },
+        create: {
+          tenant_id: tenantId,
+          source_system: LEGACY_ARCHIVE_SOURCE_SYSTEM,
+          source_table: "usuarios",
+          source_key: input.decision.sourceKey,
+          record_class: status === "awaiting_invitation" ? "both" : "historical",
+          period_state: status === "awaiting_invitation" ? "open" : "closed",
+          business_date: input.decision.lastActivityAt,
+          payload: input.decision.historicalPayload as Prisma.InputJsonValue,
+          payload_schema_version: payloadSchemaVersion("usuarios"),
+          import_batch_id: input.importBatchId,
+          created_by: input.actorUserId ?? null,
+          updated_by: input.actorUserId ?? null,
+        },
+        update: {},
+      });
+
+      let userId: string | null = null;
+      if (targetUserId) {
+        const user = await tx.user.upsert({
+          where: { tenant_id_id: { tenant_id: tenantId, id: targetUserId } },
+          create: { id: targetUserId, tenant_id: tenantId, branch_id: null, name: input.decision.name!, email: input.decision.normalizedEmail!, status: "inactive" },
+          update: {},
+        });
+        userId = user.id;
+      }
+
+      const reconciliation = await tx.legacyUserReconciliation.create({
+        data: {
+          tenant_id: tenantId,
+          source_system: LEGACY_ARCHIVE_SOURCE_SYSTEM,
+          source_table: "usuarios",
+          source_key: input.decision.sourceKey,
+          status,
+          reason,
+          next_action: nextAction,
+          normalized_email: input.decision.normalizedEmail,
+          last_activity_at: input.decision.lastActivityAt,
+          cutoff_at: input.decision.cutoffAt,
+          business_timezone: input.businessTimeZone,
+          organization_mapping_version: input.decision.organizationMappingVersion,
+          historical_record_id: historical.id,
+          user_id: userId,
+          import_batch_id: input.importBatchId,
+          created_by: input.actorUserId ?? null,
+          updated_by: input.actorUserId ?? null,
+        },
+      });
+
+      await putMap(tx, tenantId, input, "HistoricalRecord", historical.id);
+      if (userId) await putMap(tx, tenantId, input, "User", userId);
+      return reconciliation;
+    });
+  }
+
+  listByTenant(tenantId: string): Promise<readonly LegacyUserReconciliation[]> {
+    return withTenantRls(this.client, tenantId, (tx) => tx.legacyUserReconciliation.findMany({ where: { tenant_id: tenantId }, orderBy: [{ created_at: "asc" }, { id: "asc" }] }));
+  }
+}
+
+async function putMap(
+  tx: Prisma.TransactionClient,
+  tenantId: string,
+  input: PersistLegacyUserDecisionInput,
+  targetModel: string,
+  targetId: string,
+): Promise<void> {
+  await tx.legacyRecordMap.upsert({
+    where: { tenant_id_source_system_source_table_source_key_target_model_target_id: { tenant_id: tenantId, source_system: LEGACY_ARCHIVE_SOURCE_SYSTEM, source_table: "usuarios", source_key: input.decision.sourceKey, target_model: targetModel, target_id: targetId } },
+    create: { tenant_id: tenantId, source_system: LEGACY_ARCHIVE_SOURCE_SYSTEM, source_table: "usuarios", source_key: input.decision.sourceKey, target_model: targetModel, target_id: targetId, relation_type: "1:N", import_batch_id: input.importBatchId, created_by: input.actorUserId ?? null, updated_by: input.actorUserId ?? null },
+    update: {},
+  });
+}

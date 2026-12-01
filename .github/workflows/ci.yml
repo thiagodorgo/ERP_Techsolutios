@@ -482,6 +482,9 @@ jobs:
           SUITES="$SUITES tests/legacy-import-idempotency-db.test.ts"
           SUITES="$SUITES tests/legacy-import-rls-db.test.ts"
           SUITES="$SUITES tests/legacy-import-migration-drill-db.test.ts"
+          # B-LEG-M11-02 — reconciliação de usuários: RLS/3 organizações/replay/sem credencial e drill por prefixo.
+          SUITES="$SUITES tests/leg-m11-02-reconciliation-db.test.ts"
+          SUITES="$SUITES tests/leg-m11-02-migration-drill-db.test.ts"
           node --test --import tsx $SUITES 2>&1 | tee postgres-subset.tap
 
       - name: Route HC1b latency suite alone

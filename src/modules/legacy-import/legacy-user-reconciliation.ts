@@ -1,0 +1,182 @@
+import { createHash } from "node:crypto";
+
+import type { LegacyArchiveJsonValue } from "../legacy-archive/legacy-archive.types.js";
+
+export const LEGACY_USER_COLUMNS = [
+  "us_id", "us_cod", "us_nome", "us_email", "us_status", "us_fantasia", "us_id_depto",
+  "us_nivel", "us_empresa", "us_empresa_acesso", "us_patio", "us_setor", "us_delegacia",
+  "us_auto_socorro", "us_autoridade", "us_uop", "us_motorista", "us_id_s2p", "us_senha",
+  "us_depto", "us_func", "us_apagado", "us_oculto", "us_liberar", "us_key",
+  "us_recuperar_senha", "us_date_rec_senha", "us_emite_bloq",
+] as const;
+
+export type LegacyUserColumn = (typeof LEGACY_USER_COLUMNS)[number];
+export type LegacyUserRow = Readonly<Record<LegacyUserColumn, unknown>>;
+
+export const LEGACY_USER_RECONCILIATION_STATUSES = [
+  "awaiting_invitation", "blocked_historical", "identity_pending", "permission_pending",
+  "scope_pending", "authority_review",
+] as const;
+export type LegacyUserReconciliationStatus = (typeof LEGACY_USER_RECONCILIATION_STATUSES)[number];
+
+export type LegacyUserContext = {
+  readonly cutoverAt: Date;
+  readonly businessTimeZone: string;
+  readonly activityEvidence?: { readonly occurredAt: Date; readonly sourceRef: string; readonly unambiguous: boolean };
+  readonly organizationMapping?: { readonly version: string; readonly approvedByRole: "group_admin"; readonly bothCompaniesResolved: boolean };
+  readonly permissionMappingResolved: boolean;
+  readonly operationalScopeResolved: boolean;
+  readonly duplicateNormalizedEmail?: boolean;
+};
+
+export type LegacyUserDecision = {
+  readonly sourceKey: string;
+  readonly name: string | null;
+  readonly normalizedEmail: string | null;
+  readonly status: LegacyUserReconciliationStatus;
+  readonly reason: string;
+  readonly nextAction: string;
+  readonly cutoffAt: Date;
+  readonly lastActivityAt: Date | null;
+  readonly organizationMappingVersion: string | null;
+  readonly historicalPayload: Readonly<Record<string, LegacyArchiveJsonValue>>;
+};
+
+const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+const REDACTED = new Set<LegacyUserColumn>(["us_senha", "us_key", "us_recuperar_senha"]);
+
+export function assertLegacyUserManifest(actual: readonly string[]): void {
+  const expected = new Set<string>(LEGACY_USER_COLUMNS);
+  const received = new Set(actual);
+  const missing = LEGACY_USER_COLUMNS.filter((column) => !received.has(column));
+  const unknown = [...received].filter((column) => !expected.has(column)).sort();
+  if (actual.length !== LEGACY_USER_COLUMNS.length || received.size !== expected.size || missing.length || unknown.length) {
+    throw new Error(`legacy_user_manifest_mismatch:missing=${missing.join(",")};unknown=${unknown.join(",")}`);
+  }
+}
+
+export function reconcileLegacyUser(row: LegacyUserRow, context: LegacyUserContext): LegacyUserDecision {
+  assertLegacyUserManifest(Object.keys(row));
+  assertValidInstant(context.cutoverAt, "cutover_at_invalid");
+  assertTimeZone(context.businessTimeZone);
+  const sourceKey = requiredString(row.us_id, "legacy_user_source_key_required");
+  const name = optionalString(row.us_nome);
+  const normalizedEmail = normalizeEmail(row.us_email);
+  const cutoffAt = subtractCalendarMonths(context.cutoverAt, context.businessTimeZone, 6);
+  const activity = context.activityEvidence;
+  const recent = Boolean(activity?.unambiguous && activity.occurredAt >= cutoffAt && activity.occurredAt <= context.cutoverAt);
+  const authority = isMarked(row.us_autoridade) || isMarked(row.us_id_s2p);
+  const organizationMappingApproved = Boolean(
+    context.organizationMapping?.approvedByRole === "group_admin"
+      && context.organizationMapping.bothCompaniesResolved
+      && context.organizationMapping.version.trim(),
+  );
+  const organizationVersion = organizationMappingApproved ? context.organizationMapping!.version.trim() : null;
+  const base = {
+    sourceKey,
+    name,
+    normalizedEmail,
+    cutoffAt,
+    lastActivityAt: activity?.unambiguous ? activity.occurredAt : null,
+    organizationMappingVersion: organizationVersion,
+    historicalPayload: toHistoricalPayload(row),
+  } as const;
+
+  if (!name || !normalizedEmail || context.duplicateNormalizedEmail) {
+    return decision(base, "identity_pending", !name ? "name_missing" : !normalizedEmail ? "email_invalid" : "email_duplicated", "review_identity");
+  }
+  if (!organizationMappingApproved) {
+    return decision(base, "scope_pending", "organization_mapping_unresolved", "approve_organization_mapping");
+  }
+  if (!context.permissionMappingResolved) {
+    return decision(base, "permission_pending", "permission_mapping_unresolved", "review_permissions");
+  }
+  if (!context.operationalScopeResolved) {
+    return decision(base, "scope_pending", "operational_scope_unresolved", "review_operational_scope");
+  }
+  if (!isMarked(row.us_status) || isMarked(row.us_apagado)) {
+    return decision(base, "blocked_historical", isMarked(row.us_apagado) ? "legacy_deleted" : "legacy_inactive", "request_reactivation_review");
+  }
+  if (!recent) {
+    return authority
+      ? decision(base, "authority_review", "authority_without_recent_proof", "review_authority_individually")
+      : decision(base, "blocked_historical", "outside_activity_window", "request_reactivation_review");
+  }
+  return decision(base, "awaiting_invitation", "eligible_recent_activity", "invite_in_m11_05");
+}
+
+export function reconcileLegacyUsers(
+  rows: readonly LegacyUserRow[],
+  contextFor: (row: LegacyUserRow) => Omit<LegacyUserContext, "duplicateNormalizedEmail">,
+): readonly LegacyUserDecision[] {
+  const counts = new Map<string, number>();
+  for (const row of rows) {
+    const email = normalizeEmail(row.us_email);
+    if (email) counts.set(email, (counts.get(email) ?? 0) + 1);
+  }
+  return rows.map((row) => {
+    const email = normalizeEmail(row.us_email);
+    return reconcileLegacyUser(row, { ...contextFor(row), duplicateNormalizedEmail: Boolean(email && (counts.get(email) ?? 0) > 1) });
+  });
+}
+
+export function subtractCalendarMonths(instant: Date, timeZone: string, months: number): Date {
+  assertValidInstant(instant, "instant_invalid");
+  assertTimeZone(timeZone);
+  const local = zonedParts(instant, timeZone);
+  const monthIndex = local.year * 12 + local.month - 1 - months;
+  const year = Math.floor(monthIndex / 12);
+  const month = ((monthIndex % 12) + 12) % 12 + 1;
+  const day = Math.min(local.day, new Date(Date.UTC(year, month, 0)).getUTCDate());
+  const wallUtc = Date.UTC(year, month - 1, day, local.hour, local.minute, local.second, local.millisecond);
+  let candidate = wallUtc - zoneOffsetMs(new Date(wallUtc), timeZone);
+  candidate = wallUtc - zoneOffsetMs(new Date(candidate), timeZone);
+  return new Date(candidate);
+}
+
+function decision(
+  base: Omit<LegacyUserDecision, "status" | "reason" | "nextAction">,
+  status: LegacyUserReconciliationStatus,
+  reason: string,
+  nextAction: string,
+): LegacyUserDecision { return { ...base, status, reason, nextAction }; }
+
+export function deterministicLegacyUserId(tenantId: string, sourceKey: string): string {
+  const bytes = createHash("sha256").update(`patio_legacy:${tenantId}:usuarios:${sourceKey}`).digest().subarray(0, 16);
+  bytes[6] = (bytes[6] & 0x0f) | 0x50;
+  bytes[8] = (bytes[8] & 0x3f) | 0x80;
+  const hex = bytes.toString("hex");
+  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
+}
+
+function toHistoricalPayload(row: LegacyUserRow): Readonly<Record<string, LegacyArchiveJsonValue>> {
+  const payload: Record<string, LegacyArchiveJsonValue> = {};
+  for (const column of LEGACY_USER_COLUMNS) {
+    if (REDACTED.has(column)) continue;
+    const value = row[column];
+    if (value == null || typeof value === "string" || typeof value === "number" || typeof value === "boolean") payload[column] = value ?? null;
+    else if (value instanceof Date) payload[column] = value.toISOString();
+    else payload[column] = String(value);
+  }
+  return Object.freeze(payload);
+}
+
+function normalizeEmail(value: unknown): string | null {
+  const email = optionalString(value)?.toLowerCase() ?? null;
+  return email && EMAIL.test(email) ? email : null;
+}
+function optionalString(value: unknown): string | null { return typeof value === "string" && value.trim() ? value.trim() : null; }
+function requiredString(value: unknown, reason: string): string { const result = optionalString(value); if (!result) throw new Error(reason); return result; }
+function isMarked(value: unknown): boolean { return value === true || value === 1 || (typeof value === "string" && ["s", "sim", "1", "true"].includes(value.trim().toLowerCase())); }
+function assertValidInstant(value: Date, reason: string): void { if (!(value instanceof Date) || Number.isNaN(value.getTime())) throw new Error(reason); }
+function assertTimeZone(timeZone: string): void { try { new Intl.DateTimeFormat("en", { timeZone }).format(0); } catch { throw new Error("business_time_zone_invalid"); } }
+function zonedParts(instant: Date, timeZone: string) {
+  const values: Record<string, number> = {};
+  const formatter = new Intl.DateTimeFormat("en-CA", { timeZone, hourCycle: "h23", year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", second: "2-digit" });
+  for (const part of formatter.formatToParts(instant)) if (part.type !== "literal") values[part.type] = Number(part.value);
+  return { year: values.year, month: values.month, day: values.day, hour: values.hour, minute: values.minute, second: values.second, millisecond: instant.getUTCMilliseconds() };
+}
+function zoneOffsetMs(instant: Date, timeZone: string): number {
+  const parts = zonedParts(instant, timeZone);
+  return Date.UTC(parts.year, parts.month - 1, parts.day, parts.hour, parts.minute, parts.second, parts.millisecond) - instant.getTime();
+}
