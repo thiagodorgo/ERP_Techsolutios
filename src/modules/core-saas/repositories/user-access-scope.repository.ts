@@ -25,7 +25,36 @@ export class RlsUserAccessScopeRepository {
 
   listByUserForTenant(userId: string, tenantId: string) {
     return withTenantRls(this.client, tenantId, async (tx) => {
-      const scopes = await new UserAccessScopeRepository(tx).listByUserForTenant(userId, tenantId);
+      const persistedScopes = await new UserAccessScopeRepository(tx).listByUserForTenant(
+        userId,
+        tenantId,
+      );
+      const legacyUser =
+        persistedScopes.length === 0
+          ? await tx.user.findFirst({
+              where: { id: userId, tenant_id: tenantId },
+              select: { branch_id: true },
+            })
+          : null;
+      const scopes =
+        persistedScopes.length === 0 && legacyUser?.branch_id
+          ? [
+              {
+                id: `legacy-branch:${legacyUser.branch_id}`,
+                tenant_id: tenantId,
+                user_id: userId,
+                scope_type: "BRANCH" as const,
+                branch_id: legacyUser.branch_id,
+                yard_id: null,
+                team_id: null,
+                jurisdiction_profile_id: null,
+                created_by: userId,
+                updated_by: userId,
+                created_at: new Date(0),
+                updated_at: new Date(0),
+              },
+            ]
+          : persistedScopes;
       const branchIds = scopes.flatMap((scope) =>
         scope.scope_type === "BRANCH" && scope.branch_id ? [scope.branch_id] : [],
       );

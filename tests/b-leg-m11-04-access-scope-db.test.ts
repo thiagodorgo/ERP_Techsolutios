@@ -90,6 +90,31 @@ if (!connectionString) {
       "grant de filial nunca materializa pátio de outra organização",
     );
 
+    const legacyUser = await admin.user.create({
+      data: {
+        tenant_id: fixtures[0]!.tenantId,
+        branch_id: fixtures[0]!.branchId,
+        name: "Usuário sintético com recorte legado",
+        email: `legacy-scope-${randomUUID()}@example.invalid`,
+      },
+    });
+    const legacyRows = await new RlsUserAccessScopeRepository(role.client).listByUserForTenant(
+      legacyUser.id,
+      fixtures[0]!.tenantId,
+    );
+    assert.ok(
+      legacyRows.some(
+        (row) => row.scope_type === "BRANCH" && row.branch_id === fixtures[0]!.branchId,
+      ),
+      "usuário ainda não recortado na tabela nova preserva a filial legada",
+    );
+    assert.ok(
+      legacyRows.some(
+        (row) => row.scope_type === "YARD" && row.yard_id === fixtures[0]!.siblingYardId,
+      ),
+      "filial legada materializa seus pátios sem ampliar para a organização",
+    );
+
     await assert.rejects(
       admin.userAccessScope.create({
         data: {
