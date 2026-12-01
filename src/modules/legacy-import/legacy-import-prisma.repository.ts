@@ -170,7 +170,7 @@ export class PrismaLegacyImportRepository implements LegacyImportRepository {
             source_system: "legacy",
             source_table: sourceTable,
             source_key: historicalSourceKey,
-            record_class: "legacy_dictionary",
+            record_class: "historical",
             period_state: "closed",
             payload,
             payload_schema_version: "legacy_dictionary_entry@1",

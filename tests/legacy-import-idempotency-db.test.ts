@@ -111,7 +111,7 @@ if (!connectionString) {
 
     assert.equal(
       await h.admin.historicalRecord.count({
-        where: { tenant_id: h.tenantId, record_class: "legacy_dictionary", import_batch_id: batch.id },
+        where: { tenant_id: h.tenantId, record_class: "historical", import_batch_id: batch.id },
       }),
       128,
     );
