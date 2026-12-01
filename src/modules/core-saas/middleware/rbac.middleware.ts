@@ -2,6 +2,7 @@ import type { NextFunction, Request, Response } from "express";
 
 import { recordRequestAuditBestEffort } from "../audit/audit-request-context.js";
 import type { Permission, Role } from "../permissions/catalog.js";
+import { screenMatchesPath, screensForOperation } from "../../navigation/screen-access.registry.js";
 
 export function requirePermission(permission: Permission) {
   return requireAnyPermission([permission]);
@@ -37,6 +38,28 @@ export function requireAnyPermission(permissions: readonly Permission[]) {
         `One of these permissions is required: ${permissions.join(", ")}.`,
       );
       return;
+    }
+
+    const legacyProfile = tenantContext.roles.some((role) => role.startsWith("legacy_"));
+    const operationScreens = legacyProfile
+      ? screensForOperation(request.method, `${request.baseUrl}${String(request.route?.path ?? request.path)}`)
+      : [];
+    if (operationScreens.length > 0) {
+      const screenPath = request.header("x-screen-path")?.trim() ?? "";
+      const selectedScreen = operationScreens.find(
+        (screen) => screenMatchesPath(screen, screenPath) && permissions.some(
+          (permission) => screen.actionPermissions.length === 0 || screen.actionPermissions.includes(permission),
+        ),
+      );
+      if (!selectedScreen || !tenantContext.permissions.includes(selectedScreen.permission)) {
+        await recordPermissionDenied(request, permissions, "screen_permission_required");
+        sendForbidden(
+          response,
+          "screen_permission_required",
+          "A classified screen permission is required for this operation.",
+        );
+        return;
+      }
     }
 
     next();

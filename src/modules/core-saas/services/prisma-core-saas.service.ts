@@ -413,6 +413,14 @@ export class PrismaCoreSaasService {
         }
         throw error;
       }
+      const revokedSessions = await tx.authSession.updateMany({
+        where: {
+          tenant_id: normalized.tenantId,
+          user_id: normalized.userId,
+          revoked_at: null,
+        },
+        data: { revoked_at: new Date() },
+      });
       await tx.auditLog.create({
         data: {
           tenant_id: normalized.tenantId,
@@ -424,6 +432,7 @@ export class PrismaCoreSaasService {
             userId: normalized.userId,
             before: before ? permissionGrantAuditSnapshot(before) : null,
             after: permissionGrantAuditSnapshot(row),
+            revoked_sessions: revokedSessions.count,
           },
         },
       });
@@ -451,6 +460,14 @@ export class PrismaCoreSaasService {
         new Date(),
       );
       if (result.count === 0 || !before) throw notFound("grant_not_found", "Grant not found.");
+      const revokedSessions = await tx.authSession.updateMany({
+        where: {
+          tenant_id: tenantId,
+          user_id: before.user_id,
+          revoked_at: null,
+        },
+        data: { revoked_at: new Date() },
+      });
       await tx.auditLog.create({
         data: {
           tenant_id: tenantId,
@@ -461,6 +478,7 @@ export class PrismaCoreSaasService {
           metadata: {
             before: permissionGrantAuditSnapshot(before),
             after: { ...permissionGrantAuditSnapshot(before), revoked: true },
+            revoked_sessions: revokedSessions.count,
           },
         },
       });
