@@ -19,6 +19,14 @@ test("B-LEG-M12-07 M1: migração é transacional e concede as chaves aos papéi
   }
   assert.match(sql, /ENABLE ROW LEVEL SECURITY/);
   assert.match(sql, /FORCE ROW LEVEL SECURITY/);
+  // B-LEG-M12-07 — a unicidade sem diferenciar caixa é ATÔMICA no banco: índice único funcional lower(name)
+  // com COALESCE(tenant_id) (o catálogo global NULL cai numa chave fixa). O precheck em APP dá o 409 amigável.
+  assert.match(sql, /financial_institutions_tenant_id_name_key/);
+  assert.match(sql, /lower\("name"\)/);
+  assert.match(sql, /COALESCE\("tenant_id", '00000000-0000-0000-0000-000000000000'::uuid\)/);
+  // B-LEG-M12-07 — vínculo do veículo financiado: coluna + FK composta tenant-first em impound_processes.
+  assert.match(sql, /ALTER TABLE "impound_processes" ADD COLUMN "financial_institution_id" UUID/);
+  assert.match(sql, /FOREIGN KEY \("tenant_id", "financial_institution_id"\)\s*\n\s*REFERENCES "financial_institutions"\("tenant_id", "id"\)/);
   assert.match(sql, /\nCOMMIT;\s*$/);
 });
 

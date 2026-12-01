@@ -92,4 +92,3 @@ export function parseOptionalSearch(value: unknown): string | undefined {
 
   return normalized.slice(0, 120);
 }
-

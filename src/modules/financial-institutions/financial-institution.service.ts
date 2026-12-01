@@ -89,6 +89,19 @@ export function getMemoryFinancialInstitutionRepositoryForTests(): InMemoryFinan
   return memoryRepository;
 }
 
+// B-LEG-M12-07 — ponte para o módulo de processos: resolve (id → nome) DENTRO do tenant, sem RBAC de rota.
+// undefined = não existe naquela organização (ou id inválido). Usada pelo ImpoundService na seleção do lançamento.
+export async function resolveFinancialInstitutionForTenant(tenantId: string, financialInstitutionId: string): Promise<{ id: string; name: string } | undefined> {
+  const service = await createDefaultFinancialInstitutionService();
+  try {
+    const institution = await service.get({ tenantId, userId: "system", roles: [], permissions: [] }, financialInstitutionId);
+    return { id: institution.id, name: institution.name };
+  } catch (error) {
+    if (error instanceof FinancialInstitutionError && error.statusCode === 404) return undefined;
+    throw error;
+  }
+}
+
 export async function createDefaultFinancialInstitutionService(): Promise<FinancialInstitutionService> {
   if (env.CORE_SAAS_PERSISTENCE !== "prisma") {
     return createMemoryFinancialInstitutionService();

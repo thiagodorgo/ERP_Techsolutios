@@ -1,6 +1,11 @@
 -- B-LEG-M12-07 — financeira/credor do veículo financiado. Tabela NOVA e aditiva, tenant-first.
 -- `tenant_id` é NULL para o catálogo global futuro (leitura ampla; escrita só por organização). RLS
 -- ENABLE + FORCE: lê o global (NULL) e o próprio tenant; escreve somente o próprio tenant.
+-- Unicidade de nome SEM diferenciar caixa é ATÔMICA: índice único sobre lower(name) com COALESCE do
+-- tenant_id (o catálogo global NULL cai numa chave fixa). O precheck em APP dá o 409 amigável; o índice
+-- fecha a corrida de duas escritas concorrentes com grafias que diferem só em caixa.
+-- Vínculo ao processo: `impound_processes.financial_institution_id` com FK composta (tenant_id, id) — a
+-- financeira do processo é SEMPRE da mesma organização (a FK é o isolamento DB; a APP valida antes).
 -- Rollback manual (destrutivo, nunca automático): DROP TABLE "financial_institutions"; somente sem carga.
 
 BEGIN;
@@ -23,7 +28,7 @@ CREATE TABLE "financial_institutions" (
 CREATE UNIQUE INDEX "financial_institutions_tenant_id_id_key"
   ON "financial_institutions"("tenant_id", "id");
 CREATE UNIQUE INDEX "financial_institutions_tenant_id_name_key"
-  ON "financial_institutions"("tenant_id", "name");
+  ON "financial_institutions"(COALESCE("tenant_id", '00000000-0000-0000-0000-000000000000'::uuid), lower("name"));
 CREATE INDEX "financial_institutions_tenant_id_is_active_idx"
   ON "financial_institutions"("tenant_id", "is_active");
 CREATE INDEX "financial_institutions_tenant_id_created_at_idx"
@@ -38,6 +43,17 @@ ALTER TABLE "financial_institutions" FORCE ROW LEVEL SECURITY;
 CREATE POLICY "financial_institutions_tenant_isolation" ON "financial_institutions"
   USING (tenant_id IS NULL OR tenant_id = NULLIF(current_setting('app.current_tenant_id', true), '')::uuid)
   WITH CHECK (tenant_id = NULLIF(current_setting('app.current_tenant_id', true), '')::uuid);
+
+ALTER TABLE "impound_processes" ADD COLUMN "financial_institution_id" UUID;
+
+ALTER TABLE "impound_processes"
+  ADD CONSTRAINT "impound_processes_financial_institution_id_fkey"
+  FOREIGN KEY ("tenant_id", "financial_institution_id")
+  REFERENCES "financial_institutions"("tenant_id", "id")
+  ON DELETE RESTRICT ON UPDATE CASCADE;
+
+CREATE INDEX "impound_processes_tenant_id_financial_institution_id_idx"
+  ON "impound_processes"("tenant_id", "financial_institution_id");
 
 INSERT INTO permissions (key, description) VALUES
   ('financial_institutions:read', 'Consultar o cadastro de financeiras da própria organização.'),
