@@ -215,6 +215,19 @@ export const tenantNavigation: NavigationItem[] = [
     status: "implemented",
   },
   {
+    // B-LEG-M12-06 (D-MIG-TIPOS-VEICULO-A-E-B) — Tipos de Veículo. Gate por permissão real
+    // (vehicle_types:read); sem requiredModules (mesmo padrão dos Cadastros irmãos).
+    id: "tenant-registry-vehicle-types",
+    label: "Tipos de Veículo",
+    path: "/cadastros/tipos-veiculo",
+    scope: "registry",
+    mode: "operation",
+    requiredPermissions: ["vehicle_types:read"],
+    allowedRoles: REGISTRY_READ_ROLES,
+    icon: "Car",
+    status: "implemented",
+  },
+  {
     // Ω2-d — Pontos de Interesse (POI). Gate por permissão real (pois:read); sem requiredModules
     // (mesmo padrão dos demais Cadastros irmãos).
     id: "tenant-registry-pois",
