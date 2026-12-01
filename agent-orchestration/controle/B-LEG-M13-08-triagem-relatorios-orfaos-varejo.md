@@ -42,7 +42,7 @@ A decisão 3 ("Proposta Comercial", relatorios-1-009, em uso no vídeo) foi resp
 "não migrar" não significa descartar: os originais vão ao acervo privado, com registro (decisão 2 do M13, `D-MIG-M13-RECOMENDACAO`); o que serve ao pátio vira bloco clicável em tela existente, sem tela nova (resumo por forma de pagamento no Financeiro, ranking por consumo no Estoque). Fonte: bloco B-LEG-M13-08 do plano M13 e decisão 2.
 
 ## Dependência do acervo (M14) — resolvida
-O critério "inventário do M14 lista as tabelas de vendas/produtos no acervo" foi destravado: o B-LEG-M14-01 (PR #672) foi mergeado na `main` e entregou o manifesto de entrada do legado em `docs/migracao-legado/` (`contrato.md`, `manifesto-entrada.md`, `inventario-tabelas-estudo.csv` com as 88 tabelas do esquema do pátio, `inventario-esquema-m14.csv` com os 330 itens do M14 e `esquema-esperado.csv` com as 1.674 colunas). A decisão 2 do M13 determina que os originais das telas de varejo vão ao acervo privado, com registro — este registro enumera as 8 tabelas de vendas/produtos abaixo como o registro exigido pela decisão.
+O critério "inventário do M14 lista as tabelas de vendas/produtos no acervo" foi destravado: o B-LEG-M14-01 (PR #672) foi mergeado na `main` e entregou o manifesto de entrada do legado em `docs/migracao-legado/`. As 8 tabelas de vendas/produtos estão agora no inventário suplementar `docs/migracao-legado/inventario-acervo-varejo.csv`, com destino `acervo_privado` e estado `aguarda_recebimento`. Elas não aparecem entre as 88 tabelas do snapshot do estudo; por isso, o inventário suplementar registra a obrigação sem inventar contagem ou esquema e sem alterar o denominador do lote principal.
 
 **Tabelas de vendas/produtos que o acervo privado recebe** (origem medida em `F2/tela-codigo-banco.csv` — tabelas lidas pelas telas órfãs; `tipo_docto` e `pessoas` ficam de fora porque já estão no DIC como tabelas de pátio):
 
@@ -63,5 +63,5 @@ As tabelas do lado do CADASTRO de varejo (`grade_foods`, `produtos_excecoes`, `c
 | critério de aceite | estado |
 |---|---|
 | decisão do dono registrada para as 7 telas + 5 saídas | SIM — decisões 2 e 3 respondidas em `D-MIG-M13-RECOMENDACAO` e registradas acima (decisão 2 = (a); decisão 3 = (b)) |
-| inventário do M14 lista as tabelas de vendas/produtos no acervo | SIM — B-LEG-M14-01 mergeado (PR #672) entrega o manifesto/inventário do M14; as 8 tabelas de vendas/produtos vão ao acervo privado com registro (decisão 2), enumeradas neste registro |
+| inventário do M14 lista as tabelas de vendas/produtos no acervo | SIM — `docs/migracao-legado/inventario-acervo-varejo.csv` lista exatamente as 8 tabelas, todas com destino `acervo_privado` e estado `aguarda_recebimento`; o manifesto explica por que elas não alteram o denominador do snapshot do estudo |
 | nenhum item sem destino | SIM — 12/12 com destino declarado neste registro |
