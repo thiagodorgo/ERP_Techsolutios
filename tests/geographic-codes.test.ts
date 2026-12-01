@@ -16,6 +16,10 @@ function actor(tenantId = randomUUID()): GeographicCodeActorContext {
   return { tenantId, userId: randomUUID(), roles: ["manager"], permissions: ["geographic:read", "geographic:manage"] };
 }
 
+function platformActor(tenantId = randomUUID()): GeographicCodeActorContext {
+  return { tenantId, userId: randomUUID(), roles: ["platform_admin"], permissions: ["geographic:read", "geographic:manage"] };
+}
+
 function service() {
   resetGeographicCodeRuntimeForTests();
   return createMemoryGeographicCodeService();
@@ -70,6 +74,18 @@ test("kind inválido → 400; code inválido → 400; version vazia → 400", as
   await assert.rejects(() => svc.create(actor(), { kind: "UF", code: "35", name: "São Paulo", version: "" }), (e: unknown) => e instanceof GeographicCodeError && e.statusCode === 400 && e.reason === "required_field");
 });
 
+test("código IBGE respeita o tipo: município tem 7 dígitos e UF tem 2", async () => {
+  const svc = service();
+  await assert.rejects(
+    () => svc.create(actor(), { kind: "MUNICIPIO", code: "35", name: "Inválido", uf: "SP", version: "2025" }),
+    (e: unknown) => e instanceof GeographicCodeError && e.statusCode === 400 && e.reason === "invalid_code",
+  );
+  await assert.rejects(
+    () => svc.create(actor(), { kind: "UF", code: "3550308", name: "Inválido", uf: "SP", version: "2025" }),
+    (e: unknown) => e instanceof GeographicCodeError && e.statusCode === 400 && e.reason === "invalid_code",
+  );
+});
+
 test("isolamento: get/update de outro tenant → 404", async () => {
   const svc = service();
   const owner = actor();
@@ -122,7 +138,7 @@ test("unicidade composta: duplicado no mesmo tenant → 409; mesmo código em ou
 });
 test("importCatalog persiste linhas globais (tenant_id NULL) e atendidas da organização", async () => {
   const svc = service();
-  const ctx = actor();
+  const ctx = platformActor();
   const result = await svc.importCatalog(ctx, {
     municipalities: [
       { code: "3550308", name: "São Paulo", uf: "SP" },
@@ -143,4 +159,19 @@ test("importCatalog persiste linhas globais (tenant_id NULL) e atendidas da orga
   assert.equal(listed.total, 5);
   assert.ok(listed.items.every((item) => item.tenantId === null || item.tenantId === ctx.tenantId));
   assert.ok(listed.items.some((item) => item.tenantId === null)); // a linha global ficou global, não virou linha do ator
+});
+
+test("importCatalog recusa papel de organização mesmo com geographic:manage", async () => {
+  const svc = service();
+  await assert.rejects(
+    () =>
+      svc.importCatalog(actor(), {
+        municipalities: [{ code: "3550308", name: "São Paulo", uf: "SP" }],
+        ufs: [{ code: "35", name: "São Paulo", uf: "SP" }],
+        attendedCities: [],
+        attendedUfs: [],
+        version: "2026",
+      }),
+    (e: unknown) => e instanceof GeographicCodeError && e.statusCode === 403 && e.reason === "platform_role_required",
+  );
 });

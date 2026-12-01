@@ -19,7 +19,10 @@ CREATE TABLE "geographic_codes" (
     "updated_at" TIMESTAMPTZ(6) NOT NULL DEFAULT now(),
     CONSTRAINT "geographic_codes_pkey" PRIMARY KEY ("id"),
     CONSTRAINT "geographic_codes_kind_chk" CHECK ("kind" IN ('MUNICIPIO', 'UF')),
-    CONSTRAINT "geographic_codes_code_chk" CHECK ("code" ~ '^[0-9]{2,7}$'),
+    CONSTRAINT "geographic_codes_code_chk" CHECK (
+      ("kind" = 'MUNICIPIO' AND "code" ~ '^[0-9]{7}$') OR
+      ("kind" = 'UF' AND "code" ~ '^[0-9]{2}$')
+    ),
     CONSTRAINT "geographic_codes_uf_chk" CHECK ("uf" IS NULL OR "uf" ~ '^[A-Z]{2}$'),
     CONSTRAINT "geographic_codes_name_chk" CHECK (char_length(btrim("name")) BETWEEN 1 AND 160),
     CONSTRAINT "geographic_codes_version_chk" CHECK (char_length(btrim("version")) BETWEEN 1 AND 64),
@@ -44,7 +47,7 @@ ALTER TABLE "geographic_codes" FORCE ROW LEVEL SECURITY;
 CREATE POLICY "geographic_codes_read" ON "geographic_codes" FOR SELECT
   USING (tenant_id IS NULL OR tenant_id = NULLIF(current_setting('app.current_tenant_id', true), '')::uuid);
 CREATE POLICY "geographic_codes_tenant_insert" ON "geographic_codes" FOR INSERT
-  WITH CHECK (tenant_id = NULLIF(current_setting('app.current_tenant_id', true), '')::uuid);
+  WITH CHECK (tenant_id IS NULL OR tenant_id = NULLIF(current_setting('app.current_tenant_id', true), '')::uuid);
 CREATE POLICY "geographic_codes_tenant_update" ON "geographic_codes" FOR UPDATE
   USING (tenant_id = NULLIF(current_setting('app.current_tenant_id', true), '')::uuid)
   WITH CHECK (tenant_id = NULLIF(current_setting('app.current_tenant_id', true), '')::uuid);

@@ -13,6 +13,7 @@ import type { CepApiContext } from "../../modules/registry/geo/cep.types";
 export type AddressFormValue = {
   readonly cep: string;
   readonly logradouro: string;
+  readonly numero: string;
   readonly complemento: string;
   readonly bairro: string;
   readonly cidade: string;
@@ -40,6 +41,7 @@ const cepFieldStyle: CSSProperties = { flex: 1 };
 const EMPTY: AddressFormValue = {
   cep: "",
   logradouro: "",
+  numero: "",
   complemento: "",
   bairro: "",
   cidade: "",
@@ -117,6 +119,16 @@ export function CepAddressFields({ context, value, onChange, disabled }: CepAddr
             value={fields.logradouro}
             disabled={disabled}
             onChange={(event) => setField("logradouro", event.target.value)}
+          />
+        </div>
+
+        <div>
+          <Input
+            id="address-numero"
+            label="Número"
+            value={fields.numero}
+            disabled={disabled}
+            onChange={(event) => setField("numero", event.target.value)}
           />
         </div>
 

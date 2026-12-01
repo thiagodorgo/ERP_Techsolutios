@@ -2,7 +2,8 @@ import { GEOGRAPHIC_KINDS, GeographicCodeError, type GeographicKind } from "./ge
 
 const uuidPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 const ufPattern = /^[A-Z]{2}$/;
-const codePattern = /^[0-9]{2,7}$/;
+const municipalityCodePattern = /^[0-9]{7}$/;
+const ufCodePattern = /^[0-9]{2}$/;
 
 export function parseKind(value: unknown): GeographicKind {
   const normalized = typeof value === "string" ? value.trim().toUpperCase() : "";
@@ -12,10 +13,12 @@ export function parseKind(value: unknown): GeographicKind {
   return normalized as GeographicKind;
 }
 
-export function parseCode(value: unknown): string {
+export function parseCode(kind: GeographicKind, value: unknown): string {
   const normalized = typeof value === "string" ? value.trim() : "";
-  if (!codePattern.test(normalized)) {
-    throw new GeographicCodeError(400, "GEO_INVALID", "invalid_code", "code must be 2 to 7 digits (código IBGE).");
+  const valid = kind === "MUNICIPIO" ? municipalityCodePattern.test(normalized) : ufCodePattern.test(normalized);
+  if (!valid) {
+    const digits = kind === "MUNICIPIO" ? 7 : 2;
+    throw new GeographicCodeError(400, "GEO_INVALID", "invalid_code", `code must have exactly ${digits} digits for ${kind}.`);
   }
   return normalized;
 }

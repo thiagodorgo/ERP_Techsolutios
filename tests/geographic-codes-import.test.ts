@@ -83,6 +83,25 @@ test("área de espera: uf_atendida 28×27 → linha excedente vira extra_uf", ()
   assert.equal(result.held[0]!.reason, "extra_uf");
   assert.equal(result.held[0]!.uf, "XX");
 });
+
+test("cada UF atendida válida gera marca tenant-scoped; somente a excedente vai para espera", () => {
+  const result = importGeographicCatalog({
+    municipalities: IBGE,
+    ufs: UFS,
+    attendedCities: [],
+    attendedUfs: [{ uf: "SP" }, { uf: "RJ" }, { uf: "PR" }, { uf: "XX" }],
+    version: "2025",
+  });
+  assert.deepEqual(
+    result.attended.map((row) => ({ kind: row.kind, code: row.code, uf: row.uf, isAttended: row.isAttended })),
+    [
+      { kind: "UF", code: "35", uf: "SP", isAttended: true },
+      { kind: "UF", code: "33", uf: "RJ", isAttended: true },
+      { kind: "UF", code: "41", uf: "PR", isAttended: true },
+    ],
+  );
+  assert.deepEqual(result.held.map((entry) => entry.uf), ["XX"]);
+});
 // --- Cardinalidades reais do aceite (B-LEG-M12-01): 5.564 municípios + 27 UFs + 11 cidades atendidas. ---
 function syntheticIbgeCatalog() {
   const municipalities = Array.from({ length: 5564 }, (_, i) => ({

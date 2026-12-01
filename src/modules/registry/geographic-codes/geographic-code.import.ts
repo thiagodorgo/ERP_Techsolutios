@@ -96,7 +96,16 @@ export function importGeographicCatalog(input: GeographicImportInput): Geographi
     const uf = ufBySigla.get(attendedUf.uf.trim().toUpperCase());
     if (!uf) {
       held.push({ reason: "extra_uf", source: "uf_atendida", uf: attendedUf.uf });
+      continue;
     }
+    attended.push({
+      kind: "UF",
+      code: uf.code,
+      name: uf.name,
+      uf: uf.uf,
+      version: input.version,
+      isAttended: true,
+    });
   }
 
   return { global, attended, held };

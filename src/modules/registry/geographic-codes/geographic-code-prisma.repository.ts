@@ -83,12 +83,9 @@ export class RlsPrismaGeographicCodeRepository implements GeographicCodeReposito
   constructor(private readonly prismaClient: PrismaClient) {}
 
   create(input: CreateGeographicCodeInput): Promise<GeographicCode> {
-    // Linha global (tenant_id NULL) = catálogo IBGE, escrita pelo platform_admin FORA do contexto RLS de
-    // organização (a política INSERT só aceita tenant corrente). Linha de organização segue no braço RLS.
-    if (input.tenantId === null) {
-      return new PrismaGeographicCodeRepository(this.prismaClient).create(input);
-    }
-    return withTenantRls(this.prismaClient, input.tenantId, (tx) => new PrismaGeographicCodeRepository(tx).create(input));
+    // Inclusive o catálogo global roda sob um contexto de organização autenticado. A política permite
+    // tenant_id NULL; a autorização de platform_admin é feita pelo serviço antes desta fronteira.
+    return withTenantRls(this.prismaClient, input.rlsTenantId, (tx) => new PrismaGeographicCodeRepository(tx).create(input));
   }
 
   list(input: ListGeographicCodeInput): Promise<ListGeographicCodeResult> {

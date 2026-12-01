@@ -17,6 +17,9 @@ test("B-LEG-M12-01 G1: migração é transacional, cria a tabela e concede geogr
   assert.equal(sql.includes('"is_attended" = false OR "tenant_id" IS NOT NULL'), true);
   // RLS: globais legíveis por todos; escrita só do próprio tenant.
   assert.equal(sql.includes("tenant_id IS NULL OR tenant_id = NULLIF(current_setting('app.current_tenant_id', true), '')::uuid"), true);
+  assert.match(sql, /"kind" = 'MUNICIPIO' AND "code" ~ '\^\[0-9\]\{7\}\$'/);
+  assert.match(sql, /"kind" = 'UF' AND "code" ~ '\^\[0-9\]\{2\}\$'/);
+  assert.match(sql, /WITH CHECK \(tenant_id IS NULL OR tenant_id = NULLIF\(current_setting\('app\.current_tenant_id', true\), ''\)::uuid\)/);
   assert.match(sql, /\nCOMMIT;\s*$/);
 });
 

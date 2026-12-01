@@ -41,12 +41,14 @@ export class GeographicCodeService {
   }
 
   async create(actor: GeographicCodeActorContext, body: RawRecord): Promise<GeographicCode> {
+    const kind = parseKind(body.kind);
     // Linha criada pela rota de organização é SEMPRE da organização do ator (cidade atendida);
     // o catálogo global é escrito pelo importador da plataforma, nunca por aqui.
     return this.repository.create({
+      rlsTenantId: actor.tenantId,
       tenantId: actor.tenantId,
-      kind: parseKind(body.kind),
-      code: parseCode(body.code),
+      kind,
+      code: parseCode(kind, body.code),
       name: parseName(body.name),
       uf: parseUf(body.uf),
       version: parseVersion(body.version),
@@ -68,13 +70,15 @@ export class GeographicCodeService {
     actor: GeographicCodeActorContext,
     input: GeographicImportInput,
   ): Promise<{ globalCreated: number; attendedCreated: number; held: readonly HeldGeographicEntry[] }> {
+    assertPlatformCatalogWriter(actor);
     // Carga do catálogo: linhas globais (tenant_id NULL) = catálogo IBGE; atendidas = organização do ator.
     const result = importGeographicCatalog(input);
     for (const row of result.global) {
       await this.repository.create({
+        rlsTenantId: actor.tenantId,
         tenantId: null,
         kind: row.kind,
-        code: row.code,
+        code: parseCode(row.kind, row.code),
         name: row.name,
         uf: row.uf,
         version: row.version,
@@ -85,9 +89,10 @@ export class GeographicCodeService {
     }
     for (const row of result.attended) {
       await this.repository.create({
+        rlsTenantId: actor.tenantId,
         tenantId: actor.tenantId,
         kind: row.kind,
-        code: row.code,
+        code: parseCode(row.kind, row.code),
         name: row.name,
         uf: row.uf,
         version: row.version,
@@ -113,6 +118,18 @@ export class GeographicCodeService {
       throw new GeographicCodeError(404, "GEO_NOT_FOUND", "not_found", "Geographic code was not found.");
     }
     return updated;
+  }
+}
+
+function assertPlatformCatalogWriter(actor: GeographicCodeActorContext): void {
+  const isPlatformActor = actor.roles.some((role) => role === "platform_admin" || role === "super_admin");
+  if (!isPlatformActor || !actor.permissions.includes("geographic:manage")) {
+    throw new GeographicCodeError(
+      403,
+      "GEO_FORBIDDEN",
+      "platform_role_required",
+      "Only a platform administrator can import the global geographic catalog.",
+    );
   }
 }
 

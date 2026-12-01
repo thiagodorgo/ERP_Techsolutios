@@ -61,6 +61,11 @@ test("contrato CEP: 403 sem geographic:read e 400 para CEP inválido (com permis
     const noPermission = legacyHeaders(seed.tenantA, seed.adminA, "manager", ["dashboard:read"]);
     const denied = await requestJson(baseUrl, "/api/v1/geo/cep/01001000", { headers: noPermission });
     assert.equal(denied.status, 403);
+
+    const canRead = legacyHeaders(seed.tenantA, seed.adminA, "manager", ["geographic:read"]);
+    const invalid = await requestJson(baseUrl, "/api/v1/geo/cep/123", { headers: canRead });
+    assert.equal(invalid.status, 400);
+    assert.equal(invalid.body.error.reason, "invalid_cep");
   });
 });
 
