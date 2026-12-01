@@ -650,6 +650,10 @@ const ORFAS_ESPERADAS = [
   "finance.manage",
   "finance.read",
   "finance:read",
+  // B-LEG-M12-10 — permissões de TELA forward-declared para a mecânica do M11 (permissão por tela).
+  // Nenhuma rota compara estas chaves; a autoridade de rota é faq:read/faq:manage.
+  "screen:ajuda:duvidas",
+  "screen:ajuda:manuais",
 ].sort();
 
 function walkTs(dir: string, acc: string[] = []): string[] {
@@ -662,7 +666,7 @@ function walkTs(dir: string, acc: string[] = []): string[] {
   return acc;
 }
 
-test("[órfãs] as 28 chaves que nenhuma rota compara são exatamente as nomeadas — órfã nova ou órfã que ganhou rota move o número COM nome", () => {
+test("[órfãs] as 30 chaves que nenhuma rota compara são exatamente as nomeadas — órfã nova ou órfã que ganhou rota move o número COM nome", () => {
   const files = walkTs(SRC_DIR)
     .map((f) => f.split("\\").join("/"))
     .filter((f) => !f.endsWith("permissions/catalog.ts") && !f.includes("navigation.registry"));

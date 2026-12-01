@@ -67,6 +67,8 @@ const OrcamentosPage = lazy(() => import("./modules/registry/service-quotes/page
 const FiliaisPage = lazy(() => import("./modules/registry/branches/pages/FiliaisPage").then((m) => ({ default: m.FiliaisPage })));
 const FornecedoresPage = lazy(() => import("./modules/registry/suppliers/pages/FornecedoresPage").then((m) => ({ default: m.FornecedoresPage })));
 const TagsPage = lazy(() => import("./modules/registry/tags/pages/TagsPage").then((m) => ({ default: m.TagsPage })));
+const FaqPage = lazy(() => import("./modules/support/faq/pages/FaqPage").then((m) => ({ default: m.FaqPage })));
+const ReferenceDocumentsPage = lazy(() => import("./modules/support/documents/pages/ReferenceDocumentsPage").then((m) => ({ default: m.ReferenceDocumentsPage })));
 const PontosInteressePage = lazy(() => import("./modules/registry/pois/pages/PontosInteressePage").then((m) => ({ default: m.PontosInteressePage })));
 const ProfissionaisPage = lazy(() => import("./modules/registry/operator-profiles/pages/ProfissionaisPage").then((m) => ({ default: m.ProfissionaisPage })));
 // Ω5P PR-04 — módulo Pátios (console do operador): pátios/áreas/vagas + perfis normativos. Tarifas reusa a
@@ -846,6 +848,25 @@ export function App() {
               element={
                 <PermissionGuard permissions={["notifications:create"]}>
                   <CentralNotificacoesPage />
+                </PermissionGuard>
+              }
+            />
+            {/* B-LEG-M12-10 — Ajuda: Dúvidas (FAQ vivo) e Manuais (documentos estáticos). Leitura ampla
+                (faq:read em todos os papéis); a escrita do FAQ é escondida por faq:manage e o servidor
+                continua sendo a autoridade. */}
+            <Route
+              path="/ajuda/duvidas"
+              element={
+                <PermissionGuard permissions={["faq:read"]}>
+                  <FaqPage />
+                </PermissionGuard>
+              }
+            />
+            <Route
+              path="/ajuda/manuais"
+              element={
+                <PermissionGuard permissions={["faq:read"]}>
+                  <ReferenceDocumentsPage />
                 </PermissionGuard>
               }
             />

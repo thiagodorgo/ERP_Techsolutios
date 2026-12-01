@@ -151,6 +151,9 @@ model Tenant {
   subscription_statement_invoices SubscriptionStatementInvoice[]
   // B-ASS-09 — relacao reversa exigida pelo Prisma para o vinculo de grupo economico da M6 (sem coluna em tenants).
   economic_group_members          EconomicGroupMember[]
+  // B-LEG-M12-10 — relações reversas exigidas pelo Prisma (FAQ e manuais do acervo; sem coluna em tenants).
+  faq_items                       FaqItem[]
+  reference_documents             ReferenceDocument[]
   @@map("tenants")
 }
 
@@ -4909,4 +4912,52 @@ model LegacyRecordMap {
   @@index([tenant_id, import_batch_id])
   @@index([tenant_id, target_model, target_id])
   @@map("legacy_record_maps")
+}
+
+// B-LEG-M12-10 — Dúvidas (FAQ) vivas (decisão 4 do dono = C). tenant_id NULL = item global (visível a todas as
+// organizações; espelho do dv_empresa=1 do sistema velho); tenant_id preenchido = item da organização. Exclusão
+// lógica via is_active (nunca DELETE físico de conteúdo migrado). Leitura ampla (faq:read), escrita faq:manage.
+model FaqItem {
+  id         String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenant_id  String?  @db.Uuid
+  topic      String
+  subject    String
+  answer     String
+  is_active  Boolean  @default(true)
+  created_by String?  @db.Uuid
+  updated_by String?  @db.Uuid
+  created_at DateTime @default(now()) @db.Timestamptz(6)
+  updated_at DateTime @default(now()) @updatedAt @db.Timestamptz(6)
+
+  tenant Tenant? @relation(fields: [tenant_id], references: [id], onDelete: Cascade)
+
+  @@unique([tenant_id, id])
+  @@index([tenant_id, is_active])
+  @@index([tenant_id, topic])
+  @@map("faq_items")
+}
+
+// B-LEG-M12-10 — Manuais/documentos de referência como documentos ESTÁTICOS do acervo (decisão 4 = C: sem
+// biblioteca gerenciável). A fonte do conteúdo é o acervo (M14): archive_ref aponta o documento/registro no
+// arquivo histórico; o blob/PDF NÃO vive aqui e storage key/base64 nunca saem em payload (allowlist). Leitura
+// ampla (faq:read); sem rota de escrita.
+model ReferenceDocument {
+  id            String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenant_id     String?   @db.Uuid
+  title         String
+  version       String
+  document_date DateTime? @db.Timestamptz(6)
+  archive_ref   String
+  is_active     Boolean   @default(true)
+  created_by    String?   @db.Uuid
+  updated_by    String?   @db.Uuid
+  created_at    DateTime  @default(now()) @db.Timestamptz(6)
+  updated_at    DateTime  @default(now()) @updatedAt @db.Timestamptz(6)
+
+  tenant Tenant? @relation(fields: [tenant_id], references: [id], onDelete: Cascade)
+
+  @@unique([tenant_id, id])
+  @@unique([tenant_id, archive_ref])
+  @@index([tenant_id, is_active])
+  @@map("reference_documents")
 }

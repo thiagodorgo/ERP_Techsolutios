@@ -81,6 +81,13 @@ export const PERMISSION_CATALOG = [
   "teams:read",
   "teams:create",
   "teams:update",
+  // B-LEG-M12-10 — Dúvidas (FAQ) e Manuais. faq:read = todos os papéis logados (o item global vale para todas
+  // as organizações); faq:manage = gestão (GEST) + admins por herança do catálogo. As chaves screen:* são
+  // registradas para a mecânica de permissão por tela (M11); a autoridade de rota continua sendo faq:read/manage.
+  "faq:read",
+  "faq:manage",
+  "screen:ajuda:duvidas",
+  "screen:ajuda:manuais",
   "service_catalog:read",
   "price_tables:read",
   "branches:read",
@@ -494,6 +501,10 @@ export const ROLE_PERMISSIONS = {
     "customers:update",
     "vehicles:read",
     "teams:read",
+    "faq:read",
+    "faq:manage",
+    "screen:ajuda:duvidas",
+    "screen:ajuda:manuais",
     "vehicles:create",
     "vehicles:update",
     "teams:create",
@@ -639,6 +650,9 @@ export const ROLE_PERMISSIONS = {
     "customers:read",
     "vehicles:read",
     "teams:read",
+    "faq:read",
+    "screen:ajuda:duvidas",
+    "screen:ajuda:manuais",
     "service_catalog:read",
     "price_tables:read",
     "branches:read",
@@ -685,6 +699,9 @@ export const ROLE_PERMISSIONS = {
     "customers:read",
     "vehicles:read",
     "teams:read",
+    "faq:read",
+    "screen:ajuda:duvidas",
+    "screen:ajuda:manuais",
     "service_catalog:read",
     "price_tables:read",
     "branches:read",
@@ -735,6 +752,9 @@ export const ROLE_PERMISSIONS = {
     "customers:read",
     "vehicles:read",
     "teams:read",
+    "faq:read",
+    "screen:ajuda:duvidas",
+    "screen:ajuda:manuais",
     "service_catalog:read",
     "price_tables:read",
     "branches:read",
@@ -794,6 +814,9 @@ export const ROLE_PERMISSIONS = {
     "customers:read",
     "vehicles:read",
     "teams:read",
+    "faq:read",
+    "screen:ajuda:duvidas",
+    "screen:ajuda:manuais",
     "service_catalog:read",
     "price_tables:read",
     "branches:read",
@@ -880,6 +903,9 @@ export const ROLE_PERMISSIONS = {
     "work_orders:read",
     "customers:read",
     "service_catalog:read",
+    "faq:read",
+    "screen:ajuda:duvidas",
+    "screen:ajuda:manuais",
     // B-SAN3-04a — item 15: RBAC_MATRIX.md:43 modelos = read; :44 execuções = read (leitura incondicional, nada "por escopo").
     "tenant_checklists:read",
     "checklist_runs:read",
@@ -946,6 +972,9 @@ export const ROLE_PERMISSIONS = {
   inventory: [
     "inventory.manage",
     "inventory.read",
+    "faq:read",
+    "screen:ajuda:duvidas",
+    "screen:ajuda:manuais",
     // F7a (Estoque core): inventory é DONO do estoque — gerencia itens e movimenta
     // (navigation-matrix F7: inventory F).
     "inventory_items:read",
@@ -982,6 +1011,9 @@ export const ROLE_PERMISSIONS = {
     "customers:read",
     "vehicles:read",
     "teams:read",
+    "faq:read",
+    "screen:ajuda:duvidas",
+    "screen:ajuda:manuais",
     "service_catalog:read",
     "price_tables:read",
     "branches:read",
@@ -1055,6 +1087,9 @@ export const ROLE_PERMISSIONS = {
     "customers:read",
     "vehicles:read",
     "teams:read",
+    "faq:read",
+    "screen:ajuda:duvidas",
+    "screen:ajuda:manuais",
     "service_catalog:read",
     "price_tables:read",
     "branches:read",
@@ -1109,7 +1144,7 @@ export const ROLE_PERMISSIONS = {
   // PR-SCALE-1 — support: reports:read (support-scoped) + purchase_orders:read (RBAC_MATRIX "Purchasing"=support-view
   // = leitura constrangida, só read). NÃO recebe purchase_orders:create.
   // B-ASS-04 — RBAC_MATRIX.md:50 (Billing: support = support-view → billing:read).
-  support: ["billing:read", "dashboard:read", "reports:read", "purchase_orders:read", "users.read", "audit.read", "audit:read", "os.read", "notifications:read", "tenant_checklists:read", "checklist_runs:read"],
+  support: ["billing:read", "dashboard:read", "reports:read", "purchase_orders:read", "users.read", "audit.read", "audit:read", "os.read", "notifications:read", "tenant_checklists:read", "checklist_runs:read", "faq:read", "screen:ajuda:duvidas", "screen:ajuda:manuais"],
 } as const satisfies Record<Role, readonly Permission[]>;
 
 // B-SAN3-04a (item 15, P-RBAC-CHECKLIST-DRIFT) — REVOGAÇÕES DELIBERADAS, NOMEADAS. `scripts/provision-rbac.ts` é
