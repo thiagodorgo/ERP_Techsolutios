@@ -487,6 +487,8 @@ jobs:
           # B-LEG-M14-05 — executor por tabela: contagem, replay/checkpoint e isolamento A×B sob RLS real.
           SUITES="$SUITES tests/legacy-import-runner-db.test.ts"
           SUITES="$SUITES tests/legacy-import-run-permission-migration-drill-db.test.ts"
+          SUITES="$SUITES tests/legacy-import-resume-db.test.ts"
+          SUITES="$SUITES tests/legacy-import-jobs-freeze-db.test.ts"
           node --test --import tsx $SUITES 2>&1 | tee postgres-subset.tap
 
       - name: Route HC1b latency suite alone
