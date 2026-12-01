@@ -37,6 +37,7 @@ const expectedPermissionCatalog = [
   "platform:modules:manage",
   "platform:users:create_admin",
   "platform:health:read",
+  "platform:legacy-import:read",
   "tenant.manage",
   "users.manage",
   "users.read",

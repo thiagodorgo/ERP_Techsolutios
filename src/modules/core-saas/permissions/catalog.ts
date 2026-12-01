@@ -28,6 +28,10 @@ export const PERMISSION_CATALOG = [
   "platform:modules:manage",
   "platform:users:create_admin",
   "platform:health:read",
+  // B-LEG-M14-04 — consulta tenant-scoped de lote/mapa no console da plataforma. O prefixo
+  // mantém a chave fora de todos os papéis de organização; só os dois perfis de plataforma
+  // recebem o catálogo integral, e o banco persiste a concessão de super_admin na migração.
+  "platform:legacy-import:read",
   "tenant.manage",
   "users.manage",
   "users.read",
