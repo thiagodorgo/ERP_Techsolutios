@@ -41,6 +41,14 @@ O recibo é JSON e fica fora do repositório:
 
 Somente essas chaves são aceitas. `file` é relativo à área privada e não pode escapar dela.
 
+Os metadados de proveniência são validados antes de ler os arquivos de tabela:
+
+- `captured_at`: instante RFC3339 com data de calendário válida, hora de 00 a 23, minutos e segundos de 00 a 59 e offset explícito (`Z` ou `±HH:MM`). Frações de segundo são aceitas; `-00:00` (offset desconhecido) é recusado.
+- `timezone`: `UTC` ou identificador de fuso reconhecido pelo runtime (`Intl.DateTimeFormat`), como `America/Sao_Paulo`.
+- `encoding`: `utf8mb4`, `utf8` ou `utf-8`, sem distinguir maiúsculas, compatível com o NDJSON UTF-8 documentado abaixo. Outros encodings exigem conversão privada antes do recebimento.
+
+Chaves desconhecidas e nomes de tabela inválidos são recusados sem reproduzir esses valores no erro. O motivo e a posição estrutural continuam disponíveis, sem conteúdo do recibo privado.
+
 ## Formato de cada arquivo de tabela
 
 Cada `file` é um NDJSON em UTF-8, com fim de linha LF ou CRLF:
@@ -129,6 +137,8 @@ As recusas de validação abaixo continuam trazendo o motivo técnico.
 - qualquer uma das quatro tabelas M14 sem linhas fora da contagem zero;
 - hash ausente ou inválido;
 - caminho absoluto, travessia de diretório ou link simbólico;
-- campo não reconhecido ou indício de segredo.
+- campo não reconhecido ou indício de segredo;
+- nome de tabela inválido (sem ecoar o valor recebido);
+- `captured_at`, `timezone` ou `encoding` fora do formato de proveniência acima.
 
 Não existe modo tolerante. A divergência é registrada para apuração e o bruto continua preservado.

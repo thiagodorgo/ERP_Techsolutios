@@ -347,7 +347,7 @@ test("B-LEG-M14-01: allowlist e varredura recusam segredo antes de gerar saída"
       hashFile: syntheticHash,
       tableReader: syntheticTableReader(receiptWithSecretField),
     }),
-    /snapshot contém campos não permitidos: access_key/,
+    { message: "snapshot contém campos não permitidos" },
   );
 
   const receiptWithPrivateKey = validReceipt();
@@ -883,6 +883,68 @@ test("B-LEG-M14-01 (SEG-01): erro nativo do gerador não publica caminho privado
   assert.equal(result.stderr, "manifesto recusado: falha operacional; confira os arquivos e as permissões na área privada\n");
   assert.equal(existsSync(path.join(staging, "esquema-nao-gerado.csv")), false);
 });
+
+// Regressões dos achados SEG-02 e REC-01: sempre passam pelo CLI real.
+for (const scenario of ["nome-invalido", "chave-recibo", "chave-snapshot", "chave-tabela"] as const) {
+  test(`B-LEG-M14-01 (SEG-02): CLI recusa ${scenario} sem ecoar conteúdo privado`, () => {
+    const pkg = writePackage(`seg02-${scenario}`);
+    const receipt = structuredClone(pkg.receipt);
+    const marker = "CANARIO_PRIVADO_SINTETICO";
+    if (scenario === "nome-invalido") receipt.tables[0].name = marker;
+    if (scenario === "chave-recibo") Object.assign(receipt, { [marker]: "sintetico" });
+    if (scenario === "chave-snapshot") Object.assign(receipt.snapshot, { [marker]: "sintetico" });
+    if (scenario === "chave-tabela") Object.assign(receipt.tables[0], { [marker]: "sintetico" });
+    const result = runManifestCli(pkg, receipt, pkg.totalRows);
+    assert.equal(result.status, 1);
+    assert.equal(result.stdout, "");
+    assert.doesNotMatch(result.stderr, /CANARIO_PRIVADO_SINTETICO/);
+    assert.match(result.stderr, scenario === "nome-invalido" ? /nome de tabela inválido/ : /campos não permitidos/);
+    assert.equal(existsSync(result.outputPath), false);
+  });
+}
+
+const invalidSnapshotMetadata = [
+  ["captured_at", "ISTO_NAO_E_DATA"],
+  ["captured_at", "2026-11-30"],
+  ["captured_at", "2026-11-30T00:00:00"],
+  ["captured_at", "2026-02-29T00:00:00Z"],
+  ["captured_at", "2026-04-31T00:00:00Z"],
+  ["captured_at", "2026-11-30T24:00:00Z"],
+  ["captured_at", "2026-11-30T00:00:00+25:00"],
+  ["captured_at", "2026-11-30T00:00:00-00:00"],
+  ["timezone", "ISTO_NAO_E_FUSO"],
+  ["encoding", "ISTO_NAO_E_ENCODING"],
+  ["encoding", "latin1"],
+] as const;
+for (const [index, [field, value]] of invalidSnapshotMetadata.entries()) {
+  test(`B-LEG-M14-01 (REC-01): CLI recusa ${field} inválido caso ${index}`, () => {
+    const pkg = writePackage(`rec01-invalid-${index}`);
+    const receipt = structuredClone(pkg.receipt);
+    receipt.snapshot[field] = value;
+    const result = runManifestCli(pkg, receipt, pkg.totalRows);
+    assert.equal(result.status, 1, result.stdout);
+    assert.equal(result.stdout, "");
+    assert.match(result.stderr, new RegExp(`snapshot\\.${field}`));
+    assert.ok(!result.stderr.includes(value), "metadado privado inválido não sai no erro");
+    assert.equal(existsSync(result.outputPath), false);
+  });
+}
+
+for (const [index, metadata] of [
+  { captured_at: "2024-02-29T23:59:59.123Z", timezone: "UTC", encoding: "utf8mb4" },
+  { captured_at: "2026-11-30T01:00:00-03:00", timezone: "America/Sao_Paulo", encoding: "utf-8" },
+  { captured_at: "2026-11-30T01:00:00+05:30", timezone: "Asia/Kolkata", encoding: "utf8" },
+].entries()) {
+  test(`B-LEG-M14-01 (REC-01): CLI preserva metadados válidos caso ${index}`, () => {
+    const pkg = writePackage(`rec01-valid-${index}`);
+    const receipt = structuredClone(pkg.receipt);
+    Object.assign(receipt.snapshot, metadata);
+    const result = runManifestCli(pkg, receipt, pkg.totalRows);
+    assert.equal(result.status, 0, result.stderr);
+    const manifest = JSON.parse(readFileSync(result.outputPath, "utf8"));
+    assert.deepEqual(manifest.snapshot, receipt.snapshot);
+  });
+}
 
 // Último teste do arquivo (os testes de um arquivo rodam em sequência): roda esta suíte num processo filho e
 // confere que ela não deixa a pasta temporária no repositório. Dentro do filho, este teste é pulado.

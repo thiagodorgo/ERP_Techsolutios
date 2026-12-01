@@ -21,7 +21,34 @@ function assertExactKeys(value, allowed, label) {
     fail(`${label} deve ser um objeto`);
   }
   const extras = Object.keys(value).filter((key) => !allowed.includes(key));
-  if (extras.length > 0) fail(`${label} contém campos não permitidos: ${extras.join(", ")}`);
+  if (extras.length > 0) fail(`${label} contém campos não permitidos`);
+}
+
+// O recibo identifica um instante real, sem depender do fuso da máquina que o valida.
+function assertSnapshotMetadata(snapshot) {
+  const timestamp = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2}):(\d{2})(?:\.\d+)?(Z|[+-]\d{2}:\d{2})$/.exec(snapshot.captured_at);
+  const invalidTimestamp = () => fail("snapshot.captured_at deve ser um instante RFC3339 válido com offset conhecido");
+  if (!timestamp) invalidTimestamp();
+  const [, yearText, monthText, dayText, hourText, minuteText, secondText, offset] = timestamp;
+  const [year, month, day, hour, minute, second] = [yearText, monthText, dayText, hourText, minuteText, secondText].map(Number);
+  const leapYear = year % 4 === 0 && (year % 100 !== 0 || year % 400 === 0);
+  const days = [31, leapYear ? 29 : 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31];
+  if (month < 1 || month > 12 || day < 1 || day > days[month - 1] || hour > 23 || minute > 59 || second > 59) {
+    invalidTimestamp();
+  }
+  // RFC3339 -00:00 declara offset desconhecido; não estabelece a proveniência temporal.
+  if (offset === "-00:00" || (offset !== "Z" && (Number(offset.slice(1, 3)) > 23 || Number(offset.slice(4)) > 59))) {
+    invalidTimestamp();
+  }
+  try {
+    new Intl.DateTimeFormat("en", { timeZone: snapshot.timezone });
+  } catch {
+    fail("snapshot.timezone deve ser UTC ou um identificador de fuso reconhecido");
+  }
+  // O arquivo de tabela documentado e lido pelo gerador é NDJSON UTF-8.
+  if (!["utf8mb4", "utf8", "utf-8"].includes(snapshot.encoding.toLowerCase())) {
+    fail("snapshot.encoding deve ser utf8mb4, utf8 ou utf-8");
+  }
 }
 
 export function parseDelimited(text, delimiter = ";") {
@@ -384,6 +411,7 @@ export async function buildManifest({
   for (const key of ["id", "captured_at", "encoding", "timezone"]) {
     if (typeof snapshot[key] !== "string" || snapshot[key].trim() === "") fail(`snapshot.${key} é obrigatório`);
   }
+  assertSnapshotMetadata(snapshot);
   if (!SHA256.test(snapshot.schema_sha256)) fail("snapshot.schema_sha256 deve ser SHA-256 em hexadecimal");
 
   const expectedTables = parseDelimited(tableInventoryText).map((row) => {
@@ -399,7 +427,7 @@ export async function buildManifest({
   const expectedNames = new Set(expectedTables.map((table) => table.name));
   const receivedNames = receipt.tables.map((table, index) => {
     assertExactKeys(table, ["name", "rows", "file"], `tables[${index}]`);
-    if (!TABLE_NAME.test(table.name ?? "")) fail(`nome de tabela inválido: ${table.name ?? ""}`);
+    if (typeof table.name !== "string" || !TABLE_NAME.test(table.name)) fail(`nome de tabela inválido em tables[${index}]`);
     return table.name;
   });
   assertUnique(receivedNames, "tabela recebida");
