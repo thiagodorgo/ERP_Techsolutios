@@ -94,7 +94,7 @@ test("upload verificado: scanner infectado rejeita e não persiste", async () =>
 });
 
 test("R669-S2: PDF não substitui imagem obrigatória de entrada nem ativa a custódia", async () => {
-  const { service, currentActor, process } = await setup();
+  const { service, currentActor, process, inspection } = await setup();
   const repository = getMemoryImpoundRepositoryForTests();
   repository.setProfileRequiredSetsForTests(currentActor.tenantId, process.profileId, ["FRONT"]);
   await service.transition(currentActor, process.id, { to: "RECEPTION" });
@@ -104,6 +104,7 @@ test("R669-S2: PDF não substitui imagem obrigatória de entrada nem ativa a cus
   });
   await assert.rejects(
     () => service.addInspectionPhoto(currentActor, process.id, {
+      entityType: "impound_intake_inspection", entityId: inspection.id,
       stage: "ENTRY", position: "FRONT", file: uploadFile(PDF_BYTES, "documento.pdf", "application/pdf"),
     }),
     (error: unknown) => error instanceof ImpoundError && error.statusCode === 415,
@@ -115,6 +116,7 @@ test("R669-S2: PDF não substitui imagem obrigatória de entrada nem ativa a cus
   await assert.rejects(() => service.transition(currentActor, process.id, { to: "ACTIVE_CUSTODY" }),
     (error: unknown) => error instanceof ImpoundError && error.statusCode === 409);
   await service.addInspectionPhoto(currentActor, process.id, {
+    entityType: "impound_intake_inspection", entityId: inspection.id,
     stage: "ENTRY", position: "FRONT", file: uploadFile(JPEG_BYTES, "frente.jpg", "image/jpeg"),
   });
   await service.completeInspection(currentActor, process.id);
