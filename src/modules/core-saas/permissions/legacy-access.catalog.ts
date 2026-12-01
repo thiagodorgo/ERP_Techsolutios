@@ -135,6 +135,7 @@ const UNIT_MANAGEMENT = [
   "help_articles:manage",
   "impound:correct_entry_date",
   "impound:notify",
+  "impound:read_notifications",
   "impound_payments:cancel",
   "impound_payments:read",
   "impound_payments:requery",
