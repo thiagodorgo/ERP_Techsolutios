@@ -2,12 +2,13 @@ import type { CSSProperties, FormEvent } from "react";
 import { useState } from "react";
 
 import { Alert, Button, Checkbox, Input, Modal, Select } from "../../../../components/ui";
-import { validatePriceTable } from "../price-tables.adapter";
+import { resolveVehicleCategoryForUpdate, validatePriceTable } from "../price-tables.adapter";
 import { createPriceTable, updatePriceTable } from "../price-tables.service";
 import type { PriceTableCreatePayload, PriceTableField, PriceTableItem, PriceTableScope, PriceTablesApiContext } from "../price-tables.types";
 
-// Ω5P PR-04 — Categoria de veículo: Select CURADO (conveniência PT-BR, NÃO enum de domínio; o backend aceita
-// qualquer app-code [A-Z0-9_], catálogo por perfil deferido — D-Ω5P-TAR-05/UI-05). "Todas" ("") = NULL curinga.
+// Categoria de veículo: Select CURADO (conveniência PT-BR, espelho do enum fixo MOTORCYCLE|CAR|TRUCK do
+// cadastro de tipos de veículo — B-LEG-M12-06 / D-MIG-TIPOS-VEICULO-A-E-B). "Todas" ("") = NULL curinga.
+// A autoridade é o backend (price-table.validators.ts): valor novo fora do enum → 400 invalid_vehicle_category.
 const VEHICLE_CATEGORY_OPTIONS: readonly { readonly value: string; readonly label: string }[] = [
   { value: "MOTORCYCLE", label: "Motocicleta" },
   { value: "CAR", label: "Automóvel" },
@@ -75,11 +76,14 @@ export function PriceTableFormModal({
       description: description.trim() || undefined,
       // Escopo/categoria omitidos ("") = NULL curinga no backend (vale para os dois / todas as categorias).
       scope: scope ? (scope as PriceTableScope) : undefined,
-      vehicleCategory: vehicleCategory.trim() ? vehicleCategory.trim().toUpperCase() : undefined,
+      vehicleCategory: isEdit
+        ? resolveVehicleCategoryForUpdate(priceTable?.vehicleCategory, vehicleCategory)
+        : (vehicleCategory.trim() ? vehicleCategory.trim().toUpperCase() : undefined),
     };
   }
 
-  // Preserva a categoria atual na edição mesmo que fora do conjunto curado (o backend aceita app-code livre).
+  // Mostra a categoria atual na edição mesmo que seja um app-code legado fora do conjunto curado; se não
+  // for tocada, buildPayload a omite do PATCH (resolveVehicleCategoryForUpdate) para preservar o valor.
   const categoryOptions =
     vehicleCategory && !VEHICLE_CATEGORY_OPTIONS.some((option) => option.value === vehicleCategory)
       ? [{ value: vehicleCategory, label: vehicleCategory }, ...VEHICLE_CATEGORY_OPTIONS]
