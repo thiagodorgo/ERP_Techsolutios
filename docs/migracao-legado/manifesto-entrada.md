@@ -125,14 +125,16 @@ As recusas de validação abaixo continuam trazendo o motivo técnico, por um c�
 
 ## Falhas que interrompem o lote
 
-- tabela esperada ausente ou tabela não esperada, com o nome de cada uma; tabela duplicada;
+Nenhuma destas recusas ecoa nome, valor, caminho ou hash: a mensagem traz só o código do erro, o número da linha e o campo estrutural.
+
+- tabela esperada ausente ou tabela não esperada; tabela duplicada;
 - soma de linhas diferente do total aprovado;
 - item ausente entre os 330 ou contagem de vazios diferente de 59;
 - linhas físicas de um arquivo de tabela em número diferente da contagem declarada no recibo;
 - `schema_sha256` diferente do calculado sobre o esquema recebido no pacote;
 - `schema_sha256` diferente do hash do esquema esperado completo;
 - arquivo de tabela sem cabeçalho, linha que não é JSON, linha sem colunas (`{}`) ou registro com coluna a mais ou a menos que o cabeçalho;
-- coluna faltando ou sobrando em relação ao esquema esperado completo, em qualquer tabela, com o nome de cada coluna (coluna de outro módulo numa tabela compartilhada não é sobra: é aceita e atribuída ao dono);
+- coluna faltando ou sobrando em relação ao esquema esperado completo, em qualquer tabela (coluna de outro módulo numa tabela compartilhada não é sobra: é aceita e atribuída ao dono);
 - esquema esperado que diverge das 88 tabelas do inventário ou que não atribui ao M14 exatamente os 330 itens do inventário M14;
 - qualquer uma das quatro tabelas M14 sem linhas fora da contagem zero;
 - hash ausente ou inválido;

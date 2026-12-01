@@ -85,9 +85,7 @@ const ERROR_CODES = Object.freeze({
   LINHAS_FISICAS_DIVERGENTES: true,
   COLUNAS_RECEBIDAS_INVALIDAS: true,
   ESQUEMA_RECEBIDO_DIVERGE: true,
-  MANIFESTO_TABELAS_CONTAGEM: true,
   SOMA_LINHAS_DIVERGENTE: true,
-  ESQUEMA_RECEBIDO_ITENS_DIVERGENTES: true,
   TABELA_ZERO_LINHAS_DIVERGENTE: true,
   ARGUMENTOS_PARES: true,
   ARGUMENTO_OBRIGATORIO: true,
@@ -123,6 +121,11 @@ export function formatManifestError(error) {
     return parts.join("; ");
   }
   return "falha operacional; confira os arquivos e as permissões na área privada";
+}
+
+// O ÚNICO ponto que publica erro do M14 em stderr: troca o erro pelo texto do formatador único.
+function writeCliError(error) {
+  process.stderr.write(`manifesto recusado: ${formatManifestError(error)}\n`);
 }
 
 function assertExactKeys(value, allowed, label) {
@@ -262,7 +265,11 @@ function parseTableHeader(value, lineNumber) {
       fail("ARQUIVO_CABECALHO_COLUNA_INVALIDA", { line: lineNumber });
     }
   }
-  assertUnique(columns, "header");
+  const seenColumns = new Set();
+  for (const column of columns) {
+    if (seenColumns.has(column)) fail("ARQUIVO_CABECALHO_COLUNA_DUPLICADA", { line: lineNumber, field: "header" });
+    seenColumns.add(column);
+  }
   return columns;
 }
 
@@ -561,7 +568,6 @@ export async function buildManifest({
   }
 
   const rawSchema = parseDelimited(schemaInventoryText);
-  const inventoryColumnsByTable = new Map();
   const schema = rawSchema.map((row) => {
     const itemId = row.item_id ?? "";
     const separator = itemId.indexOf(".");
@@ -571,8 +577,6 @@ export async function buildManifest({
     if (!TABLE_NAME.test(sourceTable)) fail("ITEM_ESQUEMA_INVALIDO");
     if (!COLUMN_NAME.test(sourceColumn)) fail("ITEM_ESQUEMA_INVALIDO");
     if (!expectedNames.has(sourceTable)) fail("ITEM_ESQUEMA_INVALIDO");
-    if (!inventoryColumnsByTable.has(sourceTable)) inventoryColumnsByTable.set(sourceTable, new Set());
-    inventoryColumnsByTable.get(sourceTable).add(sourceColumn);
     return {
       item_id: itemId,
       source_table: sourceTable,
@@ -607,7 +611,6 @@ export async function buildManifest({
   const receivedSchema = [];
   const receivedItems = [];
   const columnsByModule = {};
-  let inventoryItemsReceived = 0;
   for (const [tableIndex, table] of receipt.tables.entries()) {
     const rows = parseNonNegativeInteger(table.rows, `tables[${tableIndex}].rows`);
     const sha256 = await hashFile(table.file);
@@ -639,18 +642,13 @@ export async function buildManifest({
       columnsByModule[module] = (columnsByModule[module] ?? 0) + 1;
       receivedItems.push({ item_id: `${table.name}.${column}`, module });
     }
-    inventoryItemsReceived += inventoryColumnsByTable.get(table.name)?.size ?? 0;
     tables.push({ name: table.name, rows, sha256, columns: receivedColumns.size, modules: sortedObject(modules) });
     receivedSchema.push({ name: table.name, columns: [...receivedColumns] });
   }
   tables.sort((left, right) => left.name.localeCompare(right.name));
   const totalRows = tables.reduce((total, table) => total + table.rows, 0);
-  if (tables.length !== expectedTableCount) fail("MANIFESTO_TABELAS_CONTAGEM");
   if (totalRows !== expectedTotalRows) {
     fail("SOMA_LINHAS_DIVERGENTE");
-  }
-  if (inventoryItemsReceived !== schema.length) {
-    fail("ESQUEMA_RECEBIDO_ITENS_DIVERGENTES");
   }
 
   const { expectedSchemaSha256 } = checkSchemaSha256({
@@ -776,7 +774,7 @@ async function main(argv) {
 const isCli = process.argv[1] && import.meta.url === pathToFileURL(path.resolve(process.argv[1])).href;
 if (isCli) {
   main(process.argv.slice(2)).catch((error) => {
-    process.stderr.write(`manifesto recusado: ${formatManifestError(error)}\n`);
+    writeCliError(error);
     process.exitCode = 1;
   });
 }

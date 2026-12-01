@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { writeFile } from "node:fs/promises";
 import path from "node:path";
 import test, { after, before } from "node:test";
@@ -18,6 +18,7 @@ import {
   MANIFEST_ERROR_CODES,
   ManifestValidationError,
   parseDelimited,
+  parseExpectedSchema,
   readTableFile,
   resolveWithinRoot,
   sha256File,
@@ -802,7 +803,7 @@ test("B-LEG-M14-01 (B4): manifesto-entrada.md documenta o formato do arquivo, a 
   // Régua corrigida: o esquema esperado COMPLETO, as recusas com o nome e o aceite das colunas de outros módulos.
   assert.match(doc, /`esquema-esperado\.csv`/);
   assert.match(failures, /coluna faltando ou sobrando em relação ao esquema esperado completo/);
-  assert.match(failures, /tabela esperada ausente ou tabela não esperada, com o nome/);
+  assert.match(failures, /tabela esperada ausente ou tabela não esperada/);
   assert.match(failures, /`schema_sha256` diferente do hash do esquema esperado completo/);
   assert.match(doc, /coluna de outro módulo numa tabela compartilhada é aceita/i);
   assert.match(doc, /--expected-schema docs\/migracao-legado\/esquema-esperado\.csv/);
@@ -1033,6 +1034,369 @@ test("B-LEG-M14-01 (E-M14-01): o CLI nunca ecoa sentinela de valor, caminho ou h
   assert.doesNotMatch(mismatchRun.stderr, /[a-f0-9]{64}/);
   assert.match(mismatchRun.stderr, /ERRO-M14:SCHEMA_SHA256_DIVERGE_RECEBIDO/);
 });
+// E-M14-01 itens 2 e 4 (adendo): o conjunto de caminhos de erro é GERADO do código.
+// P3 — varredura do fonte: todo fail() está no registro e não há emissor fora do ponto único.
+const manifestSource = readFileSync(manifestScript, "utf8");
+
+test("B-LEG-M14-01 (E-M14-01 item 4): o código declara e lança exatamente os códigos do registro e só o ponto único emite erro", () => {
+  const usedCodes = [...manifestSource.matchAll(/\bfail\("([A-Z0-9_]+)"/g)].map((match) => match[1]);
+  assert.ok(usedCodes.length > 0, "nenhum fail() encontrado no módulo");
+  const usedSet = new Set(usedCodes);
+  for (const code of usedSet) {
+    assert.ok(MANIFEST_ERROR_CODES.includes(code), `fail("${code}") fora de ERROR_CODES`);
+  }
+  for (const code of MANIFEST_ERROR_CODES) {
+    assert.ok(usedSet.has(code), `${code} declarado em ERROR_CODES mas nunca lançado`);
+  }
+  assert.doesNotMatch(manifestSource, /console\.(error|log|warn|info|debug|trace)/);
+  assert.doesNotMatch(manifestSource, /\blogger\b/);
+  const stderrWrites = manifestSource.match(/process\.stderr\.write/g) ?? [];
+  assert.equal(stderrWrites.length, 1, "process.stderr.write deve existir só no ponto único de erro");
+  const stderrIndex = manifestSource.indexOf("process.stderr.write");
+  const stderrWindow = manifestSource.slice(Math.max(0, stderrIndex - 150), stderrIndex + 150);
+  assert.match(stderrWindow, /writeCliError/);
+  assert.match(stderrWindow, /formatManifestError/);
+  const stdoutWrites = [...manifestSource.matchAll(/process\.stdout\.write/g)].map((match) => match.index ?? 0);
+  assert.equal(stdoutWrites.length, 2, "process.stdout.write só nas duas mensagens de sucesso");
+  for (const index of stdoutWrites) {
+    const window = manifestSource.slice(index, index + 300);
+    assert.match(window, /manifesto gerado:|esquema esperado gerado:/);
+    assert.doesNotMatch(window, /formatManifestError/);
+  }
+});
+
+// P4 — percurso em runtime: UM cenário por código, gerado do registro (completo), sem sentinela vazada.
+const TRAVERSAL_SENTINEL = "CANARIO_PER_CURSO_M14";
+
+function buildArgs(receipt: unknown) {
+  return {
+    receipt,
+    tableInventoryText,
+    schemaInventoryText,
+    expectedSchemaText,
+    hashFile: syntheticHash,
+    tableReader: syntheticTableReader(receipt as { tables: Array<{ name: string; rows: number }> }),
+  };
+}
+
+function readerFile(name: string, content: string | Buffer) {
+  const dir = path.join(staging, `percurso-${name}`);
+  mkdirSync(dir, { recursive: true });
+  const file = path.join(dir, "tabela.ndjson");
+  writeFileSync(file, content);
+  return file;
+}
+
+function assertRejectedCode(code: string, trigger: () => unknown | Promise<unknown>) {
+  return assert.rejects(
+    async () => {
+      await trigger();
+    },
+    (error: unknown) => {
+      assert.ok(error instanceof ManifestValidationError, `${code}: não é ManifestValidationError — ${String(error)}`);
+      assert.equal((error as ManifestValidationError).code, code);
+      assert.doesNotMatch(formatManifestError(error as ManifestValidationError), new RegExp(TRAVERSAL_SENTINEL));
+      return true;
+    },
+    code,
+  );
+}
+
+function assertCliError(code: string, argv: string[]) {
+  const result = spawnSync(process.execPath, [manifestScript, ...argv], { cwd: repoRoot, encoding: "utf8", timeout: 120_000 });
+  assert.equal(result.status, 1, result.stdout);
+  assert.equal(result.stdout, "");
+  assert.doesNotMatch(result.stderr, new RegExp(TRAVERSAL_SENTINEL));
+  assert.match(result.stderr, new RegExp(`ERRO-M14:${code}`));
+}
+
+const errorPathScenarios: Record<string, () => void | Promise<void>> = {
+  // Estrutura do recibo / argumentos de buildManifest
+  OBJETO_ESPERADO: () => assertRejectedCode("OBJETO_ESPERADO", () => buildManifest({ ...buildArgs(validReceipt()), receipt: 42 })),
+  CAMPOS_NAO_PERMITIDOS: () =>
+    assertRejectedCode("CAMPOS_NAO_PERMITIDOS", () => buildManifest({ ...buildArgs(validReceipt()), receipt: { ...validReceipt(), [TRAVERSAL_SENTINEL]: 1 } })),
+  RECEIPT_TABLES_LISTA: () =>
+    assertRejectedCode("RECEIPT_TABLES_LISTA", () => buildManifest({ ...buildArgs(validReceipt()), receipt: { ...validReceipt(), tables: TRAVERSAL_SENTINEL } })),
+  HASH_FILE_OBRIGATORIO: () =>
+    assertRejectedCode("HASH_FILE_OBRIGATORIO", () => buildManifest({ ...buildArgs(validReceipt()), hashFile: undefined })),
+  TABLE_READER_OBRIGATORIO: () =>
+    assertRejectedCode("TABLE_READER_OBRIGATORIO", () => buildManifest({ ...buildArgs(validReceipt()), tableReader: undefined })),
+  TABELA_NOME_INVALIDO: () => {
+    const receipt = validReceipt();
+    receipt.tables[0].name = TRAVERSAL_SENTINEL;
+    return assertRejectedCode("TABELA_NOME_INVALIDO", () => buildManifest(buildArgs(receipt)));
+  },
+  DUPLICADO: () => {
+    const receipt = validReceipt();
+    receipt.tables[1] = { ...receipt.tables[0] };
+    return assertRejectedCode("DUPLICADO", () => buildManifest(buildArgs(receipt)));
+  },
+  TABELA_PARIDADE_FALHOU: () => {
+    const receipt = validReceipt();
+    receipt.tables.pop();
+    return assertRejectedCode("TABELA_PARIDADE_FALHOU", () => buildManifest(buildArgs(receipt)));
+  },
+  // Snapshot
+  SNAPSHOT_CAMPO_OBRIGATORIO: () => {
+    const receipt = validReceipt();
+    receipt.snapshot.id = "";
+    return assertRejectedCode("SNAPSHOT_CAMPO_OBRIGATORIO", () => buildManifest(buildArgs(receipt)));
+  },
+  SNAPSHOT_CAPTURED_AT_INVALIDO: () => {
+    const receipt = validReceipt();
+    receipt.snapshot.captured_at = TRAVERSAL_SENTINEL;
+    return assertRejectedCode("SNAPSHOT_CAPTURED_AT_INVALIDO", () => buildManifest(buildArgs(receipt)));
+  },
+  SNAPSHOT_TIMEZONE_INVALIDO: () => {
+    const receipt = validReceipt();
+    receipt.snapshot.timezone = TRAVERSAL_SENTINEL;
+    return assertRejectedCode("SNAPSHOT_TIMEZONE_INVALIDO", () => buildManifest(buildArgs(receipt)));
+  },
+  SNAPSHOT_ENCODING_INVALIDO: () => {
+    const receipt = validReceipt();
+    receipt.snapshot.encoding = TRAVERSAL_SENTINEL;
+    return assertRejectedCode("SNAPSHOT_ENCODING_INVALIDO", () => buildManifest(buildArgs(receipt)));
+  },
+  SNAPSHOT_SCHEMA_SHA256_INVALIDO: () => {
+    const receipt = validReceipt();
+    receipt.snapshot.schema_sha256 = TRAVERSAL_SENTINEL;
+    return assertRejectedCode("SNAPSHOT_SCHEMA_SHA256_INVALIDO", () => buildManifest(buildArgs(receipt)));
+  },
+  MATERIAL_SENSIVEL: () => {
+    const receipt = validReceipt();
+    receipt.snapshot.id = "-----BEGIN PRIVATE KEY-----";
+    return assertRejectedCode("MATERIAL_SENSIVEL", () => buildManifest(buildArgs(receipt)));
+  },
+  // Inventário / esquema esperado
+  INVENTARIO_TABELA_INVALIDA: () =>
+    assertRejectedCode("INVENTARIO_TABELA_INVALIDA", () =>
+      buildManifest({ ...buildArgs(validReceipt()), tableInventoryText: `table;study_rows\n${TRAVERSAL_SENTINEL};0\n` }),
+    ),
+  INVENTARIO_CONTAGEM_DIVERGENTE: () =>
+    assertRejectedCode("INVENTARIO_CONTAGEM_DIVERGENTE", () =>
+      buildManifest({ ...buildArgs(validReceipt()), tableInventoryText: "table;study_rows\ntabela_a;0\n" }),
+    ),
+  ESQUEMA_ESPERADO_OBRIGATORIO: () =>
+    assertRejectedCode("ESQUEMA_ESPERADO_OBRIGATORIO", () => buildManifest({ ...buildArgs(validReceipt()), expectedSchemaText: undefined })),
+  ESQUEMA_ESPERADO_TABELAS_DIVERGENTES: () =>
+    assertRejectedCode("ESQUEMA_ESPERADO_TABELAS_DIVERGENTES", () =>
+      buildManifest({ ...buildArgs(validReceipt()), expectedSchemaText: expectedSchemaText.replace(/^uop;.*\n/gm, "") }),
+    ),
+  ESQUEMA_ESPERADO_M14_DIVERGENTE: () =>
+    assertRejectedCode("ESQUEMA_ESPERADO_M14_DIVERGENTE", () =>
+      buildManifest({ ...buildArgs(validReceipt()), expectedSchemaText: expectedSchemaText.replace(/^token;token;M14$/m, "token;token;M01") }),
+    ),
+  ITEM_ESQUEMA_INVALIDO: () =>
+    assertRejectedCode("ITEM_ESQUEMA_INVALIDO", () =>
+      buildManifest({
+        ...buildArgs(validReceipt()),
+        schemaInventoryText: `item_id;tipo;origem;descricao;status_erp;em_uso\n${TRAVERSAL_SENTINEL};COL;s;t;nao;ativo\n`,
+      }),
+    ),
+  ITEM_ESQUEMA_CONTAGEM_DIVERGENTE: () => {
+    const lines = schemaInventoryText.trimEnd().split(/\r?\n/);
+    return assertRejectedCode("ITEM_ESQUEMA_CONTAGEM_DIVERGENTE", () =>
+      buildManifest({ ...buildArgs(validReceipt()), schemaInventoryText: `${[lines[0], ...lines.slice(2)].join("\n")}\n` }),
+    );
+  },
+  ITEM_ESQUEMA_SEMPRE_VAZIAS_DIVERGENTE: () =>
+    assertRejectedCode("ITEM_ESQUEMA_SEMPRE_VAZIAS_DIVERGENTE", () =>
+      buildManifest({ ...buildArgs(validReceipt()), schemaInventoryText: schemaInventoryText.replace(/;sempre_vazia;/, ";ativo;") }),
+    ),
+  // Esquema esperado (parse)
+  ESQUEMA_ESPERADO_CABECALHO: () => assertRejectedCode("ESQUEMA_ESPERADO_CABECALHO", () => parseExpectedSchema("tabela;coluna\n")),
+  ESQUEMA_ESPERADO_TABELA_INVALIDA: () =>
+    assertRejectedCode("ESQUEMA_ESPERADO_TABELA_INVALIDA", () => parseExpectedSchema(`table;column;module\n${TRAVERSAL_SENTINEL};x;M14\n`)),
+  ESQUEMA_ESPERADO_COLUNA_INVALIDA: () =>
+    assertRejectedCode("ESQUEMA_ESPERADO_COLUNA_INVALIDA", () => parseExpectedSchema(`table;column;module\na;1${TRAVERSAL_SENTINEL};M14\n`)),
+  ESQUEMA_ESPERADO_MODULO_INVALIDO: () =>
+    assertRejectedCode("ESQUEMA_ESPERADO_MODULO_INVALIDO", () => parseExpectedSchema(`table;column;module\na;x;${TRAVERSAL_SENTINEL}\n`)),
+  ESQUEMA_ESPERADO_COLUNA_DUPLICADA: () =>
+    assertRejectedCode("ESQUEMA_ESPERADO_COLUNA_DUPLICADA", () => parseExpectedSchema("table;column;module\na;x;M14\na;x;M01\n")),
+  ESQUEMA_ESPERADO_SEM_COLUNAS: () => assertRejectedCode("ESQUEMA_ESPERADO_SEM_COLUNAS", () => parseExpectedSchema("table;column;module\n")),
+  // hash de esquema
+  SCHEMA_SHA256_DIVERGE_RECEBIDO: () =>
+    assertRejectedCode("SCHEMA_SHA256_DIVERGE_RECEBIDO", () =>
+      checkSchemaSha256({ declared: TRAVERSAL_SENTINEL, receivedSchema: [{ name: "a", columns: ["x"] }], expectedSchema: [{ name: "a", columns: ["x"] }] }),
+    ),
+  SCHEMA_SHA256_DIVERGE_ESPERADO: () =>
+    assertRejectedCode("SCHEMA_SHA256_DIVERGE_ESPERADO", () => {
+      const received = [{ name: "a", columns: ["x", "y"] }];
+      const expected = [{ name: "a", columns: ["x"] }];
+      return checkSchemaSha256({ declared: expectedSchemaSha256(received), receivedSchema: received, expectedSchema: expected });
+    }),
+  // caminho
+  CAMINHO_ABSOLUTO: () => assertRejectedCode("CAMINHO_ABSOLUTO", () => resolveWithinRoot(path.resolve("raiz"), path.resolve("absoluto"))),
+  CAMINHO_ESCAPA_AREA_PRIVADA: () =>
+    assertRejectedCode("CAMINHO_ESCAPA_AREA_PRIVADA", () => resolveWithinRoot(path.resolve("raiz"), `..${path.sep}fora`)),
+  SYMLINK_NAO_PERMITIDO: async () => {
+    const dir = path.join(staging, "percurso-symlink");
+    mkdirSync(path.join(dir, "files"), { recursive: true });
+    const targetDir = path.join(dir, "real");
+    mkdirSync(targetDir);
+    const link = path.join(dir, "files", "tabela.ndjson");
+    symlinkSync(targetDir, link, process.platform === "win32" ? "junction" : "dir");
+    await assertRejectedCode("SYMLINK_NAO_PERMITIDO", () => createSafeFileHasher(path.join(dir, "files"))("tabela.ndjson"));
+  },
+  // CSV
+  CSV_ASPA_SEM_FECHAMENTO: () => assertRejectedCode("CSV_ASPA_SEM_FECHAMENTO", () => parseDelimited(`"${TRAVERSAL_SENTINEL}`)),
+  CSV_CABECALHO_DUPLICADO: () => assertRejectedCode("CSV_CABECALHO_DUPLICADO", () => parseDelimited("a;a\n1;2\n")),
+  CSV_LINHA_IRREGULAR: () => assertRejectedCode("CSV_LINHA_IRREGULAR", () => parseDelimited(`a;b\n${TRAVERSAL_SENTINEL}\n`)),
+  // inteiros
+  INTEIRO_INVALIDO: () => {
+    const receipt = validReceipt();
+    receipt.tables[0].rows = TRAVERSAL_SENTINEL;
+    return assertRejectedCode("INTEIRO_INVALIDO", () => buildManifest(buildArgs(receipt)));
+  },
+  INTEIRO_EXCEDE_LIMITE: () => {
+    const receipt = validReceipt();
+    receipt.tables[0].rows = "999999999999999999999999";
+    return assertRejectedCode("INTEIRO_EXCEDE_LIMITE", () => buildManifest(buildArgs(receipt)));
+  },
+  // arquivo de tabela (leitor)
+  ARQUIVO_CABECALHO_INVALIDO: () => assertRejectedCode("ARQUIVO_CABECALHO_INVALIDO", () => readTableFile(readerFile("cab-invalido", `${JSON.stringify([1, 2])}\n`))),
+  ARQUIVO_CABECALHO_SEM_COLUNAS: () => assertRejectedCode("ARQUIVO_CABECALHO_SEM_COLUNAS", () => readTableFile(readerFile("cab-vazio", '{"$columns":[]}\n'))),
+  ARQUIVO_CABECALHO_COLUNA_INVALIDA: () =>
+    assertRejectedCode("ARQUIVO_CABECALHO_COLUNA_INVALIDA", () => readTableFile(readerFile("cab-col-invalida", `${JSON.stringify({ $columns: [`1${TRAVERSAL_SENTINEL}`] })}\n`))),
+  ARQUIVO_CABECALHO_COLUNA_DUPLICADA: () =>
+    assertRejectedCode("ARQUIVO_CABECALHO_COLUNA_DUPLICADA", () => readTableFile(readerFile("cab-col-dup", `${JSON.stringify({ $columns: ["a", "a"] })}\n`))),
+  ARQUIVO_LINHA_NAO_OBJETO: () => assertRejectedCode("ARQUIVO_LINHA_NAO_OBJETO", () => readTableFile(readerFile("linha-nao-objeto", '{"$columns":["a"]}\n42\n'))),
+  ARQUIVO_LINHA_SEM_COLUNAS: () => assertRejectedCode("ARQUIVO_LINHA_SEM_COLUNAS", () => readTableFile(readerFile("linha-vazia", '{"$columns":["a"]}\n{}\n'))),
+  ARQUIVO_LINHA_COLUNAS_DIVERGENTES: () =>
+    assertRejectedCode("ARQUIVO_LINHA_COLUNAS_DIVERGENTES", () => readTableFile(readerFile("linha-divergente", '{"$columns":["a"]}\n{"b":1}\n'))),
+  ARQUIVO_JSON_INVALIDO: () =>
+    assertRejectedCode("ARQUIVO_JSON_INVALIDO", () => readTableFile(readerFile("json-invalido", `{"$columns":["a"]}\n${TRAVERSAL_SENTINEL}\n`))),
+  ARQUIVO_UTF8_INVALIDO: () =>
+    assertRejectedCode("ARQUIVO_UTF8_INVALIDO", () =>
+      readTableFile(readerFile("utf8-invalido", Buffer.concat([Buffer.from('{"$columns":["a"]}\n'), Buffer.from([0x7b, 0x22, 0x61, 0x22, 0x3a, 0xff, 0x7d, 0x0a])]))),
+    ),
+  ARQUIVO_VAZIO: () => assertRejectedCode("ARQUIVO_VAZIO", () => readTableFile(readerFile("vazio", ""))),
+  // gerador do esquema esperado
+  CREATE_TABLE_NOME_INVALIDO: () =>
+    assertRejectedCode("CREATE_TABLE_NOME_INVALIDO", () => expectedSchemaFromCreateTables(`CREATE TABLE \`${TRAVERSAL_SENTINEL}\` (\n`, "")),
+  CREATE_TABLE_DUPLICADO: () =>
+    assertRejectedCode("CREATE_TABLE_DUPLICADO", () =>
+      expectedSchemaFromCreateTables("CREATE TABLE `a` (\n  `x` int\n)\nCREATE TABLE `a` (\n  `y` int\n)\n", ""),
+    ),
+  CREATE_TABLE_FORMATO_INVALIDO: () =>
+    assertRejectedCode("CREATE_TABLE_FORMATO_INVALIDO", () => expectedSchemaFromCreateTables("CREATE TABLE sem_backtick (\n", "")),
+  CREATE_TABLE_SEM_COLUNAS: () =>
+    assertRejectedCode("CREATE_TABLE_SEM_COLUNAS", () => expectedSchemaFromCreateTables("CREATE TABLE `a` (\n)\n", "")),
+  CREATE_TABLE_COLUNA_NOME_INVALIDO: () =>
+    assertRejectedCode("CREATE_TABLE_COLUNA_NOME_INVALIDO", () => expectedSchemaFromCreateTables(`CREATE TABLE \`a\` (\n  \`1${TRAVERSAL_SENTINEL}\` int\n)\n`, "")),
+  CREATE_TABLE_COLUNA_DUPLICADA: () =>
+    assertRejectedCode("CREATE_TABLE_COLUNA_DUPLICADA", () => expectedSchemaFromCreateTables("CREATE TABLE `a` (\n  `x` int,\n  `x` int\n)\n", "")),
+  CREATE_TABLE_LINHA_NAO_RECONHECIDA: () =>
+    assertRejectedCode("CREATE_TABLE_LINHA_NAO_RECONHECIDA", () => expectedSchemaFromCreateTables(`CREATE TABLE \`a\` (\n  ALGO ${TRAVERSAL_SENTINEL}\n)\n`, "")),
+  CREATE_TABLE_SEM_FECHAMENTO: () =>
+    assertRejectedCode("CREATE_TABLE_SEM_FECHAMENTO", () => expectedSchemaFromCreateTables("CREATE TABLE `a` (\n  `x` int", "")),
+  NENHUM_CREATE_TABLE: () => assertRejectedCode("NENHUM_CREATE_TABLE", () => expectedSchemaFromCreateTables("SELECT 1;\n", "")),
+  MODULO_INVALIDO: () =>
+    assertRejectedCode("MODULO_INVALIDO", () =>
+      expectedSchemaFromCreateTables("CREATE TABLE `a` (\n  `x` int\n)\n", `item_id;tipo;origem;descricao;status_erp;em_uso;modulo\na.x;COL;s;t;nao;ativo;${TRAVERSAL_SENTINEL}\n`),
+    ),
+  COLUNA_MULTIPLOS_DONOS: () =>
+    assertRejectedCode("COLUNA_MULTIPLOS_DONOS", () =>
+      expectedSchemaFromCreateTables(
+        "CREATE TABLE `a` (\n  `x` int\n)\n",
+        "item_id;tipo;origem;descricao;status_erp;em_uso;modulo\na.x;COL;s;t;nao;ativo;M01\na.x;COL;s;t;nao;ativo;M01\n",
+      ),
+    ),
+  COLUNA_SEM_DONO: () => assertRejectedCode("COLUNA_SEM_DONO", () => expectedSchemaFromCreateTables("CREATE TABLE `a` (\n  `x` int\n)\n", "")),
+  COLUNA_FORA_DO_ESQUEMA: () =>
+    assertRejectedCode("COLUNA_FORA_DO_ESQUEMA", () =>
+      expectedSchemaFromCreateTables(
+        "CREATE TABLE `a` (\n  `x` int\n)\n",
+        "item_id;tipo;origem;descricao;status_erp;em_uso;modulo\na.x;COL;s;t;nao;ativo;M01\nb.y;COL;s;t;nao;ativo;M01\n",
+      ),
+    ),
+  // hash/leitor dentro de buildManifest
+  HASH_INVALIDO: () => assertRejectedCode("HASH_INVALIDO", () => buildManifest({ ...buildArgs(validReceipt()), hashFile: async () => TRAVERSAL_SENTINEL })),
+  LEITURA_INVALIDA: () => assertRejectedCode("LEITURA_INVALIDA", () => buildManifest({ ...buildArgs(validReceipt()), tableReader: async () => null })),
+  CONTAGEM_FISICA_INVALIDA: () =>
+    assertRejectedCode("CONTAGEM_FISICA_INVALIDA", () =>
+      buildManifest({ ...buildArgs(validReceipt()), tableReader: async () => ({ rows: -1, columns: syntheticColumns("atendimento") }) }),
+    ),
+  LINHAS_FISICAS_DIVERGENTES: () =>
+    assertRejectedCode("LINHAS_FISICAS_DIVERGENTES", () =>
+      buildManifest({
+        ...buildArgs(validReceipt()),
+        tableReader: async (file: string) => ({ rows: 999999, columns: syntheticColumns(file.replace(/^tables\//, "").replace(/\.ndjson$/, "")) }),
+      }),
+    ),
+  COLUNAS_RECEBIDAS_INVALIDAS: () => {
+    const receipt = validReceipt();
+    return assertRejectedCode("COLUNAS_RECEBIDAS_INVALIDAS", () =>
+      buildManifest({
+        ...buildArgs(receipt),
+        tableReader: async (file: string) => {
+          const name = file.replace(/^tables\//, "").replace(/\.ndjson$/, "");
+          return { rows: receipt.tables.find((table) => table.name === name)?.rows ?? 0, columns: ["a", "a"] };
+        },
+      }),
+    );
+  },
+  ESQUEMA_RECEBIDO_DIVERGE: () => {
+    const receipt = validReceipt();
+    return assertRejectedCode("ESQUEMA_RECEBIDO_DIVERGE", () =>
+      buildManifest({
+        ...buildArgs(receipt),
+        tableReader: async (file: string) => {
+          const name = file.replace(/^tables\//, "").replace(/\.ndjson$/, "");
+          return { rows: receipt.tables.find((table) => table.name === name)?.rows ?? 0, columns: syntheticColumns(name).slice(1) };
+        },
+      }),
+    );
+  },
+  SOMA_LINHAS_DIVERGENTE: () => {
+    const receipt = validReceipt();
+    receipt.tables[0].rows += 1;
+    return assertRejectedCode("SOMA_LINHAS_DIVERGENTE", () => buildManifest(buildArgs(receipt)));
+  },
+  TABELA_ZERO_LINHAS_DIVERGENTE: () => {
+    const receipt = validReceipt();
+    const zero = receipt.tables.find((table) => table.name === "feriados_municipais");
+    const positive = receipt.tables.find((table) => table.name === "atendimento");
+    assert.ok(zero && positive);
+    zero.rows = 1;
+    positive.rows -= 1;
+    return assertRejectedCode("TABELA_ZERO_LINHAS_DIVERGENTE", () => buildManifest(buildArgs(receipt)));
+  },
+  // CLI: argumentos e recibo
+  ARGUMENTOS_PARES: () => {
+    assertCliError("ARGUMENTOS_PARES", ["--receipt"]);
+  },
+  ARGUMENTO_OBRIGATORIO: () => {
+    assertCliError("ARGUMENTO_OBRIGATORIO", ["--receipt", `${TRAVERSAL_SENTINEL}.json`]);
+  },
+  RECIBO_ILEGIVEL: () => {
+    assertCliError("RECIBO_ILEGIVEL", [
+      "--receipt", path.join(staging, "percurso-recipiente", `${TRAVERSAL_SENTINEL}.json`),
+      "--table-inventory", "x", "--schema-inventory", "x", "--expected-schema", "x", "--files-root", "x", "--output", "x",
+    ]);
+  },
+  RECIBO_JSON_INVALIDO: () => {
+    const dir = path.join(staging, "percurso-recipiente-json");
+    mkdirSync(dir, { recursive: true });
+    const receiptPath = path.join(dir, "recibo.json");
+    writeFileSync(receiptPath, TRAVERSAL_SENTINEL, "utf8");
+    assertCliError("RECIBO_JSON_INVALIDO", [
+      "--receipt", receiptPath,
+      "--table-inventory", "x", "--schema-inventory", "x", "--expected-schema", "x", "--files-root", "x", "--output", "x",
+    ]);
+  },
+};
+
+test("B-LEG-M14-01 (E-M14-01 item 2): todo código do registro tem um caminho exercitado e nenhum ecoa sentinela", async () => {
+  const missing = MANIFEST_ERROR_CODES.filter((code) => !Object.hasOwn(errorPathScenarios, code));
+  assert.deepEqual(missing, [], "códigos do registro sem cenário de percurso");
+  const extra = Object.keys(errorPathScenarios).filter((code) => !MANIFEST_ERROR_CODES.includes(code));
+  assert.deepEqual(extra, [], "cenários de percurso fora do registro");
+  for (const code of MANIFEST_ERROR_CODES) {
+    await errorPathScenarios[code]();
+  }
+});
+
 // Último teste do arquivo (os testes de um arquivo rodam em sequência): roda esta suíte num processo filho e
 // confere que ela não deixa a pasta temporária no repositório. Dentro do filho, este teste é pulado.
 test(
