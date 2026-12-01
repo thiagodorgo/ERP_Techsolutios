@@ -3,13 +3,19 @@ import type {
   YardAreaKind,
   YardCreatePayload,
   YardFieldError,
+  YardFormDraft,
   YardItem,
   YardOccupancy,
+  YardPricingMode,
+  YardPriceSheet,
+  YardPriceSheetItem,
+  YardPriceSheetWithItems,
   YardSpotItem,
   YardSpotStatus,
   YardsData,
   YardsFilters,
   YardsPagination,
+  YardUpdatePayload,
   YardVehicleClass,
 } from "./yards.types";
 
@@ -143,7 +149,182 @@ export function validateYard(input: YardCreatePayload): YardFieldError[] {
     }
   }
 
+  const document = normalizeDigits(input.document);
+  if (document) {
+    if (document.length !== 11 && document.length !== 14) {
+      errors.push({ field: "document", message: "Documento deve ter 11 (CPF) ou 14 (CNPJ) dígitos." });
+    }
+  }
+
+  const zipCode = normalizeDigits(input.zipCode);
+  if (zipCode && zipCode.length !== 8) {
+    errors.push({ field: "zipCode", message: "CEP deve ter 8 dígitos." });
+  }
+
+  const phone = normalizeDigits(input.phone);
+  if (phone && phone.length !== 10 && phone.length !== 11) {
+    errors.push({ field: "phone", message: "Telefone deve ter 10 ou 11 dígitos (com DDD)." });
+  }
+
+  if (input.email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(input.email.trim())) {
+    errors.push({ field: "email", message: "E-mail inválido." });
+  }
+
+  for (const [field, value, bound] of [
+    ["latitude", input.latitude, 90],
+    ["longitude", input.longitude, 180],
+  ] as const) {
+    if (value !== undefined && value !== null && (!Number.isFinite(value) || Math.abs(value) > bound)) {
+      errors.push({ field, message: `${field === "latitude" ? "Latitude" : "Longitude"} fora do intervalo válido.` });
+    }
+  }
+
   return errors;
+}
+
+/**
+ * B-LEG-M01-10 (A3) — KPIs derivados SÓ de dados reais. `missingFiscalTotal` vem do servidor
+ * (GET /yards?missing_fiscal=true) e NUNCA do item da lista, que não carrega os campos fiscais.
+ */
+export function computeYardKpis(items: readonly YardItem[], missingFiscalTotal = 0) {
+  const ativos = items.filter((yard) => yard.active);
+  return {
+    total: items.length,
+    ativos: ativos.length,
+    inativos: items.length - ativos.length,
+    capacidadePrevista: ativos.reduce((sum, yard) => sum + (yard.capacityHint ?? 0), 0),
+    semCapacidade: ativos.filter((yard) => yard.capacityHint === null).length,
+    semDadoFiscal: missingFiscalTotal,
+  };
+}
+
+/**
+ * B-LEG-M01-10 (A2) — PATCH de edição com SÓ os campos alterados (undefined = mantém; null = limpa).
+ * Corrige a perda de dado: a tela abria o formulário com o item da LISTA (sem fiscais/bancários) e
+ * mandava `null` em tudo que não carregou, limpando CNPJ, IBGE, banco e coordenadas. Campo intocado
+ * não entra no payload.
+ */
+export function buildYardUpdatePatch(initial: YardItem, draft: YardFormDraft): YardUpdatePayload {
+  const patch: Record<string, unknown> = {};
+
+  const writeText = (key: string, draftValue: string, initialValue: string | null | undefined) => {
+    const trimmed = draftValue.trim();
+    if (trimmed === (initialValue ?? "")) return;
+    patch[key] = trimmed === "" ? null : trimmed;
+  };
+  const writeNumber = (key: string, draftValue: string, initialValue: number | null | undefined) => {
+    const trimmed = draftValue.trim();
+    if (trimmed === "") {
+      if ((initialValue ?? null) !== null) patch[key] = null;
+      return;
+    }
+    const parsed = Number(trimmed);
+    if (parsed !== initialValue) patch[key] = parsed;
+  };
+
+  const name = draft.name.trim();
+  if (name !== initial.name) patch.name = name;
+  const address = draft.address.trim();
+  if (address !== initial.address) patch.address = address;
+  const timezone = draft.timezone.trim() || "America/Sao_Paulo";
+  if (timezone !== initial.timezone) patch.timezone = timezone;
+
+  writeText("document", draft.document, initial.document);
+  writeText("legalName", draft.legalName, initial.legalName);
+  writeText("tradeName", draft.tradeName, initial.tradeName);
+  writeText("cityIbgeCode", draft.cityIbgeCode, initial.cityIbgeCode);
+  writeText("street", draft.street, initial.street);
+  writeText("addressNumber", draft.addressNumber, initial.addressNumber);
+  writeText("addressComplement", draft.addressComplement, initial.addressComplement);
+  writeText("addressNeighborhood", draft.addressNeighborhood, initial.addressNeighborhood);
+  writeText("addressCity", draft.addressCity, initial.addressCity);
+  writeText("addressState", draft.addressState, initial.addressState);
+  writeText("zipCode", draft.zipCode, initial.zipCode);
+  writeText("phone", draft.phone, initial.phone);
+  writeText("email", draft.email, initial.email);
+  writeText("managerName", draft.managerName, initial.managerName);
+  writeText("managerDocument", draft.managerDocument, initial.managerDocument);
+  writeText("bankCode", draft.bankCode, initial.bankCode);
+  writeText("bankAgency", draft.bankAgency, initial.bankAgency);
+  writeText("bankAgencyDigit", draft.bankAgencyDigit, initial.bankAgencyDigit);
+  writeText("bankAccount", draft.bankAccount, initial.bankAccount);
+  writeText("bankAccountDigit", draft.bankAccountDigit, initial.bankAccountDigit);
+  writeText("bankAccountType", draft.bankAccountType, initial.bankAccountType);
+
+  writeNumber("capacityHint", draft.capacityHint, initial.capacityHint);
+  writeNumber("latitude", draft.latitude, initial.latitude);
+  writeNumber("longitude", draft.longitude, initial.longitude);
+
+  // Vínculos (delegacia e conta financeira): só entram quando o formulário os mostrou E mudaram.
+  if (draft.policeStationId !== undefined) writeText("policeStationId", draft.policeStationId, initial.policeStationId);
+  if (draft.financialAccountId !== undefined) writeText("financialAccountId", draft.financialAccountId, initial.financialAccountId);
+
+  if (draft.active !== initial.active) patch.active = draft.active;
+
+  return patch as YardUpdatePayload;
+}
+
+// ------------------------------------------------------------------------------------------------
+// B-LEG-M01-10 — valor da planilha de custos (achado 1, dinheiro). A tela usa o formato brasileiro
+// ("120,50", "1.234,56"); o servidor recebe número. Sem vírgula, o ponto é decimal ("120.5"), exceto no
+// formato de milhar ("1.234" = 1234). Mesmas regras do servidor: ≥ 0, até 2 casas, teto da coluna, e
+// percentual até 100.
+// ------------------------------------------------------------------------------------------------
+export const SHEET_ITEM_VALUE_MAX = 9_999_999_999.99;
+
+export function parseDecimalBr(text: string): number | null {
+  const raw = text.trim().replace(/\s+/g, "");
+  if (!raw) return null;
+  let normalized: string;
+  if (raw.includes(",")) {
+    if (!/^\d{1,3}(\.\d{3})*(,\d*)?$|^\d+(,\d*)?$/.test(raw)) return null;
+    normalized = raw.replace(/\./g, "").replace(",", ".");
+  } else if (/^\d{1,3}(\.\d{3})+$/.test(raw)) {
+    normalized = raw.replace(/\./g, "");
+  } else {
+    if (!/^\d+(\.\d*)?$|^\.\d+$/.test(raw)) return null;
+    normalized = raw;
+  }
+  const value = Number(normalized);
+  return Number.isFinite(value) ? value : null;
+}
+
+/** Mensagem PT-BR do valor inválido, ou `null` quando o valor serve. */
+export function validateSheetItemValue(text: string, mode: YardPricingMode): string | null {
+  if (!text.trim()) return "Informe o valor.";
+  if (/^\s*-/.test(text)) return "O valor não pode ser negativo.";
+  const value = parseDecimalBr(text);
+  if (value === null) return "Valor inválido. Use números, por exemplo 120,50.";
+  if (Math.abs(value * 100 - Math.round(value * 100)) > 1e-6) return "Use no máximo 2 casas decimais.";
+  if (value > SHEET_ITEM_VALUE_MAX) return "Valor acima do limite permitido.";
+  if (mode === "PERCENT" && value > 100) return "O percentual vai de 0 a 100.";
+  return null;
+}
+
+// ------------------------------------------------------------------------------------------------
+// B-LEG-M01-10 (V3) — máscaras de exibição. O dado gravado é só dígitos; a tela mostra o formato de leitura.
+// ------------------------------------------------------------------------------------------------
+export function formatDocumentBr(value: string | null | undefined): string {
+  const digits = normalizeDigits(value);
+  if (digits.length === 14) return digits.replace(/^(\d{2})(\d{3})(\d{3})(\d{4})(\d{2})$/, "$1.$2.$3/$4-$5");
+  if (digits.length === 11) return digits.replace(/^(\d{3})(\d{3})(\d{3})(\d{2})$/, "$1.$2.$3-$4");
+  return value ?? "";
+}
+
+export function formatZipCodeBr(value: string | null | undefined): string {
+  const digits = normalizeDigits(value);
+  return digits.length === 8 ? digits.replace(/^(\d{5})(\d{3})$/, "$1-$2") : value ?? "";
+}
+
+export function formatPhoneBr(value: string | null | undefined): string {
+  const digits = normalizeDigits(value);
+  if (digits.length === 10) return digits.replace(/^(\d{2})(\d{4})(\d{4})$/, "($1) $2-$3");
+  if (digits.length === 11) return digits.replace(/^(\d{2})(\d{5})(\d{4})$/, "($1) $2-$3");
+  return value ?? "";
+}
+
+function normalizeDigits(value: string | null | undefined): string {
+  return (value ?? "").replace(/\D/g, "");
 }
 
 export function validateSpotCode(code: string): string | null {
@@ -183,6 +364,31 @@ function adaptYard(input: unknown): YardItem | null {
     active: readBoolean(item, ["active"]) ?? true,
     createdAt: readString(item, ["createdAt", "created_at"]) ?? new Date().toISOString(),
     updatedAt: readString(item, ["updatedAt", "updated_at"]) ?? readString(item, ["createdAt", "created_at"]) ?? new Date().toISOString(),
+    document: readString(item, ["document"]) ?? null,
+    legalName: readString(item, ["legalName", "legal_name"]) ?? null,
+    tradeName: readString(item, ["tradeName", "trade_name"]) ?? null,
+    cityIbgeCode: readString(item, ["cityIbgeCode", "city_ibge_code"]) ?? null,
+    street: readString(item, ["street"]) ?? null,
+    addressNumber: readString(item, ["addressNumber", "address_number"]) ?? null,
+    addressComplement: readString(item, ["addressComplement", "address_complement"]) ?? null,
+    addressNeighborhood: readString(item, ["addressNeighborhood", "address_neighborhood"]) ?? null,
+    addressCity: readString(item, ["addressCity", "address_city"]) ?? null,
+    addressState: readString(item, ["addressState", "address_state"]) ?? null,
+    zipCode: readString(item, ["zipCode", "zip_code"]) ?? null,
+    phone: readString(item, ["phone"]) ?? null,
+    email: readString(item, ["email"]) ?? null,
+    managerName: readString(item, ["managerName", "manager_name"]) ?? null,
+    managerDocument: readString(item, ["managerDocument", "manager_document"]) ?? null,
+    policeStationId: readString(item, ["policeStationId", "police_station_id"]) ?? null,
+    financialAccountId: readString(item, ["financialAccountId", "financial_account_id"]) ?? null,
+    bankCode: readString(item, ["bankCode", "bank_code"]) ?? null,
+    bankAgency: readString(item, ["bankAgency", "bank_agency"]) ?? null,
+    bankAgencyDigit: readString(item, ["bankAgencyDigit", "bank_agency_digit"]) ?? null,
+    bankAccount: readString(item, ["bankAccount", "bank_account"]) ?? null,
+    bankAccountDigit: readString(item, ["bankAccountDigit", "bank_account_digit"]) ?? null,
+    bankAccountType: readString(item, ["bankAccountType", "bank_account_type"]) ?? null,
+    latitude: readNumber(item, ["latitude"]) ?? null,
+    longitude: readNumber(item, ["longitude"]) ?? null,
   };
 }
 
@@ -289,4 +495,65 @@ function readBoolean(input: Record<string, unknown> | undefined, keys: readonly 
 
 function normalize(value: string): string {
   return value.trim().toLowerCase();
+}
+
+// B-LEG-M01-10 — adapters da planilha de custos do pátio. §allowlist: tenant_id NUNCA exposto.
+export function adaptYardPriceSheets(response: unknown): YardPriceSheet[] {
+  const payload = readRecord(response);
+  const source = readArray(payload?.items) ?? readArray(readRecord(payload?.data)?.items) ?? [];
+  return source.map((item) => mapYardPriceSheet(item)).filter((item): item is YardPriceSheet => Boolean(item));
+}
+
+export function adaptYardPriceSheet(response: unknown): YardPriceSheetWithItems | null {
+  const payload = readRecord(response);
+  return adaptYardPriceSheetWithItems(readRecord(payload?.data) ?? response);
+}
+
+export function adaptYardPriceSheetItems(response: unknown): YardPriceSheetItem[] {
+  const payload = readRecord(response);
+  const source = readArray(payload?.items) ?? readArray(readRecord(payload?.data)?.items) ?? [];
+  return source.map((item) => mapYardPriceSheetItem(item)).filter((item): item is YardPriceSheetItem => Boolean(item));
+}
+
+export function adaptYardPriceSheetItem(response: unknown): YardPriceSheetItem | null {
+  const payload = readRecord(response);
+  return mapYardPriceSheetItem(readRecord(payload?.data) ?? response);
+}
+
+function mapYardPriceSheet(input: unknown): YardPriceSheet | null {
+  const item = readRecord(input);
+  if (!item) return null;
+  const id = readString(item, ["id"]);
+  if (!id) return null;
+  return {
+    id,
+    yardId: readString(item, ["yardId", "yard_id"]) ?? "",
+    vehicleCategory: readString(item, ["vehicleCategory", "vehicle_category"]) ?? "",
+    createdAt: readString(item, ["createdAt", "created_at"]) ?? "",
+    updatedAt: readString(item, ["updatedAt", "updated_at"]) ?? "",
+  };
+}
+
+function mapYardPriceSheetItem(input: unknown): YardPriceSheetItem | null {
+  const item = readRecord(input);
+  if (!item) return null;
+  const id = readString(item, ["id"]);
+  if (!id) return null;
+  const rawMode = readString(item, ["pricingMode", "pricing_mode"]);
+  const pricingMode = (rawMode === "PERCENT" ? "PERCENT" : "VALUE") as YardPricingMode;
+  return {
+    id,
+    yardPriceSheetId: readString(item, ["yardPriceSheetId", "yard_price_sheet_id"]) ?? "",
+    name: readString(item, ["name"]) ?? "",
+    pricingMode,
+    pricingModeLabel: readString(item, ["pricingModeLabel"]) ?? (pricingMode === "PERCENT" ? "Percentual" : "Valor"),
+    value: readNumber(item, ["value"]) ?? 0,
+  };
+}
+
+function adaptYardPriceSheetWithItems(input: unknown): YardPriceSheetWithItems | null {
+  const sheet = mapYardPriceSheet(input);
+  if (!sheet) return null;
+  const items = readArray(readRecord(input)?.items) ?? [];
+  return { ...sheet, items: items.map((item) => mapYardPriceSheetItem(item)).filter((item): item is YardPriceSheetItem => Boolean(item)) };
 }

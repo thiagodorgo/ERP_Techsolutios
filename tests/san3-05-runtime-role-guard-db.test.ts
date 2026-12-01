@@ -1025,7 +1025,9 @@ test(
         // que recebe DML pelo DEFAULT PRIVILEGES do script.
         // B-LEG-M01-08 150 → 151 — exatamente a tabela nova do bloco (impound_received_documents, migração
         // 20261201000000_impound_received_documents), que recebe DML pelo DEFAULT PRIVILEGES do script.
-        assert.match(first.stdout, new RegExp(`^${runtime}\\|f\\|f\\|f\\|f\\|0\\|0\\|151$`, "m"));
+        // B-LEG-M01-10: 151 → 153 — exatamente as 2 tabelas novas (yard_price_sheets,
+        // yard_price_sheet_items), que recebem DML pelo DEFAULT PRIVILEGES do script.
+        assert.match(first.stdout, new RegExp(`^${runtime}\\|f\\|f\\|f\\|f\\|0\\|0\\|153$`, "m"));
         const firstPassword = await admin.$queryRawUnsafe<Array<{ rolpassword: string | null }>>(
           `SELECT rolpassword FROM pg_authid WHERE rolname = ${literal(runtime)}`,
         );

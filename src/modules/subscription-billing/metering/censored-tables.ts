@@ -128,6 +128,8 @@ export const CENSORED_TENANT_TABLES = [
   "work_order_financial_items",
   "work_orders",
   "yard_areas",
+  "yard_price_sheet_items",
+  "yard_price_sheets",
   "yard_spots",
   "yards",
 ] as const;
