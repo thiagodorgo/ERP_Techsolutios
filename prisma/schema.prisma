@@ -4961,6 +4961,7 @@ model LegacyImportBatch {
   source_snapshot             String
   extractor_version           String
   transformer_version         String
+  dictionary_version          String
   scope                       String
   state                       String    @default("planned")
   checkpoint                  Json?
@@ -4984,7 +4985,7 @@ model LegacyImportBatch {
 
   @@unique([tenant_id, id])
   @@index([tenant_id, state, created_at])
-  @@index([tenant_id, source_snapshot, extractor_version, transformer_version])
+  @@index([tenant_id, source_snapshot, extractor_version, transformer_version, dictionary_version], map: "legacy_import_batches_tenant_id_snapshot_versions_idx")
   @@map("legacy_import_batches")
 }
 
@@ -4996,6 +4997,7 @@ model LegacyRecordMap {
   source_system   String
   source_table    String
   source_key      String
+  source_key_normalized String
   target_model    String
   target_id       String   @db.Uuid
   relation_type   String
@@ -5011,6 +5013,7 @@ model LegacyRecordMap {
   @@unique([tenant_id, id])
   @@unique([tenant_id, source_system, source_table, source_key, target_model, target_id], map: "legacy_record_maps_origin_target_key")
   @@index([tenant_id, import_batch_id])
+  @@index([tenant_id, source_system, source_table, source_key_normalized], map: "legacy_record_maps_normalized_source_idx")
   @@index([tenant_id, target_model, target_id])
   @@map("legacy_record_maps")
 }
