@@ -1,5 +1,7 @@
 import type { HistoricalRecord, LegacyImportBatch, LegacyRecordMap } from "@prisma/client";
 
+import type { LegacyImportIssueDraft } from "./legacy-import-issues.types.js";
+
 export const LEGACY_IMPORT_SCOPES = [
   "organization",
   "people",
@@ -62,8 +64,8 @@ export type LegacyHistoricalRecordInput = {
   readonly sourceSystem: string;
   readonly sourceTable: string;
   readonly sourceKey: string;
-  readonly recordClass: "historical" | "structure_only";
-  readonly periodState: "historical";
+  readonly recordClass: "historical" | "structure_only" | "test";
+  readonly periodState: "open" | "closed" | "undetermined";
   readonly businessDate: Date | null;
   readonly payload: Readonly<Record<string, unknown>>;
   readonly payloadSchemaVersion: string;
@@ -80,6 +82,7 @@ export type CommitLegacyImportTableInput = LegacyImportBatchIdentity & {
   readonly table: string;
   readonly nextTableIndex: number;
   readonly records: readonly LegacyHistoricalRecordInput[];
+  readonly issues: readonly LegacyImportIssueDraft[];
   readonly counters: LegacyImportCounters;
   readonly actorUserId?: string | null;
 };
@@ -95,6 +98,7 @@ export interface LegacyImportRepository {
     sourceTable: string,
     sourceKey: string,
   ): Promise<readonly LegacyRecordMap[]>;
+  countOpenBlockingIssues(tenantId: string, batchId: string): Promise<number>;
   commitTable(
     tenantId: string,
     input: CommitLegacyImportTableInput,

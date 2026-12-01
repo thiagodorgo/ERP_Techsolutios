@@ -1,0 +1,51 @@
+import {
+  LEGACY_IMPORT_ISSUE_CODES,
+  LEGACY_IMPORT_ISSUE_STATES,
+  type LegacyImportIssueCode,
+  type LegacyImportIssueState,
+} from "./legacy-import-issues.types.js";
+
+export function parseLegacyImportIssueFilters(query: Record<string, unknown>) {
+  return {
+    batchId: optionalUuid(query.batch_id, "batch_id_invalid"),
+    issueCode: optionalEnum(query.issue_code, LEGACY_IMPORT_ISSUE_CODES, "issue_code_invalid"),
+    state: optionalEnum(query.state, LEGACY_IMPORT_ISSUE_STATES, "state_invalid"),
+  } as { readonly batchId?: string; readonly issueCode?: LegacyImportIssueCode; readonly state?: LegacyImportIssueState };
+}
+
+export function parseLegacyImportIssueResolution(body: unknown) {
+  const value = body && typeof body === "object" ? body as Record<string, unknown> : {};
+  const state = requireEnum(value.state, ["resolved", "accepted", "promoted"] as const, "state_invalid");
+  if (typeof value.resolution_note !== "string" || !value.resolution_note.trim() || value.resolution_note.length > 1000) {
+    throw new LegacyImportIssueValidationError("resolution_note_required");
+  }
+  return { state, resolutionNote: value.resolution_note.trim() };
+}
+
+export class LegacyImportIssueValidationError extends Error {
+  readonly statusCode = 400;
+  readonly code = "LEGACY_IMPORT_ISSUE_INVALID_REQUEST";
+  constructor(readonly reason: string) {
+    super("A solicitação da área de espera é inválida.");
+    this.name = "LegacyImportIssueValidationError";
+  }
+}
+
+function optionalUuid(value: unknown, reason: string): string | undefined {
+  if (value === undefined) return undefined;
+  if (typeof value !== "string" || !isUuid(value)) throw new LegacyImportIssueValidationError(reason);
+  return value;
+}
+
+function optionalEnum<T extends string>(value: unknown, values: readonly T[], reason: string): T | undefined {
+  return value === undefined ? undefined : requireEnum(value, values, reason);
+}
+
+function requireEnum<T extends string>(value: unknown, values: readonly T[], reason: string): T {
+  if (typeof value !== "string" || !values.includes(value as T)) throw new LegacyImportIssueValidationError(reason);
+  return value as T;
+}
+
+function isUuid(value: string): boolean {
+  return /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(value);
+}

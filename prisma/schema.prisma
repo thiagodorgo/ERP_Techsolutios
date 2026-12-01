@@ -120,6 +120,7 @@ model Tenant {
   historical_attachments        HistoricalAttachment[]
   historical_links              HistoricalLink[]
   legacy_import_batches         LegacyImportBatch[]
+  legacy_import_issues          LegacyImportIssue[]
   legacy_record_maps            LegacyRecordMap[]
   tenant_cloud_charges          TenantCloudCharge[]
   tenant_cloud_cost_allocations TenantCloudCostAllocation[]
@@ -4877,11 +4878,43 @@ model LegacyImportBatch {
   historical_records     HistoricalRecord[]
   historical_attachments HistoricalAttachment[]
   historical_links       HistoricalLink[]
+  issues                 LegacyImportIssue[]
 
   @@unique([tenant_id, id])
   @@index([tenant_id, state, created_at])
   @@index([tenant_id, source_snapshot, extractor_version, transformer_version])
   @@map("legacy_import_batches")
+}
+
+// B-LEG-M14-06 — área de espera tenant-scoped. Guarda somente código, motivo curado e
+// referência opaca; payload pessoal e valor original permanecem no arquivo histórico privado.
+model LegacyImportIssue {
+  id               String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenant_id        String    @db.Uuid
+  import_batch_id  String    @db.Uuid
+  source_table     String
+  source_key_ref   String
+  issue_code       String
+  severity         String
+  state            String    @default("open")
+  reason           String
+  resolution_note  String?
+  resolved_by      String?   @db.Uuid
+  resolved_at      DateTime? @db.Timestamptz(6)
+  created_by       String?   @db.Uuid
+  updated_by       String?   @db.Uuid
+  created_at       DateTime  @default(now()) @db.Timestamptz(6)
+  updated_at       DateTime  @default(now()) @updatedAt @db.Timestamptz(6)
+
+  tenant       Tenant            @relation(fields: [tenant_id], references: [id], onDelete: Restrict)
+  import_batch LegacyImportBatch @relation(fields: [tenant_id, import_batch_id], references: [tenant_id, id], onDelete: Restrict)
+
+  @@unique([tenant_id, id])
+  @@unique([tenant_id, import_batch_id, source_table, source_key_ref, issue_code], map: "legacy_import_issues_origin_code_key")
+  @@index([tenant_id, import_batch_id, state])
+  @@index([tenant_id, severity, state])
+  @@index([tenant_id, issue_code, created_at])
+  @@map("legacy_import_issues")
 }
 
 // B-LEG-M14-04 — de-para velho → novo. A chave inclui o destino para preservar origem 1:N;

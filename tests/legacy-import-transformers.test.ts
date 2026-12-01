@@ -43,17 +43,42 @@ test("B-LEG-M14-05: sanitiza credencial/base64, preserva o dia e produz hash det
   assert.equal(first.record.integritySha256, second.record.integritySha256);
 });
 
-test("B-LEG-M14-05 parada: data impossível não recebe regra inventada enquanto D-M14-03 está aberta", () => {
-  assert.throws(
-    () => transformLegacyRow({
+test("B-LEG-M14-06: data impossível é preservada e vai para a área de espera", () => {
+  const result = transformLegacyRow({
       sourceSystem: "legacy-synthetic",
       table: "synthetic",
       keyColumns: ["id"],
       businessDateColumn: "date",
       columns: [column("synthetic.id", "historical_record"), column("synthetic.date", "historical_record")],
-    }, { id: "1", date: "1434-99-99" }),
-    /legacy_import_decision_required:D-M14-03/,
-  );
+    }, { id: "1", date: "1434-99-99" });
+  assert.equal(result.record.businessDate, null);
+  assert.equal(result.record.payload.date, "1434-99-99");
+  assert.deepEqual(result.issues.map((issue) => issue.issueCode), ["DATE_IMPOSSIBLE"]);
+});
+
+test("B-LEG-M14-06: sinais medidos classificam teste, saída ausente e estado ambíguo", () => {
+  const result = transformLegacyRow({
+    sourceSystem: "legacy-synthetic",
+    table: "veiculos",
+    keyColumns: ["id"],
+    columns: [
+      column("veiculos.id", "historical_record"),
+      column("veiculos.status", "historical_record"),
+      column("veiculos.exit", "historical_record"),
+      column("veiculos.kind", "historical_record"),
+    ],
+    cleanup: {
+      stateColumn: "status",
+      exitDateColumn: "exit",
+      closedStates: ["closed"],
+      ambiguousStates: ["closed"],
+      testStatusColumn: "kind",
+      testStatusValues: ["Pagamento Pendente de teste"],
+    },
+  }, { id: "1", status: "closed", exit: "", kind: "Pagamento Pendente de teste" });
+  assert.equal(result.record.recordClass, "test");
+  assert.equal(result.record.periodState, "closed");
+  assert.deepEqual(result.issues.map((issue) => issue.issueCode), ["TEST_ROW", "NO_EXIT_DATE", "AMBIGUOUS_OPEN_STATE"]);
 });
 
 function column(itemId: string, destination: LegacyColumnPlan["destination"]): LegacyColumnPlan {

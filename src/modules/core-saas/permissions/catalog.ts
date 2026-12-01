@@ -43,6 +43,10 @@ export const PERMISSION_CATALOG = [
   "legacy_archive:read_people",
   "legacy_archive:read_access_log",
   "legacy_archive:read_media",
+  // B-LEG-M14-06 — área de espera tenant-scoped; leitura/tela separadas do ato de decidir.
+  "legacy_import:read",
+  "legacy_import:hold_resolve",
+  "legacy_import:read_holds",
   "tenant.manage",
   "users.manage",
   "users.read",
@@ -870,6 +874,8 @@ export const ROLE_PERMISSIONS = {
     "legacy_archive:export",
     "legacy_archive:read_yard",
     "legacy_archive:read_media",
+    "legacy_import:read",
+    "legacy_import:read_holds",
     // B-ASS-04 — RBAC_MATRIX.md:50 (Billing: finance = full; a escrita é da plataforma, então aqui é leitura).
     "billing:read",
     "finance.manage",

@@ -1,0 +1,104 @@
+import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
+import test from "node:test";
+
+import { LegacyImportIssuesService } from "../src/modules/legacy-import/legacy-import-issues.service.js";
+import type { LegacyImportIssueRepository } from "../src/modules/legacy-import/legacy-import-issues.repository.js";
+
+test("B-LEG-M14-06 C2/C5: decisão exige motivo e devolve somente projeção sem payload", async () => {
+  const tenantId = randomUUID();
+  const actorUserId = randomUUID();
+  const issueId = randomUUID();
+  const repository = new MemoryIssueRepository(issueId, tenantId);
+  const service = new LegacyImportIssuesService(repository);
+
+  await assert.rejects(
+    service.resolve(actor(tenantId, actorUserId), issueId, { state: "resolved", resolutionNote: "" }),
+    (error: unknown) => error instanceof Error && "reason" in error && error.reason === "resolution_note_required",
+  );
+  const resolved = await service.resolve(actor(tenantId, actorUserId), issueId, {
+    state: "resolved",
+    resolutionNote: "Data conferida em fonte autorizada.",
+  });
+
+  assert.equal(resolved.state, "resolved");
+  assert.equal(resolved.resolvedBy, actorUserId);
+  assert.equal("payload" in resolved, false);
+  assert.deepEqual(repository.audit, {
+    actorUserId,
+    issueId,
+    issueCode: "DATE_IMPOSSIBLE",
+    previousState: "open",
+    nextState: "resolved",
+  });
+});
+
+test("B-LEG-M14-06 C4: item blocking aberto impede encerrar o lote", async () => {
+  const tenantId = randomUUID();
+  const repository = new MemoryIssueRepository(randomUUID(), tenantId);
+  repository.openBlocking = 1;
+  const service = new LegacyImportIssuesService(repository);
+  await assert.rejects(
+    service.assertBatchCanClose(tenantId, randomUUID()),
+    (error: unknown) => error instanceof Error && "reason" in error && error.reason === "legacy_import_blocking_issues_open",
+  );
+});
+
+test("B-LEG-M14-06 permissões: financeiro lê, mas não decide; leitura exige permissão de tela", async () => {
+  const tenantId = randomUUID();
+  const issueId = randomUUID();
+  const service = new LegacyImportIssuesService(new MemoryIssueRepository(issueId, tenantId));
+  const finance = { tenantId, userId: randomUUID(), roles: ["finance"], permissions: ["legacy_import:read", "legacy_import:read_holds"] } as never;
+  await assert.doesNotReject(service.list(finance, {}));
+  await assert.rejects(
+    service.resolve(finance, issueId, { state: "accepted", resolutionNote: "Conferência sintética." }),
+    (error: unknown) => error instanceof Error && "statusCode" in error && error.statusCode === 403,
+  );
+  const missingScreen = { tenantId, userId: randomUUID(), roles: ["finance"], permissions: ["legacy_import:read"] } as never;
+  await assert.rejects(
+    service.list(missingScreen, {}),
+    (error: unknown) => error instanceof Error && "statusCode" in error && error.statusCode === 403,
+  );
+});
+
+function actor(tenantId: string, userId: string) {
+  return { tenantId, userId, roles: ["tenant_admin"], permissions: ["legacy_import:read", "legacy_import:hold_resolve", "legacy_import:read_holds"] } as never;
+}
+
+class MemoryIssueRepository implements LegacyImportIssueRepository {
+  openBlocking = 0;
+  audit?: Record<string, string>;
+  constructor(private readonly issueId: string, private readonly tenantId: string) {}
+
+  async list() { return []; }
+  async countOpenBlockingIssues() { return this.openBlocking; }
+  async resolveIssue(tenantId: string, issueId: string, input: { state: "resolved" | "accepted" | "promoted"; resolutionNote: string; actorUserId: string }) {
+    assert.equal(tenantId, this.tenantId);
+    assert.equal(issueId, this.issueId);
+    this.audit = {
+      actorUserId: input.actorUserId,
+      issueId,
+      issueCode: "DATE_IMPOSSIBLE",
+      previousState: "open",
+      nextState: input.state,
+    };
+    return {
+      id: issueId,
+      tenant_id: tenantId,
+      import_batch_id: randomUUID(),
+      source_table: "veiculos",
+      source_key_ref: "opaque-reference",
+      issue_code: "DATE_IMPOSSIBLE",
+      severity: "review",
+      state: input.state,
+      reason: "Data inválida preservada para decisão humana.",
+      resolution_note: input.resolutionNote,
+      resolved_by: input.actorUserId,
+      resolved_at: new Date(),
+      created_by: null,
+      updated_by: input.actorUserId,
+      created_at: new Date(),
+      updated_at: new Date(),
+    } as never;
+  }
+}

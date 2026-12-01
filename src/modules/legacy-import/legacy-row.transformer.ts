@@ -2,6 +2,11 @@ import { createHash } from "node:crypto";
 
 import type { LegacyHistoricalRecordInput } from "./legacy-import.types.js";
 import type { LegacyColumnPlan } from "./legacy-column-plan.js";
+import {
+  classifyLegacyImportRow,
+  legacyIssueKeyRef,
+} from "./legacy-import-issues.service.js";
+import type { LegacyImportIssueDraft } from "./legacy-import-issues.types.js";
 
 export type LegacySourceRow = Readonly<Record<string, unknown>>;
 
@@ -10,12 +15,22 @@ export type LegacyTableTransform = {
   readonly table: string;
   readonly keyColumns: readonly string[];
   readonly businessDateColumn?: string;
+  readonly cleanup?: {
+    readonly testStatusColumn?: string;
+    readonly testStatusValues?: readonly string[];
+    readonly exitDateColumn?: string;
+    readonly stateColumn?: string;
+    readonly openStates?: readonly string[];
+    readonly closedStates?: readonly string[];
+    readonly ambiguousStates?: readonly string[];
+  };
   readonly columns: readonly LegacyColumnPlan[];
 };
 
 export type LegacyTransformedRow = {
   readonly record: LegacyHistoricalRecordInput;
   readonly moneyTransfers: Readonly<Record<string, string | null>>;
+  readonly issues: readonly LegacyImportIssueDraft[];
 };
 
 const CREDENTIAL_REMOVED = "credencial removida";
@@ -57,24 +72,41 @@ export function transformLegacyRow(plan: LegacyTableTransform, row: LegacySource
   }
 
   const sourceKey = plan.keyColumns.map((column) => keyPart(row[column], column)).join("|");
-  const businessDate = plan.businessDateColumn
-    ? parseBusinessDate(row[plan.businessDateColumn], `${plan.table}.${plan.businessDateColumn}`)
-    : null;
+  const status = plan.cleanup?.testStatusColumn ? row[plan.cleanup.testStatusColumn] : undefined;
+  const state = plan.cleanup?.stateColumn ? row[plan.cleanup.stateColumn] : undefined;
+  const exitDate = plan.cleanup?.exitDateColumn ? row[plan.cleanup.exitDateColumn] : undefined;
+  const classification = classifyLegacyImportRow({
+    sourceTable: plan.table,
+    sourceKeyRef: legacyIssueKeyRef(plan.sourceSystem, plan.table, sourceKey),
+    businessDateValue: plan.businessDateColumn ? row[plan.businessDateColumn] : null,
+    isTestRow: plan.table.toLocaleLowerCase("pt-BR") === "teste"
+      || (typeof status === "string" && (plan.cleanup?.testStatusValues ?? []).includes(status)),
+    isClosedWithoutExit: typeof state === "string"
+      && (plan.cleanup?.closedStates ?? []).includes(state)
+      && (exitDate === null || exitDate === "" || exitDate === undefined),
+    isAmbiguousOpenState: typeof state === "string"
+      && (plan.cleanup?.ambiguousStates ?? []).includes(state),
+  });
   const canonical = canonicalJson(payload);
   return {
     record: {
       sourceSystem: plan.sourceSystem,
       sourceTable: plan.table,
       sourceKey,
-      recordClass: "historical",
-      periodState: "historical",
-      businessDate,
+      recordClass: classification.recordClass,
+      periodState: typeof state === "string" && (plan.cleanup?.openStates ?? []).includes(state)
+        ? "open"
+        : typeof state === "string" && (plan.cleanup?.closedStates ?? []).includes(state)
+          ? "closed"
+          : "undetermined",
+      businessDate: classification.businessDate,
       payload,
       payloadSchemaVersion: PAYLOAD_SCHEMA_VERSION,
       integritySha256: createHash("sha256").update(canonical, "utf8").digest("hex"),
       attachments,
     },
     moneyTransfers,
+    issues: classification.issues,
   };
 }
 
@@ -88,18 +120,6 @@ export function decimalToCents(value: unknown, itemId: string): string | null {
   if (!match) throw new Error(`legacy_money_invalid:${itemId}`);
   const cents = BigInt(match[2]!) * 100n + BigInt((match[3] ?? "").padEnd(2, "0"));
   return `${match[1] === "-" ? "-" : ""}${cents}`;
-}
-
-function parseBusinessDate(value: unknown, itemId: string): Date | null {
-  if (value === null || value === "") return null;
-  if (typeof value !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(value)) {
-    throw new Error(`legacy_import_decision_required:D-M14-03:${itemId}`);
-  }
-  const parsed = new Date(`${value}T12:00:00.000Z`);
-  if (Number.isNaN(parsed.getTime()) || parsed.toISOString().slice(0, 10) !== value) {
-    throw new Error(`legacy_import_decision_required:D-M14-03:${itemId}`);
-  }
-  return parsed;
 }
 
 function keyPart(value: unknown, column: string): string {

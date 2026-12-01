@@ -132,6 +132,12 @@ export class PrismaLegacyImportRepository implements LegacyImportRepository {
     );
   }
 
+  countOpenBlockingIssues(tenantId: string, batchId: string): Promise<number> {
+    return withTenantRls(this.client, tenantId, (tx) => tx.legacyImportIssue.count({
+      where: { tenant_id: tenantId, import_batch_id: batchId, severity: "blocking", state: "open" },
+    }));
+  }
+
   commitTable(
     tenantId: string,
     input: CommitLegacyImportTableInput,
@@ -204,6 +210,32 @@ export class PrismaLegacyImportRepository implements LegacyImportRepository {
             });
           }
         }
+      }
+
+      for (const issue of input.issues) {
+        await tx.legacyImportIssue.upsert({
+          where: {
+            tenant_id_import_batch_id_source_table_source_key_ref_issue_code: {
+              tenant_id: tenantId,
+              import_batch_id: input.batchId,
+              source_table: issue.sourceTable,
+              source_key_ref: issue.sourceKeyRef,
+              issue_code: issue.issueCode,
+            },
+          },
+          create: {
+            tenant_id: tenantId,
+            import_batch_id: input.batchId,
+            source_table: issue.sourceTable,
+            source_key_ref: issue.sourceKeyRef,
+            issue_code: issue.issueCode,
+            severity: issue.severity,
+            reason: issue.reason,
+            created_by: input.actorUserId ?? null,
+            updated_by: input.actorUserId ?? null,
+          },
+          update: {},
+        });
       }
 
       const updated = await tx.legacyImportBatch.update({

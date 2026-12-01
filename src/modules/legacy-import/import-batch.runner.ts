@@ -1,6 +1,7 @@
 import type { LegacyImportBatch } from "@prisma/client";
 
 import type { LegacyColumnPlan } from "./legacy-column-plan.js";
+import { reconcileLegacyImportCounters } from "./legacy-import-issues.service.js";
 import type { LegacyImportBatchIdentity, LegacyImportCounters, LegacyImportRepository } from "./legacy-import.types.js";
 import { transformLegacyRow, type LegacySourceRow } from "./legacy-row.transformer.js";
 
@@ -9,6 +10,15 @@ export type LegacyImportTableInput = {
   readonly expectedRows: number;
   readonly keyColumns: readonly string[];
   readonly businessDateColumn?: string;
+  readonly cleanup?: {
+    readonly testStatusColumn?: string;
+    readonly testStatusValues?: readonly string[];
+    readonly exitDateColumn?: string;
+    readonly stateColumn?: string;
+    readonly openStates?: readonly string[];
+    readonly closedStates?: readonly string[];
+    readonly ambiguousStates?: readonly string[];
+  };
   readonly rows: readonly LegacySourceRow[];
 };
 
@@ -47,12 +57,14 @@ export class LegacyImportBatchRunner {
         table: table.name,
         keyColumns: table.keyColumns,
         businessDateColumn: table.businessDateColumn,
+        cleanup: table.cleanup,
         columns,
       }, row));
+      const held = transformed.filter((item) => item.issues.some((issue) => issue.severity !== "info")).length;
       counters = {
         rowsRead: counters.rowsRead + BigInt(table.rows.length),
-        rowsWritten: counters.rowsWritten + BigInt(transformed.length),
-        rowsHeld: counters.rowsHeld,
+        rowsWritten: counters.rowsWritten + BigInt(transformed.length - held),
+        rowsHeld: counters.rowsHeld + BigInt(held),
         rowsSkippedStructureOnly: counters.rowsSkippedStructureOnly,
       };
       const committed = await this.repository.commitTable(input.tenantId, {
@@ -61,11 +73,16 @@ export class LegacyImportBatchRunner {
         table: table.name,
         nextTableIndex: tableIndex + 1,
         records: transformed.map((item) => item.record),
+        issues: transformed.flatMap((item) => item.issues),
         counters,
       });
       batch = committed.batch;
     }
 
+    reconcileLegacyImportCounters(counters);
+    if (await this.repository.countOpenBlockingIssues(input.tenantId, batch.id)) {
+      throw new Error("legacy_import_blocking_issues_open");
+    }
     return this.repository.resumeBatch(input.tenantId, batch.id, {
       ...input,
       checkpoint: { nextTableIndex: input.tables.length, complete: true },
