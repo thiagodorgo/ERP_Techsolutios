@@ -1,0 +1,119 @@
+import { createHash } from "node:crypto";
+
+import type { LegacyHistoricalRecordInput } from "./legacy-import.types.js";
+import type { LegacyColumnPlan } from "./legacy-column-plan.js";
+
+export type LegacySourceRow = Readonly<Record<string, unknown>>;
+
+export type LegacyTableTransform = {
+  readonly sourceSystem: string;
+  readonly table: string;
+  readonly keyColumns: readonly string[];
+  readonly businessDateColumn?: string;
+  readonly columns: readonly LegacyColumnPlan[];
+};
+
+export type LegacyTransformedRow = {
+  readonly record: LegacyHistoricalRecordInput;
+  readonly moneyTransfers: Readonly<Record<string, string | null>>;
+};
+
+const CREDENTIAL_REMOVED = "credencial removida";
+const PAYLOAD_SCHEMA_VERSION = "legacy-historical@2026-12-01.b-leg-m14-05";
+
+export function transformLegacyRow(plan: LegacyTableTransform, row: LegacySourceRow): LegacyTransformedRow {
+  const allowed = new Set(plan.columns.map((column) => column.column));
+  const received = Object.keys(row).sort();
+  const unexpected = received.filter((column) => !allowed.has(column));
+  if (unexpected.length > 0) throw new Error(`legacy_row_unexpected_columns:${plan.table}:${unexpected.join(",")}`);
+  const missing = [...allowed].filter((column) => !(column in row));
+  if (missing.length > 0) throw new Error(`legacy_row_missing_columns:${plan.table}:${missing.join(",")}`);
+
+  const payload: Record<string, unknown> = {};
+  const moneyTransfers: Record<string, string | null> = {};
+  const attachments: LegacyHistoricalRecordInput["attachments"][number][] = [];
+  for (const column of plan.columns) {
+    const value = row[column.column];
+    switch (column.destination) {
+      case "structure_only":
+        if (value !== null && value !== "") throw new Error(`legacy_structure_only_has_value:${column.itemId}`);
+        break;
+      case "credential_removed":
+        payload[column.column] = CREDENTIAL_REMOVED;
+        break;
+      case "historical_attachment":
+        if (value !== null && value !== "") {
+          attachments.push({ sourceColumn: column.column, kind: "legacy_base64", status: "pending_ingestion" });
+        }
+        payload[column.column] = value === null || value === "" ? null : { availability: "pending_ingestion" };
+        break;
+      case "money_transport":
+        moneyTransfers[column.itemId] = decimalToCents(value, column.itemId);
+        payload[column.column] = moneyTransfers[column.itemId];
+        break;
+      default:
+        payload[column.column] = jsonValue(value, column.itemId);
+    }
+  }
+
+  const sourceKey = plan.keyColumns.map((column) => keyPart(row[column], column)).join("|");
+  const businessDate = plan.businessDateColumn
+    ? parseBusinessDate(row[plan.businessDateColumn], `${plan.table}.${plan.businessDateColumn}`)
+    : null;
+  const canonical = canonicalJson(payload);
+  return {
+    record: {
+      sourceSystem: plan.sourceSystem,
+      sourceTable: plan.table,
+      sourceKey,
+      recordClass: "historical",
+      periodState: "historical",
+      businessDate,
+      payload,
+      payloadSchemaVersion: PAYLOAD_SCHEMA_VERSION,
+      integritySha256: createHash("sha256").update(canonical, "utf8").digest("hex"),
+      attachments,
+    },
+    moneyTransfers,
+  };
+}
+
+export function decimalToCents(value: unknown, itemId: string): string | null {
+  if (value === null || value === "") return null;
+  if (typeof value !== "string" && typeof value !== "number" && typeof value !== "bigint") {
+    throw new Error(`legacy_money_invalid:${itemId}`);
+  }
+  const normalized = String(value).trim().replace(",", ".");
+  const match = /^(-?)(\d+)(?:\.(\d{1,2}))?$/.exec(normalized);
+  if (!match) throw new Error(`legacy_money_invalid:${itemId}`);
+  const cents = BigInt(match[2]!) * 100n + BigInt((match[3] ?? "").padEnd(2, "0"));
+  return `${match[1] === "-" ? "-" : ""}${cents}`;
+}
+
+function parseBusinessDate(value: unknown, itemId: string): Date | null {
+  if (value === null || value === "") return null;
+  if (typeof value !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(value)) {
+    throw new Error(`legacy_import_decision_required:D-M14-03:${itemId}`);
+  }
+  const parsed = new Date(`${value}T12:00:00.000Z`);
+  if (Number.isNaN(parsed.getTime()) || parsed.toISOString().slice(0, 10) !== value) {
+    throw new Error(`legacy_import_decision_required:D-M14-03:${itemId}`);
+  }
+  return parsed;
+}
+
+function keyPart(value: unknown, column: string): string {
+  if (value === null || value === undefined || String(value).length === 0) throw new Error(`legacy_source_key_missing:${column}`);
+  return encodeURIComponent(String(value));
+}
+
+function jsonValue(value: unknown, itemId: string): unknown {
+  if (value === null || typeof value === "string" || typeof value === "boolean") return value;
+  if (typeof value === "number" && Number.isFinite(value)) return value;
+  if (typeof value === "bigint") return value.toString();
+  throw new Error(`legacy_value_invalid:${itemId}`);
+}
+
+function canonicalJson(value: Readonly<Record<string, unknown>>): string {
+  return JSON.stringify(Object.fromEntries(Object.entries(value).sort(([left], [right]) => left.localeCompare(right))));
+}

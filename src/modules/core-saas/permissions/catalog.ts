@@ -32,6 +32,8 @@ export const PERMISSION_CATALOG = [
   // mantém a chave fora de todos os papéis de organização; só os dois perfis de plataforma
   // recebem o catálogo integral, e o banco persiste a concessão de super_admin na migração.
   "platform:legacy-import:read",
+  // B-LEG-M14-05 — ato mutável da plataforma; nunca herdado por papel de organização.
+  "platform:legacy-import:run",
   // B-LEG-M14-03 — arquivo consultável do sistema antigo. As chaves futuras de importação/promoção
   // só entram quando suas funções existirem; estas sete correspondem ao leitor entregue agora.
   "legacy_archive:read",

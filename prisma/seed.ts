@@ -44,6 +44,8 @@ const permissionDescriptions = {
   "platform:audit:read": "Consultar auditoria global do Console da Plataforma.",
   "platform:billing:read": "Consultar planos, versoes e assinaturas de cobranca no Console da Plataforma.",
   "platform:billing:manage": "Criar e editar planos, versoes e assinaturas de cobranca no Console da Plataforma.",
+  "platform:legacy-import:read": "Consultar lotes e mapas da migração do sistema antigo na plataforma.",
+  "platform:legacy-import:run": "Executar, pausar e retomar a migração do sistema antigo na plataforma.",
   "legacy_archive:read": "Consultar o arquivo do sistema antigo da própria organização.",
   "legacy_archive:read_financial": "Consultar o recorte financeiro e fiscal do arquivo do sistema antigo.",
   "legacy_archive:export": "Solicitar e executar exportação aprovada do arquivo do sistema antigo.",

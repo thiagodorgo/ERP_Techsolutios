@@ -1,5 +1,7 @@
 export type {
+  CommitLegacyImportTableInput,
   CreateLegacyImportBatchInput,
+  LegacyHistoricalRecordInput,
   LegacyImportRepository,
   PutLegacyRecordMapInput,
   ResumeLegacyImportBatchInput,

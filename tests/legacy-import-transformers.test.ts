@@ -1,0 +1,62 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+
+import type { LegacyColumnPlan } from "../src/modules/legacy-import/legacy-column-plan.js";
+import {
+  decimalToCents,
+  transformLegacyRow,
+} from "../src/modules/legacy-import/legacy-row.transformer.js";
+
+test("B-LEG-M14-05 C7: decimal vira centavos exatos sem ponto flutuante", () => {
+  assert.equal(decimalToCents("10,00", "conta_corrente.cc_plataforma"), "1000");
+  assert.equal(decimalToCents("5", "itens_planilha.it_franquia"), "500");
+  assert.equal(decimalToCents("1000.01", "itens_planilha.it_cobranca_max"), "100001");
+  assert.equal(decimalToCents("0", "x"), "0");
+  assert.equal(decimalToCents("", "x"), null);
+  assert.throws(() => decimalToCents("1.001", "x"), /legacy_money_invalid/);
+});
+
+test("B-LEG-M14-05: sanitiza credencial/base64, preserva o dia e produz hash determinístico", () => {
+  const plan = {
+    sourceSystem: "legacy-synthetic",
+    table: "synthetic",
+    keyColumns: ["id"],
+    businessDateColumn: "date",
+    columns: [
+      column("synthetic.id", "historical_record"),
+      column("synthetic.date", "historical_record"),
+      column("synthetic.secret", "credential_removed"),
+      column("synthetic.photo", "historical_attachment"),
+      column("synthetic.amount", "money_transport"),
+      column("synthetic.empty", "structure_only"),
+    ],
+  } as const;
+  const row = { id: "7", date: "2026-01-31", secret: "synthetic-secret", photo: "synthetic-base64", amount: "10,00", empty: "" };
+  const first = transformLegacyRow(plan, row);
+  const second = transformLegacyRow(plan, row);
+  assert.equal(first.record.businessDate?.toISOString().slice(0, 10), "2026-01-31");
+  assert.equal(first.record.payload.secret, "credencial removida");
+  assert.deepEqual(first.record.payload.photo, { availability: "pending_ingestion" });
+  assert.equal(first.record.payload.amount, "1000");
+  assert.equal("empty" in first.record.payload, false);
+  assert.deepEqual(first.record.attachments, [{ sourceColumn: "photo", kind: "legacy_base64", status: "pending_ingestion" }]);
+  assert.equal(first.record.integritySha256, second.record.integritySha256);
+});
+
+test("B-LEG-M14-05 parada: data impossível não recebe regra inventada enquanto D-M14-03 está aberta", () => {
+  assert.throws(
+    () => transformLegacyRow({
+      sourceSystem: "legacy-synthetic",
+      table: "synthetic",
+      keyColumns: ["id"],
+      businessDateColumn: "date",
+      columns: [column("synthetic.id", "historical_record"), column("synthetic.date", "historical_record")],
+    }, { id: "1", date: "1434-99-99" }),
+    /legacy_import_decision_required:D-M14-03/,
+  );
+});
+
+function column(itemId: string, destination: LegacyColumnPlan["destination"]): LegacyColumnPlan {
+  const [table, columnName] = itemId.split(".");
+  return { itemId, table: table!, column: columnName!, destination, description: "synthetic", usage: "ativo" };
+}

@@ -1,4 +1,4 @@
-import type { LegacyImportBatch, LegacyRecordMap } from "@prisma/client";
+import type { HistoricalRecord, LegacyImportBatch, LegacyRecordMap } from "@prisma/client";
 
 export const LEGACY_IMPORT_SCOPES = [
   "organization",
@@ -58,6 +58,32 @@ export type PutLegacyRecordMapInput = {
   readonly actorUserId?: string | null;
 };
 
+export type LegacyHistoricalRecordInput = {
+  readonly sourceSystem: string;
+  readonly sourceTable: string;
+  readonly sourceKey: string;
+  readonly recordClass: "historical" | "structure_only";
+  readonly periodState: "historical";
+  readonly businessDate: Date | null;
+  readonly payload: Readonly<Record<string, unknown>>;
+  readonly payloadSchemaVersion: string;
+  readonly integritySha256: string;
+  readonly attachments: readonly {
+    readonly sourceColumn: string;
+    readonly kind: "legacy_base64";
+    readonly status: "pending_ingestion";
+  }[];
+};
+
+export type CommitLegacyImportTableInput = LegacyImportBatchIdentity & {
+  readonly batchId: string;
+  readonly table: string;
+  readonly nextTableIndex: number;
+  readonly records: readonly LegacyHistoricalRecordInput[];
+  readonly counters: LegacyImportCounters;
+  readonly actorUserId?: string | null;
+};
+
 export interface LegacyImportRepository {
   createBatch(tenantId: string, input: CreateLegacyImportBatchInput): Promise<LegacyImportBatch>;
   findBatch(tenantId: string, batchId: string): Promise<LegacyImportBatch | null>;
@@ -69,13 +95,18 @@ export interface LegacyImportRepository {
     sourceTable: string,
     sourceKey: string,
   ): Promise<readonly LegacyRecordMap[]>;
+  commitTable(
+    tenantId: string,
+    input: CommitLegacyImportTableInput,
+  ): Promise<{ readonly batch: LegacyImportBatch; readonly records: readonly HistoricalRecord[] }>;
 }
 export class LegacyImportError extends Error {
   constructor(
     readonly code:
       | "invalid_legacy_import_input"
       | "legacy_import_batch_not_found"
-      | "legacy_import_checkpoint_identity_mismatch",
+      | "legacy_import_checkpoint_identity_mismatch"
+      | "legacy_import_decision_required",
     readonly reason: string,
   ) {
     super(`${code}: ${reason}`);
