@@ -1341,6 +1341,7 @@
           "professional_statements:update",
           "purchase_orders:read",
           "reports:read",
+          "screen:billing_catalog",
           "screen:financial_receipt_detail",
           "service_catalog:read",
           "service_quotes:approve",

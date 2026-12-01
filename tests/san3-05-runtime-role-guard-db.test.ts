@@ -1019,7 +1019,9 @@ test(
         // (economic_group_managers, user_deactivation_requests).
         // B-EVIDENCIA-INDICE (F1) 147 → 148 — exatamente a tabela nova do bloco (mobile_evidences, migração
         // 20261127000000_add_mobile_evidences), que recebe DML pelo DEFAULT PRIVILEGES do script.
-        assert.match(first.stdout, new RegExp(`^${runtime}\\|f\\|f\\|f\\|f\\|0\\|0\\|149$`, "m"));
+        // B-LEG-M11-03/M03-01: 149 → 156 — as 7 tabelas tenant-first do arquivo histórico, dos mapas de
+        // importação, da reconciliação de usuário e das concessões persistentes.
+        assert.match(first.stdout, new RegExp(`^${runtime}\\|f\\|f\\|f\\|f\\|0\\|0\\|156$`, "m"));
         const firstPassword = await admin.$queryRawUnsafe<Array<{ rolpassword: string | null }>>(
           `SELECT rolpassword FROM pg_authid WHERE rolname = ${literal(runtime)}`,
         );

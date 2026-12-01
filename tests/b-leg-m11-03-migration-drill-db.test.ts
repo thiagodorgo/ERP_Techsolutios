@@ -12,6 +12,11 @@ import {
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const PREFIX = "20261201190000_add_user_permission_grants";
 const migration = fs.readFileSync(path.join(ROOT, "prisma", "migrations", PREFIX, "migration.sql"), "utf8");
+const M03_PREFIX = "20261201200000_add_m03_access_contract";
+const m03Migration = fs.readFileSync(
+  path.join(ROOT, "prisma", "migrations", M03_PREFIX, "migration.sql"),
+  "utf8",
+);
 
 const sqlStringList = (source: string): string[] =>
   [...source.matchAll(/'([^']+)'/g)].map((match) => match[1]);
@@ -73,6 +78,25 @@ const migratedLegacyRolePermissions = (): Map<string, Set<string>> => {
     }
   }
 
+  const m03Rows = m03Migration.match(
+    /WITH grants\(role_key, permission_keys\) AS \([\s\S]*?VALUES([\s\S]*?)\), expanded AS/,
+  )?.[1];
+  assert.ok(m03Rows, "a migração M03 deve declarar a matriz grants");
+  for (const row of m03Rows.matchAll(/\('([^']+)',\s*'([^']*)'\)/g)) {
+    if (!legacyRoles.has(row[1])) continue;
+    const rolePermissions = permissionsByRole.get(row[1]) ?? new Set<string>();
+    row[2]
+      .split(/\s+/)
+      .filter(Boolean)
+      .forEach((permission) => rolePermissions.add(permission));
+    permissionsByRole.set(row[1], rolePermissions);
+  }
+
+  const revokedRole = m03Migration.match(/r\.key = '([^']+)'/)?.[1];
+  const revokedPermission = m03Migration.match(/p\.key = '([^']+)'/)?.[1];
+  assert.ok(revokedRole && revokedPermission, "a migração M03 deve nomear a revogação da autoridade");
+  permissionsByRole.get(revokedRole)?.delete(revokedPermission);
+
   return permissionsByRole;
 };
 
@@ -95,7 +119,7 @@ test("B-LEG-M11-03 migration drill: revogação é lógica e validade é consist
   assert.doesNotMatch(migration, /DELETE FROM "user_permission_grants"/);
 });
 
-test("B-LEG-M11-03 migration drill: catálogo runtime e migração coincidem para toda chave de todo perfil", () => {
+test("B-LEG-M11-03/M03-01 migration drill: catálogo runtime e migrações sequenciais coincidem", () => {
   const migrated = migratedLegacyRolePermissions();
 
   for (const profile of LEGACY_FIXED_ACCESS_PROFILES) {

@@ -11,7 +11,7 @@ import test, { after } from "node:test";
 //   (ii)  toda rota sob /api/v1/platform: 403 `platform_actor_required` sem ator; 403 `platform_permission_required` com
 //         papel de organização. Rota de plataforma nascida sem portão fica vermelha.
 //   (iii) toda permissão do instantâneo ∈ PERMISSION_CATALOG.
-//   (iv)  os 11 papéis de organização têm 0 chave `platform:` no catálogo (torna a MP-2 equivalente por invariante).
+//   (iv)  os 29 papéis de organização têm 0 chave `platform:` no catálogo (torna a MP-2 equivalente por invariante).
 //   (v)   camadas `use` COM caminho sob o prefixo: a allowlist literal é `/api/v1/platform` com 1 camada (o
 //         `attachAuthenticatedActor` de src/app.ts, sem portão); toda outra só passa com portão na 1ª camada.
 //   (v′)  camadas `use` SEM caminho (middleware/handler, não roteador) sob o prefixo: allowlist literal e VAZIA.
@@ -80,10 +80,10 @@ test("(iii) toda permissão do instantâneo está no PERMISSION_CATALOG", () => 
   assert.deepEqual(fora, []);
 });
 
-test("(iv) os 11 papéis de organização têm 0 chave `platform:` no catálogo", () => {
+test("(iv) os 29 papéis de organização têm 0 chave `platform:` no catálogo", () => {
   const plataforma = new Set<string>(PLATFORM_ROLES);
   const organizacao = Object.entries(ROLE_PERMISSIONS as Record<string, readonly string[]>).filter(([role]) => !plataforma.has(role));
-  assert.equal(organizacao.length, 11, "11 papéis de organização no catálogo");
+  assert.equal(organizacao.length, 29, "29 papéis de organização no catálogo");
   const comPlataforma = organizacao
     .map(([role, perms]) => [role, perms.filter((p) => p.startsWith("platform:")).length] as const)
     .filter(([, n]) => n > 0);
