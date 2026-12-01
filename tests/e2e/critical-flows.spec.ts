@@ -460,7 +460,7 @@ test("Configuracoes mostra os grupos que o servidor manda e oferece os 3 temas p
     for (const label of labels) {
       const field = label === "Razão social"
         ? page.locator(".tenant-setting-row").getByLabel(label, { exact: true })
-        : page.getByLabel(label, { exact: true });
+        : page.getByLabel(label);
       await expect(field).toBeVisible();
       expect(await groupOfField(page, field), `${label} fica no grupo ${group}`).toBe(group);
     }
