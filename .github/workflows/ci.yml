@@ -476,6 +476,8 @@ jobs:
           SUITES="$SUITES tests/legacy-archive-rls-db.test.ts"
           SUITES="$SUITES tests/legacy-archive-unique-origin.test.ts"
           SUITES="$SUITES tests/legacy-archive-migration-drill-db.test.ts"
+          # B-LEG-M14-03 — expansão da aprovação e grants do leitor; catálogo real no PostgreSQL.
+          SUITES="$SUITES tests/legacy-archive-permissions-migration-drill-db.test.ts"
           node --test --import tsx $SUITES 2>&1 | tee postgres-subset.tap
 
       - name: Route HC1b latency suite alone

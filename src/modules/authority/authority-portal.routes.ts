@@ -26,6 +26,12 @@ export function createAuthorityPortalRouter(
   const controller = new AuthorityPortalController(resolveService, resolveRemovalService);
   const approvalController = new AuthorityReleaseApprovalController(resolveApprovalService);
 
+  // B-LEG-M14-03 — recusa uniforme ANTES de qualquer consulta ao arquivo. O portal nunca compartilha
+  // o leitor tenant do ERP; este caminho existe apenas para tornar a negativa contratual explícita.
+  router.use("/legacy-archive", (_request, response) => {
+    response.status(403).json({ error: { code: "FORBIDDEN", reason: "legacy_archive_forbidden", message: "Acesso não permitido." } });
+  });
+
   router.post(
     "/challenge",
     handle((request) => controller.challenge(request)),

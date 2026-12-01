@@ -1,0 +1,203 @@
+import type { Readable } from "node:stream";
+
+import { createChecklistStorageProviderByName } from "../checklists/storage/checklist-storage.factory.js";
+import type { AuthenticatedActor } from "../core-saas/types/core-saas.types.js";
+import { assertStorageKeyWithinTenant } from "../evidence/storage-key-scope.js";
+import type { ApprovalService } from "../work-orders/approval.service.js";
+import { createDefaultApprovalService } from "../work-orders/approval.service.js";
+import { legacyArchiveAuditMetadata, legacyArchiveSelectionHash } from "./legacy-archive.audit.js";
+import { toLegacyArchiveRecordDto, type LegacyArchiveRecordDto } from "./legacy-archive.dto.js";
+import type { LegacyArchiveReadRepository } from "./legacy-archive-prisma.repository.js";
+import { encodeCursor, FINANCIAL_LEGACY_SOURCES, type LegacyArchiveFilters, type LegacyArchiveListInput } from "./legacy-archive.validators.js";
+
+const EXPORT_APPROVAL_HOURS = 24;
+
+export class LegacyArchiveService {
+  constructor(
+    private readonly repository: LegacyArchiveReadRepository,
+    private readonly resolveApprovalService: () => Promise<ApprovalService> = createDefaultApprovalService,
+  ) {}
+
+  async list(actor: AuthenticatedActor, input: LegacyArchiveListInput) {
+    this.assertTenantActor(actor);
+    this.assertFinancialAccess(actor, input);
+    const page = await this.repository.list(actor.tenantId, input);
+    const records = page.records.map(toLegacyArchiveRecordDto);
+    const last = page.hasMore ? page.records.at(-1) : undefined;
+    return {
+      records,
+      nextCursor: last ? encodeCursor({ businessDate: last.business_date?.toISOString() ?? null, id: last.id }) : null,
+    };
+  }
+
+  async get(actor: AuthenticatedActor, recordId: string, filters: LegacyArchiveFilters): Promise<LegacyArchiveRecordDto> {
+    this.assertTenantActor(actor);
+    this.assertFinancialAccess(actor, filters);
+    const record = await this.repository.findById(actor.tenantId, recordId);
+    if (!record || record.source_table !== filters.sourceTable) throw legacyArchiveNotFound();
+    return toLegacyArchiveRecordDto(record);
+  }
+
+  async listAttachments(actor: AuthenticatedActor, recordId: string, filters: LegacyArchiveFilters) {
+    await this.get(actor, recordId, filters);
+    const attachments = await this.repository.listAttachments(actor.tenantId, recordId);
+    return attachments.map((attachment) => ({
+      id: attachment.id,
+      kind: attachment.kind,
+      source_column: attachment.source_column,
+      availability: attachment.status === "stored" ? "disponivel" : "indisponivel",
+      size_bytes: attachment.status === "stored" && attachment.size_bytes !== null ? Number(attachment.size_bytes) : null,
+      safe_message: attachment.status === "stored" ? "Arquivo disponível." : "Arquivo indisponível.",
+    }));
+  }
+
+  async downloadAttachment(actor: AuthenticatedActor, recordId: string, attachmentId: string, filters: LegacyArchiveFilters): Promise<LegacyArchiveFile> {
+    await this.get(actor, recordId, filters);
+    const attachment = await this.repository.findAttachment(actor.tenantId, recordId, attachmentId);
+    if (!attachment) throw legacyArchiveNotFound();
+    if (attachment.status !== "stored") throw new LegacyArchiveError(409, "LEGACY_ARCHIVE_FILE_UNAVAILABLE", "file_unavailable", "Arquivo indisponível.");
+    const provider = attachment.storage_provider === "local" || attachment.storage_provider === "s3" ? attachment.storage_provider : null;
+    if (!provider || !attachment.storage_key || !attachment.checksum_sha256 || attachment.size_bytes === null) throw legacyArchiveNotFound();
+    assertStorageKeyWithinTenant({ provider, storageKey: attachment.storage_key, tenantId: actor.tenantId }, legacyArchiveNotFound);
+    try {
+      const object = await createChecklistStorageProviderByName(provider).getObject({ storageKey: attachment.storage_key });
+      return {
+        body: object.body,
+        fileName: `arquivo-legado-${attachment.id}`,
+        sizeBytes: object.sizeBytes ?? Number(attachment.size_bytes),
+      };
+    } catch (error) {
+      if (error instanceof LegacyArchiveError) throw error;
+      throw new LegacyArchiveError(503, "LEGACY_ARCHIVE_STORAGE_UNAVAILABLE", "storage_unavailable", "Arquivo temporariamente indisponível.");
+    }
+  }
+
+  async requestExportApproval(actor: AuthenticatedActor, filters: LegacyArchiveFilters, purpose: unknown) {
+    this.assertTenantActor(actor);
+    this.assertFinancialAccess(actor, filters);
+    this.assertExportPermission(actor);
+    const normalizedPurpose = typeof purpose === "string" ? purpose.trim() : "";
+    if (!normalizedPurpose || normalizedPurpose.length > 200) throw new LegacyArchiveError(400, "LEGACY_ARCHIVE_EXPORT_INVALID", "purpose_invalid", "Informe uma finalidade válida.");
+    const records = await this.repository.listAll(actor.tenantId, filters);
+    if (records.length === 0) return { approval: null, recordCount: 0 };
+    const selectionHash = legacyArchiveSelectionHash(filters, records.map((record) => record.id));
+    const approval = await (await this.resolveApprovalService()).request({
+      tenantId: actor.tenantId,
+      entityType: "legacy_archive_export",
+      entityId: selectionHash,
+      requestedByUserId: actor.userId,
+      pendingReason: normalizedPurpose,
+    });
+    return { approval, recordCount: records.length };
+  }
+
+  async export(actor: AuthenticatedActor, filters: LegacyArchiveFilters, approvalId?: string): Promise<LegacyArchiveExport> {
+    this.assertTenantActor(actor);
+    this.assertFinancialAccess(actor, filters);
+    this.assertExportPermission(actor);
+    const records = await this.repository.listAll(actor.tenantId, filters);
+    if (records.length === 0) {
+      await this.repository.recordExportOutcome(actor.tenantId, {
+        actorUserId: actor.userId,
+        outcome: "empty",
+        metadata: legacyArchiveAuditMetadata(filters, 0, "empty"),
+      });
+      return { records: [], approvalId: null };
+    }
+    if (!approvalId) {
+      await this.recordRejectedExport(actor, filters, records.length, "denied");
+      throw exportApprovalRequired();
+    }
+    const approval = await this.repository.findApproval(actor.tenantId, approvalId);
+    const selectionHash = legacyArchiveSelectionHash(filters, records.map((record) => record.id));
+    const validUntil = approval?.decided_at ? new Date(approval.decided_at.getTime() + EXPORT_APPROVAL_HOURS * 60 * 60 * 1000) : null;
+    const expired = Boolean(validUntil && validUntil <= new Date());
+    if (
+      !approval || approval.entity_type !== "legacy_archive_export" || approval.entity_id !== selectionHash ||
+      approval.status !== "approved" || approval.requested_by_user_id !== actor.userId ||
+      !approval.decided_by_user_id || approval.decided_by_user_id === actor.userId || !validUntil || expired
+    ) {
+      await this.recordRejectedExport(actor, filters, records.length, expired ? "expired" : "denied", approvalId);
+      throw exportApprovalRequired();
+    }
+    if (await this.repository.exportWasConsumed(actor.tenantId, approvalId)) {
+      await this.recordRejectedExport(actor, filters, records.length, "denied", approvalId);
+      throw new LegacyArchiveError(409, "LEGACY_ARCHIVE_EXPORT_CONSUMED", "approval_already_consumed", "A aprovação já foi utilizada.");
+    }
+    const dtos = records.map(toLegacyArchiveRecordDto);
+    try {
+      await this.repository.recordExport(actor.tenantId, {
+        approvalId,
+        actorUserId: actor.userId,
+        metadata: legacyArchiveAuditMetadata(filters, dtos.length, "completed"),
+      });
+    } catch (error) {
+      if (hasReason(error, "approval_already_consumed")) {
+        await this.recordRejectedExport(actor, filters, records.length, "denied", approvalId);
+        throw new LegacyArchiveError(409, "LEGACY_ARCHIVE_EXPORT_CONSUMED", "approval_already_consumed", "A aprovação já foi utilizada.");
+      }
+      await this.recordRejectedExport(actor, filters, records.length, "failed", approvalId);
+      throw error;
+    }
+    return { records: dtos, approvalId };
+  }
+
+  private assertTenantActor(actor: AuthenticatedActor): void {
+    if (actor.roles.includes("platform_admin") || actor.roles.includes("super_admin")) {
+      throw new LegacyArchiveError(403, "FORBIDDEN", "platform_identity_forbidden", "Acesso não permitido.");
+    }
+  }
+
+  private assertFinancialAccess(actor: AuthenticatedActor, filters: LegacyArchiveFilters): void {
+    if (FINANCIAL_LEGACY_SOURCES.includes(filters.sourceTable) && !actor.permissions.includes("legacy_archive:read_financial")) {
+      throw new LegacyArchiveError(403, "FORBIDDEN", "financial_permission_required", "Acesso não permitido.");
+    }
+  }
+
+  private assertExportPermission(actor: AuthenticatedActor): void {
+    if (!actor.permissions.includes("legacy_archive:export")) throw new LegacyArchiveError(403, "FORBIDDEN", "export_permission_required", "Acesso não permitido.");
+  }
+
+  private recordRejectedExport(
+    actor: AuthenticatedActor,
+    filters: LegacyArchiveFilters,
+    recordCount: number,
+    outcome: "denied" | "expired" | "failed",
+    approvalId?: string,
+  ): Promise<void> {
+    return this.repository.recordExportOutcome(actor.tenantId, {
+      actorUserId: actor.userId,
+      approvalId,
+      outcome,
+      metadata: legacyArchiveAuditMetadata(filters, recordCount, outcome),
+    });
+  }
+}
+
+export type LegacyArchiveFile = { readonly body: Buffer | Readable; readonly fileName: string; readonly sizeBytes?: number };
+export type LegacyArchiveExport = { readonly records: readonly LegacyArchiveRecordDto[]; readonly approvalId: string | null };
+
+export class LegacyArchiveError extends Error {
+  constructor(readonly statusCode: number, readonly code: string, readonly reason: string, message: string) {
+    super(message);
+    this.name = "LegacyArchiveError";
+  }
+}
+
+function legacyArchiveNotFound(): LegacyArchiveError {
+  return new LegacyArchiveError(404, "LEGACY_ARCHIVE_NOT_FOUND", "not_found", "Registro não encontrado.");
+}
+
+function exportApprovalRequired(): LegacyArchiveError {
+  return new LegacyArchiveError(403, "LEGACY_ARCHIVE_EXPORT_APPROVAL_REQUIRED", "approval_required", "A exportação precisa de aprovação válida.");
+}
+
+let defaultService: LegacyArchiveService | undefined;
+export async function createDefaultLegacyArchiveService(): Promise<LegacyArchiveService> {
+  defaultService ??= new LegacyArchiveService(new (await import("./legacy-archive-prisma.repository.js")).PrismaLegacyArchiveReadRepository());
+  return Promise.resolve(defaultService);
+}
+
+function hasReason(error: unknown, reason: string): boolean {
+  return typeof error === "object" && error !== null && "reason" in error && (error as { reason?: unknown }).reason === reason;
+}

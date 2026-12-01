@@ -25,7 +25,7 @@
  },
  "MIDDLEWARE /api/v1 · (anônima)": {
   "classe": "MIDDLEWARE",
-  "n": 119
+  "n": 121
  },
  "MIDDLEWARE /api/v1 · moduleGate": {
   "classe": "MIDDLEWARE",
@@ -33,7 +33,7 @@
  },
  "MIDDLEWARE /api/v1 · tenantContextMiddleware": {
   "classe": "MIDDLEWARE",
-  "n": 57
+  "n": 58
  },
  "MIDDLEWARE /api/v1/auth/identity-links · (anônima)": {
   "classe": "MIDDLEWARE",
@@ -568,6 +568,26 @@
   "n": 1
  },
  "ROTA GET /api/v1/jurisdiction-profiles/:profileId": {
+  "classe": "LEITURA",
+  "n": 1
+ },
+ "ROTA GET /api/v1/legacy-archive/export": {
+  "classe": "LEITURA",
+  "n": 1
+ },
+ "ROTA GET /api/v1/legacy-archive/records": {
+  "classe": "LEITURA",
+  "n": 1
+ },
+ "ROTA GET /api/v1/legacy-archive/records/:recordId": {
+  "classe": "LEITURA",
+  "n": 1
+ },
+ "ROTA GET /api/v1/legacy-archive/records/:recordId/attachments": {
+  "classe": "LEITURA",
+  "n": 1
+ },
+ "ROTA GET /api/v1/legacy-archive/records/:recordId/attachments/:attachmentId/file": {
   "classe": "LEITURA",
   "n": 1
  },
@@ -1308,6 +1328,10 @@
   "n": 1
  },
  "ROTA POST /api/v1/approvals/:approvalId/reject": {
+  "classe": "SEM-ALCANCE-CAMPO",
+  "n": 1
+ },
+ "ROTA POST /api/v1/approvals/legacy-archive-exports": {
   "classe": "SEM-ALCANCE-CAMPO",
   "n": 1
  },
@@ -2073,7 +2097,7 @@
  },
  "ROTEADOR /api/v1": {
   "classe": "ROTEADOR",
-  "n": 62
+  "n": 63
  },
  "ROTEADOR /api/v1/audit-events": {
   "classe": "ROTEADOR",
