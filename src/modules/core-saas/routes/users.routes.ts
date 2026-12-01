@@ -2,7 +2,7 @@ import { Router } from "express";
 
 import { requirePermission, requireTenantContext } from "../middleware/rbac.middleware.js";
 import type { ICoreSaasService } from "../services/core-saas-service.interface.js";
-import type { UpdateUserInput, UserStatus } from "../types/core-saas.types.js";
+import { CoreSaasError, type UpdateUserInput, type UserStatus } from "../types/core-saas.types.js";
 import {
   handleAsyncRoute,
   readRouteParam,
@@ -90,6 +90,69 @@ export function createUsersRouter(service: ICoreSaasService): Router {
       response.status(200).json({
         data: user,
       });
+    }),
+  );
+
+  router.get(
+    "/:userId/permission-grants",
+    requirePermission("users.manage"),
+    handleAsyncRoute(async (request, response) => {
+      const actor = requireTenantContext(request);
+      response.status(200).json({
+        data: await service.listUserPermissionGrants(
+          readRouteParam(request.params.userId),
+          actor.tenantId,
+        ),
+      });
+    }),
+  );
+
+  router.post(
+    "/:userId/permission-grants",
+    requirePermission("users.manage"),
+    handleAsyncRoute(async (request, response) => {
+      const actor = requireTenantContext(request);
+      const body = request.body as Record<string, unknown>;
+      const startsAt = typeof body.startsAt === "string" ? new Date(body.startsAt) : undefined;
+      const expiresAt = typeof body.expiresAt === "string" ? new Date(body.expiresAt) : null;
+      const effect = readString(body.effect);
+      if (effect !== "allow" && effect !== "deny") {
+        throw new CoreSaasError(
+          400,
+          "BAD_REQUEST",
+          "invalid_grant_effect",
+          "Permission grant effect must be allow or deny.",
+        );
+      }
+      const grant = await service.upsertUserPermissionGrant(
+        {
+          tenantId: actor.tenantId,
+          userId: readRouteParam(request.params.userId),
+          permission: readString(body.permission),
+          effect,
+          startsAt,
+          expiresAt,
+          reason: readString(body.reason),
+        },
+        actor,
+      );
+      response.status(200).json({ data: grant });
+    }),
+  );
+
+  router.delete(
+    "/:userId/permission-grants/:grantId",
+    requirePermission("users.manage"),
+    handleAsyncRoute(async (request, response) => {
+      const actor = requireTenantContext(request);
+      // Resolve o usuário no mesmo tenant antes de revogar: id de outro tenant nunca vira oráculo.
+      await service.getUserForTenant(readRouteParam(request.params.userId), actor.tenantId);
+      await service.revokeUserPermissionGrant(
+        readRouteParam(request.params.grantId),
+        actor.tenantId,
+        actor,
+      );
+      response.status(204).send();
     }),
   );
 

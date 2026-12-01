@@ -134,7 +134,7 @@ test("B-LEG-M11-01 congela os 196 itens e o destino de cada um", () => {
   assert.ok(trace.every((row) => row.como_resolve.trim().length > 0));
 });
 
-test("categorias, complementos e 26 chaves ficam propostos sem ativação silenciosa", () => {
+test("o contrato congelado preserva as propostas que o B-LEG-M11-03 ativa explicitamente", () => {
   const contract = JSON.parse(fs.readFileSync(contractPath, "utf8")) as Contract;
 
   assert.equal(contract.block, "B-LEG-M11-01");
@@ -158,13 +158,13 @@ test("categorias, complementos e 26 chaves ficam propostos sem ativação silenc
   assert.ok(contract.permissionKeys.every((item) => item.status === "planned_not_active"));
 
   const activeCatalog = new Set<string>(PERMISSION_CATALOG);
-  const activatedByDocumentationBlock = contract.permissionKeys
+  const activatedByM1103 = contract.permissionKeys
     .map((item) => item.key)
     .filter((key) => activeCatalog.has(key));
   assert.deepEqual(
-    activatedByDocumentationBlock,
-    [],
-    "B-LEG-M11-01 não pode ativar as chaves planejadas no catálogo de runtime",
+    activatedByM1103,
+    contract.permissionKeys.map((item) => item.key),
+    "o bloco funcional posterior ativa explicitamente todas as 26 chaves congeladas",
   );
 });
 
@@ -221,6 +221,7 @@ test("o contrato aponta somente APIs existentes e é referenciado pelas fontes c
   for (const source of [rbac, api]) {
     assert.match(source, /B-LEG-M11-01/);
     assert.match(source, /docs\/migracao-legado\/m11\/contrato\.md/);
-    assert.match(source, /não operacional/i);
+    assert.match(source, /B-LEG-M11-03/);
+    assert.match(source, /catálogo fixo/i);
   }
 });

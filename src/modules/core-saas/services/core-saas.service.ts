@@ -3,6 +3,7 @@ import {
   assertAssignableRole,
   getRolePermissions,
   isValidRole,
+  isValidPermission,
   listRoleDefinitions,
   type Permission,
   type Role,
@@ -23,6 +24,8 @@ import {
   type TenantMembership,
   type UpdateUserInput,
   type User,
+  type UserPermissionGrant,
+  type UpsertUserPermissionGrantInput,
 } from "../types/core-saas.types.js";
 import { MAX_LOGIN_CANDIDATES } from "../../auth/anonymous-login.constants.js";
 import {
@@ -65,6 +68,8 @@ export class CoreSaasRegistry {
   private userSequence = 0;
   private auditSequence = 0;
   private identitySequence = 0;
+  private permissionGrantSequence = 0;
+  private readonly permissionGrants = new Map<string, UserPermissionGrant>();
   private readonly identities = new Map<string, { readonly id: string; readonly createdAt: Date }>();
   private readonly identityLinksByPair = new Map<string, MemoryIdentityLink>();
   private readonly identityLinkEvents: MemoryIdentityLinkEvent[] = [];
@@ -77,6 +82,8 @@ export class CoreSaasRegistry {
     this.userSequence = 0;
     this.auditSequence = 0;
     this.identitySequence = 0;
+    this.permissionGrantSequence = 0;
+    this.permissionGrants.clear();
     this.identities.clear();
     this.identityLinksByPair.clear();
     this.identityLinkEvents.length = 0;
@@ -550,6 +557,78 @@ export class CoreSaasRegistry {
     return user;
   }
 
+  listUserPermissionGrants(userId: string, tenantId: string): UserPermissionGrant[] {
+    this.getUserForTenant(userId, tenantId);
+    return [...this.permissionGrants.values()]
+      .filter((grant) => grant.userId === userId)
+      .sort((left, right) => left.permission.localeCompare(right.permission));
+  }
+
+  upsertUserPermissionGrant(
+    input: UpsertUserPermissionGrantInput,
+    actor: AuthenticatedActor,
+  ): UserPermissionGrant {
+    if (actor.tenantId !== input.tenantId) throw accessDeniedAcrossTenants();
+    this.getUserForTenant(input.userId, input.tenantId);
+    const permission = input.permission.trim();
+    const reason = input.reason.trim();
+    const startsAt = input.startsAt ?? new Date();
+    const expiresAt = input.expiresAt ?? null;
+    if (!isValidPermission(permission)) {
+      throw new CoreSaasError(400, "BAD_REQUEST", "unknown_permission", "Unknown permission.");
+    }
+    if (!reason) throw new CoreSaasError(400, "BAD_REQUEST", "grant_reason_required", "Reason is required.");
+    if (Number.isNaN(startsAt.getTime()) || (expiresAt && (Number.isNaN(expiresAt.getTime()) || expiresAt <= startsAt))) {
+      throw new CoreSaasError(400, "BAD_REQUEST", "invalid_grant_validity", "Invalid grant validity.");
+    }
+    const key = `${input.tenantId}:${input.userId}:${permission}:${input.effect}`;
+    const previous = this.permissionGrants.get(key);
+    const now = new Date();
+    const grant: UserPermissionGrant = {
+      id: previous?.id ?? nextId("upg", ++this.permissionGrantSequence),
+      userId: input.userId,
+      permission,
+      effect: input.effect,
+      startsAt,
+      expiresAt,
+      revokedAt: null,
+      reason,
+      createdAt: previous?.createdAt ?? now,
+      updatedAt: now,
+    };
+    this.permissionGrants.set(key, grant);
+    this.recordAudit({
+      action: "user_permission_grant.upserted",
+      actor_user_id: actor.userId,
+      tenant_id: input.tenantId,
+      metadata: {
+        before: previous ? memoryPermissionGrantAuditSnapshot(previous) : null,
+        after: memoryPermissionGrantAuditSnapshot(grant),
+      },
+    });
+    return grant;
+  }
+
+  revokeUserPermissionGrant(grantId: string, tenantId: string, actor: AuthenticatedActor): void {
+    if (actor.tenantId !== tenantId) throw accessDeniedAcrossTenants();
+    const entry = [...this.permissionGrants.entries()].find(
+      ([key, grant]) => key.startsWith(`${tenantId}:`) && grant.id === grantId && grant.revokedAt === null,
+    );
+    if (!entry) throw notFound("grant_not_found", "Grant not found.");
+    const [key, grant] = entry;
+    const revoked = { ...grant, revokedAt: new Date(), updatedAt: new Date() };
+    this.permissionGrants.set(key, revoked);
+    this.recordAudit({
+      action: "user_permission_grant.revoked",
+      actor_user_id: actor.userId,
+      tenant_id: tenantId,
+      metadata: {
+        before: memoryPermissionGrantAuditSnapshot(grant),
+        after: memoryPermissionGrantAuditSnapshot(revoked),
+      },
+    });
+  }
+
   listRoles(): RoleDefinition[] {
     return listRoleDefinitions();
   }
@@ -619,6 +698,18 @@ export class CoreSaasRegistry {
 }
 
 export { DEFAULT_ROLES };
+
+function memoryPermissionGrantAuditSnapshot(grant: UserPermissionGrant) {
+  return {
+    userId: grant.userId,
+    permission: grant.permission,
+    effect: grant.effect,
+    startsAt: grant.startsAt.toISOString(),
+    expiresAt: grant.expiresAt?.toISOString() ?? null,
+    revoked: grant.revokedAt !== null,
+    reason: grant.reason,
+  };
+}
 
 function assertTenantId(tenantId: string): void {
   if (!tenantId.trim()) {

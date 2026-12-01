@@ -1,0 +1,139 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+
+import {
+  DEFAULT_ROLES,
+  PERMISSION_CATALOG,
+  ROLE_PERMISSIONS,
+  TENANT_ASSIGNABLE_ROLES,
+} from "../src/modules/core-saas/permissions/catalog.js";
+import {
+  LEGACY_ACCESS_PERMISSION_KEYS,
+  LEGACY_ACCESS_ROLE_KEYS,
+  LEGACY_FIXED_ACCESS_PROFILES,
+  LEGACY_NOTIFICATION_STATUSES,
+  LEGACY_PRINCIPAL_CATEGORIES,
+} from "../src/modules/core-saas/permissions/legacy-access.catalog.js";
+import { PersistentAuthorizationService } from "../src/modules/core-saas/services/persistent-authorization.service.js";
+import { CoreSaasRegistry } from "../src/modules/core-saas/services/core-saas.service.js";
+
+const NOW = new Date("2026-12-01T12:00:00.000Z");
+
+test("B-LEG-M11-03 publica catálogo fixo: 10 categorias, 10 complementos e domínio de notificação fechado", () => {
+  assert.equal(LEGACY_PRINCIPAL_CATEGORIES.length, 10);
+  assert.equal(LEGACY_FIXED_ACCESS_PROFILES.filter((profile) => profile.kind === "principal").length, 8);
+  assert.equal(LEGACY_FIXED_ACCESS_PROFILES.filter((profile) => profile.kind === "complement").length, 10);
+  assert.deepEqual(LEGACY_NOTIFICATION_STATUSES, ["due", "issued", "waived", "failed"]);
+  assert.equal(new Set(LEGACY_PRINCIPAL_CATEGORIES.map((category) => category.id)).size, 10);
+  assert.ok(LEGACY_ACCESS_ROLE_KEYS.every((role) => DEFAULT_ROLES.includes(role)));
+  assert.ok(LEGACY_ACCESS_ROLE_KEYS.every((role) => TENANT_ASSIGNABLE_ROLES.includes(role)));
+  assert.ok(LEGACY_ACCESS_PERMISSION_KEYS.every((permission) => PERMISSION_CATALOG.includes(permission)));
+});
+
+test("categoria e complemento concedem somente as ações declaradas", () => {
+  assert.ok(ROLE_PERMISSIONS.legacy_release_operator.includes("charging:settle"));
+  assert.ok(ROLE_PERMISSIONS.legacy_yard_supervisor.includes("charging:settle"));
+  assert.ok(ROLE_PERMISSIONS.legacy_unit_manager.includes("charging:settle"));
+  assert.ok(ROLE_PERMISSIONS.legacy_unit_authority_manager.includes("charging:settle"));
+  assert.ok(!ROLE_PERMISSIONS.legacy_finance.includes("charging:settle"));
+  assert.ok(!ROLE_PERMISSIONS.legacy_unit_authority_manager.includes("charging:online_payment"));
+  assert.deepEqual(ROLE_PERMISSIONS.legacy_complement_void_impound, ["impound:void"]);
+  assert.ok(!ROLE_PERMISSIONS.legacy_consultation.includes("impound:update"));
+  assert.ok(!ROLE_PERMISSIONS.legacy_consultation.includes("users.manage"));
+  assert.equal(LEGACY_PRINCIPAL_CATEGORIES.at(-1)?.role, null, "portal não ganha papel/token ERP");
+});
+
+test("ajuste individual válido compõe com categoria e deny vence allow e papel", async () => {
+  const service = new PersistentAuthorizationService(
+    { listByUserForTenant: async () => [{ role: { id: "role-1", key: "legacy_release_operator" } }] },
+    { listPermissionsByRoleId: async () => [
+      { permission: { key: "charging:settle" } },
+      { permission: { key: "impound:read" } },
+    ] },
+    { findStatusForTenant: async () => ({ status: "active" }) },
+    { listByUserForTenant: async () => [
+      grant("reports:billing", "allow"),
+      grant("charging:settle", "allow"),
+      grant("charging:settle", "deny"),
+      grant("users.manage", "allow", { starts_at: new Date("2026-12-02T00:00:00Z") }),
+      grant("impound:read", "deny", { expires_at: NOW }),
+      grant("audit.read", "deny", { revoked_at: NOW }),
+    ] },
+    () => NOW,
+  );
+
+  const result = await service.resolveForActor({ tenantId: "tenant-a", userId: "user-a" });
+  assert.deepEqual(result.roles, ["legacy_release_operator"]);
+  assert.deepEqual(result.permissions, ["impound:read", "reports:billing"]);
+});
+
+test("usuário inativo falha fechado antes de ler papéis ou grants", async () => {
+  let touched = false;
+  const service = new PersistentAuthorizationService(
+    { listByUserForTenant: async () => { touched = true; return []; } },
+    { listPermissionsByRoleId: async () => [] },
+    { findStatusForTenant: async () => ({ status: "inactive" }) },
+    { listByUserForTenant: async () => { touched = true; return []; } },
+  );
+  assert.deepEqual(await service.resolveForActor({ tenantId: "tenant-a", userId: "user-a" }), {
+    roles: [], permissions: [], source: "persistent_rbac",
+  });
+  assert.equal(touched, false);
+});
+
+test("ajuste individual é tenant-scoped, validado e auditado no adaptador de memória", () => {
+  const core = new CoreSaasRegistry();
+  const tenantA = core.createTenant({ name: "Organização A" });
+  const tenantB = core.createTenant({ name: "Organização B" });
+  const admin = core.createUser({
+    tenantId: tenantA.id, name: "Admin", email: "admin@example.test", roles: ["tenant_admin"],
+  });
+  const subject = core.createUser({
+    tenantId: tenantA.id, name: "Operação", email: "operacao@example.test", roles: ["legacy_consultation"],
+  });
+  const actor = {
+    tenantId: tenantA.id,
+    userId: admin.id,
+    roles: ["tenant_admin"],
+    permissions: ROLE_PERMISSIONS.tenant_admin,
+    explicitPermissions: false,
+  } as const;
+  const saved = core.upsertUserPermissionGrant({
+    tenantId: tenantA.id,
+    userId: subject.id,
+    permission: "reports:billing",
+    effect: "allow",
+    reason: "atribuição operacional",
+  }, actor);
+  assert.equal(core.listUserPermissionGrants(subject.id, tenantA.id)[0]?.id, saved.id);
+  assert.equal(core.getAuditEventsForTenant(tenantA.id).at(-1)?.action, "user_permission_grant.upserted");
+  assert.throws(() => core.listUserPermissionGrants(subject.id, tenantB.id));
+  assert.throws(
+    () => core.upsertUserPermissionGrant({
+      tenantId: tenantA.id,
+      userId: subject.id,
+      permission: "permission:inexistente",
+      effect: "allow",
+      reason: "teste",
+    }, actor),
+    /Unknown permission/,
+  );
+  core.revokeUserPermissionGrant(saved.id, tenantA.id, actor);
+  assert.ok(core.listUserPermissionGrants(subject.id, tenantA.id)[0]?.revokedAt);
+  assert.equal(core.getAuditEventsForTenant(tenantA.id).at(-1)?.action, "user_permission_grant.revoked");
+});
+
+function grant(
+  permission: string,
+  effect: "allow" | "deny",
+  overrides: Partial<{ starts_at: Date; expires_at: Date | null; revoked_at: Date | null }> = {},
+) {
+  return {
+    effect,
+    starts_at: new Date("2026-11-30T00:00:00Z"),
+    expires_at: null,
+    revoked_at: null,
+    permission: { key: permission },
+    ...overrides,
+  };
+}

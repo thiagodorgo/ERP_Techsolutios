@@ -1378,7 +1378,21 @@ arquivos Dart, registrada em `P-O6R-B07B-MOBILE-RETRY-PERMANENTE`). Em todos ele
 
 ---
 
-## 4. Nota de manutenção
+## 4. Catálogo fixo e ajuste individual de permissões (B-LEG-M11-03)
+
+Todas as rotas exigem `users.manage`; a organização vem exclusivamente do ator autenticado. Respostas usam
+allowlist e não expõem `tenant_id`, chaves de storage ou credenciais.
+
+- `GET /api/v1/users/:userId/permission-grants` — lista concessões e negações do usuário na organização ativa.
+- `POST /api/v1/users/:userId/permission-grants` — cria ou reativa o par `permission` + `effect` (`allow`/`deny`),
+  com `reason` obrigatório e validade opcional (`startsAt`, `expiresAt`). Permissão fora do catálogo → 400.
+- `DELETE /api/v1/users/:userId/permission-grants/:grantId` — revogação lógica; recurso de outra organização não
+  é revelado.
+
+O backend recompõe o acesso em toda requisição: categoria + complementos + `allow`, removendo todo `deny` vigente.
+Negação vence todas as demais fontes. Alterar ou revogar grava auditoria na mesma transação da concessão.
+
+## 5. Nota de manutenção
 
 Contratos versionados por **data/bloco** quando relevante
 (ex.: `mobile_evidence_file_upload@2026-06-18.b108`). Em divergência, **vale o código** em

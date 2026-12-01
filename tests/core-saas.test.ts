@@ -13,6 +13,7 @@ import {
   type Tenant,
   type User,
 } from "../src/core-saas.js";
+import { LEGACY_ACCESS_PERMISSION_KEYS } from "../src/modules/core-saas/permissions/legacy-access.catalog.js";
 
 const expectedPermissionCatalog = [
   "platform:cloud-charge-rules:read",
@@ -269,7 +270,7 @@ test("valida papeis oficiais e rejeita papel inexistente", () => {
 });
 
 test("mantem catalogo de permissoes integro", () => {
-  assert.deepEqual(PERMISSION_CATALOG, expectedPermissionCatalog);
+  assert.deepEqual(PERMISSION_CATALOG, [...expectedPermissionCatalog, ...LEGACY_ACCESS_PERMISSION_KEYS]);
   assert.equal(new Set(PERMISSION_CATALOG).size, PERMISSION_CATALOG.length);
 });
 
@@ -702,7 +703,7 @@ test("mantem roles padrao coerentes com o catalogo RBAC", () => {
   // impound:transition — só o SIGILO da avaliação ganhou eixo próprio).
   assert.equal(PERMISSION_CATALOG.includes("auction:read" as (typeof PERMISSION_CATALOG)[number]), false);
   assert.equal(PERMISSION_CATALOG.includes("auction:transition" as (typeof PERMISSION_CATALOG)[number]), false);
-  assert.equal(PERMISSION_CATALOG.includes("auction:manage" as (typeof PERMISSION_CATALOG)[number]), false);
+  assert.equal(PERMISSION_CATALOG.includes("auction:manage"), true);
 
   // Ω-VID PR-04 (D-Ω-VID-01) — merge manual de identidade de veículo de terceiro: `vehicle_identity:merge` =
   // SÓ manager+admins (mesmo padrão de release:approve/auction:appraise). `platform:vehicle-identity-unmerge:
@@ -1297,6 +1298,54 @@ test("PATCH /users/:id ignora tenantId do body", async () => {
   });
 });
 
+test("permission grants: API direta exige users.manage, usa tenant do ator e revoga logicamente", async () => {
+  await withApi(async ({ baseUrl, seed, service }) => {
+    const path = `/api/v1/users/${seed.viewerA.id}/permission-grants`;
+    const denied = await requestJson(baseUrl, path, {
+      method: "POST",
+      headers: authHeaders(seed.tenantA, seed.viewerA, "viewer"),
+      body: { permission: "reports:billing", effect: "allow", reason: "operação" },
+    });
+    assert.equal(denied.status, 403);
+
+    const created = await requestJson(baseUrl, path, {
+      method: "POST",
+      headers: authHeaders(seed.tenantA, seed.adminA, "tenant_admin"),
+      body: {
+        tenantId: seed.tenantB.id,
+        permission: "reports:billing",
+        effect: "allow",
+        reason: "operação",
+      },
+    });
+    assert.equal(created.status, 200);
+    assert.equal(created.body.data.userId, seed.viewerA.id);
+    assert.equal("tenantId" in created.body.data, false);
+
+    const listed = await requestJson(baseUrl, path, {
+      headers: authHeaders(seed.tenantA, seed.adminA, "tenant_admin"),
+    });
+    assert.equal(listed.status, 200);
+    assert.equal(listed.body.data.length, 1);
+
+    const crossTenant = await requestJson(
+      baseUrl,
+      `/api/v1/users/${seed.userB.id}/permission-grants`,
+      { headers: authHeaders(seed.tenantA, seed.adminA, "tenant_admin") },
+    );
+    assert.equal(crossTenant.status, 403);
+
+    const revoked = await requestJson(baseUrl, `${path}/${created.body.data.id}`, {
+      method: "DELETE",
+      headers: authHeaders(seed.tenantA, seed.adminA, "tenant_admin"),
+    });
+    assert.equal(revoked.status, 204);
+    const actions = service.getAuditEventsForTenant(seed.tenantA.id).map((event) => event.action);
+    assert.ok(actions.includes("user_permission_grant.upserted"));
+    assert.ok(actions.includes("user_permission_grant.revoked"));
+  });
+});
+
 type SeedData = {
   readonly tenantA: Tenant;
   readonly tenantB: Tenant;
@@ -1406,9 +1455,10 @@ async function requestJson(
     body: options.body === undefined ? undefined : JSON.stringify(options.body),
   });
 
+  const responseText = await response.text();
   return {
     status: response.status,
-    body: await response.json(),
+    body: responseText ? JSON.parse(responseText) : null,
   };
 }
 

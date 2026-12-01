@@ -92,6 +92,31 @@ export type UpdateUserInput = {
   readonly status?: UserStatus;
 };
 
+export type UserPermissionGrantEffect = "allow" | "deny";
+
+export type UserPermissionGrant = {
+  readonly id: string;
+  readonly userId: string;
+  readonly permission: Permission;
+  readonly effect: UserPermissionGrantEffect;
+  readonly startsAt: Date;
+  readonly expiresAt: Date | null;
+  readonly revokedAt: Date | null;
+  readonly reason: string;
+  readonly createdAt: Date;
+  readonly updatedAt: Date;
+};
+
+export type UpsertUserPermissionGrantInput = {
+  readonly tenantId: string;
+  readonly userId: string;
+  readonly permission: string;
+  readonly effect: UserPermissionGrantEffect;
+  readonly startsAt?: Date;
+  readonly expiresAt?: Date | null;
+  readonly reason: string;
+};
+
 export type ListTenantOptions = {
   readonly status?: TenantStatus;
 };
