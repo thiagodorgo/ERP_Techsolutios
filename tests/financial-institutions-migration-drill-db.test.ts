@@ -1,0 +1,45 @@
+import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
+import test from "node:test";
+
+const MIGRATION_NAME = "20261202000000_add_financial_institutions";
+const MIGRATION_URL = new URL(`../prisma/migrations/${MIGRATION_NAME}/migration.sql`, import.meta.url);
+const READ_KEYS = ["financial_institutions:read", "financial_institutions:manage"];
+
+test("B-LEG-M12-07 M1: migração é transacional e concede as chaves aos papéis do bloco", async () => {
+  const sql = (await readFile(MIGRATION_URL, "utf8")).replaceAll("\r\n", "\n");
+  assert.match(sql, /^--[\s\S]*?\nBEGIN;\n/);
+  for (const key of READ_KEYS) {
+    assert.equal(sql.includes(`('${key}'`), true, `migração deve conter ${key}`);
+  }
+  assert.match(sql, /r\.key IN \('tenant_admin', 'manager', 'operator', 'field_dispatcher', 'technician', 'viewer', 'auditor', 'field_technician'\)/);
+  assert.match(sql, /r\.key IN \('tenant_admin', 'manager', 'operator', 'field_dispatcher'\)/);
+  for (const role of ["super_admin", "platform_admin", "finance", "inventory", "support"]) {
+    assert.equal(sql.includes(`'${role}'`), false, `${role} não deve receber grant nesta migração`);
+  }
+  assert.match(sql, /ENABLE ROW LEVEL SECURITY/);
+  assert.match(sql, /FORCE ROW LEVEL SECURITY/);
+  assert.match(sql, /\nCOMMIT;\s*$/);
+});
+
+test("B-LEG-M12-07 M2: catálogo PostgreSQL aplicado preserva a matriz de grants", async () => {
+  const databaseUrl = process.env.DATABASE_URL;
+  if (!databaseUrl) return;
+  const { createPrismaClient } = await import("../src/database/pg-connection.js");
+  const db = createPrismaClient(databaseUrl);
+  try {
+    const rows = await db.$queryRawUnsafe<Array<{ role: string; permission: string }>>(
+      `SELECT r.key AS role, p.key AS permission FROM role_permissions rp JOIN roles r ON r.id=rp.role_id JOIN permissions p ON p.id=rp.permission_id WHERE p.key = ANY($1::text[]) ORDER BY 1,2`,
+      [...READ_KEYS],
+    );
+    const actual = new Set(rows.map((row) => `${row.role}:${row.permission}`));
+    assert.equal(actual.has("manager:financial_institutions:read"), true);
+    assert.equal(actual.has("operator:financial_institutions:manage"), true);
+    assert.equal(actual.has("field_dispatcher:financial_institutions:manage"), true);
+    assert.equal(actual.has("technician:financial_institutions:read"), true);
+    assert.equal(actual.has("technician:financial_institutions:manage"), false);
+    assert.equal(actual.has("finance:financial_institutions:read"), false);
+  } finally {
+    await db.$disconnect();
+  }
+});
