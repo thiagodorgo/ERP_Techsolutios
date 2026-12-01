@@ -1,10 +1,18 @@
 import {
   CUSTODY_EVENT_TYPES,
+  IMPOUND_PERIOD_FIELDS,
+  IMPOUND_QUEUES,
+  IMPOUND_SORT_FIELDS,
   IMPOUND_STATUSES,
   ImpoundError,
   type CustodyEventType,
+  type ImpoundPeriodField,
+  type ImpoundQueue,
+  type ImpoundSortDir,
+  type ImpoundSortField,
   type ImpoundStatus,
 } from "./impound.types.js";
+import { parseBusinessDate } from "../../config/business-time.js";
 
 const uuidPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 
@@ -157,4 +165,64 @@ export function parseOffset(value: unknown): number {
     throw new ImpoundError(400, "IMPOUND_FILTER_INVALID", "invalid_offset", "offset must be greater than or equal to zero.");
   }
   return parsed;
+}
+
+// B-LEG-M01-02 — parsers dos filtros de servidor da lista (fila, período, busca multi-campo).
+export function parseOptionalQueue(value: unknown): ImpoundQueue | undefined {
+  const normalized = optionalString(value);
+  if (normalized === undefined) return undefined;
+  const queue = normalized.toLowerCase();
+  if (!(IMPOUND_QUEUES as readonly string[]).includes(queue)) {
+    throw new ImpoundError(400, "IMPOUND_FILTER_INVALID", "invalid_queue", `queue must be one of: ${IMPOUND_QUEUES.join(", ")}.`);
+  }
+  return queue as ImpoundQueue;
+}
+
+export function parsePeriodField(value: unknown): ImpoundPeriodField {
+  const normalized = optionalString(value);
+  if (normalized === undefined) return "entry";
+  const field = normalized.toLowerCase();
+  if (!(IMPOUND_PERIOD_FIELDS as readonly string[]).includes(field)) {
+    throw new ImpoundError(400, "IMPOUND_FILTER_INVALID", "invalid_period_field", `period_field must be one of: ${IMPOUND_PERIOD_FIELDS.join(", ")}.`);
+  }
+  return field as ImpoundPeriodField;
+}
+
+// Aceita "YYYY-MM-DD" ou ISO completo. Data-only = meia-noite BR-LOCAL (fuso de negócio, parseBusinessDate),
+// NUNCA meia-noite UTC: o período é um intervalo de DIAS DE NEGÓCIO (aceite 009, "fim do dia 15 incluso").
+// O repositório fecha o fim do dia no periodEnd com endOfBusinessDay (fim do dia em São Paulo, inclusive).
+export function parseOptionalDate(value: unknown, field: string): Date | undefined {
+  const normalized = optionalString(value);
+  if (normalized === undefined) return undefined;
+  const date = parseBusinessDate(normalized);
+  if (Number.isNaN(date.getTime())) {
+    throw new ImpoundError(400, "IMPOUND_FILTER_INVALID", "invalid_date", `${field} must be a valid date.`);
+  }
+  return date;
+}
+
+// Busca de servidor: string livre (o repositório aplica contains case-insensitive nos campos do bem).
+export function parseSearch(value: unknown): string | undefined {
+  return optionalString(value, 160);
+}
+
+// Ordenação de servidor (B-LEG-M01-02): campo da allowlist + direção.
+export function parseSortBy(value: unknown): ImpoundSortField | undefined {
+  const normalized = optionalString(value);
+  if (normalized === undefined) return undefined;
+  const field = normalized.toLowerCase();
+  if (!(IMPOUND_SORT_FIELDS as readonly string[]).includes(field)) {
+    throw new ImpoundError(400, "IMPOUND_FILTER_INVALID", "invalid_sort_by", `sort_by must be one of: ${IMPOUND_SORT_FIELDS.join(", ")}.`);
+  }
+  return field as ImpoundSortField;
+}
+
+export function parseSortDir(value: unknown): ImpoundSortDir | undefined {
+  const normalized = optionalString(value);
+  if (normalized === undefined) return undefined;
+  const dir = normalized.toLowerCase();
+  if (dir !== "asc" && dir !== "desc") {
+    throw new ImpoundError(400, "IMPOUND_FILTER_INVALID", "invalid_sort_dir", "sort_dir must be asc or desc.");
+  }
+  return dir;
 }
