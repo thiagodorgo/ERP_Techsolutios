@@ -50,6 +50,7 @@ export const NUCLEO_API: readonly string[] = [
   "billing",
   "attachments",
   "dashboard",
+  "geo",
   "webhooks",
 ];
 
@@ -101,6 +102,7 @@ export const ROUTE_MODULE_PREFIXES: Readonly<Record<string, readonly string[]>> 
   "jurisdiction-profiles": ["patios"],
   "jurisdiction-defaults": ["patios"],
   "impound-processes": ["patios"],
+  "impound-late-entry-grants": ["patios"],
   "impound-qr": ["patios"],
   "patios": ["patios"],
   "vehicle-identities": ["patios"],

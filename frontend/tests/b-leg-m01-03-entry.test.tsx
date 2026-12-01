@@ -50,9 +50,10 @@ test("B-LEG-M01-03: entrada guiada oferece todos os identificadores, tipo e docu
   const html = renderToString(
     <NovoProcessoModal context={{}} onClose={() => undefined} onCreated={() => undefined} />,
   );
-  for (const label of ["Placa", "Chassi", "RENAVAM", "Tipo de veículo", "Documento de remoção", "Fabricante", "Modelo", "Cor", "Ano"]) {
+  for (const label of ["Placa", "Chassi", "RENAVAM", "Tipo de veículo", "Documento de remoção", "Motorista", "Nome do proprietário", "CEP", "Logradouro", "Número", "Complemento", "Bairro", "Cidade", "UF", "IBGE", "Fabricante", "Modelo", "Cor", "Ano"]) {
     assert.match(html, new RegExp(label), `${label} está no formulário`);
   }
+  assert.match(html, /Buscar CEP/);
 });
 
 test("B-LEG-M01-03: correção parte do dossiê e pré-carrega os dados confirmados", () => {

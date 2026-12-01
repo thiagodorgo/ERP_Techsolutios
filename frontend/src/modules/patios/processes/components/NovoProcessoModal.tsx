@@ -2,6 +2,7 @@ import type { CSSProperties, FormEvent } from "react";
 import { useEffect, useState } from "react";
 
 import { Alert, Button, Checkbox, Input, Modal, Select } from "../../../../components/ui";
+import { AddressFields, type AddressValue } from "../../../../components/patterns/AddressFields";
 import { ApiError } from "../../../../services/api/client";
 import { listProfilesFromApi } from "../../profiles/profiles.service";
 import type { ProfileItem } from "../../profiles/profiles.types";
@@ -45,6 +46,9 @@ export function NovoProcessoModal({
   const [year, setYear] = useState("");
   const [vehicleTypeId, setVehicleTypeId] = useState("");
   const [removalDocumentNumber, setRemovalDocumentNumber] = useState("");
+  const [driverName, setDriverName] = useState("");
+  const [ownerName, setOwnerName] = useState("");
+  const [ownerAddress, setOwnerAddress] = useState<AddressValue>({ postalCode: "", street: "", number: "", complement: "", neighborhood: "", city: "", state: "", ibge: "" });
   const [unidentified, setUnidentified] = useState(false);
   const [unidentifiedReason, setUnidentifiedReason] = useState("");
   const [legalBasis, setLegalBasis] = useState("");
@@ -86,6 +90,9 @@ export function NovoProcessoModal({
       vehicleYear: year ? Number(year) : undefined,
       vehicleTypeId: vehicleTypeId || undefined,
       removalDocumentNumber: removalDocumentNumber.trim() || undefined,
+      driverName: driverName.trim() || undefined,
+      ownerName: ownerName.trim() || undefined,
+      ownerAddress,
       legalBasis: legalBasis.trim() || undefined,
       authorityCaseNumber: caseNumber.trim() || undefined,
     };
@@ -196,6 +203,9 @@ export function NovoProcessoModal({
             {vehicleTypes.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}
           </Select>
           <Input label="Documento de remoção" value={removalDocumentNumber} maxLength={80} autoComplete="off" onChange={(event) => setRemovalDocumentNumber(event.target.value)} />
+          <Input label="Motorista" value={driverName} maxLength={160} onChange={(event) => setDriverName(event.target.value)} />
+          <Input label="Nome do proprietário" value={ownerName} maxLength={160} onChange={(event) => setOwnerName(event.target.value)} />
+          <AddressFields value={ownerAddress} onChange={setOwnerAddress} context={context} />
           <Input label="Fabricante" value={brand} maxLength={80} onChange={(event) => setBrand(event.target.value)} />
           <Input label="Modelo" value={model} maxLength={80} onChange={(event) => setModel(event.target.value)} />
           <Input label="Cor" value={color} maxLength={40} onChange={(event) => setColor(event.target.value)} />

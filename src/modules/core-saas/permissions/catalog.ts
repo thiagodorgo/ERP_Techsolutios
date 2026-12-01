@@ -136,6 +136,8 @@ export const PERMISSION_CATALOG = [
   "yard:update",
   "jurisdiction:update",
   "impound:update",
+  "impound:correct_entry_date",
+  "late_entry:grant",
   // impound:transition logo após update (eixo próprio da FSM — D-Ω5P-IMP-05).
   "impound:transition",
   // Ω5P PR-06 (D-Ω5P-REC-06) — impound:inspect (vistoria de recepção I3 — operador de recepção) + impound:allocate
@@ -541,6 +543,8 @@ export const ROLE_PERMISSIONS = {
     "yard:update",
     "jurisdiction:update",
     "impound:update",
+    "impound:correct_entry_date",
+    "late_entry:grant",
     "impound:transition",
     "impound:inspect",
     "impound:allocate",

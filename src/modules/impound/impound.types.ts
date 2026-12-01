@@ -89,6 +89,16 @@ export type ImpoundProcess = {
   readonly vehicleYear?: number;
   readonly vehicleTypeId?: string;
   readonly removalDocumentNumber?: string;
+  readonly driverName?: string;
+  readonly ownerName?: string;
+  readonly ownerPostalCode?: string;
+  readonly ownerStreet?: string;
+  readonly ownerNumber?: string;
+  readonly ownerComplement?: string;
+  readonly ownerNeighborhood?: string;
+  readonly ownerCity?: string;
+  readonly ownerState?: string;
+  readonly ownerIbge?: string;
   readonly vehicleUnidentified: boolean;
   readonly unidentifiedReason?: string;
   readonly yardId?: string;
@@ -147,6 +157,16 @@ export type CreateImpoundProcessInput = {
   readonly vehicleYear?: number;
   readonly vehicleTypeId?: string;
   readonly removalDocumentNumber?: string;
+  readonly driverName?: string;
+  readonly ownerName?: string;
+  readonly ownerPostalCode?: string;
+  readonly ownerStreet?: string;
+  readonly ownerNumber?: string;
+  readonly ownerComplement?: string;
+  readonly ownerNeighborhood?: string;
+  readonly ownerCity?: string;
+  readonly ownerState?: string;
+  readonly ownerIbge?: string;
   readonly vehicleUnidentified: boolean;
   readonly unidentifiedReason?: string;
   readonly yardId?: string;
@@ -176,6 +196,17 @@ export type UpdateImpoundProcessInput = {
   readonly vehicleYear?: number | null;
   readonly vehicleTypeId?: string | null;
   readonly removalDocumentNumber?: string | null;
+  readonly driverName?: string | null;
+  readonly ownerName?: string | null;
+  readonly ownerPostalCode?: string | null;
+  readonly ownerStreet?: string | null;
+  readonly ownerNumber?: string | null;
+  readonly ownerComplement?: string | null;
+  readonly ownerNeighborhood?: string | null;
+  readonly ownerCity?: string | null;
+  readonly ownerState?: string | null;
+  readonly ownerIbge?: string | null;
+  readonly enteredAt?: Date;
   readonly originAgentName?: string | null;
   readonly authorityCaseNumber?: string | null;
   readonly incidentReportNumber?: string | null;
@@ -288,7 +319,24 @@ export type OpenFromRemovalInput = {
   readonly vehicleBrand?: string;
   readonly vehicleModel?: string;
   readonly vehicleColor?: string;
+  readonly vehicleChassis?: string;
+  readonly vehicleRenavam?: string;
+  readonly removalDocumentNumber?: string;
+  readonly driverName?: string;
 };
+
+export type LateEntryGrant = {
+  readonly id: string;
+  readonly tenantId: string;
+  readonly requesterUserId: string;
+  readonly approverUserId: string;
+  readonly scope: "impound_entry";
+  readonly reason: string;
+  readonly validOn: string;
+  readonly createdAt: Date;
+};
+
+export type CreateLateEntryGrantInput = Omit<LateEntryGrant, "id" | "createdAt">;
 
 // Ω5P PR-06 (I1 real) — alocação/vacância/movimentação ATÔMICA cross-módulo (yard+impound) numa ÚNICA tx:
 // compõe a ocupação da vaga + o UPDATE de yard_id + o append do CustodyEvent. Falha de qualquer passo → rollback

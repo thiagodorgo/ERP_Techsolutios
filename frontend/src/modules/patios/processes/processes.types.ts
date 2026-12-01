@@ -211,6 +211,12 @@ export type ProcessCreatePayload = {
   readonly vehicleYear?: number;
   readonly vehicleTypeId?: string;
   readonly removalDocumentNumber?: string;
+  readonly driverName?: string;
+  readonly ownerName?: string;
+  readonly ownerAddress?: {
+    readonly postalCode?: string; readonly street?: string; readonly number?: string; readonly complement?: string;
+    readonly neighborhood?: string; readonly city?: string; readonly state?: string; readonly ibge?: string;
+  };
   readonly vehicleUnidentified?: boolean;
   readonly unidentifiedReason?: string;
   readonly originAgentName?: string;

@@ -174,6 +174,15 @@ function toCreateBody(payload: ProcessCreatePayload): Record<string, unknown> {
   if (typeof payload.vehicleYear === "number" && Number.isFinite(payload.vehicleYear)) body.vehicle_year = payload.vehicleYear;
   if (payload.vehicleTypeId) body.vehicle_type_id = payload.vehicleTypeId;
   if (payload.removalDocumentNumber?.trim()) body.removal_document_number = payload.removalDocumentNumber.trim();
+  if (payload.driverName?.trim()) body.driver_name = payload.driverName.trim();
+  if (payload.ownerName?.trim()) body.owner_name = payload.ownerName.trim();
+  if (payload.ownerAddress) {
+    const aliases = { postalCode: "owner_postal_code", street: "owner_street", number: "owner_number", complement: "owner_complement", neighborhood: "owner_neighborhood", city: "owner_city", state: "owner_state", ibge: "owner_ibge" } as const;
+    for (const [key, alias] of Object.entries(aliases) as Array<[keyof typeof aliases, string]>) {
+      const value = payload.ownerAddress[key];
+      if (value?.trim()) body[alias] = value.trim();
+    }
+  }
   if (payload.originAgentName?.trim()) body.origin_agent_name = payload.originAgentName.trim();
   if (payload.authorityCaseNumber?.trim()) body.authority_case_number = payload.authorityCaseNumber.trim();
   if (payload.incidentReportNumber?.trim()) body.incident_report_number = payload.incidentReportNumber.trim();

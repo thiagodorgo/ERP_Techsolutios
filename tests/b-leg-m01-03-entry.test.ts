@@ -14,7 +14,7 @@ function actor(tenantId = randomUUID()): ImpoundActorContext {
     tenantId,
     userId: randomUUID(),
     roles: ["manager"],
-    permissions: ["impound:read", "impound:create", "impound:update", "impound:transition"],
+    permissions: ["impound:read", "impound:create", "impound:update", "impound:transition", "impound:correct_entry_date"],
   };
 }
 
@@ -39,6 +39,81 @@ test("B-LEG-M01-03: placa, chassi e RENAVAM usam uma chave canônica na entrada 
   assert.equal(created.vehicleRenavam, "00123456789");
   assert.equal((await service.list(a, { plate: "abc-1d23" })).items[0]?.id, created.id);
   assert.equal((await service.list(a, { search: "ABC-1D23" })).items[0]?.id, created.id);
+});
+
+test("B-LEG-M01-03: entrada grava proprietário, endereço editável e motorista", async () => {
+  const service = setup();
+  const a = actor();
+  const created = await service.create(a, {
+    profile_id: randomUUID(), origin_authority: "Órgão A", vehicle_plate: "ABC1D23",
+    driver_name: "Motorista de teste", owner_name: "Proprietário de teste", owner_postal_code: "01001-000",
+    owner_street: "Praça da Sé", owner_number: "100", owner_complement: "Sala 1", owner_neighborhood: "Sé",
+    owner_city: "São Paulo", owner_state: "sp", owner_ibge: "3550308",
+  });
+  assert.equal(created.driverName, "Motorista de teste");
+  assert.equal(created.ownerName, "Proprietário de teste");
+  assert.equal(created.ownerPostalCode, "01001000");
+  assert.equal(created.ownerStreet, "Praça da Sé");
+  assert.equal(created.ownerState, "SP");
+  assert.equal(created.ownerIbge, "3550308");
+});
+
+test("B-LEG-M01-03: data fora do prazo exige concessão diária por aprovador distinto", async () => {
+  const service = setup();
+  const requester = actor();
+  const approver: ImpoundActorContext = { ...actor(requester.tenantId), permissions: ["late_entry:grant"] };
+  const created = await service.create(requester, { profile_id: randomUUID(), origin_authority: "Órgão A", vehicle_plate: "ABC1D23" });
+  await service.transition(requester, created.id, { to: "RECEPTION" });
+  await assert.rejects(
+    () => service.update({ ...requester, permissions: ["impound:update"] }, created.id, { entered_at: "2020-01-02", entry_date_reason: "Correção documental" }),
+    (error: unknown) => error instanceof ImpoundError && error.reason === "correct_entry_date_forbidden",
+  );
+  await assert.rejects(
+    () => service.grantLateEntry({ ...approver, permissions: [] }, { requester_user_id: requester.userId, reason: "Documento recebido após conferência" }),
+    (error: unknown) => error instanceof ImpoundError && error.reason === "late_entry_grant_forbidden",
+  );
+  await assert.rejects(
+    () => service.update(requester, created.id, { entered_at: "2020-01-02", entry_date_reason: "Correção documental" }),
+    (error: unknown) => error instanceof ImpoundError && error.reason === "late_entry_grant_required",
+  );
+  await service.grantLateEntry(approver, { requester_user_id: requester.userId, reason: "Documento recebido após conferência" });
+  const otherTenantRequester: ImpoundActorContext = { ...actor(), userId: requester.userId };
+  const otherProcess = await service.create(otherTenantRequester, { profile_id: randomUUID(), origin_authority: "Órgão B", vehicle_plate: "DEF2E34" });
+  await service.transition(otherTenantRequester, otherProcess.id, { to: "RECEPTION" });
+  await assert.rejects(
+    () => service.update(otherTenantRequester, otherProcess.id, { entered_at: "2020-01-02", entry_date_reason: "Correção alheia" }),
+    (error: unknown) => error instanceof ImpoundError && error.reason === "late_entry_grant_required",
+  );
+  const updated = await service.update(requester, created.id, { entered_at: "2020-01-02", entry_date_reason: "Correção documental" });
+  assert.equal(updated.enteredAt?.getUTCFullYear(), 2020);
+  const adjustment = (await service.listEvents(requester, created.id)).at(-1)!;
+  assert.equal((adjustment.payload as Record<string, unknown>).reason, "entry_date_corrected");
+  assert.equal((adjustment.payload as Record<string, unknown>).correctionReason, "Correção documental");
+  assert.equal(typeof (adjustment.payload as Record<string, unknown>).lateEntryGrantId, "string");
+  await assert.rejects(
+    () => service.grantLateEntry({ ...requester, permissions: ["late_entry:grant"] }, { requester_user_id: requester.userId, reason: "Autoaprovação" }),
+    (error: unknown) => error instanceof ImpoundError && error.reason === "late_entry_self_approval",
+  );
+});
+
+test("B-LEG-M01-03: conclusão do app leva chassi, RENAVAM, documento e motorista e é idempotente por OS", async () => {
+  const service = setup();
+  const tenantId = randomUUID();
+  const serviceOrderId = randomUUID();
+  const input = {
+    tenantId, serviceOrderId, profileId: randomUUID(), originAuthority: "Solicitação de remoção",
+    completedAt: new Date("2026-01-02T12:00:00.000Z"), vehiclePlate: "ABC-1D23", vehicleChassis: "9bw zz",
+    vehicleRenavam: "001.234", removalDocumentNumber: "REM-42", driverName: "Motorista de teste",
+  };
+  const first = await service.openFromRemoval(input);
+  const second = await service.openFromRemoval(input);
+  assert.equal(first.opened, true);
+  assert.equal(second.opened, false);
+  const process = await service.get(actor(tenantId), first.processId!);
+  assert.equal(process.vehicleChassis, "9BWZZ");
+  assert.equal(process.vehicleRenavam, "001234");
+  assert.equal(process.removalDocumentNumber, "REM-42");
+  assert.equal(process.driverName, "Motorista de teste");
 });
 
 test("B-LEG-M01-03: tipo filtra por organização e documento de remoção participa da busca", async () => {

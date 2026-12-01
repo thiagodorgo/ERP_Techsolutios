@@ -27,6 +27,7 @@ import type {
   ImpoundQueue,
   ImpoundStatus,
   ListImpoundProcessResult,
+  LateEntryGrant,
 } from "./impound.types.js";
 import { ImpoundError } from "./impound.types.js";
 import {
@@ -154,6 +155,16 @@ export class ImpoundService {
       vehicleYear: nullableYear(body.vehicle_year ?? body.vehicleYear) ?? undefined,
       vehicleTypeId: parseOptionalUuid(body.vehicle_type_id ?? body.vehicleTypeId, "vehicleTypeId"),
       removalDocumentNumber: optionalString(body.removal_document_number ?? body.removalDocumentNumber, 80),
+      driverName: optionalString(body.driver_name ?? body.driverName, 160),
+      ownerName: optionalString(body.owner_name ?? body.ownerName, 160),
+      ownerPostalCode: optionalPostalCode(body.owner_postal_code ?? body.ownerPostalCode),
+      ownerStreet: optionalString(body.owner_street ?? body.ownerStreet, 160),
+      ownerNumber: optionalString(body.owner_number ?? body.ownerNumber, 30),
+      ownerComplement: optionalString(body.owner_complement ?? body.ownerComplement, 120),
+      ownerNeighborhood: optionalString(body.owner_neighborhood ?? body.ownerNeighborhood, 120),
+      ownerCity: optionalString(body.owner_city ?? body.ownerCity, 120),
+      ownerState: optionalState(body.owner_state ?? body.ownerState),
+      ownerIbge: optionalIbge(body.owner_ibge ?? body.ownerIbge),
       vehicleUnidentified,
       unidentifiedReason,
       yardId: parseOptionalUuid(body.yard_id ?? body.yardId, "yardId"),
@@ -239,6 +250,10 @@ export class ImpoundService {
     readonly vehicleBrand?: string;
     readonly vehicleModel?: string;
     readonly vehicleColor?: string;
+    readonly vehicleChassis?: string;
+    readonly vehicleRenavam?: string;
+    readonly removalDocumentNumber?: string;
+    readonly driverName?: string;
   }): Promise<{ readonly opened: boolean; readonly processId?: string }> {
     // F-1 — abertura ATÔMICA (create + abertura + RECEPTION numa ÚNICA tx): nenhum half-open pode nascer.
     try {
@@ -254,6 +269,10 @@ export class ImpoundService {
         vehicleBrand: input.vehicleBrand,
         vehicleModel: input.vehicleModel,
         vehicleColor: input.vehicleColor,
+        vehicleChassis: parseChassis(input.vehicleChassis),
+        vehicleRenavam: parseRenavam(input.vehicleRenavam),
+        removalDocumentNumber: optionalString(input.removalDocumentNumber, 80),
+        driverName: optionalString(input.driverName, 160),
       });
       return { opened: true, processId: process.id };
     } catch (error) {
@@ -326,6 +345,17 @@ export class ImpoundService {
       vehicleYear: nullableYear(body.vehicle_year ?? body.vehicleYear),
       vehicleTypeId: parseNullableUuid(body.vehicle_type_id ?? body.vehicleTypeId, "vehicleTypeId"),
       removalDocumentNumber: nullableString(body.removal_document_number ?? body.removalDocumentNumber, 80),
+      driverName: nullableString(body.driver_name ?? body.driverName, 160),
+      ownerName: nullableString(body.owner_name ?? body.ownerName, 160),
+      ownerPostalCode: nullablePostalCode(body.owner_postal_code ?? body.ownerPostalCode),
+      ownerStreet: nullableString(body.owner_street ?? body.ownerStreet, 160),
+      ownerNumber: nullableString(body.owner_number ?? body.ownerNumber, 30),
+      ownerComplement: nullableString(body.owner_complement ?? body.ownerComplement, 120),
+      ownerNeighborhood: nullableString(body.owner_neighborhood ?? body.ownerNeighborhood, 120),
+      ownerCity: nullableString(body.owner_city ?? body.ownerCity, 120),
+      ownerState: nullableState(body.owner_state ?? body.ownerState),
+      ownerIbge: nullableIbge(body.owner_ibge ?? body.ownerIbge),
+      enteredAt: parseEntryDatePatch(body.entered_at ?? body.enteredAt),
       originAgentName: nullableString(body.origin_agent_name ?? body.originAgentName, 160),
       authorityCaseNumber: nullableString(body.authority_case_number ?? body.authorityCaseNumber, 80),
       incidentReportNumber: nullableString(body.incident_report_number ?? body.incidentReportNumber, 80),
@@ -333,6 +363,21 @@ export class ImpoundService {
     };
     const changedFields = changedPatchFields(current, patch);
     if (changedFields.length === 0) return current;
+    let entryDateReason: string | undefined;
+    let lateEntryGrantId: string | undefined;
+    if (patch.enteredAt !== undefined) {
+      if (!actor.permissions.includes("impound:correct_entry_date")) {
+        throw new ImpoundError(403, "IMPOUND_FORBIDDEN", "correct_entry_date_forbidden", "A correção da data de entrada exige permissão específica.");
+      }
+      entryDateReason = assertNonEmptyString(body.entry_date_reason ?? body.entryDateReason, "entryDateReason", 500);
+      if (deriveBusinessDate(patch.enteredAt) !== deriveBusinessDate(new Date())) {
+        const grant = await this.repository.findLateEntryGrant(actor.tenantId, actor.userId, "impound_entry", deriveBusinessDate(new Date()));
+        if (!grant) {
+          throw new ImpoundError(403, "IMPOUND_LATE_ENTRY_FORBIDDEN", "late_entry_grant_required", "Lançamento fora do prazo exige autorização diária válida.");
+        }
+        lateEntryGrantId = grant.id;
+      }
+    }
     // Metadado do bem/origem — NUNCA status (a FSM é o único caminho de status).
     const updated = await this.repository.updateProcess({
       tenantId: actor.tenantId,
@@ -341,7 +386,9 @@ export class ImpoundService {
       updatedBy: actor.userId,
       event: {
         type: "ADJUSTMENT",
-        payload: { fields: changedFields, reason: "metadata_corrected" },
+        payload: entryDateReason
+          ? { fields: changedFields, reason: "entry_date_corrected", correctionReason: entryDateReason, lateEntryGrantId: lateEntryGrantId ?? null }
+          : { fields: changedFields, reason: "metadata_corrected" },
         occurredAt: new Date(),
         actorId: actor.userId,
       },
@@ -350,6 +397,28 @@ export class ImpoundService {
       throw new ImpoundError(404, "IMPOUND_NOT_FOUND", "not_found", "Custody process was not found.");
     }
     return updated;
+  }
+
+  async grantLateEntry(actor: ImpoundActorContext, body: RawRecord): Promise<LateEntryGrant> {
+    if (!actor.permissions.includes("late_entry:grant")) {
+      throw new ImpoundError(403, "IMPOUND_FORBIDDEN", "late_entry_grant_forbidden", "A autorização diária exige permissão específica.");
+    }
+    const requesterUserId = parseRequiredUuid(body.requester_user_id ?? body.requesterUserId, "requesterUserId");
+    if (requesterUserId === actor.userId) {
+      throw new ImpoundError(403, "IMPOUND_FORBIDDEN", "late_entry_self_approval", "O aprovador deve ser distinto do solicitante.");
+    }
+    const validOn = deriveBusinessDate(parseOptionalDate(body.valid_on ?? body.validOn, "validOn") ?? new Date());
+    if (validOn !== deriveBusinessDate(new Date())) {
+      throw new ImpoundError(400, "IMPOUND_INVALID", "late_entry_day_invalid", "A autorização vale somente para o dia de negócio atual.");
+    }
+    return this.repository.createLateEntryGrant({
+      tenantId: actor.tenantId,
+      requesterUserId,
+      approverUserId: actor.userId,
+      scope: "impound_entry",
+      reason: assertNonEmptyString(body.reason, "reason", 500),
+      validOn,
+    });
   }
 
   async listEvents(actor: ImpoundActorContext, processId: string): Promise<readonly CustodyEvent[]> {
@@ -579,12 +648,63 @@ function parseNullableUuid(value: unknown, field: string): string | null | undef
 
 function changedPatchFields(
   current: ImpoundProcess,
-  patch: Readonly<Record<string, string | number | null | undefined>>,
+  patch: Readonly<Record<string, string | number | Date | null | undefined>>,
 ): string[] {
   return Object.entries(patch)
-    .filter(([field, value]) => value !== undefined && (current as unknown as Record<string, unknown>)[field] !== (value ?? undefined))
+    .filter(([field, value]) => {
+      if (value === undefined) return false;
+      const previous = (current as unknown as Record<string, unknown>)[field];
+      if (value instanceof Date && previous instanceof Date) return value.getTime() !== previous.getTime();
+      return previous !== (value ?? undefined);
+    })
     .map(([field]) => field)
     .sort();
+}
+
+function parseEntryDatePatch(value: unknown): Date | undefined {
+  if (value === undefined) return undefined;
+  const parsed = parseOptionalDate(value, "enteredAt");
+  if (!parsed) throw new ImpoundError(400, "IMPOUND_INVALID", "invalid_date", "enteredAt must be a valid date.");
+  return parsed;
+}
+
+function optionalPostalCode(value: unknown): string | undefined {
+  const normalized = optionalString(value, 9)?.replace(/\D/g, "");
+  if (normalized === undefined) return undefined;
+  if (!/^\d{8}$/.test(normalized)) throw new ImpoundError(400, "IMPOUND_INVALID", "invalid_postal_code", "CEP deve ter 8 dígitos.");
+  return normalized;
+}
+
+function nullablePostalCode(value: unknown): string | null | undefined {
+  if (value === undefined) return undefined;
+  if (value === null || value === "") return null;
+  return optionalPostalCode(value) ?? null;
+}
+
+function optionalState(value: unknown): string | undefined {
+  const normalized = optionalString(value, 2)?.toUpperCase();
+  if (normalized === undefined) return undefined;
+  if (!/^[A-Z]{2}$/.test(normalized)) throw new ImpoundError(400, "IMPOUND_INVALID", "invalid_state", "UF deve ter 2 letras.");
+  return normalized;
+}
+
+function nullableState(value: unknown): string | null | undefined {
+  if (value === undefined) return undefined;
+  if (value === null || value === "") return null;
+  return optionalState(value) ?? null;
+}
+
+function optionalIbge(value: unknown): string | undefined {
+  const normalized = optionalString(value, 7);
+  if (normalized === undefined) return undefined;
+  if (!/^\d{7}$/.test(normalized)) throw new ImpoundError(400, "IMPOUND_INVALID", "invalid_ibge", "IBGE deve ter 7 dígitos.");
+  return normalized;
+}
+
+function nullableIbge(value: unknown): string | null | undefined {
+  if (value === undefined) return undefined;
+  if (value === null || value === "") return null;
+  return optionalIbge(value) ?? null;
 }
 
 // Ω-VID PR-05 FIX-JUNTA (D-Ω-VID-05-SEED) — a placa CONFIRMADA na vistoria de recepção (o fiscal lê a placa do

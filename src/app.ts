@@ -74,6 +74,7 @@ import { createTagRouter } from "./modules/tags/index.js";
 import { createPoiRouter } from "./modules/pois/index.js";
 import { createOperatorProfileRouter } from "./modules/operator-profiles/index.js";
 import { createVehicleTypeRouter } from "./modules/vehicle-types/index.js";
+import { createGeoRouter } from "./modules/geo/index.js";
 import { createProfessionalStatementRouter } from "./modules/professional-statements/index.js";
 import { createTelemetryRouter } from "./modules/telemetry/index.js";
 import { createAttachmentsRouter } from "./modules/attachments/index.js";
@@ -164,6 +165,7 @@ export function createApp(service: ICoreSaasService, options: CreateAppOptions =
   app.use("/api/v1", attachAuthenticatedActor(), createMobileRouter(service));
   app.use("/api/v1/navigation", attachAuthenticatedActor(), createNavigationRouter(service));
   app.use("/api/v1", attachAuthenticatedActor(), createNotificationRouter());
+  app.use("/api/v1", attachAuthenticatedActor(), createGeoRouter());
   app.use("/api/v1", attachAuthenticatedActor(), createChecklistRouter());
   app.use("/api/v1", attachAuthenticatedActor(), createFieldOpsRealtimeRouter());
   app.use("/api/v1", attachAuthenticatedActor(), createFieldLocationRouter());
