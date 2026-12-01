@@ -5,6 +5,7 @@ import React from "react";
 import { renderToString } from "react-dom/server";
 
 import { adaptProcessDetailResponse } from "../src/modules/patios/processes/processes.adapter";
+import { toProcessBody } from "../src/modules/patios/processes/processes.service";
 import { EditarProcessoModal } from "../src/modules/patios/processes/components/EditarProcessoModal";
 import { NovoProcessoModal } from "../src/modules/patios/processes/components/NovoProcessoModal";
 import type { ProcessDetail } from "../src/modules/patios/processes/processes.types";
@@ -91,4 +92,23 @@ test("B-LEG-M01-03: correção parte do dossiê e pré-carrega os dados confirma
   assert.match(html, /value="2026-12-01"/);
   assert.match(html, /Motivo da correção da data/);
   assert.match(html, /Salvar correção/);
+});
+
+test("B-LEG-M01-03 (A2): limpar campo de endereço envia string vazia ao servidor", () => {
+  const body = toProcessBody({
+    ownerName: null,
+    ownerAddress: { postalCode: "", complement: "", ibge: "" },
+  });
+  assert.equal(body.owner_name, null);
+  assert.equal(body.owner_postal_code, "");
+  assert.equal(body.owner_complement, "");
+  assert.equal(body.owner_ibge, "");
+});
+
+test("B-LEG-M01-03 (A3): correção não exibe chave técnica de permissão", () => {
+  const html = renderToString(
+    <EditarProcessoModal process={PROCESS} context={{}} onClose={() => undefined} onSaved={() => undefined} />,
+  );
+  assert.doesNotMatch(html, /impound:correct_entry_date/);
+  assert.match(html, /permissão específica do seu perfil/);
 });

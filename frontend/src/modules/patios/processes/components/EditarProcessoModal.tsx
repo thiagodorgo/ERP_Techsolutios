@@ -117,7 +117,7 @@ export function EditarProcessoModal({
           <Input label="Motorista" value={driverName} maxLength={160} onChange={(event) => setDriverName(event.target.value)} />
           <Input label="Nome do proprietário" value={ownerName} maxLength={160} onChange={(event) => setOwnerName(event.target.value)} />
           <AddressFields value={ownerAddress} onChange={setOwnerAddress} context={context} />
-          <Input label="Entrada no pátio" type="date" value={enteredAt} onChange={(event) => setEnteredAt(event.target.value)} helper="Corrigir a data exige permissão impound:correct_entry_date." />
+          <Input label="Entrada no pátio" type="date" value={enteredAt} onChange={(event) => setEnteredAt(event.target.value)} helper="Corrigir a data de entrada exige uma permissão específica do seu perfil." />
           <Input label="Motivo da correção da data" value={entryDateReason} maxLength={500} onChange={(event) => setEntryDateReason(event.target.value)} helper="Obrigatório quando a data de entrada for alterada." />
           <Input label="Nº do procedimento" value={caseNumber} maxLength={80} onChange={(event) => setCaseNumber(event.target.value)} />
           <Input label="Nº do auto/BO" value={incidentNumber} maxLength={80} onChange={(event) => setIncidentNumber(event.target.value)} />

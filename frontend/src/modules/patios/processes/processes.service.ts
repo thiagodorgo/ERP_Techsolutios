@@ -180,7 +180,8 @@ function toCreateBody(payload: ProcessCreatePayload): Record<string, unknown> {
     const aliases = { postalCode: "owner_postal_code", street: "owner_street", number: "owner_number", complement: "owner_complement", neighborhood: "owner_neighborhood", city: "owner_city", state: "owner_state", ibge: "owner_ibge" } as const;
     for (const [key, alias] of Object.entries(aliases) as Array<[keyof typeof aliases, string]>) {
       const value = payload.ownerAddress[key];
-      if (value?.trim()) body[alias] = value.trim();
+      if (value === undefined) continue;
+      body[alias] = typeof value === "string" && value.trim() ? value.trim() : value;
     }
   }
   if (payload.originAgentName?.trim()) body.origin_agent_name = payload.originAgentName.trim();
@@ -190,7 +191,7 @@ function toCreateBody(payload: ProcessCreatePayload): Record<string, unknown> {
   return body;
 }
 
-function toProcessBody(payload: ProcessUpdatePayload): Record<string, unknown> {
+export function toProcessBody(payload: ProcessUpdatePayload): Record<string, unknown> {
   const aliases: ReadonlyArray<readonly [keyof ProcessUpdatePayload, string]> = [
     ["vehiclePlate", "vehicle_plate"], ["vehicleChassis", "vehicle_chassis"],
     ["vehicleRenavam", "vehicle_renavam"], ["vehicleBrand", "vehicle_brand"],
@@ -206,7 +207,8 @@ function toProcessBody(payload: ProcessUpdatePayload): Record<string, unknown> {
     const addressAliases = { postalCode: "owner_postal_code", street: "owner_street", number: "owner_number", complement: "owner_complement", neighborhood: "owner_neighborhood", city: "owner_city", state: "owner_state", ibge: "owner_ibge" } as const;
     for (const [key, alias] of Object.entries(addressAliases) as Array<[keyof typeof addressAliases, string]>) {
       const value = payload.ownerAddress[key];
-      if (value?.trim()) body[alias] = value.trim();
+      if (value === undefined) continue;
+      body[alias] = typeof value === "string" && value.trim() ? value.trim() : value;
     }
   }
   return body;
