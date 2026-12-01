@@ -87,8 +87,12 @@ export function toImpoundProcessListDto(result: ListImpoundProcessResult) {
     items: result.items.map((process) => ({
       id: process.id,
       vehiclePlate: process.vehiclePlate ?? null,
-      // B-LEG-M01-02 — colunas do velho. Fabricante/modelo/cor/chassi já existem no processo; lacre e docto de
-      // remoção são colunas PREPARADAS (null) — o dado nasce aditivamente nos blocos 01/03/04 (ver diário).
+      // B-LEG-M01-02 — colunas do velho. Chassi/fabricante/modelo/cor já existem no processo. As demais colunas do
+      // plano NÃO são entregues neste bloco (critério adiado no contrato público): lacre (`seal`) e docto de remoção
+      // (`removalDocumentNumber`) nascem nos blocos 01/03/04; proprietário em M08; UOP/prestador em M09; saída
+      // (data de saída) no bloco 06; DF-e e "Ent." (contagem de passagens) quando o dado for modelado. Por isso
+      // `seal`/`removalDocumentNumber` ficam null PREPARADOS, e os aceites 010 (chassi+docto) e 045 (Ent.) seguem
+      // não-observáveis até os blocos donos.
       vehicleChassis: process.vehicleChassis ?? null,
       vehicleBrand: process.vehicleBrand ?? null,
       vehicleModel: process.vehicleModel ?? null,

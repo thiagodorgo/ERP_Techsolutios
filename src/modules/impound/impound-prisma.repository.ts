@@ -872,7 +872,7 @@ export async function createPrismaImpoundRepository(): Promise<RlsPrismaImpoundR
 function buildWhere(input: ListImpoundProcessInput): Prisma.ImpoundProcessWhereInput {
   const search = input.search?.trim();
   const normalizedPlate = search ? normalizePlateKey(search) : undefined;
-  const enteredAt = buildEnteredAtRange(input);
+  const periodWhere = buildPeriodWhere(input);
 
   let searchOr: Prisma.ImpoundProcessWhereInput[] | undefined;
   if (search) {
@@ -888,6 +888,13 @@ function buildWhere(input: ListImpoundProcessInput): Prisma.ImpoundProcessWhereI
     if (normalizedPlate && normalizedPlate !== search) {
       searchOr.push({ vehicle_plate: { contains: normalizedPlate, mode: "insensitive" } });
     }
+    // B-LEG-M01-02 (conserto do achado 4): a busca SEM hífen também acha a placa gravada COM hífen (Mercosul
+    // "ABC-1D23"). O repositório de memória normaliza os dois lados; aqui o contains não aplica função na coluna,
+    // então acrescentamos a variante hifenizada da chave normalizada quando ela difere da busca.
+    const hyphenatedPlate = normalizedPlate ? withPlateHyphen(normalizedPlate) : undefined;
+    if (hyphenatedPlate && hyphenatedPlate !== search && hyphenatedPlate !== normalizedPlate) {
+      searchOr.push({ vehicle_plate: { contains: hyphenatedPlate, mode: "insensitive" } });
+    }
   }
 
   return {
@@ -898,25 +905,36 @@ function buildWhere(input: ListImpoundProcessInput): Prisma.ImpoundProcessWhereI
     ...(input.plate !== undefined ? { vehicle_plate: input.plate } : {}),
     ...(input.authority !== undefined ? { origin_authority: { contains: input.authority, mode: "insensitive" } } : {}),
     ...(searchOr ? { OR: searchOr } : {}),
-    ...(enteredAt !== undefined ? { entered_at: enteredAt } : {}),
+    ...(periodWhere ?? {}),
   };
 }
 
-// B-LEG-M01-02 — filtro de período. "entry" filtra entered_at (periodEnd = fim do dia UTC incluso).
-// "exit" depende da data de saída (liberação, bloco 06) e não filtra ainda — ver diário.
-function buildEnteredAtRange(input: ListImpoundProcessInput): Prisma.ImpoundProcessWhereInput["entered_at"] {
-  if ((input.periodField ?? "entry") !== "entry") return undefined;
+// B-LEG-M01-02 (conserto do achado 1) — filtro de período. "entry" filtra entered_at; "exit" filtra a data de
+// saída (impound_releases.released_at de uma liberação consumada). periodEnd = fim do dia UTC (inclusive, aceite
+// 009). Sem intervalo pedido, não filtra (a janela padrão de 3 meses da fila de liberados é aplicada no serviço).
+function buildPeriodWhere(input: ListImpoundProcessInput): Prisma.ImpoundProcessWhereInput | undefined {
   if (input.periodStart === undefined && input.periodEnd === undefined) return undefined;
-  return {
+  const range = {
     ...(input.periodStart !== undefined ? { gte: input.periodStart } : {}),
     ...(input.periodEnd !== undefined ? { lte: endOfDayUtc(input.periodEnd) } : {}),
   };
+  if ((input.periodField ?? "entry") === "exit") {
+    return { releases: { some: { released_at: range } } };
+  }
+  return { entered_at: range };
 }
 
 function endOfDayUtc(date: Date): Date {
   const copy = new Date(date.getTime());
   copy.setUTCHours(23, 59, 59, 999);
   return copy;
+}
+
+// B-LEG-M01-02 (conserto do achado 4) — variante hifenizada da placa normalizada ("ABC1D23" → "ABC-1D23"),
+// usada só quando o alfanumérico tem exatamente 7 caracteres (padrão Brasil antigo e Mercosul).
+function withPlateHyphen(plate: string): string | undefined {
+  if (!/^[A-Z0-9]{7}$/.test(plate)) return undefined;
+  return `${plate.slice(0, 3)}-${plate.slice(3)}`;
 }
 
 type ProcessRecord = {

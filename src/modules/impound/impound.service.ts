@@ -80,7 +80,25 @@ export class ImpoundService {
   async list(actor: ImpoundActorContext, query: RawRecord): Promise<ListImpoundProcessResult> {
     const queue = parseOptionalQueue(query.queue);
     const status = parseOptionalStatus(query.status);
-    const statuses = queue ? statusesForQueue(queue) : status ? [status] : undefined;
+    // B-LEG-M01-02 (conserto do achado 2): fila + situação combinam por E. Quando os dois vêm, a situação
+    // restringe o conjunto da fila; situação fora do conjunto da fila não casa nada.
+    const statuses = queue ? statusesForQueue(queue).filter((candidate) => status === undefined || candidate === status) : status ? [status] : undefined;
+
+    // B-LEG-M01-02 (conserto do achado 1): a fila de liberados filtra pela DATA DE SAÍDA (janela padrão de 3 meses);
+    // as demais filas filtram pela entrada. O campo explícito do cliente, quando enviado, prevalece.
+    const periodFieldRaw = query.period_field ?? query.periodField;
+    const periodField = periodFieldRaw !== undefined && String(periodFieldRaw).trim() !== ""
+      ? parsePeriodField(periodFieldRaw)
+      : queue === "released" ? "exit" : "entry";
+
+    let periodStart = parseOptionalDate(query.period_start ?? query.periodStart, "periodStart");
+    const periodEnd = parseOptionalDate(query.period_end ?? query.periodEnd, "periodEnd");
+    if (queue === "released" && periodField === "exit" && periodStart === undefined && periodEnd === undefined) {
+      const threeMonthsAgo = new Date();
+      threeMonthsAgo.setUTCMonth(threeMonthsAgo.getUTCMonth() - 3);
+      periodStart = threeMonthsAgo;
+    }
+
     return this.repository.listProcesses({
       tenantId: actor.tenantId,
       statuses,
@@ -89,9 +107,9 @@ export class ImpoundService {
       plate: parsePlate(query.plate ?? query.vehicle_plate),
       search: parseSearch(query.search ?? query.q),
       authority: optionalString(query.authority ?? query.origin_authority),
-      periodStart: parseOptionalDate(query.period_start ?? query.periodStart, "periodStart"),
-      periodEnd: parseOptionalDate(query.period_end ?? query.periodEnd, "periodEnd"),
-      periodField: parsePeriodField(query.period_field ?? query.periodField),
+      periodStart,
+      periodEnd,
+      periodField,
       limit: parseLimit(query.limit),
       offset: parseOffset(query.offset),
     });

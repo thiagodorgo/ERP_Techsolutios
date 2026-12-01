@@ -52,6 +52,21 @@ if (!connectionString) {
     }
   });
 
+  test("listProcesses (prisma): busca sem hífen acha placa gravada com hífen", async () => {
+    const { client, repo } = await bootstrap(connectionString);
+    const a = await seedTenant(client, uniq());
+    try {
+      await seedProcess(client, a, { plate: "ABC-1D23", authority: "Autoridade A" });
+
+      const found = await repo.listProcesses({ tenantId: a.tenantId, search: "ABC1D23", limit: 20, offset: 0 });
+      assert.equal(found.total, 1, "busca pela grafia normalizada acha a placa gravada com hífen");
+      assert.equal(found.items[0].vehiclePlate, "ABC-1D23");
+    } finally {
+      await teardown(client, a.tenantId);
+      await client.$disconnect();
+    }
+  });
+
   test("listProcesses (prisma): busca global casa autoridade solicitante", async () => {
     const { client, repo } = await bootstrap(connectionString);
     const a = await seedTenant(client, uniq());

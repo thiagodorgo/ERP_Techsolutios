@@ -124,6 +124,9 @@ export class InMemoryImpoundRepository implements ImpoundRepository {
   private readonly photos: StoredInspectionPhoto[] = [];
   private readonly profileRequiredSets = new Map<string, readonly string[] | null>();
   private readonly dailySuspensions: DailySuspensionRecord[] = [];
+  // B-LEG-M01-02 (conserto do achado 1) — data de saída por processo para o filtro de período "exit". Test-only:
+  // em produção a data nasce em impound_releases.released_at (consumação da liberação, bloco 06).
+  private readonly releaseDates = new Map<string, Date>();
 
   // yardRepository OPCIONAL: habilita a alocação atômica cross-módulo (I1). Em memória a "atomicidade" é
   // single-thread; a corrida/rollback REAL (1 tx Postgres) roda no teste DB-gated.
@@ -239,7 +242,7 @@ export class InMemoryImpoundRepository implements ImpoundRepository {
       .filter((process) => input.plate === undefined || (process.vehiclePlate ?? "").toUpperCase() === input.plate.toUpperCase())
       .filter((process) => search === undefined || matchesSearch(process, search))
       .filter((process) => authority === undefined || (process.originAuthority ?? "").toLowerCase().includes(authority))
-      .filter((process) => matchesPeriod(process, input))
+      .filter((process) => matchesPeriod(process, input, this.releaseDates.get(process.id)))
       .sort((left, right) => right.createdAt.getTime() - left.createdAt.getTime());
     return {
       items: filtered.slice(input.offset, input.offset + input.limit),
@@ -637,6 +640,11 @@ export class InMemoryImpoundRepository implements ImpoundRepository {
     this.processes.set(process.id, process);
   }
 
+  // B-LEG-M01-02 (conserto do achado 1) — test-only: data de saída do processo (espelha impound_releases.released_at).
+  seedReleaseForTests(processId: string, releasedAt: Date): void {
+    this.releaseDates.set(processId, releasedAt);
+  }
+
   async findProfileRequiredSets(tenantId: string, profileId: string): Promise<readonly string[] | null> {
     return this.profileRequiredSets.get(`${tenantId}:${profileId}`) ?? null;
   }
@@ -649,6 +657,7 @@ export class InMemoryImpoundRepository implements ImpoundRepository {
     this.photos.length = 0;
     this.profileRequiredSets.clear();
     this.dailySuspensions.length = 0;
+    this.releaseDates.clear();
   }
 
   getAuditAnchorsForTests(): readonly CustodyAuditAnchor[] {
@@ -736,14 +745,14 @@ function matchesSearch(process: ImpoundProcess, search: string): boolean {
   return false;
 }
 
-// Filtro de período. "entry" filtra entered_at (inclusive; periodEnd = fim do dia UTC — aceite 009, dia 15
-// incluso). "exit" depende da data de saída (liberação, bloco 06) e ainda não filtra: ver diário.
-function matchesPeriod(process: ImpoundProcess, input: ListImpoundProcessInput): boolean {
-  if ((input.periodField ?? "entry") !== "entry") return true;
-  const value = process.enteredAt;
-  if (value === undefined) {
-    return input.periodStart === undefined && input.periodEnd === undefined;
-  }
+// Filtro de período. "entry" filtra entered_at; "exit" filtra a data de saída (impound_releases.released_at,
+// consumação da liberação — bloco 06). periodEnd = fim do dia UTC (inclusive) — aceite 009, dia 15 incluso.
+// Sem data (e.g. liberado sem release de saída) e com intervalo pedido, o processo NÃO casa: nunca se inventa data.
+function matchesPeriod(process: ImpoundProcess, input: ListImpoundProcessInput, releasedAt?: Date): boolean {
+  if (input.periodStart === undefined && input.periodEnd === undefined) return true;
+  const field = input.periodField ?? "entry";
+  const value = field === "exit" ? releasedAt : process.enteredAt;
+  if (value === undefined) return false;
   if (input.periodStart !== undefined && value.getTime() < input.periodStart.getTime()) return false;
   if (input.periodEnd !== undefined && value.getTime() > endOfDayUtc(input.periodEnd).getTime()) return false;
   return true;

@@ -5,7 +5,7 @@ import { Link } from "react-router-dom";
 
 import { DEFAULT_PAGE_SIZE, DenseListPagination, DenseTable, PAGE_SIZE_OPTIONS, sortItems } from "../../../../components/dense-list";
 import type { DenseColumn, DenseListSort } from "../../../../components/dense-list";
-import { Alert, Button, Card, EmptyState, SearchBar, Select, Skeleton } from "../../../../components/ui";
+import { Alert, Button, Card, EmptyState, Input, SearchBar, Select, Skeleton } from "../../../../components/ui";
 import { useAutoRefresh } from "../../../../hooks/useAutoRefresh";
 import { useAuth } from "../../../../providers/AuthProvider";
 import { usePermissions } from "../../../../providers/PermissionProvider";
@@ -34,6 +34,9 @@ export function ProcessosPage() {
   const [queueFilter, setQueueFilter] = useState<ImpoundQueueFilter>("all");
   const [statusFilter, setStatusFilter] = useState<ProcessStatusFilter>("all");
   const [yardFilter, setYardFilter] = useState("");
+  const [authorityFilter, setAuthorityFilter] = useState("");
+  const [periodStart, setPeriodStart] = useState("");
+  const [periodEnd, setPeriodEnd] = useState("");
   const [modalOpen, setModalOpen] = useState(false);
   const [sort, setSort] = useState<DenseListSort | null>({ key: "enteredAt", dir: "desc" });
   const [page, setPage] = useState(1);
@@ -42,12 +45,12 @@ export function ProcessosPage() {
   // Filtro novo trocado → volta para a primeira página (o servidor é a fonte da página).
   useEffect(() => {
     setPage(1);
-  }, [serverSearch, queueFilter, statusFilter, yardFilter]);
+  }, [serverSearch, queueFilter, statusFilter, yardFilter, authorityFilter, periodStart, periodEnd]);
 
   // B-LEG-M01-02 — filtros e PAGINAÇÃO vão para o servidor (busca multi-campo, fila, situação, pátio, offset/limit).
   const filters = useMemo<ProcessesFilters>(
-    () => ({ status: statusFilter, yardId: yardFilter, plate: "", queue: queueFilter, search: serverSearch, limit: pageSize, offset: (page - 1) * pageSize }),
-    [statusFilter, yardFilter, queueFilter, serverSearch, page, pageSize],
+    () => ({ status: statusFilter, yardId: yardFilter, plate: "", queue: queueFilter, search: serverSearch, authority: authorityFilter, periodStart, periodEnd, limit: pageSize, offset: (page - 1) * pageSize }),
+    [statusFilter, yardFilter, queueFilter, serverSearch, authorityFilter, periodStart, periodEnd, page, pageSize],
   );
   const { items, pagination, loading, error, refresh } = useProcesses(filters);
   useAutoRefresh(refresh, { enabled: Boolean(activeContext) });
@@ -172,7 +175,7 @@ export function ProcessosPage() {
   const pageStart = pagination.total === 0 ? 0 : (page - 1) * pageSize + 1;
   const pageEnd = Math.min(page * pageSize, pagination.total);
 
-  const hasAnyFilter = serverSearch.trim().length > 0 || queueFilter !== "all" || statusFilter !== "all" || yardFilter.length > 0;
+  const hasAnyFilter = serverSearch.trim().length > 0 || queueFilter !== "all" || statusFilter !== "all" || yardFilter.length > 0 || authorityFilter.trim().length > 0 || periodStart.length > 0 || periodEnd.length > 0;
 
   return (
     <section className="page-stack work-orders-page">
@@ -225,7 +228,14 @@ export function ProcessosPage() {
             </option>
           ))}
         </Select>
+        <Input label="Autoridade" value={authorityFilter} onChange={(event) => setAuthorityFilter(event.target.value)} placeholder="Autoridade solicitante" />
+        <Input type="date" label="Período (de)" value={periodStart} onChange={(event) => setPeriodStart(event.target.value)} />
+        <Input type="date" label="Período (até)" value={periodEnd} onChange={(event) => setPeriodEnd(event.target.value)} />
       </div>
+
+      {queueFilter === "released" && !periodStart && !periodEnd ? (
+        <p style={mutedStyle}>A fila Liberados mostra as saídas dos últimos 3 meses por padrão. Informe um período para consultar saídas fora dessa janela.</p>
+      ) : null}
 
       <Card
         title="Processos"

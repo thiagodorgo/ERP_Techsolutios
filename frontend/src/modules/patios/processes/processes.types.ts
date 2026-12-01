@@ -45,8 +45,10 @@ export type SignatureStatus = "SIGNED" | "REFUSED" | "ABSENT";
 export type ProcessListItem = {
   readonly id: string;
   readonly vehiclePlate: string | null;
-  // B-LEG-M01-02 — colunas do velho. Chassi/fabricante/modelo/cor já existem no backend; lacre e docto de
-  // remoção são colunas PREPARADAS (null) — o dado nasce aditivamente nos blocos 01/03/04.
+  // B-LEG-M01-02 — colunas do velho. Chassi/fabricante/modelo/cor já existem no backend. As demais colunas do
+  // plano NÃO são entregues neste bloco (critério adiado): lacre/docto de remoção (01/03/04), proprietário (M08),
+  // UOP/prestador (M09), saída (bloco 06), DF-e e "Ent." (contagem de passagens) — por isso `seal` e
+  // `removalDocumentNumber` ficam null PREPARADOS; os aceites 010 e 045 seguem não-observáveis até os blocos donos.
   readonly vehicleChassis: string | null;
   readonly vehicleBrand: string | null;
   readonly vehicleModel: string | null;

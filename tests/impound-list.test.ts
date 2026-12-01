@@ -52,8 +52,13 @@ test("lista: fila em pátio total do servidor = 180, paginada (aceite 001)", asy
   for (let i = 0; i < 180; i += 1) {
     repo.seedProcessForTests(bareProcess(a.tenantId, { status: "ACTIVE_CUSTODY", vehiclePlate: `PAD${String(i).padStart(4, "0")}` }));
   }
+  // Conserto do achado 1: a fila de liberados tem janela padrão de 3 meses na DATA DE SAÍDA — cada liberado
+  // semeado recebe uma saída recente para continuar contável no total do servidor.
+  const recentRelease = new Date();
   for (let i = 0; i < 5000; i += 1) {
-    repo.seedProcessForTests(bareProcess(a.tenantId, { status: "RELEASED", vehiclePlate: `LIB${String(i).padStart(4, "0")}` }));
+    const process = bareProcess(a.tenantId, { status: "RELEASED", vehiclePlate: `LIB${String(i).padStart(4, "0")}` });
+    repo.seedProcessForTests(process);
+    repo.seedReleaseForTests(process.id, recentRelease);
   }
 
   const page = await service.list(a, { queue: "in_yard" });
@@ -217,7 +222,7 @@ test("validadores: fila e período inválidos rejeitam; período default é entr
 });
 
 // ── contrato do DTO da lista (colunas do velho presentes; preparadas = null) ──────────────────────────────
-test("dto: lista expõe placa, chassi, fabricante, modelo, cor, lacre, docto, situação e entrada", async () => {
+test("dto: lista expõe as colunas entregues; lacre e docto ficam null preparados (deferidos)", async () => {
   const service = setup();
   const a = actor();
   const repo = getMemoryImpoundRepositoryForTests();
@@ -246,4 +251,56 @@ test("dto: lista expõe placa, chassi, fabricante, modelo, cor, lacre, docto, si
   // Colunas preparadas: dado nasce aditivamente nos blocos 01/03/04 — null até lá.
   assert.equal(item.seal, null);
   assert.equal(item.removalDocumentNumber, null);
+});
+
+// ── achado 2 (conferência): combinar fila + situação aplica os DOIS filtros (E lógico) ─────────────────────
+test("lista: combinar fila e situação aplica os dois filtros (E, não precedência da fila)", async () => {
+  const service = setup();
+  const a = actor();
+  const repo = getMemoryImpoundRepositoryForTests();
+
+  repo.seedProcessForTests(bareProcess(a.tenantId, { status: "ACTIVE_CUSTODY", vehiclePlate: "ABC1A01" }));
+  repo.seedProcessForTests(bareProcess(a.tenantId, { status: "JUDICIAL_HOLD", vehiclePlate: "ABC1B02" }));
+
+  const list = await service.list(a, { queue: "in_yard", status: "JUDICIAL_HOLD" });
+  assert.equal(list.total, 1, "fila + situação combinam por E: só o JUDICIAL_HOLD");
+  assert.equal(list.items[0].status, "JUDICIAL_HOLD");
+});
+
+// ── achado 1 (conferência): filtro de período usa SAÍDA nas filas de saída ────────────────────────────────
+test("lista: período de saída filtra pela data de saída, não pela entrada (aceite 009)", async () => {
+  const service = setup();
+  const a = actor();
+  const repo = getMemoryImpoundRepositoryForTests();
+
+  const oldExit = bareProcess(a.tenantId, { status: "RELEASED", enteredAt: new Date("2020-01-01T00:00:00Z"), vehiclePlate: "OLD0001" });
+  repo.seedProcessForTests(oldExit);
+  repo.seedReleaseForTests(oldExit.id, new Date("2020-02-01T00:00:00Z"));
+
+  const inRange = bareProcess(a.tenantId, { status: "RELEASED", enteredAt: new Date("2020-01-01T00:00:00Z"), vehiclePlate: "NEW0001" });
+  repo.seedProcessForTests(inRange);
+  repo.seedReleaseForTests(inRange.id, new Date("2026-01-15T12:00:00Z"));
+
+  const result = await service.list(a, { queue: "released", period_start: "2026-01-01", period_end: "2026-01-31" });
+  assert.equal(result.total, 1, "só o liberado cuja SAÍDA cai em janeiro/2026");
+  assert.equal(result.items[0].vehiclePlate, "NEW0001");
+});
+
+// ── achado 1 (conferência): fila de liberados aplica janela padrão de 3 meses na saída ────────────────────
+test("lista: fila de liberados aplica janela padrão de 3 meses na data de saída", async () => {
+  const service = setup();
+  const a = actor();
+  const repo = getMemoryImpoundRepositoryForTests();
+
+  const recent = bareProcess(a.tenantId, { status: "RELEASED", vehiclePlate: "REC0001" });
+  repo.seedProcessForTests(recent);
+  repo.seedReleaseForTests(recent.id, new Date());
+
+  const old = bareProcess(a.tenantId, { status: "RELEASED", vehiclePlate: "OLD0001" });
+  repo.seedProcessForTests(old);
+  repo.seedReleaseForTests(old.id, new Date("2020-01-01T00:00:00Z"));
+
+  const result = await service.list(a, { queue: "released" });
+  assert.equal(result.total, 1, "sem período, liberados = saída nos últimos 3 meses");
+  assert.equal(result.items[0].vehiclePlate, "REC0001");
 });
