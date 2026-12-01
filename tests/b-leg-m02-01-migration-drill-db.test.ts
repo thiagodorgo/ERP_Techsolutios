@@ -18,7 +18,7 @@ if (!process.env.DATABASE_URL) {
             AND column_name='vehicle_inspection_type') AS axis_column,
         (SELECT count(*)::int FROM pg_indexes
           WHERE tablename='checklist_applicability_rules'
-            AND indexname='checklist_applicability_rules_tenant_id_vehicle_inspection_type_role_idx') AS axis_index,
+            AND indexname='checklist_applicability_rules_vehicle_inspection_role_idx') AS axis_index,
         (SELECT pg_get_constraintdef(oid) FROM pg_constraint
           WHERE conname='checklist_runs_role_chk') AS run_role_check,
         (SELECT pg_get_constraintdef(oid) FROM pg_constraint
