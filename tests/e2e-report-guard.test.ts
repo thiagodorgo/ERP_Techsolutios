@@ -1,9 +1,11 @@
 import assert from "node:assert/strict";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, relative, sep } from "node:path";
 import { spawnSync } from "node:child_process";
 import { after, test } from "node:test";
+
+import { enumerarDisco } from "../scripts/e2e-guard-regras.mjs";
 
 type Json = Record<string, unknown>;
 
@@ -11,13 +13,11 @@ const root = process.cwd();
 const scratch = mkdtempSync(join(tmpdir(), "e2e-report-guard-"));
 after(() => rmSync(scratch, { recursive: true, force: true }));
 
+// O que existe no disco, pela MESMA regra do guarda (enumerarDisco): o preparo primeiro, depois cada spec. Com mais de
+// um spec (B-LEG-M01-02 trouxe tests/e2e/processos-lista.spec.ts), o relatório válido tem de cobrir todos.
 function declarations(): Array<{ project: string; file: string; title: string }> {
-  const source = readFileSync(join(root, "tests", "e2e", "critical-flows.spec.ts"), "utf8");
-  const titles = [...source.matchAll(/^[ \t]*test\(\s*(["'`])((?:\\.|(?!\1).)*)\1\s*,/gm)].map((match) => match[2]);
-  return [
-    { project: "preparo", file: "apoio/preparo.setup.ts", title: "prepara sessao do administrador demo" },
-    ...titles.map((title) => ({ project: "chromium", file: "critical-flows.spec.ts", title })),
-  ];
+  const items = (enumerarDisco() as Array<{ projeto: string; arquivo: string; titulo: string }>).map((item) => ({ project: item.projeto, file: item.arquivo, title: item.titulo }));
+  return [...items.filter((item) => item.project === "preparo"), ...items.filter((item) => item.project !== "preparo")];
 }
 
 function validReport(): Json {
@@ -66,7 +66,7 @@ function clone<T>(value: T): T {
 test("G1-G11: relatório completo e exato fica verde", () => {
   const result = run(validReport());
   assert.equal(result.status, 0, `${result.stdout}\n${result.stderr}`);
-  assert.match(result.stdout, /suite preparo=1 chromium=13 expected=14 unexpected=0 flaky=0 skipped=0/);
+  assert.match(result.stdout, /suite preparo=1 chromium=15 expected=16 unexpected=0 flaky=0 skipped=0/);
 });
 
 // Conserto do A3 da pré-revisão do #575: cada caso exige a linha VERMELHO da PRÓPRIA regra, e não só "alguma" linha.
@@ -75,13 +75,13 @@ test("G1-G11: relatório completo e exato fica verde", () => {
 const VERMELHO = "e2e-guard: VERMELHO — ";
 for (const [name, mutate, expected] of [
   ["G1 erros globais", (report: Json) => { (report.errors as unknown[]).push({ message: "boom" }); }, [/G1: erros globais no relatório: 1 /]],
-  ["G2 teste ausente", (report: Json) => { (report.suites as unknown[]).pop(); (report.stats as Json).expected = 13; }, [/G2: projeto chromium: esperado=13 no_disco=13 rodou=12/]],
-  ["G3 teste repetido", (report: Json) => { (report.suites as unknown[]).push(clone((report.suites as unknown[])[1])); (report.stats as Json).expected = 15; }, [/G3: teste repetido no relatório/]],
+  ["G2 teste ausente", (report: Json) => { (report.suites as unknown[]).pop(); (report.stats as Json).expected = 15; }, [/G2: projeto chromium: esperado=15 no_disco=15 rodou=14/]],
+  ["G3 teste repetido", (report: Json) => { (report.suites as unknown[]).push(clone((report.suites as unknown[])[1])); (report.stats as Json).expected = 17; }, [/G3: teste repetido no relatório/]],
   ["G3 título trocado", (report: Json) => { ((report.suites as Json[])[1].specs as Json[])[0].title = "titulo-que-nao-existe-no-disco"; }, [/G3: declarado e NÃO rodou \(filtrado\?\): chromium › critical-flows\.spec\.ts › /, /G3: rodou e não está na enumeração do disco: chromium › critical-flows\.spec\.ts › titulo-que-nao-existe-no-disco/]],
   ["G4 projeto estranho", (report: Json) => { (((report.suites as Json[])[1].specs as Json[])[0].tests as Json[])[0].projectName = "estranho"; }, [/G4: projeto fora do número preso: estranho/]],
   ["G5 expectedStatus mascarado", (report: Json) => { (((report.suites as Json[])[1].specs as Json[])[0].tests as Json[])[0].expectedStatus = "failed"; }, [/G5: expectedStatus=failed em chromium/]],
   ["G6 anotação proibida", (report: Json) => { ((((report.suites as Json[])[1].specs as Json[])[0].tests as Json[])[0].annotations as unknown[]).push({ type: "slow" }); }, [/G6: anotação proibida "slow" em chromium/]],
-  ["G7 agregado mentiroso", (report: Json) => { (report.stats as Json).skipped = 1; }, [/G7: stats expected=14 \(devido 14\) unexpected=0 flaky=0 skipped=1/]],
+  ["G7 agregado mentiroso", (report: Json) => { (report.stats as Json).skipped = 1; }, [/G7: stats expected=16 \(devido 16\) unexpected=0 flaky=0 skipped=1/]],
   ["G8 shard", (report: Json) => { (report.config as Json).shard = { current: 1, total: 2 }; }, [/G8: shard ligado/]],
   ["G8 timeout do teste", (report: Json) => { (((report.suites as Json[])[1].specs as Json[])[0].tests as Json[])[0].timeout = 45_001; }, [/G8: timeout=45001 no teste chromium/]],
   ["G9 orçamento de login", (report: Json) => { const testItem = (((report.suites as Json[])[1].specs as Json[])[0].tests as Json[])[0]; (testItem.results as Json[])[0].annotations = Array.from({ length: 6 }, () => ({ type: "e2e-login", description: "admin.demo@example.com" })); }, [/G9: orçamento de login estourado: 6 logins pela tela de admin\.demo@example\.com/]],

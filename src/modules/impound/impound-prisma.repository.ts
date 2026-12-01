@@ -1,5 +1,6 @@
 import type { Prisma, PrismaClient } from "@prisma/client";
 
+import { endOfBusinessDay } from "../../config/business-time.js";
 import { setTenantRlsContext, withTenantRls } from "../../database/rls.js";
 import { normalizePlateKey } from "../portal-shared/portal-crypto.js";
 import { PrismaVehicleIdentityRepository } from "../vehicle-identities/vehicle-identity-prisma.repository.js";
@@ -37,6 +38,7 @@ import type {
   CustodyEventDraft,
   CustodyEventType,
   ImpoundProcess,
+  ImpoundProcessListRow,
   ImpoundStatus,
   ListImpoundProcessInput,
   ListImpoundProcessResult,
@@ -248,10 +250,58 @@ export class PrismaImpoundRepository implements ImpoundRepository {
   async listProcesses(input: ListImpoundProcessInput): Promise<ListImpoundProcessResult> {
     const where = buildWhere(input);
     const [items, total] = await Promise.all([
-      this.client.impoundProcess.findMany({ where, orderBy: [{ created_at: "desc" }], take: input.limit, skip: input.offset }),
+      this.client.impoundProcess.findMany({ where, orderBy: buildOrderBy(input), take: input.limit, skip: input.offset }),
       this.client.impoundProcess.count({ where }),
     ]);
-    return { items: items.map(mapProcess), total, limit: input.limit, offset: input.offset };
+    const processes = items.map(mapProcess);
+    if (!input.includeListColumns || processes.length === 0) {
+      return { items: processes, total, limit: input.limit, offset: input.offset };
+    }
+    const [releasedAtById, entryCountByIdentity] = await Promise.all([
+      this.latestReleasedAt(input.tenantId, processes.map((process) => process.id)),
+      this.entryCountsByIdentity(input.tenantId, processes),
+    ]);
+    const rows: ImpoundProcessListRow[] = processes.map((process) => {
+      const releasedAt = releasedAtById.get(process.id);
+      return {
+        ...process,
+        entryCount: process.identityId === undefined ? 1 : entryCountByIdentity.get(process.identityId) ?? 1,
+        ...(releasedAt !== undefined ? { releasedAt } : {}),
+      };
+    });
+    return { items: rows, total, limit: input.limit, offset: input.offset };
+  }
+
+  // B-LEG-M01-02 — coluna "Saída": a última released_at consumada de cada processo da página (tenant-first).
+  private async latestReleasedAt(tenantId: string, processIds: readonly string[]): Promise<Map<string, Date>> {
+    const groups = await this.client.impoundRelease.groupBy({
+      by: ["process_id"],
+      where: { tenant_id: tenantId, process_id: { in: [...processIds] }, released_at: { not: null } },
+      _max: { released_at: true },
+    });
+    const result = new Map<string, Date>();
+    for (const group of groups) {
+      if (group._max.released_at) result.set(group.process_id, group._max.released_at);
+    }
+    return result;
+  }
+
+  // B-LEG-M01-02 — coluna "Ent.": quantos processos da MESMA organização têm a mesma identidade de veículo — a mesma
+  // ligação do Histórico de Custódias do dossiê (impound.custody-history-prisma.repository.ts). Só as identidades da
+  // página entram; identity_id é usado só aqui, nunca sai no DTO.
+  private async entryCountsByIdentity(tenantId: string, processes: readonly ImpoundProcess[]): Promise<Map<string, number>> {
+    const identityIds = [...new Set(processes.map((process) => process.identityId).filter((id): id is string => id !== undefined))];
+    const result = new Map<string, number>();
+    if (identityIds.length === 0) return result;
+    const groups = await this.client.impoundProcess.groupBy({
+      by: ["identity_id"],
+      where: { tenant_id: tenantId, identity_id: { in: identityIds } },
+      _count: { _all: true },
+    });
+    for (const group of groups) {
+      if (group.identity_id) result.set(group.identity_id, group._count._all);
+    }
+    return result;
   }
 
   async findProcessById(tenantId: string, processId: string): Promise<ImpoundProcess | undefined> {
@@ -946,13 +996,92 @@ export async function createPrismaImpoundRepository(): Promise<RlsPrismaImpoundR
 }
 
 function buildWhere(input: ListImpoundProcessInput): Prisma.ImpoundProcessWhereInput {
+  const search = input.search?.trim();
+  const normalizedPlate = search ? normalizePlateKey(search) : undefined;
+  const periodWhere = buildPeriodWhere(input);
+
+  let searchOr: Prisma.ImpoundProcessWhereInput[] | undefined;
+  if (search) {
+    searchOr = [
+      { vehicle_plate: { contains: search, mode: "insensitive" } },
+      { vehicle_chassis: { contains: search, mode: "insensitive" } },
+      { vehicle_renavam: { contains: search, mode: "insensitive" } },
+      { vehicle_brand: { contains: search, mode: "insensitive" } },
+      { vehicle_model: { contains: search, mode: "insensitive" } },
+      { vehicle_color: { contains: search, mode: "insensitive" } },
+      { origin_authority: { contains: search, mode: "insensitive" } },
+    ];
+    if (normalizedPlate && normalizedPlate !== search) {
+      searchOr.push({ vehicle_plate: { contains: normalizedPlate, mode: "insensitive" } });
+    }
+    // B-LEG-M01-02 (conserto do achado 4): a busca SEM hífen também acha a placa gravada COM hífen (Mercosul
+    // "ABC-1D23"). O repositório de memória normaliza os dois lados; aqui o contains não aplica função na coluna,
+    // então acrescentamos a variante hifenizada da chave normalizada quando ela difere da busca.
+    const hyphenatedPlate = normalizedPlate ? withPlateHyphen(normalizedPlate) : undefined;
+    if (hyphenatedPlate && hyphenatedPlate !== search && hyphenatedPlate !== normalizedPlate) {
+      searchOr.push({ vehicle_plate: { contains: hyphenatedPlate, mode: "insensitive" } });
+    }
+  }
+
   return {
     tenant_id: input.tenantId,
-    ...(input.status !== undefined ? { status: input.status } : {}),
+    ...(input.statuses !== undefined ? { status: { in: [...input.statuses] } } : {}),
     ...(input.yardId !== undefined ? { yard_id: input.yardId } : {}),
     ...(input.profileId !== undefined ? { profile_id: input.profileId } : {}),
     ...(input.plate !== undefined ? { vehicle_plate: input.plate } : {}),
+    ...(input.authority !== undefined ? { origin_authority: { contains: input.authority, mode: "insensitive" } } : {}),
+    ...(searchOr ? { OR: searchOr } : {}),
+    ...(periodWhere ?? {}),
   };
+}
+
+// B-LEG-M01-02 — ordenação de servidor. Sem sort_by, mantém created_at desc (default atual). Com sort_by, ordena
+// pela coluna permitida (allowlist validada no serviço), vazios sempre no fim e desempate por id (página estável).
+function buildOrderBy(input: ListImpoundProcessInput): Prisma.ImpoundProcessOrderByWithRelationInput[] {
+  const tieBreak: Prisma.ImpoundProcessOrderByWithRelationInput = { id: "asc" };
+  if (input.sortBy === undefined) return [{ created_at: "desc" }, tieBreak];
+  const sort = input.sortDir === "asc" ? "asc" : "desc";
+  switch (input.sortBy) {
+    case "entered_at":
+      return [{ entered_at: { sort, nulls: "last" } }, tieBreak];
+    case "vehicle_plate":
+      return [{ vehicle_plate: { sort, nulls: "last" } }, tieBreak];
+    case "vehicle_brand":
+      return [{ vehicle_brand: { sort, nulls: "last" } }, tieBreak];
+    case "vehicle_model":
+      return [{ vehicle_model: { sort, nulls: "last" } }, tieBreak];
+    case "vehicle_color":
+      return [{ vehicle_color: { sort, nulls: "last" } }, tieBreak];
+    case "status":
+      return [{ status: sort }, tieBreak];
+    case "origin_authority":
+      return [{ origin_authority: sort }, tieBreak];
+    case "created_at":
+      return [{ created_at: sort }, tieBreak];
+  }
+}
+
+// B-LEG-M01-02 (conserto do achado 1) — filtro de período. "entry" filtra entered_at; "exit" filtra a data de
+// saída (impound_releases.released_at de uma liberação consumada). periodEnd = fim do dia de negócio (inclusive, aceite
+// 009). Sem intervalo pedido, não filtra (a janela padrão de 3 meses da fila de liberados é aplicada no serviço).
+function buildPeriodWhere(input: ListImpoundProcessInput): Prisma.ImpoundProcessWhereInput | undefined {
+  if (input.periodStart === undefined && input.periodEnd === undefined) return undefined;
+  const range = {
+    ...(input.periodStart !== undefined ? { gte: input.periodStart } : {}),
+    ...(input.periodEnd !== undefined ? { lte: endOfBusinessDay(input.periodEnd) } : {}),
+  };
+  if ((input.periodField ?? "entry") === "exit") {
+    return { releases: { some: { released_at: range } } };
+  }
+  return { entered_at: range };
+}
+
+
+// B-LEG-M01-02 (conserto do achado 4) — variante hifenizada da placa normalizada ("ABC1D23" → "ABC-1D23"),
+// usada só quando o alfanumérico tem exatamente 7 caracteres (padrão Brasil antigo e Mercosul).
+function withPlateHyphen(plate: string): string | undefined {
+  if (!/^[A-Z0-9]{7}$/.test(plate)) return undefined;
+  return `${plate.slice(0, 3)}-${plate.slice(3)}`;
 }
 
 type ProcessRecord = {
@@ -987,6 +1116,7 @@ type ProcessRecord = {
   readonly incident_report_number: string | null;
   readonly legal_basis: string | null;
   readonly service_order_id: string | null;
+  readonly identity_id?: string | null;
   readonly custody_seq_head: number;
   readonly custody_hash_head: string | null;
   readonly created_by: string | null;
@@ -1030,6 +1160,7 @@ function mapProcess(record: ProcessRecord): ImpoundProcess {
     incidentReportNumber: record.incident_report_number ?? undefined,
     legalBasis: record.legal_basis ?? undefined,
     serviceOrderId: record.service_order_id ?? undefined,
+    ...(record.identity_id ? { identityId: record.identity_id } : {}),
     custodySeqHead: record.custody_seq_head,
     custodyHashHead: record.custody_hash_head ?? undefined,
     createdBy: record.created_by ?? undefined,

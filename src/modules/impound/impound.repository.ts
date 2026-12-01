@@ -1,5 +1,7 @@
 import { randomUUID } from "node:crypto";
 
+import { endOfBusinessDay } from "../../config/business-time.js";
+import { normalizePlateKey } from "../portal-shared/portal-crypto.js";
 import type { YardRepository } from "../yard/yard.repository.js";
 import { computeEventHash, genesisHash, type CrossAnchor } from "./impound.hashchain.js";
 import type {
@@ -21,6 +23,7 @@ import type {
   CustodyEvent,
   CustodyEventDraft,
   ImpoundProcess,
+  ImpoundProcessListRow,
   ListImpoundProcessInput,
   ListImpoundProcessResult,
   MoveSpotAtomicInput,
@@ -135,6 +138,9 @@ export class InMemoryImpoundRepository implements ImpoundRepository {
   private readonly photos: StoredInspectionPhoto[] = [];
   private readonly profileRequiredSets = new Map<string, readonly string[] | null>();
   private readonly dailySuspensions: DailySuspensionRecord[] = [];
+  // B-LEG-M01-02 (conserto do achado 1) — data de saída por processo para o filtro de período "exit". Test-only:
+  // em produção a data nasce em impound_releases.released_at (consumação da liberação, bloco 06).
+  private readonly releaseDates = new Map<string, Date>();
 
   // yardRepository OPCIONAL: habilita a alocação atômica cross-módulo (I1). Em memória a "atomicidade" é
   // single-thread; a corrida/rollback REAL (1 tx Postgres) roda no teste DB-gated.
@@ -240,19 +246,36 @@ export class InMemoryImpoundRepository implements ImpoundRepository {
   }
 
   async listProcesses(input: ListImpoundProcessInput): Promise<ListImpoundProcessResult> {
+    const search = input.search?.trim().toLowerCase();
+    const authority = input.authority?.trim().toLowerCase();
     const filtered = [...this.processes.values()]
       .filter((process) => process.tenantId === input.tenantId)
-      .filter((process) => input.status === undefined || process.status === input.status)
+      .filter((process) => input.statuses === undefined || (input.statuses as readonly string[]).includes(process.status))
       .filter((process) => input.yardId === undefined || process.yardId === input.yardId)
       .filter((process) => input.profileId === undefined || process.profileId === input.profileId)
       .filter((process) => input.plate === undefined || (process.vehiclePlate ?? "").toUpperCase() === input.plate.toUpperCase())
-      .sort((left, right) => right.createdAt.getTime() - left.createdAt.getTime());
+      .filter((process) => search === undefined || matchesSearch(process, search))
+      .filter((process) => authority === undefined || (process.originAuthority ?? "").toLowerCase().includes(authority))
+      .filter((process) => matchesPeriod(process, input, this.releaseDates.get(process.id)));
+    const sorted = sortProcesses(filtered, input);
+    const page = sorted.slice(input.offset, input.offset + input.limit);
     return {
-      items: filtered.slice(input.offset, input.offset + input.limit),
-      total: filtered.length,
+      items: input.includeListColumns ? page.map((process) => this.withListColumns(process)) : page,
+      total: sorted.length,
       limit: input.limit,
       offset: input.offset,
     };
+  }
+
+  // B-LEG-M01-02 — "Saída" (data de saída consumada) e "Ent." (passagens da mesma identidade de veículo na
+  // organização; sem identidade = 1). Espelha o repositório Prisma.
+  private withListColumns(process: ImpoundProcess): ImpoundProcessListRow {
+    const identityId = process.identityId;
+    const entryCount = identityId === undefined
+      ? 1
+      : [...this.processes.values()].filter((other) => other.tenantId === process.tenantId && other.identityId === identityId).length;
+    const releasedAt = this.releaseDates.get(process.id);
+    return { ...process, entryCount, ...(releasedAt !== undefined ? { releasedAt } : {}) };
   }
 
   async findProcessById(tenantId: string, processId: string): Promise<ImpoundProcess | undefined> {
@@ -720,6 +743,17 @@ export class InMemoryImpoundRepository implements ImpoundRepository {
     this.profileRequiredSets.set(`${tenantId}:${profileId}`, sets);
   }
 
+  // B-LEG-M01-02 — test-only: insere um processo ARBITRÁRIO (status/enteredAt/createdAt) para exercitar a
+  // listagem de servidor (total, paginação, filtros, busca) sem dirigir a FSM inteira. Não é superfície de produto.
+  seedProcessForTests(process: ImpoundProcess): void {
+    this.processes.set(process.id, process);
+  }
+
+  // B-LEG-M01-02 (conserto do achado 1) — test-only: data de saída do processo (espelha impound_releases.released_at).
+  seedReleaseForTests(processId: string, releasedAt: Date): void {
+    this.releaseDates.set(processId, releasedAt);
+  }
+
   async findProfileRequiredSets(tenantId: string, profileId: string): Promise<readonly string[] | null> {
     return this.profileRequiredSets.get(`${tenantId}:${profileId}`) ?? null;
   }
@@ -732,6 +766,7 @@ export class InMemoryImpoundRepository implements ImpoundRepository {
     this.photos.length = 0;
     this.profileRequiredSets.clear();
     this.dailySuspensions.length = 0;
+    this.releaseDates.clear();
   }
 
   getAuditAnchorsForTests(): readonly CustodyAuditAnchor[] {
@@ -794,3 +829,83 @@ type DailySuspensionRecord = {
   readonly endedAt?: Date;
   readonly reason: string;
 };
+
+// B-LEG-M01-02 — busca de servidor multi-campo (placa normalizada, chassi, RENAVAM, fabricante, modelo, cor,
+// autoridade solicitante). A autoridade entra para preservar a regressão da tela (a busca global do velho casa
+// placa OU autoridade).
+// Dependências futuras (docto de remoção bloco 03, proprietário M08) entram aqui quando os campos existirem.
+function matchesSearch(process: ImpoundProcess, search: string): boolean {
+  const fields = [
+    process.vehiclePlate,
+    process.vehicleChassis,
+    process.vehicleRenavam,
+    process.vehicleBrand,
+    process.vehicleModel,
+    process.vehicleColor,
+    process.originAuthority,
+  ];
+  if (fields.some((value) => value !== undefined && value.toLowerCase().includes(search))) return true;
+
+  // Placa normalizada (Mercosul com/sem hífen): a busca "ZZZ-9Z99" tem de achar "ZZZ9Z99" gravada, e vice-versa.
+  const normalizedSearch = normalizePlateKey(search);
+  if (normalizedSearch.length > 0 && process.vehiclePlate !== undefined) {
+    return normalizePlateKey(process.vehiclePlate).includes(normalizedSearch);
+  }
+  return false;
+}
+
+// Filtro de período. "entry" filtra entered_at; "exit" filtra a data de saída (impound_releases.released_at,
+// consumação da liberação — bloco 06). periodEnd = fim do dia de negócio (inclusive) — aceite 009, dia 15 incluso.
+// Sem data (e.g. liberado sem release de saída) e com intervalo pedido, o processo NÃO casa: nunca se inventa data.
+function matchesPeriod(process: ImpoundProcess, input: ListImpoundProcessInput, releasedAt?: Date): boolean {
+  if (input.periodStart === undefined && input.periodEnd === undefined) return true;
+  const field = input.periodField ?? "entry";
+  const value = field === "exit" ? releasedAt : process.enteredAt;
+  if (value === undefined) return false;
+  if (input.periodStart !== undefined && value.getTime() < input.periodStart.getTime()) return false;
+  if (input.periodEnd !== undefined && value.getTime() > endOfBusinessDay(input.periodEnd).getTime()) return false;
+  return true;
+}
+
+// Ordenação de servidor (B-LEG-M01-02): campo da allowlist mapeado para o processo; valores vazios ao fim,
+// independente da direção (o Prisma usa nulls: "last"); desempate por id, como no Prisma.
+function sortProcesses(items: readonly ImpoundProcess[], input: ListImpoundProcessInput): ImpoundProcess[] {
+  const copy = [...items];
+  const field = input.sortBy;
+  const byId = (left: ImpoundProcess, right: ImpoundProcess) => (left.id < right.id ? -1 : left.id > right.id ? 1 : 0);
+  if (field === undefined) {
+    return copy.sort((left, right) => right.createdAt.getTime() - left.createdAt.getTime() || byId(left, right));
+  }
+  const direction = input.sortDir === "asc" ? 1 : -1;
+  const accessor = (process: ImpoundProcess): string | number | undefined => {
+    switch (field) {
+      case "entered_at":
+        return process.enteredAt?.getTime();
+      case "vehicle_plate":
+        return process.vehiclePlate;
+      case "vehicle_brand":
+        return process.vehicleBrand;
+      case "vehicle_model":
+        return process.vehicleModel;
+      case "vehicle_color":
+        return process.vehicleColor;
+      case "status":
+        return process.status;
+      case "origin_authority":
+        return process.originAuthority;
+      case "created_at":
+        return process.createdAt.getTime();
+    }
+  };
+  return copy.sort((left, right) => {
+    const a = accessor(left);
+    const b = accessor(right);
+    const aEmpty = a === undefined || a === "";
+    const bEmpty = b === undefined || b === "";
+    if (aEmpty && bEmpty) return byId(left, right);
+    if (aEmpty) return 1;
+    if (bEmpty) return -1;
+    const compared = typeof a === "number" && typeof b === "number" ? a - b : String(a).localeCompare(String(b), "pt-BR", { sensitivity: "base", numeric: true });
+    return direction * compared || byId(left, right);
+  });
+}

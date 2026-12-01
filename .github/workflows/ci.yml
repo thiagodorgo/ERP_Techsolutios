@@ -472,6 +472,10 @@ jobs:
           # acrescenta 'invalidated' à regra attachments_status_check. Medido 3x em cluster descartável (4 casos, 0 pulo).
           SUITES="$SUITES tests/impound-photo-invalidation-db.test.ts"
           SUITES="$SUITES tests/impound-photo-invalidation-migration-drill-db.test.ts"
+          # B-LEG-M01-02 (conserto do VOLTA do PR #670) — a consulta PRISMA nova de listagem (busca multi-campo,
+          # fila, período, paginação e isolamento por tenant) só tinha cobertura em memória. Regra
+          # D-DONO-1611-SUITES-REGRA-FIXA: acréscimo no fim da lista.
+          SUITES="$SUITES tests/impound-list-db.test.ts"
           node --test --import tsx $SUITES 2>&1 | tee postgres-subset.tap
 
       - name: Route HC1b latency suite alone
