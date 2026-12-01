@@ -101,6 +101,9 @@ export type ImpoundProcess = {
   readonly incidentReportNumber?: string;
   readonly legalBasis?: string;
   readonly serviceOrderId?: string;
+  // Identidade do veículo (third_party_vehicle_identities) — interna: agrupa as passagens ("Ent." e o Histórico de
+  // Custódias do dossiê). NUNCA sai em DTO (§allowlist).
+  readonly identityId?: string;
   readonly custodySeqHead: number;
   readonly custodyHashHead?: string;
   readonly createdBy?: string;
@@ -180,8 +183,23 @@ export type UpdateImpoundProcessInput = {
 export const IMPOUND_QUEUES = ["in_yard", "released"] as const;
 export type ImpoundQueue = (typeof IMPOUND_QUEUES)[number];
 
+// B-LEG-M01-02 — ordenação de servidor. Campos ordenáveis = colunas que mapeiam direto para impound_processes
+// (allowlist: nada fora desta lista chega ao ORDER BY). Desempate sempre por id, para a página não oscilar.
+export const IMPOUND_SORT_FIELDS = [
+  "entered_at",
+  "vehicle_plate",
+  "vehicle_brand",
+  "vehicle_model",
+  "vehicle_color",
+  "status",
+  "origin_authority",
+  "created_at",
+] as const;
+export type ImpoundSortField = (typeof IMPOUND_SORT_FIELDS)[number];
+export type ImpoundSortDir = "asc" | "desc";
+
 // Filtro de período: "entry" usa a data de entrada (default, filas de pátio); "exit" usa a data de saída
-// (filas de saída — a data de saída nasce com a liberação, bloco 06; ver diário do B-LEG-M01-02).
+// (impound_releases.released_at). As datas são DIAS DE NEGÓCIO de São Paulo (src/config/business-time.ts).
 export const IMPOUND_PERIOD_FIELDS = ["entry", "exit"] as const;
 export type ImpoundPeriodField = (typeof IMPOUND_PERIOD_FIELDS)[number];
 
@@ -200,12 +218,26 @@ export type ListImpoundProcessInput = {
   readonly periodField?: ImpoundPeriodField;
   // Filtro por autoridade solicitante.
   readonly authority?: string;
+  // Ordenação de servidor (B-LEG-M01-02): campo permitido + direção. Ausente = created_at desc (default).
+  readonly sortBy?: ImpoundSortField;
+  readonly sortDir?: ImpoundSortDir;
+  // B-LEG-M01-02 — colunas da grade que não estão no processo: "Saída" (última released_at) e "Ent." (passagens
+  // do veículo na organização). Só a lista da tela pede; as varreduras internas (painel, aprovação) não pagam isso.
+  readonly includeListColumns?: boolean;
   readonly limit: number;
   readonly offset: number;
 };
 
+// Linha da lista: o processo + as colunas derivadas pedidas por includeListColumns. "Ent." conta os processos da
+// MESMA organização com a MESMA identidade de veículo (identity_id) — a mesma ligação do Histórico de Custódias do
+// dossiê, então a linha e o dossiê dizem o mesmo número. Sem identidade resolvida, a passagem é só a própria (1).
+export type ImpoundProcessListRow = ImpoundProcess & {
+  readonly releasedAt?: Date;
+  readonly entryCount?: number;
+};
+
 export type ListImpoundProcessResult = {
-  readonly items: readonly ImpoundProcess[];
+  readonly items: readonly ImpoundProcessListRow[];
   readonly total: number;
   readonly limit: number;
   readonly offset: number;

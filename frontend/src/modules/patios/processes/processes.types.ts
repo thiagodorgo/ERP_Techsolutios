@@ -45,10 +45,9 @@ export type SignatureStatus = "SIGNED" | "REFUSED" | "ABSENT";
 export type ProcessListItem = {
   readonly id: string;
   readonly vehiclePlate: string | null;
-  // B-LEG-M01-02 — colunas do velho. Chassi/fabricante/modelo/cor já existem no backend. As demais colunas do
-  // plano NÃO são entregues neste bloco (critério adiado): lacre/docto de remoção (01/03/04), proprietário (M08),
-  // UOP/prestador (M09), saída (bloco 06), DF-e e "Ent." (contagem de passagens) — por isso `seal` e
-  // `removalDocumentNumber` ficam null PREPARADOS; os aceites 010 e 045 seguem não-observáveis até os blocos donos.
+  // B-LEG-M01-02 — colunas do velho. Chassi/fabricante/modelo/cor vêm do processo; "Saída" (`releasedAt`) e "Ent."
+  // (`entryCount`, passagens do veículo na organização) vêm da lista do servidor. Lacre e docto de remoção não têm dado
+  // no processo: `seal` e `removalDocumentNumber` chegam null (nunca inventados).
   readonly vehicleChassis: string | null;
   readonly vehicleBrand: string | null;
   readonly vehicleModel: string | null;
@@ -61,6 +60,9 @@ export type ProcessListItem = {
   readonly status: ImpoundStatus;
   readonly statusLabel: string;
   readonly enteredAt: string | null;
+  // Só a lista (GET /impound-processes) traz estas duas; o detalhe não.
+  readonly releasedAt?: string | null;
+  readonly entryCount?: number | null;
   readonly frozenAt: string | null;
   readonly originAuthority: string;
   readonly custodySeqHead: number;
@@ -177,7 +179,13 @@ export type ProcessesFilters = {
   readonly periodStart?: string;
   readonly periodEnd?: string;
   readonly offset?: number;
+  // Ordenação de SERVIDOR (o estoque inteiro, não só a página carregada). Campo da allowlist do backend.
+  readonly sortBy?: ProcessSortField;
+  readonly sortDir?: "asc" | "desc";
 };
+
+// Espelha IMPOUND_SORT_FIELDS (src/modules/impound/impound.types.ts).
+export type ProcessSortField = "entered_at" | "vehicle_plate" | "vehicle_brand" | "vehicle_model" | "vehicle_color" | "status" | "origin_authority" | "created_at";
 
 export type ProcessesApiContext = {
   readonly token?: string;

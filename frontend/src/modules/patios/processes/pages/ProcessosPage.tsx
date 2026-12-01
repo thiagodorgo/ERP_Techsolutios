@@ -1,9 +1,20 @@
 import { ArrowRight, FileStack, Plus, RefreshCw } from "lucide-react";
 import type { CSSProperties } from "react";
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { Link } from "react-router-dom";
+import { Link, useSearchParams } from "react-router-dom";
 
-import { DEFAULT_PAGE_SIZE, DenseListPagination, DenseTable, PAGE_SIZE_OPTIONS, sortItems } from "../../../../components/dense-list";
+import {
+  ColumnSelector,
+  DEFAULT_PAGE_SIZE,
+  DenseListPagination,
+  DenseTable,
+  PAGE_SIZE_OPTIONS,
+  columnPrefsStorageKey,
+  readColumnPrefs,
+  resolveVisibleColumns,
+  toggleColumn,
+  writeScreenColumns,
+} from "../../../../components/dense-list";
 import type { DenseColumn, DenseListSort } from "../../../../components/dense-list";
 import { Alert, Button, Card, EmptyState, Input, SearchBar, Select, Skeleton } from "../../../../components/ui";
 import { useAutoRefresh } from "../../../../hooks/useAutoRefresh";
@@ -15,13 +26,24 @@ import type { YardItem } from "../../yards/yards.types";
 import { NovoProcessoModal } from "../components/NovoProcessoModal";
 import { ProcessStatusChip } from "../components/ProcessStatusChip";
 import { formatDate, getVehicleLabel, STATUS_OPTIONS } from "../processes.adapter";
+import {
+  PROCESS_ALTERNATE_COLUMNS,
+  PROCESS_COLUMN_OPTIONS,
+  PROCESS_DEFAULT_COLUMNS,
+  PROCESS_LIST_SCREEN_KEY,
+  PROCESS_SORT_FIELD_BY_COLUMN,
+  buildProcessListFilters,
+  queueFromSearchParam,
+  showReleasedWindowNotice,
+} from "../processes.list";
 import type { ImpoundQueueFilter, ProcessListItem, ProcessesFilters, ProcessStatusFilter } from "../processes.types";
 import { useProcesses } from "../useProcesses";
 
 // Ω5P PR-08a — Processos de custódia ligada a GET /api/v1/impound-processes. B-LEG-M01-02: a busca multi-campo,
-// a fila, a situação, o pátio E a paginação (offset/limit) vão para o SERVIDOR — o total é o do servidor e a
-// página 101+ é alcançável pela tela. Backend é a autoridade de RBAC (403 real); a criação manual mínima é
-// gated por impound:create.
+// a fila, a situação, o pátio, a paginação (offset/limit) E a ordenação por coluna vão para o SERVIDOR — o total é o
+// do servidor, a página 101+ é alcançável e clicar numa coluna ordena o estoque inteiro, não só a página. As colunas
+// opcionais ficam lembradas por usuário (seletor da biblioteca). Backend é a autoridade de RBAC (403 real); a criação
+// manual mínima é gated por impound:create.
 const filterRowStyle: CSSProperties = { display: "flex", alignItems: "flex-end", gap: "var(--space-8)", flexWrap: "wrap" };
 const countStyle: CSSProperties = { fontSize: "var(--text-sm)", color: "var(--text-secondary)", fontWeight: 700 };
 const mutedStyle: CSSProperties = { color: "var(--text-secondary)" };
@@ -30,8 +52,9 @@ export function ProcessosPage() {
   const { session } = useAuth();
   const { activeContext } = useTenantContext();
   const { can } = usePermissions();
+  const [searchParams] = useSearchParams();
   const [serverSearch, setServerSearch] = useState("");
-  const [queueFilter, setQueueFilter] = useState<ImpoundQueueFilter>("all");
+  const [queueFilter, setQueueFilter] = useState<ImpoundQueueFilter>(() => queueFromSearchParam(searchParams.get("fila")));
   const [statusFilter, setStatusFilter] = useState<ProcessStatusFilter>("all");
   const [yardFilter, setYardFilter] = useState("");
   const [authorityFilter, setAuthorityFilter] = useState("");
@@ -42,15 +65,27 @@ export function ProcessosPage() {
   const [page, setPage] = useState(1);
   const [pageSize, setPageSize] = useState(DEFAULT_PAGE_SIZE);
 
-  // Filtro novo trocado → volta para a primeira página (o servidor é a fonte da página).
+  // Filtro ou ordenação trocados → volta para a primeira página (o servidor é a fonte da página).
   useEffect(() => {
     setPage(1);
-  }, [serverSearch, queueFilter, statusFilter, yardFilter, authorityFilter, periodStart, periodEnd]);
+  }, [serverSearch, queueFilter, statusFilter, yardFilter, authorityFilter, periodStart, periodEnd, sort]);
 
-  // B-LEG-M01-02 — filtros e PAGINAÇÃO vão para o servidor (busca multi-campo, fila, situação, pátio, offset/limit).
+  // B-LEG-M01-02 — filtros, PAGINAÇÃO e ORDENAÇÃO vão para o servidor (processes.list.ts monta offset e sort_by).
   const filters = useMemo<ProcessesFilters>(
-    () => ({ status: statusFilter, yardId: yardFilter, plate: "", queue: queueFilter, search: serverSearch, authority: authorityFilter, periodStart, periodEnd, limit: pageSize, offset: (page - 1) * pageSize }),
-    [statusFilter, yardFilter, queueFilter, serverSearch, authorityFilter, periodStart, periodEnd, page, pageSize],
+    () =>
+      buildProcessListFilters({
+        queue: queueFilter,
+        status: statusFilter,
+        yardId: yardFilter,
+        search: serverSearch,
+        authority: authorityFilter,
+        periodStart,
+        periodEnd,
+        sort,
+        page,
+        pageSize,
+      }),
+    [statusFilter, yardFilter, queueFilter, serverSearch, authorityFilter, periodStart, periodEnd, sort, page, pageSize],
   );
   const { items, pagination, loading, error, refresh } = useProcesses(filters);
   useAutoRefresh(refresh, { enabled: Boolean(activeContext) });
@@ -83,14 +118,30 @@ export function ProcessosPage() {
 
   const yardNameById = useMemo(() => new Map(yards.map((yard) => [yard.id, yard.name])), [yards]);
 
-  // Filtros de situação/pátio/busca/fila/paginação já foram aplicados no SERVIDOR. A ordenação é aplicada sobre a
-  // página carregada (o servidor ordena por criação, descendente).
-  const columns = useMemo<DenseColumn<ProcessListItem>[]>(() => [
+  // Colunas visíveis lembradas por USUÁRIO (chave por organização + usuário, no molde da aparência pessoal).
+  const columnPrefsKey = columnPrefsStorageKey(activeContext?.tenantId, session?.user?.id);
+  const [visibleColumns, setVisibleColumns] = useState<readonly string[]>(() =>
+    resolveVisibleColumns(readColumnPrefs(columnPrefsKey), PROCESS_LIST_SCREEN_KEY, PROCESS_COLUMN_OPTIONS, PROCESS_DEFAULT_COLUMNS),
+  );
+  useEffect(() => {
+    setVisibleColumns(resolveVisibleColumns(readColumnPrefs(columnPrefsKey), PROCESS_LIST_SCREEN_KEY, PROCESS_COLUMN_OPTIONS, PROCESS_DEFAULT_COLUMNS));
+  }, [columnPrefsKey]);
+  const chooseColumns = useCallback(
+    (next: readonly string[]) => {
+      const resolved = resolveVisibleColumns({ [PROCESS_LIST_SCREEN_KEY]: next }, PROCESS_LIST_SCREEN_KEY, PROCESS_COLUMN_OPTIONS, PROCESS_DEFAULT_COLUMNS);
+      setVisibleColumns(resolved);
+      writeScreenColumns(columnPrefsKey, PROCESS_LIST_SCREEN_KEY, resolved);
+    },
+    [columnPrefsKey],
+  );
+
+  // Filtros, paginação e ordenação já foram aplicados no SERVIDOR: a tabela mostra a página como ela veio. Só as
+  // colunas com campo ordenável no servidor (PROCESS_SORT_FIELD_BY_COLUMN) têm cabeçalho clicável.
+  const allColumns = useMemo<DenseColumn<ProcessListItem>[]>(() => [
     {
       key: "vehicle",
       header: "Identificação",
       sortable: true,
-      sortValue: (process) => getVehicleLabel(process),
       render: (process) => (
         <Link to={`/patios/processos/${process.id}`} aria-label={`Abrir o dossiê do processo ${getVehicleLabel(process)}`}>
           <strong>{getVehicleLabel(process)}</strong>
@@ -98,22 +149,26 @@ export function ProcessosPage() {
       ),
     },
     {
+      key: "chassis",
+      header: "N. Chassi",
+      render: (process) => process.vehicleChassis || <span style={mutedStyle}>—</span>,
+    },
+    {
       key: "brand",
       header: "Fabricante",
       sortable: true,
-      sortValue: (process) => process.vehicleBrand ?? "",
       render: (process) => process.vehicleBrand || <span style={mutedStyle}>—</span>,
     },
     {
       key: "model",
       header: "Modelo",
       sortable: true,
-      sortValue: (process) => process.vehicleModel ?? "",
       render: (process) => process.vehicleModel || <span style={mutedStyle}>—</span>,
     },
     {
       key: "color",
       header: "Cor",
+      sortable: true,
       render: (process) => process.vehicleColor || <span style={mutedStyle}>—</span>,
     },
     {
@@ -130,7 +185,6 @@ export function ProcessosPage() {
       key: "status",
       header: "Situação",
       sortable: true,
-      sortValue: (process) => process.statusLabel,
       render: (process) => <ProcessStatusChip status={process.status} label={process.statusLabel} />,
     },
     {
@@ -142,14 +196,31 @@ export function ProcessosPage() {
       key: "enteredAt",
       header: "Entrada",
       sortable: true,
-      sortValue: (process) => process.enteredAt ?? "",
+      tabular: true,
       render: (process) => (process.enteredAt ? formatDate(process.enteredAt) : <span style={mutedStyle}>—</span>),
+    },
+    {
+      key: "releasedAt",
+      header: "Saída",
+      tabular: true,
+      render: (process) => (process.releasedAt ? formatDate(process.releasedAt) : <span style={mutedStyle}>—</span>),
+    },
+    {
+      key: "entryCount",
+      header: "Ent.",
+      align: "right",
+      tabular: true,
+      render: (process) =>
+        typeof process.entryCount === "number" ? (
+          <span title={`${process.entryCount} passagem(ns) deste veículo pela organização`}>{process.entryCount}</span>
+        ) : (
+          <span style={mutedStyle}>—</span>
+        ),
     },
     {
       key: "authority",
       header: "Autoridade solicitante",
       sortable: true,
-      sortValue: (process) => process.originAuthority,
       render: (process) => process.originAuthority || <span style={mutedStyle}>—</span>,
     },
     {
@@ -165,9 +236,13 @@ export function ProcessosPage() {
     },
   ], [yardNameById]);
 
-  const sortedItems = useMemo(() => sortItems(items, columns, sort), [items, columns, sort]);
+  const columns = useMemo(() => {
+    const visible = new Set(visibleColumns);
+    return allColumns.filter((column) => visible.has(column.key));
+  }, [allColumns, visibleColumns]);
 
   const toggleSort = useCallback((key: string) => {
+    if (!PROCESS_SORT_FIELD_BY_COLUMN[key]) return;
     setSort((current) => (current && current.key === key && current.dir === "asc" ? { key, dir: "desc" } : { key, dir: "asc" }));
   }, []);
 
@@ -231,9 +306,19 @@ export function ProcessosPage() {
         <Input label="Autoridade" value={authorityFilter} onChange={(event) => setAuthorityFilter(event.target.value)} placeholder="Autoridade solicitante" />
         <Input type="date" label="Período (de)" value={periodStart} onChange={(event) => setPeriodStart(event.target.value)} />
         <Input type="date" label="Período (até)" value={periodEnd} onChange={(event) => setPeriodEnd(event.target.value)} />
+        <ColumnSelector
+          options={PROCESS_COLUMN_OPTIONS}
+          visible={visibleColumns}
+          onToggle={(columnKey) => chooseColumns(toggleColumn(visibleColumns, PROCESS_COLUMN_OPTIONS, columnKey))}
+          presets={[
+            { label: "Visão principal", columns: PROCESS_DEFAULT_COLUMNS },
+            { label: "Visão alternativa (chassi e docto)", columns: PROCESS_ALTERNATE_COLUMNS },
+          ]}
+          onPreset={chooseColumns}
+        />
       </div>
 
-      {queueFilter === "released" && !periodStart && !periodEnd ? (
+      {showReleasedWindowNotice(queueFilter, periodStart, periodEnd) ? (
         <p style={mutedStyle}>A fila Liberados mostra as saídas dos últimos 3 meses por padrão. Informe um período para consultar saídas fora dessa janela.</p>
       ) : null}
 
@@ -256,7 +341,7 @@ export function ProcessosPage() {
 
         {!error && pagination.total > 0 ? (
           <>
-            <DenseTable rows={sortedItems} keyForRow={(process) => process.id} columns={columns} sort={sort} onSort={toggleSort} />
+            <DenseTable rows={items} keyForRow={(process) => process.id} columns={columns} sort={sort} onSort={toggleSort} />
             <DenseListPagination
               page={page}
               pageSize={pageSize}

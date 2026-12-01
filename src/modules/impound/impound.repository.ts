@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 
+import { endOfBusinessDay } from "../../config/business-time.js";
 import { normalizePlateKey } from "../portal-shared/portal-crypto.js";
 import type { YardRepository } from "../yard/yard.repository.js";
 import { computeEventHash, genesisHash, type CrossAnchor } from "./impound.hashchain.js";
@@ -21,6 +22,7 @@ import type {
   CustodyEvent,
   CustodyEventDraft,
   ImpoundProcess,
+  ImpoundProcessListRow,
   ListImpoundProcessInput,
   ListImpoundProcessResult,
   MoveSpotAtomicInput,
@@ -242,14 +244,26 @@ export class InMemoryImpoundRepository implements ImpoundRepository {
       .filter((process) => input.plate === undefined || (process.vehiclePlate ?? "").toUpperCase() === input.plate.toUpperCase())
       .filter((process) => search === undefined || matchesSearch(process, search))
       .filter((process) => authority === undefined || (process.originAuthority ?? "").toLowerCase().includes(authority))
-      .filter((process) => matchesPeriod(process, input, this.releaseDates.get(process.id)))
-      .sort((left, right) => right.createdAt.getTime() - left.createdAt.getTime());
+      .filter((process) => matchesPeriod(process, input, this.releaseDates.get(process.id)));
+    const sorted = sortProcesses(filtered, input);
+    const page = sorted.slice(input.offset, input.offset + input.limit);
     return {
-      items: filtered.slice(input.offset, input.offset + input.limit),
-      total: filtered.length,
+      items: input.includeListColumns ? page.map((process) => this.withListColumns(process)) : page,
+      total: sorted.length,
       limit: input.limit,
       offset: input.offset,
     };
+  }
+
+  // B-LEG-M01-02 — "Saída" (data de saída consumada) e "Ent." (passagens da mesma identidade de veículo na
+  // organização; sem identidade = 1). Espelha o repositório Prisma.
+  private withListColumns(process: ImpoundProcess): ImpoundProcessListRow {
+    const identityId = process.identityId;
+    const entryCount = identityId === undefined
+      ? 1
+      : [...this.processes.values()].filter((other) => other.tenantId === process.tenantId && other.identityId === identityId).length;
+    const releasedAt = this.releaseDates.get(process.id);
+    return { ...process, entryCount, ...(releasedAt !== undefined ? { releasedAt } : {}) };
   }
 
   async findProcessById(tenantId: string, processId: string): Promise<ImpoundProcess | undefined> {
@@ -746,7 +760,7 @@ function matchesSearch(process: ImpoundProcess, search: string): boolean {
 }
 
 // Filtro de período. "entry" filtra entered_at; "exit" filtra a data de saída (impound_releases.released_at,
-// consumação da liberação — bloco 06). periodEnd = fim do dia UTC (inclusive) — aceite 009, dia 15 incluso.
+// consumação da liberação — bloco 06). periodEnd = fim do dia de negócio (inclusive) — aceite 009, dia 15 incluso.
 // Sem data (e.g. liberado sem release de saída) e com intervalo pedido, o processo NÃO casa: nunca se inventa data.
 function matchesPeriod(process: ImpoundProcess, input: ListImpoundProcessInput, releasedAt?: Date): boolean {
   if (input.periodStart === undefined && input.periodEnd === undefined) return true;
@@ -754,12 +768,49 @@ function matchesPeriod(process: ImpoundProcess, input: ListImpoundProcessInput, 
   const value = field === "exit" ? releasedAt : process.enteredAt;
   if (value === undefined) return false;
   if (input.periodStart !== undefined && value.getTime() < input.periodStart.getTime()) return false;
-  if (input.periodEnd !== undefined && value.getTime() > endOfDayUtc(input.periodEnd).getTime()) return false;
+  if (input.periodEnd !== undefined && value.getTime() > endOfBusinessDay(input.periodEnd).getTime()) return false;
   return true;
 }
 
-function endOfDayUtc(date: Date): Date {
-  const copy = new Date(date.getTime());
-  copy.setUTCHours(23, 59, 59, 999);
-  return copy;
+// Ordenação de servidor (B-LEG-M01-02): campo da allowlist mapeado para o processo; valores vazios ao fim,
+// independente da direção (o Prisma usa nulls: "last"); desempate por id, como no Prisma.
+function sortProcesses(items: readonly ImpoundProcess[], input: ListImpoundProcessInput): ImpoundProcess[] {
+  const copy = [...items];
+  const field = input.sortBy;
+  const byId = (left: ImpoundProcess, right: ImpoundProcess) => (left.id < right.id ? -1 : left.id > right.id ? 1 : 0);
+  if (field === undefined) {
+    return copy.sort((left, right) => right.createdAt.getTime() - left.createdAt.getTime() || byId(left, right));
+  }
+  const direction = input.sortDir === "asc" ? 1 : -1;
+  const accessor = (process: ImpoundProcess): string | number | undefined => {
+    switch (field) {
+      case "entered_at":
+        return process.enteredAt?.getTime();
+      case "vehicle_plate":
+        return process.vehiclePlate;
+      case "vehicle_brand":
+        return process.vehicleBrand;
+      case "vehicle_model":
+        return process.vehicleModel;
+      case "vehicle_color":
+        return process.vehicleColor;
+      case "status":
+        return process.status;
+      case "origin_authority":
+        return process.originAuthority;
+      case "created_at":
+        return process.createdAt.getTime();
+    }
+  };
+  return copy.sort((left, right) => {
+    const a = accessor(left);
+    const b = accessor(right);
+    const aEmpty = a === undefined || a === "";
+    const bEmpty = b === undefined || b === "";
+    if (aEmpty && bEmpty) return byId(left, right);
+    if (aEmpty) return 1;
+    if (bEmpty) return -1;
+    const compared = typeof a === "number" && typeof b === "number" ? a - b : String(a).localeCompare(String(b), "pt-BR", { sensitivity: "base", numeric: true });
+    return direction * compared || byId(left, right);
+  });
 }

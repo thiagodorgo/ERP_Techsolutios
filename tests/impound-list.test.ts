@@ -143,7 +143,7 @@ test("lista: filtro de período por entrada inclui o fim do dia (periodEnd inclu
 
   repo.seedProcessForTests(bareProcess(a.tenantId, { enteredAt: new Date("2026-01-10T12:00:00Z"), vehiclePlate: "IN1000" }));
   repo.seedProcessForTests(bareProcess(a.tenantId, { enteredAt: new Date("2026-01-15T23:00:00Z"), vehiclePlate: "IN1500" }));
-  repo.seedProcessForTests(bareProcess(a.tenantId, { enteredAt: new Date("2026-01-16T00:00:00Z"), vehiclePlate: "IN1600" }));
+  repo.seedProcessForTests(bareProcess(a.tenantId, { enteredAt: new Date("2026-01-16T03:00:00Z"), vehiclePlate: "IN1600" }));
 
   const result = await service.list(a, { period_start: "2026-01-01", period_end: "2026-01-15" });
   assert.equal(result.total, 2);
@@ -222,7 +222,7 @@ test("validadores: fila e período inválidos rejeitam; período default é entr
 });
 
 // ── contrato do DTO da lista (colunas do velho presentes; preparadas = null) ──────────────────────────────
-test("dto: lista expõe as colunas entregues; lacre e docto ficam null preparados (deferidos)", async () => {
+test("dto: lista expõe as colunas entregues; lacre e docto ficam null (sem dado no processo)", async () => {
   const service = setup();
   const a = actor();
   const repo = getMemoryImpoundRepositoryForTests();
@@ -248,7 +248,7 @@ test("dto: lista expõe as colunas entregues; lacre e docto ficam null preparado
   assert.equal(item.vehicleColor, "Prata");
   assert.equal(item.statusLabel, "Custódia ativa");
   assert.equal(item.enteredAt, "2026-01-10T12:00:00.000Z");
-  // Colunas preparadas: dado nasce aditivamente nos blocos 01/03/04 — null até lá.
+  // Lacre e docto de remoção não têm coluna no processo: null até o dado existir, nunca inventados.
   assert.equal(item.seal, null);
   assert.equal(item.removalDocumentNumber, null);
 });
@@ -303,4 +303,150 @@ test("lista: fila de liberados aplica janela padrão de 3 meses na data de saíd
   const result = await service.list(a, { queue: "released" });
   assert.equal(result.total, 1, "sem período, liberados = saída nos últimos 3 meses");
   assert.equal(result.items[0].vehiclePlate, "REC0001");
+});
+
+// ── achado N1 (conferência): período pelo DIA DE NEGÓCIO de São Paulo, nunca UTC ──────────────────────────
+test("lista: saída 15/01 22:30 SP cai DENTRO do período 01 a 15 (fim do dia incluso)", async () => {
+  const service = setup();
+  const a = actor();
+  const repo = getMemoryImpoundRepositoryForTests();
+
+  const exit = bareProcess(a.tenantId, { status: "RELEASED", vehiclePlate: "TZ1501" });
+  repo.seedProcessForTests(exit);
+  repo.seedReleaseForTests(exit.id, new Date("2026-01-16T01:30:00Z")); // 15/01 22:30 em São Paulo
+
+  const result = await service.list(a, { queue: "released", period_start: "2026-01-01", period_end: "2026-01-15" });
+  assert.equal(result.total, 1, "saída às 22:30 de 15/01 SP é dia 15 de negócio (não 16 UTC)");
+});
+
+test("lista: saída 31/12 22:00 SP cai FORA do período 01 a 15 de janeiro", async () => {
+  const service = setup();
+  const a = actor();
+  const repo = getMemoryImpoundRepositoryForTests();
+
+  const exit = bareProcess(a.tenantId, { status: "RELEASED", vehiclePlate: "TZ3112" });
+  repo.seedProcessForTests(exit);
+  repo.seedReleaseForTests(exit.id, new Date("2026-01-01T01:00:00Z")); // 31/12 22:00 em São Paulo
+
+  const result = await service.list(a, { queue: "released", period_start: "2026-01-01", period_end: "2026-01-15" });
+  assert.equal(result.total, 0, "saída às 22:00 de 31/12 SP é 31/12 de negócio (não 01/01 UTC)");
+});
+
+// ── achado N2 (conferência): ordenação por coluna no servidor, não só na página carregada ─────────────────
+test("lista: ordenação por coluna no servidor (fabricante asc, página 2)", async () => {
+  const service = setup();
+  const a = actor();
+  const repo = getMemoryImpoundRepositoryForTests();
+
+  // 25 processos: 20 "Zeta" (alfabeticamente depois) + 5 "Alfa" (antes). Sem sort no servidor, a página
+  // depende da ordem de criação (desc); com sort_by=vehicle_brand asc, as primeiras 20 são Alfa e Zeta fica fora.
+  for (let i = 0; i < 20; i += 1) {
+    repo.seedProcessForTests(bareProcess(a.tenantId, { vehicleBrand: "Zeta", vehiclePlate: `ZZ${String(i).padStart(3, "0")}` }));
+  }
+  for (let i = 0; i < 5; i += 1) {
+    repo.seedProcessForTests(bareProcess(a.tenantId, { vehicleBrand: "Alfa", vehiclePlate: `AA${String(i).padStart(3, "0")}` }));
+  }
+
+  const page = await service.list(a, { sort_by: "vehicle_brand", sort_dir: "asc", limit: 20, offset: 0 });
+  assert.equal(page.total, 25);
+  assert.equal(page.items.length, 20);
+  assert.deepEqual(page.items.slice(0, 5).map((p) => p.vehicleBrand), ["Alfa", "Alfa", "Alfa", "Alfa", "Alfa"], "as 5 Alfa vêm antes");
+
+  const page2 = await service.list(a, { sort_by: "vehicle_brand", sort_dir: "asc", limit: 20, offset: 20 });
+  assert.equal(page2.items.length, 5);
+  assert.ok(page2.items.every((p) => p.vehicleBrand === "Zeta"));
+});
+
+// ── VOLTA cl-14 (triagem): ordenação no servidor também na direção desc e com vazios no fim ────────────────
+test("lista: ordenação de servidor desc deixa os vazios no fim e desempata por id", async () => {
+  const service = setup();
+  const a = actor();
+  const repo = getMemoryImpoundRepositoryForTests();
+  repo.seedProcessForTests(bareProcess(a.tenantId, { vehicleModel: "Bravo", vehiclePlate: "SRT0001" }));
+  repo.seedProcessForTests(bareProcess(a.tenantId, { vehiclePlate: "SRT0002" }));
+  repo.seedProcessForTests(bareProcess(a.tenantId, { vehicleModel: "Uno", vehiclePlate: "SRT0003" }));
+
+  const desc = await service.list(a, { sort_by: "vehicle_model", sort_dir: "desc" });
+  assert.deepEqual(desc.items.map((p) => p.vehicleModel ?? null), ["Uno", "Bravo", null]);
+  const asc = await service.list(a, { sort_by: "vehicle_model", sort_dir: "asc" });
+  assert.deepEqual(asc.items.map((p) => p.vehicleModel ?? null), ["Bravo", "Uno", null]);
+});
+
+test("validadores: ordenação fora da allowlist e direção inválida rejeitam (400)", async () => {
+  const service = setup();
+  const a = actor();
+  await assert.rejects(
+    () => service.list(a, { sort_by: "tenant_id" }),
+    (e: unknown) => e instanceof ImpoundError && e.statusCode === 400 && e.reason === "invalid_sort_by",
+  );
+  await assert.rejects(
+    () => service.list(a, { sort_by: "vehicle_model", sort_dir: "sideways" }),
+    (e: unknown) => e instanceof ImpoundError && e.statusCode === 400 && e.reason === "invalid_sort_dir",
+  );
+});
+
+// ── aceite 009 (tipo): sem dado de tipo no processo, o filtro falha fechado — nunca devolve tudo ──────────
+test("lista: filtro de tipo de veículo é recusado (400), nunca ignorado devolvendo tudo (aceite 009)", async () => {
+  const service = setup();
+  const a = actor();
+  const repo = getMemoryImpoundRepositoryForTests();
+  repo.seedProcessForTests(bareProcess(a.tenantId, { vehiclePlate: "MTO0001" }));
+  repo.seedProcessForTests(bareProcess(a.tenantId, { vehiclePlate: "CAR0001" }));
+
+  for (const query of [{ type: "moto" }, { vehicle_type: "moto" }, { vehicleType: "moto" }]) {
+    await assert.rejects(
+      () => service.list(a, query),
+      (e: unknown) => e instanceof ImpoundError && e.statusCode === 400 && e.reason === "vehicle_type_filter_unavailable",
+    );
+  }
+});
+
+// ── aceite 045 ("Ent."): passagens da mesma identidade de veículo na organização ────────────────────────────
+test("lista: veículo com 3 passagens anteriores mostra 4 entradas na linha (aceite 045)", async () => {
+  const service = setup();
+  const a = actor();
+  const other = actor();
+  const repo = getMemoryImpoundRepositoryForTests();
+  const identityId = randomUUID();
+  for (let i = 0; i < 3; i += 1) {
+    repo.seedProcessForTests(bareProcess(a.tenantId, { status: "RELEASED", vehiclePlate: "ENT1A23", identityId }));
+  }
+  repo.seedProcessForTests(bareProcess(a.tenantId, { status: "ACTIVE_CUSTODY", vehiclePlate: "ENT1A23", identityId }));
+  // A mesma identidade noutra organização não conta; outra identidade e processo sem identidade também não.
+  repo.seedProcessForTests(bareProcess(other.tenantId, { status: "RELEASED", vehiclePlate: "ENT1A23", identityId }));
+  repo.seedProcessForTests(bareProcess(a.tenantId, { status: "ACTIVE_CUSTODY", vehiclePlate: "OUT9Z99", identityId: randomUUID() }));
+  repo.seedProcessForTests(bareProcess(a.tenantId, { status: "ACTIVE_CUSTODY", vehiclePlate: "SID0001" }));
+
+  const page = await service.list(a, { queue: "in_yard" });
+  const dto = toImpoundProcessListDto(page);
+  const byPlate = new Map(dto.items.map((item) => [item.vehiclePlate, item.entryCount]));
+  assert.equal(byPlate.get("ENT1A23"), 4, "3 passagens anteriores + a atual");
+  assert.equal(byPlate.get("OUT9Z99"), 1);
+  assert.equal(byPlate.get("SID0001"), 1, "sem identidade resolvida a passagem é só a própria");
+  assert.ok(dto.items.every((item) => !("identityId" in item)), "§allowlist: a identidade nunca sai no DTO");
+});
+
+// ── coluna "Saída": data da última liberação consumada ───────────────────────────────────────────────────
+test("dto: coluna Saída traz a data de saída do liberado e null para quem está em pátio", async () => {
+  const service = setup();
+  const a = actor();
+  const repo = getMemoryImpoundRepositoryForTests();
+  const released = bareProcess(a.tenantId, { status: "RELEASED", vehiclePlate: "SAI0001" });
+  repo.seedProcessForTests(released);
+  repo.seedReleaseForTests(released.id, new Date("2026-02-10T15:00:00Z"));
+  repo.seedProcessForTests(bareProcess(a.tenantId, { status: "ACTIVE_CUSTODY", vehiclePlate: "SAI0002" }));
+
+  const dto = toImpoundProcessListDto(await service.list(a, { period_field: "entry" }));
+  const byPlate = new Map(dto.items.map((item) => [item.vehiclePlate, item.releasedAt]));
+  assert.equal(byPlate.get("SAI0001"), "2026-02-10T15:00:00.000Z");
+  assert.equal(byPlate.get("SAI0002"), null);
+});
+
+// ── janela de 3 meses ancorada no dia de negócio de São Paulo ─────────────────────────────────────────────
+test("janela de liberados: começa à meia-noite de SP do mesmo dia 3 meses atrás", async () => {
+  const { releasedWindowStart } = await import("../src/modules/impound/impound.service.js");
+  // 15/04 22:30 em SP (16/04 01:30Z) → o dia de negócio é 15/04 → janela desde 15/01 00:00 SP (03:00Z).
+  assert.equal(releasedWindowStart(new Date("2026-04-16T01:30:00Z")).toISOString(), "2026-01-15T03:00:00.000Z");
+  // 31/05 → 31/02 não existe → último dia de fevereiro.
+  assert.equal(releasedWindowStart(new Date("2026-05-31T15:00:00Z")).toISOString(), "2026-02-28T03:00:00.000Z");
 });

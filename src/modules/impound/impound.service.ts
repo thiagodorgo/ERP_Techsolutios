@@ -1,3 +1,4 @@
+import { deriveBusinessDate, parseBusinessDate } from "../../config/business-time.js";
 import { env } from "../../config/env.js";
 import { normalizePlateKey } from "../portal-shared/index.js";
 import type { OccupancyService } from "../yard/yard.service.js";
@@ -45,6 +46,8 @@ import {
   parsePlate,
   parseRequiredUuid,
   parseSearch,
+  parseSortBy,
+  parseSortDir,
   parseStatus,
   readOptionalBoolean,
 } from "./impound.validators.js";
@@ -69,6 +72,27 @@ function statusesForQueue(queue: ImpoundQueue): readonly ImpoundStatus[] {
   }
 }
 
+// B-LEG-M01-02 — janela padrão da fila de liberados: as saídas desde o MESMO dia de negócio de 3 meses atrás, em São
+// Paulo (meia-noite local). Dia que não existe no mês de destino (31/05 → 31/02) cai no último dia desse mês.
+export function releasedWindowStart(now: Date): Date {
+  const [year, month, day] = deriveBusinessDate(now).split("-").map(Number);
+  const target = new Date(Date.UTC(year, month - 1 - 3, 1));
+  const lastDay = new Date(Date.UTC(target.getUTCFullYear(), target.getUTCMonth() + 1, 0)).getUTCDate();
+  const civil = `${target.getUTCFullYear()}-${String(target.getUTCMonth() + 1).padStart(2, "0")}-${String(Math.min(day, lastDay)).padStart(2, "0")}`;
+  return parseBusinessDate(civil);
+}
+
+const UNSUPPORTED_LIST_FILTERS = ["type", "vehicle_type", "vehicleType"] as const;
+
+function assertNoUnsupportedFilter(query: RawRecord): void {
+  for (const key of UNSUPPORTED_LIST_FILTERS) {
+    const value = query[key];
+    if (value !== undefined && value !== null && String(value).trim() !== "") {
+      throw new ImpoundError(400, "IMPOUND_FILTER_UNSUPPORTED", "vehicle_type_filter_unavailable", "The vehicle type filter is not available: the process has no vehicle type yet.");
+    }
+  }
+}
+
 export class ImpoundService {
   // occupancy é OPCIONAL: em PR-05 assignSpot é exercitado por teste com o OccupancyService de memória; o wire
   // HTTP (autoridade/impound dirige a alocação) é PR-06.
@@ -78,6 +102,9 @@ export class ImpoundService {
   ) {}
 
   async list(actor: ImpoundActorContext, query: RawRecord): Promise<ListImpoundProcessResult> {
+    // B-LEG-M01-02 — o filtro de TIPO de veículo (aceite 009) não tem dado no processo (não há coluna de tipo em
+    // impound_processes). Falha fechado: nunca ignora o parâmetro e devolve tudo como se tivesse filtrado.
+    assertNoUnsupportedFilter(query);
     const queue = parseOptionalQueue(query.queue);
     const status = parseOptionalStatus(query.status);
     // B-LEG-M01-02 (conserto do achado 2): fila + situação combinam por E. Quando os dois vêm, a situação
@@ -94,9 +121,7 @@ export class ImpoundService {
     let periodStart = parseOptionalDate(query.period_start ?? query.periodStart, "periodStart");
     const periodEnd = parseOptionalDate(query.period_end ?? query.periodEnd, "periodEnd");
     if (queue === "released" && periodField === "exit" && periodStart === undefined && periodEnd === undefined) {
-      const threeMonthsAgo = new Date();
-      threeMonthsAgo.setUTCMonth(threeMonthsAgo.getUTCMonth() - 3);
-      periodStart = threeMonthsAgo;
+      periodStart = releasedWindowStart(new Date());
     }
 
     return this.repository.listProcesses({
@@ -110,6 +135,9 @@ export class ImpoundService {
       periodStart,
       periodEnd,
       periodField,
+      sortBy: parseSortBy(query.sort_by ?? query.sortBy),
+      sortDir: parseSortDir(query.sort_dir ?? query.sortDir),
+      includeListColumns: true,
       limit: parseLimit(query.limit),
       offset: parseOffset(query.offset),
     });

@@ -341,6 +341,8 @@ function adaptListItem(input: unknown): ProcessListItem | null {
     status,
     statusLabel: readString(item, ["statusLabel"]) ?? getStatusLabel(status),
     enteredAt: readString(item, ["enteredAt", "entered_at"]) ?? null,
+    releasedAt: readString(item, ["releasedAt", "released_at"]) ?? null,
+    entryCount: readNumber(item, ["entryCount", "entry_count"]) ?? null,
     frozenAt: readString(item, ["frozenAt", "frozen_at"]) ?? null,
     originAuthority: readString(item, ["originAuthority", "origin_authority"]) ?? "",
     custodySeqHead: readNumber(item, ["custodySeqHead", "custody_seq_head"]) ?? 0,

@@ -87,12 +87,10 @@ export function toImpoundProcessListDto(result: ListImpoundProcessResult) {
     items: result.items.map((process) => ({
       id: process.id,
       vehiclePlate: process.vehiclePlate ?? null,
-      // B-LEG-M01-02 — colunas do velho. Chassi/fabricante/modelo/cor já existem no processo. As demais colunas do
-      // plano NÃO são entregues neste bloco (critério adiado no contrato público): lacre (`seal`) e docto de remoção
-      // (`removalDocumentNumber`) nascem nos blocos 01/03/04; proprietário em M08; UOP/prestador em M09; saída
-      // (data de saída) no bloco 06; DF-e e "Ent." (contagem de passagens) quando o dado for modelado. Por isso
-      // `seal`/`removalDocumentNumber` ficam null PREPARADOS, e os aceites 010 (chassi+docto) e 045 (Ent.) seguem
-      // não-observáveis até os blocos donos.
+      // B-LEG-M01-02 — colunas do velho. Chassi/fabricante/modelo/cor vêm do processo; "Saída" (releasedAt) é a
+      // última liberação consumada; "Ent." (entryCount) conta as passagens do veículo na organização pela placa
+      // normalizada. Lacre (`seal`) e docto de remoção (`removalDocumentNumber`) NÃO têm coluna em
+      // impound_processes: seguem null até o dado existir (nunca inventados).
       vehicleChassis: process.vehicleChassis ?? null,
       vehicleBrand: process.vehicleBrand ?? null,
       vehicleModel: process.vehicleModel ?? null,
@@ -105,6 +103,8 @@ export function toImpoundProcessListDto(result: ListImpoundProcessResult) {
       status: process.status,
       statusLabel: STATUS_LABELS[process.status],
       enteredAt: process.enteredAt ? process.enteredAt.toISOString() : null,
+      releasedAt: process.releasedAt ? process.releasedAt.toISOString() : null,
+      entryCount: process.entryCount ?? null,
       frozenAt: process.frozenAt ? process.frozenAt.toISOString() : null,
       originAuthority: process.originAuthority,
       custodySeqHead: process.custodySeqHead,
