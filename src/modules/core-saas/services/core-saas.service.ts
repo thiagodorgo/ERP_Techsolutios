@@ -224,6 +224,7 @@ export class CoreSaasRegistry {
       email,
       roles,
       branchIds: uniqueStrings(input.branchIds ?? []),
+      teams: [],
       status: input.status ?? "active",
       createdAt: new Date(),
     };

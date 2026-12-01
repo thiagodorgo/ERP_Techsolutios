@@ -12,6 +12,11 @@ export type Tenant = {
   readonly createdAt: Date;
 };
 
+export type UserTeam = {
+  readonly id: string;
+  readonly name: string;
+  readonly type: string;
+};
 export type User = {
   readonly id: string;
   readonly tenantId: string;
@@ -19,6 +24,7 @@ export type User = {
   readonly email: string;
   readonly roles: readonly Role[];
   readonly branchIds: readonly string[];
+  readonly teams: readonly UserTeam[];
   readonly status: UserStatus;
   readonly createdAt: Date;
 };

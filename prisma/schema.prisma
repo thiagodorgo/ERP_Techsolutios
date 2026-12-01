@@ -2487,6 +2487,7 @@ model Team {
   id             String       @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
   tenant_id      String       @db.Uuid
   name           String
+  type           String       @default("operational")
   leader_user_id String?      @db.Uuid
   status         String       @default("active")
   notes          String?

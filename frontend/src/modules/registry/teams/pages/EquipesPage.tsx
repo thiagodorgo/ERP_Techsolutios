@@ -1,10 +1,11 @@
-import { Ban, Pencil, Plus, RefreshCw, RotateCcw } from "lucide-react";
+import { Ban, Pencil, Plus, RefreshCw, RotateCcw, UserMinus } from "lucide-react";
 import type { CSSProperties } from "react";
 import { useEffect, useMemo, useState } from "react";
 
 import type { DenseColumn } from "../../../../components/dense-list";
 import { DenseListPagination, DenseTable, DENSE_LIST_FETCH_LIMIT, useDenseList } from "../../../../components/dense-list";
 import { Alert, Button, Card, Chip, EmptyState, SearchBar, Skeleton } from "../../../../components/ui";
+import { KpiStatCard } from "../../../../components/patterns";
 import { useAutoRefresh } from "../../../../hooks/useAutoRefresh";
 import { useAuth } from "../../../../providers/AuthProvider";
 import { usePermissions } from "../../../../providers/PermissionProvider";
@@ -16,6 +17,7 @@ import {
   formatTeamMemberCount,
   getTeamOperationalStatusLabel,
   getTeamStatusLabel,
+  getTeamTypeLabel,
   getTeamStatusTone,
 } from "../teams.adapter";
 import { listTenantUsers, updateTeam } from "../teams.service";
@@ -76,6 +78,7 @@ export function EquipesPage() {
   }, [activeContext, context]);
 
   const usersById = useMemo(() => new Map(users.map((user) => [user.id, user.name])), [users]);
+  const usersWithoutTeam = useMemo(() => users.filter((user) => !(user.teams?.length)).length, [users]);
 
   function openCreate() {
     setEditing(null);
@@ -113,6 +116,13 @@ export function EquipesPage() {
 
   const columns: DenseColumn<Team>[] = [
     { key: "name", header: "Nome", sortable: true, sortValue: (team) => team.name, render: (team) => <strong>{team.name}</strong> },
+    {
+      key: "type",
+      header: "Tipo",
+      sortable: true,
+      sortValue: (team) => getTeamTypeLabel(team.type),
+      render: (team) => <Chip>{getTeamTypeLabel(team.type)}</Chip>,
+    },
     { key: "leader", header: "Líder", sortable: true, sortValue: (team) => resolveLeader(team), render: (team) => resolveLeader(team) },
     {
       key: "members",
@@ -191,6 +201,18 @@ export function EquipesPage() {
           ) : null}
         </div>
       </header>
+
+      <div style={{ display: "grid", gridTemplateColumns: "repeat(4,minmax(0,1fr))", gap: 12, marginBottom: 14 }} aria-live="polite">
+        <KpiStatCard
+          icon={UserMinus}
+          iconColor="#B45309"
+          iconBg="#FFFBEB"
+          value={usersWithoutTeam}
+          label="Usuários sem equipe"
+          hint="usuários da organização sem vínculo de equipe"
+          ariaLabel="Usuários sem equipe"
+        />
+      </div>
 
       {error ? (
         <Alert title="Não foi possível carregar as equipes" tone="warning">
