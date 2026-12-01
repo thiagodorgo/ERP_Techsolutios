@@ -221,8 +221,8 @@ test("validadores: fila e período inválidos rejeitam; período default é entr
   );
 });
 
-// ── contrato do DTO da lista (colunas do velho presentes; preparadas = null) ──────────────────────────────
-test("dto: lista expõe as colunas entregues; lacre e docto ficam null (sem dado no processo)", async () => {
+// ── contrato do DTO da lista (colunas do velho presentes; Lacre/docto movidos a blocos posteriores) ─────────
+test("dto: lista expõe as colunas entregues e NÃO expõe Lacre nem docto de remoção (E-M01-02)", async () => {
   const service = setup();
   const a = actor();
   const repo = getMemoryImpoundRepositoryForTests();
@@ -248,9 +248,9 @@ test("dto: lista expõe as colunas entregues; lacre e docto ficam null (sem dado
   assert.equal(item.vehicleColor, "Prata");
   assert.equal(item.statusLabel, "Custódia ativa");
   assert.equal(item.enteredAt, "2026-01-10T12:00:00.000Z");
-  // Lacre e docto de remoção não têm coluna no processo: null até o dado existir, nunca inventados.
-  assert.equal(item.seal, null);
-  assert.equal(item.removalDocumentNumber, null);
+  // Lacre (B-LEG-M01-04) e docto de remoção (B-LEG-M01-03) saíram deste bloco: o DTO não entrega as chaves.
+  assert.equal("seal" in item, false);
+  assert.equal("removalDocumentNumber" in item, false);
 });
 
 // ── achado 2 (conferência): combinar fila + situação aplica os DOIS filtros (E lógico) ─────────────────────

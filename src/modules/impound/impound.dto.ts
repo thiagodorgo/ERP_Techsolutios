@@ -89,14 +89,11 @@ export function toImpoundProcessListDto(result: ListImpoundProcessResult) {
       vehiclePlate: process.vehiclePlate ?? null,
       // B-LEG-M01-02 — colunas do velho. Chassi/fabricante/modelo/cor vêm do processo; "Saída" (releasedAt) é a
       // última liberação consumada; "Ent." (entryCount) conta as passagens do veículo na organização pela placa
-      // normalizada. Lacre (`seal`) e docto de remoção (`removalDocumentNumber`) NÃO têm coluna em
-      // impound_processes: seguem null até o dado existir (nunca inventados).
+      // normalizada. Lacre (B-LEG-M01-04) e docto de remoção (B-LEG-M01-03) saem em blocos posteriores.
       vehicleChassis: process.vehicleChassis ?? null,
       vehicleBrand: process.vehicleBrand ?? null,
       vehicleModel: process.vehicleModel ?? null,
       vehicleColor: process.vehicleColor ?? null,
-      seal: null,
-      removalDocumentNumber: null,
       vehicleUnidentified: process.vehicleUnidentified,
       yardId: process.yardId ?? null,
       profileId: process.profileId,

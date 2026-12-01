@@ -14,8 +14,6 @@ export const PROCESS_COLUMN_OPTIONS: readonly ColumnOption[] = [
   { key: "brand", label: "Fabricante" },
   { key: "model", label: "Modelo" },
   { key: "color", label: "Cor" },
-  { key: "seal", label: "Lacre" },
-  { key: "removalDocument", label: "Docto de remoção" },
   { key: "status", label: "Situação" },
   { key: "yard", label: "Pátio" },
   { key: "enteredAt", label: "Entrada" },
@@ -26,9 +24,6 @@ export const PROCESS_COLUMN_OPTIONS: readonly ColumnOption[] = [
 ];
 
 export const PROCESS_DEFAULT_COLUMNS: readonly string[] = ["brand", "model", "color", "status", "yard", "enteredAt", "releasedAt", "entryCount", "authority"];
-
-// Visão alternativa (aceite 010): chassi e docto de remoção por linha, sem alterar dado nenhum.
-export const PROCESS_ALTERNATE_COLUMNS: readonly string[] = ["chassis", "removalDocument", "brand", "model", "status", "enteredAt", "releasedAt"];
 
 // Coluna da grade → campo ordenável do servidor (allowlist IMPOUND_SORT_FIELDS do backend). Coluna fora daqui não ordena.
 export const PROCESS_SORT_FIELD_BY_COLUMN: Readonly<Record<string, ProcessSortField>> = {

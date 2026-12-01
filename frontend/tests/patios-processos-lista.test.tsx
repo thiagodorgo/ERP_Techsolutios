@@ -90,9 +90,9 @@ test("colunas: a escolha fica guardada por organização E usuário — outro us
   assert.notEqual(keyA, keyB);
   assert.equal(columnPrefsStorageKey("org-1", null), null, "sem usuário não há chave");
 
-  assert.equal(writeScreenColumns(keyA, PROCESS_LIST_SCREEN_KEY, ["chassis", "removalDocument"]), true);
+  assert.equal(writeScreenColumns(keyA, PROCESS_LIST_SCREEN_KEY, ["chassis", "brand"]), true);
   const forA = resolveVisibleColumns(readColumnPrefs(keyA), PROCESS_LIST_SCREEN_KEY, PROCESS_COLUMN_OPTIONS, PROCESS_DEFAULT_COLUMNS);
-  assert.deepEqual(forA, ["vehicle", "chassis", "removalDocument", "actions"], "a escolha do usuário A, com as travadas");
+  assert.deepEqual(forA, ["vehicle", "chassis", "brand", "actions"], "a escolha do usuário A, com as travadas");
   const forB = resolveVisibleColumns(readColumnPrefs(keyB), PROCESS_LIST_SCREEN_KEY, PROCESS_COLUMN_OPTIONS, PROCESS_DEFAULT_COLUMNS);
   assert.deepEqual(forB, ["vehicle", ...PROCESS_DEFAULT_COLUMNS, "actions"], "o usuário B fica no padrão");
 });
@@ -114,15 +114,15 @@ test("colunas: travadas nunca somem; lixo guardado é descartado", async () => {
   assert.deepEqual(fromJunk, ["vehicle", "actions"]);
 });
 
-test("colunas: o seletor da biblioteca lista as opcionais com o estado de cada uma e a visão alternativa", async () => {
+test("colunas: o seletor da biblioteca lista as opcionais com o estado de cada uma, sem Lacre nem docto", async () => {
   const { ColumnSelector } = await import("../src/components/dense-list");
-  const { PROCESS_ALTERNATE_COLUMNS, PROCESS_COLUMN_OPTIONS } = await import("../src/modules/patios/processes/processes.list");
+  const { PROCESS_COLUMN_OPTIONS, PROCESS_DEFAULT_COLUMNS } = await import("../src/modules/patios/processes/processes.list");
   const html = renderToString(
     <ColumnSelector
       options={PROCESS_COLUMN_OPTIONS}
       visible={["vehicle", "brand", "actions"]}
       onToggle={() => undefined}
-      presets={[{ label: "Visão alternativa (chassi e docto)", columns: PROCESS_ALTERNATE_COLUMNS }]}
+      presets={[{ label: "Visão principal", columns: PROCESS_DEFAULT_COLUMNS }]}
       onPreset={() => undefined}
       defaultOpen
     />,
@@ -131,7 +131,17 @@ test("colunas: o seletor da biblioteca lista as opcionais com o estado de cada u
   assert.match(html, /Saída/);
   assert.match(html, /Ent\./);
   assert.match(html, /N\. Chassi/);
-  assert.match(html, /Visão alternativa \(chassi e docto\)/);
+  assert.doesNotMatch(html, /Lacre/, "coluna Lacre (M01-04) não é oferecida neste bloco");
+  assert.doesNotMatch(html, /Docto de remoção/, "coluna Docto de remoção (M01-03) não é oferecida neste bloco");
+  assert.doesNotMatch(html, /Visão alternativa/, "aceite 010 (visão alternativa) foi movido a M01-03");
   assert.doesNotMatch(html, /Identificação/, "travada não aparece no seletor");
   assert.equal((html.match(/checked=""/g) ?? []).length, 1, "só Fabricante está marcada");
+});
+
+test("colunas: Lacre, docto de remoção e visão alternativa saíram deste bloco (E-M01-02)", async () => {
+  const mod = await import("../src/modules/patios/processes/processes.list");
+  const keys = mod.PROCESS_COLUMN_OPTIONS.map((column) => column.key);
+  assert.ok(!keys.includes("seal"), "Lacre foi movido a B-LEG-M01-04");
+  assert.ok(!keys.includes("removalDocument"), "Docto de remoção foi movido a B-LEG-M01-03");
+  assert.ok(!("PROCESS_ALTERNATE_COLUMNS" in mod), "aceite 010 (visão alternativa) foi movido a B-LEG-M01-03");
 });

@@ -46,14 +46,12 @@ export type ProcessListItem = {
   readonly id: string;
   readonly vehiclePlate: string | null;
   // B-LEG-M01-02 — colunas do velho. Chassi/fabricante/modelo/cor vêm do processo; "Saída" (`releasedAt`) e "Ent."
-  // (`entryCount`, passagens do veículo na organização) vêm da lista do servidor. Lacre e docto de remoção não têm dado
-  // no processo: `seal` e `removalDocumentNumber` chegam null (nunca inventados).
+  // (`entryCount`, passagens do veículo na organização) vêm da lista do servidor. Lacre e docto de remoção saem em
+  // blocos posteriores (M01-04 e M01-03) e não existem neste tipo.
   readonly vehicleChassis: string | null;
   readonly vehicleBrand: string | null;
   readonly vehicleModel: string | null;
   readonly vehicleColor: string | null;
-  readonly seal: string | null;
-  readonly removalDocumentNumber: string | null;
   readonly vehicleUnidentified: boolean;
   readonly yardId: string | null;
   readonly profileId: string;
