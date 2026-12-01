@@ -88,7 +88,7 @@ O esquema é medido no pacote recebido, nunca no CSV do repositório:
 3. o texto canônico do esquema recebido tem uma linha `tabela.coluna` por coluna de todas as tabelas do pacote, terminada em LF, com tabelas e colunas em ordem de unidade de código;
 4. `schema_sha256` é o SHA-256 desse texto em UTF-8, e tem de ser igual ao SHA-256 do mesmo texto calculado sobre o esquema esperado completo.
 
-O fim de linha do pacote (LF ou CRLF) e a ordem das colunas no arquivo não mudam o valor. O gerador calcula o hash e recusa o lote se ele diferir do `schema_sha256` do recibo (a mensagem traz o valor calculado) ou do hash do esquema esperado completo (a mensagem traz o valor esperado).
+O fim de linha do pacote (LF ou CRLF) e a ordem das colunas no arquivo não mudam o valor. O gerador calcula o hash e recusa o lote se ele diferir do `schema_sha256` do recibo ou do hash do esquema esperado completo. A mensagem de erro traz só o código do erro e o campo estrutural, nunca o valor do hash (formatador único, emenda E-M14-01).
 
 ## Execução na virada ou em ensaio autorizado
 
@@ -121,7 +121,7 @@ Ele não contém conteúdo de linha, caminho absoluto, endereço de armazenament
 Erros de leitura do recibo e de JSON inválido são informados sem reproduzir caminhos ou conteúdo privado.
 Outras falhas operacionais (leitura, escrita e permissões de arquivos) retornam uma mensagem genérica;
 o operador confere os arquivos na área privada. O CLI não imprime a mensagem nativa nem a pilha desses erros.
-As recusas de validação abaixo continuam trazendo o motivo técnico.
+As recusas de validação abaixo continuam trazendo o motivo técnico, por um código de erro estável. A mensagem traz só o código do erro, o número da linha e o campo estrutural — nunca valor, caminho, hash, nome de arquivo ou conteúdo (formatador único, emenda E-M14-01).
 
 ## Falhas que interrompem o lote
 

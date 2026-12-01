@@ -8,26 +8,135 @@ const SHA256 = /^[a-f0-9]{64}$/;
 const COLUMN_NAME = /^[\p{L}_][\p{L}\p{N}_]*$/u;
 const HEADER_KEY = "$columns";
 
-// Só recusas produzidas pelo validador podem ser exibidas pelo CLI.
-// Erros nativos de I/O e parsing podem carregar caminhos e conteúdo privados.
-class ManifestValidationError extends Error {}
+// ---------------------------------------------------------------------------
+// Saída de erro em UM ponto único (emenda E-M14-01, CLAUDE.md §2.8).
+//
+// Toda recusa produzida pelo validador carrega um código estável e, no máximo, o número da linha e o campo
+// estrutural (posição). Nenhum valor, caminho, hash, nome de arquivo, nome de tabela/coluna ou conteúdo entra
+// na mensagem. Erros nativos de I/O e parsing podem carregar caminhos e conteúdo privados; por isso o CLI os
+// troca por uma mensagem genérica no formatador único.
+// ---------------------------------------------------------------------------
 
-function fail(message) {
-  throw new ManifestValidationError(message);
+const ERROR_CODES = Object.freeze({
+  OBJETO_ESPERADO: true,
+  CAMPOS_NAO_PERMITIDOS: true,
+  DUPLICADO: true,
+  INTEIRO_INVALIDO: true,
+  INTEIRO_EXCEDE_LIMITE: true,
+  MATERIAL_SENSIVEL: true,
+  CSV_ASPA_SEM_FECHAMENTO: true,
+  CSV_CABECALHO_DUPLICADO: true,
+  CSV_LINHA_IRREGULAR: true,
+  SNAPSHOT_CAPTURED_AT_INVALIDO: true,
+  SNAPSHOT_TIMEZONE_INVALIDO: true,
+  SNAPSHOT_ENCODING_INVALIDO: true,
+  SNAPSHOT_CAMPO_OBRIGATORIO: true,
+  SNAPSHOT_SCHEMA_SHA256_INVALIDO: true,
+  ARQUIVO_CABECALHO_INVALIDO: true,
+  ARQUIVO_CABECALHO_SEM_COLUNAS: true,
+  ARQUIVO_CABECALHO_COLUNA_INVALIDA: true,
+  ARQUIVO_CABECALHO_COLUNA_DUPLICADA: true,
+  ARQUIVO_LINHA_NAO_OBJETO: true,
+  ARQUIVO_LINHA_SEM_COLUNAS: true,
+  ARQUIVO_LINHA_COLUNAS_DIVERGENTES: true,
+  ARQUIVO_JSON_INVALIDO: true,
+  ARQUIVO_UTF8_INVALIDO: true,
+  ARQUIVO_VAZIO: true,
+  CREATE_TABLE_NOME_INVALIDO: true,
+  CREATE_TABLE_DUPLICADO: true,
+  CREATE_TABLE_FORMATO_INVALIDO: true,
+  CREATE_TABLE_SEM_COLUNAS: true,
+  CREATE_TABLE_COLUNA_NOME_INVALIDO: true,
+  CREATE_TABLE_COLUNA_DUPLICADA: true,
+  CREATE_TABLE_LINHA_NAO_RECONHECIDA: true,
+  CREATE_TABLE_SEM_FECHAMENTO: true,
+  NENHUM_CREATE_TABLE: true,
+  MODULO_INVALIDO: true,
+  COLUNA_MULTIPLOS_DONOS: true,
+  COLUNA_SEM_DONO: true,
+  COLUNA_FORA_DO_ESQUEMA: true,
+  ESQUEMA_ESPERADO_CABECALHO: true,
+  ESQUEMA_ESPERADO_TABELA_INVALIDA: true,
+  ESQUEMA_ESPERADO_COLUNA_INVALIDA: true,
+  ESQUEMA_ESPERADO_MODULO_INVALIDO: true,
+  ESQUEMA_ESPERADO_COLUNA_DUPLICADA: true,
+  ESQUEMA_ESPERADO_SEM_COLUNAS: true,
+  SCHEMA_SHA256_DIVERGE_RECEBIDO: true,
+  SCHEMA_SHA256_DIVERGE_ESPERADO: true,
+  CAMINHO_ABSOLUTO: true,
+  CAMINHO_ESCAPA_AREA_PRIVADA: true,
+  SYMLINK_NAO_PERMITIDO: true,
+  RECEIPT_TABLES_LISTA: true,
+  HASH_FILE_OBRIGATORIO: true,
+  TABLE_READER_OBRIGATORIO: true,
+  INVENTARIO_TABELA_INVALIDA: true,
+  INVENTARIO_CONTAGEM_DIVERGENTE: true,
+  TABELA_NOME_INVALIDO: true,
+  TABELA_PARIDADE_FALHOU: true,
+  ESQUEMA_ESPERADO_OBRIGATORIO: true,
+  ESQUEMA_ESPERADO_TABELAS_DIVERGENTES: true,
+  ITEM_ESQUEMA_INVALIDO: true,
+  ITEM_ESQUEMA_CONTAGEM_DIVERGENTE: true,
+  ITEM_ESQUEMA_SEMPRE_VAZIAS_DIVERGENTE: true,
+  ESQUEMA_ESPERADO_M14_DIVERGENTE: true,
+  HASH_INVALIDO: true,
+  LEITURA_INVALIDA: true,
+  CONTAGEM_FISICA_INVALIDA: true,
+  LINHAS_FISICAS_DIVERGENTES: true,
+  COLUNAS_RECEBIDAS_INVALIDAS: true,
+  ESQUEMA_RECEBIDO_DIVERGE: true,
+  MANIFESTO_TABELAS_CONTAGEM: true,
+  SOMA_LINHAS_DIVERGENTE: true,
+  ESQUEMA_RECEBIDO_ITENS_DIVERGENTES: true,
+  TABELA_ZERO_LINHAS_DIVERGENTE: true,
+  ARGUMENTOS_PARES: true,
+  ARGUMENTO_OBRIGATORIO: true,
+  RECIBO_ILEGIVEL: true,
+  RECIBO_JSON_INVALIDO: true,
+});
+
+export const MANIFEST_ERROR_CODES = Object.freeze(Object.keys(ERROR_CODES));
+
+const FIELD_PATTERN = /^[a-z0-9_.\[\]]+$/;
+
+export class ManifestValidationError extends Error {
+  constructor(code, detail = {}) {
+    super(code);
+    this.name = "ManifestValidationError";
+    this.code = code;
+    this.line = Number.isSafeInteger(detail.line) && detail.line >= 1 ? detail.line : null;
+    this.field = typeof detail.field === "string" && FIELD_PATTERN.test(detail.field) ? detail.field : null;
+  }
+}
+
+function fail(code, detail = {}) {
+  if (!Object.hasOwn(ERROR_CODES, code)) throw new Error(`código de erro desconhecido do manifesto: ${code}`);
+  throw new ManifestValidationError(code, detail);
+}
+
+// O ÚNICO ponto que transforma um erro do M14 em texto para stderr/stdout/log. Só emite código, linha e campo.
+export function formatManifestError(error) {
+  if (error instanceof ManifestValidationError) {
+    const parts = [`ERRO-M14:${error.code}`];
+    if (error.line !== null) parts.push(`linha ${error.line}`);
+    if (error.field !== null) parts.push(`campo ${error.field}`);
+    return parts.join("; ");
+  }
+  return "falha operacional; confira os arquivos e as permissões na área privada";
 }
 
 function assertExactKeys(value, allowed, label) {
   if (value === null || typeof value !== "object" || Array.isArray(value)) {
-    fail(`${label} deve ser um objeto`);
+    fail("OBJETO_ESPERADO", { field: label });
   }
   const extras = Object.keys(value).filter((key) => !allowed.includes(key));
-  if (extras.length > 0) fail(`${label} contém campos não permitidos`);
+  if (extras.length > 0) fail("CAMPOS_NAO_PERMITIDOS", { field: label });
 }
 
 // O recibo identifica um instante real, sem depender do fuso da máquina que o valida.
 function assertSnapshotMetadata(snapshot) {
   const timestamp = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2}):(\d{2})(?:\.\d+)?(Z|[+-]\d{2}:\d{2})$/.exec(snapshot.captured_at);
-  const invalidTimestamp = () => fail("snapshot.captured_at deve ser um instante RFC3339 válido com offset conhecido");
+  const invalidTimestamp = () => fail("SNAPSHOT_CAPTURED_AT_INVALIDO", { field: "snapshot.captured_at" });
   if (!timestamp) invalidTimestamp();
   const [, yearText, monthText, dayText, hourText, minuteText, secondText, offset] = timestamp;
   const [year, month, day, hour, minute, second] = [yearText, monthText, dayText, hourText, minuteText, secondText].map(Number);
@@ -43,11 +152,11 @@ function assertSnapshotMetadata(snapshot) {
   try {
     new Intl.DateTimeFormat("en", { timeZone: snapshot.timezone });
   } catch {
-    fail("snapshot.timezone deve ser UTC ou um identificador de fuso reconhecido");
+    fail("SNAPSHOT_TIMEZONE_INVALIDO", { field: "snapshot.timezone" });
   }
   // O arquivo de tabela documentado e lido pelo gerador é NDJSON UTF-8.
   if (!["utf8mb4", "utf8", "utf-8"].includes(snapshot.encoding.toLowerCase())) {
-    fail("snapshot.encoding deve ser utf8mb4, utf8 ou utf-8");
+    fail("SNAPSHOT_ENCODING_INVALIDO", { field: "snapshot.encoding" });
   }
 }
 
@@ -84,30 +193,30 @@ export function parseDelimited(text, delimiter = ";") {
     }
   }
 
-  if (quoted) fail("CSV inválido: aspas sem fechamento");
+  if (quoted) fail("CSV_ASPA_SEM_FECHAMENTO");
   row.push(field.replace(/\r$/, ""));
   if (row.some((value) => value !== "")) rows.push(row);
   if (rows.length === 0) return [];
 
   const headers = rows[0];
-  if (new Set(headers).size !== headers.length) fail("CSV inválido: cabeçalho duplicado");
+  if (new Set(headers).size !== headers.length) fail("CSV_CABECALHO_DUPLICADO");
   return rows.slice(1).map((values, index) => {
-    if (values.length !== headers.length) fail(`CSV inválido na linha ${index + 2}`);
+    if (values.length !== headers.length) fail("CSV_LINHA_IRREGULAR", { line: index + 2 });
     return Object.fromEntries(headers.map((header, column) => [header, values[column]]));
   });
 }
 
 function parseNonNegativeInteger(raw, label) {
-  if (!/^(0|[1-9][0-9]*)$/.test(String(raw))) fail(`${label} deve ser inteiro não negativo`);
+  if (!/^(0|[1-9][0-9]*)$/.test(String(raw))) fail("INTEIRO_INVALIDO", { field: label });
   const value = Number(raw);
-  if (!Number.isSafeInteger(value)) fail(`${label} excede o limite seguro`);
+  if (!Number.isSafeInteger(value)) fail("INTEIRO_EXCEDE_LIMITE", { field: label });
   return value;
 }
 
 function assertUnique(values, label) {
   const seen = new Set();
   for (const value of values) {
-    if (seen.has(value)) fail(`${label} duplicado: ${value}`);
+    if (seen.has(value)) fail("DUPLICADO", { field: label });
     seen.add(value);
   }
 }
@@ -120,7 +229,7 @@ function assertNoSecretMaterial(serialized) {
     /(?:postgres|mysql|redis):\/\/[^\s"/]+:[^\s"@]+@/i,
   ];
   if (forbidden.some((pattern) => pattern.test(serialized))) {
-    fail("material sensível recusado pelo manifesto");
+    fail("MATERIAL_SENSIVEL");
   }
 }
 
@@ -136,7 +245,7 @@ function compareCodeUnits(left, right) {
   return 0;
 }
 
-function parseTableHeader(value, tableName) {
+function parseTableHeader(value, lineNumber) {
   if (
     value === null ||
     typeof value !== "object" ||
@@ -144,79 +253,82 @@ function parseTableHeader(value, tableName) {
     Object.keys(value).length !== 1 ||
     !Array.isArray(value[HEADER_KEY])
   ) {
-    fail(`arquivo da tabela ${tableName}: a primeira linha deve ser o cabeçalho {"${HEADER_KEY}": [...]}`);
+    fail("ARQUIVO_CABECALHO_INVALIDO", { line: lineNumber });
   }
   const columns = value[HEADER_KEY];
-  if (columns.length === 0) fail(`arquivo da tabela ${tableName}: cabeçalho sem colunas`);
+  if (columns.length === 0) fail("ARQUIVO_CABECALHO_SEM_COLUNAS", { line: lineNumber });
   for (const column of columns) {
     if (typeof column !== "string" || !COLUMN_NAME.test(column)) {
-      fail(`arquivo da tabela ${tableName}: nome de coluna inválido no cabeçalho`);
+      fail("ARQUIVO_CABECALHO_COLUNA_INVALIDA", { line: lineNumber });
     }
   }
-  assertUnique(columns, `coluna do cabeçalho de ${tableName}`);
+  assertUnique(columns, "header");
   return columns;
 }
 
-function assertRecordColumns(value, headerColumns, tableName, lineNumber) {
+function assertRecordColumns(value, headerColumns, lineNumber) {
   if (value === null || typeof value !== "object" || Array.isArray(value)) {
-    fail(`arquivo da tabela ${tableName}: linha ${lineNumber} não é um objeto JSON`);
+    fail("ARQUIVO_LINHA_NAO_OBJETO", { line: lineNumber });
   }
   const keys = Object.keys(value);
-  if (keys.length === 0) fail(`arquivo da tabela ${tableName}: linha ${lineNumber} sem colunas ({})`);
+  if (keys.length === 0) fail("ARQUIVO_LINHA_SEM_COLUNAS", { line: lineNumber });
   const extra = keys.filter((key) => !headerColumns.has(key)).length;
   const missing = headerColumns.size - (keys.length - extra);
   if (extra > 0 || missing > 0) {
-    fail(
-      `arquivo da tabela ${tableName}: linha ${lineNumber} não bate com o cabeçalho (faltam ${missing} colunas; sobram ${extra})`,
-    );
+    fail("ARQUIVO_LINHA_COLUNAS_DIVERGENTES", { line: lineNumber });
   }
 }
 
+const utf8Decoder = new TextDecoder("utf-8", { fatal: true });
+
 // Lê um arquivo de tabela do pacote: 1ª linha = cabeçalho {"$columns": [...]}, depois um registro JSON por
 // linha física (LF ou CRLF). Devolve as colunas lidas do próprio arquivo e a contagem física de registros.
-// Nenhum valor de linha sai daqui: as mensagens citam só tabela, número da linha e contagens.
-export async function readTableFile(filePath, tableName = "arquivo") {
+// Nenhum valor de linha sai daqui: as mensagens citam só o código do erro e o número da linha.
+// A-01: byte que não é UTF-8 RECUSA o arquivo (erro tipado), sem aceitar parcial.
+export async function readTableFile(filePath) {
+  const { readFile } = await import("node:fs/promises");
+  const bytes = await readFile(filePath);
   let headerColumns = null;
   let header = null;
   let rows = 0;
   let lineNumber = 0;
 
-  const handleLine = (bytes) => {
+  const handleLine = (lineBytes) => {
     lineNumber += 1;
+    let text;
+    try {
+      text = utf8Decoder.decode(lineBytes);
+    } catch {
+      fail("ARQUIVO_UTF8_INVALIDO", { line: lineNumber });
+    }
     // O CR de um fim de linha CRLF fica no texto: para o JSON ele é espaço em branco e não muda o valor.
     let value;
     try {
-      value = JSON.parse(bytes.toString("utf8"));
+      value = JSON.parse(text);
     } catch {
-      fail(`arquivo da tabela ${tableName}: linha ${lineNumber} não é JSON válido`);
+      fail("ARQUIVO_JSON_INVALIDO", { line: lineNumber });
     }
     if (header === null) {
-      header = parseTableHeader(value, tableName);
+      header = parseTableHeader(value, lineNumber);
       headerColumns = new Set(header);
       return;
     }
-    assertRecordColumns(value, headerColumns, tableName, lineNumber);
+    assertRecordColumns(value, headerColumns, lineNumber);
     rows += 1;
   };
 
-  let pending = [];
-  for await (const chunk of createReadStream(filePath)) {
-    const buffer = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
-    let offset = 0;
-    for (;;) {
-      const found = buffer.indexOf(0x0a, offset);
-      if (found === -1) {
-        if (offset < buffer.length) pending.push(buffer.subarray(offset));
-        break;
-      }
-      pending.push(buffer.subarray(offset, found));
-      handleLine(Buffer.concat(pending));
-      pending = [];
-      offset = found + 1;
+  let start = 0;
+  for (let index = 0; index <= bytes.length; index += 1) {
+    if (index === bytes.length) {
+      if (start < bytes.length) handleLine(bytes.subarray(start));
+      break;
+    }
+    if (bytes[index] === 0x0a) {
+      handleLine(bytes.subarray(start, index));
+      start = index + 1;
     }
   }
-  if (pending.length > 0) handleLine(Buffer.concat(pending));
-  if (header === null) fail(`arquivo da tabela ${tableName}: arquivo vazio, sem cabeçalho de colunas`);
+  if (header === null) fail("ARQUIVO_VAZIO");
   return { columns: [...header], rows };
 }
 
@@ -255,38 +367,38 @@ export function expectedSchemaFromCreateTables(sqlText, columnModulesText) {
       const created = CREATE_TABLE_LINE.exec(line);
       if (created) {
         const tableName = created[1];
-        if (!TABLE_NAME.test(tableName)) fail(`CREATE TABLE com nome de tabela inválido na linha ${index + 1}`);
-        if (tables.has(tableName)) fail(`CREATE TABLE duplicado: ${tableName}`);
+        if (!TABLE_NAME.test(tableName)) fail("CREATE_TABLE_NOME_INVALIDO", { line: index + 1 });
+        if (tables.has(tableName)) fail("CREATE_TABLE_DUPLICADO", { line: index + 1 });
         current = { name: tableName, columns: [] };
         tables.set(tableName, current.columns);
       } else if (/^\s*CREATE TABLE\b/i.test(line)) {
-        fail(`CREATE TABLE fora do formato esperado na linha ${index + 1}`);
+        fail("CREATE_TABLE_FORMATO_INVALIDO", { line: index + 1 });
       }
       continue;
     }
     if (/^\)/.test(line)) {
-      if (current.columns.length === 0) fail(`CREATE TABLE sem colunas: ${current.name}`);
+      if (current.columns.length === 0) fail("CREATE_TABLE_SEM_COLUNAS", { line: index + 1 });
       current = null;
       continue;
     }
     const column = COLUMN_LINE.exec(line);
     if (column) {
-      if (!COLUMN_NAME.test(column[1])) fail(`coluna com nome inválido em ${current.name} na linha ${index + 1}`);
-      if (current.columns.includes(column[1])) fail(`coluna duplicada: ${current.name}.${column[1]}`);
+      if (!COLUMN_NAME.test(column[1])) fail("CREATE_TABLE_COLUNA_NOME_INVALIDO", { line: index + 1 });
+      if (current.columns.includes(column[1])) fail("CREATE_TABLE_COLUNA_DUPLICADA", { line: index + 1 });
       current.columns.push(column[1]);
       continue;
     }
     if (INDEX_LINE.test(line)) continue;
-    fail(`linha não reconhecida dentro de CREATE TABLE ${current.name} na linha ${index + 1}`);
+    fail("CREATE_TABLE_LINHA_NAO_RECONHECIDA", { line: index + 1 });
   }
-  if (current !== null) fail(`CREATE TABLE sem fechamento: ${current.name}`);
-  if (tables.size === 0) fail("nenhuma instrução CREATE TABLE encontrada");
+  if (current !== null) fail("CREATE_TABLE_SEM_FECHAMENTO");
+  if (tables.size === 0) fail("NENHUM_CREATE_TABLE");
 
   const moduleByItem = new Map();
   for (const row of parseDelimited(columnModulesText)) {
     if (row.tipo !== "COL") continue;
-    if (!MODULE_ID.test(row.modulo ?? "")) fail(`módulo inválido para ${row.item_id ?? ""}`);
-    if (moduleByItem.has(row.item_id)) fail(`coluna com mais de um dono: ${row.item_id}`);
+    if (!MODULE_ID.test(row.modulo ?? "")) fail("MODULO_INVALIDO");
+    if (moduleByItem.has(row.item_id)) fail("COLUNA_MULTIPLOS_DONOS");
     moduleByItem.set(row.item_id, row.modulo);
   }
 
@@ -296,13 +408,13 @@ export function expectedSchemaFromCreateTables(sqlText, columnModulesText) {
     for (const column of tables.get(tableName)) {
       const itemId = `${tableName}.${column}`;
       const module = moduleByItem.get(itemId);
-      if (!module) fail(`coluna sem módulo dono no mapa do estudo: ${itemId}`);
+      if (!module) fail("COLUNA_SEM_DONO");
       sqlItems.add(itemId);
       rows.push({ table: tableName, column, module });
     }
   }
   const orphans = [...moduleByItem.keys()].filter((itemId) => !sqlItems.has(itemId));
-  if (orphans.length > 0) fail(`mapa do estudo tem coluna fora do esquema: ${orphans.join(", ")}`);
+  if (orphans.length > 0) fail("COLUNA_FORA_DO_ESQUEMA");
   return rows;
 }
 
@@ -313,27 +425,23 @@ export function expectedSchemaCsv(rows) {
 // Lê o arquivo versionado do esquema esperado completo e devolve, por tabela, as colunas com o módulo dono.
 export function parseExpectedSchema(expectedSchemaText) {
   const firstLine = expectedSchemaText.split(/\r?\n/, 1)[0];
-  if (firstLine !== EXPECTED_SCHEMA_HEADER) fail(`esquema esperado deve começar com o cabeçalho ${EXPECTED_SCHEMA_HEADER}`);
+  if (firstLine !== EXPECTED_SCHEMA_HEADER) fail("ESQUEMA_ESPERADO_CABECALHO");
   const byTable = new Map();
   for (const row of parseDelimited(expectedSchemaText)) {
-    if (!TABLE_NAME.test(row.table ?? "")) fail(`tabela inválida no esquema esperado: ${row.table ?? ""}`);
-    if (!COLUMN_NAME.test(row.column ?? "")) fail(`coluna inválida no esquema esperado: ${row.table}.${row.column ?? ""}`);
-    if (!MODULE_ID.test(row.module ?? "")) fail(`módulo inválido no esquema esperado: ${row.table}.${row.column}`);
+    if (!TABLE_NAME.test(row.table ?? "")) fail("ESQUEMA_ESPERADO_TABELA_INVALIDA");
+    if (!COLUMN_NAME.test(row.column ?? "")) fail("ESQUEMA_ESPERADO_COLUNA_INVALIDA");
+    if (!MODULE_ID.test(row.module ?? "")) fail("ESQUEMA_ESPERADO_MODULO_INVALIDO");
     if (!byTable.has(row.table)) byTable.set(row.table, new Map());
     const columns = byTable.get(row.table);
-    if (columns.has(row.column)) fail(`coluna duplicada no esquema esperado: ${row.table}.${row.column}`);
+    if (columns.has(row.column)) fail("ESQUEMA_ESPERADO_COLUNA_DUPLICADA");
     columns.set(row.column, row.module);
   }
-  if (byTable.size === 0) fail("esquema esperado sem colunas");
+  if (byTable.size === 0) fail("ESQUEMA_ESPERADO_SEM_COLUNAS");
   return byTable;
 }
 
 function sortedObject(counts) {
   return Object.fromEntries(Object.entries(counts).sort(([left], [right]) => compareCodeUnits(left, right)));
-}
-
-function namesSuffix(names) {
-  return names.length > 0 ? ` (${names.join(", ")})` : "";
 }
 
 // O `schema_sha256` declarado no recibo tem de ser o hash do esquema RECEBIDO no pacote e também o hash do
@@ -342,22 +450,22 @@ function namesSuffix(names) {
 export function checkSchemaSha256({ declared, receivedSchema, expectedSchema }) {
   const computedSchemaSha256 = receivedSchemaSha256(receivedSchema);
   if (computedSchemaSha256 !== declared) {
-    fail(`snapshot.schema_sha256 não confere com o esquema recebido no pacote (calculado: ${computedSchemaSha256})`);
+    fail("SCHEMA_SHA256_DIVERGE_RECEBIDO", { field: "snapshot.schema_sha256" });
   }
   const expectedSchemaSha256 = receivedSchemaSha256(expectedSchema);
   if (declared !== expectedSchemaSha256) {
-    fail(`snapshot.schema_sha256 não confere com o esquema esperado completo (esperado: ${expectedSchemaSha256})`);
+    fail("SCHEMA_SHA256_DIVERGE_ESPERADO", { field: "snapshot.schema_sha256" });
   }
   return { computedSchemaSha256, expectedSchemaSha256 };
 }
 
-export function resolveWithinRoot(root, relativeFile, tableName = "arquivo") {
+export function resolveWithinRoot(root, relativeFile) {
   if (typeof relativeFile !== "string" || relativeFile === "" || path.isAbsolute(relativeFile)) {
-    fail(`arquivo da tabela ${tableName} deve ser caminho relativo`);
+    fail("CAMINHO_ABSOLUTO");
   }
   const rootPrefix = `${root}${path.sep}`;
   const candidate = path.resolve(root, relativeFile);
-  if (!candidate.startsWith(rootPrefix)) fail(`arquivo da tabela ${tableName} sai da área privada`);
+  if (!candidate.startsWith(rootPrefix)) fail("CAMINHO_ESCAPA_AREA_PRIVADA");
   return candidate;
 }
 
@@ -365,11 +473,11 @@ export function createSafeFileHasher(filesRoot) {
   const root = realpathSync(filesRoot);
   const rootPrefix = `${root}${path.sep}`;
 
-  return async (relativeFile, tableName) => {
-    const candidate = resolveWithinRoot(root, relativeFile, tableName);
-    if (lstatSync(candidate).isSymbolicLink()) fail(`arquivo da tabela ${tableName} não pode ser link simbólico`);
+  return async (relativeFile) => {
+    const candidate = resolveWithinRoot(root, relativeFile);
+    if (lstatSync(candidate).isSymbolicLink()) fail("SYMLINK_NAO_PERMITIDO");
     const real = realpathSync(candidate);
-    if (!real.startsWith(rootPrefix)) fail(`arquivo da tabela ${tableName} sai da área privada`);
+    if (!real.startsWith(rootPrefix)) fail("CAMINHO_ESCAPA_AREA_PRIVADA");
     return sha256File(real);
   };
 }
@@ -378,12 +486,12 @@ export function createSafeTableReader(filesRoot) {
   const root = realpathSync(filesRoot);
   const rootPrefix = `${root}${path.sep}`;
 
-  return async (relativeFile, tableName) => {
-    const candidate = resolveWithinRoot(root, relativeFile, tableName);
-    if (lstatSync(candidate).isSymbolicLink()) fail(`arquivo da tabela ${tableName} não pode ser link simbólico`);
+  return async (relativeFile) => {
+    const candidate = resolveWithinRoot(root, relativeFile);
+    if (lstatSync(candidate).isSymbolicLink()) fail("SYMLINK_NAO_PERMITIDO");
     const real = realpathSync(candidate);
-    if (!real.startsWith(rootPrefix)) fail(`arquivo da tabela ${tableName} sai da área privada`);
-    return readTableFile(real, tableName);
+    if (!real.startsWith(rootPrefix)) fail("CAMINHO_ESCAPA_AREA_PRIVADA");
+    return readTableFile(real);
   };
 }
 
@@ -403,54 +511,53 @@ export async function buildManifest({
     ["id", "captured_at", "encoding", "timezone", "schema_sha256"],
     "snapshot",
   );
-  if (!Array.isArray(receipt.tables)) fail("tables deve ser uma lista");
-  if (typeof hashFile !== "function") fail("hashFile é obrigatório");
-  if (typeof tableReader !== "function") fail("tableReader é obrigatório");
+  if (!Array.isArray(receipt.tables)) fail("RECEIPT_TABLES_LISTA");
+  if (typeof hashFile !== "function") fail("HASH_FILE_OBRIGATORIO");
+  if (typeof tableReader !== "function") fail("TABLE_READER_OBRIGATORIO");
 
   const snapshot = receipt.snapshot;
   for (const key of ["id", "captured_at", "encoding", "timezone"]) {
-    if (typeof snapshot[key] !== "string" || snapshot[key].trim() === "") fail(`snapshot.${key} é obrigatório`);
+    if (typeof snapshot[key] !== "string" || snapshot[key].trim() === "") {
+      fail("SNAPSHOT_CAMPO_OBRIGATORIO", { field: `snapshot.${key}` });
+    }
   }
   assertSnapshotMetadata(snapshot);
-  if (!SHA256.test(snapshot.schema_sha256)) fail("snapshot.schema_sha256 deve ser SHA-256 em hexadecimal");
+  if (!SHA256.test(snapshot.schema_sha256)) fail("SNAPSHOT_SCHEMA_SHA256_INVALIDO", { field: "snapshot.schema_sha256" });
 
   const expectedTables = parseDelimited(tableInventoryText).map((row) => {
-    if (!TABLE_NAME.test(row.table ?? "")) fail(`nome de tabela inválido no inventário: ${row.table ?? ""}`);
-    parseNonNegativeInteger(row.study_rows, `study_rows de ${row.table}`);
+    if (!TABLE_NAME.test(row.table ?? "")) fail("INVENTARIO_TABELA_INVALIDA");
+    parseNonNegativeInteger(row.study_rows, "study_rows");
     return { name: row.table };
   });
-  assertUnique(expectedTables.map((table) => table.name), "tabela do inventário");
+  assertUnique(expectedTables.map((table) => table.name), "inventory");
   if (expectedTables.length !== expectedTableCount) {
-    fail(`inventário deve ter ${expectedTableCount} tabelas; recebeu ${expectedTables.length}`);
+    fail("INVENTARIO_CONTAGEM_DIVERGENTE");
   }
 
   const expectedNames = new Set(expectedTables.map((table) => table.name));
   const receivedNames = receipt.tables.map((table, index) => {
     assertExactKeys(table, ["name", "rows", "file"], `tables[${index}]`);
-    if (typeof table.name !== "string" || !TABLE_NAME.test(table.name)) fail(`nome de tabela inválido em tables[${index}]`);
+    if (typeof table.name !== "string" || !TABLE_NAME.test(table.name)) {
+      fail("TABELA_NOME_INVALIDO", { field: `tables[${index}].name` });
+    }
     return table.name;
   });
-  assertUnique(receivedNames, "tabela recebida");
+  assertUnique(receivedNames, "receipt");
 
   const missing = [...expectedNames].filter((name) => !receivedNames.includes(name)).sort(compareCodeUnits);
   const extra = receivedNames.filter((name) => !expectedNames.has(name)).sort(compareCodeUnits);
   if (missing.length > 0 || extra.length > 0) {
-    fail(
-      `paridade de tabelas falhou: faltam ${missing.length}${namesSuffix(missing)}; sobram ${extra.length}${namesSuffix(extra)}`,
-    );
+    fail("TABELA_PARIDADE_FALHOU");
   }
 
   // Esquema esperado COMPLETO do sistema velho (todas as tabelas e colunas, com o módulo dono de cada coluna).
   // Ele é a régua do pacote recebido; o inventário M14 é o mapa de destino só das 330 colunas do M14.
-  if (typeof expectedSchemaText !== "string") fail("expectedSchemaText (esquema esperado completo) é obrigatório");
+  if (typeof expectedSchemaText !== "string") fail("ESQUEMA_ESPERADO_OBRIGATORIO");
   const expectedSchema = parseExpectedSchema(expectedSchemaText);
   const schemaMissingTables = [...expectedNames].filter((name) => !expectedSchema.has(name)).sort(compareCodeUnits);
   const schemaExtraTables = [...expectedSchema.keys()].filter((name) => !expectedNames.has(name)).sort(compareCodeUnits);
   if (schemaMissingTables.length > 0 || schemaExtraTables.length > 0) {
-    fail(
-      `esquema esperado e inventário de tabelas divergem: faltam ${schemaMissingTables.length}` +
-        `${namesSuffix(schemaMissingTables)}; sobram ${schemaExtraTables.length}${namesSuffix(schemaExtraTables)}`,
-    );
+    fail("ESQUEMA_ESPERADO_TABELAS_DIVERGENTES");
   }
 
   const rawSchema = parseDelimited(schemaInventoryText);
@@ -458,12 +565,12 @@ export async function buildManifest({
   const schema = rawSchema.map((row) => {
     const itemId = row.item_id ?? "";
     const separator = itemId.indexOf(".");
-    if (separator <= 0 || separator === itemId.length - 1) fail(`item de esquema inválido: ${itemId}`);
+    if (separator <= 0 || separator === itemId.length - 1) fail("ITEM_ESQUEMA_INVALIDO");
     const sourceTable = itemId.slice(0, separator);
     const sourceColumn = itemId.slice(separator + 1);
-    if (!TABLE_NAME.test(sourceTable)) fail(`tabela inválida no item de esquema: ${itemId}`);
-    if (!COLUMN_NAME.test(sourceColumn)) fail(`coluna inválida no item de esquema: ${itemId}`);
-    if (!expectedNames.has(sourceTable)) fail(`item de esquema aponta tabela fora do inventário: ${itemId}`);
+    if (!TABLE_NAME.test(sourceTable)) fail("ITEM_ESQUEMA_INVALIDO");
+    if (!COLUMN_NAME.test(sourceColumn)) fail("ITEM_ESQUEMA_INVALIDO");
+    if (!expectedNames.has(sourceTable)) fail("ITEM_ESQUEMA_INVALIDO");
     if (!inventoryColumnsByTable.has(sourceTable)) inventoryColumnsByTable.set(sourceTable, new Set());
     inventoryColumnsByTable.get(sourceTable).add(sourceColumn);
     return {
@@ -475,10 +582,10 @@ export async function buildManifest({
       always_empty: row.em_uso === "sempre_vazia",
     };
   });
-  assertUnique(schema.map((item) => item.item_id), "item de esquema");
-  if (schema.length !== 330) fail(`manifesto de esquema deve ter 330 colunas; recebeu ${schema.length}`);
+  assertUnique(schema.map((item) => item.item_id), "schema");
+  if (schema.length !== 330) fail("ITEM_ESQUEMA_CONTAGEM_DIVERGENTE");
   const alwaysEmpty = schema.filter((item) => item.always_empty).length;
-  if (alwaysEmpty !== 59) fail(`manifesto de esquema deve marcar 59 colunas sempre vazias; recebeu ${alwaysEmpty}`);
+  if (alwaysEmpty !== 59) fail("ITEM_ESQUEMA_SEMPRE_VAZIAS_DIVERGENTE");
 
   // As colunas que o esquema esperado atribui ao M14 são exatamente as 330 do inventário M14.
   const m14InExpected = new Set();
@@ -489,10 +596,7 @@ export async function buildManifest({
   const m14Missing = [...inventoryItems].filter((itemId) => !m14InExpected.has(itemId)).sort(compareCodeUnits);
   const m14Extra = [...m14InExpected].filter((itemId) => !inventoryItems.has(itemId)).sort(compareCodeUnits);
   if (m14Missing.length > 0 || m14Extra.length > 0) {
-    fail(
-      `esquema esperado e inventário M14 divergem: faltam ${m14Missing.length}${namesSuffix(m14Missing)}` +
-        ` como M14; sobram ${m14Extra.length}${namesSuffix(m14Extra)}`,
-    );
+    fail("ESQUEMA_ESPERADO_M14_DIVERGENTE");
   }
 
   // O esquema é medido no PACOTE RECEBIDO: as colunas vêm do cabeçalho de cada arquivo de tabela (e cada
@@ -504,30 +608,29 @@ export async function buildManifest({
   const receivedItems = [];
   const columnsByModule = {};
   let inventoryItemsReceived = 0;
-  for (const table of receipt.tables) {
-    const rows = parseNonNegativeInteger(table.rows, `rows de ${table.name}`);
-    const sha256 = await hashFile(table.file, table.name);
-    const received = await tableReader(table.file, table.name);
-    if (!SHA256.test(sha256)) fail(`hash inválido para ${table.name}`);
+  for (const [tableIndex, table] of receipt.tables.entries()) {
+    const rows = parseNonNegativeInteger(table.rows, `tables[${tableIndex}].rows`);
+    const sha256 = await hashFile(table.file);
+    const received = await tableReader(table.file);
+    if (!SHA256.test(sha256)) fail("HASH_INVALIDO", { field: `tables[${tableIndex}]` });
     if (received === null || typeof received !== "object" || !Array.isArray(received.columns)) {
-      fail(`leitura inválida do arquivo da tabela ${table.name}`);
+      fail("LEITURA_INVALIDA", { field: `tables[${tableIndex}]` });
     }
-    if (!Number.isSafeInteger(received.rows) || received.rows < 0) fail(`contagem física inválida para ${table.name}`);
+    if (!Number.isSafeInteger(received.rows) || received.rows < 0) {
+      fail("CONTAGEM_FISICA_INVALIDA", { field: `tables[${tableIndex}].rows` });
+    }
     if (received.rows !== rows) {
-      fail(`linhas físicas de ${table.name} (${received.rows}) diferem da contagem declarada (${rows})`);
+      fail("LINHAS_FISICAS_DIVERGENTES", { field: `tables[${tableIndex}].rows` });
     }
     const receivedColumns = new Set(received.columns);
     if (receivedColumns.size === 0 || receivedColumns.size !== received.columns.length) {
-      fail(`colunas recebidas inválidas para ${table.name}`);
+      fail("COLUNAS_RECEBIDAS_INVALIDAS", { field: `tables[${tableIndex}]` });
     }
     const expectedColumns = expectedSchema.get(table.name);
     const missingColumns = [...expectedColumns.keys()].filter((column) => !receivedColumns.has(column));
     const extraColumns = [...receivedColumns].filter((column) => !expectedColumns.has(column));
     if (missingColumns.length > 0 || extraColumns.length > 0) {
-      fail(
-        `esquema recebido de ${table.name} difere do esquema esperado: faltam ${missingColumns.length}` +
-          `${namesSuffix(missingColumns)}; sobram ${extraColumns.length}${namesSuffix(extraColumns)}`,
-      );
+      fail("ESQUEMA_RECEBIDO_DIVERGE", { field: `tables[${tableIndex}]` });
     }
     const modules = {};
     for (const column of [...receivedColumns].sort(compareCodeUnits)) {
@@ -542,12 +645,12 @@ export async function buildManifest({
   }
   tables.sort((left, right) => left.name.localeCompare(right.name));
   const totalRows = tables.reduce((total, table) => total + table.rows, 0);
-  if (tables.length !== expectedTableCount) fail(`manifesto deve ter ${expectedTableCount} tabelas`);
+  if (tables.length !== expectedTableCount) fail("MANIFESTO_TABELAS_CONTAGEM");
   if (totalRows !== expectedTotalRows) {
-    fail(`soma de linhas deve ser ${expectedTotalRows}; recebeu ${totalRows}`);
+    fail("SOMA_LINHAS_DIVERGENTE");
   }
   if (inventoryItemsReceived !== schema.length) {
-    fail(`esquema recebido cobre ${inventoryItemsReceived} de ${schema.length} itens do inventário`);
+    fail("ESQUEMA_RECEBIDO_ITENS_DIVERGENTES");
   }
 
   const { expectedSchemaSha256 } = checkSchemaSha256({
@@ -560,7 +663,7 @@ export async function buildManifest({
   const zeroLineTables = ["feriados_municipais", "log_navegacao", "notificacao", "veiculos_renajud"];
   for (const tableName of zeroLineTables) {
     const table = tables.find((candidate) => candidate.name === tableName);
-    if (!table || table.rows !== 0) fail(`${tableName} deve constar com zero linhas`);
+    if (!table || table.rows !== 0) fail("TABELA_ZERO_LINHAS_DIVERGENTE");
   }
 
   const batchSha256 = createHash("sha256")
@@ -597,7 +700,7 @@ function parseArgs(argv) {
   for (let index = 0; index < argv.length; index += 2) {
     const key = argv[index];
     const value = argv[index + 1];
-    if (!key?.startsWith("--") || value === undefined) fail("argumentos devem ser pares --nome valor");
+    if (!key?.startsWith("--") || value === undefined) fail("ARGUMENTOS_PARES");
     values.set(key, value);
   }
   return values;
@@ -609,7 +712,7 @@ function parseArgs(argv) {
 async function generateExpectedSchema(argv) {
   const args = parseArgs(argv);
   for (const key of ["--create-tables", "--column-modules", "--output"]) {
-    if (!args.has(key)) fail(`argumento obrigatório ausente: ${key}`);
+    if (!args.has(key)) fail("ARGUMENTO_OBRIGATORIO");
   }
   const { readFile } = await import("node:fs/promises");
   const rows = expectedSchemaFromCreateTables(
@@ -632,20 +735,20 @@ async function main(argv) {
     "--files-root",
     "--output",
   ];
-  for (const key of required) if (!args.has(key)) fail(`argumento obrigatório ausente: ${key}`);
+  for (const key of required) if (!args.has(key)) fail("ARGUMENTO_OBRIGATORIO");
 
   const { readFile } = await import("node:fs/promises");
   let receiptText;
   try {
     receiptText = await readFile(args.get("--receipt"), "utf8");
   } catch {
-    fail("não foi possível ler o recibo privado");
+    fail("RECIBO_ILEGIVEL");
   }
   let receipt;
   try {
     receipt = JSON.parse(receiptText);
   } catch {
-    fail("recibo privado não é JSON válido");
+    fail("RECIBO_JSON_INVALIDO");
   }
   const tableInventoryText = await readFile(args.get("--table-inventory"), "utf8");
   const schemaInventoryText = await readFile(args.get("--schema-inventory"), "utf8");
@@ -673,10 +776,7 @@ async function main(argv) {
 const isCli = process.argv[1] && import.meta.url === pathToFileURL(path.resolve(process.argv[1])).href;
 if (isCli) {
   main(process.argv.slice(2)).catch((error) => {
-    const message = error instanceof ManifestValidationError
-      ? error.message
-      : "falha operacional; confira os arquivos e as permissões na área privada";
-    process.stderr.write(`manifesto recusado: ${message}\n`);
+    process.stderr.write(`manifesto recusado: ${formatManifestError(error)}\n`);
     process.exitCode = 1;
   });
 }
