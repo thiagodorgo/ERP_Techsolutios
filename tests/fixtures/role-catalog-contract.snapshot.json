@@ -88,6 +88,13 @@
       "platform:users:create_admin",
       "platform:health:read",
       "platform:legacy-import:read",
+      "legacy_archive:read",
+      "legacy_archive:read_financial",
+      "legacy_archive:export",
+      "legacy_archive:read_yard",
+      "legacy_archive:read_people",
+      "legacy_archive:read_access_log",
+      "legacy_archive:read_media",
       "tenant.manage",
       "users.manage",
       "users.read",
@@ -280,6 +287,13 @@
       "platform:vehicle-identity-unmerge:manage"
     ],
     "tenant_admin": [
+      "legacy_archive:read",
+      "legacy_archive:read_financial",
+      "legacy_archive:export",
+      "legacy_archive:read_yard",
+      "legacy_archive:read_people",
+      "legacy_archive:read_access_log",
+      "legacy_archive:read_media",
       "tenant.manage",
       "users.manage",
       "users.read",
@@ -471,6 +485,10 @@
       "authority_credentials:manage"
     ],
     "manager": [
+      "legacy_archive:read",
+      "legacy_archive:read_financial",
+      "legacy_archive:read_yard",
+      "legacy_archive:read_media",
       "billing:read",
       "dashboard:read",
       "users.read",
@@ -775,6 +793,13 @@
       "platform:users:create_admin",
       "platform:health:read",
       "platform:legacy-import:read",
+      "legacy_archive:read",
+      "legacy_archive:read_financial",
+      "legacy_archive:export",
+      "legacy_archive:read_yard",
+      "legacy_archive:read_people",
+      "legacy_archive:read_access_log",
+      "legacy_archive:read_media",
       "tenant.manage",
       "users.manage",
       "users.read",
@@ -967,6 +992,9 @@
       "platform:vehicle-identity-unmerge:manage"
     ],
     "operator": [
+      "legacy_archive:read",
+      "legacy_archive:read_yard",
+      "legacy_archive:read_media",
       "dashboard:read",
       "os.manage",
       "os.read",
@@ -1037,6 +1065,11 @@
       "checklist_runs:complete"
     ],
     "finance": [
+      "legacy_archive:read",
+      "legacy_archive:read_financial",
+      "legacy_archive:export",
+      "legacy_archive:read_yard",
+      "legacy_archive:read_media",
       "billing:read",
       "finance.manage",
       "finance.read",
@@ -1171,6 +1204,12 @@
       "checklist_runs:acknowledge"
     ],
     "auditor": [
+      "legacy_archive:read",
+      "legacy_archive:read_financial",
+      "legacy_archive:read_yard",
+      "legacy_archive:read_people",
+      "legacy_archive:read_access_log",
+      "legacy_archive:read_media",
       "billing:read",
       "dashboard:read",
       "users.read",
