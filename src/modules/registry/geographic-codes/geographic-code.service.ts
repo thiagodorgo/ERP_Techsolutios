@@ -1,4 +1,5 @@
 import { env } from "../../../config/env.js";
+import { importGeographicCatalog, type GeographicImportInput, type HeldGeographicEntry } from "./geographic-code.import.js";
 import { InMemoryGeographicCodeRepository, type GeographicCodeRepository } from "./geographic-code.repository.js";
 import type {
   GeographicCode,
@@ -61,6 +62,41 @@ export class GeographicCodeService {
       throw new GeographicCodeError(404, "GEO_NOT_FOUND", "not_found", "Geographic code was not found.");
     }
     return code;
+  }
+
+  async importCatalog(
+    actor: GeographicCodeActorContext,
+    input: GeographicImportInput,
+  ): Promise<{ globalCreated: number; attendedCreated: number; held: readonly HeldGeographicEntry[] }> {
+    // Carga do catálogo: linhas globais (tenant_id NULL) = catálogo IBGE; atendidas = organização do ator.
+    const result = importGeographicCatalog(input);
+    for (const row of result.global) {
+      await this.repository.create({
+        tenantId: null,
+        kind: row.kind,
+        code: row.code,
+        name: row.name,
+        uf: row.uf,
+        version: row.version,
+        isAttended: row.isAttended,
+        createdBy: actor.userId,
+        updatedBy: actor.userId,
+      });
+    }
+    for (const row of result.attended) {
+      await this.repository.create({
+        tenantId: actor.tenantId,
+        kind: row.kind,
+        code: row.code,
+        name: row.name,
+        uf: row.uf,
+        version: row.version,
+        isAttended: row.isAttended,
+        createdBy: actor.userId,
+        updatedBy: actor.userId,
+      });
+    }
+    return { globalCreated: result.global.length, attendedCreated: result.attended.length, held: result.held };
   }
 
   async update(actor: GeographicCodeActorContext, codeId: string, body: RawRecord): Promise<GeographicCode> {

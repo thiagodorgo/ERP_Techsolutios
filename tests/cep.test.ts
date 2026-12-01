@@ -92,3 +92,17 @@ test("ViaCepProvider: cache deduplica a mesma consulta (fetch chamado uma vez)",
   await provider.lookup("01001000");
   assert.equal(calls, 1);
 });
+test("ViaCepProvider: indisponibilidade transitória NÃO fica em cache — recuperação refaz o fetch", async () => {
+  let calls = 0;
+  const provider = new ViaCepProvider({
+    baseUrl: "https://fake.invalid",
+    fetchImpl: async () => {
+      calls += 1;
+      if (calls === 1) throw new Error("ECONNREFUSED");
+      return { ok: true, status: 200, json: async () => VIA_CEP_PAYLOAD };
+    },
+  });
+  assert.deepEqual(await provider.lookup("01001000"), { status: "unavailable" });
+  assert.deepEqual(await provider.lookup("01001000"), { status: "found", address: SAMPLE });
+  assert.equal(calls, 2);
+});

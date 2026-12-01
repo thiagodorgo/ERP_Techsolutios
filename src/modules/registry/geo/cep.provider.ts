@@ -43,7 +43,9 @@ export class ViaCepProvider implements CepProvider {
 
     const task = this.fetchOnce(cep)
       .then((result) => {
-        this.cache.set(cep, result);
+        // Indisponibilidade e transitória (rede/timeout): NAO fica em cache — o CEP volta a ser
+        // consultado quando o provedor se recuperar. found/not_found sao estaveis e podem ser cacheados.
+        if (result.status !== "unavailable") this.cache.set(cep, result);
         return result;
       })
       .finally(() => {

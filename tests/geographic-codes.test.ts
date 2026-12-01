@@ -108,3 +108,39 @@ test("update altera nome/uf/isAttended e conserva kind/code/version", async () =
   assert.equal(updated.code, "3550308");
   assert.equal(updated.version, "2025");
 });
+test("unicidade composta: duplicado no mesmo tenant → 409; mesmo código em outro tenant → sucesso", async () => {
+  const svc = service();
+  const a = actor();
+  const b = actor();
+  await svc.create(a, { kind: "MUNICIPIO", code: "3550308", name: "São Paulo", uf: "SP", version: "2025" });
+  await assert.rejects(
+    () => svc.create(a, { kind: "MUNICIPIO", code: "3550308", name: "São Paulo (duplicado)", uf: "SP", version: "2025" }),
+    (e: unknown) => e instanceof GeographicCodeError && e.statusCode === 409 && e.code === "GEO_CONFLICT",
+  );
+  const other = await svc.create(b, { kind: "MUNICIPIO", code: "3550308", name: "São Paulo", uf: "SP", version: "2025" });
+  assert.equal(other.tenantId, b.tenantId);
+});
+test("importCatalog persiste linhas globais (tenant_id NULL) e atendidas da organização", async () => {
+  const svc = service();
+  const ctx = actor();
+  const result = await svc.importCatalog(ctx, {
+    municipalities: [
+      { code: "3550308", name: "São Paulo", uf: "SP" },
+      { code: "3304557", name: "Rio de Janeiro", uf: "RJ" },
+    ],
+    ufs: [
+      { code: "35", name: "São Paulo", uf: "SP" },
+      { code: "33", name: "Rio de Janeiro", uf: "RJ" },
+    ],
+    attendedCities: [{ name: "São Paulo", uf: "SP", cidCod: "" }],
+    attendedUfs: [],
+    version: "2026",
+  });
+  assert.equal(result.globalCreated, 4);
+  assert.equal(result.attendedCreated, 1);
+  assert.equal(result.held.length, 0);
+  const listed = await svc.list(ctx, {});
+  assert.equal(listed.total, 5);
+  assert.ok(listed.items.every((item) => item.tenantId === null || item.tenantId === ctx.tenantId));
+  assert.ok(listed.items.some((item) => item.tenantId === null)); // a linha global ficou global, não virou linha do ator
+});

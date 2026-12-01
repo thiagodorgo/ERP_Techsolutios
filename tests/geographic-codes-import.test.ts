@@ -83,3 +83,26 @@ test("área de espera: uf_atendida 28×27 → linha excedente vira extra_uf", ()
   assert.equal(result.held[0]!.reason, "extra_uf");
   assert.equal(result.held[0]!.uf, "XX");
 });
+// --- Cardinalidades reais do aceite (B-LEG-M12-01): 5.564 municípios + 27 UFs + 11 cidades atendidas. ---
+function syntheticIbgeCatalog() {
+  const municipalities = Array.from({ length: 5564 }, (_, i) => ({
+    code: String(1000000 + i),
+    name: `Municipio ${String(i + 1).padStart(5, "0")}`,
+    uf: "SP",
+  }));
+  const siglas = Array.from({ length: 27 }, (_, i) => String.fromCharCode(65 + Math.floor(i / 26)) + String.fromCharCode(65 + (i % 26)));
+  const ufs = Array.from({ length: 27 }, (_, i) => ({ code: String(11 + i), name: `UF ${i + 1}`, uf: siglas[i]! }));
+  const attendedCities = municipalities.slice(0, 11).map((m) => ({ name: m.name, uf: m.uf, cidCod: "" }));
+  return { municipalities, ufs, attendedCities };
+}
+
+test("catálogo real: 5.564 municípios + 27 UFs globais; 11 cidades atendidas casam sem área de espera", () => {
+  const { municipalities, ufs, attendedCities } = syntheticIbgeCatalog();
+  const result = importGeographicCatalog({ municipalities, ufs, attendedCities, attendedUfs: [], version: "2026" });
+  assert.equal(result.global.length, 5564 + 27);
+  assert.equal(result.global.filter((r) => r.kind === "MUNICIPIO").length, 5564);
+  assert.equal(result.global.filter((r) => r.kind === "UF").length, 27);
+  assert.equal(result.attended.length, 11);
+  assert.equal(result.held.length, 0);
+  for (const row of result.global) assert.equal(row.tenantId, undefined);
+});

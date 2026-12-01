@@ -23,6 +23,7 @@ export class InMemoryGeographicCodeRepository implements GeographicCodeRepositor
   private readonly codes = new Map<string, GeographicCode>();
 
   async create(input: CreateGeographicCodeInput): Promise<GeographicCode> {
+    this.assertUnique(input.tenantId, input.kind, input.code, input.version);
     const now = new Date();
     const code: GeographicCode = {
       id: randomUUID(),
@@ -79,6 +80,19 @@ export class InMemoryGeographicCodeRepository implements GeographicCodeRepositor
 
   reset(): void {
     this.codes.clear();
+  }
+
+  private assertUnique(tenantId: string | null, kind: string, code: string, version: string): void {
+    const duplicate = [...this.codes.values()].some(
+      (entry) =>
+        entry.kind === kind &&
+        entry.code === code &&
+        entry.version === version &&
+        (tenantId === null ? entry.tenantId === null : entry.tenantId === tenantId),
+    );
+    if (duplicate) {
+      throw new GeographicCodeError(409, "GEO_CONFLICT", "duplicate_code", "A geographic code with this kind/code/version already exists.");
+    }
   }
 
   private sorted(): GeographicCode[] {

@@ -44,7 +44,7 @@ export type ListGeographicCodeResult = {
 };
 
 export type CreateGeographicCodeInput = {
-  readonly tenantId: string;
+  readonly tenantId: string | null;
   readonly kind: GeographicKind;
   readonly code: string;
   readonly name: string;

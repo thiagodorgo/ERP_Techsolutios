@@ -650,6 +650,9 @@ const ORFAS_ESPERADAS = [
   "finance.manage",
   "finance.read",
   "finance:read",
+  // B-LEG-M12-01: chave de TELA (mecanismo do M11), concedida aos admins e comparada pelo guard do frontend,
+  // não por rota do backend — por isso é órfã no censo de rotas (o único lugar além do catálogo é o navigation.registry).
+  "screen:cadastros:cidades",
 ].sort();
 
 function walkTs(dir: string, acc: string[] = []): string[] {
