@@ -458,7 +458,9 @@ test("Configuracoes mostra os grupos que o servidor manda e oferece os 3 temas p
   for (const [group, labels] of groups) {
     await expect(page.getByRole("heading", { level: 2, name: group, exact: true })).toBeVisible();
     for (const label of labels) {
-      const field = page.locator(".tenant-setting-row").getByLabel(label, { exact: true });
+      const field = label === "Razão social"
+        ? page.locator(".tenant-setting-row").getByLabel(label, { exact: true })
+        : page.getByLabel(label, { exact: true });
       await expect(field).toBeVisible();
       expect(await groupOfField(page, field), `${label} fica no grupo ${group}`).toBe(group);
     }
