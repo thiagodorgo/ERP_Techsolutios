@@ -203,6 +203,123 @@ export function receivedSchemaSha256(receivedTables) {
   return createHash("sha256").update(canonicalSchemaText(receivedTables), "utf8").digest("hex");
 }
 
+const MODULE_ID = /^M[0-9]{2}$/;
+const EXPECTED_SCHEMA_HEADER = "table;column;module";
+const CREATE_TABLE_LINE = /^CREATE TABLE (?:IF NOT EXISTS )?`([^`]+)` \($/;
+const COLUMN_LINE = /^\s+`([^`]+)`\s/;
+const INDEX_LINE = /^\s+(?:PRIMARY KEY|UNIQUE KEY|UNIQUE INDEX|KEY|INDEX|FULLTEXT KEY|FULLTEXT INDEX|SPATIAL KEY|CONSTRAINT|CHECK)\b/;
+
+// Gera o esquema esperado completo (só METADADO: tabela, coluna e módulo dono) a partir das instruções
+// CREATE TABLE do esquema do sistema velho. Lê só o nome da tabela e o nome de cada coluna; tudo fora de um
+// bloco CREATE TABLE é ignorado, e nenhum tipo, padrão, comentário ou valor sai daqui. O módulo dono vem do
+// mapa `tabela.coluna` → módulo do estudo. Coluna sem dono, dono sem coluna ou linha não reconhecida dentro
+// do bloco recusam a geração (fail-closed).
+export function expectedSchemaFromCreateTables(sqlText, columnModulesText) {
+  const tables = new Map();
+  let current = null;
+  const lines = sqlText.split(/\r?\n/);
+  for (let index = 0; index < lines.length; index += 1) {
+    const line = lines[index];
+    if (current === null) {
+      const created = CREATE_TABLE_LINE.exec(line);
+      if (created) {
+        const tableName = created[1];
+        if (!TABLE_NAME.test(tableName)) fail(`CREATE TABLE com nome de tabela inválido na linha ${index + 1}`);
+        if (tables.has(tableName)) fail(`CREATE TABLE duplicado: ${tableName}`);
+        current = { name: tableName, columns: [] };
+        tables.set(tableName, current.columns);
+      } else if (/^\s*CREATE TABLE\b/i.test(line)) {
+        fail(`CREATE TABLE fora do formato esperado na linha ${index + 1}`);
+      }
+      continue;
+    }
+    if (/^\)/.test(line)) {
+      if (current.columns.length === 0) fail(`CREATE TABLE sem colunas: ${current.name}`);
+      current = null;
+      continue;
+    }
+    const column = COLUMN_LINE.exec(line);
+    if (column) {
+      if (!COLUMN_NAME.test(column[1])) fail(`coluna com nome inválido em ${current.name} na linha ${index + 1}`);
+      if (current.columns.includes(column[1])) fail(`coluna duplicada: ${current.name}.${column[1]}`);
+      current.columns.push(column[1]);
+      continue;
+    }
+    if (INDEX_LINE.test(line)) continue;
+    fail(`linha não reconhecida dentro de CREATE TABLE ${current.name} na linha ${index + 1}`);
+  }
+  if (current !== null) fail(`CREATE TABLE sem fechamento: ${current.name}`);
+  if (tables.size === 0) fail("nenhuma instrução CREATE TABLE encontrada");
+
+  const moduleByItem = new Map();
+  for (const row of parseDelimited(columnModulesText)) {
+    if (row.tipo !== "COL") continue;
+    if (!MODULE_ID.test(row.modulo ?? "")) fail(`módulo inválido para ${row.item_id ?? ""}`);
+    if (moduleByItem.has(row.item_id)) fail(`coluna com mais de um dono: ${row.item_id}`);
+    moduleByItem.set(row.item_id, row.modulo);
+  }
+
+  const rows = [];
+  const sqlItems = new Set();
+  for (const tableName of [...tables.keys()].sort(compareCodeUnits)) {
+    for (const column of tables.get(tableName)) {
+      const itemId = `${tableName}.${column}`;
+      const module = moduleByItem.get(itemId);
+      if (!module) fail(`coluna sem módulo dono no mapa do estudo: ${itemId}`);
+      sqlItems.add(itemId);
+      rows.push({ table: tableName, column, module });
+    }
+  }
+  const orphans = [...moduleByItem.keys()].filter((itemId) => !sqlItems.has(itemId));
+  if (orphans.length > 0) fail(`mapa do estudo tem coluna fora do esquema: ${orphans.join(", ")}`);
+  return rows;
+}
+
+export function expectedSchemaCsv(rows) {
+  return `${EXPECTED_SCHEMA_HEADER}\n${rows.map((row) => `${row.table};${row.column};${row.module}\n`).join("")}`;
+}
+
+// Lê o arquivo versionado do esquema esperado completo e devolve, por tabela, as colunas com o módulo dono.
+export function parseExpectedSchema(expectedSchemaText) {
+  const firstLine = expectedSchemaText.split(/\r?\n/, 1)[0];
+  if (firstLine !== EXPECTED_SCHEMA_HEADER) fail(`esquema esperado deve começar com o cabeçalho ${EXPECTED_SCHEMA_HEADER}`);
+  const byTable = new Map();
+  for (const row of parseDelimited(expectedSchemaText)) {
+    if (!TABLE_NAME.test(row.table ?? "")) fail(`tabela inválida no esquema esperado: ${row.table ?? ""}`);
+    if (!COLUMN_NAME.test(row.column ?? "")) fail(`coluna inválida no esquema esperado: ${row.table}.${row.column ?? ""}`);
+    if (!MODULE_ID.test(row.module ?? "")) fail(`módulo inválido no esquema esperado: ${row.table}.${row.column}`);
+    if (!byTable.has(row.table)) byTable.set(row.table, new Map());
+    const columns = byTable.get(row.table);
+    if (columns.has(row.column)) fail(`coluna duplicada no esquema esperado: ${row.table}.${row.column}`);
+    columns.set(row.column, row.module);
+  }
+  if (byTable.size === 0) fail("esquema esperado sem colunas");
+  return byTable;
+}
+
+function sortedObject(counts) {
+  return Object.fromEntries(Object.entries(counts).sort(([left], [right]) => compareCodeUnits(left, right)));
+}
+
+function namesSuffix(names) {
+  return names.length > 0 ? ` (${names.join(", ")})` : "";
+}
+
+// O `schema_sha256` declarado no recibo tem de ser o hash do esquema RECEBIDO no pacote e também o hash do
+// esquema esperado COMPLETO. Em `buildManifest` a comparação coluna a coluna já iguala os dois esquemas; esta
+// conferência fica como segunda trava e é testada sozinha.
+export function checkSchemaSha256({ declared, receivedSchema, expectedSchema }) {
+  const computedSchemaSha256 = receivedSchemaSha256(receivedSchema);
+  if (computedSchemaSha256 !== declared) {
+    fail(`snapshot.schema_sha256 não confere com o esquema recebido no pacote (calculado: ${computedSchemaSha256})`);
+  }
+  const expectedSchemaSha256 = receivedSchemaSha256(expectedSchema);
+  if (declared !== expectedSchemaSha256) {
+    fail(`snapshot.schema_sha256 não confere com o esquema esperado completo (esperado: ${expectedSchemaSha256})`);
+  }
+  return { computedSchemaSha256, expectedSchemaSha256 };
+}
+
 export function resolveWithinRoot(root, relativeFile, tableName = "arquivo") {
   if (typeof relativeFile !== "string" || relativeFile === "" || path.isAbsolute(relativeFile)) {
     fail(`arquivo da tabela ${tableName} deve ser caminho relativo`);
@@ -243,6 +360,7 @@ export async function buildManifest({
   receipt,
   tableInventoryText,
   schemaInventoryText,
+  expectedSchemaText,
   expectedTableCount = 88,
   expectedTotalRows = 1_127_662,
   hashFile,
@@ -282,10 +400,25 @@ export async function buildManifest({
   });
   assertUnique(receivedNames, "tabela recebida");
 
-  const missing = [...expectedNames].filter((name) => !receivedNames.includes(name));
-  const extra = receivedNames.filter((name) => !expectedNames.has(name));
+  const missing = [...expectedNames].filter((name) => !receivedNames.includes(name)).sort(compareCodeUnits);
+  const extra = receivedNames.filter((name) => !expectedNames.has(name)).sort(compareCodeUnits);
   if (missing.length > 0 || extra.length > 0) {
-    fail(`paridade de tabelas falhou: faltam ${missing.length}; sobram ${extra.length}`);
+    fail(
+      `paridade de tabelas falhou: faltam ${missing.length}${namesSuffix(missing)}; sobram ${extra.length}${namesSuffix(extra)}`,
+    );
+  }
+
+  // Esquema esperado COMPLETO do sistema velho (todas as tabelas e colunas, com o módulo dono de cada coluna).
+  // Ele é a régua do pacote recebido; o inventário M14 é o mapa de destino só das 330 colunas do M14.
+  if (typeof expectedSchemaText !== "string") fail("expectedSchemaText (esquema esperado completo) é obrigatório");
+  const expectedSchema = parseExpectedSchema(expectedSchemaText);
+  const schemaMissingTables = [...expectedNames].filter((name) => !expectedSchema.has(name)).sort(compareCodeUnits);
+  const schemaExtraTables = [...expectedSchema.keys()].filter((name) => !expectedNames.has(name)).sort(compareCodeUnits);
+  if (schemaMissingTables.length > 0 || schemaExtraTables.length > 0) {
+    fail(
+      `esquema esperado e inventário de tabelas divergem: faltam ${schemaMissingTables.length}` +
+        `${namesSuffix(schemaMissingTables)}; sobram ${schemaExtraTables.length}${namesSuffix(schemaExtraTables)}`,
+    );
   }
 
   const rawSchema = parseDelimited(schemaInventoryText);
@@ -315,11 +448,29 @@ export async function buildManifest({
   const alwaysEmpty = schema.filter((item) => item.always_empty).length;
   if (alwaysEmpty !== 59) fail(`manifesto de esquema deve marcar 59 colunas sempre vazias; recebeu ${alwaysEmpty}`);
 
+  // As colunas que o esquema esperado atribui ao M14 são exatamente as 330 do inventário M14.
+  const m14InExpected = new Set();
+  for (const [tableName, columns] of expectedSchema) {
+    for (const [column, module] of columns) if (module === "M14") m14InExpected.add(`${tableName}.${column}`);
+  }
+  const inventoryItems = new Set(schema.map((item) => item.item_id));
+  const m14Missing = [...inventoryItems].filter((itemId) => !m14InExpected.has(itemId)).sort(compareCodeUnits);
+  const m14Extra = [...m14InExpected].filter((itemId) => !inventoryItems.has(itemId)).sort(compareCodeUnits);
+  if (m14Missing.length > 0 || m14Extra.length > 0) {
+    fail(
+      `esquema esperado e inventário M14 divergem: faltam ${m14Missing.length}${namesSuffix(m14Missing)}` +
+        ` como M14; sobram ${m14Extra.length}${namesSuffix(m14Extra)}`,
+    );
+  }
+
   // O esquema é medido no PACOTE RECEBIDO: as colunas vêm do cabeçalho de cada arquivo de tabela (e cada
-  // registro tem de bater com ele). Para toda tabela do inventário M14, as colunas recebidas são exatamente as
-  // do inventário — nem falta nem sobra. O inventário rastreado é o denominador, nunca a fonte do hash.
+  // registro tem de bater com ele). Para TODA tabela, as colunas recebidas são exatamente as do esquema esperado
+  // completo — nem falta nem sobra. Coluna de outro módulo numa tabela compartilhada é aceita e atribuída ao
+  // módulo dono. O CSV rastreado é a régua, nunca a fonte do hash.
   const tables = [];
   const receivedSchema = [];
+  const receivedItems = [];
+  const columnsByModule = {};
   let inventoryItemsReceived = 0;
   for (const table of receipt.tables) {
     const rows = parseNonNegativeInteger(table.rows, `rows de ${table.name}`);
@@ -337,20 +488,24 @@ export async function buildManifest({
     if (receivedColumns.size === 0 || receivedColumns.size !== received.columns.length) {
       fail(`colunas recebidas inválidas para ${table.name}`);
     }
-    const inventoryColumns = inventoryColumnsByTable.get(table.name);
-    if (inventoryColumns) {
-      const missingColumns = [...inventoryColumns].filter((column) => !receivedColumns.has(column));
-      const extraColumns = [...receivedColumns].filter((column) => !inventoryColumns.has(column));
-      if (missingColumns.length > 0 || extraColumns.length > 0) {
-        fail(
-          `esquema recebido de ${table.name} difere do inventário: faltam ${missingColumns.length}` +
-            `${missingColumns.length > 0 ? ` (${missingColumns.join(", ")})` : ""}; sobram ${extraColumns.length}` +
-            `${extraColumns.length > 0 ? ` (${extraColumns.join(", ")})` : ""}`,
-        );
-      }
-      inventoryItemsReceived += inventoryColumns.size;
+    const expectedColumns = expectedSchema.get(table.name);
+    const missingColumns = [...expectedColumns.keys()].filter((column) => !receivedColumns.has(column));
+    const extraColumns = [...receivedColumns].filter((column) => !expectedColumns.has(column));
+    if (missingColumns.length > 0 || extraColumns.length > 0) {
+      fail(
+        `esquema recebido de ${table.name} difere do esquema esperado: faltam ${missingColumns.length}` +
+          `${namesSuffix(missingColumns)}; sobram ${extraColumns.length}${namesSuffix(extraColumns)}`,
+      );
     }
-    tables.push({ name: table.name, rows, sha256 });
+    const modules = {};
+    for (const column of [...receivedColumns].sort(compareCodeUnits)) {
+      const module = expectedColumns.get(column);
+      modules[module] = (modules[module] ?? 0) + 1;
+      columnsByModule[module] = (columnsByModule[module] ?? 0) + 1;
+      receivedItems.push({ item_id: `${table.name}.${column}`, module });
+    }
+    inventoryItemsReceived += inventoryColumnsByTable.get(table.name)?.size ?? 0;
+    tables.push({ name: table.name, rows, sha256, columns: receivedColumns.size, modules: sortedObject(modules) });
     receivedSchema.push({ name: table.name, columns: [...receivedColumns] });
   }
   tables.sort((left, right) => left.name.localeCompare(right.name));
@@ -363,10 +518,12 @@ export async function buildManifest({
     fail(`esquema recebido cobre ${inventoryItemsReceived} de ${schema.length} itens do inventário`);
   }
 
-  const computedSchemaSha256 = receivedSchemaSha256(receivedSchema);
-  if (computedSchemaSha256 !== snapshot.schema_sha256) {
-    fail(`snapshot.schema_sha256 não confere com o esquema recebido no pacote (calculado: ${computedSchemaSha256})`);
-  }
+  const { expectedSchemaSha256 } = checkSchemaSha256({
+    declared: snapshot.schema_sha256,
+    receivedSchema,
+    expectedSchema: [...expectedSchema].map(([name, columns]) => ({ name, columns: [...columns.keys()] })),
+  });
+  receivedItems.sort((left, right) => compareCodeUnits(left.item_id, right.item_id));
 
   const zeroLineTables = ["feriados_municipais", "log_navegacao", "notificacao", "veiculos_renajud"];
   for (const tableName of zeroLineTables) {
@@ -390,10 +547,14 @@ export async function buildManifest({
       row_count: totalRows,
       schema_item_count: schema.length,
       always_empty_schema_items: alwaysEmpty,
+      expected_schema_column_count: receivedItems.length,
+      expected_schema_sha256: expectedSchemaSha256,
+      columns_by_module: sortedObject(columnsByModule),
       batch_sha256: batchSha256,
     },
     tables,
     schema,
+    received_schema: receivedItems,
   };
   assertNoSecretMaterial(JSON.stringify(manifest));
   return manifest;
@@ -410,21 +571,49 @@ function parseArgs(argv) {
   return values;
 }
 
-async function main(argv) {
+// Refaz o arquivo versionado do esquema esperado completo quando o esquema do velho mudar:
+//   node scripts/legacy-import/manifest.mjs esquema-esperado --create-tables <esquema.sql>
+//     --column-modules <itens-do-estudo.csv> --output docs/migracao-legado/esquema-esperado.csv
+async function generateExpectedSchema(argv) {
   const args = parseArgs(argv);
-  const required = ["--receipt", "--table-inventory", "--schema-inventory", "--files-root", "--output"];
+  for (const key of ["--create-tables", "--column-modules", "--output"]) {
+    if (!args.has(key)) fail(`argumento obrigatório ausente: ${key}`);
+  }
+  const { readFile } = await import("node:fs/promises");
+  const rows = expectedSchemaFromCreateTables(
+    await readFile(args.get("--create-tables"), "utf8"),
+    await readFile(args.get("--column-modules"), "utf8"),
+  );
+  writeFileSync(args.get("--output"), expectedSchemaCsv(rows), { encoding: "utf8" });
+  const tableCount = new Set(rows.map((row) => row.table)).size;
+  process.stdout.write(`esquema esperado gerado: ${tableCount} tabelas, ${rows.length} colunas\n`);
+}
+
+async function main(argv) {
+  if (argv[0] === "esquema-esperado") return generateExpectedSchema(argv.slice(1));
+  const args = parseArgs(argv);
+  const required = [
+    "--receipt",
+    "--table-inventory",
+    "--schema-inventory",
+    "--expected-schema",
+    "--files-root",
+    "--output",
+  ];
   for (const key of required) if (!args.has(key)) fail(`argumento obrigatório ausente: ${key}`);
 
   const { readFile } = await import("node:fs/promises");
   const receipt = JSON.parse(await readFile(args.get("--receipt"), "utf8"));
   const tableInventoryText = await readFile(args.get("--table-inventory"), "utf8");
   const schemaInventoryText = await readFile(args.get("--schema-inventory"), "utf8");
+  const expectedSchemaText = await readFile(args.get("--expected-schema"), "utf8");
   const expectedTableCount = Number(args.get("--expected-table-count") ?? 88);
   const expectedTotalRows = Number(args.get("--expected-total-rows") ?? 1_127_662);
   const manifest = await buildManifest({
     receipt,
     tableInventoryText,
     schemaInventoryText,
+    expectedSchemaText,
     expectedTableCount,
     expectedTotalRows,
     hashFile: createSafeFileHasher(args.get("--files-root")),
@@ -432,7 +621,9 @@ async function main(argv) {
   });
   writeFileSync(args.get("--output"), `${JSON.stringify(manifest, null, 2)}\n`, { encoding: "utf8", flag: "wx" });
   process.stdout.write(
-    `manifesto gerado: ${manifest.summary.table_count} tabelas, ${manifest.summary.row_count} linhas, ${manifest.summary.schema_item_count} colunas de esquema\n`,
+    `manifesto gerado: ${manifest.summary.table_count} tabelas, ${manifest.summary.row_count} linhas, ` +
+      `${manifest.summary.schema_item_count} colunas de esquema, ` +
+      `${manifest.summary.expected_schema_column_count} colunas do esquema completo\n`,
   );
 }
 

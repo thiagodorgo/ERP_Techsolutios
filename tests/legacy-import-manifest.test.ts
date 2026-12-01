@@ -9,8 +9,11 @@ import { fileURLToPath } from "node:url";
 
 import {
   buildManifest,
+  checkSchemaSha256,
   createSafeFileHasher,
   createSafeTableReader,
+  expectedSchemaCsv,
+  expectedSchemaFromCreateTables,
   parseDelimited,
   readTableFile,
   resolveWithinRoot,
@@ -21,6 +24,7 @@ const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), ".."
 const manifestScript = path.join(repoRoot, "scripts/legacy-import/manifest.mjs");
 const tableInventoryPath = path.join(repoRoot, "docs/migracao-legado/inventario-tabelas-estudo.csv");
 const schemaInventoryPath = path.join(repoRoot, "docs/migracao-legado/inventario-esquema-m14.csv");
+const expectedSchemaPath = path.join(repoRoot, "docs/migracao-legado/esquema-esperado.csv");
 
 // Pasta fixa ao lado deste arquivo. É apagada pelo caminho literal (URL relativa a este arquivo, nunca uma
 // variável) antes e depois da suíte, para que nenhuma execução deixe resíduo dentro do repositório.
@@ -42,6 +46,7 @@ const RE_CAMINHO_DE_HOME_LOCAL = new RegExp(
 );
 const tableInventoryText = readFileSync(tableInventoryPath, "utf8");
 const schemaInventoryText = readFileSync(schemaInventoryPath, "utf8");
+const expectedSchemaText = readFileSync(expectedSchemaPath, "utf8");
 const tables = parseDelimited(tableInventoryText);
 const ZERO_LINE_TABLES = new Set(["feriados_municipais", "log_navegacao", "notificacao", "veiculos_renajud"]);
 
@@ -53,9 +58,19 @@ for (const row of parseDelimited(schemaInventoryText)) {
   inventoryColumnsByTable.set(tableName, [...(inventoryColumnsByTable.get(tableName) ?? []), column]);
 }
 
-// Colunas do pacote sintético: as do inventário M14 para as 27 tabelas dele; uma coluna técnica para as outras.
+// Esquema esperado completo (metadado versionado): por tabela, as colunas na ordem do arquivo e o módulo dono.
+const expectedRows = parseDelimited(expectedSchemaText);
+const expectedColumnsByTable = new Map<string, string[]>();
+const moduleByItem = new Map<string, string>();
+for (const row of expectedRows) {
+  expectedColumnsByTable.set(row.table, [...(expectedColumnsByTable.get(row.table) ?? []), row.column]);
+  moduleByItem.set(`${row.table}.${row.column}`, row.module);
+}
+
+// Colunas do pacote sintético: as do esquema esperado completo, inclusive as de outros módulos nas tabelas
+// compartilhadas com o M14 (o dump real traz a tabela inteira).
 function syntheticColumns(tableName: string): string[] {
-  return inventoryColumnsByTable.get(tableName) ?? ["id"];
+  return expectedColumnsByTable.get(tableName) ?? [];
 }
 
 type ReceivedTable = { name: string; columns: string[] };
@@ -152,6 +167,7 @@ function buildFromPackage(pkg: SyntheticPackage, receipt = pkg.receipt, totalRow
     receipt,
     tableInventoryText,
     schemaInventoryText,
+    expectedSchemaText,
     expectedTotalRows: totalRows,
     hashFile: createSafeFileHasher(pkg.filesRoot),
     tableReader: createSafeTableReader(pkg.filesRoot),
@@ -173,6 +189,8 @@ function runManifestCli(pkg: SyntheticPackage, receipt: unknown, totalRows: numb
       tableInventoryPath,
       "--schema-inventory",
       schemaInventoryPath,
+      "--expected-schema",
+      expectedSchemaPath,
       "--files-root",
       pkg.filesRoot,
       "--expected-table-count",
@@ -193,6 +211,7 @@ test("B-LEG-M14-01: manifesto sintético fecha 88 tabelas, 1.127.662 linhas e ha
     receipt,
     tableInventoryText,
     schemaInventoryText,
+    expectedSchemaText,
     hashFile: syntheticHash,
     tableReader: syntheticTableReader(receipt),
   });
@@ -206,16 +225,18 @@ test("B-LEG-M14-01: manifesto sintético fecha 88 tabelas, 1.127.662 linhas e ha
 
 test("B-LEG-M14-01: paridade recusa tabela ausente e soma divergente", async () => {
   const missingTable = validReceipt();
-  missingTable.tables.pop();
+  const removed = missingTable.tables.pop();
+  assert.ok(removed);
   await assert.rejects(
     buildManifest({
       receipt: missingTable,
       tableInventoryText,
       schemaInventoryText,
+      expectedSchemaText,
       hashFile: syntheticHash,
       tableReader: syntheticTableReader(missingTable),
     }),
-    /paridade de tabelas falhou/,
+    new RegExp(`paridade de tabelas falhou: faltam 1 \\(${removed.name}\\); sobram 0$`),
   );
 
   const wrongTotal = validReceipt();
@@ -225,6 +246,7 @@ test("B-LEG-M14-01: paridade recusa tabela ausente e soma divergente", async () 
       receipt: wrongTotal,
       tableInventoryText,
       schemaInventoryText,
+      expectedSchemaText,
       hashFile: syntheticHash,
       tableReader: syntheticTableReader(wrongTotal),
     }),
@@ -242,6 +264,7 @@ test("B-LEG-M14-01: snapshot da virada com contagem nova por tabela é aceito qu
     receipt: cutoverReceipt,
     tableInventoryText,
     schemaInventoryText,
+    expectedSchemaText,
     expectedTotalRows: 1_127_663,
     hashFile: syntheticHash,
     tableReader: syntheticTableReader(cutoverReceipt),
@@ -257,6 +280,7 @@ test("B-LEG-M14-01: esquema cobre 330/330 itens, 59 vazios e quatro tabelas sem 
     receipt,
     tableInventoryText,
     schemaInventoryText,
+    expectedSchemaText,
     hashFile: syntheticHash,
     tableReader: syntheticTableReader(receipt),
   });
@@ -284,6 +308,7 @@ test("B-LEG-M14-01: uma das quatro tabelas formais com linha reprova mesmo com s
       receipt: wrongZeroLineTable,
       tableInventoryText: inventoryWithSameCounts,
       schemaInventoryText,
+      expectedSchemaText,
       hashFile: syntheticHash,
       tableReader: syntheticTableReader(wrongZeroLineTable),
     }),
@@ -300,6 +325,7 @@ test("B-LEG-M14-01: coluna do inventário sem manifesto reprova", async () => {
       receipt,
       tableInventoryText,
       schemaInventoryText: incompleteSchema,
+      expectedSchemaText,
       hashFile: syntheticHash,
       tableReader: syntheticTableReader(receipt),
     }),
@@ -317,6 +343,7 @@ test("B-LEG-M14-01: allowlist e varredura recusam segredo antes de gerar saída"
       receipt: receiptWithSecretField,
       tableInventoryText,
       schemaInventoryText,
+      expectedSchemaText,
       hashFile: syntheticHash,
       tableReader: syntheticTableReader(receiptWithSecretField),
     }),
@@ -330,6 +357,7 @@ test("B-LEG-M14-01: allowlist e varredura recusam segredo antes de gerar saída"
       receipt: receiptWithPrivateKey,
       tableInventoryText,
       schemaInventoryText,
+      expectedSchemaText,
       hashFile: syntheticHash,
       tableReader: syntheticTableReader(receiptWithPrivateKey),
     }),
@@ -412,7 +440,7 @@ test("B-LEG-M14-01 (B1): coluna do inventário faltando no arquivo recebido é r
   });
   await assert.rejects(
     buildFromPackage(pkg),
-    new RegExp(`esquema recebido de perfil difere do inventário: faltam 1 \\(${dropped}\\); sobram 0`),
+    new RegExp(`esquema recebido de perfil difere do esquema esperado: faltam 1 \\(${dropped}\\); sobram 0`),
   );
 });
 
@@ -422,7 +450,7 @@ test("B-LEG-M14-01 (B1): coluna sobrando no arquivo recebido é recusada", async
   });
   await assert.rejects(
     buildFromPackage(pkg),
-    /esquema recebido de token difere do inventário: faltam 0; sobram 1 \(coluna_extra\)/,
+    /esquema recebido de token difere do esquema esperado: faltam 0; sobram 1 \(coluna_extra\)/,
   );
 });
 
@@ -481,6 +509,7 @@ test("B-LEG-M14-01: schema_sha256 divergente do esquema recebido reprova", async
       receipt,
       tableInventoryText,
       schemaInventoryText,
+      expectedSchemaText,
       hashFile: syntheticHash,
       tableReader: syntheticTableReader(receipt),
     }),
@@ -492,7 +521,7 @@ test("B-LEG-M14-01 (B2): o comando da virada usa o hash real dos bytes e a conta
   const pkg = writePackage("cli-valido");
   const run = runManifestCli(pkg, pkg.receipt, pkg.totalRows);
   assert.equal(run.status, 0, run.stderr);
-  assert.match(run.stdout, /manifesto gerado: 88 tabelas, 84 linhas, 330 colunas de esquema/);
+  assert.match(run.stdout, /manifesto gerado: 88 tabelas, 84 linhas, 330 colunas de esquema, 1674 colunas do esquema completo/);
   const manifest = JSON.parse(readFileSync(run.outputPath, "utf8"));
   assert.equal(manifest.snapshot.schema_sha256, expectedSchemaSha256(syntheticSchema));
   assert.equal(manifest.tables.length, 88);
@@ -522,6 +551,240 @@ test("B-LEG-M14-01 (B1 + B2): o comando da virada recusa pacote com registros se
   assert.equal(existsSync(run.outputPath), false);
 });
 
+// ---- Régua corrigida (diário do orquestrador, 30/11 23:00): o pacote é conferido contra o esquema COMPLETO ----
+
+function columnsOfModule(tableName: string, wanted: (module: string) => boolean): string[] {
+  return syntheticColumns(tableName).filter((column) => wanted(moduleByItem.get(`${tableName}.${column}`) ?? ""));
+}
+
+function moduleCounts(tableName: string): Record<string, number> {
+  const counts: Record<string, number> = {};
+  for (const column of [...syntheticColumns(tableName)].sort()) {
+    const module = moduleByItem.get(`${tableName}.${column}`) ?? "";
+    counts[module] = (counts[module] ?? 0) + 1;
+  }
+  return Object.fromEntries(Object.entries(counts).sort(([left], [right]) => (left < right ? -1 : left > right ? 1 : 0)));
+}
+
+test("B-LEG-M14-01 (régua completa): coluna de outro módulo numa tabela compartilhada é ACEITA e atribuída ao módulo dono", async () => {
+  const pkg = writePackage("tabela-compartilhada");
+  const manifest = await buildFromPackage(pkg);
+  for (const tableName of ["itens_planilha", "conta_corrente"]) {
+    const otherModules = columnsOfModule(tableName, (module) => module !== "M14");
+    const m14 = columnsOfModule(tableName, (module) => module === "M14");
+    assert.ok(otherModules.length > 0 && m14.length > 0, `${tableName} é compartilhada com outros módulos`);
+    assert.deepEqual(new Set(m14), new Set(inventoryColumnsByTable.get(tableName)), `${tableName}: colunas M14 = inventário`);
+    const table = manifest.tables.find((candidate: { name: string }) => candidate.name === tableName);
+    assert.ok(table, tableName);
+    assert.equal(table.columns, syntheticColumns(tableName).length, tableName);
+    assert.deepEqual(table.modules, moduleCounts(tableName), tableName);
+    for (const column of otherModules) {
+      const item = manifest.received_schema.find((candidate: { item_id: string }) => candidate.item_id === `${tableName}.${column}`);
+      assert.equal(item?.module, moduleByItem.get(`${tableName}.${column}`), `${tableName}.${column}`);
+      assert.notEqual(item?.module, "M14");
+    }
+  }
+  assert.equal(manifest.summary.expected_schema_column_count, 1674);
+  assert.equal(manifest.received_schema.length, 1674);
+  assert.equal(manifest.summary.columns_by_module.M14, 330);
+  const total = Object.values(manifest.summary.columns_by_module as Record<string, number>).reduce((sum, count) => sum + count, 0);
+  assert.equal(total, 1674);
+  assert.equal(manifest.summary.schema_item_count, 330);
+});
+
+test("B-LEG-M14-01 (régua completa): coluna que não existe no esquema completo é recusada com o nome", async () => {
+  const pkg = writePackage("fora-do-esquema", {
+    headerFor: (tableName) =>
+      tableName === "itens_planilha" ? [...syntheticColumns(tableName), "coluna_fora_do_esquema"] : syntheticColumns(tableName),
+  });
+  await assert.rejects(
+    buildFromPackage(pkg),
+    /esquema recebido de itens_planilha difere do esquema esperado: faltam 0; sobram 1 \(coluna_fora_do_esquema\)/,
+  );
+});
+
+test("B-LEG-M14-01 (régua completa): coluna de outro módulo faltando é recusada, também em tabela sem coluna do M14", async () => {
+  const [droppedShared] = columnsOfModule("conta_corrente", (module) => module !== "M14");
+  const shared = writePackage("compartilhada-faltando", {
+    headerFor: (tableName) =>
+      tableName === "conta_corrente"
+        ? syntheticColumns(tableName).filter((column) => column !== droppedShared)
+        : syntheticColumns(tableName),
+  });
+  await assert.rejects(
+    buildFromPackage(shared),
+    new RegExp(`esquema recebido de conta_corrente difere do esquema esperado: faltam 1 \\(${droppedShared}\\); sobram 0`),
+  );
+
+  assert.equal(inventoryColumnsByTable.has("uop"), false, "uop não tem coluna do M14");
+  const droppedOther = syntheticColumns("uop").at(-1);
+  const other = writePackage("outra-tabela-faltando", {
+    headerFor: (tableName) => (tableName === "uop" ? syntheticColumns(tableName).slice(0, -1) : syntheticColumns(tableName)),
+  });
+  await assert.rejects(
+    buildFromPackage(other),
+    new RegExp(`esquema recebido de uop difere do esquema esperado: faltam 1 \\(${droppedOther}\\); sobram 0`),
+  );
+});
+
+test("B-LEG-M14-01 (régua completa): tabela inteira faltando ou não esperada é recusada com o nome", async () => {
+  const pkg = writePackage("tabela-faltando");
+  const withoutTable = structuredClone(pkg.receipt);
+  withoutTable.tables = withoutTable.tables.filter((table) => table.name !== "itens_planilha");
+  const rowsOfRemoved = pkg.receipt.tables.find((table) => table.name === "itens_planilha")?.rows ?? 0;
+  await assert.rejects(
+    buildFromPackage(pkg, withoutTable, pkg.totalRows - rowsOfRemoved),
+    /paridade de tabelas falhou: faltam 1 \(itens_planilha\); sobram 0$/,
+  );
+
+  const withExtra = structuredClone(pkg.receipt);
+  withExtra.tables.push({ name: "tabela_inesperada", rows: 0, file: "tables/tabela_inesperada.ndjson" });
+  await assert.rejects(buildFromPackage(pkg, withExtra), /paridade de tabelas falhou: faltam 0; sobram 1 \(tabela_inesperada\)$/);
+
+  const run = runManifestCli(pkg, withoutTable, pkg.totalRows - rowsOfRemoved);
+  assert.equal(run.status, 1, run.stdout);
+  assert.match(run.stderr, /manifesto recusado: paridade de tabelas falhou: faltam 1 \(itens_planilha\); sobram 0/);
+  assert.equal(existsSync(run.outputPath), false);
+});
+
+test("B-LEG-M14-01 (régua completa): schema_sha256 bate com o hash do esquema esperado completo", async () => {
+  const pkg = writePackage("hash-esquema-completo");
+  const manifest = await buildFromPackage(pkg);
+  const fullExpected = [...expectedColumnsByTable].map(([name, columns]) => ({ name, columns }));
+  assert.equal(fullExpected.length, 88);
+  assert.equal(manifest.summary.expected_schema_sha256, expectedSchemaSha256(fullExpected));
+  assert.equal(manifest.snapshot.schema_sha256, manifest.summary.expected_schema_sha256);
+  // O esquema só do M14 (régua antiga) não é mais o hash do pacote.
+  const m14Only = [...inventoryColumnsByTable].map(([name, columns]) => ({ name, columns }));
+  assert.notEqual(manifest.snapshot.schema_sha256, expectedSchemaSha256(m14Only));
+});
+
+test("B-LEG-M14-01 (régua completa): a 2ª trava recusa recibo coerente com o pacote mas não com o esquema esperado", () => {
+  const expected = [{ name: "tabela_a", columns: ["a_id", "a_nome"] }];
+  const received = [{ name: "tabela_a", columns: ["a_id", "a_nome", "a_extra"] }];
+  const declaredFromPackage = expectedSchemaSha256(received);
+  assert.throws(
+    () => checkSchemaSha256({ declared: declaredFromPackage, receivedSchema: received, expectedSchema: expected }),
+    new RegExp(`não confere com o esquema esperado completo \\(esperado: ${expectedSchemaSha256(expected)}\\)`),
+  );
+  assert.throws(
+    () => checkSchemaSha256({ declared: expectedSchemaSha256(expected), receivedSchema: received, expectedSchema: expected }),
+    /não confere com o esquema recebido no pacote/,
+  );
+  assert.deepEqual(
+    checkSchemaSha256({ declared: expectedSchemaSha256(expected), receivedSchema: [...expected].reverse(), expectedSchema: expected }),
+    { computedSchemaSha256: expectedSchemaSha256(expected), expectedSchemaSha256: expectedSchemaSha256(expected) },
+  );
+});
+
+test("B-LEG-M14-01 (régua completa): esquema esperado que diverge do inventário M14 ou das 88 tabelas é recusado", async () => {
+  const receipt = validReceipt();
+  const args = { receipt, tableInventoryText, schemaInventoryText, hashFile: syntheticHash, tableReader: syntheticTableReader(receipt) };
+  assert.match(expectedSchemaText, /^token;token;M14$/m);
+  await assert.rejects(
+    buildManifest({ ...args, expectedSchemaText: expectedSchemaText.replace(/^token;token;M14$/m, "token;token;M01") }),
+    /esquema esperado e inventário M14 divergem: faltam 1 \(token\.token\) como M14; sobram 0/,
+  );
+  await assert.rejects(
+    buildManifest({ ...args, expectedSchemaText: expectedSchemaText.replace(/^uop;.*\n/gm, "") }),
+    /esquema esperado e inventário de tabelas divergem: faltam 1 \(uop\); sobram 0/,
+  );
+  await assert.rejects(buildManifest({ ...args, expectedSchemaText: undefined }), /esquema esperado completo\) é obrigatório/);
+});
+
+test("B-LEG-M14-01 (régua completa): esquema-esperado.csv é só metadado e fecha 88 tabelas, 1674 colunas e as 330 do M14", () => {
+  const lines = expectedSchemaText.split("\n");
+  assert.equal(lines[0], "table;column;module");
+  assert.equal(lines.at(-1), "", "termina em LF");
+  assert.equal(expectedSchemaText.includes("\r"), false, "LF, sem CR");
+  for (const line of lines.slice(1, -1)) {
+    assert.match(line, /^[a-z][a-z0-9_]*;[\p{L}_][\p{L}\p{N}_]*;M[0-9]{2}$/u, line);
+  }
+  assert.equal(expectedRows.length, 1674);
+  assert.equal(new Set(expectedRows.map((row) => `${row.table}.${row.column}`)).size, 1674);
+  assert.deepEqual(new Set(expectedColumnsByTable.keys()), new Set(tables.map((table) => table.table)));
+  const m14 = new Set(expectedRows.filter((row) => row.module === "M14").map((row) => `${row.table}.${row.column}`));
+  assert.deepEqual(m14, new Set(parseDelimited(schemaInventoryText).map((row) => row.item_id)));
+});
+
+const SYNTHETIC_CREATE_TABLES = [
+  "-- arquivo: sintetico.sql",
+  "CREATE TABLE `tabela_b` (",
+  "  `b_id` int NOT NULL AUTO_INCREMENT,",
+  "  `b_nome` varchar(20) DEFAULT 'padrao-sintetico',",
+  "  PRIMARY KEY (`b_id`),",
+  "  KEY `idx_b_nome` (`b_nome`)",
+  ") ENGINE=InnoDB AUTO_INCREMENT=7 DEFAULT CHARSET=utf8mb4;",
+  "INSERT INTO `tabela_b` VALUES (1,'VALOR-SINTETICO-QUE-NAO-PODE-SAIR');",
+  "",
+  "CREATE TABLE `tabela_a` (",
+  "  `a_id` int NOT NULL,",
+  "  `a_descrição` text,",
+  "  UNIQUE KEY `a_UNIQUE` (`a_id`)",
+  ") ENGINE=InnoDB DEFAULT CHARSET=utf8mb3;",
+  "",
+].join("\r\n");
+const SYNTHETIC_COLUMN_MODULES = [
+  "item_id;tipo;origem;descricao;status_erp;em_uso;modulo",
+  "tabela_a.a_id;COL;sintetico;texto;nao;ativo;M14",
+  "tabela_a.a_descrição;COL;sintetico;texto;nao;ativo;M03",
+  "tabela_b.b_id;COL;sintetico;texto;nao;ativo;M01",
+  "tabela_b.b_nome;COL;sintetico;texto;nao;ativo;M01",
+  "fluxo-001;FLUXO;sintetico;texto;nao;ativo;M01",
+  "",
+].join("\n");
+
+test("B-LEG-M14-01 (régua completa): o gerador lê só CREATE TABLE e emite tabela, coluna e módulo dono", () => {
+  const rows = expectedSchemaFromCreateTables(SYNTHETIC_CREATE_TABLES, SYNTHETIC_COLUMN_MODULES);
+  assert.deepEqual(rows, [
+    { table: "tabela_a", column: "a_id", module: "M14" },
+    { table: "tabela_a", column: "a_descrição", module: "M03" },
+    { table: "tabela_b", column: "b_id", module: "M01" },
+    { table: "tabela_b", column: "b_nome", module: "M01" },
+  ]);
+  const csv = expectedSchemaCsv(rows);
+  assert.equal(csv, "table;column;module\ntabela_a;a_id;M14\ntabela_a;a_descrição;M03\ntabela_b;b_id;M01\ntabela_b;b_nome;M01\n");
+  assert.doesNotMatch(csv, /VALOR-SINTETICO|padrao-sintetico|AUTO_INCREMENT|varchar/);
+
+  assert.throws(
+    () => expectedSchemaFromCreateTables(SYNTHETIC_CREATE_TABLES, SYNTHETIC_COLUMN_MODULES.replace(/^tabela_b\.b_nome;.*\n/m, "")),
+    /coluna sem módulo dono no mapa do estudo: tabela_b\.b_nome/,
+  );
+  assert.throws(
+    () => expectedSchemaFromCreateTables(SYNTHETIC_CREATE_TABLES, `${SYNTHETIC_COLUMN_MODULES}tabela_c.c_id;COL;s;t;nao;ativo;M01\n`),
+    /mapa do estudo tem coluna fora do esquema: tabela_c\.c_id/,
+  );
+  assert.throws(
+    () => expectedSchemaFromCreateTables(SYNTHETIC_CREATE_TABLES.replace("  KEY `idx_b_nome`", "  ALGO `idx_b_nome`"), SYNTHETIC_COLUMN_MODULES),
+    /linha não reconhecida dentro de CREATE TABLE tabela_b/,
+  );
+  assert.throws(
+    () => expectedSchemaFromCreateTables("CREATE TABLE `tabela_a` (\n  `a_id` int,", SYNTHETIC_COLUMN_MODULES),
+    /CREATE TABLE sem fechamento: tabela_a/,
+  );
+});
+
+test("B-LEG-M14-01 (régua completa): o comando do gerador refaz o arquivo do esquema esperado", () => {
+  const dir = path.join(staging, "gerador");
+  mkdirSync(dir, { recursive: true });
+  const sqlPath = path.join(dir, "esquema.sql");
+  const modulesPath = path.join(dir, "itens.csv");
+  const outputPath = path.join(dir, "esquema-esperado.csv");
+  writeFileSync(sqlPath, SYNTHETIC_CREATE_TABLES, "utf8");
+  writeFileSync(modulesPath, SYNTHETIC_COLUMN_MODULES, "utf8");
+  const result = spawnSync(
+    process.execPath,
+    [manifestScript, "esquema-esperado", "--create-tables", sqlPath, "--column-modules", modulesPath, "--output", outputPath],
+    { cwd: repoRoot, encoding: "utf8", timeout: 120_000 },
+  );
+  assert.equal(result.status, 0, result.stderr);
+  assert.match(result.stdout, /esquema esperado gerado: 2 tabelas, 4 colunas/);
+  assert.equal(
+    readFileSync(outputPath, "utf8"),
+    expectedSchemaCsv(expectedSchemaFromCreateTables(SYNTHETIC_CREATE_TABLES, SYNTHETIC_COLUMN_MODULES)),
+  );
+});
+
 test("B-LEG-M14-01 (B4): manifesto-entrada.md documenta o formato do arquivo, a regra do schema_sha256 e as recusas novas", () => {
   const doc = readFileSync(path.join(repoRoot, "docs/migracao-legado/manifesto-entrada.md"), "utf8");
   assert.match(doc, /\{"\$columns": \[/);
@@ -531,6 +794,14 @@ test("B-LEG-M14-01 (B4): manifesto-entrada.md documenta o formato do arquivo, a 
   assert.match(failures, /`schema_sha256` diferente do calculado sobre o esquema recebido/);
   assert.match(failures, /coluna faltando ou sobrando/);
   assert.match(failures, /linha sem colunas \(`\{\}`\)/);
+  // Régua corrigida: o esquema esperado COMPLETO, as recusas com o nome e o aceite das colunas de outros módulos.
+  assert.match(doc, /`esquema-esperado\.csv`/);
+  assert.match(failures, /coluna faltando ou sobrando em relação ao esquema esperado completo/);
+  assert.match(failures, /tabela esperada ausente ou tabela não esperada, com o nome/);
+  assert.match(failures, /`schema_sha256` diferente do hash do esquema esperado completo/);
+  assert.match(doc, /coluna de outro módulo numa tabela compartilhada é aceita/i);
+  assert.match(doc, /--expected-schema docs\/migracao-legado\/esquema-esperado\.csv/);
+  assert.match(doc, /esquema-esperado --create-tables/);
 });
 
 test("B-LEG-M14-01: inventário marca token.token e config.token_check_tudo como credencial removida (cofre segregado)", () => {
@@ -557,6 +828,7 @@ test("B-LEG-M14-01: artefatos rastreados não carregam caminho local nem padrão
     "docs/migracao-legado/manifesto-entrada.md",
     "docs/migracao-legado/inventario-tabelas-estudo.csv",
     "docs/migracao-legado/inventario-esquema-m14.csv",
+    "docs/migracao-legado/esquema-esperado.csv",
     "scripts/legacy-import/manifest.mjs",
     "scripts/legacy-import/README.md",
   ];
