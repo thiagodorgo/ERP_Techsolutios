@@ -56,6 +56,7 @@ export const CENSORED_TENANT_TABLES = [
   "fuel_logs",
   "impound_daily_suspensions",
   "impound_intake_inspections",
+  "impound_late_entry_grants",
   "impound_outbox_events",
   "impound_payment_intents",
   "impound_process_checklist_links",

@@ -119,6 +119,8 @@ const expectedPermissionCatalog = [
   "yard:update",
   "jurisdiction:update",
   "impound:update",
+  "impound:correct_entry_date",
+  "late_entry:grant",
   "impound:transition",
   "impound:inspect",
   "impound:allocate",
