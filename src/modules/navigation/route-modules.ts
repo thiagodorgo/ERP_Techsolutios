@@ -69,6 +69,8 @@ export const READ_CORE_PREFIXES: readonly string[] = [
   "/tags",
   "/pois",
   "/operator-profiles",
+  "/geographic-codes",
+  "/geo",
 ];
 
 // Primeiro segmento → conjunto de módulos (qualquer-de). Lista explícita, sem curinga: um prefixo novo
@@ -111,6 +113,7 @@ export const ROUTE_MODULE_PREFIXES: Readonly<Record<string, readonly string[]>> 
   "service-catalog": ["master_data"],
   "tariffs": ["master_data"],
   "tags": ["master_data"],
+  "geographic-codes": ["master_data"],
   "pois": ["master_data"],
   "operator-profiles": ["master_data"],
   "teams": ["master_data"],

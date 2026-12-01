@@ -1,0 +1,110 @@
+import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
+import test from "node:test";
+
+import { matchMunicipalityByNameAndUf } from "../src/modules/registry/geographic-codes/geographic-code.match.js";
+import {
+  createMemoryGeographicCodeService,
+  resetGeographicCodeRuntimeForTests,
+} from "../src/modules/registry/geographic-codes/geographic-code.service.js";
+import {
+  GeographicCodeError,
+  type GeographicCodeActorContext,
+} from "../src/modules/registry/geographic-codes/geographic-code.types.js";
+
+function actor(tenantId = randomUUID()): GeographicCodeActorContext {
+  return { tenantId, userId: randomUUID(), roles: ["manager"], permissions: ["geographic:read", "geographic:manage"] };
+}
+
+function service() {
+  resetGeographicCodeRuntimeForTests();
+  return createMemoryGeographicCodeService();
+}
+
+const IBGE = [
+  { code: "3550308", name: "São Paulo", uf: "SP" },
+  { code: "3304557", name: "Rio de Janeiro", uf: "RJ" },
+];
+
+test("casamento nome+UF exato devolve o código IBGE", () => {
+  assert.deepEqual(matchMunicipalityByNameAndUf("São Paulo", "SP", IBGE), {
+    status: "exact",
+    municipality: { code: "3550308", name: "São Paulo", uf: "SP" },
+  });
+});
+
+test("casamento nome+UF é exato: grafia divergente vira sugestão (nunca código)", () => {
+  const result = matchMunicipalityByNameAndUf("Sao Paulo", "SP", IBGE);
+  assert.equal(result.status, "suggestion");
+  assert.equal(result.suggestion?.code, "3550308");
+});
+
+test("casamento sem candidato na mesma UF devolve sugestão nula", () => {
+  const result = matchMunicipalityByNameAndUf("Curitiba", "SP", IBGE);
+  assert.equal(result.status, "suggestion");
+  assert.equal(result.suggestion, null);
+});
+
+test("cria código geográfico da organização (cidade atendida)", async () => {
+  const svc = service();
+  const ctx = actor();
+  const item = await svc.create(ctx, { kind: "MUNICIPIO", code: "3550308", name: "São Paulo", uf: "SP", version: "2025" });
+  assert.equal(item.tenantId, ctx.tenantId);
+  assert.equal(item.isAttended, true);
+  assert.equal(item.kind, "MUNICIPIO");
+  assert.ok(item.createdAt instanceof Date);
+});
+
+test("tenant_id forjado no body é IGNORADO; vale o do ator", async () => {
+  const svc = service();
+  const ctx = actor();
+  const forged = randomUUID();
+  const item = await svc.create(ctx, { kind: "MUNICIPIO", code: "3550308", name: "São Paulo", uf: "SP", version: "2025", tenant_id: forged, tenantId: forged });
+  assert.equal(item.tenantId, ctx.tenantId);
+});
+
+test("kind inválido → 400; code inválido → 400; version vazia → 400", async () => {
+  const svc = service();
+  await assert.rejects(() => svc.create(actor(), { kind: "DISTRITO", code: "1", name: "X", version: "2025" }), (e: unknown) => e instanceof GeographicCodeError && e.statusCode === 400 && e.reason === "invalid_kind");
+  await assert.rejects(() => svc.create(actor(), { kind: "UF", code: "SP", name: "São Paulo", version: "2025" }), (e: unknown) => e instanceof GeographicCodeError && e.statusCode === 400 && e.reason === "invalid_code");
+  await assert.rejects(() => svc.create(actor(), { kind: "UF", code: "35", name: "São Paulo", version: "" }), (e: unknown) => e instanceof GeographicCodeError && e.statusCode === 400 && e.reason === "required_field");
+});
+
+test("isolamento: get/update de outro tenant → 404", async () => {
+  const svc = service();
+  const owner = actor();
+  const item = await svc.create(owner, { kind: "MUNICIPIO", code: "3550308", name: "São Paulo", uf: "SP", version: "2025" });
+  await assert.rejects(() => svc.get(actor(), item.id), (e: unknown) => e instanceof GeographicCodeError && e.statusCode === 404);
+  await assert.rejects(() => svc.update(actor(), item.id, { name: "X" }), (e: unknown) => e instanceof GeographicCodeError && e.statusCode === 404);
+});
+
+test("list filtra por kind/uf/attendedOnly e devolve só o próprio tenant", async () => {
+  const svc = service();
+  const a = actor();
+  const b = actor();
+  await svc.create(a, { kind: "MUNICIPIO", code: "3550308", name: "São Paulo", uf: "SP", version: "2025" });
+  await svc.create(a, { kind: "MUNICIPIO", code: "3304557", name: "Rio de Janeiro", uf: "RJ", version: "2025" });
+  await svc.create(b, { kind: "MUNICIPIO", code: "4106902", name: "Curitiba", uf: "PR", version: "2025" });
+
+  const all = await svc.list(a, {});
+  assert.equal(all.total, 2);
+
+  const sp = await svc.list(a, { uf: "SP" });
+  assert.equal(sp.total, 1);
+  assert.equal(sp.items[0]!.name, "São Paulo");
+
+  const attended = await svc.list(a, { attendedOnly: true });
+  assert.equal(attended.total, 2);
+});
+
+test("update altera nome/uf/isAttended e conserva kind/code/version", async () => {
+  const svc = service();
+  const ctx = actor();
+  const item = await svc.create(ctx, { kind: "MUNICIPIO", code: "3550308", name: "São Paulo", uf: "SP", version: "2025" });
+  const updated = await svc.update(ctx, item.id, { name: "São Paulo (Capital)", isAttended: false });
+  assert.equal(updated.name, "São Paulo (Capital)");
+  assert.equal(updated.isAttended, false);
+  assert.equal(updated.kind, "MUNICIPIO");
+  assert.equal(updated.code, "3550308");
+  assert.equal(updated.version, "2025");
+});
