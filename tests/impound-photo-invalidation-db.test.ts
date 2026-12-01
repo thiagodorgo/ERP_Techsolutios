@@ -168,10 +168,10 @@ function uniq(): string {
 }
 
 async function bootstrap(connection: string) {
-  const [{ PrismaPg }, { PrismaClient }] = await Promise.all([import("@prisma/adapter-pg"), import("@prisma/client")]);
+  const { createPrismaClient } = await import("../src/database/pg-connection.js");
   const { RlsPrismaImpoundRepository } = await import("../src/modules/impound/impound-prisma.repository.js");
   const { ImpoundService } = await import("../src/modules/impound/impound.service.js");
-  const client = new PrismaClient({ adapter: new PrismaPg({ connectionString: connection }) });
+  const client = createPrismaClient(connection);
   const service = new ImpoundService(new RlsPrismaImpoundRepository(client));
   return { client, service };
 }
