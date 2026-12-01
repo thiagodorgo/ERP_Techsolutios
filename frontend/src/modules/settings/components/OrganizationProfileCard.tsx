@@ -1,15 +1,12 @@
-import { useCallback, useEffect, useState, type CSSProperties } from "react";
+import { useCallback, useEffect, useState } from "react";
 
-import { Alert, Button, Skeleton } from "../../../components/ui";
+import { Alert, Button, MaskedInput, Skeleton } from "../../../components/ui";
 import {
   getOrganizationProfile,
   putOrganizationProfile,
   type OrganizationProfile,
 } from "../organization-profile.service";
 import type { TenantSettingsApiContext } from "../tenant-settings.types";
-
-const cardStyle: CSSProperties = { background: "#fff", border: "1px solid #E2E8F0", borderRadius: 13, padding: 20 };
-const gridStyle: CSSProperties = { display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(220px, 1fr))", gap: 14 };
 
 type FieldProps = { readonly label: string; readonly value: string | null; readonly disabled: boolean; readonly onChange: (value: string) => void };
 function Field({ label, value, disabled, onChange }: FieldProps) {
@@ -66,21 +63,21 @@ export function OrganizationProfileCard({ context, canUpdate }: Props) {
     }
   }
 
-  return <section aria-labelledby="organization-profile-title" style={cardStyle}>
+  return <section aria-labelledby="organization-profile-title" className="organization-profile-card">
     <div className="page-heading page-heading--row">
       <div><h2 id="organization-profile-title">Dados da organização</h2><p>Cadastro empresarial, contato principal e contador.</p></div>
     </div>
     {loading ? <Skeleton lines={5} /> : null}
     {error ? <Alert title="Dados cadastrais indisponíveis" tone="warning">{error}</Alert> : null}
     {profile && !loading ? <>
-      <div style={gridStyle}>
-        <Field label="Nome empresarial cadastrado" value={profile.legalName} disabled={!canUpdate || saving} onChange={(value) => patch({ legalName: value || null })} />
+      <div className="organization-profile-grid">
+        <Field label="Razão social" value={profile.legalName} disabled={!canUpdate || saving} onChange={(value) => patch({ legalName: value || null })} />
         <Field label="Nome fantasia" value={profile.tradeName} disabled={!canUpdate || saving} onChange={(value) => patch({ tradeName: value || null })} />
-        <Field label="CNPJ ou CPF" value={profile.document} disabled={!canUpdate || saving} onChange={(value) => patch({ document: value || null })} />
+        <MaskedInput label="CNPJ ou CPF" mask="document" value={profile.document} disabled={!canUpdate || saving} maxLength={18} onValueChange={(value) => patch({ document: value || null })} />
         <Field label="Inscrição estadual" value={profile.stateRegistration} disabled={!canUpdate || saving} onChange={(value) => patch({ stateRegistration: value || null })} />
-        <Field label="E-mail" value={profile.email} disabled={!canUpdate || saving} onChange={(value) => patch({ email: value || null })} />
+        <Field label="E-mail de cobrança" value={profile.email} disabled={!canUpdate || saving} onChange={(value) => patch({ email: value || null })} />
         <Field label="Telefone" value={profile.phone} disabled={!canUpdate || saving} onChange={(value) => patch({ phone: value || null })} />
-        <Field label="CEP" value={profile.address.postalCode} disabled={!canUpdate || saving} onChange={(value) => patchAddress("postalCode", value)} />
+        <MaskedInput label="CEP" mask="postalCode" value={profile.address.postalCode} disabled={!canUpdate || saving} maxLength={9} onValueChange={(value) => patchAddress("postalCode", value)} />
         <Field label="Logradouro" value={profile.address.street} disabled={!canUpdate || saving} onChange={(value) => patchAddress("street", value)} />
         <Field label="Número" value={profile.address.number} disabled={!canUpdate || saving} onChange={(value) => patchAddress("number", value)} />
         <Field label="Complemento" value={profile.address.complement} disabled={!canUpdate || saving} onChange={(value) => patchAddress("complement", value)} />
@@ -96,7 +93,7 @@ export function OrganizationProfileCard({ context, canUpdate }: Props) {
         <Field label="Telefone do contador" value={profile.accountant.phone} disabled={!canUpdate || saving} onChange={(value) => patchContact("accountant", "phone", value)} />
       </div>
       {notice ? <div role="status" className="ui-alert ui-alert--info">{notice}</div> : null}
-      {canUpdate ? <Button type="button" disabled={saving} onClick={() => void save()}>{saving ? "Salvando…" : "Salvar dados da organização"}</Button> : null}
+      {canUpdate ? <div className="organization-profile-actions"><Button type="button" disabled={saving} onClick={() => void save()}>{saving ? "Salvando…" : "Salvar dados da organização"}</Button></div> : null}
     </> : null}
   </section>;
 }

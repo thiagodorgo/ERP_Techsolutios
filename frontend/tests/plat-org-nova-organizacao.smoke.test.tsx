@@ -175,7 +175,7 @@ test("FT7-plano abre o complemento do plano pela tela real e relê o setup", asy
     assert.ok(open, "a permissão de cobrança oferece Escolher plano");
     await React.act(async () => open.click()); await settle();
     assert.match(text(page.container), /Escolher plano · Organização A/);
-    assert.doesNotMatch(text(page.container), /Dados da empresa ·|Criar administrador em/);
+    assert.doesNotMatch(text(page.container), /Dados da organização ·|Criar administrador em/);
     const select = elements(page.container, (element) => element.localName === "select")[0];
     assert.ok(select);
     await React.act(async () => (propsOf(select).onChange as (event: { currentTarget: { value: string } }) => void)({ currentTarget: { value: "business" } }));
@@ -199,11 +199,11 @@ test("FT7-perfil abre o complemento dos dados pela tela real e relê o setup", a
     const open = button(page.container, "Preencher");
     assert.ok(open, "as permissões de leitura e gestão oferecem Preencher");
     await React.act(async () => open.click()); await settle();
-    assert.match(text(page.container), /Dados da empresa · Organização A/);
+    assert.match(text(page.container), /Dados da organização · Organização A/);
     assert.doesNotMatch(text(page.container), /Escolher plano ·|Criar administrador em/);
-    await React.act(async () => button(page.container, "Salvar dados da empresa").click()); await settle();
+    await React.act(async () => button(page.container, "Salvar dados da organização").click()); await settle();
     assert.equal(tenantGets, 2, "o setup é relido depois de salvar os dados");
-    assert.match(text(page.container), /Dados da empresa salvos\. Ainda faltam campos para concluir o cadastro\./);
+    assert.match(text(page.container), /Dados da organização salvos\. Ainda faltam campos para concluir o cadastro\./);
   } finally { await page.unmount(); }
 });
 
@@ -220,7 +220,7 @@ test("FT7-admin abre o complemento do administrador pela tela real e relê o set
     assert.ok(open, "a permissão de criar administrador oferece a ação");
     await React.act(async () => open.click()); await settle();
     assert.match(text(page.container), /Criar administrador em Organização A/);
-    assert.doesNotMatch(text(page.container), /Escolher plano ·|Dados da empresa ·/);
+    assert.doesNotMatch(text(page.container), /Escolher plano ·|Dados da organização ·/);
     const inputs = elements(page.container, (element) => element.localName === "input");
     await React.act(async () => {
       (propsOf(inputs[0]!).onChange as (event: { currentTarget: { value: string } }) => void)({ currentTarget: { value: "Administrador Teste" } });
