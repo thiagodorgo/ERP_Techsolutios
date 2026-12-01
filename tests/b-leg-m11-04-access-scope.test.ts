@@ -7,6 +7,7 @@ import {
   canIssueErpSessionForCredential,
   resolveUserAccessScope,
 } from "../src/modules/core-saas/access-scope/user-access-scope.js";
+import { UserAccessScopeRepository } from "../src/modules/core-saas/repositories/user-access-scope.repository.js";
 
 test("sem grant operacional falha fechado; sem filial não significa organização inteira", () => {
   const scope = resolveUserAccessScope([]);
@@ -47,6 +48,54 @@ test("filial, pátio, setor e autoridade exigem correspondência integral", () =
   assert.equal(canAccessScopedResource(scope, { yardId: "patio-b" }), false);
   assert.equal(canAccessScopedResource(scope, { teamId: "setor-b" }), false);
   assert.equal(canAccessScopedResource(scope, { authorityId: "autoridade-b" }), false);
+});
+
+test("recorte legado de empresa preserva no mínimo a filial aprovada, sem ampliar para as irmãs", () => {
+  // EM-GLOBAL-empresa-e-filial: a empresa antiga é uma filial dentro da organização.
+  const legacyCompanyBranchId = "filial-legada-aprovada";
+  const scope = resolveUserAccessScope([
+    { type: "BRANCH", resourceId: legacyCompanyBranchId },
+  ]);
+
+  assert.equal(canAccessScopedResource(scope, { branchId: legacyCompanyBranchId }), true);
+  assert.equal(canAccessScopedResource(scope, { branchId: "filial-irma" }), false);
+  assert.equal(canAccessScopedResource(scope, {}), false);
+});
+
+test("repositório executa toda consulta com organização e usuário no mesmo filtro", async () => {
+  const calls: Array<{ method: string; where: unknown }> = [];
+  const client = {
+    userAccessScope: {
+      findMany: async (args: { where: unknown }) => {
+        calls.push({ method: "findMany", where: args.where });
+        return [];
+      },
+      findFirst: async (args: { where: unknown }) => {
+        calls.push({ method: "findFirst", where: args.where });
+        return null;
+      },
+    },
+  };
+  const repository = new UserAccessScopeRepository(client as never);
+
+  await repository.listByUserForTenant("usuario-a", "tenant-a");
+  await repository.listByUserForTenant("usuario-b", "tenant-b");
+  await repository.findByIdForTenant("escopo-b", "tenant-a");
+
+  assert.deepEqual(calls, [
+    {
+      method: "findMany",
+      where: { tenant_id: "tenant-a", user_id: "usuario-a" },
+    },
+    {
+      method: "findMany",
+      where: { tenant_id: "tenant-b", user_id: "usuario-b" },
+    },
+    {
+      method: "findFirst",
+      where: { id: "escopo-b", tenant_id: "tenant-a" },
+    },
+  ]);
 });
 
 test("credencial do portal da autoridade nunca recebe sessão ERP", () => {
