@@ -470,6 +470,12 @@ jobs:
           # fila, período, paginação e isolamento por tenant) só tinha cobertura em memória. Regra
           # D-DONO-1611-SUITES-REGRA-FIXA: acréscimo no fim da lista.
           SUITES="$SUITES tests/impound-list-db.test.ts"
+          # B-LEG-M14-02 — arquivo histórico do sistema antigo: RLS FORCE e vínculo tenant-first nas três tabelas,
+          # unicidade de origem por organização e drill por prefixo da migração aditiva/transacional.
+          # D-DONO-1611-SUITES-REGRA-FIXA: acréscimo no fim da lista; sem DATABASE_URL as três auto-pulam.
+          SUITES="$SUITES tests/legacy-archive-rls-db.test.ts"
+          SUITES="$SUITES tests/legacy-archive-unique-origin.test.ts"
+          SUITES="$SUITES tests/legacy-archive-migration-drill-db.test.ts"
           node --test --import tsx $SUITES 2>&1 | tee postgres-subset.tap
 
       - name: Route HC1b latency suite alone

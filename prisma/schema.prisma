@@ -116,6 +116,9 @@ model Tenant {
   expense_advances              ExpenseAdvance[]
   mobile_action_receipts        MobileActionReceipt[]
   mobile_evidences              MobileEvidence[]
+  historical_records            HistoricalRecord[]
+  historical_attachments        HistoricalAttachment[]
+  historical_links              HistoricalLink[]
   tenant_cloud_charges          TenantCloudCharge[]
   tenant_cloud_cost_allocations TenantCloudCostAllocation[]
   local_auth_credentials        LocalAuthCredential[]
@@ -4745,4 +4748,98 @@ model PlatformFxRate {
 
   @@unique([month, currency_from, currency_to, version], map: "platform_fx_rates_month_currency_from_currency_to_version_key")
   @@map("platform_fx_rates")
+}
+
+// B-LEG-M14-02 — índice consultável, somente de acréscimo, do arquivo do sistema antigo. `payload` é a
+// projeção sanitizada; `content_ref` aponta para o original privado e nunca integra DTO público. O lote
+// nasce no B-LEG-M14-04, por isso `import_batch_id` fica escalar e opcional até a FK ser acrescentada lá.
+model HistoricalRecord {
+  id                     String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenant_id              String    @db.Uuid
+  source_system          String
+  source_table           String
+  source_key             String
+  record_class           String
+  period_state           String
+  business_date          DateTime? @db.Timestamptz(6)
+  payload                Json
+  payload_schema_version String
+  content_ref            String?
+  integrity_sha256       String?
+  import_batch_id        String?   @db.Uuid
+  imported_at            DateTime  @default(now()) @db.Timestamptz(6)
+  created_by             String?   @db.Uuid
+  updated_by             String?   @db.Uuid
+  created_at             DateTime  @default(now()) @db.Timestamptz(6)
+  updated_at             DateTime  @default(now()) @updatedAt @db.Timestamptz(6)
+
+  tenant      Tenant                 @relation(fields: [tenant_id], references: [id], onDelete: Restrict)
+  attachments HistoricalAttachment[]
+  links       HistoricalLink[]
+
+  @@unique([tenant_id, id])
+  @@unique([tenant_id, source_table, source_key], map: "historical_records_origin_key")
+  @@index([tenant_id, source_table, business_date])
+  @@index([tenant_id, record_class, period_state])
+  @@index([tenant_id, import_batch_id])
+  @@map("historical_records")
+}
+
+// B-LEG-M14-02 — metadado privado de mídia do arquivo. Não há upload de usuário: somente o importador
+// escreve. `storage_key` é interno, e o blob de origem só pode ser descartado depois de `status=stored`.
+model HistoricalAttachment {
+  id                   String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenant_id            String    @db.Uuid
+  historical_record_id String?   @db.Uuid
+  source_table         String
+  source_column        String
+  kind                 String
+  storage_provider     String?
+  storage_key          String?
+  checksum_sha256      String?
+  size_bytes           BigInt?
+  status               String
+  manifest_ref         String?
+  import_batch_id      String?   @db.Uuid
+  created_by           String?   @db.Uuid
+  updated_by           String?   @db.Uuid
+  created_at           DateTime  @default(now()) @db.Timestamptz(6)
+  updated_at           DateTime  @default(now()) @updatedAt @db.Timestamptz(6)
+
+  tenant            Tenant            @relation(fields: [tenant_id], references: [id], onDelete: Restrict)
+  historical_record HistoricalRecord? @relation(fields: [tenant_id, historical_record_id], references: [tenant_id, id], onDelete: Restrict)
+
+  @@unique([tenant_id, id])
+  @@index([tenant_id, historical_record_id])
+  @@index([tenant_id, status])
+  @@index([tenant_id, kind])
+  @@index([tenant_id, import_batch_id])
+  @@map("historical_attachments")
+}
+
+// B-LEG-M14-02 — vínculo somente de acréscimo entre uma linha do arquivo e uma entidade viva do ERP.
+// A existência da entidade-alvo é validada pelo importador do domínio; não há FK polimórfica no banco.
+model HistoricalLink {
+  id                   String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenant_id            String   @db.Uuid
+  historical_record_id String   @db.Uuid
+  target_entity_type   String
+  target_entity_id     String   @db.Uuid
+  relation             String
+  match_confidence     String
+  import_batch_id      String?  @db.Uuid
+  created_by           String?  @db.Uuid
+  updated_by           String?  @db.Uuid
+  created_at           DateTime @default(now()) @db.Timestamptz(6)
+  updated_at           DateTime @default(now()) @updatedAt @db.Timestamptz(6)
+
+  tenant            Tenant           @relation(fields: [tenant_id], references: [id], onDelete: Restrict)
+  historical_record HistoricalRecord @relation(fields: [tenant_id, historical_record_id], references: [tenant_id, id], onDelete: Restrict)
+
+  @@unique([tenant_id, id])
+  @@unique([tenant_id, historical_record_id, target_entity_type, target_entity_id, relation], map: "historical_links_target_key")
+  @@index([tenant_id, target_entity_type, target_entity_id])
+  @@index([tenant_id, match_confidence])
+  @@index([tenant_id, import_batch_id])
+  @@map("historical_links")
 }
