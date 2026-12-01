@@ -6,6 +6,7 @@ import { tenantContextMiddleware } from "../core-saas/middleware/tenant-context.
 import { handleAsyncRoute } from "../core-saas/routes/http.js";
 import { TariffController, type TariffServiceResolver } from "./tariff.controller.js";
 import { createDefaultTariffService } from "./tariff.service.js";
+import { M03_SCREEN_PERMISSIONS } from "../charging/m03-access.contract.js";
 
 type ControllerResult = {
   readonly status?: number;
@@ -27,6 +28,7 @@ export function createTariffRouter(
 
   router.use(tenantContextMiddleware);
   router.use(createPersistentRbacContextMiddleware());
+  router.use(requirePermission(M03_SCREEN_PERMISSIONS.billingCatalog));
 
   router.get(
     "/tariffs",

@@ -1,0 +1,138 @@
+import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
+import type { Server } from "node:http";
+import type { AddressInfo } from "node:net";
+import test from "node:test";
+
+process.env.CORE_SAAS_PERSISTENCE = "memory";
+process.env.LOG_LEVEL = "silent";
+
+import express from "express";
+
+import { createChargeRouter } from "../src/modules/charging/charge.routes.js";
+import {
+  M03_CONTRACT_VERSION,
+  M03_FLOW_CONTRACTS,
+  M03_INTERNAL_ERROR_RESPONSE,
+  M03_POWER_PERMISSIONS,
+  M03_SCREEN_PERMISSIONS,
+} from "../src/modules/charging/m03-access.contract.js";
+import { PERMISSION_CATALOG, ROLE_PERMISSIONS } from "../src/modules/core-saas/permissions/catalog.js";
+import { getMenuForCurrentUser } from "../src/modules/navigation/navigation.service.js";
+
+function headers(role: string): Record<string, string> {
+  return {
+    "x-tenant-id": randomUUID(),
+    "x-user-id": randomUUID(),
+    "x-role": role,
+  };
+}
+
+async function withChargeRouter(callback: (baseUrl: string) => Promise<void>): Promise<void> {
+  const app = express();
+  app.use(express.json());
+  app.use("/api/v1", createChargeRouter());
+  const server = app.listen(0);
+  await new Promise<void>((resolve) => server.once("listening", resolve));
+  try {
+    const address = server.address() as AddressInfo;
+    await callback(`http://127.0.0.1:${address.port}`);
+  } finally {
+    await close(server);
+  }
+}
+
+async function close(server: Server): Promise<void> {
+  await new Promise<void>((resolve, reject) => server.close((error) => (error ? reject(error) : resolve())));
+}
+
+test("B-LEG-M03-01 registra poderes e telas no catálogo fechado", () => {
+  assert.equal(M03_CONTRACT_VERSION, "m03_access@2026-12-01.b-leg-m03-01");
+  for (const permission of [...Object.values(M03_POWER_PERMISSIONS), ...Object.values(M03_SCREEN_PERMISSIONS)]) {
+    assert.ok(PERMISSION_CATALOG.includes(permission), permission);
+  }
+});
+test("matriz M03 preserva a autoridade sem quitação e separa Financeiro de custódia", () => {
+  const release = ROLE_PERMISSIONS.legacy_release_operator;
+  assert.ok(release.includes("charging:settle"));
+  assert.ok(release.includes("charging:online_payment"));
+  assert.ok(release.includes("impound_payments:read"));
+  assert.ok(release.includes("screen:impound_settlement"));
+
+  const supervisor = ROLE_PERMISSIONS.legacy_yard_supervisor;
+  assert.ok(supervisor.includes("charging:project"));
+  assert.ok(supervisor.includes("charging:reverse_settlement"));
+  assert.ok(supervisor.includes("impound_payments:cancel"));
+  assert.ok(supervisor.includes("impound_payments:requery"));
+
+  const authority = ROLE_PERMISSIONS.legacy_unit_authority_manager;
+  assert.ok(authority.includes("charging:read"));
+  assert.ok(authority.includes("charging:create"));
+  assert.ok(authority.includes("charging:project"));
+  assert.ok(authority.includes("screen:impound_charges"));
+  for (const forbidden of [
+    "charging:settle",
+    "charging:online_payment",
+    "charging:reverse_settlement",
+    "impound_payments:cancel",
+    "screen:impound_settlement",
+    "screen:impound_online_payment",
+  ] as const) {
+    assert.ok(!authority.includes(forbidden), forbidden);
+  }
+
+  const finance = ROLE_PERMISSIONS.legacy_finance;
+  assert.ok(finance.includes("legacy_archive:read_financial"));
+  assert.ok(finance.includes("screen:financial_receipt_detail"));
+  assert.ok(!finance.includes("charging:settle"));
+  assert.equal(ROLE_PERMISSIONS.legacy_unit_authority_manager.includes("charging:settle"), false);
+});
+
+test("endpoint exige poder e tela: chave de leitura sem screen recebe 403", async () => {
+  await withChargeRouter(async (baseUrl) => {
+    const response = await fetch(`${baseUrl}/api/v1/impound-processes/${randomUUID()}/charges`, {
+      headers: headers("field_technician"),
+    });
+    const body = await response.json() as { error?: { reason?: string; message?: string } };
+    assert.equal(response.status, M03_INTERNAL_ERROR_RESPONSE.status);
+    assert.equal(body.error?.reason, M03_INTERNAL_ERROR_RESPONSE.reason);
+    assert.match(body.error?.message ?? "", /screen:impound_charges/);
+  });
+});
+
+test("autoridade em URL direta não quita", async () => {
+  await withChargeRouter(async (baseUrl) => {
+    const response = await fetch(`${baseUrl}/api/v1/impound-processes/${randomUUID()}/charges/settle`, {
+      method: "POST",
+      headers: { ...headers("legacy_unit_authority_manager"), "content-type": "application/json" },
+      body: "{}",
+    });
+    const body = await response.json() as { error?: { reason?: string; message?: string } };
+    assert.equal(response.status, 403);
+    assert.equal(body.error?.reason, "permission_required");
+    assert.match(body.error?.message ?? "", /charging:settle/);
+  });
+});
+
+test("menu de catálogo exige cumulativamente poder, módulo e tela", () => {
+  const base = {
+    tenantId: randomUUID(),
+    roles: ["legacy_unit_manager"],
+    enabledModules: ["master_data"],
+  } as const;
+  const withoutScreen = getMenuForCurrentUser({ ...base, permissions: ["service_catalog:read"] });
+  assert.ok(!withoutScreen.some((item) => item.path === "/cadastros/servicos"));
+  const withScreen = getMenuForCurrentUser({
+    ...base,
+    permissions: ["service_catalog:read", "screen:billing_catalog"],
+  });
+  assert.ok(withScreen.some((item) => item.path === "/cadastros/servicos"));
+});
+
+test("contrato cobre 013, 015, 017–023, 025 e 034 com erro e idempotência", () => {
+  assert.deepEqual(Object.keys(M03_FLOW_CONTRACTS), ["013", "015", "017", "018", "019", "020", "021", "022", "023", "025", "034"]);
+  for (const [flow, contract] of Object.entries(M03_FLOW_CONTRACTS)) {
+    assert.ok(contract.errorCodes.length > 0, flow);
+    assert.match(contract.idempotency, /^(resource_state|tenant_actor_client_action|provider_event)$/, flow);
+  }
+});

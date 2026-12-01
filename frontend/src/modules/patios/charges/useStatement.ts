@@ -16,7 +16,7 @@ export function useStatement(processId: string | undefined) {
   const { activeContext } = useTenantContext();
   const { can } = usePermissions();
 
-  const canRead = can("charging:read");
+  const canRead = can("charging:read") && can("screen:impound_charges");
 
   const [statement, setStatement] = useState<ChargeStatementView | null>(null);
   const [loading, setLoading] = useState(false);

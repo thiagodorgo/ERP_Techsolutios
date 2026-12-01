@@ -36,7 +36,7 @@ export function ProcessoDossiePage() {
 
   const canAllocate = can("impound:allocate");
   const canTransition = can("impound:transition");
-  const canCreateCharge = can("charging:create");
+  const canCreateCharge = can("charging:create") && can("screen:impound_charges");
   const canReadChecklist = can("checklist_runs:read");
 
   // Ω-VID PR-07 — mesma lógica de fetch agora no hook COMPARTILHADO useProcessDossie (reusado pelo VehicleDossieModal).

@@ -6,6 +6,7 @@ import { tenantContextMiddleware } from "../core-saas/middleware/tenant-context.
 import { handleAsyncRoute } from "../core-saas/routes/http.js";
 import { ServiceCatalogController, type ServiceCatalogServiceResolver } from "./service-catalog.controller.js";
 import { createDefaultServiceCatalogService } from "./service-catalog.service.js";
+import { M03_SCREEN_PERMISSIONS } from "../charging/m03-access.contract.js";
 
 type ControllerResult = {
   readonly status?: number;
@@ -27,6 +28,7 @@ export function createServiceCatalogRouter(
 
   router.use(tenantContextMiddleware);
   router.use(createPersistentRbacContextMiddleware());
+  router.use(requirePermission(M03_SCREEN_PERMISSIONS.billingCatalog));
 
   router.get(
     "/service-catalog",
