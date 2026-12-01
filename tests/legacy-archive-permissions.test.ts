@@ -38,6 +38,17 @@ test("B-LEG-M14-03 P3: fonte financeira exige chave financeira além da leitura 
   );
 });
 
+test("B-LEG-M14-03 P3b: tabelas de dinheiro do pátio exigem chave financeira além da leitura geral", async () => {
+  const service = new LegacyArchiveService(new FakeLegacyArchiveRepository(), async () => memoryApprovalService());
+  const actor: AuthenticatedActor = { tenantId: TENANT_A, userId: USER_FINANCE, roles: ["operator"], permissions: ROLE_PERMISSIONS.operator, explicitPermissions: false };
+  for (const sourceTable of ["itens_planilha", "itens_planilha_setor_antiga"] as const) {
+    await assert.rejects(
+      service.list(actor, { screen: "yard", sourceTable, limit: 50 }),
+      (error: unknown) => error instanceof LegacyArchiveError && error.reason === "financial_permission_required",
+    );
+  }
+});
+
 test("B-LEG-M14-03 P4: portal da autoridade recusa 403 antes de qualquer serviço", async () => {
   const { createAuthorityPortalRouter } = await import("../src/modules/authority/authority-portal.routes.js");
   let resolved = false;

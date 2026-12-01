@@ -37,7 +37,7 @@ const SCREEN_SOURCES: Readonly<Record<LegacyArchiveScreen, readonly LegacyArchiv
   ],
 };
 
-export const FINANCIAL_LEGACY_SOURCES: readonly LegacyArchiveSourceTable[] = ["conta_corrente", "webhook"];
+export const FINANCIAL_LEGACY_SOURCES: readonly LegacyArchiveSourceTable[] = ["conta_corrente", "webhook", "itens_planilha", "itens_planilha_setor_antiga"];
 
 export function parseLegacyArchiveFilters(query: Record<string, unknown>): LegacyArchiveFilters {
   const screen = requireEnum(query.screen, LEGACY_ARCHIVE_SCREENS, "screen_invalid");
