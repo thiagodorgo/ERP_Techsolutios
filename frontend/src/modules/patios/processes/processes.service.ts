@@ -16,6 +16,7 @@ import type {
   InspectionView,
   ProcessCreatePayload,
   ProcessDetail,
+  ProcessUpdatePayload,
   ProcessesApiContext,
   ProcessesData,
   ProcessesFilters,
@@ -76,6 +77,15 @@ export async function getProcess(context: ProcessesApiContext, processId: string
 
 export async function createProcess(context: ProcessesApiContext, payload: ProcessCreatePayload): Promise<ProcessDetail | null> {
   const response = await apiRequest<unknown>("/impound-processes", { ...context, method: "POST", body: toCreateBody(payload) });
+  return adaptProcessDetailResponse(response);
+}
+
+export async function updateProcess(context: ProcessesApiContext, processId: string, patch: ProcessUpdatePayload): Promise<ProcessDetail | null> {
+  const response = await apiRequest<unknown>(`/impound-processes/${processId}`, {
+    ...context,
+    method: "PATCH",
+    body: toProcessBody(patch),
+  });
   return adaptProcessDetailResponse(response);
 }
 
@@ -162,11 +172,35 @@ function toCreateBody(payload: ProcessCreatePayload): Record<string, unknown> {
   if (payload.vehicleModel?.trim()) body.vehicle_model = payload.vehicleModel.trim();
   if (payload.vehicleColor?.trim()) body.vehicle_color = payload.vehicleColor.trim();
   if (typeof payload.vehicleYear === "number" && Number.isFinite(payload.vehicleYear)) body.vehicle_year = payload.vehicleYear;
+  if (payload.vehicleTypeId) body.vehicle_type_id = payload.vehicleTypeId;
+  if (payload.removalDocumentNumber?.trim()) body.removal_document_number = payload.removalDocumentNumber.trim();
+  if (payload.driverName?.trim()) body.driver_name = payload.driverName.trim();
+  if (payload.ownerName?.trim()) body.owner_name = payload.ownerName.trim();
+  if (payload.ownerAddress) {
+    const aliases = { postalCode: "owner_postal_code", street: "owner_street", number: "owner_number", complement: "owner_complement", neighborhood: "owner_neighborhood", city: "owner_city", state: "owner_state", ibge: "owner_ibge" } as const;
+    for (const [key, alias] of Object.entries(aliases) as Array<[keyof typeof aliases, string]>) {
+      const value = payload.ownerAddress[key];
+      if (value?.trim()) body[alias] = value.trim();
+    }
+  }
   if (payload.originAgentName?.trim()) body.origin_agent_name = payload.originAgentName.trim();
   if (payload.authorityCaseNumber?.trim()) body.authority_case_number = payload.authorityCaseNumber.trim();
   if (payload.incidentReportNumber?.trim()) body.incident_report_number = payload.incidentReportNumber.trim();
   if (payload.legalBasis?.trim()) body.legal_basis = payload.legalBasis.trim();
   return body;
+}
+
+function toProcessBody(payload: ProcessUpdatePayload): Record<string, unknown> {
+  const aliases: ReadonlyArray<readonly [keyof ProcessUpdatePayload, string]> = [
+    ["vehiclePlate", "vehicle_plate"], ["vehicleChassis", "vehicle_chassis"],
+    ["vehicleRenavam", "vehicle_renavam"], ["vehicleBrand", "vehicle_brand"],
+    ["vehicleModel", "vehicle_model"], ["vehicleColor", "vehicle_color"],
+    ["vehicleYear", "vehicle_year"], ["vehicleTypeId", "vehicle_type_id"],
+    ["removalDocumentNumber", "removal_document_number"], ["originAgentName", "origin_agent_name"],
+    ["authorityCaseNumber", "authority_case_number"], ["incidentReportNumber", "incident_report_number"],
+    ["legalBasis", "legal_basis"],
+  ];
+  return Object.fromEntries(aliases.filter(([key]) => payload[key] !== undefined).map(([key, alias]) => [alias, payload[key]]));
 }
 
 // Exportada para o teste de contrato da tela (a página 2 tem de chegar ao servidor como offset; a ordenação também).
@@ -175,6 +209,7 @@ export function buildQuery(params: Partial<ProcessesFilters>): string {
   if (params.status && params.status !== "all") query.set("status", params.status);
   if (params.queue && params.queue !== "all") query.set("queue", params.queue);
   if (params.yardId?.trim()) query.set("yard_id", params.yardId.trim());
+  if (params.vehicleTypeId?.trim()) query.set("vehicle_type_id", params.vehicleTypeId.trim());
   const plate = params.plate?.trim();
   if (plate) query.set("plate", plate);
   const search = params.search?.trim();

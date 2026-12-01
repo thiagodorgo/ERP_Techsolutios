@@ -31,6 +31,7 @@ import type {
   AssignSpotAtomicInput,
   CanonicalValue,
   CreateImpoundProcessInput,
+  CreateLateEntryGrantInput,
   CustodyEvent,
   CustodyEventDraft,
   CustodyEventType,
@@ -39,6 +40,7 @@ import type {
   ImpoundStatus,
   ListImpoundProcessInput,
   ListImpoundProcessResult,
+  LateEntryGrant,
   MoveSpotAtomicInput,
   OpenFromRemovalInput,
   UpdateImpoundProcessInput,
@@ -79,6 +81,18 @@ export class PrismaImpoundRepository implements ImpoundRepository {
           vehicle_model: input.vehicleModel ?? null,
           vehicle_color: input.vehicleColor ?? null,
           vehicle_year: input.vehicleYear ?? null,
+          vehicle_type_id: input.vehicleTypeId ?? null,
+          removal_document_number: input.removalDocumentNumber ?? null,
+          driver_name: input.driverName ?? null,
+          owner_name: input.ownerName ?? null,
+          owner_postal_code: input.ownerPostalCode ?? null,
+          owner_street: input.ownerStreet ?? null,
+          owner_number: input.ownerNumber ?? null,
+          owner_complement: input.ownerComplement ?? null,
+          owner_neighborhood: input.ownerNeighborhood ?? null,
+          owner_city: input.ownerCity ?? null,
+          owner_state: input.ownerState ?? null,
+          owner_ibge: input.ownerIbge ?? null,
           vehicle_unidentified: input.vehicleUnidentified,
           unidentified_reason: input.unidentifiedReason ?? null,
           yard_id: input.yardId ?? null,
@@ -141,6 +155,10 @@ export class PrismaImpoundRepository implements ImpoundRepository {
           regime_daily_service_catalog_id: regime.daily_service_catalog_id,
           status: "IN_REMOVAL",
           origin_authority: input.originAuthority,
+          vehicle_chassis: input.vehicleChassis ?? null,
+          vehicle_renavam: input.vehicleRenavam ?? null,
+          removal_document_number: input.removalDocumentNumber ?? null,
+          driver_name: input.driverName ?? null,
           service_order_id: input.serviceOrderId,
           identity_id: identityId,
           created_by: input.actorId ?? null,
@@ -317,8 +335,10 @@ export class PrismaImpoundRepository implements ImpoundRepository {
   }
 
   async updateProcess(input: UpdateImpoundProcessInput): Promise<ImpoundProcess | undefined> {
+    const locked = await this.lockProcess(input.tenantId, input.processId);
+    if (!locked) return undefined;
     try {
-      const updated = await this.client.impoundProcess.updateManyAndReturn({
+      await this.client.impoundProcess.updateMany({
         where: { tenant_id: input.tenantId, id: input.processId },
         data: compact({
           vehicle_plate: input.vehiclePlate,
@@ -328,6 +348,19 @@ export class PrismaImpoundRepository implements ImpoundRepository {
           vehicle_model: input.vehicleModel,
           vehicle_color: input.vehicleColor,
           vehicle_year: input.vehicleYear,
+          vehicle_type_id: input.vehicleTypeId,
+          removal_document_number: input.removalDocumentNumber,
+          driver_name: input.driverName,
+          owner_name: input.ownerName,
+          owner_postal_code: input.ownerPostalCode,
+          owner_street: input.ownerStreet,
+          owner_number: input.ownerNumber,
+          owner_complement: input.ownerComplement,
+          owner_neighborhood: input.ownerNeighborhood,
+          owner_city: input.ownerCity,
+          owner_state: input.ownerState,
+          owner_ibge: input.ownerIbge,
+          entered_at: input.enteredAt,
           origin_agent_name: input.originAgentName,
           authority_case_number: input.authorityCaseNumber,
           incident_report_number: input.incidentReportNumber,
@@ -335,10 +368,33 @@ export class PrismaImpoundRepository implements ImpoundRepository {
           updated_by: input.updatedBy,
         }),
       });
-      return updated[0] ? mapProcess(updated[0]) : undefined;
+      return (await this.insertEventTx(
+        input.tenantId,
+        input.processId,
+        locked.custody_seq_head,
+        locked.custody_hash_head,
+        input.event,
+      )).process;
     } catch (error) {
       throw translateImpoundError(error);
     }
+  }
+
+  async createLateEntryGrant(input: CreateLateEntryGrantInput): Promise<LateEntryGrant> {
+    const validOn = new Date(`${input.validOn}T00:00:00.000Z`);
+    const row = await this.client.impoundLateEntryGrant.upsert({
+      where: { tenant_id_requester_user_id_scope_valid_on: { tenant_id: input.tenantId, requester_user_id: input.requesterUserId, scope: input.scope, valid_on: validOn } },
+      update: { approver_user_id: input.approverUserId, reason: input.reason },
+      create: { tenant_id: input.tenantId, requester_user_id: input.requesterUserId, approver_user_id: input.approverUserId, scope: input.scope, reason: input.reason, valid_on: validOn },
+    });
+    return { id: row.id, tenantId: row.tenant_id, requesterUserId: row.requester_user_id, approverUserId: row.approver_user_id, scope: "impound_entry", reason: row.reason, validOn: row.valid_on.toISOString().slice(0, 10), createdAt: row.created_at };
+  }
+
+  async findLateEntryGrant(tenantId: string, requesterUserId: string, scope: "impound_entry", validOn: string): Promise<LateEntryGrant | undefined> {
+    const row = await this.client.impoundLateEntryGrant.findUnique({
+      where: { tenant_id_requester_user_id_scope_valid_on: { tenant_id: tenantId, requester_user_id: requesterUserId, scope, valid_on: new Date(`${validOn}T00:00:00.000Z`) } },
+    });
+    return row ? { id: row.id, tenantId: row.tenant_id, requesterUserId: row.requester_user_id, approverUserId: row.approver_user_id, scope: "impound_entry", reason: row.reason, validOn: row.valid_on.toISOString().slice(0, 10), createdAt: row.created_at } : undefined;
   }
 
   async listEvents(tenantId: string, processId: string): Promise<readonly CustodyEvent[]> {
@@ -835,6 +891,14 @@ export class RlsPrismaImpoundRepository implements ImpoundRepository {
     return withTenantRls(this.prismaClient, input.tenantId, (tx) => new PrismaImpoundRepository(tx).updateProcess(input));
   }
 
+  createLateEntryGrant(input: CreateLateEntryGrantInput): Promise<LateEntryGrant> {
+    return withTenantRls(this.prismaClient, input.tenantId, (tx) => new PrismaImpoundRepository(tx).createLateEntryGrant(input));
+  }
+
+  findLateEntryGrant(tenantId: string, requesterUserId: string, scope: "impound_entry", validOn: string): Promise<LateEntryGrant | undefined> {
+    return withTenantRls(this.prismaClient, tenantId, (tx) => new PrismaImpoundRepository(tx).findLateEntryGrant(tenantId, requesterUserId, scope, validOn));
+  }
+
   listEvents(tenantId: string, processId: string): Promise<readonly CustodyEvent[]> {
     return withTenantRls(this.prismaClient, tenantId, (tx) => new PrismaImpoundRepository(tx).listEvents(tenantId, processId));
   }
@@ -933,6 +997,7 @@ function buildWhere(input: ListImpoundProcessInput): Prisma.ImpoundProcessWhereI
       { vehicle_brand: { contains: search, mode: "insensitive" } },
       { vehicle_model: { contains: search, mode: "insensitive" } },
       { vehicle_color: { contains: search, mode: "insensitive" } },
+      { removal_document_number: { contains: search, mode: "insensitive" } },
       { origin_authority: { contains: search, mode: "insensitive" } },
     ];
     if (normalizedPlate && normalizedPlate !== search) {
@@ -952,6 +1017,7 @@ function buildWhere(input: ListImpoundProcessInput): Prisma.ImpoundProcessWhereI
     ...(input.statuses !== undefined ? { status: { in: [...input.statuses] } } : {}),
     ...(input.yardId !== undefined ? { yard_id: input.yardId } : {}),
     ...(input.profileId !== undefined ? { profile_id: input.profileId } : {}),
+    ...(input.vehicleTypeId !== undefined ? { vehicle_type_id: input.vehicleTypeId } : {}),
     ...(input.plate !== undefined ? { vehicle_plate: input.plate } : {}),
     ...(input.authority !== undefined ? { origin_authority: { contains: input.authority, mode: "insensitive" } } : {}),
     ...(searchOr ? { OR: searchOr } : {}),
@@ -1018,6 +1084,18 @@ type ProcessRecord = {
   readonly vehicle_model: string | null;
   readonly vehicle_color: string | null;
   readonly vehicle_year: number | null;
+  readonly vehicle_type_id: string | null;
+  readonly removal_document_number: string | null;
+  readonly driver_name: string | null;
+  readonly owner_name: string | null;
+  readonly owner_postal_code: string | null;
+  readonly owner_street: string | null;
+  readonly owner_number: string | null;
+  readonly owner_complement: string | null;
+  readonly owner_neighborhood: string | null;
+  readonly owner_city: string | null;
+  readonly owner_state: string | null;
+  readonly owner_ibge: string | null;
   readonly vehicle_unidentified: boolean;
   readonly unidentified_reason: string | null;
   readonly yard_id: string | null;
@@ -1060,6 +1138,18 @@ function mapProcess(record: ProcessRecord): ImpoundProcess {
     vehicleModel: record.vehicle_model ?? undefined,
     vehicleColor: record.vehicle_color ?? undefined,
     vehicleYear: record.vehicle_year ?? undefined,
+    vehicleTypeId: record.vehicle_type_id ?? undefined,
+    removalDocumentNumber: record.removal_document_number ?? undefined,
+    driverName: record.driver_name ?? undefined,
+    ownerName: record.owner_name ?? undefined,
+    ownerPostalCode: record.owner_postal_code ?? undefined,
+    ownerStreet: record.owner_street ?? undefined,
+    ownerNumber: record.owner_number ?? undefined,
+    ownerComplement: record.owner_complement ?? undefined,
+    ownerNeighborhood: record.owner_neighborhood ?? undefined,
+    ownerCity: record.owner_city ?? undefined,
+    ownerState: record.owner_state ?? undefined,
+    ownerIbge: record.owner_ibge ?? undefined,
     vehicleUnidentified: record.vehicle_unidentified,
     unidentifiedReason: record.unidentified_reason ?? undefined,
     yardId: record.yard_id ?? undefined,

@@ -236,6 +236,7 @@ jobs:
           # Postgres descartável, nas condições exatas deste job — 0 falha e 0 pulo nas 3, denominador
           # constante (3 + 5 + 6 + 8 = 22 casos). Agora sob o guard de zero pulos do passo seguinte.
           SUITES="$SUITES tests/impound-custody-history-db.test.ts"
+          SUITES="$SUITES tests/b-leg-m01-03-migration-drill-db.test.ts"
           SUITES="$SUITES tests/vehicle-identity-merge-db.test.ts"
           SUITES="$SUITES tests/work-order-checklists-freeze-links-db.test.ts"
           SUITES="$SUITES tests/work-order-checklists-sticky-db.test.ts"

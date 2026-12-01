@@ -50,6 +50,7 @@ export const NUCLEO_API: readonly string[] = [
   "billing",
   "attachments",
   "dashboard",
+  "geo",
   "webhooks",
 ];
 
@@ -65,6 +66,7 @@ export const READ_CORE_PREFIXES: readonly string[] = [
   "/service-catalog",
   "/price-tables",
   "/tariffs",
+  "/vehicle-types",
   "/tags",
   "/pois",
   "/operator-profiles",
@@ -100,6 +102,7 @@ export const ROUTE_MODULE_PREFIXES: Readonly<Record<string, readonly string[]>> 
   "jurisdiction-profiles": ["patios"],
   "jurisdiction-defaults": ["patios"],
   "impound-processes": ["patios"],
+  "impound-late-entry-grants": ["patios"],
   "impound-qr": ["patios"],
   "patios": ["patios"],
   "vehicle-identities": ["patios"],
@@ -110,6 +113,7 @@ export const ROUTE_MODULE_PREFIXES: Readonly<Record<string, readonly string[]>> 
   "service-catalog": ["master_data"],
   "tariffs": ["master_data"],
   "tags": ["master_data"],
+  "vehicle-types": ["master_data"],
   "pois": ["master_data"],
   "operator-profiles": ["master_data"],
   "teams": ["master_data"],

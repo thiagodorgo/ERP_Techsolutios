@@ -197,6 +197,9 @@
   "GET /api/v1/fuel-logs/:id/payable": {
     "classe": "NAO-ALCANCADA"
   },
+  "GET /api/v1/geo/cep/:cep": {
+    "classe": "SEM-DADO-DE-OS"
+  },
   "GET /api/v1/group-panel/scope": {
     "classe": "NAO-ALCANCADA"
   },
@@ -523,6 +526,15 @@
   "GET /api/v1/price-tables/:priceTableId": {
     "classe": "SEM-DADO-DE-OS"
   },
+  "GET /api/v1/price-tables/yard-sheets": {
+    "classe": "SEM-DADO-DE-OS"
+  },
+  "GET /api/v1/price-tables/yard-sheets/:sheetId": {
+    "classe": "SEM-DADO-DE-OS"
+  },
+  "GET /api/v1/price-tables/yard-sheets/:sheetId/items": {
+    "classe": "SEM-DADO-DE-OS"
+  },
   "GET /api/v1/professional-statements": {
     "classe": "NAO-ALCANCADA"
   },
@@ -638,6 +650,12 @@
     "classe": "SEM-DADO-DE-OS"
   },
   "GET /api/v1/vehicle-identities/:identityId": {
+    "classe": "SEM-DADO-DE-OS"
+  },
+  "GET /api/v1/vehicle-types": {
+    "classe": "SEM-DADO-DE-OS"
+  },
+  "GET /api/v1/vehicle-types/:vehicleTypeId": {
     "classe": "SEM-DADO-DE-OS"
   },
   "GET /api/v1/vehicles": {

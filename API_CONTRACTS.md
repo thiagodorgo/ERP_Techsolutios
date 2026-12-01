@@ -918,7 +918,7 @@ Fonte: `src/modules/dashboard/dashboard.routes.ts`.
 ### 3.8 Cadastros & Comercial
 
 Fontes: `customers/`, `vehicles/`, `suppliers/`, `service-catalog/`, `price-tables/`,
-`service-quotes/` (+ `service-quote-items/`), `tags/`, `pois/`, `operator-profiles/`.
+`service-quotes/` (+ `service-quote-items/`), `tags/`, `vehicle-types/`, `pois/`, `operator-profiles/`.
 
 | Método | Caminho | Permissão RBAC | Descrição |
 |---|---|---|---|
@@ -933,6 +933,7 @@ Fontes: `customers/`, `vehicles/`, `suppliers/`, `service-catalog/`, `price-tabl
 | POST | `/service-quotes/:id/share` | `service_quotes:update` | Compartilha orçamento. |
 | GET/POST/PATCH/DELETE | `/service-quotes/:serviceQuoteId/items` (+ `/:itemId`) | `service_quotes:read`/`create`/`update` | Itens do orçamento. |
 | GET/POST/GET:id/PATCH:id | `/tags` | `tags:read`/`create`/`update` | Tags (+ CRUD padrão). |
+| GET/POST/GET:id/PATCH:id | `/vehicle-types` | `vehicle_types:read`/`manage` | Tipos de veículo (cadastro com categoria fixa MOTORCYCLE/CAR/TRUCK; name natural key → 409 duplicate_name; desativação lógica via is_active). |
 | GET/POST/GET:id/PATCH:id | `/pois` | `pois:read`/`create`/`update` | Pontos de interesse (mapa) (+ CRUD padrão). |
 | GET/POST/GET:id/PATCH:id | `/operator-profiles` | `operator_profiles:read`/`create`/`update` | Perfis de operador de campo (CNH/consentimento) (+ CRUD padrão). |
 
@@ -1220,7 +1221,9 @@ o estado atual não permite o salto.
 | GET | `/jurisdiction-defaults` | `jurisdiction:read` | Defaults federais (prazos legais/diária/teto/checklist). |
 | GET/POST/GET:id/PATCH:id | `/jurisdiction-profiles` | `jurisdiction:read`/`create`/`update` | Perfis normativos (parametrização nacional). |
 | GET/POST/GET:id/PATCH:id | `/tariffs` | `tariffs:read`/`create`/`update` | Tabelas de tarifa (remoção/diária/adicionais). `billingMode`/`billing_mode` é opcional e normalizado para `DAILY`, `UNIT`, `DISTANCE`, `HOURLY` ou `AMOUNT`. |
-| GET/POST/GET:id/PATCH:id | `/impound-processes` | `impound:read`/`create`/`update` | Processo de custódia (núcleo). |
+| GET/POST/GET:id/PATCH:id | `/impound-processes` | `impound:read`/`create`/`update` | Processo de custódia (núcleo). B-LEG-M01-03: criação/detalhe/correção incluem tipo, documento de remoção, motorista, proprietário e endereço em partes; a lista aceita `vehicle_type_id` e a busca inclui o documento. Placa, chassi e RENAVAM usam chave canônica. Corrigir `entered_at` exige `impound:correct_entry_date`, motivo e, fora do dia atual, concessão diária válida. `PATCH` não altera o estado e grava `ADJUSTMENT` na cadeia na mesma transação. |
+| POST | `/impound-late-entry-grants` | `late_entry:grant` | Concede a outro usuário, nunca ao próprio aprovador, autorização `impound_entry` válida somente no dia de negócio atual; motivo obrigatório e isolamento por organização. |
+| GET | `/geo/cep/:cep` | Autenticado | Valida CEP de 8 dígitos, consulta ViaCEP com timeout de 3 s e cache. Retorna `{cep, logradouro, complemento, bairro, cidade, uf, ibge}`; 404 quando não existe e 503 orientando digitação manual quando o provedor falha. |
 | GET | `/impound-processes/:id/events` · `/verify` | `impound:read` | Eventos hash-chain / recomputa e verifica a cadeia (I2). |
 | POST | `/impound-processes/:id/transitions` | `impound:transition` | Salto da máquina de estados (I1–I3). |
 | GET | `/impound-processes/:id/documents` | `impound:read` | Atos versionados do processo (termo de liberação e termo do arrematante) — lista. |

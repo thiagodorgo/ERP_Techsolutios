@@ -46,8 +46,11 @@ model Tenant {
   yards                         Yard[]
   yard_areas                    YardArea[]
   yard_spots                    YardSpot[]
+  yard_price_sheets             YardPriceSheet[]
+  yard_price_sheet_items        YardPriceSheetItem[]
   jurisdiction_profiles         JurisdictionProfile[]
   impound_processes             ImpoundProcess[]
+  impound_late_entry_grants     ImpoundLateEntryGrant[]
   custody_events                CustodyEvent[]
   intake_inspections            IntakeInspection[]
   impound_process_documents     ImpoundProcessDocument[] // B-LEG-M01-07 — atos versionados (termo de liberação/termo do arrematante)
@@ -79,6 +82,7 @@ model Tenant {
   financial_entries             FinancialEntry[]
   cheques                       Cheque[]
   tags                          Tag[]
+  vehicle_types                 VehicleType[]
   pois                          Poi[]
   operator_profiles             OperatorProfile[]
   professional_statement_entries ProfessionalStatementEntry[]
@@ -221,6 +225,8 @@ model User {
   work_order_checklists_added      WorkOrderChecklist[]    @relation("WorkOrderChecklistAddedBy")
   work_order_checklists_removed    WorkOrderChecklist[]    @relation("WorkOrderChecklistRemovedBy")
   custody_events                   CustodyEvent[]          @relation("CustodyEventActor")
+  late_entry_grants_requested      ImpoundLateEntryGrant[] @relation("ImpoundLateEntryRequester")
+  late_entry_grants_approved       ImpoundLateEntryGrant[] @relation("ImpoundLateEntryApprover")
   impound_process_documents_issued ImpoundProcessDocument[] @relation("ImpoundProcessDocumentIssuer")
   role_assignments                 UserRoleAssignment[]
   permission_grants                UserPermissionGrant[]     @relation("UserPermissionGrantSubject")
@@ -2125,6 +2131,7 @@ model FinancialAccount {
   created_at        DateTime         @default(now()) @db.Timestamptz(6)
   updated_at        DateTime         @default(now()) @updatedAt @db.Timestamptz(6)
   tenant            Tenant           @relation(fields: [tenant_id], references: [id], onDelete: Restrict)
+  yards             Yard[]
   financial_titles  FinancialTitle[]
   financial_entries FinancialEntry[]
   cheques           Cheque[]
@@ -2344,6 +2351,32 @@ model Tag {
   @@map("tags")
 }
 
+// B-LEG-M12-06 (D-MIG-TIPOS-VEICULO-A-E-B) — Cadastro editável de tipos de veículo, cada tipo apontando
+// para uma categoria FIXA do ERP (MOTORCYCLE|CAR|TRUCK — a fonte única de domínio). Chave natural
+// [tenant_id, name]; desativação lógica via is_active (tipo inativo não aparece em lançamento novo mas
+// preserva histórico). category é soft-enum String (app-validado, sem CHECK — padrão FASE0).
+model VehicleType {
+  id          String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenant_id   String   @db.Uuid
+  name        String
+  category    String
+  description String?
+  is_active   Boolean  @default(true)
+  created_by  String?  @db.Uuid
+  updated_by  String?  @db.Uuid
+  created_at  DateTime @default(now()) @db.Timestamptz(6)
+  updated_at  DateTime @default(now()) @updatedAt @db.Timestamptz(6)
+  tenant      Tenant   @relation(fields: [tenant_id], references: [id], onDelete: Restrict)
+  impound_processes ImpoundProcess[]
+
+  @@unique([tenant_id, id])
+  @@unique([tenant_id, name])
+  @@index([tenant_id, is_active])
+  @@index([tenant_id, category])
+  @@index([tenant_id, created_at])
+  @@map("vehicle_types")
+}
+
 // Ω2-d — POI (ponto de interesse geográfico). Chave natural [tenant_id, name]; latitude/longitude
 // NUMERIC(10,7) obrigatórios, validados pelo predicado do mapa Ω1 (finito, |lat|<=90, |lng|<=180,
 // sem sentinela 0/0). Desativação lógica via is_active.
@@ -2361,6 +2394,7 @@ model Poi {
   created_at DateTime @default(now()) @db.Timestamptz(6)
   updated_at DateTime @default(now()) @updatedAt @db.Timestamptz(6)
   tenant     Tenant   @relation(fields: [tenant_id], references: [id], onDelete: Restrict)
+  yards      Yard[]
 
   @@unique([tenant_id, id])
   @@unique([tenant_id, name])
@@ -3220,6 +3254,35 @@ model Yard {
   branch_id     String?    @db.Uuid
   name          String
   address       String
+  // B-LEG-M01-10 — dados fiscais, bancarios, contato, responsavel e coordenadas (aditivos e opcionais).
+  // Paridade com CadPatios.php + Planilha de Custos do velho. O campo address continua a linha unica exibida
+  // nas listas; as partes alimentam emissao de nota e repasse. Segredos do gateway velho (pa_s2p_*,
+  // pa_url_cameras) NAO entram — so acervo (M14).
+  document             String?
+  legal_name           String?
+  trade_name           String?
+  city_ibge_code       String?
+  street               String?
+  address_number       String?
+  address_complement   String?
+  address_neighborhood String?
+  address_city         String?
+  address_state        String?
+  zip_code             String?
+  phone                String?
+  email                String?
+  manager_name         String?
+  manager_document     String?
+  police_station_id    String?    @db.Uuid
+  financial_account_id String?    @db.Uuid
+  bank_code            String?
+  bank_agency          String?
+  bank_agency_digit    String?
+  bank_account         String?
+  bank_account_digit   String?
+  bank_account_type    String?
+  latitude             Decimal?   @db.Decimal(10, 7)
+  longitude            Decimal?   @db.Decimal(10, 7)
   capacity_hint Int?
   timezone      String     @default("America/Sao_Paulo")
   active        Boolean    @default(true)
@@ -3229,6 +3292,9 @@ model Yard {
   updated_at    DateTime   @default(now()) @updatedAt @db.Timestamptz(6)
   tenant        Tenant     @relation(fields: [tenant_id], references: [id], onDelete: Restrict)
   branch        Branch?    @relation(fields: [tenant_id, branch_id], references: [tenant_id, id], onDelete: Restrict)
+  police_station Poi?      @relation(fields: [tenant_id, police_station_id], references: [tenant_id, id], onDelete: Restrict)
+  financial_account FinancialAccount? @relation(fields: [tenant_id, financial_account_id], references: [tenant_id, id], onDelete: Restrict)
+  price_sheets  YardPriceSheet[]
   areas         YardArea[]
   impound_processes ImpoundProcess[]
 
@@ -3239,9 +3305,51 @@ model Yard {
   @@map("yards")
 }
 
+// B-LEG-M01-10 — Planilha de custos do patio (paridade com patios_planilha do velho): uma planilha por
+// patio e tipo de veiculo, com itens de Valor OU Percentual. So DADO cadastral — o motor de precos que
+// consome estes itens para gerar cobranca e M03 (nao duplicado aqui). Enums app-validados (sem CHECK).
+model YardPriceSheet {
+  id               String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenant_id        String   @db.Uuid
+  yard_id          String   @db.Uuid
+  vehicle_category String
+  created_by       String?  @db.Uuid
+  updated_by       String?  @db.Uuid
+  created_at       DateTime @default(now()) @db.Timestamptz(6)
+  updated_at       DateTime @default(now()) @updatedAt @db.Timestamptz(6)
+  tenant           Tenant   @relation(fields: [tenant_id], references: [id], onDelete: Restrict)
+  yard             Yard     @relation(fields: [tenant_id, yard_id], references: [tenant_id, id], onDelete: Cascade)
+  items            YardPriceSheetItem[]
+
+  @@unique([tenant_id, id])
+  @@unique([tenant_id, yard_id, vehicle_category])
+  @@index([tenant_id, yard_id])
+  @@map("yard_price_sheets")
+}
+
+// B-LEG-M01-10 — Item da planilha do patio: Valor OU Percentual por item (pricing_mode VALUE|PERCENT).
+model YardPriceSheetItem {
+  id                  String         @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenant_id           String         @db.Uuid
+  yard_price_sheet_id String         @db.Uuid
+  name                String
+  pricing_mode        String
+  value               Decimal        @db.Decimal(12, 2)
+  created_by          String?        @db.Uuid
+  updated_by          String?        @db.Uuid
+  created_at          DateTime       @default(now()) @db.Timestamptz(6)
+  updated_at          DateTime       @default(now()) @updatedAt @db.Timestamptz(6)
+  tenant              Tenant         @relation(fields: [tenant_id], references: [id], onDelete: Restrict)
+  yard_price_sheet    YardPriceSheet @relation(fields: [tenant_id, yard_price_sheet_id], references: [tenant_id, id], onDelete: Cascade)
+
+  @@unique([tenant_id, id])
+  @@unique([tenant_id, yard_price_sheet_id, name])
+  @@map("yard_price_sheet_items")
+}
+
 // Ω5P PR-01 — Área hierárquica do pátio (árvore quadra→corredor→fileira). Self-ref via parent_id (onDelete
 // NoAction para o CASCADE do yard varrer a árvore num só statement). `kind` BLOCK|CORRIDOR|ROW e
-// `vehicle_class` ANY|MOTORCYCLE|HEAVY validados na APP. A @@unique(tenant,yard,parent,name) é natural-key
+// `vehicle_class` ANY|MOTORCYCLE|CAR|TRUCK validados na APP. A @@unique(tenant,yard,parent,name) é natural-key
 // soft (NULLs distintos no Postgres — unicidade de nome no topo fica no guard app-level do validator).
 model YardArea {
   id            String     @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
@@ -3427,6 +3535,18 @@ model ImpoundProcess {
   vehicle_model          String?
   vehicle_color          String?
   vehicle_year           Int?
+  vehicle_type_id        String?   @db.Uuid
+  removal_document_number String?
+  driver_name             String?
+  owner_name              String?
+  owner_postal_code       String?
+  owner_street            String?
+  owner_number            String?
+  owner_complement        String?
+  owner_neighborhood      String?
+  owner_city              String?
+  owner_state             String?
+  owner_ibge              String?
   vehicle_unidentified   Boolean   @default(false)
   unidentified_reason    String?
   yard_id                String?   @db.Uuid
@@ -3462,6 +3582,7 @@ model ImpoundProcess {
   regime_daily_service_catalog ServiceCatalog? @relation("ImpoundProcessRegimeDailyService", fields: [tenant_id, regime_daily_service_catalog_id], references: [tenant_id, id], onDelete: Restrict)
   service_order          WorkOrder?          @relation(fields: [tenant_id, service_order_id], references: [tenant_id, id], onDelete: Restrict)
   identity               ThirdPartyVehicleIdentity? @relation(fields: [tenant_id, identity_id], references: [tenant_id, id], onDelete: Restrict)
+  vehicle_type           VehicleType?         @relation(fields: [tenant_id, vehicle_type_id], references: [tenant_id, id], onDelete: Restrict)
   events                 CustodyEvent[]
   intake_inspection      IntakeInspection?   // Ω5P PR-06 — 1 vistoria de recepção por processo (I3)
   parked_spots           YardSpot[]          @relation("YardSpotCurrentProcess") // Ω5P PR-06 — FK dura da ocupação (I1)
@@ -3483,8 +3604,28 @@ model ImpoundProcess {
   @@unique([tenant_id, id])
   @@index([tenant_id, yard_id, status])
   @@index([tenant_id, vehicle_plate])
+  @@index([tenant_id, vehicle_type_id])
+  @@index([tenant_id, removal_document_number])
   @@index([tenant_id, status])
   @@map("impound_processes")
+}
+
+model ImpoundLateEntryGrant {
+  id                String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenant_id         String   @db.Uuid
+  requester_user_id String   @db.Uuid
+  approver_user_id  String   @db.Uuid
+  scope             String
+  reason            String
+  valid_on          DateTime @db.Date
+  created_at        DateTime @default(now()) @db.Timestamptz(6)
+  tenant            Tenant   @relation(fields: [tenant_id], references: [id], onDelete: Restrict, onUpdate: NoAction, map: "impound_late_entry_grants_tenant_id_fkey")
+  requester         User     @relation("ImpoundLateEntryRequester", fields: [tenant_id, requester_user_id], references: [tenant_id, id], onDelete: Restrict, onUpdate: NoAction, map: "impound_late_entry_grants_requester_fk")
+  approver          User     @relation("ImpoundLateEntryApprover", fields: [tenant_id, approver_user_id], references: [tenant_id, id], onDelete: Restrict, onUpdate: NoAction, map: "impound_late_entry_grants_approver_fk")
+
+  @@unique([tenant_id, requester_user_id, scope, valid_on], map: "impound_late_entry_grants_daily_uq")
+  @@index([tenant_id, valid_on], map: "impound_late_entry_grants_tenant_day_idx")
+  @@map("impound_late_entry_grants")
 }
 
 // Ω-VID PR-04 — junção NOVA ligando ChecklistRun (guincho/mobile) a ImpoundProcess (dossiê de custódia): elo
