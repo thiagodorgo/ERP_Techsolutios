@@ -19,6 +19,8 @@ import {
 } from "../src/modules/charging/m03-access.contract.js";
 import { PERMISSION_CATALOG, ROLE_PERMISSIONS } from "../src/modules/core-saas/permissions/catalog.js";
 import { getMenuForCurrentUser } from "../src/modules/navigation/navigation.service.js";
+import { createServiceCatalogRouter } from "../src/modules/service-catalog/service-catalog.routes.js";
+import { createTariffRouter } from "../src/modules/tariffs/tariff.routes.js";
 
 function headers(role: string): Record<string, string> {
   return {
@@ -98,6 +100,25 @@ test("endpoint exige poder e tela: chave de leitura sem screen recebe 403", asyn
     assert.equal(body.error?.reason, M03_INTERNAL_ERROR_RESPONSE.reason);
     assert.match(body.error?.message ?? "", /screen:impound_charges/);
   });
+});
+
+test("gate de catálogo não intercepta rotas posteriores no prefixo comum", async () => {
+  const app = express();
+  app.use(express.json());
+  app.use("/api/v1", createServiceCatalogRouter());
+  app.use("/api/v1", createTariffRouter());
+  app.get("/api/v1/commissions/probe", (_request, response) => response.sendStatus(204));
+  const server = app.listen(0);
+  await new Promise<void>((resolve) => server.once("listening", resolve));
+  try {
+    const address = server.address() as AddressInfo;
+    const response = await fetch(`http://127.0.0.1:${address.port}/api/v1/commissions/probe`, {
+      headers: headers("field_technician"),
+    });
+    assert.equal(response.status, 204);
+  } finally {
+    await close(server);
+  }
 });
 
 test("autoridade em URL direta não quita", async () => {

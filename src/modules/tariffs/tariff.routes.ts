@@ -28,10 +28,10 @@ export function createTariffRouter(
 
   router.use(tenantContextMiddleware);
   router.use(createPersistentRbacContextMiddleware());
-  router.use(requirePermission(M03_SCREEN_PERMISSIONS.billingCatalog));
 
   router.get(
     "/tariffs",
+    requirePermission(M03_SCREEN_PERMISSIONS.billingCatalog),
     requirePermission(TARIFF_PERMISSIONS.read),
     handleAsyncRoute(async (request, response) => {
       sendResult(response, await controller.list(request));
@@ -40,6 +40,7 @@ export function createTariffRouter(
 
   router.post(
     "/tariffs",
+    requirePermission(M03_SCREEN_PERMISSIONS.billingCatalog),
     requirePermission(TARIFF_PERMISSIONS.create),
     handleAsyncRoute(async (request, response) => {
       sendResult(response, await controller.create(request));
@@ -48,6 +49,7 @@ export function createTariffRouter(
 
   router.get(
     "/tariffs/:tariffId",
+    requirePermission(M03_SCREEN_PERMISSIONS.billingCatalog),
     requirePermission(TARIFF_PERMISSIONS.read),
     handleAsyncRoute(async (request, response) => {
       sendResult(response, await controller.get(request));
@@ -56,6 +58,7 @@ export function createTariffRouter(
 
   router.patch(
     "/tariffs/:tariffId",
+    requirePermission(M03_SCREEN_PERMISSIONS.billingCatalog),
     requirePermission(TARIFF_PERMISSIONS.update),
     handleAsyncRoute(async (request, response) => {
       sendResult(response, await controller.update(request));

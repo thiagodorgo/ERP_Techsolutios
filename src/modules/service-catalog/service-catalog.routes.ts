@@ -28,10 +28,10 @@ export function createServiceCatalogRouter(
 
   router.use(tenantContextMiddleware);
   router.use(createPersistentRbacContextMiddleware());
-  router.use(requirePermission(M03_SCREEN_PERMISSIONS.billingCatalog));
 
   router.get(
     "/service-catalog",
+    requirePermission(M03_SCREEN_PERMISSIONS.billingCatalog),
     requirePermission(SERVICE_CATALOG_PERMISSIONS.read),
     handleAsyncRoute(async (request, response) => {
       sendResult(response, await controller.list(request));
@@ -40,6 +40,7 @@ export function createServiceCatalogRouter(
 
   router.post(
     "/service-catalog",
+    requirePermission(M03_SCREEN_PERMISSIONS.billingCatalog),
     requirePermission(SERVICE_CATALOG_PERMISSIONS.create),
     handleAsyncRoute(async (request, response) => {
       sendResult(response, await controller.create(request));
@@ -48,6 +49,7 @@ export function createServiceCatalogRouter(
 
   router.get(
     "/service-catalog/:serviceId",
+    requirePermission(M03_SCREEN_PERMISSIONS.billingCatalog),
     requirePermission(SERVICE_CATALOG_PERMISSIONS.read),
     handleAsyncRoute(async (request, response) => {
       sendResult(response, await controller.get(request));
@@ -56,6 +58,7 @@ export function createServiceCatalogRouter(
 
   router.patch(
     "/service-catalog/:serviceId",
+    requirePermission(M03_SCREEN_PERMISSIONS.billingCatalog),
     requirePermission(SERVICE_CATALOG_PERMISSIONS.update),
     handleAsyncRoute(async (request, response) => {
       sendResult(response, await controller.update(request));
