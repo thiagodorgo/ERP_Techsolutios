@@ -300,6 +300,21 @@
   "GET /api/v1/jurisdiction-profiles/:profileId": {
     "classe": "SEM-DADO-DE-OS"
   },
+  "GET /api/v1/legacy-archive/export": {
+    "classe": "NAO-ALCANCADA"
+  },
+  "GET /api/v1/legacy-archive/records": {
+    "classe": "NAO-ALCANCADA"
+  },
+  "GET /api/v1/legacy-archive/records/:recordId": {
+    "classe": "NAO-ALCANCADA"
+  },
+  "GET /api/v1/legacy-archive/records/:recordId/attachments": {
+    "classe": "NAO-ALCANCADA"
+  },
+  "GET /api/v1/legacy-archive/records/:recordId/attachments/:attachmentId/file": {
+    "classe": "NAO-ALCANCADA"
+  },
   "GET /api/v1/maintenance-orders": {
     "classe": "SEM-DADO-DE-OS"
   },
