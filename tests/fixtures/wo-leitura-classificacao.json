@@ -237,6 +237,15 @@
   "GET /api/v1/impound-processes/:processId/custody-history": {
     "classe": "SEM-DADO-DE-OS"
   },
+  "GET /api/v1/impound-processes/:processId/documents": {
+    "classe": "SEM-DADO-DE-OS"
+  },
+  "GET /api/v1/impound-processes/:processId/documents/:documentId": {
+    "classe": "SEM-DADO-DE-OS"
+  },
+  "GET /api/v1/impound-processes/:processId/documents/:documentId/versions": {
+    "classe": "SEM-DADO-DE-OS"
+  },
   "GET /api/v1/impound-processes/:processId/events": {
     "classe": "SEM-DADO-DE-OS"
   },
@@ -252,10 +261,16 @@
   "GET /api/v1/impound-processes/:processId/online-payments": {
     "classe": "SEM-DADO-DE-OS"
   },
+  "GET /api/v1/impound-processes/:processId/qr-label": {
+    "classe": "SEM-DADO-DE-OS"
+  },
   "GET /api/v1/impound-processes/:processId/release": {
     "classe": "SEM-DADO-DE-OS"
   },
   "GET /api/v1/impound-processes/:processId/verify": {
+    "classe": "SEM-DADO-DE-OS"
+  },
+  "GET /api/v1/impound-qr/:code": {
     "classe": "SEM-DADO-DE-OS"
   },
   "GET /api/v1/insurance-policies": {
@@ -508,6 +523,15 @@
   "GET /api/v1/price-tables/:priceTableId": {
     "classe": "SEM-DADO-DE-OS"
   },
+  "GET /api/v1/price-tables/yard-sheets": {
+    "classe": "SEM-DADO-DE-OS"
+  },
+  "GET /api/v1/price-tables/yard-sheets/:sheetId": {
+    "classe": "SEM-DADO-DE-OS"
+  },
+  "GET /api/v1/price-tables/yard-sheets/:sheetId/items": {
+    "classe": "SEM-DADO-DE-OS"
+  },
   "GET /api/v1/professional-statements": {
     "classe": "NAO-ALCANCADA"
   },
@@ -623,6 +647,12 @@
     "classe": "SEM-DADO-DE-OS"
   },
   "GET /api/v1/vehicle-identities/:identityId": {
+    "classe": "SEM-DADO-DE-OS"
+  },
+  "GET /api/v1/vehicle-types": {
+    "classe": "SEM-DADO-DE-OS"
+  },
+  "GET /api/v1/vehicle-types/:vehicleTypeId": {
     "classe": "SEM-DADO-DE-OS"
   },
   "GET /api/v1/vehicles": {

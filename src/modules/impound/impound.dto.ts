@@ -87,12 +87,21 @@ export function toImpoundProcessListDto(result: ListImpoundProcessResult) {
     items: result.items.map((process) => ({
       id: process.id,
       vehiclePlate: process.vehiclePlate ?? null,
+      // B-LEG-M01-02 — colunas do velho. Chassi/fabricante/modelo/cor vêm do processo; "Saída" (releasedAt) é a
+      // última liberação consumada; "Ent." (entryCount) conta as passagens do veículo na organização pela placa
+      // normalizada. Lacre (B-LEG-M01-04) e docto de remoção (B-LEG-M01-03) saem em blocos posteriores.
+      vehicleChassis: process.vehicleChassis ?? null,
+      vehicleBrand: process.vehicleBrand ?? null,
+      vehicleModel: process.vehicleModel ?? null,
+      vehicleColor: process.vehicleColor ?? null,
       vehicleUnidentified: process.vehicleUnidentified,
       yardId: process.yardId ?? null,
       profileId: process.profileId,
       status: process.status,
       statusLabel: STATUS_LABELS[process.status],
       enteredAt: process.enteredAt ? process.enteredAt.toISOString() : null,
+      releasedAt: process.releasedAt ? process.releasedAt.toISOString() : null,
+      entryCount: process.entryCount ?? null,
       frozenAt: process.frozenAt ? process.frozenAt.toISOString() : null,
       originAuthority: process.originAuthority,
       custodySeqHead: process.custodySeqHead,

@@ -918,7 +918,7 @@ Fonte: `src/modules/dashboard/dashboard.routes.ts`.
 ### 3.8 Cadastros & Comercial
 
 Fontes: `customers/`, `vehicles/`, `suppliers/`, `service-catalog/`, `price-tables/`,
-`service-quotes/` (+ `service-quote-items/`), `tags/`, `pois/`, `operator-profiles/`.
+`service-quotes/` (+ `service-quote-items/`), `tags/`, `vehicle-types/`, `pois/`, `operator-profiles/`.
 
 | Método | Caminho | Permissão RBAC | Descrição |
 |---|---|---|---|
@@ -933,6 +933,7 @@ Fontes: `customers/`, `vehicles/`, `suppliers/`, `service-catalog/`, `price-tabl
 | POST | `/service-quotes/:id/share` | `service_quotes:update` | Compartilha orçamento. |
 | GET/POST/PATCH/DELETE | `/service-quotes/:serviceQuoteId/items` (+ `/:itemId`) | `service_quotes:read`/`create`/`update` | Itens do orçamento. |
 | GET/POST/GET:id/PATCH:id | `/tags` | `tags:read`/`create`/`update` | Tags (+ CRUD padrão). |
+| GET/POST/GET:id/PATCH:id | `/vehicle-types` | `vehicle_types:read`/`manage` | Tipos de veículo (cadastro com categoria fixa MOTORCYCLE/CAR/TRUCK; name natural key → 409 duplicate_name; desativação lógica via is_active). |
 | GET/POST/GET:id/PATCH:id | `/pois` | `pois:read`/`create`/`update` | Pontos de interesse (mapa) (+ CRUD padrão). |
 | GET/POST/GET:id/PATCH:id | `/operator-profiles` | `operator_profiles:read`/`create`/`update` | Perfis de operador de campo (CNH/consentimento) (+ CRUD padrão). |
 
@@ -1223,6 +1224,13 @@ o estado atual não permite o salto.
 | GET/POST/GET:id/PATCH:id | `/impound-processes` | `impound:read`/`create`/`update` | Processo de custódia (núcleo). |
 | GET | `/impound-processes/:id/events` · `/verify` | `impound:read` | Eventos hash-chain / recomputa e verifica a cadeia (I2). |
 | POST | `/impound-processes/:id/transitions` | `impound:transition` | Salto da máquina de estados (I1–I3). |
+| GET | `/impound-processes/:id/documents` | `impound:read` | Atos versionados do processo (termo de liberação e termo do arrematante) — lista. |
+| POST | `/impound-processes/:id/documents` | `release:process` | Cria documento formal; o payload é DERIVADO do servidor (liberação COMPLETED / rodada SOLD efetiva), nunca do corpo do cliente. |
+| GET | `/impound-processes/:id/documents/:documentId` | `impound:read` | Lê a versão vigente de um documento. |
+| GET | `/impound-processes/:id/documents/:documentId/versions` | `impound:read` | Lista as versões (retrato congelado de cada emissão). |
+| POST | `/impound-processes/:id/documents/:documentId/versions` | `release:process` | Nova versão com motivo obrigatório (correção — nunca reescreve a anterior). |
+| GET | `/impound-processes/:id/qr-label` | `impound:read` | Emite etiqueta QR assinada e opaca do processo. |
+| GET | `/impound-qr/:code` | `impound:read` | Resolve o QR — autenticado e escopado ao tenant do ator (cross-tenant → 404). |
 | GET/PUT | `/impound-processes/:id/inspection` (+ `/photos`, `/complete`) | `impound:read` / `impound:inspect` | Vistoria de recepção. |
 | POST/DELETE | `/impound-processes/:id/spot` (+ `/spot/move`) | `impound:allocate` | Aloca/desaloca/move vaga. |
 | GET/POST | `/impound-processes/:id/notifications` (+ `/:notificationId/issue`, `/waive`) | `impound:read` / `impound:notify` | Notificações legais do processo. |

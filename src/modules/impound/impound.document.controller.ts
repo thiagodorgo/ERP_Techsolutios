@@ -1,0 +1,77 @@
+import type { Request } from "express";
+
+import { recordRequestAuditBestEffort } from "../core-saas/audit/audit-request-context.js";
+import { requireTenantContext } from "../core-saas/middleware/rbac.middleware.js";
+import { readRouteParam } from "../core-saas/routes/http.js";
+import { toImpoundDocumentDto, toImpoundDocumentListDto, toImpoundDocumentVersionsDto } from "./impound.document.dto.js";
+import type { ImpoundDocumentService } from "./impound.document.service.js";
+
+export type ImpoundDocumentServiceResolver = () => Promise<ImpoundDocumentService>;
+
+export class ImpoundDocumentController {
+  constructor(private readonly resolveService: ImpoundDocumentServiceResolver) {}
+
+  async listDocuments(request: Request) {
+    const [service, actor] = await this.resolveServiceWithActor(request);
+    const documents = await service.listDocuments(actor, readRouteParam(request.params.processId));
+    return { body: toImpoundDocumentListDto(documents) };
+  }
+
+  async getDocument(request: Request) {
+    const [service, actor] = await this.resolveServiceWithActor(request);
+    const document = await service.getDocument(actor, readRouteParam(request.params.processId), readRouteParam(request.params.documentId));
+    return { data: toImpoundDocumentDto(document) };
+  }
+
+  async listDocumentVersions(request: Request) {
+    const [service, actor] = await this.resolveServiceWithActor(request);
+    const versions = await service.listDocumentVersions(actor, readRouteParam(request.params.processId), readRouteParam(request.params.documentId));
+    return { body: toImpoundDocumentVersionsDto(versions[0] ?? null, versions) };
+  }
+
+  async createDocument(request: Request) {
+    const [service, actor] = await this.resolveServiceWithActor(request);
+    const body = (request.body ?? {}) as Record<string, unknown>;
+    const document = await service.createDocument(actor, readRouteParam(request.params.processId), body);
+    await recordRequestAuditBestEffort(request, {
+      action: "impound.document.created",
+      resourceType: "impound_process_document",
+      resourceId: document.id,
+      outcome: "success",
+      severity: "info",
+      metadata: { processId: document.processId, documentType: document.documentType, version: document.version },
+    });
+    return { status: 201, data: toImpoundDocumentDto(document) };
+  }
+
+  async createDocumentVersion(request: Request) {
+    const [service, actor] = await this.resolveServiceWithActor(request);
+    const body = (request.body ?? {}) as Record<string, unknown>;
+    const document = await service.createDocumentVersion(actor, readRouteParam(request.params.processId), readRouteParam(request.params.documentId), body);
+    await recordRequestAuditBestEffort(request, {
+      action: "impound.document.version_created",
+      resourceType: "impound_process_document",
+      resourceId: document.id,
+      outcome: "success",
+      severity: "info",
+      metadata: { processId: document.processId, documentId: document.documentId, version: document.version },
+    });
+    return { status: 201, data: toImpoundDocumentDto(document) };
+  }
+
+  async issueQrCode(request: Request) {
+    const [service, actor] = await this.resolveServiceWithActor(request);
+    const code = await service.issueQrCode(actor, readRouteParam(request.params.processId));
+    return { data: { code } };
+  }
+
+  async resolveQrCode(request: Request) {
+    const [service, actor] = await this.resolveServiceWithActor(request);
+    const processId = await service.resolveQrCode(actor, readRouteParam(request.params.code));
+    return { data: { processId } };
+  }
+
+  private async resolveServiceWithActor(request: Request) {
+    return [await this.resolveService(), requireTenantContext(request)] as const;
+  }
+}

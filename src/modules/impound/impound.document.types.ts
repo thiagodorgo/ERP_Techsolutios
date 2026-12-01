@@ -1,0 +1,110 @@
+// B-LEG-M01-07 — Atos versionados do processo de custódia (termo de liberação e termo de compromisso do
+// arrematante; recibo de pagamento adiado para a quitação — M03-04). Tabela NOVA "impound_process_documents" (migration 20261130000000). Cada versão é
+// IMUTÁVEL: correção = nova versão com reason obrigatório; reimprimir lê a versão congelada. document_type é
+// validado na APP (enum pequeno e aditivo-friendly — M03/M06 acrescentam tipos sem mexer na tabela).
+
+export const DOCUMENT_TYPES = ["RELEASE_RECEIPT", "AUCTION_COMMITMENT_TERM"] as const;
+export type ImpoundDocumentType = (typeof DOCUMENT_TYPES)[number];
+
+// §2.8/allowlist — o payload congelado é um JSONB-objeto e NUNCA carrega chave de segredo/infraestrutura
+// (token/path/bucket/storage key/base64/tenant_id), em nenhum nível. Mesma lista do CHECK da migração
+// (espelha mobile_evidences.metadata_keys_chk). Dado de domínio do ato (quem retirou, valor, data/hora)
+// é permitido — é servido só a operador autenticado com impound:read, nunca em resposta pública.
+const FORBIDDEN_PAYLOAD_KEY_PATTERN =
+  /^(token|access[_-]?token|refresh[_-]?token|authorization|bearer|password|secret|bucket|storage[_-]?key|file[_-]?url|absolute[_-]?path|local[_-]?path|path|base64|file[_-]?data|tenant[_-]?id)$/i;
+
+export type DocumentPayload = Record<string, unknown>;
+
+export type ImpoundProcessDocument = {
+  readonly id: string;
+  readonly tenantId: string;
+  readonly documentId: string;
+  readonly processId: string;
+  readonly documentType: ImpoundDocumentType;
+  readonly title: string;
+  readonly version: number;
+  readonly reason: string | undefined;
+  readonly payload: DocumentPayload;
+  readonly issuedBy: string | undefined;
+  readonly issuedAt: Date;
+};
+
+// B-LEG-M01-07 (conserto V1) — o servidor é a autoridade do dado do ato formal. Para os três tipos de documento,
+// o payload é DERIVADO do estado do processo (liberação COMPLETED ou rodada SOLD efetiva do leilão), nunca do corpo do
+// cliente. Estes são os retratos autoritativos que o repositório expõe ao serviço.
+export type ReleaseDocumentSubject = {
+  readonly recipientName: string;
+  readonly releasedAt: Date;
+  readonly settledTotal: string;
+};
+
+export type AuctionDocumentSubject = {
+  readonly winnerRef: string;
+  readonly soldAmount: string;
+  readonly roundNumber: number;
+  readonly saleNoteReference?: string;
+};
+
+export type CreateImpoundDocumentInput = {
+  readonly tenantId: string;
+  readonly processId: string;
+  readonly documentType: ImpoundDocumentType;
+  readonly title: string;
+  readonly payload: DocumentPayload;
+  readonly issuedBy?: string;
+};
+
+export type CreateImpoundDocumentVersionInput = {
+  readonly tenantId: string;
+  readonly processId: string;
+  readonly documentId: string;
+  readonly documentType: ImpoundDocumentType;
+  readonly title: string;
+  readonly payload: DocumentPayload;
+  readonly reason: string;
+  readonly issuedBy?: string;
+};
+
+export class ImpoundDocumentError extends Error {
+  constructor(
+    readonly statusCode: number,
+    readonly code: string,
+    readonly reason: string,
+    message: string,
+  ) {
+    super(message);
+    this.name = "ImpoundDocumentError";
+  }
+}
+
+function isPlainObject(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+// Rejeita chave proibida em qualquer nível do payload congelado. 400 antes de gravar: o dado nunca chega ao banco.
+export function assertSafeDocumentPayload(value: unknown): DocumentPayload {
+  if (!isPlainObject(value)) {
+    throw new ImpoundDocumentError(400, "IMPOUND_DOCUMENT_INVALID", "payload_not_object", "document payload must be a JSON object.");
+  }
+
+  const visit = (node: unknown, path: string): void => {
+    if (Array.isArray(node)) {
+      for (const entry of node) visit(entry, path);
+      return;
+    }
+    if (!isPlainObject(node)) return;
+    for (const [key, child] of Object.entries(node)) {
+      if (FORBIDDEN_PAYLOAD_KEY_PATTERN.test(key)) {
+        throw new ImpoundDocumentError(400, "IMPOUND_DOCUMENT_INVALID", "forbidden_payload_key", `document payload key is not allowed: ${path}${key}`);
+      }
+      visit(child, `${path}${key}.`);
+    }
+  };
+  visit(value, "");
+
+  return value;
+}
+
+export function isImpoundDocumentType(value: unknown): value is ImpoundDocumentType {
+  return typeof value === "string" && (DOCUMENT_TYPES as readonly string[]).includes(value);
+}
