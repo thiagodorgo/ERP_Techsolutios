@@ -45,12 +45,22 @@ export type SignatureStatus = "SIGNED" | "REFUSED" | "ABSENT";
 export type ProcessListItem = {
   readonly id: string;
   readonly vehiclePlate: string | null;
+  // B-LEG-M01-02 — colunas do velho. Chassi/fabricante/modelo/cor vêm do processo; "Saída" (`releasedAt`) e "Ent."
+  // (`entryCount`, passagens do veículo na organização) vêm da lista do servidor. Lacre e docto de remoção saem em
+  // blocos posteriores (M01-04 e M01-03) e não existem neste tipo.
+  readonly vehicleChassis: string | null;
+  readonly vehicleBrand: string | null;
+  readonly vehicleModel: string | null;
+  readonly vehicleColor: string | null;
   readonly vehicleUnidentified: boolean;
   readonly yardId: string | null;
   readonly profileId: string;
   readonly status: ImpoundStatus;
   readonly statusLabel: string;
   readonly enteredAt: string | null;
+  // Só a lista (GET /impound-processes) traz estas duas; o detalhe não.
+  readonly releasedAt?: string | null;
+  readonly entryCount?: number | null;
   readonly frozenAt: string | null;
   readonly originAuthority: string;
   readonly custodySeqHead: number;
@@ -153,12 +163,27 @@ export type ProcessesData = {
 // Filtro de estado da dense-list ("all" ou um dos 14 estados). Vocabulário PT-BR vem do backend em statusLabel.
 export type ProcessStatusFilter = "all" | ImpoundStatus;
 
+export type ImpoundQueueFilter = "all" | "in_yard" | "released";
+
 export type ProcessesFilters = {
   readonly status: ProcessStatusFilter;
   readonly yardId: string;
   readonly plate: string;
   readonly limit?: number;
+  // B-LEG-M01-02 — filtros de servidor (busca multi-campo, fila, período, autoridade, paginação).
+  readonly search?: string;
+  readonly queue?: ImpoundQueueFilter;
+  readonly authority?: string;
+  readonly periodStart?: string;
+  readonly periodEnd?: string;
+  readonly offset?: number;
+  // Ordenação de SERVIDOR (o estoque inteiro, não só a página carregada). Campo da allowlist do backend.
+  readonly sortBy?: ProcessSortField;
+  readonly sortDir?: "asc" | "desc";
 };
+
+// Espelha IMPOUND_SORT_FIELDS (src/modules/impound/impound.types.ts).
+export type ProcessSortField = "entered_at" | "vehicle_plate" | "vehicle_brand" | "vehicle_model" | "vehicle_color" | "status" | "origin_authority" | "created_at";
 
 export type ProcessesApiContext = {
   readonly token?: string;
