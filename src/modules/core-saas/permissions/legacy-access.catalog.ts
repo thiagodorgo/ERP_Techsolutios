@@ -122,6 +122,7 @@ const UNIT_MANAGEMENT = [
   "help_articles:manage",
   "impound:correct_entry_date",
   "impound:notify",
+  "impound:read_notifications",
   "late_entry:grant",
   "legacy_archive:read_financial",
   "operator_profiles:read",
