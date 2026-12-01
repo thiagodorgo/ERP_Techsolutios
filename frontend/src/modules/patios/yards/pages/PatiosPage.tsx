@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 
 import { DENSE_LIST_FETCH_LIMIT } from "../../../../components/dense-list";
 import { useAutoRefresh } from "../../../../hooks/useAutoRefresh";
@@ -14,6 +14,7 @@ import type { PatiosViewProps } from "../components/aparencias/patiosAparencias.
 import { YardFormModal } from "../components/YardFormModal";
 import type { YardItem, YardsFilters } from "../yards.types";
 import { useYards } from "../useYards";
+import { getYard, listYardsFromApi } from "../yards.service";
 
 // Funções puras da tela (TELAS PR-D), agora no módulo compartilhado das aparências; seguem exportadas daqui.
 export { computeYardKpis, occupancyTone, shouldShowInvite } from "../components/aparencias/patiosAparencias.shared";
@@ -30,6 +31,9 @@ export { computeYardKpis, occupancyTone, shouldShowInvite } from "../components/
 // Esta página é o CONTÊINER: chama UMA vez o cadastro, o resumo e a auto-atualização e passa os mesmos dados à
 // aparência escolhida — trocar de aparência não repete requisição.
 const STABLE_FILTERS: YardsFilters = { search: "", isActive: "all", limit: DENSE_LIST_FETCH_LIMIT };
+// B-LEG-M01-10 (A3/N2) — filtro "Sem dado fiscal" do SERVIDOR (GET /yards?missing_fiscal=true): pedido UMA vez na
+// abertura (a contagem do bloco nunca afirma 0 sem dado), de novo depois de salvar e a cada auto-atualização.
+const MISSING_FISCAL_FILTERS: YardsFilters = { ...STABLE_FILTERS, missingFiscal: true };
 
 export function PatiosPage() {
   const { session } = useAuth();
@@ -37,11 +41,13 @@ export function PatiosPage() {
   const { can } = usePermissions();
   const { items, pagination, loading, error, refresh } = useYards(STABLE_FILTERS);
   const { summary, denied: summaryDenied } = usePatiosDashboardSummary();
-  useAutoRefresh(refresh, { enabled: Boolean(activeContext) });
   const { appearance } = useScreenAppearance("patios");
 
   const [editing, setEditing] = useState<YardItem | null>(null);
   const [modalOpen, setModalOpen] = useState(false);
+  const [missingOnly, setMissingOnly] = useState(false);
+  // B-LEG-M01-10 (A3) — contagem e itens de "Sem dado fiscal" vêm do FILTRO DO SERVIDOR (?missing_fiscal=true).
+  const [missingFiscal, setMissingFiscal] = useState<{ items: YardItem[]; total: number; error: boolean }>({ items: [], total: 0, error: false });
 
   const canCreate = can("yard:create");
   const canUpdate = can("yard:update");
@@ -57,13 +63,48 @@ export function PatiosPage() {
     [activeContext, session?.accessToken],
   );
 
+  // B-LEG-M01-10 (N2/V8) — a contagem de "Sem dado fiscal" é carregada NA ABERTURA (não só no clique). Falha da
+  // consulta (o serviço devolve `source: "fallback"`) é ERRO declarado: o bloco mostra "—" e a lista filtrada mostra
+  // "Tentar de novo" — nunca 0 e "Nenhum pátio encontrado" como se fosse fato.
+  const reloadMissingFiscal = useCallback(async () => {
+    try {
+      const data = await listYardsFromApi(context, MISSING_FISCAL_FILTERS);
+      if (data.source === "fallback") setMissingFiscal({ items: [], total: 0, error: true });
+      else setMissingFiscal({ items: data.items, total: data.pagination.total, error: false });
+    } catch {
+      setMissingFiscal({ items: [], total: 0, error: true });
+    }
+  }, [context]);
+
+  useEffect(() => {
+    void reloadMissingFiscal();
+  }, [reloadMissingFiscal]);
+
+  // A contagem fiscal entra na auto-atualização junto com o cadastro.
+  const refreshAll = useCallback(
+    async (background?: boolean) => {
+      await Promise.all([refresh(background), reloadMissingFiscal()]);
+    },
+    [refresh, reloadMissingFiscal],
+  );
+  useAutoRefresh(refreshAll, { enabled: Boolean(activeContext) });
+
   function openCreate() {
     setEditing(null);
     setModalOpen(true);
   }
 
-  function openEdit(yard: YardItem) {
-    setEditing(yard);
+  async function openEdit(yard: YardItem) {
+    // B-LEG-M01-10 (A2) — carrega o pátio COMPLETO (GET do detalhe) antes de editar: o item da lista não
+    // traz fiscais/bancários e o formulário os zeraria. Em falha, abre com o item da lista — o diff de
+    // campos (buildYardUpdatePatch) impede a perda de dado de qualquer forma.
+    let full: YardItem | null = null;
+    try {
+      full = await getYard(context, yard.id);
+    } catch {
+      full = null;
+    }
+    setEditing(full ?? yard);
     setModalOpen(true);
   }
 
@@ -72,10 +113,19 @@ export function PatiosPage() {
     setEditing(null);
   }
 
+  const serverTotal = missingOnly ? (missingFiscal.total || missingFiscal.items.length) : pagination.total || items.length;
+  const partialWindow = missingOnly ? missingFiscal.total > missingFiscal.items.length : pagination.total > items.length;
+
   const viewProps: PatiosViewProps = {
     items,
-    serverTotal: pagination.total || items.length,
-    partialWindow: pagination.total > items.length,
+    missingFiscalItems: missingFiscal.items,
+    missingFiscalTotal: missingFiscal.total,
+    missingFiscalError: missingFiscal.error,
+    onRetryMissingFiscal: () => void reloadMissingFiscal(),
+    missingOnly,
+    onToggleMissingOnly: () => setMissingOnly((value) => !value),
+    serverTotal,
+    partialWindow,
     loading,
     error,
     onRetry: () => void refresh(),
@@ -101,6 +151,7 @@ export function PatiosPage() {
           onSaved={() => {
             closeModal();
             void refresh();
+            void reloadMissingFiscal();
           }}
         />
       ) : null}
