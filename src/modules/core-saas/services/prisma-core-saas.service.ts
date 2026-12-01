@@ -946,6 +946,14 @@ function validatePermissionGrantInput(input: UpsertUserPermissionGrantInput): Re
     throw new CoreSaasError(400, "BAD_REQUEST", "unknown_permission", "Unknown permission.");
   }
   if (!reason) throw new CoreSaasError(400, "BAD_REQUEST", "grant_reason_required", "Reason is required.");
+  if (input.effect === "allow" && expiresAt === null) {
+    throw new CoreSaasError(
+      400,
+      "BAD_REQUEST",
+      "allow_expiration_required",
+      "Allow grants require an expiration.",
+    );
+  }
   if (Number.isNaN(startsAt.getTime()) || (expiresAt && Number.isNaN(expiresAt.getTime()))) {
     throw new CoreSaasError(400, "BAD_REQUEST", "invalid_grant_validity", "Invalid grant validity.");
   }

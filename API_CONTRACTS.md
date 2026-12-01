@@ -1385,7 +1385,7 @@ allowlist e não expõem `tenant_id`, chaves de storage ou credenciais.
 
 - `GET /api/v1/users/:userId/permission-grants` — lista concessões e negações do usuário na organização ativa.
 - `POST /api/v1/users/:userId/permission-grants` — cria ou reativa o par `permission` + `effect` (`allow`/`deny`),
-  com `reason` obrigatório e validade opcional (`startsAt`, `expiresAt`). Permissão fora do catálogo → 400.
+  com `reason` obrigatório. `allow` exige `startsAt` e `expiresAt`; `deny` pode não ter fim. Permissão fora do catálogo → 400.
 - `DELETE /api/v1/users/:userId/permission-grants/:grantId` — revogação lógica; recurso de outra organização não
   é revelado.
 

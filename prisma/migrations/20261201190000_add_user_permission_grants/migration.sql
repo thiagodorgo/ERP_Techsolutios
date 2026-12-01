@@ -21,7 +21,10 @@ CREATE TABLE "user_permission_grants" (
   CONSTRAINT "user_permission_grants_pkey" PRIMARY KEY ("id"),
   CONSTRAINT "user_permission_grants_effect_check" CHECK ("effect" IN ('allow', 'deny')),
   CONSTRAINT "user_permission_grants_reason_check" CHECK (length(btrim("reason")) > 0),
-  CONSTRAINT "user_permission_grants_validity_check" CHECK ("expires_at" IS NULL OR "expires_at" > "starts_at")
+  CONSTRAINT "user_permission_grants_validity_check" CHECK (
+    ("effect" = 'deny' OR "expires_at" IS NOT NULL)
+    AND ("expires_at" IS NULL OR "expires_at" > "starts_at")
+  )
 );
 
 CREATE UNIQUE INDEX "user_permission_grants_tenant_id_id_key"

@@ -1,7 +1,7 @@
 import type { NextFunction, Request, Response } from "express";
 
 import { recordRequestAuditBestEffort } from "../audit/audit-request-context.js";
-import type { Permission } from "../permissions/catalog.js";
+import type { Permission, Role } from "../permissions/catalog.js";
 
 export function requirePermission(permission: Permission) {
   return requireAnyPermission([permission]);
@@ -36,6 +36,26 @@ export function requireAnyPermission(permissions: readonly Permission[]) {
         "permission_required",
         `One of these permissions is required: ${permissions.join(", ")}.`,
       );
+      return;
+    }
+
+    next();
+  };
+}
+
+export function requireRole(role: Role) {
+  return async (request: Request, response: Response, next: NextFunction): Promise<void> => {
+    const tenantContext = request.tenantContext;
+
+    if (!tenantContext?.tenantId) {
+      await recordPermissionDenied(request, [], "tenant_required");
+      sendForbidden(response, "tenant_required", "Tenant context is required.");
+      return;
+    }
+
+    if (!tenantContext.roles.includes(role)) {
+      await recordPermissionDenied(request, [], "role_required");
+      sendForbidden(response, "role_required", `Role is required: ${role}.`);
       return;
     }
 

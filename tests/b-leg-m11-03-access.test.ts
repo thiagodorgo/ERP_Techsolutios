@@ -16,6 +16,7 @@ import {
 } from "../src/modules/core-saas/permissions/legacy-access.catalog.js";
 import { PersistentAuthorizationService } from "../src/modules/core-saas/services/persistent-authorization.service.js";
 import { CoreSaasRegistry } from "../src/modules/core-saas/services/core-saas.service.js";
+import { CoreSaasError } from "../src/modules/core-saas/types/core-saas.types.js";
 
 const NOW = new Date("2026-12-01T12:00:00.000Z");
 
@@ -103,6 +104,8 @@ test("ajuste individual é tenant-scoped, validado e auditado no adaptador de me
     userId: subject.id,
     permission: "reports:billing",
     effect: "allow",
+    startsAt: NOW,
+    expiresAt: new Date("2026-12-02T12:00:00.000Z"),
     reason: "atribuição operacional",
   }, actor);
   assert.equal(core.listUserPermissionGrants(subject.id, tenantA.id)[0]?.id, saved.id);
@@ -121,6 +124,37 @@ test("ajuste individual é tenant-scoped, validado e auditado no adaptador de me
   core.revokeUserPermissionGrant(saved.id, tenantA.id, actor);
   assert.ok(core.listUserPermissionGrants(subject.id, tenantA.id)[0]?.revokedAt);
   assert.equal(core.getAuditEventsForTenant(tenantA.id).at(-1)?.action, "user_permission_grant.revoked");
+});
+
+test("concessão individual allow exige início e fim explícitos", () => {
+  const core = new CoreSaasRegistry();
+  const tenant = core.createTenant({ name: "Organização" });
+  const admin = core.createUser({
+    tenantId: tenant.id, name: "Admin", email: "admin-expira@example.test", roles: ["tenant_admin"],
+  });
+  const subject = core.createUser({
+    tenantId: tenant.id, name: "Operação", email: "operacao-expira@example.test", roles: ["legacy_consultation"],
+  });
+  const actor = {
+    tenantId: tenant.id,
+    userId: admin.id,
+    roles: ["tenant_admin"],
+    permissions: ROLE_PERMISSIONS.tenant_admin,
+    explicitPermissions: false,
+  } as const;
+
+  assert.throws(
+    () => core.upsertUserPermissionGrant({
+      tenantId: tenant.id,
+      userId: subject.id,
+      permission: "reports:billing",
+      effect: "allow",
+      startsAt: NOW,
+      expiresAt: null,
+      reason: "acesso temporário",
+    }, actor),
+    (error: unknown) => error instanceof CoreSaasError && error.reason === "allow_expiration_required",
+  );
 });
 
 function grant(
