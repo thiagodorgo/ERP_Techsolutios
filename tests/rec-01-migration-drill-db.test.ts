@@ -31,6 +31,12 @@ const M2 = "20260891000000_impound_payment_refs";
 const M7A = "20260892000000_grant_charging_online_payment";
 const KEY = "charging:online_payment";
 const GRANTED = ["manager", "super_admin", "tenant_admin"] as const;
+const GRANTED_AFTER_FULL_DEPLOY = [
+  "legacy_release_operator",
+  "legacy_unit_manager",
+  "legacy_yard_supervisor",
+  ...GRANTED,
+] as const;
 const NOT_GRANTED = ["operator", "finance", "auditor", "viewer"] as const;
 
 const migrationPath = (name: string): string => path.join(ROOT, "prisma", "migrations", name, "migration.sql");
@@ -101,7 +107,7 @@ if (!connectionString) {
     await admin?.$disconnect();
   });
 
-  test("(a) deploy real numa base própria: as 3 aplicadas; a M-REC-7a concede só a quem dá baixa e é idempotente", async () => {
+  test("(a) deploy real numa base própria: M-REC-7a e os perfis legados concedem só a quem dá baixa; re-up é idempotente", async () => {
     for (const name of [M1, M2, M7A]) assert.ok(existsSync(migrationPath(name)), `${name} existe`);
     const [{ PrismaPg }, { PrismaClient }] = await Promise.all([import("@prisma/adapter-pg"), import("@prisma/client")]);
     admin = new PrismaClient({ adapter: new PrismaPg({ connectionString: connectionString! }) });
@@ -128,7 +134,7 @@ if (!connectionString) {
       await db.$executeRawUnsafe(`INSERT INTO roles (key, name, scope) VALUES ($1, $1, 'system') ON CONFLICT DO NOTHING`, role);
     }
     await applyBody(M7A);
-    assert.deepEqual(await grants(), [...GRANTED]);
+    assert.deepEqual(await grants(), [...GRANTED_AFTER_FULL_DEPLOY]);
 
     const count = async () =>
       (await db.$queryRawUnsafe(`SELECT (SELECT count(*) FROM permissions)::int AS p, (SELECT count(*) FROM role_permissions)::int AS rp`)) as Array<{ p: number; rp: number }>;
