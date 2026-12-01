@@ -397,6 +397,10 @@ export class ImpoundService {
     if (!updated) {
       throw new ImpoundError(404, "IMPOUND_NOT_FOUND", "not_found", "Custody process was not found.");
     }
+    if (changedFields.includes("enteredAt")) {
+      const { reconcileDailyAccrualAfterEntryChange } = await import("../charging/charge.service.js");
+      await reconcileDailyAccrualAfterEntryChange(actor.tenantId, parseRequiredUuid(processId, "processId"), actor.userId);
+    }
     return updated;
   }
 

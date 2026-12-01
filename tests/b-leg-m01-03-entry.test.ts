@@ -206,8 +206,11 @@ test("B-LEG-M01-03 (SEG-1): reemissão no mesmo dia preserva aprovador e motivo 
   let stored: Record<string, unknown> | undefined;
   const fake = {
     impoundLateEntryGrant: {
-      upsert: async ({ create }: { create: Record<string, unknown> }) => {
-        if (stored) return stored; // update vazio (no-op) preserva a linha original
+      upsert: async ({ create, update }: { create: Record<string, unknown>; update: Record<string, unknown> }) => {
+        if (stored) {
+          stored = { ...stored, ...update }; // espelha o upsert do Prisma: update sobrescreve a linha existente
+          return stored;
+        }
         stored = { ...create, id: "grant-1", created_at: new Date() };
         return stored;
       },

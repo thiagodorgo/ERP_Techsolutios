@@ -13,6 +13,7 @@ import {
   type DailyAccrualRun,
   type ListChargesInput,
   type ProcessCharge,
+  type ReverseDailyChargesInput,
   type SettleProcessInput,
   type SettleResult,
 } from "./charge.types.js";
@@ -45,6 +46,9 @@ export interface ChargeRepository {
   // (NUNCA amount) + emite 1 CustodyEvent SETTLEMENT. Idempotente (não estorna 2×; re-run sem exigível pendente
   // não emite evento). process_charges NÃO tem trigger append-only ⇒ UPDATE de settled_* é permitido.
   settleProcess(input: SettleProcessInput): Promise<SettleResult>;
+  // B-LEG-M01-03 (conserto SEG-7-12-01) — estorno de DAILYs sobre-acumuladas (ADJUSTMENT negativo append-only),
+  // reusado pela reconciliação da correção da data de entrada. Idempotente por valor (dailyNetCents == 0 ⇒ skip).
+  reverseDailyCharges(input: ReverseDailyChargesInput): Promise<number>;
   // Acumula UMA diária faltante (motor): idempotente pelo period_seq sob lock do processo; +CustodyEvent CHARGE_ACCRUAL.
   accrueDailyCharge(input: AccrueDailyChargeInput): Promise<AccrueDailyChargeResult>;
   // Contexto de acumulação (impound_processes + jurisdiction_profiles + yards.timezone). undefined = processo inexistente.
@@ -242,6 +246,36 @@ export class InMemoryChargeRepository implements ChargeRepository {
       });
     }
     return { settledTotal, settledCount: chargeIds.length, estornoCount, chargeIds };
+  }
+
+  // B-LEG-M01-03 (conserto SEG-7-12-01) — estorno de DAILYs sobre-acumuladas (ADJUSTMENT negativo append-only)
+  // reusado pela reconciliação da correção da data de entrada. Idempotente por valor (dailyNetCents == 0 ⇒ skip).
+  async reverseDailyCharges(input: ReverseDailyChargesInput): Promise<number> {
+    const process = await this.impound.findProcessById(input.tenantId, input.processId);
+    if (!process) {
+      throw new ChargeError(404, "CHARGE_PROCESS_NOT_FOUND", "process_not_found", "Custody process was not found.");
+    }
+    let reversed = 0;
+    for (const estorno of input.estornos) {
+      const lines = this.charges.filter((c) => c.tenantId === input.tenantId && c.processId === input.processId);
+      const residualCents = -dailyNetCents(estorno.dailyChargeId, lines);
+      if (residualCents === 0) continue;
+      await this.createManualCharge({
+        tenantId: input.tenantId,
+        processId: input.processId,
+        kind: "ADJUSTMENT",
+        description: input.description,
+        quantity: "1.00",
+        unitAmount: centsToMoney(Math.abs(residualCents)),
+        totalAmount: centsToMoney(residualCents),
+        currency: estorno.currency,
+        adjustmentOfChargeId: estorno.dailyChargeId,
+        actorId: input.actorId,
+        occurredAt: input.occurredAt,
+      });
+      reversed += 1;
+    }
+    return reversed;
   }
 
   async accrueDailyCharge(input: AccrueDailyChargeInput): Promise<AccrueDailyChargeResult> {

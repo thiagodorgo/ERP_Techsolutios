@@ -3,7 +3,7 @@ import { createLogger } from "../../infra/logging/logger.js";
 import { env } from "../../config/env.js";
 import { getMemoryImpoundRepositoryForTests } from "../impound/impound.service.js";
 import { createMemoryResolveTariff, type TariffResolver } from "../tariffs/tariff-resolution.js";
-import { computeDuePeriods, summarizeAccrual, type AccrualParams } from "./charge.accrual.js";
+import { computeDuePeriods, localWallClock, summarizeAccrual, type AccrualParams } from "./charge.accrual.js";
 import { dailyNetCents, InMemoryChargeRepository, type ChargeRepository } from "./charge.repository.js";
 import {
   ChargeError,
@@ -329,6 +329,29 @@ export class ChargeService {
     return { dueCents: Math.max(0, dueCents), overAccruedUnreconciled, currency };
   }
 
+  // B-LEG-M01-03 (conserto SEG-7-12-01) — reconciliação das diárias quando a data de entrada é corrigida: estorna
+  // (append-only, ADJUSTMENT negativo) as DAILYs cujo ref_date cai ANTES da nova data de entrada. Determinístico e
+  // independente do relógio; idempotente por valor (dailyNetCents == 0 ⇒ skip). O sentido inverso (entrada para
+  // MAIS cedo, que exige re-numerar o period_seq) permanece no B-LEG-M03, como o plano declara.
+  async reconcileDailyAccrual(tenantId: string, processId: string, actorId?: string, now: Date = new Date()): Promise<number> {
+    const ctx = await this.repository.loadAccrualContext(tenantId, processId);
+    if (!ctx || !ctx.enteredAt) return 0;
+    const lines = await this.repository.listCharges({ tenantId, processId });
+    const wall = localWallClock(ctx.enteredAt, ctx.timezone);
+    const pad = (n: number): string => String(n).padStart(2, "0");
+    const entryDate = `${wall.year}-${pad(wall.month)}-${pad(wall.day)}`;
+    const overAccrued = lines.filter((line) => line.kind === "DAILY" && line.refDate !== undefined && line.refDate < entryDate);
+    if (overAccrued.length === 0) return 0;
+    return this.repository.reverseDailyCharges({
+      tenantId,
+      processId,
+      estornos: overAccrued.map((line) => ({ dailyChargeId: line.id, currency: line.currency })),
+      description: "Estorno de diária sobre-acumulada (correção da data de entrada)",
+      actorId,
+      occurredAt: now,
+    });
+  }
+
   // ── Motor de diárias (I4) — acumulação de UM processo. Usado pelo SWEEP e (futuro PR-10/14) pelo congelamento
   // com asOf=frozen_at. Idempotente/DST-safe/fail-closed. Recalculabilidade (RN-DIA-05): só CRIA faltantes.
   async accrueProcess(tenantId: string, processId: string, now: Date, actorId?: string): Promise<AccrueProcessResult> {
@@ -445,6 +468,13 @@ export async function createDefaultChargeService(): Promise<ChargeService> {
   }
   defaultChargeServicePromise ??= createPrismaChargeService();
   return defaultChargeServicePromise;
+}
+
+// B-LEG-M01-03 (conserto SEG-7-12-01) — ponto de entrada usado pelo ImpoundService.update quando a data de
+// entrada muda. A resolução do serviço é adiada p/ evitar import circular impound↔charging no módulo.
+export async function reconcileDailyAccrualAfterEntryChange(tenantId: string, processId: string, actorId?: string): Promise<number> {
+  const service = await createDefaultChargeService();
+  return service.reconcileDailyAccrual(tenantId, processId, actorId);
 }
 
 export function resetChargeRuntimeForTests(): void {

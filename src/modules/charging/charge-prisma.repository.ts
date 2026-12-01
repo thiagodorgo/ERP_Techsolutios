@@ -24,6 +24,7 @@ import {
   type DailyAccrualRun,
   type ListChargesInput,
   type ProcessCharge,
+  type ReverseDailyChargesInput,
   type SettleProcessInput,
   type SettleResult,
 } from "./charge.types.js";
@@ -176,6 +177,50 @@ export class PrismaChargeRepository implements ChargeRepository {
       });
     }
     return { settledTotal, settledCount: chargeIds.length, estornoCount, chargeIds };
+  }
+
+  // B-LEG-M01-03 (conserto SEG-7-12-01) — estorno de DAILYs sobre-acumuladas (ADJUSTMENT negativo append-only),
+  // reusado pela reconciliação da correção da data de entrada. Idempotente por valor sob FOR UPDATE do processo.
+  async reverseDailyCharges(input: ReverseDailyChargesInput): Promise<number> {
+    const locked = await this.lockProcess(input.tenantId, input.processId);
+    if (!locked) {
+      throw new ChargeError(404, "CHARGE_PROCESS_NOT_FOUND", "process_not_found", "Custody process was not found.");
+    }
+    let reversed = 0;
+    for (const estorno of input.estornos) {
+      const netRows = await this.client.$queryRaw<Array<{ net: string }>>`
+        SELECT COALESCE(SUM(total_amount), 0)::text AS net FROM process_charges
+        WHERE tenant_id = ${input.tenantId}::uuid AND process_id = ${input.processId}::uuid
+          AND (id = ${estorno.dailyChargeId}::uuid OR (kind = 'ADJUSTMENT' AND adjustment_of_charge_id = ${estorno.dailyChargeId}::uuid))
+      `;
+      const residualCents = -moneyToCents(netRows[0]?.net ?? "0");
+      if (residualCents === 0) continue;
+      const chargeRow = await this.client.processCharge.create({
+        data: {
+          tenant_id: input.tenantId,
+          process_id: input.processId,
+          kind: "ADJUSTMENT",
+          description: input.description,
+          quantity: "1.00",
+          unit_amount: centsToMoney(Math.abs(residualCents)),
+          total_amount: centsToMoney(residualCents),
+          currency: estorno.currency,
+          adjustment_of_charge_id: estorno.dailyChargeId,
+          created_by: input.actorId ?? null,
+          updated_by: input.actorId ?? null,
+        },
+      });
+      const charge = mapCharge(chargeRow);
+      const head = await this.lockProcess(input.tenantId, input.processId);
+      await this.appendChargeEventTx(input.tenantId, input.processId, head!, {
+        type: "ADJUSTMENT",
+        payload: buildChargeEventPayload(charge),
+        occurredAt: input.occurredAt,
+        actorId: input.actorId,
+      });
+      reversed += 1;
+    }
+    return reversed;
   }
 
   async accrueDailyCharge(input: AccrueDailyChargeInput): Promise<AccrueDailyChargeResult> {
@@ -389,6 +434,10 @@ export class RlsPrismaChargeRepository implements ChargeRepository {
 
   settleProcess(input: SettleProcessInput): Promise<SettleResult> {
     return withTenantRls(this.prismaClient, input.tenantId, (tx) => new PrismaChargeRepository(tx).settleProcess(input));
+  }
+
+  reverseDailyCharges(input: ReverseDailyChargesInput): Promise<number> {
+    return withTenantRls(this.prismaClient, input.tenantId, (tx) => new PrismaChargeRepository(tx).reverseDailyCharges(input));
   }
 
   accrueDailyCharge(input: AccrueDailyChargeInput): Promise<AccrueDailyChargeResult> {

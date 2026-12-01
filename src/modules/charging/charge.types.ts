@@ -158,6 +158,15 @@ export type SettleProcessInput = {
   readonly occurredAt: Date;
 };
 
+export type ReverseDailyChargesInput = {
+  readonly tenantId: string;
+  readonly processId: string;
+  readonly estornos: readonly EstornoInstruction[]; // DAILYs a estornar (service-computed; idempotente no repo)
+  readonly description: string;
+  readonly actorId?: string;
+  readonly occurredAt: Date;
+};
+
 export type SettleResult = {
   readonly settledTotal: string; // Σ net do ledger APÓS o estorno (canônico "0.00")
   readonly settledCount: number; // linhas exigíveis carimbadas settled_* neste passe
