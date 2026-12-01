@@ -335,6 +335,38 @@ const YARDS = [
   { id: "yard-velho", name: "Pátio Velho", address: "Rua D, 40", capacityHint: null, timezone: "America/Sao_Paulo", active: false },
 ];
 
+const YARD_CENTRO_DETAIL = {
+  id: "yard-centro",
+  name: "Pátio Centro",
+  address: "Rua A, 10",
+  capacityHint: 100,
+  timezone: "America/Sao_Paulo",
+  active: true,
+  document: "11222333000181",
+  legalName: "Pátio Centro Ltda",
+  tradeName: "Pátio Centro",
+  cityIbgeCode: "3550308",
+  street: "Rua A",
+  addressNumber: "10",
+  addressComplement: null,
+  addressNeighborhood: "Centro",
+  addressCity: "São Paulo",
+  addressState: "SP",
+  zipCode: "01001000",
+  phone: "1130000000",
+  email: "patio@example.com",
+  managerName: "João Gestor",
+  managerDocument: "52998224725",
+  bankCode: "001",
+  bankAgency: "0001",
+  bankAgencyDigit: "9",
+  bankAccount: "123456",
+  bankAccountDigit: "0",
+  bankAccountType: "CONTA_CORRENTE",
+  latitude: -23.5,
+  longitude: -46.6,
+};
+
 const SUMMARY = {
   occupancy: [
     { yardId: "yard-centro", yardName: "Pátio Centro", totalSpots: 100, occupiedSpots: 92, freeSpots: 6, blockedSpots: 2 },
@@ -353,12 +385,17 @@ const SUMMARY = {
 const json = (status: number, body: unknown) => new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
 
 const calls: string[] = [];
+const patchBodies: Record<string, unknown>[] = [];
 
 function installFetch() {
   calls.length = 0;
+  patchBodies.length = 0;
   globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = String(input).replace(/^.*\/api\/v1/, "");
     calls.push(`${init?.method ?? "GET"} ${url}`);
+    if (/^\/yards\?.*missing_fiscal=true/.test(url)) return json(200, { data: YARDS.slice(0, 2), pagination: { limit: 100, offset: 0, total: 2 } });
+    if (init?.method === "GET" && /^\/yards\/yard-centro$/.test(url)) return json(200, { data: YARD_CENTRO_DETAIL });
+    if (init?.method === "PATCH" && /^\/yards\/yard-centro$/.test(url)) { const patch = JSON.parse(String(init.body)); patchBodies.push(patch); return json(200, { data: { ...YARD_CENTRO_DETAIL, ...patch } }); }
     if (/^\/yards(\?|$)/.test(url)) return json(200, { data: YARDS, pagination: { limit: 100, offset: 0, total: YARDS.length } });
     if (/^\/patios\/dashboard\/summary/.test(url)) return json(200, { data: SUMMARY });
     if (/^\/yards\/[^/]+\/areas/.test(url)) return json(200, { data: { items: [{ id: "area-1", yardId: "yard-centro", parentId: null, kind: "BLOCK", kindLabel: "Quadra", name: "Quadra A", covered: false, vehicleClass: "ANY", vehicleClassLabel: "Qualquer" }] } });
@@ -423,6 +460,24 @@ async function pressKey(el: MiniElement, key: string) {
   await settle();
 }
 
+async function typeField(el: MiniElement, value: string) {
+  const onChange = propsOf(el).onChange as ((ev: unknown) => void) | undefined;
+  assert.equal(typeof onChange, "function", `onChange ausente em <${el.localName}>`);
+  await act(async () => {
+    onChange!({ currentTarget: { value }, target: { value } });
+  });
+  await settle();
+}
+
+async function submitForm(form: MiniElement) {
+  const onSubmit = propsOf(form).onSubmit as ((ev: unknown) => void) | undefined;
+  assert.equal(typeof onSubmit, "function", "onSubmit ausente no formulário");
+  await act(async () => {
+    onSubmit!({ preventDefault() {}, stopPropagation() {} });
+  });
+  await settle();
+}
+
 const byText = (root: MiniNode, tag: string, needle: string) => elements(root, (el) => el.localName === tag && text(el).includes(needle));
 const pageRoot = (container: MiniNode) => elements(container, (el) => el.hasAttribute("data-aparencia"))[0];
 const rows = (container: MiniNode) => elements(container, (el) => el.localName === "tr" && el.getAttribute("class") === "pat-ab-row" && el.getAttribute("aria-hidden") !== "true");
@@ -471,7 +526,8 @@ test("Pátios abre na B sem nada guardado; o menu marca a B como escolhida e com
 test("a escolha no menu troca a aparência da página aberta, guarda na chave da organização e do usuário, e não refaz as requisições da lista", async () => {
   const { container, unmount } = await mount();
   try {
-    assert.equal(countCalls(/^GET \/yards(\?|$)/), 1, `cadastro pedido uma vez: ${calls.join(" | ")}`);
+    assert.equal(countCalls(/^GET \/yards\?limit=/), 1, `cadastro pedido uma vez: ${calls.join(" | ")}`);
+    assert.equal(countCalls(/^GET \/yards\?.*missing_fiscal=true/), 1, `contagem sem dado fiscal pedida uma vez: ${calls.join(" | ")}`);
     assert.equal(countCalls(/^GET \/patios\/dashboard\/summary/), 1, `resumo pedido uma vez: ${calls.join(" | ")}`);
 
     await press(menuItem(container, "A · Padrão"));
@@ -486,7 +542,8 @@ test("a escolha no menu troca a aparência da página aberta, guarda na chave da
     await press(menuItem(container, "B · Analítica"));
     assert.equal(pageRoot(container)?.getAttribute("data-aparencia"), "B");
 
-    assert.equal(countCalls(/^GET \/yards(\?|$)/), 1, "trocar de aparência NÃO pede o cadastro de novo");
+    assert.equal(countCalls(/^GET \/yards\?limit=/), 1, "trocar de aparência NÃO pede o cadastro de novo");
+    assert.equal(countCalls(/^GET \/yards\?.*missing_fiscal=true/), 1, "trocar de aparência NÃO pede a contagem de novo");
     assert.equal(countCalls(/^GET \/patios\/dashboard\/summary/), 1, "trocar de aparência NÃO pede o resumo de novo");
   } finally {
     await unmount();
@@ -554,6 +611,42 @@ test("C: o bloco 'Com vagas bloqueadas' filtra a lista e o quadro mostra as vaga
     assert.equal(sul.getAttribute("aria-current"), "true");
     assert.match(text(container), /Vagas · Pátio Sul/);
     assert.equal(countCalls(/^GET \/yards\/yard-sul\/occupancy/), 1);
+  } finally {
+    await unmount();
+  }
+});
+
+test("B: o KPI 'Sem dado fiscal' mostra a contagem real do servidor já na abertura (N2)", async () => {
+  const { container, unmount } = await mount();
+  try {
+    await press(menuItem(container, "B · Analítica"));
+    const kpi = elements(container, (el) => el.localName === "button" && (el.getAttribute("aria-label") ?? "").startsWith("Pátios sem dado fiscal"))[0];
+    assert.ok(kpi, "KPI de sem dado fiscal é um botão");
+    assert.match(kpi.getAttribute("aria-label") ?? "", /Pátios sem dado fiscal: 2 — filtrar a lista/, "o KPI mostra 2 (total do servidor), não o zero falso");
+    assert.equal(countCalls(/^GET \/yards\?.*missing_fiscal=true/), 1, "a contagem é pedida na abertura");
+  } finally {
+    await unmount();
+  }
+});
+
+test("A2 (grave): editar só o nome preserva CNPJ, IBGE, banco e coordenadas — PATCH manda só o que mudou", async () => {
+  const { container, unmount } = await mount();
+  try {
+    await press(menuItem(container, "B · Analítica"));
+    const centro = rows(container).find((row) => text(row).includes("Pátio Centro"))!;
+    await press(centro);
+    const editBtn = elements(container, (el) => el.localName === "button" && text(el).includes("Editar pátio"))[0];
+    assert.ok(editBtn, "botão Editar pátio presente no detalhe");
+    await press(editBtn);
+    assert.equal(countCalls(/^GET \/yards\/yard-centro$/), 1, "abrir a edição busca o pátio COMPLETO (GET do detalhe)");
+    const nameInput = elements(container, (el) => el.getAttribute("id") === "yard-field-name")[0];
+    assert.ok(nameInput, "campo nome presente no formulário");
+    await typeField(nameInput, "Pátio Centro Renomeado");
+    const form = elements(container, (el) => el.localName === "form")[0];
+    assert.ok(form, "formulário presente");
+    await submitForm(form);
+    assert.equal(patchBodies.length, 1, "um PATCH enviado");
+    assert.deepEqual(patchBodies[0], { name: "Pátio Centro Renomeado" }, "o PATCH carrega SÓ o nome alterado — nada de document/bank/latitude null");
   } finally {
     await unmount();
   }

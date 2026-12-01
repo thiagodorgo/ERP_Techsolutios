@@ -100,4 +100,3 @@ export function parseOffset(value: unknown): number {
   }
   return parsed;
 }
-

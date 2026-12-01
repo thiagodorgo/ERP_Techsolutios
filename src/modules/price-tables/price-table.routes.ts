@@ -48,22 +48,6 @@ export function createPriceTableRouter(
     }),
   );
 
-  router.get(
-    "/price-tables/:priceTableId",
-    requirePermission(PRICE_TABLE_PERMISSIONS.read),
-    handleAsyncRoute(async (request, response) => {
-      sendResult(response, await controller.get(request));
-    }),
-  );
-
-  router.patch(
-    "/price-tables/:priceTableId",
-    requirePermission(PRICE_TABLE_PERMISSIONS.update),
-    handleAsyncRoute(async (request, response) => {
-      sendResult(response, await controller.update(request));
-    }),
-  );
-
   // B-LEG-M01-10 — Planilha de custos do pátio (associação pátio × tipo de veículo, itens Valor/Percentual).
   router.get(
     "/price-tables/yard-sheets",
@@ -105,6 +89,21 @@ export function createPriceTableRouter(
     requirePermission(PRICE_TABLE_PERMISSIONS.update),
     handleAsyncRoute(async (request, response) => {
       sendResult(response, await sheetController.updateItem(request));
+    }),
+  );
+  router.get(
+    "/price-tables/:priceTableId",
+    requirePermission(PRICE_TABLE_PERMISSIONS.read),
+    handleAsyncRoute(async (request, response) => {
+      sendResult(response, await controller.get(request));
+    }),
+  );
+
+  router.patch(
+    "/price-tables/:priceTableId",
+    requirePermission(PRICE_TABLE_PERMISSIONS.update),
+    handleAsyncRoute(async (request, response) => {
+      sendResult(response, await controller.update(request));
     }),
   );
 

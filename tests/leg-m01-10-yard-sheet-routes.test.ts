@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import test from "node:test";
+import type { AddressInfo } from "node:net";
 
 process.env.LOG_LEVEL = "silent";
 process.env.CORE_SAAS_PERSISTENCE = "memory";
@@ -75,3 +76,22 @@ test("B-LEG-M01-10 · permissões read/create/update declaradas nos lugares cert
   }
 });
 
+test("B-LEG-M01-10 · GET /price-tables/yard-sheets responde 200 e não é capturada por :priceTableId", async () => {
+  const { createApp } = await import("../src/app.js");
+  const server = createApp().listen(0, "127.0.0.1");
+  await new Promise<void>((resolve) => server.once("listening", () => resolve()));
+  try {
+    const address = server.address() as AddressInfo;
+    const response = await fetch(`http://127.0.0.1:${address.port}/api/v1/price-tables/yard-sheets`, {
+      method: "GET",
+      headers: { "content-type": "application/json", "x-tenant-id": "ten-leg-m01-10", "x-user-id": "usr-leg-m01-10", "x-role": "tenant_admin" },
+    });
+    const body = (await response.json()) as { items?: unknown; pagination?: unknown; error?: { reason?: string } };
+    assert.equal(response.status, 200, `GET yard-sheets deve responder 200, veio ${response.status}: ${JSON.stringify(body)}`);
+    assert.equal(body.error, undefined, "não deve vir envelope de erro");
+    assert.ok(Array.isArray(body.items), "resposta traz lista de planilhas");
+    assert.ok(body.pagination && typeof body.pagination === "object", "resposta traz paginação");
+  } finally {
+    await new Promise<void>((resolve, reject) => server.close((error) => (error ? reject(error) : resolve())));
+  }
+});

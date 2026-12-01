@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 
 import { DENSE_LIST_FETCH_LIMIT } from "../../../../components/dense-list";
 import { useAutoRefresh } from "../../../../hooks/useAutoRefresh";
@@ -64,17 +64,20 @@ export function PatiosPage() {
     [activeContext, session?.accessToken],
   );
 
-  useEffect(() => {
-    if (!missingOnly) return;
-    let cancelled = false;
-    void (async () => {
+  // B-LEG-M01-10 (N2) — a contagem de "Sem dado fiscal" é carregada NA ABERTURA (não só no clique),
+  // para o bloco não afirmar 0 sem dado. Falha degrada honestamente para 0 + lista vazia.
+  const reloadMissingFiscal = useCallback(async () => {
+    try {
       const data = await listYardsFromApi(context, MISSING_FISCAL_FILTERS);
-      if (!cancelled) setMissingFiscal({ items: data.items, total: data.pagination.total });
-    })();
-    return () => {
-      cancelled = true;
-    };
-  }, [missingOnly, context]);
+      setMissingFiscal({ items: data.items, total: data.pagination.total });
+    } catch {
+      setMissingFiscal({ items: [], total: 0 });
+    }
+  }, [context]);
+
+  useEffect(() => {
+    void reloadMissingFiscal();
+  }, [reloadMissingFiscal]);
 
   function openCreate() {
     setEditing(null);
@@ -136,6 +139,7 @@ export function PatiosPage() {
           onSaved={() => {
             closeModal();
             void refresh();
+            void reloadMissingFiscal();
           }}
         />
       ) : null}

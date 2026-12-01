@@ -192,4 +192,3 @@ function SheetRow({ sheet, context, canUpdate }: { readonly sheet: YardPriceShee
 }
 
 export default YardPriceSheetPanel;
-
