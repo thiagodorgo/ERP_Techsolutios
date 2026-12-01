@@ -67,4 +67,3 @@ if (!process.env.DATABASE_URL) {
     assert.deepEqual(rows[0], { templates: 4, rules: 8 });
   });
 }
-

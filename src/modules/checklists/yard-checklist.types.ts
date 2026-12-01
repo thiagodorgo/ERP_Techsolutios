@@ -30,4 +30,3 @@ export function resolveYardVehicleInspectionType(input: {
     ? "TRAILER"
     : "TRUCK";
 }
-

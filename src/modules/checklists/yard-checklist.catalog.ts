@@ -87,4 +87,3 @@ export const YARD_CHECKLIST_TEMPLATE_DEFINITIONS: readonly YardChecklistTemplate
   { vehicleInspectionType: "TRUCK", name: "Vistoria de pátio — Caminhão", components: componentsFor("TRUCK") },
   { vehicleInspectionType: "TRAILER", name: "Vistoria de pátio — Reboque", components: componentsFor("TRAILER") },
 ];
-

@@ -178,4 +178,3 @@ test("C03 concede ao técnico somente as capacidades necessárias da vistoria", 
   }
   assert.equal(permissions.has("checklist_runs:reopen"), false, "reabertura genérica continua reservada à gestão");
 });
-
