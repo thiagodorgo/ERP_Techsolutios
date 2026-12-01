@@ -68,3 +68,13 @@ export function parseBusinessDate(value: unknown): Date {
   if (NAIVE_DATETIME_PATTERN.test(raw)) return new Date(`${raw}${BUSINESS_UTC_OFFSET}`);
   return new Date(raw);
 }
+
+// Fim do DIA DE NEGÓCIO (23:59:59.999 em São Paulo) de um instante — usado p/ periodEnd INCLUSIVO (aceite 009 do
+// B-LEG-M01-02: "fim do dia 15 incluso"). Ancorado no fuso de negócio, NUNCA em UTC: a saída às 22:30 de 15/01 em
+// São Paulo (16/01 01:30Z) cai DENTRO do dia 15; a saída às 22:00 de 31/12 (01/01 01:00Z) cai FORA de um período
+// que começa em 01/01. Deriva a data civil BR do instante e reconstrói o fim local (mesma premissa UTC-3 de
+// parseBusinessDate).
+export function endOfBusinessDay(instant: Date): Date {
+  const civil = deriveBusinessDate(instant);
+  return new Date(`${civil}T23:59:59.999${BUSINESS_UTC_OFFSET}`);
+}

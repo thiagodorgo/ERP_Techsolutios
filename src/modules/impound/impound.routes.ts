@@ -12,6 +12,8 @@ import { ImpoundChecklistLinkController, type ImpoundChecklistLinkServiceResolve
 import { createDefaultImpoundChecklistLinkService } from "./impound.checklist-link.service.js";
 import { ImpoundCustodyHistoryController, type ImpoundCustodyHistoryServiceResolver } from "./impound.custody-history.controller.js";
 import { createDefaultImpoundCustodyHistoryService } from "./impound.custody-history.service.js";
+import { ImpoundDocumentController, type ImpoundDocumentServiceResolver } from "./impound.document.controller.js";
+import { createDefaultImpoundDocumentService } from "./impound.document.service.js";
 
 type ControllerResult = {
   readonly status?: number;
@@ -43,12 +45,14 @@ export function createImpoundRouter(
   resolveNotificationService: NotificationServiceResolver = createDefaultNotificationService,
   resolveChecklistLinkService: ImpoundChecklistLinkServiceResolver = createDefaultImpoundChecklistLinkService,
   resolveCustodyHistoryService: ImpoundCustodyHistoryServiceResolver = createDefaultImpoundCustodyHistoryService,
+  resolveDocumentService: ImpoundDocumentServiceResolver = createDefaultImpoundDocumentService,
 ): Router {
   const router = Router();
   const controller = new ImpoundController(resolveService);
   const notificationController = new NotificationController(resolveNotificationService);
   const checklistLinkController = new ImpoundChecklistLinkController(resolveChecklistLinkService);
   const custodyHistoryController = new ImpoundCustodyHistoryController(resolveCustodyHistoryService);
+  const documentController = new ImpoundDocumentController(resolveDocumentService);
 
   router.use(tenantContextMiddleware);
   router.use(createPersistentRbacContextMiddleware());
@@ -215,6 +219,59 @@ export function createImpoundRouter(
     requirePermission(IMPOUND_PERMISSIONS.read),
     handleAsyncRoute(async (request, response) => {
       sendResult(response, await custodyHistoryController.listCustodyHistory(request));
+    }),
+  );
+
+  // ── B-LEG-M01-07: atos versionados (termo/recibo) + etiqueta QR assinada ────────────────────────────────
+  // Documentos: leitura sob impound:read (mesma do dossiê); criar/versionar é ato de liberação (release:process).
+  // QR: emitir (imprimir etiqueta) e resolver (abrir dossiê) sob impound:read; o código é opaco e assinado.
+  router.get(
+    "/impound-processes/:processId/documents",
+    requirePermission(IMPOUND_PERMISSIONS.read),
+    handleAsyncRoute(async (request, response) => {
+      sendResult(response, await documentController.listDocuments(request));
+    }),
+  );
+  router.post(
+    "/impound-processes/:processId/documents",
+    requirePermission("release:process"),
+    handleAsyncRoute(async (request, response) => {
+      sendResult(response, await documentController.createDocument(request));
+    }),
+  );
+  router.get(
+    "/impound-processes/:processId/documents/:documentId",
+    requirePermission(IMPOUND_PERMISSIONS.read),
+    handleAsyncRoute(async (request, response) => {
+      sendResult(response, await documentController.getDocument(request));
+    }),
+  );
+  router.get(
+    "/impound-processes/:processId/documents/:documentId/versions",
+    requirePermission(IMPOUND_PERMISSIONS.read),
+    handleAsyncRoute(async (request, response) => {
+      sendResult(response, await documentController.listDocumentVersions(request));
+    }),
+  );
+  router.post(
+    "/impound-processes/:processId/documents/:documentId/versions",
+    requirePermission("release:process"),
+    handleAsyncRoute(async (request, response) => {
+      sendResult(response, await documentController.createDocumentVersion(request));
+    }),
+  );
+  router.get(
+    "/impound-processes/:processId/qr-label",
+    requirePermission(IMPOUND_PERMISSIONS.read),
+    handleAsyncRoute(async (request, response) => {
+      sendResult(response, await documentController.issueQrCode(request));
+    }),
+  );
+  router.get(
+    "/impound-qr/:code",
+    requirePermission(IMPOUND_PERMISSIONS.read),
+    handleAsyncRoute(async (request, response) => {
+      sendResult(response, await documentController.resolveQrCode(request));
     }),
   );
 
