@@ -2,6 +2,17 @@ import { randomUUID } from "node:crypto";
 
 import { FEDERAL_DEFAULTS } from "../jurisdiction/jurisdiction.defaults.js";
 import type { ProfileScope } from "../jurisdiction/jurisdiction.types.js";
+import {
+  emptyTrailCounts,
+  normalizePlateQuery,
+  plateMatches,
+  type QueueVehicleSummary,
+  type ToNotifyCandidate,
+  type ToNotifySnapshot,
+  type TrailCounts,
+  type TrailPage,
+  type TrailQuery,
+} from "./impound.notification-queue.js";
 import type { ImpoundRepository } from "./impound.repository.js";
 import type { CanonicalValue } from "./impound.types.js";
 import {
@@ -53,6 +64,11 @@ export interface NotificationRepository {
   // Candidatos do SWEEP: entered_at set, frozen_at NULL, status != JUDICIAL_HOLD, scope PUBLIC_AGREEMENT. Prisma-only
   // (o sweep é gated por persistence=prisma); o InMemory devolve [] (os testes InMemory chamam markDueProcess direto).
   listNotificationCandidates(tenantId: string, limit: number): Promise<readonly string[]>;
+  // B-LEG-M01-08 — filas da organização inteira (só leitura). O retrato dos processos que correm o rito + a trilha
+  // deles alimenta "Veículos a Notificar"; a trilha paginada no servidor alimenta "Notificações".
+  loadToNotifySnapshot(tenantId: string): Promise<ToNotifySnapshot>;
+  listTrail(tenantId: string, query: TrailQuery): Promise<TrailPage>;
+  countTrailByStatus(tenantId: string, filter: Pick<TrailQuery, "kind" | "plate">): Promise<TrailCounts>;
   reset?(): void;
 }
 
@@ -70,7 +86,7 @@ export class InMemoryNotificationRepository implements NotificationRepository {
   private readonly profiles = new Map<string, StoredProfile>();
   private readonly regimeByProcess = new Map<string, StoredProfile>();
 
-  constructor(private readonly impound: Pick<ImpoundRepository, "appendEvent" | "findProcessById">) {}
+  constructor(private readonly impound: Pick<ImpoundRepository, "appendEvent" | "findProcessById" | "listProcesses">) {}
 
   async listNotifications(input: ListNotificationsInput): Promise<readonly ProcessNotification[]> {
     return this.notifications
@@ -200,6 +216,70 @@ export class InMemoryNotificationRepository implements NotificationRepository {
   async listNotificationCandidates(): Promise<readonly string[]> {
     // O sweep é PRISMA-only (gated por persistence=prisma); os testes InMemory exercitam markDueProcess direto.
     return [];
+  }
+
+  async loadToNotifySnapshot(tenantId: string): Promise<ToNotifySnapshot> {
+    const { items } = await this.impound.listProcesses({ tenantId, limit: Number.MAX_SAFE_INTEGER, offset: 0 });
+    const candidates: ToNotifyCandidate[] = [];
+    for (const process of items) {
+      if (!process.enteredAt || process.frozenAt || process.status === "JUDICIAL_HOLD") continue;
+      const context = await this.loadScheduleContext(tenantId, process.id);
+      if (!context || context.scope !== "PUBLIC_AGREEMENT") continue;
+      candidates.push({
+        processId: process.id,
+        plate: process.vehiclePlate,
+        brand: process.vehicleBrand,
+        model: process.vehicleModel,
+        color: process.vehicleColor,
+        enteredAt: process.enteredAt,
+        processStatus: process.status,
+        ownerNotifDays: context.ownerNotifDays,
+        noticeEdictDay: context.noticeEdictDay,
+      });
+    }
+    const ids = new Set(candidates.map((candidate) => candidate.processId));
+    return {
+      candidates,
+      notifications: this.notifications.filter((notification) => notification.tenantId === tenantId && ids.has(notification.processId)),
+    };
+  }
+
+  async listTrail(tenantId: string, query: TrailQuery): Promise<TrailPage> {
+    const matching = await this.matchTrail(tenantId, query);
+    const filtered = matching.filter((item) => (query.status ? item.notification.status === query.status : true));
+    filtered.sort((left, right) => right.notification.dueAt.getTime() - left.notification.dueAt.getTime() || left.notification.id.localeCompare(right.notification.id));
+    const start = (query.page - 1) * query.pageSize;
+    return { items: filtered.slice(start, start + query.pageSize), total: filtered.length };
+  }
+
+  async countTrailByStatus(tenantId: string, filter: Pick<TrailQuery, "kind" | "plate">): Promise<TrailCounts> {
+    const counts = emptyTrailCounts();
+    for (const item of await this.matchTrail(tenantId, filter)) counts[item.notification.status] += 1;
+    return counts;
+  }
+
+  private async matchTrail(tenantId: string, filter: Pick<TrailQuery, "kind" | "plate">) {
+    const plate = normalizePlateQuery(filter.plate);
+    const result: { notification: ProcessNotification; vehicle: QueueVehicleSummary }[] = [];
+    for (const notification of this.notifications) {
+      if (notification.tenantId !== tenantId) continue;
+      if (filter.kind && notification.kind !== filter.kind) continue;
+      const process = await this.impound.findProcessById(tenantId, notification.processId);
+      if (!process || !plateMatches(process.vehiclePlate, plate)) continue;
+      result.push({
+        notification,
+        vehicle: {
+          processId: process.id,
+          plate: process.vehiclePlate,
+          brand: process.vehicleBrand,
+          model: process.vehicleModel,
+          color: process.vehicleColor,
+          enteredAt: process.enteredAt,
+          processStatus: process.status,
+        },
+      });
+    }
+    return result;
   }
 
   // ── setters de teste ──────────────────────────────────────────────────────────────────────────────────────

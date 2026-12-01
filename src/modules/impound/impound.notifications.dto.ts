@@ -4,6 +4,7 @@ import type {
   NotificationStatus,
   ProcessNotification,
 } from "./impound.notifications.types.js";
+import type { QueueVehicleSummary, ToNotifyItem, ToNotifyResult, TrailResult } from "./impound.notification-queue.js";
 
 // Labels PT-BR (neutralidade white-label: "proprietário/autoridade/órgão", NUNCA termo de público-alvo/"polícia").
 const KIND_LABELS: Record<NotificationKind, string> = {
@@ -52,4 +53,51 @@ export function toProcessNotificationDto(notification: ProcessNotification) {
 
 export function toProcessNotificationListDto(notifications: readonly ProcessNotification[]) {
   return { items: notifications.map(toProcessNotificationDto) };
+}
+
+// B-LEG-M01-08 — resumo do veículo nas filas. §allowlist: processo e veículo, nunca tenant_id nem dado de pessoa.
+function toVehicleDto(vehicle: QueueVehicleSummary) {
+  return {
+    processId: vehicle.processId,
+    plate: vehicle.plate ?? null,
+    brand: vehicle.brand ?? null,
+    model: vehicle.model ?? null,
+    color: vehicle.color ?? null,
+    enteredAt: vehicle.enteredAt ? vehicle.enteredAt.toISOString() : null,
+    processStatus: vehicle.processStatus,
+  };
+}
+
+function toToNotifyItemDto(item: ToNotifyItem) {
+  return {
+    ...toVehicleDto(item.vehicle),
+    kind: item.kind,
+    kindLabel: KIND_LABELS[item.kind],
+    dueAt: item.dueAt.toISOString(),
+    overdue: item.overdue,
+    daysToDue: item.daysToDue,
+    notificationId: item.notificationId ?? null,
+    notificationStatus: item.notificationStatus ?? null,
+    notificationStatusLabel: item.notificationStatus ? STATUS_LABELS[item.notificationStatus] : null,
+  };
+}
+
+export function toToNotifyResultDto(result: ToNotifyResult) {
+  return {
+    items: result.items.map(toToNotifyItemDto),
+    total: result.total,
+    page: result.page,
+    pageSize: result.pageSize,
+    counts: result.counts,
+  };
+}
+
+export function toTrailResultDto(result: TrailResult) {
+  return {
+    items: result.items.map((item) => ({ ...toProcessNotificationDto(item.notification), vehicle: toVehicleDto(item.vehicle) })),
+    total: result.total,
+    page: result.page,
+    pageSize: result.pageSize,
+    counts: result.counts,
+  };
 }

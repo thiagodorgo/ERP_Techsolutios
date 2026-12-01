@@ -137,5 +137,19 @@ function buildDefaultResolver(): AttachmentEntityResolver {
       }),
   });
 
+  // B-LEG-M01-08 — arquivo (PDF/imagem) do ofício recebido pelo processo de custódia. Mesmo eixo das rotas do ofício:
+  // ver/baixar sob impound:read; anexar e remover sob impound:notify. A posse é o ofício na organização do ator (404 fora).
+  registry.set("impound_received_document", {
+    permRead: "impound:read",
+    permCreate: "impound:notify",
+    permUpdate: "impound:notify",
+    get: (actor, entityId) =>
+      resolveVia(async () => {
+        const { createDefaultReceivedDocumentService } = await import("../impound/impound.received-document.service.js");
+        const service = await createDefaultReceivedDocumentService();
+        return service.get(actor, entityId);
+      }),
+  });
+
   return new RegistryAttachmentEntityResolver(registry);
 }
