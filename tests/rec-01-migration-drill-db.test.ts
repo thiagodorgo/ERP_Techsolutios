@@ -30,7 +30,14 @@ const M1 = "20260890000000_impound_payment_intents";
 const M2 = "20260891000000_impound_payment_refs";
 const M7A = "20260892000000_grant_charging_online_payment";
 const KEY = "charging:online_payment";
-const GRANTED = ["manager", "super_admin", "tenant_admin"] as const;
+const GRANTED = [
+  "legacy_release_operator",
+  "legacy_unit_manager",
+  "legacy_yard_supervisor",
+  "manager",
+  "super_admin",
+  "tenant_admin",
+] as const;
 const NOT_GRANTED = ["operator", "finance", "auditor", "viewer"] as const;
 
 const migrationPath = (name: string): string => path.join(ROOT, "prisma", "migrations", name, "migration.sql");
