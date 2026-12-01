@@ -38,6 +38,7 @@ if (!connectionString) {
     const h = await harness();
     const runner = new LegacyImportBatchRunner(new PrismaLegacyImportRepository(h.role.client as PrismaClient));
     const columns = compileLegacyColumnPlan(readInventory());
+    const tables = syntheticTables(columns);
     const input = {
       tenantId: h.tenantA,
       sourceSystem: "legacy-synthetic",
@@ -46,32 +47,43 @@ if (!connectionString) {
       transformerVersion: "transformer-v1",
       scope: "archive" as const,
       columns,
-      tables: [
-        table(columns, "situacoes", "st_id"),
-        table(columns, "bloqueios", "bl_id"),
-      ],
+      tables,
+      manifest: syntheticManifest(tables),
+      sourceOrganizationMapVersion: "synthetic-approved-map-v1",
     };
     const first = await runner.run(input);
     assert.equal(first.state, "done");
-    assert.equal(first.rows_read, 2n);
-    assert.equal(first.rows_written, 2n);
-    assert.deepEqual(first.checkpoint, { nextTableIndex: 2, complete: true });
+    assert.equal(first.rows_read, 21n);
+    assert.equal(first.rows_written, 21n);
+    assert.deepEqual(first.checkpoint, { nextTableIndex: 27, complete: true });
 
     const replay = await runner.run({ ...input, existingBatchId: first.id });
-    assert.equal(replay.rows_written, 2n);
-    assert.equal(await h.admin.historicalRecord.count({ where: { tenant_id: h.tenantA } }), 2);
+    assert.equal(replay.rows_written, 21n);
+    assert.equal(await h.admin.historicalRecord.count({ where: { tenant_id: h.tenantA } }), 21);
     assert.equal(await h.admin.historicalRecord.count({ where: { tenant_id: h.tenantB } }), 0);
   });
 
-  function table(columns: ReturnType<typeof compileLegacyColumnPlan>, name: string, key: string) {
-    const selected = columns.filter((column) => column.table === name);
-    const row = Object.fromEntries(
-      selected.map((column) => [
-        column.column,
-        column.column === key ? "1" : column.destination === "structure_only" ? "" : `synthetic-${column.column}`,
-      ]),
-    );
-    return { name, expectedRows: 1, keyColumns: [key], rows: [row] };
+  function syntheticTables(columns: ReturnType<typeof compileLegacyColumnPlan>) {
+    const byTable = new Map<string, ReturnType<typeof compileLegacyColumnPlan>[number][]>();
+    for (const column of columns) {
+      byTable.set(column.table, [...(byTable.get(column.table) ?? []), column]);
+    }
+    return [...byTable.keys()].sort().map((name) => {
+      const selected = byTable.get(name)!;
+      const key = selected.find((column) => column.destination !== "structure_only" && column.destination !== "money_transport")?.column ?? selected[0]!.column;
+      const usable = selected.some((column) => column.destination !== "structure_only" && column.destination !== "money_transport");
+      const rows = usable
+        ? [Object.fromEntries(selected.map((column) => [
+            column.column,
+            column.column === key ? "1" : column.destination === "structure_only" || column.destination === "money_transport" ? "" : `synthetic-${column.column}`,
+          ]))]
+        : [];
+      return { name, keyColumns: [key], rows };
+    });
+  }
+
+  function syntheticManifest(tables: readonly { name: string; rows: readonly unknown[] }[]): Record<string, number> {
+    return Object.fromEntries(tables.map((table) => [table.name, table.rows.length]));
   }
 
   async function bootstrap() {

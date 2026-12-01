@@ -6,7 +6,6 @@ import { transformLegacyRow, type LegacySourceRow } from "./legacy-row.transform
 
 export type LegacyImportTableInput = {
   readonly name: string;
-  readonly expectedRows: number;
   readonly keyColumns: readonly string[];
   readonly businessDateColumn?: string;
   readonly rows: readonly LegacySourceRow[];
@@ -17,6 +16,8 @@ export type RunLegacyImportInput = LegacyImportBatchIdentity & {
   readonly sourceSystem: string;
   readonly columns: readonly LegacyColumnPlan[];
   readonly tables: readonly LegacyImportTableInput[];
+  /** Manifesto aprovado do bloco 01: nome da tabela → contagem de linhas esperada. */
+  readonly manifest: Readonly<Record<string, number>>;
   readonly actorUserId?: string | null;
   readonly existingBatchId?: string;
   /** Versão aprovada do de-para empresa/filial → organização. */
@@ -28,6 +29,7 @@ export class LegacyImportBatchRunner {
 
   async run(input: RunLegacyImportInput): Promise<LegacyImportBatch> {
     assertAuthorizedTenant(input.tenantId);
+    assertManifest(input.columns, input.tables, input.manifest);
     let batch = input.existingBatchId
       ? await this.requireBatch(input.tenantId, input.existingBatchId)
       : await this.repository.createBatch(input.tenantId, input);
@@ -36,7 +38,6 @@ export class LegacyImportBatchRunner {
 
     for (let tableIndex = checkpoint; tableIndex < input.tables.length; tableIndex += 1) {
       const table = input.tables[tableIndex]!;
-      if (table.rows.length !== table.expectedRows) throw new Error(`legacy_table_count:${table.name}:${table.rows.length}:${table.expectedRows}`);
       if (hasTenantSourceColumn(table.rows) && !input.sourceOrganizationMapVersion) {
         throw new Error("legacy_import_decision_required:D-M14-05:empresa_organization_mapping");
       }
@@ -95,6 +96,40 @@ function countersFromBatch(batch: LegacyImportBatch): LegacyImportCounters {
     rowsHeld: batch.rows_held,
     rowsSkippedStructureOnly: batch.rows_skipped_structure_only,
   };
+}
+
+const LEGACY_M14_TABLE_COUNT = 27;
+
+function assertManifest(
+  columns: readonly LegacyColumnPlan[],
+  tables: readonly LegacyImportTableInput[],
+  manifest: Readonly<Record<string, number>>,
+): void {
+  const expectedTables = new Set(columns.map((column) => column.table));
+  if (expectedTables.size !== LEGACY_M14_TABLE_COUNT) {
+    throw new Error(`legacy_table_plan_count:${expectedTables.size}`);
+  }
+  const inputTables = new Set(tables.map((table) => table.name));
+  const missingTables = [...expectedTables].filter((name) => !inputTables.has(name)).sort();
+  const extraTables = [...inputTables].filter((name) => !expectedTables.has(name)).sort();
+  if (missingTables.length > 0 || extraTables.length > 0) {
+    throw new Error(`legacy_manifest_tables:missing=${missingTables.join(",")}:extra=${extraTables.join(",")}`);
+  }
+  const manifestTables = new Set(Object.keys(manifest));
+  const missingManifest = [...expectedTables].filter((name) => !manifestTables.has(name)).sort();
+  const extraManifest = [...manifestTables].filter((name) => !expectedTables.has(name)).sort();
+  if (missingManifest.length > 0 || extraManifest.length > 0) {
+    throw new Error(`legacy_manifest_counts:missing=${missingManifest.join(",")}:extra=${extraManifest.join(",")}`);
+  }
+  for (const table of tables) {
+    const expected = manifest[table.name];
+    if (!Number.isSafeInteger(expected) || expected < 0) {
+      throw new Error(`legacy_manifest_rows_invalid:${table.name}`);
+    }
+    if (table.rows.length !== expected) {
+      throw new Error(`legacy_table_count:${table.name}:${table.rows.length}:${expected}`);
+    }
+  }
 }
 
 function assertAuthorizedTenant(tenantId: string): void {
