@@ -3575,9 +3575,9 @@ model ImpoundLateEntryGrant {
   reason            String
   valid_on          DateTime @db.Date
   created_at        DateTime @default(now()) @db.Timestamptz(6)
-  tenant            Tenant   @relation(fields: [tenant_id], references: [id], onDelete: Restrict, map: "impound_late_entry_grants_tenant_id_fkey")
-  requester         User     @relation("ImpoundLateEntryRequester", fields: [tenant_id, requester_user_id], references: [tenant_id, id], onDelete: Restrict, map: "impound_late_entry_grants_requester_fk")
-  approver          User     @relation("ImpoundLateEntryApprover", fields: [tenant_id, approver_user_id], references: [tenant_id, id], onDelete: Restrict, map: "impound_late_entry_grants_approver_fk")
+  tenant            Tenant   @relation(fields: [tenant_id], references: [id], onDelete: Restrict, onUpdate: NoAction, map: "impound_late_entry_grants_tenant_id_fkey")
+  requester         User     @relation("ImpoundLateEntryRequester", fields: [tenant_id, requester_user_id], references: [tenant_id, id], onDelete: Restrict, onUpdate: NoAction, map: "impound_late_entry_grants_requester_fk")
+  approver          User     @relation("ImpoundLateEntryApprover", fields: [tenant_id, approver_user_id], references: [tenant_id, id], onDelete: Restrict, onUpdate: NoAction, map: "impound_late_entry_grants_approver_fk")
 
   @@unique([tenant_id, requester_user_id, scope, valid_on], map: "impound_late_entry_grants_daily_uq")
   @@index([tenant_id, valid_on], map: "impound_late_entry_grants_tenant_day_idx")
