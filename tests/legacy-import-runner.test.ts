@@ -63,6 +63,38 @@ test("B-LEG-M14-05 C5/parada: coluna empresa exige versão aprovada do de-para D
   assert.equal(repository.commits.length, 0);
 });
 
+test("B-LEG-M14-05 F4: empresa sem de-para aprovado interrompe o lote", async () => {
+  const repository = new MemoryRepository();
+  const runner = new LegacyImportBatchRunner(repository);
+  const input = syntheticInput();
+  const tables = input.tables.map((table) =>
+    table.name === "status_veiculos"
+      ? { ...table, rows: [{ sv_id: "5", sv_descricao: "Em Pátio", sv_empresa: "2", sv_apagado: "N" }] }
+      : table,
+  );
+  await assert.rejects(
+    runner.run({ ...input, tables, sourceOrganizationMap: {} }),
+    /legacy_import_decision_required:D-M14-05:unmapped_empresa/,
+  );
+  assert.equal(repository.commits.length, 0);
+});
+
+test("B-LEG-M14-05 F4: empresa mapeada vira filial e o lote grava a versão do de-para", async () => {
+  const repository = new MemoryRepository();
+  const runner = new LegacyImportBatchRunner(repository);
+  const branchId = randomUUID();
+  const input = syntheticInput();
+  const tables = input.tables.map((table) =>
+    table.name === "status_veiculos"
+      ? { ...table, rows: [{ sv_id: "5", sv_descricao: "Em Pátio", sv_empresa: "2", sv_apagado: "N" }] }
+      : table,
+  );
+  const batch = await runner.run({ ...input, tables, sourceOrganizationMap: { "2": branchId } });
+  assert.equal(batch.source_organization_map_version, "synthetic-approved-map-v1");
+  const saved = repository.records.get("status_veiculos:5") as unknown as { branchId?: string | null };
+  assert.equal(saved.branchId, branchId);
+});
+
 test("B-LEG-M14-05 permissão: papel de organização e plataforma sem chave recebem 403", () => {
   const service = new LegacyImportService(new LegacyImportBatchRunner(new MemoryRepository()));
   const input = syntheticInput();
@@ -106,6 +138,7 @@ function syntheticInput() {
     manifest: syntheticManifest(tables),
     ...identity,
     sourceOrganizationMapVersion: "synthetic-approved-map-v1",
+    sourceOrganizationMap: {},
   };
 }
 
@@ -129,6 +162,7 @@ function syntheticTables(plan: readonly ReturnType<typeof compileLegacyColumnPla
 function syntheticValue(column: ReturnType<typeof compileLegacyColumnPlan>[number], keyColumn: string): string {
   if (column.destination === "structure_only") return "";
   if (column.destination === "money_transport") return "";
+  if (/(?:^|_)empresa$|(?:^|_)matriz$/.test(column.column)) return "";
   if (column.column === keyColumn) return "1";
   return `synthetic-${column.column}`;
 }
@@ -186,5 +220,5 @@ class MemoryRepository implements LegacyImportRepository {
 
 function batch(input: CreateLegacyImportBatchInput): LegacyImportBatch {
   const now = new Date();
-  return { id: randomUUID(), tenant_id: tenantId, source_snapshot: input.sourceSnapshot, extractor_version: input.extractorVersion, transformer_version: input.transformerVersion, scope: input.scope, state: "planned", checkpoint: null, rows_read: 0n, rows_written: 0n, rows_held: 0n, rows_skipped_structure_only: 0n, started_at: null, finished_at: null, operator_id: null, created_by: null, updated_by: null, created_at: now, updated_at: now };
+  return { id: randomUUID(), tenant_id: tenantId, source_snapshot: input.sourceSnapshot, extractor_version: input.extractorVersion, transformer_version: input.transformerVersion, scope: input.scope, source_organization_map_version: input.sourceOrganizationMapVersion ?? null, state: "planned", checkpoint: null, rows_read: 0n, rows_written: 0n, rows_held: 0n, rows_skipped_structure_only: 0n, started_at: null, finished_at: null, operator_id: null, created_by: null, updated_by: null, created_at: now, updated_at: now };
 }

@@ -20,8 +20,10 @@ export type RunLegacyImportInput = LegacyImportBatchIdentity & {
   readonly manifest: Readonly<Record<string, number>>;
   readonly actorUserId?: string | null;
   readonly existingBatchId?: string;
-  /** Versão aprovada do de-para empresa/filial → organização. */
+  /** Versão aprovada do de-para empresa antiga → filial (D-M02-7). */
   readonly sourceOrganizationMapVersion?: string;
+  /** De-para aprovado: código da empresa antiga → id da filial dentro da organização. */
+  readonly sourceOrganizationMap?: Readonly<Record<string, string>>;
 };
 
 export class LegacyImportBatchRunner {
@@ -33,23 +35,28 @@ export class LegacyImportBatchRunner {
     let batch = input.existingBatchId
       ? await this.requireBatch(input.tenantId, input.existingBatchId)
       : await this.repository.createBatch(input.tenantId, input);
+    if (input.existingBatchId && batch.source_organization_map_version !== (input.sourceOrganizationMapVersion ?? null)) {
+      throw new Error("legacy_import_checkpoint_identity_mismatch:source_organization_map_version");
+    }
     const checkpoint = checkpointIndex(batch.checkpoint);
     let counters = countersFromBatch(batch);
 
     for (let tableIndex = checkpoint; tableIndex < input.tables.length; tableIndex += 1) {
       const table = input.tables[tableIndex]!;
-      if (hasTenantSourceColumn(table.rows) && !input.sourceOrganizationMapVersion) {
-        throw new Error("legacy_import_decision_required:D-M14-05:empresa_organization_mapping");
-      }
+      requireOrganizationMap(input, table);
       const columns = input.columns.filter((column) => column.table === table.name);
       if (columns.length === 0) throw new Error(`legacy_table_plan_missing:${table.name}`);
-      const transformed = table.rows.map((row) => transformLegacyRow({
-        sourceSystem: input.sourceSystem,
-        table: table.name,
-        keyColumns: table.keyColumns,
-        businessDateColumn: table.businessDateColumn,
-        columns,
-      }, row));
+      const map = input.sourceOrganizationMap ?? {};
+      const transformed = table.rows.map((row) => {
+        const item = transformLegacyRow({
+          sourceSystem: input.sourceSystem,
+          table: table.name,
+          keyColumns: table.keyColumns,
+          businessDateColumn: table.businessDateColumn,
+          columns,
+        }, row);
+        return { ...item, record: { ...item.record, branchId: resolveBranchId(row, map) } };
+      });
       counters = {
         rowsRead: counters.rowsRead + BigInt(table.rows.length),
         rowsWritten: counters.rowsWritten + BigInt(transformed.length),
@@ -140,4 +147,32 @@ function assertAuthorizedTenant(tenantId: string): void {
 
 function hasTenantSourceColumn(rows: readonly LegacySourceRow[]): boolean {
   return rows.some((row) => Object.keys(row).some((column) => /(?:^|_)empresa$|(?:^|_)matriz$/.test(column)));
+}
+
+function requireOrganizationMap(input: RunLegacyImportInput, table: LegacyImportTableInput): void {
+  if (!hasTenantSourceColumn(table.rows)) return;
+  if (!input.sourceOrganizationMapVersion || input.sourceOrganizationMapVersion.trim().length === 0) {
+    throw new Error("legacy_import_decision_required:D-M14-05:empresa_organization_mapping");
+  }
+  if (!input.sourceOrganizationMap || typeof input.sourceOrganizationMap !== "object" || Array.isArray(input.sourceOrganizationMap)) {
+    throw new Error("legacy_import_decision_required:D-M14-05:empresa_organization_mapping");
+  }
+}
+
+const BRANCH_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+
+function resolveBranchId(row: LegacySourceRow, map: Readonly<Record<string, string>>): string | null {
+  const empresaColumn = Object.keys(row).find((column) => /(?:^|_)empresa$/.test(column));
+  if (!empresaColumn) return null;
+  const raw = row[empresaColumn];
+  if (raw === null || raw === undefined || String(raw).trim().length === 0) return null;
+  const code = String(raw).trim();
+  const branchId = map[code];
+  if (!branchId) {
+    throw new Error(`legacy_import_decision_required:D-M14-05:unmapped_empresa:${empresaColumn}:${code}`);
+  }
+  if (!BRANCH_ID.test(branchId)) {
+    throw new Error(`legacy_import_invalid_branch_id:${empresaColumn}:${code}`);
+  }
+  return branchId;
 }

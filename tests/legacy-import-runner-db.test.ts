@@ -50,6 +50,7 @@ if (!connectionString) {
       tables,
       manifest: syntheticManifest(tables),
       sourceOrganizationMapVersion: "synthetic-approved-map-v1",
+      sourceOrganizationMap: {},
     };
     const first = await runner.run(input);
     assert.equal(first.state, "done");
@@ -75,7 +76,7 @@ if (!connectionString) {
       const rows = usable
         ? [Object.fromEntries(selected.map((column) => [
             column.column,
-            column.column === key ? "1" : column.destination === "structure_only" || column.destination === "money_transport" ? "" : `synthetic-${column.column}`,
+            column.column === key ? "1" : column.destination === "structure_only" || column.destination === "money_transport" || /(?:^|_)empresa$|(?:^|_)matriz$/.test(column.column) ? "" : `synthetic-${column.column}`,
           ]))]
         : [];
       return { name, keyColumns: [key], rows };
