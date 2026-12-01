@@ -47,6 +47,7 @@ export const NUCLEO_API: readonly string[] = [
   "roles",
   "tenants",
   "tenant-settings",
+  "geo",
   "billing",
   "attachments",
   "dashboard",

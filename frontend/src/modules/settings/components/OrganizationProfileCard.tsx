@@ -1,11 +1,12 @@
 import { useCallback, useEffect, useState } from "react";
 
-import { Alert, Button, MaskedInput, Skeleton } from "../../../components/ui";
+import { Alert, Button, CepField, MaskedInput, Skeleton } from "../../../components/ui";
 import {
   getOrganizationProfile,
   putOrganizationProfile,
   type OrganizationProfile,
 } from "../organization-profile.service";
+import { addressFromCep, type CepAddress } from "../../../services/geo/cep.service";
 import type { TenantSettingsApiContext } from "../tenant-settings.types";
 
 type FieldProps = { readonly label: string; readonly value: string | null; readonly disabled: boolean; readonly onChange: (value: string) => void };
@@ -38,6 +39,10 @@ export function OrganizationProfileCard({ context, canUpdate }: Props) {
 
   function patch(fields: Partial<OrganizationProfile>) {
     setProfile((current) => current ? { ...current, ...fields } : current);
+  }
+
+  function applyCep(address: CepAddress) {
+    setProfile((current) => current ? { ...current, address: { ...current.address, ...addressFromCep(address, current.address.complement) } } : current);
   }
 
   function patchAddress(key: keyof OrganizationProfile["address"], value: string) {
@@ -77,7 +82,7 @@ export function OrganizationProfileCard({ context, canUpdate }: Props) {
         <Field label="Inscrição estadual" value={profile.stateRegistration} disabled={!canUpdate || saving} onChange={(value) => patch({ stateRegistration: value || null })} />
         <Field label="E-mail de cobrança" value={profile.email} disabled={!canUpdate || saving} onChange={(value) => patch({ email: value || null })} />
         <Field label="Telefone" value={profile.phone} disabled={!canUpdate || saving} onChange={(value) => patch({ phone: value || null })} />
-        <MaskedInput label="CEP" mask="postalCode" value={profile.address.postalCode} disabled={!canUpdate || saving} maxLength={9} onValueChange={(value) => patchAddress("postalCode", value)} />
+        <CepField value={profile.address.postalCode} disabled={!canUpdate || saving} onValueChange={(value) => patchAddress("postalCode", value)} onAddressResolved={applyCep} />
         <Field label="Logradouro" value={profile.address.street} disabled={!canUpdate || saving} onChange={(value) => patchAddress("street", value)} />
         <Field label="Número" value={profile.address.number} disabled={!canUpdate || saving} onChange={(value) => patchAddress("number", value)} />
         <Field label="Complemento" value={profile.address.complement} disabled={!canUpdate || saving} onChange={(value) => patchAddress("complement", value)} />

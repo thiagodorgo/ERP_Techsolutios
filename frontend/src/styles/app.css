@@ -487,6 +487,19 @@
   appearance: none;
   padding-right: 34px;
 }
+.ui-cep {
+  display: flex;
+  align-items: center;
+  gap: var(--space-8);
+}
+
+.ui-cep .ui-input {
+  flex: 1;
+}
+
+.ui-cep .ui-button {
+  flex: none;
+}
 
 .ui-checkbox {
   display: flex;

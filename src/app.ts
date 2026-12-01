@@ -79,6 +79,7 @@ import { createTelemetryRouter } from "./modules/telemetry/index.js";
 import { createAttachmentsRouter } from "./modules/attachments/index.js";
 import { createTenantSettingsRouter } from "./modules/tenant-settings/index.js";
 import { createTeamRouter } from "./modules/teams/index.js";
+import { createGeoRouter } from "./modules/geo/index.js";
 import { createVehicleRouter } from "./modules/vehicles/index.js";
 import { createWorkOrderRouter } from "./modules/work-orders/index.js";
 import { healthRouter } from "./routes/health.routes.js";
@@ -289,6 +290,8 @@ export function createApp(service: ICoreSaasService, options: CreateAppOptions =
   app.use("/api/v1", attachAuthenticatedActor(), createCommissionRouter());
   app.use("/api/v1", attachAuthenticatedActor(), createExpenseManagementRouter());
   app.use("/api/v1", attachAuthenticatedActor(), createCoreSaasRouter(service));
+  // B-LEG-M12-11 — CEP pelo ViaCEP (emenda ENDERECO-E-CEP): serviço único de CEP, autenticado.
+  app.use("/api/v1", attachAuthenticatedActor(), createGeoRouter());
   app.use("/api/v1", (_request, response) => {
     response.status(404).json({
       error: {

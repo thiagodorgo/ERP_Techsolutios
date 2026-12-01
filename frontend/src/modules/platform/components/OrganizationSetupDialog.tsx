@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 
-import { MaskedInput, Modal } from "../../../components/ui";
+import { CepField, MaskedInput, Modal } from "../../../components/ui";
 import { ApiError } from "../../../services/api/client";
+import { addressFromCep, type CepAddress } from "../../../services/geo/cep.service";
 import { todayInSaoPaulo } from "../cloud-billing/cloud-billing.service";
 import {
   getPlatformBillingProfile,
@@ -187,6 +188,10 @@ export function OrganizationSetupDialog({ organization, item, onClose, onChanged
     setProfile((current) => current ? { ...current, ...patch } : current);
   }
 
+  function applyCep(address: CepAddress) {
+    setProfile((current) => current ? { ...current, address: { ...current.address, ...addressFromCep(address, current.address.complement) } } : current);
+  }
+
   function updateAddress(key: keyof PlatformBillingProfileInput["address"], value: string) {
     setProfile((current) => current ? { ...current, address: { ...current.address, [key]: value || null } } : current);
   }
@@ -206,7 +211,7 @@ export function OrganizationSetupDialog({ organization, item, onClose, onChanged
           <MaskedInput label="CNPJ ou CPF" mask="document" value={profile.document} maxLength={18} onValueChange={(value) => updateProfile({ document: value || null })} />
           <label className="ui-field"><span>E-mail de cobrança</span><input className="ui-input" value={profile.email ?? ""} onChange={(event) => updateProfile({ email: event.currentTarget.value || null })} /></label>
           <label className="ui-field"><span>Telefone</span><input className="ui-input" value={profile.phone ?? ""} onChange={(event) => updateProfile({ phone: event.currentTarget.value || null })} /></label>
-          <MaskedInput label="CEP" mask="postalCode" value={profile.address.postalCode} maxLength={9} onValueChange={(value) => updateAddress("postalCode", value)} />
+          <CepField value={profile.address.postalCode} onValueChange={(value) => updateAddress("postalCode", value)} onAddressResolved={applyCep} />
           <label className="ui-field"><span>Logradouro</span><input className="ui-input" value={profile.address.street ?? ""} onChange={(event) => updateAddress("street", event.currentTarget.value)} /></label>
           <label className="ui-field"><span>Número</span><input className="ui-input" value={profile.address.number ?? ""} onChange={(event) => updateAddress("number", event.currentTarget.value)} /></label>
           <label className="ui-field"><span>Complemento</span><input className="ui-input" value={profile.address.complement ?? ""} onChange={(event) => updateAddress("complement", event.currentTarget.value)} /></label>
