@@ -1,4 +1,5 @@
 import type { LegacyImportBatch, LegacyRecordMap, Prisma, PrismaClient } from "@prisma/client";
+import { isDeepStrictEqual } from "node:util";
 
 import { withTenantRls } from "../../database/rls.js";
 import { normalizeLegacySourceKey, type PersistLegacyDictionaryEntry } from "./dictionaries/index.js";
@@ -159,7 +160,7 @@ export class PrismaLegacyImportRepository implements LegacyImportRepository {
           },
         },
       });
-      if (existing && JSON.stringify(existing.payload) !== JSON.stringify(payload)) {
+      if (existing && !isDeepStrictEqual(existing.payload, payload)) {
         throw new LegacyImportError("invalid_legacy_import_input", "dictionary_version_is_immutable");
       }
       const historical =
