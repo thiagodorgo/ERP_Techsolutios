@@ -209,4 +209,65 @@ if (!connectionString) {
     )) as Array<{ code: string; vehicle_class: string }>;
     assert.deepEqual(spots, [{ code: "A-01", vehicle_class: "TRUCK" }, { code: "A-02", vehicle_class: "ANY" }]);
   });
+
+  test(`${YARD_CLASS_MIGRATION}: papel sem bypass falha fechado em vez de converter zero linhas`, async () => {
+    const db = await getPrisma();
+    const slug = `leg-yc-rls-${randomUUID().replaceAll("-", "").slice(0, 10)}`;
+    const tenants = (await db.$queryRawUnsafe(
+      `INSERT INTO tenants (name, slug) VALUES ($1, $1) RETURNING id`,
+      slug,
+    )) as Array<{ id: string }>;
+    const tenantId = tenants[0]!.id;
+
+    const yards = (await db.$queryRawUnsafe(
+      `INSERT INTO yards (tenant_id, name, address) VALUES ($1::uuid, 'Pátio drill RLS', 'Rua Y') RETURNING id`,
+      tenantId,
+    )) as Array<{ id: string }>;
+    const yardId = yards[0]!.id;
+    const areas = (await db.$queryRawUnsafe(
+      `INSERT INTO yard_areas (tenant_id, yard_id, kind, name, vehicle_class) VALUES ($1::uuid, $2::uuid, 'BLOCK', 'Quadra RLS', 'HEAVY') RETURNING id`,
+      tenantId,
+      yardId,
+    )) as Array<{ id: string }>;
+    const areaId = areas[0]!.id;
+    await db.$executeRawUnsafe(
+      `INSERT INTO yard_spots (tenant_id, area_id, code, vehicle_class) VALUES ($1::uuid, $2::uuid, 'RLS-01', 'HEAVY')`,
+      tenantId,
+      areaId,
+    );
+
+    const role = await createEphemeralRole(db, connectionString!);
+    try {
+      const posture = (await role.client.$queryRawUnsafe(
+        `SELECT rolsuper, rolbypassrls FROM pg_roles WHERE rolname = current_user`,
+      )) as Array<{ rolsuper: boolean; rolbypassrls: boolean }>;
+      assert.deepEqual(posture, [{ rolsuper: false, rolbypassrls: false }]);
+
+      const statements = yardClassStatements();
+      await assert.rejects(
+        role.client.$transaction(statements.map((statement: string) => role.client.$executeRawUnsafe(statement))),
+        /42501|row-level security|row_security|segurança no nível de linha/i,
+        "a migração deve abortar quando FORCE RLS impedir visão global",
+      );
+
+      const unchanged = (await db.$queryRawUnsafe(
+        `SELECT
+           (SELECT vehicle_class FROM yard_areas WHERE id = $1::uuid) AS area_class,
+           (SELECT vehicle_class FROM yard_spots WHERE area_id = $1::uuid AND code = 'RLS-01') AS spot_class`,
+        areaId,
+      )) as Array<{ area_class: string; spot_class: string }>;
+      assert.deepEqual(unchanged, [{ area_class: "HEAVY", spot_class: "HEAVY" }]);
+
+      await db.$transaction(statements.map((statement: string) => db.$executeRawUnsafe(statement)));
+      const converted = (await db.$queryRawUnsafe(
+        `SELECT
+           (SELECT vehicle_class FROM yard_areas WHERE id = $1::uuid) AS area_class,
+           (SELECT vehicle_class FROM yard_spots WHERE area_id = $1::uuid AND code = 'RLS-01') AS spot_class`,
+        areaId,
+      )) as Array<{ area_class: string; spot_class: string }>;
+      assert.deepEqual(converted, [{ area_class: "TRUCK", spot_class: "TRUCK" }]);
+    } finally {
+      await role.drop();
+    }
+  });
 }

@@ -6,6 +6,7 @@ import { renderToString } from "react-dom/server";
 import { MemoryRouter } from "react-router-dom";
 
 import { OccupancyMap } from "../src/modules/patios/processes/components/OccupancyMap";
+import { adaptYardAreaResponse, adaptYardSpotResponse } from "../src/modules/patios/yards/yards.adapter";
 import type { ProcessListItem } from "../src/modules/patios/processes/processes.types";
 import type { YardSpotItem } from "../src/modules/patios/yards/yards.types";
 
@@ -101,4 +102,18 @@ test("mapa: 'Editar' vaga (config + bloqueio Livre⇄Bloqueada) aparece SÓ com 
   // Sem yard:update: nenhuma ação de editar/bloquear vaga.
   const withoutEdit = renderMap(false, false);
   assert.doesNotMatch(withoutEdit, /Editar a vaga/);
+});
+
+test("B-LEG-M12-06: adapter preserva CAR/TRUCK e os rótulos do domínio único de vaga/entrada", () => {
+  const area = adaptYardAreaResponse({
+    data: { id: "area-car", yardId: "yard-1", kind: "BLOCK", name: "Quadra A", vehicleClass: "CAR" },
+  });
+  const spot = adaptYardSpotResponse({
+    data: { id: "spot-truck", areaId: "area-car", code: "A-01", vehicleClass: "TRUCK", status: "FREE" },
+  });
+
+  assert.equal(area?.vehicleClass, "CAR");
+  assert.equal(area?.vehicleClassLabel, "Automóvel");
+  assert.equal(spot?.vehicleClass, "TRUCK");
+  assert.equal(spot?.vehicleClassLabel, "Caminhão / Pesado");
 });
