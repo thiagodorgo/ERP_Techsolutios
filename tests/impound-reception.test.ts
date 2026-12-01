@@ -10,7 +10,9 @@ import {
   getMemoryImpoundRepositoryForTests,
   resetImpoundRuntimeForTests,
 } from "../src/modules/impound/impound.service.js";
+import type { PhotoPosition } from "../src/modules/impound/impound.intake.types.js";
 import { ImpoundError, type ImpoundActorContext } from "../src/modules/impound/impound.types.js";
+import { seedInspectionPhoto } from "./helpers/impound-photo-seed.js";
 
 // PR-06 — I3 REAL (F2): a guarda RECEPTION→ACTIVE_CUSTODY lê a VISTORIA de recepção REAL (dados mínimos +
 // completed_at + todos os conjuntos obrigatórios do PERFIL com ≥1 foto), NÃO um flag do cliente.
@@ -40,16 +42,17 @@ const MINIMUM_DATA = {
 };
 
 // Cria o processo, configura os conjuntos obrigatórios do perfil e o leva a RECEPÇÃO.
-async function openReception(service: ReturnType<typeof setup>, a: ImpoundActorContext, requiredSets: readonly string[]) {
+async function openReception(service: ReturnType<typeof setup>, a: ImpoundActorContext, requiredSets: readonly PhotoPosition[]) {
   const process = await service.create(a, { profile_id: randomUUID(), origin_authority: "Órgão X", vehicle_plate: "ABC1D23" });
   getMemoryImpoundRepositoryForTests().setProfileRequiredSetsForTests(a.tenantId, process.profileId, [...requiredSets]);
   await service.transition(a, process.id, { to: "RECEPTION" });
   return process;
 }
 
-async function uploadSets(service: ReturnType<typeof setup>, a: ImpoundActorContext, processId: string, sets: readonly string[]) {
+async function uploadSets(service: ReturnType<typeof setup>, a: ImpoundActorContext, processId: string, sets: readonly PhotoPosition[]) {
+  void service;
   for (const set of sets) {
-    await service.addInspectionPhoto(a, processId, { set, file_url: `https://patio.example/${set}.jpg` });
+    await seedInspectionPhoto(a, processId, set);
   }
 }
 
