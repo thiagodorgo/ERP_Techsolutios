@@ -486,6 +486,8 @@ jobs:
           SUITES="$SUITES tests/leg-m11-02-reconciliation-db.test.ts"
           SUITES="$SUITES tests/leg-m11-02-migration-drill-db.test.ts"
           SUITES="$SUITES tests/b-leg-m11-03-migration-drill-db.test.ts"
+          # B-LEG-M03-01 — catálogo fixo: migração aditiva/transacional, perfis globais e concessões exatas.
+          SUITES="$SUITES tests/b-leg-m03-01-migration-drill-db.test.ts"
           node --test --import tsx $SUITES 2>&1 | tee postgres-subset.tap
 
       - name: Route HC1b latency suite alone
