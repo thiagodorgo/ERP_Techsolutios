@@ -336,6 +336,9 @@
   "GET /api/v1/legacy-archive/records/:recordId/attachments/:attachmentId/file": {
     "classe": "NAO-ALCANCADA"
   },
+  "GET /api/v1/legacy-import/issues": {
+    "classe": "NAO-ALCANCADA"
+  },
   "GET /api/v1/maintenance-orders": {
     "classe": "SEM-DADO-DE-OS"
   },
