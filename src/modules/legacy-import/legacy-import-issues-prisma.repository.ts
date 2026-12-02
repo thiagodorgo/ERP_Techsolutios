@@ -6,7 +6,11 @@ import type {
   LegacyImportIssueRepository,
   ResolveLegacyImportIssueInput,
 } from "./legacy-import-issues.repository.js";
-import { LegacyImportIssueRepositoryError } from "./legacy-import-issues.repository.js";
+import {
+  assertLegacyImportIssueDecision,
+  LegacyImportIssueRepositoryError,
+} from "./legacy-import-issues.repository.js";
+import type { LegacyImportIssueCode } from "./legacy-import-issues.types.js";
 
 export class PrismaLegacyImportIssueRepository implements LegacyImportIssueRepository {
   constructor(private readonly client: PrismaClient) {}
@@ -34,6 +38,7 @@ export class PrismaLegacyImportIssueRepository implements LegacyImportIssueRepos
       const current = await tx.legacyImportIssue.findFirst({ where: { tenant_id: tenantId, id: issueId } });
       if (!current) throw new LegacyImportIssueRepositoryError("issue_not_found");
       if (current.state !== "open") throw new LegacyImportIssueRepositoryError("issue_already_decided");
+      assertLegacyImportIssueDecision(current.issue_code as LegacyImportIssueCode, input.state);
       const resolvedAt = new Date();
       const changed = await tx.legacyImportIssue.updateMany({
         where: { tenant_id: tenantId, id: issueId, state: "open" },

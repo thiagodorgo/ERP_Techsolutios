@@ -29,6 +29,7 @@ test("B-LEG-M14-06 banco: dez códigos, decisão completa e concessão mínima f
   assert.match(migration, /"state" <> 'open' AND "resolution_note" IS NOT NULL/);
   assert.match(migration, /"resolved_by" IS NOT NULL AND "resolved_at" IS NOT NULL/);
   assert.match(migration, /"issue_code" <> 'MONEY_UNEXPLAINED' OR "severity" = 'blocking'/);
+  assert.match(migration, /"issue_code" <> 'MONEY_UNEXPLAINED' OR "state" <> 'accepted'/);
   assert.match(migration, /p\.key IN \('legacy_import:read', 'legacy_import:read_holds'\) AND r\.key IN \('tenant_admin', 'finance'\)/);
   assert.match(migration, /p\.key = 'legacy_import:hold_resolve' AND r\.key = 'tenant_admin'/);
 });

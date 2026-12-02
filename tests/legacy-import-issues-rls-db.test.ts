@@ -23,8 +23,10 @@ if (!connectionString) {
   after(async () => {
     if (!harnessPromise) return;
     const h = await harnessPromise;
+    await h.admin.auditLog.deleteMany({ where: { tenant_id: { in: h.tenantIds } } });
     await h.admin.legacyImportIssue.deleteMany({ where: { tenant_id: { in: h.tenantIds } } });
     await h.admin.legacyImportBatch.deleteMany({ where: { tenant_id: { in: h.tenantIds } } });
+    await h.admin.user.deleteMany({ where: { tenant_id: { in: h.tenantIds } } });
     await h.admin.tenant.deleteMany({ where: { id: { in: h.tenantIds } } });
     await h.role.drop();
     await h.admin.$disconnect();
@@ -93,6 +95,78 @@ if (!connectionString) {
     );
     const untouched = await h.admin.legacyImportIssue.findFirstOrThrow({ where: { id: issueB.id } });
     assert.equal(untouched.state, "open");
+  });
+
+  test("B-LEG-M14-06 C2/C4: decisão Prisma audita e dinheiro não explicado não pode ser aceito", async () => {
+    const h = await harness();
+    const tenantId = h.tenantIds[0]!;
+    const suffix = randomUUID().replaceAll("-", "").slice(0, 10);
+    const actor = await h.admin.user.create({
+      data: {
+        tenant_id: tenantId,
+        name: `Gestor sintético ${suffix}`,
+        email: `legacy-import-issue-${suffix}@example.invalid`,
+      },
+    });
+    const batch = await h.admin.legacyImportBatch.create({ data: {
+      tenant_id: tenantId,
+      source_snapshot: `synthetic-decision-${suffix}`,
+      extractor_version: "v1",
+      transformer_version: "v1",
+      scope: "archive",
+    }});
+    const reviewIssue = await h.admin.legacyImportIssue.create({ data: {
+      tenant_id: tenantId,
+      import_batch_id: batch.id,
+      source_table: "veiculos",
+      source_key_ref: `review-${suffix}`,
+      issue_code: "DATE_IMPOSSIBLE",
+      severity: "review",
+      state: "open",
+      reason: "synthetic",
+    }});
+    const moneyIssue = await h.admin.legacyImportIssue.create({ data: {
+      tenant_id: tenantId,
+      import_batch_id: batch.id,
+      source_table: "contas",
+      source_key_ref: `money-${suffix}`,
+      issue_code: "MONEY_UNEXPLAINED",
+      severity: "blocking",
+      state: "open",
+      reason: "synthetic",
+    }});
+    const repository = new PrismaLegacyImportIssueRepository(h.role.client as PrismaClient);
+
+    const resolved = await repository.resolveIssue(tenantId, reviewIssue.id, {
+      state: "resolved",
+      resolutionNote: "Conferência sintética autorizada.",
+      actorUserId: actor.id,
+    });
+    assert.equal(resolved.state, "resolved");
+    const audit = await h.admin.auditLog.findFirstOrThrow({
+      where: { tenant_id: tenantId, entity: "legacy_import_issue", entity_id: reviewIssue.id },
+    });
+    assert.equal(audit.actor_user_id, actor.id);
+    assert.deepEqual(audit.metadata, {
+      issue_code: "DATE_IMPOSSIBLE",
+      previous_state: "open",
+      next_state: "resolved",
+    });
+
+    await assert.rejects(
+      repository.resolveIssue(tenantId, moneyIssue.id, {
+        state: "accepted",
+        resolutionNote: "Diferença financeira não resolvida.",
+        actorUserId: actor.id,
+      }),
+      (error: unknown) => error instanceof Error
+        && "reason" in error
+        && error.reason === "money_unexplained_cannot_be_accepted",
+    );
+    const stillBlocking = await h.admin.legacyImportIssue.findFirstOrThrow({ where: { id: moneyIssue.id } });
+    assert.equal(stillBlocking.state, "open");
+    assert.equal(await repository.countOpenBlockingIssues(tenantId, batch.id), 1);
+    assert.equal(await h.admin.auditLog.count({ where: { entity_id: moneyIssue.id } }), 0);
   });
 
   async function bootstrap() {

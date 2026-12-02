@@ -27,6 +27,9 @@ CREATE TABLE "legacy_import_issues" (
   CONSTRAINT "legacy_import_issues_money_blocking_check" CHECK (
     "issue_code" <> 'MONEY_UNEXPLAINED' OR "severity" = 'blocking'
   ),
+  CONSTRAINT "legacy_import_issues_money_not_accepted_check" CHECK (
+    "issue_code" <> 'MONEY_UNEXPLAINED' OR "state" <> 'accepted'
+  ),
   CONSTRAINT "legacy_import_issues_state_check" CHECK ("state" IN ('open', 'resolved', 'accepted', 'promoted')),
   CONSTRAINT "legacy_import_issues_resolution_check" CHECK (
     ("state" = 'open' AND "resolution_note" IS NULL AND "resolved_by" IS NULL AND "resolved_at" IS NULL)
