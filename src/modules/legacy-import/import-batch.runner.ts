@@ -66,12 +66,29 @@ export class LegacyImportBatchRunner {
       batch = committed.batch;
     }
 
+    await this.projectDepartmentTeams(input, batch.id);
+
     return this.repository.resumeBatch(input.tenantId, batch.id, {
       ...input,
       checkpoint: { nextTableIndex: input.tables.length, complete: true },
       counters,
       state: "done",
       finishedAt: new Date(),
+    });
+  }
+
+  private async projectDepartmentTeams(input: RunLegacyImportInput, importBatchId: string): Promise<void> {
+    if (!this.repository.projectDepartmentTeams) return;
+    const departments = input.tables.find((table) => table.name.toLowerCase() === "departamentos");
+    if (!departments) return;
+    const users = input.tables.find((table) => table.name.toLowerCase() === "usuarios");
+
+    await this.repository.projectDepartmentTeams(input.tenantId, {
+      sourceSystem: input.sourceSystem,
+      importBatchId,
+      actorUserId: input.actorUserId,
+      departmentRows: departments.rows,
+      userRows: users?.rows ?? [],
     });
   }
 

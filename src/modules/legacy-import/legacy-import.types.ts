@@ -84,6 +84,14 @@ export type CommitLegacyImportTableInput = LegacyImportBatchIdentity & {
   readonly actorUserId?: string | null;
 };
 
+export type ProjectLegacyDepartmentTeamsInput = {
+  readonly sourceSystem: string;
+  readonly importBatchId: string;
+  readonly actorUserId?: string | null;
+  readonly departmentRows: readonly Readonly<Record<string, unknown>>[];
+  readonly userRows: readonly Readonly<Record<string, unknown>>[];
+};
+
 export interface LegacyImportRepository {
   createBatch(tenantId: string, input: CreateLegacyImportBatchInput): Promise<LegacyImportBatch>;
   findBatch(tenantId: string, batchId: string): Promise<LegacyImportBatch | null>;
@@ -99,6 +107,8 @@ export interface LegacyImportRepository {
     tenantId: string,
     input: CommitLegacyImportTableInput,
   ): Promise<{ readonly batch: LegacyImportBatch; readonly records: readonly HistoricalRecord[] }>;
+  /** Projeção vertical opcional; o repositório Prisma a implementa no caminho real. */
+  projectDepartmentTeams?(tenantId: string, input: ProjectLegacyDepartmentTeamsInput): Promise<void>;
 }
 export class LegacyImportError extends Error {
   constructor(

@@ -56,6 +56,31 @@ test("B-LEG-M14-05 C5/parada: coluna empresa exige versão aprovada do de-para D
   assert.equal(repository.commits.length, 0);
 });
 
+test("B-LEG-M12-09: runner de produção projeta departamentos e usuários depois de arquivar as tabelas", async () => {
+  const repository = new MemoryRepository();
+  const runner = new LegacyImportBatchRunner(repository);
+  const input = syntheticInput();
+
+  await runner.run({
+    ...input,
+    columns: [
+      ...input.columns,
+      { table: "departamentos", column: "dt_id", action: "archive" as const },
+      { table: "departamentos", column: "dt_descricao", action: "archive" as const },
+      { table: "usuarios", column: "us_id", action: "archive" as const },
+      { table: "usuarios", column: "us_id_depto", action: "archive" as const },
+    ],
+    tables: [
+      { name: "departamentos", expectedRows: 1, keyColumns: ["dt_id"], rows: [{ dt_id: "7", dt_descricao: "Administrativo" }] },
+      { name: "usuarios", expectedRows: 1, keyColumns: ["us_id"], rows: [{ us_id: "41", us_id_depto: "7" }] },
+    ],
+  });
+
+  assert.equal(repository.departmentProjectionCalls.length, 1);
+  assert.deepEqual(repository.departmentProjectionCalls[0]?.departmentRows, [{ dt_id: "7", dt_descricao: "Administrativo" }]);
+  assert.deepEqual(repository.departmentProjectionCalls[0]?.userRows, [{ us_id: "41", us_id_depto: "7" }]);
+});
+
 test("B-LEG-M14-05 permissão: papel de organização e plataforma sem chave recebem 403", () => {
   const service = new LegacyImportService(new LegacyImportBatchRunner(new MemoryRepository()));
   const input = syntheticInput();
@@ -116,6 +141,7 @@ class MemoryRepository implements LegacyImportRepository {
   failOnTable?: string;
   readonly records = new Map<string, HistoricalRecord>();
   readonly commits: string[] = [];
+  readonly departmentProjectionCalls: Array<{ departmentRows: readonly Record<string, unknown>[]; userRows: readonly Record<string, unknown>[] }> = [];
 
   async createBatch(_tenantId: string, input: CreateLegacyImportBatchInput): Promise<LegacyImportBatch> {
     this.batch = batch(input);
@@ -128,6 +154,12 @@ class MemoryRepository implements LegacyImportRepository {
   }
   async putRecordMap(_tenantId: string, _input: PutLegacyRecordMapInput): Promise<LegacyRecordMap> { throw new Error("not_used"); }
   async listRecordMapsBySource(): Promise<readonly LegacyRecordMap[]> { return []; }
+  async projectDepartmentTeams(
+    _tenantId: string,
+    input: { departmentRows: readonly Record<string, unknown>[]; userRows: readonly Record<string, unknown>[] },
+  ): Promise<void> {
+    this.departmentProjectionCalls.push(input);
+  }
   async commitTable(_tenantId: string, input: CommitLegacyImportTableInput) {
     if (this.failOnTable === input.table) throw new Error("synthetic_interruption");
     this.commits.push(input.table);

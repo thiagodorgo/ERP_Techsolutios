@@ -55,6 +55,10 @@ export function filterTeams(items: readonly Team[], filters: TeamsFilters): Team
   });
 }
 
+export function filterUsersWithoutTeam(users: readonly TenantUser[]): TenantUser[] {
+  return users.filter((user) => (user.teams?.length ?? 0) === 0);
+}
+
 export function validateTeam(input: TeamCreatePayload): TeamFieldError[] {
   const errors: TeamFieldError[] = [];
 
