@@ -19,7 +19,7 @@ test("B-LEG-M14-05 C7: decimal vira centavos exatos sem ponto flutuante", () => 
 test("B-LEG-M14-05: sanitiza credencial/base64, preserva o dia e produz hash determinístico", () => {
   const plan = {
     sourceSystem: "legacy-synthetic",
-    table: "synthetic",
+    table: "bloqueios",
     keyColumns: ["id"],
     businessDateColumn: "date",
     columns: [
@@ -41,6 +41,7 @@ test("B-LEG-M14-05: sanitiza credencial/base64, preserva o dia e produz hash det
   assert.equal("empty" in first.record.payload, false);
   assert.deepEqual(first.record.attachments, [{ sourceColumn: "photo", kind: "legacy_base64", status: "pending_ingestion" }]);
   assert.equal(first.record.integritySha256, second.record.integritySha256);
+  assert.equal(first.record.payloadSchemaVersion, "bloqueios@1");
 });
 
 test("B-LEG-M14-05 parada: data impossível não recebe regra inventada enquanto D-M14-03 está aberta", () => {
