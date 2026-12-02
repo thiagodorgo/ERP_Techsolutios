@@ -5,7 +5,7 @@
 // Este módulo precisa continuar folha: o guard de inicialização do catálogo impede que imports
 // alcancem configuração de runtime antes de as suítes -db escolherem o adaptador Prisma. A paridade desta lista
 // com o registro de telas é conferida por tests/b-leg-m11-03-screen-access.test.ts.
-const TENANT_SCREEN_PERMISSION_KEYS = [
+const TENANT_SCREEN_PERMISSION_KEYS: readonly `screen:${string}`[] = [
   "screen:tenant.dashboard",
   "screen:tenant.checklists",
   "screen:tenant.settings",
@@ -82,7 +82,7 @@ const TENANT_SCREEN_PERMISSION_KEYS = [
   "screen:tenant.checklistEditor",
   "screen:operations.workOrderCreate",
   "screen:operations.workOrderDetail",
-] as const;
+];
 
 export const LEGACY_ACCESS_PERMISSION_KEYS = [
   "auction:manage",
