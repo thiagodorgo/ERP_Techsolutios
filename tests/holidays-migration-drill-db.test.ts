@@ -15,7 +15,8 @@ import { createEphemeralRole } from "./helpers/auth-identity-fixture.js";
 // B-LEG-M12-02 (M12 §"Feriados") — drill das migrações aditivas do cadastro de feriados, contra o
 // banco aplicado:
 //   20261202000000_add_holiday_dates            → tabela + RLS FORCE + índices parciais de unicidade + FK;
-//   20261202010000_grant_holiday_permissions    → holidays:read/manage provisionadas no banco.
+//   20261202010000_grant_holiday_permissions    → holidays:read/manage provisionadas no banco;
+//   20261202020000_grant_holiday_screen         → screen:registry.holidays provisionada no banco (tela).
 // Padrão: tests/patio-diaria-suspensao-migration-drill-db.test.ts (tabela/RLS) e
 //         tests/b-san3-12a-permissions-migration-drill-db.test.ts (grant/idempotência).
 // -----------------------------------------------------------------------------------------------
@@ -28,6 +29,9 @@ const TABLE = "holiday_dates";
 const KEYS = ["holidays:read", "holidays:manage"] as const;
 const READ_ROLES = ["super_admin", "tenant_admin", "manager", "operator", "field_dispatcher", "technician", "field_technician", "viewer", "auditor", "finance"] as const;
 const MANAGE_ROLES = ["super_admin", "tenant_admin", "manager", "finance"] as const;
+const SCREEN_MIGRATION = "20261202020000_grant_holiday_screen";
+const SCREEN_KEY = "screen:registry.holidays";
+const SCREEN_ROLES = ["super_admin", "tenant_admin", "legacy_consultation", "legacy_management_consultation", "legacy_yard_operator", "legacy_release_operator", "legacy_yard_supervisor", "legacy_unit_manager", "legacy_unit_authority_manager", "legacy_finance"] as const;
 
 let prismaPromise: Promise<PrismaClient> | undefined;
 
@@ -61,6 +65,32 @@ async function grants(): Promise<Record<string, string[]>> {
   const out: Record<string, string[]> = {};
   for (const row of rows) (out[row.role] ??= []).push(row.permission);
   return out;
+}
+
+const screenGrantSql = () => readFileSync(path.join(ROOT, "prisma", "migrations", SCREEN_MIGRATION, "migration.sql"), "utf8").replace(/\r\n/g, "\n");
+
+function screenGrantBodyStatements(): string[] {
+  return screenGrantSql()
+    .split("\n")
+    .filter((line) => !line.trimStart().startsWith("--"))
+    .join("\n")
+    .split(/;\s*\n/)
+    .map((s) => s.replace(/;\s*$/, "").trim())
+    .filter((s) => s && !/^(BEGIN|COMMIT)$/i.test(s));
+}
+
+async function screenGrants(): Promise<string[]> {
+  const db = await getPrisma();
+  const rows = (await db.$queryRawUnsafe(
+    `SELECT r.key AS role
+       FROM role_permissions rp
+       JOIN roles r ON r.id = rp.role_id
+       JOIN permissions p ON p.id = rp.permission_id
+      WHERE p.key = $1
+      ORDER BY 1`,
+    SCREEN_KEY,
+  )) as Array<{ role: string }>;
+  return rows.map((row) => row.role);
 }
 
 if (!connectionString) {
@@ -156,6 +186,32 @@ if (!connectionString) {
     )) as Array<{ p: number; rp: number }>;
     const statements = grantBodyStatements();
     assert.ok(statements.length >= 3, `corpo da migração lido: ${statements.length} sentença(s)`);
+    await db.$transaction(statements.map((statement: string) => db.$executeRawUnsafe(statement)));
+    const afterRows = (await db.$queryRawUnsafe(
+      `SELECT (SELECT count(*) FROM permissions)::int AS p, (SELECT count(*) FROM role_permissions)::int AS rp`,
+    )) as Array<{ p: number; rp: number }>;
+    assert.deepEqual(afterRows, before, "reaplicar o corpo é idempotente");
+  });
+
+  test(`${SCREEN_MIGRATION}: a chave existe e os grants batem com o catálogo`, async () => {
+    const db = await getPrisma();
+    const count = (await db.$queryRawUnsafe(
+      `SELECT count(*)::int AS n FROM permissions WHERE key = $1`,
+      SCREEN_KEY,
+    )) as Array<{ n: number }>;
+    assert.equal(count[0]!.n, 1, "screen:registry.holidays existe no banco");
+
+    const roles = (await screenGrants()).slice().sort();
+    assert.deepEqual(roles, [...SCREEN_ROLES].slice().sort(), "distribuição de screen:registry.holidays");
+  });
+
+  test(`${SCREEN_MIGRATION}: reaplicar o corpo não duplica nenhuma linha (idempotente)`, async () => {
+    const db = await getPrisma();
+    const before = (await db.$queryRawUnsafe(
+      `SELECT (SELECT count(*) FROM permissions)::int AS p, (SELECT count(*) FROM role_permissions)::int AS rp`,
+    )) as Array<{ p: number; rp: number }>;
+    const statements = screenGrantBodyStatements();
+    assert.ok(statements.length >= 2, `corpo da migração lido: ${statements.length} sentença(s)`);
     await db.$transaction(statements.map((statement: string) => db.$executeRawUnsafe(statement)));
     const afterRows = (await db.$queryRawUnsafe(
       `SELECT (SELECT count(*) FROM permissions)::int AS p, (SELECT count(*) FROM role_permissions)::int AS rp`,
