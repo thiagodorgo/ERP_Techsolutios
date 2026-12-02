@@ -26,6 +26,7 @@ if (!connectionString) {
     if (!harnessPromise) return;
     const h = await harnessPromise;
     await h.admin.historicalRecord.deleteMany({ where: { tenant_id: h.tenantA } });
+    await h.admin.legacyRecordMap.deleteMany({ where: { tenant_id: h.tenantA } });
     await h.admin.legacyImportBatch.deleteMany({ where: { tenant_id: h.tenantA } });
     await h.admin.tenant.deleteMany({ where: { id: h.tenantA } });
     await h.role.drop();
@@ -43,6 +44,7 @@ if (!connectionString) {
       sourceSnapshot: "synthetic-db-snapshot",
       extractorVersion: "extractor-v1",
       transformerVersion: "transformer-v1",
+      dictionaryVersion: "dictionary-v1",
       scope: "archive" as const,
       columns,
       tables,

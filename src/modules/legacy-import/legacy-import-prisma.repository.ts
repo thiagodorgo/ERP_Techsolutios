@@ -5,6 +5,7 @@ import { withTenantRls } from "../../database/rls.js";
 import { normalizeLegacySourceKey, type PersistLegacyDictionaryEntry } from "./dictionaries/index.js";
 import {
   LegacyImportError,
+  LEGACY_HISTORICAL_RECORD_TARGET_MODEL,
   type CommitLegacyImportTableInput,
   type CreateLegacyImportBatchInput,
   type LegacyImportRepository,
@@ -275,6 +276,36 @@ export class PrismaLegacyImportRepository implements LegacyImportRepository {
           );
         }
         records.push(saved);
+        for (const map of record.recordMaps) {
+          assertNonBlank(map.sourceTable, "source_table_required", true);
+          assertNonBlank(map.sourceKey, "source_key_required", false);
+          await tx.legacyRecordMap.upsert({
+            where: {
+              tenant_id_source_system_source_table_source_key_target_model_target_id: {
+                tenant_id: tenantId,
+                source_system: record.sourceSystem,
+                source_table: map.sourceTable,
+                source_key: map.sourceKey,
+                target_model: LEGACY_HISTORICAL_RECORD_TARGET_MODEL,
+                target_id: saved.id,
+              },
+            },
+            create: {
+              tenant_id: tenantId,
+              source_system: record.sourceSystem,
+              source_table: map.sourceTable,
+              source_key: map.sourceKey,
+              source_key_normalized: normalizeLegacySourceKey(map.sourceKey),
+              target_model: LEGACY_HISTORICAL_RECORD_TARGET_MODEL,
+              target_id: saved.id,
+              relation_type: map.relationType,
+              import_batch_id: input.batchId,
+              created_by: input.actorUserId ?? null,
+              updated_by: input.actorUserId ?? null,
+            },
+            update: {},
+          });
+        }
         for (const attachment of record.attachments) {
           const existing = await tx.historicalAttachment.findFirst({
             where: {
@@ -316,6 +347,17 @@ export class PrismaLegacyImportRepository implements LegacyImportRepository {
         },
       });
       return { batch: updated, records };
+    });
+  }
+
+  listTenantBranchIds(tenantId: string, branchIds: readonly string[]): Promise<readonly string[]> {
+    if (branchIds.length === 0) return Promise.resolve([]);
+    return withTenantRls(this.client, tenantId, async (tx) => {
+      const rows = await tx.branch.findMany({
+        where: { tenant_id: tenantId, id: { in: [...branchIds] } },
+        select: { id: true },
+      });
+      return rows.map((row) => row.id);
     });
   }
 

@@ -68,7 +68,12 @@ export type LegacyHistoricalRecordInput = {
   readonly sourceTable: string;
   readonly sourceKey: string;
   readonly recordClass: "historical" | "structure_only";
-  readonly periodState: "historical";
+  /**
+   * `historical`: período encerrado no sistema antigo. `undetermined`: a data de negócio é impossível
+   * (D-M14-03): fica nula, o original segue no payload e a linha conta como pendência (`rows_held`).
+   */
+  readonly periodState: "historical" | "undetermined";
+  /** Filial dentro da organização do lote (D-M02-7); o banco exige que pertença à mesma organização. */
   readonly branchId?: string | null;
   readonly businessDate: Date | null;
   readonly payload: Readonly<Record<string, unknown>>;
@@ -79,7 +84,20 @@ export type LegacyHistoricalRecordInput = {
     readonly kind: "legacy_base64";
     readonly status: "pending_ingestion";
   }[];
+  /**
+   * Destino `record_map` do censo: cada valor de coluna de correspondência vira uma linha de
+   * `LegacyRecordMap` (origem `<tabela>.<coluna>` + valor exato) apontando para o `HistoricalRecord`.
+   */
+  readonly recordMaps: readonly LegacyHistoricalRecordMapInput[];
 };
+
+export type LegacyHistoricalRecordMapInput = {
+  readonly sourceTable: string;
+  readonly sourceKey: string;
+  readonly relationType: LegacyMapRelation;
+};
+
+export const LEGACY_HISTORICAL_RECORD_TARGET_MODEL = "HistoricalRecord";
 
 export type CommitLegacyImportTableInput = LegacyImportBatchIdentity & {
   readonly batchId: string;
@@ -110,6 +128,8 @@ export interface LegacyImportRepository {
     tenantId: string,
     input: CommitLegacyImportTableInput,
   ): Promise<{ readonly batch: LegacyImportBatch; readonly records: readonly HistoricalRecord[] }>;
+  /** Devolve, dentre `branchIds`, só os que são filiais da organização `tenantId` (RLS + filtro explícito). */
+  listTenantBranchIds(tenantId: string, branchIds: readonly string[]): Promise<readonly string[]>;
   listRecordMapsByNormalizedSource(
     tenantId: string,
     sourceSystem: string,

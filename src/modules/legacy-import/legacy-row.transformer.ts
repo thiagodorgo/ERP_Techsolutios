@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 
-import type { LegacyHistoricalRecordInput } from "./legacy-import.types.js";
+import type { LegacyHistoricalRecordInput, LegacyHistoricalRecordMapInput } from "./legacy-import.types.js";
 import type { LegacyColumnPlan } from "./legacy-column-plan.js";
 import { isLegacyArchiveSourceTable, payloadSchemaVersion as archivePayloadSchemaVersion } from "../legacy-archive/legacy-archive.types.js";
 
@@ -35,6 +35,8 @@ export function transformLegacyRow(plan: LegacyTableTransform, row: LegacySource
   const moneyTransfers: Record<string, string | null> = {};
   const attachments: LegacyHistoricalRecordInput["attachments"][number][] = [];
   const issues: LegacyImportIssueCode[] = [];
+  const recordMaps: LegacyHistoricalRecordMapInput[] = [];
+  const singleKeyColumn = plan.keyColumns.length === 1 ? plan.keyColumns[0] : undefined;
   for (const column of plan.columns) {
     const value = row[column.column];
     switch (column.destination) {
@@ -53,6 +55,21 @@ export function transformLegacyRow(plan: LegacyTableTransform, row: LegacySource
         moneyTransfers[column.itemId] = decimalToCents(value, column.itemId);
         payload[column.column] = moneyTransfers[column.itemId];
         break;
+      case "record_map":
+        // Correspondência velho → novo: o valor exato (sem normalizar) vira origem do LegacyRecordMap;
+        // o payload também o preserva, para o arquivo continuar íntegro sem o mapa.
+        payload[column.column] = jsonValue(value, column.itemId);
+        if (value !== null && value !== undefined && String(value).length > 0) {
+          const sourceKey = String(jsonValue(value, column.itemId));
+          if (sourceKey.length > LEGACY_RECORD_MAP_KEY_MAX) throw new Error(`legacy_record_map_key_too_long:${column.itemId}`);
+          if (sourceKey.trim().length === 0) throw new Error(`legacy_record_map_key_blank:${column.itemId}`);
+          recordMaps.push({
+            sourceTable: column.itemId,
+            sourceKey,
+            relationType: column.column === singleKeyColumn ? "1:1" : "1:N",
+          });
+        }
+        break;
       default:
         payload[column.column] = jsonValue(value, column.itemId);
     }
@@ -70,17 +87,21 @@ export function transformLegacyRow(plan: LegacyTableTransform, row: LegacySource
       sourceTable: plan.table,
       sourceKey,
       recordClass: "historical",
-      periodState: "historical",
+      periodState: businessDate.issue === null ? "historical" : "undetermined",
       businessDate: businessDate.date,
       payload,
       payloadSchemaVersion: schemaVersionFor(plan.table),
       integritySha256: createHash("sha256").update(canonical, "utf8").digest("hex"),
       attachments,
+      recordMaps,
     },
     moneyTransfers,
     issues,
   };
 }
+
+/** Teto de `legacy_record_maps.source_key` (CHECK 1..512). */
+const LEGACY_RECORD_MAP_KEY_MAX = 512;
 
 function schemaVersionFor(table: string): string {
   if (!isLegacyArchiveSourceTable(table)) throw new Error(`legacy_table_unknown:${table}`);
