@@ -36,6 +36,28 @@ test("contrato FAQ: leitura ampla (faq:read) e escrita só faq:manage (403 para 
   });
 });
 
+test("contrato FAQ: tenant_id forjado no corpo é ignorado; o tenant vem do ator", async () => {
+  await withApi(async (baseUrl) => {
+    const created = await requestJson(baseUrl, "/api/v1/faq", {
+      method: "POST",
+      headers: MANAGER,
+      body: { topic: "Escopo", subject: "Tenant do ator", answer: "Servidor decide.", tenant_id: "ten_forged" },
+    });
+    assert.equal(created.status, 201);
+    assert.equal(Object.hasOwn(created.body.data, "tenant_id"), false);
+
+    const forgedTenantList = await requestJson(baseUrl, "/api/v1/faq", {
+      headers: { ...MANAGER, "x-tenant-id": "ten_forged" },
+    });
+    assert.equal(forgedTenantList.status, 200);
+    assert.equal(forgedTenantList.body.items.length, 0);
+
+    const actorTenantList = await requestJson(baseUrl, "/api/v1/faq", { headers: MANAGER });
+    assert.equal(actorTenantList.body.items.length, 1);
+    assert.equal(actorTenantList.body.items[0].topic, "Escopo");
+  });
+});
+
 test("contrato Manuais: GET é leitura ampla (faq:read); não há rota de escrita", async () => {
   await withApi(async (baseUrl) => {
     const list = await requestJson(baseUrl, "/api/v1/reference-documents", { headers: VIEWER });

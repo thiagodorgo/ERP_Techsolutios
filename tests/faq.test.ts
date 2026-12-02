@@ -44,25 +44,36 @@ test("topic/subject/answer vazios → 400 required_field", async () => {
   );
 });
 
-test("isolamento: list mostra global + próprios, nunca itens de outro tenant", async () => {
+test("isolamento: três tenants veem global + próprios, nunca itens dos demais", async () => {
   const svc = service();
   const tenantA = actor();
   const tenantB = actor();
+  const tenantC = actor();
   const global = await svc.create(platformActor(), { topic: "Global", subject: "Vale para todas", answer: "Sim", is_global: true });
   await svc.create(tenantA, { topic: "A", subject: "Do A", answer: "1" });
   await svc.create(tenantB, { topic: "B", subject: "Do B", answer: "2" });
+  await svc.create(tenantC, { topic: "C", subject: "Do C", answer: "3" });
 
   const listA = await svc.list(tenantA, {});
   const topicsA = listA.items.map((i) => i.topic);
   assert.ok(topicsA.includes("Global"));
   assert.ok(topicsA.includes("A"));
   assert.ok(!topicsA.includes("B"));
+  assert.ok(!topicsA.includes("C"));
 
   const listB = await svc.list(tenantB, {});
   const topicsB = listB.items.map((i) => i.topic);
   assert.ok(topicsB.includes("Global"));
   assert.ok(topicsB.includes("B"));
   assert.ok(!topicsB.includes("A"));
+  assert.ok(!topicsB.includes("C"));
+
+  const listC = await svc.list(tenantC, {});
+  const topicsC = listC.items.map((i) => i.topic);
+  assert.ok(topicsC.includes("Global"));
+  assert.ok(topicsC.includes("C"));
+  assert.ok(!topicsC.includes("A"));
+  assert.ok(!topicsC.includes("B"));
 
   assert.equal(global.tenantId, null);
 });

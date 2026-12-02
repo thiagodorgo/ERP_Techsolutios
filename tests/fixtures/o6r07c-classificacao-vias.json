@@ -25,7 +25,7 @@
  },
  "MIDDLEWARE /api/v1 · (anônima)": {
   "classe": "MIDDLEWARE",
-  "n": 123
+  "n": 127
  },
  "MIDDLEWARE /api/v1 · moduleGate": {
   "classe": "MIDDLEWARE",
@@ -33,7 +33,7 @@
  },
  "MIDDLEWARE /api/v1 · tenantContextMiddleware": {
   "classe": "MIDDLEWARE",
-  "n": 59
+  "n": 61
  },
  "MIDDLEWARE /api/v1/auth/identity-links · (anônima)": {
   "classe": "MIDDLEWARE",
@@ -356,6 +356,14 @@
   "n": 1
  },
  "ROTA GET /api/v1/expense-reports/:reportId/items/:itemId/receipt/file": {
+  "classe": "LEITURA",
+  "n": 1
+ },
+ "ROTA GET /api/v1/faq": {
+  "classe": "LEITURA",
+  "n": 1
+ },
+ "ROTA GET /api/v1/faq/:faqId": {
   "classe": "LEITURA",
   "n": 1
  },
@@ -923,6 +931,14 @@
   "classe": "LEITURA",
   "n": 1
  },
+ "ROTA GET /api/v1/reference-documents": {
+  "classe": "LEITURA",
+  "n": 1
+ },
+ "ROTA GET /api/v1/reference-documents/:documentId": {
+  "classe": "LEITURA",
+  "n": 1
+ },
  "ROTA GET /api/v1/roles": {
   "classe": "LEITURA",
   "n": 1
@@ -1181,6 +1197,10 @@
  },
  "ROTA PATCH /api/v1/expense-reports/:reportId": {
   "classe": "R",
+  "n": 1
+ },
+ "ROTA PATCH /api/v1/faq/:faqId": {
+  "classe": "SEM-ALCANCE-CAMPO",
   "n": 1
  },
  "ROTA PATCH /api/v1/financial-accounts/:financialAccountId": {
@@ -1521,6 +1541,10 @@
  },
  "ROTA POST /api/v1/expense-reports/:reportId/submit": {
   "classe": "N",
+  "n": 1
+ },
+ "ROTA POST /api/v1/faq": {
+  "classe": "SEM-ALCANCE-CAMPO",
   "n": 1
  },
  "ROTA POST /api/v1/financial-accounts": {
@@ -2181,7 +2205,7 @@
  },
  "ROTEADOR /api/v1": {
   "classe": "ROTEADOR",
-  "n": 64
+  "n": 66
  },
  "ROTEADOR /api/v1/audit-events": {
   "classe": "ROTEADOR",
