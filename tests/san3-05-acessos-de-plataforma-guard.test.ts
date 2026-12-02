@@ -821,6 +821,11 @@ const NOVAS: ReadonlyMap<string, string> = new Map([
     k("L2", "src/modules/mobile/mobile-evidence-prisma.repository.ts", "new PrismaMobileEvidenceRepository(tx)", "PARAMETRO(tx de callback de run)", "×5"),
     "B-EVIDENCIA-INDICE (F2b): os 5 métodos do envoltório `RlsPrismaMobileEvidenceRepository` (findByClientEvidenceId, createAccepted, markFileStored, listByWorkOrder, findByIdForWorkOrder) entregam o repositório ao `tx` do privado `run`, que é `withTenantRls(await this.resolveClient(), tenantId, work)` — o GUC da organização é a 1ª instrução da transação, e todo `where` repete `tenant_id`. O mesmo desenho do anexo de OS. `mobile_evidences` tem FORCE RLS pela migração 20261127000000_add_mobile_evidences; o caso D8 de tests/evidencia-indice-db.test.ts prova a política e o filtro separadamente, sobre uma conexão de superuser que contorna a política.",
   ],
+  // B-LEG-M14-03: a trava NOMINADA da exportação do arquivo, colada da saída do gerador no head do bloco, com o motivo.
+  [
+    k("L1", "src/database/financial-period-lock.ts", "-.acquireNamedLockExclusive", "tx", "RAW-SQL($executeRaw) OPACO", "?", "PARAMETRO(tx)", "×1"),
+    "B-LEG-M14-03: acquireNamedLockExclusive (legacy_archive_export:<approvalId>, uso único da exportação) fica no LAR ÚNICO de pg_advisory — o mesmo arquivo das chaves irmãs acquirePeriodLockExclusive/Shared já congeladas, e o guard de varredura só libera pg_advisory aqui; o tx é o do callback de withTenantRls em PrismaLegacyArchiveReadRepository.recordExport, cujo setter do GUC é a 1ª instrução da transação (src/database/rls.ts); SQL cru sem tabela literal é OPACO por desenho do gerador — não toca tabela FORCE.",
+  ],
 ]);
 
 type GeneratorRun = { readonly status: number | null; readonly stdout: string; readonly stderr: string; readonly keys: string[] };

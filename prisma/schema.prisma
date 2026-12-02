@@ -4937,6 +4937,10 @@ model HistoricalAttachment {
   checksum_sha256      String?
   size_bytes           BigInt?
   status               String
+  // B-LEG-M14-03: prova de verificação (integridade + checagem de conteúdo) gravada pelo bloco 07.
+  // O leitor só entrega quando ambas estão presentes (download só depois da verificação).
+  integrity_verified_at      DateTime? @db.Timestamptz(6)
+  content_check_approved_at  DateTime? @db.Timestamptz(6)
   manifest_ref         String?
   import_batch_id      String?   @db.Uuid
   created_by           String?   @db.Uuid

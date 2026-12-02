@@ -28,13 +28,21 @@ export const PERMISSION_CATALOG = [
   "platform:modules:manage",
   "platform:users:create_admin",
   "platform:health:read",
+  // B-LEG-M14-03 — arquivo consultável do sistema antigo. As chaves futuras de importação/promoção
+  // só entram quando suas funções existirem; estas sete correspondem ao leitor entregue agora.
+  "legacy_archive:read",
+  "legacy_archive:read_financial",
+  "legacy_archive:export",
+  "legacy_archive:read_yard",
+  "legacy_archive:read_people",
+  "legacy_archive:read_access_log",
+  "legacy_archive:read_media",
   // B-LEG-M14-04 — consulta tenant-scoped de lote/mapa no console da plataforma. O prefixo
   // mantém a chave fora de todos os papéis de organização; só os dois perfis de plataforma
   // recebem o catálogo integral, e o banco persiste a concessão de super_admin na migração.
   "platform:legacy-import:read",
-  // B-LEG-M11-02 Q11/Q12 — resumo histórico em Usuários. A rota continua exigindo
-  // users.read e só inclui contas históricas quando esta chave também está presente.
-  "legacy_archive:read",
+  // B-LEG-M11-02 Q11/Q12 — resumo histórico em Usuários. A rota continua exigindo users.read e só
+  // inclui contas históricas quando legacy_archive:read (declarada acima pelo B-LEG-M14-03) também está presente.
   "tenant.manage",
   "users.manage",
   "users.read",
@@ -449,6 +457,10 @@ export const ROLE_PERMISSIONS = {
   super_admin: PERMISSION_CATALOG,
   tenant_admin: TENANT_ADMIN_PERMISSIONS,
   manager: [
+    "legacy_archive:read",
+    "legacy_archive:read_financial",
+    "legacy_archive:read_yard",
+    "legacy_archive:read_media",
     // B-ASS-04 — RBAC_MATRIX.md:50 (Billing: manager = read).
     "billing:read",
     "dashboard:read",
@@ -775,6 +787,9 @@ export const ROLE_PERMISSIONS = {
   ],
   platform_admin: PERMISSION_CATALOG,
   operator: [
+    "legacy_archive:read",
+    "legacy_archive:read_yard",
+    "legacy_archive:read_media",
     "dashboard:read",
     "os.manage",
     "os.read",
@@ -858,6 +873,11 @@ export const ROLE_PERMISSIONS = {
     "checklist_runs:complete",
   ],
   finance: [
+    "legacy_archive:read",
+    "legacy_archive:read_financial",
+    "legacy_archive:export",
+    "legacy_archive:read_yard",
+    "legacy_archive:read_media",
     // B-ASS-04 — RBAC_MATRIX.md:50 (Billing: finance = full; a escrita é da plataforma, então aqui é leitura).
     "billing:read",
     "finance.manage",
@@ -1020,11 +1040,16 @@ export const ROLE_PERMISSIONS = {
     "checklist_runs:acknowledge",
   ],
   auditor: [
+    "legacy_archive:read",
+    "legacy_archive:read_financial",
+    "legacy_archive:read_yard",
+    "legacy_archive:read_people",
+    "legacy_archive:read_access_log",
+    "legacy_archive:read_media",
     // B-ASS-04 — RBAC_MATRIX.md:50 (Billing: auditor = read).
     "billing:read",
     "dashboard:read",
     "users.read",
-    "legacy_archive:read",
     "audit.read",
     "audit:read",
     // Ω4C PR-11 (D-Ω4C-SESS-PERM) — auditor LÊ sessões ativas/acessos (investigação), mas NÃO revoga
