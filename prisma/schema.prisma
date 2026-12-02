@@ -18,6 +18,7 @@ model Tenant {
   updated_at                    DateTime                     @default(now()) @updatedAt @db.Timestamptz(6)
   audit_logs                    AuditLog[]
   branches                      Branch[]
+  user_access_scopes            UserAccessScope[]
   checklist_acknowledgements    ChecklistAcknowledgement[]
   checklist_attachments         ChecklistAttachment[]
   checklist_markers             ChecklistMarker[]
@@ -172,6 +173,7 @@ model Branch {
   updated_at            DateTime             @default(now()) @updatedAt @db.Timestamptz(6)
   tenant                Tenant               @relation(fields: [tenant_id], references: [id], onDelete: Restrict)
   user_role_assignments UserRoleAssignment[]
+  user_access_scopes    UserAccessScope[]
   users                 User[]
   yards                 Yard[]
   historical_records    HistoricalRecord[]
@@ -233,6 +235,9 @@ model User {
   permission_grants                UserPermissionGrant[]     @relation("UserPermissionGrantSubject")
   permission_grants_created        UserPermissionGrant[]     @relation("UserPermissionGrantCreatedBy")
   permission_grants_updated        UserPermissionGrant[]     @relation("UserPermissionGrantUpdatedBy")
+  access_scopes                     UserAccessScope[]          @relation("UserAccessScopeSubject")
+  access_scopes_created             UserAccessScope[]          @relation("UserAccessScopeCreatedBy")
+  access_scopes_updated             UserAccessScope[]          @relation("UserAccessScopeUpdatedBy")
   led_teams                        Team[]                  @relation("TeamLeader")
   team_memberships                 TeamMember[]            @relation("TeamMemberUser")
   operator_profile                 OperatorProfile?
@@ -464,6 +469,39 @@ model UserPermissionGrant {
   @@index([tenant_id, created_by], map: "user_permission_grants_created_by_idx")
   @@index([tenant_id, updated_by], map: "user_permission_grants_updated_by_idx")
   @@map("user_permission_grants")
+}
+
+// B-LEG-M11-04 — recorte operacional explícito. Ausência de linha significa ausência de
+// escopo; ORGANIZATION é uma concessão própria, nunca o fallback de um vínculo não resolvido.
+model UserAccessScope {
+  id                      String               @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenant_id               String               @db.Uuid
+  user_id                 String               @db.Uuid
+  scope_type              String
+  branch_id               String?              @db.Uuid
+  yard_id                 String?              @db.Uuid
+  team_id                 String?              @db.Uuid
+  jurisdiction_profile_id String?              @db.Uuid
+  created_by              String               @db.Uuid
+  updated_by              String               @db.Uuid
+  created_at              DateTime             @default(now()) @db.Timestamptz(6)
+  updated_at              DateTime             @default(now()) @updatedAt @db.Timestamptz(6)
+  tenant                  Tenant               @relation(fields: [tenant_id], references: [id], onDelete: Restrict, map: "user_access_scopes_tenant_fkey")
+  user                    User                 @relation("UserAccessScopeSubject", fields: [tenant_id, user_id], references: [tenant_id, id], onDelete: Restrict, map: "user_access_scopes_user_fkey")
+  creator                 User                 @relation("UserAccessScopeCreatedBy", fields: [tenant_id, created_by], references: [tenant_id, id], onDelete: Restrict, map: "user_access_scopes_created_by_fkey")
+  updater                 User                 @relation("UserAccessScopeUpdatedBy", fields: [tenant_id, updated_by], references: [tenant_id, id], onDelete: Restrict, map: "user_access_scopes_updated_by_fkey")
+  branch                  Branch?              @relation(fields: [tenant_id, branch_id], references: [tenant_id, id], onDelete: Restrict, map: "user_access_scopes_branch_fkey")
+  yard                    Yard?                @relation(fields: [tenant_id, yard_id], references: [tenant_id, id], onDelete: Restrict, map: "user_access_scopes_yard_fkey")
+  team                    Team?                @relation(fields: [tenant_id, team_id], references: [tenant_id, id], onDelete: Restrict, map: "user_access_scopes_team_fkey")
+  jurisdiction_profile    JurisdictionProfile? @relation(fields: [tenant_id, jurisdiction_profile_id], references: [tenant_id, id], onDelete: Restrict, map: "user_access_scopes_authority_fkey")
+
+  @@unique([tenant_id, id], map: "user_access_scopes_tenant_id_id_key")
+  @@index([tenant_id, user_id, scope_type], map: "user_access_scopes_tenant_user_type_idx")
+  @@index([tenant_id, branch_id], map: "user_access_scopes_tenant_branch_idx")
+  @@index([tenant_id, yard_id], map: "user_access_scopes_tenant_yard_idx")
+  @@index([tenant_id, team_id], map: "user_access_scopes_tenant_team_idx")
+  @@index([tenant_id, jurisdiction_profile_id], map: "user_access_scopes_tenant_authority_idx")
+  @@map("user_access_scopes")
 }
 
 model AuditLog {
@@ -2574,6 +2612,7 @@ model Team {
   tenant         Tenant       @relation(fields: [tenant_id], references: [id], onDelete: Restrict)
   members        TeamMember[]
   work_orders    WorkOrder[]  @relation("WorkOrderTeam")
+  user_access_scopes UserAccessScope[]
 
   @@unique([tenant_id, id])
   @@unique([tenant_id, name])
@@ -3299,6 +3338,7 @@ model Yard {
   price_sheets  YardPriceSheet[]
   areas         YardArea[]
   impound_processes ImpoundProcess[]
+  user_access_scopes UserAccessScope[]
 
   @@unique([tenant_id, id])
   @@index([tenant_id])
@@ -3450,6 +3490,7 @@ model JurisdictionProfile {
   impound_processes           ImpoundProcess[]
   service_catalogs            ServiceCatalog[] @relation("ServiceCatalogCustodyProfile")
   daily_service_catalog       ServiceCatalog?  @relation("JurisdictionProfileDailyService", fields: [tenant_id, daily_service_catalog_id], references: [tenant_id, id], onDelete: Restrict)
+  user_access_scopes          UserAccessScope[]
 
   @@unique([tenant_id, id])
   @@unique([tenant_id, name])
