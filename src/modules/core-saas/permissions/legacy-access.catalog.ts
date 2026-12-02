@@ -1,3 +1,5 @@
+import { TENANT_SCREEN_PERMISSION_KEYS } from "../../navigation/screen-access.registry.js";
+
 // B-LEG-M11-03 — catálogo fixo que substitui os vetores posicionais do sistema antigo.
 // Perfis continuam globais e fechados: organizações atribuem apenas estas chaves; não criam
 // papéis livres. Complementos são papéis cumulativos para reutilizar a atribuição já existente.
@@ -31,6 +33,7 @@ export const LEGACY_ACCESS_PERMISSION_KEYS = [
   "reports:yard_stock",
   // Chave de tela nominalmente aprovada pela emenda E-M11-03.
   "impound:read_notifications",
+  ...TENANT_SCREEN_PERMISSION_KEYS,
 ] as const;
 
 export const LEGACY_ACCESS_ROLE_KEYS = [
@@ -353,5 +356,10 @@ export const LEGACY_FIXED_ACCESS_PROFILES = [
 ] as const satisfies readonly FixedProfile[];
 
 export const LEGACY_ACCESS_ROLE_PERMISSIONS = Object.fromEntries(
-  LEGACY_FIXED_ACCESS_PROFILES.map((profile) => [profile.key, profile.permissions]),
+  LEGACY_FIXED_ACCESS_PROFILES.map((profile) => [
+    profile.key,
+    profile.kind === "principal"
+      ? [...profile.permissions, ...TENANT_SCREEN_PERMISSION_KEYS]
+      : profile.permissions,
+  ]),
 ) as unknown as Record<LegacyAccessRole, readonly string[]>;

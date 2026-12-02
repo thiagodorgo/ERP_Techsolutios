@@ -1,6 +1,6 @@
 import { Router } from "express";
 
-import { requirePermission, requireTenantContext } from "../middleware/rbac.middleware.js";
+import { requirePermission, requireRole, requireTenantContext } from "../middleware/rbac.middleware.js";
 import type { ICoreSaasService } from "../services/core-saas-service.interface.js";
 import { CoreSaasError, type UpdateUserInput, type UserStatus } from "../types/core-saas.types.js";
 import {
@@ -95,7 +95,7 @@ export function createUsersRouter(service: ICoreSaasService): Router {
 
   router.get(
     "/:userId/permission-grants",
-    requirePermission("users.manage"),
+    requireRole("tenant_admin"),
     handleAsyncRoute(async (request, response) => {
       const actor = requireTenantContext(request);
       response.status(200).json({
@@ -109,7 +109,7 @@ export function createUsersRouter(service: ICoreSaasService): Router {
 
   router.post(
     "/:userId/permission-grants",
-    requirePermission("users.manage"),
+    requireRole("tenant_admin"),
     handleAsyncRoute(async (request, response) => {
       const actor = requireTenantContext(request);
       const body = request.body as Record<string, unknown>;
@@ -142,7 +142,7 @@ export function createUsersRouter(service: ICoreSaasService): Router {
 
   router.delete(
     "/:userId/permission-grants/:grantId",
-    requirePermission("users.manage"),
+    requireRole("tenant_admin"),
     handleAsyncRoute(async (request, response) => {
       const actor = requireTenantContext(request);
       // Resolve o usuário no mesmo tenant antes de revogar: id de outro tenant nunca vira oráculo.

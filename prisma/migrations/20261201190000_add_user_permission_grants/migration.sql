@@ -21,7 +21,10 @@ CREATE TABLE "user_permission_grants" (
   CONSTRAINT "user_permission_grants_pkey" PRIMARY KEY ("id"),
   CONSTRAINT "user_permission_grants_effect_check" CHECK ("effect" IN ('allow', 'deny')),
   CONSTRAINT "user_permission_grants_reason_check" CHECK (length(btrim("reason")) > 0),
-  CONSTRAINT "user_permission_grants_validity_check" CHECK ("expires_at" IS NULL OR "expires_at" > "starts_at")
+  CONSTRAINT "user_permission_grants_validity_check" CHECK (
+    ("effect" = 'deny' OR "expires_at" IS NOT NULL)
+    AND ("expires_at" IS NULL OR "expires_at" > "starts_at")
+  )
 );
 
 CREATE UNIQUE INDEX "user_permission_grants_tenant_id_id_key"
@@ -69,6 +72,35 @@ FROM unnest(ARRAY[
 ]) AS key
 ON CONFLICT (key) DO NOTHING;
 
+-- Catálogo versionado de telas atuais. A ação continua separada; `screen:*` permite
+-- negar uma tela individual sem criar perfil livre por organização.
+INSERT INTO permissions (key, description)
+SELECT key, 'Tela classificada no catálogo M11-03.'
+FROM unnest(ARRAY[
+  'screen:tenant.dashboard','screen:tenant.checklists','screen:tenant.settings','screen:tenant.users',
+  'screen:tenant.audit','screen:tenant.billing','screen:tenant.notifications','screen:tenant.notificationsCentral',
+  'screen:operations.checklists','screen:operations.checklistRun','screen:operations.workOrders',
+  'screen:operations.map','screen:operations.fieldOperators','screen:operations.quotes',
+  'screen:operations.dispatches','screen:logistics.dashboard','screen:logistics.routes','screen:logistics.map',
+  'screen:finance.dashboard','screen:finance.charges','screen:finance.invoices','screen:finance.payments',
+  'screen:finance.cheques','screen:finance.period_closes','screen:group.panel','screen:telemetry.quilometragem',
+  'screen:telemetry.acessos','screen:telemetry.recusas','screen:telemetry.dispositivos',
+  'screen:telemetry.rastreamento','screen:patios.yards','screen:patios.processes','screen:patios.releases',
+  'screen:patios.auctions','screen:patios.profiles','screen:patios.tariffs','screen:operations.approvals',
+  'screen:registry.customers','screen:registry.branches','screen:registry.suppliers','screen:registry.vehicles',
+  'screen:registry.teams','screen:registry.operatorProfiles','screen:registry.serviceCatalog',
+  'screen:registry.priceTables','screen:registry.tariffs','screen:registry.tags','screen:registry.pois',
+  'screen:patios.dashboard','screen:fleet.fuel','screen:fleet.maintenance','screen:fleet.fines',
+  'screen:fleet.insurance','screen:fleet.damages','screen:fleet.statement','screen:inventory.items',
+  'screen:finance.commissions','screen:finance.receivables','screen:finance.payables','screen:tenant.usersWeb',
+  'screen:tenant.userAccess','screen:tenant.userSessions','screen:tenant.auditWeb',
+  'screen:operations.approvalDetail','screen:patios.yardDetail','screen:patios.processDetail',
+  'screen:fleet.statementDetail','screen:inventory.itemDetail','screen:tenant.userLogs',
+  'screen:operations.fieldOperatorsWeb','screen:operations.dispatchConsole','screen:tenant.checklistEditor',
+  'screen:operations.workOrderCreate','screen:operations.workOrderDetail'
+]) AS key
+ON CONFLICT (key) DO NOTHING;
+
 WITH fixed_roles(key, name, kind) AS (
   VALUES
     ('legacy_consultation','Consulta','principal'),
@@ -94,6 +126,21 @@ INSERT INTO roles (key, name, scope)
 SELECT f.key, f.name, 'tenant'
 FROM fixed_roles f
 WHERE NOT EXISTS (SELECT 1 FROM roles r WHERE r.key = f.key AND r.tenant_id IS NULL);
+
+-- Categorias principais recebem a lista de telas; módulo e ação continuam obrigatórios no backend.
+-- Complementos não concedem tela sozinhos. Um deny individual `screen:*` vence este allow de perfil.
+INSERT INTO role_permissions (role_id, permission_id)
+SELECT r.id, p.id
+FROM roles r
+CROSS JOIN permissions p
+WHERE r.tenant_id IS NULL
+  AND r.key IN (
+    'super_admin','platform_admin','tenant_admin',
+    'legacy_consultation','legacy_management_consultation','legacy_yard_operator','legacy_release_operator',
+    'legacy_yard_supervisor','legacy_unit_manager','legacy_unit_authority_manager','legacy_finance'
+  )
+  AND p.key LIKE 'screen:%'
+ON CONFLICT (role_id, permission_id) DO NOTHING;
 
 -- Produção executa migrate deploy sem seed: administradores recebem as novas chaves no banco.
 INSERT INTO role_permissions (role_id, permission_id)

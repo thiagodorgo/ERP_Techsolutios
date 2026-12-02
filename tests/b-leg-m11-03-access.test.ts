@@ -16,6 +16,8 @@ import {
 } from "../src/modules/core-saas/permissions/legacy-access.catalog.js";
 import { PersistentAuthorizationService } from "../src/modules/core-saas/services/persistent-authorization.service.js";
 import { CoreSaasRegistry } from "../src/modules/core-saas/services/core-saas.service.js";
+import { PrismaCoreSaasService } from "../src/modules/core-saas/services/prisma-core-saas.service.js";
+import { CoreSaasError } from "../src/modules/core-saas/types/core-saas.types.js";
 
 const NOW = new Date("2026-12-01T12:00:00.000Z");
 
@@ -103,6 +105,8 @@ test("ajuste individual é tenant-scoped, validado e auditado no adaptador de me
     userId: subject.id,
     permission: "reports:billing",
     effect: "allow",
+    startsAt: NOW,
+    expiresAt: new Date("2026-12-02T12:00:00.000Z"),
     reason: "atribuição operacional",
   }, actor);
   assert.equal(core.listUserPermissionGrants(subject.id, tenantA.id)[0]?.id, saved.id);
@@ -121,6 +125,105 @@ test("ajuste individual é tenant-scoped, validado e auditado no adaptador de me
   core.revokeUserPermissionGrant(saved.id, tenantA.id, actor);
   assert.ok(core.listUserPermissionGrants(subject.id, tenantA.id)[0]?.revokedAt);
   assert.equal(core.getAuditEventsForTenant(tenantA.id).at(-1)?.action, "user_permission_grant.revoked");
+});
+
+test("concessão individual allow exige início e fim explícitos", () => {
+  const core = new CoreSaasRegistry();
+  const tenant = core.createTenant({ name: "Organização" });
+  const admin = core.createUser({
+    tenantId: tenant.id, name: "Admin", email: "admin-expira@example.test", roles: ["tenant_admin"],
+  });
+  const subject = core.createUser({
+    tenantId: tenant.id, name: "Operação", email: "operacao-expira@example.test", roles: ["legacy_consultation"],
+  });
+  const actor = {
+    tenantId: tenant.id,
+    userId: admin.id,
+    roles: ["tenant_admin"],
+    permissions: ROLE_PERMISSIONS.tenant_admin,
+    explicitPermissions: false,
+  } as const;
+
+  assert.throws(
+    () => core.upsertUserPermissionGrant({
+      tenantId: tenant.id,
+      userId: subject.id,
+      permission: "reports:billing",
+      effect: "allow",
+      startsAt: NOW,
+      expiresAt: null,
+      reason: "acesso temporário",
+    }, actor),
+    (error: unknown) => error instanceof CoreSaasError && error.reason === "allow_expiration_required",
+  );
+});
+
+test("alterar concessão encerra todas as sessões do usuário na mesma organização", async () => {
+  const tenantId = "00000000-0000-4000-8000-000000000001";
+  const actorUserId = "00000000-0000-4000-8000-000000000002";
+  const subjectUserId = "00000000-0000-4000-8000-000000000003";
+  let revokedWhere: unknown;
+  const row = {
+    id: "00000000-0000-4000-8000-000000000004",
+    tenant_id: tenantId,
+    user_id: subjectUserId,
+    permission_id: "00000000-0000-4000-8000-000000000005",
+    effect: "allow",
+    starts_at: NOW,
+    expires_at: new Date("2026-12-02T12:00:00.000Z"),
+    revoked_at: null,
+    reason: "acesso temporário",
+    created_by: actorUserId,
+    updated_by: actorUserId,
+    created_at: NOW,
+    updated_at: NOW,
+    permission: { key: "reports:billing" },
+  };
+  const tx = {
+    $executeRaw: async () => 1,
+    permission: { findUnique: async () => ({ id: row.permission_id }) },
+    user: { findFirst: async () => ({ id: subjectUserId }) },
+    userPermissionGrant: {
+      findUnique: async () => null,
+      upsert: async () => row,
+    },
+    authSession: {
+      updateMany: async ({ where }: { where: unknown }) => {
+        revokedWhere = where;
+        return { count: 2 };
+      },
+    },
+    auditLog: { create: async () => ({ id: "audit" }) },
+  };
+  const prisma = {
+    $transaction: async <T>(work: (client: typeof tx) => Promise<T>) => work(tx),
+  };
+  const service = new PrismaCoreSaasService(
+    {} as ConstructorParameters<typeof PrismaCoreSaasService>[0],
+    prisma as unknown as ConstructorParameters<typeof PrismaCoreSaasService>[1],
+  );
+
+  await service.upsertUserPermissionGrant({
+    tenantId,
+    userId: subjectUserId,
+    permission: "reports:billing",
+    effect: "allow",
+    startsAt: NOW,
+    expiresAt: row.expires_at,
+    reason: row.reason,
+  }, {
+    tenantId,
+    userId: actorUserId,
+    roles: ["tenant_admin"],
+    permissions: ROLE_PERMISSIONS.tenant_admin,
+    explicitPermissions: false,
+  });
+
+  assert.deepEqual(revokedWhere, {
+    tenant_id: tenantId,
+    user_id: subjectUserId,
+    revoked_at: null,
+  });
 });
 
 function grant(

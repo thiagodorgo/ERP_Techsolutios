@@ -646,6 +646,9 @@
   "GET /api/v1/users/:userId": {
     "classe": "NAO-ALCANCADA"
   },
+  "GET /api/v1/users/:userId/permission-grants": {
+    "classe": "NAO-ALCANCADA"
+  },
   "GET /api/v1/vehicle-identities": {
     "classe": "SEM-DADO-DE-OS"
   },
