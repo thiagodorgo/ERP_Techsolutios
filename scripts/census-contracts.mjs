@@ -1,12 +1,24 @@
 #!/usr/bin/env node
 import { readFileSync, readdirSync } from "node:fs";
+import { createHash } from "node:crypto";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
+const IMMUTABLE_BASELINES = new Map([
+  [path.join(repoRoot, "tests/fixtures/census-contracts/rbac/permission-catalog-base.json"), "ad4d19f8164d9e8898a1fa6733dfa9f3d23c9229290cfe9528628030a0d77a83"],
+  [path.join(repoRoot, "tests/fixtures/census-contracts/t13/base.json"), "cc8cdb7bb0a8544e1a396caca6276d8477043b04db0dcad620f229dfc42c3360"],
+  [path.join(repoRoot, "tests/fixtures/census-contracts/t13/history.json"), "25b8e664e0516974561a0edb4064616b1486193f2ea511655f349b04100aee2a"],
+]);
 
 export function readJson(file) {
-  return JSON.parse(readFileSync(file, "utf8"));
+  const value = JSON.parse(readFileSync(file, "utf8"));
+  const expected = IMMUTABLE_BASELINES.get(path.resolve(file));
+  if (expected) {
+    const actual = createHash("sha256").update(JSON.stringify(value)).digest("hex");
+    if (actual !== expected) throw new Error(`${path.basename(file)}: baseline histórico foi alterado`);
+  }
+  return value;
 }
 
 function readChanges(directory) {
@@ -49,11 +61,12 @@ export function buildRbacContract(baseFile, changesDirectory) {
   const base = structuredClone(readJson(baseFile));
   const seen = new Set();
   const touched = new Set();
+  const orderSlots = new Set();
   for (const { file, value: event } of readChanges(changesDirectory)) {
     assertEvent(event, file, seen);
     for (const operation of event.operations ?? []) {
-      const key = JSON.stringify(operation);
-      if (touched.has(key)) throw new Error(`${file}: operação repetida ${key}`);
+      const key = operation.kind === "add-role" ? `role:${operation.role}` : `grant:${operation.role}/${operation.permission}`;
+      if (touched.has(key)) throw new Error(`${file}: operação incompatível ${key}`);
       touched.add(key);
       const role = operation.role;
       if (operation.kind === "grant") {
@@ -69,6 +82,10 @@ export function buildRbacContract(baseFile, changesDirectory) {
         assertText(role, `${file}: role`);
         if (!Array.isArray(operation.permissions) || operation.permissions.length === 0) throw new Error(`${file}: permissões ausentes para ${role}`);
         if (!['platform', 'tenant'].includes(operation.authority)) throw new Error(`${file}: authority inválida para ${role}`);
+        for (const slot of [`default:${operation.after ?? "<inicio>"}`, `${operation.authority}:${operation.authorityAfter ?? "<inicio>"}`]) {
+          if (orderSlots.has(slot)) throw new Error(`${file}: conflito de ordem em ${slot}`);
+          orderSlots.add(slot);
+        }
         insertAfter(base.DEFAULT_ROLES, role, operation.after ?? null, file);
         insertAfter(base.ROLE_PERMISSIONS_KEY_ORDER, role, operation.after ?? null, file);
         base.ROLE_PERMISSIONS[role] = [...operation.permissions];
@@ -89,12 +106,15 @@ export function buildT13Contract(baseFile, historyFile, changesDirectory) {
   const base = readJson(baseFile);
   const entries = new Map((base.entries ?? []).map((entry) => [entry.key, entry]));
   const seen = new Set();
+  const touched = new Set();
   const events = [...(readJson(historyFile).events ?? []), ...readChanges(changesDirectory).map(({ value }) => value)];
   for (const event of events) {
     assertEvent(event, event.id ?? "history", seen);
     for (const operation of event.operations ?? []) {
       assertText(operation.key, `${event.id}: key`);
       assertText(operation.reason, `${event.id}: operation.reason`);
+      if (touched.has(operation.key)) throw new Error(`${event.id}: alterações incompatíveis da chave ${operation.key}`);
+      touched.add(operation.key);
       if (operation.kind === "add") {
         if (entries.has(operation.key)) throw new Error(`${event.id}: add existente ${operation.key}`);
         entries.set(operation.key, { key: operation.key, reason: operation.reason, decisionRef: event.decisionRef });

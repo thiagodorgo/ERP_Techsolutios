@@ -1,4 +1,7 @@
 import assert from "node:assert/strict";
+import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
 import test from "node:test";
 
 import {
@@ -45,4 +48,36 @@ test("censo RLS: troca de identidade com mesma cardinalidade não passa", () => 
   const census = evaluateRlsCensus(models, rows, new Set(), new Set());
   assert.deepEqual(census.missing, ["expected"]);
   assert.deepEqual(census.unknownTenantRequired, ["replacement"]);
+});
+
+test("contratos: IDs duplicados e alterações incompatíveis falham antes do produto", () => {
+  const root = mkdtempSync(path.join(tmpdir(), "census-contracts-"));
+  const rbacBase = path.join(root, "rbac-base.json");
+  const rbacChanges = path.join(root, "rbac-changes");
+  const t13Base = path.join(root, "t13-base.json");
+  const t13History = path.join(root, "t13-history.json");
+  const t13Changes = path.join(root, "t13-changes");
+  // Os diretórios temporários são criados pelo próprio teste e não são removidos por comando destrutivo.
+  mkdirSync(rbacChanges);
+  mkdirSync(t13Changes);
+  writeFileSync(rbacBase, readFileSync(contractPaths.rbacBase));
+  writeFileSync(t13Base, readFileSync(contractPaths.t13Base));
+  writeFileSync(t13History, JSON.stringify({ events: [] }), "utf8");
+  const common = { schemaVersion: 1, id: "duplicate", reason: "controle", decisionRef: "D-CONTROLE", operations: [] };
+  writeFileSync(path.join(rbacChanges, "a.json"), JSON.stringify(common), "utf8");
+  writeFileSync(path.join(rbacChanges, "b.json"), JSON.stringify(common), "utf8");
+  assert.throws(() => buildRbacContract(rbacBase, rbacChanges), /id duplicado/);
+
+  const key = JSON.parse(readFileSync(t13Base, "utf8")).entries[0].key;
+  writeFileSync(
+    t13History,
+    JSON.stringify({
+      events: [
+        { schemaVersion: 1, id: "remove", reason: "controle", decisionRef: "D-CONTROLE", operations: [{ kind: "remove", key, reason: "controle" }] },
+        { schemaVersion: 1, id: "add", reason: "controle", decisionRef: "D-CONTROLE", operations: [{ kind: "add", key, reason: "controle" }] },
+      ],
+    }),
+    "utf8",
+  );
+  assert.throws(() => buildT13Contract(t13Base, t13History, t13Changes), /alterações incompatíveis/);
 });
