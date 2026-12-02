@@ -29,6 +29,8 @@ export type LegacyImportBatchIdentity = {
 export type CreateLegacyImportBatchInput = LegacyImportBatchIdentity & {
   readonly operatorId?: string | null;
   readonly actorUserId?: string | null;
+  /** Versão aprovada do de-para empresa antiga → filial (D-M02-7). */
+  readonly sourceOrganizationMapVersion?: string | null;
 };
 
 export type LegacyImportCounters = {
@@ -64,6 +66,7 @@ export type LegacyHistoricalRecordInput = {
   readonly sourceKey: string;
   readonly recordClass: "historical" | "structure_only";
   readonly periodState: "historical";
+  readonly branchId?: string | null;
   readonly businessDate: Date | null;
   readonly payload: Readonly<Record<string, unknown>>;
   readonly payloadSchemaVersion: string;

@@ -4764,6 +4764,7 @@ model HistoricalRecord {
   source_key             String
   record_class           String
   period_state           String
+  branch_id              String?   @db.Uuid
   business_date          DateTime? @db.Timestamptz(6)
   payload                Json
   payload_schema_version String
@@ -4859,6 +4860,7 @@ model LegacyImportBatch {
   extractor_version           String
   transformer_version         String
   scope                       String
+  source_organization_map_version String?
   state                       String    @default("planned")
   checkpoint                  Json?
   rows_read                   BigInt    @default(0)

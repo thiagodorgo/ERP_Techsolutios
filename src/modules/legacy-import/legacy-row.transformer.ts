@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 
 import type { LegacyHistoricalRecordInput } from "./legacy-import.types.js";
 import type { LegacyColumnPlan } from "./legacy-column-plan.js";
+import { isLegacyArchiveSourceTable, payloadSchemaVersion as archivePayloadSchemaVersion } from "../legacy-archive/legacy-archive.types.js";
 
 export type LegacySourceRow = Readonly<Record<string, unknown>>;
 
@@ -17,9 +18,6 @@ export type LegacyTransformedRow = {
   readonly record: LegacyHistoricalRecordInput;
   readonly moneyTransfers: Readonly<Record<string, string | null>>;
 };
-
-const CREDENTIAL_REMOVED = "credencial removida";
-const PAYLOAD_SCHEMA_VERSION = "legacy-historical@2026-12-01.b-leg-m14-05";
 
 export function transformLegacyRow(plan: LegacyTableTransform, row: LegacySourceRow): LegacyTransformedRow {
   const allowed = new Set(plan.columns.map((column) => column.column));
@@ -39,7 +37,6 @@ export function transformLegacyRow(plan: LegacyTableTransform, row: LegacySource
         if (value !== null && value !== "") throw new Error(`legacy_structure_only_has_value:${column.itemId}`);
         break;
       case "credential_removed":
-        payload[column.column] = CREDENTIAL_REMOVED;
         break;
       case "historical_attachment":
         if (value !== null && value !== "") {
@@ -70,12 +67,17 @@ export function transformLegacyRow(plan: LegacyTableTransform, row: LegacySource
       periodState: "historical",
       businessDate,
       payload,
-      payloadSchemaVersion: PAYLOAD_SCHEMA_VERSION,
+      payloadSchemaVersion: schemaVersionFor(plan.table),
       integritySha256: createHash("sha256").update(canonical, "utf8").digest("hex"),
       attachments,
     },
     moneyTransfers,
   };
+}
+
+function schemaVersionFor(table: string): string {
+  if (!isLegacyArchiveSourceTable(table)) throw new Error(`legacy_table_unknown:${table}`);
+  return archivePayloadSchemaVersion(table);
 }
 
 export function decimalToCents(value: unknown, itemId: string): string | null {
