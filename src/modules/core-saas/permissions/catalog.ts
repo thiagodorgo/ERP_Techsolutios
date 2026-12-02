@@ -28,12 +28,6 @@ export const PERMISSION_CATALOG = [
   "platform:modules:manage",
   "platform:users:create_admin",
   "platform:health:read",
-  // B-LEG-M14-04 — consulta tenant-scoped de lote/mapa no console da plataforma. O prefixo
-  // mantém a chave fora de todos os papéis de organização; só os dois perfis de plataforma
-  // recebem o catálogo integral, e o banco persiste a concessão de super_admin na migração.
-  "platform:legacy-import:read",
-  // B-LEG-M14-05 — ato mutável da plataforma; nunca herdado por papel de organização.
-  "platform:legacy-import:run",
   // B-LEG-M14-03 — arquivo consultável do sistema antigo. As chaves futuras de importação/promoção
   // só entram quando suas funções existirem; estas sete correspondem ao leitor entregue agora.
   "legacy_archive:read",
@@ -43,6 +37,12 @@ export const PERMISSION_CATALOG = [
   "legacy_archive:read_people",
   "legacy_archive:read_access_log",
   "legacy_archive:read_media",
+  // B-LEG-M14-04 — consulta tenant-scoped de lote/mapa no console da plataforma. O prefixo
+  // mantém a chave fora de todos os papéis de organização; só os dois perfis de plataforma
+  // recebem o catálogo integral, e o banco persiste a concessão de super_admin na migração.
+  "platform:legacy-import:read",
+  // B-LEG-M14-05 — ato mutável da plataforma; nunca herdado por papel de organização.
+  "platform:legacy-import:run",
   "tenant.manage",
   "users.manage",
   "users.read",
@@ -87,6 +87,8 @@ export const PERMISSION_CATALOG = [
   "suppliers:read",
   "operator_profiles:read",
   "tags:read",
+  "vehicle_types:read",
+  "vehicle_types:manage",
   "pois:read",
   "tariffs:read",
   // Ω5P PR-01 (D-Ω5P-YARD-03) — Pátios/áreas/vagas (cadastro físico do local de guarda). Distribuição espelha
@@ -511,6 +513,7 @@ export const ROLE_PERMISSIONS = {
     "suppliers:read",
     "operator_profiles:read",
     "tags:read",
+    "vehicle_types:read",
     "pois:read",
     "tariffs:read",
     "yard:read",
@@ -558,6 +561,7 @@ export const ROLE_PERMISSIONS = {
     "suppliers:update",
     "operator_profiles:update",
     "tags:update",
+    "vehicle_types:manage",
     "pois:update",
     "tariffs:update",
     "yard:update",
@@ -653,6 +657,7 @@ export const ROLE_PERMISSIONS = {
     "suppliers:read",
     "operator_profiles:read",
     "tags:read",
+    "vehicle_types:read",
     "pois:read",
     "tariffs:read",
     "yard:read",
@@ -700,6 +705,7 @@ export const ROLE_PERMISSIONS = {
     "suppliers:read",
     "operator_profiles:read",
     "tags:read",
+    "vehicle_types:read",
     "pois:read",
     "tariffs:read",
     "yard:read",
@@ -751,6 +757,7 @@ export const ROLE_PERMISSIONS = {
     "suppliers:read",
     "operator_profiles:read",
     "tags:read",
+    "vehicle_types:read",
     "pois:read",
     "tariffs:read",
     "yard:read",
@@ -811,6 +818,7 @@ export const ROLE_PERMISSIONS = {
     "suppliers:read",
     "operator_profiles:read",
     "tags:read",
+    "vehicle_types:read",
     "pois:read",
     "tariffs:read",
     "yard:read",
@@ -1002,6 +1010,7 @@ export const ROLE_PERMISSIONS = {
     "suppliers:read",
     "operator_profiles:read",
     "tags:read",
+    "vehicle_types:read",
     "pois:read",
     "tariffs:read",
     "yard:read",
@@ -1076,6 +1085,7 @@ export const ROLE_PERMISSIONS = {
     "suppliers:read",
     "operator_profiles:read",
     "tags:read",
+    "vehicle_types:read",
     "pois:read",
     "tariffs:read",
     "yard:read",

@@ -32,6 +32,7 @@ if (!connectionString) {
       source_system: "synthetic_legacy",
       source_table: "status_veiculos",
       source_key: "5",
+      source_key_normalized: "5",
       target_model: "HistoricalRecord",
       target_id: targetA,
       relation_type: "1:N",
@@ -64,6 +65,7 @@ if (!connectionString) {
         source_snapshot: "synthetic-snapshot",
         extractor_version: "extractor-v1",
         transformer_version: "transformer-v1",
+        dictionary_version: "dictionary-v1",
         scope: "archive",
       },
     });

@@ -215,6 +215,19 @@ export const tenantNavigation: NavigationItem[] = [
     status: "implemented",
   },
   {
+    // B-LEG-M12-06 (D-MIG-TIPOS-VEICULO-A-E-B) — Tipos de Veículo. Gate por permissão real
+    // (vehicle_types:read); sem requiredModules (mesmo padrão dos Cadastros irmãos).
+    id: "tenant-registry-vehicle-types",
+    label: "Tipos de Veículo",
+    path: "/cadastros/tipos-veiculo",
+    scope: "registry",
+    mode: "operation",
+    requiredPermissions: ["vehicle_types:read"],
+    allowedRoles: REGISTRY_READ_ROLES,
+    icon: "Car",
+    status: "implemented",
+  },
+  {
     // B-LEG-M12-01 — Cidades (catálogo geográfico). Gate por permissão real (geographic:read);
     // a permissão é de TODOS os papéis logados, então SEM allowedRoles (a paleta mostra para
     // quem tem a permissão; o backend é a autoridade).
