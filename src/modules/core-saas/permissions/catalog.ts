@@ -42,7 +42,7 @@ export const PERMISSION_CATALOG = [
   // recebem o catálogo integral, e o banco persiste a concessão de super_admin na migração.
   "platform:legacy-import:read",
   // B-LEG-M11-02 Q11/Q12 — resumo histórico em Usuários. A rota continua exigindo users.read e só
-  // inclui contas históricas quando legacy_archive:read (declarada acima pelo B-LEG-M14-03) também está presente.
+  // inclui contas históricas quando legacy_archive:read_people (declarada acima pelo B-LEG-M14-03) também está presente.
   "tenant.manage",
   "users.manage",
   "users.read",

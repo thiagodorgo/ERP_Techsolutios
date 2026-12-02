@@ -19,7 +19,7 @@ export function createUsersRouter(service: ICoreSaasService): Router {
     handleAsyncRoute(async (request, response) => {
       const actor = requireTenantContext(request);
       const users = await service.listUsersForTenant(actor.tenantId);
-      const canReadLegacyArchive = actor.permissions.includes("legacy_archive:read");
+      const canReadLegacyArchive = actor.permissions.includes("legacy_archive:read_people");
       const legacyAccounts = canReadLegacyArchive
         ? await service.listLegacyUserSummariesForTenant(actor.tenantId)
         : undefined;
