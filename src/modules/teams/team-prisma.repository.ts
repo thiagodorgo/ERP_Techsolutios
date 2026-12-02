@@ -199,6 +199,7 @@ export async function createPrismaTeamRepository(): Promise<RlsPrismaTeamReposit
 function buildWhere(input: ListTeamsInput): Prisma.TeamWhereInput {
   return {
     tenant_id: input.tenantId,
+    ...(input.allowedTeamIds !== undefined ? { id: { in: [...input.allowedTeamIds] } } : {}),
     ...(input.isActive !== undefined ? { is_active: input.isActive } : {}),
     ...(input.search
       ? {
