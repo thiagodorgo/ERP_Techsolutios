@@ -169,6 +169,7 @@ model Branch {
   user_role_assignments UserRoleAssignment[]
   users                 User[]
   yards                 Yard[]
+  historical_records    HistoricalRecord[]
 
   // Ω5P PR-01 (D-Ω5P-YARD-01) — habilita a FK composta tenant-first Yard.branch → branches(tenant_id, id).
   // Índice ADITIVO puro (nenhuma coluna nova/DROP em branches); mesma razão do users.@@unique([tenant_id, id]).
@@ -4882,11 +4883,14 @@ model HistoricalRecord {
 
   tenant       Tenant                 @relation(fields: [tenant_id], references: [id], onDelete: Restrict)
   import_batch LegacyImportBatch?     @relation(fields: [tenant_id, import_batch_id], references: [tenant_id, id], onDelete: Restrict)
+  // B-LEG-M14-05 (D-M02-7) — filial dentro da MESMA organização: FK composta tenant-first.
+  branch       Branch?                @relation(fields: [tenant_id, branch_id], references: [tenant_id, id], onDelete: Restrict)
   attachments  HistoricalAttachment[]
   links        HistoricalLink[]
 
   @@unique([tenant_id, id])
   @@unique([tenant_id, source_table, source_key], map: "historical_records_origin_key")
+  @@index([tenant_id, branch_id])
   @@index([tenant_id, source_table, business_date])
   @@index([tenant_id, record_class, period_state])
   @@index([tenant_id, import_batch_id])
