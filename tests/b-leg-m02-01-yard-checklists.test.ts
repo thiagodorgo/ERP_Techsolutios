@@ -28,9 +28,8 @@ const actor = () => ({
   userId: randomUUID(),
   roles: ["field_technician"] as const,
   permissions: [
-    "impound:inspect",
+    "impound:yard_checklist_create",
     "checklist_runs:read",
-    "checklist_runs:create",
     "checklist_runs:update",
     "checklist_runs:complete",
   ] as const,
@@ -194,9 +193,12 @@ test("isolamento: processo de outra organização responde como inexistente", as
   );
 });
 
-test("C03 concede ao técnico somente as capacidades necessárias da vistoria", () => {
-  const permissions = new Set(ROLE_PERMISSIONS.field_technician);
-  for (const permission of ["impound:inspect", "checklist_runs:create", "checklist_runs:update", "checklist_runs:complete"] as const) {
+test("C03 concede ao técnico somente a porta dedicada da vistoria de pátio", () => {
+  const permissions = new Set<string>(ROLE_PERMISSIONS.field_technician);
+  assert.ok(permissions.has("impound:yard_checklist_create"), "porta server-driven do pátio");
+  assert.equal(permissions.has("impound:inspect"), false, "vistoria de recepção continua reservada à gestão");
+  assert.equal(permissions.has("checklist_runs:create"), false, "criação genérica mobile/sync continua fechada");
+  for (const permission of ["checklist_runs:update", "checklist_runs:complete"] as const) {
     assert.ok(permissions.has(permission), permission);
   }
   assert.equal(permissions.has("checklist_runs:reopen"), false, "reabertura genérica continua reservada à gestão");

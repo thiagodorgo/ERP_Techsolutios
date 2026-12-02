@@ -101,6 +101,7 @@ const YARD_WORK = [
   "impound:allocate",
   "impound:create",
   "impound:inspect",
+  "impound:yard_checklist_create",
   "impound:transition",
   "impound:update",
   "release:process",

@@ -35,11 +35,23 @@ ALTER TABLE "checklist_runs"
   ADD CONSTRAINT "checklist_runs_role_chk"
   CHECK ("role" IS NULL OR "role" IN ('collection', 'delivery', 'generic', 'custody_yard', 'custody_exit'));
 
+INSERT INTO permissions (key, description)
+VALUES (
+  'impound:yard_checklist_create',
+  'Criar vistoria de entrada ou saída do pátio pela porta server-driven ligada à custódia.'
+)
+ON CONFLICT (key) DO NOTHING;
+
 INSERT INTO role_permissions (role_id, permission_id)
 SELECT r.id, p.id
   FROM roles r
-  JOIN permissions p ON p.key IN ('impound:inspect', 'checklist_runs:create')
- WHERE r.key = 'field_technician'
+ CROSS JOIN permissions p
+ WHERE p.key = 'impound:yard_checklist_create'
+   AND r.key IN (
+     'super_admin', 'tenant_admin', 'platform_admin', 'field_technician',
+     'legacy_yard_operator', 'legacy_release_operator', 'legacy_yard_supervisor',
+     'legacy_unit_manager', 'legacy_unit_authority_manager'
+   )
 ON CONFLICT (role_id, permission_id) DO NOTHING;
 
 COMMIT;

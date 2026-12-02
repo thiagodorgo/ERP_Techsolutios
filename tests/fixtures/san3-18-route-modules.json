@@ -379,6 +379,7 @@
  "POST /api/v1/impound-processes/:processId/auction/withdraw-settled": "{patios}",
  "POST /api/v1/impound-processes/:processId/charges": "{patios}",
  "POST /api/v1/impound-processes/:processId/charges/settle": "{patios}",
+ "POST /api/v1/impound-processes/:processId/checklist-runs": "{patios}",
  "POST /api/v1/impound-processes/:processId/documents": "{patios}",
  "POST /api/v1/impound-processes/:processId/documents/:documentId/versions": "{patios}",
  "POST /api/v1/impound-processes/:processId/inspection/complete": "{patios}",

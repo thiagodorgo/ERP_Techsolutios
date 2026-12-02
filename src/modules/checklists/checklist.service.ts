@@ -536,7 +536,7 @@ export class ChecklistService {
     if (
       details.run.relatedEntityType === "impound_process" &&
       (details.run.role === "custody_yard" || details.run.role === "custody_exit") &&
-      actor.permissions?.includes("impound:inspect")
+      actor.permissions?.includes("impound:yard_checklist_create")
     ) {
       return details;
     }

@@ -153,6 +153,9 @@ export const PERMISSION_CATALOG = [
   // Ω5P PR-06 (D-Ω5P-REC-06) — impound:inspect (vistoria de recepção I3 — operador de recepção) + impound:allocate
   // (allocate/vacate/move de vaga I1 — operador de pátio). Distribuição espelha impound:transition (gestão+admins).
   "impound:inspect",
+  // B-LEG-M02-01 — porta dedicada para criar a vistoria de pátio server-driven. Não reutiliza
+  // impound:inspect nem checklist_runs:create, pois ambas abrem superfícies genéricas adicionais.
+  "impound:yard_checklist_create",
   "impound:allocate",
   // Ω5P PR-09 (D-Ω5P-NOTIF-03) — registrar EMISSÃO/DISPENSA de notificações legais (ato probatório do rito do
   // art. 328). Distribuição espelha impound:transition/inspect (gestão+admins). A DUE-marking é do SISTEMA (job).
@@ -1003,9 +1006,8 @@ export const ROLE_PERMISSIONS = {
     "notifications:read",
     "notifications:update",
     "customers:read",
-    // B-LEG-M02-01 / C03 — o técnico de pátio abre a vistoria vinculada à custódia pelo endpoint
-    // server-driven. O backend escolhe modelo/fase e continua sendo a autoridade final.
-    "impound:inspect",
+    // B-LEG-M02-01 / C03 — capacidade estreita: só a porta server-driven de vistoria do pátio.
+    "impound:yard_checklist_create",
     "vehicles:read",
     "teams:read",
     "service_catalog:read",
@@ -1046,12 +1048,11 @@ export const ROLE_PERMISSIONS = {
     // B-RDV-COMPROVANTE (§G.3, DONO P4) — o técnico de campo anexa o comprovante que fotografou ao
     // PRÓPRIO item de despesa (rota multipart própria; o lote continua recusando o tipo).
     "expense_receipt:attach",
-    // D-CHK-DISPATCH-CREATE mantém a resposta às runs pré-criadas pelo despacho. B-LEG-M02-01/C03 acrescenta
-    // create somente para a porta server-driven do pátio, protegida também por impound:inspect.
+    // D-CHK-DISPATCH-CREATE mantém a resposta às runs pré-criadas pelo despacho. A criação server-driven
+    // do pátio usa impound:yard_checklist_create e não abre a criação genérica mobile/sync.
     // B-SAN3-04a — item 15 (C2-04): RBAC_MATRIX.md:43 modelos = read para o Técnico de Campo (baixa o modelo publicado).
     "tenant_checklists:read",
     "checklist_runs:read",
-    "checklist_runs:create",
     "checklist_runs:update",
     "checklist_runs:complete",
     "checklist_runs:acknowledge",
