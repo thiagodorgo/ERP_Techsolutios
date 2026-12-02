@@ -11,7 +11,7 @@ import test, { after } from "node:test";
 //   (a) cada papel de plataforma, cabeçalho legado SEM `x-permissions`: passa (é o catálogo);
 //   (b) cada papel de plataforma, `x-permissions` = todas as PLATFORM_PERMISSIONS menos P: 403 platform_permission_required;
 //   (c) cada papel de plataforma, `x-permissions` = só P: passa;
-//   (d) cada um dos 11 papéis de organização, sem e com `x-permissions: P`: 403 platform_permission_required;
+//   (d) cada um dos 29 papéis de organização, sem e com `x-permissions: P`: 403 platform_permission_required;
 //   (e) JWT real: o super_admin passa numa rota de cada permissão viva; tenant_admin e finance recebem 403;
 //   (f) 200 exato nas 16 GET que respondem 200 em memória, para super_admin e platform_admin;
 //   (g′) super_admin com `x-permissions: platform:billing:read` → POST …/statements/:id/payments → 403 (a classe da L4-01);
@@ -93,10 +93,10 @@ function rotaDe(k: string) {
   return r!;
 }
 
-test("o universo: as rotas do app sob o prefixo são as do instantâneo; 2 papéis de plataforma e 11 de organização", () => {
+test("o universo: as rotas do app sob o prefixo são as do instantâneo; 2 papéis de plataforma e 29 de organização", () => {
   assert.deepEqual(rotas.map((r: any) => r.k).sort(), Object.keys(instantaneo).sort());
   assert.deepEqual(papeisPlataforma.sort(), ["platform_admin", "super_admin"]);
-  assert.equal(papeisOrganizacao.length, 11);
+  assert.equal(papeisOrganizacao.length, 29);
 });
 
 test("(a) papel de plataforma sem `x-permissions` passa em toda rota (o catálogo do papel)", async () => {
@@ -135,7 +135,7 @@ test("(c) papel de plataforma com `x-permissions` = só P passa", async () => {
   assert.deepEqual(falhas, []);
 });
 
-test("(d) os 11 papéis de organização, sem e com `x-permissions: P` → 403 platform_permission_required", async () => {
+test("(d) os 29 papéis de organização, sem e com `x-permissions: P` → 403 platform_permission_required", async () => {
   const falhas: string[] = [];
   for (const role of papeisOrganizacao) {
     for (const r of rotas) {
