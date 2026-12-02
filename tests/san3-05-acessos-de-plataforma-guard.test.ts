@@ -118,6 +118,14 @@ const SUMIDAS: ReadonlyMap<string, string> = new Map([
 // O que este bloco ACRESCENTOU ao inventário, com o motivo (nenhuma é acesso a tabela FORCE sem contexto).
 const NOVAS: ReadonlyMap<string, string> = new Map([
   [
+    k("L2", "src/modules/support/faq/faq-prisma.repository.ts", "new PrismaFaqRepository(this.prismaClient)", "INJETADO-TRANSITIVO:SUSPEITO-ACIMA(src/modules/support/faq/faq-prisma.repository.ts:new RlsPrismaFaqRepository(prisma) CRU)", "×1"),
+    "B-LEG-M12-10: somente a criação de FAQ GLOBAL (tenant_id NULL) usa o client raiz; a política FORCE de faq_items admite explicitamente tenant_id IS NULL no WITH CHECK, e o serviço recusa is_global sem papel de plataforma antes de chegar ao repositório. Criações da organização continuam sob withTenantRls.",
+  ],
+  [
+    k("L2", "src/modules/support/faq/faq-prisma.repository.ts", "new RlsPrismaFaqRepository(prisma)", "CRU", "×1"),
+    "B-LEG-M12-10: a fábrica entrega apenas o envoltório RLS; list/get/update abrem withTenantRls e create só usa o client raiz para tenant_id NULL após a autorização de plataforma no serviço, conforme a política FORCE global-ou-organização.",
+  ],
+  [
     k("L2", "src/modules/core-saas/middleware/persistent-rbac-context.middleware.ts", "new UserPermissionGrantRepository(tx)", "PARAMETRO(tx de callback de withTenantRls)", "×1"),
     "B-LEG-M11-03: o middleware resolve concessões individuais dentro do callback de withTenantRls; o tx recebido pelo UserPermissionGrantRepository já tem app.current_tenant_id definido antes da leitura e as consultas repetem tenant_id.",
   ],
@@ -935,7 +943,9 @@ test("T13 · ratchet semântico: congelado com motivo por chave, 31 formas verme
     // FORCE nova legacy_user_reconciliations e o model LegacyUserReconciliation.
     // B-LEG-M11-03 (migração 20261201190000_add_user_permission_grants): 141 → 142 — exatamente a tabela
     // FORCE nova user_permission_grants e o model UserPermissionGrant.
-    assert.match(f2.stdout, /tabelas ENABLE=142 FORCE=142 · acessores Prisma em FORCE=142/);
+    // B-LEG-M12-10 (migração 20261201210000_add_faq_and_reference_documents): 142 → 144 — exatamente as
+    // tabelas FORCE faq_items e reference_documents e os models FaqItem e ReferenceDocument.
+    assert.match(f2.stdout, /tabelas ENABLE=144 FORCE=144 · acessores Prisma em FORCE=144/);
     assert.match(f2.stdout, /"C2ForceDefault"/);
     for (const accessor of ["c2ForceQualified.findMany", "c2ForceDefault.findMany", "c2ForceControl.findMany"]) {
       assert.ok(f2.keys.some((key) => key.includes(`\t${accessor}\t`)), `${accessor} precisa entrar no inventário`);
