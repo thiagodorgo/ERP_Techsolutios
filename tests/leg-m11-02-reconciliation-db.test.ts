@@ -56,7 +56,13 @@ if (!connectionString) {
     const users = new PrismaLegacyUserReconciliationRepository(h.role.client as PrismaClient);
     const ids: string[] = [];
     for (const tenantId of tenants) {
-      const batch = await imports.createBatch(tenantId, { sourceSnapshot: "snapshot-sintetico", extractorVersion: "1", transformerVersion: "m11-02@1", scope: "people" });
+      const batch = await imports.createBatch(tenantId, {
+        sourceSnapshot: "snapshot-sintetico",
+        extractorVersion: "1",
+        transformerVersion: "m11-02@1",
+        dictionaryVersion: "m14-04@1",
+        scope: "people",
+      });
       const decision = eligibleDecision();
       const first = await users.persist(tenantId, { importBatchId: batch.id, businessTimeZone: "America/Sao_Paulo", decision });
       const replay = await users.persist(tenantId, { importBatchId: batch.id, businessTimeZone: "America/Sao_Paulo", decision });
