@@ -503,7 +503,7 @@ jobs:
           # B-LEG-M11-03 — catálogo fixo de acesso legado e grants persistentes.
           SUITES="$SUITES tests/b-leg-m11-03-migration-drill-db.test.ts"
           # B-LEG-M06-03 — ações do leilão separadas e concessões persistidas por categoria.
-          SUITES="$SUITES tests/b-leg-m06-03-migration-drill-db.test.ts"
+          SUITES="$SUITES tests/b-leg-m06-03-auction-permissions.test.ts"
           node --test --import tsx $SUITES 2>&1 | tee postgres-subset.tap
 
       - name: Route HC1b latency suite alone
