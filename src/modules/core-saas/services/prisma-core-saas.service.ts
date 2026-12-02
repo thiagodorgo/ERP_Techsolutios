@@ -26,6 +26,7 @@ import {
   type CreatedUser,
   type GrantedUserAccess,
   type GrantUserAccessInput,
+  type LegacyUserSummary,
   type ListTenantOptions,
   type LoginCandidate,
   type Tenant,
@@ -348,6 +349,42 @@ export class PrismaCoreSaasService {
     assertTenantId(tenantId);
 
     return this.store.listUsersByTenant(tenantId);
+  }
+
+  async listLegacyUserSummariesForTenant(tenantId: string): Promise<LegacyUserSummary[]> {
+    assertTenantId(tenantId);
+    const client = await this.identityPrisma();
+    const rows = await withTenantRls(client, tenantId, (tx) => tx.legacyUserReconciliation.findMany({
+      where: { tenant_id: tenantId },
+      orderBy: [{ created_at: "asc" }, { id: "asc" }],
+      select: {
+        id: true,
+        user_id: true,
+        normalized_email: true,
+        status: true,
+        reason: true,
+        last_activity_at: true,
+        next_action: true,
+        historical_record: { select: { payload: true } },
+      },
+    }));
+
+    return rows.map((row) => {
+      const payload = row.historical_record.payload;
+      const name = isJsonObject(payload) && typeof payload.us_nome === "string"
+        ? payload.us_nome
+        : null;
+      return {
+        reference: row.id,
+        userId: row.user_id,
+        name,
+        email: row.normalized_email,
+        status: row.status,
+        reason: row.reason,
+        lastActivityAt: row.last_activity_at,
+        nextAction: row.next_action,
+      };
+    });
   }
 
   async getUserForTenant(userId: string, tenantId: string): Promise<User> {
@@ -987,4 +1024,8 @@ function uniqueRoles(values: readonly Role[]): Role[] {
 
 function isEmail(email: string): boolean {
   return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email);
+}
+
+function isJsonObject(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
 }
