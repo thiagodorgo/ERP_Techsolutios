@@ -507,6 +507,14 @@
   "classe": "LEITURA",
   "n": 1
  },
+ "ROTA GET /api/v1/impound-processes/:processId/inspection/photos/:photoId/download": {
+  "classe": "LEITURA",
+  "n": 1
+ },
+ "ROTA GET /api/v1/impound-processes/:processId/inspection/photos/history": {
+  "classe": "LEITURA",
+  "n": 1
+ },
  "ROTA GET /api/v1/impound-processes/:processId/notifications": {
   "classe": "LEITURA",
   "n": 1
@@ -1612,6 +1620,10 @@
   "n": 1
  },
  "ROTA POST /api/v1/impound-processes/:processId/inspection/photos": {
+  "classe": "SEM-ALCANCE-CAMPO",
+  "n": 1
+ },
+ "ROTA POST /api/v1/impound-processes/:processId/inspection/photos/:photoId/invalidate": {
   "classe": "SEM-ALCANCE-CAMPO",
   "n": 1
  },
