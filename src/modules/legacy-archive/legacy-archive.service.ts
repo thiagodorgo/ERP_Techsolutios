@@ -2,8 +2,10 @@ import type { HistoricalAttachment } from "@prisma/client";
 import type { Readable } from "node:stream";
 
 import { createChecklistStorageProviderByName } from "../checklists/storage/checklist-storage.factory.js";
+import type { ChecklistStorageObject } from "../checklists/storage/checklist-storage.types.js";
 import type { AuthenticatedActor } from "../core-saas/types/core-saas.types.js";
 import { assertStorageKeyWithinTenant } from "../evidence/storage-key-scope.js";
+import { LegacyMediaVerificationError, readAndVerifyLegacyMediaObject } from "../legacy-import/media/verify.js";
 import type { ApprovalService } from "../work-orders/approval.service.js";
 import { createDefaultApprovalService } from "../work-orders/approval.service.js";
 import { legacyArchiveAuditMetadata, legacyArchiveSelectionHash } from "./legacy-archive.audit.js";
@@ -17,6 +19,8 @@ export class LegacyArchiveService {
   constructor(
     private readonly repository: LegacyArchiveReadRepository,
     private readonly resolveApprovalService: () => Promise<ApprovalService> = createDefaultApprovalService,
+    private readonly getStorageObject: (provider: "local" | "s3", storageKey: string) => Promise<ChecklistStorageObject> =
+      (provider, storageKey) => createChecklistStorageProviderByName(provider).getObject({ storageKey }),
   ) {}
 
   async list(actor: AuthenticatedActor, input: LegacyArchiveListInput) {
@@ -64,14 +68,20 @@ export class LegacyArchiveService {
     if (!provider || !attachment.storage_key || !attachment.checksum_sha256 || attachment.size_bytes === null) throw legacyArchiveNotFound();
     assertStorageKeyWithinTenant({ provider, storageKey: attachment.storage_key, tenantId: actor.tenantId }, legacyArchiveNotFound);
     try {
-      const object = await createChecklistStorageProviderByName(provider).getObject({ storageKey: attachment.storage_key });
-      return {
+      const object = await this.getStorageObject(provider, attachment.storage_key);
+      const body = await readAndVerifyLegacyMediaObject({
         body: object.body,
+        expectedChecksumSha256: attachment.checksum_sha256,
+        expectedSizeBytes: Number(attachment.size_bytes),
+      });
+      return {
+        body,
         fileName: `arquivo-legado-${attachment.id}`,
-        sizeBytes: object.sizeBytes ?? Number(attachment.size_bytes),
+        sizeBytes: body.length,
       };
     } catch (error) {
       if (error instanceof LegacyArchiveError) throw error;
+      if (error instanceof LegacyMediaVerificationError) throw legacyArchiveNotFound();
       throw new LegacyArchiveError(503, "LEGACY_ARCHIVE_STORAGE_UNAVAILABLE", "storage_unavailable", "Arquivo temporariamente indisponível.");
     }
   }
