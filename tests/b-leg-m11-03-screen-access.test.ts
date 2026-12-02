@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { readFile } from "node:fs/promises";
+import { readdir, readFile } from "node:fs/promises";
 import test from "node:test";
 
 import {
@@ -38,19 +38,23 @@ test("A-03: todas as telas atuais têm chave estável no catálogo versionado", 
   assert.ok(TENANT_SCREEN_PERMISSION_KEYS.every((permission) => ROLE_PERMISSIONS.legacy_consultation.includes(permission)));
   assert.ok(ROLE_PERMISSIONS.legacy_complement_void_impound.every((permission) => !permission.startsWith("screen:")));
 
-  const migration = await readFile(
-    new URL("../prisma/migrations/20261201190000_add_user_permission_grants/migration.sql", import.meta.url),
-    "utf8",
+  const migrationsDir = new URL("../prisma/migrations/", import.meta.url);
+  const migrationNames = await readdir(migrationsDir);
+  const migrations = await Promise.all(
+    migrationNames.map((name) =>
+      readFile(new URL(`${name}/migration.sql`, migrationsDir), "utf8").catch(() => ""),
+    ),
   );
+  const screenSql = migrations.join("\n");
   assert.deepEqual(
-    TENANT_SCREEN_PERMISSION_KEYS.filter((permission) => !migration.includes(`'${permission}'`)),
+    TENANT_SCREEN_PERMISSION_KEYS.filter((permission) => !screenSql.includes(`'${permission}'`)),
     [],
     "toda chave de tela tenant deve ser provisionada pelo migrate deploy",
   );
 });
-
 test("A-03: operação de tela exige módulo, tela classificada e ação no backend", async () => {
   const middleware = requirePermission("impound:read");
+
   const permission = "screen:patios.processDetail";
   const baseRequest = {
     method: "GET",
