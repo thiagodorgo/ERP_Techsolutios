@@ -450,7 +450,7 @@ function assertRoleNamesOnlyInIdentityFields(value: unknown, urls: readonly stri
       for (const username of usernames) {
         if (!current.includes(username)) continue;
         const key = path.at(-1);
-        const allowedIdentityValue =
+        const allowedIdentityValue: boolean =
           ((key === "session_user" || key === "current_user") ||
             (key === "rolname" && path.at(-3) === "escapes") ||
             ((key === "sessionUser" || key === "currentUser") && path.at(-2) === "error")) &&
@@ -460,8 +460,8 @@ function assertRoleNamesOnlyInIdentityFields(value: unknown, urls: readonly stri
           `(?:session_user=|current_user=|atributo:|posse:|view:)${escaped}(?=[\\s,.)"\\\\]|$)`,
           "g",
         );
-        const withoutAllowedVia = current.replace(viaPattern, "<role-identity>");
-        const allowedViaText = withoutAllowedVia !== current && !withoutAllowedVia.includes(username);
+        const withoutAllowedVia: string = current.replace(viaPattern, "<role-identity>");
+        const allowedViaText: boolean = withoutAllowedVia !== current && !withoutAllowedVia.includes(username);
         assert.equal(
           allowedIdentityValue || allowedViaText,
           true,
@@ -1006,7 +1006,21 @@ test(
 
       const runtime = token("s305_runtime");
       const runtimeSecret = secret();
+      const sentinelSchema = token("s305_sentinel");
+      const sentinelTable = token("outside_public");
+      await catalog(admin, [
+        `CREATE SCHEMA ${ident(sentinelSchema)}`,
+        `CREATE TABLE ${ident(sentinelSchema)}.${ident(sentinelTable)} (id int)`,
+      ]);
       try {
+        const expectedDmlRelations = await admin.$queryRawUnsafe<Array<{ relation: string }>>(`
+          SELECT format('%I.%I', n.nspname, c.relname) AS relation
+            FROM pg_class c
+            JOIN pg_namespace n ON n.oid = c.relnamespace
+           WHERE n.nspname = 'public'
+             AND c.relkind IN ('r', 'p')
+           ORDER BY c.relname`);
+        assert.ok(expectedDmlRelations.length > 0, "catálogo migrado precisa ter relações públicas r/p");
         const first = await runRoleScript(admin, connectionString, runtime, runtimeSecret);
         assert.equal(first.status, 0, first.stdout + first.stderr);
         // tabelas_com_dml: B-ASS-08 (M5) 133 → 139 — exatamente as 6 tabelas novas (billing_outbox,
@@ -1033,7 +1047,38 @@ test(
         // B-LEG-M11-02: 158 → 159 — exatamente legacy_user_reconciliations.
         // B-LEG-M11-03: 159 → 160 — exatamente user_permission_grants.
         // B-LEG-M14-06: 160 → 161 — exatamente legacy_import_issues.
-        assert.match(first.stdout, new RegExp(`^${runtime}\\|f\\|f\\|f\\|f\\|0\\|0\\|161$`, "m"));
+        assert.match(
+          first.stdout,
+          new RegExp(`^${runtime}\\|f\\|f\\|f\\|f\\|0\\|0\\|${expectedDmlRelations.length}$`, "m"),
+          "stdout precisa declarar o número derivado das relações capturadas antes do provisionamento",
+        );
+        const dmlRows = await admin.$queryRawUnsafe<
+          Array<{ relation: string; privilege: string; granted: boolean }>
+        >(`
+          SELECT relation,
+                 privilege,
+                 has_table_privilege(${literal(runtime)}, relation, privilege) AS granted
+            FROM unnest(ARRAY[${expectedDmlRelations.map(({ relation }) => literal(relation)).join(",")}]) AS relation
+           CROSS JOIN unnest(ARRAY['SELECT','INSERT','UPDATE','DELETE']) AS privilege
+           ORDER BY relation, privilege`);
+        assert.deepEqual(
+          dmlRows.filter(({ granted }) => !granted).map(({ relation, privilege }) => `${relation}/${privilege}`),
+          [],
+          "runtime DML: quatro privilégios por relação, sem aceitar ANY da lista",
+        );
+        const forbiddenGrants = await admin.$queryRawUnsafe<
+          Array<{ table_schema: string; table_name: string; privilege_type: string; is_grantable: string }>
+        >(`
+          SELECT table_schema, table_name, privilege_type, is_grantable
+            FROM information_schema.role_table_grants
+           WHERE grantee = ${literal(runtime)}
+             AND (table_schema <> 'public' OR privilege_type = 'TRUNCATE' OR is_grantable = 'YES')
+           ORDER BY table_schema, table_name, privilege_type`);
+        assert.deepEqual(
+          forbiddenGrants,
+          [],
+          "runtime DML: nenhuma concessão fora de public, TRUNCATE ou GRANT OPTION",
+        );
         const firstPassword = await admin.$queryRawUnsafe<Array<{ rolpassword: string | null }>>(
           `SELECT rolpassword FROM pg_authid WHERE rolname = ${literal(runtime)}`,
         );
@@ -1325,6 +1370,7 @@ test(
         }
       } finally {
         await dropRole(admin, runtime);
+        await catalog(admin, [`DROP SCHEMA IF EXISTS ${ident(sentinelSchema)} CASCADE`]);
       }
 
       const missing = spawnSync("bash", [ROLE_SCRIPT], {

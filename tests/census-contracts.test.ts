@@ -12,6 +12,7 @@ import {
   ROLE_PERMISSIONS,
   TENANT_ASSIGNABLE_ROLES,
 } from "../src/modules/core-saas/permissions/catalog.js";
+import { evaluateRlsCensus, type RlsCatalogRow, type TenantModel } from "./helpers/census-db.js";
 
 test("RBAC: catálogo igual ao contrato aprovado, por identidade, ordem e grants", () => {
   const expected = buildRbacContract(contractPaths.rbacBase, contractPaths.rbacChanges);
@@ -28,4 +29,20 @@ test("T13: histórico produz conjunto nominal não vazio e determinístico", () 
   assert.ok(first.length > 0);
   assert.deepEqual(first, second);
   assert.equal(new Set(first).size, first.length);
+});
+
+test("censo RLS: tabela protegida sem FORCE é nominalmente identificada", () => {
+  const models: TenantModel[] = [{ model: "Protected", table: "protected", tenantRequired: true }];
+  const rows: RlsCatalogRow[] = [{ table: "protected", tenant_required: true, enabled: true, forced: false }];
+  assert.deepEqual(evaluateRlsCensus(models, rows, new Set(), new Set()).unprotected, [
+    { table: "protected", enabled: true, forced: false },
+  ]);
+});
+
+test("censo RLS: troca de identidade com mesma cardinalidade não passa", () => {
+  const models: TenantModel[] = [{ model: "Expected", table: "expected", tenantRequired: true }];
+  const rows: RlsCatalogRow[] = [{ table: "replacement", tenant_required: true, enabled: true, forced: true }];
+  const census = evaluateRlsCensus(models, rows, new Set(), new Set());
+  assert.deepEqual(census.missing, ["expected"]);
+  assert.deepEqual(census.unknownTenantRequired, ["replacement"]);
 });

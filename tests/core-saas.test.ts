@@ -10,12 +10,13 @@ import {
   CoreSaasRegistry,
   DEFAULT_ROLES,
   PERMISSION_CATALOG,
-  ROLE_PERMISSIONS,
+  ROLE_PERMISSIONS as ROLE_PERMISSIONS_TYPED,
   STANDARD_ROLES,
   type Tenant,
   type User,
 } from "../src/core-saas.js";
 const RBAC_APROVADO = buildRbacContract(contractPaths.rbacBase, contractPaths.rbacChanges);
+const ROLE_PERMISSIONS: Record<string, readonly string[]> = ROLE_PERMISSIONS_TYPED;
 
 test("cria usuario vinculado a tenant ativo com papel validado", () => {
   const core = new CoreSaasRegistry();
@@ -70,7 +71,7 @@ test("mantem roles padrao coerentes com o catalogo RBAC", () => {
     "viewer",
   ]);
 
-  const permissionCatalog = new Set(PERMISSION_CATALOG);
+  const permissionCatalog = new Set<string>(PERMISSION_CATALOG);
 
   for (const role of DEFAULT_ROLES) {
     assert.ok(ROLE_PERMISSIONS[role].length > 0);
