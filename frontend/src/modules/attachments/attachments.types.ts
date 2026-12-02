@@ -6,7 +6,8 @@
 // vazia honesta e a UI mostra o estado correspondente.
 
 // Allow-list v1 (D-Ω4C-ANEXOS-ENTITYTYPES): o MESMO componente serve qualquer entidade abaixo.
-export type AttachmentEntityType = "damage" | "fine" | "insurance_policy" | "maintenance_order";
+// B-LEG-M01-08: + "impound_received_document" (arquivo do ofício recebido pelo processo de custódia).
+export type AttachmentEntityType = "damage" | "fine" | "impound_received_document" | "insurance_policy" | "maintenance_order";
 
 export type AttachmentStatus = "stored" | "pending_review" | "rejected" | "scan_failed";
 

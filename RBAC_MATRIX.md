@@ -70,6 +70,16 @@ Baseline authorization matrix for the ERP Techsolutions multi-tenant SaaS ERP. T
 - **auditor** has strong read and traceability visibility, not execution authority by default.
 - **support** operates inside bounded and auditable support policies without breaking segregation of function.
 
+### Arquivo do sistema antigo (B-LEG-M14-03)
+
+- `legacy_archive:read`: tenant_admin, manager, operator, finance e auditor.
+- `legacy_archive:read_financial`: tenant_admin, manager, finance e auditor.
+- `legacy_archive:export`: tenant_admin e finance; toda exportação com ao menos uma linha exige aprovação, em até 24 horas, por outro tenant_admin da mesma organização e vale para um uso.
+- `legacy_archive:read_yard`: tenant_admin, manager, operator, finance e auditor.
+- `legacy_archive:read_people` e `legacy_archive:read_access_log`: tenant_admin e auditor.
+- `legacy_archive:read_media`: tenant_admin, manager, operator, finance e auditor.
+- platform_admin, support, inventory e field_technician não usam as rotas da organização. O backend exige a chave geral e a chave de tela simultaneamente.
+
 ## Auth and claim alignment
 This matrix assumes the authenticated context includes:
 - sub
@@ -92,6 +102,7 @@ Operational rules:
 - cloud cost allocation is platform-scoped at API level and must require `platform:cloud-cost-allocation:read` or `platform:cloud-cost-allocation:run`; tenant roles do not receive allocated cloud cost access in this branch
 - `tenant_cloud_cost_allocations` remains tenant-scoped at database level with RLS, even though HTTP access is restricted to the Platform boundary in this branch
 - cloud charge markup rules are platform-scoped at API level and must require `platform:cloud-charge-rules:read`, `platform:cloud-charge-rules:write`, `platform:cloud-charges:read`, or `platform:cloud-charges:calculate`; tenant roles do not receive cloud price or margin access in this branch
+- legacy import map and batch metadata are tenant-scoped with forced RLS; `platform:legacy-import:read` is restricted to `super_admin`/`platform_admin`, and no tenant role receives cross-organization access. B-LEG-M14-04 adds no HTTP route; the later console route must iterate authorized organizations under RLS rather than bypass it
 - `tenant_cloud_charges` remains tenant-scoped at database level with RLS, even though HTTP access is restricted to the Platform boundary in this branch
 - backend navigation menu is exposed by `GET /api/v1/navigation/menu`, filters by resolved roles, permissions, tenant modules and scope, and never replaces backend authorization on domain endpoints
 - navigation platform items use `platform:dashboard:read`, `platform:tenants:read`, `platform:cloud-charges:read` and `platform:audit:read`

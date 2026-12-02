@@ -25,7 +25,7 @@
  },
  "MIDDLEWARE /api/v1 · (anônima)": {
   "classe": "MIDDLEWARE",
-  "n": 122
+   "n": 124
  },
  "MIDDLEWARE /api/v1 · moduleGate": {
   "classe": "MIDDLEWARE",
@@ -33,7 +33,7 @@
  },
  "MIDDLEWARE /api/v1 · tenantContextMiddleware": {
   "classe": "MIDDLEWARE",
-  "n": 58
+  "n": 59
  },
  "MIDDLEWARE /api/v1/auth/identity-links · (anônima)": {
   "classe": "MIDDLEWARE",
@@ -459,6 +459,14 @@
   "classe": "LEITURA",
   "n": 1
  },
+ "ROTA GET /api/v1/impound-notifications": {
+  "classe": "LEITURA",
+  "n": 1
+ },
+ "ROTA GET /api/v1/impound-notifications/to-notify": {
+  "classe": "LEITURA",
+  "n": 1
+ },
  "ROTA GET /api/v1/impound-processes": {
   "classe": "LEITURA",
   "n": 1
@@ -535,6 +543,10 @@
   "classe": "LEITURA",
   "n": 1
  },
+ "ROTA GET /api/v1/impound-processes/:processId/received-documents": {
+  "classe": "LEITURA",
+  "n": 1
+ },
  "ROTA GET /api/v1/impound-processes/:processId/release": {
   "classe": "LEITURA",
   "n": 1
@@ -580,6 +592,26 @@
   "n": 1
  },
  "ROTA GET /api/v1/jurisdiction-profiles/:profileId": {
+  "classe": "LEITURA",
+  "n": 1
+ },
+ "ROTA GET /api/v1/legacy-archive/export": {
+  "classe": "LEITURA",
+  "n": 1
+ },
+ "ROTA GET /api/v1/legacy-archive/records": {
+  "classe": "LEITURA",
+  "n": 1
+ },
+ "ROTA GET /api/v1/legacy-archive/records/:recordId": {
+  "classe": "LEITURA",
+  "n": 1
+ },
+ "ROTA GET /api/v1/legacy-archive/records/:recordId/attachments": {
+  "classe": "LEITURA",
+  "n": 1
+ },
+ "ROTA GET /api/v1/legacy-archive/records/:recordId/attachments/:attachmentId/file": {
   "classe": "LEITURA",
   "n": 1
  },
@@ -1351,6 +1383,10 @@
   "classe": "SEM-ALCANCE-CAMPO",
   "n": 1
  },
+ "ROTA POST /api/v1/approvals/legacy-archive-exports": {
+  "classe": "SEM-ALCANCE-CAMPO",
+  "n": 1
+ },
  "ROTA POST /api/v1/attachments": {
   "classe": "N",
   "n": 1
@@ -1648,6 +1684,14 @@
   "n": 1
  },
  "ROTA POST /api/v1/impound-processes/:processId/online-payment": {
+  "classe": "SEM-ALCANCE-CAMPO",
+  "n": 1
+ },
+ "ROTA POST /api/v1/impound-processes/:processId/received-documents": {
+  "classe": "SEM-ALCANCE-CAMPO",
+  "n": 1
+ },
+ "ROTA POST /api/v1/impound-processes/:processId/received-documents/:documentId/void": {
   "classe": "SEM-ALCANCE-CAMPO",
   "n": 1
  },
@@ -2133,7 +2177,7 @@
  },
  "ROTEADOR /api/v1": {
   "classe": "ROTEADOR",
-  "n": 64
+  "n": 65
  },
  "ROTEADOR /api/v1/audit-events": {
   "classe": "ROTEADOR",

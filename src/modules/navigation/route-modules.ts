@@ -52,6 +52,7 @@ export const NUCLEO_API: readonly string[] = [
   "dashboard",
   "geo",
   "webhooks",
+  "legacy-archive",
 ];
 
 // P3(a) do dono — a LEITURA (GET/HEAD) dos cadastros que a OS e as telas usam fica liberada para toda organização;
@@ -104,6 +105,7 @@ export const ROUTE_MODULE_PREFIXES: Readonly<Record<string, readonly string[]>> 
   "impound-processes": ["patios"],
   "impound-late-entry-grants": ["patios"],
   "impound-qr": ["patios"],
+  "impound-notifications": ["patios"],
   "patios": ["patios"],
   "vehicle-identities": ["patios"],
   "authority-credentials": ["patios"],
@@ -133,6 +135,9 @@ export const ROUTE_MODULE_PREFIXES: Readonly<Record<string, readonly string[]>> 
 // novo sob eles nasce SEM CLASSE.
 export const ROUTE_MODULE_OVERRIDES: readonly RouteOverride[] = [
   { pattern: "/mobile/bootstrap", nucleo: true },
+  // B-LEG-M14-03 — o arquivo é NÚCLEO; seu pedido de aprovação não pode depender da contratação
+  // comercial do módulo geral de aprovações.
+  { method: "POST", pattern: "/approvals/legacy-archive-exports", nucleo: true },
   { pattern: "/operations/work-orders-timeseries", nucleo: true },
   // R2-01 (Emenda 1) — rotas que escrevem ou leem o razão financeiro ficam em {finance}, mesmo dentro de OS e Frota.
   { pattern: "/work-orders/:id/financial-items", modules: ["finance"] },

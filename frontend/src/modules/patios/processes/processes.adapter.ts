@@ -6,7 +6,9 @@ import type {
   CustodyEventType,
   ImpoundStatus,
   InspectionData,
+  InspectionPhotoHistoryItem,
   InspectionPhotoItem,
+  InspectionPhotoStage,
   InspectionView,
   ProcessCreateFieldError,
   ProcessCreatePayload,
@@ -258,6 +260,17 @@ export function adaptInspectionResponse(response: unknown): InspectionView {
   return { inspection, photos, requiredSets, complete: readBoolean(record, ["complete"]) ?? false };
 }
 
+export function adaptInspectionPhotoResponse(response: unknown): InspectionPhotoItem | null {
+  const payload = readRecord(response);
+  return adaptPhoto(payload?.data ?? response);
+}
+
+export function adaptInspectionPhotoHistoryResponse(response: unknown): InspectionPhotoHistoryItem[] {
+  const payload = readRecord(response);
+  const items = readArray(response) ?? readArray(payload?.data) ?? readArray(payload?.items) ?? [];
+  return items.map(adaptPhotoHistoryItem).filter((item): item is InspectionPhotoHistoryItem => item !== null);
+}
+
 // Agrupa as fotos por conjunto (set) — galeria por conjunto exigido (art. 9º I / art. 14).
 export function groupPhotosBySet(photos: readonly InspectionPhotoItem[]): { set: string; photos: InspectionPhotoItem[] }[] {
   const bySet = new Map<string, InspectionPhotoItem[]>();
@@ -432,11 +445,29 @@ function adaptPhoto(input: unknown): InspectionPhotoItem | null {
   const position = readString(item, ["position"]);
   return {
     id,
+    stage: coercePhotoStage(stage),
+    position: position ?? null,
     set: position ?? stage ?? readString(item, ["set"]) ?? "GERAL",
     fileUrl,
     status: readString(item, ["status"]) ?? "stored",
     createdAt: readString(item, ["createdAt", "created_at"]) ?? new Date().toISOString(),
   };
+}
+
+function adaptPhotoHistoryItem(input: unknown): InspectionPhotoHistoryItem | null {
+  const photo = adaptPhoto(input);
+  const item = readRecord(input);
+  if (!photo || !item) return null;
+  return {
+    ...photo,
+    invalidatedReason: readString(item, ["invalidatedReason", "invalidated_reason"]) ?? null,
+    invalidatedBy: readString(item, ["invalidatedBy", "invalidated_by"]) ?? null,
+    invalidatedAt: readString(item, ["invalidatedAt", "invalidated_at"]) ?? null,
+  };
+}
+
+function coercePhotoStage(value: string | undefined): InspectionPhotoStage | null {
+  return value === "ENTRY" || value === "EXIT" || value === "DOCUMENTS" || value === "REPAIRS" ? value : null;
 }
 
 function adaptPagination(

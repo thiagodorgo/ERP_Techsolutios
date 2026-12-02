@@ -17,6 +17,8 @@ import { ImpoundCustodyHistoryController, type ImpoundCustodyHistoryServiceResol
 import { createDefaultImpoundCustodyHistoryService } from "./impound.custody-history.service.js";
 import { ImpoundDocumentController, type ImpoundDocumentServiceResolver } from "./impound.document.controller.js";
 import { createDefaultImpoundDocumentService } from "./impound.document.service.js";
+import { ReceivedDocumentController, type ReceivedDocumentServiceResolver } from "./impound.received-document.controller.js";
+import { createDefaultReceivedDocumentService } from "./impound.received-document.service.js";
 
 type ControllerResult = {
   readonly status?: number;
@@ -57,6 +59,7 @@ export function createImpoundRouter(
   resolveChecklistLinkService: ImpoundChecklistLinkServiceResolver = createDefaultImpoundChecklistLinkService,
   resolveCustodyHistoryService: ImpoundCustodyHistoryServiceResolver = createDefaultImpoundCustodyHistoryService,
   resolveDocumentService: ImpoundDocumentServiceResolver = createDefaultImpoundDocumentService,
+  resolveReceivedDocumentService: ReceivedDocumentServiceResolver = createDefaultReceivedDocumentService,
 ): Router {
   const router = Router();
   const controller = new ImpoundController(resolveService);
@@ -64,6 +67,7 @@ export function createImpoundRouter(
   const checklistLinkController = new ImpoundChecklistLinkController(resolveChecklistLinkService);
   const custodyHistoryController = new ImpoundCustodyHistoryController(resolveCustodyHistoryService);
   const documentController = new ImpoundDocumentController(resolveDocumentService);
+  const receivedDocumentController = new ReceivedDocumentController(resolveReceivedDocumentService);
 
   router.use(tenantContextMiddleware);
   router.use(createPersistentRbacContextMiddleware());
@@ -228,6 +232,50 @@ export function createImpoundRouter(
     requirePermission(IMPOUND_PERMISSIONS.notify),
     handleAsyncRoute(async (request, response) => {
       sendResult(response, await notificationController.waive(request));
+    }),
+  );
+
+  // ── B-LEG-M01-08: filas de notificação da organização (só leitura, impound:read) ─────────────────────────────
+  // "Veículos a Notificar" (marcos ainda não emitidos nem dispensados, com o prazo) e "Notificações" (a trilha inteira
+  // paginada no servidor, com contagem por situação). A emissão/dispensa continua nas rotas por processo (impound:notify).
+  // A chave de tela própria (impound:read_notifications) é do M11 (B-LEG-M11-03, ainda bloqueado por pergunta aberta):
+  // até lá vale impound:read, a mesma do dossiê.
+  router.get(
+    "/impound-notifications/to-notify",
+    requirePermission(IMPOUND_PERMISSIONS.read),
+    handleAsyncRoute(async (request, response) => {
+      sendResult(response, await notificationController.listToNotify(request));
+    }),
+  );
+  router.get(
+    "/impound-notifications",
+    requirePermission(IMPOUND_PERMISSIONS.read),
+    handleAsyncRoute(async (request, response) => {
+      sendResult(response, await notificationController.listTrail(request));
+    }),
+  );
+
+  // ── B-LEG-M01-08: ofícios recebidos pelo processo ──────────────────────────────────────────────────────────
+  // Ler sob impound:read (mesma do dossiê); registrar e anular sob impound:notify. Anular nunca apaga (motivo + trilha).
+  router.get(
+    "/impound-processes/:processId/received-documents",
+    requirePermission(IMPOUND_PERMISSIONS.read),
+    handleAsyncRoute(async (request, response) => {
+      sendResult(response, await receivedDocumentController.list(request));
+    }),
+  );
+  router.post(
+    "/impound-processes/:processId/received-documents",
+    requirePermission(IMPOUND_PERMISSIONS.notify),
+    handleAsyncRoute(async (request, response) => {
+      sendResult(response, await receivedDocumentController.create(request));
+    }),
+  );
+  router.post(
+    "/impound-processes/:processId/received-documents/:documentId/void",
+    requirePermission(IMPOUND_PERMISSIONS.notify),
+    handleAsyncRoute(async (request, response) => {
+      sendResult(response, await receivedDocumentController.voidDocument(request));
     }),
   );
 

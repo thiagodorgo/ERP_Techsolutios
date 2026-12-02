@@ -817,6 +817,11 @@ const NOVAS: ReadonlyMap<string, string> = new Map([
     k("L2", "src/modules/mobile/mobile-evidence-prisma.repository.ts", "new PrismaMobileEvidenceRepository(tx)", "PARAMETRO(tx de callback de run)", "×5"),
     "B-EVIDENCIA-INDICE (F2b): os 5 métodos do envoltório `RlsPrismaMobileEvidenceRepository` (findByClientEvidenceId, createAccepted, markFileStored, listByWorkOrder, findByIdForWorkOrder) entregam o repositório ao `tx` do privado `run`, que é `withTenantRls(await this.resolveClient(), tenantId, work)` — o GUC da organização é a 1ª instrução da transação, e todo `where` repete `tenant_id`. O mesmo desenho do anexo de OS. `mobile_evidences` tem FORCE RLS pela migração 20261127000000_add_mobile_evidences; o caso D8 de tests/evidencia-indice-db.test.ts prova a política e o filtro separadamente, sobre uma conexão de superuser que contorna a política.",
   ],
+  // B-LEG-M14-03: a trava NOMINADA da exportação do arquivo, colada da saída do gerador no head do bloco, com o motivo.
+  [
+    k("L1", "src/database/financial-period-lock.ts", "-.acquireNamedLockExclusive", "tx", "RAW-SQL($executeRaw) OPACO", "?", "PARAMETRO(tx)", "×1"),
+    "B-LEG-M14-03: acquireNamedLockExclusive (legacy_archive_export:<approvalId>, uso único da exportação) fica no LAR ÚNICO de pg_advisory — o mesmo arquivo das chaves irmãs acquirePeriodLockExclusive/Shared já congeladas, e o guard de varredura só libera pg_advisory aqui; o tx é o do callback de withTenantRls em PrismaLegacyArchiveReadRepository.recordExport, cujo setter do GUC é a 1ª instrução da transação (src/database/rls.ts); SQL cru sem tabela literal é OPACO por desenho do gerador — não toca tabela FORCE.",
+  ],
 ]);
 
 type GeneratorRun = { readonly status: number | null; readonly stdout: string; readonly stderr: string; readonly keys: string[] };
@@ -910,10 +915,16 @@ test("T13 · ratchet semântico: congelado com motivo por chave, 31 formas verme
     // B-LEG-M12-06 (D-MIG-TIPOS-VEICULO-A-E-B): 130 → 131 — exatamente a 1 tabela FORCE nova (vehicle_types) e o model dela (VehicleType).
     // B-LEG-M01-07: 131 → 132 — exatamente a tabela FORCE nova impound_process_documents e o model
     // ImpoundProcessDocument, que guarda atos versionados e imutáveis por organização.
-    // B-LEG-M01-10 (migração 20261130000000_b_leg_m01_10_yard_fiscal_and_price_sheet): 132 → 134 —
+    // B-LEG-M01-08: 132 → 133 — exatamente a tabela FORCE nova impound_received_documents e o model
+    // ImpoundReceivedDocument (ofícios recebidos pelo processo; anular nunca apaga).
+    // B-LEG-M01-10 (migração 20261130000000_b_leg_m01_10_yard_fiscal_and_price_sheet): 133 → 135 —
     // exatamente as 2 tabelas FORCE novas (yard_price_sheets e yard_price_sheet_items) e os 2 models delas.
-    // B-LEG-M01-03 acrescenta impound_late_entry_grants ao conjunto FORCE: 134 → 135.
-    assert.match(f2.stdout, /tabelas ENABLE=135 FORCE=135 · acessores Prisma em FORCE=135/);
+    // B-LEG-M14-02 (migração 20261201000000_add_legacy_archive): 135 → 138 — exatamente as 3 tabelas FORCE novas
+    // (historical_records, historical_attachments, historical_links) e os 3 models delas.
+    // B-LEG-M14-04 (migração 20261201170000_add_legacy_import_map): 138 → 140 — exatamente as 2 tabelas FORCE novas
+    // (legacy_import_batches, legacy_record_maps) e os 2 models delas.
+    // B-LEG-M01-03 acrescenta impound_late_entry_grants ao conjunto FORCE: 140 → 141.
+    assert.match(f2.stdout, /tabelas ENABLE=141 FORCE=141 · acessores Prisma em FORCE=141/);
     assert.match(f2.stdout, /"C2ForceDefault"/);
     for (const accessor of ["c2ForceQualified.findMany", "c2ForceDefault.findMany", "c2ForceControl.findMany"]) {
       assert.ok(f2.keys.some((key) => key.includes(`\t${accessor}\t`)), `${accessor} precisa entrar no inventário`);

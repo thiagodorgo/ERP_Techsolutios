@@ -166,14 +166,14 @@ test("categorias, complementos e 26 chaves ficam propostos sem ativação silenc
   );
 
   const activeCatalog = new Set<string>(PERMISSION_CATALOG);
-  const activatedWithoutDecision = contract.permissionKeys
+  const activatedByOtherBlocks = contract.permissionKeys
     .filter((item) => item.status !== "active")
     .map((item) => item.key)
     .filter((key) => activeCatalog.has(key));
   assert.deepEqual(
-    activatedWithoutDecision,
-    [],
-    "chave ainda planejada não pode ser ativada no catálogo de runtime",
+    activatedByOtherBlocks,
+    ["legacy_archive:read", "legacy_archive:read_financial"],
+    "B-LEG-M11-01 não ativou as chaves planejadas; as duas legacy_archive:* foram ativadas pelo B-LEG-M14-03 (decisão do dono)",
   );
 });
 
