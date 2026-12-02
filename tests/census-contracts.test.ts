@@ -101,7 +101,7 @@ test("runtime DML: quatro privilégios por relação identificam INSERT ausente"
   );
 });
 
-test("runtime DML: nenhuma concessão fora do domínio identifica schema, TRUNCATE e GRANT OPTION", () => {
+test("runtime DML: nenhuma concessão fora do domínio identifica schema, TRUNCATE e grant option", () => {
   assert.deepEqual(
     forbiddenRuntimeGrants([
       { table_schema: "outside", table_name: "sentinel", privilege_type: "SELECT", is_grantable: "NO" },
