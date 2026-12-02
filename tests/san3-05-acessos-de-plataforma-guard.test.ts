@@ -823,11 +823,11 @@ const NOVAS: ReadonlyMap<string, string> = new Map([
   ],
   [
     k("L1", "src/modules/legacy-import/legacy-user-reconciliation-prisma.repository.ts", "-.putMap", "tx.legacyRecordMap", "legacyRecordMap.upsert", "legacy_record_maps", "PARAMETRO(tx)", "×1"),
-    "B-LEG-M03-01: `putMap` recebe exclusivamente o `tx` aberto por `withTenantRls(this.client, tenantId, ...)` em `save`; a chave composta, o `create` e o registro histórico repetem o mesmo `tenant_id`, e o mapa é gravado na mesma transação da reconciliação.",
+    "B-LEG-M11-03 + B-LEG-M03-01: `putMap` usa exclusivamente o `tx` tenant-scoped da reconciliação; a chave composta, o `create` e o registro histórico repetem o mesmo `tenant_id`, e o mapa é gravado na mesma transação.",
   ],
   [
     k("L2", "src/modules/core-saas/middleware/persistent-rbac-context.middleware.ts", "new UserPermissionGrantRepository(tx)", "PARAMETRO(tx de callback de withTenantRls)", "×1"),
-    "B-LEG-M03-01: o repositório de concessões recebe o `tx` do callback de `withTenantRls(client, input.tenantId, ...)`; o GUC da organização é definido antes da resolução persistente das permissões e o tenant vem do ator autenticado.",
+    "B-LEG-M11-03 + B-LEG-M03-01: grants persistentes são lidos no `tx` do callback de `withTenantRls` do ator; o GUC da organização é definido antes da resolução, e toda consulta repete `tenant_id` e `user_id`.",
   ],
   // B-LEG-M14-03: a trava NOMINADA da exportação do arquivo, colada da saída do gerador no head do bloco, com o motivo.
   [
@@ -941,7 +941,9 @@ test("T13 · ratchet semântico: congelado com motivo por chave, 31 formas verme
     // FORCE nova legacy_import_issues e o model LegacyImportIssue.
     // B-LEG-M11-03 (migração 20261201190000_add_user_permission_grants): 142 → 143 — exatamente a tabela
     // FORCE nova user_permission_grants e o model UserPermissionGrant.
-    assert.match(f2.stdout, /tabelas ENABLE=143 FORCE=143 · acessores Prisma em FORCE=143/);
+    // B-LEG-M11-04 (migração 20261201200000_add_user_access_scopes): 143 → 144 — exatamente a tabela
+    // FORCE nova user_access_scopes e o model UserAccessScope.
+    assert.match(f2.stdout, /tabelas ENABLE=144 FORCE=144 · acessores Prisma em FORCE=144/);
     assert.match(f2.stdout, /"C2ForceDefault"/);
     for (const accessor of ["c2ForceQualified.findMany", "c2ForceDefault.findMany", "c2ForceControl.findMany"]) {
       assert.ok(f2.keys.some((key) => key.includes(`\t${accessor}\t`)), `${accessor} precisa entrar no inventário`);
