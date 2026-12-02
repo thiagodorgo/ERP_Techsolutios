@@ -5024,8 +5024,7 @@ model HistoricalLink {
 
   @@unique([tenant_id, id])
   @@unique([tenant_id, historical_record_id, target_entity_type, target_entity_id, relation], map: "historical_links_target_key")
-  // PostgreSQL truncates the migration's explicit name to 63 bytes; pin the physical name it stores.
-  @@index([tenant_id, target_entity_type, target_entity_id], map: "historical_links_tenant_id_target_entity_type_target_entity_id_")
+  @@index([tenant_id, target_entity_type, target_entity_id])
   @@index([tenant_id, match_confidence])
   @@index([tenant_id, import_batch_id])
   @@map("historical_links")
