@@ -28,13 +28,20 @@ if (!process.env.DATABASE_URL) {
            JOIN roles r ON r.id=rp.role_id
            JOIN permissions p ON p.id=rp.permission_id
           WHERE r.key='field_technician'
-            AND p.key IN ('impound:inspect','checklist_runs:create')) AS field_grants
+            AND p.key='impound:yard_checklist_create') AS field_grants,
+        (SELECT count(*)::int
+           FROM role_permissions rp
+           JOIN roles r ON r.id=rp.role_id
+           JOIN permissions p ON p.id=rp.permission_id
+          WHERE r.key='field_technician'
+            AND p.key IN ('impound:inspect','checklist_runs:create')) AS broad_field_grants
     `)) as Array<{
       axis_column: number;
       axis_index: number;
       run_role_check: string;
       vehicle_type_check: string;
       field_grants: number;
+      broad_field_grants: number;
     }>;
     const row = rows[0]!;
     assert.equal(row.axis_column, 1);
@@ -43,7 +50,8 @@ if (!process.env.DATABASE_URL) {
     assert.match(row.run_role_check, /custody_exit/);
     assert.match(row.vehicle_type_check, /TRAILER/);
     if (process.env.RBAC_DB_PARITY === "1") {
-      assert.equal(row.field_grants, 2);
+      assert.equal(row.field_grants, 1);
+      assert.equal(row.broad_field_grants, 0);
     }
   });
 
