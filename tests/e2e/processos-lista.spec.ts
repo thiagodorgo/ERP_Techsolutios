@@ -23,15 +23,21 @@ test.beforeAll(async () => {
     if (!tenant) {
       throw new Error("Tenant demo nao encontrado. Execute npm run db:seed antes do E2E.");
     }
+    const admin = await prisma.user.findUnique({
+      where: { tenant_id_email: { tenant_id: tenant.id, email: "admin.demo@example.com" } },
+      select: { id: true },
+    });
+    if (!admin) {
+      throw new Error("Administrador demo nao encontrado. Execute npm run db:seed antes do E2E.");
+    }
     const semeados = await prisma.$queryRaw<Array<{ n: number }>>`
       SELECT count(*)::int AS n FROM impound_processes WHERE tenant_id = ${tenant.id}::uuid AND vehicle_plate LIKE 'QX%'
     `;
-    if (semeados[0].n === EM_PATIO + LIBERADOS + 1) return;
-    if (semeados[0].n !== 0) {
+    if (semeados[0].n !== 0 && semeados[0].n !== EM_PATIO + LIBERADOS + 1) {
       throw new Error(`e2e: semeadura parcial da lista de processos (${semeados[0].n} linhas QX%)`);
     }
 
-    await prisma.$transaction(async (tx) => {
+    if (semeados[0].n === 0) await prisma.$transaction(async (tx) => {
       const perfis = await tx.$queryRaw<Array<{ id: string }>>`
         INSERT INTO jurisdiction_profiles (tenant_id, name, scope) VALUES (${tenant.id}::uuid, 'Perfil E2E Lista de Processos', 'PUBLIC_AGREEMENT') RETURNING id
       `;
@@ -55,6 +61,16 @@ test.beforeAll(async () => {
         INSERT INTO impound_releases (tenant_id, process_id, status, released_at, settled_total)
         VALUES (${tenant.id}::uuid, ${antigos[0].id}::uuid, 'COMPLETED', now() - interval '730 days', 0)
       `;
+    });
+
+    const perfil = await prisma.jurisdictionProfile.findFirst({
+      where: { tenant_id: tenant.id, name: "Perfil E2E Lista de Processos" },
+      select: { id: true },
+    });
+    if (!perfil) throw new Error("Perfil E2E da lista de processos nao encontrado.");
+    await prisma.userAccessScope.createMany({
+      data: [{ tenant_id: tenant.id, user_id: admin.id, scope_type: "AUTHORITY", jurisdiction_profile_id: perfil.id, created_by: admin.id, updated_by: admin.id }],
+      skipDuplicates: true,
     });
   } finally {
     await prisma.$disconnect();
