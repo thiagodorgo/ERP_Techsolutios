@@ -933,11 +933,13 @@ test("T13 · ratchet semântico: congelado com motivo por chave, 31 formas verme
     // (legacy_import_batches, legacy_record_maps) e os 2 models delas.
     // B-LEG-M11-02 (migração 20261201180000_add_legacy_user_reconciliation): 140 → 141 — exatamente a tabela
     // FORCE nova legacy_user_reconciliations e o model LegacyUserReconciliation.
-    // B-LEG-M11-03 (migração 20261201190000_add_user_permission_grants): 141 → 142 — exatamente a tabela
+    // B-LEG-M14-06 (migração 20261201190000_add_legacy_import_issue): 141 → 142 — exatamente a tabela
+    // FORCE nova legacy_import_issues e o model LegacyImportIssue.
+    // B-LEG-M11-03 (migração 20261201190000_add_user_permission_grants): 142 → 143 — exatamente a tabela
     // FORCE nova user_permission_grants e o model UserPermissionGrant.
-    // B-LEG-M12-02 (migração 20261202000000_add_holiday_dates): 142 → 143 — exatamente a tabela
+    // B-LEG-M12-02 (migração 20261202000000_add_holiday_dates): 143 → 144 — exatamente a tabela
     // FORCE nova holiday_dates e o model HolidayDate.
-    assert.match(f2.stdout, /tabelas ENABLE=143 FORCE=143 · acessores Prisma em FORCE=143/);
+    assert.match(f2.stdout, /tabelas ENABLE=144 FORCE=144 · acessores Prisma em FORCE=144/);
     assert.match(f2.stdout, /"C2ForceDefault"/);
     for (const accessor of ["c2ForceQualified.findMany", "c2ForceDefault.findMany", "c2ForceControl.findMany"]) {
       assert.ok(f2.keys.some((key) => key.includes(`\t${accessor}\t`)), `${accessor} precisa entrar no inventário`);
