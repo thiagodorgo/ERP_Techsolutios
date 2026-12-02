@@ -1,10 +1,11 @@
-import { Ban, Pencil, Plus, RefreshCw, RotateCcw } from "lucide-react";
+import { Ban, Pencil, Plus, RefreshCw, RotateCcw, UserMinus } from "lucide-react";
 import type { CSSProperties } from "react";
 import { useEffect, useMemo, useState } from "react";
 
 import type { DenseColumn } from "../../../../components/dense-list";
 import { DenseListPagination, DenseTable, DENSE_LIST_FETCH_LIMIT, useDenseList } from "../../../../components/dense-list";
 import { Alert, Button, Card, Chip, EmptyState, SearchBar, Skeleton } from "../../../../components/ui";
+import { KpiStatCard } from "../../../../components/patterns";
 import { useAutoRefresh } from "../../../../hooks/useAutoRefresh";
 import { useAuth } from "../../../../providers/AuthProvider";
 import { usePermissions } from "../../../../providers/PermissionProvider";
@@ -12,13 +13,15 @@ import { useTenantContext } from "../../../../providers/TenantProvider";
 import { TeamFormModal } from "../components/TeamFormModal";
 import {
   filterTeams,
+  filterUsersWithoutTeam,
   formatTeamDate,
   formatTeamMemberCount,
   getTeamOperationalStatusLabel,
   getTeamStatusLabel,
+  getTeamTypeLabel,
   getTeamStatusTone,
 } from "../teams.adapter";
-import { listTenantUsers, updateTeam } from "../teams.service";
+import { getTeam, listTenantUsers, updateTeam } from "../teams.service";
 import type { Team, TeamsFilters, TeamsStatusFilter, TenantUser } from "../teams.types";
 import { useTeams } from "../useTeams";
 
@@ -48,6 +51,10 @@ export function EquipesPage() {
   const [busyId, setBusyId] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
   const [users, setUsers] = useState<TenantUser[]>([]);
+  const [showUsersWithoutTeam, setShowUsersWithoutTeam] = useState(false);
+  const [expandedTeamId, setExpandedTeamId] = useState<string | null>(null);
+  const [teamDetails, setTeamDetails] = useState<Record<string, Team>>({});
+  const [detailLoadingId, setDetailLoadingId] = useState<string | null>(null);
 
   const canCreate = can("teams:create");
   const canUpdate = can("teams:update");
@@ -76,6 +83,7 @@ export function EquipesPage() {
   }, [activeContext, context]);
 
   const usersById = useMemo(() => new Map(users.map((user) => [user.id, user.name])), [users]);
+  const usersWithoutTeam = useMemo(() => filterUsersWithoutTeam(users), [users]);
 
   function openCreate() {
     setEditing(null);
@@ -111,8 +119,31 @@ export function EquipesPage() {
     return usersById.get(team.leaderUserId) ?? "Líder indisponível";
   }
 
+  async function toggleTeamDetail(team: Team) {
+    if (expandedTeamId === team.id) {
+      setExpandedTeamId(null);
+      return;
+    }
+    setExpandedTeamId(team.id);
+    if (teamDetails[team.id] || team.members.length > 0 || (team.memberCount ?? 0) === 0) return;
+    setDetailLoadingId(team.id);
+    try {
+      const detail = await getTeam(context, team.id);
+      if (detail) setTeamDetails((current) => ({ ...current, [team.id]: detail }));
+    } finally {
+      setDetailLoadingId((current) => (current === team.id ? null : current));
+    }
+  }
+
   const columns: DenseColumn<Team>[] = [
     { key: "name", header: "Nome", sortable: true, sortValue: (team) => team.name, render: (team) => <strong>{team.name}</strong> },
+    {
+      key: "type",
+      header: "Tipo",
+      sortable: true,
+      sortValue: (team) => getTeamTypeLabel(team.type),
+      render: (team) => <Chip>{getTeamTypeLabel(team.type)}</Chip>,
+    },
     { key: "leader", header: "Líder", sortable: true, sortValue: (team) => resolveLeader(team), render: (team) => resolveLeader(team) },
     {
       key: "members",
@@ -172,7 +203,12 @@ export function EquipesPage() {
     },
   ];
 
-  const dense = useDenseList<Team>({ items, columns, filter: filterTeams, defaultSort: { key: "name", dir: "asc" } });
+  const dense = useDenseList<Team>({
+    items,
+    columns,
+    filter: (teams, base) => filterTeams(teams, { search: base.search, isActive: base.isActive }),
+    defaultSort: { key: "name", dir: "asc" },
+  });
 
   return (
     <section className="page-stack work-orders-page">
@@ -191,6 +227,20 @@ export function EquipesPage() {
           ) : null}
         </div>
       </header>
+
+      <div style={{ display: "grid", gridTemplateColumns: "repeat(4,minmax(0,1fr))", gap: 12, marginBottom: 14 }} aria-live="polite">
+        <KpiStatCard
+          icon={UserMinus}
+          iconColor="#B45309"
+          iconBg="#FFFBEB"
+          value={usersWithoutTeam.length}
+          label="Usuários sem equipe"
+          hint="usuários da organização sem vínculo de equipe"
+          ariaLabel="Usuários sem equipe"
+          onClick={() => setShowUsersWithoutTeam((value) => !value)}
+          pressed={showUsersWithoutTeam}
+        />
+      </div>
 
       {error ? (
         <Alert title="Não foi possível carregar as equipes" tone="warning">
@@ -217,12 +267,37 @@ export function EquipesPage() {
             {tab.label}
           </Button>
         ))}
+        {showUsersWithoutTeam ? (
+          <span className="pat-filtro-chip">
+            Filtro: usuários sem equipe
+            <button type="button" aria-label="Tirar o filtro de usuários sem equipe" onClick={() => setShowUsersWithoutTeam(false)}>×</button>
+          </span>
+        ) : null}
         {error ? (
           <Button type="button" size="sm" variant="secondary" onClick={() => void refresh()}>
             <RefreshCw size={14} aria-hidden /> Tentar novamente
           </Button>
         ) : null}
       </div>
+
+      {showUsersWithoutTeam ? (
+        <Card title="Usuários sem equipe">
+          {usersWithoutTeam.length === 0 ? (
+            <EmptyState title="Todos os usuários estão vinculados" detail="Não há usuários sem equipe nesta organização." />
+          ) : (
+            <div className="ui-table-wrap">
+              <table className="ui-table dense-table">
+                <thead><tr><th scope="col">Usuário</th><th scope="col">E-mail</th><th scope="col">Situação</th></tr></thead>
+                <tbody>
+                  {usersWithoutTeam.map((user) => (
+                    <tr key={user.id}><td><strong>{user.name}</strong></td><td>{user.email ?? "—"}</td><td>{user.status ?? "—"}</td></tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </Card>
+      ) : null}
 
       <Card
         title="Equipes cadastradas"
@@ -244,7 +319,19 @@ export function EquipesPage() {
 
         {!error && dense.total > 0 ? (
           <>
-            <DenseTable rows={dense.visibleItems} keyForRow={(team) => team.id} columns={columns} sort={dense.sort} onSort={dense.toggleSort} />
+            <DenseTable
+              rows={dense.visibleItems}
+              keyForRow={(team) => team.id}
+              columns={columns}
+              sort={dense.sort}
+              onSort={dense.toggleSort}
+              expandedKey={expandedTeamId}
+              onRowClick={(team) => void toggleTeamDetail(team)}
+              renderDetail={(team) => {
+                const detail = teamDetails[team.id] ?? team;
+                return detailLoadingId === team.id ? <p>Carregando integrantes…</p> : <TeamRowDetail team={detail} leaderName={resolveLeader(detail)} />;
+              }}
+            />
             <DenseListPagination
               page={dense.page}
               pageSize={dense.pageSize}
@@ -279,3 +366,21 @@ export function EquipesPage() {
 }
 
 export default EquipesPage;
+
+export function TeamRowDetail({ team, leaderName }: { readonly team: Team; readonly leaderName: string }) {
+  return (
+    <div className="pat-row-detail">
+      <div><strong>Líder:</strong> {leaderName}</div>
+      <div><strong>Membros:</strong></div>
+      {team.members.length === 0 ? (
+        <p>Nenhum integrante vinculado.</p>
+      ) : (
+        <ul>
+          {team.members.map((member) => (
+            <li key={member.id}>{member.userName ?? member.userId}{member.roleInTeam ? ` — ${member.roleInTeam}` : ""}</li>
+          ))}
+        </ul>
+      )}
+    </div>
+  );
+}

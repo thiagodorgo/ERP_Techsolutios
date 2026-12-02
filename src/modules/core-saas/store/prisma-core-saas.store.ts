@@ -675,6 +675,7 @@ export function mapUserFromPrisma(user: PrismaUser): User {
       user.branch_id,
       ...(user.role_assignments ?? []).map((assignment) => assignment.branch_id),
     ]),
+    teams: mapUserTeamsFromPrisma(user.team_memberships ?? []),
     status: mapUserStatus(user.status),
     createdAt: user.created_at,
   };
@@ -694,6 +695,15 @@ export function mapAuditLogFromPrisma(
   };
 }
 
+export function mapUserTeamsFromPrisma(
+  members: ReadonlyArray<{ readonly team: { readonly id: string; readonly name: string; readonly type: string } }>,
+): { id: string; name: string; type: string }[] {
+  return members.map((member) => ({
+    id: member.team.id,
+    name: member.team.name,
+    type: member.team.type,
+  }));
+}
 export function mapRoleAssignmentsFromPrisma(
   assignments: ReadonlyArray<{ readonly role: { readonly key: string } }>,
 ): Role[] {

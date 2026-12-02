@@ -50,6 +50,8 @@ export const PERMISSION_CATALOG = [
   "platform:legacy-import:read",
   // B-LEG-M14-05 — ato mutável da plataforma; nunca herdado por papel de organização.
   "platform:legacy-import:run",
+  // B-LEG-M11-02 Q11/Q12 — resumo histórico em Usuários. A rota continua exigindo users.read e só
+  // inclui contas históricas quando legacy_archive:read_people (declarada acima pelo B-LEG-M14-03) também está presente.
   "tenant.manage",
   "users.manage",
   "users.read",

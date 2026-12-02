@@ -110,6 +110,31 @@ test("teams service gerencia membros: adiciona, bloqueia duplicado e remove", as
   }
 });
 
+test("teams service aceita type administrativo/operacional e recusa outro (B-LEG-M12-09)", async () => {
+  process.env.CORE_SAAS_PERSISTENCE = "memory";
+  const { createMemoryTeamService, resetTeamRuntimeForTests } = await import("../src/modules/teams/index.js");
+  const service = createMemoryTeamService();
+  const manager = actor(randomUUID(), randomUUID(), ["manager"], ["teams:create", "teams:read", "teams:update"]);
+
+  try {
+    const admin = await service.create(manager, { name: "Departamento A", type: "administrative" });
+    const operational = await service.create(manager, { name: "Equipe Operacional" });
+
+    assert.equal(admin.type, "administrative");
+    assert.equal(operational.type, "operational");
+
+    const updated = await service.update(manager, operational.id, { type: "administrative" });
+    assert.equal(updated.type, "administrative");
+
+    await assert.rejects(
+      () => service.create(manager, { name: "Equipe Invalida", type: "outro" }),
+      /type must be operational or administrative/,
+    );
+  } finally {
+    resetTeamRuntimeForTests();
+  }
+});
+
 function actor(
   tenantId: string,
   userId: string,

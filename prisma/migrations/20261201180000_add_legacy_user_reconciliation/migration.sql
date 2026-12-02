@@ -41,14 +41,26 @@ CREATE INDEX "legacy_user_reconciliations_tenant_id_historical_record_id_idx" ON
 CREATE INDEX "legacy_user_reconciliations_tenant_id_import_batch_id_idx" ON "legacy_user_reconciliations"("tenant_id","import_batch_id");
 
 ALTER TABLE "legacy_user_reconciliations" ADD CONSTRAINT "legacy_user_reconciliations_tenant_id_fkey" FOREIGN KEY ("tenant_id") REFERENCES "tenants"("id") ON DELETE RESTRICT ON UPDATE CASCADE;
-ALTER TABLE "legacy_user_reconciliations" ADD CONSTRAINT "legacy_user_reconciliations_historical_record_fkey" FOREIGN KEY ("tenant_id","historical_record_id") REFERENCES "historical_records"("tenant_id","id") ON DELETE RESTRICT ON UPDATE CASCADE;
-ALTER TABLE "legacy_user_reconciliations" ADD CONSTRAINT "legacy_user_reconciliations_user_fkey" FOREIGN KEY ("tenant_id","user_id") REFERENCES "users"("tenant_id","id") ON DELETE RESTRICT ON UPDATE CASCADE;
-ALTER TABLE "legacy_user_reconciliations" ADD CONSTRAINT "legacy_user_reconciliations_batch_fkey" FOREIGN KEY ("tenant_id","import_batch_id") REFERENCES "legacy_import_batches"("tenant_id","id") ON DELETE RESTRICT ON UPDATE CASCADE;
+ALTER TABLE "legacy_user_reconciliations" ADD CONSTRAINT "legacy_user_reconciliations_tenant_id_historical_record_id_fkey" FOREIGN KEY ("tenant_id","historical_record_id") REFERENCES "historical_records"("tenant_id","id") ON DELETE RESTRICT ON UPDATE CASCADE;
+ALTER TABLE "legacy_user_reconciliations" ADD CONSTRAINT "legacy_user_reconciliations_tenant_id_user_id_fkey" FOREIGN KEY ("tenant_id","user_id") REFERENCES "users"("tenant_id","id") ON DELETE RESTRICT ON UPDATE CASCADE;
+ALTER TABLE "legacy_user_reconciliations" ADD CONSTRAINT "legacy_user_reconciliations_tenant_id_import_batch_id_fkey" FOREIGN KEY ("tenant_id","import_batch_id") REFERENCES "legacy_import_batches"("tenant_id","id") ON DELETE RESTRICT ON UPDATE CASCADE;
 
 ALTER TABLE "legacy_user_reconciliations" ENABLE ROW LEVEL SECURITY;
 ALTER TABLE "legacy_user_reconciliations" FORCE ROW LEVEL SECURITY;
 CREATE POLICY "legacy_user_reconciliations_tenant_isolation" ON "legacy_user_reconciliations"
   USING (tenant_id = NULLIF(current_setting('app.current_tenant_id', true), '')::uuid)
   WITH CHECK (tenant_id = NULLIF(current_setting('app.current_tenant_id', true), '')::uuid);
+
+INSERT INTO permissions (key, description)
+VALUES ('legacy_archive:read', 'Consultar resumos tenant-scoped do arquivo histórico legado.')
+ON CONFLICT (key) DO NOTHING;
+
+INSERT INTO role_permissions (role_id, permission_id)
+SELECT r.id, p.id
+  FROM roles r
+ CROSS JOIN permissions p
+ WHERE p.key = 'legacy_archive:read'
+   AND r.key IN ('super_admin', 'tenant_admin', 'auditor')
+ON CONFLICT (role_id, permission_id) DO NOTHING;
 
 COMMIT;

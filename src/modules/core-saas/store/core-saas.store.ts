@@ -105,6 +105,7 @@ function cloneUser(user: User): User {
     ...user,
     roles: [...user.roles],
     branchIds: [...user.branchIds],
+    teams: (user.teams ?? []).map((team) => ({ ...team })),
     createdAt: new Date(user.createdAt),
   };
 }

@@ -2558,6 +2558,7 @@ model Team {
   id             String       @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
   tenant_id      String       @db.Uuid
   name           String
+  type           String       @default("operational")
   leader_user_id String?      @db.Uuid
   status         String       @default("active")
   notes          String?
@@ -5123,9 +5124,9 @@ model LegacyUserReconciliation {
   updated_at                   DateTime  @default(now()) @updatedAt @db.Timestamptz(6)
 
   tenant            Tenant            @relation(fields: [tenant_id], references: [id], onDelete: Restrict)
-  historical_record HistoricalRecord  @relation(fields: [tenant_id, historical_record_id], references: [tenant_id, id], onDelete: Restrict, map: "legacy_user_reconciliations_historical_record_fkey")
-  user              User?             @relation(fields: [tenant_id, user_id], references: [tenant_id, id], onDelete: Restrict, map: "legacy_user_reconciliations_user_fkey")
-  import_batch      LegacyImportBatch @relation(fields: [tenant_id, import_batch_id], references: [tenant_id, id], onDelete: Restrict, map: "legacy_user_reconciliations_batch_fkey")
+  historical_record HistoricalRecord  @relation(fields: [tenant_id, historical_record_id], references: [tenant_id, id], onDelete: Restrict)
+  user              User?             @relation(fields: [tenant_id, user_id], references: [tenant_id, id], onDelete: Restrict)
+  import_batch      LegacyImportBatch @relation(fields: [tenant_id, import_batch_id], references: [tenant_id, id], onDelete: Restrict)
 
   @@unique([tenant_id, id])
   @@unique([tenant_id, source_system, source_table, source_key], map: "legacy_user_reconciliations_origin_key")
