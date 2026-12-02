@@ -1,6 +1,6 @@
 import type { Permission } from "../core-saas/permissions/catalog.js";
 import type { ICoreSaasService } from "../core-saas/services/core-saas-service.interface.js";
-import type { AttachmentActorContext } from "./attachment.types.js";
+import { AttachmentError, type AttachmentActorContext } from "./attachment.types.js";
 
 // coreService só é exigido pela ASSINATURA dos factories das entidades; `.get()` (posse) não o usa.
 // Resolvido pelo runtime (memory/prisma) e cacheado uma vez.
@@ -28,6 +28,10 @@ export type AttachmentEntityDescriptor = {
   readonly permUpdate: Permission;
   // Retorna a entidade se visível ao tenant do ator; undefined se ausente/cross-tenant (→ 404 posse).
   get(actor: AttachmentActorContext, entityId: string): Promise<ResolvedAttachmentEntity | undefined>;
+  // Opcional: recusa ESCRITA (anexar/substituir/excluir) numa entidade FECHADA. Ex.: ofício anulado continua
+  // baixável (download usa `get`), mas não aceita anexar nem apagar arquivo — a UI já escondia; o backend é a
+  // autoridade final (§B2.4).
+  assertWritable?(actor: AttachmentActorContext, entityId: string): Promise<void>;
 };
 
 export interface AttachmentEntityResolver {
@@ -135,6 +139,28 @@ function buildDefaultResolver(): AttachmentEntityResolver {
         const service = await createDefaultMaintenanceOrderService();
         return service.get(actor, entityId);
       }),
+  });
+
+  // B-LEG-M01-08 — arquivo (PDF/imagem) do ofício recebido pelo processo de custódia. Mesmo eixo das rotas do ofício:
+  // ver/baixar sob impound:read; anexar e remover sob impound:notify. A posse é o ofício na organização do ator (404 fora).
+  registry.set("impound_received_document", {
+    permRead: "impound:read",
+    permCreate: "impound:notify",
+    permUpdate: "impound:notify",
+    get: (actor, entityId) =>
+      resolveVia(async () => {
+        const { createDefaultReceivedDocumentService } = await import("../impound/impound.received-document.service.js");
+        const service = await createDefaultReceivedDocumentService();
+        return service.get(actor, entityId);
+      }),
+    assertWritable: async (actor, entityId) => {
+      const { createDefaultReceivedDocumentService } = await import("../impound/impound.received-document.service.js");
+      const service = await createDefaultReceivedDocumentService();
+      const document = await service.get(actor, entityId);
+      if (document.voidedAt) {
+        throw new AttachmentError(409, "ATTACHMENT_ENTITY_VOIDED", "entity_voided", "Received document is voided; attachments cannot be added or removed.");
+      }
+    },
   });
 
   return new RegistryAttachmentEntityResolver(registry);

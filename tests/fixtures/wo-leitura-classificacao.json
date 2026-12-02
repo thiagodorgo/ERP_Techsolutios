@@ -213,6 +213,12 @@
   "GET /api/v1/health/worker": {
     "classe": "SEM-DADO-DE-OS"
   },
+  "GET /api/v1/impound-notifications": {
+    "classe": "SEM-DADO-DE-OS"
+  },
+  "GET /api/v1/impound-notifications/to-notify": {
+    "classe": "SEM-DADO-DE-OS"
+  },
   "GET /api/v1/impound-processes": {
     "classe": "SEM-DADO-DE-OS"
   },
@@ -268,6 +274,9 @@
     "classe": "SEM-DADO-DE-OS"
   },
   "GET /api/v1/impound-processes/:processId/qr-label": {
+    "classe": "SEM-DADO-DE-OS"
+  },
+  "GET /api/v1/impound-processes/:processId/received-documents": {
     "classe": "SEM-DADO-DE-OS"
   },
   "GET /api/v1/impound-processes/:processId/release": {
