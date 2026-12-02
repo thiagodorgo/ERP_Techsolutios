@@ -12,6 +12,8 @@ import {
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const PREFIX = "20261201190000_add_user_permission_grants";
 const migration = fs.readFileSync(path.join(ROOT, "prisma", "migrations", PREFIX, "migration.sql"), "utf8");
+const FAQ_PREFIX = "20261201210000_add_faq_and_reference_documents";
+const faqMigration = fs.readFileSync(path.join(ROOT, "prisma", "migrations", FAQ_PREFIX, "migration.sql"), "utf8");
 
 const sqlStringList = (source: string): string[] =>
   [...source.matchAll(/'([^']+)'/g)].map((match) => match[1]);
@@ -76,6 +78,30 @@ const migratedLegacyRolePermissions = (): Map<string, Set<string>> => {
   return permissionsByRole;
 };
 
+const applyAdditiveLegacyRolePermissions = (
+  permissionsByRole: Map<string, Set<string>>,
+  additiveMigration: string,
+): void => {
+  const legacyRoles = new Set<string>(LEGACY_ACCESS_ROLE_KEYS);
+  for (const statement of additiveMigration.split(";")) {
+    if (!statement.includes("INSERT INTO role_permissions")) continue;
+
+    const roleList = statement.match(/r\.key IN \(([^)]+)\)/)?.[1];
+    const permissionList = statement.match(/p\.key IN \(([^)]+)\)/)?.[1];
+    const singlePermission = statement.match(/p\.key = '([^']+)'/)?.[1];
+    assert.ok(roleList, "grant aditivo deve nomear os papéis");
+    assert.ok(permissionList || singlePermission, "grant aditivo deve nomear as permissões");
+
+    const permissions = permissionList ? sqlStringList(permissionList) : [singlePermission!];
+    for (const role of sqlStringList(roleList)) {
+      if (!legacyRoles.has(role)) continue;
+      const rolePermissions = permissionsByRole.get(role) ?? new Set<string>();
+      permissions.forEach((permission) => rolePermissions.add(permission));
+      permissionsByRole.set(role, rolePermissions);
+    }
+  }
+};
+
 test("B-LEG-M11-03 migration drill: transação, tenant-first, RLS e catálogo idempotente", () => {
   assert.match(migration, /^BEGIN;/m);
   assert.match(migration, /^COMMIT;/m);
@@ -96,8 +122,9 @@ test("B-LEG-M11-03 migration drill: revogação é lógica e validade é consist
   assert.doesNotMatch(migration, /DELETE FROM "user_permission_grants"/);
 });
 
-test("B-LEG-M11-03 migration drill: catálogo runtime e migração coincidem para toda chave de todo perfil", () => {
+test("B-LEG-M11-03/M12-10 migration drill: catálogo runtime e migrações aditivas coincidem para todo perfil", () => {
   const migrated = migratedLegacyRolePermissions();
+  applyAdditiveLegacyRolePermissions(migrated, faqMigration);
 
   for (const profile of LEGACY_FIXED_ACCESS_PROFILES) {
     assert.deepEqual(
