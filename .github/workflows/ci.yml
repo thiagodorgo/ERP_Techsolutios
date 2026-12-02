@@ -44,6 +44,10 @@ jobs:
       # elimina a fragilidade de o gate depender da AUSÊNCIA da var (um runner que herdasse
       # `prisma` veria falhas de poluição). Robustez pedida pela junta (critico J-SAN-1).
       CORE_SAAS_PERSISTENCE: memory
+      # `inventory-write-paths-guard` constrói o programa TypeScript inteiro e, na suíte paralela,
+      # mediu 2.040,6 MiB antes de bater no limite padrão de 2.082,7 MiB. Isolado passa 12/12;
+      # 3 GiB preservam concorrência e cobertura sem afrouxar o guard.
+      NODE_OPTIONS: --max-old-space-size=3072
 
     # Ω-GATE: a suíte completa (testes *-prisma, rls-tenant-isolation, job-queue etc.) exige
     # Postgres e Redis reais. Sem estes service containers, `npm test` (suíte inteira) nunca
