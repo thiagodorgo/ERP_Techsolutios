@@ -165,6 +165,7 @@ export const INVOICE_REASONS_OUT_OF_SCOPE: Readonly<Record<string, string>> = Ob
   "403 legacy_headers_disabled": "Cabeçalhos legados de contexto; a web só os manda no modo demonstração (client.ts buildAuthHeaders).",
   "403 platform_actor_on_tenant_route": "Ator de plataforma numa rota de organização; quem fatura é usuário da organização.",
   "403 route_module_unclassified": "Rota sem módulo no mapa; a de faturamento está classificada em finance (route-modules.ts:133).",
+  "403 screen_permission_required": "Gate de acesso à tela; sem essa tela o usuário não alcança a ação de faturar pela interface.",
   "403 tenant_not_found": "Organização inexistente ou inativa no gate de módulos.",
   "403 tenant_required": "Requisição sem organização no contexto.",
   "400 invalid_request": "Resposta genérica do tratador da casa (core-saas/routes/http.ts) para erro de pedido sem classe própria.",
