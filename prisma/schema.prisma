@@ -4069,8 +4069,8 @@ model ImpoundPresentation {
 
   @@unique([tenant_id, id])
   @@unique([tenant_id, release_id])
-  @@index([tenant_id, process_id, due_at])
-  @@index([tenant_id, due_at, presented_at, voided_at])
+  @@index([tenant_id, process_id, due_at], map: "impound_presentations_tenant_process_due_idx")
+  @@index([tenant_id, due_at, presented_at, voided_at], map: "impound_presentations_tenant_due_open_idx")
   @@map("impound_presentations")
 }
 

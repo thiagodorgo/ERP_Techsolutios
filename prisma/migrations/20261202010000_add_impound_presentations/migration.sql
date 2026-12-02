@@ -30,9 +30,9 @@ CREATE UNIQUE INDEX "impound_presentations_tenant_id_id_key"
   ON "impound_presentations"("tenant_id", "id");
 CREATE UNIQUE INDEX "impound_presentations_tenant_id_release_id_key"
   ON "impound_presentations"("tenant_id", "release_id");
-CREATE INDEX "impound_presentations_tenant_id_process_id_due_at_idx"
+CREATE INDEX "impound_presentations_tenant_process_due_idx"
   ON "impound_presentations"("tenant_id", "process_id", "due_at");
-CREATE INDEX "impound_presentations_tenant_id_due_at_presented_at_voided_at_idx"
+CREATE INDEX "impound_presentations_tenant_due_open_idx"
   ON "impound_presentations"("tenant_id", "due_at", "presented_at", "voided_at");
 
 ALTER TABLE "impound_presentations"
