@@ -912,7 +912,9 @@ test("T13 · ratchet semântico: congelado com motivo por chave, 31 formas verme
     // ImpoundProcessDocument, que guarda atos versionados e imutáveis por organização.
     // B-LEG-M01-10 (migração 20261130000000_b_leg_m01_10_yard_fiscal_and_price_sheet): 132 → 134 —
     // exatamente as 2 tabelas FORCE novas (yard_price_sheets e yard_price_sheet_items) e os 2 models delas.
-    assert.match(f2.stdout, /tabelas ENABLE=134 FORCE=134 · acessores Prisma em FORCE=134/);
+    // B-LEG-M14-02 (migração 20261201000000_add_legacy_archive): 134 → 137 — exatamente as 3 tabelas FORCE novas
+    // (historical_records, historical_attachments, historical_links) e os 3 models delas.
+    assert.match(f2.stdout, /tabelas ENABLE=137 FORCE=137 · acessores Prisma em FORCE=137/);
     assert.match(f2.stdout, /"C2ForceDefault"/);
     for (const accessor of ["c2ForceQualified.findMany", "c2ForceDefault.findMany", "c2ForceControl.findMany"]) {
       assert.ok(f2.keys.some((key) => key.includes(`\t${accessor}\t`)), `${accessor} precisa entrar no inventário`);
