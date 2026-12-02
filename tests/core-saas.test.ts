@@ -38,7 +38,15 @@ const expectedPermissionCatalog = [
   "platform:modules:manage",
   "platform:users:create_admin",
   "platform:health:read",
+  "legacy_archive:read",
+  "legacy_archive:read_financial",
+  "legacy_archive:export",
+  "legacy_archive:read_yard",
+  "legacy_archive:read_people",
+  "legacy_archive:read_access_log",
+  "legacy_archive:read_media",
   "platform:legacy-import:read",
+  "platform:legacy-import:run",
   "tenant.manage",
   "users.manage",
   "users.read",
@@ -74,6 +82,8 @@ const expectedPermissionCatalog = [
   "suppliers:read",
   "operator_profiles:read",
   "tags:read",
+  "vehicle_types:read",
+  "vehicle_types:manage",
   "pois:read",
   "tariffs:read",
   "yard:read",
@@ -270,7 +280,12 @@ test("valida papeis oficiais e rejeita papel inexistente", () => {
 });
 
 test("mantem catalogo de permissoes integro", () => {
-  assert.deepEqual(PERMISSION_CATALOG, [...expectedPermissionCatalog, ...LEGACY_ACCESS_PERMISSION_KEYS]);
+  assert.deepEqual(PERMISSION_CATALOG, [
+    ...expectedPermissionCatalog,
+    ...LEGACY_ACCESS_PERMISSION_KEYS.filter(
+      (permission) => !expectedPermissionCatalog.includes(permission),
+    ),
+  ]);
   assert.equal(new Set(PERMISSION_CATALOG).size, PERMISSION_CATALOG.length);
 });
 

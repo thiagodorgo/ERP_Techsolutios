@@ -19,9 +19,24 @@ export function createUsersRouter(service: ICoreSaasService): Router {
     handleAsyncRoute(async (request, response) => {
       const actor = requireTenantContext(request);
       const users = await service.listUsersForTenant(actor.tenantId);
+      const canReadLegacyArchive = actor.permissions.includes("legacy_archive:read_people");
+      const legacyAccounts = canReadLegacyArchive
+        ? await service.listLegacyUserSummariesForTenant(actor.tenantId)
+        : undefined;
+      const publicLegacyAccounts = legacyAccounts?.map((account) => ({
+        reference: account.reference,
+        userId: account.userId,
+        name: account.name,
+        email: account.email,
+        status: account.status,
+        reason: account.reason,
+        lastActivityAt: account.lastActivityAt,
+        nextAction: account.nextAction,
+      }));
 
       response.status(200).json({
         data: users,
+        ...(publicLegacyAccounts ? { legacyAccounts: publicLegacyAccounts } : {}),
       });
     }),
   );

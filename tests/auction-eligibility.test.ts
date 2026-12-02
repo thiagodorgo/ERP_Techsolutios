@@ -112,7 +112,8 @@ async function completeInspection(tenantId: string, processId: string, inspected
     tenantId,
     processId,
     inspectionId: inspection.id,
-    set: "FRONT",
+    stage: "ENTRY",
+    position: "FRONT",
     fileUrl: "https://arquivos.invalid/frente.jpg",
     occurredAt: new Date(),
   });

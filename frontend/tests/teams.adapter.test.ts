@@ -125,3 +125,23 @@ test("teams adapter valida nome obrigatorio e filtra por situacao/busca", async 
   assert.equal(filterTeams(items, { search: "prancha", isActive: "all" })[0].id, "b");
   assert.equal(filterTeams(items, { search: "guincho", isActive: "inactive" }).length, 0);
 });
+test("teams adapter filtra equipes sem integrantes (D-PADRAO-BLOCOS-CLICAVEIS)", async () => {
+  const { filterTeams } = await import("../src/modules/registry/teams/teams.adapter");
+
+  const base = {
+    leaderUserId: null,
+    status: "active",
+    notes: null,
+    createdAt: "2026-06-01T00:00:00.000Z",
+    updatedAt: "2026-06-01T00:00:00.000Z",
+  };
+  const items = [
+    { ...base, id: "a", name: "Guincho Zona Sul", isActive: true, memberCount: 0, members: [] },
+    { ...base, id: "b", name: "Prancha Litoral", isActive: true, memberCount: 3, members: [] },
+  ];
+
+  const filtered = filterTeams(items, { search: "", isActive: "all", onlyWithoutMembers: true });
+  assert.equal(filtered.length, 1);
+  assert.equal(filtered[0].id, "a");
+  assert.equal(filterTeams(items, { search: "", isActive: "all", onlyWithoutMembers: false }).length, 2);
+});

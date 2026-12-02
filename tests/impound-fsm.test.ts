@@ -12,6 +12,7 @@ import {
 } from "../src/modules/impound/impound.service.js";
 import { IMPOUND_TRANSITIONS } from "../src/modules/impound/impound.transitions.js";
 import { IMPOUND_STATUSES, ImpoundError, type ImpoundActorContext, type ImpoundStatus } from "../src/modules/impound/impound.types.js";
+import { seedInspectionPhoto } from "./helpers/impound-photo-seed.js";
 
 function actor(tenantId = randomUUID()): ImpoundActorContext {
   return {
@@ -56,7 +57,7 @@ async function completeInspectionFor(
     missing_equipment: "nenhum",
     signature_status: "SIGNED",
   });
-  await service.addInspectionPhoto(a, process.id, { set: "FRONT", file_url: "https://patio.example/front.jpg" });
+  await seedInspectionPhoto(a, process.id, "FRONT");
   await service.completeInspection(a, process.id);
 }
 
