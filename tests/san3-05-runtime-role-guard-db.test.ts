@@ -1027,7 +1027,8 @@ test(
         // yard_price_sheet_items), que recebem DML pelo DEFAULT PRIVILEGES do script.
         // B-LEG-M14-02: 152 → 155 — exatamente as 3 tabelas novas (historical_records,
         // historical_attachments, historical_links), que recebem DML pelo DEFAULT PRIVILEGES do script.
-        assert.match(first.stdout, new RegExp(`^${runtime}\\|f\\|f\\|f\\|f\\|0\\|0\\|155$`, "m"));
+        // B-LEG-M14-04: 155 → 157 — exatamente legacy_import_batches e legacy_record_maps.
+        assert.match(first.stdout, new RegExp(`^${runtime}\\|f\\|f\\|f\\|f\\|0\\|0\\|157$`, "m"));
         const firstPassword = await admin.$queryRawUnsafe<Array<{ rolpassword: string | null }>>(
           `SELECT rolpassword FROM pg_authid WHERE rolname = ${literal(runtime)}`,
         );
