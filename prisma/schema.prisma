@@ -132,6 +132,7 @@ model Tenant {
   scheduled_notifications       ScheduledNotification[]
   roles                         Role[]
   user_role_assignments         UserRoleAssignment[]
+  user_permission_grants        UserPermissionGrant[]
   users                         User[]
 
   checklist_applicability_rules ChecklistApplicabilityRule[]
@@ -252,6 +253,9 @@ model User {
   custody_events                   CustodyEvent[]          @relation("CustodyEventActor")
   impound_process_documents_issued ImpoundProcessDocument[] @relation("ImpoundProcessDocumentIssuer")
   role_assignments                 UserRoleAssignment[]
+  permission_grants                UserPermissionGrant[]     @relation("UserPermissionGrantSubject")
+  permission_grants_created        UserPermissionGrant[]     @relation("UserPermissionGrantCreatedBy")
+  permission_grants_updated        UserPermissionGrant[]     @relation("UserPermissionGrantUpdatedBy")
   led_teams                        Team[]                  @relation("TeamLeader")
   team_memberships                 TeamMember[]            @relation("TeamMemberUser")
   operator_profile                 OperatorProfile?
@@ -415,6 +419,7 @@ model Permission {
   description      String
   created_at       DateTime         @default(now()) @db.Timestamptz(6)
   role_permissions RolePermission[]
+  user_grants      UserPermissionGrant[]
 
   @@map("permissions")
 }
@@ -449,6 +454,38 @@ model UserRoleAssignment {
   @@index([tenant_id, role_id])
   @@index([branch_id])
   @@map("user_role_assignments")
+}
+
+// B-LEG-M11-03 — ajuste individual tenant-first. A categoria e os complementos continuam em
+// Role/UserRoleAssignment; esta tabela só contém o delta explícito. `deny` sempre prevalece na
+// resolução. Revogação é lógica para preservar a trilha de quem concedeu, alterou ou retirou.
+model UserPermissionGrant {
+  id            String     @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenant_id     String     @db.Uuid
+  user_id       String     @db.Uuid
+  permission_id String     @db.Uuid
+  effect        String
+  starts_at     DateTime   @default(now()) @db.Timestamptz(6)
+  expires_at    DateTime?  @db.Timestamptz(6)
+  revoked_at    DateTime?  @db.Timestamptz(6)
+  reason        String
+  created_by    String     @db.Uuid
+  updated_by    String     @db.Uuid
+  created_at    DateTime   @default(now()) @db.Timestamptz(6)
+  updated_at    DateTime   @default(now()) @updatedAt @db.Timestamptz(6)
+  tenant        Tenant     @relation(fields: [tenant_id], references: [id], onDelete: Restrict)
+  user          User       @relation("UserPermissionGrantSubject", fields: [tenant_id, user_id], references: [tenant_id, id], onDelete: Restrict, map: "user_permission_grants_tenant_user_fkey")
+  permission    Permission @relation(fields: [permission_id], references: [id], onDelete: Restrict)
+  creator       User       @relation("UserPermissionGrantCreatedBy", fields: [tenant_id, created_by], references: [tenant_id, id], onDelete: Restrict, map: "user_permission_grants_tenant_created_by_fkey")
+  updater       User       @relation("UserPermissionGrantUpdatedBy", fields: [tenant_id, updated_by], references: [tenant_id, id], onDelete: Restrict, map: "user_permission_grants_tenant_updated_by_fkey")
+
+  @@unique([tenant_id, id])
+  @@unique([tenant_id, user_id, permission_id, effect], map: "user_permission_grants_tenant_user_permission_effect_key")
+  @@index([tenant_id, user_id, revoked_at, starts_at, expires_at], map: "user_permission_grants_active_idx")
+  @@index([tenant_id, permission_id], map: "user_permission_grants_permission_idx")
+  @@index([tenant_id, created_by], map: "user_permission_grants_created_by_idx")
+  @@index([tenant_id, updated_by], map: "user_permission_grants_updated_by_idx")
+  @@map("user_permission_grants")
 }
 
 model AuditLog {

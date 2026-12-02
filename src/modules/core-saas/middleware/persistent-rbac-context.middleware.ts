@@ -113,7 +113,7 @@ export function createPersistentAuthorizationResolver(
     | undefined;
 
   return async (input) => {
-    const [{ withTenantRls }, { RoleRepository, UserRoleRepository }, { PersistentAuthorizationService }] =
+    const [{ withTenantRls }, { RoleRepository, UserPermissionGrantRepository, UserRoleRepository }, { PersistentAuthorizationService }] =
       await (dependencies ??= Promise.all([
         import("../../../database/rls.js"),
         import("../repositories/index.js"),
@@ -141,6 +141,7 @@ export function createPersistentAuthorizationResolver(
               : null;
           },
         },
+        new UserPermissionGrantRepository(tx),
       );
 
       return service.resolveForActor(input);

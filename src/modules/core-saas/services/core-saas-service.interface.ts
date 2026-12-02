@@ -14,6 +14,8 @@ import type {
   TenantMembership,
   UpdateUserInput,
   User,
+  UserPermissionGrant,
+  UpsertUserPermissionGrantInput,
 } from "../types/core-saas.types.js";
 // B-O6R-01 — o ator dos fluxos de IDENTIDADE é o do JWT (auth.types.ts), NUNCA o homônimo
 // deste módulo (request.tenantContext, forjável por header em dev/test). Import type-only,
@@ -33,6 +35,12 @@ export type ICoreSaasService = {
   listUsersForTenant(tenantId: string): Promise<User[]>;
   listLegacyUserSummariesForTenant(tenantId: string): Promise<LegacyUserSummary[]>;
   getUserForTenant(userId: string, tenantId: string): Promise<User>;
+  listUserPermissionGrants(userId: string, tenantId: string): Promise<UserPermissionGrant[]>;
+  upsertUserPermissionGrant(
+    input: UpsertUserPermissionGrantInput,
+    actor: AuthenticatedActor,
+  ): Promise<UserPermissionGrant>;
+  revokeUserPermissionGrant(grantId: string, tenantId: string, actor: AuthenticatedActor): Promise<void>;
 
   listRoles(): Promise<RoleDefinition[]>;
   getRoleDefinition(role: string): Promise<RoleDefinition>;

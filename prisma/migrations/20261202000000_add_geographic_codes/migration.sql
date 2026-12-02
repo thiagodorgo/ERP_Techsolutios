@@ -56,7 +56,7 @@ INSERT INTO permissions (key, description)
 VALUES
   ('geographic:read', 'Consultar municipios, UF e cidades atendidas do catalogo geografico.'),
   ('geographic:manage', 'Gerir cidades atendidas da organizacao e, na plataforma, o catalogo IBGE.'),
-  ('screen:cadastros:cidades', 'Acessar a tela de Cadastros > Cidades.')
+  ('screen:registry.cities', 'Acessar a tela de Cadastros > Cidades.')
 ON CONFLICT (key) DO NOTHING;
 
 INSERT INTO role_permissions (role_id, permission_id)
@@ -74,6 +74,22 @@ SELECT r.id, p.id
  CROSS JOIN permissions p
  WHERE p.key = 'geographic:manage'
    AND r.key = 'tenant_admin'
+ON CONFLICT (role_id, permission_id) DO NOTHING;
+
+-- A tela nasceu depois do catálogo de telas do M11-03; reaplica a mesma política de concessão
+-- para a chave nova, pois produção executa migrate deploy sem seed.
+INSERT INTO role_permissions (role_id, permission_id)
+SELECT r.id, p.id
+  FROM roles r
+ CROSS JOIN permissions p
+ WHERE p.key = 'screen:registry.cities'
+   AND r.tenant_id IS NULL
+   AND r.key IN (
+     'super_admin', 'platform_admin', 'tenant_admin',
+     'legacy_consultation', 'legacy_management_consultation', 'legacy_yard_operator',
+     'legacy_release_operator', 'legacy_yard_supervisor', 'legacy_unit_manager',
+     'legacy_unit_authority_manager', 'legacy_finance'
+   )
 ON CONFLICT (role_id, permission_id) DO NOTHING;
 
 COMMIT;

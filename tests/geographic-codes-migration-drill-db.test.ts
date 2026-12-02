@@ -5,13 +5,15 @@ import test from "node:test";
 const MIGRATION_NAME = "20261202000000_add_geographic_codes";
 const MIGRATION_URL = new URL(`../prisma/migrations/${MIGRATION_NAME}/migration.sql`, import.meta.url);
 
-test("B-LEG-M12-01 G1: migração é transacional, cria a tabela e concede geographic:read aos papéis de organização", async () => {
+test("B-LEG-M12-01 G1: migração é transacional, cria a tabela e concede catálogo geográfico e tela aos papéis", async () => {
   const sql = (await readFile(MIGRATION_URL, "utf8")).replaceAll("\r\n", "\n");
   assert.match(sql, /^--[\s\S]*?\nBEGIN;\n/);
   assert.equal(sql.includes('CREATE TABLE "geographic_codes"'), true);
   assert.equal(sql.includes("'geographic:read'"), true);
   assert.equal(sql.includes("'geographic:manage'"), true);
-  assert.equal(sql.includes("'screen:cadastros:cidades'"), true);
+  assert.equal(sql.includes("'screen:registry.cities'"), true);
+  assert.match(sql, /p\.key = 'screen:registry\.cities'/);
+  assert.match(sql, /'legacy_unit_authority_manager'/);
   assert.match(sql, /r\.key = 'tenant_admin'/);
   // Catálogo global NUNCA é "atendido": CHECK is_attended exige tenant_id.
   assert.equal(sql.includes('"is_attended" = false OR "tenant_id" IS NOT NULL'), true);

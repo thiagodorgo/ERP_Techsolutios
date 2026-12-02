@@ -650,9 +650,6 @@ const ORFAS_ESPERADAS = [
   "finance.manage",
   "finance.read",
   "finance:read",
-  // B-LEG-M12-01: chave de TELA (mecanismo do M11), concedida aos admins e comparada pelo guard do frontend,
-  // não por rota do backend — por isso é órfã no censo de rotas (o único lugar além do catálogo é o navigation.registry).
-  "screen:cadastros:cidades",
 ].sort();
 
 function walkTs(dir: string, acc: string[] = []): string[] {
@@ -668,7 +665,11 @@ function walkTs(dir: string, acc: string[] = []): string[] {
 test("[órfãs] as 28 chaves que nenhuma rota compara são exatamente as nomeadas — órfã nova ou órfã que ganhou rota move o número COM nome", () => {
   const files = walkTs(SRC_DIR)
     .map((f) => f.split("\\").join("/"))
-    .filter((f) => !f.endsWith("permissions/catalog.ts") && !f.includes("navigation.registry"));
+    .filter((f) =>
+      !f.endsWith("permissions/catalog.ts") &&
+      !f.includes("navigation.registry") &&
+      !f.endsWith("navigation/screen-access.registry.ts"),
+    );
   const srcText = files.map((f) => readFileSync(f, "utf8")).join("\n");
   const cloudChargesOrfas = new Set([
     "platform:cloud-charges:read",
@@ -676,7 +677,9 @@ test("[órfãs] as 28 chaves que nenhuma rota compara são exatamente as nomeada
     "platform:cloud-charge-rules:read",
     "platform:cloud-charge-rules:write",
   ]);
-  const orfas = PERMISSION_CATALOG.filter((p: string) => cloudChargesOrfas.has(p) || !srcText.includes(`"${p}"`)).sort();
+  const orfas = PERMISSION_CATALOG.filter(
+    (p: string) => !p.startsWith("screen:") && (cloudChargesOrfas.has(p) || !srcText.includes(`"${p}"`)),
+  ).sort();
   assert.deepEqual(orfas, ORFAS_ESPERADAS);
 });
 
