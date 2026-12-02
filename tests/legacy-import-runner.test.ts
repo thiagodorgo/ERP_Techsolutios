@@ -1,0 +1,314 @@
+import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
+import { readFileSync } from "node:fs";
+import test from "node:test";
+
+import type { HistoricalRecord, LegacyImportBatch, LegacyRecordMap } from "@prisma/client";
+
+import { LegacyImportBatchRunner } from "../src/modules/legacy-import/import-batch.runner.js";
+import { compileLegacyColumnPlan, type LegacyColumnInventoryRow } from "../src/modules/legacy-import/legacy-column-plan.js";
+import { LegacyImportService } from "../src/modules/legacy-import/legacy-import.service.js";
+import type {
+  CommitLegacyImportTableInput,
+  CreateLegacyImportBatchInput,
+  LegacyImportRepository,
+  PutLegacyRecordMapInput,
+  ResumeLegacyImportBatchInput,
+} from "../src/modules/legacy-import/legacy-import.types.js";
+
+const tenantId = randomUUID();
+const identity = { sourceSnapshot: "synthetic-sha256", extractorVersion: "v1", transformerVersion: "v1", dictionaryVersion: "v1", scope: "archive" as const };
+
+test("B-LEG-M14-05 C1/C2/C3: contagem fecha, replay não duplica e retomada pula tabela commitada", async () => {
+  const repository = new MemoryRepository();
+  repository.failOnTable = "situacoes";
+  const runner = new LegacyImportBatchRunner(repository);
+  const input = syntheticInput();
+  await assert.rejects(runner.run(input), /synthetic_interruption/);
+  const batchId = repository.batch!.id;
+  assert.deepEqual(repository.batch!.checkpoint, { nextTableIndex: 1, lastTable: "status_veiculos" });
+  assert.equal(repository.records.size, 1);
+
+  repository.failOnTable = undefined;
+  const resumed = await runner.run({ ...input, existingBatchId: batchId });
+  assert.equal(resumed.state, "done");
+  assert.equal(resumed.rows_read, 21n);
+  assert.equal(resumed.rows_written, 21n);
+  assert.equal(repository.records.size, 21);
+
+  const replay = await runner.run({ ...input, existingBatchId: batchId });
+  assert.equal(replay.rows_written, 21n);
+  assert.equal(repository.records.size, 21);
+});
+
+test("B-LEG-M14-05 C1 guarda: lote que omite tabelas do manifesto não fecha", async () => {
+  const repository = new MemoryRepository();
+  const runner = new LegacyImportBatchRunner(repository);
+  const input = syntheticInput();
+  await assert.rejects(
+    runner.run({ ...input, tables: input.tables.slice(0, 2) }),
+    /legacy_manifest_tables/,
+  );
+  assert.equal(repository.commits.length, 0);
+});
+
+test("B-LEG-M14-05 C5/parada: coluna empresa exige versão aprovada do de-para D-M14-05", async () => {
+  const repository = new MemoryRepository();
+  const runner = new LegacyImportBatchRunner(repository);
+  const input = syntheticInput();
+  await assert.rejects(
+    runner.run({ ...input, sourceOrganizationMapVersion: undefined }),
+    /legacy_import_decision_required:D-M14-05/,
+  );
+  assert.equal(repository.commits.length, 0);
+});
+
+test("B-LEG-M14-05 F4: empresa sem de-para aprovado interrompe o lote", async () => {
+  const repository = new MemoryRepository();
+  const runner = new LegacyImportBatchRunner(repository);
+  const input = syntheticInput();
+  const tables = input.tables.map((table) =>
+    table.name === "status_veiculos"
+      ? { ...table, rows: [{ sv_id: "5", sv_descricao: "Em Pátio", sv_empresa: "2", sv_apagado: "N" }] }
+      : table,
+  );
+  await assert.rejects(
+    runner.run({ ...input, tables, sourceOrganizationMap: {} }),
+    /legacy_import_decision_required:D-M14-05:unmapped_empresa/,
+  );
+  assert.equal(repository.commits.length, 0);
+});
+
+test("B-LEG-M14-05 F4: empresa mapeada vira filial e o lote grava a versão do de-para", async () => {
+  const repository = new MemoryRepository();
+  const runner = new LegacyImportBatchRunner(repository);
+  const branchId = randomUUID();
+  repository.addBranch(tenantId, branchId);
+  const input = syntheticInput();
+  const tables = input.tables.map((table) =>
+    table.name === "status_veiculos"
+      ? { ...table, rows: [{ sv_id: "5", sv_descricao: "Em Pátio", sv_empresa: "2", sv_apagado: "N" }] }
+      : table,
+  );
+  const batch = await runner.run({ ...input, tables, sourceOrganizationMap: { "2": branchId } });
+  assert.equal(batch.source_organization_map_version, "synthetic-approved-map-v1");
+  const saved = repository.records.get("status_veiculos:5") as unknown as { branchId?: string | null };
+  assert.equal(saved.branchId, branchId);
+});
+
+test("B-LEG-M14-05 permissão: papel de organização e plataforma sem chave recebem 403", () => {
+  const service = new LegacyImportService(new LegacyImportBatchRunner(new MemoryRepository()));
+  const input = syntheticInput();
+  assert.throws(() => service.run(actor(["tenant_admin"], ["platform:legacy-import:run"]), input), has403);
+  assert.throws(() => service.run(actor(["platform_admin"], []), input), has403);
+});
+
+test("B-LEG-M14-05 permissão: Admin Plataforma com chave executa o runner", async () => {
+  const service = new LegacyImportService(new LegacyImportBatchRunner(new MemoryRepository()));
+  const result = await service.run(actor(["platform_admin"], ["platform:legacy-import:run"]), syntheticInput());
+  assert.equal(result.state, "done");
+});
+
+test("B-LEG-M14-05 C2/C4: grafo do executor não importa gateway, fiscal, notificação nem jobs", () => {
+  const files = [
+    "../src/modules/legacy-import/import-batch.runner.ts",
+    "../src/modules/legacy-import/legacy-import.service.ts",
+    "../src/modules/legacy-import/legacy-row.transformer.ts",
+    "../src/modules/legacy-import/legacy-import-prisma.repository.ts",
+  ];
+  const source = files.map((file) => readFileSync(new URL(file, import.meta.url), "utf8")).join("\n");
+  assert.doesNotMatch(source, /from\s+["'][^"']*(gateway|fiscal|notification|\.jobs)[^"']*["']/i);
+});
+
+test("B-LEG-M14-05 A1: de-para apontando para filial de OUTRA organização é recusado antes de qualquer escrita", async () => {
+  const repository = new MemoryRepository();
+  const runner = new LegacyImportBatchRunner(repository);
+  const ownBranch = randomUUID();
+  const foreignBranch = randomUUID();
+  repository.addBranch(tenantId, ownBranch);
+  repository.addBranch(randomUUID(), foreignBranch);
+  const input = syntheticInput();
+  const tables = input.tables.map((table) =>
+    table.name === "status_veiculos"
+      ? { ...table, rows: [{ sv_id: "5", sv_descricao: "Em Pátio", sv_empresa: "2", sv_apagado: "N" }] }
+      : table,
+  );
+  await assert.rejects(
+    runner.run({ ...input, tables, sourceOrganizationMap: { "1": ownBranch, "2": foreignBranch } }),
+    /legacy_import_branch_outside_tenant:2$/,
+  );
+  await assert.rejects(
+    runner.run({ ...input, tables, sourceOrganizationMap: { "2": randomUUID() } }),
+    /legacy_import_branch_outside_tenant:2$/,
+    "filial inexistente também é recusada",
+  );
+  assert.equal(repository.batch, undefined, "nenhum lote é criado");
+  assert.equal(repository.commits.length, 0);
+});
+
+test("B-LEG-M14-05 A2 (D-M14-03): data impossível não interrompe o lote; fica nula, com original, período indeterminado e pendência contada", async () => {
+  const repository = new MemoryRepository();
+  const runner = new LegacyImportBatchRunner(repository);
+  const input = syntheticInput();
+  const tables = input.tables.map((table) =>
+    table.name === "log"
+      ? { ...table, businessDateColumn: "lg_data", rows: table.rows.map((row) => ({ ...row, lg_data: "1434-99-99" })) }
+      : table,
+  );
+  const batch = await runner.run({ ...input, tables });
+  assert.equal(batch.state, "done");
+  assert.equal(batch.rows_read, 21n);
+  assert.equal(batch.rows_held, 1n, "a linha com data impossível é pendência");
+  assert.equal(batch.rows_written, 20n, "lidas = escritas + em espera (+ structure_only)");
+  const saved = [...repository.records.values()].find((record) => (record as unknown as { sourceTable: string }).sourceTable === "log") as unknown as {
+    businessDate: Date | null; periodState: string; payload: Record<string, unknown>;
+  };
+  assert.equal(saved.businessDate, null);
+  assert.equal(saved.periodState, "undetermined");
+  assert.equal(saved.payload.lg_data, "1434-99-99", "o original é preservado");
+});
+
+test("B-LEG-M14-05 A3: toda coluna record_map com valor vira LegacyRecordMap apontando para o registro", async () => {
+  const repository = new MemoryRepository();
+  const runner = new LegacyImportBatchRunner(repository);
+  const input = syntheticInput();
+  await runner.run(input);
+  const expected = new Set<string>();
+  for (const table of input.tables) {
+    for (const row of table.rows) {
+      for (const column of input.columns.filter((item) => item.table === table.name && item.destination === "record_map")) {
+        const value = (row as Record<string, unknown>)[column.column];
+        if (value !== null && value !== "") expected.add(`${column.itemId}|${String(value)}`);
+      }
+    }
+  }
+  assert.ok(expected.size > 0, "o lote sintético exercita colunas record_map");
+  const got = new Set([...repository.recordMaps.values()].map((map) => `${map.sourceTable}|${map.sourceKey}`));
+  assert.deepEqual([...got].sort(), [...expected].sort());
+  const recordIds = new Set([...repository.records.values()].map((record) => record.id));
+  for (const map of repository.recordMaps.values()) assert.ok(recordIds.has(map.targetId), `alvo existe: ${map.sourceTable}`);
+  const before = repository.recordMaps.size;
+  await runner.run({ ...input, existingBatchId: repository.batch!.id });
+  assert.equal(repository.recordMaps.size, before, "replay não duplica o mapa");
+});
+
+const LOAD_ORDER = [
+  "status_veiculos", "situacoes", "bloqueios", "status_notificacao", "tipo_veiculo_empresa", "tipo_veiculo_fipe", "origem_veiculos_uf", "ramos",
+  "perfil",
+  "log", "log_navegacao", "mensagens", "duvidas", "teste", "notificacao", "veiculos_renajud",
+  "conta_corrente", "itens_planilha", "itens_planilha_setor_antiga", "imobilizado_veiculos",
+  "fotos", "webhook", "feriados_municipais", "marcas_fipe", "modelos_fipe", "config", "token",
+] as const;
+
+function syntheticInput() {
+  const plan = compileLegacyColumnPlan(readInventory());
+  const tables = syntheticTables(plan);
+  return {
+    tenantId,
+    sourceSystem: "legacy-synthetic",
+    columns: plan,
+    tables,
+    manifest: syntheticManifest(tables),
+    ...identity,
+    sourceOrganizationMapVersion: "synthetic-approved-map-v1",
+    sourceOrganizationMap: {},
+  };
+}
+
+function syntheticTables(plan: readonly ReturnType<typeof compileLegacyColumnPlan>[number][]): ReturnType<typeof compileLegacyColumnPlan>[number][] {
+  const byTable = new Map<string, ReturnType<typeof compileLegacyColumnPlan>[number][]>();
+  for (const column of plan) {
+    byTable.set(column.table, [...(byTable.get(column.table) ?? []), column]);
+  }
+  const order = new Map(LOAD_ORDER.map((name, index) => [name, index]));
+  return [...byTable.keys()]
+    .sort((left, right) => (order.get(left) ?? Number.MAX_SAFE_INTEGER) - (order.get(right) ?? Number.MAX_SAFE_INTEGER))
+    .map((name) => {
+      const columns = byTable.get(name)!;
+      const keyColumn = columns.find((column) => column.destination !== "structure_only" && column.destination !== "money_transport")?.column ?? columns[0]!.column;
+      const hasUsableColumn = columns.some((column) => column.destination !== "structure_only" && column.destination !== "money_transport");
+      const rows = hasUsableColumn ? [Object.fromEntries(columns.map((column) => [column.column, syntheticValue(column, keyColumn)]))] : [];
+      return { name, keyColumns: [keyColumn], rows };
+    });
+}
+
+function syntheticValue(column: ReturnType<typeof compileLegacyColumnPlan>[number], keyColumn: string): string {
+  if (column.destination === "structure_only") return "";
+  if (column.destination === "money_transport") return "";
+  if (/(?:^|_)empresa$|(?:^|_)matriz$/.test(column.column)) return "";
+  if (column.column === keyColumn) return "1";
+  return `synthetic-${column.column}`;
+}
+
+function syntheticManifest(tables: readonly { name: string; rows: readonly unknown[] }[]): Record<string, number> {
+  return Object.fromEntries(tables.map((table) => [table.name, table.rows.length]));
+}
+
+function readInventory(): readonly LegacyColumnInventoryRow[] {
+  return readFileSync(new URL("../docs/migracao-legado/inventario-esquema-m14.csv", import.meta.url), "utf8")
+    .replaceAll("\r\n", "\n").trimEnd().split("\n").slice(1).map((line) => {
+      const fields = line.split(";");
+      return { itemId: fields[0]!, description: fields[3]!, usage: fields[5]! };
+    });
+}
+
+function actor(roles: string[], permissions: string[]) {
+  return { tenantId, userId: randomUUID(), roles, permissions } as never;
+}
+
+function has403(error: unknown): boolean {
+  return typeof error === "object" && error !== null && "statusCode" in error && error.statusCode === 403;
+}
+
+class MemoryRepository implements LegacyImportRepository {
+  batch?: LegacyImportBatch;
+  failOnTable?: string;
+  readonly records = new Map<string, HistoricalRecord>();
+  readonly recordMaps = new Map<string, { sourceTable: string; sourceKey: string; targetId: string; relationType: string }>();
+  readonly commits: string[] = [];
+  /** Filiais por organização (D-M02-7). Só elas podem ser destino do de-para empresa antiga → filial. */
+  readonly branches = new Map<string, Set<string>>();
+
+  addBranch(tenant: string, branchId: string): void {
+    this.branches.set(tenant, new Set([...(this.branches.get(tenant) ?? []), branchId]));
+  }
+  async listTenantBranchIds(tenant: string, branchIds: readonly string[]): Promise<readonly string[]> {
+    const own = this.branches.get(tenant) ?? new Set<string>();
+    return branchIds.filter((id) => own.has(id));
+  }
+  async persistDictionaryEntry(): Promise<void> { throw new Error("not_used"); }
+  async listRecordMapsByNormalizedSource(): Promise<readonly LegacyRecordMap[]> { return []; }
+
+  async createBatch(_tenantId: string, input: CreateLegacyImportBatchInput): Promise<LegacyImportBatch> {
+    this.batch = batch(input);
+    return this.batch;
+  }
+  async findBatch(): Promise<LegacyImportBatch | null> { return this.batch ?? null; }
+  async resumeBatch(_tenantId: string, _batchId: string, input: ResumeLegacyImportBatchInput): Promise<LegacyImportBatch> {
+    this.batch = { ...this.batch!, checkpoint: input.checkpoint, rows_read: input.counters.rowsRead, rows_written: input.counters.rowsWritten, rows_held: input.counters.rowsHeld, rows_skipped_structure_only: input.counters.rowsSkippedStructureOnly, state: input.state };
+    return this.batch;
+  }
+  async putRecordMap(_tenantId: string, _input: PutLegacyRecordMapInput): Promise<LegacyRecordMap> { throw new Error("not_used"); }
+  async listRecordMapsBySource(): Promise<readonly LegacyRecordMap[]> { return []; }
+  async commitTable(_tenantId: string, input: CommitLegacyImportTableInput) {
+    if (this.failOnTable === input.table) throw new Error("synthetic_interruption");
+    this.commits.push(input.table);
+    const records = input.records.map((record) => {
+      const key = `${record.sourceTable}:${record.sourceKey}`;
+      const saved = this.records.get(key) ?? ({ id: randomUUID(), ...record } as never);
+      this.records.set(key, saved);
+      for (const map of record.recordMaps) {
+        const id = (saved as { id: string }).id;
+        this.recordMaps.set(`${map.sourceTable}|${map.sourceKey}|${id}`, { ...map, targetId: id });
+      }
+      return saved;
+    });
+    this.batch = { ...this.batch!, checkpoint: { nextTableIndex: input.nextTableIndex, lastTable: input.table }, rows_read: input.counters.rowsRead, rows_written: input.counters.rowsWritten, rows_held: input.counters.rowsHeld, rows_skipped_structure_only: input.counters.rowsSkippedStructureOnly, state: "running" };
+    return { batch: this.batch, records };
+  }
+}
+
+function batch(input: CreateLegacyImportBatchInput): LegacyImportBatch {
+  const now = new Date();
+  return { id: randomUUID(), tenant_id: tenantId, source_snapshot: input.sourceSnapshot, extractor_version: input.extractorVersion, transformer_version: input.transformerVersion, dictionary_version: input.dictionaryVersion, scope: input.scope, source_organization_map_version: input.sourceOrganizationMapVersion ?? null, state: "planned", checkpoint: null, rows_read: 0n, rows_written: 0n, rows_held: 0n, rows_skipped_structure_only: 0n, started_at: null, finished_at: null, operator_id: null, created_by: null, updated_by: null, created_at: now, updated_at: now };
+}
