@@ -59,6 +59,11 @@ export type CustodyAuditAnchor = {
   readonly hash: string;
 };
 
+export type SpotAccessScope = {
+  readonly branchId?: string;
+  readonly yardId: string;
+};
+
 export interface ImpoundRepository {
   createProcess(input: CreateImpoundProcessInput): Promise<ImpoundProcess>;
   listProcesses(input: ListImpoundProcessInput): Promise<ListImpoundProcessResult>;
@@ -97,6 +102,7 @@ export interface ImpoundRepository {
   getIntakeState(tenantId: string, processId: string): Promise<IntakeState | undefined>;
 
   // ── PR-06: ocupação ATÔMICA (I1 real, 1 tx cross-módulo) ──────────────────────────────────────────────────
+  findSpotAccessScope(tenantId: string, spotId: string): Promise<SpotAccessScope | undefined>;
   assignSpotAtomic(input: AssignSpotAtomicInput): Promise<ImpoundProcess>;
   vacateSpotAtomic(input: VacateSpotAtomicInput): Promise<ImpoundProcess>;
   moveSpotAtomic(input: MoveSpotAtomicInput): Promise<ImpoundProcess>;
@@ -570,7 +576,7 @@ export class InMemoryImpoundRepository implements ImpoundRepository {
     if (!process) {
       throw new ImpoundError(404, "IMPOUND_NOT_FOUND", "not_found", "Custody process was not found.");
     }
-    const yardId = await this.resolveSpotYardId(input.tenantId, input.spotId);
+    const yardId = (await this.findSpotAccessScope(input.tenantId, input.spotId))?.yardId;
     // Alocação PRIMEIRO (I1a/I1b): erro aqui NÃO deixa evento órfão (nem entra no append).
     await yard.allocate({ tenantId: input.tenantId, spotId: input.spotId, processId: input.processId, actorId: input.actorId });
     try {
@@ -612,8 +618,8 @@ export class InMemoryImpoundRepository implements ImpoundRepository {
     if (!process) {
       throw new ImpoundError(404, "IMPOUND_NOT_FOUND", "not_found", "Custody process was not found.");
     }
-    const fromYardId = await this.resolveSpotYardId(input.tenantId, input.fromSpotId);
-    const toYardId = await this.resolveSpotYardId(input.tenantId, input.toSpotId);
+    const fromYardId = (await this.findSpotAccessScope(input.tenantId, input.fromSpotId))?.yardId;
+    const toYardId = (await this.findSpotAccessScope(input.tenantId, input.toSpotId))?.yardId;
     await yard.move({ tenantId: input.tenantId, fromSpotId: input.fromSpotId, toSpotId: input.toSpotId, actorId: input.actorId });
     const crossYard = fromYardId !== undefined && toYardId !== undefined && fromYardId !== toYardId;
     const moved: ImpoundProcess = crossYard ? { ...process, yardId: toYardId, updatedAt: new Date() } : process;
@@ -642,12 +648,15 @@ export class InMemoryImpoundRepository implements ImpoundRepository {
     return this.yardRepository;
   }
 
-  private async resolveSpotYardId(tenantId: string, spotId: string): Promise<string | undefined> {
+  async findSpotAccessScope(tenantId: string, spotId: string): Promise<SpotAccessScope | undefined> {
     const yard = this.requireYardRepository();
     const spot = await yard.findSpotById(tenantId, spotId);
     if (!spot) return undefined;
     const area = await yard.findAreaById(tenantId, spot.areaId);
-    return area?.yardId;
+    if (!area) return undefined;
+    const destinationYard = await yard.findYardById(tenantId, area.yardId);
+    if (!destinationYard) return undefined;
+    return { branchId: destinationYard.branchId, yardId: destinationYard.id };
   }
 
   // Registro de conjuntos obrigatórios por perfil (espelha JurisdictionProfile.required_photo_sets no Prisma).

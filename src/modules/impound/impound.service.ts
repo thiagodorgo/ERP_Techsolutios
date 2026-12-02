@@ -246,6 +246,13 @@ export class ImpoundService {
   }
 
   async get(actor: ImpoundActorContext, processId: string): Promise<ImpoundProcess> {
+    return (await this.getWithScope(actor, processId)).process;
+  }
+
+  private async getWithScope(
+    actor: ImpoundActorContext,
+    processId: string,
+  ): Promise<{ readonly process: ImpoundProcess; readonly scope: EffectiveUserAccessScope }> {
     const process = await this.repository.findProcessById(actor.tenantId, parseRequiredUuid(processId, "processId"));
     if (!process) {
       throw new ImpoundError(404, "IMPOUND_NOT_FOUND", "not_found", "Custody process was not found.");
@@ -254,7 +261,7 @@ export class ImpoundService {
     if (!canAccessScopedResource(scope, { yardId: process.yardId, authorityId: process.profileId })) {
       throw new ImpoundError(404, "IMPOUND_NOT_FOUND", "not_found", "Custody process was not found.");
     }
-    return process;
+    return { process, scope };
   }
 
   private async resolveScope(actor: ImpoundActorContext): Promise<EffectiveUserAccessScope> {
@@ -529,8 +536,9 @@ export class ImpoundService {
   // assignSpot — aloca a vaga + seta yard_id + encadeia SPOT_ASSIGNED numa ÚNICA tx (repositório). Falha de
   // qualquer passo → rollback de tudo (sem vaga órfã; elimina o vacate compensatório do PR-05).
   async assignSpot(actor: ImpoundActorContext, processId: string, body: RawRecord): Promise<ImpoundProcess> {
-    const process = await this.get(actor, processId);
+    const { process, scope } = await this.getWithScope(actor, processId);
     const spotId = parseRequiredUuid(body.spot_id ?? body.spotId, "spotId");
+    await this.assertSpotAccess(actor.tenantId, scope, spotId);
     return this.repository.assignSpotAtomic({
       tenantId: actor.tenantId,
       processId: process.id,
@@ -541,8 +549,9 @@ export class ImpoundService {
   }
 
   async vacateSpot(actor: ImpoundActorContext, processId: string, body: RawRecord): Promise<ImpoundProcess> {
-    const process = await this.get(actor, processId);
+    const { process, scope } = await this.getWithScope(actor, processId);
     const spotId = parseRequiredUuid(body.spot_id ?? body.spotId, "spotId");
+    await this.assertSpotAccess(actor.tenantId, scope, spotId);
     return this.repository.vacateSpotAtomic({
       tenantId: actor.tenantId,
       processId: process.id,
@@ -553,15 +562,30 @@ export class ImpoundService {
   }
 
   async moveSpot(actor: ImpoundActorContext, processId: string, body: RawRecord): Promise<ImpoundProcess> {
-    const process = await this.get(actor, processId);
+    const { process, scope } = await this.getWithScope(actor, processId);
+    const fromSpotId = parseRequiredUuid(body.from_spot_id ?? body.fromSpotId, "fromSpotId");
+    const toSpotId = parseRequiredUuid(body.to_spot_id ?? body.toSpotId, "toSpotId");
+    await this.assertSpotAccess(actor.tenantId, scope, fromSpotId);
+    await this.assertSpotAccess(actor.tenantId, scope, toSpotId);
     return this.repository.moveSpotAtomic({
       tenantId: actor.tenantId,
       processId: process.id,
-      fromSpotId: parseRequiredUuid(body.from_spot_id ?? body.fromSpotId, "fromSpotId"),
-      toSpotId: parseRequiredUuid(body.to_spot_id ?? body.toSpotId, "toSpotId"),
+      fromSpotId,
+      toSpotId,
       actorId: actor.userId,
       occurredAt: new Date(),
     });
+  }
+
+  private async assertSpotAccess(
+    tenantId: string,
+    scope: EffectiveUserAccessScope,
+    spotId: string,
+  ): Promise<void> {
+    const spotScope = await this.repository.findSpotAccessScope(tenantId, spotId);
+    if (!spotScope || !canAccessScopedResource(scope, spotScope)) {
+      throw new ImpoundError(404, "IMPOUND_NOT_FOUND", "not_found", "Custody process was not found.");
+    }
   }
 
   // Verificação da cadeia (I2) — GET /impound-processes/:id/verify. Lê head/events/anchors num ÚNICO snapshot
@@ -569,6 +593,7 @@ export class ImpoundService {
   // concorrente. Recomputa do GENESIS, confronta a âncora do agregado E reconcilia o cross-anchor do audit_logs.
   async verify(actor: ImpoundActorContext, processId: string): Promise<VerifyChainResult> {
     const normalizedId = parseRequiredUuid(processId, "processId");
+    await this.get(actor, normalizedId);
     const snapshot = await this.repository.readChainSnapshot(actor.tenantId, normalizedId);
     if (!snapshot) {
       throw new ImpoundError(404, "IMPOUND_NOT_FOUND", "not_found", "Custody process was not found.");

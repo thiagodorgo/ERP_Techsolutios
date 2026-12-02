@@ -12,6 +12,7 @@ import type {
   ChainSnapshot,
   CompleteInspectionResult,
   ImpoundRepository,
+  SpotAccessScope,
 } from "./impound.repository.js";
 import type {
   AddInspectionPhotoInput,
@@ -728,7 +729,7 @@ export class PrismaImpoundRepository implements ImpoundRepository {
   // ── PR-06: ocupação ATÔMICA (I1 real, cross-módulo) — ordem de lock yard_spot → process (anti-deadlock) ────
   async assignSpotAtomic(input: AssignSpotAtomicInput): Promise<ImpoundProcess> {
     const yard = await this.yardRepository();
-    const yardId = await this.resolveSpotYardId(input.tenantId, input.spotId);
+    const yardId = (await this.findSpotAccessScope(input.tenantId, input.spotId))?.yardId;
     // (1) aloca a vaga: lock FOR UPDATE + FREE + FK dura em current_process_id (processo inexistente → rejeita AQUI).
     await yard.allocate({ tenantId: input.tenantId, spotId: input.spotId, processId: input.processId, actorId: input.actorId });
     // (2) lock do processo + yard_id.
@@ -765,8 +766,8 @@ export class PrismaImpoundRepository implements ImpoundRepository {
 
   async moveSpotAtomic(input: MoveSpotAtomicInput): Promise<ImpoundProcess> {
     const yard = await this.yardRepository();
-    const fromYardId = await this.resolveSpotYardId(input.tenantId, input.fromSpotId);
-    const toYardId = await this.resolveSpotYardId(input.tenantId, input.toSpotId);
+    const fromYardId = (await this.findSpotAccessScope(input.tenantId, input.fromSpotId))?.yardId;
+    const toYardId = (await this.findSpotAccessScope(input.tenantId, input.toSpotId))?.yardId;
     await yard.move({ tenantId: input.tenantId, fromSpotId: input.fromSpotId, toSpotId: input.toSpotId, actorId: input.actorId });
     const crossYard = fromYardId !== undefined && toYardId !== undefined && fromYardId !== toYardId;
     const locked = await this.lockProcess(input.tenantId, input.processId);
@@ -799,14 +800,16 @@ export class PrismaImpoundRepository implements ImpoundRepository {
     return new PrismaYardRepository(this.client);
   }
 
-  private async resolveSpotYardId(tenantId: string, spotId: string): Promise<string | undefined> {
-    const rows = await this.client.$queryRaw<Array<{ yard_id: string }>>`
-      SELECT ya.yard_id
+  async findSpotAccessScope(tenantId: string, spotId: string): Promise<SpotAccessScope | undefined> {
+    const rows = await this.client.$queryRaw<Array<{ branch_id: string | null; yard_id: string }>>`
+      SELECT y.branch_id, ya.yard_id
       FROM yard_spots ys
       JOIN yard_areas ya ON ya.tenant_id = ys.tenant_id AND ya.id = ys.area_id
+      JOIN yards y ON y.tenant_id = ya.tenant_id AND y.id = ya.yard_id
       WHERE ys.tenant_id = ${tenantId}::uuid AND ys.id = ${spotId}::uuid
     `;
-    return rows[0]?.yard_id;
+    const row = rows[0];
+    return row ? { branchId: row.branch_id ?? undefined, yardId: row.yard_id } : undefined;
   }
 }
 
@@ -886,6 +889,12 @@ export class RlsPrismaImpoundRepository implements ImpoundRepository {
 
   getIntakeState(tenantId: string, processId: string): Promise<IntakeState | undefined> {
     return withTenantRls(this.prismaClient, tenantId, (tx) => new PrismaImpoundRepository(tx).getIntakeState(tenantId, processId));
+  }
+
+  findSpotAccessScope(tenantId: string, spotId: string): Promise<SpotAccessScope | undefined> {
+    return withTenantRls(this.prismaClient, tenantId, (tx) =>
+      new PrismaImpoundRepository(tx).findSpotAccessScope(tenantId, spotId),
+    );
   }
 
   assignSpotAtomic(input: AssignSpotAtomicInput): Promise<ImpoundProcess> {

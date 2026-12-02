@@ -151,6 +151,101 @@ test("serviços reais aplicam grants do ator e não confiam em filtro opcional d
   ]);
 });
 
+test("verificação da cadeia recusa processo fora do recorte operacional antes de ler o snapshot", async () => {
+  const processId = "00000000-0000-4000-8000-000000000041";
+  let snapshotRead = false;
+  const repository = {
+    findProcessById: async () => ({
+      id: processId,
+      yardId: "00000000-0000-4000-8000-000000000042",
+      profileId: "00000000-0000-4000-8000-000000000043",
+    }),
+    readChainSnapshot: async () => {
+      snapshotRead = true;
+      return { events: [], head: { seq: 0, hash: null }, crossAnchors: [] };
+    },
+  };
+  const accessScopes = { listByUserForTenant: async () => [] };
+  const service = new ImpoundService(repository as never, undefined, accessScopes as never);
+
+  await assert.rejects(
+    () => service.verify({ tenantId: "tenant-a", userId: "usuario-a", roles: [], permissions: [] }, processId),
+    (error: unknown) =>
+      typeof error === "object" && error !== null && "statusCode" in error && error.statusCode === 404,
+  );
+  assert.equal(snapshotRead, false);
+});
+
+function createSpotScopeService(grants: readonly Record<string, unknown>[]) {
+  const processId = "00000000-0000-4000-8000-000000000051";
+  const sourceSpotId = "00000000-0000-4000-8000-000000000052";
+  const destinationSpotId = "00000000-0000-4000-8000-000000000053";
+  const sourceYardId = "00000000-0000-4000-8000-000000000054";
+  const destinationYardId = "00000000-0000-4000-8000-000000000055";
+  const authorityId = "00000000-0000-4000-8000-000000000056";
+  const process = { id: processId, yardId: sourceYardId, profileId: authorityId };
+  const repository = {
+    findProcessById: async () => process,
+    findSpotAccessScope: async (_tenantId: string, spotId: string) =>
+      spotId === sourceSpotId
+        ? { branchId: "filial-a", yardId: sourceYardId }
+        : { branchId: "filial-b", yardId: destinationYardId },
+    assignSpotAtomic: async () => process,
+    vacateSpotAtomic: async () => process,
+    moveSpotAtomic: async () => process,
+  };
+  const accessScopes = { listByUserForTenant: async () => grants };
+  return {
+    service: new ImpoundService(repository as never, undefined, accessScopes as never),
+    actor: { tenantId: "tenant-a", userId: "usuario-a", roles: [], permissions: [] },
+    processId,
+    sourceSpotId,
+    destinationSpotId,
+    sourceYardId,
+    authorityId,
+  };
+}
+
+test("alocação recusa vaga de pátio fora dos grants do ator", async () => {
+  const fixture = createSpotScopeService([
+    { scope_type: "AUTHORITY", jurisdiction_profile_id: "00000000-0000-4000-8000-000000000056" },
+  ]);
+
+  await assert.rejects(
+    () => fixture.service.assignSpot(fixture.actor, fixture.processId, { spotId: fixture.destinationSpotId }),
+    (error: unknown) =>
+      typeof error === "object" && error !== null && "statusCode" in error && error.statusCode === 404,
+  );
+});
+
+test("desocupação exige grant sobre o pátio da vaga de origem", async () => {
+  const fixture = createSpotScopeService([
+    { scope_type: "AUTHORITY", jurisdiction_profile_id: "00000000-0000-4000-8000-000000000056" },
+  ]);
+
+  await assert.rejects(
+    () => fixture.service.vacateSpot(fixture.actor, fixture.processId, { spotId: fixture.sourceSpotId }),
+    (error: unknown) =>
+      typeof error === "object" && error !== null && "statusCode" in error && error.statusCode === 404,
+  );
+});
+
+test("movimentação exige grant sobre origem e destino sem ampliar pelo grant de autoridade", async () => {
+  const fixture = createSpotScopeService([
+    { scope_type: "AUTHORITY", jurisdiction_profile_id: "00000000-0000-4000-8000-000000000056" },
+    { scope_type: "YARD", yard_id: "00000000-0000-4000-8000-000000000054" },
+  ]);
+
+  await assert.rejects(
+    () => fixture.service.moveSpot(fixture.actor, fixture.processId, {
+      fromSpotId: fixture.sourceSpotId,
+      toSpotId: fixture.destinationSpotId,
+    }),
+    (error: unknown) =>
+      typeof error === "object" && error !== null && "statusCode" in error && error.statusCode === 404,
+  );
+});
+
 test("recorte legado de empresa preserva no mínimo a filial aprovada, sem ampliar para as irmãs", () => {
   // EM-GLOBAL-empresa-e-filial: a empresa antiga é uma filial dentro da organização.
   const legacyCompanyBranchId = "filial-legada-aprovada";
