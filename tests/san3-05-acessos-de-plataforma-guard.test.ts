@@ -929,7 +929,9 @@ test("T13 · ratchet semântico: congelado com motivo por chave, 31 formas verme
     // (legacy_import_batches, legacy_record_maps) e os 2 models delas.
     // B-LEG-M11-02 (migração 20261201180000_add_legacy_user_reconciliation): 140 → 141 — exatamente a tabela
     // FORCE nova legacy_user_reconciliations e o model LegacyUserReconciliation.
-    assert.match(f2.stdout, /tabelas ENABLE=141 FORCE=141 · acessores Prisma em FORCE=141/);
+    // B-LEG-M12-08 (migração 20261202000000_add_financial_classifications): 141 → 143 — exatamente as 2 tabelas
+    // FORCE novas (cost_centers, financial_categories) e os 2 models delas.
+    assert.match(f2.stdout, /tabelas ENABLE=143 FORCE=143 · acessores Prisma em FORCE=143/);
     assert.match(f2.stdout, /"C2ForceDefault"/);
     for (const accessor of ["c2ForceQualified.findMany", "c2ForceDefault.findMany", "c2ForceControl.findMany"]) {
       assert.ok(f2.keys.some((key) => key.includes(`\t${accessor}\t`)), `${accessor} precisa entrar no inventário`);

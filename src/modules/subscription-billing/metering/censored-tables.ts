@@ -29,6 +29,7 @@ export const CENSORED_TENANT_TABLES = [
   "commission_policies",
   "commission_policy_rules",
   "commission_statements",
+  "cost_centers",
   "custody_events",
   "customers",
   "cycle_count_entries",

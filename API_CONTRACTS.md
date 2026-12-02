@@ -1095,6 +1095,11 @@ Erros saem no envelope de sempre `{ error: { code, reason, message } }`; os que 
   Novos FORA da lista da tela (o 12b não os alcança: a devolução é da tela de Cheques, B-SAN3-24; `group_by`/`from`/`to`
   são montados pela própria tela): `400 bounce_reason_required`, `invalid_group_by`, `invalid_from`, `invalid_to`.
 
+- `POST`/`PATCH` `/financial-titles` com `costCenterId`/`financialCategoryId` referenciando centro de custo
+  ou classificação financeira inexistente, de outra organização ou inativa → `400 FINANCIAL_TITLE_INVALID`
+  `invalid_cost_center_reference` / `invalid_financial_category_reference` (lista fechada, B-LEG-M12-08; o
+  `category` texto livre continua aceito como fallback/snapshot).
+
 **Invariantes de mutação de título (`financial_title_mutation@2026-10-21.b-san3-20`, apenso a `@2026-08-20.b-o6r-02-f6`):**
 
 - `PATCH /financial-titles/:id` é CAS tenant-scoped. Se `amount < paidAmount`, retorna `422`

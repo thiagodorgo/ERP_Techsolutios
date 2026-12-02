@@ -25,7 +25,7 @@
  },
  "MIDDLEWARE /api/v1 · (anônima)": {
   "classe": "MIDDLEWARE",
-  "n": 123
+  "n": 125
  },
  "MIDDLEWARE /api/v1 · moduleGate": {
   "classe": "MIDDLEWARE",
@@ -33,7 +33,7 @@
  },
  "MIDDLEWARE /api/v1 · tenantContextMiddleware": {
   "classe": "MIDDLEWARE",
-  "n": 59
+  "n": 60
  },
  "MIDDLEWARE /api/v1/auth/identity-links · (anônima)": {
   "classe": "MIDDLEWARE",
@@ -295,6 +295,14 @@
   "classe": "LEITURA",
   "n": 1
  },
+ "ROTA GET /api/v1/cost-centers": {
+  "classe": "LEITURA",
+  "n": 1
+ },
+ "ROTA GET /api/v1/cost-centers/:costCenterId": {
+  "classe": "LEITURA",
+  "n": 1
+ },
  "ROTA GET /api/v1/customers": {
   "classe": "LEITURA",
   "n": 1
@@ -372,6 +380,14 @@
   "n": 1
  },
  "ROTA GET /api/v1/financial-accounts/:financialAccountId/balance": {
+  "classe": "LEITURA",
+  "n": 1
+ },
+ "ROTA GET /api/v1/financial-categories": {
+  "classe": "LEITURA",
+  "n": 1
+ },
+ "ROTA GET /api/v1/financial-categories/:financialCategoryId": {
   "classe": "LEITURA",
   "n": 1
  },
@@ -1159,6 +1175,10 @@
   "classe": "SEM-ALCANCE-CAMPO",
   "n": 1
  },
+ "ROTA PATCH /api/v1/cost-centers/:costCenterId": {
+  "classe": "SEM-ALCANCE-CAMPO",
+  "n": 1
+ },
  "ROTA PATCH /api/v1/customers/:customerId": {
   "classe": "SEM-ALCANCE-CAMPO",
   "n": 1
@@ -1176,6 +1196,10 @@
   "n": 1
  },
  "ROTA PATCH /api/v1/financial-accounts/:financialAccountId": {
+  "classe": "SEM-ALCANCE-CAMPO",
+  "n": 1
+ },
+ "ROTA PATCH /api/v1/financial-categories/:financialCategoryId": {
   "classe": "SEM-ALCANCE-CAMPO",
   "n": 1
  },
@@ -1475,6 +1499,10 @@
   "classe": "SEM-ALCANCE-CAMPO",
   "n": 1
  },
+ "ROTA POST /api/v1/cost-centers": {
+  "classe": "SEM-ALCANCE-CAMPO",
+  "n": 1
+ },
  "ROTA POST /api/v1/customers": {
   "classe": "SEM-ALCANCE-CAMPO",
   "n": 1
@@ -1516,6 +1544,10 @@
   "n": 1
  },
  "ROTA POST /api/v1/financial-accounts": {
+  "classe": "SEM-ALCANCE-CAMPO",
+  "n": 1
+ },
+ "ROTA POST /api/v1/financial-categories": {
   "classe": "SEM-ALCANCE-CAMPO",
   "n": 1
  },
@@ -2169,7 +2201,7 @@
  },
  "ROTEADOR /api/v1": {
   "classe": "ROTEADOR",
-  "n": 64
+  "n": 65
  },
  "ROTEADOR /api/v1/audit-events": {
   "classe": "ROTEADOR",

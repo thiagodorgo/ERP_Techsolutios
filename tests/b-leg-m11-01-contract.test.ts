@@ -163,7 +163,7 @@ test("categorias, complementos e 26 chaves preservam apenas ativações posterio
     .filter((key) => activeCatalog.has(key));
   assert.deepEqual(
     activatedByDocumentationBlock,
-    ["legacy_archive:read", "legacy_archive:read_financial"],
+    ["cost_centers:read", "financial_categories:read", "legacy_archive:read", "legacy_archive:read_financial"],
     "B-LEG-M11-01 não ativou as chaves planejadas; as duas legacy_archive:* foram ativadas pelo B-LEG-M14-03 (decisão do dono), e o B-LEG-M11-02 usa a legacy_archive:read",
   );
 });

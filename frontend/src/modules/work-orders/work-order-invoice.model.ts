@@ -137,6 +137,8 @@ export const INVOICE_REASONS_OUT_OF_SCOPE: Readonly<Record<string, string>> = Ob
   // --- criar título à mão, listar, baixar, editar e apagar TÍTULO (telas do Financeiro)
   "400 due_date_required": "Título à mão sem vencimento; no faturamento o vencimento vazio vira hoje + 30 dias no servidor.",
   "400 invalid_account_reference": "Conta inexistente na baixa ou na edição de título.",
+  "400 invalid_cost_center_reference": "Centro de custo inexistente ou inativo na criação/edição de título à mão; o faturamento não referencia centro de custo.",
+  "400 invalid_financial_category_reference": "Classificação financeira inexistente ou inativa na criação/edição de título à mão; o faturamento não referencia classificação financeira.",
   "400 invalid_amount": "Valor de título à mão menor ou igual a zero; no faturamento a soma zero vira 422 nothing_to_invoice antes (service.ts:436,454).",
   "400 invalid_boolean": "Filtro da lista de títulos.",
   "400 invalid_direction": "Direção do título à mão ou do filtro; o faturamento fixa a receber.",

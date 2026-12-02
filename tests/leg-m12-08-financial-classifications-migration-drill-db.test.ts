@@ -9,6 +9,7 @@ import { fileURLToPath } from "node:url";
 
 import type { PrismaClient } from "@prisma/client";
 import { withTenantRls } from "../src/database/rls.js";
+import { createEphemeralRole } from "./helpers/auth-identity-fixture.js";
 
 // -----------------------------------------------------------------------------------------------
 // B-LEG-M12-08 — drill das migrações aditivas do cadastro de classificações financeiras:
@@ -92,23 +93,43 @@ if (!connectionString) {
       tenantA!.id,
     );
 
-    const visibleA = await withTenantRls(db, tenantA!.id, (tx) =>
-      tx.$queryRawUnsafe<Array<{ name: string }>>(
-        `SELECT name FROM financial_categories WHERE kind = 'ORIGEM' AND is_active ORDER BY name`,
-      ),
-    );
-    const namesA = visibleA.map((row) => row.name);
-    assert.ok(namesA.includes("Origem global comum"));
-    assert.ok(namesA.includes("Origem do A"));
+    const role = await createEphemeralRole(db, connectionString!);
+    try {
+      const posture = (await role.client.$queryRawUnsafe(
+        `SELECT rolsuper, rolbypassrls FROM pg_roles WHERE rolname = current_user`,
+      )) as Array<{ rolsuper: boolean; rolbypassrls: boolean }>;
+      assert.deepEqual(posture, [{ rolsuper: false, rolbypassrls: false }]);
 
-    const visibleB = await withTenantRls(db, tenantB!.id, (tx) =>
-      tx.$queryRawUnsafe<Array<{ name: string }>>(
-        `SELECT name FROM financial_categories WHERE kind = 'ORIGEM' AND is_active ORDER BY name`,
-      ),
-    );
-    const namesB = visibleB.map((row) => row.name);
-    assert.ok(namesB.includes("Origem global comum"));
-    assert.ok(!namesB.includes("Origem do A"));
+      const semGucTenant = (await role.client.$queryRawUnsafe(
+        `SELECT count(*)::int AS n FROM financial_categories WHERE tenant_id IS NOT NULL`,
+      )) as Array<{ n: number }>;
+      assert.equal(semGucTenant[0]!.n, 0, "sem GUC, as linhas tenant-scoped ficam invisíveis");
+
+      const semGucGlobal = (await role.client.$queryRawUnsafe(
+        `SELECT count(*)::int AS n FROM financial_categories WHERE tenant_id IS NULL`,
+      )) as Array<{ n: number }>;
+      assert.equal(semGucGlobal[0]!.n, 1, "o catálogo global continua visível sem GUC (empresa 1 comum)");
+
+      const visibleA = await withTenantRls(role.client, tenantA!.id, (tx) =>
+        tx.$queryRawUnsafe<Array<{ name: string }>>(
+          `SELECT name FROM financial_categories WHERE kind = 'ORIGEM' AND is_active ORDER BY name`,
+        ),
+      );
+      const namesA = visibleA.map((row) => row.name);
+      assert.ok(namesA.includes("Origem global comum"));
+      assert.ok(namesA.includes("Origem do A"));
+
+      const visibleB = await withTenantRls(role.client, tenantB!.id, (tx) =>
+        tx.$queryRawUnsafe<Array<{ name: string }>>(
+          `SELECT name FROM financial_categories WHERE kind = 'ORIGEM' AND is_active ORDER BY name`,
+        ),
+      );
+      const namesB = visibleB.map((row) => row.name);
+      assert.ok(namesB.includes("Origem global comum"));
+      assert.ok(!namesB.includes("Origem do A"));
+    } finally {
+      await role.drop();
+    }
   });
 
   test(`${GRANT_MIGRATION}: corpo idempotente e permissões concedidas a manager e finance`, async () => {
