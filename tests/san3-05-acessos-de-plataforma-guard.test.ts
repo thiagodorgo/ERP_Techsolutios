@@ -6,7 +6,7 @@ import path from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 
-import { buildT13Contract, contractPaths } from "../scripts/census-contracts.mjs";
+import { buildT13Contract, contractPaths, readJson } from "../scripts/census-contracts.mjs";
 
 // -----------------------------------------------------------------------------------------------
 // B-SAN3-05 — T13 (A15 + A24): o RATCHET SEMÂNTICO dos acessos a tabelas FORCE ROW LEVEL SECURITY que
@@ -33,11 +33,7 @@ const GENERATOR = "scripts/san3-05-acessos-de-plataforma.mjs";
 const FIXTURES_DIR = "tests/fixtures/san3-05-mutacoes";
 const SITE_7 = "src/modules/cloud-cost-allocation/cloud-cost-allocation-prisma.repository.ts";
 const GENERATOR_TIMEOUT_MS = 240_000;
-const REQUIRED_FIXTURES = (
-  JSON.parse(readFileSync(new URL("./fixtures/census-contracts/t13/required-fixtures.json", import.meta.url), "utf8")) as {
-    fixtures: string[];
-  }
-).fixtures;
+const REQUIRED_FIXTURES = (readJson(contractPaths.t13RequiredFixtures) as { fixtures: string[] }).fixtures;
 const T13_APROVADO = buildT13Contract(contractPaths.t13Base, contractPaths.t13History, contractPaths.t13Changes);
 
 const k = (...fields: string[]): string => fields.join("\t");

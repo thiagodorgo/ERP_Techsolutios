@@ -8,6 +8,7 @@ import {
   buildRbacContract,
   buildT13Contract,
   contractPaths,
+  rbacCatalogDifferences,
 } from "../scripts/census-contracts.mjs";
 import {
   DEFAULT_ROLES,
@@ -25,11 +26,39 @@ import {
 
 test("RBAC: catálogo igual ao contrato aprovado, por identidade, ordem e grants", () => {
   const expected = buildRbacContract(contractPaths.rbacBase, contractPaths.rbacChanges);
+  assert.deepEqual(
+    rbacCatalogDifferences(
+      { DEFAULT_ROLES, PLATFORM_ROLES, TENANT_ASSIGNABLE_ROLES, ROLE_PERMISSIONS },
+      expected,
+    ),
+    [],
+  );
   assert.deepEqual([...DEFAULT_ROLES], expected.DEFAULT_ROLES);
   assert.deepEqual([...PLATFORM_ROLES], expected.PLATFORM_ROLES);
   assert.deepEqual([...TENANT_ASSIGNABLE_ROLES], expected.TENANT_ASSIGNABLE_ROLES);
   assert.deepEqual(Object.keys(ROLE_PERMISSIONS), expected.ROLE_PERMISSIONS_KEY_ORDER);
   assert.deepEqual(JSON.parse(JSON.stringify(ROLE_PERMISSIONS)), expected.ROLE_PERMISSIONS);
+});
+
+test("RBAC: grant ou autoridade sem evento são diferenças nominais", () => {
+  const approved = buildRbacContract(contractPaths.rbacBase, contractPaths.rbacChanges);
+  const grant = structuredClone(approved);
+  grant.ROLE_PERMISSIONS.manager.push("unregistered:permission");
+  assert.deepEqual(rbacCatalogDifferences(grant, approved), ["ROLE_PERMISSIONS"]);
+  const authority = structuredClone(approved);
+  authority.TENANT_ASSIGNABLE_ROLES = authority.TENANT_ASSIGNABLE_ROLES.filter((role: string) => role !== "manager");
+  authority.PLATFORM_ROLES.push("manager");
+  assert.deepEqual(rbacCatalogDifferences(authority, approved), ["PLATFORM_ROLES", "TENANT_ASSIGNABLE_ROLES"]);
+});
+
+test("RBAC: papel removido ou catálogo integral expandido sem evento são diferenças nominais", () => {
+  const approved = buildRbacContract(contractPaths.rbacBase, contractPaths.rbacChanges);
+  const removed = structuredClone(approved);
+  removed.DEFAULT_ROLES = removed.DEFAULT_ROLES.filter((role: string) => role !== "viewer");
+  assert.deepEqual(rbacCatalogDifferences(removed, approved), ["DEFAULT_ROLES"]);
+  const expanded = structuredClone(approved);
+  expanded.ROLE_PERMISSIONS.super_admin.push("unregistered:catalog-permission");
+  assert.deepEqual(rbacCatalogDifferences(expanded, approved), ["ROLE_PERMISSIONS"]);
 });
 
 test("T13: histórico produz conjunto nominal não vazio e determinístico", () => {

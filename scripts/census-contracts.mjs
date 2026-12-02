@@ -9,6 +9,7 @@ const IMMUTABLE_BASELINES = new Map([
   [path.join(repoRoot, "tests/fixtures/census-contracts/rbac/permission-catalog-base.json"), "ad4d19f8164d9e8898a1fa6733dfa9f3d23c9229290cfe9528628030a0d77a83"],
   [path.join(repoRoot, "tests/fixtures/census-contracts/t13/base.json"), "cc8cdb7bb0a8544e1a396caca6276d8477043b04db0dcad620f229dfc42c3360"],
   [path.join(repoRoot, "tests/fixtures/census-contracts/t13/history.json"), "25b8e664e0516974561a0edb4064616b1486193f2ea511655f349b04100aee2a"],
+  [path.join(repoRoot, "tests/fixtures/census-contracts/t13/required-fixtures.json"), "463e2e149dbf40214013c735b866eec720390ae28f7af5661823cd914966c013"],
 ]);
 
 export function readJson(file) {
@@ -102,6 +103,20 @@ export function buildRbacContract(baseFile, changesDirectory) {
   return base;
 }
 
+export function rbacCatalogDifferences(actual, approved) {
+  const differences = [];
+  for (const [label, left, right] of [
+    ["DEFAULT_ROLES", actual.DEFAULT_ROLES, approved.DEFAULT_ROLES],
+    ["PLATFORM_ROLES", actual.PLATFORM_ROLES, approved.PLATFORM_ROLES],
+    ["TENANT_ASSIGNABLE_ROLES", actual.TENANT_ASSIGNABLE_ROLES, approved.TENANT_ASSIGNABLE_ROLES],
+    ["ROLE_PERMISSIONS_KEY_ORDER", Object.keys(actual.ROLE_PERMISSIONS), approved.ROLE_PERMISSIONS_KEY_ORDER],
+    ["ROLE_PERMISSIONS", actual.ROLE_PERMISSIONS, approved.ROLE_PERMISSIONS],
+  ]) {
+    if (JSON.stringify(left) !== JSON.stringify(right)) differences.push(label);
+  }
+  return differences;
+}
+
 export function buildT13Contract(baseFile, historyFile, changesDirectory) {
   const base = readJson(baseFile);
   const entries = new Map((base.entries ?? []).map((entry) => [entry.key, entry]));
@@ -133,6 +148,7 @@ export const contractPaths = {
   rbacChanges: path.join(repoRoot, "tests/fixtures/census-contracts/rbac/changes"),
   t13Base: path.join(repoRoot, "tests/fixtures/census-contracts/t13/base.json"),
   t13History: path.join(repoRoot, "tests/fixtures/census-contracts/t13/history.json"),
+  t13RequiredFixtures: path.join(repoRoot, "tests/fixtures/census-contracts/t13/required-fixtures.json"),
   t13Changes: path.join(repoRoot, "tests/fixtures/census-contracts/t13/changes"),
 };
 
