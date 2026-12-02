@@ -1,3 +1,4 @@
+import { BUSINESS_TIMEZONE } from "../../config/business-time.js";
 import {
   isLegacyArchiveSourceTable,
   LEGACY_PERIOD_STATES,
@@ -39,12 +40,12 @@ const SCREEN_SOURCES: Readonly<Record<LegacyArchiveScreen, readonly LegacyArchiv
 
 export const FINANCIAL_LEGACY_SOURCES: readonly LegacyArchiveSourceTable[] = ["conta_corrente", "webhook", "itens_planilha", "itens_planilha_setor_antiga"];
 
-export function parseLegacyArchiveFilters(query: Record<string, unknown>): LegacyArchiveFilters {
+export function parseLegacyArchiveFilters(query: Record<string, unknown>, timeZone: string = BUSINESS_TIMEZONE): LegacyArchiveFilters {
   const screen = requireEnum(query.screen, LEGACY_ARCHIVE_SCREENS, "screen_invalid");
   const sourceTable = requireSourceTable(query.source_table);
   if (!SCREEN_SOURCES[screen].includes(sourceTable)) throw new LegacyArchiveValidationError("source_not_allowed_for_screen");
-  const businessDateFrom = optionalDate(query.business_date_from, "business_date_from_invalid", false);
-  const businessDateTo = optionalDate(query.business_date_to, "business_date_to_invalid", true);
+  const businessDateFrom = optionalDate(query.business_date_from, "business_date_from_invalid", false, timeZone);
+  const businessDateTo = optionalDate(query.business_date_to, "business_date_to_invalid", true, timeZone);
   if (businessDateFrom && businessDateTo && businessDateFrom > businessDateTo) {
     throw new LegacyArchiveValidationError("business_date_range_invalid");
   }
@@ -59,8 +60,8 @@ export function parseLegacyArchiveFilters(query: Record<string, unknown>): Legac
   };
 }
 
-export function parseLegacyArchiveListInput(query: Record<string, unknown>): LegacyArchiveListInput {
-  const filters = parseLegacyArchiveFilters(query);
+export function parseLegacyArchiveListInput(query: Record<string, unknown>, timeZone: string = BUSINESS_TIMEZONE): LegacyArchiveListInput {
+  const filters = parseLegacyArchiveFilters(query, timeZone);
   const limit = optionalPositiveInteger(query.limit, 50);
   if (limit > 200) throw new LegacyArchiveValidationError("limit_too_large");
   return { ...filters, limit, cursor: query.cursor === undefined ? undefined : decodeCursor(query.cursor) };
@@ -105,12 +106,68 @@ function optionalEnum<T extends string>(value: unknown, values: readonly T[], re
   return value === undefined ? undefined : requireEnum(value, values, reason);
 }
 
-function optionalDate(value: unknown, reason: string, endOfDay: boolean): Date | undefined {
+function optionalDate(value: unknown, reason: string, endOfDay: boolean, timeZone: string): Date | undefined {
   if (value === undefined) return undefined;
   if (typeof value !== "string" || !/^\d{4}-\d{2}-\d{2}(?:T.*Z)?$/.test(value)) throw new LegacyArchiveValidationError(reason);
-  const date = new Date(value.length === 10 ? `${value}T${endOfDay ? "23:59:59.999" : "00:00:00.000"}Z` : value);
+  let date: Date;
+  try {
+    date = value.length === 10 ? businessDayBoundary(value, endOfDay, timeZone) : new Date(value);
+  } catch {
+    throw new LegacyArchiveValidationError(reason);
+  }
   if (Number.isNaN(date.getTime())) throw new LegacyArchiveValidationError(reason);
   return date;
+}
+
+// Dia civil ancorado no `organization.timezone`: início local inclusivo e início do dia seguinte exclusivo.
+// A conversão via Intl acompanha o offset do fuso na data (inclusive DST) e evita o fim inclusivo .999,
+// que perderia frações aceitas por Timestamptz(6).
+function businessDayBoundary(value: string, endOfDay: boolean, timeZone: string): Date {
+  const [year, month, day] = value.split("-").map(Number);
+  const civilUtc = new Date(Date.UTC(year!, month! - 1, day!));
+  if (civilUtc.getUTCFullYear() !== year || civilUtc.getUTCMonth() + 1 !== month || civilUtc.getUTCDate() !== day) {
+    return new Date(Number.NaN);
+  }
+  if (endOfDay) civilUtc.setUTCDate(civilUtc.getUTCDate() + 1);
+  return zonedMidnightToUtc(civilUtc.getUTCFullYear(), civilUtc.getUTCMonth() + 1, civilUtc.getUTCDate(), timeZone);
+}
+
+type WallClock = { readonly year: number; readonly month: number; readonly day: number; readonly hour: number; readonly minute: number; readonly second: number };
+const timeZoneFormatters = new Map<string, Intl.DateTimeFormat>();
+
+function wallClock(instant: Date, timeZone: string): WallClock {
+  let formatter = timeZoneFormatters.get(timeZone);
+  if (!formatter) {
+    formatter = new Intl.DateTimeFormat("en-US", {
+      timeZone,
+      year: "numeric",
+      month: "2-digit",
+      day: "2-digit",
+      hour: "2-digit",
+      minute: "2-digit",
+      second: "2-digit",
+      hourCycle: "h23",
+    });
+    timeZoneFormatters.set(timeZone, formatter);
+  }
+  const parts = new Map(formatter.formatToParts(instant).map((part) => [part.type as string, part.value]));
+  const value = (key: string): number => Number(parts.get(key) ?? "0");
+  const hour = value("hour");
+  return { year: value("year"), month: value("month"), day: value("day"), hour: hour === 24 ? 0 : hour, minute: value("minute"), second: value("second") };
+}
+
+function timeZoneOffsetMs(instant: Date, timeZone: string): number {
+  const wall = wallClock(instant, timeZone);
+  return Date.UTC(wall.year, wall.month - 1, wall.day, wall.hour, wall.minute, wall.second) - instant.getTime();
+}
+
+function zonedMidnightToUtc(year: number, month: number, day: number, timeZone: string): Date {
+  const asUtc = Date.UTC(year, month - 1, day);
+  let offset = timeZoneOffsetMs(new Date(asUtc), timeZone);
+  let utc = asUtc - offset;
+  offset = timeZoneOffsetMs(new Date(utc), timeZone);
+  utc = asUtc - offset;
+  return new Date(utc);
 }
 
 function isUuid(value: string): boolean {

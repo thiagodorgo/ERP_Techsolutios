@@ -130,7 +130,7 @@ function buildWhere(tenantId: string, filters: LegacyArchiveFilters | LegacyArch
   };
   if (filters.withoutBusinessDate) where.business_date = null;
   else if (filters.businessDateFrom || filters.businessDateTo) {
-    where.business_date = { gte: filters.businessDateFrom, lte: filters.businessDateTo };
+    where.business_date = { gte: filters.businessDateFrom, lt: filters.businessDateTo };
   }
   if ("cursor" in filters && filters.cursor) {
     const cursor = filters.cursor;
