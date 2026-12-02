@@ -55,23 +55,23 @@ if (!process.env.DATABASE_URL) {
     }
   });
 
-  test("seed publica quatro modelos e oito regras de entrada/saída", {
-    skip: process.env.RBAC_DB_PARITY === "1" ? false : "O job sem seed mede somente a migração.",
-  }, async () => {
-    const { prisma } = await import("../src/database/prisma.js");
-    const rows = (await (prisma as PrismaClient).$queryRawUnsafe(`
-      SELECT
-        count(DISTINCT t.id)::int AS templates,
-        count(r.id)::int AS rules
-      FROM checklist_templates t
-      JOIN checklist_applicability_rules r
-        ON r.tenant_id=t.tenant_id AND r.template_id=t.id
-      WHERE t.status='published'
-        AND t.schema->>'kind'='yard_inspection'
-        AND r.vehicle_inspection_type IN ('CAR','MOTORCYCLE','TRUCK','TRAILER')
-        AND r.role IN ('custody_yard','custody_exit')
-        AND r.is_active AND r.deleted_at IS NULL
-    `)) as Array<{ templates: number; rules: number }>;
-    assert.deepEqual(rows[0], { templates: 4, rules: 8 });
-  });
+  if (process.env.RBAC_DB_PARITY === "1") {
+    test("seed publica quatro modelos e oito regras de entrada/saída", async () => {
+      const { prisma } = await import("../src/database/prisma.js");
+      const rows = (await (prisma as PrismaClient).$queryRawUnsafe(`
+        SELECT
+          count(DISTINCT t.id)::int AS templates,
+          count(r.id)::int AS rules
+        FROM checklist_templates t
+        JOIN checklist_applicability_rules r
+          ON r.tenant_id=t.tenant_id AND r.template_id=t.id
+        WHERE t.status='published'
+          AND t.schema->>'kind'='yard_inspection'
+          AND r.vehicle_inspection_type IN ('CAR','MOTORCYCLE','TRUCK','TRAILER')
+          AND r.role IN ('custody_yard','custody_exit')
+          AND r.is_active AND r.deleted_at IS NULL
+      `)) as Array<{ templates: number; rules: number }>;
+      assert.deepEqual(rows[0], { templates: 4, rules: 8 });
+    });
+  }
 }
