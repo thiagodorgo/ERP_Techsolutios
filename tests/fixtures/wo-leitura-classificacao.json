@@ -219,6 +219,12 @@
   "GET /api/v1/health/worker": {
     "classe": "SEM-DADO-DE-OS"
   },
+  "GET /api/v1/impound-notifications": {
+    "classe": "SEM-DADO-DE-OS"
+  },
+  "GET /api/v1/impound-notifications/to-notify": {
+    "classe": "SEM-DADO-DE-OS"
+  },
   "GET /api/v1/impound-processes": {
     "classe": "SEM-DADO-DE-OS"
   },
@@ -258,6 +264,12 @@
   "GET /api/v1/impound-processes/:processId/inspection": {
     "classe": "SEM-DADO-DE-OS"
   },
+  "GET /api/v1/impound-processes/:processId/inspection/photos/:photoId/download": {
+    "classe": "SEM-DADO-DE-OS"
+  },
+  "GET /api/v1/impound-processes/:processId/inspection/photos/history": {
+    "classe": "SEM-DADO-DE-OS"
+  },
   "GET /api/v1/impound-processes/:processId/notifications": {
     "classe": "SEM-DADO-DE-OS"
   },
@@ -268,6 +280,9 @@
     "classe": "SEM-DADO-DE-OS"
   },
   "GET /api/v1/impound-processes/:processId/qr-label": {
+    "classe": "SEM-DADO-DE-OS"
+  },
+  "GET /api/v1/impound-processes/:processId/received-documents": {
     "classe": "SEM-DADO-DE-OS"
   },
   "GET /api/v1/impound-processes/:processId/release": {
@@ -544,6 +559,15 @@
   "GET /api/v1/price-tables/:priceTableId": {
     "classe": "SEM-DADO-DE-OS"
   },
+  "GET /api/v1/price-tables/yard-sheets": {
+    "classe": "SEM-DADO-DE-OS"
+  },
+  "GET /api/v1/price-tables/yard-sheets/:sheetId": {
+    "classe": "SEM-DADO-DE-OS"
+  },
+  "GET /api/v1/price-tables/yard-sheets/:sheetId/items": {
+    "classe": "SEM-DADO-DE-OS"
+  },
   "GET /api/v1/professional-statements": {
     "classe": "NAO-ALCANCADA"
   },
@@ -661,10 +685,19 @@
   "GET /api/v1/users/:userId": {
     "classe": "NAO-ALCANCADA"
   },
+  "GET /api/v1/users/:userId/permission-grants": {
+    "classe": "NAO-ALCANCADA"
+  },
   "GET /api/v1/vehicle-identities": {
     "classe": "SEM-DADO-DE-OS"
   },
   "GET /api/v1/vehicle-identities/:identityId": {
+    "classe": "SEM-DADO-DE-OS"
+  },
+  "GET /api/v1/vehicle-types": {
+    "classe": "SEM-DADO-DE-OS"
+  },
+  "GET /api/v1/vehicle-types/:vehicleTypeId": {
     "classe": "SEM-DADO-DE-OS"
   },
   "GET /api/v1/vehicles": {

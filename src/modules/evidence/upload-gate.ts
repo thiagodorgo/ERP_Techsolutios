@@ -91,8 +91,8 @@ export class UploadGateError extends Error {
   }
 }
 
-// B-RDV-COMPROVANTE — V6 = upload de comprovante de despesa (rota multipart própria).
-export type UploadGateVia = "V1" | "V2" | "V3" | "V4" | "V5" | "V6";
+// B-RDV-COMPROVANTE — V6 = comprovante de despesa; B-LEG-M02-05 — V7 = foto de custódia por etapa/posição.
+export type UploadGateVia = "V1" | "V2" | "V3" | "V4" | "V5" | "V6" | "V7";
 
 /**
  * Status HTTP canônico de cada recusa (plano §4). O `reason` das famílias 415 é o próprio `kind`; as

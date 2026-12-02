@@ -51,10 +51,10 @@ CREATE INDEX "reference_documents_tenant_id_is_active_idx" ON "reference_documen
 
 ALTER TABLE "faq_items"
   ADD CONSTRAINT "faq_items_tenant_id_fkey"
-  FOREIGN KEY ("tenant_id") REFERENCES "tenants"("id") ON DELETE CASCADE ON UPDATE CASCADE;
+  FOREIGN KEY ("tenant_id") REFERENCES "tenants"("id") ON DELETE RESTRICT ON UPDATE CASCADE;
 ALTER TABLE "reference_documents"
   ADD CONSTRAINT "reference_documents_tenant_id_fkey"
-  FOREIGN KEY ("tenant_id") REFERENCES "tenants"("id") ON DELETE CASCADE ON UPDATE CASCADE;
+  FOREIGN KEY ("tenant_id") REFERENCES "tenants"("id") ON DELETE RESTRICT ON UPDATE CASCADE;
 
 ALTER TABLE "faq_items" ENABLE ROW LEVEL SECURITY;
 ALTER TABLE "faq_items" FORCE ROW LEVEL SECURITY;
@@ -87,7 +87,10 @@ SELECT r.id, p.id
  CROSS JOIN permissions p
  WHERE p.key IN ('faq:read', 'screen:ajuda:duvidas', 'screen:ajuda:manuais')
    AND r.key IN ('super_admin', 'tenant_admin', 'manager', 'field_dispatcher', 'technician', 'viewer',
-                 'operator', 'finance', 'inventory', 'field_technician', 'auditor', 'support')
+                 'operator', 'finance', 'inventory', 'field_technician', 'auditor', 'support',
+                 'legacy_consultation', 'legacy_management_consultation', 'legacy_yard_operator',
+                 'legacy_release_operator', 'legacy_yard_supervisor', 'legacy_unit_manager',
+                 'legacy_unit_authority_manager', 'legacy_finance')
 ON CONFLICT (role_id, permission_id) DO NOTHING;
 
 INSERT INTO role_permissions (role_id, permission_id)
@@ -95,7 +98,8 @@ SELECT r.id, p.id
   FROM roles r
  CROSS JOIN permissions p
  WHERE p.key = 'faq:manage'
-   AND r.key IN ('super_admin', 'tenant_admin', 'manager')
+   AND r.key IN ('super_admin', 'tenant_admin', 'manager', 'legacy_unit_manager',
+                 'legacy_unit_authority_manager')
 ON CONFLICT (role_id, permission_id) DO NOTHING;
 
 COMMIT;

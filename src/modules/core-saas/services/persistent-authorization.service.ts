@@ -30,6 +30,21 @@ type RoleRepositoryLike = {
   listPermissionsByRoleId(roleId: string): Promise<readonly RolePermissionRecord[]>;
 };
 
+type UserPermissionGrantRecord = {
+  readonly effect: string;
+  readonly starts_at: Date;
+  readonly expires_at: Date | null;
+  readonly revoked_at: Date | null;
+  readonly permission: { readonly key: string };
+};
+
+type UserPermissionGrantRepositoryLike = {
+  listByUserForTenant(
+    userId: string,
+    tenantId: string,
+  ): Promise<readonly UserPermissionGrantRecord[]>;
+};
+
 // B-USERS-ACESSO-SEG (S4, ajuste 2 da crítica, D-USERS-3) — a leitura do STATUS do usuário na
 // organização. Obrigatória no construtor (fail-closed por tipo): nenhum caminho monta este serviço
 // sem dizer de onde vem o status. P-SEG-2 (Emenda 1): a mesma leitura traz a marca da senha
@@ -57,6 +72,8 @@ export class PersistentAuthorizationService {
     private readonly userRoles: UserRoleRepositoryLike,
     private readonly roles: RoleRepositoryLike,
     private readonly users: UserStatusLookupLike,
+    private readonly grants?: UserPermissionGrantRepositoryLike,
+    private readonly now: () => Date = () => new Date(),
   ) {}
 
   async resolveForActor(
@@ -98,17 +115,44 @@ export class PersistentAuthorizationService {
         this.roles.listPermissionsByRoleId(role.id),
       ),
     );
-    const permissions = uniquePermissions(
+    const basePermissions = uniquePermissions(
       permissionRecords
         .flat()
         .map((entry) => entry.permission.key)
         .filter(isValidPermission)
         .map((permission) => permission as Permission),
     );
+    const effective = new Set<Permission>(basePermissions);
+
+    if (this.grants) {
+      const now = this.now();
+      const grants = await this.grants.listByUserForTenant(input.userId, input.tenantId);
+      const allowed = new Set<Permission>();
+      const denied = new Set<Permission>();
+
+      for (const grant of grants) {
+        if (
+          grant.revoked_at !== null ||
+          grant.starts_at > now ||
+          (grant.expires_at !== null && grant.expires_at <= now) ||
+          !isValidPermission(grant.permission.key)
+        ) {
+          continue;
+        }
+
+        const permission = grant.permission.key as Permission;
+        if (grant.effect === "allow") allowed.add(permission);
+        if (grant.effect === "deny") denied.add(permission);
+      }
+
+      for (const permission of allowed) effective.add(permission);
+      // Negação individual sempre vence categoria, complemento e concessão individual.
+      for (const permission of denied) effective.delete(permission);
+    }
 
     return {
       roles: [...new Set(validRoles)],
-      permissions,
+      permissions: [...effective].sort(),
       source: "persistent_rbac",
     };
   }

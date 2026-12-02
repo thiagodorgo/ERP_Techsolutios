@@ -100,10 +100,11 @@ export async function apiFormDataRequest<T>(path: string, options: Omit<RequestO
   return response.json() as Promise<T>;
 }
 
-export async function apiBlobRequest(path: string, options: RequestOptions = {}): Promise<{ blob: Blob; fileName?: string; contentType?: string }> {
+export async function apiBlobRequest(path: string, options: RequestOptions & { signal?: AbortSignal } = {}): Promise<{ blob: Blob; fileName?: string; contentType?: string }> {
   const response = await fetchWithAuthRetry(path, options, (forceStoredToken) => ({
     method: options.method ?? "GET",
     headers: buildAuthHeaders(options, forceStoredToken),
+    signal: options.signal,
   }));
 
   if (!response.ok) throw await buildApiError(response);
@@ -145,6 +146,9 @@ function buildAuthHeaders(options: RequestOptions, forceStoredToken = false): Re
   const token = forceStoredToken ? getStoredToken() : options.token ?? getStoredToken();
 
   if (token) headers.Authorization = `Bearer ${token}`;
+  if (typeof window !== "undefined" && window.location?.pathname) {
+    headers["X-Screen-Path"] = window.location.pathname;
+  }
 
   if (isMockMode()) {
     if (options.tenantId) headers["X-Tenant-Id"] = options.tenantId;

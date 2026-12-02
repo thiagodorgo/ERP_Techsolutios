@@ -1,7 +1,8 @@
 import { createHash } from "node:crypto";
 
-import type { LegacyHistoricalRecordInput } from "./legacy-import.types.js";
+import type { LegacyHistoricalRecordInput, LegacyHistoricalRecordMapInput } from "./legacy-import.types.js";
 import type { LegacyColumnPlan } from "./legacy-column-plan.js";
+import { isLegacyArchiveSourceTable, payloadSchemaVersion as archivePayloadSchemaVersion } from "../legacy-archive/legacy-archive.types.js";
 
 export type LegacySourceRow = Readonly<Record<string, unknown>>;
 
@@ -16,10 +17,11 @@ export type LegacyTableTransform = {
 export type LegacyTransformedRow = {
   readonly record: LegacyHistoricalRecordInput;
   readonly moneyTransfers: Readonly<Record<string, string | null>>;
+  /** Códigos de pendência do §3.5 (ex.: DATE_IMPOSSIBLE). O registro é preservado; a área de espera decide. */
+  readonly issues: readonly LegacyImportIssueCode[];
 };
 
-const CREDENTIAL_REMOVED = "credencial removida";
-const PAYLOAD_SCHEMA_VERSION = "legacy-historical@2026-12-01.b-leg-m14-05";
+export type LegacyImportIssueCode = "DATE_IMPOSSIBLE";
 
 export function transformLegacyRow(plan: LegacyTableTransform, row: LegacySourceRow): LegacyTransformedRow {
   const allowed = new Set(plan.columns.map((column) => column.column));
@@ -32,6 +34,9 @@ export function transformLegacyRow(plan: LegacyTableTransform, row: LegacySource
   const payload: Record<string, unknown> = {};
   const moneyTransfers: Record<string, string | null> = {};
   const attachments: LegacyHistoricalRecordInput["attachments"][number][] = [];
+  const issues: LegacyImportIssueCode[] = [];
+  const recordMaps: LegacyHistoricalRecordMapInput[] = [];
+  const singleKeyColumn = plan.keyColumns.length === 1 ? plan.keyColumns[0] : undefined;
   for (const column of plan.columns) {
     const value = row[column.column];
     switch (column.destination) {
@@ -39,7 +44,6 @@ export function transformLegacyRow(plan: LegacyTableTransform, row: LegacySource
         if (value !== null && value !== "") throw new Error(`legacy_structure_only_has_value:${column.itemId}`);
         break;
       case "credential_removed":
-        payload[column.column] = CREDENTIAL_REMOVED;
         break;
       case "historical_attachment":
         if (value !== null && value !== "") {
@@ -51,6 +55,21 @@ export function transformLegacyRow(plan: LegacyTableTransform, row: LegacySource
         moneyTransfers[column.itemId] = decimalToCents(value, column.itemId);
         payload[column.column] = moneyTransfers[column.itemId];
         break;
+      case "record_map":
+        // Correspondência velho → novo: o valor exato (sem normalizar) vira origem do LegacyRecordMap;
+        // o payload também o preserva, para o arquivo continuar íntegro sem o mapa.
+        payload[column.column] = jsonValue(value, column.itemId);
+        if (value !== null && value !== undefined && String(value).length > 0) {
+          const sourceKey = String(jsonValue(value, column.itemId));
+          if (sourceKey.length > LEGACY_RECORD_MAP_KEY_MAX) throw new Error(`legacy_record_map_key_too_long:${column.itemId}`);
+          if (sourceKey.trim().length === 0) throw new Error(`legacy_record_map_key_blank:${column.itemId}`);
+          recordMaps.push({
+            sourceTable: column.itemId,
+            sourceKey,
+            relationType: column.column === singleKeyColumn ? "1:1" : "1:N",
+          });
+        }
+        break;
       default:
         payload[column.column] = jsonValue(value, column.itemId);
     }
@@ -58,8 +77,9 @@ export function transformLegacyRow(plan: LegacyTableTransform, row: LegacySource
 
   const sourceKey = plan.keyColumns.map((column) => keyPart(row[column], column)).join("|");
   const businessDate = plan.businessDateColumn
-    ? parseBusinessDate(row[plan.businessDateColumn], `${plan.table}.${plan.businessDateColumn}`)
-    : null;
+    ? parseBusinessDate(row[plan.businessDateColumn])
+    : { date: null, issue: null };
+  if (businessDate.issue !== null) issues.push(businessDate.issue);
   const canonical = canonicalJson(payload);
   return {
     record: {
@@ -67,15 +87,25 @@ export function transformLegacyRow(plan: LegacyTableTransform, row: LegacySource
       sourceTable: plan.table,
       sourceKey,
       recordClass: "historical",
-      periodState: "historical",
-      businessDate,
+      periodState: businessDate.issue === null ? "historical" : "undetermined",
+      businessDate: businessDate.date,
       payload,
-      payloadSchemaVersion: PAYLOAD_SCHEMA_VERSION,
+      payloadSchemaVersion: schemaVersionFor(plan.table),
       integritySha256: createHash("sha256").update(canonical, "utf8").digest("hex"),
       attachments,
+      recordMaps,
     },
     moneyTransfers,
+    issues,
   };
+}
+
+/** Teto de `legacy_record_maps.source_key` (CHECK 1..512). */
+const LEGACY_RECORD_MAP_KEY_MAX = 512;
+
+function schemaVersionFor(table: string): string {
+  if (!isLegacyArchiveSourceTable(table)) throw new Error(`legacy_table_unknown:${table}`);
+  return archivePayloadSchemaVersion(table);
 }
 
 export function decimalToCents(value: unknown, itemId: string): string | null {
@@ -90,16 +120,16 @@ export function decimalToCents(value: unknown, itemId: string): string | null {
   return `${match[1] === "-" ? "-" : ""}${cents}`;
 }
 
-function parseBusinessDate(value: unknown, itemId: string): Date | null {
-  if (value === null || value === "") return null;
+function parseBusinessDate(value: unknown): { date: Date | null; issue: LegacyImportIssueCode | null } {
+  if (value === null || value === "") return { date: null, issue: null };
   if (typeof value !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(value)) {
-    throw new Error(`legacy_import_decision_required:D-M14-03:${itemId}`);
+    return { date: null, issue: "DATE_IMPOSSIBLE" };
   }
   const parsed = new Date(`${value}T12:00:00.000Z`);
   if (Number.isNaN(parsed.getTime()) || parsed.toISOString().slice(0, 10) !== value) {
-    throw new Error(`legacy_import_decision_required:D-M14-03:${itemId}`);
+    return { date: null, issue: "DATE_IMPOSSIBLE" };
   }
-  return parsed;
+  return { date: parsed, issue: null };
 }
 
 function keyPart(value: unknown, column: string): string {

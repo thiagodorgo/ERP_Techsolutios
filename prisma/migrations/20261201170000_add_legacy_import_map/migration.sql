@@ -11,6 +11,7 @@ CREATE TABLE "legacy_import_batches" (
     "source_snapshot" TEXT NOT NULL,
     "extractor_version" TEXT NOT NULL,
     "transformer_version" TEXT NOT NULL,
+    "dictionary_version" TEXT NOT NULL,
     "scope" TEXT NOT NULL,
     "state" TEXT NOT NULL DEFAULT 'planned',
     "checkpoint" JSONB,
@@ -29,6 +30,7 @@ CREATE TABLE "legacy_import_batches" (
     CONSTRAINT "legacy_import_batches_snapshot_chk" CHECK (char_length(btrim("source_snapshot")) BETWEEN 1 AND 512),
     CONSTRAINT "legacy_import_batches_extractor_version_chk" CHECK (char_length(btrim("extractor_version")) BETWEEN 1 AND 100),
     CONSTRAINT "legacy_import_batches_transformer_version_chk" CHECK (char_length(btrim("transformer_version")) BETWEEN 1 AND 100),
+    CONSTRAINT "legacy_import_batches_dictionary_version_chk" CHECK (char_length(btrim("dictionary_version")) BETWEEN 1 AND 100),
     CONSTRAINT "legacy_import_batches_scope_chk" CHECK ("scope" IN ('organization', 'people', 'yard', 'billing', 'finance', 'fiscal', 'inspection', 'media', 'archive')),
     CONSTRAINT "legacy_import_batches_state_chk" CHECK ("state" IN ('planned', 'running', 'paused', 'done', 'failed', 'rolled_back')),
     CONSTRAINT "legacy_import_batches_checkpoint_object_chk" CHECK ("checkpoint" IS NULL OR jsonb_typeof("checkpoint") = 'object'),
@@ -44,6 +46,7 @@ CREATE TABLE "legacy_record_maps" (
     "source_system" TEXT NOT NULL,
     "source_table" TEXT NOT NULL,
     "source_key" TEXT NOT NULL,
+    "source_key_normalized" TEXT NOT NULL,
     "target_model" TEXT NOT NULL,
     "target_id" UUID NOT NULL,
     "relation_type" TEXT NOT NULL,
@@ -56,6 +59,7 @@ CREATE TABLE "legacy_record_maps" (
     CONSTRAINT "legacy_record_maps_source_system_chk" CHECK (char_length(btrim("source_system")) BETWEEN 1 AND 100),
     CONSTRAINT "legacy_record_maps_source_table_chk" CHECK (char_length(btrim("source_table")) BETWEEN 1 AND 100),
     CONSTRAINT "legacy_record_maps_source_key_chk" CHECK (char_length("source_key") BETWEEN 1 AND 512),
+    CONSTRAINT "legacy_record_maps_source_key_normalized_chk" CHECK (char_length("source_key_normalized") BETWEEN 1 AND 512),
     CONSTRAINT "legacy_record_maps_target_model_chk" CHECK (char_length(btrim("target_model")) BETWEEN 1 AND 100),
     CONSTRAINT "legacy_record_maps_relation_type_chk" CHECK ("relation_type" IN ('1:1', '1:N'))
 );
@@ -65,7 +69,7 @@ CREATE UNIQUE INDEX "legacy_import_batches_tenant_id_id_key"
 CREATE INDEX "legacy_import_batches_tenant_id_state_created_at_idx"
   ON "legacy_import_batches"("tenant_id", "state", "created_at");
 CREATE INDEX "legacy_import_batches_tenant_id_snapshot_versions_idx"
-  ON "legacy_import_batches"("tenant_id", "source_snapshot", "extractor_version", "transformer_version");
+  ON "legacy_import_batches"("tenant_id", "source_snapshot", "extractor_version", "transformer_version", "dictionary_version");
 
 CREATE UNIQUE INDEX "legacy_record_maps_tenant_id_id_key"
   ON "legacy_record_maps"("tenant_id", "id");
@@ -73,6 +77,8 @@ CREATE UNIQUE INDEX "legacy_record_maps_origin_target_key"
   ON "legacy_record_maps"("tenant_id", "source_system", "source_table", "source_key", "target_model", "target_id");
 CREATE INDEX "legacy_record_maps_tenant_id_import_batch_id_idx"
   ON "legacy_record_maps"("tenant_id", "import_batch_id");
+CREATE INDEX "legacy_record_maps_normalized_source_idx"
+  ON "legacy_record_maps"("tenant_id", "source_system", "source_table", "source_key_normalized");
 CREATE INDEX "legacy_record_maps_tenant_id_target_model_target_id_idx"
   ON "legacy_record_maps"("tenant_id", "target_model", "target_id");
 
