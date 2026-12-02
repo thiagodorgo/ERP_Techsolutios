@@ -70,6 +70,16 @@ Baseline authorization matrix for the ERP Techsolutions multi-tenant SaaS ERP. T
 - **auditor** has strong read and traceability visibility, not execution authority by default.
 - **support** operates inside bounded and auditable support policies without breaking segregation of function.
 
+### Arquivo do sistema antigo (B-LEG-M14-03)
+
+- `legacy_archive:read`: tenant_admin, manager, operator, finance e auditor.
+- `legacy_archive:read_financial`: tenant_admin, manager, finance e auditor.
+- `legacy_archive:export`: tenant_admin e finance; toda exportação com ao menos uma linha exige aprovação, em até 24 horas, por outro tenant_admin da mesma organização e vale para um uso.
+- `legacy_archive:read_yard`: tenant_admin, manager, operator, finance e auditor.
+- `legacy_archive:read_people` e `legacy_archive:read_access_log`: tenant_admin e auditor.
+- `legacy_archive:read_media`: tenant_admin, manager, operator, finance e auditor.
+- platform_admin, support, inventory e field_technician não usam as rotas da organização. O backend exige a chave geral e a chave de tela simultaneamente.
+
 ## Auth and claim alignment
 This matrix assumes the authenticated context includes:
 - sub
@@ -92,6 +102,7 @@ Operational rules:
 - cloud cost allocation is platform-scoped at API level and must require `platform:cloud-cost-allocation:read` or `platform:cloud-cost-allocation:run`; tenant roles do not receive allocated cloud cost access in this branch
 - `tenant_cloud_cost_allocations` remains tenant-scoped at database level with RLS, even though HTTP access is restricted to the Platform boundary in this branch
 - cloud charge markup rules are platform-scoped at API level and must require `platform:cloud-charge-rules:read`, `platform:cloud-charge-rules:write`, `platform:cloud-charges:read`, or `platform:cloud-charges:calculate`; tenant roles do not receive cloud price or margin access in this branch
+- legacy import map and batch metadata are tenant-scoped with forced RLS; `platform:legacy-import:read` is restricted to `super_admin`/`platform_admin`, and no tenant role receives cross-organization access. B-LEG-M14-04 adds no HTTP route; the later console route must iterate authorized organizations under RLS rather than bypass it
 - `tenant_cloud_charges` remains tenant-scoped at database level with RLS, even though HTTP access is restricted to the Platform boundary in this branch
 - backend navigation menu is exposed by `GET /api/v1/navigation/menu`, filters by resolved roles, permissions, tenant modules and scope, and never replaces backend authorization on domain endpoints
 - navigation platform items use `platform:dashboard:read`, `platform:tenants:read`, `platform:cloud-charges:read` and `platform:audit:read`
@@ -183,7 +194,14 @@ bloco não é suprida pela marca e não altera nenhuma célula dos 9 papéis can
 - DECISÃO DO DONO (31/10 ~22:15, P20/P21 pela recomendação; B-REENVIOS): Inventory movements / consume-confirm do field_technician (l.47) se materializa em `work_order_material.add|remove` pela fila do app (`POST /api/v1/mobile/sync/inventory-actions`, B-MATERIAL-REENVIO), sob `work_orders:update` + escopo por objeto (`getForMutation`: só a OS atribuída a ele; ex-técnico → conflito para supervisor; nunca-atribuído → rejected). O gerente (`tenant_wide`) também baixa pelo app, como já acontece com a evidência (P21). Nenhuma permissão nova no catálogo. **Atualização (B-O6R-04b, `D-O6R-04B-RETIRADA`):** os tipos `inventory.reserve`/`consume`/`shortage_report` deixaram de existir (eram estoque em memória, sem cliente), e a porta do lote passou a ter uma chave só, `work_orders:update`: quem só tem `inventory.manage` (o papel `inventory`) recebe 403 no lote do app (nada afrouxa para o campo). A peça sai da custódia profissional de quem lança; o gerente (`tenant_wide`) sem cadastro de profissional baixa da base (DECISÃO DO DONO 11/11, Pergunta 5 (a), `D-DONO-TODAS-RECOMENDACOES-1111`); exige a área de estoque da organização. Nenhuma célula da tabela muda; a divergência pré-existente `manager = read` em "Inventory movements" × `stock_movements:create` no catálogo fica registrada como pendência, com dono `B-SAN3-04a`.
 - Dashboard and operational overview × `finance`/`inventory` = `none` (2026-10-21, `D-SAN3-04B-PAINEL-PROPRIO`): Finance and Inventory do not use the general dashboard and have no `dashboard:read`; after login, Finance lands on its own panel `/finance` and Inventory on `/inventory` (first route allowed by the catalog, delivered by `B-DASH-PERFIL`, PR #446).
 - Platform gate (B-PLAT-PERMISSAO, item 72; `D-DONO-1711-72-P1` e `D-DONO-1711-72-P2`, 17/11): `requirePlatformPermission(P)` checks P against the role's catalog — a platform role (`super_admin`, `platform_admin`) **and** P in the effective permissions (with legacy headers, the intersection with `x-permissions`; present but empty = no permission), else 403 `platform_permission_required`. The 6 platform keys `platform:tenants:create`, `platform:tenants:update`, `platform:tenants:suspend`, `platform:modules:manage`, `platform:users:create_admin` and `platform:health:read` enter the catalog and are granted in the database only to `super_admin` (migration `20260905000000_plat_permissoes_de_organizacao`); `platform_admin` keeps the whole catalog in code, and `platform:billing:settle` is not segregated.
+- Legacy import executor (B-LEG-M14-05) uses `platform:legacy-import:run` to start, pause, resume and complete a migration batch. It is granted persistently only to `super_admin`; `platform_admin` receives the platform catalog in code. Organization roles never receive this key, and the backend remains the authority.
 
-## Migração M11 — contrato ainda não operacional
+## Migração M11 — catálogo fixo operacional
 
 O bloco `B-LEG-M11-01` congela o inventário e as propostas de categorias, complementos e permissões em `docs/migracao-legado/m11/contrato.md`. Esse contrato é **não operacional**: não acrescenta papel nem concessão à matriz vigente. As escolhas pendentes continuam abertas e só podem alterar esta matriz nos blocos funcionais posteriores, com autorização aplicada no backend e teste de negação direta da API.
+
+O `B-LEG-M11-02` mantém `legacy_archive:read_people` para `tenant_admin` e `auditor` (além dos administradores de plataforma). Em `GET /api/v1/users`, `users.read` continua sendo a porta da lista operacional; o resumo de contas antigas só é anexado quando o ator também tem `legacy_archive:read_people`. Os detalhes completos continuam na consulta histórica própria.
+
+O `B-LEG-M11-03` ativa o catálogo fixo aprovado: dez categorias (o administrador reutiliza `tenant_admin`; o portal de autoridade não recebe papel/token ERP), dez complementos cumulativos e ajustes individuais por permissão. Não existe criação de papel livre por organização.
+
+A autorização efetiva é a união das categorias, complementos e concessões individuais `allow`, menos toda negação individual `deny` vigente. `deny` vence. Alterações exigem a autoridade definida pelo bloco, motivo, organização do ator e auditoria; validade futura, expirada ou revogada não concede acesso. Financeiro não recebe `charging:settle` por categoria: somente pessoas explicitamente designadas o recebem por ajuste individual. O domínio de notificação é fixo: devido, emitido, dispensado e falhou.

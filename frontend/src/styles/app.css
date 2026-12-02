@@ -3888,7 +3888,7 @@
 /* Grades por tela (colunas exatas do design; Auditoria SEM a coluna ORIGEM — o DTO
    real não expõe dispositivo/IP por §2.8; a 4ª coluna vira a ação real de filtro) */
 .pat-users-grid {
-  grid-template-columns: minmax(0, 2.3fr) 1.3fr 0.8fr 1fr 116px;
+  grid-template-columns: minmax(0, 2.3fr) 1.3fr 1.1fr 0.8fr 1fr 116px;
 }
 .pat-audit-grid {
   grid-template-columns: 120px minmax(0, 1.6fr) minmax(0, 2fr) 96px;

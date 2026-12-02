@@ -52,6 +52,7 @@ model Tenant {
   impound_processes             ImpoundProcess[]
   custody_events                CustodyEvent[]
   intake_inspections            IntakeInspection[]
+  impound_received_documents    ImpoundReceivedDocument[] // B-LEG-M01-08 — ofícios recebidos pelo processo (anular nunca apaga)
   impound_process_documents     ImpoundProcessDocument[] // B-LEG-M01-07 — atos versionados (termo de liberação/termo do arrematante)
   process_charges               ProcessCharge[]
   impound_payment_intents       ImpoundPaymentIntent[] // B-PATIO-REC-01 — cobranças on-line da taxa de pátio
@@ -119,6 +120,11 @@ model Tenant {
   expense_advances              ExpenseAdvance[]
   mobile_action_receipts        MobileActionReceipt[]
   mobile_evidences              MobileEvidence[]
+  historical_records            HistoricalRecord[]
+  historical_attachments        HistoricalAttachment[]
+  historical_links              HistoricalLink[]
+  legacy_import_batches         LegacyImportBatch[]
+  legacy_record_maps            LegacyRecordMap[]
   tenant_cloud_charges          TenantCloudCharge[]
   tenant_cloud_cost_allocations TenantCloudCostAllocation[]
   local_auth_credentials        LocalAuthCredential[]
@@ -126,12 +132,14 @@ model Tenant {
   scheduled_notifications       ScheduledNotification[]
   roles                         Role[]
   user_role_assignments         UserRoleAssignment[]
+  user_permission_grants        UserPermissionGrant[]
   users                         User[]
 
   checklist_applicability_rules ChecklistApplicabilityRule[]
   work_order_checklists         WorkOrderChecklist[]
   auth_identity_links           AuthIdentityLink[]
   user_creation_logs            UserCreationLog[]
+  legacy_user_reconciliations   LegacyUserReconciliation[]
   // B-ASS-02 — relacoes reversas exigidas pelo Prisma para as tabelas de assinatura (sem coluna em tenants).
   tenant_subscriptions          TenantSubscription[]
   tenant_subscription_addons    TenantSubscriptionAddon[]
@@ -184,6 +192,7 @@ model Branch {
   user_role_assignments UserRoleAssignment[]
   users                 User[]
   yards                 Yard[]
+  historical_records    HistoricalRecord[]
 
   // Ω5P PR-01 (D-Ω5P-YARD-01) — habilita a FK composta tenant-first Yard.branch → branches(tenant_id, id).
   // Índice ADITIVO puro (nenhuma coluna nova/DROP em branches); mesma razão do users.@@unique([tenant_id, id]).
@@ -239,10 +248,14 @@ model User {
   custody_events                   CustodyEvent[]          @relation("CustodyEventActor")
   impound_process_documents_issued ImpoundProcessDocument[] @relation("ImpoundProcessDocumentIssuer")
   role_assignments                 UserRoleAssignment[]
+  permission_grants                UserPermissionGrant[]     @relation("UserPermissionGrantSubject")
+  permission_grants_created        UserPermissionGrant[]     @relation("UserPermissionGrantCreatedBy")
+  permission_grants_updated        UserPermissionGrant[]     @relation("UserPermissionGrantUpdatedBy")
   led_teams                        Team[]                  @relation("TeamLeader")
   team_memberships                 TeamMember[]            @relation("TeamMemberUser")
   operator_profile                 OperatorProfile?
   auth_identity_links              AuthIdentityLink[]
+  legacy_user_reconciliations      LegacyUserReconciliation[]
   tenant                           Tenant                  @relation(fields: [tenant_id], references: [id], onDelete: Restrict)
 
   @@unique([tenant_id, id])
@@ -401,6 +414,7 @@ model Permission {
   description      String
   created_at       DateTime         @default(now()) @db.Timestamptz(6)
   role_permissions RolePermission[]
+  user_grants      UserPermissionGrant[]
 
   @@map("permissions")
 }
@@ -435,6 +449,38 @@ model UserRoleAssignment {
   @@index([tenant_id, role_id])
   @@index([branch_id])
   @@map("user_role_assignments")
+}
+
+// B-LEG-M11-03 — ajuste individual tenant-first. A categoria e os complementos continuam em
+// Role/UserRoleAssignment; esta tabela só contém o delta explícito. `deny` sempre prevalece na
+// resolução. Revogação é lógica para preservar a trilha de quem concedeu, alterou ou retirou.
+model UserPermissionGrant {
+  id            String     @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenant_id     String     @db.Uuid
+  user_id       String     @db.Uuid
+  permission_id String     @db.Uuid
+  effect        String
+  starts_at     DateTime   @default(now()) @db.Timestamptz(6)
+  expires_at    DateTime?  @db.Timestamptz(6)
+  revoked_at    DateTime?  @db.Timestamptz(6)
+  reason        String
+  created_by    String     @db.Uuid
+  updated_by    String     @db.Uuid
+  created_at    DateTime   @default(now()) @db.Timestamptz(6)
+  updated_at    DateTime   @default(now()) @updatedAt @db.Timestamptz(6)
+  tenant        Tenant     @relation(fields: [tenant_id], references: [id], onDelete: Restrict)
+  user          User       @relation("UserPermissionGrantSubject", fields: [tenant_id, user_id], references: [tenant_id, id], onDelete: Restrict, map: "user_permission_grants_tenant_user_fkey")
+  permission    Permission @relation(fields: [permission_id], references: [id], onDelete: Restrict)
+  creator       User       @relation("UserPermissionGrantCreatedBy", fields: [tenant_id, created_by], references: [tenant_id, id], onDelete: Restrict, map: "user_permission_grants_tenant_created_by_fkey")
+  updater       User       @relation("UserPermissionGrantUpdatedBy", fields: [tenant_id, updated_by], references: [tenant_id, id], onDelete: Restrict, map: "user_permission_grants_tenant_updated_by_fkey")
+
+  @@unique([tenant_id, id])
+  @@unique([tenant_id, user_id, permission_id, effect], map: "user_permission_grants_tenant_user_permission_effect_key")
+  @@index([tenant_id, user_id, revoked_at, starts_at, expires_at], map: "user_permission_grants_active_idx")
+  @@index([tenant_id, permission_id], map: "user_permission_grants_permission_idx")
+  @@index([tenant_id, created_by], map: "user_permission_grants_created_by_idx")
+  @@index([tenant_id, updated_by], map: "user_permission_grants_updated_by_idx")
+  @@map("user_permission_grants")
 }
 
 model AuditLog {
@@ -2532,6 +2578,7 @@ model Team {
   id             String       @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
   tenant_id      String       @db.Uuid
   name           String
+  type           String       @default("operational")
   leader_user_id String?      @db.Uuid
   status         String       @default("active")
   notes          String?
@@ -3558,6 +3605,7 @@ model ImpoundProcess {
   outbox_events          ImpoundOutboxEvent[] // Ω5P PR-20 — fila de interop Sivec-ready (captura, nunca envio real)
   checklist_links        ImpoundProcessChecklistLink[] // Ω-VID PR-04 — vínculo dossiê↔checklist do guincho (AUTO/MANUAL)
   payment_intents        ImpoundPaymentIntent[] // B-PATIO-REC-01 — cobranças on-line da taxa de pátio
+  received_documents     ImpoundReceivedDocument[] // B-LEG-M01-08 — ofícios recebidos (data, descrição, prazo de resposta; arquivo pelo módulo de anexos)
   documents              ImpoundProcessDocument[] // B-LEG-M01-07 — atos versionados (termo de liberação/termo do arrematante) com versão imutável
 
   @@unique([tenant_id, id])
@@ -3621,6 +3669,32 @@ model ImpoundProcessDocument {
   @@index([tenant_id, process_id, document_id])
   @@index([tenant_id, document_type])
   @@map("impound_process_documents")
+}
+
+// B-LEG-M01-08 — Ofícios/documentos RECEBIDOS pelo processo de custódia (paridade com "Ofícios recebidos" do sistema
+// anterior). Tabela NOVA e aditiva. Datas de negócio em DATE (dia de São Paulo). Excluir = ANULAR com motivo, quem e
+// quando (a linha fica; CHECK de coerência). O arquivo do ofício é um Attachment (entity_type
+// "impound_received_document"), verificado pelo portão único de upload. RLS ENABLE + FORCE + política por organização.
+model ImpoundReceivedDocument {
+  id              String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenant_id       String    @db.Uuid
+  process_id      String    @db.Uuid
+  received_on     DateTime  @db.Date
+  description     String
+  sender          String?
+  response_due_on DateTime? @db.Date
+  created_by      String?   @db.Uuid
+  created_at      DateTime  @default(now()) @db.Timestamptz(6)
+  updated_at      DateTime  @default(now()) @updatedAt @db.Timestamptz(6)
+  voided_at       DateTime? @db.Timestamptz(6)
+  voided_by       String?   @db.Uuid
+  void_reason     String?
+  tenant          Tenant         @relation(fields: [tenant_id], references: [id], onDelete: Restrict)
+  process         ImpoundProcess @relation(fields: [tenant_id, process_id], references: [tenant_id, id], onDelete: Restrict)
+
+  @@unique([tenant_id, id])
+  @@index([tenant_id, process_id, received_on])
+  @@map("impound_received_documents")
 }
 
 // Ω5P PR-16 — PortalAccessLog: trilha probatória IMUTÁVEL de TODO acesso à superfície PÚBLICA (I10 / modelo de
@@ -4869,4 +4943,216 @@ model PlatformFxRate {
 
   @@unique([month, currency_from, currency_to, version], map: "platform_fx_rates_month_currency_from_currency_to_version_key")
   @@map("platform_fx_rates")
+}
+
+// B-LEG-M14-02 — índice consultável, somente de acréscimo, do arquivo do sistema antigo. `payload` é a
+// projeção sanitizada; `content_ref` aponta para o original privado e nunca integra DTO público. O lote
+// nasce no B-LEG-M14-04, por isso `import_batch_id` fica escalar e opcional até a FK ser acrescentada lá.
+model HistoricalRecord {
+  id                     String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenant_id              String    @db.Uuid
+  source_system          String
+  source_table           String
+  source_key             String
+  record_class           String
+  period_state           String
+  branch_id              String?   @db.Uuid
+  business_date          DateTime? @db.Timestamptz(6)
+  payload                Json
+  payload_schema_version String
+  content_ref            String?
+  integrity_sha256       String?
+  import_batch_id        String?   @db.Uuid
+  imported_at            DateTime  @default(now()) @db.Timestamptz(6)
+  created_by             String?   @db.Uuid
+  updated_by             String?   @db.Uuid
+  created_at             DateTime  @default(now()) @db.Timestamptz(6)
+  updated_at             DateTime  @default(now()) @updatedAt @db.Timestamptz(6)
+
+  tenant       Tenant                 @relation(fields: [tenant_id], references: [id], onDelete: Restrict)
+  import_batch LegacyImportBatch?     @relation(fields: [tenant_id, import_batch_id], references: [tenant_id, id], onDelete: Restrict)
+  // B-LEG-M14-05 (D-M02-7) — filial dentro da MESMA organização: FK composta tenant-first.
+  branch       Branch?                @relation(fields: [tenant_id, branch_id], references: [tenant_id, id], onDelete: Restrict)
+  attachments  HistoricalAttachment[]
+  links        HistoricalLink[]
+  legacy_user_reconciliations LegacyUserReconciliation[]
+
+  @@unique([tenant_id, id])
+  @@unique([tenant_id, source_table, source_key], map: "historical_records_origin_key")
+  @@index([tenant_id, branch_id])
+  @@index([tenant_id, source_table, business_date])
+  @@index([tenant_id, record_class, period_state])
+  @@index([tenant_id, import_batch_id])
+  @@map("historical_records")
+}
+
+// B-LEG-M14-02 — metadado privado de mídia do arquivo. Não há upload de usuário: somente o importador
+// escreve. `storage_key` é interno, e o blob de origem só pode ser descartado depois de `status=stored`.
+model HistoricalAttachment {
+  id                   String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenant_id            String    @db.Uuid
+  historical_record_id String?   @db.Uuid
+  source_table         String
+  source_column        String
+  kind                 String
+  storage_provider     String?
+  storage_key          String?
+  checksum_sha256      String?
+  size_bytes           BigInt?
+  status               String
+  // B-LEG-M14-03: prova de verificação (integridade + checagem de conteúdo) gravada pelo bloco 07.
+  // O leitor só entrega quando ambas estão presentes (download só depois da verificação).
+  integrity_verified_at      DateTime? @db.Timestamptz(6)
+  content_check_approved_at  DateTime? @db.Timestamptz(6)
+  manifest_ref         String?
+  import_batch_id      String?   @db.Uuid
+  created_by           String?   @db.Uuid
+  updated_by           String?   @db.Uuid
+  created_at           DateTime  @default(now()) @db.Timestamptz(6)
+  updated_at           DateTime  @default(now()) @updatedAt @db.Timestamptz(6)
+
+  tenant            Tenant            @relation(fields: [tenant_id], references: [id], onDelete: Restrict)
+  historical_record HistoricalRecord? @relation(fields: [tenant_id, historical_record_id], references: [tenant_id, id], onDelete: Restrict)
+  import_batch      LegacyImportBatch? @relation(fields: [tenant_id, import_batch_id], references: [tenant_id, id], onDelete: Restrict)
+
+  @@unique([tenant_id, id])
+  @@index([tenant_id, historical_record_id])
+  @@index([tenant_id, status])
+  @@index([tenant_id, kind])
+  @@index([tenant_id, import_batch_id])
+  @@map("historical_attachments")
+}
+
+// B-LEG-M14-02 — vínculo somente de acréscimo entre uma linha do arquivo e uma entidade viva do ERP.
+// A existência da entidade-alvo é validada pelo importador do domínio; não há FK polimórfica no banco.
+model HistoricalLink {
+  id                   String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenant_id            String   @db.Uuid
+  historical_record_id String   @db.Uuid
+  target_entity_type   String
+  target_entity_id     String   @db.Uuid
+  relation             String
+  match_confidence     String
+  import_batch_id      String?  @db.Uuid
+  created_by           String?  @db.Uuid
+  updated_by           String?  @db.Uuid
+  created_at           DateTime @default(now()) @db.Timestamptz(6)
+  updated_at           DateTime @default(now()) @updatedAt @db.Timestamptz(6)
+
+  tenant            Tenant           @relation(fields: [tenant_id], references: [id], onDelete: Restrict)
+  historical_record HistoricalRecord @relation(fields: [tenant_id, historical_record_id], references: [tenant_id, id], onDelete: Restrict)
+  import_batch      LegacyImportBatch? @relation(fields: [tenant_id, import_batch_id], references: [tenant_id, id], onDelete: Restrict)
+
+  @@unique([tenant_id, id])
+  @@unique([tenant_id, historical_record_id, target_entity_type, target_entity_id, relation], map: "historical_links_target_key")
+  @@index([tenant_id, target_entity_type, target_entity_id])
+  @@index([tenant_id, match_confidence])
+  @@index([tenant_id, import_batch_id])
+  @@map("historical_links")
+}
+
+// B-LEG-M14-04 — unidade tenant-scoped, retomável e auditável da importação. O snapshot é um
+// identificador opaco/canônico; checkpoint e contadores não carregam payload pessoal.
+model LegacyImportBatch {
+  id                          String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenant_id                   String    @db.Uuid
+  source_snapshot             String
+  extractor_version           String
+  transformer_version         String
+  dictionary_version          String
+  scope                       String
+  source_organization_map_version String?
+  state                       String    @default("planned")
+  checkpoint                  Json?
+  rows_read                   BigInt    @default(0)
+  rows_written                BigInt    @default(0)
+  rows_held                   BigInt    @default(0)
+  rows_skipped_structure_only BigInt    @default(0)
+  started_at                  DateTime? @db.Timestamptz(6)
+  finished_at                 DateTime? @db.Timestamptz(6)
+  operator_id                 String?   @db.Uuid
+  created_by                  String?   @db.Uuid
+  updated_by                  String?   @db.Uuid
+  created_at                  DateTime  @default(now()) @db.Timestamptz(6)
+  updated_at                  DateTime  @default(now()) @updatedAt @db.Timestamptz(6)
+
+  tenant                 Tenant                 @relation(fields: [tenant_id], references: [id], onDelete: Restrict)
+  record_maps            LegacyRecordMap[]
+  historical_records     HistoricalRecord[]
+  historical_attachments HistoricalAttachment[]
+  historical_links       HistoricalLink[]
+  legacy_user_reconciliations LegacyUserReconciliation[]
+
+  @@unique([tenant_id, id])
+  @@index([tenant_id, state, created_at])
+  @@index([tenant_id, source_snapshot, extractor_version, transformer_version, dictionary_version], map: "legacy_import_batches_tenant_id_snapshot_versions_idx")
+  @@map("legacy_import_batches")
+}
+
+// B-LEG-M14-04 — de-para velho → novo. A chave inclui o destino para preservar origem 1:N;
+// dicionários são versionados na aplicação; cada destino histórico permanece imutável no mapa.
+model LegacyRecordMap {
+  id              String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenant_id       String   @db.Uuid
+  source_system   String
+  source_table    String
+  source_key      String
+  source_key_normalized String
+  target_model    String
+  target_id       String   @db.Uuid
+  relation_type   String
+  import_batch_id String   @db.Uuid
+  created_by      String?  @db.Uuid
+  updated_by      String?  @db.Uuid
+  created_at      DateTime @default(now()) @db.Timestamptz(6)
+  updated_at      DateTime @default(now()) @updatedAt @db.Timestamptz(6)
+
+  tenant       Tenant            @relation(fields: [tenant_id], references: [id], onDelete: Restrict)
+  import_batch LegacyImportBatch @relation(fields: [tenant_id, import_batch_id], references: [tenant_id, id], onDelete: Restrict)
+
+  @@unique([tenant_id, id])
+  @@unique([tenant_id, source_system, source_table, source_key, target_model, target_id], map: "legacy_record_maps_origin_target_key")
+  @@index([tenant_id, import_batch_id])
+  @@index([tenant_id, source_system, source_table, source_key_normalized], map: "legacy_record_maps_normalized_source_idx")
+  @@index([tenant_id, target_model, target_id])
+  @@map("legacy_record_maps")
+}
+
+// B-LEG-M11-02 — decisão rastreável por conta antiga. A linha não é credencial nem grant:
+// registra a classificação fail-closed e liga, quando seguro, o cadastro INATIVO ao acervo.
+model LegacyUserReconciliation {
+  id                           String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenant_id                    String    @db.Uuid
+  source_system                String
+  source_table                 String
+  source_key                   String
+  status                       String
+  reason                       String
+  next_action                  String
+  normalized_email             String?
+  last_activity_at             DateTime? @db.Timestamptz(6)
+  activity_source_ref          String?
+  cutoff_at                    DateTime  @db.Timestamptz(6)
+  business_timezone            String
+  organization_mapping_version String?
+  historical_record_id         String    @db.Uuid
+  user_id                      String?   @db.Uuid
+  import_batch_id              String    @db.Uuid
+  created_by                   String?   @db.Uuid
+  updated_by                   String?   @db.Uuid
+  created_at                   DateTime  @default(now()) @db.Timestamptz(6)
+  updated_at                   DateTime  @default(now()) @updatedAt @db.Timestamptz(6)
+
+  tenant            Tenant            @relation(fields: [tenant_id], references: [id], onDelete: Restrict)
+  historical_record HistoricalRecord  @relation(fields: [tenant_id, historical_record_id], references: [tenant_id, id], onDelete: Restrict)
+  user              User?             @relation(fields: [tenant_id, user_id], references: [tenant_id, id], onDelete: Restrict)
+  import_batch      LegacyImportBatch @relation(fields: [tenant_id, import_batch_id], references: [tenant_id, id], onDelete: Restrict)
+
+  @@unique([tenant_id, id])
+  @@unique([tenant_id, source_system, source_table, source_key], map: "legacy_user_reconciliations_origin_key")
+  @@index([tenant_id, status, created_at])
+  @@index([tenant_id, user_id])
+  @@index([tenant_id, historical_record_id])
+  @@index([tenant_id, import_batch_id])
+  @@map("legacy_user_reconciliations")
 }

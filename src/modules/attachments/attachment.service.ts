@@ -55,6 +55,7 @@ export class AttachmentService {
     const descriptor = this.requireDescriptor(entityType);
     this.requirePermission(actor, descriptor.permCreate);
     await this.assertOwnership(actor, descriptor, entityId);
+    await this.assertWritable(actor, descriptor, entityId);
 
     // Idempotência TENANT-SCOPED (§6 / RN-ANEXO-06): duplicado ativo com o mesmo client_action_id → 409,
     // ANTES de escanear/armazenar.
@@ -132,6 +133,10 @@ export class AttachmentService {
 
   async deleteAttachment(actor: AttachmentActorContext, attachmentIdRaw: string): Promise<Attachment> {
     const attachment = await this.loadOwnedAttachment(actor, attachmentIdRaw, (descriptor) => descriptor.permUpdate);
+    const descriptor = this.resolver.descriptorFor(attachment.entityType);
+    if (descriptor) {
+      await this.assertWritable(actor, descriptor, attachment.entityId);
+    }
     const removed = await this.repository.deleteAttachment(actor.tenantId, attachment.id);
     if (!removed) {
       throw new AttachmentError(404, "ATTACHMENT_NOT_FOUND", "attachment_not_found", "Attachment was not found.");
@@ -186,6 +191,16 @@ export class AttachmentService {
     const entity = await descriptor.get(actor, entityId);
     if (!entity) {
       throw new AttachmentError(404, "ATTACHMENT_ENTITY_NOT_FOUND", "entity_not_found", "The target entity was not found.");
+    }
+  }
+
+  private async assertWritable(
+    actor: AttachmentActorContext,
+    descriptor: AttachmentEntityDescriptor,
+    entityId: string,
+  ): Promise<void> {
+    if (descriptor.assertWritable) {
+      await descriptor.assertWritable(actor, entityId);
     }
   }
 }

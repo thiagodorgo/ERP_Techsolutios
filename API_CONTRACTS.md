@@ -28,6 +28,7 @@ O bloco `B-LEG-M11-01` registra em `docs/migracao-legado/m11/contrato.md` o inve
 | **Claims do JWT** | Contexto vem dos claims: `sub · tenant_id · tenant_role · tenant_roles · permissions · email · scope`. **`tenant_id` + `tenant_role` obrigatórios.** |
 | **Multi-org (`X-Tenant-Id`)** | Só resolve **qual** organização está ativa em cenário multi-org. **Nunca** é fonte de autorização; o tenant efetivo vem sempre do **ator autenticado**. Troca de org ativa: `POST /api/v1/auth/active-tenant`. |
 | **Autoridade de autorização** | **O backend é a autoridade final.** RBAC verificado no servidor via `requirePermission(...)` / `requireAnyPermission([...])` / `requirePlatformPermission(...)`. A UI só molda/esconde — nunca decide acesso. |
+| **Operação iniciada por tela (M11)** | Perfis fixos da migração enviam `X-Screen-Path` com a rota web atual. O backend cruza **módulo habilitado + tela classificada + ação** no catálogo versionado `screen-access.registry.ts`; cabeçalho ausente, tela incompatível com o endpoint ou `screen:<id>` negada → `403 screen_permission_required`. Operações sem tela continuam no catálogo explícito de módulo+ação. |
 | **RLS multi-tenant** | Isolamento por organização é garantido no backend (RLS / escopo por `tenant_id` do ator). IDs de outra organização retornam **404** (nunca vazam existência cross-tenant). |
 | **§2.8 — Allowlist de payload/auditoria** | Respostas públicas e metadados de auditoria **nunca** expõem `token`, `refresh_token_hash`, `path`, `bucket`, `storage key`, `base64`, conteúdo binário nem `tenant_id` externo/PII. Ex.: a auditoria projeta só `{id, action, actor_user_id, tenant_id, timestamp}`. |
 | **Formato de resposta** | Sucesso: `{ "data": ... }` (listas paginadas adicionam `nextOffset` quando há mais). Erro: `{ "error": { code, message[, reason] } }`. |
@@ -1231,6 +1232,11 @@ o estado atual não permite o salto.
 | POST | `/impound-processes/:id/documents/:documentId/versions` | `release:process` | Nova versão com motivo obrigatório (correção — nunca reescreve a anterior). |
 | GET | `/impound-processes/:id/qr-label` | `impound:read` | Emite etiqueta QR assinada e opaca do processo. |
 | GET | `/impound-qr/:code` | `impound:read` | Resolve o QR — autenticado e escopado ao tenant do ator (cross-tenant → 404). |
+| GET | `/impound-notifications/to-notify` | `impound:read` | B-LEG-M01-08 — fila "Veículos a Notificar" da organização do ator: cada marco do regime (notificação inicial, edital complementar) ainda não emitido nem dispensado, com o prazo (`dueAt`, `overdue`, `daysToDue`) e a notificação já devida quando houver (`notificationId`). Filtros `window=overdue|due_soon` (7 dias), `kind`, `plate` (sem hífen/caixa), `page`, `pageSize` (≤ 100). `counts` = `{overdue, dueSoon, all}`. Sem dado de pessoa. |
+| GET | `/impound-notifications` | `impound:read` | B-LEG-M01-08 — trilha da organização paginada no servidor (`total` real), mais recente primeiro, com o resumo do veículo. Filtros `status=DUE|ISSUED|WAIVED|FAILED` (situações fixas), `kind`, `plate`, `page`, `pageSize`. `counts` por situação (respeitam tipo e placa). Emitir/dispensar seguem em `POST /impound-processes/:id/notifications/:nid/issue|waive` (`impound:notify`). |
+| GET | `/impound-processes/:id/received-documents` | `impound:read` | B-LEG-M01-08 — ofícios recebidos pelo processo (`receivedOn`, `description`, `sender`, `responseDueOn`, `responseState` = `NONE|OPEN|DUE_TODAY|OVERDUE` no dia de São Paulo). Anulados só com `?includeVoided=true`. Processo de outra organização → 404. |
+| POST | `/impound-processes/:id/received-documents` | `impound:notify` | B-LEG-M01-08 — registra ofício (201). `receivedOn` AAAA-MM-DD ≤ hoje (422 `received_on_in_future`), `description` 1..1000, `sender` ≤ 200, `responseDueOn` ≥ `receivedOn` (422 `response_before_received`). O arquivo entra por `POST /attachments` com `entityType=impound_received_document` (conteúdo verificado; ler `impound:read`, anexar/remover `impound:notify`). |
+| POST | `/impound-processes/:id/received-documents/:documentId/void` | `impound:notify` | B-LEG-M01-08 — anula com `reason` obrigatório (422 `reason_required`); já anulado → 409. Nunca apaga: a linha fica com motivo, quem e quando. |
 | GET/PUT | `/impound-processes/:id/inspection` (+ `/photos`, `/complete`) | `impound:read` / `impound:inspect` | Vistoria de recepção. |
 | POST/DELETE | `/impound-processes/:id/spot` (+ `/spot/move`) | `impound:allocate` | Aloca/desaloca/move vaga. |
 | GET/POST | `/impound-processes/:id/notifications` (+ `/:notificationId/issue`, `/waive`) | `impound:read` / `impound:notify` | Notificações legais do processo. |
@@ -1379,7 +1385,22 @@ arquivos Dart, registrada em `P-O6R-B07B-MOBILE-RETRY-PERMANENTE`). Em todos ele
 
 ---
 
-## 4. Nota de manutenção
+## 4. Catálogo fixo e ajuste individual de permissões (B-LEG-M11-03)
+
+Todas as rotas exigem `users.manage`; a organização vem exclusivamente do ator autenticado. Respostas usam
+allowlist e não expõem `tenant_id`, chaves de storage ou credenciais.
+
+- `GET /api/v1/users/:userId/permission-grants` — lista concessões e negações do usuário na organização ativa.
+- `POST /api/v1/users/:userId/permission-grants` — cria ou reativa o par `permission` + `effect` (`allow`/`deny`),
+  com `reason` obrigatório. `allow` exige `startsAt` e `expiresAt`; `deny` pode não ter fim. Permissão fora do catálogo → 400.
+- `DELETE /api/v1/users/:userId/permission-grants/:grantId` — revogação lógica; recurso de outra organização não
+  é revelado.
+
+O backend recompõe o acesso em toda requisição: categoria + complementos + `allow`, removendo todo `deny` vigente.
+Negação vence todas as demais fontes. Alterar ou revogar grava auditoria e encerra todas as sessões ativas do
+usuário-alvo na mesma transação da concessão; o usuário precisa entrar novamente para receber o conjunto novo.
+
+## 5. Nota de manutenção
 
 Contratos versionados por **data/bloco** quando relevante
 (ex.: `mobile_evidence_file_upload@2026-06-18.b108`). Em divergência, **vale o código** em

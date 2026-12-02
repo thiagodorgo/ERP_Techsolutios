@@ -67,7 +67,7 @@ test("partição em runtime: PLATFORM ∪ TENANT_ASSIGNABLE == DEFAULT_ROLES, se
 const PAPEIS_DE_PLATAFORMA_ESPERADOS: readonly string[] = ["super_admin", "platform_admin"];
 
 test("classificação pinada a literais independentes: autoridade E comportamento por papel", () => {
-  assert.equal(DEFAULT_ROLES.length, 13, "o catálogo tem 13 papéis; papel novo exige decisão explícita aqui");
+  assert.equal(DEFAULT_ROLES.length, 31, "o catálogo tem 31 papéis; papel novo exige decisão explícita aqui");
 
   for (const role of DEFAULT_ROLES) {
     const esperadoPlataforma = PAPEIS_DE_PLATAFORMA_ESPERADOS.includes(role);
@@ -111,7 +111,7 @@ test("contrato do consumidor de deploy: snapshot dos valores exportados (conteú
   assert.deepEqual(JSON.parse(JSON.stringify(ROLE_PERMISSIONS)), snapshot.ROLE_PERMISSIONS);
 });
 
-test("concordância middleware × catálogo: a decisão de plataforma é a MESMA para os 13 papéis", () => {
+test("concordância middleware × catálogo: a decisão de plataforma é a MESMA para todos os papéis", () => {
   // A superfície REAL do middleware (requirePlatformPermission), papel a papel, contra o
   // catálogo. Se alguém reintroduzir um literal independente em platform-permissions.ts que
   // DIVIRJA do ROLE_AUTHORITY, é aqui que fica vermelho (drill 3 do ciclo 2 prova por mutação).

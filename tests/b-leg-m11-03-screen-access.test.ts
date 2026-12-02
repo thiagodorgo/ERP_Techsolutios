@@ -1,0 +1,98 @@
+import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
+import test from "node:test";
+
+import {
+  SCREEN_ACCESS_CATALOG,
+  SCREEN_ACCESS_CATALOG_VERSION,
+  TENANT_SCREEN_PERMISSION_KEYS,
+  screensForOperation,
+} from "../src/modules/navigation/screen-access.registry.js";
+import { requirePermission } from "../src/modules/core-saas/middleware/rbac.middleware.js";
+import { PERMISSION_CATALOG, ROLE_PERMISSIONS } from "../src/modules/core-saas/permissions/catalog.js";
+
+const PUBLIC_OR_REDIRECT_ROUTES = new Set([
+  "/login",
+  "/change-password",
+  "/select-context",
+  "/patios",
+  "/finance/charges",
+  "/finance/payments",
+  "*",
+]);
+
+test("A-03: todas as telas atuais têm chave estável no catálogo versionado", async () => {
+  const appSource = await readFile(new URL("../frontend/src/App.tsx", import.meta.url), "utf8");
+  const currentRoutes = [...appSource.matchAll(/<Route\b[^>]*?\bpath="([^"]+)"/gs)]
+    .map((match) => match[1]!)
+    .filter((path) => !PUBLIC_OR_REDIRECT_ROUTES.has(path));
+  const catalogPaths = new Set(SCREEN_ACCESS_CATALOG.map((screen) => screen.path));
+  const missing = currentRoutes.filter((path) => !catalogPaths.has(path));
+
+  assert.match(SCREEN_ACCESS_CATALOG_VERSION, /^\d{4}-\d{2}-\d{2}\.m11-03$/);
+  assert.deepEqual(missing, [], `rotas sem chave de tela: ${missing.join(", ")}`);
+  assert.equal(new Set(SCREEN_ACCESS_CATALOG.map((screen) => screen.id)).size, SCREEN_ACCESS_CATALOG.length);
+  assert.equal(new Set(SCREEN_ACCESS_CATALOG.map((screen) => screen.permission)).size, SCREEN_ACCESS_CATALOG.length);
+  assert.ok(SCREEN_ACCESS_CATALOG.every((screen) => screen.permission === `screen:${screen.id}`));
+  assert.ok(TENANT_SCREEN_PERMISSION_KEYS.every((permission) => PERMISSION_CATALOG.includes(permission)));
+  assert.ok(TENANT_SCREEN_PERMISSION_KEYS.every((permission) => ROLE_PERMISSIONS.legacy_consultation.includes(permission)));
+  assert.ok(ROLE_PERMISSIONS.legacy_complement_void_impound.every((permission) => !permission.startsWith("screen:")));
+
+  const migration = await readFile(
+    new URL("../prisma/migrations/20261201190000_add_user_permission_grants/migration.sql", import.meta.url),
+    "utf8",
+  );
+  assert.deepEqual(
+    TENANT_SCREEN_PERMISSION_KEYS.filter((permission) => !migration.includes(`'${permission}'`)),
+    [],
+    "toda chave de tela tenant deve ser provisionada pelo migrate deploy",
+  );
+});
+
+test("A-03: operação de tela exige módulo, tela classificada e ação no backend", async () => {
+  const middleware = requirePermission("impound:read");
+  const permission = "screen:patios.processDetail";
+  const baseRequest = {
+    method: "GET",
+    baseUrl: "/api/v1/impound-processes",
+    route: { path: "/:processId" },
+    path: "/process-1",
+    tenantContext: {
+      tenantId: "tenant-a",
+      userId: "user-a",
+      roles: ["legacy_consultation"],
+      permissions: ["impound:read", permission],
+      explicitPermissions: false,
+    },
+  };
+  let status = 0;
+  let reason = "";
+  let nextCalls = 0;
+  const response = {
+    status(code: number) { status = code; return this; },
+    json(body: { error?: { reason?: string } }) { reason = body.error?.reason ?? ""; return this; },
+  };
+
+  await middleware(
+    { ...baseRequest, header: () => undefined } as never,
+    response as never,
+    (() => { nextCalls += 1; }) as never,
+  );
+  assert.equal(status, 403);
+  assert.equal(reason, "screen_permission_required");
+  assert.equal(nextCalls, 0);
+
+  status = 0;
+  reason = "";
+  await middleware(
+    { ...baseRequest, header: () => "/patios/processos/process-1" } as never,
+    response as never,
+    (() => { nextCalls += 1; }) as never,
+  );
+  assert.equal(status, 0);
+  assert.equal(nextCalls, 1);
+  assert.deepEqual(
+    screensForOperation("GET", "/api/v1/impound-processes/process-1").map((screen) => screen.permission),
+    ["screen:patios.processes", permission],
+  );
+});

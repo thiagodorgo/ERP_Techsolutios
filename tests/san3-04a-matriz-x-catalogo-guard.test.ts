@@ -623,6 +623,8 @@ const ORFAS_ESPERADAS = [
   "platform:cloud-charges:calculate",
   "platform:cloud-charge-rules:read",
   "platform:cloud-charge-rules:write",
+  // B-LEG-M14-04: chave provisionada com o mapa/lote; a rota do console pertence ao bloco de tela/API posterior.
+  "platform:legacy-import:read",
   "users:read",
   "audit:read",
   "purchase_orders:read",
@@ -660,10 +662,14 @@ function walkTs(dir: string, acc: string[] = []): string[] {
   return acc;
 }
 
-test("[órfãs] as 27 chaves que nenhuma rota compara são exatamente as nomeadas — órfã nova ou órfã que ganhou rota move o número COM nome", () => {
+test("[órfãs] as 28 chaves que nenhuma rota compara são exatamente as nomeadas — órfã nova ou órfã que ganhou rota move o número COM nome", () => {
   const files = walkTs(SRC_DIR)
     .map((f) => f.split("\\").join("/"))
-    .filter((f) => !f.endsWith("permissions/catalog.ts") && !f.includes("navigation.registry"));
+    .filter((f) =>
+      !f.endsWith("permissions/catalog.ts") &&
+      !f.includes("navigation.registry") &&
+      !f.endsWith("navigation/screen-access.registry.ts"),
+    );
   const srcText = files.map((f) => readFileSync(f, "utf8")).join("\n");
   const cloudChargesOrfas = new Set([
     "platform:cloud-charges:read",
@@ -671,7 +677,9 @@ test("[órfãs] as 27 chaves que nenhuma rota compara são exatamente as nomeada
     "platform:cloud-charge-rules:read",
     "platform:cloud-charge-rules:write",
   ]);
-  const orfas = PERMISSION_CATALOG.filter((p: string) => cloudChargesOrfas.has(p) || !srcText.includes(`"${p}"`)).sort();
+  const orfas = PERMISSION_CATALOG.filter(
+    (p: string) => !p.startsWith("screen:") && (cloudChargesOrfas.has(p) || !srcText.includes(`"${p}"`)),
+  ).sort();
   assert.deepEqual(orfas, ORFAS_ESPERADAS);
 });
 

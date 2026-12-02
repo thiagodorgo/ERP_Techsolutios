@@ -480,6 +480,32 @@ jobs:
           # fila, período, paginação e isolamento por tenant) só tinha cobertura em memória. Regra
           # D-DONO-1611-SUITES-REGRA-FIXA: acréscimo no fim da lista.
           SUITES="$SUITES tests/impound-list-db.test.ts"
+          # B-LEG-M14-02 — arquivo histórico do sistema antigo: RLS FORCE e vínculo tenant-first nas três tabelas,
+          # unicidade de origem por organização e drill por prefixo da migração aditiva/transacional.
+          # D-DONO-1611-SUITES-REGRA-FIXA: acréscimo no fim da lista; sem DATABASE_URL as três auto-pulam.
+          SUITES="$SUITES tests/legacy-archive-rls-db.test.ts"
+          SUITES="$SUITES tests/legacy-archive-unique-origin.test.ts"
+          SUITES="$SUITES tests/legacy-archive-migration-drill-db.test.ts"
+          # B-LEG-M14-03 — expansão da aprovação e grants do leitor; catálogo real no PostgreSQL.
+          SUITES="$SUITES tests/legacy-archive-permissions-migration-drill-db.test.ts"
+          # B-LEG-M14-04 — mapa/lote: unique exato + origem 1:N, replay/checkpoint e RLS real
+          # sob papel NOSUPERUSER NOBYPASSRLS. A suíte de dicionários não depende de banco e roda no backend.
+          SUITES="$SUITES tests/legacy-import-map-db.test.ts"
+          SUITES="$SUITES tests/legacy-import-idempotency-db.test.ts"
+          SUITES="$SUITES tests/legacy-import-rls-db.test.ts"
+          SUITES="$SUITES tests/legacy-import-migration-drill-db.test.ts"
+          # B-LEG-M11-02 — reconciliação de usuários: RLS/3 organizações/replay/sem credencial e drill por prefixo.
+          SUITES="$SUITES tests/leg-m11-02-reconciliation-db.test.ts"
+          SUITES="$SUITES tests/leg-m11-02-migration-drill-db.test.ts"
+          # B-LEG-M14-05 — executor por tabela: contagem, replay/checkpoint e isolamento A×B sob RLS real.
+          SUITES="$SUITES tests/legacy-import-runner-db.test.ts"
+          SUITES="$SUITES tests/legacy-import-run-permission-migration-drill-db.test.ts"
+          SUITES="$SUITES tests/legacy-import-resume-db.test.ts"
+          SUITES="$SUITES tests/legacy-import-jobs-freeze-db.test.ts"
+          # B-LEG-M14-05 (conserto do VOLTA do PR #680, A1) — drill da FK composta da filial do registro histórico.
+          SUITES="$SUITES tests/legacy-import-branch-fk-migration-drill-db.test.ts"
+          # B-LEG-M11-03 — catálogo fixo de acesso legado e grants persistentes.
+          SUITES="$SUITES tests/b-leg-m11-03-migration-drill-db.test.ts"
           node --test --import tsx $SUITES 2>&1 | tee postgres-subset.tap
 
       - name: Route HC1b latency suite alone
