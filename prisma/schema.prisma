@@ -52,6 +52,7 @@ model Tenant {
   impound_processes             ImpoundProcess[]
   custody_events                CustodyEvent[]
   intake_inspections            IntakeInspection[]
+  impound_received_documents    ImpoundReceivedDocument[] // B-LEG-M01-08 — ofícios recebidos pelo processo (anular nunca apaga)
   impound_process_documents     ImpoundProcessDocument[] // B-LEG-M01-07 — atos versionados (termo de liberação/termo do arrematante)
   process_charges               ProcessCharge[]
   impound_payment_intents       ImpoundPaymentIntent[] // B-PATIO-REC-01 — cobranças on-line da taxa de pátio
@@ -3541,6 +3542,7 @@ model ImpoundProcess {
   outbox_events          ImpoundOutboxEvent[] // Ω5P PR-20 — fila de interop Sivec-ready (captura, nunca envio real)
   checklist_links        ImpoundProcessChecklistLink[] // Ω-VID PR-04 — vínculo dossiê↔checklist do guincho (AUTO/MANUAL)
   payment_intents        ImpoundPaymentIntent[] // B-PATIO-REC-01 — cobranças on-line da taxa de pátio
+  received_documents     ImpoundReceivedDocument[] // B-LEG-M01-08 — ofícios recebidos (data, descrição, prazo de resposta; arquivo pelo módulo de anexos)
   documents              ImpoundProcessDocument[] // B-LEG-M01-07 — atos versionados (termo de liberação/termo do arrematante) com versão imutável
 
   @@unique([tenant_id, id])
@@ -3604,6 +3606,32 @@ model ImpoundProcessDocument {
   @@index([tenant_id, process_id, document_id])
   @@index([tenant_id, document_type])
   @@map("impound_process_documents")
+}
+
+// B-LEG-M01-08 — Ofícios/documentos RECEBIDOS pelo processo de custódia (paridade com "Ofícios recebidos" do sistema
+// anterior). Tabela NOVA e aditiva. Datas de negócio em DATE (dia de São Paulo). Excluir = ANULAR com motivo, quem e
+// quando (a linha fica; CHECK de coerência). O arquivo do ofício é um Attachment (entity_type
+// "impound_received_document"), verificado pelo portão único de upload. RLS ENABLE + FORCE + política por organização.
+model ImpoundReceivedDocument {
+  id              String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenant_id       String    @db.Uuid
+  process_id      String    @db.Uuid
+  received_on     DateTime  @db.Date
+  description     String
+  sender          String?
+  response_due_on DateTime? @db.Date
+  created_by      String?   @db.Uuid
+  created_at      DateTime  @default(now()) @db.Timestamptz(6)
+  updated_at      DateTime  @default(now()) @updatedAt @db.Timestamptz(6)
+  voided_at       DateTime? @db.Timestamptz(6)
+  voided_by       String?   @db.Uuid
+  void_reason     String?
+  tenant          Tenant         @relation(fields: [tenant_id], references: [id], onDelete: Restrict)
+  process         ImpoundProcess @relation(fields: [tenant_id, process_id], references: [tenant_id, id], onDelete: Restrict)
+
+  @@unique([tenant_id, id])
+  @@index([tenant_id, process_id, received_on])
+  @@map("impound_received_documents")
 }
 
 // Ω5P PR-16 — PortalAccessLog: trilha probatória IMUTÁVEL de TODO acesso à superfície PÚBLICA (I10 / modelo de

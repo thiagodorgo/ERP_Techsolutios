@@ -455,6 +455,14 @@
   "classe": "LEITURA",
   "n": 1
  },
+ "ROTA GET /api/v1/impound-notifications": {
+  "classe": "LEITURA",
+  "n": 1
+ },
+ "ROTA GET /api/v1/impound-notifications/to-notify": {
+  "classe": "LEITURA",
+  "n": 1
+ },
  "ROTA GET /api/v1/impound-processes": {
   "classe": "LEITURA",
   "n": 1
@@ -528,6 +536,10 @@
   "n": 1
  },
  "ROTA GET /api/v1/impound-processes/:processId/qr-label": {
+  "classe": "LEITURA",
+  "n": 1
+ },
+ "ROTA GET /api/v1/impound-processes/:processId/received-documents": {
   "classe": "LEITURA",
   "n": 1
  },
@@ -1640,6 +1652,14 @@
   "n": 1
  },
  "ROTA POST /api/v1/impound-processes/:processId/online-payment": {
+  "classe": "SEM-ALCANCE-CAMPO",
+  "n": 1
+ },
+ "ROTA POST /api/v1/impound-processes/:processId/received-documents": {
+  "classe": "SEM-ALCANCE-CAMPO",
+  "n": 1
+ },
+ "ROTA POST /api/v1/impound-processes/:processId/received-documents/:documentId/void": {
   "classe": "SEM-ALCANCE-CAMPO",
   "n": 1
  },
