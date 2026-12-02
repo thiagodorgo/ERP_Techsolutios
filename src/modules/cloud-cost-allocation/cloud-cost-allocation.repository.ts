@@ -84,6 +84,8 @@ export const STORAGE_INVENTORY_MODELS = [
   // tests/san3-03-basis-census.test.ts). Entra NO FIM: a ordem dos 4 primeiros é a que
   // METERING_ATTACHMENT_MODELS declara medir, e a parte de ARQUIVOS da franquia não muda neste bloco.
   "mobile_evidences",
+  // B-LEG-M14-02 · E-M14-02-cobranca — o arquivo histórico armazenado também entra no rateio.
+  "historical_attachments",
 ] as const;
 
 // B-ASS-03 · R-MED-8 — `db_bytes_estimated` também é DERIVADA: lida de `tenant_usage_daily`, nunca de evento.

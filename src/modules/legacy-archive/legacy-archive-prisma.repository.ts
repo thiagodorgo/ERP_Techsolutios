@@ -1,5 +1,6 @@
 import type { HistoricalAttachment, HistoricalRecord, Prisma, PrismaClient } from "@prisma/client";
 
+import { acquireNamedLockExclusive } from "../../database/financial-period-lock.js";
 import { prisma } from "../../database/prisma.js";
 import { withTenantRls } from "../../database/rls.js";
 import type { LegacyArchiveFilters, LegacyArchiveListInput } from "./legacy-archive.validators.js";
@@ -82,7 +83,7 @@ export class PrismaLegacyArchiveReadRepository implements LegacyArchiveReadRepos
 
   recordExport(tenantId: string, input: { approvalId: string; actorUserId: string; metadata: Prisma.InputJsonObject }): Promise<void> {
     return withTenantRls(this.client, tenantId, async (tx) => {
-      await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${input.approvalId}))`;
+      await acquireNamedLockExclusive(tx, `legacy_archive_export:${input.approvalId}`);
       const consumed = await tx.auditLog.findFirst({
         where: { tenant_id: tenantId, action: "legacy_archive.export.completed", entity: "legacy_archive_export", entity_id: input.approvalId },
         select: { id: true },
@@ -129,7 +130,7 @@ function buildWhere(tenantId: string, filters: LegacyArchiveFilters | LegacyArch
   };
   if (filters.withoutBusinessDate) where.business_date = null;
   else if (filters.businessDateFrom || filters.businessDateTo) {
-    where.business_date = { gte: filters.businessDateFrom, lte: filters.businessDateTo };
+    where.business_date = { gte: filters.businessDateFrom, lt: filters.businessDateTo };
   }
   if ("cursor" in filters && filters.cursor) {
     const cursor = filters.cursor;

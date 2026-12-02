@@ -103,6 +103,7 @@ export const ROUTE_MODULE_PREFIXES: Readonly<Record<string, readonly string[]>> 
   "jurisdiction-defaults": ["patios"],
   "impound-processes": ["patios"],
   "impound-qr": ["patios"],
+  "impound-notifications": ["patios"],
   "patios": ["patios"],
   "vehicle-identities": ["patios"],
   "authority-credentials": ["patios"],

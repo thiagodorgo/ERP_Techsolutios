@@ -34,6 +34,31 @@ export function historicalRecord(overrides: Partial<HistoricalRecord> = {}): His
   };
 }
 
+export function historicalAttachment(overrides: Partial<HistoricalAttachment> = {}): HistoricalAttachment {
+  return {
+    id: "40000000-0000-4000-8000-000000000001",
+    tenant_id: TENANT_A,
+    historical_record_id: null,
+    source_table: "fotos",
+    source_column: "ft_foto1",
+    kind: "photo",
+    storage_provider: null,
+    storage_key: null,
+    checksum_sha256: null,
+    size_bytes: null,
+    status: "missing",
+    manifest_ref: null,
+    import_batch_id: null,
+    created_by: null,
+    updated_by: null,
+    created_at: new Date("2026-01-01T12:00:00.000Z"),
+    updated_at: new Date("2026-01-01T12:00:00.000Z"),
+    integrity_verified_at: null,
+    content_check_approved_at: null,
+    ...overrides,
+  };
+}
+
 export class FakeLegacyArchiveRepository implements LegacyArchiveReadRepository {
   records: HistoricalRecord[] = [historicalRecord()];
   attachments: HistoricalAttachment[] = [];
@@ -41,9 +66,11 @@ export class FakeLegacyArchiveRepository implements LegacyArchiveReadRepository 
   consumed = false;
   exports: Array<{ tenantId: string; approvalId: string; actorUserId: string; metadata: unknown }> = [];
   calls: string[] = [];
+  lastListInput: LegacyArchiveListInput | undefined;
 
   async list(tenantId: string, input: LegacyArchiveListInput) {
     this.calls.push(`list:${tenantId}`);
+    this.lastListInput = input;
     const visible = this.filtered(tenantId, input).slice(0, input.limit + 1);
     return { records: visible.slice(0, input.limit), hasMore: visible.length > input.limit };
   }
