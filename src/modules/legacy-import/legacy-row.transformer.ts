@@ -112,7 +112,7 @@ export function transformLegacyRow(plan: LegacyTableTransform, row: LegacySource
         ? "open"
         : typeof state === "string" && (plan.cleanup?.closedStates ?? []).includes(state)
           ? "closed"
-          : "undetermined",
+          : classification.businessDate === null ? "undetermined" : "historical",
       businessDate: classification.businessDate,
       payload,
       payloadSchemaVersion: schemaVersionFor(plan.table),

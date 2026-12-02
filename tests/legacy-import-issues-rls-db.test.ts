@@ -59,6 +59,7 @@ if (!connectionString) {
       source_snapshot: "synthetic-snapshot",
       extractor_version: "v1",
       transformer_version: "v1",
+      dictionary_version: "v1",
       scope: "archive",
     }});
     const batchB = await h.admin.legacyImportBatch.create({ data: {
@@ -66,6 +67,7 @@ if (!connectionString) {
       source_snapshot: "synthetic-snapshot",
       extractor_version: "v1",
       transformer_version: "v1",
+      dictionary_version: "v1",
       scope: "archive",
     }});
     const issueA = await h.admin.legacyImportIssue.create({ data: {
@@ -113,6 +115,7 @@ if (!connectionString) {
       source_snapshot: `synthetic-decision-${suffix}`,
       extractor_version: "v1",
       transformer_version: "v1",
+      dictionary_version: "v1",
       scope: "archive",
     }});
     const reviewIssue = await h.admin.legacyImportIssue.create({ data: {
