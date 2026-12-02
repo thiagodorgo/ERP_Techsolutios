@@ -81,6 +81,7 @@ export class PrismaLegacyUserReconciliationRepository {
           next_action: nextAction,
           normalized_email: input.decision.normalizedEmail,
           last_activity_at: input.decision.lastActivityAt,
+          activity_source_ref: input.decision.activitySourceRef,
           cutoff_at: input.decision.cutoffAt,
           business_timezone: input.businessTimeZone,
           organization_mapping_version: input.decision.organizationMappingVersion,

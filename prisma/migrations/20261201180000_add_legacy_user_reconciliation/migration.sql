@@ -14,6 +14,7 @@ CREATE TABLE "legacy_user_reconciliations" (
   "next_action" TEXT NOT NULL,
   "normalized_email" TEXT,
   "last_activity_at" TIMESTAMPTZ(6),
+  "activity_source_ref" TEXT,
   "cutoff_at" TIMESTAMPTZ(6) NOT NULL,
   "business_timezone" TEXT NOT NULL,
   "organization_mapping_version" TEXT,
@@ -27,7 +28,8 @@ CREATE TABLE "legacy_user_reconciliations" (
   CONSTRAINT "legacy_user_reconciliations_pkey" PRIMARY KEY ("id"),
   CONSTRAINT "legacy_user_reconciliations_source_chk" CHECK (char_length(btrim("source_system")) BETWEEN 1 AND 100 AND char_length(btrim("source_table")) BETWEEN 1 AND 100 AND char_length("source_key") BETWEEN 1 AND 512),
   CONSTRAINT "legacy_user_reconciliations_status_chk" CHECK ("status" IN ('awaiting_invitation','blocked_historical','identity_pending','permission_pending','scope_pending','authority_review')),
-  CONSTRAINT "legacy_user_reconciliations_text_chk" CHECK (char_length(btrim("reason")) > 0 AND char_length(btrim("next_action")) > 0 AND char_length(btrim("business_timezone")) > 0),
+  CONSTRAINT "legacy_user_reconciliations_text_chk" CHECK (char_length(btrim("reason")) > 0 AND char_length(btrim("next_action")) > 0 AND char_length(btrim("business_timezone")) > 0 AND ("activity_source_ref" IS NULL OR char_length(btrim("activity_source_ref")) > 0)),
+  CONSTRAINT "legacy_user_reconciliations_activity_proof_chk" CHECK (("last_activity_at" IS NULL) = ("activity_source_ref" IS NULL)),
   CONSTRAINT "legacy_user_reconciliations_user_status_chk" CHECK (("status" = 'awaiting_invitation') = ("user_id" IS NOT NULL))
 );
 

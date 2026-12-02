@@ -5110,6 +5110,7 @@ model LegacyUserReconciliation {
   next_action                  String
   normalized_email             String?
   last_activity_at             DateTime? @db.Timestamptz(6)
+  activity_source_ref          String?
   cutoff_at                    DateTime  @db.Timestamptz(6)
   business_timezone            String
   organization_mapping_version String?
