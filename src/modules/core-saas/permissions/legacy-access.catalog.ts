@@ -5,7 +5,10 @@ import { TENANT_SCREEN_PERMISSION_KEYS } from "../../navigation/screen-access.re
 // papéis livres. Complementos são papéis cumulativos para reutilizar a atribuição já existente.
 
 export const LEGACY_ACCESS_PERMISSION_KEYS = [
+  "auction:integration_manage",
   "auction:manage",
+  "auction:pickup",
+  "auction:record_result",
   "cost_centers:read",
   "cost_centers:create",
   "cost_centers:update",
@@ -97,6 +100,7 @@ const COMMON_READ = [
 const YARD_WORK = [
   ...COMMON_READ,
   "auction:manage",
+  "auction:record_result",
   "checklist_runs:read",
   "checklist_runs:create",
   "checklist_runs:update",
@@ -111,6 +115,9 @@ const YARD_WORK = [
 
 const UNIT_MANAGEMENT = [
   ...YARD_WORK,
+  "auction:appraise",
+  "auction:pickup",
+  "auction:reclaim",
   "branches:read",
   "branches:create",
   "branches:update",
@@ -199,6 +206,7 @@ export const LEGACY_FIXED_ACCESS_PROFILES = [
     kind: "principal",
     permissions: [
       ...YARD_WORK,
+      "auction:pickup",
       "charging:read",
       "charging:online_payment",
       "charging:settle",
@@ -210,6 +218,9 @@ export const LEGACY_FIXED_ACCESS_PROFILES = [
     kind: "principal",
     permissions: [
       ...YARD_WORK,
+      "auction:appraise",
+      "auction:pickup",
+      "auction:reclaim",
       "charging:read",
       "charging:create",
       "charging:online_payment",

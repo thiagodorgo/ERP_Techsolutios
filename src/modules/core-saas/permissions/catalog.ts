@@ -584,6 +584,9 @@ export const ROLE_PERMISSIONS = {
     "release:approve",
     // Ω5P PR-13b — gestão registra/lê a avaliação sigilosa do leilão (art. 28; = impound:transition).
     "auction:appraise",
+    "auction:manage",
+    "auction:pickup",
+    "auction:record_result",
     "auction:reclaim",
     // Ω-VID PR-04 — gestão pode mergear identidades de veículo de terceiro (D-Ω-VID-01, aprovado pela junta).
     "vehicle_identity:merge",
