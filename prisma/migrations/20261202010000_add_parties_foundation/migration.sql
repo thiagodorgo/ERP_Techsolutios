@@ -93,19 +93,19 @@ CREATE INDEX "party_data_access_logs_tenant_id_actor_id_accessed_at_idx" ON "par
 ALTER TABLE "parties" ADD CONSTRAINT "parties_tenant_id_fkey" FOREIGN KEY ("tenant_id") REFERENCES "tenants"("id") ON DELETE RESTRICT ON UPDATE CASCADE;
 ALTER TABLE "parties" ADD CONSTRAINT "parties_tenant_id_canonical_party_id_fkey" FOREIGN KEY ("tenant_id","canonical_party_id") REFERENCES "parties"("tenant_id","id") ON DELETE RESTRICT ON UPDATE CASCADE;
 ALTER TABLE "party_documents" ADD CONSTRAINT "party_documents_tenant_id_fkey" FOREIGN KEY ("tenant_id") REFERENCES "tenants"("id") ON DELETE RESTRICT ON UPDATE CASCADE;
-ALTER TABLE "party_documents" ADD CONSTRAINT "party_documents_party_fkey" FOREIGN KEY ("tenant_id","party_id") REFERENCES "parties"("tenant_id","id") ON DELETE RESTRICT ON UPDATE CASCADE;
+ALTER TABLE "party_documents" ADD CONSTRAINT "party_documents_tenant_id_party_id_fkey" FOREIGN KEY ("tenant_id","party_id") REFERENCES "parties"("tenant_id","id") ON DELETE RESTRICT ON UPDATE CASCADE;
 ALTER TABLE "party_contacts" ADD CONSTRAINT "party_contacts_tenant_id_fkey" FOREIGN KEY ("tenant_id") REFERENCES "tenants"("id") ON DELETE RESTRICT ON UPDATE CASCADE;
-ALTER TABLE "party_contacts" ADD CONSTRAINT "party_contacts_party_fkey" FOREIGN KEY ("tenant_id","party_id") REFERENCES "parties"("tenant_id","id") ON DELETE RESTRICT ON UPDATE CASCADE;
+ALTER TABLE "party_contacts" ADD CONSTRAINT "party_contacts_tenant_id_party_id_fkey" FOREIGN KEY ("tenant_id","party_id") REFERENCES "parties"("tenant_id","id") ON DELETE RESTRICT ON UPDATE CASCADE;
 ALTER TABLE "party_kinds" ADD CONSTRAINT "party_kinds_tenant_id_fkey" FOREIGN KEY ("tenant_id") REFERENCES "tenants"("id") ON DELETE RESTRICT ON UPDATE CASCADE;
-ALTER TABLE "party_kinds" ADD CONSTRAINT "party_kinds_party_fkey" FOREIGN KEY ("tenant_id","party_id") REFERENCES "parties"("tenant_id","id") ON DELETE RESTRICT ON UPDATE CASCADE;
+ALTER TABLE "party_kinds" ADD CONSTRAINT "party_kinds_tenant_id_party_id_fkey" FOREIGN KEY ("tenant_id","party_id") REFERENCES "parties"("tenant_id","id") ON DELETE RESTRICT ON UPDATE CASCADE;
 ALTER TABLE "process_party_roles" ADD CONSTRAINT "process_party_roles_tenant_id_fkey" FOREIGN KEY ("tenant_id") REFERENCES "tenants"("id") ON DELETE RESTRICT ON UPDATE CASCADE;
-ALTER TABLE "process_party_roles" ADD CONSTRAINT "process_party_roles_process_fkey" FOREIGN KEY ("tenant_id","process_id") REFERENCES "impound_processes"("tenant_id","id") ON DELETE RESTRICT ON UPDATE CASCADE;
-ALTER TABLE "process_party_roles" ADD CONSTRAINT "process_party_roles_party_fkey" FOREIGN KEY ("tenant_id","party_id") REFERENCES "parties"("tenant_id","id") ON DELETE RESTRICT ON UPDATE CASCADE;
+ALTER TABLE "process_party_roles" ADD CONSTRAINT "process_party_roles_tenant_id_process_id_fkey" FOREIGN KEY ("tenant_id","process_id") REFERENCES "impound_processes"("tenant_id","id") ON DELETE RESTRICT ON UPDATE CASCADE;
+ALTER TABLE "process_party_roles" ADD CONSTRAINT "process_party_roles_tenant_id_party_id_fkey" FOREIGN KEY ("tenant_id","party_id") REFERENCES "parties"("tenant_id","id") ON DELETE RESTRICT ON UPDATE CASCADE;
 ALTER TABLE "party_merge_events" ADD CONSTRAINT "party_merge_events_tenant_id_fkey" FOREIGN KEY ("tenant_id") REFERENCES "tenants"("id") ON DELETE RESTRICT ON UPDATE CASCADE;
-ALTER TABLE "party_merge_events" ADD CONSTRAINT "party_merge_events_target_fkey" FOREIGN KEY ("tenant_id","target_party_id") REFERENCES "parties"("tenant_id","id") ON DELETE RESTRICT ON UPDATE CASCADE;
-ALTER TABLE "party_merge_events" ADD CONSTRAINT "party_merge_events_source_fkey" FOREIGN KEY ("tenant_id","merged_party_id") REFERENCES "parties"("tenant_id","id") ON DELETE RESTRICT ON UPDATE CASCADE;
+ALTER TABLE "party_merge_events" ADD CONSTRAINT "party_merge_events_tenant_id_target_party_id_fkey" FOREIGN KEY ("tenant_id","target_party_id") REFERENCES "parties"("tenant_id","id") ON DELETE RESTRICT ON UPDATE CASCADE;
+ALTER TABLE "party_merge_events" ADD CONSTRAINT "party_merge_events_tenant_id_merged_party_id_fkey" FOREIGN KEY ("tenant_id","merged_party_id") REFERENCES "parties"("tenant_id","id") ON DELETE RESTRICT ON UPDATE CASCADE;
 ALTER TABLE "party_data_access_logs" ADD CONSTRAINT "party_data_access_logs_tenant_id_fkey" FOREIGN KEY ("tenant_id") REFERENCES "tenants"("id") ON DELETE RESTRICT ON UPDATE CASCADE;
-ALTER TABLE "party_data_access_logs" ADD CONSTRAINT "party_data_access_logs_party_fkey" FOREIGN KEY ("tenant_id","party_id") REFERENCES "parties"("tenant_id","id") ON DELETE RESTRICT ON UPDATE CASCADE;
+ALTER TABLE "party_data_access_logs" ADD CONSTRAINT "party_data_access_logs_tenant_id_party_id_fkey" FOREIGN KEY ("tenant_id","party_id") REFERENCES "parties"("tenant_id","id") ON DELETE RESTRICT ON UPDATE CASCADE;
 
 CREATE OR REPLACE FUNCTION parties_append_only_block_mutation() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION '% is append-only', TG_TABLE_NAME USING ERRCODE='restrict_violation'; END; $$;
 CREATE TRIGGER "party_merge_events_block_mutation" BEFORE UPDATE OR DELETE ON "party_merge_events" FOR EACH ROW EXECUTE FUNCTION parties_append_only_block_mutation();

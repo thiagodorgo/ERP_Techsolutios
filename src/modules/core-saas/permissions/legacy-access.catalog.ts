@@ -22,11 +22,6 @@ export const LEGACY_ACCESS_PERMISSION_KEYS = [
   "late_entry:grant",
   "legacy_archive:read",
   "legacy_archive:read_financial",
-  "parties:read",
-  "parties:read_personal",
-  "parties:create",
-  "parties:update",
-  "parties:merge",
   "release:revert",
   "reports:billing",
   "reports:billing_monthly",
@@ -95,7 +90,6 @@ const COMMON_READ = [
   "legacy_archive:read",
   "notifications:read",
   "notifications:update",
-  "parties:read",
   "reports:yard_in_out",
   "reports:yard_removals",
 ] as const;
@@ -113,8 +107,6 @@ const YARD_WORK = [
   "impound:transition",
   "impound:update",
   "release:process",
-  "parties:read_personal",
-  "parties:create",
 ] as const;
 
 const UNIT_MANAGEMENT = [
@@ -139,8 +131,6 @@ const UNIT_MANAGEMENT = [
   "operator_profiles:read",
   "operator_profiles:create",
   "operator_profiles:update",
-  "parties:update",
-  "parties:merge",
   "price_tables:read",
   "price_tables:create",
   "price_tables:update",
@@ -255,9 +245,6 @@ export const LEGACY_FIXED_ACCESS_PROFILES = [
       "notifications:read",
       "notifications:update",
       "legacy_archive:read_financial",
-      "parties:read",
-      "parties:read_personal",
-      "parties:create",
       "financial_accounts:read",
       "financial_accounts:create",
       "financial_accounts:update",
@@ -344,7 +331,7 @@ export const LEGACY_FIXED_ACCESS_PROFILES = [
     key: "legacy_complement_notify_presentations",
     name: "Notificar e veículos a apresentar",
     kind: "complement",
-    permissions: ["impound:notify", "impound:read_notifications", "parties:read", "parties:read_personal", "parties:update"],
+    permissions: ["impound:notify", "impound:read_notifications"],
   },
   {
     key: "legacy_complement_transport_authorizations",
