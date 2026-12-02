@@ -27,6 +27,8 @@ test("processes adapter: contrato novo (stage/position/downloadPath) preserva as
   assert.notEqual(view, null);
   assert.equal(view!.photos.length, 1);
   assert.equal(view!.photos[0].id, "ph-1");
+  assert.equal(view!.photos[0].stage, "ENTRY");
+  assert.equal(view!.photos[0].position, "FRONT");
   assert.equal(view!.photos[0].set, "FRONT");
   assert.equal(view!.photos[0].fileUrl, "/api/v1/impound-processes/proc-1/inspection/photos/ph-1/download");
   assert.equal(view!.photos[0].status, "stored");
@@ -46,6 +48,8 @@ test("processes adapter: contrato antigo (set/fileUrl) continua aceito", async (
   });
 
   assert.notEqual(view, null);
+  assert.equal(view!.photos[0].stage, null);
+  assert.equal(view!.photos[0].position, null);
   assert.equal(view!.photos.length, 1);
   assert.equal(view!.photos[0].set, "FRONT");
   assert.equal(view!.photos[0].fileUrl, "https://media.example/ph-1.jpg");
