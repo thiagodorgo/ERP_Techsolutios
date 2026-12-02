@@ -85,6 +85,12 @@ test("censo RLS: troca de identidade com mesma cardinalidade não passa", () => 
   assert.deepEqual(census.unknownTenantRequired, ["replacement"]);
 });
 
+test("censo RLS: exceção nominal pode classificar model tenant opcional, mas nunca nome inexistente", () => {
+  const models: TenantModel[] = [{ model: "GlobalScoped", table: "global_scoped", tenantRequired: false }];
+  assert.deepEqual(evaluateRlsCensus(models, [], new Set(["global_scoped"]), new Set()).unknownExceptions, []);
+  assert.deepEqual(evaluateRlsCensus(models, [], new Set(["unknown"]), new Set()).unknownExceptions, ["unknown"]);
+});
+
 test("runtime DML: quatro privilégios por relação identificam INSERT ausente", () => {
   assert.deepEqual(
     missingDmlPrivileges([

@@ -51,6 +51,7 @@ export function evaluateRlsCensus(
 ): RlsCensus {
   const required = models.filter(({ tenantRequired }) => tenantRequired);
   const requiredNames = new Set(required.map(({ table }) => table));
+  const modelNames = new Set(models.map(({ table }) => table));
   const byTable = new Map(rows.map((row) => [row.table, row]));
   return {
     missing: required.filter(({ table }) => !byTable.has(table)).map(({ table }) => table).sort(),
@@ -73,7 +74,7 @@ export function evaluateRlsCensus(
       .map(({ table }) => table)
       .filter((table) => !sqlOnlyNames.has(table))
       .sort(),
-    unknownExceptions: [...exceptionNames].filter((table) => !requiredNames.has(table)).sort(),
+    unknownExceptions: [...exceptionNames].filter((table) => !modelNames.has(table)).sort(),
   };
 }
 
