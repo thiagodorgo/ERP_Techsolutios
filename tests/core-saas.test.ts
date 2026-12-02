@@ -123,6 +123,7 @@ const expectedPermissionCatalog = [
   "impound:update",
   "impound:transition",
   "impound:inspect",
+  "impound:yard_checklist_create",
   "impound:allocate",
   "impound:notify",
   "release:process",
@@ -392,14 +393,14 @@ test("mantem roles padrao coerentes com o catalogo RBAC", () => {
     assert.equal(ROLE_PERMISSIONS[role].includes("telemetry:read"), false);
   }
 
-  // B-LEG-M02-01 amplia D-CHK-DISPATCH-CREATE somente no caminho server-driven do pátio: field_technician
-  // recebe create, mas a rota exige também impound:inspect e escolhe modelo/fase sem aceitar ids do corpo.
-  for (const role of ["operator", "field_technician", "super_admin", "tenant_admin", "platform_admin"] as const) {
+  // B-LEG-M02-01 preserva D-CHK-DISPATCH-CREATE: o caminho server-driven do pátio usa uma capacidade dedicada.
+  for (const role of ["operator", "super_admin", "tenant_admin", "platform_admin"] as const) {
     assert.equal(ROLE_PERMISSIONS[role].includes("checklist_runs:create"), true);
   }
   for (const role of [
     "manager",
     "technician",
+    "field_technician",
     "field_dispatcher",
     "finance",
     "inventory",
@@ -603,8 +604,9 @@ test("mantem roles padrao coerentes com o catalogo RBAC", () => {
     assert.equal(ROLE_PERMISSIONS[role].includes("impound:allocate"), false);
     assert.equal(ROLE_PERMISSIONS[role].includes("impound:notify"), false);
   }
-  // B-LEG-M02-01 / C03: o técnico de campo recebe somente a inspeção da custódia neste grupo.
-  assert.equal(ROLE_PERMISSIONS.field_technician.includes("impound:inspect"), true);
+  // B-LEG-M02-01 / C03: o técnico de campo recebe somente a porta dedicada da vistoria de pátio neste grupo.
+  assert.equal(ROLE_PERMISSIONS.field_technician.includes("impound:yard_checklist_create"), true);
+  assert.equal(ROLE_PERMISSIONS.field_technician.includes("impound:inspect"), false);
   for (const permission of ["impound:create", "impound:update", "impound:transition", "impound:allocate", "impound:notify"] as const) {
     assert.equal(ROLE_PERMISSIONS.field_technician.includes(permission), false);
   }

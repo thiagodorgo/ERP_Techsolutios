@@ -511,12 +511,6 @@ const EXCEDENTES_REGISTRADOS: readonly AllowEntry[] = [
     perms: ["checklist_runs:reopen"],
     evidencia: "D-CHK-P1-REOPEN-RBAC (CHECKLIST P1 PR-03) — só o gestor reabre a vistoria concluída (nova versão auditada)",
   },
-  {
-    line: 44,
-    role: "field_technician",
-    perms: ["checklist_runs:create"],
-    evidencia: "B-LEG-M02-01 / C03 — criação só pela porta server-driven do pátio, cumulativa com impound:inspect",
-  },
 ];
 
 function assertJustificada(entries: readonly AllowEntry[], nome: string): void {
@@ -600,7 +594,8 @@ test("[item 15 · l.44] execuções: manager = {read, complete, reopen}; finance
     assert.deepEqual(chk, ["checklist_runs:read", "tenant_checklists:read"], `${role}: l.43/l.44 dão só leitura incondicional`);
   }
   assert.equal(CAT_REAL.field_technician.has("tenant_checklists:read"), true);
-  assert.equal(CAT_REAL.field_technician.has("checklist_runs:create"), true, "C03 cria somente pela porta server-driven do pátio");
+  assert.equal(CAT_REAL.field_technician.has("checklist_runs:create"), false, "C03 não abre criação genérica");
+  assert.equal(CAT_REAL.field_technician.has("impound:yard_checklist_create"), true, "C03 cria somente pela porta server-driven do pátio");
   assertJustificada(EXCEDENTES_REGISTRADOS, "EXCEDENTES_REGISTRADOS");
   const { foraDaAllowlist, mortas } = diffSets(REAL.excedentesChecklist, EXCEDENTES_REGISTRADOS);
   assert.deepEqual(foraDaAllowlist, [], "ação de checklist concedida que a célula da matriz não nomeia (item 15)");
