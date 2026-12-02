@@ -631,6 +631,10 @@
   "classe": "LEITURA",
   "n": 1
  },
+ "ROTA GET /api/v1/legacy-import/issues": {
+  "classe": "LEITURA",
+  "n": 1
+ },
  "ROTA GET /api/v1/maintenance-orders": {
   "classe": "LEITURA",
   "n": 1
@@ -1784,6 +1788,10 @@
   "n": 1
  },
  "ROTA POST /api/v1/jurisdiction-profiles": {
+  "classe": "SEM-ALCANCE-CAMPO",
+  "n": 1
+ },
+ "ROTA POST /api/v1/legacy-import/issues/:issueId/resolve": {
   "classe": "SEM-ALCANCE-CAMPO",
   "n": 1
  },
