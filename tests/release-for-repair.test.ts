@@ -74,6 +74,15 @@ async function makeActiveProcess(
     actorId: undefined,
   });
   await impound.applyTransition({
+    tenantId: tenantId,
+    processId: process.id,
+    expectedFrom: "IN_REMOVAL",
+    to: "RECEPTION",
+    setEnteredAt: true,
+    setFrozenAt: false,
+    event: { type: "STATUS_CHANGE", payload: { from: "IN_REMOVAL", to: "RECEPTION", reason: null }, occurredAt: options.t0, actorId: undefined },
+  });
+  await impound.applyTransition({
     tenantId,
     processId: process.id,
     expectedFrom: "RECEPTION",

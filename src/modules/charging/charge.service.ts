@@ -7,6 +7,7 @@ import { computeDuePeriods, localWallClock, summarizeAccrual, type AccrualParams
 import { dailyNetCents, InMemoryChargeRepository, type ChargeRepository } from "./charge.repository.js";
 import {
   ChargeError,
+  type AccrualContext,
   type AccrueProcessResult,
   type ChargeActorContext,
   type ChargeKind,
@@ -329,27 +330,100 @@ export class ChargeService {
     return { dueCents: Math.max(0, dueCents), overAccruedUnreconciled, currency };
   }
 
-  // B-LEG-M01-03 (conserto SEG-7-12-01) — reconciliação das diárias quando a data de entrada é corrigida: estorna
-  // (append-only, ADJUSTMENT negativo) as DAILYs cujo ref_date cai ANTES da nova data de entrada. Determinístico e
-  // independente do relógio; idempotente por valor (dailyNetCents == 0 ⇒ skip). O sentido inverso (entrada para
-  // MAIS cedo, que exige re-numerar o period_seq) permanece no B-LEG-M03, como o plano declara.
-  async reconcileDailyAccrual(tenantId: string, processId: string, actorId?: string, now: Date = new Date()): Promise<number> {
+  // B-LEG-M01-03 (conserto SEG-7-12-01 + A-01) — reconciliação das diárias quando a data de entrada é corrigida.
+  // - Entrada para MAIS TARDE: estorna (append-only, ADJUSTMENT negativo) as DAILYs cujo ref_date cai ANTES da
+  //   nova data de entrada (idempotente por valor: dailyNetCents == 0 ⇒ skip).
+  // - Entrada para MAIS CEDO: re-numera as DAILYs existentes (period_seq += delta) e acumula as diárias faltantes
+  //   do novo início do horizonte, mantendo a contiguidade 1..k e a idempotência do motor.
+  async reconcileDailyAccrual(tenantId: string, processId: string, actorId?: string, now: Date = new Date(), previousEnteredAt?: Date): Promise<number> {
     const ctx = await this.repository.loadAccrualContext(tenantId, processId);
     if (!ctx || !ctx.enteredAt) return 0;
     const lines = await this.repository.listCharges({ tenantId, processId });
-    const wall = localWallClock(ctx.enteredAt, ctx.timezone);
     const pad = (n: number): string => String(n).padStart(2, "0");
-    const entryDate = `${wall.year}-${pad(wall.month)}-${pad(wall.day)}`;
+    const entryDateOf = (instant: Date): string => {
+      const wall = localWallClock(instant, ctx.timezone);
+      return `${wall.year}-${pad(wall.month)}-${pad(wall.day)}`;
+    };
+    const entryDate = entryDateOf(ctx.enteredAt);
     const overAccrued = lines.filter((line) => line.kind === "DAILY" && line.refDate !== undefined && line.refDate < entryDate);
-    if (overAccrued.length === 0) return 0;
-    return this.repository.reverseDailyCharges({
-      tenantId,
-      processId,
-      estornos: overAccrued.map((line) => ({ dailyChargeId: line.id, currency: line.currency })),
-      description: "Estorno de diária sobre-acumulada (correção da data de entrada)",
-      actorId,
-      occurredAt: now,
-    });
+    let reconciled = 0;
+    if (overAccrued.length > 0) {
+      reconciled += await this.repository.reverseDailyCharges({
+        tenantId,
+        processId,
+        estornos: overAccrued.map((line) => ({ dailyChargeId: line.id, currency: line.currency })),
+        description: "Estorno de diária sobre-acumulada (correção da data de entrada)",
+        actorId,
+        occurredAt: now,
+      });
+    }
+    if (previousEnteredAt !== undefined && previousEnteredAt.getTime() > ctx.enteredAt.getTime()) {
+      reconciled += await this.accrueEarlierDailies(tenantId, processId, ctx, previousEnteredAt, actorId, now);
+    }
+    return reconciled;
+  }
+
+  // A-01 — correção da entrada para MAIS CEDO. As DAILYs já persistidas (cauda do horizonte antigo) sobem de
+  // period_seq e as diárias do novo início (1..delta) são acumuladas com a tarifa vigente em cada ref_date.
+  // Idempotente: só re-numera se a cauda ainda estiver na numeração antiga; a acumulação é idempotente por period_seq.
+  private async accrueEarlierDailies(
+    tenantId: string,
+    processId: string,
+    ctx: AccrualContext,
+    previousEnteredAt: Date,
+    actorId: string | undefined,
+    now: Date,
+  ): Promise<number> {
+    const asOf = ctx.frozenAt ? new Date(Math.min(now.getTime(), ctx.frozenAt.getTime())) : now;
+    const params: AccrualParams = { t0: ctx.enteredAt!, asOf, timezone: ctx.timezone, model: ctx.model, cap: ctx.cap, suspensions: ctx.suspensions };
+    const newPeriods = computeDuePeriods(params);
+    const pad = (n: number): string => String(n).padStart(2, "0");
+    const previousWall = localWallClock(previousEnteredAt, ctx.timezone);
+    const previousEntryDate = `${previousWall.year}-${pad(previousWall.month)}-${pad(previousWall.day)}`;
+    const headPeriods = newPeriods.filter((period) => period.refDate < previousEntryDate);
+    if (headPeriods.length === 0) return 0;
+    const delta = headPeriods.length;
+
+    const dailies = await this.repository.listCharges({ tenantId, processId });
+    const tailDailies = dailies.filter((line) => line.kind === "DAILY" && line.refDate !== undefined && line.refDate >= previousEntryDate);
+    const needsRenumber = tailDailies.some((line) => (line.periodSeq ?? 0) <= delta);
+    if (needsRenumber) {
+      await this.repository.shiftDailyPeriodSeqs(tenantId, processId, delta);
+    }
+
+    const existingRefDates = new Set(dailies.filter((line) => line.kind === "DAILY" && line.refDate !== undefined).map((line) => line.refDate));
+    let accrued = 0;
+    for (const period of headPeriods) {
+      if (existingRefDates.has(period.refDate)) continue;
+      if (!ctx.dailyServiceCatalogId) {
+        logger.warn({ tenantId, processId, periodSeq: period.periodSeq, reason: "no_daily_service_catalog" }, "charging.reconcile-earlier-daily: fail-closed (sem serviço-diária)");
+        break;
+      }
+      const tariff = await this.resolveTariff({
+        tenantId,
+        serviceCatalogId: ctx.dailyServiceCatalogId,
+        scope: ctx.scope,
+        date: period.refInstant,
+      });
+      if (!tariff) {
+        logger.warn({ tenantId, processId, periodSeq: period.periodSeq, refDate: period.refDate, reason: "no_tariff_for_ref_date" }, "charging.reconcile-earlier-daily: fail-closed (sem tarifa vigente na data)");
+        break;
+      }
+      const result = await this.repository.accrueDailyCharge({
+        tenantId,
+        processId,
+        periodSeq: period.periodSeq,
+        refDate: period.refDate,
+        unitAmount: toMoneyString(tariff.unitPrice),
+        tariffId: tariff.id,
+        currency: tariff.currency ?? "BRL",
+        actorId,
+        occurredAt: now,
+      });
+      if (result.created) accrued += 1;
+      existingRefDates.add(period.refDate);
+    }
+    return accrued;
   }
 
   // ── Motor de diárias (I4) — acumulação de UM processo. Usado pelo SWEEP e (futuro PR-10/14) pelo congelamento
@@ -472,9 +546,9 @@ export async function createDefaultChargeService(): Promise<ChargeService> {
 
 // B-LEG-M01-03 (conserto SEG-7-12-01) — ponto de entrada usado pelo ImpoundService.update quando a data de
 // entrada muda. A resolução do serviço é adiada p/ evitar import circular impound↔charging no módulo.
-export async function reconcileDailyAccrualAfterEntryChange(tenantId: string, processId: string, actorId?: string): Promise<number> {
+export async function reconcileDailyAccrualAfterEntryChange(tenantId: string, processId: string, actorId?: string, previousEnteredAt?: Date): Promise<number> {
   const service = await createDefaultChargeService();
-  return service.reconcileDailyAccrual(tenantId, processId, actorId);
+  return service.reconcileDailyAccrual(tenantId, processId, actorId, new Date(), previousEnteredAt);
 }
 
 export function resetChargeRuntimeForTests(): void {

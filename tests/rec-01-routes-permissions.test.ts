@@ -94,6 +94,15 @@ async function processInRelease(tenantId: string): Promise<string> {
     actorId: undefined,
   });
   await impound.applyTransition({
+    tenantId: tenantId,
+    processId: process.id,
+    expectedFrom: "IN_REMOVAL",
+    to: "RECEPTION",
+    setEnteredAt: true,
+    setFrozenAt: false,
+    event: { type: "STATUS_CHANGE", payload: { from: "IN_REMOVAL", to: "RECEPTION", reason: null }, occurredAt: new Date(Date.now() - 8 * 60 * 60 * 1000), actorId: undefined },
+  });
+  await impound.applyTransition({
     tenantId,
     processId: process.id,
     expectedFrom: "RECEPTION",

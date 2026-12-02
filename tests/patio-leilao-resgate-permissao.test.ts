@@ -81,6 +81,15 @@ async function processAt(tenantId: string, to: "AUCTION_ELIGIBLE" | "LOTTED", op
     completedAt: new Date(Date.now() - (options.hours ?? 90 * 24) * 3_600_000),
     actorId: undefined,
   });
+  await impound.applyTransition({
+    tenantId: tenantId,
+    processId: opened.id,
+    expectedFrom: "IN_REMOVAL",
+    to: "RECEPTION",
+    setEnteredAt: true,
+    setFrozenAt: false,
+    event: { type: "STATUS_CHANGE", payload: { from: "IN_REMOVAL", to: "RECEPTION", reason: null }, occurredAt: new Date(Date.now() - (options.hours ?? 90 * 24) * 3_600_000), actorId: undefined },
+  });
   for (const [from, to2] of [["RECEPTION", "ACTIVE_CUSTODY"], ["ACTIVE_CUSTODY", "AUCTION_ELIGIBLE"]] as const) {
     await impound.applyTransition({
       tenantId,

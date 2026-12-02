@@ -223,6 +223,19 @@ export class PrismaChargeRepository implements ChargeRepository {
     return reversed;
   }
 
+  async shiftDailyPeriodSeqs(tenantId: string, processId: string, delta: number): Promise<number> {
+    const locked = await this.lockProcess(tenantId, processId);
+    if (!locked) {
+      throw new ChargeError(404, "CHARGE_PROCESS_NOT_FOUND", "process_not_found", "Custody process was not found.");
+    }
+    const shifted = await this.client.$executeRaw`
+      UPDATE process_charges
+      SET period_seq = period_seq + ${delta}
+      WHERE tenant_id = ${tenantId}::uuid AND process_id = ${processId}::uuid AND kind = 'DAILY'
+    `;
+    return shifted;
+  }
+
   async accrueDailyCharge(input: AccrueDailyChargeInput): Promise<AccrueDailyChargeResult> {
     const locked = await this.lockProcess(input.tenantId, input.processId);
     if (!locked) {
@@ -438,6 +451,10 @@ export class RlsPrismaChargeRepository implements ChargeRepository {
 
   reverseDailyCharges(input: ReverseDailyChargesInput): Promise<number> {
     return withTenantRls(this.prismaClient, input.tenantId, (tx) => new PrismaChargeRepository(tx).reverseDailyCharges(input));
+  }
+
+  shiftDailyPeriodSeqs(tenantId: string, processId: string, delta: number): Promise<number> {
+    return withTenantRls(this.prismaClient, tenantId, (tx) => new PrismaChargeRepository(tx).shiftDailyPeriodSeqs(tenantId, processId, delta));
   }
 
   accrueDailyCharge(input: AccrueDailyChargeInput): Promise<AccrueDailyChargeResult> {

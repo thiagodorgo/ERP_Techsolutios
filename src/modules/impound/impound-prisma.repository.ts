@@ -129,8 +129,8 @@ export class PrismaImpoundRepository implements ImpoundRepository {
   }
 
   // PR-06 (F-1) — abertura ATÔMICA do sweep numa ÚNICA tx (garantida pelo wrapper RLS): INSERT do processo
-  // (IN_REMOVAL) + abertura (seq=1) + UPDATE status=RECEPTION/entered_at=completedAt + STATUS_CHANGE (seq=2).
-  // Se qualquer passo falhar → rollback total ⇒ NENHUM half-open (IN_REMOVAL sem entered_at) nasce. Idempotência
+  // (IN_REMOVAL) + evento de abertura (seq=1). A chegada é CONFIRMADA depois (FSM IN_REMOVAL→RECEPTION).
+  // Se qualquer passo falhar → rollback total. Idempotência
   // OS→custódia pelo índice PARCIAL único (23505 → 409 duplicate_service_order) — a tx inteira reverte.
   async openFromRemovalAtomic(input: OpenFromRemovalInput): Promise<ImpoundProcess> {
     const regime = await this.requireProfileRegime(input.tenantId, input.profileId);
@@ -178,26 +178,10 @@ export class PrismaImpoundRepository implements ImpoundRepository {
       occurredAt: input.completedAt,
       actorId: input.actorId,
     });
-    await this.client.impoundProcess.update({
-      where: { id: created.id },
-      data: { status: "RECEPTION", entered_at: input.completedAt },
-    });
-    const received = await this.insertEventTx(
-      input.tenantId,
-      created.id,
-      opening.process.custodySeqHead,
-      opening.process.custodyHashHead ?? null,
-      {
-        type: "STATUS_CHANGE",
-        payload: { from: "IN_REMOVAL", to: "RECEPTION", reason: "removal_reconciled" },
-        occurredAt: input.completedAt,
-        actorId: input.actorId,
-      },
-    );
     // Ω-VID PR-05 — AUTO-link dos ChecklistRun da OS ao processo (onde o checklist do guincho encontra o dossiê
     // de custódia). Idempotente (upsert na unique) e na MESMA tx: falha aqui reverte a abertura inteira.
     await this.autoLinkChecklistRuns(input.tenantId, created.id, input.serviceOrderId, input.actorId);
-    return received.process;
+    return opening.process;
   }
 
   // Ω-VID PR-05 (D-Ω-VID-05-SEED) — resolve/cria a identidade agregadora a partir do hint de placa da OS. Guard

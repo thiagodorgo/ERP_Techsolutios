@@ -245,8 +245,8 @@ export class ImpoundService {
   }
 
   // PR-06 (D-Ω5P-REC-03) — abertura de custódia pelo SWEEP (ator = SISTEMA, fora do RBAC HTTP). Cria o processo
-  // (IN_REMOVAL, identidade a confirmar pela vistoria — D-Ω5P-REC-10) e transiciona a RECEPÇÃO com occurredAt =
-  // OS.completed_at ⇒ entered_at = t0 = chegada (art. 21 §1º). IDEMPOTENTE: 409 duplicate_service_order (índice
+  // (IN_REMOVAL, identidade a confirmar pela vistoria — D-Ω5P-REC-10) e NÃO fixa a entrada: a confirmação de
+  // chegada (FSM IN_REMOVAL→RECEPTION) é um passo separado. IDEMPOTENTE: 409 duplicate_service_order (índice
   // PARCIAL único) é ENGOLIDO — 2º tick / criação-manual concorrente não duplicam.
   async openFromRemoval(input: {
     readonly tenantId: string;
@@ -293,55 +293,9 @@ export class ImpoundService {
     }
   }
 
-  // F-1(b) — CURA de half-open pré-existente: processo preso em IN_REMOVAL sem entered_at (herança do gatilho
-  // não-atômico anterior) → transiciona a RECEPÇÃO com entered_at=OS.completed_at (t0). Idempotente/race-safe:
-  // se já saiu de IN_REMOVAL ou já tem entered_at, no-op; corrida concorrente é engolida.
-  async cureHalfOpenRemoval(tenantId: string, processId: string, completedAt: Date): Promise<boolean> {
-    const process = await this.repository.findProcessById(tenantId, processId);
-    if (!process || process.status !== "IN_REMOVAL" || process.enteredAt !== undefined) {
-      return false;
-    }
-    try {
-      await this.transitionSystem(tenantId, processId, "RECEPTION", completedAt);
-      return true;
-    } catch (error) {
-      if (
-        error instanceof ImpoundError &&
-        (error.reason === "concurrent_custody_append" || error.reason === "invalid_transition")
-      ) {
-        return false; // outra passada/ator já curou — não é erro
-      }
-      throw error;
-    }
-  }
-
-  // Transição dirigida pelo SISTEMA (sem actor de usuário) com occurredAt explícito (t0 = completed_at). Passa
-  // pela MESMA legalidade/guarda da FSM (resolveTransition) — RECEPTION não tem guarda I3 (essa é de ACTIVE_CUSTODY).
-  private async transitionSystem(tenantId: string, processId: string, to: ImpoundStatus, occurredAt: Date): Promise<ImpoundProcess> {
-    const process = await this.repository.findProcessById(tenantId, processId);
-    if (!process) {
-      throw new ImpoundError(404, "IMPOUND_NOT_FOUND", "not_found", "Custody process was not found.");
-    }
-    if (process.status === to) return process; // no-op idempotente (já em RECEPÇÃO+)
-    const decision = resolveTransition(process, to);
-    return this.repository.applyTransition({
-      tenantId,
-      processId,
-      expectedFrom: decision.from,
-      to: decision.to,
-      setEnteredAt: decision.setEnteredAt,
-      setFrozenAt: decision.setFrozenAt,
-      event: {
-        type: "STATUS_CHANGE",
-        payload: { from: decision.from, to: decision.to, reason: decision.reason ?? null },
-        occurredAt,
-        actorId: undefined,
-      },
-    });
-  }
-
   async update(actor: ImpoundActorContext, processId: string, body: RawRecord): Promise<ImpoundProcess> {
     const current = await this.get(actor, processId);
+    const previousEnteredAt = current.enteredAt;
     if (current.status === "IN_REMOVAL") {
       throw new ImpoundError(409, "IMPOUND_CONFLICT", "process_not_confirmed", "Only a confirmed custody process can be corrected.");
     }
@@ -408,7 +362,7 @@ export class ImpoundService {
     }
     if (changedFields.includes("enteredAt")) {
       const { reconcileDailyAccrualAfterEntryChange } = await import("../charging/charge.service.js");
-      await reconcileDailyAccrualAfterEntryChange(actor.tenantId, parseRequiredUuid(processId, "processId"), actor.userId);
+      await reconcileDailyAccrualAfterEntryChange(actor.tenantId, parseRequiredUuid(processId, "processId"), actor.userId, previousEnteredAt);
     }
     return updated;
   }

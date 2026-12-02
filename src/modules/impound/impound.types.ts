@@ -303,8 +303,8 @@ export type AppendEventInput = {
 };
 
 // Ω5P PR-06 (F-1) — abertura de custódia pelo SWEEP em UMA ÚNICA tx: INSERT do processo (IN_REMOVAL) + evento de
-// abertura + STATUS_CHANGE→RECEPTION (entered_at = completedAt = t0) + âncora. Atômico ⇒ nenhum half-open
-// (IN_REMOVAL sem entered_at) pode nascer. occurredAt de AMBOS os eventos = completedAt (t0 = chegada, art. 21 §1º).
+// abertura + âncora. A chegada é CONFIRMADA depois (FSM IN_REMOVAL→RECEPTION); o processo fica Em remoção até lá.
+// occurredAt do evento de abertura = completedAt (referência t0 da OS, art. 21 §1º).
 export type OpenFromRemovalInput = {
   readonly tenantId: string;
   readonly serviceOrderId: string;

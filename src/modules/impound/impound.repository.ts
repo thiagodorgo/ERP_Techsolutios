@@ -211,8 +211,8 @@ export class InMemoryImpoundRepository implements ImpoundRepository {
     return process;
   }
 
-  // PR-06 (F-1) — abertura ATÔMICA do sweep: create (IN_REMOVAL) + abertura + RECEPTION (entered_at=completedAt),
-  // tudo numa operação (single-thread InMemory / 1 tx no Prisma). Nenhum half-open pode nascer.
+  // PR-06 (F-1) — abertura ATÔMICA do sweep: create (IN_REMOVAL) + evento de abertura, numa operação
+  // (single-thread InMemory / 1 tx no Prisma). A chegada é confirmada depois (FSM IN_REMOVAL→RECEPTION).
   // Ω-VID PR-05 — a semeadura da identidade agregadora e o AUTO-link de checklist são DB-gated (o InMemory não
   // injeta os repositórios de vehicle-identity/checklist): aqui os hints de veículo do input são OPCIONAIS e
   // ignorados (a prova autoritativa — identity_id setado, FK/CHECK, links AUTO — roda contra o Postgres vivo).
@@ -256,15 +256,7 @@ export class InMemoryImpoundRepository implements ImpoundRepository {
       occurredAt: input.completedAt,
       actorId: input.actorId,
     });
-    const receiving: ImpoundProcess = { ...opened.process, status: "RECEPTION", enteredAt: input.completedAt };
-    this.processes.set(receiving.id, receiving);
-    const received = this.appendInternal(receiving, {
-      type: "STATUS_CHANGE",
-      payload: { from: "IN_REMOVAL", to: "RECEPTION", reason: "removal_reconciled" },
-      occurredAt: input.completedAt,
-      actorId: input.actorId,
-    });
-    return received.process;
+    return opened.process;
   }
 
   async listProcesses(input: ListImpoundProcessInput): Promise<ListImpoundProcessResult> {

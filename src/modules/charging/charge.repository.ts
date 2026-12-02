@@ -49,6 +49,10 @@ export interface ChargeRepository {
   // B-LEG-M01-03 (conserto SEG-7-12-01) — estorno de DAILYs sobre-acumuladas (ADJUSTMENT negativo append-only),
   // reusado pela reconciliação da correção da data de entrada. Idempotente por valor (dailyNetCents == 0 ⇒ skip).
   reverseDailyCharges(input: ReverseDailyChargesInput): Promise<number>;
+  // B-LEG-M01-03 (conserto A-01) — re-numera as DAILYs existentes (period_seq += delta) quando a entrada é
+  // corrigida para MAIS CEDO: as diárias do passado antigo viram a cauda do novo horizonte. delta > 0 garante
+  // que o UPDATE nunca colide com o partial-unique (kind=DAILY) porque os alvos ficam acima do max atual.
+  shiftDailyPeriodSeqs(tenantId: string, processId: string, delta: number): Promise<number>;
   // Acumula UMA diária faltante (motor): idempotente pelo period_seq sob lock do processo; +CustodyEvent CHARGE_ACCRUAL.
   accrueDailyCharge(input: AccrueDailyChargeInput): Promise<AccrueDailyChargeResult>;
   // Contexto de acumulação (impound_processes + jurisdiction_profiles + yards.timezone). undefined = processo inexistente.
@@ -276,6 +280,17 @@ export class InMemoryChargeRepository implements ChargeRepository {
       reversed += 1;
     }
     return reversed;
+  }
+
+  async shiftDailyPeriodSeqs(tenantId: string, processId: string, delta: number): Promise<number> {
+    let shifted = 0;
+    for (let index = 0; index < this.charges.length; index += 1) {
+      const charge = this.charges[index];
+      if (charge.tenantId !== tenantId || charge.processId !== processId || charge.kind !== "DAILY" || charge.periodSeq === undefined) continue;
+      this.charges[index] = { ...charge, periodSeq: charge.periodSeq + delta };
+      shifted += 1;
+    }
+    return shifted;
   }
 
   async accrueDailyCharge(input: AccrueDailyChargeInput): Promise<AccrueDailyChargeResult> {

@@ -58,6 +58,15 @@ async function makeClosedProcess(tenantId: string): Promise<string> {
     completedAt: new Date(Date.now() - 120 * MS_PER_DAY),
     actorId: undefined,
   });
+  await impound.applyTransition({
+    tenantId: tenantId,
+    processId: process.id,
+    expectedFrom: "IN_REMOVAL",
+    to: "RECEPTION",
+    setEnteredAt: true,
+    setFrozenAt: false,
+    event: { type: "STATUS_CHANGE", payload: { from: "IN_REMOVAL", to: "RECEPTION", reason: null }, occurredAt: new Date(Date.now() - 120 * MS_PER_DAY), actorId: undefined },
+  });
   const steps: Array<[ImpoundStatus, ImpoundStatus, boolean]> = [
     ["RECEPTION", "ACTIVE_CUSTODY", false],
     ["ACTIVE_CUSTODY", "AUCTION_ELIGIBLE", false],

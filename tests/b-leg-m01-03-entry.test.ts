@@ -115,6 +115,8 @@ test("B-LEG-M01-03: conclusão do app leva chassi, RENAVAM, documento e motorist
   assert.equal(process.vehicleRenavam, "001234");
   assert.equal(process.removalDocumentNumber, "REM-42");
   assert.equal(process.driverName, "Motorista de teste");
+  assert.equal(process.status, "IN_REMOVAL", "a conclusão da remoção abre o processo Em remoção (015)");
+  assert.equal(process.enteredAt, undefined, "a data de entrada só nasce na confirmação de chegada (015)");
 });
 
 test("B-LEG-M01-03: tipo filtra por organização e documento de remoção participa da busca", async () => {
