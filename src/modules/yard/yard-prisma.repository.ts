@@ -422,9 +422,18 @@ export async function createPrismaYardRepository(): Promise<RlsPrismaYardReposit
 }
 
 function buildYardWhere(input: ListYardInput): Prisma.YardWhereInput {
+  const scoped = input.allowedBranchIds !== undefined && input.allowedYardIds !== undefined;
   // B-LEG-M01-10 (A1) — os dois filtros de OR (fiscal incompleto e busca) compõem-se por AND. Antes, os dois
   // spreads com a chave `OR` colidiam: quando havia busca, o OR da busca sobrescrevia o OR do missing_fiscal.
   const conditions: Prisma.YardWhereInput[] = [];
+  if (scoped) {
+    conditions.push({
+      OR: [
+        { id: { in: [...input.allowedYardIds!] } },
+        { branch_id: { in: [...input.allowedBranchIds!] } },
+      ],
+    });
+  }
   if (input.missingFiscal) {
     conditions.push({
       OR: [

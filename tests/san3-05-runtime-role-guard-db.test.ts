@@ -1080,6 +1080,8 @@ test(
           [],
           "runtime DML: nenhuma concessão fora de public, TRUNCATE ou GRANT OPTION",
         );
+        // B-LEG-M11-04 acrescenta user_access_scopes; expectedDmlRelations deriva a nova relação
+        // e mantém a prova individual dos quatro privilégios.
         const firstPassword = await admin.$queryRawUnsafe<Array<{ rolpassword: string | null }>>(
           `SELECT rolpassword FROM pg_authid WHERE rolname = ${literal(runtime)}`,
         );
