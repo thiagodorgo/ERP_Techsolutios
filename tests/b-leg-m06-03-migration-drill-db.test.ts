@@ -6,8 +6,8 @@ const PREFIX = "20261202000000_add_auction_action_permissions";
 const DATABASE_URL = process.env.DATABASE_URL;
 
 test(`${PREFIX} · catálogo e concessões persistidas coincidem com a matriz D2`, async (t) => {
-  if (!DATABASE_URL) {
-    t.skip("DATABASE_URL ausente; o drill de migração roda no job backend-postgres");
+  if (!DATABASE_URL || process.env.CORE_SAAS_PERSISTENCE !== "prisma") {
+    t.skip("drill reservado ao banco provisionado do job backend-postgres");
     return;
   }
 
