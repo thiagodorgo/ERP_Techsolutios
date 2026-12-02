@@ -1033,8 +1033,9 @@ test(
         // B-LEG-M11-02: 158 → 159 — exatamente legacy_user_reconciliations.
         // B-LEG-M11-03: 159 → 160 — exatamente user_permission_grants.
         // B-LEG-M14-06: 160 → 161 — exatamente legacy_import_issues.
-        // B-LEG-M12-10: 161 → 163 — exatamente faq_items e reference_documents.
-        assert.match(first.stdout, new RegExp(`^${runtime}\\|f\\|f\\|f\\|f\\|0\\|0\\|163$`, "m"));
+        // B-LEG-M11-04: 161 → 162 — exatamente user_access_scopes.
+        // B-LEG-M12-10: 162 → 164 — exatamente faq_items e reference_documents.
+        assert.match(first.stdout, new RegExp(`^${runtime}\\|f\\|f\\|f\\|f\\|0\\|0\\|164$`, "m"));
         const firstPassword = await admin.$queryRawUnsafe<Array<{ rolpassword: string | null }>>(
           `SELECT rolpassword FROM pg_authid WHERE rolname = ${literal(runtime)}`,
         );
