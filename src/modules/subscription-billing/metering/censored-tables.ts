@@ -63,6 +63,7 @@ export const CENSORED_TENANT_TABLES = [
   "impound_payment_intents",
   "impound_process_checklist_links",
   "impound_process_documents",
+  "impound_presentations",
   "impound_processes",
   "impound_received_documents",
   "impound_releases",

@@ -500,6 +500,8 @@ jobs:
           SUITES="$SUITES tests/legacy-import-jobs-freeze-db.test.ts"
           # B-LEG-M14-05 (conserto do VOLTA do PR #680, A1) — drill da FK composta da filial do registro histórico.
           SUITES="$SUITES tests/legacy-import-branch-fk-migration-drill-db.test.ts"
+          # B-LEG-M01-09 — obrigação de reapresentação: catálogo RLS/FKs tenant-first e drill por prefixo.
+          SUITES="$SUITES tests/impound-presentation-migration-drill-db.test.ts"
           node --test --import tsx $SUITES 2>&1 | tee postgres-subset.tap
 
       - name: Route HC1b latency suite alone

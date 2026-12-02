@@ -13,7 +13,7 @@ export type NotificationActorContext = {
 // COMPLEMENTARY_EDICT = edital complementar (Res. 1025 art. 26, após 30 dias sem regularização).
 // AUCTION_EDICT       = edital do leilão (Lei 14.133/2021, >=15 d.u.). DECLARADO p/ o gate de leilão (PR-13);
 //                       NÃO é agendado por PR-09 (relativo à DATA do certame, não ao t0) — aditivo-friendly.
-export const NOTIFICATION_KINDS = ["OWNER_INITIAL", "COMPLEMENTARY_EDICT", "AUCTION_EDICT"] as const;
+export const NOTIFICATION_KINDS = ["OWNER_INITIAL", "COMPLEMENTARY_EDICT", "AUCTION_EDICT", "REPAIR_PRESENTATION_OVERDUE"] as const;
 export type NotificationKind = (typeof NOTIFICATION_KINDS)[number];
 
 // DUE    = SISTEMA marcou como DEVIDA no vencimento (t0 + prazo do perfil). Sem emissão registrada ainda.

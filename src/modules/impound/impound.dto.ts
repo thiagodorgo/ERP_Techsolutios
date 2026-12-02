@@ -35,6 +35,7 @@ const EVENT_TYPE_LABELS: Record<CustodyEventType, string> = {
   PHOTO_INVALIDATED: "Foto invalidada",
   CHARGE_ACCRUAL: "Acúmulo de diária",
   NOTIFICATION: "Notificação",
+  PRESENTATION: "Reapresentação",
   STATUS_CHANGE: "Mudança de estado",
   RELEASE: "Liberação",
   SETTLEMENT: "Quitação",
