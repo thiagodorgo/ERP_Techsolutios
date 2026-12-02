@@ -42,6 +42,11 @@ export function runPostgresFile(file, options = {}) {
   });
 }
 
+export function missingExecutedFiles(selected, results) {
+  const executed = new Set(results.map(({ file }) => file));
+  return selected.filter((file) => !executed.has(file));
+}
+
 export async function runPostgresSuites(destination = "postgres") {
   if (!['postgres', 'postgres-serial'].includes(destination)) throw new Error(`destino inválido: ${destination}`);
   const concurrency = destination === "postgres-serial" ? 1 : Number(process.env.POSTGRES_TEST_CONCURRENCY ?? 4);
@@ -58,7 +63,11 @@ export async function runPostgresSuites(destination = "postgres") {
     }
   }
   await Promise.all(Array.from({ length: Math.min(concurrency, files.length) }, worker));
-  const failures = results.filter(({ ok }) => !ok);
+  const missing = missingExecutedFiles(files, results);
+  const failures = [
+    ...results.filter(({ ok }) => !ok),
+    ...missing.map((file) => ({ file, ok: false, output: "arquivo selecionado não foi executado" })),
+  ];
   for (const failure of failures) console.error(`[postgres-suite-failure] ${failure.file}\n${failure.output}`);
   const totals = results.reduce(
     (sum, item) => {

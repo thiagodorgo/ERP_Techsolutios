@@ -6,7 +6,7 @@ import path from "node:path";
 import test from "node:test";
 
 import { discoverPostgresSuites } from "../scripts/discover-postgres-suites.mjs";
-import { runPostgresFile } from "../scripts/run-postgres-tests.mjs";
+import { missingExecutedFiles, runPostgresFile } from "../scripts/run-postgres-tests.mjs";
 
 test("CI: seleção-base permanece coberta e suíte nova -db entra sem editar YAML", () => {
   const result = discoverPostgresSuites();
@@ -35,6 +35,13 @@ test("CI: runner por arquivo mantém timeout, zero-skip/todo/cancelled e propaga
   for (const marker of ["900_000", "summary.tests > 0", "summary.fail === 0", "summary.skipped === 0", "summary.todo", "summary.cancelled", "process.exitCode = 1"]) {
     assert.ok(source.includes(marker), `runner perdeu guarda: ${marker}`);
   }
+});
+
+test("CI: todo arquivo selecionado precisa aparecer entre os executados", () => {
+  assert.deepEqual(missingExecutedFiles(["tests/a.test.ts", "tests/b.test.ts"], [{ file: "tests/a.test.ts" }]), [
+    "tests/b.test.ts",
+  ]);
+  assert.deepEqual(missingExecutedFiles(["tests/a.test.ts"], [{ file: "tests/a.test.ts" }]), []);
 });
 
 test("CI: selecionado precisa ser executado e cada processo inválido derruba a execução", async () => {
