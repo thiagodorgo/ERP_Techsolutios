@@ -6,8 +6,8 @@ import test from "node:test";
 import type { Tenant, User } from "../src/modules/core-saas/types/core-saas.types.js";
 
 // B-LEG-M12-08 — contrato HTTP dos cadastros de classificação financeira (/api/v1/cost-centers e
-// /api/v1/financial-categories). Cobre a permissão própria (cost_centers:read/manage e
-// financial_categories:read/manage) como AUTORIDADE de backend, o kind fechado, o 409 de nome
+// /api/v1/financial-categories). Cobre as permissões próprias read/create/update como AUTORIDADE
+// de backend, o kind fechado, o 409 de nome
 // duplicado e o isolamento por organização. Espelha o contrato de vehicle-types.
 
 test("POST /api/v1/cost-centers cria e devolve 201 sem tenant_id; nome duplicado → 409", async () => {
@@ -73,7 +73,7 @@ test("[isolamento] POST em A não vaza para B (list de B não devolve; get de B 
   });
 });
 
-test("[permissão] GET sem cost_centers:read → 403; POST sem cost_centers:manage → 403", async () => {
+test("[permissão] GET sem cost_centers:read → 403; POST sem cost_centers:create → 403", async () => {
   await withApi(async ({ baseUrl, seed }) => {
     const asViewer = await requestJson(baseUrl, "/api/v1/cost-centers", {
       headers: authHeaders(seed.tenantA, seed.viewerA, "viewer"),
@@ -89,7 +89,7 @@ test("[permissão] GET sem cost_centers:read → 403; POST sem cost_centers:mana
   });
 });
 
-test("[permissão] GET sem financial_categories:read → 403; PATCH sem manage → 403", async () => {
+test("[permissão] GET sem financial_categories:read → 403; PATCH sem financial_categories:update → 403", async () => {
   await withApi(async ({ baseUrl, seed }) => {
     const created = await requestJson(baseUrl, "/api/v1/financial-categories", {
       method: "POST",

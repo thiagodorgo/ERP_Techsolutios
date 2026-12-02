@@ -21,7 +21,14 @@ function actor(tenantId = randomUUID()): FinancialClassificationActorContext {
     tenantId,
     userId: randomUUID(),
     roles: ["finance"],
-    permissions: ["cost_centers:read", "cost_centers:manage", "financial_categories:read", "financial_categories:manage"],
+    permissions: [
+      "cost_centers:read",
+      "cost_centers:create",
+      "cost_centers:update",
+      "financial_categories:read",
+      "financial_categories:create",
+      "financial_categories:update",
+    ],
   };
 }
 

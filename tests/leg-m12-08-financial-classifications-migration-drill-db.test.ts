@@ -15,8 +15,8 @@ import { createEphemeralRole } from "./helpers/auth-identity-fixture.js";
 // B-LEG-M12-08 — drill das migrações aditivas do cadastro de classificações financeiras:
 //   20261202000000_add_financial_classifications            → tabelas cost_centers/financial_categories
 //                                                            + RLS FORCE + FK no financial_titles;
-//   20261202010000_grant_financial_classifications_permissions → cost_centers:read/manage e
-//                                                            financial_categories:read/manage.
+//   20261202010000_grant_financial_classifications_permissions → read/create/update para
+//                                                            manager e finance.
 // Padrão: tests/leg-vehicle-types-migration-drill-db.test.ts.
 // -----------------------------------------------------------------------------------------------
 
@@ -24,9 +24,16 @@ const connectionString = process.env.DATABASE_URL;
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const TABLE_MIGRATION = "20261202000000_add_financial_classifications";
 const GRANT_MIGRATION = "20261202010000_grant_financial_classifications_permissions";
-const KEYS = ["cost_centers:read", "cost_centers:manage", "financial_categories:read", "financial_categories:manage"] as const;
+const KEYS = [
+  "cost_centers:read",
+  "cost_centers:create",
+  "cost_centers:update",
+  "financial_categories:read",
+  "financial_categories:create",
+  "financial_categories:update",
+] as const;
 const READ_ROLES = ["super_admin", "tenant_admin", "manager", "finance"] as const;
-const MANAGE_ROLES = ["super_admin", "tenant_admin", "manager", "finance"] as const;
+const WRITE_ROLES = ["super_admin", "tenant_admin", "manager", "finance"] as const;
 
 let prismaPromise: Promise<PrismaClient> | undefined;
 
@@ -157,9 +164,11 @@ if (!connectionString) {
       assert.ok(byRole[role]?.includes("cost_centers:read"), `${role} tem cost_centers:read`);
       assert.ok(byRole[role]?.includes("financial_categories:read"), `${role} tem financial_categories:read`);
     }
-    for (const role of MANAGE_ROLES) {
-      assert.ok(byRole[role]?.includes("cost_centers:manage"), `${role} tem cost_centers:manage`);
-      assert.ok(byRole[role]?.includes("financial_categories:manage"), `${role} tem financial_categories:manage`);
+    for (const role of WRITE_ROLES) {
+      assert.ok(byRole[role]?.includes("cost_centers:create"), `${role} tem cost_centers:create`);
+      assert.ok(byRole[role]?.includes("cost_centers:update"), `${role} tem cost_centers:update`);
+      assert.ok(byRole[role]?.includes("financial_categories:create"), `${role} tem financial_categories:create`);
+      assert.ok(byRole[role]?.includes("financial_categories:update"), `${role} tem financial_categories:update`);
     }
   });
 }

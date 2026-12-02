@@ -175,6 +175,10 @@
   "classe": "SEM-ALCANCE-CAMPO",
   "n": 1
  },
+ "ROTA DELETE /api/v1/users/:userId/permission-grants/:grantId": {
+  "classe": "SEM-ALCANCE-CAMPO",
+  "n": 1
+ },
  "ROTA DELETE /api/v1/work-orders/:workOrderId/attachments/:attachmentId": {
   "classe": "OS·07c-a",
   "n": 1
@@ -1068,6 +1072,10 @@
   "n": 1
  },
  "ROTA GET /api/v1/users/:userId": {
+  "classe": "LEITURA",
+  "n": 1
+ },
+ "ROTA GET /api/v1/users/:userId/permission-grants": {
   "classe": "LEITURA",
   "n": 1
  },
@@ -2076,6 +2084,10 @@
   "n": 1
  },
  "ROTA POST /api/v1/users": {
+  "classe": "SEM-ALCANCE-CAMPO",
+  "n": 1
+ },
+ "ROTA POST /api/v1/users/:userId/permission-grants": {
   "classe": "SEM-ALCANCE-CAMPO",
   "n": 1
  },

@@ -14,8 +14,16 @@ type ControllerResult = {
 };
 
 // B-LEG-M12-08 — permissões próprias dos cadastros de classificação financeira (FIN/GEST).
-export const COST_CENTER_PERMISSIONS = { read: "cost_centers:read", manage: "cost_centers:manage" } as const;
-export const FINANCIAL_CATEGORY_PERMISSIONS = { read: "financial_categories:read", manage: "financial_categories:manage" } as const;
+export const COST_CENTER_PERMISSIONS = {
+  read: "cost_centers:read",
+  create: "cost_centers:create",
+  update: "cost_centers:update",
+} as const;
+export const FINANCIAL_CATEGORY_PERMISSIONS = {
+  read: "financial_categories:read",
+  create: "financial_categories:create",
+  update: "financial_categories:update",
+} as const;
 
 export function createFinancialClassificationRouter(
   resolveService: FinancialClassificationServiceResolver = createDefaultFinancialClassificationService,
@@ -29,26 +37,26 @@ export function createFinancialClassificationRouter(
   router.get("/cost-centers", requirePermission(COST_CENTER_PERMISSIONS.read), handleAsyncRoute(async (request, response) => {
     sendResult(response, await controller.listCostCenters(request));
   }));
-  router.post("/cost-centers", requirePermission(COST_CENTER_PERMISSIONS.manage), handleAsyncRoute(async (request, response) => {
+  router.post("/cost-centers", requirePermission(COST_CENTER_PERMISSIONS.create), handleAsyncRoute(async (request, response) => {
     sendResult(response, await controller.createCostCenter(request));
   }));
   router.get("/cost-centers/:costCenterId", requirePermission(COST_CENTER_PERMISSIONS.read), handleAsyncRoute(async (request, response) => {
     sendResult(response, await controller.getCostCenter(request));
   }));
-  router.patch("/cost-centers/:costCenterId", requirePermission(COST_CENTER_PERMISSIONS.manage), handleAsyncRoute(async (request, response) => {
+  router.patch("/cost-centers/:costCenterId", requirePermission(COST_CENTER_PERMISSIONS.update), handleAsyncRoute(async (request, response) => {
     sendResult(response, await controller.updateCostCenter(request));
   }));
 
   router.get("/financial-categories", requirePermission(FINANCIAL_CATEGORY_PERMISSIONS.read), handleAsyncRoute(async (request, response) => {
     sendResult(response, await controller.listCategories(request));
   }));
-  router.post("/financial-categories", requirePermission(FINANCIAL_CATEGORY_PERMISSIONS.manage), handleAsyncRoute(async (request, response) => {
+  router.post("/financial-categories", requirePermission(FINANCIAL_CATEGORY_PERMISSIONS.create), handleAsyncRoute(async (request, response) => {
     sendResult(response, await controller.createCategory(request));
   }));
   router.get("/financial-categories/:financialCategoryId", requirePermission(FINANCIAL_CATEGORY_PERMISSIONS.read), handleAsyncRoute(async (request, response) => {
     sendResult(response, await controller.getCategory(request));
   }));
-  router.patch("/financial-categories/:financialCategoryId", requirePermission(FINANCIAL_CATEGORY_PERMISSIONS.manage), handleAsyncRoute(async (request, response) => {
+  router.patch("/financial-categories/:financialCategoryId", requirePermission(FINANCIAL_CATEGORY_PERMISSIONS.update), handleAsyncRoute(async (request, response) => {
     sendResult(response, await controller.updateCategory(request));
   }));
 

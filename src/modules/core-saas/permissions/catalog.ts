@@ -1,3 +1,10 @@
+import {
+  LEGACY_ACCESS_PERMISSION_KEYS,
+  LEGACY_ACCESS_ROLE_KEYS,
+  LEGACY_ACCESS_ROLE_PERMISSIONS,
+  type LegacyAccessRole,
+} from "./legacy-access.catalog.js";
+
 export const PERMISSION_CATALOG = [
   // SUPERADA por D-COBRANCA-ASSINATURA-FRANQUIA; órfãs até limpeza, sem apagar a tabela permissions.
   "platform:cloud-charge-rules:read",
@@ -91,11 +98,6 @@ export const PERMISSION_CATALOG = [
   "tags:read",
   "vehicle_types:read",
   "vehicle_types:manage",
-  // B-LEG-M12-08 — classificações financeiras (centros de custo, origens e históricos). FIN/GEST.
-  "cost_centers:read",
-  "cost_centers:manage",
-  "financial_categories:read",
-  "financial_categories:manage",
   "pois:read",
   "tariffs:read",
   // Ω5P PR-01 (D-Ω5P-YARD-03) — Pátios/áreas/vagas (cadastro físico do local de guarda). Distribuição espelha
@@ -326,6 +328,11 @@ export const PERMISSION_CATALOG = [
   // administrativo" sendo ato mais sensível que o próprio merge (vehicle_identity:merge, que tenant_admin/
   // manager também têm).
   "platform:vehicle-identity-unmerge:manage",
+  // M14-03 já publicou as duas chaves de leitura do arquivo histórico acima. M11-03
+  // reaproveita essas mesmas chaves e acrescenta somente o restante do catálogo, sem duplicá-las.
+  ...LEGACY_ACCESS_PERMISSION_KEYS.filter(
+    (permission) => permission !== "legacy_archive:read" && permission !== "legacy_archive:read_financial",
+  ),
 ] as const;
 
 export type Permission = (typeof PERMISSION_CATALOG)[number];
@@ -351,7 +358,11 @@ export const LEGACY_ROLES = [
   "support",
 ] as const;
 
-export const DEFAULT_ROLES = [...STANDARD_ROLES, ...LEGACY_ROLES] as const;
+export const DEFAULT_ROLES = [
+  ...STANDARD_ROLES,
+  ...LEGACY_ROLES,
+  ...LEGACY_ACCESS_ROLE_KEYS,
+] as const;
 
 export type Role = (typeof DEFAULT_ROLES)[number];
 
@@ -392,6 +403,24 @@ export const ROLE_AUTHORITY = {
   field_technician: "tenant",
   auditor: "tenant",
   support: "tenant",
+  legacy_consultation: "tenant",
+  legacy_management_consultation: "tenant",
+  legacy_yard_operator: "tenant",
+  legacy_release_operator: "tenant",
+  legacy_yard_supervisor: "tenant",
+  legacy_unit_manager: "tenant",
+  legacy_unit_authority_manager: "tenant",
+  legacy_finance: "tenant",
+  legacy_complement_void_impound: "tenant",
+  legacy_complement_revert_release: "tenant",
+  legacy_complement_issue_fiscal_document: "tenant",
+  legacy_complement_manage_fiscal_documents: "tenant",
+  legacy_complement_read_fiscal_documents: "tenant",
+  legacy_complement_manage_financial_titles: "tenant",
+  legacy_complement_manage_users: "tenant",
+  legacy_complement_notify_presentations: "tenant",
+  legacy_complement_transport_authorizations: "tenant",
+  legacy_complement_management_reports: "tenant",
 } as const satisfies Record<Role, "platform" | "tenant">;
 
 export type RoleAuthority = (typeof ROLE_AUTHORITY)[Role];
@@ -459,6 +488,11 @@ export type RoleDefinition = {
 const TENANT_ADMIN_PERMISSIONS = PERMISSION_CATALOG.filter(
   (permission) => !permission.startsWith("platform:"),
 ) as Permission[];
+
+const legacyAccessRolePermissions = LEGACY_ACCESS_ROLE_PERMISSIONS as Record<
+  LegacyAccessRole,
+  readonly Permission[]
+>;
 
 export const ROLE_PERMISSIONS = {
   super_admin: PERMISSION_CATALOG,
@@ -638,11 +672,13 @@ export const ROLE_PERMISSIONS = {
     // CHECKLIST P1 PR-03 (D-CHK-P1-REOPEN-RBAC) — o GESTOR reabre a vistoria concluída (nova versão auditada).
     // É o único papel não-admin com a permissão: quem preenche no campo não destrava a própria assinatura.
     "checklist_runs:reopen",
-    // B-LEG-M12-08 — classificações financeiras (FIN/GEST): read e manage.
+    // B-LEG-M12-08 — a main já publicou as chaves M11-03; FIN/GEST lê, cria e edita.
     "cost_centers:read",
-    "cost_centers:manage",
+    "cost_centers:create",
+    "cost_centers:update",
     "financial_categories:read",
-    "financial_categories:manage",
+    "financial_categories:create",
+    "financial_categories:update",
   ],
   technician: [
     "dashboard:read",
@@ -962,11 +998,13 @@ export const ROLE_PERMISSIONS = {
     "professional_statements:update",
     "financial_entries:update",
     "cheques:update",
-    // B-LEG-M12-08 — classificações financeiras (FIN/GEST): read e manage.
+    // B-LEG-M12-08 — a main já publicou as chaves M11-03; FIN/GEST lê, cria e edita.
     "cost_centers:read",
-    "cost_centers:manage",
+    "cost_centers:create",
+    "cost_centers:update",
     "financial_categories:read",
-    "financial_categories:manage",
+    "financial_categories:create",
+    "financial_categories:update",
   ],
   inventory: [
     "inventory.manage",
@@ -1137,6 +1175,7 @@ export const ROLE_PERMISSIONS = {
   // = leitura constrangida, só read). NÃO recebe purchase_orders:create.
   // B-ASS-04 — RBAC_MATRIX.md:50 (Billing: support = support-view → billing:read).
   support: ["billing:read", "dashboard:read", "reports:read", "purchase_orders:read", "users.read", "audit.read", "audit:read", "os.read", "notifications:read", "tenant_checklists:read", "checklist_runs:read"],
+  ...legacyAccessRolePermissions,
 } as const satisfies Record<Role, readonly Permission[]>;
 
 // B-SAN3-04a (item 15, P-RBAC-CHECKLIST-DRIFT) — REVOGAÇÕES DELIBERADAS, NOMEADAS. `scripts/provision-rbac.ts` é
