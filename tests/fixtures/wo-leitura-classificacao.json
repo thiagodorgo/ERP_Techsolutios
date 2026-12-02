@@ -424,6 +424,15 @@
   "GET /api/v1/operator-profiles/:profileId": {
     "classe": "SEM-DADO-DE-OS"
   },
+  "GET /api/v1/parties": {
+    "classe": "SEM-DADO-DE-OS"
+  },
+  "GET /api/v1/parties/:partyId": {
+    "classe": "SEM-DADO-DE-OS"
+  },
+  "GET /api/v1/parties/:partyId/personal-data": {
+    "classe": "SEM-DADO-DE-OS"
+  },
   "GET /api/v1/patios/dashboard/summary": {
     "classe": "SEM-DADO-DE-OS"
   },

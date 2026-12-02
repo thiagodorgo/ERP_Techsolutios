@@ -239,6 +239,11 @@ const expectedPermissionCatalog = [
   "telemetry:read",
   "authority_credentials:manage",
   "platform:vehicle-identity-unmerge:manage",
+  "parties:read",
+  "parties:read_personal",
+  "parties:create",
+  "parties:update",
+  "parties:merge",
 ] as const;
 
 test("cria usuario vinculado a tenant ativo com papel validado", () => {
