@@ -47,6 +47,31 @@ export class PrismaYardRepository implements YardRepository {
           capacity_hint: input.capacityHint ?? null,
           timezone: input.timezone,
           active: input.active ?? true,
+          police_station_id: input.policeStationId ?? null,
+          financial_account_id: input.financialAccountId ?? null,
+          document: input.document ?? null,
+          legal_name: input.legalName ?? null,
+          trade_name: input.tradeName ?? null,
+          city_ibge_code: input.cityIbgeCode ?? null,
+          street: input.street ?? null,
+          address_number: input.addressNumber ?? null,
+          address_complement: input.addressComplement ?? null,
+          address_neighborhood: input.addressNeighborhood ?? null,
+          address_city: input.addressCity ?? null,
+          address_state: input.addressState ?? null,
+          zip_code: input.zipCode ?? null,
+          phone: input.phone ?? null,
+          email: input.email ?? null,
+          manager_name: input.managerName ?? null,
+          manager_document: input.managerDocument ?? null,
+          bank_code: input.bankCode ?? null,
+          bank_agency: input.bankAgency ?? null,
+          bank_agency_digit: input.bankAgencyDigit ?? null,
+          bank_account: input.bankAccount ?? null,
+          bank_account_digit: input.bankAccountDigit ?? null,
+          bank_account_type: input.bankAccountType ?? null,
+          latitude: input.latitude ?? null,
+          longitude: input.longitude ?? null,
           created_by: input.createdBy ?? null,
           updated_by: input.updatedBy ?? null,
         },
@@ -82,6 +107,31 @@ export class PrismaYardRepository implements YardRepository {
           capacity_hint: input.capacityHint,
           timezone: input.timezone,
           active: input.active,
+          police_station_id: input.policeStationId,
+          financial_account_id: input.financialAccountId,
+          document: input.document,
+          legal_name: input.legalName,
+          trade_name: input.tradeName,
+          city_ibge_code: input.cityIbgeCode,
+          street: input.street,
+          address_number: input.addressNumber,
+          address_complement: input.addressComplement,
+          address_neighborhood: input.addressNeighborhood,
+          address_city: input.addressCity,
+          address_state: input.addressState,
+          zip_code: input.zipCode,
+          phone: input.phone,
+          email: input.email,
+          manager_name: input.managerName,
+          manager_document: input.managerDocument,
+          bank_code: input.bankCode,
+          bank_agency: input.bankAgency,
+          bank_agency_digit: input.bankAgencyDigit,
+          bank_account: input.bankAccount,
+          bank_account_digit: input.bankAccountDigit,
+          bank_account_type: input.bankAccountType,
+          latitude: input.latitude,
+          longitude: input.longitude,
           updated_by: input.updatedBy,
         }),
       });
@@ -372,18 +422,33 @@ export async function createPrismaYardRepository(): Promise<RlsPrismaYardReposit
 }
 
 function buildYardWhere(input: ListYardInput): Prisma.YardWhereInput {
+  // B-LEG-M01-10 (A1) — os dois filtros de OR (fiscal incompleto e busca) compõem-se por AND. Antes, os dois
+  // spreads com a chave `OR` colidiam: quando havia busca, o OR da busca sobrescrevia o OR do missing_fiscal.
+  const conditions: Prisma.YardWhereInput[] = [];
+  if (input.missingFiscal) {
+    conditions.push({
+      OR: [
+        { document: null },
+        { city_ibge_code: null },
+        { bank_code: null },
+        { bank_agency: null },
+        { bank_account: null },
+      ],
+    });
+  }
+  if (input.search) {
+    conditions.push({
+      OR: [
+        { name: { contains: input.search, mode: "insensitive" } },
+        { address: { contains: input.search, mode: "insensitive" } },
+      ],
+    });
+  }
   return {
     tenant_id: input.tenantId,
     ...(input.branchId !== undefined ? { branch_id: input.branchId } : {}),
     ...(input.active !== undefined ? { active: input.active } : {}),
-    ...(input.search
-      ? {
-          OR: [
-            { name: { contains: input.search, mode: "insensitive" } },
-            { address: { contains: input.search, mode: "insensitive" } },
-          ],
-        }
-      : {}),
+    ...(conditions.length > 0 ? { AND: conditions } : {}),
   };
 }
 
@@ -396,6 +461,31 @@ function mapYard(record: {
   readonly capacity_hint: number | null;
   readonly timezone: string;
   readonly active: boolean;
+  readonly police_station_id: string | null;
+  readonly financial_account_id: string | null;
+  readonly document: string | null;
+  readonly legal_name: string | null;
+  readonly trade_name: string | null;
+  readonly city_ibge_code: string | null;
+  readonly street: string | null;
+  readonly address_number: string | null;
+  readonly address_complement: string | null;
+  readonly address_neighborhood: string | null;
+  readonly address_city: string | null;
+  readonly address_state: string | null;
+  readonly zip_code: string | null;
+  readonly phone: string | null;
+  readonly email: string | null;
+  readonly manager_name: string | null;
+  readonly manager_document: string | null;
+  readonly bank_code: string | null;
+  readonly bank_agency: string | null;
+  readonly bank_agency_digit: string | null;
+  readonly bank_account: string | null;
+  readonly bank_account_digit: string | null;
+  readonly bank_account_type: string | null;
+  readonly latitude: Prisma.Decimal | null;
+  readonly longitude: Prisma.Decimal | null;
   readonly created_by: string | null;
   readonly updated_by: string | null;
   readonly created_at: Date;
@@ -410,6 +500,31 @@ function mapYard(record: {
     capacityHint: record.capacity_hint ?? undefined,
     timezone: record.timezone,
     active: record.active,
+    policeStationId: record.police_station_id ?? undefined,
+    financialAccountId: record.financial_account_id ?? undefined,
+    document: record.document ?? undefined,
+    legalName: record.legal_name ?? undefined,
+    tradeName: record.trade_name ?? undefined,
+    cityIbgeCode: record.city_ibge_code ?? undefined,
+    street: record.street ?? undefined,
+    addressNumber: record.address_number ?? undefined,
+    addressComplement: record.address_complement ?? undefined,
+    addressNeighborhood: record.address_neighborhood ?? undefined,
+    addressCity: record.address_city ?? undefined,
+    addressState: record.address_state ?? undefined,
+    zipCode: record.zip_code ?? undefined,
+    phone: record.phone ?? undefined,
+    email: record.email ?? undefined,
+    managerName: record.manager_name ?? undefined,
+    managerDocument: record.manager_document ?? undefined,
+    bankCode: record.bank_code ?? undefined,
+    bankAgency: record.bank_agency ?? undefined,
+    bankAgencyDigit: record.bank_agency_digit ?? undefined,
+    bankAccount: record.bank_account ?? undefined,
+    bankAccountDigit: record.bank_account_digit ?? undefined,
+    bankAccountType: record.bank_account_type ?? undefined,
+    latitude: record.latitude === null ? undefined : Number(record.latitude),
+    longitude: record.longitude === null ? undefined : Number(record.longitude),
     createdBy: record.created_by ?? undefined,
     updatedBy: record.updated_by ?? undefined,
     createdAt: record.created_at,
@@ -494,6 +609,16 @@ function translateYardError(error: unknown): unknown {
   }
   if (isPrismaError(error, "P2003")) {
     const target = errorTarget(error);
+    // B-LEG-M01-10 (achado 3) — a FK de delegacia e a de conta financeira vêm ANTES de "yard": com o adaptador do
+    // driver, o nome da restrição vem ANINHADO em `meta.driverAdapterError.cause.constraint` (o `errorTarget` raso só
+    // via `modelName: "Yard"`) e o ramo do pátio respondia razão e mensagem enganosas. Medido no Postgres 16.
+    const constraint = errorConstraintText(error);
+    if (constraint.includes("police_station")) {
+      return new YardError(400, "YARD_INVALID", "invalid_police_station_reference", "The referenced police station does not exist for this tenant.");
+    }
+    if (constraint.includes("financial_account")) {
+      return new YardError(400, "YARD_INVALID", "invalid_financial_account_reference", "The referenced financial account does not exist for this tenant.");
+    }
     if (target.includes("branch")) {
       return new YardError(400, "YARD_INVALID", "invalid_branch_reference", "The referenced branch does not exist for this tenant.");
     }
@@ -523,6 +648,16 @@ function isUniqueViolation(error: unknown): boolean {
   const record = error as { readonly code?: unknown; readonly meta?: Record<string, unknown>; readonly message?: unknown };
   const haystack = `${String(record.code ?? "")} ${String(record.meta?.code ?? "")} ${String(record.meta?.message ?? "")} ${String(record.message ?? "")}`.toLowerCase();
   return haystack.includes("23505") || haystack.includes("yard_spots_tenant_current_process_key");
+}
+
+/** Texto inteiro do `meta` do erro do Prisma, inclusive o que vem aninhado do adaptador do driver. */
+function errorConstraintText(error: unknown): string {
+  const meta = (error as { readonly meta?: unknown }).meta ?? {};
+  try {
+    return JSON.stringify(meta).toLowerCase();
+  } catch {
+    return "";
+  }
 }
 
 function errorTarget(error: unknown): string {

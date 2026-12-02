@@ -19,6 +19,58 @@ export const PHOTO_SET_CODES = [
 ] as const;
 export type PhotoSetCode = (typeof PHOTO_SET_CODES)[number];
 
+export const PHOTO_STAGES = ["ENTRY", "EXIT", "DOCUMENTS", "REPAIRS"] as const;
+export type PhotoStage = (typeof PHOTO_STAGES)[number];
+
+export const ENTRY_PHOTO_POSITIONS = [
+  ...PHOTO_SET_CODES,
+  "ADDITIONAL_01",
+  "ADDITIONAL_02",
+  "ADDITIONAL_03",
+  "ADDITIONAL_04",
+  "ADDITIONAL_05",
+  "ADDITIONAL_06",
+  "ADDITIONAL_07",
+] as const;
+export const EXIT_PHOTO_POSITIONS = [
+  "RELEASE_DOCUMENT",
+  "PHOTO_01",
+  "PHOTO_02",
+  "PHOTO_03",
+  "PHOTO_04",
+  "PHOTO_05",
+  "PHOTO_06",
+  "PHOTO_07",
+  "PHOTO_08",
+  "PHOTO_09",
+  "PHOTO_10",
+  "PHOTO_11",
+] as const;
+export const AUXILIARY_PHOTO_POSITIONS = [
+  "PHOTO_01",
+  "PHOTO_02",
+  "PHOTO_03",
+  "PHOTO_04",
+  "PHOTO_05",
+  "PHOTO_06",
+  "PHOTO_07",
+  "PHOTO_08",
+  "PHOTO_09",
+  "PHOTO_10",
+  "PHOTO_11",
+  "PHOTO_12",
+  "PHOTO_13",
+  "PHOTO_14",
+  "PHOTO_15",
+  "PHOTO_16",
+  "PHOTO_17",
+  "PHOTO_18",
+] as const;
+export type PhotoPosition =
+  | (typeof ENTRY_PHOTO_POSITIONS)[number]
+  | (typeof EXIT_PHOTO_POSITIONS)[number]
+  | (typeof AUXILIARY_PHOTO_POSITIONS)[number];
+
 // art. 14 §2º — presente no ato = notificado, ainda que se recuse a assinar.
 export const SIGNATURE_STATUSES = ["SIGNED", "REFUSED", "ABSENT"] as const;
 export type SignatureStatus = (typeof SIGNATURE_STATUSES)[number];
@@ -47,14 +99,17 @@ export type IntakeInspection = {
   readonly updatedAt: Date;
 };
 
-// Foto da vistoria = Attachment polimórfico REUSADO (entity_type="impound_intake_inspection"). §allowlist: o
-// storage_key NUNCA sai (só id/set/fileUrl/status para o console autenticado).
+// Foto da vistoria = Attachment polimórfico REUSADO (entity_type="impound_intake_inspection"). §allowlist:
+// file_url/storage_key/provider/checksum NUNCA saem; o download autenticado usa rota própria.
 export type InspectionPhoto = {
   readonly id: string;
-  readonly set: PhotoSetCode;
-  readonly fileUrl: string;
+  readonly stage: PhotoStage;
+  readonly position: PhotoPosition;
   readonly status: string;
   readonly createdAt: Date;
+  readonly invalidatedReason?: string;
+  readonly invalidatedBy?: string;
+  readonly invalidatedAt?: Date;
 };
 
 export type UpsertIntakeInspectionInput = {
@@ -87,8 +142,10 @@ export type UpsertIntakeInspectionInput = {
 // leva storage_key/provider — §2.8); este tipo fica interno ao módulo impound/owner-portal, nunca serializado.
 export type InspectionPhotoAttachment = {
   readonly attachmentId: string;
+  readonly tenantId: string;
   readonly fileName?: string;
   readonly contentType?: string;
+  readonly sizeBytes?: number;
   readonly storageProvider?: string;
   readonly storageKey?: string;
   readonly status: string;
@@ -98,13 +155,27 @@ export type AddInspectionPhotoInput = {
   readonly tenantId: string;
   readonly processId: string;
   readonly inspectionId: string;
-  readonly set: PhotoSetCode;
+  readonly stage: PhotoStage;
+  readonly position: PhotoPosition;
   readonly fileUrl: string;
   readonly fileName?: string;
   readonly contentType?: string;
+  readonly sizeBytes?: number;
   readonly checksumSha256?: string;
   readonly storageProvider?: string;
   readonly storageKey?: string;
+  readonly actorId?: string;
+  readonly occurredAt: Date;
+};
+
+// Invalidação de foto (vfd-013 · D-MIG-FOTO-INVALIDA-NAO-APAGA): NUNCA apaga — marca status=invalidated,
+// grava motivo/autor/data e encadeia PHOTO_INVALIDATED na trilha append-only.
+export type InvalidateInspectionPhotoInput = {
+  readonly tenantId: string;
+  readonly processId: string;
+  readonly inspectionId: string;
+  readonly attachmentId: string;
+  readonly reason: string;
   readonly actorId?: string;
   readonly occurredAt: Date;
 };

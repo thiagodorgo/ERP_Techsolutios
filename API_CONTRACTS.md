@@ -918,7 +918,7 @@ Fonte: `src/modules/dashboard/dashboard.routes.ts`.
 ### 3.8 Cadastros & Comercial
 
 Fontes: `customers/`, `vehicles/`, `suppliers/`, `service-catalog/`, `price-tables/`,
-`service-quotes/` (+ `service-quote-items/`), `tags/`, `pois/`, `operator-profiles/`.
+`service-quotes/` (+ `service-quote-items/`), `tags/`, `vehicle-types/`, `pois/`, `operator-profiles/`.
 
 | Método | Caminho | Permissão RBAC | Descrição |
 |---|---|---|---|
@@ -933,6 +933,7 @@ Fontes: `customers/`, `vehicles/`, `suppliers/`, `service-catalog/`, `price-tabl
 | POST | `/service-quotes/:id/share` | `service_quotes:update` | Compartilha orçamento. |
 | GET/POST/PATCH/DELETE | `/service-quotes/:serviceQuoteId/items` (+ `/:itemId`) | `service_quotes:read`/`create`/`update` | Itens do orçamento. |
 | GET/POST/GET:id/PATCH:id | `/tags` | `tags:read`/`create`/`update` | Tags (+ CRUD padrão). |
+| GET/POST/GET:id/PATCH:id | `/vehicle-types` | `vehicle_types:read`/`manage` | Tipos de veículo (cadastro com categoria fixa MOTORCYCLE/CAR/TRUCK; name natural key → 409 duplicate_name; desativação lógica via is_active). |
 | GET/POST/GET:id/PATCH:id | `/pois` | `pois:read`/`create`/`update` | Pontos de interesse (mapa) (+ CRUD padrão). |
 | GET/POST/GET:id/PATCH:id | `/operator-profiles` | `operator_profiles:read`/`create`/`update` | Perfis de operador de campo (CNH/consentimento) (+ CRUD padrão). |
 
@@ -1230,6 +1231,11 @@ o estado atual não permite o salto.
 | POST | `/impound-processes/:id/documents/:documentId/versions` | `release:process` | Nova versão com motivo obrigatório (correção — nunca reescreve a anterior). |
 | GET | `/impound-processes/:id/qr-label` | `impound:read` | Emite etiqueta QR assinada e opaca do processo. |
 | GET | `/impound-qr/:code` | `impound:read` | Resolve o QR — autenticado e escopado ao tenant do ator (cross-tenant → 404). |
+| GET | `/impound-notifications/to-notify` | `impound:read` | B-LEG-M01-08 — fila "Veículos a Notificar" da organização do ator: cada marco do regime (notificação inicial, edital complementar) ainda não emitido nem dispensado, com o prazo (`dueAt`, `overdue`, `daysToDue`) e a notificação já devida quando houver (`notificationId`). Filtros `window=overdue|due_soon` (7 dias), `kind`, `plate` (sem hífen/caixa), `page`, `pageSize` (≤ 100). `counts` = `{overdue, dueSoon, all}`. Sem dado de pessoa. |
+| GET | `/impound-notifications` | `impound:read` | B-LEG-M01-08 — trilha da organização paginada no servidor (`total` real), mais recente primeiro, com o resumo do veículo. Filtros `status=DUE|ISSUED|WAIVED|FAILED` (situações fixas), `kind`, `plate`, `page`, `pageSize`. `counts` por situação (respeitam tipo e placa). Emitir/dispensar seguem em `POST /impound-processes/:id/notifications/:nid/issue|waive` (`impound:notify`). |
+| GET | `/impound-processes/:id/received-documents` | `impound:read` | B-LEG-M01-08 — ofícios recebidos pelo processo (`receivedOn`, `description`, `sender`, `responseDueOn`, `responseState` = `NONE|OPEN|DUE_TODAY|OVERDUE` no dia de São Paulo). Anulados só com `?includeVoided=true`. Processo de outra organização → 404. |
+| POST | `/impound-processes/:id/received-documents` | `impound:notify` | B-LEG-M01-08 — registra ofício (201). `receivedOn` AAAA-MM-DD ≤ hoje (422 `received_on_in_future`), `description` 1..1000, `sender` ≤ 200, `responseDueOn` ≥ `receivedOn` (422 `response_before_received`). O arquivo entra por `POST /attachments` com `entityType=impound_received_document` (conteúdo verificado; ler `impound:read`, anexar/remover `impound:notify`). |
+| POST | `/impound-processes/:id/received-documents/:documentId/void` | `impound:notify` | B-LEG-M01-08 — anula com `reason` obrigatório (422 `reason_required`); já anulado → 409. Nunca apaga: a linha fica com motivo, quem e quando. |
 | GET/PUT | `/impound-processes/:id/inspection` (+ `/photos`, `/complete`) | `impound:read` / `impound:inspect` | Vistoria de recepção. |
 | POST/DELETE | `/impound-processes/:id/spot` (+ `/spot/move`) | `impound:allocate` | Aloca/desaloca/move vaga. |
 | GET/POST | `/impound-processes/:id/notifications` (+ `/:notificationId/issue`, `/waive`) | `impound:read` / `impound:notify` | Notificações legais do processo. |

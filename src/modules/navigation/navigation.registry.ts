@@ -670,6 +670,29 @@ export const NAVIGATION_REGISTRY: readonly NavigationItem[] = [
       "POST /api/v1/impound-processes/:processId/auction/relot",
     ],
   },
+  // B-LEG-M01-08 — Notificações ao proprietário (paridade com "Veículos a Notificar" e "Controle de Notificações" do
+  // sistema anterior): path GOVERNADO por impound:read (esconde-fino, ESPELHA patios.releases/patios.auctions). A chave
+  // de tela própria (impound:read_notifications) é do M11 (B-LEG-M11-03); até lá vale impound:read. Registrar emissão/
+  // dispensa exige impound:notify — a UI molda por can(...), o backend é a autoridade.
+  {
+    id: "patios.notifications",
+    label: "Notificações ao proprietário",
+    description: "Prazos de notificação ao proprietário e a trilha de emissões, dispensas e falhas.",
+    path: "/patios/notificacoes",
+    icon: "BellRing",
+    group: "tenant",
+    order: 269,
+    status: "implemented",
+    requiredPermissions: ["impound:read"],
+    requiredModules: ["patios"],
+    tenantOnly: true,
+    relatedEndpoints: [
+      "GET /api/v1/impound-notifications/to-notify",
+      "GET /api/v1/impound-notifications",
+      "POST /api/v1/impound-processes/:processId/notifications/:notificationId/issue",
+      "POST /api/v1/impound-processes/:processId/notifications/:notificationId/waive",
+    ],
+  },
   {
     id: "patios.profiles",
     label: "Perfis Normativos",
@@ -927,6 +950,27 @@ export const NAVIGATION_REGISTRY: readonly NavigationItem[] = [
       "POST /api/v1/tags",
       "GET /api/v1/tags/:tagId",
       "PATCH /api/v1/tags/:tagId",
+    ],
+  },
+  {
+    // B-LEG-M12-06 (D-MIG-TIPOS-VEICULO-A-E-B) — cadastro de tipos de veículo (cada tipo aponta para
+    // uma categoria fixa). Permissão própria: leitura ampla; escrita vehicle_types:manage (no guard da rota).
+    id: "registry.vehicleTypes",
+    label: "Tipos de Veículo",
+    description: "Cadastro de tipos de veículo, cada tipo apontando para uma categoria fixa.",
+    path: "/cadastros/tipos-veiculo",
+    icon: "Car",
+    group: "tenant",
+    order: 548,
+    status: "implemented",
+    requiredPermissions: [],
+    requiredModules: ["master_data"],
+    tenantOnly: true,
+    relatedEndpoints: [
+      "GET /api/v1/vehicle-types",
+      "POST /api/v1/vehicle-types",
+      "GET /api/v1/vehicle-types/:vehicleTypeId",
+      "PATCH /api/v1/vehicle-types/:vehicleTypeId",
     ],
   },
   {

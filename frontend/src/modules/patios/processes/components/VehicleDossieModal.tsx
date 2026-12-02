@@ -222,7 +222,7 @@ export function VehicleDossieView({
 
         {effectiveTab === "inspection" ? (
           <Card title="Vistoria de recepção">
-            <InspectionSection view={inspection} />
+            <InspectionSection view={inspection} context={context} />
           </Card>
         ) : null}
 
@@ -426,6 +426,7 @@ export function VehicleDossieModal({ processId, onClose }: { readonly processId:
         ? createPortal(
             <div className="dossie-print">
               <DossiePrintDocument
+                context={context}
                 process={process}
                 issuedAt={issuedAt}
                 orgName={orgName}

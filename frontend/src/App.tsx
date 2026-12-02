@@ -67,6 +67,7 @@ const OrcamentosPage = lazy(() => import("./modules/registry/service-quotes/page
 const FiliaisPage = lazy(() => import("./modules/registry/branches/pages/FiliaisPage").then((m) => ({ default: m.FiliaisPage })));
 const FornecedoresPage = lazy(() => import("./modules/registry/suppliers/pages/FornecedoresPage").then((m) => ({ default: m.FornecedoresPage })));
 const TagsPage = lazy(() => import("./modules/registry/tags/pages/TagsPage").then((m) => ({ default: m.TagsPage })));
+const VehicleTypesPage = lazy(() => import("./modules/registry/vehicle-types/pages/VehicleTypesPage").then((m) => ({ default: m.VehicleTypesPage })));
 const PontosInteressePage = lazy(() => import("./modules/registry/pois/pages/PontosInteressePage").then((m) => ({ default: m.PontosInteressePage })));
 const ProfissionaisPage = lazy(() => import("./modules/registry/operator-profiles/pages/ProfissionaisPage").then((m) => ({ default: m.ProfissionaisPage })));
 // Ω5P PR-04 — módulo Pátios (console do operador): pátios/áreas/vagas + perfis normativos. Tarifas reusa a
@@ -80,6 +81,8 @@ const ProcessosPage = lazy(() => import("./modules/patios/processes/pages/Proces
 const ProcessoDossiePage = lazy(() => import("./modules/patios/processes/pages/ProcessoDossiePage").then((m) => ({ default: m.ProcessoDossiePage })));
 // Ω5P PR-11 — fila de Liberações (governada por impound:read; o dossiê /patios/processos/:id hospeda o painel).
 const LiberacoesPage = lazy(() => import("./modules/patios/release/pages/LiberacoesPage").then((m) => ({ default: m.LiberacoesPage })));
+// B-LEG-M01-08 — Notificações ao proprietário (governada por impound:read; registrar emissão/dispensa: impound:notify).
+const NotificacoesPage = lazy(() => import("./modules/patios/notifications/pages/NotificacoesPage").then((m) => ({ default: m.NotificacoesPage })));
 // Ω5P PR-15a — funil de Leilões (governado por impound:read; o dossiê hospeda o painel de leilão).
 const LeiloesPage = lazy(() => import("./modules/patios/auction/pages/LeiloesPage").then((m) => ({ default: m.LeiloesPage })));
 // Ω5P PR-20 — Painel gerencial dos Pátios (dashboard consolidado; governado por impound:read, REUSADA).
@@ -385,6 +388,14 @@ export function App() {
               }
             />
             <Route
+              path="/cadastros/tipos-veiculo"
+              element={
+                <PermissionGuard permissions={["vehicle_types:read"]}>
+                  <VehicleTypesPage />
+                </PermissionGuard>
+              }
+            />
+            <Route
               path="/cadastros/pontos-interesse"
               element={
                 <PermissionGuard permissions={["pois:read"]}>
@@ -441,6 +452,14 @@ export function App() {
               element={
                 <PermissionGuard permissions={["impound:read"]}>
                   <LiberacoesPage />
+                </PermissionGuard>
+              }
+            />
+            <Route
+              path="/patios/notificacoes"
+              element={
+                <PermissionGuard permissions={["impound:read"]}>
+                  <NotificacoesPage />
                 </PermissionGuard>
               }
             />

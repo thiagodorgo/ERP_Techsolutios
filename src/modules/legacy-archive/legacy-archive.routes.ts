@@ -1,0 +1,72 @@
+import { Router, type NextFunction, type Request, type Response } from "express";
+
+import { createPersistentRbacContextMiddleware } from "../core-saas/middleware/persistent-rbac-context.middleware.js";
+import { requirePermission } from "../core-saas/middleware/rbac.middleware.js";
+import { tenantContextMiddleware } from "../core-saas/middleware/tenant-context.middleware.js";
+import type { Permission } from "../core-saas/permissions/catalog.js";
+import { handleAsyncRoute } from "../core-saas/routes/http.js";
+import { sendVerifiedFile } from "../evidence/serve-verified-file.js";
+import { LegacyArchiveController, type LegacyArchiveServiceResolver } from "./legacy-archive.controller.js";
+import { LEGACY_ARCHIVE_SCREENS, type LegacyArchiveScreen } from "./legacy-archive.validators.js";
+
+export const LEGACY_ARCHIVE_PERMISSIONS = {
+  read: "legacy_archive:read",
+  readFinancial: "legacy_archive:read_financial",
+  export: "legacy_archive:export",
+  yard: "legacy_archive:read_yard",
+  people: "legacy_archive:read_people",
+  access_log: "legacy_archive:read_access_log",
+  media: "legacy_archive:read_media",
+} as const satisfies Record<string, Permission>;
+
+type ControllerResult = { readonly status?: number; readonly data?: unknown; readonly meta?: unknown; readonly file?: { readonly body: Buffer | NodeJS.ReadableStream; readonly fileName: string; readonly sizeBytes?: number } };
+
+export function createLegacyArchiveRouter(resolveService?: LegacyArchiveServiceResolver): Router {
+  const router = Router();
+  const controller = new LegacyArchiveController(resolveService);
+  router.use(tenantContextMiddleware);
+  router.use(createPersistentRbacContextMiddleware());
+
+  const readGates = [requirePermission(LEGACY_ARCHIVE_PERMISSIONS.read), requireLegacyArchiveScreenPermission];
+  router.get("/legacy-archive/records", ...readGates, handleAsyncRoute(async (request, response) => sendResult(response, await controller.list(request))));
+  router.get("/legacy-archive/records/:recordId", ...readGates, handleAsyncRoute(async (request, response) => sendResult(response, await controller.get(request))));
+  router.get("/legacy-archive/records/:recordId/attachments", ...readGates, handleAsyncRoute(async (request, response) => sendResult(response, await controller.listAttachments(request))));
+  router.get("/legacy-archive/records/:recordId/attachments/:attachmentId/file", ...readGates, handleAsyncRoute(async (request, response) => sendResult(response, await controller.downloadAttachment(request))));
+  router.get(
+    "/legacy-archive/export",
+    requirePermission(LEGACY_ARCHIVE_PERMISSIONS.read),
+    requirePermission(LEGACY_ARCHIVE_PERMISSIONS.export),
+    requireLegacyArchiveScreenPermission,
+    handleAsyncRoute(async (request, response) => sendResult(response, await controller.export(request))),
+  );
+  // O leitor permanece GET-only. O pedido é um ato do fluxo durável de aprovações, sob /approvals.
+  router.post(
+    "/approvals/legacy-archive-exports",
+    requirePermission(LEGACY_ARCHIVE_PERMISSIONS.read),
+    requirePermission(LEGACY_ARCHIVE_PERMISSIONS.export),
+    requireLegacyArchiveScreenPermission,
+    handleAsyncRoute(async (request, response) => sendResult(response, await controller.requestExportApproval(request))),
+  );
+  return router;
+}
+
+function requireLegacyArchiveScreenPermission(request: Request, response: Response, next: NextFunction): void {
+  const candidate = request.method === "POST" && request.body && typeof request.body === "object"
+    ? (request.body as Record<string, unknown>).screen
+    : request.query.screen;
+  if (typeof candidate !== "string" || !LEGACY_ARCHIVE_SCREENS.includes(candidate as LegacyArchiveScreen)) {
+    response.status(400).json({ error: { code: "LEGACY_ARCHIVE_INVALID_REQUEST", reason: "screen_invalid", message: "A tela do arquivo é obrigatória." } });
+    return;
+  }
+  const permission = LEGACY_ARCHIVE_PERMISSIONS[candidate as LegacyArchiveScreen];
+  void requirePermission(permission)(request, response, next);
+}
+
+function sendResult(response: Response, result: ControllerResult): void {
+  if (result.file) {
+    response.status(result.status ?? 200);
+    void sendVerifiedFile(response, result.file);
+    return;
+  }
+  response.status(result.status ?? 200).json({ data: result.data, ...(result.meta === undefined ? {} : { meta: result.meta }) });
+}

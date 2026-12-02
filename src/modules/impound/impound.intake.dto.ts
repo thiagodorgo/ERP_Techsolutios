@@ -40,21 +40,36 @@ export function toIntakeInspectionDto(inspection: IntakeInspection) {
   };
 }
 
-// §2.8: só id/set/fileUrl/status/createdAt — o storage_key/opacos NUNCA voltam.
-export function toInspectionPhotoDto(photo: InspectionPhoto) {
+// §2.8: allowlist sem file_url/storage_key/provider/checksum; o arquivo só sai pela rota autenticada.
+// A prova invalidada continua acessível no histórico do console autenticado.
+export function toInspectionPhotoDto(photo: InspectionPhoto, processId: string) {
   return {
     id: photo.id,
-    set: photo.set,
-    fileUrl: photo.fileUrl,
+    stage: photo.stage,
+    position: photo.position,
+    downloadPath:
+      (photo.status === "stored" || photo.status === "invalidated")
+        ? `/api/v1/impound-processes/${encodeURIComponent(processId)}/inspection/photos/${encodeURIComponent(photo.id)}/download`
+        : null,
     status: photo.status,
     createdAt: photo.createdAt.toISOString(),
+  };
+}
+
+// Histórico (vfd-013): mesmo DTO da galeria + motivo/autor/data da invalidação (null quando não invalidada).
+export function toInspectionPhotoHistoryDto(photo: InspectionPhoto, processId: string) {
+  return {
+    ...toInspectionPhotoDto(photo, processId),
+    invalidatedReason: photo.invalidatedReason ?? null,
+    invalidatedBy: photo.invalidatedBy ?? null,
+    invalidatedAt: photo.invalidatedAt ? photo.invalidatedAt.toISOString() : null,
   };
 }
 
 export function toInspectionViewDto(view: InspectionView) {
   return {
     inspection: toIntakeInspectionDto(view.inspection),
-    photos: view.photos.map(toInspectionPhotoDto),
+    photos: view.photos.map((photo) => toInspectionPhotoDto(photo, view.inspection.processId)),
     requiredSets: [...view.requiredSets],
     complete: view.complete,
   };

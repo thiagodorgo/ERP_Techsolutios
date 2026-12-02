@@ -9,19 +9,6 @@ export type LegacyArchiveJsonValue =
   | { readonly [key: string]: LegacyArchiveJsonValue };
 
 export const LEGACY_ARCHIVE_PAYLOAD_SCHEMAS = {
-  "usuarios": {
-    version: "usuarios@1",
-    payloadFields: [
-      "us_id", "us_cod", "us_nome", "us_email", "us_status", "us_fantasia", "us_id_depto",
-      "us_nivel", "us_empresa", "us_empresa_acesso", "us_patio", "us_setor", "us_delegacia",
-      "us_auto_socorro", "us_autoridade", "us_uop", "us_motorista", "us_id_s2p", "us_depto",
-      "us_func", "us_apagado", "us_oculto", "us_liberar", "us_date_rec_senha", "us_emite_bloq",
-    ],
-    attachmentFields: [],
-    redactedFields: ["us_senha", "us_key", "us_recuperar_senha"],
-    structureFields: [],
-    structureOnly: false,
-  },
   "bloqueios": {
     version: "bloqueios@1",
     payloadFields: ["bl_id", "bl_descricao"],
@@ -276,6 +263,7 @@ export type HistoricalLinkConfidence = (typeof HISTORICAL_LINK_CONFIDENCES)[numb
 const PROHIBITED_PROJECTION_KEY =
   /^(?:token|access[_-]?token|refresh[_-]?token|authorization|bearer|password|secret|bucket|storage[_-]?key|file[_-]?url|absolute[_-]?path|local[_-]?path|path|base64|file[_-]?data|binary|tenant[_-]?id)$/i;
 const BASE64_DATA_URI = /^data:[^;,]+;base64,/i;
+const RAW_BASE64_VALUE = /^(?:[A-Za-z0-9+/]{4}){16,}(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/;
 
 export class LegacyArchiveProjectionError extends Error {
   readonly code = "invalid_legacy_archive_projection";
@@ -315,9 +303,11 @@ export function assertLegacyArchiveProjection<T extends LegacyArchiveSourceTable
 function assertSafeJson(value: unknown, path: string): void {
   if (value === null || typeof value === "number" || typeof value === "boolean") return;
   if (typeof value === "string") {
-    if (BASE64_DATA_URI.test(value)) {
+    const compact = value.replace(/\s/g, "");
+    if (BASE64_DATA_URI.test(value) || RAW_BASE64_VALUE.test(compact)) {
       throw new LegacyArchiveProjectionError(`base64_value_not_allowed:${path}`);
     }
+    assertSerializedJsonIsSafe(value, path);
     return;
   }
   if (Array.isArray(value)) {
@@ -334,6 +324,17 @@ function assertSafeJson(value: unknown, path: string): void {
     return;
   }
   throw new LegacyArchiveProjectionError(`non_json_value:${path}`);
+}
+
+function assertSerializedJsonIsSafe(value: string, path: string): void {
+  const trimmed = value.trim();
+  if (!(trimmed.startsWith("{") || trimmed.startsWith("["))) return;
+  try {
+    assertSafeJson(JSON.parse(trimmed), `${path}.$json`);
+  } catch (error) {
+    if (error instanceof LegacyArchiveProjectionError) throw error;
+    // Texto legado que apenas começa com delimitador JSON continua sendo texto; o original íntegro fica no acervo.
+  }
 }
 
 function isPlainObject(value: unknown): value is Record<string, unknown> {
