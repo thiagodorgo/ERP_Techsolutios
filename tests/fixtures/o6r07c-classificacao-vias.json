@@ -1615,6 +1615,10 @@
   "classe": "SEM-ALCANCE-CAMPO",
   "n": 1
  },
+ "ROTA POST /api/v1/impound-processes/:processId/checklist-runs": {
+  "classe": "R",
+  "n": 1
+ },
  "ROTA POST /api/v1/impound-processes/:processId/documents": {
   "classe": "SEM-ALCANCE-CAMPO",
   "n": 1
