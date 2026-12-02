@@ -16,7 +16,7 @@ import {
   type AttachmentUpload,
 } from "./attachment.storage.js";
 import type { Attachment, AttachmentActorContext } from "./attachment.types.js";
-import { AttachmentError } from "./attachment.types.js";
+import { AttachmentError, CUSTODY_DOCUMENT_ENTITY_TYPE, CUSTODY_DOCUMENT_TYPES, isCustodyDocumentType } from "./attachment.types.js";
 import { parseRequiredEntityType, parseRequiredUuid } from "./attachment.validators.js";
 
 export class AttachmentService {
@@ -107,7 +107,7 @@ export class AttachmentService {
         storageKey: stored.storageKey,
         status: "stored",
         clientActionId: upload.clientActionId,
-        metadata: upload.description ? { description: upload.description } : {},
+        metadata: this.buildAttachmentMetadata(entityType, upload),
         uploadedBy: actor.userId,
         createdBy: actor.userId,
       });
@@ -169,6 +169,21 @@ export class AttachmentService {
     return attachment;
   }
 
+  // B-LEG-M02-07 — metadados do documento de custódia: nome (description) + tipo (documentType, enum aditivo).
+  // documentType é metadado SÓ de custody_document; valor fora do enum é recusado (422) — nunca gravado. Para outras entidades o campo é ignorado (mesmo padrão de stage/position).
+  private buildAttachmentMetadata(entityType: string, upload: AttachmentUpload): Record<string, unknown> {
+    const metadata: Record<string, unknown> = {};
+    if (upload.description) {
+      metadata.description = upload.description;
+    }
+    if (upload.documentType && entityType === CUSTODY_DOCUMENT_ENTITY_TYPE) {
+      if (!isCustodyDocumentType(upload.documentType)) {
+        throw new AttachmentError(422, "ATTACHMENT_INVALID", "invalid_document_type", `document_type must be one of: ${CUSTODY_DOCUMENT_TYPES.join(", ")}.`);
+      }
+      metadata.documentType = upload.documentType;
+    }
+    return metadata;
+  }
   private requireDescriptor(entityType: string): AttachmentEntityDescriptor {
     const descriptor = this.resolver.descriptorFor(entityType);
     if (!descriptor) {

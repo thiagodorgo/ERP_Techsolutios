@@ -1,6 +1,6 @@
 import type { Permission } from "../core-saas/permissions/catalog.js";
 import type { ICoreSaasService } from "../core-saas/services/core-saas-service.interface.js";
-import { AttachmentError, type AttachmentActorContext } from "./attachment.types.js";
+import { AttachmentError, CUSTODY_DOCUMENT_ENTITY_TYPE, type AttachmentActorContext } from "./attachment.types.js";
 
 // coreService só é exigido pela ASSINATURA dos factories das entidades; `.get()` (posse) não o usa.
 // Resolvido pelo runtime (memory/prisma) e cacheado uma vez.
@@ -161,6 +161,22 @@ function buildDefaultResolver(): AttachmentEntityResolver {
         throw new AttachmentError(409, "ATTACHMENT_ENTITY_VOIDED", "entity_voided", "Received document is voided; attachments cannot be added or removed.");
       }
     },
+  });
+
+  // B-LEG-M02-07 — documento do veículo anexado à custódia (T.R.V., CRLV, ofício, procuração, mandado).
+  // Mesmo eixo das fotos da vistoria: ver/baixar sob impound:read; anexar sob impound:create; remover sob
+  // impound:update (herança <ent>:read/create/update). A posse é o PROCESSO de custódia na organização do
+  // ator (404 fora) — get() do ImpoundService já é TENANT-SCOPED.
+  registry.set(CUSTODY_DOCUMENT_ENTITY_TYPE, {
+    permRead: "impound:read",
+    permCreate: "impound:create",
+    permUpdate: "impound:update",
+    get: (actor, entityId) =>
+      resolveVia(async () => {
+        const { createDefaultImpoundService } = await import("../impound/impound.service.js");
+        const service = await createDefaultImpoundService();
+        return service.get(actor, entityId);
+      }),
   });
 
   return new RegistryAttachmentEntityResolver(registry);
