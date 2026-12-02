@@ -29,6 +29,16 @@ import {
   parseOptionalName,
   parseOptionalSearch,
   parseOptionalTimezone,
+  parseOptionalBankAccountType,
+  parseOptionalCityIbgeCode,
+  parseOptionalDocument,
+  parseOptionalEmail,
+  parseOptionalLatitude,
+  parseOptionalLongitude,
+  parseOptionalPhone,
+  parseOptionalText,
+  parseOptionalUf,
+  parseOptionalZipCode,
   parseOptionalUuid,
   parseOptionalVehicleClass,
   parseRequiredUuid,
@@ -54,6 +64,7 @@ export class YardService {
         ? {}
         : { allowedBranchIds: [...scope.branchIds], allowedYardIds: [...scope.yardIds] }),
       active: readOptionalBoolean(query.active),
+      missingFiscal: readOptionalBoolean(query.missing_fiscal ?? query.missingFiscal),
       search: parseOptionalSearch(query.search),
       limit: parseLimit(query.limit),
       offset: parseOffset(query.offset),
@@ -74,6 +85,31 @@ export class YardService {
       capacityHint: parseOptionalCapacityHint(body.capacity_hint ?? body.capacityHint) ?? undefined,
       timezone: parseTimezone(body.timezone),
       active: readOptionalBoolean(body.active) ?? true,
+      policeStationId: parseOptionalUuid(body.police_station_id ?? body.policeStationId, "policeStationId"),
+      financialAccountId: parseOptionalUuid(body.financial_account_id ?? body.financialAccountId, "financialAccountId"),
+      document: parseOptionalDocument(body.document),
+      legalName: parseOptionalText(body.legal_name ?? body.legalName, "legalName", 240),
+      tradeName: parseOptionalText(body.trade_name ?? body.tradeName, "tradeName", 160),
+      cityIbgeCode: parseOptionalCityIbgeCode(body.city_ibge_code ?? body.cityIbgeCode),
+      street: parseOptionalText(body.street, "street", 240),
+      addressNumber: parseOptionalText(body.address_number ?? body.addressNumber, "addressNumber", 20),
+      addressComplement: parseOptionalText(body.address_complement ?? body.addressComplement, "addressComplement", 240),
+      addressNeighborhood: parseOptionalText(body.address_neighborhood ?? body.addressNeighborhood, "addressNeighborhood", 240),
+      addressCity: parseOptionalText(body.address_city ?? body.addressCity, "addressCity", 240),
+      addressState: parseOptionalUf(body.address_state ?? body.addressState),
+      zipCode: parseOptionalZipCode(body.zip_code ?? body.zipCode),
+      phone: parseOptionalPhone(body.phone),
+      email: parseOptionalEmail(body.email),
+      managerName: parseOptionalText(body.manager_name ?? body.managerName, "managerName", 160),
+      managerDocument: parseOptionalDocument(body.manager_document ?? body.managerDocument, "managerDocument"),
+      bankCode: parseOptionalText(body.bank_code ?? body.bankCode, "bankCode", 20),
+      bankAgency: parseOptionalText(body.bank_agency ?? body.bankAgency, "bankAgency", 20),
+      bankAgencyDigit: parseOptionalText(body.bank_agency_digit ?? body.bankAgencyDigit, "bankAgencyDigit", 10),
+      bankAccount: parseOptionalText(body.bank_account ?? body.bankAccount, "bankAccount", 30),
+      bankAccountDigit: parseOptionalText(body.bank_account_digit ?? body.bankAccountDigit, "bankAccountDigit", 10),
+      bankAccountType: parseOptionalBankAccountType(body.bank_account_type ?? body.bankAccountType),
+      latitude: parseOptionalLatitude(body.latitude),
+      longitude: parseOptionalLongitude(body.longitude),
       createdBy: actor.userId,
       updatedBy: actor.userId,
     });
@@ -109,6 +145,31 @@ export class YardService {
       capacityHint: parseOptionalCapacityHint(body.capacity_hint ?? body.capacityHint),
       timezone: parseOptionalTimezone(body.timezone),
       active: readOptionalBoolean(body.active),
+      policeStationId: parseNullableUuid(body.police_station_id ?? body.policeStationId, "policeStationId"),
+      financialAccountId: parseNullableUuid(body.financial_account_id ?? body.financialAccountId, "financialAccountId"),
+      document: parseNullableText(body.document, parseOptionalDocument),
+      legalName: parseNullableText(body.legal_name ?? body.legalName, (value) => parseOptionalText(value, "legalName", 240)),
+      tradeName: parseNullableText(body.trade_name ?? body.tradeName, (value) => parseOptionalText(value, "tradeName", 160)),
+      cityIbgeCode: parseNullableText(body.city_ibge_code ?? body.cityIbgeCode, parseOptionalCityIbgeCode),
+      street: parseNullableText(body.street, (value) => parseOptionalText(value, "street", 240)),
+      addressNumber: parseNullableText(body.address_number ?? body.addressNumber, (value) => parseOptionalText(value, "addressNumber", 20)),
+      addressComplement: parseNullableText(body.address_complement ?? body.addressComplement, (value) => parseOptionalText(value, "addressComplement", 240)),
+      addressNeighborhood: parseNullableText(body.address_neighborhood ?? body.addressNeighborhood, (value) => parseOptionalText(value, "addressNeighborhood", 240)),
+      addressCity: parseNullableText(body.address_city ?? body.addressCity, (value) => parseOptionalText(value, "addressCity", 240)),
+      addressState: parseNullableText(body.address_state ?? body.addressState, parseOptionalUf),
+      zipCode: parseNullableText(body.zip_code ?? body.zipCode, parseOptionalZipCode),
+      phone: parseNullableText(body.phone, parseOptionalPhone),
+      email: parseNullableText(body.email, parseOptionalEmail),
+      managerName: parseNullableText(body.manager_name ?? body.managerName, (value) => parseOptionalText(value, "managerName", 160)),
+      managerDocument: parseNullableText(body.manager_document ?? body.managerDocument, (value) => parseOptionalDocument(value, "managerDocument")),
+      bankCode: parseNullableText(body.bank_code ?? body.bankCode, (value) => parseOptionalText(value, "bankCode", 20)),
+      bankAgency: parseNullableText(body.bank_agency ?? body.bankAgency, (value) => parseOptionalText(value, "bankAgency", 20)),
+      bankAgencyDigit: parseNullableText(body.bank_agency_digit ?? body.bankAgencyDigit, (value) => parseOptionalText(value, "bankAgencyDigit", 10)),
+      bankAccount: parseNullableText(body.bank_account ?? body.bankAccount, (value) => parseOptionalText(value, "bankAccount", 30)),
+      bankAccountDigit: parseNullableText(body.bank_account_digit ?? body.bankAccountDigit, (value) => parseOptionalText(value, "bankAccountDigit", 10)),
+      bankAccountType: parseNullableText(body.bank_account_type ?? body.bankAccountType, parseOptionalBankAccountType),
+      latitude: parseNullableNumber(body.latitude, parseOptionalLatitude),
+      longitude: parseNullableNumber(body.longitude, parseOptionalLongitude),
       updatedBy: actor.userId,
     });
     if (!updated) {
@@ -261,6 +322,20 @@ function resolveUserAccessScopeForLegacyRuntime(): EffectiveUserAccessScope {
   };
 }
 
+// B-LEG-M01-10 — PATCH com null explícito (ou texto vazio) LIMPA o campo; undefined mantém. Tipo errado NÃO limpa:
+// o parser lança 400 invalid_type antes de chegar aqui (achado 2 da 2ª revisão do PR #666).
+function parseNullableText<T>(value: unknown, parse: (value: unknown) => T | undefined): T | null | undefined {
+  if (value === undefined) return undefined;
+  if (value === null || value === "") return null;
+  return parse(value) ?? null;
+}
+
+function parseNullableNumber(value: unknown, parse: (value: unknown) => number | undefined): number | null | undefined {
+  if (value === undefined) return undefined;
+  if (value === null || value === "") return null;
+  return parse(value) ?? null;
+}
+
 // I1 — ocupação transacional. SERVIÇO ÚNICO (sem rota HTTP em PR-01; wire ao processo real = PR-06). Os métodos
 // são exercitados por teste com processIds sintéticos.
 export class OccupancyService {
@@ -303,6 +378,11 @@ export function createMemoryYardService(): YardService {
 
 export function createMemoryOccupancyService(): OccupancyService {
   return new OccupancyService(memoryRepository);
+}
+
+/** Existência do pátio na organização, no repositório em memória (usado pela planilha de custos em memória). */
+export async function memoryYardExists(tenantId: string, yardId: string): Promise<boolean> {
+  return Boolean(await memoryRepository.findYardById(tenantId, yardId));
 }
 
 export function getMemoryYardRepositoryForTests(): InMemoryYardRepository {

@@ -469,7 +469,7 @@ export class PrismaCloudCostAllocationRepository implements CloudCostAllocationR
       }
 
       const storageWhere = { tenant_id: tenantId, created_at: { lte: periodEnd } };
-      const [checklistFiles, workOrderFiles, genericFiles, damageFiles, mobileEvidenceFiles] = await Promise.all([
+      const [checklistFiles, workOrderFiles, genericFiles, damageFiles, mobileEvidenceFiles, historicalFiles] = await Promise.all([
         tx.checklistAttachment.groupBy({
           by: ["tenant_id"],
           where: storageWhere,
@@ -498,8 +498,13 @@ export class PrismaCloudCostAllocationRepository implements CloudCostAllocationR
           where: { ...storageWhere, deleted_at: null },
           _sum: { size_bytes: true },
         }),
+        tx.historicalAttachment.groupBy({
+          by: ["tenant_id"],
+          where: storageWhere,
+          _sum: { size_bytes: true },
+        }),
       ]);
-      const storageGroups = [checklistFiles, workOrderFiles, genericFiles, damageFiles, mobileEvidenceFiles];
+      const storageGroups = [checklistFiles, workOrderFiles, genericFiles, damageFiles, mobileEvidenceFiles, historicalFiles];
       for (let index = 0; index < storageGroups.length; index += 1) {
         const storageRows = storageGroups[index]!;
         assertRowsBelongToTenant(

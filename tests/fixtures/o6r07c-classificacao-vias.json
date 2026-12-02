@@ -25,7 +25,7 @@
  },
  "MIDDLEWARE /api/v1 · (anônima)": {
   "classe": "MIDDLEWARE",
-  "n": 119
+  "n": 123
  },
  "MIDDLEWARE /api/v1 · moduleGate": {
   "classe": "MIDDLEWARE",
@@ -33,7 +33,7 @@
  },
  "MIDDLEWARE /api/v1 · tenantContextMiddleware": {
   "classe": "MIDDLEWARE",
-  "n": 57
+  "n": 59
  },
  "MIDDLEWARE /api/v1/auth/identity-links · (anônima)": {
   "classe": "MIDDLEWARE",
@@ -172,6 +172,10 @@
   "n": 1
  },
  "ROTA DELETE /api/v1/tenant/checklists/:checklistId": {
+  "classe": "SEM-ALCANCE-CAMPO",
+  "n": 1
+ },
+ "ROTA DELETE /api/v1/users/:userId/permission-grants/:grantId": {
   "classe": "SEM-ALCANCE-CAMPO",
   "n": 1
  },
@@ -455,6 +459,14 @@
   "classe": "LEITURA",
   "n": 1
  },
+ "ROTA GET /api/v1/impound-notifications": {
+  "classe": "LEITURA",
+  "n": 1
+ },
+ "ROTA GET /api/v1/impound-notifications/to-notify": {
+  "classe": "LEITURA",
+  "n": 1
+ },
  "ROTA GET /api/v1/impound-processes": {
   "classe": "LEITURA",
   "n": 1
@@ -507,6 +519,14 @@
   "classe": "LEITURA",
   "n": 1
  },
+ "ROTA GET /api/v1/impound-processes/:processId/inspection/photos/:photoId/download": {
+  "classe": "LEITURA",
+  "n": 1
+ },
+ "ROTA GET /api/v1/impound-processes/:processId/inspection/photos/history": {
+  "classe": "LEITURA",
+  "n": 1
+ },
  "ROTA GET /api/v1/impound-processes/:processId/notifications": {
   "classe": "LEITURA",
   "n": 1
@@ -520,6 +540,10 @@
   "n": 1
  },
  "ROTA GET /api/v1/impound-processes/:processId/qr-label": {
+  "classe": "LEITURA",
+  "n": 1
+ },
+ "ROTA GET /api/v1/impound-processes/:processId/received-documents": {
   "classe": "LEITURA",
   "n": 1
  },
@@ -568,6 +592,26 @@
   "n": 1
  },
  "ROTA GET /api/v1/jurisdiction-profiles/:profileId": {
+  "classe": "LEITURA",
+  "n": 1
+ },
+ "ROTA GET /api/v1/legacy-archive/export": {
+  "classe": "LEITURA",
+  "n": 1
+ },
+ "ROTA GET /api/v1/legacy-archive/records": {
+  "classe": "LEITURA",
+  "n": 1
+ },
+ "ROTA GET /api/v1/legacy-archive/records/:recordId": {
+  "classe": "LEITURA",
+  "n": 1
+ },
+ "ROTA GET /api/v1/legacy-archive/records/:recordId/attachments": {
+  "classe": "LEITURA",
+  "n": 1
+ },
+ "ROTA GET /api/v1/legacy-archive/records/:recordId/attachments/:attachmentId/file": {
   "classe": "LEITURA",
   "n": 1
  },
@@ -859,6 +903,18 @@
   "classe": "LEITURA",
   "n": 1
  },
+ "ROTA GET /api/v1/price-tables/yard-sheets": {
+  "classe": "LEITURA",
+  "n": 1
+ },
+ "ROTA GET /api/v1/price-tables/yard-sheets/:sheetId": {
+  "classe": "LEITURA",
+  "n": 1
+ },
+ "ROTA GET /api/v1/price-tables/yard-sheets/:sheetId/items": {
+  "classe": "LEITURA",
+  "n": 1
+ },
  "ROTA GET /api/v1/professional-statements": {
   "classe": "LEITURA",
   "n": 1
@@ -1003,11 +1059,23 @@
   "classe": "LEITURA",
   "n": 1
  },
+ "ROTA GET /api/v1/users/:userId/permission-grants": {
+  "classe": "LEITURA",
+  "n": 1
+ },
  "ROTA GET /api/v1/vehicle-identities": {
   "classe": "LEITURA",
   "n": 1
  },
  "ROTA GET /api/v1/vehicle-identities/:identityId": {
+  "classe": "LEITURA",
+  "n": 1
+ },
+ "ROTA GET /api/v1/vehicle-types": {
+  "classe": "LEITURA",
+  "n": 1
+ },
+ "ROTA GET /api/v1/vehicle-types/:vehicleTypeId": {
   "classe": "LEITURA",
   "n": 1
  },
@@ -1215,6 +1283,10 @@
   "classe": "SEM-ALCANCE-CAMPO",
   "n": 1
  },
+ "ROTA PATCH /api/v1/price-tables/yard-sheet-items/:itemId": {
+  "classe": "SEM-ALCANCE-CAMPO",
+  "n": 1
+ },
  "ROTA PATCH /api/v1/professional-statements/:groupId": {
   "classe": "SEM-ALCANCE-CAMPO",
   "n": 1
@@ -1263,6 +1335,10 @@
   "classe": "SEM-ALCANCE-CAMPO",
   "n": 1
  },
+ "ROTA PATCH /api/v1/vehicle-types/:vehicleTypeId": {
+  "classe": "SEM-ALCANCE-CAMPO",
+  "n": 1
+ },
  "ROTA PATCH /api/v1/vehicles/:vehicleId": {
   "classe": "SEM-ALCANCE-CAMPO",
   "n": 1
@@ -1308,6 +1384,10 @@
   "n": 1
  },
  "ROTA POST /api/v1/approvals/:approvalId/reject": {
+  "classe": "SEM-ALCANCE-CAMPO",
+  "n": 1
+ },
+ "ROTA POST /api/v1/approvals/legacy-archive-exports": {
   "classe": "SEM-ALCANCE-CAMPO",
   "n": 1
  },
@@ -1587,6 +1667,10 @@
   "classe": "SEM-ALCANCE-CAMPO",
   "n": 1
  },
+ "ROTA POST /api/v1/impound-processes/:processId/inspection/photos/:photoId/invalidate": {
+  "classe": "SEM-ALCANCE-CAMPO",
+  "n": 1
+ },
  "ROTA POST /api/v1/impound-processes/:processId/link-checklist-run": {
   "classe": "SEM-ALCANCE-CAMPO",
   "n": 1
@@ -1600,6 +1684,14 @@
   "n": 1
  },
  "ROTA POST /api/v1/impound-processes/:processId/online-payment": {
+  "classe": "SEM-ALCANCE-CAMPO",
+  "n": 1
+ },
+ "ROTA POST /api/v1/impound-processes/:processId/received-documents": {
+  "classe": "SEM-ALCANCE-CAMPO",
+  "n": 1
+ },
+ "ROTA POST /api/v1/impound-processes/:processId/received-documents/:documentId/void": {
   "classe": "SEM-ALCANCE-CAMPO",
   "n": 1
  },
@@ -1887,6 +1979,14 @@
   "classe": "SEM-ALCANCE-CAMPO",
   "n": 1
  },
+ "ROTA POST /api/v1/price-tables/yard-sheets": {
+  "classe": "SEM-ALCANCE-CAMPO",
+  "n": 1
+ },
+ "ROTA POST /api/v1/price-tables/yard-sheets/:sheetId/items": {
+  "classe": "SEM-ALCANCE-CAMPO",
+  "n": 1
+ },
  "ROTA POST /api/v1/professional-statements": {
   "classe": "SEM-ALCANCE-CAMPO",
   "n": 1
@@ -1955,6 +2055,10 @@
   "classe": "SEM-ALCANCE-CAMPO",
   "n": 1
  },
+ "ROTA POST /api/v1/users/:userId/permission-grants": {
+  "classe": "SEM-ALCANCE-CAMPO",
+  "n": 1
+ },
  "ROTA POST /api/v1/users/access-grants": {
   "classe": "SEM-ALCANCE-CAMPO",
   "n": 1
@@ -1968,6 +2072,10 @@
   "n": 1
  },
  "ROTA POST /api/v1/vehicle-identities/:targetId/merge": {
+  "classe": "SEM-ALCANCE-CAMPO",
+  "n": 1
+ },
+ "ROTA POST /api/v1/vehicle-types": {
   "classe": "SEM-ALCANCE-CAMPO",
   "n": 1
  },
@@ -2073,7 +2181,7 @@
  },
  "ROTEADOR /api/v1": {
   "classe": "ROTEADOR",
-  "n": 62
+  "n": 64
  },
  "ROTEADOR /api/v1/audit-events": {
   "classe": "ROTEADOR",

@@ -7,6 +7,7 @@ import type {
   GrantedUserAccess,
   GrantUserAccessInput,
   ListTenantOptions,
+  LegacyUserSummary,
   LoginCandidate,
   Tenant,
   TenantMembership,
@@ -51,6 +52,10 @@ export class MemoryCoreSaasAdapter implements ICoreSaasService {
 
   async listUsersForTenant(tenantId: string): Promise<User[]> {
     return this.registry.listUsersForTenant(tenantId);
+  }
+
+  async listLegacyUserSummariesForTenant(_tenantId: string): Promise<LegacyUserSummary[]> {
+    return [];
   }
 
   async getUserForTenant(userId: string, tenantId: string): Promise<User> {

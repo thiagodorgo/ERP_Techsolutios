@@ -10,6 +10,8 @@ import {
   LEGACY_DICTIONARY_EXPECTED_COUNTS,
   LEGACY_DICTIONARY_EXPECTED_TOTAL,
   LEGACY_DICTIONARY_NAMES,
+  normalizeLegacySourceKey,
+  persistLegacyDictionaryCatalog,
   resolveLegacyDictionaryCode,
   type LegacyDictionaryName,
   type LegacyDictionaryRow,
@@ -77,6 +79,40 @@ test("B-LEG-M14-04 D4: uma versão compilada é imutável e duplicata de código
   assert.equal(Object.isFrozen(dictionary.rows[0]), true);
   const duplicate = source.map((row, index) => (index === 1 ? { ...row, sourceCode: source[0]!.sourceCode } : row));
   assert.throws(() => compileLegacyDictionary("tipo_veiculo_fipe", "v1", duplicate), /duplicate_code/);
+});
+
+test("B-LEG-M14-04 D5: o catálogo persistível contém as 128 traduções com versão e chave auxiliar", async () => {
+  const dictionaries = LEGACY_DICTIONARY_NAMES.map((name) =>
+    compileLegacyDictionary(name, "study@2026-11-18.v1", rows(name)),
+  );
+  const written: Array<{
+    dictionary: LegacyDictionaryName;
+    dictionaryVersion: string;
+    sourceCode: string;
+    sourceKeyNormalized: string;
+  }> = [];
+
+  await persistLegacyDictionaryCatalog(dictionaries, {
+    persistDictionaryEntry: async (entry) => {
+      written.push(entry);
+    },
+  });
+
+  assert.equal(written.length, 128);
+  assert.deepEqual(
+    Object.fromEntries(
+      LEGACY_DICTIONARY_NAMES.map((name) => [name, written.filter((entry) => entry.dictionary === name).length]),
+    ),
+    LEGACY_DICTIONARY_EXPECTED_COUNTS,
+  );
+  assert.ok(written.every((entry) => entry.dictionaryVersion === "study@2026-11-18.v1"));
+  assert.ok(written.every((entry) => entry.sourceKeyNormalized === normalizeLegacySourceKey(entry.sourceCode)));
+});
+
+test("B-LEG-M14-04 D6: normalização auxilia busca sem substituir a chave original", () => {
+  assert.equal(normalizeLegacySourceKey("  0005  "), "5");
+  assert.equal(normalizeLegacySourceKey(" código   antigo "), "CÓDIGO ANTIGO");
+  assert.equal(normalizeLegacySourceKey("00A5"), "00A5");
 });
 
 test("B-LEG-M14-04 C1: as regras compiladas correspondem exatamente às 44 colunas do inventário", () => {

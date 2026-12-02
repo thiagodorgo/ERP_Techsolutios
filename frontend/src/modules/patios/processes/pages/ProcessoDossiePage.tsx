@@ -11,6 +11,7 @@ import { LancamentoChargeModal } from "../../charges/components/LancamentoCharge
 import { useStatement } from "../../charges/useStatement";
 import { LiberacaoPanel } from "../../release/components/LiberacaoPanel";
 import { LiquidacaoPanel } from "../../settlement/components/LiquidacaoPanel";
+import { ReceivedDocumentsSection } from "../../notifications/components/ReceivedDocumentsSection";
 import { ChecklistRunsPanel } from "../components/ChecklistRunsPanel";
 import { CustodyHistoryPanel } from "../components/CustodyHistoryPanel";
 import { IntegritySeal } from "../components/IntegritySeal";
@@ -38,6 +39,7 @@ export function ProcessoDossiePage() {
   const canTransition = can("impound:transition");
   const canCreateCharge = can("charging:create");
   const canReadChecklist = can("checklist_runs:read");
+  const canNotify = can("impound:notify");
 
   // Ω-VID PR-07 — mesma lógica de fetch agora no hook COMPARTILHADO useProcessDossie (reusado pelo VehicleDossieModal).
   // Comportamento da página inalterado (mesmas chamadas/ordem/auto-refresh); a página segue como deep-link/fallback.
@@ -134,8 +136,12 @@ export function ProcessoDossiePage() {
           <CustodyHistoryPanel items={historyItems} loading={historyLoading} error={historyError} onRetry={() => void reloadHistory()} />
 
           <Card title="Vistoria de recepção">
-            <InspectionSection view={inspection} />
+            <InspectionSection view={inspection} context={context} />
           </Card>
+
+          {/* B-LEG-M01-08 — Ofícios recebidos (data, descrição, prazo de resposta e arquivo). Ler: impound:read;
+              registrar/anular/anexar: impound:notify (o backend é a autoridade). Anular nunca apaga. */}
+          <ReceivedDocumentsSection processId={process.id} context={context} canNotify={canNotify} />
 
           {/* P-DOSSIE-PAGE-TABS — Checklist do Guincho (PR-08): só para quem tem checklist_runs:read (gate duplo). */}
           {canReadChecklist ? (

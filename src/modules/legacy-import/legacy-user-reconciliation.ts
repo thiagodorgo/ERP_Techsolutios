@@ -38,6 +38,7 @@ export type LegacyUserDecision = {
   readonly nextAction: string;
   readonly cutoffAt: Date;
   readonly lastActivityAt: Date | null;
+  readonly activitySourceRef: string | null;
   readonly organizationMappingVersion: string | null;
   readonly historicalPayload: Readonly<Record<string, LegacyArchiveJsonValue>>;
 };
@@ -64,7 +65,13 @@ export function reconcileLegacyUser(row: LegacyUserRow, context: LegacyUserConte
   const normalizedEmail = normalizeEmail(row.us_email);
   const cutoffAt = subtractCalendarMonths(context.cutoverAt, context.businessTimeZone, 6);
   const activity = context.activityEvidence;
-  const recent = Boolean(activity?.unambiguous && activity.occurredAt >= cutoffAt && activity.occurredAt <= context.cutoverAt);
+  const activitySourceRef = activity?.unambiguous ? optionalString(activity.sourceRef) : null;
+  const recent = Boolean(
+    activity?.unambiguous
+      && activitySourceRef
+      && activity.occurredAt >= cutoffAt
+      && activity.occurredAt <= context.cutoverAt,
+  );
   const authority = isMarked(row.us_autoridade) || isMarked(row.us_id_s2p);
   const organizationMappingApproved = Boolean(
     context.organizationMapping?.approvedByRole === "group_admin"
@@ -77,13 +84,17 @@ export function reconcileLegacyUser(row: LegacyUserRow, context: LegacyUserConte
     name,
     normalizedEmail,
     cutoffAt,
-    lastActivityAt: activity?.unambiguous ? activity.occurredAt : null,
+    lastActivityAt: activity?.unambiguous && activitySourceRef ? activity.occurredAt : null,
+    activitySourceRef,
     organizationMappingVersion: organizationVersion,
     historicalPayload: toHistoricalPayload(row),
   } as const;
 
   if (!name || !normalizedEmail || context.duplicateNormalizedEmail) {
     return decision(base, "identity_pending", !name ? "name_missing" : !normalizedEmail ? "email_invalid" : "email_duplicated", "review_identity");
+  }
+  if (activity?.unambiguous && !activitySourceRef) {
+    return decision(base, "identity_pending", "activity_evidence_not_auditable", "review_identity");
   }
   if (!organizationMappingApproved) {
     return decision(base, "scope_pending", "organization_mapping_unresolved", "approve_organization_mapping");

@@ -35,10 +35,23 @@ export const PERMISSION_CATALOG = [
   "platform:modules:manage",
   "platform:users:create_admin",
   "platform:health:read",
+  // B-LEG-M14-03 — arquivo consultável do sistema antigo. As chaves futuras de importação/promoção
+  // só entram quando suas funções existirem; estas sete correspondem ao leitor entregue agora.
+  "legacy_archive:read",
+  "legacy_archive:read_financial",
+  "legacy_archive:export",
+  "legacy_archive:read_yard",
+  "legacy_archive:read_people",
+  "legacy_archive:read_access_log",
+  "legacy_archive:read_media",
   // B-LEG-M14-04 — consulta tenant-scoped de lote/mapa no console da plataforma. O prefixo
   // mantém a chave fora de todos os papéis de organização; só os dois perfis de plataforma
   // recebem o catálogo integral, e o banco persiste a concessão de super_admin na migração.
   "platform:legacy-import:read",
+  // B-LEG-M14-05 — ato mutável da plataforma; nunca herdado por papel de organização.
+  "platform:legacy-import:run",
+  // B-LEG-M11-02 Q11/Q12 — resumo histórico em Usuários. A rota continua exigindo users.read e só
+  // inclui contas históricas quando legacy_archive:read_people (declarada acima pelo B-LEG-M14-03) também está presente.
   "tenant.manage",
   "users.manage",
   "users.read",
@@ -83,6 +96,8 @@ export const PERMISSION_CATALOG = [
   "suppliers:read",
   "operator_profiles:read",
   "tags:read",
+  "vehicle_types:read",
+  "vehicle_types:manage",
   "pois:read",
   "tariffs:read",
   // Ω5P PR-01 (D-Ω5P-YARD-03) — Pátios/áreas/vagas (cadastro físico do local de guarda). Distribuição espelha
@@ -313,7 +328,11 @@ export const PERMISSION_CATALOG = [
   // administrativo" sendo ato mais sensível que o próprio merge (vehicle_identity:merge, que tenant_admin/
   // manager também têm).
   "platform:vehicle-identity-unmerge:manage",
-  ...LEGACY_ACCESS_PERMISSION_KEYS,
+  // M14-03 já publicou as duas chaves de leitura do arquivo histórico acima. M11-03
+  // reaproveita essas mesmas chaves e acrescenta somente o restante do catálogo, sem duplicá-las.
+  ...LEGACY_ACCESS_PERMISSION_KEYS.filter(
+    (permission) => permission !== "legacy_archive:read" && permission !== "legacy_archive:read_financial",
+  ),
 ] as const;
 
 export type Permission = (typeof PERMISSION_CATALOG)[number];
@@ -479,6 +498,10 @@ export const ROLE_PERMISSIONS = {
   super_admin: PERMISSION_CATALOG,
   tenant_admin: TENANT_ADMIN_PERMISSIONS,
   manager: [
+    "legacy_archive:read",
+    "legacy_archive:read_financial",
+    "legacy_archive:read_yard",
+    "legacy_archive:read_media",
     // B-ASS-04 — RBAC_MATRIX.md:50 (Billing: manager = read).
     "billing:read",
     "dashboard:read",
@@ -524,6 +547,7 @@ export const ROLE_PERMISSIONS = {
     "suppliers:read",
     "operator_profiles:read",
     "tags:read",
+    "vehicle_types:read",
     "pois:read",
     "tariffs:read",
     "yard:read",
@@ -571,6 +595,7 @@ export const ROLE_PERMISSIONS = {
     "suppliers:update",
     "operator_profiles:update",
     "tags:update",
+    "vehicle_types:manage",
     "pois:update",
     "tariffs:update",
     "yard:update",
@@ -665,6 +690,7 @@ export const ROLE_PERMISSIONS = {
     "suppliers:read",
     "operator_profiles:read",
     "tags:read",
+    "vehicle_types:read",
     "pois:read",
     "tariffs:read",
     "yard:read",
@@ -711,6 +737,7 @@ export const ROLE_PERMISSIONS = {
     "suppliers:read",
     "operator_profiles:read",
     "tags:read",
+    "vehicle_types:read",
     "pois:read",
     "tariffs:read",
     "yard:read",
@@ -761,6 +788,7 @@ export const ROLE_PERMISSIONS = {
     "suppliers:read",
     "operator_profiles:read",
     "tags:read",
+    "vehicle_types:read",
     "pois:read",
     "tariffs:read",
     "yard:read",
@@ -800,6 +828,9 @@ export const ROLE_PERMISSIONS = {
   ],
   platform_admin: PERMISSION_CATALOG,
   operator: [
+    "legacy_archive:read",
+    "legacy_archive:read_yard",
+    "legacy_archive:read_media",
     "dashboard:read",
     "os.manage",
     "os.read",
@@ -817,6 +848,7 @@ export const ROLE_PERMISSIONS = {
     "suppliers:read",
     "operator_profiles:read",
     "tags:read",
+    "vehicle_types:read",
     "pois:read",
     "tariffs:read",
     "yard:read",
@@ -882,6 +914,11 @@ export const ROLE_PERMISSIONS = {
     "checklist_runs:complete",
   ],
   finance: [
+    "legacy_archive:read",
+    "legacy_archive:read_financial",
+    "legacy_archive:export",
+    "legacy_archive:read_yard",
+    "legacy_archive:read_media",
     // B-ASS-04 — RBAC_MATRIX.md:50 (Billing: finance = full; a escrita é da plataforma, então aqui é leitura).
     "billing:read",
     "finance.manage",
@@ -1000,6 +1037,7 @@ export const ROLE_PERMISSIONS = {
     "suppliers:read",
     "operator_profiles:read",
     "tags:read",
+    "vehicle_types:read",
     "pois:read",
     "tariffs:read",
     "yard:read",
@@ -1043,6 +1081,12 @@ export const ROLE_PERMISSIONS = {
     "checklist_runs:acknowledge",
   ],
   auditor: [
+    "legacy_archive:read",
+    "legacy_archive:read_financial",
+    "legacy_archive:read_yard",
+    "legacy_archive:read_people",
+    "legacy_archive:read_access_log",
+    "legacy_archive:read_media",
     // B-ASS-04 — RBAC_MATRIX.md:50 (Billing: auditor = read).
     "billing:read",
     "dashboard:read",
@@ -1067,6 +1111,7 @@ export const ROLE_PERMISSIONS = {
     "suppliers:read",
     "operator_profiles:read",
     "tags:read",
+    "vehicle_types:read",
     "pois:read",
     "tariffs:read",
     "yard:read",

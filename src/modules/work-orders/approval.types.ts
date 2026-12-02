@@ -4,6 +4,7 @@ export const APPROVAL_ENTITY_TYPES = [
   "work_order",
   "checklist_run",
   "evidence",
+  "legacy_archive_export",
 ] as const;
 
 export const APPROVAL_STATUSES = [

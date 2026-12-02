@@ -92,6 +92,7 @@ if (!connectionString) {
 
   test("B-LEG-M14-02 M3: falha depois de qualquer prefixo reverte as três tabelas sem resíduo", async () => {
     assert.ok(db, "depende do deploy de M2");
+    await db.$executeRawUnsafe('DROP TABLE "legacy_user_reconciliations"');
     await db.$executeRawUnsafe('DROP TABLE "historical_links", "historical_attachments", "historical_records"');
     assert.deepEqual(await catalog(db), []);
 

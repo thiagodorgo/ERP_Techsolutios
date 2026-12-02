@@ -62,6 +62,31 @@ export class InMemoryYardRepository implements YardRepository {
       capacityHint: input.capacityHint,
       timezone: input.timezone,
       active: input.active ?? true,
+      policeStationId: input.policeStationId,
+      financialAccountId: input.financialAccountId,
+      document: input.document,
+      legalName: input.legalName,
+      tradeName: input.tradeName,
+      cityIbgeCode: input.cityIbgeCode,
+      street: input.street,
+      addressNumber: input.addressNumber,
+      addressComplement: input.addressComplement,
+      addressNeighborhood: input.addressNeighborhood,
+      addressCity: input.addressCity,
+      addressState: input.addressState,
+      zipCode: input.zipCode,
+      phone: input.phone,
+      email: input.email,
+      managerName: input.managerName,
+      managerDocument: input.managerDocument,
+      bankCode: input.bankCode,
+      bankAgency: input.bankAgency,
+      bankAgencyDigit: input.bankAgencyDigit,
+      bankAccount: input.bankAccount,
+      bankAccountDigit: input.bankAccountDigit,
+      bankAccountType: input.bankAccountType,
+      latitude: input.latitude,
+      longitude: input.longitude,
       createdBy: input.createdBy,
       updatedBy: input.updatedBy,
       createdAt: now,
@@ -83,6 +108,7 @@ export class InMemoryYardRepository implements YardRepository {
           (yard.branchId !== undefined && input.allowedBranchIds.includes(yard.branchId)),
       )
       .filter((yard) => input.active === undefined || yard.active === input.active)
+      .filter((yard) => input.missingFiscal !== true || isYardMissingFiscal(yard))
       .filter((yard) => matchesYardSearch(yard, input.search))
       .sort((left, right) => right.createdAt.getTime() - left.createdAt.getTime());
 
@@ -111,6 +137,31 @@ export class InMemoryYardRepository implements YardRepository {
       capacityHint: input.capacityHint === undefined ? current.capacityHint : input.capacityHint ?? undefined,
       timezone: input.timezone ?? current.timezone,
       active: input.active ?? current.active,
+      policeStationId: keepOrClear(input.policeStationId, current.policeStationId),
+      financialAccountId: keepOrClear(input.financialAccountId, current.financialAccountId),
+      document: keepOrClear(input.document, current.document),
+      legalName: keepOrClear(input.legalName, current.legalName),
+      tradeName: keepOrClear(input.tradeName, current.tradeName),
+      cityIbgeCode: keepOrClear(input.cityIbgeCode, current.cityIbgeCode),
+      street: keepOrClear(input.street, current.street),
+      addressNumber: keepOrClear(input.addressNumber, current.addressNumber),
+      addressComplement: keepOrClear(input.addressComplement, current.addressComplement),
+      addressNeighborhood: keepOrClear(input.addressNeighborhood, current.addressNeighborhood),
+      addressCity: keepOrClear(input.addressCity, current.addressCity),
+      addressState: keepOrClear(input.addressState, current.addressState),
+      zipCode: keepOrClear(input.zipCode, current.zipCode),
+      phone: keepOrClear(input.phone, current.phone),
+      email: keepOrClear(input.email, current.email),
+      managerName: keepOrClear(input.managerName, current.managerName),
+      managerDocument: keepOrClear(input.managerDocument, current.managerDocument),
+      bankCode: keepOrClear(input.bankCode, current.bankCode),
+      bankAgency: keepOrClear(input.bankAgency, current.bankAgency),
+      bankAgencyDigit: keepOrClear(input.bankAgencyDigit, current.bankAgencyDigit),
+      bankAccount: keepOrClear(input.bankAccount, current.bankAccount),
+      bankAccountDigit: keepOrClear(input.bankAccountDigit, current.bankAccountDigit),
+      bankAccountType: keepOrClear(input.bankAccountType, current.bankAccountType),
+      latitude: keepOrClear(input.latitude, current.latitude),
+      longitude: keepOrClear(input.longitude, current.longitude),
       updatedBy: input.updatedBy ?? current.updatedBy,
       updatedAt: new Date(),
     };
@@ -380,4 +431,14 @@ function matchesYardSearch(yard: Yard, search: string | undefined): boolean {
   if (!search) return true;
   const normalized = search.toLowerCase();
   return [yard.name, yard.address].some((value) => value.toLowerCase().includes(normalized));
+}
+
+function keepOrClear<T>(value: T | null | undefined, current: T | undefined): T | undefined {
+  return value === undefined ? current : value ?? undefined;
+}
+
+// B-LEG-M01-10 — "Pátios sem dado fiscal": sem CNPJ/CPF, sem código IBGE de município ou sem dados bancários
+// (o que falta para emitir nota e receber repasse). Paridade com o bloco clicável da tela do plano.
+function isYardMissingFiscal(yard: Yard): boolean {
+  return !yard.document || !yard.cityIbgeCode || !yard.bankCode || !yard.bankAgency || !yard.bankAccount;
 }

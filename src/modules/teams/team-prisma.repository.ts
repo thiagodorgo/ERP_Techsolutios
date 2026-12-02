@@ -8,6 +8,7 @@ import type {
   ListTeamsResult,
   Team,
   TeamMember,
+  TeamType,
   UpdateTeamInput,
 } from "./team.types.js";
 import { TeamError } from "./team.types.js";
@@ -19,6 +20,7 @@ type TeamScalarRecord = {
   readonly id: string;
   readonly tenant_id: string;
   readonly name: string;
+  readonly type: string;
   readonly leader_user_id: string | null;
   readonly status: string;
   readonly notes: string | null;
@@ -50,6 +52,7 @@ export class PrismaTeamRepository implements TeamRepository {
         data: {
           tenant_id: input.tenantId,
           name: input.name,
+          type: input.type ?? "operational",
           leader_user_id: input.leaderUserId ?? null,
           status: input.status || "active",
           notes: input.notes ?? null,
@@ -108,6 +111,7 @@ export class PrismaTeamRepository implements TeamRepository {
         where: { tenant_id: input.tenantId, id: input.teamId },
         data: compactRecord({
           name: input.name,
+          type: input.type,
           leader_user_id: nullable(input.leaderUserId),
           status: input.status,
           notes: nullable(input.notes),
@@ -213,6 +217,7 @@ function mapTeamRecord(record: TeamScalarRecord, memberCount: number, members?: 
     id: record.id,
     tenantId: record.tenant_id,
     name: record.name,
+    type: (record.type === "administrative" ? "administrative" : "operational") as TeamType,
     leaderUserId: record.leader_user_id ?? undefined,
     status: record.status,
     notes: record.notes ?? undefined,

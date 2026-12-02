@@ -26,7 +26,7 @@ test("B-LEG-M11-02 G1: a migração tem BEGIN/COMMIT e corpo multipasso", () => 
   const executable = sql.split("\n").filter((line) => line.trim() && !line.trimStart().startsWith("--"));
   assert.equal(executable[0]?.trim(), "BEGIN;");
   assert.equal(executable.at(-1)?.trim(), "COMMIT;");
-  assert.equal(bodyStatements().length, 14);
+  assert.equal(bodyStatements().length, 16);
 });
 
 if (!connectionString) {
