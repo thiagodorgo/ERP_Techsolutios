@@ -15,7 +15,13 @@ import {
   ROLE_PERMISSIONS,
   TENANT_ASSIGNABLE_ROLES,
 } from "../src/modules/core-saas/permissions/catalog.js";
-import { evaluateRlsCensus, type RlsCatalogRow, type TenantModel } from "./helpers/census-db.js";
+import {
+  evaluateRlsCensus,
+  forbiddenRuntimeGrants,
+  missingDmlPrivileges,
+  type RlsCatalogRow,
+  type TenantModel,
+} from "./helpers/census-db.js";
 
 test("RBAC: catálogo igual ao contrato aprovado, por identidade, ordem e grants", () => {
   const expected = buildRbacContract(contractPaths.rbacBase, contractPaths.rbacChanges);
@@ -48,6 +54,31 @@ test("censo RLS: troca de identidade com mesma cardinalidade não passa", () => 
   const census = evaluateRlsCensus(models, rows, new Set(), new Set());
   assert.deepEqual(census.missing, ["expected"]);
   assert.deepEqual(census.unknownTenantRequired, ["replacement"]);
+});
+
+test("runtime DML: quatro privilégios por relação identificam INSERT ausente", () => {
+  assert.deepEqual(
+    missingDmlPrivileges([
+      { relation: "public.example", privilege: "SELECT", granted: true },
+      { relation: "public.example", privilege: "INSERT", granted: false },
+    ]),
+    ["public.example/INSERT"],
+  );
+});
+
+test("runtime DML: nenhuma concessão fora do domínio identifica schema, TRUNCATE e GRANT OPTION", () => {
+  assert.deepEqual(
+    forbiddenRuntimeGrants([
+      { table_schema: "outside", table_name: "sentinel", privilege_type: "SELECT", is_grantable: "NO" },
+      { table_schema: "public", table_name: "example", privilege_type: "TRUNCATE", is_grantable: "NO" },
+      { table_schema: "public", table_name: "example", privilege_type: "SELECT", is_grantable: "YES" },
+    ]),
+    [
+      "outside.sentinel/SELECT/grantable=NO",
+      "public.example/SELECT/grantable=YES",
+      "public.example/TRUNCATE/grantable=NO",
+    ],
+  );
 });
 
 test("contratos: IDs duplicados e alterações incompatíveis falham antes do produto", () => {

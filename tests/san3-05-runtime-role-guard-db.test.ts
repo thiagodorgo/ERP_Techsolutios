@@ -21,6 +21,7 @@ import {
   RUNTIME_ROLE_GUARD_SQL,
   RuntimeRoleGuardError,
 } from "../src/database/runtime-role.js";
+import { forbiddenRuntimeGrants, missingDmlPrivileges } from "./helpers/census-db.js";
 import {
   dropEphemeralRoleResilient,
   withRoleCatalogLock,
@@ -1062,7 +1063,7 @@ test(
            CROSS JOIN unnest(ARRAY['SELECT','INSERT','UPDATE','DELETE']) AS privilege
            ORDER BY relation, privilege`);
         assert.deepEqual(
-          dmlRows.filter(({ granted }) => !granted).map(({ relation, privilege }) => `${relation}/${privilege}`),
+          missingDmlPrivileges(dmlRows),
           [],
           "runtime DML: quatro privilégios por relação, sem aceitar ANY da lista",
         );
@@ -1075,7 +1076,7 @@ test(
              AND (table_schema <> 'public' OR privilege_type = 'TRUNCATE' OR is_grantable = 'YES')
            ORDER BY table_schema, table_name, privilege_type`);
         assert.deepEqual(
-          forbiddenGrants,
+          forbiddenRuntimeGrants(forbiddenGrants),
           [],
           "runtime DML: nenhuma concessão fora de public, TRUNCATE ou GRANT OPTION",
         );

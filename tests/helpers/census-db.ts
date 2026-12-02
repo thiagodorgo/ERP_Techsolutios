@@ -22,6 +22,27 @@ export type RlsCensus = {
   unknownExceptions: string[];
 };
 
+export type DmlGrantRow = { relation: string; privilege: string; granted: boolean };
+export type ForbiddenGrantRow = { table_schema: string; table_name: string; privilege_type: string; is_grantable: string };
+
+export function missingDmlPrivileges(rows: readonly DmlGrantRow[]): string[] {
+  return rows
+    .filter(({ granted }) => !granted)
+    .map(({ relation, privilege }) => `${relation}/${privilege}`)
+    .sort();
+}
+
+export function forbiddenRuntimeGrants(rows: readonly ForbiddenGrantRow[]): string[] {
+  return rows
+    .filter(({ table_schema, privilege_type, is_grantable }) =>
+      table_schema !== "public" || privilege_type === "TRUNCATE" || is_grantable === "YES",
+    )
+    .map(({ table_schema, table_name, privilege_type, is_grantable }) =>
+      `${table_schema}.${table_name}/${privilege_type}/grantable=${is_grantable}`,
+    )
+    .sort();
+}
+
 export function evaluateRlsCensus(
   models: readonly TenantModel[],
   rows: readonly RlsCatalogRow[],
