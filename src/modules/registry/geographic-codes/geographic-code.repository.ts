@@ -11,6 +11,7 @@ import { GeographicCodeError } from "./geographic-code.types.js";
 
 export interface GeographicCodeRepository {
   create(input: CreateGeographicCodeInput): Promise<GeographicCode>;
+  createBatch(inputs: readonly CreateGeographicCodeInput[]): Promise<readonly GeographicCode[]>;
   list(input: ListGeographicCodeInput): Promise<ListGeographicCodeResult>;
   findById(tenantId: string, codeId: string): Promise<GeographicCode | undefined>;
   update(input: UpdateGeographicCodeInput): Promise<GeographicCode | undefined>;
@@ -39,6 +40,31 @@ export class InMemoryGeographicCodeRepository implements GeographicCodeRepositor
     };
     this.codes.set(code.id, code);
     return code;
+  }
+
+  async createBatch(inputs: readonly CreateGeographicCodeInput[]): Promise<readonly GeographicCode[]> {
+    const staged = new Map(this.codes);
+    const created = inputs.map((input) => {
+      this.assertUnique(input.tenantId, input.kind, input.code, input.version, staged);
+      const now = new Date();
+      const code: GeographicCode = {
+        id: randomUUID(),
+        tenantId: input.tenantId,
+        kind: input.kind,
+        code: input.code,
+        name: input.name,
+        uf: input.uf,
+        version: input.version,
+        isAttended: input.isAttended ?? true,
+        createdAt: now,
+        updatedAt: now,
+      };
+      staged.set(code.id, code);
+      return code;
+    });
+    this.codes.clear();
+    for (const [id, code] of staged) this.codes.set(id, code);
+    return created;
   }
 
   async list(input: ListGeographicCodeInput): Promise<ListGeographicCodeResult> {
@@ -82,8 +108,14 @@ export class InMemoryGeographicCodeRepository implements GeographicCodeRepositor
     this.codes.clear();
   }
 
-  private assertUnique(tenantId: string | null, kind: string, code: string, version: string): void {
-    const duplicate = [...this.codes.values()].some(
+  private assertUnique(
+    tenantId: string | null,
+    kind: string,
+    code: string,
+    version: string,
+    source: ReadonlyMap<string, GeographicCode> = this.codes,
+  ): void {
+    const duplicate = [...source.values()].some(
       (entry) =>
         entry.kind === kind &&
         entry.code === code &&

@@ -38,6 +38,29 @@ export class PrismaGeographicCodeRepository implements GeographicCodeRepository 
     }
   }
 
+  async createBatch(inputs: readonly CreateGeographicCodeInput[]): Promise<readonly GeographicCode[]> {
+    if (inputs.length === 0) return [];
+    try {
+      const codes = await this.client.geographicCode.createManyAndReturn({
+        data: inputs.map((input) => ({
+          tenant_id: input.tenantId,
+          kind: input.kind,
+          code: input.code,
+          name: input.name,
+          uf: input.uf ?? null,
+          version: input.version,
+          is_attended: input.isAttended ?? true,
+        })),
+      });
+      return codes.map(mapGeographicCode);
+    } catch (error) {
+      if (isUniqueViolation(error)) {
+        throw new GeographicCodeError(409, "GEO_CONFLICT", "duplicate_code", "A geographic code with this kind/code/version already exists.");
+      }
+      throw error;
+    }
+  }
+
   async list(input: ListGeographicCodeInput): Promise<ListGeographicCodeResult> {
     const where = buildWhere(input);
     const [items, total] = await Promise.all([
@@ -86,6 +109,17 @@ export class RlsPrismaGeographicCodeRepository implements GeographicCodeReposito
     // Inclusive o catálogo global roda sob um contexto de organização autenticado. A política permite
     // tenant_id NULL; a autorização de platform_admin é feita pelo serviço antes desta fronteira.
     return withTenantRls(this.prismaClient, input.rlsTenantId, (tx) => new PrismaGeographicCodeRepository(tx).create(input));
+  }
+
+  createBatch(inputs: readonly CreateGeographicCodeInput[]): Promise<readonly GeographicCode[]> {
+    if (inputs.length === 0) return Promise.resolve([]);
+    const rlsTenantId = inputs[0]!.rlsTenantId;
+    if (inputs.some((input) => input.rlsTenantId !== rlsTenantId)) {
+      return Promise.reject(new Error("Geographic catalog batch requires a single RLS tenant context."));
+    }
+    return withTenantRls(this.prismaClient, rlsTenantId, (tx) =>
+      new PrismaGeographicCodeRepository(tx).createBatch(inputs),
+    );
   }
 
   list(input: ListGeographicCodeInput): Promise<ListGeographicCodeResult> {

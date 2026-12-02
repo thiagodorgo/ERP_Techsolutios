@@ -73,10 +73,10 @@ export class GeographicCodeService {
     assertPlatformCatalogWriter(actor);
     // Carga do catálogo: linhas globais (tenant_id NULL) = catálogo IBGE; atendidas = organização do ator.
     const result = importGeographicCatalog(input);
-    for (const row of result.global) {
-      await this.repository.create({
+    await this.repository.createBatch([
+      ...result.global.map((row) => ({
         rlsTenantId: actor.tenantId,
-        tenantId: null,
+        tenantId: null as string | null,
         kind: row.kind,
         code: parseCode(row.kind, row.code),
         name: row.name,
@@ -85,10 +85,8 @@ export class GeographicCodeService {
         isAttended: row.isAttended,
         createdBy: actor.userId,
         updatedBy: actor.userId,
-      });
-    }
-    for (const row of result.attended) {
-      await this.repository.create({
+      })),
+      ...result.attended.map((row) => ({
         rlsTenantId: actor.tenantId,
         tenantId: actor.tenantId,
         kind: row.kind,
@@ -99,8 +97,8 @@ export class GeographicCodeService {
         isAttended: row.isAttended,
         createdBy: actor.userId,
         updatedBy: actor.userId,
-      });
-    }
+      })),
+    ]);
     return { globalCreated: result.global.length, attendedCreated: result.attended.length, held: result.held };
   }
 

@@ -3,7 +3,6 @@ import type { GeographicCode, ListGeographicCodeResult } from "./geographic-code
 export function toGeographicCodeDto(code: GeographicCode) {
   return {
     id: code.id,
-    tenantId: code.tenantId,
     kind: code.kind,
     code: code.code,
     name: code.name,
@@ -19,7 +18,6 @@ export function toGeographicCodeListDto(result: ListGeographicCodeResult) {
   return {
     items: result.items.map((code) => ({
       id: code.id,
-      tenantId: code.tenantId,
       kind: code.kind,
       code: code.code,
       name: code.name,

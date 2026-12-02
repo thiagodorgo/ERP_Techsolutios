@@ -4,12 +4,23 @@ import test from "node:test";
 
 import { matchMunicipalityByNameAndUf } from "../src/modules/registry/geographic-codes/geographic-code.match.js";
 import {
+  toGeographicCodeDto,
+  toGeographicCodeListDto,
+} from "../src/modules/registry/geographic-codes/geographic-code.dto.js";
+import type { GeographicCodeRepository } from "../src/modules/registry/geographic-codes/geographic-code.repository.js";
+import {
+  GeographicCodeService,
   createMemoryGeographicCodeService,
   resetGeographicCodeRuntimeForTests,
 } from "../src/modules/registry/geographic-codes/geographic-code.service.js";
 import {
   GeographicCodeError,
+  type CreateGeographicCodeInput,
+  type GeographicCode,
   type GeographicCodeActorContext,
+  type ListGeographicCodeInput,
+  type ListGeographicCodeResult,
+  type UpdateGeographicCodeInput,
 } from "../src/modules/registry/geographic-codes/geographic-code.types.js";
 
 function actor(tenantId = randomUUID()): GeographicCodeActorContext {
@@ -175,3 +186,83 @@ test("importCatalog recusa papel de organização mesmo com geographic:manage", 
     (e: unknown) => e instanceof GeographicCodeError && e.statusCode === 403 && e.reason === "platform_role_required",
   );
 });
+
+test("importCatalog é atômico: falha intermediária não deixa prefixo gravado", async () => {
+  const repository = new FailingSecondCreateRepository();
+  const svc = new GeographicCodeService(repository);
+
+  await assert.rejects(() =>
+    svc.importCatalog(platformActor(), {
+      municipalities: [
+        { code: "3550308", name: "São Paulo", uf: "SP" },
+        { code: "3304557", name: "Rio de Janeiro", uf: "RJ" },
+      ],
+      ufs: [],
+      attendedCities: [],
+      attendedUfs: [],
+      version: "2026",
+    }),
+  );
+
+  assert.equal(repository.persisted.length, 0);
+});
+
+test("DTO de código geográfico não expõe tenantId", () => {
+  const code = geographicCodeFixture();
+  assert.equal(Object.hasOwn(toGeographicCodeDto(code), "tenantId"), false);
+});
+
+test("DTO de lista geográfica não expõe tenantId", () => {
+  const code = geographicCodeFixture();
+  const dto = toGeographicCodeListDto({ items: [code], total: 1, limit: 20, offset: 0 });
+  assert.equal(Object.hasOwn(dto.items[0]!, "tenantId"), false);
+});
+
+class FailingSecondCreateRepository implements GeographicCodeRepository {
+  readonly persisted: CreateGeographicCodeInput[] = [];
+  private attempts = 0;
+
+  async create(input: CreateGeographicCodeInput): Promise<GeographicCode> {
+    this.attempts += 1;
+    if (this.attempts === 2) throw new Error("injected second write failure");
+    this.persisted.push(input);
+    return geographicCodeFixture(input);
+  }
+
+  async createBatch(inputs: readonly CreateGeographicCodeInput[]): Promise<readonly GeographicCode[]> {
+    const staged = inputs.map((input, index) => {
+      if (index === 1) throw new Error("injected second write failure");
+      return geographicCodeFixture(input);
+    });
+    this.persisted.push(...inputs);
+    return staged;
+  }
+
+  async list(input: ListGeographicCodeInput): Promise<ListGeographicCodeResult> {
+    return { items: [], total: 0, limit: input.limit, offset: input.offset };
+  }
+
+  async findById(): Promise<GeographicCode | undefined> {
+    return undefined;
+  }
+
+  async update(_input: UpdateGeographicCodeInput): Promise<GeographicCode | undefined> {
+    return undefined;
+  }
+}
+
+function geographicCodeFixture(input?: CreateGeographicCodeInput): GeographicCode {
+  const now = new Date("2026-12-01T00:00:00.000Z");
+  return {
+    id: randomUUID(),
+    tenantId: input?.tenantId ?? randomUUID(),
+    kind: input?.kind ?? "MUNICIPIO",
+    code: input?.code ?? "3550308",
+    name: input?.name ?? "São Paulo",
+    uf: input?.uf ?? "SP",
+    version: input?.version ?? "2026",
+    isAttended: input?.isAttended ?? true,
+    createdAt: now,
+    updatedAt: now,
+  };
+}
