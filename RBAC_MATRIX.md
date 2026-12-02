@@ -199,3 +199,5 @@ bloco não é suprida pela marca e não altera nenhuma célula dos 9 papéis can
 ## Migração M11 — contrato ainda não operacional
 
 O bloco `B-LEG-M11-01` congela o inventário e as propostas de categorias, complementos e permissões em `docs/migracao-legado/m11/contrato.md`. Esse contrato é **não operacional**: não acrescenta papel nem concessão à matriz vigente. As escolhas pendentes continuam abertas e só podem alterar esta matriz nos blocos funcionais posteriores, com autorização aplicada no backend e teste de negação direta da API.
+
+O `B-LEG-M11-02` ativa somente `legacy_archive:read` para `tenant_admin` e `auditor` (além dos administradores de plataforma). Em `GET /api/v1/users`, `users.read` continua sendo a porta da lista operacional; o resumo de contas antigas só é anexado quando o ator também tem `legacy_archive:read`. Os detalhes completos continuam na consulta histórica própria e nenhuma outra permissão proposta pelo M11 é ativada por este bloco.
