@@ -29,6 +29,11 @@ export type RunLegacyImportInput = LegacyImportBatchIdentity & {
     readonly departmentRows: readonly LegacySourceRow[];
     readonly userRows: readonly LegacySourceRow[];
   };
+  /** Linhas do projector M12-04; a carga real só roda na virada. */
+  readonly branchProjection?: {
+    readonly sectorRows: readonly LegacySourceRow[];
+    readonly uopRows: readonly LegacySourceRow[];
+  };
 };
 
 export class LegacyImportBatchRunner {
@@ -84,6 +89,7 @@ export class LegacyImportBatchRunner {
     }
 
     await this.projectDepartmentTeams(input, batch.id);
+    await this.projectBranches(input, batch.id);
 
     return this.repository.resumeBatch(input.tenantId, batch.id, {
       ...input,
@@ -104,6 +110,18 @@ export class LegacyImportBatchRunner {
       actorUserId: input.actorUserId,
       departmentRows: input.departmentProjection.departmentRows,
       userRows: input.departmentProjection.userRows,
+    });
+  }
+
+  private async projectBranches(input: RunLegacyImportInput, importBatchId: string): Promise<void> {
+    if (!this.repository.projectBranches) return;
+    if (!input.branchProjection) return;
+    await this.repository.projectBranches(input.tenantId, {
+      sourceSystem: input.sourceSystem,
+      importBatchId,
+      actorUserId: input.actorUserId,
+      sectorRows: input.branchProjection.sectorRows,
+      uopRows: input.branchProjection.uopRows,
     });
   }
 
