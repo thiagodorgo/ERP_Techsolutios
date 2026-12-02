@@ -19,7 +19,7 @@ test("B-LEG-M14-05 C7: decimal vira centavos exatos sem ponto flutuante", () => 
 test("B-LEG-M14-05: sanitiza credencial/base64, preserva o dia e produz hash determinístico", () => {
   const plan = {
     sourceSystem: "legacy-synthetic",
-    table: "synthetic",
+    table: "bloqueios",
     keyColumns: ["id"],
     businessDateColumn: "date",
     columns: [
@@ -35,37 +35,50 @@ test("B-LEG-M14-05: sanitiza credencial/base64, preserva o dia e produz hash det
   const first = transformLegacyRow(plan, row);
   const second = transformLegacyRow(plan, row);
   assert.equal(first.record.businessDate?.toISOString().slice(0, 10), "2026-01-31");
-  assert.equal(first.record.payload.secret, "credencial removida");
+  assert.equal("secret" in first.record.payload, false, "coluna de credencial não entra no payload (a projeção injeta o literal redigido)");
   assert.deepEqual(first.record.payload.photo, { availability: "pending_ingestion" });
   assert.equal(first.record.payload.amount, "1000");
   assert.equal("empty" in first.record.payload, false);
   assert.deepEqual(first.record.attachments, [{ sourceColumn: "photo", kind: "legacy_base64", status: "pending_ingestion" }]);
   assert.equal(first.record.integritySha256, second.record.integritySha256);
+  assert.equal(first.record.payloadSchemaVersion, "bloqueios@1");
 });
 
-test("B-LEG-M14-06: data impossível é preservada e vai para a área de espera", () => {
+test("B-LEG-M14-05 D-M14-03: data impossível vira data nula, preserva o original e abre pendência", () => {
   const result = transformLegacyRow({
-      sourceSystem: "legacy-synthetic",
-      table: "synthetic",
-      keyColumns: ["id"],
-      businessDateColumn: "date",
-      columns: [column("synthetic.id", "historical_record"), column("synthetic.date", "historical_record")],
-    }, { id: "1", date: "1434-99-99" });
+    sourceSystem: "legacy-synthetic",
+    table: "bloqueios",
+    keyColumns: ["id"],
+    businessDateColumn: "date",
+    columns: [column("bloqueios.id", "historical_record"), column("bloqueios.date", "historical_record")],
+  }, { id: "1", date: "1434-99-99" });
   assert.equal(result.record.businessDate, null);
   assert.equal(result.record.payload.date, "1434-99-99");
   assert.deepEqual(result.issues.map((issue) => issue.issueCode), ["DATE_IMPOSSIBLE"]);
 });
 
+test("B-LEG-M14-05 D-M14-03: data válida não abre pendência", () => {
+  const result = transformLegacyRow({
+    sourceSystem: "legacy-synthetic",
+    table: "bloqueios",
+    keyColumns: ["id"],
+    businessDateColumn: "date",
+    columns: [column("bloqueios.id", "historical_record"), column("bloqueios.date", "historical_record")],
+  }, { id: "1", date: "2026-01-31" });
+  assert.equal(result.record.businessDate?.toISOString().slice(0, 10), "2026-01-31");
+  assert.deepEqual(result.issues, []);
+});
+
 test("B-LEG-M14-06: sinais medidos classificam teste, saída ausente e estado ambíguo", () => {
   const result = transformLegacyRow({
     sourceSystem: "legacy-synthetic",
-    table: "veiculos",
+    table: "bloqueios",
     keyColumns: ["id"],
     columns: [
-      column("veiculos.id", "historical_record"),
-      column("veiculos.status", "historical_record"),
-      column("veiculos.exit", "historical_record"),
-      column("veiculos.kind", "historical_record"),
+      column("bloqueios.id", "historical_record"),
+      column("bloqueios.status", "historical_record"),
+      column("bloqueios.exit", "historical_record"),
+      column("bloqueios.kind", "historical_record"),
     ],
     cleanup: {
       stateColumn: "status",

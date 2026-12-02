@@ -466,6 +466,12 @@ jobs:
           # B-LEG-M03-02 — termos quantitativos do catálogo e modalidade da tarifa: catálogo real,
           # CHECKs, RLS preservado e atomicidade por prefixo da migração aditiva.
           SUITES="$SUITES tests/charge-catalog-terms-migration-drill-db.test.ts"
+          # B-LEG-M02-05 (vfd-013, D-MIG-FOTO-INVALIDA-NAO-APAGA) — a invalidação de foto da vistoria no Postgres
+          # real: a foto não é apagada, sai da contagem da ativação e da galeria, segue no histórico com motivo, autor
+          # e data, a cadeia de hash segue válida e o link de download some; e o drill por prefixo da migração que
+          # acrescenta 'invalidated' à regra attachments_status_check. Medido 3x em cluster descartável (4 casos, 0 pulo).
+          SUITES="$SUITES tests/impound-photo-invalidation-db.test.ts"
+          SUITES="$SUITES tests/impound-photo-invalidation-migration-drill-db.test.ts"
           # B-LEG-M01-02 (conserto do VOLTA do PR #670) — a consulta PRISMA nova de listagem (busca multi-campo,
           # fila, período, paginação e isolamento por tenant) só tinha cobertura em memória. Regra
           # D-DONO-1611-SUITES-REGRA-FIXA: acréscimo no fim da lista.
@@ -476,17 +482,24 @@ jobs:
           SUITES="$SUITES tests/legacy-archive-rls-db.test.ts"
           SUITES="$SUITES tests/legacy-archive-unique-origin.test.ts"
           SUITES="$SUITES tests/legacy-archive-migration-drill-db.test.ts"
+          # B-LEG-M14-03 — expansão da aprovação e grants do leitor; catálogo real no PostgreSQL.
+          SUITES="$SUITES tests/legacy-archive-permissions-migration-drill-db.test.ts"
           # B-LEG-M14-04 — mapa/lote: unique exato + origem 1:N, replay/checkpoint e RLS real
           # sob papel NOSUPERUSER NOBYPASSRLS. A suíte de dicionários não depende de banco e roda no backend.
           SUITES="$SUITES tests/legacy-import-map-db.test.ts"
           SUITES="$SUITES tests/legacy-import-idempotency-db.test.ts"
           SUITES="$SUITES tests/legacy-import-rls-db.test.ts"
           SUITES="$SUITES tests/legacy-import-migration-drill-db.test.ts"
-          # B-LEG-M14-03 — expansão da aprovação e grants do leitor; catálogo real no PostgreSQL.
-          SUITES="$SUITES tests/legacy-archive-permissions-migration-drill-db.test.ts"
+          # B-LEG-M11-02 — reconciliação de usuários: RLS/3 organizações/replay/sem credencial e drill por prefixo.
+          SUITES="$SUITES tests/leg-m11-02-reconciliation-db.test.ts"
+          SUITES="$SUITES tests/leg-m11-02-migration-drill-db.test.ts"
           # B-LEG-M14-05 — executor por tabela: contagem, replay/checkpoint e isolamento A×B sob RLS real.
           SUITES="$SUITES tests/legacy-import-runner-db.test.ts"
           SUITES="$SUITES tests/legacy-import-run-permission-migration-drill-db.test.ts"
+          SUITES="$SUITES tests/legacy-import-resume-db.test.ts"
+          SUITES="$SUITES tests/legacy-import-jobs-freeze-db.test.ts"
+          # B-LEG-M14-05 (conserto do VOLTA do PR #680, A1) — drill da FK composta da filial do registro histórico.
+          SUITES="$SUITES tests/legacy-import-branch-fk-migration-drill-db.test.ts"
           # B-LEG-M14-06 — área de espera: drill por prefixo da migração e isolamento A×B sob RLS real.
           SUITES="$SUITES tests/legacy-import-issues-migration-drill-db.test.ts"
           SUITES="$SUITES tests/legacy-import-issues-rls-db.test.ts"

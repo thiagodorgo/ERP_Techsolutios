@@ -134,7 +134,7 @@ test("B-LEG-M11-01 congela os 196 itens e o destino de cada um", () => {
   assert.ok(trace.every((row) => row.como_resolve.trim().length > 0));
 });
 
-test("categorias, complementos e 26 chaves ficam propostos sem ativação silenciosa", () => {
+test("categorias, complementos e 26 chaves preservam apenas ativações posteriores aprovadas", () => {
   const contract = JSON.parse(fs.readFileSync(contractPath, "utf8")) as Contract;
 
   assert.equal(contract.block, "B-LEG-M11-01");
@@ -163,8 +163,8 @@ test("categorias, complementos e 26 chaves ficam propostos sem ativação silenc
     .filter((key) => activeCatalog.has(key));
   assert.deepEqual(
     activatedByDocumentationBlock,
-    [],
-    "B-LEG-M11-01 não pode ativar as chaves planejadas no catálogo de runtime",
+    ["legacy_archive:read", "legacy_archive:read_financial"],
+    "B-LEG-M11-01 não ativou as chaves planejadas; as duas legacy_archive:* foram ativadas pelo B-LEG-M14-03 (decisão do dono), e o B-LEG-M11-02 usa a legacy_archive:read",
   );
 });
 

@@ -1,10 +1,12 @@
 import { isMockMode } from "../../../config/env";
-import { ApiError, apiRequest } from "../../../services/api/client";
+import { ApiError, apiBlobRequest, apiFormDataRequest, apiRequest } from "../../../services/api/client";
 import {
   adaptChecklistRunsResponse,
   adaptCustodyHistoryResponse,
   adaptEventsResponse,
   adaptInspectionResponse,
+  adaptInspectionPhotoHistoryResponse,
+  adaptInspectionPhotoResponse,
   adaptProcessDetailResponse,
   adaptProcessesResponse,
   adaptVerifyResponse,
@@ -14,6 +16,9 @@ import type {
   CustodyEventItem,
   CustodyHistoryItem,
   InspectionView,
+  InspectionPhotoHistoryItem,
+  InspectionPhotoItem,
+  InspectionPhotoStage,
   ProcessCreatePayload,
   ProcessDetail,
   ProcessesApiContext,
@@ -25,6 +30,14 @@ import type {
 const EMPTY_PAGINATION = { limit: 20, offset: 0, total: 0 } as const;
 const PROCESS_PAGE_LIMIT = 100;
 const PROCESS_MAX_PAGES = 50;
+
+export async function downloadInspectionPhoto(context: ProcessesApiContext, downloadPath: string, signal: AbortSignal): Promise<Blob> {
+  if (!/^\/api\/v1\/impound-processes\/[^/?#]+\/inspection\/photos\/[^/?#]+\/download$/.test(downloadPath)) {
+    throw new Error("Foto de vistoria indisponível.");
+  }
+  const result = await apiBlobRequest(downloadPath.slice("/api/v1".length), { ...context, signal });
+  return result.blob;
+}
 
 // D-007: nunca fabricar linhas. Modo mock → dataset vazio (mock honesto); erro real → fallback vazio.
 export async function listProcessesFromApi(context: ProcessesApiContext, params: Partial<ProcessesFilters> = {}): Promise<ProcessesData> {
@@ -103,6 +116,53 @@ export async function getInspection(context: ProcessesApiContext, processId: str
     if (error instanceof ApiError && error.status === 404) return null;
     throw error;
   }
+}
+
+export async function uploadInspectionPhoto(
+  context: ProcessesApiContext,
+  processId: string,
+  stage: InspectionPhotoStage,
+  position: string,
+  file: File,
+): Promise<InspectionPhotoItem | null> {
+  const body = new FormData();
+  body.append("stage", stage);
+  body.append("position", position);
+  body.append("file", file);
+  const response = await apiFormDataRequest<unknown>(`/impound-processes/${processId}/inspection/photos`, {
+    ...context,
+    method: "POST",
+    body,
+  });
+  return adaptInspectionPhotoResponse(response);
+}
+
+export async function invalidateInspectionPhoto(
+  context: ProcessesApiContext,
+  processId: string,
+  photoId: string,
+  reason: string,
+): Promise<InspectionPhotoHistoryItem | null> {
+  const response = await apiRequest<unknown>(`/impound-processes/${processId}/inspection/photos/${photoId}/invalidate`, {
+    ...context,
+    method: "POST",
+    body: { reason },
+  });
+  return adaptInspectionPhotoHistoryResponse([readDataEnvelope(response)])[0] ?? null;
+}
+
+export async function listInspectionPhotoHistory(
+  context: ProcessesApiContext,
+  processId: string,
+): Promise<InspectionPhotoHistoryItem[]> {
+  if (isMockMode()) return [];
+  const response = await apiRequest<unknown>(`/impound-processes/${processId}/inspection/photos/history`, context);
+  return adaptInspectionPhotoHistoryResponse(response);
+}
+
+function readDataEnvelope(response: unknown): unknown {
+  if (!response || typeof response !== "object" || Array.isArray(response)) return response;
+  return "data" in response ? (response as { data?: unknown }).data : response;
 }
 
 // Ω-VID PR-08 — Checklist do Guincho vinculado ao processo (aba do dossiê). GET /impound-processes/:id/checklist-runs

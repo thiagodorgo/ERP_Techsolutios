@@ -3875,7 +3875,7 @@
 /* Grades por tela (colunas exatas do design; Auditoria SEM a coluna ORIGEM — o DTO
    real não expõe dispositivo/IP por §2.8; a 4ª coluna vira a ação real de filtro) */
 .pat-users-grid {
-  grid-template-columns: minmax(0, 2.3fr) 1.3fr 0.8fr 1fr 116px;
+  grid-template-columns: minmax(0, 2.3fr) 1.3fr 1.1fr 0.8fr 1fr 116px;
 }
 .pat-audit-grid {
   grid-template-columns: 120px minmax(0, 1.6fr) minmax(0, 2fr) 96px;
@@ -8119,7 +8119,9 @@ a.pat-mini--ocupada:focus-visible { outline: 2px solid #2563eb; outline-offset: 
 .pat-mini--bloqueada { background: #fecaca; border-color: #f87171; }
 
 /* Opção C — mesa de pátio (lista + vagas lado a lado) */
-.pat-blocos-c { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; margin-bottom: 14px; }
+/* B-LEG-M01-10 (V6/V7) — os 5 blocos (o 5º é "Sem dado fiscal") ficam na mesma linha no desktop e empilham pela
+   LARGURA DO CONTÊINER (não da janela) em tela estreita, como os KPIs da aparência A. */
+.pat-blocos-c { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 10px; margin-bottom: 14px; }
 .pat-bloco-c { display: flex; align-items: center; gap: 12px; background: #fff; border: 1px solid #e2e8f0; border-radius: 12px; padding: 12px 14px; cursor: pointer; text-align: left; font-family: inherit; }
 .pat-bloco-c:hover { border-color: #93c5fd; }
 .pat-bloco-c[aria-pressed="true"] { border-color: #2563eb; box-shadow: 0 0 0 3px #dbeafe; }
@@ -8156,6 +8158,10 @@ a.pat-mini--ocupada:focus-visible { outline: 2px solid #2563eb; outline-offset: 
   .pat-kpi-row--5 { grid-template-columns: repeat(3, minmax(0, 1fr)); }
   .pat-board { position: static; }
 }
+/* B-LEG-M01-10 (V6/V7) — KPIs da aparência B de Pátios: os 6 (ou 5) indicadores ficam na mesma linha no desktop e
+   empilham pela LARGURA DO CONTÊINER em tela estreita (o mesmo recurso da aparência A: auto-fit com mínimo legível),
+   em vez de espremer colunas de ~70 px no celular. Sem a fonte reduzida do --6 do Financeiro. */
+.pat-kpi-row.pat-kpi-row--patios { grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); }
 /* ═══ Biblioteca (COMPONENT_LIBRARY.md) — hover das abas e gráficos acionáveis: BalanceBridge, ReconcileDonut, DayBars, ColumnBars ═══ */
 .financeiro-b .pat-os-tab, .financeiro-c .pat-os-tab { transition: color .15s ease, background-color .15s ease; }
 .financeiro-b .pat-os-tab:hover:not(.pat-os-tab--active), .financeiro-c .pat-os-tab:hover:not(.pat-os-tab--active) { color: #0f172a; background: rgba(255, 255, 255, .6); }

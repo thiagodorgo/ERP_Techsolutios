@@ -3,7 +3,12 @@ import type { Request } from "express";
 import { recordRequestAuditBestEffort } from "../core-saas/audit/audit-request-context.js";
 import { requireTenantContext } from "../core-saas/middleware/rbac.middleware.js";
 import { readRouteParam } from "../core-saas/routes/http.js";
-import { toProcessNotificationDto, toProcessNotificationListDto } from "./impound.notifications.dto.js";
+import {
+  toProcessNotificationDto,
+  toProcessNotificationListDto,
+  toToNotifyResultDto,
+  toTrailResultDto,
+} from "./impound.notifications.dto.js";
 import type { NotificationService } from "./impound.notifications.service.js";
 
 export type NotificationServiceResolver = () => Promise<NotificationService>;
@@ -15,6 +20,19 @@ export class NotificationController {
     const [service, actor] = await this.resolveServiceWithActor(request);
     const notifications = await service.list(actor, readRouteParam(request.params.processId));
     return { body: toProcessNotificationListDto(notifications) };
+  }
+
+  // B-LEG-M01-08 — filas da organização (só leitura; sem auditoria de leitura, como as demais listas do pátio).
+  async listToNotify(request: Request) {
+    const [service, actor] = await this.resolveServiceWithActor(request);
+    const result = await service.listToNotify(actor, (request.query ?? {}) as Record<string, unknown>);
+    return { body: toToNotifyResultDto(result) };
+  }
+
+  async listTrail(request: Request) {
+    const [service, actor] = await this.resolveServiceWithActor(request);
+    const result = await service.listTrail(actor, (request.query ?? {}) as Record<string, unknown>);
+    return { body: toTrailResultDto(result) };
   }
 
   async issue(request: Request) {

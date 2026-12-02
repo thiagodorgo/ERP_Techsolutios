@@ -39,10 +39,11 @@ const inventory = readFileSync(path.join(ROOT, "docs", "migracao-legado", "inven
 
 test("B-LEG-M14-02 S1: as 27 versões cobrem as 330 colunas uma vez, com anexo, estrutura e credencial explícitos", () => {
   assert.equal(inventory.length, 330);
-  assert.equal(Object.keys(LEGACY_ARCHIVE_PAYLOAD_SCHEMAS).length, 27);
+  const m14Schemas = Object.entries(LEGACY_ARCHIVE_PAYLOAD_SCHEMAS).filter(([table]) => table !== "usuarios");
+  assert.equal(m14Schemas.length, 27);
 
   const documented = new Map<string, string>();
-  for (const [table, schema] of Object.entries(LEGACY_ARCHIVE_PAYLOAD_SCHEMAS)) {
+  for (const [table, schema] of m14Schemas) {
     assert.equal(schema.version, `${table}@1`);
     const classes = [
       ["payload", schema.payloadFields],
@@ -70,7 +71,7 @@ test("B-LEG-M14-02 S1: as 27 versões cobrem as 330 colunas uma vez, com anexo, 
     ["config.token_check_tudo", "token.token"],
   );
   assert.deepEqual(
-    Object.entries(LEGACY_ARCHIVE_PAYLOAD_SCHEMAS)
+    m14Schemas
       .filter(([, schema]) => schema.structureOnly)
       .map(([table]) => table)
       .sort(),
@@ -95,6 +96,15 @@ test("B-LEG-M14-02 S2: a projeção aceita só campos tipados e recusa token, st
         ft_id: 1,
         ft_foto1: "data:image/png;base64,QUJD",
       }),
+    () =>
+      assertLegacyArchiveProjection("fotos", {
+        ft_id: 1,
+        ft_foto1: "QUJDREVGR0hJSktMTU5PUFFSU1RVVldYWVo9QUJDREVGR0hJSktMTU5PUFFSU1RVVldYWVo9",
+      }),
+    () =>
+      assertLegacyArchiveProjection("webhook", {
+        wh_resposta: JSON.stringify({ access_token: "segredo-sintetico" }),
+      }),
   ];
   for (const attempt of rejected) {
     assert.throws(attempt, LegacyArchiveProjectionError);
@@ -118,7 +128,25 @@ test("B-LEG-M14-02 S3: a migração é aditiva, transacional e trava payload sen
     assert.match(migrationSql, new RegExp(`CREATE POLICY "${table}_tenant_isolation"`));
   }
   assert.match(migrationSql, /historical_records_payload_keys_chk/);
+  assert.match(
+    migrationSql,
+    /CREATE UNIQUE INDEX "historical_records_origin_key"\s+ON "historical_records"\("tenant_id", "source_table", "source_key"\);/,
+  );
   assert.match(migrationSql, /storage\[_-\]\?key/);
   assert.match(migrationSql, /base64/);
   assert.match(migrationSql, /token/);
+});
+
+test("B-LEG-M14-02 S4: nomes físicos da migração cabem em 63 bytes e seguem o nome esperado pelo Prisma", () => {
+  const objectNames = [
+    ...migrationSql.matchAll(/CREATE (?:UNIQUE )?INDEX "([^"]+)"/g),
+    ...migrationSql.matchAll(/CONSTRAINT "([^"]+)"/g),
+    ...migrationSql.matchAll(/CREATE POLICY "([^"]+)"/g),
+  ].map((match) => match[1]!);
+  const overLimit = objectNames.filter((name) => Buffer.byteLength(name, "utf8") > 63);
+  assert.deepEqual(overLimit, []);
+  assert.match(
+    migrationSql,
+    /CREATE INDEX "historical_links_tenant_id_target_entity_type_target_entity_idx"/,
+  );
 });

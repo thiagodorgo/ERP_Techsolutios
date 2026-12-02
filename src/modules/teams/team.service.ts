@@ -21,6 +21,7 @@ import {
   parseOptionalNotes,
   parseOptionalRoleInTeam,
   parseOptionalSearch,
+  parseOptionalTeamType,
   parseOptionalStatus,
   parseRequiredUuid,
   readOptionalBoolean,
@@ -47,6 +48,7 @@ export class TeamService {
     return this.repository.create({
       tenantId: actor.tenantId,
       name: parseName(body.name),
+      type: parseOptionalTeamType(body.type) ?? "operational",
       leaderUserId: parseOptionalLeaderUserId(body.leader_user_id ?? body.leaderUserId),
       status: parseOptionalStatus(body.status) ?? "active",
       notes: parseOptionalNotes(body.notes),
@@ -72,6 +74,7 @@ export class TeamService {
       tenantId: actor.tenantId,
       teamId: parseRequiredUuid(teamId, "teamId"),
       name: body.name === undefined ? undefined : parseName(body.name),
+      type: body.type === undefined ? undefined : parseOptionalTeamType(body.type),
       leaderUserId: parseOptionalLeaderUserId(body.leader_user_id ?? body.leaderUserId),
       status: parseOptionalStatus(body.status),
       notes: parseOptionalNotes(body.notes),
