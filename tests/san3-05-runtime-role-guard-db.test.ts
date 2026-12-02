@@ -1030,8 +1030,10 @@ test(
         // B-LEG-M14-02: 153 → 156 — exatamente as 3 tabelas novas (historical_records,
         // historical_attachments, historical_links), que recebem DML pelo DEFAULT PRIVILEGES do script.
         // B-LEG-M14-04: 156 → 158 — exatamente legacy_import_batches e legacy_record_maps.
-        // B-LEG-M11-02/M11-03: 158 → 160 — legacy_user_reconciliations e user_permission_grants.
-        assert.match(first.stdout, new RegExp(`^${runtime}\\|f\\|f\\|f\\|f\\|0\\|0\\|160$`, "m"));
+        // B-LEG-M11-02: 158 → 159 — exatamente legacy_user_reconciliations.
+        // B-LEG-M11-03: 159 → 160 — exatamente user_permission_grants.
+        // B-LEG-M14-06: 160 → 161 — exatamente legacy_import_issues.
+        assert.match(first.stdout, new RegExp(`^${runtime}\\|f\\|f\\|f\\|f\\|0\\|0\\|161$`, "m"));
         const firstPassword = await admin.$queryRawUnsafe<Array<{ rolpassword: string | null }>>(
           `SELECT rolpassword FROM pg_authid WHERE rolname = ${literal(runtime)}`,
         );
