@@ -121,6 +121,7 @@ export const CENSORED_TENANT_TABLES = [
   "traccar_ingress_receipts",
   "user_creation_log",
   "user_deactivation_requests",
+  "user_permission_grants",
   "user_role_assignments",
   "users",
   "vehicle_telemetry_events",
