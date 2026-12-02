@@ -92,11 +92,11 @@ if (!connectionString) {
 
   test("B-LEG-M14-02 M3: falha depois de qualquer prefixo reverte as três tabelas sem resíduo", async () => {
     assert.ok(db, "depende do deploy de M2");
-    // O deploy integral inclui os blocos M14-04/M11 posteriores, que referenciam estas tabelas.
+    // O deploy integral inclui os blocos M14-04/M14-06/M11 posteriores, que referenciam estas tabelas.
     // A base é exclusiva do drill: removemos explicitamente os dependentes conhecidos para isolar
     // o prefixo M14-02 sem usar CASCADE (que esconderia dependência nova).
     await db.$executeRawUnsafe(
-      'DROP TABLE "legacy_user_reconciliations", "legacy_record_maps", "legacy_import_batches", "historical_links", "historical_attachments", "historical_records"',
+      'DROP TABLE "legacy_import_issues", "legacy_user_reconciliations", "legacy_record_maps", "legacy_import_batches", "historical_links", "historical_attachments", "historical_records"',
     );
     assert.deepEqual(await catalog(db), []);
 
