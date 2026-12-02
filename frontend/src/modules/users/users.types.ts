@@ -14,6 +14,7 @@ export type User = {
   // Chaves canônicas de papel (RBAC_MATRIX). Rótulo PT-BR é resolvido na camada de UI.
   readonly roles: string[];
   readonly branchIds: string[];
+  readonly teams?: readonly { id: string; name: string; type: string }[];
   readonly status: UserStatus;
   readonly createdAt: string;
 };

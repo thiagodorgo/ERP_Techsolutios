@@ -10,8 +10,11 @@ import {
   type CreateLegacyImportBatchInput,
   type LegacyImportRepository,
   type PutLegacyRecordMapInput,
+  type ProjectLegacyDepartmentTeamsInput,
   type ResumeLegacyImportBatchInput,
 } from "./legacy-import.types.js";
+import { applyLegacyDepartmentTeams } from "./importers/departments.import.js";
+import type { LegacyDepartmentRow, LegacyDepartmentUserRow } from "./importers/departments.js";
 
 export class PrismaLegacyImportRepository implements LegacyImportRepository {
   constructor(private readonly client: PrismaClient) {}
@@ -358,6 +361,101 @@ export class PrismaLegacyImportRepository implements LegacyImportRepository {
         select: { id: true },
       });
       return rows.map((row) => row.id);
+    });
+  }
+
+  projectDepartmentTeams(tenantId: string, input: ProjectLegacyDepartmentTeamsInput): Promise<void> {
+    return withTenantRls(this.client, tenantId, async (tx) => {
+      await applyLegacyDepartmentTeams({
+        departmentRows: input.departmentRows as readonly LegacyDepartmentRow[],
+        userRows: input.userRows as readonly LegacyDepartmentUserRow[],
+        resolveUserId: async (legacyUserId) => {
+          const mapping = await tx.legacyRecordMap.findFirst({
+            where: {
+              tenant_id: tenantId,
+              source_system: input.sourceSystem,
+              source_table: "usuarios",
+              source_key: legacyUserId,
+              target_model: "User",
+            },
+            orderBy: { created_at: "asc" },
+          });
+          return mapping?.target_id ?? null;
+        },
+        target: {
+          ensureTeam: async (team) => {
+            const mapping = await tx.legacyRecordMap.findFirst({
+              where: {
+                tenant_id: tenantId,
+                source_system: input.sourceSystem,
+                source_table: "departamentos",
+                source_key: team.sourceKey,
+                target_model: "Team",
+              },
+              orderBy: { created_at: "asc" },
+            });
+            let target = mapping
+              ? await tx.team.findFirst({ where: { tenant_id: tenantId, id: mapping.target_id } })
+              : null;
+            if (target) {
+              target = await tx.team.update({
+                where: { tenant_id_id: { tenant_id: tenantId, id: target.id } },
+                data: {
+                  name: team.name,
+                  type: team.type,
+                  is_active: team.isActive,
+                  updated_by: input.actorUserId ?? null,
+                },
+              });
+            } else {
+              target = await tx.team.findFirst({ where: { tenant_id: tenantId, name: team.name } });
+              target ??= await tx.team.create({
+                data: {
+                  tenant_id: tenantId,
+                  name: team.name,
+                  type: team.type,
+                  is_active: team.isActive,
+                  created_by: input.actorUserId ?? null,
+                  updated_by: input.actorUserId ?? null,
+                },
+              });
+            }
+            if (!mapping) {
+              await tx.legacyRecordMap.create({
+                data: {
+                  tenant_id: tenantId,
+                  source_system: input.sourceSystem,
+                  source_table: "departamentos",
+                  source_key: team.sourceKey,
+                  source_key_normalized: normalizeLegacySourceKey(team.sourceKey),
+                  target_model: "Team",
+                  target_id: target.id,
+                  relation_type: "1:1",
+                  import_batch_id: input.importBatchId,
+                  created_by: input.actorUserId ?? null,
+                  updated_by: input.actorUserId ?? null,
+                },
+              });
+            }
+            return { id: target.id };
+          },
+          ensureMember: async ({ teamId, userId }) => {
+            const existing = await tx.teamMember.findFirst({
+              where: { tenant_id: tenantId, team_id: teamId, user_id: userId },
+            });
+            if (!existing) {
+              await tx.teamMember.create({
+                data: {
+                  tenant_id: tenantId,
+                  team_id: teamId,
+                  user_id: userId,
+                  created_by: input.actorUserId ?? null,
+                },
+              });
+            }
+          },
+        },
+      });
     });
   }
 

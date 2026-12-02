@@ -24,6 +24,11 @@ export type RunLegacyImportInput = LegacyImportBatchIdentity & {
   readonly sourceOrganizationMapVersion?: string;
   /** De-para aprovado: código da empresa antiga → id da filial dentro da organização. */
   readonly sourceOrganizationMap?: Readonly<Record<string, string>>;
+  /** Linhas do projector M12-09; ficam fora do manifesto fechado do acervo M14. */
+  readonly departmentProjection?: {
+    readonly departmentRows: readonly LegacySourceRow[];
+    readonly userRows: readonly LegacySourceRow[];
+  };
 };
 
 export class LegacyImportBatchRunner {
@@ -78,12 +83,27 @@ export class LegacyImportBatchRunner {
       batch = committed.batch;
     }
 
+    await this.projectDepartmentTeams(input, batch.id);
+
     return this.repository.resumeBatch(input.tenantId, batch.id, {
       ...input,
       checkpoint: { nextTableIndex: input.tables.length, complete: true },
       counters,
       state: "done",
       finishedAt: new Date(),
+    });
+  }
+
+  private async projectDepartmentTeams(input: RunLegacyImportInput, importBatchId: string): Promise<void> {
+    if (!this.repository.projectDepartmentTeams) return;
+    if (!input.departmentProjection) return;
+
+    await this.repository.projectDepartmentTeams(input.tenantId, {
+      sourceSystem: input.sourceSystem,
+      importBatchId,
+      actorUserId: input.actorUserId,
+      departmentRows: input.departmentProjection.departmentRows,
+      userRows: input.departmentProjection.userRows,
     });
   }
 

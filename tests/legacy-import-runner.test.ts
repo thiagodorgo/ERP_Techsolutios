@@ -52,6 +52,24 @@ test("B-LEG-M14-05 C1 guarda: lote que omite tabelas do manifesto não fecha", a
   assert.equal(repository.commits.length, 0);
 });
 
+test("B-LEG-M12-09: runner de produção projeta departamentos e usuários depois de arquivar as tabelas", async () => {
+  const repository = new MemoryRepository();
+  const runner = new LegacyImportBatchRunner(repository);
+  const input = syntheticInput();
+
+  await runner.run({
+    ...input,
+    departmentProjection: {
+      departmentRows: [{ dt_id: "7", dt_descricao: "Administrativo" }],
+      userRows: [{ us_id: "41", us_id_depto: "7" }],
+    },
+  });
+
+  assert.equal(repository.departmentProjectionCalls.length, 1);
+  assert.deepEqual(repository.departmentProjectionCalls[0]?.departmentRows, [{ dt_id: "7", dt_descricao: "Administrativo" }]);
+  assert.deepEqual(repository.departmentProjectionCalls[0]?.userRows, [{ us_id: "41", us_id_depto: "7" }]);
+});
+
 test("B-LEG-M14-05 C5/parada: coluna empresa exige versão aprovada do de-para D-M14-05", async () => {
   const repository = new MemoryRepository();
   const runner = new LegacyImportBatchRunner(repository);
@@ -266,6 +284,10 @@ class MemoryRepository implements LegacyImportRepository {
   readonly records = new Map<string, HistoricalRecord>();
   readonly recordMaps = new Map<string, { sourceTable: string; sourceKey: string; targetId: string; relationType: string }>();
   readonly commits: string[] = [];
+  readonly departmentProjectionCalls: Array<{
+    departmentRows: readonly Record<string, unknown>[];
+    userRows: readonly Record<string, unknown>[];
+  }> = [];
   /** Filiais por organização (D-M02-7). Só elas podem ser destino do de-para empresa antiga → filial. */
   readonly branches = new Map<string, Set<string>>();
 
@@ -290,6 +312,12 @@ class MemoryRepository implements LegacyImportRepository {
   }
   async putRecordMap(_tenantId: string, _input: PutLegacyRecordMapInput): Promise<LegacyRecordMap> { throw new Error("not_used"); }
   async listRecordMapsBySource(): Promise<readonly LegacyRecordMap[]> { return []; }
+  async projectDepartmentTeams(
+    _tenantId: string,
+    input: { departmentRows: readonly Record<string, unknown>[]; userRows: readonly Record<string, unknown>[] },
+  ): Promise<void> {
+    this.departmentProjectionCalls.push(input);
+  }
   async commitTable(_tenantId: string, input: CommitLegacyImportTableInput) {
     if (this.failOnTable === input.table) throw new Error("synthetic_interruption");
     this.commits.push(input.table);
