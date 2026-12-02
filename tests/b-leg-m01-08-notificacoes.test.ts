@@ -141,6 +141,20 @@ async function openProcess(tenantId: string, t0: Date, scope: "PUBLIC_AGREEMENT"
     unidentifiedReason: "Aguardando vistoria de recepção",
     completedAt: t0,
   });
+  await getMemoryImpoundRepositoryForTests().applyTransition({
+    tenantId,
+    processId: process.id,
+    expectedFrom: "IN_REMOVAL",
+    to: "RECEPTION",
+    setEnteredAt: true,
+    setFrozenAt: false,
+    event: {
+      type: "STATUS_CHANGE",
+      payload: { from: "IN_REMOVAL", to: "RECEPTION", reason: null },
+      occurredAt: t0,
+      actorId: undefined,
+    },
+  });
   getMemoryNotificationRepositoryForTests().setProfileForTests(tenantId, profileId, { scope, ownerNotifDays: 10, noticeEdictDay: 30 });
   return process.id;
 }
