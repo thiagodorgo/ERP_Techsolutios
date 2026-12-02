@@ -37,6 +37,7 @@ export class LegacyImportBatchRunner {
   async run(input: RunLegacyImportInput): Promise<LegacyImportBatch> {
     assertAuthorizedTenant(input.tenantId);
     assertManifest(input.columns, input.tables, input.manifest);
+    await this.assertBranchesBelongToTenant(input);
     let batch = input.existingBatchId
       ? await this.requireBatch(input.tenantId, input.existingBatchId)
       : await this.repository.createBatch(input.tenantId, input);
@@ -62,10 +63,13 @@ export class LegacyImportBatchRunner {
         }, row);
         return { ...item, record: { ...item.record, branchId: resolveBranchId(row, map) } };
       });
+      // Partição exata (B-LEG-M14-06 aceite 6: lidas = escritas + em espera + structure_only): a linha com
+      // pendência (D-M14-03) é preservada no arquivo, mas conta em `rows_held`, não em `rows_written`.
+      const held = BigInt(transformed.filter((item) => item.issues.length > 0).length);
       counters = {
         rowsRead: counters.rowsRead + BigInt(table.rows.length),
-        rowsWritten: counters.rowsWritten + BigInt(transformed.length),
-        rowsHeld: counters.rowsHeld,
+        rowsWritten: counters.rowsWritten + BigInt(transformed.length) - held,
+        rowsHeld: counters.rowsHeld + held,
         rowsSkippedStructureOnly: counters.rowsSkippedStructureOnly,
       };
       const committed = await this.repository.commitTable(input.tenantId, {
@@ -101,6 +105,28 @@ export class LegacyImportBatchRunner {
       departmentRows: input.departmentProjection.departmentRows,
       userRows: input.departmentProjection.userRows,
     });
+  }
+
+  /**
+   * D-M02-7 + isolamento: todo destino do de-para empresa antiga → filial tem de ser uma filial da PRÓPRIA
+   * organização do lote. Conferido antes de criar o lote, para nada ser escrito com filial alheia; a FK
+   * composta `(tenant_id, branch_id) → branches(tenant_id, id)` é a segunda trava, no banco.
+   */
+  private async assertBranchesBelongToTenant(input: RunLegacyImportInput): Promise<void> {
+    const map = input.sourceOrganizationMap ?? {};
+    const entries = Object.entries(map);
+    for (const [code, branchId] of entries) {
+      if (typeof branchId !== "string" || !BRANCH_ID.test(branchId)) {
+        throw new Error(`legacy_import_invalid_branch_id:${code}`);
+      }
+    }
+    const wanted = [...new Set(entries.map(([, branchId]) => branchId.toLowerCase()))].sort();
+    if (wanted.length === 0) return;
+    const found = new Set((await this.repository.listTenantBranchIds(input.tenantId, wanted)).map((id) => id.toLowerCase()));
+    const outside = entries.filter(([, branchId]) => !found.has(branchId.toLowerCase())).map(([code]) => code).sort();
+    if (outside.length > 0) {
+      throw new Error(`legacy_import_branch_outside_tenant:${outside.join(",")}`);
+    }
   }
 
   private async requireBatch(tenantId: string, batchId: string): Promise<LegacyImportBatch> {

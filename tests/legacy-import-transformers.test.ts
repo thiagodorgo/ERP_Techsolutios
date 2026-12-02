@@ -44,17 +44,29 @@ test("B-LEG-M14-05: sanitiza credencial/base64, preserva o dia e produz hash det
   assert.equal(first.record.payloadSchemaVersion, "bloqueios@1");
 });
 
-test("B-LEG-M14-05 parada: data impossível não recebe regra inventada enquanto D-M14-03 está aberta", () => {
-  assert.throws(
-    () => transformLegacyRow({
-      sourceSystem: "legacy-synthetic",
-      table: "synthetic",
-      keyColumns: ["id"],
-      businessDateColumn: "date",
-      columns: [column("synthetic.id", "historical_record"), column("synthetic.date", "historical_record")],
-    }, { id: "1", date: "1434-99-99" }),
-    /legacy_import_decision_required:D-M14-03/,
-  );
+test("B-LEG-M14-05 D-M14-03: data impossível vira data nula, preserva o original e abre pendência", () => {
+  const result = transformLegacyRow({
+    sourceSystem: "legacy-synthetic",
+    table: "bloqueios",
+    keyColumns: ["id"],
+    businessDateColumn: "date",
+    columns: [column("bloqueios.id", "historical_record"), column("bloqueios.date", "historical_record")],
+  }, { id: "1", date: "1434-99-99" });
+  assert.equal(result.record.businessDate, null);
+  assert.equal(result.record.payload.date, "1434-99-99");
+  assert.deepEqual(result.issues, ["DATE_IMPOSSIBLE"]);
+});
+
+test("B-LEG-M14-05 D-M14-03: data válida não abre pendência", () => {
+  const result = transformLegacyRow({
+    sourceSystem: "legacy-synthetic",
+    table: "bloqueios",
+    keyColumns: ["id"],
+    businessDateColumn: "date",
+    columns: [column("bloqueios.id", "historical_record"), column("bloqueios.date", "historical_record")],
+  }, { id: "1", date: "2026-01-31" });
+  assert.equal(result.record.businessDate?.toISOString().slice(0, 10), "2026-01-31");
+  assert.deepEqual(result.issues, []);
 });
 
 function column(itemId: string, destination: LegacyColumnPlan["destination"]): LegacyColumnPlan {

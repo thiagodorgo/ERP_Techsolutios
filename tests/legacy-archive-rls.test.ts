@@ -24,5 +24,6 @@ test("B-LEG-M14-03 I2: repositório Prisma fixa tenant explícito e usa withTena
   const source = await import("node:fs/promises").then((fs) => fs.readFile(new URL("../src/modules/legacy-archive/legacy-archive-prisma.repository.ts", import.meta.url), "utf8"));
   assert.match(source, /withTenantRls\(this\.client, tenantId/);
   assert.match(source, /function buildWhere[\s\S]*?tenant_id: tenantId,[\s\S]*?source_table: filters\.sourceTable/);
+  assert.match(source, /where\.business_date = \{ gte: filters\.businessDateFrom, lt: filters\.businessDateTo \}/);
   assert.doesNotMatch(source, /findMany\(\{\s*orderBy/);
 });

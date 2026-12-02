@@ -61,6 +61,7 @@ if (!connectionString) {
         sourceSnapshot: "synthetic-snapshot",
         extractorVersion: "extractor-v1",
         transformerVersion: "transformer-v1",
+        dictionaryVersion: "dictionary-v1",
         scope: "archive",
       });
       batches.push(batch);
@@ -91,6 +92,7 @@ if (!connectionString) {
             source_system: "synthetic_legacy",
             source_table: "status_veiculos",
             source_key: "cross-tenant",
+            source_key_normalized: "CROSS-TENANT",
             target_model: "HistoricalRecord",
             target_id: randomUUID(),
             relation_type: "1:1",

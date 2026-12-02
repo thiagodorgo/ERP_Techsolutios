@@ -34,6 +34,20 @@ export type LegacyDictionaryVersion = {
   readonly rows: readonly LegacyDictionaryRow[];
 };
 
+export type PersistLegacyDictionaryEntry = {
+  readonly dictionary: LegacyDictionaryName;
+  readonly dictionaryVersion: string;
+  readonly sourceCode: string;
+  readonly sourceKeyNormalized: string;
+  readonly label: string;
+  readonly targetId: string;
+  readonly inactive: boolean;
+};
+
+export interface LegacyDictionaryEntryWriter {
+  persistDictionaryEntry(entry: PersistLegacyDictionaryEntry): Promise<void>;
+}
+
 export type LegacyDictionaryResolution =
   | {
       readonly kind: "MAPPED";
