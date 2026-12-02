@@ -7,6 +7,7 @@ import {
   type Role,
   type RoleDefinition,
   validateRole,
+  isValidPermission,
 } from "../permissions/catalog.js";
 import { PrismaCoreSaasStore, mapTenantFromPrisma, mapUserFromPrisma } from "../store/prisma-core-saas.store.js";
 import {
@@ -33,6 +34,8 @@ import {
   type UpdateUserInput,
   type User,
   type UserStatus,
+  type UserPermissionGrant,
+  type UpsertUserPermissionGrantInput,
 } from "../types/core-saas.types.js";
 import type { PrismaClient } from "@prisma/client";
 
@@ -41,6 +44,7 @@ import { IdentityLinkRepository } from "../../auth/repositories/identity-link.re
 import { hashPassword } from "../../auth/services/password.service.js";
 import { generateInitialPassword } from "../../authority/authority-password.js";
 import { withTenantRls } from "../../../database/rls.js";
+import { UserPermissionGrantRepository } from "../repositories/user-permission-grant.repository.js";
 
 export class PrismaCoreSaasService {
   // B-USERS-ACESSO-SEG (P-SEG-2) — `identityClient` é o client dos fluxos de identidade (listagem de
@@ -393,6 +397,129 @@ export class PrismaCoreSaasService {
     }
 
     return user;
+  }
+
+  async listUserPermissionGrants(userId: string, tenantId: string): Promise<UserPermissionGrant[]> {
+    assertTenantId(tenantId);
+    await this.getUserForTenant(userId, tenantId);
+    const client = await this.identityPrisma();
+    return withTenantRls(client, tenantId, async (tx) => {
+      const rows = await new UserPermissionGrantRepository(tx).listByUserForTenant(userId, tenantId);
+      return rows.map(mapPermissionGrant);
+    });
+  }
+
+  async upsertUserPermissionGrant(
+    input: UpsertUserPermissionGrantInput,
+    actor: AuthenticatedActor,
+  ): Promise<UserPermissionGrant> {
+    const normalized = validatePermissionGrantInput(input);
+    if (actor.tenantId !== normalized.tenantId) throw notFound("user_not_found", "User not found.");
+    const client = await this.identityPrisma();
+
+    return withTenantRls(client, normalized.tenantId, async (tx) => {
+      const permission = await tx.permission.findUnique({ where: { key: normalized.permission } });
+      if (!permission) throw new CoreSaasError(400, "BAD_REQUEST", "unknown_permission", "Unknown permission.");
+      const repository = new UserPermissionGrantRepository(tx);
+      const before = await tx.userPermissionGrant.findUnique({
+        where: {
+          tenant_id_user_id_permission_id_effect: {
+            tenant_id: normalized.tenantId,
+            user_id: normalized.userId,
+            permission_id: permission.id,
+            effect: normalized.effect,
+          },
+        },
+        include: { permission: true },
+      });
+      let row;
+      try {
+        row = await repository.upsert({
+          tenant_id: normalized.tenantId,
+          user_id: normalized.userId,
+          permission_id: permission.id,
+          effect: normalized.effect,
+          starts_at: normalized.startsAt,
+          expires_at: normalized.expiresAt,
+          reason: normalized.reason,
+          actor_user_id: actor.userId,
+        });
+      } catch (error) {
+        if (error instanceof Error && error.message === "User does not belong to tenant.") {
+          throw notFound("user_not_found", "User not found.");
+        }
+        throw error;
+      }
+      const revokedSessions = await tx.authSession.updateMany({
+        where: {
+          tenant_id: normalized.tenantId,
+          user_id: normalized.userId,
+          revoked_at: null,
+        },
+        data: { revoked_at: new Date() },
+      });
+      await tx.auditLog.create({
+        data: {
+          tenant_id: normalized.tenantId,
+          actor_user_id: actor.userId,
+          action: "user_permission_grant.upserted",
+          entity: "user_permission_grant",
+          entity_id: row.id,
+          metadata: {
+            userId: normalized.userId,
+            before: before ? permissionGrantAuditSnapshot(before) : null,
+            after: permissionGrantAuditSnapshot(row),
+            revoked_sessions: revokedSessions.count,
+          },
+        },
+      });
+      return mapPermissionGrant(row);
+    });
+  }
+
+  async revokeUserPermissionGrant(
+    grantId: string,
+    tenantId: string,
+    actor: AuthenticatedActor,
+  ): Promise<void> {
+    assertTenantId(tenantId);
+    if (actor.tenantId !== tenantId) throw notFound("grant_not_found", "Grant not found.");
+    const client = await this.identityPrisma();
+    await withTenantRls(client, tenantId, async (tx) => {
+      const before = await tx.userPermissionGrant.findFirst({
+        where: { id: grantId, tenant_id: tenantId, revoked_at: null },
+        include: { permission: true },
+      });
+      const result = await new UserPermissionGrantRepository(tx).revoke(
+        grantId,
+        tenantId,
+        actor.userId,
+        new Date(),
+      );
+      if (result.count === 0 || !before) throw notFound("grant_not_found", "Grant not found.");
+      const revokedSessions = await tx.authSession.updateMany({
+        where: {
+          tenant_id: tenantId,
+          user_id: before.user_id,
+          revoked_at: null,
+        },
+        data: { revoked_at: new Date() },
+      });
+      await tx.auditLog.create({
+        data: {
+          tenant_id: tenantId,
+          actor_user_id: actor.userId,
+          action: "user_permission_grant.revoked",
+          entity: "user_permission_grant",
+          entity_id: grantId,
+          metadata: {
+            before: permissionGrantAuditSnapshot(before),
+            after: { ...permissionGrantAuditSnapshot(before), revoked: true },
+            revoked_sessions: revokedSessions.count,
+          },
+        },
+      });
+    });
   }
 
   async listRoles(): Promise<RoleDefinition[]> {
@@ -816,6 +943,79 @@ function isUserEmailUniqueViolation(error: unknown): boolean {
 
 function uniqueStrings(values: readonly string[]): string[] {
   return [...new Set(values.map((value) => value.trim()).filter(Boolean))];
+}
+
+type PermissionGrantRow = {
+  readonly id: string;
+  readonly user_id: string;
+  readonly effect: string;
+  readonly starts_at: Date;
+  readonly expires_at: Date | null;
+  readonly revoked_at: Date | null;
+  readonly reason: string;
+  readonly created_at: Date;
+  readonly updated_at: Date;
+  readonly permission: { readonly key: string };
+};
+
+function mapPermissionGrant(row: PermissionGrantRow): UserPermissionGrant {
+  if (!isValidPermission(row.permission.key) || (row.effect !== "allow" && row.effect !== "deny")) {
+    throw new Error("Invalid persisted user permission grant.");
+  }
+  return {
+    id: row.id,
+    userId: row.user_id,
+    permission: row.permission.key,
+    effect: row.effect,
+    startsAt: row.starts_at,
+    expiresAt: row.expires_at,
+    revokedAt: row.revoked_at,
+    reason: row.reason,
+    createdAt: row.created_at,
+    updatedAt: row.updated_at,
+  };
+}
+
+function permissionGrantAuditSnapshot(row: PermissionGrantRow) {
+  return {
+    userId: row.user_id,
+    permission: row.permission.key,
+    effect: row.effect,
+    startsAt: row.starts_at.toISOString(),
+    expiresAt: row.expires_at?.toISOString() ?? null,
+    revoked: row.revoked_at !== null,
+    reason: row.reason,
+  };
+}
+
+function validatePermissionGrantInput(input: UpsertUserPermissionGrantInput): Required<
+  Omit<UpsertUserPermissionGrantInput, "expiresAt">
+> & { readonly expiresAt: Date | null } {
+  assertTenantId(input.tenantId);
+  const permission = input.permission.trim();
+  const reason = input.reason.trim();
+  const startsAt = input.startsAt ?? new Date();
+  const expiresAt = input.expiresAt ?? null;
+
+  if (!isValidPermission(permission)) {
+    throw new CoreSaasError(400, "BAD_REQUEST", "unknown_permission", "Unknown permission.");
+  }
+  if (!reason) throw new CoreSaasError(400, "BAD_REQUEST", "grant_reason_required", "Reason is required.");
+  if (input.effect === "allow" && expiresAt === null) {
+    throw new CoreSaasError(
+      400,
+      "BAD_REQUEST",
+      "allow_expiration_required",
+      "Allow grants require an expiration.",
+    );
+  }
+  if (Number.isNaN(startsAt.getTime()) || (expiresAt && Number.isNaN(expiresAt.getTime()))) {
+    throw new CoreSaasError(400, "BAD_REQUEST", "invalid_grant_validity", "Invalid grant validity.");
+  }
+  if (expiresAt && expiresAt <= startsAt) {
+    throw new CoreSaasError(400, "BAD_REQUEST", "invalid_grant_validity", "Expiration must follow start.");
+  }
+  return { ...input, permission, reason, startsAt, expiresAt };
 }
 
 function uniqueRoles(values: readonly Role[]): Role[] {
