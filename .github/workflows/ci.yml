@@ -484,6 +484,12 @@ jobs:
           SUITES="$SUITES tests/legacy-archive-migration-drill-db.test.ts"
           # B-LEG-M14-03 — expansão da aprovação e grants do leitor; catálogo real no PostgreSQL.
           SUITES="$SUITES tests/legacy-archive-permissions-migration-drill-db.test.ts"
+          # B-LEG-M14-04 — mapa/lote: unique exato + origem 1:N, replay/checkpoint e RLS real
+          # sob papel NOSUPERUSER NOBYPASSRLS. A suíte de dicionários não depende de banco e roda no backend.
+          SUITES="$SUITES tests/legacy-import-map-db.test.ts"
+          SUITES="$SUITES tests/legacy-import-idempotency-db.test.ts"
+          SUITES="$SUITES tests/legacy-import-rls-db.test.ts"
+          SUITES="$SUITES tests/legacy-import-migration-drill-db.test.ts"
           node --test --import tsx $SUITES 2>&1 | tee postgres-subset.tap
 
       - name: Route HC1b latency suite alone
