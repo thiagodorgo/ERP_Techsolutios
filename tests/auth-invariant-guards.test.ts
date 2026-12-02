@@ -245,7 +245,7 @@ test("guard 10c — DISABLE TRIGGER não aparece em src/** (baseline 0; o DONO d
   assert.deepEqual(matches, [], "DISABLE TRIGGER em src/** desligaria a trilha append-only (M-1)");
 });
 
-test("guard 11: catalog.ts não pode ganhar import — é o que mantém honesto o setup da suíte -db", () => {
+test("guard 11: imports do catálogo não podem alcançar env — é o que mantém honesto o setup da suíte -db", () => {
   // Ressalva 4 do porteiro pós-merge do #357: a 11ª instância da classe, em estado EMBRIONÁRIO.
   //
   // `tests/core-saas-role-authority-db.test.ts` fixa `CORE_SAAS_PERSISTENCE=prisma` em runtime, mas
@@ -255,17 +255,26 @@ test("guard 11: catalog.ts não pode ganhar import — é o que mantém honesto 
   // antes da suíte setá-lo, e ela voltaria a provar o caminho Prisma contra o adaptador de MEMÓRIA:
   // exatamente o defeito que derrubou a CI do #357.
   //
-  // A propriedade era acidente feliz. Aqui ela vira guarda.
+  // O M11-03 passou a compor o catálogo fixo legado e o catálogo de telas. A allowlist abaixo
+  // conserva a propriedade relevante: esse grafo é declarativo e não alcança config/env.
   const catalogo = readFileSync(
     fileURLToPath(new URL("../src/modules/core-saas/permissions/catalog.ts", import.meta.url)),
     "utf8",
   );
-  const imports = [...catalogo.matchAll(/^\s*import\s.+$/gm)].map((m) => m[0].trim());
+  const imports = [...catalogo.matchAll(/from\s+"([^"]+)";/g)].map((m) => m[1]);
   assert.deepEqual(
     imports,
-    [],
-    "catalog.ts ganhou import. Se ele alcançar src/config/env.ts, a suíte core-saas-role-authority-db " +
-      "volta a rodar contra memória no job `backend`. Ou o import comprovadamente não toca o env — e " +
-      "este guard é atualizado às claras —, ou a suíte passa a fixar o modo antes de qualquer import.",
+    ["./legacy-access.catalog.js"],
+    "catalog.ts só pode compor o catálogo fixo legado; dependência nova exige provar que não alcança env.",
   );
+  const declarativeDependencies = [
+    "../src/modules/core-saas/permissions/legacy-access.catalog.ts",
+    "../src/modules/navigation/screen-access.registry.ts",
+    "../src/modules/navigation/navigation.registry.ts",
+    "../src/modules/navigation/navigation.types.ts",
+  ];
+  for (const dependency of declarativeDependencies) {
+    const source = readFileSync(fileURLToPath(new URL(dependency, import.meta.url)), "utf8");
+    assert.doesNotMatch(source, /config\/env/, `${dependency} alcança config/env e pode congelar o modo da suíte -db`);
+  }
 });
