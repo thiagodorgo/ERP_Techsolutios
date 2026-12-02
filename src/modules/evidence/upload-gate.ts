@@ -91,8 +91,8 @@ export class UploadGateError extends Error {
   }
 }
 
-// B-RDV-COMPROVANTE — V6 = comprovante de despesa; B-LEG-M02-05 — V7 = foto de custódia por etapa/posição.
-export type UploadGateVia = "V1" | "V2" | "V3" | "V4" | "V5" | "V6" | "V7";
+// B-RDV-COMPROVANTE — V6 = comprovante; B-LEG-M02-05 — V7 = foto de custódia; B-LEG-M14-07 — V8 = mídia histórica.
+export type UploadGateVia = "V1" | "V2" | "V3" | "V4" | "V5" | "V6" | "V7" | "V8";
 
 /**
  * Status HTTP canônico de cada recusa (plano §4). O `reason` das famílias 415 é o próprio `kind`; as
