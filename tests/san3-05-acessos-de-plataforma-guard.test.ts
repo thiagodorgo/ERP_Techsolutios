@@ -909,7 +909,9 @@ test("T13 · ratchet semântico: congelado com motivo por chave, 31 formas verme
     // exatamente a 1 tabela FORCE nova (mobile_evidences) e o model dela (MobileEvidence).
     // B-LEG-M01-07: 130 → 131 — exatamente a tabela FORCE nova impound_process_documents e o model
     // ImpoundProcessDocument, que guarda atos versionados e imutáveis por organização.
-    assert.match(f2.stdout, /tabelas ENABLE=131 FORCE=131 · acessores Prisma em FORCE=131/);
+    // B-LEG-M12-07: 136 → 137 — exatamente a tabela FORCE nova financial_institutions e o model
+    // FinancialInstitution, que guarda o credor do veículo por organização.
+    assert.match(f2.stdout, /tabelas ENABLE=137 FORCE=137 · acessores Prisma em FORCE=137/);
     assert.match(f2.stdout, /"C2ForceDefault"/);
     for (const accessor of ["c2ForceQualified.findMany", "c2ForceDefault.findMany", "c2ForceControl.findMany"]) {
       assert.ok(f2.keys.some((key) => key.includes(`\t${accessor}\t`)), `${accessor} precisa entrar no inventário`);

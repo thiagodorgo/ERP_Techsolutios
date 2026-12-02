@@ -29,6 +29,8 @@ CREATE UNIQUE INDEX "financial_institutions_tenant_id_id_key"
   ON "financial_institutions"("tenant_id", "id");
 CREATE UNIQUE INDEX "financial_institutions_tenant_id_name_key"
   ON "financial_institutions"(COALESCE("tenant_id", '00000000-0000-0000-0000-000000000000'::uuid), lower("name"));
+CREATE INDEX "financial_institutions_tenant_id_name_idx"
+  ON "financial_institutions"("tenant_id", "name");
 CREATE INDEX "financial_institutions_tenant_id_is_active_idx"
   ON "financial_institutions"("tenant_id", "is_active");
 CREATE INDEX "financial_institutions_tenant_id_created_at_idx"
@@ -47,13 +49,10 @@ CREATE POLICY "financial_institutions_tenant_isolation" ON "financial_institutio
 ALTER TABLE "impound_processes" ADD COLUMN "financial_institution_id" UUID;
 
 ALTER TABLE "impound_processes"
-  ADD CONSTRAINT "impound_processes_financial_institution_id_fkey"
+  ADD CONSTRAINT "impound_processes_tenant_id_financial_institution_id_fkey"
   FOREIGN KEY ("tenant_id", "financial_institution_id")
   REFERENCES "financial_institutions"("tenant_id", "id")
   ON DELETE RESTRICT ON UPDATE CASCADE;
-
-CREATE INDEX "impound_processes_tenant_id_financial_institution_id_idx"
-  ON "impound_processes"("tenant_id", "financial_institution_id");
 
 INSERT INTO permissions (key, description) VALUES
   ('financial_institutions:read', 'Consultar o cadastro de financeiras da própria organização.'),

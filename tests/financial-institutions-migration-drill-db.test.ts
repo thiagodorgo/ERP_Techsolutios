@@ -26,9 +26,20 @@ test("B-LEG-M12-07 M1: migração é transacional e concede as chaves aos papéi
   assert.match(sql, /financial_institutions_tenant_id_name_key/);
   assert.match(sql, /lower\("name"\)/);
   assert.match(sql, /COALESCE\("tenant_id", '00000000-0000-0000-0000-000000000000'::uuid\)/);
+  assert.match(
+    sql,
+    /CREATE INDEX "financial_institutions_tenant_id_name_idx"\s+ON "financial_institutions"\("tenant_id", "name"\)/,
+    "a migração deve materializar o @@index([tenant_id, name]) do schema",
+  );
   // B-LEG-M12-07 — vínculo do veículo financiado: coluna + FK composta tenant-first em impound_processes.
   assert.match(sql, /ALTER TABLE "impound_processes" ADD COLUMN "financial_institution_id" UUID/);
+  assert.match(sql, /CONSTRAINT "impound_processes_tenant_id_financial_institution_id_fkey"/);
   assert.match(sql, /FOREIGN KEY \("tenant_id", "financial_institution_id"\)\s*\n\s*REFERENCES "financial_institutions"\("tenant_id", "id"\)/);
+  assert.doesNotMatch(
+    sql,
+    /CREATE INDEX "impound_processes_tenant_id_financial_institution_id_idx"/,
+    "a migração não deve criar índice ausente do schema canônico",
+  );
   const schema = (await readFile(SCHEMA_URL, "utf8")).replaceAll("\r\n", "\n");
   assert.match(
     schema,
