@@ -12,6 +12,11 @@ import {
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const PREFIX = "20261201190000_add_user_permission_grants";
 const migration = fs.readFileSync(path.join(ROOT, "prisma", "migrations", PREFIX, "migration.sql"), "utf8");
+const AUCTION_ACTION_PREFIX = "20261202000000_add_auction_action_permissions";
+const auctionActionMigration = fs.readFileSync(
+  path.join(ROOT, "prisma", "migrations", AUCTION_ACTION_PREFIX, "migration.sql"),
+  "utf8",
+);
 
 const sqlStringList = (source: string): string[] =>
   [...source.matchAll(/'([^']+)'/g)].map((match) => match[1]);
@@ -22,7 +27,7 @@ const migratedLegacyRolePermissions = (): Map<string, Set<string>> => {
     [...legacyRoles].map((role) => [role, new Set<string>()]),
   );
 
-  for (const statement of migration.split(";")) {
+  for (const statement of `${migration}\n${auctionActionMigration}`.split(";")) {
     if (statement.includes("WITH profile_permissions(role_key, permission_keys)")) {
       const rows = statement.match(
         /WITH profile_permissions\(role_key, permission_keys\) AS \([\s\S]*?VALUES([\s\S]*?)\), expanded AS/,
@@ -32,6 +37,20 @@ const migratedLegacyRolePermissions = (): Map<string, Set<string>> => {
         if (legacyRoles.has(row[1])) {
           permissionsByRole.set(row[1], new Set(row[2].split(/\s+/).filter(Boolean)));
         }
+      }
+      continue;
+    }
+
+    if (statement.includes("WITH legacy_grants(role_key, permission_key)")) {
+      const rows = statement.match(
+        /WITH legacy_grants\(role_key, permission_key\) AS \([\s\S]*?VALUES([\s\S]*?)\)\s*INSERT INTO/,
+      )?.[1];
+      assert.ok(rows, "a migração deve declarar a matriz legacy_grants");
+      for (const row of rows.matchAll(/\('([^']+)',\s*'([^']+)'\)/g)) {
+        if (!legacyRoles.has(row[1])) continue;
+        const rolePermissions = permissionsByRole.get(row[1]) ?? new Set<string>();
+        rolePermissions.add(row[2]);
+        permissionsByRole.set(row[1], rolePermissions);
       }
       continue;
     }
