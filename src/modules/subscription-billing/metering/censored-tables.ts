@@ -36,6 +36,7 @@ export const CENSORED_TENANT_TABLES = [
   "daily_accrual_runs",
   "damage_attachments",
   "damages",
+  "document_types",
   "economic_group_managers",
   "economic_group_members",
   "expense_advances",

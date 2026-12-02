@@ -91,6 +91,8 @@ export const PERMISSION_CATALOG = [
   "tags:read",
   "vehicle_types:read",
   "vehicle_types:manage",
+  "document_types:read",
+  "document_types:manage",
   "pois:read",
   "tariffs:read",
   // Ω5P PR-01 (D-Ω5P-YARD-03) — Pátios/áreas/vagas (cadastro físico do local de guarda). Distribuição espelha
@@ -509,6 +511,7 @@ export const ROLE_PERMISSIONS = {
     "operator_profiles:read",
     "tags:read",
     "vehicle_types:read",
+    "document_types:read",
     "pois:read",
     "tariffs:read",
     "yard:read",
@@ -557,6 +560,7 @@ export const ROLE_PERMISSIONS = {
     "operator_profiles:update",
     "tags:update",
     "vehicle_types:manage",
+    "document_types:manage",
     "pois:update",
     "tariffs:update",
     "yard:update",
@@ -934,6 +938,7 @@ export const ROLE_PERMISSIONS = {
     "professional_statements:read",
     "financial_entries:read",
     "cheques:read",
+    "document_types:read",
     // Ω4-6 — a tesouraria LÊ e FECHA a competência; reopen (desfazer o controle) fica só com admins.
     "financial_period:read",
     "financial_period:close",
@@ -952,6 +957,7 @@ export const ROLE_PERMISSIONS = {
     "professional_statements:update",
     "financial_entries:update",
     "cheques:update",
+    "document_types:manage",
   ],
   inventory: [
     "inventory.manage",
