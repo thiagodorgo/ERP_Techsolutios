@@ -241,7 +241,7 @@ export const LEGACY_ARCHIVE_SOURCE_SYSTEM = "patio_legacy";
 export const LEGACY_RECORD_CLASSES = ["work", "historical", "both", "test", "structure_only"] as const;
 export type LegacyRecordClass = (typeof LEGACY_RECORD_CLASSES)[number];
 
-export const LEGACY_PERIOD_STATES = ["open", "closed", "undetermined"] as const;
+export const LEGACY_PERIOD_STATES = ["open", "closed", "undetermined", "historical"] as const;
 export type LegacyPeriodState = (typeof LEGACY_PERIOD_STATES)[number];
 
 export const HISTORICAL_ATTACHMENT_KINDS = [
