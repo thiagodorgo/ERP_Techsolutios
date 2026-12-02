@@ -18,7 +18,10 @@ Fontes versionadas e sem conteúdo de linha:
 - `inventario-tabelas-estudo.csv`: nomes das 88 tabelas e contagens agregadas do estudo;
 - `esquema-esperado.csv`: o esquema esperado COMPLETO do sistema velho, só metadado (`table;column;module`): as 88 tabelas, as 1.674 colunas e o módulo dono de cada coluna, sem nenhum valor;
 - `inventario-esquema-m14.csv`: os 330 itens do M14, com classificação e uso (o mapa de destino das colunas do M14);
+- `docs/migracao-legado/inventario-acervo-varejo.csv`: as 8 tabelas de vendas/produtos lidas pelos relatórios órfãos do M13, destinadas ao acervo privado e ainda aguardando recebimento;
 - `scripts/legacy-import/manifest.mjs`: valida o recebimento e calcula os hashes.
+
+O inventário suplementar de varejo não altera o denominador de 88 tabelas nem as 1.674 colunas do snapshot do estudo: essas oito tabelas estão ausentes do snapshot do estudo e, por isso, não podem receber contagem ou esquema inventado. Ele registra a obrigação de recebê-las e preservá-las no acervo privado. Quando os originais forem entregues, sua contagem e seu esquema serão medidos do pacote privado antes da incorporação ao manifesto da virada; até lá, o estado permanece `aguarda_recebimento` e o lote principal continua fail-closed.
 
 ## Entrada privada do gerador
 
