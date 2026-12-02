@@ -50,6 +50,7 @@ export const CENSORED_TENANT_TABLES = [
   "field_operator_locations",
   "financial_accounts",
   "financial_entries",
+  "financial_institutions",
   "financial_period_closes",
   "financial_titles",
   "fines",
