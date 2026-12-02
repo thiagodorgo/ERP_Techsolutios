@@ -89,7 +89,7 @@ FROM unnest(ARRAY[
   'screen:patios.auctions','screen:patios.profiles','screen:patios.tariffs','screen:operations.approvals',
   'screen:registry.customers','screen:registry.branches','screen:registry.suppliers','screen:registry.vehicles',
   'screen:registry.teams','screen:registry.operatorProfiles','screen:registry.serviceCatalog',
-  'screen:registry.priceTables','screen:registry.tariffs','screen:registry.tags','screen:registry.vehicleTypes','screen:registry.pois',
+  'screen:registry.priceTables','screen:registry.tariffs','screen:registry.tags','screen:registry.pois',
   'screen:patios.dashboard','screen:fleet.fuel','screen:fleet.maintenance','screen:fleet.fines',
   'screen:fleet.insurance','screen:fleet.damages','screen:fleet.statement','screen:inventory.items',
   'screen:finance.commissions','screen:finance.receivables','screen:finance.payables','screen:tenant.usersWeb',
@@ -97,7 +97,8 @@ FROM unnest(ARRAY[
   'screen:operations.approvalDetail','screen:patios.yardDetail','screen:patios.processDetail',
   'screen:fleet.statementDetail','screen:inventory.itemDetail','screen:tenant.userLogs',
   'screen:operations.fieldOperatorsWeb','screen:operations.dispatchConsole','screen:tenant.checklistEditor',
-  'screen:operations.workOrderCreate','screen:operations.workOrderDetail','screen:patios.notifications'
+  'screen:operations.workOrderCreate','screen:operations.workOrderDetail',
+  'screen:patios.notifications','screen:registry.vehicleTypes'
 ]) AS key
 ON CONFLICT (key) DO NOTHING;
 
