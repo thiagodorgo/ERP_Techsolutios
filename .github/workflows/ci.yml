@@ -114,6 +114,9 @@ jobs:
       - name: Tests
         run: npm test
 
+      - name: Inventory write-path guard alone
+        run: timeout 900 node --test --import tsx tests/inventory-write-paths-guard.test.ts
+
       - name: Build
         run: npm run build
 
