@@ -143,6 +143,16 @@ test("B-LEG-M14-05 permissão: Admin Plataforma com chave executa o runner", asy
   assert.equal(result.state, "done");
 });
 
+test("B-LEG-M14-06 C4: executor preserva a carga, mas não fecha lote com bloqueio aberto", async () => {
+  const repository = new MemoryRepository();
+  repository.openBlockingIssues = 1;
+  const runner = new LegacyImportBatchRunner(repository);
+  const input = syntheticInput();
+  await assert.rejects(runner.run(input), /legacy_import_blocking_issues_open/);
+  assert.equal(repository.records.size, input.tables.reduce((total, table) => total + table.rows.length, 0));
+  assert.equal(repository.batch?.state, "running");
+});
+
 test("B-LEG-M14-05 C2/C4: grafo do executor não importa gateway, fiscal, notificação nem jobs", () => {
   const files = [
     "../src/modules/legacy-import/import-batch.runner.ts",
@@ -320,6 +330,7 @@ class MemoryRepository implements LegacyImportRepository {
   }
   async persistDictionaryEntry(): Promise<void> { throw new Error("not_used"); }
   async listRecordMapsByNormalizedSource(): Promise<readonly LegacyRecordMap[]> { return []; }
+  openBlockingIssues = 0;
 
   async createBatch(_tenantId: string, input: CreateLegacyImportBatchInput): Promise<LegacyImportBatch> {
     this.batch = batch(input);
@@ -344,6 +355,7 @@ class MemoryRepository implements LegacyImportRepository {
   ): Promise<void> {
     this.branchProjectionCalls.push(input);
   }
+  async countOpenBlockingIssues(): Promise<number> { return this.openBlockingIssues; }
   async commitTable(_tenantId: string, input: CommitLegacyImportTableInput) {
     if (this.failOnTable === input.table) throw new Error("synthetic_interruption");
     this.commits.push(input.table);
