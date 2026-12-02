@@ -112,6 +112,11 @@ jobs:
         run: npm run check
 
       - name: Tests
+        # O guard global de escritores mantém um Program/TypeChecker memoizado para D1–D8.
+        # Com 1087+ roots, o heap padrão de 2 GiB aborta antes das fixtures, embora o guard
+        # isolado passe. O limite maior permite concluir a mesma medição, sem afrouxar asserção.
+        env:
+          NODE_OPTIONS: --max-old-space-size=3072
         run: npm test
 
       - name: Build
