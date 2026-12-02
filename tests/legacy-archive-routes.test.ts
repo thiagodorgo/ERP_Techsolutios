@@ -27,7 +27,7 @@ test("B-LEG-M14-03 R1: lista usa cursor 50/200 e rejeita bordas inválidas", () 
   assert.equal(manausDay.businessDateTo?.toISOString(), "2026-01-02T04:00:00.000Z");
 });
 
-test("B-LEG-M14-03 R1b: mídia pendente e stored sem duas verificações seguem indisponíveis com 404 uniforme", async () => {
+test("B-LEG-M14-03 R1b: stored sem as duas verificações segue indisponível", async () => {
   const repository = new FakeLegacyArchiveRepository();
   const record = historicalRecord({ tenant_id: TENANT_A, source_table: "fotos", payload_schema_version: "fotos@1", payload: {} });
   repository.records = [record];
@@ -45,20 +45,6 @@ test("B-LEG-M14-03 R1b: mídia pendente e stored sem duas verificações seguem 
   const filters = { screen: "media", sourceTable: "fotos" } as const;
 
   assert.equal((await service.listAttachments(actor, record.id, filters))[0]?.availability, "indisponivel");
-  await assert.rejects(
-    service.downloadAttachment(actor, record.id, repository.attachments[0]!.id, filters),
-    (error: unknown) => error instanceof Error && "statusCode" in error && error.statusCode === 404,
-  );
-
-  repository.attachments[0] = historicalAttachment({
-    ...repository.attachments[0],
-    status: "pending",
-  });
-  await assert.rejects(
-    service.downloadAttachment(actor, record.id, repository.attachments[0]!.id, filters),
-    (error: unknown) => error instanceof Error && "statusCode" in error && error.statusCode === 404,
-  );
-
   repository.attachments[0] = historicalAttachment({
     ...repository.attachments[0],
     status: "stored",
@@ -66,6 +52,19 @@ test("B-LEG-M14-03 R1b: mídia pendente e stored sem duas verificações seguem 
     content_check_approved_at: new Date("2026-01-02T12:05:00.000Z"),
   });
   assert.equal((await service.listAttachments(actor, record.id, filters))[0]?.availability, "disponivel");
+});
+
+test("B-LEG-M14-03 R1c: download pendente usa o mesmo 404 de ausente ou alheio", async () => {
+  const repository = new FakeLegacyArchiveRepository();
+  const record = historicalRecord({ tenant_id: TENANT_A, source_table: "fotos", payload_schema_version: "fotos@1", payload: {} });
+  repository.records = [record];
+  repository.attachments = [historicalAttachment({ tenant_id: TENANT_A, historical_record_id: record.id, status: "pending" })];
+  const service = new LegacyArchiveService(repository, async () => memoryApprovalService());
+  const actor = { tenantId: TENANT_A, userId: USER_ADMIN, roles: ["tenant_admin"], permissions: [] } as const;
+  await assert.rejects(
+    service.downloadAttachment(actor, record.id, repository.attachments[0]!.id, { screen: "media", sourceTable: "fotos" }),
+    (error: unknown) => error instanceof Error && "statusCode" in error && error.statusCode === 404,
+  );
 });
 
 test("B-LEG-M14-03 R2: HTTP lista/detalhe só retornam projeção pública", async () => {
