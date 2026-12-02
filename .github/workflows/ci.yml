@@ -556,6 +556,15 @@ jobs:
             GIT_COMMIT=${{ github.sha }}
           cache-from: type=gha
 
+      - name: Verify metering census inside built image
+        run: |
+          set -o pipefail
+          node scripts/build-metering-census.mjs --json > expected-metering-census.json
+          docker run --rm erp-techsolutions-api:ci-smoke node --input-type=module -e \
+            "import('/app/dist/modules/subscription-billing/metering/censored-tables.js').then(m => console.log(JSON.stringify([...m.CENSORED_TENANT_TABLES])))" \
+            > image-metering-census.json
+          cmp expected-metering-census.json image-metering-census.json
+
       # O estágio `builder` é o que o serviço `migrate` do compose usa (prisma migrate deploy). Sem esta
       # pré-carga o compose rebuildaria o estágio inteiro no `up`; com ela, o compose encontra a imagem
       # com o nome default do projeto (<projeto>-<serviço>) e não builda nada. É otimização pura: se o

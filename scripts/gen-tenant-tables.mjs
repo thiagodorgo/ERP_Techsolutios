@@ -5,9 +5,7 @@
 // exceto as globalmente excluídas: cloud_charge_rules, roles, platform_audit_logs.
 // Regenerar: DATABASE_URL=postgresql://... node scripts/gen-tenant-tables.mjs
 
-import { writeFileSync } from "node:fs";
-import path from "node:path";
-import { fileURLToPath } from "node:url";
+import { buildMeteringTables } from "./build-metering-census.mjs";
 
 const url = process.env.DATABASE_URL;
 if (!url) {
@@ -35,18 +33,15 @@ try {
        AND a.attnotnull
      ORDER BY c.relname`);
   const tables = rows.map((row) => row.name).filter((name) => !EXCLUDED.has(name));
-  const target = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../src/modules/subscription-billing/metering/censored-tables.ts");
-  const lines = [
-    "// B-ASS-03 · F4 — constante censurada do medidor, GERADA por `node scripts/gen-tenant-tables.mjs`.",
-    "// Não editar à mão. Tabelas do schema `public` com `relforcerowsecurity = true` E `tenant_id` NOT NULL,",
-    "// exceto cloud_charge_rules / roles / platform_audit_logs (R-MED-9).",
-    "export const CENSORED_TENANT_TABLES = [",
-    ...tables.map((name) => `  "${name}",`),
-    "] as const;",
-    "",
-  ];
-  writeFileSync(target, lines.join("\n"), "utf8");
-  console.log(`gen-tenant-tables: ${tables.length} tabelas gravadas em ${target}`);
+  const approved = buildMeteringTables();
+  const missing = tables.filter((name) => !approved.includes(name));
+  const extra = approved.filter((name) => !tables.includes(name));
+  if (process.argv.includes("--check")) {
+    if (missing.length || extra.length) throw new Error(`censo divergente; faltando no registro=${JSON.stringify(missing)} sobrando=${JSON.stringify(extra)}`);
+    console.log(`gen-tenant-tables: ${tables.length} tabelas aprovadas, catálogo idêntico`);
+  } else {
+    console.log(JSON.stringify({ schemaVersion: 1, kind: "metering-draft", include: missing, exclude: extra }, null, 2));
+  }
 } finally {
   await admin.$disconnect();
 }
