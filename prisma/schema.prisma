@@ -133,12 +133,14 @@ model Tenant {
   scheduled_notifications       ScheduledNotification[]
   roles                         Role[]
   user_role_assignments         UserRoleAssignment[]
+  user_permission_grants        UserPermissionGrant[]
   users                         User[]
 
   checklist_applicability_rules ChecklistApplicabilityRule[]
   work_order_checklists         WorkOrderChecklist[]
   auth_identity_links           AuthIdentityLink[]
   user_creation_logs            UserCreationLog[]
+  legacy_user_reconciliations   LegacyUserReconciliation[]
   // B-ASS-02 — relacoes reversas exigidas pelo Prisma para as tabelas de assinatura (sem coluna em tenants).
   tenant_subscriptions          TenantSubscription[]
   tenant_subscription_addons    TenantSubscriptionAddon[]
@@ -171,6 +173,7 @@ model Branch {
   user_role_assignments UserRoleAssignment[]
   users                 User[]
   yards                 Yard[]
+  historical_records    HistoricalRecord[]
 
   // Ω5P PR-01 (D-Ω5P-YARD-01) — habilita a FK composta tenant-first Yard.branch → branches(tenant_id, id).
   // Índice ADITIVO puro (nenhuma coluna nova/DROP em branches); mesma razão do users.@@unique([tenant_id, id]).
@@ -228,10 +231,14 @@ model User {
   late_entry_grants_approved       ImpoundLateEntryGrant[] @relation("ImpoundLateEntryApprover")
   impound_process_documents_issued ImpoundProcessDocument[] @relation("ImpoundProcessDocumentIssuer")
   role_assignments                 UserRoleAssignment[]
+  permission_grants                UserPermissionGrant[]     @relation("UserPermissionGrantSubject")
+  permission_grants_created        UserPermissionGrant[]     @relation("UserPermissionGrantCreatedBy")
+  permission_grants_updated        UserPermissionGrant[]     @relation("UserPermissionGrantUpdatedBy")
   led_teams                        Team[]                  @relation("TeamLeader")
   team_memberships                 TeamMember[]            @relation("TeamMemberUser")
   operator_profile                 OperatorProfile?
   auth_identity_links              AuthIdentityLink[]
+  legacy_user_reconciliations      LegacyUserReconciliation[]
   tenant                           Tenant                  @relation(fields: [tenant_id], references: [id], onDelete: Restrict)
 
   @@unique([tenant_id, id])
@@ -390,6 +397,7 @@ model Permission {
   description      String
   created_at       DateTime         @default(now()) @db.Timestamptz(6)
   role_permissions RolePermission[]
+  user_grants      UserPermissionGrant[]
 
   @@map("permissions")
 }
@@ -424,6 +432,38 @@ model UserRoleAssignment {
   @@index([tenant_id, role_id])
   @@index([branch_id])
   @@map("user_role_assignments")
+}
+
+// B-LEG-M11-03 — ajuste individual tenant-first. A categoria e os complementos continuam em
+// Role/UserRoleAssignment; esta tabela só contém o delta explícito. `deny` sempre prevalece na
+// resolução. Revogação é lógica para preservar a trilha de quem concedeu, alterou ou retirou.
+model UserPermissionGrant {
+  id            String     @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenant_id     String     @db.Uuid
+  user_id       String     @db.Uuid
+  permission_id String     @db.Uuid
+  effect        String
+  starts_at     DateTime   @default(now()) @db.Timestamptz(6)
+  expires_at    DateTime?  @db.Timestamptz(6)
+  revoked_at    DateTime?  @db.Timestamptz(6)
+  reason        String
+  created_by    String     @db.Uuid
+  updated_by    String     @db.Uuid
+  created_at    DateTime   @default(now()) @db.Timestamptz(6)
+  updated_at    DateTime   @default(now()) @updatedAt @db.Timestamptz(6)
+  tenant        Tenant     @relation(fields: [tenant_id], references: [id], onDelete: Restrict)
+  user          User       @relation("UserPermissionGrantSubject", fields: [tenant_id, user_id], references: [tenant_id, id], onDelete: Restrict, map: "user_permission_grants_tenant_user_fkey")
+  permission    Permission @relation(fields: [permission_id], references: [id], onDelete: Restrict)
+  creator       User       @relation("UserPermissionGrantCreatedBy", fields: [tenant_id, created_by], references: [tenant_id, id], onDelete: Restrict, map: "user_permission_grants_tenant_created_by_fkey")
+  updater       User       @relation("UserPermissionGrantUpdatedBy", fields: [tenant_id, updated_by], references: [tenant_id, id], onDelete: Restrict, map: "user_permission_grants_tenant_updated_by_fkey")
+
+  @@unique([tenant_id, id])
+  @@unique([tenant_id, user_id, permission_id, effect], map: "user_permission_grants_tenant_user_permission_effect_key")
+  @@index([tenant_id, user_id, revoked_at, starts_at, expires_at], map: "user_permission_grants_active_idx")
+  @@index([tenant_id, permission_id], map: "user_permission_grants_permission_idx")
+  @@index([tenant_id, created_by], map: "user_permission_grants_created_by_idx")
+  @@index([tenant_id, updated_by], map: "user_permission_grants_updated_by_idx")
+  @@map("user_permission_grants")
 }
 
 model AuditLog {
@@ -2522,6 +2562,7 @@ model Team {
   id             String       @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
   tenant_id      String       @db.Uuid
   name           String
+  type           String       @default("operational")
   leader_user_id String?      @db.Uuid
   status         String       @default("active")
   notes          String?
@@ -4932,6 +4973,7 @@ model HistoricalRecord {
   source_key             String
   record_class           String
   period_state           String
+  branch_id              String?   @db.Uuid
   business_date          DateTime? @db.Timestamptz(6)
   payload                Json
   payload_schema_version String
@@ -4946,11 +4988,15 @@ model HistoricalRecord {
 
   tenant       Tenant                 @relation(fields: [tenant_id], references: [id], onDelete: Restrict)
   import_batch LegacyImportBatch?     @relation(fields: [tenant_id, import_batch_id], references: [tenant_id, id], onDelete: Restrict)
+  // B-LEG-M14-05 (D-M02-7) — filial dentro da MESMA organização: FK composta tenant-first.
+  branch       Branch?                @relation(fields: [tenant_id, branch_id], references: [tenant_id, id], onDelete: Restrict)
   attachments  HistoricalAttachment[]
   links        HistoricalLink[]
+  legacy_user_reconciliations LegacyUserReconciliation[]
 
   @@unique([tenant_id, id])
   @@unique([tenant_id, source_table, source_key], map: "historical_records_origin_key")
+  @@index([tenant_id, branch_id])
   @@index([tenant_id, source_table, business_date])
   @@index([tenant_id, record_class, period_state])
   @@index([tenant_id, import_batch_id])
@@ -5032,6 +5078,7 @@ model LegacyImportBatch {
   transformer_version         String
   dictionary_version          String
   scope                       String
+  source_organization_map_version String?
   state                       String    @default("planned")
   checkpoint                  Json?
   rows_read                   BigInt    @default(0)
@@ -5051,6 +5098,7 @@ model LegacyImportBatch {
   historical_records     HistoricalRecord[]
   historical_attachments HistoricalAttachment[]
   historical_links       HistoricalLink[]
+  legacy_user_reconciliations LegacyUserReconciliation[]
 
   @@unique([tenant_id, id])
   @@index([tenant_id, state, created_at])
@@ -5085,4 +5133,43 @@ model LegacyRecordMap {
   @@index([tenant_id, source_system, source_table, source_key_normalized], map: "legacy_record_maps_normalized_source_idx")
   @@index([tenant_id, target_model, target_id])
   @@map("legacy_record_maps")
+}
+
+// B-LEG-M11-02 — decisão rastreável por conta antiga. A linha não é credencial nem grant:
+// registra a classificação fail-closed e liga, quando seguro, o cadastro INATIVO ao acervo.
+model LegacyUserReconciliation {
+  id                           String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenant_id                    String    @db.Uuid
+  source_system                String
+  source_table                 String
+  source_key                   String
+  status                       String
+  reason                       String
+  next_action                  String
+  normalized_email             String?
+  last_activity_at             DateTime? @db.Timestamptz(6)
+  activity_source_ref          String?
+  cutoff_at                    DateTime  @db.Timestamptz(6)
+  business_timezone            String
+  organization_mapping_version String?
+  historical_record_id         String    @db.Uuid
+  user_id                      String?   @db.Uuid
+  import_batch_id              String    @db.Uuid
+  created_by                   String?   @db.Uuid
+  updated_by                   String?   @db.Uuid
+  created_at                   DateTime  @default(now()) @db.Timestamptz(6)
+  updated_at                   DateTime  @default(now()) @updatedAt @db.Timestamptz(6)
+
+  tenant            Tenant            @relation(fields: [tenant_id], references: [id], onDelete: Restrict)
+  historical_record HistoricalRecord  @relation(fields: [tenant_id, historical_record_id], references: [tenant_id, id], onDelete: Restrict)
+  user              User?             @relation(fields: [tenant_id, user_id], references: [tenant_id, id], onDelete: Restrict)
+  import_batch      LegacyImportBatch @relation(fields: [tenant_id, import_batch_id], references: [tenant_id, id], onDelete: Restrict)
+
+  @@unique([tenant_id, id])
+  @@unique([tenant_id, source_system, source_table, source_key], map: "legacy_user_reconciliations_origin_key")
+  @@index([tenant_id, status, created_at])
+  @@index([tenant_id, user_id])
+  @@index([tenant_id, historical_record_id])
+  @@index([tenant_id, import_batch_id])
+  @@map("legacy_user_reconciliations")
 }

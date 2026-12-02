@@ -9,6 +9,19 @@ export type LegacyArchiveJsonValue =
   | { readonly [key: string]: LegacyArchiveJsonValue };
 
 export const LEGACY_ARCHIVE_PAYLOAD_SCHEMAS = {
+  "usuarios": {
+    version: "usuarios@1",
+    payloadFields: [
+      "us_id", "us_cod", "us_nome", "us_email", "us_status", "us_fantasia", "us_id_depto",
+      "us_nivel", "us_empresa", "us_empresa_acesso", "us_patio", "us_setor", "us_delegacia",
+      "us_auto_socorro", "us_autoridade", "us_uop", "us_motorista", "us_id_s2p", "us_depto",
+      "us_func", "us_apagado", "us_oculto", "us_liberar", "us_date_rec_senha", "us_emite_bloq",
+    ],
+    attachmentFields: [],
+    redactedFields: ["us_senha", "us_key", "us_recuperar_senha"],
+    structureFields: [],
+    structureOnly: false,
+  },
   "bloqueios": {
     version: "bloqueios@1",
     payloadFields: ["bl_id", "bl_descricao"],
@@ -241,7 +254,7 @@ export const LEGACY_ARCHIVE_SOURCE_SYSTEM = "patio_legacy";
 export const LEGACY_RECORD_CLASSES = ["work", "historical", "both", "test", "structure_only"] as const;
 export type LegacyRecordClass = (typeof LEGACY_RECORD_CLASSES)[number];
 
-export const LEGACY_PERIOD_STATES = ["open", "closed", "undetermined"] as const;
+export const LEGACY_PERIOD_STATES = ["open", "closed", "undetermined", "historical"] as const;
 export type LegacyPeriodState = (typeof LEGACY_PERIOD_STATES)[number];
 
 export const HISTORICAL_ATTACHMENT_KINDS = [

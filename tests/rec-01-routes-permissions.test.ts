@@ -165,6 +165,7 @@ test("T-DOM-13 · operator não gera cobrança on-line: 403 permission_required"
 
 test("T-DOM-14 · charging:online_payment tem a MESMA distribuição de charging:settle (gestão + admins; nunca operator, finance, auditor)", () => {
   for (const [role, permissions] of Object.entries(ROLE_PERMISSIONS)) {
+    if (role === "legacy_unit_authority_manager") continue;
     assert.equal(permissions.includes(ONLINE_PAYMENT), permissions.includes(SETTLE), `${role}: online_payment ≠ settle`);
   }
   for (const role of ["manager", "tenant_admin", "super_admin", "platform_admin"] as const) {
@@ -173,6 +174,8 @@ test("T-DOM-14 · charging:online_payment tem a MESMA distribuição de charging
   for (const role of ["operator", "finance", "auditor", "viewer", "support", "inventory", "field_technician", "field_dispatcher", "technician"] as const) {
     assert.equal(ROLE_PERMISSIONS[role].includes(ONLINE_PAYMENT), false, role);
   }
+  assert.equal(ROLE_PERMISSIONS.legacy_unit_authority_manager.includes(SETTLE), true);
+  assert.equal(ROLE_PERMISSIONS.legacy_unit_authority_manager.includes(ONLINE_PAYMENT), false, "M11: autoridade não recebe cobrança on-line por arrasto");
 });
 
 test("T-DOM-15 · R-ISO: processo de outra organização → 404 nas leituras e na criação, sem revelar a cobrança", async () => {

@@ -7,11 +7,14 @@ import type {
   GrantedUserAccess,
   GrantUserAccessInput,
   ListTenantOptions,
+  LegacyUserSummary,
   LoginCandidate,
   Tenant,
   TenantMembership,
   UpdateUserInput,
   User,
+  UserPermissionGrant,
+  UpsertUserPermissionGrantInput,
 } from "../types/core-saas.types.js";
 import type { AuthenticatedActor as AuthJwtActor } from "../../auth/types/auth.types.js";
 import { CoreSaasRegistry } from "./core-saas.service.js";
@@ -51,8 +54,31 @@ export class MemoryCoreSaasAdapter implements ICoreSaasService {
     return this.registry.listUsersForTenant(tenantId);
   }
 
+  async listLegacyUserSummariesForTenant(_tenantId: string): Promise<LegacyUserSummary[]> {
+    return [];
+  }
+
   async getUserForTenant(userId: string, tenantId: string): Promise<User> {
     return this.registry.getUserForTenant(userId, tenantId);
+  }
+
+  async listUserPermissionGrants(userId: string, tenantId: string): Promise<UserPermissionGrant[]> {
+    return this.registry.listUserPermissionGrants(userId, tenantId);
+  }
+
+  async upsertUserPermissionGrant(
+    input: UpsertUserPermissionGrantInput,
+    actor: AuthenticatedActor,
+  ): Promise<UserPermissionGrant> {
+    return this.registry.upsertUserPermissionGrant(input, actor);
+  }
+
+  async revokeUserPermissionGrant(
+    grantId: string,
+    tenantId: string,
+    actor: AuthenticatedActor,
+  ): Promise<void> {
+    this.registry.revokeUserPermissionGrant(grantId, tenantId, actor);
   }
 
   async listRoles(): Promise<RoleDefinition[]> {

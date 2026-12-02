@@ -491,6 +491,18 @@ jobs:
           SUITES="$SUITES tests/legacy-import-idempotency-db.test.ts"
           SUITES="$SUITES tests/legacy-import-rls-db.test.ts"
           SUITES="$SUITES tests/legacy-import-migration-drill-db.test.ts"
+          # B-LEG-M11-02 — reconciliação de usuários: RLS/3 organizações/replay/sem credencial e drill por prefixo.
+          SUITES="$SUITES tests/leg-m11-02-reconciliation-db.test.ts"
+          SUITES="$SUITES tests/leg-m11-02-migration-drill-db.test.ts"
+          # B-LEG-M14-05 — executor por tabela: contagem, replay/checkpoint e isolamento A×B sob RLS real.
+          SUITES="$SUITES tests/legacy-import-runner-db.test.ts"
+          SUITES="$SUITES tests/legacy-import-run-permission-migration-drill-db.test.ts"
+          SUITES="$SUITES tests/legacy-import-resume-db.test.ts"
+          SUITES="$SUITES tests/legacy-import-jobs-freeze-db.test.ts"
+          # B-LEG-M14-05 (conserto do VOLTA do PR #680, A1) — drill da FK composta da filial do registro histórico.
+          SUITES="$SUITES tests/legacy-import-branch-fk-migration-drill-db.test.ts"
+          # B-LEG-M11-03 — catálogo fixo de acesso legado e grants persistentes.
+          SUITES="$SUITES tests/b-leg-m11-03-migration-drill-db.test.ts"
           node --test --import tsx $SUITES 2>&1 | tee postgres-subset.tap
 
       - name: Route HC1b latency suite alone

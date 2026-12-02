@@ -28,6 +28,7 @@ O bloco `B-LEG-M11-01` registra em `docs/migracao-legado/m11/contrato.md` o inve
 | **Claims do JWT** | Contexto vem dos claims: `sub · tenant_id · tenant_role · tenant_roles · permissions · email · scope`. **`tenant_id` + `tenant_role` obrigatórios.** |
 | **Multi-org (`X-Tenant-Id`)** | Só resolve **qual** organização está ativa em cenário multi-org. **Nunca** é fonte de autorização; o tenant efetivo vem sempre do **ator autenticado**. Troca de org ativa: `POST /api/v1/auth/active-tenant`. |
 | **Autoridade de autorização** | **O backend é a autoridade final.** RBAC verificado no servidor via `requirePermission(...)` / `requireAnyPermission([...])` / `requirePlatformPermission(...)`. A UI só molda/esconde — nunca decide acesso. |
+| **Operação iniciada por tela (M11)** | Perfis fixos da migração enviam `X-Screen-Path` com a rota web atual. O backend cruza **módulo habilitado + tela classificada + ação** no catálogo versionado `screen-access.registry.ts`; cabeçalho ausente, tela incompatível com o endpoint ou `screen:<id>` negada → `403 screen_permission_required`. Operações sem tela continuam no catálogo explícito de módulo+ação. |
 | **RLS multi-tenant** | Isolamento por organização é garantido no backend (RLS / escopo por `tenant_id` do ator). IDs de outra organização retornam **404** (nunca vazam existência cross-tenant). |
 | **§2.8 — Allowlist de payload/auditoria** | Respostas públicas e metadados de auditoria **nunca** expõem `token`, `refresh_token_hash`, `path`, `bucket`, `storage key`, `base64`, conteúdo binário nem `tenant_id` externo/PII. Ex.: a auditoria projeta só `{id, action, actor_user_id, tenant_id, timestamp}`. |
 | **Formato de resposta** | Sucesso: `{ "data": ... }` (listas paginadas adicionam `nextOffset` quando há mais). Erro: `{ "error": { code, message[, reason] } }`. |
@@ -1386,7 +1387,22 @@ arquivos Dart, registrada em `P-O6R-B07B-MOBILE-RETRY-PERMANENTE`). Em todos ele
 
 ---
 
-## 4. Nota de manutenção
+## 4. Catálogo fixo e ajuste individual de permissões (B-LEG-M11-03)
+
+Todas as rotas exigem `users.manage`; a organização vem exclusivamente do ator autenticado. Respostas usam
+allowlist e não expõem `tenant_id`, chaves de storage ou credenciais.
+
+- `GET /api/v1/users/:userId/permission-grants` — lista concessões e negações do usuário na organização ativa.
+- `POST /api/v1/users/:userId/permission-grants` — cria ou reativa o par `permission` + `effect` (`allow`/`deny`),
+  com `reason` obrigatório. `allow` exige `startsAt` e `expiresAt`; `deny` pode não ter fim. Permissão fora do catálogo → 400.
+- `DELETE /api/v1/users/:userId/permission-grants/:grantId` — revogação lógica; recurso de outra organização não
+  é revelado.
+
+O backend recompõe o acesso em toda requisição: categoria + complementos + `allow`, removendo todo `deny` vigente.
+Negação vence todas as demais fontes. Alterar ou revogar grava auditoria e encerra todas as sessões ativas do
+usuário-alvo na mesma transação da concessão; o usuário precisa entrar novamente para receber o conjunto novo.
+
+## 5. Nota de manutenção
 
 Contratos versionados por **data/bloco** quando relevante
 (ex.: `mobile_evidence_file_upload@2026-06-18.b108`). Em divergência, **vale o código** em

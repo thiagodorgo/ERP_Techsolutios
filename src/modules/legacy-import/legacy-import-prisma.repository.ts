@@ -5,11 +5,16 @@ import { withTenantRls } from "../../database/rls.js";
 import { normalizeLegacySourceKey, type PersistLegacyDictionaryEntry } from "./dictionaries/index.js";
 import {
   LegacyImportError,
+  LEGACY_HISTORICAL_RECORD_TARGET_MODEL,
+  type CommitLegacyImportTableInput,
   type CreateLegacyImportBatchInput,
   type LegacyImportRepository,
   type PutLegacyRecordMapInput,
+  type ProjectLegacyDepartmentTeamsInput,
   type ResumeLegacyImportBatchInput,
 } from "./legacy-import.types.js";
+import { applyLegacyDepartmentTeams } from "./importers/departments.import.js";
+import type { LegacyDepartmentRow, LegacyDepartmentUserRow } from "./importers/departments.js";
 
 export class PrismaLegacyImportRepository implements LegacyImportRepository {
   constructor(private readonly client: PrismaClient) {}
@@ -25,6 +30,7 @@ export class PrismaLegacyImportRepository implements LegacyImportRepository {
           transformer_version: input.transformerVersion,
           dictionary_version: input.dictionaryVersion,
           scope: input.scope,
+          source_organization_map_version: input.sourceOrganizationMapVersion ?? null,
           operator_id: input.operatorId ?? null,
           created_by: input.actorUserId ?? null,
           updated_by: input.actorUserId ?? null,
@@ -225,6 +231,234 @@ export class PrismaLegacyImportRepository implements LegacyImportRepository {
     );
   }
 
+  commitTable(
+    tenantId: string,
+    input: CommitLegacyImportTableInput,
+  ): Promise<{ readonly batch: LegacyImportBatch; readonly records: readonly import("@prisma/client").HistoricalRecord[] }> {
+    assertIdentity(input);
+    assertCounters(input);
+    return withTenantRls(this.client, tenantId, async (tx) => {
+      const batch = await tx.legacyImportBatch.findFirst({
+        where: { tenant_id: tenantId, id: input.batchId },
+      });
+      if (!batch) throw new LegacyImportError("legacy_import_batch_not_found", "batch_not_found");
+      assertBatchIdentity(batch, input);
+
+      const records = [];
+      for (const record of input.records) {
+        const saved = await tx.historicalRecord.upsert({
+          where: {
+            tenant_id_source_table_source_key: {
+              tenant_id: tenantId,
+              source_table: record.sourceTable,
+              source_key: record.sourceKey,
+            },
+          },
+          create: {
+            tenant_id: tenantId,
+            source_system: record.sourceSystem,
+            source_table: record.sourceTable,
+            source_key: record.sourceKey,
+            record_class: record.recordClass,
+            period_state: record.periodState,
+            branch_id: record.branchId ?? null,
+            business_date: record.businessDate,
+            payload: record.payload as Prisma.InputJsonObject,
+            payload_schema_version: record.payloadSchemaVersion,
+            integrity_sha256: record.integritySha256,
+            import_batch_id: input.batchId,
+            created_by: input.actorUserId ?? null,
+            updated_by: input.actorUserId ?? null,
+          },
+          update: {},
+        });
+        if (saved.integrity_sha256 !== record.integritySha256) {
+          throw new LegacyImportError(
+            "legacy_import_checkpoint_identity_mismatch",
+            `source_record_changed:${record.sourceTable}:${record.sourceKey}`,
+          );
+        }
+        records.push(saved);
+        for (const map of record.recordMaps) {
+          assertNonBlank(map.sourceTable, "source_table_required", true);
+          assertNonBlank(map.sourceKey, "source_key_required", false);
+          await tx.legacyRecordMap.upsert({
+            where: {
+              tenant_id_source_system_source_table_source_key_target_model_target_id: {
+                tenant_id: tenantId,
+                source_system: record.sourceSystem,
+                source_table: map.sourceTable,
+                source_key: map.sourceKey,
+                target_model: LEGACY_HISTORICAL_RECORD_TARGET_MODEL,
+                target_id: saved.id,
+              },
+            },
+            create: {
+              tenant_id: tenantId,
+              source_system: record.sourceSystem,
+              source_table: map.sourceTable,
+              source_key: map.sourceKey,
+              source_key_normalized: normalizeLegacySourceKey(map.sourceKey),
+              target_model: LEGACY_HISTORICAL_RECORD_TARGET_MODEL,
+              target_id: saved.id,
+              relation_type: map.relationType,
+              import_batch_id: input.batchId,
+              created_by: input.actorUserId ?? null,
+              updated_by: input.actorUserId ?? null,
+            },
+            update: {},
+          });
+        }
+        for (const attachment of record.attachments) {
+          const existing = await tx.historicalAttachment.findFirst({
+            where: {
+              tenant_id: tenantId,
+              historical_record_id: saved.id,
+              source_column: attachment.sourceColumn,
+              kind: attachment.kind,
+            },
+          });
+          if (!existing) {
+            await tx.historicalAttachment.create({
+              data: {
+                tenant_id: tenantId,
+                historical_record_id: saved.id,
+                source_table: record.sourceTable,
+                source_column: attachment.sourceColumn,
+                kind: attachment.kind,
+                status: attachment.status,
+                import_batch_id: input.batchId,
+                created_by: input.actorUserId ?? null,
+                updated_by: input.actorUserId ?? null,
+              },
+            });
+          }
+        }
+      }
+
+      const updated = await tx.legacyImportBatch.update({
+        where: { tenant_id_id: { tenant_id: tenantId, id: input.batchId } },
+        data: {
+          checkpoint: { nextTableIndex: input.nextTableIndex, lastTable: input.table },
+          rows_read: input.counters.rowsRead,
+          rows_written: input.counters.rowsWritten,
+          rows_held: input.counters.rowsHeld,
+          rows_skipped_structure_only: input.counters.rowsSkippedStructureOnly,
+          state: "running",
+          started_at: batch.started_at ?? new Date(),
+          updated_by: input.actorUserId ?? null,
+        },
+      });
+      return { batch: updated, records };
+    });
+  }
+
+  listTenantBranchIds(tenantId: string, branchIds: readonly string[]): Promise<readonly string[]> {
+    if (branchIds.length === 0) return Promise.resolve([]);
+    return withTenantRls(this.client, tenantId, async (tx) => {
+      const rows = await tx.branch.findMany({
+        where: { tenant_id: tenantId, id: { in: [...branchIds] } },
+        select: { id: true },
+      });
+      return rows.map((row) => row.id);
+    });
+  }
+
+  projectDepartmentTeams(tenantId: string, input: ProjectLegacyDepartmentTeamsInput): Promise<void> {
+    return withTenantRls(this.client, tenantId, async (tx) => {
+      await applyLegacyDepartmentTeams({
+        departmentRows: input.departmentRows as readonly LegacyDepartmentRow[],
+        userRows: input.userRows as readonly LegacyDepartmentUserRow[],
+        resolveUserId: async (legacyUserId) => {
+          const mapping = await tx.legacyRecordMap.findFirst({
+            where: {
+              tenant_id: tenantId,
+              source_system: input.sourceSystem,
+              source_table: "usuarios",
+              source_key: legacyUserId,
+              target_model: "User",
+            },
+            orderBy: { created_at: "asc" },
+          });
+          return mapping?.target_id ?? null;
+        },
+        target: {
+          ensureTeam: async (team) => {
+            const mapping = await tx.legacyRecordMap.findFirst({
+              where: {
+                tenant_id: tenantId,
+                source_system: input.sourceSystem,
+                source_table: "departamentos",
+                source_key: team.sourceKey,
+                target_model: "Team",
+              },
+              orderBy: { created_at: "asc" },
+            });
+            let target = mapping
+              ? await tx.team.findFirst({ where: { tenant_id: tenantId, id: mapping.target_id } })
+              : null;
+            if (target) {
+              target = await tx.team.update({
+                where: { tenant_id_id: { tenant_id: tenantId, id: target.id } },
+                data: {
+                  name: team.name,
+                  type: team.type,
+                  is_active: team.isActive,
+                  updated_by: input.actorUserId ?? null,
+                },
+              });
+            } else {
+              target = await tx.team.findFirst({ where: { tenant_id: tenantId, name: team.name } });
+              target ??= await tx.team.create({
+                data: {
+                  tenant_id: tenantId,
+                  name: team.name,
+                  type: team.type,
+                  is_active: team.isActive,
+                  created_by: input.actorUserId ?? null,
+                  updated_by: input.actorUserId ?? null,
+                },
+              });
+            }
+            if (!mapping) {
+              await tx.legacyRecordMap.create({
+                data: {
+                  tenant_id: tenantId,
+                  source_system: input.sourceSystem,
+                  source_table: "departamentos",
+                  source_key: team.sourceKey,
+                  source_key_normalized: normalizeLegacySourceKey(team.sourceKey),
+                  target_model: "Team",
+                  target_id: target.id,
+                  relation_type: "1:1",
+                  import_batch_id: input.importBatchId,
+                  created_by: input.actorUserId ?? null,
+                  updated_by: input.actorUserId ?? null,
+                },
+              });
+            }
+            return { id: target.id };
+          },
+          ensureMember: async ({ teamId, userId }) => {
+            const existing = await tx.teamMember.findFirst({
+              where: { tenant_id: tenantId, team_id: teamId, user_id: userId },
+            });
+            if (!existing) {
+              await tx.teamMember.create({
+                data: {
+                  tenant_id: tenantId,
+                  team_id: teamId,
+                  user_id: userId,
+                  created_by: input.actorUserId ?? null,
+                },
+              });
+            }
+          },
+        },
+      });
+    });
+  }
+
   listRecordMapsByNormalizedSource(
     tenantId: string,
     sourceSystem: string,
@@ -251,7 +485,24 @@ function assertIdentity(input: CreateLegacyImportBatchInput): void {
   assertNonBlank(input.dictionaryVersion, "dictionary_version_required", true);
 }
 
-function assertCounters(input: ResumeLegacyImportBatchInput): void {
+function assertBatchIdentity(
+  batch: LegacyImportBatch,
+  input: Pick<CreateLegacyImportBatchInput, "sourceSnapshot" | "extractorVersion" | "transformerVersion" | "scope">,
+): void {
+  if (
+    batch.source_snapshot !== input.sourceSnapshot ||
+    batch.extractor_version !== input.extractorVersion ||
+    batch.transformer_version !== input.transformerVersion ||
+    batch.scope !== input.scope
+  ) {
+    throw new LegacyImportError(
+      "legacy_import_checkpoint_identity_mismatch",
+      "snapshot_or_version_or_scope_changed",
+    );
+  }
+}
+
+function assertCounters(input: Pick<ResumeLegacyImportBatchInput, "counters">): void {
   const counters = Object.values(input.counters);
   if (counters.some((value) => value < 0n)) {
     throw new LegacyImportError("invalid_legacy_import_input", "negative_counter");

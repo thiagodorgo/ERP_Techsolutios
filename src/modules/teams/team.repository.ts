@@ -8,6 +8,7 @@ import type {
   Team,
   TeamMember,
   UpdateTeamInput,
+  TeamType,
 } from "./team.types.js";
 import { TeamError } from "./team.types.js";
 
@@ -25,6 +26,7 @@ type StoredTeam = {
   id: string;
   tenantId: string;
   name: string;
+  type: TeamType;
   leaderUserId?: string;
   status: string;
   notes?: string;
@@ -49,6 +51,7 @@ export class InMemoryTeamRepository implements TeamRepository {
       id: randomUUID(),
       tenantId: input.tenantId,
       name: input.name,
+      type: input.type ?? "operational",
       leaderUserId: input.leaderUserId,
       status: input.status || "active",
       notes: input.notes,
@@ -92,6 +95,7 @@ export class InMemoryTeamRepository implements TeamRepository {
       ...current,
       ...definedFields({
         name: input.name,
+        type: input.type,
         leaderUserId: input.leaderUserId,
         status: input.status,
         notes: input.notes,
@@ -151,6 +155,7 @@ export class InMemoryTeamRepository implements TeamRepository {
       id: stored.id,
       tenantId: stored.tenantId,
       name: stored.name,
+      type: stored.type,
       leaderUserId: stored.leaderUserId,
       status: stored.status,
       notes: stored.notes,

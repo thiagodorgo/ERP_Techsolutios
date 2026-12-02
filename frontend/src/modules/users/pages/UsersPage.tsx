@@ -353,6 +353,7 @@ export function UsersPage() {
         <div className="pat-table__head pat-users-grid" aria-hidden="true">
           <div>USUÁRIO</div>
           <div>PERFIL DE ACESSO</div>
+          <div>EQUIPE</div>
           <div>SITUAÇÃO</div>
           <div>CRIADO EM</div>
           <div style={{ textAlign: "right" }}>AÇÕES</div>
@@ -361,6 +362,7 @@ export function UsersPage() {
         {loading && items.length === 0 ? (
           [0, 1, 2, 3].map((index) => (
             <div key={index} className="pat-table__row pat-users-grid" aria-hidden="true">
+              <div className="pat-skel" style={{ height: 12 }} />
               <div className="pat-skel" style={{ height: 12 }} />
               <div className="pat-skel" style={{ height: 12 }} />
               <div className="pat-skel" style={{ height: 12 }} />
@@ -408,6 +410,24 @@ export function UsersPage() {
                     })
                   )}
                   {admin ? <span className="pat-admin-badge">acesso total</span> : null}
+                </div>
+
+                {/* EQUIPE — chip(s) reais do vínculo TeamMember (B-LEG-M12-09); sem vínculo → "—" */}
+                <div style={{ display: "flex", alignItems: "center", gap: 7, minWidth: 0, flexWrap: "wrap" }}>
+                  {!user.teams || user.teams.length === 0 ? (
+                    <span className="pat-cell-sub">—</span>
+                  ) : (
+                    user.teams.map((team) => (
+                      <span
+                        key={team.id}
+                        className="pat-role-chip"
+                        style={{ background: "#EFF6FF", color: "#2563EB" }}
+                        title={team.type === "administrative" ? "Equipe administrativa" : "Equipe operacional"}
+                      >
+                        {team.name}
+                      </span>
+                    ))
+                  )}
                 </div>
 
                 {/* SITUAÇÃO — pill com dot (tamanho base: precedente da junta do PR-B) */}
