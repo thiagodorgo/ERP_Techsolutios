@@ -211,6 +211,9 @@ export type ListImpoundProcessInput = {
   readonly statuses?: readonly ImpoundStatus[];
   readonly yardId?: string;
   readonly profileId?: string;
+  readonly allowedBranchIds?: readonly string[];
+  readonly allowedYardIds?: readonly string[];
+  readonly allowedProfileIds?: readonly string[];
   readonly plate?: string;
   // Busca de servidor multi-campo (placa normalizada, chassi, RENAVAM, fabricante, modelo, cor).
   readonly search?: string;

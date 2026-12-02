@@ -112,6 +112,13 @@ jobs:
         run: npm run check
 
       - name: Tests
+        # B-LEG-M11-04 CI: inventory-write-paths-guard mantém o ts.Program real e abre
+        # programas de fixture em seguida. Com 1.082 raízes, o Linux alcança o teto V8
+        # padrão de 2 GiB antes das asserções (duas rodadas, SIGABRT/OOM); isolado, o
+        # mesmo guard executa 12/12. O heap maior preserva a suíte, a concorrência e os
+        # guards — nenhuma asserção, skip ou arquivo de teste é removido.
+        env:
+          NODE_OPTIONS: --max-old-space-size=4096
         run: npm test
 
       - name: Build
@@ -507,6 +514,9 @@ jobs:
           SUITES="$SUITES tests/legacy-import-issues-rls-db.test.ts"
           # B-LEG-M11-03 — catálogo fixo de acesso legado e grants persistentes.
           SUITES="$SUITES tests/b-leg-m11-03-migration-drill-db.test.ts"
+          # B-LEG-M11-04 — recortes operacionais explícitos e persistentes.
+          SUITES="$SUITES tests/b-leg-m11-04-migration-drill-db.test.ts"
+          SUITES="$SUITES tests/b-leg-m11-04-access-scope-db.test.ts"
           node --test --import tsx $SUITES 2>&1 | tee postgres-subset.tap
 
       - name: Route HC1b latency suite alone
