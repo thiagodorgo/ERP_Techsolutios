@@ -1,0 +1,42 @@
+export const LEGACY_IMPORT_ISSUE_CODES = [
+  "DATE_IMPOSSIBLE",
+  "TEST_ROW",
+  "NO_EXIT_DATE",
+  "AMBIGUOUS_OPEN_STATE",
+  "MISSING_MEDIA",
+  "ORPHAN_PARENT",
+  "UNKNOWN_CODE",
+  "DUPLICATE_PERSON",
+  "CREDENTIAL_REMOVED",
+  "MONEY_UNEXPLAINED",
+] as const;
+export type LegacyImportIssueCode = (typeof LEGACY_IMPORT_ISSUE_CODES)[number];
+
+export const LEGACY_IMPORT_ISSUE_SEVERITIES = ["blocking", "review", "info"] as const;
+export type LegacyImportIssueSeverity = (typeof LEGACY_IMPORT_ISSUE_SEVERITIES)[number];
+
+export const LEGACY_IMPORT_ISSUE_STATES = ["open", "resolved", "accepted", "promoted"] as const;
+export type LegacyImportIssueState = (typeof LEGACY_IMPORT_ISSUE_STATES)[number];
+
+export type LegacyImportIssueDraft = {
+  readonly sourceTable: string;
+  readonly sourceKeyRef: string;
+  readonly issueCode: LegacyImportIssueCode;
+  readonly severity: LegacyImportIssueSeverity;
+  readonly reason: string;
+};
+
+export type LegacyImportIssueDto = {
+  readonly id: string;
+  readonly importBatchId: string;
+  readonly sourceTable: string;
+  readonly sourceKeyRef: string;
+  readonly issueCode: LegacyImportIssueCode;
+  readonly severity: LegacyImportIssueSeverity;
+  readonly state: LegacyImportIssueState;
+  readonly reason: string;
+  readonly resolutionNote: string | null;
+  readonly resolvedBy: string | null;
+  readonly resolvedAt: string | null;
+  readonly createdAt: string;
+};
