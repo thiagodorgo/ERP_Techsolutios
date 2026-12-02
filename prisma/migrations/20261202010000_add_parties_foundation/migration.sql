@@ -123,7 +123,13 @@ BEGIN
   END LOOP;
 END $rls$;
 
-INSERT INTO permissions (key) SELECT unnest(ARRAY['parties:read','parties:read_personal','parties:create','parties:update','parties:merge']) ON CONFLICT (key) DO NOTHING;
+INSERT INTO permissions (key, description) VALUES
+  ('parties:read','Consultar pessoas com dados pessoais mascarados'),
+  ('parties:read_personal','Abrir dados pessoais completos com trilha de acesso'),
+  ('parties:create','Cadastrar pessoa'),
+  ('parties:update','Atualizar pessoa'),
+  ('parties:merge','Fundir ou desfazer fusão de pessoas')
+ON CONFLICT (key) DO NOTHING;
 WITH grants(role_key, permission_key) AS (
   VALUES
   ('super_admin','parties:read'),('super_admin','parties:read_personal'),('super_admin','parties:create'),('super_admin','parties:update'),('super_admin','parties:merge'),
