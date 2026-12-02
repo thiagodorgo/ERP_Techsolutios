@@ -1,6 +1,9 @@
 import { readFileSync, readdirSync } from "node:fs";
 import path from "node:path";
 
+import { PrismaPg } from "@prisma/adapter-pg";
+import { PrismaClient } from "@prisma/client";
+
 export type TenantModel = {
   model: string;
   table: string;
@@ -24,6 +27,10 @@ export type RlsCensus = {
 
 export type DmlGrantRow = { relation: string; privilege: string; granted: boolean };
 export type ForbiddenGrantRow = { table_schema: string; table_name: string; privilege_type: string; is_grantable: string };
+
+export function createCensusPrismaClient(connectionString: string): PrismaClient {
+  return new PrismaClient({ adapter: new PrismaPg({ connectionString }) });
+}
 
 export function missingDmlPrivileges(rows: readonly DmlGrantRow[]): string[] {
   return rows

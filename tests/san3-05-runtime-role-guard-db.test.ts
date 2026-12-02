@@ -1078,7 +1078,7 @@ test(
         assert.deepEqual(
           forbiddenRuntimeGrants(forbiddenGrants),
           [],
-          "runtime DML: nenhuma concessão fora de public, TRUNCATE ou GRANT OPTION",
+          "runtime DML: nenhuma concessão fora de public, TRUNCATE ou grant option",
         );
         // B-LEG-M11-04 acrescenta user_access_scopes; expectedDmlRelations deriva a nova relação
         // e mantém a prova individual dos quatro privilégios.

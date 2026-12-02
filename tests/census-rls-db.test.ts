@@ -3,10 +3,13 @@ import path from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 
-import { PrismaPg } from "@prisma/adapter-pg";
-import { PrismaClient } from "@prisma/client";
-
-import { evaluateRlsCensus, readRegistry, tenantModels, type RlsCatalogRow } from "./helpers/census-db.js";
+import {
+  createCensusPrismaClient,
+  evaluateRlsCensus,
+  readRegistry,
+  tenantModels,
+  type RlsCatalogRow,
+} from "./helpers/census-db.js";
 
 const databaseUrl = process.env.DATABASE_URL?.trim();
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
@@ -18,7 +21,7 @@ test(
   { skip: !databaseUrl && "DATABASE_URL ausente", timeout: 120_000 },
   async () => {
     assert.ok(databaseUrl);
-    const client = new PrismaClient({ adapter: new PrismaPg({ connectionString: databaseUrl }) });
+    const client = createCensusPrismaClient(databaseUrl);
     try {
       const rows = await client.$queryRaw<RlsCatalogRow[]>`
         SELECT c.relname AS table,
