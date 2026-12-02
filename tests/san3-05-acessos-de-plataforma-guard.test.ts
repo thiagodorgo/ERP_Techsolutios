@@ -910,11 +910,13 @@ test("T13 · ratchet semântico: congelado com motivo por chave, 31 formas verme
     // B-LEG-M12-06 (D-MIG-TIPOS-VEICULO-A-E-B): 130 → 131 — exatamente a 1 tabela FORCE nova (vehicle_types) e o model dela (VehicleType).
     // B-LEG-M01-07: 131 → 132 — exatamente a tabela FORCE nova impound_process_documents e o model
     // ImpoundProcessDocument, que guarda atos versionados e imutáveis por organização.
-    // B-LEG-M01-10 (migração 20261130000000_b_leg_m01_10_yard_fiscal_and_price_sheet): 132 → 134 —
+    // B-LEG-M01-08: 132 → 133 — exatamente a tabela FORCE nova impound_received_documents e o model
+    // ImpoundReceivedDocument (ofícios recebidos pelo processo; anular nunca apaga).
+    // B-LEG-M01-10 (migração 20261130000000_b_leg_m01_10_yard_fiscal_and_price_sheet): 133 → 135 —
     // exatamente as 2 tabelas FORCE novas (yard_price_sheets e yard_price_sheet_items) e os 2 models delas.
-    // B-LEG-M14-02 (migração 20261201000000_add_legacy_archive): 134 → 137 — exatamente as 3 tabelas FORCE novas
+    // B-LEG-M14-02 (migração 20261201000000_add_legacy_archive): 135 → 138 — exatamente as 3 tabelas FORCE novas
     // (historical_records, historical_attachments, historical_links) e os 3 models delas.
-    assert.match(f2.stdout, /tabelas ENABLE=137 FORCE=137 · acessores Prisma em FORCE=137/);
+    assert.match(f2.stdout, /tabelas ENABLE=138 FORCE=138 · acessores Prisma em FORCE=138/);
     assert.match(f2.stdout, /"C2ForceDefault"/);
     for (const accessor of ["c2ForceQualified.findMany", "c2ForceDefault.findMany", "c2ForceControl.findMany"]) {
       assert.ok(f2.keys.some((key) => key.includes(`\t${accessor}\t`)), `${accessor} precisa entrar no inventário`);
