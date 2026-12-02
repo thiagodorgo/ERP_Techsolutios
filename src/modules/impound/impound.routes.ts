@@ -1,9 +1,12 @@
+import type { Readable } from "node:stream";
+
 import { Router, type Response } from "express";
 
 import { createPersistentRbacContextMiddleware } from "../core-saas/middleware/persistent-rbac-context.middleware.js";
 import { requirePermission } from "../core-saas/middleware/rbac.middleware.js";
 import { tenantContextMiddleware } from "../core-saas/middleware/tenant-context.middleware.js";
 import { handleAsyncRoute } from "../core-saas/routes/http.js";
+import { sendVerifiedFile } from "../evidence/serve-verified-file.js";
 import { ImpoundController, type ImpoundServiceResolver } from "./impound.controller.js";
 import { createDefaultImpoundService } from "./impound.service.js";
 import { NotificationController, type NotificationServiceResolver } from "./impound.notifications.controller.js";
@@ -14,11 +17,19 @@ import { ImpoundCustodyHistoryController, type ImpoundCustodyHistoryServiceResol
 import { createDefaultImpoundCustodyHistoryService } from "./impound.custody-history.service.js";
 import { ImpoundDocumentController, type ImpoundDocumentServiceResolver } from "./impound.document.controller.js";
 import { createDefaultImpoundDocumentService } from "./impound.document.service.js";
+import { ReceivedDocumentController, type ReceivedDocumentServiceResolver } from "./impound.received-document.controller.js";
+import { createDefaultReceivedDocumentService } from "./impound.received-document.service.js";
 
 type ControllerResult = {
   readonly status?: number;
   readonly body?: unknown;
   readonly data?: unknown;
+  readonly file?: {
+    readonly body: Buffer | Readable;
+    readonly fileName: string;
+    readonly mimeType: string;
+    readonly sizeBytes?: number;
+  };
 };
 
 // D-Ω5P-IMP-05 — impound:transition é permissão PRÓPRIA (≠ update): dirigir a FSM é ato de peso jurídico/
@@ -48,6 +59,7 @@ export function createImpoundRouter(
   resolveChecklistLinkService: ImpoundChecklistLinkServiceResolver = createDefaultImpoundChecklistLinkService,
   resolveCustodyHistoryService: ImpoundCustodyHistoryServiceResolver = createDefaultImpoundCustodyHistoryService,
   resolveDocumentService: ImpoundDocumentServiceResolver = createDefaultImpoundDocumentService,
+  resolveReceivedDocumentService: ReceivedDocumentServiceResolver = createDefaultReceivedDocumentService,
 ): Router {
   const router = Router();
   const controller = new ImpoundController(resolveService);
@@ -55,6 +67,7 @@ export function createImpoundRouter(
   const checklistLinkController = new ImpoundChecklistLinkController(resolveChecklistLinkService);
   const custodyHistoryController = new ImpoundCustodyHistoryController(resolveCustodyHistoryService);
   const documentController = new ImpoundDocumentController(resolveDocumentService);
+  const receivedDocumentController = new ReceivedDocumentController(resolveReceivedDocumentService);
 
   router.use(tenantContextMiddleware);
   router.use(createPersistentRbacContextMiddleware());
@@ -79,6 +92,29 @@ export function createImpoundRouter(
     requirePermission(IMPOUND_PERMISSIONS.grantLateEntry),
     handleAsyncRoute(async (request, response) => {
       sendResult(response, await controller.grantLateEntry(request));
+    }),
+  );
+  router.get(
+    "/impound-processes/:processId/inspection/photos/:photoId/download",
+    requirePermission(IMPOUND_PERMISSIONS.read),
+    handleAsyncRoute(async (request, response) => {
+      sendResult(response, await controller.downloadInspectionPhoto(request));
+    }),
+  );
+  // Histórico de fotos (vfd-013): stored + invalidated, com motivo/autor/data — leitura ampla.
+  router.get(
+    "/impound-processes/:processId/inspection/photos/history",
+    requirePermission(IMPOUND_PERMISSIONS.read),
+    handleAsyncRoute(async (request, response) => {
+      sendResult(response, await controller.listInspectionPhotosHistory(request));
+    }),
+  );
+  // Invalidação de foto (vfd-013): ato probatório de nível total — NUNCA apaga, só invalida (D-MIG-FOTO-INVALIDA-NAO-APAGA).
+  router.post(
+    "/impound-processes/:processId/inspection/photos/:photoId/invalidate",
+    requirePermission(IMPOUND_PERMISSIONS.transition),
+    handleAsyncRoute(async (request, response) => {
+      sendResult(response, await controller.invalidateInspectionPhoto(request));
     }),
   );
   router.get(
@@ -199,6 +235,50 @@ export function createImpoundRouter(
     }),
   );
 
+  // ── B-LEG-M01-08: filas de notificação da organização (só leitura, impound:read) ─────────────────────────────
+  // "Veículos a Notificar" (marcos ainda não emitidos nem dispensados, com o prazo) e "Notificações" (a trilha inteira
+  // paginada no servidor, com contagem por situação). A emissão/dispensa continua nas rotas por processo (impound:notify).
+  // A chave de tela própria (impound:read_notifications) é do M11 (B-LEG-M11-03, ainda bloqueado por pergunta aberta):
+  // até lá vale impound:read, a mesma do dossiê.
+  router.get(
+    "/impound-notifications/to-notify",
+    requirePermission(IMPOUND_PERMISSIONS.read),
+    handleAsyncRoute(async (request, response) => {
+      sendResult(response, await notificationController.listToNotify(request));
+    }),
+  );
+  router.get(
+    "/impound-notifications",
+    requirePermission(IMPOUND_PERMISSIONS.read),
+    handleAsyncRoute(async (request, response) => {
+      sendResult(response, await notificationController.listTrail(request));
+    }),
+  );
+
+  // ── B-LEG-M01-08: ofícios recebidos pelo processo ──────────────────────────────────────────────────────────
+  // Ler sob impound:read (mesma do dossiê); registrar e anular sob impound:notify. Anular nunca apaga (motivo + trilha).
+  router.get(
+    "/impound-processes/:processId/received-documents",
+    requirePermission(IMPOUND_PERMISSIONS.read),
+    handleAsyncRoute(async (request, response) => {
+      sendResult(response, await receivedDocumentController.list(request));
+    }),
+  );
+  router.post(
+    "/impound-processes/:processId/received-documents",
+    requirePermission(IMPOUND_PERMISSIONS.notify),
+    handleAsyncRoute(async (request, response) => {
+      sendResult(response, await receivedDocumentController.create(request));
+    }),
+  );
+  router.post(
+    "/impound-processes/:processId/received-documents/:documentId/void",
+    requirePermission(IMPOUND_PERMISSIONS.notify),
+    handleAsyncRoute(async (request, response) => {
+      sendResult(response, await receivedDocumentController.voidDocument(request));
+    }),
+  );
+
   // ── Ω-VID PR-04 (§Parte D): vínculo dossiê↔checklist do guincho ─────────────────────────────────────────────
   // link-checklist-run: impound:update REUSADA (decisão da junta de arquitetura — ação reversível/aditiva,
   // diferente do merge de identidade). checklist-runs: guarda DUPLA impound:read + checklist_runs:read (achado
@@ -295,5 +375,10 @@ export function createImpoundRouter(
 }
 
 function sendResult(response: Response, result: ControllerResult): void {
+  if (result.file) {
+    response.status(result.status ?? 200);
+    void sendVerifiedFile(response, result.file);
+    return;
+  }
   response.status(result.status ?? 200).json(result.body ?? { data: result.data });
 }

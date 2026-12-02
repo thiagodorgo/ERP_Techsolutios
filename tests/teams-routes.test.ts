@@ -362,6 +362,61 @@ test("[isolamento] operacoes de membro sem teams:update (operator) retornam 403"
   });
 });
 
+test("POST /teams com type administrativa e default operacional (B-LEG-M12-09)", async () => {
+  await withTeamApi(async ({ baseUrl, seed }) => {
+    const admin = await requestJson(baseUrl, "/api/v1/teams", {
+      method: "POST",
+      headers: authHeaders(seed.tenantA, seed.managerA, "manager"),
+      body: { name: "Departamento Administrativo", type: "administrative" },
+    });
+    const operational = await requestJson(baseUrl, "/api/v1/teams", {
+      method: "POST",
+      headers: authHeaders(seed.tenantA, seed.managerA, "manager"),
+      body: { name: "Equipe Operacional" },
+    });
+
+    assert.equal(admin.status, 201);
+    assert.equal(admin.body.data.type, "administrative");
+    assert.equal(operational.status, 201);
+    assert.equal(operational.body.data.type, "operational");
+  });
+});
+
+test("PATCH /teams/:id { type } atualiza e GET lista devolve o tipo", async () => {
+  await withTeamApi(async ({ baseUrl, seed }) => {
+    const created = await requestJson(baseUrl, "/api/v1/teams", {
+      method: "POST",
+      headers: authHeaders(seed.tenantA, seed.managerA, "manager"),
+      body: { name: "Equipe Tipo", type: "operational" },
+    });
+
+    const updated = await requestJson(baseUrl, `/api/v1/teams/${created.body.data.id}`, {
+      method: "PATCH",
+      headers: authHeaders(seed.tenantA, seed.managerA, "manager"),
+      body: { type: "administrative" },
+    });
+    const listed = await requestJson(baseUrl, "/api/v1/teams?limit=20", {
+      headers: authHeaders(seed.tenantA, seed.managerA, "manager"),
+    });
+
+    assert.equal(updated.status, 200);
+    assert.equal(updated.body.data.type, "administrative");
+    assert.ok(listed.body.items.some((team) => team.id === created.body.data.id && team.type === "administrative"));
+  });
+});
+
+test("POST /teams com type invalido retorna 400", async () => {
+  await withTeamApi(async ({ baseUrl, seed }) => {
+    const created = await requestJson(baseUrl, "/api/v1/teams", {
+      method: "POST",
+      headers: authHeaders(seed.tenantA, seed.managerA, "manager"),
+      body: { name: "Equipe Invalida", type: "outro" },
+    });
+
+    assert.equal(created.status, 400);
+  });
+});
+
 type SeedData = {
   readonly tenantA: Tenant;
   readonly tenantB: Tenant;

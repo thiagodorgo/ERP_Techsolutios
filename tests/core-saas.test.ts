@@ -38,7 +38,15 @@ const expectedPermissionCatalog = [
   "platform:modules:manage",
   "platform:users:create_admin",
   "platform:health:read",
+  "legacy_archive:read",
+  "legacy_archive:read_financial",
+  "legacy_archive:export",
+  "legacy_archive:read_yard",
+  "legacy_archive:read_people",
+  "legacy_archive:read_access_log",
+  "legacy_archive:read_media",
   "platform:legacy-import:read",
+  "platform:legacy-import:run",
   "tenant.manage",
   "users.manage",
   "users.read",
@@ -273,7 +281,12 @@ test("valida papeis oficiais e rejeita papel inexistente", () => {
 });
 
 test("mantem catalogo de permissoes integro", () => {
-  assert.deepEqual(PERMISSION_CATALOG, [...expectedPermissionCatalog, ...LEGACY_ACCESS_PERMISSION_KEYS]);
+  assert.deepEqual(PERMISSION_CATALOG, [
+    ...expectedPermissionCatalog,
+    ...LEGACY_ACCESS_PERMISSION_KEYS.filter(
+      (permission) => !expectedPermissionCatalog.includes(permission),
+    ),
+  ]);
   assert.equal(new Set(PERMISSION_CATALOG).size, PERMISSION_CATALOG.length);
 });
 
@@ -383,6 +396,7 @@ test("mantem roles padrao coerentes com o catalogo RBAC", () => {
     assert.equal(ROLE_PERMISSIONS[role].includes("sessions:read"), false);
     assert.equal(ROLE_PERMISSIONS[role].includes("sessions:revoke"), false);
   }
+
   // Ω4C PR-12 (D-Ω4C-TELE-PERM) — `telemetry:read` (console de Telemetria: acessos/km/rastreamento/recusas/
   // dispositivos) = gestão/despacho/auditoria: tenant_admin [auto] + manager + field_dispatcher + auditor +
   // admins. field_technician ENVIA telemetria (field_location:send) mas NÃO lê o console (backend autoridade).
@@ -393,7 +407,10 @@ test("mantem roles padrao coerentes com o catalogo RBAC", () => {
     assert.equal(ROLE_PERMISSIONS[role].includes("telemetry:read"), false);
   }
 
-  // B-LEG-M02-01 preserva D-CHK-DISPATCH-CREATE: o caminho server-driven do pátio usa uma capacidade dedicada.
+  // D-CHK-DISPATCH-CREATE — `checklist_runs:create` = OPERADOR + admins (RBAC_MATRIX:44 operator=create/answer/
+  // complete-by-scope; field_technician=answer-assigned). No campo, a criação da run é EFEITO DE DOMÍNIO do
+  // despacho (field_dispatch:create), NÃO permissão do guincheiro → create fica FORA de field_technician,
+  // technician (paridade de campo) e manager (só operator+admins).
   for (const role of ["operator", "super_admin", "tenant_admin", "platform_admin"] as const) {
     assert.equal(ROLE_PERMISSIONS[role].includes("checklist_runs:create"), true);
   }
@@ -411,7 +428,7 @@ test("mantem roles padrao coerentes com o catalogo RBAC", () => {
     assert.equal(ROLE_PERMISSIONS[role].includes("checklist_runs:create"), false);
   }
   // "answer-assigned": o campo (field_technician + technician) RESPONDE a run pré-criada = read/update/complete/
-  // acknowledge. O technician padrão segue SEM create; field_technician cria somente pela porta do pátio.
+  // acknowledge (SEM create).
   for (const role of ["field_technician", "technician"] as const) {
     assert.equal(ROLE_PERMISSIONS[role].includes("checklist_runs:read"), true);
     assert.equal(ROLE_PERMISSIONS[role].includes("checklist_runs:update"), true);
@@ -473,7 +490,6 @@ test("mantem roles padrao coerentes com o catalogo RBAC", () => {
     "operator",
     "field_dispatcher",
     "technician",
-    "field_technician",
     "viewer",
     "auditor",
     "tenant_admin",
@@ -591,6 +607,7 @@ test("mantem roles padrao coerentes com o catalogo RBAC", () => {
     "operator",
     "field_dispatcher",
     "technician",
+    "field_technician",
     "viewer",
     "auditor",
     "finance",

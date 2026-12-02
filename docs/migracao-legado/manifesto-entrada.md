@@ -18,7 +18,10 @@ Fontes versionadas e sem conteúdo de linha:
 - `inventario-tabelas-estudo.csv`: nomes das 88 tabelas e contagens agregadas do estudo;
 - `esquema-esperado.csv`: o esquema esperado COMPLETO do sistema velho, só metadado (`table;column;module`): as 88 tabelas, as 1.674 colunas e o módulo dono de cada coluna, sem nenhum valor;
 - `inventario-esquema-m14.csv`: os 330 itens do M14, com classificação e uso (o mapa de destino das colunas do M14);
+- `docs/migracao-legado/inventario-acervo-varejo.csv`: as 8 tabelas de vendas/produtos lidas pelos relatórios órfãos do M13, destinadas ao acervo privado e ainda aguardando recebimento;
 - `scripts/legacy-import/manifest.mjs`: valida o recebimento e calcula os hashes.
+
+O inventário suplementar de varejo não altera o denominador de 88 tabelas nem as 1.674 colunas do snapshot do estudo: essas oito tabelas estão ausentes do snapshot do estudo e, por isso, não podem receber contagem ou esquema inventado. Ele registra a obrigação de recebê-las e preservá-las no acervo privado. Quando os originais forem entregues, sua contagem e seu esquema serão medidos do pacote privado antes da incorporação ao manifesto da virada; até lá, o estado permanece `aguarda_recebimento` e o lote principal continua fail-closed.
 
 ## Entrada privada do gerador
 
@@ -40,6 +43,14 @@ O recibo é JSON e fica fora do repositório:
 ```
 
 Somente essas chaves são aceitas. `file` é relativo à área privada e não pode escapar dela.
+
+Os metadados de proveniência são validados antes de ler os arquivos de tabela:
+
+- `captured_at`: instante RFC3339 com data de calendário válida, hora de 00 a 23, minutos e segundos de 00 a 59 e offset explícito (`Z` ou `±HH:MM`). Frações de segundo são aceitas; `-00:00` (offset desconhecido) é recusado.
+- `timezone`: `UTC` ou identificador de fuso reconhecido pelo runtime (`Intl.DateTimeFormat`), como `America/Sao_Paulo`.
+- `encoding`: `utf8mb4`, `utf8` ou `utf-8`, sem distinguir maiúsculas, compatível com o NDJSON UTF-8 documentado abaixo. Outros encodings exigem conversão privada antes do recebimento.
+
+Chaves desconhecidas e nomes de tabela inválidos são recusados sem reproduzir esses valores no erro. O motivo e a posição estrutural continuam disponíveis, sem conteúdo do recibo privado.
 
 ## Formato de cada arquivo de tabela
 
@@ -80,7 +91,7 @@ O esquema é medido no pacote recebido, nunca no CSV do repositório:
 3. o texto canônico do esquema recebido tem uma linha `tabela.coluna` por coluna de todas as tabelas do pacote, terminada em LF, com tabelas e colunas em ordem de unidade de código;
 4. `schema_sha256` é o SHA-256 desse texto em UTF-8, e tem de ser igual ao SHA-256 do mesmo texto calculado sobre o esquema esperado completo.
 
-O fim de linha do pacote (LF ou CRLF) e a ordem das colunas no arquivo não mudam o valor. O gerador calcula o hash e recusa o lote se ele diferir do `schema_sha256` do recibo (a mensagem traz o valor calculado) ou do hash do esquema esperado completo (a mensagem traz o valor esperado).
+O fim de linha do pacote (LF ou CRLF) e a ordem das colunas no arquivo não mudam o valor. O gerador calcula o hash e recusa o lote se ele diferir do `schema_sha256` do recibo ou do hash do esquema esperado completo. A mensagem de erro traz só o código do erro e o campo estrutural, nunca o valor do hash (formatador único, emenda E-M14-01).
 
 ## Execução na virada ou em ensaio autorizado
 
@@ -110,20 +121,29 @@ O JSON gerado contém:
 
 Ele não contém conteúdo de linha, caminho absoluto, endereço de armazenamento, credencial, nome de pessoa, documento, placa, e-mail ou valor financeiro.
 
+Erros de leitura do recibo e de JSON inválido são informados sem reproduzir caminhos ou conteúdo privado.
+Outras falhas operacionais (leitura, escrita e permissões de arquivos) retornam uma mensagem genérica;
+o operador confere os arquivos na área privada. O CLI não imprime a mensagem nativa nem a pilha desses erros.
+As recusas de validação abaixo continuam trazendo o motivo técnico, por um código de erro estável. A mensagem traz só o código do erro, o número da linha e o campo estrutural — nunca valor, caminho, hash, nome de arquivo ou conteúdo (formatador único, emenda E-M14-01).
+
 ## Falhas que interrompem o lote
 
-- tabela esperada ausente ou tabela não esperada, com o nome de cada uma; tabela duplicada;
+Nenhuma destas recusas ecoa nome, valor, caminho ou hash: a mensagem traz só o código do erro, o número da linha e o campo estrutural.
+
+- tabela esperada ausente ou tabela não esperada; tabela duplicada;
 - soma de linhas diferente do total aprovado;
 - item ausente entre os 330 ou contagem de vazios diferente de 59;
 - linhas físicas de um arquivo de tabela em número diferente da contagem declarada no recibo;
 - `schema_sha256` diferente do calculado sobre o esquema recebido no pacote;
 - `schema_sha256` diferente do hash do esquema esperado completo;
 - arquivo de tabela sem cabeçalho, linha que não é JSON, linha sem colunas (`{}`) ou registro com coluna a mais ou a menos que o cabeçalho;
-- coluna faltando ou sobrando em relação ao esquema esperado completo, em qualquer tabela, com o nome de cada coluna (coluna de outro módulo numa tabela compartilhada não é sobra: é aceita e atribuída ao dono);
+- coluna faltando ou sobrando em relação ao esquema esperado completo, em qualquer tabela (coluna de outro módulo numa tabela compartilhada não é sobra: é aceita e atribuída ao dono);
 - esquema esperado que diverge das 88 tabelas do inventário ou que não atribui ao M14 exatamente os 330 itens do inventário M14;
 - qualquer uma das quatro tabelas M14 sem linhas fora da contagem zero;
 - hash ausente ou inválido;
 - caminho absoluto, travessia de diretório ou link simbólico;
-- campo não reconhecido ou indício de segredo.
+- campo não reconhecido ou indício de segredo;
+- nome de tabela inválido (sem ecoar o valor recebido);
+- `captured_at`, `timezone` ou `encoding` fora do formato de proveniência acima.
 
 Não existe modo tolerante. A divergência é registrada para apuração e o bruto continua preservado.

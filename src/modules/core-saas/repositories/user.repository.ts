@@ -30,6 +30,10 @@ export class UserRepository {
             created_at: "asc",
           },
         },
+        team_memberships: {
+          include: { team: { select: { id: true, name: true, type: true } } },
+          orderBy: { created_at: "asc" },
+        },
       },
       orderBy: {
         created_at: "asc",
@@ -53,6 +57,10 @@ export class UserRepository {
             created_at: "asc",
           },
         },
+        team_memberships: {
+          include: { team: { select: { id: true, name: true, type: true } } },
+          orderBy: { created_at: "asc" },
+        },
       },
     });
   }
@@ -72,6 +80,10 @@ export class UserRepository {
           orderBy: {
             created_at: "asc",
           },
+        },
+        team_memberships: {
+          include: { team: { select: { id: true, name: true, type: true } } },
+          orderBy: { created_at: "asc" },
         },
       },
     });
@@ -122,6 +134,10 @@ export class UserRepository {
           orderBy: {
             created_at: "asc",
           },
+        },
+        team_memberships: {
+          include: { team: { select: { id: true, name: true, type: true } } },
+          orderBy: { created_at: "asc" },
         },
       },
     });

@@ -8,6 +8,7 @@ import type {
   GrantedUserAccess,
   GrantUserAccessInput,
   ListTenantOptions,
+  LegacyUserSummary,
   LoginCandidate,
   Tenant,
   TenantMembership,
@@ -32,6 +33,7 @@ export type ICoreSaasService = {
   grantUserAccess(input: GrantUserAccessInput, actor: AuthenticatedActor): Promise<GrantedUserAccess>;
   updateUser(input: UpdateUserInput, actor?: AuthenticatedActor): Promise<User>;
   listUsersForTenant(tenantId: string): Promise<User[]>;
+  listLegacyUserSummariesForTenant(tenantId: string): Promise<LegacyUserSummary[]>;
   getUserForTenant(userId: string, tenantId: string): Promise<User>;
   listUserPermissionGrants(userId: string, tenantId: string): Promise<UserPermissionGrant[]>;
   upsertUserPermissionGrant(

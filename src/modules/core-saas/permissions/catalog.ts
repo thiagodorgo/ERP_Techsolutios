@@ -35,10 +35,23 @@ export const PERMISSION_CATALOG = [
   "platform:modules:manage",
   "platform:users:create_admin",
   "platform:health:read",
+  // B-LEG-M14-03 — arquivo consultável do sistema antigo. As chaves futuras de importação/promoção
+  // só entram quando suas funções existirem; estas sete correspondem ao leitor entregue agora.
+  "legacy_archive:read",
+  "legacy_archive:read_financial",
+  "legacy_archive:export",
+  "legacy_archive:read_yard",
+  "legacy_archive:read_people",
+  "legacy_archive:read_access_log",
+  "legacy_archive:read_media",
   // B-LEG-M14-04 — consulta tenant-scoped de lote/mapa no console da plataforma. O prefixo
   // mantém a chave fora de todos os papéis de organização; só os dois perfis de plataforma
   // recebem o catálogo integral, e o banco persiste a concessão de super_admin na migração.
   "platform:legacy-import:read",
+  // B-LEG-M14-05 — ato mutável da plataforma; nunca herdado por papel de organização.
+  "platform:legacy-import:run",
+  // B-LEG-M11-02 Q11/Q12 — resumo histórico em Usuários. A rota continua exigindo users.read e só
+  // inclui contas históricas quando legacy_archive:read_people (declarada acima pelo B-LEG-M14-03) também está presente.
   "tenant.manage",
   "users.manage",
   "users.read",
@@ -147,7 +160,6 @@ export const PERMISSION_CATALOG = [
   "yard:update",
   "jurisdiction:update",
   "impound:update",
-  // As duas chaves abaixo pertencem ao catálogo legado congelado e entram uma vez pelo spread no fim.
   // impound:transition logo após update (eixo próprio da FSM — D-Ω5P-IMP-05).
   "impound:transition",
   // Ω5P PR-06 (D-Ω5P-REC-06) — impound:inspect (vistoria de recepção I3 — operador de recepção) + impound:allocate
@@ -319,7 +331,11 @@ export const PERMISSION_CATALOG = [
   // administrativo" sendo ato mais sensível que o próprio merge (vehicle_identity:merge, que tenant_admin/
   // manager também têm).
   "platform:vehicle-identity-unmerge:manage",
-  ...LEGACY_ACCESS_PERMISSION_KEYS,
+  // M14-03 já publicou as duas chaves de leitura do arquivo histórico acima. M11-03
+  // reaproveita essas mesmas chaves e acrescenta somente o restante do catálogo, sem duplicá-las.
+  ...LEGACY_ACCESS_PERMISSION_KEYS.filter(
+    (permission) => permission !== "legacy_archive:read" && permission !== "legacy_archive:read_financial",
+  ),
 ] as const;
 
 export type Permission = (typeof PERMISSION_CATALOG)[number];
@@ -485,6 +501,10 @@ export const ROLE_PERMISSIONS = {
   super_admin: PERMISSION_CATALOG,
   tenant_admin: TENANT_ADMIN_PERMISSIONS,
   manager: [
+    "legacy_archive:read",
+    "legacy_archive:read_financial",
+    "legacy_archive:read_yard",
+    "legacy_archive:read_media",
     // B-ASS-04 — RBAC_MATRIX.md:50 (Billing: manager = read).
     "billing:read",
     "dashboard:read",
@@ -584,8 +604,6 @@ export const ROLE_PERMISSIONS = {
     "yard:update",
     "jurisdiction:update",
     "impound:update",
-    "impound:correct_entry_date",
-    "late_entry:grant",
     "impound:transition",
     "impound:inspect",
     "impound:allocate",
@@ -813,6 +831,9 @@ export const ROLE_PERMISSIONS = {
   ],
   platform_admin: PERMISSION_CATALOG,
   operator: [
+    "legacy_archive:read",
+    "legacy_archive:read_yard",
+    "legacy_archive:read_media",
     "dashboard:read",
     "os.manage",
     "os.read",
@@ -896,6 +917,11 @@ export const ROLE_PERMISSIONS = {
     "checklist_runs:complete",
   ],
   finance: [
+    "legacy_archive:read",
+    "legacy_archive:read_financial",
+    "legacy_archive:export",
+    "legacy_archive:read_yard",
+    "legacy_archive:read_media",
     // B-ASS-04 — RBAC_MATRIX.md:50 (Billing: finance = full; a escrita é da plataforma, então aqui é leitura).
     "billing:read",
     "finance.manage",
@@ -1048,8 +1074,10 @@ export const ROLE_PERMISSIONS = {
     // B-RDV-COMPROVANTE (§G.3, DONO P4) — o técnico de campo anexa o comprovante que fotografou ao
     // PRÓPRIO item de despesa (rota multipart própria; o lote continua recusando o tipo).
     "expense_receipt:attach",
-    // D-CHK-DISPATCH-CREATE mantém a resposta às runs pré-criadas pelo despacho. A criação server-driven
-    // do pátio usa impound:yard_checklist_create e não abre a criação genérica mobile/sync.
+    // D-CHK-DISPATCH-CREATE — "answer-assigned" (RBAC_MATRIX:44) para o guincheiro = RESPONDER a uma run
+    // pré-criada pelo despacho: read (baixar a run da OS) + update (responder/marcar avaria/anexar) + complete
+    // (concluir) + acknowledge (assinatura de ciência). NÃO recebe `checklist_runs:create` — a criação da run é
+    // do despacho (efeito de domínio de field_dispatch:create) e dos caminhos operator/admins.
     // B-SAN3-04a — item 15 (C2-04): RBAC_MATRIX.md:43 modelos = read para o Técnico de Campo (baixa o modelo publicado).
     "tenant_checklists:read",
     "checklist_runs:read",
@@ -1058,6 +1086,12 @@ export const ROLE_PERMISSIONS = {
     "checklist_runs:acknowledge",
   ],
   auditor: [
+    "legacy_archive:read",
+    "legacy_archive:read_financial",
+    "legacy_archive:read_yard",
+    "legacy_archive:read_people",
+    "legacy_archive:read_access_log",
+    "legacy_archive:read_media",
     // B-ASS-04 — RBAC_MATRIX.md:50 (Billing: auditor = read).
     "billing:read",
     "dashboard:read",

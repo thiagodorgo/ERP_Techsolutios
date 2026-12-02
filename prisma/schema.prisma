@@ -53,6 +53,7 @@ model Tenant {
   impound_late_entry_grants     ImpoundLateEntryGrant[]
   custody_events                CustodyEvent[]
   intake_inspections            IntakeInspection[]
+  impound_received_documents    ImpoundReceivedDocument[] // B-LEG-M01-08 — ofícios recebidos pelo processo (anular nunca apaga)
   impound_process_documents     ImpoundProcessDocument[] // B-LEG-M01-07 — atos versionados (termo de liberação/termo do arrematante)
   process_charges               ProcessCharge[]
   impound_payment_intents       ImpoundPaymentIntent[] // B-PATIO-REC-01 — cobranças on-line da taxa de pátio
@@ -172,6 +173,7 @@ model Branch {
   user_role_assignments UserRoleAssignment[]
   users                 User[]
   yards                 Yard[]
+  historical_records    HistoricalRecord[]
 
   // Ω5P PR-01 (D-Ω5P-YARD-01) — habilita a FK composta tenant-first Yard.branch → branches(tenant_id, id).
   // Índice ADITIVO puro (nenhuma coluna nova/DROP em branches); mesma razão do users.@@unique([tenant_id, id]).
@@ -450,17 +452,17 @@ model UserPermissionGrant {
   created_at    DateTime   @default(now()) @db.Timestamptz(6)
   updated_at    DateTime   @default(now()) @updatedAt @db.Timestamptz(6)
   tenant        Tenant     @relation(fields: [tenant_id], references: [id], onDelete: Restrict)
-  user          User       @relation("UserPermissionGrantSubject", fields: [tenant_id, user_id], references: [tenant_id, id], onDelete: Restrict)
+  user          User       @relation("UserPermissionGrantSubject", fields: [tenant_id, user_id], references: [tenant_id, id], onDelete: Restrict, map: "user_permission_grants_tenant_user_fkey")
   permission    Permission @relation(fields: [permission_id], references: [id], onDelete: Restrict)
-  creator       User       @relation("UserPermissionGrantCreatedBy", fields: [tenant_id, created_by], references: [tenant_id, id], onDelete: Restrict)
-  updater       User       @relation("UserPermissionGrantUpdatedBy", fields: [tenant_id, updated_by], references: [tenant_id, id], onDelete: Restrict)
+  creator       User       @relation("UserPermissionGrantCreatedBy", fields: [tenant_id, created_by], references: [tenant_id, id], onDelete: Restrict, map: "user_permission_grants_tenant_created_by_fkey")
+  updater       User       @relation("UserPermissionGrantUpdatedBy", fields: [tenant_id, updated_by], references: [tenant_id, id], onDelete: Restrict, map: "user_permission_grants_tenant_updated_by_fkey")
 
   @@unique([tenant_id, id])
-  @@unique([tenant_id, user_id, permission_id, effect])
-  @@index([tenant_id, user_id, revoked_at, starts_at, expires_at])
-  @@index([tenant_id, permission_id])
-  @@index([tenant_id, created_by])
-  @@index([tenant_id, updated_by])
+  @@unique([tenant_id, user_id, permission_id, effect], map: "user_permission_grants_tenant_user_permission_effect_key")
+  @@index([tenant_id, user_id, revoked_at, starts_at, expires_at], map: "user_permission_grants_active_idx")
+  @@index([tenant_id, permission_id], map: "user_permission_grants_permission_idx")
+  @@index([tenant_id, created_by], map: "user_permission_grants_created_by_idx")
+  @@index([tenant_id, updated_by], map: "user_permission_grants_updated_by_idx")
   @@map("user_permission_grants")
 }
 
@@ -2562,6 +2564,7 @@ model Team {
   id             String       @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
   tenant_id      String       @db.Uuid
   name           String
+  type           String       @default("operational")
   leader_user_id String?      @db.Uuid
   status         String       @default("active")
   notes          String?
@@ -3537,7 +3540,7 @@ model ImpoundProcess {
   vehicle_model          String?
   vehicle_color          String?
   vehicle_year           Int?
-  vehicle_type_id        String?   @db.Uuid
+  vehicle_type_id         String?   @db.Uuid
   removal_document_number String?
   driver_name             String?
   owner_name              String?
@@ -3601,6 +3604,7 @@ model ImpoundProcess {
   outbox_events          ImpoundOutboxEvent[] // Ω5P PR-20 — fila de interop Sivec-ready (captura, nunca envio real)
   checklist_links        ImpoundProcessChecklistLink[] // Ω-VID PR-04 — vínculo dossiê↔checklist do guincho (AUTO/MANUAL)
   payment_intents        ImpoundPaymentIntent[] // B-PATIO-REC-01 — cobranças on-line da taxa de pátio
+  received_documents     ImpoundReceivedDocument[] // B-LEG-M01-08 — ofícios recebidos (data, descrição, prazo de resposta; arquivo pelo módulo de anexos)
   documents              ImpoundProcessDocument[] // B-LEG-M01-07 — atos versionados (termo de liberação/termo do arrematante) com versão imutável
 
   @@unique([tenant_id, id])
@@ -3684,6 +3688,32 @@ model ImpoundProcessDocument {
   @@index([tenant_id, process_id, document_id])
   @@index([tenant_id, document_type])
   @@map("impound_process_documents")
+}
+
+// B-LEG-M01-08 — Ofícios/documentos RECEBIDOS pelo processo de custódia (paridade com "Ofícios recebidos" do sistema
+// anterior). Tabela NOVA e aditiva. Datas de negócio em DATE (dia de São Paulo). Excluir = ANULAR com motivo, quem e
+// quando (a linha fica; CHECK de coerência). O arquivo do ofício é um Attachment (entity_type
+// "impound_received_document"), verificado pelo portão único de upload. RLS ENABLE + FORCE + política por organização.
+model ImpoundReceivedDocument {
+  id              String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenant_id       String    @db.Uuid
+  process_id      String    @db.Uuid
+  received_on     DateTime  @db.Date
+  description     String
+  sender          String?
+  response_due_on DateTime? @db.Date
+  created_by      String?   @db.Uuid
+  created_at      DateTime  @default(now()) @db.Timestamptz(6)
+  updated_at      DateTime  @default(now()) @updatedAt @db.Timestamptz(6)
+  voided_at       DateTime? @db.Timestamptz(6)
+  voided_by       String?   @db.Uuid
+  void_reason     String?
+  tenant          Tenant         @relation(fields: [tenant_id], references: [id], onDelete: Restrict)
+  process         ImpoundProcess @relation(fields: [tenant_id, process_id], references: [tenant_id, id], onDelete: Restrict)
+
+  @@unique([tenant_id, id])
+  @@index([tenant_id, process_id, received_on])
+  @@map("impound_received_documents")
 }
 
 // Ω5P PR-16 — PortalAccessLog: trilha probatória IMUTÁVEL de TODO acesso à superfície PÚBLICA (I10 / modelo de
@@ -4945,6 +4975,7 @@ model HistoricalRecord {
   source_key             String
   record_class           String
   period_state           String
+  branch_id              String?   @db.Uuid
   business_date          DateTime? @db.Timestamptz(6)
   payload                Json
   payload_schema_version String
@@ -4959,12 +4990,15 @@ model HistoricalRecord {
 
   tenant       Tenant                 @relation(fields: [tenant_id], references: [id], onDelete: Restrict)
   import_batch LegacyImportBatch?     @relation(fields: [tenant_id, import_batch_id], references: [tenant_id, id], onDelete: Restrict)
+  // B-LEG-M14-05 (D-M02-7) — filial dentro da MESMA organização: FK composta tenant-first.
+  branch       Branch?                @relation(fields: [tenant_id, branch_id], references: [tenant_id, id], onDelete: Restrict)
   attachments  HistoricalAttachment[]
   links        HistoricalLink[]
   legacy_user_reconciliations LegacyUserReconciliation[]
 
   @@unique([tenant_id, id])
   @@unique([tenant_id, source_table, source_key], map: "historical_records_origin_key")
+  @@index([tenant_id, branch_id])
   @@index([tenant_id, source_table, business_date])
   @@index([tenant_id, record_class, period_state])
   @@index([tenant_id, import_batch_id])
@@ -4985,6 +5019,10 @@ model HistoricalAttachment {
   checksum_sha256      String?
   size_bytes           BigInt?
   status               String
+  // B-LEG-M14-03: prova de verificação (integridade + checagem de conteúdo) gravada pelo bloco 07.
+  // O leitor só entrega quando ambas estão presentes (download só depois da verificação).
+  integrity_verified_at      DateTime? @db.Timestamptz(6)
+  content_check_approved_at  DateTime? @db.Timestamptz(6)
   manifest_ref         String?
   import_batch_id      String?   @db.Uuid
   created_by           String?   @db.Uuid
@@ -5040,7 +5078,9 @@ model LegacyImportBatch {
   source_snapshot             String
   extractor_version           String
   transformer_version         String
+  dictionary_version          String
   scope                       String
+  source_organization_map_version String?
   state                       String    @default("planned")
   checkpoint                  Json?
   rows_read                   BigInt    @default(0)
@@ -5064,7 +5104,7 @@ model LegacyImportBatch {
 
   @@unique([tenant_id, id])
   @@index([tenant_id, state, created_at])
-  @@index([tenant_id, source_snapshot, extractor_version, transformer_version])
+  @@index([tenant_id, source_snapshot, extractor_version, transformer_version, dictionary_version], map: "legacy_import_batches_tenant_id_snapshot_versions_idx")
   @@map("legacy_import_batches")
 }
 
@@ -5076,6 +5116,7 @@ model LegacyRecordMap {
   source_system   String
   source_table    String
   source_key      String
+  source_key_normalized String
   target_model    String
   target_id       String   @db.Uuid
   relation_type   String
@@ -5091,6 +5132,7 @@ model LegacyRecordMap {
   @@unique([tenant_id, id])
   @@unique([tenant_id, source_system, source_table, source_key, target_model, target_id], map: "legacy_record_maps_origin_target_key")
   @@index([tenant_id, import_batch_id])
+  @@index([tenant_id, source_system, source_table, source_key_normalized], map: "legacy_record_maps_normalized_source_idx")
   @@index([tenant_id, target_model, target_id])
   @@map("legacy_record_maps")
 }
@@ -5108,6 +5150,7 @@ model LegacyUserReconciliation {
   next_action                  String
   normalized_email             String?
   last_activity_at             DateTime? @db.Timestamptz(6)
+  activity_source_ref          String?
   cutoff_at                    DateTime  @db.Timestamptz(6)
   business_timezone            String
   organization_mapping_version String?

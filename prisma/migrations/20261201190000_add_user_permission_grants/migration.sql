@@ -97,7 +97,8 @@ FROM unnest(ARRAY[
   'screen:operations.approvalDetail','screen:patios.yardDetail','screen:patios.processDetail',
   'screen:fleet.statementDetail','screen:inventory.itemDetail','screen:tenant.userLogs',
   'screen:operations.fieldOperatorsWeb','screen:operations.dispatchConsole','screen:tenant.checklistEditor',
-  'screen:operations.workOrderCreate','screen:operations.workOrderDetail'
+  'screen:operations.workOrderCreate','screen:operations.workOrderDetail',
+  'screen:patios.notifications','screen:registry.vehicleTypes'
 ]) AS key
 ON CONFLICT (key) DO NOTHING;
 

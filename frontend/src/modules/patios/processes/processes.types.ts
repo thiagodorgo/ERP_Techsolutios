@@ -111,13 +111,23 @@ export type VerifyResult = {
   readonly checkedAt: string;
 };
 
-// Vistoria de recepção (art. 14 §1º) — leitura. §2.8: fileUrl é o único link de mídia (console autenticado).
+export type InspectionPhotoStage = "ENTRY" | "EXIT" | "DOCUMENTS" | "REPAIRS";
+
+// Vistoria de recepção (art. 14 §1º). §2.8: fileUrl é o único link de mídia (console autenticado).
 export type InspectionPhotoItem = {
   readonly id: string;
+  readonly stage: InspectionPhotoStage | null;
+  readonly position: string | null;
   readonly set: string;
   readonly fileUrl: string;
   readonly status: string;
   readonly createdAt: string;
+};
+
+export type InspectionPhotoHistoryItem = InspectionPhotoItem & {
+  readonly invalidatedReason: string | null;
+  readonly invalidatedBy: string | null;
+  readonly invalidatedAt: string | null;
 };
 
 export type InspectionData = {

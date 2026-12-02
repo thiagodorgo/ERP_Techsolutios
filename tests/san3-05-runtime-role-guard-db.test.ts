@@ -1023,10 +1023,17 @@ test(
         // que recebe DML pelo DEFAULT PRIVILEGES do script.
         // B-LEG-M01-07 149 → 150 — exatamente a tabela nova do bloco (impound_process_documents),
         // que recebe DML pelo DEFAULT PRIVILEGES do script.
-        // B-LEG-M01-10: 150 → 152 — exatamente as 2 tabelas novas (yard_price_sheets,
+        // B-LEG-M01-08 150 → 151 — exatamente a tabela nova do bloco (impound_received_documents, migração
+        // 20261201000000_impound_received_documents), que recebe DML pelo DEFAULT PRIVILEGES do script.
+        // B-LEG-M01-10: 151 → 153 — exatamente as 2 tabelas novas (yard_price_sheets,
         // yard_price_sheet_items), que recebem DML pelo DEFAULT PRIVILEGES do script.
-        // B-LEG-M01-03 acrescenta impound_late_entry_grants: 152 → 153.
-        assert.match(first.stdout, new RegExp(`^${runtime}\\|f\\|f\\|f\\|f\\|0\\|0\\|153$`, "m"));
+        // B-LEG-M14-02: 153 → 156 — exatamente as 3 tabelas novas (historical_records,
+        // historical_attachments, historical_links), que recebem DML pelo DEFAULT PRIVILEGES do script.
+        // B-LEG-M14-04: 156 → 158 — exatamente legacy_import_batches e legacy_record_maps.
+        // B-LEG-M11-02: 158 → 159 — exatamente legacy_user_reconciliations.
+        // B-LEG-M11-03: 159 → 160 — exatamente user_permission_grants.
+        // B-LEG-M01-03 acrescenta impound_late_entry_grants: 160 → 161.
+        assert.match(first.stdout, new RegExp(`^${runtime}\\|f\\|f\\|f\\|f\\|0\\|0\\|161$`, "m"));
         const firstPassword = await admin.$queryRawUnsafe<Array<{ rolpassword: string | null }>>(
           `SELECT rolpassword FROM pg_authid WHERE rolname = ${literal(runtime)}`,
         );

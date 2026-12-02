@@ -12,11 +12,6 @@ import {
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const PREFIX = "20261201190000_add_user_permission_grants";
 const migration = fs.readFileSync(path.join(ROOT, "prisma", "migrations", PREFIX, "migration.sql"), "utf8");
-const permissionMigrations = fs
-  .readdirSync(path.join(ROOT, "prisma", "migrations"), { withFileTypes: true })
-  .filter((entry) => entry.isDirectory() && entry.name >= PREFIX)
-  .sort((left, right) => left.name.localeCompare(right.name))
-  .map((entry) => fs.readFileSync(path.join(ROOT, "prisma", "migrations", entry.name, "migration.sql"), "utf8"));
 
 const sqlStringList = (source: string): string[] =>
   [...source.matchAll(/'([^']+)'/g)].map((match) => match[1]);
@@ -27,7 +22,7 @@ const migratedLegacyRolePermissions = (): Map<string, Set<string>> => {
     [...legacyRoles].map((role) => [role, new Set<string>()]),
   );
 
-  for (const statement of permissionMigrations.flatMap((source) => source.split(";"))) {
+  for (const statement of migration.split(";")) {
     if (statement.includes("WITH profile_permissions(role_key, permission_keys)")) {
       const rows = statement.match(
         /WITH profile_permissions\(role_key, permission_keys\) AS \([\s\S]*?VALUES([\s\S]*?)\), expanded AS/,
@@ -66,16 +61,6 @@ const migratedLegacyRolePermissions = (): Map<string, Set<string>> => {
     }
 
     const singlePermission = statement.match(/p\.key = '([^']+)'/)?.[1];
-    if (singlePermission && arrayTargets) {
-      for (const role of sqlStringList(arrayTargets)) {
-        if (!legacyRoles.has(role)) continue;
-        const rolePermissions = permissionsByRole.get(role) ?? new Set<string>();
-        rolePermissions.add(singlePermission);
-        permissionsByRole.set(role, rolePermissions);
-      }
-      continue;
-    }
-
     const singleRole = statement.match(/r\.key = '([^']+)'/)?.[1];
     if (singlePermission && singleRole && legacyRoles.has(singleRole)) {
       const rolePermissions = permissionsByRole.get(singleRole) ?? new Set<string>();
