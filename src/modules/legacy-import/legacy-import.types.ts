@@ -1,6 +1,7 @@
 import type { HistoricalRecord, LegacyImportBatch, LegacyRecordMap } from "@prisma/client";
 
 import type { PersistLegacyDictionaryEntry } from "./dictionaries/index.js";
+import type { LegacyImportIssueDraft } from "./legacy-import-issues.types.js";
 
 export const LEGACY_IMPORT_SCOPES = [
   "organization",
@@ -67,12 +68,12 @@ export type LegacyHistoricalRecordInput = {
   readonly sourceSystem: string;
   readonly sourceTable: string;
   readonly sourceKey: string;
-  readonly recordClass: "historical" | "structure_only";
+  readonly recordClass: "historical" | "structure_only" | "test";
   /**
    * `historical`: período encerrado no sistema antigo. `undetermined`: a data de negócio é impossível
    * (D-M14-03): fica nula, o original segue no payload e a linha conta como pendência (`rows_held`).
    */
-  readonly periodState: "historical" | "undetermined";
+  readonly periodState: "historical" | "open" | "closed" | "undetermined";
   /** Filial dentro da organização do lote (D-M02-7); o banco exige que pertença à mesma organização. */
   readonly branchId?: string | null;
   readonly businessDate: Date | null;
@@ -104,6 +105,7 @@ export type CommitLegacyImportTableInput = LegacyImportBatchIdentity & {
   readonly table: string;
   readonly nextTableIndex: number;
   readonly records: readonly LegacyHistoricalRecordInput[];
+  readonly issues: readonly LegacyImportIssueDraft[];
   readonly counters: LegacyImportCounters;
   readonly actorUserId?: string | null;
 };
@@ -132,6 +134,7 @@ export interface LegacyImportRepository {
     sourceTable: string,
     sourceKey: string,
   ): Promise<readonly LegacyRecordMap[]>;
+  countOpenBlockingIssues(tenantId: string, batchId: string): Promise<number>;
   commitTable(
     tenantId: string,
     input: CommitLegacyImportTableInput,
