@@ -60,7 +60,7 @@ export class LegacyImportBatchRunner {
       counters = {
         rowsRead: counters.rowsRead + BigInt(table.rows.length),
         rowsWritten: counters.rowsWritten + BigInt(transformed.length),
-        rowsHeld: counters.rowsHeld,
+        rowsHeld: counters.rowsHeld + BigInt(transformed.filter((item) => item.issues.length > 0).length),
         rowsSkippedStructureOnly: counters.rowsSkippedStructureOnly,
       };
       const committed = await this.repository.commitTable(input.tenantId, {
