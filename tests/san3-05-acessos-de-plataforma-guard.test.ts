@@ -118,6 +118,10 @@ const SUMIDAS: ReadonlyMap<string, string> = new Map([
 // O que este bloco ACRESCENTOU ao inventário, com o motivo (nenhuma é acesso a tabela FORCE sem contexto).
 const NOVAS: ReadonlyMap<string, string> = new Map([
   [
+    k("L1", "src/modules/legacy-import/legacy-user-reconciliation-prisma.repository.ts", "-.putMap", "tx.legacyRecordMap", "legacyRecordMap.upsert", "legacy_record_maps", "PARAMETRO(tx)", "×1"),
+    "B-LEG-M11-02: putMap recebe exclusivamente o tx do callback de withTenantRls aberto em persist; o setter do GUC da organização é a primeira instrução da transação antes do upsert tenant-scoped.",
+  ],
+  [
     k("L1", "src/modules/work-orders/work-order-prisma.repository.ts", "PrismaWorkOrderRepository.assignFromDispatch", "tx.workOrder", "workOrder.findFirst", "work_orders", "$TRANSACTION-SEM-SETTER-PROVADO", "×1"),
     "B-O6R-07c-b1: `assignFromDispatch` (o despacho grava a atribuição, `D1-07c`) repete, linha a linha, o desenho de `PrismaWorkOrderRepository.assign` já congelado acima (`$transaction` interno, chamado só pelo `RlsPrismaWorkOrderRepository` dentro de `withTenantRls`, que seta o GUC antes); herda a mesma classificação suspeita, sem acesso novo sem contexto.",
   ],
@@ -923,9 +927,11 @@ test("T13 · ratchet semântico: congelado com motivo por chave, 31 formas verme
     // (historical_records, historical_attachments, historical_links) e os 3 models delas.
     // B-LEG-M14-04 (migração 20261201170000_add_legacy_import_map): 138 → 140 — exatamente as 2 tabelas FORCE novas
     // (legacy_import_batches, legacy_record_maps) e os 2 models delas.
-    // B-LEG-M12-01 (migração 20261202000000_add_geographic_codes): 140 → 141 — exatamente a tabela FORCE nova
+    // B-LEG-M11-02 (migração 20261201180000_add_legacy_user_reconciliation): 140 → 141 — exatamente a tabela
+    // FORCE nova legacy_user_reconciliations e o model LegacyUserReconciliation.
+    // B-LEG-M12-01 (migração 20261202000000_add_geographic_codes): 141 → 142 — exatamente a tabela FORCE nova
     // geographic_codes e o model GeographicCode.
-    assert.match(f2.stdout, /tabelas ENABLE=141 FORCE=141 · acessores Prisma em FORCE=141/);
+    assert.match(f2.stdout, /tabelas ENABLE=142 FORCE=142 · acessores Prisma em FORCE=142/);
     assert.match(f2.stdout, /"C2ForceDefault"/);
     for (const accessor of ["c2ForceQualified.findMany", "c2ForceDefault.findMany", "c2ForceControl.findMany"]) {
       assert.ok(f2.keys.some((key) => key.includes(`\t${accessor}\t`)), `${accessor} precisa entrar no inventário`);
