@@ -535,7 +535,7 @@ const legacyAccessRolePermissions = Object.fromEntries(
       ...(PARTY_PERMISSIONS_BY_LEGACY_ROLE[role as keyof typeof PARTY_PERMISSIONS_BY_LEGACY_ROLE] ?? []),
     ],
   ]),
-) as Record<LegacyAccessRole, readonly Permission[]>;
+) as unknown as Record<LegacyAccessRole, readonly Permission[]>;
 
 export const ROLE_PERMISSIONS = {
   super_admin: PERMISSION_CATALOG,
