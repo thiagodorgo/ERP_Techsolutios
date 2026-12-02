@@ -3,6 +3,11 @@ import { createHash } from "node:crypto";
 import type { LegacyHistoricalRecordInput, LegacyHistoricalRecordMapInput } from "./legacy-import.types.js";
 import type { LegacyColumnPlan } from "./legacy-column-plan.js";
 import { isLegacyArchiveSourceTable, payloadSchemaVersion as archivePayloadSchemaVersion } from "../legacy-archive/legacy-archive.types.js";
+import {
+  classifyLegacyImportRow,
+  legacyIssueKeyRef,
+} from "./legacy-import-issues.service.js";
+import type { LegacyImportIssueDraft } from "./legacy-import-issues.types.js";
 
 export type LegacySourceRow = Readonly<Record<string, unknown>>;
 
@@ -11,17 +16,23 @@ export type LegacyTableTransform = {
   readonly table: string;
   readonly keyColumns: readonly string[];
   readonly businessDateColumn?: string;
+  readonly cleanup?: {
+    readonly testStatusColumn?: string;
+    readonly testStatusValues?: readonly string[];
+    readonly exitDateColumn?: string;
+    readonly stateColumn?: string;
+    readonly openStates?: readonly string[];
+    readonly closedStates?: readonly string[];
+    readonly ambiguousStates?: readonly string[];
+  };
   readonly columns: readonly LegacyColumnPlan[];
 };
 
 export type LegacyTransformedRow = {
   readonly record: LegacyHistoricalRecordInput;
   readonly moneyTransfers: Readonly<Record<string, string | null>>;
-  /** Códigos de pendência do §3.5 (ex.: DATE_IMPOSSIBLE). O registro é preservado; a área de espera decide. */
-  readonly issues: readonly LegacyImportIssueCode[];
+  readonly issues: readonly LegacyImportIssueDraft[];
 };
-
-export type LegacyImportIssueCode = "DATE_IMPOSSIBLE";
 
 export function transformLegacyRow(plan: LegacyTableTransform, row: LegacySourceRow): LegacyTransformedRow {
   const allowed = new Set(plan.columns.map((column) => column.column));
@@ -34,7 +45,6 @@ export function transformLegacyRow(plan: LegacyTableTransform, row: LegacySource
   const payload: Record<string, unknown> = {};
   const moneyTransfers: Record<string, string | null> = {};
   const attachments: LegacyHistoricalRecordInput["attachments"][number][] = [];
-  const issues: LegacyImportIssueCode[] = [];
   const recordMaps: LegacyHistoricalRecordMapInput[] = [];
   const singleKeyColumn = plan.keyColumns.length === 1 ? plan.keyColumns[0] : undefined;
   for (const column of plan.columns) {
@@ -76,19 +86,34 @@ export function transformLegacyRow(plan: LegacyTableTransform, row: LegacySource
   }
 
   const sourceKey = plan.keyColumns.map((column) => keyPart(row[column], column)).join("|");
-  const businessDate = plan.businessDateColumn
-    ? parseBusinessDate(row[plan.businessDateColumn])
-    : { date: null, issue: null };
-  if (businessDate.issue !== null) issues.push(businessDate.issue);
+  const status = plan.cleanup?.testStatusColumn ? row[plan.cleanup.testStatusColumn] : undefined;
+  const state = plan.cleanup?.stateColumn ? row[plan.cleanup.stateColumn] : undefined;
+  const exitDate = plan.cleanup?.exitDateColumn ? row[plan.cleanup.exitDateColumn] : undefined;
+  const classification = classifyLegacyImportRow({
+    sourceTable: plan.table,
+    sourceKeyRef: legacyIssueKeyRef(plan.sourceSystem, plan.table, sourceKey),
+    businessDateValue: plan.businessDateColumn ? row[plan.businessDateColumn] : null,
+    isTestRow: plan.table.toLocaleLowerCase("pt-BR") === "teste"
+      || (typeof status === "string" && (plan.cleanup?.testStatusValues ?? []).includes(status)),
+    isClosedWithoutExit: typeof state === "string"
+      && (plan.cleanup?.closedStates ?? []).includes(state)
+      && (exitDate === null || exitDate === "" || exitDate === undefined),
+    isAmbiguousOpenState: typeof state === "string"
+      && (plan.cleanup?.ambiguousStates ?? []).includes(state),
+  });
   const canonical = canonicalJson(payload);
   return {
     record: {
       sourceSystem: plan.sourceSystem,
       sourceTable: plan.table,
       sourceKey,
-      recordClass: "historical",
-      periodState: businessDate.issue === null ? "historical" : "undetermined",
-      businessDate: businessDate.date,
+      recordClass: classification.recordClass,
+      periodState: typeof state === "string" && (plan.cleanup?.openStates ?? []).includes(state)
+        ? "open"
+        : typeof state === "string" && (plan.cleanup?.closedStates ?? []).includes(state)
+          ? "closed"
+          : classification.businessDate === null ? "undetermined" : "historical",
+      businessDate: classification.businessDate,
       payload,
       payloadSchemaVersion: schemaVersionFor(plan.table),
       integritySha256: createHash("sha256").update(canonical, "utf8").digest("hex"),
@@ -96,7 +121,7 @@ export function transformLegacyRow(plan: LegacyTableTransform, row: LegacySource
       recordMaps,
     },
     moneyTransfers,
-    issues,
+    issues: classification.issues,
   };
 }
 
@@ -118,18 +143,6 @@ export function decimalToCents(value: unknown, itemId: string): string | null {
   if (!match) throw new Error(`legacy_money_invalid:${itemId}`);
   const cents = BigInt(match[2]!) * 100n + BigInt((match[3] ?? "").padEnd(2, "0"));
   return `${match[1] === "-" ? "-" : ""}${cents}`;
-}
-
-function parseBusinessDate(value: unknown): { date: Date | null; issue: LegacyImportIssueCode | null } {
-  if (value === null || value === "") return { date: null, issue: null };
-  if (typeof value !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(value)) {
-    return { date: null, issue: "DATE_IMPOSSIBLE" };
-  }
-  const parsed = new Date(`${value}T12:00:00.000Z`);
-  if (Number.isNaN(parsed.getTime()) || parsed.toISOString().slice(0, 10) !== value) {
-    return { date: null, issue: "DATE_IMPOSSIBLE" };
-  }
-  return { date: parsed, issue: null };
 }
 
 function keyPart(value: unknown, column: string): string {

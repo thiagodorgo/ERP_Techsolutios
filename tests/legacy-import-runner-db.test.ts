@@ -30,6 +30,7 @@ if (!connectionString) {
     await h.admin.historicalAttachment.deleteMany({ where: { tenant_id: { in: all } } });
     await h.admin.historicalRecord.deleteMany({ where: { tenant_id: { in: all } } });
     await h.admin.legacyRecordMap.deleteMany({ where: { tenant_id: { in: all } } });
+    await h.admin.legacyImportIssue.deleteMany({ where: { tenant_id: { in: all } } });
     await h.admin.legacyImportBatch.deleteMany({ where: { tenant_id: { in: all } } });
     await h.admin.branch.deleteMany({ where: { tenant_id: { in: all } } });
     await h.admin.tenant.deleteMany({ where: { id: { in: all } } });

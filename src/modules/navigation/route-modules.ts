@@ -54,6 +54,7 @@ export const NUCLEO_API: readonly string[] = [
   "legacy-archive",
   "faq",
   "reference-documents",
+  "legacy-import",
 ];
 
 // P3(a) do dono — a LEITURA (GET/HEAD) dos cadastros que a OS e as telas usam fica liberada para toda organização;
