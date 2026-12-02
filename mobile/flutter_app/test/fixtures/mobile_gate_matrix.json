@@ -180,6 +180,7 @@
           "platform:dashboard:read",
           "platform:health:read",
           "platform:legacy-import:read",
+          "platform:legacy-import:run",
           "platform:modules:manage",
           "platform:tenants:create",
           "platform:tenants:read",

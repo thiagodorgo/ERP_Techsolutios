@@ -48,6 +48,8 @@ export const PERMISSION_CATALOG = [
   // mantém a chave fora de todos os papéis de organização; só os dois perfis de plataforma
   // recebem o catálogo integral, e o banco persiste a concessão de super_admin na migração.
   "platform:legacy-import:read",
+  // B-LEG-M14-05 — ato mutável da plataforma; nunca herdado por papel de organização.
+  "platform:legacy-import:run",
   "tenant.manage",
   "users.manage",
   "users.read",

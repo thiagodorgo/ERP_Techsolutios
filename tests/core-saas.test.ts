@@ -46,6 +46,7 @@ const expectedPermissionCatalog = [
   "legacy_archive:read_access_log",
   "legacy_archive:read_media",
   "platform:legacy-import:read",
+  "platform:legacy-import:run",
   "tenant.manage",
   "users.manage",
   "users.read",
