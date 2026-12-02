@@ -413,6 +413,14 @@ export class PrismaCoreSaasService {
         }
         throw error;
       }
+      const revokedSessions = await tx.authSession.updateMany({
+        where: {
+          tenant_id: normalized.tenantId,
+          user_id: normalized.userId,
+          revoked_at: null,
+        },
+        data: { revoked_at: new Date() },
+      });
       await tx.auditLog.create({
         data: {
           tenant_id: normalized.tenantId,
@@ -424,6 +432,7 @@ export class PrismaCoreSaasService {
             userId: normalized.userId,
             before: before ? permissionGrantAuditSnapshot(before) : null,
             after: permissionGrantAuditSnapshot(row),
+            revoked_sessions: revokedSessions.count,
           },
         },
       });
@@ -451,6 +460,14 @@ export class PrismaCoreSaasService {
         new Date(),
       );
       if (result.count === 0 || !before) throw notFound("grant_not_found", "Grant not found.");
+      const revokedSessions = await tx.authSession.updateMany({
+        where: {
+          tenant_id: tenantId,
+          user_id: before.user_id,
+          revoked_at: null,
+        },
+        data: { revoked_at: new Date() },
+      });
       await tx.auditLog.create({
         data: {
           tenant_id: tenantId,
@@ -461,6 +478,7 @@ export class PrismaCoreSaasService {
           metadata: {
             before: permissionGrantAuditSnapshot(before),
             after: { ...permissionGrantAuditSnapshot(before), revoked: true },
+            revoked_sessions: revokedSessions.count,
           },
         },
       });
@@ -946,6 +964,14 @@ function validatePermissionGrantInput(input: UpsertUserPermissionGrantInput): Re
     throw new CoreSaasError(400, "BAD_REQUEST", "unknown_permission", "Unknown permission.");
   }
   if (!reason) throw new CoreSaasError(400, "BAD_REQUEST", "grant_reason_required", "Reason is required.");
+  if (input.effect === "allow" && expiresAt === null) {
+    throw new CoreSaasError(
+      400,
+      "BAD_REQUEST",
+      "allow_expiration_required",
+      "Allow grants require an expiration.",
+    );
+  }
   if (Number.isNaN(startsAt.getTime()) || (expiresAt && Number.isNaN(expiresAt.getTime()))) {
     throw new CoreSaasError(400, "BAD_REQUEST", "invalid_grant_validity", "Invalid grant validity.");
   }

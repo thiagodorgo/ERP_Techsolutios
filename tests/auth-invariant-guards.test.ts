@@ -255,7 +255,8 @@ test("guard 11: imports do catálogo não podem alcançar env — é o que mant�
   // antes da suíte setá-lo, e ela voltaria a provar o caminho Prisma contra o adaptador de MEMÓRIA:
   // exatamente o defeito que derrubou a CI do #357.
   //
-  // A propriedade era acidente feliz. Aqui ela vira guarda.
+  // O M11-03 passou a compor o catálogo fixo legado e o catálogo de telas. A allowlist abaixo
+  // conserva a propriedade relevante: esse grafo é declarativo e não alcança config/env.
   const catalogo = readFileSync(
     fileURLToPath(new URL("../src/modules/core-saas/permissions/catalog.ts", import.meta.url)),
     "utf8",
@@ -278,4 +279,14 @@ test("guard 11: imports do catálogo não podem alcançar env — é o que mant�
     false,
     "legacy-access.catalog.ts não pode alcançar nem consultar configuração de ambiente",
   );
+  const declarativeDependencies = [
+    "../src/modules/core-saas/permissions/legacy-access.catalog.ts",
+    "../src/modules/navigation/screen-access.registry.ts",
+    "../src/modules/navigation/navigation.registry.ts",
+    "../src/modules/navigation/navigation.types.ts",
+  ];
+  for (const dependency of declarativeDependencies) {
+    const source = readFileSync(fileURLToPath(new URL(dependency, import.meta.url)), "utf8");
+    assert.doesNotMatch(source, /config\/env/, `${dependency} alcança config/env e pode congelar o modo da suíte -db`);
+  }
 });

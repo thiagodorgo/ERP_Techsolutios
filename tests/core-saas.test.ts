@@ -1307,7 +1307,7 @@ test("PATCH /users/:id ignora tenantId do body", async () => {
   });
 });
 
-test("permission grants: API direta exige users.manage, usa tenant do ator e revoga logicamente", async () => {
+test("permission grants: só tenant_admin concede, allow expira, usa tenant do ator e revoga logicamente", async () => {
   await withApi(async ({ baseUrl, seed, service }) => {
     const path = `/api/v1/users/${seed.viewerA.id}/permission-grants`;
     const denied = await requestJson(baseUrl, path, {
@@ -1317,6 +1317,32 @@ test("permission grants: API direta exige users.manage, usa tenant do ator e rev
     });
     assert.equal(denied.status, 403);
 
+    const managerDenied = await requestJson(baseUrl, path, {
+      method: "POST",
+      headers: authHeaders(seed.tenantA, seed.adminA, "legacy_unit_manager"),
+      body: {
+        permission: "financial_period:reopen",
+        effect: "allow",
+        startsAt: "2026-12-01T12:00:00.000Z",
+        expiresAt: "2026-12-02T12:00:00.000Z",
+        reason: "sonda de autoridade",
+      },
+    });
+    assert.equal(managerDenied.status, 403);
+
+    const permanentAllowDenied = await requestJson(baseUrl, path, {
+      method: "POST",
+      headers: authHeaders(seed.tenantA, seed.adminA, "tenant_admin"),
+      body: {
+        permission: "reports:billing",
+        effect: "allow",
+        startsAt: "2026-12-01T12:00:00.000Z",
+        reason: "sem prazo final",
+      },
+    });
+    assert.equal(permanentAllowDenied.status, 400);
+    assert.equal(permanentAllowDenied.body.error.reason, "allow_expiration_required");
+
     const created = await requestJson(baseUrl, path, {
       method: "POST",
       headers: authHeaders(seed.tenantA, seed.adminA, "tenant_admin"),
@@ -1324,6 +1350,8 @@ test("permission grants: API direta exige users.manage, usa tenant do ator e rev
         tenantId: seed.tenantB.id,
         permission: "reports:billing",
         effect: "allow",
+        startsAt: "2026-12-01T12:00:00.000Z",
+        expiresAt: "2026-12-02T12:00:00.000Z",
         reason: "operação",
       },
     });

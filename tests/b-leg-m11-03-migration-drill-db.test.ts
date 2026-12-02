@@ -116,6 +116,7 @@ test("B-LEG-M11-03 migration drill: revogação é lógica e validade é consist
   assert.match(migration, /"revoked_at" TIMESTAMPTZ/);
   assert.match(migration, /"effect" IN \('allow', 'deny'\)/);
   assert.match(migration, /"expires_at" IS NULL OR "expires_at" > "starts_at"/);
+  assert.match(migration, /"effect" = 'deny' OR "expires_at" IS NOT NULL/);
   assert.doesNotMatch(migration, /DELETE FROM "user_permission_grants"/);
 });
 
