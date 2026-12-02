@@ -91,6 +91,11 @@ export const PERMISSION_CATALOG = [
   "tags:read",
   "vehicle_types:read",
   "vehicle_types:manage",
+  // B-LEG-M12-08 — classificações financeiras (centros de custo, origens e históricos). FIN/GEST.
+  "cost_centers:read",
+  "cost_centers:manage",
+  "financial_categories:read",
+  "financial_categories:manage",
   "pois:read",
   "tariffs:read",
   // Ω5P PR-01 (D-Ω5P-YARD-03) — Pátios/áreas/vagas (cadastro físico do local de guarda). Distribuição espelha
@@ -633,6 +638,11 @@ export const ROLE_PERMISSIONS = {
     // CHECKLIST P1 PR-03 (D-CHK-P1-REOPEN-RBAC) — o GESTOR reabre a vistoria concluída (nova versão auditada).
     // É o único papel não-admin com a permissão: quem preenche no campo não destrava a própria assinatura.
     "checklist_runs:reopen",
+    // B-LEG-M12-08 — classificações financeiras (FIN/GEST): read e manage.
+    "cost_centers:read",
+    "cost_centers:manage",
+    "financial_categories:read",
+    "financial_categories:manage",
   ],
   technician: [
     "dashboard:read",
@@ -952,6 +962,11 @@ export const ROLE_PERMISSIONS = {
     "professional_statements:update",
     "financial_entries:update",
     "cheques:update",
+    // B-LEG-M12-08 — classificações financeiras (FIN/GEST): read e manage.
+    "cost_centers:read",
+    "cost_centers:manage",
+    "financial_categories:read",
+    "financial_categories:manage",
   ],
   inventory: [
     "inventory.manage",

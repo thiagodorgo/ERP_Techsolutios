@@ -133,6 +133,10 @@
       "tags:read",
       "vehicle_types:read",
       "vehicle_types:manage",
+      "cost_centers:read",
+      "cost_centers:manage",
+      "financial_categories:read",
+      "financial_categories:manage",
       "pois:read",
       "tariffs:read",
       "yard:read",
@@ -334,6 +338,10 @@
       "tags:read",
       "vehicle_types:read",
       "vehicle_types:manage",
+      "cost_centers:read",
+      "cost_centers:manage",
+      "financial_categories:read",
+      "financial_categories:manage",
       "pois:read",
       "tariffs:read",
       "yard:read",
@@ -637,7 +645,11 @@
       "tenant_checklists:read",
       "checklist_runs:read",
       "checklist_runs:complete",
-      "checklist_runs:reopen"
+      "checklist_runs:reopen",
+      "cost_centers:read",
+      "cost_centers:manage",
+      "financial_categories:read",
+      "financial_categories:manage"
     ],
     "technician": [
       "dashboard:read",
@@ -848,6 +860,10 @@
       "tags:read",
       "vehicle_types:read",
       "vehicle_types:manage",
+      "cost_centers:read",
+      "cost_centers:manage",
+      "financial_categories:read",
+      "financial_categories:manage",
       "pois:read",
       "tariffs:read",
       "yard:read",
@@ -1145,7 +1161,11 @@
       "financial_titles:update",
       "professional_statements:update",
       "financial_entries:update",
-      "cheques:update"
+      "cheques:update",
+      "cost_centers:read",
+      "cost_centers:manage",
+      "financial_categories:read",
+      "financial_categories:manage"
     ],
     "inventory": [
       "inventory.manage",
