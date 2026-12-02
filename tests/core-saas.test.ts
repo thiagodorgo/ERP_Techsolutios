@@ -83,6 +83,8 @@ const expectedPermissionCatalog = [
   "tags:read",
   "vehicle_types:read",
   "vehicle_types:manage",
+  "holidays:read",
+  "holidays:manage",
   "pois:read",
   "tariffs:read",
   "yard:read",
