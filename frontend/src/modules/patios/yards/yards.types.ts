@@ -5,7 +5,7 @@
 
 // Enums (inglês no código/claims; rótulo PT-BR vem do backend em *Label). App-validados; sem enum-CHECK no banco.
 export type YardAreaKind = "BLOCK" | "CORRIDOR" | "ROW";
-export type YardVehicleClass = "ANY" | "MOTORCYCLE" | "HEAVY";
+export type YardVehicleClass = "ANY" | "MOTORCYCLE" | "CAR" | "TRUCK";
 export type YardSpotStatus = "FREE" | "OCCUPIED" | "BLOCKED";
 // Status editável na UI (bloqueio operacional): OCCUPIED é READ-ONLY (alocação por processo = PR-06/08).
 export type YardSpotOperationalStatus = "FREE" | "BLOCKED";
@@ -19,6 +19,31 @@ export type YardItem = {
   readonly active: boolean;
   readonly createdAt: string;
   readonly updatedAt: string;
+  readonly document: string | null;
+  readonly legalName: string | null;
+  readonly tradeName: string | null;
+  readonly cityIbgeCode: string | null;
+  readonly street: string | null;
+  readonly addressNumber: string | null;
+  readonly addressComplement: string | null;
+  readonly addressNeighborhood: string | null;
+  readonly addressCity: string | null;
+  readonly addressState: string | null;
+  readonly zipCode: string | null;
+  readonly phone: string | null;
+  readonly email: string | null;
+  readonly managerName: string | null;
+  readonly managerDocument: string | null;
+  readonly policeStationId: string | null;
+  readonly financialAccountId: string | null;
+  readonly bankCode: string | null;
+  readonly bankAgency: string | null;
+  readonly bankAgencyDigit: string | null;
+  readonly bankAccount: string | null;
+  readonly bankAccountDigit: string | null;
+  readonly bankAccountType: string | null;
+  readonly latitude: number | null;
+  readonly longitude: number | null;
 };
 
 export type YardAreaItem = {
@@ -83,6 +108,7 @@ export type YardActiveFilter = "all" | "active" | "inactive";
 export type YardsFilters = {
   readonly search: string;
   readonly isActive: YardActiveFilter;
+  readonly missingFiscal?: boolean;
   readonly limit?: number;
 };
 
@@ -100,6 +126,31 @@ export type YardCreatePayload = {
   readonly address: string;
   readonly timezone?: string;
   readonly capacityHint?: number;
+  readonly document?: string;
+  readonly legalName?: string;
+  readonly tradeName?: string;
+  readonly cityIbgeCode?: string;
+  readonly street?: string;
+  readonly addressNumber?: string;
+  readonly addressComplement?: string;
+  readonly addressNeighborhood?: string;
+  readonly addressCity?: string;
+  readonly addressState?: string;
+  readonly zipCode?: string;
+  readonly phone?: string;
+  readonly email?: string;
+  readonly managerName?: string;
+  readonly managerDocument?: string;
+  readonly policeStationId?: string;
+  readonly financialAccountId?: string;
+  readonly bankCode?: string;
+  readonly bankAgency?: string;
+  readonly bankAgencyDigit?: string;
+  readonly bankAccount?: string;
+  readonly bankAccountDigit?: string;
+  readonly bankAccountType?: string;
+  readonly latitude?: number;
+  readonly longitude?: number;
 };
 
 export type YardUpdatePayload = {
@@ -108,9 +159,70 @@ export type YardUpdatePayload = {
   readonly timezone?: string;
   readonly capacityHint?: number | null;
   readonly active?: boolean;
+  readonly document?: string | null;
+  readonly legalName?: string | null;
+  readonly tradeName?: string | null;
+  readonly cityIbgeCode?: string | null;
+  readonly street?: string | null;
+  readonly addressNumber?: string | null;
+  readonly addressComplement?: string | null;
+  readonly addressNeighborhood?: string | null;
+  readonly addressCity?: string | null;
+  readonly addressState?: string | null;
+  readonly zipCode?: string | null;
+  readonly phone?: string | null;
+  readonly email?: string | null;
+  readonly managerName?: string | null;
+  readonly managerDocument?: string | null;
+  readonly policeStationId?: string | null;
+  readonly financialAccountId?: string | null;
+  readonly bankCode?: string | null;
+  readonly bankAgency?: string | null;
+  readonly bankAgencyDigit?: string | null;
+  readonly bankAccount?: string | null;
+  readonly bankAccountDigit?: string | null;
+  readonly bankAccountType?: string | null;
+  readonly latitude?: number | null;
+  readonly longitude?: number | null;
 };
 
-export type YardField = "name" | "address" | "timezone" | "capacityHint";
+export type YardField = "name" | "address" | "timezone" | "capacityHint" | "document" | "legalName" | "tradeName" | "cityIbgeCode" | "street" | "addressNumber" | "addressComplement" | "addressNeighborhood" | "addressCity" | "addressState" | "zipCode" | "phone" | "email" | "managerName" | "managerDocument" | "bankCode" | "bankAgency" | "bankAgencyDigit" | "bankAccount" | "bankAccountDigit" | "bankAccountType" | "latitude" | "longitude";
+
+// B-LEG-M01-10 (A2) — rascunho cru do formulário de edição (strings + active). É a matéria-prima do diff
+// "mande só os campos alterados", que evita limpar o que a tela não carregou.
+export type YardFormDraft = {
+  readonly name: string;
+  readonly address: string;
+  readonly timezone: string;
+  readonly capacityHint: string;
+  readonly active: boolean;
+  readonly document: string;
+  readonly legalName: string;
+  readonly tradeName: string;
+  readonly cityIbgeCode: string;
+  readonly street: string;
+  readonly addressNumber: string;
+  readonly addressComplement: string;
+  readonly addressNeighborhood: string;
+  readonly addressCity: string;
+  readonly addressState: string;
+  readonly zipCode: string;
+  readonly phone: string;
+  readonly email: string;
+  readonly managerName: string;
+  readonly managerDocument: string;
+  readonly bankCode: string;
+  readonly bankAgency: string;
+  readonly bankAgencyDigit: string;
+  readonly bankAccount: string;
+  readonly bankAccountDigit: string;
+  readonly bankAccountType: string;
+  readonly latitude: string;
+  readonly longitude: string;
+  /** Vínculos opcionais (ausentes no rascunho = o formulário não os mostrou; nunca viram `null`). */
+  readonly policeStationId?: string;
+  readonly financialAccountId?: string;
+};
 
 export type YardFieldError = {
   readonly field: YardField;
@@ -144,4 +256,37 @@ export type YardSpotUpdatePayload = {
   readonly covered?: boolean;
   readonly vehicleClass?: YardVehicleClass;
   readonly status?: YardSpotOperationalStatus;
+};
+
+// B-LEG-M01-10 — planilha de custos do pátio (pátio × tipo de veículo, itens Valor/Percentual).
+export type YardPricingMode = "VALUE" | "PERCENT";
+
+export type YardPriceSheetItem = {
+  readonly id: string;
+  readonly yardPriceSheetId: string;
+  readonly name: string;
+  readonly pricingMode: YardPricingMode;
+  readonly pricingModeLabel: string;
+  readonly value: number;
+};
+
+export type YardPriceSheet = {
+  readonly id: string;
+  readonly yardId: string;
+  readonly vehicleCategory: string;
+  readonly createdAt: string;
+  readonly updatedAt: string;
+};
+
+export type YardPriceSheetWithItems = YardPriceSheet & { readonly items: YardPriceSheetItem[] };
+
+export type YardPriceSheetCreatePayload = {
+  readonly yardId: string;
+  readonly vehicleCategory: string;
+};
+
+export type YardPriceSheetItemCreatePayload = {
+  readonly name: string;
+  readonly pricingMode: YardPricingMode;
+  readonly value: number;
 };

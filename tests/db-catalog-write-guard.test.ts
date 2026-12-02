@@ -150,6 +150,13 @@ const FROZEN_ALLOWLIST: ReadonlyMap<string, { readonly count: number; readonly r
       },
     ],
     [
+      "leg-m01-10-migration-drill-db.test.ts",
+      {
+        count: 4,
+        reason: "B-LEG-M01-10: drill da migração dos pátios; as 4 ocorrências de GRANT são o título do subteste, a asserção negativa (a migração não traz GRANT) e a prosa do cabeçalho — o drill só SELECT em information_schema/pg_catalog, nenhuma escrita de catálogo",
+      },
+    ],
+    [
       "inventory-migration-drill-db.test.ts",
       {
         count: 4,

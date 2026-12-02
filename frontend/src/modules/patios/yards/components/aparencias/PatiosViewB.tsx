@@ -9,6 +9,7 @@ import {
   ACTIVE_TONE,
   ActiveFilterChip,
   DetailField,
+  FiscalFilterError,
   INACTIVE_TONE,
   OccupancyInline,
   PatiosHeaderActions,
@@ -38,7 +39,7 @@ import { YardSpotMiniMap } from "./YardSpotBoard";
 // como a A: nenhum gráfico é desenhado sem dado (D-007).
 
 type BandTab = "todos" | "critica" | "atencao" | "saudavel" | "inativo" | "ativos" | "inativos";
-type Target = "ativos" | "ocupadas" | "criticos" | "bloqueadas";
+type Target = "ativos" | "ocupadas" | "criticos" | "bloqueadas" | "sem-dado-fiscal";
 
 const BAND_TABS: readonly { value: BandTab; label: string }[] = [
   { value: "todos", label: "Todos" },
@@ -59,6 +60,7 @@ const TARGET_LABEL: Readonly<Record<Target, string>> = {
   ocupadas: "Ordenado por ocupação",
   criticos: "Ocupação crítica (acima de 85%)",
   bloqueadas: "Com vagas bloqueadas",
+  "sem-dado-fiscal": "Pátios sem dado fiscal",
 };
 
 function applyTab(rows: readonly YardRow[], tab: BandTab): YardRow[] {
@@ -72,14 +74,15 @@ function applyTarget(rows: readonly YardRow[], target: Target | null): YardRow[]
   if (target === "ativos") return rows.filter((row) => row.yard.active);
   if (target === "criticos") return rows.filter((row) => row.band === "critica");
   if (target === "bloqueadas") return rows.filter((row) => (row.occupancy?.blockedSpots ?? 0) > 0);
+  // "sem-dado-fiscal" já chega filtrado pelo SERVIDOR (missingFiscalItems) — sem filtro client-side.
   return [...rows];
 }
 
-export function PatiosViewB({ items, serverTotal, partialWindow, loading, error, onRetry, summary, summaryDenied, canCreate, canUpdate, onCreate, onEdit, apiContext }: PatiosViewProps) {
+export function PatiosViewB({ items, missingFiscalItems, missingFiscalTotal, missingFiscalError = false, onRetryMissingFiscal, missingOnly, onToggleMissingOnly, serverTotal, partialWindow, loading, error, onRetry, summary, summaryDenied, canCreate, canUpdate, onCreate, onEdit, apiContext }: PatiosViewProps) {
   const navigate = useNavigate();
-  const rows = useMemo(() => buildYardRows(items, summary), [items, summary]);
+  const rows = useMemo(() => buildYardRows(missingOnly ? missingFiscalItems : items, summary), [items, missingFiscalItems, missingOnly, summary]);
   const totals = useMemo(() => networkTotals(summary), [summary]);
-  const kpis = useMemo(() => computeYardKpis(items), [items]);
+  const kpis = useMemo(() => computeYardKpis(items, missingFiscalTotal), [items, missingFiscalTotal]);
   const hasOccupancy = totals.total > 0;
   const kpisUnavailable = Boolean(error) && items.length === 0;
   const windowNote = partialWindow ? " · na janela carregada" : "";
@@ -94,10 +97,20 @@ export function PatiosViewB({ items, serverTotal, partialWindow, loading, error,
 
   const critical = rows.filter((row) => row.band === "critica");
   const pickTarget = (next: Target) => {
+    if (next === "sem-dado-fiscal") {
+      onToggleMissingOnly();
+      setTarget(null);
+      list.setOpenId(null);
+      return;
+    }
+    // V8/achado 6 — trocar de bloco limpa o filtro fiscal: um bloco filtra por vez, e o chip mostra o que vale.
+    if (missingOnly) onToggleMissingOnly();
     setTarget((current) => (current === next ? null : next));
     list.setOpenId(null);
     if (next === "ocupadas") list.setSort({ key: "occupancy", dir: "desc" });
   };
+  const fiscalValue = missingFiscalError ? "—" : kpis.semDadoFiscal;
+  const fiscalOnly = missingOnly && missingFiscalError;
 
   return (
     <div style={{ color: "#0F172A" }} data-aparencia="B">
@@ -118,9 +131,10 @@ export function PatiosViewB({ items, serverTotal, partialWindow, loading, error,
         </div>
       ) : null}
 
-      <div className={`pat-kpi-row ${hasOccupancy ? "pat-kpi-row--5" : "pat-kpi-row--4"}`} aria-live="polite">
+      {/* V6 — o bloco "Sem dado fiscal" fica NA MESMA linha dos outros (6 com o resumo, 5 sem). */}
+      <div className="pat-kpi-row pat-kpi-row--patios" aria-live="polite">
         {loading && items.length === 0 ? (
-          Array.from({ length: 5 }).map((_, index) => (
+          Array.from({ length: hasOccupancy ? 6 : 5 }).map((_, index) => (
             <div key={index} className="pat-kpi" aria-hidden="true">
               <div className="pat-skel" style={{ width: 30, height: 30, borderRadius: 9 }} />
               <div className="pat-skel" style={{ width: 54, height: 24, marginTop: 12 }} />
@@ -138,6 +152,8 @@ export function PatiosViewB({ items, serverTotal, partialWindow, loading, error,
             ativos={kpis.ativos}
             serverTotal={serverTotal}
             critical={critical}
+            semDadoFiscal={fiscalValue}
+            fiscalPressed={missingOnly}
             onTarget={pickTarget}
             onReleases={() => navigate("/patios/liberacoes")}
           />
@@ -181,10 +197,22 @@ export function PatiosViewB({ items, serverTotal, partialWindow, loading, error,
               hint={`fora de operação no momento${windowNote}`}
               tag={{ label: kpis.inativos > 0 ? "revisar" : "nenhum", bg: "#F1F5F9", fg: "#475569" }}
               onClick={() => {
+                if (missingOnly) onToggleMissingOnly();
                 setTab("inativos");
                 setTarget(null);
               }}
               ariaLabel={`Inativos: ${kpis.inativos} — filtrar a lista`}
+            />
+            <KpiStatCard
+              icon={AlertTriangle}
+              iconColor="#B45309"
+              iconBg="#FFFBEB"
+              value={fiscalValue}
+              label="Sem dado fiscal"
+              hint={missingFiscalError ? "consulta indisponível no momento" : "CNPJ, código IBGE ou dados bancários incompletos"}
+              onClick={() => pickTarget("sem-dado-fiscal")}
+              pressed={missingOnly}
+              ariaLabel={`Pátios sem dado fiscal: ${missingFiscalError ? "indisponível" : kpis.semDadoFiscal} — filtrar a lista`}
             />
           </>
         )}
@@ -228,7 +256,7 @@ export function PatiosViewB({ items, serverTotal, partialWindow, loading, error,
             )}
           </span>
         </div>
-        <ActiveFilterChip label={target ? TARGET_LABEL[target] : null} onClear={() => setTarget(null)} />
+        <ActiveFilterChip label={target ? TARGET_LABEL[target] : missingOnly ? TARGET_LABEL["sem-dado-fiscal"] : null} onClear={() => (target ? setTarget(null) : onToggleMissingOnly())} />
 
         <table className="pat-ab-table">
           <colgroup>
@@ -290,7 +318,14 @@ export function PatiosViewB({ items, serverTotal, partialWindow, loading, error,
                 </td>
               </tr>
             ) : null}
-            {!loading && !error && list.total === 0 ? (
+            {fiscalOnly && !loading ? (
+              <tr>
+                <td colSpan={6}>
+                  <FiscalFilterError onRetry={onRetryMissingFiscal} />
+                </td>
+              </tr>
+            ) : null}
+            {!loading && !error && list.total === 0 && !fiscalOnly ? (
               <tr>
                 <td colSpan={6}>
                   <div className="pat-table__empty">
@@ -416,6 +451,8 @@ function AnalyticKpis({
   ativos,
   serverTotal,
   critical,
+  semDadoFiscal,
+  fiscalPressed,
   onTarget,
   onReleases,
 }: {
@@ -424,6 +461,8 @@ function AnalyticKpis({
   readonly ativos: number;
   readonly serverTotal: number;
   readonly critical: readonly YardRow[];
+  readonly semDadoFiscal: number | string;
+  readonly fiscalPressed: boolean;
   readonly onTarget: (target: Target) => void;
   readonly onReleases: () => void;
 }) {
@@ -487,6 +526,17 @@ function AnalyticKpis({
         tag={summary.releaseQueueDepth > 0 ? { label: "revisar", bg: "#F3E8FF", fg: "#7E22CE" } : { label: "em dia", bg: "#DCFCE7", fg: "#15803D" }}
         onClick={onReleases}
         ariaLabel={`Liberações pendentes: ${summary.releaseQueueDepth} — abrir a fila de liberações`}
+      />
+      <KpiStatCard
+        icon={AlertTriangle}
+        iconColor="#B45309"
+        iconBg="#FFFBEB"
+        value={semDadoFiscal}
+        label="Sem dado fiscal"
+        hint={typeof semDadoFiscal === "number" ? "CNPJ, código IBGE ou dados bancários incompletos" : "consulta indisponível no momento"}
+        onClick={() => onTarget("sem-dado-fiscal")}
+        pressed={fiscalPressed}
+        ariaLabel={`Pátios sem dado fiscal: ${typeof semDadoFiscal === "number" ? semDadoFiscal : "indisponível"} — filtrar a lista`}
       />
     </>
   );
