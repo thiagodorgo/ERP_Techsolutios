@@ -1,3 +1,4 @@
+import type { HistoricalAttachment } from "@prisma/client";
 import type { Readable } from "node:stream";
 
 import { createChecklistStorageProviderByName } from "../checklists/storage/checklist-storage.factory.js";
@@ -41,21 +42,24 @@ export class LegacyArchiveService {
   async listAttachments(actor: AuthenticatedActor, recordId: string, filters: LegacyArchiveFilters) {
     await this.get(actor, recordId, filters);
     const attachments = await this.repository.listAttachments(actor.tenantId, recordId);
-    return attachments.map((attachment) => ({
-      id: attachment.id,
-      kind: attachment.kind,
-      source_column: attachment.source_column,
-      availability: attachment.status === "stored" ? "disponivel" : "indisponivel",
-      size_bytes: attachment.status === "stored" && attachment.size_bytes !== null ? Number(attachment.size_bytes) : null,
-      safe_message: attachment.status === "stored" ? "Arquivo disponível." : "Arquivo indisponível.",
-    }));
+    return attachments.map((attachment) => {
+      const available = isVerifiedAttachment(attachment);
+      return {
+        id: attachment.id,
+        kind: attachment.kind,
+        source_column: attachment.source_column,
+        availability: available ? "disponivel" : "indisponivel",
+        size_bytes: available && attachment.size_bytes !== null ? Number(attachment.size_bytes) : null,
+        safe_message: available ? "Arquivo disponível." : "Arquivo indisponível.",
+      };
+    });
   }
 
   async downloadAttachment(actor: AuthenticatedActor, recordId: string, attachmentId: string, filters: LegacyArchiveFilters): Promise<LegacyArchiveFile> {
     await this.get(actor, recordId, filters);
     const attachment = await this.repository.findAttachment(actor.tenantId, recordId, attachmentId);
     if (!attachment) throw legacyArchiveNotFound();
-    if (attachment.status !== "stored") throw new LegacyArchiveError(409, "LEGACY_ARCHIVE_FILE_UNAVAILABLE", "file_unavailable", "Arquivo indisponível.");
+    if (!isVerifiedAttachment(attachment)) throw legacyArchiveNotFound();
     const provider = attachment.storage_provider === "local" || attachment.storage_provider === "s3" ? attachment.storage_provider : null;
     if (!provider || !attachment.storage_key || !attachment.checksum_sha256 || attachment.size_bytes === null) throw legacyArchiveNotFound();
     assertStorageKeyWithinTenant({ provider, storageKey: attachment.storage_key, tenantId: actor.tenantId }, legacyArchiveNotFound);
@@ -172,6 +176,10 @@ export class LegacyArchiveService {
       metadata: legacyArchiveAuditMetadata(filters, recordCount, outcome),
     });
   }
+}
+
+function isVerifiedAttachment(attachment: HistoricalAttachment): boolean {
+  return attachment.status === "stored" && attachment.integrity_verified_at !== null && attachment.content_check_approved_at !== null;
 }
 
 export type LegacyArchiveFile = { readonly body: Buffer | Readable; readonly fileName: string; readonly sizeBytes?: number };

@@ -11,6 +11,7 @@ import type {
   InspectionPhotoAttachment,
   IntakeInspection,
   IntakeState,
+  InvalidateInspectionPhotoInput,
   UpsertIntakeInspectionInput,
 } from "./impound.intake.types.js";
 import type {
@@ -47,6 +48,11 @@ export type AddInspectionPhotoResult = {
 };
 export type CompleteInspectionResult = {
   readonly inspection: IntakeInspection;
+  readonly process: ImpoundProcess;
+};
+
+export type InvalidateInspectionPhotoResult = {
+  readonly photo: InspectionPhoto;
   readonly process: ImpoundProcess;
 };
 
@@ -91,7 +97,11 @@ export interface ImpoundRepository {
   listInspectionPhotosByProcess(tenantId: string, processId: string): Promise<readonly InspectionPhoto[]>;
   // Ω5P PR-17b — leitura ESTREITA do Attachment BRUTO de UMA foto (storage_key/provider) — SÓ chamada DEPOIS que
   // o opaqueRef do cliente já foi validado por HMAC. undefined = não encontrada/removida/fora do processo.
-  getInspectionPhotoAttachment(tenantId: string, processId: string, attachmentId: string): Promise<InspectionPhotoAttachment | undefined>;
+  getInspectionPhotoAttachment(tenantId: string, processId: string, attachmentId: string, includeInvalidated?: boolean): Promise<InspectionPhotoAttachment | undefined>;
+  // vfd-013 — invalidação (nunca delete físico): marca status=invalidated + motivo/autor/data e encadeia
+  // PHOTO_INVALIDATED. Histórico lista stored + invalidated (a foto invalidada NÃO some da trilha).
+  invalidateInspectionPhoto(input: InvalidateInspectionPhotoInput): Promise<InvalidateInspectionPhotoResult>;
+  listInspectionPhotosHistory(tenantId: string, inspectionId: string): Promise<readonly InspectionPhoto[]>;
   completeInspection(input: CompleteInspectionInput): Promise<CompleteInspectionResult>;
   // Estado bruto para a guarda I3 (inspeção + conjuntos armazenados + conjuntos obrigatórios configurados).
   getIntakeState(tenantId: string, processId: string): Promise<IntakeState | undefined>;
@@ -112,8 +122,10 @@ export interface ImpoundRepository {
 type StoredInspectionPhoto = InspectionPhoto & {
   readonly tenantId: string;
   readonly inspectionId: string;
+  readonly fileUrl: string;
   readonly fileName?: string;
   readonly contentType?: string;
+  readonly sizeBytes?: number;
   readonly storageProvider?: string;
   readonly storageKey?: string;
 };
@@ -465,32 +477,46 @@ export class InMemoryImpoundRepository implements ImpoundRepository {
       id: randomUUID(),
       tenantId: input.tenantId,
       inspectionId: input.inspectionId,
-      set: input.set,
+      stage: input.stage,
+      position: input.position,
       fileUrl: input.fileUrl,
       status: "stored",
       createdAt: new Date(),
       // Ω5P PR-17b — persistidos SÓ p/ alimentar getInspectionPhotoAttachment (nunca no InspectionPhoto público).
       fileName: input.fileName,
       contentType: input.contentType,
+      sizeBytes: input.sizeBytes,
       storageProvider: input.storageProvider,
       storageKey: input.storageKey,
     };
     this.photos.push(photo);
-    // PHOTO_SET encadeado (prova hash) — {set, attachmentId}.
+    // PHOTO_SET encadeado (prova hash) — etapa/posição + attachmentId.
     const { process: withEvent } = this.appendInternal(process, {
       type: "PHOTO_SET",
-      payload: { set: input.set, attachmentId: photo.id },
+      payload: { stage: input.stage, position: input.position, attachmentId: photo.id },
       occurredAt: input.occurredAt,
       actorId: input.actorId,
     });
-    const publicPhoto: InspectionPhoto = { id: photo.id, set: photo.set, fileUrl: photo.fileUrl, status: photo.status, createdAt: photo.createdAt };
+    const publicPhoto: InspectionPhoto = {
+      id: photo.id,
+      stage: photo.stage,
+      position: photo.position,
+      status: photo.status,
+      createdAt: photo.createdAt,
+    };
     return { photo: publicPhoto, process: withEvent };
   }
 
   async listInspectionPhotos(tenantId: string, inspectionId: string): Promise<readonly InspectionPhoto[]> {
     return this.photos
       .filter((photo) => photo.tenantId === tenantId && photo.inspectionId === inspectionId && photo.status === "stored")
-      .map((photo) => ({ id: photo.id, set: photo.set, fileUrl: photo.fileUrl, status: photo.status, createdAt: photo.createdAt }));
+      .map((photo) => ({
+        id: photo.id,
+        stage: photo.stage,
+        position: photo.position,
+        status: photo.status,
+        createdAt: photo.createdAt,
+      }));
   }
 
   // Ω5P PR-17b — leitura ESTREITA de TODAS as fotos do PROCESSO (via a inspeção única do processo). [] se não há
@@ -502,7 +528,7 @@ export class InMemoryImpoundRepository implements ImpoundRepository {
   }
 
   // Ω5P PR-17b — Attachment BRUTO de UMA foto — SÓ chamado pelo owner-portal DEPOIS do opaqueRef já validado.
-  async getInspectionPhotoAttachment(tenantId: string, processId: string, attachmentId: string): Promise<InspectionPhotoAttachment | undefined> {
+  async getInspectionPhotoAttachment(tenantId: string, processId: string, attachmentId: string, includeInvalidated?: boolean): Promise<InspectionPhotoAttachment | undefined> {
     const inspection = await this.findInspectionByProcess(tenantId, processId);
     if (!inspection) return undefined;
     const photo = this.photos.find(
@@ -510,17 +536,84 @@ export class InMemoryImpoundRepository implements ImpoundRepository {
         candidate.tenantId === tenantId &&
         candidate.inspectionId === inspection.id &&
         candidate.id === attachmentId &&
-        candidate.status === "stored",
+        (candidate.status === "stored" || (includeInvalidated === true && candidate.status === "invalidated")),
     );
     if (!photo) return undefined;
     return {
       attachmentId: photo.id,
+      tenantId: photo.tenantId,
       fileName: photo.fileName,
       contentType: photo.contentType,
+      sizeBytes: photo.sizeBytes,
       storageProvider: photo.storageProvider,
       storageKey: photo.storageKey,
       status: photo.status,
     };
+  }
+
+  async invalidateInspectionPhoto(input: InvalidateInspectionPhotoInput): Promise<InvalidateInspectionPhotoResult> {
+    const process = await this.findProcessById(input.tenantId, input.processId);
+    if (!process) {
+      throw new ImpoundError(404, "IMPOUND_NOT_FOUND", "not_found", "Custody process was not found.");
+    }
+    const inspection = await this.findInspectionByProcess(input.tenantId, input.processId);
+    if (!inspection || inspection.id !== input.inspectionId) {
+      throw new ImpoundError(404, "IMPOUND_INSPECTION_NOT_FOUND", "inspection_not_found", "Intake inspection was not found for this process.");
+    }
+    const index = this.photos.findIndex(
+      (photo) =>
+        photo.tenantId === input.tenantId &&
+        photo.inspectionId === input.inspectionId &&
+        photo.id === input.attachmentId &&
+        photo.status === "stored",
+    );
+    if (index === -1) {
+      throw new ImpoundError(404, "IMPOUND_PHOTO_NOT_FOUND", "photo_not_found", "Inspection photo was not found.");
+    }
+    const stored = this.photos[index];
+    const updated: StoredInspectionPhoto = {
+      ...stored,
+      status: "invalidated",
+      invalidatedReason: input.reason,
+      invalidatedBy: input.actorId,
+      invalidatedAt: input.occurredAt,
+    };
+    this.photos[index] = updated;
+    // NUNCA delete físico: o blob (storageKey/provider) permanece; só o status muda e o evento entra na cadeia.
+    const { process: withEvent } = this.appendInternal(process, {
+      type: "PHOTO_INVALIDATED",
+      payload: { attachmentId: updated.id, reason: input.reason },
+      occurredAt: input.occurredAt,
+      actorId: input.actorId,
+    });
+    return {
+      photo: {
+        id: updated.id,
+        stage: updated.stage,
+        position: updated.position,
+        status: updated.status,
+        createdAt: updated.createdAt,
+        invalidatedReason: updated.invalidatedReason,
+        invalidatedBy: updated.invalidatedBy,
+        invalidatedAt: updated.invalidatedAt,
+      },
+      process: withEvent,
+    };
+  }
+
+  async listInspectionPhotosHistory(tenantId: string, inspectionId: string): Promise<readonly InspectionPhoto[]> {
+    return this.photos
+      .filter((photo) => photo.tenantId === tenantId && photo.inspectionId === inspectionId)
+      .map((photo) => ({
+        id: photo.id,
+        stage: photo.stage,
+        position: photo.position,
+        status: photo.status,
+        createdAt: photo.createdAt,
+        invalidatedReason: photo.invalidatedReason,
+        invalidatedBy: photo.invalidatedBy,
+        invalidatedAt: photo.invalidatedAt,
+      }));
   }
 
   async completeInspection(input: CompleteInspectionInput): Promise<CompleteInspectionResult> {
@@ -555,7 +648,9 @@ export class InMemoryImpoundRepository implements ImpoundRepository {
     if (!process) return undefined;
     const inspection = await this.findInspectionByProcess(tenantId, processId);
     const storedSets = inspection
-      ? [...new Set((await this.listInspectionPhotos(tenantId, inspection.id)).map((photo) => photo.set))]
+      ? [...new Set((await this.listInspectionPhotos(tenantId, inspection.id))
+        .filter((photo) => photo.stage === "ENTRY")
+        .map((photo) => photo.position))]
       : [];
     const profileRequiredSets = this.profileRequiredSets.get(`${tenantId}:${process.profileId}`) ?? null;
     return { inspection, storedSets, profileRequiredSets };

@@ -6,6 +6,15 @@ import { computeEventHash, genesisHash } from "./impound.hashchain.js";
 import { appendOutboxEventTx, buildOutboxPayloadFromCustodyEvent } from "./impound.outbox.repository.js";
 import type { CanonicalValue, CustodyEventType } from "./impound.types.js";
 import {
+  emptyTrailCounts,
+  normalizePlateQuery,
+  type QueueVehicleSummary,
+  type ToNotifySnapshot,
+  type TrailCounts,
+  type TrailPage,
+  type TrailQuery,
+} from "./impound.notification-queue.js";
+import {
   buildNotificationEventPayload,
   type NotificationEventAction,
   type NotificationRepository,
@@ -217,6 +226,100 @@ export class PrismaNotificationRepository implements NotificationRepository {
     return rows.map((row) => row.id);
   }
 
+  // B-LEG-M01-08 — retrato da fila "Veículos a Notificar": os MESMOS candidatos da varredura (t0 set, não congelado,
+  // não suspenso, perfil público) com o regime capturado, mais a trilha deles. Só leitura, dentro do RLS da organização.
+  async loadToNotifySnapshot(tenantId: string): Promise<ToNotifySnapshot> {
+    const candidates = await this.client.$queryRaw<CandidateRow[]>`
+      SELECT ip.id, ip.vehicle_plate, ip.vehicle_brand, ip.vehicle_model, ip.vehicle_color, ip.entered_at, ip.status,
+             ip.regime_owner_notif_days, ip.regime_notice_edict_day
+      FROM impound_processes ip
+      WHERE ip.tenant_id = ${tenantId}::uuid
+        AND ip.entered_at IS NOT NULL AND ip.frozen_at IS NULL
+        AND ip.status <> 'JUDICIAL_HOLD'
+        AND ip.regime_scope = 'PUBLIC_AGREEMENT'
+      ORDER BY ip.entered_at ASC
+      LIMIT ${TO_NOTIFY_CANDIDATE_CAP}
+    `;
+    const notifications = await this.client.$queryRaw<NotificationRecord[]>`
+      SELECT pn.id, pn.tenant_id, pn.process_id, pn.kind, pn.status, pn.due_at, pn.issued_at, pn.channel, pn.recipient_ref,
+             pn.reason, pn.created_by, pn.updated_by, pn.created_at, pn.updated_at
+      FROM process_notifications pn
+      JOIN impound_processes ip ON ip.tenant_id = pn.tenant_id AND ip.id = pn.process_id
+      WHERE pn.tenant_id = ${tenantId}::uuid
+        AND ip.entered_at IS NOT NULL AND ip.frozen_at IS NULL
+        AND ip.status <> 'JUDICIAL_HOLD'
+        AND ip.regime_scope = 'PUBLIC_AGREEMENT'
+    `;
+    return {
+      candidates: candidates
+        .filter((row): row is CandidateRow & { entered_at: Date } => row.entered_at !== null)
+        .map((row) => ({
+          ...toVehicleSummary(row),
+          enteredAt: row.entered_at,
+          ownerNotifDays: Number(row.regime_owner_notif_days),
+          noticeEdictDay: Number(row.regime_notice_edict_day),
+        })),
+      notifications: notifications.map(mapNotification),
+    };
+  }
+
+  // B-LEG-M01-08 — trilha da organização paginada NO SERVIDOR (total real), mais recente primeiro. A placa é comparada
+  // sem hífen/espaço/caixa (o filtro só aceita [0-9A-Z] depois de normalizado — não há curinga do usuário no LIKE).
+  async listTrail(tenantId: string, query: TrailQuery): Promise<TrailPage> {
+    const plate = normalizePlateQuery(query.plate) ?? null;
+    const status = query.status ?? null;
+    const kind = query.kind ?? null;
+    const offset = (query.page - 1) * query.pageSize;
+    const rows = await this.client.$queryRaw<TrailRow[]>`
+      SELECT pn.id, pn.tenant_id, pn.process_id, pn.kind, pn.status, pn.due_at, pn.issued_at, pn.channel, pn.recipient_ref,
+             pn.reason, pn.created_by, pn.updated_by, pn.created_at, pn.updated_at,
+             ip.vehicle_plate, ip.vehicle_brand, ip.vehicle_model, ip.vehicle_color, ip.entered_at, ip.status AS process_status
+      FROM process_notifications pn
+      JOIN impound_processes ip ON ip.tenant_id = pn.tenant_id AND ip.id = pn.process_id
+      WHERE pn.tenant_id = ${tenantId}::uuid
+        AND (${status}::text IS NULL OR pn.status = ${status}::text)
+        AND (${kind}::text IS NULL OR pn.kind = ${kind}::text)
+        AND (${plate}::text IS NULL OR regexp_replace(upper(coalesce(ip.vehicle_plate, '')), '[^0-9A-Z]', '', 'g') LIKE '%' || ${plate}::text || '%')
+      ORDER BY pn.due_at DESC, pn.id ASC
+      LIMIT ${query.pageSize} OFFSET ${offset}
+    `;
+    const totals = await this.client.$queryRaw<Array<{ total: number }>>`
+      SELECT count(*)::int AS total
+      FROM process_notifications pn
+      JOIN impound_processes ip ON ip.tenant_id = pn.tenant_id AND ip.id = pn.process_id
+      WHERE pn.tenant_id = ${tenantId}::uuid
+        AND (${status}::text IS NULL OR pn.status = ${status}::text)
+        AND (${kind}::text IS NULL OR pn.kind = ${kind}::text)
+        AND (${plate}::text IS NULL OR regexp_replace(upper(coalesce(ip.vehicle_plate, '')), '[^0-9A-Z]', '', 'g') LIKE '%' || ${plate}::text || '%')
+    `;
+    return {
+      items: rows.map((row) => ({
+        notification: mapNotification(row),
+        vehicle: toVehicleSummary({ ...row, id: row.process_id, status: row.process_status }),
+      })),
+      total: Number(totals[0]?.total ?? 0),
+    };
+  }
+
+  async countTrailByStatus(tenantId: string, filter: Pick<TrailQuery, "kind" | "plate">): Promise<TrailCounts> {
+    const plate = normalizePlateQuery(filter.plate) ?? null;
+    const kind = filter.kind ?? null;
+    const rows = await this.client.$queryRaw<Array<{ status: string; total: number }>>`
+      SELECT pn.status, count(*)::int AS total
+      FROM process_notifications pn
+      JOIN impound_processes ip ON ip.tenant_id = pn.tenant_id AND ip.id = pn.process_id
+      WHERE pn.tenant_id = ${tenantId}::uuid
+        AND (${kind}::text IS NULL OR pn.kind = ${kind}::text)
+        AND (${plate}::text IS NULL OR regexp_replace(upper(coalesce(ip.vehicle_plate, '')), '[^0-9A-Z]', '', 'g') LIKE '%' || ${plate}::text || '%')
+      GROUP BY pn.status
+    `;
+    const counts = emptyTrailCounts();
+    for (const row of rows) {
+      if (row.status in counts) counts[row.status as NotificationStatus] = Number(row.total);
+    }
+    return counts;
+  }
+
   // SELECT ... FOR UPDATE do processo — serializa appends concorrentes no MESMO processo (anti-corrida da cadeia).
   private async lockProcess(tenantId: string, processId: string): Promise<LockedProcessRow | undefined> {
     const rows = await this.client.$queryRaw<LockedProcessRow[]>`
@@ -341,6 +444,18 @@ export class RlsPrismaNotificationRepository implements NotificationRepository {
   listNotificationCandidates(tenantId: string, limit: number): Promise<readonly string[]> {
     return withTenantRls(this.prismaClient, tenantId, (tx) => new PrismaNotificationRepository(tx).listNotificationCandidates(tenantId, limit));
   }
+
+  loadToNotifySnapshot(tenantId: string): Promise<ToNotifySnapshot> {
+    return withTenantRls(this.prismaClient, tenantId, (tx) => new PrismaNotificationRepository(tx).loadToNotifySnapshot(tenantId));
+  }
+
+  listTrail(tenantId: string, query: TrailQuery): Promise<TrailPage> {
+    return withTenantRls(this.prismaClient, tenantId, (tx) => new PrismaNotificationRepository(tx).listTrail(tenantId, query));
+  }
+
+  countTrailByStatus(tenantId: string, filter: Pick<TrailQuery, "kind" | "plate">): Promise<TrailCounts> {
+    return withTenantRls(this.prismaClient, tenantId, (tx) => new PrismaNotificationRepository(tx).countTrailByStatus(tenantId, filter));
+  }
 }
 
 export async function createPrismaNotificationRepository(): Promise<RlsPrismaNotificationRepository> {
@@ -382,6 +497,50 @@ function mapNotification(record: NotificationRecord): ProcessNotification {
     updatedBy: record.updated_by ?? undefined,
     createdAt: record.created_at,
     updatedAt: record.updated_at,
+  };
+}
+
+// B-LEG-M01-08 — teto do retrato da fila (a carga da virada traz ~13,5 mil processos em pátio; o teto fica acima com folga).
+const TO_NOTIFY_CANDIDATE_CAP = 50_000;
+
+type CandidateRow = {
+  readonly id: string;
+  readonly vehicle_plate: string | null;
+  readonly vehicle_brand: string | null;
+  readonly vehicle_model: string | null;
+  readonly vehicle_color: string | null;
+  readonly entered_at: Date | null;
+  readonly status: string;
+  readonly regime_owner_notif_days: number;
+  readonly regime_notice_edict_day: number;
+};
+
+type TrailRow = NotificationRecord & {
+  readonly vehicle_plate: string | null;
+  readonly vehicle_brand: string | null;
+  readonly vehicle_model: string | null;
+  readonly vehicle_color: string | null;
+  readonly entered_at: Date | null;
+  readonly process_status: string;
+};
+
+function toVehicleSummary(row: {
+  readonly id: string;
+  readonly vehicle_plate: string | null;
+  readonly vehicle_brand: string | null;
+  readonly vehicle_model: string | null;
+  readonly vehicle_color: string | null;
+  readonly entered_at: Date | null;
+  readonly status: string;
+}): QueueVehicleSummary {
+  return {
+    processId: row.id,
+    plate: row.vehicle_plate ?? undefined,
+    brand: row.vehicle_brand ?? undefined,
+    model: row.vehicle_model ?? undefined,
+    color: row.vehicle_color ?? undefined,
+    enteredAt: row.entered_at ?? undefined,
+    processStatus: row.status,
   };
 }
 

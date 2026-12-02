@@ -1,8 +1,11 @@
 import type { LegacyImportBatch, LegacyRecordMap, Prisma, PrismaClient } from "@prisma/client";
+import { isDeepStrictEqual } from "node:util";
 
 import { withTenantRls } from "../../database/rls.js";
+import { normalizeLegacySourceKey, type PersistLegacyDictionaryEntry } from "./dictionaries/index.js";
 import {
   LegacyImportError,
+  LEGACY_HISTORICAL_RECORD_TARGET_MODEL,
   type CommitLegacyImportTableInput,
   type CreateLegacyImportBatchInput,
   type LegacyImportRepository,
@@ -22,7 +25,9 @@ export class PrismaLegacyImportRepository implements LegacyImportRepository {
           source_snapshot: input.sourceSnapshot,
           extractor_version: input.extractorVersion,
           transformer_version: input.transformerVersion,
+          dictionary_version: input.dictionaryVersion,
           scope: input.scope,
+          source_organization_map_version: input.sourceOrganizationMapVersion ?? null,
           operator_id: input.operatorId ?? null,
           created_by: input.actorUserId ?? null,
           updated_by: input.actorUserId ?? null,
@@ -53,6 +58,7 @@ export class PrismaLegacyImportRepository implements LegacyImportRepository {
         batch.source_snapshot !== input.sourceSnapshot ||
         batch.extractor_version !== input.extractorVersion ||
         batch.transformer_version !== input.transformerVersion ||
+        batch.dictionary_version !== input.dictionaryVersion ||
         batch.scope !== input.scope
       ) {
         throw new LegacyImportError(
@@ -101,6 +107,7 @@ export class PrismaLegacyImportRepository implements LegacyImportRepository {
           source_system: input.sourceSystem,
           source_table: input.sourceTable,
           source_key: input.sourceKey,
+          source_key_normalized: normalizeLegacySourceKey(input.sourceKey),
           target_model: input.targetModel,
           target_id: input.targetId,
           relation_type: input.relationType,
@@ -111,6 +118,95 @@ export class PrismaLegacyImportRepository implements LegacyImportRepository {
         update: {},
       }),
     );
+  }
+
+  persistDictionaryEntry(
+    tenantId: string,
+    importBatchId: string,
+    input: PersistLegacyDictionaryEntry,
+  ): Promise<void> {
+    assertNonBlank(input.dictionaryVersion, "dictionary_version_required", true);
+    assertNonBlank(input.sourceCode, "dictionary_source_code_required", false);
+    assertNonBlank(input.label, "dictionary_label_required", true);
+    const normalizedSourceKey = normalizeLegacySourceKey(input.sourceCode);
+
+    return withTenantRls(this.client, tenantId, async (tx) => {
+      const batch = await tx.legacyImportBatch.findFirst({
+        where: { tenant_id: tenantId, id: importBatchId },
+        select: { dictionary_version: true },
+      });
+      if (!batch) throw new LegacyImportError("legacy_import_batch_not_found", "batch_not_found");
+      if (batch.dictionary_version !== input.dictionaryVersion) {
+        throw new LegacyImportError(
+          "legacy_import_checkpoint_identity_mismatch",
+          "dictionary_version_changed",
+        );
+      }
+
+      const sourceTable = `legacy_dictionary:${input.dictionary}`;
+      const historicalSourceKey = `${input.dictionaryVersion}\u001f${input.sourceCode}`;
+      const payload = {
+        dictionary: input.dictionary,
+        dictionary_version: input.dictionaryVersion,
+        source_code: input.sourceCode,
+        source_key_normalized: normalizedSourceKey,
+        label: input.label,
+        target_id: input.targetId,
+        inactive: input.inactive,
+      } satisfies Prisma.InputJsonObject;
+      const existing = await tx.historicalRecord.findUnique({
+        where: {
+          tenant_id_source_table_source_key: {
+            tenant_id: tenantId,
+            source_table: sourceTable,
+            source_key: historicalSourceKey,
+          },
+        },
+      });
+      if (existing && !isDeepStrictEqual(existing.payload, payload)) {
+        throw new LegacyImportError("invalid_legacy_import_input", "dictionary_version_is_immutable");
+      }
+      const historical =
+        existing ??
+        (await tx.historicalRecord.create({
+          data: {
+            tenant_id: tenantId,
+            source_system: "legacy",
+            source_table: sourceTable,
+            source_key: historicalSourceKey,
+            record_class: "historical",
+            period_state: "closed",
+            payload,
+            payload_schema_version: "legacy_dictionary_entry@1",
+            import_batch_id: importBatchId,
+          },
+        }));
+
+      await tx.legacyRecordMap.upsert({
+        where: {
+          tenant_id_source_system_source_table_source_key_target_model_target_id: {
+            tenant_id: tenantId,
+            source_system: "legacy",
+            source_table: input.dictionary,
+            source_key: input.sourceCode,
+            target_model: "HistoricalRecord",
+            target_id: historical.id,
+          },
+        },
+        create: {
+          tenant_id: tenantId,
+          source_system: "legacy",
+          source_table: input.dictionary,
+          source_key: input.sourceCode,
+          source_key_normalized: normalizedSourceKey,
+          target_model: "HistoricalRecord",
+          target_id: historical.id,
+          relation_type: "1:1",
+          import_batch_id: importBatchId,
+        },
+        update: {},
+      });
+    });
   }
 
   listRecordMapsBySource(
@@ -162,6 +258,7 @@ export class PrismaLegacyImportRepository implements LegacyImportRepository {
             source_key: record.sourceKey,
             record_class: record.recordClass,
             period_state: record.periodState,
+            branch_id: record.branchId ?? null,
             business_date: record.businessDate,
             payload: record.payload as Prisma.InputJsonObject,
             payload_schema_version: record.payloadSchemaVersion,
@@ -179,6 +276,36 @@ export class PrismaLegacyImportRepository implements LegacyImportRepository {
           );
         }
         records.push(saved);
+        for (const map of record.recordMaps) {
+          assertNonBlank(map.sourceTable, "source_table_required", true);
+          assertNonBlank(map.sourceKey, "source_key_required", false);
+          await tx.legacyRecordMap.upsert({
+            where: {
+              tenant_id_source_system_source_table_source_key_target_model_target_id: {
+                tenant_id: tenantId,
+                source_system: record.sourceSystem,
+                source_table: map.sourceTable,
+                source_key: map.sourceKey,
+                target_model: LEGACY_HISTORICAL_RECORD_TARGET_MODEL,
+                target_id: saved.id,
+              },
+            },
+            create: {
+              tenant_id: tenantId,
+              source_system: record.sourceSystem,
+              source_table: map.sourceTable,
+              source_key: map.sourceKey,
+              source_key_normalized: normalizeLegacySourceKey(map.sourceKey),
+              target_model: LEGACY_HISTORICAL_RECORD_TARGET_MODEL,
+              target_id: saved.id,
+              relation_type: map.relationType,
+              import_batch_id: input.batchId,
+              created_by: input.actorUserId ?? null,
+              updated_by: input.actorUserId ?? null,
+            },
+            update: {},
+          });
+        }
         for (const attachment of record.attachments) {
           const existing = await tx.historicalAttachment.findFirst({
             where: {
@@ -222,11 +349,42 @@ export class PrismaLegacyImportRepository implements LegacyImportRepository {
       return { batch: updated, records };
     });
   }
+
+  listTenantBranchIds(tenantId: string, branchIds: readonly string[]): Promise<readonly string[]> {
+    if (branchIds.length === 0) return Promise.resolve([]);
+    return withTenantRls(this.client, tenantId, async (tx) => {
+      const rows = await tx.branch.findMany({
+        where: { tenant_id: tenantId, id: { in: [...branchIds] } },
+        select: { id: true },
+      });
+      return rows.map((row) => row.id);
+    });
+  }
+
+  listRecordMapsByNormalizedSource(
+    tenantId: string,
+    sourceSystem: string,
+    sourceTable: string,
+    searchKey: string,
+  ): Promise<readonly LegacyRecordMap[]> {
+    return withTenantRls(this.client, tenantId, (tx) =>
+      tx.legacyRecordMap.findMany({
+        where: {
+          tenant_id: tenantId,
+          source_system: sourceSystem,
+          source_table: sourceTable,
+          source_key_normalized: normalizeLegacySourceKey(searchKey),
+        },
+        orderBy: [{ source_key: "asc" }, { target_model: "asc" }, { target_id: "asc" }],
+      }),
+    );
+  }
 }
 function assertIdentity(input: CreateLegacyImportBatchInput): void {
   assertNonBlank(input.sourceSnapshot, "source_snapshot_required", true);
   assertNonBlank(input.extractorVersion, "extractor_version_required", true);
   assertNonBlank(input.transformerVersion, "transformer_version_required", true);
+  assertNonBlank(input.dictionaryVersion, "dictionary_version_required", true);
 }
 
 function assertBatchIdentity(

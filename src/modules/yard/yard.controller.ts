@@ -36,13 +36,13 @@ export class YardController {
       severity: "info",
       metadata: { active: yard.active },
     });
-    return { status: 201, data: toYardDto(yard) };
+    return { status: 201, data: toYardDto(yard, { includeSensitive: canManageYard(actor.permissions) }) };
   }
 
   async get(request: Request) {
     const [service, actor] = await this.resolveServiceWithActor(request);
     const yard = await service.get(actor, readRouteParam(request.params.yardId));
-    return { data: toYardDto(yard) };
+    return { data: toYardDto(yard, { includeSensitive: canManageYard(actor.permissions) }) };
   }
 
   async update(request: Request) {
@@ -58,7 +58,7 @@ export class YardController {
       severity: "info",
       metadata: { active: yard.active },
     });
-    return { data: toYardDto(yard) };
+    return { data: toYardDto(yard, { includeSensitive: canManageYard(actor.permissions) }) };
   }
 
   async occupancy(request: Request) {
@@ -151,4 +151,10 @@ export class YardController {
   private async resolveServiceWithActor(request: Request) {
     return [await this.resolveService(), requireTenantContext(request)] as const;
   }
+}
+
+// B-LEG-M01-10 (A5) — "gerenciar pátios" = permissão de escrita que JÁ existe (yard:create/update).
+// yard:manage não existe (deferido ao PR-06) e não foi criado aqui.
+function canManageYard(permissions: readonly string[]): boolean {
+  return permissions.includes("yard:update") || permissions.includes("yard:create");
 }
