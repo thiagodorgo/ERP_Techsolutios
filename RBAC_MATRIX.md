@@ -70,6 +70,16 @@ Baseline authorization matrix for the ERP Techsolutions multi-tenant SaaS ERP. T
 - **auditor** has strong read and traceability visibility, not execution authority by default.
 - **support** operates inside bounded and auditable support policies without breaking segregation of function.
 
+### Arquivo do sistema antigo (B-LEG-M14-03)
+
+- `legacy_archive:read`: tenant_admin, manager, operator, finance e auditor.
+- `legacy_archive:read_financial`: tenant_admin, manager, finance e auditor.
+- `legacy_archive:export`: tenant_admin e finance; toda exportação com ao menos uma linha exige aprovação, em até 24 horas, por outro tenant_admin da mesma organização e vale para um uso.
+- `legacy_archive:read_yard`: tenant_admin, manager, operator, finance e auditor.
+- `legacy_archive:read_people` e `legacy_archive:read_access_log`: tenant_admin e auditor.
+- `legacy_archive:read_media`: tenant_admin, manager, operator, finance e auditor.
+- platform_admin, support, inventory e field_technician não usam as rotas da organização. O backend exige a chave geral e a chave de tela simultaneamente.
+
 ## Auth and claim alignment
 This matrix assumes the authenticated context includes:
 - sub
