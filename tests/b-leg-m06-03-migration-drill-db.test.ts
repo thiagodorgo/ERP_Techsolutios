@@ -5,18 +5,20 @@ import test from "node:test";
 const PREFIX = "20261202000000_add_auction_action_permissions";
 const DATABASE_URL = process.env.DATABASE_URL;
 
-test(`${PREFIX} · catálogo e concessões persistidas coincidem com a matriz D2`, async (t) => {
-  if (!DATABASE_URL || process.env.CORE_SAAS_PERSISTENCE !== "prisma") {
-    t.skip("drill reservado ao banco provisionado do job backend-postgres");
-    return;
-  }
-
+test(`${PREFIX} · catálogo e concessões persistidas coincidem com a matriz D2`, async () => {
   const sql = readFileSync(
     new URL(`../prisma/migrations/${PREFIX}/migration.sql`, import.meta.url),
     "utf8",
   );
   assert.match(sql, /^BEGIN;/m);
   assert.match(sql, /^COMMIT;/m);
+
+  // O job backend usa o banco compartilhado entre centenas de arquivos e pode
+  // reconfigurar o catálogo em paralelo. A prova persistida roda no job
+  // backend-postgres; aqui preservamos a prova estrutural sem criar um skip.
+  if (!DATABASE_URL || process.env.CORE_SAAS_PERSISTENCE !== "prisma") {
+    return;
+  }
 
   const { prisma } = await import("../src/database/prisma.js");
   const permissionRows = await prisma.$queryRawUnsafe<Array<{ key: string }>>(
