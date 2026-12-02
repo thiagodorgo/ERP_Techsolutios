@@ -2,6 +2,7 @@ import type { LegacyUserReconciliation, Prisma, PrismaClient } from "@prisma/cli
 
 import { withTenantRls } from "../../database/rls.js";
 import { assertLegacyArchiveProjection, LEGACY_ARCHIVE_SOURCE_SYSTEM, payloadSchemaVersion } from "../legacy-archive/legacy-archive.types.js";
+import { normalizeLegacySourceKey } from "./dictionaries/index.js";
 import { deterministicLegacyUserId, type LegacyUserDecision } from "./legacy-user-reconciliation.js";
 
 export type PersistLegacyUserDecisionInput = {
@@ -112,7 +113,19 @@ async function putMap(
 ): Promise<void> {
   await tx.legacyRecordMap.upsert({
     where: { tenant_id_source_system_source_table_source_key_target_model_target_id: { tenant_id: tenantId, source_system: LEGACY_ARCHIVE_SOURCE_SYSTEM, source_table: "usuarios", source_key: input.decision.sourceKey, target_model: targetModel, target_id: targetId } },
-    create: { tenant_id: tenantId, source_system: LEGACY_ARCHIVE_SOURCE_SYSTEM, source_table: "usuarios", source_key: input.decision.sourceKey, target_model: targetModel, target_id: targetId, relation_type: "1:N", import_batch_id: input.importBatchId, created_by: input.actorUserId ?? null, updated_by: input.actorUserId ?? null },
+    create: {
+      tenant_id: tenantId,
+      source_system: LEGACY_ARCHIVE_SOURCE_SYSTEM,
+      source_table: "usuarios",
+      source_key: input.decision.sourceKey,
+      source_key_normalized: normalizeLegacySourceKey(input.decision.sourceKey),
+      target_model: targetModel,
+      target_id: targetId,
+      relation_type: "1:N",
+      import_batch_id: input.importBatchId,
+      created_by: input.actorUserId ?? null,
+      updated_by: input.actorUserId ?? null,
+    },
     update: {},
   });
 }

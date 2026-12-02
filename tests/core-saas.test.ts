@@ -74,6 +74,8 @@ const expectedPermissionCatalog = [
   "suppliers:read",
   "operator_profiles:read",
   "tags:read",
+  "vehicle_types:read",
+  "vehicle_types:manage",
   "pois:read",
   "tariffs:read",
   "yard:read",

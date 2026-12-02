@@ -1,5 +1,7 @@
 import type { LegacyImportBatch, LegacyRecordMap } from "@prisma/client";
 
+import type { PersistLegacyDictionaryEntry } from "./dictionaries/index.js";
+
 export const LEGACY_IMPORT_SCOPES = [
   "organization",
   "people",
@@ -23,6 +25,7 @@ export type LegacyImportBatchIdentity = {
   readonly sourceSnapshot: string;
   readonly extractorVersion: string;
   readonly transformerVersion: string;
+  readonly dictionaryVersion: string;
   readonly scope: LegacyImportScope;
 };
 
@@ -49,7 +52,7 @@ export type ResumeLegacyImportBatchInput = LegacyImportBatchIdentity & {
 export type PutLegacyRecordMapInput = {
   readonly sourceSystem: string;
   readonly sourceTable: string;
-  /** Preservada como recebida neste bloco; eventual normalização depende de decisão explícita. */
+  /** Preservada exatamente como recebida; a busca usa a coluna auxiliar normalizada, nunca a identidade. */
   readonly sourceKey: string;
   readonly targetModel: string;
   readonly targetId: string;
@@ -63,11 +66,22 @@ export interface LegacyImportRepository {
   findBatch(tenantId: string, batchId: string): Promise<LegacyImportBatch | null>;
   resumeBatch(tenantId: string, batchId: string, input: ResumeLegacyImportBatchInput): Promise<LegacyImportBatch>;
   putRecordMap(tenantId: string, input: PutLegacyRecordMapInput): Promise<LegacyRecordMap>;
+  persistDictionaryEntry(
+    tenantId: string,
+    importBatchId: string,
+    input: PersistLegacyDictionaryEntry,
+  ): Promise<void>;
   listRecordMapsBySource(
     tenantId: string,
     sourceSystem: string,
     sourceTable: string,
     sourceKey: string,
+  ): Promise<readonly LegacyRecordMap[]>;
+  listRecordMapsByNormalizedSource(
+    tenantId: string,
+    sourceSystem: string,
+    sourceTable: string,
+    searchKey: string,
   ): Promise<readonly LegacyRecordMap[]>;
 }
 export class LegacyImportError extends Error {
