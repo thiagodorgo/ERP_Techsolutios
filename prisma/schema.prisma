@@ -2177,6 +2177,8 @@ model FinancialTitle {
   // B-SAN3-02 (Q4) — chave AUXILIAR, alvo da FK de 4 colunas do parent_title_id (id já é PK → sempre satisfeita).
   @@unique([tenant_id, work_order_id, direction, id], map: "financial_titles_tenant_wo_direction_id_key")
   @@index([tenant_id, direction, status])
+  @@index([tenant_id, cost_center_id])
+  @@index([tenant_id, financial_category_id])
   @@index([tenant_id, due_date])
   @@index([tenant_id, deleted_at])
   @@map("financial_titles")
