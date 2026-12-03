@@ -395,7 +395,6 @@
  "POST /api/v1/fines/:id/payable": "{finance}",
  "POST /api/v1/fuel-logs": "{vehicles}",
  "POST /api/v1/fuel-logs/:id/payable": "{finance}",
- "POST /api/v1/impound-late-entry-grants": "{patios}",
  "POST /api/v1/geographic-codes": "{master_data}",
  "POST /api/v1/impound-late-entry-grants": "{patios}",
  "POST /api/v1/impound-processes": "{patios}",
