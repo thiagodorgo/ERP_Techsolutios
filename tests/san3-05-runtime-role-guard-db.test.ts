@@ -1085,6 +1085,7 @@ test(
         // e mantém a prova individual dos quatro privilégios.
         // B-LEG-M12-07 acrescenta financial_institutions; o catálogo capturado antes do provisionamento
         // deriva a relação e mantém a prova individual dos quatro privilégios.
+        // B-LEG-M08-01 acrescenta as sete relações da fundação de pessoas; a mesma derivação as inclui.
         const firstPassword = await admin.$queryRawUnsafe<Array<{ rolpassword: string | null }>>(
           `SELECT rolpassword FROM pg_authid WHERE rolname = ${literal(runtime)}`,
         );

@@ -354,6 +354,11 @@
       "telemetry:read",
       "authority_credentials:manage",
       "platform:vehicle-identity-unmerge:manage",
+      "parties:read",
+      "parties:read_personal",
+      "parties:create",
+      "parties:update",
+      "parties:merge",
       "auction:integration_manage",
       "auction:manage",
       "auction:pickup",
@@ -669,6 +674,11 @@
       "checklist_runs:reopen",
       "telemetry:read",
       "authority_credentials:manage",
+      "parties:read",
+      "parties:read_personal",
+      "parties:create",
+      "parties:update",
+      "parties:merge",
       "auction:integration_manage",
       "auction:manage",
       "auction:pickup",
@@ -1322,6 +1332,11 @@
       "telemetry:read",
       "authority_credentials:manage",
       "platform:vehicle-identity-unmerge:manage",
+      "parties:read",
+      "parties:read_personal",
+      "parties:create",
+      "parties:update",
+      "parties:merge",
       "auction:integration_manage",
       "auction:manage",
       "auction:pickup",
@@ -1826,7 +1841,8 @@
       "screen:operations.dispatchConsole",
       "screen:tenant.checklistEditor",
       "screen:operations.workOrderCreate",
-      "screen:operations.workOrderDetail"
+      "screen:operations.workOrderDetail",
+      "parties:read"
     ],
     "legacy_management_consultation": [
       "dashboard:read",
@@ -1926,7 +1942,8 @@
       "screen:operations.dispatchConsole",
       "screen:tenant.checklistEditor",
       "screen:operations.workOrderCreate",
-      "screen:operations.workOrderDetail"
+      "screen:operations.workOrderDetail",
+      "parties:read"
     ],
     "legacy_yard_operator": [
       "dashboard:read",
@@ -2026,7 +2043,10 @@
       "screen:operations.dispatchConsole",
       "screen:tenant.checklistEditor",
       "screen:operations.workOrderCreate",
-      "screen:operations.workOrderDetail"
+      "screen:operations.workOrderDetail",
+      "parties:read",
+      "parties:read_personal",
+      "parties:create"
     ],
     "legacy_release_operator": [
       "dashboard:read",
@@ -2130,7 +2150,10 @@
       "screen:operations.dispatchConsole",
       "screen:tenant.checklistEditor",
       "screen:operations.workOrderCreate",
-      "screen:operations.workOrderDetail"
+      "screen:operations.workOrderDetail",
+      "parties:read",
+      "parties:read_personal",
+      "parties:create"
     ],
     "legacy_yard_supervisor": [
       "dashboard:read",
@@ -2241,7 +2264,11 @@
       "screen:operations.dispatchConsole",
       "screen:tenant.checklistEditor",
       "screen:operations.workOrderCreate",
-      "screen:operations.workOrderDetail"
+      "screen:operations.workOrderDetail",
+      "parties:read",
+      "parties:read_personal",
+      "parties:create",
+      "parties:update"
     ],
     "legacy_unit_manager": [
       "dashboard:read",
@@ -2391,7 +2418,12 @@
       "screen:operations.dispatchConsole",
       "screen:tenant.checklistEditor",
       "screen:operations.workOrderCreate",
-      "screen:operations.workOrderDetail"
+      "screen:operations.workOrderDetail",
+      "parties:read",
+      "parties:read_personal",
+      "parties:create",
+      "parties:update",
+      "parties:merge"
     ],
     "legacy_unit_authority_manager": [
       "dashboard:read",
@@ -2539,7 +2571,12 @@
       "screen:operations.dispatchConsole",
       "screen:tenant.checklistEditor",
       "screen:operations.workOrderCreate",
-      "screen:operations.workOrderDetail"
+      "screen:operations.workOrderDetail",
+      "parties:read",
+      "parties:read_personal",
+      "parties:create",
+      "parties:update",
+      "parties:merge"
     ],
     "legacy_finance": [
       "dashboard:read",
@@ -2644,7 +2681,10 @@
       "screen:operations.dispatchConsole",
       "screen:tenant.checklistEditor",
       "screen:operations.workOrderCreate",
-      "screen:operations.workOrderDetail"
+      "screen:operations.workOrderDetail",
+      "parties:read",
+      "parties:read_personal",
+      "parties:create"
     ],
     "legacy_complement_void_impound": [
       "impound:void"
@@ -2681,7 +2721,10 @@
     ],
     "legacy_complement_notify_presentations": [
       "impound:notify",
-      "impound:read_notifications"
+      "impound:read_notifications",
+      "parties:read",
+      "parties:read_personal",
+      "parties:update"
     ],
     "legacy_complement_transport_authorizations": [
       "vehicles:read",

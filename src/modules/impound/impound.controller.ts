@@ -97,6 +97,14 @@ export class ImpoundController {
   async transition(request: Request) {
     const [service, actor] = await this.resolveServiceWithActor(request);
     const body = (request.body ?? {}) as Record<string, unknown>;
+    let entryTariffWarning: { readonly code: "NO_CURRENT_TARIFF"; readonly message: string } | undefined;
+    if (typeof body.to === "string" && body.to.trim().toUpperCase() === "ACTIVE_CUSTODY") {
+      const { createDefaultChargeService } = await import("../charging/charge.service.js");
+      entryTariffWarning = await (await createDefaultChargeService()).getEntryTariffWarning(
+        actor.tenantId,
+        readRouteParam(request.params.processId),
+      );
+    }
     const process = await service.transition(actor, readRouteParam(request.params.processId), body);
     // Metadata: só o estado de destino (from é derivável; sem reason/PII no log de auditoria).
     await recordRequestAuditBestEffort(request, {
@@ -107,6 +115,9 @@ export class ImpoundController {
       severity: "info",
       metadata: { status: process.status },
     });
+    if (process.status === "ACTIVE_CUSTODY") {
+      return { data: { ...toImpoundProcessDto(process), warnings: entryTariffWarning ? [entryTariffWarning] : [] } };
+    }
     return { data: toImpoundProcessDto(process) };
   }
 

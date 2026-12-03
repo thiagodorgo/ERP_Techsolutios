@@ -107,6 +107,8 @@ export type AccrualContext = {
   readonly model: DailyModel;
   readonly cap: DailyCap;
   readonly dailyServiceCatalogId?: string;
+  readonly branchId?: string;
+  readonly vehicleCategory?: string;
   readonly suspensions: readonly AccrualSuspension[];
 };
 
