@@ -32,6 +32,7 @@ export class PrismaPriceTableRepository implements PriceTableRepository {
           is_active: input.isActive ?? true,
           scope: input.scope ?? null,
           vehicle_category: input.vehicleCategory ?? null,
+          branch_id: input.branchId ?? null,
           created_by: input.createdBy ?? null,
           updated_by: input.updatedBy ?? null,
         },
@@ -72,6 +73,7 @@ export class PrismaPriceTableRepository implements PriceTableRepository {
         is_active: true,
         scope: input.scope,
         vehicle_category: input.vehicleCategory,
+        branch_id: input.branchId ?? null,
         ...(and.length ? { AND: and } : {}),
       },
     });
@@ -93,6 +95,7 @@ export class PrismaPriceTableRepository implements PriceTableRepository {
           is_active: input.isActive,
           scope: input.scope,
           vehicle_category: input.vehicleCategory,
+          branch_id: input.branchId,
           updated_by: nullable(input.updatedBy),
         }),
       });
@@ -164,6 +167,7 @@ function mapPriceTableRecord(record: {
   readonly is_active: boolean;
   readonly scope: string | null;
   readonly vehicle_category: string | null;
+  readonly branch_id: string | null;
   readonly created_by: string | null;
   readonly updated_by: string | null;
   readonly created_at: Date;
@@ -182,6 +186,7 @@ function mapPriceTableRecord(record: {
     isActive: record.is_active,
     scope: (record.scope ?? undefined) as PriceTable["scope"],
     vehicleCategory: record.vehicle_category ?? undefined,
+    branchId: record.branch_id ?? undefined,
     createdBy: record.created_by ?? undefined,
     updatedBy: record.updated_by ?? undefined,
     createdAt: record.created_at,
