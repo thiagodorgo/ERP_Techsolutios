@@ -348,11 +348,7 @@ export const PERMISSION_CATALOG = [
   "parties:create",
   "parties:update",
   "parties:merge",
-  // M14-03 já publicou as duas chaves de leitura do arquivo histórico acima. M11-03
-  // reaproveita essas mesmas chaves e acrescenta somente o restante do catálogo, sem duplicá-las.
-  ...LEGACY_ACCESS_PERMISSION_KEYS.filter(
-    (permission) => permission !== "legacy_archive:read" && permission !== "legacy_archive:read_financial",
-  ),
+  ...LEGACY_ACCESS_PERMISSION_KEYS,
 ] as const;
 
 export type Permission = (typeof PERMISSION_CATALOG)[number];
@@ -615,6 +611,16 @@ export const ROLE_PERMISSIONS = {
     "jurisdiction:read",
     "impound:read",
     "charging:read",
+    "charging:project",
+    "charging:reverse_settlement",
+    "impound_payments:cancel",
+    "impound_payments:read",
+    "impound_payments:requery",
+    "screen:billing_catalog",
+    "screen:financial_receipt_detail",
+    "screen:impound_charges",
+    "screen:impound_online_payment",
+    "screen:impound_settlement",
     "service_quotes:read",
     "work_order_financials:read",
     "financial_accounts:read",
@@ -997,6 +1003,9 @@ export const ROLE_PERMISSIONS = {
     "billing:read",
     "finance.manage",
     "finance.read",
+    // B-LEG-M03-01 — preserva a tela de Serviços já concedida ao Financeiro; o novo gate exige poder + tela.
+    "screen:billing_catalog",
+    "screen:financial_receipt_detail",
     "os.read",
     // B-SAN3-04a — P1/P2 do dono (D-SAN3-PLANO-OPCAO-B; CE-3/CE-5): RBAC_MATRIX.md:45 OS = read; :38 Clientes = read;
     // :41 Serviços = read. O Financeiro lê OS (fatura na aba da OS — B-SAN3-25) e monta orçamento.
@@ -1252,6 +1261,11 @@ export const ROLE_PERMISSIONS = {
 // aplica no papel GLOBAL (`tenant_id IS NULL`), de forma idempotente (2ª execução remove 0), e a relata; `--dry-run`
 // só relata. O `satisfies` recusa papel ou permissão fora do catálogo: revogação órfã não compila.
 export const DELIBERATE_REVOCATIONS = [
+  {
+    role: "legacy_unit_authority_manager",
+    permission: "charging:settle",
+    decision: "B-LEG-M03-01 — autoridade pode lançar encargos, mas não quitar",
+  },
   {
     role: "manager",
     permission: "checklist_runs:update",
