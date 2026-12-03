@@ -6,6 +6,7 @@ import type {
   CreateImpoundDocumentVersionInput,
   ImpoundProcessDocument,
   ReleaseDocumentSubject,
+  RepairPresentationDocumentSubject,
 } from "./impound.document.types.js";
 
 export interface ImpoundDocumentRepository {
@@ -17,6 +18,7 @@ export interface ImpoundDocumentRepository {
   createDocumentVersion(input: CreateImpoundDocumentVersionInput, nextVersion: number): Promise<ImpoundProcessDocument>;
   findCompletedReleaseSubject(tenantId: string, processId: string): Promise<ReleaseDocumentSubject | undefined>;
   findEffectiveSaleSubject(tenantId: string, processId: string): Promise<AuctionDocumentSubject | undefined>;
+  findRepairPresentationSubject(tenantId: string, processId: string): Promise<RepairPresentationDocumentSubject | undefined>;
 
   reset?(): void;
 }
@@ -26,6 +28,7 @@ export class InMemoryImpoundDocumentRepository implements ImpoundDocumentReposit
   private readonly rows: ImpoundProcessDocument[] = [];
   private readonly releaseSubjects = new Map<string, ReleaseDocumentSubject>();
   private readonly saleSubjects = new Map<string, AuctionDocumentSubject>();
+  private readonly presentationSubjects = new Map<string, RepairPresentationDocumentSubject>();
 
   async processExists(tenantId: string, processId: string): Promise<boolean> {
     return this.processes.has(`${tenantId}:${processId}`);
@@ -74,6 +77,10 @@ export class InMemoryImpoundDocumentRepository implements ImpoundDocumentReposit
     return this.saleSubjects.get(`${tenantId}:${processId}`);
   }
 
+  async findRepairPresentationSubject(tenantId: string, processId: string): Promise<RepairPresentationDocumentSubject | undefined> {
+    return this.presentationSubjects.get(`${tenantId}:${processId}`);
+  }
+
   async createDocumentVersion(input: CreateImpoundDocumentVersionInput, nextVersion: number): Promise<ImpoundProcessDocument> {
     const row: ImpoundProcessDocument = {
       id: randomUUID(),
@@ -104,10 +111,15 @@ export class InMemoryImpoundDocumentRepository implements ImpoundDocumentReposit
     this.saleSubjects.set(`${tenantId}:${processId}`, subject);
   }
 
+  registerRepairPresentationForTests(tenantId: string, processId: string, subject: RepairPresentationDocumentSubject): void {
+    this.presentationSubjects.set(`${tenantId}:${processId}`, subject);
+  }
+
   reset(): void {
     this.processes.clear();
     this.rows.length = 0;
     this.releaseSubjects.clear();
     this.saleSubjects.clear();
+    this.presentationSubjects.clear();
   }
 }

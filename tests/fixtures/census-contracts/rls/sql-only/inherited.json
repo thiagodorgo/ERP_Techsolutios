@@ -1,0 +1,17 @@
+{
+  "schemaVersion": 1,
+  "tables": [
+    {
+      "table": "auth_identities",
+      "classification": "force-without-tenant-column",
+      "reason": "Identidade global protegida por política própria; não é tabela tenant_id obrigatória.",
+      "decisionRef": "prisma/migrations"
+    },
+    {
+      "table": "roles",
+      "classification": "force-with-nullable-tenant",
+      "reason": "Catálogo contém papéis globais e de organização; tenant_id é opcional.",
+      "decisionRef": "prisma/schema.prisma"
+    }
+  ]
+}

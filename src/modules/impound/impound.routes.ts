@@ -19,6 +19,8 @@ import { ImpoundDocumentController, type ImpoundDocumentServiceResolver } from "
 import { createDefaultImpoundDocumentService } from "./impound.document.service.js";
 import { ReceivedDocumentController, type ReceivedDocumentServiceResolver } from "./impound.received-document.controller.js";
 import { createDefaultReceivedDocumentService } from "./impound.received-document.service.js";
+import { PresentationController, type PresentationServiceResolver } from "./impound.presentation.controller.js";
+import { createDefaultPresentationService } from "./impound.presentation.service.js";
 
 type ControllerResult = {
   readonly status?: number;
@@ -49,6 +51,8 @@ export const IMPOUND_PERMISSIONS = {
   inspect: "impound:inspect",
   allocate: "impound:allocate",
   notify: "impound:notify",
+  correctEntryDate: "impound:correct_entry_date",
+  grantLateEntry: "late_entry:grant",
 } as const;
 
 export function createImpoundRouter(
@@ -58,6 +62,7 @@ export function createImpoundRouter(
   resolveCustodyHistoryService: ImpoundCustodyHistoryServiceResolver = createDefaultImpoundCustodyHistoryService,
   resolveDocumentService: ImpoundDocumentServiceResolver = createDefaultImpoundDocumentService,
   resolveReceivedDocumentService: ReceivedDocumentServiceResolver = createDefaultReceivedDocumentService,
+  resolvePresentationService: PresentationServiceResolver = createDefaultPresentationService,
 ): Router {
   const router = Router();
   const controller = new ImpoundController(resolveService);
@@ -66,6 +71,7 @@ export function createImpoundRouter(
   const custodyHistoryController = new ImpoundCustodyHistoryController(resolveCustodyHistoryService);
   const documentController = new ImpoundDocumentController(resolveDocumentService);
   const receivedDocumentController = new ReceivedDocumentController(resolveReceivedDocumentService);
+  const presentationController = new PresentationController(resolvePresentationService);
 
   router.use(tenantContextMiddleware);
   router.use(createPersistentRbacContextMiddleware());
@@ -78,11 +84,52 @@ export function createImpoundRouter(
       sendResult(response, await controller.list(request));
     }),
   );
+
+  // B-LEG-M01-09 — liberação para reparo é definitiva; estes atos encerram apenas a obrigação de reapresentar.
+  // M11-03 ainda não integra a main: a leitura permanece temporariamente no portão amplo impound:read.
+  router.get(
+    "/impound-presentations",
+    requirePermission(IMPOUND_PERMISSIONS.read),
+    handleAsyncRoute(async (request, response) => {
+      sendResult(response, await presentationController.list(request));
+    }),
+  );
+  router.post(
+    "/impound-processes/:processId/presentations",
+    requirePermission(IMPOUND_PERMISSIONS.transition),
+    requirePermission("release:process"),
+    handleAsyncRoute(async (request, response) => {
+      sendResult(response, await presentationController.create(request));
+    }),
+  );
+  router.post(
+    "/impound-processes/:processId/presentations/:presentationId/complete",
+    requirePermission(IMPOUND_PERMISSIONS.transition),
+    requirePermission("release:process"),
+    handleAsyncRoute(async (request, response) => {
+      sendResult(response, await presentationController.complete(request));
+    }),
+  );
+  router.post(
+    "/impound-processes/:processId/presentations/:presentationId/void",
+    requirePermission(IMPOUND_PERMISSIONS.transition),
+    requirePermission("release:process"),
+    handleAsyncRoute(async (request, response) => {
+      sendResult(response, await presentationController.void(request));
+    }),
+  );
   router.post(
     "/impound-processes",
     requirePermission(IMPOUND_PERMISSIONS.create),
     handleAsyncRoute(async (request, response) => {
       sendResult(response, await controller.create(request));
+    }),
+  );
+  router.post(
+    "/impound-late-entry-grants",
+    requirePermission(IMPOUND_PERMISSIONS.grantLateEntry),
+    handleAsyncRoute(async (request, response) => {
+      sendResult(response, await controller.grantLateEntry(request));
     }),
   );
   router.get(
@@ -280,6 +327,13 @@ export function createImpoundRouter(
     requirePermission(IMPOUND_PERMISSIONS.update),
     handleAsyncRoute(async (request, response) => {
       sendResult(response, await checklistLinkController.link(request));
+    }),
+  );
+  router.post(
+    "/impound-processes/:processId/checklist-runs",
+    requirePermission("impound:yard_checklist_create"),
+    handleAsyncRoute(async (request, response) => {
+      sendResult(response, await checklistLinkController.createYardChecklistRun(request));
     }),
   );
   router.get(

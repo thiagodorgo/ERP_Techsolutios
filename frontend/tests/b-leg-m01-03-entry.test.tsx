@@ -1,0 +1,67 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+
+import React from "react";
+import { renderToString } from "react-dom/server";
+
+import { adaptProcessDetailResponse } from "../src/modules/patios/processes/processes.adapter";
+import { EditarProcessoModal } from "../src/modules/patios/processes/components/EditarProcessoModal";
+import { NovoProcessoModal } from "../src/modules/patios/processes/components/NovoProcessoModal";
+import type { ProcessDetail } from "../src/modules/patios/processes/processes.types";
+
+const PROCESS: ProcessDetail = {
+  id: "550e8400-e29b-41d4-a716-446655440000",
+  vehiclePlate: "ABC1D23",
+  vehicleChassis: "9BWZZZ374VT004251",
+  vehicleRenavam: "00123456789",
+  vehicleBrand: "Marca exemplo",
+  vehicleModel: "Modelo exemplo",
+  vehicleColor: "Azul",
+  vehicleYear: 2020,
+  vehicleTypeId: "5f1d6ec1-f734-4db6-8165-1588bfece797",
+  removalDocumentNumber: "REM-0042",
+  vehicleUnidentified: false,
+  unidentifiedReason: null,
+  yardId: null,
+  profileId: "f1ce8944-1511-4264-b81d-deab75301f89",
+  status: "RECEPTION",
+  statusLabel: "Recepção",
+  enteredAt: "2026-12-01T12:00:00.000Z",
+  frozenAt: null,
+  originAuthority: "Autoridade Municipal",
+  originAgentName: null,
+  authorityCaseNumber: "PROC-42",
+  incidentReportNumber: null,
+  legalBasis: null,
+  serviceOrderId: null,
+  custodySeqHead: 2,
+  custodyHashHead: "hash",
+  createdAt: "2026-12-01T12:00:00.000Z",
+  updatedAt: "2026-12-01T12:00:00.000Z",
+};
+
+test("B-LEG-M01-03: adaptador preserva tipo e documento de remoção do contrato REST", () => {
+  const adapted = adaptProcessDetailResponse({ data: PROCESS });
+  assert.equal(adapted?.vehicleTypeId, PROCESS.vehicleTypeId);
+  assert.equal(adapted?.removalDocumentNumber, "REM-0042");
+});
+
+test("B-LEG-M01-03: entrada guiada oferece todos os identificadores, tipo e documento", () => {
+  const html = renderToString(
+    <NovoProcessoModal context={{}} onClose={() => undefined} onCreated={() => undefined} />,
+  );
+  for (const label of ["Placa", "Chassi", "RENAVAM", "Tipo de veículo", "Documento de remoção", "Motorista", "Nome do proprietário", "CEP", "Logradouro", "Número", "Complemento", "Bairro", "Cidade", "UF", "IBGE", "Fabricante", "Modelo", "Cor", "Ano"]) {
+    assert.match(html, new RegExp(label), `${label} está no formulário`);
+  }
+  assert.match(html, /Buscar CEP/);
+});
+
+test("B-LEG-M01-03: correção parte do dossiê e pré-carrega os dados confirmados", () => {
+  const html = renderToString(
+    <EditarProcessoModal process={PROCESS} context={{}} onClose={() => undefined} onSaved={() => undefined} />,
+  );
+  assert.match(html, /Corrigir dados do processo/);
+  assert.match(html, /value="Azul"/);
+  assert.match(html, /value="REM-0042"/);
+  assert.match(html, /Salvar correção/);
+});

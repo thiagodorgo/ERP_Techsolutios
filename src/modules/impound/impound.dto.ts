@@ -35,6 +35,7 @@ const EVENT_TYPE_LABELS: Record<CustodyEventType, string> = {
   PHOTO_INVALIDATED: "Foto invalidada",
   CHARGE_ACCRUAL: "Acúmulo de diária",
   NOTIFICATION: "Notificação",
+  PRESENTATION: "Reapresentação",
   STATUS_CHANGE: "Mudança de estado",
   RELEASE: "Liberação",
   SETTLEMENT: "Quitação",
@@ -60,6 +61,22 @@ export function toImpoundProcessDto(process: ImpoundProcess) {
     vehicleModel: process.vehicleModel ?? null,
     vehicleColor: process.vehicleColor ?? null,
     vehicleYear: process.vehicleYear ?? null,
+    vehicleTypeId: process.vehicleTypeId ?? null,
+    removalDocumentNumber: process.removalDocumentNumber ?? null,
+    driverName: process.driverName ?? null,
+    owner: {
+      name: process.ownerName ?? null,
+      address: {
+        postalCode: process.ownerPostalCode ?? null,
+        street: process.ownerStreet ?? null,
+        number: process.ownerNumber ?? null,
+        complement: process.ownerComplement ?? null,
+        neighborhood: process.ownerNeighborhood ?? null,
+        city: process.ownerCity ?? null,
+        state: process.ownerState ?? null,
+        ibge: process.ownerIbge ?? null,
+      },
+    },
     vehicleUnidentified: process.vehicleUnidentified,
     unidentifiedReason: process.unidentifiedReason ?? null,
     yardId: process.yardId ?? null,
@@ -92,11 +109,13 @@ export function toImpoundProcessListDto(result: ListImpoundProcessResult) {
       vehiclePlate: process.vehiclePlate ?? null,
       // B-LEG-M01-02 — colunas do velho. Chassi/fabricante/modelo/cor vêm do processo; "Saída" (releasedAt) é a
       // última liberação consumada; "Ent." (entryCount) conta as passagens do veículo na organização pela placa
-      // normalizada. Lacre (B-LEG-M01-04) e docto de remoção (B-LEG-M01-03) saem em blocos posteriores.
+      // normalizada. Lacre segue no B-LEG-M01-04; tipo e documento de remoção entram no B-LEG-M01-03.
       vehicleChassis: process.vehicleChassis ?? null,
       vehicleBrand: process.vehicleBrand ?? null,
       vehicleModel: process.vehicleModel ?? null,
       vehicleColor: process.vehicleColor ?? null,
+      vehicleTypeId: process.vehicleTypeId ?? null,
+      removalDocumentNumber: process.removalDocumentNumber ?? null,
       vehicleUnidentified: process.vehicleUnidentified,
       yardId: process.yardId ?? null,
       profileId: process.profileId,

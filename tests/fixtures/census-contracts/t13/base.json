@@ -1,0 +1,165 @@
+{
+  "schemaVersion": 1,
+  "sourceRef": "0067e299ea6048d1b2b12ba62711fa5dc31151f9",
+  "entries": [
+    {
+      "key": "L1\tsrc/database/financial-period-lock.ts\t-.acquirePeriodLockExclusive\ttx\tRAW-SQL($executeRaw) OPACO\t?\tPARAMETRO(tx)\t×1"
+    },
+    {
+      "key": "L1\tsrc/database/financial-period-lock.ts\t-.acquirePeriodLockShared\ttx\tRAW-SQL($executeRaw) OPACO\t?\tPARAMETRO(tx)\t×1"
+    },
+    {
+      "key": "L1\tsrc/database/rls.ts\t-.setIdentityRlsContext\ttx\tRAW-SQL($executeRaw) OPACO\t?\tPARAMETRO(tx)\t×1"
+    },
+    {
+      "key": "L1\tsrc/database/rls.ts\t-.setIdentityRlsContext\ttx\tRAW-SQL($queryRaw)\tauth_identity_links\tPARAMETRO(tx)\t×1"
+    },
+    {
+      "key": "L1\tsrc/database/rls.ts\t-.setTenantRlsContext\tclient\tRAW-SQL($executeRaw) OPACO\t?\tPARAMETRO(client)\t×1"
+    },
+    {
+      "key": "L1\tsrc/modules/auth/repositories/identity-link.repository.ts\t-.insertAuthIdentity\tclient.authIdentity\tauthIdentity.createMany\tauth_identities\tPARAMETRO(client)\t×1"
+    },
+    {
+      "key": "L1\tsrc/modules/auth/repositories/login-candidates.repository.ts\t-.listLoginCandidatesViaFunction\tclient\tRAW-SQL($queryRaw) OPACO\t?\tPARAMETRO(client)\t×1"
+    },
+    {
+      "key": "L1\tsrc/modules/auth/services/auth-session.service.ts\tAuthSessionService.refreshSession\ttx.user\tuser.findFirst\tusers\tPARAMETRO(tx de callback de runWithTenantContext)\t×1"
+    },
+    {
+      "key": "L1\tsrc/modules/auth/services/auth-session.service.ts\tAuthSessionService.refreshSession\ttx.userRoleAssignment\tuserRoleAssignment.findMany\tuser_role_assignments\tPARAMETRO(tx de callback de runWithTenantContext)\t×1"
+    },
+    {
+      "key": "L1\tsrc/modules/auth/services/identity-link.service.ts\tIdentityLinkService.handlePasswordChange\ttx\tRAW-SQL($queryRaw)\tauth_identity_links\t$TRANSACTION-SEM-SETTER-PROVADO\t×1"
+    },
+    {
+      "key": "L1\tsrc/modules/auth/services/identity-link.service.ts\tIdentityLinkService.selectLinkOfPairForUpdate\ttx\tRAW-SQL($queryRaw)\tauth_identity_links\tPARAMETRO(tx)\t×1"
+    },
+    {
+      "key": "L1\tsrc/modules/auth/services/identity-link.service.ts\tIdentityLinkService.unlink\ttx\tRAW-SQL($queryRaw)\tauth_identity_links\t$TRANSACTION-SEM-SETTER-PROVADO\t×2"
+    },
+    {
+      "key": "L1\tsrc/modules/auth/services/identity-resolver.ts\t-.normalizePairIdentity\ttx\tRAW-SQL($executeRaw) OPACO\t?\tPARAMETRO(tx)\t×3"
+    },
+    {
+      "key": "L1\tsrc/modules/auth/services/identity-resolver.ts\t-.resolveIdentityIdForPair\ttx\tRAW-SQL($queryRaw)\tauth_identity_links\tPARAMETRO(tx)\t×1"
+    },
+    {
+      "key": "L1\tsrc/modules/auth/services/login-readiness.ts\t-.classifyLoginReadiness\tclient\tRAW-SQL($queryRaw) OPACO\t?\tPARAMETRO(client)\t×1"
+    },
+    {
+      "key": "L1\tsrc/modules/auth/services/session-admin.service.ts\tSessionAdminService.resolveUserLabels\ttx.user\tuser.findMany\tusers\tPARAMETRO(tx)\t×1"
+    },
+    {
+      "key": "L1\tsrc/modules/cloud-usage/cloud-usage.capture.ts\t-.appendChecklistRunUsageInTx\tclient\tRAW-SQL($executeRaw)\tcloud_usage_events\tPARAMETRO(client)\t×1"
+    },
+    {
+      "key": "L1\tsrc/modules/commissions/work-order-cancellation.gate.ts\t-.readWorkOrderCancellationPrisma\texecutor.workOrder\tworkOrder.findFirst\twork_orders\tPARAMETRO(executor)\t×1"
+    },
+    {
+      "key": "L1\tsrc/modules/core-saas/services/prisma-core-saas.service.ts\tPrismaCoreSaasService.listTenantsForIdentity\ttx.user\tuser.findFirst\tusers\t$TRANSACTION-SEM-SETTER-PROVADO\t×1"
+    },
+    {
+      "key": "L1\tsrc/modules/financial-period-closes/financial-period-close-prisma.repository.ts\tPrismaFinancialPeriodCloseStore.readCompetencia\ttx.financialEntry\tfinancialEntry.findMany\tfinancial_entries\tPARAMETRO(tx)\t×1"
+    },
+    {
+      "key": "L1\tsrc/modules/financial-period-closes/financial-period-close-prisma.repository.ts\tPrismaFinancialPeriodCloseStore.readCompetencia\ttx.financialTitle\tfinancialTitle.findMany\tfinancial_titles\tPARAMETRO(tx)\t×1"
+    },
+    {
+      "key": "L1\tsrc/modules/impound/impound.outbox.repository.ts\t-.appendOutboxEventTx\tclient.impoundOutboxEvent\timpoundOutboxEvent.create\timpound_outbox_events\tPARAMETRO(client)\t×1"
+    },
+    {
+      "key": "L1\tsrc/modules/impound/impound.outbox.repository.ts\t-.listOutboxEventsTx\tclient.impoundOutboxEvent\timpoundOutboxEvent.findMany\timpound_outbox_events\tPARAMETRO(client)\t×1"
+    },
+    {
+      "key": "L1\tsrc/modules/work-orders/work-order-prisma.repository.ts\tPrismaWorkOrderRepository.assign\ttx.workOrder\tworkOrder.updateManyAndReturn\twork_orders\t$TRANSACTION-SEM-SETTER-PROVADO\t×1"
+    },
+    {
+      "key": "L1\tsrc/modules/work-orders/work-order-prisma.repository.ts\tPrismaWorkOrderRepository.assign\ttx.workOrderAssignment\tworkOrderAssignment.create\twork_order_assignments\t$TRANSACTION-SEM-SETTER-PROVADO\t×1"
+    },
+    {
+      "key": "L1\tsrc/routes/health.routes.ts\t-.checkPostgres\tprisma\tRAW-SQL($queryRawUnsafe) OPACO\t?\tCRU\t×1"
+    },
+    {
+      "key": "L2\tsrc/modules/auth/auth-runtime.ts\tnew AuditLogRepository(tx)\tPARAMETRO(tx)\t×2"
+    },
+    {
+      "key": "L2\tsrc/modules/auth/auth-runtime.ts\tnew LocalAuthCredentialRepository(tx)\tPARAMETRO(tx)\t×1"
+    },
+    {
+      "key": "L2\tsrc/modules/auth/auth-runtime.ts\tnew UserRepository(tx)\tPARAMETRO(tx)\t×1"
+    },
+    {
+      "key": "L2\tsrc/modules/auth/auth-runtime.ts\tnew UserRoleRepository(tx)\tPARAMETRO(tx)\t×1"
+    },
+    {
+      "key": "L2\tsrc/modules/auth/services/auth-session.service.ts\tnew AuthSessionRepository(tx)\tPARAMETRO(tx de callback de runWithTenantContext)\t×3"
+    },
+    {
+      "key": "L2\tsrc/modules/auth/services/identity-link.service.ts\tnew AuditLogRepository(tx)\tPARAMETRO(tx)\t×1"
+    },
+    {
+      "key": "L2\tsrc/modules/auth/services/identity-link.service.ts\tnew AuthSessionRepository(tx)\t$TRANSACTION-SEM-SETTER-PROVADO\t×1"
+    },
+    {
+      "key": "L2\tsrc/modules/auth/services/identity-link.service.ts\tnew AuthSessionRepository(tx)\tPARAMETRO(tx)\t×1"
+    },
+    {
+      "key": "L2\tsrc/modules/auth/services/identity-link.service.ts\tnew IdentityLinkEventRepository(tx)\tPARAMETRO(tx)\t×1"
+    },
+    {
+      "key": "L2\tsrc/modules/auth/services/identity-link.service.ts\tnew IdentityLinkRepository(tx)\t$TRANSACTION-SEM-SETTER-PROVADO\t×4"
+    },
+    {
+      "key": "L2\tsrc/modules/auth/services/identity-link.service.ts\tnew IdentityLinkRepository(tx)\tPARAMETRO(tx)\t×1"
+    },
+    {
+      "key": "L2\tsrc/modules/auth/services/identity-resolver.ts\tnew IdentityLinkEventRepository(tx)\tPARAMETRO(tx)\t×1"
+    },
+    {
+      "key": "L2\tsrc/modules/auth/services/identity-resolver.ts\tnew IdentityLinkRepository(tx)\tPARAMETRO(tx)\t×1"
+    },
+    {
+      "key": "L2\tsrc/modules/auth/services/local-auth-credential.service.ts\tnew LocalAuthCredentialRepository(tx)\tPARAMETRO(tx de callback de handlePasswordChange)\t×1"
+    },
+    {
+      "key": "L2\tsrc/modules/auth/services/session-admin.service.ts\tnew AuditLogRepository(tx)\tPARAMETRO(tx)\t×1"
+    },
+    {
+      "key": "L2\tsrc/modules/auth/services/session-admin.service.ts\tnew AuthSessionRepository(tx)\tPARAMETRO(tx de callback de runWithTenantContext)\t×3"
+    },
+    {
+      "key": "L2\tsrc/modules/cloud-charges/cloud-charge-prisma.repository.ts\tnew PrismaCloudChargeRepository(prisma)\tCRU\t×1"
+    },
+    {
+      "key": "L2\tsrc/modules/cloud-cost-allocation/cloud-cost-allocation-prisma.repository.ts\tnew PrismaCloudCostAllocationRepository(prisma)\tCRU\t×1"
+    },
+    {
+      "key": "L2\tsrc/modules/cloud-usage/cloud-usage-prisma.repository.ts\tnew PrismaCloudUsageRepository(this.prismaClient)\tINJETADO-TRANSITIVO:SUSPEITO-ACIMA(src/modules/cloud-usage/cloud-usage-prisma.repository.ts:new RlsPrismaCloudUsageRepository(prisma) CRU)\t×2"
+    },
+    {
+      "key": "L2\tsrc/modules/cloud-usage/cloud-usage-prisma.repository.ts\tnew RlsPrismaCloudUsageRepository(prisma)\tCRU\t×1"
+    },
+    {
+      "key": "L2\tsrc/modules/core-saas/services/prisma-core-saas.service.ts\tnew IdentityLinkRepository(tx)\t$TRANSACTION-SEM-SETTER-PROVADO\t×1"
+    },
+    {
+      "key": "L2\tsrc/modules/core-saas/store/prisma-core-saas.store.ts\tnew AuditLogRepository()\tCRU\t×1"
+    },
+    {
+      "key": "L2\tsrc/modules/core-saas/store/prisma-core-saas.store.ts\tnew AuditLogRepository(tx)\t$TRANSACTION-SEM-SETTER-PROVADO\t×1"
+    },
+    {
+      "key": "L2\tsrc/modules/core-saas/store/prisma-core-saas.store.ts\tnew RoleRepository()\tCRU\t×1"
+    },
+    {
+      "key": "L2\tsrc/modules/core-saas/store/prisma-core-saas.store.ts\tnew UserRepository()\tCRU\t×1"
+    },
+    {
+      "key": "L2\tsrc/modules/core-saas/store/prisma-core-saas.store.ts\tnew UserRoleRepository()\tCRU\t×1"
+    },
+    {
+      "key": "L2\tsrc/modules/financial-titles/financial-title-prisma.repository.ts\tnew PrismaFinancialPeriodCloseRepository(tx)\tPARAMETRO(tx)\t×1"
+    }
+  ]
+}

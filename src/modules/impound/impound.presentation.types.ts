@@ -1,0 +1,76 @@
+import type { Permission, Role } from "../core-saas/permissions/catalog.js";
+
+export type PresentationActorContext = {
+  readonly tenantId: string;
+  readonly userId: string;
+  readonly roles: readonly Role[];
+  readonly permissions: readonly Permission[];
+};
+
+export type ImpoundPresentation = {
+  readonly id: string;
+  readonly tenantId: string;
+  readonly processId: string;
+  readonly releaseId: string;
+  readonly dueAt: Date;
+  readonly presentedAt?: Date;
+  readonly presentedBy?: string;
+  readonly voidedAt?: Date;
+  readonly voidedBy?: string;
+  readonly voidReason?: string;
+  readonly createdBy?: string;
+  readonly updatedBy?: string;
+  readonly createdAt: Date;
+  readonly updatedAt: Date;
+};
+
+export type PresentationState = "OPEN" | "OVERDUE" | "PRESENTED" | "VOIDED";
+
+export type PresentationListItem = {
+  readonly presentation: ImpoundPresentation;
+  readonly state: PresentationState;
+  readonly plate?: string;
+  readonly brand?: string;
+  readonly model?: string;
+  readonly color?: string;
+};
+
+export type PresentationListResult = {
+  readonly items: readonly PresentationListItem[];
+  readonly total: number;
+};
+
+export type CreatePresentationInput = {
+  readonly tenantId: string;
+  readonly processId: string;
+  readonly actorId?: string;
+};
+
+export type CompletePresentationInput = {
+  readonly tenantId: string;
+  readonly processId: string;
+  readonly presentationId: string;
+  readonly presentedAt: Date;
+  readonly actorId?: string;
+};
+
+export type VoidPresentationInput = {
+  readonly tenantId: string;
+  readonly processId: string;
+  readonly presentationId: string;
+  readonly reason: string;
+  readonly occurredAt: Date;
+  readonly actorId?: string;
+};
+
+export class PresentationError extends Error {
+  constructor(
+    readonly statusCode: number,
+    readonly code: string,
+    readonly reason: string,
+    message: string,
+  ) {
+    super(message);
+    this.name = "PresentationError";
+  }
+}

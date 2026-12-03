@@ -45,6 +45,8 @@ export type FinancialTitle = {
   readonly partyName: string;
   readonly document?: string;
   readonly category?: string;
+  readonly costCenterId?: string;
+  readonly financialCategoryId?: string;
   readonly description?: string;
   readonly amount: number;
   readonly currency: string;
@@ -81,6 +83,8 @@ export type CreateFinancialTitleInput = {
   readonly partyName: string;
   readonly document?: string;
   readonly category?: string;
+  readonly costCenterId?: string;
+  readonly financialCategoryId?: string;
   readonly description?: string;
   readonly amount: number;
   readonly currency: string;
@@ -142,6 +146,8 @@ export type UpdateFinancialTitleInput = {
   readonly partyName?: string;
   readonly document?: string;
   readonly category?: string;
+  readonly costCenterId?: string;
+  readonly financialCategoryId?: string;
   readonly description?: string;
   readonly amount?: number;
   readonly dueDate?: Date;
@@ -189,6 +195,8 @@ export type ListFinancialTitleInput = {
   readonly direction?: string;
   readonly status?: string;
   readonly partyType?: string;
+  readonly costCenterId?: string;
+  readonly financialCategoryId?: string;
   readonly overdue?: boolean;
   readonly dueFrom?: Date;
   readonly dueTo?: Date;

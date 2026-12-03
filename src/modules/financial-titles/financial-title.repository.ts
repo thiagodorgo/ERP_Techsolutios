@@ -95,6 +95,24 @@ export function invalidAccountReferenceError(): FinancialTitleError {
   );
 }
 
+export function invalidCostCenterReferenceError(): FinancialTitleError {
+  return new FinancialTitleError(
+    400,
+    "FINANCIAL_TITLE_INVALID",
+    "invalid_cost_center_reference",
+    "The referenced cost center does not exist for this tenant or is inactive.",
+  );
+}
+
+export function invalidFinancialCategoryReferenceError(): FinancialTitleError {
+  return new FinancialTitleError(
+    400,
+    "FINANCIAL_TITLE_INVALID",
+    "invalid_financial_category_reference",
+    "The referenced financial category does not exist for this tenant or is inactive.",
+  );
+}
+
 export function periodClosedError(competencia: string): FinancialTitleError {
   return new FinancialTitleError(
     422,
@@ -272,6 +290,8 @@ export class InMemoryFinancialTitleRepository implements FinancialTitleRepositor
       .filter((title) => input.direction === undefined || title.direction === input.direction)
       .filter((title) => input.status === undefined || title.status === input.status)
       .filter((title) => input.partyType === undefined || title.partyType === input.partyType)
+      .filter((title) => input.costCenterId === undefined || title.costCenterId === input.costCenterId)
+      .filter((title) => input.financialCategoryId === undefined || title.financialCategoryId === input.financialCategoryId)
       .filter((title) => input.overdue === undefined || isTitleOverdue(title.status, title.dueDate, now) === input.overdue)
       .filter((title) => input.dueFrom === undefined || title.dueDate.getTime() >= input.dueFrom.getTime())
       .filter((title) => input.dueTo === undefined || title.dueDate.getTime() <= input.dueTo.getTime());
@@ -304,6 +324,8 @@ export class InMemoryFinancialTitleRepository implements FinancialTitleRepositor
         document: input.document,
         category: input.category,
         description: input.description,
+        costCenterId: input.costCenterId,
+        financialCategoryId: input.financialCategoryId,
         amount: input.amount,
         dueDate: input.dueDate,
         accountId: input.accountId,
