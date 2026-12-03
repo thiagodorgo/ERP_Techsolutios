@@ -209,6 +209,12 @@ model Branch {
   accountant_name      String?
   accountant_email     String?
   accountant_phone     String?
+  // B-LEG-M12-11b — CNPJ da filial (14 dígitos; dígitos verificadores validados no servidor), e-mail da
+  // empresa e vínculo do logo: id do anexo entity_type 'branch' no storage único. A coluna guarda só o
+  // id do anexo do tenant — nunca storage key, binário ou segredo (AGENTS.md Parte B §2 item 8).
+  cnpj                 String?
+  company_email        String?
+  logo_attachment_id   String?              @db.Uuid
   created_at            DateTime             @default(now()) @db.Timestamptz(6)
   updated_at            DateTime             @default(now()) @updatedAt @db.Timestamptz(6)
   tenant                Tenant               @relation(fields: [tenant_id], references: [id], onDelete: Restrict)

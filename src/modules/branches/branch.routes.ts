@@ -1,9 +1,12 @@
+import type { Readable } from "node:stream";
+
 import { Router, type Response } from "express";
 
 import { createPersistentRbacContextMiddleware } from "../core-saas/middleware/persistent-rbac-context.middleware.js";
 import { requirePermission } from "../core-saas/middleware/rbac.middleware.js";
 import { tenantContextMiddleware } from "../core-saas/middleware/tenant-context.middleware.js";
 import { handleAsyncRoute } from "../core-saas/routes/http.js";
+import { sendVerifiedFile } from "../evidence/serve-verified-file.js";
 import { BranchController, type BranchServiceResolver } from "./branch.controller.js";
 import { createDefaultBranchService } from "./branch.service.js";
 
@@ -11,6 +14,14 @@ type ControllerResult = {
   readonly status?: number;
   readonly body?: unknown;
   readonly data?: unknown;
+  // B-LEG-M12-11b — download do logo: stream entregue pelo egresso endurecido (Ω6R-SEC-004), sem
+  // presigned URL nem storage key no payload.
+  readonly file?: {
+    readonly body: Buffer | Readable;
+    readonly fileName: string;
+    readonly mimeType: string;
+    readonly sizeBytes?: number;
+  };
 };
 
 export const BRANCH_PERMISSIONS = {
@@ -60,9 +71,45 @@ export function createBranchRouter(
     }),
   );
 
+  // B-LEG-M12-11b — logo da filial: upload/substituição (PNG/JPG até 1 MB), prévia autenticada e
+  // remoção. Escrita exige branches:update; leitura do binário, branches:read. O binário vive no
+  // storage único de anexos (entity_type 'branch'); a filial guarda só o id do anexo.
+  router.post(
+    "/branches/:branchId/logo",
+    requirePermission(BRANCH_PERMISSIONS.update),
+    handleAsyncRoute(async (request, response) => {
+      sendResult(response, await controller.uploadLogo(request));
+    }),
+  );
+
+  router.get(
+    "/branches/:branchId/logo",
+    requirePermission(BRANCH_PERMISSIONS.read),
+    handleAsyncRoute(async (request, response) => {
+      sendResult(response, await controller.downloadLogo(request));
+    }),
+  );
+
+  router.delete(
+    "/branches/:branchId/logo",
+    requirePermission(BRANCH_PERMISSIONS.update),
+    handleAsyncRoute(async (request, response) => {
+      sendResult(response, await controller.removeLogo(request));
+    }),
+  );
+
   return router;
 }
 
 function sendResult(response: Response, result: ControllerResult): void {
+  if (result.file) {
+    response.status(result.status ?? 200);
+    void sendVerifiedFile(response, result.file);
+    return;
+  }
+  if (result.status === 204) {
+    response.status(204).send();
+    return;
+  }
   response.status(result.status ?? 200).json(result.body ?? { data: result.data });
 }
