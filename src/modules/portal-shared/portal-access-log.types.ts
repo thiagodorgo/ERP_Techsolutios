@@ -20,7 +20,19 @@ export type PortalName = (typeof PORTAL_NAMES)[number];
 // Ω5P PR-17b (aditivo): PHOTO_VIEWED = leitura de UMA foto de evidência minimizada (I10: quem viu, quando, de
 // onde). A migração 20260852000000 alarga o CHECK de action (+PHOTO_VIEWED, aditivo/não-destrutivo). MESMO
 // allowlist do DOSSIER_VIEWED (A1 — junta-5): nunca attachmentId/opaqueRef em claro no log.
-export const PORTAL_ACTIONS = ["CHALLENGE_ISSUED", "LOOKUP", "DOSSIER_VIEWED", "RELEASE_REQUESTED", "LOGIN", "REMOVAL_REQUESTED", "RELEASE_DECIDED", "PHOTO_VIEWED"] as const;
+export const PORTAL_ACTIONS = [
+  "CHALLENGE_ISSUED",
+  "LOOKUP",
+  "DOSSIER_VIEWED",
+  "RELEASE_REQUESTED",
+  "LOGIN",
+  "REMOVAL_REQUESTED",
+  "RELEASE_DECIDED",
+  "PHOTO_VIEWED",
+  "CUSTODY_DOCUMENT_UPLOADED",
+  "CUSTODY_DOCUMENT_LISTED",
+  "CUSTODY_DOCUMENT_DOWNLOADED",
+] as const;
 export type PortalAction = (typeof PORTAL_ACTIONS)[number];
 
 // Desfecho INTERNO (NUNCA exposto). ISSUED = desafio emitido; FOUND/NOT_FOUND/FACTOR_MISMATCH = resultado da
