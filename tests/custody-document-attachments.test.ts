@@ -28,7 +28,7 @@ function bareProcess(tenantId: string, id: string): ImpoundProcess {
   };
 }
 
-function actor(tenantId: string, permissions: readonly string[] = ["impound:read", "impound:create", "impound:update"]) {
+function actor(tenantId: string, permissions: readonly string[] = ["impound:read", "impound:create", "impound:update", "legacy_archive:read_people"]) {
   return { tenantId, userId: randomUUID(), roles: ["manager"], permissions } as never;
 }
 
@@ -80,6 +80,7 @@ test("resolver: custody_document tem permissões herdadas e posse tenant-scoped"
     assert.equal(descriptor!.permRead, "impound:read");
     assert.equal(descriptor!.permCreate, "impound:create");
     assert.equal(descriptor!.permUpdate, "impound:update");
+    assert.deepEqual(descriptor!.additionalReadPermissions, ["legacy_archive:read_people"], "custody_document exige a segunda guarda de leitura de pessoas (impound:read + legacy_archive:read_people)");
     assert.ok(s.resolver.entityTypes().includes(s.CUSTODY_DOCUMENT_ENTITY_TYPE));
 
     assert.deepEqual(await descriptor!.get(actor(tenant), owned), { id: owned });
@@ -207,6 +208,79 @@ test("vfd-011: leitura exige impound:read (403 sem a permissão da custódia)", 
       () => s.service.getAttachmentDownload(actor(tenant, []), created.id),
       (e: unknown) => (e as { statusCode?: number; reason?: string }).statusCode === 403 && (e as { reason?: string }).reason === "forbidden",
     );
+  } finally {
+    s.impoundMod.resetImpoundRuntimeForTests();
+  }
+});
+
+test("vfd-011: listar documento pessoal exige impound:read E legacy_archive:read_people (403 com só impound:read)", async () => {
+  const tenant = randomUUID();
+  const entity = randomUUID();
+  const s = await setup(tenant, entity);
+  try {
+    const writer = actor(tenant);
+    await s.service.createUploadedAttachment(writer, "custody_document", entity, upload(entity));
+
+    await assert.rejects(
+      () => s.service.listAttachments(actor(tenant, ["impound:read"]), "custody_document", entity),
+      (e: unknown) => (e as { statusCode?: number; reason?: string }).statusCode === 403 && (e as { reason?: string }).reason === "forbidden",
+    );
+  } finally {
+    s.impoundMod.resetImpoundRuntimeForTests();
+  }
+});
+
+test("vfd-011: baixar documento pessoal exige impound:read E legacy_archive:read_people (403 com só impound:read)", async () => {
+  const tenant = randomUUID();
+  const entity = randomUUID();
+  const s = await setup(tenant, entity);
+  try {
+    const writer = actor(tenant);
+    const created = await s.service.createUploadedAttachment(writer, "custody_document", entity, upload(entity));
+
+    await assert.rejects(
+      () => s.service.getAttachmentDownload(actor(tenant, ["impound:read"]), created.id),
+      (e: unknown) => (e as { statusCode?: number; reason?: string }).statusCode === 403 && (e as { reason?: string }).reason === "forbidden",
+    );
+  } finally {
+    s.impoundMod.resetImpoundRuntimeForTests();
+  }
+});
+
+test("vfd-011: somente legacy_archive:read_people sem impound:read → 403 (listar e baixar)", async () => {
+  const tenant = randomUUID();
+  const entity = randomUUID();
+  const s = await setup(tenant, entity);
+  try {
+    const writer = actor(tenant);
+    const created = await s.service.createUploadedAttachment(writer, "custody_document", entity, upload(entity));
+
+    const reader = actor(tenant, ["legacy_archive:read_people"]);
+    await assert.rejects(
+      () => s.service.listAttachments(reader, "custody_document", entity),
+      (e: unknown) => (e as { statusCode?: number; reason?: string }).statusCode === 403 && (e as { reason?: string }).reason === "forbidden",
+    );
+    await assert.rejects(
+      () => s.service.getAttachmentDownload(reader, created.id),
+      (e: unknown) => (e as { statusCode?: number; reason?: string }).statusCode === 403 && (e as { reason?: string }).reason === "forbidden",
+    );
+  } finally {
+    s.impoundMod.resetImpoundRuntimeForTests();
+  }
+});
+
+test("vfd-011: anexar e excluir não exigem legacy_archive:read_people (write preservado)", async () => {
+  const tenant = randomUUID();
+  const entity = randomUUID();
+  const s = await setup(tenant, entity);
+  try {
+    const writer = actor(tenant, ["impound:create"]);
+    const created = await s.service.createUploadedAttachment(writer, "custody_document", entity, upload(entity));
+    assert.equal(created.status, "stored");
+
+    const remover = actor(tenant, ["impound:update"]);
+    const removed = await s.service.deleteAttachment(remover, created.id);
+    assert.equal(removed.id, created.id);
   } finally {
     s.impoundMod.resetImpoundRuntimeForTests();
   }

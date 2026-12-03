@@ -33,7 +33,7 @@ export class AttachmentService {
     const entityType = parseRequiredEntityType(entityTypeRaw);
     const entityId = parseRequiredUuid(entityIdRaw, "entityId");
     const descriptor = this.requireDescriptor(entityType);
-    this.requirePermission(actor, descriptor.permRead);
+    this.requireReadPermissions(actor, descriptor);
     await this.assertOwnership(actor, descriptor, entityId);
     return this.repository.listAttachments(actor.tenantId, entityType, entityId);
   }
@@ -123,7 +123,7 @@ export class AttachmentService {
   }
 
   async getAttachmentDownload(actor: AttachmentActorContext, attachmentIdRaw: string): Promise<AttachmentDownload> {
-    const attachment = await this.loadOwnedAttachment(actor, attachmentIdRaw, (descriptor) => descriptor.permRead);
+    const attachment = await this.loadOwnedAttachment(actor, attachmentIdRaw, (a, descriptor) => this.requireReadPermissions(a, descriptor));
     // Gate de download (RN-ANEXO-04, forward-compat AV-assíncrono): só 'stored' pode ser baixado.
     if (attachment.status !== "stored") {
       throw new AttachmentError(409, "ATTACHMENT_NOT_READY", "attachment_not_ready", "Attachment is not ready for download.");
@@ -132,7 +132,7 @@ export class AttachmentService {
   }
 
   async deleteAttachment(actor: AttachmentActorContext, attachmentIdRaw: string): Promise<Attachment> {
-    const attachment = await this.loadOwnedAttachment(actor, attachmentIdRaw, (descriptor) => descriptor.permUpdate);
+    const attachment = await this.loadOwnedAttachment(actor, attachmentIdRaw, (a, descriptor) => this.requirePermission(a, descriptor.permUpdate));
     const descriptor = this.resolver.descriptorFor(attachment.entityType);
     if (descriptor) {
       await this.assertWritable(actor, descriptor, attachment.entityId);
@@ -152,7 +152,7 @@ export class AttachmentService {
   private async loadOwnedAttachment(
     actor: AttachmentActorContext,
     attachmentIdRaw: string,
-    permissionOf: (descriptor: AttachmentEntityDescriptor) => Permission,
+    authorize: (actor: AttachmentActorContext, descriptor: AttachmentEntityDescriptor) => void,
   ): Promise<Attachment> {
     const attachmentId = parseRequiredUuid(attachmentIdRaw, "attachmentId");
     const attachment = await this.repository.findById(actor.tenantId, attachmentId);
@@ -164,7 +164,7 @@ export class AttachmentService {
       // Integridade: row gravada com um entity_type fora da allow-list vigente.
       throw new AttachmentError(404, "ATTACHMENT_NOT_FOUND", "attachment_not_found", "Attachment was not found.");
     }
-    this.requirePermission(actor, permissionOf(descriptor));
+    authorize(actor, descriptor);
     await this.assertOwnership(actor, descriptor, attachment.entityId);
     return attachment;
   }
@@ -195,6 +195,15 @@ export class AttachmentService {
   private requirePermission(actor: AttachmentActorContext, permission: Permission): void {
     if (!actor.permissions.includes(permission)) {
       throw new AttachmentError(403, "ATTACHMENT_FORBIDDEN", "forbidden", "You do not have permission to manage attachments for this entity.");
+    }
+  }
+
+  // Conjunção de leitura (listar/baixar): exige permRead E cada permissão adicional do descriptor.
+  // Nunca `some`/OR: a falta de qualquer chave → 403.
+  private requireReadPermissions(actor: AttachmentActorContext, descriptor: AttachmentEntityDescriptor): void {
+    this.requirePermission(actor, descriptor.permRead);
+    for (const permission of descriptor.additionalReadPermissions ?? []) {
+      this.requirePermission(actor, permission);
     }
   }
 
