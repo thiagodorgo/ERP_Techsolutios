@@ -22,6 +22,8 @@ type ControllerResult = {
 export const AUCTION_PERMISSIONS = {
   read: "impound:read",
   transition: "impound:transition",
+  manage: "auction:manage",
+  recordResult: "auction:record_result",
   // Ω5P PR-13b — SIGILO da avaliação (art. 28): registrar/ler avaliação+min_bid. Mais estreita que impound:read
   // (gestão+admins = impound:transition; NÃO finance/inventory/support/campo). As transições da FSM reusam transition.
   appraise: "auction:appraise",
@@ -34,7 +36,6 @@ export function createAuctionRouter(
 ): Router {
   const router = Router();
   const controller = new AuctionController(resolveService);
-  const desertedAfterLotPermission = AUCTION_PERMISSIONS.reclaim;
   const settlementController = new AuctionSettlementController(resolveSettlementService);
 
   router.use(tenantContextMiddleware);
@@ -53,6 +54,7 @@ export function createAuctionRouter(
   // GATE de elegibilidade (impound:transition dirige a FSM; o gate é resolvido pelo auction.service).
   router.post(
     "/impound-processes/:processId/auction/eligibility",
+    requirePermission(AUCTION_PERMISSIONS.manage),
     requirePermission(AUCTION_PERMISSIONS.transition),
     handleAsyncRoute(async (request, response) => {
       sendResult(response, await controller.markEligible(request));
@@ -61,6 +63,7 @@ export function createAuctionRouter(
   // Fecho de rodada deserta + regra dos 2-strikes (impound:transition).
   router.post(
     "/impound-processes/:processId/auction/attempts",
+    requirePermission(AUCTION_PERMISSIONS.recordResult),
     requirePermission(AUCTION_PERMISSIONS.transition),
     handleAsyncRoute(async (request, response) => {
       sendResult(response, await controller.recordAttempt(request));
@@ -69,6 +72,7 @@ export function createAuctionRouter(
   // Ω5P PR-13a — REGISTRO do edital da rodada (impound:transition). Path de 4 segmentos, sem colisão com os demais.
   router.post(
     "/impound-processes/:processId/auction/edicts",
+    requirePermission(AUCTION_PERMISSIONS.manage),
     requirePermission(AUCTION_PERMISSIONS.transition),
     handleAsyncRoute(async (request, response) => {
       sendResult(response, await controller.registerEdict(request));
@@ -77,6 +81,7 @@ export function createAuctionRouter(
   // Ω5P PR-13a — RECICLAGEM por 2 strikes edict-backed (impound:transition; sucata IRREVERSÍVEL — I8).
   router.post(
     "/impound-processes/:processId/auction/reclassify-scrap",
+    requirePermission(AUCTION_PERMISSIONS.manage),
     requirePermission(AUCTION_PERMISSIONS.transition),
     handleAsyncRoute(async (request, response) => {
       sendResult(response, await controller.reclassifyScrap(request));
@@ -85,6 +90,7 @@ export function createAuctionRouter(
   // Ω5P PR-13a — RECICLAGEM por INSERVIBILIDADE (impound:transition, §§16-18).
   router.post(
     "/impound-processes/:processId/auction/reclassify-unrecoverable",
+    requirePermission(AUCTION_PERMISSIONS.manage),
     requirePermission(AUCTION_PERMISSIONS.transition),
     handleAsyncRoute(async (request, response) => {
       sendResult(response, await controller.reclassifyUnrecoverable(request));
@@ -95,6 +101,7 @@ export function createAuctionRouter(
   router.post(
     "/impound-processes/:processId/auction/appraisal",
     requirePermission(AUCTION_PERMISSIONS.appraise),
+    requirePermission(AUCTION_PERMISSIONS.transition),
     handleAsyncRoute(async (request, response) => {
       sendResult(response, await controller.setAppraisal(request));
     }),
@@ -103,6 +110,7 @@ export function createAuctionRouter(
   // resolveTransition, guardas PURAS em impound.transitions). PREPARO → LOTE → ARREMATE → CONSUMAÇÃO.
   router.post(
     "/impound-processes/:processId/auction/prep",
+    requirePermission(AUCTION_PERMISSIONS.manage),
     requirePermission(AUCTION_PERMISSIONS.transition),
     handleAsyncRoute(async (request, response) => {
       sendResult(response, await controller.prepareForAuction(request));
@@ -110,6 +118,7 @@ export function createAuctionRouter(
   );
   router.post(
     "/impound-processes/:processId/auction/lot",
+    requirePermission(AUCTION_PERMISSIONS.manage),
     requirePermission(AUCTION_PERMISSIONS.transition),
     handleAsyncRoute(async (request, response) => {
       sendResult(response, await controller.lotForAuction(request));
@@ -117,6 +126,7 @@ export function createAuctionRouter(
   );
   router.post(
     "/impound-processes/:processId/auction/sale",
+    requirePermission(AUCTION_PERMISSIONS.recordResult),
     requirePermission(AUCTION_PERMISSIONS.transition),
     handleAsyncRoute(async (request, response) => {
       sendResult(response, await controller.recordSale(request));
@@ -124,6 +134,7 @@ export function createAuctionRouter(
   );
   router.post(
     "/impound-processes/:processId/auction/close",
+    requirePermission(AUCTION_PERMISSIONS.recordResult),
     requirePermission(AUCTION_PERMISSIONS.transition),
     handleAsyncRoute(async (request, response) => {
       sendResult(response, await controller.closeAuction(request));
@@ -132,6 +143,7 @@ export function createAuctionRouter(
   // Ω5P PR-13b — INADIMPLÊNCIA (art. 42; reintegra o lote) + RECLAMADO antes da venda (art. 26 §1º; reabre a liberação).
   router.post(
     "/impound-processes/:processId/auction/default",
+    requirePermission(AUCTION_PERMISSIONS.recordResult),
     requirePermission(AUCTION_PERMISSIONS.transition),
     handleAsyncRoute(async (request, response) => {
       sendResult(response, await controller.defaultAuction(request));
@@ -140,19 +152,23 @@ export function createAuctionRouter(
   router.post(
     "/impound-processes/:processId/auction/reclaim",
     requirePermission(AUCTION_PERMISSIONS.reclaim),
+    requirePermission(AUCTION_PERMISSIONS.transition),
     handleAsyncRoute(async (request, response) => {
       sendResult(response, await controller.reclaim(request));
     }),
   );
   router.post(
     "/impound-processes/:processId/auction/deserted",
-    requirePermission(desertedAfterLotPermission),
+    requirePermission(AUCTION_PERMISSIONS.recordResult),
+    requirePermission(AUCTION_PERMISSIONS.reclaim),
+    requirePermission(AUCTION_PERMISSIONS.transition),
     handleAsyncRoute(async (request, response) => {
       sendResult(response, await controller.recordDesertedAfterLot(request));
     }),
   );
   router.post(
     "/impound-processes/:processId/auction/relot",
+    requirePermission(AUCTION_PERMISSIONS.manage),
     requirePermission(AUCTION_PERMISSIONS.transition),
     handleAsyncRoute(async (request, response) => {
       sendResult(response, await controller.relotForResale(request));
@@ -160,6 +176,7 @@ export function createAuctionRouter(
   );
   router.post(
     "/impound-processes/:processId/auction/withdraw-settled",
+    requirePermission(AUCTION_PERMISSIONS.reclaim),
     requirePermission(AUCTION_PERMISSIONS.transition),
     handleAsyncRoute(async (request, response) => {
       sendResult(response, await controller.withdrawSettled(request));
