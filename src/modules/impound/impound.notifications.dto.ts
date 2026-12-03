@@ -81,6 +81,8 @@ function toToNotifyItemDto(item: ToNotifyItem) {
     notificationId: item.notificationId ?? null,
     notificationStatus: item.notificationStatus ?? null,
     notificationStatusLabel: item.notificationStatus ? STATUS_LABELS[item.notificationStatus] : null,
+    notificationReason: item.notificationReason ?? null,
+    notificationChannel: item.notificationChannel ?? null,
   };
 }
 

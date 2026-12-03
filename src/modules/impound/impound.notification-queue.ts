@@ -3,6 +3,7 @@ import {
   NOTIFICATION_KINDS,
   NOTIFICATION_STATUSES,
   NotificationError,
+  type NotificationChannel,
   type NotificationKind,
   type NotificationStatus,
   type ProcessNotification,
@@ -63,6 +64,10 @@ export type ToNotifyItem = {
   // Quando a varredura já materializou o marco (DUE ou FAILED), a linha carrega a notificação para as ações.
   readonly notificationId?: string;
   readonly notificationStatus?: NotificationStatus;
+  // Fundamento/canal da notificação correspondente à MESMA chave processo+tipo. A fila os transporta por
+  // allowlist para explicar uma falha sem depender da página auxiliar da trilha.
+  readonly notificationReason?: string;
+  readonly notificationChannel?: NotificationChannel;
 };
 
 export type ToNotifyQuery = {
@@ -153,6 +158,8 @@ export function buildToNotifyItems(snapshot: ToNotifySnapshot, now: Date): reado
         daysToDue: deltaMs <= 0 ? -Math.floor(-deltaMs / MS_PER_DAY) : Math.ceil(deltaMs / MS_PER_DAY),
         notificationId: existing?.id,
         notificationStatus: existing?.status,
+        notificationReason: existing?.reason,
+        notificationChannel: existing?.channel,
       });
     }
   }

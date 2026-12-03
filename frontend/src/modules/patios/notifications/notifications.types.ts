@@ -26,6 +26,8 @@ export type ToNotifyItem = QueueVehicle & {
   readonly notificationId: string | null;
   readonly notificationStatus: NotificationStatus | null;
   readonly notificationStatusLabel: string | null;
+  readonly notificationReason: string | null;
+  readonly notificationChannel: NotificationChannel | null;
 };
 
 export type ToNotifyCounts = {

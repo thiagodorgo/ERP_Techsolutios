@@ -6,7 +6,7 @@ import React from "react";
 import { renderToString } from "react-dom/server";
 import { MemoryRouter } from "react-router-dom";
 
-import { NotificacoesView, type NotificacoesViewModel } from "../src/modules/patios/notifications/components/NotificacoesView";
+import { NotificacoesView, NotificationAnomalyNotice, type NotificacoesViewModel } from "../src/modules/patios/notifications/components/NotificacoesView";
 import { NotificationActions } from "../src/modules/patios/notifications/components/NotificationActions";
 import {
   adaptReceivedDocumentsResponse,
@@ -18,6 +18,7 @@ import {
   queueAvailabilityMessage,
   queueSituationLabel,
   readTarget,
+  returnedLetterPresentation,
   responseLabel,
   toNotifyQuery,
   todayBusinessDay,
@@ -205,6 +206,84 @@ test("tela: a linha aberta mostra o detalhe logo abaixo (um por vez)", () => {
   const html = render(model({ openKey: "p-1:OWNER_INITIAL" }));
   assert.match(html, /detalhe da fila/);
   assert.match(html, /aria-expanded="true"/);
+});
+
+test("T12-1 · carta devolvida identifica veículo e orienta edital no destaque", () => {
+  const returnedQueue = adaptToNotifyResponse({
+    items: [
+      {
+        processId: "p-returned",
+        plate: "TST7A15",
+        brand: "MARCA X",
+        model: "MODELO Y",
+        color: "CINZA",
+        enteredAt: "2026-11-10T13:00:00.000Z",
+        processStatus: "ACTIVE_CUSTODY",
+        kind: "OWNER_INITIAL",
+        dueAt: "2026-11-25T13:00:00.000Z",
+        overdue: true,
+        daysToDue: -5,
+        notificationId: "n-returned",
+        notificationStatus: "FAILED",
+        notificationReason: "Carta devolvida: endereço não encontrado.",
+        notificationChannel: "POSTAL",
+      },
+    ],
+    total: 1,
+    page: 1,
+    pageSize: 25,
+    counts: { overdue: 1, dueSoon: 0, due8To14: 0, due15To21: 0, dueAfter21: 0, all: 1 },
+  });
+  const html = render(model({ queue: returnedQueue }));
+  const outliers = html.match(/<div class="nt-outliers"[\s\S]*?<\/div>/)?.[0] ?? "";
+  assert.match(outliers, /Carta devolvida/);
+  assert.match(outliers, /TST7A15/);
+  assert.match(outliers, /edital complementar/i);
+  assert.match(outliers, /vencida há 5 dias/i);
+});
+
+test("T12-2 · fila e trilha mostram fundamento e próximo passo no detalhe compartilhado", () => {
+  const queueItem = adaptToNotifyResponse({
+    items: [{ processId: "p-1", plate: "TST7A15", processStatus: "ACTIVE_CUSTODY", kind: "OWNER_INITIAL", dueAt: "2026-11-25T13:00:00.000Z", overdue: true, daysToDue: -5, notificationStatus: "FAILED", notificationReason: "Carta devolvida: endereço não encontrado.", notificationChannel: "POSTAL" }],
+  }).items[0]!;
+  const trailItem = adaptTrailResponse({
+    items: [{ id: "n-1", processId: "p-1", kind: "OWNER_INITIAL", status: "FAILED", dueAt: "2026-11-25T13:00:00.000Z", channel: "POSTAL", reason: "Carta devolvida: endereço não encontrado.", vehicle: { processId: "p-1", plate: "TST7A15", processStatus: "ACTIVE_CUSTODY" } }],
+  }).items[0]!;
+  for (const item of [queueItem, trailItem]) {
+    const html = renderToString(<NotificationAnomalyNotice item={item} />);
+    assert.match(html, /Carta devolvida · (?:<!-- -->)?TST7A15/);
+    assert.match(html, /endereço não encontrado/);
+    assert.match(html, /Próximo passo sugerido: preparar edital complementar/);
+  }
+});
+
+test("T12-3 · falha genérica, canal eletrônico, razão ausente e negação não viram carta devolvida", () => {
+  const cases = [
+    { notificationStatus: "FAILED", notificationChannel: "SNE", notificationReason: "Carta devolvida: endereço não encontrado." },
+    { notificationStatus: "FAILED", notificationChannel: "POSTAL", notificationReason: "Serviço temporariamente indisponível." },
+    { notificationStatus: "FAILED", notificationChannel: "POSTAL", notificationReason: null },
+    { notificationStatus: "FAILED", notificationChannel: "POSTAL", notificationReason: "Carta não devolvida; entrega confirmada." },
+  ];
+  for (const [index, current] of cases.entries()) {
+    const item = adaptToNotifyResponse({ items: [{ processId: `p-${index}`, plate: "TST0A00", processStatus: "ACTIVE_CUSTODY", kind: "OWNER_INITIAL", dueAt: "2026-11-25T13:00:00.000Z", overdue: true, daysToDue: -5, ...current }] }).items[0]!;
+    assert.equal(returnedLetterPresentation(item), null, `controle negativo ${index + 1}`);
+  }
+});
+
+test("T12-4 · somente atraso estritamente maior que três dias entra no destaque", () => {
+  const queue = adaptToNotifyResponse({
+    items: [
+      { processId: "p-3", plate: "TST3A03", processStatus: "ACTIVE_CUSTODY", kind: "OWNER_INITIAL", dueAt: "2026-11-27T13:00:00.000Z", overdue: true, daysToDue: -3, notificationStatus: "DUE" },
+      { processId: "p-4", plate: "TST4A04", processStatus: "ACTIVE_CUSTODY", kind: "OWNER_INITIAL", dueAt: "2026-11-26T13:00:00.000Z", overdue: true, daysToDue: -4, notificationStatus: "DUE" },
+    ],
+    total: 2,
+    counts: { overdue: 2, all: 2 },
+  });
+  const html = render(model({ queue }));
+  const outliers = html.match(/<div class="nt-outliers"[\s\S]*?<\/div>/)?.[0] ?? "";
+  assert.doesNotMatch(outliers, /TST3A03/);
+  assert.match(outliers, /TST4A04/);
+  assert.match(outliers, /vencida há 4 dias/i);
 });
 
 test("emissão: issuedAt usa a hora real do ato (nunca um instante futuro)", () => {

@@ -106,6 +106,8 @@ export function adaptToNotifyResponse(response: unknown): ToNotifyResult {
       notificationId: text(raw.notificationId),
       notificationStatus: status,
       notificationStatusLabel: status ? (text(raw.notificationStatusLabel) ?? STATUS_LABELS[status]) : null,
+      notificationReason: text(raw.notificationReason),
+      notificationChannel: oneOf(raw.notificationChannel, CHANNELS),
     });
   }
   return {
@@ -124,6 +126,37 @@ export function adaptToNotifyResponse(response: unknown): ToNotifyResult {
     lastAutomaticRefreshAt: text(record?.lastAutomaticRefreshAt),
     nextAutomaticRefreshAt: text(record?.nextAutomaticRefreshAt),
     preferredChannel: oneOf(record?.preferredChannel, CHANNELS),
+  };
+}
+
+export type ReturnedLetterPresentation = {
+  readonly plate: string;
+  readonly reason: string;
+  readonly guidance: string;
+};
+
+function normalizedReason(reason: string): string {
+  return reason.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
+}
+
+// Conservador: falha postal + fundamento afirmativo. Nem FAILED sozinho, nem POSTAL sozinho, nem uma negação
+// ("carta não devolvida") viram carta devolvida.
+export function returnedLetterPresentation(item: ToNotifyItem | TrailItem): ReturnedLetterPresentation | null {
+  const trail = "vehicle" in item;
+  const status = trail ? item.status : item.notificationStatus;
+  const channel = trail ? item.channel : item.notificationChannel;
+  const reason = trail ? item.reason : item.notificationReason;
+  if (status !== "FAILED" || channel !== "POSTAL" || !reason) return null;
+  const normalized = normalizedReason(reason);
+  if (/\b(?:nao|sem)\s+(?:foi\s+)?(?:devolvid|retornad)/.test(normalized)) return null;
+  const returned = /\b(?:carta|correspondencia)\b.{0,80}\b(?:devolvid|retornad)/.test(normalized)
+    || /\b(?:devolucao|retorno)\b.{0,80}\b(?:carta|correspondencia)\b/.test(normalized);
+  if (!returned) return null;
+  const plate = trail ? item.vehicle.plate : item.plate;
+  return {
+    plate: plate ?? "veículo sem placa",
+    reason,
+    guidance: "Próximo passo sugerido: preparar edital complementar.",
   };
 }
 

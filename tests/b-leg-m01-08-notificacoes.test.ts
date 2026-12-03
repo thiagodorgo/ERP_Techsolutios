@@ -13,6 +13,7 @@ import {
   parseTrailQuery,
   queryToNotify,
   type ToNotifyCandidate,
+  type ToNotifyItem,
   type ToNotifySnapshot,
 } from "../src/modules/impound/impound.notification-queue.js";
 import {
@@ -21,6 +22,7 @@ import {
   resetNotificationRuntimeForTests,
 } from "../src/modules/impound/impound.notifications.service.js";
 import type { NotificationActorContext, ProcessNotification } from "../src/modules/impound/impound.notifications.types.js";
+import { toToNotifyResultDto } from "../src/modules/impound/impound.notifications.dto.js";
 import { getMemoryImpoundRepositoryForTests, resetImpoundRuntimeForTests } from "../src/modules/impound/impound.service.js";
 import { resetReceivedDocumentRuntimeForTests } from "../src/modules/impound/impound.received-document.service.js";
 import type { Tenant, User } from "../src/modules/core-saas/types/core-saas.types.js";
@@ -80,6 +82,41 @@ test("A1 · a fila mostra cada marco ainda não emitido nem dispensado, com o pr
 test("A2 · prazo ausente ou zero no regime não fabrica data (o marco não aparece)", () => {
   const items = buildToNotifyItems({ candidates: [candidate({ ownerNotifDays: 0, noticeEdictDay: Number.NaN })], notifications: [] }, NOW);
   assert.equal(items.length, 0);
+});
+
+test("T12-6 · a fila preserva fundamento e canal da falha correspondente ao processo e tipo", () => {
+  const returned = candidate({ plate: "TST7A15" });
+  const returnedFailure: ProcessNotification = {
+    ...trailRow(returned.processId, "OWNER_INITIAL", "FAILED", new Date(returned.enteredAt.getTime() + 10 * MS_PER_DAY)),
+    channel: "POSTAL",
+    reason: "Carta devolvida: endereço não encontrado.",
+  };
+  const unrelatedFailure: ProcessNotification = {
+    ...trailRow(returned.processId, "COMPLEMENTARY_EDICT", "FAILED", new Date(returned.enteredAt.getTime() + 30 * MS_PER_DAY)),
+    channel: "SNE",
+    reason: "Serviço eletrônico indisponível.",
+  };
+
+  const result = queryToNotify({ candidates: [returned], notifications: [returnedFailure, unrelatedFailure] }, { page: 1, pageSize: 25 }, NOW);
+  const items = result.items;
+  const returnedItem = items.find((item) => item.vehicle.processId === returned.processId && item.kind === "OWNER_INITIAL");
+  assert.ok(returnedItem);
+  assert.deepEqual(
+    {
+      reason: (returnedItem as ToNotifyItem & { readonly notificationReason?: string }).notificationReason,
+      channel: (returnedItem as ToNotifyItem & { readonly notificationChannel?: string }).notificationChannel,
+    },
+    { reason: "Carta devolvida: endereço não encontrado.", channel: "POSTAL" },
+  );
+  const otherKind = items.find((item) => item.kind === "COMPLEMENTARY_EDICT");
+  assert.equal(otherKind?.notificationReason, "Serviço eletrônico indisponível.", "o cruzamento inclui o tipo, não só o processo");
+  const dto = toToNotifyResultDto(result);
+  assert.deepEqual(
+    { reason: dto.items[0]?.notificationReason, channel: dto.items[0]?.notificationChannel },
+    { reason: "Carta devolvida: endereço não encontrado.", channel: "POSTAL" },
+    "a allowlist REST preserva somente fundamento e canal",
+  );
+  assertNoForbiddenKeys(dto);
 });
 
 test("A3 · blocos clicáveis: vencidas, vencem em 7 dias e todas; filtro por janela, tipo e placa digitada de qualquer jeito", () => {

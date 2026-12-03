@@ -5,7 +5,7 @@ import { useSearchParams } from "react-router-dom";
 import { StatusPill } from "../../../../components/patterns";
 import { useAutoRefresh } from "../../../../hooks/useAutoRefresh";
 import { usePermissions } from "../../../../providers/PermissionProvider";
-import { DossieLink, NotificacoesView, type NotificacoesViewModel } from "../components/NotificacoesView";
+import { DossieLink, NotificacoesView, NotificationAnomalyNotice, type NotificacoesViewModel } from "../components/NotificacoesView";
 import { NotificationActions } from "../components/NotificationActions";
 import { dueLabel, formatInstantDate, queueAvailabilityMessage, queueSituationLabel, readTarget, STATUS_TONES, vehicleLabel } from "../notifications.adapter";
 import type { NotificationsTarget, ToNotifyItem, TrailItem } from "../notifications.types";
@@ -108,6 +108,7 @@ export function NotificacoesPage() {
           <Field label="Situação">{queueSituationLabel(item)}</Field>
         </div>
       </div>
+      <NotificationAnomalyNotice item={item} />
       {item.notificationId && item.notificationStatus === "DUE" && canNotify ? (
         <NotificationActions context={context} processId={item.processId} notificationId={item.notificationId} preferredChannel={queue.preferredChannel} onDone={afterAction} />
       ) : !item.notificationId ? (
@@ -140,6 +141,7 @@ export function NotificacoesPage() {
           <Field label="Fundamento">{item.reason ?? "—"}</Field>
         </div>
       </div>
+      <NotificationAnomalyNotice item={item} />
       {item.status === "DUE" && canNotify ? <NotificationActions context={context} processId={item.processId} notificationId={item.id} preferredChannel={queue.preferredChannel} onDone={afterAction} /> : null}
       <div className="pat-ab-detail-actions">
         <DossieLink processId={item.processId} />

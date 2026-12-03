@@ -10,6 +10,7 @@ import {
   dueLabel,
   formatInstantDate,
   isQueueTarget,
+  returnedLetterPresentation,
   STATUS_TONES,
   TARGET_LABELS,
   vehicleLabel,
@@ -65,6 +66,18 @@ function ShortDue({ item }: { readonly item: ToNotifyItem }) {
   return <span className="nt-due"><span>{formatInstantDate(item.dueAt)}</span> · <strong className={tone}>{relative}</strong></span>;
 }
 
+export function NotificationAnomalyNotice({ item }: { readonly item: ToNotifyItem | TrailItem }) {
+  const returned = returnedLetterPresentation(item);
+  if (!returned) return null;
+  return (
+    <aside className="nt-anomaly" role="status">
+      <strong>Carta devolvida · {returned.plate}</strong>
+      <span>{returned.reason}</span>
+      <span>{returned.guidance}</span>
+    </aside>
+  );
+}
+
 export function NotificacoesView(model: NotificacoesViewModel) {
   const onQueue = isQueueTarget(model.target);
   const loadingFirst = model.status === "loading";
@@ -78,8 +91,10 @@ export function NotificacoesView(model: NotificacoesViewModel) {
     ["vencem-depois-21", "Mais de 21 dias", model.queue.counts.dueAfter21],
   ] as const;
   const chartMax = Math.max(1, ...chart.map((entry) => entry[2]));
-  const nextStep = model.queue.items.find((item) => item.notificationStatus === "DUE" && item.overdue);
-  const delayed = model.queue.items.filter((item) => item.daysToDue < -3).length;
+  const returnedLetters = model.queue.items.filter((item) => returnedLetterPresentation(item) !== null);
+  const returnedNextStep = returnedLetters[0];
+  const nextStep = returnedNextStep ?? model.queue.items.find((item) => item.notificationStatus === "DUE" && item.overdue);
+  const delayed = model.queue.items.filter((item) => item.daysToDue < -3);
   const kpis = (
     <div className="pat-kpi-row pat-kpi-row--6" aria-busy={loadingFirst ? true : undefined}>
       <KpiStatCard
@@ -292,10 +307,10 @@ export function NotificacoesView(model: NotificacoesViewModel) {
         </div>
         {onQueue ? <p className="nt-memory">Seus filtros e a aba ficam guardados: ao voltar, a tela abre como você deixou.</p> : null}
         {onQueue && nextStep ? (
-          <div className="nt-next" role="status"><span><strong>Próximo passo:</strong> registrar a notificação de {nextStep.plate ?? "veículo sem placa"}, {dueLabel(nextStep).toLowerCase()}.</span><button type="button" className="pat-btn pat-btn--primary" onClick={() => model.onOpenNextStep(queueRowKey(nextStep))}>Abrir</button></div>
+          <div className="nt-next" role="status"><span><strong>Próximo passo:</strong> {returnedNextStep ? `preparar edital complementar para ${nextStep.plate ?? "veículo sem placa"} após carta devolvida.` : `registrar a notificação de ${nextStep.plate ?? "veículo sem placa"}, ${dueLabel(nextStep).toLowerCase()}.`}</span><button type="button" className="pat-btn pat-btn--primary" onClick={() => model.onOpenNextStep(queueRowKey(nextStep))}>Abrir</button></div>
         ) : null}
-        {onQueue && (model.trail.counts.FAILED > 0 || delayed > 0) ? (
-          <div className="nt-outliers"><strong>Fora do normal</strong>{model.trail.counts.FAILED > 0 ? <span>{model.trail.counts.FAILED} notificação com falha</span> : null}{delayed > 0 ? <span>{delayed} vencida há mais de 3 dias</span> : null}</div>
+        {onQueue && (returnedLetters.length > 0 || model.trail.counts.FAILED > 0 || delayed.length > 0) ? (
+          <div className="nt-outliers"><strong>Fora do normal</strong>{returnedLetters.map((item) => <button type="button" className="nt-outlier-chip" key={`returned:${queueRowKey(item)}`} onClick={() => model.onOpenNextStep(queueRowKey(item))}>Carta devolvida · {item.plate ?? "veículo sem placa"} · edital complementar</button>)}{model.trail.counts.FAILED > 0 && returnedLetters.length === 0 ? <span>{model.trail.counts.FAILED} notificação com falha</span> : null}{delayed.map((item) => <button type="button" className="nt-outlier-chip" key={`delayed:${queueRowKey(item)}`} onClick={() => model.onOpenNextStep(queueRowKey(item))}>{item.plate ?? "veículo sem placa"} · {dueLabel(item).toLowerCase()}</button>)}</div>
         ) : null}
         {model.target && model.target !== "a-notificar" && model.target !== "registradas" ? (
           <div className="pat-filtro-chip-bar">
