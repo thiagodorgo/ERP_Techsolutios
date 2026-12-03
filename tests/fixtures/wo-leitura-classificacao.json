@@ -601,6 +601,18 @@
   "GET /api/v1/professional-statements/:groupId": {
     "classe": "NAO-ALCANCADA"
   },
+  "GET /api/v1/reports/exports/:exportJobId": {
+    "classe": "NAO-ALCANCADA"
+  },
+  "GET /api/v1/reports/financial-titles": {
+    "classe": "NAO-ALCANCADA"
+  },
+  "GET /api/v1/reports/financial-titles/export": {
+    "classe": "NAO-ALCANCADA"
+  },
+  "GET /api/v1/reports/scopes": {
+    "classe": "SEM-DADO-DE-OS"
+  },
   "GET /api/v1/roles": {
     "classe": "NAO-ALCANCADA"
   },

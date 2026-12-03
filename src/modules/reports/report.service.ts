@@ -1,0 +1,89 @@
+import { randomUUID } from "node:crypto";
+
+import { env } from "../../config/env.js";
+import { resolveActorAccessScope, type UserAccessScopeReader } from "../core-saas/access-scope/user-access-scope.js";
+import { RlsUserAccessScopeRepository } from "../core-saas/repositories/user-access-scope.repository.js";
+import { buildReportExport } from "./report.export.js";
+import { InMemoryReportRepository, PrismaReportRepository, type ReportRepository } from "./report.repository.js";
+import type { FinancialReportFilters, ReportActor, ReportExportFile, ReportExportFormat } from "./report.types.js";
+import { ReportError } from "./report.types.js";
+
+const SYNC_EXPORT_LIMIT = 10_000;
+const EXPORT_PAGE_SIZE = 2_000;
+const JOB_TTL_MS = 15 * 60_000;
+
+type ExportJob = { tenantId: string; userId: string; status: "queued" | "ready" | "failed"; expiresAt: number; file?: ReportExportFile };
+
+export class ReportService {
+  private readonly jobs = new Map<string, ExportJob>();
+  constructor(private readonly repository: ReportRepository, private readonly accessScopes?: UserAccessScopeReader) {}
+
+  async listFinancialTitles(actor: ReportActor, filters: FinancialReportFilters, pagination: { limit: number; offset: number }) {
+    return this.repository.listFinancialTitles(await this.query(actor, filters, pagination));
+  }
+
+  async listScopes(actor: ReportActor) {
+    const scope = await this.scope(actor);
+    return this.repository.listScopes(actor.tenantId, { organizationWide: scope.organizationWide, branchIds: [...scope.branchIds], yardIds: [...scope.yardIds], authorityIds: [...scope.authorityIds] });
+  }
+
+  async requestExport(actor: ReportActor, filters: FinancialReportFilters, format: ReportExportFormat): Promise<{ status: 200; file: ReportExportFile } | { status: 202; jobId: string }> {
+    const count = await this.repository.listFinancialTitles(await this.query(actor, filters, { limit: 1, offset: 0 }));
+    if (count.total <= SYNC_EXPORT_LIMIT) {
+      const file = await this.generate(actor, filters, format, count.total);
+      return { status: 200, file };
+    }
+    const jobId = randomUUID();
+    this.jobs.set(jobId, { tenantId: actor.tenantId, userId: actor.userId, status: "queued", expiresAt: Date.now() + JOB_TTL_MS });
+    setImmediate(() => { void this.finishJob(jobId, actor, filters, format, count.total); });
+    return { status: 202, jobId };
+  }
+
+  getExport(actor: ReportActor, jobId: string): { status: 202; jobId: string } | { status: 200; file: ReportExportFile } {
+    const job = this.jobs.get(jobId);
+    if (!job || job.expiresAt <= Date.now() || job.tenantId !== actor.tenantId || job.userId !== actor.userId) throw new ReportError(404, "REPORT_EXPORT_NOT_FOUND", "export_not_found", "A exportação não foi encontrada.");
+    if (job.status === "failed") throw new ReportError(503, "REPORT_EXPORT_UNAVAILABLE", "export_failed", "Não foi possível gerar a exportação.");
+    return job.status === "ready" && job.file ? { status: 200, file: job.file } : { status: 202, jobId };
+  }
+
+  private async finishJob(jobId: string, actor: ReportActor, filters: FinancialReportFilters, format: ReportExportFormat, total: number): Promise<void> {
+    try { const file = await this.generate(actor, filters, format, total); const job = this.jobs.get(jobId); if (job) this.jobs.set(jobId, { ...job, status: "ready", file }); }
+    catch { const job = this.jobs.get(jobId); if (job) this.jobs.set(jobId, { ...job, status: "failed" }); }
+  }
+
+  private async generate(actor: ReportActor, filters: FinancialReportFilters, format: ReportExportFormat, total: number): Promise<ReportExportFile> {
+    const rows = [];
+    for (let offset = 0; offset < total; offset += EXPORT_PAGE_SIZE) {
+      const page = await this.repository.listFinancialTitles(await this.query(actor, filters, { limit: Math.min(EXPORT_PAGE_SIZE, total - offset), offset }));
+      rows.push(...page.items);
+    }
+    const file = buildReportExport(format, filters, rows);
+    await this.repository.recordExport(actor.tenantId, actor.userId, { report: "financial_titles", view: filters.view, date_type: filters.dateType, from: filters.from?.toISOString() ?? null, to_exclusive: filters.toExclusive?.toISOString() ?? null, branch_id: filters.branchId ?? null, yard_id: filters.yardId ?? null, format, record_count: file.rowCount });
+    return file;
+  }
+
+  private async query(actor: ReportActor, filters: FinancialReportFilters, pagination: { limit: number; offset: number }) {
+    const scope = await this.scope(actor);
+    if (filters.branchId && !scope.organizationWide && !scope.branchIds.has(filters.branchId)) forbidden();
+    if (filters.yardId && !scope.organizationWide && !scope.yardIds.has(filters.yardId)) forbidden();
+    return { tenantId: actor.tenantId, ...filters, ...pagination, ...(scope.organizationWide ? {} : { allowedBranchIds: [...scope.branchIds], allowedYardIds: [...scope.yardIds], allowedTeamIds: [...scope.teamIds] }) };
+  }
+
+  private scope(actor: ReportActor) {
+    if (!this.accessScopes) return Promise.resolve({ organizationWide: true, branchIds: new Set<string>(), yardIds: new Set<string>(), teamIds: new Set<string>(), authorityIds: new Set<string>() });
+    return resolveActorAccessScope(this.accessScopes, actor);
+  }
+}
+
+const memoryRepository = new InMemoryReportRepository(); let defaultServicePromise: Promise<ReportService> | undefined;
+export function createMemoryReportService(): ReportService { return new ReportService(memoryRepository); }
+export function getMemoryReportRepositoryForTests(): InMemoryReportRepository { return memoryRepository; }
+export function resetReportRuntimeForTests(): void { memoryRepository.reset(); defaultServicePromise = undefined; }
+export async function createDefaultReportService(): Promise<ReportService> {
+  defaultServicePromise ??= env.CORE_SAAS_PERSISTENCE !== "prisma"
+    ? Promise.resolve(createMemoryReportService())
+    : (async () => { const { prisma } = await import("../../database/prisma.js"); return new ReportService(new PrismaReportRepository(prisma), new RlsUserAccessScopeRepository(prisma)); })();
+  return defaultServicePromise;
+}
+
+function forbidden(): never { throw new ReportError(403, "FORBIDDEN", "scope_forbidden", "Acesso não permitido."); }
