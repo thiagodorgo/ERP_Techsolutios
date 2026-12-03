@@ -419,6 +419,40 @@ export async function runHarnessDdl(
 }
 
 /**
+ * B-LEG-M01-09H — variante TRANSACIONAL de `runHarnessDdl` para corpos atômicos (DROP + replay + falha injetada).
+ * O drill da migração da apresentação precisa provar o rollback de TODO prefixo numa transação única: passar cada
+ * sentença ao `runHarnessDdl` commitaria o DROP no meio e quebraria a atomicidade. Aqui o arnês aplica o mesmo
+ * `SET LOCAL lock_timeout` (55P03 rápido em vez de fila de trava) e a mesma repetição em 55P03/40P01, mas retenta o
+ * corpo INTEIRO dentro de cada tentativa — o esgotamento lança, nunca vira skip.
+ */
+export async function runHarnessDdlTx<T>(
+  admin: HarnessDdlClient,
+  body: (tx: { $executeRawUnsafe(sql: string, ...values: unknown[]): Promise<number> }) => Promise<T>,
+  options?: { readonly maxTotalMs?: number },
+): Promise<T> {
+  const maxTotalMs = options?.maxTotalMs ?? HARNESS_DDL_MAX_TOTAL_MS;
+  const start = Date.now();
+  let attempts = 0;
+  for (;;) {
+    attempts += 1;
+    try {
+      return await admin.$transaction(async (tx) => {
+        await tx.$executeRawUnsafe(`SET LOCAL lock_timeout = '${HARNESS_DDL_LOCK_TIMEOUT_MS}ms'`);
+        return body(tx);
+      });
+    } catch (error) {
+      if (!isRetryableHarnessError(error)) throw error;
+    }
+    const backoffMs = Math.min(25 * attempts, 250);
+    const elapsed = Date.now() - start;
+    if (attempts >= HARNESS_DDL_MAX_ATTEMPTS || elapsed + backoffMs + HARNESS_DDL_LOCK_TIMEOUT_MS > maxTotalMs) {
+      throw new Error(`DDL do arnês não obteve a trava em ${attempts} tentativas (${elapsed} ms; teto ${maxTotalMs} ms): transação`);
+    }
+    await new Promise((resolve) => setTimeout(resolve, backoffMs));
+  }
+}
+
+/**
  * R-ARN-3 — o `DROP` do `finally`: um esgotamento falha o caso e PRESERVA o erro do corpo. Recebe o erro do corpo (ou
  * `undefined` se o corpo passou) e os `DROP`s, na ordem; nunca engole um erro (`.catch(() => undefined)` é proibido).
  */
