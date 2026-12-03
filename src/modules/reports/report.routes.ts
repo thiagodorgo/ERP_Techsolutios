@@ -1,0 +1,27 @@
+import { Router, type Response } from "express";
+
+import { createPersistentRbacContextMiddleware } from "../core-saas/middleware/persistent-rbac-context.middleware.js";
+import { requirePermission } from "../core-saas/middleware/rbac.middleware.js";
+import { tenantContextMiddleware } from "../core-saas/middleware/tenant-context.middleware.js";
+import type { Permission } from "../core-saas/permissions/catalog.js";
+import { handleAsyncRoute } from "../core-saas/routes/http.js";
+import { ReportController, type ReportServiceResolver } from "./report.controller.js";
+import type { ReportExportFile } from "./report.types.js";
+
+export const REPORT_PERMISSIONS = { read: "reports:read", money: "reports:money:read", export: "reports:export" } as const satisfies Record<string, Permission>;
+
+export function createReportRouter(resolveService?: ReportServiceResolver): Router {
+  const router = Router(); const controller = new ReportController(resolveService);
+  router.use(tenantContextMiddleware); router.use(createPersistentRbacContextMiddleware());
+  router.get("/reports/scopes", requirePermission(REPORT_PERMISSIONS.read), handleAsyncRoute(async (request, response) => sendJson(response, await controller.listScopes(request))));
+  router.get("/reports/financial-titles", requirePermission(REPORT_PERMISSIONS.read), requirePermission(REPORT_PERMISSIONS.money), handleAsyncRoute(async (request, response) => sendJson(response, await controller.listFinancialTitles(request))));
+  router.get("/reports/financial-titles/export", requirePermission(REPORT_PERMISSIONS.read), requirePermission(REPORT_PERMISSIONS.money), requirePermission(REPORT_PERMISSIONS.export), handleAsyncRoute(async (request, response) => sendExport(response, await controller.export(request))));
+  router.get("/reports/exports/:exportJobId", requirePermission(REPORT_PERMISSIONS.read), requirePermission(REPORT_PERMISSIONS.money), requirePermission(REPORT_PERMISSIONS.export), handleAsyncRoute(async (request, response) => sendExport(response, await controller.getExport(request))));
+  return router;
+}
+
+function sendJson(response: Response, result: { data: unknown }): void { response.status(200).json({ data: result.data }); }
+function sendExport(response: Response, result: { status: number; file?: ReportExportFile; jobId?: string }): void {
+  if (!result.file) { response.status(result.status).json({ data: { status: "queued", export_job_id: result.jobId } }); return; }
+  response.status(result.status).setHeader("Content-Type", result.file.contentType); response.setHeader("Content-Disposition", `attachment; filename="${result.file.fileName}"`); response.setHeader("Cache-Control", "private, no-store"); response.setHeader("X-Content-Type-Options", "nosniff"); response.send(result.file.body);
+}

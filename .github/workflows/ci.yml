@@ -112,11 +112,12 @@ jobs:
         run: npm run check
 
       - name: Tests
-        # B-LEG-M11-04 CI: inventory-write-paths-guard mantém o ts.Program real e abre
-        # programas de fixture em seguida. Com 1.082 raízes, o Linux alcança o teto V8
-        # padrão de 2 GiB antes das asserções (duas rodadas, SIGABRT/OOM); isolado, o
-        # mesmo guard executa 12/12. O heap maior preserva a suíte, a concorrência e os
-        # guards — nenhuma asserção, skip ou arquivo de teste é removido.
+        # B-LEG-M06-03: o guard global de escritores mantém um Program/TypeChecker memoizado para
+        # D1–D8; com 1087+ roots o heap padrão de 2 GiB aborta antes das fixtures. B-LEG-M11-04 CI:
+        # inventory-write-paths-guard mantém o ts.Program real e abre programas de fixture em seguida;
+        # com 1.082 raízes o Linux alcança o teto V8 padrão de 2 GiB antes das asserções (duas rodadas,
+        # SIGABRT/OOM). O heap maior (4096 >= 3072) preserva a suíte, a concorrência e os guards —
+        # nenhuma asserção, skip ou arquivo de teste é removido.
         env:
           NODE_OPTIONS: --max-old-space-size=4096
         run: npm test

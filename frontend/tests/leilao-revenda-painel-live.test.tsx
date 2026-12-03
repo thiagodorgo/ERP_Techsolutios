@@ -41,7 +41,9 @@ const permissions = [
   "impound:read",
   "impound:transition",
   "auction:appraise",
+  "auction:manage",
   "auction:reclaim",
+  "auction:record_result",
 ];
 const TENANT_ID = "org-revenda";
 const consoleErrors: string[] = [];
