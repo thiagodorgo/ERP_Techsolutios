@@ -1,0 +1,108 @@
+// B-LEG-M14-03P — repositório da promoção. A execução é INDIVISÍVEL (contrato da ação §5): criação do
+// processo, vínculo histórico e auditoria acontecem na MESMA transação tenant-scoped, sob lock nomeado
+// por aprovação — repetição não gera segundo processo, segundo vínculo nem segundo evento.
+import type { Prisma, PrismaClient } from "@prisma/client";
+
+import { acquireNamedLockExclusive } from "../../database/financial-period-lock.js";
+import { prisma } from "../../database/prisma.js";
+import { withTenantRls } from "../../database/rls.js";
+import { PrismaImpoundRepository } from "../impound/impound-prisma.repository.js";
+import type { CreateImpoundProcessInput } from "../impound/impound.types.js";
+import { LegacyArchivePromotionConflictError, PROMOTION_LINK_RELATION, PROMOTION_TARGET_ENTITY_TYPE } from "./legacy-archive-promotion.types.js";
+
+export type PromotionExecutionInput = {
+  readonly approvalId: string;
+  readonly actorUserId: string;
+  readonly historicalRecordId: string;
+  readonly importBatchId: string | null;
+  // Data efetiva APROVADA (= decided_at da aprovação). Grava-se na auditoria; nenhum efeito retroativo.
+  readonly effectiveFrom: Date;
+  readonly processInput: CreateImpoundProcessInput;
+  readonly metadata: Prisma.InputJsonObject;
+};
+
+export type PromotionExecutionResult = { readonly processId: string; readonly reused: boolean };
+
+export interface LegacyArchivePromotionRepository {
+  executePromotion(tenantId: string, input: PromotionExecutionInput): Promise<PromotionExecutionResult>;
+  recordPromotionOutcome(tenantId: string, input: { approvalId?: string; actorUserId: string; outcome: "denied" | "expired" | "failed"; metadata: Prisma.InputJsonObject }): Promise<void>;
+}
+
+export class PrismaLegacyArchivePromotionRepository implements LegacyArchivePromotionRepository {
+  constructor(private readonly client: PrismaClient = prisma) {}
+
+  executePromotion(tenantId: string, input: PromotionExecutionInput): Promise<PromotionExecutionResult> {
+    return withTenantRls(this.client, tenantId, async (tx) => {
+      await acquireNamedLockExclusive(tx, `legacy_archive_promotion:${input.approvalId}`);
+      const existingLink = await tx.historicalLink.findFirst({
+        where: {
+          tenant_id: tenantId,
+          historical_record_id: input.historicalRecordId,
+          target_entity_type: PROMOTION_TARGET_ENTITY_TYPE,
+          relation: PROMOTION_LINK_RELATION,
+        },
+        select: { target_entity_id: true },
+      });
+      if (existingLink) {
+        const prior = await tx.auditLog.findFirst({
+          where: {
+            tenant_id: tenantId,
+            action: "legacy_archive.promotion.completed",
+            entity: "legacy_archive_promotion",
+            metadata: { path: ["historical_record_id"], equals: input.historicalRecordId },
+          },
+          select: { entity_id: true },
+        });
+        // Repetição do MESMO pedido devolve o MESMO processo (idempotência por organização, registro
+        // histórico e aprovação). Outro pedido sobre o mesmo registro é CONFLITO explícito — nunca
+        // uma cópia silenciosa.
+        if (prior?.entity_id === input.approvalId) {
+          return { processId: existingLink.target_entity_id, reused: true };
+        }
+        throw new LegacyArchivePromotionConflictError();
+      }
+      // O processo nasce pelo MESMO criador do domínio vivo (regime do perfil, evento de abertura e
+      // cadeia de custódia na mesma tx) — a promoção não reimplementa o lançamento de processo.
+      const process = await new PrismaImpoundRepository(tx).createProcess(input.processInput);
+      await tx.historicalLink.create({
+        data: {
+          tenant_id: tenantId,
+          historical_record_id: input.historicalRecordId,
+          target_entity_type: PROMOTION_TARGET_ENTITY_TYPE,
+          target_entity_id: process.id,
+          relation: PROMOTION_LINK_RELATION,
+          match_confidence: "exact",
+          import_batch_id: input.importBatchId,
+          created_by: input.actorUserId,
+          updated_by: input.actorUserId,
+        },
+      });
+      await tx.auditLog.create({
+        data: {
+          tenant_id: tenantId,
+          actor_user_id: input.actorUserId,
+          action: "legacy_archive.promotion.completed",
+          entity: "legacy_archive_promotion",
+          entity_id: input.approvalId,
+          metadata: { ...input.metadata, target_entity_id: process.id, result: "completed" },
+        },
+      });
+      return { processId: process.id, reused: false };
+    });
+  }
+
+  recordPromotionOutcome(tenantId: string, input: { approvalId?: string; actorUserId: string; outcome: "denied" | "expired" | "failed"; metadata: Prisma.InputJsonObject }): Promise<void> {
+    return withTenantRls(this.client, tenantId, async (tx) => {
+      await tx.auditLog.create({
+        data: {
+          tenant_id: tenantId,
+          actor_user_id: input.actorUserId,
+          action: `legacy_archive.promotion.${input.outcome}`,
+          entity: "legacy_archive_promotion",
+          entity_id: input.approvalId ?? null,
+          metadata: input.metadata,
+        },
+      });
+    });
+  }
+}

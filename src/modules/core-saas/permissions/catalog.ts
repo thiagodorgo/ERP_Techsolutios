@@ -40,6 +40,10 @@ export const PERMISSION_CATALOG = [
   "legacy_archive:read",
   "legacy_archive:read_financial",
   "legacy_archive:export",
+  // B-LEG-M14-03P — promoção auditada de registro histórico a trabalho vivo (pergunta 12 do M14,
+  // decidida na recomendação): OUTRO administrador da organização aprova; por herança do catálogo,
+  // recebem tenant_admin e os dois papéis de plataforma (o serviço recusa identidade de plataforma).
+  "legacy_archive:promote",
   "legacy_archive:read_yard",
   "legacy_archive:read_people",
   "legacy_archive:read_access_log",

@@ -1,0 +1,151 @@
+// B-LEG-M14-03P — rotas HTTP da promoção auditada. Prova que o gate exige SIMULTANEAMENTE a chave do
+// módulo (`legacy_archive:read`), a chave da ação (`legacy_archive:promote`) e a chave da tela
+// (`legacy_archive:read_yard`), que o pedido é ato de NÚCLEO (não depende do módulo comercial de
+// aprovações), que a execução devolve o processo novo com a data efetiva aprovada, e que a resposta
+// pública não carrega dado interno nem pessoal (allowlist do §B2 item 8).
+import assert from "node:assert/strict";
+import type { Server } from "node:http";
+import type { AddressInfo } from "node:net";
+import test from "node:test";
+
+import { CoreSaasRegistry } from "../src/modules/core-saas/services/core-saas.service.js";
+import { MemoryCoreSaasAdapter } from "../src/modules/core-saas/services/memory-core-saas.adapter.js";
+import { InMemoryCoreSaasStore } from "../src/modules/core-saas/store/core-saas.store.js";
+import { LegacyArchivePromotionService } from "../src/modules/legacy-archive/legacy-archive-promotion.service.js";
+import { LegacyArchiveService } from "../src/modules/legacy-archive/legacy-archive.service.js";
+import {
+  FakeLegacyArchivePromotionRepository,
+  PROMOTION_PLATE,
+  PROMOTION_RECORD_ID,
+  promotableRecord,
+  promotionHttpBody,
+} from "./legacy-archive-promotion-test-support.js";
+import { FakeLegacyArchiveRepository, memoryApprovalService } from "./legacy-archive-test-support.js";
+
+const ALL_KEYS = "legacy_archive:read,legacy_archive:read_yard,legacy_archive:promote";
+
+test("B-LEG-M14-03P R1: gate triplo, pedido núcleo, execução idempotente e resposta allowlist", async () => {
+  process.env.LOG_LEVEL = "silent";
+  process.env.CORE_SAAS_PERSISTENCE = "memory";
+  const [{ createApp }, approvalModule] = await Promise.all([
+    import("../src/app.js"),
+    import("../src/modules/work-orders/approval.service.js"),
+  ]);
+  approvalModule.resetApprovalRuntimeForTests();
+  const core = new CoreSaasRegistry(new InMemoryCoreSaasStore());
+  const tenant = core.createTenant({ name: "Organização sintética", modules: [] });
+  const requester = core.createUser({ tenantId: tenant.id, name: "Administrador solicitante", email: "solicitante@example.invalid", roles: ["tenant_admin"] });
+  const approver = core.createUser({ tenantId: tenant.id, name: "Outro administrador", email: "aprovador@example.invalid", roles: ["tenant_admin"] });
+
+  const read = new FakeLegacyArchiveRepository();
+  read.records = [promotableRecord({ tenant_id: tenant.id })];
+  const promotion = new FakeLegacyArchivePromotionRepository();
+  const approvals = memoryApprovalService();
+  const promotionService = new LegacyArchivePromotionService(read, promotion, async () => approvals);
+  const archiveService = new LegacyArchiveService(read, async () => approvals);
+
+  const app = createApp(new MemoryCoreSaasAdapter(core), {
+    resolveLegacyArchiveService: async () => archiveService,
+    resolveLegacyArchivePromotionService: async () => promotionService,
+  });
+  const server = app.listen(0);
+  const baseUrl = await baseUrlOf(server);
+  const adminHeaders = {
+    "x-tenant-id": tenant.id,
+    "x-user-id": requester.id,
+    "x-role": "tenant_admin",
+    "x-permissions": ALL_KEYS,
+    "content-type": "application/json",
+  };
+  try {
+    const body = promotionHttpBody();
+    const post = (path: string, payload: unknown, headers: Record<string, string> = adminHeaders) =>
+      fetch(`${baseUrl}${path}`, { method: "POST", headers, body: JSON.stringify(payload) });
+
+    // (a) o gate é triplo: tirar QUALQUER uma das três chaves fecha a rota.
+    for (const permissions of ["legacy_archive:read,legacy_archive:read_yard", "legacy_archive:read,legacy_archive:promote", "legacy_archive:read_yard,legacy_archive:promote"]) {
+      const response = await post("/api/v1/approvals/legacy-archive-promotions", body, { ...adminHeaders, "x-permissions": permissions });
+      assert.equal(response.status, 403, `faltando chave (${permissions}) a rota fecha`);
+    }
+    // Papel de gestão sem a chave da promoção não promove, mesmo vendo a tela.
+    const manager = await post("/api/v1/approvals/legacy-archive-promotions", body, {
+      ...adminHeaders,
+      "x-role": "manager",
+      "x-permissions": "legacy_archive:read,legacy_archive:read_yard,legacy_archive:export",
+    });
+    assert.equal(manager.status, 403);
+
+    // (b) tela errada é recusada pelo GATE (403) antes de qualquer validação de corpo; corpo inválido
+    //     na tela certa responde o 400 do contrato do arquivo (nunca 500).
+    const wrongScreen = await post("/api/v1/approvals/legacy-archive-promotions", { ...body, screen: "people" });
+    assert.equal(wrongScreen.status, 403, "a promoção só nasce na tela de veículos e pátio");
+    const invalid = await post("/api/v1/approvals/legacy-archive-promotions", { ...body, motivo: "   " });
+    assert.equal(invalid.status, 400);
+    assert.equal(((await invalid.json()) as { error: { code: string } }).error.code, "LEGACY_ARCHIVE_PROMOTION_INVALID");
+
+    // (c) pedido com as três chaves → 201 NÚCLEO (a organização não contratou o módulo de aprovações).
+    const requested = await post("/api/v1/approvals/legacy-archive-promotions", body);
+    assert.equal(requested.status, 201);
+    const requestedBody = (await requested.json()) as { data: { approval: { id: string; entity_type: string; status: string }; historical_record_id: string } };
+    assert.equal(requestedBody.data.approval.entity_type, "legacy_archive_promotion");
+    assert.equal(requestedBody.data.approval.status, "pending_approval");
+    assert.equal(requestedBody.data.historical_record_id, PROMOTION_RECORD_ID);
+    const approvalId = requestedBody.data.approval.id;
+
+    // (d) executar ANTES da decisão → 403 (a aprovação não carrega poder antigo).
+    const beforeDecision = await post(`/api/v1/legacy-archive/records/${PROMOTION_RECORD_ID}/promotions`, { ...body, approval_id: approvalId });
+    assert.equal(beforeDecision.status, 403, await beforeDecision.text());
+
+    // (e) OUTRO administrador decide pela fila durável.
+    const decided = await approvals.approve(
+      { tenantId: tenant.id, userId: approver.id, roles: ["tenant_admin"], permissions: [] },
+      approvalId,
+      { note: "Registro reconhecido como veículo em custódia" },
+    );
+    read.approval = {
+      id: decided.id,
+      entity_type: decided.entityType,
+      entity_id: decided.entityId,
+      status: decided.status,
+      requested_by_user_id: decided.requestedByUserId,
+      decided_by_user_id: decided.decidedByUserId ?? null,
+      decided_at: decided.decidedAt ?? null,
+    };
+
+    // (f) execução → 201 com o processo novo e a data efetiva aprovada.
+    const executed = await post(`/api/v1/legacy-archive/records/${PROMOTION_RECORD_ID}/promotions`, { ...body, approval_id: approvalId });
+    assert.equal(executed.status, 201);
+    const executedBody = (await executed.json()) as { data: { process_id: string; historical_record_id: string; effective_from: string; reused: boolean } };
+    assert.equal(executedBody.data.historical_record_id, PROMOTION_RECORD_ID);
+    assert.equal(executedBody.data.reused, false);
+    assert.equal(executedBody.data.effective_from, decided.decidedAt?.toISOString());
+    assert.match(executedBody.data.process_id, /^[0-9a-f-]{36}$/);
+
+    // (g) a repetição do MESMO pedido devolve o MESMO processo com 200.
+    const replay = await post(`/api/v1/legacy-archive/records/${PROMOTION_RECORD_ID}/promotions`, { ...body, approval_id: approvalId });
+    assert.equal(replay.status, 200);
+    const replayBody = (await replay.json()) as { data: { process_id: string; reused: boolean } };
+    assert.equal(replayBody.data.reused, true);
+    assert.equal(replayBody.data.process_id, executedBody.data.process_id);
+
+    // (h) allowlist da resposta pública: nenhum identificador interno, caminho de storage ou dado pessoal.
+    for (const serialized of [JSON.stringify(requestedBody), JSON.stringify(executedBody), JSON.stringify(replayBody)]) {
+      for (const forbidden of ["tenant_id", "source_key", "content_ref", "storage_key", "base64", "token", "v_placa", PROMOTION_PLATE]) {
+        assert.equal(serialized.includes(forbidden), false, `${forbidden} não pode aparecer na resposta`);
+      }
+    }
+    assert.equal(promotion.executions.length, 2, "só as duas execuções chegaram ao repositório");
+  } finally {
+    await close(server);
+    approvalModule.resetApprovalRuntimeForTests();
+  }
+});
+
+async function baseUrlOf(server: Server): Promise<string> {
+  await new Promise<void>((resolve) => server.once("listening", resolve));
+  return `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+}
+
+async function close(server: Server): Promise<void> {
+  await new Promise<void>((resolve, reject) => server.close((error) => (error ? reject(error) : resolve())));
+}

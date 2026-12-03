@@ -5,6 +5,8 @@ export const APPROVAL_ENTITY_TYPES = [
   "checklist_run",
   "evidence",
   "legacy_archive_export",
+  // B-LEG-M14-03P — promoção auditada de registro histórico a trabalho vivo (outro administrador decide).
+  "legacy_archive_promotion",
 ] as const;
 
 export const APPROVAL_STATUSES = [

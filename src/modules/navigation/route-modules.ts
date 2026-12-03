@@ -152,6 +152,8 @@ export const ROUTE_MODULE_OVERRIDES: readonly RouteOverride[] = [
   // B-LEG-M14-03 — o arquivo é NÚCLEO; seu pedido de aprovação não pode depender da contratação
   // comercial do módulo geral de aprovações.
   { method: "POST", pattern: "/approvals/legacy-archive-exports", nucleo: true },
+  // B-LEG-M14-03P — mesma regra do pedido de exportação: a promoção do arquivo é ato de NÚCLEO.
+  { method: "POST", pattern: "/approvals/legacy-archive-promotions", nucleo: true },
   { pattern: "/operations/work-orders-timeseries", nucleo: true },
   // B-LEG-M13-01 — o catálogo de escopos é infraestrutura comum; o relatório financeiro e seus arquivos dependem
   // do módulo Financeiro. Padrões específicos evitam classificar futuros relatórios operacionais como financeiros.

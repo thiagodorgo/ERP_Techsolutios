@@ -114,10 +114,14 @@ export class ApprovalService {
   ): Promise<OperationalApproval> {
     const current = await this.get(actor, input.approvalId);
 
-    // B-LEG-M14-03 — exportação do arquivo exige OUTRO administrador da organização. A rota genérica
-    // não pode transformar `work_orders:approve` de manager em poder para retirar o arquivo.
-    if (current.entityType === "legacy_archive_export" && !actor.roles.includes("tenant_admin")) {
-      throw new ApprovalError(403, "FORBIDDEN", "tenant_admin_required", "Apenas outro administrador da organização pode decidir esta exportação.");
+    // B-LEG-M14-03 / B-LEG-M14-03P — exportação e promoção do arquivo exigem OUTRO administrador da
+    // organização. A rota genérica não pode transformar `work_orders:approve` de manager em poder para
+    // retirar o arquivo nem para reabri-lo como trabalho vivo (decisão 12 do M14: outro administrador aprova).
+    if (
+      (current.entityType === "legacy_archive_export" || current.entityType === "legacy_archive_promotion") &&
+      !actor.roles.includes("tenant_admin")
+    ) {
+      throw new ApprovalError(403, "FORBIDDEN", "tenant_admin_required", "Apenas outro administrador da organização pode decidir esta solicitação do arquivo.");
     }
 
     // B-O6R-07a (Ω6R-SEC-002, §3.2) — SEGREGAÇÃO DE FUNÇÃO: quem PEDIU não decide. Vale para approve E
