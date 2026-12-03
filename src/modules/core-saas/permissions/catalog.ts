@@ -350,6 +350,19 @@ export const PERMISSION_CATALOG = [
   "parties:create",
   "parties:update",
   "parties:merge",
+  // B-LEG-M09-01 — fundação de remoção e prestadores: unidade da autoridade, veículo/reboque de
+  // prestador e motorista terceirizado. As chaves nascem com a fundação (precedente parties:* do
+  // M08-01); os guards de tela entram nos blocos 02/03/06. Distribuição: admins (catálogo integral /
+  // filtro não-platform) + perfis legados no mapa abaixo.
+  "authority_units:read",
+  "authority_units:create",
+  "authority_units:update",
+  "provider_vehicles:read",
+  "provider_vehicles:create",
+  "provider_vehicles:update",
+  "tow_drivers:read",
+  "tow_drivers:create",
+  "tow_drivers:update",
   ...LEGACY_ACCESS_PERMISSION_KEYS,
 ] as const;
 
@@ -540,12 +553,61 @@ const PARTY_PERMISSIONS_BY_LEGACY_ROLE = {
   ],
 } as const satisfies Partial<Record<LegacyAccessRole, readonly Permission[]>>;
 
+// B-LEG-M09-01 — fundação de remoção: leitura para consulta/operação; gestão de reboque e motorista
+// para supervisor e gestores; o complemento "Veículos autorizados a transportar" ganha o cadastro
+// de veículo do prestador (paridade com a tela antiga). Provisionamento de autoridade continua SoD
+// dos gestores (authority_credentials:manage segue só admins).
+const M09_FOUNDATION_PERMISSIONS_BY_LEGACY_ROLE = {
+  legacy_consultation: ["authority_units:read", "provider_vehicles:read", "tow_drivers:read"],
+  legacy_management_consultation: ["authority_units:read", "provider_vehicles:read", "tow_drivers:read"],
+  legacy_yard_operator: ["authority_units:read", "provider_vehicles:read", "tow_drivers:read"],
+  legacy_release_operator: ["authority_units:read", "provider_vehicles:read", "tow_drivers:read"],
+  legacy_yard_supervisor: [
+    "authority_units:read",
+    "provider_vehicles:read",
+    "provider_vehicles:create",
+    "provider_vehicles:update",
+    "tow_drivers:read",
+    "tow_drivers:create",
+    "tow_drivers:update",
+  ],
+  legacy_unit_manager: [
+    "authority_units:read",
+    "authority_units:create",
+    "authority_units:update",
+    "provider_vehicles:read",
+    "provider_vehicles:create",
+    "provider_vehicles:update",
+    "tow_drivers:read",
+    "tow_drivers:create",
+    "tow_drivers:update",
+  ],
+  legacy_unit_authority_manager: [
+    "authority_units:read",
+    "authority_units:create",
+    "authority_units:update",
+    "provider_vehicles:read",
+    "provider_vehicles:create",
+    "provider_vehicles:update",
+    "tow_drivers:read",
+    "tow_drivers:create",
+    "tow_drivers:update",
+  ],
+  legacy_finance: ["provider_vehicles:read", "tow_drivers:read"],
+  legacy_complement_transport_authorizations: [
+    "provider_vehicles:read",
+    "provider_vehicles:create",
+    "provider_vehicles:update",
+  ],
+} as const satisfies Partial<Record<LegacyAccessRole, readonly Permission[]>>;
+
 const legacyAccessRolePermissions = Object.fromEntries(
   LEGACY_ACCESS_ROLE_KEYS.map((role) => [
     role,
     [
       ...LEGACY_ACCESS_ROLE_PERMISSIONS[role],
       ...(PARTY_PERMISSIONS_BY_LEGACY_ROLE[role as keyof typeof PARTY_PERMISSIONS_BY_LEGACY_ROLE] ?? []),
+      ...(M09_FOUNDATION_PERMISSIONS_BY_LEGACY_ROLE[role as keyof typeof M09_FOUNDATION_PERMISSIONS_BY_LEGACY_ROLE] ?? []),
     ],
   ]),
 ) as unknown as Record<LegacyAccessRole, readonly Permission[]>;
