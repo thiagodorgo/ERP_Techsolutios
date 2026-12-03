@@ -53,6 +53,8 @@ export const NUCLEO_API: readonly string[] = [
   "geo",
   "webhooks",
   "legacy-archive",
+  "faq",
+  "reference-documents",
   "legacy-import",
 ];
 
