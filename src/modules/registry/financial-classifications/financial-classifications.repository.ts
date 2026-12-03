@@ -9,15 +9,19 @@ import type {
   ListCostCenterResult,
   ListFinancialCategoryInput,
   ListFinancialCategoryResult,
+  ProvisionCostCenterInput,
   UpdateCostCenterInput,
   UpdateFinancialCategoryInput,
 } from "./financial-classifications.types.js";
-import { FinancialClassificationError } from "./financial-classifications.types.js";
+import { FinancialClassificationError, assertProtectedCostCenterEditable } from "./financial-classifications.types.js";
 
 export interface CostCenterRepository {
   create(input: CreateCostCenterInput): Promise<CostCenter>;
   list(input: ListCostCenterInput): Promise<ListCostCenterResult>;
   findById(tenantId: string, costCenterId: string): Promise<CostCenter | undefined>;
+  findBySystemKey(tenantId: string, systemKey: string): Promise<CostCenter | undefined>;
+  findByName(tenantId: string, name: string): Promise<CostCenter | undefined>;
+  provision(input: ProvisionCostCenterInput): Promise<CostCenter>;
   update(input: UpdateCostCenterInput): Promise<CostCenter | undefined>;
   reset?(): void;
 }
@@ -56,9 +60,38 @@ export class InMemoryCostCenterRepository implements CostCenterRepository {
     return item?.tenantId === tenantId ? item : undefined;
   }
 
+  async findBySystemKey(tenantId: string, systemKey: string): Promise<CostCenter | undefined> {
+    return [...this.costCenters.values()].find((item) => item.tenantId === tenantId && item.systemKey === systemKey);
+  }
+
+  async findByName(tenantId: string, name: string): Promise<CostCenter | undefined> {
+    return [...this.costCenters.values()].find((item) => item.tenantId === tenantId && item.name === name);
+  }
+
+  async provision(input: ProvisionCostCenterInput): Promise<CostCenter> {
+    if (this.hasName(input.tenantId, input.name)) {
+      throw new FinancialClassificationError(409, "COST_CENTER_CONFLICT", "duplicate_name", "A cost center with this name already exists.");
+    }
+    const now = new Date();
+    const item: CostCenter = {
+      tenantId: input.tenantId,
+      name: input.name,
+      systemKey: input.systemKey,
+      isActive: true,
+      createdBy: input.createdBy,
+      updatedBy: input.createdBy,
+      id: randomUUID(),
+      createdAt: now,
+      updatedAt: now,
+    };
+    this.costCenters.set(item.id, item);
+    return item;
+  }
+
   async update(input: UpdateCostCenterInput): Promise<CostCenter | undefined> {
     const current = await this.findById(input.tenantId, input.costCenterId);
     if (!current) return undefined;
+    assertProtectedCostCenterEditable(current, input);
     if (input.name !== undefined && input.name !== current.name && this.hasName(input.tenantId, input.name)) {
       throw new FinancialClassificationError(409, "COST_CENTER_CONFLICT", "duplicate_name", "A cost center with this name already exists.");
     }

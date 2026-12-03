@@ -2613,6 +2613,7 @@ model CostCenter {
   id          String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
   tenant_id   String   @db.Uuid
   name        String
+  system_key  String?
   description String?
   is_active   Boolean  @default(true)
   created_by  String?  @db.Uuid
@@ -2624,6 +2625,7 @@ model CostCenter {
 
   @@unique([tenant_id, id])
   @@unique([tenant_id, name])
+  @@unique([tenant_id, system_key])
   @@index([tenant_id, is_active])
   @@index([tenant_id, created_at])
   @@map("cost_centers")

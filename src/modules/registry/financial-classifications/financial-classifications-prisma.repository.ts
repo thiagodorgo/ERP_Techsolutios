@@ -11,10 +11,11 @@ import type {
   ListCostCenterResult,
   ListFinancialCategoryInput,
   ListFinancialCategoryResult,
+  ProvisionCostCenterInput,
   UpdateCostCenterInput,
   UpdateFinancialCategoryInput,
 } from "./financial-classifications.types.js";
-import { FinancialClassificationError } from "./financial-classifications.types.js";
+import { FinancialClassificationError, assertProtectedCostCenterEditable } from "./financial-classifications.types.js";
 import { duplicateCategoryError, type CostCenterRepository, type FinancialCategoryRepository } from "./financial-classifications.repository.js";
 
 type PrismaExecutor = PrismaClient | Prisma.TransactionClient;
@@ -57,8 +58,42 @@ export class PrismaCostCenterRepository implements CostCenterRepository {
     return record ? mapCostCenterRecord(record) : undefined;
   }
 
+  async findBySystemKey(tenantId: string, systemKey: string): Promise<CostCenter | undefined> {
+    const record = await this.client.costCenter.findFirst({ where: { tenant_id: tenantId, system_key: systemKey } });
+    return record ? mapCostCenterRecord(record) : undefined;
+  }
+
+  async findByName(tenantId: string, name: string): Promise<CostCenter | undefined> {
+    const record = await this.client.costCenter.findFirst({ where: { tenant_id: tenantId, name } });
+    return record ? mapCostCenterRecord(record) : undefined;
+  }
+
+  async provision(input: ProvisionCostCenterInput): Promise<CostCenter> {
+    try {
+      const record = await this.client.costCenter.create({
+        data: {
+          tenant_id: input.tenantId,
+          name: input.name,
+          system_key: input.systemKey,
+          is_active: true,
+          created_by: input.createdBy,
+          updated_by: input.createdBy,
+        },
+      });
+      return mapCostCenterRecord(record);
+    } catch (error) {
+      if (isUniqueViolation(error)) {
+        throw new FinancialClassificationError(409, "COST_CENTER_CONFLICT", "duplicate_name", "A cost center with this name already exists.");
+      }
+      throw error;
+    }
+  }
+
   async update(input: UpdateCostCenterInput): Promise<CostCenter | undefined> {
     try {
+      const currentRecord = await this.client.costCenter.findFirst({ where: { tenant_id: input.tenantId, id: input.costCenterId } });
+      if (!currentRecord) return undefined;
+      assertProtectedCostCenterEditable(mapCostCenterRecord(currentRecord), input);
       const updated = await this.client.costCenter.updateManyAndReturn({
         where: { tenant_id: input.tenantId, id: input.costCenterId },
         data: compactRecord({
@@ -149,6 +184,15 @@ export class RlsCostCenterRepository implements CostCenterRepository {
   findById(tenantId: string, costCenterId: string): Promise<CostCenter | undefined> {
     return withTenantRls(this.prismaClient, tenantId, (tx) => new PrismaCostCenterRepository(tx).findById(tenantId, costCenterId));
   }
+  findBySystemKey(tenantId: string, systemKey: string): Promise<CostCenter | undefined> {
+    return withTenantRls(this.prismaClient, tenantId, (tx) => new PrismaCostCenterRepository(tx).findBySystemKey(tenantId, systemKey));
+  }
+  findByName(tenantId: string, name: string): Promise<CostCenter | undefined> {
+    return withTenantRls(this.prismaClient, tenantId, (tx) => new PrismaCostCenterRepository(tx).findByName(tenantId, name));
+  }
+  provision(input: ProvisionCostCenterInput): Promise<CostCenter> {
+    return withTenantRls(this.prismaClient, input.tenantId, (tx) => new PrismaCostCenterRepository(tx).provision(input));
+  }
   update(input: UpdateCostCenterInput): Promise<CostCenter | undefined> {
     return withTenantRls(this.prismaClient, input.tenantId, (tx) => new PrismaCostCenterRepository(tx).update(input));
   }
@@ -209,6 +253,7 @@ function mapCostCenterRecord(record: {
   readonly id: string;
   readonly tenant_id: string;
   readonly name: string;
+  readonly system_key: string | null;
   readonly description: string | null;
   readonly is_active: boolean;
   readonly created_by: string | null;
@@ -220,6 +265,7 @@ function mapCostCenterRecord(record: {
     id: record.id,
     tenantId: record.tenant_id,
     name: record.name,
+    systemKey: record.system_key ?? undefined,
     description: record.description ?? undefined,
     isActive: record.is_active,
     createdBy: record.created_by ?? undefined,

@@ -18,7 +18,7 @@ import type {
   UpdateCostCenterInput,
   UpdateFinancialCategoryInput,
 } from "./financial-classifications.types.js";
-import { FinancialClassificationError } from "./financial-classifications.types.js";
+import { DEFAULT_COST_CENTER_NAME, DEFAULT_COST_CENTER_SYSTEM_KEY, FinancialClassificationError, assertProtectedCostCenterEditable } from "./financial-classifications.types.js";
 import {
   parseKind,
   parseLimit,
@@ -72,19 +72,37 @@ export class FinancialClassificationService {
   }
 
   async updateCostCenter(actor: FinancialClassificationActorContext, costCenterId: string, body: RawRecord): Promise<CostCenter> {
+    const parsedId = parseRequiredUuid(costCenterId, "costCenterId");
+    const current = await this.costCenters.findById(actor.tenantId, parsedId);
+    if (!current) {
+      throw new FinancialClassificationError(404, "COST_CENTER_NOT_FOUND", "not_found", "Cost center was not found.");
+    }
     const input: UpdateCostCenterInput = {
       tenantId: actor.tenantId,
-      costCenterId: parseRequiredUuid(costCenterId, "costCenterId"),
+      costCenterId: parsedId,
       name: body.name === undefined ? undefined : parseName(body.name),
       description: parseOptionalDescription(body.description),
       isActive: readOptionalBoolean(body.is_active ?? body.isActive),
       updatedBy: actor.userId,
     };
+    // B-LEG-M04-01 (A-03) — o padrão protegido (systemKey) não aceita renomear/descrever/inativar.
+    assertProtectedCostCenterEditable(current, input);
+    if (current.systemKey !== undefined) return current;
     const updated = await this.costCenters.update(input);
     if (!updated) {
       throw new FinancialClassificationError(404, "COST_CENTER_NOT_FOUND", "not_found", "Cost center was not found.");
     }
     return updated;
+  }
+
+  // B-LEG-M04-01 (A-03) — provisionamento idempotente do padrão protegido "Administrativo".
+  // Idempotente: repetir devolve o MESMO registro. Colisão com cadastro comum preexistente de mesmo
+  // nome NÃO promove pelo nome: o padrão nasce como "Administrativo.2" (e ".3" se ".2" existir…).
+  async provisionDefaultCostCenter(tenantId: string, actorUserId?: string): Promise<CostCenter> {
+    const existing = await this.costCenters.findBySystemKey(tenantId, DEFAULT_COST_CENTER_SYSTEM_KEY);
+    if (existing) return existing;
+    const name = await this.resolveDefaultCostCenterName(tenantId);
+    return this.costCenters.provision({ tenantId, name, systemKey: DEFAULT_COST_CENTER_SYSTEM_KEY, createdBy: actorUserId });
   }
 
   async listCategories(actor: FinancialClassificationActorContext, query: RawRecord): Promise<ListFinancialCategoryResult> {
@@ -136,6 +154,17 @@ export class FinancialClassificationService {
       throw new FinancialClassificationError(404, "FINANCIAL_CATEGORY_NOT_FOUND", "not_found", "Financial category was not found.");
     }
     return updated;
+  }
+
+  private async resolveDefaultCostCenterName(tenantId: string): Promise<string> {
+    if (!(await this.costCenters.findByName(tenantId, DEFAULT_COST_CENTER_NAME))) {
+      return DEFAULT_COST_CENTER_NAME;
+    }
+    let suffix = 2;
+    while (await this.costCenters.findByName(tenantId, `${DEFAULT_COST_CENTER_NAME}.${suffix}`)) {
+      suffix += 1;
+    }
+    return `${DEFAULT_COST_CENTER_NAME}.${suffix}`;
   }
 }
 
