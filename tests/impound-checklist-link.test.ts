@@ -390,6 +390,18 @@ test("HTTP: POST /impound-processes/:id/link-checklist-run exige impound:update 
   });
 });
 
+test("HTTP: vistoria de pátio exige impound:inspect E checklist_runs:create", async () => {
+  await withApi(async ({ baseUrl, tenantId }) => {
+    const path = `/api/v1/impound-processes/${randomUUID()}/checklist-runs`;
+    const denied = await post(baseUrl, path, headers(tenantId, "finance"), { phase: "entry" });
+    assert.equal(denied.status, 403);
+    assert.equal(denied.body.error.reason, "permission_required");
+
+    const field = await post(baseUrl, path, headers(tenantId, "field_technician"), { phase: "entry" });
+    assert.equal(field.status, 404, "técnico passa os dois gates e alcança a consulta do processo");
+  });
+});
+
 test("HTTP: GET /impound-processes/:id/checklist-runs exige impound:read E checklist_runs:read (field_dispatcher só tem a 1ª) -> 403", async () => {
   await withApi(async ({ baseUrl, tenantId }) => {
     // A guarda DUPLA (impound:read + checklist_runs:read) segue barrando quem tem só a 1ª. field_dispatcher é
