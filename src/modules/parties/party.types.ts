@@ -6,7 +6,10 @@ export type PartyContact = { readonly id: string; readonly kind: "ADDRESS" | "PH
 export type Party = { readonly id: string; readonly tenantId: string; readonly kind: "PERSON" | "COMPANY"; readonly displayName: string; readonly tradeName?: string; readonly documentType: "CPF" | "CNPJ" | "FOREIGN" | "NONE"; readonly documentKey?: string; readonly documentCountry?: string; readonly identityConfidence: "CONFIRMED" | "PROVISIONAL"; readonly isActive: boolean; readonly documents: readonly PartyDocument[]; readonly contacts: readonly PartyContact[]; readonly kinds: readonly string[]; readonly createdBy?: string; readonly updatedBy?: string; readonly createdAt: Date; readonly updatedAt: Date };
 export type CreatePartyInput = Omit<Party, "id" | "documents" | "contacts" | "kinds" | "createdAt" | "updatedAt"> & { readonly documents: readonly Omit<PartyDocument, "id">[]; readonly contacts: readonly Omit<PartyContact, "id" | "validFrom" | "validTo" | "isCurrent">[]; readonly kinds: readonly string[] };
 export type UpdatePartyInput = { readonly tenantId: string; readonly partyId: string; readonly displayName?: string; readonly tradeName?: string; readonly isActive?: boolean; readonly contacts?: readonly Omit<PartyContact, "id" | "validFrom" | "validTo" | "isCurrent">[]; readonly updatedBy: string };
-export type ListPartiesInput = { readonly tenantId: string; readonly documentKey?: string; readonly search?: string };
+export type ListPartiesInput = { readonly tenantId: string; readonly documentKey?: string; readonly search?: string; readonly kind?: string };
+export type LegalPartyTarget =
+  | { readonly type: "ORGANIZATION" }
+  | { readonly type: "BRANCH" | "YARD"; readonly id: string };
 export type PartyDataAccess = { readonly id: string; readonly tenantId: string; readonly partyId: string; readonly actorId: string; readonly fieldClass: string; readonly purpose: string; readonly accessedAt: Date };
 
 export class PartyError extends Error {

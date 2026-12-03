@@ -350,6 +350,11 @@ export const PERMISSION_CATALOG = [
   "parties:create",
   "parties:update",
   "parties:merge",
+  // B-LEG-M08-07 — dados do emitente e conta de remessa sao administracao da organizacao;
+  // o cadastro de transportadores autorizados tambem atende o complemento legado especifico.
+  "organization_legal:manage",
+  "parties:bank_account_manage",
+  "parties:screen_authorized_transporters",
   ...LEGACY_ACCESS_PERMISSION_KEYS,
 ] as const;
 
@@ -537,6 +542,9 @@ const PARTY_PERMISSIONS_BY_LEGACY_ROLE = {
     "parties:read",
     "parties:read_personal",
     "parties:update",
+  ],
+  legacy_complement_transport_authorizations: [
+    "parties:screen_authorized_transporters",
   ],
 } as const satisfies Partial<Record<LegacyAccessRole, readonly Permission[]>>;
 

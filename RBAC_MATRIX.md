@@ -92,6 +92,11 @@ Baseline authorization matrix for the ERP Techsolutions multi-tenant SaaS ERP. T
 - `reports:export`: tenant_admin, manager e finance; toda exportação registra usuário, filtros allowlisted, formato e quantidade.
 - Os filtros de filial, pátio e autoridade são reduzidos no servidor ao `UserAccessScope` do ator. Recurso fora do escopo recebe 403 sem consulta cross-tenant.
 
+### Pessoas jurídicas e remessa (B-LEG-M08-07)
+
+- `organization_legal:manage` e `parties:bank_account_manage`: somente `tenant_admin`, além dos administradores de plataforma que recebem o catálogo integral. A conta nasce pendente e só outro administrador da mesma organização pode confirmá-la.
+- `parties:screen_authorized_transporters`: administradores e o complemento legado `legacy_complement_transport_authorizations`; nenhuma das chaves remove o recorte obrigatório por organização.
+
 ## Auth and claim alignment
 This matrix assumes the authenticated context includes:
 - sub

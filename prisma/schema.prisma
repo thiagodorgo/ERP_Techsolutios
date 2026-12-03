@@ -8,6 +8,7 @@ datasource db {
 
 model Tenant {
   id                                        String                                @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  legal_party_id                            String?                               @db.Uuid
   name                                      String
   slug                                      String                                @unique
   status                                    String                                @default("active")
@@ -58,6 +59,9 @@ model Tenant {
   process_party_roles           ProcessPartyRole[]
   party_merge_events            PartyMergeEvent[]
   party_data_access_logs        PartyDataAccessLog[]
+  party_bank_accounts           PartyBankAccount[]
+  party_bank_account_events     PartyBankAccountEvent[]
+  legal_party                   Party?                @relation("TenantLegalParty", fields: [id, legal_party_id], references: [tenant_id, id], onDelete: Restrict)
   impound_late_entry_grants     ImpoundLateEntryGrant[]
   custody_events                CustodyEvent[]
   intake_inspections            IntakeInspection[]
@@ -184,6 +188,7 @@ model Branch {
   tenant_id             String               @db.Uuid
   parent_branch_id      String?              @db.Uuid
   yard_id               String?              @db.Uuid
+  party_id              String?              @db.Uuid
   name                  String
   code                  String
   kind                  String               @default("FILIAL")
@@ -214,6 +219,7 @@ model Branch {
   parent_branch         Branch?              @relation("BranchHierarchy", fields: [tenant_id, parent_branch_id], references: [tenant_id, id], onDelete: Restrict)
   child_branches        Branch[]             @relation("BranchHierarchy")
   yard                  Yard?                @relation("BranchUopYard", fields: [tenant_id, yard_id], references: [tenant_id, id], onDelete: Restrict)
+  party                 Party?               @relation("BranchLegalParty", fields: [tenant_id, party_id], references: [tenant_id, id], onDelete: Restrict)
   user_role_assignments UserRoleAssignment[]
   user_access_scopes    UserAccessScope[]
   users                 User[]
@@ -229,6 +235,7 @@ model Branch {
   @@index([tenant_id, kind, status])
   @@index([tenant_id, parent_branch_id])
   @@index([tenant_id, yard_id])
+  @@index([tenant_id, party_id])
   @@map("branches")
 }
 // B-LEG-M12-01 — catalogo geografico. Linha global (tenant_id NULL) = catalogo IBGE (municipios/UF,
@@ -3424,6 +3431,7 @@ model Yard {
   id                   String            @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
   tenant_id            String            @db.Uuid
   branch_id            String?           @db.Uuid
+  party_id             String?           @db.Uuid
   name                 String
   address              String
   // B-LEG-M01-10 — dados fiscais, bancarios, contato, responsavel e coordenadas (aditivos e opcionais).
@@ -3464,6 +3472,7 @@ model Yard {
   updated_at           DateTime          @default(now()) @updatedAt @db.Timestamptz(6)
   tenant               Tenant            @relation(fields: [tenant_id], references: [id], onDelete: Restrict)
   branch               Branch?           @relation(fields: [tenant_id, branch_id], references: [tenant_id, id], onDelete: Restrict)
+  party                Party?            @relation("YardLegalParty", fields: [tenant_id, party_id], references: [tenant_id, id], onDelete: Restrict)
   uop_branches         Branch[]          @relation("BranchUopYard")
   police_station       Poi?              @relation(fields: [tenant_id, police_station_id], references: [tenant_id, id], onDelete: Restrict)
   financial_account    FinancialAccount? @relation(fields: [tenant_id, financial_account_id], references: [tenant_id, id], onDelete: Restrict)
@@ -3476,6 +3485,7 @@ model Yard {
   @@index([tenant_id])
   @@index([tenant_id, active])
   @@index([tenant_id, branch_id])
+  @@index([tenant_id, party_id])
   @@map("yards")
 }
 
@@ -3729,12 +3739,65 @@ model Party {
   merge_events_target PartyMergeEvent[]    @relation("PartyMergeTarget")
   merge_events_source PartyMergeEvent[]    @relation("PartyMergeSource")
   data_access_logs    PartyDataAccessLog[]
+  bank_accounts       PartyBankAccount[]
+  legal_tenants       Tenant[]             @relation("TenantLegalParty")
+  legal_branches      Branch[]             @relation("BranchLegalParty")
+  legal_yards         Yard[]               @relation("YardLegalParty")
 
   @@unique([tenant_id, id])
   @@unique([tenant_id, document_type, document_key])
   @@index([tenant_id, display_name])
   @@index([tenant_id, canonical_party_id])
   @@map("parties")
+}
+
+// B-LEG-M08-07 — conta de remessa de uma pessoa juridica. A conta nasce pendente e
+// somente outro administrador pode confirma-la; substituicao nunca apaga o historico.
+model PartyBankAccount {
+  id             String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenant_id      String   @db.Uuid
+  party_id       String   @db.Uuid
+  bank_code      String
+  agency         String
+  agency_digit   String
+  account        String
+  account_digit  String
+  account_type   String
+  status         String   @default("PENDING_CONFIRMATION")
+  proposed_by    String   @db.Uuid
+  confirmed_by   String?  @db.Uuid
+  confirmed_at   DateTime? @db.Timestamptz(6)
+  deactivated_at DateTime? @db.Timestamptz(6)
+  created_at     DateTime @default(now()) @db.Timestamptz(6)
+  updated_at     DateTime @default(now()) @updatedAt @db.Timestamptz(6)
+
+  tenant Tenant @relation(fields: [tenant_id], references: [id], onDelete: Restrict)
+  party  Party  @relation(fields: [tenant_id, party_id], references: [tenant_id, id], onDelete: Restrict)
+  events PartyBankAccountEvent[]
+
+  @@unique([tenant_id, id])
+  @@index([tenant_id, party_id, status])
+  @@map("party_bank_accounts")
+}
+
+// Trilha sem os dados bancarios: registra somente transicao, ator e justificativa.
+model PartyBankAccountEvent {
+  id              String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenant_id       String   @db.Uuid
+  bank_account_id String   @db.Uuid
+  action          String
+  from_status     String?
+  to_status       String
+  actor_id        String   @db.Uuid
+  reason          String?
+  created_at      DateTime @default(now()) @db.Timestamptz(6)
+
+  tenant       Tenant           @relation(fields: [tenant_id], references: [id], onDelete: Restrict)
+  bank_account PartyBankAccount @relation(fields: [tenant_id, bank_account_id], references: [tenant_id, id], onDelete: Restrict)
+
+  @@unique([tenant_id, id])
+  @@index([tenant_id, bank_account_id, created_at])
+  @@map("party_bank_account_events")
 }
 
 model PartyDocument {
