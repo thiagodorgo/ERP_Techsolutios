@@ -196,6 +196,8 @@ const expectedPermissionCatalog = [
   "invoices:read",
   "payments:read",
   "reports:read",
+  "reports:money:read",
+  "reports:export",
   "commissions:read",
   "commissions:read_own",
   "commissions:manage_policy",
