@@ -192,6 +192,26 @@ model Branch {
   code                  String
   kind                  String               @default("FILIAL")
   status                String               @default("active")
+  // B-LEG-M12-11 — dados cadastrais da empresa legada (= filial, D-M02-7): nome fantasia, IE, telefone,
+  // endereço completo (o CEP preenche logradouro/bairro/cidade/UF/IBGE), contato/responsável e contador.
+  // Todos aditivos e opcionais; nenhum segredo ou referência de storage em coluna de acesso público.
+  trade_name           String?
+  state_registration   String?
+  phone                String?
+  postal_code          String?
+  street               String?
+  number               String?
+  complement           String?
+  district             String?
+  city                 String?
+  city_ibge            String?
+  state                String?
+  contact_name         String?
+  contact_email        String?
+  contact_phone        String?
+  accountant_name      String?
+  accountant_email     String?
+  accountant_phone     String?
   created_at            DateTime             @default(now()) @db.Timestamptz(6)
   updated_at            DateTime             @default(now()) @updatedAt @db.Timestamptz(6)
   tenant                Tenant               @relation(fields: [tenant_id], references: [id], onDelete: Restrict)
