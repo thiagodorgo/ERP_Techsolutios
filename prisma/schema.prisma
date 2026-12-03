@@ -293,6 +293,9 @@ model User {
   expense_advances_employee        ExpenseAdvance[]           @relation("ExpenseAdvanceEmployee")
   mobile_action_receipts_actor     MobileActionReceipt[]      @relation("MobileActionReceiptActor")
   mobile_evidences_actor           MobileEvidence[]           @relation("MobileEvidenceActor")
+  party_bank_accounts_proposed     PartyBankAccount[]         @relation("PartyBankAccountProposedBy")
+  party_bank_accounts_confirmed    PartyBankAccount[]         @relation("PartyBankAccountConfirmedBy")
+  party_bank_account_events_actor  PartyBankAccountEvent[]    @relation("PartyBankAccountEventActor")
   assigned_work_orders             WorkOrder[]                @relation("WorkOrderAssignedUser")
   created_work_orders              WorkOrder[]                @relation("WorkOrderCreatedBy")
   updated_work_orders              WorkOrder[]                @relation("WorkOrderUpdatedBy")
@@ -3773,6 +3776,8 @@ model PartyBankAccount {
 
   tenant Tenant @relation(fields: [tenant_id], references: [id], onDelete: Restrict)
   party  Party  @relation(fields: [tenant_id, party_id], references: [tenant_id, id], onDelete: Restrict)
+  proposer  User  @relation("PartyBankAccountProposedBy", fields: [tenant_id, proposed_by], references: [tenant_id, id], onDelete: Restrict)
+  confirmer User? @relation("PartyBankAccountConfirmedBy", fields: [tenant_id, confirmed_by], references: [tenant_id, id], onDelete: Restrict)
   events PartyBankAccountEvent[]
 
   @@unique([tenant_id, id])
@@ -3794,6 +3799,7 @@ model PartyBankAccountEvent {
 
   tenant       Tenant           @relation(fields: [tenant_id], references: [id], onDelete: Restrict)
   bank_account PartyBankAccount @relation(fields: [tenant_id, bank_account_id], references: [tenant_id, id], onDelete: Restrict)
+  actor        User             @relation("PartyBankAccountEventActor", fields: [tenant_id, actor_id], references: [tenant_id, id], onDelete: Restrict)
 
   @@unique([tenant_id, id])
   @@index([tenant_id, bank_account_id, created_at])
