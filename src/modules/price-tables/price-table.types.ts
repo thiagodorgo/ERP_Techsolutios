@@ -33,6 +33,7 @@ export type PriceTable = {
   // Ω5P PR-03 — eixos NULLABLE (curinga quando ausentes; retrocompat total com o legado).
   readonly scope?: TariffScope;
   readonly vehicleCategory?: string;
+  readonly branchId?: string;
   readonly createdBy?: string;
   readonly updatedBy?: string;
   readonly createdAt: Date;
@@ -75,6 +76,7 @@ export type UpdatePriceTableInput = Partial<
     | "isActive"
     | "scope"
     | "vehicleCategory"
+    | "branchId"
     | "updatedBy"
   >
 > & {

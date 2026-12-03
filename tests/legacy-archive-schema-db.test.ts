@@ -70,6 +70,7 @@ test("B-LEG-M14-02 S1: as 27 versões cobrem as 330 colunas uma vez, com anexo, 
     inventory.filter((row) => row.description.includes("credencial removida")).map((row) => row.itemId).sort(),
     ["config.token_check_tudo", "token.token"],
   );
+  assert.deepEqual(LEGACY_ARCHIVE_PAYLOAD_SCHEMAS.webhook.redactedFields, ["wh_resposta"]);
   assert.deepEqual(
     m14Schemas
       .filter(([, schema]) => schema.structureOnly)
