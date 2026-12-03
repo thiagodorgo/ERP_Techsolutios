@@ -44,9 +44,15 @@ test("B-LEG-M14-03P R1: gate triplo, pedido núcleo, execução idempotente e re
   const promotionService = new LegacyArchivePromotionService(read, promotion, async () => approvals);
   const archiveService = new LegacyArchiveService(read, async () => approvals);
 
+  // O resolvedor só é chamado DENTRO do controller: contar as chamadas é o que distingue "o GATE da
+  // rota recusou" de "o serviço recusou". Sem isso, a defesa em profundidade mascara a falta do gate.
+  let promotionResolverCalls = 0;
   const app = createApp(new MemoryCoreSaasAdapter(core), {
     resolveLegacyArchiveService: async () => archiveService,
-    resolveLegacyArchivePromotionService: async () => promotionService,
+    resolveLegacyArchivePromotionService: async () => {
+      promotionResolverCalls += 1;
+      return promotionService;
+    },
   });
   const server = app.listen(0);
   const baseUrl = await baseUrlOf(server);
@@ -64,24 +70,31 @@ test("B-LEG-M14-03P R1: gate triplo, pedido núcleo, execução idempotente e re
 
     // (a) o gate é triplo: tirar QUALQUER uma das três chaves fecha a rota.
     for (const permissions of ["legacy_archive:read,legacy_archive:read_yard", "legacy_archive:read,legacy_archive:promote", "legacy_archive:read_yard,legacy_archive:promote"]) {
+      const callsBefore = promotionResolverCalls;
       const response = await post("/api/v1/approvals/legacy-archive-promotions", body, { ...adminHeaders, "x-permissions": permissions });
       assert.equal(response.status, 403, `faltando chave (${permissions}) a rota fecha`);
+      assert.equal(promotionResolverCalls, callsBefore, `a chave ausente (${permissions}) é recusada PELO GATE, antes do serviço`);
     }
     // Papel de gestão sem a chave da promoção não promove, mesmo vendo a tela.
+    const callsBeforeManager = promotionResolverCalls;
     const manager = await post("/api/v1/approvals/legacy-archive-promotions", body, {
       ...adminHeaders,
       "x-role": "manager",
       "x-permissions": "legacy_archive:read,legacy_archive:read_yard,legacy_archive:export",
     });
     assert.equal(manager.status, 403);
+    assert.equal(promotionResolverCalls, callsBeforeManager, "manager é recusado pelo gate, não pelo serviço");
 
     // (b) tela errada é recusada pelo GATE (403) antes de qualquer validação de corpo; corpo inválido
     //     na tela certa responde o 400 do contrato do arquivo (nunca 500).
+    const callsBeforeScreen = promotionResolverCalls;
     const wrongScreen = await post("/api/v1/approvals/legacy-archive-promotions", { ...body, screen: "people" });
     assert.equal(wrongScreen.status, 403, "a promoção só nasce na tela de veículos e pátio");
+    assert.equal(promotionResolverCalls, callsBeforeScreen, "a chave da tela é exigida pelo gate");
     const invalid = await post("/api/v1/approvals/legacy-archive-promotions", { ...body, motivo: "   " });
     assert.equal(invalid.status, 400);
     assert.equal(((await invalid.json()) as { error: { code: string } }).error.code, "LEGACY_ARCHIVE_PROMOTION_INVALID");
+    assert.equal(promotionResolverCalls, callsBeforeScreen, "corpo inválido é recusado pelo validador do controller, antes de resolver o serviço");
 
     // (c) pedido com as três chaves → 201 NÚCLEO (a organização não contratou o módulo de aprovações).
     const requested = await post("/api/v1/approvals/legacy-archive-promotions", body);
@@ -91,6 +104,7 @@ test("B-LEG-M14-03P R1: gate triplo, pedido núcleo, execução idempotente e re
     assert.equal(requestedBody.data.approval.status, "pending_approval");
     assert.equal(requestedBody.data.historical_record_id, PROMOTION_RECORD_ID);
     const approvalId = requestedBody.data.approval.id;
+    assert.ok(promotionResolverCalls >= 1, "com as três chaves o gate abre e o controller resolve o serviço");
 
     // (d) executar ANTES da decisão → 403 (a aprovação não carrega poder antigo).
     const beforeDecision = await post(`/api/v1/legacy-archive/records/${PROMOTION_RECORD_ID}/promotions`, { ...body, approval_id: approvalId });

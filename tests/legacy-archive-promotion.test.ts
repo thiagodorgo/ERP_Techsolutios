@@ -27,6 +27,9 @@ import { FakeLegacyArchiveRepository, TENANT_A, TENANT_B, USER_ADMIN, memoryAppr
 
 const OTHER_PROFILE_ID = "50000000-0000-4000-8000-000000000002";
 const HISTORICAL_BUSINESS_DATE = "2024-03-01T12:00:00.000Z";
+// Terceiro administrador: não pediu e não decidiu. Precisa ser DISTINTO dos dois para que a prova de
+// "só o solicitante executa" não seja mascarada pela regra de segregação de função.
+const USER_ADMIN_THIRD = "20000000-0000-4000-8000-000000000004";
 
 type Harness = {
   readonly read: FakeLegacyArchiveRepository;
@@ -168,11 +171,15 @@ test("B-LEG-M14-03P P5: pedido → decisão de OUTRO administrador → execuçã
 
   const decided = await approvals.approve(approverContext(), approval.id, { note: "Registro reconhecido" });
   assert.equal(decided.status, "approved");
-  h.read.approval = approvalRecordFrom(decided);
+  // Decidida há 2 h (dentro da janela de 24 h). A data efetiva tem de ser AQUELE instante, e não o
+  // "agora" da execução — é o que separa "efeitos na data aprovada" de "efeitos na data do clique".
+  const decidedAt = new Date(Date.now() - 2 * 60 * 60 * 1000);
+  h.read.approval = approvalRecordFrom(decided, decidedAt);
 
   const result = await service.executePromotion(actor, PROMOTION_RECORD_ID, approval.id, request);
   assert.equal(result.reused, false);
-  assert.equal(result.effectiveFrom.toISOString(), decided.decidedAt?.toISOString(), "os efeitos começam na data APROVADA");
+  assert.equal(result.effectiveFrom.toISOString(), decidedAt.toISOString(), "os efeitos começam na data APROVADA");
+  assert.notEqual(result.effectiveFrom.toISOString(), decided.decidedAt?.toISOString(), "não é o agora da execução");
   assert.equal(h.promotion.executions.length, 1);
 
   const execution = h.promotion.executions[0]!;
@@ -180,7 +187,7 @@ test("B-LEG-M14-03P P5: pedido → decisão de OUTRO administrador → execuçã
   assert.equal(execution.historicalRecordId, PROMOTION_RECORD_ID);
   assert.equal(execution.importBatchId, PROMOTION_BATCH_ID, "o vínculo carrega o lote de importação do registro");
   assert.equal(execution.actorUserId, USER_ADMIN);
-  assert.equal(execution.effectiveFrom.toISOString(), decided.decidedAt?.toISOString());
+  assert.equal(execution.effectiveFrom.toISOString(), decidedAt.toISOString());
   assert.equal(execution.processInput.tenantId, TENANT_A);
   assert.equal(execution.processInput.profileId, PROMOTION_PROFILE_ID);
   assert.equal(execution.processInput.yardId, PROMOTION_YARD_ID);
@@ -192,13 +199,14 @@ test("B-LEG-M14-03P P5: pedido → decisão de OUTRO administrador → execuçã
   assert.equal(metadata.historical_record_id, PROMOTION_RECORD_ID);
   assert.equal(metadata.approval_id, approval.id);
   assert.equal(metadata.target_entity_type, "impound_process");
-  assert.equal(metadata.effective_from, decided.decidedAt?.toISOString());
+  assert.equal(metadata.effective_from, decidedAt.toISOString());
   assert.equal(metadata.retroactive_effects, false);
   assert.equal(metadata.result, "completed");
   assert.equal(h.promotion.outcomes.length, 0, "execução aceita não registra desfecho negativo");
 
-  // Só o solicitante executa a própria aprovação aprovada (a aprovação não é título ao portador).
-  const stranger = adminActor({ userId: USER_ADMIN_APPROVER });
+  // Só o solicitante executa a própria aprovação (a aprovação não é título ao portador). O estranho é
+  // um TERCEIRO administrador: se fosse o aprovador, a segregação de função mascararia esta regra.
+  const stranger = adminActor({ userId: USER_ADMIN_THIRD });
   await assert.rejects(
     service.executePromotion(stranger, PROMOTION_RECORD_ID, approval.id, request),
     archiveError(403, "approval_required"),
@@ -359,7 +367,8 @@ test("B-LEG-M14-03P P11: sem retroatividade — o processo nasce em remoção e 
   const before = Date.now();
   const { approval } = await service.requestPromotionApproval(actor, PROMOTION_RECORD_ID, request);
   const decided = await approvals.approve(approverContext(), approval.id, {});
-  h.read.approval = approvalRecordFrom(decided);
+  const decidedAt = new Date(Date.now() - 90 * 60 * 1000);
+  h.read.approval = approvalRecordFrom(decided, decidedAt);
   await service.executePromotion(actor, PROMOTION_RECORD_ID, approval.id, request);
 
   const execution = h.promotion.executions[0]!;
@@ -372,6 +381,7 @@ test("B-LEG-M14-03P P11: sem retroatividade — o processo nasce em remoção e 
   assert.notEqual(occurredAt.toISOString(), HISTORICAL_BUSINESS_DATE, "não fabrica custódia antiga");
   assert.equal("enteredAt" in execution.processInput, false, "sem recepção retroativa: a diária só corre a partir de recepção futura");
   assert.notEqual(execution.effectiveFrom.toISOString(), HISTORICAL_BUSINESS_DATE, "a data efetiva é a aprovada, não a do registro histórico");
+  assert.equal(execution.effectiveFrom.toISOString(), decidedAt.toISOString(), "a data efetiva é exatamente a data da decisão aprovada");
   const metadata = execution.metadata as unknown as Record<string, unknown>;
   assert.equal(metadata.retroactive_effects, false);
 });
