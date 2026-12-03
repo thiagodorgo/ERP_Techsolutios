@@ -217,10 +217,10 @@ const YARD_WORK = [
 
 const UNIT_MANAGEMENT = [
   ...YARD_WORK,
-  "screen:patios:processo:fotos:invalidar",
   "auction:appraise",
   "auction:pickup",
   "auction:reclaim",
+  "screen:patios:processo:fotos:invalidar",
   "branches:read",
   "branches:create",
   "branches:update",
