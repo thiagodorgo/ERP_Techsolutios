@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
+import ts from "typescript";
 
 import { buildT13Contract, contractPaths, readJson } from "../scripts/census-contracts.mjs";
 
@@ -879,6 +880,23 @@ function l0Census(stdout: string): {
   return JSON.parse(line.slice("# L0 CENSO: ".length));
 }
 
+function generatedDelegateOperations(): string[] {
+  const clientFile = path.join(REPO_ROOT, "node_modules", ".prisma", "client", "index.d.ts");
+  const source = ts.createSourceFile(clientFile, readFileSync(clientFile, "utf8"), ts.ScriptTarget.Latest, true);
+  const operations = new Set<string>();
+
+  source.forEachChild(function visit(node) {
+    if (ts.isInterfaceDeclaration(node) && /Delegate$/.test(node.name.text)) {
+      for (const member of node.members) {
+        if (ts.isMethodSignature(member) && member.name) operations.add(member.name.getText(source));
+      }
+    }
+    ts.forEachChild(node, visit);
+  });
+
+  return [...operations].sort();
+}
+
 test("T13 · ratchet semântico: congelado com motivo por chave, 31 formas vermelhas e a 'sumida' vermelha", { timeout: 3 * GENERATOR_TIMEOUT_MS }, async (t) => {
   const fixtures = readdirSync(path.join(REPO_ROOT, FIXTURES_DIR))
     .filter((name) => name.endsWith(".ts"))
@@ -891,6 +909,19 @@ test("T13 · ratchet semântico: congelado com motivo por chave, 31 formas verme
   assert.equal(withMutants.stderr, "", `stderr do gerador precisa ser vazio:\n${withMutants.stderr}`);
   const opsMatch = withMutants.stdout.match(/OPS\(derivados\)=(\d+)\b/);
   assert.ok(opsMatch && Number(opsMatch[1]) > 0, "OPS precisa ser derivado do client gerado e não pode ficar vazio");
+
+  await t.test("OPS: operações derivadas são as dos Delegates e a fixture sintética prende updateManyAndReturn", () => {
+    const census = l0Census(withMutants.stdout);
+    assert.deepEqual(census.operations, generatedDelegateOperations());
+    assert.equal(census.operations.length, 17, "o client gerado deste contrato expõe 17 operações Delegate");
+    assert.ok(census.operations.includes("updateManyAndReturn"));
+    assert.ok(REQUIRED_FIXTURES.includes("Mq_updateManyAndReturn.ts"));
+    assert.match(
+      readFileSync(path.join(REPO_ROOT, FIXTURES_DIR, "Mq_updateManyAndReturn.ts"), "utf8"),
+      /\.updateManyAndReturn\s*\(/,
+      "a fixture sintética Mq precisa exercitar updateManyAndReturn",
+    );
+  });
 
   const headKeys = withMutants.keys.filter((key) => !key.includes("\tsrc/modules/zz-mut/")).sort();
 
