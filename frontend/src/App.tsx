@@ -340,7 +340,9 @@ export function App() {
               path="/cadastros/servicos"
               element={
                 <PermissionGuard permissions={["service_catalog:read"]}>
-                  <ServicosPage />
+                  <PermissionGuard permissions={["screen:billing_catalog"]}>
+                    <ServicosPage />
+                  </PermissionGuard>
                 </PermissionGuard>
               }
             />
@@ -356,7 +358,9 @@ export function App() {
               path="/cadastros/tarifas"
               element={
                 <PermissionGuard permissions={["tariffs:read"]}>
-                  <TarifasPage />
+                  <PermissionGuard permissions={["screen:billing_catalog"]}>
+                    <TarifasPage />
+                  </PermissionGuard>
                 </PermissionGuard>
               }
             />

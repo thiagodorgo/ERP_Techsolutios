@@ -1,0 +1,93 @@
+import type { Permission } from "../core-saas/permissions/catalog.js";
+
+// B-LEG-M03-01 — contrato versionado das portas do M03. Os blocos seguintes implementam
+// os fluxos ainda planejados; este arquivo impede que erro, idempotência ou gate mudem em silêncio.
+export const M03_CONTRACT_VERSION = "m03_access@2026-12-01.b-leg-m03-01" as const;
+
+export const M03_SCREEN_PERMISSIONS = {
+  billingCatalog: "screen:billing_catalog",
+  charges: "screen:impound_charges",
+  settlement: "screen:impound_settlement",
+  onlinePayment: "screen:impound_online_payment",
+  financialReceipt: "screen:financial_receipt_detail",
+  ownerPortalPayment: "screen:owner_portal_payment",
+} as const satisfies Record<string, Permission>;
+
+export const M03_POWER_PERMISSIONS = {
+  project: "charging:project",
+  reverseSettlement: "charging:reverse_settlement",
+  cancelPayment: "impound_payments:cancel",
+  readPayment: "impound_payments:read",
+  requeryPayment: "impound_payments:requery",
+  readFinancialArchive: "legacy_archive:read_financial",
+} as const satisfies Record<string, Permission>;
+
+type M03FlowContract = {
+  readonly implementation: "active" | "planned";
+  readonly errorCodes: readonly string[];
+  readonly idempotency: "resource_state" | "tenant_actor_client_action" | "provider_event";
+};
+
+export const M03_FLOW_CONTRACTS = {
+  "013": {
+    implementation: "planned",
+    errorCodes: ["active_restriction", "release_not_allowed"],
+    idempotency: "resource_state",
+  },
+  "015": {
+    implementation: "active",
+    errorCodes: ["no_pending_charges", "process_not_found"],
+    idempotency: "resource_state",
+  },
+  "017": {
+    implementation: "planned",
+    errorCodes: ["channel_disabled", "payment_mode_unset"],
+    idempotency: "tenant_actor_client_action",
+  },
+  "018": {
+    implementation: "planned",
+    errorCodes: ["invalid_provider_signature", "provider_event_out_of_order"],
+    idempotency: "provider_event",
+  },
+  "019": {
+    implementation: "planned",
+    errorCodes: ["payment_not_found", "provider_unavailable"],
+    idempotency: "tenant_actor_client_action",
+  },
+  "020": {
+    implementation: "planned",
+    errorCodes: ["payment_already_open", "previous_payment_not_closed"],
+    idempotency: "tenant_actor_client_action",
+  },
+  "021": {
+    implementation: "planned",
+    errorCodes: ["invalid_provider_signature", "provider_event_out_of_order"],
+    idempotency: "provider_event",
+  },
+  "022": {
+    implementation: "planned",
+    errorCodes: ["payment_method_unavailable"],
+    idempotency: "tenant_actor_client_action",
+  },
+  "023": {
+    implementation: "planned",
+    errorCodes: ["settlement_not_found", "reversal_not_allowed"],
+    idempotency: "tenant_actor_client_action",
+  },
+  "025": {
+    implementation: "active",
+    errorCodes: ["charges_not_settled", "release_not_allowed"],
+    idempotency: "resource_state",
+  },
+  "034": {
+    implementation: "planned",
+    errorCodes: ["invalid_adjustment", "process_not_found"],
+    idempotency: "resource_state",
+  },
+} as const satisfies Record<string, M03FlowContract>;
+
+export const M03_INTERNAL_ERROR_RESPONSE = {
+  status: 403,
+  code: "FORBIDDEN",
+  reason: "permission_required",
+} as const;
