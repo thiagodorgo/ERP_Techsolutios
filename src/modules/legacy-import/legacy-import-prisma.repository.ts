@@ -10,11 +10,13 @@ import {
   type CreateLegacyImportBatchInput,
   type LegacyImportRepository,
   type PutLegacyRecordMapInput,
+  type ProjectLegacyBranchesInput,
   type ProjectLegacyDepartmentTeamsInput,
   type ResumeLegacyImportBatchInput,
 } from "./legacy-import.types.js";
 import { applyLegacyDepartmentTeams } from "./importers/departments.import.js";
 import type { LegacyDepartmentRow, LegacyDepartmentUserRow } from "./importers/departments.js";
+import { planLegacyBranches, type LegacySectorRow, type LegacyUopRow } from "./importers/branches.js";
 
 export class PrismaLegacyImportRepository implements LegacyImportRepository {
   constructor(private readonly client: PrismaClient) {}
@@ -231,6 +233,12 @@ export class PrismaLegacyImportRepository implements LegacyImportRepository {
     );
   }
 
+  countOpenBlockingIssues(tenantId: string, batchId: string): Promise<number> {
+    return withTenantRls(this.client, tenantId, (tx) => tx.legacyImportIssue.count({
+      where: { tenant_id: tenantId, import_batch_id: batchId, severity: "blocking", state: "open" },
+    }));
+  }
+
   commitTable(
     tenantId: string,
     input: CommitLegacyImportTableInput,
@@ -334,6 +342,32 @@ export class PrismaLegacyImportRepository implements LegacyImportRepository {
             });
           }
         }
+      }
+
+      for (const issue of input.issues) {
+        await tx.legacyImportIssue.upsert({
+          where: {
+            tenant_id_import_batch_id_source_table_source_key_ref_issue_code: {
+              tenant_id: tenantId,
+              import_batch_id: input.batchId,
+              source_table: issue.sourceTable,
+              source_key_ref: issue.sourceKeyRef,
+              issue_code: issue.issueCode,
+            },
+          },
+          create: {
+            tenant_id: tenantId,
+            import_batch_id: input.batchId,
+            source_table: issue.sourceTable,
+            source_key_ref: issue.sourceKeyRef,
+            issue_code: issue.issueCode,
+            severity: issue.severity,
+            reason: issue.reason,
+            created_by: input.actorUserId ?? null,
+            updated_by: input.actorUserId ?? null,
+          },
+          update: {},
+        });
       }
 
       const updated = await tx.legacyImportBatch.update({
@@ -456,6 +490,95 @@ export class PrismaLegacyImportRepository implements LegacyImportRepository {
           },
         },
       });
+    });
+  }
+
+  projectBranches(tenantId: string, input: ProjectLegacyBranchesInput): Promise<void> {
+    return withTenantRls(this.client, tenantId, async (tx) => {
+      const plan = planLegacyBranches(
+        input.sectorRows as readonly LegacySectorRow[],
+        input.uopRows as readonly LegacyUopRow[],
+      );
+      const resolveTarget = async (sourceTable: string, sourceKey: string, targetModel: string) => {
+        const mapping = await tx.legacyRecordMap.findFirst({
+          where: {
+            tenant_id: tenantId,
+            source_system: input.sourceSystem,
+            source_table: sourceTable,
+            source_key: sourceKey,
+            target_model: targetModel,
+          },
+          orderBy: { created_at: "asc" },
+        });
+        return mapping?.target_id ?? null;
+      };
+
+      for (const item of plan.branches) {
+        const parentId = await resolveTarget(item.parentSourceTable, item.parentSourceKey, "Branch");
+        if (!parentId) continue;
+        const parent = await tx.branch.findFirst({ where: { tenant_id: tenantId, id: parentId } });
+        if (!parent) continue;
+
+        let yardId: string | null = null;
+        if (item.kind === "UOP") {
+          yardId = item.yardSourceKey
+            ? await resolveTarget("patios", item.yardSourceKey, "Yard")
+            : null;
+          if (!yardId) continue;
+          const yard = await tx.yard.findFirst({ where: { tenant_id: tenantId, id: yardId } });
+          if (!yard || parent.kind !== "SETOR" || yard.branch_id !== parent.parent_branch_id) continue;
+        } else if (parent.kind !== "FILIAL") {
+          continue;
+        }
+
+        const mapping = await tx.legacyRecordMap.findFirst({
+          where: {
+            tenant_id: tenantId,
+            source_system: input.sourceSystem,
+            source_table: item.sourceTable,
+            source_key: item.sourceKey,
+            target_model: "Branch",
+          },
+          orderBy: { created_at: "asc" },
+        });
+        let target = mapping
+          ? await tx.branch.findFirst({ where: { tenant_id: tenantId, id: mapping.target_id } })
+          : null;
+        const data = {
+          name: item.name,
+          code: item.code,
+          kind: item.kind,
+          status: item.status,
+          parent_branch_id: parentId,
+          yard_id: yardId,
+        };
+        if (target) {
+          target = await tx.branch.update({
+            where: { tenant_id_id: { tenant_id: tenantId, id: target.id } },
+            data,
+          });
+        } else {
+          target = await tx.branch.findFirst({ where: { tenant_id: tenantId, code: item.code } });
+          target ??= await tx.branch.create({ data: { tenant_id: tenantId, ...data } });
+        }
+        if (!mapping) {
+          await tx.legacyRecordMap.create({
+            data: {
+              tenant_id: tenantId,
+              source_system: input.sourceSystem,
+              source_table: item.sourceTable,
+              source_key: item.sourceKey,
+              source_key_normalized: normalizeLegacySourceKey(item.sourceKey),
+              target_model: "Branch",
+              target_id: target.id,
+              relation_type: "1:1",
+              import_batch_id: input.importBatchId,
+              created_by: input.actorUserId ?? null,
+              updated_by: input.actorUserId ?? null,
+            },
+          });
+        }
+      }
     });
   }
 

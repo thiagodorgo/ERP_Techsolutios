@@ -112,11 +112,14 @@ jobs:
         run: npm run check
 
       - name: Tests
-        # O guard global de escritores mantém um Program/TypeChecker memoizado para D1–D8.
-        # Com 1087+ roots, o heap padrão de 2 GiB aborta antes das fixtures, embora o guard
-        # isolado passe. O limite maior permite concluir a mesma medição, sem afrouxar asserção.
+        # B-LEG-M06-03: o guard global de escritores mantém um Program/TypeChecker memoizado para
+        # D1–D8; com 1087+ roots o heap padrão de 2 GiB aborta antes das fixtures. B-LEG-M11-04 CI:
+        # inventory-write-paths-guard mantém o ts.Program real e abre programas de fixture em seguida;
+        # com 1.082 raízes o Linux alcança o teto V8 padrão de 2 GiB antes das asserções (duas rodadas,
+        # SIGABRT/OOM). O heap maior (4096 >= 3072) preserva a suíte, a concorrência e os guards —
+        # nenhuma asserção, skip ou arquivo de teste é removido.
         env:
-          NODE_OPTIONS: --max-old-space-size=3072
+          NODE_OPTIONS: --max-old-space-size=4096
         run: npm test
 
       - name: Build
@@ -505,10 +508,16 @@ jobs:
           SUITES="$SUITES tests/legacy-import-jobs-freeze-db.test.ts"
           # B-LEG-M14-05 (conserto do VOLTA do PR #680, A1) — drill da FK composta da filial do registro histórico.
           SUITES="$SUITES tests/legacy-import-branch-fk-migration-drill-db.test.ts"
+          # B-LEG-M14-06 — área de espera: drill por prefixo da migração e isolamento A×B sob RLS real.
+          SUITES="$SUITES tests/legacy-import-issues-migration-drill-db.test.ts"
+          SUITES="$SUITES tests/legacy-import-issues-rls-db.test.ts"
           # B-LEG-M11-03 — catálogo fixo de acesso legado e grants persistentes.
           SUITES="$SUITES tests/b-leg-m11-03-migration-drill-db.test.ts"
           # B-LEG-M06-03 — ações do leilão separadas e concessões persistidas por categoria.
           SUITES="$SUITES tests/b-leg-m06-03-auction-permissions.test.ts"
+          # B-LEG-M11-04 — recortes operacionais explícitos e persistentes.
+          SUITES="$SUITES tests/b-leg-m11-04-migration-drill-db.test.ts"
+          SUITES="$SUITES tests/b-leg-m11-04-access-scope-db.test.ts"
           node --test --import tsx $SUITES 2>&1 | tee postgres-subset.tap
 
       - name: Route HC1b latency suite alone
