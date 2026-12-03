@@ -232,9 +232,9 @@ export const LEGACY_ARCHIVE_PAYLOAD_SCHEMAS = {
   },
   "webhook": {
     version: "webhook@1",
-    payloadFields: ["wh_id", "wh_data", "wh_hora", "wh_idtransaction", "wh_referencia", "wh_resposta"],
+    payloadFields: ["wh_id", "wh_data", "wh_hora", "wh_idtransaction", "wh_referencia"],
     attachmentFields: [],
-    redactedFields: [],
+    redactedFields: ["wh_resposta"],
     structureFields: [],
     structureOnly: false,
   },

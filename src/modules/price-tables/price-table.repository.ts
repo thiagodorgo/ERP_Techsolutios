@@ -26,6 +26,7 @@ export type FindPublishedInBucketInput = {
   readonly tenantId: string;
   readonly scope: string | null;
   readonly vehicleCategory: string | null;
+  readonly branchId?: string | null;
   readonly from: Date | null;
   readonly to: Date | null;
 };
@@ -88,6 +89,7 @@ export class InMemoryPriceTableRepository implements PriceTableRepository {
         table.isActive &&
         (table.scope ?? null) === input.scope &&
         (table.vehicleCategory ?? null) === input.vehicleCategory &&
+        (table.branchId ?? null) === (input.branchId ?? null) &&
         rangesOverlap(table.validFrom ?? null, table.validTo ?? null, input.from, input.to),
     );
   }

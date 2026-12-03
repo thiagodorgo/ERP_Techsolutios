@@ -1434,6 +1434,21 @@ contratado, a permissão do ato e a permissão `screen:*`; ausência de qualquer
 
 ## 6. Nota de manutenção
 
+### 4.1 Relatórios — base comum (B-LEG-M13-01)
+
+Rotas tenant-scoped; a organização e o usuário vêm somente do ator autenticado.
+
+| Método | Caminho | Permissões | Descrição |
+|---|---|---|---|
+| GET | `/api/v1/reports/scopes` | `reports:read` | Opções de filial, pátio e autoridade já reduzidas ao escopo do usuário. |
+| GET | `/api/v1/reports/financial-titles` | `reports:read` + `reports:money:read` | Lista paginada e totais das quatro visões (a receber, recebidas, a pagar, pagas). |
+| GET | `/api/v1/reports/financial-titles/export` | anteriores + `reports:export` | CSV/XLSX da mesma consulta; acima de 10 mil linhas responde 202 com job. |
+| GET | `/api/v1/reports/exports/:exportJobId` | `reports:read` + `reports:money:read` + `reports:export` | Consulta/baixa do job pelo mesmo usuário e organização. |
+
+Filtros: `view`, `date_type=issue|due|payment`, `from`, `to`, `branch_id`, `yard_id`, `limit`, `offset`. Lista e arquivo usam a mesma consulta; o arquivo inclui a linha `TOTAL`. A auditoria não grava `tenant_id`, nome de pessoa, conteúdo de célula ou caminho de armazenamento.
+
+## 5. Nota de manutenção
+
 Contratos versionados por **data/bloco** quando relevante
 (ex.: `mobile_evidence_file_upload@2026-06-18.b108`). Em divergência, **vale o código** em
 `src/modules/**/*.routes.ts` (e a montagem em `src/app.ts`) e o `CLAUDE.md`. **Este documento é um

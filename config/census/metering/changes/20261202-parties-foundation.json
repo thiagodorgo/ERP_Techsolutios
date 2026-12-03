@@ -1,0 +1,15 @@
+{
+  "schemaVersion": 1,
+  "id": "B-LEG-M08-01-parties-foundation",
+  "reason": "Inclui as sete tabelas tenant-scoped com FORCE RLS da fundação de pessoas.",
+  "decisionRef": "prisma/migrations/20261202010000_add_parties_foundation/migration.sql",
+  "operations": [
+    { "kind": "include", "table": "parties" },
+    { "kind": "include", "table": "party_contacts" },
+    { "kind": "include", "table": "party_data_access_logs" },
+    { "kind": "include", "table": "party_documents" },
+    { "kind": "include", "table": "party_kinds" },
+    { "kind": "include", "table": "party_merge_events" },
+    { "kind": "include", "table": "process_party_roles" }
+  ]
+}

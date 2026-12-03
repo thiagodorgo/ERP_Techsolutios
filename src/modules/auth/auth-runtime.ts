@@ -135,7 +135,7 @@ async function createAuthSessionService(): Promise<AuthSessionService> {
 }
 
 async function createAccountSecurityService(): Promise<AccountSecurityService> {
-  const [{ prisma }, { env }, { PrismaAccountSecurityRepository }, { AccountSecurityService }] = await Promise.all([
+  const [{ prisma }, { getAccountSecurityRootSecret }, { PrismaAccountSecurityRepository }, { AccountSecurityService }] = await Promise.all([
     import("../../database/prisma.js"),
     import("../../config/env.js"),
     import("./repositories/account-security.repository.js"),
@@ -151,6 +151,7 @@ async function createAccountSecurityService(): Promise<AccountSecurityService> {
       deliverInvitation: async () => { throw new Error("account_security_delivery_unavailable"); },
       deliverPasswordRecovery: async () => { throw new Error("account_security_delivery_unavailable"); },
     },
-    env.JWT_SECRET,
+    getAccountSecurityRootSecret(),
   );
 }
+
