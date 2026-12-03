@@ -43,6 +43,8 @@ export class PrismaFinancialTitleRepository implements FinancialTitleRepository 
           party_name: input.partyName,
           document: input.document ?? null,
           category: input.category ?? null,
+          cost_center_id: input.costCenterId ?? null,
+          financial_category_id: input.financialCategoryId ?? null,
           description: input.description ?? null,
           amount: input.amount,
           currency: input.currency,
@@ -120,6 +122,8 @@ export class PrismaFinancialTitleRepository implements FinancialTitleRepository 
            SET party_name = CASE WHEN ${input.partyName !== undefined} THEN ${input.partyName ?? null} ELSE party_name END,
                document = CASE WHEN ${input.document !== undefined} THEN ${input.document ?? null} ELSE document END,
                category = CASE WHEN ${input.category !== undefined} THEN ${input.category ?? null} ELSE category END,
+               cost_center_id = CASE WHEN ${input.costCenterId !== undefined} THEN ${input.costCenterId ?? null}::uuid ELSE cost_center_id END,
+               financial_category_id = CASE WHEN ${input.financialCategoryId !== undefined} THEN ${input.financialCategoryId ?? null}::uuid ELSE financial_category_id END,
                description = CASE WHEN ${input.description !== undefined} THEN ${input.description ?? null} ELSE description END,
                amount = CASE WHEN ${input.amount !== undefined} THEN ${input.amount ?? null}::numeric(12,2) ELSE amount END,
                status = CASE
@@ -373,6 +377,8 @@ function buildWhere(input: ListFinancialTitleInput): Prisma.FinancialTitleWhereI
   if (input.direction !== undefined) and.push({ direction: input.direction });
   if (input.status !== undefined) and.push({ status: input.status });
   if (input.partyType !== undefined) and.push({ party_type: input.partyType });
+  if (input.costCenterId !== undefined) and.push({ cost_center_id: input.costCenterId });
+  if (input.financialCategoryId !== undefined) and.push({ financial_category_id: input.financialCategoryId });
   if (input.dueFrom !== undefined) and.push({ due_date: { gte: input.dueFrom } });
   if (input.dueTo !== undefined) and.push({ due_date: { lte: input.dueTo } });
   // overdue DERIVADO: vencido (due_date < agora) E status não-final. Espelha isTitleOverdue (InMemory).
@@ -395,6 +401,8 @@ function mapRecord(record: {
   readonly party_name: string;
   readonly document: string | null;
   readonly category: string | null;
+  readonly cost_center_id: string | null;
+  readonly financial_category_id: string | null;
   readonly description: string | null;
   readonly amount: Prisma.Decimal;
   readonly currency: string;
@@ -425,6 +433,8 @@ function mapRecord(record: {
     partyName: record.party_name,
     document: record.document ?? undefined,
     category: record.category ?? undefined,
+    costCenterId: record.cost_center_id ?? undefined,
+    financialCategoryId: record.financial_category_id ?? undefined,
     description: record.description ?? undefined,
     amount: Number(record.amount),
     currency: record.currency,

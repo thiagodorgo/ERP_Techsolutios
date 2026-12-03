@@ -89,6 +89,7 @@ const INVOICE_IMPORTS_SEM_MOTIVO: Record<string, string> = {
   "src/modules/financial-entries/financial-entry.repository.ts": "Porta de lançamentos de caixa da unidade financeira, que o faturamento não chama.",
   "src/modules/financial-entries/financial-entry.service.ts": "Lançamentos de caixa (baixa de título); o faturamento não os chama.",
   "src/modules/financial-entries/financial-entry.types.ts": "Tipos de lançamento de caixa da unidade financeira.",
+  "src/modules/registry/financial-classifications/index.ts": "Resolvedor de lista fechada (centro de custo/categoria) usado na criação/edição de título à mão; não monta resposta nem motivo do faturamento.",
   "src/modules/service-quotes/service-quote.service.ts": "Resolvedor de tarifa do lançamento de item por tabela; o faturamento não resolve tarifa.",
   "src/modules/work-orders/work-order.service.ts": "get() da OS: o 404 é traduzido para 404 work_order_not_found (work-order-financial.service.ts:502-503); o 400 de id só nasce com id inválido na URL, e a tela usa o id da OS carregada.",
   "src/modules/work-orders/work-order.types.ts": "A classe WorkOrderError, usada só para reconhecer o 404 do get(); as fábricas de lá são do cancelamento e do app de campo.",
