@@ -554,6 +554,10 @@ export const ROLE_PERMISSIONS = {
   super_admin: PERMISSION_CATALOG,
   tenant_admin: TENANT_ADMIN_PERMISSIONS,
   manager: [
+    "faq:read",
+    "faq:manage",
+    "screen:ajuda:duvidas",
+    "screen:ajuda:manuais",
     "geographic:read",
     "legacy_archive:read",
     "legacy_archive:read_financial",
@@ -755,6 +759,9 @@ export const ROLE_PERMISSIONS = {
     "financial_categories:update",
   ],
   technician: [
+    "faq:read",
+    "screen:ajuda:duvidas",
+    "screen:ajuda:manuais",
     "geographic:read",
     "dashboard:read",
     // PR-SCALE-1 — Reports (RBAC_MATRIX "Reports and analytics" dá escopo de relatório a todos os papéis).
@@ -807,6 +814,9 @@ export const ROLE_PERMISSIONS = {
     "checklist_runs:acknowledge",
   ],
   field_dispatcher: [
+    "faq:read",
+    "screen:ajuda:duvidas",
+    "screen:ajuda:manuais",
     "geographic:read",
     "dashboard:read",
     // PR-SCALE-1 — Reports (escopo de relatório a todos os papéis). NÃO recebe purchase_orders (Purchasing=none p/ despacho).
@@ -859,6 +869,9 @@ export const ROLE_PERMISSIONS = {
     "notifications:create",
   ],
   viewer: [
+    "faq:read",
+    "screen:ajuda:duvidas",
+    "screen:ajuda:manuais",
     "geographic:read",
     "dashboard:read",
     "users.read",
@@ -916,6 +929,9 @@ export const ROLE_PERMISSIONS = {
   ],
   platform_admin: PERMISSION_CATALOG,
   operator: [
+    "faq:read",
+    "screen:ajuda:duvidas",
+    "screen:ajuda:manuais",
     "geographic:read",
     "legacy_archive:read",
     "legacy_archive:read_yard",
@@ -1005,6 +1021,9 @@ export const ROLE_PERMISSIONS = {
     "checklist_runs:complete",
   ],
   finance: [
+    "faq:read",
+    "screen:ajuda:duvidas",
+    "screen:ajuda:manuais",
     "geographic:read",
     "legacy_archive:read",
     "legacy_archive:read_financial",
@@ -1099,6 +1118,9 @@ export const ROLE_PERMISSIONS = {
     "financial_categories:update",
   ],
   inventory: [
+    "faq:read",
+    "screen:ajuda:duvidas",
+    "screen:ajuda:manuais",
     "geographic:read",
     "inventory.manage",
     "inventory.read",
@@ -1128,6 +1150,9 @@ export const ROLE_PERMISSIONS = {
     "checklist_runs:read",
   ],
   field_technician: [
+    "faq:read",
+    "screen:ajuda:duvidas",
+    "screen:ajuda:manuais",
     "geographic:read",
     "dashboard:read",
     // PR-SCALE-1 — Reports (field-scoped na RBAC_MATRIX). NÃO recebe purchase_orders (Purchasing=none p/ campo).
@@ -1192,6 +1217,9 @@ export const ROLE_PERMISSIONS = {
     "checklist_runs:acknowledge",
   ],
   auditor: [
+    "faq:read",
+    "screen:ajuda:duvidas",
+    "screen:ajuda:manuais",
     "geographic:read",
     "legacy_archive:read",
     "legacy_archive:read_financial",
@@ -1274,7 +1302,7 @@ export const ROLE_PERMISSIONS = {
   // PR-SCALE-1 — support: reports:read (support-scoped) + purchase_orders:read (RBAC_MATRIX "Purchasing"=support-view
   // = leitura constrangida, só read). NÃO recebe purchase_orders:create.
   // B-ASS-04 — RBAC_MATRIX.md:50 (Billing: support = support-view → billing:read).
-  support: ["billing:read", "dashboard:read", "geographic:read", "reports:read", "purchase_orders:read", "users.read", "audit.read", "audit:read", "os.read", "notifications:read", "tenant_checklists:read", "checklist_runs:read"],
+  support: ["billing:read", "dashboard:read", "geographic:read", "reports:read", "purchase_orders:read", "users.read", "audit.read", "audit:read", "os.read", "notifications:read", "tenant_checklists:read", "checklist_runs:read", "faq:read", "screen:ajuda:duvidas", "screen:ajuda:manuais"],
   ...legacyAccessRolePermissions,
 } as const satisfies Record<Role, readonly Permission[]>;
 

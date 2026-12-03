@@ -87,6 +87,8 @@ import { createFinancialInstitutionRouter } from "./modules/financial-institutio
 import { createVehicleRouter } from "./modules/vehicles/index.js";
 import { createWorkOrderRouter } from "./modules/work-orders/index.js";
 import { createLegacyArchiveRouter } from "./modules/legacy-archive/index.js";
+import { createFaqRouter } from "./modules/support/faq/index.js";
+import { createReferenceDocumentRouter } from "./modules/support/documents/index.js";
 import { createReportRouter } from "./modules/reports/index.js";
 import type { LegacyArchiveServiceResolver } from "./modules/legacy-archive/legacy-archive.controller.js";
 import { createLegacyImportIssuesRouter } from "./modules/legacy-import/index.js";
@@ -297,6 +299,8 @@ export function createApp(service: ICoreSaasService, options: CreateAppOptions =
   app.use("/api/v1", attachAuthenticatedActor(), createAttachmentsRouter(undefined, resolveUserName));
   app.use("/api/v1", attachAuthenticatedActor(), createTenantSettingsRouter());
   app.use("/api/v1", attachAuthenticatedActor(), createTeamRouter());
+  app.use("/api/v1", attachAuthenticatedActor(), createFaqRouter());
+  app.use("/api/v1", attachAuthenticatedActor(), createReferenceDocumentRouter());
   app.use("/api/v1", attachAuthenticatedActor(), createFinancialInstitutionRouter());
   app.use("/api/v1", attachAuthenticatedActor(), createFieldDispatchRouter(service));
   // J-MAPAS-7 — Índice de conclusão de OS por técnico. GET /operations/technician-performance: agregado
