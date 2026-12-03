@@ -1,5 +1,5 @@
-import { AlertTriangle, Ban, CheckCircle2, Pencil, Plus, RotateCcw, ScrollText, Search, ShieldCheck, UserCheck, Users, UserX } from "lucide-react";
-import { useMemo, useState } from "react";
+import { AlertTriangle, Ban, CheckCircle2, ChevronDown, Pencil, Plus, RotateCcw, ScrollText, Search, ShieldCheck, UserCheck, Users, UserX } from "lucide-react";
+import { Fragment, useMemo, useState } from "react";
 import { Link } from "react-router-dom";
 
 import { DENSE_LIST_FETCH_LIMIT } from "../../../components/dense-list";
@@ -9,10 +9,12 @@ import { useAutoRefresh } from "../../../hooks/useAutoRefresh";
 import { useAuth } from "../../../providers/AuthProvider";
 import { usePermissions } from "../../../providers/PermissionProvider";
 import { useTenantContext } from "../../../providers/TenantProvider";
+import { useScreenAppearance } from "../../appearance/useScreenAppearance";
 import { AccessGrantDialog } from "../components/AccessGrantDialog";
 import { TemporaryPasswordDialog } from "../components/TemporaryPasswordDialog";
 import { UserFormModal } from "../components/UserFormModal";
 import { filterUsers, formatUserDate, getUserStatusLabel, interpretUserSubmitError, roleLabel } from "../users.adapter";
+import { buildUsersAppearanceModel } from "../users.appearance";
 import { updateUser } from "../users.service";
 import type { User, UsersFilters, UsersStatusFilter, UserStatus } from "../users.types";
 import { useUsers } from "../useUsers";
@@ -37,26 +39,6 @@ const STATUS_TONE: Record<UserStatus, { bg: string; fg: string; dot: string }> =
   invited: { bg: "#FEF3C7", fg: "#B45309", dot: "#F59E0B" },
   inactive: { bg: "#F1F5F9", fg: "#64748B", dot: "#94A3B8" },
 };
-
-// Tons do design (mapa RC) por CHAVE real de papel; papéis fora do design usam a família
-// semântica mais próxima (finance → verde; field_dispatcher → família de campo) e o
-// desconhecido cai no neutro (mesmo fallback do protótipo).
-const ROLE_TONE: Record<string, { bg: string; fg: string }> = {
-  tenant_admin: { bg: "#F3E8FF", fg: "#7E22CE" },
-  super_admin: { bg: "#F3E8FF", fg: "#7E22CE" },
-  platform_admin: { bg: "#F3E8FF", fg: "#7E22CE" },
-  manager: { bg: "#EFF6FF", fg: "#2563EB" },
-  operator: { bg: "#F0F9FF", fg: "#0369A1" },
-  technician: { bg: "#F0F9FF", fg: "#0369A1" },
-  field_technician: { bg: "#F0FDF4", fg: "#15803D" },
-  field_dispatcher: { bg: "#F0FDF4", fg: "#15803D" },
-  inventory: { bg: "#FFFBEB", fg: "#B45309" },
-  support: { bg: "#EFF6FF", fg: "#2563EB" },
-  finance: { bg: "#F0FDF4", fg: "#15803D" },
-  auditor: { bg: "#F1F5F9", fg: "#475569" },
-  viewer: { bg: "#F1F5F9", fg: "#475569" },
-};
-const ROLE_TONE_FALLBACK = { bg: "#F1F5F9", fg: "#475569" };
 
 // Papéis com acesso total (selo roxo do design) — chaves administrativas reais (RBAC_MATRIX).
 const ADMIN_ROLES = new Set(["tenant_admin", "super_admin", "platform_admin"]);
@@ -87,12 +69,17 @@ export function UsersPage() {
   const { activeContext } = useTenantContext();
   const { can } = usePermissions();
   const { items, pagination, loading, error, refresh } = useUsers(STABLE_FILTERS);
+  const { appearance } = useScreenAppearance("usuarios");
   // WS-UI-REFRESH — o sistema recarrega sozinho em segundo plano (sem botão "Atualizar").
   useAutoRefresh(refresh, { enabled: Boolean(activeContext) });
 
   const [search, setSearch] = useState("");
   const [status, setStatus] = useState<UsersStatusFilter>("all");
   const [roleFilter, setRoleFilter] = useState("all");
+  const [adminOnly, setAdminOnly] = useState(false);
+  const [reviewOnly, setReviewOnly] = useState(false);
+  const [invitedOnly, setInvitedOnly] = useState(false);
+  const [expandedId, setExpandedId] = useState<string | null>(null);
   const [page, setPage] = useState(0);
   const [pageSize, setPageSize] = useState(20);
 
@@ -185,10 +172,14 @@ export function UsersPage() {
   }, [items]);
 
   const now = new Date();
+  const appearanceModel = useMemo(() => buildUsersAppearanceModel(items, now), [items]);
   const filtered = useMemo(() => {
     const base = filterUsers(items, { search, isActive: status });
-    return roleFilter === "all" ? base : base.filter((user) => user.roles.includes(roleFilter));
-  }, [items, search, status, roleFilter]);
+    const byRole = roleFilter === "all" ? base : base.filter((user) => user.roles.includes(roleFilter));
+    const byAdmin = adminOnly ? byRole.filter(isAdminUser) : byRole;
+    const byReview = reviewOnly ? byAdmin.filter((user) => user.status === "inactive" || user.roles.length === 0) : byAdmin;
+    return invitedOnly ? byReview.filter((user) => user.status === "invited") : byReview;
+  }, [adminOnly, invitedOnly, items, reviewOnly, search, status, roleFilter]);
 
   // Paginação client-side (TablePager padronizado); página "clampada" quando o filtro encolhe.
   const total = filtered.length;
@@ -201,17 +192,20 @@ export function UsersPage() {
   // Janela parcial (o hook carrega os primeiros N do servidor) — declarada no pager e no hint do KPI.
   const windowPartial = pagination.total > items.length;
 
-  const hasFilters = Boolean(search.trim()) || status !== "all" || roleFilter !== "all";
+  const hasFilters = Boolean(search.trim()) || status !== "all" || roleFilter !== "all" || adminOnly || reviewOnly || invitedOnly;
   const kpiSkeleton = loading && items.length === 0;
 
   // Os 3 primeiros KPIs filtram por situação (toggle) — capacidade das antigas tabs preservada.
   const toggleStatus = (value: UsersStatusFilter) => {
+    setAdminOnly(false);
+    setReviewOnly(false);
+    setInvitedOnly(false);
     setStatus((current) => (current === value ? "all" : value));
     setPage(0);
   };
 
   return (
-    <div style={{ color: "#0F172A" }}>
+    <div className={`users-appearance users-appearance--${appearance.toLowerCase()}`} data-aparencia={appearance} style={{ color: "#0F172A" }}>
       <PageHeader
         kicker="ADMINISTRAÇÃO"
         title="Usuários"
@@ -234,6 +228,9 @@ export function UsersPage() {
               className="pat-select"
               value={roleFilter}
               onChange={(event) => {
+                setAdminOnly(false);
+                setReviewOnly(false);
+                setInvitedOnly(false);
                 setRoleFilter(event.target.value);
                 setPage(0);
               }}
@@ -256,8 +253,8 @@ export function UsersPage() {
         }
       />
 
-      {/* KPIs de decisão — contagens reais da janela; os 3 primeiros também filtram a lista */}
-      <div style={{ display: "grid", gridTemplateColumns: "repeat(4,minmax(0,1fr))", gap: 12, marginBottom: 14 }} aria-live="polite">
+      {/* Opção A — composição fiel da referência aprovada, com BI derivado da janela real. */}
+      {appearance === "A" ? <div className="users-kpi-grid" aria-live="polite">
         {kpiSkeleton ? (
           Array.from({ length: 4 }).map((_, index) => (
             <div key={index} className="pat-kpi" aria-hidden="true">
@@ -317,10 +314,64 @@ export function UsersPage() {
               label="Com acesso total"
               hint="perfis administrativos"
               tag={stats.admins > 0 ? { label: "revisar", bg: "#F3E8FF", fg: "#7E22CE" } : undefined}
+              border={adminOnly ? "#93C5FD" : undefined}
+              onClick={() => {
+                setAdminOnly((current) => !current);
+                setReviewOnly(false);
+                setInvitedOnly(false);
+                setStatus("all");
+                setRoleFilter("all");
+                setPage(0);
+              }}
+              ariaLabel={adminOnly ? "Remover o filtro de acesso total" : "Mostrar somente usuários com acesso total"}
             />
           </>
         )}
-      </div>
+      </div> : null}
+
+      {/* Opção B — leitura analítica: distribuição por perfil e fatos objetivos do cadastro. */}
+      {appearance === "B" ? (
+        <div className="pat-analitico users-analytics" aria-label="Análise dos usuários">
+          <section className="pat-an-card">
+            <div className="pat-an-card__title">Situação <small>janela carregada</small></div>
+            <div className="users-metric-list">
+              <button type="button" onClick={() => toggleStatus("active")} aria-pressed={status === "active"}><span>Ativos</span><b>{appearanceModel.statuses.active}</b></button>
+              <button type="button" onClick={() => toggleStatus("inactive")} aria-pressed={status === "inactive"}><span>Inativos</span><b>{appearanceModel.statuses.inactive}</b></button>
+              <button type="button" onClick={() => { setInvitedOnly((current) => !current); setAdminOnly(false); setReviewOnly(false); setStatus("all"); setRoleFilter("all"); setPage(0); }} aria-pressed={invitedOnly}><span>Convites pendentes</span><b>{appearanceModel.statuses.invited}</b></button>
+            </div>
+          </section>
+          <section className="pat-an-card">
+            <div className="pat-an-card__title">Perfis de acesso <small>catálogo fixo</small></div>
+            <div className="users-profile-bars">
+              {appearanceModel.profiles.length === 0 ? <span className="pat-cell-sub">Sem perfis na janela carregada.</span> : appearanceModel.profiles.map((profile) => (
+                <button key={profile.key} type="button" onClick={() => { setAdminOnly(false); setReviewOnly(false); setInvitedOnly(false); setRoleFilter(profile.key); setPage(0); }} aria-pressed={roleFilter === profile.key}>
+                  <span title={profile.label}>{profile.label}</span><i style={{ width: `${Math.max(8, (profile.count / Math.max(1, items.length)) * 100)}%` }} /><b>{profile.count}</b>
+                </button>
+              ))}
+            </div>
+          </section>
+          <section className="pat-an-card">
+            <div className="pat-an-card__title">Movimento <small>dados reais</small></div>
+            <div className="users-fact-grid">
+              <div><b>{appearanceModel.createdLast30Days}</b><span>criados em 30 dias</span></div>
+              <div><b>{appearanceModel.multipleProfiles}</b><span>com mais de um perfil</span></div>
+              <div><b>{appearanceModel.withoutTeam}</b><span>sem equipe vinculada</span></div>
+            </div>
+          </section>
+        </div>
+      ) : null}
+
+      {/* Opção C — saúde do acesso sem pontuação inventada: cada número é diretamente auditável. */}
+      {appearance === "C" ? (
+        <div className="users-health" aria-label="Saúde do acesso">
+          <button type="button" className="users-health__hero" onClick={() => { setReviewOnly((current) => !current); setAdminOnly(false); setInvitedOnly(false); setStatus("all"); setRoleFilter("all"); setPage(0); }} aria-pressed={reviewOnly}>
+            <ShieldCheck size={22} aria-hidden="true" /><span><b>{appearanceModel.needsReview}</b><small>cadastros para revisar</small></span>
+          </button>
+          <button type="button" onClick={() => { setAdminOnly(false); setReviewOnly(false); setInvitedOnly(false); setRoleFilter("all"); setStatus("all"); setPage(0); }}><b>{items.length}</b><span>usuários na janela</span></button>
+          <button type="button" onClick={() => { setAdminOnly(false); setReviewOnly(false); setInvitedOnly(false); setRoleFilter("all"); setStatus("all"); setPage(0); }}><b>{appearanceModel.multipleProfiles}</b><span>com múltiplos perfis</span></button>
+          <button type="button" onClick={() => { setAdminOnly(false); setReviewOnly(false); setInvitedOnly(false); setRoleFilter("all"); setStatus("all"); setPage(0); }}><b>{appearanceModel.withoutTeam}</b><span>sem equipe</span></button>
+        </div>
+      ) : null}
 
       {error ? (
         <div role="alert" className="pat-banner pat-banner--warning">
@@ -348,142 +399,58 @@ export function UsersPage() {
         </div>
       ) : null}
 
-      {/* Tabela padronizada (card 14px, grade do design) */}
-      <div className="pat-table">
-        <div className="pat-table__head pat-users-grid" aria-hidden="true">
-          <div>USUÁRIO</div>
-          <div>PERFIL DE ACESSO</div>
-          <div>EQUIPE</div>
-          <div>SITUAÇÃO</div>
-          <div>CRIADO EM</div>
-          <div style={{ textAlign: "right" }}>AÇÕES</div>
+      {hasFilters ? (
+        <div className="users-filter-chip" role="status">
+          <span>Filtro aplicado à lista</span>
+          <button type="button" onClick={() => { setSearch(""); setStatus("all"); setRoleFilter("all"); setAdminOnly(false); setReviewOnly(false); setInvitedOnly(false); setPage(0); }}>Limpar filtros</button>
         </div>
+      ) : null}
 
-        {loading && items.length === 0 ? (
-          [0, 1, 2, 3].map((index) => (
-            <div key={index} className="pat-table__row pat-users-grid" aria-hidden="true">
-              <div className="pat-skel" style={{ height: 12 }} />
-              <div className="pat-skel" style={{ height: 12 }} />
-              <div className="pat-skel" style={{ height: 12 }} />
-              <div className="pat-skel" style={{ height: 12 }} />
-              <div className="pat-skel" style={{ height: 12 }} />
-              <div className="pat-skel" style={{ height: 12 }} />
-            </div>
-          ))
-        ) : !error && total === 0 ? (
-          <div className="pat-table__empty">
-            <div className="pat-table__empty-title">Nenhum usuário encontrado</div>
-            <div className="pat-table__empty-detail">
-              {hasFilters
-                ? "Ajuste a busca ou os filtros para encontrar usuários."
-                : "Cadastre o primeiro usuário para dar acesso à organização."}
-            </div>
-          </div>
-        ) : (
-          pageItems.map((user) => {
-            const tone = STATUS_TONE[user.status] ?? STATUS_TONE.inactive;
-            const since = relativeSince(user.createdAt, now);
-            const admin = isAdminUser(user);
-            return (
-              <div key={user.id} className="pat-table__row pat-users-grid">
-                {/* USUÁRIO — avatar de iniciais + nome + e-mail */}
-                <div style={{ display: "flex", alignItems: "center", gap: 11, minWidth: 0 }}>
-                  <InitialsAvatar name={user.name} size={34} />
-                  <span style={{ minWidth: 0 }}>
-                    <span className="pat-cell-main">{user.name}</span>
-                    {user.email ? <span className="pat-cell-sub">{user.email}</span> : null}
-                  </span>
-                </div>
-
-                {/* PERFIL DE ACESSO — um chip por papel REAL + selo "acesso total" p/ administradores */}
-                <div style={{ display: "flex", alignItems: "center", gap: 7, minWidth: 0, flexWrap: "wrap" }}>
-                  {user.roles.length === 0 ? (
-                    <span className="pat-cell-sub">—</span>
-                  ) : (
-                    user.roles.map((role) => {
-                      const roleTone = ROLE_TONE[role.trim().toLowerCase()] ?? ROLE_TONE_FALLBACK;
-                      return (
-                        <span key={role} className="pat-role-chip" style={{ background: roleTone.bg, color: roleTone.fg }}>
-                          {roleLabel(role)}
-                        </span>
-                      );
-                    })
-                  )}
-                  {admin ? <span className="pat-admin-badge">acesso total</span> : null}
-                </div>
-
-                {/* EQUIPE — chip(s) reais do vínculo TeamMember (B-LEG-M12-09); sem vínculo → "—" */}
-                <div style={{ display: "flex", alignItems: "center", gap: 7, minWidth: 0, flexWrap: "wrap" }}>
-                  {!user.teams || user.teams.length === 0 ? (
-                    <span className="pat-cell-sub">—</span>
-                  ) : (
-                    user.teams.map((team) => (
-                      <span
-                        key={team.id}
-                        className="pat-role-chip"
-                        style={{ background: "#EFF6FF", color: "#2563EB" }}
-                        title={team.type === "administrative" ? "Equipe administrativa" : "Equipe operacional"}
-                      >
-                        {team.name}
-                      </span>
-                    ))
-                  )}
-                </div>
-
-                {/* SITUAÇÃO — pill com dot (tamanho base: precedente da junta do PR-B) */}
-                <div>
-                  <StatusPill label={getUserStatusLabel(user.status)} bg={tone.bg} fg={tone.fg} dot={tone.dot} />
-                </div>
-
-                {/* CRIADO EM — dado temporal REAL do contrato (último acesso não existe no DTO) */}
-                <div>
-                  <div style={{ fontSize: 12.5, color: "#334155", fontWeight: 600, fontVariantNumeric: "tabular-nums" }}>
-                    {formatUserDate(user.createdAt)}
-                  </div>
-                  {since ? <div style={{ fontSize: 11, color: "#94A3B8" }}>{since}</div> : null}
-                </div>
-
-                {/* AÇÕES — cada ícone ligado a uma ação REAL (gates preservados) */}
-                <div style={{ display: "flex", justifyContent: "flex-end", gap: 5 }}>
-                  {canManage ? (
-                    <>
-                      <button
-                        type="button"
-                        className="pat-icon-btn"
-                        title="Editar usuário"
-                        aria-label={`Editar ${user.name}`}
-                        onClick={() => openEdit(user)}
-                      >
-                        <Pencil size={14} aria-hidden="true" />
-                      </button>
-                      <button
-                        type="button"
-                        className={user.status === "active" ? "pat-icon-btn pat-icon-btn--danger" : "pat-icon-btn"}
-                        disabled={busyId === user.id}
-                        title={user.status === "active" ? "Desativar acesso" : "Reativar acesso"}
-                        aria-label={user.status === "active" ? `Desativar ${user.name}` : `Reativar ${user.name}`}
-                        onClick={() => setPendingToggle(user)}
-                      >
-                        {user.status === "active" ? <Ban size={14} aria-hidden="true" /> : <RotateCcw size={14} aria-hidden="true" />}
-                      </button>
-                    </>
+      {/* Lista padronizada: linha compacta abre um único detalhe; ações vivem fora da linha. */}
+      <div className="pat-table users-table">
+        <table className="pat-ab-table">
+          <thead><tr><th>USUÁRIO</th><th>PERFIL DE ACESSO</th><th>EQUIPE</th><th>SITUAÇÃO</th><th>CRIADO EM</th><th aria-label="Abrir detalhe" /></tr></thead>
+          <tbody>
+            {loading && items.length === 0 ? [0, 1, 2, 3].map((index) => (
+              <tr key={index} className="pat-ab-row" aria-hidden="true"><td colSpan={6}><div className="pat-skel" style={{ height: 12 }} /></td></tr>
+            )) : !error && total === 0 ? (
+              <tr><td colSpan={6}><div className="pat-table__empty"><div className="pat-table__empty-title">Nenhum usuário encontrado</div><div className="pat-table__empty-detail">{hasFilters ? "Ajuste a busca ou os filtros para encontrar usuários." : "Cadastre o primeiro usuário para dar acesso à organização."}</div></div></td></tr>
+            ) : pageItems.map((user) => {
+              const tone = STATUS_TONE[user.status] ?? STATUS_TONE.inactive;
+              const since = relativeSince(user.createdAt, now);
+              const admin = isAdminUser(user);
+              const expanded = expandedId === user.id;
+              const roleText = user.roles.length === 0 ? "Sem perfil" : user.roles.map(roleLabel).join(", ");
+              const teamText = !user.teams || user.teams.length === 0 ? "Sem equipe" : user.teams.map((team) => team.name).join(", ");
+              return (
+                <Fragment key={user.id}>
+                  <tr className="pat-ab-row" tabIndex={0} aria-expanded={expanded} onClick={() => setExpandedId(expanded ? null : user.id)} onKeyDown={(event) => { if (event.key === "Enter" || event.key === " ") { event.preventDefault(); setExpandedId(expanded ? null : user.id); } }}>
+                    <td title={`${user.name}${user.email ? ` — ${user.email}` : ""}`}><span className="users-row-name"><InitialsAvatar name={user.name} size={26} />{user.name}</span></td>
+                    <td title={roleText}>{roleText}{admin ? " · acesso total" : ""}</td>
+                    <td title={teamText}>{teamText}</td>
+                    <td><StatusPill label={getUserStatusLabel(user.status)} bg={tone.bg} fg={tone.fg} dot={tone.dot} /></td>
+                    <td title={since ? `${formatUserDate(user.createdAt)} · ${since}` : formatUserDate(user.createdAt)}>{formatUserDate(user.createdAt)}</td>
+                    <td><span className="pat-chevron-icon"><ChevronDown size={15} aria-hidden="true" /></span></td>
+                  </tr>
+                  {expanded ? (
+                    <tr className="pat-ab-detail-row"><td colSpan={6} className="pat-ab-detail-cell"><div className="pat-ab-detail-content">
+                      <div className="pat-ab-detail-grid">
+                        <div className="pat-ab-detail-col"><span className="pat-ab-detail-label">Identificação</span><span className="pat-ab-detail-field"><b>Nome:</b> {user.name}</span><span className="pat-ab-detail-field"><b>E-mail:</b> {user.email ?? "Não informado"}</span></div>
+                        <div className="pat-ab-detail-col"><span className="pat-ab-detail-label">Acesso</span><span className="pat-ab-detail-field"><b>Perfis:</b> {roleText}</span><span className="pat-ab-detail-field"><b>Situação:</b> {getUserStatusLabel(user.status)}</span></div>
+                        <div className="pat-ab-detail-col"><span className="pat-ab-detail-label">Vínculos</span><span className="pat-ab-detail-field"><b>Equipes:</b> {teamText}</span><span className="pat-ab-detail-field"><b>Criado:</b> {formatUserDate(user.createdAt)}</span></div>
+                      </div>
+                      <div className="users-detail-actions">
+                        {canManage ? <button type="button" className="pat-btn" onClick={() => openEdit(user)}><Pencil size={14} aria-hidden="true" />Editar usuário</button> : null}
+                        {canManage ? <button type="button" className="pat-btn" disabled={busyId === user.id} onClick={() => setPendingToggle(user)}>{user.status === "active" ? <Ban size={14} aria-hidden="true" /> : <RotateCcw size={14} aria-hidden="true" />}{user.status === "active" ? "Desativar acesso" : "Reativar acesso"}</button> : null}
+                        {canSeeAudit ? <Link className="pat-btn" to={`/audit?actorId=${user.id}`}><ScrollText size={14} aria-hidden="true" />Ver auditoria</Link> : null}
+                      </div>
+                    </div></td></tr>
                   ) : null}
-                  {canSeeAudit ? (
-                    <Link
-                      className="pat-icon-btn"
-                      to={`/audit?actorId=${user.id}`}
-                      title="Ver auditoria deste usuário"
-                      aria-label={`Ver auditoria de ${user.name}`}
-                    >
-                      <ScrollText size={14} aria-hidden="true" />
-                    </Link>
-                  ) : null}
-                  {!canManage && !canSeeAudit ? <span className="pat-cell-sub">—</span> : null}
-                </div>
-              </div>
-            );
-          })
-        )}
+                </Fragment>
+              );
+            })}
+          </tbody>
+        </table>
 
         {!loading && !error && total > 0 ? (
           <TablePager

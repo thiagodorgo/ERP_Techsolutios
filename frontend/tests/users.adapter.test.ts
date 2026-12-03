@@ -71,7 +71,7 @@ test("users adapter: papéis → rótulos PT-BR (mapa reutilizado do auth.adapte
   assert.equal(formatUserRoles([]), "—");
 
   // Opções do multi-select: papéis atribuíveis por organização, rótulos distintos.
-  assert.equal(USER_ROLE_OPTIONS.length, 7);
+  assert.equal(USER_ROLE_OPTIONS.length, 9);
   assert.ok(USER_ROLE_OPTIONS.some((option) => option.value === "tenant_admin" && option.label === "Administrador"));
   assert.ok(USER_ROLE_OPTIONS.every((option) => option.label.trim().length > 0));
 });

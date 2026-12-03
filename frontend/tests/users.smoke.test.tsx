@@ -60,7 +60,7 @@ function seedContext(permissions: readonly string[]) {
   );
 }
 
-async function renderUsers(permissions: readonly string[]): Promise<string> {
+async function renderUsers(permissions: readonly string[], appearance: "A" | "B" | "C" = "A"): Promise<string> {
   process.env.VITE_USE_MOCKS = "true";
   browser.clear();
   const { mockSessionForEmail } = await import("../src/mocks/auth/context");
@@ -72,6 +72,7 @@ async function renderUsers(permissions: readonly string[]): Promise<string> {
 
   setStoredSessionPermissions(mockSessionForEmail("gestor.web@techsolutions.example"), permissions);
   seedContext(permissions);
+  browser.localStorage.setItem("techsol.aparencia.ten-industrial-01.usr-ops-01", JSON.stringify({ usuarios: appearance }));
 
   return renderToString(
     <MemoryRouter initialEntries={["/users"]}>
@@ -115,4 +116,17 @@ test("users page esconde 'Novo usuário' sem permissão de gestão", async () =>
   assert.match(html, /Usuários/);
   assert.match(html, /Nenhum usu[áa]rio encontrado/);
   assert.doesNotMatch(html, /Novo usuário/);
+});
+
+test("B-LEG-M11-06: aparências B e C chegam à tela operacional sem inventar métricas", async () => {
+  const analytic = await renderUsers(["users.read"], "B");
+  assert.match(analytic, /data-aparencia="B"/);
+  assert.match(analytic, /Perfis de acesso/);
+  assert.match(analytic, /criados em 30 dias/);
+
+  const health = await renderUsers(["users.read"], "C");
+  assert.match(health, /data-aparencia="C"/);
+  assert.match(health, /cadastros para revisar/);
+  assert.match(health, /sem equipe/);
+  assert.doesNotMatch(health, /score|pontua[çc][ãa]o/i);
 });

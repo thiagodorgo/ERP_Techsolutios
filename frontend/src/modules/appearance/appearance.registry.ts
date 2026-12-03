@@ -24,6 +24,16 @@ export type AppearanceScreen = {
 };
 
 export const APPEARANCE_SCREENS: readonly AppearanceScreen[] = [
+  // B-LEG-M11-06 — referência aprovada `usuarios-3opcoes.reference.html`.
+  {
+    key: "usuarios",
+    label: "Usuários",
+    options: [
+      { value: "A", label: "Padrão fiel com BI" },
+      { value: "B", label: "Analítica" },
+      { value: "C", label: "Saúde do acesso" },
+    ],
+  },
   {
     key: "patios",
     label: "Pátios",

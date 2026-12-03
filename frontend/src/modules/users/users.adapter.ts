@@ -61,6 +61,8 @@ const ASSIGNABLE_ROLE_KEYS = [
   "auditor",
   "support",
   "field_dispatcher",
+  "field_technician",
+  "inventory",
 ] as const;
 
 export const USER_ROLE_OPTIONS: readonly { value: string; label: string }[] = ASSIGNABLE_ROLE_KEYS.map((value) => ({
