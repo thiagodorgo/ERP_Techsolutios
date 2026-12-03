@@ -20,12 +20,14 @@ import type {
   ApplyTransitionInput,
   AssignSpotAtomicInput,
   CreateImpoundProcessInput,
+  CreateLateEntryGrantInput,
   CustodyEvent,
   CustodyEventDraft,
   ImpoundProcess,
   ImpoundProcessListRow,
   ListImpoundProcessInput,
   ListImpoundProcessResult,
+  LateEntryGrant,
   MoveSpotAtomicInput,
   OpenFromRemovalInput,
   UpdateImpoundProcessInput,
@@ -79,6 +81,8 @@ export interface ImpoundRepository {
   // nunca vira oráculo de Renavam e a distinção interna NOT_FOUND×FACTOR_MISMATCH (I10) é preservada.
   findLatestByPlate(tenantId: string, plate: string): Promise<ImpoundProcess | undefined>;
   updateProcess(input: UpdateImpoundProcessInput): Promise<ImpoundProcess | undefined>;
+  createLateEntryGrant(input: CreateLateEntryGrantInput): Promise<LateEntryGrant>;
+  findLateEntryGrant(tenantId: string, requesterUserId: string, scope: "impound_entry", validOn: string): Promise<LateEntryGrant | undefined>;
   listEvents(tenantId: string, processId: string): Promise<readonly CustodyEvent[]>;
   // Trilha do cross-anchor (audit_logs / lista InMemory) para a reconciliação do verifyChain (I2). Só seq/hash.
   listAuditAnchors(tenantId: string, processId: string): Promise<readonly CrossAnchor[]>;
@@ -147,6 +151,7 @@ export class InMemoryImpoundRepository implements ImpoundRepository {
   // B-LEG-M01-02 (conserto do achado 1) — data de saída por processo para o filtro de período "exit". Test-only:
   // em produção a data nasce em impound_releases.released_at (consumação da liberação, bloco 06).
   private readonly releaseDates = new Map<string, Date>();
+  private readonly lateEntryGrants: LateEntryGrant[] = [];
 
   // yardRepository OPCIONAL: habilita a alocação atômica cross-módulo (I1). Em memória a "atomicidade" é
   // single-thread; a corrida/rollback REAL (1 tx Postgres) roda no teste DB-gated.
@@ -175,6 +180,18 @@ export class InMemoryImpoundRepository implements ImpoundRepository {
       vehicleColor: input.vehicleColor,
       vehicleYear: input.vehicleYear,
       vehicleCategory: input.vehicleCategory,
+      vehicleTypeId: input.vehicleTypeId,
+      removalDocumentNumber: input.removalDocumentNumber,
+      driverName: input.driverName,
+      ownerName: input.ownerName,
+      ownerPostalCode: input.ownerPostalCode,
+      ownerStreet: input.ownerStreet,
+      ownerNumber: input.ownerNumber,
+      ownerComplement: input.ownerComplement,
+      ownerNeighborhood: input.ownerNeighborhood,
+      ownerCity: input.ownerCity,
+      ownerState: input.ownerState,
+      ownerIbge: input.ownerIbge,
       vehicleUnidentified: input.vehicleUnidentified,
       unidentifiedReason: input.unidentifiedReason,
       yardId: input.yardId,
@@ -188,6 +205,8 @@ export class InMemoryImpoundRepository implements ImpoundRepository {
       incidentReportNumber: input.incidentReportNumber,
       legalBasis: input.legalBasis,
       serviceOrderId: input.serviceOrderId,
+      financialInstitutionId: input.financialInstitutionId,
+      financialInstitutionName: input.financialInstitutionName,
       custodySeqHead: 0,
       custodyHashHead: undefined,
       createdBy: input.createdBy,
@@ -226,6 +245,10 @@ export class InMemoryImpoundRepository implements ImpoundRepository {
       enteredAt: undefined,
       frozenAt: undefined,
       originAuthority: input.originAuthority,
+      vehicleChassis: input.vehicleChassis,
+      vehicleRenavam: input.vehicleRenavam,
+      removalDocumentNumber: input.removalDocumentNumber,
+      driverName: input.driverName,
       serviceOrderId: input.serviceOrderId,
       custodySeqHead: 0,
       custodyHashHead: undefined,
@@ -260,6 +283,7 @@ export class InMemoryImpoundRepository implements ImpoundRepository {
       .filter((process) => input.statuses === undefined || (input.statuses as readonly string[]).includes(process.status))
       .filter((process) => input.yardId === undefined || process.yardId === input.yardId)
       .filter((process) => input.profileId === undefined || process.profileId === input.profileId)
+      .filter((process) => input.vehicleTypeId === undefined || process.vehicleTypeId === input.vehicleTypeId)
       .filter(
         (process) =>
           input.allowedYardIds === undefined ||
@@ -298,9 +322,9 @@ export class InMemoryImpoundRepository implements ImpoundRepository {
   }
 
   async findLatestByPlate(tenantId: string, plate: string): Promise<ImpoundProcess | undefined> {
-    const target = plate.toUpperCase();
+    const target = normalizePlateKey(plate);
     return [...this.processes.values()]
-      .filter((process) => process.tenantId === tenantId && (process.vehiclePlate ?? "").toUpperCase() === target)
+      .filter((process) => process.tenantId === tenantId && normalizePlateKey(process.vehiclePlate ?? "") === target)
       .sort((left, right) => right.createdAt.getTime() - left.createdAt.getTime())[0];
   }
 
@@ -318,15 +342,43 @@ export class InMemoryImpoundRepository implements ImpoundRepository {
       vehicleModel: apply(current.vehicleModel, input.vehicleModel),
       vehicleColor: apply(current.vehicleColor, input.vehicleColor),
       vehicleYear: input.vehicleYear === undefined ? current.vehicleYear : input.vehicleYear ?? undefined,
+      vehicleTypeId: apply(current.vehicleTypeId, input.vehicleTypeId),
+      removalDocumentNumber: apply(current.removalDocumentNumber, input.removalDocumentNumber),
+      driverName: apply(current.driverName, input.driverName),
+      ownerName: apply(current.ownerName, input.ownerName),
+      ownerPostalCode: apply(current.ownerPostalCode, input.ownerPostalCode),
+      ownerStreet: apply(current.ownerStreet, input.ownerStreet),
+      ownerNumber: apply(current.ownerNumber, input.ownerNumber),
+      ownerComplement: apply(current.ownerComplement, input.ownerComplement),
+      ownerNeighborhood: apply(current.ownerNeighborhood, input.ownerNeighborhood),
+      ownerCity: apply(current.ownerCity, input.ownerCity),
+      ownerState: apply(current.ownerState, input.ownerState),
+      ownerIbge: apply(current.ownerIbge, input.ownerIbge),
+      enteredAt: input.enteredAt ?? current.enteredAt,
       originAgentName: apply(current.originAgentName, input.originAgentName),
       authorityCaseNumber: apply(current.authorityCaseNumber, input.authorityCaseNumber),
       incidentReportNumber: apply(current.incidentReportNumber, input.incidentReportNumber),
       legalBasis: apply(current.legalBasis, input.legalBasis),
+      financialInstitutionId: input.financialInstitutionId === undefined ? current.financialInstitutionId : input.financialInstitutionId ?? undefined,
+      financialInstitutionName:
+        input.financialInstitutionName === undefined ? current.financialInstitutionName : input.financialInstitutionName ?? undefined,
       updatedBy: input.updatedBy ?? current.updatedBy,
       updatedAt: new Date(),
     };
     this.processes.set(updated.id, updated);
-    return updated;
+    return this.appendInternal(updated, input.event).process;
+  }
+
+  async createLateEntryGrant(input: CreateLateEntryGrantInput): Promise<LateEntryGrant> {
+    const existing = await this.findLateEntryGrant(input.tenantId, input.requesterUserId, input.scope, input.validOn);
+    if (existing) return existing;
+    const grant: LateEntryGrant = { ...input, id: randomUUID(), createdAt: new Date() };
+    this.lateEntryGrants.push(grant);
+    return grant;
+  }
+
+  async findLateEntryGrant(tenantId: string, requesterUserId: string, scope: "impound_entry", validOn: string): Promise<LateEntryGrant | undefined> {
+    return this.lateEntryGrants.find((grant) => grant.tenantId === tenantId && grant.requesterUserId === requesterUserId && grant.scope === scope && grant.validOn === validOn);
   }
 
   async listEvents(tenantId: string, processId: string): Promise<readonly CustodyEvent[]> {
@@ -784,6 +836,7 @@ export class InMemoryImpoundRepository implements ImpoundRepository {
     this.profileRequiredSets.clear();
     this.dailySuspensions.length = 0;
     this.releaseDates.clear();
+    this.lateEntryGrants.length = 0;
   }
 
   getAuditAnchorsForTests(): readonly CustodyAuditAnchor[] {
@@ -859,6 +912,7 @@ function matchesSearch(process: ImpoundProcess, search: string): boolean {
     process.vehicleBrand,
     process.vehicleModel,
     process.vehicleColor,
+    process.removalDocumentNumber,
     process.originAuthority,
   ];
   if (fields.some((value) => value !== undefined && value.toLowerCase().includes(search))) return true;

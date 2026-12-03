@@ -1,0 +1,12 @@
+{
+  "schemaVersion": 1,
+  "id": "B-LEG-M01-impound-late-entry-grants",
+  "reason": "Inclui a tabela tenant-scoped com FORCE RLS criada pela migração de autorização tardia de entrada.",
+  "decisionRef": "prisma/migrations/20261201120000_impound_entry_owner_late_grant/migration.sql",
+  "operations": [
+    {
+      "kind": "include",
+      "table": "impound_late_entry_grants"
+    }
+  ]
+}

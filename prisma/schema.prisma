@@ -51,10 +51,12 @@ model Tenant {
   yard_price_sheet_items        YardPriceSheetItem[]
   jurisdiction_profiles         JurisdictionProfile[]
   impound_processes             ImpoundProcess[]
+  impound_late_entry_grants     ImpoundLateEntryGrant[]
   custody_events                CustodyEvent[]
   intake_inspections            IntakeInspection[]
   impound_received_documents    ImpoundReceivedDocument[] // B-LEG-M01-08 — ofícios recebidos pelo processo (anular nunca apaga)
   impound_process_documents     ImpoundProcessDocument[] // B-LEG-M01-07 — atos versionados (termo de liberação/termo do arrematante)
+  impound_presentations         ImpoundPresentation[] // B-LEG-M01-09 — obrigação após liberação para reparo
   process_charges               ProcessCharge[]
   impound_payment_intents       ImpoundPaymentIntent[] // B-PATIO-REC-01 — cobranças on-line da taxa de pátio
   impound_payment_refs          ImpoundPaymentRef[]    // B-PATIO-REC-01 — referência GLOBAL (só ids e datas)
@@ -127,6 +129,7 @@ model Tenant {
   legacy_import_batches         LegacyImportBatch[]
   legacy_import_issues          LegacyImportIssue[]
   legacy_record_maps            LegacyRecordMap[]
+  financial_institutions        FinancialInstitution[]
   tenant_cloud_charges          TenantCloudCharge[]
   tenant_cloud_cost_allocations TenantCloudCostAllocation[]
   local_auth_credentials        LocalAuthCredential[]
@@ -159,6 +162,8 @@ model Tenant {
   subscription_statement_invoices SubscriptionStatementInvoice[]
   // B-ASS-09 — relacao reversa exigida pelo Prisma para o vinculo de grupo economico da M6 (sem coluna em tenants).
   economic_group_members          EconomicGroupMember[]
+  // B-LEG-M12-01 — relacao reversa exigida pelo Prisma para o catalogo geografico (cidades atendidas por organizacao).
+  geographic_codes                GeographicCode[]
   @@map("tenants")
 }
 
@@ -193,6 +198,29 @@ model Branch {
   @@index([tenant_id, parent_branch_id])
   @@index([tenant_id, yard_id])
   @@map("branches")
+}
+// B-LEG-M12-01 — catalogo geografico. Linha global (tenant_id NULL) = catalogo IBGE (municipios/UF,
+// escrita so platform_admin); linha com tenant_id = cidade atendida da organizacao (is_attended=true).
+// kind/code/uf sao validados na aplicacao e por CHECK no SQL da migracao; version e a versao do
+// catalogo IBGE (o IBGE muda codigos entre versoes).
+model GeographicCode {
+  id          String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenant_id   String?  @db.Uuid
+  kind        String
+  code        String
+  name        String
+  uf          String?
+  version     String
+  is_attended Boolean  @default(false)
+  created_at  DateTime @default(now()) @db.Timestamptz(6)
+  updated_at  DateTime @default(now()) @updatedAt @db.Timestamptz(6)
+
+  tenant Tenant? @relation(fields: [tenant_id], references: [id], onDelete: Restrict)
+
+  @@unique([tenant_id, kind, code, version], map: "geographic_codes_tenant_kind_code_version_key")
+  @@index([tenant_id, kind], map: "geographic_codes_tenant_id_kind_idx")
+  @@index([kind, uf, name], map: "geographic_codes_kind_uf_name_idx")
+  @@map("geographic_codes")
 }
 
 model User {
@@ -239,6 +267,8 @@ model User {
   work_order_checklists_added      WorkOrderChecklist[]    @relation("WorkOrderChecklistAddedBy")
   work_order_checklists_removed    WorkOrderChecklist[]    @relation("WorkOrderChecklistRemovedBy")
   custody_events                   CustodyEvent[]          @relation("CustodyEventActor")
+  late_entry_grants_requested      ImpoundLateEntryGrant[] @relation("ImpoundLateEntryRequester")
+  late_entry_grants_approved       ImpoundLateEntryGrant[] @relation("ImpoundLateEntryApprover")
   impound_process_documents_issued ImpoundProcessDocument[] @relation("ImpoundProcessDocumentIssuer")
   role_assignments                 UserRoleAssignment[]
   permission_grants                UserPermissionGrant[]     @relation("UserPermissionGrantSubject")
@@ -919,6 +949,7 @@ model ChecklistApplicabilityRule {
   service_catalog_id String?           @db.Uuid
   service_type       String?
   customer_id        String?           @db.Uuid
+  vehicle_inspection_type String?
   role               String            @default("generic")
   is_active          Boolean           @default(true)
   notes              String?
@@ -940,6 +971,7 @@ model ChecklistApplicabilityRule {
   @@unique([tenant_id, id])
   @@index([tenant_id])
   @@index([tenant_id, template_id])
+  @@index([tenant_id, vehicle_inspection_type, role], map: "checklist_applicability_rules_vehicle_inspection_role_idx")
   @@map("checklist_applicability_rules")
 }
 
@@ -2419,6 +2451,7 @@ model VehicleType {
   created_at  DateTime @default(now()) @db.Timestamptz(6)
   updated_at  DateTime @default(now()) @updatedAt @db.Timestamptz(6)
   tenant      Tenant   @relation(fields: [tenant_id], references: [id], onDelete: Restrict)
+  impound_processes ImpoundProcess[]
 
   @@unique([tenant_id, id])
   @@unique([tenant_id, name])
@@ -3592,6 +3625,18 @@ model ImpoundProcess {
   vehicle_color          String?
   vehicle_year           Int?
   vehicle_category       String?
+  vehicle_type_id         String?   @db.Uuid
+  removal_document_number String?
+  driver_name             String?
+  owner_name              String?
+  owner_postal_code       String?
+  owner_street            String?
+  owner_number            String?
+  owner_complement        String?
+  owner_neighborhood      String?
+  owner_city              String?
+  owner_state             String?
+  owner_ibge              String?
   vehicle_unidentified   Boolean   @default(false)
   unidentified_reason    String?
   yard_id                String?   @db.Uuid
@@ -3615,6 +3660,8 @@ model ImpoundProcess {
   legal_basis            String?
   service_order_id       String?   @db.Uuid
   identity_id            String?   @db.Uuid
+  // B-LEG-M12-07 — financeira do veículo financiado (FK composta tenant-first na migração).
+  financial_institution_id String?   @db.Uuid
   custody_seq_head       Int       @default(0)
   custody_hash_head      String?
   created_by             String?   @db.Uuid
@@ -3627,6 +3674,8 @@ model ImpoundProcess {
   regime_daily_service_catalog ServiceCatalog? @relation("ImpoundProcessRegimeDailyService", fields: [tenant_id, regime_daily_service_catalog_id], references: [tenant_id, id], onDelete: Restrict)
   service_order          WorkOrder?          @relation(fields: [tenant_id, service_order_id], references: [tenant_id, id], onDelete: Restrict)
   identity               ThirdPartyVehicleIdentity? @relation(fields: [tenant_id, identity_id], references: [tenant_id, id], onDelete: Restrict)
+  vehicle_type           VehicleType?         @relation(fields: [tenant_id, vehicle_type_id], references: [tenant_id, id], onDelete: Restrict)
+  financial_institution  FinancialInstitution? @relation(fields: [tenant_id, financial_institution_id], references: [tenant_id, id], onDelete: Restrict)
   events                 CustodyEvent[]
   intake_inspection      IntakeInspection?   // Ω5P PR-06 — 1 vistoria de recepção por processo (I3)
   parked_spots           YardSpot[]          @relation("YardSpotCurrentProcess") // Ω5P PR-06 — FK dura da ocupação (I1)
@@ -3645,12 +3694,33 @@ model ImpoundProcess {
   payment_intents        ImpoundPaymentIntent[] // B-PATIO-REC-01 — cobranças on-line da taxa de pátio
   received_documents     ImpoundReceivedDocument[] // B-LEG-M01-08 — ofícios recebidos (data, descrição, prazo de resposta; arquivo pelo módulo de anexos)
   documents              ImpoundProcessDocument[] // B-LEG-M01-07 — atos versionados (termo de liberação/termo do arrematante) com versão imutável
+  presentations          ImpoundPresentation[] // B-LEG-M01-09 — baixa não reabre custódia
 
   @@unique([tenant_id, id])
   @@index([tenant_id, yard_id, status])
   @@index([tenant_id, vehicle_plate])
+  @@index([tenant_id, vehicle_type_id])
+  @@index([tenant_id, removal_document_number])
   @@index([tenant_id, status])
   @@map("impound_processes")
+}
+
+model ImpoundLateEntryGrant {
+  id                String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenant_id         String   @db.Uuid
+  requester_user_id String   @db.Uuid
+  approver_user_id  String   @db.Uuid
+  scope             String
+  reason            String
+  valid_on          DateTime @db.Date
+  created_at        DateTime @default(now()) @db.Timestamptz(6)
+  tenant            Tenant   @relation(fields: [tenant_id], references: [id], onDelete: Restrict, onUpdate: NoAction, map: "impound_late_entry_grants_tenant_id_fkey")
+  requester         User     @relation("ImpoundLateEntryRequester", fields: [tenant_id, requester_user_id], references: [tenant_id, id], onDelete: Restrict, onUpdate: NoAction, map: "impound_late_entry_grants_requester_fk")
+  approver          User     @relation("ImpoundLateEntryApprover", fields: [tenant_id, approver_user_id], references: [tenant_id, id], onDelete: Restrict, onUpdate: NoAction, map: "impound_late_entry_grants_approver_fk")
+
+  @@unique([tenant_id, requester_user_id, scope, valid_on], map: "impound_late_entry_grants_daily_uq")
+  @@index([tenant_id, valid_on], map: "impound_late_entry_grants_tenant_day_idx")
+  @@map("impound_late_entry_grants")
 }
 
 // Ω-VID PR-04 — junção NOVA ligando ChecklistRun (guincho/mobile) a ImpoundProcess (dossiê de custódia): elo
@@ -4130,12 +4200,41 @@ model ImpoundRelease {
   requirement_checks     ReleaseRequirementCheck[]
   authority_credential   AuthorityCredential? @relation("ReleaseAuthorityApprover", fields: [tenant_id, authority_credential_id], references: [tenant_id, id], onDelete: Restrict)
   authority_decisions    ReleaseAuthorityDecision[] // Ω5P PR-19 — trilha formal (append-only) das decisões APPROVE/REJECT
+  presentation           ImpoundPresentation?
 
   @@unique([tenant_id, id])
   @@index([tenant_id, process_id])
   @@index([tenant_id, status])
   @@index([tenant_id, authority_credential_id])
   @@map("impound_releases")
+}
+
+// B-LEG-M01-09 — obrigação de reapresentação criada somente para saída FOR_REPAIR. A baixa encerra
+// a obrigação sem reabrir a custódia; anulação é lógica, com motivo e trilha.
+model ImpoundPresentation {
+  id           String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenant_id    String    @db.Uuid
+  process_id   String    @db.Uuid
+  release_id   String    @db.Uuid
+  due_at       DateTime  @db.Timestamptz(6)
+  presented_at DateTime? @db.Timestamptz(6)
+  presented_by String?   @db.Uuid
+  voided_at    DateTime? @db.Timestamptz(6)
+  voided_by    String?   @db.Uuid
+  void_reason  String?
+  created_by   String?   @db.Uuid
+  updated_by   String?   @db.Uuid
+  created_at   DateTime  @default(now()) @db.Timestamptz(6)
+  updated_at   DateTime  @default(now()) @updatedAt @db.Timestamptz(6)
+  tenant       Tenant         @relation(fields: [tenant_id], references: [id], onDelete: Restrict)
+  process      ImpoundProcess @relation(fields: [tenant_id, process_id], references: [tenant_id, id], onDelete: Restrict)
+  release      ImpoundRelease @relation(fields: [tenant_id, release_id], references: [tenant_id, id], onDelete: Restrict)
+
+  @@unique([tenant_id, id])
+  @@unique([tenant_id, release_id])
+  @@index([tenant_id, process_id, due_at], map: "impound_presentations_tenant_process_due_idx")
+  @@index([tenant_id, due_at, presented_at, voided_at], map: "impound_presentations_tenant_due_open_idx")
+  @@map("impound_presentations")
 }
 
 // Ω5P PR-19 — ReleaseAuthorityDecision: decisão FORMAL (APPROVED|REJECTED) da autoridade credenciada sobre a
@@ -5187,6 +5286,30 @@ model LegacyRecordMap {
   @@index([tenant_id, source_system, source_table, source_key_normalized], map: "legacy_record_maps_normalized_source_idx")
   @@index([tenant_id, target_model, target_id])
   @@map("legacy_record_maps")
+}
+// B-LEG-M12-07 — financeira/credor do veículo financiado. Cadastro tenant-scoped (catálogo global
+// futuro usa tenant_id NULL; leitura ampla, escrita por organização). `aliases` guarda os nomes
+// fundidos quando o importador consolidar duplicados confirmados pelo cliente (só após lista).
+model FinancialInstitution {
+  id         String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenant_id  String?  @db.Uuid
+  name       String
+  is_active  Boolean  @default(true)
+  aliases    Json?
+  created_by String?  @db.Uuid
+  updated_by String?  @db.Uuid
+  created_at DateTime @default(now()) @db.Timestamptz(6)
+  updated_at DateTime @default(now()) @updatedAt @db.Timestamptz(6)
+  tenant     Tenant?  @relation(fields: [tenant_id], references: [id], onDelete: Restrict)
+  processes  ImpoundProcess[]
+
+  @@unique([tenant_id, id])
+  // Unicidade case-insensitive ATÔMICA fica na migração (índice único funcional lower(name) + COALESCE(tenant_id));
+  // Prisma não expressa índice único funcional, então o schema carrega só o índice de busca.
+  @@index([tenant_id, name])
+  @@index([tenant_id, is_active])
+  @@index([tenant_id, created_at])
+  @@map("financial_institutions")
 }
 
 // B-LEG-M11-02 — decisão rastreável por conta antiga. A linha não é credencial nem grant:

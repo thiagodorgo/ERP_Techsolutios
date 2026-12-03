@@ -6,6 +6,7 @@ import { tenantContextMiddleware } from "../core-saas/middleware/tenant-context.
 import { handleAsyncRoute } from "../core-saas/routes/http.js";
 import { ChargeController, type ChargeServiceResolver } from "./charge.controller.js";
 import { createDefaultChargeService } from "./charge.service.js";
+import { M03_SCREEN_PERMISSIONS } from "./m03-access.contract.js";
 
 type ControllerResult = {
   readonly status?: number;
@@ -37,6 +38,7 @@ export function createChargeRouter(resolveService: ChargeServiceResolver = creat
   router.get(
     "/impound-processes/:processId/charges",
     requirePermission(CHARGING_PERMISSIONS.read),
+    requirePermission(M03_SCREEN_PERMISSIONS.charges),
     handleAsyncRoute(async (request, response) => {
       sendResult(response, await controller.list(request));
     }),
@@ -45,6 +47,7 @@ export function createChargeRouter(resolveService: ChargeServiceResolver = creat
   router.get(
     "/impound-processes/:processId/charges/statement",
     requirePermission(CHARGING_PERMISSIONS.read),
+    requirePermission(M03_SCREEN_PERMISSIONS.charges),
     handleAsyncRoute(async (request, response) => {
       sendResult(response, await controller.statement(request));
     }),
@@ -52,6 +55,7 @@ export function createChargeRouter(resolveService: ChargeServiceResolver = creat
   router.post(
     "/impound-processes/:processId/charges",
     requirePermission(CHARGING_PERMISSIONS.create),
+    requirePermission(M03_SCREEN_PERMISSIONS.charges),
     handleAsyncRoute(async (request, response) => {
       sendResult(response, await controller.create(request));
     }),
@@ -61,6 +65,7 @@ export function createChargeRouter(resolveService: ChargeServiceResolver = creat
   router.post(
     "/impound-processes/:processId/charges/settle",
     requirePermission(CHARGING_PERMISSIONS.settle),
+    requirePermission(M03_SCREEN_PERMISSIONS.settlement),
     handleAsyncRoute(async (request, response) => {
       sendResult(response, await controller.settle(request));
     }),

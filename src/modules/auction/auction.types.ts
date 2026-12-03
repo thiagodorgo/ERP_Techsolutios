@@ -90,6 +90,9 @@ export type AuctionView = {
   readonly status: ImpoundStatus;
   readonly resalePending: boolean;
   readonly custodySeq?: number;
+  // B-LEG-M12-07 — financeira do veículo financiado (enriquecida no GET; as mutações devolvem id/name null).
+  readonly financialInstitutionId?: string;
+  readonly financialInstitutionName?: string;
 };
 
 // Estado bruto lido/aplicado pelo repositório (status do processo + tentativas + editais). O serviço deriva o

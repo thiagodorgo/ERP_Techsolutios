@@ -1080,7 +1080,7 @@ if (!connectionString) {
     check({ result, edital3: (await edicts(ctx))[3], eventos: await eventsAfter(ctx, seq) }, { result: "409 auction_debts_settled", edital3: "DESIGNATED", eventos: [] });
   });
 
-  test("RV14 · leitura pela rota em quatro momentos: resalePending falso, verdadeiro, falso, falso; custodySeq inteiro em todos; nenhum campo além dos seis da leitura", async () => {
+  test("RV14 · leitura pela rota em quatro momentos: resalePending falso, verdadeiro, falso, falso; custodySeq inteiro em todos; nenhum campo além dos oito da leitura", async () => {
     const ctx = await seed("RV14", { status: "AUCTION_ELIGIBLE" });
     const auction = await createDefaultAuctionService();
     await newRound(ctx, 1);
@@ -1100,7 +1100,16 @@ if (!connectionString) {
     await snap();
     const venda3 = await outcome(() => auction.recordSale(actor(ctx), ctx.processId, saleBody("7000.00", 3)));
     await snap();
-    const campos = ["custodySeq", "maxAttempts", "resalePending", "status", "strikeCount", "strikesRemaining"];
+    const campos = [
+      "custodySeq",
+      "financialInstitutionId",
+      "financialInstitutionName",
+      "maxAttempts",
+      "resalePending",
+      "status",
+      "strikeCount",
+      "strikesRemaining",
+    ];
     check({ venda3, moments }, { venda3: "aceito", moments: [false, true, false, false].map((pendente) => ({ pendente, seqInteiro: true, campos })) });
   });
 

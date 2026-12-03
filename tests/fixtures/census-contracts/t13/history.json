@@ -1,0 +1,848 @@
+{
+  "schemaVersion": 1,
+  "events": [
+    {
+      "schemaVersion": 1,
+      "id": "B-CENSOS-DERIVADOS-CONVERSAO-T13",
+      "reason": "Converte o ratchet histórico sem resumir motivos nem alterar o conjunto aprovado.",
+      "decisionRef": "agent-orchestration/codex/comandos/B-CENSOS-DERIVADOS.md",
+      "operations": [
+        {
+          "kind": "remove",
+          "key": "L2\tsrc/modules/cloud-charges/cloud-charge-prisma.repository.ts\tnew PrismaCloudChargeRepository(prisma)\tCRU\t×1",
+          "reason": "sítios 3–6 do remédio: a fábrica deixou de instanciar o repositório cru com o client raiz e devolve o RlsPrismaCloudChargeRepository (replaceTenantCharges/listTenantCharges/listAllocationTenantAllocations por organização, sob o contexto dela)."
+        },
+        {
+          "kind": "remove",
+          "key": "L2\tsrc/modules/cloud-usage/cloud-usage-prisma.repository.ts\tnew PrismaCloudUsageRepository(this.prismaClient)\tINJETADO-TRANSITIVO:SUSPEITO-ACIMA(src/modules/cloud-usage/cloud-usage-prisma.repository.ts:new RlsPrismaCloudUsageRepository(prisma) CRU)\t×2",
+          "reason": "sítios 1–2 do remédio: os ramos sem tenantId de listEvents/listDailyAggregates passaram a forEachTenantRls → new PrismaCloudUsageRepository(tx) sob o contexto de cada organização."
+        },
+        {
+          "kind": "remove",
+          "key": "L2\tsrc/modules/cloud-usage/cloud-usage-prisma.repository.ts\tnew RlsPrismaCloudUsageRepository(prisma)\tCRU\t×1",
+          "reason": "consequência dos sítios 1–2: o envoltório de uso não repassa mais o client raiz a construtor de classe injetada (só a withTenantRls/forEachTenantRls e a `tenant`, sem FORCE), logo deixou de ser classe injetada."
+        },
+        {
+          "kind": "remove",
+          "key": "L2\tsrc/modules/auth/services/identity-link.service.ts\tnew AuthSessionRepository(tx)\tPARAMETRO(tx)\t×1",
+          "reason": "IS2C/T13: sumida legítima da revisão 5 (identity-link refatorado)."
+        },
+        {
+          "kind": "remove",
+          "key": "L2\tsrc/modules/auth/auth-runtime.ts\tnew LocalAuthCredentialRepository(tx)\tPARAMETRO(tx)\t×1",
+          "reason": "B-APP-ORG-2S, Emenda 1.8.3.17 §2.2 (C2-04): a contagem desta chave do origin/main passa de ×1 a ×2 (a de ×2 está em NOVAS, com o motivo); a ocorrência do `buildService` não mudou."
+        },
+        {
+          "kind": "add",
+          "key": "L2\tsrc/modules/core-saas/middleware/persistent-rbac-context.middleware.ts\tnew UserPermissionGrantRepository(tx)\tPARAMETRO(tx de callback de withTenantRls)\t×1",
+          "reason": "B-LEG-M11-03: o middleware resolve concessões individuais dentro do callback de withTenantRls; o tx recebido pelo UserPermissionGrantRepository já tem app.current_tenant_id definido antes da leitura e as consultas repetem tenant_id."
+        },
+        {
+          "kind": "add",
+          "key": "L1\tsrc/modules/legacy-import/legacy-user-reconciliation-prisma.repository.ts\t-.putMap\ttx.legacyRecordMap\tlegacyRecordMap.upsert\tlegacy_record_maps\tPARAMETRO(tx)\t×1",
+          "reason": "B-LEG-M11-02: putMap recebe exclusivamente o tx do callback de withTenantRls aberto em persist; o setter do GUC da organização é a primeira instrução da transação antes do upsert tenant-scoped."
+        },
+        {
+          "kind": "add",
+          "key": "L1\tsrc/modules/work-orders/work-order-prisma.repository.ts\tPrismaWorkOrderRepository.assignFromDispatch\ttx.workOrder\tworkOrder.findFirst\twork_orders\t$TRANSACTION-SEM-SETTER-PROVADO\t×1",
+          "reason": "B-O6R-07c-b1: `assignFromDispatch` (o despacho grava a atribuição, `D1-07c`) repete, linha a linha, o desenho de `PrismaWorkOrderRepository.assign` já congelado acima (`$transaction` interno, chamado só pelo `RlsPrismaWorkOrderRepository` dentro de `withTenantRls`, que seta o GUC antes); herda a mesma classificação suspeita, sem acesso novo sem contexto."
+        },
+        {
+          "kind": "add",
+          "key": "L1\tsrc/modules/work-orders/work-order-prisma.repository.ts\tPrismaWorkOrderRepository.assignFromDispatch\ttx.workOrder\tworkOrder.updateManyAndReturn\twork_orders\t$TRANSACTION-SEM-SETTER-PROVADO\t×1",
+          "reason": "B-O6R-07c-b1: `assignFromDispatch` (o despacho grava a atribuição, `D1-07c`) repete, linha a linha, o desenho de `PrismaWorkOrderRepository.assign` já congelado acima (`$transaction` interno, chamado só pelo `RlsPrismaWorkOrderRepository` dentro de `withTenantRls`, que seta o GUC antes); herda a mesma classificação suspeita, sem acesso novo sem contexto."
+        },
+        {
+          "kind": "add",
+          "key": "L1\tsrc/modules/work-orders/work-order-prisma.repository.ts\tPrismaWorkOrderRepository.assignFromDispatch\ttx.workOrderAssignment\tworkOrderAssignment.create\twork_order_assignments\t$TRANSACTION-SEM-SETTER-PROVADO\t×1",
+          "reason": "B-O6R-07c-b1: `assignFromDispatch` (o despacho grava a atribuição, `D1-07c`) repete, linha a linha, o desenho de `PrismaWorkOrderRepository.assign` já congelado acima (`$transaction` interno, chamado só pelo `RlsPrismaWorkOrderRepository` dentro de `withTenantRls`, que seta o GUC antes); herda a mesma classificação suspeita, sem acesso novo sem contexto."
+        },
+        {
+          "kind": "add",
+          "key": "L1\tsrc/modules/work-orders/work-order-prisma.repository.ts\tPrismaWorkOrderRepository.assign\ttx.workOrderEvent\tworkOrderEvent.create\twork_order_events\t$TRANSACTION-SEM-SETTER-PROVADO\t×1",
+          "reason": "B-O6R-07c-b1 ciclo 2 (P-ATOMICA): o evento `work_order_assigned` passou a ser gravado DENTRO do `$transaction` que já grava a OS e a linha de `work_order_assignments` (`tx.workOrderEvent.create`), em vez de uma segunda transação; mesmo `$transaction` interno, chamado só pelo `RlsPrismaWorkOrderRepository` dentro de `withTenantRls`, que seta o GUC antes — herda a classificação suspeita das 3 chaves irmãs, sem acesso novo sem contexto."
+        },
+        {
+          "kind": "add",
+          "key": "L1\tsrc/modules/work-orders/work-order-prisma.repository.ts\tPrismaWorkOrderRepository.assignFromDispatch\ttx.workOrderEvent\tworkOrderEvent.create\twork_order_events\t$TRANSACTION-SEM-SETTER-PROVADO\t×1",
+          "reason": "B-O6R-07c-b1 ciclo 2 (P-ATOMICA): o evento `work_order_assigned` passou a ser gravado DENTRO do `$transaction` que já grava a OS e a linha de `work_order_assignments` (`tx.workOrderEvent.create`), em vez de uma segunda transação; mesmo `$transaction` interno, chamado só pelo `RlsPrismaWorkOrderRepository` dentro de `withTenantRls`, que seta o GUC antes — herda a classificação suspeita das 3 chaves irmãs, sem acesso novo sem contexto."
+        },
+        {
+          "kind": "add",
+          "key": "L1\tsrc/modules/auth/services/auth-session.service.ts\tAuthSessionService.refreshSession\ttx.userRoleAssignment\tuserRoleAssignment.findMany.select.role\troles\tPARAMETRO(tx de callback de runWithTenantContext)\t×1",
+          "reason": "B3/C3E: a relação aninhada `select.role` toca a tabela FORCE `roles` pela mesma consulta já congelada como suspeita; relação FORCE não pode desaparecer só porque a operação raiz é `userRoleAssignment.findMany`."
+        },
+        {
+          "kind": "add",
+          "key": "L1\tsrc/modules/core-saas/services/prisma-core-saas.service.ts\tPrismaCoreSaasService.listTenantsForIdentity\ttx.user\tuser.findFirst.include.role_assignments\tuser_role_assignments\t$TRANSACTION-SEM-SETTER-PROVADO\t×1",
+          "reason": "B3/C3E: `include.role_assignments` alcança a tabela FORCE `user_role_assignments` dentro de uma transação cujo setter inicial não foi provado; herda a classificação suspeita da consulta raiz."
+        },
+        {
+          "kind": "add",
+          "key": "L1\tsrc/modules/core-saas/services/prisma-core-saas.service.ts\tPrismaCoreSaasService.listTenantsForIdentity\ttx.user\tuser.findFirst.include.role_assignments.include.role\troles\t$TRANSACTION-SEM-SETTER-PROVADO\t×1",
+          "reason": "B3/C3E: a segunda relação aninhada `role_assignments.include.role` alcança a tabela FORCE `roles` na mesma transação sem setter provado; o analisador deve mantê-la suspeita separadamente."
+        },
+        {
+          "kind": "add",
+          "key": "L1\tsrc/database/runtime-role.ts\t-.probeRuntimeRolePosture\tclient\tRAW-SQL($queryRawUnsafe) OPACO\t?\tPARAMETRO(client)\t×2",
+          "reason": "a sonda da trava de boot (item 9): duas consultas ao CATÁLOGO (session_user/current_user e RUNTIME_ROLE_GUARD_SQL sobre pg_roles/pg_class/pg_rewrite/pg_depend); SQL cru sem tabela literal é OPACO por desenho do gerador — não toca tabela FORCE."
+        },
+        {
+          "kind": "add",
+          "key": "L2\tsrc/modules/cloud-charges/cloud-charge-prisma.repository.ts\tnew PrismaCloudChargeRepository(this.prismaClient)\tINJETADO-TRANSITIVO:SUSPEITO-ACIMA(src/modules/cloud-charges/cloud-charge-prisma.repository.ts:new RlsPrismaCloudChargeRepository(prisma) CRU)\t×1",
+          "reason": "RlsPrismaCloudChargeRepository.semForceRls(): delegação ao cru SÓ dos 10 métodos de tabelas SEM FORCE (cloud_charge_rules, cloud_charge_calculation_runs, cloud_cost_allocation_runs, tenants), como o §2.2(b) do plano manda; os três métodos de tabela FORCE são reescritos por organização."
+        },
+        {
+          "kind": "add",
+          "key": "L2\tsrc/modules/cloud-charges/cloud-charge-prisma.repository.ts\tnew RlsPrismaCloudChargeRepository(prisma)\tCRU\t×1",
+          "reason": "a fábrica do envoltório de cobrança recebe o client raiz por desenho (a mesma forma da chave `new RlsPrismaCloudUsageRepository(prisma) CRU` que existia): o envoltório é quem abre o contexto por organização."
+        },
+        {
+          "kind": "add",
+          "key": "L1\tsrc/modules/field-dispatch/field-dispatch-prisma.repository.ts\t-.findOperatorsForVehicleAt\ttx\tRAW-SQL($queryRaw)\tfield_dispatches\tPARAMETRO(tx)\t×1",
+          "reason": "B-TRC-01: a leitura do operador no instante do fix (l.34) recebe o `tx` da fase 2 e não abre transação; o único chamador é o callback de `withTenantRlsBudget` em traccar-ingestion.service.ts l.158, cujo helper põe o setter do GUC como 1ª instrução da transação (src/database/rls.ts l.128)."
+        },
+        {
+          "kind": "add",
+          "key": "L1\tsrc/modules/field-dispatch/field-dispatch-prisma.repository.ts\t-.findOperatorsForVehicleAt\ttx\tRAW-SQL($queryRaw)\twork_orders\tPARAMETRO(tx)\t×1",
+          "reason": "B-TRC-01: a mesma consulta (l.34) junta `work_orders` à `field_dispatches` pela viatura do vínculo; mesmo `tx` da fase 2 (traccar-ingestion.service.ts l.158), sob o setter de `withTenantRlsBudget` (src/database/rls.ts l.128)."
+        },
+        {
+          "kind": "add",
+          "key": "L2\tsrc/integrations/traccar/traccar-ingestion.service.ts\tnew PrismaFieldLocationRepository(tx)\tPARAMETRO(tx de callback de withTenantRlsBudget)\t×1",
+          "reason": "B-TRC-01: a localização `source='traccar'` é gravada pelo repositório existente no MESMO tx do recibo (l.157, atomicidade de §4.2 passo 7); o `tx` vem de `withTenantRlsBudget`, cujo setter do GUC é a 1ª instrução da transação (src/database/rls.ts l.128)."
+        },
+        {
+          "kind": "add",
+          "key": "L2\tsrc/integrations/traccar/traccar-ingestion.service.ts\tnew TraccarIngestionRepository(this.options.client)\tOUTRO(this.options.client)\t×1",
+          "reason": "B-TRC-01: a quarentena SEM organização resolvida (l.277; dispositivo não mapeado ou teto de organizações) é uma instrução em autocommit, sem GUC, só na tabela GLOBAL `traccar_quarantine_items` (sem RLS, sem tenant_id, sem coordenada, sem payload — nota N-02 do plano); não toca tabela FORCE."
+        },
+        {
+          "kind": "add",
+          "key": "L2\tsrc/integrations/traccar/traccar-ingestion.service.ts\tnew TraccarIngestionRepository(tx)\tPARAMETRO(tx de callback de withTenantRlsBudget)\t×2",
+          "reason": "B-TRC-01: o SQL da fase 2 (vínculo FOR SHARE, recibo, quarentena por organização) é instanciado no callback de `withTenantRlsBudget` (l.156); o helper põe o setter do GUC da candidata como 1ª instrução da transação (src/database/rls.ts l.128) e o canário confere o tenant do vínculo e do recibo. B-TRC-02 (emenda v2.4): ×2 — a 2ª instanciação é a de eventPhaseTwo (o event.forward, l.264 do head 46dd99d1), no callback de withTenantRlsBudget: mesma forma, mesmo helper (src/database/rls.ts l.128), mesmo canário assertRowsBelongToTenant no vínculo e no recibo."
+        },
+        {
+          "kind": "add",
+          "key": "L2\tsrc/integrations/traccar/traccar-resolution.ts\tnew TraccarIngestionRepository(tx)\tPARAMETRO(tx de callback de findFirstTenantRls)\t×1",
+          "reason": "B-TRC-01: a sondagem da descoberta (l.238) roda no callback de `findFirstTenantRls`, que troca o GUC antes de cada volta (src/database/rls.ts l.156 e l.160), em transação somente leitura, e passa as linhas pelo canário `assertRowsBelongToTenant` antes de usá-las."
+        },
+        {
+          "kind": "add",
+          "key": "L2\tsrc/modules/field-location/field-location-prisma.repository.ts\tnew PrismaFieldLocationRepository(tx)\tPARAMETRO(tx de callback de withTenantRlsBudget)\t×1",
+          "reason": "B-SAN3-17 (Emenda 1.8, E17-07): a escrita guardada da posição do app (l.144) roda no callback de `withTenantRlsBudget` com o `input.tenantId` do ator, o mesmo da escrita sem orçamento da l.139; o helper põe o setter do GUC como 1ª instrução da transação (src/database/rls.ts l.128) e os prazos locais de trava e de instrução depois dele."
+        },
+        {
+          "kind": "add",
+          "key": "L2\tsrc/modules/operator-profiles/operator-profile-prisma.repository.ts\tnew PrismaOperatorProfileRepository(tx)\tPARAMETRO(tx de callback de withTenantRlsBudget)\t×2",
+          "reason": "B-SAN3-17 (Emenda 1.11, J-568 C2-01): o aceite e a revogação do titular pelo app (update e applyHolderConsentGrant do RlsPrismaOperatorProfileRepository) rodam no callback de `withTenantRlsBudget` com o `input.tenantId` do ator, o mesmo das variantes sem prazo; o helper põe o setter do GUC como 1ª instrução da transação (src/database/rls.ts l.128) e o `lock_timeout` local depois dele."
+        },
+        {
+          "kind": "add",
+          "key": "L1\tsrc/modules/telemetry/vehicle-telemetry-prisma.repository.ts\t-.withSampleSavepoint\ttx\tRAW-SQL($executeRaw) OPACO\t?\tPARAMETRO(tx)\t×3",
+          "reason": "B-TRC-02: os 3 $executeRaw de withSampleSavepoint (l.39/43/48) são SAVEPOINT vehicle_sample / ROLLBACK TO SAVEPOINT / RELEASE SAVEPOINT — controle de sub-transação sem tabela (OPACO por desenho do gerador, a classe de acquirePeriodLock* e normalizePairIdentity já congeladas); o tx é o do passo 7 da posição (phaseTwoSteps, l.468), que só existe dentro do callback de withTenantRlsBudget (phaseTwo), cujo setter do GUC é a 1ª instrução da transação (src/database/rls.ts l.128); não lê nem grava dado."
+        },
+        {
+          "kind": "add",
+          "key": "L1\tsrc/modules/telemetry/vehicle-telemetry-prisma.repository.ts\tPrismaVehicleTelemetryRepository.insertEvent\ttx\tRAW-SQL($queryRaw)\tvehicle_telemetry_events\tPARAMETRO(tx)\t×1",
+          "reason": "B-TRC-02: o INSERT da linha de evento em vehicle_telemetry_events (l.93; tabela ENABLE+FORCE com política WITH CHECK no GUC, migração 20260879000000 l.81-86) recebe o tx do passo 7 de eventPhaseTwoSteps (l.344), que só existe dentro do callback de withTenantRlsBudget (eventPhaseTwo); o helper põe setTenantRlsContext(tx, tenantId) como 1ª instrução (src/database/rls.ts l.128) e a FK de 4 colunas amarra a linha ao recibo da mesma organização."
+        },
+        {
+          "kind": "add",
+          "key": "L1\tsrc/modules/telemetry/vehicle-telemetry-prisma.repository.ts\tPrismaVehicleTelemetryRepository.insertSample\ttx\tRAW-SQL($queryRaw)\tvehicle_telemetry_events\tPARAMETRO(tx)\t×1",
+          "reason": "B-TRC-02: o INSERT da amostra (l.105) roda no passo 7 da posição ACEITA, dentro do savepoint vehicle_sample, sobre o MESMO tx do recibo (phaseTwoSteps l.468 → insertVehicleSample(ports.tx) l.500), nascido em withTenantRlsBudget (phaseTwo) com o setter do GUC como 1ª instrução (src/database/rls.ts l.128); Q1 = NÃO: nunca fora da transação da posição, nunca em quarentena."
+        },
+        {
+          "kind": "add",
+          "key": "L1\tsrc/modules/telemetry/vehicle-telemetry-prisma.repository.ts\tPrismaVehicleTelemetryRepository.latestDeviceStatus\ttx\tRAW-SQL($queryRaw)\tvehicle_telemetry_events\tPARAMETRO(tx)\t×1",
+          "reason": "B-TRC-02: porta de LEITURA interna (plano v2 §6.6, v2.1 R1-3) para o B-TRC-04, sem chamador em src/** no head; SELECT filtrado por tenant_id sobre tabela FORCE RLS, executor = parâmetro tx por contrato (VehicleTelemetryRepository), exercida em tests/traccar-event-ingestion-db.test.ts só via withTenantRls sob papel NOBYPASSRLS (asTenant, l.200-201); quando o B-TRC-04 a chamar, o chamador entra no inventário e exige motivo próprio."
+        },
+        {
+          "kind": "add",
+          "key": "L1\tsrc/modules/telemetry/vehicle-telemetry-prisma.repository.ts\tPrismaVehicleTelemetryRepository.latestIgnition\ttx\tRAW-SQL($queryRaw)\tvehicle_telemetry_events\tPARAMETRO(tx)\t×1",
+          "reason": "B-TRC-02: porta de LEITURA interna (plano v2 §6.6, v2.1 R1-3) para o B-TRC-04, sem chamador em src/** no head; SELECT filtrado por tenant_id sobre tabela FORCE RLS, executor = parâmetro tx por contrato, exercida em tests/traccar-event-ingestion-db.test.ts só via withTenantRls sob papel NOBYPASSRLS (asTenant, l.200-201); mesma regra da chave irmã latestDeviceStatus."
+        },
+        {
+          "kind": "add",
+          "key": "L1\tsrc/modules/telemetry/vehicle-telemetry-prisma.repository.ts\tPrismaVehicleTelemetryRepository.listByVehicle\ttx\tRAW-SQL($queryRaw)\tvehicle_telemetry_events\tPARAMETRO(tx)\t×1",
+          "reason": "B-TRC-02: porta de LEITURA interna (plano v2 §6.6, v2.1 R1-3) para o B-TRC-04, sem chamador em src/** no head; SELECT filtrado por tenant_id e LIMIT 1..500 sobre tabela FORCE RLS, executor = parâmetro tx por contrato; presa pelo caso \"listByVehicle sob o GUC de A devolve só A; sob o GUC de B devolve 0 de A\" de tests/traccar-event-ingestion-db.test.ts (emenda v2.4 R-A4), via withTenantRls sob papel NOBYPASSRLS."
+        },
+        {
+          "kind": "add",
+          "key": "L2\tsrc/modules/subscription-billing/metering/metering-prisma.repository.ts\tnew PrismaMeteringSqlExecutor(tx)\tPARAMETRO(tx)\t×1",
+          "reason": "B-ASS-03: measureTenantUsageInTx (l.155) recebe o tx por contrato; o único chamador em src/** é runSubscriptionMeasureDaily (subscription-billing.jobs.ts, withTenantRlsBudget(prisma, tenant.id, …)), que fixa o GUC da organização da volta; o medidor assere current_setting(app.current_tenant_id) = tenantId e o canário assertRowsBelongToTenant antes de gravar e lança tenant_context_missing (R-MED-4, T-MED-db-6)."
+        },
+        {
+          "kind": "add",
+          "key": "L2\tsrc/modules/subscription-billing/metering/metering-prisma.repository.ts\tnew PrismaTenantUsageDailyRepository(tx)\tPARAMETRO(tx)\t×1",
+          "reason": "B-ASS-03: o upsert em tenant_usage_daily (tabela ENABLE+FORCE, T-MED-db-7) usa o MESMO tx de withTenantRlsBudget da volta da organização (subscription-billing.jobs.ts); sob FORCE, a escrita sem o GUC certo violaria a política, e o medidor lança antes de tentar (R-MED-4)."
+        },
+        {
+          "kind": "add",
+          "key": "L1\tsrc/modules/subscription-billing/statements/statement.prisma-runtime.ts\t-.findLiveInvoice\ttx\tRAW-SQL($queryRawUnsafe)\tsubscription_statement_invoices\tPARAMETRO(tx)\t×1",
+          "reason": "B-ASS-08b (conserto da J-530, B): `SELECT provider, seq, status FROM subscription_statement_invoices WHERE statement_id = $1 AND status IN ('pending','authorized','cancel_pending') ORDER BY seq DESC LIMIT 1` sobre o tx recebido; o único chamador é `StatementSettlementService.applyReversal`, DEPOIS do `lockById` do demonstrativo, dentro de `PrismaStatementRepository.transaction` → `withTenantRls(this.client, tenantId, …)` (GUC da organização dona do demonstrativo como 1ª instrução); tabela FORCE, e o filtro por demonstrativo vem do id já resolvido pelo nosso índice, nunca do payload."
+        },
+        {
+          "kind": "add",
+          "key": "L2\tsrc/modules/subscription-billing/statements/statement.prisma-runtime.ts\tnew AuditLogRepository(tx)\tPARAMETRO(tx)\t×1",
+          "reason": "B-ASS-04: `writeAuditInTx` grava a linha de audit_logs (tabela FORCE) no MESMO tx do movimento de dinheiro; os dois chamadores são `StatementTx.recordAudit` (tx aberto por `PrismaStatementRepository.transaction` → `withTenantRls`, e o evento de outra organização é recusado antes) e `PrismaStatementAuditSink.record` (`withTenantRls(client, event.tenantId, …)`); provado por T-ST-db-8 e T-ST-db-10 (trilha que falha desfaz o pagamento) sob papel NOSUPERUSER NOBYPASSRLS."
+        },
+        {
+          "kind": "add",
+          "key": "L1\tsrc/modules/subscription-billing/statements/statement.prisma-runtime.ts\t-.insertCredit\ttx.subscriptionCredit\tsubscriptionCredit.create\tsubscription_credits\tPARAMETRO(tx)\t×1",
+          "reason": "B-ASS-04: porta `StatementTx` do repositório Prisma do demonstrativo; o único criador é `PrismaStatementRepository.transaction`, que abre `withTenantRls(client, tenantId, …)` e fixa o GUC da organização antes de entregar o tx; toda instrução filtra também por `tenant_id = tenantId` (os `SELECT … FOR UPDATE` e os `updateMany`), e o isolamento é provado sob papel NOSUPERUSER NOBYPASSRLS em tests/ass-04-statement-db.test.ts (T-ST-db-5: A não lê, não paga nem aplica crédito no demonstrativo de B; sem GUC, zero linhas nas 4 tabelas)."
+        },
+        {
+          "kind": "add",
+          "key": "L1\tsrc/modules/subscription-billing/statements/statement.prisma-runtime.ts\t-.insertIfAbsentAndLock\ttx\tRAW-SQL($queryRaw)\tsubscription_statements\tPARAMETRO(tx)\t×1",
+          "reason": "B-ASS-04: porta `StatementTx` do repositório Prisma do demonstrativo; o único criador é `PrismaStatementRepository.transaction`, que abre `withTenantRls(client, tenantId, …)` e fixa o GUC da organização antes de entregar o tx; toda instrução filtra também por `tenant_id = tenantId` (os `SELECT … FOR UPDATE` e os `updateMany`), e o isolamento é provado sob papel NOSUPERUSER NOBYPASSRLS em tests/ass-04-statement-db.test.ts (T-ST-db-5: A não lê, não paga nem aplica crédito no demonstrativo de B; sem GUC, zero linhas nas 4 tabelas)."
+        },
+        {
+          "kind": "add",
+          "key": "L1\tsrc/modules/subscription-billing/statements/statement.prisma-runtime.ts\t-.insertIfAbsentAndLock\ttx.subscriptionStatement\tsubscriptionStatement.createMany\tsubscription_statements\tPARAMETRO(tx)\t×1",
+          "reason": "B-ASS-04: porta `StatementTx` do repositório Prisma do demonstrativo; o único criador é `PrismaStatementRepository.transaction`, que abre `withTenantRls(client, tenantId, …)` e fixa o GUC da organização antes de entregar o tx; toda instrução filtra também por `tenant_id = tenantId` (os `SELECT … FOR UPDATE` e os `updateMany`), e o isolamento é provado sob papel NOSUPERUSER NOBYPASSRLS em tests/ass-04-statement-db.test.ts (T-ST-db-5: A não lê, não paga nem aplica crédito no demonstrativo de B; sem GUC, zero linhas nas 4 tabelas)."
+        },
+        {
+          "kind": "add",
+          "key": "L1\tsrc/modules/subscription-billing/statements/statement.prisma-runtime.ts\t-.insertIfAbsentAndLock\ttx.subscriptionStatement\tsubscriptionStatement.findUniqueOrThrow\tsubscription_statements\tPARAMETRO(tx)\t×1",
+          "reason": "B-ASS-04: porta `StatementTx` do repositório Prisma do demonstrativo; o único criador é `PrismaStatementRepository.transaction`, que abre `withTenantRls(client, tenantId, …)` e fixa o GUC da organização antes de entregar o tx; toda instrução filtra também por `tenant_id = tenantId` (os `SELECT … FOR UPDATE` e os `updateMany`), e o isolamento é provado sob papel NOSUPERUSER NOBYPASSRLS em tests/ass-04-statement-db.test.ts (T-ST-db-5: A não lê, não paga nem aplica crédito no demonstrativo de B; sem GUC, zero linhas nas 4 tabelas)."
+        },
+        {
+          "kind": "add",
+          "key": "L1\tsrc/modules/subscription-billing/statements/statement.prisma-runtime.ts\t-.insertPayment\ttx.subscriptionStatementPayment\tsubscriptionStatementPayment.create\tsubscription_statement_payments\tPARAMETRO(tx)\t×1",
+          "reason": "B-ASS-04: porta `StatementTx` do repositório Prisma do demonstrativo; o único criador é `PrismaStatementRepository.transaction`, que abre `withTenantRls(client, tenantId, …)` e fixa o GUC da organização antes de entregar o tx; toda instrução filtra também por `tenant_id = tenantId` (os `SELECT … FOR UPDATE` e os `updateMany`), e o isolamento é provado sob papel NOSUPERUSER NOBYPASSRLS em tests/ass-04-statement-db.test.ts (T-ST-db-5: A não lê, não paga nem aplica crédito no demonstrativo de B; sem GUC, zero linhas nas 4 tabelas)."
+        },
+        {
+          "kind": "add",
+          "key": "L1\tsrc/modules/subscription-billing/statements/statement.prisma-runtime.ts\t-.lockById\ttx\tRAW-SQL($queryRaw)\tsubscription_statements\tPARAMETRO(tx)\t×1",
+          "reason": "B-ASS-04: porta `StatementTx` do repositório Prisma do demonstrativo; o único criador é `PrismaStatementRepository.transaction`, que abre `withTenantRls(client, tenantId, …)` e fixa o GUC da organização antes de entregar o tx; toda instrução filtra também por `tenant_id = tenantId` (os `SELECT … FOR UPDATE` e os `updateMany`), e o isolamento é provado sob papel NOSUPERUSER NOBYPASSRLS em tests/ass-04-statement-db.test.ts (T-ST-db-5: A não lê, não paga nem aplica crédito no demonstrativo de B; sem GUC, zero linhas nas 4 tabelas)."
+        },
+        {
+          "kind": "add",
+          "key": "L1\tsrc/modules/subscription-billing/statements/statement.prisma-runtime.ts\t-.lockById\ttx.subscriptionStatement\tsubscriptionStatement.findUniqueOrThrow\tsubscription_statements\tPARAMETRO(tx)\t×1",
+          "reason": "B-ASS-04: porta `StatementTx` do repositório Prisma do demonstrativo; o único criador é `PrismaStatementRepository.transaction`, que abre `withTenantRls(client, tenantId, …)` e fixa o GUC da organização antes de entregar o tx; toda instrução filtra também por `tenant_id = tenantId` (os `SELECT … FOR UPDATE` e os `updateMany`), e o isolamento é provado sob papel NOSUPERUSER NOBYPASSRLS em tests/ass-04-statement-db.test.ts (T-ST-db-5: A não lê, não paga nem aplica crédito no demonstrativo de B; sem GUC, zero linhas nas 4 tabelas)."
+        },
+        {
+          "kind": "add",
+          "key": "L1\tsrc/modules/subscription-billing/statements/statement.prisma-runtime.ts\t-.lockCredit\ttx\tRAW-SQL($queryRaw)\tsubscription_credits\tPARAMETRO(tx)\t×1",
+          "reason": "B-ASS-04: porta `StatementTx` do repositório Prisma do demonstrativo; o único criador é `PrismaStatementRepository.transaction`, que abre `withTenantRls(client, tenantId, …)` e fixa o GUC da organização antes de entregar o tx; toda instrução filtra também por `tenant_id = tenantId` (os `SELECT … FOR UPDATE` e os `updateMany`), e o isolamento é provado sob papel NOSUPERUSER NOBYPASSRLS em tests/ass-04-statement-db.test.ts (T-ST-db-5: A não lê, não paga nem aplica crédito no demonstrativo de B; sem GUC, zero linhas nas 4 tabelas)."
+        },
+        {
+          "kind": "add",
+          "key": "L1\tsrc/modules/subscription-billing/statements/statement.prisma-runtime.ts\t-.lockCredit\ttx.subscriptionCredit\tsubscriptionCredit.findUniqueOrThrow\tsubscription_credits\tPARAMETRO(tx)\t×1",
+          "reason": "B-ASS-04: porta `StatementTx` do repositório Prisma do demonstrativo; o único criador é `PrismaStatementRepository.transaction`, que abre `withTenantRls(client, tenantId, …)` e fixa o GUC da organização antes de entregar o tx; toda instrução filtra também por `tenant_id = tenantId` (os `SELECT … FOR UPDATE` e os `updateMany`), e o isolamento é provado sob papel NOSUPERUSER NOBYPASSRLS em tests/ass-04-statement-db.test.ts (T-ST-db-5: A não lê, não paga nem aplica crédito no demonstrativo de B; sem GUC, zero linhas nas 4 tabelas)."
+        },
+        {
+          "kind": "add",
+          "key": "L1\tsrc/modules/subscription-billing/statements/statement.prisma-runtime.ts\t-.lockPayment\ttx\tRAW-SQL($queryRaw)\tsubscription_statement_payments\tPARAMETRO(tx)\t×1",
+          "reason": "B-ASS-04: porta `StatementTx` do repositório Prisma do demonstrativo; o único criador é `PrismaStatementRepository.transaction`, que abre `withTenantRls(client, tenantId, …)` e fixa o GUC da organização antes de entregar o tx; toda instrução filtra também por `tenant_id = tenantId` (os `SELECT … FOR UPDATE` e os `updateMany`), e o isolamento é provado sob papel NOSUPERUSER NOBYPASSRLS em tests/ass-04-statement-db.test.ts (T-ST-db-5: A não lê, não paga nem aplica crédito no demonstrativo de B; sem GUC, zero linhas nas 4 tabelas)."
+        },
+        {
+          "kind": "add",
+          "key": "L1\tsrc/modules/subscription-billing/statements/statement.prisma-runtime.ts\t-.lockPayment\ttx.subscriptionStatementPayment\tsubscriptionStatementPayment.findUniqueOrThrow\tsubscription_statement_payments\tPARAMETRO(tx)\t×1",
+          "reason": "B-ASS-04: porta `StatementTx` do repositório Prisma do demonstrativo; o único criador é `PrismaStatementRepository.transaction`, que abre `withTenantRls(client, tenantId, …)` e fixa o GUC da organização antes de entregar o tx; toda instrução filtra também por `tenant_id = tenantId` (os `SELECT … FOR UPDATE` e os `updateMany`), e o isolamento é provado sob papel NOSUPERUSER NOBYPASSRLS em tests/ass-04-statement-db.test.ts (T-ST-db-5: A não lê, não paga nem aplica crédito no demonstrativo de B; sem GUC, zero linhas nas 4 tabelas)."
+        },
+        {
+          "kind": "add",
+          "key": "L1\tsrc/modules/subscription-billing/statements/statement.prisma-runtime.ts\t-.saveCredit\ttx.subscriptionCredit\tsubscriptionCredit.findUniqueOrThrow\tsubscription_credits\tPARAMETRO(tx)\t×1",
+          "reason": "B-ASS-04: porta `StatementTx` do repositório Prisma do demonstrativo; o único criador é `PrismaStatementRepository.transaction`, que abre `withTenantRls(client, tenantId, …)` e fixa o GUC da organização antes de entregar o tx; toda instrução filtra também por `tenant_id = tenantId` (os `SELECT … FOR UPDATE` e os `updateMany`), e o isolamento é provado sob papel NOSUPERUSER NOBYPASSRLS em tests/ass-04-statement-db.test.ts (T-ST-db-5: A não lê, não paga nem aplica crédito no demonstrativo de B; sem GUC, zero linhas nas 4 tabelas)."
+        },
+        {
+          "kind": "add",
+          "key": "L1\tsrc/modules/subscription-billing/statements/statement.prisma-runtime.ts\t-.saveCredit\ttx.subscriptionCredit\tsubscriptionCredit.updateMany\tsubscription_credits\tPARAMETRO(tx)\t×1",
+          "reason": "B-ASS-04: porta `StatementTx` do repositório Prisma do demonstrativo; o único criador é `PrismaStatementRepository.transaction`, que abre `withTenantRls(client, tenantId, …)` e fixa o GUC da organização antes de entregar o tx; toda instrução filtra também por `tenant_id = tenantId` (os `SELECT … FOR UPDATE` e os `updateMany`), e o isolamento é provado sob papel NOSUPERUSER NOBYPASSRLS em tests/ass-04-statement-db.test.ts (T-ST-db-5: A não lê, não paga nem aplica crédito no demonstrativo de B; sem GUC, zero linhas nas 4 tabelas)."
+        },
+        {
+          "kind": "add",
+          "key": "L1\tsrc/modules/subscription-billing/statements/statement.prisma-runtime.ts\t-.savePayment\ttx.subscriptionStatementPayment\tsubscriptionStatementPayment.findUniqueOrThrow\tsubscription_statement_payments\tPARAMETRO(tx)\t×1",
+          "reason": "B-ASS-04: porta `StatementTx` do repositório Prisma do demonstrativo; o único criador é `PrismaStatementRepository.transaction`, que abre `withTenantRls(client, tenantId, …)` e fixa o GUC da organização antes de entregar o tx; toda instrução filtra também por `tenant_id = tenantId` (os `SELECT … FOR UPDATE` e os `updateMany`), e o isolamento é provado sob papel NOSUPERUSER NOBYPASSRLS em tests/ass-04-statement-db.test.ts (T-ST-db-5: A não lê, não paga nem aplica crédito no demonstrativo de B; sem GUC, zero linhas nas 4 tabelas)."
+        },
+        {
+          "kind": "add",
+          "key": "L1\tsrc/modules/subscription-billing/statements/statement.prisma-runtime.ts\t-.savePayment\ttx.subscriptionStatementPayment\tsubscriptionStatementPayment.updateMany\tsubscription_statement_payments\tPARAMETRO(tx)\t×1",
+          "reason": "B-ASS-04: porta `StatementTx` do repositório Prisma do demonstrativo; o único criador é `PrismaStatementRepository.transaction`, que abre `withTenantRls(client, tenantId, …)` e fixa o GUC da organização antes de entregar o tx; toda instrução filtra também por `tenant_id = tenantId` (os `SELECT … FOR UPDATE` e os `updateMany`), e o isolamento é provado sob papel NOSUPERUSER NOBYPASSRLS em tests/ass-04-statement-db.test.ts (T-ST-db-5: A não lê, não paga nem aplica crédito no demonstrativo de B; sem GUC, zero linhas nas 4 tabelas)."
+        },
+        {
+          "kind": "add",
+          "key": "L1\tsrc/modules/subscription-billing/statements/statement.prisma-runtime.ts\t-.saveStatement\ttx.subscriptionStatement\tsubscriptionStatement.update\tsubscription_statements\tPARAMETRO(tx)\t×1",
+          "reason": "B-ASS-04: porta `StatementTx` do repositório Prisma do demonstrativo; o único criador é `PrismaStatementRepository.transaction`, que abre `withTenantRls(client, tenantId, …)` e fixa o GUC da organização antes de entregar o tx; toda instrução filtra também por `tenant_id = tenantId` (os `SELECT … FOR UPDATE` e os `updateMany`), e o isolamento é provado sob papel NOSUPERUSER NOBYPASSRLS em tests/ass-04-statement-db.test.ts (T-ST-db-5: A não lê, não paga nem aplica crédito no demonstrativo de B; sem GUC, zero linhas nas 4 tabelas)."
+        },
+        {
+          "kind": "add",
+          "key": "L1\tsrc/modules/subscription-billing/vault/vault.prisma-runtime.ts\tPrismaCredentialRepository.replaceActive\ttx\tRAW-SQL($queryRaw) OPACO\t?\t$TRANSACTION-SEM-SETTER-PROVADO\t×1",
+          "reason": "B-ASS-05: `SELECT id FROM billing_provider_credentials … FOR UPDATE` dentro do `$transaction` da gravação da credencial; a tabela é GLOBAL da plataforma, sem tenant_id e sem RLS (M4, exceção declarada no plano §3.2), então não há GUC a fixar e nenhuma tabela FORCE é tocada; o filtro é o slot (provider, environment, kind) e a trava serializa duas gravações do mesmo kind (o UNIQUE parcial segura a corrida da primeira gravação). Provado em tests/ass-05-vault-migration-drill-db.test.ts sob papel NOBYPASSRLS."
+        },
+        {
+          "kind": "add",
+          "key": "L1\tsrc/modules/core-saas/middleware/persistent-rbac-context.middleware.ts\t-.createPersistentAuthorizationResolver\ttx.user\tuser.findFirst\tusers\tPARAMETRO(tx de callback de withTenantRls)\t×1",
+          "reason": "B-USERS-ACESSO-SEG (S4): a leitura do STATUS do usuário (l.128) roda no callback de `withTenantRls(client, input.tenantId, …)` (l.123), cujo setter do GUC é a 1ª instrução da transação (src/database/rls.ts l.35), e filtra também por `tenant_id`; o `client` é parâmetro só para o teste medir a fiação sob o papel efêmero — em produção é o global (`createDefaultPersistentAuthorizationResolver`, l.94). Provado em tests/users-acesso-seg-desativacao-db.test.ts (S4·b/S4·c) sob papel NOSUPERUSER NOBYPASSRLS."
+        },
+        {
+          "kind": "add",
+          "key": "L2\tsrc/modules/core-saas/middleware/persistent-rbac-context.middleware.ts\tnew RoleRepository(tx)\tPARAMETRO(tx de callback de withTenantRls)\t×1",
+          "reason": "B-USERS-ACESSO-SEG (S4): a mesma construção que já existia no resolvedor padrão, movida para `createPersistentAuthorizationResolver(client)` (l.123): o `tx` é o do callback de `withTenantRls`, setter do GUC como 1ª instrução (src/database/rls.ts l.35); `roles` (global ou da organização) lido sob o GUC da organização do ator."
+        },
+        {
+          "kind": "add",
+          "key": "L2\tsrc/modules/core-saas/middleware/persistent-rbac-context.middleware.ts\tnew UserRoleRepository(tx)\tPARAMETRO(tx de callback de withTenantRls)\t×1",
+          "reason": "B-USERS-ACESSO-SEG (S4): idem — os vínculos de papel do ator lidos no callback de `withTenantRls` do resolvedor (l.123), sob o GUC da organização do ator (src/database/rls.ts l.35), com `tenant_id` também no filtro do repositório."
+        },
+        {
+          "kind": "add",
+          "key": "L1\tsrc/modules/auth/services/identity-link.service.ts\tIdentityLinkService.mustChangePassword\ttx\tRAW-SQL($queryRaw)\tlocal_auth_credentials\tPARAMETRO(tx)\t×1",
+          "reason": "B-USERS-ACESSO-SEG (P-SEG-2): a marca da senha provisória do PAR, `SELECT must_change_password FROM local_auth_credentials WHERE tenant_id = … AND user_id = …`; o método só é chamado de dentro de transações do próprio serviço, DEPOIS de `setTenantRlsContext(tx, <organização do par>)` (religação: passos 3b e 4b de `relink`), com `tenant_id` também no filtro; só leitura. Provado em tests/users-acesso-seg-provisoria-db.test.ts (P2·r2/P2·r3) sob papel NOSUPERUSER NOBYPASSRLS."
+        },
+        {
+          "kind": "add",
+          "key": "L1\tsrc/modules/core-saas/middleware/persistent-rbac-context.middleware.ts\t-.createPersistentAuthorizationResolver\ttx.user\tuser.findFirst.select.local_auth_credentials\tlocal_auth_credentials\tPARAMETRO(tx de callback de withTenantRls)\t×1",
+          "reason": "B-USERS-ACESSO-SEG (P-SEG-2): a MESMA leitura do status do S4, no callback de `withTenantRls(client, input.tenantId, …)` (setter do GUC como 1ª instrução, src/database/rls.ts l.35), passa a trazer pela relação a marca `must_change_password` da credencial do MESMO usuário; o `where` filtra por `id` e `tenant_id` da organização do ator e a relação lê sob o mesmo GUC; só leitura. Provado em tests/users-acesso-seg-provisoria-db.test.ts (P2·r4) sob papel NOSUPERUSER NOBYPASSRLS."
+        },
+        {
+          "kind": "add",
+          "key": "L1\tsrc/modules/auth/services/identity-link.service.ts\tIdentityLinkService.selectLinkOfPairForShare\ttx\tRAW-SQL($queryRaw)\tauth_identity_links\tPARAMETRO(tx)\t×1",
+          "reason": "B-USERS-ACESSO-SEG (T2, UEM-02): a trava FOR SHARE do vínculo do par do ATOR na religação (`relink`, passo 3b), que serializa com o FOR UPDATE do reset por administrador (T1) no mesmo vínculo; chamada só dentro da transação da religação, DEPOIS de `setTenantRlsContext(tx, actor.tenantId)` (passo 3), com `tenant_id` e `user_id` do ator no filtro; não devolve dado. Provado em tests/users-acesso-seg-reset-serializacao-db.test.ts (SR·1b; a mutação sem a trava fica vermelha) sob papel NOSUPERUSER NOBYPASSRLS."
+        },
+        {
+          "kind": "add",
+          "key": "L1\tsrc/modules/auth/services/identity-link.service.ts\tIdentityLinkService.resetPasswordByAdmin\ttx.user\tuser.findFirst\tusers\tPARAMETRO(tx de callback de withTenantRlsBudget)\t×1",
+          "reason": "B-USERS-ACESSO-SEG (S1): o ALVO do reset por administrador lido no callback de `withTenantRlsBudget(this.prisma, actor.tenantId, …)`, cujo setter do GUC da organização ATIVA do ator é a 1ª instrução (src/database/rls.ts, `withTenantRlsBudget`); o `where` filtra também por `tenant_id = actor.tenantId` (usuário de outra organização = 404). Provado em tests/users-acesso-seg-reset-db.test.ts (S1·b/S1·c) sob papel NOSUPERUSER NOBYPASSRLS."
+        },
+        {
+          "kind": "add",
+          "key": "L2\tsrc/modules/auth/services/identity-link.service.ts\tnew AuthSessionRepository(tx)\tPARAMETRO(tx de callback de withTenantRlsBudget)\t×1",
+          "reason": "B-USERS-ACESSO-SEG (S1): a revogação das sessões do ALVO do reset, no mesmo callback de `withTenantRlsBudget` (GUC da organização ativa do ator, reposto por `setTenantRlsContext` logo antes da escrita), `where` pelo par (tenant_id, user_id) do alvo. Provado em tests/users-acesso-seg-reset-db.test.ts (S1·b: a sessão viva do alvo cai) sob papel NOSUPERUSER NOBYPASSRLS."
+        },
+        {
+          "kind": "add",
+          "key": "L1\tsrc/modules/auth/services/auth-session.service.ts\tAuthSessionService.refreshSession\ttx.localAuthCredential\tlocalAuthCredential.findFirst\tlocal_auth_credentials\tPARAMETRO(tx de callback de runWithTenantContext)\t×1",
+          "reason": "B-USERS-ACESSO-SEG (conserto #527, F2, P-SESSAO-RESTRITA): o refresh é assinador e relê a marca `must_change_password` do PAR do refresh token na MESMA transação em que já relê usuário e papéis, no callback de `runWithTenantContext(payload.tenant_id, …)` (o runner de produção põe o GUC da organização do par como 1ª instrução, src/database/rls.ts); o `where` é o par (tenant_id, user_id) e só seleciona a marca; par sem linha conta como não marcado (RQ-3). Provado em tests/users-acesso-seg-provisoria-db.test.ts (A4 e A4·RQ-3) sob papel NOSUPERUSER NOBYPASSRLS."
+        },
+        {
+          "kind": "add",
+          "key": "L1\tsrc/modules/auth/services/identity-link.service.ts\tIdentityLinkService.resetPasswordByAdmin\ttx.userRoleAssignment\tuserRoleAssignment.findMany\tuser_role_assignments\tPARAMETRO(tx de callback de withTenantRlsBudget)\t×1",
+          "reason": "B-USERS-ACESSO-SEG (conserto #527, F3, P-RESET-AUTORIDADE): os vínculos de papel do ALVO do reset lidos no callback de `withTenantRlsBudget(this.prisma, actor.tenantId, …)`, cujo setter do GUC da organização ATIVA do ator é a 1ª instrução (src/database/rls.ts); o `where` filtra por `tenant_id = actor.tenantId` e pelo alvo já achado nessa organização (depois do 404 e do 409 `user_inactive`); só leitura, e nada dela sai na resposta (recusa fixa `target_not_manageable`). Provado em tests/users-acesso-seg-reset-db.test.ts (A8/A8b) e tests/users-acesso-seg-portao-db.test.ts (A8b) sob papel NOSUPERUSER NOBYPASSRLS."
+        },
+        {
+          "kind": "add",
+          "key": "L1\tsrc/modules/auth/services/identity-link.service.ts\tIdentityLinkService.resetPasswordByAdmin\ttx.userRoleAssignment\tuserRoleAssignment.findMany.select.role\troles\tPARAMETRO(tx de callback de withTenantRlsBudget)\t×1",
+          "reason": "B-USERS-ACESSO-SEG (conserto #527, F3, P-RESET-AUTORIDADE): idem — a chave do papel (global ou da organização) de cada vínculo do alvo, pela relação, sob o mesmo GUC da organização ativa; só a `key`, comparada com `isPlatformRole`. Provado em tests/users-acesso-seg-reset-db.test.ts (A8/A8b) sob papel NOSUPERUSER NOBYPASSRLS."
+        },
+        {
+          "kind": "add",
+          "key": "L1\tsrc/modules/subscription-billing/invoice-sequence.service.ts\t-.nextDpsNumberInTx\ttx\tRAW-SQL($queryRawUnsafe) OPACO\t?\tPARAMETRO(tx)\t×1",
+          "reason": "B-ASS-08: o UPSERT atômico da numeração da DPS (l.15) toca SÓ `billing_invoice_sequences`, tabela GLOBAL da plataforma (numeração do emissor; sem tenant_id e sem RLS — M5, exceção declarada no plano §3.2); nenhuma tabela FORCE é tocada e não há GUC a fixar. O `tx` é o da transação que grava a nota (rollback não consome número). Provado em tests/ass-08-channel-db.test.ts (T-NF-db-1) sob papel NOSUPERUSER NOBYPASSRLS."
+        },
+        {
+          "kind": "add",
+          "key": "L1\tsrc/modules/subscription-billing/outbox/outbox.prisma.ts\tPrismaOutboxRepository.#mutate\ttx.billingOutbox\tbillingOutbox.updateMany\tbilling_outbox\tPARAMETRO(tx de callback de withTenantRlsBudget)\t×1",
+          "reason": "B-ASS-08: o REGISTRO do claim–chamada–registro (G8) — `updateMany` por id em billing_outbox (FORCE) — roda no callback de `withTenantRlsBudget(this.client, tenantId, …)` (l.137), cujo setter do GUC é a 1ª instrução da transação (src/database/rls.ts l.128); o tenantId é o da linha reclamada (o dispatcher passa row.tenantId). Transação curta própria, separada do claim e do fetch."
+        },
+        {
+          "kind": "add",
+          "key": "L1\tsrc/modules/subscription-billing/outbox/outbox.prisma.ts\tPrismaOutboxRepository.claimNext\ttx\tRAW-SQL($queryRawUnsafe)\tbilling_outbox\tPARAMETRO(tx de callback de withTenantRlsBudget)\t×7",
+          "reason": "B-ASS-08 / R-OBX-5 + 2º conserto (E5″/E4): os 7 acessos a billing_outbox (FORCE) do claim — o pick da órfã e o dos outros tipos (`FOR UPDATE SKIP LOCKED LIMIT 1`), a pick conjunta demonstrativo + linha (`FOR NO KEY UPDATE OF s SKIP LOCKED FOR UPDATE OF o SKIP LOCKED`), o `EXISTS` da própria fila (outra charge_create no conjunto vivo do D1) na releitura e os 3 `UPDATE … WHERE id = $1` (PROCESSING | SKIPPED + skip_reason | NEEDS_REVIEW + last_error) — rodam, organização a organização, no MESMO callback de `withTenantRlsBudget(this.client, tenantId, CLAIM_BUDGET, …)`, cujo setter do GUC é a 1ª instrução da transação (src/database/rls.ts l.128); dois workers nunca pegam a mesma linha nem duas linhas do mesmo demonstrativo. Provado em tests/ass-08-channel-db.test.ts (T-OBX-db-1, T-OBX-db-3 e o vermelho-controle: sem GUC a tabela devolve zero) sob papel NOSUPERUSER NOBYPASSRLS."
+        },
+        {
+          "kind": "add",
+          "key": "L1\tsrc/modules/subscription-billing/outbox/outbox.prisma.ts\tPrismaOutboxRepository.claimNext\ttx\tRAW-SQL($queryRawUnsafe)\tsubscription_statements\tPARAMETRO(tx de callback de withTenantRlsBudget)\t×2",
+          "reason": "B-ASS-08 / R-OBX-5 + 2º conserto (E5″): a trava do demonstrativo na pick conjunta (`FOR NO KEY UPDATE OF s SKIP LOCKED`, o demonstrativo antes da linha da fila — regra §2.1) e a releitura do demonstrativo (`SELECT s.status, s.reopened_at … WHERE s.id = $1`), na MESMA transação do claim (`withTenantRlsBudget`, GUC setado na 1ª instrução, rls.ts l.128); tabela FORCE da MESMA organização da linha reclamada — demonstrativo ocupado é pulado sem espera; pago/cancelado/reaberto/refechado → SKIPPED, nunca sai. Provado em T-OBX-db-1 e T-OBX-db-3 sob papel NOSUPERUSER NOBYPASSRLS (sem GUC o demonstrativo seria invisível e a linha nunca seria reclamada)."
+        },
+        {
+          "kind": "add",
+          "key": "L1\tsrc/modules/subscription-billing/outbox/outbox.prisma.ts\tPrismaOutboxRepository.claimNext\ttx\tRAW-SQL($queryRawUnsafe) OPACO\t?\tPARAMETRO(tx de callback de withTenantRlsBudget)\t×1",
+          "reason": "2º conserto do #522 (E5″, §14.2; Emenda 15): `SELECT current_setting('enable_nestloop') AS previous` — lê o valor de antes do parâmetro LOCAL do planejador; não lê nem escreve tabela nenhuma (nem FORCE)."
+        },
+        {
+          "kind": "add",
+          "key": "L1\tsrc/modules/subscription-billing/outbox/outbox.prisma.ts\tPrismaOutboxRepository.claimNext\ttx\tRAW-SQL($executeRawUnsafe) OPACO\t?\tPARAMETRO(tx de callback de withTenantRlsBudget)\t×3",
+          "reason": "2º conserto do #522 (Emenda 15): `SET LOCAL enable_nestloop = off` antes da pick conjunta e, logo depois, UMA de duas chamadas com literal fixo (`SET LOCAL enable_nestloop = on` ou `= off`, igual ao valor lido) — parâmetro LOCAL do planejador nesta transação, sem dado nem parâmetro no SQL; não lê nem escreve tabela nenhuma (nem FORCE)."
+        },
+        {
+          "kind": "add",
+          "key": "L1\tsrc/modules/subscription-billing/outbox/outbox.prisma.ts\tPrismaOutboxRepository.claimNext\ttx\tRAW-SQL($queryRawUnsafe)\tsubscription_statement_charges\tPARAMETRO(tx de callback de withTenantRlsBudget)\t×1",
+          "reason": "B-ASS-08 / R-OBX-5 (conserto J-522): releitura da cobrança viva (`EXISTS (SELECT 1 FROM subscription_statement_charges c WHERE c.statement_id = s.id AND c.status IN ('pending','confirmed'))`) na MESMA transação do claim (`withTenantRlsBudget`, GUC setado na 1ª instrução, rls.ts l.128); tabela FORCE da MESMA organização — cobrança viva já existente → NEEDS_REVIEW charge_already_exists, nunca 2ª cobrança. Provado em T-OBX-db-3 sob papel NOSUPERUSER NOBYPASSRLS."
+        },
+        {
+          "kind": "add",
+          "key": "L1\tsrc/modules/subscription-billing/outbox/outbox.prisma.ts\tPrismaOutboxRepository.retry\ttx\tRAW-SQL($queryRawUnsafe)\tbilling_outbox\tPARAMETRO(tx de callback de withTenantRlsBudget)\t×3",
+          "reason": "B-ASS-08 (E9, 2º conserto do #522): o `retry` guardado lê a linha junto do demonstrativo (`… JOIN billing_outbox o … FOR UPDATE OF s`), confere outra `charge_create` viva do demonstrativo e faz o `UPDATE … WHERE id = $1 AND status = 'FAILED'` — billing_outbox (FORCE) no callback de `withTenantRlsBudget(this.client, tenantId, …)`, cujo setter do GUC é a 1ª instrução da transação (src/database/rls.ts l.128). Provado em T-CHG-db-3 sob papel NOSUPERUSER NOBYPASSRLS."
+        },
+        {
+          "kind": "add",
+          "key": "L1\tsrc/modules/subscription-billing/outbox/outbox.prisma.ts\tPrismaOutboxRepository.retry\ttx\tRAW-SQL($queryRawUnsafe)\tsubscription_statements\tPARAMETRO(tx de callback de withTenantRlsBudget)\t×1",
+          "reason": "B-ASS-08 (E9, 2º conserto do #522): o `retry` trava o demonstrativo PRIMEIRO (`SELECT s.id, o.kind FROM subscription_statements s JOIN billing_outbox o … FOR UPDATE OF s`, regra §2.1) no mesmo callback de `withTenantRlsBudget` (GUC na 1ª instrução, rls.ts l.128); tabela FORCE da MESMA organização. Provado em T-CHG-db-3 (i)/(ii) sob papel NOSUPERUSER NOBYPASSRLS."
+        },
+        {
+          "kind": "add",
+          "key": "L1\tsrc/modules/subscription-billing/charges/charge-intent.prisma.ts\t-.lockStatement\ttx\tRAW-SQL($queryRawUnsafe)\tsubscription_statements\tPARAMETRO(tx)\t×1",
+          "reason": "2º conserto do #522 (E8): a trava do D1 no pedido — `SELECT id, status FROM subscription_statements WHERE id = $1 AND tenant_id = $2 FOR UPDATE`, que filtra também por tenant_id — sobre o `tx` de `prismaChargeIntentTx(tx, tenantId)`, cujo criador é `PrismaChargeIntentRepository.transaction` (`withTenantRlsBudget`, setter do GUC na 1ª instrução, src/database/rls.ts l.128). Provado sob papel NOSUPERUSER NOBYPASSRLS em tests/ass-08-channel-db.test.ts (T-CHG-db-1/2 e T-LOCK-1a: a 4ª instrução é esta trava, depois dos 3 set_config)."
+        },
+        {
+          "kind": "add",
+          "key": "L1\tsrc/modules/subscription-billing/charges/charges.prisma.ts\t-.findLiveInTx\ttx\tRAW-SQL($queryRawUnsafe)\tsubscription_statement_charges\tPARAMETRO(tx)\t×1",
+          "reason": "2º conserto do #522 (E8): o SELECT da cobrança viva de `findLive`, extraído sem mudar para rodar sobre um `tx` já aberto; os chamadores abrem a transação sob o GUC da organização — `PrismaStatementChargeRepository.findLive` (`withTenantRls`, que o gerador prova sob contexto) e `prismaChargeIntentTx` (o `tx` de `withTenantRlsBudget` do pedido, rls.ts l.128). Provado em T-CHG-db-1/2 sob papel NOSUPERUSER NOBYPASSRLS."
+        },
+        {
+          "kind": "add",
+          "key": "L1\tsrc/modules/subscription-billing/outbox/outbox.prisma.ts\t-.enqueueInTx\ttx\tRAW-SQL($queryRawUnsafe)\tbilling_outbox\tPARAMETRO(tx)\t×2",
+          "reason": "2º conserto do #522 (E8): o `INSERT … ON CONFLICT (idempotency_key) DO NOTHING` e o SELECT da existente de `enqueue`, extraídos sem mudar para rodar sobre um `tx` já aberto; os chamadores abrem a transação sob o GUC da organização — `PrismaOutboxRepository.enqueue` (`withTenantRls`) e `prismaChargeIntentTx` (o `tx` de `withTenantRlsBudget` do pedido, rls.ts l.128), na MESMA transação da trava do demonstrativo. Provado em T-CHG-db-1/2 e T-LOCK-1a sob papel NOSUPERUSER NOBYPASSRLS."
+        },
+        {
+          "kind": "add",
+          "key": "L1\tsrc/modules/subscription-billing/outbox/outbox.prisma.ts\t-.listByStatementInTx\ttx\tRAW-SQL($queryRawUnsafe)\tbilling_outbox\tPARAMETRO(tx)\t×1",
+          "reason": "2º conserto do #522 (E8): o SELECT das linhas do demonstrativo de `listByStatement`, extraído sem mudar para rodar sobre um `tx` já aberto; os chamadores abrem a transação sob o GUC da organização — `PrismaOutboxRepository.listByStatement` (`withTenantRls`) e `prismaChargeIntentTx` (o `tx` de `withTenantRlsBudget` do pedido, rls.ts l.128), lido DEPOIS da trava. Provado em T-CHG-db-1/2 sob papel NOSUPERUSER NOBYPASSRLS."
+        },
+        {
+          "kind": "add",
+          "key": "L1\tsrc/modules/subscription-billing/webhooks/statement-refs.prisma.ts\t-.putRefInTx\ttx\tRAW-SQL($queryRawUnsafe) OPACO\t?\tPARAMETRO(tx)\t×1",
+          "reason": "2º conserto do #522 (E8): o UPSERT do índice de `put`, extraído sem mudar; toca SÓ `billing_statement_refs`, tabela GLOBAL de ids (sem RLS; M5, exceção declarada S8 — leva do externalReference ao tenant_id sem varrer N organizações); nenhuma tabela FORCE é tocada. Recebe o cliente (`put`) ou o `tx` do pedido (`prismaChargeIntentTx`), onde o índice nasce na mesma transação da linha."
+        },
+        {
+          "kind": "add",
+          "key": "L2\tsrc/modules/subscription-billing/outbox/channel.runtime.ts\tnew PrismaStatementRefRepository(prisma)\tCRU\t×1",
+          "reason": "B-ASS-08b: o índice do canal com o client raiz (channel.runtime.ts l.127). TODOS os acessos da classe tocam SÓ `billing_statement_refs`, tabela GLOBAL de ids (sem dado de negócio, sem RLS — M5, exceção declarada S8): put (l.41, que delega ao UPSERT de `putRefInTx`, l.17 — chave própria acima), resolve (a organização pelo NOSSO statement_id, R-WH-5, l.45), setExternalChargeId (só UPDATE, nunca cria, l.52) e listWithCharge (l.61, acessor tipado de tabela não FORCE, que o gerador não inventaria). Nenhuma tabela FORCE é tocada e não há GUC a fixar."
+        },
+        {
+          "kind": "add",
+          "key": "L2\tsrc/modules/subscription-billing/outbox/channel.runtime.ts\tnew PrismaWebhookEventRepository(prisma)\tCRU\t×1",
+          "reason": "B-ASS-08b: os eventos do webhook para os jobs com o client raiz (channel.runtime.ts l.126). `billing_webhook_events` é GLOBAL da plataforma (a organização é desconhecida ao receber; sem RLS — M5, exceção declarada §3.2): find (webhook-events.prisma.ts l.66), markStatus (SELECT + UPDATE, l.75), listByProvider (l.99) e listStale (os órfãos do poll-pending, R-WH-8, l.107) não tocam tabela FORCE, e a linha guarda só o digest do corpo (R-WH-7)."
+        },
+        {
+          "kind": "add",
+          "key": "L2\tsrc/modules/subscription-billing/webhooks/webhook-runtime.ts\tnew PrismaWebhookEventRepository(prisma)\tPARAMETRO(prisma de callback de then)\t×1",
+          "reason": "B-ASS-08b: a MESMA classe da chave anterior, instanciada pelo router do webhook (webhook-runtime.ts l.109) no 1º pedido com o canal ligado e a persistência `prisma`; o `prisma` do callback é o client raiz desestruturado do import dinâmico de src/database/prisma.ts (por isso o gerador o vê como parâmetro). Acessos só à tabela GLOBAL `billing_webhook_events` (sem RLS); nenhuma tabela FORCE é tocada. Com o canal desligado o repositório nem é resolvido (404 antes, R-WH-1)."
+        },
+        {
+          "kind": "add",
+          "key": "L1\tsrc/modules/subscription-billing/invoices/invoices.prisma.ts\t-.mirrorStatement\ttx\tRAW-SQL($executeRawUnsafe)\tsubscription_statements\tPARAMETRO(tx)\t×1",
+          "reason": "B-ASS-08b (c2): o espelho do estado da nota em subscription_statements.invoice_status (invoices.prisma.ts, mirrorStatement) é um UPDATE por id na tabela FORCE que recebe o tx por parâmetro; os ÚNICOS chamadores são os métodos de PrismaStatementInvoiceRepository, todos dentro de withTenantRls(this.client, tenantId, …) (beginIssue e #update), cujo setter do GUC é a 1ª instrução da transação (src/database/rls.ts l.35); a linha da nota e o espelho vão na MESMA transação. Provado em tests/ass-08b-invoice-leg-db.test.ts sob papel NOSUPERUSER NOBYPASSRLS (vermelho-controle: sem GUC o UPDATE não alcança linha)."
+        },
+        {
+          "kind": "add",
+          "key": "L2\tsrc/modules/subscription-billing/outbox/channel.runtime.ts\tnew PrismaOutboxRepository(prisma)\tCRU\t×1",
+          "reason": "B-ASS-08b: a outbox do canal com o client raiz (channel.runtime.ts l.125). O ÚNICO acesso da classe no client raiz sem envoltório é `#tenantsWithRefs` (outbox.prisma.ts l.160: `SELECT DISTINCT tenant_id FROM billing_statement_refs`), que lê SÓ a tabela GLOBAL de ids (sem RLS, sem dado de negócio — M5, exceção declarada S8) para listar as organizações candidatas; toda leitura e escrita em billing_outbox (FORCE) roda dentro de `withTenantRls`/`withTenantRlsBudget`/`forEachTenantRls(this.client, …)` (enqueue l.169, claimNext l.173, #mutate l.291, markDisabledProvidersVisible l.317, retry l.333, findById l.375, listByStatus l.382, listByStatement l.397, adoptionFacts l.403), cujo setter do GUC é a 1ª instrução da transação — as chaves PARAMETRO(tx de callback de withTenantRlsBudget) do claim e do retry acima. Provado em tests/ass-08-channel-db.test.ts e tests/ass-08-lock-order-db.test.ts sob papel NOSUPERUSER NOBYPASSRLS."
+        },
+        {
+          "kind": "add",
+          "key": "L1\tsrc/modules/subscription-billing/invoices/invoices.prisma.ts\t-.lockStatement\ttx\tRAW-SQL($queryRawUnsafe)\tsubscription_statements\tPARAMETRO(tx)\t×1",
+          "reason": "B-ASS-08b: `SELECT id FROM subscription_statements WHERE id = $1 FOR NO KEY UPDATE` sobre o tx recebido; o ÚNICO chamador é `PrismaStatementInvoiceRepository.beginIssue`, dentro de `withTenantRls(this.client, input.tenantId, …)`, cujo setter do GUC é a 1ª instrução da transação (src/database/rls.ts l.35) — sob FORCE, o id de outra organização não é visto e a emissão falha fechado. Provado em tests/ass-08b-invoice-leg-db.test.ts e no cenário da nota do T-LOCK-2, sob papel NOSUPERUSER NOBYPASSRLS."
+        },
+        {
+          "kind": "add",
+          "key": "L1\tsrc/modules/subscription-billing/invoices/invoices.prisma.ts\t-.lockStatementOfInvoice\ttx\tRAW-SQL($queryRawUnsafe)\tsubscription_statement_invoices\tPARAMETRO(tx)\t×1",
+          "reason": "B-ASS-08b: o JOIN que acha o demonstrativo da nota (`… subscription_statement_invoices i ON i.statement_id = s.id AND i.tenant_id = s.tenant_id WHERE i.id = $1 FOR NO KEY UPDATE OF s`) lê a nota SEM travá-la; os ÚNICOS chamadores são as seis mutações por id de `PrismaStatementInvoiceRepository` (markIssued, markAuthorized, markRejected, markCancelPending, markCancelFailed, markCancelled), todas dentro de `withTenantRls(this.client, tenantId, …)` — sob FORCE, a nota de outra organização não existe e a mutação não alcança nada."
+        },
+        {
+          "kind": "add",
+          "key": "L1\tsrc/modules/subscription-billing/invoices/invoices.prisma.ts\t-.lockStatementOfInvoice\ttx\tRAW-SQL($queryRawUnsafe)\tsubscription_statements\tPARAMETRO(tx)\t×1",
+          "reason": "B-ASS-08b: a trava `FOR NO KEY UPDATE OF s` do mesmo JOIN — o demonstrativo da nota, antes do UPDATE condicional da linha da nota e do espelho (a mesma força do UPDATE do espelho, que não bloqueia o INSERT de filhas); mesmos chamadores, todos sob `withTenantRls`. A ordem é a do §2.1 e a prova é a do T-LOCK-2 (tests/ass-08-lock-order-db.test.ts, cenários da nota)."
+        },
+        {
+          "kind": "add",
+          "key": "L2\tsrc/modules/work-orders/work-order-scope.ts\tnew PrismaWorkOrderRepository(scope.tx)\tOUTRO(scope.tx)\t×1",
+          "reason": "B-O6R-09 fatia 6: o escopo de escrita recebe o cliente da transação-mãe da aprovação do orçamento — o `tx` do callback de `withTenantRls(this.prismaClient, input.tenantId, …)` em `RlsPrismaServiceQuoteRepository.approveWithWorkOrder` (src/modules/service-quotes/service-quote-prisma.repository.ts l.153), cujo setter do GUC da organização do ator é a 1ª instrução da transação (src/database/rls.ts l.35); é o único lugar de src/** que cria `{ kind: \"prisma\", tx }` (l.157), e `workOrderRepositoryForScope` (l.29) só embrulha esse `tx`: a OS, as vistorias e o `work_order_created` são escritas de TENANT nas tabelas FORCE da organização, provadas sob papel NOSUPERUSER NOBYPASSRLS em tests/b-o6r-09-quote-approve-atomic-db.test.ts ([Q2 · evento · NOBYPASSRLS] e [Q4])."
+        },
+        {
+          "kind": "add",
+          "key": "L2\tsrc/modules/work-orders/work-order-scope.ts\tnew PrismaWorkOrderRepository(tx)\tPARAMETRO(tx)\t×1",
+          "reason": "B-O6R-09 Emenda 4: o repositório de OS preso ao `tx` da mãe do despacho; a atribuição da OS é gravada na transação do despacho, sob o GUC da organização posto na 1ª instrução da mãe. O ÚNICO chamador de `workOrderAssignRepositoryForTx` é `PrismaFieldDispatchRepository.txScope`, que só roda preso ao `tx` de `RlsPrismaFieldDispatchRepository.createWithEvent`/`transitionWithEvent` (o `$transaction` cuja 1ª instrução é `setTenantRlsContext(tx, tenantId)`), congelado pela guarda (vii) de `tests/b-o6r-09-dispatch-writers-guard.test.ts`. Acesso de organização, não de plataforma."
+        },
+        {
+          "kind": "add",
+          "key": "L2\tsrc/modules/work-orders/work-order-prisma.repository.ts\tnew PrismaWorkOrderFinancialItemRepository(tx)\tINJETADO-TRANSITIVO:SUSPEITO-ACIMA(src/modules/work-orders/work-order-scope.ts:new PrismaWorkOrderRepository(tx) PARAMETRO(tx))\t×1",
+          "reason": "B-O6R-09 Emenda 4 × B-SAN3-23 (#536): a instanciação do #536 em `PrismaWorkOrderRepository` (o zerar dos itens no cancelamento, `const tx = this.client`) herda, pelo gerador, a suspeita da chave L2 de `workOrderAssignRepositoryForTx(tx)`. O repositório de OS preso ao `tx` da mãe do despacho só é usado, pelo serviço preso de `WorkOrderService.assignFromDispatch`, em `findById` e `assignFromDispatch` (o tipo `WorkOrderAssignRepository`); o cancelamento nunca roda nele. Se rodasse, seria dentro da mãe, sob o GUC da organização posto na 1ª instrução dela. Acesso de organização, não de plataforma."
+        },
+        {
+          "kind": "add",
+          "key": "L1\tsrc/modules/auth/services/session-liveness.service.ts\t-.check\ttx\tRAW-SQL($queryRaw)\tauth_sessions\tPARAMETRO(tx de callback de withTenantRlsBudget)\t×1",
+          "reason": "B-USERS-SEG-DESATIVADO (P-SESSAO-VIVA): a conferência do portão, `SELECT 1 … FROM auth_sessions s JOIN users u … WHERE s.tenant_id = $tenant AND s.id = $sid AND s.user_id = $sub AND s.revoked_at IS NULL AND s.expires_at > now() AND u.status = 'active' LIMIT 1`, no callback de `withTenantRlsBudget(prisma, tenantId, SESSION_LIVENESS_BUDGET, …)`, cujo setter do GUC da organização do TOKEN é a 1ª instrução da transação (src/database/rls.ts); só leitura, e só o veredito sai. Provado em tests/users-seg-desativado-portao-db.test.ts (T5b, T6b, T11: zero linhas da sessão alheia) sob papel NOSUPERUSER NOBYPASSRLS, com controle positivo em cada recusa (zero linhas por GUC errado daria 'inativa' para todos)."
+        },
+        {
+          "kind": "add",
+          "key": "L1\tsrc/modules/auth/services/session-liveness.service.ts\t-.check\ttx\tRAW-SQL($queryRaw)\tusers\tPARAMETRO(tx de callback de withTenantRlsBudget)\t×1",
+          "reason": "B-USERS-SEG-DESATIVADO (P-SESSAO-VIVA): a MESMA consulta, pela junção com `users` do PAR (`u.id = s.user_id AND u.tenant_id = s.tenant_id`, `u.status = 'active'`), sob o mesmo GUC da organização do token; só leitura. Provado em tests/users-seg-desativado-portao-db.test.ts (T1b: status desligado sem revogar a sessão) sob papel NOSUPERUSER NOBYPASSRLS."
+        },
+        {
+          "kind": "add",
+          "key": "L1\tsrc/modules/auth/services/session-liveness.service.ts\t-.check\ttx.user\tuser.findFirst\tusers\tPARAMETRO(tx de callback de withTenantRlsBudget)\t×1",
+          "reason": "B-USERS-SEG-DESATIVADO (P-SESSAO-VIVA): a via sem `sid` (token anterior ao deploy; P-SID-OBRIGATORIO), `user.findFirst({ where: { id, tenant_id, status: 'active' }, select: { id } })` no mesmo callback de `withTenantRlsBudget`, sob o GUC da organização do token; só leitura. Provado em tests/users-seg-desativado-portao-db.test.ts (T12) sob papel NOSUPERUSER NOBYPASSRLS."
+        },
+        {
+          "kind": "add",
+          "key": "L1\tsrc/modules/subscription-billing/fx-rates/fx-rates.prisma.ts\tPrismaFxRatesRepository.appendVersion\ttx\tRAW-SQL($executeRaw) OPACO\t?\t$TRANSACTION-SEM-SETTER-PROVADO\t×1",
+          "reason": "B-ASS-09 (P10, Emenda 2 §3.3): a trava de tabela da versão nova do câmbio, `LOCK TABLE platform_fx_rates IN SHARE ROW EXCLUSIVE MODE`, 1ª sentença da transação de `appendVersion`; não lê nem grava linha, e `platform_fx_rates` é GLOBAL (sem RLS). Provado em tests/ass-09-fx-rates-db.test.ts (T-FX-db-1, barreira de linha; M-FX-8, M-FX-16 e M-FX-17 vermelhas)."
+        },
+        {
+          "kind": "add",
+          "key": "L2\tsrc/modules/subscription-billing/economic-groups/economic-groups.prisma.ts\tnew AuditLogRepository(tx)\tPARAMETRO(tx)\t×1",
+          "reason": "B-ASS-09 (Emenda 2 §2.4): a trilha de entrar e sair de grupo, `new EnterpriseAuditLogService(new AuditLogRepository(tx)).record(…)`, gravada no `tx` da volta da organização do evento, dentro de `forEachTenantRls` (GUC na 1ª instrução da volta, rls.ts), no molde `writeAuditInTx` de statement.prisma-runtime.ts; evento de organização fora da troca recusa a troca (MembershipAuditTenantError). Provado em tests/ass-09-groups-db.test.ts (T-GRP-db-3 (b) e T-GRP-db-1: a trilha só da troca que valeu)."
+        },
+        {
+          "kind": "add",
+          "key": "L1\tsrc/database/session-timezone.ts\t-.probeSessionTimezone\tclient\tRAW-SQL($queryRawUnsafe) OPACO\t?\tPARAMETRO(client)\t×1",
+          "reason": "B-DB-FUSO-UTC, Emenda 2 E2.1: `probeSessionTimezone` executa somente `SELECT current_setting('TimeZone') AS tz`; é leitura da configuração da sessão, sem acesso a tabela (inclusive FORCE RLS). Chave colada da saída do gerador do T13."
+        },
+        {
+          "kind": "add",
+          "key": "L1\tsrc/modules/subscription-billing/outbox/outbox.prisma.ts\tPrismaOutboxRepository.confirmLease\ttx\tRAW-SQL($queryRawUnsafe)\tbilling_outbox\tPARAMETRO(tx de callback de withTenantRlsBudget)\t×1",
+          "reason": "B-ASS-08c1a ([LEASE-02]): `SELECT id FROM billing_outbox WHERE id = $1 AND status = 'PROCESSING' AND claimed_by = $2 AND attempt_started_at = $3 FOR UPDATE` — a posse confirmada numa transação curta que termina antes do POST remoto; billing_outbox (FORCE) da MESMA organização. Provado em tests/ass-08c-lease-db.test.ts (L1b, L1c, L3) e no cenário `outbox.confirmLease` do T-LOCK-2, sob papel NOSUPERUSER NOBYPASSRLS."
+        },
+        {
+          "kind": "add",
+          "key": "L1\tsrc/modules/subscription-billing/outbox/outbox.prisma.ts\tPrismaOutboxRepository.recordChargeOutcome\ttx\tRAW-SQL($queryRawUnsafe)\tsubscription_statements\tPARAMETRO(tx de callback de withTenantRlsBudget)\t×1",
+          "reason": "B-ASS-08c1a ([REG-TX], passo 1): `SELECT … FROM subscription_statements WHERE id = $1 FOR NO KEY UPDATE`, sem SKIP LOCKED — o registro espera quem está com o demonstrativo; tabela FORCE da MESMA organização (o id de outra não é visto e o registro devolve `false`). Provado em tests/ass-08c-register-db.test.ts (RG1, RG2, RACE-6, R1-db) e no cenário `outbox.recordChargeOutcome` do T-LOCK-2."
+        },
+        {
+          "kind": "add",
+          "key": "L1\tsrc/modules/subscription-billing/outbox/outbox.prisma.ts\tPrismaOutboxRepository.recordChargeOutcome\ttx\tRAW-SQL($queryRawUnsafe)\tbilling_outbox\tPARAMETRO(tx de callback de withTenantRlsBudget)\t×1",
+          "reason": "B-ASS-08c1a ([REG-TX], passo 2): `UPDATE billing_outbox SET status = 'SENT' … WHERE id = $1 AND status = 'PROCESSING' AND claimed_by = $2 AND attempt_started_at = $3 RETURNING id` — condicionado à posse, depois da trava do demonstrativo (ORD-1 do T-LOCK-2); 0 linhas desfaz a transação inteira. Provado em tests/ass-08c-register-db.test.ts (RG2) sob papel NOSUPERUSER NOBYPASSRLS."
+        },
+        {
+          "kind": "add",
+          "key": "L1\tsrc/modules/subscription-billing/outbox/outbox.prisma.ts\tPrismaOutboxRepository.recordChargeOutcome\ttx\tRAW-SQL($executeRawUnsafe)\tsubscription_statement_charges\tPARAMETRO(tx de callback de withTenantRlsBudget)\t×1",
+          "reason": "B-ASS-08c1a ([REG-TX], passo 3): `INSERT INTO subscription_statement_charges … ON CONFLICT (provider, external_charge_id) DO NOTHING`, com `tenant_id` e `statement_id` da linha do demonstrativo travada no passo 1 (nunca do payload); tabela FORCE da MESMA organização. Provado em tests/ass-08c-register-db.test.ts (RG1: falha injetada depois do INSERT desfaz cobrança, ref e SENT)."
+        },
+        {
+          "kind": "add",
+          "key": "L1\tsrc/modules/subscription-billing/statements/statement.prisma-runtime.ts\t-.hasOutboxNeedsReview\ttx\tRAW-SQL($queryRawUnsafe)\tbilling_outbox\tPARAMETRO(tx)\t×1",
+          "reason": "B-ASS-08c1b (P8, [GUARD-01]): `SELECT 1 FROM billing_outbox WHERE statement_id = $1 AND status = 'NEEDS_REVIEW' LIMIT 1`, só leitura, no MESMO `tx` do `reopen` (o `withTenantRls(this.client, tenantId, …)` do `PrismaStatementRepository.transaction`), depois da trava do demonstrativo; billing_outbox (FORCE) da MESMA organização. Provado em tests/ass-08c-outbox-review-db.test.ts (RO1, pela rota, 1 conexão) sob papel NOSUPERUSER NOBYPASSRLS."
+        },
+        {
+          "kind": "add",
+          "key": "L1\tsrc/modules/subscription-billing/charges/charges.prisma.ts\t-.listByStatementInTx\ttx\tRAW-SQL($queryRawUnsafe)\tsubscription_statement_charges\tPARAMETRO(tx)\t×1",
+          "reason": "B-ASS-08c1b (P9a): `SELECT * FROM subscription_statement_charges WHERE statement_id = $1 ORDER BY created_at`, só leitura, sobre o `tx` de `prismaChargeIntentTx(tx, tenantId)` (o `withTenantRlsBudget` de `PrismaChargeIntentRepository.transaction`, setter do GUC na 1ª instrução, rls.ts l.128), DEPOIS da trava do demonstrativo; tabela FORCE da MESMA organização. Provado em tests/ass-08c-charge-cancel-db.test.ts (CC4) e no cenário `chargeIntent.cancel` do T-LOCK-2, sob papel NOSUPERUSER NOBYPASSRLS."
+        },
+        {
+          "kind": "add",
+          "key": "L1\tsrc/modules/subscription-billing/outbox/outbox.prisma.ts\t-.skipPendingChargeCreateInTx\ttx\tRAW-SQL($queryRawUnsafe)\tbilling_outbox\tPARAMETRO(tx)\t×1",
+          "reason": "B-ASS-08c1b (P9a, regra 3): `UPDATE billing_outbox SET status = 'SKIPPED', skip_reason = NULL, last_error = $3 … WHERE id = $1 AND tenant_id = $2 AND kind = 'charge_create' AND status = 'PENDING' RETURNING *`, com a organização no predicado além do RLS, sobre o `tx` de `prismaChargeIntentTx` e DEPOIS da trava do demonstrativo (ORD-1 do T-LOCK-2); billing_outbox (FORCE) da MESMA organização. Provado em tests/ass-08c-charge-cancel-db.test.ts (CC5) e no cenário `chargeIntent.cancel (PENDING → SKIPPED)` do T-LOCK-2."
+        },
+        {
+          "kind": "add",
+          "key": "L1\tsrc/modules/subscription-billing/outbox/outbox.prisma.ts\t-.providerPaymentRecordedInTx\ttx\tRAW-SQL($queryRawUnsafe)\tsubscription_statement_payments\tPARAMETRO(tx)\t×1",
+          "reason": "B-ASS-08c1c ([REG-PAID], §9 D-4): `SELECT 1 FROM subscription_statement_payments WHERE statement_id = $1 AND source = $2 AND external_charge_id = $3 LIMIT 1`, só leitura, recebe o `tx` e não abre transação; o único chamador é `PrismaOutboxRepository.recordChargeOutcome` (outbox.prisma.ts l.536), dentro do callback de `withTenantRlsBudget(this.client, tenantId, CLAIM_BUDGET, …)` (l.507), cujo helper põe o setter do GUC como 1ª instrução da transação (src/database/rls.ts l.128), DEPOIS do `FOR NO KEY UPDATE` do demonstrativo; tabela FORCE da MESMA organização. Provado em tests/ass-08c-race-db.test.ts (RACE-7) e no cenário `outbox.recordChargeOutcome.reread` do T-LOCK-2, sob papel NOSUPERUSER NOBYPASSRLS."
+        },
+        {
+          "kind": "add",
+          "key": "L1\tsrc/modules/subscription-billing/outbox/outbox.prisma.ts\t-.skipChargeCreateInTx\ttx\tRAW-SQL($queryRawUnsafe)\tbilling_outbox\tPARAMETRO(tx)\t×1",
+          "reason": "B-ASS-08c1c (plano §4.0 item 3): `UPDATE billing_outbox SET status = 'SKIPPED', skip_reason = $3 … WHERE id = $1 AND tenant_id = $2 AND kind = 'charge_create' AND status = ANY($4) RETURNING *`, com a organização no predicado além do RLS, recebe o `tx` de `prismaChargeIntentTx(tx, tenantId)` (charge-intent.prisma.ts l.54), e os dois caminhos que o montam abrem por helper com o setter do GUC na 1ª instrução: `PrismaChargeIntentRepository.transaction` → `withTenantRlsBudget` (charge-intent.prisma.ts l.64; src/database/rls.ts l.128) e `StatementTx.charging()` (statement.prisma-runtime.ts l.367) dentro de `PrismaStatementRepository.transaction` → `withTenantRls` (statement.prisma-runtime.ts l.406; src/database/rls.ts l.35), sempre DEPOIS da trava do demonstrativo. Provado em tests/ass-08c-close-enqueue-db.test.ts (RF4), tests/ass-08c-eager-db.test.ts (EG1, EG3) e nos cenários `service.close.refecha`/`service.*.eager` do T-LOCK-2."
+        },
+        {
+          "kind": "add",
+          "key": "L1\tsrc/modules/subscription-billing/statements/statement.prisma-runtime.ts\t-.syncCharge\ttx\tRAW-SQL($executeRawUnsafe)\tsubscription_statement_charges\tPARAMETRO(tx)\t×1",
+          "reason": "B-ASS-08c1c (R2-03, plano §4.7): `UPDATE subscription_statement_charges SET status = $3 … WHERE tenant_id = $1 AND statement_id = $2 AND (external_charge_id = $5 | status = $5)`, com a organização no predicado além do RLS, sobre o `tx` de `prismaTx(tx, tenantId)`, que só nasce dentro de `PrismaStatementRepository.transaction` → `withTenantRls(this.client, tenantId, …)` (statement.prisma-runtime.ts l.406), cujo helper põe o setter do GUC como 1ª instrução (src/database/rls.ts l.35); os chamadores (`StatementSettlementService`) travam o demonstrativo antes. Provado em tests/ass-08c-sync-db.test.ts (TS-1a, TS-2, TS-3, PP-1) e no cenário `settlement.sync` do T-LOCK-2."
+        },
+        {
+          "kind": "add",
+          "key": "L2\tsrc/modules/subscription-billing/outbox/outbox.prisma.ts\tnew AuditLogRepository(tx)\tPARAMETRO(tx)\t×1",
+          "reason": "B-ASS-08c1b: a trilha das ações do operador sobre a fila (`writeOutboxAuditInTx`), o MESMO molde de `writeAuditInTx` do statement.prisma-runtime.ts — `EnterpriseAuditLogService(new AuditLogRepository(tx))` sobre o `tx` da própria ação (o `withTenantRlsBudget` da organização): se a trilha falhar, a ação cai junto; `audit_logs` da MESMA organização. Provado em tests/ass-08c-charge-cancel-db.test.ts sob papel NOSUPERUSER NOBYPASSRLS."
+        },
+        {
+          "kind": "add",
+          "key": "L1\tsrc/modules/subscription-billing/outbox/outbox.prisma.ts\tPrismaOutboxRepository.retryByOperator\ttx\tRAW-SQL($queryRawUnsafe)\tbilling_outbox\tPARAMETRO(tx de callback de withTenantRlsBudget)\t×3",
+          "reason": "B-ASS-08c1b (F5, Emenda 1 §3.3): o `/retry` do operador — as MESMAS 3 instruções do `retry` (as constantes REOPEN_OWNER_SQL, REOPEN_SIBLINGS_SQL e REOPEN_UPDATE_SQL: a junção com o demonstrativo, as irmãs vivas e o UPDATE … WHERE id AND tenant_id AND status = 'FAILED', que regrava a data nova no payload) no callback de `withTenantRlsBudget(this.client, tenantId, …)` (GUC na 1ª instrução, rls.ts l.128); billing_outbox (FORCE) da MESMA organização, com `tenant_id` no predicado. Provado em tests/ass-08c-outbox-review-db.test.ts (RS2, RS3, RS3c, RS6-RS9) e no cenário `outbox.retryByOperator` do T-LOCK-2, sob papel NOSUPERUSER NOBYPASSRLS."
+        },
+        {
+          "kind": "add",
+          "key": "L1\tsrc/modules/subscription-billing/outbox/outbox.prisma.ts\tPrismaOutboxRepository.retryByOperator\ttx\tRAW-SQL($queryRawUnsafe)\tsubscription_statements\tPARAMETRO(tx de callback de withTenantRlsBudget)\t×1",
+          "reason": "B-ASS-08c1b (F5): a trava do demonstrativo do `/retry` do operador (REOPEN_OWNER_SQL: `… JOIN billing_outbox o ON … AND o.tenant_id = s.tenant_id WHERE o.id = $1 AND o.tenant_id = $2 FOR UPDATE OF s`), a 1ª instrução depois do GUC; tabela FORCE da MESMA organização. Provado no T-LOCK-2 (`outbox.retryByOperator`: o demonstrativo primeiro) e em RS3c (o superusuário não acha a linha de outra organização)."
+        },
+        {
+          "kind": "add",
+          "key": "L1\tsrc/modules/subscription-billing/outbox/outbox.prisma.ts\tPrismaOutboxRepository.resolve\ttx\tRAW-SQL($queryRawUnsafe)\tbilling_outbox\tPARAMETRO(tx de callback de withTenantRlsBudget)\t×2",
+          "reason": "B-ASS-08c1b (F5, P10): o `/resolve` — a junção com o demonstrativo ([RESOLVE-LOCK]) e o UPDATE NEEDS_REVIEW → FAILED com `tenant_id` no predicado, sem tocar no `last_error`, no callback de `withTenantRlsBudget(this.client, tenantId, …)`; billing_outbox (FORCE) da MESMA organização. Provado em tests/ass-08c-outbox-review-db.test.ts (RS1, RS3, RS3c, RS4) e no cenário `outbox.resolve` do T-LOCK-2."
+        },
+        {
+          "kind": "add",
+          "key": "L1\tsrc/modules/subscription-billing/outbox/outbox.prisma.ts\tPrismaOutboxRepository.resolve\ttx\tRAW-SQL($queryRawUnsafe)\tsubscription_statements\tPARAMETRO(tx de callback de withTenantRlsBudget)\t×1",
+          "reason": "B-ASS-08c1b (F5, [RESOLVE-LOCK]): `… FROM subscription_statements s JOIN billing_outbox o … WHERE o.id = $1 AND o.tenant_id = $2 FOR UPDATE OF s` — o demonstrativo travado PRIMEIRO (regra §2.1, ORD-1 do T-LOCK-2), no callback de `withTenantRlsBudget`; tabela FORCE da MESMA organização."
+        },
+        {
+          "kind": "add",
+          "key": "L1\tsrc/modules/subscription-billing/outbox/outbox.prisma.ts\tPrismaOutboxRepository.recordChargeCancelOutcome\ttx\tRAW-SQL($queryRawUnsafe)\tsubscription_statements\tPARAMETRO(tx de callback de withTenantRlsBudget)\t×1",
+          "reason": "B-ASS-08c1b (F6, [CANCEL-TX], passo 1): `SELECT id FROM subscription_statements WHERE id = $1 AND tenant_id = $2 FOR NO KEY UPDATE` — o registro do cancelamento trava o demonstrativo PRIMEIRO, no callback de `withTenantRlsBudget(this.client, tenantId, …)` (GUC na 1ª instrução, rls.ts l.128); tabela FORCE da MESMA organização. Provado em tests/ass-08c-charge-cancel-db.test.ts (CC1, CC6-*) e no cenário `outbox.recordChargeCancelOutcome` do T-LOCK-2, sob papel NOSUPERUSER NOBYPASSRLS."
+        },
+        {
+          "kind": "add",
+          "key": "L1\tsrc/modules/subscription-billing/outbox/outbox.prisma.ts\tPrismaOutboxRepository.recordChargeCancelOutcome\ttx\tRAW-SQL($queryRawUnsafe)\tbilling_outbox\tPARAMETRO(tx de callback de withTenantRlsBudget)\t×1",
+          "reason": "B-ASS-08c1b (F6, [CANCEL-TX], passo 2): `UPDATE billing_outbox SET status = 'SENT', external_id = $5 … WHERE id = $1 AND tenant_id = $2 AND status = 'PROCESSING' AND claimed_by = $3 AND attempt_started_at = $4 RETURNING id` — a linha do cancelamento, com a posse no predicado, depois da trava do demonstrativo (ORD-1); 0 linhas = nada escrito. billing_outbox (FORCE) da MESMA organização."
+        },
+        {
+          "kind": "add",
+          "key": "L1\tsrc/modules/subscription-billing/outbox/outbox.prisma.ts\tPrismaOutboxRepository.recordChargeCancelOutcome\ttx\tRAW-SQL($executeRawUnsafe)\tsubscription_statement_charges\tPARAMETRO(tx de callback de withTenantRlsBudget)\t×1",
+          "reason": "B-ASS-08c1b (F6, [CANCEL-TX], passo 3): `UPDATE subscription_statement_charges SET status = 'cancelled', cancelled_at = $4 WHERE tenant_id = $1 AND provider = $2 AND external_charge_id = $3 AND status IN (<a lista gerada de CHARGE_RULES.cancelTarget>)` — a cobrança da tabela, só se a cobrança é alvo de cancelamento (`CHARGE_RULES`, `cancelTarget`: `pending` e o estado desconhecido; conserto da J-579), com a organização no predicado; tabela FORCE da MESMA organização. Provado em tests/ass-08c-charge-cancel-db.test.ts (CC1; CC6f: a injeção de falha depois deste passo desfaz tudo)."
+        },
+        {
+          "kind": "add",
+          "key": "L1\tsrc/modules/subscription-billing/outbox/outbox.prisma.ts\tPrismaOutboxRepository.recordChargeCancelOutcome\ttx\tRAW-SQL($executeRawUnsafe)\tbilling_outbox\tPARAMETRO(tx de callback de withTenantRlsBudget)\t×1",
+          "reason": "B-ASS-08c1b (F6, [CANCEL-TX], passo 4): `UPDATE billing_outbox SET status = 'SKIPPED', skip_reason = NULL, last_error = 'charge_cancelled' … WHERE id = $1 AND tenant_id = $2 AND kind = 'charge_create' AND status = 'SENT'` — a `charge_create` alvo deixa o conjunto vivo MANTENDO o `external_id` (EK1); billing_outbox (FORCE) da MESMA organização. Provado em tests/ass-08c-charge-cancel-db.test.ts (CC1: `external_id` mantido, `skip_reason` NULL)."
+        },
+        {
+          "kind": "add",
+          "key": "L1\tsrc/modules/subscription-billing/statements/statement.prisma-runtime.ts\t-.invoiceIntentFacts\ttx\tRAW-SQL($queryRawUnsafe)\tsubscription_statement_invoices\tPARAMETRO(tx)\t×1",
+          "reason": "B-ASS-08c2 (F3, §4.1 item 5): `SELECT COALESCE(max(seq), 0)::int AS max FROM subscription_statement_invoices WHERE statement_id = $1`, só leitura, no MESMO `tx` do movimento (o `tx` de `prismaTx(tx, tenantId)`, que só nasce dentro de `PrismaStatementRepository.transaction` → `withTenantRls(this.client, tenantId, …)`, cujo helper põe o setter do GUC da organização como 1ª instrução, src/database/rls.ts), chamado pelas funções da intenção de nota do settlement DEPOIS da trava do demonstrativo (`lockOrNotFound`/`lockById`). Tabela FORCE da mesma organização: a RLS recorta a leitura."
+        },
+        {
+          "kind": "add",
+          "key": "L1\tsrc/modules/subscription-billing/outbox/outbox.prisma.ts\tPrismaOutboxRepository.confirmCancelledByOperator\ttx\tRAW-SQL($queryRawUnsafe)\tsubscription_statements\tPARAMETRO(tx de callback de withTenantRlsBudget)\t×1",
+          "reason": "B-ASS-08c3, F-B4 (F-B4a da Emenda 1; plano §4.7 passo 1, [CONFIRM-LOCK]): `SELECT o.id, … FROM billing_outbox o JOIN subscription_statements s ON s.id = o.statement_id AND s.tenant_id = o.tenant_id WHERE o.id = $1 AND o.tenant_id = $2 FOR NO KEY UPDATE OF s FOR UPDATE OF o` — o demonstrativo travado PRIMEIRO (a ordem do [CANCEL-TX]), no callback de `withTenantRlsBudget(this.client, tenantId, CLAIM_BUDGET, …)`, cujo setter do GUC da organização do CORPO é a 1ª instrução (src/database/rls.ts l.128); tabela FORCE da MESMA organização, com `tenant_id` no predicado. Provado em tests/ass-08c3-cancel-conferido-db.test.ts (CF1, CF5: id de B com o tenantId de A → 404; CF9: a trava do demonstrativo antes de qualquer escrita) e no cenário `outbox.confirmCancelledByOperator` do T-LOCK-2, sob papel NOSUPERUSER NOBYPASSRLS."
+        },
+        {
+          "kind": "add",
+          "key": "L1\tsrc/modules/subscription-billing/outbox/outbox.prisma.ts\tPrismaOutboxRepository.confirmCancelledByOperator\ttx\tRAW-SQL($queryRawUnsafe)\tbilling_outbox\tPARAMETRO(tx de callback de withTenantRlsBudget)\t×2",
+          "reason": "B-ASS-08c3, F-B4 (F-B4a da Emenda 1; plano §4.7 passos 1 e 5): as 2 instruções sobre billing_outbox — a leitura travada da linha no MESMO SELECT do [CONFIRM-LOCK] (`FOR UPDATE OF o`) e o `UPDATE billing_outbox SET status = 'SENT', external_id = $3 … WHERE id = $1 AND tenant_id = $2 RETURNING *`, só depois de o [CONFIRM-CODES] aceitar a linha (charge_cancel em NEEDS_REVIEW com charge_not_listed ou charge_state_unknown) e de o chargeId do corpo bater com o payload (senão 422, sem escrita); o `external_id` é a cobrança cancelada, nunca nulo (EK1). No callback de `withTenantRlsBudget` (GUC na 1ª instrução); billing_outbox (FORCE) da MESMA organização. Provado em tests/ass-08c3-cancel-conferido-db.test.ts (CF1 a CF5, CF-T1) sob papel NOSUPERUSER NOBYPASSRLS."
+        },
+        {
+          "kind": "add",
+          "key": "L1\tsrc/modules/subscription-billing/outbox/outbox.prisma.ts\tPrismaOutboxRepository.confirmCancelledByOperator\ttx\tRAW-SQL($executeRawUnsafe)\tsubscription_statement_charges\tPARAMETRO(tx de callback de withTenantRlsBudget)\t×1",
+          "reason": "B-ASS-08c3, F-B4 (F-B4a da Emenda 1; plano §4.7 passo 5, o efeito do [CANCEL-TX]): `UPDATE subscription_statement_charges SET status = 'cancelled', cancelled_at = $4 WHERE tenant_id = $1 AND provider = $2 AND external_charge_id = $3 AND status IN (<a lista gerada de CHARGE_RULES.cancelTarget>)` — a MESMA instrução do [CANCEL-TX] passo 3 (conserto único do #608, A-1: só a cobrança alvo de cancelamento vira `cancelled`), com a organização no predicado além do RLS, no callback de `withTenantRlsBudget`; tabela FORCE da MESMA organização. Provado em tests/ass-08c3-cancel-conferido-db.test.ts (CF-A1 no Prisma sob papel NOSUPERUSER NOBYPASSRLS: paga, estornada ou contestada fica; pendente vira `cancelled`; CF5: nada muda em B)."
+        },
+        {
+          "kind": "add",
+          "key": "L1\tsrc/modules/subscription-billing/outbox/outbox.prisma.ts\tPrismaOutboxRepository.confirmCancelledByOperator\ttx\tRAW-SQL($executeRawUnsafe)\tbilling_outbox\tPARAMETRO(tx de callback de withTenantRlsBudget)\t×1",
+          "reason": "B-ASS-08c3, F-B4 (F-B4a da Emenda 1; plano §4.7 passo 5, o efeito do [CANCEL-TX] passo 4): `UPDATE billing_outbox SET status = 'SKIPPED', skip_reason = NULL, last_error = 'charge_cancelled' … WHERE id = $1 AND tenant_id = $2 AND kind = 'charge_create' AND status = 'SENT'` — a `charge_create` alvo deixa o conjunto vivo MANTENDO o `external_id` (EK1), no callback de `withTenantRlsBudget`; billing_outbox (FORCE) da MESMA organização. Provado em tests/ass-08c3-cancel-conferido-db.test.ts (CF1: a charge_create alvo SKIPPED com o external_id mantido; CF6: a saída depois da confirmação)."
+        },
+        {
+          "kind": "add",
+          "key": "L1\tsrc/modules/subscription-billing/vault/vault.prisma-runtime.ts\tPrismaProviderConfigRepository.enableLocked\ttx\tRAW-SQL($queryRaw) OPACO\t?\t$TRANSACTION-SEM-SETTER-PROVADO\t×1",
+          "reason": "B-ASS-08c3, F-A2 (plano §4.3, [ENABLE-TX]): `SELECT provider, kind, … FROM billing_provider_configs WHERE provider = ${provider} FOR UPDATE` dentro do `$transaction` do `enable`, antes de o serviço avaliar as precondições ([ENABLE-GATE]) e de gravar `enabled` no MESMO tx; a tabela é GLOBAL da plataforma, sem tenant_id e sem RLS (migração 20260899000000_ass05_billing_vault: \"SEM política de RLS, exceção declarada\"; plano §7 item 6), sob `platform:billing-providers:manage`, então não há GUC a fixar e nenhuma tabela FORCE é tocada — a MESMA classe da chave irmã `PrismaCredentialRepository.replaceActive` (B-ASS-05) já congelada acima. Provado em tests/ass-08c3-provider-routes-db.test.ts (EN1 a EN5, EN8) e no cenário `providerConfig.enableLocked` do T-LOCK-2."
+        },
+        {
+          "kind": "add",
+          "key": "L1\tsrc/modules/auth/services/identity-link.service.ts\tIdentityLinkService.chargeSharedPasswordFailure\ttx.user\tuser.findFirst\tusers\tPARAMETRO(tx)\t×1",
+          "reason": "IS2C/T13: chave nova medida por comm e dentro do diff."
+        },
+        {
+          "kind": "add",
+          "key": "L1\tsrc/modules/auth/services/identity-link.service.ts\tIdentityLinkService.groupOfTenantToday\ttx\tRAW-SQL($queryRaw)\teconomic_group_members\tPARAMETRO(tx)\t×1",
+          "reason": "IS2C/T13: chave nova medida por comm e dentro do diff."
+        },
+        {
+          "kind": "add",
+          "key": "L1\tsrc/modules/auth/services/identity-link.service.ts\tIdentityLinkService.identityOfPair\ttx\tRAW-SQL($queryRaw)\tauth_identity_links\tPARAMETRO(tx)\t×1",
+          "reason": "IS2C/T13: chave nova medida por comm e dentro do diff."
+        },
+        {
+          "kind": "add",
+          "key": "L1\tsrc/modules/auth/services/identity-link.service.ts\tIdentityLinkService.lockEarlierLinksOfIdentity\ttx\tRAW-SQL($queryRaw)\tauth_identity_links\tPARAMETRO(tx)\t×1",
+          "reason": "IS2C/T13: chave nova medida por comm e dentro do diff."
+        },
+        {
+          "kind": "add",
+          "key": "L1\tsrc/modules/auth/services/identity-link.service.ts\tIdentityLinkService.resolveResetFamily\ttx\tRAW-SQL($queryRaw)\tauth_identity_links\tPARAMETRO(tx)\t×2",
+          "reason": "IS2C/T13: chave nova medida por comm e dentro do diff."
+        },
+        {
+          "kind": "add",
+          "key": "L1\tsrc/modules/auth/services/identity-link.service.ts\tIdentityLinkService.resolveResetFamily\ttx\tRAW-SQL($queryRaw)\tusers\tPARAMETRO(tx)\t×1",
+          "reason": "IS2C/T13: chave nova medida por comm e dentro do diff."
+        },
+        {
+          "kind": "add",
+          "key": "L1\tsrc/modules/auth/services/password-family.ts\t-.readLoginPasswordPairs\ttx\tRAW-SQL($executeRaw) OPACO\t?\tPARAMETRO(tx)\t×3",
+          "reason": "IS2C/T13: chave nova medida por comm e dentro do diff."
+        },
+        {
+          "kind": "add",
+          "key": "L1\tsrc/modules/auth/services/password-family.ts\t-.readLoginPasswordPairs\ttx\tRAW-SQL($queryRaw)\tauth_identity_links\tPARAMETRO(tx)\t×2",
+          "reason": "IS2C/T13: chave nova medida por comm e dentro do diff."
+        },
+        {
+          "kind": "add",
+          "key": "L1\tsrc/modules/auth/services/password-family.ts\t-.readLoginPasswordPairs\ttx\tRAW-SQL($queryRaw)\tlocal_auth_credentials\tPARAMETRO(tx)\t×2",
+          "reason": "IS2C/T13: chave nova medida por comm e dentro do diff."
+        },
+        {
+          "kind": "add",
+          "key": "L1\tsrc/modules/core-saas/services/group-peer-probe.ts\t-.probeGroupPeers\ttx\tRAW-SQL($queryRaw) OPACO\t?\tPARAMETRO(tx)\t×1",
+          "reason": "IS2C/T13: chave nova medida por comm e dentro do diff."
+        },
+        {
+          "kind": "add",
+          "key": "L1\tsrc/modules/core-saas/services/group-peer-probe.ts\t-.readMembership\ttx\tRAW-SQL($queryRaw)\teconomic_group_members\tPARAMETRO(tx)\t×1",
+          "reason": "IS2C/T13: chave nova medida por comm e dentro do diff."
+        },
+        {
+          "kind": "add",
+          "key": "L1\tsrc/modules/core-saas/services/group-peer-probe.ts\t-.readPeerUsers\ttx\tRAW-SQL($queryRaw)\tauth_identity_links\tPARAMETRO(tx)\t×1",
+          "reason": "IS2C/T13: chave nova medida por comm e dentro do diff."
+        },
+        {
+          "kind": "add",
+          "key": "L1\tsrc/modules/core-saas/services/group-peer-probe.ts\t-.readPeerUsers\ttx\tRAW-SQL($queryRaw)\tusers\tPARAMETRO(tx)\t×1",
+          "reason": "IS2C/T13: chave nova medida por comm e dentro do diff."
+        },
+        {
+          "kind": "add",
+          "key": "L1\tsrc/modules/core-saas/services/user-creation-log.ts\t-.confirmAccessGrant\ttx.userCreationLog\tuserCreationLog.updateMany\tuser_creation_log\tPARAMETRO(tx)\t×1",
+          "reason": "IS2C/T13: chave nova medida por comm e dentro do diff."
+        },
+        {
+          "kind": "add",
+          "key": "L1\tsrc/modules/core-saas/services/user-creation-log.ts\t-.confirmCreation\ttx.userCreationLog\tuserCreationLog.updateMany\tuser_creation_log\tPARAMETRO(tx)\t×1",
+          "reason": "IS2C/T13: chave nova medida por comm e dentro do diff."
+        },
+        {
+          "kind": "add",
+          "key": "L1\tsrc/modules/core-saas/services/user-creation-log.ts\t-.insertCancelledCreation\ttx.userCreationLog\tuserCreationLog.create\tuser_creation_log\tPARAMETRO(tx)\t×1",
+          "reason": "IS2C/T13: chave nova medida por comm e dentro do diff."
+        },
+        {
+          "kind": "add",
+          "key": "L1\tsrc/modules/core-saas/services/user-creation-log.ts\t-.openCreationLog\ttx.userCreationLog\tuserCreationLog.create\tuser_creation_log\tPARAMETRO(tx)\t×1",
+          "reason": "IS2C/T13: chave nova medida por comm e dentro do diff."
+        },
+        {
+          "kind": "add",
+          "key": "L1\tsrc/modules/core-saas/store/prisma-core-saas.store.ts\tPrismaCoreSaasStore.createUser\ttx.user\tuser.findFirst\tusers\tPARAMETRO(tx de callback de withTenantRlsBudget)\t×1",
+          "reason": "IS2C/T13: chave nova medida por comm e dentro do diff."
+        },
+        {
+          "kind": "add",
+          "key": "L1\tsrc/modules/core-saas/store/prisma-core-saas.store.ts\tPrismaCoreSaasStore.grantAccess\ttx.user\tuser.findFirst\tusers\tPARAMETRO(tx de callback de withTenantRlsBudget)\t×1",
+          "reason": "IS2C/T13: chave nova medida por comm e dentro do diff."
+        },
+        {
+          "kind": "add",
+          "key": "L2\tsrc/modules/auth/services/identity-link.service.ts\tnew AuthSessionRepository(tx)\tPARAMETRO(tx)\t×2",
+          "reason": "IS2C/T13: chave nova medida por comm e dentro do diff."
+        },
+        {
+          "kind": "add",
+          "key": "L2\tsrc/modules/auth/services/identity-link.service.ts\tnew LocalAuthCredentialRepository(tx)\tPARAMETRO(tx)\t×3",
+          "reason": "IS2C/T13: chave nova medida por comm e dentro do diff."
+        },
+        {
+          "kind": "add",
+          "key": "L2\tsrc/modules/auth/services/password-family.ts\tnew IdentityLinkRepository(tx)\tPARAMETRO(tx)\t×1",
+          "reason": "IS2C/T13: chave nova medida por comm e dentro do diff."
+        },
+        {
+          "kind": "add",
+          "key": "L2\tsrc/modules/core-saas/store/prisma-core-saas.store.ts\tnew AuditLogRepository(tx)\tPARAMETRO(tx de callback de withTenantRlsBudget)\t×2",
+          "reason": "IS2C/T13: chave nova medida por comm e dentro do diff."
+        },
+        {
+          "kind": "add",
+          "key": "L2\tsrc/modules/core-saas/store/prisma-core-saas.store.ts\tnew IdentityLinkEventRepository(tx)\tPARAMETRO(tx de callback de withTenantRlsBudget)\t×1",
+          "reason": "IS2C/T13: chave nova medida por comm e dentro do diff."
+        },
+        {
+          "kind": "add",
+          "key": "L2\tsrc/modules/core-saas/store/prisma-core-saas.store.ts\tnew IdentityLinkRepository(tx)\tPARAMETRO(tx de callback de withTenantRlsBudget)\t×1",
+          "reason": "IS2C/T13: chave nova medida por comm e dentro do diff."
+        },
+        {
+          "kind": "add",
+          "key": "L2\tsrc/modules/core-saas/store/prisma-core-saas.store.ts\tnew LocalAuthCredentialRepository(tx)\tPARAMETRO(tx de callback de withTenantRlsBudget)\t×2",
+          "reason": "IS2C/T13: chave nova medida por comm e dentro do diff."
+        },
+        {
+          "kind": "add",
+          "key": "L2\tsrc/modules/core-saas/store/prisma-core-saas.store.ts\tnew RoleRepository(tx)\tPARAMETRO(tx de callback de withTenantRlsBudget)\t×2",
+          "reason": "IS2C/T13: chave nova medida por comm e dentro do diff."
+        },
+        {
+          "kind": "add",
+          "key": "L2\tsrc/modules/core-saas/store/prisma-core-saas.store.ts\tnew UserRepository(tx)\tPARAMETRO(tx de callback de withTenantRlsBudget)\t×2",
+          "reason": "IS2C/T13: chave nova medida por comm e dentro do diff."
+        },
+        {
+          "kind": "add",
+          "key": "L2\tsrc/modules/core-saas/store/prisma-core-saas.store.ts\tnew UserRoleRepository(tx)\tPARAMETRO(tx de callback de withTenantRlsBudget)\t×2",
+          "reason": "IS2C/T13: chave nova medida por comm e dentro do diff."
+        },
+        {
+          "kind": "add",
+          "key": "L1\tsrc/modules/auth/services/identity-link.service.ts\tIdentityLinkService.lockOtherLinksOfIdentityForShare\ttx\tRAW-SQL($queryRaw)\tauth_identity_links\tPARAMETRO(tx)\t×1",
+          "reason": "B-APP-ORG-2S, Emenda 1.8.3.17 §2.1 (C5-02): `SELECT tenant_id FROM auth_identity_links WHERE tenant_id = <outro pátio> AND identity_id = <identidade do ator> FOR SHARE`, organização a organização, com `setTenantRlsContext(tx, <outro pátio>)` antes de cada leitura e o GUC do pátio ativo reposto no `finally`; o `tx` é o da transação da religação, e o resultado só passa por `assertRowsBelongToTenant` (a leitura trava e não devolve dado a ninguém). Provado em tests/bapporg2s_senha-corrida-db.test.ts (GR8-LV e GR8-RV, nas 2 ordens de id, pelo app real sob papel NOSUPERUSER NOBYPASSRLS)."
+        },
+        {
+          "kind": "add",
+          "key": "L2\tsrc/modules/auth/auth-runtime.ts\tnew LocalAuthCredentialRepository(tx)\tPARAMETRO(tx)\t×2",
+          "reason": "B-APP-ORG-2S, Emenda 1.8.3.17 §2.2 (C2-04): a 2ª ocorrência é a volta de `clearAcrossPairs` em `acrossPairsInTx`, com a `tx` da transação do login (`withTenantRls` do pátio do login), o GUC de cada par posto antes da escrita e o do pátio do login reposto no `finally`; substitui o espelho que abria transação própria no cliente global. Provado em tests/bapporg2s_login-conexao-db.test.ts (GL-POOL1, o app com 1 conexão) e tests/bapporg2s_login-pares-db.test.ts (GL2 e GL5, sob papel NOSUPERUSER NOBYPASSRLS)."
+        },
+        {
+          "kind": "add",
+          "key": "L2\tsrc/modules/subscription-billing/economic-groups/economic-group-managers.prisma.ts\tnew AuditLogRepository(tx)\tPARAMETRO(tx)\t×1",
+          "reason": "B-GRUPO-GESTOR, Emenda 3: o AuditLogRepository recebe o tx da transação única de grant/revoke; antes da trilha o repositório fixa o GUC do pátio com setTenantRlsContext, e só depois troca para a organização platform para gravar a marca e a trilha global. Provado em tests/grupo-gestor-marca-db.test.ts (RLS-1/T-ORG-SIS) sob papel NOSUPERUSER NOBYPASSRLS."
+        },
+        {
+          "kind": "add",
+          "key": "L1\tsrc/modules/group-panel/group-panel.prisma.ts\tPrismaGroupManagerMarksReader.listMarksForActor\ttx.economicGroupManager\teconomicGroupManager.findMany\teconomic_group_managers\t$TRANSACTION-SEM-SETTER-PROVADO\t×1",
+          "reason": "B-GRUPO-GESTOR, Emenda 3 §2.3 (passo 0 do Painel): a 1ª instrução do `$transaction` é `setIdentityRlsContext(tx, actor)` — o setter de `src/database/rls.ts` que o gerador não reconhece como setter —, que fixa o GUC de organização no pátio ATIVO do token e o GUC de identidade pelo par re-resolvido; a leitura filtra por `identity_id` e passa pelo canário `assertMarksOfIdentity`. Provado em tests/grupo-gestor-isolamento-db.test.ts (LMK-1 a LMK-4, GM-1 a GM-5) sob papel NOSUPERUSER NOBYPASSRLS."
+        },
+        {
+          "kind": "add",
+          "key": "L1\tsrc/modules/core-saas/services/grant-group-guard.ts\t-.endGrant\ttx.authSession\tauthSession.updateMany\tauth_sessions\tPARAMETRO(tx)\t×1",
+          "reason": "B-APP-ORG-2S-c (SC, D3-2): a queda do acesso por saída de grupo revoga as sessões do par `(Y, usuário)` com `where` em `tenant_id` e `user_id`; o `tx` é sempre o de uma transação que já pôs o GUC do pátio Y do par na 1ª instrução: `withTenantRlsBudget` da sessão viva, `runWithTenantContext` da renovação, `setTenantRlsContext(tx, requestedTenantId)` da troca de organização, `withTenantRls` do candidato do Entrar e do `isGrantOutsideGroup` do store. Provado em tests/bapporg2sc_grant-guard-db.test.ts (X1 e a renovação do X2, sob papel NOSUPERUSER NOBYPASSRLS)."
+        },
+        {
+          "kind": "add",
+          "key": "L1\tsrc/modules/core-saas/services/grant-group-guard.ts\t-.endGrant\ttx.user\tuser.updateMany\tusers\tPARAMETRO(tx)\t×1",
+          "reason": "B-APP-ORG-2S-c (SC, D3-2): a queda inativa o usuário de Y (`where` em `id`, `tenant_id` e `status: active`; idempotente); o `tx` é sempre o de uma transação que já pôs o GUC do pátio Y do par na 1ª instrução: `withTenantRlsBudget` da sessão viva, `runWithTenantContext` da renovação, `setTenantRlsContext(tx, requestedTenantId)` da troca de organização, `withTenantRls` do candidato do Entrar e do `isGrantOutsideGroup` do store. Provado em tests/bapporg2sc_grant-guard-db.test.ts (X1 e X4, sob papel NOSUPERUSER NOBYPASSRLS)."
+        },
+        {
+          "kind": "add",
+          "key": "L1\tsrc/modules/core-saas/services/grant-group-guard.ts\t-.isGrantOutsideGroup\ttx.authIdentityLink\tauthIdentityLink.findFirst\tauth_identity_links\tPARAMETRO(tx)\t×1",
+          "reason": "B-APP-ORG-2S-c (SC, X5): a única leitura do par que não é `concessao` — o modo do vínculo `(Y, usuário)`, `where` em `tenant_id` e `user_id`; o `tx` é sempre o de uma transação que já pôs o GUC do pátio Y do par na 1ª instrução: `withTenantRlsBudget` da sessão viva, `runWithTenantContext` da renovação, `setTenantRlsContext(tx, requestedTenantId)` da troca de organização, `withTenantRls` do candidato do Entrar e do `isGrantOutsideGroup` do store. Provado em tests/bapporg2sc_grant-guard-db.test.ts (X5) e no custo da HD1 (tests/bapporg2sc_custo-db.test.ts)."
+        },
+        {
+          "kind": "add",
+          "key": "L1\tsrc/modules/core-saas/services/grant-group-guard.ts\t-.readGrantOrigin\ttx.userCreationLog\tuserCreationLog.findFirst\tuser_creation_log\tPARAMETRO(tx)\t×1",
+          "reason": "B-APP-ORG-2S-c (SC, D3-2): a origem do acesso é a linha `concessao` do registro de criações de `(Y, usuário)` (o `origin_tenant_id` gravado pela S2a), `where` em `tenant_id` e `user_id`; o `tx` é sempre o de uma transação que já pôs o GUC do pátio Y do par na 1ª instrução: `withTenantRlsBudget` da sessão viva, `runWithTenantContext` da renovação, `setTenantRlsContext(tx, requestedTenantId)` da troca de organização, `withTenantRls` do candidato do Entrar e do `isGrantOutsideGroup` do store. Provado em tests/bapporg2sc_grant-guard-db.test.ts (X1–X6)."
+        },
+        {
+          "kind": "add",
+          "key": "L1\tsrc/modules/core-saas/services/grant-group-guard.ts\t-.readMembershipRows\ttx\tRAW-SQL($queryRaw)\teconomic_group_members\tPARAMETRO(tx)\t×1",
+          "reason": "B-APP-ORG-2S-c (SC, D3-2): `SELECT … FROM economic_group_members WHERE tenant_id = <pátio>`, com o resultado passado por `assertRowsBelongToTenant`; para Y, sob o GUC de Y; para o pátio de origem, com `setTenantRlsContext(tx, <origem>)` antes e o GUC de Y reposto no `finally` (o mesmo desenho de `group-peer-probe.readMembership`); o `tx` é sempre o de uma transação que já pôs o GUC do pátio Y do par na 1ª instrução: `withTenantRlsBudget` da sessão viva, `runWithTenantContext` da renovação, `setTenantRlsContext(tx, requestedTenantId)` da troca de organização, `withTenantRls` do candidato do Entrar e do `isGrantOutsideGroup` do store. Provado em tests/bapporg2sc_grant-guard-db.test.ts (X1–X4, a virada do dia em São Paulo)."
+        },
+        {
+          "kind": "add",
+          "key": "L2\tsrc/modules/core-saas/services/grant-group-guard.ts\tnew AuditLogRepository(tx)\tPARAMETRO(tx)\t×1",
+          "reason": "B-APP-ORG-2S-c (SC, D3-2): a auditoria `user.access_ended_group_exit` gravada em Y, na mesma transação da queda e sob o GUC de Y, sem dado de outro pátio; o `tx` é sempre o de uma transação que já pôs o GUC do pátio Y do par na 1ª instrução: `withTenantRlsBudget` da sessão viva, `runWithTenantContext` da renovação, `setTenantRlsContext(tx, requestedTenantId)` da troca de organização, `withTenantRls` do candidato do Entrar e do `isGrantOutsideGroup` do store. Provado em tests/bapporg2sc_grant-guard-db.test.ts (X1)."
+        },
+        {
+          "kind": "add",
+          "key": "L2\tsrc/modules/charging/charge-locked-reader.ts\tnew PrismaChargeRepository(tx)\tPARAMETRO(tx)\t×1",
+          "reason": "B-PATIO-LEILAO-DIARIAS (F5): o reader travado de cobrança (`createLockedChargeReader`) nasce com o `tx` já aberto no chamador (callbacks `withTenantRls`/`withTenantRlsBudget`, com GUC na 1ª instrução) para calcular gates de leilão/liquidação sob o mesmo contexto tenant; o arquivo só encapsula o repositório e não abre transação própria."
+        },
+        {
+          "kind": "add",
+          "key": "L1\tsrc/modules/platform/platform-organizations-prisma.repository.ts\tPrismaPlatformOrganizationsRepository.assertGroupCapacity\ttx.economicGroupMember\teconomicGroupMember.count\teconomic_group_members\tPARAMETRO(tx)\t×1",
+          "reason": "B-PLAT-ORG-REAL PR-a: `assertGroupCapacity` percorre organizações globais e, imediatamente antes de cada COUNT em `economic_group_members` (FORCE), executa `setTenantRlsContext(tx, tenant.id)`; o predicado repete `tenant_id: tenant.id` e `group_id`, dentro da transação já serializada pelo `FOR UPDATE` do grupo."
+        },
+        {
+          "kind": "add",
+          "key": "L1\tsrc/modules/platform/platform-organizations-prisma.repository.ts\tPrismaPlatformOrganizationsRepository.assertOrganizationNameAvailable\ttx.economicGroupMember\teconomicGroupMember.findFirst\teconomic_group_members\tPARAMETRO(tx)\t×1",
+          "reason": "B-PLAT-ORG-REAL PR-a: para cada organização homônima, a leitura do vínculo FORCE vem imediatamente depois de `setTenantRlsContext(tx, tenant.id)` e filtra explicitamente `tenant_id: tenant.id` mais `group_id`; C10 prova o contrato sob papel NOSUPERUSER NOBYPASSRLS."
+        },
+        {
+          "kind": "add",
+          "key": "L1\tsrc/modules/platform/platform-organizations-prisma.repository.ts\tPrismaPlatformOrganizationsRepository.create\ttx.economicGroupMember\teconomicGroupMember.create\teconomic_group_members\t$TRANSACTION-SEM-SETTER-PROVADO\t×1",
+          "reason": "B-PLAT-ORG-REAL PR-a: a inserção do vínculo FORCE ocorre na mesma transação da organização e depois de `setTenantRlsContext(tx, tenant.id)`; os dados levam o mesmo `tenant_id`, e a suíte de isolamento executa a criação pelo papel NOSUPERUSER NOBYPASSRLS."
+        },
+        {
+          "kind": "add",
+          "key": "L1\tsrc/modules/platform/platform-organizations-prisma.repository.ts\tPrismaPlatformOrganizationsRepository.lockExistingGroup\ttx\tRAW-SQL($queryRaw) OPACO\t?\tPARAMETRO(tx)\t×1",
+          "reason": "B-PLAT-ORG-REAL PR-a: `SELECT ... FROM economic_groups ... FOR UPDATE` toca somente `economic_groups`, tabela global sem RLS; a trava serializa criação e renomeação no mesmo grupo antes de qualquer acesso tenant-scoped."
+        },
+        {
+          "kind": "add",
+          "key": "L2\tsrc/modules/platform/platform-organizations-prisma.repository.ts\tnew AuditLogRepository(tx)\t$TRANSACTION-SEM-SETTER-PROVADO\t×2",
+          "reason": "B-PLAT-ORG-REAL PR-a: as duas trilhas em `audit_logs` (FORCE) recebem o tx da criação após `setTenantRlsContext(tx, tenant.id)`; a trilha de mudança de situação recebe o tx cujo primeiro comando é `setTenantRlsContext(tx, id)`. C15/S10 e a suíte de isolamento conferem as escritas sob papel NOSUPERUSER NOBYPASSRLS."
+        },
+        {
+          "kind": "add",
+          "key": "L2\tsrc/modules/mobile/mobile-evidence-prisma.repository.ts\tnew PrismaMobileEvidenceRepository(tx)\tPARAMETRO(tx de callback de run)\t×5",
+          "reason": "B-EVIDENCIA-INDICE (F2b): os 5 métodos do envoltório `RlsPrismaMobileEvidenceRepository` (findByClientEvidenceId, createAccepted, markFileStored, listByWorkOrder, findByIdForWorkOrder) entregam o repositório ao `tx` do privado `run`, que é `withTenantRls(await this.resolveClient(), tenantId, work)` — o GUC da organização é a 1ª instrução da transação, e todo `where` repete `tenant_id`. O mesmo desenho do anexo de OS. `mobile_evidences` tem FORCE RLS pela migração 20261127000000_add_mobile_evidences; o caso D8 de tests/evidencia-indice-db.test.ts prova a política e o filtro separadamente, sobre uma conexão de superuser que contorna a política."
+        },
+        {
+          "kind": "add",
+          "key": "L1\tsrc/database/financial-period-lock.ts\t-.acquireNamedLockExclusive\ttx\tRAW-SQL($executeRaw) OPACO\t?\tPARAMETRO(tx)\t×1",
+          "reason": "B-LEG-M14-03: acquireNamedLockExclusive (legacy_archive_export:<approvalId>, uso único da exportação) fica no LAR ÚNICO de pg_advisory — o mesmo arquivo das chaves irmãs acquirePeriodLockExclusive/Shared já congeladas, e o guard de varredura só libera pg_advisory aqui; o tx é o do callback de withTenantRls em PrismaLegacyArchiveReadRepository.recordExport, cujo setter do GUC é a 1ª instrução da transação (src/database/rls.ts); SQL cru sem tabela literal é OPACO por desenho do gerador — não toca tabela FORCE."
+        }
+      ]
+    }
+  ]
+}
