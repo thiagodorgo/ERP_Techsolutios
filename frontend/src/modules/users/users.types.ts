@@ -91,3 +91,14 @@ export type PasswordResetResult = {
   readonly temporaryPassword: string;
   readonly affectedPatios: number;
 };
+
+// B-LEG-M11-06 — definição de perfil devolvida por GET /roles (perfil + permissões do catálogo).
+export type RoleDefinition = {
+  readonly role: string;
+  readonly permissions: readonly string[];
+};
+
+export type RoleDefinitionsData = {
+  readonly roles: readonly RoleDefinition[];
+  readonly source: "api" | "mock" | "fallback" | "forbidden";
+};
