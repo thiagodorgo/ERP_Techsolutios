@@ -1,5 +1,5 @@
 import { isMockMode } from "../../../config/env";
-import { apiRequest } from "../../../services/api/client";
+import { apiBlobRequest, apiFormDataRequest, apiRequest } from "../../../services/api/client";
 import { adaptBranchResponse, adaptBranchesResponse } from "./branches.adapter";
 import type {
   BranchCreatePayload,
@@ -52,6 +52,28 @@ export async function updateBranch(context: BranchesApiContext, id: string, patc
     body: patch,
   });
   return adaptBranchResponse(response);
+}
+
+// ------------------------------------------------------------------ B-LEG-M12-11b (logo da filial)
+
+/** Upload/substituição do logo: multipart (campo `file`); o servidor limita a PNG/JPG até 1 MB. */
+export async function uploadBranchLogo(context: BranchesApiContext, branchId: string, file: File): Promise<BranchItem | null> {
+  const body = new FormData();
+  body.set("file", file);
+  const response = await apiFormDataRequest<unknown>(`/branches/${branchId}/logo`, { ...context, method: "POST", body });
+  return adaptBranchResponse(response);
+}
+
+/** Remove o logo; o servidor devolve (200 + DTO) a filial já atualizada, sem logo. */
+export async function removeBranchLogo(context: BranchesApiContext, branchId: string): Promise<BranchItem | null> {
+  const response = await apiRequest<unknown>(`/branches/${branchId}/logo`, { ...context, method: "DELETE" });
+  return adaptBranchResponse(response);
+}
+
+/** Prévia autenticada: o binário vem como blob (object URL de quem chama; nunca URL assinada/storage key). */
+export async function fetchBranchLogoObjectUrl(context: BranchesApiContext, branchId: string): Promise<string> {
+  const result = await apiBlobRequest(`/branches/${branchId}/logo`, context);
+  return URL.createObjectURL(result.blob);
 }
 
 // Filiais NÃO têm `is_active` — o filtro server-side é o query param `status` (enum).

@@ -96,7 +96,9 @@ export class BranchController {
       severity: "info",
       metadata: {},
     });
-    return { status: 204 };
+    // 200 + DTO (não 204): o client compartilhado (`apiRequest`) sempre faz `response.json()`,
+    // e devolver a filial atualizada deixa o front sincronizar `logoAttachmentId` com o servidor.
+    return { data: toBranchDto(branch) };
   }
 
   private async resolveServiceWithActor(request: Request) {

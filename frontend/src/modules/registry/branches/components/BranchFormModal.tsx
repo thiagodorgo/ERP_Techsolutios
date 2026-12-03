@@ -1,16 +1,19 @@
-import type { CSSProperties, FormEvent } from "react";
-import { useState } from "react";
+import type { ChangeEvent, CSSProperties, FormEvent } from "react";
+import { useRef, useState } from "react";
 
 import { CepAddressFields } from "../../../../components/patterns";
 import { Alert, Button, Checkbox, Input, Modal } from "../../../../components/ui";
 import { ApiError } from "../../../../services/api/client";
-import { isBranchActive, validateBranch } from "../branches.adapter";
-import { createBranch, updateBranch } from "../branches.service";
+import { isBranchActive, maskCnpjInput, validateBranch } from "../branches.adapter";
+import { createBranch, removeBranchLogo, updateBranch, uploadBranchLogo } from "../branches.service";
 import type { BranchCreatePayload, BranchField, BranchItem, BranchesApiContext } from "../branches.types";
+import { BranchLogoPreview } from "./BranchLogoPreview";
 
 const FIELD_ID: Record<string, string> = {
   name: "branch-field-name",
   code: "branch-field-code",
+  cnpj: "branch-field-cnpj",
+  companyEmail: "branch-field-company-email",
 };
 
 const gridStyle: CSSProperties = {
@@ -22,10 +25,34 @@ const gridStyle: CSSProperties = {
 const fullWidth: CSSProperties = { gridColumn: "1 / -1" };
 const footerStyle: CSSProperties = { display: "flex", justifyContent: "flex-end", gap: "var(--space-8)", marginTop: "var(--space-16)" };
 const sectionStyle: CSSProperties = { gridColumn: "1 / -1", fontSize: "var(--text-sm)", fontWeight: 700, color: "var(--text-secondary)", textTransform: "uppercase", letterSpacing: ".04em", marginTop: "var(--space-8)" };
+// B-LEG-M12-11b — seção "Marca" (t3-05/t3-06): caixa do logo + prévia estática de onde ele aparece.
+const notaStyle: CSSProperties = { margin: "2px 0 8px", fontSize: "var(--text-xs)", color: "var(--text-secondary)" };
+const logoBoxStyle: CSSProperties = { ...fullWidth, display: "flex", gap: "var(--space-12)", alignItems: "flex-start" };
+const logoPlaceholderStyle: CSSProperties = { width: 84, height: 40, flexShrink: 0, borderRadius: 8, border: "1px dashed var(--border-subtle)", display: "flex", alignItems: "center", justifyContent: "center", fontSize: "var(--text-xs)", color: "var(--text-secondary)" };
+const docCardStyle: CSSProperties = { flex: "1 1 150px", maxWidth: 220, border: "1px solid var(--border-subtle)", borderRadius: 8, padding: 10 };
+const docLogoPlaceholderStyle: CSSProperties = { width: 56, height: 26, flexShrink: 0, borderRadius: 5, border: "1px dashed var(--border-subtle)", display: "inline-flex", alignItems: "center", justifyContent: "center", fontSize: 9, color: "var(--text-secondary)" };
+const docBarStyle: CSSProperties = { display: "block", height: 6, borderRadius: 3, background: "var(--surface-panel-muted)", margin: "4px 0" };
+
+const LOGO_MAX_BYTES = 1048576;
+const LOGO_ACCEPT = "image/png,image/jpeg";
+const DOC_PREVIEWS = ["Recibo de liberação", "Notificação ao proprietário", "Dossiê impresso"] as const;
 
 function textOrNull(value: string): string | null {
   const text = value.trim();
   return text === "" ? null : text;
+}
+
+function cnpjDigitsOrNull(value: string): string | null {
+  const digits = value.replace(/\D/g, "");
+  return digits === "" ? null : digits;
+}
+
+function logoErrorMessage(error: unknown): string {
+  if (error instanceof ApiError) {
+    if (error.code === "logo_too_large") return "Arquivo maior que 1 MB — escolha uma imagem menor.";
+    if (error.code === "logo_unsupported_type") return "Formato não aceito — envie PNG ou JPG.";
+  }
+  return error instanceof Error ? error.message : "Não foi possível salvar o logo.";
 }
 
 export function BranchFormModal({
@@ -33,19 +60,24 @@ export function BranchFormModal({
   context,
   onClose,
   onSaved,
+  onLogoChanged,
 }: {
   readonly branch: BranchItem | null;
   readonly context: BranchesApiContext;
   readonly onClose: () => void;
   readonly onSaved: (saved?: BranchItem) => void;
+  /** B-LEG-M12-11b — a lista recarrega após upload/remoção do logo (o KPI "Sem logo" muda). */
+  readonly onLogoChanged?: () => void;
 }) {
   const isEdit = Boolean(branch);
   const [name, setName] = useState(branch?.name ?? "");
   const [code, setCode] = useState(branch?.code ?? "");
   const [isActive, setIsActive] = useState(isBranchActive(branch?.status ?? "active"));
+  const [cnpj, setCnpj] = useState(maskCnpjInput(branch?.cnpj ?? ""));
   const [tradeName, setTradeName] = useState(branch?.tradeName ?? "");
   const [stateRegistration, setStateRegistration] = useState(branch?.stateRegistration ?? "");
   const [phone, setPhone] = useState(branch?.phone ?? "");
+  const [companyEmail, setCompanyEmail] = useState(branch?.companyEmail ?? "");
   const [postalCode, setPostalCode] = useState(branch?.postalCode ?? "");
   const [street, setStreet] = useState(branch?.street ?? "");
   const [number, setNumber] = useState(branch?.number ?? "");
@@ -63,12 +95,18 @@ export function BranchFormModal({
   const [fieldErrors, setFieldErrors] = useState<Partial<Record<BranchField, string>>>({});
   const [serverError, setServerError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
+  const [logoAttachmentId, setLogoAttachmentId] = useState<string | null>(branch?.logoAttachmentId ?? null);
+  const [logoBusy, setLogoBusy] = useState(false);
+  const [logoError, setLogoError] = useState<string | null>(null);
+  const logoInputRef = useRef<HTMLInputElement | null>(null);
 
   function companyFields() {
     return {
+      cnpj: cnpjDigitsOrNull(cnpj),
       tradeName: textOrNull(tradeName),
       stateRegistration: textOrNull(stateRegistration),
       phone: textOrNull(phone),
+      companyEmail: textOrNull(companyEmail),
       postalCode: textOrNull(postalCode),
       street: textOrNull(street),
       number: textOrNull(number),
@@ -92,6 +130,48 @@ export function BranchFormModal({
       code: code.trim(),
       ...companyFields(),
     };
+  }
+
+  // B-LEG-M12-11b — upload do logo com checagem client honesta; o servidor revalida tamanho/tipo
+  // e é a autoridade final (413 logo_too_large / 415 logo_unsupported_type).
+  async function handleLogoFile(event: ChangeEvent<HTMLInputElement>) {
+    const file = event.target.files?.[0];
+    event.target.value = "";
+    if (!file || !branch) return;
+    setLogoError(null);
+    if (!["image/png", "image/jpeg"].includes(file.type)) {
+      setLogoError("Formato não aceito — envie PNG ou JPG.");
+      return;
+    }
+    if (file.size > LOGO_MAX_BYTES) {
+      setLogoError("Arquivo maior que 1 MB — escolha uma imagem menor.");
+      return;
+    }
+    setLogoBusy(true);
+    try {
+      const updated = await uploadBranchLogo(context, branch.id, file);
+      if (updated) setLogoAttachmentId(updated.logoAttachmentId);
+      onLogoChanged?.();
+    } catch (error) {
+      setLogoError(logoErrorMessage(error));
+    } finally {
+      setLogoBusy(false);
+    }
+  }
+
+  async function handleRemoveLogo() {
+    if (!branch) return;
+    setLogoError(null);
+    setLogoBusy(true);
+    try {
+      const updated = await removeBranchLogo(context, branch.id);
+      setLogoAttachmentId(updated ? updated.logoAttachmentId : null);
+      onLogoChanged?.();
+    } catch (error) {
+      setLogoError(logoErrorMessage(error));
+    } finally {
+      setLogoBusy(false);
+    }
   }
 
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
@@ -160,9 +240,32 @@ export function BranchFormModal({
           </div>
 
           <span style={sectionStyle}>Dados cadastrais</span>
+          <div style={fullWidth}>
+            <Field
+              id={FIELD_ID.cnpj}
+              label="CNPJ"
+              required
+              value={cnpj}
+              onChange={(next) => setCnpj(maskCnpjInput(next))}
+              error={fieldErrors.cnpj}
+              maxLength={18}
+              autoComplete="off"
+              helper="Somente números; a máscara entra sozinha. O dígito verificador é conferido."
+            />
+          </div>
           <Field label="Nome fantasia" value={tradeName} onChange={setTradeName} maxLength={200} autoComplete="off" />
           <Field label="Inscrição estadual" value={stateRegistration} onChange={setStateRegistration} maxLength={40} autoComplete="off" />
           <Field label="Telefone" value={phone} onChange={setPhone} maxLength={30} autoComplete="off" />
+          <Field
+            id={FIELD_ID.companyEmail}
+            label="E-mail da empresa"
+            value={companyEmail}
+            onChange={setCompanyEmail}
+            error={fieldErrors.companyEmail}
+            maxLength={254}
+            autoComplete="off"
+            placeholder="financeiro@empresa.com.br"
+          />
 
           <span style={sectionStyle}>Endereço</span>
           <div style={fullWidth}>
@@ -192,6 +295,63 @@ export function BranchFormModal({
           <Field label="Contador" value={accountantName} onChange={setAccountantName} maxLength={200} autoComplete="off" />
           <Field label="E-mail do contador" value={accountantEmail} onChange={setAccountantEmail} maxLength={254} autoComplete="off" />
           <Field label="Telefone do contador" value={accountantPhone} onChange={setAccountantPhone} maxLength={30} autoComplete="off" />
+
+          <span style={sectionStyle}>Marca</span>
+          <div style={logoBoxStyle}>
+            {branch && logoAttachmentId ? (
+              <BranchLogoPreview context={context} branchId={branch.id} logoAttachmentId={logoAttachmentId} width={84} height={40} alt={`Logo de ${branch.name}`} style={{ flexShrink: 0 }} />
+            ) : (
+              <div style={logoPlaceholderStyle} aria-hidden="true">
+                sem logo
+              </div>
+            )}
+            <div style={{ flex: 1, minWidth: 200 }}>
+              <b style={{ fontSize: "var(--text-sm)" }}>Logo da empresa</b>
+              {branch ? (
+                <>
+                  <p style={notaStyle}>PNG ou JPG, até 1 MB. Fundo transparente fica melhor.</p>
+                  <div style={{ display: "flex", gap: "var(--space-8)", flexWrap: "wrap" }}>
+                    <Button type="button" variant="secondary" size="sm" disabled={logoBusy || saving} onClick={() => logoInputRef.current?.click()}>
+                      {logoBusy ? "Enviando…" : "Escolher arquivo"}
+                    </Button>
+                    {logoAttachmentId ? (
+                      <Button type="button" variant="danger" size="sm" disabled={logoBusy || saving} onClick={() => void handleRemoveLogo()}>
+                        Remover logo
+                      </Button>
+                    ) : null}
+                  </div>
+                  {logoError ? (
+                    <small className="form-error" role="alert">
+                      {logoError}
+                    </small>
+                  ) : null}
+                  <input ref={logoInputRef} type="file" accept={LOGO_ACCEPT} aria-label="Arquivo do logo" style={{ display: "none" }} onChange={(event) => void handleLogoFile(event)} />
+                </>
+              ) : (
+                <p style={notaStyle}>Salve a filial para enviar o logo.</p>
+              )}
+            </div>
+          </div>
+          <div style={fullWidth}>
+            <div style={{ fontSize: "var(--text-xs)", fontWeight: 700, marginBottom: 6 }}>Onde o logo aparece</div>
+            <div style={{ display: "flex", gap: 10, flexWrap: "wrap" }}>
+              {DOC_PREVIEWS.map((doc) => (
+                <div key={doc} style={docCardStyle}>
+                  <div style={{ display: "flex", alignItems: "center", gap: 6, marginBottom: 4 }}>
+                    {branch && logoAttachmentId ? (
+                      <BranchLogoPreview context={context} branchId={branch.id} logoAttachmentId={logoAttachmentId} width={56} height={26} alt="" />
+                    ) : (
+                      <span style={docLogoPlaceholderStyle}>sem logo</span>
+                    )}
+                    <b style={{ fontSize: "var(--text-xs)" }}>{doc}</b>
+                  </div>
+                  <span style={{ ...docBarStyle, width: "90%" }} />
+                  <span style={{ ...docBarStyle, width: "70%" }} />
+                  <span style={{ ...docBarStyle, width: "80%" }} />
+                </div>
+              ))}
+            </div>
+          </div>
 
           {isEdit ? (
             <div style={fullWidth}>
@@ -224,6 +384,7 @@ function Field({
   autoComplete,
   helper,
   disabled,
+  placeholder,
 }: {
   readonly id?: string;
   readonly label: string;
@@ -235,6 +396,7 @@ function Field({
   readonly autoComplete?: string;
   readonly helper?: string;
   readonly disabled?: boolean;
+  readonly placeholder?: string;
 }) {
   return (
     <div>
@@ -245,6 +407,7 @@ function Field({
         maxLength={maxLength}
         autoComplete={autoComplete}
         helper={helper}
+        placeholder={placeholder}
         required={required}
         disabled={disabled}
         aria-required={required || undefined}

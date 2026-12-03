@@ -204,7 +204,7 @@ async function streamToBuffer(stream: AsyncIterable<Buffer> | NodeJS.ReadableStr
 
 // ---------------------------------------------------------------- rotas HTTP (app completo em memória)
 
-test("B-LEG-M12-11b: contrato HTTP do logo — upload 200, prévia 200 (bytes), sem permissão 403, sem logo 404, remoção 204", async () => {
+test("B-LEG-M12-11b: contrato HTTP do logo — upload 200, prévia 200 (bytes), sem permissão 403, sem logo 404, remoção 200 com DTO", async () => {
   await withBranchApi(async ({ baseUrl, seed }) => {
     const created = await requestJson(baseUrl, "/api/v1/branches", {
       method: "POST",
@@ -244,11 +244,14 @@ test("B-LEG-M12-11b: contrato HTTP do logo — upload 200, prévia 200 (bytes), 
     assert.equal(notMultipart.status, 400);
     assert.equal(notMultipart.body.error.reason, "multipart_required");
 
-    const removed = await fetch(`${baseUrl}/api/v1/branches/${branchId}/logo`, {
+    const removed = await requestJson(baseUrl, `/api/v1/branches/${branchId}/logo`, {
       method: "DELETE",
       headers: authHeaders(seed.tenantA, seed.managerA, "manager"),
     });
-    assert.equal(removed.status, 204);
+    assert.equal(removed.status, 200);
+    // O DTO volta com a filial já sem logo — o front sincroniza o estado com o servidor.
+    assert.equal(removed.body.data.id, branchId);
+    assert.equal(removed.body.data.logoAttachmentId, null);
     const afterRemove = await fetch(`${baseUrl}/api/v1/branches/${branchId}/logo`, { headers: authHeaders(seed.tenantA, seed.managerA, "manager") });
     assert.equal(afterRemove.status, 404);
   });
