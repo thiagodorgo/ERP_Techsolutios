@@ -265,6 +265,8 @@ export const PERMISSION_CATALOG = [
   "invoices:read",
   "payments:read",
   "reports:read",
+  "reports:money:read",
+  "reports:export",
   "commissions:read",
   "commissions:read_own",
   "commissions:manage_policy",
@@ -608,6 +610,9 @@ export const ROLE_PERMISSIONS = {
     "release:approve",
     // Ω5P PR-13b — gestão registra/lê a avaliação sigilosa do leilão (art. 28; = impound:transition).
     "auction:appraise",
+    "auction:manage",
+    "auction:pickup",
+    "auction:record_result",
     "auction:reclaim",
     // Ω-VID PR-04 — gestão pode mergear identidades de veículo de terceiro (D-Ω-VID-01, aprovado pela junta).
     "vehicle_identity:merge",
@@ -663,6 +668,8 @@ export const ROLE_PERMISSIONS = {
     "purchase_orders:read",
     "purchase_orders:create",
     "reports:read",
+    "reports:money:read",
+    "reports:export",
     "field_location:read",
     "field_location:history",
     "field_operator:read",
@@ -1001,6 +1008,8 @@ export const ROLE_PERMISSIONS = {
     // Reports (finance-scoped).
     "purchase_orders:read",
     "reports:read",
+    "reports:money:read",
+    "reports:export",
     "commissions:read",
     "commissions:calculate",
     "commissions:approve",
@@ -1205,6 +1214,7 @@ export const ROLE_PERMISSIONS = {
     // Reports (audit-full-read).
     "purchase_orders:read",
     "reports:read",
+    "reports:money:read",
     "work_orders:read",
     "field_location:read",
     "field_location:history",
