@@ -179,6 +179,9 @@ export const PERMISSION_CATALOG = [
   // Ω5P PR-06 (D-Ω5P-REC-06) — impound:inspect (vistoria de recepção I3 — operador de recepção) + impound:allocate
   // (allocate/vacate/move de vaga I1 — operador de pátio). Distribuição espelha impound:transition (gestão+admins).
   "impound:inspect",
+  // B-LEG-M02-01 — porta dedicada para criar a vistoria de pátio server-driven. Não reutiliza
+  // impound:inspect nem checklist_runs:create, pois ambas abrem superfícies genéricas adicionais.
+  "impound:yard_checklist_create",
   "impound:allocate",
   // Ω5P PR-09 (D-Ω5P-NOTIF-03) — registrar EMISSÃO/DISPENSA de notificações legais (ato probatório do rito do
   // art. 328). Distribuição espelha impound:transition/inspect (gestão+admins). A DUE-marking é do SISTEMA (job).
@@ -1069,6 +1072,8 @@ export const ROLE_PERMISSIONS = {
     "notifications:read",
     "notifications:update",
     "customers:read",
+    // B-LEG-M02-01 / C03 — capacidade estreita: só a porta server-driven de vistoria do pátio.
+    "impound:yard_checklist_create",
     "vehicles:read",
     "teams:read",
     "service_catalog:read",
