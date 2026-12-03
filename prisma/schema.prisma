@@ -160,18 +160,26 @@ model Tenant {
   subscription_statement_invoices SubscriptionStatementInvoice[]
   // B-ASS-09 — relacao reversa exigida pelo Prisma para o vinculo de grupo economico da M6 (sem coluna em tenants).
   economic_group_members          EconomicGroupMember[]
+  // B-LEG-M12-01 — relacao reversa exigida pelo Prisma para o catalogo geografico (cidades atendidas por organizacao).
+  geographic_codes                GeographicCode[]
   @@map("tenants")
 }
 
 model Branch {
   id                    String               @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
   tenant_id             String               @db.Uuid
+  parent_branch_id      String?              @db.Uuid
+  yard_id               String?              @db.Uuid
   name                  String
   code                  String
+  kind                  String               @default("FILIAL")
   status                String               @default("active")
   created_at            DateTime             @default(now()) @db.Timestamptz(6)
   updated_at            DateTime             @default(now()) @updatedAt @db.Timestamptz(6)
   tenant                Tenant               @relation(fields: [tenant_id], references: [id], onDelete: Restrict)
+  parent_branch         Branch?              @relation("BranchHierarchy", fields: [tenant_id, parent_branch_id], references: [tenant_id, id], onDelete: Restrict)
+  child_branches        Branch[]             @relation("BranchHierarchy")
+  yard                  Yard?                @relation("BranchUopYard", fields: [tenant_id, yard_id], references: [tenant_id, id], onDelete: Restrict)
   user_role_assignments UserRoleAssignment[]
   user_access_scopes    UserAccessScope[]
   users                 User[]
@@ -183,7 +191,33 @@ model Branch {
   @@unique([tenant_id, id])
   @@unique([tenant_id, code])
   @@index([tenant_id])
+  @@index([tenant_id, kind, status])
+  @@index([tenant_id, parent_branch_id])
+  @@index([tenant_id, yard_id])
   @@map("branches")
+}
+// B-LEG-M12-01 — catalogo geografico. Linha global (tenant_id NULL) = catalogo IBGE (municipios/UF,
+// escrita so platform_admin); linha com tenant_id = cidade atendida da organizacao (is_attended=true).
+// kind/code/uf sao validados na aplicacao e por CHECK no SQL da migracao; version e a versao do
+// catalogo IBGE (o IBGE muda codigos entre versoes).
+model GeographicCode {
+  id          String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenant_id   String?  @db.Uuid
+  kind        String
+  code        String
+  name        String
+  uf          String?
+  version     String
+  is_attended Boolean  @default(false)
+  created_at  DateTime @default(now()) @db.Timestamptz(6)
+  updated_at  DateTime @default(now()) @updatedAt @db.Timestamptz(6)
+
+  tenant Tenant? @relation(fields: [tenant_id], references: [id], onDelete: Restrict)
+
+  @@unique([tenant_id, kind, code, version], map: "geographic_codes_tenant_kind_code_version_key")
+  @@index([tenant_id, kind], map: "geographic_codes_tenant_id_kind_idx")
+  @@index([kind, uf, name], map: "geographic_codes_kind_uf_name_idx")
+  @@map("geographic_codes")
 }
 
 model User {
@@ -3333,6 +3367,7 @@ model Yard {
   updated_at    DateTime   @default(now()) @updatedAt @db.Timestamptz(6)
   tenant        Tenant     @relation(fields: [tenant_id], references: [id], onDelete: Restrict)
   branch        Branch?    @relation(fields: [tenant_id, branch_id], references: [tenant_id, id], onDelete: Restrict)
+  uop_branches  Branch[]   @relation("BranchUopYard")
   police_station Poi?      @relation(fields: [tenant_id, police_station_id], references: [tenant_id, id], onDelete: Restrict)
   financial_account FinancialAccount? @relation(fields: [tenant_id, financial_account_id], references: [tenant_id, id], onDelete: Restrict)
   price_sheets  YardPriceSheet[]

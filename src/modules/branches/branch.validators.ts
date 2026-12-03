@@ -1,4 +1,4 @@
-import { BranchError } from "./branch.types.js";
+import { BRANCH_KINDS, BranchError, type BranchKind } from "./branch.types.js";
 
 const uuidPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 
@@ -34,6 +34,26 @@ export function parseOptionalStatus(value: unknown): string | undefined {
     throw new BranchError(400, "BRANCH_INVALID", "invalid_status", "status must be at most 40 characters.");
   }
   return normalized;
+}
+
+export function parseOptionalKind(value: unknown): BranchKind | undefined {
+  const normalized = optionalString(value)?.toUpperCase();
+  if (normalized === undefined) return undefined;
+  if (!BRANCH_KINDS.includes(normalized as BranchKind)) {
+    throw new BranchError(400, "BRANCH_INVALID", "invalid_kind", "kind must be FILIAL, SETOR or UOP.");
+  }
+  return normalized as BranchKind;
+}
+
+export function parseOptionalUuid(value: unknown, field: string): string | undefined {
+  if (value === undefined || value === null || value === "") return undefined;
+  return parseRequiredUuid(value, field);
+}
+
+export function parseNullableUuid(value: unknown, field: string): string | null | undefined {
+  if (value === undefined) return undefined;
+  if (value === null || value === "") return null;
+  return parseRequiredUuid(value, field);
 }
 
 export function parseRequiredUuid(value: unknown, field: string): string {
