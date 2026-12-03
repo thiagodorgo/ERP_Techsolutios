@@ -74,6 +74,17 @@ test("B-LEG-M14-03 P3: credencial de config é redigida sem destruir campo comum
   assert.equal(dto.payload.contador, 27);
 });
 
+test("B-LEG-M14-12: corpo do webhook só aparece como rótulo na projeção", () => {
+  const dto = toLegacyArchiveRecordDto({
+    ...baseRecord,
+    source_table: "webhook",
+    payload_schema_version: "webhook@1",
+    payload: { wh_id: 1, wh_referencia: "referencia-sintetica" },
+  });
+  assert.equal(dto.payload.wh_resposta, LEGACY_CREDENTIAL_REMOVED);
+  assert.equal(JSON.stringify(dto).includes("access_token"), false);
+});
+
 test("B-LEG-M14-03 P4: conteúdo proibido aninhado falha fechado sem ecoar o valor", () => {
   const sentinel = "synthetic-sensitive-sentinel";
   let caught: unknown;
