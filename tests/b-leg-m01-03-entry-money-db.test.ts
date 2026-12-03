@@ -26,7 +26,7 @@ if (!connectionString) {
     const client = new PrismaClient({ adapter: new PrismaPg({ connectionString }) });
     const impound = new ImpoundService(new RlsPrismaImpoundRepository(client));
     const chargeRepository = new RlsPrismaChargeRepository(client);
-    const resolver: TariffResolver = async (): Promise<Tariff> => ({
+    const makeTariff = (): Tariff => ({
       id: randomUUID(),
       tenantId: "stub",
       priceTableId: randomUUID(),
@@ -39,6 +39,20 @@ if (!connectionString) {
       createdAt: new Date(),
       updatedAt: new Date(),
     });
+    let barrierEnabled = false;
+    let barrierArrivals = 0;
+    let releaseBarrier!: () => void;
+    const firstConcurrentResolution = new Promise<void>((resolve) => {
+      releaseBarrier = resolve;
+    });
+    const resolver: TariffResolver = async (): Promise<Tariff> => {
+      if (barrierEnabled) {
+        barrierArrivals += 1;
+        if (barrierArrivals === 3) releaseBarrier();
+        await firstConcurrentResolution;
+      }
+      return makeTariff();
+    };
     const charging = new ChargeService(chargeRepository, resolver);
     const suffix = `${Date.now()}-${Math.random().toString(16).slice(2)}`;
     let tenantId: string | undefined;
@@ -116,6 +130,7 @@ if (!connectionString) {
       assert.equal(reversed, 3);
 
       const sweepAsOf = new Date("2026-01-10T03:00:00.000Z");
+      barrierEnabled = true;
       const sweeps = await Promise.all([
         charging.accrueProcess(tenant.id, process.id, sweepAsOf),
         charging.accrueProcess(tenant.id, process.id, sweepAsOf),
@@ -126,6 +141,7 @@ if (!connectionString) {
         4,
         "três sweeps concorrentes criam somente as quatro coberturas faltantes",
       );
+      assert.ok(barrierArrivals >= 3, "os três sweeps atravessaram o pré-filtro antes da primeira escrita");
 
       const totals = await client.$queryRaw<Array<{ total: string; dailies: number }>>`
         SELECT to_char(COALESCE(sum(total_amount), 0), 'FM999999999999990.00') AS total,
