@@ -1,0 +1,318 @@
+import type { Prisma, PrismaClient } from "@prisma/client";
+
+import { acquireNamedLockExclusive } from "../../../database/financial-period-lock.js";
+import { withTenantRls } from "../../../database/rls.js";
+import { AuditLogRepository } from "../../core-saas/repositories/audit-log.repository.js";
+import type {
+  AccountSecurityRepository,
+  SecurityUser,
+  StoredMfaEnrollment,
+} from "../services/account-security.service.js";
+
+type PasswordConsumptionInput = Parameters<AccountSecurityRepository["consumePasswordRecoveryAndSetPassword"]>[0];
+
+export class PrismaAccountSecurityRepository implements AccountSecurityRepository {
+  constructor(private readonly client: PrismaClient) {}
+
+  findSecurityUserByEmail(tenantId: string, normalizedEmail: string): Promise<SecurityUser | null> {
+    return withTenantRls(this.client, tenantId, async (tx) => {
+      const user = await tx.user.findFirst({
+        where: { tenant_id: tenantId, email: normalizedEmail },
+        include: { tenant: { select: { status: true } } },
+      });
+      return user ? toSecurityUser(user) : null;
+    });
+  }
+
+  findSecurityUserById(tenantId: string, userId: string): Promise<SecurityUser | null> {
+    return withTenantRls(this.client, tenantId, async (tx) => {
+      const user = await tx.user.findFirst({
+        where: { tenant_id: tenantId, id: userId },
+        include: { tenant: { select: { status: true } } },
+      });
+      return user ? toSecurityUser(user) : null;
+    });
+  }
+
+  replaceInvitation(input: Parameters<AccountSecurityRepository["replaceInvitation"]>[0]): Promise<void> {
+    return withTenantRls(this.client, input.tenantId, async (tx) => {
+      await lockUserSecurityFlow(tx, input.tenantId, input.userId, "invitation");
+      await tx.userInvitation.updateMany({
+        where: { tenant_id: input.tenantId, user_id: input.userId, used_at: null, revoked_at: null },
+        data: { revoked_at: new Date(), updated_by: input.actorUserId },
+      });
+      const created = await tx.userInvitation.create({
+        data: {
+          tenant_id: input.tenantId,
+          user_id: input.userId,
+          email: input.email.trim().toLowerCase(),
+          token_hash: input.tokenHash,
+          expires_at: input.expiresAt,
+          created_by: input.actorUserId,
+          updated_by: input.actorUserId,
+        },
+        select: { id: true },
+      });
+      await new AuditLogRepository(tx).create({
+        tenant_id: input.tenantId,
+        actor_user_id: input.actorUserId,
+        action: "auth.invitation.issued",
+        entity: "user_invitation",
+        entity_id: created.id,
+        metadata: { userId: input.userId, expiresAt: input.expiresAt.toISOString() },
+      });
+    });
+  }
+
+  consumeInvitationAndSetPassword(input: PasswordConsumptionInput) {
+    return withTenantRls(this.client, input.tenantId, async (tx) => {
+      const rows = await tx.$queryRaw<Array<{ user_id: string; email: string }>>`
+        UPDATE user_invitations
+        SET used_at = ${input.now}, updated_at = ${input.now}
+        WHERE tenant_id = ${input.tenantId}::uuid
+          AND token_hash = ${input.tokenHash}
+          AND used_at IS NULL AND revoked_at IS NULL AND expires_at > ${input.now}
+          AND EXISTS (
+            SELECT 1
+            FROM users account
+            JOIN tenants organization ON organization.id = account.tenant_id
+            WHERE account.tenant_id = user_invitations.tenant_id
+              AND account.id = user_invitations.user_id
+              AND account.status = 'active'
+              AND organization.status = 'active'
+          )
+        RETURNING user_id, email
+      `;
+      const row = rows[0];
+      if (!row) return null;
+      return setPasswordAndRevoke(tx, input, row.user_id, row.email, "auth.invitation.accepted");
+    });
+  }
+
+  replacePasswordRecovery(input: Parameters<AccountSecurityRepository["replacePasswordRecovery"]>[0]): Promise<void> {
+    return withTenantRls(this.client, input.tenantId, async (tx) => {
+      await lockUserSecurityFlow(tx, input.tenantId, input.userId, "recovery");
+      await tx.passwordRecoveryChallenge.updateMany({
+        where: { tenant_id: input.tenantId, user_id: input.userId, used_at: null, revoked_at: null },
+        data: { revoked_at: new Date() },
+      });
+      await tx.passwordRecoveryChallenge.create({
+        data: {
+          tenant_id: input.tenantId,
+          user_id: input.userId,
+          token_hash: input.tokenHash,
+          request_hash: input.requestHash,
+          expires_at: input.expiresAt,
+        },
+      });
+    });
+  }
+
+  consumePasswordRecoveryAndSetPassword(input: PasswordConsumptionInput) {
+    return withTenantRls(this.client, input.tenantId, async (tx) => {
+      const rows = await tx.$queryRaw<Array<{ user_id: string; email: string }>>`
+        UPDATE password_recovery_challenges challenge
+        SET used_at = ${input.now}, updated_at = ${input.now}
+        FROM users account
+        WHERE challenge.tenant_id = ${input.tenantId}::uuid
+          AND challenge.token_hash = ${input.tokenHash}
+          AND challenge.used_at IS NULL AND challenge.revoked_at IS NULL AND challenge.expires_at > ${input.now}
+          AND account.tenant_id = challenge.tenant_id AND account.id = challenge.user_id
+          AND account.status = 'active'
+          AND EXISTS (
+            SELECT 1 FROM tenants organization
+            WHERE organization.id = challenge.tenant_id AND organization.status = 'active'
+          )
+        RETURNING challenge.user_id, account.email
+      `;
+      const row = rows[0];
+      if (!row) return null;
+      return setPasswordAndRevoke(tx, input, row.user_id, row.email, "auth.password.recovered");
+    });
+  }
+
+  savePendingEnrollment(input: Parameters<AccountSecurityRepository["savePendingEnrollment"]>[0]): Promise<boolean> {
+    return withTenantRls(this.client, input.tenantId, async (tx) => {
+      await lockUserSecurityFlow(tx, input.tenantId, input.userId, "mfa");
+      const current = await tx.mfaEnrollment.findUnique({
+        where: { tenant_id_user_id: { tenant_id: input.tenantId, user_id: input.userId } },
+      });
+      if (current?.status === "active") return false;
+      if (current) {
+        await tx.mfaRecoveryCode.deleteMany({ where: { tenant_id: input.tenantId, enrollment_id: current.id } });
+      }
+      await tx.mfaEnrollment.upsert({
+        where: { tenant_id_user_id: { tenant_id: input.tenantId, user_id: input.userId } },
+        create: {
+          tenant_id: input.tenantId,
+          user_id: input.userId,
+          encrypted_secret: input.secret.encrypted,
+          secret_iv: input.secret.iv,
+          secret_auth_tag: input.secret.authTag,
+          created_by: input.actorUserId,
+          updated_by: input.actorUserId,
+        },
+        update: {
+          encrypted_secret: input.secret.encrypted,
+          secret_iv: input.secret.iv,
+          secret_auth_tag: input.secret.authTag,
+          status: "pending",
+          verified_at: null,
+          revoked_at: null,
+          last_totp_step: null,
+          updated_by: input.actorUserId,
+        },
+      });
+      return true;
+    });
+  }
+
+  findEnrollment(tenantId: string, userId: string): Promise<StoredMfaEnrollment | null> {
+    return withTenantRls(this.client, tenantId, async (tx) => {
+      const value = await tx.mfaEnrollment.findUnique({
+        where: { tenant_id_user_id: { tenant_id: tenantId, user_id: userId } },
+      });
+      if (!value || !isEnrollmentStatus(value.status)) return null;
+      return {
+        id: value.id,
+        tenantId: value.tenant_id,
+        userId: value.user_id,
+        status: value.status,
+        encrypted: value.encrypted_secret,
+        iv: value.secret_iv,
+        authTag: value.secret_auth_tag,
+      };
+    });
+  }
+
+  activateEnrollment(input: Parameters<AccountSecurityRepository["activateEnrollment"]>[0]): Promise<boolean> {
+    return withTenantRls(this.client, input.tenantId, async (tx) => {
+      const updated = await tx.mfaEnrollment.updateMany({
+        where: { tenant_id: input.tenantId, user_id: input.userId, status: "pending" },
+        data: { status: "active", verified_at: new Date(), updated_by: input.actorUserId },
+      });
+      if (updated.count !== 1) return false;
+      const enrollment = await tx.mfaEnrollment.findUniqueOrThrow({
+        where: { tenant_id_user_id: { tenant_id: input.tenantId, user_id: input.userId } },
+        select: { id: true },
+      });
+      await tx.mfaRecoveryCode.createMany({
+        data: input.codeHashes.map((codeHash) => ({
+          tenant_id: input.tenantId,
+          user_id: input.userId,
+          enrollment_id: enrollment.id,
+          code_hash: codeHash,
+          created_by: input.actorUserId,
+          updated_by: input.actorUserId,
+        })),
+      });
+      await new AuditLogRepository(tx).create({
+        tenant_id: input.tenantId,
+        actor_user_id: input.actorUserId,
+        action: "auth.mfa.activated",
+        entity: "mfa_enrollment",
+        entity_id: enrollment.id,
+        metadata: { recoveryCodeCount: input.codeHashes.length },
+      });
+      return true;
+    });
+  }
+
+  consumeTotpStep(tenantId: string, userId: string, step: bigint): Promise<boolean> {
+    return withTenantRls(this.client, tenantId, async (tx) => {
+      const result = await tx.mfaEnrollment.updateMany({
+        where: {
+          tenant_id: tenantId,
+          user_id: userId,
+          status: "active",
+          OR: [{ last_totp_step: null }, { last_totp_step: { lt: step } }],
+        },
+        data: { last_totp_step: step },
+      });
+      return result.count === 1;
+    });
+  }
+
+  consumeRecoveryCode(tenantId: string, userId: string, codeHash: string): Promise<boolean> {
+    return withTenantRls(this.client, tenantId, async (tx) => {
+      const result = await tx.mfaRecoveryCode.updateMany({
+        where: { tenant_id: tenantId, user_id: userId, code_hash: codeHash, used_at: null },
+        data: { used_at: new Date() },
+      });
+      return result.count === 1;
+    });
+  }
+}
+
+async function lockUserSecurityFlow(
+  tx: Prisma.TransactionClient,
+  tenantId: string,
+  userId: string,
+  flow: string,
+): Promise<void> {
+  await acquireNamedLockExclusive(tx, `account_security:${tenantId}:${userId}:${flow}`);
+}
+
+async function setPasswordAndRevoke(
+  tx: Prisma.TransactionClient,
+  input: PasswordConsumptionInput,
+  userId: string,
+  email: string,
+  action: string,
+) {
+  await tx.localAuthCredential.upsert({
+    where: { tenant_id_user_id: { tenant_id: input.tenantId, user_id: userId } },
+    create: {
+      tenant_id: input.tenantId,
+      user_id: userId,
+      email: email.trim().toLowerCase(),
+      password_hash: input.passwordHash,
+      password_algorithm: input.passwordAlgorithm,
+      password_updated_at: input.now,
+      must_change_password: false,
+    },
+    update: {
+      password_hash: input.passwordHash,
+      password_algorithm: input.passwordAlgorithm,
+      password_updated_at: input.now,
+      must_change_password: false,
+      failed_attempts: 0,
+      locked_until: null,
+    },
+  });
+  const revoked = await tx.authSession.updateMany({
+    where: { tenant_id: input.tenantId, user_id: userId, revoked_at: null },
+    data: { revoked_at: input.now },
+  });
+  await new AuditLogRepository(tx).create({
+    tenant_id: input.tenantId,
+    actor_user_id: userId,
+    action,
+    entity: "user",
+    entity_id: userId,
+    metadata: { revokedSessions: revoked.count },
+  });
+  return { tenantId: input.tenantId, userId, revokedSessions: revoked.count };
+}
+
+function toSecurityUser(value: {
+  id: string;
+  tenant_id: string;
+  email: string;
+  name: string;
+  status: string;
+  tenant: { status: string };
+}): SecurityUser {
+  return {
+    tenantId: value.tenant_id,
+    userId: value.id,
+    email: value.email,
+    name: value.name,
+    userStatus: value.status,
+    tenantStatus: value.tenant.status,
+  };
+}
+
+function isEnrollmentStatus(value: string): value is StoredMfaEnrollment["status"] {
+  return value === "pending" || value === "active" || value === "revoked";
+}
