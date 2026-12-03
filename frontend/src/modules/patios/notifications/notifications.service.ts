@@ -27,6 +27,14 @@ export async function issueNotification(
   await apiRequest<unknown>(`/impound-processes/${processId}/notifications/${notificationId}/issue`, { ...context, method: "POST", body });
 }
 
+export async function issueNotificationEarly(
+  context: NotificationsApiContext,
+  processId: string,
+  body: { readonly kind: string; readonly channel: NotificationChannel; readonly recipientRef?: string; readonly issuedAt?: string },
+): Promise<void> {
+  await apiRequest<unknown>(`/impound-processes/${processId}/notifications/issue-early`, { ...context, method: "POST", body });
+}
+
 export async function waiveNotification(context: NotificationsApiContext, processId: string, notificationId: string, reason: string): Promise<void> {
   await apiRequest<unknown>(`/impound-processes/${processId}/notifications/${notificationId}/waive`, { ...context, method: "POST", body: { reason } });
 }

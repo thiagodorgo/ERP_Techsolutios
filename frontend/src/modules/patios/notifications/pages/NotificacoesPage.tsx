@@ -1,5 +1,5 @@
 import type { ReactNode } from "react";
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useSearchParams } from "react-router-dom";
 
 import { StatusPill } from "../../../../components/patterns";
@@ -7,7 +7,7 @@ import { useAutoRefresh } from "../../../../hooks/useAutoRefresh";
 import { usePermissions } from "../../../../providers/PermissionProvider";
 import { DossieLink, NotificacoesView, type NotificacoesViewModel } from "../components/NotificacoesView";
 import { NotificationActions } from "../components/NotificationActions";
-import { dueLabel, formatInstantDate, readTarget, STATUS_TONES, vehicleLabel } from "../notifications.adapter";
+import { dueLabel, formatInstantDate, queueAvailabilityMessage, queueSituationLabel, readTarget, STATUS_TONES, vehicleLabel } from "../notifications.adapter";
 import type { NotificationsTarget, ToNotifyItem, TrailItem } from "../notifications.types";
 import { useNotificationQueues } from "../useNotificationQueues";
 import { useDebouncedValue } from "../useDebouncedValue";
@@ -19,6 +19,7 @@ import { useDebouncedValue } from "../useDebouncedValue";
 
 const DEFAULT_PAGE_SIZE = 25;
 const PLATE_SEARCH_DEBOUNCE_MS = 350;
+const PREFERENCE_KEY = "patios:notificacoes:view";
 
 function Field({ label, children }: { readonly label: string; readonly children: ReactNode }) {
   return (
@@ -40,6 +41,37 @@ export function NotificacoesPage() {
   const page = Number.isInteger(pageRaw) && pageRaw > 0 ? pageRaw : 1;
   const [pageSize, setPageSize] = useState(DEFAULT_PAGE_SIZE);
   const [openKey, setOpenKey] = useState<string | null>(null);
+  const preferenceHydrated = useRef(false);
+
+  useEffect(() => {
+    if (typeof window === "undefined" || preferenceHydrated.current) return;
+    if (searchParams.size > 0) {
+      preferenceHydrated.current = true;
+      return;
+    }
+    try {
+      const saved = JSON.parse(window.localStorage.getItem(PREFERENCE_KEY) ?? "null") as { readonly bloco?: string; readonly placa?: string } | null;
+      if (!saved) {
+        preferenceHydrated.current = true;
+        return;
+      }
+      const params = new URLSearchParams();
+      if (readTarget(saved.bloco ?? null)) params.set("bloco", saved.bloco!);
+      if (saved.placa?.trim()) params.set("placa", saved.placa.trim());
+      if (params.size > 0) {
+        setSearchParams(params, { replace: true });
+        return;
+      }
+    } catch {
+      // Preferência local inválida não bloqueia a tela.
+    }
+    preferenceHydrated.current = true;
+  }, [searchParams, setSearchParams]);
+
+  useEffect(() => {
+    if (typeof window === "undefined" || !preferenceHydrated.current) return;
+    window.localStorage.setItem(PREFERENCE_KEY, JSON.stringify({ bloco: target, placa: plate }));
+  }, [plate, target]);
 
   const debouncedPlate = useDebouncedValue(plate, PLATE_SEARCH_DEBOUNCE_MS);
   const { queue, trail, status, stale, lastUpdatedAt, refresh, context } = useNotificationQueues(target, debouncedPlate, page, pageSize);
@@ -73,13 +105,18 @@ export function NotificacoesPage() {
           <Field label="Prazo">{`${formatInstantDate(item.dueAt)} · ${dueLabel(item)}`}</Field>
         </div>
         <div className="pat-ab-detail-col">
-          <Field label="Situação">{item.notificationStatusLabel ?? (item.overdue ? "Vencida, aguardando a varredura" : "Prazo ainda não venceu")}</Field>
+          <Field label="Situação">{queueSituationLabel(item)}</Field>
         </div>
       </div>
       {item.notificationId && item.notificationStatus === "DUE" && canNotify ? (
-        <NotificationActions context={context} processId={item.processId} notificationId={item.notificationId} onDone={afterAction} />
-      ) : !item.notificationId ? (
-        <p className="pat-ab-detail-note">A notificação fica disponível para registro quando o prazo vencer.</p>
+        <NotificationActions context={context} processId={item.processId} notificationId={item.notificationId} kind={item.kind} preferredChannel={queue.preferredChannel} onDone={afterAction} />
+      ) : !item.notificationId && !item.overdue && canNotify ? (
+        <>
+          <p className="pat-ab-detail-note">{queueAvailabilityMessage(item)}</p>
+          <NotificationActions context={context} processId={item.processId} kind={item.kind} preferredChannel={queue.preferredChannel} onDone={afterAction} />
+        </>
+      ) : !item.notificationId && item.overdue ? (
+        <p className="pat-ab-detail-note">{queueAvailabilityMessage(item)}</p>
       ) : null}
       <div className="pat-ab-detail-actions">
         <DossieLink processId={item.processId} />
@@ -108,7 +145,7 @@ export function NotificacoesPage() {
           <Field label="Fundamento">{item.reason ?? "—"}</Field>
         </div>
       </div>
-      {item.status === "DUE" && canNotify ? <NotificationActions context={context} processId={item.processId} notificationId={item.id} onDone={afterAction} /> : null}
+      {item.status === "DUE" && canNotify ? <NotificationActions context={context} processId={item.processId} notificationId={item.id} kind={item.kind} preferredChannel={queue.preferredChannel} onDone={afterAction} /> : null}
       <div className="pat-ab-detail-actions">
         <DossieLink processId={item.processId} />
       </div>
@@ -135,6 +172,7 @@ export function NotificacoesPage() {
     },
     onToggle: (key) => setOpenKey((current) => (current === key ? null : key)),
     onRetry: () => void refresh(),
+    onOpenNextStep: (key) => setOpenKey(key),
     renderQueueDetail,
     renderTrailDetail,
   };

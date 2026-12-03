@@ -14,6 +14,8 @@ import {
   dueLabel,
   formatBusinessDay,
   issueTimestamp,
+  queueAvailabilityMessage,
+  queueSituationLabel,
   readTarget,
   responseLabel,
   toNotifyQuery,
@@ -49,7 +51,10 @@ const QUEUE: ToNotifyResult = adaptToNotifyResponse({
   total: 1,
   page: 1,
   pageSize: 25,
-  counts: { overdue: 1, dueSoon: 0, all: 2 },
+  counts: { overdue: 1, dueSoon: 0, due8To14: 0, due15To21: 1, dueAfter21: 0, all: 2 },
+  lastAutomaticRefreshAt: "2026-11-30T13:00:00.000Z",
+  nextAutomaticRefreshAt: "2026-11-30T14:00:00.000Z",
+  preferredChannel: "EDICT",
 });
 
 const TRAIL: TrailResult = adaptTrailResponse({
@@ -97,6 +102,7 @@ function model(overrides: Partial<NotificacoesViewModel> = {}): NotificacoesView
     onRetry: () => undefined,
     renderQueueDetail: () => <div>detalhe da fila</div>,
     renderTrailDetail: () => <div>detalhe da trilha</div>,
+    onOpenNextStep: () => undefined,
     ...overrides,
   };
 }
@@ -129,6 +135,10 @@ test("blocos e consultas: cada bloco vira a consulta certa ao servidor", () => {
 test("textos: prazo, dia de negócio e prazo de resposta do ofício", () => {
   assert.equal(dueLabel({ overdue: true, daysToDue: -2 }), "Vencida há 2 dias");
   assert.equal(dueLabel({ overdue: false, daysToDue: 1 }), "Vence em 1 dia");
+  assert.equal(dueLabel({ overdue: true, daysToDue: 0 }), "Venceu hoje");
+  assert.equal(queueSituationLabel({ notificationStatusLabel: null, overdue: true }), "Prazo vencido · entra para registro em até 1 hora");
+  assert.equal(queueAvailabilityMessage({ notificationId: null, overdue: true }), "O prazo venceu. A notificação entra para registro na próxima atualização automática da fila, em até 1 hora.");
+  assert.equal(/varredura/i.test(queueSituationLabel({ notificationStatusLabel: null, overdue: true })), false);
   assert.equal(formatBusinessDay("2026-11-02"), "02/11/2026");
   assert.equal(responseLabel({ responseState: "OVERDUE", responseDueOn: "2026-11-10" }), "Prazo de resposta vencido (10/11/2026)");
   assert.equal(todayBusinessDay(new Date("2026-12-01T02:30:00.000Z")), "2026-11-30", "23h30 em São Paulo ainda é o dia 30");
@@ -151,9 +161,15 @@ test("tela: título, os 6 blocos clicáveis, a fila numa linha por item e nenhum
   for (const label of ["Prazo vencido", "Vencem em 7 dias", "A notificar", "Emitidas", "Dispensadas", "Falharam"]) {
     assert.ok(html.includes(label), `bloco ${label}`);
   }
-  assert.equal((html.match(/aria-pressed="false"/g) ?? []).length, 6, "os 6 blocos são botões que filtram");
+  assert.equal((html.match(/pat-kpi pat-kpi--clickable/g) ?? []).length, 6, "os 6 blocos são botões que filtram");
   assert.match(html, /TST1A23/);
   assert.match(html, /Vencida há 2 dias/);
+  assert.match(html, /Prazos nas próximas semanas/);
+  assert.match(html, /8 a 14 dias/);
+  assert.match(html, /Fila atualizada sozinha/);
+  assert.match(html, /Próximo passo:/);
+  assert.match(html, /Seus filtros e a aba ficam guardados/);
+  assert.match(html, /title="28\/11\/2026 · Vencida há 2 dias"/);
   assert.equal(/tenant|OWNER_INITIAL|ISSUED|impound/i.test(html.replace(/data-[a-z-]+="[^"]*"/g, "")), false, "sem termo técnico na tela");
 });
 

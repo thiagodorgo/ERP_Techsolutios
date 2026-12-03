@@ -89,7 +89,7 @@ test("A3 · blocos clicáveis: vencidas, vencem em 7 dias e todas; filtro por ja
   const snapshot: ToNotifySnapshot = { candidates: [overdue, soon, far], notifications: [] };
 
   const all = queryToNotify(snapshot, { page: 1, pageSize: 25 }, NOW);
-  assert.deepEqual(all.counts, { overdue: 1, dueSoon: 1, all: 6 });
+  assert.deepEqual(all.counts, { overdue: 1, dueSoon: 1, due8To14: 1, due15To21: 1, dueAfter21: 2, all: 6 });
   assert.equal(all.total, 6);
 
   const onlyOverdue = queryToNotify(snapshot, { window: "overdue", page: 1, pageSize: 25 }, NOW);
@@ -100,7 +100,7 @@ test("A3 · blocos clicáveis: vencidas, vencem em 7 dias e todas; filtro por ja
 
   const byPlate = queryToNotify(snapshot, { plate: "abc-1d23", page: 1, pageSize: 25 }, NOW);
   assert.deepEqual(byPlate.items.map((item) => item.vehicle.plate), ["ABC1D23", "ABC1D23"]);
-  assert.deepEqual(byPlate.counts, { overdue: 1, dueSoon: 0, all: 2 });
+  assert.deepEqual(byPlate.counts, { overdue: 1, dueSoon: 0, due8To14: 0, due15To21: 1, dueAfter21: 0, all: 2 });
 
   const byKind = queryToNotify(snapshot, { kind: "COMPLEMENTARY_EDICT", page: 1, pageSize: 25 }, NOW);
   assert.equal(byKind.total, 3);
@@ -186,6 +186,31 @@ test("A5 · prazo vencendo aparece na fila; emitir tira da fila e fica na trilha
   assert.deepEqual(otherTrail.counts, { DUE: 0, ISSUED: 0, WAIVED: 0, FAILED: 0 });
 });
 
+test("A5b · emissão antecipada materializa e emite o marco correto, aprende o canal da organização e não vaza entre organizações", async () => {
+  resetImpoundRuntimeForTests();
+  resetNotificationRuntimeForTests();
+  const service = createMemoryNotificationService();
+  const tenantA = randomUUID();
+  const tenantB = randomUUID();
+  const now = new Date();
+  const processId = await openProcess(tenantA, now);
+
+  await assert.rejects(
+    service.issueEarly(actor(tenantA), processId, { kind: "OWNER_INITIAL", channel: "INVALIDO" }, now),
+    /channel must be one of/,
+  );
+  assert.equal((await service.list(actor(tenantA), processId)).length, 0, "payload inválido não materializa marco antecipado");
+
+  const issued = await service.issueEarly(actor(tenantA), processId, { kind: "OWNER_INITIAL", channel: "SNE", issuedAt: now.toISOString() }, now);
+  assert.equal(issued.status, "ISSUED");
+  assert.equal(issued.channel, "SNE");
+
+  const ownQueue = await service.listToNotify(actor(tenantA), {}, now);
+  assert.equal(ownQueue.items.some((item) => item.kind === "OWNER_INITIAL"), false);
+  assert.equal(ownQueue.preferredChannel, "SNE");
+  assert.equal((await service.listToNotify(actor(tenantB), {}, now)).preferredChannel, undefined);
+});
+
 // ── (3) rotas no app real (memória): permissão, organização e ofícios ───────────────────────────────────────
 test("A6 · rotas das filas: 403 sem impound:read; 200 com; a organização vem do ator (B não vê A)", async () => {
   await withApi(async ({ baseUrl, seed }) => {
@@ -206,6 +231,16 @@ test("A6 · rotas das filas: 403 sem impound:read; 200 com; a organização vem 
     assert.equal(first.kindLabel, "Notificação inicial ao proprietário");
     assert.equal(first.notificationStatusLabel, "Devida");
     assertNoForbiddenKeys(queue.body);
+
+    const futureProcess = await openProcess(seed.tenantA.id, new Date());
+    const earlyPath = `/api/v1/impound-processes/${futureProcess}/notifications/issue-early`;
+    const deniedEarly = await requestJson(baseUrl, earlyPath, { method: "POST", headers: authHeaders(seed.tenantA, seed.operatorA, "operator"), body: { kind: "OWNER_INITIAL", channel: "POSTAL" } });
+    assert.equal(deniedEarly.status, 403, "registrar antes do prazo continua sob impound:notify");
+    const otherEarly = await requestJson(baseUrl, earlyPath, { method: "POST", headers: authHeaders(seed.tenantB, seed.adminB), body: { kind: "OWNER_INITIAL", channel: "POSTAL" } });
+    assert.equal(otherEarly.status, 404, "outra organização não materializa a notificação");
+    const issuedEarly = await requestJson(baseUrl, earlyPath, { method: "POST", headers: authHeaders(seed.tenantA, seed.adminA), body: { kind: "OWNER_INITIAL", channel: "POSTAL" } });
+    assert.equal(issuedEarly.status, 200);
+    assert.equal(issuedEarly.body.data.status, "ISSUED");
 
     const trail = await requestJson(baseUrl, "/api/v1/impound-notifications?status=DUE", { headers: authHeaders(seed.tenantA, seed.adminA) });
     assert.equal(trail.status, 200);

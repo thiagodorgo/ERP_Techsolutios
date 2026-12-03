@@ -91,6 +91,9 @@ export function toToNotifyResultDto(result: ToNotifyResult) {
     page: result.page,
     pageSize: result.pageSize,
     counts: result.counts,
+    lastAutomaticRefreshAt: "lastAutomaticRefreshAt" in result && result.lastAutomaticRefreshAt instanceof Date ? result.lastAutomaticRefreshAt.toISOString() : null,
+    nextAutomaticRefreshAt: "nextAutomaticRefreshAt" in result && result.nextAutomaticRefreshAt instanceof Date ? result.nextAutomaticRefreshAt.toISOString() : null,
+    preferredChannel: "preferredChannel" in result ? result.preferredChannel ?? null : null,
   };
 }
 
