@@ -73,6 +73,7 @@ export const READ_CORE_PREFIXES: readonly string[] = [
   "/tags",
   "/pois",
   "/operator-profiles",
+  "/parties",
   "/geographic-codes",
   "/geo",
 ];
@@ -131,6 +132,7 @@ export const ROUTE_MODULE_PREFIXES: Readonly<Record<string, readonly string[]>> 
   "teams": ["master_data"],
   "vehicles": ["master_data"],
   "customers": ["customers"],
+  "parties": ["customers", "suppliers", "patios", "finance"],
   "suppliers": ["suppliers"],
   "approvals": ["approvals", "work_orders"],
   "notifications": ["notifications"],
@@ -149,6 +151,11 @@ export const ROUTE_MODULE_OVERRIDES: readonly RouteOverride[] = [
   // comercial do módulo geral de aprovações.
   { method: "POST", pattern: "/approvals/legacy-archive-exports", nucleo: true },
   { pattern: "/operations/work-orders-timeseries", nucleo: true },
+  // B-LEG-M13-01 — o catálogo de escopos é infraestrutura comum; o relatório financeiro e seus arquivos dependem
+  // do módulo Financeiro. Padrões específicos evitam classificar futuros relatórios operacionais como financeiros.
+  { pattern: "/reports/scopes", nucleo: true },
+  { pattern: "/reports/financial-titles", modules: ["finance"] },
+  { pattern: "/reports/exports", modules: ["finance"] },
   // R2-01 (Emenda 1) — rotas que escrevem ou leem o razão financeiro ficam em {finance}, mesmo dentro de OS e Frota.
   { pattern: "/work-orders/:id/financial-items", modules: ["finance"] },
   { pattern: "/work-orders/:id/invoice", modules: ["finance"] },

@@ -267,6 +267,8 @@ export const PERMISSION_CATALOG = [
   "invoices:read",
   "payments:read",
   "reports:read",
+  "reports:money:read",
+  "reports:export",
   "commissions:read",
   "commissions:read_own",
   "commissions:manage_policy",
@@ -345,6 +347,11 @@ export const PERMISSION_CATALOG = [
   // administrativo" sendo ato mais sensível que o próprio merge (vehicle_identity:merge, que tenant_admin/
   // manager também têm).
   "platform:vehicle-identity-unmerge:manage",
+  "parties:read",
+  "parties:read_personal",
+  "parties:create",
+  "parties:update",
+  "parties:merge",
   ...LEGACY_ACCESS_PERMISSION_KEYS,
 ] as const;
 
@@ -502,10 +509,48 @@ const TENANT_ADMIN_PERMISSIONS = PERMISSION_CATALOG.filter(
   (permission) => !permission.startsWith("platform:"),
 ) as Permission[];
 
-const legacyAccessRolePermissions = LEGACY_ACCESS_ROLE_PERMISSIONS as Record<
-  LegacyAccessRole,
-  readonly Permission[]
->;
+const PARTY_PERMISSIONS_BY_LEGACY_ROLE = {
+  legacy_consultation: ["parties:read"],
+  legacy_management_consultation: ["parties:read"],
+  legacy_yard_operator: ["parties:read", "parties:read_personal", "parties:create"],
+  legacy_release_operator: ["parties:read", "parties:read_personal", "parties:create"],
+  legacy_yard_supervisor: [
+    "parties:read",
+    "parties:read_personal",
+    "parties:create",
+    "parties:update",
+  ],
+  legacy_unit_manager: [
+    "parties:read",
+    "parties:read_personal",
+    "parties:create",
+    "parties:update",
+    "parties:merge",
+  ],
+  legacy_unit_authority_manager: [
+    "parties:read",
+    "parties:read_personal",
+    "parties:create",
+    "parties:update",
+    "parties:merge",
+  ],
+  legacy_finance: ["parties:read", "parties:read_personal", "parties:create"],
+  legacy_complement_notify_presentations: [
+    "parties:read",
+    "parties:read_personal",
+    "parties:update",
+  ],
+} as const satisfies Partial<Record<LegacyAccessRole, readonly Permission[]>>;
+
+const legacyAccessRolePermissions = Object.fromEntries(
+  LEGACY_ACCESS_ROLE_KEYS.map((role) => [
+    role,
+    [
+      ...LEGACY_ACCESS_ROLE_PERMISSIONS[role],
+      ...(PARTY_PERMISSIONS_BY_LEGACY_ROLE[role as keyof typeof PARTY_PERMISSIONS_BY_LEGACY_ROLE] ?? []),
+    ],
+  ]),
+) as unknown as Record<LegacyAccessRole, readonly Permission[]>;
 
 export const ROLE_PERMISSIONS = {
   super_admin: PERMISSION_CATALOG,
@@ -668,6 +713,8 @@ export const ROLE_PERMISSIONS = {
     "purchase_orders:read",
     "purchase_orders:create",
     "reports:read",
+    "reports:money:read",
+    "reports:export",
     "field_location:read",
     "field_location:history",
     "field_operator:read",
@@ -1006,6 +1053,8 @@ export const ROLE_PERMISSIONS = {
     // Reports (finance-scoped).
     "purchase_orders:read",
     "reports:read",
+    "reports:money:read",
+    "reports:export",
     "commissions:read",
     "commissions:calculate",
     "commissions:approve",
@@ -1212,6 +1261,7 @@ export const ROLE_PERMISSIONS = {
     // Reports (audit-full-read).
     "purchase_orders:read",
     "reports:read",
+    "reports:money:read",
     "work_orders:read",
     "field_location:read",
     "field_location:history",
