@@ -36,6 +36,9 @@ export interface VehicleRegistryProvider {
 export type ExternalLookupContext = {
   readonly processId: string;
   readonly plate: string;
+  /** Dimensões operacionais do processo para redução ao UserAccessScope do ator (RBAC_MATRIX.md:93). */
+  readonly yardId: string | null;
+  readonly authorityId: string | null;
 };
 
 export type ExternalLookupReservation = {

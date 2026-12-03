@@ -1,3 +1,4 @@
+import { canAccessScopedResource, resolveActorAccessScope, type UserAccessScopeReader } from "../../core-saas/access-scope/user-access-scope.js";
 import type { ExternalLookupActor, ExternalLookupOutcome, ExternalLookupRepository, VehicleRegistryProvider } from "./external-lookup.types.js";
 import { ExternalLookupError } from "./external-lookup.types.js";
 
@@ -5,6 +6,7 @@ export class ExternalLookupService {
   constructor(
     private readonly repository: ExternalLookupRepository,
     private readonly provider: VehicleRegistryProvider,
+    private readonly accessScopes: UserAccessScopeReader,
     private readonly now: () => Date = () => new Date(),
   ) {}
 
@@ -18,6 +20,12 @@ export class ExternalLookupService {
     const processId = parseUuid(processIdValue, "processId");
     const context = await this.repository.getContext(actor.tenantId, processId);
     if (!context) throw new ExternalLookupError(404, "IMPOUND_PROCESS_NOT_FOUND", "not_found", "Process was not found.");
+    // A1 (VOLTA conf-pr711-seg-7-4, RBAC_MATRIX.md:93): a permissão de ação NÃO autoriza o objeto —
+    // o processo é reduzido ao UserAccessScope persistido do ator ANTES de reservar cota ou chamar o provedor.
+    const scope = await resolveActorAccessScope(this.accessScopes, actor);
+    if (!canAccessScopedResource(scope, { yardId: context.yardId, authorityId: context.authorityId })) {
+      throw new ExternalLookupError(403, "EXTERNAL_LOOKUP_SCOPE_FORBIDDEN", "scope_forbidden", "The process is outside the actor access scope.");
+    }
     const reservation = await this.repository.reserve(actor.tenantId, actor.userId, this.now());
     const common = {
       tenantId: actor.tenantId,

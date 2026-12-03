@@ -3,7 +3,7 @@ import type { ExternalLookupContext, ExternalLookupOutcome, ExternalLookupReposi
 import { ExternalLookupError } from "./external-lookup.types.js";
 
 type MemoryParty = { id: string; tenantId: string; displayName: string; documentKey?: string; contacts: Array<Record<string, unknown>> };
-type MemoryProcess = ExternalLookupContext & { tenantId: string; ownerPartyId?: string };
+type MemoryProcess = Omit<ExternalLookupContext, "yardId" | "authorityId"> & { tenantId: string; yardId?: string | null; authorityId?: string | null; ownerPartyId?: string };
 
 export class InMemoryExternalLookupRepository implements ExternalLookupRepository {
   readonly outcomes: ExternalLookupOutcome[] = [];
@@ -18,7 +18,7 @@ export class InMemoryExternalLookupRepository implements ExternalLookupRepositor
 
   async getContext(tenantId: string, processId: string) {
     const process = this.processes.get(processId);
-    return process?.tenantId === tenantId ? { processId: process.processId, plate: process.plate } : undefined;
+    return process?.tenantId === tenantId ? { processId: process.processId, plate: process.plate, yardId: process.yardId ?? null, authorityId: process.authorityId ?? null } : undefined;
   }
 
   async setDailyLimit(tenantId: string, userId: string, dailyLimit: number | null, _actorId: string) {

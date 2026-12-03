@@ -43,7 +43,7 @@ test("consulta falha fechada sem teto e não chama o provedor pago", async () =>
   const repository = new InMemoryExternalLookupRepository();
   repository.seedProcess({ tenantId: tenantA, processId: processA, plate: "ABC1D23" });
   const counter = { calls: 0 };
-  const service = new ExternalLookupService(repository, provider(counter));
+  const service = new ExternalLookupService(repository, provider(counter), organizationWide);
   await assert.rejects(() => service.lookupOwner(actor(), processA), (error: unknown) => error instanceof ExternalLookupError && error.statusCode === 403 && error.reason === "daily_limit_not_configured");
   assert.equal(counter.calls, 0);
 });
@@ -53,7 +53,7 @@ test("teto é por organização e usuário, bloqueia no dia e reinicia na data U
   repository.seedProcess({ tenantId: tenantA, processId: processA, plate: "ABC1D23" });
   const counter = { calls: 0 };
   let now = new Date("2026-12-03T10:00:00.000Z");
-  const service = new ExternalLookupService(repository, provider(counter), () => now);
+  const service = new ExternalLookupService(repository, provider(counter), organizationWide, () => now);
   await service.configureDailyLimit(actor(), userA, 1);
   await service.configureDailyLimit(actor(), userB, 1);
   assert.equal((await service.lookupOwner(actor(), processA)).remainingToday, 0);
@@ -69,7 +69,7 @@ test("resultado externo acrescenta contato sem sobrescrever cadastro do operador
   const partyId = randomUUID();
   repository.seedParty({ id: partyId, tenantId: tenantA, displayName: "Pessoa Informada pela Operação", contacts: [{ kind: "PHONE", source: "operator", phone: "11111111111" }] });
   repository.seedProcess({ tenantId: tenantA, processId: processA, plate: "ABC1D23", ownerPartyId: partyId });
-  const service = new ExternalLookupService(repository, provider({ calls: 0 }));
+  const service = new ExternalLookupService(repository, provider({ calls: 0 }), organizationWide);
   await service.configureDailyLimit(actor(), userA, 2);
   const result = await service.lookupOwner(actor(), processA);
   const party = repository.parties.get(partyId)!;
@@ -86,7 +86,7 @@ test("processo de outra organização é 404 e não consome nem chama o provedor
   const repository = new InMemoryExternalLookupRepository();
   repository.seedProcess({ tenantId: tenantA, processId: processA, plate: "ABC1D23" });
   const counter = { calls: 0 };
-  const service = new ExternalLookupService(repository, provider(counter));
+  const service = new ExternalLookupService(repository, provider(counter), organizationWide);
   await service.configureDailyLimit(actor(tenantB), userA, 1);
   await service.configureDailyLimit(actor(tenantC), userA, 1);
   await assert.rejects(() => service.lookupOwner(actor(tenantB), processA), (error: unknown) => error instanceof ExternalLookupError && error.statusCode === 404);
@@ -98,8 +98,53 @@ test("falha do provedor é registrada sem segredo ou payload e devolve 503 sanit
   const repository = new InMemoryExternalLookupRepository();
   repository.seedProcess({ tenantId: tenantA, processId: processA, plate: "ABC1D23" });
   const failing: VehicleRegistryProvider = { source: "fake-registry", unitCost: "1.250000", currency: "BRL", async lookupOwnerByPlate() { throw new Error("secret-value-from-provider"); } };
-  const service = new ExternalLookupService(repository, failing);
+  const service = new ExternalLookupService(repository, failing, organizationWide);
   await service.configureDailyLimit(actor(), userA, 1);
   await assert.rejects(() => service.lookupOwner(actor(), processA), (error: unknown) => error instanceof ExternalLookupError && error.statusCode === 503 && !error.message.includes("secret-value"));
   assert.equal(repository.outcomes[0]?.status, "FAILED");
+});
+
+// --- B-LEG-M08-10 conserto A1 (VOLTA conf-pr711-seg-7-4, ALTA): escopo operacional do ator ---
+function scopeReader(grants: ReadonlyArray<{ scope_type: string; yard_id?: string | null; jurisdiction_profile_id?: string | null }>) {
+  return { listByUserForTenant: async () => grants };
+}
+const organizationWide = scopeReader([{ scope_type: "ORGANIZATION" }]);
+
+test("consulta externa recusa processo fora do escopo antes de cota e provedor", async () => {
+  const repository = new InMemoryExternalLookupRepository();
+  const yardPermitido = randomUUID();
+  const yardDoProcesso = randomUUID();
+  repository.seedProcess({ tenantId: tenantA, processId: processA, plate: "ABC1D23", yardId: yardDoProcesso, authorityId: randomUUID() });
+  const counter = { calls: 0 };
+  const service = new ExternalLookupService(repository, provider(counter), scopeReader([{ scope_type: "YARD", yard_id: yardPermitido }]));
+  await service.configureDailyLimit(actor(), userA, 1);
+  await assert.rejects(() => service.lookupOwner(actor(), processA), (error: unknown) => error instanceof ExternalLookupError && error.statusCode === 403 && error.reason === "scope_forbidden");
+  assert.equal(counter.calls, 0, "o provedor pago não pode ser chamado fora do escopo");
+  assert.equal(repository.outcomes.length, 0, "nenhuma chamada registrada");
+  assert.deepEqual([...repository.parties.keys()], [], "nenhuma pessoa criada");
+  const liberado = new ExternalLookupService(repository, provider(counter), organizationWide);
+  assert.equal((await liberado.lookupOwner(actor(), processA)).remainingToday, 0, "a cota não foi consumida pela recusa: teto 1 segue inteiro");
+  assert.equal(counter.calls, 1);
+});
+
+test("concessão de pátio, de autoridade e de organização permitem; ausência de concessão nega", async () => {
+  const yard = randomUUID();
+  const authority = randomUUID();
+  const counter = { calls: 0 };
+  async function caso(grants: Parameters<typeof scopeReader>[0], esperado: "allow" | "deny") {
+    const repository = new InMemoryExternalLookupRepository();
+    repository.seedProcess({ tenantId: tenantA, processId: processA, plate: "ABC1D23", yardId: yard, authorityId: authority });
+    const service = new ExternalLookupService(repository, provider(counter), scopeReader(grants));
+    await service.configureDailyLimit(actor(), userA, 5);
+    if (esperado === "allow") {
+      await service.lookupOwner(actor(), processA);
+    } else {
+      await assert.rejects(() => service.lookupOwner(actor(), processA), (error: unknown) => error instanceof ExternalLookupError && error.statusCode === 403);
+    }
+  }
+  await caso([{ scope_type: "YARD", yard_id: yard }], "allow");
+  await caso([{ scope_type: "AUTHORITY", jurisdiction_profile_id: authority }], "allow");
+  await caso([{ scope_type: "ORGANIZATION" }], "allow");
+  await caso([], "deny");
+  await caso([{ scope_type: "YARD", yard_id: randomUUID() }], "deny");
 });

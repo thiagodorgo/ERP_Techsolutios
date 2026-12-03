@@ -8,11 +8,11 @@ export class PrismaExternalLookupRepository implements ExternalLookupRepository 
 
   getContext(tenantId: string, processId: string) {
     return withTenantRls(this.client, tenantId, async (tx) => {
-      const row = await tx.impoundProcess.findFirst({ where: { tenant_id: tenantId, id: processId }, select: { id: true, vehicle_plate: true } });
+      const row = await tx.impoundProcess.findFirst({ where: { tenant_id: tenantId, id: processId }, select: { id: true, vehicle_plate: true, yard_id: true, profile_id: true } });
       if (!row) return undefined;
       const plate = normalizePlate(row.vehicle_plate);
       if (!plate) throw new ExternalLookupError(422, "EXTERNAL_LOOKUP_PLATE_REQUIRED", "plate_required", "The process has no valid plate for external lookup.");
-      return { processId: row.id, plate };
+      return { processId: row.id, plate, yardId: row.yard_id, authorityId: row.profile_id };
     });
   }
 
