@@ -8,7 +8,7 @@ ALTER TABLE "price_tables"
   FOREIGN KEY ("tenant_id", "branch_id") REFERENCES "branches"("tenant_id", "id")
   ON DELETE RESTRICT ON UPDATE CASCADE;
 
-CREATE INDEX "price_tables_tenant_id_status_branch_id_scope_vehicle_category_idx"
+CREATE INDEX "price_tables_tenant_id_status_branch_id_scope_vehicle_categ_idx"
   ON "price_tables"("tenant_id", "status", "branch_id", "scope", "vehicle_category");
 
 ALTER TABLE "impound_processes"
