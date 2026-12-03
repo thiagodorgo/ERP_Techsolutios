@@ -49,9 +49,10 @@ export class ApprovalService {
       tenantId: actor.tenantId,
       workOrderId: optionalText(query.work_order_id ?? query.workOrderId),
     });
-    if (!canRead) return approvals;
+    const entityVisible = approvals.filter((approval) => canReadApprovalEntity(actor, approval));
+    if (!canRead) return entityVisible;
     const visible: OperationalApproval[] = [];
-    for (const approval of approvals) if (approval.workOrderId && (await canRead(approval.workOrderId))) visible.push(approval);
+    for (const approval of entityVisible) if (approval.workOrderId && (await canRead(approval.workOrderId))) visible.push(approval);
     return visible;
   }
 
@@ -59,6 +60,7 @@ export class ApprovalService {
     const canRead = await this.readFilterFor(actor); // o escopo resolve ANTES do findById (S-W3, Emenda 2 §5.5)
     const approval = await this.repository.findById(actor.tenantId, approvalId);
     if (!approval) throw approvalNotFoundError();
+    if (!canReadApprovalEntity(actor, approval)) throw approvalNotFoundError();
     if (canRead && !(approval.workOrderId && (await canRead(approval.workOrderId)))) throw approvalNotFoundError(); // B-WO-LEITURA:aprovacao-detalhe
     return approval;
   }
@@ -273,4 +275,13 @@ function requiredText(value: unknown, field: string): string {
 
 function optionalText(value: unknown): string | undefined {
   return typeof value === "string" && value.trim() ? value.trim() : undefined;
+}
+
+function canReadApprovalEntity(actor: ApprovalActorContext, approval: OperationalApproval): boolean {
+  if (approval.entityType !== "legacy_archive_promotion") return true;
+  if (actor.roles.includes("platform_admin") || actor.roles.includes("super_admin")) return false;
+  return (
+    actor.permissions.includes("legacy_archive:read") &&
+    actor.permissions.includes("legacy_archive:read_yard")
+  );
 }

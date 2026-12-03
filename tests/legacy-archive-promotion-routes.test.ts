@@ -4,6 +4,7 @@
 // aprovações), que a execução devolve o processo novo com a data efetiva aprovada, e que a resposta
 // pública não carrega dado interno nem pessoal (allowlist do §B2 item 8).
 import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
 import type { Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import test from "node:test";
@@ -13,6 +14,9 @@ import { MemoryCoreSaasAdapter } from "../src/modules/core-saas/services/memory-
 import { InMemoryCoreSaasStore } from "../src/modules/core-saas/store/core-saas.store.js";
 import { LegacyArchivePromotionService } from "../src/modules/legacy-archive/legacy-archive-promotion.service.js";
 import { LegacyArchiveService } from "../src/modules/legacy-archive/legacy-archive.service.js";
+import { InMemoryApprovalRepository } from "../src/modules/work-orders/approval.repository.js";
+import { ApprovalService } from "../src/modules/work-orders/approval.service.js";
+import type { ApprovalActorContext } from "../src/modules/work-orders/approval.types.js";
 import {
   FakeLegacyArchivePromotionRepository,
   PROMOTION_PLATE,
@@ -112,7 +116,12 @@ test("B-LEG-M14-03P R1: gate triplo, pedido núcleo, execução idempotente e re
 
     // (e) OUTRO administrador decide pela fila durável.
     const decided = await approvals.approve(
-      { tenantId: tenant.id, userId: approver.id, roles: ["tenant_admin"], permissions: [] },
+      {
+        tenantId: tenant.id,
+        userId: approver.id,
+        roles: ["tenant_admin"],
+        permissions: ["legacy_archive:read", "legacy_archive:read_yard"],
+      },
       approvalId,
       { note: "Registro reconhecido como veículo em custódia" },
     );
@@ -155,6 +164,60 @@ test("B-LEG-M14-03P R1: gate triplo, pedido núcleo, execução idempotente e re
   }
 });
 
+test("B-LEG-M14-03P R2: a fila só revela promoção a leitor autorizado do arquivo e da tela", async () => {
+  const repository = new InMemoryApprovalRepository();
+  const approvals = new ApprovalService(repository);
+  const tenantId = randomUUID();
+  const requesterId = randomUUID();
+  const promotion = await approvals.request({
+    tenantId,
+    entityType: "legacy_archive_promotion",
+    entityId: "hash-sintetico-da-promocao",
+    requestedByUserId: requesterId,
+    pendingReason: "Motivo sintético restrito ao arquivo.",
+  });
+  const common = await approvals.request({
+    tenantId,
+    entityType: "work_order",
+    entityId: randomUUID(),
+    requestedByUserId: requesterId,
+    pendingReason: "Aprovação operacional sintética.",
+  });
+  const actor = (permissions: ApprovalActorContext["permissions"], roles: ApprovalActorContext["roles"] = ["manager"]): ApprovalActorContext => ({
+    tenantId,
+    userId: randomUUID(),
+    roles,
+    permissions,
+  });
+
+  for (const denied of [
+    actor(["work_orders:read"]),
+    actor(["work_orders:read", "legacy_archive:read"]),
+    actor(["work_orders:read", "legacy_archive:read_yard"]),
+    actor(["work_orders:read", "legacy_archive:read", "legacy_archive:read_yard"], ["platform_admin"]),
+  ]) {
+    assert.deepEqual((await approvals.listPending(denied)).map((item) => item.id), [common.id]);
+    await assert.rejects(
+      approvals.get(denied, promotion.id),
+      (error: unknown) => isApprovalNotFound(error),
+    );
+    await assert.rejects(
+      approvals.approve(denied, promotion.id, {}),
+      (error: unknown) => isApprovalNotFound(error),
+    );
+  }
+
+  const authorized = actor(
+    ["work_orders:read", "legacy_archive:read", "legacy_archive:read_yard"],
+    ["tenant_admin"],
+  );
+  assert.deepEqual(
+    (await approvals.listPending(authorized)).map((item) => item.id).sort(),
+    [common.id, promotion.id].sort(),
+  );
+  assert.equal((await approvals.get(authorized, promotion.id)).id, promotion.id);
+});
+
 async function baseUrlOf(server: Server): Promise<string> {
   await new Promise<void>((resolve) => server.once("listening", resolve));
   return `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
@@ -162,4 +225,15 @@ async function baseUrlOf(server: Server): Promise<string> {
 
 async function close(server: Server): Promise<void> {
   await new Promise<void>((resolve, reject) => server.close((error) => (error ? reject(error) : resolve())));
+}
+
+function isApprovalNotFound(error: unknown): boolean {
+  return (
+    typeof error === "object" &&
+    error !== null &&
+    "statusCode" in error &&
+    "reason" in error &&
+    error.statusCode === 404 &&
+    error.reason === "not_found"
+  );
 }

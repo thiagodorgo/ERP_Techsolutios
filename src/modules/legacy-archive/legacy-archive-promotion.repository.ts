@@ -1,6 +1,6 @@
 // B-LEG-M14-03P — repositório da promoção. A execução é INDIVISÍVEL (contrato da ação §5): criação do
 // processo, vínculo histórico e auditoria acontecem na MESMA transação tenant-scoped, sob lock nomeado
-// por aprovação — repetição não gera segundo processo, segundo vínculo nem segundo evento.
+// pelo registro histórico — aprovações diferentes do mesmo fato disputam a mesma exclusão.
 import type { Prisma, PrismaClient } from "@prisma/client";
 
 import { acquireNamedLockExclusive } from "../../database/financial-period-lock.js";
@@ -28,12 +28,19 @@ export interface LegacyArchivePromotionRepository {
   recordPromotionOutcome(tenantId: string, input: { approvalId?: string; actorUserId: string; outcome: "denied" | "expired" | "failed"; metadata: Prisma.InputJsonObject }): Promise<void>;
 }
 
+export function legacyArchivePromotionLockKey(tenantId: string, historicalRecordId: string): string {
+  return `legacy_archive_promotion:${tenantId}:${historicalRecordId}`;
+}
+
 export class PrismaLegacyArchivePromotionRepository implements LegacyArchivePromotionRepository {
   constructor(private readonly client: PrismaClient = prisma) {}
 
   executePromotion(tenantId: string, input: PromotionExecutionInput): Promise<PromotionExecutionResult> {
     return withTenantRls(this.client, tenantId, async (tx) => {
-      await acquireNamedLockExclusive(tx, `legacy_archive_promotion:${input.approvalId}`);
+      await acquireNamedLockExclusive(
+        tx,
+        legacyArchivePromotionLockKey(tenantId, input.historicalRecordId),
+      );
       const existingLink = await tx.historicalLink.findFirst({
         where: {
           tenant_id: tenantId,
