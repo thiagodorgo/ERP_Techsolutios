@@ -100,6 +100,23 @@ function adaptBranch(input: unknown): BranchItem | null {
     name,
     code: readString(item, ["code"]) ?? "",
     status,
+    tradeName: readNullableString(item, ["tradeName", "trade_name"]),
+    stateRegistration: readNullableString(item, ["stateRegistration", "state_registration"]),
+    phone: readNullableString(item, ["phone"]),
+    postalCode: readNullableString(item, ["postalCode", "postal_code"]),
+    street: readNullableString(item, ["street"]),
+    number: readNullableString(item, ["number"]),
+    complement: readNullableString(item, ["complement"]),
+    district: readNullableString(item, ["district"]),
+    city: readNullableString(item, ["city"]),
+    cityIbge: readNullableString(item, ["cityIbge", "city_ibge"]),
+    state: readNullableString(item, ["state"]),
+    contactName: readNullableString(item, ["contactName", "contact_name"]),
+    contactEmail: readNullableString(item, ["contactEmail", "contact_email"]),
+    contactPhone: readNullableString(item, ["contactPhone", "contact_phone"]),
+    accountantName: readNullableString(item, ["accountantName", "accountant_name"]),
+    accountantEmail: readNullableString(item, ["accountantEmail", "accountant_email"]),
+    accountantPhone: readNullableString(item, ["accountantPhone", "accountant_phone"]),
     createdAt: readString(item, ["createdAt", "created_at"]) ?? new Date().toISOString(),
     updatedAt: readString(item, ["updatedAt", "updated_at"]) ?? readString(item, ["createdAt", "created_at"]) ?? new Date().toISOString(),
   };
@@ -133,6 +150,16 @@ function readString(input: Record<string, unknown> | undefined, keys: readonly s
     if (typeof value === "string" && value.trim()) return value.trim();
   }
   return undefined;
+}
+
+function readNullableString(input: Record<string, unknown> | undefined, keys: readonly string[]): string | null {
+  if (!input) return null;
+  for (const key of keys) {
+    const value = input[key];
+    if (typeof value === "string" && value.trim()) return value.trim();
+    if (value === null) return null;
+  }
+  return null;
 }
 
 function readNumber(input: Record<string, unknown> | undefined, keys: readonly string[]): number | undefined {
