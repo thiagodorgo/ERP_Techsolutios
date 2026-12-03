@@ -264,7 +264,7 @@ async function createPrismaAttachmentService(): Promise<AttachmentService> {
  * 422/503 já existiam e ficam idênticos (contrato vigente, afirmado por `attachments-crud.test.ts`); o
  * 415 é a família nova do sniff, com o `reason` dizendo QUAL das três recusas de conteúdo ocorreu.
  */
-function toAttachmentGateError(error: unknown): unknown {
+export function toAttachmentGateError(error: unknown): unknown {
   if (!(error instanceof UploadGateError)) return error;
   const status = uploadGateStatus(error.kind);
   if (status === 422) {
