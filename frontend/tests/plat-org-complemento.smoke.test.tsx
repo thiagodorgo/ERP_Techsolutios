@@ -562,7 +562,7 @@ test("PL9 o resultado da criação lista o que falta pela mesma peça", async ()
   }) as typeof fetch;
   const result = {
     organization: ORGANIZATION_A,
-    provisioning: { group: { status: "done" }, profile: { status: "failed" }, subscription: { status: "skipped" }, admin: { status: "skipped" } },
+    provisioning: { group: { status: "done" }, costCenter: { status: "done" }, profile: { status: "failed" }, subscription: { status: "skipped" }, admin: { status: "skipped" } },
   } as const;
   const container = dom.doc.createElement("div"); dom.doc.body.appendChild(container);
   const root = createRoot(container as unknown as Element);
