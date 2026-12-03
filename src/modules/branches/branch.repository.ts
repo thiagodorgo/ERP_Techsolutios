@@ -14,11 +14,13 @@ export interface BranchRepository {
   list(input: ListBranchInput): Promise<ListBranchResult>;
   findById(tenantId: string, branchId: string): Promise<Branch | undefined>;
   update(input: UpdateBranchInput): Promise<Branch | undefined>;
+  findYardBranchId(tenantId: string, yardId: string): Promise<string | undefined>;
   reset?(): void;
 }
 
 export class InMemoryBranchRepository implements BranchRepository {
   private readonly branches = new Map<string, Branch>();
+  private readonly yards = new Map<string, { readonly tenantId: string; readonly branchId?: string }>();
 
   async create(input: CreateBranchInput): Promise<Branch> {
     if (this.hasCode(input.tenantId, input.code)) {
@@ -41,6 +43,9 @@ export class InMemoryBranchRepository implements BranchRepository {
     const filtered = this.sorted()
       .filter((branch) => branch.tenantId === input.tenantId)
       .filter((branch) => input.status === undefined || branch.status === input.status)
+      .filter((branch) => input.kind === undefined || branch.kind === input.kind)
+      .filter((branch) => input.parentBranchId === undefined || branch.parentBranchId === input.parentBranchId)
+      .filter((branch) => input.yardId === undefined || branch.yardId === input.yardId)
       .filter((branch) => matchesSearch(branch, input.search));
 
     return {
@@ -66,15 +71,30 @@ export class InMemoryBranchRepository implements BranchRepository {
 
     const updated: Branch = {
       ...current,
-      ...definedFields(input),
+      ...(input.name === undefined ? {} : { name: input.name }),
+      ...(input.code === undefined ? {} : { code: input.code }),
+      ...(input.kind === undefined ? {} : { kind: input.kind }),
+      ...(input.status === undefined ? {} : { status: input.status }),
+      ...(input.parentBranchId === undefined ? {} : { parentBranchId: input.parentBranchId ?? undefined }),
+      ...(input.yardId === undefined ? {} : { yardId: input.yardId ?? undefined }),
       updatedAt: new Date(),
     };
     this.branches.set(updated.id, updated);
     return updated;
   }
 
+  async findYardBranchId(tenantId: string, yardId: string): Promise<string | undefined> {
+    const yard = this.yards.get(yardId);
+    return yard?.tenantId === tenantId ? yard.branchId ?? "" : undefined;
+  }
+
+  registerYardForTests(tenantId: string, yardId: string, branchId?: string): void {
+    this.yards.set(yardId, { tenantId, branchId });
+  }
+
   reset(): void {
     this.branches.clear();
+    this.yards.clear();
   }
 
   private hasCode(tenantId: string, code: string): boolean {
