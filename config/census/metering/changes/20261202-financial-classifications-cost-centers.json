@@ -1,0 +1,12 @@
+{
+  "schemaVersion": 1,
+  "id": "B-LEG-M12-08-cost-centers",
+  "reason": "Inclui a tabela tenant-scoped com FORCE RLS acrescentada pelo B-LEG-M12-08 (centro de custo); financial_categories fica fora porque o tenant_id é opcional (catálogo global).",
+  "decisionRef": "prisma/migrations/20261202000000_add_financial_classifications/migration.sql",
+  "operations": [
+    {
+      "kind": "include",
+      "table": "cost_centers"
+    }
+  ]
+}
