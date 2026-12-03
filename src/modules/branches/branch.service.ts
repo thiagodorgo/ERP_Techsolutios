@@ -172,17 +172,28 @@ export class BranchService {
       entityType: BRANCH_LOGO_ENTITY_TYPE,
       entityId: branch.id,
     });
-    if (branch.logoAttachmentId && branch.logoAttachmentId !== attachment.id) {
-      // Logo anterior: soft-delete melhor-esforço (registro já ausente não derruba o upload novo).
-      await attachments.deleteAttachment(actor, branch.logoAttachmentId).catch(() => undefined);
+    let updated: Branch | undefined;
+    try {
+      updated = await this.repository.update({
+        tenantId: actor.tenantId,
+        branchId: branch.id,
+        logoAttachmentId: attachment.id,
+      });
+      if (!updated) {
+        throw new BranchError(404, "BRANCH_NOT_FOUND", "not_found", "Branch was not found.");
+      }
+    } catch (error: unknown) {
+      // O vínculo anterior ainda é a autoridade. Compensa somente o anexo recém-criado para não
+      // deixar órfão nem apagar o logo que continuou vinculado; a falha original é preservada.
+      if (attachment.id !== branch.logoAttachmentId) {
+        await attachments.deleteAttachment(actor, attachment.id).catch(() => undefined);
+      }
+      throw error;
     }
-    const updated = await this.repository.update({
-      tenantId: actor.tenantId,
-      branchId: branch.id,
-      logoAttachmentId: attachment.id,
-    });
-    if (!updated) {
-      throw new BranchError(404, "BRANCH_NOT_FOUND", "not_found", "Branch was not found.");
+    if (branch.logoAttachmentId && branch.logoAttachmentId !== attachment.id) {
+      // Só destrói o anterior DEPOIS de o novo vínculo estar confirmado. Falha de limpeza não
+      // desfaz o sucesso nem toca no anexo que acabou de ser vinculado.
+      await attachments.deleteAttachment(actor, branch.logoAttachmentId).catch(() => undefined);
     }
     return { branch: updated, attachment };
   }
@@ -203,7 +214,6 @@ export class BranchService {
       throw new BranchError(404, "BRANCH_LOGO_NOT_FOUND", "logo_not_found", "Branch has no logo.");
     }
     const attachments = await this.resolveAttachments();
-    await attachments.deleteAttachment(actor, branch.logoAttachmentId).catch(() => undefined);
     const updated = await this.repository.update({
       tenantId: actor.tenantId,
       branchId: branch.id,
@@ -212,6 +222,8 @@ export class BranchService {
     if (!updated) {
       throw new BranchError(404, "BRANCH_NOT_FOUND", "not_found", "Branch was not found.");
     }
+    // O binário só deixa de ser alcançável depois de o vínculo ter sido limpo com sucesso.
+    await attachments.deleteAttachment(actor, branch.logoAttachmentId).catch(() => undefined);
     return updated;
   }
 

@@ -131,6 +131,81 @@ test("B-LEG-M12-11b: upload de logo PNG vincula o anexo; download devolve os byt
   assert.equal(listed[0]?.id, second.attachment.id);
 });
 
+test("B-LEG-M12-11b: falha ao vincular substituição preserva os bytes antigos e remove o novo órfão", async () => {
+  const s = await setupServices();
+  const ctx = actor();
+  const branch = await s.svc.create(ctx, { name: "Logo preservado", code: "LGP" });
+  const first = await s.svc.uploadLogo(ctx, branch.id, logoUpload(PNG_BYTES, "anterior.png", "image/png"));
+  const repository = (s.svc as unknown as { repository: { update: (...args: never[]) => Promise<unknown> } }).repository;
+  const originalUpdate = repository.update.bind(repository);
+  repository.update = async () => {
+    throw new Error("falha tardia sintética ao vincular logo");
+  };
+
+  try {
+    await assert.rejects(
+      () => s.svc.uploadLogo(ctx, branch.id, logoUpload(JPEG_BYTES, "novo.jpg", "image/jpeg")),
+      /falha tardia sintética/,
+    );
+  } finally {
+    repository.update = originalUpdate;
+  }
+
+  const current = await s.svc.get(ctx, branch.id);
+  assert.equal(current.logoAttachmentId, first.attachment.id);
+  const download = await s.svc.getLogoDownload(ctx, branch.id);
+  assert.deepEqual(Buffer.isBuffer(download.body) ? download.body : Buffer.from(await streamToBuffer(download.body)), PNG_BYTES);
+  const listed = await s.listBranchAttachments(ctx, branch.id);
+  assert.deepEqual(listed.map((attachment) => attachment.id), [first.attachment.id]);
+});
+
+test("B-LEG-M12-11b: retorno nulo ao vincular substituição preserva logo antigo e não deixa anexo órfão", async () => {
+  const s = await setupServices();
+  const ctx = actor();
+  const branch = await s.svc.create(ctx, { name: "Logo preservado nulo", code: "LGN" });
+  const first = await s.svc.uploadLogo(ctx, branch.id, logoUpload(PNG_BYTES, "anterior.png", "image/png"));
+  const repository = (s.svc as unknown as { repository: { update: (...args: never[]) => Promise<unknown> } }).repository;
+  const originalUpdate = repository.update.bind(repository);
+  repository.update = async () => undefined;
+
+  try {
+    await assert.rejects(
+      () => s.svc.uploadLogo(ctx, branch.id, logoUpload(JPEG_BYTES, "novo.jpg", "image/jpeg")),
+      (error: unknown) => error instanceof s.BranchError && error.statusCode === 404,
+    );
+  } finally {
+    repository.update = originalUpdate;
+  }
+
+  const current = await s.svc.get(ctx, branch.id);
+  assert.equal(current.logoAttachmentId, first.attachment.id);
+  const listed = await s.listBranchAttachments(ctx, branch.id);
+  assert.deepEqual(listed.map((attachment) => attachment.id), [first.attachment.id]);
+});
+
+test("B-LEG-M12-11b: falha ao limpar vínculo na remoção preserva logo e bytes antigos", async () => {
+  const s = await setupServices();
+  const ctx = actor();
+  const branch = await s.svc.create(ctx, { name: "Remoção atômica", code: "RMA" });
+  const first = await s.svc.uploadLogo(ctx, branch.id, logoUpload(PNG_BYTES, "anterior.png", "image/png"));
+  const repository = (s.svc as unknown as { repository: { update: (...args: never[]) => Promise<unknown> } }).repository;
+  const originalUpdate = repository.update.bind(repository);
+  repository.update = async () => {
+    throw new Error("falha tardia sintética ao limpar vínculo");
+  };
+
+  try {
+    await assert.rejects(() => s.svc.removeLogo(ctx, branch.id), /falha tardia sintética/);
+  } finally {
+    repository.update = originalUpdate;
+  }
+
+  const current = await s.svc.get(ctx, branch.id);
+  assert.equal(current.logoAttachmentId, first.attachment.id);
+  const download = await s.svc.getLogoDownload(ctx, branch.id);
+  assert.deepEqual(Buffer.isBuffer(download.body) ? download.body : Buffer.from(await streamToBuffer(download.body)), PNG_BYTES);
+});
+
 test("B-LEG-M12-11b: logo acima de 1 MB → 413; PDF → 415; SVG → 415 (gate só aceita JPEG/PNG/WebP/PDF)", async () => {
   const s = await setupServices();
   const ctx = actor();
