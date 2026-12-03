@@ -954,7 +954,13 @@
       "tenant_checklists:read",
       "checklist_runs:read",
       "checklist_runs:complete",
-      "checklist_runs:reopen"
+      "checklist_runs:reopen",
+      "cost_centers:read",
+      "cost_centers:create",
+      "cost_centers:update",
+      "financial_categories:read",
+      "financial_categories:create",
+      "financial_categories:update"
     ],
     "technician": [
       "geographic:read",
@@ -1607,7 +1613,13 @@
       "professional_statements:update",
       "financial_entries:update",
       "holidays:manage",
-      "cheques:update"
+      "cheques:update",
+      "cost_centers:read",
+      "cost_centers:create",
+      "cost_centers:update",
+      "financial_categories:read",
+      "financial_categories:create",
+      "financial_categories:update"
     ],
     "inventory": [
       "geographic:read",
