@@ -141,6 +141,7 @@ model Tenant {
   legacy_import_issues                      LegacyImportIssue[]
   legacy_record_maps                        LegacyRecordMap[]
   financial_institutions                    FinancialInstitution[]
+  holiday_dates                             HolidayDate[]
   tenant_cloud_charges                      TenantCloudCharge[]
   tenant_cloud_cost_allocations             TenantCloudCostAllocation[]
   local_auth_credentials                    LocalAuthCredential[]
@@ -2574,6 +2575,34 @@ model FinancialCategory {
   @@index([tenant_id, kind, is_active])
   @@index([tenant_id, created_at])
   @@map("financial_categories")
+}
+
+// B-LEG-M12-02 (M12 §"Feriados") — calendário de feriados com recorrência DD/MM e materialização por
+// ano (o cálculo de diária/prazo do M03 usa dia útil). tenant_id NULL = catálogo global (feriado
+// nacional, escrito pelo importador M14); tenant_id preenchido = feriado municipal da organização.
+// `scope` é soft-enum String (app-validado, sem CHECK — padrão FASE0, como VehicleType.category).
+// Desativação lógica via is_active; a recorrência (month, day) é validada em runtime (29/02 só
+// materializa em ano bissexto). Unicidade (tenant,month,day) e (month,day) global ficam na migração
+// (índices parciais — o Prisma não declara índice parcial), com o 409 no repositório.
+model HolidayDate {
+  id         String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenant_id  String?  @db.Uuid
+  month      Int
+  day        Int
+  name       String
+  scope      String
+  is_active  Boolean  @default(true)
+  created_by String?  @db.Uuid
+  updated_by String?  @db.Uuid
+  created_at DateTime @default(now()) @db.Timestamptz(6)
+  updated_at DateTime @default(now()) @updatedAt @db.Timestamptz(6)
+  tenant     Tenant?  @relation(fields: [tenant_id], references: [id], onDelete: Restrict)
+
+  @@unique([tenant_id, id])
+  @@index([tenant_id, month, day])
+  @@index([tenant_id, scope])
+  @@index([tenant_id, is_active])
+  @@map("holiday_dates")
 }
 
 // Ω2-d — POI (ponto de interesse geográfico). Chave natural [tenant_id, name]; latitude/longitude
