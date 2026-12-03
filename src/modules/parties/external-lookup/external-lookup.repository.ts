@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { deriveBusinessDate } from "../../../config/business-time.js";
 import type { ExternalLookupContext, ExternalLookupOutcome, ExternalLookupRepository, RecordLookupInput } from "./external-lookup.types.js";
 import { ExternalLookupError } from "./external-lookup.types.js";
 
@@ -29,7 +30,8 @@ export class InMemoryExternalLookupRepository implements ExternalLookupRepositor
   async reserve(tenantId: string, userId: string, now: Date) {
     const limit = this.limits.get(`${tenantId}:${userId}`);
     if (limit === undefined) throw new ExternalLookupError(403, "EXTERNAL_LOOKUP_DISABLED", "daily_limit_not_configured", "External lookup is not enabled for this user.");
-    const usageDate = now.toISOString().slice(0, 10);
+    // t1-08 (E-M08-10-achados-do-designer): o dia da cota é o dia de NEGÓCIO (America/Sao_Paulo), nunca UTC.
+    const usageDate = deriveBusinessDate(now);
     const key = `${tenantId}:${userId}:${usageDate}`;
     const used = this.usage.get(key) ?? 0;
     if (used >= limit) throw new ExternalLookupError(429, "EXTERNAL_LOOKUP_DAILY_LIMIT", "daily_limit_reached", "The daily external lookup limit was reached.");

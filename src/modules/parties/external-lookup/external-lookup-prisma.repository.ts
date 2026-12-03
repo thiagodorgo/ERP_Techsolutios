@@ -1,4 +1,5 @@
 import type { Prisma, PrismaClient } from "@prisma/client";
+import { deriveBusinessDate } from "../../../config/business-time.js";
 import { withTenantRls } from "../../../database/rls.js";
 import type { ExternalLookupOutcome, ExternalLookupRepository, RecordLookupInput } from "./external-lookup.types.js";
 import { ExternalLookupError } from "./external-lookup.types.js";
@@ -33,7 +34,8 @@ export class PrismaExternalLookupRepository implements ExternalLookupRepository 
   }
 
   reserve(tenantId: string, userId: string, now: Date) {
-    const usageDate = now.toISOString().slice(0, 10);
+    // t1-08 (E-M08-10-achados-do-designer): dia de negócio America/Sao_Paulo; o DATE guarda a data civil derivada.
+    const usageDate = deriveBusinessDate(now);
     return withTenantRls(this.client, tenantId, async (tx) => {
       const limits = await tx.$queryRaw<Array<{ daily_limit: number }>>`
         SELECT daily_limit FROM external_lookup_limits

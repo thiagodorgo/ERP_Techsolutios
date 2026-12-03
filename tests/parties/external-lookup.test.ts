@@ -48,7 +48,7 @@ test("consulta falha fechada sem teto e não chama o provedor pago", async () =>
   assert.equal(counter.calls, 0);
 });
 
-test("teto é por organização e usuário, bloqueia no dia e reinicia na data UTC seguinte", async () => {
+test("teto é por organização e usuário e reinicia no dia de negócio seguinte (t1-08: dia America/Sao_Paulo, não UTC)", async () => {
   const repository = new InMemoryExternalLookupRepository();
   repository.seedProcess({ tenantId: tenantA, processId: processA, plate: "ABC1D23" });
   const counter = { calls: 0 };
@@ -59,7 +59,7 @@ test("teto é por organização e usuário, bloqueia no dia e reinicia na data U
   assert.equal((await service.lookupOwner(actor(), processA)).remainingToday, 0);
   await assert.rejects(() => service.lookupOwner(actor(), processA), (error: unknown) => error instanceof ExternalLookupError && error.statusCode === 429);
   assert.equal((await service.lookupOwner(actor(tenantA, userB), processA)).remainingToday, 0);
-  now = new Date("2026-12-04T00:00:00.000Z");
+  now = new Date("2026-12-04T10:00:00.000Z"); // 07:00 SP de 04/12 — dia de negócio seguinte
   assert.equal((await service.lookupOwner(actor(), processA)).remainingToday, 0);
   assert.equal(counter.calls, 3);
 });
@@ -102,6 +102,23 @@ test("falha do provedor é registrada sem segredo ou payload e devolve 503 sanit
   await service.configureDailyLimit(actor(), userA, 1);
   await assert.rejects(() => service.lookupOwner(actor(), processA), (error: unknown) => error instanceof ExternalLookupError && error.statusCode === 503 && !error.message.includes("secret-value"));
   assert.equal(repository.outcomes[0]?.status, "FAILED");
+});
+
+test("cota reinicia à meia-noite de São Paulo, não à meia-noite UTC (t1-08)", async () => {
+  const repository = new InMemoryExternalLookupRepository();
+  repository.seedProcess({ tenantId: tenantA, processId: processA, plate: "ABC1D23" });
+  const counter = { calls: 0 };
+  let now = new Date("2026-12-03T23:59:59.000Z"); // 20:59:59 SP de 03/12
+  const service = new ExternalLookupService(repository, provider(counter), organizationWide, () => now);
+  await service.configureDailyLimit(actor(), userA, 1);
+  assert.equal((await service.lookupOwner(actor(), processA)).remainingToday, 0);
+  now = new Date("2026-12-04T00:00:00.000Z"); // 21:00 SP de 03/12 — MESMO dia de negócio
+  await assert.rejects(() => service.lookupOwner(actor(), processA), (error: unknown) => error instanceof ExternalLookupError && error.statusCode === 429);
+  now = new Date("2026-12-04T02:59:59.000Z"); // 23:59:59 SP de 03/12 — MESMO dia de negócio
+  await assert.rejects(() => service.lookupOwner(actor(), processA), (error: unknown) => error instanceof ExternalLookupError && error.statusCode === 429);
+  now = new Date("2026-12-04T03:00:00.000Z"); // 00:00 SP de 04/12 — dia de negócio NOVO
+  assert.equal((await service.lookupOwner(actor(), processA)).remainingToday, 0);
+  assert.equal(counter.calls, 2);
 });
 
 // --- B-LEG-M08-10 conserto A1 (VOLTA conf-pr711-seg-7-4, ALTA): escopo operacional do ator ---
