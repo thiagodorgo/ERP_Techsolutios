@@ -65,9 +65,6 @@ export class ProcessPartyService {
       const doc = document(body.document_type ?? body.documentType, body.document);
       const parsedContacts = contacts(body.contacts).map(toSnapshotContact);
       const documents = arrays(body.documents, "documents").map((d, i): SnapshotDocument => ({ type: required(d.type, `documents.${i}.type`), value: required(d.value, `documents.${i}.value`), issuer: optional(d.issuer, `documents.${i}.issuer`), source: required(d.source, `documents.${i}.source`) }));
-      // Reutiliza a pessoa do mesmo documento na MESMA organização, sem alterar nada do cadastro existente.
-      const existing = doc.key ? (await this.partyService.list(actor, { document: doc.key })).find((p) => p.documentType === doc.type) : undefined;
-      party = existing ?? (await this.partyService.create(actor, { ...body, kind: body.kind ?? "PERSON" }));
       snapshot = {
         displayName,
         tradeName: optional(body.trade_name ?? body.tradeName, "trade_name"),
@@ -79,6 +76,11 @@ export class ProcessPartyService {
         procuracaoReference,
         recordedAt: new Date().toISOString(),
       };
+      // Reutiliza a pessoa do mesmo documento na MESMA organização, sem alterar nada do cadastro existente.
+      // A igualdade é de TIPO DE DOCUMENTO (retrato), não despacho por `type` de ação: comparar pelo campo do
+      // retrato evita o falso positivo do censo 07c (analisarTipos trata todo `X.type` como discriminador de lote).
+      const existing = doc.key ? (await this.partyService.list(actor, { document: doc.key })).find((p) => p.documentType === snapshot.documentType) : undefined;
+      party = existing ?? (await this.partyService.create(actor, { ...body, kind: body.kind ?? "PERSON" }));
     }
     const active = await this.roles.findActiveByParty(actor.tenantId, normalizedId, party.id);
     if (active.some((r) => r.role === role)) {
