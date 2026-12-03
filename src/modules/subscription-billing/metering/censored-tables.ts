@@ -1,6 +1,5 @@
-// B-ASS-03 · F4 — constante censurada do medidor, GERADA por `node scripts/gen-tenant-tables.mjs`.
-// Não editar à mão. Tabelas do schema `public` com `relforcerowsecurity = true` E `tenant_id` NOT NULL,
-// exceto cloud_charge_rules / roles / platform_audit_logs (R-MED-9).
+// B-INFRA-CENSOS — export gerado por `node scripts/build-metering-census.mjs`.
+// Fonte independente: config/census/metering; não editar este artefato.
 export const CENSORED_TENANT_TABLES = [
   "attachments",
   "auction_attempts",
