@@ -25,7 +25,7 @@
  },
  "MIDDLEWARE /api/v1 · (anônima)": {
   "classe": "MIDDLEWARE",
-  "n": 143
+  "n": 145
  },
  "MIDDLEWARE /api/v1 · moduleGate": {
   "classe": "MIDDLEWARE",
@@ -33,7 +33,7 @@
  },
  "MIDDLEWARE /api/v1 · tenantContextMiddleware": {
   "classe": "MIDDLEWARE",
-  "n": 69
+  "n": 70
  },
  "MIDDLEWARE /api/v1/auth/identity-links · (anônima)": {
   "classe": "MIDDLEWARE",
@@ -348,6 +348,14 @@
   "n": 1
  },
  "ROTA GET /api/v1/dashboard/summary": {
+  "classe": "LEITURA",
+  "n": 1
+ },
+ "ROTA GET /api/v1/document-types": {
+  "classe": "LEITURA",
+  "n": 1
+ },
+ "ROTA GET /api/v1/document-types/:documentTypeId": {
   "classe": "LEITURA",
   "n": 1
  },
@@ -1287,6 +1295,10 @@
   "classe": "SEM-ALCANCE-CAMPO",
   "n": 1
  },
+ "ROTA PATCH /api/v1/document-types/:documentTypeId": {
+  "classe": "SEM-ALCANCE-CAMPO",
+  "n": 1
+ },
  "ROTA PATCH /api/v1/expense-reports/:reportId": {
   "classe": "R",
   "n": 1
@@ -1535,6 +1547,10 @@
   "classe": "SEM-ALCANCE-CAMPO",
   "n": 1
  },
+ "ROTA POST /api/v1/auth/invitations/accept": {
+  "classe": "N",
+  "n": 1
+ },
  "ROTA POST /api/v1/auth/login": {
   "classe": "N",
   "n": 1
@@ -1543,12 +1559,32 @@
   "classe": "N",
   "n": 1
  },
+ "ROTA POST /api/v1/auth/mfa/confirm": {
+  "classe": "SEM-ALCANCE-CAMPO",
+  "n": 1
+ },
+ "ROTA POST /api/v1/auth/mfa/enroll": {
+  "classe": "SEM-ALCANCE-CAMPO",
+  "n": 1
+ },
  "ROTA POST /api/v1/auth/password": {
+  "classe": "N",
+  "n": 1
+ },
+ "ROTA POST /api/v1/auth/password-recovery/complete": {
+  "classe": "N",
+  "n": 1
+ },
+ "ROTA POST /api/v1/auth/password-recovery/request": {
   "classe": "N",
   "n": 1
  },
  "ROTA POST /api/v1/auth/refresh": {
   "classe": "N",
+  "n": 1
+ },
+ "ROTA POST /api/v1/auth/users/:userId/invite": {
+  "classe": "SEM-ALCANCE-CAMPO",
   "n": 1
  },
  "ROTA POST /api/v1/auth/users/:userId/reset-password": {
@@ -1645,6 +1681,10 @@
  },
  "ROTA POST /api/v1/damages/:damageId/attachments": {
   "classe": "N",
+  "n": 1
+ },
+ "ROTA POST /api/v1/document-types": {
+  "classe": "SEM-ALCANCE-CAMPO",
   "n": 1
  },
  "ROTA POST /api/v1/expense-reports": {
@@ -2369,7 +2409,7 @@
  },
  "ROTEADOR /api/v1": {
   "classe": "ROTEADOR",
-  "n": 74
+  "n": 75
  },
  "ROTEADOR /api/v1/audit-events": {
   "classe": "ROTEADOR",
