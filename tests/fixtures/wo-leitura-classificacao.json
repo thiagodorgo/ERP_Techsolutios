@@ -464,13 +464,13 @@
     "classe": "SEM-DADO-DE-OS"
   },
   "GET /api/v1/parties": {
-    "classe": "SEM-DADO-DE-OS"
+    "classe": "NAO-ALCANCADA"
   },
   "GET /api/v1/parties/:partyId": {
-    "classe": "SEM-DADO-DE-OS"
+    "classe": "NAO-ALCANCADA"
   },
   "GET /api/v1/parties/:partyId/personal-data": {
-    "classe": "SEM-DADO-DE-OS"
+    "classe": "NAO-ALCANCADA"
   },
   "GET /api/v1/patios/dashboard/summary": {
     "classe": "SEM-DADO-DE-OS"
@@ -849,6 +849,10 @@
     "classe": "CAMADA-COM-CAMINHO",
     "nota": "camada sem rota própria; a resposta vem da rota de mesmo caminho ou do 404"
   },
+  "MIDDLEWARE /api/v1/impound-processes · domainErrorHandler": {
+    "classe": "CAMADA-COM-CAMINHO",
+    "nota": "camada sem rota própria; a resposta vem da rota de mesmo caminho ou do 404"
+  },
   "MIDDLEWARE /api/v1/me · (anônima)": {
     "classe": "CAMADA-COM-CAMINHO",
     "nota": "camada sem rota própria; a resposta vem da rota de mesmo caminho ou do 404"
@@ -862,6 +866,10 @@
     "nota": "camada sem rota própria; a resposta vem da rota de mesmo caminho ou do 404"
   },
   "MIDDLEWARE /api/v1/navigation · tenantContextMiddleware": {
+    "classe": "CAMADA-COM-CAMINHO",
+    "nota": "camada sem rota própria; a resposta vem da rota de mesmo caminho ou do 404"
+  },
+  "MIDDLEWARE /api/v1/parties · domainErrorHandler": {
     "classe": "CAMADA-COM-CAMINHO",
     "nota": "camada sem rota própria; a resposta vem da rota de mesmo caminho ou do 404"
   },
