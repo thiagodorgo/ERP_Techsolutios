@@ -89,6 +89,12 @@ if (!connectionString) {
       assert.notEqual(privateSide.name, shared.name, "o drill derruba/recria a tabela SOMENTE no banco descartável exclusivo");
 
       const exercised: number[] = [];
+      // IDENTIDADE DA RESTAURAÇÃO: o rollback tem de devolver a tabela ORIGINAL (mesmo OID), não
+      // uma recriação. Sem isto, um prefixo rodado fora da transação (autocommit) passaria no
+      // `exists` porque a própria replicação recria a tabela (mutação M-DB2 do estudo do #709).
+      const [{ oidAntes }] = (await drill.$queryRawUnsafe(
+        `SELECT to_regclass('public.impound_presentations')::oid::text AS "oidAntes"`,
+      )) as Array<{ oidAntes: string }>;
       for (let prefix = 1; prefix <= body.length; prefix += 1) {
         await assert.rejects(
           drill.$transaction(async (tx) => {
@@ -103,6 +109,14 @@ if (!connectionString) {
           `SELECT to_regclass('public.impound_presentations') IS NOT NULL AS exists`,
         )) as Array<{ exists: boolean }>;
         assert.equal(exists, true, `prefixo ${prefix}: rollback restaurou a tabela no banco do drill`);
+        const [{ oidDepois }] = (await drill.$queryRawUnsafe(
+          `SELECT to_regclass('public.impound_presentations')::oid::text AS "oidDepois"`,
+        )) as Array<{ oidDepois: string }>;
+        assert.equal(
+          oidDepois,
+          oidAntes,
+          `prefixo ${prefix}: rollback restaurou a tabela ORIGINAL (mesmo OID), não uma recriação`,
+        );
         exercised.push(prefix);
       }
       // COBERTURA NOMINAL: todos os prefixos de 1..N passaram pela sentinela (M-DB4 morre aqui).
