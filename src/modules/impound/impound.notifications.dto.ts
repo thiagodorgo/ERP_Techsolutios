@@ -11,6 +11,7 @@ const KIND_LABELS: Record<NotificationKind, string> = {
   OWNER_INITIAL: "Notificação inicial ao proprietário",
   COMPLEMENTARY_EDICT: "Edital complementar",
   AUCTION_EDICT: "Edital de leilão",
+  REPAIR_PRESENTATION_OVERDUE: "Reapresentação após reparo vencida",
 };
 
 const STATUS_LABELS: Record<NotificationStatus, string> = {

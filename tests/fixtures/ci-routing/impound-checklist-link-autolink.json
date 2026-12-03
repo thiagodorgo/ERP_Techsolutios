@@ -1,0 +1,6 @@
+{
+  "schemaVersion": 1,
+  "suite": "tests/impound-checklist-link-autolink.test.ts",
+  "destination": "postgres",
+  "reason": "Inclusão histórica explícita no job PostgreSQL apesar do nome fora da convenção -db."
+}

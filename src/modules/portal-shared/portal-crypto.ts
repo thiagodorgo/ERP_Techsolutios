@@ -12,6 +12,11 @@ export function normalizePlateKey(plate: string): string {
   return plate.toUpperCase().replace(/[^A-Z0-9]/g, "");
 }
 
+// Chassi: chave canônica alfanumérica em maiúsculas. Pontuação/espaços de captura não mudam a identidade.
+export function normalizeChassisKey(chassis: string): string {
+  return chassis.toUpperCase().replace(/[^A-Z0-9]/g, "");
+}
+
 // Renavam: só dígitos (preserva zeros à esquerda — significativos).
 export function normalizeRenavamKey(renavam: string): string {
   return renavam.replace(/\D/g, "");

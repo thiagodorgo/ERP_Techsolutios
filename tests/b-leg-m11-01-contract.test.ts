@@ -44,7 +44,7 @@ type Contract = {
     destination: string;
     routeStatus: "existing" | "proposed" | "archive" | "dependency";
   }>;
-  openQuestions: Array<{ id: string; status: string; blockedBlocks: string[] }>;
+  openQuestions: Array<{ id: string; status: string; decision?: string; blockedBlocks: string[] }>;
   currentApi: Array<{ file: string; fragment: string }>;
 };
 
@@ -155,7 +155,15 @@ test("o contrato congelado preserva as propostas que o B-LEG-M11-03 ativa explic
   assert.equal(new Set(contract.permissionKeys.map((item) => item.key)).size, 26);
   assert.ok(contract.principalCategories.every((item) => item.status === "proposed"));
   assert.ok(contract.complements.every((item) => item.status === "proposed"));
-  assert.ok(contract.permissionKeys.every((item) => item.status === "planned_not_active"));
+  assert.deepEqual(
+    contract.permissionKeys.filter((item) => item.status === "active").map((item) => item.key),
+    ["impound:correct_entry_date", "late_entry:grant"],
+  );
+  assert.ok(
+    contract.permissionKeys
+      .filter((item) => item.status !== "active")
+      .every((item) => item.status === "planned_not_active"),
+  );
 
   const activeCatalog = new Set<string>(PERMISSION_CATALOG);
   const activatedByM1103 = contract.permissionKeys
@@ -192,12 +200,21 @@ test("as 21 telas cruzam destino e rota no objeto julgado", () => {
   assert.doesNotMatch(app, /path=["']\/controle\/usuarios\/perfis["']/);
 });
 
-test("perguntas abertas permanecem abertas e as invariantes falham fechado", () => {
+test("late_entry fica decidida, as demais perguntas seguem abertas e as invariantes falham fechado", () => {
   const contract = JSON.parse(fs.readFileSync(contractPath, "utf8")) as Contract;
 
   assert.equal(contract.openQuestions.length, 13);
-  assert.ok(contract.openQuestions.every((question) => question.status === "open"));
-  assert.ok(contract.openQuestions.every((question) => question.blockedBlocks.length > 0));
+  const lateEntry = contract.openQuestions.find((question) => question.id === "late_entry");
+  assert.deepEqual(lateEntry, {
+    id: "late_entry",
+    status: "decided",
+    decision: "daily_grant_with_reason_distinct_approver_and_effective_guard",
+    blockedBlocks: [],
+  });
+  const questionsStillOpen = contract.openQuestions.filter((question) => question.id !== "late_entry");
+  assert.equal(questionsStillOpen.length, 12);
+  assert.ok(questionsStillOpen.every((question) => question.status === "open"));
+  assert.ok(questionsStillOpen.every((question) => question.blockedBlocks.length > 0));
   assert.deepEqual(contract.invariants, {
     backendAuthority: true,
     denyByDefault: true,
