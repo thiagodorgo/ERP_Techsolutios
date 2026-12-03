@@ -97,6 +97,7 @@ model Tenant {
   cheques                                   Cheque[]
   tags                                      Tag[]
   vehicle_types                             VehicleType[]
+  document_types                            DocumentType[]
   cost_centers                              CostCenter[]
   financial_categories                      FinancialCategory[]
   pois                                      Poi[]
@@ -2613,6 +2614,34 @@ model VehicleType {
   @@index([tenant_id, category])
   @@index([tenant_id, created_at])
   @@map("vehicle_types")
+}
+// B-LEG-M12-03 (decisão 3 = recomendação A; decisão 10 = recomendação A) — Forma/tipo de documento
+// financeiro (tipo_docto do velho). Catálogo ÚNICO da organização: tenant_id vem do ator autenticado,
+// nunca de dc_empresa (o valor de origem fica em LegacyRecordMap.legacy_code). Chave natural
+// [tenant_id, short_name] (sigla 2 letras — a chave que resolve a forma no mapa ct_tipdoc).
+// payment_method é soft-enum String (app-validado contra FINANCIAL_ENTRY_PAYMENT_METHODS, sem CHECK —
+// padrão FASE0). code preserva o dc_codigo legado (opcional para formas criadas no ERP). Desativação
+// lógica via is_active. RLS ENABLE+FORCE+policy na migration.
+model DocumentType {
+  id             String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenant_id      String   @db.Uuid
+  code           Int?
+  name           String
+  short_name     String
+  payment_method String
+  is_active      Boolean  @default(true)
+  created_by     String?  @db.Uuid
+  updated_by     String?  @db.Uuid
+  created_at     DateTime @default(now()) @db.Timestamptz(6)
+  updated_at     DateTime @default(now()) @updatedAt @db.Timestamptz(6)
+  tenant         Tenant   @relation(fields: [tenant_id], references: [id], onDelete: Restrict)
+
+  @@unique([tenant_id, id])
+  @@unique([tenant_id, short_name])
+  @@index([tenant_id, is_active])
+  @@index([tenant_id, payment_method])
+  @@index([tenant_id, created_at])
+  @@map("document_types")
 }
 
 // B-LEG-M12-08 — Centro de custo (cadastro tenant-scoped). Chave natural [tenant_id, name]
