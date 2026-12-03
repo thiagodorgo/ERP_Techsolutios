@@ -1024,6 +1024,8 @@ test("T13 · ratchet semântico: congelado com motivo por chave, 31 formas verme
     );
     // B-LEG-M11-04 acrescenta user_access_scopes; a comparação nominal derivada acima a incorpora
     // sem voltar a congelar a cardinalidade total.
+    // B-LEG-M12-02 acrescenta holiday_dates; a mesma comparação nominal derivada incorpora a tabela
+    // FORCE nova sem reintroduzir o total congelado.
     // B-LEG-M12-07 acrescenta financial_institutions; a mesma comparação nominal incorpora a tabela
     // FORCE com tenant opcional sem reintroduzir o total congelado da main.
     // B-LEG-M12-10 acrescenta faq_items e reference_documents; a comparação nominal derivada incorpora
