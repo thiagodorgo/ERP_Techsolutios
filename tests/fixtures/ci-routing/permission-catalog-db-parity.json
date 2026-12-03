@@ -1,0 +1,6 @@
+{
+  "schemaVersion": 1,
+  "suite": "tests/permission-catalog-db-parity.test.ts",
+  "destination": "postgres",
+  "reason": "Inclusão histórica explícita no job PostgreSQL apesar do nome fora da convenção -db."
+}

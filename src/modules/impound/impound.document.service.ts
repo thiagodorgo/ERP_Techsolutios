@@ -133,6 +133,16 @@ export class ImpoundDocumentService {
           ...(sale.saleNoteReference !== undefined ? { saleNoteReference: sale.saleNoteReference } : {}),
         });
       }
+      case "REPAIR_PRESENTATION_TERM": {
+        const presentation = await this.repository.findRepairPresentationSubject(tenantId, processId);
+        if (!presentation) {
+          throw new ImpoundDocumentError(409, "IMPOUND_DOCUMENT_PRECONDITION", "repair_presentation_not_found", "Repair presentation term requires a for-repair presentation obligation.");
+        }
+        return assertSafeDocumentPayload({
+          dueAt: presentation.dueAt.toISOString(),
+          presentedAt: presentation.presentedAt?.toISOString() ?? null,
+        });
+      }
     }
   }
 

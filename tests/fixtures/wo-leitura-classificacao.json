@@ -162,6 +162,12 @@
   "GET /api/v1/financial-entries/reconciliation-policy": {
     "classe": "NAO-ALCANCADA"
   },
+  "GET /api/v1/financial-institutions": {
+    "classe": "SEM-DADO-DE-OS"
+  },
+  "GET /api/v1/financial-institutions/:financialInstitutionId": {
+    "classe": "SEM-DADO-DE-OS"
+  },
   "GET /api/v1/financial-periods": {
     "classe": "NAO-ALCANCADA"
   },
@@ -226,6 +232,9 @@
     "classe": "SEM-DADO-DE-OS"
   },
   "GET /api/v1/impound-notifications/to-notify": {
+    "classe": "SEM-DADO-DE-OS"
+  },
+  "GET /api/v1/impound-presentations": {
     "classe": "SEM-DADO-DE-OS"
   },
   "GET /api/v1/impound-processes": {

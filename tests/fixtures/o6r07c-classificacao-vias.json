@@ -25,7 +25,7 @@
  },
  "MIDDLEWARE /api/v1 · (anônima)": {
   "classe": "MIDDLEWARE",
-  "n": 131
+  "n": 133
  },
  "MIDDLEWARE /api/v1 · moduleGate": {
   "classe": "MIDDLEWARE",
@@ -33,7 +33,7 @@
  },
  "MIDDLEWARE /api/v1 · tenantContextMiddleware": {
   "classe": "MIDDLEWARE",
-  "n": 63
+  "n": 64
  },
  "MIDDLEWARE /api/v1/auth/identity-links · (anônima)": {
   "classe": "MIDDLEWARE",
@@ -403,6 +403,14 @@
   "classe": "LEITURA",
   "n": 1
  },
+ "ROTA GET /api/v1/financial-institutions": {
+  "classe": "LEITURA",
+  "n": 1
+ },
+ "ROTA GET /api/v1/financial-institutions/:financialInstitutionId": {
+  "classe": "LEITURA",
+  "n": 1
+ },
  "ROTA GET /api/v1/financial-periods": {
   "classe": "LEITURA",
   "n": 1
@@ -484,6 +492,10 @@
   "n": 1
  },
  "ROTA GET /api/v1/impound-notifications/to-notify": {
+  "classe": "LEITURA",
+  "n": 1
+ },
+ "ROTA GET /api/v1/impound-presentations": {
   "classe": "LEITURA",
   "n": 1
  },
@@ -1223,6 +1235,10 @@
   "classe": "SEM-ALCANCE-CAMPO",
   "n": 1
  },
+ "ROTA PATCH /api/v1/financial-institutions/:financialInstitutionId": {
+  "classe": "SEM-ALCANCE-CAMPO",
+  "n": 1
+ },
  "ROTA PATCH /api/v1/financial-titles/:financialTitleId": {
   "classe": "SEM-ALCANCE-CAMPO",
   "n": 1
@@ -1571,6 +1587,10 @@
   "classe": "SEM-ALCANCE-CAMPO",
   "n": 1
  },
+ "ROTA POST /api/v1/financial-institutions": {
+  "classe": "SEM-ALCANCE-CAMPO",
+  "n": 1
+ },
  "ROTA POST /api/v1/financial-periods/:period/close": {
   "classe": "SEM-ALCANCE-CAMPO",
   "n": 1
@@ -1604,6 +1624,10 @@
   "n": 1
  },
  "ROTA POST /api/v1/geographic-codes": {
+  "classe": "SEM-ALCANCE-CAMPO",
+  "n": 1
+ },
+ "ROTA POST /api/v1/impound-late-entry-grants": {
   "classe": "SEM-ALCANCE-CAMPO",
   "n": 1
  },
@@ -1691,6 +1715,10 @@
   "classe": "SEM-ALCANCE-CAMPO",
   "n": 1
  },
+ "ROTA POST /api/v1/impound-processes/:processId/checklist-runs": {
+  "classe": "R",
+  "n": 1
+ },
  "ROTA POST /api/v1/impound-processes/:processId/documents": {
   "classe": "SEM-ALCANCE-CAMPO",
   "n": 1
@@ -1724,6 +1752,18 @@
   "n": 1
  },
  "ROTA POST /api/v1/impound-processes/:processId/online-payment": {
+  "classe": "SEM-ALCANCE-CAMPO",
+  "n": 1
+ },
+ "ROTA POST /api/v1/impound-processes/:processId/presentations": {
+  "classe": "SEM-ALCANCE-CAMPO",
+  "n": 1
+ },
+ "ROTA POST /api/v1/impound-processes/:processId/presentations/:presentationId/complete": {
+  "classe": "SEM-ALCANCE-CAMPO",
+  "n": 1
+ },
+ "ROTA POST /api/v1/impound-processes/:processId/presentations/:presentationId/void": {
   "classe": "SEM-ALCANCE-CAMPO",
   "n": 1
  },
@@ -2225,7 +2265,7 @@
  },
  "ROTEADOR /api/v1": {
   "classe": "ROTEADOR",
-  "n": 68
+  "n": 69
  },
  "ROTEADOR /api/v1/audit-events": {
   "classe": "ROTEADOR",

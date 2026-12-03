@@ -11,6 +11,7 @@ const KIND_LABELS: Record<NotificationKind, string> = {
   OWNER_INITIAL: "Notificação inicial ao proprietário",
   COMPLEMENTARY_EDICT: "Edital complementar",
   AUCTION_EDICT: "Edital de leilão",
+  REPAIR_PRESENTATION_OVERDUE: "Reapresentação após reparo vencida",
 };
 
 const STATUS_LABELS: Record<NotificationStatus, string> = {
@@ -44,6 +45,7 @@ export function toProcessNotificationDto(notification: ProcessNotification) {
     channelLabel: notification.channel ? CHANNEL_LABELS[notification.channel] : null,
     recipientRef: notification.recipientRef ?? null,
     reason: notification.reason ?? null,
+    financialInstitutionName: notification.financialInstitutionName ?? null,
     createdBy: notification.createdBy ?? null,
     updatedBy: notification.updatedBy ?? null,
     createdAt: notification.createdAt.toISOString(),

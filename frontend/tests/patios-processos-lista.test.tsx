@@ -27,6 +27,7 @@ const baseState = {
   queue: "all",
   status: "all",
   yardId: "",
+  vehicleTypeId: "",
   search: "",
   authority: "",
   periodStart: "",
@@ -51,6 +52,14 @@ test("lista (F2): o serviço web envia limit e offset ao servidor", async () => 
   assert.equal(query.get("offset"), "100");
   assert.equal(query.get("queue"), "released");
   assert.equal(query.get("search"), "ZZZ-9Z99");
+});
+
+test("B-LEG-M01-03: filtro de tipo chega ao backend como vehicle_type_id", async () => {
+  const { buildProcessListFilters } = await import("../src/modules/patios/processes/processes.list");
+  const { buildQuery } = await import("../src/modules/patios/processes/processes.service");
+  const vehicleTypeId = "550e8400-e29b-41d4-a716-446655440000";
+  const filters = buildProcessListFilters({ ...baseState, vehicleTypeId });
+  assert.equal(new URLSearchParams(buildQuery(filters).slice(1)).get("vehicle_type_id"), vehicleTypeId);
 });
 
 test("lista: ordenação por coluna vai ao servidor (sort_by/sort_dir), não fica na página carregada", async () => {
@@ -114,7 +123,7 @@ test("colunas: travadas nunca somem; lixo guardado é descartado", async () => {
   assert.deepEqual(fromJunk, ["vehicle", "actions"]);
 });
 
-test("colunas: o seletor da biblioteca lista as opcionais com o estado de cada uma, sem Lacre nem docto", async () => {
+test("colunas: o seletor da biblioteca lista as opcionais com o estado de cada uma, incluindo documento de remoção", async () => {
   const { ColumnSelector } = await import("../src/components/dense-list");
   const { PROCESS_COLUMN_OPTIONS, PROCESS_DEFAULT_COLUMNS } = await import("../src/modules/patios/processes/processes.list");
   const html = renderToString(
@@ -132,16 +141,16 @@ test("colunas: o seletor da biblioteca lista as opcionais com o estado de cada u
   assert.match(html, /Ent\./);
   assert.match(html, /N\. Chassi/);
   assert.doesNotMatch(html, /Lacre/, "coluna Lacre (M01-04) não é oferecida neste bloco");
-  assert.doesNotMatch(html, /Docto de remoção/, "coluna Docto de remoção (M01-03) não é oferecida neste bloco");
+  assert.match(html, /Documento de remoção/, "coluna de remoção pertence ao B-LEG-M01-03");
   assert.doesNotMatch(html, /Visão alternativa/, "aceite 010 (visão alternativa) foi movido a M01-03");
   assert.doesNotMatch(html, /Identificação/, "travada não aparece no seletor");
   assert.equal((html.match(/checked=""/g) ?? []).length, 1, "só Fabricante está marcada");
 });
 
-test("colunas: Lacre, docto de remoção e visão alternativa saíram deste bloco (E-M01-02)", async () => {
+test("colunas: Lacre segue fora; documento de remoção entrou no bloco de destino (E-M01-02)", async () => {
   const mod = await import("../src/modules/patios/processes/processes.list");
   const keys = mod.PROCESS_COLUMN_OPTIONS.map((column) => column.key);
   assert.ok(!keys.includes("seal"), "Lacre foi movido a B-LEG-M01-04");
-  assert.ok(!keys.includes("removalDocument"), "Docto de remoção foi movido a B-LEG-M01-03");
+  assert.ok(keys.includes("removalDocument"), "Documento de remoção foi implementado no B-LEG-M01-03");
   assert.ok(!("PROCESS_ALTERNATE_COLUMNS" in mod), "aceite 010 (visão alternativa) foi movido a B-LEG-M01-03");
 });
