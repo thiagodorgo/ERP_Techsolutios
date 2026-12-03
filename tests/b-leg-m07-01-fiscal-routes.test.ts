@@ -37,6 +37,24 @@ test("B-LEG-M07-01: tenant do corpo é ignorado e lista permanece isolada", asyn
   });
 });
 
+test("A02: rota rejeita dia inexistente antes de persistir", async () => {
+  await withApi(async ({ baseUrl, tenant, manager }) => {
+    const created = await request(baseUrl, "/api/v1/fiscal/tax-rules", "POST", headers(tenant, manager, "manager"), {
+      scopeType: "YARD",
+      yardId: "55555555-5555-4555-8555-555555555555",
+      taxLevel: "MUNICIPAL",
+      taxCode: "ISS",
+      ratePercent: "5",
+      regime: "1",
+      effectiveFrom: "2026-02-31",
+    });
+    assert.equal(created.status, 400);
+    assert.equal(created.body.error.reason, "date_required");
+    const list = await request(baseUrl, "/api/v1/fiscal/configuration", "GET", headers(tenant, manager, "manager"));
+    assert.equal(list.body.data.taxRules.length, 0);
+  });
+});
+
 type Context = { baseUrl: string; tenant: Tenant; otherTenant: Tenant; manager: User; otherManager: User; viewer: User };
 async function withApi(callback: (context: Context) => Promise<void>): Promise<void> {
   process.env.LOG_LEVEL = "silent";

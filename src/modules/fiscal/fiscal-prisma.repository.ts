@@ -31,6 +31,20 @@ export class PrismaFiscalRepository implements FiscalRepository {
     };
   }
 
+  async listGroup(tenantId: string, groupId: string): Promise<Pick<FiscalConfiguration, "taxRules" | "issuerSettings">> {
+    const [taxRules, issuerSettings] = await Promise.all([
+      this.tx.fiscalTaxRule.findMany({
+        where: { tenant_id: tenantId, economic_group_id: groupId, scope_type: "GROUP" },
+        orderBy: { created_at: "asc" },
+      }),
+      this.tx.tenantFiscalSetting.findMany({
+        where: { tenant_id: tenantId, economic_group_id: groupId, scope_type: "GROUP" },
+        orderBy: { created_at: "asc" },
+      }),
+    ]);
+    return { taxRules: taxRules.map(mapTaxRule), issuerSettings: issuerSettings.map(mapSetting) };
+  }
+
   async createServiceClassification(input: CreateServiceClassificationInput): Promise<FiscalServiceClassification> {
     const row = await this.tx.fiscalServiceClassification.create({
       data: {
@@ -54,7 +68,7 @@ export class PrismaFiscalRepository implements FiscalRepository {
   }
 
   async createTaxRule(input: CreateTaxRuleInput): Promise<FiscalTaxRule> {
-    await this.assertPrevious("rule", input.tenantId, input.supersedesRuleId);
+    await this.assertPrevious("rule", input.tenantId, input.supersedesRuleId, input.scopeType, input.economicGroupId, input.yardId);
     await this.assertGroupMembership(input.tenantId, input.economicGroupId);
     try {
       const row = await this.tx.fiscalTaxRule.create({
@@ -83,7 +97,7 @@ export class PrismaFiscalRepository implements FiscalRepository {
   }
 
   async createIssuerSetting(input: CreateIssuerSettingInput): Promise<TenantFiscalSetting> {
-    await this.assertPrevious("setting", input.tenantId, input.supersedesSettingId);
+    await this.assertPrevious("setting", input.tenantId, input.supersedesSettingId, input.scopeType, input.economicGroupId);
     await this.assertGroupMembership(input.tenantId, input.economicGroupId);
     const row = await this.tx.tenantFiscalSetting.create({
       data: {
@@ -103,12 +117,32 @@ export class PrismaFiscalRepository implements FiscalRepository {
     return mapSetting(row);
   }
 
-  private async assertPrevious(kind: "rule" | "setting", tenantId: string, id?: string): Promise<void> {
+  private async assertPrevious(
+    kind: "rule" | "setting",
+    tenantId: string,
+    id: string | undefined,
+    scopeType: string,
+    groupId?: string,
+    yardId?: string,
+  ): Promise<void> {
     if (!id) return;
     const found = kind === "rule"
-      ? await this.tx.fiscalTaxRule.findFirst({ where: { tenant_id: tenantId, id }, select: { id: true } })
-      : await this.tx.tenantFiscalSetting.findFirst({ where: { tenant_id: tenantId, id }, select: { id: true } });
+      ? await this.tx.fiscalTaxRule.findFirst({
+          where: { tenant_id: tenantId, id },
+          select: { id: true, scope_type: true, economic_group_id: true, yard_id: true },
+        })
+      : await this.tx.tenantFiscalSetting.findFirst({
+          where: { tenant_id: tenantId, id },
+          select: { id: true, scope_type: true, economic_group_id: true },
+        });
     if (!found) throw new FiscalError(404, "FISCAL_VERSION_NOT_FOUND", "not_found", "Previous fiscal version was not found.");
+    if (
+      found.scope_type !== scopeType ||
+      found.economic_group_id !== (groupId ?? null) ||
+      (kind === "rule" && "yard_id" in found && found.yard_id !== (yardId ?? null))
+    ) {
+      throw new FiscalError(409, "FISCAL_VERSION_SCOPE_MISMATCH", "version_scope_mismatch", "Previous fiscal version belongs to another scope.");
+    }
   }
 
   private async assertGroupMembership(tenantId: string, groupId?: string): Promise<void> {
@@ -123,10 +157,85 @@ export class PrismaFiscalRepository implements FiscalRepository {
 
 export class RlsPrismaFiscalRepository implements FiscalRepository {
   constructor(private readonly prisma: PrismaClient) {}
-  list(tenantId: string) { return withTenantRls(this.prisma, tenantId, (tx) => new PrismaFiscalRepository(tx).list(tenantId)); }
+
+  async list(tenantId: string): Promise<FiscalConfiguration> {
+    const local = await withTenantRls(this.prisma, tenantId, (tx) => new PrismaFiscalRepository(tx).list(tenantId));
+    const groupId = await this.activeGroupId(tenantId);
+    const localOnly: FiscalConfiguration = {
+      serviceClassifications: local.serviceClassifications,
+      taxRules: local.taxRules.filter((rule) => rule.scopeType !== "GROUP"),
+      issuerSettings: local.issuerSettings.filter((setting) => setting.scopeType !== "GROUP"),
+    };
+    if (!groupId) return localOnly;
+    const source = await this.prisma.economicGroupFiscalSource.findUnique({
+      where: { group_id: groupId },
+      select: { source_tenant_id: true, group: { select: { deleted_at: true } } },
+    });
+    if (!source) return localOnly;
+    if (source.group.deleted_at !== null) {
+      throw new FiscalError(409, "FISCAL_GROUP_SOURCE_INVALID", "invalid_group_source", "Fiscal group source is invalid.");
+    }
+    await this.assertActiveMembership(source.source_tenant_id, groupId);
+    const inherited = await withTenantRls(this.prisma, source.source_tenant_id, (tx) =>
+      new PrismaFiscalRepository(tx).listGroup(source.source_tenant_id, groupId));
+    return {
+      serviceClassifications: localOnly.serviceClassifications,
+      taxRules: uniqueById([...localOnly.taxRules, ...inherited.taxRules]),
+      issuerSettings: uniqueById([...localOnly.issuerSettings, ...inherited.issuerSettings]),
+    };
+  }
+
   createServiceClassification(input: CreateServiceClassificationInput) { return withTenantRls(this.prisma, input.tenantId, (tx) => new PrismaFiscalRepository(tx).createServiceClassification(input)); }
-  createTaxRule(input: CreateTaxRuleInput) { return withTenantRls(this.prisma, input.tenantId, (tx) => new PrismaFiscalRepository(tx).createTaxRule(input)); }
-  createIssuerSetting(input: CreateIssuerSettingInput) { return withTenantRls(this.prisma, input.tenantId, (tx) => new PrismaFiscalRepository(tx).createIssuerSetting(input)); }
+
+  async createTaxRule(input: CreateTaxRuleInput): Promise<FiscalTaxRule> {
+    const tenantId = input.scopeType === "GROUP"
+      ? await this.resolveOrCreateGroupSource(input.tenantId, input.economicGroupId!, input.createdBy)
+      : input.tenantId;
+    return withTenantRls(this.prisma, tenantId, (tx) => new PrismaFiscalRepository(tx).createTaxRule({ ...input, tenantId }));
+  }
+
+  async createIssuerSetting(input: CreateIssuerSettingInput): Promise<TenantFiscalSetting> {
+    const tenantId = input.scopeType === "GROUP"
+      ? await this.resolveOrCreateGroupSource(input.tenantId, input.economicGroupId!, input.createdBy)
+      : input.tenantId;
+    return withTenantRls(this.prisma, tenantId, (tx) => new PrismaFiscalRepository(tx).createIssuerSetting({ ...input, tenantId }));
+  }
+
+  private async activeGroupId(tenantId: string): Promise<string | undefined> {
+    const now = new Date();
+    const memberships = await withTenantRls(this.prisma, tenantId, (tx) => tx.economicGroupMember.findMany({
+      where: { tenant_id: tenantId, valid_from: { lte: now }, OR: [{ valid_to: null }, { valid_to: { gt: now } }] },
+      select: { group_id: true },
+      take: 2,
+    }));
+    if (memberships.length > 1) {
+      throw new FiscalError(409, "FISCAL_GROUP_AMBIGUOUS", "ambiguous_group_membership", "Economic group membership is ambiguous.");
+    }
+    return memberships[0]?.group_id;
+  }
+
+  private async assertActiveMembership(tenantId: string, groupId: string): Promise<void> {
+    const active = await this.activeGroupId(tenantId);
+    if (active !== groupId) {
+      throw new FiscalError(409, "FISCAL_GROUP_SOURCE_INVALID", "invalid_group_source", "Fiscal group source is invalid.");
+    }
+  }
+
+  private async resolveOrCreateGroupSource(tenantId: string, groupId: string, createdBy: string): Promise<string> {
+    const active = await this.activeGroupId(tenantId);
+    const group = await this.prisma.economicGroup.findFirst({ where: { id: groupId, deleted_at: null }, select: { id: true } });
+    if (active !== groupId || !group) {
+      throw new FiscalError(404, "FISCAL_GROUP_NOT_FOUND", "not_found", "Economic group was not found.");
+    }
+    const source = await this.prisma.economicGroupFiscalSource.upsert({
+      where: { group_id: groupId },
+      update: {},
+      create: { group_id: groupId, source_tenant_id: tenantId, created_by: createdBy },
+      select: { source_tenant_id: true },
+    });
+    await this.assertActiveMembership(source.source_tenant_id, groupId);
+    return source.source_tenant_id;
+  }
 }
 
 export async function createPrismaFiscalRepository(): Promise<RlsPrismaFiscalRepository> {
@@ -164,4 +273,8 @@ function issuerScope(value: string): TenantFiscalSetting["scopeType"] {
 function translateConstraint(error: unknown): unknown {
   if (typeof error === "object" && error !== null && "code" in error && (error as { code?: unknown }).code === "P2003") return new FiscalError(404, "FISCAL_SCOPE_NOT_FOUND", "not_found", "Fiscal scope was not found.");
   return error;
+}
+
+function uniqueById<T extends { readonly id: string }>(items: readonly T[]): T[] {
+  return [...new Map(items.map((item) => [item.id, item])).values()];
 }

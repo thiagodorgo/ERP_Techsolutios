@@ -11,11 +11,24 @@ import { CENSORED_TENANT_TABLES } from "../src/modules/subscription-billing/mete
 import { createEphemeralRole } from "./helpers/auth-identity-fixture.js";
 
 const MIGRATION = "20261203020000_add_fiscal_configuration";
+const GROUP_SOURCE_MIGRATION = "20261203210000_add_economic_group_fiscal_source";
 const connectionString = process.env.DATABASE_URL;
 let prismaPromise: Promise<PrismaClient> | undefined;
 function getPrisma(): Promise<PrismaClient> {
   return (prismaPromise ??= import("../src/database/prisma.js").then(({ prisma }) => prisma as PrismaClient));
 }
+
+test(`${GROUP_SOURCE_MIGRATION}: fonte fiscal do grupo é global, canônica e sem payload fiscal`, () => {
+  const sql = readFileSync(
+    new URL(`../prisma/migrations/${GROUP_SOURCE_MIGRATION}/migration.sql`, import.meta.url),
+    "utf8",
+  );
+  assert.match(sql, /CREATE TABLE "economic_group_fiscal_sources"/);
+  assert.match(sql, /PRIMARY KEY \("group_id"\)/);
+  assert.match(sql, /FOREIGN KEY \("source_tenant_id"\) REFERENCES "tenants"\("id"\)/);
+  assert.doesNotMatch(sql, /ENABLE ROW LEVEL SECURITY/);
+  assert.doesNotMatch(sql, /issuer_tax_id|municipal_registration|special_tax_regime/);
+});
 
 if (!connectionString) {
   test(`${MIGRATION}: drill exige DATABASE_URL`, { skip: "O drill roda no job backend-postgres." });

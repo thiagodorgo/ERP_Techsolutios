@@ -20,16 +20,32 @@ export interface FiscalRepository {
   reset?(): void;
 }
 
+export type FiscalGroupMembership = {
+  readonly tenantId: string;
+  readonly groupId: string;
+};
+
 export class InMemoryFiscalRepository implements FiscalRepository {
   private readonly services: FiscalServiceClassification[] = [];
   private readonly taxRules: FiscalTaxRule[] = [];
   private readonly issuerSettings: TenantFiscalSetting[] = [];
+  private readonly groupSources = new Map<string, string>();
+
+  constructor(private readonly groupMemberships: readonly FiscalGroupMembership[] = []) {}
 
   async list(tenantId: string): Promise<FiscalConfiguration> {
+    const groupId = this.groupMemberships.find((membership) => membership.tenantId === tenantId)?.groupId;
+    const sourceTenantId = groupId ? this.groupSources.get(groupId) : undefined;
     return {
       serviceClassifications: this.services.filter((item) => item.tenantId === tenantId),
-      taxRules: this.taxRules.filter((item) => item.tenantId === tenantId),
-      issuerSettings: this.issuerSettings.filter((item) => item.tenantId === tenantId),
+      taxRules: uniqueById(this.taxRules.filter((item) =>
+        (item.tenantId === tenantId && item.scopeType !== "GROUP") ||
+        (sourceTenantId !== undefined && item.tenantId === sourceTenantId && item.scopeType === "GROUP" && item.economicGroupId === groupId),
+      )),
+      issuerSettings: uniqueById(this.issuerSettings.filter((item) =>
+        (item.tenantId === tenantId && item.scopeType === "TENANT") ||
+        (sourceTenantId !== undefined && item.tenantId === sourceTenantId && item.scopeType === "GROUP" && item.economicGroupId === groupId),
+      )),
     };
   }
 
@@ -40,15 +56,17 @@ export class InMemoryFiscalRepository implements FiscalRepository {
   }
 
   async createTaxRule(input: CreateTaxRuleInput): Promise<FiscalTaxRule> {
-    if (input.supersedesRuleId) this.assertPrevious(this.taxRules, input.tenantId, input.supersedesRuleId, "tax rule");
-    const record: FiscalTaxRule = { ...input, id: randomUUID(), status: "DRAFT", createdAt: new Date() };
+    const tenantId = input.scopeType === "GROUP" ? this.resolveGroupSource(input.economicGroupId!, input.tenantId) : input.tenantId;
+    if (input.supersedesRuleId) this.assertPrevious(this.taxRules, tenantId, input.supersedesRuleId, "tax rule");
+    const record: FiscalTaxRule = { ...input, tenantId, id: randomUUID(), status: "DRAFT", createdAt: new Date() };
     this.taxRules.push(record);
     return record;
   }
 
   async createIssuerSetting(input: CreateIssuerSettingInput): Promise<TenantFiscalSetting> {
-    if (input.supersedesSettingId) this.assertPrevious(this.issuerSettings, input.tenantId, input.supersedesSettingId, "issuer setting");
-    const record: TenantFiscalSetting = { ...input, id: randomUUID(), status: "DRAFT", createdAt: new Date() };
+    const tenantId = input.scopeType === "GROUP" ? this.resolveGroupSource(input.economicGroupId!, input.tenantId) : input.tenantId;
+    if (input.supersedesSettingId) this.assertPrevious(this.issuerSettings, tenantId, input.supersedesSettingId, "issuer setting");
+    const record: TenantFiscalSetting = { ...input, tenantId, id: randomUUID(), status: "DRAFT", createdAt: new Date() };
     this.issuerSettings.push(record);
     return record;
   }
@@ -57,6 +75,17 @@ export class InMemoryFiscalRepository implements FiscalRepository {
     this.services.length = 0;
     this.taxRules.length = 0;
     this.issuerSettings.length = 0;
+    this.groupSources.clear();
+  }
+
+  private resolveGroupSource(groupId: string, tenantId: string): string {
+    const membership = this.groupMemberships.some((item) => item.groupId === groupId && item.tenantId === tenantId);
+    if (this.groupMemberships.length > 0 && !membership) {
+      throw new FiscalError(404, "FISCAL_GROUP_NOT_FOUND", "not_found", "Economic group was not found.");
+    }
+    const source = this.groupSources.get(groupId) ?? tenantId;
+    this.groupSources.set(groupId, source);
+    return source;
   }
 
   private assertPrevious(records: readonly { tenantId: string; id: string }[], tenantId: string, id: string, label: string): void {
@@ -64,4 +93,8 @@ export class InMemoryFiscalRepository implements FiscalRepository {
       throw new FiscalError(404, "FISCAL_VERSION_NOT_FOUND", "not_found", `Previous ${label} was not found.`);
     }
   }
+}
+
+function uniqueById<T extends { readonly id: string }>(items: readonly T[]): T[] {
+  return [...new Map(items.map((item) => [item.id, item])).values()];
 }

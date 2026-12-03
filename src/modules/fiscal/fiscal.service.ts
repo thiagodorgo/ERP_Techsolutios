@@ -1,9 +1,13 @@
 import { env } from "../../config/env.js";
+import { withTenantRls } from "../../database/rls.js";
+import type { PrismaClient } from "@prisma/client";
+import { canAccessScopedResource, resolveActorAccessScope } from "../core-saas/access-scope/user-access-scope.js";
+import { RlsUserAccessScopeRepository } from "../core-saas/repositories/user-access-scope.repository.js";
 import { PrismaGroupManagerMarksReader } from "../group-panel/group-panel.prisma.js";
-import { FiscalError, type FiscalActor, type FiscalTaxRule } from "./fiscal.types.js";
+import { FiscalError, type FiscalActor, type FiscalTaxRule, type TenantFiscalSetting } from "./fiscal.types.js";
 import { InMemoryFiscalRepository, type FiscalRepository } from "./fiscal.repository.js";
 import { RlsPrismaFiscalRepository } from "./fiscal-prisma.repository.js";
-import { parseIssuerSetting, parseServiceClassification, parseTaxRule } from "./fiscal.validators.js";
+import { isIsoCalendarDate, parseIssuerSetting, parseServiceClassification, parseTaxRule } from "./fiscal.validators.js";
 
 type Raw = Record<string, unknown>;
 
@@ -17,10 +21,57 @@ export class DenyFiscalGroupAuthorizer implements FiscalGroupAuthorizer {
   }
 }
 
+export interface FiscalYardAuthorizer {
+  assertAccess(actor: FiscalActor, yardId: string): Promise<void>;
+}
+
+export class DenyFiscalYardAuthorizer implements FiscalYardAuthorizer {
+  async assertAccess(): Promise<void> {
+    throw new FiscalError(403, "FORBIDDEN", "yard_scope_forbidden", "The actor cannot change fiscal configuration for this yard.");
+  }
+}
+
+export class PrismaFiscalYardAuthorizer implements FiscalYardAuthorizer {
+  constructor(
+    private readonly prisma: PrismaClient,
+    private readonly scopes = new RlsUserAccessScopeRepository(prisma),
+    private readonly marks = new PrismaGroupManagerMarksReader(prisma),
+  ) {}
+
+  async assertAccess(actor: FiscalActor, yardId: string): Promise<void> {
+    const scope = await resolveActorAccessScope(this.scopes, actor);
+    if (canAccessScopedResource(scope, { yardId })) return;
+    if (!actor.email || actor.authType === undefined || actor.authType === "legacy_headers") {
+      return new DenyFiscalYardAuthorizer().assertAccess();
+    }
+    const managerMarks = await this.marks.listMarksForActor(actor as import("../auth/types/auth.types.js").AuthenticatedActor);
+    const managedGroupIds = managerMarks.filter((mark) => mark.revokedAt === null).map((mark) => mark.groupId);
+    if (managedGroupIds.length === 0) return new DenyFiscalYardAuthorizer().assertAccess();
+    const now = new Date();
+    const allowed = await withTenantRls(this.prisma, actor.tenantId, async (tx) => {
+      const [yard, membership] = await Promise.all([
+        tx.yard.findFirst({ where: { tenant_id: actor.tenantId, id: yardId }, select: { id: true } }),
+        tx.economicGroupMember.findFirst({
+          where: {
+            tenant_id: actor.tenantId,
+            group_id: { in: managedGroupIds },
+            valid_from: { lte: now },
+            OR: [{ valid_to: null }, { valid_to: { gt: now } }],
+          },
+          select: { id: true },
+        }),
+      ]);
+      return yard !== null && membership !== null;
+    });
+    if (!allowed) return new DenyFiscalYardAuthorizer().assertAccess();
+  }
+}
+
 export class FiscalService {
   constructor(
     private readonly repository: FiscalRepository,
     private readonly groupAuthorizer: FiscalGroupAuthorizer = new DenyFiscalGroupAuthorizer(),
+    private readonly yardAuthorizer: FiscalYardAuthorizer = new DenyFiscalYardAuthorizer(),
   ) {}
 
   list(actor: FiscalActor) {
@@ -38,6 +89,7 @@ export class FiscalService {
   async createTaxRule(actor: FiscalActor, body: Raw) {
     const parsed = parseTaxRule(body);
     if (parsed.scopeType === "GROUP") await this.groupAuthorizer.assertManager(actor, parsed.economicGroupId!);
+    if (parsed.scopeType === "YARD") await this.yardAuthorizer.assertAccess(actor, parsed.yardId!);
     return this.repository.createTaxRule({ tenantId: actor.tenantId, createdBy: actor.userId, ...parsed });
   }
 
@@ -45,6 +97,15 @@ export class FiscalService {
     const parsed = parseIssuerSetting(body);
     if (parsed.scopeType === "GROUP") await this.groupAuthorizer.assertManager(actor, parsed.economicGroupId!);
     return this.repository.createIssuerSetting({ tenantId: actor.tenantId, createdBy: actor.userId, ...parsed });
+  }
+
+  async resolveIssuerSetting(actor: FiscalActor): Promise<TenantFiscalSetting> {
+    const configuration = await this.list(actor);
+    const group = configuration.issuerSettings.filter((setting) => setting.scopeType === "GROUP");
+    if (group.length > 0) return singleCurrentIssuerSetting(group);
+    const local = configuration.issuerSettings.filter((setting) => setting.scopeType === "TENANT");
+    if (local.length > 0) return singleCurrentIssuerSetting(local);
+    throw new FiscalError(422, "FISCAL_SETTING_PENDING", "issuer_setting_required", "An issuer setting is required.");
   }
 }
 
@@ -58,13 +119,22 @@ export function calculateIssCents(
   if (rule.status !== "ACTIVE" || !rule.approvedBy || !rule.approvedAt) {
     throw new FiscalError(422, "FISCAL_RULE_PENDING", "approved_rule_required", "An approved fiscal rule is required.");
   }
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(businessDate) || (rule.effectiveFrom && rule.effectiveFrom > businessDate) || (rule.effectiveTo && rule.effectiveTo <= businessDate)) {
+  if (!isIsoCalendarDate(businessDate) || (rule.effectiveFrom && rule.effectiveFrom > businessDate) || (rule.effectiveTo && rule.effectiveTo <= businessDate)) {
     throw new FiscalError(422, "FISCAL_RULE_PENDING", "effective_rule_required", "An effective fiscal rule is required.");
   }
   if (rule.regime === "3") return 0n;
   const rateMillionths = decimalToMillionths(rule.ratePercent);
   const denominator = 100_000_000n;
   return (baseAmountCents * rateMillionths + denominator / 2n) / denominator;
+}
+
+function singleCurrentIssuerSetting(settings: readonly TenantFiscalSetting[]): TenantFiscalSetting {
+  const supersededIds = new Set(settings.flatMap((setting) => setting.supersedesSettingId ? [setting.supersedesSettingId] : []));
+  const current = settings.filter((setting) => !supersededIds.has(setting.id));
+  if (current.length !== 1) {
+    throw new FiscalError(409, "FISCAL_CONFIGURATION_AMBIGUOUS", "ambiguous_issuer_setting", "Issuer configuration is ambiguous.");
+  }
+  return current[0]!;
 }
 
 function decimalToMillionths(value: string): bigint {
@@ -98,7 +168,7 @@ export async function createDefaultFiscalService(): Promise<FiscalService> {
         }
       },
     };
-    return new FiscalService(new RlsPrismaFiscalRepository(prisma), authorizer);
+    return new FiscalService(new RlsPrismaFiscalRepository(prisma), authorizer, new PrismaFiscalYardAuthorizer(prisma));
   });
   return prismaService;
 }

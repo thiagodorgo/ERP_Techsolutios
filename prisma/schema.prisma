@@ -183,6 +183,7 @@ model Tenant {
   fiscal_service_classifications FiscalServiceClassification[]
   fiscal_tax_rules               FiscalTaxRule[]
   tenant_fiscal_settings         TenantFiscalSetting[]
+  fiscal_group_sources           EconomicGroupFiscalSource[] @relation("FiscalGroupSourceTenant")
   // B-LEG-M12-01 — relacao reversa exigida pelo Prisma para o catalogo geografico (cidades atendidas por organizacao).
   geographic_codes                GeographicCode[]
   @@map("tenants")
@@ -5522,8 +5523,23 @@ model EconomicGroup {
   members EconomicGroupMember[]
   fiscal_tax_rules FiscalTaxRule[]
   fiscal_settings  TenantFiscalSetting[]
+  fiscal_source    EconomicGroupFiscalSource?
 
   @@map("economic_groups")
+}
+
+// B-LEG-M07-01/A03 — endereço canônico GLOBAL da configuração fiscal de grupo.
+// Guarda somente ids de roteamento; a configuração continua tenant-scoped e sob FORCE RLS.
+model EconomicGroupFiscalSource {
+  group_id         String        @id @db.Uuid
+  source_tenant_id String        @db.Uuid
+  created_by       String?       @db.Uuid
+  created_at       DateTime      @default(now()) @db.Timestamptz(6)
+  group            EconomicGroup @relation(fields: [group_id], references: [id], onDelete: Restrict, map: "economic_group_fiscal_sources_group_id_fkey")
+  source_tenant    Tenant        @relation("FiscalGroupSourceTenant", fields: [source_tenant_id], references: [id], onDelete: Restrict, map: "economic_group_fiscal_sources_source_tenant_id_fkey")
+
+  @@index([source_tenant_id], map: "economic_group_fiscal_sources_source_tenant_id_idx")
+  @@map("economic_group_fiscal_sources")
 }
 
 // B-GRUPO-GESTOR (FM) — marca global de uma identidade como gestora do grupo. A linha pertence

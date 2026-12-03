@@ -107,8 +107,14 @@ function optionalUuid(value: unknown, field: string): string | undefined {
 
 function optionalDate(value: unknown, field: string): string | undefined {
   if (value === undefined || value === null || value === "") return undefined;
-  if (typeof value !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(value) || Number.isNaN(Date.parse(`${value}T00:00:00Z`))) invalid(field, "date_required");
+  if (typeof value !== "string" || !isIsoCalendarDate(value)) invalid(field, "date_required");
   return value;
+}
+
+export function isIsoCalendarDate(value: string): boolean {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
+  const parsed = new Date(`${value}T00:00:00.000Z`);
+  return !Number.isNaN(parsed.getTime()) && parsed.toISOString().slice(0, 10) === value;
 }
 
 function validateDateRange(from?: string, to?: string): void {
