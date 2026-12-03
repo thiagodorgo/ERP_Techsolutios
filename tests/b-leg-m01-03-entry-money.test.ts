@@ -229,3 +229,62 @@ for (const scenario of entryCorrectionSweepCases) {
     );
   });
 }
+
+// A-01 — ida e volta: 01/01 → 06/01 (tudo estornado) → 01/01 de novo. As datas voltam a ser devidas e a DAILY
+// zerada NÃO pode cobri-las: o horizonte reaberto ganha linhas novas monotônicas, uma cobrança por período.
+test("B-LEG-M01-03 (A-01): entrada corrigida para depois e de volta para a data original cobra cada período uma vez", async () => {
+  resetImpoundRuntimeForTests();
+  resetChargeRuntimeForTests();
+  const tenantId = randomUUID();
+  const profileId = randomUUID();
+  const impoundRepo = getMemoryImpoundRepositoryForTests();
+  const chargeRepo = getMemoryChargeRepositoryForTests();
+  chargeRepo.setProfileForTests(tenantId, profileId, { scope: "YARD", model: "ROLLING_24H", cap: "UNLIMITED", dailyServiceCatalogId: "svc-daily" });
+
+  const t0 = new Date("2026-01-01T03:00:00.000Z");
+  const process = await impoundRepo.openFromRemovalAtomic({
+    tenantId, serviceOrderId: randomUUID(), profileId, originAuthority: "Autoridade de teste", unidentifiedReason: "Aguardando vistoria", completedAt: t0, actorId: undefined,
+  });
+  await impoundRepo.applyTransition({
+    tenantId,
+    processId: process.id,
+    expectedFrom: "IN_REMOVAL",
+    to: "RECEPTION",
+    setEnteredAt: true,
+    setFrozenAt: false,
+    event: { type: "STATUS_CHANGE", payload: { from: "IN_REMOVAL", to: "RECEPTION", reason: null }, occurredAt: t0, actorId: undefined },
+  });
+  chargeRepo.setTimezoneForTests(tenantId, process.id, SP);
+  await seedDailyTariff(tenantId, "svc-daily", 10);
+
+  const chargeService = createChargeServiceWithResolver(fixedResolver(10));
+  const asOf = new Date("2026-01-06T03:00:00.000Z");
+  await chargeService.accrueProcess(tenantId, process.id, asOf, undefined);
+
+  const impoundService = createMemoryImpoundService();
+  const requesterId = randomUUID();
+  const approverId = randomUUID();
+  const requester: ImpoundActorContext = { tenantId, userId: requesterId, roles: ["manager"], permissions: ["impound:read", "impound:update", "impound:correct_entry_date"] };
+  const approver: ImpoundActorContext = { tenantId, userId: approverId, roles: ["manager"], permissions: ["late_entry:grant"] };
+  await impoundService.grantLateEntry(approver, { requester_user_id: requesterId, reason: "Documento recebido após conferência" });
+  await impoundService.update(requester, process.id, { entered_at: "2026-01-06", entry_date_reason: "Correção documental" });
+  let statement = await chargeService.getStatement(chargeActor(tenantId), process.id, asOf);
+  assert.equal(statement.total, "0.00", "com a entrada em 06/01 nada é devido em 06/01");
+
+  await impoundService.grantLateEntry(approver, { requester_user_id: requesterId, reason: "Segunda conferência documental" });
+  await impoundService.update(requester, process.id, { entered_at: "2026-01-01", entry_date_reason: "Retificação da correção" });
+
+  const sweep = await chargeService.accrueProcess(tenantId, process.id, asOf, undefined);
+  assert.equal(sweep.errors, 0);
+  statement = await chargeService.getStatement(chargeActor(tenantId), process.id, asOf);
+  assert.equal(statement.total, "50.00", "as cinco datas voltam a ser devidas exatamente uma vez");
+  const lines = await chargeRepo.listCharges({ tenantId, processId: process.id });
+  assert.deepEqual(
+    lines.filter((line) => line.kind === "DAILY" && dailyNetCents(line.id, lines) > 0).map((line) => line.refDate).sort(),
+    ["2026-01-01", "2026-01-02", "2026-01-03", "2026-01-04", "2026-01-05"],
+    "uma DAILY ativa por período do horizonte reaberto",
+  );
+  assert.equal(lines.filter((line) => line.kind === "DAILY" && dailyNetCents(line.id, lines) === 0).length, 5, "as cinco DAILY estornadas permanecem auditáveis com líquido zero");
+  const replay = await chargeService.accrueProcess(tenantId, process.id, asOf, undefined);
+  assert.equal(replay.accrued, 0, "replay não cria diária");
+});
