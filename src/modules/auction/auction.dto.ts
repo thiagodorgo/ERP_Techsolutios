@@ -93,6 +93,8 @@ export function toAuctionViewDto(view: AuctionView, canAppraise = false) {
       status: view.status,
       resalePending: view.resalePending,
       custodySeq: view.custodySeq ?? null,
+      financialInstitutionId: view.financialInstitutionId ?? null,
+      financialInstitutionName: view.financialInstitutionName ?? null,
       // Elegível quando ainda não esgotou o teto de rodadas (visão HINT p/ a UI; o backend é a autoridade).
       strikesRemaining: Math.max(view.maxAttempts - view.strikeCount, 0),
     },

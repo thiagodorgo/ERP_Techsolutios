@@ -103,6 +103,9 @@ export type ImpoundProcess = {
   readonly incidentReportNumber?: string;
   readonly legalBasis?: string;
   readonly serviceOrderId?: string;
+  // B-LEG-M12-07 — financeira do veículo financiado (vínculo ao processo; o NOME é resolvido na leitura).
+  readonly financialInstitutionId?: string;
+  readonly financialInstitutionName?: string;
   // Identidade do veículo (third_party_vehicle_identities) — interna: agrupa as passagens ("Ent." e o Histórico de
   // Custódias do dossiê). NUNCA sai em DTO (§allowlist).
   readonly identityId?: string;
@@ -155,6 +158,9 @@ export type CreateImpoundProcessInput = {
   readonly incidentReportNumber?: string;
   readonly legalBasis?: string;
   readonly serviceOrderId?: string;
+  // B-LEG-M12-07 — financeira escolhida no lançamento do veículo financiado (id + nome já resolvido pelo serviço).
+  readonly financialInstitutionId?: string;
+  readonly financialInstitutionName?: string;
   readonly createdBy?: string;
   readonly updatedBy?: string;
   // Evento de abertura (STATUS_CHANGE null→IN_REMOVAL) computado na MESMA tx do INSERT do processo.
@@ -176,6 +182,9 @@ export type UpdateImpoundProcessInput = {
   readonly authorityCaseNumber?: string | null;
   readonly incidentReportNumber?: string | null;
   readonly legalBasis?: string | null;
+  // B-LEG-M12-07 — vínculo da financeira (id + nome resolvido).
+  readonly financialInstitutionId?: string | null;
+  readonly financialInstitutionName?: string | null;
   readonly updatedBy?: string;
 };
 

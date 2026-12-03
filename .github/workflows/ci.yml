@@ -121,6 +121,9 @@ jobs:
           NODE_OPTIONS: --max-old-space-size=4096
         run: npm test
 
+      - name: Inventory write-path guard alone
+        run: timeout 900 node --max-old-space-size=4096 --test --import tsx tests/inventory-write-paths-guard.test.ts
+
       - name: Build
         run: npm run build
 
@@ -512,6 +515,9 @@ jobs:
           # B-LEG-M14-06 — área de espera: drill por prefixo da migração e isolamento A×B sob RLS real.
           SUITES="$SUITES tests/legacy-import-issues-migration-drill-db.test.ts"
           SUITES="$SUITES tests/legacy-import-issues-rls-db.test.ts"
+          # B-LEG-M12-07 — tabela, grants, RLS, unicidade atômica e FK tenant-first da financeira.
+          # A metade PostgreSQL auto-pula sem DATABASE_URL; aqui o guard de zero pulos torna a prova obrigatória.
+          SUITES="$SUITES tests/financial-institutions-migration-drill-db.test.ts"
           # B-LEG-M11-03 — catálogo fixo de acesso legado e grants persistentes.
           SUITES="$SUITES tests/b-leg-m11-03-migration-drill-db.test.ts"
           # B-LEG-M11-04 — recortes operacionais explícitos e persistentes.

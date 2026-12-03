@@ -39,6 +39,8 @@ export type ProcessNotification = {
   readonly channel?: NotificationChannel;
   readonly recipientRef?: string; // MINIMIZADO (§2.8: rótulo/máscara, NUNCA PII/endereço)
   readonly reason?: string;
+  // B-LEG-M12-07 — financeira do processo (preenchida na leitura da trilha de notificações).
+  readonly financialInstitutionName?: string;
   readonly createdBy?: string;
   readonly updatedBy?: string;
   readonly createdAt: Date;
