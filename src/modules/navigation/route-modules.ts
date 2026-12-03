@@ -71,6 +71,8 @@ export const READ_CORE_PREFIXES: readonly string[] = [
   "/tags",
   "/pois",
   "/operator-profiles",
+  "/geo",
+  "/geographic-codes",
   "/holidays",
 ];
 
@@ -116,6 +118,7 @@ export const ROUTE_MODULE_PREFIXES: Readonly<Record<string, readonly string[]>> 
   "tariffs": ["master_data"],
   "tags": ["master_data"],
   "vehicle-types": ["master_data"],
+  "geographic-codes": ["master_data"],
   "holidays": ["master_data"],
   "pois": ["master_data"],
   "operator-profiles": ["master_data"],

@@ -972,6 +972,26 @@ export const NAVIGATION_REGISTRY: readonly NavigationItem[] = [
     ],
   },
   {
+    id: "registry.cities",
+    label: "Cidades",
+    description: "Catálogo geográfico: municípios, UF e cidades atendidas.",
+    path: "/cadastros/cidades",
+    icon: "MapPin",
+    group: "tenant",
+    order: 546,
+    status: "implemented",
+    requiredPermissions: [],
+    requiredModules: ["master_data"],
+    tenantOnly: true,
+    relatedEndpoints: [
+      "GET /api/v1/geographic-codes",
+      "POST /api/v1/geographic-codes",
+      "GET /api/v1/geographic-codes/:codeId",
+      "PATCH /api/v1/geographic-codes/:codeId",
+      "GET /api/v1/geo/cep/:cep",
+    ],
+  },
+  {
     // B-LEG-M12-02 (M12 §"Feriados") — calendário de feriados (recorrência DD/MM + materialização
     // por ano). Tela nova com 3 opções é do Claude (D-DESIGN-SO-CLAUDE); aqui fica a chave de navegação
     // do backend, "backend-ready" até a tela entrar.

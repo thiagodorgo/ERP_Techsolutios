@@ -196,6 +196,8 @@
       "tariffs:read",
       "yard:read",
       "jurisdiction:read",
+      "geographic:read",
+      "geographic:manage",
       "impound:read",
       "charging:read",
       "service_quotes:read",
@@ -421,6 +423,7 @@
       "screen:registry.tariffs",
       "screen:registry.tags",
       "screen:registry.vehicleTypes",
+      "screen:registry.cities",
       "screen:registry.holidays",
       "screen:registry.pois",
       "screen:patios.dashboard",
@@ -504,6 +507,8 @@
       "tariffs:read",
       "yard:read",
       "jurisdiction:read",
+      "geographic:read",
+      "geographic:manage",
       "impound:read",
       "charging:read",
       "service_quotes:read",
@@ -728,6 +733,7 @@
       "screen:registry.tariffs",
       "screen:registry.tags",
       "screen:registry.vehicleTypes",
+      "screen:registry.cities",
       "screen:registry.holidays",
       "screen:registry.pois",
       "screen:patios.dashboard",
@@ -758,6 +764,7 @@
       "screen:operations.workOrderDetail"
     ],
     "manager": [
+      "geographic:read",
       "legacy_archive:read",
       "legacy_archive:read_financial",
       "legacy_archive:read_yard",
@@ -910,6 +917,7 @@
       "checklist_runs:reopen"
     ],
     "technician": [
+      "geographic:read",
       "dashboard:read",
       "reports:read",
       "os.read",
@@ -958,6 +966,7 @@
       "checklist_runs:acknowledge"
     ],
     "field_dispatcher": [
+      "geographic:read",
       "dashboard:read",
       "reports:read",
       "os.read",
@@ -1004,6 +1013,7 @@
       "notifications:create"
     ],
     "viewer": [
+      "geographic:read",
       "dashboard:read",
       "users.read",
       "os.read",
@@ -1130,6 +1140,8 @@
       "tariffs:read",
       "yard:read",
       "jurisdiction:read",
+      "geographic:read",
+      "geographic:manage",
       "impound:read",
       "charging:read",
       "service_quotes:read",
@@ -1355,6 +1367,7 @@
       "screen:registry.tariffs",
       "screen:registry.tags",
       "screen:registry.vehicleTypes",
+      "screen:registry.cities",
       "screen:registry.holidays",
       "screen:registry.pois",
       "screen:patios.dashboard",
@@ -1385,6 +1398,7 @@
       "screen:operations.workOrderDetail"
     ],
     "operator": [
+      "geographic:read",
       "legacy_archive:read",
       "legacy_archive:read_yard",
       "legacy_archive:read_media",
@@ -1460,6 +1474,7 @@
       "checklist_runs:complete"
     ],
     "finance": [
+      "geographic:read",
       "legacy_archive:read",
       "legacy_archive:read_financial",
       "legacy_archive:export",
@@ -1533,6 +1548,7 @@
       "cheques:update"
     ],
     "inventory": [
+      "geographic:read",
       "inventory.manage",
       "inventory.read",
       "inventory_items:read",
@@ -1552,6 +1568,7 @@
       "checklist_runs:read"
     ],
     "field_technician": [
+      "geographic:read",
       "dashboard:read",
       "reports:read",
       "os.read",
@@ -1605,6 +1622,7 @@
       "checklist_runs:acknowledge"
     ],
     "auditor": [
+      "geographic:read",
       "legacy_archive:read",
       "legacy_archive:read_financial",
       "legacy_archive:read_yard",
@@ -1674,6 +1692,7 @@
     "support": [
       "billing:read",
       "dashboard:read",
+      "geographic:read",
       "reports:read",
       "purchase_orders:read",
       "users.read",
@@ -1742,6 +1761,7 @@
       "screen:registry.tariffs",
       "screen:registry.tags",
       "screen:registry.vehicleTypes",
+      "screen:registry.cities",
       "screen:registry.holidays",
       "screen:registry.pois",
       "screen:patios.dashboard",
@@ -1842,6 +1862,7 @@
       "screen:registry.tariffs",
       "screen:registry.tags",
       "screen:registry.vehicleTypes",
+      "screen:registry.cities",
       "screen:registry.holidays",
       "screen:registry.pois",
       "screen:patios.dashboard",
@@ -1940,6 +1961,7 @@
       "screen:registry.tariffs",
       "screen:registry.tags",
       "screen:registry.vehicleTypes",
+      "screen:registry.cities",
       "screen:registry.holidays",
       "screen:registry.pois",
       "screen:patios.dashboard",
@@ -2041,6 +2063,7 @@
       "screen:registry.tariffs",
       "screen:registry.tags",
       "screen:registry.vehicleTypes",
+      "screen:registry.cities",
       "screen:registry.holidays",
       "screen:registry.pois",
       "screen:patios.dashboard",
@@ -2147,6 +2170,7 @@
       "screen:registry.tariffs",
       "screen:registry.tags",
       "screen:registry.vehicleTypes",
+      "screen:registry.cities",
       "screen:registry.holidays",
       "screen:registry.pois",
       "screen:patios.dashboard",
@@ -2292,6 +2316,7 @@
       "screen:registry.tariffs",
       "screen:registry.tags",
       "screen:registry.vehicleTypes",
+      "screen:registry.cities",
       "screen:registry.holidays",
       "screen:registry.pois",
       "screen:patios.dashboard",
@@ -2435,6 +2460,7 @@
       "screen:registry.tariffs",
       "screen:registry.tags",
       "screen:registry.vehicleTypes",
+      "screen:registry.cities",
       "screen:registry.holidays",
       "screen:registry.pois",
       "screen:patios.dashboard",
@@ -2540,6 +2566,7 @@
       "screen:registry.tariffs",
       "screen:registry.tags",
       "screen:registry.vehicleTypes",
+      "screen:registry.cities",
       "screen:registry.holidays",
       "screen:registry.pois",
       "screen:patios.dashboard",
