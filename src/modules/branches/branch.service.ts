@@ -16,8 +16,11 @@ import {
   parseLimit,
   parseName,
   parseOffset,
+  parseNullableUuid,
+  parseOptionalKind,
   parseOptionalSearch,
   parseOptionalStatus,
+  parseOptionalUuid,
   parseRequiredUuid,
 } from "./branch.validators.js";
 
@@ -31,6 +34,9 @@ export class BranchService {
       tenantId: actor.tenantId,
       status: parseOptionalStatus(query.status),
       search: parseOptionalSearch(query.search),
+      kind: parseOptionalKind(query.kind),
+      parentBranchId: parseOptionalUuid(query.parent_branch_id ?? query.parentBranchId, "parentBranchId"),
+      yardId: parseOptionalUuid(query.yard_id ?? query.yardId, "yardId"),
       limit: parseLimit(query.limit),
       offset: parseOffset(query.offset),
     };
@@ -38,11 +44,18 @@ export class BranchService {
   }
 
   async create(actor: BranchActorContext, body: RawRecord): Promise<Branch> {
+    const kind = parseOptionalKind(body.kind) ?? "FILIAL";
+    const parentBranchId = parseOptionalUuid(body.parent_branch_id ?? body.parentBranchId, "parentBranchId");
+    const yardId = parseOptionalUuid(body.yard_id ?? body.yardId, "yardId");
+    await this.validateRelationships(actor.tenantId, kind, parentBranchId, yardId);
     // Tenant vem SEMPRE do ator autenticado; tenant_id no body é ignorado.
     return this.repository.create({
       tenantId: actor.tenantId,
+      parentBranchId,
+      yardId,
       name: parseName(body.name),
       code: parseCode(body.code),
+      kind,
       status: parseOptionalStatus(body.status) ?? "active",
     });
   }
@@ -56,11 +69,32 @@ export class BranchService {
   }
 
   async update(actor: BranchActorContext, branchId: string, body: RawRecord): Promise<Branch> {
+    const parsedBranchId = parseRequiredUuid(branchId, "branchId");
+    const current = await this.repository.findById(actor.tenantId, parsedBranchId);
+    if (!current) {
+      throw new BranchError(404, "BRANCH_NOT_FOUND", "not_found", "Branch was not found.");
+    }
+    const kind = parseOptionalKind(body.kind) ?? current.kind;
+    let parentBranchId = parseNullableUuid(body.parent_branch_id ?? body.parentBranchId, "parentBranchId");
+    let yardId = parseNullableUuid(body.yard_id ?? body.yardId, "yardId");
+    if (kind !== "UOP" && current.kind === "UOP" && body.kind !== undefined) {
+      parentBranchId = null;
+      yardId = null;
+    }
+    await this.validateRelationships(
+      actor.tenantId,
+      kind,
+      parentBranchId === undefined ? current.parentBranchId : parentBranchId ?? undefined,
+      yardId === undefined ? current.yardId : yardId ?? undefined,
+    );
     const input: UpdateBranchInput = {
       tenantId: actor.tenantId,
-      branchId: parseRequiredUuid(branchId, "branchId"),
+      branchId: parsedBranchId,
       name: body.name === undefined ? undefined : parseName(body.name),
       code: body.code === undefined ? undefined : parseCode(body.code),
+      kind: body.kind === undefined ? undefined : kind,
+      parentBranchId,
+      yardId,
       // Soft-delete = status "inactive" (o model Branch não tem is_active).
       status: parseOptionalStatus(body.status),
     };
@@ -69,6 +103,38 @@ export class BranchService {
       throw new BranchError(404, "BRANCH_NOT_FOUND", "not_found", "Branch was not found.");
     }
     return updated;
+  }
+
+  private async validateRelationships(
+    tenantId: string,
+    kind: Branch["kind"],
+    parentBranchId: string | undefined,
+    yardId: string | undefined,
+  ): Promise<void> {
+    if (kind !== "UOP") {
+      if (yardId !== undefined) {
+        throw new BranchError(422, "BRANCH_RELATION_INVALID", "yard_only_for_uop", "Only UOP branches can reference a yard.");
+      }
+      if (kind === "SETOR" && parentBranchId === undefined) {
+        throw new BranchError(422, "BRANCH_RELATION_INVALID", "sector_parent_required", "SETOR requires a parent branch of kind FILIAL.");
+      }
+      if (parentBranchId !== undefined) {
+        const parent = await this.repository.findById(tenantId, parentBranchId);
+        if (kind !== "SETOR" || parent?.kind !== "FILIAL") {
+          throw new BranchError(422, "BRANCH_RELATION_INVALID", "invalid_parent", "A sector parent must be a branch of kind FILIAL.");
+        }
+      }
+      return;
+    }
+
+    if (!parentBranchId || !yardId) {
+      throw new BranchError(422, "BRANCH_RELATION_INVALID", "uop_scope_required", "UOP requires a sector and a yard.");
+    }
+    const parent = await this.repository.findById(tenantId, parentBranchId);
+    const yardBranchId = await this.repository.findYardBranchId(tenantId, yardId);
+    if (parent?.kind !== "SETOR" || yardBranchId === undefined || yardBranchId !== parent.parentBranchId) {
+      throw new BranchError(422, "BRANCH_RELATION_INVALID", "uop_scope_mismatch", "UOP sector and yard must belong to the same organization scope.");
+    }
   }
 }
 

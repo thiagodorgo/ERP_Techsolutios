@@ -26,7 +26,7 @@ export class BranchController {
       resourceId: item.id,
       outcome: "success",
       severity: "info",
-      metadata: { name: item.name, code: item.code, status: item.status },
+      metadata: { name: item.name, code: item.code, kind: item.kind, status: item.status },
     });
     return { status: 201, data: toBranchDto(item) };
   }
@@ -48,7 +48,7 @@ export class BranchController {
       resourceId: item.id,
       outcome: "success",
       severity: "info",
-      metadata: { name: item.name, code: item.code, status: item.status },
+      metadata: { name: item.name, code: item.code, kind: item.kind, status: item.status },
     });
     return { data: toBranchDto(item) };
   }
