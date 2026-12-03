@@ -77,11 +77,9 @@ export type CreateManualChargeInput = {
   readonly occurredAt: Date;
 };
 
-// Acumulação de UMA diária faltante (motor → repo). period_seq é a chave de idempotência.
-export type AccrueDailyChargeInput = {
+type AccrueDailyChargeBase = {
   readonly tenantId: string;
   readonly processId: string;
-  readonly periodSeq: number;
   readonly refDate: string; // "YYYY-MM-DD"
   readonly unitAmount: string; // canonical "0.00"
   readonly tariffId?: string;
@@ -89,6 +87,23 @@ export type AccrueDailyChargeInput = {
   readonly actorId?: string;
   readonly occurredAt: Date;
 };
+
+// Acumulação de UMA diária faltante (motor → repo). A-01: o ordinal LÓGICO do período devido (duePeriodSeq +
+// ocorrência daquela refDate no horizonte) é SEPARADO do ordinal FÍSICO do ledger (period_seq), que o repo aloca
+// sob o lock do processo (max+1). A cobertura é o líquido positivo por refDate — DAILY zerada por estorno não
+// cobre período. O ramo periodSeq é a via histórica de chamada DIRETA ao repo (ordinal físico = chave de
+// idempotência); o motor só usa o ramo duePeriodSeq.
+export type AccrueDailyChargeInput =
+  | (AccrueDailyChargeBase & {
+      readonly duePeriodSeq: number;
+      readonly refDateOccurrence: number;
+      readonly periodSeq?: undefined;
+    })
+  | (AccrueDailyChargeBase & {
+      readonly periodSeq: number;
+      readonly duePeriodSeq?: undefined;
+      readonly refDateOccurrence?: undefined;
+    });
 
 export type AccrueDailyChargeResult = {
   readonly created: boolean;

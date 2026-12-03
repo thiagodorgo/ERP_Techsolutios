@@ -3,8 +3,8 @@ import { createLogger } from "../../infra/logging/logger.js";
 import { env } from "../../config/env.js";
 import { getMemoryImpoundRepositoryForTests } from "../impound/impound.service.js";
 import { createMemoryResolveTariff, type TariffResolver } from "../tariffs/tariff-resolution.js";
-import { computeDuePeriods, localWallClock, summarizeAccrual, type AccrualParams } from "./charge.accrual.js";
-import { dailyNetCents, InMemoryChargeRepository, type ChargeRepository } from "./charge.repository.js";
+import { computeDuePeriods, localWallClock, summarizeAccrual, type AccrualParams, type DuePeriod } from "./charge.accrual.js";
+import { dailyCoverageByRefDate, dailyNetCents, InMemoryChargeRepository, type ChargeRepository } from "./charge.repository.js";
 import {
   ChargeError,
   type AccrualContext,
@@ -355,8 +355,8 @@ export class ChargeService {
   // B-LEG-M01-03 (conserto SEG-7-12-01 + A-01) — reconciliação das diárias quando a data de entrada é corrigida.
   // - Entrada para MAIS TARDE: estorna (append-only, ADJUSTMENT negativo) as DAILYs cujo ref_date cai ANTES da
   //   nova data de entrada (idempotente por valor: dailyNetCents == 0 ⇒ skip).
-  // - Entrada para MAIS CEDO: re-numera as DAILYs existentes (period_seq += delta) e acumula as diárias faltantes
-  //   do novo início do horizonte, mantendo a contiguidade 1..k e a idempotência do motor.
+  // - Entrada para MAIS CEDO: acumula as diárias faltantes do novo início do horizonte pela COBERTURA líquida por
+  //   refDate. Nenhum period_seq persistido é renumerado: a cadeia de custódia antiga não é reescrita.
   async reconcileDailyAccrual(tenantId: string, processId: string, actorId?: string, now: Date = new Date(), previousEnteredAt?: Date): Promise<number> {
     const ctx = await this.repository.loadAccrualContext(tenantId, processId);
     if (!ctx || !ctx.enteredAt) return 0;
@@ -385,9 +385,8 @@ export class ChargeService {
     return reconciled;
   }
 
-  // A-01 — correção da entrada para MAIS CEDO. As DAILYs já persistidas (cauda do horizonte antigo) sobem de
-  // period_seq e as diárias do novo início (1..delta) são acumuladas com a tarifa vigente em cada ref_date.
-  // Idempotente: só re-numera se a cauda ainda estiver na numeração antiga; a acumulação é idempotente por period_seq.
+  // A-01 — correção da entrada para MAIS CEDO. As diárias do novo início são acumuladas com a tarifa vigente em
+  // cada ref_date, e a idempotência é a COBERTURA líquida por refDate (não o period_seq histórico).
   private async accrueEarlierDailies(
     tenantId: string,
     processId: string,
@@ -402,21 +401,12 @@ export class ChargeService {
     const pad = (n: number): string => String(n).padStart(2, "0");
     const previousWall = localWallClock(previousEnteredAt, ctx.timezone);
     const previousEntryDate = `${previousWall.year}-${pad(previousWall.month)}-${pad(previousWall.day)}`;
-    const headPeriods = newPeriods.filter((period) => period.refDate < previousEntryDate);
+    const headPeriods = withRefDateOccurrence(newPeriods).filter(({ period }) => period.refDate < previousEntryDate);
     if (headPeriods.length === 0) return 0;
-    const delta = headPeriods.length;
-
-    const dailies = await this.repository.listCharges({ tenantId, processId });
-    const tailDailies = dailies.filter((line) => line.kind === "DAILY" && line.refDate !== undefined && line.refDate >= previousEntryDate);
-    const needsRenumber = tailDailies.some((line) => (line.periodSeq ?? 0) <= delta);
-    if (needsRenumber) {
-      await this.repository.shiftDailyPeriodSeqs(tenantId, processId, delta);
-    }
-
-    const existingRefDates = new Set(dailies.filter((line) => line.kind === "DAILY" && line.refDate !== undefined).map((line) => line.refDate));
+    const covered = dailyCoverageByRefDate(await this.repository.listCharges({ tenantId, processId }));
     let accrued = 0;
-    for (const period of headPeriods) {
-      if (existingRefDates.has(period.refDate)) continue;
+    for (const { period, occurrence } of headPeriods) {
+      if ((covered.get(period.refDate) ?? 0) >= occurrence) continue;
       if (!ctx.dailyServiceCatalogId) {
         logger.warn({ tenantId, processId, periodSeq: period.periodSeq, reason: "no_daily_service_catalog" }, "charging.reconcile-earlier-daily: fail-closed (sem serviço-diária)");
         break;
@@ -434,7 +424,8 @@ export class ChargeService {
       const result = await this.repository.accrueDailyCharge({
         tenantId,
         processId,
-        periodSeq: period.periodSeq,
+        duePeriodSeq: period.periodSeq,
+        refDateOccurrence: occurrence,
         refDate: period.refDate,
         unitAmount: toMoneyString(tariff.unitPrice),
         tariffId: tariff.id,
@@ -443,7 +434,7 @@ export class ChargeService {
         occurredAt: now,
       });
       if (result.created) accrued += 1;
-      existingRefDates.add(period.refDate);
+      covered.set(period.refDate, Math.max(covered.get(period.refDate) ?? 0, occurrence));
     }
     return accrued;
   }
@@ -458,11 +449,15 @@ export class ChargeService {
     const params: AccrualParams = { t0: ctx.enteredAt, asOf, timezone: ctx.timezone, model: ctx.model, cap: ctx.cap, suspensions: ctx.suspensions };
     const periods = computeDuePeriods(params);
     const maxExisting = await this.repository.maxDailyPeriodSeq(tenantId, processId);
+    // A-01 — a cobertura é o LÍQUIDO POSITIVO por refDate do horizonte vigente, não o maior period_seq histórico:
+    // uma DAILY estornada (líquido zero) deixa o período devido outra vez. Sem DAILY persistida (max=0) não há
+    // cobertura e a leitura do ledger é dispensável. A autoridade da idempotência segue no repo, sob a trava.
+    const covered = maxExisting === 0 ? new Map<string, number>() : dailyCoverageByRefDate(await this.repository.listCharges({ tenantId, processId }));
 
     let accrued = 0;
     let errors = 0;
-    for (const period of periods) {
-      if (period.periodSeq <= maxExisting) continue; // já acumulada (diárias são contíguas 1..k)
+    for (const { period, occurrence } of withRefDateOccurrence(periods)) {
+      if ((covered.get(period.refDate) ?? 0) >= occurrence) continue; // ocorrência já coberta por líquido positivo
       // FAIL-CLOSED (F7): sem serviço-diária configurado ⇒ NÃO cria diária de valor 0 em silêncio; PARA (mantém a
       // contiguidade do period_seq) e sinaliza. O próximo run tenta de novo quando a config existir.
       if (!ctx.dailyServiceCatalogId) {
@@ -490,7 +485,8 @@ export class ChargeService {
         const result = await this.repository.accrueDailyCharge({
           tenantId,
           processId,
-          periodSeq: period.periodSeq,
+          duePeriodSeq: period.periodSeq,
+          refDateOccurrence: occurrence,
           refDate: period.refDate,
           unitAmount: toMoneyString(tariff.unitPrice),
           tariffId: tariff.id,
@@ -499,6 +495,7 @@ export class ChargeService {
           occurredAt: now,
         });
         if (result.created) accrued += 1;
+        covered.set(period.refDate, Math.max(covered.get(period.refDate) ?? 0, occurrence));
       } catch (error) {
         if (error instanceof ChargeError && error.reason === "daily_not_due_under_lock") {
           errors += 1;
@@ -543,6 +540,17 @@ export class ChargeService {
 function sumMoney(values: readonly string[]): string {
   const cents = values.reduce((acc, value) => acc + Math.round(Number(value) * 100), 0);
   return toMoneyString(cents / 100);
+}
+
+// A-01 — identidade lógica do período devido = (refDate, ocorrência daquela refDate no horizonte). O ordinal
+// físico do ledger (period_seq) é alocado pelo repositório sob a trava; aqui só se nomeia o período devido.
+function withRefDateOccurrence(periods: readonly DuePeriod[]): Array<{ period: DuePeriod; occurrence: number }> {
+  const seen = new Map<string, number>();
+  return periods.map((period) => {
+    const occurrence = (seen.get(period.refDate) ?? 0) + 1;
+    seen.set(period.refDate, occurrence);
+    return { period, occurrence };
+  });
 }
 
 // ── runtime (env-gate memory×prisma), espelha impound/jurisdiction ──────────────────────────────────────────

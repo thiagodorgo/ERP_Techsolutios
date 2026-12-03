@@ -5,12 +5,13 @@ import { computeEventHash, genesisHash } from "../impound/impound.hashchain.js";
 import type { CanonicalValue, CustodyEventType } from "../impound/impound.types.js";
 import type { DailyCap, DailyModel, ProfileScope } from "../jurisdiction/jurisdiction.types.js";
 import { assertSettlementBeforeAuctionList } from "./charge.settlement-cutoff.js";
-import { summarizeAccrual, type AccrualSuspension } from "./charge.accrual.js";
+import { computeDuePeriods, summarizeAccrual, type AccrualSuspension } from "./charge.accrual.js";
 import { centsToMoney, moneyToCents, toMoneyString } from "./charge.validators.js";
 import {
   buildChargeEventPayload,
   buildSettlementEventPayload,
   chargeEventType,
+  dailyCoverageByRefDate,
   type ChargeRepository,
   type FinishRunInput,
   type StartRunInput,
@@ -223,56 +224,22 @@ export class PrismaChargeRepository implements ChargeRepository {
     return reversed;
   }
 
-  async shiftDailyPeriodSeqs(tenantId: string, processId: string, delta: number): Promise<number> {
-    const locked = await this.lockProcess(tenantId, processId);
-    if (!locked) {
-      throw new ChargeError(404, "CHARGE_PROCESS_NOT_FOUND", "process_not_found", "Custody process was not found.");
-    }
-    const shifted = await this.client.$executeRaw`
-      UPDATE process_charges
-      SET period_seq = period_seq + ${delta}
-      WHERE tenant_id = ${tenantId}::uuid AND process_id = ${processId}::uuid AND kind = 'DAILY'
-    `;
-    return shifted;
-  }
-
   async accrueDailyCharge(input: AccrueDailyChargeInput): Promise<AccrueDailyChargeResult> {
     const locked = await this.lockProcess(input.tenantId, input.processId);
     if (!locked) {
       throw new ChargeError(404, "CHARGE_PROCESS_NOT_FOUND", "process_not_found", "Custody process was not found.");
     }
-    // Idempotência: sob o lock do processo, re-checa a existência da diária (period_seq). O partial-unique
-    // process_charges_daily_idem_key é o backstop de DB (raw-only) — nunca é ALCANÇADO sob o lock (serializa os ticks).
-    const existing = await this.client.$queryRaw<Array<{ one: number }>>`
-      SELECT 1 AS one FROM process_charges
-      WHERE tenant_id = ${input.tenantId}::uuid AND process_id = ${input.processId}::uuid
-        AND kind = 'DAILY' AND period_seq = ${input.periodSeq}
-      LIMIT 1
-    `;
-    if (existing.length > 0) return { created: false };
-
-    const lockedCtx = await this.loadAccrualContext(input.tenantId, input.processId);
-    if (lockedCtx?.enteredAt) {
-      const lockedAsOf = lockedCtx.frozenAt ? new Date(Math.min(input.occurredAt.getTime(), lockedCtx.frozenAt.getTime())) : input.occurredAt;
-      const lockedDueCount = summarizeAccrual({
-        t0: lockedCtx.enteredAt,
-        asOf: lockedAsOf,
-        timezone: lockedCtx.timezone,
-        model: lockedCtx.model,
-        cap: lockedCtx.cap,
-        suspensions: lockedCtx.suspensions,
-      }).nAccrue;
-      if (input.periodSeq > lockedDueCount) {
-        throw new ChargeError(409, "CHARGE_CONFLICT", "daily_not_due_under_lock", "The daily charge is not due under the process lock (auction period open).");
-      }
-    }
-
+    const periodSeq =
+      input.duePeriodSeq === undefined
+        ? await this.legacyDailyPeriodSeq(input.tenantId, input.processId, input.periodSeq, input.occurredAt)
+        : await this.dueDailyPeriodSeq(input.tenantId, input.processId, input.duePeriodSeq, input.refDate, input.refDateOccurrence, input.occurredAt);
+    if (periodSeq === undefined) return { created: false };
     const chargeRow = await this.client.processCharge.create({
       data: {
         tenant_id: input.tenantId,
         process_id: input.processId,
         kind: "DAILY",
-        period_seq: input.periodSeq,
+        period_seq: periodSeq,
         ref_date: refDateToDb(input.refDate),
         quantity: "1.00",
         unit_amount: input.unitAmount,
@@ -291,6 +258,67 @@ export class PrismaChargeRepository implements ChargeRepository {
       actorId: input.actorId,
     });
     return { created: true, charge };
+  }
+
+  // Via histórica (chamada direta ao repo): sob o lock do processo, re-checa a existência da diária (period_seq).
+  // O partial-unique process_charges_daily_idem_key é o backstop de DB (raw-only) — nunca é ALCANÇADO sob o lock.
+  private async legacyDailyPeriodSeq(tenantId: string, processId: string, periodSeq: number, occurredAt: Date): Promise<number | undefined> {
+    const existing = await this.client.$queryRaw<Array<{ one: number }>>`
+      SELECT 1 AS one FROM process_charges
+      WHERE tenant_id = ${tenantId}::uuid AND process_id = ${processId}::uuid
+        AND kind = 'DAILY' AND period_seq = ${periodSeq}
+      LIMIT 1
+    `;
+    if (existing.length > 0) return undefined;
+    const lockedCtx = await this.loadAccrualContext(tenantId, processId);
+    if (lockedCtx?.enteredAt) {
+      const lockedAsOf = lockedCtx.frozenAt ? new Date(Math.min(occurredAt.getTime(), lockedCtx.frozenAt.getTime())) : occurredAt;
+      const lockedDueCount = summarizeAccrual({
+        t0: lockedCtx.enteredAt,
+        asOf: lockedAsOf,
+        timezone: lockedCtx.timezone,
+        model: lockedCtx.model,
+        cap: lockedCtx.cap,
+        suspensions: lockedCtx.suspensions,
+      }).nAccrue;
+      if (periodSeq > lockedDueCount) {
+        throw new ChargeError(409, "CHARGE_CONFLICT", "daily_not_due_under_lock", "The daily charge is not due under the process lock (auction period open).");
+      }
+    }
+    return periodSeq;
+  }
+
+  // A-01 — autoridade da idempotência, na MESMA tx do FOR UPDATE: reconfirma o horizonte vigente, confirma que a
+  // ocorrência da refDate ainda não tem cobertura líquida positiva e aloca o próximo period_seq FÍSICO (max+1).
+  private async dueDailyPeriodSeq(
+    tenantId: string,
+    processId: string,
+    duePeriodSeq: number,
+    refDate: string,
+    refDateOccurrence: number,
+    occurredAt: Date,
+  ): Promise<number | undefined> {
+    const lockedCtx = await this.loadAccrualContext(tenantId, processId);
+    if (!lockedCtx?.enteredAt) {
+      throw new ChargeError(409, "CHARGE_CONFLICT", "daily_not_due_under_lock", "The daily charge is not due under the process lock (auction period open).");
+    }
+    const lockedAsOf = lockedCtx.frozenAt ? new Date(Math.min(occurredAt.getTime(), lockedCtx.frozenAt.getTime())) : occurredAt;
+    const periods = computeDuePeriods({
+      t0: lockedCtx.enteredAt,
+      asOf: lockedAsOf,
+      timezone: lockedCtx.timezone,
+      model: lockedCtx.model,
+      cap: lockedCtx.cap,
+      suspensions: lockedCtx.suspensions,
+    });
+    const due = periods[duePeriodSeq - 1];
+    const occurrenceUnderLock = periods.slice(0, duePeriodSeq).filter((period) => period.refDate === refDate).length;
+    if (!due || due.refDate !== refDate || occurrenceUnderLock !== refDateOccurrence) {
+      throw new ChargeError(409, "CHARGE_CONFLICT", "daily_not_due_under_lock", "The daily charge is not due under the process lock (auction period open).");
+    }
+    const lines = await this.listCharges({ tenantId, processId });
+    if ((dailyCoverageByRefDate(lines).get(refDate) ?? 0) >= refDateOccurrence) return undefined;
+    return (await this.maxDailyPeriodSeq(tenantId, processId)) + 1;
   }
 
   async loadAccrualContext(tenantId: string, processId: string): Promise<AccrualContext | undefined> {
@@ -456,10 +484,6 @@ export class RlsPrismaChargeRepository implements ChargeRepository {
 
   reverseDailyCharges(input: ReverseDailyChargesInput): Promise<number> {
     return withTenantRls(this.prismaClient, input.tenantId, (tx) => new PrismaChargeRepository(tx).reverseDailyCharges(input));
-  }
-
-  shiftDailyPeriodSeqs(tenantId: string, processId: string, delta: number): Promise<number> {
-    return withTenantRls(this.prismaClient, tenantId, (tx) => new PrismaChargeRepository(tx).shiftDailyPeriodSeqs(tenantId, processId, delta));
   }
 
   accrueDailyCharge(input: AccrueDailyChargeInput): Promise<AccrueDailyChargeResult> {

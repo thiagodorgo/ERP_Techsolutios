@@ -6,6 +6,7 @@ process.env.CORE_SAAS_PERSISTENCE = "memory";
 process.env.LOG_LEVEL = "silent";
 
 import { createChargeServiceWithResolver, getMemoryChargeRepositoryForTests, resetChargeRuntimeForTests } from "../src/modules/charging/charge.service.js";
+import { dailyNetCents } from "../src/modules/charging/charge.repository.js";
 import type { ChargeActorContext } from "../src/modules/charging/charge.types.js";
 import { createMemoryImpoundService, getMemoryImpoundRepositoryForTests, resetImpoundRuntimeForTests } from "../src/modules/impound/impound.service.js";
 import type { ImpoundActorContext } from "../src/modules/impound/impound.types.js";
@@ -129,3 +130,102 @@ test("B-LEG-M01-03 (A-01): corrigir a entrada para uma data anterior acrescenta 
   assert.equal(statement.lines.filter((line) => line.kind === "DAILY").length, 5, "cinco diárias após a correção para data anterior");
   assert.equal(statement.total, "50.00", "o total persistido deve acompanhar a entrada corrigida para data anterior");
 });
+
+// A-01 (VOLTA · dinheiro) — o SWEEP depois da correção da entrada tem de cobrir o horizonte NOVO. O period_seq
+// histórico (inclusive o das DAILY zeradas por estorno) NÃO é cobertura do período devido: a cobertura é o líquido
+// positivo por ref_date do horizonte vigente.
+const entryCorrectionSweepCases = [
+  {
+    label: "01/01 → 04/01",
+    correctedEntry: "2026-01-04",
+    intermediateTotal: "20.00",
+    sweepAsOf: "2026-01-10T03:00:00.000Z",
+    expectedAccrued: 4,
+    finalTotal: "60.00",
+    activeRefDates: ["2026-01-04", "2026-01-05", "2026-01-06", "2026-01-07", "2026-01-08", "2026-01-09"],
+  },
+  {
+    label: "01/01 → 10/01",
+    correctedEntry: "2026-01-10",
+    intermediateTotal: "0.00",
+    sweepAsOf: "2026-01-20T03:00:00.000Z",
+    expectedAccrued: 10,
+    finalTotal: "100.00",
+    activeRefDates: ["2026-01-10", "2026-01-11", "2026-01-12", "2026-01-13", "2026-01-14", "2026-01-15", "2026-01-16", "2026-01-17", "2026-01-18", "2026-01-19"],
+  },
+];
+
+for (const scenario of entryCorrectionSweepCases) {
+  test(`B-LEG-M01-03 (A-01): sweep após corrigir a entrada (${scenario.label}) cobre o horizonte novo sem cobrar em dobro`, async () => {
+    resetImpoundRuntimeForTests();
+    resetChargeRuntimeForTests();
+    const tenantId = randomUUID();
+    const profileId = randomUUID();
+    const impoundRepo = getMemoryImpoundRepositoryForTests();
+    const chargeRepo = getMemoryChargeRepositoryForTests();
+    chargeRepo.setProfileForTests(tenantId, profileId, { scope: "YARD", model: "ROLLING_24H", cap: "UNLIMITED", dailyServiceCatalogId: "svc-daily" });
+
+    const t0 = new Date("2026-01-01T03:00:00.000Z"); // 01/01 00:00 em SP
+    const process = await impoundRepo.openFromRemovalAtomic({
+      tenantId, serviceOrderId: randomUUID(), profileId, originAuthority: "Autoridade de teste", unidentifiedReason: "Aguardando vistoria", completedAt: t0, actorId: undefined,
+    });
+    await impoundRepo.applyTransition({
+      tenantId,
+      processId: process.id,
+      expectedFrom: "IN_REMOVAL",
+      to: "RECEPTION",
+      setEnteredAt: true,
+      setFrozenAt: false,
+      event: { type: "STATUS_CHANGE", payload: { from: "IN_REMOVAL", to: "RECEPTION", reason: null }, occurredAt: t0, actorId: undefined },
+    });
+    chargeRepo.setTimezoneForTests(tenantId, process.id, SP);
+    await seedDailyTariff(tenantId, "svc-daily", 10);
+
+    const chargeService = createChargeServiceWithResolver(fixedResolver(10));
+    const firstAsOf = new Date("2026-01-06T03:00:00.000Z"); // 06/01 00:00 em SP
+    await chargeService.accrueProcess(tenantId, process.id, firstAsOf, undefined);
+    let statement = await chargeService.getStatement(chargeActor(tenantId), process.id, firstAsOf);
+    assert.equal(statement.lines.filter((line) => line.kind === "DAILY").length, 5, "cinco diárias antes da correção");
+    assert.equal(statement.total, "50.00");
+
+    const impoundService = createMemoryImpoundService();
+    const requesterId = randomUUID();
+    const approverId = randomUUID();
+    const requester: ImpoundActorContext = { tenantId, userId: requesterId, roles: ["manager"], permissions: ["impound:read", "impound:update", "impound:correct_entry_date"] };
+    const approver: ImpoundActorContext = { tenantId, userId: approverId, roles: ["manager"], permissions: ["late_entry:grant"] };
+    await impoundService.grantLateEntry(approver, { requester_user_id: requesterId, reason: "Documento recebido após conferência" });
+    await impoundService.update(requester, process.id, { entered_at: scenario.correctedEntry, entry_date_reason: "Correção documental" });
+
+    statement = await chargeService.getStatement(chargeActor(tenantId), process.id, firstAsOf);
+    assert.equal(statement.total, scenario.intermediateTotal, "total logo após a correção da entrada");
+
+    const sweepAsOf = new Date(scenario.sweepAsOf);
+    const sweep = await chargeService.accrueProcess(tenantId, process.id, sweepAsOf, undefined);
+    statement = await chargeService.getStatement(chargeActor(tenantId), process.id, sweepAsOf);
+    assert.equal(statement.total, scenario.finalTotal, "total devido do horizonte corrigido");
+    assert.equal(sweep.errors, 0, "o sweep não pode falhar fechado com tarifa publicada");
+    assert.equal(sweep.accrued, scenario.expectedAccrued, "o sweep cria exatamente as coberturas faltantes do horizonte novo");
+
+    const lines = await chargeRepo.listCharges({ tenantId, processId: process.id });
+    const activeRefDates = lines
+      .filter((line) => line.kind === "DAILY" && dailyNetCents(line.id, lines) > 0)
+      .map((line) => line.refDate)
+      .sort();
+    assert.deepEqual(activeRefDates, scenario.activeRefDates, "multiconjunto de refDates ativas (uma cobrança por período devido)");
+    for (const line of lines) {
+      if (line.kind !== "DAILY" || line.refDate === undefined || line.refDate >= scenario.correctedEntry) continue;
+      assert.equal(dailyNetCents(line.id, lines), 0, `diária anterior à entrada corrigida fica zerada (${line.refDate})`);
+    }
+
+    const replay = await chargeService.accrueProcess(tenantId, process.id, sweepAsOf, undefined);
+    assert.equal(replay.accrued, 0, "replay do mesmo instante não cria diária");
+    statement = await chargeService.getStatement(chargeActor(tenantId), process.id, sweepAsOf);
+    assert.equal(statement.total, scenario.finalTotal, "replay conserva o total");
+    const afterReplay = await chargeRepo.listCharges({ tenantId, processId: process.id });
+    assert.deepEqual(
+      afterReplay.filter((line) => line.kind === "DAILY" && dailyNetCents(line.id, afterReplay) > 0).map((line) => line.refDate).sort(),
+      scenario.activeRefDates,
+      "replay conserva o multiconjunto de refDates ativas",
+    );
+  });
+}
