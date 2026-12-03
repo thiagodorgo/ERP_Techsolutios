@@ -250,6 +250,9 @@ export type ListImpoundProcessInput = {
   readonly yardId?: string;
   readonly profileId?: string;
   readonly vehicleTypeId?: string;
+  readonly allowedBranchIds?: readonly string[];
+  readonly allowedYardIds?: readonly string[];
+  readonly allowedProfileIds?: readonly string[];
   readonly plate?: string;
   // Busca de servidor multi-campo (placa normalizada, chassi, RENAVAM, fabricante, modelo, cor).
   readonly search?: string;

@@ -825,6 +825,14 @@ const NOVAS: ReadonlyMap<string, string> = new Map([
     k("L2", "src/modules/mobile/mobile-evidence-prisma.repository.ts", "new PrismaMobileEvidenceRepository(tx)", "PARAMETRO(tx de callback de run)", "×5"),
     "B-EVIDENCIA-INDICE (F2b): os 5 métodos do envoltório `RlsPrismaMobileEvidenceRepository` (findByClientEvidenceId, createAccepted, markFileStored, listByWorkOrder, findByIdForWorkOrder) entregam o repositório ao `tx` do privado `run`, que é `withTenantRls(await this.resolveClient(), tenantId, work)` — o GUC da organização é a 1ª instrução da transação, e todo `where` repete `tenant_id`. O mesmo desenho do anexo de OS. `mobile_evidences` tem FORCE RLS pela migração 20261127000000_add_mobile_evidences; o caso D8 de tests/evidencia-indice-db.test.ts prova a política e o filtro separadamente, sobre uma conexão de superuser que contorna a política.",
   ],
+  [
+    k("L1", "src/modules/legacy-import/legacy-user-reconciliation-prisma.repository.ts", "-.putMap", "tx.legacyRecordMap", "legacyRecordMap.upsert", "legacy_record_maps", "PARAMETRO(tx)", "×1"),
+    "B-LEG-M11-03: o upsert do mapa legado usa o tx tenant-scoped da reconciliação e repete tenant_id na chave e nos dados.",
+  ],
+  [
+    k("L2", "src/modules/core-saas/middleware/persistent-rbac-context.middleware.ts", "new UserPermissionGrantRepository(tx)", "PARAMETRO(tx de callback de withTenantRls)", "×1"),
+    "B-LEG-M11-03: grants persistentes são lidos no tx do withTenantRls do ator e toda consulta repete tenant_id e user_id.",
+  ],
   // B-LEG-M14-03: a trava NOMINADA da exportação do arquivo, colada da saída do gerador no head do bloco, com o motivo.
   [
     k("L1", "src/database/financial-period-lock.ts", "-.acquireNamedLockExclusive", "tx", "RAW-SQL($executeRaw) OPACO", "?", "PARAMETRO(tx)", "×1"),
@@ -937,8 +945,10 @@ test("T13 · ratchet semântico: congelado com motivo por chave, 31 formas verme
     // FORCE nova legacy_import_issues e o model LegacyImportIssue.
     // B-LEG-M11-03 (migração 20261201190000_add_user_permission_grants): 142 → 143 — exatamente a tabela
     // FORCE nova user_permission_grants e o model UserPermissionGrant.
-    // B-LEG-M01-03 acrescenta impound_late_entry_grants ao conjunto FORCE: 143 → 144.
-    assert.match(f2.stdout, /tabelas ENABLE=144 FORCE=144 · acessores Prisma em FORCE=144/);
+    // B-LEG-M11-04 (migração 20261201200000_add_user_access_scopes): 143 → 144 — exatamente a tabela
+    // FORCE nova user_access_scopes e o model UserAccessScope.
+    // B-LEG-M01-03 acrescenta impound_late_entry_grants ao conjunto FORCE: 144 → 145.
+    assert.match(f2.stdout, /tabelas ENABLE=145 FORCE=145 · acessores Prisma em FORCE=145/);
     assert.match(f2.stdout, /"C2ForceDefault"/);
     for (const accessor of ["c2ForceQualified.findMany", "c2ForceDefault.findMany", "c2ForceControl.findMany"]) {
       assert.ok(f2.keys.some((key) => key.includes(`\t${accessor}\t`)), `${accessor} precisa entrar no inventário`);
