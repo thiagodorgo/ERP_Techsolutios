@@ -8,6 +8,7 @@ import type { Request } from "express";
 
 import type { FinancialTitle } from "../src/modules/financial-titles/financial-title.types.js";
 import type { FinancialTitleService } from "../src/modules/financial-titles/index.js";
+import { createPrismaClient } from "../src/database/pg-connection.js";
 
 import { cleanupIdentityFixture, createOrgWithUser } from "./helpers/auth-identity-fixture.js";
 
@@ -30,13 +31,9 @@ if (!connectionString) {
     process.env.LOG_LEVEL = "silent";
     process.env.CORE_SAAS_PERSISTENCE = "prisma";
 
-    const [{ PrismaPg }, { PrismaClient }, { FinancialTitleController }] = await Promise.all([
-      import("@prisma/adapter-pg"),
-      import("@prisma/client"),
-      import("../src/modules/financial-titles/index.js"),
-    ]);
+    const [{ FinancialTitleController }] = await Promise.all([import("../src/modules/financial-titles/index.js")]);
 
-    const adminClient = new PrismaClient({ adapter: new PrismaPg({ connectionString }) });
+    const adminClient = createPrismaClient(connectionString);
     const suffix = `${Date.now()}-${Math.random().toString(16).slice(2)}`;
     const org = await createOrgWithUser(adminClient, {
       name: `Audit M04 ${suffix}`,
@@ -107,13 +104,9 @@ if (!connectionString) {
     process.env.LOG_LEVEL = "silent";
     process.env.CORE_SAAS_PERSISTENCE = "prisma";
 
-    const [{ PrismaPg }, { PrismaClient }, { FinancialTitleController }] = await Promise.all([
-      import("@prisma/adapter-pg"),
-      import("@prisma/client"),
-      import("../src/modules/financial-titles/index.js"),
-    ]);
+    const [{ FinancialTitleController }] = await Promise.all([import("../src/modules/financial-titles/index.js")]);
 
-    const adminClient = new PrismaClient({ adapter: new PrismaPg({ connectionString }) });
+    const adminClient = createPrismaClient(connectionString);
     const suffix = `${Date.now()}-${Math.random().toString(16).slice(2)}`;
     const org = await createOrgWithUser(adminClient, {
       name: `Audit M04 ${suffix}`,
