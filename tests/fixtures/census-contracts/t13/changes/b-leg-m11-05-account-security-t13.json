@@ -1,0 +1,23 @@
+{
+  "schemaVersion": 1,
+  "id": "b-leg-m11-05-account-security-t13",
+  "reason": "Acrescenta ao ratchet as 3 chaves do repositório dos fluxos de conta (convite, recuperação de senha e MFA), todas sob o tx de withTenantRls.",
+  "decisionRef": "B-LEG-M11-05-PR-705",
+  "operations": [
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/auth/repositories/account-security.repository.ts\t-.setPasswordAndRevoke\ttx.authSession\tauthSession.updateMany\tauth_sessions\tPARAMETRO(tx)\t×1",
+      "reason": "B-LEG-M11-05: setPasswordAndRevoke é helper privado chamado SÓ de consumeInvitationAndSetPassword e de consumePasswordRecoveryAndSetPassword, os dois dentro do callback de withTenantRls; o tx recebido tem o GUC da organização como 1ª instrução da transação (src/database/rls.ts) e o updateMany que revoga as sessões repete tenant_id e user_id."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/auth/repositories/account-security.repository.ts\t-.setPasswordAndRevoke\ttx.localAuthCredential\tlocalAuthCredential.upsert\tlocal_auth_credentials\tPARAMETRO(tx)\t×1",
+      "reason": "B-LEG-M11-05: o mesmo helper e o mesmo tx dos dois consume*; o upsert da credencial usa a chave composta tenant_id_user_id e repete tenant_id nos dados — nenhuma escrita sai da organização do token de uso único consumido na transação."
+    },
+    {
+      "kind": "add",
+      "key": "L2\tsrc/modules/auth/repositories/account-security.repository.ts\tnew AuditLogRepository(tx)\tPARAMETRO(tx)\t×1",
+      "reason": "B-LEG-M11-05: a trilha do convite emitido nasce dentro do callback de withTenantRls de replaceInvitation; o tx já tem o GUC da organização e o create repete tenant_id, actor_user_id e entity_id do convite criado na mesma transação."
+    }
+  ]
+}
