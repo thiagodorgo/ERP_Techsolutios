@@ -285,6 +285,44 @@ for (const scenario of [
       });
       assert.equal(seeded.created, true, `semeadura histórica ${index + 1}`);
     }
+    if (scenario.orphanCount === 1) {
+      const zeroedOrphan = await chargeRepo.accrueDailyCharge({
+        tenantId,
+        processId: process.id,
+        periodSeq: historicalRefDates.length + 1,
+        refDate: "2024-03-01",
+        unitAmount: "10.00",
+        currency: "BRL",
+        occurredAt: asOf,
+      });
+      assert.equal(zeroedOrphan.created, true, "semeadura da órfã que será zerada");
+      await chargeRepo.createManualCharge({
+        tenantId,
+        processId: process.id,
+        kind: "ADJUSTMENT",
+        description: "Zera órfã fora do horizonte",
+        quantity: "1.00",
+        unitAmount: "10.00",
+        totalAmount: "-10.00",
+        currency: "BRL",
+        adjustmentOfChargeId: zeroedOrphan.charge?.id,
+        occurredAt: asOf,
+      });
+    }
+
+    if (scenario.orphanCount === 2) {
+      const coveredByFallback = await chargeRepo.accrueDailyCharge({
+        tenantId,
+        processId: process.id,
+        duePeriodSeq: 2,
+        refDateOccurrence: 1,
+        refDate: "2026-01-02",
+        unitAmount: "10.00",
+        currency: "BRL",
+        occurredAt: asOf,
+      });
+      assert.equal(coveredByFallback.created, false, "o repositório aplica O à primeira lacuna de U sob rechecagem");
+    }
 
     const chargeService = createChargeServiceWithResolver(fixedResolver(10));
     const sweep = await chargeService.accrueProcess(tenantId, process.id, asOf, undefined);
