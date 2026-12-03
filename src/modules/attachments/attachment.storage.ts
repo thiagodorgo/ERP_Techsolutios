@@ -30,6 +30,7 @@ export type AttachmentUpload = {
   readonly entityId: string;
   readonly clientActionId?: string;
   readonly description?: string;
+  readonly documentType?: string;
   readonly stage?: string;
   readonly position?: string;
   readonly file: {
@@ -152,6 +153,7 @@ export async function parseMultipartAttachmentRequest(request: Request): Promise
       const description = fields.get("description")?.trim();
       const entityType = (fields.get("entity_type")?.trim() ?? fields.get("entityType")?.trim() ?? "").slice(0, 64);
       const entityId = fields.get("entity_id")?.trim() ?? fields.get("entityId")?.trim() ?? "";
+      const documentType = (fields.get("document_type")?.trim() ?? fields.get("documentType")?.trim()) || undefined;
       const stage = fields.get("stage")?.trim();
       const position = fields.get("position")?.trim() ?? fields.get("set")?.trim();
 
@@ -160,6 +162,7 @@ export async function parseMultipartAttachmentRequest(request: Request): Promise
         entityId,
         clientActionId: clientActionIdRaw || undefined,
         description: description ? description.slice(0, 2000) : undefined,
+        documentType: documentType ? documentType.slice(0, 64) : undefined,
         stage: stage || undefined,
         position: position || undefined,
         file: { buffer: Buffer.concat(chunks), originalName: fileName, mimeType, sizeBytes },
