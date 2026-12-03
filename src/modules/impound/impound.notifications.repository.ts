@@ -89,9 +89,12 @@ export class InMemoryNotificationRepository implements NotificationRepository {
   constructor(private readonly impound: Pick<ImpoundRepository, "appendEvent" | "findProcessById" | "listProcesses">) {}
 
   async listNotifications(input: ListNotificationsInput): Promise<readonly ProcessNotification[]> {
+    const process = await this.impound.findProcessById(input.tenantId, input.processId);
+    const financialInstitutionName = process?.financialInstitutionName;
     return this.notifications
       .filter((notification) => notification.tenantId === input.tenantId && notification.processId === input.processId)
-      .sort((left, right) => left.dueAt.getTime() - right.dueAt.getTime());
+      .sort((left, right) => left.dueAt.getTime() - right.dueAt.getTime())
+      .map((notification) => ({ ...notification, financialInstitutionName }));
   }
 
   async findNotificationById(tenantId: string, notificationId: string): Promise<ProcessNotification | undefined> {

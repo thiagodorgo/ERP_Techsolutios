@@ -1083,6 +1083,8 @@ test(
         );
         // B-LEG-M11-04 acrescenta user_access_scopes; expectedDmlRelations deriva a nova relação
         // e mantém a prova individual dos quatro privilégios.
+        // B-LEG-M12-07 acrescenta financial_institutions; o catálogo capturado antes do provisionamento
+        // deriva a relação e mantém a prova individual dos quatro privilégios.
         const firstPassword = await admin.$queryRawUnsafe<Array<{ rolpassword: string | null }>>(
           `SELECT rolpassword FROM pg_authid WHERE rolname = ${literal(runtime)}`,
         );

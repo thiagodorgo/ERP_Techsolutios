@@ -1008,6 +1008,8 @@ test("T13 · ratchet semântico: congelado com motivo por chave, 31 formas verme
     );
     // B-LEG-M11-04 acrescenta user_access_scopes; a comparação nominal derivada acima a incorpora
     // sem voltar a congelar a cardinalidade total.
+    // B-LEG-M12-07 acrescenta financial_institutions; a mesma comparação nominal incorpora a tabela
+    // FORCE com tenant opcional sem reintroduzir o total congelado da main.
     for (const accessor of ["c2ForceQualified.findMany", "c2ForceDefault.findMany", "c2ForceControl.findMany"]) {
       assert.ok(f2.keys.some((key) => key.includes(`\t${accessor}\t`)), `${accessor} precisa entrar no inventário`);
     }
