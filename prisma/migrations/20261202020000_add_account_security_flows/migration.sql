@@ -15,8 +15,8 @@ CREATE TABLE "user_invitations" (
   "updated_at" TIMESTAMPTZ(6) NOT NULL DEFAULT CURRENT_TIMESTAMP,
   CONSTRAINT "user_invitations_pkey" PRIMARY KEY ("id"),
   CONSTRAINT "user_invitations_token_hash_key" UNIQUE ("token_hash"),
-  CONSTRAINT "user_invitations_tenant_id_fkey" FOREIGN KEY ("tenant_id") REFERENCES "tenants"("id") ON DELETE RESTRICT,
-  CONSTRAINT "user_invitations_tenant_id_user_id_fkey" FOREIGN KEY ("tenant_id", "user_id") REFERENCES "users"("tenant_id", "id") ON DELETE CASCADE,
+  CONSTRAINT "user_invitations_tenant_id_fkey" FOREIGN KEY ("tenant_id") REFERENCES "tenants"("id") ON DELETE RESTRICT ON UPDATE CASCADE,
+  CONSTRAINT "user_invitations_tenant_id_user_id_fkey" FOREIGN KEY ("tenant_id", "user_id") REFERENCES "users"("tenant_id", "id") ON DELETE CASCADE ON UPDATE CASCADE,
   CONSTRAINT "user_invitations_expiry_check" CHECK ("expires_at" > "created_at")
 );
 
@@ -41,8 +41,8 @@ CREATE TABLE "password_recovery_challenges" (
   "updated_at" TIMESTAMPTZ(6) NOT NULL DEFAULT CURRENT_TIMESTAMP,
   CONSTRAINT "password_recovery_challenges_pkey" PRIMARY KEY ("id"),
   CONSTRAINT "password_recovery_challenges_token_hash_key" UNIQUE ("token_hash"),
-  CONSTRAINT "password_recovery_challenges_tenant_id_fkey" FOREIGN KEY ("tenant_id") REFERENCES "tenants"("id") ON DELETE RESTRICT,
-  CONSTRAINT "password_recovery_challenges_tenant_id_user_id_fkey" FOREIGN KEY ("tenant_id", "user_id") REFERENCES "users"("tenant_id", "id") ON DELETE CASCADE,
+  CONSTRAINT "password_recovery_challenges_tenant_id_fkey" FOREIGN KEY ("tenant_id") REFERENCES "tenants"("id") ON DELETE RESTRICT ON UPDATE CASCADE,
+  CONSTRAINT "password_recovery_challenges_tenant_id_user_id_fkey" FOREIGN KEY ("tenant_id", "user_id") REFERENCES "users"("tenant_id", "id") ON DELETE CASCADE ON UPDATE CASCADE,
   CONSTRAINT "password_recovery_challenges_expiry_check" CHECK ("expires_at" > "created_at")
 );
 
@@ -70,8 +70,8 @@ CREATE TABLE "mfa_enrollments" (
   CONSTRAINT "mfa_enrollments_pkey" PRIMARY KEY ("id"),
   CONSTRAINT "mfa_enrollments_tenant_id_id_key" UNIQUE ("tenant_id", "id"),
   CONSTRAINT "mfa_enrollments_tenant_id_user_id_key" UNIQUE ("tenant_id", "user_id"),
-  CONSTRAINT "mfa_enrollments_tenant_id_fkey" FOREIGN KEY ("tenant_id") REFERENCES "tenants"("id") ON DELETE RESTRICT,
-  CONSTRAINT "mfa_enrollments_tenant_id_user_id_fkey" FOREIGN KEY ("tenant_id", "user_id") REFERENCES "users"("tenant_id", "id") ON DELETE CASCADE,
+  CONSTRAINT "mfa_enrollments_tenant_id_fkey" FOREIGN KEY ("tenant_id") REFERENCES "tenants"("id") ON DELETE RESTRICT ON UPDATE CASCADE,
+  CONSTRAINT "mfa_enrollments_tenant_id_user_id_fkey" FOREIGN KEY ("tenant_id", "user_id") REFERENCES "users"("tenant_id", "id") ON DELETE CASCADE ON UPDATE CASCADE,
   CONSTRAINT "mfa_enrollments_status_check" CHECK ("status" IN ('pending', 'active', 'revoked'))
 );
 
@@ -90,9 +90,9 @@ CREATE TABLE "mfa_recovery_codes" (
   "updated_at" TIMESTAMPTZ(6) NOT NULL DEFAULT CURRENT_TIMESTAMP,
   CONSTRAINT "mfa_recovery_codes_pkey" PRIMARY KEY ("id"),
   CONSTRAINT "mfa_recovery_codes_code_hash_key" UNIQUE ("code_hash"),
-  CONSTRAINT "mfa_recovery_codes_tenant_id_fkey" FOREIGN KEY ("tenant_id") REFERENCES "tenants"("id") ON DELETE RESTRICT,
-  CONSTRAINT "mfa_recovery_codes_tenant_id_user_id_fkey" FOREIGN KEY ("tenant_id", "user_id") REFERENCES "users"("tenant_id", "id") ON DELETE CASCADE,
-  CONSTRAINT "mfa_recovery_codes_tenant_id_enrollment_id_fkey" FOREIGN KEY ("tenant_id", "enrollment_id") REFERENCES "mfa_enrollments"("tenant_id", "id") ON DELETE CASCADE
+  CONSTRAINT "mfa_recovery_codes_tenant_id_fkey" FOREIGN KEY ("tenant_id") REFERENCES "tenants"("id") ON DELETE RESTRICT ON UPDATE CASCADE,
+  CONSTRAINT "mfa_recovery_codes_tenant_id_user_id_fkey" FOREIGN KEY ("tenant_id", "user_id") REFERENCES "users"("tenant_id", "id") ON DELETE CASCADE ON UPDATE CASCADE,
+  CONSTRAINT "mfa_recovery_codes_tenant_id_enrollment_id_fkey" FOREIGN KEY ("tenant_id", "enrollment_id") REFERENCES "mfa_enrollments"("tenant_id", "id") ON DELETE CASCADE ON UPDATE CASCADE
 );
 
 CREATE INDEX "mfa_recovery_codes_tenant_id_user_id_used_at_idx" ON "mfa_recovery_codes" ("tenant_id", "user_id", "used_at");
