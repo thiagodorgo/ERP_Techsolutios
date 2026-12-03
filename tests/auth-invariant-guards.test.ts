@@ -261,11 +261,23 @@ test("guard 11: imports do catálogo não podem alcançar env — é o que mant�
     fileURLToPath(new URL("../src/modules/core-saas/permissions/catalog.ts", import.meta.url)),
     "utf8",
   );
-  const imports = [...catalogo.matchAll(/from\s+"([^"]+)";/g)].map((m) => m[1]);
+  const imports = [...catalogo.matchAll(/\bimport[\s\S]*?\bfrom\s+["']([^"']+)["'];/g)].map((m) => m[1]);
   assert.deepEqual(
     imports,
     ["./legacy-access.catalog.js"],
-    "catalog.ts só pode compor o catálogo fixo legado; dependência nova exige provar que não alcança env.",
+    "catalog.ts só pode importar o catálogo legado estático auditado por este guard; outro import pode " +
+      "alcançar src/config/env.ts antes de a suíte -db fixar o modo Prisma.",
+  );
+
+  const legado = readFileSync(
+    fileURLToPath(new URL("../src/modules/core-saas/permissions/legacy-access.catalog.ts", import.meta.url)),
+    "utf8",
+  );
+  assert.equal(/^\s*import\b/m.test(legado), false, "legacy-access.catalog.ts deve continuar folha, sem imports");
+  assert.equal(
+    /(?:config\/env|process\.env|CORE_SAAS_PERSISTENCE)/.test(legado),
+    false,
+    "legacy-access.catalog.ts não pode alcançar nem consultar configuração de ambiente",
   );
   const declarativeDependencies = [
     "../src/modules/core-saas/permissions/legacy-access.catalog.ts",

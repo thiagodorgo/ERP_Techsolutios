@@ -23,6 +23,8 @@ import { usePermissions } from "../../../../providers/PermissionProvider";
 import { useTenantContext } from "../../../../providers/TenantProvider";
 import { listYardsFromApi } from "../../yards/yards.service";
 import type { YardItem } from "../../yards/yards.types";
+import { listVehicleTypesFromApi } from "../../../registry/vehicle-types/vehicle-types.service";
+import type { VehicleTypeItem } from "../../../registry/vehicle-types/vehicle-types.types";
 import { NovoProcessoModal } from "../components/NovoProcessoModal";
 import { ProcessStatusChip } from "../components/ProcessStatusChip";
 import { formatDate, getVehicleLabel, STATUS_OPTIONS } from "../processes.adapter";
@@ -56,6 +58,7 @@ export function ProcessosPage() {
   const [queueFilter, setQueueFilter] = useState<ImpoundQueueFilter>(() => queueFromSearchParam(searchParams.get("fila")));
   const [statusFilter, setStatusFilter] = useState<ProcessStatusFilter>("all");
   const [yardFilter, setYardFilter] = useState("");
+  const [vehicleTypeFilter, setVehicleTypeFilter] = useState("");
   const [authorityFilter, setAuthorityFilter] = useState("");
   const [periodStart, setPeriodStart] = useState("");
   const [periodEnd, setPeriodEnd] = useState("");
@@ -67,7 +70,7 @@ export function ProcessosPage() {
   // Filtro ou ordenação trocados → volta para a primeira página (o servidor é a fonte da página).
   useEffect(() => {
     setPage(1);
-  }, [serverSearch, queueFilter, statusFilter, yardFilter, authorityFilter, periodStart, periodEnd, sort]);
+  }, [serverSearch, queueFilter, statusFilter, yardFilter, vehicleTypeFilter, authorityFilter, periodStart, periodEnd, sort]);
 
   // B-LEG-M01-02 — filtros, PAGINAÇÃO e ORDENAÇÃO vão para o servidor (processes.list.ts monta offset e sort_by).
   const filters = useMemo<ProcessesFilters>(
@@ -76,6 +79,7 @@ export function ProcessosPage() {
         queue: queueFilter,
         status: statusFilter,
         yardId: yardFilter,
+        vehicleTypeId: vehicleTypeFilter,
         search: serverSearch,
         authority: authorityFilter,
         periodStart,
@@ -84,12 +88,13 @@ export function ProcessosPage() {
         page,
         pageSize,
       }),
-    [statusFilter, yardFilter, queueFilter, serverSearch, authorityFilter, periodStart, periodEnd, sort, page, pageSize],
+    [statusFilter, yardFilter, vehicleTypeFilter, queueFilter, serverSearch, authorityFilter, periodStart, periodEnd, sort, page, pageSize],
   );
   const { items, pagination, loading, error, refresh } = useProcesses(filters);
   useAutoRefresh(refresh, { enabled: Boolean(activeContext) });
 
   const [yards, setYards] = useState<YardItem[]>([]);
+  const [vehicleTypes, setVehicleTypes] = useState<VehicleTypeItem[]>([]);
 
   const canCreate = can("impound:create");
 
@@ -110,12 +115,16 @@ export function ProcessosPage() {
     void listYardsFromApi(context, { limit: 100 }).then((data) => {
       if (active) setYards(data.items);
     });
+    void listVehicleTypesFromApi(context, { limit: 100, isActive: "active" }).then((data) => {
+      if (active) setVehicleTypes(data.items);
+    });
     return () => {
       active = false;
     };
   }, [activeContext, context]);
 
   const yardNameById = useMemo(() => new Map(yards.map((yard) => [yard.id, yard.name])), [yards]);
+  const vehicleTypeNameById = useMemo(() => new Map(vehicleTypes.map((item) => [item.id, item.name])), [vehicleTypes]);
 
   // Colunas visíveis lembradas por USUÁRIO (chave por organização + usuário, no molde da aparência pessoal).
   const columnPrefsKey = columnPrefsStorageKey(activeContext?.tenantId, session?.user?.id);
@@ -171,6 +180,16 @@ export function ProcessosPage() {
       render: (process) => process.vehicleColor || <span style={mutedStyle}>—</span>,
     },
     {
+      key: "vehicleType",
+      header: "Tipo",
+      render: (process) => process.vehicleTypeId ? vehicleTypeNameById.get(process.vehicleTypeId) ?? "Tipo de veículo" : <span style={mutedStyle}>—</span>,
+    },
+    {
+      key: "removalDocument",
+      header: "Documento de remoção",
+      render: (process) => process.removalDocumentNumber || <span style={mutedStyle}>—</span>,
+    },
+    {
       key: "status",
       header: "Situação",
       sortable: true,
@@ -223,7 +242,7 @@ export function ProcessosPage() {
         </div>
       ),
     },
-  ], [yardNameById]);
+  ], [yardNameById, vehicleTypeNameById]);
 
   const columns = useMemo(() => {
     const visible = new Set(visibleColumns);
@@ -239,7 +258,7 @@ export function ProcessosPage() {
   const pageStart = pagination.total === 0 ? 0 : (page - 1) * pageSize + 1;
   const pageEnd = Math.min(page * pageSize, pagination.total);
 
-  const hasAnyFilter = serverSearch.trim().length > 0 || queueFilter !== "all" || statusFilter !== "all" || yardFilter.length > 0 || authorityFilter.trim().length > 0 || periodStart.length > 0 || periodEnd.length > 0;
+  const hasAnyFilter = serverSearch.trim().length > 0 || queueFilter !== "all" || statusFilter !== "all" || yardFilter.length > 0 || vehicleTypeFilter.length > 0 || authorityFilter.trim().length > 0 || periodStart.length > 0 || periodEnd.length > 0;
 
   return (
     <section className="page-stack work-orders-page">
@@ -252,7 +271,7 @@ export function ProcessosPage() {
           <p>Veículos sob custódia da organização — situação, pátio, data de entrada e autoridade solicitante de cada processo.</p>
         </div>
         <div className="work-orders-actions">
-          <SearchBar value={serverSearch} onChange={setServerSearch} placeholder="Buscar por placa, chassi, RENAVAM, fabricante, modelo ou cor…" />
+          <SearchBar value={serverSearch} onChange={setServerSearch} placeholder="Buscar por placa, chassi, RENAVAM, documento, fabricante, modelo ou cor…" />
           {canCreate ? (
             <Button type="button" onClick={() => setModalOpen(true)}>
               <Plus size={16} aria-hidden /> Novo processo
@@ -290,6 +309,12 @@ export function ProcessosPage() {
             <option key={yard.id} value={yard.id}>
               {yard.name}
             </option>
+          ))}
+        </Select>
+        <Select label="Tipo de veículo" value={vehicleTypeFilter} onChange={(event) => setVehicleTypeFilter(event.target.value)}>
+          <option value="">Todos os tipos</option>
+          {vehicleTypes.map((item) => (
+            <option key={item.id} value={item.id}>{item.name}</option>
           ))}
         </Select>
         <Input label="Autoridade" value={authorityFilter} onChange={(event) => setAuthorityFilter(event.target.value)} placeholder="Autoridade solicitante" />

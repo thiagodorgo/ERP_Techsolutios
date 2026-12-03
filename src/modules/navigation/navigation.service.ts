@@ -109,7 +109,10 @@ function isPlatformActor(context: NavigationMenuContext): boolean {
 }
 
 function hasPermission(item: NavigationItem, permissions: ReadonlySet<string>): boolean {
-  return item.requiredPermissions.length === 0 || item.requiredPermissions.some((permission) => permissions.has(permission));
+  const hasPower = item.requiredPermissions.length === 0 || item.requiredPermissions.some((permission) => permissions.has(permission));
+  const hasScreen = !item.requiredScreenPermissions?.length
+    || item.requiredScreenPermissions.some((permission) => permissions.has(permission));
+  return hasPower && hasScreen;
 }
 
 // B-SAN3-18 (P3, R-A4/R-A8) — uma entrada aparece quando: é de plataforma; ou está no núcleo (`NUCLEO_MENU_PATHS`);
@@ -159,6 +162,7 @@ function sanitizeNavigationItem(item: NavigationItem): NavigationItem {
     order: item.order,
     status: item.status,
     requiredPermissions: [...item.requiredPermissions],
+    ...(item.requiredScreenPermissions ? { requiredScreenPermissions: [...item.requiredScreenPermissions] } : {}),
     ...(item.requiredModules ? { requiredModules: [...item.requiredModules] } : {}),
     ...(item.platformOnly ? { platformOnly: true } : {}),
     ...(item.tenantOnly ? { tenantOnly: true } : {}),

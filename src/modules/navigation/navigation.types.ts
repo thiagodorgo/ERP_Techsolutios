@@ -19,6 +19,7 @@ export type NavigationItem = {
   readonly order: number;
   readonly status: NavigationStatus;
   readonly requiredPermissions: readonly string[];
+  readonly requiredScreenPermissions?: readonly string[];
   readonly requiredModules?: readonly string[];
   readonly platformOnly?: boolean;
   readonly tenantOnly?: boolean;
