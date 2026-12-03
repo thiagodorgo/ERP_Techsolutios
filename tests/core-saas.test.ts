@@ -93,6 +93,8 @@ const expectedPermissionCatalog = [
   "tariffs:read",
   "yard:read",
   "jurisdiction:read",
+  "geographic:read",
+  "geographic:manage",
   "impound:read",
   "charging:read",
   "service_quotes:read",
