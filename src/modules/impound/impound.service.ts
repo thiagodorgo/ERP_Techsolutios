@@ -155,12 +155,16 @@ export class ImpoundService {
     }
 
     const scope = await this.resolveScope(actor);
+    const vehicleTypeId = parseOptionalUuid(
+      query.vehicle_type_id ?? query.vehicleTypeId ?? query.vehicle_type ?? query.vehicleType ?? query.type,
+      "vehicleTypeId",
+    );
     return this.repository.listProcesses({
       tenantId: actor.tenantId,
       statuses,
       yardId: parseOptionalUuid(query.yard_id ?? query.yardId, "yardId"),
       profileId: parseOptionalUuid(query.profile_id ?? query.profileId, "profileId"),
-      vehicleTypeId: parseOptionalUuid(query.vehicle_type_id ?? query.vehicleTypeId ?? query.vehicle_type ?? query.vehicleType ?? query.type, "vehicleTypeId"),
+      ...(vehicleTypeId === undefined ? {} : { vehicleTypeId }),
       ...(scope.organizationWide
         ? {}
         : {
@@ -405,6 +409,8 @@ export class ImpoundService {
       authorityCaseNumber: nullableString(body.authority_case_number ?? body.authorityCaseNumber, 80),
       incidentReportNumber: nullableString(body.incident_report_number ?? body.incidentReportNumber, 80),
       legalBasis: nullableString(body.legal_basis ?? body.legalBasis, 240),
+      financialInstitutionId: financeira === undefined ? undefined : financeira ? financeira.id : null,
+      financialInstitutionName: financeira === null ? null : financeira?.name,
     };
     const changedFields = changedPatchFields(current, patch);
     if (changedFields.length === 0) return current;
@@ -428,8 +434,6 @@ export class ImpoundService {
       tenantId: actor.tenantId,
       processId: parseRequiredUuid(processId, "processId"),
       ...patch,
-      financialInstitutionId: financeira === undefined ? undefined : financeira ? financeira.id : null,
-      financialInstitutionName: financeira === null ? null : financeira?.name,
       updatedBy: actor.userId,
       event: {
         type: "ADJUSTMENT",

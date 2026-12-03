@@ -174,8 +174,8 @@ test("T-DOM-14 · charging:online_payment tem a MESMA distribuição de charging
   for (const role of ["operator", "finance", "auditor", "viewer", "support", "inventory", "field_technician", "field_dispatcher", "technician"] as const) {
     assert.equal(ROLE_PERMISSIONS[role].includes(ONLINE_PAYMENT), false, role);
   }
-  assert.equal(ROLE_PERMISSIONS.legacy_unit_authority_manager.includes(SETTLE), true);
-  assert.equal(ROLE_PERMISSIONS.legacy_unit_authority_manager.includes(ONLINE_PAYMENT), false, "M11: autoridade não recebe cobrança on-line por arrasto");
+  assert.equal(ROLE_PERMISSIONS.legacy_unit_authority_manager.includes(SETTLE), false);
+  assert.equal(ROLE_PERMISSIONS.legacy_unit_authority_manager.includes(ONLINE_PAYMENT), false, "M03: autoridade não quita nem recebe cobrança on-line por arrasto");
 });
 
 test("T-DOM-15 · R-ISO: processo de outra organização → 404 nas leituras e na criação, sem revelar a cobrança", async () => {

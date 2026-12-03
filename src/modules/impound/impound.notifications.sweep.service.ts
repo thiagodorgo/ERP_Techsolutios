@@ -2,6 +2,7 @@ import { createLogger } from "../../infra/logging/logger.js";
 
 import { env } from "../../config/env.js";
 import { createDefaultNotificationService } from "./impound.notifications.service.js";
+import { createDefaultPresentationService } from "./impound.presentation.service.js";
 
 // Ω5P PR-09 — SWEEP da trilha de notificações legais (I6). Espelha runDailyAccrualScan (charging.accrue-daily):
 // reenfileiramento pelo worker in-process (SEM node-cron). Correção INDEPENDE da cadência (catch-up após queda do
@@ -18,11 +19,12 @@ export async function runImpoundNotifyDueScan(now: Date = new Date()): Promise<n
   const { prisma } = await import("../../database/prisma.js");
   const tenants = await prisma.tenant.findMany({ where: { status: "active" }, select: { id: true } });
   const service = await createDefaultNotificationService();
+  const presentationService = await createDefaultPresentationService();
   let marked = 0;
   for (const tenant of tenants) {
     try {
       const result = await service.markDueTenantScan(tenant.id, now);
-      marked += result.marked;
+      marked += result.marked + (await presentationService.markOverdueTenant(tenant.id, now));
     } catch (error) {
       logger.warn({ tenantId: tenant.id, err: errorReason(error) }, "impound.notify-due: tenant sweep failed; skipping");
     }

@@ -616,6 +616,7 @@ function adaptChecklistRun(input: unknown): ChecklistRunSummaryItem | null {
     templateId,
     templateName: readString(record, ["templateName", "template_name"]) ?? null,
     templateVersion: readNumber(record, ["templateVersion", "template_version"]) ?? 1,
+    role: readString(record, ["role"]) ?? null,
     status,
     relatedEntityType: readString(record, ["relatedEntityType", "related_entity_type"]) ?? null,
     relatedEntityId: readString(record, ["relatedEntityId", "related_entity_id"]) ?? null,

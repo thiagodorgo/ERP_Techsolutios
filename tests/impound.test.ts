@@ -282,6 +282,7 @@ test("PATCH com financial_institution_id null remove a financeira do processo", 
     vehicle_plate: "ABC1D23",
     financial_institution_id: fin.id,
   });
+  await service.transition(a, process.id, { to: "RECEPTION" });
 
   const updated = await service.update(a, process.id, { financial_institution_id: null });
 

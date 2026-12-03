@@ -300,6 +300,7 @@ export type ChecklistRunSummaryItem = {
   // do dossiê. null quando o backend não resolve o nome (a UI cai no rótulo genérico).
   readonly templateName: string | null;
   readonly templateVersion: number;
+  readonly role: string | null;
   readonly status: ChecklistRunStatus;
   readonly relatedEntityType: string | null;
   readonly relatedEntityId: string | null;
