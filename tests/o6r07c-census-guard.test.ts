@@ -71,7 +71,9 @@ const LISTA_07C_B: readonly string[] = [];
 // mesma chave de rota — o T1 não a vê, o T13 vê.
 // B-LEG-M01-08: + "impound_received_document" (arquivo do ofício recebido pelo processo de custódia; ler sob
 // impound:read, anexar/remover sob impound:notify; posse = ofício na organização do ator). Não é dado de OS.
-const ENTIDADES_ATTACHMENTS = ["damage", "fine", "impound_received_document", "insurance_policy", "maintenance_order"];
+// B-LEG-M12-11b: + "branch" (logo da filial em POST/GET/DELETE /branches/:branchId/logo; anexar/remover sob
+// branches:update, ler sob branches:read; posse = filial da organização do ator). Não é dado de OS.
+const ENTIDADES_ATTACHMENTS = ["branch", "damage", "fine", "impound_received_document", "insurance_policy", "maintenance_order"];
 
 // Toda categoria de violação que o classificador emite tem um T dono abaixo. Categoria nova sem dono = T0 vermelho.
 const CATEGORIAS: Record<string, string> = {
@@ -294,7 +296,7 @@ test("T12 — as formas das duas críticas, injetadas no app real, são achadas 
   });
 });
 
-test("T13 — a rota polimórfica /attachments resolve exatamente as 5 entidades de hoje", async () => {
+test("T13 — a rota polimórfica /attachments resolve exatamente as 6 entidades de hoje", async () => {
   const { createDefaultAttachmentEntityResolver } = await import(
     "../src/modules/attachments/attachment-entity-resolver.js"
   );
