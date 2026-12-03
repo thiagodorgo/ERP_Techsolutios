@@ -113,6 +113,8 @@ export class PrismaReleaseRepository implements ReleaseRepository {
           recipient_name: input.recipientName ?? null,
           recipient_document: input.recipientDocument ?? null,
           recipient_relationship: input.recipientRelationship ?? null,
+          recipient_party_id: input.recipientPartyId ?? null,
+          invoice_recipient_role: input.invoiceRecipientRole ?? null,
           created_by: input.actorId ?? null,
           updated_by: input.actorId ?? null,
         },
@@ -164,6 +166,8 @@ export class PrismaReleaseRepository implements ReleaseRepository {
         recipient_name: input.recipientName,
         recipient_document: input.recipientDocument,
         recipient_relationship: input.recipientRelationship,
+        recipient_party_id: input.recipientPartyId,
+        invoice_recipient_role: input.invoiceRecipientRole,
         updated_by: input.actorId,
       }),
     });
@@ -345,6 +349,8 @@ export class PrismaReleaseRepository implements ReleaseRepository {
           recipient_name: input.recipientName ?? null,
           recipient_document: input.recipientDocument ?? null,
           recipient_relationship: input.recipientRelationship ?? null,
+          recipient_party_id: input.recipientPartyId ?? null,
+          invoice_recipient_role: input.invoiceRecipientRole ?? null,
           repair_deadline: input.repairDeadline,
           created_by: input.actorId ?? null,
           updated_by: input.actorId ?? null,
@@ -609,6 +615,8 @@ type ReleaseRecord = {
   readonly recipient_name: string | null;
   readonly recipient_document: string | null;
   readonly recipient_relationship: string | null;
+  readonly recipient_party_id: string | null;
+  readonly invoice_recipient_role: string | null;
   readonly released_at: Date | null;
   readonly repair_deadline: Date | null;
   readonly settled_total: Prisma.Decimal | null;
@@ -633,6 +641,8 @@ function mapRelease(record: ReleaseRecord): ImpoundRelease {
     recipientName: record.recipient_name ?? undefined,
     recipientDocument: record.recipient_document ?? undefined,
     recipientRelationship: (record.recipient_relationship ?? undefined) as RecipientRelationship | undefined,
+    recipientPartyId: record.recipient_party_id ?? undefined,
+    invoiceRecipientRole: (record.invoice_recipient_role ?? undefined) as ImpoundRelease["invoiceRecipientRole"],
     releasedAt: record.released_at ?? undefined,
     repairDeadline: record.repair_deadline ?? undefined,
     settledTotal: record.settled_total !== null ? record.settled_total.toFixed(2) : undefined,
