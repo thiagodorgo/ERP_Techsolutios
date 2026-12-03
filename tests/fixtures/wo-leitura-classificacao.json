@@ -205,7 +205,7 @@
   },
   "GET /api/v1/geographic-codes/:codeId": {
     "classe": "SEM-DADO-DE-OS"
-   },
+  },
   "GET /api/v1/group-panel/scope": {
     "classe": "NAO-ALCANCADA"
   },
