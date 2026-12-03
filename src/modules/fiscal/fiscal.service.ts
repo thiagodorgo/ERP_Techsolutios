@@ -87,14 +87,12 @@ export async function createDefaultFiscalService(): Promise<FiscalService> {
     const marks = new PrismaGroupManagerMarksReader(prisma);
     const authorizer: FiscalGroupAuthorizer = {
       async assertManager(actor, groupId) {
-        if (actor.authType !== "jwt" || !actor.email) return new DenyFiscalGroupAuthorizer().assertManager();
-        const managerMarks = await marks.listMarksForActor({
-          userId: actor.userId,
-          tenantId: actor.tenantId,
-          email: actor.email,
-          roles: actor.roles,
-          authType: "jwt",
-        });
+        if (!actor.email || actor.authType === undefined || actor.authType === "legacy_headers") {
+          return new DenyFiscalGroupAuthorizer().assertManager();
+        }
+        // O ator já veio do middleware; a checagem acima apenas estreita o tipo
+        // para a porta do painel, sem reconstruir (e portanto sem forjar) o JWT.
+        const managerMarks = await marks.listMarksForActor(actor as import("../auth/types/auth.types.js").AuthenticatedActor);
         if (!managerMarks.some((mark) => mark.groupId === groupId && mark.revokedAt === null)) {
           return new DenyFiscalGroupAuthorizer().assertManager();
         }
