@@ -198,6 +198,12 @@
     "classe": "NAO-ALCANCADA"
   },
   "GET /api/v1/geo/cep/:cep": {
+    "classe": "NAO-ALCANCADA"
+  },
+  "GET /api/v1/geographic-codes": {
+    "classe": "SEM-DADO-DE-OS"
+  },
+  "GET /api/v1/geographic-codes/:codeId": {
     "classe": "SEM-DADO-DE-OS"
   },
   "GET /api/v1/group-panel/scope": {
