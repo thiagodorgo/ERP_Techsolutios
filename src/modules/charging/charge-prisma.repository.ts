@@ -245,11 +245,14 @@ export class PrismaChargeRepository implements ChargeRepository {
         daily_model: string;
         daily_cap: string;
         daily_service_catalog_id: string | null;
+        branch_id: string | null;
+        vehicle_category: string | null;
       }>
     >`
       SELECT ip.entered_at, ip.frozen_at, COALESCE(y.timezone, 'America/Sao_Paulo') AS timezone,
              ip.regime_scope AS scope, ip.regime_daily_model AS daily_model, ip.regime_daily_cap AS daily_cap,
-             COALESCE(ip.regime_daily_service_catalog_id, jp.daily_service_catalog_id) AS daily_service_catalog_id
+             COALESCE(ip.regime_daily_service_catalog_id, jp.daily_service_catalog_id) AS daily_service_catalog_id,
+             y.branch_id, ip.vehicle_category
       FROM impound_processes ip
       JOIN jurisdiction_profiles jp ON jp.tenant_id = ip.tenant_id AND jp.id = ip.profile_id
       LEFT JOIN yards y ON y.tenant_id = ip.tenant_id AND y.id = ip.yard_id
@@ -273,6 +276,8 @@ export class PrismaChargeRepository implements ChargeRepository {
       model: row.daily_model as DailyModel,
       cap: row.daily_cap as DailyCap,
       dailyServiceCatalogId: row.daily_service_catalog_id ?? undefined,
+      branchId: row.branch_id ?? undefined,
+      vehicleCategory: row.vehicle_category ?? undefined,
       suspensions: suspensionRows.map(toAccrualSuspension),
     };
   }

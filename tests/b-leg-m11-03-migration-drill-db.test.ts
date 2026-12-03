@@ -12,11 +12,23 @@ import {
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const PREFIX = "20261201190000_add_user_permission_grants";
 const migration = fs.readFileSync(path.join(ROOT, "prisma", "migrations", PREFIX, "migration.sql"), "utf8");
-const permissionMigrations = fs
+const FAQ_PREFIX = "20261201210000_add_faq_and_reference_documents";
+const faqMigration = fs.readFileSync(path.join(ROOT, "prisma", "migrations", FAQ_PREFIX, "migration.sql"), "utf8");
+const permissionMigrationNames = fs
   .readdirSync(path.join(ROOT, "prisma", "migrations"), { withFileTypes: true })
   .filter((entry) => entry.isDirectory() && entry.name >= PREFIX)
   .sort((left, right) => left.name.localeCompare(right.name))
-  .map((entry) => fs.readFileSync(path.join(ROOT, "prisma", "migrations", entry.name, "migration.sql"), "utf8"));
+  .map((entry) => entry.name);
+const permissionMigrations = permissionMigrationNames.map((name) =>
+  fs.readFileSync(path.join(ROOT, "prisma", "migrations", name, "migration.sql"), "utf8"),
+);
+// B-LEG-M06-03: a citação literal é o que o G6 do migration-transaction-guard exige; o assert
+// prova que a derivação dinâmica (#701) inclui de fato a migração das ações do leilão.
+const AUCTION_ACTION_PREFIX = "20261202000000_add_auction_action_permissions";
+assert.ok(
+  permissionMigrationNames.includes(AUCTION_ACTION_PREFIX),
+  `o drill dinâmico deve cobrir ${AUCTION_ACTION_PREFIX}`,
+);
 
 const sqlStringList = (source: string): string[] =>
   [...source.matchAll(/'([^']+)'/g)].map((match) => match[1]);
@@ -57,6 +69,20 @@ const migratedLegacyRolePermissions = (): Map<string, Set<string>> => {
           row[2].split(/\s+/).filter(Boolean).forEach((permission) => rolePermissions.add(permission));
           permissionsByRole.set(row[1], rolePermissions);
         }
+      }
+      continue;
+    }
+
+    if (statement.includes("WITH legacy_grants(role_key, permission_key)")) {
+      const rows = statement.match(
+        /WITH legacy_grants\(role_key, permission_key\) AS \([\s\S]*?VALUES([\s\S]*?)\)\s*INSERT INTO/,
+      )?.[1];
+      assert.ok(rows, "a migração deve declarar a matriz legacy_grants");
+      for (const row of rows.matchAll(/\('([^']+)',\s*'([^']+)'\)/g)) {
+        if (!legacyRoles.has(row[1])) continue;
+        const rolePermissions = permissionsByRole.get(row[1]) ?? new Set<string>();
+        rolePermissions.add(row[2]);
+        permissionsByRole.set(row[1], rolePermissions);
       }
       continue;
     }
@@ -112,6 +138,30 @@ const migratedLegacyRolePermissions = (): Map<string, Set<string>> => {
   return permissionsByRole;
 };
 
+const applyAdditiveLegacyRolePermissions = (
+  permissionsByRole: Map<string, Set<string>>,
+  additiveMigration: string,
+): void => {
+  const legacyRoles = new Set<string>(LEGACY_ACCESS_ROLE_KEYS);
+  for (const statement of additiveMigration.split(";")) {
+    if (!statement.includes("INSERT INTO role_permissions")) continue;
+
+    const roleList = statement.match(/r\.key IN \(([^)]+)\)/)?.[1];
+    const permissionList = statement.match(/p\.key IN \(([^)]+)\)/)?.[1];
+    const singlePermission = statement.match(/p\.key = '([^']+)'/)?.[1];
+    assert.ok(roleList, "grant aditivo deve nomear os papéis");
+    assert.ok(permissionList || singlePermission, "grant aditivo deve nomear as permissões");
+
+    const permissions = permissionList ? sqlStringList(permissionList) : [singlePermission!];
+    for (const role of sqlStringList(roleList)) {
+      if (!legacyRoles.has(role)) continue;
+      const rolePermissions = permissionsByRole.get(role) ?? new Set<string>();
+      permissions.forEach((permission) => rolePermissions.add(permission));
+      permissionsByRole.set(role, rolePermissions);
+    }
+  }
+};
+
 test("B-LEG-M11-03 migration drill: transação, tenant-first, RLS e catálogo idempotente", () => {
   assert.match(migration, /^BEGIN;/m);
   assert.match(migration, /^COMMIT;/m);
@@ -134,6 +184,7 @@ test("B-LEG-M11-03 migration drill: revogação é lógica e validade é consist
 
 test("B-LEG-M11-03/M03-01 migration drill: catálogo runtime e migrações sequenciais coincidem", () => {
   const migrated = migratedLegacyRolePermissions();
+  applyAdditiveLegacyRolePermissions(migrated, faqMigration);
 
   for (const role of LEGACY_ACCESS_ROLE_KEYS) {
     assert.deepEqual(

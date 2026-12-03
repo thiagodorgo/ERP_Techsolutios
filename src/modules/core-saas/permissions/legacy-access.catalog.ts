@@ -86,7 +86,10 @@ const TENANT_SCREEN_PERMISSION_KEYS: readonly `screen:${string}`[] = [
 ];
 
 export const LEGACY_ACCESS_PERMISSION_KEYS = [
+  "auction:integration_manage",
   "auction:manage",
+  "auction:pickup",
+  "auction:record_result",
   "cost_centers:read",
   "cost_centers:create",
   "cost_centers:update",
@@ -96,6 +99,8 @@ export const LEGACY_ACCESS_PERMISSION_KEYS = [
   "fiscal_documents:read",
   "fiscal_documents:issue",
   "fiscal_documents:cancel",
+  "faq:read",
+  "faq:manage",
   "help_articles:read",
   "help_articles:manage",
   "charging:project",
@@ -115,6 +120,8 @@ export const LEGACY_ACCESS_PERMISSION_KEYS = [
   "reports:yard_in_out",
   "reports:yard_removals",
   "reports:yard_stock",
+  "screen:ajuda:duvidas",
+  "screen:ajuda:manuais",
   "screen:billing_catalog",
   "screen:financial_receipt_detail",
   "screen:impound_charges",
@@ -175,6 +182,7 @@ type FixedProfile = {
 
 const COMMON_READ = [
   "dashboard:read",
+  "faq:read",
   "help_articles:read",
   "impound:read",
   "legacy_archive:read",
@@ -182,11 +190,14 @@ const COMMON_READ = [
   "notifications:update",
   "reports:yard_in_out",
   "reports:yard_removals",
+  "screen:ajuda:duvidas",
+  "screen:ajuda:manuais",
 ] as const;
 
 const YARD_WORK = [
   ...COMMON_READ,
   "auction:manage",
+  "auction:record_result",
   "checklist_runs:read",
   "checklist_runs:create",
   "checklist_runs:update",
@@ -202,6 +213,9 @@ const YARD_WORK = [
 
 const UNIT_MANAGEMENT = [
   ...YARD_WORK,
+  "auction:appraise",
+  "auction:pickup",
+  "auction:reclaim",
   "branches:read",
   "branches:create",
   "branches:update",
@@ -215,6 +229,7 @@ const UNIT_MANAGEMENT = [
   "financial_accounts:create",
   "financial_accounts:update",
   "fiscal_documents:issue",
+  "faq:manage",
   "help_articles:manage",
   "impound:correct_entry_date",
   "impound:notify",
@@ -300,6 +315,7 @@ export const LEGACY_FIXED_ACCESS_PROFILES = [
     kind: "principal",
     permissions: [
       ...YARD_WORK,
+      "auction:pickup",
       "charging:read",
       "charging:online_payment",
       "charging:settle",
@@ -315,6 +331,9 @@ export const LEGACY_FIXED_ACCESS_PROFILES = [
     kind: "principal",
     permissions: [
       ...YARD_WORK,
+      "auction:appraise",
+      "auction:pickup",
+      "auction:reclaim",
       "charging:read",
       "charging:create",
       "charging:online_payment",
@@ -361,6 +380,7 @@ export const LEGACY_FIXED_ACCESS_PROFILES = [
     kind: "principal",
     permissions: [
       "dashboard:read",
+      "faq:read",
       "help_articles:read",
       "notifications:read",
       "notifications:update",
@@ -387,6 +407,8 @@ export const LEGACY_FIXED_ACCESS_PROFILES = [
       "reports:billing",
       "reports:billing_monthly",
       "reports:receipts",
+      "screen:ajuda:duvidas",
+      "screen:ajuda:manuais",
     ],
   },
   {
