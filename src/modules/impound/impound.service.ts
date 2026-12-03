@@ -622,6 +622,9 @@ export class ImpoundService {
       throw new ImpoundError(409, "IMPOUND_INSPECTION_REQUIRED", "inspection_required", "Register the intake inspection before attaching photos.");
     }
     const stage = parsePhotoStage(upload.stage);
+    if (!actor.permissions.includes("impound:inspect")) {
+      throw new ImpoundError(403, "IMPOUND_PHOTO_FORBIDDEN", "forbidden", "Você não tem permissão para enviar fotos.");
+    }
     const position = parsePhotoPosition(stage, upload.position);
     const verification = await verifyUploadContent({
       via: "V7",

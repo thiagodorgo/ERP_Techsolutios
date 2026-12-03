@@ -16,6 +16,7 @@ import { ChecklistRunsPanel } from "../components/ChecklistRunsPanel";
 import { CustodyHistoryPanel } from "../components/CustodyHistoryPanel";
 import { IntegritySeal } from "../components/IntegritySeal";
 import { InspectionSection } from "../components/InspectionSection";
+import { InspectionPhotosPanel } from "../components/InspectionPhotosPanel";
 import { ProcessIdentityCard } from "../components/ProcessIdentityCard";
 import { ProcessStatusChip } from "../components/ProcessStatusChip";
 import { ProcessTimeline } from "../components/ProcessTimeline";
@@ -137,6 +138,10 @@ export function ProcessoDossiePage() {
 
           <Card title="Vistoria de recepção">
             <InspectionSection view={inspection} context={context} />
+          </Card>
+
+          <Card title="Fotos do veículo">
+            <InspectionPhotosPanel processId={process.id} view={inspection} context={context} onChanged={() => void reload()} />
           </Card>
 
           {/* B-LEG-M01-08 — Ofícios recebidos (data, descrição, prazo de resposta e arquivo). Ler: impound:read;

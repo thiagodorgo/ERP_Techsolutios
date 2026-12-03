@@ -720,7 +720,7 @@ export class PrismaImpoundRepository implements ImpoundRepository {
       where: { tenant_id: tenantId, entity_type: "impound_intake_inspection", entity_id: inspectionId, status: "stored", deleted_at: null },
       orderBy: [{ created_at: "asc" }],
     });
-    return rows.map(mapInspectionPhoto);
+    return this.enrichInspectionPhotos(tenantId, rows);
   }
 
   // vfd-013 — histórico lista stored + invalidated: a foto invalidada some da galeria/contagem, NUNCA do registro.
@@ -729,7 +729,41 @@ export class PrismaImpoundRepository implements ImpoundRepository {
       where: { tenant_id: tenantId, entity_type: "impound_intake_inspection", entity_id: inspectionId, deleted_at: null },
       orderBy: [{ created_at: "asc" }],
     });
-    return rows.map(mapInspectionPhoto);
+    return this.enrichInspectionPhotos(tenantId, rows);
+  }
+
+  private async enrichInspectionPhotos(
+    tenantId: string,
+    rows: readonly InspectionAttachmentRow[],
+  ): Promise<readonly InspectionPhoto[]> {
+    const actorIds = new Set<string>();
+    const positionsByChecksum = new Map<string, Set<string>>();
+    for (const row of rows) {
+      if (row.uploaded_by) actorIds.add(row.uploaded_by);
+      const invalidatedBy = photoInvalidatedByFromMetadata(row.metadata);
+      if (invalidatedBy) actorIds.add(invalidatedBy);
+      if (row.status === "stored" && row.checksum_sha256) {
+        const positions = positionsByChecksum.get(row.checksum_sha256) ?? new Set<string>();
+        positions.add(photoPositionFromMetadata(row.metadata));
+        positionsByChecksum.set(row.checksum_sha256, positions);
+      }
+    }
+    const users = actorIds.size === 0
+      ? []
+      : await this.client.user.findMany({
+          where: { tenant_id: tenantId, id: { in: [...actorIds] } },
+          select: { id: true, name: true },
+        });
+    const names = new Map(users.map((user) => [user.id, user.name]));
+    return rows.map((row) => {
+      const invalidatedBy = photoInvalidatedByFromMetadata(row.metadata);
+      return mapInspectionPhoto(row, {
+        uploadedByName: row.uploaded_by ? names.get(row.uploaded_by) : undefined,
+        invalidatedByName: invalidatedBy ? names.get(invalidatedBy) : undefined,
+        duplicate: row.status === "stored" && row.checksum_sha256 !== null
+          && (positionsByChecksum.get(row.checksum_sha256)?.size ?? 0) > 1,
+      });
+    });
   }
 
   // Ω5P PR-17b — leitura ESTREITA de TODAS as fotos do PROCESSO (via a inspeção única do processo). [] se não há
@@ -1378,18 +1412,26 @@ function mapInspection(record: InspectionRecord): IntakeInspection {
 }
 
 // Linha de foto da vistoria → InspectionPhoto público (campos de invalidação presentes quando houver).
-function mapInspectionPhoto(row: {
+type InspectionAttachmentRow = {
   readonly id: string;
   readonly metadata: unknown;
   readonly status: string;
   readonly created_at: Date;
-}): InspectionPhoto {
+  readonly checksum_sha256: string | null;
+  readonly uploaded_by: string | null;
+};
+
+function mapInspectionPhoto(
+  row: Pick<InspectionAttachmentRow, "id" | "metadata" | "status" | "created_at">,
+  extra: Pick<InspectionPhoto, "uploadedByName" | "invalidatedByName" | "duplicate"> = {},
+): InspectionPhoto {
   return {
     id: row.id,
     stage: photoStageFromMetadata(row.metadata),
     position: photoPositionFromMetadata(row.metadata),
     status: row.status,
     createdAt: row.created_at,
+    ...extra,
     invalidatedReason: photoInvalidatedReasonFromMetadata(row.metadata),
     invalidatedBy: photoInvalidatedByFromMetadata(row.metadata),
     invalidatedAt: photoInvalidatedAtFromMetadata(row.metadata),

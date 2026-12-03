@@ -22,6 +22,7 @@ import { ChecklistRunsPanel } from "./ChecklistRunsPanel";
 import { CustodyHistoryPanel } from "./CustodyHistoryPanel";
 import { DossiePrintDocument } from "./DossiePrintDocument";
 import { InspectionSection } from "./InspectionSection";
+import { InspectionPhotosPanel } from "./InspectionPhotosPanel";
 import { IntegritySeal } from "./IntegritySeal";
 import { ProcessIdentityCard } from "./ProcessIdentityCard";
 import { ProcessStatusChip } from "./ProcessStatusChip";
@@ -39,13 +40,14 @@ import { TransicaoFsmPanel } from "./TransicaoFsmPanel";
 // A camada de APRESENTAÇÃO (VehicleDossieView) é separada da fiação de hooks (VehicleDossieModal) — o mesmo padrão
 // dos demais painéis puros do módulo (GuiaDebitos, InspectionSection…) — para ser testável com fixtures em SSR.
 
-export type DossieTabId = "overview" | "inspection" | "checklist" | "timeline" | "history" | "charges" | "release" | "auction";
+export type DossieTabId = "overview" | "inspection" | "photos" | "checklist" | "timeline" | "history" | "charges" | "release" | "auction";
 
 // Abas SEM o "Checklist do Guincho" — base do dossiê (usada quando o ator não tem checklist_runs:read; a UI molda).
 // A aba "Histórico de Custódias" (PR-09) fica sob a MESMA guarda do dossiê (impound:read) → sempre presente aqui.
 export const DOSSIE_TABS: readonly { id: DossieTabId; label: string }[] = [
   { id: "overview", label: "Visão Geral" },
   { id: "inspection", label: "Vistoria de Recepção" },
+  { id: "photos", label: "Fotos" },
   { id: "timeline", label: "Linha do Tempo" },
   { id: "history", label: "Histórico de Custódias" },
   { id: "charges", label: "Débitos" },
@@ -223,6 +225,12 @@ export function VehicleDossieView({
         {effectiveTab === "inspection" ? (
           <Card title="Vistoria de recepção">
             <InspectionSection view={inspection} context={context} />
+          </Card>
+        ) : null}
+
+        {effectiveTab === "photos" ? (
+          <Card title="Fotos do veículo">
+            <InspectionPhotosPanel processId={process.id} view={inspection} context={context} onChanged={onReload} />
           </Card>
         ) : null}
 

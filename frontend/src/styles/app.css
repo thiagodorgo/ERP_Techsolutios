@@ -4,6 +4,61 @@
   min-height: 100vh;
 }
 
+/* B-LEG-M02-06b — Fotos do veículo. Reusa tokens/superfícies do sistema e mantém linhas operacionais densas. */
+.inspection-photos { display: grid; gap: 14px; }
+.inspection-photos__heading { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; }
+.inspection-photos__heading h3, .inspection-photos__heading p { margin: 0; }
+.inspection-photos__heading p { color: var(--text-muted); font-size: 13px; margin-top: 3px; }
+.inspection-photos__tabs { display: flex; gap: 4px; overflow-x: auto; border-bottom: 1px solid var(--border-subtle); }
+.inspection-photos__tabs button { min-height: 42px; border: 0; border-bottom: 2px solid transparent; background: transparent; padding: 8px 12px; color: var(--text-muted); font-weight: 700; white-space: nowrap; }
+.inspection-photos__tabs button.is-active { border-bottom-color: var(--color-primary); color: var(--color-primary); }
+.inspection-photos__tabs span, .inspection-photos__tabs b { display: inline-grid; min-width: 20px; min-height: 20px; place-items: center; margin-left: 5px; border-radius: 999px; background: var(--surface-muted); font-size: 11px; }
+.inspection-photos__tabs b { background: var(--surface-panel-muted); color: var(--color-status-danger); }
+.inspection-photos__kpis { display: grid; grid-template-columns: repeat(4, minmax(120px, 1fr)); gap: 8px; }
+.inspection-photos__kpis button { display: flex; min-height: 68px; flex-direction: column; align-items: flex-start; justify-content: center; border: 1px solid var(--border-subtle); border-radius: var(--radius-md); background: var(--surface-panel); padding: 10px 12px; text-align: left; }
+.inspection-photos__kpis button.is-active { border-color: var(--color-primary); box-shadow: 0 0 0 1px var(--color-primary); }
+.inspection-photos__kpis span { color: var(--text-muted); font-size: 12px; }
+.inspection-photos__kpis strong { font-size: 22px; }
+.inspection-photos__kpis strong.is-danger { color: var(--color-status-danger); }
+.inspection-photos__layout { display: grid; grid-template-columns: minmax(0, 1fr) 240px; gap: 14px; }
+.inspection-photos__list { display: grid; gap: 7px; }
+.inspection-photos__row { overflow: hidden; border: 1px solid var(--border-subtle); border-radius: var(--radius-md); background: var(--surface-panel); }
+.inspection-photos__row.is-missing { border-color: var(--border-critical); }
+.inspection-photos__row-button { display: grid; width: 100%; min-height: 44px; grid-template-columns: 20px minmax(120px, 1fr) 90px 70px 18px; align-items: center; gap: 8px; border: 0; background: transparent; padding: 6px 10px; text-align: left; }
+.inspection-photos__row-button strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.inspection-photos__row-button small, .inspection-photos__row-button span { color: var(--text-muted); }
+.inspection-photos__row-button .is-open { transform: rotate(180deg); }
+.inspection-photos__detail { display: grid; gap: 12px; border-top: 1px solid var(--border-subtle); background: var(--surface-muted); padding: 12px; }
+.inspection-photos__detail p { margin: 0; }
+.inspection-photos__thumbs { display: flex; flex-wrap: wrap; gap: 8px; }
+.inspection-photos__thumbs button { display: grid; width: 150px; gap: 4px; border: 1px solid var(--border-subtle); border-radius: var(--radius-sm); background: var(--surface-panel); padding: 5px; text-align: left; }
+.inspection-photos__thumbs img { width: 138px; height: 92px; border-radius: 4px; object-fit: cover; }
+.inspection-photos__thumbs span { overflow: hidden; color: var(--text-muted); font-size: 11px; text-overflow: ellipsis; white-space: nowrap; }
+.inspection-photos__thumbs b { color: var(--color-status-danger); font-size: 11px; }
+.inspection-photos__actions { display: flex; align-items: flex-end; gap: 8px; flex-wrap: wrap; }
+.inspection-photos__actions .ui-field { min-width: min(100%, 320px); flex: 1; }
+.inspection-photos__drop { min-width: min(100%, 260px); border: 1px dashed var(--border-strong); border-radius: var(--radius-sm); padding: 9px; color: var(--text-muted); font-size: 12px; }
+.inspection-photos__history { display: grid; gap: 2px; border-left: 3px solid var(--border-strong); padding-left: 9px; color: var(--text-muted); font-size: 12px; }
+.inspection-photos__history img { width: 120px; height: 80px; border-radius: var(--radius-sm); object-fit: cover; filter: grayscale(1); opacity: .72; }
+.inspection-photos__summary { align-self: start; display: grid; gap: 6px; border: 1px solid var(--border-subtle); border-radius: var(--radius-md); background: var(--surface-panel); padding: 12px; }
+.inspection-photos__summary h4 { margin: 8px 0 2px; }
+.inspection-photos__summary button { display: flex; justify-content: space-between; border: 0; border-bottom: 1px solid var(--border-subtle); background: transparent; padding: 7px 0; }
+.inspection-photos__summary p { margin: 0; color: var(--text-muted); font-size: 12px; }
+.inspection-photos__gallery { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: 10px; }
+.inspection-photos__gallery > img { width: 100%; max-height: 65vh; object-fit: contain; background: var(--ps-grafite); }
+.inspection-photos__gallery-actions { display: flex; align-items: center; justify-content: space-between; margin-top: 10px; }
+.inspection-photos__gallery-actions span, .inspection-photos__gallery-actions a { display: inline-flex; align-items: center; gap: 5px; }
+@media (max-width: 900px) {
+  .inspection-photos__kpis { grid-template-columns: repeat(2, minmax(120px, 1fr)); }
+  .inspection-photos__layout { grid-template-columns: 1fr; }
+  .inspection-photos__summary { order: -1; }
+}
+@media (max-width: 560px) {
+  .inspection-photos__heading { flex-direction: column; }
+  .inspection-photos__row-button { grid-template-columns: 20px minmax(100px, 1fr) 60px 18px; }
+  .inspection-photos__row-button small { display: none; }
+}
+
 .auth-page {
   display: grid;
   grid-template-columns: minmax(320px, 1fr) minmax(360px, 480px);
