@@ -1001,6 +1001,28 @@ export const NAVIGATION_REGISTRY: readonly NavigationItem[] = [
     ],
   },
   {
+    // B-LEG-M12-02 (M12 §"Feriados") — calendário de feriados (recorrência DD/MM + materialização
+    // por ano). Tela nova com 3 opções é do Claude (D-DESIGN-SO-CLAUDE); aqui fica a chave de navegação
+    // do backend, "backend-ready" até a tela entrar.
+    id: "registry.holidays",
+    label: "Feriados",
+    description: "Calendário de feriados nacionais e municipais.",
+    path: "/cadastros/feriados",
+    icon: "CalendarDays",
+    group: "tenant",
+    order: 549,
+    status: "backend-ready",
+    requiredPermissions: [],
+    requiredModules: ["master_data"],
+    tenantOnly: true,
+    relatedEndpoints: [
+      "GET /api/v1/holidays",
+      "POST /api/v1/holidays",
+      "GET /api/v1/holidays/:holidayId",
+      "PATCH /api/v1/holidays/:holidayId",
+    ],
+  },
+  {
     id: "registry.pois",
     label: "Pontos de Interesse",
     description: "Cadastro de pontos de interesse.",
