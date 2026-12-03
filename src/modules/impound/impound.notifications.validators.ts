@@ -1,19 +1,9 @@
 import {
   NOTIFICATION_CHANNELS,
-  NOTIFICATION_KINDS,
   NotificationError,
   type NotificationAttachmentInput,
   type NotificationChannel,
-  type NotificationKind,
 } from "./impound.notifications.types.js";
-
-export function parseNotificationKind(value: unknown): NotificationKind {
-  const normalized = typeof value === "string" ? value.trim().toUpperCase() : "";
-  if (!(NOTIFICATION_KINDS as readonly string[]).includes(normalized)) {
-    throw new NotificationError(400, "NOTIFICATION_INVALID", "invalid_kind", `kind must be one of: ${NOTIFICATION_KINDS.join(", ")}.`);
-  }
-  return normalized as NotificationKind;
-}
 
 const uuidPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 

@@ -109,13 +109,8 @@ export function NotificacoesPage() {
         </div>
       </div>
       {item.notificationId && item.notificationStatus === "DUE" && canNotify ? (
-        <NotificationActions context={context} processId={item.processId} notificationId={item.notificationId} kind={item.kind} preferredChannel={queue.preferredChannel} onDone={afterAction} />
-      ) : !item.notificationId && !item.overdue && canNotify ? (
-        <>
-          <p className="pat-ab-detail-note">{queueAvailabilityMessage(item)}</p>
-          <NotificationActions context={context} processId={item.processId} kind={item.kind} preferredChannel={queue.preferredChannel} onDone={afterAction} />
-        </>
-      ) : !item.notificationId && item.overdue ? (
+        <NotificationActions context={context} processId={item.processId} notificationId={item.notificationId} preferredChannel={queue.preferredChannel} onDone={afterAction} />
+      ) : !item.notificationId ? (
         <p className="pat-ab-detail-note">{queueAvailabilityMessage(item)}</p>
       ) : null}
       <div className="pat-ab-detail-actions">
@@ -145,7 +140,7 @@ export function NotificacoesPage() {
           <Field label="Fundamento">{item.reason ?? "—"}</Field>
         </div>
       </div>
-      {item.status === "DUE" && canNotify ? <NotificationActions context={context} processId={item.processId} notificationId={item.id} kind={item.kind} preferredChannel={queue.preferredChannel} onDone={afterAction} /> : null}
+      {item.status === "DUE" && canNotify ? <NotificationActions context={context} processId={item.processId} notificationId={item.id} preferredChannel={queue.preferredChannel} onDone={afterAction} /> : null}
       <div className="pat-ab-detail-actions">
         <DossieLink processId={item.processId} />
       </div>

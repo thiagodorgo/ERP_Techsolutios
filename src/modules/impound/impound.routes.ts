@@ -249,21 +249,13 @@ export function createImpoundRouter(
 
   // ── PR-09: trilha de notificações legais (I6) ───────────────────────────────────────────────────────────────
   // Leitura da trilha sob impound:read (distribuição ampla, = charging:read cobrindo o ledger). A EMISSÃO/DISPENSA
-  // sob impound:notify (ato probatório). A emissão antecipada só materializa o marco agendado quando o operador
-  // informa que o envio já ocorreu; o sweep segue como único criador automático. Paths de
+  // sob impound:notify (ato probatório). SEM POST de criação manual (o marco DEVIDO é do SISTEMA — job). Paths de
   // 3/5 segmentos — sem colisão com :processId, .../events, .../verify, .../inspection, .../spot, .../charges.
   router.get(
     "/impound-processes/:processId/notifications",
     requirePermission(IMPOUND_PERMISSIONS.read),
     handleAsyncRoute(async (request, response) => {
       sendResult(response, await notificationController.list(request));
-    }),
-  );
-  router.post(
-    "/impound-processes/:processId/notifications/issue-early",
-    requirePermission(IMPOUND_PERMISSIONS.notify),
-    handleAsyncRoute(async (request, response) => {
-      sendResult(response, await notificationController.issueEarly(request));
     }),
   );
   router.post(

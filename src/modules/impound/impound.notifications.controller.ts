@@ -55,20 +55,6 @@ export class NotificationController {
     return { data: toProcessNotificationDto(notification) };
   }
 
-  async issueEarly(request: Request) {
-    const [service, actor] = await this.resolveServiceWithActor(request);
-    const notification = await service.issueEarly(actor, readRouteParam(request.params.processId), request.body ?? {});
-    await recordRequestAuditBestEffort(request, {
-      action: "impound.notification.issued_early",
-      resourceType: "process_notification",
-      resourceId: notification.id,
-      outcome: "success",
-      severity: "info",
-      metadata: { kind: notification.kind, channel: notification.channel ?? null, status: notification.status },
-    });
-    return { data: toProcessNotificationDto(notification) };
-  }
-
   async waive(request: Request) {
     const [service, actor] = await this.resolveServiceWithActor(request);
     const notification = await service.waive(

@@ -186,22 +186,18 @@ test("A5 · prazo vencendo aparece na fila; emitir tira da fila e fica na trilha
   assert.deepEqual(otherTrail.counts, { DUE: 0, ISSUED: 0, WAIVED: 0, FAILED: 0 });
 });
 
-test("A5b · emissão antecipada materializa e emite o marco correto, aprende o canal da organização e não vaza entre organizações", async () => {
+test("A5b · emissão devida aprende o canal da organização e não vaza entre organizações", async () => {
   resetImpoundRuntimeForTests();
   resetNotificationRuntimeForTests();
   const service = createMemoryNotificationService();
   const tenantA = randomUUID();
   const tenantB = randomUUID();
   const now = new Date();
-  const processId = await openProcess(tenantA, now);
-
-  await assert.rejects(
-    service.issueEarly(actor(tenantA), processId, { kind: "OWNER_INITIAL", channel: "INVALIDO" }, now),
-    /channel must be one of/,
-  );
-  assert.equal((await service.list(actor(tenantA), processId)).length, 0, "payload inválido não materializa marco antecipado");
-
-  const issued = await service.issueEarly(actor(tenantA), processId, { kind: "OWNER_INITIAL", channel: "SNE", issuedAt: now.toISOString() }, now);
+  const processId = await openProcess(tenantA, new Date(now.getTime() - 12 * MS_PER_DAY));
+  await service.markDueProcess(tenantA, processId, now);
+  const due = (await service.listToNotify(actor(tenantA), {}, now)).items.find((item) => item.kind === "OWNER_INITIAL");
+  assert.ok(due?.notificationId, "o fluxo devido materializa a notificação antes da emissão");
+  const issued = await service.issue(actor(tenantA), processId, due.notificationId, { channel: "SNE", issuedAt: now.toISOString() });
   assert.equal(issued.status, "ISSUED");
   assert.equal(issued.channel, "SNE");
 
@@ -234,13 +230,15 @@ test("A6 · rotas das filas: 403 sem impound:read; 200 com; a organização vem 
 
     const futureProcess = await openProcess(seed.tenantA.id, new Date());
     const earlyPath = `/api/v1/impound-processes/${futureProcess}/notifications/issue-early`;
-    const deniedEarly = await requestJson(baseUrl, earlyPath, { method: "POST", headers: authHeaders(seed.tenantA, seed.operatorA, "operator"), body: { kind: "OWNER_INITIAL", channel: "POSTAL" } });
-    assert.equal(deniedEarly.status, 403, "registrar antes do prazo continua sob impound:notify");
-    const otherEarly = await requestJson(baseUrl, earlyPath, { method: "POST", headers: authHeaders(seed.tenantB, seed.adminB), body: { kind: "OWNER_INITIAL", channel: "POSTAL" } });
-    assert.equal(otherEarly.status, 404, "outra organização não materializa a notificação");
-    const issuedEarly = await requestJson(baseUrl, earlyPath, { method: "POST", headers: authHeaders(seed.tenantA, seed.adminA), body: { kind: "OWNER_INITIAL", channel: "POSTAL" } });
-    assert.equal(issuedEarly.status, 200);
-    assert.equal(issuedEarly.body.data.status, "ISSUED");
+    for (const headers of [
+      authHeaders(seed.tenantA, seed.operatorA, "operator"),
+      authHeaders(seed.tenantB, seed.adminB),
+      authHeaders(seed.tenantA, seed.adminA),
+    ]) {
+      const removed = await requestJson(baseUrl, earlyPath, { method: "POST", headers, body: { kind: "OWNER_INITIAL", channel: "POSTAL" } });
+      assert.equal(removed.status, 404, "a operação antecipada retirada não é publicada para nenhum ator");
+    }
+    assert.equal((await createMemoryNotificationService().list(seed.tenantA.id, futureProcess)).length, 0, "a rota retirada não altera a trilha");
 
     const trail = await requestJson(baseUrl, "/api/v1/impound-notifications?status=DUE", { headers: authHeaders(seed.tenantA, seed.adminA) });
     assert.equal(trail.status, 200);

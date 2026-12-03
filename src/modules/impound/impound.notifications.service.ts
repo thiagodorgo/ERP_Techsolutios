@@ -7,7 +7,6 @@ import { readNotificationSweep, resetNotificationSweepStatus } from "./impound.n
 import { parseToNotifyQuery, parseTrailQuery, queryToNotify, type ToNotifyResult, type TrailResult } from "./impound.notification-queue.js";
 import { InMemoryNotificationRepository, type NotificationRepository } from "./impound.notifications.repository.js";
 import {
-  NotificationError,
   type IssueNotificationInput,
   type MarkDueProcessResult,
   type NotificationActorContext,
@@ -17,7 +16,6 @@ import {
 } from "./impound.notifications.types.js";
 import {
   parseNotificationChannel,
-  parseNotificationKind,
   parseOptionalAttachment,
   parseOptionalDateTime,
   parseOptionalRecipientRef,
@@ -55,29 +53,6 @@ export class NotificationService {
     ]);
     const sweep = readNotificationSweep(actor.tenantId);
     return { ...queryToNotify(snapshot, query, now), ...sweep, preferredChannel };
-  }
-
-  async issueEarly(actor: NotificationActorContext, processId: string, body: RawRecord, now: Date = new Date()): Promise<ProcessNotification> {
-    const normalizedProcessId = parseRequiredUuid(processId, "processId");
-    const kind = parseNotificationKind(body.kind);
-    // Valide todo o ato antes de materializar o marco: payload inválido não pode deixar um DUE antecipado para trás.
-    parseNotificationChannel(body.channel);
-    parseOptionalRecipientRef(body.recipient_ref ?? body.recipientRef);
-    parseOptionalDateTime(body.issued_at ?? body.issuedAt, "issuedAt");
-    parseOptionalAttachment(body);
-    const context = await this.repository.loadScheduleContext(actor.tenantId, normalizedProcessId);
-    if (!context?.enteredAt || context.scope !== "PUBLIC_AGREEMENT") {
-      throw new NotificationError(404, "NOTIFICATION_PROCESS_NOT_FOUND", "process_not_found", "Custody process was not found.");
-    }
-    const mark = computeNotificationSchedule(context.enteredAt, {
-      ownerNotifDays: context.ownerNotifDays,
-      noticeEdictDay: context.noticeEdictDay,
-    }).find((candidate) => candidate.kind === kind);
-    if (!mark) throw new NotificationError(409, "NOTIFICATION_CONFLICT", "notification_not_scheduled", "This notification is not scheduled for the process.");
-    const materialized = await this.repository.markDue({ tenantId: actor.tenantId, processId: normalizedProcessId, kind, dueAt: mark.dueAt, actorId: actor.userId, occurredAt: now });
-    const existing = materialized.notification ?? (await this.repository.loadToNotifySnapshot(actor.tenantId)).notifications.find((notification) => notification.processId === normalizedProcessId && notification.kind === kind);
-    if (!existing) throw new NotificationError(409, "NOTIFICATION_CONFLICT", "notification_unavailable", "The notification could not be prepared.");
-    return this.issue(actor, normalizedProcessId, existing.id, body);
   }
 
   // B-LEG-M01-08 — GET /impound-notifications — trilha da organização paginada no servidor + contagem por situação

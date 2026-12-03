@@ -3,8 +3,8 @@ import { useState } from "react";
 import { Alert, Input, Select } from "../../../../components/ui";
 import { ApiError } from "../../../../services/api/client";
 import { CHANNEL_OPTIONS, issueTimestamp, todayBusinessDay } from "../notifications.adapter";
-import { issueNotification, issueNotificationEarly, waiveNotification } from "../notifications.service";
-import type { NotificationChannel, NotificationKind, NotificationsApiContext } from "../notifications.types";
+import { issueNotification, waiveNotification } from "../notifications.service";
+import type { NotificationChannel, NotificationsApiContext } from "../notifications.types";
 
 // B-LEG-M01-08 — registrar a emissão ou a dispensa de uma notificação DEVIDA (impound:notify; o backend recusa quem não
 // tem). O destinatário é só um rótulo curto (o backend corta em 120 caracteres): endereço e documento do proprietário
@@ -28,17 +28,16 @@ export function NotificationActions({
   context,
   processId,
   notificationId,
-  kind,
   preferredChannel,
   onDone,
 }: {
   readonly context: NotificationsApiContext;
   readonly processId: string;
-  readonly notificationId?: string;
-  readonly kind: NotificationKind;
+  readonly notificationId: string;
   readonly preferredChannel?: NotificationChannel | null;
   readonly onDone: () => void;
 }) {
+  if (!notificationId) return null;
   const today = todayBusinessDay();
   const [mode, setMode] = useState<Mode>(null);
   const [channel, setChannel] = useState<NotificationChannel>(preferredChannel ?? "POSTAL");
@@ -59,10 +58,8 @@ export function NotificationActions({
           // Hora real do ato (a data escolhida fica; a hora não é fabricada — nunca grava instante futuro).
           issuedAt: issueTimestamp(issuedOn),
         };
-        if (notificationId) await issueNotification(context, processId, notificationId, issueBody);
-        else await issueNotificationEarly(context, processId, { ...issueBody, kind });
+        await issueNotification(context, processId, notificationId, issueBody);
       } else if (mode === "waive") {
-        if (!notificationId) return;
         await waiveNotification(context, processId, notificationId, reason.trim());
       }
       setMode(null);
@@ -82,11 +79,9 @@ export function NotificationActions({
         <button type="button" className={mode === "issue" ? "pat-btn pat-btn--engaged" : "pat-btn pat-btn--primary"} aria-expanded={mode === "issue"} onClick={() => setMode(mode === "issue" ? null : "issue")}>
           Registrar emissão
         </button>
-        {notificationId ? (
-          <button type="button" className={mode === "waive" ? "pat-btn pat-btn--engaged" : "pat-btn"} aria-expanded={mode === "waive"} onClick={() => setMode(mode === "waive" ? null : "waive")}>
-            Dispensar
-          </button>
-        ) : null}
+        <button type="button" className={mode === "waive" ? "pat-btn pat-btn--engaged" : "pat-btn"} aria-expanded={mode === "waive"} onClick={() => setMode(mode === "waive" ? null : "waive")}>
+          Dispensar
+        </button>
       </div>
       {mode === "issue" ? (
         <>
