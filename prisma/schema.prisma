@@ -17,6 +17,10 @@ model Tenant {
   created_at                    DateTime                     @default(now()) @db.Timestamptz(6)
   updated_at                    DateTime                     @default(now()) @updatedAt @db.Timestamptz(6)
   audit_logs                    AuditLog[]
+  user_invitations              UserInvitation[]
+  password_recovery_challenges PasswordRecoveryChallenge[]
+  mfa_enrollments               MfaEnrollment[]
+  mfa_recovery_codes            MfaRecoveryCode[]
   branches                      Branch[]
   user_access_scopes            UserAccessScope[]
   checklist_acknowledgements    ChecklistAcknowledgement[]
@@ -230,6 +234,10 @@ model User {
   updated_at                       DateTime                @default(now()) @updatedAt @db.Timestamptz(6)
   audit_logs                       AuditLog[]
   auth_sessions                    AuthSession[]
+  user_invitations                 UserInvitation[]
+  password_recovery_challenges     PasswordRecoveryChallenge[]
+  mfa_enrollments                  MfaEnrollment[]
+  mfa_recovery_codes               MfaRecoveryCode[]
   branch                           Branch?                 @relation(fields: [branch_id], references: [id], onDelete: SetNull)
   local_auth_credentials           LocalAuthCredential[]
   notifications                    Notification[]
@@ -410,6 +418,101 @@ model AuthSession {
   @@index([tenant_id, revoked_at])
   @@index([expires_at])
   @@map("auth_sessions")
+}
+
+// B-LEG-M11-05 — convite novo e opaco. O segredo em claro existe apenas durante a entrega;
+// o banco conserva somente SHA-256. Um convite consumido/revogado nunca volta a ser válido.
+model UserInvitation {
+  id         String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenant_id  String    @db.Uuid
+  user_id    String    @db.Uuid
+  email      String
+  token_hash String    @unique @db.Char(64)
+  expires_at DateTime  @db.Timestamptz(6)
+  used_at    DateTime? @db.Timestamptz(6)
+  revoked_at DateTime? @db.Timestamptz(6)
+  created_by String?   @db.Uuid
+  updated_by String?   @db.Uuid
+  created_at DateTime  @default(now()) @db.Timestamptz(6)
+  updated_at DateTime  @default(now()) @updatedAt @db.Timestamptz(6)
+  tenant     Tenant    @relation(fields: [tenant_id], references: [id], onDelete: Restrict)
+  user       User      @relation(fields: [tenant_id, user_id], references: [tenant_id, id], onDelete: Cascade)
+
+  @@index([tenant_id, user_id])
+  @@index([tenant_id, expires_at])
+  @@map("user_invitations")
+}
+
+// B-LEG-M11-05 — recuperação pública anti-enumeração. A troca e o consumo acontecem na mesma
+// transação tenant-scoped; replay e duas submissões concorrentes produzem no máximo um vencedor.
+model PasswordRecoveryChallenge {
+  id           String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenant_id    String    @db.Uuid
+  user_id      String    @db.Uuid
+  token_hash   String    @unique @db.Char(64)
+  request_hash String?   @db.Char(64)
+  expires_at   DateTime  @db.Timestamptz(6)
+  used_at      DateTime? @db.Timestamptz(6)
+  revoked_at   DateTime? @db.Timestamptz(6)
+  created_by   String?   @db.Uuid
+  updated_by   String?   @db.Uuid
+  created_at   DateTime  @default(now()) @db.Timestamptz(6)
+  updated_at   DateTime  @default(now()) @updatedAt @db.Timestamptz(6)
+  tenant       Tenant    @relation(fields: [tenant_id], references: [id], onDelete: Restrict)
+  user         User      @relation(fields: [tenant_id, user_id], references: [tenant_id, id], onDelete: Cascade)
+
+  @@index([tenant_id, user_id])
+  @@index([tenant_id, expires_at])
+  @@map("password_recovery_challenges")
+}
+
+// B-LEG-M11-05 — segredo TOTP cifrado com AES-256-GCM. `last_totp_step` impede reutilizar o
+// mesmo código dentro da janela; um usuário possui no máximo um enrollment tenant-scoped.
+model MfaEnrollment {
+  id               String            @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenant_id        String            @db.Uuid
+  user_id          String            @db.Uuid
+  encrypted_secret String
+  secret_iv        String
+  secret_auth_tag  String
+  status           String            @default("pending")
+  verified_at      DateTime?         @db.Timestamptz(6)
+  revoked_at       DateTime?         @db.Timestamptz(6)
+  last_totp_step   BigInt?
+  created_by       String?           @db.Uuid
+  updated_by       String?           @db.Uuid
+  created_at       DateTime          @default(now()) @db.Timestamptz(6)
+  updated_at       DateTime          @default(now()) @updatedAt @db.Timestamptz(6)
+  tenant           Tenant            @relation(fields: [tenant_id], references: [id], onDelete: Restrict)
+  user             User              @relation(fields: [tenant_id, user_id], references: [tenant_id, id], onDelete: Cascade)
+  recovery_codes   MfaRecoveryCode[]
+
+  @@unique([tenant_id, id])
+  @@unique([tenant_id, user_id])
+  @@index([tenant_id, status])
+  @@map("mfa_enrollments")
+}
+
+// B-LEG-M11-05 — códigos de recuperação são armazenados somente como SHA-256 e consumidos
+// por UPDATE condicional. Nunca são devolvidos depois da confirmação inicial do enrollment.
+model MfaRecoveryCode {
+  id            String        @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenant_id     String        @db.Uuid
+  user_id       String        @db.Uuid
+  enrollment_id String        @db.Uuid
+  code_hash     String        @unique @db.Char(64)
+  used_at       DateTime?     @db.Timestamptz(6)
+  created_by    String?       @db.Uuid
+  updated_by    String?       @db.Uuid
+  created_at    DateTime      @default(now()) @db.Timestamptz(6)
+  updated_at    DateTime      @default(now()) @updatedAt @db.Timestamptz(6)
+  tenant        Tenant        @relation(fields: [tenant_id], references: [id], onDelete: Restrict)
+  user          User          @relation(fields: [tenant_id, user_id], references: [tenant_id, id], onDelete: Cascade)
+  enrollment    MfaEnrollment @relation(fields: [tenant_id, enrollment_id], references: [tenant_id, id], onDelete: Cascade)
+
+  @@index([tenant_id, user_id, used_at])
+  @@index([tenant_id, enrollment_id])
+  @@map("mfa_recovery_codes")
 }
 
 model Role {

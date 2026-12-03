@@ -1,6 +1,6 @@
-import { Router, type Request } from "express";
+import { Router, type Request, type Response } from "express";
 
-import { getAuthSessionService, getLocalAuthLoginService } from "../auth-runtime.js";
+import { getAccountSecurityService, getAuthSessionService, getLocalAuthLoginService } from "../auth-runtime.js";
 import {
   getAccessTokenExpiresInSeconds,
   signAccessToken,
@@ -39,6 +39,7 @@ import { requirePermission } from "../../core-saas/middleware/rbac.middleware.js
 import { tenantContextMiddleware } from "../../core-saas/middleware/tenant-context.middleware.js";
 import { readRouteParam } from "../../core-saas/routes/http.js";
 import { resolveAccessTokenScope } from "../services/access-token-scope.js";
+import { AccountSecurityError, type AccountSecurityService } from "../services/account-security.service.js";
 
 // Permissões efetivas dos papéis do usuário — a MESMA resolução que o backend usa
 // no RBAC (tenant-context). Vai no corpo do login para o frontend derivar os guards
@@ -51,6 +52,7 @@ function resolveLoginPermissions(roleKeys: readonly string[]): string[] {
 type AuthRouterOptions = {
   readonly getLoginService?: () => Promise<LocalAuthLoginService>;
   readonly getSessionService?: () => Promise<AuthSessionService>;
+  readonly getAccountSecurityService?: () => Promise<AccountSecurityService>;
   readonly signAccessToken?: typeof signAccessToken;
   readonly getAccessTokenExpiresInSeconds?: typeof getAccessTokenExpiresInSeconds;
   readonly getCoreSaasService?: () => Promise<ICoreSaasService>;
@@ -80,6 +82,8 @@ type LoginRequestBody = {
   readonly tenantId?: unknown;
   readonly email?: unknown;
   readonly password?: unknown;
+  readonly mfaCode?: unknown;
+  readonly mfa_code?: unknown;
 };
 
 type RefreshRequestBody = {
@@ -97,6 +101,7 @@ export function createAuthRouter(options: AuthRouterOptions = {}): Router {
   const router = Router();
   const resolveLoginService = options.getLoginService ?? getLocalAuthLoginService;
   const resolveSessionService = options.getSessionService ?? getAuthSessionService;
+  const resolveAccountSecurityService = options.getAccountSecurityService ?? getAccountSecurityService;
   const issueAccessToken = options.signAccessToken ?? signAccessToken;
   const resolveTokenExpiration =
     options.getAccessTokenExpiresInSeconds ?? getAccessTokenExpiresInSeconds;
@@ -146,6 +151,11 @@ export function createAuthRouter(options: AuthRouterOptions = {}): Router {
   );
   const loginIpClock = loginIpRateLimit.clock ?? Date.now;
   const resolveLoginClientIp = loginIpRateLimit.resolveClientIp ?? readSocketIp;
+  const recoveryBucket = new TokenBucket(new InMemoryTokenBucketStore(), {
+    capacity: 5,
+    refillTokens: 5,
+    refillIntervalMs: 60 * 60 * 1000,
+  });
 
   router.post("/login", async (request, response) => {
     try {
@@ -309,6 +319,17 @@ export function createAuthRouter(options: AuthRouterOptions = {}): Router {
       }
 
       const roleKeys = loginResult.roles.map((role) => role.key);
+      const loginPermissions = resolveLoginPermissions(roleKeys);
+      // Testes legados que substituem o login inteiro não ganham dependência implícita de banco.
+      // Produção nunca injeta `getLoginService`; testes de MFA injetam os dois serviços.
+      if (!options.getLoginService || options.getAccountSecurityService) {
+        await (await resolveAccountSecurityService()).verifyLoginSecondFactor({
+          tenantId: loginResult.user.tenant_id,
+          userId: loginResult.user.id,
+          permissions: loginPermissions,
+          ...(parsedBody.mfaCode ? { code: parsedBody.mfaCode } : {}),
+        });
+      }
       const tokenScope = resolveAccessTokenScope(loginResult.mustChangePassword, roleKeys);
       // B-USERS-SEG-DESATIVADO (P-SESSAO-VIVA) — a sessão nasce ANTES do token, para o token carregá-la (`sid`).
       // Se a assinatura falhar depois, sobra uma sessão sem token entregue, que vence sozinha (R4 do plano).
@@ -358,7 +379,19 @@ export function createAuthRouter(options: AuthRouterOptions = {}): Router {
           permissions: tokenScope.restricted ? [] : resolveLoginPermissions(tokenScope.roles),
         },
       });
-    } catch {
+    } catch (error) {
+      if (error instanceof AccountSecurityError) {
+        response.status(error.statusCode).json({
+          error: {
+            code: error.statusCode === 403 ? "FORBIDDEN" : "UNAUTHORIZED",
+            reason: error.reason,
+            message: error.reason === "mfa_enrollment_required"
+              ? "Second-factor enrollment is required."
+              : "A valid second factor is required.",
+          },
+        });
+        return;
+      }
       response.status(500).json({
         error: {
           code: "INTERNAL_SERVER_ERROR",
@@ -549,6 +582,134 @@ export function createAuthRouter(options: AuthRouterOptions = {}): Router {
   // e a mensagem FIXOS dele; qualquer outra falha vira 503 reset_unavailable (nunca a mensagem crua do
   // tratador genérico — UEM-03).
   router.post(
+    "/password-recovery/request",
+    async (request, response) => {
+      const body = isRecord(request.body) ? request.body : {};
+      const tenantId = readString(body.tenantId).trim();
+      const email = readString(body.email).trim().toLowerCase();
+      if (!uuidPattern.test(tenantId) || !isBasicEmail(email)) {
+        response.status(400).json({
+          error: { code: "BAD_REQUEST", reason: "invalid_request", message: "tenantId and email must be valid." },
+        });
+        return;
+      }
+      const nowMs = Date.now();
+      // O balde é por IP, não por e-mail: trocar o endereço consultado não contorna o freio.
+      const rateKey = loginIpBucketKey(env.JWT_SECRET, `recovery:${readSocketIp(request)}`);
+      if (!recoveryBucket.wouldAllow(rateKey, nowMs)) {
+        response.status(429).json({
+          error: { code: "RATE_LIMITED", reason: "too_many_requests", message: "Try again later." },
+        });
+        return;
+      }
+      recoveryBucket.consume(rateKey, nowMs);
+      await (await resolveAccountSecurityService()).requestPasswordRecovery(
+        tenantId,
+        email,
+        `${request.ip ?? "unknown"}:${readHeader(request.headers["user-agent"]) ?? "unknown"}`,
+      );
+      response.status(202).json({
+        data: { accepted: true, message: "If the account is eligible, recovery instructions will be sent." },
+      });
+    },
+  );
+
+  router.post("/password-recovery/complete", async (request, response) => {
+    const body = isRecord(request.body) ? request.body : {};
+    try {
+      const result = await (await resolveAccountSecurityService()).completePasswordRecovery(
+        readString(body.token),
+        readString(body.password),
+      );
+      response.status(200).json({ data: { password_changed: true, revoked_sessions: result.revokedSessions } });
+    } catch (error) {
+      sendAccountSecurityError(response, error);
+    }
+  });
+
+  router.post("/invitations/accept", async (request, response) => {
+    const body = isRecord(request.body) ? request.body : {};
+    try {
+      const result = await (await resolveAccountSecurityService()).acceptInvitation(
+        readString(body.token),
+        readString(body.password),
+      );
+      response.status(200).json({ data: { invitation_accepted: true, revoked_sessions: result.revokedSessions } });
+    } catch (error) {
+      sendAccountSecurityError(response, error);
+    }
+  });
+
+  router.post("/mfa/enroll", attachAuthenticatedActor(), async (request, response) => {
+    response.setHeader("Cache-Control", "no-store");
+    const actor = getAuthenticatedActor(request);
+    if (!actor) {
+      response.status(401).json({ error: { code: "UNAUTHORIZED", reason: "jwt_required", message: "Bearer token required." } });
+      return;
+    }
+    try {
+      const result = await (await resolveAccountSecurityService()).startMfaEnrollment({
+        tenantId: actor.tenantId,
+        userId: actor.userId,
+        email: actor.email,
+      });
+      response.status(201).json({ data: { secret: result.secret, otpauth_uri: result.otpauthUri } });
+    } catch (error) {
+      sendAccountSecurityError(response, error);
+    }
+  });
+
+  router.post("/mfa/confirm", attachAuthenticatedActor(), async (request, response) => {
+    response.setHeader("Cache-Control", "no-store");
+    const actor = getAuthenticatedActor(request);
+    if (!actor) {
+      response.status(401).json({ error: { code: "UNAUTHORIZED", reason: "jwt_required", message: "Bearer token required." } });
+      return;
+    }
+    const body = isRecord(request.body) ? request.body : {};
+    try {
+      const result = await (await resolveAccountSecurityService()).confirmMfaEnrollment({
+        tenantId: actor.tenantId,
+        userId: actor.userId,
+        code: readString(body.code),
+      });
+      response.status(200).json({ data: { enabled: true, recovery_codes: result.recoveryCodes } });
+    } catch (error) {
+      sendAccountSecurityError(response, error);
+    }
+  });
+
+  router.post(
+    "/users/:userId/invite",
+    attachAuthenticatedActor(),
+    tenantContextMiddleware,
+    createPersistentRbacContextMiddleware(
+      options.resolvePersistentAuthorization
+        ? { resolveAuthorization: options.resolvePersistentAuthorization }
+        : {},
+    ),
+    requirePermission("users.manage"),
+    async (request, response) => {
+      const actor = getAuthenticatedActor(request);
+      const targetUserId = readRouteParam(request.params.userId);
+      if (!actor) {
+        response.status(401).json({ error: { code: "UNAUTHORIZED", reason: "jwt_required", message: "Bearer token required." } });
+        return;
+      }
+      if (!uuidPattern.test(targetUserId)) {
+        response.status(400).json({ error: { code: "BAD_REQUEST", reason: "invalid_request", message: "userId must be a valid UUID." } });
+        return;
+      }
+      try {
+        await (await resolveAccountSecurityService()).issueInvitation(actor.tenantId, targetUserId, actor.userId);
+        response.status(202).json({ data: { accepted: true } });
+      } catch (error) {
+        sendAccountSecurityError(response, error);
+      }
+    },
+  );
+
+  router.post(
     "/users/:userId/reset-password",
     attachAuthenticatedActor(),
     (request, response, next) => {
@@ -651,6 +812,7 @@ type ParsedLoginRequestBody =
       readonly tenantId: string | null;
       readonly email: string;
       readonly password: string;
+      readonly mfaCode: string | null;
     }
   | {
       readonly ok: false;
@@ -663,6 +825,7 @@ function parseLoginRequestBody(body: unknown): ParsedLoginRequestBody {
   const tenantId = tenantIdRaw || null;
   const email = readString(input.email).trim().toLowerCase();
   const password = readString(input.password);
+  const mfaCode = readString(input.mfaCode || input.mfa_code).trim() || null;
 
   // If tenantId is provided, validate it is a UUID
   if (tenantId && !uuidPattern.test(tenantId)) {
@@ -691,11 +854,27 @@ function parseLoginRequestBody(body: unknown): ParsedLoginRequestBody {
     tenantId,
     email,
     password,
+    mfaCode,
   };
 }
 
 function readString(value: unknown): string {
   return typeof value === "string" ? value : "";
+}
+
+function sendAccountSecurityError(response: Response, error: unknown): void {
+  const failure = error instanceof AccountSecurityError
+    ? error
+    : new AccountSecurityError("invalid_or_expired_token", 400);
+  response.status(failure.statusCode).json({
+    error: {
+      code: failure.statusCode === 503 ? "SERVICE_UNAVAILABLE" : failure.statusCode === 409 ? "CONFLICT" : "BAD_REQUEST",
+      reason: failure.reason,
+      message: failure.reason === "delivery_unavailable"
+        ? "Invitation delivery is not configured."
+        : "The security action could not be completed.",
+    },
+  });
 }
 
 // B-O6R-07a (§3.5) — IP do SOCKET. `trust proxy` fica DESLIGADO (default do Express), então
