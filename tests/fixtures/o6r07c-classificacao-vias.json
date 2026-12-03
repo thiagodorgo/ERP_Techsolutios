@@ -25,7 +25,7 @@
  },
  "MIDDLEWARE /api/v1 · (anônima)": {
   "classe": "MIDDLEWARE",
-  "n": 125
+  "n": 131
  },
  "MIDDLEWARE /api/v1 · moduleGate": {
   "classe": "MIDDLEWARE",
@@ -33,7 +33,7 @@
  },
  "MIDDLEWARE /api/v1 · tenantContextMiddleware": {
   "classe": "MIDDLEWARE",
-  "n": 60
+  "n": 63
  },
  "MIDDLEWARE /api/v1/auth/identity-links · (anônima)": {
   "classe": "MIDDLEWARE",
@@ -172,6 +172,10 @@
   "n": 1
  },
  "ROTA DELETE /api/v1/tenant/checklists/:checklistId": {
+  "classe": "SEM-ALCANCE-CAMPO",
+  "n": 1
+ },
+ "ROTA DELETE /api/v1/users/:userId/permission-grants/:grantId": {
   "classe": "SEM-ALCANCE-CAMPO",
   "n": 1
  },
@@ -443,6 +447,18 @@
   "classe": "LEITURA",
   "n": 1
  },
+ "ROTA GET /api/v1/geo/cep/:cep": {
+  "classe": "LEITURA",
+  "n": 1
+ },
+ "ROTA GET /api/v1/geographic-codes": {
+  "classe": "LEITURA",
+  "n": 1
+ },
+ "ROTA GET /api/v1/geographic-codes/:codeId": {
+  "classe": "LEITURA",
+  "n": 1
+ },
  "ROTA GET /api/v1/group-panel/scope": {
   "classe": "LEITURA",
   "n": 1
@@ -616,6 +632,10 @@
   "n": 1
  },
  "ROTA GET /api/v1/legacy-archive/records/:recordId/attachments/:attachmentId/file": {
+  "classe": "LEITURA",
+  "n": 1
+ },
+ "ROTA GET /api/v1/legacy-import/issues": {
   "classe": "LEITURA",
   "n": 1
  },
@@ -1063,6 +1083,10 @@
   "classe": "LEITURA",
   "n": 1
  },
+ "ROTA GET /api/v1/users/:userId/permission-grants": {
+  "classe": "LEITURA",
+  "n": 1
+ },
  "ROTA GET /api/v1/vehicle-identities": {
   "classe": "LEITURA",
   "n": 1
@@ -1213,6 +1237,10 @@
  },
  "ROTA PATCH /api/v1/fuel-logs/:fuelLogId": {
   "classe": "R",
+  "n": 1
+ },
+ "ROTA PATCH /api/v1/geographic-codes/:codeId": {
+  "classe": "SEM-ALCANCE-CAMPO",
   "n": 1
  },
  "ROTA PATCH /api/v1/impound-processes/:processId": {
@@ -1575,6 +1603,10 @@
   "classe": "SEM-ALCANCE-CAMPO",
   "n": 1
  },
+ "ROTA POST /api/v1/geographic-codes": {
+  "classe": "SEM-ALCANCE-CAMPO",
+  "n": 1
+ },
  "ROTA POST /api/v1/impound-processes": {
   "classe": "SEM-ALCANCE-CAMPO",
   "n": 1
@@ -1760,6 +1792,10 @@
   "n": 1
  },
  "ROTA POST /api/v1/jurisdiction-profiles": {
+  "classe": "SEM-ALCANCE-CAMPO",
+  "n": 1
+ },
+ "ROTA POST /api/v1/legacy-import/issues/:issueId/resolve": {
   "classe": "SEM-ALCANCE-CAMPO",
   "n": 1
  },
@@ -2063,6 +2099,10 @@
   "classe": "SEM-ALCANCE-CAMPO",
   "n": 1
  },
+ "ROTA POST /api/v1/users/:userId/permission-grants": {
+  "classe": "SEM-ALCANCE-CAMPO",
+  "n": 1
+ },
  "ROTA POST /api/v1/users/access-grants": {
   "classe": "SEM-ALCANCE-CAMPO",
   "n": 1
@@ -2185,7 +2225,7 @@
  },
  "ROTEADOR /api/v1": {
   "classe": "ROTEADOR",
-  "n": 65
+  "n": 68
  },
  "ROTEADOR /api/v1/audit-events": {
   "classe": "ROTEADOR",

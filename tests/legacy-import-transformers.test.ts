@@ -54,7 +54,7 @@ test("B-LEG-M14-05 D-M14-03: data impossível vira data nula, preserva o origina
   }, { id: "1", date: "1434-99-99" });
   assert.equal(result.record.businessDate, null);
   assert.equal(result.record.payload.date, "1434-99-99");
-  assert.deepEqual(result.issues, ["DATE_IMPOSSIBLE"]);
+  assert.deepEqual(result.issues.map((issue) => issue.issueCode), ["DATE_IMPOSSIBLE"]);
 });
 
 test("B-LEG-M14-05 D-M14-03: data válida não abre pendência", () => {
@@ -67,6 +67,31 @@ test("B-LEG-M14-05 D-M14-03: data válida não abre pendência", () => {
   }, { id: "1", date: "2026-01-31" });
   assert.equal(result.record.businessDate?.toISOString().slice(0, 10), "2026-01-31");
   assert.deepEqual(result.issues, []);
+});
+
+test("B-LEG-M14-06: sinais medidos classificam teste, saída ausente e estado ambíguo", () => {
+  const result = transformLegacyRow({
+    sourceSystem: "legacy-synthetic",
+    table: "bloqueios",
+    keyColumns: ["id"],
+    columns: [
+      column("bloqueios.id", "historical_record"),
+      column("bloqueios.status", "historical_record"),
+      column("bloqueios.exit", "historical_record"),
+      column("bloqueios.kind", "historical_record"),
+    ],
+    cleanup: {
+      stateColumn: "status",
+      exitDateColumn: "exit",
+      closedStates: ["closed"],
+      ambiguousStates: ["closed"],
+      testStatusColumn: "kind",
+      testStatusValues: ["Pagamento Pendente de teste"],
+    },
+  }, { id: "1", status: "closed", exit: "", kind: "Pagamento Pendente de teste" });
+  assert.equal(result.record.recordClass, "test");
+  assert.equal(result.record.periodState, "closed");
+  assert.deepEqual(result.issues.map((issue) => issue.issueCode), ["TEST_ROW", "NO_EXIT_DATE", "AMBIGUOUS_OPEN_STATE"]);
 });
 
 function column(itemId: string, destination: LegacyColumnPlan["destination"]): LegacyColumnPlan {

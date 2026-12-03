@@ -18,6 +18,7 @@ model Tenant {
   updated_at                    DateTime                     @default(now()) @updatedAt @db.Timestamptz(6)
   audit_logs                    AuditLog[]
   branches                      Branch[]
+  user_access_scopes            UserAccessScope[]
   checklist_acknowledgements    ChecklistAcknowledgement[]
   checklist_attachments         ChecklistAttachment[]
   checklist_markers             ChecklistMarker[]
@@ -125,6 +126,7 @@ model Tenant {
   historical_attachments        HistoricalAttachment[]
   historical_links              HistoricalLink[]
   legacy_import_batches         LegacyImportBatch[]
+  legacy_import_issues          LegacyImportIssue[]
   legacy_record_maps            LegacyRecordMap[]
   tenant_cloud_charges          TenantCloudCharge[]
   tenant_cloud_cost_allocations TenantCloudCostAllocation[]
@@ -133,6 +135,7 @@ model Tenant {
   scheduled_notifications       ScheduledNotification[]
   roles                         Role[]
   user_role_assignments         UserRoleAssignment[]
+  user_permission_grants        UserPermissionGrant[]
   users                         User[]
 
   checklist_applicability_rules ChecklistApplicabilityRule[]
@@ -157,19 +160,28 @@ model Tenant {
   subscription_statement_invoices SubscriptionStatementInvoice[]
   // B-ASS-09 — relacao reversa exigida pelo Prisma para o vinculo de grupo economico da M6 (sem coluna em tenants).
   economic_group_members          EconomicGroupMember[]
+  // B-LEG-M12-01 — relacao reversa exigida pelo Prisma para o catalogo geografico (cidades atendidas por organizacao).
+  geographic_codes                GeographicCode[]
   @@map("tenants")
 }
 
 model Branch {
   id                    String               @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
   tenant_id             String               @db.Uuid
+  parent_branch_id      String?              @db.Uuid
+  yard_id               String?              @db.Uuid
   name                  String
   code                  String
+  kind                  String               @default("FILIAL")
   status                String               @default("active")
   created_at            DateTime             @default(now()) @db.Timestamptz(6)
   updated_at            DateTime             @default(now()) @updatedAt @db.Timestamptz(6)
   tenant                Tenant               @relation(fields: [tenant_id], references: [id], onDelete: Restrict)
+  parent_branch         Branch?              @relation("BranchHierarchy", fields: [tenant_id, parent_branch_id], references: [tenant_id, id], onDelete: Restrict)
+  child_branches        Branch[]             @relation("BranchHierarchy")
+  yard                  Yard?                @relation("BranchUopYard", fields: [tenant_id, yard_id], references: [tenant_id, id], onDelete: Restrict)
   user_role_assignments UserRoleAssignment[]
+  user_access_scopes    UserAccessScope[]
   users                 User[]
   yards                 Yard[]
   historical_records    HistoricalRecord[]
@@ -179,7 +191,33 @@ model Branch {
   @@unique([tenant_id, id])
   @@unique([tenant_id, code])
   @@index([tenant_id])
+  @@index([tenant_id, kind, status])
+  @@index([tenant_id, parent_branch_id])
+  @@index([tenant_id, yard_id])
   @@map("branches")
+}
+// B-LEG-M12-01 — catalogo geografico. Linha global (tenant_id NULL) = catalogo IBGE (municipios/UF,
+// escrita so platform_admin); linha com tenant_id = cidade atendida da organizacao (is_attended=true).
+// kind/code/uf sao validados na aplicacao e por CHECK no SQL da migracao; version e a versao do
+// catalogo IBGE (o IBGE muda codigos entre versoes).
+model GeographicCode {
+  id          String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenant_id   String?  @db.Uuid
+  kind        String
+  code        String
+  name        String
+  uf          String?
+  version     String
+  is_attended Boolean  @default(false)
+  created_at  DateTime @default(now()) @db.Timestamptz(6)
+  updated_at  DateTime @default(now()) @updatedAt @db.Timestamptz(6)
+
+  tenant Tenant? @relation(fields: [tenant_id], references: [id], onDelete: Restrict)
+
+  @@unique([tenant_id, kind, code, version], map: "geographic_codes_tenant_kind_code_version_key")
+  @@index([tenant_id, kind], map: "geographic_codes_tenant_id_kind_idx")
+  @@index([kind, uf, name], map: "geographic_codes_kind_uf_name_idx")
+  @@map("geographic_codes")
 }
 
 model User {
@@ -228,11 +266,18 @@ model User {
   custody_events                   CustodyEvent[]          @relation("CustodyEventActor")
   impound_process_documents_issued ImpoundProcessDocument[] @relation("ImpoundProcessDocumentIssuer")
   role_assignments                 UserRoleAssignment[]
+  permission_grants                UserPermissionGrant[]     @relation("UserPermissionGrantSubject")
+  permission_grants_created        UserPermissionGrant[]     @relation("UserPermissionGrantCreatedBy")
+  permission_grants_updated        UserPermissionGrant[]     @relation("UserPermissionGrantUpdatedBy")
+  access_scopes                     UserAccessScope[]          @relation("UserAccessScopeSubject")
+  access_scopes_created             UserAccessScope[]          @relation("UserAccessScopeCreatedBy")
+  access_scopes_updated             UserAccessScope[]          @relation("UserAccessScopeUpdatedBy")
   led_teams                        Team[]                  @relation("TeamLeader")
   team_memberships                 TeamMember[]            @relation("TeamMemberUser")
   operator_profile                 OperatorProfile?
   auth_identity_links              AuthIdentityLink[]
   legacy_user_reconciliations      LegacyUserReconciliation[]
+  legacy_import_issue_resolutions  LegacyImportIssue[]    @relation("LegacyImportIssueResolver")
   tenant                           Tenant                  @relation(fields: [tenant_id], references: [id], onDelete: Restrict)
 
   @@unique([tenant_id, id])
@@ -391,6 +436,7 @@ model Permission {
   description      String
   created_at       DateTime         @default(now()) @db.Timestamptz(6)
   role_permissions RolePermission[]
+  user_grants      UserPermissionGrant[]
 
   @@map("permissions")
 }
@@ -425,6 +471,71 @@ model UserRoleAssignment {
   @@index([tenant_id, role_id])
   @@index([branch_id])
   @@map("user_role_assignments")
+}
+
+// B-LEG-M11-03 — ajuste individual tenant-first. A categoria e os complementos continuam em
+// Role/UserRoleAssignment; esta tabela só contém o delta explícito. `deny` sempre prevalece na
+// resolução. Revogação é lógica para preservar a trilha de quem concedeu, alterou ou retirou.
+model UserPermissionGrant {
+  id            String     @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenant_id     String     @db.Uuid
+  user_id       String     @db.Uuid
+  permission_id String     @db.Uuid
+  effect        String
+  starts_at     DateTime   @default(now()) @db.Timestamptz(6)
+  expires_at    DateTime?  @db.Timestamptz(6)
+  revoked_at    DateTime?  @db.Timestamptz(6)
+  reason        String
+  created_by    String     @db.Uuid
+  updated_by    String     @db.Uuid
+  created_at    DateTime   @default(now()) @db.Timestamptz(6)
+  updated_at    DateTime   @default(now()) @updatedAt @db.Timestamptz(6)
+  tenant        Tenant     @relation(fields: [tenant_id], references: [id], onDelete: Restrict)
+  user          User       @relation("UserPermissionGrantSubject", fields: [tenant_id, user_id], references: [tenant_id, id], onDelete: Restrict, map: "user_permission_grants_tenant_user_fkey")
+  permission    Permission @relation(fields: [permission_id], references: [id], onDelete: Restrict)
+  creator       User       @relation("UserPermissionGrantCreatedBy", fields: [tenant_id, created_by], references: [tenant_id, id], onDelete: Restrict, map: "user_permission_grants_tenant_created_by_fkey")
+  updater       User       @relation("UserPermissionGrantUpdatedBy", fields: [tenant_id, updated_by], references: [tenant_id, id], onDelete: Restrict, map: "user_permission_grants_tenant_updated_by_fkey")
+
+  @@unique([tenant_id, id])
+  @@unique([tenant_id, user_id, permission_id, effect], map: "user_permission_grants_tenant_user_permission_effect_key")
+  @@index([tenant_id, user_id, revoked_at, starts_at, expires_at], map: "user_permission_grants_active_idx")
+  @@index([tenant_id, permission_id], map: "user_permission_grants_permission_idx")
+  @@index([tenant_id, created_by], map: "user_permission_grants_created_by_idx")
+  @@index([tenant_id, updated_by], map: "user_permission_grants_updated_by_idx")
+  @@map("user_permission_grants")
+}
+
+// B-LEG-M11-04 — recorte operacional explícito. Ausência de linha significa ausência de
+// escopo; ORGANIZATION é uma concessão própria, nunca o fallback de um vínculo não resolvido.
+model UserAccessScope {
+  id                      String               @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenant_id               String               @db.Uuid
+  user_id                 String               @db.Uuid
+  scope_type              String
+  branch_id               String?              @db.Uuid
+  yard_id                 String?              @db.Uuid
+  team_id                 String?              @db.Uuid
+  jurisdiction_profile_id String?              @db.Uuid
+  created_by              String               @db.Uuid
+  updated_by              String               @db.Uuid
+  created_at              DateTime             @default(now()) @db.Timestamptz(6)
+  updated_at              DateTime             @default(now()) @updatedAt @db.Timestamptz(6)
+  tenant                  Tenant               @relation(fields: [tenant_id], references: [id], onDelete: Restrict, map: "user_access_scopes_tenant_fkey")
+  user                    User                 @relation("UserAccessScopeSubject", fields: [tenant_id, user_id], references: [tenant_id, id], onDelete: Restrict, map: "user_access_scopes_user_fkey")
+  creator                 User                 @relation("UserAccessScopeCreatedBy", fields: [tenant_id, created_by], references: [tenant_id, id], onDelete: Restrict, map: "user_access_scopes_created_by_fkey")
+  updater                 User                 @relation("UserAccessScopeUpdatedBy", fields: [tenant_id, updated_by], references: [tenant_id, id], onDelete: Restrict, map: "user_access_scopes_updated_by_fkey")
+  branch                  Branch?              @relation(fields: [tenant_id, branch_id], references: [tenant_id, id], onDelete: Restrict, map: "user_access_scopes_branch_fkey")
+  yard                    Yard?                @relation(fields: [tenant_id, yard_id], references: [tenant_id, id], onDelete: Restrict, map: "user_access_scopes_yard_fkey")
+  team                    Team?                @relation(fields: [tenant_id, team_id], references: [tenant_id, id], onDelete: Restrict, map: "user_access_scopes_team_fkey")
+  jurisdiction_profile    JurisdictionProfile? @relation(fields: [tenant_id, jurisdiction_profile_id], references: [tenant_id, id], onDelete: Restrict, map: "user_access_scopes_authority_fkey")
+
+  @@unique([tenant_id, id], map: "user_access_scopes_tenant_id_id_key")
+  @@index([tenant_id, user_id, scope_type], map: "user_access_scopes_tenant_user_type_idx")
+  @@index([tenant_id, branch_id], map: "user_access_scopes_tenant_branch_idx")
+  @@index([tenant_id, yard_id], map: "user_access_scopes_tenant_yard_idx")
+  @@index([tenant_id, team_id], map: "user_access_scopes_tenant_team_idx")
+  @@index([tenant_id, jurisdiction_profile_id], map: "user_access_scopes_tenant_authority_idx")
+  @@map("user_access_scopes")
 }
 
 model AuditLog {
@@ -2563,6 +2674,7 @@ model Team {
   tenant         Tenant       @relation(fields: [tenant_id], references: [id], onDelete: Restrict)
   members        TeamMember[]
   work_orders    WorkOrder[]  @relation("WorkOrderTeam")
+  user_access_scopes UserAccessScope[]
 
   @@unique([tenant_id, id])
   @@unique([tenant_id, name])
@@ -3283,11 +3395,13 @@ model Yard {
   updated_at    DateTime   @default(now()) @updatedAt @db.Timestamptz(6)
   tenant        Tenant     @relation(fields: [tenant_id], references: [id], onDelete: Restrict)
   branch        Branch?    @relation(fields: [tenant_id, branch_id], references: [tenant_id, id], onDelete: Restrict)
+  uop_branches  Branch[]   @relation("BranchUopYard")
   police_station Poi?      @relation(fields: [tenant_id, police_station_id], references: [tenant_id, id], onDelete: Restrict)
   financial_account FinancialAccount? @relation(fields: [tenant_id, financial_account_id], references: [tenant_id, id], onDelete: Restrict)
   price_sheets  YardPriceSheet[]
   areas         YardArea[]
   impound_processes ImpoundProcess[]
+  user_access_scopes UserAccessScope[]
 
   @@unique([tenant_id, id])
   @@index([tenant_id])
@@ -3439,6 +3553,7 @@ model JurisdictionProfile {
   impound_processes           ImpoundProcess[]
   service_catalogs            ServiceCatalog[] @relation("ServiceCatalogCustodyProfile")
   daily_service_catalog       ServiceCatalog?  @relation("JurisdictionProfileDailyService", fields: [tenant_id, daily_service_catalog_id], references: [tenant_id, id], onDelete: Restrict)
+  user_access_scopes          UserAccessScope[]
 
   @@unique([tenant_id, id])
   @@unique([tenant_id, name])
@@ -5054,11 +5169,44 @@ model LegacyImportBatch {
   historical_attachments HistoricalAttachment[]
   historical_links       HistoricalLink[]
   legacy_user_reconciliations LegacyUserReconciliation[]
+  issues                 LegacyImportIssue[]
 
   @@unique([tenant_id, id])
   @@index([tenant_id, state, created_at])
   @@index([tenant_id, source_snapshot, extractor_version, transformer_version, dictionary_version], map: "legacy_import_batches_tenant_id_snapshot_versions_idx")
   @@map("legacy_import_batches")
+}
+
+// B-LEG-M14-06 — área de espera tenant-scoped. Guarda somente código, motivo curado e
+// referência opaca; payload pessoal e valor original permanecem no arquivo histórico privado.
+model LegacyImportIssue {
+  id               String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenant_id        String    @db.Uuid
+  import_batch_id  String    @db.Uuid
+  source_table     String
+  source_key_ref   String
+  issue_code       String
+  severity         String
+  state            String    @default("open")
+  reason           String
+  resolution_note  String?
+  resolved_by      String?   @db.Uuid
+  resolved_at      DateTime? @db.Timestamptz(6)
+  created_by       String?   @db.Uuid
+  updated_by       String?   @db.Uuid
+  created_at       DateTime  @default(now()) @db.Timestamptz(6)
+  updated_at       DateTime  @default(now()) @updatedAt @db.Timestamptz(6)
+
+  tenant            Tenant            @relation(fields: [tenant_id], references: [id], onDelete: Restrict, map: "legacy_import_issues_tenant_fkey")
+  import_batch      LegacyImportBatch @relation(fields: [tenant_id, import_batch_id], references: [tenant_id, id], onDelete: Restrict, map: "legacy_import_issues_batch_fkey")
+  resolved_by_user  User?             @relation("LegacyImportIssueResolver", fields: [tenant_id, resolved_by], references: [tenant_id, id], onDelete: Restrict, map: "legacy_import_issues_resolver_fkey")
+
+  @@unique([tenant_id, id])
+  @@unique([tenant_id, import_batch_id, source_table, source_key_ref, issue_code], map: "legacy_import_issues_origin_code_key")
+  @@index([tenant_id, import_batch_id, state], map: "legacy_import_issues_tenant_batch_state_idx")
+  @@index([tenant_id, severity, state], map: "legacy_import_issues_tenant_severity_state_idx")
+  @@index([tenant_id, issue_code, created_at], map: "legacy_import_issues_tenant_code_created_idx")
+  @@map("legacy_import_issues")
 }
 
 // B-LEG-M14-04 — de-para velho → novo. A chave inclui o destino para preservar origem 1:N;

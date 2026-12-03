@@ -78,6 +78,11 @@ Baseline authorization matrix for the ERP Techsolutions multi-tenant SaaS ERP. T
 - `legacy_archive:read_yard`: tenant_admin, manager, operator, finance e auditor.
 - `legacy_archive:read_people` e `legacy_archive:read_access_log`: tenant_admin e auditor.
 - `legacy_archive:read_media`: tenant_admin, manager, operator, finance e auditor.
+
+Área de espera da migração legada:
+
+- `legacy_import:read` e `legacy_import:read_holds`: tenant_admin e finance.
+- `legacy_import:hold_resolve`: somente tenant_admin; toda decisão exige motivo e auditoria.
 - platform_admin, support, inventory e field_technician não usam as rotas da organização. O backend exige a chave geral e a chave de tela simultaneamente.
 
 ## Auth and claim alignment
@@ -197,8 +202,12 @@ bloco não é suprida pela marca e não altera nenhuma célula dos 9 papéis can
 - Platform gate (B-PLAT-PERMISSAO, item 72; `D-DONO-1711-72-P1` e `D-DONO-1711-72-P2`, 17/11): `requirePlatformPermission(P)` checks P against the role's catalog — a platform role (`super_admin`, `platform_admin`) **and** P in the effective permissions (with legacy headers, the intersection with `x-permissions`; present but empty = no permission), else 403 `platform_permission_required`. The 6 platform keys `platform:tenants:create`, `platform:tenants:update`, `platform:tenants:suspend`, `platform:modules:manage`, `platform:users:create_admin` and `platform:health:read` enter the catalog and are granted in the database only to `super_admin` (migration `20260905000000_plat_permissoes_de_organizacao`); `platform_admin` keeps the whole catalog in code, and `platform:billing:settle` is not segregated.
 - Legacy import executor (B-LEG-M14-05) uses `platform:legacy-import:run` to start, pause, resume and complete a migration batch. It is granted persistently only to `super_admin`; `platform_admin` receives the platform catalog in code. Organization roles never receive this key, and the backend remains the authority.
 
-## Migração M11 — contrato ainda não operacional
+## Migração M11 — catálogo fixo operacional
 
 O bloco `B-LEG-M11-01` congela o inventário e as propostas de categorias, complementos e permissões em `docs/migracao-legado/m11/contrato.md`. Esse contrato é **não operacional**: não acrescenta papel nem concessão à matriz vigente. As escolhas pendentes continuam abertas e só podem alterar esta matriz nos blocos funcionais posteriores, com autorização aplicada no backend e teste de negação direta da API.
 
-O `B-LEG-M11-02` ativa somente `legacy_archive:read` para `tenant_admin` e `auditor` (além dos administradores de plataforma). Em `GET /api/v1/users`, `users.read` continua sendo a porta da lista operacional; o resumo de contas antigas só é anexado quando o ator também tem `legacy_archive:read`. Os detalhes completos continuam na consulta histórica própria e nenhuma outra permissão proposta pelo M11 é ativada por este bloco.
+O `B-LEG-M11-02` mantém `legacy_archive:read_people` para `tenant_admin` e `auditor` (além dos administradores de plataforma). Em `GET /api/v1/users`, `users.read` continua sendo a porta da lista operacional; o resumo de contas antigas só é anexado quando o ator também tem `legacy_archive:read_people`. Os detalhes completos continuam na consulta histórica própria.
+
+O `B-LEG-M11-03` ativa o catálogo fixo aprovado: dez categorias (o administrador reutiliza `tenant_admin`; o portal de autoridade não recebe papel/token ERP), dez complementos cumulativos e ajustes individuais por permissão. Não existe criação de papel livre por organização.
+
+A autorização efetiva é a união das categorias, complementos e concessões individuais `allow`, menos toda negação individual `deny` vigente. `deny` vence. Alterações exigem a autoridade definida pelo bloco, motivo, organização do ator e auditoria; validade futura, expirada ou revogada não concede acesso. Financeiro não recebe `charging:settle` por categoria: somente pessoas explicitamente designadas o recebem por ajuste individual. O domínio de notificação é fixo: devido, emitido, dispensado e falhou.

@@ -197,6 +197,15 @@
   "GET /api/v1/fuel-logs/:id/payable": {
     "classe": "NAO-ALCANCADA"
   },
+  "GET /api/v1/geo/cep/:cep": {
+    "classe": "SEM-DADO-DE-OS"
+  },
+  "GET /api/v1/geographic-codes": {
+    "classe": "SEM-DADO-DE-OS"
+  },
+  "GET /api/v1/geographic-codes/:codeId": {
+    "classe": "SEM-DADO-DE-OS"
+  },
   "GET /api/v1/group-panel/scope": {
     "classe": "NAO-ALCANCADA"
   },
@@ -328,6 +337,9 @@
     "classe": "NAO-ALCANCADA"
   },
   "GET /api/v1/legacy-archive/records/:recordId/attachments/:attachmentId/file": {
+    "classe": "NAO-ALCANCADA"
+  },
+  "GET /api/v1/legacy-import/issues": {
     "classe": "NAO-ALCANCADA"
   },
   "GET /api/v1/maintenance-orders": {
@@ -671,6 +683,9 @@
     "classe": "NAO-ALCANCADA"
   },
   "GET /api/v1/users/:userId": {
+    "classe": "NAO-ALCANCADA"
+  },
+  "GET /api/v1/users/:userId/permission-grants": {
     "classe": "NAO-ALCANCADA"
   },
   "GET /api/v1/vehicle-identities": {

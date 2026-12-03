@@ -68,6 +68,7 @@ const FiliaisPage = lazy(() => import("./modules/registry/branches/pages/Filiais
 const FornecedoresPage = lazy(() => import("./modules/registry/suppliers/pages/FornecedoresPage").then((m) => ({ default: m.FornecedoresPage })));
 const TagsPage = lazy(() => import("./modules/registry/tags/pages/TagsPage").then((m) => ({ default: m.TagsPage })));
 const VehicleTypesPage = lazy(() => import("./modules/registry/vehicle-types/pages/VehicleTypesPage").then((m) => ({ default: m.VehicleTypesPage })));
+const CitiesPage = lazy(() => import("./modules/registry/cities/pages/CitiesPage").then((m) => ({ default: m.CitiesPage })));
 const PontosInteressePage = lazy(() => import("./modules/registry/pois/pages/PontosInteressePage").then((m) => ({ default: m.PontosInteressePage })));
 const ProfissionaisPage = lazy(() => import("./modules/registry/operator-profiles/pages/ProfissionaisPage").then((m) => ({ default: m.ProfissionaisPage })));
 // Ω5P PR-04 — módulo Pátios (console do operador): pátios/áreas/vagas + perfis normativos. Tarifas reusa a
@@ -388,6 +389,14 @@ export function App() {
               element={
                 <PermissionGuard permissions={["vehicle_types:read"]}>
                   <VehicleTypesPage />
+                </PermissionGuard>
+              }
+            />
+            <Route
+              path="/cadastros/cidades"
+              element={
+                <PermissionGuard permissions={["geographic:read"]}>
+                  <CitiesPage />
                 </PermissionGuard>
               }
             />

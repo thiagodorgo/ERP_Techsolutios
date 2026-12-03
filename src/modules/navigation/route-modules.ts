@@ -52,6 +52,7 @@ export const NUCLEO_API: readonly string[] = [
   "dashboard",
   "webhooks",
   "legacy-archive",
+  "legacy-import",
 ];
 
 // P3(a) do dono — a LEITURA (GET/HEAD) dos cadastros que a OS e as telas usam fica liberada para toda organização;
@@ -71,6 +72,8 @@ export const READ_CORE_PREFIXES: readonly string[] = [
   "/tags",
   "/pois",
   "/operator-profiles",
+  "/geographic-codes",
+  "/geo",
 ];
 
 // Primeiro segmento → conjunto de módulos (qualquer-de). Lista explícita, sem curinga: um prefixo novo
@@ -116,6 +119,7 @@ export const ROUTE_MODULE_PREFIXES: Readonly<Record<string, readonly string[]>> 
   "tags": ["master_data"],
   "vehicle-types": ["master_data"],
   "document-types": ["master_data"],
+  "geographic-codes": ["master_data"],
   "pois": ["master_data"],
   "operator-profiles": ["master_data"],
   "teams": ["master_data"],

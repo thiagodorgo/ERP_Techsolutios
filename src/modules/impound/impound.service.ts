@@ -8,6 +8,12 @@ import {
   type AttachmentUpload,
 } from "../attachments/attachment.storage.js";
 import { readChecklistStorageConfig } from "../checklists/storage/checklist-storage.factory.js";
+import {
+  canAccessScopedResource,
+  resolveActorAccessScope,
+  type EffectiveUserAccessScope,
+  type UserAccessScopeReader,
+} from "../core-saas/access-scope/user-access-scope.js";
 import { UploadGateError, uploadGateStatus, verifyUploadContent } from "../evidence/upload-gate.js";
 import { normalizePlateKey } from "../portal-shared/index.js";
 import type { OccupancyService } from "../yard/yard.service.js";
@@ -108,6 +114,7 @@ export class ImpoundService {
   constructor(
     private readonly repository: ImpoundRepository,
     private readonly occupancy?: OccupancyService,
+    private readonly accessScopes?: UserAccessScopeReader,
   ) {}
 
   async list(actor: ImpoundActorContext, query: RawRecord): Promise<ListImpoundProcessResult> {
@@ -133,11 +140,19 @@ export class ImpoundService {
       periodStart = releasedWindowStart(new Date());
     }
 
+    const scope = await this.resolveScope(actor);
     return this.repository.listProcesses({
       tenantId: actor.tenantId,
       statuses,
       yardId: parseOptionalUuid(query.yard_id ?? query.yardId, "yardId"),
       profileId: parseOptionalUuid(query.profile_id ?? query.profileId, "profileId"),
+      ...(scope.organizationWide
+        ? {}
+        : {
+            allowedBranchIds: [...scope.branchIds],
+            allowedYardIds: [...scope.yardIds],
+            allowedProfileIds: [...scope.authorityIds],
+          }),
       plate: parsePlate(query.plate ?? query.vehicle_plate),
       search: parseSearch(query.search ?? query.q),
       authority: optionalString(query.authority ?? query.origin_authority),
@@ -158,6 +173,12 @@ export class ImpoundService {
     const vehicleChassis = optionalString(body.vehicle_chassis ?? body.vehicleChassis, 40);
     const vehicleRenavam = optionalString(body.vehicle_renavam ?? body.vehicleRenavam, 40);
     const unidentifiedReason = optionalString(body.unidentified_reason ?? body.unidentifiedReason, 500);
+    const yardId = parseOptionalUuid(body.yard_id ?? body.yardId, "yardId");
+    const profileId = parseRequiredUuid(body.profile_id ?? body.profileId, "profileId");
+    const scope = await this.resolveScope(actor);
+    if (!canAccessScopedResource(scope, { yardId, authorityId: profileId })) {
+      throw new ImpoundError(404, "IMPOUND_NOT_FOUND", "not_found", "Custody process was not found.");
+    }
 
     // D-Ω5P-09 / CHECK identity (app-level; belt-and-suspenders com o CHECK do banco).
     assertIdentity({ vehiclePlate, vehicleChassis, vehicleRenavam, vehicleUnidentified, unidentifiedReason });
@@ -174,8 +195,8 @@ export class ImpoundService {
       vehicleYear: nullableYear(body.vehicle_year ?? body.vehicleYear) ?? undefined,
       vehicleUnidentified,
       unidentifiedReason,
-      yardId: parseOptionalUuid(body.yard_id ?? body.yardId, "yardId"),
-      profileId: parseRequiredUuid(body.profile_id ?? body.profileId, "profileId"),
+      yardId,
+      profileId,
       originAuthority: assertNonEmptyString(body.origin_authority ?? body.originAuthority, "originAuthority", 200),
       originAgentName: optionalString(body.origin_agent_name ?? body.originAgentName, 160),
       authorityCaseNumber: optionalString(body.authority_case_number ?? body.authorityCaseNumber, 80),
@@ -234,11 +255,35 @@ export class ImpoundService {
   }
 
   async get(actor: ImpoundActorContext, processId: string): Promise<ImpoundProcess> {
+    return (await this.getWithScope(actor, processId)).process;
+  }
+
+  private async getWithScope(
+    actor: ImpoundActorContext,
+    processId: string,
+  ): Promise<{ readonly process: ImpoundProcess; readonly scope: EffectiveUserAccessScope }> {
     const process = await this.repository.findProcessById(actor.tenantId, parseRequiredUuid(processId, "processId"));
     if (!process) {
       throw new ImpoundError(404, "IMPOUND_NOT_FOUND", "not_found", "Custody process was not found.");
     }
-    return process;
+    const scope = await this.resolveScope(actor);
+    if (!canAccessScopedResource(scope, { yardId: process.yardId, authorityId: process.profileId })) {
+      throw new ImpoundError(404, "IMPOUND_NOT_FOUND", "not_found", "Custody process was not found.");
+    }
+    return { process, scope };
+  }
+
+  private async resolveScope(actor: ImpoundActorContext): Promise<EffectiveUserAccessScope> {
+    if (!this.accessScopes) {
+      return {
+        organizationWide: true,
+        branchIds: new Set(),
+        yardIds: new Set(),
+        teamIds: new Set(),
+        authorityIds: new Set(),
+      };
+    }
+    return resolveActorAccessScope(this.accessScopes, actor);
   }
 
   // PR-06 (D-Ω5P-REC-03) — abertura de custódia pelo SWEEP (ator = SISTEMA, fora do RBAC HTTP). Cria o processo
@@ -581,8 +626,9 @@ export class ImpoundService {
   // assignSpot — aloca a vaga + seta yard_id + encadeia SPOT_ASSIGNED numa ÚNICA tx (repositório). Falha de
   // qualquer passo → rollback de tudo (sem vaga órfã; elimina o vacate compensatório do PR-05).
   async assignSpot(actor: ImpoundActorContext, processId: string, body: RawRecord): Promise<ImpoundProcess> {
-    const process = await this.get(actor, processId);
+    const { process, scope } = await this.getWithScope(actor, processId);
     const spotId = parseRequiredUuid(body.spot_id ?? body.spotId, "spotId");
+    await this.assertSpotAccess(actor.tenantId, scope, spotId);
     return this.repository.assignSpotAtomic({
       tenantId: actor.tenantId,
       processId: process.id,
@@ -593,8 +639,9 @@ export class ImpoundService {
   }
 
   async vacateSpot(actor: ImpoundActorContext, processId: string, body: RawRecord): Promise<ImpoundProcess> {
-    const process = await this.get(actor, processId);
+    const { process, scope } = await this.getWithScope(actor, processId);
     const spotId = parseRequiredUuid(body.spot_id ?? body.spotId, "spotId");
+    await this.assertSpotAccess(actor.tenantId, scope, spotId);
     return this.repository.vacateSpotAtomic({
       tenantId: actor.tenantId,
       processId: process.id,
@@ -605,15 +652,30 @@ export class ImpoundService {
   }
 
   async moveSpot(actor: ImpoundActorContext, processId: string, body: RawRecord): Promise<ImpoundProcess> {
-    const process = await this.get(actor, processId);
+    const { process, scope } = await this.getWithScope(actor, processId);
+    const fromSpotId = parseRequiredUuid(body.from_spot_id ?? body.fromSpotId, "fromSpotId");
+    const toSpotId = parseRequiredUuid(body.to_spot_id ?? body.toSpotId, "toSpotId");
+    await this.assertSpotAccess(actor.tenantId, scope, fromSpotId);
+    await this.assertSpotAccess(actor.tenantId, scope, toSpotId);
     return this.repository.moveSpotAtomic({
       tenantId: actor.tenantId,
       processId: process.id,
-      fromSpotId: parseRequiredUuid(body.from_spot_id ?? body.fromSpotId, "fromSpotId"),
-      toSpotId: parseRequiredUuid(body.to_spot_id ?? body.toSpotId, "toSpotId"),
+      fromSpotId,
+      toSpotId,
       actorId: actor.userId,
       occurredAt: new Date(),
     });
+  }
+
+  private async assertSpotAccess(
+    tenantId: string,
+    scope: EffectiveUserAccessScope,
+    spotId: string,
+  ): Promise<void> {
+    const spotScope = await this.repository.findSpotAccessScope(tenantId, spotId);
+    if (!spotScope || !canAccessScopedResource(scope, spotScope)) {
+      throw new ImpoundError(404, "IMPOUND_NOT_FOUND", "not_found", "Custody process was not found.");
+    }
   }
 
   // Verificação da cadeia (I2) — GET /impound-processes/:id/verify. Lê head/events/anchors num ÚNICO snapshot
@@ -621,6 +683,7 @@ export class ImpoundService {
   // concorrente. Recomputa do GENESIS, confronta a âncora do agregado E reconcilia o cross-anchor do audit_logs.
   async verify(actor: ImpoundActorContext, processId: string): Promise<VerifyChainResult> {
     const normalizedId = parseRequiredUuid(processId, "processId");
+    await this.get(actor, normalizedId);
     const snapshot = await this.repository.readChainSnapshot(actor.tenantId, normalizedId);
     if (!snapshot) {
       throw new ImpoundError(404, "IMPOUND_NOT_FOUND", "not_found", "Custody process was not found.");
@@ -683,7 +746,15 @@ export function resetImpoundRuntimeForTests(): void {
 
 async function createPrismaImpoundService(): Promise<ImpoundService> {
   const { createPrismaImpoundRepository } = await import("./impound-prisma.repository.js");
-  return new ImpoundService(await createPrismaImpoundRepository());
+  const [{ prisma }, { RlsUserAccessScopeRepository }] = await Promise.all([
+    import("../../database/prisma.js"),
+    import("../core-saas/repositories/user-access-scope.repository.js"),
+  ]);
+  return new ImpoundService(
+    await createPrismaImpoundRepository(),
+    undefined,
+    new RlsUserAccessScopeRepository(prisma),
+  );
 }
 
 function toImpoundPhotoGateError(error: unknown): unknown {

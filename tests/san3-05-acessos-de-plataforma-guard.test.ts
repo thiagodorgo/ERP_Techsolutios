@@ -118,6 +118,10 @@ const SUMIDAS: ReadonlyMap<string, string> = new Map([
 // O que este bloco ACRESCENTOU ao inventário, com o motivo (nenhuma é acesso a tabela FORCE sem contexto).
 const NOVAS: ReadonlyMap<string, string> = new Map([
   [
+    k("L2", "src/modules/core-saas/middleware/persistent-rbac-context.middleware.ts", "new UserPermissionGrantRepository(tx)", "PARAMETRO(tx de callback de withTenantRls)", "×1"),
+    "B-LEG-M11-03: o middleware resolve concessões individuais dentro do callback de withTenantRls; o tx recebido pelo UserPermissionGrantRepository já tem app.current_tenant_id definido antes da leitura e as consultas repetem tenant_id.",
+  ],
+  [
     k("L1", "src/modules/legacy-import/legacy-user-reconciliation-prisma.repository.ts", "-.putMap", "tx.legacyRecordMap", "legacyRecordMap.upsert", "legacy_record_maps", "PARAMETRO(tx)", "×1"),
     "B-LEG-M11-02: putMap recebe exclusivamente o tx do callback de withTenantRls aberto em persist; o setter do GUC da organização é a primeira instrução da transação antes do upsert tenant-scoped.",
   ],
@@ -929,7 +933,15 @@ test("T13 · ratchet semântico: congelado com motivo por chave, 31 formas verme
     // (legacy_import_batches, legacy_record_maps) e os 2 models delas.
     // B-LEG-M11-02 (migração 20261201180000_add_legacy_user_reconciliation): 140 → 141 — exatamente a tabela
     // FORCE nova legacy_user_reconciliations e o model LegacyUserReconciliation.
-    assert.match(f2.stdout, /tabelas ENABLE=141 FORCE=141 · acessores Prisma em FORCE=141/);
+    // B-LEG-M12-01 (migração 20261202000000_add_geographic_codes): 141 → 142 — exatamente a tabela FORCE nova
+    // geographic_codes e o model GeographicCode.
+    // B-LEG-M14-06 (migração 20261201190000_add_legacy_import_issue): 142 → 143 — exatamente a tabela
+    // FORCE nova legacy_import_issues e o model LegacyImportIssue.
+    // B-LEG-M11-03 (migração 20261201190000_add_user_permission_grants): 143 → 144 — exatamente a tabela
+    // FORCE nova user_permission_grants e o model UserPermissionGrant.
+    // B-LEG-M11-04 (migração 20261201200000_add_user_access_scopes): 144 → 145 — exatamente a tabela
+    // FORCE nova user_access_scopes e o model UserAccessScope.
+    assert.match(f2.stdout, /tabelas ENABLE=145 FORCE=145 · acessores Prisma em FORCE=145/);
     assert.match(f2.stdout, /"C2ForceDefault"/);
     for (const accessor of ["c2ForceQualified.findMany", "c2ForceDefault.findMany", "c2ForceControl.findMany"]) {
       assert.ok(f2.keys.some((key) => key.includes(`\t${accessor}\t`)), `${accessor} precisa entrar no inventário`);

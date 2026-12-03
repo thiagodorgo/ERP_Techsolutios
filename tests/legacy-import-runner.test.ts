@@ -70,6 +70,22 @@ test("B-LEG-M12-09: runner de produção projeta departamentos e usuários depoi
   assert.deepEqual(repository.departmentProjectionCalls[0]?.userRows, [{ us_id: "41", us_id_depto: "7" }]);
 });
 
+test("B-LEG-M12-04: runner projeta setores e UOPs depois de preservar as tabelas", async () => {
+  const repository = new MemoryRepository();
+  const runner = new LegacyImportBatchRunner(repository);
+  const input = syntheticInput();
+  await runner.run({
+    ...input,
+    branchProjection: {
+      sectorRows: [{ st_id: "7", st_descricao: "Setor", st_empresa: "2" }],
+      uopRows: [{ uop_id: "9", uop_nome: "UOP", uop_setor: "7", uop_patio: "4" }],
+    },
+  });
+  assert.equal(repository.branchProjectionCalls.length, 1);
+  assert.deepEqual(repository.branchProjectionCalls[0]?.sectorRows, [{ st_id: "7", st_descricao: "Setor", st_empresa: "2" }]);
+  assert.deepEqual(repository.branchProjectionCalls[0]?.uopRows, [{ uop_id: "9", uop_nome: "UOP", uop_setor: "7", uop_patio: "4" }]);
+});
+
 test("B-LEG-M14-05 C5/parada: coluna empresa exige versão aprovada do de-para D-M14-05", async () => {
   const repository = new MemoryRepository();
   const runner = new LegacyImportBatchRunner(repository);
@@ -125,6 +141,16 @@ test("B-LEG-M14-05 permissão: Admin Plataforma com chave executa o runner", asy
   const service = new LegacyImportService(new LegacyImportBatchRunner(new MemoryRepository()));
   const result = await service.run(actor(["platform_admin"], ["platform:legacy-import:run"]), syntheticInput());
   assert.equal(result.state, "done");
+});
+
+test("B-LEG-M14-06 C4: executor preserva a carga, mas não fecha lote com bloqueio aberto", async () => {
+  const repository = new MemoryRepository();
+  repository.openBlockingIssues = 1;
+  const runner = new LegacyImportBatchRunner(repository);
+  const input = syntheticInput();
+  await assert.rejects(runner.run(input), /legacy_import_blocking_issues_open/);
+  assert.equal(repository.records.size, input.tables.reduce((total, table) => total + table.rows.length, 0));
+  assert.equal(repository.batch?.state, "running");
 });
 
 test("B-LEG-M14-05 C2/C4: grafo do executor não importa gateway, fiscal, notificação nem jobs", () => {
@@ -288,6 +314,10 @@ class MemoryRepository implements LegacyImportRepository {
     departmentRows: readonly Record<string, unknown>[];
     userRows: readonly Record<string, unknown>[];
   }> = [];
+  readonly branchProjectionCalls: Array<{
+    sectorRows: readonly Record<string, unknown>[];
+    uopRows: readonly Record<string, unknown>[];
+  }> = [];
   /** Filiais por organização (D-M02-7). Só elas podem ser destino do de-para empresa antiga → filial. */
   readonly branches = new Map<string, Set<string>>();
 
@@ -300,6 +330,7 @@ class MemoryRepository implements LegacyImportRepository {
   }
   async persistDictionaryEntry(): Promise<void> { throw new Error("not_used"); }
   async listRecordMapsByNormalizedSource(): Promise<readonly LegacyRecordMap[]> { return []; }
+  openBlockingIssues = 0;
 
   async createBatch(_tenantId: string, input: CreateLegacyImportBatchInput): Promise<LegacyImportBatch> {
     this.batch = batch(input);
@@ -318,6 +349,13 @@ class MemoryRepository implements LegacyImportRepository {
   ): Promise<void> {
     this.departmentProjectionCalls.push(input);
   }
+  async projectBranches(
+    _tenantId: string,
+    input: { sectorRows: readonly Record<string, unknown>[]; uopRows: readonly Record<string, unknown>[] },
+  ): Promise<void> {
+    this.branchProjectionCalls.push(input);
+  }
+  async countOpenBlockingIssues(): Promise<number> { return this.openBlockingIssues; }
   async commitTable(_tenantId: string, input: CommitLegacyImportTableInput) {
     if (this.failOnTable === input.table) throw new Error("synthetic_interruption");
     this.commits.push(input.table);
