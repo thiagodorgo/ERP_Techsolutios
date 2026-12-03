@@ -12,6 +12,7 @@ import type {
 } from "./branch.types.js";
 import { BranchError } from "./branch.types.js";
 import {
+  parseBranchCompanyInput,
   parseCode,
   parseLimit,
   parseName,
@@ -49,6 +50,7 @@ export class BranchService {
     const yardId = parseOptionalUuid(body.yard_id ?? body.yardId, "yardId");
     await this.validateRelationships(actor.tenantId, kind, parentBranchId, yardId);
     // Tenant vem SEMPRE do ator autenticado; tenant_id no body é ignorado.
+    const company = parseBranchCompanyInput(body);
     return this.repository.create({
       tenantId: actor.tenantId,
       parentBranchId,
@@ -57,6 +59,23 @@ export class BranchService {
       code: parseCode(body.code),
       kind,
       status: parseOptionalStatus(body.status) ?? "active",
+      tradeName: company.tradeName ?? null,
+      stateRegistration: company.stateRegistration ?? null,
+      phone: company.phone ?? null,
+      postalCode: company.postalCode ?? null,
+      street: company.street ?? null,
+      number: company.number ?? null,
+      complement: company.complement ?? null,
+      district: company.district ?? null,
+      city: company.city ?? null,
+      cityIbge: company.cityIbge ?? null,
+      state: company.state ?? null,
+      contactName: company.contactName ?? null,
+      contactEmail: company.contactEmail ?? null,
+      contactPhone: company.contactPhone ?? null,
+      accountantName: company.accountantName ?? null,
+      accountantEmail: company.accountantEmail ?? null,
+      accountantPhone: company.accountantPhone ?? null,
     });
   }
 
@@ -97,6 +116,7 @@ export class BranchService {
       yardId,
       // Soft-delete = status "inactive" (o model Branch não tem is_active).
       status: parseOptionalStatus(body.status),
+      ...parseBranchCompanyInput(body),
     };
     const updated = await this.repository.update(input);
     if (!updated) {

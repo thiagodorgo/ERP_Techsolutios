@@ -137,6 +137,69 @@ test("soft-delete via status inactive (o model não tem is_active)", async () =>
   assert.equal(actives.total, 0);
 });
 
+// B-LEG-M12-11 — dados cadastrais da empresa legada vivem por FILIAL (D-M02-7), não por organização.
+test("duas filiais do MESMO tenant guardam perfis cadastrais independentes", async () => {
+  const svc = service();
+  const ctx = actor();
+  const matriz = await svc.create(ctx, {
+    name: "Matriz",
+    code: "MAT",
+    tradeName: "Grupo Pátio Matriz",
+    stateRegistration: "ISENTO",
+    phone: "+55 11 0000-0000",
+    postalCode: "01310-100",
+    street: "Avenida Paulista",
+    number: "1000",
+    district: "Bela Vista",
+    city: "São Paulo",
+    cityIbge: "3550308",
+    state: "SP",
+    contactName: "Contato Matriz",
+    contactEmail: "contato@matriz.invalid",
+    contactPhone: "+55 11 0000-0001",
+    accountantName: "Contabilidade Matriz",
+    accountantEmail: "contador@matriz.invalid",
+    accountantPhone: "+55 11 0000-0002",
+  });
+  const filial = await svc.create(ctx, {
+    name: "Filial Sul",
+    code: "SUL",
+    tradeName: "Pátio Sul",
+    stateRegistration: "123456789",
+    phone: "+55 21 0000-0000",
+    postalCode: "20040-000",
+    street: "Rua da Assembleia",
+    number: "10",
+    district: "Centro",
+    city: "Rio de Janeiro",
+    cityIbge: "3304557",
+    state: "RJ",
+    contactName: "Contato Sul",
+    contactEmail: "contato@sul.invalid",
+    contactPhone: "+55 21 0000-0001",
+    accountantName: "Contabilidade Sul",
+    accountantEmail: "contador@sul.invalid",
+    accountantPhone: "+55 21 0000-0002",
+  });
+
+  const first = await svc.get(ctx, matriz.id);
+  const second = await svc.get(ctx, filial.id);
+  assert.equal(first.tradeName, "Grupo Pátio Matriz");
+  assert.equal(second.tradeName, "Pátio Sul");
+  assert.equal(first.cityIbge, "3550308");
+  assert.equal(second.cityIbge, "3304557");
+  assert.equal(first.contactName, "Contato Matriz");
+  assert.equal(second.accountantEmail, "contador@sul.invalid");
+});
+
+test("campos cadastrais da filial validam CEP (8 dígitos), e-mail e UF", async () => {
+  const svc = service();
+  const ctx = actor();
+  await assert.rejects(() => svc.create(ctx, { name: "A", code: "A", postalCode: "123" }), (e: unknown) => e instanceof BranchError && e.statusCode === 400 && e.reason === "invalid_field");
+  await assert.rejects(() => svc.create(ctx, { name: "B", code: "B", contactEmail: "sem-arroba" }), (e: unknown) => e instanceof BranchError && e.statusCode === 400 && e.reason === "invalid_field");
+  await assert.rejects(() => svc.create(ctx, { name: "C", code: "C", state: "X1" }), (e: unknown) => e instanceof BranchError && e.statusCode === 400 && e.reason === "invalid_field");
+});
+
 test("B-LEG-M12-04: UOP exige setor e patio do mesmo recorte e a lista filtra pelo patio", async () => {
   const svc = service();
   const ctx = actor();

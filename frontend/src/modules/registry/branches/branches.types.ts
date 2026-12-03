@@ -6,6 +6,27 @@
 // Situação da filial — enum do backend. Rótulo PT-BR FEMININO ("Ativa"/"Inativa") no adapter.
 export type BranchStatus = "active" | "inactive";
 
+// B-LEG-M12-11 — dados cadastrais da empresa legada (= filial, D-M02-7). Todos opcionais/nulos.
+export type BranchCompanyFields = {
+  readonly tradeName: string | null;
+  readonly stateRegistration: string | null;
+  readonly phone: string | null;
+  readonly postalCode: string | null;
+  readonly street: string | null;
+  readonly number: string | null;
+  readonly complement: string | null;
+  readonly district: string | null;
+  readonly city: string | null;
+  readonly cityIbge: string | null;
+  readonly state: string | null;
+  readonly contactName: string | null;
+  readonly contactEmail: string | null;
+  readonly contactPhone: string | null;
+  readonly accountantName: string | null;
+  readonly accountantEmail: string | null;
+  readonly accountantPhone: string | null;
+};
+
 export type BranchItem = {
   readonly id: string;
   readonly name: string;
@@ -13,7 +34,7 @@ export type BranchItem = {
   readonly status: BranchStatus;
   readonly createdAt: string;
   readonly updatedAt: string;
-};
+} & BranchCompanyFields;
 
 export type BranchesPagination = {
   readonly limit: number;
@@ -53,14 +74,14 @@ export type BranchesApiContext = {
 export type BranchCreatePayload = {
   readonly name: string;
   readonly code: string;
-};
+} & Partial<BranchCompanyFields>;
 
 // Atualização — `code` é IMUTÁVEL (fica fora do payload na edição; input desabilitado com
 // dica). Desativar/reativar acontece pela transição de `status` no próprio modal.
 export type BranchUpdatePayload = {
   readonly name?: string;
   readonly status?: BranchStatus;
-};
+} & Partial<BranchCompanyFields>;
 
 export type BranchField = keyof BranchCreatePayload;
 
