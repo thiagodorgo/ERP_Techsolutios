@@ -80,8 +80,9 @@ export function createMemoryReportService(): ReportService { return new ReportSe
 export function getMemoryReportRepositoryForTests(): InMemoryReportRepository { return memoryRepository; }
 export function resetReportRuntimeForTests(): void { memoryRepository.reset(); defaultServicePromise = undefined; }
 export async function createDefaultReportService(): Promise<ReportService> {
-  if (env.CORE_SAAS_PERSISTENCE !== "prisma") return createMemoryReportService();
-  defaultServicePromise ??= (async () => { const { prisma } = await import("../../database/prisma.js"); return new ReportService(new PrismaReportRepository(prisma), new RlsUserAccessScopeRepository(prisma)); })();
+  defaultServicePromise ??= env.CORE_SAAS_PERSISTENCE !== "prisma"
+    ? Promise.resolve(createMemoryReportService())
+    : (async () => { const { prisma } = await import("../../database/prisma.js"); return new ReportService(new PrismaReportRepository(prisma), new RlsUserAccessScopeRepository(prisma)); })();
   return defaultServicePromise;
 }
 

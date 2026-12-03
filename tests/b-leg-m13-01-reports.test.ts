@@ -180,6 +180,23 @@ test("rotas reais exigem permissão monetária e ignoram tenant_id fornecido pel
   assert.equal(allowed.status, 200);
   const payload = await allowed.json() as { data: { items: { id: string }[] } };
   assert.deepEqual(payload.data.items.map((item) => item.id), ["a"]);
+
+  getMemoryReportRepositoryForTests().setRows(TENANT_A, Array.from({ length: 10_001 }, (_, index) => row(String(index), "1.00")));
+  const queued = await fetch(`${base}/api/v1/reports/financial-titles/export?view=receivable_open`, {
+    headers: { ...baseHeaders, "x-permissions": "reports:read,reports:money:read,reports:export" },
+  });
+  assert.equal(queued.status, 202);
+  const queuedPayload = await queued.json() as { data: { export_job_id: string } };
+  let downloadStatus = 202;
+  for (let attempt = 0; downloadStatus === 202 && attempt < 50; attempt += 1) {
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    const download = await fetch(`${base}/api/v1/reports/exports/${queuedPayload.data.export_job_id}`, {
+      headers: { ...baseHeaders, "x-permissions": "reports:read,reports:money:read,reports:export" },
+    });
+    downloadStatus = download.status;
+    await download.arrayBuffer();
+  }
+  assert.equal(downloadStatus, 200);
 });
 
 function close(server: Server): Promise<void> {
