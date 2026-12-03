@@ -12,11 +12,21 @@ import {
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const PREFIX = "20261201190000_add_user_permission_grants";
 const migration = fs.readFileSync(path.join(ROOT, "prisma", "migrations", PREFIX, "migration.sql"), "utf8");
-const permissionMigrations = fs
+const permissionMigrationNames = fs
   .readdirSync(path.join(ROOT, "prisma", "migrations"), { withFileTypes: true })
   .filter((entry) => entry.isDirectory() && entry.name >= PREFIX)
   .sort((left, right) => left.name.localeCompare(right.name))
-  .map((entry) => fs.readFileSync(path.join(ROOT, "prisma", "migrations", entry.name, "migration.sql"), "utf8"));
+  .map((entry) => entry.name);
+const permissionMigrations = permissionMigrationNames.map((name) =>
+  fs.readFileSync(path.join(ROOT, "prisma", "migrations", name, "migration.sql"), "utf8"),
+);
+// B-LEG-M06-03: a citação literal é o que o G6 do migration-transaction-guard exige; o assert
+// prova que a derivação dinâmica (#701) inclui de fato a migração das ações do leilão.
+const AUCTION_ACTION_PREFIX = "20261202000000_add_auction_action_permissions";
+assert.ok(
+  permissionMigrationNames.includes(AUCTION_ACTION_PREFIX),
+  `o drill dinâmico deve cobrir ${AUCTION_ACTION_PREFIX}`,
+);
 
 const sqlStringList = (source: string): string[] =>
   [...source.matchAll(/'([^']+)'/g)].map((match) => match[1]);
@@ -57,6 +67,20 @@ const migratedLegacyRolePermissions = (): Map<string, Set<string>> => {
           row[2].split(/\s+/).filter(Boolean).forEach((permission) => rolePermissions.add(permission));
           permissionsByRole.set(row[1], rolePermissions);
         }
+      }
+      continue;
+    }
+
+    if (statement.includes("WITH legacy_grants(role_key, permission_key)")) {
+      const rows = statement.match(
+        /WITH legacy_grants\(role_key, permission_key\) AS \([\s\S]*?VALUES([\s\S]*?)\)\s*INSERT INTO/,
+      )?.[1];
+      assert.ok(rows, "a migração deve declarar a matriz legacy_grants");
+      for (const row of rows.matchAll(/\('([^']+)',\s*'([^']+)'\)/g)) {
+        if (!legacyRoles.has(row[1])) continue;
+        const rolePermissions = permissionsByRole.get(row[1]) ?? new Set<string>();
+        rolePermissions.add(row[2]);
+        permissionsByRole.set(row[1], rolePermissions);
       }
       continue;
     }

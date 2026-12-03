@@ -1,0 +1,6 @@
+{
+  "schemaVersion": 1,
+  "suite": "tests/b-leg-m06-03-auction-permissions.test.ts",
+  "destination": "postgres",
+  "reason": "B-LEG-M06-03 — ações do leilão separadas e concessões persistidas por categoria; as metades prisma auto-pulam sem DATABASE_URL, então a suíte entra no job PostgreSQL sob o guard de zero pulos, apesar do nome fora da convenção -db."
+}
