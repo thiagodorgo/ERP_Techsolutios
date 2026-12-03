@@ -9,14 +9,14 @@ if (!connectionString) {
   test("authority custody documents requires DATABASE_URL", { skip: "PostgreSQL integration" });
 } else {
   test("B-LEG-M02-07A PostgreSQL: sessão ativa + proveniência; outra credencial e outras duas organizações não leem", async () => {
-    const [{ PrismaPg }, { PrismaClient }] = await Promise.all([import("@prisma/adapter-pg"), import("@prisma/client")]);
+    const { createPrismaClient } = await import("../src/database/pg-connection.js");
     const { withTenantRls } = await import("../src/database/rls.js");
     const { PrismaAuthorityCredentialRepository } = await import("../src/modules/authority/authority-credential.repository.js");
     const { PrismaAuthorityCustodyDocumentScopeRepository } = await import("../src/modules/authority/authority-custody-document.repository.js");
     const { AuthorityCustodyDocumentService } = await import("../src/modules/authority/authority-custody-document.service.js");
     const { RlsPrismaAttachmentRepository } = await import("../src/modules/attachments/attachment-prisma.repository.js");
     const { PrismaPortalAccessLogRepository, AntiAbuse, signAuthoritySession } = await import("../src/modules/portal-shared/index.js");
-    const client = new PrismaClient({ adapter: new PrismaPg({ connectionString }) });
+    const client = createPrismaClient(connectionString);
     const suffix = `${Date.now()}-${Math.random().toString(16).slice(2)}`;
     const tenants: string[] = [];
 
