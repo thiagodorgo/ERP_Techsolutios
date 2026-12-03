@@ -143,8 +143,19 @@ function zoneOffsetMs(instant: Date, timeZone: string): number {
     second: "2-digit",
     hour12: false,
   }).formatToParts(instant);
-  const get = (type: string): number => Number(parts.find((part) => part.type === type)?.value ?? 0);
-  const asUtc = Date.UTC(get("year"), get("month") - 1, get("day"), get("hour") % 24, get("minute"), get("second"));
+  // B-LEG-M09-01 (conserto do CI #709) — monta um mapa por chave do formatToParts em vez de comparar
+  // `part.type === type`: a comparação com variável é lida pelo censo 07c como despacho por `type`
+  // não resolvido (TIPO-NAO-RESOLVIDO), embora aqui seja só a leitura de um Intl.DateTimeFormatPart.
+  const byType: Record<string, string> = {};
+  for (const part of parts) byType[part.type] = part.value;
+  const asUtc = Date.UTC(
+    Number(byType.year),
+    Number(byType.month) - 1,
+    Number(byType.day),
+    Number(byType.hour) % 24,
+    Number(byType.minute),
+    Number(byType.second),
+  );
   return asUtc - instant.getTime();
 }
 

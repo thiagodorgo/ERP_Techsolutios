@@ -36,6 +36,17 @@ import {
 
 type PrismaExecutor = PrismaClient | Prisma.TransactionClient;
 
+// B-LEG-M09-01 — o importador de remoção cria o despacho e o evento `field_dispatch_created` DENTRO da transação do
+// import (a OS e o despacho caem juntos), por `createWithEvent`. É o mesmo princípio do `workOrderAssignRepositoryForTx`
+// (work-order-scope.ts): a classe crua só é instanciada AQUI (guarda R2-10 · i) e a escrita pelos delegates
+// `fieldDispatch`/`fieldDispatchEvent` só existe AQUI (guarda R2-10 · ii) — quem escreve despacho fora daqui passa pelo
+// `createWithEvent`, que grava estado + linha do tempo na mesma transação por construção (B-O6R-09).
+export function fieldDispatchRepositoryForTx(
+  tx: Prisma.TransactionClient,
+): Pick<FieldDispatchRepository, "createWithEvent"> {
+  return new PrismaFieldDispatchRepository(tx);
+}
+
 // B-O6R-09 (P1/P4 do plano v2; Emenda 4, P5/P6) — a TRANSAÇÃO-MÃE. O despacho, o seu evento e a atribuição da OS são
 // gravados numa transação só: o gancho (`beforeCommit`) recebe o escopo da mãe e atribui a OS pela MESMA `tx`
 // (`txScope`). Dentro dela não há espera por nada de fora: nenhuma ida ao banco do caminho usa outra conexão (a T15 de 1

@@ -20,6 +20,8 @@ import { applyLegacyDepartmentTeams } from "./importers/departments.import.js";
 import type { LegacyDepartmentRow, LegacyDepartmentUserRow } from "./importers/departments.js";
 import { planLegacyBranches, type LegacySectorRow, type LegacyUopRow } from "./importers/branches.js";
 import { applyLegacyM09Foundation, type M09ProjectionTarget } from "./importers/m09.import.js";
+import { fieldDispatchRepositoryForTx } from "../field-dispatch/field-dispatch-prisma.repository.js";
+import type { FieldDispatchStatus } from "../field-dispatch/field-dispatch.types.js";
 
 export class PrismaLegacyImportRepository implements LegacyImportRepository {
   constructor(private readonly client: PrismaClient) {}
@@ -862,23 +864,17 @@ export class PrismaLegacyImportRepository implements LegacyImportRepository {
           // FieldDispatch exige conta de usuário (FK NOT NULL): sem conta resolvida por id, a posição
           // permanece no acervo e o chamado segue sem despacho (§3.2 "onde o contrato já couber").
           if (driverUserId && hasPosition) {
-            const dispatch = await tx.fieldDispatch.create({
-              data: {
-                tenant_id: tenantId,
-                work_order_id: workOrder.id,
-                operator_user_id: driverUserId,
+            const { event } = await fieldDispatchRepositoryForTx(tx).createWithEvent({
+              dispatch: {
+                tenantId,
+                workOrderId: workOrder.id,
+                operatorUserId: driverUserId,
                 status: dispatchStatusForCall(call.status),
-                metadata: {},
-                created_by: actor,
-                updated_by: actor,
+                createdBy: actor ?? undefined,
+                updatedBy: actor ?? undefined,
               },
-            });
-            const event = await tx.fieldDispatchEvent.create({
-              data: {
-                tenant_id: tenantId,
-                dispatch_id: dispatch.id,
-                work_order_id: workOrder.id,
-                event_type: "field_dispatch_created",
+              event: {
+                eventType: "field_dispatch_created",
                 message: "Despacho criado na importação; posição do motorista do sistema antigo no metadata.",
                 metadata: {
                   latitude: position.latitude,
@@ -889,7 +885,7 @@ export class PrismaLegacyImportRepository implements LegacyImportRepository {
                   source_table: "atendimento",
                   source_key: call.sourceKey,
                 },
-                actor_user_id: driverUserId,
+                actorUserId: driverUserId,
               },
             });
             dispatchEventId = event.id;
@@ -932,7 +928,7 @@ export class PrismaLegacyImportRepository implements LegacyImportRepository {
   }
 }
 
-function dispatchStatusForCall(status: string): string {
+function dispatchStatusForCall(status: string): FieldDispatchStatus {
   switch (status) {
     case "on_route":
       return "on_route";
