@@ -1,6 +1,6 @@
 import type { Permission } from "../core-saas/permissions/catalog.js";
 import type { ICoreSaasService } from "../core-saas/services/core-saas-service.interface.js";
-import { AttachmentError, type AttachmentActorContext } from "./attachment.types.js";
+import { AttachmentError, CUSTODY_DOCUMENT_ENTITY_TYPE, type AttachmentActorContext } from "./attachment.types.js";
 
 // coreService só é exigido pela ASSINATURA dos factories das entidades; `.get()` (posse) não o usa.
 // Resolvido pelo runtime (memory/prisma) e cacheado uma vez.
@@ -26,6 +26,10 @@ export type AttachmentEntityDescriptor = {
   readonly permRead: Permission;
   readonly permCreate: Permission;
   readonly permUpdate: Permission;
+  // Permissões ADICIONAIS de leitura exigidas em CONJUNÇÃO com permRead (listar/baixar), não em OR.
+  // Ausente/vazio = guarda única de hoje. Decisão 03/12 (D-MIG): custody_document usa esta lista para
+  // exigir impound:read E legacy_archive:read_people.
+  readonly additionalReadPermissions?: readonly Permission[];
   // Retorna a entidade se visível ao tenant do ator; undefined se ausente/cross-tenant (→ 404 posse).
   get(actor: AttachmentActorContext, entityId: string): Promise<ResolvedAttachmentEntity | undefined>;
   // Opcional: recusa ESCRITA (anexar/substituir/excluir) numa entidade FECHADA. Ex.: ofício anulado continua
@@ -161,6 +165,24 @@ function buildDefaultResolver(): AttachmentEntityResolver {
         throw new AttachmentError(409, "ATTACHMENT_ENTITY_VOIDED", "entity_voided", "Received document is voided; attachments cannot be added or removed.");
       }
     },
+  });
+
+  // B-LEG-M02-07 — documento do veículo anexado à custódia (T.R.V., CRLV, ofício, procuração, mandado).
+  // Leitura (listar/baixar) sob impound:read E legacy_archive:read_people (decisão 03/12: ler o processo
+  // NÃO basta para ler documento pessoal — procuração, mandado). Anexar sob impound:create; remover sob
+  // impound:update. A posse é o PROCESSO de custódia na organização do ator (404 fora) — get() do
+  // ImpoundService já é TENANT-SCOPED.
+  registry.set(CUSTODY_DOCUMENT_ENTITY_TYPE, {
+    permRead: "impound:read",
+    additionalReadPermissions: ["legacy_archive:read_people"],
+    permCreate: "impound:create",
+    permUpdate: "impound:update",
+    get: (actor, entityId) =>
+      resolveVia(async () => {
+        const { createDefaultImpoundService } = await import("../impound/impound.service.js");
+        const service = await createDefaultImpoundService();
+        return service.get(actor, entityId);
+      }),
   });
 
   return new RegistryAttachmentEntityResolver(registry);
