@@ -51,6 +51,8 @@ export const IMPOUND_PERMISSIONS = {
   inspect: "impound:inspect",
   allocate: "impound:allocate",
   notify: "impound:notify",
+  correctEntryDate: "impound:correct_entry_date",
+  grantLateEntry: "late_entry:grant",
 } as const;
 
 export function createImpoundRouter(
@@ -121,6 +123,13 @@ export function createImpoundRouter(
     requirePermission(IMPOUND_PERMISSIONS.create),
     handleAsyncRoute(async (request, response) => {
       sendResult(response, await controller.create(request));
+    }),
+  );
+  router.post(
+    "/impound-late-entry-grants",
+    requirePermission(IMPOUND_PERMISSIONS.grantLateEntry),
+    handleAsyncRoute(async (request, response) => {
+      sendResult(response, await controller.grantLateEntry(request));
     }),
   );
   router.get(
@@ -318,6 +327,13 @@ export function createImpoundRouter(
     requirePermission(IMPOUND_PERMISSIONS.update),
     handleAsyncRoute(async (request, response) => {
       sendResult(response, await checklistLinkController.link(request));
+    }),
+  );
+  router.post(
+    "/impound-processes/:processId/checklist-runs",
+    requirePermission("impound:yard_checklist_create"),
+    handleAsyncRoute(async (request, response) => {
+      sendResult(response, await checklistLinkController.createYardChecklistRun(request));
     }),
   );
   router.get(

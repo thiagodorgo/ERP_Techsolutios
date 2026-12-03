@@ -22,11 +22,16 @@ import { ChecklistError } from "../checklist.types.js";
  * marca essa tela como PENDENTE); (d) reversibilidade: fallback→soma é aditivo (um opt-in por regra no futuro),
  * soma→fallback seria retroativo sobre ordens já criadas, algumas com vistoria já assinada e imutável.
  *
- * `custody_yard`/`custody_field` NÃO entram aqui: a decisão do dono deixa em aberto se a custódia de pátio é um
- * valor de `role` ou um discriminador próprio, e reservar o valor agora congelaria a escolha do eixo antes da
- * decisão. Estender é aditivo e barato.
+ * `custody_yard` e `custody_exit` são as fases de entrada e saída da custódia de pátio. A decisão D-M02-2
+ * determinou que elas ampliam este vocabulário, sem um discriminador paralelo na execução.
  */
-export const CHECKLIST_APPLICABILITY_ROLES = ["collection", "delivery", "generic"] as const;
+export const CHECKLIST_APPLICABILITY_ROLES = [
+  "collection",
+  "delivery",
+  "generic",
+  "custody_yard",
+  "custody_exit",
+] as const;
 
 export type ChecklistApplicabilityRole = (typeof CHECKLIST_APPLICABILITY_ROLES)[number];
 
@@ -47,6 +52,8 @@ export type ChecklistApplicabilityRule = {
   readonly serviceType?: string;
   /** `undefined` = vale para qualquer cliente. NÃO é ausência de dado: é o valor "qualquer". */
   readonly customerId?: string;
+  /** Família do formulário de pátio derivada automaticamente do tipo do veículo. */
+  readonly vehicleInspectionType?: string;
   readonly role: ChecklistApplicabilityRole;
   readonly isActive: boolean;
   readonly notes?: string;
@@ -63,6 +70,7 @@ export type CreateChecklistApplicabilityRuleInput = {
   readonly serviceCatalogId?: string;
   readonly serviceType?: string;
   readonly customerId?: string;
+  readonly vehicleInspectionType?: string;
   readonly role: ChecklistApplicabilityRole;
   readonly isActive?: boolean;
   readonly notes?: string;
@@ -81,6 +89,7 @@ export type UpdateChecklistApplicabilityRuleInput = {
   readonly serviceCatalogId?: string | null;
   readonly serviceType?: string | null;
   readonly customerId?: string | null;
+  readonly vehicleInspectionType?: string | null;
   readonly role?: ChecklistApplicabilityRole;
   readonly isActive?: boolean;
   readonly notes?: string | null;

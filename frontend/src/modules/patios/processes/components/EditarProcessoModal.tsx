@@ -1,0 +1,108 @@
+import type { CSSProperties, FormEvent } from "react";
+import { useEffect, useState } from "react";
+
+import { Alert, Button, Input, Modal, Select } from "../../../../components/ui";
+import { ApiError } from "../../../../services/api/client";
+import { listVehicleTypesFromApi } from "../../../registry/vehicle-types/vehicle-types.service";
+import type { VehicleTypeItem } from "../../../registry/vehicle-types/vehicle-types.types";
+import { updateProcess } from "../processes.service";
+import type { ProcessDetail, ProcessesApiContext } from "../processes.types";
+
+const gridStyle: CSSProperties = { display: "grid", gridTemplateColumns: "repeat(2, minmax(0, 1fr))", gap: "var(--space-12)" };
+const footerStyle: CSSProperties = { display: "flex", justifyContent: "flex-end", gap: "var(--space-8)", marginTop: "var(--space-16)" };
+
+export function EditarProcessoModal({
+  process,
+  context,
+  onClose,
+  onSaved,
+}: {
+  readonly process: ProcessDetail;
+  readonly context: ProcessesApiContext;
+  readonly onClose: () => void;
+  readonly onSaved: () => void;
+}) {
+  const [vehicleTypes, setVehicleTypes] = useState<VehicleTypeItem[]>([]);
+  const [plate, setPlate] = useState(process.vehiclePlate ?? "");
+  const [chassis, setChassis] = useState(process.vehicleChassis ?? "");
+  const [renavam, setRenavam] = useState(process.vehicleRenavam ?? "");
+  const [brand, setBrand] = useState(process.vehicleBrand ?? "");
+  const [model, setModel] = useState(process.vehicleModel ?? "");
+  const [color, setColor] = useState(process.vehicleColor ?? "");
+  const [year, setYear] = useState(process.vehicleYear == null ? "" : String(process.vehicleYear));
+  const [vehicleTypeId, setVehicleTypeId] = useState(process.vehicleTypeId ?? "");
+  const [removalDocumentNumber, setRemovalDocumentNumber] = useState(process.removalDocumentNumber ?? "");
+  const [caseNumber, setCaseNumber] = useState(process.authorityCaseNumber ?? "");
+  const [incidentNumber, setIncidentNumber] = useState(process.incidentReportNumber ?? "");
+  const [legalBasis, setLegalBasis] = useState(process.legalBasis ?? "");
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    let active = true;
+    void listVehicleTypesFromApi(context, { limit: 100 }).then((data) => {
+      if (active) setVehicleTypes(data.items);
+    });
+    return () => { active = false; };
+  }, [context]);
+
+  async function submit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    setSaving(true);
+    setError(null);
+    try {
+      await updateProcess(context, process.id, {
+        vehiclePlate: plate.trim() || null,
+        vehicleChassis: chassis.trim() || null,
+        vehicleRenavam: renavam.trim() || null,
+        vehicleBrand: brand.trim() || null,
+        vehicleModel: model.trim() || null,
+        vehicleColor: color.trim() || null,
+        vehicleYear: year ? Number(year) : null,
+        vehicleTypeId: vehicleTypeId || null,
+        removalDocumentNumber: removalDocumentNumber.trim() || null,
+        authorityCaseNumber: caseNumber.trim() || null,
+        incidentReportNumber: incidentNumber.trim() || null,
+        legalBasis: legalBasis.trim() || null,
+      });
+      onSaved();
+    } catch (caught) {
+      if (caught instanceof ApiError && caught.status === 403) setError("Você não tem permissão para corrigir este processo.");
+      else if (caught instanceof ApiError && caught.status === 409) setError("O processo precisa estar confirmado antes da correção.");
+      else setError(caught instanceof Error ? caught.message : "Não foi possível salvar a correção.");
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  return (
+    <Modal title="Corrigir dados do processo" open onClose={onClose}>
+      <form onSubmit={submit} noValidate>
+        {error ? <Alert title="Não foi possível salvar" tone="danger">{error}</Alert> : null}
+        <div style={gridStyle}>
+          <Input label="Placa" value={plate} maxLength={16} onChange={(event) => setPlate(event.target.value.toUpperCase())} />
+          <Select label="Tipo de veículo" value={vehicleTypeId} onChange={(event) => setVehicleTypeId(event.target.value)}>
+            <option value="">Sem tipo definido</option>
+            {vehicleTypes.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}
+          </Select>
+          <Input label="Chassi" value={chassis} maxLength={40} onChange={(event) => setChassis(event.target.value.toUpperCase())} />
+          <Input label="RENAVAM" value={renavam} maxLength={40} onChange={(event) => setRenavam(event.target.value)} />
+          <Input label="Fabricante" value={brand} maxLength={80} onChange={(event) => setBrand(event.target.value)} />
+          <Input label="Modelo" value={model} maxLength={80} onChange={(event) => setModel(event.target.value)} />
+          <Input label="Cor" value={color} maxLength={40} onChange={(event) => setColor(event.target.value)} />
+          <Input label="Ano" type="number" min={1900} max={2200} value={year} onChange={(event) => setYear(event.target.value)} />
+          <Input label="Documento de remoção" value={removalDocumentNumber} maxLength={80} onChange={(event) => setRemovalDocumentNumber(event.target.value)} />
+          <Input label="Nº do procedimento" value={caseNumber} maxLength={80} onChange={(event) => setCaseNumber(event.target.value)} />
+          <Input label="Nº do auto/BO" value={incidentNumber} maxLength={80} onChange={(event) => setIncidentNumber(event.target.value)} />
+          <Input label="Fundamento legal" value={legalBasis} maxLength={240} onChange={(event) => setLegalBasis(event.target.value)} />
+        </div>
+        <footer style={footerStyle}>
+          <Button type="button" variant="ghost" disabled={saving} onClick={onClose}>Cancelar</Button>
+          <Button type="submit" disabled={saving}>{saving ? "Salvando…" : "Salvar correção"}</Button>
+        </footer>
+      </form>
+    </Modal>
+  );
+}
+
+export default EditarProcessoModal;

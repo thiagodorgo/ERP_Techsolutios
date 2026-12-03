@@ -2549,6 +2549,8 @@ const CHECKLIST_PHASE_LABELS: Record<WorkOrderChecklistRole, string> = {
   collection: "da coleta",
   delivery: "da entrega",
   generic: "",
+  custody_yard: "na entrada do pátio",
+  custody_exit: "na saída do pátio",
 };
 
 function checklistPhaseSubject(label: string | null, role: WorkOrderChecklistRole): string {

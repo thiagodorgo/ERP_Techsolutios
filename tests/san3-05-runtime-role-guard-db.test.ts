@@ -21,6 +21,7 @@ import {
   RUNTIME_ROLE_GUARD_SQL,
   RuntimeRoleGuardError,
 } from "../src/database/runtime-role.js";
+import { forbiddenRuntimeGrants, missingDmlPrivileges } from "./helpers/census-db.js";
 import {
   dropEphemeralRoleResilient,
   withRoleCatalogLock,
@@ -450,7 +451,7 @@ function assertRoleNamesOnlyInIdentityFields(value: unknown, urls: readonly stri
       for (const username of usernames) {
         if (!current.includes(username)) continue;
         const key = path.at(-1);
-        const allowedIdentityValue =
+        const allowedIdentityValue: boolean =
           ((key === "session_user" || key === "current_user") ||
             (key === "rolname" && path.at(-3) === "escapes") ||
             ((key === "sessionUser" || key === "currentUser") && path.at(-2) === "error")) &&
@@ -460,8 +461,8 @@ function assertRoleNamesOnlyInIdentityFields(value: unknown, urls: readonly stri
           `(?:session_user=|current_user=|atributo:|posse:|view:)${escaped}(?=[\\s,.)"\\\\]|$)`,
           "g",
         );
-        const withoutAllowedVia = current.replace(viaPattern, "<role-identity>");
-        const allowedViaText = withoutAllowedVia !== current && !withoutAllowedVia.includes(username);
+        const withoutAllowedVia: string = current.replace(viaPattern, "<role-identity>");
+        const allowedViaText: boolean = withoutAllowedVia !== current && !withoutAllowedVia.includes(username);
         assert.equal(
           allowedIdentityValue || allowedViaText,
           true,
@@ -1006,7 +1007,21 @@ test(
 
       const runtime = token("s305_runtime");
       const runtimeSecret = secret();
+      const sentinelSchema = token("s305_sentinel");
+      const sentinelTable = token("outside_public");
+      await catalog(admin, [
+        `CREATE SCHEMA ${ident(sentinelSchema)}`,
+        `CREATE TABLE ${ident(sentinelSchema)}.${ident(sentinelTable)} (id int)`,
+      ]);
       try {
+        const expectedDmlRelations = await admin.$queryRawUnsafe<Array<{ relation: string }>>(`
+          SELECT format('%I.%I', n.nspname, c.relname) AS relation
+            FROM pg_class c
+            JOIN pg_namespace n ON n.oid = c.relnamespace
+           WHERE n.nspname = 'public'
+             AND c.relkind IN ('r', 'p')
+           ORDER BY c.relname`);
+        assert.ok(expectedDmlRelations.length > 0, "catálogo migrado precisa ter relações públicas r/p");
         const first = await runRoleScript(admin, connectionString, runtime, runtimeSecret);
         assert.equal(first.status, 0, first.stdout + first.stderr);
         // tabelas_com_dml: B-ASS-08 (M5) 133 → 139 — exatamente as 6 tabelas novas (billing_outbox,
@@ -1034,10 +1049,42 @@ test(
         // B-LEG-M12-01: 159 → 160 — exatamente geographic_codes.
         // B-LEG-M11-03: 160 → 161 — exatamente user_permission_grants.
         // B-LEG-M14-06: 161 → 162 — exatamente legacy_import_issues.
-        // B-LEG-M11-04: 162 → 163 — exatamente user_access_scopes.
-        // B-LEG-M12-07: 163 → 164 — exatamente financial_institutions.
-        // B-LEG-M01-09: 164 → 165 — exatamente impound_presentations.
-        assert.match(first.stdout, new RegExp(`^${runtime}\\|f\\|f\\|f\\|f\\|0\\|0\\|165$`, "m"));
+        assert.match(
+          first.stdout,
+          new RegExp(`^${runtime}\\|f\\|f\\|f\\|f\\|0\\|0\\|${expectedDmlRelations.length}$`, "m"),
+          "stdout precisa declarar o número derivado das relações capturadas antes do provisionamento",
+        );
+        const dmlRows = await admin.$queryRawUnsafe<
+          Array<{ relation: string; privilege: string; granted: boolean }>
+        >(`
+          SELECT relation,
+                 privilege,
+                 has_table_privilege(${literal(runtime)}, relation, privilege) AS granted
+            FROM unnest(ARRAY[${expectedDmlRelations.map(({ relation }) => literal(relation)).join(",")}]) AS relation
+           CROSS JOIN unnest(ARRAY['SELECT','INSERT','UPDATE','DELETE']) AS privilege
+           ORDER BY relation, privilege`);
+        assert.deepEqual(
+          missingDmlPrivileges(dmlRows),
+          [],
+          "runtime DML: quatro privilégios por relação, sem aceitar ANY da lista",
+        );
+        const forbiddenGrants = await admin.$queryRawUnsafe<
+          Array<{ table_schema: string; table_name: string; privilege_type: string; is_grantable: string }>
+        >(`
+          SELECT table_schema, table_name, privilege_type, is_grantable
+            FROM information_schema.role_table_grants
+           WHERE grantee = ${literal(runtime)}
+             AND (table_schema <> 'public' OR privilege_type = 'TRUNCATE' OR is_grantable = 'YES')
+           ORDER BY table_schema, table_name, privilege_type`);
+        assert.deepEqual(
+          forbiddenRuntimeGrants(forbiddenGrants),
+          [],
+          "runtime DML: nenhuma concessão fora de public, TRUNCATE ou grant option",
+        );
+        // B-LEG-M11-04 acrescenta user_access_scopes; expectedDmlRelations deriva a nova relação
+        // e mantém a prova individual dos quatro privilégios.
+        // B-LEG-M12-07 acrescenta financial_institutions; o catálogo capturado antes do provisionamento
+        // deriva a relação e mantém a prova individual dos quatro privilégios.
         const firstPassword = await admin.$queryRawUnsafe<Array<{ rolpassword: string | null }>>(
           `SELECT rolpassword FROM pg_authid WHERE rolname = ${literal(runtime)}`,
         );
@@ -1329,6 +1376,7 @@ test(
         }
       } finally {
         await dropRole(admin, runtime);
+        await catalog(admin, [`DROP SCHEMA IF EXISTS ${ident(sentinelSchema)} CASCADE`]);
       }
 
       const missing = spawnSync("bash", [ROLE_SCRIPT], {

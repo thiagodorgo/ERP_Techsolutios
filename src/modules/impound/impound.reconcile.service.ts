@@ -27,12 +27,28 @@ type RemovalCandidate = {
 
 // Ω-VID PR-05 — hints do veículo extraídos de WorkOrder.service_details (payload LIVRE, sem forma garantida).
 // Só strings não-vazias entram; qualquer outra forma cai fora (o guard de placa e o ramo unidentified cobrem o resto).
-type VehicleHints = { readonly plate?: string; readonly vehicle?: string; readonly color?: string };
+type VehicleHints = {
+  readonly plate?: string;
+  readonly vehicle?: string;
+  readonly color?: string;
+  readonly chassis?: string;
+  readonly renavam?: string;
+  readonly removalDocumentNumber?: string;
+  readonly driverName?: string;
+};
 
 function extractVehicleHints(serviceDetails: unknown): VehicleHints {
   if (serviceDetails === null || typeof serviceDetails !== "object" || Array.isArray(serviceDetails)) return {};
   const record = serviceDetails as Record<string, unknown>;
-  return { plate: readStringHint(record.plate), vehicle: readStringHint(record.vehicle), color: readStringHint(record.color) };
+  return {
+    plate: readStringHint(record.plate),
+    vehicle: readStringHint(record.vehicle),
+    color: readStringHint(record.color),
+    chassis: readStringHint(record.chassis ?? record.chassi),
+    renavam: readStringHint(record.renavam),
+    removalDocumentNumber: readStringHint(record.removal_document_number ?? record.removalDocumentNumber ?? record.documento_remocao),
+    driverName: readStringHint(record.driver_name ?? record.driverName ?? record.motorista),
+  };
 }
 
 function readStringHint(value: unknown): string | undefined {
@@ -108,6 +124,10 @@ export async function reconcileTenantRemovals(
           vehiclePlate: hints.plate,
           vehicleModel: hints.vehicle,
           vehicleColor: hints.color,
+          vehicleChassis: hints.chassis,
+          vehicleRenavam: hints.renavam,
+          removalDocumentNumber: hints.removalDocumentNumber,
+          driverName: hints.driverName,
         });
         if (result.opened) opened += 1;
       } else {
