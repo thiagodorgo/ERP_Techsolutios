@@ -187,6 +187,8 @@ export class InMemoryImpoundRepository implements ImpoundRepository {
       incidentReportNumber: input.incidentReportNumber,
       legalBasis: input.legalBasis,
       serviceOrderId: input.serviceOrderId,
+      financialInstitutionId: input.financialInstitutionId,
+      financialInstitutionName: input.financialInstitutionName,
       custodySeqHead: 0,
       custodyHashHead: undefined,
       createdBy: input.createdBy,
@@ -321,6 +323,9 @@ export class InMemoryImpoundRepository implements ImpoundRepository {
       authorityCaseNumber: apply(current.authorityCaseNumber, input.authorityCaseNumber),
       incidentReportNumber: apply(current.incidentReportNumber, input.incidentReportNumber),
       legalBasis: apply(current.legalBasis, input.legalBasis),
+      financialInstitutionId: input.financialInstitutionId === undefined ? current.financialInstitutionId : input.financialInstitutionId ?? undefined,
+      financialInstitutionName:
+        input.financialInstitutionName === undefined ? current.financialInstitutionName : input.financialInstitutionName ?? undefined,
       updatedBy: input.updatedBy ?? current.updatedBy,
       updatedAt: new Date(),
     };

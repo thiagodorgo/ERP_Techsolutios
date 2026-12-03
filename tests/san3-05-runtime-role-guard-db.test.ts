@@ -1035,8 +1035,9 @@ test(
         // B-LEG-M11-03: 160 → 161 — exatamente user_permission_grants.
         // B-LEG-M14-06: 161 → 162 — exatamente legacy_import_issues.
         // B-LEG-M11-04: 162 → 163 — exatamente user_access_scopes.
-        // B-LEG-M08-01: 163 → 170 — exatamente as 7 tabelas tenant-scoped da fundação de pessoas.
-        assert.match(first.stdout, new RegExp(`^${runtime}\\|f\\|f\\|f\\|f\\|0\\|0\\|170$`, "m"));
+        // B-LEG-M12-07: 163 → 164 — exatamente financial_institutions.
+        // B-LEG-M08-01: 164 → 171 — exatamente as 7 tabelas tenant-scoped da fundação de pessoas.
+        assert.match(first.stdout, new RegExp(`^${runtime}\\|f\\|f\\|f\\|f\\|0\\|0\\|171$`, "m"));
         const firstPassword = await admin.$queryRawUnsafe<Array<{ rolpassword: string | null }>>(
           `SELECT rolpassword FROM pg_authid WHERE rolname = ${literal(runtime)}`,
         );

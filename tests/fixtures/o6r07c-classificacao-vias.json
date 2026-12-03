@@ -395,6 +395,14 @@
   "classe": "LEITURA",
   "n": 1
  },
+ "ROTA GET /api/v1/financial-institutions": {
+  "classe": "LEITURA",
+  "n": 1
+ },
+ "ROTA GET /api/v1/financial-institutions/:financialInstitutionId": {
+  "classe": "LEITURA",
+  "n": 1
+ },
  "ROTA GET /api/v1/financial-periods": {
   "classe": "LEITURA",
   "n": 1
@@ -1223,6 +1231,10 @@
   "classe": "SEM-ALCANCE-CAMPO",
   "n": 1
  },
+ "ROTA PATCH /api/v1/financial-institutions/:financialInstitutionId": {
+  "classe": "SEM-ALCANCE-CAMPO",
+  "n": 1
+ },
  "ROTA PATCH /api/v1/financial-titles/:financialTitleId": {
   "classe": "SEM-ALCANCE-CAMPO",
   "n": 1
@@ -1568,6 +1580,10 @@
   "n": 1
  },
  "ROTA POST /api/v1/financial-entries/:financialEntryId/reverse": {
+  "classe": "SEM-ALCANCE-CAMPO",
+  "n": 1
+ },
+ "ROTA POST /api/v1/financial-institutions": {
   "classe": "SEM-ALCANCE-CAMPO",
   "n": 1
  },
