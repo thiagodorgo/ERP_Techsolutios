@@ -7,6 +7,7 @@ import test from "node:test";
 import { fileURLToPath } from "node:url";
 
 import { createPrismaClient } from "../src/database/pg-connection.js";
+import { runHarnessDdlTx } from "./helpers/pg-barrier.js";
 
 const connectionString = process.env.DATABASE_URL;
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
@@ -51,7 +52,7 @@ if (!connectionString) {
     assert.ok(body.length >= 10, "o drill acompanha todas as sentenças da migração");
     for (let prefix = 1; prefix <= body.length; prefix += 1) {
       await assert.rejects(
-        db.$transaction(async (tx) => {
+        runHarnessDdlTx(db, async (tx) => {
           await tx.$executeRawUnsafe(`DROP TABLE "impound_presentations"`);
           for (const statement of body.slice(0, prefix)) await tx.$executeRawUnsafe(statement);
           await tx.$executeRawUnsafe(`SELECT * FROM impound_presentation_prefix_failure_${prefix}`);
