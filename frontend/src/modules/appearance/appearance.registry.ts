@@ -24,6 +24,15 @@ export type AppearanceScreen = {
 };
 
 export const APPEARANCE_SCREENS: readonly AppearanceScreen[] = [
+  {
+    key: "patios",
+    label: "Pátios",
+    options: [
+      { value: "A", label: "Padrão" },
+      { value: "B", label: "Analítica" },
+      { value: "C", label: "Mesa de pátio" },
+    ],
+  },
   // B-LEG-M11-06 — referência aprovada `usuarios-3opcoes.reference.html`.
   {
     key: "usuarios",
@@ -32,15 +41,6 @@ export const APPEARANCE_SCREENS: readonly AppearanceScreen[] = [
       { value: "A", label: "Padrão fiel com BI" },
       { value: "B", label: "Analítica" },
       { value: "C", label: "Saúde do acesso" },
-    ],
-  },
-  {
-    key: "patios",
-    label: "Pátios",
-    options: [
-      { value: "A", label: "Padrão" },
-      { value: "B", label: "Analítica" },
-      { value: "C", label: "Mesa de pátio" },
     ],
   },
   // B-SAN3-22 — editor de modelo de checklist (referência `screen-refs/checklist-editor-estados-3opcoes.reference.html`).
