@@ -2,7 +2,6 @@ export * from "./auth-runtime.js";
 export * from "./anonymous-login.constants.js";
 export * from "./middleware/authenticated-actor.middleware.js";
 export * from "./repositories/auth-session.repository.js";
-export * from "./repositories/account-security.repository.js";
 export * from "./repositories/local-auth-credential.repository.js";
 export * from "./repositories/identity-link.repository.js";
 export * from "./repositories/identity-link-event.repository.js";
