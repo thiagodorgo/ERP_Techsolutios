@@ -85,6 +85,7 @@ export const ROUTE_MODULE_PREFIXES: Readonly<Record<string, readonly string[]>> 
   "financial-entries": ["finance"],
   "financial-periods": ["finance"],
   "financial-summary": ["finance"],
+  "financial-institutions": ["finance", "patios"],
   "group-panel": ["finance"],
   "cheques": ["finance"],
   "commissions": ["finance"],

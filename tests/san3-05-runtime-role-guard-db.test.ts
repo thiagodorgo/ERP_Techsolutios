@@ -1036,7 +1036,8 @@ test(
         // B-LEG-M14-06: 161 → 162 — exatamente legacy_import_issues.
         // B-LEG-M11-04: 162 → 163 — exatamente user_access_scopes.
         // B-LEG-M12-02: 163 → 164 — exatamente a tabela nova holiday_dates, que recebe DML pelo DEFAULT PRIVILEGES do script.
-        assert.match(first.stdout, new RegExp(`^${runtime}\\|f\\|f\\|f\\|f\\|0\\|0\\|164$`, "m"));
+        // B-LEG-M12-07: 164 → 165 — exatamente financial_institutions.
+        assert.match(first.stdout, new RegExp(`^${runtime}\\|f\\|f\\|f\\|f\\|0\\|0\\|165$`, "m"));
         const firstPassword = await admin.$queryRawUnsafe<Array<{ rolpassword: string | null }>>(
           `SELECT rolpassword FROM pg_authid WHERE rolname = ${literal(runtime)}`,
         );
