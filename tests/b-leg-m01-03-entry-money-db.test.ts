@@ -12,10 +12,7 @@ if (!connectionString) {
   });
 } else {
   test("B-LEG-M01-03 DB: três sweeps após 01/01→04/01 criam quatro diárias uma única vez", async () => {
-    const [{ PrismaPg }, { PrismaClient }] = await Promise.all([
-      import("@prisma/adapter-pg"),
-      import("@prisma/client"),
-    ]);
+    const { createPrismaClient } = await import("../src/database/pg-connection.js");
     const { RlsPrismaImpoundRepository } = await import("../src/modules/impound/impound-prisma.repository.js");
     const { ImpoundService } = await import("../src/modules/impound/impound.service.js");
     const { RlsPrismaChargeRepository } = await import("../src/modules/charging/charge-prisma.repository.js");
@@ -23,7 +20,7 @@ if (!connectionString) {
     type Tariff = import("../src/modules/tariffs/tariff.types.js").Tariff;
     type TariffResolver = import("../src/modules/tariffs/tariff-resolution.js").TariffResolver;
 
-    const client = new PrismaClient({ adapter: new PrismaPg({ connectionString }) });
+    const client = createPrismaClient(connectionString);
     const impound = new ImpoundService(new RlsPrismaImpoundRepository(client));
     const chargeRepository = new RlsPrismaChargeRepository(client);
     const makeTariff = (): Tariff => ({
