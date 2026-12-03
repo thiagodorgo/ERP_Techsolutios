@@ -13,6 +13,7 @@ import {
   type ImpoundStatus,
 } from "./impound.types.js";
 import { parseBusinessDate } from "../../config/business-time.js";
+import { normalizeChassisKey, normalizePlateKey, normalizeRenavamKey } from "../portal-shared/portal-crypto.js";
 
 const uuidPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 
@@ -120,7 +121,23 @@ export function assertIdentity(input: IdentityInput): void {
 
 export function parsePlate(value: unknown): string | undefined {
   const normalized = optionalString(value, 16);
-  return normalized ? normalized.toUpperCase() : undefined;
+  if (!normalized) return undefined;
+  const key = normalizePlateKey(normalized);
+  return key || undefined;
+}
+
+export function parseChassis(value: unknown): string | undefined {
+  const normalized = optionalString(value, 40);
+  if (!normalized) return undefined;
+  const key = normalizeChassisKey(normalized);
+  return key || undefined;
+}
+
+export function parseRenavam(value: unknown): string | undefined {
+  const normalized = optionalString(value, 40);
+  if (!normalized) return undefined;
+  const key = normalizeRenavamKey(normalized);
+  return key || undefined;
 }
 
 export function parseStatus(value: unknown): ImpoundStatus {

@@ -1,7 +1,16 @@
 import type { Prisma, PrismaClient } from "@prisma/client";
 
 import { withTenantRls } from "../../database/rls.js";
-import { resolveCurrentRunId, type ImpoundChecklistLinkRepository } from "./impound.checklist-link.repository.js";
+import {
+  resolveYardVehicleInspectionType,
+  type YardChecklistRole,
+  type YardVehicleInspectionType,
+} from "../checklists/yard-checklist.types.js";
+import {
+  resolveCurrentRunId,
+  type ImpoundChecklistLinkRepository,
+  type YardChecklistProcessContext,
+} from "./impound.checklist-link.repository.js";
 import type { ChecklistLinkSource, ChecklistRunSummary, CreateChecklistLinkInput, ImpoundProcessChecklistLink } from "./impound.checklist-link.types.js";
 
 type PrismaExecutor = PrismaClient | Prisma.TransactionClient;
@@ -12,6 +21,39 @@ export class PrismaImpoundChecklistLinkRepository implements ImpoundChecklistLin
   async processExists(tenantId: string, processId: string): Promise<boolean> {
     const process = await this.client.impoundProcess.findFirst({ where: { tenant_id: tenantId, id: processId }, select: { id: true } });
     return process !== null;
+  }
+
+  async getYardChecklistProcessContext(
+    tenantId: string,
+    processId: string,
+  ): Promise<YardChecklistProcessContext | undefined> {
+    const process = await this.client.impoundProcess.findFirst({
+      where: { tenant_id: tenantId, id: processId },
+      select: { vehicle_type: { select: { name: true, category: true } } },
+    });
+    if (!process?.vehicle_type) return undefined;
+    const vehicleInspectionType = resolveYardVehicleInspectionType(process.vehicle_type);
+    return vehicleInspectionType ? { vehicleInspectionType } : undefined;
+  }
+
+  async findYardChecklistTemplate(
+    tenantId: string,
+    vehicleInspectionType: YardVehicleInspectionType,
+    role: YardChecklistRole,
+  ): Promise<string | undefined> {
+    const rule = await this.client.checklistApplicabilityRule.findFirst({
+      where: {
+        tenant_id: tenantId,
+        vehicle_inspection_type: vehicleInspectionType,
+        role,
+        is_active: true,
+        deleted_at: null,
+        template: { status: "published" },
+      },
+      orderBy: [{ created_at: "desc" }, { id: "asc" }],
+      select: { template_id: true },
+    });
+    return rule?.template_id;
   }
 
   async findChecklistRun(tenantId: string, checklistRunId: string): Promise<ChecklistRunSummary | undefined> {
@@ -126,6 +168,29 @@ export class RlsPrismaImpoundChecklistLinkRepository implements ImpoundChecklist
     return withTenantRls(this.prismaClient, tenantId, (tx) => new PrismaImpoundChecklistLinkRepository(tx).processExists(tenantId, processId));
   }
 
+  getYardChecklistProcessContext(
+    tenantId: string,
+    processId: string,
+  ): Promise<YardChecklistProcessContext | undefined> {
+    return withTenantRls(this.prismaClient, tenantId, (tx) =>
+      new PrismaImpoundChecklistLinkRepository(tx).getYardChecklistProcessContext(tenantId, processId),
+    );
+  }
+
+  findYardChecklistTemplate(
+    tenantId: string,
+    vehicleInspectionType: YardVehicleInspectionType,
+    role: YardChecklistRole,
+  ): Promise<string | undefined> {
+    return withTenantRls(this.prismaClient, tenantId, (tx) =>
+      new PrismaImpoundChecklistLinkRepository(tx).findYardChecklistTemplate(
+        tenantId,
+        vehicleInspectionType,
+        role,
+      ),
+    );
+  }
+
   findChecklistRun(tenantId: string, checklistRunId: string): Promise<ChecklistRunSummary | undefined> {
     return withTenantRls(this.prismaClient, tenantId, (tx) => new PrismaImpoundChecklistLinkRepository(tx).findChecklistRun(tenantId, checklistRunId));
   }
@@ -178,6 +243,7 @@ function mapRun(
     readonly started_at: Date;
     readonly completed_at: Date | null;
     readonly reopened_from_run_id?: string | null;
+    readonly role?: string | null;
   },
   templateName?: string,
   supersededByRunId?: string,
@@ -189,6 +255,7 @@ function mapRun(
     templateId: record.template_id,
     templateName: templateName ?? undefined,
     templateVersion: record.template_version,
+    role: record.role ?? undefined,
     status: record.status,
     reopenedFromRunId: record.reopened_from_run_id ?? undefined,
     supersededByRunId,
