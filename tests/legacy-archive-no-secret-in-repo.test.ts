@@ -11,8 +11,9 @@ const files = [
 
 test("B-LEG-M14-12: artefatos do bloco não carregam segredo nem caminho pessoal", () => {
   const source = files.map((file) => readFileSync(file, "utf8")).join("\n");
+  const namedWindowsHome = new RegExp(["C:", String.raw`\\`, "Users", String.raw`\\[^\\\s]+`].join(""), "i");
   assert.doesNotMatch(source, /\bAKIA[0-9A-Z]{16}\b/);
   assert.doesNotMatch(source, /-----BEGIN (?:RSA |EC |OPENSSH )?PRIVATE KEY-----/);
-  assert.doesNotMatch(source, /C:\\Users\\[^\\\s]+/i);
+  assert.doesNotMatch(source, namedWindowsHome);
   assert.doesNotMatch(source, /(?:access|secret)[_-]?key\s*[:=]\s*["'][^"']{8,}["']/i);
 });

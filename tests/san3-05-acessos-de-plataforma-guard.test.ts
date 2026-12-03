@@ -838,6 +838,14 @@ const NOVAS: ReadonlyMap<string, string> = new Map([
     k("L1", "src/database/financial-period-lock.ts", "-.acquireNamedLockExclusive", "tx", "RAW-SQL($executeRaw) OPACO", "?", "PARAMETRO(tx)", "×1"),
     "B-LEG-M14-03: acquireNamedLockExclusive (legacy_archive_export:<approvalId>, uso único da exportação) fica no LAR ÚNICO de pg_advisory — o mesmo arquivo das chaves irmãs acquirePeriodLockExclusive/Shared já congeladas, e o guard de varredura só libera pg_advisory aqui; o tx é o do callback de withTenantRls em PrismaLegacyArchiveReadRepository.recordExport, cujo setter do GUC é a 1ª instrução da transação (src/database/rls.ts); SQL cru sem tabela literal é OPACO por desenho do gerador — não toca tabela FORCE.",
   ],
+  [
+    k("L1", "src/modules/legacy-archive/retention.service.ts", "PrismaLegacyRetentionOrderRepository.createPlanned", "this.tx.legacyRetentionOrder", "legacyRetentionOrder.create", "legacy_retention_orders", "INJETADO", "×1"),
+    "B-LEG-M14-12: a ordem de retenção é criada pelo repositório que recebe exclusivamente um Prisma.TransactionClient; o chamador deve injetar o tx tenant-scoped, e a escrita repete tenant_id nos dados. O bloco não publica rota nem instancia o repositório com o cliente global.",
+  ],
+  [
+    k("L1", "src/modules/legacy-archive/retention.service.ts", "PrismaLegacyRetentionOrderRepository.markExecuted", "this.tx.legacyRetentionOrder", "legacyRetentionOrder.updateMany", "legacy_retention_orders", "INJETADO", "×1"),
+    "B-LEG-M14-12: a conclusão usa o mesmo Prisma.TransactionClient injetado e restringe o update pela composição id + tenant_id + state=planned; o bloco não publica rota nem instancia o repositório com o cliente global.",
+  ],
 ]);
 
 type GeneratorRun = { readonly status: number | null; readonly stdout: string; readonly stderr: string; readonly keys: string[] };
@@ -947,7 +955,9 @@ test("T13 · ratchet semântico: congelado com motivo por chave, 31 formas verme
     // FORCE nova user_permission_grants e o model UserPermissionGrant.
     // B-LEG-M11-04 (migração 20261201200000_add_user_access_scopes): 143 → 144 — exatamente a tabela
     // FORCE nova user_access_scopes e o model UserAccessScope.
-    assert.match(f2.stdout, /tabelas ENABLE=144 FORCE=144 · acessores Prisma em FORCE=144/);
+    // B-LEG-M14-12 (migração 20261202230000_add_legacy_retention): 144 → 145 — exatamente
+    // legacy_retention_orders e o model LegacyRetentionOrder.
+    assert.match(f2.stdout, /tabelas ENABLE=145 FORCE=145 · acessores Prisma em FORCE=145/);
     assert.match(f2.stdout, /"C2ForceDefault"/);
     for (const accessor of ["c2ForceQualified.findMany", "c2ForceDefault.findMany", "c2ForceControl.findMany"]) {
       assert.ok(f2.keys.some((key) => key.includes(`\t${accessor}\t`)), `${accessor} precisa entrar no inventário`);
