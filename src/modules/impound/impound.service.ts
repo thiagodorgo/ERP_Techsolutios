@@ -80,6 +80,9 @@ export type InspectionView = {
 
 type RawRecord = Record<string, unknown>;
 
+type FinancialInstitutionRef = { readonly id: string; readonly name: string } | undefined;
+type FinancialInstitutionResolver = (tenantId: string, financialInstitutionId: string) => Promise<FinancialInstitutionRef>;
+
 // B-LEG-M01-02 — expansão de fila → conjunto de estados. "em pátio" = custódia ativa + recepção + bloqueio +
 // leilão (espelha o modo A do velho). "liberados" = liberado (definitivo ou para reparo).
 function statusesForQueue(queue: ImpoundQueue): readonly ImpoundStatus[] {
@@ -108,7 +111,28 @@ export class ImpoundService {
     private readonly repository: ImpoundRepository,
     private readonly occupancy?: OccupancyService,
     private readonly accessScopes?: UserAccessScopeReader,
+    private readonly financialInstitutionResolver?: FinancialInstitutionResolver,
   ) {}
+
+  // B-LEG-M12-07 — resolve a financeira (id → nome) dentro do tenant. A FK composta é o backstop DB; esta
+  // resolução dá o 404 amigável antes do INSERT/UPDATE e alimenta o NOME exibido no DTO.
+  private async resolveFinancialInstitution(tenantId: string, financialInstitutionId: string): Promise<FinancialInstitutionRef> {
+    if (this.financialInstitutionResolver) {
+      return this.financialInstitutionResolver(tenantId, financialInstitutionId);
+    }
+    const { resolveFinancialInstitutionForTenant } = await import("../financial-institutions/financial-institution.service.js");
+    return resolveFinancialInstitutionForTenant(tenantId, financialInstitutionId);
+  }
+
+  private async resolveOptionalFinancialInstitution(tenantId: string, rawId: unknown): Promise<{ id: string; name: string } | undefined> {
+    const financialInstitutionId = parseOptionalUuid(rawId, "financialInstitutionId");
+    if (!financialInstitutionId) return undefined;
+    const financeira = await this.resolveFinancialInstitution(tenantId, financialInstitutionId);
+    if (!financeira) {
+      throw new ImpoundError(404, "FINANCIAL_INSTITUTION_NOT_FOUND", "not_found", "Financial institution was not found for this organization.");
+    }
+    return financeira;
+  }
 
   async list(actor: ImpoundActorContext, query: RawRecord): Promise<ListImpoundProcessResult> {
     const queue = parseOptionalQueue(query.queue);
@@ -175,6 +199,7 @@ export class ImpoundService {
     assertIdentity({ vehiclePlate, vehicleChassis, vehicleRenavam, vehicleUnidentified, unidentifiedReason });
 
     const now = new Date();
+    const financeira = await this.resolveOptionalFinancialInstitution(actor.tenantId, body.financial_institution_id ?? body.financialInstitutionId);
     return this.repository.createProcess({
       tenantId: actor.tenantId,
       vehiclePlate,
@@ -206,6 +231,8 @@ export class ImpoundService {
       incidentReportNumber: optionalString(body.incident_report_number ?? body.incidentReportNumber, 80),
       legalBasis: optionalString(body.legal_basis ?? body.legalBasis, 240),
       serviceOrderId: parseOptionalUuid(body.service_order_id ?? body.serviceOrderId, "serviceOrderId"),
+      financialInstitutionId: financeira?.id,
+      financialInstitutionName: financeira?.name,
       createdBy: actor.userId,
       updatedBy: actor.userId,
       // Evento de abertura da cadeia (I2): STATUS_CHANGE null→IN_REMOVAL.
@@ -344,6 +371,15 @@ export class ImpoundService {
     if (current.status === "IN_REMOVAL") {
       throw new ImpoundError(409, "IMPOUND_CONFLICT", "process_not_confirmed", "Only a confirmed custody process can be corrected.");
     }
+    const rawFinancialInstitution = Object.prototype.hasOwnProperty.call(body, "financial_institution_id")
+      ? body.financial_institution_id
+      : body.financialInstitutionId;
+    const financeira =
+      rawFinancialInstitution === undefined
+        ? undefined
+        : rawFinancialInstitution === null || rawFinancialInstitution === ""
+          ? null
+          : await this.resolveOptionalFinancialInstitution(actor.tenantId, rawFinancialInstitution);
     const patch = {
       vehiclePlate: normalizePlatePatch(body.vehicle_plate ?? body.vehiclePlate),
       vehicleChassis: normalizeChassisPatch(body.vehicle_chassis ?? body.vehicleChassis),
@@ -392,6 +428,8 @@ export class ImpoundService {
       tenantId: actor.tenantId,
       processId: parseRequiredUuid(processId, "processId"),
       ...patch,
+      financialInstitutionId: financeira === undefined ? undefined : financeira ? financeira.id : null,
+      financialInstitutionName: financeira === null ? null : financeira?.name,
       updatedBy: actor.userId,
       event: {
         type: "ADJUSTMENT",

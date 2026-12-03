@@ -80,6 +80,8 @@ const expectedPermissionCatalog = [
   "teams:create",
   "teams:update",
   "service_catalog:read",
+  "financial_institutions:read",
+  "financial_institutions:manage",
   "price_tables:read",
   "branches:read",
   "suppliers:read",

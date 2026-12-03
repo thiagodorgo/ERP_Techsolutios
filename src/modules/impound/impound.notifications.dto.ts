@@ -44,6 +44,7 @@ export function toProcessNotificationDto(notification: ProcessNotification) {
     channelLabel: notification.channel ? CHANNEL_LABELS[notification.channel] : null,
     recipientRef: notification.recipientRef ?? null,
     reason: notification.reason ?? null,
+    financialInstitutionName: notification.financialInstitutionName ?? null,
     createdBy: notification.createdBy ?? null,
     updatedBy: notification.updatedBy ?? null,
     createdAt: notification.createdAt.toISOString(),

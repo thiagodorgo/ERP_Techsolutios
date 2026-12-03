@@ -117,6 +117,7 @@ export class PrismaImpoundRepository implements ImpoundRepository {
           incident_report_number: input.incidentReportNumber ?? null,
           legal_basis: input.legalBasis ?? null,
           service_order_id: input.serviceOrderId ?? null,
+          financial_institution_id: input.financialInstitutionId ?? null,
           created_by: input.createdBy ?? null,
           updated_by: input.updatedBy ?? null,
         },
@@ -254,7 +255,7 @@ export class PrismaImpoundRepository implements ImpoundRepository {
   async listProcesses(input: ListImpoundProcessInput): Promise<ListImpoundProcessResult> {
     const where = buildWhere(input);
     const [items, total] = await Promise.all([
-      this.client.impoundProcess.findMany({ where, orderBy: buildOrderBy(input), take: input.limit, skip: input.offset }),
+      this.client.impoundProcess.findMany({ where, orderBy: buildOrderBy(input), take: input.limit, skip: input.offset, include: { financial_institution: { select: { id: true, name: true } } } }),
       this.client.impoundProcess.count({ where }),
     ]);
     const processes = items.map(mapProcess);
@@ -309,7 +310,7 @@ export class PrismaImpoundRepository implements ImpoundRepository {
   }
 
   async findProcessById(tenantId: string, processId: string): Promise<ImpoundProcess | undefined> {
-    const process = await this.client.impoundProcess.findFirst({ where: { tenant_id: tenantId, id: processId } });
+    const process = await this.client.impoundProcess.findFirst({ where: { tenant_id: tenantId, id: processId }, include: { financial_institution: { select: { id: true, name: true } } } });
     return process ? mapProcess(process) : undefined;
   }
 
@@ -319,6 +320,7 @@ export class PrismaImpoundRepository implements ImpoundRepository {
     const process = await this.client.impoundProcess.findFirst({
       where: { tenant_id: tenantId, vehicle_plate: plate },
       orderBy: [{ created_at: "desc" }],
+      include: { financial_institution: { select: { id: true, name: true } } },
     });
     return process ? mapProcess(process) : undefined;
   }
@@ -354,6 +356,7 @@ export class PrismaImpoundRepository implements ImpoundRepository {
           authority_case_number: input.authorityCaseNumber,
           incident_report_number: input.incidentReportNumber,
           legal_basis: input.legalBasis,
+          financial_institution_id: input.financialInstitutionId,
           updated_by: input.updatedBy,
         }),
       });
@@ -520,6 +523,7 @@ export class PrismaImpoundRepository implements ImpoundRepository {
     const updated = await this.client.impoundProcess.update({
       where: { id: processId },
       data: { custody_seq_head: seq, custody_hash_head: hash },
+      include: { financial_institution: { select: { id: true, name: true } } },
     });
 
     // Cross-anchor (I2): store append-only INDEPENDENTE. Sem PII (só processId/seq/hash) — forjar passa a exigir
@@ -1219,6 +1223,8 @@ type ProcessRecord = {
   readonly legal_basis: string | null;
   readonly service_order_id: string | null;
   readonly identity_id?: string | null;
+  readonly financial_institution_id: string | null;
+  readonly financial_institution?: { readonly id: string; readonly name: string } | null;
   readonly custody_seq_head: number;
   readonly custody_hash_head: string | null;
   readonly created_by: string | null;
@@ -1275,6 +1281,8 @@ function mapProcess(record: ProcessRecord): ImpoundProcess {
     legalBasis: record.legal_basis ?? undefined,
     serviceOrderId: record.service_order_id ?? undefined,
     ...(record.identity_id ? { identityId: record.identity_id } : {}),
+    financialInstitutionId: record.financial_institution_id ?? undefined,
+    financialInstitutionName: record.financial_institution?.name,
     custodySeqHead: record.custody_seq_head,
     custodyHashHead: record.custody_hash_head ?? undefined,
     createdBy: record.created_by ?? undefined,
