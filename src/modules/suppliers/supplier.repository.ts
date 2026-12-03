@@ -83,6 +83,19 @@ export class InMemorySupplierRepository implements SupplierRepository {
     return updated;
   }
 
+  // B-LEG-M04-01 (A-02) — portas de journal da unidade de trabalho (mesmo contrato dos repositórios InMemory
+  // do financeiro): snapshot/restore por tenant para o rollback desfazer SOMENTE o que a unidade escreveu.
+  snapshotTenantForUow(tenantId: string): Supplier[] {
+    return [...this.suppliers.values()].filter((supplier) => supplier.tenantId === tenantId).map((supplier) => ({ ...supplier }));
+  }
+
+  restoreTenantForUow(tenantId: string, rows: readonly Supplier[]): void {
+    for (const [id, supplier] of [...this.suppliers]) {
+      if (supplier.tenantId === tenantId) this.suppliers.delete(id);
+    }
+    for (const row of rows) this.suppliers.set(row.id, { ...row });
+  }
+
   reset(): void {
     this.suppliers.clear();
   }

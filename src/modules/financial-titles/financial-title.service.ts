@@ -31,6 +31,7 @@ import {
   invalidQuickPartyTypeError,
   partyConflictError,
   quickPartyPermissionError,
+  RepoPartyBridge,
   type PartyBridge,
 } from "./financial-title-party-bridge.js";
 import { FinancialTitleError } from "./financial-title.types.js";
@@ -140,8 +141,10 @@ export class FinancialTitleService {
 
   // B-LEG-M04-01 — cadastro rápido preserva o formulário em curso: o payload `party` cria (ou reusa por
   // documento EXATO) a pessoa no módulo alvo e o título nasce vinculado (party_id/party_name snapshot).
-  // A permissão exigida é a chave create do módulo da pessoa (customers:create/suppliers:create) — o
-  // backend é a autoridade e não escalona: quem não cria a pessoa direto também não cria pelo atalho.
+  // O backend exige create E read do módulo da pessoa (customers/suppliers): o reuso por documento LÊ o
+  // cadastro existente, então read é necessário mesmo sem documento no payload; quem não lê a pessoa
+  // direto também não pode obtê-la de volta pelo atalho. Não escalonamos: quem não cria a pessoa direto
+  // também não cria pelo atalho.
   // Toda a validação do título (referências + período fechado) roda ANTES de criar a pessoa: competência
   // fechada não deixa cadastro órfão. Reuso por documento torna a re-tentativa idempotente (sem duplicar).
   async createWithParty(actor: FinancialTitleActorContext, body: RawRecord): Promise<{ title: FinancialTitle; party: PartyBridgeResult }> {
@@ -149,9 +152,12 @@ export class FinancialTitleService {
     if (partyType !== "customer" && partyType !== "supplier") {
       throw invalidQuickPartyTypeError();
     }
-    const requiredPermission = partyType === "customer" ? "customers:create" : "suppliers:create";
-    if (!actor.permissions.includes(requiredPermission)) {
-      throw quickPartyPermissionError(requiredPermission);
+    const requiredPermissions =
+      partyType === "customer" ? (["customers:read", "customers:create"] as const) : (["suppliers:read", "suppliers:create"] as const);
+    for (const requiredPermission of requiredPermissions) {
+      if (!actor.permissions.includes(requiredPermission)) {
+        throw quickPartyPermissionError(requiredPermission);
+      }
     }
     if (body.party_id !== undefined || body.partyId !== undefined) {
       throw partyConflictError();
@@ -159,10 +165,19 @@ export class FinancialTitleService {
     const payload = parseQuickPartyPayload(body.party);
     // Valida o título inteiro (inclui o CHOKEPOINT de período) com o nome do payload como snapshot provisório.
     const input = await this.buildCreateInput(actor, body, { partyType, partyName: payload.name });
-    const bridge = await this.partyBridgeResolver();
-    const party = await bridge.resolveOrCreate(actor.tenantId, partyType, payload, actor.userId);
-    const title = await this.repository.create({ ...input, partyId: party.id, partyName: party.name });
-    return { title, party };
+    // A-02 — pessoa e título na MESMA unidade de trabalho tenant-scoped: qualquer falha posterior
+    // (inclusive a FK de conta no banco, que só falha depois da pessoa) desfaz a pessoa criada. A ponte é
+    // montada a partir dos repositórios do contexto da unidade — nunca dos wrappers RLS, que abririam
+    // transações independentes. O período é rechecado DENTRO da unidade (DIN-008); a validação antecipada
+    // acima continua só para erro de entrada, sem ser tratada como rollback.
+    const uow = await this.resolveUow();
+    return uow.run(actor.tenantId, async (ctx) => {
+      await ctx.assertPeriodOpenShared(input.competencia, periodClosedError);
+      const bridge = new RepoPartyBridge(ctx.customers, ctx.suppliers);
+      const party = await bridge.resolveOrCreate(actor.tenantId, partyType, payload, actor.userId);
+      const title = await ctx.titles.create({ ...input, partyId: party.id, partyName: party.name });
+      return { title, party };
+    });
   }
 
   // Parser compartilhado do create/createWithParty: valida referências (conta/centro/categoria) e o

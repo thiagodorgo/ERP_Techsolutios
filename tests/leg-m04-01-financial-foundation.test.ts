@@ -16,6 +16,9 @@ import {
 import { FinancialClassificationError } from "../src/modules/registry/financial-classifications/financial-classifications.types.js";
 import {
   createMemoryFinancialTitleService,
+  FinancialTitleService,
+  InMemoryFinancialTitleRepository,
+  getMemoryFinancialTitleRepositoryForTests,
   getMemoryFinancialPeriodCloseRepositoryForTests,
   resetFinancialTitleRuntimeForTests,
   type FinancialTitleActorContext,
@@ -24,7 +27,10 @@ import { FinancialTitleError } from "../src/modules/financial-titles/financial-t
 import { resetPartyBridgeRuntimeForTests } from "../src/modules/financial-titles/financial-title-party-bridge.js";
 import { resetCustomerRuntimeForTests, getMemoryCustomerRepositoryForTests } from "../src/modules/customers/index.js";
 import { resetSupplierRuntimeForTests, getMemorySupplierRepositoryForTests } from "../src/modules/suppliers/index.js";
-import { resetFinancialUowRuntimeForTests } from "../src/modules/financial-uow/index.js";
+import { createMemoryFinancialUnitOfWork, resetFinancialUowRuntimeForTests } from "../src/modules/financial-uow/index.js";
+import { getMemoryFinancialEntryRepositoryForTests } from "../src/modules/financial-entries/index.js";
+import { getMemoryChequeRepositoryForTests } from "../src/modules/cheques/index.js";
+import { getMemoryWorkOrderFinancialRepositoryForTests } from "../src/modules/work-order-financials/index.js";
 
 // -----------------------------------------------------------------------------------------------
 // B-LEG-M04-01 — fundação financeira e cadastros controlados. Delta SOBRE o M12-08 (que já entregou os
@@ -54,8 +60,9 @@ function classifActor(tenantId = randomUUID()): FinancialClassificationActorCont
   };
 }
 
-// Ator de título com a ponte habilitada: financial_titles:create + a chave create do módulo da pessoa.
-function titleActor(tenantId: string, extra: string[] = ["customers:create", "suppliers:create"]): FinancialTitleActorContext {
+// Ator de título com a ponte habilitada: financial_titles:create + read/create do módulo da pessoa
+// (o cadastro rápido LÊ por documento ao reusar, então read é exigido junto com create).
+function titleActor(tenantId: string, extra: string[] = ["customers:read", "customers:create", "suppliers:read", "suppliers:create"]): FinancialTitleActorContext {
   return { tenantId, userId: randomUUID(), roles: ["tenant_admin"], permissions: ["financial_titles:create", "financial_titles:read", "financial_titles:update", ...extra] };
 }
 
@@ -293,6 +300,58 @@ test("ponte · cadastro rápido exige a chave create do módulo alvo (sem escalo
   // nenhuma pessoa criada
   const listed = await getMemoryCustomerRepositoryForTests().list({ tenantId: ctx.tenantId, limit: 10, offset: 0 });
   assert.equal(listed.total, 0);
+});
+
+test("ponte · cadastro rápido exige a chave READ do módulo alvo (reuso não vaza sem read) → 403", async () => {
+  resetAll();
+  const titles = createMemoryFinancialTitleService();
+  const tenantId = randomUUID();
+  // Ator com create mas SEM read: a ponte consulta por documento, então read é obrigatório antes do lookup.
+  const ctx = titleActor(tenantId, ["customers:create"]);
+  await getMemoryCustomerRepositoryForTests().create({ tenantId, name: "Cadastro Existente", document: "11122233344", isActive: true });
+  await assert.rejects(
+    () => titles.createWithParty(ctx, receivable({ party_name: undefined, party: { name: "Outro Nome", document: "11122233344" } })),
+    (e: unknown) => e instanceof FinancialTitleError && e.statusCode === 403 && e.reason === "permission_required",
+  );
+  // pessoa preexistente intacta, nenhuma nova pessoa e nenhum título
+  const customers = await getMemoryCustomerRepositoryForTests().list({ tenantId, limit: 10, offset: 0 });
+  assert.equal(customers.total, 1);
+  assert.equal(customers.items[0].name, "Cadastro Existente");
+  const titleList = await getMemoryFinancialTitleRepositoryForTests().list({ tenantId, limit: 10, offset: 0, includeDeleted: false });
+  assert.equal(titleList.total, 0);
+});
+
+test("ponte · falha do título DEPOIS da pessoa criada reverte a pessoa (unidade atômica) → 0 órfãos", async () => {
+  resetAll();
+  const tenantId = randomUUID();
+  const failingTitles = new InMemoryFinancialTitleRepository();
+  failingTitles.create = async () => {
+    throw new Error("forced_title_failure");
+  };
+  const uow = createMemoryFinancialUnitOfWork({
+    titles: failingTitles,
+    entries: getMemoryFinancialEntryRepositoryForTests(),
+    cheques: getMemoryChequeRepositoryForTests(),
+    workOrderItems: getMemoryWorkOrderFinancialRepositoryForTests(),
+    customers: getMemoryCustomerRepositoryForTests(),
+    suppliers: getMemorySupplierRepositoryForTests(),
+    periodCloses: getMemoryFinancialPeriodCloseRepositoryForTests(),
+  });
+  const titles = new FinancialTitleService(
+    failingTitles,
+    getMemoryFinancialPeriodCloseRepositoryForTests(),
+    async () => true,
+    async () => uow,
+  );
+  const ctx = titleActor(tenantId);
+  await assert.rejects(
+    () => titles.createWithParty(ctx, receivable({ party_name: undefined, party: { name: "Cliente Órfão", document: "99900011122" } })),
+    (e: unknown) => e instanceof Error && e.message === "forced_title_failure",
+  );
+  const customers = await getMemoryCustomerRepositoryForTests().list({ tenantId, limit: 10, offset: 0 });
+  assert.equal(customers.total, 0, "falha do título desfaz a pessoa criada");
+  const titleList = await getMemoryFinancialTitleRepositoryForTests().list({ tenantId, limit: 10, offset: 0, includeDeleted: false });
+  assert.equal(titleList.total, 0, "nenhum título persiste");
 });
 
 test("ponte · party e party_id juntos → 400 party_conflict; party_type=other no cadastro rápido → 400", async () => {

@@ -81,6 +81,19 @@ export class InMemoryCustomerRepository implements CustomerRepository {
     return updated;
   }
 
+  // B-LEG-M04-01 (A-02) — portas de journal da unidade de trabalho (mesmo contrato dos repositórios InMemory
+  // do financeiro): snapshot/restore por tenant para o rollback desfazer SOMENTE o que a unidade escreveu.
+  snapshotTenantForUow(tenantId: string): Customer[] {
+    return [...this.customers.values()].filter((customer) => customer.tenantId === tenantId).map((customer) => ({ ...customer }));
+  }
+
+  restoreTenantForUow(tenantId: string, rows: readonly Customer[]): void {
+    for (const [id, customer] of [...this.customers]) {
+      if (customer.tenantId === tenantId) this.customers.delete(id);
+    }
+    for (const row of rows) this.customers.set(row.id, { ...row });
+  }
+
   reset(): void {
     this.customers.clear();
   }
