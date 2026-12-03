@@ -12,6 +12,13 @@ export type LegacyMoneyAmounts = {
   balanceCents: string;
 };
 
+export type LegacyMoneyExplanation = {
+  readonly field: LegacyReconciliationMoneyField;
+  readonly originalDifferenceCents: string;
+  readonly justification: string;
+  readonly acceptedBy: string;
+};
+
 export type LegacyReconciliationSnapshot = {
   readonly batchId: string;
   tables: Array<{
@@ -28,6 +35,7 @@ export type LegacyReconciliationSnapshot = {
     source: LegacyMoneyAmounts;
     target: LegacyMoneyAmounts;
   }>;
+  moneyExplanations?: readonly LegacyMoneyExplanation[];
   fiscal: Array<{
     documentKey: string;
     type: string;
@@ -86,6 +94,12 @@ export type LegacyReconciliationReport = {
       readonly month: string;
       readonly beneficiaryRef: string;
       readonly differenceCents: string;
+    }[];
+    readonly explanations: readonly {
+      readonly field: LegacyReconciliationMoneyField;
+      readonly differenceCents: string;
+      readonly justification: string;
+      readonly acceptedByRef: string;
     }[];
     readonly unexplainedDifferenceCents: string;
     readonly uniqueSettlements: number;

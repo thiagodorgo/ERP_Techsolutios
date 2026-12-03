@@ -26,3 +26,22 @@ test("B-LEG-M14-09 dinheiro: sem diferença emite zero e preserva as seis dimens
   ]);
   assert.equal(report.integritySha256.length, 64);
 });
+
+test("B-LEG-M14-09 dinheiro: record_class=test fica fora dos totais e visível como nota", () => {
+  const snapshot = syntheticReconciliationSnapshot();
+  const testRow = structuredClone(snapshot.money[0]!);
+  testRow.settlementKey = "settlement-test";
+  testRow.recordClass = "test";
+  testRow.source.paidCents = "999999";
+  testRow.target.paidCents = "999999";
+  snapshot.money.push(testRow);
+
+  const report = reconcileLegacySnapshot(snapshot);
+
+  assert.equal(report.status, "ready");
+  assert.equal(report.money.excludedTestRows, 1);
+  assert.equal(report.money.uniqueSettlements, 2);
+  assert.equal(report.money.totals.paid.sourceCents, "1000");
+  assert.equal(report.money.totals.paid.targetCents, "1000");
+  assert.equal(report.money.unexplainedDifferenceCents, "0");
+});

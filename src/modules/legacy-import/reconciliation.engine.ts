@@ -4,6 +4,7 @@ import { isDeepStrictEqual } from "node:util";
 import {
   LEGACY_RECONCILIATION_MONEY_FIELDS,
   type LegacyMoneyAmounts,
+  type LegacyMoneyExplanation,
   type LegacyReconciliationBlocker,
   type LegacyReconciliationMoneyField,
   type LegacyReconciliationReport,
@@ -21,7 +22,7 @@ export function reconcileLegacySnapshot(snapshot: LegacyReconciliationSnapshot):
   assertUuid(snapshot.batchId, "batch_id");
   const blockers: LegacyReconciliationBlocker[] = [];
   const counts = reconcileCounts(snapshot.tables, blockers);
-  const money = reconcileMoney(snapshot.money, blockers);
+  const money = reconcileMoney(snapshot.money, snapshot.moneyExplanations ?? [], blockers);
   const fiscal = reconcileFiscal(snapshot.fiscal, blockers);
   const media = reconcileMedia(snapshot.media, blockers);
   const parity = reconcileParity(snapshot.parity, blockers);
@@ -89,6 +90,7 @@ function reconcileCounts(
 
 function reconcileMoney(
   rows: LegacyReconciliationSnapshot["money"],
+  explanationRows: readonly LegacyMoneyExplanation[],
   blockers: LegacyReconciliationBlocker[],
 ): LegacyReconciliationReport["money"] {
   const uniqueRows = new Map<string, LegacyReconciliationSnapshot["money"][number]>();
@@ -114,7 +116,6 @@ function reconcileMoney(
     const source = sum(included.map((row) => BigInt(readMoney(row.source, field))));
     const target = sum(included.map((row) => BigInt(readMoney(row.target, field))));
     const difference = source - target;
-    if (difference !== 0n) blockers.push({ code: "MONEY_UNEXPLAINED", dimension: `money.${field}`, differenceCents: difference.toString() });
     return [field, { sourceCents: source.toString(), targetCents: target.toString(), differenceCents: difference.toString() }];
   })) as LegacyReconciliationReport["money"]["totals"];
 
@@ -133,15 +134,49 @@ function reconcileMoney(
     beneficiaryRef: opaqueRef(row.group.beneficiary),
     differenceCents: (source - target).toString(),
   })).sort((a, b) => stableStringify(a).localeCompare(stableStringify(b)));
-  const unexplained = sum(LEGACY_RECONCILIATION_MONEY_FIELDS.map((field) => abs(BigInt(totals[field].differenceCents))));
+  const explanations = reconcileMoneyExplanations(explanationRows, totals);
+  const explainedFields = new Set(explanations.map((explanation) => explanation.field));
+  const unexplainedFields = LEGACY_RECONCILIATION_MONEY_FIELDS.filter(
+    (field) => totals[field].differenceCents !== "0" && !explainedFields.has(field),
+  );
+  for (const field of unexplainedFields) {
+    blockers.push({ code: "MONEY_UNEXPLAINED", dimension: `money.${field}`, differenceCents: totals[field].differenceCents });
+  }
+  const unexplained = sum(unexplainedFields.map((field) => abs(BigInt(totals[field].differenceCents))));
   return {
     totals,
     groups: grouped,
+    explanations,
     unexplainedDifferenceCents: unexplained.toString(),
     uniqueSettlements: uniqueRows.size,
     duplicateSettlementsIgnored,
     excludedTestRows,
   };
+}
+
+function reconcileMoneyExplanations(
+  rows: readonly LegacyMoneyExplanation[],
+  totals: LegacyReconciliationReport["money"]["totals"],
+): LegacyReconciliationReport["money"]["explanations"] {
+  const seen = new Set<LegacyReconciliationMoneyField>();
+  return rows.map((row) => {
+    if (!LEGACY_RECONCILIATION_MONEY_FIELDS.includes(row.field)) invalid("explanation_field_invalid");
+    if (seen.has(row.field)) invalid("duplicate_explanation_field");
+    seen.add(row.field);
+    assertCents(row.originalDifferenceCents);
+    const justification = typeof row.justification === "string" ? row.justification.trim() : "";
+    if (!justification || justification.length > 500) invalid("explanation_justification_required");
+    if (typeof row.acceptedBy !== "string" || !row.acceptedBy.trim() || row.acceptedBy.length > 200) invalid("explanation_acceptance_required");
+    const difference = totals[row.field].differenceCents;
+    if (difference === "0") invalid("explanation_without_difference");
+    if (BigInt(row.originalDifferenceCents) !== BigInt(difference)) invalid("explanation_value_mismatch");
+    return {
+      field: row.field,
+      differenceCents: difference,
+      justification,
+      acceptedByRef: opaqueRef(row.acceptedBy),
+    };
+  }).sort((a, b) => a.field.localeCompare(b.field));
 }
 
 function reconcileFiscal(

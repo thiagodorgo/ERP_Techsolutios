@@ -36,3 +36,18 @@ test("B-LEG-M14-09 banco: resultado é aditivo, tenant-first, transacional e FOR
   assert.equal(/\b(?:DROP|TRUNCATE|RENAME)\b/i.test(migration), false);
   assert.match(migration, /\nCOMMIT;\s*$/);
 });
+
+test("B-LEG-M14-09 contagens: chave lida sem destino acende COUNT_UNEXPLAINED com a diferença exata", () => {
+  const snapshot = syntheticReconciliationSnapshot();
+  snapshot.tables[0]!.sourceKeys = ["row-1", "row-2", "row-3"];
+
+  const report = reconcileLegacySnapshot(snapshot);
+
+  assert.equal(report.status, "blocked");
+  assert.equal(report.counts.tables[0]!.missingCount, 1);
+  assert.equal(report.counts.tables[0]!.closed, false);
+  assert.equal(report.counts.closedTables, 0);
+  assert.deepEqual(report.blockers, [
+    { code: "COUNT_UNEXPLAINED", dimension: "counts.synthetic_records", differenceCount: 1 },
+  ]);
+});
