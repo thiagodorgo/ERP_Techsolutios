@@ -46,11 +46,11 @@ const migratedLegacyRolePermissions = (): Map<string, Set<string>> => {
       continue;
     }
 
-    if (statement.includes("WITH profile_permissions(role_key, permission_keys)")) {
+    if (/WITH (?:profile_permissions|grants)\(role_key, permission_keys\)/.test(statement)) {
       const rows = statement.match(
-        /WITH profile_permissions\(role_key, permission_keys\) AS \([\s\S]*?VALUES([\s\S]*?)\), expanded AS/,
+        /WITH (?:profile_permissions|grants)\(role_key, permission_keys\) AS \([\s\S]*?VALUES([\s\S]*?)\), expanded AS/,
       )?.[1];
-      assert.ok(rows, "a migração deve declarar a matriz profile_permissions");
+      assert.ok(rows, "a migração deve declarar a matriz de permissões por papel");
       for (const row of rows.matchAll(/\('([^']+)',\s*'([^']*)'\)/g)) {
         if (legacyRoles.has(row[1])) {
           const rolePermissions = permissionsByRole.get(row[1]) ?? new Set<string>();
@@ -132,7 +132,7 @@ test("B-LEG-M11-03 migration drill: revogação é lógica e validade é consist
   assert.doesNotMatch(migration, /DELETE FROM "user_permission_grants"/);
 });
 
-test("B-LEG-M11-03 migration drill: catálogo runtime e migração coincidem para toda chave de todo perfil", () => {
+test("B-LEG-M11-03/M03-01 migration drill: catálogo runtime e migrações sequenciais coincidem", () => {
   const migrated = migratedLegacyRolePermissions();
 
   for (const role of LEGACY_ACCESS_ROLE_KEYS) {

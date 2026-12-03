@@ -107,7 +107,7 @@ if (!connectionString) {
     await admin?.$disconnect();
   });
 
-  test("(a) deploy real numa base própria: as 3 aplicadas; a M-REC-7a concede só a quem dá baixa e é idempotente", async () => {
+  test("(a) deploy real numa base própria: M-REC-7a e os perfis legados concedem só a quem dá baixa; re-up é idempotente", async () => {
     for (const name of [M1, M2, M7A]) assert.ok(existsSync(migrationPath(name)), `${name} existe`);
     const [{ PrismaPg }, { PrismaClient }] = await Promise.all([import("@prisma/adapter-pg"), import("@prisma/client")]);
     admin = new PrismaClient({ adapter: new PrismaPg({ connectionString: connectionString! }) });
