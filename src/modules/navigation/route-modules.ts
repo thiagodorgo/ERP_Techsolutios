@@ -53,6 +53,7 @@ export const NUCLEO_API: readonly string[] = [
   "dashboard",
   "webhooks",
   "legacy-archive",
+  "legacy-import",
 ];
 
 // P3(a) do dono — a LEITURA (GET/HEAD) dos cadastros que a OS e as telas usam fica liberada para toda organização;

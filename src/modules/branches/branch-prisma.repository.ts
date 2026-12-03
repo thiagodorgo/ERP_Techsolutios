@@ -21,8 +21,11 @@ export class PrismaBranchRepository implements BranchRepository {
       const branch = await this.client.branch.create({
         data: {
           tenant_id: input.tenantId,
+          parent_branch_id: input.parentBranchId,
+          yard_id: input.yardId,
           name: input.name,
           code: input.code,
+          kind: input.kind,
           status: input.status,
           trade_name: input.tradeName ?? null,
           state_registration: input.stateRegistration ?? null,
@@ -73,6 +76,9 @@ export class PrismaBranchRepository implements BranchRepository {
         data: compactRecord({
           name: input.name,
           code: input.code,
+          kind: input.kind,
+          parent_branch_id: input.parentBranchId,
+          yard_id: input.yardId,
           status: input.status,
           trade_name: input.tradeName,
           state_registration: input.stateRegistration,
@@ -101,6 +107,14 @@ export class PrismaBranchRepository implements BranchRepository {
       throw error;
     }
   }
+
+  async findYardBranchId(tenantId: string, yardId: string): Promise<string | undefined> {
+    const yard = await this.client.yard.findFirst({
+      where: { tenant_id: tenantId, id: yardId },
+      select: { branch_id: true },
+    });
+    return yard ? yard.branch_id ?? "" : undefined;
+  }
 }
 
 export class RlsPrismaBranchRepository implements BranchRepository {
@@ -121,6 +135,10 @@ export class RlsPrismaBranchRepository implements BranchRepository {
   update(input: UpdateBranchInput): Promise<Branch | undefined> {
     return withTenantRls(this.prismaClient, input.tenantId, (tx) => new PrismaBranchRepository(tx).update(input));
   }
+
+  findYardBranchId(tenantId: string, yardId: string): Promise<string | undefined> {
+    return withTenantRls(this.prismaClient, tenantId, (tx) => new PrismaBranchRepository(tx).findYardBranchId(tenantId, yardId));
+  }
 }
 
 export async function createPrismaBranchRepository(): Promise<RlsPrismaBranchRepository> {
@@ -132,6 +150,9 @@ function buildWhere(input: ListBranchInput): Prisma.BranchWhereInput {
   return {
     tenant_id: input.tenantId,
     ...(input.status !== undefined ? { status: input.status } : {}),
+    ...(input.kind !== undefined ? { kind: input.kind } : {}),
+    ...(input.parentBranchId !== undefined ? { parent_branch_id: input.parentBranchId } : {}),
+    ...(input.yardId !== undefined ? { yard_id: input.yardId } : {}),
     ...(input.search
       ? {
           OR: [
@@ -146,8 +167,11 @@ function buildWhere(input: ListBranchInput): Prisma.BranchWhereInput {
 function mapBranchRecord(record: {
   readonly id: string;
   readonly tenant_id: string;
+  readonly parent_branch_id: string | null;
+  readonly yard_id: string | null;
   readonly name: string;
   readonly code: string;
+  readonly kind: string;
   readonly status: string;
   readonly trade_name: string | null;
   readonly state_registration: string | null;
@@ -172,8 +196,11 @@ function mapBranchRecord(record: {
   return {
     id: record.id,
     tenantId: record.tenant_id,
+    parentBranchId: record.parent_branch_id ?? undefined,
+    yardId: record.yard_id ?? undefined,
     name: record.name,
     code: record.code,
+    kind: record.kind as Branch["kind"],
     status: record.status,
     tradeName: record.trade_name,
     stateRegistration: record.state_registration,
