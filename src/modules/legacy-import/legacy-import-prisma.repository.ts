@@ -878,8 +878,8 @@ export class PrismaLegacyImportRepository implements LegacyImportRepository {
                 tenant_id: tenantId,
                 dispatch_id: dispatch.id,
                 work_order_id: workOrder.id,
-                event_type: "legacy_position_snapshot",
-                message: "Posição do motorista importada do sistema antigo.",
+                event_type: "field_dispatch_created",
+                message: "Despacho criado na importação; posição do motorista do sistema antigo no metadata.",
                 metadata: {
                   latitude: position.latitude,
                   longitude: position.longitude,

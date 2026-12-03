@@ -182,7 +182,9 @@ if (!connectionString) {
       set.add(row.permission);
       byRole.set(row.role, set);
     }
-    for (const role of ["super_admin", "platform_admin", "tenant_admin", "legacy_unit_manager", "legacy_unit_authority_manager"]) {
+    // platform_admin é papel de PLATAFORMA criado só pelo seed (não existe no banco do CI sem seed);
+    // o grant da migração o inclui para produção, e o catálogo/contrato RBAC o provam (census-contracts).
+    for (const role of ["super_admin", "tenant_admin", "legacy_unit_manager", "legacy_unit_authority_manager"]) {
       assert.deepEqual([...(byRole.get(role) ?? [])].sort(), [...KEYS].sort(), `${role} recebe as 9 chaves`);
     }
     assert.deepEqual([...(byRole.get("legacy_finance") ?? [])].sort(), ["provider_vehicles:read", "tow_drivers:read"]);
@@ -256,7 +258,7 @@ if (!connectionString) {
     assert.equal(call.status, "on_route");
     assert.equal(call.occurrence_type, "Acidente");
     assert.equal(call.removal_requested_at?.toISOString(), "2026-01-15T13:30:00.000Z");
-    assert.equal(await db.fieldDispatchEvent.count({ where: { tenant_id: t, event_type: "legacy_position_snapshot" } }), 1);
+    assert.equal(await db.fieldDispatchEvent.count({ where: { tenant_id: t, event_type: "field_dispatch_created" } }), 1);
   });
 
   test("B-LEG-M09-01 D6: rollback de ensaio — todo prefixo falho reverte; corpo íntegro reaplica", async () => {
