@@ -431,6 +431,15 @@ export function classificar(c3: any, s3: any, snap: Instantaneo | null): Classif
   // `field_location:send` (como a posição) e a revogação só o ator com papel (como `/auth/password`); as duas só alcançam o
   // perfil do ator e não tocam OS, vistoria, despacho nem evidência.
   const N = new Set(["ROTA POST /api/v1/auth/login", "ROTA POST /api/v1/auth/refresh", "ROTA POST /api/v1/auth/logout", "ROTA POST /api/v1/auth/password", "ROTA POST /api/v1/notifications/fleet-alerts/run", "ROTA POST /api/v1/notifications/:notificationId/read", "ROTA POST /api/v1/notifications/read-all", "ROTA POST /api/v1/notifications/:notificationId/archive", "ROTA POST /api/v1/mobile/field-locations", "ROTA POST /api/v1/mobile/location-consent", "ROTA POST /api/v1/mobile/location-consent/revoke", "ROTA POST /api/v1/damages/:damageId/attachments", "ROTA POST /api/v1/attachments", "ROTA DELETE /api/v1/attachments/:attachmentId", "ROTA POST /api/v1/expense-reports/:reportId/submit", "ROTA POST /api/v1/webhooks/billing/:provider"]);
+  // B-LEG-M11-05 — as três rotas PÚBLICAS dos fluxos de conta entram em N pela MESMA regra de `/auth/login` e
+  // `/auth/refresh`: nascem sem `attachAuthenticatedActor` (o aceite de convite e a recuperação de senha são do
+  // portador do token de uso único, não de uma sessão), respondem igual com e sem permissão de campo e não tocam
+  // OS, vistoria, despacho nem evidência.
+  for (const chave of [
+    "ROTA POST /api/v1/auth/invitations/accept",
+    "ROTA POST /api/v1/auth/password-recovery/request",
+    "ROTA POST /api/v1/auth/password-recovery/complete",
+  ]) N.add(chave);
   const lotes = new Set(s3.lotes);
   const vivas = new Map<string, any>();
   for (const [k, n] of Object.entries(c3.contagem)) vivas.set(k, { k, n, tipo: k.split(" ")[0] });
