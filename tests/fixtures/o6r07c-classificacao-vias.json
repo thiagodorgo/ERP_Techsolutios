@@ -482,7 +482,7 @@
  "ROTA GET /api/v1/geographic-codes/:codeId": {
   "classe": "LEITURA",
   "n": 1
-  },
+ },
  "ROTA GET /api/v1/group-panel/scope": {
   "classe": "LEITURA",
   "n": 1
@@ -791,7 +791,31 @@
   "classe": "LEITURA",
   "n": 1
  },
+ "ROTA GET /api/v1/parties/:partyId/bank-accounts": {
+  "classe": "LEITURA",
+  "n": 1
+ },
  "ROTA GET /api/v1/parties/:partyId/personal-data": {
+  "classe": "LEITURA",
+  "n": 1
+ },
+ "ROTA GET /api/v1/parties/authorized-transporters": {
+  "classe": "LEITURA",
+  "n": 1
+ },
+ "ROTA GET /api/v1/parties/bank-accounts/:accountId/events": {
+  "classe": "LEITURA",
+  "n": 1
+ },
+ "ROTA GET /api/v1/parties/legal-entities/branches/:targetId": {
+  "classe": "LEITURA",
+  "n": 1
+ },
+ "ROTA GET /api/v1/parties/legal-entities/organization": {
+  "classe": "LEITURA",
+  "n": 1
+ },
+ "ROTA GET /api/v1/parties/legal-entities/yards/:targetId": {
   "classe": "LEITURA",
   "n": 1
  },
@@ -2023,6 +2047,18 @@
   "classe": "SEM-ALCANCE-CAMPO",
   "n": 1
  },
+ "ROTA POST /api/v1/parties/:partyId/bank-accounts": {
+  "classe": "SEM-ALCANCE-CAMPO",
+  "n": 1
+ },
+ "ROTA POST /api/v1/parties/authorized-transporters": {
+  "classe": "SEM-ALCANCE-CAMPO",
+  "n": 1
+ },
+ "ROTA POST /api/v1/parties/bank-accounts/:accountId/confirm": {
+  "classe": "SEM-ALCANCE-CAMPO",
+  "n": 1
+ },
  "ROTA POST /api/v1/platform/billing/credits/:creditId/apply": {
   "classe": "SEM-ALCANCE-CAMPO",
   "n": 1
@@ -2308,6 +2344,18 @@
   "n": 1
  },
  "ROTA PUT /api/v1/impound-processes/:processId/inspection": {
+  "classe": "SEM-ALCANCE-CAMPO",
+  "n": 1
+ },
+ "ROTA PUT /api/v1/parties/legal-entities/branches/:targetId/:partyId": {
+  "classe": "SEM-ALCANCE-CAMPO",
+  "n": 1
+ },
+ "ROTA PUT /api/v1/parties/legal-entities/organization/:partyId": {
+  "classe": "SEM-ALCANCE-CAMPO",
+  "n": 1
+ },
+ "ROTA PUT /api/v1/parties/legal-entities/yards/:targetId/:partyId": {
   "classe": "SEM-ALCANCE-CAMPO",
   "n": 1
  },
