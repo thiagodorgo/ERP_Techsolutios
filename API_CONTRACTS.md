@@ -1098,6 +1098,11 @@ Erros saem no envelope de sempre `{ error: { code, reason, message } }`; os que 
   Novos FORA da lista da tela (o 12b não os alcança: a devolução é da tela de Cheques, B-SAN3-24; `group_by`/`from`/`to`
   são montados pela própria tela): `400 bounce_reason_required`, `invalid_group_by`, `invalid_from`, `invalid_to`.
 
+- `POST`/`PATCH` `/financial-titles` com `costCenterId`/`financialCategoryId` referenciando centro de custo
+  ou classificação financeira inexistente, de outra organização ou inativa → `400 FINANCIAL_TITLE_INVALID`
+  `invalid_cost_center_reference` / `invalid_financial_category_reference` (lista fechada, B-LEG-M12-08; o
+  `category` texto livre continua aceito como fallback/snapshot).
+
 **Invariantes de mutação de título (`financial_title_mutation@2026-10-21.b-san3-20`, apenso a `@2026-08-20.b-o6r-02-f6`):**
 
 - `PATCH /financial-titles/:id` é CAS tenant-scoped. Se `amount < paidAmount`, retorna `422`
@@ -1404,7 +1409,25 @@ O backend recompõe o acesso em toda requisição: categoria + complementos + `a
 Negação vence todas as demais fontes. Alterar ou revogar grava auditoria e encerra todas as sessões ativas do
 usuário-alvo na mesma transação da concessão; o usuário precisa entrar novamente para receber o conjunto novo.
 
-## 5. Nota de manutenção
+## 5. Permissões e contratos de cobrança/pagamento (B-LEG-M03-01)
+
+Versão canônica: `m03_access@2026-12-01.b-leg-m03-01`, em
+`src/modules/charging/m03-access.contract.ts`. Rotas internas aplicáveis exigem cumulativamente o módulo
+contratado, a permissão do ato e a permissão `screen:*`; ausência de qualquer uma responde 403
+`FORBIDDEN/permission_required`. A organização vem somente do ator autenticado.
+
+- Encargos: `charging:read|create` + `screen:impound_charges`; quitação:
+  `charging:settle` + `screen:impound_settlement`.
+- Cobrança on-line: leitura exige `impound_payments:read`; criação exige `charging:online_payment`; ambas também
+  exigem `screen:impound_online_payment`.
+- Catálogo de serviços e tarifas: poder CRUD correspondente + `screen:billing_catalog`.
+- O gestor de unidade ligado à autoridade pode ler, projetar e lançar encargos, mas não quitar, estornar,
+  cancelar ou gerar cobrança on-line.
+- Os fluxos legados `013`, `015`, `017`–`023`, `025` e `034` têm família de erro e escopo de idempotência
+  congelados no contrato. `implementation: planned` não publica rota nem antecipa os blocos financeiros seguintes.
+- O portal público não recebe papel ou token do ERP; permanece em BFF/sessão opaca e allowlist próprios.
+
+## 6. Nota de manutenção
 
 Contratos versionados por **data/bloco** quando relevante
 (ex.: `mobile_evidence_file_upload@2026-06-18.b108`). Em divergência, **vale o código** em

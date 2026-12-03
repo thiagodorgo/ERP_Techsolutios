@@ -82,6 +82,8 @@ export const READ_CORE_PREFIXES: readonly string[] = [
 export const ROUTE_MODULE_PREFIXES: Readonly<Record<string, readonly string[]>> = {
   "work-orders": ["work_orders"],
   "financial-accounts": ["finance"],
+  "cost-centers": ["finance"],
+  "financial-categories": ["finance"],
   "financial-titles": ["finance"],
   "financial-entries": ["finance"],
   "financial-periods": ["finance"],

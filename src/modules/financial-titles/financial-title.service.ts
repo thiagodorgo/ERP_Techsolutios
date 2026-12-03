@@ -1,5 +1,6 @@
 import { env } from "../../config/env.js";
 import { getMemoryFinancialAccountRepositoryForTests } from "../financial-accounts/financial-account.service.js";
+import { getMemoryCostCenterRepositoryForTests, getMemoryFinancialCategoryRepositoryForTests } from "../registry/financial-classifications/index.js";
 import {
   createDefaultFinancialUnitOfWork,
   type FinancialUowContext,
@@ -10,6 +11,8 @@ import {
   InMemoryFinancialTitleRepository,
   amountBelowPaidError,
   invalidAccountReferenceError,
+  invalidCostCenterReferenceError,
+  invalidFinancialCategoryReferenceError,
   invalidParentTitleReferenceError,
   overpaymentError,
   periodClosedError,
@@ -65,6 +68,13 @@ type RawRecord = Record<string, unknown>;
 // consulta o repositório de Contas (surrogate da FK). Retorna true se existir uma conta do tenant.
 export type AccountResolver = (tenantId: string, accountId: string) => Promise<boolean>;
 
+// B-LEG-M12-08 — valida a referência de classificação (lista fechada): o centro de custo tem de ser
+// ativo do tenant; a categoria, ativa e visível (global OU do tenant).
+export type FinancialClassificationResolver = {
+  costCenter: (tenantId: string, costCenterId: string) => Promise<boolean>;
+  financialCategory: (tenantId: string, financialCategoryId: string) => Promise<boolean>;
+};
+
 export class FinancialTitleService {
   constructor(
     private readonly repository: FinancialTitleRepository,
@@ -73,6 +83,7 @@ export class FinancialTitleService {
     // B-SAN3-02 (D3) — porta de Unit of Work: o createForWorkOrder legado DELEGA à variante da unidade numa
     // unidade própria (uma receita só). Default = o resolver por env, como o FinancialEntryService.
     private readonly resolveUow: FinancialUowResolver = createDefaultFinancialUnitOfWork,
+    private readonly classificationResolver: FinancialClassificationResolver = permissiveClassificationResolver,
   ) {}
 
   async list(actor: FinancialTitleActorContext, query: RawRecord): Promise<ListFinancialTitleResult> {
@@ -82,6 +93,8 @@ export class FinancialTitleService {
       direction: parseFilterToken(query.direction),
       status: parseFilterToken(query.status),
       partyType: parseFilterToken(query.party_type ?? query.partyType),
+      costCenterId: parseFilterToken(query.cost_center_id ?? query.costCenterId),
+      financialCategoryId: parseFilterToken(query.financial_category_id ?? query.financialCategoryId),
       overdue: readOptionalBoolean(query.overdue, "overdue"),
       dueFrom: parseOptionalFilterDate(query.from ?? query.dueFrom),
       dueTo: parseOptionalFilterDate(query.to ?? query.dueTo),
@@ -100,6 +113,15 @@ export class FinancialTitleService {
       throw invalidAccountReferenceError();
     }
 
+    const costCenterId = parseOptionalUuid(body.cost_center_id ?? body.costCenterId, "costCenterId");
+    if (costCenterId !== undefined && !(await this.classificationResolver.costCenter(actor.tenantId, costCenterId))) {
+      throw invalidCostCenterReferenceError();
+    }
+    const financialCategoryId = parseOptionalUuid(body.financial_category_id ?? body.financialCategoryId, "financialCategoryId");
+    if (financialCategoryId !== undefined && !(await this.classificationResolver.financialCategory(actor.tenantId, financialCategoryId))) {
+      throw invalidFinancialCategoryReferenceError();
+    }
+
     // CHOKEPOINT — toda escrita atravessa ANTES de gravar (competência fechada → 422 period_closed).
     await this.assertPeriodOpen(actor.tenantId, competencia);
 
@@ -111,6 +133,8 @@ export class FinancialTitleService {
       partyName: parsePartyName(body.party_name ?? body.partyName),
       document: parseOptionalDocument(body.document),
       category: parseOptionalCategory(body.category),
+      costCenterId,
+      financialCategoryId,
       description: parseOptionalDescription(body.description),
       amount: parseAmount(body.amount),
       currency: parseCurrency(body.currency),
@@ -273,6 +297,14 @@ export class FinancialTitleService {
     if (accountId !== undefined && !(await this.accountResolver(actor.tenantId, accountId))) {
       throw invalidAccountReferenceError();
     }
+    const costCenterId = parseOptionalUuid(body.cost_center_id ?? body.costCenterId, "costCenterId");
+    if (costCenterId !== undefined && !(await this.classificationResolver.costCenter(actor.tenantId, costCenterId))) {
+      throw invalidCostCenterReferenceError();
+    }
+    const financialCategoryId = parseOptionalUuid(body.financial_category_id ?? body.financialCategoryId, "financialCategoryId");
+    if (financialCategoryId !== undefined && !(await this.classificationResolver.financialCategory(actor.tenantId, financialCategoryId))) {
+      throw invalidFinancialCategoryReferenceError();
+    }
     // B-SAN3-12a (§4.3, corolário do "Só cheque do valor exato") — com cheque pendente vinculado, o valor do título
     // não muda: o cheque foi vinculado pelo saldo exato, e mudar o valor faria dele complemento (ou sobra).
     // FAST-FAIL pelo pool (precedência pública; nenhuma transação abre). A corrida com o vínculo é fechada pelo re-check
@@ -290,6 +322,8 @@ export class FinancialTitleService {
       partyName: body.party_name === undefined && body.partyName === undefined ? undefined : parsePartyName(body.party_name ?? body.partyName),
       document: parseOptionalDocument(body.document),
       category: parseOptionalCategory(body.category),
+      costCenterId,
+      financialCategoryId,
       description: parseOptionalDescription(body.description),
       amount,
       dueDate: rawDueDate === undefined ? undefined : parseDueDate(rawDueDate),
@@ -464,13 +498,33 @@ const memoryTitleRepository = new InMemoryFinancialTitleRepository();
 const memoryPeriodCloseRepository = new InMemoryFinancialPeriodCloseRepository();
 let defaultServicePromise: Promise<FinancialTitleService> | undefined;
 
+// Default PERMISSIVO: os caminhos diretos (tests -db) que montam o serviço manualmente não validam
+// classificação; o FK (Prisma) é a autoridade de existência e a lista fechada ativa é do produto.
+const permissiveClassificationResolver: FinancialClassificationResolver = {
+  costCenter: async () => true,
+  financialCategory: async () => true,
+};
+
 // Resolver InMemory: a FK composta ao Conta financeira é validada consultando o repositório InMemory de
 // Contas (mesmo singleton usado pelo módulo Ω4-1). Existe row do tenant ⇒ FK satisfeita (independe de is_active).
 const memoryAccountResolver: AccountResolver = async (tenantId, accountId) =>
   (await getMemoryFinancialAccountRepositoryForTests().findById(tenantId, accountId)) !== undefined;
 
+// Resolver InMemory de classificação: lista fechada = centro de custo ATIVO do tenant e categoria ATIVA
+// visível (global OU do tenant).
+const memoryClassificationResolver: FinancialClassificationResolver = {
+  costCenter: async (tenantId, costCenterId) => {
+    const item = await getMemoryCostCenterRepositoryForTests().findById(tenantId, costCenterId);
+    return item !== undefined && item.isActive;
+  },
+  financialCategory: async (tenantId, financialCategoryId) => {
+    const item = await getMemoryFinancialCategoryRepositoryForTests().findVisibleById(tenantId, financialCategoryId);
+    return item !== undefined && item.isActive;
+  },
+};
+
 export function createMemoryFinancialTitleService(): FinancialTitleService {
-  return new FinancialTitleService(memoryTitleRepository, memoryPeriodCloseRepository, memoryAccountResolver);
+  return new FinancialTitleService(memoryTitleRepository, memoryPeriodCloseRepository, memoryAccountResolver, createDefaultFinancialUnitOfWork, memoryClassificationResolver);
 }
 
 export function getMemoryFinancialTitleRepositoryForTests(): InMemoryFinancialTitleRepository {
@@ -504,5 +558,24 @@ async function createPrismaFinancialTitleService(): Promise<FinancialTitleServic
     createPrismaFinancialPeriodCloseRepository(),
   ]);
   // No Prisma a FK composta é a autoridade da referência de conta (P2003 → 400); o resolver não pré-checa.
-  return new FinancialTitleService(repository, periodCloseRepository, async () => true);
+  // A classificação é validada CONTRA O BANCO (lista fechada): centro de custo ativo do tenant e categoria
+  // ativa visível (global OU do tenant). A FK é o backstop de existência; aqui checa-se o estado ativo.
+  const { createPrismaCostCenterRepository, createPrismaFinancialCategoryRepository } = await import(
+    "../registry/financial-classifications/index.js"
+  );
+  const [costCenters, categories] = await Promise.all([
+    createPrismaCostCenterRepository(),
+    createPrismaFinancialCategoryRepository(),
+  ]);
+  const classificationResolver: FinancialClassificationResolver = {
+    costCenter: async (tenantId, costCenterId) => {
+      const item = await costCenters.findById(tenantId, costCenterId);
+      return item !== undefined && item.isActive;
+    },
+    financialCategory: async (tenantId, financialCategoryId) => {
+      const item = await categories.findVisibleById(tenantId, financialCategoryId);
+      return item !== undefined && item.isActive;
+    },
+  };
+  return new FinancialTitleService(repository, periodCloseRepository, async () => true, createDefaultFinancialUnitOfWork, classificationResolver);
 }
