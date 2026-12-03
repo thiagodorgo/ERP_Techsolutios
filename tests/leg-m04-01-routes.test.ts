@@ -52,6 +52,181 @@ test("POST com party + party_id juntos → 400 party_conflict", async () => {
   });
 });
 
+test("A02-PATCH-vincula-pessoa-sem-criar-outro-titulo: cliente e fornecedor ficam vinculados", async () => {
+  await withApi(async ({ baseUrl, seed }) => {
+    const headers = authHeaders(seed.tenantA, seed.adminA, "tenant_admin");
+    for (const scenario of [
+      { direction: "receivable", partyType: "customer", name: "Cliente do PATCH", document: "11122233344" },
+      { direction: "payable", partyType: "supplier", name: "Fornecedor do PATCH", document: "44555666777" },
+    ] as const) {
+      const created = await requestJson(baseUrl, "/api/v1/financial-titles", {
+        method: "POST",
+        headers,
+        body: {
+          direction: scenario.direction,
+          party_type: scenario.partyType,
+          party_name: "Pessoa Original",
+          amount: 100,
+          due_date: "2026-08-10",
+          issue_date: "2026-07-10",
+        },
+      });
+      assert.equal(created.status, 201);
+      const titleId = created.body.data.id as string;
+
+      const patched = await requestJson(baseUrl, `/api/v1/financial-titles/${titleId}`, {
+        method: "PATCH",
+        headers,
+        body: { party: { name: scenario.name, document: scenario.document } },
+      });
+
+      assert.equal(patched.status, 200);
+      assert.equal(patched.body.data.id, titleId);
+      assert.equal(patched.body.data.partyName, scenario.name);
+      assert.equal(typeof patched.body.data.partyId, "string");
+      assert.equal(patched.body.party.id, patched.body.data.partyId);
+      assert.equal(patched.body.party.created, true);
+    }
+
+    const listed = await requestJson(baseUrl, "/api/v1/financial-titles", { headers });
+    assert.equal(listed.status, 200);
+    assert.equal(listed.body.pagination.total, 2);
+  });
+});
+
+test("A02-PATCH-party-invalido e conflito falham fechados sem alterar o título", async () => {
+  await withApi(async ({ baseUrl, seed }) => {
+    const headers = authHeaders(seed.tenantA, seed.adminA, "tenant_admin");
+    const created = await requestJson(baseUrl, "/api/v1/financial-titles", {
+      method: "POST",
+      headers,
+      body: {
+        direction: "receivable",
+        party_type: "customer",
+        party_name: "Pessoa Original",
+        amount: 100,
+        due_date: "2026-08-10",
+        issue_date: "2026-07-10",
+      },
+    });
+    const titleId = created.body.data.id as string;
+
+    const invalid = await requestJson(baseUrl, `/api/v1/financial-titles/${titleId}`, {
+      method: "PATCH",
+      headers,
+      body: { party: "inválido" },
+    });
+    assert.equal(invalid.status, 400);
+    assert.equal(invalid.body.error.reason, "invalid_party");
+
+    const conflict = await requestJson(baseUrl, `/api/v1/financial-titles/${titleId}`, {
+      method: "PATCH",
+      headers,
+      body: { party_id: "00000000-0000-4000-8000-000000000001", party: { name: "Pessoa Nova" } },
+    });
+    assert.equal(conflict.status, 400);
+    assert.equal(conflict.body.error.reason, "party_conflict");
+
+    const after = await requestJson(baseUrl, `/api/v1/financial-titles/${titleId}`, { headers });
+    assert.equal(after.body.data.partyName, "Pessoa Original");
+    assert.equal(after.body.data.partyId, null);
+  });
+});
+
+test("A02-PATCH-rollback-pessoa-e-titulo: amount_below_paid não deixa cliente órfão", async () => {
+  await withApi(async ({ baseUrl, seed }) => {
+    const headers = authHeaders(seed.tenantA, seed.adminA, "tenant_admin");
+    const account = await requestJson(baseUrl, "/api/v1/financial-accounts", {
+      method: "POST",
+      headers,
+      body: { name: "Caixa Rollback", kind: "cash" },
+    });
+    const created = await requestJson(baseUrl, "/api/v1/financial-titles", {
+      method: "POST",
+      headers,
+      body: { direction: "receivable", party_type: "customer", party_name: "Original", amount: 100, due_date: "2026-08-10" },
+    });
+    const titleId = created.body.data.id as string;
+    const paid = await requestJson(baseUrl, `/api/v1/financial-titles/${titleId}/pay`, {
+      method: "POST",
+      headers,
+      body: { account_id: account.body.data.id, amount: 80, payment_method: "pix" },
+    });
+    assert.equal(paid.status, 201);
+
+    const rejected = await requestJson(baseUrl, `/api/v1/financial-titles/${titleId}`, {
+      method: "PATCH",
+      headers,
+      body: { amount: 50, party: { name: "Cliente Transitório", document: "99888777666" } },
+    });
+    assert.equal(rejected.status, 422);
+    assert.equal(rejected.body.error.reason, "amount_below_paid");
+
+    const after = await requestJson(baseUrl, `/api/v1/financial-titles/${titleId}`, { headers });
+    assert.equal(after.body.data.amount, 100);
+    assert.equal(after.body.data.partyName, "Original");
+    assert.equal(after.body.data.partyId, null);
+
+    const accepted = await requestJson(baseUrl, `/api/v1/financial-titles/${titleId}`, {
+      method: "PATCH",
+      headers,
+      body: { party: { name: "Cliente Transitório", document: "99888777666" } },
+    });
+    assert.equal(accepted.status, 200);
+    assert.equal(accepted.body.party.created, true);
+  });
+});
+
+test("A02-PATCH referência explícita é tenant-scoped e usa o snapshot da pessoa", async () => {
+  await withApi(async ({ baseUrl, seed }) => {
+    const headersA = authHeaders(seed.tenantA, seed.adminA, "tenant_admin");
+    const headersB = authHeaders(seed.tenantB, seed.adminB, "tenant_admin");
+    const local = await requestJson(baseUrl, "/api/v1/customers", { method: "POST", headers: headersA, body: { name: "Cliente Local" } });
+    const foreign = await requestJson(baseUrl, "/api/v1/customers", { method: "POST", headers: headersB, body: { name: "Cliente de Outra Organização" } });
+    const created = await requestJson(baseUrl, "/api/v1/financial-titles", {
+      method: "POST",
+      headers: headersA,
+      body: { direction: "receivable", party_type: "customer", party_name: "Original", amount: 100, due_date: "2026-08-10" },
+    });
+    const titleId = created.body.data.id as string;
+
+    const rejected = await requestJson(baseUrl, `/api/v1/financial-titles/${titleId}`, {
+      method: "PATCH",
+      headers: headersA,
+      body: { party_id: foreign.body.data.id },
+    });
+    assert.equal(rejected.status, 400);
+    assert.equal(rejected.body.error.reason, "invalid_party_reference");
+
+    const accepted = await requestJson(baseUrl, `/api/v1/financial-titles/${titleId}`, {
+      method: "PATCH",
+      headers: headersA,
+      body: { party_id: local.body.data.id },
+    });
+    assert.equal(accepted.status, 200);
+    assert.equal(accepted.body.data.partyId, local.body.data.id);
+    assert.equal(accepted.body.data.partyName, "Cliente Local");
+  });
+});
+
+test("A02-PATCH cadastro rápido exige read+create do módulo alvo", async () => {
+  await withApi(async ({ baseUrl, seed }) => {
+    const adminHeaders = authHeaders(seed.tenantA, seed.adminA, "tenant_admin");
+    const created = await requestJson(baseUrl, "/api/v1/financial-titles", {
+      method: "POST",
+      headers: adminHeaders,
+      body: { direction: "receivable", party_type: "customer", party_name: "Original", amount: 100, due_date: "2026-08-10" },
+    });
+    const rejected = await requestJson(baseUrl, `/api/v1/financial-titles/${created.body.data.id}`, {
+      method: "PATCH",
+      headers: authHeaders(seed.tenantA, seed.financeA, "finance"),
+      body: { party: { name: "Sem Permissão" } },
+    });
+    assert.equal(rejected.status, 403);
+    assert.equal(rejected.body.error.reason, "permission_required");
+  });
+});
+
 test("T-14 · fornecedor ambíguo (documento casa >1) → 409 ambiguous_party, não funde", async () => {
   await withApi(async ({ baseUrl, seed }) => {
     const headers = authHeaders(seed.tenantA, seed.adminA, "tenant_admin");

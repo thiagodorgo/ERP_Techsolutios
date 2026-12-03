@@ -368,9 +368,48 @@ export class FinancialTitleService {
   }
 
   async update(actor: FinancialTitleActorContext, financialTitleId: string, body: RawRecord): Promise<FinancialTitle> {
+    return (await this.updateInternal(actor, financialTitleId, body)).title;
+  }
+
+  async updateWithParty(
+    actor: FinancialTitleActorContext,
+    financialTitleId: string,
+    body: RawRecord,
+  ): Promise<{ title: FinancialTitle; party: PartyBridgeResult }> {
+    const result = await this.updateInternal(actor, financialTitleId, body);
+    if (!result.party) {
+      throw new FinancialTitleError(400, "FINANCIAL_TITLE_INVALID", "invalid_party", "party is required for quick registration.");
+    }
+    return { title: result.title, party: result.party };
+  }
+
+  private async updateInternal(
+    actor: FinancialTitleActorContext,
+    financialTitleId: string,
+    body: RawRecord,
+  ): Promise<{ title: FinancialTitle; party?: PartyBridgeResult }> {
     // PATCH em título deletado/inexistente/cross-tenant → 404 (o current serve o chokepoint e o 404).
     const current = await this.getWritable(actor, financialTitleId);
     await this.assertPeriodOpen(actor.tenantId, current.competencia);
+
+    const hasQuickParty = body.party !== undefined && body.party !== null;
+    const rawPartyId = body.party_id ?? body.partyId;
+    if (hasQuickParty && rawPartyId !== undefined) throw partyConflictError();
+    const explicitPartyId = hasQuickParty ? undefined : parseOptionalUuid(rawPartyId, "partyId");
+    let quickPartyPayload: ReturnType<typeof parseQuickPartyPayload> | undefined;
+    if (hasQuickParty) {
+      if (current.partyType !== "customer" && current.partyType !== "supplier") throw invalidQuickPartyTypeError();
+      const requiredPermissions = current.partyType === "customer"
+        ? (["customers:read", "customers:create"] as const)
+        : (["suppliers:read", "suppliers:create"] as const);
+      for (const requiredPermission of requiredPermissions) {
+        if (!actor.permissions.includes(requiredPermission)) throw quickPartyPermissionError(requiredPermission);
+      }
+      quickPartyPayload = parseQuickPartyPayload(body.party);
+    }
+    if (explicitPartyId !== undefined && current.partyType !== "customer" && current.partyType !== "supplier") {
+      throw invalidPartyReferenceError();
+    }
 
     const rawDueDate = body.due_date ?? body.dueDate;
     const rawAmount = body.amount;
@@ -425,10 +464,35 @@ export class FinancialTitleService {
       if (amount !== undefined && amount !== locked.amount) {
         await assertNoPendingCheque(ctx.cheques, actor.tenantId, locked.id);
       }
-      const result = await ctx.titles.update(input);
+      const bridge = new RepoPartyBridge(ctx.customers, ctx.suppliers);
+      let party: PartyBridgeResult | undefined;
+      if (quickPartyPayload) {
+        party = await bridge.resolveOrCreate(
+          actor.tenantId,
+          locked.partyType as "customer" | "supplier",
+          quickPartyPayload,
+          actor.userId,
+        );
+      } else if (explicitPartyId !== undefined) {
+        const entity = locked.partyType === "customer"
+          ? await ctx.customers.findById(actor.tenantId, explicitPartyId)
+          : await ctx.suppliers.findById(actor.tenantId, explicitPartyId);
+        if (!entity) throw invalidPartyReferenceError();
+        party = {
+          type: locked.partyType as "customer" | "supplier",
+          id: entity.id,
+          name: entity.name,
+          document: entity.document,
+          created: false,
+        };
+      }
+      const result = await ctx.titles.update({
+        ...input,
+        ...(party ? { partyId: party.id, partyName: party.name } : {}),
+      });
       if (result.outcome === "not_found") throw titleNotFoundError();
       if (result.outcome === "amount_below_paid") throw amountBelowPaidError();
-      return result.title;
+      return { title: result.title, ...(party ? { party } : {}) };
     });
   }
 

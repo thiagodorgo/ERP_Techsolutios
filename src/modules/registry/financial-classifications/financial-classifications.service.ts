@@ -192,6 +192,73 @@ export async function createDefaultFinancialClassificationService(): Promise<Fin
   return defaultServicePromise;
 }
 
+export async function provisionDefaultCostCenterForTenant(tenantId: string, actorUserId?: string): Promise<CostCenter> {
+  return (await createDefaultFinancialClassificationService()).provisionDefaultCostCenter(tenantId, actorUserId);
+}
+
+export type DefaultCostCenterTenantPage = {
+  readonly tenantIds: readonly string[];
+  readonly nextCursor?: string;
+};
+
+export type DefaultCostCenterTenantSource = {
+  listTenantIds(input: { readonly afterTenantId?: string; readonly limit: number }): Promise<DefaultCostCenterTenantPage>;
+};
+
+export type DefaultCostCenterReconciliationResult = {
+  readonly scanned: number;
+  readonly provisioned: number;
+  readonly failed: number;
+  readonly failedTenantIds: readonly string[];
+  readonly lastCursor?: string;
+};
+
+// Reconciliação operacional para organizações anteriores ao B-LEG-M04-01. É paginada e retomável:
+// repetir desde o início ou a partir de `afterTenantId` é seguro porque `systemKey` torna o provisionamento
+// idempotente. Falha de uma organização não oculta as demais e volta nominalmente no resultado.
+export async function reconcileDefaultCostCenters(
+  source: DefaultCostCenterTenantSource,
+  input: {
+    readonly afterTenantId?: string;
+    readonly pageSize?: number;
+    readonly actorUserId?: string;
+    readonly provision?: (tenantId: string, actorUserId?: string) => Promise<CostCenter>;
+  } = {},
+): Promise<DefaultCostCenterReconciliationResult> {
+  const pageSize = input.pageSize ?? 100;
+  if (!Number.isInteger(pageSize) || pageSize < 1 || pageSize > 500) {
+    throw new Error("pageSize must be an integer between 1 and 500");
+  }
+  const provision = input.provision ?? provisionDefaultCostCenterForTenant;
+  let cursor = input.afterTenantId;
+  let scanned = 0;
+  let provisioned = 0;
+  const failedTenantIds: string[] = [];
+
+  for (;;) {
+    const page = await source.listTenantIds({ afterTenantId: cursor, limit: pageSize });
+    for (const tenantId of page.tenantIds) {
+      scanned += 1;
+      try {
+        await provision(tenantId, input.actorUserId);
+        provisioned += 1;
+      } catch {
+        failedTenantIds.push(tenantId);
+      }
+    }
+    if (!page.nextCursor || page.tenantIds.length === 0) break;
+    cursor = page.nextCursor;
+  }
+
+  return {
+    scanned,
+    provisioned,
+    failed: failedTenantIds.length,
+    failedTenantIds,
+    ...(cursor === undefined ? {} : { lastCursor: cursor }),
+  };
+}
+
 export function resetFinancialClassificationRuntimeForTests(): void {
   memoryCostCenters.reset();
   memoryCategories.reset();

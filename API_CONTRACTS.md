@@ -1117,6 +1117,8 @@ Erros saem no envelope de sempre `{ error: { code, reason, message } }`; os que 
   organização ou cujo tipo não casa com o declarado → `400 FINANCIAL_TITLE_INVALID` `invalid_party_reference`;
   mais de um fornecedor com o mesmo documento no reuso determinístico → `409 FINANCIAL_TITLE_CONFLICT`
   `ambiguous_party` (não funde; aguarda a mesclagem do módulo de pessoas).
+  Em `PATCH /financial-titles/:id`, o título preserva o mesmo `id`, a resposta mantém `data` e acrescenta
+  `party` no mesmo formato do POST; criação/reuso da pessoa e atualização do vínculo commitam na mesma UoW.
 
 **Invariantes de mutação de título (`financial_title_mutation@2026-10-21.b-san3-20`, apenso a `@2026-08-20.b-o6r-02-f6`):**
 

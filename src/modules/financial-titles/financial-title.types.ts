@@ -143,6 +143,7 @@ export type CreateFinancialTitleForSourceInput = {
 export type UpdateFinancialTitleInput = {
   readonly tenantId: string;
   readonly financialTitleId: string;
+  readonly partyId?: string;
   readonly partyName?: string;
   readonly document?: string;
   readonly category?: string;

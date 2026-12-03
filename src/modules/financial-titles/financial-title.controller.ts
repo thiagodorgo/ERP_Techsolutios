@@ -49,6 +49,15 @@ export class FinancialTitleController {
   async update(request: Request) {
     const [service, actor] = await this.resolveServiceWithActor(request);
     const body = (request.body ?? {}) as Record<string, unknown>;
+    if (body.party !== undefined && body.party !== null) {
+      const { title, party } = await service.updateWithParty(actor, readRouteParam(request.params.financialTitleId), body);
+      await this.auditTitle(request, "financial_title.updated", title);
+      if (party.created) {
+        const resourceType = party.type === "customer" ? "customer" : "supplier";
+        await this.auditResource(request, `${resourceType}.created`, resourceType, party.id, { party_type: party.type });
+      }
+      return { body: { data: toFinancialTitleDto(title), party: toPartyBridgeDto(party) } };
+    }
     const item = await service.update(actor, readRouteParam(request.params.financialTitleId), body);
     await this.auditTitle(request, "financial_title.updated", item);
     return { data: toFinancialTitleDto(item) };
