@@ -88,6 +88,7 @@ import { createWorkOrderRouter } from "./modules/work-orders/index.js";
 import { createLegacyArchiveRouter } from "./modules/legacy-archive/index.js";
 import { createFaqRouter } from "./modules/support/faq/index.js";
 import { createReferenceDocumentRouter } from "./modules/support/documents/index.js";
+import { createReportRouter } from "./modules/reports/index.js";
 import type { LegacyArchiveServiceResolver } from "./modules/legacy-archive/legacy-archive.controller.js";
 import { createLegacyImportIssuesRouter } from "./modules/legacy-import/index.js";
 import type { LegacyImportIssuesServiceResolver } from "./modules/legacy-import/legacy-import-issues.controller.js";
@@ -183,6 +184,7 @@ export function createApp(service: ICoreSaasService, options: CreateAppOptions =
   // B-LEG-M14-03 — leitor tenant-scoped do arquivo do sistema antigo. O prefixo é NÚCLEO, mas
   // módulo+tela continuam obrigatórios no router; identidades de plataforma são recusadas no serviço.
   app.use("/api/v1", attachAuthenticatedActor(), createLegacyArchiveRouter(options.resolveLegacyArchiveService));
+  app.use("/api/v1", attachAuthenticatedActor(), createReportRouter());
   app.use("/api/v1", attachAuthenticatedActor(), createLegacyImportIssuesRouter(options.resolveLegacyImportIssuesService));
   app.use("/api/v1", attachAuthenticatedActor(), createDashboardRouter());
   app.use("/api/v1", attachAuthenticatedActor(), createCustomerRouter());
