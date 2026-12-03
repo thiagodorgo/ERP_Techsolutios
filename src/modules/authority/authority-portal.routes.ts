@@ -12,6 +12,9 @@ import {
   type AuthorityReleaseApprovalServiceResolver,
 } from "./authority-release-approval.controller.js";
 import { createDefaultAuthorityReleaseApprovalService } from "./authority-release-approval.runtime.js";
+import { sendVerifiedFile } from "../evidence/serve-verified-file.js";
+import { AuthorityRepairPhotoController, type AuthorityRepairPhotoServiceResolver } from "./authority-repair-photo.controller.js";
+import { createDefaultAuthorityRepairPhotoService } from "./authority-repair-photo.runtime.js";
 
 // Ω5P PR-18a/b/19 — router do authority-portal, montado em /portal/v1/authority pelo portal-app (aditivo; o
 // ownerRouter segue intacto). NUNCA sob /api/v1, NUNCA com attachAuthenticatedActor. Rotas: PoW + login (18a) +
@@ -21,10 +24,12 @@ export function createAuthorityPortalRouter(
   resolveService: AuthorityPortalServiceResolver = createDefaultAuthorityPortalService,
   resolveRemovalService: AuthorityRemovalServiceResolver = createDefaultAuthorityRemovalService,
   resolveApprovalService: AuthorityReleaseApprovalServiceResolver = createDefaultAuthorityReleaseApprovalService,
+  resolveRepairPhotoService: AuthorityRepairPhotoServiceResolver = createDefaultAuthorityRepairPhotoService,
 ): Router {
   const router = Router();
   const controller = new AuthorityPortalController(resolveService, resolveRemovalService);
   const approvalController = new AuthorityReleaseApprovalController(resolveApprovalService);
+  const repairPhotoController = new AuthorityRepairPhotoController(resolveRepairPhotoService);
 
   // B-LEG-M14-03 — recusa uniforme ANTES de qualquer consulta ao arquivo. O portal nunca compartilha
   // o leitor tenant do ERP; este caminho existe apenas para tornar a negativa contratual explícita.
@@ -35,6 +40,18 @@ export function createAuthorityPortalRouter(
   router.post(
     "/challenge",
     handle((request) => controller.challenge(request)),
+  );
+  router.get(
+    "/presentations/:processId/:presentationId/repair-photos",
+    handle((request) => repairPhotoController.list(request)),
+  );
+  router.post(
+    "/presentations/:processId/:presentationId/repair-photos",
+    handle((request) => repairPhotoController.upload(request)),
+  );
+  router.get(
+    "/presentations/:processId/:presentationId/repair-photos/:opaqueRef",
+    handle((request) => repairPhotoController.download(request)),
   );
   router.post(
     "/login",
@@ -60,11 +77,16 @@ export function createAuthorityPortalRouter(
 }
 
 function handle(
-  fn: (request: Request) => Promise<{ status: number; body: unknown }>,
+  fn: (request: Request) => Promise<{ status: number; body?: unknown; file?: { readonly body: Buffer | NodeJS.ReadableStream; readonly fileName: string; readonly sizeBytes?: number } }>,
 ): (request: Request, response: Response) => void {
   return (request, response) => {
     fn(request)
       .then((result) => {
+        if (result.file) {
+          response.status(result.status);
+          void sendVerifiedFile(response, result.file);
+          return;
+        }
         response.status(result.status).json(result.body);
       })
       .catch(() => {

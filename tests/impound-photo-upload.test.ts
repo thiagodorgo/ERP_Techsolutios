@@ -165,9 +165,9 @@ test("etapa/posição: combinação inválida é recusada e foto de DOCUMENTS n�
 test("download autenticado respeita organização e devolve os mesmos bytes", async () => {
   const { service, currentActor, process } = await setup();
   const photo = await service.addInspectionPhoto(currentActor, process.id, {
-    stage: "REPAIRS",
-    position: "PHOTO_01",
-    file: uploadFile(JPEG_BYTES, "reparo.jpg", "image/jpeg"),
+    stage: "ENTRY",
+    position: "FRONT",
+    file: uploadFile(JPEG_BYTES, "entrada.jpg", "image/jpeg"),
   });
   const ownDownload = await service.getInspectionPhotoDownload(currentActor, process.id, photo.id);
   const downloaded = Buffer.isBuffer(ownDownload.body) ? ownDownload.body : await streamToBuffer(ownDownload.body);

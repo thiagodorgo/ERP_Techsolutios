@@ -112,6 +112,13 @@ export class ImpoundService {
     private readonly occupancy?: OccupancyService,
     private readonly accessScopes?: UserAccessScopeReader,
     private readonly financialInstitutionResolver?: FinancialInstitutionResolver,
+    private readonly repairPresentations?: {
+      findById(tenantId: string, processId: string, presentationId: string): Promise<{
+        readonly releaseId: string;
+        readonly presentedAt?: Date;
+        readonly voidedAt?: Date;
+      } | undefined>;
+    },
   ) {}
 
   // B-LEG-M12-07 — resolve a financeira (id → nome) dentro do tenant. A FK composta é o backstop DB; esta
@@ -623,6 +630,28 @@ export class ImpoundService {
     }
     const stage = parsePhotoStage(upload.stage);
     const position = parsePhotoPosition(stage, upload.position);
+    let repairPresentation: { readonly id: string; readonly releaseId: string } | undefined;
+    if (stage === "REPAIRS") {
+      const presentationId = upload.presentationId
+        ? parseRequiredUuid(upload.presentationId, "presentationId")
+        : undefined;
+      if (!presentationId) {
+        throw new ImpoundError(400, "IMPOUND_REPAIR_PRESENTATION_REQUIRED", "repair_presentation_required", "Repair photos require a presentation obligation.");
+      }
+      if (!this.repairPresentations) {
+        throw new ImpoundError(503, "IMPOUND_REPAIR_PRESENTATION_UNAVAILABLE", "repair_presentation_unavailable", "Repair presentation validation is unavailable.");
+      }
+      const linked = await this.repairPresentations.findById(actor.tenantId, process.id, presentationId);
+      if (!linked) {
+        throw new ImpoundError(404, "IMPOUND_REPAIR_PRESENTATION_NOT_FOUND", "repair_presentation_not_found", "Repair presentation was not found.");
+      }
+      if (linked.presentedAt || linked.voidedAt) {
+        throw new ImpoundError(409, "IMPOUND_REPAIR_PRESENTATION_CLOSED", "repair_presentation_closed", "Repair photos can only be added to an open presentation obligation.");
+      }
+      repairPresentation = { id: presentationId, releaseId: linked.releaseId };
+    } else if (upload.presentationId) {
+      throw new ImpoundError(400, "IMPOUND_REPAIR_PRESENTATION_INVALID", "presentation_not_allowed", "presentationId is only allowed for repair photos.");
+    }
     const verification = await verifyUploadContent({
       via: "V7",
       buffer: upload.file.buffer,
@@ -652,6 +681,8 @@ export class ImpoundService {
         inspectionId: inspection.id,
         stage,
         position,
+        presentationId: repairPresentation?.id,
+        releaseId: repairPresentation?.releaseId,
         fileUrl: stored.fileUrl,
         fileName: stored.fileName,
         contentType: stored.contentType,
@@ -667,6 +698,23 @@ export class ImpoundService {
       await deleteStoredAttachmentFile(stored.storageKey, stored.storageProvider);
       throw error;
     }
+  }
+
+  async listRepairPhotos(
+    actor: ImpoundActorContext,
+    processId: string,
+    presentationId: string,
+  ): Promise<readonly InspectionPhoto[]> {
+    const process = await this.get(actor, processId);
+    const inspection = await this.repository.findInspectionByProcess(actor.tenantId, process.id);
+    if (!inspection) {
+      throw new ImpoundError(404, "IMPOUND_INSPECTION_NOT_FOUND", "inspection_not_found", "Intake inspection was not found for this process.");
+    }
+    const parsedPresentationId = parseRequiredUuid(presentationId, "presentationId");
+    if (!this.repairPresentations || !await this.repairPresentations.findById(actor.tenantId, process.id, parsedPresentationId)) {
+      throw new ImpoundError(404, "IMPOUND_REPAIR_PRESENTATION_NOT_FOUND", "repair_presentation_not_found", "Repair presentation was not found.");
+    }
+    return this.repository.listRepairPhotos(actor.tenantId, inspection.id, parsedPresentationId);
   }
 
   async getInspectionPhotoDownload(
@@ -926,7 +974,12 @@ const memoryRepository = new InMemoryImpoundRepository(getMemoryYardRepositoryFo
 let defaultImpoundServicePromise: Promise<ImpoundService> | undefined;
 
 export function createMemoryImpoundService(occupancy?: OccupancyService): ImpoundService {
-  return new ImpoundService(memoryRepository, occupancy);
+  return new ImpoundService(memoryRepository, occupancy, undefined, undefined, {
+    findById: async (tenantId, processId, presentationId) => {
+      const { getMemoryPresentationRepositoryForTests } = await import("./impound.presentation.service.js");
+      return getMemoryPresentationRepositoryForTests().findById(tenantId, processId, presentationId);
+    },
+  });
 }
 
 export function getMemoryImpoundRepositoryForTests(): InMemoryImpoundRepository {
@@ -956,6 +1009,13 @@ async function createPrismaImpoundService(): Promise<ImpoundService> {
     await createPrismaImpoundRepository(),
     undefined,
     new RlsUserAccessScopeRepository(prisma),
+    undefined,
+    {
+      findById: async (tenantId, processId, presentationId) => {
+        const { createPrismaPresentationRepository } = await import("./impound.presentation-prisma.repository.js");
+        return (await createPrismaPresentationRepository()).findById(tenantId, processId, presentationId);
+      },
+    },
   );
 }
 

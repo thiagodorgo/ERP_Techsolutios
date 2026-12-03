@@ -120,3 +120,6 @@ export {
   resetMemoryAuthorityRemovalRepositoryForTests,
 } from "./authority-removal.repository.js";
 export { getMemoryAuthorityRemovalRepositoryForTests } from "./authority-removal.runtime.js";
+export { AuthorityRepairPhotoService, type AuthorityRepairPhotoDeps, type AuthorityRepairPhotoResult } from "./authority-repair-photo.service.js";
+export { createDefaultAuthorityRepairPhotoService, resetAuthorityRepairPhotoRuntimeForTests } from "./authority-repair-photo.runtime.js";
+export { AuthorityRepairPhotoController, type AuthorityRepairPhotoServiceResolver } from "./authority-repair-photo.controller.js";
