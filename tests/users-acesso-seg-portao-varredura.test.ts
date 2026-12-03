@@ -15,7 +15,8 @@ import { instalarRegistroDeCaminhos, percorrerApp, preencherParametros } from ".
 // prova o portão sem depender dos papéis vazios da emissão (A3/A4 têm teste próprio).
 // Esperado: 403 `password_change_required` em todas, salvo a lista FECHADA de R1-A05:
 //   - `GET /api/v1/health`, `/health/ready`, `/health/worker`; `POST /api/v1/auth/login`, `/auth/refresh`,
-//     `/auth/logout` (não leem access token);
+//     `/auth/logout`, `/auth/password-recovery/request`, `/auth/password-recovery/complete` e
+//     `/auth/invitations/accept` (não leem access token);
 //   - `POST /api/v1/auth/password`: tem de responder algo DIFERENTE de 403 `password_change_required`.
 // Mudar a lista exige emenda. Pisos: rotas ≥ 440 (a contagem da C2) e camadas de middleware com caminho ≥ o
 // número medido no head do conserto, para o teste não passar vazio.
@@ -32,6 +33,9 @@ const NAO_LEEM_ACCESS_TOKEN = new Set([
   "POST /api/v1/auth/login",
   "POST /api/v1/auth/refresh",
   "POST /api/v1/auth/logout",
+  "POST /api/v1/auth/password-recovery/request",
+  "POST /api/v1/auth/password-recovery/complete",
+  "POST /api/v1/auth/invitations/accept",
 ]);
 const ROTA_ACEITA = "POST /api/v1/auth/password";
 
@@ -150,3 +154,4 @@ test("A2/G1 — toda rota e toda camada com caminho recusam a sessão restrita, 
   assert.deepEqual(fora, [], `rotas/camadas que escapam do portão (${fora.length})`);
   t.diagnostic(`rotas=${percurso.rotas.length} mwComCaminho=${percurso.mwComCaminho.length} excecoes=${excecoesVistas.size} fora=${fora.length}`);
 });
+

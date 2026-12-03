@@ -10,7 +10,7 @@ import { instalarRegistroDeCaminhos, percorrerApp, preencherParametros } from ".
 // B-USERS-SEG-DESATIVADO — T9-mem: a varredura do T9-db, rápida, dentro do `npm test` (memória). A conferência da
 // sessão é trocada por um dublê que responde "inactive" (`mock.method(sessionLiveness, "check")`): o portão é o
 // ÚNICO lugar que a consulta, então TODA rota e TODA camada com caminho têm de responder 401 `session_inactive`,
-// salvo a lista FECHADA de 6 que não leem access token. `POST /api/v1/auth/password` NÃO é exceção.
+// salvo a lista FECHADA de 9 que não leem access token. `POST /api/v1/auth/password` NÃO é exceção.
 // Pisos: o universo medido na base do ramo (a0979f51, F0): 444 rotas e 73 camadas com caminho.
 // -----------------------------------------------------------------------------------------------
 
@@ -24,9 +24,12 @@ const NAO_LEEM_ACCESS_TOKEN = new Set([
   "POST /api/v1/auth/login",
   "POST /api/v1/auth/refresh",
   "POST /api/v1/auth/logout",
+  "POST /api/v1/auth/password-recovery/request",
+  "POST /api/v1/auth/password-recovery/complete",
+  "POST /api/v1/auth/invitations/accept",
 ]);
 
-test("T9-mem — com a conferência dizendo 'inactive', toda rota e camada com caminho → 401 session_inactive, salvo as 6", async (t) => {
+test("T9-mem — com a conferência dizendo 'inactive', toda rota e camada com caminho → 401 session_inactive, salvo as 9", async (t) => {
   process.env.LOG_LEVEL = "silent";
   process.env.CORE_SAAS_PERSISTENCE = "memory";
   process.env.JWT_SECRET = "dev-only-change-me";
