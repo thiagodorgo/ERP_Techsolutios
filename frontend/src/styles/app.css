@@ -45,6 +45,8 @@
 .inspection-photos__summary button { display: flex; justify-content: space-between; border: 0; border-bottom: 1px solid var(--border-subtle); background: transparent; padding: 7px 0; }
 .inspection-photos__summary button span { display: grid; gap: 4px; text-align: left; }
 .inspection-photos__summary progress { width: 120px; height: 6px; accent-color: var(--color-primary); }
+.inspection-photos__summary button.is-missing { color: var(--color-status-danger); }
+.inspection-photos__summary button.is-missing progress { accent-color: var(--color-status-danger); }
 .inspection-photos__summary p { margin: 0; color: var(--text-muted); font-size: 12px; }
 .inspection-photos__comparison { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; border-top: 1px solid var(--border-subtle); padding-top: 7px; }
 .inspection-photos__comparison > strong { grid-column: 1 / -1; font-size: 12px; }

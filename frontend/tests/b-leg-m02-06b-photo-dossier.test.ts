@@ -8,6 +8,7 @@ import {
   buildInspectionPhotoRows,
   canUploadInspectionPhotoStage,
   PhotoGallery,
+  PhotoStageProgressButton,
 } from "../src/modules/patios/processes/components/InspectionPhotosPanel";
 import { createdProcessPhotoTarget } from "../src/modules/patios/processes/processes.list";
 import type { InspectionPhotoItem, InspectionView } from "../src/modules/patios/processes/processes.types";
@@ -71,6 +72,18 @@ test("t1-18 pareia as imagens reais de entrada e saída pela compareKey", () => 
   assert.equal(model.firstMissingEntry?.code, "REAR");
   assert.equal(model.stages.find((stage) => stage.code === "ENTRY")?.filled, 1);
   assert.equal(model.stages.find((stage) => stage.code === "ENTRY")?.positions, 2);
+});
+
+test("t1-17 marca em vermelho a barra da etapa com foto obrigatória pendente", () => {
+  const html = renderToString(React.createElement(PhotoStageProgressButton, {
+    label: "Entrada",
+    filled: 1,
+    positions: 2,
+    missing: 1,
+    onClick: () => undefined,
+  }));
+  assert.match(html, /class="is-missing"/);
+  assert.match(html, /1 obrigatória\(s\) pendente\(s\)/);
 });
 
 test("t1-09/12 galeria expõe miniaturas selecionáveis e metadados de autoria/data", () => {

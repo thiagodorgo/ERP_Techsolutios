@@ -72,7 +72,7 @@ if (!connectionString) {
     db = createPrismaClient(target.toString());
 
     const statements = bodyStatements();
-    assert.equal(statements.length, 5, "as migrações mantêm dois INSERTs de chaves e três de concessões");
+    assert.equal(statements.length, 6, "as migrações mantêm dois INSERTs de chaves e quatro concessões por grupo de etapa");
     for (const role of new Set([...READ_ROLES, ...INVALIDATE_ROLES, ...DOCUMENT_ROLES, ...REPAIR_ROLES])) {
       await db.$executeRawUnsafe(
         `INSERT INTO roles (key, name, scope)

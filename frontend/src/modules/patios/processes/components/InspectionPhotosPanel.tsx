@@ -259,10 +259,7 @@ export function InspectionPhotosPanel({
         <aside className="inspection-photos__summary">
           <h4>Fotos por etapa</h4>
           {data.stages.map((item) => (
-            <button key={item.code} type="button" onClick={() => changeStage(item.code)}>
-              <span>{item.label}<progress value={item.filled} max={Math.max(1, item.positions)} aria-label={`Progresso de ${item.label}`} /></span>
-              <b>{item.filled}/{item.positions}</b>
-            </button>
+            <PhotoStageProgressButton key={item.code} {...item} onClick={() => changeStage(item.code)} />
           ))}
           <h4>Ativação da custódia</h4>
           <p>{view.complete ? "Vistoria e fotos obrigatórias concluídas." : `${data.totalEntryMissing} foto(s) obrigatória(s) de entrada pendente(s).`}</p>
@@ -281,6 +278,35 @@ export function InspectionPhotosPanel({
         <PhotoGallery photos={data.gallery} index={galleryIndex} context={context} onIndex={setGalleryIndex} onClose={() => setGalleryIndex(null)} />
       ) : null}
     </section>
+  );
+}
+
+export function PhotoStageProgressButton({
+  label,
+  filled,
+  positions,
+  missing,
+  onClick,
+}: {
+  readonly label: string;
+  readonly filled: number;
+  readonly positions: number;
+  readonly missing: number;
+  readonly onClick: () => void;
+}) {
+  const missingLabel = missing > 0 ? `; ${missing} obrigatória(s) pendente(s)` : "";
+  return (
+    <button type="button" className={missing > 0 ? "is-missing" : ""} onClick={onClick}>
+      <span>
+        {label}
+        <progress
+          value={filled}
+          max={Math.max(1, positions)}
+          aria-label={`Progresso de ${label}: ${filled} de ${positions}${missingLabel}`}
+        />
+      </span>
+      <b>{filled}/{positions}</b>
+    </button>
   );
 }
 

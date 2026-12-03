@@ -180,8 +180,9 @@ export class ImpoundService {
       periodField,
       sortBy: parseSortBy(query.sort_by ?? query.sortBy),
       sortDir: parseSortDir(query.sort_dir ?? query.sortDir),
-      missingRequiredEntryPhotos:
-        readOptionalBoolean(query.missing_required_entry_photos ?? query.missingRequiredEntryPhotos) === true,
+      ...(readOptionalBoolean(query.missing_required_entry_photos ?? query.missingRequiredEntryPhotos) === true
+        ? { missingRequiredEntryPhotos: true }
+        : {}),
       includeListColumns: true,
       limit: parseLimit(query.limit),
       offset: parseOffset(query.offset),
