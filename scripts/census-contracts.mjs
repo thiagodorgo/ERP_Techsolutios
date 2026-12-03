@@ -73,7 +73,11 @@ export function buildRbacContract(baseFile, changesDirectory) {
       if (operation.kind === "grant") {
         if (!base.ROLE_PERMISSIONS[role]) throw new Error(`${file}: papel desconhecido ${role}`);
         if (base.ROLE_PERMISSIONS[role].includes(operation.permission)) throw new Error(`${file}: grant duplicado ${role}/${operation.permission}`);
-        base.ROLE_PERMISSIONS[role].push(operation.permission);
+        if (Object.hasOwn(operation, "after")) {
+          insertAfter(base.ROLE_PERMISSIONS[role], operation.permission, operation.after, file);
+        } else {
+          base.ROLE_PERMISSIONS[role].push(operation.permission);
+        }
       } else if (operation.kind === "revoke") {
         const permissions = base.ROLE_PERMISSIONS[role];
         const index = permissions?.indexOf(operation.permission) ?? -1;

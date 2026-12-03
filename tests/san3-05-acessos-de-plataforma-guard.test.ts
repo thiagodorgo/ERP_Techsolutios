@@ -988,9 +988,11 @@ test("T13 · ratchet semântico: congelado com motivo por chave, 31 formas verme
     // (legacy_import_batches, legacy_record_maps) e os 2 models delas.
     // B-LEG-M11-02 (migração 20261201180000_add_legacy_user_reconciliation): 140 → 141 — exatamente a tabela
     // FORCE nova legacy_user_reconciliations e o model LegacyUserReconciliation.
-    // B-LEG-M14-06 (migração 20261201190000_add_legacy_import_issue): 141 → 142 — exatamente a tabela
+    // B-LEG-M12-01 (migração 20261202000000_add_geographic_codes): 141 → 142 — exatamente a tabela FORCE nova
+    // geographic_codes e o model GeographicCode.
+    // B-LEG-M14-06 (migração 20261201190000_add_legacy_import_issue): 142 → 143 — exatamente a tabela
     // FORCE nova legacy_import_issues e o model LegacyImportIssue.
-    // B-LEG-M11-03 (migração 20261201190000_add_user_permission_grants): 142 → 143 — exatamente a tabela
+    // B-LEG-M11-03 (migração 20261201190000_add_user_permission_grants): 143 → 144 — exatamente a tabela
     // FORCE nova user_permission_grants e o model UserPermissionGrant.
     const baseCensus = l0Census(base.stdout);
     const fixtureCensus = l0Census(f2.stdout);
