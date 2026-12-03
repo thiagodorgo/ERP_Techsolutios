@@ -86,6 +86,13 @@ export const LEITORES_VIVOS: readonly Leitor[] = [
     pendencia: null,
   },
   {
+    arquivo: "src/modules/reports/report.repository.ts",
+    regra: "R2",
+    texto: 'tx.jurisdictionProfile.findMany({ where: { tenant_id: tenantId, ...(scope.organizationWide ? {} : { id: { in: [...scope.authorityIds] } }) }, select: { id: true, name: true }, orderBy: { name: "asc" } }),',
+    motivo: "lista delegacias disponíveis no filtro, limitada ao tenant e ao escopo persistido do ator",
+    pendencia: null,
+  },
+  {
     arquivo: "src/modules/subscription-billing/charges/charge-request.service.ts",
     regra: "R3",
     texto:

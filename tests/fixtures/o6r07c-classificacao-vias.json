@@ -25,7 +25,7 @@
  },
  "MIDDLEWARE /api/v1 · (anônima)": {
   "classe": "MIDDLEWARE",
-  "n": 135
+  "n": 137
  },
  "MIDDLEWARE /api/v1 · moduleGate": {
   "classe": "MIDDLEWARE",
@@ -33,7 +33,7 @@
  },
  "MIDDLEWARE /api/v1 · tenantContextMiddleware": {
   "classe": "MIDDLEWARE",
-  "n": 65
+  "n": 66
  },
  "MIDDLEWARE /api/v1/auth/identity-links · (anônima)": {
   "classe": "MIDDLEWARE",
@@ -979,6 +979,22 @@
   "classe": "LEITURA",
   "n": 1
  },
+ "ROTA GET /api/v1/reports/exports/:exportJobId": {
+  "classe": "LEITURA",
+  "n": 1
+ },
+ "ROTA GET /api/v1/reports/financial-titles": {
+  "classe": "LEITURA",
+  "n": 1
+ },
+ "ROTA GET /api/v1/reports/financial-titles/export": {
+  "classe": "LEITURA",
+  "n": 1
+ },
+ "ROTA GET /api/v1/reports/scopes": {
+  "classe": "LEITURA",
+  "n": 1
+ },
  "ROTA GET /api/v1/roles": {
   "classe": "LEITURA",
   "n": 1
@@ -1655,11 +1671,11 @@
   "classe": "SEM-ALCANCE-CAMPO",
   "n": 1
  },
- "ROTA POST /api/v1/impound-late-entry-grants": {
+ "ROTA POST /api/v1/geographic-codes": {
   "classe": "SEM-ALCANCE-CAMPO",
   "n": 1
  },
- "ROTA POST /api/v1/geographic-codes": {
+ "ROTA POST /api/v1/impound-late-entry-grants": {
   "classe": "SEM-ALCANCE-CAMPO",
   "n": 1
  },
@@ -2301,7 +2317,7 @@
  },
  "ROTEADOR /api/v1": {
   "classe": "ROTEADOR",
-  "n": 70
+  "n": 71
  },
  "ROTEADOR /api/v1/audit-events": {
   "classe": "ROTEADOR",
