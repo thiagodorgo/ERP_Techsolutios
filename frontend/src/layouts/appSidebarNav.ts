@@ -95,6 +95,7 @@ const TARIFAS: NavItem = { label: "Tarifas", path: "/cadastros/tarifas", icon: T
 const TAGS: NavItem = { label: "Tags", path: "/cadastros/tags", icon: Tag };
 const TIPOS_VEICULO: NavItem = { label: "Tipos de Veículo", path: "/cadastros/tipos-veiculo", icon: Car };
 const PONTOS_INTERESSE: NavItem = { label: "Pontos de Interesse", path: "/cadastros/pontos-interesse", icon: MapPin };
+const CIDADES: NavItem = { label: "Cidades", path: "/cadastros/cidades", icon: MapPin };
 const ESTOQUE: NavItem = { label: "Estoque", path: "/inventory", icon: Package };
 const REMUNERACOES: NavItem = { label: "Remunerações", path: "/finance/commissions", icon: Wallet };
 const FINANCEIRO: NavItem = { label: "Financeiro", path: "/finance", icon: Receipt };
@@ -168,7 +169,7 @@ const G_FROTA_OPERACIONAL: NavGroup = {
 };
 const G_GESTAO_FULL: NavGroup = {
   label: "GESTÃO",
-  items: [CLIENTES, FILIAIS, FORNECEDORES, EQUIPES, PROFISSIONAIS, SERVICOS, TABELAS_VALORES, TARIFAS, TAGS, TIPOS_VEICULO, PONTOS_INTERESSE, ESTOQUE, REMUNERACOES, FINANCEIRO, COBRANCAS, PAGAMENTOS, CHEQUES, FECHAMENTO],
+  items: [CLIENTES, FILIAIS, FORNECEDORES, EQUIPES, PROFISSIONAIS, SERVICOS, TABELAS_VALORES, TARIFAS, TAGS, TIPOS_VEICULO, PONTOS_INTERESSE, CIDADES, ESTOQUE, REMUNERACOES, FINANCEIRO, COBRANCAS, PAGAMENTOS, CHEQUES, FECHAMENTO],
 };
 const G_ADMIN_FULL: NavGroup = {
   label: "ADMINISTRAÇÃO",
@@ -267,6 +268,7 @@ export const MVP_NAV_PATHS = new Set<string>([
   "/cadastros/tags",
   "/cadastros/tipos-veiculo",
   "/cadastros/pontos-interesse",
+  "/cadastros/cidades",
   "/patios/painel",
   "/patios/patios",
   "/patios/processos",
