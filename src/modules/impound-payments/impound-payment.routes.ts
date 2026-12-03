@@ -6,6 +6,7 @@ import { tenantContextMiddleware } from "../core-saas/middleware/tenant-context.
 import { handleAsyncRoute } from "../core-saas/routes/http.js";
 import { ImpoundPaymentController, type ImpoundPaymentServiceResolver } from "./impound-payment.controller.js";
 import { createDefaultImpoundPaymentService } from "./impound-payment.service.js";
+import { M03_POWER_PERMISSIONS, M03_SCREEN_PERMISSIONS } from "../charging/m03-access.contract.js";
 
 type ControllerResult = {
   readonly status?: number;
@@ -18,7 +19,7 @@ type ControllerResult = {
 // Cancelar, devolver, classificar e as demais ações nascem no REC-02a/REC-02b. Paths de 3 segmentos sem colisão com o
 // impound (/events, /verify, /spot, …), o charging (/charges…) nem o release (/release…).
 export const IMPOUND_PAYMENT_PERMISSIONS = {
-  read: "impound:read",
+  read: M03_POWER_PERMISSIONS.readPayment,
   create: "charging:online_payment",
 } as const;
 
@@ -32,6 +33,7 @@ export function createImpoundPaymentRouter(resolveService: ImpoundPaymentService
   router.get(
     "/impound-processes/:processId/online-payment",
     requirePermission(IMPOUND_PAYMENT_PERMISSIONS.read),
+    requirePermission(M03_SCREEN_PERMISSIONS.onlinePayment),
     handleAsyncRoute(async (request, response) => {
       sendResult(response, await controller.getLive(request));
     }),
@@ -39,6 +41,7 @@ export function createImpoundPaymentRouter(resolveService: ImpoundPaymentService
   router.get(
     "/impound-processes/:processId/online-payments",
     requirePermission(IMPOUND_PAYMENT_PERMISSIONS.read),
+    requirePermission(M03_SCREEN_PERMISSIONS.onlinePayment),
     handleAsyncRoute(async (request, response) => {
       sendResult(response, await controller.list(request));
     }),
@@ -46,6 +49,7 @@ export function createImpoundPaymentRouter(resolveService: ImpoundPaymentService
   router.post(
     "/impound-processes/:processId/online-payment",
     requirePermission(IMPOUND_PAYMENT_PERMISSIONS.create),
+    requirePermission(M03_SCREEN_PERMISSIONS.onlinePayment),
     handleAsyncRoute(async (request, response) => {
       sendResult(response, await controller.create(request));
     }),

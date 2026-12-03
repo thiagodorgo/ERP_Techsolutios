@@ -607,13 +607,18 @@ test("[§4.4] DELIBERATE_REVOCATIONS: lista nomeada, cada item ausente do papel 
   const lista = DELIBERATE_REVOCATIONS ?? [];
   assert.deepEqual(
     lista.map((r) => `${r.role} → ${r.permission}`).sort(),
-    ["manager → checklist_runs:acknowledge", "manager → checklist_runs:update"],
+    [
+      "legacy_unit_authority_manager → charging:settle",
+      "manager → checklist_runs:acknowledge",
+      "manager → checklist_runs:update",
+    ],
   );
   const catalogo = new Set<string>(PERMISSION_CATALOG);
   for (const r of lista) {
     assert.equal(catalogo.has(r.permission), true, `${r.permission} não existe no catálogo — revogação órfã`);
-    assert.equal(CAT_REAL[r.role as CanonRole].has(r.permission), false, `${r.role} ainda tem ${r.permission} no catálogo`);
-    assert.match(r.decision, /B-SAN3-04a/, "cada revogação carrega a decisão que a nomeia");
+    const permissions = new Set<string>(ROLE_PERMISSIONS[r.role as keyof typeof ROLE_PERMISSIONS]);
+    assert.equal(permissions.has(r.permission), false, `${r.role} ainda tem ${r.permission} no catálogo`);
+    assert.match(r.decision, /B-(?:SAN3-04a|LEG-M03-01)/, "cada revogação carrega a decisão que a nomeia");
   }
 });
 
