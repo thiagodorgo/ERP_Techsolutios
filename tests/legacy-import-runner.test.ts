@@ -70,6 +70,22 @@ test("B-LEG-M12-09: runner de produção projeta departamentos e usuários depoi
   assert.deepEqual(repository.departmentProjectionCalls[0]?.userRows, [{ us_id: "41", us_id_depto: "7" }]);
 });
 
+test("B-LEG-M12-04: runner projeta setores e UOPs depois de preservar as tabelas", async () => {
+  const repository = new MemoryRepository();
+  const runner = new LegacyImportBatchRunner(repository);
+  const input = syntheticInput();
+  await runner.run({
+    ...input,
+    branchProjection: {
+      sectorRows: [{ st_id: "7", st_descricao: "Setor", st_empresa: "2" }],
+      uopRows: [{ uop_id: "9", uop_nome: "UOP", uop_setor: "7", uop_patio: "4" }],
+    },
+  });
+  assert.equal(repository.branchProjectionCalls.length, 1);
+  assert.deepEqual(repository.branchProjectionCalls[0]?.sectorRows, [{ st_id: "7", st_descricao: "Setor", st_empresa: "2" }]);
+  assert.deepEqual(repository.branchProjectionCalls[0]?.uopRows, [{ uop_id: "9", uop_nome: "UOP", uop_setor: "7", uop_patio: "4" }]);
+});
+
 test("B-LEG-M14-05 C5/parada: coluna empresa exige versão aprovada do de-para D-M14-05", async () => {
   const repository = new MemoryRepository();
   const runner = new LegacyImportBatchRunner(repository);
@@ -298,6 +314,10 @@ class MemoryRepository implements LegacyImportRepository {
     departmentRows: readonly Record<string, unknown>[];
     userRows: readonly Record<string, unknown>[];
   }> = [];
+  readonly branchProjectionCalls: Array<{
+    sectorRows: readonly Record<string, unknown>[];
+    uopRows: readonly Record<string, unknown>[];
+  }> = [];
   /** Filiais por organização (D-M02-7). Só elas podem ser destino do de-para empresa antiga → filial. */
   readonly branches = new Map<string, Set<string>>();
 
@@ -328,6 +348,12 @@ class MemoryRepository implements LegacyImportRepository {
     input: { departmentRows: readonly Record<string, unknown>[]; userRows: readonly Record<string, unknown>[] },
   ): Promise<void> {
     this.departmentProjectionCalls.push(input);
+  }
+  async projectBranches(
+    _tenantId: string,
+    input: { sectorRows: readonly Record<string, unknown>[]; uopRows: readonly Record<string, unknown>[] },
+  ): Promise<void> {
+    this.branchProjectionCalls.push(input);
   }
   async countOpenBlockingIssues(): Promise<number> { return this.openBlockingIssues; }
   async commitTable(_tenantId: string, input: CommitLegacyImportTableInput) {

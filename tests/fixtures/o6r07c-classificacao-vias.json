@@ -25,7 +25,7 @@
  },
  "MIDDLEWARE /api/v1 · (anônima)": {
   "classe": "MIDDLEWARE",
-  "n": 125
+  "n": 133
  },
  "MIDDLEWARE /api/v1 · moduleGate": {
   "classe": "MIDDLEWARE",
@@ -33,7 +33,7 @@
  },
  "MIDDLEWARE /api/v1 · tenantContextMiddleware": {
   "classe": "MIDDLEWARE",
-  "n": 60
+  "n": 64
  },
  "MIDDLEWARE /api/v1/auth/identity-links · (anônima)": {
   "classe": "MIDDLEWARE",
@@ -411,6 +411,14 @@
   "classe": "LEITURA",
   "n": 1
  },
+ "ROTA GET /api/v1/financial-institutions": {
+  "classe": "LEITURA",
+  "n": 1
+ },
+ "ROTA GET /api/v1/financial-institutions/:financialInstitutionId": {
+  "classe": "LEITURA",
+  "n": 1
+ },
  "ROTA GET /api/v1/financial-periods": {
   "classe": "LEITURA",
   "n": 1
@@ -452,6 +460,18 @@
   "n": 1
  },
  "ROTA GET /api/v1/fuel-logs/:id/payable": {
+  "classe": "LEITURA",
+  "n": 1
+ },
+ "ROTA GET /api/v1/geo/cep/:cep": {
+  "classe": "LEITURA",
+  "n": 1
+ },
+ "ROTA GET /api/v1/geographic-codes": {
+  "classe": "LEITURA",
+  "n": 1
+ },
+ "ROTA GET /api/v1/geographic-codes/:codeId": {
   "classe": "LEITURA",
   "n": 1
  },
@@ -1223,6 +1243,10 @@
   "classe": "SEM-ALCANCE-CAMPO",
   "n": 1
  },
+ "ROTA PATCH /api/v1/financial-institutions/:financialInstitutionId": {
+  "classe": "SEM-ALCANCE-CAMPO",
+  "n": 1
+ },
  "ROTA PATCH /api/v1/financial-titles/:financialTitleId": {
   "classe": "SEM-ALCANCE-CAMPO",
   "n": 1
@@ -1237,6 +1261,10 @@
  },
  "ROTA PATCH /api/v1/fuel-logs/:fuelLogId": {
   "classe": "R",
+  "n": 1
+ },
+ "ROTA PATCH /api/v1/geographic-codes/:codeId": {
+  "classe": "SEM-ALCANCE-CAMPO",
   "n": 1
  },
  "ROTA PATCH /api/v1/impound-processes/:processId": {
@@ -1571,6 +1599,10 @@
   "classe": "SEM-ALCANCE-CAMPO",
   "n": 1
  },
+ "ROTA POST /api/v1/financial-institutions": {
+  "classe": "SEM-ALCANCE-CAMPO",
+  "n": 1
+ },
  "ROTA POST /api/v1/financial-periods/:period/close": {
   "classe": "SEM-ALCANCE-CAMPO",
   "n": 1
@@ -1600,6 +1632,10 @@
   "n": 1
  },
  "ROTA POST /api/v1/fuel-logs/:id/payable": {
+  "classe": "SEM-ALCANCE-CAMPO",
+  "n": 1
+ },
+ "ROTA POST /api/v1/geographic-codes": {
   "classe": "SEM-ALCANCE-CAMPO",
   "n": 1
  },
@@ -2221,7 +2257,7 @@
  },
  "ROTEADOR /api/v1": {
   "classe": "ROTEADOR",
-  "n": 65
+  "n": 69
  },
  "ROTEADOR /api/v1/audit-events": {
   "classe": "ROTEADOR",

@@ -71,6 +71,8 @@ import { createChequeRouter } from "./modules/cheques/index.js";
 import { createFinancialSummaryRouter } from "./modules/financial-summary/index.js";
 import { createGroupPanelRouter } from "./modules/group-panel/index.js";
 import { createTagRouter } from "./modules/tags/index.js";
+import { createGeographicCodeRouter } from "./modules/registry/geographic-codes/index.js";
+import { createCepRouter } from "./modules/registry/geo/index.js";
 import { createPoiRouter } from "./modules/pois/index.js";
 import { createOperatorProfileRouter } from "./modules/operator-profiles/index.js";
 import { createVehicleTypeRouter } from "./modules/vehicle-types/index.js";
@@ -80,6 +82,7 @@ import { createTelemetryRouter } from "./modules/telemetry/index.js";
 import { createAttachmentsRouter } from "./modules/attachments/index.js";
 import { createTenantSettingsRouter } from "./modules/tenant-settings/index.js";
 import { createTeamRouter } from "./modules/teams/index.js";
+import { createFinancialInstitutionRouter } from "./modules/financial-institutions/index.js";
 import { createVehicleRouter } from "./modules/vehicles/index.js";
 import { createWorkOrderRouter } from "./modules/work-orders/index.js";
 import { createLegacyArchiveRouter } from "./modules/legacy-archive/index.js";
@@ -276,6 +279,8 @@ export function createApp(service: ICoreSaasService, options: CreateAppOptions =
   // Nenhuma entrada do cliente escolhe organização. git add src/app.ts, senão CI route_not_found.
   app.use("/api/v1", attachAuthenticatedActor(), createGroupPanelRouter(service));
   app.use("/api/v1", attachAuthenticatedActor(), createTagRouter());
+  app.use("/api/v1", attachAuthenticatedActor(), createGeographicCodeRouter());
+  app.use("/api/v1", attachAuthenticatedActor(), createCepRouter());
   app.use("/api/v1", attachAuthenticatedActor(), createPoiRouter());
   app.use("/api/v1", attachAuthenticatedActor(), createVehicleTypeRouter());
   app.use("/api/v1", attachAuthenticatedActor(), createFinancialClassificationRouter());
@@ -288,6 +293,7 @@ export function createApp(service: ICoreSaasService, options: CreateAppOptions =
   app.use("/api/v1", attachAuthenticatedActor(), createAttachmentsRouter(undefined, resolveUserName));
   app.use("/api/v1", attachAuthenticatedActor(), createTenantSettingsRouter());
   app.use("/api/v1", attachAuthenticatedActor(), createTeamRouter());
+  app.use("/api/v1", attachAuthenticatedActor(), createFinancialInstitutionRouter());
   app.use("/api/v1", attachAuthenticatedActor(), createFieldDispatchRouter(service));
   // J-MAPAS-7 — Índice de conclusão de OS por técnico. GET /operations/technician-performance: agregado
   // READ-ONLY (concluídas÷atribuídas por operador) sobre work_orders, computado NO BACKEND, tenant-scoped
