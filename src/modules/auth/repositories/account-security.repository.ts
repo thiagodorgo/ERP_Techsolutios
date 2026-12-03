@@ -1,5 +1,6 @@
 import type { Prisma, PrismaClient } from "@prisma/client";
 
+import { acquireNamedLockExclusive } from "../../../database/financial-period-lock.js";
 import { withTenantRls } from "../../../database/rls.js";
 import { AuditLogRepository } from "../../core-saas/repositories/audit-log.repository.js";
 import type {
@@ -249,7 +250,7 @@ async function lockUserSecurityFlow(
   userId: string,
   flow: string,
 ): Promise<void> {
-  await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${`${tenantId}:${userId}:${flow}`}, 0))`;
+  await acquireNamedLockExclusive(tx, `account_security:${tenantId}:${userId}:${flow}`);
 }
 
 async function setPasswordAndRevoke(
