@@ -56,6 +56,7 @@ model Tenant {
   intake_inspections            IntakeInspection[]
   impound_received_documents    ImpoundReceivedDocument[] // B-LEG-M01-08 — ofícios recebidos pelo processo (anular nunca apaga)
   impound_process_documents     ImpoundProcessDocument[] // B-LEG-M01-07 — atos versionados (termo de liberação/termo do arrematante)
+  impound_presentations         ImpoundPresentation[] // B-LEG-M01-09 — obrigação após liberação para reparo
   process_charges               ProcessCharge[]
   impound_payment_intents       ImpoundPaymentIntent[] // B-PATIO-REC-01 — cobranças on-line da taxa de pátio
   impound_payment_refs          ImpoundPaymentRef[]    // B-PATIO-REC-01 — referência GLOBAL (só ids e datas)
@@ -3688,6 +3689,7 @@ model ImpoundProcess {
   payment_intents        ImpoundPaymentIntent[] // B-PATIO-REC-01 — cobranças on-line da taxa de pátio
   received_documents     ImpoundReceivedDocument[] // B-LEG-M01-08 — ofícios recebidos (data, descrição, prazo de resposta; arquivo pelo módulo de anexos)
   documents              ImpoundProcessDocument[] // B-LEG-M01-07 — atos versionados (termo de liberação/termo do arrematante) com versão imutável
+  presentations          ImpoundPresentation[] // B-LEG-M01-09 — baixa não reabre custódia
 
   @@unique([tenant_id, id])
   @@index([tenant_id, yard_id, status])
@@ -4193,12 +4195,41 @@ model ImpoundRelease {
   requirement_checks     ReleaseRequirementCheck[]
   authority_credential   AuthorityCredential? @relation("ReleaseAuthorityApprover", fields: [tenant_id, authority_credential_id], references: [tenant_id, id], onDelete: Restrict)
   authority_decisions    ReleaseAuthorityDecision[] // Ω5P PR-19 — trilha formal (append-only) das decisões APPROVE/REJECT
+  presentation           ImpoundPresentation?
 
   @@unique([tenant_id, id])
   @@index([tenant_id, process_id])
   @@index([tenant_id, status])
   @@index([tenant_id, authority_credential_id])
   @@map("impound_releases")
+}
+
+// B-LEG-M01-09 — obrigação de reapresentação criada somente para saída FOR_REPAIR. A baixa encerra
+// a obrigação sem reabrir a custódia; anulação é lógica, com motivo e trilha.
+model ImpoundPresentation {
+  id           String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenant_id    String    @db.Uuid
+  process_id   String    @db.Uuid
+  release_id   String    @db.Uuid
+  due_at       DateTime  @db.Timestamptz(6)
+  presented_at DateTime? @db.Timestamptz(6)
+  presented_by String?   @db.Uuid
+  voided_at    DateTime? @db.Timestamptz(6)
+  voided_by    String?   @db.Uuid
+  void_reason  String?
+  created_by   String?   @db.Uuid
+  updated_by   String?   @db.Uuid
+  created_at   DateTime  @default(now()) @db.Timestamptz(6)
+  updated_at   DateTime  @default(now()) @updatedAt @db.Timestamptz(6)
+  tenant       Tenant         @relation(fields: [tenant_id], references: [id], onDelete: Restrict)
+  process      ImpoundProcess @relation(fields: [tenant_id, process_id], references: [tenant_id, id], onDelete: Restrict)
+  release      ImpoundRelease @relation(fields: [tenant_id, release_id], references: [tenant_id, id], onDelete: Restrict)
+
+  @@unique([tenant_id, id])
+  @@unique([tenant_id, release_id])
+  @@index([tenant_id, process_id, due_at], map: "impound_presentations_tenant_process_due_idx")
+  @@index([tenant_id, due_at, presented_at, voided_at], map: "impound_presentations_tenant_due_open_idx")
+  @@map("impound_presentations")
 }
 
 // Ω5P PR-19 — ReleaseAuthorityDecision: decisão FORMAL (APPROVED|REJECTED) da autoridade credenciada sobre a

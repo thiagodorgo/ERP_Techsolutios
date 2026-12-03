@@ -41,6 +41,7 @@ export const CUSTODY_EVENT_TYPES = [
   "PHOTO_INVALIDATED",
   "CHARGE_ACCRUAL",
   "NOTIFICATION",
+  "PRESENTATION",
   "STATUS_CHANGE",
   "RELEASE",
   // Ω5P PR-10a — SETTLEMENT: registro do ATO DE QUITAÇÃO (settled_*) na cadeia hash (I2). type é TEXT livre no

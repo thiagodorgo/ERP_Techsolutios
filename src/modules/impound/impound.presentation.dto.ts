@@ -1,0 +1,26 @@
+import type { ImpoundPresentation, PresentationListResult } from "./impound.presentation.types.js";
+
+export function toPresentationDto(row: ImpoundPresentation) {
+  return {
+    id: row.id,
+    processId: row.processId,
+    releaseId: row.releaseId,
+    dueAt: row.dueAt.toISOString(),
+    presentedAt: row.presentedAt?.toISOString() ?? null,
+    voidedAt: row.voidedAt?.toISOString() ?? null,
+    voidReason: row.voidReason ?? null,
+    createdAt: row.createdAt.toISOString(),
+    updatedAt: row.updatedAt.toISOString(),
+  };
+}
+
+export function toPresentationListDto(result: PresentationListResult) {
+  return {
+    items: result.items.map((item) => ({
+      ...toPresentationDto(item.presentation),
+      state: item.state,
+      vehicle: { plate: item.plate ?? null, brand: item.brand ?? null, model: item.model ?? null, color: item.color ?? null },
+    })),
+    total: result.total,
+  };
+}
