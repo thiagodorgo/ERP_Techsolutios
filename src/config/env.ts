@@ -917,3 +917,7 @@ export const env = {
     parsedEnv.DATABASE_RUNTIME_ROLE_GUARD ?? (parsedEnv.NODE_ENV === "production" ? "enforce" : "skip"),
 };
 
+export function getAccountSecurityRootSecret(): string {
+  return env.JWT_SECRET;
+}
+
