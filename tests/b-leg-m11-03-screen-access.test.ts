@@ -38,10 +38,18 @@ test("A-03: todas as telas atuais têm chave estável no catálogo versionado", 
   assert.ok(TENANT_SCREEN_PERMISSION_KEYS.every((permission) => ROLE_PERMISSIONS.legacy_consultation.includes(permission)));
   assert.ok(ROLE_PERMISSIONS.legacy_complement_void_impound.every((permission) => !permission.startsWith("screen:")));
 
-  const migration = await readFile(
-    new URL("../prisma/migrations/20261201190000_add_user_permission_grants/migration.sql", import.meta.url),
-    "utf8",
-  );
+  const migration = (
+    await Promise.all([
+      readFile(
+        new URL("../prisma/migrations/20261201190000_add_user_permission_grants/migration.sql", import.meta.url),
+        "utf8",
+      ),
+      readFile(
+        new URL("../prisma/migrations/20261202000000_add_geographic_codes/migration.sql", import.meta.url),
+        "utf8",
+      ),
+    ])
+  ).join("\n");
   assert.deepEqual(
     TENANT_SCREEN_PERMISSION_KEYS.filter((permission) => !migration.includes(`'${permission}'`)),
     [],

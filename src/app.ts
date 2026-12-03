@@ -72,6 +72,8 @@ import { createChequeRouter } from "./modules/cheques/index.js";
 import { createFinancialSummaryRouter } from "./modules/financial-summary/index.js";
 import { createGroupPanelRouter } from "./modules/group-panel/index.js";
 import { createTagRouter } from "./modules/tags/index.js";
+import { createGeographicCodeRouter } from "./modules/registry/geographic-codes/index.js";
+import { createCepRouter } from "./modules/registry/geo/index.js";
 import { createPoiRouter } from "./modules/pois/index.js";
 import { createOperatorProfileRouter } from "./modules/operator-profiles/index.js";
 import { createVehicleTypeRouter } from "./modules/vehicle-types/index.js";
@@ -277,6 +279,8 @@ export function createApp(service: ICoreSaasService, options: CreateAppOptions =
   // Nenhuma entrada do cliente escolhe organização. git add src/app.ts, senão CI route_not_found.
   app.use("/api/v1", attachAuthenticatedActor(), createGroupPanelRouter(service));
   app.use("/api/v1", attachAuthenticatedActor(), createTagRouter());
+  app.use("/api/v1", attachAuthenticatedActor(), createGeographicCodeRouter());
+  app.use("/api/v1", attachAuthenticatedActor(), createCepRouter());
   app.use("/api/v1", attachAuthenticatedActor(), createPoiRouter());
   app.use("/api/v1", attachAuthenticatedActor(), createVehicleTypeRouter());
   app.use("/api/v1", attachAuthenticatedActor(), createOperatorProfileRouter());
