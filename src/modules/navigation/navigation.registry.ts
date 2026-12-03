@@ -775,7 +775,14 @@ export const NAVIGATION_REGISTRY: readonly NavigationItem[] = [
     order: 495,
     status: "implemented",
     requiredPermissions: ["parties:read"],
-    requiredModules: [],
+    requiredScreenPermissions: ["screen:registry.parties"],
+    requiredModules: ["customers"],
+    tenantOnly: true,
+    relatedEndpoints: [
+      "GET /api/v1/parties/registry",
+      "GET /api/v1/parties/registry/preferences",
+      "PUT /api/v1/parties/registry/preferences",
+    ],
   },
   {
     id: "registry.customers",

@@ -482,7 +482,7 @@
  "ROTA GET /api/v1/geographic-codes/:codeId": {
   "classe": "LEITURA",
   "n": 1
-  },
+ },
  "ROTA GET /api/v1/group-panel/scope": {
   "classe": "LEITURA",
   "n": 1
@@ -800,6 +800,14 @@
   "n": 1
  },
  "ROTA GET /api/v1/parties/:partyId/personal-data": {
+  "classe": "LEITURA",
+  "n": 1
+ },
+ "ROTA GET /api/v1/parties/registry": {
+  "classe": "LEITURA",
+  "n": 1
+ },
+ "ROTA GET /api/v1/parties/registry/preferences": {
   "classe": "LEITURA",
   "n": 1
  },
@@ -2348,6 +2356,10 @@
   "n": 1
  },
  "ROTA PUT /api/v1/impound-processes/:processId/inspection": {
+  "classe": "SEM-ALCANCE-CAMPO",
+  "n": 1
+ },
+ "ROTA PUT /api/v1/parties/registry/preferences": {
   "classe": "SEM-ALCANCE-CAMPO",
   "n": 1
  },
