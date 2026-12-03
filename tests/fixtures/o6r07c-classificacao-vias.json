@@ -1703,10 +1703,6 @@
   "classe": "SEM-ALCANCE-CAMPO",
   "n": 1
  },
- "ROTA POST /api/v1/impound-late-entry-grants": {
-  "classe": "SEM-ALCANCE-CAMPO",
-  "n": 1
- },
  "ROTA POST /api/v1/impound-processes": {
   "classe": "SEM-ALCANCE-CAMPO",
   "n": 1
