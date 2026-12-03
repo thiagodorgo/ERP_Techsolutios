@@ -13,6 +13,9 @@ export interface SupplierRepository {
   create(input: CreateSupplierInput): Promise<Supplier>;
   list(input: ListSupplierInput): Promise<ListSupplierResult>;
   findById(tenantId: string, supplierId: string): Promise<Supplier | undefined>;
+  // B-LEG-M04-01 — lookup DETERMINÍSTICO por documento EXATO no tenant (ponte do cadastro rápido).
+  // Fornecedor NÃO tem unicidade de documento: pode devolver >1 → a ponte recusa fundir (espera M08).
+  findByDocument(tenantId: string, document: string): Promise<Supplier[]>;
   update(input: UpdateSupplierInput): Promise<Supplier | undefined>;
   reset?(): void;
 }
@@ -55,6 +58,12 @@ export class InMemorySupplierRepository implements SupplierRepository {
   async findById(tenantId: string, supplierId: string): Promise<Supplier | undefined> {
     const supplier = this.suppliers.get(supplierId);
     return supplier?.tenantId === tenantId ? supplier : undefined;
+  }
+
+  async findByDocument(tenantId: string, document: string): Promise<Supplier[]> {
+    return [...this.suppliers.values()].filter(
+      (supplier) => supplier.tenantId === tenantId && supplier.document === document,
+    );
   }
 
   async update(input: UpdateSupplierInput): Promise<Supplier | undefined> {

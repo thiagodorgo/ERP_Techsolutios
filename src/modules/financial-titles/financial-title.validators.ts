@@ -7,6 +7,7 @@ import {
   FINANCIAL_TITLE_STATUSES,
   FinancialTitleError,
   type FinancialTitleStatus,
+  type QuickPartyPayload,
 } from "./financial-title.types.js";
 
 const uuidPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
@@ -271,4 +272,26 @@ export function readOptionalBoolean(value: unknown, field: string): boolean | un
   if (value === "true") return true;
   if (value === "false") return false;
   throw new FinancialTitleError(400, "FINANCIAL_TITLE_INVALID", "invalid_boolean", `${field} must be a boolean.`);
+}
+
+// B-LEG-M04-01 — payload do cadastro rápido de pessoa (campo `party` do POST /financial-titles). name é
+// obrigatório (vira o snapshot party_name do título); document habilita o reuso determinístico. Os demais
+// campos são o subconjunto do cadastro de cliente/fornecedor, com os mesmos limites de tamanho.
+export function parseQuickPartyPayload(value: unknown): QuickPartyPayload {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) {
+    throw new FinancialTitleError(400, "FINANCIAL_TITLE_INVALID", "invalid_party", "party must be an object with the quick registration fields.");
+  }
+  const record = value as Record<string, unknown>;
+  return {
+    name: parsePartyName(record.name),
+    document: parseOptionalBounded(record.document, "document", 20),
+    phone: parseOptionalBounded(record.phone, "phone", 30),
+    email: parseOptionalBounded(record.email, "email", 160),
+    address: parseOptionalBounded(record.address, "address", 240),
+    city: parseOptionalBounded(record.city, "city", 120),
+    state: parseOptionalBounded(record.state, "state", 2),
+    zipCode: parseOptionalBounded(record.zip_code ?? record.zipCode, "zip_code", 12),
+    notes: parseOptionalBounded(record.notes, "notes", 2000),
+    category: parseOptionalBounded(record.category, "category", 80),
+  };
 }

@@ -15,7 +15,7 @@ import type {
   UpdateFinancialCategoryInput,
 } from "./financial-classifications.types.js";
 import { FinancialClassificationError } from "./financial-classifications.types.js";
-import type { CostCenterRepository, FinancialCategoryRepository } from "./financial-classifications.repository.js";
+import { duplicateCategoryError, type CostCenterRepository, type FinancialCategoryRepository } from "./financial-classifications.repository.js";
 
 type PrismaExecutor = PrismaClient | Prisma.TransactionClient;
 
@@ -82,18 +82,24 @@ export class PrismaFinancialCategoryRepository implements FinancialCategoryRepos
   constructor(private readonly client: PrismaExecutor) {}
 
   async create(input: CreateFinancialCategoryInput): Promise<FinancialCategory> {
-    const record = await this.client.financialCategory.create({
-      data: {
-        tenant_id: input.tenantId ?? null,
-        kind: input.kind,
-        name: input.name,
-        description: input.description,
-        is_active: input.isActive ?? true,
-        created_by: input.createdBy,
-        updated_by: input.updatedBy,
-      },
-    });
-    return mapFinancialCategoryRecord(record);
+    try {
+      const record = await this.client.financialCategory.create({
+        data: {
+          tenant_id: input.tenantId ?? null,
+          kind: input.kind,
+          name: input.name,
+          description: input.description,
+          is_active: input.isActive ?? true,
+          created_by: input.createdBy,
+          updated_by: input.updatedBy,
+        },
+      });
+      return mapFinancialCategoryRecord(record);
+    } catch (error) {
+      // B-LEG-M04-01 — índice único PARCIAL (tenant, kind, name) entre ativos → 409 duplicate_name.
+      if (isUniqueViolation(error)) throw duplicateCategoryError();
+      throw error;
+    }
   }
 
   async list(input: ListFinancialCategoryInput): Promise<ListFinancialCategoryResult> {
@@ -113,16 +119,21 @@ export class PrismaFinancialCategoryRepository implements FinancialCategoryRepos
   }
 
   async update(input: UpdateFinancialCategoryInput): Promise<FinancialCategory | undefined> {
-    const updated = await this.client.financialCategory.updateManyAndReturn({
-      where: { tenant_id: input.tenantId, id: input.financialCategoryId },
-      data: compactRecord({
-        name: input.name,
-        description: input.description,
-        is_active: input.isActive,
-        updated_by: input.updatedBy,
-      }),
-    });
-    return updated[0] ? mapFinancialCategoryRecord(updated[0]) : undefined;
+    try {
+      const updated = await this.client.financialCategory.updateManyAndReturn({
+        where: { tenant_id: input.tenantId, id: input.financialCategoryId },
+        data: compactRecord({
+          name: input.name,
+          description: input.description,
+          is_active: input.isActive,
+          updated_by: input.updatedBy,
+        }),
+      });
+      return updated[0] ? mapFinancialCategoryRecord(updated[0]) : undefined;
+    } catch (error) {
+      if (isUniqueViolation(error)) throw duplicateCategoryError();
+      throw error;
+    }
   }
 }
 

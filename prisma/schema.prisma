@@ -2508,6 +2508,11 @@ model CostCenter {
 // ORIGEM|HISTORICO. tenant_id NULL = catálogo GLOBAL ("empresa 1" do velho, comum a todas as
 // organizações); tenant_id preenchido = catálogo da organização. Referenciado por
 // FinancialTitle.financial_category_id (FK simples ao id, pois o alvo pode ser global).
+// B-LEG-M04-01 — unicidade PARCIAL (tenant_id, kind, name) só entre categorias ATIVAS da organização
+// (WHERE is_active=true AND tenant_id IS NOT NULL → 409 duplicate_name; inativar libera o nome). O
+// Prisma não expressa índice único parcial, então ele vive SÓ na migration 20261203120000 (mesmo
+// precedente de FinancialAccount); por isso NÃO há @@unique([tenant_id, kind, name]) aqui. O catálogo
+// global fica fora do predicado (carga do M14/plataforma).
 model FinancialCategory {
   id          String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
   tenant_id   String?  @db.Uuid

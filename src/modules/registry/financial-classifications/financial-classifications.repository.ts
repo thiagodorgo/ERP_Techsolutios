@@ -80,12 +80,28 @@ export class InMemoryCostCenterRepository implements CostCenterRepository {
   }
 }
 
+// B-LEG-M04-01 — unicidade PARCIAL por organização entre ATIVOS (tenant_id, kind, name). Espelha o índice
+// financial_categories_tenant_kind_name_active_key (WHERE is_active=true AND tenant_id IS NOT NULL). O
+// catálogo global (tenantId undefined) fica fora da regra — sua carga é do M14/plataforma.
+export function duplicateCategoryError(): FinancialClassificationError {
+  return new FinancialClassificationError(
+    409,
+    "FINANCIAL_CATEGORY_CONFLICT",
+    "duplicate_name",
+    "An active financial category with this name and kind already exists for this organization.",
+  );
+}
+
 export class InMemoryFinancialCategoryRepository implements FinancialCategoryRepository {
   private readonly categories = new Map<string, FinancialCategory>();
 
   async create(input: CreateFinancialCategoryInput): Promise<FinancialCategory> {
+    const isActive = input.isActive ?? true;
+    if (input.tenantId !== undefined && isActive && this.hasActiveName(input.tenantId, input.kind, input.name)) {
+      throw duplicateCategoryError();
+    }
     const now = new Date();
-    const item: FinancialCategory = { ...input, id: randomUUID(), isActive: input.isActive ?? true, createdAt: now, updatedAt: now };
+    const item: FinancialCategory = { ...input, id: randomUUID(), isActive, createdAt: now, updatedAt: now };
     this.categories.set(item.id, item);
     return item;
   }
@@ -109,6 +125,12 @@ export class InMemoryFinancialCategoryRepository implements FinancialCategoryRep
     const current = await this.findVisibleById(input.tenantId, input.financialCategoryId);
     // Global (tenantId undefined) nunca casa com input.tenantId → devolve undefined (404 no serviço).
     if (!current || current.tenantId === undefined) return undefined;
+    // Unicidade parcial: renomear OU reativar colide só com OUTRA categoria ATIVA do mesmo kind/nome.
+    const nextName = input.name ?? current.name;
+    const nextActive = input.isActive ?? current.isActive;
+    if (nextActive && this.hasActiveName(current.tenantId, current.kind, nextName, current.id)) {
+      throw duplicateCategoryError();
+    }
     const updated: FinancialCategory = { ...current, ...definedFields(input), updatedAt: new Date() };
     this.categories.set(updated.id, updated);
     return updated;
@@ -116,6 +138,12 @@ export class InMemoryFinancialCategoryRepository implements FinancialCategoryRep
 
   reset(): void {
     this.categories.clear();
+  }
+
+  private hasActiveName(tenantId: string, kind: string, name: string, excludeId?: string): boolean {
+    return [...this.categories.values()].some(
+      (item) => item.tenantId === tenantId && item.kind === kind && item.name === name && item.isActive && item.id !== excludeId,
+    );
   }
 
   private sorted(): FinancialCategory[] {

@@ -58,7 +58,8 @@ export class InMemoryFinancialAccountRepository implements FinancialAccountRepos
       .filter((account) => account.tenantId === input.tenantId)
       // Exclui inativos por is_active (NÃO por status); ?includeInactive=true traz todos.
       .filter((account) => (input.includeInactive ? true : account.isActive))
-      .filter((account) => input.kind === undefined || account.kind === input.kind);
+      .filter((account) => input.kind === undefined || account.kind === input.kind)
+      .filter((account) => matchesSearch(account, input.search));
 
     return {
       items: filtered.slice(input.offset, input.offset + input.limit),
@@ -141,6 +142,15 @@ export class InMemoryFinancialAccountRepository implements FinancialAccountRepos
       (left, right) => right.createdAt.getTime() - left.createdAt.getTime() || (left.id < right.id ? 1 : left.id > right.id ? -1 : 0),
     );
   }
+}
+
+// B-LEG-M04-01 — busca textual de contas (nome/banco/número/documento), espelho do OR insensitive do Prisma.
+function matchesSearch(account: FinancialAccount, search: string | undefined): boolean {
+  if (!search) return true;
+  const normalized = search.toLowerCase();
+  return [account.name, account.bankName, account.accountNumber, account.document]
+    .filter(Boolean)
+    .some((value) => String(value).toLowerCase().includes(normalized));
 }
 
 function definedFields<T extends Record<string, unknown>>(input: T): Partial<T> {

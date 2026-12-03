@@ -379,6 +379,8 @@ function buildWhere(input: ListFinancialTitleInput): Prisma.FinancialTitleWhereI
   if (input.partyType !== undefined) and.push({ party_type: input.partyType });
   if (input.costCenterId !== undefined) and.push({ cost_center_id: input.costCenterId });
   if (input.financialCategoryId !== undefined) and.push({ financial_category_id: input.financialCategoryId });
+  // B-LEG-M04-01 — filtro por caixa/conta de liquidação prevista (financeiro-001 "Caixa"; T-12).
+  if (input.accountId !== undefined) and.push({ account_id: input.accountId });
   if (input.dueFrom !== undefined) and.push({ due_date: { gte: input.dueFrom } });
   if (input.dueTo !== undefined) and.push({ due_date: { lte: input.dueTo } });
   // overdue DERIVADO: vencido (due_date < agora) E status não-final. Espelha isTitleOverdue (InMemory).
