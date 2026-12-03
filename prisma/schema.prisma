@@ -174,6 +174,9 @@ model Tenant {
   // B-LEG-M12-10 — relações reversas exigidas pelo Prisma (FAQ e manuais do acervo; sem coluna em tenants).
   faq_items                       FaqItem[]
   reference_documents             ReferenceDocument[]
+  fiscal_service_classifications FiscalServiceClassification[]
+  fiscal_tax_rules               FiscalTaxRule[]
+  tenant_fiscal_settings         TenantFiscalSetting[]
   // B-LEG-M12-01 — relacao reversa exigida pelo Prisma para o catalogo geografico (cidades atendidas por organizacao).
   geographic_codes                GeographicCode[]
   @@map("tenants")
@@ -220,6 +223,7 @@ model Branch {
   price_tables          PriceTable[]
   yards                 Yard[]
   historical_records    HistoricalRecord[]
+  fiscal_service_classifications FiscalServiceClassification[]
 
   // Ω5P PR-01 (D-Ω5P-YARD-01) — habilita a FK composta tenant-first Yard.branch → branches(tenant_id, id).
   // Índice ADITIVO puro (nenhuma coluna nova/DROP em branches); mesma razão do users.@@unique([tenant_id, id]).
@@ -2594,6 +2598,101 @@ model TenantSetting {
   @@map("tenant_settings")
 }
 
+// B-LEG-M07-01 — classificação fiscal versionada de serviço. Linhas importadas nascem DRAFT;
+// nenhuma classificação antiga fica operacional sem aprovação fiscal explícita.
+model FiscalServiceClassification {
+  id                     String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenant_id              String    @db.Uuid
+  branch_id              String?   @db.Uuid
+  service_code           String
+  national_service_code  String?
+  municipal_service_code String?
+  cnae_code              String?
+  description            String
+  is_withheld            Boolean   @default(false)
+  is_cte                 Boolean   @default(false)
+  status                 String    @default("DRAFT")
+  effective_from         DateTime? @db.Date
+  effective_to           DateTime? @db.Date
+  approved_by            String?   @db.Uuid
+  approved_at            DateTime? @db.Timestamptz(6)
+  created_by             String    @db.Uuid
+  updated_by             String    @db.Uuid
+  created_at             DateTime  @default(now()) @db.Timestamptz(6)
+  updated_at             DateTime  @default(now()) @updatedAt @db.Timestamptz(6)
+  tenant                 Tenant    @relation(fields: [tenant_id], references: [id], onDelete: Restrict)
+  branch                 Branch?   @relation(fields: [tenant_id, branch_id], references: [tenant_id, id], onDelete: Restrict)
+
+  @@unique([tenant_id, id])
+  @@index([tenant_id, branch_id, status])
+  @@index([tenant_id, service_code, effective_from])
+  @@map("fiscal_service_classifications")
+}
+
+// B-LEG-M07-01 — correção de imposto cria NOVA versão apontando para a anterior. Não há
+// delete nem PATCH. GROUP é materializado por organização para preservar RLS tenant-first.
+model FiscalTaxRule {
+  id                          String          @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenant_id                   String          @db.Uuid
+  economic_group_id           String?         @db.Uuid
+  yard_id                     String?         @db.Uuid
+  supersedes_rule_id          String?         @db.Uuid
+  scope_type                  String
+  tax_level                   String
+  tax_code                    String
+  rate_percent                Decimal         @db.Decimal(9, 6)
+  regime                      String
+  incidence_municipality_code String?
+  status                      String          @default("DRAFT")
+  effective_from              DateTime?       @db.Date
+  effective_to                DateTime?       @db.Date
+  source                      String?
+  approved_by                 String?         @db.Uuid
+  approved_at                 DateTime?       @db.Timestamptz(6)
+  created_by                  String          @db.Uuid
+  created_at                  DateTime        @default(now()) @db.Timestamptz(6)
+  tenant                      Tenant          @relation(fields: [tenant_id], references: [id], onDelete: Restrict)
+  economic_group              EconomicGroup?  @relation(fields: [economic_group_id], references: [id], onDelete: Restrict)
+  yard                        Yard?           @relation(fields: [tenant_id, yard_id], references: [tenant_id, id], onDelete: Restrict)
+  superseded_rule             FiscalTaxRule?  @relation("FiscalTaxRuleHistory", fields: [tenant_id, supersedes_rule_id], references: [tenant_id, id], onDelete: Restrict)
+  replacement_rules           FiscalTaxRule[] @relation("FiscalTaxRuleHistory")
+
+  @@unique([tenant_id, id])
+  @@index([tenant_id, scope_type, status, effective_from])
+  @@index([tenant_id, yard_id, tax_code, effective_from])
+  @@index([tenant_id, economic_group_id, tax_code, effective_from])
+  @@map("fiscal_tax_rules")
+}
+
+// B-LEG-M07-01 — identidade do emissor versionada e desligada por padrão. A referência do
+// cofre é opaca e nunca integra DTO público nem metadado de auditoria.
+model TenantFiscalSetting {
+  id                       String                @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenant_id                String                @db.Uuid
+  economic_group_id        String?               @db.Uuid
+  supersedes_setting_id    String?               @db.Uuid
+  scope_type               String
+  issuer_document          String
+  issuer_municipality_code String
+  credential_secret_ref    String
+  status                   String                @default("DRAFT")
+  effective_from           DateTime?             @db.Date
+  effective_to             DateTime?             @db.Date
+  approved_by              String?               @db.Uuid
+  approved_at              DateTime?             @db.Timestamptz(6)
+  created_by               String                @db.Uuid
+  created_at               DateTime              @default(now()) @db.Timestamptz(6)
+  tenant                   Tenant                @relation(fields: [tenant_id], references: [id], onDelete: Restrict)
+  economic_group           EconomicGroup?        @relation(fields: [economic_group_id], references: [id], onDelete: Restrict)
+  superseded_setting       TenantFiscalSetting?  @relation("TenantFiscalSettingHistory", fields: [tenant_id, supersedes_setting_id], references: [tenant_id, id], onDelete: Restrict)
+  replacement_settings     TenantFiscalSetting[] @relation("TenantFiscalSettingHistory")
+
+  @@unique([tenant_id, id])
+  @@index([tenant_id, scope_type, status, effective_from])
+  @@index([tenant_id, economic_group_id, effective_from])
+  @@map("tenant_fiscal_settings")
+}
+
 // Ω2-c — Profissional (perfil profissional do operador de campo). Extensão 1-1 de User (unique
 // [tenant_id, user_id] → 409 duplicate_profile). Dado sensível LGPD: CNH e consentimento de rastreamento.
 // FK composta (tenant_id, user_id) → users(tenant_id, id) ON DELETE Cascade (apagar o usuário remove o
@@ -3471,6 +3570,7 @@ model Yard {
   areas                YardArea[]
   impound_processes    ImpoundProcess[]
   user_access_scopes UserAccessScope[]
+  fiscal_tax_rules     FiscalTaxRule[]
 
   @@unique([tenant_id, id])
   @@index([tenant_id])
@@ -5258,6 +5358,8 @@ model EconomicGroup {
   deleted_at DateTime? @db.Timestamptz(6)
 
   members EconomicGroupMember[]
+  fiscal_tax_rules FiscalTaxRule[]
+  fiscal_settings  TenantFiscalSetting[]
 
   @@map("economic_groups")
 }

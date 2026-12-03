@@ -1,0 +1,125 @@
+import { FiscalError, type FiscalIssuerScope, type FiscalTaxLevel, type FiscalTaxScope } from "./fiscal.types.js";
+
+type Raw = Record<string, unknown>;
+
+export function parseServiceClassification(body: Raw) {
+  return {
+    branchId: optionalUuid(body.branch_id ?? body.branchId, "branchId"),
+    serviceCode: requiredText(body.service_code ?? body.serviceCode, "serviceCode", 80),
+    nationalServiceCode: optionalText(body.national_service_code ?? body.nationalServiceCode, "nationalServiceCode", 80),
+    municipalServiceCode: optionalText(body.municipal_service_code ?? body.municipalServiceCode, "municipalServiceCode", 80),
+    cnaeCode: optionalText(body.cnae_code ?? body.cnaeCode, "cnaeCode", 20),
+    description: requiredText(body.description, "description", 240),
+    isWithheld: optionalBoolean(body.is_withheld ?? body.isWithheld, "isWithheld") ?? false,
+    isCte: optionalBoolean(body.is_cte ?? body.isCte, "isCte") ?? false,
+    effectiveFrom: optionalDate(body.effective_from ?? body.effectiveFrom, "effectiveFrom"),
+    effectiveTo: optionalDate(body.effective_to ?? body.effectiveTo, "effectiveTo"),
+  };
+}
+
+export function parseTaxRule(body: Raw) {
+  const scopeType = requiredEnum(body.scope_type ?? body.scopeType, "scopeType", ["GROUP", "YARD"] as const);
+  const taxLevel = requiredEnum(body.tax_level ?? body.taxLevel, "taxLevel", ["MUNICIPAL", "STATE", "FEDERAL"] as const);
+  const economicGroupId = optionalUuid(body.economic_group_id ?? body.economicGroupId, "economicGroupId");
+  const yardId = optionalUuid(body.yard_id ?? body.yardId, "yardId");
+  if (scopeType === "GROUP" && (!economicGroupId || yardId)) invalid("scopeType", "group_scope_requires_only_group");
+  if (scopeType === "YARD" && !yardId) invalid("scopeType", "yard_scope_requires_yard");
+  if (taxLevel !== "MUNICIPAL" && scopeType !== "GROUP") invalid("taxLevel", "state_and_federal_are_group_only");
+  const effectiveFrom = optionalDate(body.effective_from ?? body.effectiveFrom, "effectiveFrom");
+  const effectiveTo = optionalDate(body.effective_to ?? body.effectiveTo, "effectiveTo");
+  validateDateRange(effectiveFrom, effectiveTo);
+  return {
+    economicGroupId,
+    yardId,
+    supersedesRuleId: optionalUuid(body.supersedes_rule_id ?? body.supersedesRuleId, "supersedesRuleId"),
+    scopeType: scopeType as FiscalTaxScope,
+    taxLevel: taxLevel as FiscalTaxLevel,
+    taxCode: requiredText(body.tax_code ?? body.taxCode, "taxCode", 40),
+    ratePercent: requiredRate(body.rate_percent ?? body.ratePercent),
+    regime: requiredText(body.regime, "regime", 40),
+    incidenceMunicipalityCode: optionalDigits(body.incidence_municipality_code ?? body.incidenceMunicipalityCode, "incidenceMunicipalityCode", 7),
+    effectiveFrom,
+    effectiveTo,
+    source: optionalText(body.source, "source", 240),
+  };
+}
+
+export function parseIssuerSetting(body: Raw) {
+  const scopeType = requiredEnum(body.scope_type ?? body.scopeType, "scopeType", ["GROUP", "TENANT"] as const);
+  const economicGroupId = optionalUuid(body.economic_group_id ?? body.economicGroupId, "economicGroupId");
+  if ((scopeType === "GROUP") !== Boolean(economicGroupId)) invalid("scopeType", "group_scope_requires_group");
+  const effectiveFrom = optionalDate(body.effective_from ?? body.effectiveFrom, "effectiveFrom");
+  const effectiveTo = optionalDate(body.effective_to ?? body.effectiveTo, "effectiveTo");
+  validateDateRange(effectiveFrom, effectiveTo);
+  const credentialSecretRef = requiredText(body.credential_secret_ref ?? body.credentialSecretRef, "credentialSecretRef", 500);
+  if (!credentialSecretRef.startsWith("secret://") && !credentialSecretRef.startsWith("arn:aws:secretsmanager:")) {
+    invalid("credentialSecretRef", "secret_reference_required");
+  }
+  return {
+    economicGroupId,
+    supersedesSettingId: optionalUuid(body.supersedes_setting_id ?? body.supersedesSettingId, "supersedesSettingId"),
+    scopeType: scopeType as FiscalIssuerScope,
+    issuerDocument: requiredDigits(body.issuer_document ?? body.issuerDocument, "issuerDocument", 14),
+    issuerMunicipalityCode: requiredDigits(body.issuer_municipality_code ?? body.issuerMunicipalityCode, "issuerMunicipalityCode", 7),
+    credentialSecretRef,
+    effectiveFrom,
+    effectiveTo,
+  };
+}
+
+function requiredRate(value: unknown): string {
+  const text = typeof value === "number" || typeof value === "string" ? String(value).trim() : "";
+  if (!/^(?:100(?:\.0{1,6})?|\d{1,2}(?:\.\d{1,6})?)$/.test(text)) invalid("ratePercent", "invalid_rate");
+  return text;
+}
+
+function requiredText(value: unknown, field: string, max: number): string {
+  if (typeof value !== "string" || value.trim().length === 0 || value.trim().length > max) invalid(field, "invalid_text");
+  return value.trim();
+}
+
+function optionalText(value: unknown, field: string, max: number): string | undefined {
+  if (value === undefined || value === null) return undefined;
+  return requiredText(value, field, max);
+}
+
+function optionalBoolean(value: unknown, field: string): boolean | undefined {
+  if (value === undefined || value === null) return undefined;
+  if (typeof value !== "boolean") invalid(field, "boolean_required");
+  return value;
+}
+
+function requiredDigits(value: unknown, field: string, length: number): string {
+  if (typeof value !== "string" || !new RegExp(`^[0-9]{${length}}$`).test(value)) invalid(field, `${length}_digits_required`);
+  return value;
+}
+
+function optionalDigits(value: unknown, field: string, length: number): string | undefined {
+  if (value === undefined || value === null || value === "") return undefined;
+  return requiredDigits(value, field, length);
+}
+
+function optionalUuid(value: unknown, field: string): string | undefined {
+  if (value === undefined || value === null || value === "") return undefined;
+  if (typeof value !== "string" || !/^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(value)) invalid(field, "uuid_required");
+  return value;
+}
+
+function optionalDate(value: unknown, field: string): string | undefined {
+  if (value === undefined || value === null || value === "") return undefined;
+  if (typeof value !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(value) || Number.isNaN(Date.parse(`${value}T00:00:00Z`))) invalid(field, "date_required");
+  return value;
+}
+
+function validateDateRange(from?: string, to?: string): void {
+  if (from && to && to <= from) invalid("effectiveTo", "must_be_after_effective_from");
+}
+
+function requiredEnum<const T extends readonly string[]>(value: unknown, field: string, values: T): T[number] {
+  if (typeof value !== "string" || !values.includes(value as T[number])) invalid(field, "invalid_enum");
+  return value as T[number];
+}
+
+function invalid(field: string, reason: string): never {
+  throw new FiscalError(400, "INVALID_FISCAL_CONFIGURATION", reason, `${field} is invalid.`);
+}

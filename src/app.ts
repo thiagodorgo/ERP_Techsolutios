@@ -71,6 +71,7 @@ import { createFinancialPeriodCloseRouter } from "./modules/financial-period-clo
 import { createChequeRouter } from "./modules/cheques/index.js";
 import { createFinancialSummaryRouter } from "./modules/financial-summary/index.js";
 import { createGroupPanelRouter } from "./modules/group-panel/index.js";
+import { createFiscalRouter } from "./modules/fiscal/index.js";
 import { createTagRouter } from "./modules/tags/index.js";
 import { createGeographicCodeRouter } from "./modules/registry/geographic-codes/index.js";
 import { createCepRouter } from "./modules/registry/geo/index.js";
@@ -284,6 +285,7 @@ export function createApp(service: ICoreSaasService, options: CreateAppOptions =
   // gestor do grupo (passo 0, no serviço); cada pátio é lido no contexto dele, com a permissão do usuário local dali.
   // Nenhuma entrada do cliente escolhe organização. git add src/app.ts, senão CI route_not_found.
   app.use("/api/v1", attachAuthenticatedActor(), createGroupPanelRouter(service));
+  app.use("/api/v1", attachAuthenticatedActor(), createFiscalRouter());
   app.use("/api/v1", attachAuthenticatedActor(), createTagRouter());
   app.use("/api/v1", attachAuthenticatedActor(), createGeographicCodeRouter());
   app.use("/api/v1", attachAuthenticatedActor(), createCepRouter());
