@@ -46,12 +46,14 @@ export type ProcessListItem = {
   readonly id: string;
   readonly vehiclePlate: string | null;
   // B-LEG-M01-02 — colunas do velho. Chassi/fabricante/modelo/cor vêm do processo; "Saída" (`releasedAt`) e "Ent."
-  // (`entryCount`, passagens do veículo na organização) vêm da lista do servidor. Lacre e docto de remoção saem em
-  // blocos posteriores (M01-04 e M01-03) e não existem neste tipo.
+  // (`entryCount`, passagens do veículo na organização) vêm da lista do servidor. Lacre fica no M01-04; tipo e
+  // documento de remoção pertencem ao M01-03.
   readonly vehicleChassis: string | null;
   readonly vehicleBrand: string | null;
   readonly vehicleModel: string | null;
   readonly vehicleColor: string | null;
+  readonly vehicleTypeId?: string | null;
+  readonly removalDocumentNumber?: string | null;
   readonly vehicleUnidentified: boolean;
   readonly yardId: string | null;
   readonly profileId: string;
@@ -178,6 +180,7 @@ export type ImpoundQueueFilter = "all" | "in_yard" | "released";
 export type ProcessesFilters = {
   readonly status: ProcessStatusFilter;
   readonly yardId: string;
+  readonly vehicleTypeId?: string;
   readonly plate: string;
   readonly limit?: number;
   // B-LEG-M01-02 — filtros de servidor (busca multi-campo, fila, período, autoridade, paginação).
@@ -216,12 +219,36 @@ export type ProcessCreatePayload = {
   readonly vehicleModel?: string;
   readonly vehicleColor?: string;
   readonly vehicleYear?: number;
+  readonly vehicleTypeId?: string;
+  readonly removalDocumentNumber?: string;
+  readonly driverName?: string;
+  readonly ownerName?: string;
+  readonly ownerAddress?: {
+    readonly postalCode?: string; readonly street?: string; readonly number?: string; readonly complement?: string;
+    readonly neighborhood?: string; readonly city?: string; readonly state?: string; readonly ibge?: string;
+  };
   readonly vehicleUnidentified?: boolean;
   readonly unidentifiedReason?: string;
   readonly originAgentName?: string;
   readonly authorityCaseNumber?: string;
   readonly incidentReportNumber?: string;
   readonly legalBasis?: string;
+};
+
+export type ProcessUpdatePayload = {
+  readonly vehiclePlate?: string | null;
+  readonly vehicleChassis?: string | null;
+  readonly vehicleRenavam?: string | null;
+  readonly vehicleBrand?: string | null;
+  readonly vehicleModel?: string | null;
+  readonly vehicleColor?: string | null;
+  readonly vehicleYear?: number | null;
+  readonly vehicleTypeId?: string | null;
+  readonly removalDocumentNumber?: string | null;
+  readonly originAgentName?: string | null;
+  readonly authorityCaseNumber?: string | null;
+  readonly incidentReportNumber?: string | null;
+  readonly legalBasis?: string | null;
 };
 
 export type ProcessCreateField =
@@ -254,6 +281,7 @@ export type ChecklistRunSummaryItem = {
   // do dossiê. null quando o backend não resolve o nome (a UI cai no rótulo genérico).
   readonly templateName: string | null;
   readonly templateVersion: number;
+  readonly role: string | null;
   readonly status: ChecklistRunStatus;
   readonly relatedEntityType: string | null;
   readonly relatedEntityId: string | null;

@@ -222,7 +222,7 @@ test("validadores: fila e período inválidos rejeitam; período default é entr
 });
 
 // ── contrato do DTO da lista (colunas do velho presentes; Lacre/docto movidos a blocos posteriores) ─────────
-test("dto: lista expõe as colunas entregues e NÃO expõe Lacre nem docto de remoção (E-M01-02)", async () => {
+test("dto: lista expõe documento de remoção no bloco de destino e mantém Lacre fora (E-M01-02)", async () => {
   const service = setup();
   const a = actor();
   const repo = getMemoryImpoundRepositoryForTests();
@@ -234,6 +234,7 @@ test("dto: lista expõe as colunas entregues e NÃO expõe Lacre nem docto de re
       vehicleBrand: "Volkswagen",
       vehicleModel: "Gol",
       vehicleColor: "Prata",
+      removalDocumentNumber: "REM-0042",
       enteredAt: new Date("2026-01-10T12:00:00Z"),
     }),
   );
@@ -248,9 +249,9 @@ test("dto: lista expõe as colunas entregues e NÃO expõe Lacre nem docto de re
   assert.equal(item.vehicleColor, "Prata");
   assert.equal(item.statusLabel, "Custódia ativa");
   assert.equal(item.enteredAt, "2026-01-10T12:00:00.000Z");
-  // Lacre (B-LEG-M01-04) e docto de remoção (B-LEG-M01-03) saíram deste bloco: o DTO não entrega as chaves.
+  assert.equal(item.removalDocumentNumber, "REM-0042");
+  // Lacre continua no B-LEG-M01-04.
   assert.equal("seal" in item, false);
-  assert.equal("removalDocumentNumber" in item, false);
 });
 
 // ── achado 2 (conferência): combinar fila + situação aplica os DOIS filtros (E lógico) ─────────────────────
@@ -385,19 +386,20 @@ test("validadores: ordenação fora da allowlist e direção inválida rejeitam 
   );
 });
 
-// ── aceite 009 (tipo): sem dado de tipo no processo, o filtro falha fechado — nunca devolve tudo ──────────
-test("lista: filtro de tipo de veículo é recusado (400), nunca ignorado devolvendo tudo (aceite 009)", async () => {
+// ── aceite 009 (tipo): B-LEG-M01-03 liga o cadastro editável ao processo e filtra no servidor ───────────────
+test("lista: filtro de tipo de veículo aceita aliases e nunca devolve processo de outro tipo (aceite 009)", async () => {
   const service = setup();
   const a = actor();
   const repo = getMemoryImpoundRepositoryForTests();
-  repo.seedProcessForTests(bareProcess(a.tenantId, { vehiclePlate: "MTO0001" }));
-  repo.seedProcessForTests(bareProcess(a.tenantId, { vehiclePlate: "CAR0001" }));
+  const motorcycleTypeId = randomUUID();
+  const carTypeId = randomUUID();
+  const motorcycle = bareProcess(a.tenantId, { vehiclePlate: "MTO0001", vehicleTypeId: motorcycleTypeId });
+  repo.seedProcessForTests(motorcycle);
+  repo.seedProcessForTests(bareProcess(a.tenantId, { vehiclePlate: "CAR0001", vehicleTypeId: carTypeId }));
 
-  for (const query of [{ type: "moto" }, { vehicle_type: "moto" }, { vehicleType: "moto" }]) {
-    await assert.rejects(
-      () => service.list(a, query),
-      (e: unknown) => e instanceof ImpoundError && e.statusCode === 400 && e.reason === "vehicle_type_filter_unavailable",
-    );
+  for (const query of [{ type: motorcycleTypeId }, { vehicle_type: motorcycleTypeId }, { vehicleType: motorcycleTypeId }]) {
+    const result = await service.list(a, query);
+    assert.deepEqual(result.items.map((item) => item.id), [motorcycle.id]);
   }
 });
 

@@ -213,7 +213,7 @@ if (!connectionString) {
 
   // ── vocabulário de fase ────────────────────────────────────────────────────
 
-  test("fase: o CHECK aceita exatamente as três fases do domínio e recusa o resto", async () => {
+  test("fase: o CHECK aceita exatamente as fases do domínio e recusa o resto", async () => {
     await comCenario(connection, async ({ client, tenantId, workOrderId, templateId }) => {
       for (const role of CHECKLIST_APPLICABILITY_ROLES) {
         await client.query("SAVEPOINT fase");
@@ -221,11 +221,8 @@ if (!connectionString) {
         await client.query("ROLLBACK TO SAVEPOINT fase");
       }
 
-      // `custody_yard` é o caso concreto que o dono já antecipou e que ainda NÃO foi decidido (é valor de fase
-      // ou discriminador próprio?). Enquanto não houver decisão, o banco recusa: melhor recusar do que aceitar
-      // uma fase que metade do sistema não entende.
       await assert.rejects(
-        inserirVinculo(client, { tenantId, workOrderId, templateId, role: "custody_yard" }),
+        inserirVinculo(client, { tenantId, workOrderId, templateId, role: "custody_unknown" }),
         (error: unknown) => {
           assert.match(mensagem(error), /work_order_checklists_role_chk/);
           return true;

@@ -135,6 +135,21 @@ export class NotificationService {
     return { examined: true, marked, errors };
   }
 
+  // B-LEG-M01-09 — o vencimento da reapresentação nasce da liberação FOR_REPAIR, não do perfil jurisdicional.
+  // A chave única (tenant, process, kind) torna o sweep idempotente e preserva a trilha existente.
+  async markRepairPresentationOverdue(tenantId: string, processId: string, dueAt: Date, now: Date, actorId?: string): Promise<boolean> {
+    if (dueAt.getTime() >= now.getTime()) return false;
+    const result = await this.repository.markDue({
+      tenantId,
+      processId,
+      kind: "REPAIR_PRESENTATION_OVERDUE",
+      dueAt,
+      actorId,
+      occurredAt: now,
+    });
+    return result.created;
+  }
+
   // Varredura de UM tenant (o sweep chama por tenant). try/catch POR candidato isola o raio de dano — um processo
   // que lance NÃO derruba a varredura dos demais.
   async markDueTenantScan(tenantId: string, now: Date = new Date()): Promise<TenantNotifyScanResult> {
