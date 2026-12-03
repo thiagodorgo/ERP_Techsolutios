@@ -131,6 +131,15 @@ export function dailyCoverageByRefDate(lines: readonly ProcessCharge[]): Map<str
   return coverage;
 }
 
+export function dailyOrphanCount(lines: readonly ProcessCharge[], horizonRefDates: ReadonlySet<string>): number {
+  let orphans = 0;
+  for (const line of lines) {
+    if (line.kind !== "DAILY" || line.refDate === undefined || horizonRefDates.has(line.refDate)) continue;
+    if (dailyNetCents(line.id, lines) > 0) orphans += 1;
+  }
+  return orphans;
+}
+
 type StoredProfile = {
   readonly scope: ProfileScope;
   readonly model: DailyModel;
@@ -390,6 +399,7 @@ export class InMemoryChargeRepository implements ChargeRepository {
     }
     const lines = await this.listCharges({ tenantId, processId });
     if ((dailyCoverageByRefDate(lines).get(refDate) ?? 0) >= refDateOccurrence) return undefined;
+    if (duePeriodSeq <= dailyOrphanCount(lines, new Set(periods.map((period) => period.refDate)))) return undefined;
     return (await this.maxDailyPeriodSeq(tenantId, processId)) + 1;
   }
 

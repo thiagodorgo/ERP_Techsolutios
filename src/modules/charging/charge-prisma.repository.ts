@@ -12,6 +12,7 @@ import {
   buildSettlementEventPayload,
   chargeEventType,
   dailyCoverageByRefDate,
+  dailyOrphanCount,
   type ChargeRepository,
   type FinishRunInput,
   type StartRunInput,
@@ -318,6 +319,7 @@ export class PrismaChargeRepository implements ChargeRepository {
     }
     const lines = await this.listCharges({ tenantId, processId });
     if ((dailyCoverageByRefDate(lines).get(refDate) ?? 0) >= refDateOccurrence) return undefined;
+    if (duePeriodSeq <= dailyOrphanCount(lines, new Set(periods.map((period) => period.refDate)))) return undefined;
     return (await this.maxDailyPeriodSeq(tenantId, processId)) + 1;
   }
 

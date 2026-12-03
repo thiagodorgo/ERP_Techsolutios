@@ -230,6 +230,76 @@ for (const scenario of entryCorrectionSweepCases) {
   });
 }
 
+// R3 (decisão do dono) — DAILY ativa importada do legado pode carregar ref_date fora do horizonte
+// recomputado. Ela cobre o ordinal ainda devido; o sweep não pode cobrar os mesmos cinco ordinais outra vez.
+test("B-LEG-M01-03 (R3): DAILY ativa fora do horizonte cobre o ordinal sem cobrança em dobro", async () => {
+  resetImpoundRuntimeForTests();
+  resetChargeRuntimeForTests();
+  const tenantId = randomUUID();
+  const profileId = randomUUID();
+  const impoundRepo = getMemoryImpoundRepositoryForTests();
+  const chargeRepo = getMemoryChargeRepositoryForTests();
+  chargeRepo.setProfileForTests(tenantId, profileId, {
+    scope: "YARD",
+    model: "ROLLING_24H",
+    cap: "UNLIMITED",
+    dailyServiceCatalogId: "svc-daily",
+  });
+
+  const enteredAt = new Date("2026-01-01T03:00:00.000Z");
+  const process = await impoundRepo.openFromRemovalAtomic({
+    tenantId,
+    serviceOrderId: randomUUID(),
+    profileId,
+    originAuthority: "Autoridade de teste",
+    unidentifiedReason: "Aguardando vistoria",
+    completedAt: enteredAt,
+    actorId: undefined,
+  });
+  await impoundRepo.applyTransition({
+    tenantId,
+    processId: process.id,
+    expectedFrom: "IN_REMOVAL",
+    to: "RECEPTION",
+    setEnteredAt: true,
+    setFrozenAt: false,
+    event: {
+      type: "STATUS_CHANGE",
+      payload: { from: "IN_REMOVAL", to: "RECEPTION", reason: null },
+      occurredAt: enteredAt,
+      actorId: undefined,
+    },
+  });
+  chargeRepo.setTimezoneForTests(tenantId, process.id, SP);
+
+  const asOf = new Date("2026-01-06T03:00:00.000Z");
+  for (let periodSeq = 1; periodSeq <= 5; periodSeq += 1) {
+    const result = await chargeRepo.accrueDailyCharge({
+      tenantId,
+      processId: process.id,
+      periodSeq,
+      refDate: `2024-01-${String(periodSeq).padStart(2, "0")}`,
+      unitAmount: "10.00",
+      currency: "BRL",
+      occurredAt: asOf,
+    });
+    assert.equal(result.created, true, `semeadura histórica do ordinal ${periodSeq}`);
+  }
+
+  const chargeService = createChargeServiceWithResolver(fixedResolver(10));
+  let statement = await chargeService.getStatement(chargeActor(tenantId), process.id, asOf);
+  assert.equal(statement.total, "50.00", "ledger legado começa com cinco diárias ativas");
+
+  const sweep = await chargeService.accrueProcess(tenantId, process.id, asOf, undefined);
+  statement = await chargeService.getStatement(chargeActor(tenantId), process.id, asOf);
+  assert.equal(sweep.accrued, 0, "as cinco linhas órfãs cobrem os cinco ordinais devidos");
+  assert.equal(statement.total, "50.00", "o sweep não duplica a cobrança do ledger legado");
+  assert.equal(statement.lines.filter((line) => line.kind === "DAILY").length, 5, "nenhuma DAILY duplicada");
+
+  const replay = await chargeService.accrueProcess(tenantId, process.id, asOf, undefined);
+  assert.equal(replay.accrued, 0, "replay permanece idempotente");
+});
+
 // A-01 — ida e volta: 01/01 → 06/01 (tudo estornado) → 01/01 de novo. As datas voltam a ser devidas e a DAILY
 // zerada NÃO pode cobri-las: o horizonte reaberto ganha linhas novas monotônicas, uma cobrança por período.
 test("B-LEG-M01-03 (A-01): entrada corrigida para depois e de volta para a data original cobra cada período uma vez", async () => {
