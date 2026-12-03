@@ -297,6 +297,69 @@ for (const scenario of [
   });
 }
 
+test("B-LEG-M01-03 (R3 HEAD): correção para entrada anterior aplica órfãs sobre o horizonte completo antes do prefixo", async () => {
+  resetImpoundRuntimeForTests();
+  resetChargeRuntimeForTests();
+  const tenantId = randomUUID();
+  const profileId = randomUUID();
+  const impoundRepo = getMemoryImpoundRepositoryForTests();
+  const chargeRepo = getMemoryChargeRepositoryForTests();
+  chargeRepo.setProfileForTests(tenantId, profileId, { scope: "YARD", model: "ROLLING_24H", cap: "UNLIMITED", dailyServiceCatalogId: "svc-daily" });
+
+  const enteredAt = new Date("2026-01-04T03:00:00.000Z");
+  const asOf = new Date("2026-01-08T03:00:00.000Z");
+  const process = await impoundRepo.openFromRemovalAtomic({
+    tenantId,
+    serviceOrderId: randomUUID(),
+    profileId,
+    originAuthority: "Autoridade de teste",
+    unidentifiedReason: "Aguardando vistoria",
+    completedAt: enteredAt,
+    actorId: undefined,
+  });
+  await impoundRepo.applyTransition({
+    tenantId,
+    processId: process.id,
+    expectedFrom: "IN_REMOVAL",
+    to: "RECEPTION",
+    setEnteredAt: true,
+    setFrozenAt: false,
+    event: { type: "STATUS_CHANGE", payload: { from: "IN_REMOVAL", to: "RECEPTION", reason: null }, occurredAt: enteredAt, actorId: undefined },
+  });
+  chargeRepo.setTimezoneForTests(tenantId, process.id, SP);
+  await seedDailyTariff(tenantId, "svc-daily", 10);
+
+  for (const [index, refDate] of ["2026-01-04", "2026-01-05", "2026-01-06", "2030-01-01"].entries()) {
+    const seeded = await chargeRepo.accrueDailyCharge({
+      tenantId,
+      processId: process.id,
+      periodSeq: index + 1,
+      refDate,
+      unitAmount: "10.00",
+      currency: "BRL",
+      occurredAt: asOf,
+    });
+    assert.equal(seeded.created, true, `semeadura histórica ${index + 1}`);
+  }
+
+  const impoundService = createMemoryImpoundService();
+  const requesterId = randomUUID();
+  const approver: ImpoundActorContext = { tenantId, userId: randomUUID(), roles: ["manager"], permissions: ["late_entry:grant"] };
+  const requester: ImpoundActorContext = { tenantId, userId: requesterId, roles: ["manager"], permissions: ["impound:read", "impound:update", "impound:correct_entry_date"] };
+  await impoundService.grantLateEntry(approver, { requester_user_id: requesterId, reason: "Documento recebido após conferência" });
+  await impoundService.update(requester, process.id, { entered_at: "2026-01-01", entry_date_reason: "Correção documental" });
+
+  const chargeService = createChargeServiceWithResolver(fixedResolver(10));
+  const statement = await chargeService.getStatement(chargeActor(tenantId), process.id, asOf);
+  assert.equal(statement.total, "60.00", "E=3 e O=1 deixam exatamente duas lacunas no prefixo anterior");
+  const lines = await chargeRepo.listCharges({ tenantId, processId: process.id });
+  assert.deepEqual(
+    lines.filter((line) => line.kind === "DAILY" && dailyNetCents(line.id, lines) > 0).map((line) => line.refDate).sort(),
+    ["2026-01-02", "2026-01-03", "2026-01-04", "2026-01-05", "2026-01-06", "2030-01-01"],
+    "o fallback cobre 01/01 e as duas lacunas restantes são materializadas",
+  );
+});
+
 // R3 (decisão do dono) — DAILY ativa importada do legado pode carregar ref_date fora do horizonte
 // recomputado. Ela cobre o ordinal ainda devido; o sweep não pode cobrar os mesmos cinco ordinais outra vez.
 test("B-LEG-M01-03 (R3): DAILY ativa fora do horizonte cobre o ordinal sem cobrança em dobro", async () => {
