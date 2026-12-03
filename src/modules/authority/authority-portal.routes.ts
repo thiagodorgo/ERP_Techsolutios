@@ -12,8 +12,17 @@ import {
   type AuthorityReleaseApprovalServiceResolver,
 } from "./authority-release-approval.controller.js";
 import { createDefaultAuthorityReleaseApprovalService } from "./authority-release-approval.runtime.js";
+import {
+  AuthorityCustodyDocumentController,
+  type AuthorityCustodyDocumentControllerResult,
+  type AuthorityCustodyDocumentServiceResolver,
+} from "./authority-custody-document.controller.js";
+import { createDefaultAuthorityCustodyDocumentService } from "./authority-custody-document.runtime.js";
 import { sendVerifiedFile } from "../evidence/serve-verified-file.js";
-import { AuthorityRepairPhotoController, type AuthorityRepairPhotoServiceResolver } from "./authority-repair-photo.controller.js";
+import {
+  AuthorityRepairPhotoController,
+  type AuthorityRepairPhotoServiceResolver,
+} from "./authority-repair-photo.controller.js";
 import { createDefaultAuthorityRepairPhotoService } from "./authority-repair-photo.runtime.js";
 
 // Ω5P PR-18a/b/19 — router do authority-portal, montado em /portal/v1/authority pelo portal-app (aditivo; o
@@ -24,11 +33,13 @@ export function createAuthorityPortalRouter(
   resolveService: AuthorityPortalServiceResolver = createDefaultAuthorityPortalService,
   resolveRemovalService: AuthorityRemovalServiceResolver = createDefaultAuthorityRemovalService,
   resolveApprovalService: AuthorityReleaseApprovalServiceResolver = createDefaultAuthorityReleaseApprovalService,
+  resolveCustodyDocumentService: AuthorityCustodyDocumentServiceResolver = createDefaultAuthorityCustodyDocumentService,
   resolveRepairPhotoService: AuthorityRepairPhotoServiceResolver = createDefaultAuthorityRepairPhotoService,
 ): Router {
   const router = Router();
   const controller = new AuthorityPortalController(resolveService, resolveRemovalService);
   const approvalController = new AuthorityReleaseApprovalController(resolveApprovalService);
+  const custodyDocumentController = new AuthorityCustodyDocumentController(resolveCustodyDocumentService);
   const repairPhotoController = new AuthorityRepairPhotoController(resolveRepairPhotoService);
 
   // B-LEG-M14-03 — recusa uniforme ANTES de qualquer consulta ao arquivo. O portal nunca compartilha
@@ -40,6 +51,18 @@ export function createAuthorityPortalRouter(
   router.post(
     "/challenge",
     handle((request) => controller.challenge(request)),
+  );
+  router.get(
+    "/custodies/:processId/documents",
+    handleAuthorityDocument((request) => custodyDocumentController.list(request)),
+  );
+  router.post(
+    "/custodies/:processId/documents",
+    handleAuthorityDocument((request) => custodyDocumentController.upload(request)),
+  );
+  router.get(
+    "/custodies/:processId/documents/:attachmentId/download",
+    handleAuthorityDocument((request) => custodyDocumentController.download(request)),
   );
   router.get(
     "/presentations/:processId/:presentationId/repair-photos",
@@ -74,6 +97,25 @@ export function createAuthorityPortalRouter(
   );
 
   return router;
+}
+
+function handleAuthorityDocument(
+  fn: (request: Request) => Promise<AuthorityCustodyDocumentControllerResult>,
+): (request: Request, response: Response) => void {
+  return (request, response) => {
+    fn(request)
+      .then((result) => {
+        if (result.file) {
+          response.status(result.status);
+          void sendVerifiedFile(response, result.file);
+          return;
+        }
+        response.status(result.status).json(result.body);
+      })
+      .catch(() => {
+        response.status(500).json({ error: { code: "PORTAL_ERROR", message: "Não foi possível processar a solicitação." } });
+      });
+  };
 }
 
 function handle(
