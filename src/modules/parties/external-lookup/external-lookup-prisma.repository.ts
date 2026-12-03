@@ -60,12 +60,22 @@ export class PrismaExternalLookupRepository implements ExternalLookupRepository 
         where: { tenant_id_user_id_usage_date: { tenant_id: tenantId, user_id: userId, usage_date: new Date(`${usageDate}T00:00:00.000Z`) } },
         data: { used_count: { increment: 1 } },
       });
-      return { remaining: dailyLimit - used - 1, usageDate };
+      // t1-10: a reserva ganha identidade persistida; a compensação na falha é idempotente por este id.
+      const [reservation] = await tx.$queryRaw<Array<{ id: string }>>`
+        INSERT INTO external_lookup_reservations (tenant_id, user_id, usage_date, status)
+        VALUES (${tenantId}::uuid, ${userId}::uuid, ${usageDate}::date, 'RESERVED')
+        RETURNING id::text
+      `;
+      return { id: reservation!.id, remaining: dailyLimit - used - 1, usageDate };
     });
   }
 
   recordResult(input: RecordLookupInput): Promise<ExternalLookupOutcome> {
     return withTenantRls(this.client, input.tenantId, async (tx) => {
+      await tx.$executeRaw`
+        UPDATE external_lookup_reservations SET status = 'CONSUMED', updated_at = now()
+        WHERE tenant_id = ${input.tenantId}::uuid AND id = ${input.reservation.id}::uuid AND status = 'RESERVED'
+      `;
       let partyId: string | undefined;
       let partyCreated = false;
       let contactsAdded = 0;
@@ -134,6 +144,20 @@ export class PrismaExternalLookupRepository implements ExternalLookupRepository 
 
   recordFailure(input: Omit<RecordLookupInput, "result">, reason: string): Promise<ExternalLookupOutcome> {
     return withTenantRls(this.client, input.tenantId, async (tx) => {
+      // t1-10: grava FAILED e devolve a RESERVA na MESMA transação curta, no dia CONGELADO da reserva.
+      // Idempotente: só a reserva ainda RESERVED libera cota; repetição ou sucesso já consumido não decrementa.
+      const released = await tx.$queryRaw<Array<{ usage_date: Date }>>`
+        UPDATE external_lookup_reservations SET status = 'RELEASED', updated_at = now()
+        WHERE tenant_id = ${input.tenantId}::uuid AND id = ${input.reservation.id}::uuid AND status = 'RESERVED'
+        RETURNING usage_date
+      `;
+      if (released.length === 1) {
+        await tx.$executeRaw`
+          UPDATE external_lookup_daily_usages SET used_count = used_count - 1
+          WHERE tenant_id = ${input.tenantId}::uuid AND user_id = ${input.userId}::uuid
+            AND usage_date = ${released[0]!.usage_date} AND used_count > 0
+        `;
+      }
       const call = await tx.externalLookupCall.create({ data: { tenant_id: input.tenantId, user_id: input.userId, process_id: input.processId, source: input.source, status: "FAILED", unit_cost: input.unitCost, currency: input.currency, failure_reason: reason } });
       return { id: call.id, status: "FAILED", source: call.source, occurredAt: call.occurred_at, partyCreated: false, contactsAdded: 0 };
     });

@@ -42,7 +42,10 @@ export type ExternalLookupContext = {
 };
 
 export type ExternalLookupReservation = {
+  /** Identificador da reserva; a compensação é idempotente por este id (t1-10). */
+  readonly id: string;
   readonly remaining: number;
+  /** Dia de negócio (America/Sao_Paulo) CONGELADO na reserva; a compensação usa este dia, nunca o atual. */
   readonly usageDate: string;
 };
 
@@ -63,6 +66,7 @@ export type RecordLookupInput = {
   readonly source: string;
   readonly unitCost: string;
   readonly currency: string;
+  readonly reservation: ExternalLookupReservation;
   readonly result: VehicleRegistryLookupResult;
 };
 

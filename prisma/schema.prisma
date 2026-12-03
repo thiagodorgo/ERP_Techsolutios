@@ -65,6 +65,7 @@ model Tenant {
   external_lookup_limits        ExternalLookupLimit[]
   external_lookup_daily_usages  ExternalLookupDailyUsage[]
   external_lookup_calls         ExternalLookupCall[]
+  external_lookup_reservations  ExternalLookupReservation[]
   impound_late_entry_grants     ImpoundLateEntryGrant[]
   custody_events                CustodyEvent[]
   intake_inspections            IntakeInspection[]
@@ -331,6 +332,7 @@ model User {
   external_lookup_limit            ExternalLookupLimit?
   external_lookup_daily_usages     ExternalLookupDailyUsage[]
   external_lookup_calls            ExternalLookupCall[]
+  external_lookup_reservations     ExternalLookupReservation[]
   tenant                           Tenant                  @relation(fields: [tenant_id], references: [id], onDelete: Restrict)
 
   @@unique([tenant_id, id])
@@ -4070,6 +4072,23 @@ model ExternalLookupDailyUsage {
   @@unique([tenant_id, user_id, usage_date])
   @@index([tenant_id, usage_date])
   @@map("external_lookup_daily_usages")
+}
+
+// t1-10 (conserto PR #711) — estado da reserva de cota: RESERVED vira CONSUMED (consulta externa
+// retornou) ou RELEASED (provedor falhou e a cota voltou no dia congelado da reserva).
+model ExternalLookupReservation {
+  id         String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenant_id  String   @db.Uuid
+  user_id    String   @db.Uuid
+  usage_date DateTime @db.Date
+  status     String   @default("RESERVED")
+  created_at DateTime @default(now()) @db.Timestamptz(6)
+  updated_at DateTime @default(now()) @updatedAt @db.Timestamptz(6)
+  tenant     Tenant   @relation(fields: [tenant_id], references: [id], onDelete: Restrict)
+  user       User     @relation(fields: [tenant_id, user_id], references: [tenant_id, id], onDelete: Restrict)
+  @@unique([tenant_id, id])
+  @@index([tenant_id, user_id, usage_date])
+  @@map("external_lookup_reservations")
 }
 
 // O resultado é privado; a resposta HTTP usa allowlist e nunca expõe result_opaque.

@@ -1,15 +1,17 @@
 import { randomUUID } from "node:crypto";
 import { deriveBusinessDate } from "../../../config/business-time.js";
-import type { ExternalLookupContext, ExternalLookupOutcome, ExternalLookupRepository, RecordLookupInput } from "./external-lookup.types.js";
+import type { ExternalLookupContext, ExternalLookupOutcome, ExternalLookupReservation, ExternalLookupRepository, RecordLookupInput } from "./external-lookup.types.js";
 import { ExternalLookupError } from "./external-lookup.types.js";
 
 type MemoryParty = { id: string; tenantId: string; displayName: string; documentKey?: string; contacts: Array<Record<string, unknown>> };
 type MemoryProcess = Omit<ExternalLookupContext, "yardId" | "authorityId"> & { tenantId: string; yardId?: string | null; authorityId?: string | null; ownerPartyId?: string };
+type MemoryReservation = { id: string; tenantId: string; userId: string; usageDate: string; status: "RESERVED" | "CONSUMED" | "RELEASED" };
 
 export class InMemoryExternalLookupRepository implements ExternalLookupRepository {
   readonly outcomes: ExternalLookupOutcome[] = [];
   readonly privateResults: Readonly<Record<string, unknown>>[] = [];
   readonly parties = new Map<string, MemoryParty>();
+  readonly reservations = new Map<string, MemoryReservation>();
   private readonly processes = new Map<string, MemoryProcess>();
   private readonly limits = new Map<string, number>();
   private readonly usage = new Map<string, number>();
@@ -36,10 +38,25 @@ export class InMemoryExternalLookupRepository implements ExternalLookupRepositor
     const used = this.usage.get(key) ?? 0;
     if (used >= limit) throw new ExternalLookupError(429, "EXTERNAL_LOOKUP_DAILY_LIMIT", "daily_limit_reached", "The daily external lookup limit was reached.");
     this.usage.set(key, used + 1);
-    return { remaining: limit - used - 1, usageDate };
+    const reservation: MemoryReservation = { id: randomUUID(), tenantId, userId, usageDate, status: "RESERVED" };
+    this.reservations.set(reservation.id, reservation);
+    return { id: reservation.id, remaining: limit - used - 1, usageDate };
+  }
+
+  usageCount(tenantId: string, userId: string, usageDate: string): number {
+    return this.usage.get(`${tenantId}:${userId}:${usageDate}`) ?? 0;
+  }
+
+  /** t1-10: compensação idempotente identificada pela reserva — só RESERVED transiciona; repetição não devolve outra cota. */
+  private transitionReservation(reservation: ExternalLookupReservation, status: "CONSUMED" | "RELEASED"): boolean {
+    const current = this.reservations.get(reservation.id);
+    if (!current || current.status !== "RESERVED") return false;
+    current.status = status;
+    return true;
   }
 
   async recordResult(input: RecordLookupInput) {
+    this.transitionReservation(input.reservation, "CONSUMED");
     const process = this.processes.get(input.processId);
     if (!process || process.tenantId !== input.tenantId) throw new ExternalLookupError(404, "IMPOUND_PROCESS_NOT_FOUND", "not_found", "Process was not found.");
     let partyCreated = false;
@@ -70,6 +87,11 @@ export class InMemoryExternalLookupRepository implements ExternalLookupRepositor
   }
 
   async recordFailure(input: Omit<RecordLookupInput, "result">, _reason: string) {
+    if (this.transitionReservation(input.reservation, "RELEASED")) {
+      const key = `${input.tenantId}:${input.userId}:${input.reservation.usageDate}`;
+      const used = this.usage.get(key) ?? 0;
+      this.usage.set(key, Math.max(0, used - 1));
+    }
     const outcome: ExternalLookupOutcome = { id: randomUUID(), status: "FAILED", source: input.source, occurredAt: new Date(), partyCreated: false, contactsAdded: 0 };
     this.outcomes.push(outcome);
     return outcome;

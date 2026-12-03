@@ -5,6 +5,7 @@ import { InMemoryExternalLookupRepository } from "../../src/modules/parties/exte
 import { ExternalLookupService } from "../../src/modules/parties/external-lookup/external-lookup.service.js";
 import type { VehicleRegistryProvider } from "../../src/modules/parties/external-lookup/external-lookup.types.js";
 import { ExternalLookupError } from "../../src/modules/parties/external-lookup/external-lookup.types.js";
+import { deriveBusinessDate } from "../../src/config/business-time.js";
 
 const tenantA = randomUUID();
 const tenantB = randomUUID();
@@ -164,4 +165,52 @@ test("concessão de pátio, de autoridade e de organização permitem; ausência
   await caso([{ scope_type: "ORGANIZATION" }], "allow");
   await caso([], "deny");
   await caso([{ scope_type: "YARD", yard_id: randomUUID() }], "deny");
+});
+
+test("falha externa devolve a mesma reserva e permite a próxima consulta (t1-10)", async () => {
+  const repository = new InMemoryExternalLookupRepository();
+  repository.seedProcess({ tenantId: tenantA, processId: processA, plate: "ABC1D23" });
+  let indisponivel = true;
+  const intermitente: VehicleRegistryProvider = {
+    source: "fake-registry",
+    unitCost: "1.250000",
+    currency: "BRL",
+    async lookupOwnerByPlate() {
+      if (indisponivel) throw new Error("base-indisponivel");
+      return { status: "FOUND", owner: { displayName: "Pessoa Sintética da Base", documentType: "NONE" }, opaqueResult: { providerReference: "fixture-2" } };
+    },
+  };
+  const service = new ExternalLookupService(repository, intermitente, organizationWide);
+  await service.configureDailyLimit(actor(), userA, 1);
+  await assert.rejects(() => service.lookupOwner(actor(), processA), (error: unknown) => error instanceof ExternalLookupError && error.statusCode === 503);
+  assert.equal(repository.outcomes[0]?.status, "FAILED", "a falha fica registrada");
+  const [primeira] = [...repository.reservations.values()];
+  assert.equal(primeira.status, "RELEASED", "a reserva da falha volta para a cota");
+  assert.equal(repository.usageCount(tenantA, userA, deriveBusinessDate(new Date())), 0, "o contador devolveu a cota");
+  indisponivel = false;
+  const segunda = await service.lookupOwner(actor(), processA);
+  assert.equal(segunda.status, "FOUND");
+  assert.equal(segunda.remainingToday, 0);
+  assert.equal(repository.usageCount(tenantA, userA, deriveBusinessDate(new Date())), 1, "contador final 1, nunca negativo nem 2");
+  const [reservaFinal] = [...repository.reservations.values()].slice(-1);
+  assert.equal(reservaFinal.status, "CONSUMED", "sucesso consome a reserva");
+  const chamadasAntes = repository.outcomes.length;
+  await repository.recordFailure({ tenantId: tenantA, userId: userA, processId: processA, source: "fake-registry", unitCost: "1.250000", currency: "BRL", reservation: primeira }, "provider_unavailable");
+  assert.equal(repository.usageCount(tenantA, userA, deriveBusinessDate(new Date())), 1, "repetir a finalização da MESMA reserva não devolve outra cota");
+  await repository.recordFailure({ tenantId: tenantA, userId: userA, processId: processA, source: "fake-registry", unitCost: "1.250000", currency: "BRL", reservation: reservaFinal }, "provider_unavailable");
+  assert.equal(repository.usageCount(tenantA, userA, deriveBusinessDate(new Date())), 1, "reserva CONSUMED nunca é compensada");
+  assert.equal(repository.outcomes.length, chamadasAntes + 2, "o registro de chamada é append-only: nada foi apagado");
+});
+
+test("falha atravessando a meia-noite devolve a cota do dia ORIGINAL da reserva (t1-10 + t1-08)", async () => {
+  const repository = new InMemoryExternalLookupRepository();
+  repository.seedProcess({ tenantId: tenantA, processId: processA, plate: "ABC1D23" });
+  const falho: VehicleRegistryProvider = { source: "fake-registry", unitCost: "1.250000", currency: "BRL", async lookupOwnerByPlate() { throw new Error("timeout-no-provedor"); } };
+  let now = new Date("2026-12-04T02:59:00.000Z"); // 23:59 SP de 03/12
+  const service = new ExternalLookupService(repository, falho, organizationWide, () => now);
+  await service.configureDailyLimit(actor(), userA, 1);
+  await assert.rejects(() => service.lookupOwner(actor(), processA), (error: unknown) => error instanceof ExternalLookupError && error.statusCode === 503);
+  assert.equal(repository.usageCount(tenantA, userA, "2026-12-03"), 0, "devolveu no dia congelado da reserva");
+  now = new Date("2026-12-04T03:30:00.000Z"); // 00:30 SP de 04/12 — dia seguinte
+  assert.equal(repository.usageCount(tenantA, userA, "2026-12-04"), 0, "não tocou no dia novo");
 });

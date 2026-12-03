@@ -1,5 +1,5 @@
 import { canAccessScopedResource, resolveActorAccessScope, type UserAccessScopeReader } from "../../core-saas/access-scope/user-access-scope.js";
-import type { ExternalLookupActor, ExternalLookupOutcome, ExternalLookupRepository, VehicleRegistryProvider } from "./external-lookup.types.js";
+import type { ExternalLookupActor, ExternalLookupOutcome, ExternalLookupRepository, VehicleRegistryLookupResult, VehicleRegistryProvider } from "./external-lookup.types.js";
 import { ExternalLookupError } from "./external-lookup.types.js";
 
 export class ExternalLookupService {
@@ -34,16 +34,21 @@ export class ExternalLookupService {
       source: this.provider.source,
       unitCost: this.provider.unitCost,
       currency: this.provider.currency,
+      reservation,
     };
+    // t1-10: o erro do PROVEDOR (consulta externa não aconteceu) devolve a reserva e grava FAILED
+    // na mesma transação. Erro ao PERSISTIR um sucesso externo é outra coisa: a consulta aconteceu
+    // e a cota permanece consumida — o erro sobe sem compensação.
+    let result: VehicleRegistryLookupResult;
     try {
-      const result = await this.provider.lookupOwnerByPlate(context.plate);
-      const recorded = await this.repository.recordResult({ ...common, result });
-      return { ...recorded, remainingToday: reservation.remaining };
+      result = await this.provider.lookupOwnerByPlate(context.plate);
     } catch (error) {
       if (error instanceof ExternalLookupError) throw error;
       await this.repository.recordFailure(common, safeFailureReason(error));
       throw new ExternalLookupError(503, "EXTERNAL_LOOKUP_UNAVAILABLE", "provider_unavailable", "External lookup is temporarily unavailable.");
     }
+    const recorded = await this.repository.recordResult({ ...common, result });
+    return { ...recorded, remainingToday: reservation.remaining };
   }
 }
 
