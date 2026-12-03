@@ -61,7 +61,12 @@ import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
 const TEST_SUFFIX = ".test.ts";
-const EXCLUDED_FROM_DEFAULT_PARALLEL = new Set(["bapporg2s_latencia-db.test.ts"]);
+const EXCLUDED_FROM_DEFAULT_PARALLEL = new Set([
+  "bapporg2s_latencia-db.test.ts",
+  // Compila o programa TypeScript inteiro. Em paralelo com ~800 arquivos, o isolate abortou por OOM
+  // duas vezes no CI do PR #687; a workflow o executa logo depois, sozinho e com teto explícito.
+  "inventory-write-paths-guard.test.ts",
+]);
 
 const PERSISTENCE_VAR = "CORE_SAAS_PERSISTENCE";
 
