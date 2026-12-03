@@ -40,6 +40,11 @@ if (!connectionString) {
     }
   });
 
+  type PhaseTimings = { listCandidates: number; verify: number; finalize: number; registerFailure: number };
+  const phaseSum = (p: PhaseTimings): number => p.listCandidates + p.verify + p.finalize + p.registerFailure;
+  const fmtPhases = (p: PhaseTimings): string =>
+    `cand ${p.listCandidates.toFixed(1)} · ver ${p.verify.toFixed(1)} · fin ${p.finalize.toFixed(1)} · reg ${p.registerFailure.toFixed(1)}`;
+
   test("HC1b — Entrar sem organização com 3 pares: o trabalho antes do piso tem máximo < 300 ms", { timeout: 300_000 }, async () => {
     const h = await harness();
     const f = await novaFamilia(h, "hc1b");
@@ -54,17 +59,47 @@ if (!connectionString) {
 
     assert.equal(ANONYMOUS_LOGIN_MIN_LATENCY_MS, 400, "o piso é de 400 ms");
 
-    async function measure(password: string): Promise<{ readonly ms: number; readonly kind: string; readonly slept: number | null }> {
+    // B-LEG-M12-03V (Emenda 2 do estudo do #709, A7) — TEMPO POR FASE: cada dependência injetada é
+    // cronometrada, para um estouro futuro dizer ONDE esteve o trabalho (listagem de candidatos,
+    // verificação de senha, finalização/registro no banco) e quanto foi ruído de runner (o residual
+    // "serviço" = total − Σ fases, que cobre orquestração do serviço e scheduling do event loop).
+    // O teto de 300 ms e a regra de autenticação NÃO mudam (exigem decisão registrada).
+    async function measure(password: string): Promise<{ readonly ms: number; readonly kind: string; readonly slept: number | null; readonly phases: PhaseTimings }> {
       let slept: number | null = null;
+      const phases: PhaseTimings = { listCandidates: 0, verify: 0, finalize: 0, registerFailure: 0 };
       const service = new AnonymousLoginService({
-        listCandidates: async (email) =>
-          (await listLoginCandidatesViaFunction(h.admin, email)).map((row) => ({ tenantId: row.tenant_id, userId: row.user_id })),
-        verifyCandidate: (tenantId, email, candidatePassword, verifyPasswordFn) =>
-          loginService.verifyAnonymousCandidate({ tenant_id: tenantId, email, password: candidatePassword }, verifyPasswordFn),
-        finalizeSuccess: (tenantId, credentialId, user, roleCount, auditContext) =>
-          loginService.finalizeAnonymousLogin(tenantId, credentialId, user, roleCount, auditContext),
-        registerFailure: (tenantId, credentialId, email, auditContext) =>
-          loginService.registerAnonymousFailure(tenantId, credentialId, email, auditContext),
+        listCandidates: async (email) => {
+          const startedPhase = performance.now();
+          try {
+            return (await listLoginCandidatesViaFunction(h.admin, email)).map((row) => ({ tenantId: row.tenant_id, userId: row.user_id }));
+          } finally {
+            phases.listCandidates += performance.now() - startedPhase;
+          }
+        },
+        verifyCandidate: async (tenantId, email, candidatePassword, verifyPasswordFn) => {
+          const startedPhase = performance.now();
+          try {
+            return await loginService.verifyAnonymousCandidate({ tenant_id: tenantId, email, password: candidatePassword }, verifyPasswordFn);
+          } finally {
+            phases.verify += performance.now() - startedPhase;
+          }
+        },
+        finalizeSuccess: async (tenantId, credentialId, user, roleCount, auditContext) => {
+          const startedPhase = performance.now();
+          try {
+            return await loginService.finalizeAnonymousLogin(tenantId, credentialId, user, roleCount, auditContext);
+          } finally {
+            phases.finalize += performance.now() - startedPhase;
+          }
+        },
+        registerFailure: async (tenantId, credentialId, email, auditContext) => {
+          const startedPhase = performance.now();
+          try {
+            return await loginService.registerAnonymousFailure(tenantId, credentialId, email, auditContext);
+          } finally {
+            phases.registerFailure += performance.now() - startedPhase;
+          }
+        },
         sleep: async (ms) => {
           slept = ms;
         },
@@ -73,7 +108,7 @@ if (!connectionString) {
       const outcome = await service.attempt({ email: f.email, password });
       const ms = performance.now() - started;
 
-      return { ms, kind: (outcome as { kind: string }).kind, slept };
+      return { ms, kind: (outcome as { kind: string }).kind, slept, phases };
     }
 
     async function zerar(): Promise<void> {
@@ -90,17 +125,21 @@ if (!connectionString) {
 
     const right: number[] = [];
     const wrong: number[] = [];
+    const rightPhases: PhaseTimings[] = [];
+    const wrongPhases: PhaseTimings[] = [];
 
     for (let i = 0; i < 12; i += 1) {
       const ok = await measure(f.password);
 
       assert.equal(ok.kind, "success", "HC1b: a senha certa entra (os 3 pares colapsam)");
       right.push(ok.ms);
+      rightPhases.push(ok.phases);
 
       const bad = await measure("errada");
 
       assert.equal(bad.kind, "invalid");
       wrong.push(bad.ms);
+      wrongPhases.push(bad.phases);
       await zerar();
     }
 
@@ -109,12 +148,36 @@ if (!connectionString) {
     assert.deepEqual((await credenciais(h, f)).map((row) => row.failed_attempts), [1, 1, 1], "HC1b: a errada soma nos 3 pares");
 
     const fmt = (values: number[]) => values.map((value) => value.toFixed(1)).join(", ");
+    const maxPhases = (samples: PhaseTimings[]): PhaseTimings =>
+      samples.reduce(
+        (acc, p) => ({
+          listCandidates: Math.max(acc.listCandidates, p.listCandidates),
+          verify: Math.max(acc.verify, p.verify),
+          finalize: Math.max(acc.finalize, p.finalize),
+          registerFailure: Math.max(acc.registerFailure, p.registerFailure),
+        }),
+        { listCandidates: 0, verify: 0, finalize: 0, registerFailure: 0 },
+      );
+    const residual = (ms: number, p: PhaseTimings): number => ms - phaseSum(p);
+    const slowest = (samples: number[]): number => samples.indexOf(Math.max(...samples));
+    const breakdown = (samples: number[], phases: PhaseTimings[], label: string): string => {
+      const i = slowest(samples);
+      return `${label}: máx ${samples[i]!.toFixed(1)} ms — fases ${fmtPhases(phases[i]!)}`;
+    };
 
     console.log(`HC1b aquecimento: certa ${warmRight.ms.toFixed(1)} ms (${warmRight.kind}), errada ${warmWrong.ms.toFixed(1)} ms (${warmWrong.kind})`);
     console.log(`HC1b certa (12): ${fmt(right)} | máx ${Math.max(...right).toFixed(1)} ms`);
     console.log(`HC1b errada (12): ${fmt(wrong)} | máx ${Math.max(...wrong).toFixed(1)} ms`);
+    console.log(`HC1b fases certa — máx por fase: ${fmtPhases(maxPhases(rightPhases))} | residual(serviço/runner) máx: ${Math.max(...right.map((ms, i) => residual(ms, rightPhases[i]!))).toFixed(1)} ms`);
+    console.log(`HC1b fases errada — máx por fase: ${fmtPhases(maxPhases(wrongPhases))} | residual(serviço/runner) máx: ${Math.max(...wrong.map((ms, i) => residual(ms, wrongPhases[i]!))).toFixed(1)} ms`);
 
-    assert.ok(Math.max(...right) < 300, `HC1b: certa, máximo ${Math.max(...right).toFixed(1)} ms < 300`);
-    assert.ok(Math.max(...wrong) < 300, `HC1b: errada, máximo ${Math.max(...wrong).toFixed(1)} ms < 300`);
+    assert.ok(
+      Math.max(...right) < 300,
+      `HC1b: certa, máximo ${Math.max(...right).toFixed(1)} ms < 300 — ${breakdown(right, rightPhases, "amostra lenta")}`,
+    );
+    assert.ok(
+      Math.max(...wrong) < 300,
+      `HC1b: errada, máximo ${Math.max(...wrong).toFixed(1)} ms < 300 — ${breakdown(wrong, wrongPhases, "amostra lenta")}`,
+    );
   });
 }
