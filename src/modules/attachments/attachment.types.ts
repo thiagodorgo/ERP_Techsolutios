@@ -66,3 +66,15 @@ export class AttachmentError extends Error {
     this.name = "AttachmentError";
   }
 }
+
+// B-LEG-M02-07 — documentos do veículo anexados à custódia (T.R.V., CRLV, ofício, procuração, mandado).
+// entity_type polimórfico do anexo; o TIPO do documento é metadado (metadata.documentType), um enum aditivo
+// app-validado — sem CHECK de enum no banco, mesmo padrão dos demais enums. Nome = metadata.description.
+export const CUSTODY_DOCUMENT_ENTITY_TYPE = "custody_document";
+
+export const CUSTODY_DOCUMENT_TYPES = ["trv", "crlv", "oficio", "procuracao", "mandado"] as const;
+export type CustodyDocumentType = (typeof CUSTODY_DOCUMENT_TYPES)[number];
+
+export function isCustodyDocumentType(value: string): value is CustodyDocumentType {
+  return (CUSTODY_DOCUMENT_TYPES as readonly string[]).includes(value);
+}
