@@ -766,6 +766,18 @@ export const NAVIGATION_REGISTRY: readonly NavigationItem[] = [
     ],
   },
   {
+    id: "registry.parties",
+    label: "Pessoas",
+    description: "Cadastro único de pessoas da organização.",
+    path: "/cadastros/pessoas",
+    icon: "CircleUserRound",
+    group: "tenant",
+    order: 495,
+    status: "implemented",
+    requiredPermissions: ["parties:read"],
+    requiredModules: [],
+  },
+  {
     id: "registry.customers",
     label: "Clientes",
     description: "Cadastro de clientes.",

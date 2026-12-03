@@ -269,6 +269,7 @@ model User {
   status                           String                     @default("active")
   created_at                       DateTime                   @default(now()) @db.Timestamptz(6)
   updated_at                       DateTime                   @default(now()) @updatedAt @db.Timestamptz(6)
+  ui_preferences                   Json?
   audit_logs                       AuditLog[]
   auth_sessions                    AuthSession[]
   user_invitations                 UserInvitation[]
@@ -3847,6 +3848,7 @@ model Party {
   identity_confidence String   @default("CONFIRMED")
   canonical_party_id  String?  @db.Uuid
   is_active           Boolean  @default(true)
+  notes               String?
   created_by          String?  @db.Uuid
   updated_by          String?  @db.Uuid
   created_at          DateTime @default(now()) @db.Timestamptz(6)
@@ -3879,6 +3881,7 @@ model PartyDocument {
   issuer     String?
   source     String
   valid_from DateTime? @db.Timestamptz(6)
+  valid_to   DateTime? @db.Timestamptz(6)
   created_by String?   @db.Uuid
   created_at DateTime  @default(now()) @db.Timestamptz(6)
 
@@ -3927,6 +3930,7 @@ model PartyKind {
   party_id   String   @db.Uuid
   kind       String
   since      DateTime @default(now()) @db.Timestamptz(6)
+  ended_at   DateTime? @db.Timestamptz(6)
   created_by String?  @db.Uuid
 
   tenant Tenant @relation(fields: [tenant_id], references: [id], onDelete: Restrict)

@@ -1,0 +1,10 @@
+import { apiRequest } from "../../../services/api/client";
+import { adaptParty, adaptRegistry } from "./parties.adapter";
+import type { Party, PartyApiContext, PartyCreatePayload, PartyRegistryData, PartyRegistryPreference, PartyRegistryQuery } from "./parties.types";
+
+export async function listPartyRegistry(context:PartyApiContext,query:PartyRegistryQuery):Promise<PartyRegistryData>{const params=new URLSearchParams({filter:query.filter,page:String(query.page),page_size:String(query.pageSize)});if(query.search.trim())params.set("search",query.search.trim());if(query.kind)params.set("kind",query.kind);return adaptRegistry(await apiRequest<unknown>(`/parties/registry?${params}`,context));}
+export async function createParty(context:PartyApiContext,payload:PartyCreatePayload):Promise<Party>{const response=await apiRequest<unknown>("/parties",{...context,method:"POST",body:payload});const envelope=response as {data?:unknown};return adaptParty(envelope.data??response);}
+export async function readPartyPersonal(context:PartyApiContext,id:string,purpose:string):Promise<Party>{const response=await apiRequest<unknown>(`/parties/${encodeURIComponent(id)}/personal-data?purpose=${encodeURIComponent(purpose)}`,context);const envelope=response as {data?:unknown};return adaptParty(envelope.data??response);}
+export async function updateParty(context:PartyApiContext,id:string,patch:Record<string,unknown>):Promise<Party>{const response=await apiRequest<unknown>(`/parties/${encodeURIComponent(id)}`,{...context,method:"PATCH",body:patch});const envelope=response as {data?:unknown};return adaptParty(envelope.data??response);}
+export async function readPartyRegistryPreference(context:PartyApiContext):Promise<PartyRegistryPreference>{const response=await apiRequest<unknown>("/parties/registry/preferences",context) as {data?:PartyRegistryPreference};return response.data??{};}
+export async function savePartyRegistryPreference(context:PartyApiContext,value:PartyRegistryPreference){await apiRequest<unknown>("/parties/registry/preferences",{...context,method:"PUT",body:{kind:value.kind,filter:value.filter,page_size:value.pageSize}});}
