@@ -64,7 +64,7 @@ CREATE UNIQUE INDEX "party_bank_accounts_tenant_id_id_key" ON "party_bank_accoun
 CREATE INDEX "party_bank_accounts_tenant_id_party_id_status_idx" ON "party_bank_accounts"("tenant_id", "party_id", "status");
 CREATE UNIQUE INDEX "party_bank_accounts_one_confirmed_per_party_key" ON "party_bank_accounts"("tenant_id", "party_id") WHERE "status" = 'CONFIRMED';
 CREATE UNIQUE INDEX "party_bank_account_events_tenant_id_id_key" ON "party_bank_account_events"("tenant_id", "id");
-CREATE INDEX "party_bank_account_events_tenant_id_bank_account_id_created_at_" ON "party_bank_account_events"("tenant_id", "bank_account_id", "created_at");
+CREATE INDEX "party_bank_account_events_tenant_id_bank_account_id_created_idx" ON "party_bank_account_events"("tenant_id", "bank_account_id", "created_at");
 
 ALTER TABLE "party_bank_accounts" ADD CONSTRAINT "party_bank_accounts_tenant_id_fkey" FOREIGN KEY ("tenant_id") REFERENCES "tenants"("id") ON DELETE RESTRICT ON UPDATE CASCADE;
 ALTER TABLE "party_bank_accounts" ADD CONSTRAINT "party_bank_accounts_tenant_id_party_id_fkey" FOREIGN KEY ("tenant_id", "party_id") REFERENCES "parties"("tenant_id", "id") ON DELETE RESTRICT ON UPDATE CASCADE;
