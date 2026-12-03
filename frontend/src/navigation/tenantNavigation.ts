@@ -228,6 +228,19 @@ export const tenantNavigation: NavigationItem[] = [
     status: "implemented",
   },
   {
+    // B-LEG-M12-01 — Cidades (catálogo geográfico). Gate por permissão real (geographic:read);
+    // a permissão é de TODOS os papéis logados, então SEM allowedRoles (a paleta mostra para
+    // quem tem a permissão; o backend é a autoridade).
+    id: "tenant-registry-cities",
+    label: "Cidades",
+    path: "/cadastros/cidades",
+    scope: "registry",
+    mode: "operation",
+    requiredPermissions: ["geographic:read"],
+    icon: "MapPin",
+    status: "implemented",
+  },
+  {
     // Ω2-d — Pontos de Interesse (POI). Gate por permissão real (pois:read); sem requiredModules
     // (mesmo padrão dos demais Cadastros irmãos).
     id: "tenant-registry-pois",
