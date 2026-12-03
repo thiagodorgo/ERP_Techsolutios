@@ -851,6 +851,14 @@ const NOVAS: ReadonlyMap<string, string> = new Map([
     k("L1", "src/database/financial-period-lock.ts", "-.acquireNamedLockExclusive", "tx", "RAW-SQL($executeRaw) OPACO", "?", "PARAMETRO(tx)", "×1"),
     "B-LEG-M14-03: acquireNamedLockExclusive (legacy_archive_export:<approvalId>, uso único da exportação) fica no LAR ÚNICO de pg_advisory — o mesmo arquivo das chaves irmãs acquirePeriodLockExclusive/Shared já congeladas, e o guard de varredura só libera pg_advisory aqui; o tx é o do callback de withTenantRls em PrismaLegacyArchiveReadRepository.recordExport, cujo setter do GUC é a 1ª instrução da transação (src/database/rls.ts); SQL cru sem tabela literal é OPACO por desenho do gerador — não toca tabela FORCE.",
   ],
+  [
+    k("L1", "src/modules/legacy-archive/retention.service.ts", "PrismaLegacyRetentionOrderRepository.createPlanned", "this.tx.legacyRetentionOrder", "legacyRetentionOrder.create", "legacy_retention_orders", "INJETADO", "×1"),
+    "B-LEG-M14-12: a ordem de retenção é criada pelo repositório que recebe exclusivamente um Prisma.TransactionClient; o chamador deve injetar o tx tenant-scoped, e a escrita repete tenant_id nos dados. O bloco não publica rota nem instancia o repositório com o cliente global.",
+  ],
+  [
+    k("L1", "src/modules/legacy-archive/retention.service.ts", "PrismaLegacyRetentionOrderRepository.markExecuted", "this.tx.legacyRetentionOrder", "legacyRetentionOrder.updateMany", "legacy_retention_orders", "INJETADO", "×1"),
+    "B-LEG-M14-12: a conclusão usa o mesmo Prisma.TransactionClient injetado e restringe o update pela composição id + tenant_id + state=planned; o bloco não publica rota nem instancia o repositório com o cliente global.",
+  ],
 ]);
 
 type GeneratorRun = { readonly status: number | null; readonly stdout: string; readonly stderr: string; readonly keys: string[] };
@@ -1020,6 +1028,7 @@ test("T13 · ratchet semântico: congelado com motivo por chave, 31 formas verme
     // FORCE com tenant opcional sem reintroduzir o total congelado da main.
     // B-LEG-M12-10 acrescenta faq_items e reference_documents; a comparação nominal derivada incorpora
     // as duas tabelas FORCE e os models FaqItem e ReferenceDocument sem congelar cardinalidade.
+    // B-LEG-M14-12 acrescenta legacy_retention_orders; a comparação nominal derivada acima a incorpora.
     for (const accessor of ["c2ForceQualified.findMany", "c2ForceDefault.findMany", "c2ForceControl.findMany"]) {
       assert.ok(f2.keys.some((key) => key.includes(`\t${accessor}\t`)), `${accessor} precisa entrar no inventário`);
     }

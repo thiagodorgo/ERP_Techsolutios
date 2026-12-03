@@ -135,6 +135,7 @@ model Tenant {
   historical_records                        HistoricalRecord[]
   historical_attachments                    HistoricalAttachment[]
   historical_links                          HistoricalLink[]
+  legacy_retention_orders                   LegacyRetentionOrder[]
   legacy_import_batches                     LegacyImportBatch[]
   legacy_import_issues                      LegacyImportIssue[]
   legacy_reconciliation_results             LegacyReconciliationResult[]
@@ -5378,6 +5379,9 @@ model HistoricalAttachment {
   // O leitor só entrega quando ambas estão presentes (download só depois da verificação).
   integrity_verified_at     DateTime? @db.Timestamptz(6)
   content_check_approved_at DateTime? @db.Timestamptz(6)
+  retention_class           String?
+  retention_policy_key      String?
+  retention_expires_at      DateTime? @db.Timestamptz(6)
   manifest_ref              String?
   import_batch_id           String?   @db.Uuid
   created_by                String?   @db.Uuid
@@ -5395,6 +5399,33 @@ model HistoricalAttachment {
   @@index([tenant_id, kind])
   @@index([tenant_id, import_batch_id])
   @@map("historical_attachments")
+}
+
+// B-LEG-M14-12 — ordem probatória para eliminar somente cópias temporárias do acervo.
+// O original, o arquivo histórico e os backups oficiais nunca são alvo desta tabela.
+model LegacyRetentionOrder {
+  id                String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenant_id         String    @db.Uuid
+  policy_key        String
+  reason            String
+  state             String    @default("planned")
+  requested_by      String    @db.Uuid
+  approved_by       String    @db.Uuid
+  requested_at      DateTime  @default(now()) @db.Timestamptz(6)
+  approved_at       DateTime  @db.Timestamptz(6)
+  executed_at       DateTime? @db.Timestamptz(6)
+  manifest          Json
+  created_by        String?   @db.Uuid
+  updated_by        String?   @db.Uuid
+  created_at        DateTime  @default(now()) @db.Timestamptz(6)
+  updated_at        DateTime  @default(now()) @updatedAt @db.Timestamptz(6)
+
+  tenant Tenant @relation(fields: [tenant_id], references: [id], onDelete: Restrict)
+
+  @@unique([tenant_id, id])
+  @@index([tenant_id, state, created_at])
+  @@index([tenant_id, policy_key, approved_at])
+  @@map("legacy_retention_orders")
 }
 
 // B-LEG-M14-02 — vínculo somente de acréscimo entre uma linha do arquivo e uma entidade viva do ERP.
