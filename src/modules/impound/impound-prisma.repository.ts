@@ -83,6 +83,7 @@ export class PrismaImpoundRepository implements ImpoundRepository {
           vehicle_model: input.vehicleModel ?? null,
           vehicle_color: input.vehicleColor ?? null,
           vehicle_year: input.vehicleYear ?? null,
+          vehicle_category: input.vehicleCategory ?? null,
           vehicle_unidentified: input.vehicleUnidentified,
           unidentified_reason: input.unidentifiedReason ?? null,
           yard_id: input.yardId ?? null,
@@ -332,6 +333,7 @@ export class PrismaImpoundRepository implements ImpoundRepository {
           vehicle_model: input.vehicleModel,
           vehicle_color: input.vehicleColor,
           vehicle_year: input.vehicleYear,
+          vehicle_category: input.vehicleCategory,
           origin_agent_name: input.originAgentName,
           authority_case_number: input.authorityCaseNumber,
           incident_report_number: input.incidentReportNumber,
@@ -1118,6 +1120,7 @@ type ProcessRecord = {
   readonly vehicle_model: string | null;
   readonly vehicle_color: string | null;
   readonly vehicle_year: number | null;
+  readonly vehicle_category: string | null;
   readonly vehicle_unidentified: boolean;
   readonly unidentified_reason: string | null;
   readonly yard_id: string | null;
@@ -1160,6 +1163,7 @@ function mapProcess(record: ProcessRecord): ImpoundProcess {
     vehicleModel: record.vehicle_model ?? undefined,
     vehicleColor: record.vehicle_color ?? undefined,
     vehicleYear: record.vehicle_year ?? undefined,
+    vehicleCategory: record.vehicle_category ?? undefined,
     vehicleUnidentified: record.vehicle_unidentified,
     unidentifiedReason: record.unidentified_reason ?? undefined,
     yardId: record.yard_id ?? undefined,

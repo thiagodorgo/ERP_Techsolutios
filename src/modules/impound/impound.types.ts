@@ -88,6 +88,7 @@ export type ImpoundProcess = {
   readonly vehicleModel?: string;
   readonly vehicleColor?: string;
   readonly vehicleYear?: number;
+  readonly vehicleCategory?: string;
   readonly vehicleUnidentified: boolean;
   readonly unidentifiedReason?: string;
   readonly yardId?: string;
@@ -144,6 +145,7 @@ export type CreateImpoundProcessInput = {
   readonly vehicleModel?: string;
   readonly vehicleColor?: string;
   readonly vehicleYear?: number;
+  readonly vehicleCategory?: string;
   readonly vehicleUnidentified: boolean;
   readonly unidentifiedReason?: string;
   readonly yardId?: string;
@@ -171,6 +173,7 @@ export type UpdateImpoundProcessInput = {
   readonly vehicleModel?: string | null;
   readonly vehicleColor?: string | null;
   readonly vehicleYear?: number | null;
+  readonly vehicleCategory?: string | null;
   readonly originAgentName?: string | null;
   readonly authorityCaseNumber?: string | null;
   readonly incidentReportNumber?: string | null;

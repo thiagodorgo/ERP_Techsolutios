@@ -60,6 +60,7 @@ export function toImpoundProcessDto(process: ImpoundProcess) {
     vehicleModel: process.vehicleModel ?? null,
     vehicleColor: process.vehicleColor ?? null,
     vehicleYear: process.vehicleYear ?? null,
+    vehicleCategory: process.vehicleCategory ?? null,
     vehicleUnidentified: process.vehicleUnidentified,
     unidentifiedReason: process.unidentifiedReason ?? null,
     yardId: process.yardId ?? null,

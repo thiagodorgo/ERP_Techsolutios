@@ -174,6 +174,7 @@ export class InMemoryImpoundRepository implements ImpoundRepository {
       vehicleModel: input.vehicleModel,
       vehicleColor: input.vehicleColor,
       vehicleYear: input.vehicleYear,
+      vehicleCategory: input.vehicleCategory,
       vehicleUnidentified: input.vehicleUnidentified,
       unidentifiedReason: input.unidentifiedReason,
       yardId: input.yardId,

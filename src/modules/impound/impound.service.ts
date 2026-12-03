@@ -16,6 +16,7 @@ import {
 } from "../core-saas/access-scope/user-access-scope.js";
 import { UploadGateError, uploadGateStatus, verifyUploadContent } from "../evidence/upload-gate.js";
 import { normalizePlateKey } from "../portal-shared/index.js";
+import { parseOptionalVehicleCategory } from "../price-tables/price-table.validators.js";
 import type { OccupancyService } from "../yard/yard.service.js";
 import { getMemoryYardRepositoryForTests } from "../yard/yard.service.js";
 import { verifyChain, type VerifyChainResult } from "./impound.hashchain.js";
@@ -193,6 +194,7 @@ export class ImpoundService {
       vehicleModel: optionalString(body.vehicle_model ?? body.vehicleModel, 80),
       vehicleColor: optionalString(body.vehicle_color ?? body.vehicleColor, 40),
       vehicleYear: nullableYear(body.vehicle_year ?? body.vehicleYear) ?? undefined,
+      vehicleCategory: parseOptionalVehicleCategory(body.vehicle_category ?? body.vehicleCategory),
       vehicleUnidentified,
       unidentifiedReason,
       yardId,
@@ -387,6 +389,9 @@ export class ImpoundService {
       vehicleModel: nullableString(body.vehicle_model ?? body.vehicleModel, 80),
       vehicleColor: nullableString(body.vehicle_color ?? body.vehicleColor, 40),
       vehicleYear: nullableYear(body.vehicle_year ?? body.vehicleYear),
+      vehicleCategory: body.vehicle_category === undefined && body.vehicleCategory === undefined
+        ? undefined
+        : parseOptionalVehicleCategory(body.vehicle_category ?? body.vehicleCategory) ?? null,
       originAgentName: nullableString(body.origin_agent_name ?? body.originAgentName, 160),
       authorityCaseNumber: nullableString(body.authority_case_number ?? body.authorityCaseNumber, 80),
       incidentReportNumber: nullableString(body.incident_report_number ?? body.incidentReportNumber, 80),

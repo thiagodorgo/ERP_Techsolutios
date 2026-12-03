@@ -180,6 +180,7 @@ model Branch {
   user_role_assignments UserRoleAssignment[]
   user_access_scopes    UserAccessScope[]
   users                 User[]
+  price_tables          PriceTable[]
   yards                 Yard[]
   historical_records    HistoricalRecord[]
 
@@ -1921,11 +1922,13 @@ model PriceTable {
   // NULL) = curinga vale-para-todos → resolveTariff resolve idêntico (retrocompat total, regressão ZERO).
   scope            String?
   vehicle_category String?
+  branch_id        String?   @db.Uuid
   created_by  String?   @db.Uuid
   updated_by  String?   @db.Uuid
   created_at  DateTime  @default(now()) @db.Timestamptz(6)
   updated_at  DateTime  @default(now()) @updatedAt @db.Timestamptz(6)
   tenant      Tenant    @relation(fields: [tenant_id], references: [id], onDelete: Restrict)
+  branch      Branch?   @relation(fields: [tenant_id, branch_id], references: [tenant_id, id], onDelete: Restrict)
 
   tariffs Tariff[]
 
@@ -1935,6 +1938,7 @@ model PriceTable {
   @@index([tenant_id, status])
   @@index([tenant_id, created_at])
   // Ω5P PR-03 — suporta a resolução escopada publicada×escopo×categoria (equality-prefix); tenant_id 1º.
+  @@index([tenant_id, status, branch_id, scope, vehicle_category])
   @@index([tenant_id, status, scope, vehicle_category])
   @@map("price_tables")
 }
@@ -3587,6 +3591,7 @@ model ImpoundProcess {
   vehicle_model          String?
   vehicle_color          String?
   vehicle_year           Int?
+  vehicle_category       String?
   vehicle_unidentified   Boolean   @default(false)
   unidentified_reason    String?
   yard_id                String?   @db.Uuid
