@@ -147,6 +147,12 @@
     "classe": "SEM-DADO-DE-OS",
     "pendencia": "P-WO-LEITURA-ID-EM-FROTA"
   },
+  "GET /api/v1/faq": {
+    "classe": "SEM-DADO-DE-OS"
+  },
+  "GET /api/v1/faq/:faqId": {
+    "classe": "SEM-DADO-DE-OS"
+  },
   "GET /api/v1/field-locations/history": {
     "classe": "NAO-ALCANCADA"
   },
@@ -615,6 +621,12 @@
   },
   "GET /api/v1/professional-statements/:groupId": {
     "classe": "NAO-ALCANCADA"
+  },
+  "GET /api/v1/reference-documents": {
+    "classe": "SEM-DADO-DE-OS"
+  },
+  "GET /api/v1/reference-documents/:documentId": {
+    "classe": "SEM-DADO-DE-OS"
   },
   "GET /api/v1/reports/exports/:exportJobId": {
     "classe": "NAO-ALCANCADA"

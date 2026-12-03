@@ -1,0 +1,422 @@
+{
+  "schemaVersion": 1,
+  "id": "b-leg-m12-10-faq-manuais-rbac",
+  "reason": "Une ao contrato RBAC derivado os grants de FAQ e manuais aprovados no B-LEG-M12-10 (PR #700), preservando os papeis e a ordem do catalogo do bloco.",
+  "decisionRef": "B-LEG-M12-10-PR-700",
+  "operations": [
+    {
+      "kind": "grant",
+      "role": "super_admin",
+      "permission": "faq:read",
+      "after": "fiscal_documents:cancel"
+    },
+    {
+      "kind": "grant",
+      "role": "super_admin",
+      "permission": "faq:manage",
+      "after": "faq:read"
+    },
+    {
+      "kind": "grant",
+      "role": "super_admin",
+      "permission": "screen:ajuda:duvidas",
+      "after": "reports:yard_stock"
+    },
+    {
+      "kind": "grant",
+      "role": "super_admin",
+      "permission": "screen:ajuda:manuais",
+      "after": "screen:ajuda:duvidas"
+    },
+    {
+      "kind": "grant",
+      "role": "tenant_admin",
+      "permission": "faq:read",
+      "after": "fiscal_documents:cancel"
+    },
+    {
+      "kind": "grant",
+      "role": "tenant_admin",
+      "permission": "faq:manage",
+      "after": "faq:read"
+    },
+    {
+      "kind": "grant",
+      "role": "tenant_admin",
+      "permission": "screen:ajuda:duvidas",
+      "after": "reports:yard_stock"
+    },
+    {
+      "kind": "grant",
+      "role": "tenant_admin",
+      "permission": "screen:ajuda:manuais",
+      "after": "screen:ajuda:duvidas"
+    },
+    {
+      "kind": "grant",
+      "role": "manager",
+      "permission": "faq:read",
+      "after": null
+    },
+    {
+      "kind": "grant",
+      "role": "manager",
+      "permission": "faq:manage",
+      "after": "faq:read"
+    },
+    {
+      "kind": "grant",
+      "role": "manager",
+      "permission": "screen:ajuda:duvidas",
+      "after": "faq:manage"
+    },
+    {
+      "kind": "grant",
+      "role": "manager",
+      "permission": "screen:ajuda:manuais",
+      "after": "screen:ajuda:duvidas"
+    },
+    {
+      "kind": "grant",
+      "role": "technician",
+      "permission": "faq:read",
+      "after": null
+    },
+    {
+      "kind": "grant",
+      "role": "technician",
+      "permission": "screen:ajuda:duvidas",
+      "after": "faq:read"
+    },
+    {
+      "kind": "grant",
+      "role": "technician",
+      "permission": "screen:ajuda:manuais",
+      "after": "screen:ajuda:duvidas"
+    },
+    {
+      "kind": "grant",
+      "role": "field_dispatcher",
+      "permission": "faq:read",
+      "after": null
+    },
+    {
+      "kind": "grant",
+      "role": "field_dispatcher",
+      "permission": "screen:ajuda:duvidas",
+      "after": "faq:read"
+    },
+    {
+      "kind": "grant",
+      "role": "field_dispatcher",
+      "permission": "screen:ajuda:manuais",
+      "after": "screen:ajuda:duvidas"
+    },
+    {
+      "kind": "grant",
+      "role": "viewer",
+      "permission": "faq:read",
+      "after": null
+    },
+    {
+      "kind": "grant",
+      "role": "viewer",
+      "permission": "screen:ajuda:duvidas",
+      "after": "faq:read"
+    },
+    {
+      "kind": "grant",
+      "role": "viewer",
+      "permission": "screen:ajuda:manuais",
+      "after": "screen:ajuda:duvidas"
+    },
+    {
+      "kind": "grant",
+      "role": "platform_admin",
+      "permission": "faq:read",
+      "after": "fiscal_documents:cancel"
+    },
+    {
+      "kind": "grant",
+      "role": "platform_admin",
+      "permission": "faq:manage",
+      "after": "faq:read"
+    },
+    {
+      "kind": "grant",
+      "role": "platform_admin",
+      "permission": "screen:ajuda:duvidas",
+      "after": "reports:yard_stock"
+    },
+    {
+      "kind": "grant",
+      "role": "platform_admin",
+      "permission": "screen:ajuda:manuais",
+      "after": "screen:ajuda:duvidas"
+    },
+    {
+      "kind": "grant",
+      "role": "operator",
+      "permission": "faq:read",
+      "after": null
+    },
+    {
+      "kind": "grant",
+      "role": "operator",
+      "permission": "screen:ajuda:duvidas",
+      "after": "faq:read"
+    },
+    {
+      "kind": "grant",
+      "role": "operator",
+      "permission": "screen:ajuda:manuais",
+      "after": "screen:ajuda:duvidas"
+    },
+    {
+      "kind": "grant",
+      "role": "finance",
+      "permission": "faq:read",
+      "after": null
+    },
+    {
+      "kind": "grant",
+      "role": "finance",
+      "permission": "screen:ajuda:duvidas",
+      "after": "faq:read"
+    },
+    {
+      "kind": "grant",
+      "role": "finance",
+      "permission": "screen:ajuda:manuais",
+      "after": "screen:ajuda:duvidas"
+    },
+    {
+      "kind": "grant",
+      "role": "inventory",
+      "permission": "faq:read",
+      "after": null
+    },
+    {
+      "kind": "grant",
+      "role": "inventory",
+      "permission": "screen:ajuda:duvidas",
+      "after": "faq:read"
+    },
+    {
+      "kind": "grant",
+      "role": "inventory",
+      "permission": "screen:ajuda:manuais",
+      "after": "screen:ajuda:duvidas"
+    },
+    {
+      "kind": "grant",
+      "role": "field_technician",
+      "permission": "faq:read",
+      "after": null
+    },
+    {
+      "kind": "grant",
+      "role": "field_technician",
+      "permission": "screen:ajuda:duvidas",
+      "after": "faq:read"
+    },
+    {
+      "kind": "grant",
+      "role": "field_technician",
+      "permission": "screen:ajuda:manuais",
+      "after": "screen:ajuda:duvidas"
+    },
+    {
+      "kind": "grant",
+      "role": "auditor",
+      "permission": "faq:read",
+      "after": null
+    },
+    {
+      "kind": "grant",
+      "role": "auditor",
+      "permission": "screen:ajuda:duvidas",
+      "after": "faq:read"
+    },
+    {
+      "kind": "grant",
+      "role": "auditor",
+      "permission": "screen:ajuda:manuais",
+      "after": "screen:ajuda:duvidas"
+    },
+    {
+      "kind": "grant",
+      "role": "support",
+      "permission": "faq:read",
+      "after": "checklist_runs:read"
+    },
+    {
+      "kind": "grant",
+      "role": "support",
+      "permission": "screen:ajuda:duvidas",
+      "after": "faq:read"
+    },
+    {
+      "kind": "grant",
+      "role": "support",
+      "permission": "screen:ajuda:manuais",
+      "after": "screen:ajuda:duvidas"
+    },
+    {
+      "kind": "grant",
+      "role": "legacy_consultation",
+      "permission": "faq:read",
+      "after": "dashboard:read"
+    },
+    {
+      "kind": "grant",
+      "role": "legacy_consultation",
+      "permission": "screen:ajuda:duvidas",
+      "after": "reports:yard_removals"
+    },
+    {
+      "kind": "grant",
+      "role": "legacy_consultation",
+      "permission": "screen:ajuda:manuais",
+      "after": "screen:ajuda:duvidas"
+    },
+    {
+      "kind": "grant",
+      "role": "legacy_management_consultation",
+      "permission": "faq:read",
+      "after": "dashboard:read"
+    },
+    {
+      "kind": "grant",
+      "role": "legacy_management_consultation",
+      "permission": "screen:ajuda:duvidas",
+      "after": "reports:yard_removals"
+    },
+    {
+      "kind": "grant",
+      "role": "legacy_management_consultation",
+      "permission": "screen:ajuda:manuais",
+      "after": "screen:ajuda:duvidas"
+    },
+    {
+      "kind": "grant",
+      "role": "legacy_yard_operator",
+      "permission": "faq:read",
+      "after": "dashboard:read"
+    },
+    {
+      "kind": "grant",
+      "role": "legacy_yard_operator",
+      "permission": "screen:ajuda:duvidas",
+      "after": "reports:yard_removals"
+    },
+    {
+      "kind": "grant",
+      "role": "legacy_yard_operator",
+      "permission": "screen:ajuda:manuais",
+      "after": "screen:ajuda:duvidas"
+    },
+    {
+      "kind": "grant",
+      "role": "legacy_release_operator",
+      "permission": "faq:read",
+      "after": "dashboard:read"
+    },
+    {
+      "kind": "grant",
+      "role": "legacy_release_operator",
+      "permission": "screen:ajuda:duvidas",
+      "after": "reports:yard_removals"
+    },
+    {
+      "kind": "grant",
+      "role": "legacy_release_operator",
+      "permission": "screen:ajuda:manuais",
+      "after": "screen:ajuda:duvidas"
+    },
+    {
+      "kind": "grant",
+      "role": "legacy_yard_supervisor",
+      "permission": "faq:read",
+      "after": "dashboard:read"
+    },
+    {
+      "kind": "grant",
+      "role": "legacy_yard_supervisor",
+      "permission": "screen:ajuda:duvidas",
+      "after": "reports:yard_removals"
+    },
+    {
+      "kind": "grant",
+      "role": "legacy_yard_supervisor",
+      "permission": "screen:ajuda:manuais",
+      "after": "screen:ajuda:duvidas"
+    },
+    {
+      "kind": "grant",
+      "role": "legacy_unit_manager",
+      "permission": "faq:read",
+      "after": "dashboard:read"
+    },
+    {
+      "kind": "grant",
+      "role": "legacy_unit_manager",
+      "permission": "screen:ajuda:duvidas",
+      "after": "reports:yard_removals"
+    },
+    {
+      "kind": "grant",
+      "role": "legacy_unit_manager",
+      "permission": "screen:ajuda:manuais",
+      "after": "screen:ajuda:duvidas"
+    },
+    {
+      "kind": "grant",
+      "role": "legacy_unit_manager",
+      "permission": "faq:manage",
+      "after": "fiscal_documents:issue"
+    },
+    {
+      "kind": "grant",
+      "role": "legacy_unit_authority_manager",
+      "permission": "faq:read",
+      "after": "dashboard:read"
+    },
+    {
+      "kind": "grant",
+      "role": "legacy_unit_authority_manager",
+      "permission": "screen:ajuda:duvidas",
+      "after": "reports:yard_removals"
+    },
+    {
+      "kind": "grant",
+      "role": "legacy_unit_authority_manager",
+      "permission": "screen:ajuda:manuais",
+      "after": "screen:ajuda:duvidas"
+    },
+    {
+      "kind": "grant",
+      "role": "legacy_unit_authority_manager",
+      "permission": "faq:manage",
+      "after": "fiscal_documents:issue"
+    },
+    {
+      "kind": "grant",
+      "role": "legacy_finance",
+      "permission": "faq:read",
+      "after": "dashboard:read"
+    },
+    {
+      "kind": "grant",
+      "role": "legacy_finance",
+      "permission": "screen:ajuda:duvidas",
+      "after": "reports:receipts"
+    },
+    {
+      "kind": "grant",
+      "role": "legacy_finance",
+      "permission": "screen:ajuda:manuais",
+      "after": "screen:ajuda:duvidas"
+    }
+  ]
+}
