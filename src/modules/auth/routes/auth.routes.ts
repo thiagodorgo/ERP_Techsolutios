@@ -82,8 +82,6 @@ type LoginRequestBody = {
   readonly tenantId?: unknown;
   readonly email?: unknown;
   readonly password?: unknown;
-  readonly mfaCode?: unknown;
-  readonly mfa_code?: unknown;
 };
 
 type RefreshRequestBody = {
@@ -319,17 +317,6 @@ export function createAuthRouter(options: AuthRouterOptions = {}): Router {
       }
 
       const roleKeys = loginResult.roles.map((role) => role.key);
-      const loginPermissions = resolveLoginPermissions(roleKeys);
-      // Testes legados que substituem o login inteiro não ganham dependência implícita de banco.
-      // Produção nunca injeta `getLoginService`; testes de MFA injetam os dois serviços.
-      if (!options.getLoginService || options.getAccountSecurityService) {
-        await (await resolveAccountSecurityService()).verifyLoginSecondFactor({
-          tenantId: loginResult.user.tenant_id,
-          userId: loginResult.user.id,
-          permissions: loginPermissions,
-          ...(parsedBody.mfaCode ? { code: parsedBody.mfaCode } : {}),
-        });
-      }
       const tokenScope = resolveAccessTokenScope(loginResult.mustChangePassword, roleKeys);
       // B-USERS-SEG-DESATIVADO (P-SESSAO-VIVA) — a sessão nasce ANTES do token, para o token carregá-la (`sid`).
       // Se a assinatura falhar depois, sobra uma sessão sem token entregue, que vence sozinha (R4 do plano).
@@ -379,19 +366,7 @@ export function createAuthRouter(options: AuthRouterOptions = {}): Router {
           permissions: tokenScope.restricted ? [] : resolveLoginPermissions(tokenScope.roles),
         },
       });
-    } catch (error) {
-      if (error instanceof AccountSecurityError) {
-        response.status(error.statusCode).json({
-          error: {
-            code: error.statusCode === 403 ? "FORBIDDEN" : "UNAUTHORIZED",
-            reason: error.reason,
-            message: error.reason === "mfa_enrollment_required"
-              ? "Second-factor enrollment is required."
-              : "A valid second factor is required.",
-          },
-        });
-        return;
-      }
+    } catch {
       response.status(500).json({
         error: {
           code: "INTERNAL_SERVER_ERROR",
@@ -812,7 +787,6 @@ type ParsedLoginRequestBody =
       readonly tenantId: string | null;
       readonly email: string;
       readonly password: string;
-      readonly mfaCode: string | null;
     }
   | {
       readonly ok: false;
@@ -825,7 +799,6 @@ function parseLoginRequestBody(body: unknown): ParsedLoginRequestBody {
   const tenantId = tenantIdRaw || null;
   const email = readString(input.email).trim().toLowerCase();
   const password = readString(input.password);
-  const mfaCode = readString(input.mfaCode || input.mfa_code).trim() || null;
 
   // If tenantId is provided, validate it is a UUID
   if (tenantId && !uuidPattern.test(tenantId)) {
@@ -854,7 +827,6 @@ function parseLoginRequestBody(body: unknown): ParsedLoginRequestBody {
     tenantId,
     email,
     password,
-    mfaCode,
   };
 }
 

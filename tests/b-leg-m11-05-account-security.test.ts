@@ -195,51 +195,6 @@ test("B-LEG-M11-05: MFA obrigatório não pula; TOTP e código de recuperação 
   assert.ok(hashOpaqueValue(recoveryCode.replaceAll("-", "")));
 });
 
-test("B-LEG-M11-05: POST /auth/login não cria sessão quando o segundo fator obrigatório falta", async () => {
-  process.env.JWT_SECRET = ROOT_SECRET;
-  process.env.JWT_EXPIRES_IN = "15m";
-  const [{ default: express }, { createAuthRouter }] = await Promise.all([
-    import("express"),
-    import("../src/modules/auth/routes/auth.routes.js"),
-  ]);
-  let sessionsCreated = 0;
-  const app = express();
-  app.use(express.json());
-  app.use("/api/v1/auth", createAuthRouter({
-    getLoginService: async () => ({
-      authenticateLocalCredential: async () => ({
-        ok: true,
-        user: { id: USER, tenant_id: TENANT, email: "usuario@example.test", name: "Usuário", status: "active" },
-        tenant: { id: TENANT, name: "Organização" },
-        roles: [{ id: "40000000-0000-4000-8000-000000000001", key: "tenant_admin", name: "Administrador" }],
-        mustChangePassword: false,
-      }),
-    } as never),
-    getAccountSecurityService: async () => ({
-      verifyLoginSecondFactor: async () => { throw new AccountSecurityError("mfa_enrollment_required", 403); },
-    } as never),
-    getSessionService: async () => ({
-      createSession: async () => { sessionsCreated += 1; throw new Error("session_must_not_be_created"); },
-    } as never),
-  }));
-  const server = app.listen(0);
-  try {
-    await new Promise<void>((resolve) => server.once("listening", resolve));
-    const port = (server.address() as AddressInfo).port;
-    const response = await fetch(`http://127.0.0.1:${port}/api/v1/auth/login`, {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({ tenantId: TENANT, email: "usuario@example.test", password: "senha-correta" }),
-    });
-    const body = await response.json() as { error: { reason: string } };
-    assert.equal(response.status, 403);
-    assert.equal(body.error.reason, "mfa_enrollment_required");
-    assert.equal(sessionsCreated, 0);
-  } finally {
-    await new Promise<void>((resolve, reject) => server.close((error) => error ? reject(error) : resolve()));
-  }
-});
-
 test("B-LEG-M11-05: recuperação pública limita a sexta tentativa sem expor existência", async () => {
   process.env.JWT_SECRET = ROOT_SECRET;
   const [{ default: express }, { createAuthRouter }] = await Promise.all([

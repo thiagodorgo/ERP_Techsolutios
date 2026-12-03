@@ -213,11 +213,6 @@ Fontes: `src/modules/auth/routes/auth.routes.ts`, `identity-links.routes.ts`, `m
 | POST | `/auth/mfa/enroll` | Bearer válido | Cria enrollment TOTP pendente e devolve segredo/URI uma vez, com `Cache-Control: no-store`; segredo persistido cifrado com AES-256-GCM. |
 | POST | `/auth/mfa/confirm` | Bearer válido | Confirma TOTP e devolve dez códigos de recuperação uma vez. Banco conserva somente hashes. |
 
-**B-LEG-M11-05 — segundo fator no login.** `POST /auth/login` aceita `mfaCode`/`mfa_code`. Usuário com
-enrollment ativo sempre precisa de TOTP ou código de recuperação; o mesmo TOTP e cada código de recuperação
-só passam uma vez. `users.manage` e permissões financeiras tornam o enrollment obrigatório: sem ele, o backend
-recusa com `403 mfa_enrollment_required` antes de criar sessão ou token. A UI apenas conduz o fluxo.
-
 > **Sessão da senha provisória (B-USERS-ACESSO-SEG, P-SEG-2; conserto do #527, P-SESSAO-RESTRITA).** A senha
 > provisória (criação de usuário, `POST /users`, e reset por administrador) **dá login**, mas a sessão sai RESTRITA:
 > o access token carrega `scope: "password_change"` e `roles: []` (login, refresh e troca de organização leem a marca
