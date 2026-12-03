@@ -1,0 +1,19 @@
+{
+  "schemaVersion": 1,
+  "id": "b-leg-m08-02-party-screen-rbac",
+  "reason": "Registra no contrato RBAC derivado a tela de cadastro operacional de pessoas para administradores e perfis principais, preservando a ordem do catálogo de telas.",
+  "decisionRef": "B-LEG-M08-02",
+  "operations": [
+    { "kind": "grant", "role": "super_admin", "permission": "screen:registry.parties", "after": "screen:operations.approvals" },
+    { "kind": "grant", "role": "tenant_admin", "permission": "screen:registry.parties", "after": "screen:operations.approvals" },
+    { "kind": "grant", "role": "platform_admin", "permission": "screen:registry.parties", "after": "screen:operations.approvals" },
+    { "kind": "grant", "role": "legacy_consultation", "permission": "screen:registry.parties", "after": "screen:operations.approvals" },
+    { "kind": "grant", "role": "legacy_management_consultation", "permission": "screen:registry.parties", "after": "screen:operations.approvals" },
+    { "kind": "grant", "role": "legacy_yard_operator", "permission": "screen:registry.parties", "after": "screen:operations.approvals" },
+    { "kind": "grant", "role": "legacy_release_operator", "permission": "screen:registry.parties", "after": "screen:operations.approvals" },
+    { "kind": "grant", "role": "legacy_yard_supervisor", "permission": "screen:registry.parties", "after": "screen:operations.approvals" },
+    { "kind": "grant", "role": "legacy_unit_manager", "permission": "screen:registry.parties", "after": "screen:operations.approvals" },
+    { "kind": "grant", "role": "legacy_unit_authority_manager", "permission": "screen:registry.parties", "after": "screen:operations.approvals" },
+    { "kind": "grant", "role": "legacy_finance", "permission": "screen:registry.parties", "after": "screen:operations.approvals" }
+  ]
+}
