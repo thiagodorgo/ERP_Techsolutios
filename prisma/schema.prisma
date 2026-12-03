@@ -2621,11 +2621,11 @@ model FiscalServiceClassification {
   created_at             DateTime  @default(now()) @db.Timestamptz(6)
   updated_at             DateTime  @default(now()) @updatedAt @db.Timestamptz(6)
   tenant                 Tenant    @relation(fields: [tenant_id], references: [id], onDelete: Restrict)
-  branch                 Branch?   @relation(fields: [tenant_id, branch_id], references: [tenant_id, id], onDelete: Restrict)
+  branch                 Branch?   @relation(fields: [tenant_id, branch_id], references: [tenant_id, id], onDelete: Restrict, map: "fiscal_service_classifications_tenant_branch_fkey")
 
   @@unique([tenant_id, id])
-  @@index([tenant_id, branch_id, status])
-  @@index([tenant_id, service_code, effective_from])
+  @@index([tenant_id, branch_id, status], map: "fiscal_service_classifications_tenant_branch_status_idx")
+  @@index([tenant_id, service_code, effective_from], map: "fiscal_service_classifications_tenant_service_effective_idx")
   @@map("fiscal_service_classifications")
 }
 
@@ -2652,15 +2652,15 @@ model FiscalTaxRule {
   created_by                  String          @db.Uuid
   created_at                  DateTime        @default(now()) @db.Timestamptz(6)
   tenant                      Tenant          @relation(fields: [tenant_id], references: [id], onDelete: Restrict)
-  economic_group              EconomicGroup?  @relation(fields: [economic_group_id], references: [id], onDelete: Restrict)
-  yard                        Yard?           @relation(fields: [tenant_id, yard_id], references: [tenant_id, id], onDelete: Restrict)
-  superseded_rule             FiscalTaxRule?  @relation("FiscalTaxRuleHistory", fields: [tenant_id, supersedes_rule_id], references: [tenant_id, id], onDelete: Restrict)
+  economic_group              EconomicGroup?  @relation(fields: [economic_group_id], references: [id], onDelete: Restrict, map: "fiscal_tax_rules_group_id_fkey")
+  yard                        Yard?           @relation(fields: [tenant_id, yard_id], references: [tenant_id, id], onDelete: Restrict, map: "fiscal_tax_rules_tenant_yard_fkey")
+  superseded_rule             FiscalTaxRule?  @relation("FiscalTaxRuleHistory", fields: [tenant_id, supersedes_rule_id], references: [tenant_id, id], onDelete: Restrict, map: "fiscal_tax_rules_tenant_supersedes_fkey")
   replacement_rules           FiscalTaxRule[] @relation("FiscalTaxRuleHistory")
 
   @@unique([tenant_id, id])
-  @@index([tenant_id, scope_type, status, effective_from])
-  @@index([tenant_id, yard_id, tax_code, effective_from])
-  @@index([tenant_id, economic_group_id, tax_code, effective_from])
+  @@index([tenant_id, scope_type, status, effective_from], map: "fiscal_tax_rules_tenant_scope_status_effective_idx")
+  @@index([tenant_id, yard_id, tax_code, effective_from], map: "fiscal_tax_rules_tenant_yard_tax_effective_idx")
+  @@index([tenant_id, economic_group_id, tax_code, effective_from], map: "fiscal_tax_rules_tenant_group_tax_effective_idx")
   @@map("fiscal_tax_rules")
 }
 
@@ -2683,13 +2683,13 @@ model TenantFiscalSetting {
   created_by               String                @db.Uuid
   created_at               DateTime              @default(now()) @db.Timestamptz(6)
   tenant                   Tenant                @relation(fields: [tenant_id], references: [id], onDelete: Restrict)
-  economic_group           EconomicGroup?        @relation(fields: [economic_group_id], references: [id], onDelete: Restrict)
-  superseded_setting       TenantFiscalSetting?  @relation("TenantFiscalSettingHistory", fields: [tenant_id, supersedes_setting_id], references: [tenant_id, id], onDelete: Restrict)
+  economic_group           EconomicGroup?        @relation(fields: [economic_group_id], references: [id], onDelete: Restrict, map: "tenant_fiscal_settings_group_id_fkey")
+  superseded_setting       TenantFiscalSetting?  @relation("TenantFiscalSettingHistory", fields: [tenant_id, supersedes_setting_id], references: [tenant_id, id], onDelete: Restrict, map: "tenant_fiscal_settings_tenant_supersedes_fkey")
   replacement_settings     TenantFiscalSetting[] @relation("TenantFiscalSettingHistory")
 
   @@unique([tenant_id, id])
-  @@index([tenant_id, scope_type, status, effective_from])
-  @@index([tenant_id, economic_group_id, effective_from])
+  @@index([tenant_id, scope_type, status, effective_from], map: "tenant_fiscal_settings_tenant_scope_status_effective_idx")
+  @@index([tenant_id, economic_group_id, effective_from], map: "tenant_fiscal_settings_tenant_group_effective_idx")
   @@map("tenant_fiscal_settings")
 }
 
