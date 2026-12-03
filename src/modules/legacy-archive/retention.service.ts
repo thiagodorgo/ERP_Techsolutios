@@ -1,3 +1,5 @@
+import type { Prisma } from "@prisma/client";
+
 export const LEGACY_RETENTION_CLASSES = ["fiscal", "personal", "technical"] as const;
 export type LegacyRetentionClass = (typeof LEGACY_RETENTION_CLASSES)[number];
 
@@ -142,5 +144,3 @@ function assertInput(input: {
     seen.add(candidate.reference);
   }
 }
-import type { Prisma } from "@prisma/client";
-
