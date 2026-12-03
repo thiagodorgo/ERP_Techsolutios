@@ -34,6 +34,7 @@ export type ChecklistRunSummary = {
   // nome é rótulo público que o guincheiro já vê no app (não é PII/hash/tenant). Opcional (undefined se ausente).
   readonly templateName?: string;
   readonly templateVersion: number;
+  readonly role?: string;
   readonly status: string;
   readonly relatedEntityType?: string;
   readonly relatedEntityId?: string;

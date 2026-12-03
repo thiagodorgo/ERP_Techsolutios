@@ -18,6 +18,7 @@ export type ChecklistApplicabilityContext = {
    */
   readonly serviceType?: string;
   readonly customerId?: string;
+  readonly vehicleInspectionType?: string;
 };
 
 export type ChecklistApplicabilityMatch = {
@@ -56,7 +57,30 @@ export function isApplicabilityCandidate(
 
   if (rule.serviceType !== undefined && rule.serviceType !== context.serviceType) return false;
 
+  if (
+    rule.vehicleInspectionType !== undefined &&
+    rule.vehicleInspectionType !== context.vehicleInspectionType
+  ) return false;
+
   return true;
+}
+
+/** Resolve uma única fase de pátio. Ela não participa do fallback coleta/entrega do guincho. */
+export function resolveYardChecklistApplicability(
+  rules: readonly ChecklistApplicabilityRule[],
+  context: ChecklistApplicabilityContext,
+  role: Extract<ChecklistApplicabilityRole, "custody_yard" | "custody_exit">,
+  publishedTemplateIds: ReadonlySet<string>,
+): ChecklistApplicabilityMatch | undefined {
+  const [winner] = rules
+    .filter((rule) => rule.role === role)
+    .filter((rule) => isApplicabilityCandidate(rule, context))
+    .filter((rule) => publishedTemplateIds.has(rule.templateId))
+    .sort(compareApplicabilityRules);
+
+  return winner
+    ? { role: winner.role, templateId: winner.templateId, ruleId: winner.id }
+    : undefined;
 }
 
 /**
@@ -80,6 +104,10 @@ export function compareApplicabilityRules(
   left: ChecklistApplicabilityRule,
   right: ChecklistApplicabilityRule,
 ): number {
+  const leftVehicle = left.vehicleInspectionType !== undefined ? 0 : 1;
+  const rightVehicle = right.vehicleInspectionType !== undefined ? 0 : 1;
+  if (leftVehicle !== rightVehicle) return leftVehicle - rightVehicle;
+
   const leftCustomer = left.customerId !== undefined ? 0 : 1;
   const rightCustomer = right.customerId !== undefined ? 0 : 1;
   if (leftCustomer !== rightCustomer) return leftCustomer - rightCustomer;

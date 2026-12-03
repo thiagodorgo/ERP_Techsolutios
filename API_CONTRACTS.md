@@ -896,6 +896,7 @@ Fontes: `field-dispatch/`, `field-location/`, `field-ops-realtime/`, `technician
 | POST/PATCH | `/mobile/checklist-runs` (+ `/:runId`, `/:runId/complete`, `/attachments`, `/markers`, `/divergence`, `/acknowledgement`) | `checklist_runs:create`/`update`/`complete`/`acknowledge` | Execução de checklist no campo (+ evidências/marcadores/divergência). |
 | GET | `/mobile/checklist-runs?workOrderId=…[&checklistId=…][&roleAware=1]` | `checklist_runs:read` | Execuções da OS para o app (pré-criadas pelo despacho). Contrato **`checklist_run_role@2026-11.b-san3-14`**: com `roleAware=1`, a lista inclui a vistoria de entrega e cada item traz `role` (`collection`/`delivery`/`generic`; `null` = vistoria anterior à fase); sem o parâmetro (ou com outro valor), a resposta é a de antes do bloco: sem a entrega e sem a chave `role` (o app antigo casa só por modelo). **B-WO-LEITURA (item 71):** escopo de leitura do técnico de campo (§3.5, "Escopo de leitura"): a lista é das vistorias da OS DELE; para a OS alheia, inexistente ou malformada, a mesma lista vazia (200 `[]`, nunca 404: o app trata 404 como sem sinal); o 422 `work_order_id_required` vem antes, igual para todo papel. |
 | GET | `/mobile/checklist-runs/:runId/comparison` · `/mobile/checklist-runs/:runId/attachments/:attachmentId/download` | `checklist_runs:read` | Comparação da vistoria (modelo, respostas, marcações, anexos) e download do anexo dela. **B-WO-LEITURA (item 71):** escopo de leitura do técnico de campo (§3.5, "Escopo de leitura"): vistoria cuja OS não é dele, sumida ou sem OS → `404 CHECKLIST_RUN_NOT_FOUND:checklist_run_not_found`, o do inexistente. |
+| POST | `/impound-processes/:processId/checklist-runs` | `impound:yard_checklist_create` | Cria a vistoria do pátio ligada automaticamente à custódia, sem conceder as portas genéricas de vistoria de recepção ou criação mobile/sync. Corpo `{ "phase": "entry"\|"exit" }`; o servidor deriva o modelo publicado do tipo cadastrado do veículo e grava a fase `custody_yard`/`custody_exit`. Processo sem tipo compatível ou sem regra publicada → 422 explícito; outra organização → 404; segunda execução ainda ativa da mesma fase/tipo → 409. Reenvio de execução concluída cria nova versão e preserva a original. Contrato `yard_checklist_run@2026-12-01.b-leg-m02-01`. |
 
 #### 3.6.2 Modelos de checklist — trava otimista, estrutura em uso e portas únicas
 
@@ -1228,7 +1229,9 @@ o estado atual não permite o salto.
 | GET | `/jurisdiction-defaults` | `jurisdiction:read` | Defaults federais (prazos legais/diária/teto/checklist). |
 | GET/POST/GET:id/PATCH:id | `/jurisdiction-profiles` | `jurisdiction:read`/`create`/`update` | Perfis normativos (parametrização nacional). |
 | GET/POST/GET:id/PATCH:id | `/tariffs` | `tariffs:read`/`create`/`update` | Tabelas de tarifa (remoção/diária/adicionais). `billingMode`/`billing_mode` é opcional e normalizado para `DAILY`, `UNIT`, `DISTANCE`, `HOURLY` ou `AMOUNT`. |
-| GET/POST/GET:id/PATCH:id | `/impound-processes` | `impound:read`/`create`/`update` | Processo de custódia (núcleo). |
+| GET/POST/GET:id/PATCH:id | `/impound-processes` | `impound:read`/`create`/`update` | Processo de custódia (núcleo). B-LEG-M01-03: criação/detalhe/correção incluem tipo, documento de remoção, motorista, proprietário e endereço em partes; a lista aceita `vehicle_type_id` e a busca inclui o documento. Placa, chassi e RENAVAM usam chave canônica. Corrigir `entered_at` exige `impound:correct_entry_date`, motivo e, fora do dia atual, concessão diária válida. `PATCH` não altera o estado e grava `ADJUSTMENT` na cadeia na mesma transação. |
+| POST | `/impound-late-entry-grants` | `late_entry:grant` | Concede a outro usuário, nunca ao próprio aprovador, autorização `impound_entry` válida somente no dia de negócio atual; motivo obrigatório e isolamento por organização. |
+| GET | `/geo/cep/:cep` | Autenticado | Valida CEP de 8 dígitos, consulta ViaCEP com timeout de 3 s e cache. Retorna `{cep, logradouro, complemento, bairro, cidade, uf, ibge}`; 404 quando não existe e 503 orientando digitação manual quando o provedor falha. |
 | GET | `/impound-processes/:id/events` · `/verify` | `impound:read` | Eventos hash-chain / recomputa e verifica a cadeia (I2). |
 | POST | `/impound-processes/:id/transitions` | `impound:transition` | Salto da máquina de estados (I1–I3). |
 | GET | `/impound-processes/:id/documents` | `impound:read` | Atos versionados do processo (termo de liberação e termo do arrematante) — lista. |
@@ -1406,7 +1409,25 @@ O backend recompõe o acesso em toda requisição: categoria + complementos + `a
 Negação vence todas as demais fontes. Alterar ou revogar grava auditoria e encerra todas as sessões ativas do
 usuário-alvo na mesma transação da concessão; o usuário precisa entrar novamente para receber o conjunto novo.
 
-## 5. Nota de manutenção
+## 5. Permissões e contratos de cobrança/pagamento (B-LEG-M03-01)
+
+Versão canônica: `m03_access@2026-12-01.b-leg-m03-01`, em
+`src/modules/charging/m03-access.contract.ts`. Rotas internas aplicáveis exigem cumulativamente o módulo
+contratado, a permissão do ato e a permissão `screen:*`; ausência de qualquer uma responde 403
+`FORBIDDEN/permission_required`. A organização vem somente do ator autenticado.
+
+- Encargos: `charging:read|create` + `screen:impound_charges`; quitação:
+  `charging:settle` + `screen:impound_settlement`.
+- Cobrança on-line: leitura exige `impound_payments:read`; criação exige `charging:online_payment`; ambas também
+  exigem `screen:impound_online_payment`.
+- Catálogo de serviços e tarifas: poder CRUD correspondente + `screen:billing_catalog`.
+- O gestor de unidade ligado à autoridade pode ler, projetar e lançar encargos, mas não quitar, estornar,
+  cancelar ou gerar cobrança on-line.
+- Os fluxos legados `013`, `015`, `017`–`023`, `025` e `034` têm família de erro e escopo de idempotência
+  congelados no contrato. `implementation: planned` não publica rota nem antecipa os blocos financeiros seguintes.
+- O portal público não recebe papel ou token do ERP; permanece em BFF/sessão opaca e allowlist próprios.
+
+## 6. Nota de manutenção
 
 Contratos versionados por **data/bloco** quando relevante
 (ex.: `mobile_evidence_file_upload@2026-06-18.b108`). Em divergência, **vale o código** em

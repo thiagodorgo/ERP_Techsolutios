@@ -1,0 +1,6 @@
+{
+  "schemaVersion": 1,
+  "suite": "tests/users-acesso-seg-reset-db.test.ts",
+  "destination": "backend",
+  "reason": "Roteamento histórico preservado: executada pela suíte completa do job backend; mudança de ambiente exige medição própria."
+}

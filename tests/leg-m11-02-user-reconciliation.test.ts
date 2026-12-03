@@ -103,7 +103,6 @@ test("B-LEG-M11-02: mapa de organização exige versão aprovada pelo papel resp
   assert.equal(unapproved.organizationMappingVersion, null);
   assert.equal(unapproved.status, "scope_pending");
 });
-
 test("B-LEG-M11-02: prova de atividade sem referência auditável falha fechada", () => {
   const decision = reconcileLegacyUser(row(), {
     ...context(),

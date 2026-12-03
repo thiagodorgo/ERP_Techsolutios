@@ -5,42 +5,15 @@
 // exceto as globalmente excluídas: cloud_charge_rules, roles, platform_audit_logs.
 // Regenerar: DATABASE_URL=postgresql://... node scripts/gen-tenant-tables.mjs
 
-import { readFileSync, readdirSync, writeFileSync } from "node:fs";
-import path from "node:path";
-import { fileURLToPath } from "node:url";
+import { buildMeteringTables } from "./build-metering-census.mjs";
 
 const url = process.env.DATABASE_URL;
-const offline = process.argv.includes("--offline");
-if (!url && !offline) {
+if (!url) {
   console.error("gen-tenant-tables: DATABASE_URL ausente");
   process.exit(1);
 }
 
 const EXCLUDED = new Set(["cloud_charge_rules", "roles", "platform_audit_logs"]);
-
-const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
-const target = path.join(root, "src/modules/subscription-billing/metering/censored-tables.ts");
-
-if (offline) {
-  const current = [...readFileSync(target, "utf8").matchAll(/^\s+"([^"]+)",$/gm)].map((match) => match[1]);
-  const schema = readFileSync(path.join(root, "prisma/schema.prisma"), "utf8");
-  const migrationSql = readdirSync(path.join(root, "prisma/migrations"), { withFileTypes: true })
-    .filter((entry) => entry.isDirectory())
-    .map((entry) => readFileSync(path.join(root, "prisma/migrations", entry.name, "migration.sql"), "utf8"))
-    .join("\n");
-  const tables = new Set(current);
-  for (const model of schema.matchAll(/^model\s+\w+\s*\{([\s\S]*?)^\}/gm)) {
-    const body = model[1];
-    const table = body.match(/@@map\("([^"]+)"\)/)?.[1];
-    if (!table || !/^\s*tenant_id\s+String\s+.*@db\.Uuid/m.test(body)) continue;
-    const escaped = table.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-    if (new RegExp(`ALTER TABLE "${escaped}" FORCE ROW LEVEL SECURITY`, "i").test(migrationSql)) {
-      tables.add(table);
-    }
-  }
-  writeTables([...tables].filter((name) => !EXCLUDED.has(name)).sort());
-  process.exit(0);
-}
 
 const { PrismaPg } = await import("@prisma/adapter-pg");
 const { PrismaClient } = await import("@prisma/client");
@@ -60,21 +33,15 @@ try {
        AND a.attnotnull
      ORDER BY c.relname`);
   const tables = rows.map((row) => row.name).filter((name) => !EXCLUDED.has(name));
-  writeTables(tables);
+  const approved = buildMeteringTables();
+  const missing = tables.filter((name) => !approved.includes(name));
+  const extra = approved.filter((name) => !tables.includes(name));
+  if (process.argv.includes("--check")) {
+    if (missing.length || extra.length) throw new Error(`censo divergente; faltando no registro=${JSON.stringify(missing)} sobrando=${JSON.stringify(extra)}`);
+    console.log(`gen-tenant-tables: ${tables.length} tabelas aprovadas, catálogo idêntico`);
+  } else {
+    console.log(JSON.stringify({ schemaVersion: 1, kind: "metering-draft", include: missing, exclude: extra }, null, 2));
+  }
 } finally {
   await admin.$disconnect();
-}
-
-function writeTables(tables) {
-  const lines = [
-    "// B-ASS-03 · F4 — constante censurada do medidor, GERADA por `node scripts/gen-tenant-tables.mjs`.",
-    "// Não editar à mão. Tabelas do schema `public` com `relforcerowsecurity = true` E `tenant_id` NOT NULL,",
-    "// exceto cloud_charge_rules / roles / platform_audit_logs (R-MED-9).",
-    "export const CENSORED_TENANT_TABLES = [",
-    ...tables.map((name) => `  "${name}",`),
-    "] as const;",
-    "",
-  ];
-  writeFileSync(target, lines.join("\n"), "utf8");
-  console.log(`gen-tenant-tables: ${tables.length} tabelas gravadas em ${target}`);
 }
