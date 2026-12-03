@@ -2,10 +2,11 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import test from "node:test";
 
+import { discoverPostgresSuites } from "../scripts/discover-postgres-suites.mjs";
+
 const MIGRATION_NAME = "20261202000000_add_financial_institutions";
 const MIGRATION_URL = new URL(`../prisma/migrations/${MIGRATION_NAME}/migration.sql`, import.meta.url);
 const SCHEMA_URL = new URL("../prisma/schema.prisma", import.meta.url);
-const CI_URL = new URL("../.github/workflows/ci.yml", import.meta.url);
 const READ_KEYS = ["financial_institutions:read", "financial_institutions:manage"];
 
 test("B-LEG-M12-07 M1: migração é transacional e concede as chaves aos papéis do bloco", async () => {
@@ -49,9 +50,9 @@ test("B-LEG-M12-07 M1: migração é transacional e concede as chaves aos papéi
   assert.match(sql, /\nCOMMIT;\s*$/);
 });
 
-test("B-LEG-M12-07 M3: o drill de migração roda no job backend-postgres", async () => {
-  const workflow = (await readFile(CI_URL, "utf8")).replaceAll("\r\n", "\n");
-  assert.match(workflow, /SUITES="\$SUITES tests\/financial-institutions-migration-drill-db\.test\.ts"/);
+test("B-LEG-M12-07 M3: o drill de migração roda no job backend-postgres", () => {
+  const selection = discoverPostgresSuites();
+  assert.ok(selection.byDestination.postgres.includes("tests/financial-institutions-migration-drill-db.test.ts"));
 });
 
 test("B-LEG-M12-07 M2: catálogo PostgreSQL aplicado preserva a matriz de grants", async () => {

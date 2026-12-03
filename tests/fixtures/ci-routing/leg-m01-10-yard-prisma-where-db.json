@@ -1,0 +1,6 @@
+{
+  "schemaVersion": 1,
+  "suite": "tests/leg-m01-10-yard-prisma-where-db.test.ts",
+  "destination": "backend",
+  "reason": "Roteamento histórico preservado: executada pela suíte completa do job backend; mudança de ambiente exige medição própria."
+}
