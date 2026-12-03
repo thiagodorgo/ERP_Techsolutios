@@ -85,6 +85,13 @@ Baseline authorization matrix for the ERP Techsolutions multi-tenant SaaS ERP. T
 - `legacy_import:hold_resolve`: somente tenant_admin; toda decisão exige motivo e auditoria.
 - platform_admin, support, inventory e field_technician não usam as rotas da organização. O backend exige a chave geral e a chave de tela simultaneamente.
 
+### Relatórios financeiros (B-LEG-M13-01)
+
+- `reports:read`: porta geral da área, conforme a linha “Reports and analytics”.
+- `reports:money:read`: tenant_admin, manager, finance e auditor; protege qualquer relatório que revele valores.
+- `reports:export`: tenant_admin, manager e finance; toda exportação registra usuário, filtros allowlisted, formato e quantidade.
+- Os filtros de filial, pátio e autoridade são reduzidos no servidor ao `UserAccessScope` do ator. Recurso fora do escopo recebe 403 sem consulta cross-tenant.
+
 ## Auth and claim alignment
 This matrix assumes the authenticated context includes:
 - sub
