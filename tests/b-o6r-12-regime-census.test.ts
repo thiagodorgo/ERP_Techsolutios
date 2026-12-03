@@ -102,8 +102,8 @@ export const LEITORES_VIVOS: readonly Leitor[] = [
   },
 ];
 
-// O fuso do pátio é insumo vivo DECLARADO (A10, pendência com dono); o ponteiro é a exceção do A1.
-export const INSUMOS_VIVOS_DIARIA = ["jp.daily_service_catalog_id", "y.timezone"] as const;
+// O fuso e a filial do pátio são insumos vivos DECLARADOS; o ponteiro é a exceção do A1.
+export const INSUMOS_VIVOS_DIARIA = ["jp.daily_service_catalog_id", "y.branch_id", "y.timezone"] as const;
 
 function listarTs(dir: string): string[] {
   const out: string[] = [];

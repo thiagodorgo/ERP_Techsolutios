@@ -21,6 +21,7 @@ export type ScopedPublishedResolver = (input: {
   readonly tenantId: string;
   readonly scope: ScopeFilter;
   readonly vehicleCategory: CategoryFilter;
+  readonly branchId: string | null;
   readonly date: Date;
 }) => Promise<ReadonlySet<string>>;
 
@@ -30,6 +31,7 @@ export type ResolveTariffInput = {
   readonly customerId?: string;
   readonly scope?: TariffResolutionScope;
   readonly vehicleCategory?: string;
+  readonly branchId?: string;
   readonly date: Date;
 };
 
@@ -53,14 +55,17 @@ export async function resolveTariff(
 ): Promise<Tariff | undefined> {
   const scopePasses: ScopeFilter[] = input.scope !== undefined ? [input.scope, null] : [null];
   const categoryPasses: CategoryFilter[] = input.vehicleCategory !== undefined ? [input.vehicleCategory, null] : [null];
-  for (const scope of scopePasses) {
-    for (const vehicleCategory of categoryPasses) {
-      const publishedIds = await scopedResolver({ tenantId: input.tenantId, scope, vehicleCategory, date: input.date });
-      if (publishedIds.size === 0) continue;
-      // F1 — passa input.date como asOf: a janela PRÓPRIA da Tariff é avaliada NA DATA, não no relógio de parede
-      // (determinístico + cobra só o vigente na data de entrada). O congelamento Ω3-a (sem date) segue com `now`.
-      const tariff = await tariffRepo.findApplicable(input.tenantId, input.serviceCatalogId, input.customerId, publishedIds, input.date);
-      if (tariff) return tariff;
+  const branchPasses: Array<string | null> = input.branchId !== undefined ? [input.branchId, null] : [null];
+  for (const branchId of branchPasses) {
+    for (const scope of scopePasses) {
+      for (const vehicleCategory of categoryPasses) {
+        const publishedIds = await scopedResolver({ tenantId: input.tenantId, scope, vehicleCategory, branchId, date: input.date });
+        if (publishedIds.size === 0) continue;
+        // F1 — passa input.date como asOf: a janela PRÓPRIA da Tariff é avaliada NA DATA, não no relógio de parede
+        // (determinístico + cobra só o vigente na data de entrada). O congelamento Ω3-a (sem date) segue com `now`.
+        const tariff = await tariffRepo.findApplicable(input.tenantId, input.serviceCatalogId, input.customerId, publishedIds, input.date);
+        if (tariff) return tariff;
+      }
     }
   }
   return undefined;
