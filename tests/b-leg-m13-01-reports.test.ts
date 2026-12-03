@@ -44,6 +44,7 @@ function row(id: string, amount: string): FinancialReportRow {
     currency: "BRL",
     issueDate: new Date("2026-11-01T00:00:00.000Z"),
     dueDate: new Date("2026-11-30T00:00:00.000Z"),
+    paymentDate: null,
   };
 }
 
@@ -86,6 +87,48 @@ test("filtros recusam período incompleto e filial junto com pátio", () => {
   assert.throws(() => parseFinancialReportFilters({ view: "receivable_open", branch_id: BRANCH_A, yard_id: BRANCH_B }), /filtros/i);
 });
 
+test("filtro por pagamento usa a data da baixa", async () => {
+  const repository = new InMemoryReportRepository();
+  repository.setRows(TENANT_A, [{ ...row("paid", "15.00"), status: "paid", paidAmount: "15.00", paymentDate: new Date("2026-11-15T12:00:00.000Z") }]);
+  const service = new ReportService(repository);
+  const result = await service.listFinancialTitles(actor, {
+    view: "receivable_paid",
+    dateType: "payment",
+    from: new Date("2026-11-01T00:00:00.000Z"),
+    toExclusive: new Date("2026-12-01T00:00:00.000Z"),
+  }, { limit: 50, offset: 0 });
+  assert.deepEqual(result.items.map((item) => item.id), ["paid"]);
+});
+
+test("consulta paginada mantém limite e totais sobre massa sintética de 100 mil itens", async () => {
+  const repository = new InMemoryReportRepository();
+  repository.setRows(TENANT_A, Array.from({ length: 100_000 }, (_, index) => row(String(index), "1.00")));
+  const startedAt = performance.now();
+  const result = await new ReportService(repository).listFinancialTitles(actor, filters, { limit: 200, offset: 50_000 });
+  const elapsedMs = performance.now() - startedAt;
+  assert.equal(result.items.length, 200);
+  assert.equal(result.total, 100_000);
+  assert.equal(result.totalAmount, "100000.00");
+  assert.ok(elapsedMs < 10_000, `consulta sintética levou ${elapsedMs.toFixed(0)} ms`);
+});
+
+test("exportação acima de 10 mil linhas vira job, preserva ator e conclui", async () => {
+  const repository = new InMemoryReportRepository();
+  repository.setRows(TENANT_A, Array.from({ length: 10_001 }, (_, index) => row(String(index), "1.00")));
+  const service = new ReportService(repository);
+  const requested = await service.requestExport(actor, filters, "csv");
+  assert.equal(requested.status, 202);
+  if (requested.status !== 202) return;
+  assert.throws(() => service.getExport({ ...actor, userId: "66666666-6666-4666-8666-666666666666" }, requested.jobId), /não foi encontrada/i);
+  let completed = service.getExport(actor, requested.jobId);
+  for (let attempt = 0; completed.status === 202 && attempt < 50; attempt += 1) {
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    completed = service.getExport(actor, requested.jobId);
+  }
+  assert.equal(completed.status, 200);
+  if (completed.status === 200) assert.equal(completed.file.rowCount, 10_001);
+});
+
 test("CSV e XLSX contêm exatamente as linhas filtradas; exportação é auditada por ator", async () => {
   const repository = new InMemoryReportRepository();
   repository.setRows(TENANT_A, [row("a", "10.25"), row("b", "20.75")]);
@@ -97,6 +140,7 @@ test("CSV e XLSX contêm exatamente as linhas filtradas; exportação é auditad
   assert.match(csv, /Cliente a/);
   assert.match(csv, /Cliente b/);
   assert.equal(result.file.rowCount, 2);
+  assert.match(csv, /TOTAL;;;;;;;31\.00;0\.00;BRL/);
   assert.equal(repository.audits.length, 1);
   assert.equal(repository.audits[0]?.tenantId, TENANT_A);
   assert.equal(repository.audits[0]?.actorUserId, USER_A);
@@ -106,6 +150,8 @@ test("CSV e XLSX contêm exatamente as linhas filtradas; exportação é auditad
   const xlsx = buildReportExport("xlsx", filters, [row("a", "10.25")]);
   assert.equal(xlsx.body.subarray(0, 2).toString("ascii"), "PK");
   assert.equal(xlsx.rowCount, 1);
+  const safeCsv = buildReportExport("csv", filters, [{ ...row("formula", "1.00"), partyName: "=HYPERLINK(1)" }]);
+  assert.match(safeCsv.body.toString("utf8"), /'=HYPERLINK\(1\)/);
 });
 
 test("rotas reais exigem permissão monetária e ignoram tenant_id fornecido pelo cliente", async (t) => {
@@ -122,6 +168,11 @@ test("rotas reais exigem permissão monetária e ignoram tenant_id fornecido pel
     headers: { ...baseHeaders, "x-permissions": "reports:read" },
   });
   assert.equal(denied.status, 403);
+
+  const invalid = await fetch(`${base}/api/v1/reports/financial-titles?view=unknown`, {
+    headers: { ...baseHeaders, "x-permissions": "reports:read,reports:money:read" },
+  });
+  assert.equal(invalid.status, 400);
 
   const allowed = await fetch(`${base}/api/v1/reports/financial-titles?view=receivable_open&tenant_id=${TENANT_B}`, {
     headers: { ...baseHeaders, "x-permissions": "reports:read,reports:money:read" },

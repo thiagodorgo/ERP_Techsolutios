@@ -1,7 +1,7 @@
 import type { AuthenticatedActor } from "../core-saas/types/core-saas.types.js";
 
 export type ReportActor = AuthenticatedActor;
-export type ReportDateType = "issue" | "due";
+export type ReportDateType = "issue" | "due" | "payment";
 export type FinancialReportView = "receivable_open" | "receivable_paid" | "payable_open" | "payable_paid";
 export type ReportExportFormat = "csv" | "xlsx";
 
@@ -36,6 +36,7 @@ export type FinancialReportRow = {
   readonly currency: string;
   readonly issueDate: Date;
   readonly dueDate: Date;
+  readonly paymentDate: Date | null;
 };
 
 export type FinancialReportResult = {

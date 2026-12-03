@@ -1411,9 +1411,9 @@ Rotas tenant-scoped; a organização e o usuário vêm somente do ator autentica
 | GET | `/api/v1/reports/scopes` | `reports:read` | Opções de filial, pátio e autoridade já reduzidas ao escopo do usuário. |
 | GET | `/api/v1/reports/financial-titles` | `reports:read` + `reports:money:read` | Lista paginada e totais das quatro visões (a receber, recebidas, a pagar, pagas). |
 | GET | `/api/v1/reports/financial-titles/export` | anteriores + `reports:export` | CSV/XLSX da mesma consulta; acima de 10 mil linhas responde 202 com job. |
-| GET | `/api/v1/reports/exports/:exportJobId` | `reports:read` + `reports:export` | Consulta/baixa do job pelo mesmo usuário e organização. |
+| GET | `/api/v1/reports/exports/:exportJobId` | `reports:read` + `reports:money:read` + `reports:export` | Consulta/baixa do job pelo mesmo usuário e organização. |
 
-Filtros: `view`, `date_type=issue|due`, `from`, `to`, `branch_id`, `yard_id`, `limit`, `offset`. A auditoria não grava `tenant_id`, nome de pessoa, conteúdo de célula ou caminho de armazenamento.
+Filtros: `view`, `date_type=issue|due|payment`, `from`, `to`, `branch_id`, `yard_id`, `limit`, `offset`. Lista e arquivo usam a mesma consulta; o arquivo inclui a linha `TOTAL`. A auditoria não grava `tenant_id`, nome de pessoa, conteúdo de célula ou caminho de armazenamento.
 
 ## 5. Nota de manutenção
 

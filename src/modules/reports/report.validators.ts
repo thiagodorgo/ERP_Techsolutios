@@ -2,7 +2,7 @@ import type { FinancialReportFilters, FinancialReportView, ReportDateType, Repor
 import { ReportError } from "./report.types.js";
 
 const VIEWS = new Set<FinancialReportView>(["receivable_open", "receivable_paid", "payable_open", "payable_paid"]);
-const DATE_TYPES = new Set<ReportDateType>(["issue", "due"]);
+const DATE_TYPES = new Set<ReportDateType>(["issue", "due", "payment"]);
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 
 export function parseFinancialReportFilters(query: Record<string, unknown>): FinancialReportFilters {

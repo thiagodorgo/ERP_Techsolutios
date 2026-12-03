@@ -1,20 +1,26 @@
 import type { FinancialReportFilters, FinancialReportRow, ReportExportFile, ReportExportFormat } from "./report.types.js";
 
-const HEADERS = ["Descrição", "Documento", "Categoria", "Situação", "Emissão", "Vencimento", "Valor", "Valor pago", "Moeda"] as const;
+const HEADERS = ["Descrição", "Documento", "Categoria", "Situação", "Emissão", "Vencimento", "Pagamento", "Valor", "Valor pago", "Moeda"] as const;
 
 export function buildReportExport(format: ReportExportFormat, filters: FinancialReportFilters, rows: readonly FinancialReportRow[]): ReportExportFile {
   const values = rows.map((row) => [
-    row.partyName, row.document ?? "", row.category ?? "", statusLabel(row.status), isoDate(row.issueDate), isoDate(row.dueDate), row.amount, row.paidAmount, row.currency,
+    row.partyName, row.document ?? "", row.category ?? "", statusLabel(row.status), isoDate(row.issueDate), isoDate(row.dueDate), row.paymentDate ? isoDate(row.paymentDate) : "", row.amount, row.paidAmount, row.currency,
   ]);
+  const totals = ["TOTAL", "", "", "", "", "", "", moneyTotal(rows, "amount"), moneyTotal(rows, "paidAmount"), rows[0]?.currency ?? "BRL"];
   const suffix = `${filters.view}-${isoDate(new Date())}`;
   if (format === "csv") {
-    const csv = [HEADERS, ...values].map((line) => line.map(csvCell).join(";")).join("\r\n");
+    const csv = [HEADERS, ...values, totals].map((line) => line.map(csvCell).join(";")).join("\r\n");
     return { body: Buffer.from(`\ufeff${csv}`, "utf8"), contentType: "text/csv; charset=utf-8", fileName: `${suffix}.csv`, rowCount: rows.length };
   }
-  return { body: buildXlsx(HEADERS, values), contentType: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", fileName: `${suffix}.xlsx`, rowCount: rows.length };
+  return { body: buildXlsx(HEADERS, [...values, totals]), contentType: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", fileName: `${suffix}.xlsx`, rowCount: rows.length };
 }
 
-function csvCell(value: string): string { return /[";\r\n]/.test(value) ? `"${value.replace(/"/g, '""')}"` : value; }
+function moneyTotal(rows: readonly FinancialReportRow[], field: "amount" | "paidAmount"): string { return rows.reduce((sum, row) => sum + Number(row[field]), 0).toFixed(2); }
+
+function csvCell(value: string): string {
+  const safe = /^[=+\-@]/.test(value) ? `'${value}` : value;
+  return /[";\r\n]/.test(safe) ? `"${safe.replace(/"/g, '""')}"` : safe;
+}
 function isoDate(value: Date): string { return value.toISOString().slice(0, 10); }
 function statusLabel(status: string): string {
   return ({ open: "Em aberto", scheduled: "Agendado", partially_paid: "Parcialmente pago", paid: "Pago", in_dispute: "Em contestação", cancelled: "Cancelado" } as Record<string, string>)[status] ?? status;
