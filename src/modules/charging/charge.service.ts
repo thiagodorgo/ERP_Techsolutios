@@ -51,6 +51,28 @@ export class ChargeService {
     private readonly resolveTariff: TariffResolver,
   ) {}
 
+  async getEntryTariffWarning(
+    tenantId: string,
+    processId: string,
+    at: Date = new Date(),
+  ): Promise<{ readonly code: "NO_CURRENT_TARIFF"; readonly message: string } | undefined> {
+    const ctx = await this.repository.loadAccrualContext(tenantId, processId);
+    if (!ctx?.dailyServiceCatalogId) {
+      return { code: "NO_CURRENT_TARIFF", message: "Não há tarifa vigente para a filial e a categoria do veículo." };
+    }
+    const tariff = await this.resolveTariff({
+      tenantId,
+      serviceCatalogId: ctx.dailyServiceCatalogId,
+      scope: ctx.scope,
+      branchId: ctx.branchId,
+      vehicleCategory: ctx.vehicleCategory,
+      date: ctx.enteredAt ?? at,
+    });
+    return tariff
+      ? undefined
+      : { code: "NO_CURRENT_TARIFF", message: "Não há tarifa vigente para a filial e a categoria do veículo." };
+  }
+
   // GET /impound-processes/:id/charges — o ledger (charging:read).
   async list(actor: ChargeActorContext, processId: string): Promise<readonly ProcessCharge[]> {
     const normalizedId = parseRequiredUuid(processId, "processId");
@@ -452,7 +474,11 @@ export class ChargeService {
         tenantId,
         serviceCatalogId: ctx.dailyServiceCatalogId,
         scope: ctx.scope,
-        date: period.refInstant, // tarifa vigente NA data da diária (não no relógio de parede)
+        branchId: ctx.branchId,
+        vehicleCategory: ctx.vehicleCategory,
+        // Decisão do dono: o processo conserva a tarifa vigente na entrada; mudança futura não reprecifica
+        // automaticamente o veículo que já está no pátio.
+        date: ctx.enteredAt,
       });
       // FAIL-CLOSED: sem tarifa vigente na refDate ⇒ NÃO cobra 0; PARA e sinaliza (catch-up quando publicada).
       if (!tariff) {

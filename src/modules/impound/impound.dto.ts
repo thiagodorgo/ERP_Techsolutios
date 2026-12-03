@@ -61,6 +61,7 @@ export function toImpoundProcessDto(process: ImpoundProcess) {
     vehicleModel: process.vehicleModel ?? null,
     vehicleColor: process.vehicleColor ?? null,
     vehicleYear: process.vehicleYear ?? null,
+    vehicleCategory: process.vehicleCategory ?? null,
     vehicleTypeId: process.vehicleTypeId ?? null,
     removalDocumentNumber: process.removalDocumentNumber ?? null,
     driverName: process.driverName ?? null,

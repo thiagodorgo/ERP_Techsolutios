@@ -354,6 +354,11 @@
       "telemetry:read",
       "authority_credentials:manage",
       "platform:vehicle-identity-unmerge:manage",
+      "parties:read",
+      "parties:read_personal",
+      "parties:create",
+      "parties:update",
+      "parties:merge",
       "auction:integration_manage",
       "auction:manage",
       "auction:pickup",
@@ -367,6 +372,8 @@
       "fiscal_documents:read",
       "fiscal_documents:issue",
       "fiscal_documents:cancel",
+      "faq:read",
+      "faq:manage",
       "help_articles:read",
       "help_articles:manage",
       "impound:void",
@@ -379,6 +386,8 @@
       "reports:yard_in_out",
       "reports:yard_removals",
       "reports:yard_stock",
+      "screen:ajuda:duvidas",
+      "screen:ajuda:manuais",
       "impound:read_notifications",
       "screen:tenant.dashboard",
       "screen:tenant.checklists",
@@ -669,6 +678,11 @@
       "checklist_runs:reopen",
       "telemetry:read",
       "authority_credentials:manage",
+      "parties:read",
+      "parties:read_personal",
+      "parties:create",
+      "parties:update",
+      "parties:merge",
       "auction:integration_manage",
       "auction:manage",
       "auction:pickup",
@@ -682,6 +696,8 @@
       "fiscal_documents:read",
       "fiscal_documents:issue",
       "fiscal_documents:cancel",
+      "faq:read",
+      "faq:manage",
       "help_articles:read",
       "help_articles:manage",
       "impound:void",
@@ -694,6 +710,8 @@
       "reports:yard_in_out",
       "reports:yard_removals",
       "reports:yard_stock",
+      "screen:ajuda:duvidas",
+      "screen:ajuda:manuais",
       "impound:read_notifications",
       "screen:tenant.dashboard",
       "screen:tenant.checklists",
@@ -774,6 +792,10 @@
       "screen:operations.workOrderDetail"
     ],
     "manager": [
+      "faq:read",
+      "faq:manage",
+      "screen:ajuda:duvidas",
+      "screen:ajuda:manuais",
       "geographic:read",
       "legacy_archive:read",
       "legacy_archive:read_financial",
@@ -940,6 +962,9 @@
       "financial_categories:update"
     ],
     "technician": [
+      "faq:read",
+      "screen:ajuda:duvidas",
+      "screen:ajuda:manuais",
       "geographic:read",
       "dashboard:read",
       "reports:read",
@@ -989,6 +1014,9 @@
       "checklist_runs:acknowledge"
     ],
     "field_dispatcher": [
+      "faq:read",
+      "screen:ajuda:duvidas",
+      "screen:ajuda:manuais",
       "geographic:read",
       "dashboard:read",
       "reports:read",
@@ -1037,6 +1065,9 @@
       "notifications:create"
     ],
     "viewer": [
+      "faq:read",
+      "screen:ajuda:duvidas",
+      "screen:ajuda:manuais",
       "geographic:read",
       "dashboard:read",
       "users.read",
@@ -1322,6 +1353,11 @@
       "telemetry:read",
       "authority_credentials:manage",
       "platform:vehicle-identity-unmerge:manage",
+      "parties:read",
+      "parties:read_personal",
+      "parties:create",
+      "parties:update",
+      "parties:merge",
       "auction:integration_manage",
       "auction:manage",
       "auction:pickup",
@@ -1335,6 +1371,8 @@
       "fiscal_documents:read",
       "fiscal_documents:issue",
       "fiscal_documents:cancel",
+      "faq:read",
+      "faq:manage",
       "help_articles:read",
       "help_articles:manage",
       "impound:void",
@@ -1347,6 +1385,8 @@
       "reports:yard_in_out",
       "reports:yard_removals",
       "reports:yard_stock",
+      "screen:ajuda:duvidas",
+      "screen:ajuda:manuais",
       "impound:read_notifications",
       "screen:tenant.dashboard",
       "screen:tenant.checklists",
@@ -1427,6 +1467,9 @@
       "screen:operations.workOrderDetail"
     ],
     "operator": [
+      "faq:read",
+      "screen:ajuda:duvidas",
+      "screen:ajuda:manuais",
       "geographic:read",
       "legacy_archive:read",
       "legacy_archive:read_yard",
@@ -1504,6 +1547,9 @@
       "checklist_runs:complete"
     ],
     "finance": [
+      "faq:read",
+      "screen:ajuda:duvidas",
+      "screen:ajuda:manuais",
       "geographic:read",
       "legacy_archive:read",
       "legacy_archive:read_financial",
@@ -1584,6 +1630,9 @@
       "financial_categories:update"
     ],
     "inventory": [
+      "faq:read",
+      "screen:ajuda:duvidas",
+      "screen:ajuda:manuais",
       "geographic:read",
       "inventory.manage",
       "inventory.read",
@@ -1604,6 +1653,9 @@
       "checklist_runs:read"
     ],
     "field_technician": [
+      "faq:read",
+      "screen:ajuda:duvidas",
+      "screen:ajuda:manuais",
       "geographic:read",
       "dashboard:read",
       "reports:read",
@@ -1659,6 +1711,9 @@
       "checklist_runs:acknowledge"
     ],
     "auditor": [
+      "faq:read",
+      "screen:ajuda:duvidas",
+      "screen:ajuda:manuais",
       "geographic:read",
       "legacy_archive:read",
       "legacy_archive:read_financial",
@@ -1739,10 +1794,14 @@
       "os.read",
       "notifications:read",
       "tenant_checklists:read",
-      "checklist_runs:read"
+      "checklist_runs:read",
+      "faq:read",
+      "screen:ajuda:duvidas",
+      "screen:ajuda:manuais"
     ],
     "legacy_consultation": [
       "dashboard:read",
+      "faq:read",
       "help_articles:read",
       "impound:read",
       "legacy_archive:read",
@@ -1750,6 +1809,8 @@
       "notifications:update",
       "reports:yard_in_out",
       "reports:yard_removals",
+      "screen:ajuda:duvidas",
+      "screen:ajuda:manuais",
       "screen:tenant.dashboard",
       "screen:tenant.checklists",
       "screen:tenant.settings",
@@ -1826,10 +1887,12 @@
       "screen:operations.dispatchConsole",
       "screen:tenant.checklistEditor",
       "screen:operations.workOrderCreate",
-      "screen:operations.workOrderDetail"
+      "screen:operations.workOrderDetail",
+      "parties:read"
     ],
     "legacy_management_consultation": [
       "dashboard:read",
+      "faq:read",
       "help_articles:read",
       "impound:read",
       "legacy_archive:read",
@@ -1837,6 +1900,8 @@
       "notifications:update",
       "reports:yard_in_out",
       "reports:yard_removals",
+      "screen:ajuda:duvidas",
+      "screen:ajuda:manuais",
       "branches:read",
       "operator_profiles:read",
       "price_tables:read",
@@ -1926,10 +1991,12 @@
       "screen:operations.dispatchConsole",
       "screen:tenant.checklistEditor",
       "screen:operations.workOrderCreate",
-      "screen:operations.workOrderDetail"
+      "screen:operations.workOrderDetail",
+      "parties:read"
     ],
     "legacy_yard_operator": [
       "dashboard:read",
+      "faq:read",
       "help_articles:read",
       "impound:read",
       "legacy_archive:read",
@@ -1937,6 +2004,8 @@
       "notifications:update",
       "reports:yard_in_out",
       "reports:yard_removals",
+      "screen:ajuda:duvidas",
+      "screen:ajuda:manuais",
       "auction:manage",
       "auction:record_result",
       "checklist_runs:read",
@@ -2026,10 +2095,14 @@
       "screen:operations.dispatchConsole",
       "screen:tenant.checklistEditor",
       "screen:operations.workOrderCreate",
-      "screen:operations.workOrderDetail"
+      "screen:operations.workOrderDetail",
+      "parties:read",
+      "parties:read_personal",
+      "parties:create"
     ],
     "legacy_release_operator": [
       "dashboard:read",
+      "faq:read",
       "help_articles:read",
       "impound:read",
       "legacy_archive:read",
@@ -2037,6 +2110,8 @@
       "notifications:update",
       "reports:yard_in_out",
       "reports:yard_removals",
+      "screen:ajuda:duvidas",
+      "screen:ajuda:manuais",
       "auction:manage",
       "auction:record_result",
       "checklist_runs:read",
@@ -2130,10 +2205,14 @@
       "screen:operations.dispatchConsole",
       "screen:tenant.checklistEditor",
       "screen:operations.workOrderCreate",
-      "screen:operations.workOrderDetail"
+      "screen:operations.workOrderDetail",
+      "parties:read",
+      "parties:read_personal",
+      "parties:create"
     ],
     "legacy_yard_supervisor": [
       "dashboard:read",
+      "faq:read",
       "help_articles:read",
       "impound:read",
       "legacy_archive:read",
@@ -2141,6 +2220,8 @@
       "notifications:update",
       "reports:yard_in_out",
       "reports:yard_removals",
+      "screen:ajuda:duvidas",
+      "screen:ajuda:manuais",
       "auction:manage",
       "auction:record_result",
       "checklist_runs:read",
@@ -2241,10 +2322,15 @@
       "screen:operations.dispatchConsole",
       "screen:tenant.checklistEditor",
       "screen:operations.workOrderCreate",
-      "screen:operations.workOrderDetail"
+      "screen:operations.workOrderDetail",
+      "parties:read",
+      "parties:read_personal",
+      "parties:create",
+      "parties:update"
     ],
     "legacy_unit_manager": [
       "dashboard:read",
+      "faq:read",
       "help_articles:read",
       "impound:read",
       "legacy_archive:read",
@@ -2252,6 +2338,8 @@
       "notifications:update",
       "reports:yard_in_out",
       "reports:yard_removals",
+      "screen:ajuda:duvidas",
+      "screen:ajuda:manuais",
       "auction:manage",
       "auction:record_result",
       "checklist_runs:read",
@@ -2279,6 +2367,7 @@
       "financial_accounts:create",
       "financial_accounts:update",
       "fiscal_documents:issue",
+      "faq:manage",
       "help_articles:manage",
       "impound:correct_entry_date",
       "impound:notify",
@@ -2391,10 +2480,16 @@
       "screen:operations.dispatchConsole",
       "screen:tenant.checklistEditor",
       "screen:operations.workOrderCreate",
-      "screen:operations.workOrderDetail"
+      "screen:operations.workOrderDetail",
+      "parties:read",
+      "parties:read_personal",
+      "parties:create",
+      "parties:update",
+      "parties:merge"
     ],
     "legacy_unit_authority_manager": [
       "dashboard:read",
+      "faq:read",
       "help_articles:read",
       "impound:read",
       "legacy_archive:read",
@@ -2402,6 +2497,8 @@
       "notifications:update",
       "reports:yard_in_out",
       "reports:yard_removals",
+      "screen:ajuda:duvidas",
+      "screen:ajuda:manuais",
       "auction:manage",
       "auction:record_result",
       "checklist_runs:read",
@@ -2428,6 +2525,7 @@
       "financial_accounts:create",
       "financial_accounts:update",
       "fiscal_documents:issue",
+      "faq:manage",
       "help_articles:manage",
       "impound:correct_entry_date",
       "impound:notify",
@@ -2539,10 +2637,16 @@
       "screen:operations.dispatchConsole",
       "screen:tenant.checklistEditor",
       "screen:operations.workOrderCreate",
-      "screen:operations.workOrderDetail"
+      "screen:operations.workOrderDetail",
+      "parties:read",
+      "parties:read_personal",
+      "parties:create",
+      "parties:update",
+      "parties:merge"
     ],
     "legacy_finance": [
       "dashboard:read",
+      "faq:read",
       "help_articles:read",
       "notifications:read",
       "notifications:update",
@@ -2568,6 +2672,8 @@
       "reports:billing",
       "reports:billing_monthly",
       "reports:receipts",
+      "screen:ajuda:duvidas",
+      "screen:ajuda:manuais",
       "screen:tenant.dashboard",
       "screen:tenant.checklists",
       "screen:tenant.settings",
@@ -2644,7 +2750,10 @@
       "screen:operations.dispatchConsole",
       "screen:tenant.checklistEditor",
       "screen:operations.workOrderCreate",
-      "screen:operations.workOrderDetail"
+      "screen:operations.workOrderDetail",
+      "parties:read",
+      "parties:read_personal",
+      "parties:create"
     ],
     "legacy_complement_void_impound": [
       "impound:void"
@@ -2681,7 +2790,10 @@
     ],
     "legacy_complement_notify_presentations": [
       "impound:notify",
-      "impound:read_notifications"
+      "impound:read_notifications",
+      "parties:read",
+      "parties:read_personal",
+      "parties:update"
     ],
     "legacy_complement_transport_authorizations": [
       "vehicles:read",

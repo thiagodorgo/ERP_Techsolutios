@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 
+import { getMemoryBranchRepositoryForTests } from "../branches/branch.service.js";
 import type { CanonicalValue, CustodyEventType } from "../impound/impound.types.js";
 import type { ImpoundRepository, MemoryImpoundAuctionDep } from "../impound/impound.repository.js";
 import type { DailyCap, DailyModel, ProfileScope } from "../jurisdiction/jurisdiction.types.js";
@@ -354,6 +355,9 @@ export class InMemoryChargeRepository implements ChargeRepository {
       cap: "SIX_MONTHS" as DailyCap,
     };
     const regime = this.captureRegime(`${tenantId}:${processId}`, profile);
+    const branchId = process.yardId
+      ? await getMemoryBranchRepositoryForTests().findYardBranchId(tenantId, process.yardId)
+      : undefined;
     return {
       tenantId,
       processId,
@@ -364,6 +368,8 @@ export class InMemoryChargeRepository implements ChargeRepository {
       model: regime.model,
       cap: regime.cap,
       dailyServiceCatalogId: regime.dailyServiceCatalogId,
+      branchId: branchId || undefined,
+      vehicleCategory: process.vehicleCategory,
       suspensions: await this.impound.listDailySuspensions(tenantId, processId),
     };
   }
