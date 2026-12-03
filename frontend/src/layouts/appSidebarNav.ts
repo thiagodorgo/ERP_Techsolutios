@@ -95,6 +95,7 @@ const TARIFAS: NavItem = { label: "Tarifas", path: "/cadastros/tarifas", icon: T
 const TAGS: NavItem = { label: "Tags", path: "/cadastros/tags", icon: Tag };
 const TIPOS_VEICULO: NavItem = { label: "Tipos de Veículo", path: "/cadastros/tipos-veiculo", icon: Car };
 const PONTOS_INTERESSE: NavItem = { label: "Pontos de Interesse", path: "/cadastros/pontos-interesse", icon: MapPin };
+const CIDADES: NavItem = { label: "Cidades", path: "/cadastros/cidades", icon: MapPin };
 const ESTOQUE: NavItem = { label: "Estoque", path: "/inventory", icon: Package };
 const REMUNERACOES: NavItem = { label: "Remunerações", path: "/finance/commissions", icon: Wallet };
 const FINANCEIRO: NavItem = { label: "Financeiro", path: "/finance", icon: Receipt };
@@ -140,6 +141,9 @@ const PATIOS: NavItem = { label: "Pátios", path: "/patios/patios", icon: Wareho
 const PROCESSOS_CUSTODIA: NavItem = { label: "Processos", path: "/patios/processos", icon: FileStack };
 // Ω5P PR-11 — Liberações (fila de restituições/saídas para reparo em andamento; governado por impound:read).
 const LIBERACOES: NavItem = { label: "Liberações", path: "/patios/liberacoes", icon: Unlock };
+// B-LEG-M01-08 — Notificações ao proprietário (prazos a notificar + trilha de emissões/dispensas; governado por
+// impound:read, ESPELHA Liberações; registrar emissão/dispensa exige impound:notify, o backend é a autoridade).
+const NOTIFICACOES_PATIO: NavItem = { label: "Notificações ao proprietário", path: "/patios/notificacoes", icon: BellRing };
 // Ω5P PR-15a — Leilões (funil do leilão administrativo; governado por impound:read; ESPELHA Liberações).
 const LEILOES: NavItem = { label: "Leilões", path: "/patios/leiloes", icon: Gavel };
 const PERFIS_NORMATIVOS: NavItem = { label: "Perfis Normativos", path: "/patios/perfis", icon: Scale };
@@ -165,7 +169,7 @@ const G_FROTA_OPERACIONAL: NavGroup = {
 };
 const G_GESTAO_FULL: NavGroup = {
   label: "GESTÃO",
-  items: [CLIENTES, FILIAIS, FORNECEDORES, EQUIPES, PROFISSIONAIS, SERVICOS, TABELAS_VALORES, TARIFAS, TAGS, TIPOS_VEICULO, PONTOS_INTERESSE, ESTOQUE, REMUNERACOES, FINANCEIRO, COBRANCAS, PAGAMENTOS, CHEQUES, FECHAMENTO],
+  items: [CLIENTES, FILIAIS, FORNECEDORES, EQUIPES, PROFISSIONAIS, SERVICOS, TABELAS_VALORES, TARIFAS, TAGS, TIPOS_VEICULO, PONTOS_INTERESSE, CIDADES, ESTOQUE, REMUNERACOES, FINANCEIRO, COBRANCAS, PAGAMENTOS, CHEQUES, FECHAMENTO],
 };
 const G_ADMIN_FULL: NavGroup = {
   label: "ADMINISTRAÇÃO",
@@ -180,7 +184,7 @@ const G_TELEMETRIA: NavGroup = {
 };
 // Ω5P PR-04 — grupo PÁTIOS (admin/gestor completo; dispatcher/campo tem os 3 reads → vê a leitura; ações
 // Novo/Editar são gated por :create/:update na tela). finance/support não têm as permissões → o esconde-fino oculta.
-const G_PATIOS: NavGroup = { label: "PÁTIOS", items: [PAINEL_PATIOS, PATIOS, PROCESSOS_CUSTODIA, LIBERACOES, LEILOES, PERFIS_NORMATIVOS, TABELA_VALORES_PATIO] };
+const G_PATIOS: NavGroup = { label: "PÁTIOS", items: [PAINEL_PATIOS, PATIOS, PROCESSOS_CUSTODIA, LIBERACOES, NOTIFICACOES_PATIO, LEILOES, PERFIS_NORMATIVOS, TABELA_VALORES_PATIO] };
 
 // Navegação por papel (5 grupos da IA aprovada). Distribuição por RoleKind
 // segundo a tabela "Visibilidade por papel" (sidebar-ia.md) + navigation-matrix.md.
@@ -264,10 +268,12 @@ export const MVP_NAV_PATHS = new Set<string>([
   "/cadastros/tags",
   "/cadastros/tipos-veiculo",
   "/cadastros/pontos-interesse",
+  "/cadastros/cidades",
   "/patios/painel",
   "/patios/patios",
   "/patios/processos",
   "/patios/liberacoes",
+  "/patios/notificacoes",
   "/patios/leiloes",
   "/patios/perfis",
   "/patios/tarifas",

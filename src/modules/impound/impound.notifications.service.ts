@@ -3,6 +3,7 @@ import { createLogger } from "../../infra/logging/logger.js";
 import { env } from "../../config/env.js";
 import { getMemoryImpoundRepositoryForTests } from "./impound.service.js";
 import { computeNotificationSchedule } from "./impound.notifications.js";
+import { parseToNotifyQuery, parseTrailQuery, queryToNotify, type ToNotifyResult, type TrailResult } from "./impound.notification-queue.js";
 import { InMemoryNotificationRepository, type NotificationRepository } from "./impound.notifications.repository.js";
 import {
   type IssueNotificationInput,
@@ -35,6 +36,25 @@ export class NotificationService {
   async list(actor: NotificationActorContext, processId: string): Promise<readonly ProcessNotification[]> {
     const normalizedId = parseRequiredUuid(processId, "processId");
     return this.repository.listNotifications({ tenantId: actor.tenantId, processId: normalizedId });
+  }
+
+  // B-LEG-M01-08 — GET /impound-notifications/to-notify — fila "Veículos a Notificar" da organização (impound:read).
+  // A organização vem SEMPRE do ator autenticado; a querystring só filtra dentro dela.
+  async listToNotify(actor: NotificationActorContext, rawQuery: RawRecord, now: Date = new Date()): Promise<ToNotifyResult> {
+    const query = parseToNotifyQuery(rawQuery);
+    const snapshot = await this.repository.loadToNotifySnapshot(actor.tenantId);
+    return queryToNotify(snapshot, query, now);
+  }
+
+  // B-LEG-M01-08 — GET /impound-notifications — trilha da organização paginada no servidor + contagem por situação
+  // (os blocos clicáveis da tela). As contagens respeitam o tipo e a placa, não a situação (o bloco mostra o total dele).
+  async listTrail(actor: NotificationActorContext, rawQuery: RawRecord): Promise<TrailResult> {
+    const query = parseTrailQuery(rawQuery);
+    const [page, counts] = await Promise.all([
+      this.repository.listTrail(actor.tenantId, query),
+      this.repository.countTrailByStatus(actor.tenantId, { kind: query.kind, plate: query.plate }),
+    ]);
+    return { ...page, page: query.page, pageSize: query.pageSize, counts };
   }
 
   // POST .../notifications/:id/issue — DUE→ISSUED (impound:notify). Carimba channel/recipient_ref minimizado/
@@ -113,6 +133,21 @@ export class NotificationService {
       if (result.created) marked += 1;
     }
     return { examined: true, marked, errors };
+  }
+
+  // B-LEG-M01-09 — o vencimento da reapresentação nasce da liberação FOR_REPAIR, não do perfil jurisdicional.
+  // A chave única (tenant, process, kind) torna o sweep idempotente e preserva a trilha existente.
+  async markRepairPresentationOverdue(tenantId: string, processId: string, dueAt: Date, now: Date, actorId?: string): Promise<boolean> {
+    if (dueAt.getTime() >= now.getTime()) return false;
+    const result = await this.repository.markDue({
+      tenantId,
+      processId,
+      kind: "REPAIR_PRESENTATION_OVERDUE",
+      dueAt,
+      actorId,
+      occurredAt: now,
+    });
+    return result.created;
   }
 
   // Varredura de UM tenant (o sweep chama por tenant). try/catch POR candidato isola o raio de dano — um processo

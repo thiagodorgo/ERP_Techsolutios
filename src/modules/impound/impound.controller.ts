@@ -68,6 +68,20 @@ export class ImpoundController {
     return { data: toImpoundProcessDto(process) };
   }
 
+  async grantLateEntry(request: Request) {
+    const [service, actor] = await this.resolveServiceWithActor(request);
+    const grant = await service.grantLateEntry(actor, request.body ?? {});
+    await recordRequestAuditBestEffort(request, {
+      action: "impound.late_entry_granted",
+      resourceType: "impound_late_entry_grant",
+      resourceId: grant.id,
+      outcome: "success",
+      severity: "warning",
+      metadata: { scope: grant.scope, validOn: grant.validOn },
+    });
+    return { status: 201, data: { id: grant.id, requesterUserId: grant.requesterUserId, scope: grant.scope, validOn: grant.validOn } };
+  }
+
   async listEvents(request: Request) {
     const [service, actor] = await this.resolveServiceWithActor(request);
     const events = await service.listEvents(actor, readRouteParam(request.params.processId));
@@ -83,6 +97,14 @@ export class ImpoundController {
   async transition(request: Request) {
     const [service, actor] = await this.resolveServiceWithActor(request);
     const body = (request.body ?? {}) as Record<string, unknown>;
+    let entryTariffWarning: { readonly code: "NO_CURRENT_TARIFF"; readonly message: string } | undefined;
+    if (typeof body.to === "string" && body.to.trim().toUpperCase() === "ACTIVE_CUSTODY") {
+      const { createDefaultChargeService } = await import("../charging/charge.service.js");
+      entryTariffWarning = await (await createDefaultChargeService()).getEntryTariffWarning(
+        actor.tenantId,
+        readRouteParam(request.params.processId),
+      );
+    }
     const process = await service.transition(actor, readRouteParam(request.params.processId), body);
     // Metadata: só o estado de destino (from é derivável; sem reason/PII no log de auditoria).
     await recordRequestAuditBestEffort(request, {
@@ -93,6 +115,9 @@ export class ImpoundController {
       severity: "info",
       metadata: { status: process.status },
     });
+    if (process.status === "ACTIVE_CUSTODY") {
+      return { data: { ...toImpoundProcessDto(process), warnings: entryTariffWarning ? [entryTariffWarning] : [] } };
+    }
     return { data: toImpoundProcessDto(process) };
   }
 

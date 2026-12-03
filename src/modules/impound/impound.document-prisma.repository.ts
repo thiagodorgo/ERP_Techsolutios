@@ -13,6 +13,7 @@ import type {
   ImpoundDocumentType,
   ImpoundProcessDocument,
   ReleaseDocumentSubject,
+  RepairPresentationDocumentSubject,
 } from "./impound.document.types.js";
 
 type PrismaExecutor = PrismaClient | Prisma.TransactionClient;
@@ -76,6 +77,15 @@ export class PrismaImpoundDocumentRepository implements ImpoundDocumentRepositor
       roundNumber: sold.round_number,
       ...(sold.sale_note_reference !== null ? { saleNoteReference: sold.sale_note_reference } : {}),
     };
+  }
+
+  async findRepairPresentationSubject(tenantId: string, processId: string): Promise<RepairPresentationDocumentSubject | undefined> {
+    const row = await this.client.impoundPresentation.findFirst({
+      where: { tenant_id: tenantId, process_id: processId, voided_at: null },
+      orderBy: { created_at: "desc" },
+      select: { due_at: true, presented_at: true },
+    });
+    return row ? { dueAt: row.due_at, presentedAt: row.presented_at ?? undefined } : undefined;
   }
 
   async listDocumentsForProcess(tenantId: string, processId: string): Promise<readonly ImpoundProcessDocument[]> {
@@ -172,6 +182,10 @@ export class RlsPrismaImpoundDocumentRepository implements ImpoundDocumentReposi
 
   findEffectiveSaleSubject(tenantId: string, processId: string): Promise<AuctionDocumentSubject | undefined> {
     return withTenantRls(this.prismaClient, tenantId, (tx) => new PrismaImpoundDocumentRepository(tx).findEffectiveSaleSubject(tenantId, processId));
+  }
+
+  findRepairPresentationSubject(tenantId: string, processId: string): Promise<RepairPresentationDocumentSubject | undefined> {
+    return withTenantRls(this.prismaClient, tenantId, (tx) => new PrismaImpoundDocumentRepository(tx).findRepairPresentationSubject(tenantId, processId));
   }
 }
 

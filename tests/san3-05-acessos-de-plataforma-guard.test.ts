@@ -5,6 +5,9 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
+import ts from "typescript";
+
+import { buildT13Contract, contractPaths, readJson } from "../scripts/census-contracts.mjs";
 
 // -----------------------------------------------------------------------------------------------
 // B-SAN3-05 — T13 (A15 + A24): o RATCHET SEMÂNTICO dos acessos a tabelas FORCE ROW LEVEL SECURITY que
@@ -31,6 +34,8 @@ const GENERATOR = "scripts/san3-05-acessos-de-plataforma.mjs";
 const FIXTURES_DIR = "tests/fixtures/san3-05-mutacoes";
 const SITE_7 = "src/modules/cloud-cost-allocation/cloud-cost-allocation-prisma.repository.ts";
 const GENERATOR_TIMEOUT_MS = 240_000;
+const REQUIRED_FIXTURES = (readJson(contractPaths.t13RequiredFixtures) as { fixtures: string[] }).fixtures;
+const T13_APROVADO = buildT13Contract(contractPaths.t13Base, contractPaths.t13History, contractPaths.t13Changes);
 
 const k = (...fields: string[]): string => fields.join("\t");
 
@@ -117,6 +122,22 @@ const SUMIDAS: ReadonlyMap<string, string> = new Map([
 
 // O que este bloco ACRESCENTOU ao inventário, com o motivo (nenhuma é acesso a tabela FORCE sem contexto).
 const NOVAS: ReadonlyMap<string, string> = new Map([
+  [
+    k("L2", "src/modules/support/faq/faq-prisma.repository.ts", "new PrismaFaqRepository(this.prismaClient)", "INJETADO-TRANSITIVO:SUSPEITO-ACIMA(src/modules/support/faq/faq-prisma.repository.ts:new RlsPrismaFaqRepository(prisma) CRU)", "×1"),
+    "B-LEG-M12-10: somente a criação de FAQ GLOBAL (tenant_id NULL) usa o client raiz; a política FORCE de faq_items admite explicitamente tenant_id IS NULL no WITH CHECK, e o serviço recusa is_global sem papel de plataforma antes de chegar ao repositório. Criações da organização continuam sob withTenantRls.",
+  ],
+  [
+    k("L2", "src/modules/support/faq/faq-prisma.repository.ts", "new RlsPrismaFaqRepository(prisma)", "CRU", "×1"),
+    "B-LEG-M12-10: a fábrica entrega apenas o envoltório RLS; list/get/update abrem withTenantRls e create só usa o client raiz para tenant_id NULL após a autorização de plataforma no serviço, conforme a política FORCE global-ou-organização.",
+  ],
+  [
+    k("L2", "src/modules/core-saas/middleware/persistent-rbac-context.middleware.ts", "new UserPermissionGrantRepository(tx)", "PARAMETRO(tx de callback de withTenantRls)", "×1"),
+    "B-LEG-M11-03: o middleware resolve concessões individuais dentro do callback de withTenantRls; o tx recebido pelo UserPermissionGrantRepository já tem app.current_tenant_id definido antes da leitura e as consultas repetem tenant_id.",
+  ],
+  [
+    k("L1", "src/modules/legacy-import/legacy-user-reconciliation-prisma.repository.ts", "-.putMap", "tx.legacyRecordMap", "legacyRecordMap.upsert", "legacy_record_maps", "PARAMETRO(tx)", "×1"),
+    "B-LEG-M11-02: putMap recebe exclusivamente o tx do callback de withTenantRls aberto em persist; o setter do GUC da organização é a primeira instrução da transação antes do upsert tenant-scoped.",
+  ],
   [
     k("L1", "src/modules/work-orders/work-order-prisma.repository.ts", "PrismaWorkOrderRepository.assignFromDispatch", "tx.workOrder", "workOrder.findFirst", "work_orders", "$TRANSACTION-SEM-SETTER-PROVADO", "×1"),
     "B-O6R-07c-b1: `assignFromDispatch` (o despacho grava a atribuição, `D1-07c`) repete, linha a linha, o desenho de `PrismaWorkOrderRepository.assign` já congelado acima (`$transaction` interno, chamado só pelo `RlsPrismaWorkOrderRepository` dentro de `withTenantRls`, que seta o GUC antes); herda a mesma classificação suspeita, sem acesso novo sem contexto.",
@@ -817,6 +838,27 @@ const NOVAS: ReadonlyMap<string, string> = new Map([
     k("L2", "src/modules/mobile/mobile-evidence-prisma.repository.ts", "new PrismaMobileEvidenceRepository(tx)", "PARAMETRO(tx de callback de run)", "×5"),
     "B-EVIDENCIA-INDICE (F2b): os 5 métodos do envoltório `RlsPrismaMobileEvidenceRepository` (findByClientEvidenceId, createAccepted, markFileStored, listByWorkOrder, findByIdForWorkOrder) entregam o repositório ao `tx` do privado `run`, que é `withTenantRls(await this.resolveClient(), tenantId, work)` — o GUC da organização é a 1ª instrução da transação, e todo `where` repete `tenant_id`. O mesmo desenho do anexo de OS. `mobile_evidences` tem FORCE RLS pela migração 20261127000000_add_mobile_evidences; o caso D8 de tests/evidencia-indice-db.test.ts prova a política e o filtro separadamente, sobre uma conexão de superuser que contorna a política.",
   ],
+  [
+    k("L1", "src/modules/legacy-import/legacy-user-reconciliation-prisma.repository.ts", "-.putMap", "tx.legacyRecordMap", "legacyRecordMap.upsert", "legacy_record_maps", "PARAMETRO(tx)", "×1"),
+    "B-LEG-M11-03: o upsert do mapa legado usa o tx tenant-scoped da reconciliação e repete tenant_id na chave e nos dados.",
+  ],
+  [
+    k("L2", "src/modules/core-saas/middleware/persistent-rbac-context.middleware.ts", "new UserPermissionGrantRepository(tx)", "PARAMETRO(tx de callback de withTenantRls)", "×1"),
+    "B-LEG-M11-03: grants persistentes são lidos no tx do withTenantRls do ator e toda consulta repete tenant_id e user_id.",
+  ],
+  // B-LEG-M14-03: a trava NOMINADA da exportação do arquivo, colada da saída do gerador no head do bloco, com o motivo.
+  [
+    k("L1", "src/database/financial-period-lock.ts", "-.acquireNamedLockExclusive", "tx", "RAW-SQL($executeRaw) OPACO", "?", "PARAMETRO(tx)", "×1"),
+    "B-LEG-M14-03: acquireNamedLockExclusive (legacy_archive_export:<approvalId>, uso único da exportação) fica no LAR ÚNICO de pg_advisory — o mesmo arquivo das chaves irmãs acquirePeriodLockExclusive/Shared já congeladas, e o guard de varredura só libera pg_advisory aqui; o tx é o do callback de withTenantRls em PrismaLegacyArchiveReadRepository.recordExport, cujo setter do GUC é a 1ª instrução da transação (src/database/rls.ts); SQL cru sem tabela literal é OPACO por desenho do gerador — não toca tabela FORCE.",
+  ],
+  [
+    k("L1", "src/modules/legacy-archive/retention.service.ts", "PrismaLegacyRetentionOrderRepository.createPlanned", "this.tx.legacyRetentionOrder", "legacyRetentionOrder.create", "legacy_retention_orders", "INJETADO", "×1"),
+    "B-LEG-M14-12: a ordem de retenção é criada pelo repositório que recebe exclusivamente um Prisma.TransactionClient; o chamador deve injetar o tx tenant-scoped, e a escrita repete tenant_id nos dados. O bloco não publica rota nem instancia o repositório com o cliente global.",
+  ],
+  [
+    k("L1", "src/modules/legacy-archive/retention.service.ts", "PrismaLegacyRetentionOrderRepository.markExecuted", "this.tx.legacyRetentionOrder", "legacyRetentionOrder.updateMany", "legacy_retention_orders", "INJETADO", "×1"),
+    "B-LEG-M14-12: a conclusão usa o mesmo Prisma.TransactionClient injetado e restringe o update pela composição id + tenant_id + state=planned; o bloco não publica rota nem instancia o repositório com o cliente global.",
+  ],
 ]);
 
 type GeneratorRun = { readonly status: number | null; readonly stdout: string; readonly stderr: string; readonly keys: string[] };
@@ -843,23 +885,63 @@ function setDiff(left: readonly string[], right: readonly string[]): string[] {
   return left.filter((item) => !other.has(item));
 }
 
+function l0Census(stdout: string): {
+  enable: string[];
+  force: string[];
+  accessors: Array<{ accessor: string; table: string }>;
+  operations: string[];
+} {
+  const line = stdout.split(/\r?\n/).find((item) => item.startsWith("# L0 CENSO: "));
+  assert.ok(line, "gerador precisa emitir o censo L0 estruturado");
+  return JSON.parse(line.slice("# L0 CENSO: ".length));
+}
+
+function generatedDelegateOperations(): string[] {
+  const clientFile = path.join(REPO_ROOT, "node_modules", ".prisma", "client", "index.d.ts");
+  const source = ts.createSourceFile(clientFile, readFileSync(clientFile, "utf8"), ts.ScriptTarget.Latest, true);
+  const operations = new Set<string>();
+
+  source.forEachChild(function visit(node) {
+    if (ts.isInterfaceDeclaration(node) && /Delegate$/.test(node.name.text)) {
+      for (const member of node.members) {
+        if (ts.isMethodSignature(member) && member.name) operations.add(member.name.getText(source));
+      }
+    }
+    ts.forEachChild(node, visit);
+  });
+
+  return [...operations].sort();
+}
+
 test("T13 · ratchet semântico: congelado com motivo por chave, 31 formas vermelhas e a 'sumida' vermelha", { timeout: 3 * GENERATOR_TIMEOUT_MS }, async (t) => {
   const fixtures = readdirSync(path.join(REPO_ROOT, FIXTURES_DIR))
     .filter((name) => name.endsWith(".ts"))
     .sort();
 
-  assert.equal(fixtures.length, 31, `esperava 27 fixtures herdadas + C3A/C3B/C3C/C3E; vieram ${fixtures.length}`);
+  assert.deepEqual(fixtures, REQUIRED_FIXTURES, "fixtures históricas obrigatórias não podem sumir ou ser renomeadas");
 
   const withMutants = runGenerator(fixtures.flatMap((name) => ["--mutant", path.join(FIXTURES_DIR, name)]));
   assert.equal(withMutants.status, 0, `o gerador (head + 27 fixtures) falhou:\n${withMutants.stderr}`);
   assert.equal(withMutants.stderr, "", `stderr do gerador precisa ser vazio:\n${withMutants.stderr}`);
-  assert.match(withMutants.stdout, /OPS\(derivados\)=17\b/);
+  const opsMatch = withMutants.stdout.match(/OPS\(derivados\)=(\d+)\b/);
+  assert.ok(opsMatch && Number(opsMatch[1]) > 0, "OPS precisa ser derivado do client gerado e não pode ficar vazio");
+
+  await t.test("OPS: operações derivadas são as dos Delegates e a fixture sintética prende updateManyAndReturn", () => {
+    const census = l0Census(withMutants.stdout);
+    assert.deepEqual(census.operations, generatedDelegateOperations());
+    assert.equal(census.operations.length, 17, "o client gerado deste contrato expõe 17 operações Delegate");
+    assert.ok(census.operations.includes("updateManyAndReturn"));
+    assert.ok(REQUIRED_FIXTURES.includes("Mq_updateManyAndReturn.ts"));
+    assert.match(
+      readFileSync(path.join(REPO_ROOT, FIXTURES_DIR, "Mq_updateManyAndReturn.ts"), "utf8"),
+      /\.updateManyAndReturn\s*\(/,
+      "a fixture sintética Mq precisa exercitar updateManyAndReturn",
+    );
+  });
 
   const headKeys = withMutants.keys.filter((key) => !key.includes("\tsrc/modules/zz-mut/")).sort();
 
   await t.test("o inventário do head == congelado (origin/main − sumidas + novas), motivo por chave", () => {
-    assert.equal(ORIGIN_MAIN.length, 53, "o inventário do origin/main tem 53 chaves (Apêndice A)");
-
     for (const [key, motivo] of [...SUMIDAS, ...NOVAS]) {
       assert.ok(motivo.trim().length > 0, `chave sem motivo: ${key}`);
     }
@@ -871,6 +953,7 @@ test("T13 · ratchet semântico: congelado com motivo por chave, 31 formas verme
     }
 
     const congelado = [...ORIGIN_MAIN.filter((key) => !SUMIDAS.has(key)), ...NOVAS.keys()].sort();
+    assert.deepEqual(T13_APROVADO, congelado, "a conversão inicial preserva integralmente o ratchet legado");
     const semMotivoNovas = setDiff(headKeys, congelado);
     const semMotivoSumidas = setDiff(congelado, headKeys);
 
@@ -889,6 +972,7 @@ test("T13 · ratchet semântico: congelado com motivo por chave, 31 formas verme
   }
 
   await t.test("L0 exato: tabela qualificada e model sem @@map entram por nome", () => {
+    const base = runGenerator([]);
     const f2 = runGenerator([
       "--schema-extra", path.join(FIXTURES_DIR, "c2-f2-schema.prisma"),
       "--migration-extra", path.join(FIXTURES_DIR, "c2-f2-migration.sql"),
@@ -910,10 +994,41 @@ test("T13 · ratchet semântico: congelado com motivo por chave, 31 formas verme
     // B-LEG-M12-06 (D-MIG-TIPOS-VEICULO-A-E-B): 130 → 131 — exatamente a 1 tabela FORCE nova (vehicle_types) e o model dela (VehicleType).
     // B-LEG-M01-07: 131 → 132 — exatamente a tabela FORCE nova impound_process_documents e o model
     // ImpoundProcessDocument, que guarda atos versionados e imutáveis por organização.
-    // B-LEG-M01-10 (migração 20261130000000_b_leg_m01_10_yard_fiscal_and_price_sheet): 132 → 134 —
+    // B-LEG-M01-08: 132 → 133 — exatamente a tabela FORCE nova impound_received_documents e o model
+    // ImpoundReceivedDocument (ofícios recebidos pelo processo; anular nunca apaga).
+    // B-LEG-M01-10 (migração 20261130000000_b_leg_m01_10_yard_fiscal_and_price_sheet): 133 → 135 —
     // exatamente as 2 tabelas FORCE novas (yard_price_sheets e yard_price_sheet_items) e os 2 models delas.
-    assert.match(f2.stdout, /tabelas ENABLE=134 FORCE=134 · acessores Prisma em FORCE=134/);
-    assert.match(f2.stdout, /"C2ForceDefault"/);
+    // B-LEG-M14-02 (migração 20261201000000_add_legacy_archive): 135 → 138 — exatamente as 3 tabelas FORCE novas
+    // (historical_records, historical_attachments, historical_links) e os 3 models delas.
+    // B-LEG-M14-04 (migração 20261201170000_add_legacy_import_map): 138 → 140 — exatamente as 2 tabelas FORCE novas
+    // (legacy_import_batches, legacy_record_maps) e os 2 models delas.
+    // B-LEG-M11-02 (migração 20261201180000_add_legacy_user_reconciliation): 140 → 141 — exatamente a tabela
+    // FORCE nova legacy_user_reconciliations e o model LegacyUserReconciliation.
+    // B-LEG-M12-01 (migração 20261202000000_add_geographic_codes): 141 → 142 — exatamente a tabela FORCE nova
+    // geographic_codes e o model GeographicCode.
+    // B-LEG-M14-06 (migração 20261201190000_add_legacy_import_issue): 142 → 143 — exatamente a tabela
+    // FORCE nova legacy_import_issues e o model LegacyImportIssue.
+    // B-LEG-M11-03 (migração 20261201190000_add_user_permission_grants): 143 → 144 — exatamente a tabela
+    // FORCE nova user_permission_grants e o model UserPermissionGrant.
+    const baseCensus = l0Census(base.stdout);
+    const fixtureCensus = l0Census(f2.stdout);
+    const fixtureTables = ["C2ForceDefault", "c2_force_control", "c2_force_qualified"];
+    assert.deepEqual(setDiff(fixtureCensus.enable, baseCensus.enable).sort(), [...fixtureTables].sort());
+    assert.deepEqual(setDiff(fixtureCensus.force, baseCensus.force).sort(), [...fixtureTables].sort());
+    assert.deepEqual(
+      setDiff(
+        fixtureCensus.accessors.map(({ table }) => table),
+        baseCensus.accessors.map(({ table }) => table),
+      ).sort(),
+      [...fixtureTables].sort(),
+    );
+    // B-LEG-M11-04 acrescenta user_access_scopes; a comparação nominal derivada acima a incorpora
+    // sem voltar a congelar a cardinalidade total.
+    // B-LEG-M12-07 acrescenta financial_institutions; a mesma comparação nominal incorpora a tabela
+    // FORCE com tenant opcional sem reintroduzir o total congelado da main.
+    // B-LEG-M12-10 acrescenta faq_items e reference_documents; a comparação nominal derivada incorpora
+    // as duas tabelas FORCE e os models FaqItem e ReferenceDocument sem congelar cardinalidade.
+    // B-LEG-M14-12 acrescenta legacy_retention_orders; a comparação nominal derivada acima a incorpora.
     for (const accessor of ["c2ForceQualified.findMany", "c2ForceDefault.findMany", "c2ForceControl.findMany"]) {
       assert.ok(f2.keys.some((key) => key.includes(`\t${accessor}\t`)), `${accessor} precisa entrar no inventário`);
     }

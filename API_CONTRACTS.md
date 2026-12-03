@@ -28,6 +28,7 @@ O bloco `B-LEG-M11-01` registra em `docs/migracao-legado/m11/contrato.md` o inve
 | **Claims do JWT** | Contexto vem dos claims: `sub · tenant_id · tenant_role · tenant_roles · permissions · email · scope`. **`tenant_id` + `tenant_role` obrigatórios.** |
 | **Multi-org (`X-Tenant-Id`)** | Só resolve **qual** organização está ativa em cenário multi-org. **Nunca** é fonte de autorização; o tenant efetivo vem sempre do **ator autenticado**. Troca de org ativa: `POST /api/v1/auth/active-tenant`. |
 | **Autoridade de autorização** | **O backend é a autoridade final.** RBAC verificado no servidor via `requirePermission(...)` / `requireAnyPermission([...])` / `requirePlatformPermission(...)`. A UI só molda/esconde — nunca decide acesso. |
+| **Operação iniciada por tela (M11)** | Perfis fixos da migração enviam `X-Screen-Path` com a rota web atual. O backend cruza **módulo habilitado + tela classificada + ação** no catálogo versionado `screen-access.registry.ts`; cabeçalho ausente, tela incompatível com o endpoint ou `screen:<id>` negada → `403 screen_permission_required`. Operações sem tela continuam no catálogo explícito de módulo+ação. |
 | **RLS multi-tenant** | Isolamento por organização é garantido no backend (RLS / escopo por `tenant_id` do ator). IDs de outra organização retornam **404** (nunca vazam existência cross-tenant). |
 | **§2.8 — Allowlist de payload/auditoria** | Respostas públicas e metadados de auditoria **nunca** expõem `token`, `refresh_token_hash`, `path`, `bucket`, `storage key`, `base64`, conteúdo binário nem `tenant_id` externo/PII. Ex.: a auditoria projeta só `{id, action, actor_user_id, tenant_id, timestamp}`. |
 | **Formato de resposta** | Sucesso: `{ "data": ... }` (listas paginadas adicionam `nextOffset` quando há mais). Erro: `{ "error": { code, message[, reason] } }`. |
@@ -889,6 +890,7 @@ Fontes: `field-dispatch/`, `field-location/`, `field-ops-realtime/`, `technician
 | POST/PATCH | `/mobile/checklist-runs` (+ `/:runId`, `/:runId/complete`, `/attachments`, `/markers`, `/divergence`, `/acknowledgement`) | `checklist_runs:create`/`update`/`complete`/`acknowledge` | Execução de checklist no campo (+ evidências/marcadores/divergência). |
 | GET | `/mobile/checklist-runs?workOrderId=…[&checklistId=…][&roleAware=1]` | `checklist_runs:read` | Execuções da OS para o app (pré-criadas pelo despacho). Contrato **`checklist_run_role@2026-11.b-san3-14`**: com `roleAware=1`, a lista inclui a vistoria de entrega e cada item traz `role` (`collection`/`delivery`/`generic`; `null` = vistoria anterior à fase); sem o parâmetro (ou com outro valor), a resposta é a de antes do bloco: sem a entrega e sem a chave `role` (o app antigo casa só por modelo). **B-WO-LEITURA (item 71):** escopo de leitura do técnico de campo (§3.5, "Escopo de leitura"): a lista é das vistorias da OS DELE; para a OS alheia, inexistente ou malformada, a mesma lista vazia (200 `[]`, nunca 404: o app trata 404 como sem sinal); o 422 `work_order_id_required` vem antes, igual para todo papel. |
 | GET | `/mobile/checklist-runs/:runId/comparison` · `/mobile/checklist-runs/:runId/attachments/:attachmentId/download` | `checklist_runs:read` | Comparação da vistoria (modelo, respostas, marcações, anexos) e download do anexo dela. **B-WO-LEITURA (item 71):** escopo de leitura do técnico de campo (§3.5, "Escopo de leitura"): vistoria cuja OS não é dele, sumida ou sem OS → `404 CHECKLIST_RUN_NOT_FOUND:checklist_run_not_found`, o do inexistente. |
+| POST | `/impound-processes/:processId/checklist-runs` | `impound:yard_checklist_create` | Cria a vistoria do pátio ligada automaticamente à custódia, sem conceder as portas genéricas de vistoria de recepção ou criação mobile/sync. Corpo `{ "phase": "entry"\|"exit" }`; o servidor deriva o modelo publicado do tipo cadastrado do veículo e grava a fase `custody_yard`/`custody_exit`. Processo sem tipo compatível ou sem regra publicada → 422 explícito; outra organização → 404; segunda execução ainda ativa da mesma fase/tipo → 409. Reenvio de execução concluída cria nova versão e preserva a original. Contrato `yard_checklist_run@2026-12-01.b-leg-m02-01`. |
 
 #### 3.6.2 Modelos de checklist — trava otimista, estrutura em uso e portas únicas
 
@@ -1095,6 +1097,11 @@ Erros saem no envelope de sempre `{ error: { code, reason, message } }`; os que 
   Novos FORA da lista da tela (o 12b não os alcança: a devolução é da tela de Cheques, B-SAN3-24; `group_by`/`from`/`to`
   são montados pela própria tela): `400 bounce_reason_required`, `invalid_group_by`, `invalid_from`, `invalid_to`.
 
+- `POST`/`PATCH` `/financial-titles` com `costCenterId`/`financialCategoryId` referenciando centro de custo
+  ou classificação financeira inexistente, de outra organização ou inativa → `400 FINANCIAL_TITLE_INVALID`
+  `invalid_cost_center_reference` / `invalid_financial_category_reference` (lista fechada, B-LEG-M12-08; o
+  `category` texto livre continua aceito como fallback/snapshot).
+
 **Invariantes de mutação de título (`financial_title_mutation@2026-10-21.b-san3-20`, apenso a `@2026-08-20.b-o6r-02-f6`):**
 
 - `PATCH /financial-titles/:id` é CAS tenant-scoped. Se `amount < paidAmount`, retorna `422`
@@ -1221,7 +1228,9 @@ o estado atual não permite o salto.
 | GET | `/jurisdiction-defaults` | `jurisdiction:read` | Defaults federais (prazos legais/diária/teto/checklist). |
 | GET/POST/GET:id/PATCH:id | `/jurisdiction-profiles` | `jurisdiction:read`/`create`/`update` | Perfis normativos (parametrização nacional). |
 | GET/POST/GET:id/PATCH:id | `/tariffs` | `tariffs:read`/`create`/`update` | Tabelas de tarifa (remoção/diária/adicionais). `billingMode`/`billing_mode` é opcional e normalizado para `DAILY`, `UNIT`, `DISTANCE`, `HOURLY` ou `AMOUNT`. |
-| GET/POST/GET:id/PATCH:id | `/impound-processes` | `impound:read`/`create`/`update` | Processo de custódia (núcleo). |
+| GET/POST/GET:id/PATCH:id | `/impound-processes` | `impound:read`/`create`/`update` | Processo de custódia (núcleo). B-LEG-M01-03: criação/detalhe/correção incluem tipo, documento de remoção, motorista, proprietário e endereço em partes; a lista aceita `vehicle_type_id` e a busca inclui o documento. Placa, chassi e RENAVAM usam chave canônica. Corrigir `entered_at` exige `impound:correct_entry_date`, motivo e, fora do dia atual, concessão diária válida. `PATCH` não altera o estado e grava `ADJUSTMENT` na cadeia na mesma transação. |
+| POST | `/impound-late-entry-grants` | `late_entry:grant` | Concede a outro usuário, nunca ao próprio aprovador, autorização `impound_entry` válida somente no dia de negócio atual; motivo obrigatório e isolamento por organização. |
+| GET | `/geo/cep/:cep` | Autenticado | Valida CEP de 8 dígitos, consulta ViaCEP com timeout de 3 s e cache. Retorna `{cep, logradouro, complemento, bairro, cidade, uf, ibge}`; 404 quando não existe e 503 orientando digitação manual quando o provedor falha. |
 | GET | `/impound-processes/:id/events` · `/verify` | `impound:read` | Eventos hash-chain / recomputa e verifica a cadeia (I2). |
 | POST | `/impound-processes/:id/transitions` | `impound:transition` | Salto da máquina de estados (I1–I3). |
 | GET | `/impound-processes/:id/documents` | `impound:read` | Atos versionados do processo (termo de liberação e termo do arrematante) — lista. |
@@ -1231,6 +1240,11 @@ o estado atual não permite o salto.
 | POST | `/impound-processes/:id/documents/:documentId/versions` | `release:process` | Nova versão com motivo obrigatório (correção — nunca reescreve a anterior). |
 | GET | `/impound-processes/:id/qr-label` | `impound:read` | Emite etiqueta QR assinada e opaca do processo. |
 | GET | `/impound-qr/:code` | `impound:read` | Resolve o QR — autenticado e escopado ao tenant do ator (cross-tenant → 404). |
+| GET | `/impound-notifications/to-notify` | `impound:read` | B-LEG-M01-08 — fila "Veículos a Notificar" da organização do ator: cada marco do regime (notificação inicial, edital complementar) ainda não emitido nem dispensado, com o prazo (`dueAt`, `overdue`, `daysToDue`) e a notificação já devida quando houver (`notificationId`). Filtros `window=overdue|due_soon` (7 dias), `kind`, `plate` (sem hífen/caixa), `page`, `pageSize` (≤ 100). `counts` = `{overdue, dueSoon, all}`. Sem dado de pessoa. |
+| GET | `/impound-notifications` | `impound:read` | B-LEG-M01-08 — trilha da organização paginada no servidor (`total` real), mais recente primeiro, com o resumo do veículo. Filtros `status=DUE|ISSUED|WAIVED|FAILED` (situações fixas), `kind`, `plate`, `page`, `pageSize`. `counts` por situação (respeitam tipo e placa). Emitir/dispensar seguem em `POST /impound-processes/:id/notifications/:nid/issue|waive` (`impound:notify`). |
+| GET | `/impound-processes/:id/received-documents` | `impound:read` | B-LEG-M01-08 — ofícios recebidos pelo processo (`receivedOn`, `description`, `sender`, `responseDueOn`, `responseState` = `NONE|OPEN|DUE_TODAY|OVERDUE` no dia de São Paulo). Anulados só com `?includeVoided=true`. Processo de outra organização → 404. |
+| POST | `/impound-processes/:id/received-documents` | `impound:notify` | B-LEG-M01-08 — registra ofício (201). `receivedOn` AAAA-MM-DD ≤ hoje (422 `received_on_in_future`), `description` 1..1000, `sender` ≤ 200, `responseDueOn` ≥ `receivedOn` (422 `response_before_received`). O arquivo entra por `POST /attachments` com `entityType=impound_received_document` (conteúdo verificado; ler `impound:read`, anexar/remover `impound:notify`). |
+| POST | `/impound-processes/:id/received-documents/:documentId/void` | `impound:notify` | B-LEG-M01-08 — anula com `reason` obrigatório (422 `reason_required`); já anulado → 409. Nunca apaga: a linha fica com motivo, quem e quando. |
 | GET/PUT | `/impound-processes/:id/inspection` (+ `/photos`, `/complete`) | `impound:read` / `impound:inspect` | Vistoria de recepção. |
 | POST/DELETE | `/impound-processes/:id/spot` (+ `/spot/move`) | `impound:allocate` | Aloca/desaloca/move vaga. |
 | GET/POST | `/impound-processes/:id/notifications` (+ `/:notificationId/issue`, `/waive`) | `impound:read` / `impound:notify` | Notificações legais do processo. |
@@ -1379,7 +1393,55 @@ arquivos Dart, registrada em `P-O6R-B07B-MOBILE-RETRY-PERMANENTE`). Em todos ele
 
 ---
 
-## 4. Nota de manutenção
+## 4. Catálogo fixo e ajuste individual de permissões (B-LEG-M11-03)
+
+Todas as rotas exigem `users.manage`; a organização vem exclusivamente do ator autenticado. Respostas usam
+allowlist e não expõem `tenant_id`, chaves de storage ou credenciais.
+
+- `GET /api/v1/users/:userId/permission-grants` — lista concessões e negações do usuário na organização ativa.
+- `POST /api/v1/users/:userId/permission-grants` — cria ou reativa o par `permission` + `effect` (`allow`/`deny`),
+  com `reason` obrigatório. `allow` exige `startsAt` e `expiresAt`; `deny` pode não ter fim. Permissão fora do catálogo → 400.
+- `DELETE /api/v1/users/:userId/permission-grants/:grantId` — revogação lógica; recurso de outra organização não
+  é revelado.
+
+O backend recompõe o acesso em toda requisição: categoria + complementos + `allow`, removendo todo `deny` vigente.
+Negação vence todas as demais fontes. Alterar ou revogar grava auditoria e encerra todas as sessões ativas do
+usuário-alvo na mesma transação da concessão; o usuário precisa entrar novamente para receber o conjunto novo.
+
+## 5. Permissões e contratos de cobrança/pagamento (B-LEG-M03-01)
+
+Versão canônica: `m03_access@2026-12-01.b-leg-m03-01`, em
+`src/modules/charging/m03-access.contract.ts`. Rotas internas aplicáveis exigem cumulativamente o módulo
+contratado, a permissão do ato e a permissão `screen:*`; ausência de qualquer uma responde 403
+`FORBIDDEN/permission_required`. A organização vem somente do ator autenticado.
+
+- Encargos: `charging:read|create` + `screen:impound_charges`; quitação:
+  `charging:settle` + `screen:impound_settlement`.
+- Cobrança on-line: leitura exige `impound_payments:read`; criação exige `charging:online_payment`; ambas também
+  exigem `screen:impound_online_payment`.
+- Catálogo de serviços e tarifas: poder CRUD correspondente + `screen:billing_catalog`.
+- O gestor de unidade ligado à autoridade pode ler, projetar e lançar encargos, mas não quitar, estornar,
+  cancelar ou gerar cobrança on-line.
+- Os fluxos legados `013`, `015`, `017`–`023`, `025` e `034` têm família de erro e escopo de idempotência
+  congelados no contrato. `implementation: planned` não publica rota nem antecipa os blocos financeiros seguintes.
+- O portal público não recebe papel ou token do ERP; permanece em BFF/sessão opaca e allowlist próprios.
+
+## 6. Nota de manutenção
+
+### 4.1 Relatórios — base comum (B-LEG-M13-01)
+
+Rotas tenant-scoped; a organização e o usuário vêm somente do ator autenticado.
+
+| Método | Caminho | Permissões | Descrição |
+|---|---|---|---|
+| GET | `/api/v1/reports/scopes` | `reports:read` | Opções de filial, pátio e autoridade já reduzidas ao escopo do usuário. |
+| GET | `/api/v1/reports/financial-titles` | `reports:read` + `reports:money:read` | Lista paginada e totais das quatro visões (a receber, recebidas, a pagar, pagas). |
+| GET | `/api/v1/reports/financial-titles/export` | anteriores + `reports:export` | CSV/XLSX da mesma consulta; acima de 10 mil linhas responde 202 com job. |
+| GET | `/api/v1/reports/exports/:exportJobId` | `reports:read` + `reports:money:read` + `reports:export` | Consulta/baixa do job pelo mesmo usuário e organização. |
+
+Filtros: `view`, `date_type=issue|due|payment`, `from`, `to`, `branch_id`, `yard_id`, `limit`, `offset`. Lista e arquivo usam a mesma consulta; o arquivo inclui a linha `TOTAL`. A auditoria não grava `tenant_id`, nome de pessoa, conteúdo de célula ou caminho de armazenamento.
+
+## 5. Nota de manutenção
 
 Contratos versionados por **data/bloco** quando relevante
 (ex.: `mobile_evidence_file_upload@2026-06-18.b108`). Em divergência, **vale o código** em

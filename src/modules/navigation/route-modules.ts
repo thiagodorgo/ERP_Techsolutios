@@ -50,7 +50,12 @@ export const NUCLEO_API: readonly string[] = [
   "billing",
   "attachments",
   "dashboard",
+  "geo",
   "webhooks",
+  "legacy-archive",
+  "faq",
+  "reference-documents",
+  "legacy-import",
 ];
 
 // P3(a) do dono — a LEITURA (GET/HEAD) dos cadastros que a OS e as telas usam fica liberada para toda organização;
@@ -69,6 +74,9 @@ export const READ_CORE_PREFIXES: readonly string[] = [
   "/tags",
   "/pois",
   "/operator-profiles",
+  "/parties",
+  "/geographic-codes",
+  "/geo",
 ];
 
 // Primeiro segmento → conjunto de módulos (qualquer-de). Lista explícita, sem curinga: um prefixo novo
@@ -76,10 +84,13 @@ export const READ_CORE_PREFIXES: readonly string[] = [
 export const ROUTE_MODULE_PREFIXES: Readonly<Record<string, readonly string[]>> = {
   "work-orders": ["work_orders"],
   "financial-accounts": ["finance"],
+  "cost-centers": ["finance"],
+  "financial-categories": ["finance"],
   "financial-titles": ["finance"],
   "financial-entries": ["finance"],
   "financial-periods": ["finance"],
   "financial-summary": ["finance"],
+  "financial-institutions": ["finance", "patios"],
   "group-panel": ["finance"],
   "cheques": ["finance"],
   "commissions": ["finance"],
@@ -101,7 +112,10 @@ export const ROUTE_MODULE_PREFIXES: Readonly<Record<string, readonly string[]>> 
   "jurisdiction-profiles": ["patios"],
   "jurisdiction-defaults": ["patios"],
   "impound-processes": ["patios"],
+  "impound-presentations": ["patios"],
+  "impound-late-entry-grants": ["patios"],
   "impound-qr": ["patios"],
+  "impound-notifications": ["patios"],
   "patios": ["patios"],
   "vehicle-identities": ["patios"],
   "authority-credentials": ["patios"],
@@ -112,11 +126,13 @@ export const ROUTE_MODULE_PREFIXES: Readonly<Record<string, readonly string[]>> 
   "tariffs": ["master_data"],
   "tags": ["master_data"],
   "vehicle-types": ["master_data"],
+  "geographic-codes": ["master_data"],
   "pois": ["master_data"],
   "operator-profiles": ["master_data"],
   "teams": ["master_data"],
   "vehicles": ["master_data"],
   "customers": ["customers"],
+  "parties": ["customers", "suppliers", "patios", "finance"],
   "suppliers": ["suppliers"],
   "approvals": ["approvals", "work_orders"],
   "notifications": ["notifications"],
@@ -131,7 +147,15 @@ export const ROUTE_MODULE_PREFIXES: Readonly<Record<string, readonly string[]>> 
 // novo sob eles nasce SEM CLASSE.
 export const ROUTE_MODULE_OVERRIDES: readonly RouteOverride[] = [
   { pattern: "/mobile/bootstrap", nucleo: true },
+  // B-LEG-M14-03 — o arquivo é NÚCLEO; seu pedido de aprovação não pode depender da contratação
+  // comercial do módulo geral de aprovações.
+  { method: "POST", pattern: "/approvals/legacy-archive-exports", nucleo: true },
   { pattern: "/operations/work-orders-timeseries", nucleo: true },
+  // B-LEG-M13-01 — o catálogo de escopos é infraestrutura comum; o relatório financeiro e seus arquivos dependem
+  // do módulo Financeiro. Padrões específicos evitam classificar futuros relatórios operacionais como financeiros.
+  { pattern: "/reports/scopes", nucleo: true },
+  { pattern: "/reports/financial-titles", modules: ["finance"] },
+  { pattern: "/reports/exports", modules: ["finance"] },
   // R2-01 (Emenda 1) — rotas que escrevem ou leem o razão financeiro ficam em {finance}, mesmo dentro de OS e Frota.
   { pattern: "/work-orders/:id/financial-items", modules: ["finance"] },
   { pattern: "/work-orders/:id/invoice", modules: ["finance"] },

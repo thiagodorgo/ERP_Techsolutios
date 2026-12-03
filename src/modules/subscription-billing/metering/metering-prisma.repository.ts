@@ -162,6 +162,7 @@ function attachmentWhere(model: MeteringAttachmentModel): string {
   if (model === "work_order_attachments" || model === "attachments") {
     return `WHERE deleted_at IS NULL AND status = 'stored'`;
   }
+  if (model === "historical_attachments") return `WHERE status = 'stored'`;
   return "";
 }
 

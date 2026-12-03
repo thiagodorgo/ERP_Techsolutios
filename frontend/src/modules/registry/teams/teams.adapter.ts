@@ -44,6 +44,7 @@ export function filterTeams(items: readonly Team[], filters: TeamsFilters): Team
   const search = normalize(filters.search);
 
   return items.filter((item) => {
+    if (filters.onlyWithoutMembers && (item.memberCount ?? item.members.length) !== 0) return false;
     if (filters.isActive === "active" && !item.isActive) return false;
     if (filters.isActive === "inactive" && item.isActive) return false;
     if (!search) return true;
@@ -52,6 +53,10 @@ export function filterTeams(items: readonly Team[], filters: TeamsFilters): Team
       .filter(Boolean)
       .some((value) => normalize(String(value)).includes(search));
   });
+}
+
+export function filterUsersWithoutTeam(users: readonly TenantUser[]): TenantUser[] {
+  return users.filter((user) => (user.teams?.length ?? 0) === 0);
 }
 
 export function validateTeam(input: TeamCreatePayload): TeamFieldError[] {
@@ -71,6 +76,9 @@ export function validateTeam(input: TeamCreatePayload): TeamFieldError[] {
 }
 
 // Situação (isActive) da equipe — feminino: Ativa/Inativa.
+export function getTeamTypeLabel(type: string | null | undefined): string {
+  return type === "administrative" ? "Administrativa" : "Operacional";
+}
 export function getTeamStatusLabel(isActive: boolean): string {
   return isActive ? "Ativa" : "Inativa";
 }
@@ -122,6 +130,7 @@ function adaptTeam(input: unknown): Team | null {
   return {
     id,
     name,
+    type: readString(item, ["type"]) ?? "operational",
     leaderUserId: readNullableString(item, ["leaderUserId", "leader_user_id"]),
     status: readString(item, ["status"]) ?? "active",
     notes: readNullableString(item, ["notes"]),
@@ -133,6 +142,19 @@ function adaptTeam(input: unknown): Team | null {
   };
 }
 
+function adaptUserTeams(value: unknown): { id: string; name: string; type: string }[] {
+  const items = readArray(value) ?? [];
+  return items
+    .map((item) => {
+      const record = readRecord(item);
+      if (!record) return null;
+      const id = readString(record, ["id"]);
+      const name = readString(record, ["name"]);
+      if (!id || !name) return null;
+      return { id, name, type: readString(record, ["type"]) ?? "operational" };
+    })
+    .filter((team): team is { id: string; name: string; type: string } => Boolean(team));
+}
 function adaptTeamMember(input: unknown): TeamMember | null {
   const item = readRecord(input);
   if (!item) return null;
@@ -164,6 +186,7 @@ function adaptTenantUser(input: unknown): TenantUser | null {
     email: readNullableString(item, ["email"]),
     roles: roles.filter((role): role is string => typeof role === "string" && role.trim().length > 0).map((role) => role.trim()),
     status: readNullableString(item, ["status"]),
+    teams: adaptUserTeams(item.teams),
   };
 }
 

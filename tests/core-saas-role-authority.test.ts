@@ -6,6 +6,8 @@ import { join } from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 
+import { buildRbacContract, contractPaths } from "../scripts/census-contracts.mjs";
+
 import { signAccessToken } from "../src/modules/auth/index.js";
 import {
   DEFAULT_ROLES,
@@ -65,9 +67,10 @@ test("partição em runtime: PLATFORM ∪ TENANT_ASSIGNABLE == DEFAULT_ROLES, se
 // é comparada. Mudou a classificação de um papel no ROLE_AUTHORITY? Este teste fica vermelho e a
 // mudança precisa ser deliberada — aqui e no snapshot.
 const PAPEIS_DE_PLATAFORMA_ESPERADOS: readonly string[] = ["super_admin", "platform_admin"];
+const RBAC_APROVADO = buildRbacContract(contractPaths.rbacBase, contractPaths.rbacChanges);
 
-test("classificação pinada a literais independentes: autoridade E comportamento por papel", () => {
-  assert.equal(DEFAULT_ROLES.length, 13, "o catálogo tem 13 papéis; papel novo exige decisão explícita aqui");
+test("classificação pinada ao contrato independente: autoridade E comportamento por papel", () => {
+  assert.deepEqual([...DEFAULT_ROLES], RBAC_APROVADO.DEFAULT_ROLES, "papel novo exige evento aprovado");
 
   for (const role of DEFAULT_ROLES) {
     const esperadoPlataforma = PAPEIS_DE_PLATAFORMA_ESPERADOS.includes(role);
@@ -89,9 +92,7 @@ test("classificação pinada a literais independentes: autoridade E comportament
 test("contrato do consumidor de deploy: snapshot dos valores exportados (conteúdo E ordem)", () => {
   // Baseline capturada da árvore INTOCADA (ff26ac1), antes da refatoração do ciclo 2 — a
   // derivação por inclusão tem que reproduzir byte a byte o que seed/provision-rbac já liam.
-  const snapshot = JSON.parse(
-    readFileSync(new URL("./fixtures/role-catalog-contract.snapshot.json", import.meta.url), "utf8"),
-  ) as {
+  const snapshot = RBAC_APROVADO as {
     STANDARD_ROLES: string[];
     LEGACY_ROLES: string[];
     DEFAULT_ROLES: string[];
@@ -111,7 +112,7 @@ test("contrato do consumidor de deploy: snapshot dos valores exportados (conteú
   assert.deepEqual(JSON.parse(JSON.stringify(ROLE_PERMISSIONS)), snapshot.ROLE_PERMISSIONS);
 });
 
-test("concordância middleware × catálogo: a decisão de plataforma é a MESMA para os 13 papéis", () => {
+test("concordância middleware × catálogo: a decisão de plataforma é a MESMA para todos os papéis", () => {
   // A superfície REAL do middleware (requirePlatformPermission), papel a papel, contra o
   // catálogo. Se alguém reintroduzir um literal independente em platform-permissions.ts que
   // DIVIRJA do ROLE_AUTHORITY, é aqui que fica vermelho (drill 3 do ciclo 2 prova por mutação).

@@ -41,6 +41,7 @@ export const CUSTODY_EVENT_TYPES = [
   "PHOTO_INVALIDATED",
   "CHARGE_ACCRUAL",
   "NOTIFICATION",
+  "PRESENTATION",
   "STATUS_CHANGE",
   "RELEASE",
   // Ω5P PR-10a — SETTLEMENT: registro do ATO DE QUITAÇÃO (settled_*) na cadeia hash (I2). type é TEXT livre no
@@ -88,6 +89,19 @@ export type ImpoundProcess = {
   readonly vehicleModel?: string;
   readonly vehicleColor?: string;
   readonly vehicleYear?: number;
+  readonly vehicleCategory?: string;
+  readonly vehicleTypeId?: string;
+  readonly removalDocumentNumber?: string;
+  readonly driverName?: string;
+  readonly ownerName?: string;
+  readonly ownerPostalCode?: string;
+  readonly ownerStreet?: string;
+  readonly ownerNumber?: string;
+  readonly ownerComplement?: string;
+  readonly ownerNeighborhood?: string;
+  readonly ownerCity?: string;
+  readonly ownerState?: string;
+  readonly ownerIbge?: string;
   readonly vehicleUnidentified: boolean;
   readonly unidentifiedReason?: string;
   readonly yardId?: string;
@@ -102,6 +116,9 @@ export type ImpoundProcess = {
   readonly incidentReportNumber?: string;
   readonly legalBasis?: string;
   readonly serviceOrderId?: string;
+  // B-LEG-M12-07 — financeira do veículo financiado (vínculo ao processo; o NOME é resolvido na leitura).
+  readonly financialInstitutionId?: string;
+  readonly financialInstitutionName?: string;
   // Identidade do veículo (third_party_vehicle_identities) — interna: agrupa as passagens ("Ent." e o Histórico de
   // Custódias do dossiê). NUNCA sai em DTO (§allowlist).
   readonly identityId?: string;
@@ -144,6 +161,19 @@ export type CreateImpoundProcessInput = {
   readonly vehicleModel?: string;
   readonly vehicleColor?: string;
   readonly vehicleYear?: number;
+  readonly vehicleCategory?: string;
+  readonly vehicleTypeId?: string;
+  readonly removalDocumentNumber?: string;
+  readonly driverName?: string;
+  readonly ownerName?: string;
+  readonly ownerPostalCode?: string;
+  readonly ownerStreet?: string;
+  readonly ownerNumber?: string;
+  readonly ownerComplement?: string;
+  readonly ownerNeighborhood?: string;
+  readonly ownerCity?: string;
+  readonly ownerState?: string;
+  readonly ownerIbge?: string;
   readonly vehicleUnidentified: boolean;
   readonly unidentifiedReason?: string;
   readonly yardId?: string;
@@ -154,6 +184,9 @@ export type CreateImpoundProcessInput = {
   readonly incidentReportNumber?: string;
   readonly legalBasis?: string;
   readonly serviceOrderId?: string;
+  // B-LEG-M12-07 — financeira escolhida no lançamento do veículo financiado (id + nome já resolvido pelo serviço).
+  readonly financialInstitutionId?: string;
+  readonly financialInstitutionName?: string;
   readonly createdBy?: string;
   readonly updatedBy?: string;
   // Evento de abertura (STATUS_CHANGE null→IN_REMOVAL) computado na MESMA tx do INSERT do processo.
@@ -171,11 +204,30 @@ export type UpdateImpoundProcessInput = {
   readonly vehicleModel?: string | null;
   readonly vehicleColor?: string | null;
   readonly vehicleYear?: number | null;
+  readonly vehicleCategory?: string | null;
+  readonly vehicleTypeId?: string | null;
+  readonly removalDocumentNumber?: string | null;
+  readonly driverName?: string | null;
+  readonly ownerName?: string | null;
+  readonly ownerPostalCode?: string | null;
+  readonly ownerStreet?: string | null;
+  readonly ownerNumber?: string | null;
+  readonly ownerComplement?: string | null;
+  readonly ownerNeighborhood?: string | null;
+  readonly ownerCity?: string | null;
+  readonly ownerState?: string | null;
+  readonly ownerIbge?: string | null;
+  readonly enteredAt?: Date;
   readonly originAgentName?: string | null;
   readonly authorityCaseNumber?: string | null;
   readonly incidentReportNumber?: string | null;
   readonly legalBasis?: string | null;
+  // B-LEG-M12-07 — vínculo da financeira (id + nome resolvido).
+  readonly financialInstitutionId?: string | null;
+  readonly financialInstitutionName?: string | null;
   readonly updatedBy?: string;
+  // Correção e evento ADJUSTMENT são persistidos na mesma operação/tx.
+  readonly event: CustodyEventDraft;
 };
 
 // B-LEG-M01-02 — filas da tela principal do velho (mesma grade, conjuntos de estados distintos). A fila
@@ -210,6 +262,10 @@ export type ListImpoundProcessInput = {
   readonly statuses?: readonly ImpoundStatus[];
   readonly yardId?: string;
   readonly profileId?: string;
+  readonly vehicleTypeId?: string;
+  readonly allowedBranchIds?: readonly string[];
+  readonly allowedYardIds?: readonly string[];
+  readonly allowedProfileIds?: readonly string[];
   readonly plate?: string;
   // Busca de servidor multi-campo (placa normalizada, chassi, RENAVAM, fabricante, modelo, cor).
   readonly search?: string;
@@ -280,7 +336,24 @@ export type OpenFromRemovalInput = {
   readonly vehicleBrand?: string;
   readonly vehicleModel?: string;
   readonly vehicleColor?: string;
+  readonly vehicleChassis?: string;
+  readonly vehicleRenavam?: string;
+  readonly removalDocumentNumber?: string;
+  readonly driverName?: string;
 };
+
+export type LateEntryGrant = {
+  readonly id: string;
+  readonly tenantId: string;
+  readonly requesterUserId: string;
+  readonly approverUserId: string;
+  readonly scope: "impound_entry";
+  readonly reason: string;
+  readonly validOn: string;
+  readonly createdAt: Date;
+};
+
+export type CreateLateEntryGrantInput = Omit<LateEntryGrant, "id" | "createdAt">;
 
 // Ω5P PR-06 (I1 real) — alocação/vacância/movimentação ATÔMICA cross-módulo (yard+impound) numa ÚNICA tx:
 // compõe a ocupação da vaga + o UPDATE de yard_id + o append do CustodyEvent. Falha de qualquer passo → rollback

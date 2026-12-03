@@ -25,7 +25,7 @@
  },
  "MIDDLEWARE /api/v1 · (anônima)": {
   "classe": "MIDDLEWARE",
-  "n": 121
+  "n": 141
  },
  "MIDDLEWARE /api/v1 · moduleGate": {
   "classe": "MIDDLEWARE",
@@ -33,7 +33,7 @@
  },
  "MIDDLEWARE /api/v1 · tenantContextMiddleware": {
   "classe": "MIDDLEWARE",
-  "n": 58
+  "n": 68
  },
  "MIDDLEWARE /api/v1/auth/identity-links · (anônima)": {
   "classe": "MIDDLEWARE",
@@ -175,6 +175,10 @@
   "classe": "SEM-ALCANCE-CAMPO",
   "n": 1
  },
+ "ROTA DELETE /api/v1/users/:userId/permission-grants/:grantId": {
+  "classe": "SEM-ALCANCE-CAMPO",
+  "n": 1
+ },
  "ROTA DELETE /api/v1/work-orders/:workOrderId/attachments/:attachmentId": {
   "classe": "OS·07c-a",
   "n": 1
@@ -295,6 +299,14 @@
   "classe": "LEITURA",
   "n": 1
  },
+ "ROTA GET /api/v1/cost-centers": {
+  "classe": "LEITURA",
+  "n": 1
+ },
+ "ROTA GET /api/v1/cost-centers/:costCenterId": {
+  "classe": "LEITURA",
+  "n": 1
+ },
  "ROTA GET /api/v1/customers": {
   "classe": "LEITURA",
   "n": 1
@@ -355,6 +367,14 @@
   "classe": "LEITURA",
   "n": 1
  },
+ "ROTA GET /api/v1/faq": {
+  "classe": "LEITURA",
+  "n": 1
+ },
+ "ROTA GET /api/v1/faq/:faqId": {
+  "classe": "LEITURA",
+  "n": 1
+ },
  "ROTA GET /api/v1/field-locations/history": {
   "classe": "LEITURA",
   "n": 1
@@ -375,6 +395,14 @@
   "classe": "LEITURA",
   "n": 1
  },
+ "ROTA GET /api/v1/financial-categories": {
+  "classe": "LEITURA",
+  "n": 1
+ },
+ "ROTA GET /api/v1/financial-categories/:financialCategoryId": {
+  "classe": "LEITURA",
+  "n": 1
+ },
  "ROTA GET /api/v1/financial-entries": {
   "classe": "LEITURA",
   "n": 1
@@ -388,6 +416,14 @@
   "n": 1
  },
  "ROTA GET /api/v1/financial-entries/reconciliation-policy": {
+  "classe": "LEITURA",
+  "n": 1
+ },
+ "ROTA GET /api/v1/financial-institutions": {
+  "classe": "LEITURA",
+  "n": 1
+ },
+ "ROTA GET /api/v1/financial-institutions/:financialInstitutionId": {
   "classe": "LEITURA",
   "n": 1
  },
@@ -435,6 +471,18 @@
   "classe": "LEITURA",
   "n": 1
  },
+ "ROTA GET /api/v1/geo/cep/:cep": {
+  "classe": "LEITURA",
+  "n": 1
+ },
+ "ROTA GET /api/v1/geographic-codes": {
+  "classe": "LEITURA",
+  "n": 1
+ },
+ "ROTA GET /api/v1/geographic-codes/:codeId": {
+  "classe": "LEITURA",
+  "n": 1
+ },
  "ROTA GET /api/v1/group-panel/scope": {
   "classe": "LEITURA",
   "n": 1
@@ -452,6 +500,18 @@
   "n": 1
  },
  "ROTA GET /api/v1/health/worker": {
+  "classe": "LEITURA",
+  "n": 1
+ },
+ "ROTA GET /api/v1/impound-notifications": {
+  "classe": "LEITURA",
+  "n": 1
+ },
+ "ROTA GET /api/v1/impound-notifications/to-notify": {
+  "classe": "LEITURA",
+  "n": 1
+ },
+ "ROTA GET /api/v1/impound-presentations": {
   "classe": "LEITURA",
   "n": 1
  },
@@ -531,6 +591,10 @@
   "classe": "LEITURA",
   "n": 1
  },
+ "ROTA GET /api/v1/impound-processes/:processId/received-documents": {
+  "classe": "LEITURA",
+  "n": 1
+ },
  "ROTA GET /api/v1/impound-processes/:processId/release": {
   "classe": "LEITURA",
   "n": 1
@@ -576,6 +640,30 @@
   "n": 1
  },
  "ROTA GET /api/v1/jurisdiction-profiles/:profileId": {
+  "classe": "LEITURA",
+  "n": 1
+ },
+ "ROTA GET /api/v1/legacy-archive/export": {
+  "classe": "LEITURA",
+  "n": 1
+ },
+ "ROTA GET /api/v1/legacy-archive/records": {
+  "classe": "LEITURA",
+  "n": 1
+ },
+ "ROTA GET /api/v1/legacy-archive/records/:recordId": {
+  "classe": "LEITURA",
+  "n": 1
+ },
+ "ROTA GET /api/v1/legacy-archive/records/:recordId/attachments": {
+  "classe": "LEITURA",
+  "n": 1
+ },
+ "ROTA GET /api/v1/legacy-archive/records/:recordId/attachments/:attachmentId/file": {
+  "classe": "LEITURA",
+  "n": 1
+ },
+ "ROTA GET /api/v1/legacy-import/issues": {
   "classe": "LEITURA",
   "n": 1
  },
@@ -692,6 +780,18 @@
   "n": 1
  },
  "ROTA GET /api/v1/operator-profiles/:profileId": {
+  "classe": "LEITURA",
+  "n": 1
+ },
+ "ROTA GET /api/v1/parties": {
+  "classe": "LEITURA",
+  "n": 1
+ },
+ "ROTA GET /api/v1/parties/:partyId": {
+  "classe": "LEITURA",
+  "n": 1
+ },
+ "ROTA GET /api/v1/parties/:partyId/personal-data": {
   "classe": "LEITURA",
   "n": 1
  },
@@ -887,6 +987,30 @@
   "classe": "LEITURA",
   "n": 1
  },
+ "ROTA GET /api/v1/reference-documents": {
+  "classe": "LEITURA",
+  "n": 1
+ },
+ "ROTA GET /api/v1/reference-documents/:documentId": {
+  "classe": "LEITURA",
+  "n": 1
+ },
+ "ROTA GET /api/v1/reports/exports/:exportJobId": {
+  "classe": "LEITURA",
+  "n": 1
+ },
+ "ROTA GET /api/v1/reports/financial-titles": {
+  "classe": "LEITURA",
+  "n": 1
+ },
+ "ROTA GET /api/v1/reports/financial-titles/export": {
+  "classe": "LEITURA",
+  "n": 1
+ },
+ "ROTA GET /api/v1/reports/scopes": {
+  "classe": "LEITURA",
+  "n": 1
+ },
  "ROTA GET /api/v1/roles": {
   "classe": "LEITURA",
   "n": 1
@@ -1023,6 +1147,10 @@
   "classe": "LEITURA",
   "n": 1
  },
+ "ROTA GET /api/v1/users/:userId/permission-grants": {
+  "classe": "LEITURA",
+  "n": 1
+ },
  "ROTA GET /api/v1/vehicle-identities": {
   "classe": "LEITURA",
   "n": 1
@@ -1127,6 +1255,10 @@
   "classe": "SEM-ALCANCE-CAMPO",
   "n": 1
  },
+ "ROTA PATCH /api/v1/cost-centers/:costCenterId": {
+  "classe": "SEM-ALCANCE-CAMPO",
+  "n": 1
+ },
  "ROTA PATCH /api/v1/customers/:customerId": {
   "classe": "SEM-ALCANCE-CAMPO",
   "n": 1
@@ -1143,7 +1275,15 @@
   "classe": "R",
   "n": 1
  },
+ "ROTA PATCH /api/v1/faq/:faqId": {
+  "classe": "SEM-ALCANCE-CAMPO",
+  "n": 1
+ },
  "ROTA PATCH /api/v1/financial-accounts/:financialAccountId": {
+  "classe": "SEM-ALCANCE-CAMPO",
+  "n": 1
+ },
+ "ROTA PATCH /api/v1/financial-categories/:financialCategoryId": {
   "classe": "SEM-ALCANCE-CAMPO",
   "n": 1
  },
@@ -1152,6 +1292,10 @@
   "n": 1
  },
  "ROTA PATCH /api/v1/financial-entries/:financialEntryId/reconcile": {
+  "classe": "SEM-ALCANCE-CAMPO",
+  "n": 1
+ },
+ "ROTA PATCH /api/v1/financial-institutions/:financialInstitutionId": {
   "classe": "SEM-ALCANCE-CAMPO",
   "n": 1
  },
@@ -1169,6 +1313,10 @@
  },
  "ROTA PATCH /api/v1/fuel-logs/:fuelLogId": {
   "classe": "R",
+  "n": 1
+ },
+ "ROTA PATCH /api/v1/geographic-codes/:codeId": {
+  "classe": "SEM-ALCANCE-CAMPO",
   "n": 1
  },
  "ROTA PATCH /api/v1/impound-processes/:processId": {
@@ -1208,6 +1356,10 @@
   "n": 1
  },
  "ROTA PATCH /api/v1/operator-profiles/:profileId": {
+  "classe": "SEM-ALCANCE-CAMPO",
+  "n": 1
+ },
+ "ROTA PATCH /api/v1/parties/:partyId": {
   "classe": "SEM-ALCANCE-CAMPO",
   "n": 1
  },
@@ -1347,6 +1499,10 @@
   "classe": "SEM-ALCANCE-CAMPO",
   "n": 1
  },
+ "ROTA POST /api/v1/approvals/legacy-archive-exports": {
+  "classe": "SEM-ALCANCE-CAMPO",
+  "n": 1
+ },
  "ROTA POST /api/v1/attachments": {
   "classe": "N",
   "n": 1
@@ -1439,6 +1595,10 @@
   "classe": "SEM-ALCANCE-CAMPO",
   "n": 1
  },
+ "ROTA POST /api/v1/cost-centers": {
+  "classe": "SEM-ALCANCE-CAMPO",
+  "n": 1
+ },
  "ROTA POST /api/v1/customers": {
   "classe": "SEM-ALCANCE-CAMPO",
   "n": 1
@@ -1479,7 +1639,15 @@
   "classe": "N",
   "n": 1
  },
+ "ROTA POST /api/v1/faq": {
+  "classe": "SEM-ALCANCE-CAMPO",
+  "n": 1
+ },
  "ROTA POST /api/v1/financial-accounts": {
+  "classe": "SEM-ALCANCE-CAMPO",
+  "n": 1
+ },
+ "ROTA POST /api/v1/financial-categories": {
   "classe": "SEM-ALCANCE-CAMPO",
   "n": 1
  },
@@ -1488,6 +1656,10 @@
   "n": 1
  },
  "ROTA POST /api/v1/financial-entries/:financialEntryId/reverse": {
+  "classe": "SEM-ALCANCE-CAMPO",
+  "n": 1
+ },
+ "ROTA POST /api/v1/financial-institutions": {
   "classe": "SEM-ALCANCE-CAMPO",
   "n": 1
  },
@@ -1520,6 +1692,14 @@
   "n": 1
  },
  "ROTA POST /api/v1/fuel-logs/:id/payable": {
+  "classe": "SEM-ALCANCE-CAMPO",
+  "n": 1
+ },
+ "ROTA POST /api/v1/geographic-codes": {
+  "classe": "SEM-ALCANCE-CAMPO",
+  "n": 1
+ },
+ "ROTA POST /api/v1/impound-late-entry-grants": {
   "classe": "SEM-ALCANCE-CAMPO",
   "n": 1
  },
@@ -1607,6 +1787,10 @@
   "classe": "SEM-ALCANCE-CAMPO",
   "n": 1
  },
+ "ROTA POST /api/v1/impound-processes/:processId/checklist-runs": {
+  "classe": "R",
+  "n": 1
+ },
  "ROTA POST /api/v1/impound-processes/:processId/documents": {
   "classe": "SEM-ALCANCE-CAMPO",
   "n": 1
@@ -1640,6 +1824,26 @@
   "n": 1
  },
  "ROTA POST /api/v1/impound-processes/:processId/online-payment": {
+  "classe": "SEM-ALCANCE-CAMPO",
+  "n": 1
+ },
+ "ROTA POST /api/v1/impound-processes/:processId/presentations": {
+  "classe": "SEM-ALCANCE-CAMPO",
+  "n": 1
+ },
+ "ROTA POST /api/v1/impound-processes/:processId/presentations/:presentationId/complete": {
+  "classe": "SEM-ALCANCE-CAMPO",
+  "n": 1
+ },
+ "ROTA POST /api/v1/impound-processes/:processId/presentations/:presentationId/void": {
+  "classe": "SEM-ALCANCE-CAMPO",
+  "n": 1
+ },
+ "ROTA POST /api/v1/impound-processes/:processId/received-documents": {
+  "classe": "SEM-ALCANCE-CAMPO",
+  "n": 1
+ },
+ "ROTA POST /api/v1/impound-processes/:processId/received-documents/:documentId/void": {
   "classe": "SEM-ALCANCE-CAMPO",
   "n": 1
  },
@@ -1700,6 +1904,10 @@
   "n": 1
  },
  "ROTA POST /api/v1/jurisdiction-profiles": {
+  "classe": "SEM-ALCANCE-CAMPO",
+  "n": 1
+ },
+ "ROTA POST /api/v1/legacy-import/issues/:issueId/resolve": {
   "classe": "SEM-ALCANCE-CAMPO",
   "n": 1
  },
@@ -1808,6 +2016,10 @@
   "n": 1
  },
  "ROTA POST /api/v1/operator-profiles": {
+  "classe": "SEM-ALCANCE-CAMPO",
+  "n": 1
+ },
+ "ROTA POST /api/v1/parties": {
   "classe": "SEM-ALCANCE-CAMPO",
   "n": 1
  },
@@ -2003,6 +2215,10 @@
   "classe": "SEM-ALCANCE-CAMPO",
   "n": 1
  },
+ "ROTA POST /api/v1/users/:userId/permission-grants": {
+  "classe": "SEM-ALCANCE-CAMPO",
+  "n": 1
+ },
  "ROTA POST /api/v1/users/access-grants": {
   "classe": "SEM-ALCANCE-CAMPO",
   "n": 1
@@ -2125,7 +2341,7 @@
  },
  "ROTEADOR /api/v1": {
   "classe": "ROTEADOR",
-  "n": 63
+  "n": 73
  },
  "ROTEADOR /api/v1/audit-events": {
   "classe": "ROTEADOR",

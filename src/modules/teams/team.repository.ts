@@ -8,6 +8,7 @@ import type {
   Team,
   TeamMember,
   UpdateTeamInput,
+  TeamType,
 } from "./team.types.js";
 import { TeamError } from "./team.types.js";
 
@@ -25,6 +26,7 @@ type StoredTeam = {
   id: string;
   tenantId: string;
   name: string;
+  type: TeamType;
   leaderUserId?: string;
   status: string;
   notes?: string;
@@ -49,6 +51,7 @@ export class InMemoryTeamRepository implements TeamRepository {
       id: randomUUID(),
       tenantId: input.tenantId,
       name: input.name,
+      type: input.type ?? "operational",
       leaderUserId: input.leaderUserId,
       status: input.status || "active",
       notes: input.notes,
@@ -67,6 +70,7 @@ export class InMemoryTeamRepository implements TeamRepository {
   async list(input: ListTeamsInput): Promise<ListTeamsResult> {
     const filtered = this.sortedTeams()
       .filter((team) => team.tenantId === input.tenantId)
+      .filter((team) => input.allowedTeamIds === undefined || input.allowedTeamIds.includes(team.id))
       .filter((team) => input.isActive === undefined || team.isActive === input.isActive)
       .filter((team) => matchesSearch(team, input.search));
 
@@ -92,6 +96,7 @@ export class InMemoryTeamRepository implements TeamRepository {
       ...current,
       ...definedFields({
         name: input.name,
+        type: input.type,
         leaderUserId: input.leaderUserId,
         status: input.status,
         notes: input.notes,
@@ -151,6 +156,7 @@ export class InMemoryTeamRepository implements TeamRepository {
       id: stored.id,
       tenantId: stored.tenantId,
       name: stored.name,
+      type: stored.type,
       leaderUserId: stored.leaderUserId,
       status: stored.status,
       notes: stored.notes,

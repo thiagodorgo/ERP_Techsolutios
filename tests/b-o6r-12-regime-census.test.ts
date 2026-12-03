@@ -86,6 +86,13 @@ export const LEITORES_VIVOS: readonly Leitor[] = [
     pendencia: null,
   },
   {
+    arquivo: "src/modules/reports/report.repository.ts",
+    regra: "R2",
+    texto: 'tx.jurisdictionProfile.findMany({ where: { tenant_id: tenantId, ...(scope.organizationWide ? {} : { id: { in: [...scope.authorityIds] } }) }, select: { id: true, name: true }, orderBy: { name: "asc" } }),',
+    motivo: "lista delegacias disponíveis no filtro, limitada ao tenant e ao escopo persistido do ator",
+    pendencia: null,
+  },
+  {
     arquivo: "src/modules/subscription-billing/charges/charge-request.service.ts",
     regra: "R3",
     texto:
@@ -95,8 +102,8 @@ export const LEITORES_VIVOS: readonly Leitor[] = [
   },
 ];
 
-// O fuso do pátio é insumo vivo DECLARADO (A10, pendência com dono); o ponteiro é a exceção do A1.
-export const INSUMOS_VIVOS_DIARIA = ["jp.daily_service_catalog_id", "y.timezone"] as const;
+// O fuso e a filial do pátio são insumos vivos DECLARADOS; o ponteiro é a exceção do A1.
+export const INSUMOS_VIVOS_DIARIA = ["jp.daily_service_catalog_id", "y.branch_id", "y.timezone"] as const;
 
 function listarTs(dir: string): string[] {
   const out: string[] = [];

@@ -362,11 +362,17 @@ const ROWS: Record<string, RowSpec> = {
     FULLREAD: [],
   },
   "Reports and analytics": {
-    skip: "familia ORFA (reports:read: nenhuma rota compara; medido) - relatorios sem backend",
-    family: ["reports:read"],
-    act: {},
-    FULL: [],
-    FULLREAD: [],
+    family: ["reports:read", "reports:money:read", "reports:export"],
+    act: {
+      scoped: ["reports:read"],
+      "finance-scoped": ["reports:read", "reports:money:read", "reports:export"],
+      "inventory-scoped": ["reports:read"],
+      "field-scoped": ["reports:read"],
+      "audit-full-read": ["reports:read", "reports:money:read"],
+      "support-scoped": ["reports:read"],
+    },
+    FULL: ["reports:read", "reports:money:read", "reports:export"],
+    FULLREAD: ["reports:read", "reports:money:read"],
   },
   "Audit logs": { family: ["audit:read", "audit.read"], act: { read: ["audit:read"] }, FULL: ["audit:read"], FULLREAD: ["audit:read"] },
   "Cross-tenant support operations": { platform: true, family: [], act: {}, FULL: [], FULLREAD: [] },
@@ -477,6 +483,18 @@ const ALLOWLIST_QUALIFICADAS: readonly AllowEntry[] = [
     evidencia: "docs/navigation-matrix.md F7 — operator E(mov); F7a (Estoque core): movimenta, não gerencia itens",
   },
   { line: 48, role: "support", perms: ["purchase_orders:read"], pendencia: "P-SAN3-04A-SUPPORT-SEM-POLITICA" },
+  {
+    line: 55,
+    role: "operator",
+    perms: ["reports:read"],
+    evidencia: "B-LEG-M13-01 — consultas e opções de relatório são reduzidas ao UserAccessScope persistido do ator",
+  },
+  {
+    line: 55,
+    role: "support",
+    perms: ["reports:read"],
+    evidencia: "B-LEG-M13-01 — consultas e opções de relatório são reduzidas ao UserAccessScope persistido do ator",
+  },
   { line: 56, role: "manager", perms: ["audit:read"], pendencia: "P-SAN3-04A-AUDIT-SCOPED" },
   { line: 56, role: "support", perms: ["audit:read"], pendencia: "P-SAN3-04A-SUPPORT-SEM-POLITICA" },
 ];
@@ -562,7 +580,7 @@ test("[B] toda qualificada concedida sem escopo está na allowlist (com evidênc
   const { foraDaAllowlist, mortas } = diffSets(byKind("B"), ALLOWLIST_QUALIFICADAS);
   assert.deepEqual(foraDaAllowlist, [], "célula B fora da allowlist — 'por escopo' concedido sem escopo e sem pendência");
   assert.deepEqual(mortas, [], "entrada morta na allowlist — a célula já não é B; remova a entrada (e feche a pendência)");
-  assert.equal(byKind("B").length, 14);
+  assert.equal(byKind("B").length, 16);
 });
 
 test("[§A2] os conflitos internos da matriz são exatamente os registrados (l.37 × finance/inventory; l.41 × finance) e nada foi concedido", () => {
@@ -586,7 +604,7 @@ test("[item 15 · l.43] modelos de checklist: finance, inventory, field_technici
   }
 });
 
-test("[item 15 · l.44] execuções: manager = {read, complete, reopen}; finance/inventory = só read; field_technician sem create; excedentes só os registrados", () => {
+test("[item 15 · l.44] execuções: manager = {read, complete, reopen}; finance/inventory = só read; create de pátio registrado; excedentes só os registrados", () => {
   const runs = (role: CanonRole) => [...CAT_REAL[role]].filter((p) => p.startsWith("checklist_runs:")).sort();
   assert.deepEqual(runs("manager"), ["checklist_runs:complete", "checklist_runs:read", "checklist_runs:reopen"]);
   for (const role of ["finance", "inventory"] as const) {
@@ -594,7 +612,8 @@ test("[item 15 · l.44] execuções: manager = {read, complete, reopen}; finance
     assert.deepEqual(chk, ["checklist_runs:read", "tenant_checklists:read"], `${role}: l.43/l.44 dão só leitura incondicional`);
   }
   assert.equal(CAT_REAL.field_technician.has("tenant_checklists:read"), true);
-  assert.equal(CAT_REAL.field_technician.has("checklist_runs:create"), false, "answer-assigned não cria run (D-CHK-DISPATCH-CREATE)");
+  assert.equal(CAT_REAL.field_technician.has("checklist_runs:create"), false, "C03 não abre criação genérica");
+  assert.equal(CAT_REAL.field_technician.has("impound:yard_checklist_create"), true, "C03 cria somente pela porta server-driven do pátio");
   assertJustificada(EXCEDENTES_REGISTRADOS, "EXCEDENTES_REGISTRADOS");
   const { foraDaAllowlist, mortas } = diffSets(REAL.excedentesChecklist, EXCEDENTES_REGISTRADOS);
   assert.deepEqual(foraDaAllowlist, [], "ação de checklist concedida que a célula da matriz não nomeia (item 15)");
@@ -606,13 +625,18 @@ test("[§4.4] DELIBERATE_REVOCATIONS: lista nomeada, cada item ausente do papel 
   const lista = DELIBERATE_REVOCATIONS ?? [];
   assert.deepEqual(
     lista.map((r) => `${r.role} → ${r.permission}`).sort(),
-    ["manager → checklist_runs:acknowledge", "manager → checklist_runs:update"],
+    [
+      "legacy_unit_authority_manager → charging:settle",
+      "manager → checklist_runs:acknowledge",
+      "manager → checklist_runs:update",
+    ],
   );
   const catalogo = new Set<string>(PERMISSION_CATALOG);
   for (const r of lista) {
     assert.equal(catalogo.has(r.permission), true, `${r.permission} não existe no catálogo — revogação órfã`);
-    assert.equal(CAT_REAL[r.role as CanonRole].has(r.permission), false, `${r.role} ainda tem ${r.permission} no catálogo`);
-    assert.match(r.decision, /B-SAN3-04a/, "cada revogação carrega a decisão que a nomeia");
+    const permissions = new Set<string>(ROLE_PERMISSIONS[r.role as keyof typeof ROLE_PERMISSIONS]);
+    assert.equal(permissions.has(r.permission), false, `${r.role} ainda tem ${r.permission} no catálogo`);
+    assert.match(r.decision, /B-(?:SAN3-04a|LEG-M03-01)/, "cada revogação carrega a decisão que a nomeia");
   }
 });
 
@@ -623,6 +647,8 @@ const ORFAS_ESPERADAS = [
   "platform:cloud-charges:calculate",
   "platform:cloud-charge-rules:read",
   "platform:cloud-charge-rules:write",
+  // B-LEG-M14-04: chave provisionada com o mapa/lote; a rota do console pertence ao bloco de tela/API posterior.
+  "platform:legacy-import:read",
   "users:read",
   "audit:read",
   "purchase_orders:read",
@@ -633,7 +659,6 @@ const ORFAS_ESPERADAS = [
   "logistics_routes:read",
   "invoices:read",
   "payments:read",
-  "reports:read",
   "expense_report:approve_manager",
   "expense_report:approve_finance",
   "expense_report:return",
@@ -645,6 +670,8 @@ const ORFAS_ESPERADAS = [
   "expense_audit:read",
   "os.manage",
   "os.read",
+  // B-LEG-M08-01: merge é catálogo antecipado; a operação pertence ao bloco M08-08.
+  "parties:merge",
   "finance.manage",
   "finance.read",
   "finance:read",
@@ -660,10 +687,14 @@ function walkTs(dir: string, acc: string[] = []): string[] {
   return acc;
 }
 
-test("[órfãs] as 27 chaves que nenhuma rota compara são exatamente as nomeadas — órfã nova ou órfã que ganhou rota move o número COM nome", () => {
+test("[órfãs] as 28 chaves que nenhuma rota compara são exatamente as nomeadas — órfã nova ou órfã que ganhou rota move o número COM nome", () => {
   const files = walkTs(SRC_DIR)
     .map((f) => f.split("\\").join("/"))
-    .filter((f) => !f.endsWith("permissions/catalog.ts") && !f.includes("navigation.registry"));
+    .filter((f) =>
+      !f.endsWith("permissions/catalog.ts") &&
+      !f.includes("navigation.registry") &&
+      !f.endsWith("navigation/screen-access.registry.ts"),
+    );
   const srcText = files.map((f) => readFileSync(f, "utf8")).join("\n");
   const cloudChargesOrfas = new Set([
     "platform:cloud-charges:read",
@@ -671,7 +702,9 @@ test("[órfãs] as 27 chaves que nenhuma rota compara são exatamente as nomeada
     "platform:cloud-charge-rules:read",
     "platform:cloud-charge-rules:write",
   ]);
-  const orfas = PERMISSION_CATALOG.filter((p: string) => cloudChargesOrfas.has(p) || !srcText.includes(`"${p}"`)).sort();
+  const orfas = PERMISSION_CATALOG.filter(
+    (p: string) => !p.startsWith("screen:") && (cloudChargesOrfas.has(p) || !srcText.includes(`"${p}"`)),
+  ).sort();
   assert.deepEqual(orfas, ORFAS_ESPERADAS);
 });
 

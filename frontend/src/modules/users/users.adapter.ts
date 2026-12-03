@@ -112,6 +112,7 @@ function adaptUser(input: unknown): User | null {
     email: email ?? "",
     roles: adaptRoleKeys(item.roles),
     branchIds: adaptStringList(item.branchIds ?? item.branch_ids),
+    teams: adaptUserTeams(item.teams),
     status: coerceStatus(readString(item, ["status"])),
     createdAt: readString(item, ["createdAt", "created_at"]) ?? new Date().toISOString(),
   };
@@ -133,6 +134,19 @@ function adaptRoleKeys(value: unknown): string[] {
   return [...new Set(keys)];
 }
 
+function adaptUserTeams(value: unknown): { id: string; name: string; type: string }[] {
+  const list = readArray(value) ?? [];
+  return list
+    .map((entry) => {
+      const record = readRecord(entry);
+      if (!record) return null;
+      const id = readString(record, ["id"]);
+      const name = readString(record, ["name"]);
+      if (!id || !name) return null;
+      return { id, name, type: readString(record, ["type"]) ?? "operational" };
+    })
+    .filter((team): team is { id: string; name: string; type: string } => Boolean(team));
+}
 function adaptStringList(value: unknown): string[] {
   const list = readArray(value) ?? [];
   return list.filter((entry): entry is string => typeof entry === "string" && entry.trim().length > 0).map((entry) => entry.trim());

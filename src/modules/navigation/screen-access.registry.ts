@@ -1,0 +1,126 @@
+import { NAVIGATION_REGISTRY } from "./navigation.registry.js";
+import type { NavigationItem } from "./navigation.types.js";
+
+export const SCREEN_ACCESS_CATALOG_VERSION = "2026-12-01.m11-03";
+
+export type ScreenAccessEntry = {
+  readonly id: string;
+  readonly path: string;
+  readonly permission: `screen:${string}`;
+  readonly actionPermissions: readonly string[];
+  readonly relatedEndpoints: readonly string[];
+};
+
+const NAVIGATION_SCREENS = flattenNavigation(NAVIGATION_REGISTRY).map((item) => ({
+  id: item.id,
+  path: item.path,
+  permission: `screen:${item.id}` as const,
+  actionPermissions: [...item.requiredPermissions],
+  relatedEndpoints: [...(item.relatedEndpoints ?? [])],
+}));
+
+// Rotas reais que não são itens de menu (detalhes, criação e consoles deep-linkáveis).
+// O teste do catálogo compara esta lista com App.tsx e falha quando uma nova tela nasce sem classificação.
+const ROUTE_ONLY_SCREENS: readonly ScreenAccessEntry[] = [
+  screen("platform.overview", "/platform/overview", ["platform:health:read"]),
+  screen("platform.plansModules", "/platform/plans-modules", ["platform:modules:manage"]),
+  screen("platform.health", "/platform/health", ["platform:health:read"]),
+  screen("platform.apis", "/platform/apis", ["platform:health:read"]),
+  screen("platform.settings", "/platform/settings", ["platform:health:read"]),
+  screen("platform.tenantDetail", "/platform/tenants/:tenantId", ["platform:tenants:read"]),
+  screen("platform.tenantModules", "/platform/tenants/:tenantId/modules", ["platform:modules:manage"]),
+  screen("platform.billingOperations", "/platform/billing", ["platform:billing:read"]),
+  screen("operations.approvalDetail", "/approvals/:approvalId", ["work_orders:read"], [
+    "GET /api/v1/approvals/:approvalId",
+    "POST /api/v1/approvals/:approvalId/approve",
+    "POST /api/v1/approvals/:approvalId/reject",
+  ]),
+  screen("patios.yardDetail", "/patios/patios/:yardId", ["yard:read"], [
+    "GET /api/v1/yards/:yardId",
+    "PATCH /api/v1/yards/:yardId",
+    "GET /api/v1/yards/:yardId/occupancy",
+  ]),
+  screen("patios.processDetail", "/patios/processos/:processId", ["impound:read"], [
+    "GET /api/v1/impound-processes/:processId",
+    "GET /api/v1/impound-processes/:processId/events",
+    "GET /api/v1/impound-processes/:processId/verify",
+  ]),
+  screen("fleet.statementDetail", "/fleet/statement/:operatorProfileId", ["professional_statements:read"]),
+  screen("inventory.itemDetail", "/inventory/:id", ["inventory_items:read"], [
+    "GET /api/v1/inventory-items/:itemId",
+    "PATCH /api/v1/inventory-items/:itemId",
+  ]),
+  screen("tenant.userLogs", "/controle/usuarios/logs", ["audit:read", "audit.read"]),
+  screen("operations.fieldOperatorsWeb", "/field-operators", ["field_dispatch:read"]),
+  screen("operations.dispatchConsole", "/dispatch/console", ["field_dispatch:read"]),
+  screen("tenant.checklistEditor", "/administrator/checklists/:checklistId", ["tenant_checklists:read"]),
+  screen("operations.workOrderCreate", "/work-orders/new", ["work_orders:create"], [
+    "POST /api/v1/work-orders",
+  ]),
+  screen("operations.workOrderDetail", "/work-orders/:workOrderId", ["work_orders:read"], [
+    "GET /api/v1/work-orders/:workOrderId",
+    "PATCH /api/v1/work-orders/:workOrderId",
+    "PATCH /api/v1/work-orders/:workOrderId/status",
+    "POST /api/v1/work-orders/:workOrderId/assign",
+  ]),
+];
+
+export const SCREEN_ACCESS_CATALOG: readonly ScreenAccessEntry[] = [
+  ...NAVIGATION_SCREENS,
+  ...ROUTE_ONLY_SCREENS,
+];
+
+export const SCREEN_PERMISSION_KEYS = SCREEN_ACCESS_CATALOG.map((screen) => screen.permission);
+export const TENANT_SCREEN_PERMISSION_KEYS = SCREEN_ACCESS_CATALOG
+  .filter((screen) => !screen.id.startsWith("platform."))
+  .map((screen) => screen.permission);
+
+export function screensForOperation(method: string, fullPath: string): readonly ScreenAccessEntry[] {
+  const operation = `${method.trim().toUpperCase()} ${normalizePath(fullPath)}`;
+  return SCREEN_ACCESS_CATALOG.filter((screen) =>
+    screen.relatedEndpoints.some((endpoint) => operationMatches(endpoint, operation)),
+  );
+}
+
+export function screenMatchesPath(screen: ScreenAccessEntry, path: string): boolean {
+  const patternSegments = normalizePath(screen.path).split("/").filter(Boolean);
+  const pathSegments = normalizePath(path).split("/").filter(Boolean);
+  return patternSegments.length === pathSegments.length && patternSegments.every(
+    (segment, index) => segment.startsWith(":") || segment === pathSegments[index],
+  );
+}
+
+function flattenNavigation(items: readonly NavigationItem[]): NavigationItem[] {
+  return items.flatMap((item) => [item, ...flattenNavigation(item.children ?? [])]);
+}
+
+function screen(
+  id: string,
+  path: string,
+  actionPermissions: readonly string[],
+  relatedEndpoints: readonly string[] = [],
+): ScreenAccessEntry {
+  return {
+    id,
+    path,
+    permission: `screen:${id}`,
+    actionPermissions,
+    relatedEndpoints,
+  };
+}
+
+function operationMatches(pattern: string, operation: string): boolean {
+  const [patternMethod, patternPath = ""] = pattern.split(" ", 2);
+  const [operationMethod, operationPath = ""] = operation.split(" ", 2);
+  if (patternMethod !== operationMethod) return false;
+  const patternSegments = normalizePath(patternPath).split("/").filter(Boolean);
+  const operationSegments = normalizePath(operationPath).split("/").filter(Boolean);
+  return patternSegments.length === operationSegments.length && patternSegments.every(
+    (segment, index) => segment.startsWith(":") || segment === operationSegments[index],
+  );
+}
+
+function normalizePath(path: string): string {
+  const normalized = path.toLowerCase().replace(/\?.*$/, "").replace(/\/+$/, "");
+  return normalized || "/";
+}

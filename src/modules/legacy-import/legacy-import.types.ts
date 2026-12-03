@@ -1,0 +1,175 @@
+import type { HistoricalRecord, LegacyImportBatch, LegacyRecordMap } from "@prisma/client";
+
+import type { PersistLegacyDictionaryEntry } from "./dictionaries/index.js";
+import type { LegacyImportIssueDraft } from "./legacy-import-issues.types.js";
+
+export const LEGACY_IMPORT_SCOPES = [
+  "organization",
+  "people",
+  "yard",
+  "billing",
+  "finance",
+  "fiscal",
+  "inspection",
+  "media",
+  "archive",
+] as const;
+export type LegacyImportScope = (typeof LEGACY_IMPORT_SCOPES)[number];
+
+export const LEGACY_IMPORT_STATES = ["planned", "running", "paused", "done", "failed", "rolled_back"] as const;
+export type LegacyImportState = (typeof LEGACY_IMPORT_STATES)[number];
+
+export const LEGACY_MAP_RELATIONS = ["1:1", "1:N"] as const;
+export type LegacyMapRelation = (typeof LEGACY_MAP_RELATIONS)[number];
+
+export type LegacyImportBatchIdentity = {
+  readonly sourceSnapshot: string;
+  readonly extractorVersion: string;
+  readonly transformerVersion: string;
+  readonly dictionaryVersion: string;
+  readonly scope: LegacyImportScope;
+};
+
+export type CreateLegacyImportBatchInput = LegacyImportBatchIdentity & {
+  readonly operatorId?: string | null;
+  readonly actorUserId?: string | null;
+  /** Versão aprovada do de-para empresa antiga → filial (D-M02-7). */
+  readonly sourceOrganizationMapVersion?: string | null;
+};
+
+export type LegacyImportCounters = {
+  readonly rowsRead: bigint;
+  readonly rowsWritten: bigint;
+  readonly rowsHeld: bigint;
+  readonly rowsSkippedStructureOnly: bigint;
+};
+
+export type ResumeLegacyImportBatchInput = LegacyImportBatchIdentity & {
+  readonly checkpoint: Readonly<Record<string, unknown>>;
+  readonly counters: LegacyImportCounters;
+  readonly state: Extract<LegacyImportState, "running" | "paused" | "done" | "failed">;
+  readonly actorUserId?: string | null;
+  readonly finishedAt?: Date | null;
+};
+
+export type PutLegacyRecordMapInput = {
+  readonly sourceSystem: string;
+  readonly sourceTable: string;
+  /** Preservada exatamente como recebida; a busca usa a coluna auxiliar normalizada, nunca a identidade. */
+  readonly sourceKey: string;
+  readonly targetModel: string;
+  readonly targetId: string;
+  readonly relationType: LegacyMapRelation;
+  readonly importBatchId: string;
+  readonly actorUserId?: string | null;
+};
+
+export type LegacyHistoricalRecordInput = {
+  readonly sourceSystem: string;
+  readonly sourceTable: string;
+  readonly sourceKey: string;
+  readonly recordClass: "historical" | "structure_only" | "test";
+  /**
+   * `historical`: período encerrado no sistema antigo. `undetermined`: a data de negócio é impossível
+   * (D-M14-03): fica nula, o original segue no payload e a linha conta como pendência (`rows_held`).
+   */
+  readonly periodState: "historical" | "open" | "closed" | "undetermined";
+  /** Filial dentro da organização do lote (D-M02-7); o banco exige que pertença à mesma organização. */
+  readonly branchId?: string | null;
+  readonly businessDate: Date | null;
+  readonly payload: Readonly<Record<string, unknown>>;
+  readonly payloadSchemaVersion: string;
+  readonly integritySha256: string;
+  readonly attachments: readonly {
+    readonly sourceColumn: string;
+    readonly kind: "legacy_base64";
+    readonly status: "pending_ingestion";
+  }[];
+  /**
+   * Destino `record_map` do censo: cada valor de coluna de correspondência vira uma linha de
+   * `LegacyRecordMap` (origem `<tabela>.<coluna>` + valor exato) apontando para o `HistoricalRecord`.
+   */
+  readonly recordMaps: readonly LegacyHistoricalRecordMapInput[];
+};
+
+export type LegacyHistoricalRecordMapInput = {
+  readonly sourceTable: string;
+  readonly sourceKey: string;
+  readonly relationType: LegacyMapRelation;
+};
+
+export const LEGACY_HISTORICAL_RECORD_TARGET_MODEL = "HistoricalRecord";
+
+export type CommitLegacyImportTableInput = LegacyImportBatchIdentity & {
+  readonly batchId: string;
+  readonly table: string;
+  readonly nextTableIndex: number;
+  readonly records: readonly LegacyHistoricalRecordInput[];
+  readonly issues: readonly LegacyImportIssueDraft[];
+  readonly counters: LegacyImportCounters;
+  readonly actorUserId?: string | null;
+};
+
+export type ProjectLegacyDepartmentTeamsInput = {
+  readonly sourceSystem: string;
+  readonly importBatchId: string;
+  readonly actorUserId?: string | null;
+  readonly departmentRows: readonly Readonly<Record<string, unknown>>[];
+  readonly userRows: readonly Readonly<Record<string, unknown>>[];
+};
+
+export type ProjectLegacyBranchesInput = {
+  readonly sourceSystem: string;
+  readonly importBatchId: string;
+  readonly actorUserId?: string | null;
+  readonly sectorRows: readonly Readonly<Record<string, unknown>>[];
+  readonly uopRows: readonly Readonly<Record<string, unknown>>[];
+};
+
+export interface LegacyImportRepository {
+  createBatch(tenantId: string, input: CreateLegacyImportBatchInput): Promise<LegacyImportBatch>;
+  findBatch(tenantId: string, batchId: string): Promise<LegacyImportBatch | null>;
+  resumeBatch(tenantId: string, batchId: string, input: ResumeLegacyImportBatchInput): Promise<LegacyImportBatch>;
+  putRecordMap(tenantId: string, input: PutLegacyRecordMapInput): Promise<LegacyRecordMap>;
+  persistDictionaryEntry(
+    tenantId: string,
+    importBatchId: string,
+    input: PersistLegacyDictionaryEntry,
+  ): Promise<void>;
+  listRecordMapsBySource(
+    tenantId: string,
+    sourceSystem: string,
+    sourceTable: string,
+    sourceKey: string,
+  ): Promise<readonly LegacyRecordMap[]>;
+  countOpenBlockingIssues(tenantId: string, batchId: string): Promise<number>;
+  commitTable(
+    tenantId: string,
+    input: CommitLegacyImportTableInput,
+  ): Promise<{ readonly batch: LegacyImportBatch; readonly records: readonly HistoricalRecord[] }>;
+  /** Projeção vertical opcional; o repositório Prisma a implementa no caminho real. */
+  projectDepartmentTeams?(tenantId: string, input: ProjectLegacyDepartmentTeamsInput): Promise<void>;
+  /** Projeta setor/UOP em Branch; dependências sem de-para permanecem no acervo/área de espera. */
+  projectBranches?(tenantId: string, input: ProjectLegacyBranchesInput): Promise<void>;
+  /** Devolve, dentre `branchIds`, só os que são filiais da organização `tenantId` (RLS + filtro explícito). */
+  listTenantBranchIds(tenantId: string, branchIds: readonly string[]): Promise<readonly string[]>;
+  listRecordMapsByNormalizedSource(
+    tenantId: string,
+    sourceSystem: string,
+    sourceTable: string,
+    searchKey: string,
+  ): Promise<readonly LegacyRecordMap[]>;
+}
+export class LegacyImportError extends Error {
+  constructor(
+    readonly code:
+      | "invalid_legacy_import_input"
+      | "legacy_import_batch_not_found"
+      | "legacy_import_checkpoint_identity_mismatch"
+      | "legacy_import_decision_required",
+    readonly reason: string,
+  ) {
+    super(`${code}: ${reason}`);
+    this.name = "LegacyImportError";
+  }
+}

@@ -1,0 +1,12 @@
+{
+  "schemaVersion": 1,
+  "id": "B-LEG-M14-12-legacy-retention-orders",
+  "reason": "Inclui no rateio de uso a tabela tenant-scoped com FORCE RLS criada pelo B-LEG-M14-12.",
+  "decisionRef": "prisma/migrations/20261202230000_add_legacy_retention/migration.sql",
+  "operations": [
+    {
+      "kind": "include",
+      "table": "legacy_retention_orders"
+    }
+  ]
+}
