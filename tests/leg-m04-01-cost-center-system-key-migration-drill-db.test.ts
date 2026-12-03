@@ -79,6 +79,7 @@ if (!connectionString) {
   test(`${MIGRATION}: provisionamento idempotente, colisão (.2/.3), proteção e isolamento por organização`, async () => {
     const db = await getPrisma();
     const svc = await getService();
+    const systemUserId = randomUUID();
 
     const slugA = `leg-m0401-cc-a-${randomUUID().replaceAll("-", "").slice(0, 8)}`;
     const slugB = `leg-m0401-cc-b-${randomUUID().replaceAll("-", "").slice(0, 8)}`;
@@ -89,10 +90,10 @@ if (!connectionString) {
     const [a, b, c] = [tenants[0]!.id, tenants[1]!.id, tenants[2]!.id];
 
     // organização nova: um único padrão, mesmo ID ao repetir
-    const first = await svc.provisionDefaultCostCenter(a, "system");
+    const first = await svc.provisionDefaultCostCenter(a, systemUserId);
     assert.equal(first.name, DEFAULT_COST_CENTER_NAME);
     assert.equal(first.systemKey, DEFAULT_COST_CENTER_SYSTEM_KEY);
-    const again = await svc.provisionDefaultCostCenter(a, "system");
+    const again = await svc.provisionDefaultCostCenter(a, systemUserId);
     assert.equal(again.id, first.id);
     const listA = await svc.listCostCenters(actor(a), {});
     assert.equal(listA.total, 1);
@@ -107,7 +108,7 @@ if (!connectionString) {
 
     // colisão simples: "Administrativo" comum fica intacto + padrão ".2"
     const commonB = await svc.createCostCenter(actor(b), { name: "Administrativo" });
-    const defB = await svc.provisionDefaultCostCenter(b, "system");
+    const defB = await svc.provisionDefaultCostCenter(b, systemUserId);
     assert.equal(defB.name, "Administrativo.2");
     assert.equal(defB.systemKey, DEFAULT_COST_CENTER_SYSTEM_KEY);
     assert.notEqual(defB.id, commonB.id);
@@ -118,7 +119,7 @@ if (!connectionString) {
     // colisão dupla: "Administrativo" e "Administrativo.2" comuns → padrão ".3"; comuns intactos
     const commonC1 = await svc.createCostCenter(actor(c), { name: "Administrativo" });
     const commonC2 = await svc.createCostCenter(actor(c), { name: "Administrativo.2" });
-    const defC = await svc.provisionDefaultCostCenter(c, "system");
+    const defC = await svc.provisionDefaultCostCenter(c, systemUserId);
     assert.equal(defC.name, "Administrativo.3");
     assert.equal((await svc.getCostCenter(actor(c), commonC1.id)).systemKey, undefined);
     assert.equal((await svc.getCostCenter(actor(c), commonC2.id)).systemKey, undefined);
