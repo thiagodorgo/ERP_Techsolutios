@@ -19,7 +19,7 @@ import {
   type SettleResult,
 } from "./charge.types.js";
 import { assertSettlementBeforeAuctionList } from "./charge.settlement-cutoff.js";
-import { summarizeAccrual } from "./charge.accrual.js";
+import { computeDuePeriods, summarizeAccrual } from "./charge.accrual.js";
 import { centsToMoney, moneyToCents, toMoneyString } from "./charge.validators.js";
 
 export type StartRunInput = {
@@ -50,11 +50,8 @@ export interface ChargeRepository {
   // B-LEG-M01-03 (conserto SEG-7-12-01) — estorno de DAILYs sobre-acumuladas (ADJUSTMENT negativo append-only),
   // reusado pela reconciliação da correção da data de entrada. Idempotente por valor (dailyNetCents == 0 ⇒ skip).
   reverseDailyCharges(input: ReverseDailyChargesInput): Promise<number>;
-  // B-LEG-M01-03 (conserto A-01) — re-numera as DAILYs existentes (period_seq += delta) quando a entrada é
-  // corrigida para MAIS CEDO: as diárias do passado antigo viram a cauda do novo horizonte. delta > 0 garante
-  // que o UPDATE nunca colide com o partial-unique (kind=DAILY) porque os alvos ficam acima do max atual.
-  shiftDailyPeriodSeqs(tenantId: string, processId: string, delta: number): Promise<number>;
-  // Acumula UMA diária faltante (motor): idempotente pelo period_seq sob lock do processo; +CustodyEvent CHARGE_ACCRUAL.
+  // Acumula UMA diária faltante (motor): idempotente pela COBERTURA do período devido sob lock do processo;
+  // +CustodyEvent CHARGE_ACCRUAL.
   accrueDailyCharge(input: AccrueDailyChargeInput): Promise<AccrueDailyChargeResult>;
   // Contexto de acumulação (impound_processes + jurisdiction_profiles + yards.timezone). undefined = processo inexistente.
   loadAccrualContext(tenantId: string, processId: string): Promise<AccrualContext | undefined>;
@@ -115,6 +112,23 @@ export function dailyNetCents(dailyChargeId: string, lines: readonly ProcessChar
     else if (line.kind === "ADJUSTMENT" && line.adjustmentOfChargeId === dailyChargeId) cents += moneyToCents(line.totalAmount);
   }
   return cents;
+}
+
+// A-01 — COBERTURA do horizonte por refDate: quantas ocorrências daquela data já estão cobertas por uma DAILY de
+// LÍQUIDO POSITIVO. DAILY zerada por estorno NÃO cobre (o período volta a ser devido); líquido NEGATIVO é estado
+// financeiro impossível e falha fechado (não vira cobertura). O period_seq histórico NÃO entra nesta conta.
+export function dailyCoverageByRefDate(lines: readonly ProcessCharge[]): Map<string, number> {
+  const coverage = new Map<string, number>();
+  for (const line of lines) {
+    if (line.kind !== "DAILY" || line.refDate === undefined) continue;
+    const netCents = dailyNetCents(line.id, lines);
+    if (netCents < 0) {
+      throw new ChargeError(409, "CHARGE_CONFLICT", "daily_net_negative", "A daily charge has a negative net amount.");
+    }
+    if (netCents === 0) continue;
+    coverage.set(line.refDate, (coverage.get(line.refDate) ?? 0) + 1);
+  }
+  return coverage;
 }
 
 type StoredProfile = {
@@ -283,49 +297,23 @@ export class InMemoryChargeRepository implements ChargeRepository {
     return reversed;
   }
 
-  async shiftDailyPeriodSeqs(tenantId: string, processId: string, delta: number): Promise<number> {
-    let shifted = 0;
-    for (let index = 0; index < this.charges.length; index += 1) {
-      const charge = this.charges[index];
-      if (charge.tenantId !== tenantId || charge.processId !== processId || charge.kind !== "DAILY" || charge.periodSeq === undefined) continue;
-      this.charges[index] = { ...charge, periodSeq: charge.periodSeq + delta };
-      shifted += 1;
-    }
-    return shifted;
-  }
-
   async accrueDailyCharge(input: AccrueDailyChargeInput): Promise<AccrueDailyChargeResult> {
     const process = await this.impound.findProcessById(input.tenantId, input.processId);
     if (!process) {
       throw new ChargeError(404, "CHARGE_PROCESS_NOT_FOUND", "process_not_found", "Custody process was not found.");
     }
-    // Idempotência pelo period_seq (espelha o partial-unique WHERE kind='DAILY') — 2ª acumulação = no-op.
-    const exists = this.charges.some(
-      (c) => c.tenantId === input.tenantId && c.processId === input.processId && c.kind === "DAILY" && c.periodSeq === input.periodSeq,
-    );
-    if (exists) return { created: false };
-    const memoryCtx = await this.loadAccrualContext(input.tenantId, input.processId);
-    if (memoryCtx?.enteredAt) {
-      const memoryAsOf = memoryCtx.frozenAt ? new Date(Math.min(input.occurredAt.getTime(), memoryCtx.frozenAt.getTime())) : input.occurredAt;
-      const memoryDueCount = summarizeAccrual({
-        t0: memoryCtx.enteredAt,
-        asOf: memoryAsOf,
-        timezone: memoryCtx.timezone,
-        model: memoryCtx.model,
-        cap: memoryCtx.cap,
-        suspensions: memoryCtx.suspensions,
-      }).nAccrue;
-      if (input.periodSeq > memoryDueCount) {
-        throw new ChargeError(409, "CHARGE_CONFLICT", "daily_not_due_under_lock", "The daily charge is not due under the process lock (auction period open).");
-      }
-    }
+    const periodSeq =
+      input.duePeriodSeq === undefined
+        ? await this.legacyDailyPeriodSeq(input.tenantId, input.processId, input.periodSeq, input.occurredAt)
+        : await this.dueDailyPeriodSeq(input.tenantId, input.processId, input.duePeriodSeq, input.refDate, input.refDateOccurrence, input.occurredAt);
+    if (periodSeq === undefined) return { created: false };
     const now = new Date();
     const charge: ProcessCharge = {
       id: randomUUID(),
       tenantId: input.tenantId,
       processId: input.processId,
       kind: "DAILY",
-      periodSeq: input.periodSeq,
+      periodSeq,
       refDate: input.refDate,
       quantity: "1.00",
       unitAmount: input.unitAmount,
@@ -344,6 +332,65 @@ export class InMemoryChargeRepository implements ChargeRepository {
       event: { type: "CHARGE_ACCRUAL", payload: buildChargeEventPayload(charge), occurredAt: input.occurredAt, actorId: input.actorId },
     });
     return { created: true, charge };
+  }
+
+  // Via histórica (chamada direta ao repo): idempotência pelo period_seq, que espelha o partial-unique WHERE
+  // kind='DAILY'. undefined ⇒ já acumulada (no-op).
+  private async legacyDailyPeriodSeq(tenantId: string, processId: string, periodSeq: number, occurredAt: Date): Promise<number | undefined> {
+    const exists = this.charges.some(
+      (c) => c.tenantId === tenantId && c.processId === processId && c.kind === "DAILY" && c.periodSeq === periodSeq,
+    );
+    if (exists) return undefined;
+    const memoryCtx = await this.loadAccrualContext(tenantId, processId);
+    if (memoryCtx?.enteredAt) {
+      const memoryAsOf = memoryCtx.frozenAt ? new Date(Math.min(occurredAt.getTime(), memoryCtx.frozenAt.getTime())) : occurredAt;
+      const memoryDueCount = summarizeAccrual({
+        t0: memoryCtx.enteredAt,
+        asOf: memoryAsOf,
+        timezone: memoryCtx.timezone,
+        model: memoryCtx.model,
+        cap: memoryCtx.cap,
+        suspensions: memoryCtx.suspensions,
+      }).nAccrue;
+      if (periodSeq > memoryDueCount) {
+        throw new ChargeError(409, "CHARGE_CONFLICT", "daily_not_due_under_lock", "The daily charge is not due under the process lock (auction period open).");
+      }
+    }
+    return periodSeq;
+  }
+
+  // A-01 — autoridade da idempotência: sob a trava do processo, reconfirma que o período é DEVIDO no horizonte
+  // vigente e que a ocorrência ainda não tem cobertura líquida. Devolve o próximo period_seq FÍSICO (max+1) ou
+  // undefined quando a ocorrência já está coberta.
+  private async dueDailyPeriodSeq(
+    tenantId: string,
+    processId: string,
+    duePeriodSeq: number,
+    refDate: string,
+    refDateOccurrence: number,
+    occurredAt: Date,
+  ): Promise<number | undefined> {
+    const memoryCtx = await this.loadAccrualContext(tenantId, processId);
+    if (!memoryCtx?.enteredAt) {
+      throw new ChargeError(409, "CHARGE_CONFLICT", "daily_not_due_under_lock", "The daily charge is not due under the process lock (auction period open).");
+    }
+    const memoryAsOf = memoryCtx.frozenAt ? new Date(Math.min(occurredAt.getTime(), memoryCtx.frozenAt.getTime())) : occurredAt;
+    const periods = computeDuePeriods({
+      t0: memoryCtx.enteredAt,
+      asOf: memoryAsOf,
+      timezone: memoryCtx.timezone,
+      model: memoryCtx.model,
+      cap: memoryCtx.cap,
+      suspensions: memoryCtx.suspensions,
+    });
+    const due = periods[duePeriodSeq - 1];
+    const occurrenceUnderLock = periods.slice(0, duePeriodSeq).filter((period) => period.refDate === refDate).length;
+    if (!due || due.refDate !== refDate || occurrenceUnderLock !== refDateOccurrence) {
+      throw new ChargeError(409, "CHARGE_CONFLICT", "daily_not_due_under_lock", "The daily charge is not due under the process lock (auction period open).");
+    }
+    const lines = await this.listCharges({ tenantId, processId });
+    if ((dailyCoverageByRefDate(lines).get(refDate) ?? 0) >= refDateOccurrence) return undefined;
+    return (await this.maxDailyPeriodSeq(tenantId, processId)) + 1;
   }
 
   async loadAccrualContext(tenantId: string, processId: string): Promise<AccrualContext | undefined> {
