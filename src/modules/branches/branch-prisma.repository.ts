@@ -27,6 +27,23 @@ export class PrismaBranchRepository implements BranchRepository {
           code: input.code,
           kind: input.kind,
           status: input.status,
+          trade_name: input.tradeName ?? null,
+          state_registration: input.stateRegistration ?? null,
+          phone: input.phone ?? null,
+          postal_code: input.postalCode ?? null,
+          street: input.street ?? null,
+          number: input.number ?? null,
+          complement: input.complement ?? null,
+          district: input.district ?? null,
+          city: input.city ?? null,
+          city_ibge: input.cityIbge ?? null,
+          state: input.state ?? null,
+          contact_name: input.contactName ?? null,
+          contact_email: input.contactEmail ?? null,
+          contact_phone: input.contactPhone ?? null,
+          accountant_name: input.accountantName ?? null,
+          accountant_email: input.accountantEmail ?? null,
+          accountant_phone: input.accountantPhone ?? null,
         },
       });
       return mapBranchRecord(branch);
@@ -63,6 +80,23 @@ export class PrismaBranchRepository implements BranchRepository {
           parent_branch_id: input.parentBranchId,
           yard_id: input.yardId,
           status: input.status,
+          trade_name: input.tradeName,
+          state_registration: input.stateRegistration,
+          phone: input.phone,
+          postal_code: input.postalCode,
+          street: input.street,
+          number: input.number,
+          complement: input.complement,
+          district: input.district,
+          city: input.city,
+          city_ibge: input.cityIbge,
+          state: input.state,
+          contact_name: input.contactName,
+          contact_email: input.contactEmail,
+          contact_phone: input.contactPhone,
+          accountant_name: input.accountantName,
+          accountant_email: input.accountantEmail,
+          accountant_phone: input.accountantPhone,
         }),
       });
       return updated[0] ? mapBranchRecord(updated[0]) : undefined;
@@ -139,6 +173,23 @@ function mapBranchRecord(record: {
   readonly code: string;
   readonly kind: string;
   readonly status: string;
+  readonly trade_name: string | null;
+  readonly state_registration: string | null;
+  readonly phone: string | null;
+  readonly postal_code: string | null;
+  readonly street: string | null;
+  readonly number: string | null;
+  readonly complement: string | null;
+  readonly district: string | null;
+  readonly city: string | null;
+  readonly city_ibge: string | null;
+  readonly state: string | null;
+  readonly contact_name: string | null;
+  readonly contact_email: string | null;
+  readonly contact_phone: string | null;
+  readonly accountant_name: string | null;
+  readonly accountant_email: string | null;
+  readonly accountant_phone: string | null;
   readonly created_at: Date;
   readonly updated_at: Date;
 }): Branch {
@@ -151,6 +202,23 @@ function mapBranchRecord(record: {
     code: record.code,
     kind: record.kind as Branch["kind"],
     status: record.status,
+    tradeName: record.trade_name,
+    stateRegistration: record.state_registration,
+    phone: record.phone,
+    postalCode: record.postal_code,
+    street: record.street,
+    number: record.number,
+    complement: record.complement,
+    district: record.district,
+    city: record.city,
+    cityIbge: record.city_ibge,
+    state: record.state,
+    contactName: record.contact_name,
+    contactEmail: record.contact_email,
+    contactPhone: record.contact_phone,
+    accountantName: record.accountant_name,
+    accountantEmail: record.accountant_email,
+    accountantPhone: record.accountant_phone,
     createdAt: record.created_at,
     updatedAt: record.updated_at,
   };
