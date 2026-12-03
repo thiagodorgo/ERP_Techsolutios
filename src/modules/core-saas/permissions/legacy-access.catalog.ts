@@ -100,6 +100,8 @@ export const LEGACY_ACCESS_PERMISSION_KEYS = [
   "fiscal_documents:read",
   "fiscal_documents:issue",
   "fiscal_documents:cancel",
+  "faq:read",
+  "faq:manage",
   "help_articles:read",
   "help_articles:manage",
   "charging:project",
@@ -119,6 +121,8 @@ export const LEGACY_ACCESS_PERMISSION_KEYS = [
   "reports:yard_in_out",
   "reports:yard_removals",
   "reports:yard_stock",
+  "screen:ajuda:duvidas",
+  "screen:ajuda:manuais",
   "screen:billing_catalog",
   "screen:financial_receipt_detail",
   "screen:impound_charges",
@@ -179,6 +183,7 @@ type FixedProfile = {
 
 const COMMON_READ = [
   "dashboard:read",
+  "faq:read",
   "help_articles:read",
   "impound:read",
   "legacy_archive:read",
@@ -186,6 +191,8 @@ const COMMON_READ = [
   "notifications:update",
   "reports:yard_in_out",
   "reports:yard_removals",
+  "screen:ajuda:duvidas",
+  "screen:ajuda:manuais",
 ] as const;
 
 const YARD_WORK = [
@@ -223,6 +230,7 @@ const UNIT_MANAGEMENT = [
   "financial_accounts:create",
   "financial_accounts:update",
   "fiscal_documents:issue",
+  "faq:manage",
   "help_articles:manage",
   "impound:correct_entry_date",
   "impound:notify",
@@ -373,6 +381,7 @@ export const LEGACY_FIXED_ACCESS_PROFILES = [
     kind: "principal",
     permissions: [
       "dashboard:read",
+      "faq:read",
       "help_articles:read",
       "notifications:read",
       "notifications:update",
@@ -399,6 +408,8 @@ export const LEGACY_FIXED_ACCESS_PROFILES = [
       "reports:billing",
       "reports:billing_monthly",
       "reports:receipts",
+      "screen:ajuda:duvidas",
+      "screen:ajuda:manuais",
     ],
   },
   {
