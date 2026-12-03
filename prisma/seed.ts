@@ -16,6 +16,7 @@ import {
 import { withTenantRls } from "../src/database/rls.js";
 import { assertSeedAllowed } from "./seed-guard.js";
 import { SUBSCRIPTION_PLAN_SEEDS } from "../src/modules/subscription-billing/plans/plan-catalog.js";
+import { YARD_CHECKLIST_TEMPLATE_DEFINITIONS } from "../src/modules/checklists/yard-checklist.catalog.js";
 
 // P-SAN-SEED-GUARD (Ω-INFRA-3): aborta se NODE_ENV=production sem opt-in explícito (seed é demo).
 assertSeedAllowed();
@@ -420,6 +421,98 @@ async function main(): Promise<void> {
         status: "active",
       },
     });
+
+    // B-LEG-M02-01 — quatro modelos versionados do pátio. Cada componente conserva tabela+coluna de origem;
+    // os dois sentidos apontam para o mesmo schema e viram execuções distintas pela fase da run.
+    for (const definition of YARD_CHECKLIST_TEMPLATE_DEFINITIONS) {
+      const existingTemplate = await tx.checklistTemplate.findFirst({
+        where: { tenant_id: tenant.id, name: definition.name, deleted_at: null },
+        select: { id: true },
+      });
+      const template = existingTemplate
+        ? await tx.checklistTemplate.update({
+            where: { id: existingTemplate.id },
+            data: {
+              description: "Modelo padrão versionado da vistoria de entrada e saída do pátio.",
+              type: "custom",
+              status: "published",
+              schema: { kind: "yard_inspection", vehicleInspectionType: definition.vehicleInspectionType },
+              updated_by: admin.id,
+              published_at: new Date(),
+            },
+          })
+        : await tx.checklistTemplate.create({
+            data: {
+              tenant_id: tenant.id,
+              name: definition.name,
+              description: "Modelo padrão versionado da vistoria de entrada e saída do pátio.",
+              type: "custom",
+              status: "published",
+              version: 1,
+              schema: { kind: "yard_inspection", vehicleInspectionType: definition.vehicleInspectionType },
+              created_by: admin.id,
+              updated_by: admin.id,
+              published_at: new Date(),
+            },
+          });
+
+      for (const [orderIndex, component] of definition.components.entries()) {
+        await tx.checklistTemplateComponent.upsert({
+          where: {
+            tenant_id_template_id_component_key: {
+              tenant_id: tenant.id,
+              template_id: template.id,
+              component_key: component.key,
+            },
+          },
+          update: {
+            type: component.type,
+            label: component.label,
+            order_index: orderIndex,
+            config: { ...component.config, sourceTable: component.sourceTable, sourceColumn: component.sourceColumn },
+          },
+          create: {
+            tenant_id: tenant.id,
+            template_id: template.id,
+            component_key: component.key,
+            type: component.type,
+            label: component.label,
+            required: false,
+            order_index: orderIndex,
+            config: { ...component.config, sourceTable: component.sourceTable, sourceColumn: component.sourceColumn },
+            validation_rules: {},
+            visibility_rules: {},
+          },
+        });
+      }
+
+      for (const role of ["custody_yard", "custody_exit"] as const) {
+        const existingRule = await tx.checklistApplicabilityRule.findFirst({
+          where: {
+            tenant_id: tenant.id,
+            vehicle_inspection_type: definition.vehicleInspectionType,
+            role,
+            is_active: true,
+            deleted_at: null,
+          },
+          select: { id: true },
+        });
+        if (!existingRule) {
+          await tx.checklistApplicabilityRule.create({
+            data: {
+              tenant_id: tenant.id,
+              template_id: template.id,
+              vehicle_inspection_type: definition.vehicleInspectionType,
+              role,
+              is_active: true,
+              notes: "Modelo padrão da vistoria de pátio por tipo de veículo.",
+              created_by: admin.id,
+              updated_by: admin.id,
+            },
+          });
+        }
+      }
+    }
 
     const existingAdminAssignment = await tx.userRoleAssignment.findFirst({
       where: {

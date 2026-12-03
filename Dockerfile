@@ -16,6 +16,8 @@ COPY prisma ./prisma
 # O `migrate deploy` (runtime) usa a DATABASE_URL real injetada pelo ambiente.
 RUN DATABASE_URL="postgresql://build:build@localhost:5432/build?schema=public" npx prisma generate
 COPY tsconfig.json ./
+COPY scripts/build-metering-census.mjs ./scripts/build-metering-census.mjs
+COPY config/census/metering ./config/census/metering
 COPY src ./src
 RUN npm run build
 

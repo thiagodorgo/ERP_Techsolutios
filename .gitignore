@@ -50,6 +50,9 @@ postgres-subset.tap
 # de node_modules entre worktrees). Nenhum dos dois estava ignorado, entao um `git add -A` na raiz
 # tentaria versionar arvores inteiras dentro da propria arvore.
 .claude/worktrees/
+
+# B-INFRA-CENSOS — artefato determinístico produzido antes de generate/check/test/build.
+/src/modules/subscription-billing/metering/censored-tables.ts
 .tmp-demo/
 
 # Corpos de agente e skills: o ignore GLOBAL do usuario os esconde do `git status` (B-SAN3-00).

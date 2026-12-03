@@ -162,6 +162,12 @@
   "GET /api/v1/financial-entries/reconciliation-policy": {
     "classe": "NAO-ALCANCADA"
   },
+  "GET /api/v1/financial-institutions": {
+    "classe": "SEM-DADO-DE-OS"
+  },
+  "GET /api/v1/financial-institutions/:financialInstitutionId": {
+    "classe": "SEM-DADO-DE-OS"
+  },
   "GET /api/v1/financial-periods": {
     "classe": "NAO-ALCANCADA"
   },
@@ -228,6 +234,9 @@
   "GET /api/v1/impound-notifications/to-notify": {
     "classe": "SEM-DADO-DE-OS"
   },
+  "GET /api/v1/impound-presentations": {
+    "classe": "SEM-DADO-DE-OS"
+  },
   "GET /api/v1/impound-processes": {
     "classe": "SEM-DADO-DE-OS"
   },
@@ -241,10 +250,10 @@
     "classe": "SEM-DADO-DE-OS"
   },
   "GET /api/v1/impound-processes/:processId/charges": {
-    "classe": "SEM-DADO-DE-OS"
+    "classe": "NAO-ALCANCADA"
   },
   "GET /api/v1/impound-processes/:processId/charges/statement": {
-    "classe": "SEM-DADO-DE-OS"
+    "classe": "NAO-ALCANCADA"
   },
   "GET /api/v1/impound-processes/:processId/checklist-runs": {
     "classe": "SEM-DADO-DE-OS"
@@ -277,10 +286,10 @@
     "classe": "SEM-DADO-DE-OS"
   },
   "GET /api/v1/impound-processes/:processId/online-payment": {
-    "classe": "SEM-DADO-DE-OS"
+    "classe": "NAO-ALCANCADA"
   },
   "GET /api/v1/impound-processes/:processId/online-payments": {
-    "classe": "SEM-DADO-DE-OS"
+    "classe": "NAO-ALCANCADA"
   },
   "GET /api/v1/impound-processes/:processId/qr-label": {
     "classe": "SEM-DADO-DE-OS"
@@ -587,10 +596,10 @@
     "classe": "NAO-ALCANCADA"
   },
   "GET /api/v1/service-catalog": {
-    "classe": "SEM-DADO-DE-OS"
+    "classe": "NAO-ALCANCADA"
   },
   "GET /api/v1/service-catalog/:serviceId": {
-    "classe": "SEM-DADO-DE-OS"
+    "classe": "NAO-ALCANCADA"
   },
   "GET /api/v1/service-quotes": {
     "classe": "SEM-DADO-DE-OS",
@@ -629,10 +638,10 @@
     "classe": "SEM-DADO-DE-OS"
   },
   "GET /api/v1/tariffs": {
-    "classe": "SEM-DADO-DE-OS"
+    "classe": "NAO-ALCANCADA"
   },
   "GET /api/v1/tariffs/:tariffId": {
-    "classe": "SEM-DADO-DE-OS"
+    "classe": "NAO-ALCANCADA"
   },
   "GET /api/v1/teams": {
     "classe": "SEM-DADO-DE-OS"

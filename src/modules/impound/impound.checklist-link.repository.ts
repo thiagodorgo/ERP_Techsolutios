@@ -1,14 +1,26 @@
 import { randomUUID } from "node:crypto";
 
 import type { ChecklistRunSummary, CreateChecklistLinkInput, ImpoundProcessChecklistLink } from "./impound.checklist-link.types.js";
+import type { YardChecklistRole, YardVehicleInspectionType } from "../checklists/yard-checklist.types.js";
+
+export type YardChecklistProcessContext = {
+  readonly vehicleInspectionType: YardVehicleInspectionType;
+};
 
 export interface ImpoundChecklistLinkRepository {
   processExists(tenantId: string, processId: string): Promise<boolean>;
+  getYardChecklistProcessContext(tenantId: string, processId: string): Promise<YardChecklistProcessContext | undefined>;
+  findYardChecklistTemplate(
+    tenantId: string,
+    vehicleInspectionType: YardVehicleInspectionType,
+    role: YardChecklistRole,
+  ): Promise<string | undefined>;
   findChecklistRun(tenantId: string, checklistRunId: string): Promise<ChecklistRunSummary | undefined>;
   // Idempotente: repetir o MESMO par (tenant, process, run) retorna o vínculo já existente em vez de duplicar
   // (a unique constraint (tenant_id, process_id, checklist_run_id) faz o mesmo papel no Postgres).
   createLink(input: CreateChecklistLinkInput): Promise<ImpoundProcessChecklistLink>;
   listChecklistRunsForProcess(tenantId: string, processId: string): Promise<readonly ChecklistRunSummary[]>;
+  rememberChecklistRun?(run: ChecklistRunSummary): void;
 
   reset?(): void;
 }
@@ -45,9 +57,26 @@ export class InMemoryImpoundChecklistLinkRepository implements ImpoundChecklistL
   private readonly processes = new Set<string>(); // `${tenantId}:${processId}`
   private readonly runs = new Map<string, ChecklistRunSummary>(); // key = `${tenantId}:${runId}`
   private readonly links: ImpoundProcessChecklistLink[] = [];
+  private readonly processContexts = new Map<string, YardChecklistProcessContext>();
+  private readonly yardTemplates = new Map<string, string>();
 
   async processExists(tenantId: string, processId: string): Promise<boolean> {
     return this.processes.has(`${tenantId}:${processId}`);
+  }
+
+  async getYardChecklistProcessContext(
+    tenantId: string,
+    processId: string,
+  ): Promise<YardChecklistProcessContext | undefined> {
+    return this.processContexts.get(`${tenantId}:${processId}`);
+  }
+
+  async findYardChecklistTemplate(
+    tenantId: string,
+    vehicleInspectionType: YardVehicleInspectionType,
+    role: YardChecklistRole,
+  ): Promise<string | undefined> {
+    return this.yardTemplates.get(`${tenantId}:${vehicleInspectionType}:${role}`);
   }
 
   async findChecklistRun(tenantId: string, checklistRunId: string): Promise<ChecklistRunSummary | undefined> {
@@ -117,13 +146,37 @@ export class InMemoryImpoundChecklistLinkRepository implements ImpoundChecklistL
     this.processes.add(`${tenantId}:${processId}`);
   }
 
+  registerYardProcessForTests(
+    tenantId: string,
+    processId: string,
+    vehicleInspectionType: YardVehicleInspectionType,
+  ): void {
+    this.registerProcessForTests(tenantId, processId);
+    this.processContexts.set(`${tenantId}:${processId}`, { vehicleInspectionType });
+  }
+
+  registerYardTemplateForTests(
+    tenantId: string,
+    vehicleInspectionType: YardVehicleInspectionType,
+    role: YardChecklistRole,
+    templateId: string,
+  ): void {
+    this.yardTemplates.set(`${tenantId}:${vehicleInspectionType}:${role}`, templateId);
+  }
+
   registerChecklistRunForTests(run: ChecklistRunSummary): void {
     this.runs.set(`${run.tenantId}:${run.id}`, run);
+  }
+
+  rememberChecklistRun(run: ChecklistRunSummary): void {
+    this.registerChecklistRunForTests(run);
   }
 
   reset(): void {
     this.processes.clear();
     this.runs.clear();
     this.links.length = 0;
+    this.processContexts.clear();
+    this.yardTemplates.clear();
   }
 }
