@@ -76,6 +76,7 @@ import { createCepRouter } from "./modules/registry/geo/index.js";
 import { createPoiRouter } from "./modules/pois/index.js";
 import { createOperatorProfileRouter } from "./modules/operator-profiles/index.js";
 import { createVehicleTypeRouter } from "./modules/vehicle-types/index.js";
+import { createFinancialClassificationRouter } from "./modules/registry/financial-classifications/index.js";
 import { createProfessionalStatementRouter } from "./modules/professional-statements/index.js";
 import { createTelemetryRouter } from "./modules/telemetry/index.js";
 import { createAttachmentsRouter } from "./modules/attachments/index.js";
@@ -284,6 +285,7 @@ export function createApp(service: ICoreSaasService, options: CreateAppOptions =
   app.use("/api/v1", attachAuthenticatedActor(), createCepRouter());
   app.use("/api/v1", attachAuthenticatedActor(), createPoiRouter());
   app.use("/api/v1", attachAuthenticatedActor(), createVehicleTypeRouter());
+  app.use("/api/v1", attachAuthenticatedActor(), createFinancialClassificationRouter());
   app.use("/api/v1", attachAuthenticatedActor(), createOperatorProfileRouter());
   app.use("/api/v1", attachAuthenticatedActor(), createProfessionalStatementRouter());
   // Ω4C PR-12 — console de Telemetria (Quilometragem/Rastreamento/Recusas/Acessos/Dispositivos). Router NOVO

@@ -586,7 +586,7 @@ test("[item 15 · l.43] modelos de checklist: finance, inventory, field_technici
   }
 });
 
-test("[item 15 · l.44] execuções: manager = {read, complete, reopen}; finance/inventory = só read; field_technician sem create; excedentes só os registrados", () => {
+test("[item 15 · l.44] execuções: manager = {read, complete, reopen}; finance/inventory = só read; create de pátio registrado; excedentes só os registrados", () => {
   const runs = (role: CanonRole) => [...CAT_REAL[role]].filter((p) => p.startsWith("checklist_runs:")).sort();
   assert.deepEqual(runs("manager"), ["checklist_runs:complete", "checklist_runs:read", "checklist_runs:reopen"]);
   for (const role of ["finance", "inventory"] as const) {
@@ -594,7 +594,8 @@ test("[item 15 · l.44] execuções: manager = {read, complete, reopen}; finance
     assert.deepEqual(chk, ["checklist_runs:read", "tenant_checklists:read"], `${role}: l.43/l.44 dão só leitura incondicional`);
   }
   assert.equal(CAT_REAL.field_technician.has("tenant_checklists:read"), true);
-  assert.equal(CAT_REAL.field_technician.has("checklist_runs:create"), false, "answer-assigned não cria run (D-CHK-DISPATCH-CREATE)");
+  assert.equal(CAT_REAL.field_technician.has("checklist_runs:create"), false, "C03 não abre criação genérica");
+  assert.equal(CAT_REAL.field_technician.has("impound:yard_checklist_create"), true, "C03 cria somente pela porta server-driven do pátio");
   assertJustificada(EXCEDENTES_REGISTRADOS, "EXCEDENTES_REGISTRADOS");
   const { foraDaAllowlist, mortas } = diffSets(REAL.excedentesChecklist, EXCEDENTES_REGISTRADOS);
   assert.deepEqual(foraDaAllowlist, [], "ação de checklist concedida que a célula da matriz não nomeia (item 15)");
@@ -606,13 +607,18 @@ test("[§4.4] DELIBERATE_REVOCATIONS: lista nomeada, cada item ausente do papel 
   const lista = DELIBERATE_REVOCATIONS ?? [];
   assert.deepEqual(
     lista.map((r) => `${r.role} → ${r.permission}`).sort(),
-    ["manager → checklist_runs:acknowledge", "manager → checklist_runs:update"],
+    [
+      "legacy_unit_authority_manager → charging:settle",
+      "manager → checklist_runs:acknowledge",
+      "manager → checklist_runs:update",
+    ],
   );
   const catalogo = new Set<string>(PERMISSION_CATALOG);
   for (const r of lista) {
     assert.equal(catalogo.has(r.permission), true, `${r.permission} não existe no catálogo — revogação órfã`);
-    assert.equal(CAT_REAL[r.role as CanonRole].has(r.permission), false, `${r.role} ainda tem ${r.permission} no catálogo`);
-    assert.match(r.decision, /B-SAN3-04a/, "cada revogação carrega a decisão que a nomeia");
+    const permissions = new Set<string>(ROLE_PERMISSIONS[r.role as keyof typeof ROLE_PERMISSIONS]);
+    assert.equal(permissions.has(r.permission), false, `${r.role} ainda tem ${r.permission} no catálogo`);
+    assert.match(r.decision, /B-(?:SAN3-04a|LEG-M03-01)/, "cada revogação carrega a decisão que a nomeia");
   }
 });
 

@@ -1,0 +1,6 @@
+{
+  "schemaVersion": 1,
+  "suite": "tests/san3-04a-menu-com-permissoes-do-banco-db.test.ts",
+  "destination": "backend",
+  "reason": "Roteamento histórico preservado: executada pela suíte completa do job backend; mudança de ambiente exige medição própria."
+}

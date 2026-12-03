@@ -14,6 +14,8 @@ export const PROCESS_COLUMN_OPTIONS: readonly ColumnOption[] = [
   { key: "brand", label: "Fabricante" },
   { key: "model", label: "Modelo" },
   { key: "color", label: "Cor" },
+  { key: "vehicleType", label: "Tipo" },
+  { key: "removalDocument", label: "Documento de remoção" },
   { key: "status", label: "Situação" },
   { key: "yard", label: "Pátio" },
   { key: "enteredAt", label: "Entrada" },
@@ -23,7 +25,7 @@ export const PROCESS_COLUMN_OPTIONS: readonly ColumnOption[] = [
   { key: "actions", label: "Ações", locked: true },
 ];
 
-export const PROCESS_DEFAULT_COLUMNS: readonly string[] = ["brand", "model", "color", "status", "yard", "enteredAt", "releasedAt", "entryCount", "authority"];
+export const PROCESS_DEFAULT_COLUMNS: readonly string[] = ["brand", "model", "color", "vehicleType", "removalDocument", "status", "yard", "enteredAt", "releasedAt", "entryCount", "authority"];
 
 // Coluna da grade → campo ordenável do servidor (allowlist IMPOUND_SORT_FIELDS do backend). Coluna fora daqui não ordena.
 export const PROCESS_SORT_FIELD_BY_COLUMN: Readonly<Record<string, ProcessSortField>> = {
@@ -40,6 +42,7 @@ export type ProcessListState = {
   readonly queue: ImpoundQueueFilter;
   readonly status: ProcessStatusFilter;
   readonly yardId: string;
+  readonly vehicleTypeId: string;
   readonly search: string;
   readonly authority: string;
   readonly periodStart: string;
@@ -54,6 +57,7 @@ export function buildProcessListFilters(state: ProcessListState): ProcessesFilte
   return {
     status: state.status,
     yardId: state.yardId,
+    vehicleTypeId: state.vehicleTypeId,
     plate: "",
     queue: state.queue,
     search: state.search,
