@@ -1102,6 +1102,15 @@ Erros saem no envelope de sempre `{ error: { code, reason, message } }`; os que 
   `invalid_cost_center_reference` / `invalid_financial_category_reference` (lista fechada, B-LEG-M12-08; o
   `category` texto livre continua aceito como fallback/snapshot).
 
+- **`GET /financial-accounts` (B-LEG-M04-01):** o filtro `search` acima de 160 caracteres → `400
+  FINANCIAL_ACCOUNT_FILTER_INVALID` `invalid_search`.
+- **`POST`/`PATCH` `/financial-titles` com cadastro rápido de pessoa (campo `party`, B-LEG-M04-01):** `party`
+  precisa ser um objeto com os campos do cadastro (senão `400 FINANCIAL_TITLE_INVALID` `invalid_party`);
+  `party` e `party_id` juntos → `400 FINANCIAL_TITLE_INVALID` `party_conflict`; `party_id` que não existe na
+  organização ou cujo tipo não casa com o declarado → `400 FINANCIAL_TITLE_INVALID` `invalid_party_reference`;
+  mais de um fornecedor com o mesmo documento no reuso determinístico → `409 FINANCIAL_TITLE_CONFLICT`
+  `ambiguous_party` (não funde; aguarda a mesclagem do módulo de pessoas).
+
 **Invariantes de mutação de título (`financial_title_mutation@2026-10-21.b-san3-20`, apenso a `@2026-08-20.b-o6r-02-f6`):**
 
 - `PATCH /financial-titles/:id` é CAS tenant-scoped. Se `amount < paidAmount`, retorna `422`
