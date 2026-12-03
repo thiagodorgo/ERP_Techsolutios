@@ -65,6 +65,7 @@ export class PriceTableService {
       // Ω5P PR-03 — eixos NULLABLE app-validados (ausente = NULL = curinga).
       scope: parseOptionalScope(body.scope),
       vehicleCategory: parseOptionalVehicleCategory(body.vehicle_category ?? body.vehicleCategory),
+      branchId: body.branch_id === undefined && body.branchId === undefined ? undefined : parseRequiredUuid(body.branch_id ?? body.branchId, "branchId"),
       // Nova tabela sempre nasce em rascunho (RN-CAD-008); publica-se depois via PATCH status.
       status: "draft",
       isActive: readOptionalBoolean(body.is_active ?? body.isActive) ?? true,
@@ -127,6 +128,8 @@ export class PriceTableService {
       body.scope !== undefined ||
       body.vehicle_category !== undefined ||
       body.vehicleCategory !== undefined ||
+      body.branch_id !== undefined ||
+      body.branchId !== undefined ||
       body.valid_from !== undefined ||
       body.validFrom !== undefined ||
       body.valid_to !== undefined ||
@@ -142,6 +145,7 @@ export class PriceTableService {
         priceTableId: current.id,
         scope: (nextScope ?? current.scope) ?? null,
         vehicleCategory: (nextVehicleCategory ?? current.vehicleCategory) ?? null,
+        branchId: body.branch_id !== undefined || body.branchId !== undefined ? parseRequiredUuid(body.branch_id ?? body.branchId, "branchId") : current.branchId ?? null,
         validFrom: (nextValidFrom ?? current.validFrom) ?? null,
         validTo: (nextValidTo ?? current.validTo) ?? null,
       });
@@ -168,6 +172,7 @@ export class PriceTableService {
       isActive: readOptionalBoolean(body.is_active ?? body.isActive),
       scope: nextScope,
       vehicleCategory: nextVehicleCategory,
+      branchId: body.branch_id === undefined && body.branchId === undefined ? undefined : parseRequiredUuid(body.branch_id ?? body.branchId, "branchId"),
       updatedBy: actor.userId,
     };
     const updated = await this.repository.update(input);
