@@ -12,7 +12,7 @@ import { InMemoryPresentationRepository } from "../src/modules/impound/impound.p
 import { PresentationService } from "../src/modules/impound/impound.presentation.service.js";
 import { ImpoundService } from "../src/modules/impound/impound.service.js";
 import { ImpoundError, type ImpoundActorContext, type ImpoundProcess } from "../src/modules/impound/impound.types.js";
-import { JPEG_BYTES, uploadFile } from "./helpers/upload-fixtures.js";
+import { JPEG_BYTES, PDF_BYTES, uploadFile } from "./helpers/upload-fixtures.js";
 
 function actor(tenantId = randomUUID()): ImpoundActorContext {
   return { tenantId, userId: randomUUID(), roles: ["manager"], permissions: ["impound:read", "impound:inspect"] };
@@ -79,4 +79,23 @@ test("foto de reparo recusa obrigação encerrada e associação de outra organi
     () => impound.listRepairPhotos(outsider, row.id, presentation.id),
     (error: unknown) => error instanceof ImpoundError && error.statusCode === 404,
   );
+});
+
+test("REPAIRS recusa PDF sem persistir foto", async () => {
+  const { impound, currentActor, row, presentation } = await setup();
+  assert.deepEqual(await impound.listRepairPhotos(currentActor, row.id, presentation.id), []);
+
+  await assert.rejects(
+    () => impound.addInspectionPhoto(currentActor, row.id, {
+      stage: "REPAIRS",
+      position: "PHOTO_01",
+      presentationId: presentation.id,
+      file: uploadFile(PDF_BYTES, "reparo.pdf", "application/pdf"),
+    }),
+    (error: unknown) => error instanceof ImpoundError
+      && error.statusCode === 415
+      && error.reason === "unsupported_media_type",
+  );
+
+  assert.deepEqual(await impound.listRepairPhotos(currentActor, row.id, presentation.id), []);
 });

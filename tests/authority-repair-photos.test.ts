@@ -13,9 +13,9 @@ import { InMemoryImpoundRepository } from "../src/modules/impound/impound.reposi
 import { InMemoryPresentationRepository } from "../src/modules/impound/impound.presentation.repository.js";
 import { PresentationService } from "../src/modules/impound/impound.presentation.service.js";
 import { ImpoundService } from "../src/modules/impound/impound.service.js";
-import type { ImpoundProcess } from "../src/modules/impound/impound.types.js";
+import { ImpoundError, type ImpoundProcess } from "../src/modules/impound/impound.types.js";
 import { AntiAbuse, AUTHORITY_ANTI_ABUSE_DEFAULTS, signAuthoritySession } from "../src/modules/portal-shared/index.js";
-import { JPEG_BYTES, uploadFile } from "./helpers/upload-fixtures.js";
+import { JPEG_BYTES, PDF_BYTES, uploadFile } from "./helpers/upload-fixtures.js";
 
 const sessionSecret = "authority-repair-photo-session-secret-32-bytes";
 const logSecret = "authority-repair-photo-log-secret-32-bytes";
@@ -93,6 +93,30 @@ test("autoridade só envia e lista fotos na reapresentação que originou", asyn
     authorization: `Bearer ${session}`, processId: process.id, presentationId: presentation.id,
     opaqueRef: "0".repeat(64), ip: "127.0.0.1",
   })).kind, "not_found");
+});
+
+test("autoridade recusa PDF de reparo sem criar referência pública", async () => {
+  const { service, process, presentation, session } = await setup();
+  const context = {
+    authorization: `Bearer ${session}`,
+    processId: process.id,
+    presentationId: presentation.id,
+    ip: "127.0.0.1",
+  };
+
+  await assert.rejects(
+    () => service.upload({
+      ...context,
+      upload: { position: "PHOTO_04", file: uploadFile(PDF_BYTES, "reparo.pdf", "application/pdf") },
+    }),
+    (error: unknown) => error instanceof ImpoundError
+      && error.statusCode === 415
+      && error.reason === "unsupported_media_type",
+  );
+
+  const listed = await service.list(context);
+  assert.equal(listed.kind, "ok");
+  if (listed.kind === "ok") assert.deepEqual(listed.photos, []);
 });
 
 async function streamToBuffer(stream: Readable): Promise<Buffer> {

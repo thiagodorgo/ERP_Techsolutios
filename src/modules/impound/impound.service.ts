@@ -657,7 +657,7 @@ export class ImpoundService {
       buffer: upload.file.buffer,
       declaredMimeType: upload.file.mimeType,
       allowedMimeTypes: readChecklistStorageConfig().allowedMimeTypes.filter(
-        (mime) => stage !== "ENTRY" || mime.startsWith("image/"),
+        (mime) => (stage !== "ENTRY" && stage !== "REPAIRS") || mime.startsWith("image/"),
       ),
       scan: {
         tenantId: actor.tenantId,
