@@ -52,7 +52,7 @@ if (!connectionString) {
     });
   });
 
-  test("a fase aceita exatamente as três fases do domínio", async () => {
+  test("a fase aceita exatamente as fases do domínio", async () => {
     await comCenario(connection, async ({ client, tenantId, templateId }) => {
       for (const role of CHECKLIST_APPLICABILITY_ROLES) {
         await client.query("SAVEPOINT fase");
@@ -62,13 +62,10 @@ if (!connectionString) {
     });
   });
 
-  test("a fase RECUSA valor fora do vocabulário (`custody_yard` ainda não foi decidido)", async () => {
+  test("a fase RECUSA valor fora do vocabulário", async () => {
     await comCenario(connection, async ({ client, tenantId, templateId }) => {
-      // O dono já antecipou `custody_field`/`custody_yard`, mas não decidiu se são fases ou um discriminador
-      // próprio. Aceitar agora congelaria a escolha do eixo antes da decisão — e uma vistoria carimbada com um
-      // valor que o domínio não conhece some da comparação em silêncio, nem comparada nem sinalizada.
       await assert.rejects(
-        inserirRun(client, { tenantId, templateId, role: "custody_yard" }),
+        inserirRun(client, { tenantId, templateId, role: "custody_unknown" }),
         (error: unknown) => {
           assert.match(mensagem(error), /checklist_runs_role_chk/);
           return true;

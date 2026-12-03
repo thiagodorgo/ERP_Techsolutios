@@ -83,10 +83,12 @@ test("get/list/update: metadado do bem editável; status NUNCA muda via update",
   const fetched = await service.get(a, process.id);
   assert.equal(fetched.id, process.id);
 
+  await service.transition(a, process.id, { to: "RECEPTION" });
+
   const updated = await service.update(a, process.id, { vehicle_brand: "Fiat", vehicle_model: "Uno", legal_basis: "CTB art. 269" });
   assert.equal(updated.vehicleBrand, "Fiat");
   assert.equal(updated.legalBasis, "CTB art. 269");
-  assert.equal(updated.status, "IN_REMOVAL"); // update NÃO mexe em status
+  assert.equal(updated.status, "RECEPTION"); // update NÃO mexe em status
 
   const list = await service.list(a, {});
   assert.equal(list.total, 1);
@@ -280,6 +282,7 @@ test("PATCH com financial_institution_id null remove a financeira do processo", 
     vehicle_plate: "ABC1D23",
     financial_institution_id: fin.id,
   });
+  await service.transition(a, process.id, { to: "RECEPTION" });
 
   const updated = await service.update(a, process.id, { financial_institution_id: null });
 
