@@ -941,8 +941,9 @@ test("T13 · ratchet semântico: congelado com motivo por chave, 31 formas verme
     // FORCE nova user_permission_grants e o model UserPermissionGrant.
     // B-LEG-M11-04 (migração 20261201200000_add_user_access_scopes): 144 → 145 — exatamente a tabela
     // FORCE nova user_access_scopes e o model UserAccessScope.
-    // B-LEG-M01-03 acrescenta impound_late_entry_grants ao conjunto FORCE: 145 → 146.
-    assert.match(f2.stdout, /tabelas ENABLE=146 FORCE=146 · acessores Prisma em FORCE=146/);
+    // B-LEG-M01-03 acrescenta impound_late_entry_grants: 145 → 146.
+    // B-LEG-M12-07 acrescenta financial_institutions: 146 → 147.
+    assert.match(f2.stdout, /tabelas ENABLE=147 FORCE=147 · acessores Prisma em FORCE=147/);
     assert.match(f2.stdout, /"C2ForceDefault"/);
     for (const accessor of ["c2ForceQualified.findMany", "c2ForceDefault.findMany", "c2ForceControl.findMany"]) {
       assert.ok(f2.keys.some((key) => key.includes(`\t${accessor}\t`)), `${accessor} precisa entrar no inventário`);

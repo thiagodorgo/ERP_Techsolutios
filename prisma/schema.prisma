@@ -128,6 +128,7 @@ model Tenant {
   legacy_import_batches         LegacyImportBatch[]
   legacy_import_issues          LegacyImportIssue[]
   legacy_record_maps            LegacyRecordMap[]
+  financial_institutions        FinancialInstitution[]
   tenant_cloud_charges          TenantCloudCharge[]
   tenant_cloud_cost_allocations TenantCloudCostAllocation[]
   local_auth_credentials        LocalAuthCredential[]
@@ -3653,6 +3654,8 @@ model ImpoundProcess {
   legal_basis            String?
   service_order_id       String?   @db.Uuid
   identity_id            String?   @db.Uuid
+  // B-LEG-M12-07 — financeira do veículo financiado (FK composta tenant-first na migração).
+  financial_institution_id String?   @db.Uuid
   custody_seq_head       Int       @default(0)
   custody_hash_head      String?
   created_by             String?   @db.Uuid
@@ -3666,6 +3669,7 @@ model ImpoundProcess {
   service_order          WorkOrder?          @relation(fields: [tenant_id, service_order_id], references: [tenant_id, id], onDelete: Restrict)
   identity               ThirdPartyVehicleIdentity? @relation(fields: [tenant_id, identity_id], references: [tenant_id, id], onDelete: Restrict)
   vehicle_type           VehicleType?         @relation(fields: [tenant_id, vehicle_type_id], references: [tenant_id, id], onDelete: Restrict)
+  financial_institution  FinancialInstitution? @relation(fields: [tenant_id, financial_institution_id], references: [tenant_id, id], onDelete: Restrict)
   events                 CustodyEvent[]
   intake_inspection      IntakeInspection?   // Ω5P PR-06 — 1 vistoria de recepção por processo (I3)
   parked_spots           YardSpot[]          @relation("YardSpotCurrentProcess") // Ω5P PR-06 — FK dura da ocupação (I1)
@@ -5246,6 +5250,30 @@ model LegacyRecordMap {
   @@index([tenant_id, source_system, source_table, source_key_normalized], map: "legacy_record_maps_normalized_source_idx")
   @@index([tenant_id, target_model, target_id])
   @@map("legacy_record_maps")
+}
+// B-LEG-M12-07 — financeira/credor do veículo financiado. Cadastro tenant-scoped (catálogo global
+// futuro usa tenant_id NULL; leitura ampla, escrita por organização). `aliases` guarda os nomes
+// fundidos quando o importador consolidar duplicados confirmados pelo cliente (só após lista).
+model FinancialInstitution {
+  id         String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenant_id  String?  @db.Uuid
+  name       String
+  is_active  Boolean  @default(true)
+  aliases    Json?
+  created_by String?  @db.Uuid
+  updated_by String?  @db.Uuid
+  created_at DateTime @default(now()) @db.Timestamptz(6)
+  updated_at DateTime @default(now()) @updatedAt @db.Timestamptz(6)
+  tenant     Tenant?  @relation(fields: [tenant_id], references: [id], onDelete: Restrict)
+  processes  ImpoundProcess[]
+
+  @@unique([tenant_id, id])
+  // Unicidade case-insensitive ATÔMICA fica na migração (índice único funcional lower(name) + COALESCE(tenant_id));
+  // Prisma não expressa índice único funcional, então o schema carrega só o índice de busca.
+  @@index([tenant_id, name])
+  @@index([tenant_id, is_active])
+  @@index([tenant_id, created_at])
+  @@map("financial_institutions")
 }
 
 // B-LEG-M11-02 — decisão rastreável por conta antiga. A linha não é credencial nem grant:

@@ -15,6 +15,10 @@ import {
   getMemoryImpoundRepositoryForTests,
   resetImpoundRuntimeForTests,
 } from "../src/modules/impound/impound.service.js";
+import {
+  getMemoryFinancialInstitutionRepositoryForTests,
+  resetFinancialInstitutionRuntimeForTests,
+} from "../src/modules/financial-institutions/financial-institution.service.js";
 import { ImpoundError, type ImpoundActorContext } from "../src/modules/impound/impound.types.js";
 
 function actor(tenantId = randomUUID()): ImpoundActorContext {
@@ -199,4 +203,89 @@ test("assignSpot: NÃO-amplificador — falha de alocação NÃO deixa evento ó
   await assert.rejects(() => service.assignSpot(a, p2.id, { spot_id: spotId }), (e: unknown) => e instanceof Error);
   const events = await service.listEvents(a, p2.id);
   assert.equal(events.length, 1); // só a abertura; nenhum SPOT_ASSIGNED órfão
+});
+
+// ── B-LEG-M12-07: vínculo da financeira ao processo ──────────────────────────────────────────────────────────
+
+test("create com financial_institution_id guarda a financeira do processo (escolhida de lista sem duplicar nomes)", async () => {
+  resetImpoundRuntimeForTests();
+  resetFinancialInstitutionRuntimeForTests();
+  const a = actor();
+  const finRepo = getMemoryFinancialInstitutionRepositoryForTests();
+  const fin = await finRepo.create({ tenantId: a.tenantId, name: "Banco do Veículo S.A." });
+
+  const service = createMemoryImpoundService();
+  const process = await service.create(a, {
+    profile_id: randomUUID(),
+    origin_authority: "Autoridade Municipal",
+    vehicle_plate: "ABC1D23",
+    financial_institution_id: fin.id,
+  });
+
+  assert.equal(process.financialInstitutionId, fin.id);
+  assert.equal(process.financialInstitutionName, "Banco do Veículo S.A.");
+
+  const read = await service.get(a, process.id);
+  assert.equal(read.financialInstitutionId, fin.id);
+  assert.equal(read.financialInstitutionName, "Banco do Veículo S.A.");
+});
+
+test("create com financeira de OUTRO tenant → 404 FINANCIAL_INSTITUTION_NOT_FOUND (isolamento)", async () => {
+  resetImpoundRuntimeForTests();
+  resetFinancialInstitutionRuntimeForTests();
+  const a = actor();
+  const other = actor();
+  const finRepo = getMemoryFinancialInstitutionRepositoryForTests();
+  const fin = await finRepo.create({ tenantId: other.tenantId, name: "Financeira Alheia" });
+
+  const service = createMemoryImpoundService();
+  await assert.rejects(
+    () => service.create(a, {
+      profile_id: randomUUID(),
+      origin_authority: "X",
+      vehicle_plate: "ABC1D23",
+      financial_institution_id: fin.id,
+    }),
+    (error: unknown) =>
+      error instanceof ImpoundError && error.statusCode === 404 && error.code === "FINANCIAL_INSTITUTION_NOT_FOUND",
+  );
+});
+
+test("create com financeira inexistente → 404 FINANCIAL_INSTITUTION_NOT_FOUND", async () => {
+  resetImpoundRuntimeForTests();
+  resetFinancialInstitutionRuntimeForTests();
+  const a = actor();
+  const service = createMemoryImpoundService();
+
+  await assert.rejects(
+    () => service.create(a, {
+      profile_id: randomUUID(),
+      origin_authority: "X",
+      vehicle_plate: "ABC1D23",
+      financial_institution_id: randomUUID(),
+    }),
+    (error: unknown) =>
+      error instanceof ImpoundError && error.statusCode === 404 && error.code === "FINANCIAL_INSTITUTION_NOT_FOUND",
+  );
+});
+
+test("PATCH com financial_institution_id null remove a financeira do processo", async () => {
+  resetImpoundRuntimeForTests();
+  resetFinancialInstitutionRuntimeForTests();
+  const a = actor();
+  const finRepo = getMemoryFinancialInstitutionRepositoryForTests();
+  const fin = await finRepo.create({ tenantId: a.tenantId, name: "Banco Sintético" });
+  const service = createMemoryImpoundService();
+  const process = await service.create(a, {
+    profile_id: randomUUID(),
+    origin_authority: "Autoridade Municipal",
+    vehicle_plate: "ABC1D23",
+    financial_institution_id: fin.id,
+  });
+  await service.transition(a, process.id, { to: "RECEPTION" });
+
+  const updated = await service.update(a, process.id, { financial_institution_id: null });
+
+  assert.equal(updated.financialInstitutionId, undefined);
+  assert.equal(updated.financialInstitutionName, undefined);
 });
