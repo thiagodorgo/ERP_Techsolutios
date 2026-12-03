@@ -130,12 +130,16 @@ export class ImpoundService {
     }
 
     const scope = await this.resolveScope(actor);
+    const vehicleTypeId = parseOptionalUuid(
+      query.vehicle_type_id ?? query.vehicleTypeId ?? query.vehicle_type ?? query.vehicleType ?? query.type,
+      "vehicleTypeId",
+    );
     return this.repository.listProcesses({
       tenantId: actor.tenantId,
       statuses,
       yardId: parseOptionalUuid(query.yard_id ?? query.yardId, "yardId"),
       profileId: parseOptionalUuid(query.profile_id ?? query.profileId, "profileId"),
-      vehicleTypeId: parseOptionalUuid(query.vehicle_type_id ?? query.vehicleTypeId ?? query.vehicle_type ?? query.vehicleType ?? query.type, "vehicleTypeId"),
+      ...(vehicleTypeId === undefined ? {} : { vehicleTypeId }),
       ...(scope.organizationWide
         ? {}
         : {
