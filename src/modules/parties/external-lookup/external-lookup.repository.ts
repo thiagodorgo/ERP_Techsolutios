@@ -1,0 +1,75 @@
+import { randomUUID } from "node:crypto";
+import type { ExternalLookupContext, ExternalLookupOutcome, ExternalLookupRepository, RecordLookupInput } from "./external-lookup.types.js";
+import { ExternalLookupError } from "./external-lookup.types.js";
+
+type MemoryParty = { id: string; tenantId: string; displayName: string; documentKey?: string; contacts: Array<Record<string, unknown>> };
+type MemoryProcess = ExternalLookupContext & { tenantId: string; ownerPartyId?: string };
+
+export class InMemoryExternalLookupRepository implements ExternalLookupRepository {
+  readonly outcomes: ExternalLookupOutcome[] = [];
+  readonly privateResults: Readonly<Record<string, unknown>>[] = [];
+  readonly parties = new Map<string, MemoryParty>();
+  private readonly processes = new Map<string, MemoryProcess>();
+  private readonly limits = new Map<string, number>();
+  private readonly usage = new Map<string, number>();
+
+  seedProcess(input: MemoryProcess): void { this.processes.set(input.processId, input); }
+  seedParty(input: MemoryParty): void { this.parties.set(input.id, input); }
+
+  async getContext(tenantId: string, processId: string) {
+    const process = this.processes.get(processId);
+    return process?.tenantId === tenantId ? { processId: process.processId, plate: process.plate } : undefined;
+  }
+
+  async setDailyLimit(tenantId: string, userId: string, dailyLimit: number | null, _actorId: string) {
+    const key = `${tenantId}:${userId}`;
+    if (dailyLimit === null) this.limits.delete(key); else this.limits.set(key, dailyLimit);
+  }
+
+  async reserve(tenantId: string, userId: string, now: Date) {
+    const limit = this.limits.get(`${tenantId}:${userId}`);
+    if (limit === undefined) throw new ExternalLookupError(403, "EXTERNAL_LOOKUP_DISABLED", "daily_limit_not_configured", "External lookup is not enabled for this user.");
+    const usageDate = now.toISOString().slice(0, 10);
+    const key = `${tenantId}:${userId}:${usageDate}`;
+    const used = this.usage.get(key) ?? 0;
+    if (used >= limit) throw new ExternalLookupError(429, "EXTERNAL_LOOKUP_DAILY_LIMIT", "daily_limit_reached", "The daily external lookup limit was reached.");
+    this.usage.set(key, used + 1);
+    return { remaining: limit - used - 1, usageDate };
+  }
+
+  async recordResult(input: RecordLookupInput) {
+    const process = this.processes.get(input.processId);
+    if (!process || process.tenantId !== input.tenantId) throw new ExternalLookupError(404, "IMPOUND_PROCESS_NOT_FOUND", "not_found", "Process was not found.");
+    let partyCreated = false;
+    let contactsAdded = 0;
+    let partyId = process.ownerPartyId;
+    if (input.result.status === "FOUND") {
+      const owner = input.result.owner;
+      if (!partyId && owner.documentKey) partyId = [...this.parties.values()].find((party) => party.tenantId === input.tenantId && party.documentKey === owner.documentKey)?.id;
+      if (!partyId) {
+        partyId = randomUUID();
+        this.parties.set(partyId, { id: partyId, tenantId: input.tenantId, displayName: owner.displayName, documentKey: owner.documentKey, contacts: [] });
+        partyCreated = true;
+      }
+      const party = this.parties.get(partyId)!;
+      const additions: Array<Record<string, unknown>> = [];
+      if (owner.address) additions.push({ kind: "ADDRESS", source: "external_lookup", ...owner.address });
+      if (owner.phone) additions.push({ kind: "PHONE", source: "external_lookup", phone: owner.phone });
+      if (owner.email) additions.push({ kind: "EMAIL", source: "external_lookup", email: owner.email });
+      for (const contact of additions) {
+        if (!party.contacts.some((current) => JSON.stringify(current) === JSON.stringify(contact))) { party.contacts.push(contact); contactsAdded += 1; }
+      }
+      process.ownerPartyId = partyId;
+      this.privateResults.push(input.result.opaqueResult);
+    }
+    const outcome: ExternalLookupOutcome = { id: randomUUID(), status: input.result.status, source: input.source, occurredAt: new Date(), partyId, partyCreated, contactsAdded };
+    this.outcomes.push(outcome);
+    return outcome;
+  }
+
+  async recordFailure(input: Omit<RecordLookupInput, "result">, _reason: string) {
+    const outcome: ExternalLookupOutcome = { id: randomUUID(), status: "FAILED", source: input.source, occurredAt: new Date(), partyCreated: false, contactsAdded: 0 };
+    this.outcomes.push(outcome);
+    return outcome;
+  }
+}
