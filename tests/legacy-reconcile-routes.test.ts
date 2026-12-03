@@ -8,7 +8,7 @@ import { CoreSaasRegistry } from "../src/modules/core-saas/services/core-saas.se
 import { InMemoryCoreSaasStore } from "../src/modules/core-saas/store/core-saas.store.js";
 import { reconcileLegacySnapshot } from "../src/modules/legacy-import/reconciliation.engine.js";
 import type { LegacyReconciliationRepository } from "../src/modules/legacy-import/reconciliation.repository.js";
-import { LegacyReconciliationService } from "../src/modules/legacy-import/reconciliation.service.js";
+import { LegacyReconciliationHttpError, LegacyReconciliationService } from "../src/modules/legacy-import/reconciliation.service.js";
 import { syntheticReconciliationSnapshot } from "./legacy-reconcile-test-support.js";
 
 test("B-LEG-M14-09 HTTP: relatório exige módulo+tela, recusa plataforma e devolve só agregados", async () => {
@@ -85,3 +85,21 @@ class RouteReconciliationRepository implements LegacyReconciliationRepository {
     })) as never;
   }
 }
+
+test("B-LEG-M14-09 serviço: sem a chave de tela o próprio serviço recusa, mesmo sem o router", async () => {
+  const report = reconcileLegacySnapshot(syntheticReconciliationSnapshot());
+  const repository = new RouteReconciliationRepository("tenant-synthetic", report);
+  const service = new LegacyReconciliationService(repository);
+  const actor = {
+    tenantId: "tenant-synthetic",
+    userId: "user-synthetic",
+    roles: ["finance"],
+    permissions: ["legacy_import:read"],
+    explicitPermissions: true,
+  } as never;
+
+  await assert.rejects(
+    service.get(actor, report.batchId),
+    (error: unknown) => error instanceof LegacyReconciliationHttpError && error.statusCode === 403 && error.reason === "permission_required",
+  );
+});
