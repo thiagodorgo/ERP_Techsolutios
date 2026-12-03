@@ -18,7 +18,7 @@ import {
 // B-USERS-SEG-DESATIVADO — T9-db: NENHUMA rota escapa (o censo do plano vira guard). Login real, o administrador
 // desativa o usuário pela API (`PATCH /api/v1/users/:userId`), e o walk do censo (`tests/helpers/route-walk.ts`)
 // chama TODA rota e TODA camada de middleware com caminho com o MESMO token. Esperado: 401 `session_inactive`
-// em todas, salvo a lista FECHADA de 6 que não leem access token (health 3, login, refresh, logout).
+// em todas, salvo a lista FECHADA de 9 que não leem access token (health 3, login, refresh, logout e os três fluxos públicos de convite/recuperação).
 // `POST /api/v1/auth/password` NÃO é exceção (o desativado não troca a senha com o token antigo).
 // Pisos: o universo medido na base do ramo (a0979f51, F0): 444 rotas e 73 camadas com caminho.
 // Modo `prisma` forçado e conferido; o portão usa o papel efêmero (A9). `env.BILLING_PROVIDERS_ENABLED` é falso
@@ -35,6 +35,9 @@ const NAO_LEEM_ACCESS_TOKEN = new Set([
   "POST /api/v1/auth/login",
   "POST /api/v1/auth/refresh",
   "POST /api/v1/auth/logout",
+  "POST /api/v1/auth/password-recovery/request",
+  "POST /api/v1/auth/password-recovery/complete",
+  "POST /api/v1/auth/invitations/accept",
 ]);
 
 const connectionString = process.env.DATABASE_URL;
@@ -84,7 +87,7 @@ if (!connectionString) {
     }
   });
 
-  test("T9-db — desativado pela API: toda rota e toda camada com caminho → 401 session_inactive, salvo as 6", async (t) => {
+  test("T9-db — desativado pela API: toda rota e toda camada com caminho → 401 session_inactive, salvo as 9", async (t) => {
     const h = await harness();
     const org = await novaOrganizacao(h, "t9", { roleKey: "operator" });
     const admin = await administradorDe(h, org.tenantId);

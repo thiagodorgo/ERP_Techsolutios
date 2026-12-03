@@ -1,9 +1,11 @@
 import type { LocalAuthLoginService } from "./services/local-auth-login.service.js";
 import type { AuthSessionService } from "./services/auth-session.service.js";
 import type { SharedPasswordPair } from "./services/password-family.js";
+import type { AccountSecurityService } from "./services/account-security.service.js";
 
 let localAuthLoginServicePromise: Promise<LocalAuthLoginService> | undefined;
 let authSessionServicePromise: Promise<AuthSessionService> | undefined;
+let accountSecurityServicePromise: Promise<AccountSecurityService> | undefined;
 
 export function getLocalAuthLoginService(): Promise<LocalAuthLoginService> {
   localAuthLoginServicePromise ??= createLocalAuthLoginService();
@@ -15,6 +17,11 @@ export function getAuthSessionService(): Promise<AuthSessionService> {
   authSessionServicePromise ??= createAuthSessionService();
 
   return authSessionServicePromise;
+}
+
+export function getAccountSecurityService(): Promise<AccountSecurityService> {
+  accountSecurityServicePromise ??= createAccountSecurityService();
+  return accountSecurityServicePromise;
 }
 
 async function createLocalAuthLoginService(): Promise<LocalAuthLoginService> {
@@ -126,3 +133,25 @@ async function createAuthSessionService(): Promise<AuthSessionService> {
     (tx) => new AuditLogRepository(tx),
   );
 }
+
+async function createAccountSecurityService(): Promise<AccountSecurityService> {
+  const [{ prisma }, { getAccountSecurityRootSecret }, { PrismaAccountSecurityRepository }, { AccountSecurityService }] = await Promise.all([
+    import("../../database/prisma.js"),
+    import("../../config/env.js"),
+    import("./repositories/account-security.repository.js"),
+    import("./services/account-security.service.js"),
+  ]);
+
+  return new AccountSecurityService(
+    new PrismaAccountSecurityRepository(prisma),
+    {
+      // O repositório ainda não possui provedor de e-mail aprovado. Falha fechada: convite não é
+      // criado e recuperação responde de forma uniforme sem fabricar entrega nem registrar segredo.
+      isAvailable: () => false,
+      deliverInvitation: async () => { throw new Error("account_security_delivery_unavailable"); },
+      deliverPasswordRecovery: async () => { throw new Error("account_security_delivery_unavailable"); },
+    },
+    getAccountSecurityRootSecret(),
+  );
+}
+
