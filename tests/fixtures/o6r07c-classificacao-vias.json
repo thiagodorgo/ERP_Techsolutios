@@ -343,6 +343,14 @@
   "classe": "LEITURA",
   "n": 1
  },
+ "ROTA GET /api/v1/document-types": {
+  "classe": "LEITURA",
+  "n": 1
+ },
+ "ROTA GET /api/v1/document-types/:documentTypeId": {
+  "classe": "LEITURA",
+  "n": 1
+ },
  "ROTA GET /api/v1/expense-categories": {
   "classe": "LEITURA",
   "n": 1
@@ -1283,6 +1291,10 @@
   "classe": "SEM-ALCANCE-CAMPO",
   "n": 1
  },
+ "ROTA PATCH /api/v1/document-types/:documentTypeId": {
+  "classe": "SEM-ALCANCE-CAMPO",
+  "n": 1
+ },
  "ROTA PATCH /api/v1/expense-reports/:reportId": {
   "classe": "R",
   "n": 1
@@ -1661,6 +1673,10 @@
  },
  "ROTA POST /api/v1/damages/:damageId/attachments": {
   "classe": "N",
+  "n": 1
+ },
+ "ROTA POST /api/v1/document-types": {
+  "classe": "SEM-ALCANCE-CAMPO",
   "n": 1
  },
  "ROTA POST /api/v1/expense-reports": {
