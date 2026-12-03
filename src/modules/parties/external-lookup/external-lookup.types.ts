@@ -57,6 +57,20 @@ export type ExternalLookupOutcome = {
   readonly partyId?: string;
   readonly partyCreated: boolean;
   readonly contactsAdded: number;
+  /**
+   * t1-14 (E-M08-10-achados-do-designer): quando o documento externo NÃO confirma a identidade do
+   * proprietário já vinculado, nada é gravado na pessoa e o operador recebe uma SUGESTÃO — sempre
+   * mascarada (decisão 3 do M08: máscara comum; dado completo só via parties:read_personal com trilha).
+   */
+  readonly ownerSuggestion?: ExternalLookupOwnerSuggestion;
+};
+
+export type ExternalLookupOwnerSuggestion = {
+  readonly partyId: string;
+  readonly reason: "IDENTITY_MISMATCH" | "IDENTITY_UNCONFIRMED";
+  readonly externalDocumentType: "CPF" | "CNPJ" | "FOREIGN" | "NONE";
+  readonly externalDocumentMasked: string | null;
+  readonly externalDisplayNameMasked: string | null;
 };
 
 export type RecordLookupInput = {

@@ -1,9 +1,10 @@
 import { randomUUID } from "node:crypto";
 import { deriveBusinessDate } from "../../../config/business-time.js";
-import type { ExternalLookupContext, ExternalLookupOutcome, ExternalLookupReservation, ExternalLookupRepository, RecordLookupInput } from "./external-lookup.types.js";
+import type { ExternalLookupContext, ExternalLookupOutcome, ExternalLookupOwnerSuggestion, ExternalLookupReservation, ExternalLookupRepository, ExternalOwner, RecordLookupInput } from "./external-lookup.types.js";
 import { ExternalLookupError } from "./external-lookup.types.js";
+import { buildOwnerSuggestion, compareOwnerIdentity } from "./external-lookup.identity.js";
 
-type MemoryParty = { id: string; tenantId: string; displayName: string; documentKey?: string; contacts: Array<Record<string, unknown>> };
+type MemoryParty = { id: string; tenantId: string; displayName: string; documentType?: "CPF" | "CNPJ" | "FOREIGN" | "NONE"; documentKey?: string; documentCountry?: string; contacts: Array<Record<string, unknown>> };
 type MemoryProcess = Omit<ExternalLookupContext, "yardId" | "authorityId"> & { tenantId: string; yardId?: string | null; authorityId?: string | null; ownerPartyId?: string };
 type MemoryReservation = { id: string; tenantId: string; userId: string; usageDate: string; status: "RESERVED" | "CONSUMED" | "RELEASED" };
 
@@ -62,26 +63,35 @@ export class InMemoryExternalLookupRepository implements ExternalLookupRepositor
     let partyCreated = false;
     let contactsAdded = 0;
     let partyId = process.ownerPartyId;
+    let ownerSuggestion: ExternalLookupOwnerSuggestion | undefined;
     if (input.result.status === "FOUND") {
       const owner = input.result.owner;
-      if (!partyId && owner.documentKey) partyId = [...this.parties.values()].find((party) => party.tenantId === input.tenantId && party.documentKey === owner.documentKey)?.id;
-      if (!partyId) {
-        partyId = randomUUID();
-        this.parties.set(partyId, { id: partyId, tenantId: input.tenantId, displayName: owner.displayName, documentKey: owner.documentKey, contacts: [] });
-        partyCreated = true;
+      const linkedParty = partyId ? this.parties.get(partyId) : undefined;
+      if (partyId && linkedParty) {
+        // t1-14: com proprietário já vinculado, o contato externo só entra se o documento CONFIRMA
+        // a mesma pessoa; senão, nada é gravado e o operador recebe uma sugestão mascarada.
+        const comparison = compareOwnerIdentity(linkedParty, owner);
+        if (comparison === "MATCH") {
+          contactsAdded = mergeContacts(linkedParty, owner);
+        } else {
+          ownerSuggestion = buildOwnerSuggestion(partyId, comparison, owner);
+        }
+      } else {
+        if (owner.documentKey) {
+          const candidate = [...this.parties.values()].find((party) => party.tenantId === input.tenantId && party.documentKey === owner.documentKey);
+          if (candidate && compareOwnerIdentity(candidate, owner) === "MATCH") partyId = candidate.id;
+        }
+        if (!partyId) {
+          partyId = randomUUID();
+          this.parties.set(partyId, { id: partyId, tenantId: input.tenantId, displayName: owner.displayName, documentType: owner.documentType, documentKey: owner.documentKey, documentCountry: owner.documentCountry, contacts: [] });
+          partyCreated = true;
+        }
+        contactsAdded = mergeContacts(this.parties.get(partyId)!, owner);
+        process.ownerPartyId = partyId;
       }
-      const party = this.parties.get(partyId)!;
-      const additions: Array<Record<string, unknown>> = [];
-      if (owner.address) additions.push({ kind: "ADDRESS", source: "external_lookup", ...owner.address });
-      if (owner.phone) additions.push({ kind: "PHONE", source: "external_lookup", phone: owner.phone });
-      if (owner.email) additions.push({ kind: "EMAIL", source: "external_lookup", email: owner.email });
-      for (const contact of additions) {
-        if (!party.contacts.some((current) => JSON.stringify(current) === JSON.stringify(contact))) { party.contacts.push(contact); contactsAdded += 1; }
-      }
-      process.ownerPartyId = partyId;
       this.privateResults.push(input.result.opaqueResult);
     }
-    const outcome: ExternalLookupOutcome = { id: randomUUID(), status: input.result.status, source: input.source, occurredAt: new Date(), partyId, partyCreated, contactsAdded };
+    const outcome: ExternalLookupOutcome = { id: randomUUID(), status: input.result.status, source: input.source, occurredAt: new Date(), partyId, partyCreated, contactsAdded, ...(ownerSuggestion ? { ownerSuggestion } : {}) };
     this.outcomes.push(outcome);
     return outcome;
   }
@@ -96,4 +106,16 @@ export class InMemoryExternalLookupRepository implements ExternalLookupRepositor
     this.outcomes.push(outcome);
     return outcome;
   }
+}
+
+function mergeContacts(party: MemoryParty, owner: ExternalOwner): number {
+  const additions: Array<Record<string, unknown>> = [];
+  if (owner.address) additions.push({ kind: "ADDRESS", source: "external_lookup", ...owner.address });
+  if (owner.phone) additions.push({ kind: "PHONE", source: "external_lookup", phone: owner.phone });
+  if (owner.email) additions.push({ kind: "EMAIL", source: "external_lookup", email: owner.email });
+  let added = 0;
+  for (const contact of additions) {
+    if (!party.contacts.some((current) => JSON.stringify(current) === JSON.stringify(contact))) { party.contacts.push(contact); added += 1; }
+  }
+  return added;
 }

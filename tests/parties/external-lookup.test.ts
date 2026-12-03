@@ -3,7 +3,7 @@ import { randomUUID } from "node:crypto";
 import test from "node:test";
 import { InMemoryExternalLookupRepository } from "../../src/modules/parties/external-lookup/external-lookup.repository.js";
 import { ExternalLookupService } from "../../src/modules/parties/external-lookup/external-lookup.service.js";
-import type { VehicleRegistryProvider } from "../../src/modules/parties/external-lookup/external-lookup.types.js";
+import type { ExternalOwner, VehicleRegistryProvider } from "../../src/modules/parties/external-lookup/external-lookup.types.js";
 import { ExternalLookupError } from "../../src/modules/parties/external-lookup/external-lookup.types.js";
 import { deriveBusinessDate } from "../../src/config/business-time.js";
 
@@ -40,6 +40,18 @@ function provider(counter: { calls: number }): VehicleRegistryProvider {
   };
 }
 
+function providerWithOwner(owner: ExternalOwner, counter: { calls: number }): VehicleRegistryProvider {
+  return {
+    source: "fake-registry",
+    unitCost: "1.250000",
+    currency: "BRL",
+    async lookupOwnerByPlate() {
+      counter.calls += 1;
+      return { status: "FOUND", owner, opaqueResult: { providerReference: "fixture-3", privateField: "never-returned" } };
+    },
+  };
+}
+
 test("consulta falha fechada sem teto e não chama o provedor pago", async () => {
   const repository = new InMemoryExternalLookupRepository();
   repository.seedProcess({ tenantId: tenantA, processId: processA, plate: "ABC1D23" });
@@ -65,22 +77,83 @@ test("teto é por organização e usuário e reinicia no dia de negócio seguint
   assert.equal(counter.calls, 3);
 });
 
-test("resultado externo acrescenta contato sem sobrescrever cadastro do operador e fica privado", async () => {
+test("resultado externo com MESMA identidade acrescenta contato sem sobrescrever cadastro do operador e fica privado", async () => {
+  // Reescrito no conserto t1-14 (E-M08-10-achados-do-designer): o positivo passa a exigir documento
+  // coincidente (a versão anterior usava documento NONE e esperava anexação — política revogada pela
+  // emenda). As provas de não-sobrescrita e de privacidade do opaco foram MANTIDAS.
   const repository = new InMemoryExternalLookupRepository();
   const partyId = randomUUID();
-  repository.seedParty({ id: partyId, tenantId: tenantA, displayName: "Pessoa Informada pela Operação", contacts: [{ kind: "PHONE", source: "operator", phone: "11111111111" }] });
+  repository.seedParty({ id: partyId, tenantId: tenantA, displayName: "Pessoa Informada pela Operação", documentType: "CPF", documentKey: "11122233344", contacts: [{ kind: "PHONE", source: "operator", phone: "11111111111" }] });
   repository.seedProcess({ tenantId: tenantA, processId: processA, plate: "ABC1D23", ownerPartyId: partyId });
-  const service = new ExternalLookupService(repository, provider({ calls: 0 }), organizationWide);
+  const counter = { calls: 0 };
+  const service = new ExternalLookupService(repository, providerWithOwner({ displayName: "Pessoa Sintética da Base", documentType: "CPF", documentKey: "111.222.333-44", address: { street: "Via Sintética", city: "Cidade Sintética", state: "SP", postalCode: "01001000" }, phone: "00000000000" }, counter), organizationWide);
   await service.configureDailyLimit(actor(), userA, 2);
   const result = await service.lookupOwner(actor(), processA);
   const party = repository.parties.get(partyId)!;
   assert.equal(result.partyId, partyId);
   assert.equal(result.partyCreated, false);
-  assert.equal(result.contactsAdded, 2);
+  assert.equal(result.contactsAdded, 2, "documento normalizado igual (111.222.333-44 == 11122233344) permite mesclar");
+  assert.equal(result.ownerSuggestion, undefined);
   assert.equal(party.displayName, "Pessoa Informada pela Operação");
   assert.deepEqual(party.contacts[0], { kind: "PHONE", source: "operator", phone: "11111111111" });
   assert.equal(JSON.stringify(result).includes("privateField"), false);
   assert.equal(repository.privateResults[0]?.privateField, "never-returned");
+});
+
+test("documento externo divergente preserva proprietário e todos os contatos (t1-14)", async () => {
+  const repository = new InMemoryExternalLookupRepository();
+  const partyId = randomUUID();
+  repository.seedParty({ id: partyId, tenantId: tenantA, displayName: "Proprietário Cadastrado", documentType: "CPF", documentKey: "11122233344", contacts: [{ kind: "PHONE", source: "operator", phone: "11111111111" }] });
+  repository.seedProcess({ tenantId: tenantA, processId: processA, plate: "ABC1D23", ownerPartyId: partyId });
+  const counter = { calls: 0 };
+  const service = new ExternalLookupService(repository, providerWithOwner({ displayName: "Outra Pessoa da Base", documentType: "CPF", documentKey: "99988877766", phone: "22222222222", email: "outra@example.invalid" }, counter), organizationWide);
+  await service.configureDailyLimit(actor(), userA, 2);
+  const result = await service.lookupOwner(actor(), processA);
+  const party = repository.parties.get(partyId)!;
+  assert.equal(result.contactsAdded, 0, "nenhum contato de outra pessoa entra no proprietário");
+  assert.deepEqual(party.contacts, [{ kind: "PHONE", source: "operator", phone: "11111111111" }], "contatos intactos");
+  assert.equal(party.displayName, "Proprietário Cadastrado");
+  assert.equal(result.partyId, partyId, "o vínculo OWNER existente não é substituído");
+  assert.equal(result.partyCreated, false);
+  assert.equal(result.status, "FOUND", "a chamada em si continua registrada");
+  assert.ok(result.ownerSuggestion, "sugestão devolvida para ação explícita do operador");
+  assert.equal(result.ownerSuggestion.reason, "IDENTITY_MISMATCH");
+  assert.equal(result.ownerSuggestion.partyId, partyId);
+  assert.equal(result.ownerSuggestion.externalDocumentMasked, "*".repeat(8) + "766", "documento mascarado no padrão do DTO de pessoas");
+  assert.equal(JSON.stringify(result).includes("99988877766"), false, "PII bruta não trafega na resposta");
+  assert.equal(JSON.stringify(result).includes("Outra Pessoa da Base"), false, "nome bruto não trafega na resposta");
+  assert.equal(counter.calls, 1);
+});
+
+test("proprietário sem documento confirmado não recebe contato externo (t1-14 UNCONFIRMED)", async () => {
+  const repository = new InMemoryExternalLookupRepository();
+  const partyId = randomUUID();
+  repository.seedParty({ id: partyId, tenantId: tenantA, displayName: "Proprietário Provisório", documentType: "NONE", contacts: [] });
+  repository.seedProcess({ tenantId: tenantA, processId: processA, plate: "ABC1D23", ownerPartyId: partyId });
+  const counter = { calls: 0 };
+  const service = new ExternalLookupService(repository, providerWithOwner({ displayName: "Pessoa da Base", documentType: "CPF", documentKey: "11122233344", phone: "00000000000" }, counter), organizationWide);
+  await service.configureDailyLimit(actor(), userA, 2);
+  const result = await service.lookupOwner(actor(), processA);
+  assert.equal(result.contactsAdded, 0, "ausência de documento NÃO comprova identidade");
+  assert.deepEqual(repository.parties.get(partyId)!.contacts, []);
+  assert.equal(result.ownerSuggestion?.reason, "IDENTITY_UNCONFIRMED");
+});
+
+test("mesmo documento com tipo ou país diferentes não mescla (t1-14)", async () => {
+  const repository = new InMemoryExternalLookupRepository();
+  const partyId = randomUUID();
+  repository.seedParty({ id: partyId, tenantId: tenantA, displayName: "Estrangeiro Cadastrado", documentType: "FOREIGN", documentKey: "ABC123", documentCountry: "US", contacts: [] });
+  repository.seedProcess({ tenantId: tenantA, processId: processA, plate: "ABC1D23", ownerPartyId: partyId });
+  const counter = { calls: 0 };
+  const service = new ExternalLookupService(repository, providerWithOwner({ displayName: "Mesma Chave Outro País", documentType: "FOREIGN", documentKey: "ABC123", documentCountry: "CA", phone: "33333333333" }, counter), organizationWide);
+  await service.configureDailyLimit(actor(), userA, 2);
+  const result = await service.lookupOwner(actor(), processA);
+  assert.equal(result.contactsAdded, 0);
+  assert.equal(result.ownerSuggestion?.reason, "IDENTITY_MISMATCH");
+  const tipoDiferente = new ExternalLookupService(repository, providerWithOwner({ displayName: "CNPJ da Base", documentType: "CNPJ", documentKey: "11122233344", phone: "44444444444" }, counter), organizationWide);
+  const resultado2 = await tipoDiferente.lookupOwner(actor(), processA);
+  assert.equal(resultado2.contactsAdded, 0, "tipo diferente com dígitos iguais não mescla");
+  assert.equal(resultado2.ownerSuggestion?.reason, "IDENTITY_MISMATCH");
 });
 
 test("processo de outra organização é 404 e não consome nem chama o provedor", async () => {

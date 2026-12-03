@@ -1,7 +1,8 @@
 import type { Prisma, PrismaClient } from "@prisma/client";
 import { deriveBusinessDate } from "../../../config/business-time.js";
 import { withTenantRls } from "../../../database/rls.js";
-import type { ExternalLookupOutcome, ExternalLookupRepository, RecordLookupInput } from "./external-lookup.types.js";
+import type { ExternalLookupOutcome, ExternalLookupOwnerSuggestion, ExternalLookupRepository, RecordLookupInput } from "./external-lookup.types.js";
+import { buildOwnerSuggestion, compareOwnerIdentity } from "./external-lookup.identity.js";
 import { ExternalLookupError } from "./external-lookup.types.js";
 
 export class PrismaExternalLookupRepository implements ExternalLookupRepository {
@@ -79,6 +80,7 @@ export class PrismaExternalLookupRepository implements ExternalLookupRepository 
       let partyId: string | undefined;
       let partyCreated = false;
       let contactsAdded = 0;
+      let ownerSuggestion: ExternalLookupOwnerSuggestion | undefined;
       if (input.result.status === "FOUND") {
         const owner = input.result.owner;
         const role = await tx.processPartyRole.findFirst({
@@ -86,11 +88,30 @@ export class PrismaExternalLookupRepository implements ExternalLookupRepository 
           select: { party_id: true },
         });
         partyId = role?.party_id;
-        if (!partyId && owner.documentKey) {
-          partyId = (await tx.party.findFirst({
+        if (partyId) {
+          // t1-14 (E-M08-10-achados-do-designer): com proprietário já vinculado, a identidade é
+          // conferida ANTES de qualquer mescla; divergente/indeterminado não altera pessoa, contatos
+          // ou papel — devolve sugestão mascarada para ação explícita do operador.
+          const linked = await tx.party.findFirst({
+            where: { tenant_id: input.tenantId, id: partyId },
+            select: { document_type: true, document_key: true, document_country: true },
+          });
+          const comparison = compareOwnerIdentity(
+            linked ? { documentType: linked.document_type, documentKey: linked.document_key, documentCountry: linked.document_country } : undefined,
+            owner,
+          );
+          if (comparison === "MATCH") {
+            contactsAdded = await addMissingContacts(tx, input.tenantId, partyId, input.userId, owner);
+          } else {
+            ownerSuggestion = buildOwnerSuggestion(partyId, comparison, owner);
+          }
+        } else {
+        if (owner.documentKey) {
+          const candidate = await tx.party.findFirst({
             where: { tenant_id: input.tenantId, document_type: owner.documentType, document_key: owner.documentKey },
-            select: { id: true },
-          }))?.id;
+            select: { id: true, document_type: true, document_key: true, document_country: true },
+          });
+          if (candidate && compareOwnerIdentity({ documentType: candidate.document_type, documentKey: candidate.document_key, documentCountry: candidate.document_country }, owner) === "MATCH") partyId = candidate.id;
         }
         if (!partyId) {
           const party = await tx.party.create({
@@ -111,18 +132,17 @@ export class PrismaExternalLookupRepository implements ExternalLookupRepository 
           partyCreated = true;
         }
         contactsAdded = await addMissingContacts(tx, input.tenantId, partyId, input.userId, owner);
-        if (!role) {
-          await tx.processPartyRole.create({
-            data: {
-              tenant_id: input.tenantId,
-              process_id: input.processId,
-              party_id: partyId,
-              role: "OWNER",
-              source: "external_lookup",
-              snapshot: owner as unknown as Prisma.InputJsonObject,
-              created_by: input.userId,
-            },
-          });
+        await tx.processPartyRole.create({
+          data: {
+            tenant_id: input.tenantId,
+            process_id: input.processId,
+            party_id: partyId,
+            role: "OWNER",
+            source: "external_lookup",
+            snapshot: owner as unknown as Prisma.InputJsonObject,
+            created_by: input.userId,
+          },
+        });
         }
       }
       const call = await tx.externalLookupCall.create({
@@ -138,7 +158,7 @@ export class PrismaExternalLookupRepository implements ExternalLookupRepository 
           result_opaque: input.result.opaqueResult as Prisma.InputJsonObject,
         },
       });
-      return { id: call.id, status: input.result.status, source: call.source, occurredAt: call.occurred_at, partyId, partyCreated, contactsAdded };
+      return { id: call.id, status: input.result.status, source: call.source, occurredAt: call.occurred_at, partyId, partyCreated, contactsAdded, ...(ownerSuggestion ? { ownerSuggestion } : {}) };
     });
   }
 
