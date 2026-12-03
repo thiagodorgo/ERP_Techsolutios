@@ -306,6 +306,9 @@ export const envSchema = z.object({
   NOMINATIM_COUNTRY_CODES: z.string().trim().default("br"),
   NOMINATIM_MIN_INTERVAL_MS: z.coerce.number().int().nonnegative().default(1100),
   NOMINATIM_TIMEOUT_MS: z.coerce.number().int().positive().default(5000),
+  // B-LEG-M12-01 — serviço único de CEP (ViaCEP). Fonte pública permitida em produção; timeout curto e cache por CEP.
+  CEP_PROVIDER_BASE_URL: z.string().trim().url().default("https://viacep.com.br"),
+  CEP_TIMEOUT_MS: z.coerce.number().int().positive().default(3000),
   // ── Ω5P PR-16 — owner-portal (superfície PÚBLICA ISOLADA) ────────────────────────────────────────────────────
   // D-Ω5P-PORTAL-01/02/05. O portal público é um APP EXPRESS DISTINTO (src/portal-app.ts), porta própria, CORS
   // próprio, sessão própria (jose, secret PRÓPRIO ≠ JWT do ERP), tenant por BINDING de deploy (não por JWT).

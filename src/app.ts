@@ -71,6 +71,8 @@ import { createChequeRouter } from "./modules/cheques/index.js";
 import { createFinancialSummaryRouter } from "./modules/financial-summary/index.js";
 import { createGroupPanelRouter } from "./modules/group-panel/index.js";
 import { createTagRouter } from "./modules/tags/index.js";
+import { createGeographicCodeRouter } from "./modules/registry/geographic-codes/index.js";
+import { createCepRouter } from "./modules/registry/geo/index.js";
 import { createPoiRouter } from "./modules/pois/index.js";
 import { createOperatorProfileRouter } from "./modules/operator-profiles/index.js";
 import { createVehicleTypeRouter } from "./modules/vehicle-types/index.js";
@@ -79,7 +81,6 @@ import { createTelemetryRouter } from "./modules/telemetry/index.js";
 import { createAttachmentsRouter } from "./modules/attachments/index.js";
 import { createTenantSettingsRouter } from "./modules/tenant-settings/index.js";
 import { createTeamRouter } from "./modules/teams/index.js";
-import { createGeoRouter } from "./modules/geo/index.js";
 import { createVehicleRouter } from "./modules/vehicles/index.js";
 import { createWorkOrderRouter } from "./modules/work-orders/index.js";
 import { createLegacyArchiveRouter } from "./modules/legacy-archive/index.js";
@@ -276,6 +277,8 @@ export function createApp(service: ICoreSaasService, options: CreateAppOptions =
   // Nenhuma entrada do cliente escolhe organização. git add src/app.ts, senão CI route_not_found.
   app.use("/api/v1", attachAuthenticatedActor(), createGroupPanelRouter(service));
   app.use("/api/v1", attachAuthenticatedActor(), createTagRouter());
+  app.use("/api/v1", attachAuthenticatedActor(), createGeographicCodeRouter());
+  app.use("/api/v1", attachAuthenticatedActor(), createCepRouter());
   app.use("/api/v1", attachAuthenticatedActor(), createPoiRouter());
   app.use("/api/v1", attachAuthenticatedActor(), createVehicleTypeRouter());
   app.use("/api/v1", attachAuthenticatedActor(), createOperatorProfileRouter());
@@ -300,8 +303,6 @@ export function createApp(service: ICoreSaasService, options: CreateAppOptions =
   app.use("/api/v1", attachAuthenticatedActor(), createCommissionRouter());
   app.use("/api/v1", attachAuthenticatedActor(), createExpenseManagementRouter());
   app.use("/api/v1", attachAuthenticatedActor(), createCoreSaasRouter(service));
-  // B-LEG-M12-11 — CEP pelo ViaCEP (emenda ENDERECO-E-CEP): serviço único de CEP, autenticado.
-  app.use("/api/v1", attachAuthenticatedActor(), createGeoRouter());
   app.use("/api/v1", (_request, response) => {
     response.status(404).json({
       error: {

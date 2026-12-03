@@ -11,3 +11,6 @@ export { StatusPill } from "./StatusPill";
 export type { StatusPillProps } from "./StatusPill";
 export { InitialsAvatar, initialsOf } from "./InitialsAvatar";
 export type { InitialsAvatarProps } from "./InitialsAvatar";
+
+export { CepAddressFields } from "./CepAddressFields";
+export type { CepAddressFieldsProps, AddressFormValue } from "./CepAddressFields";

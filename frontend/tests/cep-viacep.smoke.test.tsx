@@ -105,7 +105,7 @@ test("CEP inválido mostra erro claro", async () => {
     await change(control(page.container, "CEP")!, "123");
     await act(async () => button(page.container, "Buscar")!.click());
     await settle();
-    assert.match(text(page.container), /Informe um CEP com 8 dígitos/);
+    assert.match(text(page.container), /CEP deve ter 8 dígitos/);
   } finally { await page.unmount(); }
 });
 
@@ -119,7 +119,7 @@ test("CEP não encontrado mostra erro claro sem travar", async () => {
     await change(control(page.container, "CEP")!, "01001000");
     await act(async () => button(page.container, "Buscar")!.click());
     await settle();
-    assert.match(text(page.container), /CEP não encontrado\. Digite o endereço manualmente/);
+    assert.match(text(page.container), /CEP não encontrado/);
   } finally { await page.unmount(); }
 });
 
@@ -133,7 +133,7 @@ test("ViaCEP fora do ar não trava: endereço segue editável à mão", async ()
     await change(control(page.container, "CEP")!, "01001000");
     await act(async () => button(page.container, "Buscar")!.click());
     await settle();
-    assert.match(text(page.container), /Não foi possível consultar o CEP agora\. Digite o endereço manualmente/);
+    assert.match(text(page.container), /Consulta de CEP indisponível; digite o endereço à mão/);
     const street = control(page.container, "Logradouro")!;
     await change(street, "Rua Manual");
     assert.equal(String(propsOf(street).value), "Rua Manual", "o campo continua editável com o provedor fora do ar");

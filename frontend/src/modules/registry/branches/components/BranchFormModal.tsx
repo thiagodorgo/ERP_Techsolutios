@@ -1,9 +1,9 @@
 import type { CSSProperties, FormEvent } from "react";
 import { useState } from "react";
 
-import { Alert, Button, CepField, Checkbox, Input, Modal } from "../../../../components/ui";
+import { CepAddressFields } from "../../../../components/patterns";
+import { Alert, Button, Checkbox, Input, Modal } from "../../../../components/ui";
 import { ApiError } from "../../../../services/api/client";
-import { addressFromCep, type CepAddress } from "../../../../services/geo/cep.service";
 import { isBranchActive, validateBranch } from "../branches.adapter";
 import { createBranch, updateBranch } from "../branches.service";
 import type { BranchCreatePayload, BranchField, BranchItem, BranchesApiContext } from "../branches.types";
@@ -94,17 +94,6 @@ export function BranchFormModal({
     };
   }
 
-  function applyCep(address: CepAddress) {
-    const resolved = addressFromCep(address, complement);
-    setPostalCode(resolved.postalCode);
-    setStreet(resolved.street);
-    setComplement(resolved.complement ?? "");
-    setDistrict(resolved.district);
-    setCity(resolved.city);
-    setCityIbge(resolved.cityIbge);
-    setState(resolved.state);
-  }
-
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     setServerError(null);
@@ -176,14 +165,23 @@ export function BranchFormModal({
           <Field label="Telefone" value={phone} onChange={setPhone} maxLength={30} autoComplete="off" />
 
           <span style={sectionStyle}>Endereço</span>
-          <CepField value={postalCode} disabled={saving} onValueChange={setPostalCode} onAddressResolved={applyCep} />
-          <Field label="Logradouro" value={street} onChange={setStreet} maxLength={200} autoComplete="off" />
-          <Field label="Número" value={number} onChange={setNumber} maxLength={20} autoComplete="off" />
-          <Field label="Complemento" value={complement} onChange={setComplement} maxLength={120} autoComplete="off" />
-          <Field label="Bairro" value={district} onChange={setDistrict} maxLength={120} autoComplete="off" />
-          <Field label="Cidade" value={city} onChange={setCity} maxLength={120} autoComplete="off" />
-          <Field label="Código IBGE" value={cityIbge} onChange={setCityIbge} maxLength={7} autoComplete="off" />
-          <Field label="UF" value={state} onChange={setState} maxLength={2} autoComplete="off" />
+          <div style={fullWidth}>
+            <CepAddressFields
+              context={context}
+              disabled={saving}
+              value={{ cep: postalCode, logradouro: street, numero: number, complemento: complement, bairro: district, cidade: city, uf: state, ibge: cityIbge }}
+              onChange={(address) => {
+                setPostalCode(address.cep);
+                setStreet(address.logradouro);
+                setNumber(address.numero);
+                setComplement(address.complemento);
+                setDistrict(address.bairro);
+                setCity(address.cidade);
+                setState(address.uf);
+                setCityIbge(address.ibge);
+              }}
+            />
+          </div>
 
           <span style={sectionStyle}>Contato / responsável</span>
           <Field label="Contato" value={contactName} onChange={setContactName} maxLength={200} autoComplete="off" />

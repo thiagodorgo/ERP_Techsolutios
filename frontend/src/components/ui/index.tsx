@@ -323,6 +323,4 @@ export type { PasswordStrengthLevel } from "./PasswordStrengthMeter";
 export { RequirementChecklist } from "./RequirementChecklist";
 export type { RequirementItem, RequirementStatus } from "./RequirementChecklist";
 export { StepList } from "./StepList";
-export { CepField } from "./CepField";
-export type { CepFieldProps } from "./CepField";
 export type { StepItem, StepState } from "./StepList";
