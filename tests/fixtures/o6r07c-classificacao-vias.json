@@ -59,6 +59,10 @@
   "classe": "MIDDLEWARE",
   "n": 1
  },
+ "MIDDLEWARE /api/v1/impound-processes · domainErrorHandler": {
+  "classe": "MIDDLEWARE",
+  "n": 1
+ },
  "MIDDLEWARE /api/v1/me · (anônima)": {
   "classe": "MIDDLEWARE",
   "n": 1
@@ -72,6 +76,10 @@
   "n": 2
  },
  "MIDDLEWARE /api/v1/navigation · tenantContextMiddleware": {
+  "classe": "MIDDLEWARE",
+  "n": 1
+ },
+ "MIDDLEWARE /api/v1/parties · domainErrorHandler": {
   "classe": "MIDDLEWARE",
   "n": 1
  },
@@ -1799,6 +1807,10 @@
   "classe": "SEM-ALCANCE-CAMPO",
   "n": 1
  },
+ "ROTA POST /api/v1/impound-processes/:processId/external-owner-lookup": {
+  "classe": "SEM-ALCANCE-CAMPO",
+  "n": 1
+ },
  "ROTA POST /api/v1/impound-processes/:processId/inspection/complete": {
   "classe": "SEM-ALCANCE-CAMPO",
   "n": 1
@@ -2308,6 +2320,10 @@
   "n": 1
  },
  "ROTA PUT /api/v1/impound-processes/:processId/inspection": {
+  "classe": "SEM-ALCANCE-CAMPO",
+  "n": 1
+ },
+ "ROTA PUT /api/v1/parties/external-lookups/limits/:userId": {
   "classe": "SEM-ALCANCE-CAMPO",
   "n": 1
  },
