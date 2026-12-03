@@ -362,11 +362,17 @@ const ROWS: Record<string, RowSpec> = {
     FULLREAD: [],
   },
   "Reports and analytics": {
-    skip: "familia ORFA (reports:read: nenhuma rota compara; medido) - relatorios sem backend",
-    family: ["reports:read"],
-    act: {},
-    FULL: [],
-    FULLREAD: [],
+    family: ["reports:read", "reports:money:read", "reports:export"],
+    act: {
+      scoped: ["reports:read"],
+      "finance-scoped": ["reports:read", "reports:money:read", "reports:export"],
+      "inventory-scoped": ["reports:read"],
+      "field-scoped": ["reports:read"],
+      "audit-full-read": ["reports:read", "reports:money:read"],
+      "support-scoped": ["reports:read"],
+    },
+    FULL: ["reports:read", "reports:money:read", "reports:export"],
+    FULLREAD: ["reports:read", "reports:money:read"],
   },
   "Audit logs": { family: ["audit:read", "audit.read"], act: { read: ["audit:read"] }, FULL: ["audit:read"], FULLREAD: ["audit:read"] },
   "Cross-tenant support operations": { platform: true, family: [], act: {}, FULL: [], FULLREAD: [] },
@@ -477,6 +483,18 @@ const ALLOWLIST_QUALIFICADAS: readonly AllowEntry[] = [
     evidencia: "docs/navigation-matrix.md F7 — operator E(mov); F7a (Estoque core): movimenta, não gerencia itens",
   },
   { line: 48, role: "support", perms: ["purchase_orders:read"], pendencia: "P-SAN3-04A-SUPPORT-SEM-POLITICA" },
+  {
+    line: 55,
+    role: "operator",
+    perms: ["reports:read"],
+    evidencia: "B-LEG-M13-01 — consultas e opções de relatório são reduzidas ao UserAccessScope persistido do ator",
+  },
+  {
+    line: 55,
+    role: "support",
+    perms: ["reports:read"],
+    evidencia: "B-LEG-M13-01 — consultas e opções de relatório são reduzidas ao UserAccessScope persistido do ator",
+  },
   { line: 56, role: "manager", perms: ["audit:read"], pendencia: "P-SAN3-04A-AUDIT-SCOPED" },
   { line: 56, role: "support", perms: ["audit:read"], pendencia: "P-SAN3-04A-SUPPORT-SEM-POLITICA" },
 ];
@@ -562,7 +580,7 @@ test("[B] toda qualificada concedida sem escopo está na allowlist (com evidênc
   const { foraDaAllowlist, mortas } = diffSets(byKind("B"), ALLOWLIST_QUALIFICADAS);
   assert.deepEqual(foraDaAllowlist, [], "célula B fora da allowlist — 'por escopo' concedido sem escopo e sem pendência");
   assert.deepEqual(mortas, [], "entrada morta na allowlist — a célula já não é B; remova a entrada (e feche a pendência)");
-  assert.equal(byKind("B").length, 14);
+  assert.equal(byKind("B").length, 16);
 });
 
 test("[§A2] os conflitos internos da matriz são exatamente os registrados (l.37 × finance/inventory; l.41 × finance) e nada foi concedido", () => {
@@ -641,7 +659,6 @@ const ORFAS_ESPERADAS = [
   "logistics_routes:read",
   "invoices:read",
   "payments:read",
-  "reports:read",
   "expense_report:approve_manager",
   "expense_report:approve_finance",
   "expense_report:return",
@@ -668,7 +685,7 @@ function walkTs(dir: string, acc: string[] = []): string[] {
   return acc;
 }
 
-test("[órfãs] as 28 chaves que nenhuma rota compara são exatamente as nomeadas — órfã nova ou órfã que ganhou rota move o número COM nome", () => {
+test("[órfãs] as 27 chaves que nenhuma rota compara são exatamente as nomeadas — órfã nova ou órfã que ganhou rota move o número COM nome", () => {
   const files = walkTs(SRC_DIR)
     .map((f) => f.split("\\").join("/"))
     .filter((f) =>
