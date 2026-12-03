@@ -651,6 +651,9 @@ export const ROLE_PERMISSIONS = {
     "release:approve",
     // Ω5P PR-13b — gestão registra/lê a avaliação sigilosa do leilão (art. 28; = impound:transition).
     "auction:appraise",
+    "auction:manage",
+    "auction:pickup",
+    "auction:record_result",
     "auction:reclaim",
     // Ω-VID PR-04 — gestão pode mergear identidades de veículo de terceiro (D-Ω-VID-01, aprovado pela junta).
     "vehicle_identity:merge",
@@ -739,6 +742,13 @@ export const ROLE_PERMISSIONS = {
     // CHECKLIST P1 PR-03 (D-CHK-P1-REOPEN-RBAC) — o GESTOR reabre a vistoria concluída (nova versão auditada).
     // É o único papel não-admin com a permissão: quem preenche no campo não destrava a própria assinatura.
     "checklist_runs:reopen",
+    // B-LEG-M12-08 — a main já publicou as chaves M11-03; FIN/GEST lê, cria e edita.
+    "cost_centers:read",
+    "cost_centers:create",
+    "cost_centers:update",
+    "financial_categories:read",
+    "financial_categories:create",
+    "financial_categories:update",
   ],
   technician: [
     "geographic:read",
@@ -1074,6 +1084,13 @@ export const ROLE_PERMISSIONS = {
     "professional_statements:update",
     "financial_entries:update",
     "cheques:update",
+    // B-LEG-M12-08 — a main já publicou as chaves M11-03; FIN/GEST lê, cria e edita.
+    "cost_centers:read",
+    "cost_centers:create",
+    "cost_centers:update",
+    "financial_categories:read",
+    "financial_categories:create",
+    "financial_categories:update",
   ],
   inventory: [
     "geographic:read",
