@@ -1,0 +1,253 @@
+import { createHash } from "node:crypto";
+import { isDeepStrictEqual } from "node:util";
+
+import {
+  LEGACY_RECONCILIATION_MONEY_FIELDS,
+  type LegacyMoneyAmounts,
+  type LegacyReconciliationBlocker,
+  type LegacyReconciliationMoneyField,
+  type LegacyReconciliationReport,
+  type LegacyReconciliationSnapshot,
+} from "./reconciliation.types.js";
+
+export class LegacyReconciliationError extends Error {
+  constructor(readonly reason: "invalid_reconciliation_input" | "conflicting_duplicate_settlement", detail: string) {
+    super(`${reason}: ${detail}`);
+    this.name = "LegacyReconciliationError";
+  }
+}
+
+export function reconcileLegacySnapshot(snapshot: LegacyReconciliationSnapshot): LegacyReconciliationReport {
+  assertUuid(snapshot.batchId, "batch_id");
+  const blockers: LegacyReconciliationBlocker[] = [];
+  const counts = reconcileCounts(snapshot.tables, blockers);
+  const money = reconcileMoney(snapshot.money, blockers);
+  const fiscal = reconcileFiscal(snapshot.fiscal, blockers);
+  const media = reconcileMedia(snapshot.media, blockers);
+  const parity = reconcileParity(snapshot.parity, blockers);
+  const unsigned = {
+    version: "legacy_reconciliation@1" as const,
+    batchId: snapshot.batchId,
+    status: blockers.length === 0 ? "ready" as const : "blocked" as const,
+    counts,
+    money,
+    fiscal,
+    media,
+    parity,
+    blockers,
+  };
+  return { ...unsigned, integritySha256: sha256(stableStringify(unsigned)) };
+}
+
+function reconcileCounts(
+  tables: LegacyReconciliationSnapshot["tables"],
+  blockers: LegacyReconciliationBlocker[],
+): LegacyReconciliationReport["counts"] {
+  const seenTables = new Set<string>();
+  let missingKeys = 0;
+  let unexpectedKeys = 0;
+  const results = [...tables].sort((a, b) => a.sourceTable.localeCompare(b.sourceTable)).map((table) => {
+    assertCode(table.sourceTable, "source_table");
+    if (seenTables.has(table.sourceTable)) invalid(`duplicate_source_table:${table.sourceTable}`);
+    seenTables.add(table.sourceTable);
+    const source = unique(table.sourceKeys, `${table.sourceTable}:source`);
+    const destinations = [
+      ...table.preservedKeys.map((key) => [key, "preserved"] as const),
+      ...table.heldKeys.map((key) => [key, "held"] as const),
+      ...table.structureOnlyKeys.map((key) => [key, "structure_only"] as const),
+    ];
+    const accounted = new Map<string, string>();
+    for (const [key, destination] of destinations) {
+      if (accounted.has(key)) invalid(`key_in_multiple_destinations:${table.sourceTable}`);
+      accounted.set(key, destination);
+    }
+    const missing = [...source].filter((key) => !accounted.has(key)).length;
+    const unexpected = [...accounted.keys()].filter((key) => !source.has(key)).length;
+    missingKeys += missing;
+    unexpectedKeys += unexpected;
+    if (missing !== 0 || unexpected !== 0) {
+      blockers.push({ code: "COUNT_UNEXPLAINED", dimension: `counts.${table.sourceTable}`, differenceCount: missing - unexpected });
+    }
+    return {
+      sourceTable: table.sourceTable,
+      sourceCount: source.size,
+      preservedCount: table.preservedKeys.length,
+      heldCount: table.heldKeys.length,
+      structureOnlyCount: table.structureOnlyKeys.length,
+      missingCount: missing,
+      unexpectedCount: unexpected,
+      closed: missing === 0 && unexpected === 0,
+    };
+  });
+  return {
+    tables: results,
+    closedTables: results.filter((table) => table.closed).length,
+    missingKeys,
+    unexpectedKeys,
+  };
+}
+
+function reconcileMoney(
+  rows: LegacyReconciliationSnapshot["money"],
+  blockers: LegacyReconciliationBlocker[],
+): LegacyReconciliationReport["money"] {
+  const uniqueRows = new Map<string, LegacyReconciliationSnapshot["money"][number]>();
+  let duplicateSettlementsIgnored = 0;
+  for (const row of rows) {
+    if (!row.settlementKey) invalid("settlement_key_required");
+    validateMoneyAmounts(row.source);
+    validateMoneyAmounts(row.target);
+    const previous = uniqueRows.get(row.settlementKey);
+    if (previous) {
+      if (!isDeepStrictEqual(previous, row)) {
+        throw new LegacyReconciliationError("conflicting_duplicate_settlement", opaqueRef(row.settlementKey));
+      }
+      duplicateSettlementsIgnored += 1;
+      continue;
+    }
+    uniqueRows.set(row.settlementKey, row);
+  }
+
+  const included = [...uniqueRows.values()].filter((row) => row.recordClass !== "test");
+  const excludedTestRows = uniqueRows.size - included.length;
+  const totals = Object.fromEntries(LEGACY_RECONCILIATION_MONEY_FIELDS.map((field) => {
+    const source = sum(included.map((row) => BigInt(readMoney(row.source, field))));
+    const target = sum(included.map((row) => BigInt(readMoney(row.target, field))));
+    const difference = source - target;
+    if (difference !== 0n) blockers.push({ code: "MONEY_UNEXPLAINED", dimension: `money.${field}`, differenceCents: difference.toString() });
+    return [field, { sourceCents: source.toString(), targetCents: target.toString(), differenceCents: difference.toString() }];
+  })) as LegacyReconciliationReport["money"]["totals"];
+
+  const groups = new Map<string, { source: bigint; target: bigint; row: LegacyReconciliationSnapshot["money"][number] }>();
+  for (const row of included) {
+    const key = stableStringify(row.group);
+    const current = groups.get(key) ?? { source: 0n, target: 0n, row };
+    current.source += BigInt(row.source.paidCents);
+    current.target += BigInt(row.target.paidCents);
+    groups.set(key, current);
+  }
+  const grouped = [...groups.values()].map(({ source, target, row }) => ({
+    processRef: opaqueRef(row.group.process),
+    accountRef: opaqueRef(row.group.account),
+    month: /^\d{4}-\d{2}$/.test(row.group.month) ? row.group.month : "invalid",
+    beneficiaryRef: opaqueRef(row.group.beneficiary),
+    differenceCents: (source - target).toString(),
+  })).sort((a, b) => stableStringify(a).localeCompare(stableStringify(b)));
+  const unexplained = sum(LEGACY_RECONCILIATION_MONEY_FIELDS.map((field) => abs(BigInt(totals[field].differenceCents))));
+  return {
+    totals,
+    groups: grouped,
+    unexplainedDifferenceCents: unexplained.toString(),
+    uniqueSettlements: uniqueRows.size,
+    duplicateSettlementsIgnored,
+    excludedTestRows,
+  };
+}
+
+function reconcileFiscal(
+  rows: LegacyReconciliationSnapshot["fiscal"],
+  blockers: LegacyReconciliationBlocker[],
+): LegacyReconciliationReport["fiscal"] {
+  const seen = new Set<string>();
+  const groups = new Map<string, { type: string; series: string; status: string; sourceCount: number; targetCount: number }>();
+  for (const row of rows) {
+    if (seen.has(row.documentKey)) invalid("duplicate_fiscal_document");
+    seen.add(row.documentKey);
+    for (const value of [row.sourceCount, row.targetCount]) if (!Number.isSafeInteger(value) || value < 0) invalid("invalid_fiscal_count");
+    for (const code of [row.type, row.series, row.status]) assertCode(code, "fiscal_group");
+    const key = `${row.type}\u001f${row.series}\u001f${row.status}`;
+    const group = groups.get(key) ?? { type: row.type, series: row.series, status: row.status, sourceCount: 0, targetCount: 0 };
+    group.sourceCount += row.sourceCount;
+    group.targetCount += row.targetCount;
+    groups.set(key, group);
+  }
+  const result = [...groups.values()].map((group) => ({ ...group, differenceCount: group.sourceCount - group.targetCount }))
+    .sort((a, b) => `${a.type}\u001f${a.series}\u001f${a.status}`.localeCompare(`${b.type}\u001f${b.series}\u001f${b.status}`));
+  const differenceCount = result.reduce((total, group) => total + Math.abs(group.differenceCount), 0);
+  if (differenceCount !== 0) blockers.push({ code: "FISCAL_UNEXPLAINED", dimension: "fiscal", differenceCount });
+  return { groups: result, differenceCount };
+}
+
+function reconcileMedia(
+  rows: LegacyReconciliationSnapshot["media"],
+  blockers: LegacyReconciliationBlocker[],
+): LegacyReconciliationReport["media"] {
+  const references = unique(rows.map((row) => row.referenceKey), "media_reference");
+  const objects = rows.filter((row) => row.objectPresent).length;
+  const missing = rows.length - objects;
+  const requiredMissing = rows.filter((row) => row.requiredForCutover && !row.objectPresent).length;
+  if (requiredMissing !== 0) blockers.push({ code: "MEDIA_REQUIRED_MISSING", dimension: "media", differenceCount: requiredMissing });
+  return { references: references.size, objects, missing, requiredMissing };
+}
+
+function reconcileParity(
+  rows: LegacyReconciliationSnapshot["parity"],
+  blockers: LegacyReconciliationBlocker[],
+): LegacyReconciliationReport["parity"] {
+  const seen = new Set<string>();
+  return [...rows].sort((a, b) => a.reportCode.localeCompare(b.reportCode)).map((row) => {
+    assertCode(row.reportCode, "report_code");
+    if (seen.has(row.reportCode)) invalid("duplicate_report_code");
+    seen.add(row.reportCode);
+    assertCents(row.sourceCents);
+    assertCents(row.targetCents);
+    const difference = BigInt(row.sourceCents) - BigInt(row.targetCents);
+    if (difference !== 0n) blockers.push({ code: "PARITY_UNEXPLAINED", dimension: `parity.${row.reportCode}`, differenceCents: difference.toString() });
+    return { ...row, differenceCents: difference.toString() };
+  });
+}
+
+function readMoney(amounts: LegacyMoneyAmounts, field: LegacyReconciliationMoneyField): string {
+  return amounts[`${field}Cents` as keyof LegacyMoneyAmounts];
+}
+
+function validateMoneyAmounts(amounts: LegacyMoneyAmounts): void {
+  for (const field of LEGACY_RECONCILIATION_MONEY_FIELDS) assertCents(readMoney(amounts, field));
+}
+
+function assertCents(value: string): void {
+  if (!/^-?\d+$/.test(value)) invalid("money_must_be_integer_cents");
+}
+
+function assertUuid(value: string, field: string): void {
+  if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(value)) invalid(`${field}_invalid`);
+}
+
+function assertCode(value: string, field: string): void {
+  if (!/^[A-Za-z0-9_.:-]{1,100}$/.test(value)) invalid(`${field}_invalid`);
+}
+
+function unique(values: readonly string[], field: string): Set<string> {
+  const set = new Set(values);
+  if (set.size !== values.length) invalid(`duplicate_${field}`);
+  return set;
+}
+
+function invalid(detail: string): never {
+  throw new LegacyReconciliationError("invalid_reconciliation_input", detail);
+}
+
+function opaqueRef(value: string): string {
+  return `sha256:${sha256(value).slice(0, 24)}`;
+}
+
+function sha256(value: string): string {
+  return createHash("sha256").update(value, "utf8").digest("hex");
+}
+
+function sum(values: readonly bigint[]): bigint {
+  return values.reduce((total, value) => total + value, 0n);
+}
+
+function abs(value: bigint): bigint {
+  return value < 0n ? -value : value;
+}
+
+function stableStringify(value: unknown): string {
+  if (Array.isArray(value)) return `[${value.map(stableStringify).join(",")}]`;
+  if (value !== null && typeof value === "object") {
+    return `{${Object.entries(value as Record<string, unknown>).sort(([a], [b]) => a.localeCompare(b))
+      .map(([key, item]) => `${JSON.stringify(key)}:${stableStringify(item)}`).join(",")}}`;
+  }
+  return JSON.stringify(value);
+}

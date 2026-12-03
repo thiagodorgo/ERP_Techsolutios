@@ -71,6 +71,7 @@ export const CENSORED_TENANT_TABLES = [
   "jurisdiction_profiles",
   "legacy_import_batches",
   "legacy_import_issues",
+  "legacy_reconciliation_results",
   "legacy_record_maps",
   "legacy_user_reconciliations",
   "local_auth_credentials",

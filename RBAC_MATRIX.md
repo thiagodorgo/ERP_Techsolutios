@@ -83,6 +83,7 @@ Baseline authorization matrix for the ERP Techsolutions multi-tenant SaaS ERP. T
 
 - `legacy_import:read` e `legacy_import:read_holds`: tenant_admin e finance.
 - `legacy_import:hold_resolve`: somente tenant_admin; toda decisão exige motivo e auditoria.
+- `legacy_import:read_reconciliation`: tenant_admin e finance; o backend exige também `legacy_import:read` e devolve somente agregados do lote.
 - platform_admin, support, inventory e field_technician não usam as rotas da organização. O backend exige a chave geral e a chave de tela simultaneamente.
 
 ## Auth and claim alignment

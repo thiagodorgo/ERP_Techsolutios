@@ -56,6 +56,7 @@ export const PERMISSION_CATALOG = [
   "legacy_import:read",
   "legacy_import:hold_resolve",
   "legacy_import:read_holds",
+  "legacy_import:read_reconciliation",
   "tenant.manage",
   "users.manage",
   "users.read",
