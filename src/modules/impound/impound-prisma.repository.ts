@@ -6,6 +6,7 @@ import { normalizePlateKey } from "../portal-shared/portal-crypto.js";
 import { PrismaVehicleIdentityRepository } from "../vehicle-identities/vehicle-identity-prisma.repository.js";
 import { PrismaImpoundChecklistLinkRepository } from "./impound.checklist-link-prisma.repository.js";
 import { computeEventHash, genesisHash, type CrossAnchor } from "./impound.hashchain.js";
+import { resolveRequiredPhotoSets } from "./impound.intake.js";
 import { appendOutboxEventTx, buildOutboxPayloadFromCustodyEvent } from "./impound.outbox.repository.js";
 import type {
   AddInspectionPhotoResult,
@@ -269,7 +270,13 @@ export class PrismaImpoundRepository implements ImpoundRepository {
   }
 
   async listProcesses(input: ListImpoundProcessInput): Promise<ListImpoundProcessResult> {
-    const where = buildWhere(input);
+    const baseWhere = buildWhere(input);
+    const missingIds = input.missingRequiredEntryPhotos === true
+      ? await this.findProcessesMissingRequiredEntryPhotos(input.tenantId, baseWhere)
+      : undefined;
+    const where: Prisma.ImpoundProcessWhereInput = missingIds === undefined
+      ? baseWhere
+      : { AND: [baseWhere, { id: { in: [...missingIds] } }] };
     const [items, total] = await Promise.all([
       this.client.impoundProcess.findMany({ where, orderBy: buildOrderBy(input), take: input.limit, skip: input.offset, include: { financial_institution: { select: { id: true, name: true } } } }),
       this.client.impoundProcess.count({ where }),
@@ -291,6 +298,63 @@ export class PrismaImpoundRepository implements ImpoundRepository {
       };
     });
     return { items: rows, total, limit: input.limit, offset: input.offset };
+  }
+
+  private async findProcessesMissingRequiredEntryPhotos(
+    tenantId: string,
+    where: Prisma.ImpoundProcessWhereInput,
+  ): Promise<readonly string[]> {
+    const candidates = await this.client.impoundProcess.findMany({
+      where,
+      select: { id: true, profile_id: true },
+    });
+    if (candidates.length === 0) return [];
+
+    const processIds = candidates.map((process) => process.id);
+    const profileIds = [...new Set(candidates.map((process) => process.profile_id))];
+    const [inspections, profiles] = await Promise.all([
+      this.client.intakeInspection.findMany({
+        where: { tenant_id: tenantId, process_id: { in: processIds } },
+        select: { id: true, process_id: true },
+      }),
+      this.client.jurisdictionProfile.findMany({
+        where: { tenant_id: tenantId, id: { in: profileIds } },
+        select: { id: true, required_photo_sets: true },
+      }),
+    ]);
+    const inspectionByProcess = new Map(inspections.map((inspection) => [inspection.process_id, inspection]));
+    const inspectionIds = inspections.map((inspection) => inspection.id);
+    const attachments = inspectionIds.length === 0
+      ? []
+      : await this.client.attachment.findMany({
+          where: {
+            tenant_id: tenantId,
+            entity_type: "impound_intake_inspection",
+            entity_id: { in: inspectionIds },
+            status: "stored",
+            deleted_at: null,
+          },
+          select: { entity_id: true, metadata: true },
+        });
+    const requiredByProfile = new Map(
+      profiles.map((profile) => [profile.id, resolveRequiredPhotoSets(normalizeRequiredSets(profile.required_photo_sets))]),
+    );
+    const storedByInspection = new Map<string, Set<string>>();
+    for (const attachment of attachments) {
+      if (photoStageFromMetadata(attachment.metadata) !== "ENTRY") continue;
+      const stored = storedByInspection.get(attachment.entity_id) ?? new Set<string>();
+      stored.add(photoPositionFromMetadata(attachment.metadata));
+      storedByInspection.set(attachment.entity_id, stored);
+    }
+    return candidates
+      .filter((process) => {
+        const inspection = inspectionByProcess.get(process.id);
+        if (!inspection) return true;
+        const required = requiredByProfile.get(process.profile_id) ?? resolveRequiredPhotoSets(null);
+        const stored = storedByInspection.get(inspection.id) ?? new Set<string>();
+        return required.some((position) => !stored.has(position));
+      })
+      .map((process) => process.id);
   }
 
   // B-LEG-M01-02 — coluna "Saída": a última released_at consumada de cada processo da página (tenant-first).

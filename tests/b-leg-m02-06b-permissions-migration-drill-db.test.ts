@@ -11,25 +11,37 @@ import { fileURLToPath } from "node:url";
 
 const connectionString = process.env.DATABASE_URL;
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
-const MIGRATION_NAME = "20261203160000_add_impound_photo_permissions";
-const MIGRATION = path.join(ROOT, "prisma", "migrations", MIGRATION_NAME, "migration.sql");
-const KEYS = ["screen:patios:processo:fotos", "screen:patios:processo:fotos:invalidar"] as const;
+const MIGRATIONS = [
+  "20261203160000_add_impound_photo_permissions",
+  "20261203210000_add_impound_photo_stage_upload_permissions",
+] as const;
+const KEYS = [
+  "screen:patios:processo:fotos",
+  "screen:patios:processo:fotos:invalidar",
+  "impound:photos_upload_documents",
+  "impound:photos_upload_repairs",
+] as const;
 const READ_ROLES = [
   "super_admin", "tenant_admin", "manager", "operator", "field_technician",
   "legacy_consultation", "legacy_management_consultation", "legacy_yard_operator", "legacy_release_operator",
   "legacy_yard_supervisor", "legacy_unit_manager", "legacy_unit_authority_manager",
 ] as const;
 const INVALIDATE_ROLES = ["super_admin", "tenant_admin", "manager", "legacy_unit_manager", "legacy_unit_authority_manager"] as const;
+const DOCUMENT_ROLES = ["super_admin", "tenant_admin", "manager", "field_technician", "legacy_unit_manager", "legacy_unit_authority_manager"] as const;
+const REPAIR_ROLES = [
+  "super_admin", "tenant_admin", "manager", "operator", "legacy_yard_operator", "legacy_release_operator",
+  "legacy_yard_supervisor", "legacy_unit_manager", "legacy_unit_authority_manager",
+] as const;
 
 function bodyStatements(): string[] {
-  return readFileSync(MIGRATION, "utf8")
+  return MIGRATIONS.flatMap((migrationName) => readFileSync(path.join(ROOT, "prisma", "migrations", migrationName, "migration.sql"), "utf8")
     .replace(/\r\n/g, "\n")
     .split("\n")
     .filter((line) => !line.trimStart().startsWith("--"))
     .join("\n")
     .split(/;\s*\n/)
     .map((statement) => statement.replace(/;\s*$/, "").trim())
-    .filter((statement) => statement && !/^(BEGIN|COMMIT)$/i.test(statement));
+    .filter((statement) => statement && !/^(BEGIN|COMMIT)$/i.test(statement)));
 }
 
 if (!connectionString) {
@@ -60,8 +72,8 @@ if (!connectionString) {
     db = createPrismaClient(target.toString());
 
     const statements = bodyStatements();
-    assert.equal(statements.length, 3, "a migração mantém um INSERT de chaves e dois de concessões");
-    for (const role of new Set([...READ_ROLES, ...INVALIDATE_ROLES])) {
+    assert.equal(statements.length, 5, "as migrações mantêm dois INSERTs de chaves e três de concessões");
+    for (const role of new Set([...READ_ROLES, ...INVALIDATE_ROLES, ...DOCUMENT_ROLES, ...REPAIR_ROLES])) {
       await db.$executeRawUnsafe(
         `INSERT INTO roles (key, name, scope)
          SELECT $1, $1, 'system'
@@ -80,6 +92,8 @@ if (!connectionString) {
       [...KEYS],
     ) as Array<{ permission: string; roles: string[] }>;
     assert.deepEqual(rows, [
+      { permission: KEYS[2], roles: [...DOCUMENT_ROLES].sort() },
+      { permission: KEYS[3], roles: [...REPAIR_ROLES].sort() },
       { permission: KEYS[0], roles: [...READ_ROLES].sort() },
       { permission: KEYS[1], roles: [...INVALIDATE_ROLES].sort() },
     ]);

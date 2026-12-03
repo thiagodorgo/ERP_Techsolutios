@@ -180,6 +180,8 @@ export class ImpoundService {
       periodField,
       sortBy: parseSortBy(query.sort_by ?? query.sortBy),
       sortDir: parseSortDir(query.sort_dir ?? query.sortDir),
+      missingRequiredEntryPhotos:
+        readOptionalBoolean(query.missing_required_entry_photos ?? query.missingRequiredEntryPhotos) === true,
       includeListColumns: true,
       limit: parseLimit(query.limit),
       offset: parseOffset(query.offset),
@@ -622,7 +624,10 @@ export class ImpoundService {
       throw new ImpoundError(409, "IMPOUND_INSPECTION_REQUIRED", "inspection_required", "Register the intake inspection before attaching photos.");
     }
     const stage = parsePhotoStage(upload.stage);
-    if (!actor.permissions.includes("impound:inspect")) {
+    const mayUploadStage = actor.permissions.includes("impound:inspect")
+      || (stage === "DOCUMENTS" && actor.permissions.includes("impound:photos_upload_documents"))
+      || (stage === "REPAIRS" && actor.permissions.includes("impound:photos_upload_repairs"));
+    if (!mayUploadStage) {
       throw new ImpoundError(403, "IMPOUND_PHOTO_FORBIDDEN", "forbidden", "Você não tem permissão para enviar fotos.");
     }
     const position = parsePhotoPosition(stage, upload.position);

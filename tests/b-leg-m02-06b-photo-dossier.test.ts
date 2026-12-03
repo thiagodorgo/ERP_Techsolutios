@@ -10,6 +10,7 @@ import {
   resetAttachmentScannerForTests,
 } from "../src/modules/attachments/attachment.storage.js";
 import { FakeEvidenceScanner } from "../src/modules/evidence/evidence-storage.js";
+import { ROLE_PERMISSIONS } from "../src/modules/core-saas/permissions/catalog.js";
 import { toInspectionViewDto } from "../src/modules/impound/impound.intake.dto.js";
 import { IMPOUND_PERMISSIONS } from "../src/modules/impound/impound.routes.js";
 import {
@@ -72,9 +73,118 @@ test("B-LEG-M02-06b: serviço exige impound:inspect mesmo quando o ator tem a ch
   );
 });
 
+test("B-LEG-M02-06b: agente de campo envia DOCUMENTS sem receber a permissão geral de vistoria", async () => {
+  const { service, currentActor, process } = await setup();
+  const fieldAgent: ImpoundActorContext = {
+    ...currentActor,
+    roles: ["field_technician"],
+    permissions: ROLE_PERMISSIONS.field_technician,
+  };
+
+  const photo = await service.addInspectionPhoto(fieldAgent, process.id, {
+    stage: "DOCUMENTS",
+    position: "PHOTO_01",
+    file: uploadFile(JPEG_BYTES, "documento.jpg", "image/jpeg"),
+  });
+
+  assert.equal(photo.stage, "DOCUMENTS");
+  assert.equal(photo.position, "PHOTO_01");
+  assert.equal(fieldAgent.permissions.includes("impound:inspect"), false);
+  assert.equal(fieldAgent.permissions.includes("impound:photos_upload_repairs"), false);
+});
+
+test("B-LEG-M02-06b: operação envia REPAIRS sem receber a permissão geral de vistoria", async () => {
+  const { service, currentActor, process } = await setup();
+  const operator: ImpoundActorContext = {
+    ...currentActor,
+    roles: ["operator"],
+    permissions: ROLE_PERMISSIONS.operator,
+  };
+
+  const photo = await service.addInspectionPhoto(operator, process.id, {
+    stage: "REPAIRS",
+    position: "PHOTO_01",
+    file: uploadFile(JPEG_BYTES, "reparo-frente.jpg", "image/jpeg"),
+  });
+
+  assert.equal(photo.stage, "REPAIRS");
+  assert.equal(photo.position, "PHOTO_01");
+  assert.equal(operator.permissions.includes("impound:inspect"), false);
+  assert.equal(operator.permissions.includes("impound:photos_upload_documents"), false);
+});
+
+test("B-LEG-M02-06b: filtro sem foto obrigatória atua antes da paginação e preserva o total", async () => {
+  const { service, currentActor, process: missing } = await setup();
+  const complete = await service.create(currentActor, {
+    profile_id: randomUUID(),
+    origin_authority: "Autoridade de teste",
+    vehicle_plate: "TST9Z99",
+  });
+  await service.saveInspection(currentActor, complete.id, {});
+  const requiredSets = (await service.getInspection(currentActor, complete.id)).requiredSets;
+  for (const position of requiredSets) {
+    await service.addInspectionPhoto(currentActor, complete.id, {
+      stage: "ENTRY",
+      position,
+      file: uploadFile(JPEG_BYTES, `${position}.jpg`, "image/jpeg"),
+    });
+  }
+
+  const result = await service.list(currentActor, {
+    missing_required_entry_photos: true,
+    limit: 1,
+    offset: 0,
+  });
+
+  assert.equal(result.total, 1);
+  assert.deepEqual(result.items.map((item) => item.id), [missing.id]);
+});
+
+test("B-LEG-M02-06b: filtro conta somente foto ENTRY armazenada e mantém isolamento por organização", async () => {
+  const { service, currentActor, process: wrongStage } = await setup();
+  await service.addInspectionPhoto(currentActor, wrongStage.id, {
+    stage: "EXIT",
+    position: "PHOTO_01",
+    file: uploadFile(JPEG_BYTES, "saida.jpg", "image/jpeg"),
+  });
+
+  const invalidated = await service.create(currentActor, {
+    profile_id: randomUUID(),
+    origin_authority: "Autoridade de teste",
+    vehicle_plate: "TST8Y88",
+  });
+  await service.saveInspection(currentActor, invalidated.id, {});
+  const requiredSets = (await service.getInspection(currentActor, invalidated.id)).requiredSets;
+  let invalidatedPhotoId = "";
+  for (const position of requiredSets) {
+    const photo = await service.addInspectionPhoto(currentActor, invalidated.id, {
+      stage: "ENTRY",
+      position,
+      file: uploadFile(JPEG_BYTES, `${position}.jpg`, "image/jpeg"),
+    });
+    if (position === "FRONT") invalidatedPhotoId = photo.id;
+  }
+  await service.invalidateInspectionPhoto(currentActor, invalidated.id, invalidatedPhotoId, { reason: "Imagem sem legibilidade" });
+
+  const otherActor: ImpoundActorContext = { ...currentActor, tenantId: randomUUID(), userId: randomUUID() };
+  const otherTenant = await service.create(otherActor, {
+    profile_id: randomUUID(),
+    origin_authority: "Autoridade de teste",
+    vehicle_plate: "TST7X77",
+  });
+  await service.saveInspection(otherActor, otherTenant.id, {});
+
+  const result = await service.list(currentActor, { missing_required_entry_photos: true, limit: 100, offset: 0 });
+  assert.equal(result.total, 2);
+  assert.deepEqual(new Set(result.items.map((item) => item.id)), new Set([wrongStage.id, invalidated.id]));
+  assert.equal(result.items.some((item) => item.id === otherTenant.id), false);
+});
+
 test("B-LEG-M02-06b: rotas usam as chaves canônicas de escrita e invalidação", () => {
   assert.equal(IMPOUND_PERMISSIONS.photosScreen, "screen:patios:processo:fotos");
   assert.equal(IMPOUND_PERMISSIONS.invalidatePhoto, "screen:patios:processo:fotos:invalidar");
+  assert.equal(IMPOUND_PERMISSIONS.uploadDocumentPhotos, "impound:photos_upload_documents");
+  assert.equal(IMPOUND_PERMISSIONS.uploadRepairPhotos, "impound:photos_upload_repairs");
 });
 
 async function setup() {

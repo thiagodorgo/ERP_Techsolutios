@@ -107,6 +107,8 @@ export const LEGACY_ACCESS_PERMISSION_KEYS = [
   "charging:project",
   "charging:reverse_settlement",
   "impound:correct_entry_date",
+  "impound:photos_upload_documents",
+  "impound:photos_upload_repairs",
   "impound:void",
   "impound_payments:cancel",
   "impound_payments:read",
@@ -209,6 +211,7 @@ const YARD_WORK = [
   "impound:allocate",
   "impound:create",
   "impound:inspect",
+  "impound:photos_upload_repairs",
   "impound:yard_checklist_create",
   "impound:transition",
   "impound:update",
@@ -217,6 +220,7 @@ const YARD_WORK = [
 
 const UNIT_MANAGEMENT = [
   ...YARD_WORK,
+  "impound:photos_upload_documents",
   "auction:appraise",
   "auction:pickup",
   "auction:reclaim",

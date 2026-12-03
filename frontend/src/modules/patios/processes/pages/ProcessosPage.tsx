@@ -1,7 +1,7 @@
 import { ArrowRight, FileStack, Plus, RefreshCw } from "lucide-react";
 import type { CSSProperties } from "react";
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { Link, useSearchParams } from "react-router-dom";
+import { Link, useNavigate, useSearchParams } from "react-router-dom";
 
 import {
   ColumnSelector,
@@ -34,6 +34,7 @@ import {
   PROCESS_LIST_SCREEN_KEY,
   PROCESS_SORT_FIELD_BY_COLUMN,
   buildProcessListFilters,
+  createdProcessPhotoTarget,
   queueFromSearchParam,
   showReleasedWindowNotice,
 } from "../processes.list";
@@ -50,6 +51,7 @@ const countStyle: CSSProperties = { fontSize: "var(--text-sm)", color: "var(--te
 const mutedStyle: CSSProperties = { color: "var(--text-secondary)" };
 
 export function ProcessosPage() {
+  const navigate = useNavigate();
   const { session } = useAuth();
   const { activeContext } = useTenantContext();
   const { can } = usePermissions();
@@ -62,6 +64,7 @@ export function ProcessosPage() {
   const [authorityFilter, setAuthorityFilter] = useState("");
   const [periodStart, setPeriodStart] = useState("");
   const [periodEnd, setPeriodEnd] = useState("");
+  const [missingRequiredEntryPhotos, setMissingRequiredEntryPhotos] = useState(false);
   const [modalOpen, setModalOpen] = useState(false);
   const [sort, setSort] = useState<DenseListSort | null>({ key: "enteredAt", dir: "desc" });
   const [page, setPage] = useState(1);
@@ -70,7 +73,7 @@ export function ProcessosPage() {
   // Filtro ou ordenação trocados → volta para a primeira página (o servidor é a fonte da página).
   useEffect(() => {
     setPage(1);
-  }, [serverSearch, queueFilter, statusFilter, yardFilter, vehicleTypeFilter, authorityFilter, periodStart, periodEnd, sort]);
+  }, [serverSearch, queueFilter, statusFilter, yardFilter, vehicleTypeFilter, authorityFilter, periodStart, periodEnd, missingRequiredEntryPhotos, sort]);
 
   // B-LEG-M01-02 — filtros, PAGINAÇÃO e ORDENAÇÃO vão para o servidor (processes.list.ts monta offset e sort_by).
   const filters = useMemo<ProcessesFilters>(
@@ -84,11 +87,12 @@ export function ProcessosPage() {
         authority: authorityFilter,
         periodStart,
         periodEnd,
+        missingRequiredEntryPhotos,
         sort,
         page,
         pageSize,
       }),
-    [statusFilter, yardFilter, vehicleTypeFilter, queueFilter, serverSearch, authorityFilter, periodStart, periodEnd, sort, page, pageSize],
+    [statusFilter, yardFilter, vehicleTypeFilter, queueFilter, serverSearch, authorityFilter, periodStart, periodEnd, missingRequiredEntryPhotos, sort, page, pageSize],
   );
   const { items, pagination, loading, error, refresh } = useProcesses(filters);
   useAutoRefresh(refresh, { enabled: Boolean(activeContext) });
@@ -258,7 +262,7 @@ export function ProcessosPage() {
   const pageStart = pagination.total === 0 ? 0 : (page - 1) * pageSize + 1;
   const pageEnd = Math.min(page * pageSize, pagination.total);
 
-  const hasAnyFilter = serverSearch.trim().length > 0 || queueFilter !== "all" || statusFilter !== "all" || yardFilter.length > 0 || vehicleTypeFilter.length > 0 || authorityFilter.trim().length > 0 || periodStart.length > 0 || periodEnd.length > 0;
+  const hasAnyFilter = serverSearch.trim().length > 0 || queueFilter !== "all" || statusFilter !== "all" || yardFilter.length > 0 || vehicleTypeFilter.length > 0 || authorityFilter.trim().length > 0 || periodStart.length > 0 || periodEnd.length > 0 || missingRequiredEntryPhotos;
 
   return (
     <section className="page-stack work-orders-page">
@@ -320,6 +324,10 @@ export function ProcessosPage() {
         <Input label="Autoridade" value={authorityFilter} onChange={(event) => setAuthorityFilter(event.target.value)} placeholder="Autoridade solicitante" />
         <Input type="date" label="Período (de)" value={periodStart} onChange={(event) => setPeriodStart(event.target.value)} />
         <Input type="date" label="Período (até)" value={periodEnd} onChange={(event) => setPeriodEnd(event.target.value)} />
+        <label className="ui-field ui-field--checkbox">
+          <span>Fotos obrigatórias</span>
+          <span><input type="checkbox" checked={missingRequiredEntryPhotos} onChange={(event) => setMissingRequiredEntryPhotos(event.target.checked)} /> Sem foto obrigatória</span>
+        </label>
         <ColumnSelector
           options={PROCESS_COLUMN_OPTIONS}
           visible={visibleColumns}
@@ -377,9 +385,10 @@ export function ProcessosPage() {
         <NovoProcessoModal
           context={context}
           onClose={() => setModalOpen(false)}
-          onCreated={() => {
+          onCreated={(created) => {
             setModalOpen(false);
-            void refresh();
+            if (created) navigate(createdProcessPhotoTarget(created.id));
+            else void refresh();
           }}
         />
       ) : null}

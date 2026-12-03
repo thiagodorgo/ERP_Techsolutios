@@ -208,6 +208,7 @@ export type ProcessesFilters = {
   readonly authority?: string;
   readonly periodStart?: string;
   readonly periodEnd?: string;
+  readonly missingRequiredEntryPhotos?: boolean;
   readonly offset?: number;
   // Ordenação de SERVIDOR (o estoque inteiro, não só a página carregada). Campo da allowlist do backend.
   readonly sortBy?: ProcessSortField;

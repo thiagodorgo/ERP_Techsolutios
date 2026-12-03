@@ -4,6 +4,7 @@ import { endOfBusinessDay } from "../../config/business-time.js";
 import { normalizePlateKey } from "../portal-shared/portal-crypto.js";
 import type { YardRepository } from "../yard/yard.repository.js";
 import { computeEventHash, genesisHash, type CrossAnchor } from "./impound.hashchain.js";
+import { resolveRequiredPhotoSets } from "./impound.intake.js";
 import type {
   AddInspectionPhotoInput,
   CompleteInspectionInput,
@@ -296,6 +297,7 @@ export class InMemoryImpoundRepository implements ImpoundRepository {
       .filter((process) => input.plate === undefined || (process.vehiclePlate ?? "").toUpperCase() === input.plate.toUpperCase())
       .filter((process) => search === undefined || matchesSearch(process, search))
       .filter((process) => authority === undefined || (process.originAuthority ?? "").toLowerCase().includes(authority))
+      .filter((process) => input.missingRequiredEntryPhotos !== true || this.hasMissingRequiredEntryPhotos(process))
       .filter((process) => matchesPeriod(process, input, this.releaseDates.get(process.id)));
     const sorted = sortProcesses(filtered, input);
     const page = sorted.slice(input.offset, input.offset + input.limit);
@@ -305,6 +307,26 @@ export class InMemoryImpoundRepository implements ImpoundRepository {
       limit: input.limit,
       offset: input.offset,
     };
+  }
+
+  private hasMissingRequiredEntryPhotos(process: ImpoundProcess): boolean {
+    const inspection = this.inspections.get(process.id);
+    if (!inspection || inspection.tenantId !== process.tenantId) return true;
+    const required = resolveRequiredPhotoSets(
+      this.profileRequiredSets.get(`${process.tenantId}:${process.profileId}`) ?? null,
+    );
+    const stored = new Set(
+      this.photos
+        .filter(
+          (photo) =>
+            photo.tenantId === process.tenantId
+            && photo.inspectionId === inspection.id
+            && photo.status === "stored"
+            && photo.stage === "ENTRY",
+        )
+        .map((photo) => photo.position),
+    );
+    return required.some((position) => !stored.has(position));
   }
 
   // B-LEG-M01-02 — "Saída" (data de saída consumada) e "Ent." (passagens da mesma identidade de veículo na

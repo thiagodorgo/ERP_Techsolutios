@@ -71,17 +71,20 @@ export function InspectionPhotosPanel({
     return () => { active = false; };
   }, [context, processId, view?.photos.length]);
 
-  const data = useMemo(() => view ? buildRows(view, stage, history) : null, [history, stage, view]);
+  const data = useMemo(() => view ? buildInspectionPhotoRows(view, stage, history) : null, [history, stage, view]);
   const visibleRows = data?.rows.filter((row) => {
     if (filter === "missing") return row.required && row.photos.length === 0;
     if (filter === "duplicate") return row.photos.some((photo) => photo.duplicate);
     if (filter === "invalidated") return row.invalidated.length > 0;
     return true;
   }) ?? [];
-  const canUpload = (stage === "ENTRY" || stage === "EXIT")
-    && (context.permissions?.includes("screen:patios:processo:fotos") ?? false)
-    && (context.permissions?.includes("impound:inspect") ?? false);
+  const canUpload = canUploadInspectionPhotoStage(stage, context.permissions ?? []);
   const canInvalidate = context.permissions?.includes("screen:patios:processo:fotos:invalidar") ?? false;
+  useEffect(() => {
+    if (!expanded) return;
+    const target = document.querySelector<HTMLElement>(`[data-photo-position="${expanded}"]`);
+    target?.focus();
+  }, [expanded, stage]);
 
   if (!(context.permissions?.includes("impound:read") ?? false)) {
     return <EmptyState title="Sem acesso às fotos" detail="Seu perfil não tem permissão para consultar as fotos deste processo." />;
@@ -95,6 +98,12 @@ export function InspectionPhotosPanel({
     setStage(next);
     setFilter("all");
     setExpanded(null);
+  };
+  const goToFirstMissing = () => {
+    if (!data.firstMissingEntry) return;
+    setStage("ENTRY");
+    setFilter("all");
+    setExpanded(data.firstMissingEntry.code);
   };
   const doUpload = async (position: string) => {
     if (!pendingFile) return;
@@ -173,6 +182,7 @@ export function InspectionPhotosPanel({
       {data.missingRequired > 0 ? (
         <Alert title="Próximo passo sugerido" tone="warning">
           Envie {data.nextMissing?.label.toLowerCase() ?? "a próxima foto obrigatória"}. A custódia só é ativada quando as fotos obrigatórias da entrada estiverem completas.
+          <Button type="button" size="sm" variant="secondary" onClick={goToFirstMissing}>Ir para a primeira pendência</Button>
         </Alert>
       ) : stage === "EXIT" && data.rows.some((row) => row.position.recommended && row.photos.length === 0) ? (
         <Alert title="Documento recomendado" tone="info">O documento de liberação ajuda a compor o dossiê, mas sua ausência não bloqueia a saída.</Alert>
@@ -188,7 +198,7 @@ export function InspectionPhotosPanel({
             const open = expanded === row.position.code;
             return (
               <article key={`${stage}:${row.position.code}`} className={`inspection-photos__row${row.required && row.photos.length === 0 ? " is-missing" : ""}`}>
-                <button type="button" className="inspection-photos__row-button" aria-expanded={open} onClick={() => setExpanded(open ? null : row.position.code)}>
+                <button type="button" className="inspection-photos__row-button" data-photo-position={row.position.code} aria-expanded={open} onClick={() => setExpanded(open ? null : row.position.code)}>
                   <span>{row.photos.length > 0 ? <CheckCircle2 size={17} aria-hidden /> : <AlertTriangle size={17} aria-hidden />}</span>
                   <strong title={row.position.label}>{row.position.label}</strong>
                   <small>{row.required ? "Obrigatória" : row.position.recommended ? "Recomendada" : "Opcional"}</small>
@@ -223,9 +233,7 @@ export function InspectionPhotosPanel({
                         </Button>
                       </div>
                     ) : (
-                      <p>{stage === "DOCUMENTS" || stage === "REPAIRS"
-                        ? "O envio desta etapa será entregue no bloco próprio."
-                        : "Você pode consultar as fotos, mas não tem permissão para enviar."}</p>
+                      <p>Você pode consultar as fotos, mas não tem permissão para enviar nesta etapa.</p>
                     )}
                     {row.invalidated.map((photo) => (
                       <div key={photo.id} className="inspection-photos__history">
@@ -250,10 +258,22 @@ export function InspectionPhotosPanel({
 
         <aside className="inspection-photos__summary">
           <h4>Fotos por etapa</h4>
-          {data.stages.map((item) => <button key={item.code} type="button" onClick={() => changeStage(item.code)}><span>{item.label}</span><b>{item.count}</b></button>)}
+          {data.stages.map((item) => (
+            <button key={item.code} type="button" onClick={() => changeStage(item.code)}>
+              <span>{item.label}<progress value={item.filled} max={Math.max(1, item.positions)} aria-label={`Progresso de ${item.label}`} /></span>
+              <b>{item.filled}/{item.positions}</b>
+            </button>
+          ))}
           <h4>Ativação da custódia</h4>
           <p>{view.complete ? "Vistoria e fotos obrigatórias concluídas." : `${data.totalEntryMissing} foto(s) obrigatória(s) de entrada pendente(s).`}</p>
-          {data.comparisons.length > 0 ? <><h4>Entrada × saída</h4>{data.comparisons.map((item) => <p key={item.key}>{item.label}: {item.entry ? "entrada ✓" : "entrada —"} · {item.exit ? "saída ✓" : "saída —"}</p>)}</> : null}
+          {data.totalEntryMissing > 0 ? <Button type="button" size="sm" variant="secondary" onClick={goToFirstMissing}>Ir para a primeira pendência</Button> : null}
+          {data.comparisons.length > 0 ? <><h4>Entrada × saída</h4>{data.comparisons.map((item) => (
+            <div className="inspection-photos__comparison" key={item.key}>
+              <strong>{item.label}</strong>
+              <div><span>Entrada</span>{item.entry ? <PhotoThumb photo={item.entry} context={context} /> : <small>Sem imagem</small>}</div>
+              <div><span>Saída</span>{item.exit ? <PhotoThumb photo={item.exit} context={context} /> : <small>Sem imagem</small>}</div>
+            </div>
+          ))}</> : null}
         </aside>
       </div>
 
@@ -275,7 +295,7 @@ function PhotoThumb({ photo, context }: { readonly photo: InspectionPhotoItem; r
   return <img src={state.url} alt="Prévia da foto" loading="lazy" />;
 }
 
-function PhotoGallery({ photos, index, context, onIndex, onClose }: { readonly photos: readonly InspectionPhotoItem[]; readonly index: number; readonly context: ProcessesApiContext; readonly onIndex: (index: number) => void; readonly onClose: () => void }) {
+export function PhotoGallery({ photos, index, context, onIndex, onClose }: { readonly photos: readonly InspectionPhotoItem[]; readonly index: number; readonly context: ProcessesApiContext; readonly onIndex: (index: number) => void; readonly onClose: () => void }) {
   const photo = photos[index]!;
   const { state } = useInspectionPhoto(photo.fileUrl, context);
   useEffect(() => {
@@ -295,14 +315,22 @@ function PhotoGallery({ photos, index, context, onIndex, onClose }: { readonly p
         <Button type="button" variant="secondary" aria-label="Próxima foto" onClick={() => onIndex((index + 1) % photos.length)}><ChevronRight aria-hidden /></Button>
       </div>
       <div className="inspection-photos__gallery-actions">
-        <span><Expand size={14} aria-hidden /> Use ← e → para navegar</span>
+        <span><Expand size={14} aria-hidden /> {formatDateTime(photo.createdAt)} · {photo.uploadedByName ?? "Autor não identificado"}</span>
         {state.status === "ready" ? <a className="ui-button ui-button--secondary ui-button--sm" href={state.url} download><Download size={14} aria-hidden /> Baixar</a> : null}
+      </div>
+      <div className="inspection-photos__gallery-thumbs" aria-label="Miniaturas da galeria">
+        {photos.map((item, itemIndex) => (
+          <button key={item.id} type="button" className={itemIndex === index ? "is-active" : ""} aria-label={`Abrir foto ${itemIndex + 1}`} aria-pressed={itemIndex === index} onClick={() => onIndex(itemIndex)}>
+            <PhotoThumb photo={item} context={context} />
+            <span>{formatDateTime(item.createdAt)}<br />{item.uploadedByName ?? "Autor não identificado"}</span>
+          </button>
+        ))}
       </div>
     </Modal>
   );
 }
 
-function buildRows(view: NonNullable<InspectionView>, stage: InspectionPhotoStage, history: readonly InspectionPhotoHistoryItem[]) {
+export function buildInspectionPhotoRows(view: NonNullable<InspectionView>, stage: InspectionPhotoStage, history: readonly InspectionPhotoHistoryItem[]) {
   const stages = (view.stages.length > 0 ? view.stages : Object.entries(FALLBACK_STAGE_LABELS).map(([code, label]) => ({ code: code as InspectionPhotoStage, label })));
   const positions = view.positions.filter((position) => position.stage === stage);
   const photosFor = (code: string) => view.photos.filter((photo) => photo.stage === stage && photo.position === code);
@@ -317,14 +345,20 @@ function buildRows(view: NonNullable<InspectionView>, stage: InspectionPhotoStag
   const allRows = view.positions.map((position) => ({ position, photos: view.photos.filter((photo) => photo.stage === position.stage && photo.position === position.code) }));
   const stageSummaries = stages.map((item) => {
     const stageRows = allRows.filter((row) => row.position.stage === item.code);
-    return { ...item, count: stageRows.reduce((sum, row) => sum + row.photos.length, 0), missing: item.code === "ENTRY" ? stageRows.filter((row) => view.requiredSets.includes(row.position.code) && row.photos.length === 0).length : 0 };
+    return {
+      ...item,
+      count: stageRows.reduce((sum, row) => sum + row.photos.length, 0),
+      positions: stageRows.length,
+      filled: stageRows.filter((row) => row.photos.length > 0).length,
+      missing: item.code === "ENTRY" ? stageRows.filter((row) => view.requiredSets.includes(row.position.code) && row.photos.length === 0).length : 0,
+    };
   });
-  const compareEntries = new Map<string, { label: string; entry: boolean; exit: boolean }>();
+  const compareEntries = new Map<string, { label: string; entry?: InspectionPhotoItem; exit?: InspectionPhotoItem }>();
   for (const row of allRows) {
     if (!row.position.compareKey) continue;
-    const current = compareEntries.get(row.position.compareKey) ?? { label: row.position.label.replace(/ na saída$/, ""), entry: false, exit: false };
-    if (row.position.stage === "ENTRY") current.entry = row.photos.length > 0;
-    if (row.position.stage === "EXIT") current.exit = row.photos.length > 0;
+    const current = compareEntries.get(row.position.compareKey) ?? { label: row.position.label.replace(/ na saída$/, "") };
+    if (row.position.stage === "ENTRY") current.entry = row.photos[0];
+    if (row.position.stage === "EXIT") current.exit = row.photos[0];
     compareEntries.set(row.position.compareKey, current);
   }
   return {
@@ -334,10 +368,19 @@ function buildRows(view: NonNullable<InspectionView>, stage: InspectionPhotoStag
     missingRequired,
     totalEntryMissing: stageSummaries.find((item) => item.code === "ENTRY")?.missing ?? 0,
     nextMissing: rows.find((row) => row.required && row.photos.length === 0)?.position,
+    firstMissingEntry: allRows.find((row) => row.position.stage === "ENTRY" && view.requiredSets.includes(row.position.code) && row.photos.length === 0)?.position,
     duplicates: view.photos.filter((photo) => photo.stage === stage && photo.duplicate).length,
     invalidated: history.filter((photo) => photo.stage === stage && photo.status === "invalidated").length,
     comparisons: [...compareEntries.entries()].map(([key, value]) => ({ key, ...value })).filter((item) => item.entry || item.exit),
   };
+}
+
+export function canUploadInspectionPhotoStage(stage: InspectionPhotoStage, permissions: readonly string[]): boolean {
+  if (!permissions.includes("screen:patios:processo:fotos")) return false;
+  if (permissions.includes("impound:inspect")) return true;
+  if (stage === "DOCUMENTS") return permissions.includes("impound:photos_upload_documents");
+  if (stage === "REPAIRS") return permissions.includes("impound:photos_upload_repairs");
+  return false;
 }
 
 function readPreference(key: string): { stage: InspectionPhotoStage; filter: PhotoFilter } {

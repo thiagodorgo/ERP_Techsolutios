@@ -278,6 +278,7 @@ export function buildQuery(params: Partial<ProcessesFilters>): string {
   if (authority) query.set("authority", authority);
   if (params.periodStart?.trim()) query.set("period_start", params.periodStart.trim());
   if (params.periodEnd?.trim()) query.set("period_end", params.periodEnd.trim());
+  if (params.missingRequiredEntryPhotos === true) query.set("missing_required_entry_photos", "true");
   if (params.limit && Number.isFinite(params.limit)) query.set("limit", String(params.limit));
   if (Number.isFinite(params.offset) && (params.offset ?? 0) > 0) query.set("offset", String(params.offset));
   if (params.sortBy) {

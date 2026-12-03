@@ -49,6 +49,8 @@ export const IMPOUND_PERMISSIONS = {
   update: "impound:update",
   transition: "impound:transition",
   inspect: "impound:inspect",
+  uploadDocumentPhotos: "impound:photos_upload_documents",
+  uploadRepairPhotos: "impound:photos_upload_repairs",
   allocate: "impound:allocate",
   notify: "impound:notify",
   correctEntryDate: "impound:correct_entry_date",
