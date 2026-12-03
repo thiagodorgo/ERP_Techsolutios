@@ -68,6 +68,20 @@ export class ImpoundController {
     return { data: toImpoundProcessDto(process) };
   }
 
+  async grantLateEntry(request: Request) {
+    const [service, actor] = await this.resolveServiceWithActor(request);
+    const grant = await service.grantLateEntry(actor, request.body ?? {});
+    await recordRequestAuditBestEffort(request, {
+      action: "impound.late_entry_granted",
+      resourceType: "impound_late_entry_grant",
+      resourceId: grant.id,
+      outcome: "success",
+      severity: "warning",
+      metadata: { scope: grant.scope, validOn: grant.validOn },
+    });
+    return { status: 201, data: { id: grant.id, requesterUserId: grant.requesterUserId, scope: grant.scope, validOn: grant.validOn } };
+  }
+
   async listEvents(request: Request) {
     const [service, actor] = await this.resolveServiceWithActor(request);
     const events = await service.listEvents(actor, readRouteParam(request.params.processId));

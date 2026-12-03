@@ -1,0 +1,145 @@
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import path from "node:path";
+import test from "node:test";
+import { fileURLToPath } from "node:url";
+
+import {
+  LEGACY_ACCESS_ROLE_PERMISSIONS,
+  LEGACY_ACCESS_ROLE_KEYS,
+} from "../src/modules/core-saas/permissions/legacy-access.catalog.js";
+
+const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
+const PREFIX = "20261201190000_add_user_permission_grants";
+const migration = fs.readFileSync(path.join(ROOT, "prisma", "migrations", PREFIX, "migration.sql"), "utf8");
+const permissionMigrations = fs
+  .readdirSync(path.join(ROOT, "prisma", "migrations"), { withFileTypes: true })
+  .filter((entry) => entry.isDirectory() && entry.name >= PREFIX)
+  .sort((left, right) => left.name.localeCompare(right.name))
+  .map((entry) => fs.readFileSync(path.join(ROOT, "prisma", "migrations", entry.name, "migration.sql"), "utf8"));
+
+const sqlStringList = (source: string): string[] =>
+  [...source.matchAll(/'([^']+)'/g)].map((match) => match[1]);
+
+const migratedLegacyRolePermissions = (): Map<string, Set<string>> => {
+  const legacyRoles = new Set<string>(LEGACY_ACCESS_ROLE_KEYS);
+  const permissionsByRole = new Map<string, Set<string>>(
+    [...legacyRoles].map((role) => [role, new Set<string>()]),
+  );
+  const knownScreenPermissions = new Set<string>();
+
+  for (const statement of permissionMigrations.flatMap((source) => source.split(";"))) {
+    const arrayTargets = statement.match(/r\.key IN \(([^)]+)\)/)?.[1];
+    if (/INSERT INTO permissions/.test(statement)) {
+      sqlStringList(statement)
+        .filter((permission) => permission.startsWith("screen:"))
+        .forEach((permission) => knownScreenPermissions.add(permission));
+    }
+
+    if (/p\.key LIKE 'screen:%'/.test(statement) && arrayTargets) {
+      for (const role of sqlStringList(arrayTargets)) {
+        if (!legacyRoles.has(role)) continue;
+        const rolePermissions = permissionsByRole.get(role) ?? new Set<string>();
+        knownScreenPermissions.forEach((permission) => rolePermissions.add(permission));
+        permissionsByRole.set(role, rolePermissions);
+      }
+      continue;
+    }
+
+    if (/WITH (?:profile_permissions|grants)\(role_key, permission_keys\)/.test(statement)) {
+      const rows = statement.match(
+        /WITH (?:profile_permissions|grants)\(role_key, permission_keys\) AS \([\s\S]*?VALUES([\s\S]*?)\), expanded AS/,
+      )?.[1];
+      assert.ok(rows, "a migração deve declarar a matriz de permissões por papel");
+      for (const row of rows.matchAll(/\('([^']+)',\s*'([^']*)'\)/g)) {
+        if (legacyRoles.has(row[1])) {
+          const rolePermissions = permissionsByRole.get(row[1]) ?? new Set<string>();
+          row[2].split(/\s+/).filter(Boolean).forEach((permission) => rolePermissions.add(permission));
+          permissionsByRole.set(row[1], rolePermissions);
+        }
+      }
+      continue;
+    }
+
+    if (statement.includes("FROM roles source") && statement.includes("CROSS JOIN roles target")) {
+      const source = statement.match(/source\.key = '([^']+)'/)?.[1];
+      const targets = statement.match(/target\.key IN \(([^)]+)\)/)?.[1];
+      assert.ok(source && targets, "a herança SQL deve nomear origem e destinos");
+      for (const target of sqlStringList(targets)) {
+        if (legacyRoles.has(target)) {
+          const rolePermissions = permissionsByRole.get(target) ?? new Set<string>();
+          (permissionsByRole.get(source) ?? new Set<string>()).forEach((permission) => rolePermissions.add(permission));
+          permissionsByRole.set(target, rolePermissions);
+        }
+      }
+      continue;
+    }
+
+    const arrayGrant = statement.match(/p\.key = ANY\(ARRAY\[([\s\S]*?)\]\)/)?.[1];
+    if (arrayGrant && arrayTargets) {
+      for (const role of sqlStringList(arrayTargets)) {
+        if (!legacyRoles.has(role)) continue;
+        const rolePermissions = permissionsByRole.get(role) ?? new Set<string>();
+        sqlStringList(arrayGrant).forEach((permission) => rolePermissions.add(permission));
+        permissionsByRole.set(role, rolePermissions);
+      }
+      continue;
+    }
+
+    const singlePermission = statement.match(/p\.key = '([^']+)'/)?.[1];
+    if (singlePermission && arrayTargets) {
+      for (const role of sqlStringList(arrayTargets)) {
+        if (!legacyRoles.has(role)) continue;
+        const rolePermissions = permissionsByRole.get(role) ?? new Set<string>();
+        rolePermissions.add(singlePermission);
+        permissionsByRole.set(role, rolePermissions);
+      }
+      continue;
+    }
+
+    const singleRole = statement.match(/r\.key = '([^']+)'/)?.[1];
+    if (singlePermission && singleRole && legacyRoles.has(singleRole)) {
+      const rolePermissions = permissionsByRole.get(singleRole) ?? new Set<string>();
+      if (/\bDELETE FROM role_permissions/.test(statement)) {
+        rolePermissions.delete(singlePermission);
+      } else {
+        rolePermissions.add(singlePermission);
+      }
+      permissionsByRole.set(singleRole, rolePermissions);
+    }
+  }
+
+  return permissionsByRole;
+};
+
+test("B-LEG-M11-03 migration drill: transação, tenant-first, RLS e catálogo idempotente", () => {
+  assert.match(migration, /^BEGIN;/m);
+  assert.match(migration, /^COMMIT;/m);
+  assert.match(migration, /FOREIGN KEY \("tenant_id", "user_id"\)/);
+  assert.match(migration, /ENABLE ROW LEVEL SECURITY/);
+  assert.match(migration, /FORCE ROW LEVEL SECURITY/);
+  assert.match(migration, /current_setting\('app\.current_tenant_id'/);
+  assert.match(migration, /ON CONFLICT \(key\) DO NOTHING/);
+  assert.match(migration, /legacy_unit_authority_manager[\s\S]+DELETE FROM role_permissions/);
+  assert.match(migration, /p\.key = 'charging:online_payment'/);
+});
+
+test("B-LEG-M11-03 migration drill: revogação é lógica e validade é consistente", () => {
+  assert.match(migration, /"revoked_at" TIMESTAMPTZ/);
+  assert.match(migration, /"effect" IN \('allow', 'deny'\)/);
+  assert.match(migration, /"expires_at" IS NULL OR "expires_at" > "starts_at"/);
+  assert.match(migration, /"effect" = 'deny' OR "expires_at" IS NOT NULL/);
+  assert.doesNotMatch(migration, /DELETE FROM "user_permission_grants"/);
+});
+
+test("B-LEG-M11-03/M03-01 migration drill: catálogo runtime e migrações sequenciais coincidem", () => {
+  const migrated = migratedLegacyRolePermissions();
+
+  for (const role of LEGACY_ACCESS_ROLE_KEYS) {
+    assert.deepEqual(
+      [...LEGACY_ACCESS_ROLE_PERMISSIONS[role]].sort(),
+      [...(migrated.get(role) ?? [])].sort(),
+      `perfil divergente: ${role}`,
+    );
+  }
+});

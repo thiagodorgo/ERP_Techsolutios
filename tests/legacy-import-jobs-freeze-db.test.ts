@@ -27,6 +27,7 @@ if (!connectionString) {
     const h = await harnessPromise;
     await h.admin.historicalRecord.deleteMany({ where: { tenant_id: h.tenantA } });
     await h.admin.legacyRecordMap.deleteMany({ where: { tenant_id: h.tenantA } });
+    await h.admin.legacyImportIssue.deleteMany({ where: { tenant_id: h.tenantA } });
     await h.admin.legacyImportBatch.deleteMany({ where: { tenant_id: h.tenantA } });
     await h.admin.tenant.deleteMany({ where: { id: h.tenantA } });
     await h.role.drop();

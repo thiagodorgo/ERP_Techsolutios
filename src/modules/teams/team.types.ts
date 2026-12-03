@@ -39,6 +39,7 @@ export type Team = {
 
 export type ListTeamsInput = {
   readonly tenantId: string;
+  readonly allowedTeamIds?: readonly string[];
   readonly isActive?: boolean;
   readonly search?: string;
   readonly limit: number;

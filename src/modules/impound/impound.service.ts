@@ -8,6 +8,12 @@ import {
   type AttachmentUpload,
 } from "../attachments/attachment.storage.js";
 import { readChecklistStorageConfig } from "../checklists/storage/checklist-storage.factory.js";
+import {
+  canAccessScopedResource,
+  resolveActorAccessScope,
+  type EffectiveUserAccessScope,
+  type UserAccessScopeReader,
+} from "../core-saas/access-scope/user-access-scope.js";
 import { UploadGateError, uploadGateStatus, verifyUploadContent } from "../evidence/upload-gate.js";
 import { normalizePlateKey } from "../portal-shared/index.js";
 import type { OccupancyService } from "../yard/yard.service.js";
@@ -36,6 +42,7 @@ import type {
   ImpoundQueue,
   ImpoundStatus,
   ListImpoundProcessResult,
+  LateEntryGrant,
 } from "./impound.types.js";
 import { ImpoundError } from "./impound.types.js";
 import {
@@ -45,6 +52,7 @@ import {
   nullableYear,
   optionalString,
   parseLimit,
+  parseChassis,
   parseOffset,
   parseOptionalDate,
   parseOptionalQueue,
@@ -53,6 +61,7 @@ import {
   parseOptionalUuid,
   parsePeriodField,
   parsePlate,
+  parseRenavam,
   parseRequiredUuid,
   parseSearch,
   parseSortBy,
@@ -69,6 +78,9 @@ export type InspectionView = {
 };
 
 type RawRecord = Record<string, unknown>;
+
+type FinancialInstitutionRef = { readonly id: string; readonly name: string } | undefined;
+type FinancialInstitutionResolver = (tenantId: string, financialInstitutionId: string) => Promise<FinancialInstitutionRef>;
 
 // B-LEG-M01-02 — expansão de fila → conjunto de estados. "em pátio" = custódia ativa + recepção + bloqueio +
 // leilão (espelha o modo A do velho). "liberados" = liberado (definitivo ou para reparo).
@@ -91,29 +103,37 @@ export function releasedWindowStart(now: Date): Date {
   return parseBusinessDate(civil);
 }
 
-const UNSUPPORTED_LIST_FILTERS = ["type", "vehicle_type", "vehicleType"] as const;
-
-function assertNoUnsupportedFilter(query: RawRecord): void {
-  for (const key of UNSUPPORTED_LIST_FILTERS) {
-    const value = query[key];
-    if (value !== undefined && value !== null && String(value).trim() !== "") {
-      throw new ImpoundError(400, "IMPOUND_FILTER_UNSUPPORTED", "vehicle_type_filter_unavailable", "The vehicle type filter is not available: the process has no vehicle type yet.");
-    }
-  }
-}
-
 export class ImpoundService {
   // occupancy é OPCIONAL: em PR-05 assignSpot é exercitado por teste com o OccupancyService de memória; o wire
   // HTTP (autoridade/impound dirige a alocação) é PR-06.
   constructor(
     private readonly repository: ImpoundRepository,
     private readonly occupancy?: OccupancyService,
+    private readonly accessScopes?: UserAccessScopeReader,
+    private readonly financialInstitutionResolver?: FinancialInstitutionResolver,
   ) {}
 
+  // B-LEG-M12-07 — resolve a financeira (id → nome) dentro do tenant. A FK composta é o backstop DB; esta
+  // resolução dá o 404 amigável antes do INSERT/UPDATE e alimenta o NOME exibido no DTO.
+  private async resolveFinancialInstitution(tenantId: string, financialInstitutionId: string): Promise<FinancialInstitutionRef> {
+    if (this.financialInstitutionResolver) {
+      return this.financialInstitutionResolver(tenantId, financialInstitutionId);
+    }
+    const { resolveFinancialInstitutionForTenant } = await import("../financial-institutions/financial-institution.service.js");
+    return resolveFinancialInstitutionForTenant(tenantId, financialInstitutionId);
+  }
+
+  private async resolveOptionalFinancialInstitution(tenantId: string, rawId: unknown): Promise<{ id: string; name: string } | undefined> {
+    const financialInstitutionId = parseOptionalUuid(rawId, "financialInstitutionId");
+    if (!financialInstitutionId) return undefined;
+    const financeira = await this.resolveFinancialInstitution(tenantId, financialInstitutionId);
+    if (!financeira) {
+      throw new ImpoundError(404, "FINANCIAL_INSTITUTION_NOT_FOUND", "not_found", "Financial institution was not found for this organization.");
+    }
+    return financeira;
+  }
+
   async list(actor: ImpoundActorContext, query: RawRecord): Promise<ListImpoundProcessResult> {
-    // B-LEG-M01-02 — o filtro de TIPO de veículo (aceite 009) não tem dado no processo (não há coluna de tipo em
-    // impound_processes). Falha fechado: nunca ignora o parâmetro e devolve tudo como se tivesse filtrado.
-    assertNoUnsupportedFilter(query);
     const queue = parseOptionalQueue(query.queue);
     const status = parseOptionalStatus(query.status);
     // B-LEG-M01-02 (conserto do achado 2): fila + situação combinam por E. Quando os dois vêm, a situação
@@ -133,11 +153,24 @@ export class ImpoundService {
       periodStart = releasedWindowStart(new Date());
     }
 
+    const scope = await this.resolveScope(actor);
+    const vehicleTypeId = parseOptionalUuid(
+      query.vehicle_type_id ?? query.vehicleTypeId ?? query.vehicle_type ?? query.vehicleType ?? query.type,
+      "vehicleTypeId",
+    );
     return this.repository.listProcesses({
       tenantId: actor.tenantId,
       statuses,
       yardId: parseOptionalUuid(query.yard_id ?? query.yardId, "yardId"),
       profileId: parseOptionalUuid(query.profile_id ?? query.profileId, "profileId"),
+      ...(vehicleTypeId === undefined ? {} : { vehicleTypeId }),
+      ...(scope.organizationWide
+        ? {}
+        : {
+            allowedBranchIds: [...scope.branchIds],
+            allowedYardIds: [...scope.yardIds],
+            allowedProfileIds: [...scope.authorityIds],
+          }),
       plate: parsePlate(query.plate ?? query.vehicle_plate),
       search: parseSearch(query.search ?? query.q),
       authority: optionalString(query.authority ?? query.origin_authority),
@@ -155,14 +188,21 @@ export class ImpoundService {
   async create(actor: ImpoundActorContext, body: RawRecord): Promise<ImpoundProcess> {
     const vehicleUnidentified = readOptionalBoolean(body.vehicle_unidentified ?? body.vehicleUnidentified) ?? false;
     const vehiclePlate = parsePlate(body.vehicle_plate ?? body.vehiclePlate);
-    const vehicleChassis = optionalString(body.vehicle_chassis ?? body.vehicleChassis, 40);
-    const vehicleRenavam = optionalString(body.vehicle_renavam ?? body.vehicleRenavam, 40);
+    const vehicleChassis = parseChassis(body.vehicle_chassis ?? body.vehicleChassis);
+    const vehicleRenavam = parseRenavam(body.vehicle_renavam ?? body.vehicleRenavam);
     const unidentifiedReason = optionalString(body.unidentified_reason ?? body.unidentifiedReason, 500);
+    const yardId = parseOptionalUuid(body.yard_id ?? body.yardId, "yardId");
+    const profileId = parseRequiredUuid(body.profile_id ?? body.profileId, "profileId");
+    const scope = await this.resolveScope(actor);
+    if (!canAccessScopedResource(scope, { yardId, authorityId: profileId })) {
+      throw new ImpoundError(404, "IMPOUND_NOT_FOUND", "not_found", "Custody process was not found.");
+    }
 
     // D-Ω5P-09 / CHECK identity (app-level; belt-and-suspenders com o CHECK do banco).
     assertIdentity({ vehiclePlate, vehicleChassis, vehicleRenavam, vehicleUnidentified, unidentifiedReason });
 
     const now = new Date();
+    const financeira = await this.resolveOptionalFinancialInstitution(actor.tenantId, body.financial_institution_id ?? body.financialInstitutionId);
     return this.repository.createProcess({
       tenantId: actor.tenantId,
       vehiclePlate,
@@ -172,16 +212,30 @@ export class ImpoundService {
       vehicleModel: optionalString(body.vehicle_model ?? body.vehicleModel, 80),
       vehicleColor: optionalString(body.vehicle_color ?? body.vehicleColor, 40),
       vehicleYear: nullableYear(body.vehicle_year ?? body.vehicleYear) ?? undefined,
+      vehicleTypeId: parseOptionalUuid(body.vehicle_type_id ?? body.vehicleTypeId, "vehicleTypeId"),
+      removalDocumentNumber: optionalString(body.removal_document_number ?? body.removalDocumentNumber, 80),
+      driverName: optionalString(body.driver_name ?? body.driverName, 160),
+      ownerName: optionalString(body.owner_name ?? body.ownerName, 160),
+      ownerPostalCode: optionalPostalCode(body.owner_postal_code ?? body.ownerPostalCode),
+      ownerStreet: optionalString(body.owner_street ?? body.ownerStreet, 160),
+      ownerNumber: optionalString(body.owner_number ?? body.ownerNumber, 30),
+      ownerComplement: optionalString(body.owner_complement ?? body.ownerComplement, 120),
+      ownerNeighborhood: optionalString(body.owner_neighborhood ?? body.ownerNeighborhood, 120),
+      ownerCity: optionalString(body.owner_city ?? body.ownerCity, 120),
+      ownerState: optionalState(body.owner_state ?? body.ownerState),
+      ownerIbge: optionalIbge(body.owner_ibge ?? body.ownerIbge),
       vehicleUnidentified,
       unidentifiedReason,
-      yardId: parseOptionalUuid(body.yard_id ?? body.yardId, "yardId"),
-      profileId: parseRequiredUuid(body.profile_id ?? body.profileId, "profileId"),
+      yardId,
+      profileId,
       originAuthority: assertNonEmptyString(body.origin_authority ?? body.originAuthority, "originAuthority", 200),
       originAgentName: optionalString(body.origin_agent_name ?? body.originAgentName, 160),
       authorityCaseNumber: optionalString(body.authority_case_number ?? body.authorityCaseNumber, 80),
       incidentReportNumber: optionalString(body.incident_report_number ?? body.incidentReportNumber, 80),
       legalBasis: optionalString(body.legal_basis ?? body.legalBasis, 240),
       serviceOrderId: parseOptionalUuid(body.service_order_id ?? body.serviceOrderId, "serviceOrderId"),
+      financialInstitutionId: financeira?.id,
+      financialInstitutionName: financeira?.name,
       createdBy: actor.userId,
       updatedBy: actor.userId,
       // Evento de abertura da cadeia (I2): STATUS_CHANGE null→IN_REMOVAL.
@@ -234,11 +288,35 @@ export class ImpoundService {
   }
 
   async get(actor: ImpoundActorContext, processId: string): Promise<ImpoundProcess> {
+    return (await this.getWithScope(actor, processId)).process;
+  }
+
+  private async getWithScope(
+    actor: ImpoundActorContext,
+    processId: string,
+  ): Promise<{ readonly process: ImpoundProcess; readonly scope: EffectiveUserAccessScope }> {
     const process = await this.repository.findProcessById(actor.tenantId, parseRequiredUuid(processId, "processId"));
     if (!process) {
       throw new ImpoundError(404, "IMPOUND_NOT_FOUND", "not_found", "Custody process was not found.");
     }
-    return process;
+    const scope = await this.resolveScope(actor);
+    if (!canAccessScopedResource(scope, { yardId: process.yardId, authorityId: process.profileId })) {
+      throw new ImpoundError(404, "IMPOUND_NOT_FOUND", "not_found", "Custody process was not found.");
+    }
+    return { process, scope };
+  }
+
+  private async resolveScope(actor: ImpoundActorContext): Promise<EffectiveUserAccessScope> {
+    if (!this.accessScopes) {
+      return {
+        organizationWide: true,
+        branchIds: new Set(),
+        yardIds: new Set(),
+        teamIds: new Set(),
+        authorityIds: new Set(),
+      };
+    }
+    return resolveActorAccessScope(this.accessScopes, actor);
   }
 
   // PR-06 (D-Ω5P-REC-03) — abertura de custódia pelo SWEEP (ator = SISTEMA, fora do RBAC HTTP). Cria o processo
@@ -257,6 +335,10 @@ export class ImpoundService {
     readonly vehicleBrand?: string;
     readonly vehicleModel?: string;
     readonly vehicleColor?: string;
+    readonly vehicleChassis?: string;
+    readonly vehicleRenavam?: string;
+    readonly removalDocumentNumber?: string;
+    readonly driverName?: string;
   }): Promise<{ readonly opened: boolean; readonly processId?: string }> {
     // F-1 — abertura ATÔMICA (create + abertura + RECEPTION numa ÚNICA tx): nenhum half-open pode nascer.
     try {
@@ -272,6 +354,10 @@ export class ImpoundService {
         vehicleBrand: input.vehicleBrand,
         vehicleModel: input.vehicleModel,
         vehicleColor: input.vehicleColor,
+        vehicleChassis: parseChassis(input.vehicleChassis),
+        vehicleRenavam: parseRenavam(input.vehicleRenavam),
+        removalDocumentNumber: optionalString(input.removalDocumentNumber, 80),
+        driverName: optionalString(input.driverName, 160),
       });
       return { opened: true, processId: process.id };
     } catch (error) {
@@ -330,28 +416,105 @@ export class ImpoundService {
   }
 
   async update(actor: ImpoundActorContext, processId: string, body: RawRecord): Promise<ImpoundProcess> {
-    await this.get(actor, processId);
-    // Metadado do bem/origem — NUNCA status (a FSM é o único caminho de status).
-    const updated = await this.repository.updateProcess({
-      tenantId: actor.tenantId,
-      processId: parseRequiredUuid(processId, "processId"),
+    const current = await this.get(actor, processId);
+    if (current.status === "IN_REMOVAL") {
+      throw new ImpoundError(409, "IMPOUND_CONFLICT", "process_not_confirmed", "Only a confirmed custody process can be corrected.");
+    }
+    const rawFinancialInstitution = Object.prototype.hasOwnProperty.call(body, "financial_institution_id")
+      ? body.financial_institution_id
+      : body.financialInstitutionId;
+    const financeira =
+      rawFinancialInstitution === undefined
+        ? undefined
+        : rawFinancialInstitution === null || rawFinancialInstitution === ""
+          ? null
+          : await this.resolveOptionalFinancialInstitution(actor.tenantId, rawFinancialInstitution);
+    const patch = {
       vehiclePlate: normalizePlatePatch(body.vehicle_plate ?? body.vehiclePlate),
-      vehicleChassis: nullableString(body.vehicle_chassis ?? body.vehicleChassis, 40),
-      vehicleRenavam: nullableString(body.vehicle_renavam ?? body.vehicleRenavam, 40),
+      vehicleChassis: normalizeChassisPatch(body.vehicle_chassis ?? body.vehicleChassis),
+      vehicleRenavam: normalizeRenavamPatch(body.vehicle_renavam ?? body.vehicleRenavam),
       vehicleBrand: nullableString(body.vehicle_brand ?? body.vehicleBrand, 80),
       vehicleModel: nullableString(body.vehicle_model ?? body.vehicleModel, 80),
       vehicleColor: nullableString(body.vehicle_color ?? body.vehicleColor, 40),
       vehicleYear: nullableYear(body.vehicle_year ?? body.vehicleYear),
+      vehicleTypeId: parseNullableUuid(body.vehicle_type_id ?? body.vehicleTypeId, "vehicleTypeId"),
+      removalDocumentNumber: nullableString(body.removal_document_number ?? body.removalDocumentNumber, 80),
+      driverName: nullableString(body.driver_name ?? body.driverName, 160),
+      ownerName: nullableString(body.owner_name ?? body.ownerName, 160),
+      ownerPostalCode: nullablePostalCode(body.owner_postal_code ?? body.ownerPostalCode),
+      ownerStreet: nullableString(body.owner_street ?? body.ownerStreet, 160),
+      ownerNumber: nullableString(body.owner_number ?? body.ownerNumber, 30),
+      ownerComplement: nullableString(body.owner_complement ?? body.ownerComplement, 120),
+      ownerNeighborhood: nullableString(body.owner_neighborhood ?? body.ownerNeighborhood, 120),
+      ownerCity: nullableString(body.owner_city ?? body.ownerCity, 120),
+      ownerState: nullableState(body.owner_state ?? body.ownerState),
+      ownerIbge: nullableIbge(body.owner_ibge ?? body.ownerIbge),
+      enteredAt: parseEntryDatePatch(body.entered_at ?? body.enteredAt),
       originAgentName: nullableString(body.origin_agent_name ?? body.originAgentName, 160),
       authorityCaseNumber: nullableString(body.authority_case_number ?? body.authorityCaseNumber, 80),
       incidentReportNumber: nullableString(body.incident_report_number ?? body.incidentReportNumber, 80),
       legalBasis: nullableString(body.legal_basis ?? body.legalBasis, 240),
+      financialInstitutionId: financeira === undefined ? undefined : financeira ? financeira.id : null,
+      financialInstitutionName: financeira === null ? null : financeira?.name,
+    };
+    const changedFields = changedPatchFields(current, patch);
+    if (changedFields.length === 0) return current;
+    let entryDateReason: string | undefined;
+    let lateEntryGrantId: string | undefined;
+    if (patch.enteredAt !== undefined) {
+      if (!actor.permissions.includes("impound:correct_entry_date")) {
+        throw new ImpoundError(403, "IMPOUND_FORBIDDEN", "correct_entry_date_forbidden", "A correção da data de entrada exige permissão específica.");
+      }
+      entryDateReason = assertNonEmptyString(body.entry_date_reason ?? body.entryDateReason, "entryDateReason", 500);
+      if (deriveBusinessDate(patch.enteredAt) !== deriveBusinessDate(new Date())) {
+        const grant = await this.repository.findLateEntryGrant(actor.tenantId, actor.userId, "impound_entry", deriveBusinessDate(new Date()));
+        if (!grant) {
+          throw new ImpoundError(403, "IMPOUND_LATE_ENTRY_FORBIDDEN", "late_entry_grant_required", "Lançamento fora do prazo exige autorização diária válida.");
+        }
+        lateEntryGrantId = grant.id;
+      }
+    }
+    // Metadado do bem/origem — NUNCA status (a FSM é o único caminho de status).
+    const updated = await this.repository.updateProcess({
+      tenantId: actor.tenantId,
+      processId: parseRequiredUuid(processId, "processId"),
+      ...patch,
       updatedBy: actor.userId,
+      event: {
+        type: "ADJUSTMENT",
+        payload: entryDateReason
+          ? { fields: changedFields, reason: "entry_date_corrected", correctionReason: entryDateReason, lateEntryGrantId: lateEntryGrantId ?? null }
+          : { fields: changedFields, reason: "metadata_corrected" },
+        occurredAt: new Date(),
+        actorId: actor.userId,
+      },
     });
     if (!updated) {
       throw new ImpoundError(404, "IMPOUND_NOT_FOUND", "not_found", "Custody process was not found.");
     }
     return updated;
+  }
+
+  async grantLateEntry(actor: ImpoundActorContext, body: RawRecord): Promise<LateEntryGrant> {
+    if (!actor.permissions.includes("late_entry:grant")) {
+      throw new ImpoundError(403, "IMPOUND_FORBIDDEN", "late_entry_grant_forbidden", "A autorização diária exige permissão específica.");
+    }
+    const requesterUserId = parseRequiredUuid(body.requester_user_id ?? body.requesterUserId, "requesterUserId");
+    if (requesterUserId === actor.userId) {
+      throw new ImpoundError(403, "IMPOUND_FORBIDDEN", "late_entry_self_approval", "O aprovador deve ser distinto do solicitante.");
+    }
+    const validOn = deriveBusinessDate(parseOptionalDate(body.valid_on ?? body.validOn, "validOn") ?? new Date());
+    if (validOn !== deriveBusinessDate(new Date())) {
+      throw new ImpoundError(400, "IMPOUND_INVALID", "late_entry_day_invalid", "A autorização vale somente para o dia de negócio atual.");
+    }
+    return this.repository.createLateEntryGrant({
+      tenantId: actor.tenantId,
+      requesterUserId,
+      approverUserId: actor.userId,
+      scope: "impound_entry",
+      reason: assertNonEmptyString(body.reason, "reason", 500),
+      validOn,
+    });
   }
 
   async listEvents(actor: ImpoundActorContext, processId: string): Promise<readonly CustodyEvent[]> {
@@ -581,8 +744,9 @@ export class ImpoundService {
   // assignSpot — aloca a vaga + seta yard_id + encadeia SPOT_ASSIGNED numa ÚNICA tx (repositório). Falha de
   // qualquer passo → rollback de tudo (sem vaga órfã; elimina o vacate compensatório do PR-05).
   async assignSpot(actor: ImpoundActorContext, processId: string, body: RawRecord): Promise<ImpoundProcess> {
-    const process = await this.get(actor, processId);
+    const { process, scope } = await this.getWithScope(actor, processId);
     const spotId = parseRequiredUuid(body.spot_id ?? body.spotId, "spotId");
+    await this.assertSpotAccess(actor.tenantId, scope, spotId);
     return this.repository.assignSpotAtomic({
       tenantId: actor.tenantId,
       processId: process.id,
@@ -593,8 +757,9 @@ export class ImpoundService {
   }
 
   async vacateSpot(actor: ImpoundActorContext, processId: string, body: RawRecord): Promise<ImpoundProcess> {
-    const process = await this.get(actor, processId);
+    const { process, scope } = await this.getWithScope(actor, processId);
     const spotId = parseRequiredUuid(body.spot_id ?? body.spotId, "spotId");
+    await this.assertSpotAccess(actor.tenantId, scope, spotId);
     return this.repository.vacateSpotAtomic({
       tenantId: actor.tenantId,
       processId: process.id,
@@ -605,15 +770,30 @@ export class ImpoundService {
   }
 
   async moveSpot(actor: ImpoundActorContext, processId: string, body: RawRecord): Promise<ImpoundProcess> {
-    const process = await this.get(actor, processId);
+    const { process, scope } = await this.getWithScope(actor, processId);
+    const fromSpotId = parseRequiredUuid(body.from_spot_id ?? body.fromSpotId, "fromSpotId");
+    const toSpotId = parseRequiredUuid(body.to_spot_id ?? body.toSpotId, "toSpotId");
+    await this.assertSpotAccess(actor.tenantId, scope, fromSpotId);
+    await this.assertSpotAccess(actor.tenantId, scope, toSpotId);
     return this.repository.moveSpotAtomic({
       tenantId: actor.tenantId,
       processId: process.id,
-      fromSpotId: parseRequiredUuid(body.from_spot_id ?? body.fromSpotId, "fromSpotId"),
-      toSpotId: parseRequiredUuid(body.to_spot_id ?? body.toSpotId, "toSpotId"),
+      fromSpotId,
+      toSpotId,
       actorId: actor.userId,
       occurredAt: new Date(),
     });
+  }
+
+  private async assertSpotAccess(
+    tenantId: string,
+    scope: EffectiveUserAccessScope,
+    spotId: string,
+  ): Promise<void> {
+    const spotScope = await this.repository.findSpotAccessScope(tenantId, spotId);
+    if (!spotScope || !canAccessScopedResource(scope, spotScope)) {
+      throw new ImpoundError(404, "IMPOUND_NOT_FOUND", "not_found", "Custody process was not found.");
+    }
   }
 
   // Verificação da cadeia (I2) — GET /impound-processes/:id/verify. Lê head/events/anchors num ÚNICO snapshot
@@ -621,6 +801,7 @@ export class ImpoundService {
   // concorrente. Recomputa do GENESIS, confronta a âncora do agregado E reconcilia o cross-anchor do audit_logs.
   async verify(actor: ImpoundActorContext, processId: string): Promise<VerifyChainResult> {
     const normalizedId = parseRequiredUuid(processId, "processId");
+    await this.get(actor, normalizedId);
     const snapshot = await this.repository.readChainSnapshot(actor.tenantId, normalizedId);
     if (!snapshot) {
       throw new ImpoundError(404, "IMPOUND_NOT_FOUND", "not_found", "Custody process was not found.");
@@ -640,6 +821,85 @@ function normalizePlatePatch(value: unknown): string | null | undefined {
   if (value === undefined) return undefined;
   if (value === null || value === "") return null;
   return parsePlate(value) ?? null;
+}
+
+function normalizeChassisPatch(value: unknown): string | null | undefined {
+  if (value === undefined) return undefined;
+  if (value === null || value === "") return null;
+  return parseChassis(value) ?? null;
+}
+
+function normalizeRenavamPatch(value: unknown): string | null | undefined {
+  if (value === undefined) return undefined;
+  if (value === null || value === "") return null;
+  return parseRenavam(value) ?? null;
+}
+
+function parseNullableUuid(value: unknown, field: string): string | null | undefined {
+  if (value === undefined) return undefined;
+  if (value === null || value === "") return null;
+  return parseOptionalUuid(value, field) ?? null;
+}
+
+function changedPatchFields(
+  current: ImpoundProcess,
+  patch: Readonly<Record<string, string | number | Date | null | undefined>>,
+): string[] {
+  return Object.entries(patch)
+    .filter(([field, value]) => {
+      if (value === undefined) return false;
+      const previous = (current as unknown as Record<string, unknown>)[field];
+      if (value instanceof Date && previous instanceof Date) return value.getTime() !== previous.getTime();
+      return previous !== (value ?? undefined);
+    })
+    .map(([field]) => field)
+    .sort();
+}
+
+function parseEntryDatePatch(value: unknown): Date | undefined {
+  if (value === undefined) return undefined;
+  const parsed = parseOptionalDate(value, "enteredAt");
+  if (!parsed) throw new ImpoundError(400, "IMPOUND_INVALID", "invalid_date", "enteredAt must be a valid date.");
+  return parsed;
+}
+
+function optionalPostalCode(value: unknown): string | undefined {
+  const normalized = optionalString(value, 9)?.replace(/\D/g, "");
+  if (normalized === undefined) return undefined;
+  if (!/^\d{8}$/.test(normalized)) throw new ImpoundError(400, "IMPOUND_INVALID", "invalid_postal_code", "CEP deve ter 8 dígitos.");
+  return normalized;
+}
+
+function nullablePostalCode(value: unknown): string | null | undefined {
+  if (value === undefined) return undefined;
+  if (value === null || value === "") return null;
+  return optionalPostalCode(value) ?? null;
+}
+
+function optionalState(value: unknown): string | undefined {
+  const normalized = optionalString(value, 2)?.toUpperCase();
+  if (normalized === undefined) return undefined;
+  if (!/^[A-Z]{2}$/.test(normalized)) throw new ImpoundError(400, "IMPOUND_INVALID", "invalid_state", "UF deve ter 2 letras.");
+  return normalized;
+}
+
+function nullableState(value: unknown): string | null | undefined {
+  if (value === undefined) return undefined;
+  if (value === null || value === "") return null;
+  return optionalState(value) ?? null;
+}
+
+function optionalIbge(value: unknown): string | undefined {
+  const normalized = optionalString(value, 7);
+  if (normalized === undefined) return undefined;
+  if (!/^\d{7}$/.test(normalized)) throw new ImpoundError(400, "IMPOUND_INVALID", "invalid_ibge", "IBGE deve ter 7 dígitos.");
+  return normalized;
+}
+
+function nullableIbge(value: unknown): string | null | undefined {
+  if (value === undefined) return undefined;
+  if (value === null || value === "") return null;
+  return optionalIbge(value) ?? null;
 }
 
 // Ω-VID PR-05 FIX-JUNTA (D-Ω-VID-05-SEED) — a placa CONFIRMADA na vistoria de recepção (o fiscal lê a placa do
@@ -683,7 +943,15 @@ export function resetImpoundRuntimeForTests(): void {
 
 async function createPrismaImpoundService(): Promise<ImpoundService> {
   const { createPrismaImpoundRepository } = await import("./impound-prisma.repository.js");
-  return new ImpoundService(await createPrismaImpoundRepository());
+  const [{ prisma }, { RlsUserAccessScopeRepository }] = await Promise.all([
+    import("../../database/prisma.js"),
+    import("../core-saas/repositories/user-access-scope.repository.js"),
+  ]);
+  return new ImpoundService(
+    await createPrismaImpoundRepository(),
+    undefined,
+    new RlsUserAccessScopeRepository(prisma),
+  );
 }
 
 function toImpoundPhotoGateError(error: unknown): unknown {

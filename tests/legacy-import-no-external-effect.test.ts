@@ -123,7 +123,9 @@ test("B-LEG-M14-05 C2 comportamento: carga e replay das 27 tabelas não chamam a
     globalThis.fetch = originalFetch;
   }
   assert.equal(networkCalls, 0, "nenhuma chamada de rede");
-  const allowed = new Set(["createBatch", "findBatch", "commitTable", "resumeBatch", "listTenantBranchIds"]);
+  const allowed = new Set([
+    "createBatch", "findBatch", "commitTable", "resumeBatch", "listTenantBranchIds", "countOpenBlockingIssues",
+  ]);
   assert.deepEqual([...new Set(calls)].filter((name) => !allowed.has(name)), [], "só chamadas de carga");
   assert.ok(calls.includes("commitTable"));
 });
@@ -162,6 +164,10 @@ class RecordingRepository implements LegacyImportRepository {
   async listTenantBranchIds(): Promise<readonly string[]> {
     this.calls.push("listTenantBranchIds");
     return [];
+  }
+  async countOpenBlockingIssues(): Promise<number> {
+    this.calls.push("countOpenBlockingIssues");
+    return 0;
   }
   async putRecordMap(): Promise<LegacyRecordMap> {
     this.calls.push("putRecordMap");

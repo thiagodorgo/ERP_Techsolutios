@@ -50,8 +50,10 @@ export const NUCLEO_API: readonly string[] = [
   "billing",
   "attachments",
   "dashboard",
+  "geo",
   "webhooks",
   "legacy-archive",
+  "legacy-import",
 ];
 
 // P3(a) do dono — a LEITURA (GET/HEAD) dos cadastros que a OS e as telas usam fica liberada para toda organização;
@@ -70,6 +72,8 @@ export const READ_CORE_PREFIXES: readonly string[] = [
   "/tags",
   "/pois",
   "/operator-profiles",
+  "/geographic-codes",
+  "/geo",
 ];
 
 // Primeiro segmento → conjunto de módulos (qualquer-de). Lista explícita, sem curinga: um prefixo novo
@@ -77,10 +81,13 @@ export const READ_CORE_PREFIXES: readonly string[] = [
 export const ROUTE_MODULE_PREFIXES: Readonly<Record<string, readonly string[]>> = {
   "work-orders": ["work_orders"],
   "financial-accounts": ["finance"],
+  "cost-centers": ["finance"],
+  "financial-categories": ["finance"],
   "financial-titles": ["finance"],
   "financial-entries": ["finance"],
   "financial-periods": ["finance"],
   "financial-summary": ["finance"],
+  "financial-institutions": ["finance", "patios"],
   "group-panel": ["finance"],
   "cheques": ["finance"],
   "commissions": ["finance"],
@@ -102,6 +109,8 @@ export const ROUTE_MODULE_PREFIXES: Readonly<Record<string, readonly string[]>> 
   "jurisdiction-profiles": ["patios"],
   "jurisdiction-defaults": ["patios"],
   "impound-processes": ["patios"],
+  "impound-presentations": ["patios"],
+  "impound-late-entry-grants": ["patios"],
   "impound-qr": ["patios"],
   "impound-notifications": ["patios"],
   "patios": ["patios"],
@@ -114,6 +123,7 @@ export const ROUTE_MODULE_PREFIXES: Readonly<Record<string, readonly string[]>> 
   "tariffs": ["master_data"],
   "tags": ["master_data"],
   "vehicle-types": ["master_data"],
+  "geographic-codes": ["master_data"],
   "pois": ["master_data"],
   "operator-profiles": ["master_data"],
   "teams": ["master_data"],

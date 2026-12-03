@@ -280,7 +280,7 @@ export function VehicleDossieModal({ processId, onClose }: { readonly processId:
   const { can } = usePermissions();
   const { activeContext } = useTenantContext();
   const canRead = can("impound:read");
-  const canCreateCharge = can("charging:create");
+  const canCreateCharge = can("charging:create") && can("screen:impound_charges");
   const canTransition = can("impound:transition");
   const canReadChecklist = can("checklist_runs:read");
   const orgName = activeContext?.tenantName ?? null;
@@ -330,7 +330,7 @@ export function VehicleDossieModal({ processId, onClose }: { readonly processId:
   // carregar (senão o documento sairia com seções "vazias" que na verdade estão carregando — achado MÉDIA da junta).
   // Guarda cada painel pela SUA permissão opcional (ciclo 2, MÉDIA): sem charging:read o useStatement nem carrega
   // (early-return sem setar loaded) — exigir statementLoaded travaria o botão em "Preparando…" para sempre.
-  const canReadCharging = can("charging:read");
+  const canReadCharging = can("charging:read") && can("screen:impound_charges");
   const printReady = Boolean(
     process && !loading && historyLoaded && (!canReadCharging || statementLoaded) && (!canReadChecklist || checklistLoaded),
   );

@@ -1,6 +1,7 @@
 import type { LegacyImportBatch } from "@prisma/client";
 
 import type { LegacyColumnPlan } from "./legacy-column-plan.js";
+import { reconcileLegacyImportCounters } from "./legacy-import-issues.service.js";
 import type { LegacyImportBatchIdentity, LegacyImportCounters, LegacyImportRepository } from "./legacy-import.types.js";
 import { transformLegacyRow, type LegacySourceRow } from "./legacy-row.transformer.js";
 
@@ -8,6 +9,15 @@ export type LegacyImportTableInput = {
   readonly name: string;
   readonly keyColumns: readonly string[];
   readonly businessDateColumn?: string;
+  readonly cleanup?: {
+    readonly testStatusColumn?: string;
+    readonly testStatusValues?: readonly string[];
+    readonly exitDateColumn?: string;
+    readonly stateColumn?: string;
+    readonly openStates?: readonly string[];
+    readonly closedStates?: readonly string[];
+    readonly ambiguousStates?: readonly string[];
+  };
   readonly rows: readonly LegacySourceRow[];
 };
 
@@ -28,6 +38,11 @@ export type RunLegacyImportInput = LegacyImportBatchIdentity & {
   readonly departmentProjection?: {
     readonly departmentRows: readonly LegacySourceRow[];
     readonly userRows: readonly LegacySourceRow[];
+  };
+  /** Linhas do projector M12-04; a carga real só roda na virada. */
+  readonly branchProjection?: {
+    readonly sectorRows: readonly LegacySourceRow[];
+    readonly uopRows: readonly LegacySourceRow[];
   };
 };
 
@@ -59,13 +74,14 @@ export class LegacyImportBatchRunner {
           table: table.name,
           keyColumns: table.keyColumns,
           businessDateColumn: table.businessDateColumn,
+          cleanup: table.cleanup,
           columns,
         }, row);
         return { ...item, record: { ...item.record, branchId: resolveBranchId(row, map) } };
       });
-      // Partição exata (B-LEG-M14-06 aceite 6: lidas = escritas + em espera + structure_only): a linha com
-      // pendência (D-M14-03) é preservada no arquivo, mas conta em `rows_held`, não em `rows_written`.
-      const held = BigInt(transformed.filter((item) => item.issues.length > 0).length);
+      // Partição exata (B-LEG-M14-06 aceite 6: lidas = escritas + em espera + structure_only).
+      // Pendência informativa preserva a linha nos totais; review/bloqueante conta em `rows_held`.
+      const held = BigInt(transformed.filter((item) => item.issues.some((issue) => issue.severity !== "info")).length);
       counters = {
         rowsRead: counters.rowsRead + BigInt(table.rows.length),
         rowsWritten: counters.rowsWritten + BigInt(transformed.length) - held,
@@ -78,13 +94,19 @@ export class LegacyImportBatchRunner {
         table: table.name,
         nextTableIndex: tableIndex + 1,
         records: transformed.map((item) => item.record),
+        issues: transformed.flatMap((item) => item.issues),
         counters,
       });
       batch = committed.batch;
     }
 
     await this.projectDepartmentTeams(input, batch.id);
+    await this.projectBranches(input, batch.id);
 
+    reconcileLegacyImportCounters(counters);
+    if (await this.repository.countOpenBlockingIssues(input.tenantId, batch.id)) {
+      throw new Error("legacy_import_blocking_issues_open");
+    }
     return this.repository.resumeBatch(input.tenantId, batch.id, {
       ...input,
       checkpoint: { nextTableIndex: input.tables.length, complete: true },
@@ -104,6 +126,18 @@ export class LegacyImportBatchRunner {
       actorUserId: input.actorUserId,
       departmentRows: input.departmentProjection.departmentRows,
       userRows: input.departmentProjection.userRows,
+    });
+  }
+
+  private async projectBranches(input: RunLegacyImportInput, importBatchId: string): Promise<void> {
+    if (!this.repository.projectBranches) return;
+    if (!input.branchProjection) return;
+    await this.repository.projectBranches(input.tenantId, {
+      sourceSystem: input.sourceSystem,
+      importBatchId,
+      actorUserId: input.actorUserId,
+      sectorRows: input.branchProjection.sectorRows,
+      uopRows: input.branchProjection.uopRows,
     });
   }
 

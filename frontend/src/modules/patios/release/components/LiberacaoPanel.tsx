@@ -53,7 +53,7 @@ export function LiberacaoPanel({
   const canTransition = can("impound:transition");
   const canProcess = can("release:process");
   const canApprove = can("release:approve");
-  const canSettle = can("charging:settle");
+  const canSettle = can("charging:settle") && can("screen:impound_settlement");
 
   const [busy, setBusy] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
