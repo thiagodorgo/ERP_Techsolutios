@@ -62,7 +62,12 @@ if (!connectionString) {
     const statements = bodyStatements();
     assert.equal(statements.length, 3, "a migração mantém um INSERT de chaves e dois de concessões");
     for (const role of new Set([...READ_ROLES, ...INVALIDATE_ROLES])) {
-      await db.$executeRawUnsafe(`INSERT INTO roles (key, name, scope) VALUES ($1, $1, 'system') ON CONFLICT DO NOTHING`, role);
+      await db.$executeRawUnsafe(
+        `INSERT INTO roles (key, name, scope)
+         SELECT $1, $1, 'system'
+          WHERE NOT EXISTS (SELECT 1 FROM roles WHERE tenant_id IS NULL AND key = $1)`,
+        role,
+      );
     }
     const apply = () => db.$transaction(statements.map((sql: string) => db.$executeRawUnsafe(sql)));
     await apply();
