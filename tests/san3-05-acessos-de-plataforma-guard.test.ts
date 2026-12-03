@@ -851,6 +851,19 @@ const NOVAS: ReadonlyMap<string, string> = new Map([
     k("L1", "src/database/financial-period-lock.ts", "-.acquireNamedLockExclusive", "tx", "RAW-SQL($executeRaw) OPACO", "?", "PARAMETRO(tx)", "×1"),
     "B-LEG-M14-03: acquireNamedLockExclusive (legacy_archive_export:<approvalId>, uso único da exportação) fica no LAR ÚNICO de pg_advisory — o mesmo arquivo das chaves irmãs acquirePeriodLockExclusive/Shared já congeladas, e o guard de varredura só libera pg_advisory aqui; o tx é o do callback de withTenantRls em PrismaLegacyArchiveReadRepository.recordExport, cujo setter do GUC é a 1ª instrução da transação (src/database/rls.ts); SQL cru sem tabela literal é OPACO por desenho do gerador — não toca tabela FORCE.",
   ],
+  // B-LEG-M11-05: as 3 chaves do repositório dos fluxos de conta, coladas da saída do gerador no head do bloco.
+  [
+    k("L1", "src/modules/auth/repositories/account-security.repository.ts", "-.setPasswordAndRevoke", "tx.authSession", "authSession.updateMany", "auth_sessions", "PARAMETRO(tx)", "×1"),
+    "B-LEG-M11-05: setPasswordAndRevoke é helper privado chamado SÓ de consumeInvitationAndSetPassword e de consumePasswordRecoveryAndSetPassword, os dois dentro do callback de withTenantRls; o tx recebido tem o GUC da organização como 1ª instrução da transação (src/database/rls.ts) e o updateMany que revoga as sessões repete tenant_id e user_id.",
+  ],
+  [
+    k("L1", "src/modules/auth/repositories/account-security.repository.ts", "-.setPasswordAndRevoke", "tx.localAuthCredential", "localAuthCredential.upsert", "local_auth_credentials", "PARAMETRO(tx)", "×1"),
+    "B-LEG-M11-05: o mesmo helper e o mesmo tx dos dois consume*; o upsert da credencial usa a chave composta tenant_id_user_id e repete tenant_id nos dados — nenhuma escrita sai da organização do token de uso único consumido na transação.",
+  ],
+  [
+    k("L2", "src/modules/auth/repositories/account-security.repository.ts", "new AuditLogRepository(tx)", "PARAMETRO(tx)", "×1"),
+    "B-LEG-M11-05: a trilha do convite emitido nasce dentro do callback de withTenantRls de replaceInvitation; o tx já tem o GUC da organização e o create repete tenant_id, actor_user_id e entity_id do convite criado na mesma transação.",
+  ],
   [
     k("L1", "src/modules/legacy-archive/retention.service.ts", "PrismaLegacyRetentionOrderRepository.createPlanned", "this.tx.legacyRetentionOrder", "legacyRetentionOrder.create", "legacy_retention_orders", "INJETADO", "×1"),
     "B-LEG-M14-12: a ordem de retenção é criada pelo repositório que recebe exclusivamente um Prisma.TransactionClient; o chamador deve injetar o tx tenant-scoped, e a escrita repete tenant_id nos dados. O bloco não publica rota nem instancia o repositório com o cliente global.",
@@ -1024,6 +1037,8 @@ test("T13 · ratchet semântico: congelado com motivo por chave, 31 formas verme
     );
     // B-LEG-M11-04 acrescenta user_access_scopes; a comparação nominal derivada acima a incorpora
     // sem voltar a congelar a cardinalidade total.
+    // B-LEG-M12-02 acrescenta holiday_dates; a mesma comparação nominal derivada incorpora a tabela
+    // FORCE nova sem reintroduzir o total congelado.
     // B-LEG-M12-07 acrescenta financial_institutions; a mesma comparação nominal incorpora a tabela
     // FORCE com tenant opcional sem reintroduzir o total congelado da main.
     // B-LEG-M12-10 acrescenta faq_items e reference_documents; a comparação nominal derivada incorpora

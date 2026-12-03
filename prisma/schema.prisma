@@ -17,6 +17,10 @@ model Tenant {
   created_at                    DateTime                     @default(now()) @db.Timestamptz(6)
   updated_at                    DateTime                     @default(now()) @updatedAt @db.Timestamptz(6)
   audit_logs                    AuditLog[]
+  user_invitations              UserInvitation[]
+  password_recovery_challenges PasswordRecoveryChallenge[]
+  mfa_enrollments               MfaEnrollment[]
+  mfa_recovery_codes            MfaRecoveryCode[]
   branches                      Branch[]
   user_access_scopes            UserAccessScope[]
   checklist_acknowledgements    ChecklistAcknowledgement[]
@@ -140,6 +144,7 @@ model Tenant {
   legacy_import_issues                      LegacyImportIssue[]
   legacy_record_maps                        LegacyRecordMap[]
   financial_institutions                    FinancialInstitution[]
+  holiday_dates                             HolidayDate[]
   tenant_cloud_charges                      TenantCloudCharge[]
   tenant_cloud_cost_allocations             TenantCloudCostAllocation[]
   local_auth_credentials                    LocalAuthCredential[]
@@ -270,6 +275,10 @@ model User {
   updated_at                       DateTime                   @default(now()) @updatedAt @db.Timestamptz(6)
   audit_logs                       AuditLog[]
   auth_sessions                    AuthSession[]
+  user_invitations                 UserInvitation[]
+  password_recovery_challenges     PasswordRecoveryChallenge[]
+  mfa_enrollments                  MfaEnrollment[]
+  mfa_recovery_codes               MfaRecoveryCode[]
   branch                           Branch?                    @relation(fields: [branch_id], references: [id], onDelete: SetNull)
   local_auth_credentials           LocalAuthCredential[]
   notifications                    Notification[]
@@ -328,6 +337,102 @@ model User {
   @@index([tenant_id])
   @@map("users")
 }
+
+// B-LEG-M11-05 — convite novo e opaco. O segredo em claro existe apenas durante a entrega;
+// o banco conserva somente SHA-256. Um convite consumido/revogado nunca volta a ser válido.
+model UserInvitation {
+  id         String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenant_id  String    @db.Uuid
+  user_id    String    @db.Uuid
+  email      String
+  token_hash String    @unique @db.Char(64)
+  expires_at DateTime  @db.Timestamptz(6)
+  used_at    DateTime? @db.Timestamptz(6)
+  revoked_at DateTime? @db.Timestamptz(6)
+  created_by String?   @db.Uuid
+  updated_by String?   @db.Uuid
+  created_at DateTime  @default(now()) @db.Timestamptz(6)
+  updated_at DateTime  @default(now()) @updatedAt @db.Timestamptz(6)
+  tenant     Tenant    @relation(fields: [tenant_id], references: [id], onDelete: Restrict)
+  user       User      @relation(fields: [tenant_id, user_id], references: [tenant_id, id], onDelete: Cascade)
+
+  @@index([tenant_id, user_id])
+  @@index([tenant_id, expires_at])
+  @@map("user_invitations")
+}
+
+// B-LEG-M11-05 — recuperação pública anti-enumeração. A troca e o consumo acontecem na mesma
+// transação tenant-scoped; replay e duas submissões concorrentes produzem no máximo um vencedor.
+model PasswordRecoveryChallenge {
+  id           String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenant_id    String    @db.Uuid
+  user_id      String    @db.Uuid
+  token_hash   String    @unique @db.Char(64)
+  request_hash String?   @db.Char(64)
+  expires_at   DateTime  @db.Timestamptz(6)
+  used_at      DateTime? @db.Timestamptz(6)
+  revoked_at   DateTime? @db.Timestamptz(6)
+  created_by   String?   @db.Uuid
+  updated_by   String?   @db.Uuid
+  created_at   DateTime  @default(now()) @db.Timestamptz(6)
+  updated_at   DateTime  @default(now()) @updatedAt @db.Timestamptz(6)
+  tenant       Tenant    @relation(fields: [tenant_id], references: [id], onDelete: Restrict)
+  user         User      @relation(fields: [tenant_id, user_id], references: [tenant_id, id], onDelete: Cascade)
+
+  @@index([tenant_id, user_id])
+  @@index([tenant_id, expires_at])
+  @@map("password_recovery_challenges")
+}
+
+// B-LEG-M11-05 — segredo TOTP cifrado com AES-256-GCM. `last_totp_step` impede reutilizar o
+// mesmo código dentro da janela; um usuário possui no máximo um enrollment tenant-scoped.
+model MfaEnrollment {
+  id               String            @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenant_id        String            @db.Uuid
+  user_id          String            @db.Uuid
+  encrypted_secret String
+  secret_iv        String
+  secret_auth_tag  String
+  status           String            @default("pending")
+  verified_at      DateTime?         @db.Timestamptz(6)
+  revoked_at       DateTime?         @db.Timestamptz(6)
+  last_totp_step   BigInt?
+  created_by       String?           @db.Uuid
+  updated_by       String?           @db.Uuid
+  created_at       DateTime          @default(now()) @db.Timestamptz(6)
+  updated_at       DateTime          @default(now()) @updatedAt @db.Timestamptz(6)
+  tenant           Tenant            @relation(fields: [tenant_id], references: [id], onDelete: Restrict)
+  user             User              @relation(fields: [tenant_id, user_id], references: [tenant_id, id], onDelete: Cascade)
+  recovery_codes   MfaRecoveryCode[]
+
+  @@unique([tenant_id, id])
+  @@unique([tenant_id, user_id])
+  @@index([tenant_id, status])
+  @@map("mfa_enrollments")
+}
+
+// B-LEG-M11-05 — códigos de recuperação são armazenados somente como SHA-256 e consumidos
+// por UPDATE condicional. Nunca são devolvidos depois da confirmação inicial do enrollment.
+model MfaRecoveryCode {
+  id            String        @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenant_id     String        @db.Uuid
+  user_id       String        @db.Uuid
+  enrollment_id String        @db.Uuid
+  code_hash     String        @unique @db.Char(64)
+  used_at       DateTime?     @db.Timestamptz(6)
+  created_by    String?       @db.Uuid
+  updated_by    String?       @db.Uuid
+  created_at    DateTime      @default(now()) @db.Timestamptz(6)
+  updated_at    DateTime      @default(now()) @updatedAt @db.Timestamptz(6)
+  tenant        Tenant        @relation(fields: [tenant_id], references: [id], onDelete: Restrict)
+  user          User          @relation(fields: [tenant_id, user_id], references: [tenant_id, id], onDelete: Cascade)
+  enrollment    MfaEnrollment @relation(fields: [tenant_id, enrollment_id], references: [tenant_id, id], onDelete: Cascade)
+
+  @@index([tenant_id, user_id, used_at])
+  @@index([tenant_id, enrollment_id])
+  @@map("mfa_recovery_codes")
+}
+
 
 // B-O6R-01 (Ω6R-TEN-001) — identidade GLOBAL de autenticação. Uma identidade agrupa os vínculos
 // (tenant_id, user_id) que a MESMA pessoa provou por credencial — o e-mail NUNCA decide (I1).
@@ -2554,6 +2659,34 @@ model FinancialCategory {
   @@index([tenant_id, kind, is_active])
   @@index([tenant_id, created_at])
   @@map("financial_categories")
+}
+
+// B-LEG-M12-02 (M12 §"Feriados") — calendário de feriados com recorrência DD/MM e materialização por
+// ano (o cálculo de diária/prazo do M03 usa dia útil). tenant_id NULL = catálogo global (feriado
+// nacional, escrito pelo importador M14); tenant_id preenchido = feriado municipal da organização.
+// `scope` é soft-enum String (app-validado, sem CHECK — padrão FASE0, como VehicleType.category).
+// Desativação lógica via is_active; a recorrência (month, day) é validada em runtime (29/02 só
+// materializa em ano bissexto). Unicidade (tenant,month,day) e (month,day) global ficam na migração
+// (índices parciais — o Prisma não declara índice parcial), com o 409 no repositório.
+model HolidayDate {
+  id         String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenant_id  String?  @db.Uuid
+  month      Int
+  day        Int
+  name       String
+  scope      String
+  is_active  Boolean  @default(true)
+  created_by String?  @db.Uuid
+  updated_by String?  @db.Uuid
+  created_at DateTime @default(now()) @db.Timestamptz(6)
+  updated_at DateTime @default(now()) @updatedAt @db.Timestamptz(6)
+  tenant     Tenant?  @relation(fields: [tenant_id], references: [id], onDelete: Restrict)
+
+  @@unique([tenant_id, id])
+  @@index([tenant_id, month, day])
+  @@index([tenant_id, scope])
+  @@index([tenant_id, is_active])
+  @@map("holiday_dates")
 }
 
 // Ω2-d — POI (ponto de interesse geográfico). Chave natural [tenant_id, name]; latitude/longitude
