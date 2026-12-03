@@ -1,0 +1,7 @@
+import type { Request } from "express";
+import { requireTenantContext } from "../core-saas/middleware/rbac.middleware.js";
+import { readRouteParam } from "../core-saas/routes/http.js";
+import { toPartyDto } from "./party.dto.js";
+import type { PartyService } from "./party.service.js";
+export type PartyServiceResolver=()=>Promise<PartyService>;
+export class PartyController {constructor(private readonly resolve:PartyServiceResolver){} private actor(req:Request){return requireTenantContext(req);} async list(req:Request){const s=await this.resolve(),a=this.actor(req),rows=await s.list(a,req.query as Record<string,unknown>);return {data:rows.map(p=>toPartyDto(p,s.canReadPersonal(a)))};} async create(req:Request){const s=await this.resolve(),a=this.actor(req),p=await s.create(a,req.body??{});return {status:201,data:toPartyDto(p,s.canReadPersonal(a))};} async get(req:Request){const s=await this.resolve(),a=this.actor(req),p=await s.get(a,readRouteParam(req.params.partyId));return {data:toPartyDto(p,s.canReadPersonal(a))};} async personal(req:Request){const s=await this.resolve(),a=this.actor(req),p=await s.getPersonal(a,readRouteParam(req.params.partyId),req.query.purpose);return {data:toPartyDto(p,true)};} async update(req:Request){const s=await this.resolve(),a=this.actor(req),p=await s.update(a,readRouteParam(req.params.partyId),req.body??{});return {data:toPartyDto(p,s.canReadPersonal(a))};}}
