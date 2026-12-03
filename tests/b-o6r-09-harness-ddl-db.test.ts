@@ -193,12 +193,15 @@ if (!connectionString) {
 
   // Emenda 4.2 (E42.3) — o deadlock REAL entre dois DROP TRIGGER do arnês em `work_order_events`. Cada DROP pede
   // ACCESS SHARE (resolução do nome) e sobe para ACCESS EXCLUSIVE; quando duas transações cruzam esse upgrade, o Postgres
-  // mata o 2º com 40P01. Aqui o arnês é o 2º (o `pg_sleep(1)` segura o ACCESS SHARE e abre a janela da barreira), então
-  // ele É a vítima: sem o 40P01 na repetição, o DROP falha e o teste fica vermelho; com ele, o arnês repete e termina.
+  // mata o 2º com 40P01. Aqui o arnês é o 2º: ele segura ACCESS SHARE e espera NUM advisory lock que o teste só solta
+  // DEPOIS de ver o DROP do outro na fila por ACCESS EXCLUSIVE (barreira determinística no lugar do `pg_sleep(1)`, que
+  // abria uma janela por relógio e falhava quando o agendamento atrasava). O SQLSTATE de cada tentativa é exposto e a
+  // 1ª é afirmada como 40P01.
   test("[arnês · deadlock 40P01] duas transações cruzam DROP TRIGGER em work_order_events; o arnês repete e termina; o catálogo fica limpo", { timeout: 20_000 }, async () => {
     const primeiro = `b_o6r_09_q_${randomUUID().replaceAll("-", "").slice(0, 16)}`;
     const segundo = `b_o6r_09_q_${randomUUID().replaceAll("-", "").slice(0, 16)}`;
     const outro = await pgClient("iv-outro");
+    const sinal = await pgClient("iv-sinal");
     try {
       for (const nome of [primeiro, segundo]) {
         await runHarnessDdl(admin, `CREATE FUNCTION ${nome}() RETURNS trigger LANGUAGE plpgsql AS $f$ BEGIN RETURN NEW; END $f$`);
@@ -207,13 +210,18 @@ if (!connectionString) {
       await outro.query("BEGIN");
       await outro.query("LOCK TABLE work_order_events IN ACCESS SHARE MODE");
 
+      // O arnês para NUM advisory lock (xact) que o teste segura e só solta depois da barreira determinística.
+      const kGo = 7_000_000_000 + Math.floor(Math.random() * 999_000_000);
+      await sinal.query("BEGIN");
+      await sinal.query("SELECT pg_advisory_xact_lock($1)", [kGo]);
+
       const ddl = runHarnessDdl(
         admin,
-        `LOCK TABLE work_order_events IN ACCESS SHARE MODE; SELECT pg_sleep(1); DROP TRIGGER IF EXISTS ${primeiro} ON work_order_events`,
+        `LOCK TABLE work_order_events IN ACCESS SHARE MODE; SELECT pg_advisory_xact_lock(${kGo}); DROP TRIGGER IF EXISTS ${primeiro} ON work_order_events`,
       );
       ddl.catch(() => undefined);
 
-      // Barreira por pg_stat_activity: o arnês já segura ACCESS SHARE em work_order_events.
+      // Barreira determinística 1: o arnês já segura ACCESS SHARE em work_order_events.
       const inicio = Date.now();
       for (;;) {
         const [{ n }] = (await admin.$queryRawUnsafe(
@@ -229,15 +237,35 @@ if (!connectionString) {
         await new Promise((resolve) => setTimeout(resolve, 10));
       }
 
-      // A outra transação pede ACCESS EXCLUSIVE primeiro e fica presa atrás do ACCESS SHARE do arnês.
+      // A outra transação pede ACCESS EXCLUSIVE e fica presa atrás do ACCESS SHARE do arnês.
       const outroDrop = outro.query(`DROP TRIGGER IF EXISTS ${segundo} ON work_order_events`).then(() => outro.query("COMMIT"));
       outroDrop.catch(() => outro.query("ROLLBACK").catch(() => undefined));
 
-      const { attempts } = await ddl;
-      console.log(`[arnês (iv)] DROP TRIGGER concluiu em ${attempts} tentativa(s) depois do 40P01`);
+      // Barreira determinística 2: o DROP do outro JÁ ESTÁ na fila por ACCESS EXCLUSIVE.
+      for (;;) {
+        const [{ n }] = (await admin.$queryRawUnsafe(
+          `SELECT count(*)::int AS n
+             FROM pg_locks l
+             JOIN pg_stat_activity a ON a.pid = l.pid
+             JOIN pg_class c ON c.oid = l.relation
+            WHERE NOT l.granted AND l.mode = 'AccessExclusiveLock' AND c.relname = 'work_order_events' AND a.application_name = $1`,
+          `${APP}-iv-outro`,
+        )) as Array<{ n: number }>;
+        if (n >= 1) break;
+        if (Date.now() - inicio > 5_000) assert.fail("arnês: o DROP do outro não entrou na fila por ACCESS EXCLUSIVE em 5 000 ms");
+        await new Promise((resolve) => setTimeout(resolve, 10));
+      }
+
+      // Solta o arnês: ele emite o seu DROP (upgrade ACCESS SHARE → ACCESS EXCLUSIVE), cruza com o DROP do outro e é a vítima do 40P01.
+      await sinal.query("COMMIT");
+
+      const { attempts, sqlstates } = await ddl;
+      console.log(`[arnês (iv)] DROP TRIGGER concluiu em ${attempts} tentativa(s) depois do 40P01 (sqlstates=${JSON.stringify(sqlstates)})`);
       assert.ok(attempts >= 2, `o arnês não repetiu o DROP depois do deadlock (attempts=${attempts})`);
+      assert.equal(sqlstates[0], "40P01", `a 1ª tentativa deveria morrer de deadlock 40P01, mas foi ${String(sqlstates[0])}`);
       await outroDrop;
     } finally {
+      await sinal.query("ROLLBACK").catch(() => undefined);
       await outro.query("ROLLBACK").catch(() => undefined);
       await dropHarnessObjects(admin, undefined, [
         `DROP TRIGGER IF EXISTS ${primeiro} ON work_order_events`,
