@@ -25,7 +25,7 @@
  },
  "MIDDLEWARE /api/v1 · (anônima)": {
   "classe": "MIDDLEWARE",
-  "n": 137
+  "n": 139
  },
  "MIDDLEWARE /api/v1 · moduleGate": {
   "classe": "MIDDLEWARE",
@@ -33,7 +33,7 @@
  },
  "MIDDLEWARE /api/v1 · tenantContextMiddleware": {
   "classe": "MIDDLEWARE",
-  "n": 66
+  "n": 67
  },
  "MIDDLEWARE /api/v1/auth/identity-links · (anônima)": {
   "classe": "MIDDLEWARE",
@@ -783,6 +783,18 @@
   "classe": "LEITURA",
   "n": 1
  },
+ "ROTA GET /api/v1/parties": {
+  "classe": "LEITURA",
+  "n": 1
+ },
+ "ROTA GET /api/v1/parties/:partyId": {
+  "classe": "LEITURA",
+  "n": 1
+ },
+ "ROTA GET /api/v1/parties/:partyId/personal-data": {
+  "classe": "LEITURA",
+  "n": 1
+ },
  "ROTA GET /api/v1/patios/dashboard/summary": {
   "classe": "LEITURA",
   "n": 1
@@ -1336,6 +1348,10 @@
   "n": 1
  },
  "ROTA PATCH /api/v1/operator-profiles/:profileId": {
+  "classe": "SEM-ALCANCE-CAMPO",
+  "n": 1
+ },
+ "ROTA PATCH /api/v1/parties/:partyId": {
   "classe": "SEM-ALCANCE-CAMPO",
   "n": 1
  },
@@ -1995,6 +2011,10 @@
   "classe": "SEM-ALCANCE-CAMPO",
   "n": 1
  },
+ "ROTA POST /api/v1/parties": {
+  "classe": "SEM-ALCANCE-CAMPO",
+  "n": 1
+ },
  "ROTA POST /api/v1/platform/billing/credits/:creditId/apply": {
   "classe": "SEM-ALCANCE-CAMPO",
   "n": 1
@@ -2313,7 +2333,7 @@
  },
  "ROTEADOR /api/v1": {
   "classe": "ROTEADOR",
-  "n": 71
+  "n": 72
  },
  "ROTEADOR /api/v1/audit-events": {
   "classe": "ROTEADOR",

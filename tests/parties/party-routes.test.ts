@@ -1,0 +1,12 @@
+import assert from "node:assert/strict";
+import type { Server } from "node:http";
+import type { AddressInfo } from "node:net";
+import test from "node:test";
+
+test("POST /parties sem parties:create é recusado pelo backend",async()=>{
+  process.env.LOG_LEVEL="silent";process.env.CORE_SAAS_PERSISTENCE="memory";
+  const [{createApp},{CoreSaasRegistry},{MemoryCoreSaasAdapter},{InMemoryCoreSaasStore},{resetPartyRuntimeForTests}]=await Promise.all([import("../../src/app.js"),import("../../src/modules/core-saas/services/core-saas.service.js"),import("../../src/modules/core-saas/services/memory-core-saas.adapter.js"),import("../../src/modules/core-saas/store/core-saas.store.js"),import("../../src/modules/parties/party.service.js")]);
+  const core=new CoreSaasRegistry(new InMemoryCoreSaasStore());const tenant=core.createTenant({name:"Organização Sintética",modules:["customers"]});const user=core.createUser({tenantId:tenant.id,name:"Operador Sintético",email:"operator@example.invalid",roles:["operator"]});const server:Server=createApp(new MemoryCoreSaasAdapter(core)).listen(0,"127.0.0.1");await new Promise<void>(resolve=>server.once("listening",resolve));
+  try{const port=(server.address() as AddressInfo).port;const response=await fetch(`http://127.0.0.1:${port}/api/v1/parties`,{method:"POST",headers:{"content-type":"application/json","x-tenant-id":tenant.id,"x-user-id":user.id,"x-role":"operator"},body:JSON.stringify({kind:"PERSON",display_name:"Pessoa Sintética",document_type:"NONE"})});assert.equal(response.status,403);}
+  finally{await new Promise<void>(resolve=>server.close(()=>resolve()));resetPartyRuntimeForTests();}
+});

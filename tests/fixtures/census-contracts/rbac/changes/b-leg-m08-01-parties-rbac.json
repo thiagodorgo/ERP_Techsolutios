@@ -1,0 +1,266 @@
+{
+  "schemaVersion": 1,
+  "id": "b-leg-m08-01-parties-rbac",
+  "reason": "Registra no contrato derivado os grants aprovados da fundação de pessoas, preservando identidade e ordem.",
+  "decisionRef": "B-LEG-M08-01",
+  "operations": [
+    {
+      "kind": "grant",
+      "role": "super_admin",
+      "permission": "parties:read",
+      "after": "platform:vehicle-identity-unmerge:manage"
+    },
+    {
+      "kind": "grant",
+      "role": "super_admin",
+      "permission": "parties:read_personal",
+      "after": "parties:read"
+    },
+    {
+      "kind": "grant",
+      "role": "super_admin",
+      "permission": "parties:create",
+      "after": "parties:read_personal"
+    },
+    {
+      "kind": "grant",
+      "role": "super_admin",
+      "permission": "parties:update",
+      "after": "parties:create"
+    },
+    {
+      "kind": "grant",
+      "role": "super_admin",
+      "permission": "parties:merge",
+      "after": "parties:update"
+    },
+    {
+      "kind": "grant",
+      "role": "tenant_admin",
+      "permission": "parties:read",
+      "after": "authority_credentials:manage"
+    },
+    {
+      "kind": "grant",
+      "role": "tenant_admin",
+      "permission": "parties:read_personal",
+      "after": "parties:read"
+    },
+    {
+      "kind": "grant",
+      "role": "tenant_admin",
+      "permission": "parties:create",
+      "after": "parties:read_personal"
+    },
+    {
+      "kind": "grant",
+      "role": "tenant_admin",
+      "permission": "parties:update",
+      "after": "parties:create"
+    },
+    {
+      "kind": "grant",
+      "role": "tenant_admin",
+      "permission": "parties:merge",
+      "after": "parties:update"
+    },
+    {
+      "kind": "grant",
+      "role": "platform_admin",
+      "permission": "parties:read",
+      "after": "platform:vehicle-identity-unmerge:manage"
+    },
+    {
+      "kind": "grant",
+      "role": "platform_admin",
+      "permission": "parties:read_personal",
+      "after": "parties:read"
+    },
+    {
+      "kind": "grant",
+      "role": "platform_admin",
+      "permission": "parties:create",
+      "after": "parties:read_personal"
+    },
+    {
+      "kind": "grant",
+      "role": "platform_admin",
+      "permission": "parties:update",
+      "after": "parties:create"
+    },
+    {
+      "kind": "grant",
+      "role": "platform_admin",
+      "permission": "parties:merge",
+      "after": "parties:update"
+    },
+    {
+      "kind": "grant",
+      "role": "legacy_consultation",
+      "permission": "parties:read",
+      "after": "screen:operations.workOrderDetail"
+    },
+    {
+      "kind": "grant",
+      "role": "legacy_management_consultation",
+      "permission": "parties:read",
+      "after": "screen:operations.workOrderDetail"
+    },
+    {
+      "kind": "grant",
+      "role": "legacy_yard_operator",
+      "permission": "parties:read",
+      "after": "screen:operations.workOrderDetail"
+    },
+    {
+      "kind": "grant",
+      "role": "legacy_yard_operator",
+      "permission": "parties:read_personal",
+      "after": "parties:read"
+    },
+    {
+      "kind": "grant",
+      "role": "legacy_yard_operator",
+      "permission": "parties:create",
+      "after": "parties:read_personal"
+    },
+    {
+      "kind": "grant",
+      "role": "legacy_release_operator",
+      "permission": "parties:read",
+      "after": "screen:operations.workOrderDetail"
+    },
+    {
+      "kind": "grant",
+      "role": "legacy_release_operator",
+      "permission": "parties:read_personal",
+      "after": "parties:read"
+    },
+    {
+      "kind": "grant",
+      "role": "legacy_release_operator",
+      "permission": "parties:create",
+      "after": "parties:read_personal"
+    },
+    {
+      "kind": "grant",
+      "role": "legacy_yard_supervisor",
+      "permission": "parties:read",
+      "after": "screen:operations.workOrderDetail"
+    },
+    {
+      "kind": "grant",
+      "role": "legacy_yard_supervisor",
+      "permission": "parties:read_personal",
+      "after": "parties:read"
+    },
+    {
+      "kind": "grant",
+      "role": "legacy_yard_supervisor",
+      "permission": "parties:create",
+      "after": "parties:read_personal"
+    },
+    {
+      "kind": "grant",
+      "role": "legacy_yard_supervisor",
+      "permission": "parties:update",
+      "after": "parties:create"
+    },
+    {
+      "kind": "grant",
+      "role": "legacy_unit_manager",
+      "permission": "parties:read",
+      "after": "screen:operations.workOrderDetail"
+    },
+    {
+      "kind": "grant",
+      "role": "legacy_unit_manager",
+      "permission": "parties:read_personal",
+      "after": "parties:read"
+    },
+    {
+      "kind": "grant",
+      "role": "legacy_unit_manager",
+      "permission": "parties:create",
+      "after": "parties:read_personal"
+    },
+    {
+      "kind": "grant",
+      "role": "legacy_unit_manager",
+      "permission": "parties:update",
+      "after": "parties:create"
+    },
+    {
+      "kind": "grant",
+      "role": "legacy_unit_manager",
+      "permission": "parties:merge",
+      "after": "parties:update"
+    },
+    {
+      "kind": "grant",
+      "role": "legacy_unit_authority_manager",
+      "permission": "parties:read",
+      "after": "screen:operations.workOrderDetail"
+    },
+    {
+      "kind": "grant",
+      "role": "legacy_unit_authority_manager",
+      "permission": "parties:read_personal",
+      "after": "parties:read"
+    },
+    {
+      "kind": "grant",
+      "role": "legacy_unit_authority_manager",
+      "permission": "parties:create",
+      "after": "parties:read_personal"
+    },
+    {
+      "kind": "grant",
+      "role": "legacy_unit_authority_manager",
+      "permission": "parties:update",
+      "after": "parties:create"
+    },
+    {
+      "kind": "grant",
+      "role": "legacy_unit_authority_manager",
+      "permission": "parties:merge",
+      "after": "parties:update"
+    },
+    {
+      "kind": "grant",
+      "role": "legacy_finance",
+      "permission": "parties:read",
+      "after": "screen:operations.workOrderDetail"
+    },
+    {
+      "kind": "grant",
+      "role": "legacy_finance",
+      "permission": "parties:read_personal",
+      "after": "parties:read"
+    },
+    {
+      "kind": "grant",
+      "role": "legacy_finance",
+      "permission": "parties:create",
+      "after": "parties:read_personal"
+    },
+    {
+      "kind": "grant",
+      "role": "legacy_complement_notify_presentations",
+      "permission": "parties:read",
+      "after": "impound:read_notifications"
+    },
+    {
+      "kind": "grant",
+      "role": "legacy_complement_notify_presentations",
+      "permission": "parties:read_personal",
+      "after": "parties:read"
+    },
+    {
+      "kind": "grant",
+      "role": "legacy_complement_notify_presentations",
+      "permission": "parties:update",
+      "after": "parties:read_personal"
+    }
+  ]
+}
