@@ -119,6 +119,12 @@
     "classe": "AGREGADO·ESCOPO",
     "marcador": "canario:TITCANX"
   },
+  "GET /api/v1/document-types": {
+    "classe": "NAO-ALCANCADA"
+  },
+  "GET /api/v1/document-types/:documentTypeId": {
+    "classe": "NAO-ALCANCADA"
+  },
   "GET /api/v1/expense-categories": {
     "classe": "SEM-DADO-DE-OS"
   },
