@@ -86,6 +86,7 @@ async function removeMigrationObjects(db: ReturnType<typeof createPrismaClient>)
   // M11-02 é posterior ao objeto deste drill e referencia lote/registro histórico. A base é
   // descartável e exclusiva: remova o dependente nominalmente, nunca por CASCADE.
   await db.$executeRawUnsafe('DROP TABLE "legacy_user_reconciliations"');
+  await db.$executeRawUnsafe('DROP TABLE "legacy_reconciliation_results"');
   await db.$executeRawUnsafe('ALTER TABLE "historical_records" DROP CONSTRAINT "historical_records_tenant_id_import_batch_id_fkey"');
   await db.$executeRawUnsafe('ALTER TABLE "historical_attachments" DROP CONSTRAINT "historical_attachments_tenant_id_import_batch_id_fkey"');
   await db.$executeRawUnsafe('ALTER TABLE "historical_links" DROP CONSTRAINT "historical_links_tenant_id_import_batch_id_fkey"');

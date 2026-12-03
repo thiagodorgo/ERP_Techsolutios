@@ -60,7 +60,8 @@ if (!connectionString) {
     await db.$executeRawUnsafe("DELETE FROM role_permissions WHERE permission_id IN (SELECT id FROM permissions WHERE key = 'legacy_import:read_reconciliation')");
     await db.$executeRawUnsafe("DELETE FROM permissions WHERE key = 'legacy_import:read_reconciliation'");
     await db.$executeRawUnsafe('DROP TABLE "legacy_reconciliation_results"');
-    await db.$executeRawUnsafe("INSERT INTO roles (key, name, scope) VALUES ('tenant_admin', 'Admin da organização', 'tenant'), ('finance', 'Financeiro', 'tenant') ON CONFLICT (key) DO NOTHING");
+    await db.$executeRawUnsafe("INSERT INTO roles (key, name, scope) VALUES ('tenant_admin', 'Admin da organização', 'tenant')");
+    await db.$executeRawUnsafe("INSERT INTO roles (key, name, scope) VALUES ('finance', 'Financeiro', 'tenant')");
 
     for (let prefix = 1; prefix <= bodyStatements().length; prefix += 1) {
       await assert.rejects(db.$transaction([
