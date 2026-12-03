@@ -196,6 +196,10 @@ export async function provisionDefaultCostCenterForTenant(tenantId: string, acto
   return (await createDefaultFinancialClassificationService()).provisionDefaultCostCenter(tenantId, actorUserId);
 }
 
+export async function provisionDefaultCostCenterInMemory(tenantId: string, actorUserId?: string): Promise<CostCenter> {
+  return createMemoryFinancialClassificationService().provisionDefaultCostCenter(tenantId, actorUserId);
+}
+
 export type DefaultCostCenterTenantPage = {
   readonly tenantIds: readonly string[];
   readonly nextCursor?: string;

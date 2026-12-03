@@ -19,12 +19,12 @@ import type {
 import type { AuthenticatedActor as AuthJwtActor } from "../../auth/types/auth.types.js";
 import { CoreSaasRegistry } from "./core-saas.service.js";
 import type { ICoreSaasService } from "./core-saas-service.interface.js";
-import { provisionDefaultCostCenterForTenant } from "../../registry/financial-classifications/financial-classifications.service.js";
+import { provisionDefaultCostCenterInMemory } from "../../registry/financial-classifications/financial-classifications.service.js";
 
 export class MemoryCoreSaasAdapter implements ICoreSaasService {
   constructor(
     private readonly registry: CoreSaasRegistry,
-    private readonly provisionDefaultCostCenter: (tenantId: string, actorUserId?: string) => Promise<unknown> = provisionDefaultCostCenterForTenant,
+    private readonly provisionDefaultCostCenter: (tenantId: string, actorUserId?: string) => Promise<unknown> = provisionDefaultCostCenterInMemory,
   ) {}
 
   async createTenant(input: CreateTenantInput, actor?: AuthenticatedActor): Promise<Tenant> {
