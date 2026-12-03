@@ -124,7 +124,6 @@ test("serviços reais aplicam grants do ator e não confiam em filtro opcional d
       statuses: undefined,
       yardId: undefined,
       profileId: undefined,
-      vehicleTypeId: undefined,
       allowedBranchIds: ["filial-a"],
       allowedYardIds: ["patio-a"],
       allowedProfileIds: ["autoridade-a"],
