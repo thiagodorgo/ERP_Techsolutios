@@ -3,7 +3,7 @@
 // IMUTÁVEL: correção = nova versão com reason obrigatório; reimprimir lê a versão congelada. document_type é
 // validado na APP (enum pequeno e aditivo-friendly — M03/M06 acrescentam tipos sem mexer na tabela).
 
-export const DOCUMENT_TYPES = ["RELEASE_RECEIPT", "AUCTION_COMMITMENT_TERM"] as const;
+export const DOCUMENT_TYPES = ["RELEASE_RECEIPT", "AUCTION_COMMITMENT_TERM", "REPAIR_PRESENTATION_TERM"] as const;
 export type ImpoundDocumentType = (typeof DOCUMENT_TYPES)[number];
 
 // §2.8/allowlist — o payload congelado é um JSONB-objeto e NUNCA carrega chave de segredo/infraestrutura
@@ -43,6 +43,11 @@ export type AuctionDocumentSubject = {
   readonly soldAmount: string;
   readonly roundNumber: number;
   readonly saleNoteReference?: string;
+};
+
+export type RepairPresentationDocumentSubject = {
+  readonly dueAt: Date;
+  readonly presentedAt?: Date;
 };
 
 export type CreateImpoundDocumentInput = {

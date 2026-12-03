@@ -531,6 +531,16 @@ export class ChecklistService {
       return details;
     }
 
+    // B-LEG-M02-01 — o técnico com a permissão dedicada de vistoria do pátio atua sobre a custódia,
+    // não sobre uma OS atribuída. O vínculo e a fase vêm do servidor; uma run avulsa não atravessa esta porta.
+    if (
+      details.run.relatedEntityType === "impound_process" &&
+      (details.run.role === "custody_yard" || details.run.role === "custody_exit") &&
+      actor.permissions?.includes("impound:yard_checklist_create")
+    ) {
+      return details;
+    }
+
     const workOrderId =
       details.run.relatedEntityType === "work_order" && typeof details.run.relatedEntityId === "string"
         ? details.run.relatedEntityId.trim()

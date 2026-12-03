@@ -73,11 +73,14 @@ export class AuctionService {
   // GET /impound-processes/:id/auction — tentativas + strikeCount derivado + editais designados (impound:read).
   async get(actor: { tenantId: string }, processId: string): Promise<AuctionView> {
     const normalizedId = parseRequiredUuid(processId, "processId");
-    const snapshot = await this.repository.getState(actor.tenantId, normalizedId);
+    const [snapshot, process] = await Promise.all([
+      this.repository.getState(actor.tenantId, normalizedId),
+      this.impound.findProcessById(actor.tenantId, normalizedId),
+    ]);
     if (!snapshot) {
       throw new AuctionError(404, "AUCTION_PROCESS_NOT_FOUND", "process_not_found", "Custody process was not found.");
     }
-    return this.toView(snapshot);
+    return this.toView(snapshot, process?.financialInstitutionId, process?.financialInstitutionName);
   }
 
   // POST /impound-processes/:id/auction/eligibility — GATE de elegibilidade (impound:transition). O serviço computa as
@@ -674,7 +677,7 @@ export class AuctionService {
     return edicts.find((edict) => edict.roundNumber === roundNumber);
   }
 
-  private toView(snapshot: AuctionStateSnapshot): AuctionView {
+  private toView(snapshot: AuctionStateSnapshot, financialInstitutionId?: string, financialInstitutionName?: string): AuctionView {
     return {
       attempts: snapshot.attempts,
       edicts: snapshot.edicts,
@@ -683,6 +686,8 @@ export class AuctionService {
       status: snapshot.status,
       resalePending: isResalePending(snapshot.status, snapshot.attempts, snapshot.edicts),
       custodySeq: snapshot.custodySeqHead,
+      ...(financialInstitutionId !== undefined ? { financialInstitutionId } : {}),
+      ...(financialInstitutionName !== undefined ? { financialInstitutionName } : {}),
     };
   }
 }

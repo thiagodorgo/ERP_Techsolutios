@@ -323,6 +323,20 @@ test("T2 — a matriz papel × gate medida no servidor é a da fixture versionad
   }
 });
 
+test("B-LEG-M12-07 — a fixture mobile acompanha as permissões de financeiras por papel", async () => {
+  const { matriz } = await medir();
+  const versionada = JSON.parse(readFileSync(FIXTURE, "utf8")) as Matriz;
+  const apenasFinanceiras = (permissions: readonly string[]) => permissions.filter((key) => key.startsWith("financial_institutions:"));
+
+  for (const papel of PAPEIS) {
+    assert.deepEqual(
+      apenasFinanceiras(versionada.papeis[papel].bootstrap.permissions),
+      apenasFinanceiras(matriz.papeis[papel].bootstrap.permissions),
+      `${papel}: a fixture deve refletir exatamente as permissões de financeiras calculadas pelo servidor`,
+    );
+  }
+});
+
 test("T2 · R1.4 — G1b: o gestor passa no HTTP e é recusado na ação; o técnico de campo responde", async () => {
   const { matriz, brutos } = await medir();
   // A matriz primeiro: é ela que vai para a fixture, e é nela que decidir por status (M15) aparece.
