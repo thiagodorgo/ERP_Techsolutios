@@ -11,8 +11,7 @@ import {
   buildChargeEventPayload,
   buildSettlementEventPayload,
   chargeEventType,
-  dailyCoverageByRefDate,
-  dailyOrphanCount,
+  dailyUncoveredPeriodSeqs,
   type ChargeRepository,
   type FinishRunInput,
   type StartRunInput,
@@ -318,8 +317,7 @@ export class PrismaChargeRepository implements ChargeRepository {
       throw new ChargeError(409, "CHARGE_CONFLICT", "daily_not_due_under_lock", "The daily charge is not due under the process lock (auction period open).");
     }
     const lines = await this.listCharges({ tenantId, processId });
-    if ((dailyCoverageByRefDate(lines).get(refDate) ?? 0) >= refDateOccurrence) return undefined;
-    if (duePeriodSeq <= dailyOrphanCount(lines, new Set(periods.map((period) => period.refDate)))) return undefined;
+    if (!dailyUncoveredPeriodSeqs(lines, periods).has(duePeriodSeq)) return undefined;
     return (await this.maxDailyPeriodSeq(tenantId, processId)) + 1;
   }
 

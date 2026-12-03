@@ -4,7 +4,7 @@ import { env } from "../../config/env.js";
 import { getMemoryImpoundRepositoryForTests } from "../impound/impound.service.js";
 import { createMemoryResolveTariff, type TariffResolver } from "../tariffs/tariff-resolution.js";
 import { computeDuePeriods, localWallClock, summarizeAccrual, type AccrualParams, type DuePeriod } from "./charge.accrual.js";
-import { dailyCoverageByRefDate, dailyOrphanCount, dailyNetCents, InMemoryChargeRepository, type ChargeRepository } from "./charge.repository.js";
+import { dailyNetCents, dailyUncoveredPeriodSeqs, InMemoryChargeRepository, type ChargeRepository } from "./charge.repository.js";
 import {
   ChargeError,
   type AccrualContext,
@@ -404,11 +404,10 @@ export class ChargeService {
     const headPeriods = withRefDateOccurrence(newPeriods).filter(({ period }) => period.refDate < previousEntryDate);
     if (headPeriods.length === 0) return 0;
     const headLines = await this.repository.listCharges({ tenantId, processId });
-    const covered = dailyCoverageByRefDate(headLines);
-    const orphanCount = dailyOrphanCount(headLines, new Set(newPeriods.map((period) => period.refDate)));
+    const uncoveredPeriodSeqs = dailyUncoveredPeriodSeqs(headLines, newPeriods);
     let accrued = 0;
     for (const { period, occurrence } of headPeriods) {
-      if ((covered.get(period.refDate) ?? 0) >= occurrence || period.periodSeq <= orphanCount) continue;
+      if (!uncoveredPeriodSeqs.has(period.periodSeq)) continue;
       if (!ctx.dailyServiceCatalogId) {
         logger.warn({ tenantId, processId, periodSeq: period.periodSeq, reason: "no_daily_service_catalog" }, "charging.reconcile-earlier-daily: fail-closed (sem serviço-diária)");
         break;
@@ -436,7 +435,6 @@ export class ChargeService {
         occurredAt: now,
       });
       if (result.created) accrued += 1;
-      covered.set(period.refDate, Math.max(covered.get(period.refDate) ?? 0, occurrence));
     }
     return accrued;
   }
@@ -455,13 +453,12 @@ export class ChargeService {
     // uma DAILY estornada (líquido zero) deixa o período devido outra vez. Sem DAILY persistida (max=0) não há
     // cobertura e a leitura do ledger é dispensável. A autoridade da idempotência segue no repo, sob a trava.
     const ledgerLines = maxExisting === 0 ? [] : await this.repository.listCharges({ tenantId, processId });
-    const covered = dailyCoverageByRefDate(ledgerLines);
-    const orphanCount = dailyOrphanCount(ledgerLines, new Set(periods.map((period) => period.refDate)));
+    const uncoveredPeriodSeqs = dailyUncoveredPeriodSeqs(ledgerLines, periods);
 
     let accrued = 0;
     let errors = 0;
     for (const { period, occurrence } of withRefDateOccurrence(periods)) {
-      if ((covered.get(period.refDate) ?? 0) >= occurrence || period.periodSeq <= orphanCount) continue;
+      if (!uncoveredPeriodSeqs.has(period.periodSeq)) continue;
       // FAIL-CLOSED (F7): sem serviço-diária configurado ⇒ NÃO cria diária de valor 0 em silêncio; PARA (mantém a
       // contiguidade do period_seq) e sinaliza. O próximo run tenta de novo quando a config existir.
       if (!ctx.dailyServiceCatalogId) {
@@ -499,7 +496,6 @@ export class ChargeService {
           occurredAt: now,
         });
         if (result.created) accrued += 1;
-        covered.set(period.refDate, Math.max(covered.get(period.refDate) ?? 0, occurrence));
       } catch (error) {
         if (error instanceof ChargeError && error.reason === "daily_not_due_under_lock") {
           errors += 1;

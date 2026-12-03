@@ -230,6 +230,73 @@ for (const scenario of entryCorrectionSweepCases) {
   });
 }
 
+// R3 misto — as linhas exatas não consomem o fallback. As órfãs cobrem os primeiros períodos que continuam
+// descobertos, mesmo quando esses períodos não formam o prefixo ordinal absoluto do horizonte.
+for (const scenario of [
+  { label: "E=2/O=2 cobre todo U", orphanCount: 2, expectedAccrued: 0, expectedTotal: "40.00" },
+  { label: "E=2/O=1 deixa uma lacuna", orphanCount: 1, expectedAccrued: 1, expectedTotal: "40.00" },
+]) {
+  test(`B-LEG-M01-03 (R3 misto): ${scenario.label}`, async () => {
+    resetImpoundRuntimeForTests();
+    resetChargeRuntimeForTests();
+    const tenantId = randomUUID();
+    const profileId = randomUUID();
+    const impoundRepo = getMemoryImpoundRepositoryForTests();
+    const chargeRepo = getMemoryChargeRepositoryForTests();
+    chargeRepo.setProfileForTests(tenantId, profileId, {
+      scope: "YARD",
+      model: "ROLLING_24H",
+      cap: "UNLIMITED",
+      dailyServiceCatalogId: "svc-daily",
+    });
+
+    const enteredAt = new Date("2026-01-01T03:00:00.000Z");
+    const asOf = new Date("2026-01-05T03:00:00.000Z");
+    const process = await impoundRepo.openFromRemovalAtomic({
+      tenantId,
+      serviceOrderId: randomUUID(),
+      profileId,
+      originAuthority: "Autoridade de teste",
+      unidentifiedReason: "Aguardando vistoria",
+      completedAt: enteredAt,
+      actorId: undefined,
+    });
+    await impoundRepo.applyTransition({
+      tenantId,
+      processId: process.id,
+      expectedFrom: "IN_REMOVAL",
+      to: "RECEPTION",
+      setEnteredAt: true,
+      setFrozenAt: false,
+      event: { type: "STATUS_CHANGE", payload: { from: "IN_REMOVAL", to: "RECEPTION", reason: null }, occurredAt: enteredAt, actorId: undefined },
+    });
+    chargeRepo.setTimezoneForTests(tenantId, process.id, SP);
+
+    const historicalRefDates = ["2026-01-01", "2026-01-03", ...Array.from({ length: scenario.orphanCount }, (_, index) => `2024-02-${String(index + 1).padStart(2, "0")}`)];
+    for (const [index, refDate] of historicalRefDates.entries()) {
+      const seeded = await chargeRepo.accrueDailyCharge({
+        tenantId,
+        processId: process.id,
+        periodSeq: index + 1,
+        refDate,
+        unitAmount: "10.00",
+        currency: "BRL",
+        occurredAt: asOf,
+      });
+      assert.equal(seeded.created, true, `semeadura histórica ${index + 1}`);
+    }
+
+    const chargeService = createChargeServiceWithResolver(fixedResolver(10));
+    const sweep = await chargeService.accrueProcess(tenantId, process.id, asOf, undefined);
+    assert.equal(sweep.accrued, scenario.expectedAccrued, "somente U.slice(O) gera cobrança");
+    const statement = await chargeService.getStatement(chargeActor(tenantId), process.id, asOf);
+    assert.equal(statement.total, scenario.expectedTotal, "o horizonte fica coberto sem duplicação nem subcobrança");
+
+    const replay = await chargeService.accrueProcess(tenantId, process.id, asOf, undefined);
+    assert.equal(replay.accrued, 0, "replay do cenário misto permanece idempotente");
+  });
+}
+
 // R3 (decisão do dono) — DAILY ativa importada do legado pode carregar ref_date fora do horizonte
 // recomputado. Ela cobre o ordinal ainda devido; o sweep não pode cobrar os mesmos cinco ordinais outra vez.
 test("B-LEG-M01-03 (R3): DAILY ativa fora do horizonte cobre o ordinal sem cobrança em dobro", async () => {

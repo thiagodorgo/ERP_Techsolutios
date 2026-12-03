@@ -19,7 +19,7 @@ import {
   type SettleResult,
 } from "./charge.types.js";
 import { assertSettlementBeforeAuctionList } from "./charge.settlement-cutoff.js";
-import { computeDuePeriods, summarizeAccrual } from "./charge.accrual.js";
+import { computeDuePeriods, summarizeAccrual, type DuePeriod } from "./charge.accrual.js";
 import { centsToMoney, moneyToCents, toMoneyString } from "./charge.validators.js";
 
 export type StartRunInput = {
@@ -138,6 +138,25 @@ export function dailyOrphanCount(lines: readonly ProcessCharge[], horizonRefDate
     if (dailyNetCents(line.id, lines) > 0) orphans += 1;
   }
   return orphans;
+}
+
+// R3 — resolve a cobertura do horizonte como E/U/O, sem confundir ordinal lógico com period_seq físico:
+// E cobre as ocorrências exatas por refDate; U preserva a ordem das ocorrências ainda descobertas; O (DAILYs
+// positivas fora do horizonte) cobre o prefixo de U. Só o restante de U pode gerar nova cobrança.
+export function dailyUncoveredPeriodSeqs(lines: readonly ProcessCharge[], periods: readonly DuePeriod[]): ReadonlySet<number> {
+  const exactCoverage = dailyCoverageByRefDate(lines);
+  const occurrences = new Map<string, number>();
+  const uncovered: number[] = [];
+
+  for (const period of periods) {
+    const occurrence = (occurrences.get(period.refDate) ?? 0) + 1;
+    occurrences.set(period.refDate, occurrence);
+    if ((exactCoverage.get(period.refDate) ?? 0) < occurrence) uncovered.push(period.periodSeq);
+  }
+
+  const horizonRefDates = new Set(periods.map((period) => period.refDate));
+  const orphanCount = dailyOrphanCount(lines, horizonRefDates);
+  return new Set(uncovered.slice(orphanCount));
 }
 
 type StoredProfile = {
@@ -398,8 +417,7 @@ export class InMemoryChargeRepository implements ChargeRepository {
       throw new ChargeError(409, "CHARGE_CONFLICT", "daily_not_due_under_lock", "The daily charge is not due under the process lock (auction period open).");
     }
     const lines = await this.listCharges({ tenantId, processId });
-    if ((dailyCoverageByRefDate(lines).get(refDate) ?? 0) >= refDateOccurrence) return undefined;
-    if (duePeriodSeq <= dailyOrphanCount(lines, new Set(periods.map((period) => period.refDate)))) return undefined;
+    if (!dailyUncoveredPeriodSeqs(lines, periods).has(duePeriodSeq)) return undefined;
     return (await this.maxDailyPeriodSeq(tenantId, processId)) + 1;
   }
 

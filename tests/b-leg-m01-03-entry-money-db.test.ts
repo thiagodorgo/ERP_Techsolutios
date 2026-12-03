@@ -4,6 +4,8 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import test from "node:test";
 
+import { dailyNetCents } from "../src/modules/charging/charge.repository.js";
+
 const connectionString = process.env.DATABASE_URL;
 
 if (!connectionString) {
@@ -149,8 +151,62 @@ if (!connectionString) {
       assert.equal(totals[0]?.total, "60.00", "total líquido após a correção e os sweeps");
       assert.equal(totals[0]?.dailies, 9, "cinco DAILY históricas e quatro novas, sem duplicata concorrente");
 
+      const reconciledLines = await chargeRepository.listCharges({ tenantId: tenant.id, processId: process.id });
+      assert.deepEqual(
+        reconciledLines
+          .filter((line) => line.kind === "DAILY" && dailyNetCents(line.id, reconciledLines) > 0)
+          .map((line) => line.refDate)
+          .sort(),
+        ["2026-01-04", "2026-01-05", "2026-01-06", "2026-01-07", "2026-01-08", "2026-01-09"],
+        "o multiconjunto ativo contém as quatro datas faltantes e as duas coberturas preservadas",
+      );
+      assert.deepEqual(
+        reconciledLines
+          .filter((line) => line.kind === "DAILY" && dailyNetCents(line.id, reconciledLines) === 0)
+          .map((line) => line.refDate)
+          .sort(),
+        ["2026-01-01", "2026-01-02", "2026-01-03"],
+        "os três estornos deixam líquido zero sem apagar o histórico",
+      );
+
       const replay = await charging.accrueProcess(tenant.id, process.id, sweepAsOf);
       assert.equal(replay.accrued, 0, "replay após a concorrência é idempotente");
+
+      const fallbackProcess = await impound.create(actor, {
+        profile_id: profile.id,
+        origin_authority: "Autoridade solicitante",
+        vehicle_unidentified: true,
+        unidentified_reason: "Fallback ordinal misto",
+      });
+      const fallbackEntry = new Date("2026-02-01T03:00:00.000Z");
+      const fallbackAsOf = new Date("2026-02-05T03:00:00.000Z");
+      await client.impoundProcess.updateMany({
+        where: { tenant_id: tenant.id, id: fallbackProcess.id },
+        data: { entered_at: fallbackEntry, status: "ACTIVE_CUSTODY" },
+      });
+      for (const [index, refDate] of ["2026-02-01", "2026-02-03", "2024-02-01"].entries()) {
+        const seeded = await chargeRepository.accrueDailyCharge({
+          tenantId: tenant.id,
+          processId: fallbackProcess.id,
+          periodSeq: index + 1,
+          refDate,
+          unitAmount: "10.00",
+          currency: "BRL",
+          occurredAt: fallbackAsOf,
+        });
+        assert.equal(seeded.created, true, `semeadura do fallback direto ${index + 1}`);
+      }
+      const coveredByFallback = await chargeRepository.accrueDailyCharge({
+        tenantId: tenant.id,
+        processId: fallbackProcess.id,
+        duePeriodSeq: 2,
+        refDateOccurrence: 1,
+        refDate: "2026-02-02",
+        unitAmount: "10.00",
+        currency: "BRL",
+        occurredAt: fallbackAsOf,
+      });
+      assert.equal(coveredByFallback.created, false, "o repositório sob lock aplica a órfã à primeira lacuna de U, não ao prefixo absoluto");
     } finally {
       if (tenantId) {
         await client.$transaction(async (tx) => {
