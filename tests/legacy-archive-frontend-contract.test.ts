@@ -3,10 +3,11 @@ import { readFile } from "node:fs/promises";
 import test from "node:test";
 
 test("frontend do arquivo legado expoe telas, guardas e servicos com contrato de leitura", async () => {
-  const [app, page, holds, service, nav] = await Promise.all([
+  const [app, page, holds, holdsTable, service, nav] = await Promise.all([
     readFile("frontend/src/App.tsx", "utf8"),
     readFile("frontend/src/modules/legacy-archive/pages/LegacyArchivePage.tsx", "utf8"),
     readFile("frontend/src/modules/legacy-archive/pages/LegacyHoldsPage.tsx", "utf8"),
+    readFile("frontend/src/modules/legacy-archive/components/LegacyHoldsTable.tsx", "utf8"),
     readFile("frontend/src/modules/legacy-archive/legacy-archive.service.ts", "utf8"),
     readFile("src/modules/navigation/navigation.registry.ts", "utf8"),
   ]);
@@ -30,7 +31,9 @@ test("frontend do arquivo legado expoe telas, guardas e servicos com contrato de
   // A área de espera só decide para quem tem a chave, com motivo obrigatório e chave opaca.
   assert.match(holds, /legacy_import:hold_resolve/);
   assert.match(holds, /resolutionNote/);
-  assert.match(holds, /sourceKeyRef/);
+  assert.match(holdsTable, /sourceKeyRef/);
+  assert.match(holds, /<LegacyHoldsTable/);
+  assert.match(holdsTable, /renderDetail=/); // a decisão vive no detalhe aberto embaixo da linha
   assert.match(holds, /Nenhuma pendência/);
 
   // Serviços consomem os endpoints reais; o cliente nunca carrega caminho/segredo/binary.
@@ -41,6 +44,7 @@ test("frontend do arquivo legado expoe telas, guardas e servicos com contrato de
     assert.equal(service.includes(unsafe), false);
     assert.equal(page.includes(unsafe), false);
     assert.equal(holds.includes(unsafe), false);
+    assert.equal(holdsTable.includes(unsafe), false);
   }
 
   // O registro de navegação liga a chave de tela ao item (módulo + tela; backend continua autoridade).

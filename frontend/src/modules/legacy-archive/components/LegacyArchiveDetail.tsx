@@ -1,5 +1,6 @@
 import type { ReactNode } from "react";
 
+import { formatErpInstant, formatLegacyBusinessDate, legacyPeriodStateLabel, legacyRecordClassLabel } from "../legacy-archive.labels";
 import type { LegacyArchiveRecord } from "../legacy-archive.types";
 
 function formatPayloadValue(value: unknown): string {
@@ -30,14 +31,13 @@ export function LegacyArchiveDetail({ record }: { readonly record: LegacyArchive
       <div className="pat-ab-detail-grid">
         <div className="pat-ab-detail-col">
           <Field label="Origem">Tabela antiga {record.sourceTable}</Field>
-          <Field label="Classe">{record.recordClass}</Field>
-          <Field label="Período">{record.periodState}</Field>
-          <Field label="Data do fato">{record.businessDate ?? "sem data"}</Field>
+          <Field label="Situação do registro">{legacyRecordClassLabel(record.recordClass)}</Field>
+          <Field label="Período">{legacyPeriodStateLabel(record.periodState)}</Field>
+          <Field label="Data do fato">{formatLegacyBusinessDate(record.businessDate)}</Field>
         </div>
         <div className="pat-ab-detail-col">
-          <Field label="Registro">{record.id}</Field>
-          <Field label="Versão do esquema">{record.payloadSchemaVersion}</Field>
-          <Field label="Importado em">{record.importedAt}</Field>
+          <Field label="Versão do formato">{record.payloadSchemaVersion}</Field>
+          <Field label="Importado em">{formatErpInstant(record.importedAt)}</Field>
         </div>
       </div>
       <div className="pat-ab-detail-grid">

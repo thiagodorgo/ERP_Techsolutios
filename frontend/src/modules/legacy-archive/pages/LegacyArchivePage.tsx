@@ -5,6 +5,7 @@ import { Alert, Button, EmptyState, ErrorState, SearchBar, Select, Skeleton, Tab
 import { useAutoRefresh } from "../../../hooks/useAutoRefresh";
 import { usePermissions } from "../../../providers/PermissionProvider";
 import { LegacyArchiveDetail } from "../components/LegacyArchiveDetail";
+import { formatLegacyBusinessDate, legacyPeriodStateLabel, legacyRecordClassLabel } from "../legacy-archive.labels";
 import {
   LEGACY_FINANCIAL_SOURCES,
   LEGACY_SCREEN_LABELS,
@@ -22,15 +23,8 @@ const SCREEN_PERMISSIONS: Readonly<Record<LegacyArchiveScreen, string>> = {
   media: "legacy_archive:read_media",
 };
 
-function formatBusinessDate(value: string | null): string {
-  if (!value) return "sem data";
-  const date = new Date(value);
-  if (Number.isNaN(date.getTime())) return value;
-  return date.toLocaleString("pt-BR", { timeZone: "UTC" });
-}
-
 function recordTitle(record: LegacyArchiveRecord): string {
-  return `Tabela ${record.sourceTable} · ${record.recordClass} · ${formatBusinessDate(record.businessDate)}`;
+  return `Tabela ${record.sourceTable} · ${legacyRecordClassLabel(record.recordClass)} · ${formatLegacyBusinessDate(record.businessDate)}`;
 }
 
 // B-LEG-M14-08 — lista do arquivo do sistema antigo (T1/T4/T8). Parte da tela-modelo
@@ -74,21 +68,21 @@ export function LegacyArchivePage({ fixedScreen }: { readonly fixedScreen?: Lega
       tabular: true,
       sortable: true,
       sortValue: (record) => record.businessDate ?? "",
-      render: (record) => formatBusinessDate(record.businessDate),
+      render: (record) => formatLegacyBusinessDate(record.businessDate),
     },
     {
       key: "recordClass",
-      header: "Classe",
+      header: "Situação do registro",
       sortable: true,
       sortValue: (record) => record.recordClass,
-      render: (record) => record.recordClass,
+      render: (record) => legacyRecordClassLabel(record.recordClass),
     },
     {
       key: "periodState",
       header: "Período",
       sortable: true,
       sortValue: (record) => record.periodState,
-      render: (record) => record.periodState,
+      render: (record) => legacyPeriodStateLabel(record.periodState),
     },
   ];
 
@@ -107,7 +101,7 @@ export function LegacyArchivePage({ fixedScreen }: { readonly fixedScreen?: Lega
       <header className="page-heading">
         <span>Arquivo</span>
         <h1>Arquivo do sistema velho</h1>
-        <p>Consulta somente leitura dos registros do sistema antigo. Nada aqui é editável; a escrita segue a guarda do backend.</p>
+        <p>Consulta somente leitura dos registros do sistema antigo. Nada aqui é editável.</p>
       </header>
 
       <Alert title="Arquivo do sistema antigo" tone="info">
