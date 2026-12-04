@@ -959,40 +959,39 @@ class _SignatureField extends StatelessWidget {
       MobileChecklistSignatureAnswer.tryDecode(answer?.textValue);
 
   Future<String?> _askName(BuildContext context) async {
-    final controller = TextEditingController(text: _signature?.name ?? '');
-    try {
-      return await showDialog<String>(
-        context: context,
-        builder: (dialogContext) => AlertDialog(
-          title: const Text('Identificação de quem assina'),
-          content: TextField(
-            key: const Key('signature-name'),
-            controller: controller,
-            autofocus: true,
-            decoration: const InputDecoration(
-              labelText: 'Nome completo',
-              border: OutlineInputBorder(),
-            ),
+    var name = _signature?.name ?? '';
+    return showDialog<String>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: const Text('Identificação de quem assina'),
+        content: TextFormField(
+          key: const Key('signature-name'),
+          initialValue: name,
+          autofocus: true,
+          onChanged: (value) => name = value,
+          decoration: const InputDecoration(
+            labelText: 'Nome completo',
+            border: OutlineInputBorder(),
           ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.of(dialogContext).pop(),
-              child: const Text('Cancelar'),
-            ),
-            FilledButton(
-              key: const Key('signature-name-confirm'),
-              onPressed: () {
-                final name = controller.text.trim();
-                if (name.isNotEmpty) Navigator.of(dialogContext).pop(name);
-              },
-              child: const Text('Continuar'),
-            ),
-          ],
         ),
-      );
-    } finally {
-      controller.dispose();
-    }
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(dialogContext).pop(),
+            child: const Text('Cancelar'),
+          ),
+          FilledButton(
+            key: const Key('signature-name-confirm'),
+            onPressed: () {
+              final normalizedName = name.trim();
+              if (normalizedName.isNotEmpty) {
+                Navigator.of(dialogContext).pop(normalizedName);
+              }
+            },
+            child: const Text('Continuar'),
+          ),
+        ],
+      ),
+    );
   }
 
   Future<void> _capture(BuildContext context) async {
