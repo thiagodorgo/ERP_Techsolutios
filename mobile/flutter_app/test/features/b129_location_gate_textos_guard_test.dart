@@ -1,32 +1,75 @@
-// @dart=3.11
-
+// B-LOC-GATE-APP — guarda dos textos do aviso (G1 a G4 do plano §6.1).
+//
+// A localização é condição de uso do app, não um consentimento livre: os
+// textos do portão e da Privacidade dizem isso, sem termo técnico, e o app não
+// pede localização em segundo plano.
 import 'dart:io';
 
+import 'package:erp_techsolutions_mobile/core/appearance/app_appearance.dart';
+import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
+
+import '../capturas/captura_helper.dart';
+
+const _forbidden = <String>[
+  'consentimento',
+  'livre',
+  'opcional',
+  'Agora não',
+  'GPS',
+  'permission',
+  'tenant',
+];
+
+/// Os literais de texto de um arquivo Dart, sem as linhas de import/export.
+List<String> _literals(String source) {
+  final body = source
+      .split('\n')
+      .where((l) => !RegExp(r'^\s*(import|export|part)\b').hasMatch(l))
+      .join('\n');
+  return [
+    for (final m in RegExp(r"'((?:[^'\\\n]|\\.)*)'").allMatches(body)) m[1]!,
+    for (final m in RegExp(r'"((?:[^"\\\n]|\\.)*)"').allMatches(body)) m[1]!,
+  ];
+}
+
+/// Todo texto desenhado na tela.
+List<String> _rendered(WidgetTester t) => [
+  for (final w in t.widgetList<Text>(find.byType(Text)))
+    w.data ?? w.textSpan?.toPlainText() ?? '',
+  for (final w in t.widgetList<RichText>(find.byType(RichText)))
+    w.text.toPlainText(),
+];
 
 void main() {
   test('G1 aviso novo declara que localização é condição de uso', () {
     final noticeFile = File('lib/core/location/location_notice_texts.dart');
-
     expect(
       noticeFile.existsSync(),
       isTrue,
-      reason: 'os textos legais precisam de uma fonte única versionada',
+      reason: 'os textos do aviso precisam de uma fonte única versionada',
     );
-    if (!noticeFile.existsSync()) return;
-
     final source = noticeFile.readAsStringSync();
     expect(source, contains('condição para usar o app'));
-    for (final forbidden in <String>[
-      'consentimento',
-      'livre',
-      'opcional',
-      'Agora não',
-      'GPS',
-      'permission',
-      'tenant',
-    ]) {
+    for (final forbidden in _forbidden) {
       expect(source, isNot(contains(forbidden)), reason: 'termo: $forbidden');
+    }
+  });
+
+  test('G1 os textos da tela do portão não falam em consentimento livre', () {
+    final screen = File(
+      'lib/features/location/ui/location_gate_screen.dart',
+    ).readAsStringSync();
+    final literals = _literals(screen);
+    expect(literals, isNotEmpty);
+    for (final literal in literals) {
+      for (final forbidden in _forbidden) {
+        expect(
+          literal.contains(forbidden),
+          isFalse,
+          reason: 'termo "$forbidden" no texto "$literal"',
+        );
+      }
     }
   });
 
@@ -36,5 +79,91 @@ void main() {
 
     expect(newVersion, isNot(oldVersion));
     expect(newVersion, matches(RegExp(r'^[a-z0-9][a-z0-9._@-]{0,63}$')));
+  });
+
+  group(
+    'G2 Privacidade e Perfil sem "consentimento" e sem "Revog" na tela',
+    () {
+      for (final appearance in AppAppearance.values) {
+        for (final state in const [
+          'concedido',
+          'revogado',
+          'revogado-aguardando',
+          'nao-permitido',
+          'nao-decidiu',
+        ]) {
+          testWidgets('Privacidade ${appearance.letter} — $state', (t) async {
+            final w = AparWorld(
+              consent: FixedConsentStore(consentState(state)),
+              prefs: {kLocationConsentAppearanceKey: appearance},
+            );
+            await t.pumpWidget(aparApp(w));
+            await t.pumpAndSettle();
+            final texts = _rendered(t);
+            expect(texts, isNotEmpty);
+            for (final text in texts) {
+              expect(
+                text.toLowerCase().contains('consentimento'),
+                isFalse,
+                reason: text,
+              );
+              expect(text.contains('Revog'), isFalse, reason: text);
+              expect(text.contains('Agora não'), isFalse, reason: text);
+            }
+          });
+        }
+      }
+
+      testWidgets('Perfil', (t) async {
+        final w = AparWorld();
+        await t.pumpWidget(aparApp(w, initial: '/profile'));
+        await t.pumpAndSettle();
+        final texts = _rendered(t);
+        expect(texts, isNotEmpty);
+        for (final text in texts) {
+          expect(
+            text.toLowerCase().contains('consentimento'),
+            isFalse,
+            reason: text,
+          );
+          expect(text.contains('Revog'), isFalse, reason: text);
+        }
+      });
+    },
+  );
+
+  group('G4 nada de localização em segundo plano', () {
+    test('Android não declara a permissão de segundo plano', () {
+      final manifest = File(
+        'android/app/src/main/AndroidManifest.xml',
+      ).readAsStringSync();
+      expect(manifest, isNot(contains('ACCESS_BACKGROUND_LOCATION')));
+      expect(
+        manifest,
+        contains(
+          '<uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />',
+        ),
+      );
+    });
+
+    test('iOS só tem a chave de "durante o uso", com o texto novo', () {
+      final plist = File(
+        'ios/Runner/Info.plist',
+      ).readAsStringSync().replaceAll('\r\n', '\n');
+      final keys = RegExp(
+        r'<key>(NSLocation\w*)</key>',
+      ).allMatches(plist).map((m) => m[1]).toList();
+      expect(keys, ['NSLocationWhenInUseUsageDescription']);
+      expect(
+        plist,
+        contains(
+          '<key>NSLocationWhenInUseUsageDescription</key>\n'
+          '\t<string>A localização é condição para usar o app. Ela é usada só '
+          'com o app aberto, para o mapa do despacho, o trajeto e a '
+          'quilometragem do seu trabalho.</string>',
+        ),
+      );
+      expect(plist, isNot(contains('UIBackgroundModes')));
+    });
   });
 }
