@@ -362,6 +362,7 @@ export const PERMISSION_CATALOG = [
   "parties:create",
   "parties:update",
   "parties:merge",
+  "parties:update_address",
   // B-LEG-M09-01 — fundação de remoção e prestadores: unidade da autoridade, veículo/reboque de
   // prestador e motorista terceirizado. As chaves nascem com a fundação (precedente parties:* do
   // M08-01); os guards de tela entram nos blocos 02/03/06. Distribuição: admins (catálogo integral /
@@ -543,12 +544,14 @@ const PARTY_PERMISSIONS_BY_LEGACY_ROLE = {
     "parties:read_personal",
     "parties:create",
     "parties:update",
+    "parties:update_address",
   ],
   legacy_unit_manager: [
     "parties:read",
     "parties:read_personal",
     "parties:create",
     "parties:update",
+    "parties:update_address",
     "parties:merge",
   ],
   legacy_unit_authority_manager: [
@@ -556,13 +559,14 @@ const PARTY_PERMISSIONS_BY_LEGACY_ROLE = {
     "parties:read_personal",
     "parties:create",
     "parties:update",
+    "parties:update_address",
     "parties:merge",
   ],
   legacy_finance: ["parties:read", "parties:read_personal", "parties:create"],
   legacy_complement_notify_presentations: [
     "parties:read",
     "parties:read_personal",
-    "parties:update",
+    "parties:update_address",
   ],
 } as const satisfies Partial<Record<LegacyAccessRole, readonly Permission[]>>;
 
@@ -770,6 +774,9 @@ export const ROLE_PERMISSIONS = {
     "impound:inspect",
     "impound:allocate",
     "impound:notify",
+    "parties:read",
+    "parties:read_personal",
+    "screen:registry.parties",
     "service_quotes:update",
     "service_quotes:approve",
     "work_order_financials:update",
@@ -1430,6 +1437,11 @@ export const DELIBERATE_REVOCATIONS = [
     role: "manager",
     permission: "checklist_runs:acknowledge",
     decision: "B-SAN3-04a/item 15 — RBAC_MATRIX.md:44 \"read/complete-by-scope\" não nomeia acknowledge",
+  },
+  {
+    role: "legacy_complement_notify_presentations",
+    permission: "parties:update",
+    decision: "B-LEG-M08-05P — P3 do dono (04/12): o complemento só corrige endereço",
   },
 ] as const satisfies readonly { role: Role; permission: Permission; decision: string }[];
 
