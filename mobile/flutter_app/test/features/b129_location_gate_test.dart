@@ -8,6 +8,7 @@
 // é, por natureza, sobre o código (o roteador sem portão não é citado em
 // `lib/`).
 import 'dart:io';
+import 'dart:ui' show SemanticsAction, Tristate;
 
 import 'package:erp_techsolutions_mobile/app/router.dart';
 import 'package:erp_techsolutions_mobile/features/auth/auth_models.dart';
@@ -577,15 +578,11 @@ void main() {
     expect(highlight.bottom, lessThanOrEqualTo(primary.top));
     expect(primary.bottom, lessThanOrEqualTo(812));
     expect(primary.height, greaterThanOrEqualTo(48));
-    expect(
-      tester.getSemantics(find.byKey(_primary)),
-      containsSemantics(
-        isButton: true,
-        hasTapAction: true,
-        isFocusable: true,
-        label: 'Li e aceito',
-      ),
-    );
+    final node = tester.getSemantics(find.byKey(_primary));
+    expect(node.flagsCollection.isButton, isTrue);
+    expect(node.flagsCollection.isFocused, isNot(Tristate.none));
+    expect(node.getSemanticsData().hasAction(SemanticsAction.tap), isTrue);
+    expect(node.label, 'Li e aceito');
 
     final logout = find.ancestor(
       of: find.text('Sair da conta'),
