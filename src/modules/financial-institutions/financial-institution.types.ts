@@ -17,6 +17,8 @@ export type FinancialInstitution = {
   readonly updatedBy?: string;
   readonly createdAt: Date;
   readonly updatedAt: Date;
+  readonly processCount?: number;
+  readonly createdByName?: string;
 };
 
 export type ListFinancialInstitutionsInput = {

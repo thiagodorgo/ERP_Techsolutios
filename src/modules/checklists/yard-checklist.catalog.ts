@@ -67,7 +67,11 @@ function componentFromSource(source: YardChecklistSource, column: string): YardC
       type === "single_choice"
         ? { options: ["S", "N", "A"], labels: { S: "Sim", N: "Não", A: "Avariado" } }
         : type === "signature"
-          ? { requireName: true }
+          ? {
+              requireName: true,
+              signatureRole:
+                column === "vi_assinatura" ? "inspector" : "responsible",
+            }
           : { multiline: column.includes("obs"), maxLength: 1000 },
     sourceTable: source.table,
     sourceColumn: column,

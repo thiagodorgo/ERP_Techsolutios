@@ -1,4 +1,7 @@
 import { env } from "../../config/env.js";
+import { createDefaultAttachmentService } from "../attachments/attachment.service.js";
+import { USER_TERM_IDENTITY_ENTITY_TYPE } from "../attachments/attachment.types.js";
+import { createCoreSaasService } from "../core-saas/core-saas-runtime.js";
 import { InMemoryImpoundDocumentRepository, type ImpoundDocumentRepository } from "./impound.document.repository.js";
 import {
   ImpoundDocumentError,
@@ -14,8 +17,21 @@ import { assertNonEmptyString, parseRequiredUuid } from "./impound.validators.js
 
 type RawRecord = Record<string, unknown>;
 
+export type ResponsibleAgentTermIdentity = {
+  readonly name: string;
+  readonly signatureRegistered: boolean;
+  readonly functionalCardRegistered: boolean;
+};
+
+type ResponsibleAgentTermIdentityResolver = (
+  actor: ImpoundActorContext,
+) => Promise<ResponsibleAgentTermIdentity | undefined>;
+
 export class ImpoundDocumentService {
-  constructor(private readonly repository: ImpoundDocumentRepository) {}
+  constructor(
+    private readonly repository: ImpoundDocumentRepository,
+    private readonly resolveResponsibleAgentIdentity: ResponsibleAgentTermIdentityResolver = resolveDefaultResponsibleAgentIdentity,
+  ) {}
 
   // ── Documentos versionados ────────────────────────────────────────────────────────────────────────────────
   async listDocuments(actor: ImpoundActorContext, processId: string): Promise<readonly ImpoundProcessDocument[]> {
@@ -45,7 +61,7 @@ export class ImpoundDocumentService {
     const title = assertNonEmptyString(body.title, "title", 200);
     // V1 — o servidor é a autoridade do dado do ato formal: o payload é DERIVADO do estado do processo
     // (liberação COMPLETED / rodada SOLD efetiva), nunca do corpo do cliente.
-    const payload = await this.resolveDocumentPayload(actor.tenantId, validProcessId, documentType);
+    const payload = await this.resolveDocumentPayload(actor, validProcessId, documentType);
 
     return this.repository.createDocument({
       tenantId: actor.tenantId,
@@ -69,7 +85,7 @@ export class ImpoundDocumentService {
     // Imutabilidade na prática: nunca UPDATE — correção é uma NOVA versão com motivo escrito obrigatório.
     const reason = assertNonEmptyString(body.reason, "reason", 500);
     // V1 — a correção também é um retrato DERIVADO do estado atual do processo; o cliente nunca injeta valor.
-    const payload = await this.resolveDocumentPayload(actor.tenantId, validProcessId, head.documentType);
+    const payload = await this.resolveDocumentPayload(actor, validProcessId, head.documentType);
 
     return this.repository.createDocumentVersion(
       {
@@ -108,10 +124,14 @@ export class ImpoundDocumentService {
   // V1 — retrato autoritativo por tipo de ato. 409 quando o processo não está no estado que o ato formal exige
   // (liberado para o termo de liberação; arrematado para o termo do arrematante). O payload passa pela allowlist
   // (§2.8) mesmo sendo construído pelo servidor: backstop estrutural contra chave proibida chegar ao banco.
-  private async resolveDocumentPayload(tenantId: string, processId: string, documentType: ImpoundDocumentType): Promise<DocumentPayload> {
+  private async resolveDocumentPayload(actor: ImpoundActorContext, processId: string, documentType: ImpoundDocumentType): Promise<DocumentPayload> {
+    const tenantId = actor.tenantId;
     switch (documentType) {
       case "RELEASE_RECEIPT": {
-        const release = await this.repository.findCompletedReleaseSubject(tenantId, processId);
+        const [release, responsibleAgent] = await Promise.all([
+          this.repository.findCompletedReleaseSubject(tenantId, processId),
+          this.resolveResponsibleAgentIdentity(actor),
+        ]);
         if (!release) {
           throw new ImpoundDocumentError(409, "IMPOUND_DOCUMENT_PRECONDITION", "process_not_released", "Release receipt requires a completed release for this custody process.");
         }
@@ -119,6 +139,7 @@ export class ImpoundDocumentService {
           recipientName: release.recipientName,
           releasedAt: release.releasedAt.toISOString(),
           settledTotal: release.settledTotal,
+          ...(responsibleAgent ? { responsibleAgent } : {}),
         });
       }
       case "AUCTION_COMMITMENT_TERM": {
@@ -153,6 +174,42 @@ export class ImpoundDocumentService {
       throw new ImpoundDocumentError(404, "IMPOUND_NOT_FOUND", "process_not_found", "Custody process was not found.");
     }
     return validProcessId;
+  }
+}
+
+async function resolveDefaultResponsibleAgentIdentity(
+  actor: ImpoundActorContext,
+): Promise<ResponsibleAgentTermIdentity | undefined> {
+  try {
+    const [coreService, attachmentService] = await Promise.all([
+      createCoreSaasService(),
+      createDefaultAttachmentService(),
+    ]);
+    const [user, attachments] = await Promise.all([
+      coreService.getUserForTenant(actor.userId, actor.tenantId),
+      attachmentService.listAttachments(actor, USER_TERM_IDENTITY_ENTITY_TYPE, actor.userId),
+    ]);
+    const documentTypes = new Set(
+      attachments.map((attachment) => attachment.metadata.documentType),
+    );
+    const signatureRegistered = documentTypes.has("signature");
+    const functionalCardRegistered = documentTypes.has("functional_card");
+    if (!signatureRegistered && !functionalCardRegistered) return undefined;
+    return {
+      name: user.name,
+      signatureRegistered,
+      functionalCardRegistered,
+    };
+  } catch (error) {
+    if (
+      typeof error === "object" &&
+      error !== null &&
+      "statusCode" in error &&
+      (error as { readonly statusCode?: unknown }).statusCode === 404
+    ) {
+      return undefined;
+    }
+    throw error;
   }
 }
 

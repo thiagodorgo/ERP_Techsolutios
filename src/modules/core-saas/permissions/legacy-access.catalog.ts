@@ -47,6 +47,7 @@ const TENANT_SCREEN_PERMISSION_KEYS: readonly `screen:${string}`[] = [
   "screen:registry.parties",
   "screen:registry.customers",
   "screen:registry.branches",
+  "screen:registry.financialInstitutions",
   "screen:registry.suppliers",
   "screen:registry.vehicles",
   "screen:registry.teams",
