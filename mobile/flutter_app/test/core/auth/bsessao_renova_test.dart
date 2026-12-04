@@ -348,6 +348,68 @@ Future<int> portaFechada() async {
   return port;
 }
 
+/// B-LEG-M12-03V (T4): o transporte do cliente da renovação sob comando do
+/// teste. A "porta fechada" de antes era um número de porta solto: entre o
+/// `close` e o pedido, outro servidor de teste (os outros arquivos importam
+/// este terreno) podia ligar a mesma porta e RECUSAR a renovação com 401, e o
+/// app expirava a sessão (o vermelho do CI: esperado ApiNetworkError, veio
+/// ApiSessionExpiredError). E o "tempo esgotado" dependia de o servidor
+/// responder depois do `receiveTimeout` do cliente e de uma espera de 2 s para
+/// os pedidos lentos terminarem. Aqui os três desfechos são ordens, não tempo:
+///  - 'recusa': nada chega ao servidor e o cliente recebe o que o
+///    `IOHttpClientAdapter` do dio lança quando o `connect` é recusado;
+///  - 'perde': o pedido vai ao servidor de verdade, que decide e grava (e
+///    responde inteiro), e a resposta se perde: o cliente recebe o
+///    `receiveTimeout` do dio;
+///  - 'real': passa.
+/// Cliente, interceptador, repositório e notifier continuam os reais.
+class TransporteDaRenovacao implements HttpClientAdapter {
+  TransporteDaRenovacao(this._real);
+
+  final HttpClientAdapter _real;
+  String modo = 'real';
+
+  /// Cada pedido que o cliente da renovação mandou: o modo e o caminho, separados por espaço.
+  final envios = <String>[];
+
+  @override
+  Future<ResponseBody> fetch(
+    RequestOptions options,
+    Stream<Uint8List>? requestStream,
+    Future<void>? cancelFuture,
+  ) async {
+    envios.add('$modo ${options.path}');
+    switch (modo) {
+      case 'recusa':
+        throw DioException.connectionError(
+          requestOptions: options,
+          reason: 'Connection refused',
+          error: SocketException(
+            'Connection refused',
+            osError: const OSError('Connection refused', 111),
+            address: InternetAddress.loopbackIPv4,
+          ),
+        );
+      case 'perde':
+        final resposta = await _real.fetch(
+          options,
+          requestStream,
+          cancelFuture,
+        );
+        await resposta.stream.drain<void>();
+        throw DioException.receiveTimeout(
+          timeout: options.receiveTimeout ?? Duration.zero,
+          requestOptions: options,
+        );
+      default:
+        return _real.fetch(options, requestStream, cancelFuture);
+    }
+  }
+
+  @override
+  void close({bool force = false}) => _real.close(force: force);
+}
+
 // ── O aparelho: o app de verdade sobre o terreno ─────────────────────────────
 
 const usuarioU1 = AuthUser(
@@ -473,10 +535,14 @@ class Aparelho {
   late final ProviderContainer container;
   late final Provider<Dio> _cliente;
 
-  /// Abre o app (o `build` do notifier corre aqui).
+  /// Abre o app (o `build` do notifier corre aqui). [transporte] embrulha o
+  /// transporte do cliente da renovação (o real vem como argumento);
+  /// [relogioRenovacao] é o relógio do prazo dos reenvios.
   Future<AuthState> abrir({
     String? authBase,
     List<Override> extras = const [],
+    HttpClientAdapter Function(HttpClientAdapter real)? transporte,
+    Stopwatch Function() relogioRenovacao = Stopwatch.new,
   }) async {
     authDio = createExpenseHttpClient(
       ApiConfig(
@@ -485,11 +551,14 @@ class Aparelho {
         receiveTimeoutMs: 500,
       ),
     );
+    if (transporte != null) {
+      authDio.httpClientAdapter = transporte(authDio.httpClientAdapter);
+    }
     container = ProviderContainer(
       overrides: [
         authTokenStorageProvider.overrideWithValue(storage),
         authRepositoryProvider.overrideWithValue(
-          repositorioRemoto(authDio, storage),
+          repositorioRemoto(authDio, storage, clock: relogioRenovacao),
         ),
         authFailureReporterProvider.overrideWithValue(reportes.add),
         ...extras,
@@ -884,30 +953,61 @@ void main() {
   test(
     '[T4] renovação com porta fechada, 503 ou tempo esgotado: a sessão fica, ApiNetworkError, e renova quando o servidor volta',
     () async {
-      final fechada = await portaFechada();
+      // B-LEG-M12-03V: o transporte da renovação sob comando (sem porta solta,
+      // sem espera de relógio) e o prazo dos reenvios no relógio das esperas
+      // (Emenda 3.6): cada renovação faz o 1º envio e os 2 reenvios, sempre.
+      late final TransporteDaRenovacao transporte;
+      const esperas = [Duration(milliseconds: 50), Duration(milliseconds: 150)];
       await app.storage.saveSession(sessaoGuardada());
-      await app.abrir(authBase: 'http://127.0.0.1:$fechada');
+      await app.abrir(
+        transporte: (real) => transporte = TransporteDaRenovacao(real),
+        relogioRenovacao: () =>
+            RelogioDasEsperas(() => transporte.envios.length, esperas),
+      );
       final dio = app.cliente();
+      const renovacao = '/api/v1/auth/refresh';
 
-      // porta fechada
+      // porta fechada: a conexão é recusada e nada chega ao servidor
+      transporte
+        ..modo = 'recusa'
+        ..envios.clear();
       expect(await pedir(dio), isA<ApiNetworkError>());
       expect(app.estado?.status, AuthStatus.authenticated);
-      // 503 (o bastante para qualquer reenvio) e tempo esgotado
-      app.authDio.options.baseUrl = terreno.base;
+      expect(transporte.envios, List.filled(3, 'recusa $renovacao'));
+      expect(terreno.renovacoes, 0, reason: 'a recusa não chega ao servidor');
+
+      // 503 em todo envio
+      transporte
+        ..modo = 'real'
+        ..envios.clear();
       terreno.roteiro.addAll(['503', '503', '503']);
       expect(await pedir(dio), isA<ApiNetworkError>());
       expect(app.estado?.status, AuthStatus.authenticated);
-      terreno.roteiro
-        ..clear()
-        ..addAll(['lento', 'lento', 'lento']);
+      expect(transporte.envios, List.filled(3, 'real $renovacao'));
+      expect(terreno.renovacoes, 3);
+      expect(terreno.roteiro, isEmpty, reason: 'um 503 por envio');
+
+      // tempo esgotado: o servidor troca o token (1º envio) e devolve o mesmo
+      // sucessor aos reenvios (S4), e toda resposta se perde
+      transporte
+        ..modo = 'perde'
+        ..envios.clear();
       expect(await pedir(dio), isA<ApiNetworkError>());
       expect(app.estado?.status, AuthStatus.authenticated);
-      expect(await app.storage.loadSession(), isNotNull);
+      expect(transporte.envios, List.filled(3, 'perde $renovacao'));
+      expect(terreno.trocas, 1, reason: 'o servidor trocou no 1º envio');
+      expect(terreno.reenvios, 2, reason: 'e reconheceu os 2 reenvios');
+      expect(
+        (await app.storage.loadSession())?.tokens.refreshToken,
+        'R0',
+        reason: 'a sessão guardada fica',
+      );
 
-      // o servidor volta
-      terreno.roteiro.clear();
-      await Future<void>.delayed(const Duration(seconds: 2));
+      // o servidor volta: o reenvio recebe o MESMO sucessor da troca perdida
+      transporte.modo = 'real';
       expect(await pedir(dio), 200);
+      expect(app.estado?.session?.tokens.accessToken, 'A1');
+      expect(terreno.trocas, 1, reason: 'nenhuma troca nova');
       expect(app.estado?.status, AuthStatus.authenticated);
     },
     timeout: const Timeout(Duration(seconds: 30)),
