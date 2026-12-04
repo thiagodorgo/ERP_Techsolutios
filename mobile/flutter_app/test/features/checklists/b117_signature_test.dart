@@ -215,6 +215,14 @@ void main() {
       await t.tap(find.byKey(const Key('signature-open')));
       await t.pumpAndSettle();
 
+      expect(find.byKey(const Key('signature-name')), findsOneWidget);
+      await t.enterText(
+        find.byKey(const Key('signature-name')),
+        'Pessoa de Teste',
+      );
+      await t.tap(find.byKey(const Key('signature-name-confirm')));
+      await t.pumpAndSettle();
+
       expect(find.byKey(const Key('signature-confirm')), findsOneWidget);
       expect(find.byKey(const Key('signature-clear')), findsOneWidget);
     });
@@ -226,6 +234,13 @@ void main() {
       await t.pumpAndSettle();
 
       await t.tap(find.byKey(const Key('signature-open')));
+      await t.pumpAndSettle();
+
+      await t.enterText(
+        find.byKey(const Key('signature-name')),
+        'Pessoa de Teste',
+      );
+      await t.tap(find.byKey(const Key('signature-name-confirm')));
       await t.pumpAndSettle();
 
       // Confirmar comeca desabilitado (sem tracos)

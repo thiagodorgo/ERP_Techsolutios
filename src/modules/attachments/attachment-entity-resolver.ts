@@ -1,6 +1,11 @@
 import type { Permission } from "../core-saas/permissions/catalog.js";
 import type { ICoreSaasService } from "../core-saas/services/core-saas-service.interface.js";
-import { AttachmentError, CUSTODY_DOCUMENT_ENTITY_TYPE, type AttachmentActorContext } from "./attachment.types.js";
+import {
+  AttachmentError,
+  CUSTODY_DOCUMENT_ENTITY_TYPE,
+  USER_TERM_IDENTITY_ENTITY_TYPE,
+  type AttachmentActorContext,
+} from "./attachment.types.js";
 
 // coreService só é exigido pela ASSINATURA dos factories das entidades; `.get()` (posse) não o usa.
 // Resolvido pelo runtime (memory/prisma) e cacheado uma vez.
@@ -199,6 +204,21 @@ function buildDefaultResolver(): AttachmentEntityResolver {
         const { createDefaultImpoundService } = await import("../impound/impound.service.js");
         const service = await createDefaultImpoundService();
         return service.get(actor, entityId);
+      }),
+  });
+
+  // B-LEG-M02-02 — imagem de assinatura/carteira usada na emissão de termos. Ler exige a permissão
+  // normal do cadastro E o ato de emissão do termo; escrever continua reservado à gestão de usuários.
+  // getUserForTenant mascara usuário alheio/inexistente com 404.
+  registry.set(USER_TERM_IDENTITY_ENTITY_TYPE, {
+    permRead: "users.read",
+    additionalReadPermissions: ["release:approve"],
+    permCreate: "users.manage",
+    permUpdate: "users.manage",
+    get: (actor, entityId) =>
+      resolveVia(async () => {
+        const coreService = await getCoreService();
+        return coreService.getUserForTenant(entityId, actor.tenantId);
       }),
   });
 

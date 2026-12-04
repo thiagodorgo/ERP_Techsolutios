@@ -78,3 +78,13 @@ export type CustodyDocumentType = (typeof CUSTODY_DOCUMENT_TYPES)[number];
 export function isCustodyDocumentType(value: string): value is CustodyDocumentType {
   return (CUSTODY_DOCUMENT_TYPES as readonly string[]).includes(value);
 }
+
+// B-LEG-M02-02 — assinatura e carteira funcional do usuário são anexos privados, não colunas/blob no
+// cadastro. O entity type usa o usuário tenant-scoped como posse; documentType é uma allowlist curta.
+export const USER_TERM_IDENTITY_ENTITY_TYPE = "user_term_identity";
+export const USER_TERM_IDENTITY_DOCUMENT_TYPES = ["signature", "functional_card"] as const;
+export type UserTermIdentityDocumentType = (typeof USER_TERM_IDENTITY_DOCUMENT_TYPES)[number];
+
+export function isUserTermIdentityDocumentType(value: string): value is UserTermIdentityDocumentType {
+  return (USER_TERM_IDENTITY_DOCUMENT_TYPES as readonly string[]).includes(value);
+}
