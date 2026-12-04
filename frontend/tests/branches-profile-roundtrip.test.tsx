@@ -1,7 +1,8 @@
 // B-LEG-M12-11 — A-01 (conf-pr665-7-28): o round-trip do perfil cadastral da filial. O DTO REAL de
 // lista passa pelo adapter, abre o modal de edição e volta como PATCH. Alterar SOMENTE o nome tem de
-// preservar os 17 campos cadastrais — sem o conserto no `toBranchListDto` eles chegavam vazios e o
-// PATCH os gravava como null (perda de dado). Provedor falso via `globalThis.fetch`, sem chamada real.
+// preservar os campos cadastrais (17 no B-LEG-M12-11; 19 desde o B-LEG-M12-11b, com `cnpj` e
+// `companyEmail`) — sem o conserto no `toBranchListDto` eles chegavam vazios e o PATCH os gravava
+// como null (perda de dado). Provedor falso via `globalThis.fetch`, sem chamada real.
 
 import assert from "node:assert/strict";
 import test, { after } from "node:test";
@@ -30,9 +31,11 @@ const settle = async () => {
 };
 
 const PROFILE = {
+  cnpj: "11222333000181",
   tradeName: "Techsolutions Zona Sul",
   stateRegistration: "123456789",
   phone: "1133334444",
+  companyEmail: "financeiro@techsolutions.example",
   postalCode: "01001000",
   street: "Praça da Sé",
   number: "100",
@@ -55,6 +58,7 @@ const CONTROLS: readonly { readonly field: ProfileField; readonly label?: string
   { field: "tradeName", label: "Nome fantasia" },
   { field: "stateRegistration", label: "Inscrição estadual" },
   { field: "phone", label: "Telefone" },
+  { field: "companyEmail", label: "E-mail da empresa" },
   { field: "postalCode", id: "address-cep" },
   { field: "street", id: "address-logradouro" },
   { field: "number", id: "address-numero" },
@@ -78,6 +82,7 @@ const BRANCH: Branch = {
   code: "SP-01",
   kind: "FILIAL",
   status: "active",
+  logoAttachmentId: null,
   createdAt: new Date("2026-06-01T00:00:00.000Z"),
   updatedAt: new Date("2026-06-02T00:00:00.000Z"),
   ...PROFILE,
@@ -139,7 +144,7 @@ async function change(element: MiniDomElement, value: string) {
   await settle();
 }
 
-test("editar a filial preserva os 17 campos cadastrais vindos da lista", async () => {
+test("editar a filial preserva os 19 campos cadastrais vindos da lista", async () => {
   const calls: { url: string; method: string; body: Record<string, unknown> }[] = [];
   const page = await mountEdit((async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = String(input);
@@ -158,6 +163,13 @@ test("editar a filial preserva os 17 campos cadastrais vindos da lista", async (
         `o campo ${target.field} abre com o valor já salvo`,
       );
     }
+
+    // B-LEG-M12-11b — o CNPJ abre MASCARADO (o backend guarda os 14 dígitos; a máscara é exibição).
+    assert.equal(
+      String(propsOf(control(page.container, { id: "branch-field-cnpj" })).value),
+      "11.222.333/0001-81",
+      "o campo CNPJ abre com o valor salvo mascarado",
+    );
 
     await change(control(page.container, { id: "branch-field-name" }), NEW_NAME);
     const form = elements(page.container, (element) => element.localName === "form")[0];
@@ -178,6 +190,7 @@ test("editar a filial preserva os 17 campos cadastrais vindos da lista", async (
         `o PATCH preserva ${target.field} (recebido: ${JSON.stringify(patch.body[target.field])})`,
       );
     }
+    assert.equal(patch.body.cnpj, PROFILE.cnpj, "o PATCH preserva cnpj (14 dígitos, sem máscara)");
   } finally {
     await page.unmount();
   }
