@@ -23,6 +23,8 @@ import {
 } from "../src/modules/impound/impound.notifications.service.js";
 import type { NotificationActorContext, ProcessNotification } from "../src/modules/impound/impound.notifications.types.js";
 import { toToNotifyResultDto } from "../src/modules/impound/impound.notifications.dto.js";
+import { recordNotificationSweep, resetNotificationSweepStatus } from "../src/modules/impound/impound.notifications.runtime.js";
+import { IMPOUND_NOTIFY_DUE_SCAN_INTERVAL_MS } from "../src/modules/impound/impound.notifications.sweep.service.js";
 import { getMemoryImpoundRepositoryForTests, resetImpoundRuntimeForTests } from "../src/modules/impound/impound.service.js";
 import { resetReceivedDocumentRuntimeForTests } from "../src/modules/impound/impound.received-document.service.js";
 import type { Tenant, User } from "../src/modules/core-saas/types/core-saas.types.js";
@@ -297,6 +299,38 @@ test("A5b · emissão devida aprende o canal da organização e não vaza entre 
   assert.equal(ownQueue.items.some((item) => item.kind === "OWNER_INITIAL"), false);
   assert.equal(ownQueue.preferredChannel, "SNE");
   assert.equal((await service.listToNotify(actor(tenantB), {}, now)).preferredChannel, undefined);
+});
+
+test("A3-varredura · horário da fila vem do registro do sweep por organização (null antes; T e T+1h depois; substitui)", async () => {
+  resetImpoundRuntimeForTests();
+  resetNotificationRuntimeForTests();
+  const service = createMemoryNotificationService();
+  const tenantA = randomUUID();
+  const tenantB = randomUUID();
+  const now = new Date();
+  try {
+    const before = toToNotifyResultDto(await service.listToNotify(actor(tenantA), {}, now));
+    assert.equal(before.lastAutomaticRefreshAt, null, "sem varredura registrada não há horário");
+    assert.equal(before.nextAutomaticRefreshAt, null);
+
+    const first = new Date("2026-11-30T12:00:00.000Z");
+    recordNotificationSweep(tenantA, first, IMPOUND_NOTIFY_DUE_SCAN_INTERVAL_MS);
+    const after = toToNotifyResultDto(await service.listToNotify(actor(tenantA), {}, now));
+    assert.equal(after.lastAutomaticRefreshAt, first.toISOString());
+    assert.equal(after.nextAutomaticRefreshAt, new Date(first.getTime() + IMPOUND_NOTIFY_DUE_SCAN_INTERVAL_MS).toISOString(), "próxima = última + intervalo");
+
+    const other = toToNotifyResultDto(await service.listToNotify(actor(tenantB), {}, now));
+    assert.equal(other.lastAutomaticRefreshAt, null, "organização sem varredura continua sem horário");
+    assert.equal(other.nextAutomaticRefreshAt, null);
+
+    const second = new Date("2026-11-30T13:00:00.000Z");
+    recordNotificationSweep(tenantA, second, IMPOUND_NOTIFY_DUE_SCAN_INTERVAL_MS);
+    const replaced = toToNotifyResultDto(await service.listToNotify(actor(tenantA), {}, now));
+    assert.equal(replaced.lastAutomaticRefreshAt, second.toISOString(), "novo registro substitui o anterior");
+    assert.equal(replaced.nextAutomaticRefreshAt, new Date(second.getTime() + IMPOUND_NOTIFY_DUE_SCAN_INTERVAL_MS).toISOString());
+  } finally {
+    resetNotificationSweepStatus();
+  }
 });
 
 // ── (3) rotas no app real (memória): permissão, organização e ofícios ───────────────────────────────────────
