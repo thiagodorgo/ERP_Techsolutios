@@ -1,8 +1,9 @@
-import { ArrowLeft, PackageOpen, Plus } from "lucide-react";
+import { ArrowLeft, Landmark, PackageOpen, Pencil, Plus } from "lucide-react";
 import type { CSSProperties } from "react";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Link, useParams } from "react-router-dom";
 
+import { StatusPill } from "../../../../components/patterns";
 import { Alert, Button, Card, EmptyState, Skeleton } from "../../../../components/ui";
 import { usePermissions } from "../../../../providers/PermissionProvider";
 import { AuctionPanel } from "../../auction/components/AuctionPanel";
@@ -16,7 +17,9 @@ import { ChecklistRunsPanel } from "../components/ChecklistRunsPanel";
 import { CustodyHistoryPanel } from "../components/CustodyHistoryPanel";
 import { IntegritySeal } from "../components/IntegritySeal";
 import { InspectionSection } from "../components/InspectionSection";
+import { EditarProcessoModal } from "../components/EditarProcessoModal";
 import { ProcessIdentityCard } from "../components/ProcessIdentityCard";
+import { ProcessFinancialInstitutionCard } from "../components/ProcessFinancialInstitutionCard";
 import { ProcessStatusChip } from "../components/ProcessStatusChip";
 import { ProcessTimeline } from "../components/ProcessTimeline";
 import { SpotPickerModal } from "../components/SpotPickerModal";
@@ -26,6 +29,7 @@ import { getVehicleLabel } from "../processes.adapter";
 import { useCustodyHistory } from "../useCustodyHistory";
 import { useProcessChecklistRuns } from "../useProcessChecklistRuns";
 import { useProcessDossie } from "../useProcessDossie";
+import { listVehicleTypesFromApi } from "../../../registry/vehicle-types/vehicle-types.service";
 
 const backLinkStyle: CSSProperties = { display: "inline-flex", alignItems: "center", gap: 6, color: "#2563EB", fontSize: 13, fontWeight: 700, marginBottom: 14, textDecoration: "none" };
 
@@ -39,6 +43,7 @@ export function ProcessoDossiePage() {
   const canTransition = can("impound:transition");
   const canCreateCharge = can("charging:create") && can("screen:impound_charges");
   const canReadChecklist = can("checklist_runs:read");
+  const canUpdate = can("impound:update");
   const canNotify = can("impound:notify");
 
   // Ω-VID PR-07 — mesma lógica de fetch agora no hook COMPARTILHADO useProcessDossie (reusado pelo VehicleDossieModal).
@@ -47,6 +52,20 @@ export function ProcessoDossiePage() {
 
   const [moveState, setMoveState] = useState<MoveState>(null);
   const [chargeModalOpen, setChargeModalOpen] = useState(false);
+  const [editModalOpen, setEditModalOpen] = useState(false);
+  const [vehicleTypeName, setVehicleTypeName] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!process?.vehicleTypeId) {
+      setVehicleTypeName(null);
+      return;
+    }
+    let active = true;
+    void listVehicleTypesFromApi(context, { limit: 100 }).then((data) => {
+      if (active) setVehicleTypeName(data.items.find((item) => item.id === process.vehicleTypeId)?.name ?? null);
+    });
+    return () => { active = false; };
+  }, [context, process?.vehicleTypeId]);
 
   // Guia de débitos (PR-08b) — hook próprio (auto-refresh; o motor de diárias acumula por job). D-007: mock → vazio.
   const {
@@ -95,7 +114,7 @@ export function ProcessoDossiePage() {
             <div>
               <span>Pátios · Processos</span>
               <h1>
-                {getVehicleLabel(process)} <ProcessStatusChip status={process.status} label={process.statusLabel} />
+                {getVehicleLabel(process)} <ProcessStatusChip status={process.status} label={process.statusLabel} /> {process.financialInstitutionName ? <StatusPill label={`Financiado · ${process.financialInstitutionName}`} bg="var(--surface-panel-muted)" fg="var(--color-status-info)" icon={<Landmark size={12} />} /> : null}
               </h1>
               <p>
                 Autoridade solicitante: {process.originAuthority || "—"}
@@ -103,6 +122,11 @@ export function ProcessoDossiePage() {
               </p>
             </div>
             <div className="work-orders-actions">
+              {canUpdate && process.status !== "IN_REMOVAL" ? (
+                <Button type="button" variant="secondary" onClick={() => setEditModalOpen(true)}>
+                  <Pencil size={15} aria-hidden /> Corrigir dados
+                </Button>
+              ) : null}
               {canAllocate ? (
                 currentSpot ? (
                   <>
@@ -122,7 +146,9 @@ export function ProcessoDossiePage() {
             </div>
           </header>
 
-          <ProcessIdentityCard process={process} yardName={yardName} currentSpot={currentSpot} />
+          <ProcessIdentityCard process={process} yardName={yardName} currentSpot={currentSpot} vehicleTypeName={vehicleTypeName} />
+
+          <ProcessFinancialInstitutionCard process={process} context={context} onChanged={() => void reload()} />
 
           <Card title="Integridade do registro">
             <IntegritySeal verify={verify} loading={loading} />
@@ -219,6 +245,18 @@ export function ProcessoDossiePage() {
             // Recarrega a Guia ANTES de fechar: o encargo aparece nela e o modal segue travado até lá.
             await reloadStatement();
             setChargeModalOpen(false);
+          }}
+        />
+      ) : null}
+
+      {editModalOpen && process ? (
+        <EditarProcessoModal
+          process={process}
+          context={context}
+          onClose={() => setEditModalOpen(false)}
+          onSaved={() => {
+            setEditModalOpen(false);
+            void reload();
           }}
         />
       ) : null}

@@ -36,7 +36,7 @@ test("checklist attachment multipart upload stores local file, metadata and secu
     });
 
     assert.equal(upload.status, 201);
-    assert.equal(upload.body.data.tenantId, seed.tenantA.id);
+    assert.equal(upload.body.data.tenantId, undefined);
     assert.equal(upload.body.data.runId, runId);
     assert.equal(upload.body.data.componentId, componentId);
     assert.equal(upload.body.data.fileName, "evidence_photo.png");
@@ -50,7 +50,7 @@ test("checklist attachment multipart upload stores local file, metadata and secu
     assert.equal(upload.body.data.metadata.storageProvider, undefined);
     assert.equal(upload.body.data.metadata.storageKey, undefined);
     assert.equal(upload.body.data.metadata.source, "test-suite");
-    assert.equal(upload.body.data.metadata.checksumSha256.length, 64);
+    assert.equal(upload.body.data.metadata.checksumSha256, undefined);
     assert.equal(JSON.stringify(upload.body.data).includes(storagePath), false);
     assert.equal(JSON.stringify(upload.body.data).includes("storageKey"), false);
     assert.equal(JSON.stringify(upload.body.data).includes("local://checklist-attachments"), false);

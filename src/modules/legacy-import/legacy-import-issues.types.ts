@@ -9,6 +9,9 @@ export const LEGACY_IMPORT_ISSUE_CODES = [
   "DUPLICATE_PERSON",
   "CREDENTIAL_REMOVED",
   "MONEY_UNEXPLAINED",
+  // B-LEG-M07-08 — espera fiscal do arquivo antigo: situação fora do mapa e nota sem vínculo com o veículo/processo.
+  "FIS_STATUS_UNKNOWN",
+  "FIS_PROCESS_UNLINKED",
 ] as const;
 export type LegacyImportIssueCode = (typeof LEGACY_IMPORT_ISSUE_CODES)[number];
 

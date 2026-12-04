@@ -135,6 +135,15 @@ async function makeEligibleProcess(tenantId: string): Promise<Ctx> {
     actorId: undefined,
   });
   await impound.applyTransition({
+    tenantId: tenantId,
+    processId: process.id,
+    expectedFrom: "IN_REMOVAL",
+    to: "RECEPTION",
+    setEnteredAt: true,
+    setFrozenAt: false,
+    event: { type: "STATUS_CHANGE", payload: { from: "IN_REMOVAL", to: "RECEPTION", reason: null }, occurredAt: enteredAt, actorId: undefined },
+  });
+  await impound.applyTransition({
     tenantId, processId: process.id, expectedFrom: "RECEPTION", to: "ACTIVE_CUSTODY",
     setEnteredAt: false, setFrozenAt: false,
     event: { type: "STATUS_CHANGE", payload: { from: "RECEPTION", to: "ACTIVE_CUSTODY", reason: null }, occurredAt: new Date(), actorId: undefined },

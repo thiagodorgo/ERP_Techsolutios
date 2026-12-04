@@ -154,6 +154,15 @@ async function scenario(options: ScenarioOptions = {}): Promise<Ctx> {
     actorId: undefined,
   });
   await impound.applyTransition({
+    tenantId: tenantId,
+    processId: opened.id,
+    expectedFrom: "IN_REMOVAL",
+    to: "RECEPTION",
+    setEnteredAt: true,
+    setFrozenAt: false,
+    event: { type: "STATUS_CHANGE", payload: { from: "IN_REMOVAL", to: "RECEPTION", reason: null }, occurredAt: enteredAt, actorId: undefined },
+  });
+  await impound.applyTransition({
     tenantId,
     processId: opened.id,
     expectedFrom: "RECEPTION",

@@ -1,3 +1,5 @@
+import 'dart:typed_data';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
@@ -7,7 +9,8 @@ import '../../../shared/ui/erp_scaffold.dart';
 import '../../../shared/ui/mobile_kit.dart';
 import '../data/checklist_repository.dart';
 import '../domain/checklist_models.dart';
-import '../domain/signature_strokes.dart';
+import '../domain/checklist_signature_answer.dart';
+import '../domain/signature_image.dart';
 import 'signature_pad.dart';
 import 'vehicle_asset_helper.dart';
 
@@ -156,6 +159,21 @@ class _ChecklistRunScreenState extends ConsumerState<ChecklistRunScreen> {
     );
   }
 
+  Future<MobileChecklistAttachmentMetadata> _attachSignature(
+    ChecklistRepository repo,
+    String runId,
+    String fieldId,
+    Uint8List bytes,
+  ) => repo.addAttachment(
+    runId: runId,
+    fieldId: fieldId,
+    fileName: 'assinatura.png',
+    mimeType: 'image/png',
+    sizeBytes: bytes.length,
+    captureSource: 'signature_pad',
+    bytes: bytes,
+  );
+
   TextEditingController _ctrl(String fieldId) =>
       _controllers.putIfAbsent(fieldId, () => TextEditingController());
 
@@ -280,6 +298,8 @@ class _ChecklistRunScreenState extends ConsumerState<ChecklistRunScreen> {
                       onAnswer: (answer) => _onAnswer(repo, runId, answer),
                       pickAndAttach: (fieldId, source) =>
                           _doPickAndAttach(repo, runId, fieldId, source),
+                      attachSignature: (fieldId, bytes) =>
+                          _attachSignature(repo, runId, fieldId, bytes),
                     );
                   },
                 ),
@@ -325,6 +345,7 @@ class _FieldCard extends StatelessWidget {
     required this.kind,
     required this.onAnswer,
     required this.pickAndAttach,
+    required this.attachSignature,
     this.answer,
     this.vehicleType,
   });
@@ -342,6 +363,11 @@ class _FieldCard extends StatelessWidget {
     EvidenceCaptureSource source,
   )
   pickAndAttach;
+  final Future<MobileChecklistAttachmentMetadata> Function(
+    String fieldId,
+    Uint8List bytes,
+  )
+  attachSignature;
 
   @override
   Widget build(BuildContext context) {
@@ -504,6 +530,7 @@ class _FieldCard extends StatelessWidget {
         field: field,
         answer: answer,
         onAnswer: onAnswer,
+        attachSignature: attachSignature,
         deliveryMode: kind == MobileChecklistRunKind.delivery,
       ),
       _ => Container(
@@ -906,6 +933,7 @@ class _SignatureField extends StatelessWidget {
   const _SignatureField({
     required this.field,
     required this.onAnswer,
+    required this.attachSignature,
     this.answer,
     this.deliveryMode = false,
   });
@@ -913,22 +941,92 @@ class _SignatureField extends StatelessWidget {
   final MobileChecklistField field;
   final MobileChecklistAnswer? answer;
   final void Function(MobileChecklistAnswer) onAnswer;
+  final Future<MobileChecklistAttachmentMetadata> Function(
+    String fieldId,
+    Uint8List bytes,
+  )
+  attachSignature;
   final bool deliveryMode;
 
   String get _title =>
       deliveryMode ? 'Assinatura de quem recebeu' : field.label;
 
-  Future<void> _capture(BuildContext context) async {
-    final encoded = await showSignatureCaptureSheet(
-      context,
-      title: _title,
-      initial: answer?.textValue,
+  String get _role =>
+      field.metadata?['signatureRole'] ??
+      (deliveryMode ? 'responsible' : 'inspector');
+
+  MobileChecklistSignatureAnswer? get _signature =>
+      MobileChecklistSignatureAnswer.tryDecode(answer?.textValue);
+
+  Future<String?> _askName(BuildContext context) async {
+    var name = _signature?.name ?? '';
+    return showDialog<String>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: const Text('Identificação de quem assina'),
+        content: TextFormField(
+          key: const Key('signature-name'),
+          initialValue: name,
+          autofocus: true,
+          onChanged: (value) => name = value,
+          decoration: const InputDecoration(
+            labelText: 'Nome completo',
+            border: OutlineInputBorder(),
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(dialogContext).pop(),
+            child: const Text('Cancelar'),
+          ),
+          FilledButton(
+            key: const Key('signature-name-confirm'),
+            onPressed: () {
+              final normalizedName = name.trim();
+              if (normalizedName.isNotEmpty) {
+                Navigator.of(dialogContext).pop(normalizedName);
+              }
+            },
+            child: const Text('Continuar'),
+          ),
+        ],
+      ),
     );
+  }
+
+  Future<void> _capture(BuildContext context) async {
+    final name = await _askName(context);
+    if (name == null || !context.mounted) return;
+    final encoded = await showSignatureCaptureSheet(context, title: _title);
     if (encoded == null) return;
+    final bytes = await SignatureImage.renderPng(encoded);
+    if (bytes.isEmpty) return;
+    final attachment = await attachSignature(field.id, bytes);
     onAnswer(
       MobileChecklistAnswer(
         fieldId: field.id,
-        textValue: encoded.isEmpty ? null : encoded,
+        textValue: MobileChecklistSignatureAnswer(
+          status: 'signed',
+          role: _role,
+          name: name,
+          attachmentId: attachment.localId,
+        ).encode(),
+        answeredAt: DateTime.now(),
+      ),
+    );
+  }
+
+  Future<void> _refuse(BuildContext context) async {
+    final name = await _askName(context);
+    if (name == null) return;
+    onAnswer(
+      MobileChecklistAnswer(
+        fieldId: field.id,
+        textValue: MobileChecklistSignatureAnswer(
+          status: 'refused',
+          role: _role,
+          name: name,
+        ).encode(),
         answeredAt: DateTime.now(),
       ),
     );
@@ -936,7 +1034,9 @@ class _SignatureField extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final hasInk = SignatureStrokes.hasInk(answer?.textValue);
+    final signature = _signature;
+    final hasSignature = signature?.isSigned == true;
+    final refused = signature?.isRefused == true;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
@@ -949,35 +1049,43 @@ class _SignatureField extends StatelessWidget {
           ),
           const SizedBox(height: 8),
         ],
-        if (hasInk) ...[
-          SignaturePad(
-            key: const Key('signature-preview'),
-            controller: SignaturePadController(initial: answer!.textValue),
-            height: 120,
-            readOnly: true,
-          ),
-          const SizedBox(height: 8),
+        if (hasSignature || refused) ...[
           Row(
             children: [
               Icon(
                 Icons.check_circle_outline,
-                color: Colors.green.shade600,
+                color: refused ? Colors.orange.shade700 : Colors.green.shade600,
                 size: 16,
               ),
               const SizedBox(width: 4),
               Text(
-                'Assinatura registrada',
-                style: TextStyle(color: Colors.green.shade600, fontSize: 13),
+                refused ? 'Recusa registrada' : 'Assinatura registrada',
+                style: TextStyle(
+                  color: refused
+                      ? Colors.orange.shade700
+                      : Colors.green.shade600,
+                  fontSize: 13,
+                ),
               ),
             ],
           ),
           const SizedBox(height: 8),
         ],
-        OutlinedButton.icon(
-          key: const Key('signature-open'),
-          onPressed: () => _capture(context),
-          icon: const Icon(Icons.draw_outlined),
-          label: Text(hasInk ? 'Refazer assinatura' : 'Assinar'),
+        Wrap(
+          spacing: 8,
+          children: [
+            OutlinedButton.icon(
+              key: const Key('signature-open'),
+              onPressed: () => _capture(context),
+              icon: const Icon(Icons.draw_outlined),
+              label: Text(hasSignature ? 'Refazer assinatura' : 'Assinar'),
+            ),
+            TextButton(
+              key: const Key('signature-refuse'),
+              onPressed: () => _refuse(context),
+              child: const Text('Registrar recusa'),
+            ),
+          ],
         ),
       ],
     );

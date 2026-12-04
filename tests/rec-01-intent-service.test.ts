@@ -78,6 +78,15 @@ async function activeProcess(tenantId: string, t0: Date, cap: DailyCap): Promise
     actorId: undefined,
   });
   await impound.applyTransition({
+    tenantId: tenantId,
+    processId: process.id,
+    expectedFrom: "IN_REMOVAL",
+    to: "RECEPTION",
+    setEnteredAt: true,
+    setFrozenAt: false,
+    event: { type: "STATUS_CHANGE", payload: { from: "IN_REMOVAL", to: "RECEPTION", reason: null }, occurredAt: t0, actorId: undefined },
+  });
+  await impound.applyTransition({
     tenantId,
     processId: process.id,
     expectedFrom: "RECEPTION",

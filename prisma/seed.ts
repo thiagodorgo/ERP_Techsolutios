@@ -50,6 +50,7 @@ const permissionDescriptions = {
   "legacy_archive:read": "Consultar o arquivo do sistema antigo da própria organização.",
   "legacy_archive:read_financial": "Consultar o recorte financeiro e fiscal do arquivo do sistema antigo.",
   "legacy_archive:export": "Solicitar e executar exportação aprovada do arquivo do sistema antigo.",
+  "legacy_archive:promote": "Promover registro encerrado do arquivo do sistema antigo a trabalho novo, com aprovação de outro administrador.",
   "legacy_archive:read_yard": "Consultar a tela de veículos e pátio do arquivo do sistema antigo.",
   "legacy_archive:read_people": "Consultar a tela de pessoas e perfis do arquivo do sistema antigo.",
   "legacy_archive:read_access_log": "Consultar a tela de acessos do arquivo do sistema antigo.",

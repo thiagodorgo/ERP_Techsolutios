@@ -22,6 +22,78 @@ export const LEGACY_ARCHIVE_PAYLOAD_SCHEMAS = {
     structureFields: [],
     structureOnly: false,
   },
+  // B-LEG-M09-01 — as 6 tabelas inteiras do M09 (92 colunas do esquema esperado, dono M09). As colunas
+  // sempre vazias medidas ficam em structureFields (documentadas, fora do payload, como no M14); as
+  // demais preservam o original íntegro. veiculos/veiculos_autorizados NÃO entram aqui: o dono do
+  // registro completo é M01/M08; o M09 só projeta as suas colunas no alvo vivo.
+  "atendimento": {
+    version: "atendimento@1",
+    payloadFields: [
+      "at_id", "at_data", "at_hora", "at_autoridade", "at_empresa", "at_setor", "at_delegacia", "at_uop",
+      "at_cidade", "at_autoridade_latitude", "at_autoridade_longitude", "at_motorista",
+      "at_motorista_latitude", "at_motorista_longitude", "at_km_ate_chegada", "at_km_ate_entrega",
+      "at_aberto", "at_em_atendimento", "at_chegou", "at_status", "at_tipo_ocorrencia",
+      "at_motorista_latitude_atual", "at_motorista_longitude_atual", "at_km_ate_chegada_atual",
+      "at_tempo_ate_chegada_atual", "at_endereco", "at_usuario_visualizou", "at_veic_tipo",
+    ],
+    attachmentFields: [],
+    redactedFields: [],
+    structureFields: [
+      "at_data_chegada", "at_hora_chegada", "at_data_entrega", "at_hora_entrega", "at_tipo_guincho",
+      "at_hora_visualizacao", "at_veic_placa", "at_veic_marca", "at_veic_modelo", "at_veic_obs",
+      "at_patio", "at_quant_veic",
+    ],
+    structureOnly: false,
+  },
+  "atendimento_seguradora": {
+    version: "atendimento_seguradora@1",
+    payloadFields: [
+      "at_id", "at_usuario", "at_data", "at_hora", "at_ocorrencia_tipo", "at_cliente", "at_empresa",
+      "at_endereco", "at_uf", "at_cep", "at_ponto_referencia", "at_ocorrencia_latitude",
+      "at_ocorrencia_longitude", "at_status", "at_prestador", "at_valor_prestador", "at_apagado",
+      "at_nf", "at_nf_prestador",
+    ],
+    attachmentFields: [],
+    redactedFields: [],
+    structureFields: ["at_end_num", "at_bairro", "at_cidade"],
+    structureOnly: false,
+  },
+  "autoridades": {
+    version: "autoridades@1",
+    payloadFields: [
+      "au_id", "au_empresa", "au_descricao", "au_registro", "au_uop", "au_apagado", "au_uf",
+      "au_delegacia", "au_setor", "au_cidade", "au_orgao", "au_liberado", "au_lanca_foto",
+      "au_cart_funcional",
+    ],
+    attachmentFields: [],
+    redactedFields: [],
+    structureFields: ["au_trv"],
+    structureOnly: false,
+  },
+  "departamentos": {
+    version: "departamentos@1",
+    payloadFields: ["dt_id", "dt_empresa", "dt_descricao", "dt_apagado"],
+    attachmentFields: [],
+    redactedFields: [],
+    structureFields: [],
+    structureOnly: false,
+  },
+  "motoristas": {
+    version: "motoristas@1",
+    payloadFields: ["mt_id", "mt_empresa", "mt_auto_socorro", "mt_apagado", "mt_placa"],
+    attachmentFields: [],
+    redactedFields: [],
+    structureFields: [],
+    structureOnly: false,
+  },
+  "reboques": {
+    version: "reboques@1",
+    payloadFields: ["rb_id", "rb_empresa", "rb_placa", "rb_tipo", "rb_auto_socorro", "rb_apagado"],
+    attachmentFields: [],
+    redactedFields: [],
+    structureFields: [],
+    structureOnly: false,
+  },
   "bloqueios": {
     version: "bloqueios@1",
     payloadFields: ["bl_id", "bl_descricao"],
@@ -50,6 +122,16 @@ export const LEGACY_ARCHIVE_PAYLOAD_SCHEMAS = {
     version: "duvidas@1",
     payloadFields: ["dv_id", "dv_topico", "dv_assunto", "dv_apagado", "dv_empresa"],
     attachmentFields: ["dv_obs"],
+    redactedFields: [],
+    structureFields: [],
+    structureOnly: false,
+  },
+  // B-LEG-M07-08 — as notas do sistema velho vão ao arquivo histórico (decisão do dono), nunca à reemissão.
+  // A coluna `df_json` é sanitizada pelo transformador fiscal antes de chegar aqui; a credencial do emissor não entra.
+  "documentos_fiscais": {
+    version: "documentos_fiscais@1",
+    payloadFields: ["df_id", "df_id_nota", "df_id_veic", "df_empresa", "df_setor", "df_patio", "df_uop", "df_delegacia", "df_placa", "df_modelo", "df_numero", "df_emissao", "df_nome", "df_valor", "df_status", "df_apagado", "df_tipo", "df_serv", "df_json"],
+    attachmentFields: [],
     redactedFields: [],
     structureFields: [],
     structureOnly: false,
@@ -198,6 +280,15 @@ export const LEGACY_ARCHIVE_PAYLOAD_SCHEMAS = {
     structureFields: [],
     structureOnly: false,
   },
+  // B-LEG-M07-08 — tabela vazia no velho (0 linhas): estrutura preservada, sem configuração fiscal ativa.
+  "tabela_servicos": {
+    version: "tabela_servicos@1",
+    payloadFields: ["ts_id", "ts_empresa", "ts_cidade", "ts_cod_nac", "ts_cod_munic", "ts_cnae", "ts_descricao", "ts_apagado"],
+    attachmentFields: [],
+    redactedFields: [],
+    structureFields: [],
+    structureOnly: true,
+  },
   "tipo_veiculo_empresa": {
     version: "tipo_veiculo_empresa@1",
     payloadFields: ["tve_id", "tve_empresa", "tve_tipo_app", "tve_tipo_veiculo", "tve_apagado"],
@@ -219,6 +310,16 @@ export const LEGACY_ARCHIVE_PAYLOAD_SCHEMAS = {
     payloadFields: ["id", "nome", "ativo"],
     attachmentFields: [],
     redactedFields: ["token"],
+    structureFields: [],
+    structureOnly: false,
+  },
+  // B-LEG-M07-08 — alíquota interna sem uso no código vigente fica no histórico; regra fiscal ativa exige
+  // decisão do dono e validação do contador (M07 §8 D1). O cadastro IBGE da UF é do M12.
+  "unid_fed": {
+    version: "unid_fed@1",
+    payloadFields: ["uf_uf", "uf_cod_ibge", "uf_aliqinterna"],
+    attachmentFields: [],
+    redactedFields: [],
     structureFields: [],
     structureOnly: false,
   },
