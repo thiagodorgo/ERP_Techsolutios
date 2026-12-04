@@ -26,31 +26,38 @@ DioException _loginFailure(String code, {int status = 401}) {
 }
 
 void main() {
-  test('T-F1 mapeia MFA_REQUIRED antes do 401 genérico e conserva o passe só no erro tipado', () {
-    final error = mapLoginError(_loginFailure('MFA_REQUIRED'));
+  test(
+    'T-F1 mapeia MFA_REQUIRED antes do 401 genérico e conserva o passe só no erro tipado',
+    () {
+      final error = mapLoginError(_loginFailure('MFA_REQUIRED'));
 
-    expect(error, isA<SecondFactorRequiredError>());
-    final challenge = (error as SecondFactorRequiredError).challenge;
-    expect(challenge.token, 'passe-sentinela-nao-persistir');
-    expect(challenge.purpose, SecondFactorPurpose.verify);
-    expect(challenge.expiresIn, const Duration(minutes: 5));
-    expect(error.safeMessage.toLowerCase().contains('credenciais'), isFalse);
-  });
+      expect(error, isA<SecondFactorRequiredError>());
+      final challenge = (error as SecondFactorRequiredError).challenge;
+      expect(challenge.token, 'passe-sentinela-nao-persistir');
+      expect(challenge.purpose, SecondFactorPurpose.verify);
+      expect(challenge.expiresIn, const Duration(minutes: 5));
+      expect(error.safeMessage.toLowerCase().contains('credenciais'), isFalse);
+    },
+  );
 
-  test('T-F2 mapeia MFA_ENROLLMENT_REQUIRED para orientação, nunca para sessão autenticada', () {
-    final error = mapLoginError(_loginFailure('MFA_ENROLLMENT_REQUIRED'));
+  test(
+    'T-F2 mapeia MFA_ENROLLMENT_REQUIRED para orientação, nunca para sessão autenticada',
+    () {
+      final error = mapLoginError(_loginFailure('MFA_ENROLLMENT_REQUIRED'));
 
-    expect(error, isA<SecondFactorEnrollmentRequiredError>());
-    final challenge = (error as SecondFactorEnrollmentRequiredError).challenge;
-    expect(challenge.purpose, SecondFactorPurpose.enroll);
-    expect(error.safeMessage, contains('portal web'));
+      expect(error, isA<SecondFactorEnrollmentRequiredError>());
+      final challenge =
+          (error as SecondFactorEnrollmentRequiredError).challenge;
+      expect(challenge.purpose, SecondFactorPurpose.enroll);
+      expect(error.safeMessage, contains('portal web'));
 
-    final state = AuthState.awaitingSecondFactor(challenge);
-    expect(state.status, AuthStatus.secondFactorRequired);
-    expect(state.isAuthenticated, isFalse);
-    expect(state.session, isNull);
-    expect(state.secondFactorChallenge?.token, challenge.token);
-  });
+      final state = AuthState.awaitingSecondFactor(challenge);
+      expect(state.status, AuthStatus.secondFactorRequired);
+      expect(state.isAuthenticated, isFalse);
+      expect(state.session, isNull);
+      expect(state.secondFactorChallenge?.token, challenge.token);
+    },
+  );
 
   testWidgets(
     'T-F3 tela de confirmação fica fechada nas demais rotas e alterna recuperação',
