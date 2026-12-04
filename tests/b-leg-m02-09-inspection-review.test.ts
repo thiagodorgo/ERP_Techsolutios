@@ -376,6 +376,9 @@ test("isolamento: cada organização vê só os próprios veículos; sem impound
     const b = await (await fetch(`${baseUrl}/api/v1/impound-inspection-review`, { headers: headers(seed.tenantB, seed.managerB, "manager") })).json();
     assert.deepEqual(b.items.map((row: { id: string }) => row.id), [foreign.id]);
     assert.equal(JSON.stringify(b).includes(own.id), false);
+    // O repositório também filtra pela organização do ator, mesmo se um processo alheio chegar na lista.
+    const facts = await getMemoryImpoundRepositoryForTests().listInspectionReviewFacts(seed.tenantA.id, [own, foreign]);
+    assert.deepEqual(facts.map((fact) => fact.processId), [own.id]);
 
     const denied = await fetch(`${baseUrl}/api/v1/impound-inspection-review`, { headers: headers(seed.tenantA, seed.financeA, "finance") });
     assert.equal(denied.status, 403);
