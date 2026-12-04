@@ -118,7 +118,7 @@ class FieldLocationSyncService {
 
   Future<FieldLocationSyncResult> syncTenant(String tenantId) async {
     final consent = _consentSync;
-    if (consent != null && !await consent.readyToSendPositions(tenantId)) {
+    if (consent != null && !await consent.settleDecision(tenantId)) {
       // A organização ainda não conhece a decisão, ou ela não é "sim": nada
       // sai, e nada gasta tentativa.
       return FieldLocationSyncResult(
@@ -134,7 +134,7 @@ class FieldLocationSyncService {
     for (final event in pending) {
       // CR17R2-01 (1): antes de CADA envio, de novo e sem rede (uma revogação
       // pode ter chegado com o envio anterior em voo).
-      if (consent != null && !await consent.positionsStillAllowed(tenantId)) {
+      if (consent != null && !await consent.settleDecision(tenantId)) {
         break;
       }
       FieldLocationEvent updated;
