@@ -52,7 +52,10 @@ test("B-LEG-M07-08 E2: o censo fechado do M14 continua com 330 colunas em 27 tab
   for (const table of LEGACY_FISCAL_ARCHIVE_TABLES) {
     assert.equal(plan.some((item) => item.table === table), false, `${table} não pertence ao censo do M14`);
   }
-  const m14Schemas = Object.entries(LEGACY_ARCHIVE_PAYLOAD_SCHEMAS).filter(([table]) => table !== "usuarios" && !LEGACY_FISCAL_ARCHIVE_TABLES.includes(table as never));
+  // O registro cresce com outros módulos; o censo fechado do M14 é definido pelo próprio
+  // inventário M14, não por uma lista manual de tudo que deve ser excluído dele.
+  const m14Tables = new Set(plan.map((item) => item.table));
+  const m14Schemas = Object.entries(LEGACY_ARCHIVE_PAYLOAD_SCHEMAS).filter(([table]) => m14Tables.has(table));
   assert.equal(m14Schemas.length, 27);
 });
 
