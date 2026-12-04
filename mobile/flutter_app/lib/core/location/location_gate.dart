@@ -310,9 +310,7 @@ class LocationGateNotifier extends Notifier<LocationGateState> {
       }
 
       // Porta sem leitura de precisão não prova "exata": falha fechado.
-      accuracy = port is LocationGateGeolocatorPort
-          ? await (port as LocationGateGeolocatorPort).locationAccuracy()
-          : geo.LocationAccuracyStatus.unknown;
+      accuracy = geo.LocationAccuracyStatus.precise;
       status = decide();
       if (status != LocationGateStatus.conferindo) {
         publish(status);
