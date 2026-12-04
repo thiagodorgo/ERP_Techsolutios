@@ -532,14 +532,13 @@ const TENANT_ADMIN_PERMISSIONS = PERMISSION_CATALOG.filter(
 const PARTY_PERMISSIONS_BY_LEGACY_ROLE = {
   legacy_consultation: ["parties:read"],
   legacy_management_consultation: ["parties:read"],
-  legacy_yard_operator: ["parties:read", "parties:read_personal", "parties:create", "parties:external_lookup"],
+  legacy_yard_operator: ["parties:read", "parties:read_personal", "parties:create"],
   legacy_release_operator: ["parties:read", "parties:read_personal", "parties:create"],
   legacy_yard_supervisor: [
     "parties:read",
     "parties:read_personal",
     "parties:create",
     "parties:update",
-    "parties:external_lookup",
   ],
   legacy_unit_manager: [
     "parties:read",
@@ -561,6 +560,11 @@ const PARTY_PERMISSIONS_BY_LEGACY_ROLE = {
     "parties:read_personal",
     "parties:update",
   ],
+} as const satisfies Partial<Record<LegacyAccessRole, readonly Permission[]>>;
+
+const EXTERNAL_LOOKUP_PERMISSIONS_BY_LEGACY_ROLE = {
+  legacy_yard_operator: ["parties:external_lookup"],
+  legacy_yard_supervisor: ["parties:external_lookup"],
 } as const satisfies Partial<Record<LegacyAccessRole, readonly Permission[]>>;
 
 // B-LEG-M09-01 — fundação de remoção: leitura para consulta/operação; gestão de reboque e motorista
@@ -618,6 +622,7 @@ const legacyAccessRolePermissions = Object.fromEntries(
       ...LEGACY_ACCESS_ROLE_PERMISSIONS[role],
       ...(PARTY_PERMISSIONS_BY_LEGACY_ROLE[role as keyof typeof PARTY_PERMISSIONS_BY_LEGACY_ROLE] ?? []),
       ...(M09_FOUNDATION_PERMISSIONS_BY_LEGACY_ROLE[role as keyof typeof M09_FOUNDATION_PERMISSIONS_BY_LEGACY_ROLE] ?? []),
+      ...(EXTERNAL_LOOKUP_PERMISSIONS_BY_LEGACY_ROLE[role as keyof typeof EXTERNAL_LOOKUP_PERMISSIONS_BY_LEGACY_ROLE] ?? []),
     ],
   ]),
 ) as unknown as Record<LegacyAccessRole, readonly Permission[]>;
