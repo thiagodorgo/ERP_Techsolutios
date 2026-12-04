@@ -77,6 +77,15 @@ async function makeProcess(tenantId: string, profileId: string, t0: Date, profil
     completedAt: t0,
     actorId: undefined,
   });
+  await impound.applyTransition({
+    tenantId: tenantId,
+    processId: process.id,
+    expectedFrom: "IN_REMOVAL",
+    to: "RECEPTION",
+    setEnteredAt: true,
+    setFrozenAt: false,
+    event: { type: "STATUS_CHANGE", payload: { from: "IN_REMOVAL", to: "RECEPTION", reason: null }, occurredAt: t0, actorId: undefined },
+  });
   const chargeRepo = getMemoryChargeRepositoryForTests();
   chargeRepo.setProfileForTests(tenantId, profileId, profile);
   chargeRepo.setTimezoneForTests(tenantId, process.id, timezone);

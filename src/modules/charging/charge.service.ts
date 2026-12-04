@@ -3,10 +3,11 @@ import { createLogger } from "../../infra/logging/logger.js";
 import { env } from "../../config/env.js";
 import { getMemoryImpoundRepositoryForTests } from "../impound/impound.service.js";
 import { createMemoryResolveTariff, type TariffResolver } from "../tariffs/tariff-resolution.js";
-import { computeDuePeriods, summarizeAccrual, type AccrualParams } from "./charge.accrual.js";
-import { dailyNetCents, InMemoryChargeRepository, type ChargeRepository } from "./charge.repository.js";
+import { computeDuePeriods, localWallClock, summarizeAccrual, type AccrualParams, type DuePeriod } from "./charge.accrual.js";
+import { dailyNetCents, dailyUncoveredPeriodSeqs, InMemoryChargeRepository, type ChargeRepository } from "./charge.repository.js";
 import {
   ChargeError,
+  type AccrualContext,
   type AccrueProcessResult,
   type ChargeActorContext,
   type ChargeKind,
@@ -351,6 +352,98 @@ export class ChargeService {
     return { dueCents: Math.max(0, dueCents), overAccruedUnreconciled, currency };
   }
 
+  // B-LEG-M01-03 (conserto SEG-7-12-01 + A-01) — reconciliação das diárias quando a data de entrada é corrigida.
+  // - Entrada para MAIS TARDE: estorna (append-only, ADJUSTMENT negativo) as DAILYs cujo ref_date cai ANTES da
+  //   nova data de entrada (idempotente por valor: dailyNetCents == 0 ⇒ skip).
+  // - Entrada para MAIS CEDO: acumula as diárias faltantes do novo início do horizonte pela COBERTURA líquida por
+  //   refDate. Nenhum period_seq persistido é renumerado: a cadeia de custódia antiga não é reescrita.
+  async reconcileDailyAccrual(tenantId: string, processId: string, actorId?: string, now: Date = new Date(), previousEnteredAt?: Date): Promise<number> {
+    const ctx = await this.repository.loadAccrualContext(tenantId, processId);
+    if (!ctx || !ctx.enteredAt) return 0;
+    const lines = await this.repository.listCharges({ tenantId, processId });
+    const pad = (n: number): string => String(n).padStart(2, "0");
+    const entryDateOf = (instant: Date): string => {
+      const wall = localWallClock(instant, ctx.timezone);
+      return `${wall.year}-${pad(wall.month)}-${pad(wall.day)}`;
+    };
+    const entryDate = entryDateOf(ctx.enteredAt);
+    const overAccrued = lines.filter((line) => line.kind === "DAILY" && line.refDate !== undefined && line.refDate < entryDate);
+    let reconciled = 0;
+    if (overAccrued.length > 0) {
+      reconciled += await this.repository.reverseDailyCharges({
+        tenantId,
+        processId,
+        estornos: overAccrued.map((line) => ({ dailyChargeId: line.id, currency: line.currency })),
+        description: "Estorno de diária sobre-acumulada (correção da data de entrada)",
+        actorId,
+        occurredAt: now,
+      });
+    }
+    if (previousEnteredAt !== undefined && previousEnteredAt.getTime() > ctx.enteredAt.getTime()) {
+      reconciled += await this.accrueEarlierDailies(tenantId, processId, ctx, previousEnteredAt, actorId, now);
+    }
+    return reconciled;
+  }
+
+  // A-01 — correção da entrada para MAIS CEDO. As diárias do novo início são acumuladas com a MESMA tarifa do motor
+  // normal: filial e categoria do processo e a vigência da entrada vigente (corrigida) — decisão do dono M12, a
+  // vigência nova não reprecifica o veículo no pátio (SEG-7-515-01). Nunca a data de cada diária nem a entrada
+  // antiga. A idempotência é a COBERTURA líquida por refDate (não o period_seq histórico).
+  private async accrueEarlierDailies(
+    tenantId: string,
+    processId: string,
+    ctx: AccrualContext,
+    previousEnteredAt: Date,
+    actorId: string | undefined,
+    now: Date,
+  ): Promise<number> {
+    const asOf = ctx.frozenAt ? new Date(Math.min(now.getTime(), ctx.frozenAt.getTime())) : now;
+    const params: AccrualParams = { t0: ctx.enteredAt!, asOf, timezone: ctx.timezone, model: ctx.model, cap: ctx.cap, suspensions: ctx.suspensions };
+    const newPeriods = computeDuePeriods(params);
+    const pad = (n: number): string => String(n).padStart(2, "0");
+    const previousWall = localWallClock(previousEnteredAt, ctx.timezone);
+    const previousEntryDate = `${previousWall.year}-${pad(previousWall.month)}-${pad(previousWall.day)}`;
+    const headPeriods = withRefDateOccurrence(newPeriods).filter(({ period }) => period.refDate < previousEntryDate);
+    if (headPeriods.length === 0) return 0;
+    const headLines = await this.repository.listCharges({ tenantId, processId });
+    const uncoveredPeriodSeqs = dailyUncoveredPeriodSeqs(headLines, newPeriods);
+    let accrued = 0;
+    for (const { period, occurrence } of headPeriods) {
+      if (!uncoveredPeriodSeqs.has(period.periodSeq)) continue;
+      if (!ctx.dailyServiceCatalogId) {
+        logger.warn({ tenantId, processId, periodSeq: period.periodSeq, reason: "no_daily_service_catalog" }, "charging.reconcile-earlier-daily: fail-closed (sem serviço-diária)");
+        break;
+      }
+      const tariff = await this.resolveTariff({
+        tenantId,
+        serviceCatalogId: ctx.dailyServiceCatalogId,
+        scope: ctx.scope,
+        branchId: ctx.branchId,
+        vehicleCategory: ctx.vehicleCategory,
+        // Vigência da entrada vigente (params.t0 = ctx.enteredAt), como no motor normal.
+        date: params.t0,
+      });
+      if (!tariff) {
+        logger.warn({ tenantId, processId, periodSeq: period.periodSeq, refDate: period.refDate, reason: "no_tariff_for_ref_date" }, "charging.reconcile-earlier-daily: fail-closed (sem tarifa vigente na data)");
+        break;
+      }
+      const result = await this.repository.accrueDailyCharge({
+        tenantId,
+        processId,
+        duePeriodSeq: period.periodSeq,
+        refDateOccurrence: occurrence,
+        refDate: period.refDate,
+        unitAmount: toMoneyString(tariff.unitPrice),
+        tariffId: tariff.id,
+        currency: tariff.currency ?? "BRL",
+        actorId,
+        occurredAt: now,
+      });
+      if (result.created) accrued += 1;
+    }
+    return accrued;
+  }
+
   // ── Motor de diárias (I4) — acumulação de UM processo. Usado pelo SWEEP e (futuro PR-10/14) pelo congelamento
   // com asOf=frozen_at. Idempotente/DST-safe/fail-closed. Recalculabilidade (RN-DIA-05): só CRIA faltantes.
   async accrueProcess(tenantId: string, processId: string, now: Date, actorId?: string): Promise<AccrueProcessResult> {
@@ -361,11 +454,16 @@ export class ChargeService {
     const params: AccrualParams = { t0: ctx.enteredAt, asOf, timezone: ctx.timezone, model: ctx.model, cap: ctx.cap, suspensions: ctx.suspensions };
     const periods = computeDuePeriods(params);
     const maxExisting = await this.repository.maxDailyPeriodSeq(tenantId, processId);
+    // A-01 — a cobertura é o LÍQUIDO POSITIVO por refDate do horizonte vigente, não o maior period_seq histórico:
+    // uma DAILY estornada (líquido zero) deixa o período devido outra vez. Sem DAILY persistida (max=0) não há
+    // cobertura e a leitura do ledger é dispensável. A autoridade da idempotência segue no repo, sob a trava.
+    const ledgerLines = maxExisting === 0 ? [] : await this.repository.listCharges({ tenantId, processId });
+    const uncoveredPeriodSeqs = dailyUncoveredPeriodSeqs(ledgerLines, periods);
 
     let accrued = 0;
     let errors = 0;
-    for (const period of periods) {
-      if (period.periodSeq <= maxExisting) continue; // já acumulada (diárias são contíguas 1..k)
+    for (const { period, occurrence } of withRefDateOccurrence(periods)) {
+      if (!uncoveredPeriodSeqs.has(period.periodSeq)) continue;
       // FAIL-CLOSED (F7): sem serviço-diária configurado ⇒ NÃO cria diária de valor 0 em silêncio; PARA (mantém a
       // contiguidade do period_seq) e sinaliza. O próximo run tenta de novo quando a config existir.
       if (!ctx.dailyServiceCatalogId) {
@@ -393,7 +491,8 @@ export class ChargeService {
         const result = await this.repository.accrueDailyCharge({
           tenantId,
           processId,
-          periodSeq: period.periodSeq,
+          duePeriodSeq: period.periodSeq,
+          refDateOccurrence: occurrence,
           refDate: period.refDate,
           unitAmount: toMoneyString(tariff.unitPrice),
           tariffId: tariff.id,
@@ -446,6 +545,17 @@ export class ChargeService {
 function sumMoney(values: readonly string[]): string {
   const cents = values.reduce((acc, value) => acc + Math.round(Number(value) * 100), 0);
   return toMoneyString(cents / 100);
+}
+
+// A-01 — identidade lógica do período devido = (refDate, ocorrência daquela refDate no horizonte). O ordinal
+// físico do ledger (period_seq) é alocado pelo repositório sob a trava; aqui só se nomeia o período devido.
+function withRefDateOccurrence(periods: readonly DuePeriod[]): Array<{ period: DuePeriod; occurrence: number }> {
+  const seen = new Map<string, number>();
+  return periods.map((period) => {
+    const occurrence = (seen.get(period.refDate) ?? 0) + 1;
+    seen.set(period.refDate, occurrence);
+    return { period, occurrence };
+  });
 }
 
 // ── runtime (env-gate memory×prisma), espelha impound/jurisdiction ──────────────────────────────────────────

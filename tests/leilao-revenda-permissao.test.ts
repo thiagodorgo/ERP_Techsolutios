@@ -59,6 +59,15 @@ async function seedResale(): Promise<Resale> {
   const impound = getMemoryImpoundRepositoryForTests();
   const auction = getMemoryAuctionRepositoryForTests();
   const opened = await impound.openFromRemovalAtomic({ tenantId, serviceOrderId: randomUUID(), profileId, originAuthority: "Autoridade solicitante", unidentifiedReason: "Identificação em apuração", completedAt: new Date(Date.now() - 2 * 3_600_000), actorId: undefined });
+  await impound.applyTransition({
+    tenantId: tenantId,
+    processId: opened.id,
+    expectedFrom: "IN_REMOVAL",
+    to: "RECEPTION",
+    setEnteredAt: true,
+    setFrozenAt: false,
+    event: { type: "STATUS_CHANGE", payload: { from: "IN_REMOVAL", to: "RECEPTION", reason: null }, occurredAt: new Date(Date.now() - 2 * 3_600_000), actorId: undefined },
+  });
   for (const [from, to] of [["RECEPTION", "ACTIVE_CUSTODY"], ["ACTIVE_CUSTODY", "AUCTION_ELIGIBLE"]] as const) {
     await impound.applyTransition({ tenantId, processId: opened.id, expectedFrom: from, to, setEnteredAt: false, setFrozenAt: false, event: { type: "STATUS_CHANGE", payload: { from, to, reason: null }, occurredAt: new Date(), actorId: undefined } });
   }

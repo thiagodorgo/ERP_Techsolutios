@@ -52,7 +52,7 @@ test("users adapter normaliza envelope de lista, papéis e descarta linhas sem i
 });
 
 test("users adapter: papéis → rótulos PT-BR (mapa reutilizado do auth.adapter) e opções canônicas", async () => {
-  const { formatUserRoles, roleLabel, USER_ROLE_OPTIONS } = await import("../src/modules/users/users.adapter");
+  const { formatUserRoles, roleLabel, userRoleLabel, USER_ROLE_OPTIONS } = await import("../src/modules/users/users.adapter");
 
   assert.equal(roleLabel("tenant_admin"), "Administrador");
   assert.equal(roleLabel("manager"), "Gestor Operacional");
@@ -66,12 +66,17 @@ test("users adapter: papéis → rótulos PT-BR (mapa reutilizado do auth.adapte
   assert.equal(roleLabel("operator"), "Operador Logístico");
   // Papel sem mapeamento não é inventado nem sumido — cai na própria chave.
   assert.equal(roleLabel("papel_desconhecido"), "papel_desconhecido");
+  // VOLTA visual V1 (§3): a TELA de Usuários usa userRoleLabel, que troca a chave por rótulo humano e neutro.
+  assert.equal(userRoleLabel("papel_desconhecido"), "Perfil sem definição");
+  assert.equal(userRoleLabel("perfil_sem_definicao"), "Perfil sem definição");
+  assert.equal(userRoleLabel("manager"), "Gestor Operacional");
+  assert.equal(userRoleLabel("legacy_unit_manager"), "Gestor de unidade");
 
   assert.equal(formatUserRoles(["tenant_admin", "manager"]), "Administrador · Gestor Operacional");
   assert.equal(formatUserRoles([]), "—");
 
   // Opções do multi-select: papéis atribuíveis por organização, rótulos distintos.
-  assert.equal(USER_ROLE_OPTIONS.length, 7);
+  assert.equal(USER_ROLE_OPTIONS.length, 9);
   assert.ok(USER_ROLE_OPTIONS.some((option) => option.value === "tenant_admin" && option.label === "Administrador"));
   assert.ok(USER_ROLE_OPTIONS.every((option) => option.label.trim().length > 0));
 });

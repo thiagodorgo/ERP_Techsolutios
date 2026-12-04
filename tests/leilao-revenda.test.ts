@@ -38,6 +38,15 @@ async function seedEligibleRepository() {
     completedAt: new Date("2026-01-01T12:00:00.000Z"),
     actorId: undefined,
   });
+  await impound.applyTransition({
+    tenantId: tenantId,
+    processId: opened.id,
+    expectedFrom: "IN_REMOVAL",
+    to: "RECEPTION",
+    setEnteredAt: true,
+    setFrozenAt: false,
+    event: { type: "STATUS_CHANGE", payload: { from: "IN_REMOVAL", to: "RECEPTION", reason: null }, occurredAt: new Date("2026-01-01T12:00:00.000Z"), actorId: undefined },
+  });
   for (const [from, to] of [
     ["RECEPTION", "ACTIVE_CUSTODY"],
     ["ACTIVE_CUSTODY", "AUCTION_ELIGIBLE"],
@@ -96,6 +105,15 @@ async function seedResaleRepository() {
   const impound = getMemoryImpoundRepositoryForTests();
   const auction = getMemoryAuctionRepositoryForTests();
   const opened = await impound.openFromRemovalAtomic({ tenantId, serviceOrderId: randomUUID(), profileId: randomUUID(), originAuthority: "Autoridade solicitante", unidentifiedReason: "Identificação em apuração", completedAt: new Date("2026-01-01T12:00:00.000Z"), actorId: undefined });
+  await impound.applyTransition({
+    tenantId: tenantId,
+    processId: opened.id,
+    expectedFrom: "IN_REMOVAL",
+    to: "RECEPTION",
+    setEnteredAt: true,
+    setFrozenAt: false,
+    event: { type: "STATUS_CHANGE", payload: { from: "IN_REMOVAL", to: "RECEPTION", reason: null }, occurredAt: new Date("2026-01-01T12:00:00.000Z"), actorId: undefined },
+  });
   for (const [from, to] of [["RECEPTION", "ACTIVE_CUSTODY"], ["ACTIVE_CUSTODY", "AUCTION_ELIGIBLE"]] as const) {
     await impound.applyTransition({ tenantId, processId: opened.id, expectedFrom: from, to, setEnteredAt: false, setFrozenAt: false, event: { type: "STATUS_CHANGE", payload: { from, to, reason: null }, occurredAt: new Date(), actorId: undefined } });
   }
