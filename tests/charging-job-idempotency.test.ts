@@ -57,6 +57,8 @@ if (!connectionString) {
       });
       const svc = await client.serviceCatalog.create({ data: { tenant_id: tenant.id, name: `CHG Diária ${suffix}` } });
       await client.jurisdictionProfile.update({ where: { id: profile.id }, data: { daily_service_catalog_id: svc.id } });
+      // B-LEG-M12-12 — o pátio é obrigatório na entrada manual; o teste semeia um pátio sintético da organização.
+      const yard = await client.yard.create({ data: { tenant_id: tenant.id, name: `CHG Pátio ${suffix}`, address: "Rua Sintética, 1" } });
 
       const actor = {
         tenantId: tenant.id,
@@ -71,6 +73,11 @@ if (!connectionString) {
         origin_authority: "Autoridade solicitante",
         vehicle_unidentified: true,
         unidentified_reason: "Aguardando vistoria de recepção",
+        vehicle_brand: "Fiat",
+        vehicle_model: "Uno",
+        vehicle_color: "Prata",
+        removal_document_number: "REM-2026-0001",
+        yard_id: yard.id,
       });
       await client.impoundProcess.update({ where: { id: process.id }, data: { entered_at: T0, status: "ACTIVE_CUSTODY" } });
 

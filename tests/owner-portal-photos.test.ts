@@ -142,6 +142,8 @@ async function seedProcessWithSession(input: { plate: string; renavam: string })
     vehicle_color: "Prata",
     vehicle_year: 2020,
     yard_id: yard.id,
+    // B-LEG-M12-12 — documento de remoção é obrigatório na entrada manual (RN-PP-016).
+    removal_document_number: "REM-2026-0001",
   });
   await impound.transition(actor(), process.id, { to: "RECEPTION" });
   const session = await signOwnerSession({ processId: process.id }, { secret: SESSION_SECRET });
