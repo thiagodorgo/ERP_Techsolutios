@@ -37,9 +37,7 @@ LocationGateStatus evaluateLocationGate({
   bool accessForbidden = false,
 }) {
   if (accessForbidden) return LocationGateStatus.acessoNaoPermitido;
-  if (!consent.granted ||
-      consent.textVersion != locationConsentTextVersion ||
-      consent.needsReconfirm) {
+  if (!consent.granted || consent.needsReconfirm) {
     return LocationGateStatus.avisoPendente;
   }
   if (permission == null) return LocationGateStatus.conferindo;
