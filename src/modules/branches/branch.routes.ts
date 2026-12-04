@@ -6,9 +6,9 @@ import { createPersistentRbacContextMiddleware } from "../core-saas/middleware/p
 import { requirePermission } from "../core-saas/middleware/rbac.middleware.js";
 import { tenantContextMiddleware } from "../core-saas/middleware/tenant-context.middleware.js";
 import { handleAsyncRoute } from "../core-saas/routes/http.js";
-import { sendVerifiedFile } from "../evidence/serve-verified-file.js";
+import { sendVerifiedFile, sendVerifiedLogoFile } from "../evidence/serve-verified-file.js";
 import { BranchController, type BranchServiceResolver } from "./branch.controller.js";
-import { createDefaultBranchService } from "./branch.service.js";
+import { createDefaultBranchService, LOGO_MAX_BYTES } from "./branch.service.js";
 
 type ControllerResult = {
   readonly status?: number;
@@ -71,7 +71,7 @@ export function createBranchRouter(
     }),
   );
 
-  // B-LEG-M12-11b — logo da filial: upload/substituição (PNG/JPG até 1 MB), prévia autenticada e
+  // B-LEG-M12-11b — logo da filial: upload/substituição (PNG/JPG/SVG seguro até 1 MB), prévia autenticada e
   // remoção. Escrita exige branches:update; leitura do binário, branches:read. O binário vive no
   // storage único de anexos (entity_type 'branch'); a filial guarda só o id do anexo.
   router.post(
@@ -86,7 +86,11 @@ export function createBranchRouter(
     "/branches/:branchId/logo",
     requirePermission(BRANCH_PERMISSIONS.read),
     handleAsyncRoute(async (request, response) => {
-      sendResult(response, await controller.downloadLogo(request));
+      // Egresso próprio do logo: o SVG seguro sai como image/svg+xml com CSP sem script (emenda item 3');
+      // os demais tipos seguem o egresso endurecido de sempre.
+      const { file } = await controller.downloadLogo(request);
+      response.status(200);
+      void sendVerifiedLogoFile(response, file, LOGO_MAX_BYTES);
     }),
   );
 

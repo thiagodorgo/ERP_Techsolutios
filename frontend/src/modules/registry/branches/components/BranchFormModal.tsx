@@ -34,7 +34,9 @@ const docLogoPlaceholderStyle: CSSProperties = { width: 56, height: 26, flexShri
 const docBarStyle: CSSProperties = { display: "block", height: 6, borderRadius: 3, background: "var(--surface-panel-muted)", margin: "4px 0" };
 
 const LOGO_MAX_BYTES = 1048576;
-const LOGO_ACCEPT = "image/png,image/jpeg";
+// SVG entrou por decisão do dono (03/12, emenda E-M12-11b-A2-A3 item 3'); o servidor recusa SVG com conteúdo ativo.
+const LOGO_TYPES = ["image/png", "image/jpeg", "image/svg+xml"] as const;
+const LOGO_ACCEPT = LOGO_TYPES.join(",");
 const DOC_PREVIEWS = ["Recibo de liberação", "Notificação ao proprietário", "Dossiê impresso"] as const;
 
 function textOrNull(value: string): string | null {
@@ -49,8 +51,11 @@ function cnpjDigitsOrNull(value: string): string | null {
 
 function logoErrorMessage(error: unknown): string {
   if (error instanceof ApiError) {
-    if (error.code === "logo_too_large") return "Arquivo maior que 1 MB — escolha uma imagem menor.";
-    if (error.code === "logo_unsupported_type") return "Formato não aceito — envie PNG ou JPG.";
+    // O discriminador estável do backend é o `reason` ({ code: "BRANCH_LOGO_INVALID", reason: "logo_…" }).
+    const key = error.reason ?? error.code;
+    if (key === "logo_too_large") return "Arquivo maior que 1 MB — escolha uma imagem menor.";
+    if (key === "logo_unsupported_type") return "Formato não aceito — envie PNG, JPG ou SVG.";
+    if (key === "logo_unsafe_svg") return "Este SVG tem script, evento ou link externo — exporte um SVG simples.";
   }
   return error instanceof Error ? error.message : "Não foi possível salvar o logo.";
 }
@@ -139,8 +144,8 @@ export function BranchFormModal({
     event.target.value = "";
     if (!file || !branch) return;
     setLogoError(null);
-    if (!["image/png", "image/jpeg"].includes(file.type)) {
-      setLogoError("Formato não aceito — envie PNG ou JPG.");
+    if (!(LOGO_TYPES as readonly string[]).includes(file.type)) {
+      setLogoError("Formato não aceito — envie PNG, JPG ou SVG.");
       return;
     }
     if (file.size > LOGO_MAX_BYTES) {
@@ -309,7 +314,7 @@ export function BranchFormModal({
               <b style={{ fontSize: "var(--text-sm)" }}>Logo da empresa</b>
               {branch ? (
                 <>
-                  <p style={notaStyle}>PNG ou JPG, até 1 MB. Fundo transparente fica melhor.</p>
+                  <p style={notaStyle}>PNG, JPG ou SVG, até 1 MB. Fundo transparente fica melhor.</p>
                   <div style={{ display: "flex", gap: "var(--space-8)", flexWrap: "wrap" }}>
                     <Button type="button" variant="secondary" size="sm" disabled={logoBusy || saving} onClick={() => logoInputRef.current?.click()}>
                       {logoBusy ? "Enviando…" : "Escolher arquivo"}

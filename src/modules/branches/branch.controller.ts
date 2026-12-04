@@ -10,6 +10,7 @@ import { readRouteParam } from "../core-saas/routes/http.js";
 import { toBranchDto, toBranchListDto } from "./branch.dto.js";
 import type { BranchService } from "./branch.service.js";
 import { BranchError } from "./branch.types.js";
+import { SAFE_SVG_MIME_TYPE } from "../evidence/safe-svg.js";
 
 export type BranchServiceResolver = () => Promise<BranchService>;
 
@@ -65,7 +66,8 @@ export class BranchController {
     if (!isMultipartAttachmentRequest(request)) {
       throw new BranchError(400, "BRANCH_INVALID", "multipart_required", "Logo upload must be a multipart/form-data request with a file field.");
     }
-    const upload = await parseMultipartAttachmentRequest(request);
+    // SVG é declarável SÓ nesta via; o conteúdo continua decidido pela guarda e pelo gate único.
+    const upload = await parseMultipartAttachmentRequest(request, { extraDeclaredMimeTypes: [SAFE_SVG_MIME_TYPE] });
     const { branch, attachment } = await service.uploadLogo(actor, readRouteParam(request.params.branchId), upload);
     // Auditoria com metadados CURADOS (§2.8): nunca storage_key/checksum/file_url/path/base64/binário.
     await recordRequestAuditBestEffort(request, {

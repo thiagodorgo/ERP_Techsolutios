@@ -9,8 +9,8 @@ import type { Tenant, User } from "../src/modules/core-saas/types/core-saas.type
 
 // B-LEG-M12-11b — logo da organização (filial) e campos CNPJ/e-mail da empresa.
 // Cobre: CNPJ com dígito verificador NO SERVIDOR (autoridade final), e-mail da empresa, busca por
-// CNPJ, logo via storage único de anexos (entity_type 'branch') com limite de 1 MB e tipos PNG/JPG
-// (SVG fica fora — o gate único só sniffa JPEG/PNG/WebP/PDF), substituição com soft-delete do
+// CNPJ, logo via storage único de anexos (entity_type 'branch') com limite de 1 MB e tipos PNG/JPG/SVG
+// seguro (o SVG tem arquivo próprio: leg-m12-11b-logo-svg.test.ts), substituição com soft-delete do
 // anterior, remoção, isolamento entre tenants, RBAC (branches:update p/ escrita) e que o PATCH
 // público NÃO aceita forjar logoAttachmentId.
 
@@ -206,7 +206,10 @@ test("B-LEG-M12-11b: falha ao limpar vínculo na remoção preserva logo e bytes
   assert.deepEqual(Buffer.isBuffer(download.body) ? download.body : Buffer.from(await streamToBuffer(download.body)), PNG_BYTES);
 });
 
-test("B-LEG-M12-11b: logo acima de 1 MB → 413; PDF → 415; SVG → 415 (gate só aceita JPEG/PNG/WebP/PDF)", async () => {
+// Emenda E-M12-11b-A2-A3 item 3' (dono, 03/12): SVG passou a ser aceito; o SVG_BYTES da fixture tem <script>, então
+// continua recusado — agora pelo motivo certo (logo_unsafe_svg), não por tipo. O SVG limpo é coberto em
+// tests/leg-m12-11b-logo-svg.test.ts.
+test("B-LEG-M12-11b: logo acima de 1 MB → 413; PDF → 415; SVG com script → 415 logo_unsafe_svg", async () => {
   const s = await setupServices();
   const ctx = actor();
   const branch = await s.svc.create(ctx, { name: "Limites", code: "LMT" });
@@ -221,7 +224,7 @@ test("B-LEG-M12-11b: logo acima de 1 MB → 413; PDF → 415; SVG → 415 (gate 
   );
   await assert.rejects(
     () => s.svc.uploadLogo(ctx, branch.id, logoUpload(SVG_BYTES, "logo.svg", "image/svg+xml")),
-    (error: unknown) => error instanceof s.BranchError && error.statusCode === 415 && error.reason === "logo_unsupported_type",
+    (error: unknown) => error instanceof s.BranchError && error.statusCode === 415 && error.reason === "logo_unsafe_svg",
   );
   const intact = await s.svc.get(ctx, branch.id);
   assert.equal(intact.logoAttachmentId, null);

@@ -6,7 +6,7 @@
 // padrão finance-page-live): página e modal REAIS com hooks REAIS; a borda de rede (fetch) é o
 // único dublê e responde com os BYTES do backend (toBranchDto/toBranchListDto de branch.dto).
 // Gates client-side provados por mutação no diário: MU4 (DV do CNPJ em validateBranch),
-// MU5 (limite de 1 MB no modal), MU6 (tipos PNG/JPG no modal).
+// MU5 (limite de 1 MB no modal), MU6 (tipos PNG/JPG/SVG no modal — SVG entrou pela emenda E-M12-11b-A2-A3 item 3').
 // FORA deste bloco: t3-02/03/04 (consulta à Receita → B-LEG-M12-11R) e t3-12 (selo fiscal → M07).
 
 import assert from "node:assert/strict";
@@ -473,15 +473,15 @@ test("B-LEG-M12-11b: logo — cliente barra >1 MB (MU5) e tipo fora (MU6) sem re
   try {
     const input = fileInputs(modal.container)[0];
     assert.ok(input, "input de arquivo escondido presente");
-    assert.equal(input.getAttribute("accept"), "image/png,image/jpeg", "só PNG/JPG (SVG fora — gate único de magic bytes)");
+    assert.equal(input.getAttribute("accept"), "image/png,image/jpeg,image/svg+xml", "PNG, JPG ou SVG (decisão do dono, 03/12)");
 
     await chooseFile(input, new File([new Uint8Array(1048577)], "grande.png", { type: "image/png" }));
     assert.equal(calls.filter((call) => call.method === "POST").length, 0, "arquivo acima de 1 MB não vai para a rede");
     assert.match(text(modal.container), /Arquivo maior que 1 MB/, "erro honesto de tamanho");
 
-    await chooseFile(fileInputs(modal.container)[0], new File(["<svg></svg>"], "logo.svg", { type: "image/svg+xml" }));
+    await chooseFile(fileInputs(modal.container)[0], new File(["GIF89a"], "logo.gif", { type: "image/gif" }));
     assert.equal(calls.filter((call) => call.method === "POST").length, 0, "tipo fora não vai para a rede");
-    assert.match(text(modal.container), /Formato não aceito — envie PNG ou JPG/, "erro honesto de tipo");
+    assert.match(text(modal.container), /Formato não aceito — envie PNG, JPG ou SVG/, "erro honesto de tipo");
 
     await chooseFile(fileInputs(modal.container)[0], new File([PNG_BYTES.slice()], "logo.png", { type: "image/png" }));
     const posts = calls.filter((call) => call.method === "POST" && call.url === "/branches/fil-b/logo");

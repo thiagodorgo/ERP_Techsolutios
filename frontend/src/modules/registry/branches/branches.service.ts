@@ -76,6 +76,20 @@ export async function fetchBranchLogoObjectUrl(context: BranchesApiContext, bran
   return URL.createObjectURL(result.blob);
 }
 
+/**
+ * B-LEG-M12-11b (emenda E-M12-11b-A2-A3, item 1) — a FILIAL EMISSORA de um documento é a do pátio onde o veículo
+ * está guardado: `GET /yards/:id` → `branchId`. Nunca "a primeira filial" nem filial escolhida pela tela; sem pátio,
+ * sem vínculo ou sem permissão, devolve `null` e o documento sai sem marca de filial (nunca com a de outra).
+ */
+export async function getYardBranchId(context: BranchesApiContext, yardId: string): Promise<string | null> {
+  const response = await apiRequest<unknown>(`/yards/${yardId}`, context);
+  const raw = response && typeof response === "object" && "data" in response ? (response as { data: unknown }).data : response;
+  if (!raw || typeof raw !== "object") return null;
+  const record = raw as Record<string, unknown>;
+  const branchId = record.branchId ?? record.branch_id;
+  return typeof branchId === "string" && branchId.trim() ? branchId : null;
+}
+
 // Filiais NÃO têm `is_active` — o filtro server-side é o query param `status` (enum).
 function buildQuery(params: Partial<BranchesFilters>): string {
   const query = new URLSearchParams();
