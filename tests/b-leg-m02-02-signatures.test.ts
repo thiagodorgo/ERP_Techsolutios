@@ -22,6 +22,8 @@ import {
 import { toChecklistAttachmentDto, toChecklistRunAnswerDto, toMobileChecklistTemplateDto } from "../src/modules/checklists/checklist.dto.js";
 import { ChecklistError, type ChecklistTemplate, type ChecklistTemplateComponent } from "../src/modules/checklists/checklist.types.js";
 import { YARD_CHECKLIST_TEMPLATE_DEFINITIONS } from "../src/modules/checklists/yard-checklist.catalog.js";
+import { ImpoundDocumentService } from "../src/modules/impound/impound.document.service.js";
+import { InMemoryImpoundDocumentRepository } from "../src/modules/impound/impound.document.repository.js";
 
 const signatureComponent = {
   id: "component-signature",
@@ -99,9 +101,44 @@ test("B-LEG-M02-02: assinatura/carteira do usuário exigem gestão para escrita 
   assert.ok(descriptor);
   assert.equal(descriptor.permCreate, "users.manage");
   assert.equal(descriptor.permUpdate, "users.manage");
-  assert.equal(descriptor.permRead, "users.read");
-  assert.deepEqual(descriptor.additionalReadPermissions, ["release:approve"]);
+  assert.equal(descriptor.permRead, "release:process");
+  assert.equal(descriptor.additionalReadPermissions, undefined);
   assert.deepEqual(USER_TERM_IDENTITY_DOCUMENT_TYPES, ["signature", "functional_card"]);
+});
+
+test("B-LEG-M02-02: termo de liberação identifica o agente com assinatura e carteira cadastradas", async () => {
+  const repository = new InMemoryImpoundDocumentRepository();
+  const service = new ImpoundDocumentService(repository, async () => ({
+    name: "Agente de Teste",
+    signatureRegistered: true,
+    functionalCardRegistered: true,
+  }));
+  const actor = {
+    tenantId: "11111111-1111-4111-8111-111111111111",
+    userId: "22222222-2222-4222-8222-222222222222",
+    roles: ["operator" as const],
+    permissions: ["impound:read" as const, "release:process" as const],
+  };
+  const processId = "33333333-3333-4333-8333-333333333333";
+  repository.registerProcessForTests(actor.tenantId, processId);
+  repository.registerCompletedReleaseForTests(actor.tenantId, processId, {
+    recipientName: "Pessoa de Teste",
+    releasedAt: new Date("2026-12-04T12:00:00.000Z"),
+    settledTotal: "0.00",
+  });
+
+  const document = await service.createDocument(actor, processId, {
+    documentType: "RELEASE_RECEIPT",
+    title: "Termo de liberação",
+  });
+
+  assert.deepEqual(document.payload.responsibleAgent, {
+    name: "Agente de Teste",
+    signatureRegistered: true,
+    functionalCardRegistered: true,
+  });
+  assert.equal("storageKey" in document.payload, false);
+  assert.equal("checksumSha256" in document.payload, false);
 });
 
 test("B-LEG-M02-02: leitura sem papel emissor dá 403 e usuário de outra organização dá 404", async () => {
@@ -111,8 +148,7 @@ test("B-LEG-M02-02: leitura sem papel emissor dá 403 e usuário de outra organi
     descriptorFor: (entityType: string) =>
       entityType === USER_TERM_IDENTITY_ENTITY_TYPE
         ? {
-            permRead: "users.read" as const,
-            additionalReadPermissions: ["release:approve" as const],
+            permRead: "release:process" as const,
             permCreate: "users.manage" as const,
             permUpdate: "users.manage" as const,
             get: async (actor: { readonly tenantId: string }, entityId: string) =>
@@ -130,7 +166,7 @@ test("B-LEG-M02-02: leitura sem papel emissor dá 403 e usuário de outra organi
   await assert.rejects(
     () =>
       service.listAttachments(
-        { ...baseActor, tenantId: "33333333-3333-4333-8333-333333333333", permissions: ["users.read", "release:approve"] },
+        { ...baseActor, tenantId: "33333333-3333-4333-8333-333333333333", permissions: ["release:process"] },
         USER_TERM_IDENTITY_ENTITY_TYPE,
         userId,
       ),
@@ -145,8 +181,7 @@ test("B-LEG-M02-02: upload de assinatura do usuário passa pelo gate, grava chec
     descriptorFor: (entityType: string) =>
       entityType === USER_TERM_IDENTITY_ENTITY_TYPE
         ? {
-            permRead: "users.read" as const,
-            additionalReadPermissions: ["release:approve" as const],
+            permRead: "release:process" as const,
             permCreate: "users.manage" as const,
             permUpdate: "users.manage" as const,
             get: async (actor: { readonly tenantId: string }, entityId: string) =>

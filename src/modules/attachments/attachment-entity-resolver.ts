@@ -207,12 +207,11 @@ function buildDefaultResolver(): AttachmentEntityResolver {
       }),
   });
 
-  // B-LEG-M02-02 — imagem de assinatura/carteira usada na emissão de termos. Ler exige a permissão
-  // normal do cadastro E o ato de emissão do termo; escrever continua reservado à gestão de usuários.
+  // B-LEG-M02-02 — imagem de assinatura/carteira usada na emissão de termos. Ler exige o mesmo ato
+  // que emite o termo; escrever continua reservado à gestão de usuários.
   // getUserForTenant mascara usuário alheio/inexistente com 404.
   registry.set(USER_TERM_IDENTITY_ENTITY_TYPE, {
-    permRead: "users.read",
-    additionalReadPermissions: ["release:approve"],
+    permRead: "release:process",
     permCreate: "users.manage",
     permUpdate: "users.manage",
     get: (actor, entityId) =>
