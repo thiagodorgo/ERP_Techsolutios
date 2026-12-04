@@ -758,6 +758,7 @@ export class PrismaLegacyImportRepository implements LegacyImportRepository {
           const data = {
             plate: vehicleInput.plate,
             kind: vehicleInput.kind,
+            branch_id: vehicleInput.branchId,
             supplier_id: vehicleInput.supplierId,
             is_active: vehicleInput.isActive,
             updated_by: actor,
@@ -787,6 +788,7 @@ export class PrismaLegacyImportRepository implements LegacyImportRepository {
         ensureTowDriver: async (driverInput) => {
           const existingId = await resolveMap("motoristas", driverInput.sourceKey, "TowDriver");
           const data = {
+            branch_id: driverInput.branchId,
             supplier_id: driverInput.supplierId,
             usual_vehicle_id: driverInput.usualVehicleId,
             user_id: driverInput.userId,

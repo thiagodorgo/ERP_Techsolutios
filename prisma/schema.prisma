@@ -230,6 +230,8 @@ model Branch {
   price_tables          PriceTable[]
   yards                 Yard[]
   historical_records    HistoricalRecord[]
+  provider_vehicles     ProviderVehicle[]
+  tow_drivers           TowDriver[]
 
   // Ω5P PR-01 (D-Ω5P-YARD-01) — habilita a FK composta tenant-first Yard.branch → branches(tenant_id, id).
   // Índice ADITIVO puro (nenhuma coluna nova/DROP em branches); mesma razão do users.@@unique([tenant_id, id]).
@@ -5918,6 +5920,7 @@ model AuthorityUnit {
 model ProviderVehicle {
   id               String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
   tenant_id        String    @db.Uuid
+  branch_id        String?   @db.Uuid
   supplier_id      String?   @db.Uuid
   plate            String // normalizada (maiúsculas/alfanumérica) — CHECK de formato na migração
   kind             String // PLATAFORMA_HIDRAULICA | RAMPA | LANCA | ASA_DELTA | MUNK | LANCA_CAMINHAO | PLATAFORMA_CAMINHAO | CARRO_MOTOS_SOS
@@ -5929,11 +5932,13 @@ model ProviderVehicle {
   updated_at       DateTime  @default(now()) @updatedAt @db.Timestamptz(6)
 
   tenant      Tenant      @relation(fields: [tenant_id], references: [id], onDelete: Restrict)
+  branch      Branch?     @relation(fields: [tenant_id, branch_id], references: [tenant_id, id], onDelete: Restrict)
   supplier    Supplier?   @relation(fields: [tenant_id, supplier_id], references: [tenant_id, id], onDelete: Restrict)
   tow_drivers TowDriver[]
 
   @@unique([tenant_id, id])
   @@index([tenant_id, plate])
+  @@index([tenant_id, branch_id])
   @@index([tenant_id, supplier_id])
   @@index([tenant_id, kind, is_active])
   @@map("provider_vehicles")
@@ -5945,6 +5950,7 @@ model ProviderVehicle {
 model TowDriver {
   id               String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
   tenant_id        String    @db.Uuid
+  branch_id        String?   @db.Uuid
   supplier_id      String?   @db.Uuid
   full_name        String?
   user_id          String?   @db.Uuid
@@ -5956,12 +5962,14 @@ model TowDriver {
   updated_at       DateTime  @default(now()) @updatedAt @db.Timestamptz(6)
 
   tenant        Tenant           @relation(fields: [tenant_id], references: [id], onDelete: Restrict)
+  branch        Branch?          @relation(fields: [tenant_id, branch_id], references: [tenant_id, id], onDelete: Restrict)
   supplier      Supplier?        @relation(fields: [tenant_id, supplier_id], references: [tenant_id, id], onDelete: Restrict)
   user          User?            @relation(fields: [tenant_id, user_id], references: [tenant_id, id], onDelete: Restrict)
   usual_vehicle ProviderVehicle? @relation(fields: [tenant_id, usual_vehicle_id], references: [tenant_id, id], onDelete: Restrict)
 
   @@unique([tenant_id, id])
   @@index([tenant_id, supplier_id])
+  @@index([tenant_id, branch_id])
   @@index([tenant_id, user_id])
   @@index([tenant_id, usual_vehicle_id])
   @@map("tow_drivers")
