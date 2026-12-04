@@ -62,6 +62,10 @@ model Tenant {
   process_party_roles           ProcessPartyRole[]
   party_merge_events            PartyMergeEvent[]
   party_data_access_logs        PartyDataAccessLog[]
+  external_lookup_limits        ExternalLookupLimit[]
+  external_lookup_daily_usages  ExternalLookupDailyUsage[]
+  external_lookup_calls         ExternalLookupCall[]
+  external_lookup_reservations  ExternalLookupReservation[]
   impound_late_entry_grants     ImpoundLateEntryGrant[]
   custody_events                CustodyEvent[]
   intake_inspections            IntakeInspection[]
@@ -334,6 +338,10 @@ model User {
   auth_identity_links              AuthIdentityLink[]
   legacy_user_reconciliations      LegacyUserReconciliation[]
   legacy_import_issue_resolutions  LegacyImportIssue[]    @relation("LegacyImportIssueResolver")
+  external_lookup_limit            ExternalLookupLimit?
+  external_lookup_daily_usages     ExternalLookupDailyUsage[]
+  external_lookup_calls            ExternalLookupCall[]
+  external_lookup_reservations     ExternalLookupReservation[]
   tenant                           Tenant                  @relation(fields: [tenant_id], references: [id], onDelete: Restrict)
 
   @@unique([tenant_id, id])
@@ -3997,6 +4005,7 @@ model Party {
   merge_events_target PartyMergeEvent[]    @relation("PartyMergeTarget")
   merge_events_source PartyMergeEvent[]    @relation("PartyMergeSource")
   data_access_logs    PartyDataAccessLog[]
+  external_lookup_calls ExternalLookupCall[]
 
   @@unique([tenant_id, id])
   @@unique([tenant_id, document_type, document_key])
@@ -4140,6 +4149,80 @@ model PartyDataAccessLog {
   @@map("party_data_access_logs")
 }
 
+// B-LEG-M08-10 — ausência da linha desliga a consulta para o usuário (fail-closed).
+model ExternalLookupLimit {
+  id          String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenant_id   String   @db.Uuid
+  user_id     String   @db.Uuid
+  daily_limit Int
+  created_by  String?  @db.Uuid
+  updated_by  String?  @db.Uuid
+  created_at  DateTime @default(now()) @db.Timestamptz(6)
+  updated_at  DateTime @default(now()) @updatedAt @db.Timestamptz(6)
+  tenant      Tenant   @relation(fields: [tenant_id], references: [id], onDelete: Restrict)
+  user        User     @relation(fields: [tenant_id, user_id], references: [tenant_id, id], onDelete: Restrict)
+  @@unique([tenant_id, id])
+  @@unique([tenant_id, user_id])
+  @@index([tenant_id, updated_at])
+  @@map("external_lookup_limits")
+}
+
+model ExternalLookupDailyUsage {
+  id         String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenant_id  String   @db.Uuid
+  user_id    String   @db.Uuid
+  usage_date DateTime @db.Date
+  used_count Int      @default(0)
+  updated_at DateTime @default(now()) @updatedAt @db.Timestamptz(6)
+  tenant     Tenant   @relation(fields: [tenant_id], references: [id], onDelete: Restrict)
+  user       User     @relation(fields: [tenant_id, user_id], references: [tenant_id, id], onDelete: Restrict)
+  @@unique([tenant_id, id])
+  @@unique([tenant_id, user_id, usage_date])
+  @@index([tenant_id, usage_date])
+  @@map("external_lookup_daily_usages")
+}
+
+// t1-10 (conserto PR #711) — estado da reserva de cota: RESERVED vira CONSUMED (consulta externa
+// retornou) ou RELEASED (provedor falhou e a cota voltou no dia congelado da reserva).
+model ExternalLookupReservation {
+  id         String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenant_id  String   @db.Uuid
+  user_id    String   @db.Uuid
+  usage_date DateTime @db.Date
+  status     String   @default("RESERVED")
+  created_at DateTime @default(now()) @db.Timestamptz(6)
+  updated_at DateTime @default(now()) @updatedAt @db.Timestamptz(6)
+  tenant     Tenant   @relation(fields: [tenant_id], references: [id], onDelete: Restrict)
+  user       User     @relation(fields: [tenant_id, user_id], references: [tenant_id, id], onDelete: Restrict)
+  @@unique([tenant_id, id])
+  @@index([tenant_id, user_id, usage_date])
+  @@map("external_lookup_reservations")
+}
+
+// O resultado é privado; a resposta HTTP usa allowlist e nunca expõe result_opaque.
+model ExternalLookupCall {
+  id             String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenant_id      String    @db.Uuid
+  user_id        String    @db.Uuid
+  process_id     String    @db.Uuid
+  party_id       String?   @db.Uuid
+  source         String
+  status         String
+  unit_cost      Decimal   @db.Decimal(20, 6)
+  currency       String
+  result_opaque  Json?
+  failure_reason String?
+  occurred_at    DateTime  @default(now()) @db.Timestamptz(6)
+  tenant         Tenant         @relation(fields: [tenant_id], references: [id], onDelete: Restrict)
+  user           User           @relation(fields: [tenant_id, user_id], references: [tenant_id, id], onDelete: Restrict)
+  process        ImpoundProcess @relation(fields: [tenant_id, process_id], references: [tenant_id, id], onDelete: Restrict)
+  party          Party?         @relation(fields: [tenant_id, party_id], references: [tenant_id, id], onDelete: Restrict)
+  @@unique([tenant_id, id])
+  @@index([tenant_id, user_id, occurred_at])
+  @@index([tenant_id, process_id, occurred_at])
+  @@map("external_lookup_calls")
+}
+
 model ImpoundProcess {
   id                     String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
   tenant_id              String    @db.Uuid
@@ -4228,6 +4311,7 @@ model ImpoundProcess {
   documents              ImpoundProcessDocument[] // B-LEG-M01-07 — atos versionados (termo de liberação/termo do arrematante) com versão imutável
   presentations          ImpoundPresentation[] // B-LEG-M01-09 — baixa não reabre custódia
   party_roles            ProcessPartyRole[]
+  external_lookup_calls  ExternalLookupCall[]
 
   @@unique([tenant_id, id])
   @@index([tenant_id, yard_id, status])
