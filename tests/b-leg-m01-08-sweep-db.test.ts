@@ -8,8 +8,9 @@ import path from "node:path";
 import test, { after } from "node:test";
 import { fileURLToPath } from "node:url";
 
-import { PrismaPg } from "@prisma/adapter-pg";
 import { PrismaClient } from "@prisma/client";
+
+import { createPgAdapter } from "../src/database/pg-connection.js";
 
 const connectionString = process.env.DATABASE_URL;
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
@@ -22,7 +23,7 @@ if (!connectionString) {
 } else {
   const base = decodeURIComponent(new URL(connectionString).pathname.replace(/^\//, "")) || "postgres";
   const dbName = `${base}_m0108b_sweep_${randomUUID().replaceAll("-", "").slice(0, 8)}`.slice(0, 63);
-  const admin = new PrismaClient({ adapter: new PrismaPg({ connectionString }) });
+  const admin = new PrismaClient({ adapter: createPgAdapter(connectionString) });
   let targetUrl = "";
   let db: PrismaClient | undefined;
 
