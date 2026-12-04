@@ -189,7 +189,7 @@ export class PrismaReleaseRepository implements ReleaseRepository {
       data: {
         satisfied: input.satisfied,
         note: input.note ?? null,
-        attachment_id: input.attachmentId ?? null,
+        ...(input.attachmentId === undefined ? {} : { attachment_id: input.attachmentId }),
         checked_by: input.actorId ?? null,
         checked_at: input.satisfied ? input.occurredAt : null,
       },

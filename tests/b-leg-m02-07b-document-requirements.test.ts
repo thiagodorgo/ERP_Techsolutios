@@ -119,6 +119,94 @@ test("documento anterior à liberação satisfaz o snapshot; procuração só ev
   );
 });
 
+test("abertura ignora documentos não armazenados e escolhe o stored mesmo quando há pendente mais recente", async () => {
+  const pendingOnly = harness();
+  const tenantPending = randomUUID();
+  const processPending = randomUUID();
+  const pending = await pendingOnly.attachments.createAttachment({
+    tenantId: tenantPending,
+    entityType: "custody_document",
+    entityId: processPending,
+    fileUrl: "internal://pending-only",
+    status: "pending_review",
+    metadata: { documentType: "crlv" },
+    uploadedBy: randomUUID(),
+  });
+  assert.ok(pending);
+  await pendingOnly.start(tenantPending, processPending, requirements);
+  const pendingCheck = (await pendingOnly.view(tenantPending, processPending)).checks.find(
+    ({ code }) => code === "OWNERSHIP_PROOF",
+  );
+  assert.equal(pendingCheck?.satisfied, false);
+  assert.equal(pendingCheck?.attachmentId, undefined);
+
+  const mixed = harness();
+  const tenantMixed = randomUUID();
+  const processMixed = randomUUID();
+  const stored = await mixed.add(tenantMixed, processMixed, "crlv");
+  const newerPending = await mixed.attachments.createAttachment({
+    tenantId: tenantMixed,
+    entityType: "custody_document",
+    entityId: processMixed,
+    fileUrl: "internal://newer-pending",
+    status: "pending_review",
+    metadata: { documentType: "crlv" },
+    uploadedBy: randomUUID(),
+  });
+  assert.ok(newerPending);
+  Object.assign(stored, { createdAt: new Date("2026-01-01T00:00:00.000Z") });
+  Object.assign(newerPending, { createdAt: new Date("2026-01-02T00:00:00.000Z") });
+
+  await mixed.start(tenantMixed, processMixed, requirements);
+  const mixedCheck = (await mixed.view(tenantMixed, processMixed)).checks.find(
+    ({ code }) => code === "OWNERSHIP_PROOF",
+  );
+  assert.equal(mixedCheck?.satisfied, true);
+  assert.equal(mixedCheck?.attachmentId, stored.id);
+});
+
+test("confirmação manual de OWNER_ID preserva a procuração quando attachmentId é omitido", async () => {
+  const h = harness();
+  const tenantId = randomUUID();
+  const processId = randomUUID();
+  const procuracao = await h.add(tenantId, processId, "procuracao");
+  await h.start(tenantId, processId, requirements);
+
+  const initial = (await h.view(tenantId, processId)).checks.find(({ code }) => code === "OWNER_ID");
+  assert.equal(initial?.satisfied, false);
+  assert.equal(initial?.attachmentId, procuracao.id);
+  assert.ok(initial);
+
+  await h.releases.setRequirementCheck({
+    tenantId,
+    releaseId: initial.releaseId,
+    code: "OWNER_ID",
+    satisfied: true,
+    occurredAt: new Date("2026-01-03T00:00:00.000Z"),
+  });
+  await h.releases.setRequirementCheck({
+    tenantId,
+    releaseId: initial.releaseId,
+    code: "OWNER_ID",
+    satisfied: false,
+    occurredAt: new Date("2026-01-04T00:00:00.000Z"),
+  });
+  const afterOmittedPatches = (await h.view(tenantId, processId)).checks.find(({ code }) => code === "OWNER_ID");
+  assert.equal(afterOmittedPatches?.satisfied, false);
+  assert.equal(afterOmittedPatches?.attachmentId, procuracao.id);
+
+  const replacementId = randomUUID();
+  const replaced = await h.releases.setRequirementCheck({
+    tenantId,
+    releaseId: initial.releaseId,
+    code: "OWNER_ID",
+    satisfied: true,
+    attachmentId: replacementId,
+    occurredAt: new Date("2026-01-05T00:00:00.000Z"),
+  });
+  assert.equal(replaced.attachmentId, replacementId);
+});
+
 test("anexo posterior satisfaz e só o último documento correspondente removido torna a exigência pendente", async () => {
   const h = harness();
   const tenantId = randomUUID();

@@ -141,7 +141,9 @@ export class InMemoryReleaseRepository implements ReleaseRepository {
         tenantId: input.tenantId,
         processId: input.processId,
         documentType,
-        activeDocument: documents.find((document) => document.metadata.documentType === documentType),
+        activeDocument: documents.find(
+          (document) => document.status === "stored" && document.metadata.documentType === documentType,
+        ),
       });
     }
     // Salto A: freeze T_stop + STATUS_CHANGE na cadeia (single-thread ⇒ atômico; a atomicidade REAL = 1 tx Postgres).
