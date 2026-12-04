@@ -92,9 +92,18 @@ if (!connectionString) {
     assert.equal(rows[0]?.created_by, who.userId);
   });
 
-  test("T-AD2 e T-AD2b: outra organização recebe 404 sem tentativa de update; a própria consegue corrigir", async () => {
+  test("T-AD2: outra organização recebe 404 sem alterar; a própria consegue corrigir", async () => {
     const tenantA = await tenant(); const tenantB = await tenant(); const actorA = actor(tenantA); const actorB = actor(tenantB);
     const target = await party(tenantB, actorB, "Pessoa B");
+    await assert.rejects(new PartyAddressService(repository).update(actorA, target.id, ADDRESS), (error: unknown) => error instanceof PartyError && error.statusCode === 404);
+    assert.equal((await repository.findById(tenantB, target.id))!.contacts.some((contact) => contact.street === "Rua Nova"), false);
+    assert.equal((await new PartyAddressService(repository).update(actorB, target.id, ADDRESS)).unchanged, false);
+    assert.equal((await repository.findById(tenantB, target.id))!.contacts.some((contact) => contact.street === "Rua Nova" && contact.isCurrent), true);
+  });
+
+  test("T-AD2b: serviço Prisma não tenta update fora da organização", async () => {
+    const tenantA = await tenant(); const tenantB = await tenant(); const actorA = actor(tenantA); const actorB = actor(tenantB);
+    const target = await party(tenantB, actorB, "Pessoa B contador");
     let updates = 0;
     const counted = new Proxy(repository, {
       get(object, property) {
@@ -104,10 +113,8 @@ if (!connectionString) {
       },
     }) as PartyRepository;
     await assert.rejects(new PartyAddressService(counted).update(actorA, target.id, ADDRESS), (error: unknown) => error instanceof PartyError && error.statusCode === 404);
-    assert.equal(updates, 0, "T-AD2b: serviço não tenta update fora da organização");
+    assert.equal(updates, 0);
     assert.equal((await repository.findById(tenantB, target.id))!.contacts.some((contact) => contact.street === "Rua Nova"), false);
-    assert.equal((await new PartyAddressService(repository).update(actorB, target.id, ADDRESS)).unchanged, false);
-    assert.equal((await repository.findById(tenantB, target.id))!.contacts.some((contact) => contact.street === "Rua Nova" && contact.isCurrent), true);
   });
 
   test("T-AD3: leitura pessoal Prisma registra antes de devolver; leitura mascarável não registra", async () => {
