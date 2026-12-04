@@ -85,6 +85,16 @@ export function createImpoundRouter(
     }),
   );
 
+  // B-LEG-M02-09 — fila de conferência de vistorias e fotos (modo F do velho). Caminho próprio, fora de
+  // /impound-processes/:processId. Leitura: impound:read; a tela tem a sua permissão de tela (screen-access).
+  router.get(
+    "/impound-inspection-review",
+    requirePermission(IMPOUND_PERMISSIONS.read),
+    handleAsyncRoute(async (request, response) => {
+      sendResult(response, await controller.listInspectionReview(request));
+    }),
+  );
+
   // B-LEG-M01-09 — liberação para reparo é definitiva; estes atos encerram apenas a obrigação de reapresentar.
   // M11-03 ainda não integra a main: a leitura permanece temporariamente no portão amplo impound:read.
   router.get(

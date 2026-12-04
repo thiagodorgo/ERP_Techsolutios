@@ -81,6 +81,10 @@ const PerfisPage = lazy(() => import("./modules/patios/profiles/pages/PerfisPage
 // Ω5P PR-08a — console de operação: Processos de custódia (lista + dossiê). Gate impound:read (rota); dossiê é
 // gated pelo route-guard (não é item de menu → não é governed).
 const ProcessosPage = lazy(() => import("./modules/patios/processes/pages/ProcessosPage").then((m) => ({ default: m.ProcessosPage })));
+// B-LEG-M02-09 — Conferência de vistorias e fotos (impound:read; o envio de foto exige impound:inspect no servidor).
+const ConferenciaVistoriasPage = lazy(() =>
+  import("./modules/patios/inspection-review/pages/ConferenciaVistoriasPage").then((m) => ({ default: m.ConferenciaVistoriasPage })),
+);
 const ProcessoDossiePage = lazy(() => import("./modules/patios/processes/pages/ProcessoDossiePage").then((m) => ({ default: m.ProcessoDossiePage })));
 // Ω5P PR-11 — fila de Liberações (governada por impound:read; o dossiê /patios/processos/:id hospeda o painel).
 const LiberacoesPage = lazy(() => import("./modules/patios/release/pages/LiberacoesPage").then((m) => ({ default: m.LiberacoesPage })));
@@ -467,6 +471,14 @@ export function App() {
               element={
                 <PermissionGuard permissions={["impound:read"]}>
                   <ProcessosPage />
+                </PermissionGuard>
+              }
+            />
+            <Route
+              path="/patios/conferencia-vistorias"
+              element={
+                <PermissionGuard permissions={["impound:read"]}>
+                  <ConferenciaVistoriasPage />
                 </PermissionGuard>
               }
             />

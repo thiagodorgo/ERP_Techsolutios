@@ -36,6 +36,12 @@ import {
   parsePhotoStage,
   parseSignatureStatus,
 } from "./impound.intake.validators.js";
+import {
+  INSPECTION_REVIEW_MAX_PROCESSES,
+  buildInspectionReview,
+  parseInspectionReviewQuery,
+  type InspectionReviewResult,
+} from "./impound.inspection-review.js";
 import { runEntryCorrection } from "./impound-entry-correction.js";
 import { InMemoryImpoundRepository, type ImpoundRepository } from "./impound.repository.js";
 import { resolveTransition } from "./impound.transitions.js";
@@ -205,6 +211,32 @@ export class ImpoundService {
       limit: parseLimit(query.limit),
       offset: parseOffset(query.offset),
     });
+  }
+
+  // B-LEG-M02-09 — fila de conferência de vistorias e fotos (modo F do velho): todos os veículos em pátio do recorte
+  // do ator, com as contagens de foto de entrada/saída, a vistoria (predicado I3) e o documento de remoção.
+  async listInspectionReview(actor: ImpoundActorContext, query: RawRecord): Promise<InspectionReviewResult> {
+    const parsed = parseInspectionReviewQuery(query);
+    const search = parseSearch(query.search ?? query.q);
+    const scope = await this.resolveScope(actor);
+    const universe = await this.repository.listProcesses({
+      tenantId: actor.tenantId,
+      statuses: statusesForQueue("in_yard"),
+      ...(scope.organizationWide
+        ? {}
+        : {
+            allowedBranchIds: [...scope.branchIds],
+            allowedYardIds: [...scope.yardIds],
+            allowedProfileIds: [...scope.authorityIds],
+          }),
+      search,
+      sortBy: "entered_at",
+      sortDir: "asc",
+      limit: INSPECTION_REVIEW_MAX_PROCESSES,
+      offset: 0,
+    });
+    const facts = await this.repository.listInspectionReviewFacts(actor.tenantId, universe.items);
+    return buildInspectionReview(universe.items, facts, parsed, universe.total > universe.items.length, new Date());
   }
 
   async create(actor: ImpoundActorContext, body: RawRecord): Promise<ImpoundProcess> {

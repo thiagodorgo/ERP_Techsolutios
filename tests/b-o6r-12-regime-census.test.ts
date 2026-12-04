@@ -65,6 +65,13 @@ export const LEITORES_VIVOS: readonly Leitor[] = [
     pendencia: null,
   },
   {
+    arquivo: "src/modules/impound/impound-prisma.repository.ts",
+    regra: "R2",
+    texto: "const profiles = await this.client.jurisdictionProfile.findMany({",
+    motivo: "conferência de vistorias (M02-09): required_photo_sets em LOTE, uma consulta por tabela; filtrada por tenant_id + id do perfil dos processos da própria organização",
+    pendencia: null,
+  },
+  {
     arquivo: "src/modules/owner-portal/owner-portal.service.ts",
     regra: "R4",
     texto: "getPortalProfile(",
