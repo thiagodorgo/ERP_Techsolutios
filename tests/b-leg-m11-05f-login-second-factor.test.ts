@@ -39,17 +39,17 @@ test("T-P1 os quatro papéis nominais exigem segundo fator", () => {
   }
 });
 
-test("T-P1 cada uma das cinco concessões individuais exige segundo fator", () => {
-  for (const permission of REQUIRED_GRANTS) {
+for (const permission of REQUIRED_GRANTS) {
+  test(`T-P1 concessão individual ${permission} exige segundo fator`, () => {
     assert.equal(requiresSecondFactorForAccess({ roles: ["operator"], permissions: [permission] }), true, permission);
-  }
-});
+  });
+}
 
-test("T-P1 permissões somente de leitura não exigem segundo fator", () => {
-  for (const permission of ["charging:read", "financial_titles:read", "commissions:read_own"]) {
+for (const permission of ["charging:read", "financial_titles:read", "commissions:read_own"]) {
+  test(`T-P1 permissão somente de leitura ${permission} não exige segundo fator`, () => {
     assert.equal(requiresSecondFactorForAccess({ roles: ["operator"], permissions: [permission] }), false, permission);
-  }
-});
+  });
+}
 
 test("cadastro ativo exige confirmação mesmo para papel opcional", () => {
   assert.equal(resolveSecondFactorRequirement({ roles: ["operator"], permissions: [], enrollmentStatus: "active" }), "verify");
