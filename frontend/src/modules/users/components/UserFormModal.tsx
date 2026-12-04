@@ -2,7 +2,7 @@ import type { CSSProperties, FormEvent } from "react";
 import { useMemo, useState } from "react";
 
 import { Alert, Button, Input, Modal, Select } from "../../../components/ui";
-import { GRANT_ACCESS_ACTION_LABEL, USER_ROLE_OPTIONS, interpretUserSubmitError, isEmailInGroupError, roleLabel, validateUser } from "../users.adapter";
+import { GRANT_ACCESS_ACTION_LABEL, USER_ROLE_OPTIONS, interpretUserSubmitError, isEmailInGroupError, userRoleLabel, validateUser } from "../users.adapter";
 import { createUser, updateUser } from "../users.service";
 import type { User, UserField, UsersApiContext, UserWritableStatus } from "../users.types";
 import { ResetPasswordFlow } from "./ResetPasswordFlow";
@@ -61,7 +61,7 @@ export function UserFormModal({
   const roleOptions = useMemo(() => {
     const options = [...USER_ROLE_OPTIONS];
     for (const role of user?.roles ?? []) {
-      if (!options.some((option) => option.value === role)) options.push({ value: role, label: roleLabel(role) });
+      if (!options.some((option) => option.value === role)) options.push({ value: role, label: userRoleLabel(role) });
     }
     return options;
   }, [user]);
@@ -148,7 +148,7 @@ export function UserFormModal({
             aria-invalid={fieldErrors.roles ? true : undefined}
             aria-describedby={fieldErrors.roles ? `${FIELD_ID.roles}-error` : undefined}
           >
-            <legend style={legendStyle}>Papéis *</legend>
+            <legend style={legendStyle}>Perfis de acesso *</legend>
             <div style={roleGridStyle}>
               {roleOptions.map((option, index) => (
                 <label key={option.value} style={roleOptionStyle}>

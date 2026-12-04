@@ -327,6 +327,9 @@
   "GET /api/v1/impound-processes/:processId/online-payments": {
     "classe": "NAO-ALCANCADA"
   },
+  "GET /api/v1/impound-processes/:processId/parties": {
+    "classe": "SEM-DADO-DE-OS"
+  },
   "GET /api/v1/impound-processes/:processId/qr-label": {
     "classe": "SEM-DADO-DE-OS"
   },

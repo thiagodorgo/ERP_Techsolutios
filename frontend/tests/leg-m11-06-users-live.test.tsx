@@ -1,0 +1,310 @@
+import assert from "node:assert/strict";
+import test, { after } from "node:test";
+
+import { elements, hasClass, installMiniDom, propsOf, serialize, text, type MiniDomElement, type MiniDomNode } from "./helpers/mini-dom";
+
+// B-LEG-M11-06 — VOLTA do PR #714 (conf-pr714-seg-1-90; estudo estudo-falha-pr714-2). Usuários REAL (`UsersPage`) montada
+// com os provedores reais e o hook real (`useUsers` → `listUsersFromApi` → `fetch`), no DOM mínimo da trilha. A rede é o
+// único dublê. Prende por comportamento executado (eventos chamados nas props que o React registrou, não SSR):
+//   A3 — a linha é focável (tabindex 0, aria-expanded); Enter abre e fecha, Espaço abre (sem rolar a página), Escape
+//        fecha; um detalhe aberto por vez;
+//   A2 — falha da atualização em segundo plano mantém a lista e acende a faixa "Dados desatualizados" com a hora da
+//        última carga boa; "Tentar novamente" com sucesso limpa a faixa; 403 tira a lista;
+//   A1 — na ficha (aparência C) o acesso de technician/viewer/perfis do sistema antigo sai da definição REAL do servidor;
+//        perfil sem definição sai "indisponível", nunca "sem acesso"; perfil de plataforma é explicado à parte.
+// Foco nativo e altura de 44 px são prova do navegador (Playwright), no diário do dev.
+process.env.VITE_USE_MOCKS = "false";
+
+const dom = installMiniDom();
+
+const consoleErrors: string[] = [];
+const originalConsoleError = console.error;
+console.error = (...args: unknown[]) => {
+  consoleErrors.push(args.map((arg) => (arg instanceof Error ? arg.stack ?? arg.message : String(arg))).join(" "));
+};
+
+const React = await import("react");
+const { createRoot } = await import("react-dom/client");
+const { MemoryRouter } = await import("react-router-dom");
+const { UsersPage } = await import("../src/modules/users/pages/UsersPage");
+const { AuthProvider } = await import("../src/providers/AuthProvider");
+const { TenantProvider } = await import("../src/providers/TenantProvider");
+const { PermissionProvider } = await import("../src/providers/PermissionProvider");
+const { setStoredAuthSession } = await import("../src/modules/auth/auth.storage");
+const { mockSession } = await import("../src/mocks/auth/context");
+const { formatClockTime } = await import("../src/modules/work-orders/components/StaleDataBanner");
+const { listRoleDefinitions } = await import("../../src/modules/core-saas/permissions/catalog");
+
+const h = React.createElement;
+type ActFn = (callback: () => Promise<void> | void) => Promise<void>;
+const reactAct = (React as unknown as { act?: ActFn }).act;
+const act: ActFn = (callback) => {
+  if (typeof reactAct !== "function") throw new Error("React.act ausente");
+  return reactAct(callback);
+};
+const settle = async () => {
+  for (let i = 0; i < 5; i++) {
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+  }
+};
+
+after(() => {
+  console.error = originalConsoleError;
+  assert.deepEqual(consoleErrors, [], "nenhum console.error em todo o arquivo");
+});
+
+const TENANT_ID = "org-usuarios-volta";
+const PERMISSIONS = ["users.read", "users.manage", "roles.manage"];
+
+const USERS_DTO = [
+  { id: "u-ana", name: "Ana Gestora", email: "ana@exemplo.invalid", roles: ["manager"], status: "active", createdAt: "2026-01-10T13:00:00.000Z" },
+  { id: "u-bia", name: "Bia Consulta", email: "bia@exemplo.invalid", roles: ["viewer"], status: "active", createdAt: "2026-01-11T13:00:00.000Z" },
+  { id: "u-caio", name: "Caio Unidade", email: "caio@exemplo.invalid", roles: ["legacy_unit_manager"], status: "active", createdAt: "2026-01-12T13:00:00.000Z" },
+  { id: "u-davi", name: "Davi Plataforma", email: "davi@exemplo.invalid", roles: ["super_admin"], status: "active", createdAt: "2026-01-13T13:00:00.000Z" },
+  { id: "u-eva", name: "Eva Desconhecida", email: "eva@exemplo.invalid", roles: ["perfil_que_nao_veio"], status: "active", createdAt: "2026-01-14T13:00:00.000Z" },
+];
+
+const json = (status: number, body: unknown) => new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
+let usersMode: "ok" | "fail" | "forbidden" = "ok";
+let usersPayload = USERS_DTO;
+const calls: string[] = [];
+
+function installFetch() {
+  calls.length = 0;
+  usersMode = "ok";
+  usersPayload = USERS_DTO;
+  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = String(input).replace(/^.*\/api\/v1/, "");
+    calls.push(`${init?.method ?? "GET"} ${url}`);
+    if (/^\/users(\?|$)/.test(url)) {
+      if (usersMode === "fail") return json(500, { error: { code: "INTERNAL", reason: "internal", message: "falha simulada" } });
+      if (usersMode === "forbidden") return json(403, { error: { code: "FORBIDDEN", reason: "forbidden", message: "sem permissão" } });
+      return json(200, { items: usersPayload, pagination: { limit: 200, offset: 0, total: usersPayload.length } });
+    }
+    if (/^\/roles(\?|$)/.test(url)) return json(200, { data: listRoleDefinitions() });
+    return json(404, { error: { code: "NOT_FOUND", reason: "not_found", message: "não previsto no teste" } });
+  }) as typeof fetch;
+}
+
+function seed(appearance: "A" | "B" | "C" | null) {
+  dom.storage.clear();
+  setStoredAuthSession({ ...mockSession, user: { ...mockSession.user, permissions: [...PERMISSIONS] } });
+  dom.storage.set(
+    "erp-techsolutions.active-context",
+    JSON.stringify({ tenantId: TENANT_ID, tenantName: "Organização de Teste", tenantStatus: "active", branchId: "fil-1", branchName: "Matriz", role: "Administrador", permissions: PERMISSIONS, enabledModules: ["users"], scope: "tenant" }),
+  );
+  if (appearance) dom.storage.set(`techsol.aparencia.${TENANT_ID}.${mockSession.user.id}`, JSON.stringify({ usuarios: appearance }));
+}
+
+async function mount(appearance: "A" | "B" | "C" | null = null) {
+  seed(appearance);
+  installFetch();
+  dom.intervals.length = 0;
+  const container = dom.doc.body.appendChild(dom.doc.createElement("div"));
+  const root = createRoot(container as unknown as Element);
+  await act(async () => {
+    root.render(h(MemoryRouter, { initialEntries: ["/users"] }, h(AuthProvider, null, h(TenantProvider, null, h(PermissionProvider, null, h(UsersPage))))));
+  });
+  await settle();
+  return {
+    container,
+    unmount: async () => {
+      await act(async () => root.unmount());
+      dom.doc.body.removeChild(container);
+    },
+  };
+}
+
+const rows = (container: MiniDomNode) => elements(container, (el) => el.localName === "tr" && hasClass(el, "pat-ab-row") && el.hasAttribute("aria-expanded"));
+const rowOf = (container: MiniDomNode, name: string) => rows(container).find((el) => text(el).includes(name));
+const detailRows = (container: MiniDomNode) => elements(container, (el) => el.localName === "tr" && hasClass(el, "pat-ab-detail-row"));
+const staleBanner = (container: MiniDomNode) => elements(container, (el) => el.getAttribute("data-state") === "stale")[0];
+
+async function key(el: MiniDomElement | undefined, name: string) {
+  assert.ok(el, `linha para a tecla ${name} não encontrada`);
+  const onKeyDown = propsOf(el).onKeyDown as ((ev: unknown) => void) | undefined;
+  assert.equal(typeof onKeyDown, "function", "a linha precisa reagir ao teclado (onKeyDown)");
+  let prevented = false;
+  await act(async () => {
+    onKeyDown!({ key: name, preventDefault() { prevented = true; }, stopPropagation() {}, target: el, currentTarget: el });
+  });
+  await settle();
+  return { prevented };
+}
+
+async function press(el: MiniDomElement | undefined) {
+  assert.ok(el, "elemento a acionar não encontrado");
+  const onClick = propsOf(el).onClick as ((ev: unknown) => void) | undefined;
+  assert.equal(typeof onClick, "function", `onClick ausente em <${el.localName}> "${text(el)}"`);
+  await act(async () => {
+    onClick!({ preventDefault() {}, stopPropagation() {}, target: el, currentTarget: el });
+  });
+  await settle();
+}
+
+/** O auto-refresh da tela (useAutoRefresh) registra um intervalo; o mini-DOM o captura e o teste dispara o tick. */
+async function backgroundTick() {
+  const live = dom.intervals.filter((entry) => entry.fn);
+  assert.ok(live.length > 0, "auto-refresh não registrou intervalo");
+  await act(async () => {
+    for (const entry of live) entry.fn!();
+  });
+  await settle();
+}
+
+test("[A3] a linha é focável e o teclado abre/fecha o detalhe: Enter, Espaço, Escape; um aberto por vez", async () => {
+  const { container, unmount } = await mount();
+  try {
+    assert.equal(rows(container).length, USERS_DTO.length, serialize(container).slice(0, 400));
+    const ana = rowOf(container, "Ana Gestora");
+    assert.equal(ana?.getAttribute("tabindex"), "0", "linha focável");
+    assert.equal(ana?.getAttribute("aria-expanded"), "false");
+    assert.equal(detailRows(container).length, 0);
+
+    const enter = await key(rowOf(container, "Ana Gestora"), "Enter");
+    assert.equal(enter.prevented, true);
+    assert.equal(rowOf(container, "Ana Gestora")?.getAttribute("aria-expanded"), "true", "Enter abre");
+    assert.equal(detailRows(container).length, 1);
+
+    await key(rowOf(container, "Ana Gestora"), "Enter");
+    assert.equal(rowOf(container, "Ana Gestora")?.getAttribute("aria-expanded"), "false", "Enter de novo fecha");
+    assert.equal(detailRows(container).length, 0);
+
+    const space = await key(rowOf(container, "Ana Gestora"), " ");
+    assert.equal(space.prevented, true, "Espaço não rola a página");
+    assert.equal(rowOf(container, "Ana Gestora")?.getAttribute("aria-expanded"), "true", "Espaço abre");
+
+    await key(rowOf(container, "Ana Gestora"), "Escape");
+    assert.equal(rowOf(container, "Ana Gestora")?.getAttribute("aria-expanded"), "false", "Escape fecha");
+    assert.equal(detailRows(container).length, 0);
+
+    await key(rowOf(container, "Ana Gestora"), "Enter");
+    await key(rowOf(container, "Bia Consulta"), "Enter");
+    assert.equal(rowOf(container, "Ana Gestora")?.getAttribute("aria-expanded"), "false", "abrir outra fecha a primeira");
+    assert.equal(rowOf(container, "Bia Consulta")?.getAttribute("aria-expanded"), "true");
+    assert.equal(detailRows(container).length, 1, "um detalhe aberto por vez");
+
+    // Tecla qualquer não mexe no detalhe.
+    const other = await key(rowOf(container, "Bia Consulta"), "a");
+    assert.equal(other.prevented, false);
+    assert.equal(rowOf(container, "Bia Consulta")?.getAttribute("aria-expanded"), "true");
+  } finally {
+    await unmount();
+  }
+});
+
+test("[A2] falha em segundo plano mantém a lista e mostra 'Dados desatualizados' com a hora da última carga boa; o retry limpa", async () => {
+  const before = new Date().toISOString();
+  const { container, unmount } = await mount();
+  const afterLoad = new Date().toISOString();
+  try {
+    assert.equal(rows(container).length, USERS_DTO.length);
+    assert.equal(staleBanner(container), undefined, "sem faixa com dado fresco");
+
+    usersMode = "fail";
+    await backgroundTick();
+    assert.equal(rows(container).length, USERS_DTO.length, "a última carga boa continua na tela");
+    const banner = staleBanner(container);
+    assert.ok(banner, `faixa de dados desatualizados ausente: ${serialize(container).slice(0, 600)}`);
+    const shown = /última atualização às (\d\d:\d\d)/.exec(text(banner))?.[1];
+    assert.ok(shown && [formatClockTime(before), formatClockTime(afterLoad)].includes(shown), `hora da carga boa: ${text(banner)}`);
+    assert.equal(elements(container, (el) => el.getAttribute("role") === "alert").length, 0, "falha em segundo plano não vira banner de erro");
+
+    // Retry que falha de novo: a lista continua e a faixa também.
+    const retry = elements(banner, (el) => el.localName === "button" && text(el).trim() === "Tentar novamente")[0];
+    await press(retry);
+    assert.equal(rows(container).length, USERS_DTO.length);
+    assert.ok(staleBanner(container));
+
+    // Retry com sucesso: dados novos, faixa some.
+    usersMode = "ok";
+    usersPayload = USERS_DTO.slice(0, 2);
+    await press(elements(staleBanner(container)!, (el) => el.localName === "button")[0]);
+    assert.equal(staleBanner(container), undefined, "sucesso limpa a faixa");
+    assert.equal(rows(container).length, 2);
+  } finally {
+    await unmount();
+  }
+});
+
+test("[A2] primeira carga que falha é erro (sem faixa e sem última carga); 403 em segundo plano tira a lista", async () => {
+  seed(null);
+  const first = await (async () => {
+    const m = await mount();
+    return m;
+  })();
+  try {
+    usersMode = "forbidden";
+    await backgroundTick();
+    assert.equal(rows(first.container).length, 0, "403 tira a lista mesmo com dado na tela");
+    assert.equal(staleBanner(first.container), undefined);
+    const alert = elements(first.container, (el) => el.getAttribute("data-state") === "forbidden")[0];
+    assert.ok(alert, "estado de acesso não permitido");
+    assert.match(text(alert), /Acesso não permitido/);
+  } finally {
+    await first.unmount();
+  }
+
+  dom.storage.clear();
+  const second = await (async () => {
+    seed(null);
+    installFetch();
+    usersMode = "fail";
+    dom.intervals.length = 0;
+    const container = dom.doc.body.appendChild(dom.doc.createElement("div"));
+    const root = createRoot(container as unknown as Element);
+    await act(async () => {
+      root.render(h(MemoryRouter, { initialEntries: ["/users"] }, h(AuthProvider, null, h(TenantProvider, null, h(PermissionProvider, null, h(UsersPage))))));
+    });
+    await settle();
+    return { container, root };
+  })();
+  try {
+    assert.equal(staleBanner(second.container), undefined, "sem carga boa não há faixa de desatualizado");
+    assert.match(text(second.container), /Não foi possível carregar os usuários\./);
+  } finally {
+    await act(async () => second.root.unmount());
+    dom.doc.body.removeChild(second.container);
+  }
+});
+
+test("[A1] ficha da aparência C explica o acesso pela definição real: viewer e perfil antigo têm acesso; desconhecido é indisponível; plataforma à parte", async () => {
+  const { container, unmount } = await mount("C");
+  try {
+    assert.equal(elements(container, (el) => el.getAttribute("data-aparencia") === "C").length, 1);
+    const detailText = async (name: string) => {
+      await press(rowOf(container, name));
+      const detail = detailRows(container)[0];
+      assert.ok(detail, `detalhe de ${name} não abriu`);
+      return text(detail);
+    };
+
+    const bodies = new Map<string, string>();
+    for (const name of ["Bia Consulta", "Caio Unidade"]) {
+      const body = await detailText(name);
+      bodies.set(name, body);
+      assert.match(body, /O que este acesso permite/);
+      const altera = /Altera:\s*([^:]*?)(Só consulta|$)/.exec(body)?.[1]?.trim();
+      const consulta = /Só consulta:\s*([^:]*?)(Outras permissões|Sessões abertas|$)/.exec(body)?.[1]?.trim();
+      assert.ok(altera !== undefined && consulta !== undefined, body);
+      assert.ok(!(altera === "—" && consulta === "—"), `${name}: a ficha não pode negar o acesso que o servidor concede (${body})`);
+      assert.doesNotMatch(body, /Acesso indisponível|Resumo incompleto/);
+    }
+
+    const caio = bodies.get("Caio Unidade") ?? "";
+    assert.match(caio, /Pátios/, "o gestor de unidade do sistema antigo mexe em Pátios");
+
+    const eva = await detailText("Eva Desconhecida");
+    assert.match(eva, /Acesso indisponível: a definição de Perfil sem definição não veio do servidor\./);
+    assert.doesNotMatch(eva, /perfil_que_nao_veio/, "a chave técnica não chega à tela (VOLTA visual V1, §3)");
+    assert.doesNotMatch(eva, /Altera:/, "sem perfil conhecido a ficha não afirma 'Altera: —'");
+
+    const davi = await detailText("Davi Plataforma");
+    assert.match(davi, /Plataforma:.*o acesso vem da plataforma/);
+    assert.doesNotMatch(davi, /Altera: —/);
+  } finally {
+    await unmount();
+  }
+});

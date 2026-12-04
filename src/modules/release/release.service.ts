@@ -6,10 +6,15 @@ import { getMemoryImpoundRepositoryForTests } from "../impound/impound.service.j
 import { resolveTransition } from "../impound/impound.transitions.js";
 import type { CanonicalValue } from "../impound/impound.types.js";
 import { getMemoryYardRepositoryForTests } from "../yard/yard.service.js";
+import { buildPartySnapshot, createMemoryProcessPartyService } from "../parties/process-party.service.js";
 import { InMemoryReleaseRepository, type ReleaseRepository } from "./release.repository.js";
+import { isAutomaticallyManagedReleaseRequirement } from "./release-document-requirements.js";
 import {
   ReleaseError,
   type ImpoundRelease,
+  type InvoiceRecipientRole,
+  type RecipientRelationship,
+  type ReleasePartiesPort,
   type ReleaseRequirementCheck,
   type ReleaseView,
 } from "./release.types.js";
@@ -17,6 +22,7 @@ import {
   maskAuthorityReference,
   optionalString,
   parseAuthorityReference,
+  parseInvoiceRecipientRole,
   parseOptionalUuid,
   parseRecipientDocument,
   parseRecipientName,
@@ -51,7 +57,75 @@ export class ReleaseService {
     private readonly impound: Pick<ImpoundRepository, "findProcessById">,
     private readonly chargeState: ReleaseChargeStatePort,
     private readonly closeDailies: ReleaseCloseDailiesPort,
+    // B-LEG-M08-03 — pessoas do processo (opcional p/ composições existentes; o caminho por pessoa exige o port).
+    private readonly parties?: ReleasePartiesPort,
   ) {}
+
+  // B-LEG-M08-03 — quem retira: pessoa do processo (papel ativo deriva a relação; ATTORNEY exige procuração no
+  // retrato) ou terceiro com autorização explícita (vira papel RECIPIENT com a autorização no retrato). Os campos
+  // de texto seguem como retrato, preenchidos da pessoa escolhida. Quem recebe a nota exige papel ativo correspondente.
+  private async resolveRecipientFields(
+    actor: { tenantId: string; userId?: string },
+    processId: string,
+    body: RawRecord,
+  ): Promise<{
+    recipientName?: string;
+    recipientDocument?: string;
+    recipientRelationship?: RecipientRelationship;
+    recipientPartyId?: string;
+    invoiceRecipientRole?: InvoiceRecipientRole;
+  }> {
+    const invoiceRecipientRole = parseInvoiceRecipientRole(body.invoice_recipient ?? body.invoiceRecipient);
+    const recipientPartyId = parseOptionalUuid(body.recipient_party_id ?? body.recipientPartyId, "recipientPartyId");
+    if ((invoiceRecipientRole || recipientPartyId) && !this.parties) {
+      throw new ReleaseError(409, "RELEASE_PARTIES_UNAVAILABLE", "parties_unavailable", "Process people are not available in this runtime.");
+    }
+    if (invoiceRecipientRole && !(await this.parties!.hasActiveRole(actor.tenantId, processId, invoiceRecipientRole))) {
+      throw new ReleaseError(422, "RELEASE_INVALID", "invoice_recipient_role_missing", "The invoice recipient must be an active person of this process.");
+    }
+    if (!recipientPartyId) {
+      return {
+        recipientName: parseRecipientName(body.recipient_name ?? body.recipientName),
+        recipientDocument: parseRecipientDocument(body.recipient_document ?? body.recipientDocument),
+        recipientRelationship: parseRecipientRelationship(body.recipient_relationship ?? body.recipientRelationship),
+        invoiceRecipientRole,
+      };
+    }
+    const party = await this.parties!.findParty(actor.tenantId, recipientPartyId);
+    if (!party) {
+      throw new ReleaseError(404, "RELEASE_PARTY_NOT_FOUND", "recipient_party_not_found", "The chosen person was not found in this organization.");
+    }
+    const roles = await this.parties!.activeRolesForParty(actor.tenantId, processId, recipientPartyId);
+    let relationship: RecipientRelationship;
+    const attorney = roles.find((r) => r.role === "ATTORNEY");
+    if (roles.some((r) => r.role === "OWNER")) {
+      relationship = "OWNER";
+    } else if (attorney) {
+      if (!attorney.snapshot.procuracaoReference) {
+        throw new ReleaseError(422, "RELEASE_INVALID", "procuracao_required", "An attorney recipient requires the power of attorney reference.");
+      }
+      relationship = "ATTORNEY";
+    } else if (roles.some((r) => r.role === "DRIVER")) {
+      relationship = "DRIVER";
+    } else if (roles.length > 0) {
+      relationship = "THIRD_PARTY";
+    } else {
+      const authorization = optionalString(body.recipient_authorization ?? body.recipientAuthorization, 200);
+      if (!authorization) {
+        throw new ReleaseError(422, "RELEASE_INVALID", "third_party_authorization_required", "A recipient outside the process people requires an explicit authorization.");
+      }
+      await this.parties!.registerRecipient({
+        tenantId: actor.tenantId,
+        processId,
+        partyId: party.id,
+        snapshot: buildPartySnapshot(party, { authorization }),
+        source: "release",
+        actorId: actor.userId,
+      });
+      relationship = "THIRD_PARTY";
+    }
+    return { recipientName: party.displayName, recipientDocument: party.documentKey, recipientRelationship: relationship, recipientPartyId, invoiceRecipientRole };
+  }
 
   // GET /impound-processes/:id/release — a liberação EM CURSO + checklist (impound:read).
   async get(actor: { tenantId: string }, processId: string): Promise<ReleaseView> {
@@ -109,9 +183,7 @@ export class ReleaseService {
       expectedFrom: decision.from,
       kind: "STANDARD", // PR-10a: caminho padrão. FOR_REPAIR = PR-10b.
       requirements,
-      recipientName: parseRecipientName(body.recipient_name ?? body.recipientName),
-      recipientDocument: parseRecipientDocument(body.recipient_document ?? body.recipientDocument),
-      recipientRelationship: parseRecipientRelationship(body.recipient_relationship ?? body.recipientRelationship),
+      ...(await this.resolveRecipientFields(actor, normalizedId, body)),
       actorId: actor.userId,
       occurredAt,
       chargeBasis: {
@@ -128,9 +200,7 @@ export class ReleaseService {
     return this.repository.setRecipient({
       tenantId: actor.tenantId,
       releaseId: view.release.id,
-      recipientName: parseRecipientName(body.recipient_name ?? body.recipientName),
-      recipientDocument: parseRecipientDocument(body.recipient_document ?? body.recipientDocument),
-      recipientRelationship: parseRecipientRelationship(body.recipient_relationship ?? body.recipientRelationship),
+      ...(await this.resolveRecipientFields(actor, view.release.processId, body)),
       actorId: actor.userId,
     });
   }
@@ -138,10 +208,19 @@ export class ReleaseService {
   // POST /impound-processes/:id/release/checks — marca UM requisito do checklist (release:process).
   async setRequirement(actor: { tenantId: string; userId?: string }, processId: string, body: RawRecord): Promise<ReleaseRequirementCheck> {
     const view = await this.get(actor, processId);
+    const code = parseRequirementCode(body.code);
+    if (isAutomaticallyManagedReleaseRequirement(code)) {
+      throw new ReleaseError(
+        422,
+        "RELEASE_REQUIREMENT_AUTOMATIC",
+        "requirement_automatic",
+        "This release requirement is derived from custody documents and cannot be changed by the client.",
+      );
+    }
     return this.repository.setRequirementCheck({
       tenantId: actor.tenantId,
       releaseId: view.release.id,
-      code: parseRequirementCode(body.code),
+      code,
       satisfied: parseSatisfied(body.satisfied),
       note: optionalString(body.note, 500),
       attachmentId: parseOptionalUuid(body.attachment_id ?? body.attachmentId, "attachmentId"),
@@ -264,9 +343,7 @@ export class ReleaseService {
         processId: normalizedId,
         expectedStatus: "ACTIVE_CUSTODY",
         repairDeadline,
-        recipientName: parseRecipientName(body.recipient_name ?? body.recipientName),
-        recipientDocument: parseRecipientDocument(body.recipient_document ?? body.recipientDocument),
-        recipientRelationship: parseRecipientRelationship(body.recipient_relationship ?? body.recipientRelationship),
+        ...(await this.resolveRecipientFields(actor, normalizedId, body)),
         actorId: actor.userId,
       });
       return { view, transitioned: false };
@@ -323,7 +400,18 @@ export class ReleaseService {
 }
 
 // ── runtime (env-gate memory×prisma), espelha charge.service.ts / impound.notifications.service.ts ──────────────
-const memoryReleaseRepository = new InMemoryReleaseRepository(getMemoryImpoundRepositoryForTests(), getMemoryYardRepositoryForTests());
+const memoryReleaseRepository = new InMemoryReleaseRepository(
+  getMemoryImpoundRepositoryForTests(),
+  getMemoryYardRepositoryForTests(),
+  async (tenantId, processId) => {
+    const { getMemoryAttachmentRepositoryForTests } = await import("../attachments/attachment.service.js");
+    return getMemoryAttachmentRepositoryForTests().listAttachments(
+      tenantId,
+      "custody_document",
+      processId,
+    );
+  },
+);
 const memoryChargeService = createMemoryChargeService();
 let defaultReleaseServicePromise: Promise<ReleaseService> | undefined;
 
@@ -333,6 +421,7 @@ export function createMemoryReleaseService(): ReleaseService {
     getMemoryImpoundRepositoryForTests(),
     (tenantId, processId, now) => memoryChargeService.getReleaseChargeState(tenantId, processId, now),
     (tenantId, processId, now, actorId) => memoryChargeService.accrueProcess(tenantId, processId, now, actorId),
+    createMemoryProcessPartyService(),
   );
 }
 
@@ -357,15 +446,18 @@ async function createPrismaReleaseService(): Promise<ReleaseService> {
   const { createPrismaReleaseRepository } = await import("./release-prisma.repository.js");
   const { createPrismaImpoundRepository } = await import("../impound/impound-prisma.repository.js");
   const { createDefaultChargeService } = await import("../charging/charge.service.js");
-  const [repository, impound, chargeService] = await Promise.all([
+  const { createDefaultProcessPartyService } = await import("../parties/process-party.service.js");
+  const [repository, impound, chargeService, parties] = await Promise.all([
     createPrismaReleaseRepository(),
     createPrismaImpoundRepository(),
     createDefaultChargeService(),
+    createDefaultProcessPartyService(),
   ]);
   return new ReleaseService(
     repository,
     impound,
     (tenantId, processId, now) => chargeService.getReleaseChargeState(tenantId, processId, now),
     (tenantId, processId, now, actorId) => chargeService.accrueProcess(tenantId, processId, now, actorId),
+    parties,
   );
 }
