@@ -3,6 +3,7 @@ import { createLogger } from "../../infra/logging/logger.js";
 import { env } from "../../config/env.js";
 import { createDefaultNotificationService } from "./impound.notifications.service.js";
 import { createDefaultPresentationService } from "./impound.presentation.service.js";
+import { recordNotificationSweep } from "./impound.notifications.runtime.js";
 
 // Ω5P PR-09 — SWEEP da trilha de notificações legais (I6). Espelha runDailyAccrualScan (charging.accrue-daily):
 // reenfileiramento pelo worker in-process (SEM node-cron). Correção INDEPENDE da cadência (catch-up após queda do
@@ -25,6 +26,7 @@ export async function runImpoundNotifyDueScan(now: Date = new Date()): Promise<n
     try {
       const result = await service.markDueTenantScan(tenant.id, now);
       marked += result.marked + (await presentationService.markOverdueTenant(tenant.id, now));
+      recordNotificationSweep(tenant.id, new Date(), IMPOUND_NOTIFY_DUE_SCAN_INTERVAL_MS);
     } catch (error) {
       logger.warn({ tenantId: tenant.id, err: errorReason(error) }, "impound.notify-due: tenant sweep failed; skipping");
     }

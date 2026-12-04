@@ -358,6 +358,7 @@ export const PERMISSION_CATALOG = [
   "parties:create",
   "parties:update",
   "parties:merge",
+  "parties:external_lookup",
   ...LEGACY_ACCESS_PERMISSION_KEYS,
 ] as const;
 
@@ -518,13 +519,14 @@ const TENANT_ADMIN_PERMISSIONS = PERMISSION_CATALOG.filter(
 const PARTY_PERMISSIONS_BY_LEGACY_ROLE = {
   legacy_consultation: ["parties:read"],
   legacy_management_consultation: ["parties:read"],
-  legacy_yard_operator: ["parties:read", "parties:read_personal", "parties:create"],
+  legacy_yard_operator: ["parties:read", "parties:read_personal", "parties:create", "parties:external_lookup"],
   legacy_release_operator: ["parties:read", "parties:read_personal", "parties:create"],
   legacy_yard_supervisor: [
     "parties:read",
     "parties:read_personal",
     "parties:create",
     "parties:update",
+    "parties:external_lookup",
   ],
   legacy_unit_manager: [
     "parties:read",
@@ -981,6 +983,7 @@ export const ROLE_PERMISSIONS = {
     "yard:read",
     "jurisdiction:read",
     "impound:read",
+    "parties:external_lookup",
     "charging:read",
     "service_quotes:read",
     "work_order_financials:read",

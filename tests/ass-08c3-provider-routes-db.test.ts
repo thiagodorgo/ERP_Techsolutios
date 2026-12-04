@@ -585,19 +585,32 @@ if (!connectionString) {
     await arrangeAsaasReady();
     const trailBefore = (await auditActions("asaas", "billing_provider.enabled")).length;
 
+    // B-LEG-M12-03V — rendezvous determinístico no lugar da janela implícita de relógio:
+    // (1) a transação do dono SINALIZA que o UPDATE já segura a trava do G14, e o enable só é
+    //     disparado depois desse sinal (antes, ele podia correr contra um dono ainda não instalado);
+    // (2) o `captureSettled` é anexado NA CRIAÇÃO da promessa — o código anterior anexava o handler
+    //     só depois de `await ownerTx`, e o 409 que liquidava nessa janela derrubava o runner
+    //     inteiro como `unhandledRejection` (vermelho medido no CI, run 47163464711 / ci-pr712-dp-24).
     let release!: () => void;
     const ownerGate = new Promise<void>((resolve) => { release = resolve; });
+    let markOwnerHolding!: () => void;
+    const ownerHolding = new Promise<void>((resolve) => { markOwnerHolding = resolve; });
     const ownerTx = db.$transaction(async (tx: any) => {
       await tx.$executeRawUnsafe(`UPDATE billing_provider_configs SET enabled = true, enabled_environment = 'sandbox', enabled_at = now(), enabled_by = NULL WHERE provider = 'mercadopago'`);
+      markOwnerHolding();
       await ownerGate;
     }, { timeout: 20000 });
+    const ownerDone = captureSettled(ownerTx);
+    const earlyOwnerSettle = await Promise.race([ownerHolding.then(() => undefined), ownerDone]);
+    assert.equal(earlyOwnerSettle, undefined, "a transação do dono liquidou antes de segurar a trava do G14");
 
-    const enablePromise = runtime.providers.enable("asaas", { confirm: "asaas:sandbox" }, null);
+    const enableOutcome = captureSettled(runtime.providers.enable("asaas", { confirm: "asaas:sandbox" }, null));
     await waitForOwnBlockedStatement(role.client, { applicationName: APP_NAME, fragment: "billing_provider_configs", label: "EN3b enable do Asaas bloqueado no índice G14", timeoutMs: 15000 });
 
     release();
-    await ownerTx;
-    const outcome = await captureSettled(enablePromise);
+    const ownerOutcome = await ownerDone;
+    if (ownerOutcome.status === "rejected") throw ownerOutcome.reason;
+    const outcome = await enableOutcome;
     const reason = expectRejected(outcome, "EN3b enable do Asaas") as { statusCode: number; reason: string };
     assert.equal(reason.statusCode, 409);
     assert.equal(reason.reason, "another_provider_enabled_for_kind");

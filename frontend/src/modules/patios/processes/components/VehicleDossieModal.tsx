@@ -6,6 +6,7 @@ import { createPortal } from "react-dom";
 import { Alert, Button, Card, EmptyState, Modal, Skeleton, Tabs } from "../../../../components/ui";
 import { usePermissions } from "../../../../providers/PermissionProvider";
 import { useTenantContext } from "../../../../providers/TenantProvider";
+import { isIssuingBranchSettled, useIssuingBranch } from "../../../registry/branches/useIssuingBranch";
 import { AuctionPanel } from "../../auction/components/AuctionPanel";
 import { GuiaDebitos } from "../../charges/components/GuiaDebitos";
 import { LancamentoChargeModal } from "../../charges/components/LancamentoChargeModal";
@@ -331,8 +332,16 @@ export function VehicleDossieModal({ processId, onClose }: { readonly processId:
   // Guarda cada painel pela SUA permissão opcional (ciclo 2, MÉDIA): sem charging:read o useStatement nem carrega
   // (early-return sem setar loaded) — exigir statementLoaded travaria o botão em "Preparando…" para sempre.
   const canReadCharging = can("charging:read") && can("screen:impound_charges");
+  // B-LEG-M12-11b (emenda E-M12-11b-A2-A3, item 1) — a marca da filial do pátio entra no dossiê impresso; o botão
+  // só libera depois de ela estar decidida (logo decodificado, ou sem logo/sem filial), senão sairia sem a imagem.
+  const issuingBranch = useIssuingBranch(canRead && process ? context : undefined, process?.yardId);
   const printReady = Boolean(
-    process && !loading && historyLoaded && (!canReadCharging || statementLoaded) && (!canReadChecklist || checklistLoaded),
+    process &&
+      !loading &&
+      historyLoaded &&
+      (!canReadCharging || statementLoaded) &&
+      (!canReadChecklist || checklistLoaded) &&
+      isIssuingBranchSettled(issuingBranch),
   );
 
   // O carimbo "Emitido em" reflete a HORA do clique. Escopa a supressão do app à classe body.dossie-printing (só
@@ -430,6 +439,7 @@ export function VehicleDossieModal({ processId, onClose }: { readonly processId:
                 process={process}
                 issuedAt={issuedAt}
                 orgName={orgName}
+                issuingBranch={issuingBranch}
                 yardName={yardName}
                 currentSpot={currentSpot}
                 inspection={inspection}

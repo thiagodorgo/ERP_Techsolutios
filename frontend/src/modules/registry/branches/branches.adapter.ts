@@ -40,7 +40,11 @@ export function filterBranches(items: readonly BranchItem[], filters: { search: 
     if (filters.isActive === "inactive" && item.status !== "inactive") return false;
     if (!search) return true;
 
-    return [item.name, item.code].filter(Boolean).some((value) => normalize(String(value)).includes(search));
+    if ([item.name, item.code].filter(Boolean).some((value) => normalize(String(value)).includes(search))) return true;
+    // B-LEG-M12-11b — "Buscar por nome, código ou CNPJ": compara só dígitos (aceita busca mascarada),
+    // mínimo de 2 dígitos para não casar tudo. Espelha o `search` do servidor.
+    const digits = search.replace(/\D/g, "");
+    return digits.length >= 2 && (item.cnpj ?? "").includes(digits);
   });
 }
 
@@ -55,7 +59,98 @@ export function validateBranch(input: BranchCreatePayload): BranchFieldError[] {
   if (!code) errors.push({ field: "code", message: "Código é obrigatório." });
   else if (code.length > CODE_MAX) errors.push({ field: "code", message: `Código deve ter no máximo ${CODE_MAX} caracteres.` });
 
+  // B-LEG-M12-11b — CNPJ obrigatório no formulário (tela 3 da maquete, item t3-01) com dígito
+  // verificador conferido já na UI; o servidor revalida e é a autoridade final.
+  const cnpj = (input.cnpj ?? "").trim();
+  if (!cnpj) errors.push({ field: "cnpj", message: "CNPJ é obrigatório." });
+  else if (!isValidCnpj(cnpj)) errors.push({ field: "cnpj", message: "CNPJ inválido — confira os dígitos." });
+
+  const companyEmail = (input.companyEmail ?? "").trim();
+  if (companyEmail && !EMAIL_PATTERN.test(companyEmail)) {
+    errors.push({ field: "companyEmail", message: "E-mail da empresa inválido." });
+  }
+
   return errors;
+}
+
+const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+
+// ------------------------------------------------------------------ B-LEG-M12-11b (CNPJ, logo, KPIs)
+
+/** Espelho client-side do validador do servidor (mod-11, IN RFB 1.863/2018). O servidor revalida. */
+export function isValidCnpj(value: string): boolean {
+  const digits = value.replace(/\D/g, "");
+  if (digits.length !== 14 || /^(\d)\1{13}$/.test(digits)) return false;
+  const digit = (length: 12 | 13): number => {
+    const weights = length === 12 ? [5, 4, 3, 2, 9, 8, 7, 6, 5, 4, 3, 2] : [6, 5, 4, 3, 2, 9, 8, 7, 6, 5, 4, 3, 2];
+    const sum = weights.reduce((total, weight, index) => total + weight * Number(digits[index]), 0);
+    const rest = sum % 11;
+    return rest < 2 ? 0 : 11 - rest;
+  };
+  return Number(digits[12]) === digit(12) && Number(digits[13]) === digit(13);
+}
+
+/** Máscara progressiva para o input: "12345678000195" → "12.345.678/0001-95" (máximo 14 dígitos). */
+export function maskCnpjInput(value: string): string {
+  const digits = value.replace(/\D/g, "").slice(0, 14);
+  let masked = digits.slice(0, 2);
+  if (digits.length > 2) masked += `.${digits.slice(2, 5)}`;
+  if (digits.length > 5) masked += `.${digits.slice(5, 8)}`;
+  if (digits.length > 8) masked += `/${digits.slice(8, 12)}`;
+  if (digits.length > 12) masked += `-${digits.slice(12, 14)}`;
+  return masked;
+}
+
+/** Exibição na lista/detalhe: 14 dígitos → mascarado; qualquer outra coisa → o texto como veio. */
+export function formatCnpj(value: string | null | undefined): string | null {
+  const digits = (value ?? "").replace(/\D/g, "");
+  if (digits.length !== 14) return value?.trim() ? value.trim() : null;
+  return maskCnpjInput(digits);
+}
+
+/** "Cadastro incompleto" da tela 3 (t3-09): falta CNPJ, inscrição estadual ou contador. */
+export function isBranchProfileIncomplete(item: BranchItem): boolean {
+  return !item.cnpj || !item.stateRegistration || !item.accountantName;
+}
+
+export function hasBranchLogo(item: BranchItem): boolean {
+  return Boolean(item.logoAttachmentId);
+}
+
+/** Endereço de uma linha para o detalhe (nunca inventa parte ausente — D-007). */
+export function formatBranchAddress(item: BranchItem): string | null {
+  const street = [item.street, item.number].filter(Boolean).join(", ");
+  const parts = [street, item.district, [item.city, item.state].filter(Boolean).join("/")].filter(Boolean);
+  const cep = item.postalCode ? `CEP ${maskCep(item.postalCode)}` : null;
+  const line = [...parts, cep].filter(Boolean).join(" · ");
+  return line || null;
+}
+
+function maskCep(digits: string): string {
+  const value = digits.replace(/\D/g, "");
+  return value.length === 8 ? `${value.slice(0, 5)}-${value.slice(5)}` : digits;
+}
+
+/** Contagens dos blocos clicáveis (t3-09) — sempre sobre a janela carregada, sem número fabricado. */
+export function countBranchKpis(items: readonly BranchItem[]) {
+  const active = items.filter((item) => item.status === "active");
+  return {
+    total: items.length,
+    active: active.length,
+    incomplete: active.filter(isBranchProfileIncomplete).length,
+    withoutLogo: active.filter((item) => !hasBranchLogo(item)).length,
+    withoutAccountant: active.filter((item) => !item.accountantName).length,
+  };
+}
+
+/** "Filiais por estado" (t3-11): filiais sem UF ficam de fora do gráfico (nada inventado). */
+export function countBranchesByUf(items: readonly BranchItem[]): { readonly uf: string; readonly count: number }[] {
+  const byUf = new Map<string, number>();
+  for (const item of items) {
+    if (!item.state) continue;
+    byUf.set(item.state, (byUf.get(item.state) ?? 0) + 1);
+  }
+  return [...byUf.entries()].map(([uf, count]) => ({ uf, count })).sort((a, b) => b.count - a.count || a.uf.localeCompare(b.uf));
 }
 
 // Situação (enum `status`) — filial é FEMININO ("Ativa"/"Inativa"). Token técnico nunca sai cru.
@@ -100,9 +195,11 @@ function adaptBranch(input: unknown): BranchItem | null {
     name,
     code: readString(item, ["code"]) ?? "",
     status,
+    cnpj: readNullableString(item, ["cnpj"]),
     tradeName: readNullableString(item, ["tradeName", "trade_name"]),
     stateRegistration: readNullableString(item, ["stateRegistration", "state_registration"]),
     phone: readNullableString(item, ["phone"]),
+    companyEmail: readNullableString(item, ["companyEmail", "company_email"]),
     postalCode: readNullableString(item, ["postalCode", "postal_code"]),
     street: readNullableString(item, ["street"]),
     number: readNullableString(item, ["number"]),
@@ -117,6 +214,7 @@ function adaptBranch(input: unknown): BranchItem | null {
     accountantName: readNullableString(item, ["accountantName", "accountant_name"]),
     accountantEmail: readNullableString(item, ["accountantEmail", "accountant_email"]),
     accountantPhone: readNullableString(item, ["accountantPhone", "accountant_phone"]),
+    logoAttachmentId: readNullableString(item, ["logoAttachmentId", "logo_attachment_id"]),
     createdAt: readString(item, ["createdAt", "created_at"]) ?? new Date().toISOString(),
     updatedAt: readString(item, ["updatedAt", "updated_at"]) ?? readString(item, ["createdAt", "created_at"]) ?? new Date().toISOString(),
   };
