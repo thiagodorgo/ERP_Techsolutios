@@ -1,0 +1,11 @@
+{
+  "schemaVersion": 1,
+  "id": "b-leg-m14-03p-promotion-rbac",
+  "reason": "Promocao auditada do arquivo antigo (B-LEG-M14-03P): legacy_archive:promote entra no catalogo apos legacy_archive:export. Por heranca, recebem super_admin e platform_admin (catalogo integral) e tenant_admin (filtro nao-platform). A execucao recusa identidade de plataforma no servico; nenhum outro papel de organizacao recebe a chave (pergunta 12 do M14 decidida na recomendacao: solicitante admin e OUTRO admin aprova).",
+  "decisionRef": "D-MIG-LOTE-DECISOES-NA-RECOMENDACAO (M14, pergunta 12) / B-LEG-M14-03P",
+  "operations": [
+    { "kind": "grant", "role": "super_admin", "permission": "legacy_archive:promote", "after": "legacy_archive:export" },
+    { "kind": "grant", "role": "platform_admin", "permission": "legacy_archive:promote", "after": "legacy_archive:export" },
+    { "kind": "grant", "role": "tenant_admin", "permission": "legacy_archive:promote", "after": "legacy_archive:export" }
+  ]
+}

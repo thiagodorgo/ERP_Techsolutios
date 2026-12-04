@@ -76,6 +76,7 @@ Baseline authorization matrix for the ERP Techsolutions multi-tenant SaaS ERP. T
 - `legacy_archive:read`: tenant_admin, manager, operator, finance e auditor.
 - `legacy_archive:read_financial`: tenant_admin, manager, finance e auditor.
 - `legacy_archive:export`: tenant_admin e finance; toda exportação com ao menos uma linha exige aprovação, em até 24 horas, por outro tenant_admin da mesma organização e vale para um uso.
+- `legacy_archive:promote` (B-LEG-M14-03P): somente tenant_admin; a promoção de registro encerrado a processo novo exige motivo, aprovação de OUTRO tenant_admin da mesma organização em até 24 horas, uso único por aprovação, e cria processo novo ligado ao histórico sem editar o registro nem recalcular efeitos retroativos.
 - `legacy_archive:read_yard`: tenant_admin, manager, operator, finance e auditor.
 - `legacy_archive:read_people` e `legacy_archive:read_access_log`: tenant_admin e auditor.
 - `legacy_archive:read_media`: tenant_admin, manager, operator, finance e auditor.
