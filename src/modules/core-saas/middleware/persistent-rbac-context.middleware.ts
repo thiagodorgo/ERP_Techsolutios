@@ -72,7 +72,8 @@ export function createPersistentRbacContextMiddleware(
         roles: [...authorization.roles],
         permissions: [...authorization.permissions],
         explicitPermissions: false,
-        deniedPermissions: [...authorization.deniedPermissions],
+        // Resolvedores injetados por chamadores anteriores a este campo podem não devolvê-lo: ausente = vazio.
+        deniedPermissions: [...(authorization.deniedPermissions ?? [])],
       };
       request.tenantContext = context;
 

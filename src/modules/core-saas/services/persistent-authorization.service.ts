@@ -66,7 +66,8 @@ export type PersistentAuthorizationResult = {
   readonly permissions: readonly Permission[];
   // B-LEG-M04-02a (§3.1) — as negações individuais VIGENTES, ordenadas. A lista efetiva acima já vem
   // sem elas; este campo existe para a regra por lado do Financeiro (negar só um lado a quem tem a geral).
-  readonly deniedPermissions: readonly Permission[];
+  // OPCIONAL: ausente = nenhuma negação (o fail-closed do usuário inativo mantém a forma de sempre).
+  readonly deniedPermissions?: readonly Permission[];
   readonly source: "persistent_rbac";
 };
 
@@ -95,7 +96,6 @@ export class PersistentAuthorizationService {
       return {
         roles: [],
         permissions: [],
-        deniedPermissions: [],
         source: "persistent_rbac",
       };
     }
