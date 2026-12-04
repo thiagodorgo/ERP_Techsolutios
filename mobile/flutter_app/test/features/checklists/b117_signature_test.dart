@@ -259,6 +259,12 @@ void main() {
       expect(confirmAfter.onPressed, isNotNull);
 
       await t.tap(find.byKey(const Key('signature-confirm')));
+      // B-LEG-M02-02 rasteriza os traços e persiste o PNG antes de registrar
+      // a resposta. Libera o loop real usado por Picture.toImage e então
+      // aguarda a atualização da tela; as asserções de produto seguem iguais.
+      await t.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 100)),
+      );
       await t.pumpAndSettle();
 
       expect(find.text('Assinatura registrada'), findsOneWidget);
