@@ -139,6 +139,17 @@ export function parseKindFilter(value: unknown): string | undefined {
   return optionalString(value)?.toLowerCase();
 }
 
+// B-LEG-M04-01 — busca textual de contas ("procurar", financeiro-014). Casa nome/banco/número/documento
+// (case-insensitive, contém). Vazio → undefined (sem filtro); tamanho máximo 160.
+export function parseOptionalSearch(value: unknown): string | undefined {
+  const normalized = optionalString(value);
+  if (normalized === undefined) return undefined;
+  if (normalized.length > 160) {
+    throw new FinancialAccountError(400, "FINANCIAL_ACCOUNT_FILTER_INVALID", "invalid_search", "search must be at most 160 characters.");
+  }
+  return normalized;
+}
+
 export function readOptionalBoolean(value: unknown): boolean | undefined {
   if (value === undefined || value === null || value === "") return undefined;
   if (typeof value === "boolean") return value;

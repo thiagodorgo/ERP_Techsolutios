@@ -259,6 +259,7 @@ silêncio. (Achado B1/ALTA do `agente-dba-guardiao` na junta do CHECKLIST P1 PR-
 ```bash
 npm run db:provision-rbac -- --dry-run   # só relata o que faria; não escreve
 npm run db:provision-rbac                # aplica (aditivo/idempotente)
+npm run db:provision-default-cost-centers # cria/reconcilia o padrão protegido por organização (idempotente)
 bash scripts/rbac-provision-drill.sh     # drill: banco DESCARTÁVEL erp_provision_drill, criado e apagado
 ```
 

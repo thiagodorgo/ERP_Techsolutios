@@ -40,6 +40,14 @@ test("R2/R4/R8 — criação usa UUID, campos imutáveis recusam e módulos pela
     assert.equal(created.status, 201, JSON.stringify(created.body));
     assert.match(created.body.data.organization.id, /^[0-9a-f-]{36}$/i);
     assert.equal(created.body.data.organization.id.startsWith("pten-"), false);
+    assert.deepEqual(created.body.data.provisioning.costCenter, { status: "done" });
+    const { createMemoryFinancialClassificationService } = await import("../src/modules/registry/financial-classifications/index.js");
+    const costCenters = await createMemoryFinancialClassificationService().listCostCenters(
+      { tenantId: created.body.data.organization.id, userId: "usr_platform_test", roles: ["platform_admin"], permissions: ["cost_centers:read"] },
+      {},
+    );
+    assert.equal(costCenters.total, 1);
+    assert.equal(costCenters.items[0]?.systemKey, "administrativo");
 
     for (const field of ["plan", "status", "slug"] as const) {
       const changed = await request(baseUrl, `/api/v1/platform/tenants/${created.body.data.organization.id}`, {

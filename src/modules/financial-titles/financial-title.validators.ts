@@ -1,5 +1,25 @@
 import { BUSINESS_TIMEZONE, deriveCompetencia, parseBusinessDate } from "../../config/business-time.js";
 import { createFinancialItemParsers, roundMoney } from "../tariffs/financial-item.shape.js";
+import { CustomerError } from "../customers/customer.types.js";
+import {
+  parseOptionalAddress as parseCustomerAddress,
+  parseOptionalCity as parseCustomerCity,
+  parseOptionalDocument as parseCustomerDocument,
+  parseOptionalEmail as parseCustomerEmail,
+  parseOptionalNotes as parseCustomerNotes,
+  parseOptionalPhone as parseCustomerPhone,
+  parseOptionalState as parseCustomerState,
+  parseOptionalZipCode as parseCustomerZipCode,
+} from "../customers/customer.validators.js";
+import { SupplierError } from "../suppliers/supplier.types.js";
+import {
+  parseOptionalAddress as parseSupplierAddress,
+  parseOptionalCategory as parseSupplierCategory,
+  parseOptionalDocument as parseSupplierDocument,
+  parseOptionalEmail as parseSupplierEmail,
+  parseOptionalNotes as parseSupplierNotes,
+  parseOptionalPhone as parseSupplierPhone,
+} from "../suppliers/supplier.validators.js";
 import {
   FINANCIAL_TITLE_DIRECTIONS,
   FINANCIAL_TITLE_PARTY_TYPES,
@@ -7,6 +27,8 @@ import {
   FINANCIAL_TITLE_STATUSES,
   FinancialTitleError,
   type FinancialTitleStatus,
+  type QuickPartyPayload,
+  type QuickPartyType,
 } from "./financial-title.types.js";
 
 const uuidPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
@@ -271,4 +293,55 @@ export function readOptionalBoolean(value: unknown, field: string): boolean | un
   if (value === "true") return true;
   if (value === "false") return false;
   throw new FinancialTitleError(400, "FINANCIAL_TITLE_INVALID", "invalid_boolean", `${field} must be a boolean.`);
+}
+
+// B-LEG-M04-01 (A-SEG-01) — o cadastro rápido NÃO tem validação própria: cada campo do subconjunto passa
+// pelo parser CANÔNICO do módulo alvo (cliente ou fornecedor), com os mesmos limites, padrões e a mesma
+// normalização da rota direta. Assim o atalho nunca grava pessoa que o próprio cadastro recusaria, e o
+// documento é normalizado ANTES do reuso. Campos que o módulo alvo não guarda (category no cliente;
+// city/state/zip_code no fornecedor) seguem com o limite curto anterior, sem virar campo novo.
+function parsePartyField<T>(parse: () => T): T {
+  try {
+    return parse();
+  } catch (error) {
+    if ((error instanceof CustomerError || error instanceof SupplierError) && error.statusCode === 400) {
+      throw new FinancialTitleError(400, "FINANCIAL_TITLE_INVALID", error.reason, error.message);
+    }
+    throw error;
+  }
+}
+
+// name é obrigatório (vira o snapshot party_name do título); document habilita o reuso determinístico.
+export function parseQuickPartyPayload(value: unknown, partyType: QuickPartyType): QuickPartyPayload {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) {
+    throw new FinancialTitleError(400, "FINANCIAL_TITLE_INVALID", "invalid_party", "party must be an object with the quick registration fields.");
+  }
+  const record = value as Record<string, unknown>;
+  const name = parsePartyName(record.name);
+  if (partyType === "customer") {
+    return {
+      name,
+      document: parsePartyField(() => parseCustomerDocument(record.document)),
+      phone: parsePartyField(() => parseCustomerPhone(record.phone)),
+      email: parsePartyField(() => parseCustomerEmail(record.email)),
+      address: parsePartyField(() => parseCustomerAddress(record.address)),
+      city: parsePartyField(() => parseCustomerCity(record.city)),
+      state: parsePartyField(() => parseCustomerState(record.state)),
+      zipCode: parsePartyField(() => parseCustomerZipCode(record.zip_code ?? record.zipCode)),
+      notes: parsePartyField(() => parseCustomerNotes(record.notes)),
+      category: parseOptionalBounded(record.category, "category", 80),
+    };
+  }
+  return {
+    name,
+    document: parsePartyField(() => parseSupplierDocument(record.document)),
+    phone: parsePartyField(() => parseSupplierPhone(record.phone)),
+    email: parsePartyField(() => parseSupplierEmail(record.email)),
+    address: parsePartyField(() => parseSupplierAddress(record.address)),
+    category: parsePartyField(() => parseSupplierCategory(record.category)),
+    notes: parsePartyField(() => parseSupplierNotes(record.notes)),
+    city: parseOptionalBounded(record.city, "city", 120),
+    state: parseOptionalBounded(record.state, "state", 2),
+    zipCode: parseOptionalBounded(record.zip_code ?? record.zipCode, "zip_code", 12),
+  };
 }
