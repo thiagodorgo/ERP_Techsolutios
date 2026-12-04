@@ -898,17 +898,35 @@ if (!connectionString) {
 
   test("[T-17-CADASTRO-db] o cadastro desliga e nunca liga o consentimento, nem para o titular", async () => {
     const h = await harness();
-    // (a) concorrente: A segura; R (app) na fila; o PATCH do titular-gestor com tracking_consent:true atrás dela.
+    // (a) concorrente: A segura; o formulário lê o consentimento ligado e para na escrita; R (app) entra atrás dele.
     const s = await holderManager(h, "cad-a");
     await pause(20);
     const { A, aPid, releaseAll } = await holdA(h, s, 1);
     try {
-      const R = captureSettled(post(h, REVOKE_ROUTE, s.tech, decision()));
-      const seenR = await waitForOwnBlockedOrSettled(h.admin, { applicationName: APP, loser: R, blockedBy: aPid, label: "R", timeoutMs: 3_000 });
-      assert.match(String(seenR), /^bloqueado/, `R espera A (${String(seenR)})`);
       const F = captureSettled(patchProfile(h, s, s.tech, { phone: "11988887777", tracking_consent: true }));
-      const seenF = await waitBlockedCount(h, 2, F, "F");
-      assert.match(seenF, /^bloqueado/, `o formulário espera na fila da linha (${seenF})`);
+      const seenF = await waitForOwnBlockedOrSettled(h.admin, {
+        applicationName: APP,
+        loser: F,
+        blockedBy: aPid,
+        queryFragment: 'UPDATE "public"."operator_profiles"',
+        label: "F atrás de A",
+        timeoutMs: 3_000,
+      });
+      assert.match(seenF, /^bloqueado/, `o formulário leu o estado ligado e chegou à escrita (${seenF})`);
+      const fPid = (await lockGraph(h)).find(
+        (row) => row.wait === "Lock" && aPid !== undefined && row.blockers.includes(aPid) && /UPDATE.*operator_profiles/i.test(row.query),
+      )?.pid;
+      assert.ok(fPid !== undefined, "a sessão do formulário bloqueada por A tem pid observável");
+      const R = captureSettled(post(h, REVOKE_ROUTE, s.tech, decision()));
+      const seenR = await waitForOwnBlockedOrSettled(h.admin, {
+        applicationName: APP,
+        loser: R,
+        blockedBy: fPid,
+        queryFragment: 'UPDATE "public"."operator_profiles"',
+        label: "R atrás de F",
+        timeoutMs: 3_000,
+      });
+      assert.match(seenR, /^bloqueado/, `a revogação espera o formulário já em voo (${seenR})`);
       releaseAll();
       const [, r, f] = await Promise.all([A, R, F]);
       const phone = (await h.admin.$queryRawUnsafe<Array<{ phone: string | null }>>("SELECT phone FROM operator_profiles WHERE id = $1::uuid", s.profileId))[0]?.phone;
