@@ -72,7 +72,6 @@
     "tests/bapporg2s_senha-concessao-db.test.ts",
     "tests/bapporg2s_senha-corrida-db.test.ts",
     "tests/bapporg2s_senha-db.test.ts",
-    "tests/bapporg2s_trava-rotas-db.test.ts",
     "tests/bapporg2s_trava-rotas-s1-db.test.ts",
     "tests/bapporg2sc_grant-guard-db.test.ts",
     "tests/bgui02-ordem-por-etapa-db.test.ts",
@@ -171,6 +170,7 @@
     "tests/work-order-invoicing-migration-drill-db.test.ts"
   ],
   "postgresSerial": [
-    "tests/bapporg2s_latencia-db.test.ts"
+    "tests/bapporg2s_latencia-db.test.ts",
+    "tests/bapporg2s_trava-rotas-db.test.ts"
   ]
 }
