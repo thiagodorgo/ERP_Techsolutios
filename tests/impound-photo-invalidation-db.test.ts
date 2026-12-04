@@ -40,7 +40,7 @@ if (!connectionString) {
     const ctx = await seedTenant(client, uniq());
     try {
       const actor = ctx.actor;
-      const processId = await openReceptionWithInspection(service, actor, ctx.profileId);
+    const processId = await openReceptionWithInspection(service, actor, ctx.profileId, ctx.yardId);
 
       const photo = await service.addInspectionPhoto(actor, processId, {
         stage: "ENTRY",
@@ -140,7 +140,7 @@ if (!connectionString) {
     const a = await seedTenant(client, uniq());
     const b = await seedTenant(client, uniq());
     try {
-      const processId = await openReceptionWithInspection(service, a.actor, a.profileId);
+    const processId = await openReceptionWithInspection(service, a.actor, a.profileId, a.yardId);
       const photo = await service.addInspectionPhoto(a.actor, processId, {
         stage: "ENTRY",
         position: "FRONT",
@@ -181,12 +181,12 @@ async function bootstrap(connection: string) {
 type BootstrapResult = Awaited<ReturnType<typeof bootstrap>>;
 type BootstrapClient = BootstrapResult["client"];
 type BootstrapService = BootstrapResult["service"];
-type TenantCtx = { tenantId: string; profileId: string; actor: ImpoundActorContext };
+type TenantCtx = { tenantId: string; profileId: string; yardId: string; actor: ImpoundActorContext };
 
 async function seedTenant(client: BootstrapClient, suffix: string): Promise<TenantCtx> {
   const { withTenantRls } = await import("../src/database/rls.js");
   const tenant = await client.tenant.create({ data: { name: `Foto Invalida ${suffix}`, slug: `foto-invalida-${suffix}` } });
-  const { profileId, userId } = await withTenantRls(client, tenant.id, async (tx) => {
+  const { profileId, userId, yardId } = await withTenantRls(client, tenant.id, async (tx) => {
     const profiles = await tx.$queryRaw<Array<{ id: string }>>`
       INSERT INTO jurisdiction_profiles (tenant_id, name, scope, required_photo_sets)
       VALUES (${tenant.id}::uuid, ${`Perfil ${suffix}`}, 'PUBLIC_AGREEMENT', '["FRONT"]'::jsonb) RETURNING id
@@ -195,11 +195,17 @@ async function seedTenant(client: BootstrapClient, suffix: string): Promise<Tena
       INSERT INTO users (tenant_id, name, email)
       VALUES (${tenant.id}::uuid, 'Gestor de Teste', ${`gestor-${suffix}@example.invalid`}) RETURNING id
     `;
-    return { profileId: profiles[0].id, userId: users[0].id };
+    // B-LEG-M12-12 — o pátio é obrigatório na entrada manual (RN-PP-016); pátio sintético da organização.
+    const yards = await tx.$queryRaw<Array<{ id: string }>>`
+      INSERT INTO yards (tenant_id, name, address)
+      VALUES (${tenant.id}::uuid, ${`Pátio ${suffix}`}, 'Rua Sintética, 1') RETURNING id
+    `;
+    return { profileId: profiles[0].id, userId: users[0].id, yardId: yards[0].id };
   });
   return {
     tenantId: tenant.id,
     profileId,
+    yardId,
     actor: {
       tenantId: tenant.id,
       userId,
@@ -210,11 +216,17 @@ async function seedTenant(client: BootstrapClient, suffix: string): Promise<Tena
 }
 
 // Processo em RECEPÇÃO com a vistoria preenchida (dados mínimos do art. 14 §1º), sem foto ainda.
-async function openReceptionWithInspection(service: BootstrapService, actor: ImpoundActorContext, profileId: string): Promise<string> {
+async function openReceptionWithInspection(service: BootstrapService, actor: ImpoundActorContext, profileId: string, yardId: string): Promise<string> {
   const process = await service.create(actor, {
     profile_id: profileId,
     origin_authority: "Autoridade de teste",
     vehicle_plate: "TST1A23",
+    // B-LEG-M12-12 — mínimo da entrada manual (RN-PP-016) exigido pelo servidor.
+    vehicle_brand: "Fiat",
+    vehicle_model: "Uno",
+    vehicle_color: "Prata",
+    removal_document_number: "REM-2026-0001",
+    yard_id: yardId,
   });
   await service.transition(actor, process.id, { to: "RECEPTION" });
   await service.saveInspection(actor, process.id, {
@@ -246,6 +258,7 @@ async function teardown(client: BootstrapClient, tenantId: string): Promise<void
     await tx.$executeRawUnsafe(`DELETE FROM attachments WHERE tenant_id = '${tenantId}'::uuid`);
     await tx.$executeRawUnsafe(`DELETE FROM impound_intake_inspections WHERE tenant_id = '${tenantId}'::uuid`);
     await tx.$executeRawUnsafe(`DELETE FROM impound_processes WHERE tenant_id = '${tenantId}'::uuid`);
+    await tx.$executeRawUnsafe(`DELETE FROM yards WHERE tenant_id = '${tenantId}'::uuid`);
     await tx.$executeRawUnsafe(`DELETE FROM jurisdiction_profiles WHERE tenant_id = '${tenantId}'::uuid`);
     await tx.$executeRawUnsafe(`DELETE FROM audit_logs WHERE tenant_id = '${tenantId}'::uuid`);
     await tx.$executeRawUnsafe(`DELETE FROM users WHERE tenant_id = '${tenantId}'::uuid`);
