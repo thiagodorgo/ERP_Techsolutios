@@ -230,7 +230,7 @@ export function VehicleDossieView({
 
         {effectiveTab === "photos" ? (
           <Card title="Fotos do veículo">
-            <InspectionPhotosPanel processId={process.id} view={inspection} context={context} onChanged={onReload} />
+            <InspectionPhotosPanel processId={process.id} view={inspection} context={context} processSummary={{ status: process.status, enteredAt: process.enteredAt }} onChanged={onReload} />
           </Card>
         ) : null}
 

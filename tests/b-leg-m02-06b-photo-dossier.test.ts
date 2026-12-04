@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
+import { readFileSync } from "node:fs";
 import test from "node:test";
 
 process.env.CORE_SAAS_PERSISTENCE = "memory";
@@ -20,6 +21,17 @@ import {
 import type { ImpoundActorContext } from "../src/modules/impound/impound.types.js";
 import { ImpoundError } from "../src/modules/impound/impound.types.js";
 import { JPEG_BYTES, uploadFile } from "./helpers/upload-fixtures.js";
+
+// B-LEG-M12-12 (#710, na main) — o servidor passou a exigir o mínimo da entrada manual (RN-PP-016); dados fictícios.
+function manualEntryMinimum() {
+  return {
+    vehicle_brand: "Fiat",
+    vehicle_model: "Uno",
+    vehicle_color: "Prata",
+    removal_document_number: "REM-2026-0001",
+    yard_id: randomUUID(),
+  };
+}
 
 test.afterEach(() => {
   resetAttachmentScannerForTests();
@@ -119,6 +131,7 @@ test("B-LEG-M02-06b: filtro sem foto obrigatória atua antes da paginação e pr
     profile_id: randomUUID(),
     origin_authority: "Autoridade de teste",
     vehicle_plate: "TST9Z99",
+    ...manualEntryMinimum(),
   });
   await service.saveInspection(currentActor, complete.id, {});
   const requiredSets = (await service.getInspection(currentActor, complete.id)).requiredSets;
@@ -152,6 +165,7 @@ test("B-LEG-M02-06b: filtro conta somente foto ENTRY armazenada e mantém isolam
     profile_id: randomUUID(),
     origin_authority: "Autoridade de teste",
     vehicle_plate: "TST8Y88",
+    ...manualEntryMinimum(),
   });
   await service.saveInspection(currentActor, invalidated.id, {});
   const requiredSets = (await service.getInspection(currentActor, invalidated.id)).requiredSets;
@@ -171,6 +185,7 @@ test("B-LEG-M02-06b: filtro conta somente foto ENTRY armazenada e mantém isolam
     profile_id: randomUUID(),
     origin_authority: "Autoridade de teste",
     vehicle_plate: "TST7X77",
+    ...manualEntryMinimum(),
   });
   await service.saveInspection(otherActor, otherTenant.id, {});
 
@@ -185,6 +200,23 @@ test("B-LEG-M02-06b: rotas usam as chaves canônicas de escrita e invalidação"
   assert.equal(IMPOUND_PERMISSIONS.invalidatePhoto, "screen:patios:processo:fotos:invalidar");
   assert.equal(IMPOUND_PERMISSIONS.uploadDocumentPhotos, "impound:photos_upload_documents");
   assert.equal(IMPOUND_PERMISSIONS.uploadRepairPhotos, "impound:photos_upload_repairs");
+});
+
+// VOLTA do PR #717 (F3): o contrato escrito tem de dizer a regra de envio que o serviço aplica (decisão M02-8 já respondida):
+// cada etapa com a sua permissão, e nenhuma frase de "envio não liberado".
+test("B-LEG-M02-06b: API_CONTRACTS descreve o envio por etapa que o serviço aplica, sem frase de envio suspenso", () => {
+  const contract = readFileSync(new URL("../API_CONTRACTS.md", import.meta.url), "utf8");
+  const lines = contract.split(/\r?\n/).filter((line) => line.includes("`/impound-processes/:id/inspection`") && line.includes("B-LEG-M02-06b"));
+  assert.equal(lines.length, 1, "uma linha do contrato para a vistoria e as fotos do 06b");
+  const line = lines[0]!;
+  assert.doesNotMatch(line, /sem liberar/i);
+  assert.doesNotMatch(line, /e `impound:inspect` no serviço\./);
+  assert.match(line, /`screen:patios:processo:fotos` na rota/);
+  assert.match(line, /`impound:inspect` envia em todas as etapas/);
+  assert.match(line, /`impound:photos_upload_documents` envia só em Documentos/);
+  assert.match(line, /`impound:photos_upload_repairs` só em Reparos/);
+  assert.match(line, /403 `forbidden`/);
+  assert.match(line, /`screen:patios:processo:fotos:invalidar`/);
 });
 
 async function setup() {
@@ -202,6 +234,7 @@ async function setup() {
     profile_id: randomUUID(),
     origin_authority: "Autoridade de teste",
     vehicle_plate: "TST1A23",
+    ...manualEntryMinimum(),
   });
   await service.saveInspection(currentActor, process.id, {});
   return { service, currentActor, process };

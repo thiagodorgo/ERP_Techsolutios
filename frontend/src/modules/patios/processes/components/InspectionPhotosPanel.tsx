@@ -19,6 +19,7 @@ import {
   uploadInspectionPhoto,
 } from "../processes.service";
 import type {
+  ImpoundStatus,
   InspectionPhotoHistoryItem,
   InspectionPhotoItem,
   InspectionPhotoPositionDescriptor,
@@ -29,6 +30,12 @@ import type {
 import { useInspectionPhoto } from "../useInspectionPhoto";
 
 type PhotoFilter = "all" | "missing" | "duplicate" | "invalidated";
+
+/** O mínimo do processo que o painel precisa para os destaques (t1-22): a situação e a data de entrada. */
+export type PhotoProcessSummary = {
+  readonly status: ImpoundStatus;
+  readonly enteredAt: string | null;
+};
 
 const FALLBACK_STAGE_LABELS: Record<InspectionPhotoStage, string> = {
   ENTRY: "Entrada",
@@ -41,11 +48,13 @@ export function InspectionPhotosPanel({
   processId,
   view,
   context,
+  processSummary,
   onChanged,
 }: {
   readonly processId: string;
   readonly view: InspectionView;
   readonly context: ProcessesApiContext;
+  readonly processSummary: PhotoProcessSummary;
   readonly onChanged: () => void;
 }) {
   const { session } = useAuth();
@@ -72,6 +81,9 @@ export function InspectionPhotosPanel({
   }, [context, processId, view?.photos.length]);
 
   const data = useMemo(() => view ? buildInspectionPhotoRows(view, stage, history) : null, [history, stage, view]);
+  const requiredProgress = useMemo(() => view ? buildRequiredEntryProgress(view) : null, [view]);
+  // t1-22: o relógio é o da tela só para "há quanto tempo em recepção"; a troca usa a hora da foto substituta.
+  const highlights = view ? buildPhotoAbnormalHighlights({ view, history, processSummary, now: new Date() }) : [];
   const visibleRows = data?.rows.filter((row) => {
     if (filter === "missing") return row.required && row.photos.length === 0;
     if (filter === "duplicate") return row.photos.some((photo) => photo.duplicate);
@@ -179,6 +191,8 @@ export function InspectionPhotosPanel({
         <Kpi label="Histórico invalidado" value={data.invalidated} active={filter === "invalidated"} onClick={() => setFilter("invalidated")} />
       </div>
 
+      {stage === "ENTRY" && requiredProgress ? <RequiredEntryProgress progress={requiredProgress} /> : null}
+
       {data.missingRequired > 0 ? (
         <Alert title="Próximo passo sugerido" tone="warning">
           Envie {data.nextMissing?.label.toLowerCase() ?? "a próxima foto obrigatória"}. A custódia só é ativada quando as fotos obrigatórias da entrada estiverem completas.
@@ -189,6 +203,7 @@ export function InspectionPhotosPanel({
       ) : null}
 
       {data.duplicates > 0 ? <Alert title="Possível imagem repetida" tone="danger">A mesma imagem aparece em posições diferentes. Confira os enquadramentos antes de concluir.</Alert> : null}
+      <PhotoAbnormalHighlights items={highlights} />
       {actionError ? <Alert title="A ação não foi concluída" tone="danger">{actionError}</Alert> : null}
       {historyError ? <Alert title="Histórico indisponível" tone="warning">{historyError}</Alert> : null}
 
@@ -244,10 +259,14 @@ export function InspectionPhotosPanel({
                       </div>
                     ))}
                     {canInvalidate && row.photos.length > 0 ? (
-                      <div className="inspection-photos__actions">
-                        <label className="ui-field"><span>Motivo da invalidação (até 500 caracteres)</span><input className="ui-input" maxLength={500} value={reason} onChange={(event) => setReason(event.target.value)} /></label>
-                        <Button type="button" size="sm" variant="danger" disabled={!reason.trim() || busy} onClick={() => void doInvalidate(row.photos.find((photo) => photo.id === selectedPhotoId)?.id ?? row.photos[0]!.id)}>Invalidar foto selecionada</Button>
-                      </div>
+                      <PhotoInvalidationActions
+                        label={row.position.label}
+                        onlyValidRequired={isOnlyValidRequiredPhoto(row)}
+                        reason={reason}
+                        busy={busy}
+                        onReasonChange={setReason}
+                        onSubmit={() => void doInvalidate(row.photos.find((photo) => photo.id === selectedPhotoId)?.id ?? row.photos[0]!.id)}
+                      />
                     ) : null}
                   </div>
                 ) : null}
@@ -307,6 +326,77 @@ export function PhotoStageProgressButton({
       </span>
       <b>{filled}/{positions}</b>
     </button>
+  );
+}
+
+/**
+ * t1-04: a barra das obrigatórias da ENTRADA (decisão M02-3: foto só é exigida para ativar a custódia). Conta o conjunto
+ * obrigatório do perfil, não o total de posições nem o de fotos; nomeia TODAS as que faltam.
+ */
+export function RequiredEntryProgress({ progress }: { readonly progress: RequiredEntryProgressData }) {
+  if (progress.required === 0) {
+    return (
+      <div className="inspection-photos__required is-complete">
+        <div className="inspection-photos__required-title"><b>Obrigatórias da entrada: nenhuma exigida pelo perfil</b></div>
+      </div>
+    );
+  }
+  const complete = progress.done === progress.required;
+  const missingText = progress.missingLabels.length === 1 ? `falta ${progress.missingLabels[0]}` : `faltam ${joinPt(progress.missingLabels)}`;
+  return (
+    <div className={`inspection-photos__required${complete ? " is-complete" : ""}`}>
+      <div className="inspection-photos__required-title">
+        <b>Obrigatórias da entrada: {progress.done} de {progress.required}</b>
+        <span>{complete ? "completas: a custódia pode ser ativada" : missingText}</span>
+      </div>
+      <progress value={progress.done} max={progress.required} aria-label="Fotos obrigatórias da entrada" />
+      {complete ? null : <p><AlertTriangle size={13} aria-hidden /> Fotos em vermelho são obrigatórias para ativar a custódia.</p>}
+    </div>
+  );
+}
+
+/**
+ * t1-10: o fluxo de invalidar avisa ANTES do envio que a foto não é apagada e, quando ela é a única foto válida de uma
+ * posição obrigatória da entrada, que a custódia só ativa quando chegar outra. O aviso fala da ativação; não promete
+ * travar liberação, quitação nem cálculo, nem desativar custódia já ativa (decisão M02-3).
+ */
+export function PhotoInvalidationActions({
+  label,
+  onlyValidRequired,
+  reason,
+  busy,
+  onReasonChange,
+  onSubmit,
+}: {
+  readonly label: string;
+  readonly onlyValidRequired: boolean;
+  readonly reason: string;
+  readonly busy: boolean;
+  readonly onReasonChange: (value: string) => void;
+  readonly onSubmit: () => void;
+}) {
+  return (
+    <div className="inspection-photos__invalidate">
+      <Alert title="A foto não é apagada." tone="info">Sai da contagem e da galeria e fica no histórico com o seu nome, a data e o motivo.</Alert>
+      {onlyValidRequired ? (
+        <Alert title={`${label} é obrigatória.`} tone="warning">Esta é a única foto válida da posição: depois de invalidar, a custódia só ativa quando chegar outra.</Alert>
+      ) : null}
+      <div className="inspection-photos__actions">
+        <label className="ui-field"><span>Motivo da invalidação (até 500 caracteres)</span><input className="ui-input" maxLength={500} value={reason} onChange={(event) => onReasonChange(event.target.value)} /></label>
+        <Button type="button" size="sm" variant="danger" disabled={!reason.trim() || busy} onClick={onSubmit}>Invalidar foto selecionada</Button>
+      </div>
+    </div>
+  );
+}
+
+/** t1-22: o bloco "Fora do normal". Sem destaque, não aparece. */
+export function PhotoAbnormalHighlights({ items }: { readonly items: readonly PhotoAbnormalHighlight[] }) {
+  if (items.length === 0) return null;
+  return (
+    <div className="inspection-photos__abnormal" role="note" aria-label="Fora do normal">
+      <span className="inspection-photos__abnormal-title"><AlertTriangle size={14} aria-hidden /> Fora do normal</span>
+      {items.map((item) => <Chip key={item.key} tone="warning">{item.text}</Chip>)}
+    </div>
   );
 }
 
@@ -399,6 +489,109 @@ export function buildInspectionPhotoRows(view: NonNullable<InspectionView>, stag
     invalidated: history.filter((photo) => photo.stage === stage && photo.status === "invalidated").length,
     comparisons: [...compareEntries.entries()].map(([key, value]) => ({ key, ...value })).filter((item) => item.entry || item.exit),
   };
+}
+
+const isValidPhoto = (photo: InspectionPhotoItem) => photo.status !== "invalidated";
+
+export type RequiredEntryProgressData = {
+  readonly required: number;
+  readonly done: number;
+  readonly missingLabels: readonly string[];
+};
+
+/** t1-04: o conjunto obrigatório da entrada (sem repetir código), quantas posições dele têm foto válida e quais faltam. */
+export function buildRequiredEntryProgress(view: NonNullable<InspectionView>): RequiredEntryProgressData {
+  const labels = new Map(view.positions.filter((position) => position.stage === "ENTRY").map((position) => [position.code, position.label]));
+  const required = [...new Set(view.requiredSets)].filter((code) => labels.has(code));
+  const filled = new Set(view.photos.filter((photo) => isValidPhoto(photo) && photo.stage === "ENTRY").map((photo) => photo.position));
+  const missing = required.filter((code) => !filled.has(code));
+  return { required: required.length, done: required.length - missing.length, missingLabels: missing.map((code) => labels.get(code)!) };
+}
+
+/** t1-10: a foto escolhida é a ÚNICA válida de uma posição obrigatória (o histórico invalidado não conta). */
+export function isOnlyValidRequiredPhoto(row: { readonly required: boolean; readonly photos: readonly InspectionPhotoItem[] }): boolean {
+  return row.required && row.photos.filter(isValidPhoto).length === 1;
+}
+
+export type PhotoAbnormalHighlight = { readonly key: string; readonly text: string };
+
+/**
+ * t1-22: os destaques "fora do normal", só com dado que o servidor já manda e sem inventar nada:
+ * - parado em recepção com obrigatória da entrada pendente (a duração só aparece com data de entrada válida);
+ * - a mesma imagem em posições diferentes (o servidor diz `duplicate`; o hash nunca chega à tela);
+ * - foto da entrada TROCADA depois da entrada: só quando o histórico comprova uma foto invalidada da MESMA etapa e posição
+ *   enviada antes da válida. Primeiro envio tardio não é troca. O intervalo é entrada → envio da substituta.
+ * Não há limiar de "muito depois": o limiar numérico é pergunta aberta ao dono; o destaque mostra o fato com a duração real.
+ */
+export function buildPhotoAbnormalHighlights({
+  view,
+  history,
+  processSummary,
+  now,
+}: {
+  readonly view: NonNullable<InspectionView>;
+  readonly history: readonly InspectionPhotoHistoryItem[];
+  readonly processSummary: PhotoProcessSummary;
+  readonly now: Date;
+}): PhotoAbnormalHighlight[] {
+  const items: PhotoAbnormalHighlight[] = [];
+  const entered = parseTime(processSummary.enteredAt);
+  const progress = buildRequiredEntryProgress(view);
+  const pending = progress.required - progress.done;
+  if (processSummary.status === "RECEPTION" && pending > 0) {
+    const pendingText = `${pending} ${pending === 1 ? "obrigatória pendente" : "obrigatórias pendentes"}`;
+    const nowMs = now.getTime();
+    items.push({
+      key: "reception",
+      text: entered !== null && entered <= nowMs ? `Em recepção há ${formatElapsedPt(nowMs - entered)}, com ${pendingText}` : `Em recepção com ${pendingText}`,
+    });
+  }
+  const labelOf = (stage: InspectionPhotoStage | null, code: string | null) => {
+    const position = view.positions.find((item) => item.stage === stage && item.code === code);
+    const stageLabel = view.stages.find((item) => item.code === stage)?.label ?? (stage ? FALLBACK_STAGE_LABELS[stage] : null);
+    if (!position) return null;
+    return stage === "ENTRY" || !stageLabel ? position.label : `${position.label} (${stageLabel})`;
+  };
+  const duplicateLabels = [...new Set(view.photos.filter((photo) => isValidPhoto(photo) && photo.duplicate).map((photo) => labelOf(photo.stage, photo.position)))]
+    .filter((label): label is string => label !== null);
+  if (duplicateLabels.length > 0) items.push({ key: "duplicate", text: `Mesma imagem em ${joinPt(duplicateLabels)}` });
+  if (entered !== null) {
+    for (const position of view.positions.filter((item) => item.stage === "ENTRY")) {
+      const replacedAt = history
+        .filter((item) => item.status === "invalidated" && item.stage === "ENTRY" && item.position === position.code)
+        .map((item) => parseTime(item.createdAt))
+        .filter((time): time is number => time !== null);
+      if (replacedAt.length === 0) continue;
+      const substituteAt = view.photos
+        .filter((photo) => isValidPhoto(photo) && photo.stage === "ENTRY" && photo.position === position.code)
+        .map((photo) => parseTime(photo.createdAt))
+        .filter((time): time is number => time !== null && time > entered && replacedAt.some((old) => old < time));
+      if (substituteAt.length === 0) continue;
+      items.push({ key: `replaced:${position.code}`, text: `${position.label} trocada ${formatElapsedPt(Math.max(...substituteAt) - entered)} depois da entrada` });
+    }
+  }
+  return items;
+}
+
+function parseTime(value: string | null | undefined): number | null {
+  if (!value) return null;
+  const time = Date.parse(value);
+  return Number.isFinite(time) ? time : null;
+}
+
+export function formatElapsedPt(ms: number): string {
+  const totalMinutes = Math.floor(Math.max(0, ms) / 60_000);
+  const days = Math.floor(totalMinutes / 1440);
+  if (days >= 1) return `${days} ${days === 1 ? "dia" : "dias"}`;
+  const hours = Math.floor(totalMinutes / 60);
+  const minutes = totalMinutes % 60;
+  if (hours >= 1) return minutes > 0 ? `${hours} h ${minutes} min` : `${hours} h`;
+  return minutes >= 1 ? `${minutes} min` : "menos de 1 min";
+}
+
+function joinPt(items: readonly string[]): string {
+  if (items.length <= 1) return items[0] ?? "";
+  return `${items.slice(0, -1).join(", ")} e ${items[items.length - 1]}`;
 }
 
 export function canUploadInspectionPhotoStage(stage: InspectionPhotoStage, permissions: readonly string[]): boolean {

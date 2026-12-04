@@ -61,6 +61,17 @@
 .inspection-photos__gallery-thumbs button.is-active { border-color: var(--color-primary); box-shadow: 0 0 0 1px var(--color-primary); }
 .inspection-photos__gallery-thumbs img { width: 120px; height: 76px; object-fit: cover; }
 .inspection-photos__gallery-thumbs span { color: var(--text-muted); font-size: 10px; }
+.inspection-photos__required { display: grid; gap: 6px; border: 1px solid var(--border-critical); border-radius: var(--radius-md); background: var(--surface-panel); padding: 10px 12px; }
+.inspection-photos__required.is-complete { border-color: var(--border-subtle); }
+.inspection-photos__required-title { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px; }
+.inspection-photos__required-title span { color: var(--color-status-danger); font-size: 13px; }
+.inspection-photos__required.is-complete .inspection-photos__required-title span { color: var(--color-status-success); }
+.inspection-photos__required progress { width: 100%; height: 6px; accent-color: var(--color-status-danger); }
+.inspection-photos__required.is-complete progress { accent-color: var(--color-status-success); }
+.inspection-photos__required p { display: inline-flex; align-items: center; gap: 5px; margin: 0; color: var(--color-status-danger); font-size: 12px; }
+.inspection-photos__abnormal { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.inspection-photos__abnormal-title { display: inline-flex; align-items: center; gap: 5px; color: var(--color-status-warning); font-size: 12px; font-weight: 700; }
+.inspection-photos__invalidate { display: grid; gap: 8px; }
 @media (max-width: 900px) {
   .inspection-photos__kpis { grid-template-columns: repeat(2, minmax(120px, 1fr)); }
   .inspection-photos__layout { grid-template-columns: 1fr; }

@@ -142,7 +142,7 @@ export function ProcessoDossiePage() {
             </Card>
 
             <Card title="Fotos do veículo">
-              <InspectionPhotosPanel processId={process.id} view={inspection} context={context} onChanged={() => void reload()} />
+              <InspectionPhotosPanel processId={process.id} view={inspection} context={context} processSummary={{ status: process.status, enteredAt: process.enteredAt }} onChanged={() => void reload()} />
             </Card>
           </div>
 
