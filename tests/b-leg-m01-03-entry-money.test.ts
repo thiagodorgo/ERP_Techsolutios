@@ -5,12 +5,13 @@ import test from "node:test";
 process.env.CORE_SAAS_PERSISTENCE = "memory";
 process.env.LOG_LEVEL = "silent";
 
-import { createChargeServiceWithResolver, getMemoryChargeRepositoryForTests, resetChargeRuntimeForTests } from "../src/modules/charging/charge.service.js";
+import { ChargeService, createChargeServiceWithResolver, getMemoryChargeRepositoryForTests, resetChargeRuntimeForTests } from "../src/modules/charging/charge.service.js";
+import { getMemoryBranchRepositoryForTests } from "../src/modules/branches/branch.service.js";
 import { dailyNetCents } from "../src/modules/charging/charge.repository.js";
 import type { ChargeActorContext } from "../src/modules/charging/charge.types.js";
 import { createMemoryImpoundService, getMemoryImpoundRepositoryForTests, resetImpoundRuntimeForTests } from "../src/modules/impound/impound.service.js";
 import type { ImpoundActorContext } from "../src/modules/impound/impound.types.js";
-import type { TariffResolver } from "../src/modules/tariffs/tariff-resolution.js";
+import { createMemoryResolveTariff, resolveTariff, type TariffResolver } from "../src/modules/tariffs/tariff-resolution.js";
 import type { Tariff } from "../src/modules/tariffs/tariff.types.js";
 import { getMemoryTariffRepositoryForTests } from "../src/modules/tariffs/tariff.service.js";
 import { getMemoryPriceTableRepositoryForTests } from "../src/modules/price-tables/price-table.service.js";
@@ -525,4 +526,218 @@ test("B-LEG-M01-03 (A-01): entrada corrigida para depois e de volta para a data 
   assert.equal(lines.filter((line) => line.kind === "DAILY" && dailyNetCents(line.id, lines) === 0).length, 5, "as cinco DAILY estornadas permanecem auditáveis com líquido zero");
   const replay = await chargeService.accrueProcess(tenantId, process.id, asOf, undefined);
   assert.equal(replay.accrued, 0, "replay não cria diária");
+});
+
+// ── SEG-7-515-01 (VOLTA · dinheiro) — a correção da entrada para MAIS CEDO resolve a tarifa como o motor normal:
+// filial e categoria do processo e a vigência da ENTRADA corrigida (decisão do dono M12: vigência para frente; uma
+// vigência nova não reprecifica o veículo que já está no pátio). Nunca a data de cada diária, nunca a entrada antiga.
+// Catálogo sintético com preços distintos: específica (filial + TRUCK) 43 até 02/01 e 83 depois; genérica 10 e 20.
+const RETRO_BRANCH = "40000000-0000-4000-8000-0000000005a1";
+const RETRO_ENTERED_AT = new Date("2026-01-01T03:00:00.000Z"); // 01/01 00:00 em SP (entrada corrigida)
+const RETRO_PREVIOUS_ENTERED_AT = new Date("2026-01-04T03:00:00.000Z"); // 04/01 00:00 em SP (entrada antiga)
+const RETRO_LATE_FROM = new Date("2026-01-02T03:00:00.000Z"); // início da vigência nova (02/01 00:00 em SP)
+
+type RetroCapture = { readonly branchId: string | null; readonly vehicleCategory: string | null; readonly date: string };
+type RetroMeasure = {
+  readonly result: number;
+  readonly captured: readonly RetroCapture[];
+  readonly amounts: readonly string[];
+  readonly tariffIds: readonly (string | undefined)[];
+  readonly refDates: readonly (string | undefined)[];
+};
+
+async function measureRetroTariff(mode: "normal" | "retroactive"): Promise<RetroMeasure> {
+  const captured: RetroCapture[] = [];
+  const writes: Array<{ unitAmount: string; tariffId?: string; refDate?: string }> = [];
+  const repository = {
+    loadAccrualContext: async () => ({
+      tenantId: "synthetic-tenant",
+      processId: "synthetic-process",
+      enteredAt: RETRO_ENTERED_AT,
+      timezone: SP,
+      scope: "PUBLIC_AGREEMENT",
+      model: "ROLLING_24H",
+      cap: "UNLIMITED",
+      dailyServiceCatalogId: "synthetic-service",
+      branchId: RETRO_BRANCH,
+      vehicleCategory: "TRUCK",
+      suspensions: [],
+    }),
+    listCharges: async () => [],
+    maxDailyPeriodSeq: async () => 0,
+    accrueDailyCharge: async (input: { unitAmount: string; tariffId?: string; refDate?: string }) => {
+      writes.push(input);
+      return { created: true };
+    },
+  };
+  // Algoritmo REAL de resolução (resolveTariff); só o catálogo é double determinístico de fronteira.
+  const catalog = {
+    findApplicable: async (_tenantId: string, _serviceId: string, _customerId: string | undefined, ids: ReadonlySet<string>) => {
+      const id = [...ids][0];
+      return id ? ({ id, unitPrice: Number(id.split(":")[1]), currency: "BRL" } as unknown as Tariff) : undefined;
+    },
+  };
+  const scoped = async (query: { branchId: string | null; vehicleCategory: string | null; date: Date }) => {
+    const specific = query.branchId === RETRO_BRANCH && query.vehicleCategory === "TRUCK";
+    const generic = query.branchId === null && query.vehicleCategory === null;
+    if (!specific && !generic) return new Set<string>();
+    const late = query.date.getTime() >= RETRO_LATE_FROM.getTime();
+    return new Set([`tariff:${specific ? (late ? 83 : 43) : (late ? 20 : 10)}`]);
+  };
+  const resolver: TariffResolver = async (input) => {
+    captured.push({ branchId: input.branchId ?? null, vehicleCategory: input.vehicleCategory ?? null, date: input.date.toISOString() });
+    return resolveTariff(catalog as never, scoped as never, input);
+  };
+  const service = new ChargeService(repository as never, resolver);
+  const result = mode === "normal"
+    ? (await service.accrueProcess("synthetic-tenant", "synthetic-process", RETRO_PREVIOUS_ENTERED_AT)).accrued
+    : await service.reconcileDailyAccrual("synthetic-tenant", "synthetic-process", undefined, RETRO_PREVIOUS_ENTERED_AT, RETRO_PREVIOUS_ENTERED_AT);
+  return {
+    result,
+    captured,
+    amounts: writes.map((write) => write.unitAmount),
+    tariffIds: writes.map((write) => write.tariffId),
+    refDates: writes.map((write) => write.refDate),
+  };
+}
+
+test("B-LEG-M01-03 (SEG-7-515-01): controle — o caminho normal resolve filial, categoria e vigência da entrada", async () => {
+  const measured = await measureRetroTariff("normal");
+  assert.equal(measured.result, 3);
+  assert.deepEqual(measured.captured, Array.from({ length: 3 }, () => ({ branchId: RETRO_BRANCH, vehicleCategory: "TRUCK", date: RETRO_ENTERED_AT.toISOString() })));
+  assert.deepEqual(measured.amounts, ["43.00", "43.00", "43.00"]);
+});
+
+test("B-LEG-M01-03 (SEG-7-515-01): retroativo preserva filial", async () => {
+  const measured = await measureRetroTariff("retroactive");
+  assert.equal(measured.result, 3, "três diárias anteriores à entrada antiga");
+  assert.deepEqual(measured.captured.map((call) => call.branchId), [RETRO_BRANCH, RETRO_BRANCH, RETRO_BRANCH], "a filial do processo em toda resolução");
+});
+
+test("B-LEG-M01-03 (SEG-7-515-01): retroativo preserva categoria", async () => {
+  const measured = await measureRetroTariff("retroactive");
+  assert.equal(measured.result, 3, "três diárias anteriores à entrada antiga");
+  assert.deepEqual(measured.captured.map((call) => call.vehicleCategory), ["TRUCK", "TRUCK", "TRUCK"], "a categoria do veículo em toda resolução");
+});
+
+test("B-LEG-M01-03 (SEG-7-515-01): retroativo preserva vigencia", async () => {
+  const measured = await measureRetroTariff("retroactive");
+  assert.equal(measured.result, 3, "três diárias anteriores à entrada antiga");
+  const entry = RETRO_ENTERED_AT.toISOString();
+  assert.deepEqual(measured.captured.map((call) => call.date), [entry, entry, entry], "vigência da entrada corrigida (01/01), nunca a data de cada diária nem a entrada antiga (04/01)");
+  assert.deepEqual(measured.refDates, ["2026-01-01", "2026-01-02", "2026-01-03"], "a identidade por período (refDate) não muda");
+});
+
+// Integração pelo caminho do produto: ImpoundService.update → reconciliação → resolvedor de memória REAL (tabelas
+// publicadas por filial/categoria/vigência). Soma em string, tarifa, refDates, controle normal igual e replay.
+async function seedRetroTariffTable(input: {
+  tenantId: string;
+  name: string;
+  unitPrice: number;
+  branchId?: string;
+  vehicleCategory?: string;
+  validFrom?: Date;
+  validTo?: Date;
+}): Promise<string> {
+  const priceTable = await getMemoryPriceTableRepositoryForTests().create({
+    tenantId: input.tenantId,
+    name: input.name,
+    currency: "BRL",
+    version: 1,
+    status: "published",
+    branchId: input.branchId,
+    vehicleCategory: input.vehicleCategory,
+    validFrom: input.validFrom,
+    validTo: input.validTo,
+  });
+  const tariff = await getMemoryTariffRepositoryForTests().create({
+    tenantId: input.tenantId,
+    priceTableId: priceTable.id,
+    serviceCatalogId: "svc-daily",
+    name: "Diária",
+    unitPrice: input.unitPrice,
+    currency: "BRL",
+    origin: "test",
+    status: "active",
+  });
+  return tariff.id;
+}
+
+async function openRetroProcess(tenantId: string, profileId: string, yardId: string, enteredAt: Date): Promise<string> {
+  const impoundRepo = getMemoryImpoundRepositoryForTests();
+  const process = await impoundRepo.createProcess({
+    tenantId,
+    vehicleUnidentified: true,
+    unidentifiedReason: "Aguardando vistoria",
+    vehicleCategory: "TRUCK",
+    yardId,
+    profileId,
+    originAuthority: "Autoridade de teste",
+    openingEvent: { type: "STATUS_CHANGE", payload: { from: null, to: "IN_REMOVAL", reason: null }, occurredAt: enteredAt, actorId: undefined },
+  });
+  await impoundRepo.applyTransition({
+    tenantId,
+    processId: process.id,
+    expectedFrom: "IN_REMOVAL",
+    to: "RECEPTION",
+    setEnteredAt: true,
+    setFrozenAt: false,
+    event: { type: "STATUS_CHANGE", payload: { from: "IN_REMOVAL", to: "RECEPTION", reason: null }, occurredAt: enteredAt, actorId: undefined },
+  });
+  getMemoryChargeRepositoryForTests().setTimezoneForTests(tenantId, process.id, SP);
+  return process.id;
+}
+
+test("B-LEG-M01-03 (SEG-7-515-01): retroativo cobra tarifa especifica de entrada", async () => {
+  resetImpoundRuntimeForTests();
+  resetChargeRuntimeForTests();
+  const tenantId = randomUUID();
+  const profileId = randomUUID();
+  const branchId = randomUUID();
+  const yardId = randomUUID();
+  getMemoryBranchRepositoryForTests().registerYardForTests(tenantId, yardId, branchId);
+  const chargeRepo = getMemoryChargeRepositoryForTests();
+  chargeRepo.setProfileForTests(tenantId, profileId, { scope: "YARD", model: "ROLLING_24H", cap: "UNLIMITED", dailyServiceCatalogId: "svc-daily" });
+
+  const earlyUntil = new Date(RETRO_LATE_FROM.getTime() - 1);
+  const specificEarly = await seedRetroTariffTable({ tenantId, name: "Específica entrada", unitPrice: 43, branchId, vehicleCategory: "TRUCK", validTo: earlyUntil });
+  const specificLate = await seedRetroTariffTable({ tenantId, name: "Específica nova vigência", unitPrice: 83, branchId, vehicleCategory: "TRUCK", validFrom: RETRO_LATE_FROM });
+  await seedRetroTariffTable({ tenantId, name: "Genérica entrada", unitPrice: 10, validTo: earlyUntil });
+  await seedRetroTariffTable({ tenantId, name: "Genérica nova vigência", unitPrice: 20, validFrom: RETRO_LATE_FROM });
+
+  const chargeService = createChargeServiceWithResolver(createMemoryResolveTariff());
+
+  // Controle: processo que entrou em 01/01 pelo caminho normal cobra a específica da entrada nas três diárias.
+  const controlId = await openRetroProcess(tenantId, profileId, yardId, RETRO_ENTERED_AT);
+  const control = await chargeService.accrueProcess(tenantId, controlId, RETRO_PREVIOUS_ENTERED_AT, undefined);
+  assert.equal(control.errors, 0);
+  assert.equal(control.accrued, 3);
+  const controlLines = await chargeRepo.listCharges({ tenantId, processId: controlId });
+  assert.deepEqual(controlLines.filter((line) => line.kind === "DAILY").map((line) => line.tariffId), [specificEarly, specificEarly, specificEarly], "controle: tarifa específica da entrada");
+
+  // Processo que entrou em 04/01 (tarifa específica da vigência nova) e teve a entrada corrigida para 01/01.
+  const processId = await openRetroProcess(tenantId, profileId, yardId, RETRO_PREVIOUS_ENTERED_AT);
+  const impoundService = createMemoryImpoundService();
+  const requesterId = randomUUID();
+  const requester: ImpoundActorContext = { tenantId, userId: requesterId, roles: ["manager"], permissions: ["impound:read", "impound:update", "impound:correct_entry_date"] };
+  const approver: ImpoundActorContext = { tenantId, userId: randomUUID(), roles: ["manager"], permissions: ["late_entry:grant"] };
+  await impoundService.grantLateEntry(approver, { requester_user_id: requesterId, reason: "Documento recebido após conferência" });
+  await impoundService.update(requester, processId, { entered_at: "2026-01-01", entry_date_reason: "Correção documental" });
+
+  const lines = await chargeRepo.listCharges({ tenantId, processId });
+  const dailies = lines.filter((line) => line.kind === "DAILY").sort((a, b) => String(a.refDate).localeCompare(String(b.refDate)));
+  assert.deepEqual(dailies.map((line) => line.refDate), ["2026-01-01", "2026-01-02", "2026-01-03"], "três diárias anteriores à entrada antiga");
+  assert.deepEqual(dailies.map((line) => line.unitAmount), ["43.00", "43.00", "43.00"], "preço da tarifa específica vigente na entrada corrigida");
+  assert.deepEqual(dailies.map((line) => line.tariffId), [specificEarly, specificEarly, specificEarly], "tarifa específica da entrada, nunca a genérica nem a da vigência nova");
+  assert.ok(!dailies.some((line) => line.tariffId === specificLate), "a vigência nova não reprecifica");
+  let statement = await chargeService.getStatement(chargeActor(tenantId), processId, RETRO_PREVIOUS_ENTERED_AT);
+  assert.equal(statement.total, "129.00", "3 × 43,00 — igual ao controle normal");
+  const controlStatement = await chargeService.getStatement(chargeActor(tenantId), controlId, RETRO_PREVIOUS_ENTERED_AT);
+  assert.equal(controlStatement.total, statement.total, "retroativo e caminho normal cobram o mesmo");
+
+  const replay = await chargeService.reconcileDailyAccrual(tenantId, processId, undefined, RETRO_PREVIOUS_ENTERED_AT, RETRO_PREVIOUS_ENTERED_AT);
+  assert.equal(replay, 0, "replay não cria diária");
+  statement = await chargeService.getStatement(chargeActor(tenantId), processId, RETRO_PREVIOUS_ENTERED_AT);
+  assert.equal(statement.total, "129.00", "replay conserva o total");
+  assert.equal((await chargeRepo.listCharges({ tenantId, processId })).length, lines.length, "replay não acrescenta linhas");
 });

@@ -385,8 +385,10 @@ export class ChargeService {
     return reconciled;
   }
 
-  // A-01 — correção da entrada para MAIS CEDO. As diárias do novo início são acumuladas com a tarifa vigente em
-  // cada ref_date, e a idempotência é a COBERTURA líquida por refDate (não o period_seq histórico).
+  // A-01 — correção da entrada para MAIS CEDO. As diárias do novo início são acumuladas com a MESMA tarifa do motor
+  // normal: filial e categoria do processo e a vigência da entrada vigente (corrigida) — decisão do dono M12, a
+  // vigência nova não reprecifica o veículo no pátio (SEG-7-515-01). Nunca a data de cada diária nem a entrada
+  // antiga. A idempotência é a COBERTURA líquida por refDate (não o period_seq histórico).
   private async accrueEarlierDailies(
     tenantId: string,
     processId: string,
@@ -416,7 +418,10 @@ export class ChargeService {
         tenantId,
         serviceCatalogId: ctx.dailyServiceCatalogId,
         scope: ctx.scope,
-        date: period.refInstant,
+        branchId: ctx.branchId,
+        vehicleCategory: ctx.vehicleCategory,
+        // Vigência da entrada vigente (params.t0 = ctx.enteredAt), como no motor normal.
+        date: params.t0,
       });
       if (!tariff) {
         logger.warn({ tenantId, processId, periodSeq: period.periodSeq, refDate: period.refDate, reason: "no_tariff_for_ref_date" }, "charging.reconcile-earlier-daily: fail-closed (sem tarifa vigente na data)");
