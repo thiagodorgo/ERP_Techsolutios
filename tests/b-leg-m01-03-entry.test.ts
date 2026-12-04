@@ -203,7 +203,7 @@ test("B-LEG-M01-03: PATCH permanece sob impound:update (papel somente leitura re
 test("B-LEG-M01-03 (A5): busca por chassi e RENAVAM formatados acha pela chave canônica", async () => {
   const service = setup();
   const a = actor();
-  await service.create(a, { profile_id: randomUUID(), origin_authority: "Órgão A", vehicle_chassis: "9bw zz z37 4vt 004251", vehicle_renavam: "001.234.567-89" });
+  await service.create(a, { ...MINIMUM_ENTRY, profile_id: randomUUID(), origin_authority: "Órgão A", vehicle_chassis: "9bw zz z37 4vt 004251", vehicle_renavam: "001.234.567-89" });
   assert.equal((await service.list(a, { search: "9bw zz z37 4vt 004251" })).total, 1);
   assert.equal((await service.list(a, { search: "001.234.567-89" })).total, 1);
   assert.equal((await service.list(a, { search: "9BWZZZ374VT004251" })).total, 1);
