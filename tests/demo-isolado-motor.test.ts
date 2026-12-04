@@ -1126,7 +1126,7 @@ test("SC6 o motor nunca liga pelo cadastro (fonte)", () => {
   assert.equal(/trackingConsent\s*:/.test(texto), false, "trackingConsent como chave de corpo");
   assert.equal(texto.includes("location-consent/revoke"), false, "revoke no motor");
   assert.equal(texto.split("const corpoPerfil = { user_id: tecnicaId };").length - 1, 1, "a ancora A1");
-  assert.equal(texto.split('const TEXTO_DO_CONSENTIMENTO = "2026-11.b-san3-17.v1";').length - 1, 1, "a ancora A8");
+  assert.equal(texto.split('const TEXTO_DO_CONSENTIMENTO = "2026-12.b-loc-gate.v1";').length - 1, 1, "a ancora A8");
 });
 
 test("SC7 verificador morde sem consentimento", async () => {
