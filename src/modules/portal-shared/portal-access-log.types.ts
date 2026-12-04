@@ -32,6 +32,11 @@ export const PORTAL_ACTIONS = [
   "CUSTODY_DOCUMENT_UPLOADED",
   "CUSTODY_DOCUMENT_LISTED",
   "CUSTODY_DOCUMENT_DOWNLOADED",
+  // B-LEG-M02-08 (aditivo): fotos de reparo da reapresentação pela autoridade (listar, enviar, baixar). A migração
+  // 20261204100000 alarga o CHECK de action. MESMA allowlist: nunca attachmentId/opaqueRef/storage key no log.
+  "REPAIR_PHOTO_LISTED",
+  "REPAIR_PHOTO_UPLOADED",
+  "REPAIR_PHOTO_DOWNLOADED",
 ] as const;
 export type PortalAction = (typeof PORTAL_ACTIONS)[number];
 
@@ -58,6 +63,9 @@ export const PORTAL_OUTCOMES = [
   "LOCKED",
   "APPROVED",
   "REJECTED",
+  // B-LEG-M02-08 (aditivo, só app): CONFLICT = envio de foto de reparo para reapresentação já encerrada (409). Sem
+  // CHECK de banco para outcome; sempre com process_id NULL (o CHECK process_found não o aceita).
+  "CONFLICT",
 ] as const;
 export type PortalOutcome = (typeof PORTAL_OUTCOMES)[number];
 

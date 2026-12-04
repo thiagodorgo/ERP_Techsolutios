@@ -5,10 +5,13 @@ import { ApiError } from "../../../../services/api/client";
 import { CHANNEL_OPTIONS, issueTimestamp, todayBusinessDay } from "../notifications.adapter";
 import { issueNotification, waiveNotification } from "../notifications.service";
 import type { NotificationChannel, NotificationsApiContext } from "../notifications.types";
+import { NotificacaoProprietarioPrint } from "./NotificacaoProprietarioDocument";
 
 // B-LEG-M01-08 — registrar a emissão ou a dispensa de uma notificação DEVIDA (impound:notify; o backend recusa quem não
 // tem). O destinatário é só um rótulo curto (o backend corta em 120 caracteres): endereço e documento do proprietário
 // não entram aqui. A dispensa exige o fundamento escrito.
+// B-LEG-M12-11b (emenda E-M12-11b-A2-A3, item 2') — "Imprimir notificação" abre o documento no modelo do sistema
+// antigo, com a marca e os dados da filial do pátio; o rótulo do destinatário digitado entra na coluna "Proprietário".
 
 type Mode = "issue" | "waive" | null;
 
@@ -28,33 +31,37 @@ export function NotificationActions({
   context,
   processId,
   notificationId,
+  preferredChannel,
   onDone,
 }: {
   readonly context: NotificationsApiContext;
   readonly processId: string;
   readonly notificationId: string;
+  readonly preferredChannel?: NotificationChannel | null;
   readonly onDone: () => void;
 }) {
   const today = todayBusinessDay();
   const [mode, setMode] = useState<Mode>(null);
-  const [channel, setChannel] = useState<NotificationChannel>("POSTAL");
+  const [channel, setChannel] = useState<NotificationChannel>(preferredChannel ?? "POSTAL");
   const [issuedOn, setIssuedOn] = useState(today);
   const [recipient, setRecipient] = useState("");
   const [reason, setReason] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [printOpen, setPrintOpen] = useState(false);
 
   const submit = async () => {
     setBusy(true);
     setError(null);
     try {
       if (mode === "issue") {
-        await issueNotification(context, processId, notificationId, {
+        const issueBody = {
           channel,
           recipientRef: recipient.trim() || undefined,
           // Hora real do ato (a data escolhida fica; a hora não é fabricada — nunca grava instante futuro).
           issuedAt: issueTimestamp(issuedOn),
-        });
+        };
+        await issueNotification(context, processId, notificationId, issueBody);
       } else if (mode === "waive") {
         await waiveNotification(context, processId, notificationId, reason.trim());
       }
@@ -78,25 +85,31 @@ export function NotificationActions({
         <button type="button" className={mode === "waive" ? "pat-btn pat-btn--engaged" : "pat-btn"} aria-expanded={mode === "waive"} onClick={() => setMode(mode === "waive" ? null : "waive")}>
           Dispensar
         </button>
+        <button type="button" className="pat-btn" aria-haspopup="dialog" onClick={() => setPrintOpen(true)}>
+          Imprimir notificação
+        </button>
       </div>
       {mode === "issue" ? (
-        <div className="pat-ab-detail-grid">
-          <Select label="Canal" value={channel} onChange={(event) => setChannel(event.target.value as NotificationChannel)}>
-            {CHANNEL_OPTIONS.map((option) => (
-              <option key={option.value} value={option.value}>
-                {option.label}
-              </option>
-            ))}
-          </Select>
-          <Input label="Data da emissão" type="date" value={issuedOn} max={today} onChange={(event) => setIssuedOn(event.target.value)} required />
-          <Input
-            label="Destinatário (rótulo curto)"
-            helper="Sem endereço nem documento."
-            value={recipient}
-            maxLength={RECIPIENT_MAX}
-            onChange={(event) => setRecipient(event.target.value)}
-          />
-        </div>
+        <>
+          <p className="pat-ab-detail-note">O canal mais usado nesta organização já vem selecionado e a data é a de hoje.</p>
+          <div className="pat-ab-detail-grid">
+            <Select label="Canal" value={channel} onChange={(event) => setChannel(event.target.value as NotificationChannel)}>
+              {CHANNEL_OPTIONS.map((option) => (
+                <option key={option.value} value={option.value}>
+                  {option.label}
+                </option>
+              ))}
+            </Select>
+            <Input label="Data da emissão" type="date" value={issuedOn} max={today} onChange={(event) => setIssuedOn(event.target.value)} required />
+            <Input
+              label="Destinatário (rótulo curto)"
+              helper="Sem endereço nem documento."
+              value={recipient}
+              maxLength={RECIPIENT_MAX}
+              onChange={(event) => setRecipient(event.target.value)}
+            />
+          </div>
+        </>
       ) : null}
       {mode === "waive" ? (
         <label className="ui-field">
@@ -118,6 +131,9 @@ export function NotificationActions({
         <Alert title="Não registrado" tone="danger">
           {error}
         </Alert>
+      ) : null}
+      {printOpen ? (
+        <NotificacaoProprietarioPrint context={context} processId={processId} recipientLabel={recipient} onClose={() => setPrintOpen(false)} />
       ) : null}
     </div>
   );

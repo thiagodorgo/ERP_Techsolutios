@@ -118,6 +118,33 @@ if (!connectionString) {
 
   // ------------------------------------------------------------------ semeadura e observação (admin, SQL cru)
   const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+
+  // B-LEG-M12-03V — rendezvous do gancho `beforeUnitCommit`: a unidade SINALIZA que segura os locks
+  // (sessão + item) dentro da transação e espera liberação EXPLÍCITA. Substitui a janela de relógio
+  // sleep(1500)/sleep(300), que sob carga do runner perdia a janela e estourava o
+  // waitForOwnBlockedStatement (vermelho medido no push 47169037418 do #708 e reproduzido local).
+  function unitRendezvous(itemId: string) {
+    let markHolding!: () => void;
+    const holdsLock = new Promise<void>((resolve) => {
+      markHolding = resolve;
+    });
+    let releaseHook!: () => void;
+    const mayCommit = new Promise<void>((resolve) => {
+      releaseHook = resolve;
+    });
+    let holding = false;
+    return {
+      holdsLock,
+      release: () => releaseHook(),
+      beforeUnitCommit: async ({ itemId: unit }: { itemId: string }) => {
+        if (unit !== itemId) return;
+        if (holding) throw new Error("unitRendezvous: a unidade travada chamou o gancho duas vezes");
+        holding = true;
+        markHolding();
+        await mayCommit;
+      },
+    };
+  }
   const actorOf = (tenantId: string) => ({ tenantId, userId: randomUUID(), roles: [], permissions: [] }) as any;
 
   async function newTenant(h: Harness, tag: string): Promise<string> {
@@ -722,13 +749,17 @@ if (!connectionString) {
         { item: x, system: 99, counted: 98 },
         { item: y, system: 50, counted: 49 },
       ]);
-      const a = captureSettled(
-        h.cycleA.close(actorOf(t), session.id, { beforeUnitCommit: async ({ itemId }: { itemId: string }) => (itemId === x ? sleep(1500) : undefined) } as any),
-      );
-      await sleep(300);
+      const hook = unitRendezvous(x);
+      const a = captureSettled(h.cycleA.close(actorOf(t), session.id, { beforeUnitCommit: hook.beforeUnitCommit } as any));
+      await hook.holdsLock; // sinal explícito: a unidade segura sessão+X dentro da tx
       const b = captureSettled(h.inventoryB.recalculateAbc(actorOf(t)));
-      await waitForOwnBlockedStatement(h.admin as any, { applicationName: appB, fragment: "inventory_items", label: "B8(ii) abc" });
-      const blocked = await blockedQueries(h, appB);
+      let blocked: string[] = [];
+      try {
+        await waitForOwnBlockedStatement(h.admin as any, { applicationName: appB, fragment: "inventory_items", label: "B8(ii) abc" });
+        blocked = await blockedQueries(h, appB);
+      } finally {
+        hook.release(); // liberação só DEPOIS da observação (e sempre, mesmo se a barreira falhar)
+      }
       const [ra, rb] = await Promise.all([a, b]);
       assertNoDeadlockOrTimeout([ra, rb], "B8(ii) abc");
       assert.deepEqual([describe(ra), describe(rb)], ["ok", "ok"]);
@@ -743,12 +774,16 @@ if (!connectionString) {
         { item: x, system: 100, counted: 99 },
         { item: y, system: 100, counted: 99 },
       ]);
-      const a = captureSettled(
-        h.cycleA.close(actorOf(t), session.id, { beforeUnitCommit: async ({ itemId }: { itemId: string }) => (itemId === x ? sleep(1500) : undefined) } as any),
-      );
-      await sleep(300);
+      const hook = unitRendezvous(x);
+      const a = captureSettled(h.cycleA.close(actorOf(t), session.id, { beforeUnitCommit: hook.beforeUnitCommit } as any));
+      await hook.holdsLock; // o open corre com a unidade SEGURANDO a trava, sem janela de relógio
       const startedB = Date.now();
-      const rb = await captureSettled(h.cycleB.open(actorOf(t), {}));
+      let rb: SettledOutcome<unknown>;
+      try {
+        rb = await captureSettled(h.cycleB.open(actorOf(t), {}));
+      } finally {
+        hook.release();
+      }
       const elapsedB = Date.now() - startedB;
       const ra = await a;
       assertNoDeadlockOrTimeout([ra, rb], "B8(ii) open");
@@ -1053,13 +1088,18 @@ if (!connectionString) {
       { item: x!, system: 10, counted: 7 },
       { item: y!, system: 10, counted: 7 },
     ]);
-    const a = captureSettled(
-      h.cycleA.close(actorOf(t), session.id, { beforeUnitCommit: async ({ itemId }: { itemId: string }) => (itemId === x ? sleep(1500) : undefined) } as any),
-    );
-    await sleep(300);
+    // B-LEG-M12-03V — mesmo rendezvous do B8(ii): padrão idêntico de janela de relógio no MESMO arquivo.
+    const hook = unitRendezvous(x!);
+    const a = captureSettled(h.cycleA.close(actorOf(t), session.id, { beforeUnitCommit: hook.beforeUnitCommit } as any));
+    await hook.holdsLock;
     const b = captureSettled(h.cycleB.recordEntry(actorOf(t), session.id, session.entries[1]!, { counted_quantity: 5 }));
-    await waitForOwnBlockedStatement(h.admin as any, { applicationName: appB, fragment: "cycle_counts", label: "B16" });
-    const blocked = await blockedQueries(h, appB);
+    let blocked: string[] = [];
+    try {
+      await waitForOwnBlockedStatement(h.admin as any, { applicationName: appB, fragment: "cycle_counts", label: "B16" });
+      blocked = await blockedQueries(h, appB);
+    } finally {
+      hook.release();
+    }
     const [ra, rb] = await Promise.all([a, b]);
     assertNoDeadlockOrTimeout([ra, rb], "B16");
     assert.equal(describe(rb), "ok", "a entrada ainda não carimbada aceita a recontagem");
