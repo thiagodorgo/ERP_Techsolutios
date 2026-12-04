@@ -1,98 +1,235 @@
-import { AlertTriangle, Ban, CheckCircle2, Pencil, Plus, RotateCcw, ScrollText, Search, ShieldCheck, UserCheck, Users, UserX } from "lucide-react";
-import { useMemo, useState } from "react";
+import { AlertTriangle, Ban, CheckCircle2, ChevronDown, ChevronUp, Monitor, Pencil, Plus, RotateCcw, ScrollText, Search } from "lucide-react";
+import { Fragment, type ReactNode, useMemo, useState } from "react";
 import { Link } from "react-router-dom";
 
 import { DENSE_LIST_FETCH_LIMIT } from "../../../components/dense-list";
-import { InitialsAvatar, KpiStatCard, PageHeader, StatusPill, TablePager } from "../../../components/patterns";
+import { InitialsAvatar, PageHeader, StatusPill, TablePager } from "../../../components/patterns";
 import { Button, Modal } from "../../../components/ui";
 import { useAutoRefresh } from "../../../hooks/useAutoRefresh";
 import { useAuth } from "../../../providers/AuthProvider";
 import { usePermissions } from "../../../providers/PermissionProvider";
 import { useTenantContext } from "../../../providers/TenantProvider";
+import { useScreenAppearance } from "../../appearance/useScreenAppearance";
+import { StaleDataBanner } from "../../work-orders/components/StaleDataBanner";
+import { useAccessHistory } from "../../sessions/useAccessHistory";
+import { useSessions } from "../../sessions/useSessions";
 import { AccessGrantDialog } from "../components/AccessGrantDialog";
 import { TemporaryPasswordDialog } from "../components/TemporaryPasswordDialog";
 import { UserFormModal } from "../components/UserFormModal";
-import { filterUsers, formatUserDate, getUserStatusLabel, interpretUserSubmitError, roleLabel } from "../users.adapter";
+import {
+  type ActiveFilterChip,
+  type MatrixState,
+  UsersAnalyticsB,
+  UsersCompositionA,
+  UsersFilterChips,
+  UsersHealthC,
+  UsersKpisA,
+  UsersKpisB,
+  UsersKpiSkeleton,
+  UsersMatrixC,
+} from "../components/UsersAccessPanels";
+import { getUserStatusLabel, interpretUserSubmitError, userRoleLabel } from "../users.adapter";
+import {
+  attentionSignals,
+  buildRoleModuleMatrix,
+  buildUsersAccessModel,
+  explainUserAccess,
+  formatLastAccess,
+  formatSpDateTime,
+  joinUserAccess,
+  matchesUserSearch,
+  PROFILE_ORDER,
+  profileTone,
+  RECENCY_META,
+  RECENCY_ORDER,
+  type Recency,
+  relativeDays,
+  relativeMinutes,
+  resolveUserFilter,
+  type RoleModuleMatrix,
+  type UserAccessRow,
+} from "../users.appearance";
 import { updateUser } from "../users.service";
-import type { User, UsersFilters, UsersStatusFilter, UserStatus } from "../users.types";
+import type { RoleDefinition, User, UsersFilters, UserStatus } from "../users.types";
+import { useRoleDefinitions } from "../useRoleDefinitions";
 import { useUsers } from "../useUsers";
 
-// "Usuários" — PR-C TELAS PADRONIZADAS. Reproduz o bloco `sc_users` do protótipo
-// "ERP Web - Telas Padronizadas.dc.html" com os DADOS REAIS de /api/v1/users (useUsers + adapter).
-// Nenhum número é fabricado (D-007). Degradações honestas documentadas inline:
-//  · "ÚLTIMO ACESSO" do design não existe no contrato (o DTO só traz createdAt) → a coluna é
-//    "CRIADO EM" (data real + relativo derivado). Pendência: last_login no DTO (P-USERS-LAST-ACCESS).
-//  · "Convites pendentes" do design: o enum REAL é active|inactive (invited é só tolerância
-//    defensiva) → o 3º KPI é "Inativos" (derivável); convites reais aparecem no hint se surgirem.
-//  · "Ativos: acessaram nos últimos 30 dias" do design não é derivável → critério real é a
-//    SITUAÇÃO ativa, com hint honesto.
-//  · Os 3 primeiros KPIs são também o filtro REAL de situação (capacidade das antigas tabs
-//    Todos/Ativos/Inativos preservada); o seletor de perfil filtra pelos papéis reais da janela.
+// "Usuários" — B-LEG-M11-06: as três aparências aprovadas (`screen-refs/usuarios-3opcoes.reference.html`) sobre a lista
+// padronizada (linha de 1 altura, sem botão; o clique abre o detalhe embaixo, um por vez). Fontes REAIS, nada fabricado
+// (D-007): /users; o último acesso de /sessions/access-history (audit.read) e as sessões de /sessions (sessions:read),
+// juntados pelo e-mail; a definição dos perfis de /roles (roles.manage). Sem a permissão de uma fonte, o que depende
+// dela sai "—" com o motivo. Fica fora o que a referência marca "falta no backend": entradas por dia e por hora,
+// tentativas recusadas, duas etapas, convites e a pontuação de 0 a 100 (pesos sem aprovação do dono).
 
 const STABLE_FILTERS: UsersFilters = { search: "", isActive: "all", limit: DENSE_LIST_FETCH_LIMIT };
 
-// Tons do design (sc_users, mapa US): pill de situação com dot.
 const STATUS_TONE: Record<UserStatus, { bg: string; fg: string; dot: string }> = {
   active: { bg: "#DCFCE7", fg: "#15803D", dot: "#22C55E" },
   invited: { bg: "#FEF3C7", fg: "#B45309", dot: "#F59E0B" },
   inactive: { bg: "#F1F5F9", fg: "#64748B", dot: "#94A3B8" },
 };
 
-// Tons do design (mapa RC) por CHAVE real de papel; papéis fora do design usam a família
-// semântica mais próxima (finance → verde; field_dispatcher → família de campo) e o
-// desconhecido cai no neutro (mesmo fallback do protótipo).
-const ROLE_TONE: Record<string, { bg: string; fg: string }> = {
-  tenant_admin: { bg: "#F3E8FF", fg: "#7E22CE" },
-  super_admin: { bg: "#F3E8FF", fg: "#7E22CE" },
-  platform_admin: { bg: "#F3E8FF", fg: "#7E22CE" },
-  manager: { bg: "#EFF6FF", fg: "#2563EB" },
-  operator: { bg: "#F0F9FF", fg: "#0369A1" },
-  technician: { bg: "#F0F9FF", fg: "#0369A1" },
-  field_technician: { bg: "#F0FDF4", fg: "#15803D" },
-  field_dispatcher: { bg: "#F0FDF4", fg: "#15803D" },
-  inventory: { bg: "#FFFBEB", fg: "#B45309" },
-  support: { bg: "#EFF6FF", fg: "#2563EB" },
-  finance: { bg: "#F0FDF4", fg: "#15803D" },
-  auditor: { bg: "#F1F5F9", fg: "#475569" },
-  viewer: { bg: "#F1F5F9", fg: "#475569" },
+const HEADER: Record<"A" | "B" | "C", { kicker: string; subtitle: string }> = {
+  A: { kicker: "ADMINISTRAÇÃO", subtitle: "Quem acessa a organização, com qual perfil e desde quando — com trilha de auditoria." },
+  B: { kicker: "ADMINISTRAÇÃO · VISÃO ANALÍTICA", subtitle: "Quem entra, quando entra e onde o acesso pede revisão — com a lista logo abaixo." },
+  C: { kicker: "ADMINISTRAÇÃO · SAÚDE DO ACESSO", subtitle: "Quem tem acesso a quê e quem não usa mais — para revisar o acesso antes que vire risco." },
 };
-const ROLE_TONE_FALLBACK = { bg: "#F1F5F9", fg: "#475569" };
 
-// Papéis com acesso total (selo roxo do design) — chaves administrativas reais (RBAC_MATRIX).
-const ADMIN_ROLES = new Set(["tenant_admin", "super_admin", "platform_admin"]);
+const GROUPS_C: Record<Recency, { label: string; fg: string; bg: string; note: string }> = {
+  hoje: { label: "Entraram hoje", fg: "#15803D", bg: "#DCFCE7", note: "em uso agora" },
+  "7d": { label: "Entraram nos últimos 7 dias", fg: "#1D4ED8", bg: "#DBEAFE", note: "uso regular" },
+  "30d": { label: "Último acesso entre 8 e 30 dias", fg: "#B45309", bg: "#FEF3C7", note: "uso esporádico" },
+  dormente: { label: "Sem acesso há mais de 30 dias", fg: "#B91C1C", bg: "#FEE2E2", note: "revisar: o acesso ainda é necessário?" },
+  nunca: { label: "Nunca acessaram", fg: "#7E22CE", bg: "#F3E8FF", note: "cobrar o primeiro acesso" },
+  inativo: { label: "Inativos", fg: "#475569", bg: "#F1F5F9", note: "sem acesso até serem reativados" },
+  desconhecido: { label: "Ativos", fg: "#475569", bg: "#F1F5F9", note: "último acesso indisponível para o seu perfil" },
+};
 
-const DAY_MS = 86_400_000;
-
-/** Relativo REAL derivado de createdAt ("hoje", "há 3 dias", "há 2 meses") — nunca fabricado. */
-function relativeSince(iso: string, now: Date): string | null {
-  const date = new Date(iso);
-  if (Number.isNaN(date.getTime())) return null;
-  const days = Math.floor((now.getTime() - date.getTime()) / DAY_MS);
-  if (days < 0) return null;
-  if (days === 0) return "hoje";
-  if (days === 1) return "há 1 dia";
-  if (days < 30) return `há ${days} dias`;
-  const months = Math.floor(days / 30);
-  if (months < 12) return months === 1 ? "há 1 mês" : `há ${months} meses`;
-  const years = Math.floor(days / 365);
-  return years <= 1 ? "há 1 ano" : `há ${years} anos`;
+function ProfileCell({ row }: { readonly row: UserAccessRow }) {
+  const roles = row.user.roles;
+  if (roles.length === 0) return <span className="pat-cell-sub">Sem perfil</span>;
+  const tone = profileTone(roles[0]);
+  return (
+    <span className="users-profile-cell">
+      <span className="pat-role-chip" style={{ background: tone.bg, color: tone.fg }}>
+        {userRoleLabel(roles[0])}
+      </span>
+      {roles.length > 1 ? (
+        <span className="users-more" title={roles.slice(1).map(userRoleLabel).join(", ")}>
+          +{roles.length - 1}
+        </span>
+      ) : null}
+      {row.isAdmin ? <span className="pat-admin-badge">acesso total</span> : null}
+    </span>
+  );
 }
 
-function isAdminUser(user: User): boolean {
-  return user.roles.some((role) => ADMIN_ROLES.has(role.trim().toLowerCase()));
+function LastAccessCell({ row, now }: { readonly row: UserAccessRow; readonly now: Date }) {
+  if (row.lastAccessAt) {
+    const text = formatLastAccess(row.lastAccessAt, now);
+    const color = row.recency === "inativo" ? RECENCY_META.inativo.color : RECENCY_META[row.recency].color;
+    return (
+      <span className="users-last" title={`${text.full} · ${text.sub}`}>
+        <i style={{ background: color }} aria-hidden="true" />
+        <b>{text.main}</b>
+        <small>{text.sub}</small>
+      </span>
+    );
+  }
+  if (row.recency === "nunca") {
+    return (
+      <span className="users-last">
+        <i style={{ background: RECENCY_META.nunca.color }} aria-hidden="true" />
+        <b style={{ color: "#7E22CE" }}>Nunca acessou</b>
+      </span>
+    );
+  }
+  return (
+    <span className="users-last users-last--unknown" title="Último acesso indisponível">
+      —
+    </span>
+  );
+}
+
+function SessionsList({ row, now }: { readonly row: UserAccessRow; readonly now: Date }) {
+  if (row.sessions === null) return <span className="pat-ab-detail-note">Seu perfil não vê as sessões.</span>;
+  if (row.sessions.length === 0) return <span className="pat-ab-detail-note">Nenhuma sessão aberta.</span>;
+  return (
+    <span className="users-sessions">
+      {row.sessions.map((session) => {
+        const login = new Date(session.loginAt);
+        const activity = new Date(session.lastActivityAt);
+        return (
+          <span key={session.id} className="users-sessions__item">
+            <Monitor size={13} aria-hidden="true" />
+            <span>{session.deviceLabel}</span>
+            <small>
+              {Number.isNaN(login.getTime()) ? "" : `entrou ${formatLastAccess(login, now).main.toLowerCase()}`}
+              {Number.isNaN(activity.getTime()) ? "" : ` · ativa ${relativeMinutes(activity, now)}`}
+            </small>
+          </span>
+        );
+      })}
+    </span>
+  );
+}
+
+function DetailField({ label, children }: { readonly label: string; readonly children: ReactNode }) {
+  return (
+    <div className="pat-ab-detail-field">
+      <span className="pat-ab-detail-label">{label}:</span> <span className="pat-ab-detail-val">{children}</span>
+    </div>
+  );
+}
+
+// B-LEG-M11-06 (VOLTA A1) — a ficha explica o acesso pela definição REAL de cada perfil (GET /roles), sem recortar aos
+// nove perfis do formulário. O que não veio do servidor sai "indisponível", nunca "sem acesso"; perfil de plataforma é
+// explicado à parte. É explicação: quem autoriza cada operação continua sendo o servidor.
+function PermitsColumn({
+  user,
+  matrix,
+  definitions,
+  state,
+}: {
+  readonly user: User;
+  readonly matrix: RoleModuleMatrix | null;
+  readonly definitions: readonly RoleDefinition[];
+  readonly state: MatrixState;
+}) {
+  if (!matrix) {
+    const note =
+      state === "loading" ? "Carregando a definição dos perfis…" : state === "error" ? "Definição dos perfis indisponível no momento." : "Seu perfil não vê a definição dos perfis.";
+    return <span className="pat-ab-detail-note">{note}</span>;
+  }
+  const access = explainUserAccess(user, matrix, definitions);
+  const hasKnown = access.knownRoles > 0;
+  return (
+    <>
+      {access.platformRoles.length ? (
+        <DetailField label="Plataforma">
+          {`${access.platformRoles.map(userRoleLabel).join(", ")} — o acesso vem da plataforma, fora da definição dos perfis da organização`}
+        </DetailField>
+      ) : null}
+      {hasKnown ? (
+        <>
+          <DetailField label="Altera">{access.changes.length ? access.changes.join(", ") : "—"}</DetailField>
+          <DetailField label="Só consulta">{access.reads.length ? access.reads.join(", ") : "—"}</DetailField>
+          {access.otherPermissions > 0 ? (
+            <DetailField label="Outras permissões">{`${access.otherPermissions} fora dos módulos acima (painel, relatórios, telas)`}</DetailField>
+          ) : null}
+        </>
+      ) : null}
+      {access.unknownRoles.length ? (
+        <span className="pat-ab-detail-note" data-acesso="incompleto">
+          {`${hasKnown ? "Resumo incompleto" : "Acesso indisponível"}: a definição de ${access.unknownRoles.map(userRoleLabel).join(", ")} não veio do servidor.`}
+        </span>
+      ) : null}
+      {!hasKnown && !access.unknownRoles.length && !access.platformRoles.length ? <span className="pat-ab-detail-note">Sem perfil de acesso.</span> : null}
+    </>
+  );
 }
 
 export function UsersPage() {
   const { session } = useAuth();
   const { activeContext } = useTenantContext();
   const { can } = usePermissions();
-  const { items, pagination, loading, error, refresh } = useUsers(STABLE_FILTERS);
+  const { items, pagination, loading, error, forbidden, stale, lastUpdatedAt, refresh } = useUsers(STABLE_FILTERS);
+  const { appearance } = useScreenAppearance("usuarios");
   // WS-UI-REFRESH — o sistema recarrega sozinho em segundo plano (sem botão "Atualizar").
   useAutoRefresh(refresh, { enabled: Boolean(activeContext) });
 
+  const canManage = can("users.manage");
+  const canSeeAudit = can("audit.read") || can("audit:read");
+  const canSeeSessions = can("sessions:read");
+  const canSeeRoles = can("roles.manage");
+  const accessQuery = useAccessHistory({ enabled: canSeeAudit });
+  const sessionsQuery = useSessions({ enabled: canSeeSessions });
+  const rolesQuery = useRoleDefinitions(canSeeRoles);
+
   const [search, setSearch] = useState("");
-  const [status, setStatus] = useState<UsersStatusFilter>("all");
   const [roleFilter, setRoleFilter] = useState("all");
+  const [alvo, setAlvo] = useState<string | null>(null);
+  const [expandedId, setExpandedId] = useState<string | null>(null);
   const [page, setPage] = useState(0);
   const [pageSize, setPageSize] = useState(20);
 
@@ -106,10 +243,6 @@ export function UsersPage() {
   // B-APP-ORG-2S (S3) — "Dar acesso a este login neste pátio", aberto pela recusa `email_in_group` da criação.
   const [grantDraft, setGrantDraft] = useState<{ readonly email: string; readonly name: string } | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
-
-  const canManage = can("users.manage");
-  // Trilha de auditoria visível para quem enxerga auditoria (auditor/tenant_admin/manager/support).
-  const canSeeAudit = can("audit.read") || can("audit:read");
 
   const context = useMemo(
     () => ({
@@ -156,66 +289,331 @@ export function UsersPage() {
     }
   }
 
-  // KPIs 100% derivados da janela REAL carregada (D-007 — nada fabricado).
-  const stats = useMemo(() => {
-    let ativos = 0;
-    let inativos = 0;
-    let convidados = 0;
-    let admins = 0;
-    let novosNoMes = 0;
-    const cutoff = Date.now() - 30 * DAY_MS;
-    for (const user of items) {
-      if (user.status === "active") ativos += 1;
-      else if (user.status === "invited") convidados += 1;
-      else inativos += 1;
-      if (isAdminUser(user)) admins += 1;
-      const created = new Date(user.createdAt).getTime();
-      if (Number.isFinite(created) && created >= cutoff) novosNoMes += 1;
-    }
-    return { total: items.length, ativos, inativos, convidados, admins, novosNoMes };
-  }, [items]);
+  // Uma fonte só conta depois de carregada da API: carregando, sem permissão, demonstração ou falha → `null`.
+  const accessData = accessQuery.data;
+  const sessionsData = sessionsQuery.data;
+  const sources = useMemo(
+    () => ({
+      accesses: canSeeAudit && !accessQuery.loading && accessData.source === "api" ? accessData.accesses : null,
+      sessions: canSeeSessions && !sessionsQuery.loading && sessionsData.source === "api" ? sessionsData.sessions : null,
+    }),
+    [accessData, accessQuery.loading, canSeeAudit, canSeeSessions, sessionsData, sessionsQuery.loading],
+  );
+  const accessNote = !canSeeAudit
+    ? "seu perfil não vê o histórico de acessos"
+    : accessQuery.loading
+      ? "carregando os acessos…"
+      : "histórico de acessos indisponível";
+  const sessionsNote = !canSeeSessions ? "seu perfil não vê as sessões" : sessionsQuery.loading ? "carregando as sessões…" : "sessões indisponíveis";
 
-  // Opções REAIS do seletor de perfil: só papéis presentes na janela carregada (nunca inventadas).
+  const now = useMemo(() => new Date(), [items, sources]);
+  const rows = useMemo(() => joinUserAccess(items, sources, now), [items, sources, now]);
+  const model = useMemo(() => buildUsersAccessModel(rows, sources, now), [rows, sources, now]);
+  const rolesData = rolesQuery.data;
+  const matrix = useMemo(() => (canSeeRoles && rolesData.source === "api" ? buildRoleModuleMatrix(rolesData.roles) : null), [canSeeRoles, rolesData]);
+  const matrixState: MatrixState = !canSeeRoles || rolesData.source === "forbidden" ? "forbidden" : rolesQuery.loading ? "loading" : rolesData.source === "api" || rolesData.source === "mock" ? "ok" : "error";
+
+  // Opções REAIS do seletor de perfil: só perfis presentes na lista carregada (nunca inventadas).
   const roleOptions = useMemo(() => {
     const keys = new Set<string>();
     for (const user of items) for (const role of user.roles) keys.add(role);
     return [...keys]
-      .map((value) => ({ value, label: roleLabel(value) }))
-      .sort((a, b) => a.label.localeCompare(b.label, "pt-BR"));
+      .sort((a, b) => {
+        const ia = PROFILE_ORDER.indexOf(a);
+        const ib = PROFILE_ORDER.indexOf(b);
+        return (ia < 0 ? 99 : ia) - (ib < 0 ? 99 : ib) || userRoleLabel(a).localeCompare(userRoleLabel(b), "pt-BR");
+      })
+      .map((value) => ({ value, label: userRoleLabel(value) }));
   }, [items]);
 
-  const now = new Date();
+  const activeFilter = useMemo(() => resolveUserFilter(alvo, now, matrix ?? undefined), [alvo, now, matrix]);
   const filtered = useMemo(() => {
-    const base = filterUsers(items, { search, isActive: status });
-    return roleFilter === "all" ? base : base.filter((user) => user.roles.includes(roleFilter));
-  }, [items, search, status, roleFilter]);
+    return rows
+      .filter((row) => (activeFilter ? activeFilter.test(row) : true))
+      .filter((row) => roleFilter === "all" || row.user.roles.includes(roleFilter))
+      .filter((row) => matchesUserSearch(row, search))
+      .sort((a, b) => a.user.name.localeCompare(b.user.name, "pt-BR"));
+  }, [activeFilter, roleFilter, rows, search]);
 
-  // Paginação client-side (TablePager padronizado); página "clampada" quando o filtro encolhe.
+  const toggleAlvo = (key: string | null) => {
+    setAlvo((current) => (key === null || current === key ? null : key));
+    setPage(0);
+  };
+
+  const chips: ActiveFilterChip[] = [];
+  if (activeFilter) chips.push({ id: "alvo", label: activeFilter.label, onClear: () => toggleAlvo(null) });
+  if (roleFilter !== "all") chips.push({ id: "perfil", label: `Perfil: ${userRoleLabel(roleFilter)}`, onClear: () => { setRoleFilter("all"); setPage(0); } });
+  if (search.trim()) chips.push({ id: "busca", label: `Busca: “${search.trim()}”`, onClear: () => { setSearch(""); setPage(0); } });
+  const hasFilters = chips.length > 0;
+
+  // Paginação client-side (TablePager padronizado) nas aparências A e B; a C agrupa pelo último acesso.
   const total = filtered.length;
   const maxPage = Math.max(0, Math.ceil(total / pageSize) - 1);
   const effectivePage = Math.min(page, maxPage);
   const start = effectivePage * pageSize;
   const end = Math.min(start + pageSize, total);
-  const pageItems = filtered.slice(start, end);
+  const pageRows = appearance === "C" ? filtered : filtered.slice(start, end);
 
   // Janela parcial (o hook carrega os primeiros N do servidor) — declarada no pager e no hint do KPI.
   const windowPartial = pagination.total > items.length;
-
-  const hasFilters = Boolean(search.trim()) || status !== "all" || roleFilter !== "all";
   const kpiSkeleton = loading && items.length === 0;
+  const tenantHint = windowPartial ? `primeiros ${items.length} de ${pagination.total} carregados` : `na organização ${activeContext?.tenantName ?? "ativa"}`;
+  const panelProps = { model, alvo, onAlvo: toggleAlvo, accessNote, sessionsNote };
 
-  // Os 3 primeiros KPIs filtram por situação (toggle) — capacidade das antigas tabs preservada.
-  const toggleStatus = (value: UsersStatusFilter) => {
-    setStatus((current) => (current === value ? "all" : value));
-    setPage(0);
-  };
+  const columns: string[] =
+    appearance === "A"
+      ? ["USUÁRIO", "PERFIL DE ACESSO", "SITUAÇÃO", "ÚLTIMO ACESSO"]
+      : appearance === "B"
+        ? ["USUÁRIO", "PERFIL DE ACESSO", "SITUAÇÃO", "ÚLTIMO ACESSO", "SESSÕES"]
+        : ["USUÁRIO", "PERFIL DE ACESSO", "ÚLTIMO ACESSO", "SINAL DE ATENÇÃO", "SITUAÇÃO"];
+  const colSpan = columns.length + 1;
+
+  function cells(row: UserAccessRow) {
+    const tone = STATUS_TONE[row.user.status] ?? STATUS_TONE.inactive;
+    const userCell = (
+      <td key="usuario" title={`${row.user.name}${row.user.email ? ` — ${row.user.email}` : ""}`}>
+        <span className="users-row-name">
+          <InitialsAvatar name={row.user.name} size={26} />
+          <span className="pat-cell-main">{row.user.name}</span>
+          {row.user.email ? <span className="pat-cell-sub">{row.user.email}</span> : null}
+        </span>
+      </td>
+    );
+    const profile = (
+      <td key="perfil">
+        <ProfileCell row={row} />
+      </td>
+    );
+    const situation = (
+      <td key="situacao">
+        <StatusPill label={getUserStatusLabel(row.user.status)} bg={tone.bg} fg={tone.fg} dot={tone.dot} sm />
+      </td>
+    );
+    const last = (
+      <td key="ultimo">
+        <LastAccessCell row={row} now={now} />
+      </td>
+    );
+    if (appearance === "A") return [userCell, profile, situation, last];
+    if (appearance === "B") {
+      const count = row.sessions?.length ?? null;
+      return [
+        userCell,
+        profile,
+        situation,
+        last,
+        <td key="ses">
+          <span className="users-ses-n" style={{ color: count === null ? "#CBD5E1" : count ? (row.user.status === "inactive" ? "#B91C1C" : "#0F172A") : "#94A3B8" }} title={count === null ? sessionsNote : undefined}>
+            {count === null ? "—" : count}
+          </span>
+        </td>,
+      ];
+    }
+    const signal = attentionSignals(row, now)[0];
+    return [
+      userCell,
+      profile,
+      last,
+      <td key="sinal">
+        {signal ? (
+          <span className="users-signal" style={{ background: signal.bg, color: signal.fg }} title={signal.label}>
+            {signal.label}
+          </span>
+        ) : (
+          <span style={{ color: "#94A3B8" }}>—</span>
+        )}
+      </td>,
+      situation,
+    ];
+  }
+
+  function detail(row: UserAccessRow) {
+    const { user } = row;
+    const teamText = !user.teams || user.teams.length === 0 ? "Sem equipe" : user.teams.map((team) => team.name).join(", ");
+    const signals = attentionSignals(row, now);
+    const tone = STATUS_TONE[user.status] ?? STATUS_TONE.inactive;
+    return (
+      <tr className="pat-ab-detail-row">
+        <td colSpan={colSpan} className="pat-ab-detail-cell">
+          <div className="pat-ab-detail-content">
+            {appearance === "C" ? (
+              <div className="users-signals" aria-label="Sinais de atenção">
+                {signals.length ? (
+                  signals.map((signal) => (
+                    <span key={signal.label} className="users-signal" style={{ background: signal.bg, color: signal.fg }}>
+                      <AlertTriangle size={12} aria-hidden="true" />
+                      {signal.label}
+                    </span>
+                  ))
+                ) : (
+                  <span className="users-signal" style={{ background: "#DCFCE7", color: "#15803D" }}>
+                    <CheckCircle2 size={12} aria-hidden="true" />
+                    Sem sinal de atenção
+                  </span>
+                )}
+              </div>
+            ) : null}
+            <div className="pat-ab-detail-grid">
+              <div className="pat-ab-detail-col">
+                <span className="pat-ab-detail-label">Identificação</span>
+                <DetailField label="Nome">{user.name}</DetailField>
+                <DetailField label="E-mail">{user.email || "Não informado"}</DetailField>
+                <DetailField label="Equipes">{teamText}</DetailField>
+                <DetailField label="Criado em">{row.createdAt ? `${formatSpDateTime(row.createdAt).slice(0, 10)} · ${relativeDays(row.createdAt, now)}` : "—"}</DetailField>
+              </div>
+              <div className="pat-ab-detail-col">
+                <span className="pat-ab-detail-label">Acesso</span>
+                <DetailField label="Perfis">{user.roles.length ? user.roles.map(userRoleLabel).join(", ") : "Sem perfil"}</DetailField>
+                <DetailField label="Situação">
+                  <StatusPill label={getUserStatusLabel(user.status)} bg={tone.bg} fg={tone.fg} dot={tone.dot} sm />
+                </DetailField>
+                <DetailField label="Último acesso">
+                  {row.lastAccessAt
+                    ? `${formatLastAccess(row.lastAccessAt, now).full} · ${formatLastAccess(row.lastAccessAt, now).sub}`
+                    : row.recency === "nunca"
+                      ? `Nunca acessou · cadastrado ${row.createdAt ? relativeDays(row.createdAt, now) : ""}`.trim()
+                      : accessNote.charAt(0).toUpperCase() + accessNote.slice(1)}
+                </DetailField>
+                {user.status === "inactive" && row.sessions && row.sessions.length > 0 ? (
+                  <DetailField label="Atenção">
+                    <b style={{ color: "#B91C1C" }}>inativo com sessão ainda aberta</b>
+                  </DetailField>
+                ) : null}
+              </div>
+              <div className="pat-ab-detail-col">
+                {appearance === "C" ? (
+                  <>
+                    <span className="pat-ab-detail-label">O que este acesso permite</span>
+                    <PermitsColumn user={user} matrix={matrix} definitions={rolesData.roles} state={matrixState} />
+                  </>
+                ) : (
+                  <>
+                    <span className="pat-ab-detail-label">Sessões abertas</span>
+                    <SessionsList row={row} now={now} />
+                  </>
+                )}
+              </div>
+            </div>
+            {appearance === "C" ? (
+              <div className="pat-ab-detail-grid">
+                <div className="pat-ab-detail-col">
+                  <span className="pat-ab-detail-label">Sessões abertas</span>
+                  <SessionsList row={row} now={now} />
+                </div>
+              </div>
+            ) : null}
+            <div className="pat-ab-detail-actions users-detail-actions">
+              {canManage ? (
+                <button type="button" className="pat-btn" onClick={() => openEdit(user)}>
+                  <Pencil size={14} aria-hidden="true" />
+                  Editar usuário
+                </button>
+              ) : null}
+              {canManage ? (
+                <button type="button" className="pat-btn" disabled={busyId === user.id} onClick={() => setPendingToggle(user)}>
+                  {user.status === "active" ? <Ban size={14} aria-hidden="true" /> : <RotateCcw size={14} aria-hidden="true" />}
+                  {user.status === "active" ? "Desativar acesso" : "Reativar acesso"}
+                </button>
+              ) : null}
+              {canSeeAudit ? (
+                <Link className="pat-btn" to={`/audit?actorId=${user.id}`}>
+                  <ScrollText size={14} aria-hidden="true" />
+                  Ver auditoria deste usuário
+                </Link>
+              ) : null}
+              {!canManage && !canSeeAudit ? <span className="pat-ab-detail-note">Seu perfil só consulta os usuários.</span> : null}
+            </div>
+          </div>
+        </td>
+      </tr>
+    );
+  }
+
+  function rowWithDetail(row: UserAccessRow) {
+    const expanded = expandedId === row.user.id;
+    const toggle = () => setExpandedId(expanded ? null : row.user.id);
+    return (
+      <Fragment key={row.user.id}>
+        <tr
+          className="pat-ab-row"
+          tabIndex={0}
+          aria-expanded={expanded}
+          aria-label={`${row.user.name} · ${row.user.roles.map(userRoleLabel).join(", ") || "sem perfil"} · ${getUserStatusLabel(row.user.status)}`}
+          onClick={toggle}
+          onKeyDown={(event) => {
+            if (event.key === "Enter" || event.key === " ") {
+              event.preventDefault();
+              toggle();
+            } else if (event.key === "Escape" && expanded) {
+              setExpandedId(null);
+            }
+          }}
+        >
+          {cells(row)}
+          <td>
+            <span className="pat-chevron-icon users-chevron">
+              {expanded ? <ChevronUp size={15} aria-hidden="true" /> : <ChevronDown size={15} aria-hidden="true" />}
+            </span>
+          </td>
+        </tr>
+        {expanded ? detail(row) : null}
+      </Fragment>
+    );
+  }
+
+  let body: ReactNode;
+  if (loading && items.length === 0) {
+    body = [0, 1, 2, 3].map((index) => (
+      <tr key={index} className="pat-ab-row" aria-hidden="true">
+        <td colSpan={colSpan}>
+          <div className="pat-skel" style={{ height: 12 }} />
+        </td>
+      </tr>
+    ));
+  } else if (!error && total === 0) {
+    body = (
+      <tr>
+        <td colSpan={colSpan}>
+          <div className="pat-table__empty">
+            <div className="pat-table__empty-title">Nenhum usuário encontrado</div>
+            <div className="pat-table__empty-detail">{hasFilters ? "Ajuste a busca ou os filtros para encontrar usuários." : "Cadastre o primeiro usuário para dar acesso à organização."}</div>
+          </div>
+        </td>
+      </tr>
+    );
+  } else if (appearance === "C") {
+    body = ([...RECENCY_ORDER, "desconhecido"] as Recency[]).map((key) => {
+      const group = pageRows.filter((row) => row.recency === key);
+      if (group.length === 0) return null;
+      const meta = GROUPS_C[key];
+      return (
+        <Fragment key={key}>
+          <tr className="users-group-row">
+            <td colSpan={colSpan} style={{ color: meta.fg }}>
+              {meta.label}
+              <span className="users-group-row__n" style={{ background: meta.bg, color: meta.fg }}>
+                {group.length}
+              </span>
+              <small>{meta.note}</small>
+            </td>
+          </tr>
+          {group.map(rowWithDetail)}
+        </Fragment>
+      );
+    });
+  } else {
+    body = pageRows.map(rowWithDetail);
+  }
+
+  const header = HEADER[appearance];
+  const countLabel = `${total !== rows.length ? `${total} de ${rows.length}` : rows.length} ${rows.length === 1 ? "usuário" : "usuários"}`;
 
   return (
-    <div style={{ color: "#0F172A" }}>
+    <div className={`users-appearance users-appearance--${appearance.toLowerCase()}`} data-aparencia={appearance} style={{ color: "#0F172A" }}>
       <PageHeader
-        kicker="ADMINISTRAÇÃO"
+        kicker={header.kicker}
         title="Usuários"
-        subtitle="Quem acessa a organização, com qual perfil e desde quando — com trilha de auditoria."
+        subtitle={header.subtitle}
         actions={
           <>
             <div className="pat-header-search">
@@ -256,73 +654,19 @@ export function UsersPage() {
         }
       />
 
-      {/* KPIs de decisão — contagens reais da janela; os 3 primeiros também filtram a lista */}
-      <div style={{ display: "grid", gridTemplateColumns: "repeat(4,minmax(0,1fr))", gap: 12, marginBottom: 14 }} aria-live="polite">
-        {kpiSkeleton ? (
-          Array.from({ length: 4 }).map((_, index) => (
-            <div key={index} className="pat-kpi" aria-hidden="true">
-              <div className="pat-skel" style={{ width: 30, height: 30, borderRadius: 9 }} />
-              <div className="pat-skel" style={{ width: 54, height: 24, marginTop: 12 }} />
-              <div className="pat-skel" style={{ width: "70%", height: 12, marginTop: 8 }} />
-            </div>
-          ))
-        ) : (
-          <>
-            <KpiStatCard
-              icon={Users}
-              iconColor="#2563EB"
-              iconBg="#EFF6FF"
-              value={stats.total}
-              label="Usuários com acesso"
-              hint={
-                windowPartial
-                  ? `primeiros ${items.length} de ${pagination.total} carregados`
-                  : `na organização ${activeContext?.tenantName ?? "ativa"}`
-              }
-              tag={stats.novosNoMes > 0 ? { label: `+${stats.novosNoMes} no mês`, bg: "#DCFCE7", fg: "#15803D" } : undefined}
-              onClick={() => toggleStatus("all")}
-              ariaLabel="Mostrar todos os usuários"
-            />
-            <KpiStatCard
-              icon={UserCheck}
-              iconColor="#15803D"
-              iconBg="#F0FDF4"
-              value={stats.ativos}
-              label="Ativos"
-              hint="com situação ativa na organização"
-              tag={stats.total > 0 ? { label: `${Math.round((stats.ativos / stats.total) * 100)}% do total`, bg: "#DCFCE7", fg: "#15803D" } : undefined}
-              border={status === "active" ? "#93C5FD" : undefined}
-              onClick={() => toggleStatus("active")}
-              ariaLabel={status === "active" ? "Remover o filtro de usuários ativos" : "Mostrar somente usuários ativos"}
-            />
-            {/* 3º slot do design ("Convites pendentes") → "Inativos": o enum real é active|inactive.
-                Convites reais (se o backend passar a emitir) aparecem no hint — nunca fabricados. */}
-            <KpiStatCard
-              icon={UserX}
-              iconColor="#B45309"
-              iconBg="#FFFBEB"
-              value={stats.inativos}
-              label="Inativos"
-              hint={stats.convidados > 0 ? `${stats.convidados} convite(s) aguardando primeiro acesso` : "sem acesso até serem reativados"}
-              tag={stats.inativos > 0 ? { label: "revisar", bg: "#FEF3C7", fg: "#B45309" } : { label: "nenhum", bg: "#DCFCE7", fg: "#15803D" }}
-              border={status === "inactive" ? "#93C5FD" : undefined}
-              onClick={() => toggleStatus("inactive")}
-              ariaLabel={status === "inactive" ? "Remover o filtro de usuários inativos" : "Mostrar somente usuários inativos"}
-            />
-            <KpiStatCard
-              icon={ShieldCheck}
-              iconColor="#7E22CE"
-              iconBg="#FAF5FF"
-              value={stats.admins}
-              label="Com acesso total"
-              hint="perfis administrativos"
-              tag={stats.admins > 0 ? { label: "revisar", bg: "#F3E8FF", fg: "#7E22CE" } : undefined}
-            />
-          </>
-        )}
-      </div>
+      {/* VOLTA A2 — §7: há dado na tela e a atualização em segundo plano falhou → a lista fica e a faixa diz a hora da
+          última carga boa (componente da tela-modelo de OS). "Tentar novamente" refaz em segundo plano: se falhar de
+          novo, a lista continua. 401/403 → "Acesso não permitido", sem dado. */}
+      {stale ? <StaleDataBanner lastUpdatedAt={lastUpdatedAt} onRetry={() => void refresh(true)} /> : null}
 
-      {error ? (
+      {!stale && forbidden ? (
+        <div role="alert" className="pat-banner pat-banner--error" data-state="forbidden">
+          <AlertTriangle size={14} aria-hidden="true" />
+          <span>Acesso não permitido. {error}</span>
+        </div>
+      ) : null}
+
+      {!stale && !forbidden && error ? (
         <div role="alert" className="pat-banner pat-banner--warning">
           <AlertTriangle size={14} aria-hidden="true" />
           <span>Não foi possível carregar os usuários.</span>
@@ -348,144 +692,55 @@ export function UsersPage() {
         </div>
       ) : null}
 
-      {/* Tabela padronizada (card 14px, grade do design) */}
-      <div className="pat-table">
-        <div className="pat-table__head pat-users-grid" aria-hidden="true">
-          <div>USUÁRIO</div>
-          <div>PERFIL DE ACESSO</div>
-          <div>EQUIPE</div>
-          <div>SITUAÇÃO</div>
-          <div>CRIADO EM</div>
-          <div style={{ textAlign: "right" }}>AÇÕES</div>
-        </div>
-
-        {loading && items.length === 0 ? (
-          [0, 1, 2, 3].map((index) => (
-            <div key={index} className="pat-table__row pat-users-grid" aria-hidden="true">
-              <div className="pat-skel" style={{ height: 12 }} />
-              <div className="pat-skel" style={{ height: 12 }} />
-              <div className="pat-skel" style={{ height: 12 }} />
-              <div className="pat-skel" style={{ height: 12 }} />
-              <div className="pat-skel" style={{ height: 12 }} />
-              <div className="pat-skel" style={{ height: 12 }} />
-            </div>
-          ))
-        ) : !error && total === 0 ? (
-          <div className="pat-table__empty">
-            <div className="pat-table__empty-title">Nenhum usuário encontrado</div>
-            <div className="pat-table__empty-detail">
-              {hasFilters
-                ? "Ajuste a busca ou os filtros para encontrar usuários."
-                : "Cadastre o primeiro usuário para dar acesso à organização."}
-            </div>
-          </div>
+      {appearance === "A" ? (
+        kpiSkeleton ? (
+          <UsersKpiSkeleton count={5} />
         ) : (
-          pageItems.map((user) => {
-            const tone = STATUS_TONE[user.status] ?? STATUS_TONE.inactive;
-            const since = relativeSince(user.createdAt, now);
-            const admin = isAdminUser(user);
-            return (
-              <div key={user.id} className="pat-table__row pat-users-grid">
-                {/* USUÁRIO — avatar de iniciais + nome + e-mail */}
-                <div style={{ display: "flex", alignItems: "center", gap: 11, minWidth: 0 }}>
-                  <InitialsAvatar name={user.name} size={34} />
-                  <span style={{ minWidth: 0 }}>
-                    <span className="pat-cell-main">{user.name}</span>
-                    {user.email ? <span className="pat-cell-sub">{user.email}</span> : null}
-                  </span>
-                </div>
+          <>
+            <UsersKpisA {...panelProps} tenantHint={tenantHint} />
+            <UsersCompositionA {...panelProps} />
+          </>
+        )
+      ) : null}
 
-                {/* PERFIL DE ACESSO — um chip por papel REAL + selo "acesso total" p/ administradores */}
-                <div style={{ display: "flex", alignItems: "center", gap: 7, minWidth: 0, flexWrap: "wrap" }}>
-                  {user.roles.length === 0 ? (
-                    <span className="pat-cell-sub">—</span>
-                  ) : (
-                    user.roles.map((role) => {
-                      const roleTone = ROLE_TONE[role.trim().toLowerCase()] ?? ROLE_TONE_FALLBACK;
-                      return (
-                        <span key={role} className="pat-role-chip" style={{ background: roleTone.bg, color: roleTone.fg }}>
-                          {roleLabel(role)}
-                        </span>
-                      );
-                    })
-                  )}
-                  {admin ? <span className="pat-admin-badge">acesso total</span> : null}
-                </div>
+      {appearance === "B" ? (
+        kpiSkeleton ? (
+          <UsersKpiSkeleton count={5} />
+        ) : (
+          <>
+            <UsersKpisB {...panelProps} />
+            <UsersAnalyticsB {...panelProps} />
+          </>
+        )
+      ) : null}
 
-                {/* EQUIPE — chip(s) reais do vínculo TeamMember (B-LEG-M12-09); sem vínculo → "—" */}
-                <div style={{ display: "flex", alignItems: "center", gap: 7, minWidth: 0, flexWrap: "wrap" }}>
-                  {!user.teams || user.teams.length === 0 ? (
-                    <span className="pat-cell-sub">—</span>
-                  ) : (
-                    user.teams.map((team) => (
-                      <span
-                        key={team.id}
-                        className="pat-role-chip"
-                        style={{ background: "#EFF6FF", color: "#2563EB" }}
-                        title={team.type === "administrative" ? "Equipe administrativa" : "Equipe operacional"}
-                      >
-                        {team.name}
-                      </span>
-                    ))
-                  )}
-                </div>
+      {appearance === "C" && !kpiSkeleton ? (
+        <>
+          <UsersHealthC {...panelProps} />
+          {model.total > 0 ? <UsersMatrixC model={model} matrix={matrix ?? new Map()} state={matrixState} alvo={alvo} onAlvo={toggleAlvo} /> : null}
+        </>
+      ) : null}
 
-                {/* SITUAÇÃO — pill com dot (tamanho base: precedente da junta do PR-B) */}
-                <div>
-                  <StatusPill label={getUserStatusLabel(user.status)} bg={tone.bg} fg={tone.fg} dot={tone.dot} />
-                </div>
+      {/* Lista padronizada: linha de 1 altura sem botão; o clique abre um único detalhe logo abaixo. */}
+      <div className="pat-table users-table">
+        <div className="pat-table__topbar">
+          <span className="users-table__title">{appearance === "C" ? "Usuários pelo último acesso" : "Usuários da organização"}</span>
+          <span className="pat-table__count">{countLabel}</span>
+        </div>
+        <UsersFilterChips chips={chips} />
+        <table className={`pat-ab-table users-table--${appearance.toLowerCase()}`}>
+          <thead>
+            <tr>
+              {columns.map((column) => (
+                <th key={column}>{column}</th>
+              ))}
+              <th aria-label="Abrir detalhe" />
+            </tr>
+          </thead>
+          <tbody>{body}</tbody>
+        </table>
 
-                {/* CRIADO EM — dado temporal REAL do contrato (último acesso não existe no DTO) */}
-                <div>
-                  <div style={{ fontSize: 12.5, color: "#334155", fontWeight: 600, fontVariantNumeric: "tabular-nums" }}>
-                    {formatUserDate(user.createdAt)}
-                  </div>
-                  {since ? <div style={{ fontSize: 11, color: "#94A3B8" }}>{since}</div> : null}
-                </div>
-
-                {/* AÇÕES — cada ícone ligado a uma ação REAL (gates preservados) */}
-                <div style={{ display: "flex", justifyContent: "flex-end", gap: 5 }}>
-                  {canManage ? (
-                    <>
-                      <button
-                        type="button"
-                        className="pat-icon-btn"
-                        title="Editar usuário"
-                        aria-label={`Editar ${user.name}`}
-                        onClick={() => openEdit(user)}
-                      >
-                        <Pencil size={14} aria-hidden="true" />
-                      </button>
-                      <button
-                        type="button"
-                        className={user.status === "active" ? "pat-icon-btn pat-icon-btn--danger" : "pat-icon-btn"}
-                        disabled={busyId === user.id}
-                        title={user.status === "active" ? "Desativar acesso" : "Reativar acesso"}
-                        aria-label={user.status === "active" ? `Desativar ${user.name}` : `Reativar ${user.name}`}
-                        onClick={() => setPendingToggle(user)}
-                      >
-                        {user.status === "active" ? <Ban size={14} aria-hidden="true" /> : <RotateCcw size={14} aria-hidden="true" />}
-                      </button>
-                    </>
-                  ) : null}
-                  {canSeeAudit ? (
-                    <Link
-                      className="pat-icon-btn"
-                      to={`/audit?actorId=${user.id}`}
-                      title="Ver auditoria deste usuário"
-                      aria-label={`Ver auditoria de ${user.name}`}
-                    >
-                      <ScrollText size={14} aria-hidden="true" />
-                    </Link>
-                  ) : null}
-                  {!canManage && !canSeeAudit ? <span className="pat-cell-sub">—</span> : null}
-                </div>
-              </div>
-            );
-          })
-        )}
-
-        {!loading && !error && total > 0 ? (
+        {appearance !== "C" && !loading && !error && total > 0 ? (
           <TablePager
             pageSize={pageSize}
             onPageSize={(size) => {
@@ -533,20 +788,10 @@ export function UsersPage() {
         />
       ) : null}
 
-      {revealed ? (
-        <TemporaryPasswordDialog
-          userName={revealed.userName}
-          temporaryPassword={revealed.temporaryPassword}
-          onClose={() => setRevealed(null)}
-        />
-      ) : null}
+      {revealed ? <TemporaryPasswordDialog userName={revealed.userName} temporaryPassword={revealed.temporaryPassword} onClose={() => setRevealed(null)} /> : null}
 
       {pendingToggle ? (
-        <Modal
-          title={pendingToggle.status === "active" ? "Desativar usuário" : "Ativar usuário"}
-          open
-          onClose={() => setPendingToggle(null)}
-        >
+        <Modal title={pendingToggle.status === "active" ? "Desativar usuário" : "Ativar usuário"} open onClose={() => setPendingToggle(null)}>
           <p>
             {pendingToggle.status === "active"
               ? `Desativar o acesso de ${pendingToggle.name}? A pessoa deixa de entrar na organização até ser reativada.`
@@ -556,12 +801,7 @@ export function UsersPage() {
             <Button type="button" variant="ghost" onClick={() => setPendingToggle(null)} disabled={busyId === pendingToggle.id}>
               Cancelar
             </Button>
-            <Button
-              type="button"
-              variant={pendingToggle.status === "active" ? "danger" : "primary"}
-              disabled={busyId === pendingToggle.id}
-              onClick={() => void confirmToggle()}
-            >
+            <Button type="button" variant={pendingToggle.status === "active" ? "danger" : "primary"} disabled={busyId === pendingToggle.id} onClick={() => void confirmToggle()}>
               {busyId === pendingToggle.id ? "Salvando…" : pendingToggle.status === "active" ? "Desativar" : "Ativar"}
             </Button>
           </footer>
