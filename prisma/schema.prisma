@@ -232,6 +232,8 @@ model Branch {
   price_tables          PriceTable[]
   yards                 Yard[]
   historical_records    HistoricalRecord[]
+  impound_sector_processes ImpoundProcess[] @relation("ImpoundProcessSector")
+  impound_uop_processes    ImpoundProcess[] @relation("ImpoundProcessUop")
 
   // Ω5P PR-01 (D-Ω5P-YARD-01) — habilita a FK composta tenant-first Yard.branch → branches(tenant_id, id).
   // Índice ADITIVO puro (nenhuma coluna nova/DROP em branches); mesma razão do users.@@unique([tenant_id, id]).
@@ -4128,6 +4130,10 @@ model ImpoundProcess {
   unidentified_reason    String?
   yard_id                String?   @db.Uuid
   profile_id             String    @db.Uuid
+  // B-LEG-M12-12 — setor/filial e UOP da entrada manual (o velho exige os dois no formulário de entrada).
+  // Aditivo e opcional: o processo já guarda o órgão em texto; o vínculo nasce para o filtro e para a tela.
+  branch_id              String?   @db.Uuid
+  uop_id                 String?   @db.Uuid
   regime_scope                       String
   regime_owner_notif_days            Int
   regime_notice_edict_day            Int
@@ -4163,6 +4169,8 @@ model ImpoundProcess {
   identity               ThirdPartyVehicleIdentity? @relation(fields: [tenant_id, identity_id], references: [tenant_id, id], onDelete: Restrict)
   vehicle_type           VehicleType?         @relation(fields: [tenant_id, vehicle_type_id], references: [tenant_id, id], onDelete: Restrict)
   financial_institution  FinancialInstitution? @relation(fields: [tenant_id, financial_institution_id], references: [tenant_id, id], onDelete: Restrict)
+  branch                 Branch?              @relation("ImpoundProcessSector", fields: [tenant_id, branch_id], references: [tenant_id, id], onDelete: Restrict)
+  uop                    Branch?              @relation("ImpoundProcessUop", fields: [tenant_id, uop_id], references: [tenant_id, id], onDelete: Restrict)
   events                 CustodyEvent[]
   intake_inspection      IntakeInspection?   // Ω5P PR-06 — 1 vistoria de recepção por processo (I3)
   parked_spots           YardSpot[]          @relation("YardSpotCurrentProcess") // Ω5P PR-06 — FK dura da ocupação (I1)
@@ -4190,6 +4198,8 @@ model ImpoundProcess {
   @@index([tenant_id, vehicle_type_id])
   @@index([tenant_id, removal_document_number])
   @@index([tenant_id, status])
+  @@index([tenant_id, branch_id])
+  @@index([tenant_id, uop_id])
   @@map("impound_processes")
 }
 

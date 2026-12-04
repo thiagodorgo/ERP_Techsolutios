@@ -82,6 +82,8 @@ export function toImpoundProcessDto(process: ImpoundProcess) {
     unidentifiedReason: process.unidentifiedReason ?? null,
     yardId: process.yardId ?? null,
     profileId: process.profileId,
+    branchId: process.branchId ?? null,
+    uopId: process.uopId ?? null,
     status: process.status,
     statusLabel: STATUS_LABELS[process.status],
     enteredAt: process.enteredAt ? process.enteredAt.toISOString() : null,
