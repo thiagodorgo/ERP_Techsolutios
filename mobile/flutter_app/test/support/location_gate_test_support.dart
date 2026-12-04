@@ -1,5 +1,4 @@
 import 'package:erp_techsolutions_mobile/core/location/location_gate.dart';
-import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_riverpod/misc.dart' show Override;
 
 List<Override> get locationGateOpenOverrides => <Override>[
