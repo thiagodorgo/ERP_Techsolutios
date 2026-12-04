@@ -2,6 +2,9 @@ import assert from "node:assert/strict";
 import { randomBytes } from "node:crypto";
 import test, { after } from "node:test";
 
+import pg from "pg";
+
+import { captureSettled } from "./helpers/pg-barrier.js";
 import { administradorDe, papelGlobal } from "./helpers/users-seg-desativado-sessao.js";
 import { call, desmontarArnes, login, montarArnes, novaFamilia, type Arnes } from "./bapporg2s_familia-helper.js";
 
@@ -48,18 +51,105 @@ async function origemGravada(h: Arnes, tenantId: string): Promise<string | null>
   return row?.origin_tenant_id ?? null;
 }
 
-async function ate(h: Arnes, n: number, ms: number): Promise<number> {
-  const limit = Date.now() + ms;
-  let seen = 0;
-  while (Date.now() < limit) {
-    const rows = await h.admin.$queryRaw<Array<{ n: bigint }>>`
-      SELECT count(*) AS n FROM pg_stat_activity WHERE datname = current_database() AND usename = ${h.role.roleName} AND wait_event_type = 'Lock'
-    `;
-    seen = Number(rows[0]!.n);
-    if (seen >= n) return seen;
-    await new Promise((resolve) => setTimeout(resolve, 15));
+// B-LEG-M12-03V (Emenda 4, GO3; o mesmo defeito em GK11-DET) — a DONA da trava vive no servidor e solta no servidor.
+//
+// O `ate(h, 1, 1_200)` antigo contava QUALQUER sessão do papel em Lock durante 1,2 s contados do envio HTTP: numa máquina
+// lenta, ou sob carga no CI, a concessão chegava à trava depois de a janela fechar e o teste culpava o produto com w=0
+// (2 de 2 vermelhos no arquivo intacto; CI de #676, #693, #697, #708). E o outro lado também era relógio: a concessão
+// roda sob `USER_CREATION_BUDGET` (lock_timeout de 2 s; estourar vira 503 `creation_unavailable`, K14), e a soltura
+// passava pelo Node (sondagem + pool + COMMIT) — sob CPU cheia, "parou → soltou" passou de 2 s e veio 503 (medido).
+//
+// Agora a dona é UMA conexão própria que manda, numa só mensagem ao servidor: BEGIN; trava; sinal; laço; COMMIT.
+//   · sinal: depois de travar, a dona troca o próprio `application_name` (o teste só dispara a concessão quando o vê);
+//   · laço (no Postgres): sai quando uma sessão do PAPEL do arnês tem `pg_blocking_pids` ⊇ {pid da dona} com trava de
+//     LINHA não concedida (transactionid/tuple — nunca relation: DDL alheio na tabela não conta), e avisa (NOTICE) quem
+//     parou, com que trava e em que statement;
+//   · o COMMIT vem na mesma mensagem, logo depois do laço: entre a concessão parar e a trava cair não há Node, pool nem
+//     relógio de teste — só o próprio servidor.
+// "Concluiu sem esperar" = a concessão liquidou com a transação da dona ainda aberta (lido no banco): o defeito de
+// produto, que reprova pela asserção do caso. O prazo do laço (20 s) só converte coreografia travada em erro com nome;
+// ele nunca decide o desfecho.
+const literal = (value: string) => `'${value.replace(/'/g, "''")}'`;
+
+type Espera =
+  | { readonly status: "parada"; readonly aviso: string }
+  | { readonly status: "concluiu-sem-esperar" };
+
+async function donaNoServidor(h: Arnes, rotulo: string, travarSql: string) {
+  const cliente = new pg.Client({ connectionString });
+  const avisos: string[] = [];
+  cliente.on("notice", (aviso) => avisos.push(String(aviso.message)));
+  await cliente.connect();
+  const pid = Number((await cliente.query<{ pid: number }>("SELECT pg_backend_pid() AS pid")).rows[0]!.pid);
+  const sinal = `go-dona-travada-${pid}`;
+  const roteiro = `
+    BEGIN;
+    ${travarSql};
+    SELECT set_config('application_name', ${literal(sinal)}, false);
+    DO $dona$
+    DECLARE
+      dona int := pg_backend_pid();
+      prazo timestamptz := clock_timestamp() + interval '20 seconds';
+      achado record;
+    BEGIN
+      LOOP
+        PERFORM pg_stat_clear_snapshot();
+        SELECT a.pid, left(regexp_replace(a.query, '[[:space:]]+', ' ', 'g'), 90) AS query,
+               (SELECT string_agg(l.locktype, '/' ORDER BY l.locktype) FROM pg_locks l WHERE l.pid = a.pid AND NOT l.granted) AS travas
+          INTO achado
+          FROM pg_stat_activity a
+         WHERE a.usename = ${literal(h.role.roleName)}
+           AND dona = ANY(pg_blocking_pids(a.pid))
+           AND EXISTS (SELECT 1 FROM pg_locks l WHERE l.pid = a.pid AND NOT l.granted AND l.locktype IN ('transactionid', 'tuple'))
+         LIMIT 1;
+        IF FOUND THEN
+          RAISE NOTICE 'parada: pid % · trava % · %', achado.pid, achado.travas, achado.query;
+          EXIT;
+        END IF;
+        IF clock_timestamp() > prazo THEN
+          RAISE EXCEPTION 'coreografia: % — ninguém do papel parou atrás do pid %', ${literal(rotulo)}, dona;
+        END IF;
+        PERFORM pg_sleep(0.005);
+      END LOOP;
+    END
+    $dona$;
+    COMMIT;
+  `;
+  const fim = captureSettled(cliente.query(roteiro));
+
+  for (;;) {
+    const visto = await h.admin.$queryRaw<Array<{ n: number }>>`SELECT count(*)::int AS n FROM pg_stat_activity WHERE pid = ${pid}::int AND application_name = ${sinal}`;
+    if (visto[0]!.n > 0) break;
+    const cedo = await Promise.race([fim, Promise.resolve(undefined)]);
+    if (cedo !== undefined) assert.fail(`coreografia: ${rotulo} — a dona terminou antes de travar: ${JSON.stringify(cedo)}`);
+    await new Promise((resolve) => setTimeout(resolve, 10));
   }
-  return seen;
+
+  return {
+    /** Espera a dona soltar (parada vista no servidor) OU a concessão liquidar com a dona ainda aberta. */
+    async esperar(concessao: Promise<unknown>): Promise<Espera> {
+      const primeiro = await Promise.race([fim.then(() => "dona" as const), concessao.then(() => "concessao" as const, () => "concessao" as const)]);
+      if (primeiro === "concessao") {
+        const aberta = await h.admin.$queryRaw<Array<{ n: number }>>`SELECT count(*)::int AS n FROM pg_stat_activity WHERE pid = ${pid}::int AND backend_xid IS NOT NULL`;
+        if (aberta[0]!.n > 0) {
+          // A concessão liquidou com a dona ainda aberta. Se a dona já avisou a parada, a concessão esperou e desistiu
+          // (o orçamento de trava do produto); sem aviso, ela passou sem esperar X.
+          await h.admin.$queryRaw`SELECT pg_cancel_backend(${pid}::int)`;
+          await fim;
+          const avisada = avisos.find((texto) => texto.startsWith("parada:"));
+          return avisada ? { status: "parada", aviso: avisada } : { status: "concluiu-sem-esperar" };
+        }
+      }
+      const desfecho = await fim;
+      if (desfecho.status === "rejected") throw desfecho.reason;
+      const aviso = avisos.find((texto) => texto.startsWith("parada:"));
+      assert.ok(aviso, `coreografia: ${rotulo} — a dona soltou sem aviso de parada (avisos: ${JSON.stringify(avisos)})`);
+      return { status: "parada", aviso };
+    },
+    async fechar(): Promise<void> {
+      await cliente.end();
+    },
+  };
 }
 
 for (const [nome, novoId] of [["Y de id MENOR que X", idMenor], ["Y de id MAIOR que X", idMaior]] as const) {
@@ -102,19 +192,6 @@ test("GO2 — concessão a Y e a Z ao mesmo tempo (os dois de id menor que X), 1
   assert.equal(erradas, 0, "GO2: toda concessão grava X como origem");
 });
 
-function segurar(h: Arnes, travar: (tx: any) => Promise<unknown>) {
-  let soltar!: () => void;
-  const solta = new Promise<void>((resolve) => { soltar = resolve; });
-  let travou!: () => void;
-  const travada = new Promise<void>((resolve) => { travou = resolve; });
-  const fim = h.admin.$transaction(async (tx) => {
-    await travar(tx);
-    travou();
-    await solta;
-  }, { timeout: 30_000 });
-  return { travada, soltar, fim };
-}
-
 test("GO3 — com Y (id menor) já concedido e a credencial de X travada por uma troca em voo, a concessão a Z ESPERA X", { timeout: 60_000 }, async () => {
   const h = await harness();
   const f = await novaFamilia(h, "go3", { pairs: 1 });
@@ -124,18 +201,25 @@ test("GO3 — com Y (id menor) já concedido e a credencial de X travada por uma
 
   assert.equal((await conceder(h, y, f.email)).status, 201);
   const adminZ = await administradorDe(h, z);
-  const trava = segurar(h, (tx) => tx.$queryRaw`SELECT id FROM local_auth_credentials WHERE tenant_id = ${x.tenantId}::uuid AND user_id = ${x.userId}::uuid FOR UPDATE`);
-
-  await trava.travada;
-  let terminou = false;
-  const grant = call(h, "/api/v1/users/access-grants", { method: "POST", headers: adminZ.headers, body: { email: f.email, name: "Técnico do grupo" } }).then((r) => { terminou = true; return r; });
-  const w = await ate(h, 1, 1_200);
-  console.log(`# SONDA GO3: esperando na credencial de X = ${w} · terminou com X travado = ${terminou}`);
-  trava.soltar();
-  await trava.fim;
-  const g = await grant;
-  assert.equal(w, 1, "GO3: a concessão espera a credencial de X");
-  assert.equal(g.status, 201);
+  const dona = await donaNoServidor(
+    h,
+    "GO3, a concessão atrás da credencial de X",
+    `SELECT id FROM local_auth_credentials WHERE tenant_id = ${literal(x.tenantId)}::uuid AND user_id = ${literal(x.userId)}::uuid FOR UPDATE`,
+  );
+  let espera: Espera;
+  let g: Awaited<ReturnType<typeof call>> | undefined;
+  try {
+    const grant = captureSettled(call(h, "/api/v1/users/access-grants", { method: "POST", headers: adminZ.headers, body: { email: f.email, name: "Técnico do grupo" } }));
+    espera = await dona.esperar(grant);
+    const resposta = await grant;
+    g = resposta.status === "fulfilled" ? resposta.value : undefined;
+  } finally {
+    await dona.fechar();
+  }
+  console.log(`# SONDA GO3: ${espera.status === "parada" ? espera.aviso : "concluiu sem esperar X"} · concessão ${g?.status ?? "rejeitada"} ${g?.body.error?.reason ?? ""}`);
+  assert.equal(espera.status, "parada", "GO3: a concessão espera a credencial de X");
+  assert.equal(g?.status, 201, "GO3: X solto, a concessão responde 201");
+  assert.equal(await origemGravada(h, z), x.tenantId, "GO3: e a origem gravada de Z é X");
 });
 
 test("GO4 — par legado sem vínculo, de id menor, com outra senha: a concessão copia do par da IDENTIDADE, nunca do legado", async () => {
@@ -188,26 +272,36 @@ test("GK11-DET — criação do login em voo em X (a linha em_curso aberta) e co
   const { creationEmailKey } = await import("../src/modules/core-saas/services/user-creation-log.js");
   const { hashPassword } = await import("../src/modules/auth/services/password.service.js");
   const senha = await hashPassword("SenhaNovoLogin!123");
-  let seq = 0n;
-  const trava = segurar(h, async (tx) => {
-    const log = await tx.userCreationLog.create({ data: { tenant_id: x.tenantId, email_key: creationEmailKey(email), state: "em_curso" }, select: { seq: true } });
-    seq = log.seq;
-    const user = await tx.user.create({ data: { tenant_id: x.tenantId, name: "Novo login", email, status: "active" } });
-    const identity = await tx.$queryRaw`INSERT INTO auth_identities (id, created_at) VALUES (gen_random_uuid(), now()) RETURNING id::text AS id`;
-    await tx.$executeRaw`INSERT INTO auth_identity_links (identity_id, tenant_id, user_id, attached_via) VALUES (${identity[0].id}::uuid, ${x.tenantId}::uuid, ${user.id}::uuid, 'backfill')`;
-    await tx.localAuthCredential.create({ data: { tenant_id: x.tenantId, user_id: user.id, email, password_hash: senha.password_hash, password_algorithm: senha.password_algorithm } });
-    await tx.userCreationLog.update({ where: { seq }, data: { state: "confirmado", user_id: user.id } });
-  });
-
-  await trava.travada;
-  const grant = call(h, "/api/v1/users/access-grants", { method: "POST", headers: adminY.headers, body: { email, name: "Técnico do grupo" } });
-  const w = await ate(h, 1, 1_200);
-  trava.soltar();
-  await trava.fim;
-  const g = await grant;
-  console.log(`# SONDA GK11-DET: esperando na linha em_curso = ${w} · concessão ${g.status} ${g.body.error?.reason ?? ""}`);
-  assert.equal(w, 1, "GK11-DET: a concessão espera a criação em voo");
-  assert.equal(g.status, 201, "GK11-DET: e, ao passar, enxerga o login criado");
+  // A criação em voo, a mesma de antes (linha em_curso, login, identidade, vínculo, credencial, confirmado), agora no
+  // servidor e sem COMMIT até a concessão parar atrás dela.
+  const dona = await donaNoServidor(h, "GK11-DET, a concessão atrás da criação em voo", `
+    DO $criacao$
+    DECLARE
+      v_seq bigint;
+      v_user uuid;
+      v_identidade uuid := gen_random_uuid();
+    BEGIN
+      INSERT INTO user_creation_log (tenant_id, email_key, state) VALUES (${literal(x.tenantId)}::uuid, ${literal(creationEmailKey(email))}, 'em_curso') RETURNING seq INTO v_seq;
+      INSERT INTO users (tenant_id, name, email, status) VALUES (${literal(x.tenantId)}::uuid, 'Novo login', ${literal(email)}, 'active') RETURNING id INTO v_user;
+      INSERT INTO auth_identities (id, created_at) VALUES (v_identidade, now());
+      INSERT INTO auth_identity_links (identity_id, tenant_id, user_id, attached_via) VALUES (v_identidade, ${literal(x.tenantId)}::uuid, v_user, 'backfill');
+      INSERT INTO local_auth_credentials (tenant_id, user_id, email, password_hash, password_algorithm) VALUES (${literal(x.tenantId)}::uuid, v_user, ${literal(email)}, ${literal(senha.password_hash)}, ${literal(senha.password_algorithm)});
+      UPDATE user_creation_log SET state = 'confirmado', user_id = v_user WHERE seq = v_seq;
+    END
+    $criacao$`);
+  let espera: Espera;
+  let g: Awaited<ReturnType<typeof call>> | undefined;
+  try {
+    const grant = captureSettled(call(h, "/api/v1/users/access-grants", { method: "POST", headers: adminY.headers, body: { email, name: "Técnico do grupo" } }));
+    espera = await dona.esperar(grant);
+    const resposta = await grant;
+    g = resposta.status === "fulfilled" ? resposta.value : undefined;
+  } finally {
+    await dona.fechar();
+  }
+  console.log(`# SONDA GK11-DET: ${espera.status === "parada" ? espera.aviso : "concluiu sem esperar a criação"} · concessão ${g?.status ?? "rejeitada"} ${g?.body.error?.reason ?? ""}`);
+  assert.equal(espera.status, "parada", "GK11-DET: a concessão espera a criação em voo");
+  assert.equal(g?.status, 201, "GK11-DET: e, ao passar, enxerga o login criado");
 });
 
 test("GO6 — par de RELIGAÇÃO da mesma identidade no grupo, de id menor e com o mesmo e-mail: a origem continua sendo X", async () => {

@@ -62,6 +62,10 @@ model Tenant {
   process_party_roles           ProcessPartyRole[]
   party_merge_events            PartyMergeEvent[]
   party_data_access_logs        PartyDataAccessLog[]
+  external_lookup_limits        ExternalLookupLimit[]
+  external_lookup_daily_usages  ExternalLookupDailyUsage[]
+  external_lookup_calls         ExternalLookupCall[]
+  external_lookup_reservations  ExternalLookupReservation[]
   impound_late_entry_grants     ImpoundLateEntryGrant[]
   custody_events                CustodyEvent[]
   intake_inspections            IntakeInspection[]
@@ -181,6 +185,10 @@ model Tenant {
   // B-LEG-M12-10 — relações reversas exigidas pelo Prisma (FAQ e manuais do acervo; sem coluna em tenants).
   faq_items                       FaqItem[]
   reference_documents             ReferenceDocument[]
+  fiscal_service_classifications FiscalServiceClassification[]
+  fiscal_tax_rules               FiscalTaxRule[]
+  tenant_fiscal_settings         TenantFiscalSetting[]
+  fiscal_group_sources           EconomicGroupFiscalSource[] @relation("FiscalGroupSourceTenant")
   // B-LEG-M12-01 — relacao reversa exigida pelo Prisma para o catalogo geografico (cidades atendidas por organizacao).
   geographic_codes                GeographicCode[]
   @@map("tenants")
@@ -215,6 +223,12 @@ model Branch {
   accountant_name      String?
   accountant_email     String?
   accountant_phone     String?
+  // B-LEG-M12-11b — CNPJ da filial (14 dígitos; dígitos verificadores validados no servidor), e-mail da
+  // empresa e vínculo do logo: id do anexo entity_type 'branch' no storage único. A coluna guarda só o
+  // id do anexo do tenant — nunca storage key, binário ou segredo (AGENTS.md Parte B §2 item 8).
+  cnpj                 String?
+  company_email        String?
+  logo_attachment_id   String?              @db.Uuid
   created_at            DateTime             @default(now()) @db.Timestamptz(6)
   updated_at            DateTime             @default(now()) @updatedAt @db.Timestamptz(6)
   tenant                Tenant               @relation(fields: [tenant_id], references: [id], onDelete: Restrict)
@@ -227,6 +241,7 @@ model Branch {
   price_tables          PriceTable[]
   yards                 Yard[]
   historical_records    HistoricalRecord[]
+  fiscal_service_classifications FiscalServiceClassification[]
   impound_sector_processes ImpoundProcess[] @relation("ImpoundProcessSector")
   impound_uop_processes    ImpoundProcess[] @relation("ImpoundProcessUop")
 
@@ -329,6 +344,10 @@ model User {
   auth_identity_links              AuthIdentityLink[]
   legacy_user_reconciliations      LegacyUserReconciliation[]
   legacy_import_issue_resolutions  LegacyImportIssue[]    @relation("LegacyImportIssueResolver")
+  external_lookup_limit            ExternalLookupLimit?
+  external_lookup_daily_usages     ExternalLookupDailyUsage[]
+  external_lookup_calls            ExternalLookupCall[]
+  external_lookup_reservations     ExternalLookupReservation[]
   tenant                           Tenant                  @relation(fields: [tenant_id], references: [id], onDelete: Restrict)
 
   @@unique([tenant_id, id])
@@ -2760,6 +2779,101 @@ model TenantSetting {
   @@map("tenant_settings")
 }
 
+// B-LEG-M07-01 — classificação fiscal versionada de serviço. Linhas importadas nascem DRAFT;
+// nenhuma classificação antiga fica operacional sem aprovação fiscal explícita.
+model FiscalServiceClassification {
+  id                     String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenant_id              String    @db.Uuid
+  branch_id              String?   @db.Uuid
+  service_code           String
+  national_service_code  String?
+  municipal_service_code String?
+  cnae_code              String?
+  description            String
+  is_withheld            Boolean   @default(false)
+  is_cte                 Boolean   @default(false)
+  status                 String    @default("DRAFT")
+  effective_from         DateTime? @db.Date
+  effective_to           DateTime? @db.Date
+  approved_by            String?   @db.Uuid
+  approved_at            DateTime? @db.Timestamptz(6)
+  created_by             String    @db.Uuid
+  updated_by             String    @db.Uuid
+  created_at             DateTime  @default(now()) @db.Timestamptz(6)
+  updated_at             DateTime  @default(now()) @updatedAt @db.Timestamptz(6)
+  tenant                 Tenant    @relation(fields: [tenant_id], references: [id], onDelete: Restrict)
+  branch                 Branch?   @relation(fields: [tenant_id, branch_id], references: [tenant_id, id], onDelete: Restrict, map: "fiscal_service_classifications_tenant_branch_fkey")
+
+  @@unique([tenant_id, id])
+  @@index([tenant_id, branch_id, status], map: "fiscal_service_classifications_tenant_branch_status_idx")
+  @@index([tenant_id, service_code, effective_from], map: "fiscal_service_classifications_tenant_service_effective_idx")
+  @@map("fiscal_service_classifications")
+}
+
+// B-LEG-M07-01 — correção de imposto cria NOVA versão apontando para a anterior. Não há
+// delete nem PATCH. GROUP é materializado por organização para preservar RLS tenant-first.
+model FiscalTaxRule {
+  id                          String          @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenant_id                   String          @db.Uuid
+  economic_group_id           String?         @db.Uuid
+  yard_id                     String?         @db.Uuid
+  supersedes_rule_id          String?         @db.Uuid
+  scope_type                  String
+  tax_level                   String
+  tax_code                    String
+  rate_percent                Decimal         @db.Decimal(9, 6)
+  regime                      String
+  incidence_municipality_code String?
+  status                      String          @default("DRAFT")
+  effective_from              DateTime?       @db.Date
+  effective_to                DateTime?       @db.Date
+  source                      String?
+  approved_by                 String?         @db.Uuid
+  approved_at                 DateTime?       @db.Timestamptz(6)
+  created_by                  String          @db.Uuid
+  created_at                  DateTime        @default(now()) @db.Timestamptz(6)
+  tenant                      Tenant          @relation(fields: [tenant_id], references: [id], onDelete: Restrict)
+  economic_group              EconomicGroup?  @relation(fields: [economic_group_id], references: [id], onDelete: Restrict, map: "fiscal_tax_rules_group_id_fkey")
+  yard                        Yard?           @relation(fields: [tenant_id, yard_id], references: [tenant_id, id], onDelete: Restrict, map: "fiscal_tax_rules_tenant_yard_fkey")
+  superseded_rule             FiscalTaxRule?  @relation("FiscalTaxRuleHistory", fields: [tenant_id, supersedes_rule_id], references: [tenant_id, id], onDelete: Restrict, map: "fiscal_tax_rules_tenant_supersedes_fkey")
+  replacement_rules           FiscalTaxRule[] @relation("FiscalTaxRuleHistory")
+
+  @@unique([tenant_id, id])
+  @@index([tenant_id, scope_type, status, effective_from], map: "fiscal_tax_rules_tenant_scope_status_effective_idx")
+  @@index([tenant_id, yard_id, tax_code, effective_from], map: "fiscal_tax_rules_tenant_yard_tax_effective_idx")
+  @@index([tenant_id, economic_group_id, tax_code, effective_from], map: "fiscal_tax_rules_tenant_group_tax_effective_idx")
+  @@map("fiscal_tax_rules")
+}
+
+// B-LEG-M07-01 — identidade do emissor versionada e desligada por padrão. A referência do
+// cofre é opaca e nunca integra DTO público nem metadado de auditoria.
+model TenantFiscalSetting {
+  id                       String                @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenant_id                String                @db.Uuid
+  economic_group_id        String?               @db.Uuid
+  supersedes_setting_id    String?               @db.Uuid
+  scope_type               String
+  issuer_document          String
+  issuer_municipality_code String
+  credential_secret_ref    String
+  status                   String                @default("DRAFT")
+  effective_from           DateTime?             @db.Date
+  effective_to             DateTime?             @db.Date
+  approved_by              String?               @db.Uuid
+  approved_at              DateTime?             @db.Timestamptz(6)
+  created_by               String                @db.Uuid
+  created_at               DateTime              @default(now()) @db.Timestamptz(6)
+  tenant                   Tenant                @relation(fields: [tenant_id], references: [id], onDelete: Restrict)
+  economic_group           EconomicGroup?        @relation(fields: [economic_group_id], references: [id], onDelete: Restrict, map: "tenant_fiscal_settings_group_id_fkey")
+  superseded_setting       TenantFiscalSetting?  @relation("TenantFiscalSettingHistory", fields: [tenant_id, supersedes_setting_id], references: [tenant_id, id], onDelete: Restrict, map: "tenant_fiscal_settings_tenant_supersedes_fkey")
+  replacement_settings     TenantFiscalSetting[] @relation("TenantFiscalSettingHistory")
+
+  @@unique([tenant_id, id])
+  @@index([tenant_id, scope_type, status, effective_from], map: "tenant_fiscal_settings_tenant_scope_status_effective_idx")
+  @@index([tenant_id, economic_group_id, effective_from], map: "tenant_fiscal_settings_tenant_group_effective_idx")
+  @@map("tenant_fiscal_settings")
+}
+
 // Ω2-c — Profissional (perfil profissional do operador de campo). Extensão 1-1 de User (unique
 // [tenant_id, user_id] → 409 duplicate_profile). Dado sensível LGPD: CNH e consentimento de rastreamento.
 // FK composta (tenant_id, user_id) → users(tenant_id, id) ON DELETE Cascade (apagar o usuário remove o
@@ -3637,6 +3751,7 @@ model Yard {
   areas                YardArea[]
   impound_processes    ImpoundProcess[]
   user_access_scopes UserAccessScope[]
+  fiscal_tax_rules     FiscalTaxRule[]
 
   @@unique([tenant_id, id])
   @@index([tenant_id])
@@ -3896,6 +4011,8 @@ model Party {
   merge_events_target PartyMergeEvent[]    @relation("PartyMergeTarget")
   merge_events_source PartyMergeEvent[]    @relation("PartyMergeSource")
   data_access_logs    PartyDataAccessLog[]
+  release_recipients  ImpoundRelease[]     @relation("ReleaseRecipientParty")
+  external_lookup_calls ExternalLookupCall[]
 
   @@unique([tenant_id, id])
   @@unique([tenant_id, document_type, document_key])
@@ -4039,6 +4156,80 @@ model PartyDataAccessLog {
   @@map("party_data_access_logs")
 }
 
+// B-LEG-M08-10 — ausência da linha desliga a consulta para o usuário (fail-closed).
+model ExternalLookupLimit {
+  id          String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenant_id   String   @db.Uuid
+  user_id     String   @db.Uuid
+  daily_limit Int
+  created_by  String?  @db.Uuid
+  updated_by  String?  @db.Uuid
+  created_at  DateTime @default(now()) @db.Timestamptz(6)
+  updated_at  DateTime @default(now()) @updatedAt @db.Timestamptz(6)
+  tenant      Tenant   @relation(fields: [tenant_id], references: [id], onDelete: Restrict)
+  user        User     @relation(fields: [tenant_id, user_id], references: [tenant_id, id], onDelete: Restrict)
+  @@unique([tenant_id, id])
+  @@unique([tenant_id, user_id])
+  @@index([tenant_id, updated_at])
+  @@map("external_lookup_limits")
+}
+
+model ExternalLookupDailyUsage {
+  id         String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenant_id  String   @db.Uuid
+  user_id    String   @db.Uuid
+  usage_date DateTime @db.Date
+  used_count Int      @default(0)
+  updated_at DateTime @default(now()) @updatedAt @db.Timestamptz(6)
+  tenant     Tenant   @relation(fields: [tenant_id], references: [id], onDelete: Restrict)
+  user       User     @relation(fields: [tenant_id, user_id], references: [tenant_id, id], onDelete: Restrict)
+  @@unique([tenant_id, id])
+  @@unique([tenant_id, user_id, usage_date])
+  @@index([tenant_id, usage_date])
+  @@map("external_lookup_daily_usages")
+}
+
+// t1-10 (conserto PR #711) — estado da reserva de cota: RESERVED vira CONSUMED (consulta externa
+// retornou) ou RELEASED (provedor falhou e a cota voltou no dia congelado da reserva).
+model ExternalLookupReservation {
+  id         String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenant_id  String   @db.Uuid
+  user_id    String   @db.Uuid
+  usage_date DateTime @db.Date
+  status     String   @default("RESERVED")
+  created_at DateTime @default(now()) @db.Timestamptz(6)
+  updated_at DateTime @default(now()) @updatedAt @db.Timestamptz(6)
+  tenant     Tenant   @relation(fields: [tenant_id], references: [id], onDelete: Restrict)
+  user       User     @relation(fields: [tenant_id, user_id], references: [tenant_id, id], onDelete: Restrict)
+  @@unique([tenant_id, id])
+  @@index([tenant_id, user_id, usage_date])
+  @@map("external_lookup_reservations")
+}
+
+// O resultado é privado; a resposta HTTP usa allowlist e nunca expõe result_opaque.
+model ExternalLookupCall {
+  id             String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenant_id      String    @db.Uuid
+  user_id        String    @db.Uuid
+  process_id     String    @db.Uuid
+  party_id       String?   @db.Uuid
+  source         String
+  status         String
+  unit_cost      Decimal   @db.Decimal(20, 6)
+  currency       String
+  result_opaque  Json?
+  failure_reason String?
+  occurred_at    DateTime  @default(now()) @db.Timestamptz(6)
+  tenant         Tenant         @relation(fields: [tenant_id], references: [id], onDelete: Restrict)
+  user           User           @relation(fields: [tenant_id, user_id], references: [tenant_id, id], onDelete: Restrict)
+  process        ImpoundProcess @relation(fields: [tenant_id, process_id], references: [tenant_id, id], onDelete: Restrict)
+  party          Party?         @relation(fields: [tenant_id, party_id], references: [tenant_id, id], onDelete: Restrict)
+  @@unique([tenant_id, id])
+  @@index([tenant_id, user_id, occurred_at])
+  @@index([tenant_id, process_id, occurred_at])
+  @@map("external_lookup_calls")
+}
+
 model ImpoundProcess {
   id                     String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
   tenant_id              String    @db.Uuid
@@ -4127,6 +4318,7 @@ model ImpoundProcess {
   documents              ImpoundProcessDocument[] // B-LEG-M01-07 — atos versionados (termo de liberação/termo do arrematante) com versão imutável
   presentations          ImpoundPresentation[] // B-LEG-M01-09 — baixa não reabre custódia
   party_roles            ProcessPartyRole[]
+  external_lookup_calls  ExternalLookupCall[]
 
   @@unique([tenant_id, id])
   @@index([tenant_id, yard_id, status])
@@ -4621,7 +4813,9 @@ model ImpoundRelease {
   authority_credential_id String?  @db.Uuid                // Ω5P PR-19 — proveniência: credencial do authority-portal que APROVOU (D-Ω5P-AUTH-09); NULL = via stand-in release:approve
   recipient_name         String?                          // quem retira (§2.8: só na tabela de domínio, nunca no evento/audit)
   recipient_document     String?                          // idem — PII, jamais na cadeia hash nem no audit
-  recipient_relationship String?                          // OWNER|ATTORNEY|THIRD_PARTY (app-validado)
+  recipient_relationship String?                          // OWNER|ATTORNEY|DRIVER|THIRD_PARTY (app-validado)
+  recipient_party_id     String?   @db.Uuid               // B-LEG-M08-03 — quem retira entre as pessoas do processo (texto acima segue como retrato)
+  invoice_recipient_role String?                          // B-LEG-M08-03 — quem recebe a nota: OWNER|ATTORNEY|DRIVER (app-validado; M07 consome)
   released_at            DateTime? @db.Timestamptz(6)      // saída/comprovante (art. 24) — carimbado na consumação
   repair_deadline        DateTime? @db.Timestamptz(6)     // art. 23 §1º <=60d — só FOR_REPAIR (PR-10b); NULL em PR-10a
   settled_total          Decimal?  @db.Decimal(12, 2)      // snapshot do total quitado (Decimal(12,2) — invariante)
@@ -4635,11 +4829,13 @@ model ImpoundRelease {
   authority_credential   AuthorityCredential? @relation("ReleaseAuthorityApprover", fields: [tenant_id, authority_credential_id], references: [tenant_id, id], onDelete: Restrict)
   authority_decisions    ReleaseAuthorityDecision[] // Ω5P PR-19 — trilha formal (append-only) das decisões APPROVE/REJECT
   presentation           ImpoundPresentation?
+  recipient_party        Party?         @relation("ReleaseRecipientParty", fields: [tenant_id, recipient_party_id], references: [tenant_id, id], onDelete: Restrict)
 
   @@unique([tenant_id, id])
   @@index([tenant_id, process_id])
   @@index([tenant_id, status])
   @@index([tenant_id, authority_credential_id])
+  @@index([tenant_id, recipient_party_id])
   @@map("impound_releases")
 }
 
@@ -5435,8 +5631,25 @@ model EconomicGroup {
   deleted_at DateTime? @db.Timestamptz(6)
 
   members EconomicGroupMember[]
+  fiscal_tax_rules FiscalTaxRule[]
+  fiscal_settings  TenantFiscalSetting[]
+  fiscal_source    EconomicGroupFiscalSource?
 
   @@map("economic_groups")
+}
+
+// B-LEG-M07-01/A03 — endereço canônico GLOBAL da configuração fiscal de grupo.
+// Guarda somente ids de roteamento; a configuração continua tenant-scoped e sob FORCE RLS.
+model EconomicGroupFiscalSource {
+  group_id         String        @id @db.Uuid
+  source_tenant_id String        @db.Uuid
+  created_by       String?       @db.Uuid
+  created_at       DateTime      @default(now()) @db.Timestamptz(6)
+  group            EconomicGroup @relation(fields: [group_id], references: [id], onDelete: Restrict, map: "economic_group_fiscal_sources_group_id_fkey")
+  source_tenant    Tenant        @relation("FiscalGroupSourceTenant", fields: [source_tenant_id], references: [id], onDelete: Restrict, map: "economic_group_fiscal_sources_source_tenant_id_fkey")
+
+  @@index([source_tenant_id], map: "economic_group_fiscal_sources_source_tenant_id_idx")
+  @@map("economic_group_fiscal_sources")
 }
 
 // B-GRUPO-GESTOR (FM) — marca global de uma identidade como gestora do grupo. A linha pertence

@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
 import type { Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import test from "node:test";
@@ -30,4 +31,12 @@ test("GET /parties/registry devolve a lista sempre mascarada, mesmo para quem l�
     assert.ok(!JSON.stringify(body).includes("Maria")&&!JSON.stringify(body).includes("52998224725"));
   }
   finally{await new Promise<void>(resolve=>server.close(()=>resolve()));resetPartyRuntimeForTests();}
+});
+
+test("consulta externa exige permissão própria no backend",async()=>{
+  process.env.LOG_LEVEL="silent";process.env.CORE_SAAS_PERSISTENCE="memory";
+  const [{createApp},{CoreSaasRegistry},{MemoryCoreSaasAdapter},{InMemoryCoreSaasStore}]=await Promise.all([import("../../src/app.js"),import("../../src/modules/core-saas/services/core-saas.service.js"),import("../../src/modules/core-saas/services/memory-core-saas.adapter.js"),import("../../src/modules/core-saas/store/core-saas.store.js")]);
+  const core=new CoreSaasRegistry(new InMemoryCoreSaasStore());const tenant=core.createTenant({name:"Organização Sintética",modules:["customers"]});const viewer=core.createUser({tenantId:tenant.id,name:"Consulta Sintética",email:"viewer@example.invalid",roles:["viewer"]});const server:Server=createApp(new MemoryCoreSaasAdapter(core)).listen(0,"127.0.0.1");await new Promise<void>(resolve=>server.once("listening",resolve));
+  try{const port=(server.address() as AddressInfo).port;const response=await fetch(`http://127.0.0.1:${port}/api/v1/impound-processes/${randomUUID()}/external-owner-lookup`,{method:"POST",headers:{"content-type":"application/json","x-tenant-id":tenant.id,"x-user-id":viewer.id,"x-role":"viewer"}});assert.equal(response.status,403);}
+  finally{await new Promise<void>(resolve=>server.close(()=>resolve()));}
 });

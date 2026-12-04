@@ -1,0 +1,9 @@
+{
+  "schemaVersion": 1,
+  "id": "B-LEG-M08-10-external-lookup-reservations",
+  "reason": "Inclui no rateio de uso a tabela tenant-scoped com FORCE RLS criada pelo conserto t1-10 do B-LEG-M08-10 (reserva de cota da consulta externa).",
+  "decisionRef": "D-MIG-ARQUIVO-COM-CUSTO-SEMPRE-NO-RATEIO",
+  "operations": [
+    { "kind": "include", "table": "external_lookup_reservations" }
+  ]
+}

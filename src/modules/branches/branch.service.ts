@@ -1,4 +1,11 @@
 import { env } from "../../config/env.js";
+import { inspectSafeSvg, SAFE_SVG_MIME_TYPE } from "../evidence/safe-svg.js";
+import {
+  createDefaultAttachmentService,
+  type AttachmentService,
+} from "../attachments/attachment.service.js";
+import type { AttachmentDownload, AttachmentUpload } from "../attachments/attachment.storage.js";
+import type { Attachment } from "../attachments/attachment.types.js";
 import {
   InMemoryBranchRepository,
   type BranchRepository,
@@ -27,8 +34,21 @@ import {
 
 type RawRecord = Record<string, unknown>;
 
+// B-LEG-M12-11b — contrato do logo da filial (tela 3 da maquete lote-cadastros, item t3-05): PNG, JPG ou SVG
+// até 1 MB. SVG (decisão do dono de 03/12, emenda E-M12-11b-A2-A3 item 3'): SEM dependência nova e sem
+// rasterizar — guardado como veio, exibido só por <img>, e recusado se tiver conteúdo ativo ou referência
+// externa (evidence/safe-svg.ts). O gate único só aceita SVG porque ESTA via pede por código (allowSafeSvg).
+export const LOGO_MAX_BYTES = 1024 * 1024;
+export const LOGO_ALLOWED_MIME_TYPES = ["image/png", "image/jpeg", SAFE_SVG_MIME_TYPE] as const;
+export const BRANCH_LOGO_ENTITY_TYPE = "branch";
+
+export type BranchAttachmentsResolver = () => Promise<AttachmentService>;
+
 export class BranchService {
-  constructor(private readonly repository: BranchRepository) {}
+  constructor(
+    private readonly repository: BranchRepository,
+    private readonly resolveAttachments: BranchAttachmentsResolver = createDefaultAttachmentService,
+  ) {}
 
   async list(actor: BranchActorContext, query: RawRecord): Promise<ListBranchResult> {
     const input: ListBranchInput = {
@@ -59,9 +79,11 @@ export class BranchService {
       code: parseCode(body.code),
       kind,
       status: parseOptionalStatus(body.status) ?? "active",
+      cnpj: company.cnpj ?? null,
       tradeName: company.tradeName ?? null,
       stateRegistration: company.stateRegistration ?? null,
       phone: company.phone ?? null,
+      companyEmail: company.companyEmail ?? null,
       postalCode: company.postalCode ?? null,
       street: company.street ?? null,
       number: company.number ?? null,
@@ -122,6 +144,97 @@ export class BranchService {
     if (!updated) {
       throw new BranchError(404, "BRANCH_NOT_FOUND", "not_found", "Branch was not found.");
     }
+    return updated;
+  }
+
+  // ------------------------------------------------------------------ B-LEG-M12-11b (logo da filial)
+
+  /**
+   * Envia/substitui o logo: o binário vai para o storage único de anexos (entity_type 'branch'; posse,
+   * RBAC, gate de conteúdo e scan verificados pelo serviço de anexos) e a filial guarda só o id do
+   * anexo — nunca storage key nem binário (§B2 item 8). Substituição faz soft-delete do anexo anterior.
+   * Autoridade do servidor: só PNG/JPG (o gate ainda sniffa os bytes) ou SVG seguro, e no máximo 1 MB.
+   */
+  async uploadLogo(
+    actor: BranchActorContext,
+    branchId: string,
+    upload: AttachmentUpload,
+  ): Promise<{ readonly branch: Branch; readonly attachment: Attachment }> {
+    const branch = await this.get(actor, branchId);
+    if (upload.file.sizeBytes > LOGO_MAX_BYTES) {
+      throw new BranchError(413, "BRANCH_LOGO_INVALID", "logo_too_large", "Logo must be at most 1 MB.");
+    }
+    if (!LOGO_ALLOWED_MIME_TYPES.includes(upload.file.mimeType as (typeof LOGO_ALLOWED_MIME_TYPES)[number])) {
+      throw new BranchError(415, "BRANCH_LOGO_INVALID", "logo_unsupported_type", "Logo must be a PNG, JPG or SVG image.");
+    }
+    const isSvg = upload.file.mimeType === SAFE_SVG_MIME_TYPE;
+    if (isSvg) {
+      // Recusa ANTES de tocar o storage; o gate único repete a mesma guarda (defesa em profundidade).
+      const verdict = inspectSafeSvg(upload.file.buffer);
+      if (!verdict.ok) {
+        throw new BranchError(415, "BRANCH_LOGO_INVALID", "logo_unsafe_svg", "SVG logo has active content or external references.");
+      }
+    }
+    const attachments = await this.resolveAttachments();
+    const attachment = await attachments.createUploadedAttachment(
+      actor,
+      BRANCH_LOGO_ENTITY_TYPE,
+      branch.id,
+      { ...upload, entityType: BRANCH_LOGO_ENTITY_TYPE, entityId: branch.id },
+      { allowSafeSvg: isSvg },
+    );
+    let updated: Branch | undefined;
+    try {
+      updated = await this.repository.update({
+        tenantId: actor.tenantId,
+        branchId: branch.id,
+        logoAttachmentId: attachment.id,
+      });
+      if (!updated) {
+        throw new BranchError(404, "BRANCH_NOT_FOUND", "not_found", "Branch was not found.");
+      }
+    } catch (error: unknown) {
+      // O vínculo anterior ainda é a autoridade. Compensa somente o anexo recém-criado para não
+      // deixar órfão nem apagar o logo que continuou vinculado; a falha original é preservada.
+      if (attachment.id !== branch.logoAttachmentId) {
+        await attachments.deleteAttachment(actor, attachment.id).catch(() => undefined);
+      }
+      throw error;
+    }
+    if (branch.logoAttachmentId && branch.logoAttachmentId !== attachment.id) {
+      // Só destrói o anterior DEPOIS de o novo vínculo estar confirmado. Falha de limpeza não
+      // desfaz o sucesso nem toca no anexo que acabou de ser vinculado.
+      await attachments.deleteAttachment(actor, branch.logoAttachmentId).catch(() => undefined);
+    }
+    return { branch: updated, attachment };
+  }
+
+  /** Binário do logo para a prévia (UI): stream autenticado, sem URL assinada nem storage key no payload. */
+  async getLogoDownload(actor: BranchActorContext, branchId: string): Promise<AttachmentDownload> {
+    const branch = await this.get(actor, branchId);
+    if (!branch.logoAttachmentId) {
+      throw new BranchError(404, "BRANCH_LOGO_NOT_FOUND", "logo_not_found", "Branch has no logo.");
+    }
+    const attachments = await this.resolveAttachments();
+    return attachments.getAttachmentDownload(actor, branch.logoAttachmentId);
+  }
+
+  async removeLogo(actor: BranchActorContext, branchId: string): Promise<Branch> {
+    const branch = await this.get(actor, branchId);
+    if (!branch.logoAttachmentId) {
+      throw new BranchError(404, "BRANCH_LOGO_NOT_FOUND", "logo_not_found", "Branch has no logo.");
+    }
+    const attachments = await this.resolveAttachments();
+    const updated = await this.repository.update({
+      tenantId: actor.tenantId,
+      branchId: branch.id,
+      logoAttachmentId: null,
+    });
+    if (!updated) {
+      throw new BranchError(404, "BRANCH_NOT_FOUND", "not_found", "Branch was not found.");
+    }
+    // O binário só deixa de ser alcançável depois de o vínculo ter sido limpo com sucesso.
+    await attachments.deleteAttachment(actor, branch.logoAttachmentId).catch(() => undefined);
     return updated;
   }
 
