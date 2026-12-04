@@ -39,8 +39,11 @@ export function getUserStatusTone(status: UserStatus) {
 //  · field_technician → "Técnico de Campo" (rótulo canônico do §3; o token de sessão
 //    "Operador Logistico" segue intocado no auth.adapter — é contrato de navegação);
 //  · operator/technician → "Operador Logístico" (acento correto só na exibição).
+// B-LEG-M11-06 (V6) — support → "Suporte": é o suporte interno (docs/03-atores-papeis.md:22); o "Supervisor" do
+// auth.adapter é token de sessão e segue intocado lá.
 const ROLE_DISPLAY_OVERRIDES: Record<string, string> = {
   inventory: "Estoque",
+  support: "Suporte",
   field_technician: "Técnico de Campo",
   operator: "Operador Logístico",
   technician: "Operador Logístico",
@@ -227,7 +230,7 @@ export function validateUser(input: { name?: string; email?: string; roles?: rea
     else if (email.length > EMAIL_MAX || !isEmail(email)) errors.push({ field: "email", message: "E-mail inválido." });
   }
 
-  if (!input.roles || input.roles.length === 0) errors.push({ field: "roles", message: "Selecione ao menos um papel." });
+  if (!input.roles || input.roles.length === 0) errors.push({ field: "roles", message: "Selecione ao menos um perfil de acesso." });
 
   return errors;
 }
@@ -310,12 +313,12 @@ export const USER_REASON_FEEDBACK: Record<string, UserSubmitFeedback> = {
   invalid_role: {
     reason: "invalid_role",
     field: "roles",
-    message: "Papel inválido para esta organização. Revise os papéis selecionados.",
+    message: "Perfil de acesso inválido para esta organização. Revise os perfis selecionados.",
   },
   user_role_required: {
     reason: "user_role_required",
     field: "roles",
-    message: "Selecione ao menos um papel.",
+    message: "Selecione ao menos um perfil de acesso.",
   },
   invalid_user_email: {
     reason: "invalid_user_email",

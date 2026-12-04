@@ -92,16 +92,18 @@ test("users page renderiza cabeçalho, KPIs reais, ação de criar e estado vazi
 
   assert.match(html, /Usuários/);
   assert.match(html, /Novo usuário/);
-  // KPIs reais do padrão sc_users (PR-C TELAS PADRONIZADAS) — rótulos sempre presentes;
-  // valores vêm dos dados, não fixos. "Convites pendentes" do design → "Inativos"
-  // (o enum real é active|inactive — degradação honesta declarada).
-  assert.match(html, /Usuários com acesso/);
+  // B-LEG-M11-06 (V1/V6) — os 5 indicadores da opção A aprovada; "Usuários cadastrados" (conta também os inativos).
+  assert.match(html, /Usuários cadastrados/);
+  assert.doesNotMatch(html, /Usuários com acesso/);
   assert.match(html, /Ativos/);
   assert.match(html, /Inativos/);
+  assert.match(html, /Nunca acessaram/);
   assert.match(html, /Com acesso total/);
-  // "Criado em" substitui "último acesso" — este campo não existe no contrato e nunca aparece.
-  assert.match(html, /CRIADO EM/);
-  assert.doesNotMatch(html, /[úu]ltimo acesso/i);
+  // A coluna é ÚLTIMO ACESSO (de /sessions/access-history); "Criado em" foi para o detalhe.
+  assert.match(html, /ÚLTIMO ACESSO/);
+  assert.doesNotMatch(html, /CRIADO EM/);
+  // Em demonstração o histórico de acessos não existe: o número sai "—" com o motivo, nunca zero.
+  assert.match(html, /histórico de acessos indisponível/);
   // Estado vazio real (modo mock não fabrica linhas).
   assert.match(html, /Nenhum usu[áa]rio encontrado/);
   // D-007: nenhum dado fabricado do shell antigo pode aparecer.
@@ -116,17 +118,23 @@ test("users page esconde 'Novo usuário' sem permissão de gestão", async () =>
   assert.match(html, /Usuários/);
   assert.match(html, /Nenhum usu[áa]rio encontrado/);
   assert.doesNotMatch(html, /Novo usuário/);
+  // Sem audit.read, o último acesso não é consultado e a tela diz por quê.
+  assert.match(html, /seu perfil não vê o histórico de acessos/);
 });
 
 test("B-LEG-M11-06: aparências B e C chegam à tela operacional sem inventar métricas", async () => {
-  const analytic = await renderUsers(["users.read"], "B");
+  const analytic = await renderUsers(["users.read", "audit.read"], "B");
   assert.match(analytic, /data-aparencia="B"/);
-  assert.match(analytic, /Perfis de acesso/);
-  assert.match(analytic, /criados em 30 dias/);
+  assert.match(analytic, /VISÃO ANALÍTICA/);
+  assert.match(analytic, /Acessaram hoje/);
+  assert.match(analytic, /Sessões abertas agora/);
+  assert.match(analytic, /SESSÕES/);
+  assert.doesNotMatch(analytic, /Convites pendentes|Entradas por dia/);
 
   const health = await renderUsers(["users.read"], "C");
   assert.match(health, /data-aparencia="C"/);
-  assert.match(health, /cadastros para revisar/);
-  assert.match(health, /sem equipe/);
-  assert.doesNotMatch(health, /score|pontua[çc][ãa]o/i);
+  assert.match(health, /SAÚDE DO ACESSO/);
+  assert.match(health, /Usuários pelo último acesso/);
+  assert.match(health, /SINAL DE ATENÇÃO/);
+  assert.doesNotMatch(health, /score|pontua[çc][ãa]o|de 100/i);
 });

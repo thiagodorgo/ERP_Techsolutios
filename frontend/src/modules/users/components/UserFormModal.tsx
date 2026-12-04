@@ -148,7 +148,7 @@ export function UserFormModal({
             aria-invalid={fieldErrors.roles ? true : undefined}
             aria-describedby={fieldErrors.roles ? `${FIELD_ID.roles}-error` : undefined}
           >
-            <legend style={legendStyle}>Papéis *</legend>
+            <legend style={legendStyle}>Perfis de acesso *</legend>
             <div style={roleGridStyle}>
               {roleOptions.map((option, index) => (
                 <label key={option.value} style={roleOptionStyle}>
