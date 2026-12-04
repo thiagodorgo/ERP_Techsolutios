@@ -73,8 +73,9 @@ enum LocationConsentDecisionKind { granted, revoked, declined }
 /// A linha de estado da decisão "não" (E2.6).
 String locationConsentDeclineLine(LocationConsentDecisionKind kind) {
   return switch (kind) {
-    LocationConsentDecisionKind.revoked => 'Revogado. Nada é capturado.',
-    LocationConsentDecisionKind.declined => 'Não permitido. Nada é capturado.',
+    LocationConsentDecisionKind.revoked => 'Aceite retirado. Nada é capturado.',
+    LocationConsentDecisionKind.declined =>
+      'Aviso não aceito. Nada é capturado.',
     LocationConsentDecisionKind.granted => '',
   };
 }

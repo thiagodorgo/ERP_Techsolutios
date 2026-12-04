@@ -173,8 +173,10 @@ class GeolocatorDeviceLocationProvider
 String? _permissionUnavailable(geo.LocationPermission permission) {
   return switch (permission) {
     geo.LocationPermission.whileInUse || geo.LocationPermission.always => null,
-    geo.LocationPermission.denied => 'Permissao de localizacao negada. Autorize o uso durante o app aberto para enviar o ponto operacional.',
-    geo.LocationPermission.deniedForever => 'Permissao de localizacao negada permanentemente. Abra as configuracoes do app para permitir uso durante o app aberto.',
+    geo.LocationPermission.denied =>
+      'Permissao de localizacao negada. Autorize o uso durante o app aberto para enviar o ponto operacional.',
+    geo.LocationPermission.deniedForever =>
+      'Permissao de localizacao negada permanentemente. Abra as configuracoes do app para permitir uso durante o app aberto.',
     geo.LocationPermission.unableToDetermine =>
       'Nao foi possivel determinar a permissao de localizacao.',
   };

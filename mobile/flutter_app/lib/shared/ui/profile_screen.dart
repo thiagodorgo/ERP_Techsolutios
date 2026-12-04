@@ -590,7 +590,7 @@ class _PrivacyLocationRow extends ConsumerWidget {
 }
 
 /// A situação da decisão de localização na linha do Perfil (B e C): as 4 da
-/// maquete (Pendente, Permitido, Revogado, Não permitido), com os textos da
+/// maquete, com os textos da tela de localização.
 /// tela de localização.
 class _LocationSituation {
   const _LocationSituation(this.short, this.line, this.tone);
@@ -600,7 +600,7 @@ class _LocationSituation {
     if (status == null || status.needsDecision || kind == null) {
       return const _LocationSituation(
         'Pendente',
-        'Autorize para poder enviar sua localização.',
+        'Aceite o aviso na entrada para continuar usando o app.',
         PillTone.warning,
       );
     }
@@ -611,12 +611,12 @@ class _LocationSituation {
         PillTone.done,
       ),
       LocationConsentDecisionKind.revoked => _LocationSituation(
-        'Revogado',
+        'Aceite retirado',
         locationConsentDeclineLine(kind),
         PillTone.neutral,
       ),
       LocationConsentDecisionKind.declined => _LocationSituation(
-        'Não permitido',
+        'Aviso não aceito',
         locationConsentDeclineLine(kind),
         PillTone.neutral,
       ),
