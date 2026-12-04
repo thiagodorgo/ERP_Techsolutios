@@ -58,6 +58,7 @@ final appRouterProvider = Provider<GoRouter>((ref) {
       final authAsync = ref.read(authStateProvider);
       final loc = state.matchedLocation;
       final isPublic = kRotasForaDoPortao.contains(loc);
+      if (authAsync.isLoading) return null;
 
       // Uma rota protegida só monta depois que a sessão é conhecida. A tela
       // neutra do portão não consulta registro, localização nem fila.
