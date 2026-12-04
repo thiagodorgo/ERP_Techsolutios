@@ -92,7 +92,7 @@ final appRouterProvider = Provider<GoRouter>((ref) {
 
       final gate = ref.read(locationGateProvider);
       unawaited(ref.read(locationGateProvider.notifier).recheck());
-      if (!gate.isOpen) {
+      if (!gate.isOpen && loc == '/location-gate') {
         return loc == '/location-gate' ? null : '/location-gate';
       }
 
