@@ -161,6 +161,7 @@ if (!connectionString) {
         await role.drop();
       }
     } finally {
+      await db.$executeRawUnsafe(`DELETE FROM provider_vehicles WHERE tenant_id = $1::uuid`, a);
       await db.$executeRawUnsafe(`DELETE FROM authority_units WHERE tenant_id IN ($1::uuid, $2::uuid)`, a, b);
       await db.$executeRawUnsafe(`DELETE FROM suppliers WHERE tenant_id = $1::uuid`, b);
       await db.$executeRawUnsafe(`DELETE FROM branches WHERE tenant_id = $1::uuid`, b);
