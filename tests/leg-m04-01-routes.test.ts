@@ -275,6 +275,313 @@ test("financeiro-014 · GET /financial-accounts?search= casa nome/banco e respei
   });
 });
 
+// A-SEG-01 — o cadastro rápido do título usa a MESMA validação do módulo alvo: o que a rota direta de
+// cliente/fornecedor recusa, o atalho também recusa; o que ela normaliza, o atalho normaliza igual.
+const invalidCustomerParties = [
+  { label: "document curto", reason: "invalid_document", party: { name: "Cliente Inválido", document: "123" } },
+  { label: "document com letras", reason: "invalid_document", party: { name: "Cliente Inválido", document: "ABCDEFGHIJKL" } },
+  { label: "email inválido", reason: "invalid_email", party: { name: "Cliente Inválido", email: "nao-e-email" } },
+  { label: "phone curto", reason: "invalid_phone", party: { name: "Cliente Inválido", phone: "1" } },
+] as const;
+
+function quickTitleBody(direction: "receivable" | "payable", partyType: "customer" | "supplier", party: unknown): Record<string, unknown> {
+  return { direction, party_type: partyType, amount: 100, due_date: "2026-08-10", issue_date: "2026-07-10", party };
+}
+
+async function createPlainTitle(baseUrl: string, headers: Record<string, string>, direction: "receivable" | "payable", partyType: "customer" | "supplier"): Promise<string> {
+  const created = await requestJson(baseUrl, "/api/v1/financial-titles", {
+    method: "POST",
+    headers,
+    body: { direction, party_type: partyType, party_name: "Pessoa Original", amount: 100, due_date: "2026-08-10", issue_date: "2026-07-10" },
+  });
+  assert.equal(created.status, 201);
+  return created.body.data.id as string;
+}
+
+test("A-SEG-01 · POST cliente: payload recusado pelo cadastro direto também é recusado pelo atalho (sem pessoa, sem título)", async () => {
+  await withApi(async ({ baseUrl, seed }) => {
+    const headers = authHeaders(seed.tenantA, seed.adminA, "tenant_admin");
+    for (const scenario of invalidCustomerParties) {
+      const direct = await requestJson(baseUrl, "/api/v1/customers", { method: "POST", headers, body: scenario.party });
+      assert.equal(direct.status, 400, `cadastro direto deveria recusar ${scenario.label}`);
+      assert.equal(direct.body.error.reason, scenario.reason);
+
+      const shortcut = await requestJson(baseUrl, "/api/v1/financial-titles", {
+        method: "POST",
+        headers,
+        body: quickTitleBody("receivable", "customer", scenario.party),
+      });
+      assert.equal(shortcut.status, 400, `atalho aceitou ${scenario.label}`);
+      assert.equal(shortcut.body.error.reason, scenario.reason);
+    }
+
+    const customers = await requestJson(baseUrl, "/api/v1/customers", { headers });
+    assert.equal(customers.body.pagination.total, 0);
+    const titles = await requestJson(baseUrl, "/api/v1/financial-titles", { headers });
+    assert.equal(titles.body.pagination.total, 0);
+  });
+});
+
+test("A-SEG-01 · PATCH cliente: payload inválido → 400 com o reason do módulo alvo e título intacto", async () => {
+  await withApi(async ({ baseUrl, seed }) => {
+    const headers = authHeaders(seed.tenantA, seed.adminA, "tenant_admin");
+    const titleId = await createPlainTitle(baseUrl, headers, "receivable", "customer");
+
+    for (const scenario of invalidCustomerParties) {
+      const patched = await requestJson(baseUrl, `/api/v1/financial-titles/${titleId}`, {
+        method: "PATCH",
+        headers,
+        body: { party: scenario.party },
+      });
+      assert.equal(patched.status, 400, `PATCH aceitou ${scenario.label}`);
+      assert.equal(patched.body.error.reason, scenario.reason);
+    }
+
+    const after = await requestJson(baseUrl, `/api/v1/financial-titles/${titleId}`, { headers });
+    assert.equal(after.body.data.partyName, "Pessoa Original");
+    assert.equal(after.body.data.partyId, null);
+    const customers = await requestJson(baseUrl, "/api/v1/customers", { headers });
+    assert.equal(customers.body.pagination.total, 0);
+    const titles = await requestJson(baseUrl, "/api/v1/financial-titles", { headers });
+    assert.equal(titles.body.pagination.total, 1);
+  });
+});
+
+test("A-SEG-01 · POST fornecedor: email inválido → 400 invalid_email, sem fornecedor nem título", async () => {
+  await withApi(async ({ baseUrl, seed }) => {
+    const headers = authHeaders(seed.tenantA, seed.adminA, "tenant_admin");
+    const party = { name: "Fornecedor Inválido", email: "nao-e-email" };
+    const direct = await requestJson(baseUrl, "/api/v1/suppliers", { method: "POST", headers, body: party });
+    assert.equal(direct.status, 400);
+    assert.equal(direct.body.error.reason, "invalid_email");
+
+    const shortcut = await requestJson(baseUrl, "/api/v1/financial-titles", {
+      method: "POST",
+      headers,
+      body: quickTitleBody("payable", "supplier", party),
+    });
+    assert.equal(shortcut.status, 400);
+    assert.equal(shortcut.body.error.reason, "invalid_email");
+
+    const suppliers = await requestJson(baseUrl, "/api/v1/suppliers", { headers });
+    assert.equal(suppliers.body.pagination.total, 0);
+    const titles = await requestJson(baseUrl, "/api/v1/financial-titles", { headers });
+    assert.equal(titles.body.pagination.total, 0);
+  });
+});
+
+test("A-SEG-01 · PATCH fornecedor: email inválido → 400 invalid_email e título intacto", async () => {
+  await withApi(async ({ baseUrl, seed }) => {
+    const headers = authHeaders(seed.tenantA, seed.adminA, "tenant_admin");
+    const titleId = await createPlainTitle(baseUrl, headers, "payable", "supplier");
+
+    const patched = await requestJson(baseUrl, `/api/v1/financial-titles/${titleId}`, {
+      method: "PATCH",
+      headers,
+      body: { party: { name: "Fornecedor Inválido", email: "nao-e-email" } },
+    });
+    assert.equal(patched.status, 400);
+    assert.equal(patched.body.error.reason, "invalid_email");
+
+    const after = await requestJson(baseUrl, `/api/v1/financial-titles/${titleId}`, { headers });
+    assert.equal(after.body.data.partyName, "Pessoa Original");
+    assert.equal(after.body.data.partyId, null);
+    const suppliers = await requestJson(baseUrl, "/api/v1/suppliers", { headers });
+    assert.equal(suppliers.body.pagination.total, 0);
+  });
+});
+
+test("A-SEG-01 · normalização de email igual à do módulo alvo: fornecedor baixa, cliente preserva", async () => {
+  await withApi(async ({ baseUrl, seed }) => {
+    const headers = authHeaders(seed.tenantA, seed.adminA, "tenant_admin");
+    const supplier = await requestJson(baseUrl, "/api/v1/financial-titles", {
+      method: "POST",
+      headers,
+      body: quickTitleBody("payable", "supplier", { name: "Fornecedor Email", email: "FORNECEDOR@EXAMPLE.COM" }),
+    });
+    assert.equal(supplier.status, 201);
+    const storedSupplier = await requestJson(baseUrl, `/api/v1/suppliers/${supplier.body.party.id}`, { headers });
+    assert.equal(storedSupplier.status, 200);
+    assert.equal(storedSupplier.body.data.email, "fornecedor@example.com");
+
+    const customer = await requestJson(baseUrl, "/api/v1/financial-titles", {
+      method: "POST",
+      headers,
+      body: quickTitleBody("receivable", "customer", { name: "Cliente Email", email: "CLIENTE@EXAMPLE.COM" }),
+    });
+    assert.equal(customer.status, 201);
+    const storedCustomer = await requestJson(baseUrl, `/api/v1/customers/${customer.body.party.id}`, { headers });
+    assert.equal(storedCustomer.status, 200);
+    assert.equal(storedCustomer.body.data.email, "CLIENTE@EXAMPLE.COM");
+  });
+});
+
+test("A-SEG-01 · limites do módulo alvo valem no atalho (CEP cliente 20, phone fornecedor 40, documento livre do fornecedor)", async () => {
+  await withApi(async ({ baseUrl, seed }) => {
+    const headers = authHeaders(seed.tenantA, seed.adminA, "tenant_admin");
+    const longZip = "12345-67890123456789";
+    const customer = await requestJson(baseUrl, "/api/v1/financial-titles", {
+      method: "POST",
+      headers,
+      body: quickTitleBody("receivable", "customer", { name: "Cliente CEP", document: "12345678901", zip_code: longZip }),
+    });
+    assert.equal(customer.status, 201);
+    const storedCustomer = await requestJson(baseUrl, `/api/v1/customers/${customer.body.party.id}`, { headers });
+    assert.equal(storedCustomer.body.data.zipCode, longZip);
+
+    const alias = await requestJson(baseUrl, "/api/v1/financial-titles", {
+      method: "POST",
+      headers,
+      body: quickTitleBody("receivable", "customer", { name: "Cliente CEP Alias", document: "12345678902", zipCode: longZip }),
+    });
+    assert.equal(alias.status, 201);
+    const storedAlias = await requestJson(baseUrl, `/api/v1/customers/${alias.body.party.id}`, { headers });
+    assert.equal(storedAlias.body.data.zipCode, longZip);
+
+    const longPhone = "9".repeat(40);
+    const supplier = await requestJson(baseUrl, "/api/v1/financial-titles", {
+      method: "POST",
+      headers,
+      body: quickTitleBody("payable", "supplier", { name: "Fornecedor Longo", document: "ABC-1234567890", phone: longPhone }),
+    });
+    assert.equal(supplier.status, 201);
+    const storedSupplier = await requestJson(baseUrl, `/api/v1/suppliers/${supplier.body.party.id}`, { headers });
+    assert.equal(storedSupplier.body.data.phone, longPhone);
+    assert.equal(storedSupplier.body.data.document, "ABC-1234567890");
+  });
+});
+
+test("A-SEG-01 · documento já cadastrado NÃO dispensa a validação do payload (reuso não é desvio)", async () => {
+  await withApi(async ({ baseUrl, seed }) => {
+    const headers = authHeaders(seed.tenantA, seed.adminA, "tenant_admin");
+    const existing = await requestJson(baseUrl, "/api/v1/customers", {
+      method: "POST",
+      headers,
+      body: { name: "Cliente Existente", document: "12345678901" },
+    });
+    assert.equal(existing.status, 201);
+
+    const rejected = await requestJson(baseUrl, "/api/v1/financial-titles", {
+      method: "POST",
+      headers,
+      body: quickTitleBody("receivable", "customer", { name: "Cliente Existente", document: "12345678901", email: "nao-e-email" }),
+    });
+    assert.equal(rejected.status, 400);
+    assert.equal(rejected.body.error.reason, "invalid_email");
+
+    const customers = await requestJson(baseUrl, "/api/v1/customers", { headers });
+    assert.equal(customers.body.pagination.total, 1);
+    assert.equal(customers.body.items[0].email, null);
+    const titles = await requestJson(baseUrl, "/api/v1/financial-titles", { headers });
+    assert.equal(titles.body.pagination.total, 0);
+  });
+});
+
+// A-SEG-02 — o reuso por documento é POR ORGANIZAÇÃO. Sem o predicado de tenant no findByDocument, B
+// reutilizaria a pessoa de A (cliente) ou receberia ambiguous_party por duplicatas de A (fornecedor).
+test("A-SEG-02 · reuso por documento do CLIENTE não atravessa a organização (POST e PATCH)", async () => {
+  await withApi(async ({ baseUrl, seed }) => {
+    const headersA = authHeaders(seed.tenantA, seed.adminA, "tenant_admin");
+    const headersB = authHeaders(seed.tenantB, seed.adminB, "tenant_admin");
+    const document = "12345678901";
+
+    const inA = await requestJson(baseUrl, "/api/v1/financial-titles", {
+      method: "POST",
+      headers: headersA,
+      body: quickTitleBody("receivable", "customer", { name: "Cliente A", document }),
+    });
+    assert.equal(inA.status, 201);
+    assert.equal(inA.body.party.created, true);
+
+    const inB = await requestJson(baseUrl, "/api/v1/financial-titles", {
+      method: "POST",
+      headers: headersB,
+      body: quickTitleBody("receivable", "customer", { name: "Cliente B", document }),
+    });
+    assert.equal(inB.status, 201);
+    assert.equal(inB.body.party.created, true, "B criou o próprio cadastro, não reusou o de A");
+    assert.notEqual(inB.body.party.id, inA.body.party.id);
+    assert.equal(inB.body.data.partyName, "Cliente B");
+    assert.equal(inB.body.data.partyId, inB.body.party.id);
+
+    const againInB = await requestJson(baseUrl, "/api/v1/financial-titles", {
+      method: "POST",
+      headers: headersB,
+      body: quickTitleBody("receivable", "customer", { name: "Cliente B", document }),
+    });
+    assert.equal(againInB.status, 201);
+    assert.equal(againInB.body.party.created, false);
+    assert.equal(againInB.body.party.id, inB.body.party.id);
+
+    const titleInB = await createPlainTitle(baseUrl, headersB, "receivable", "customer");
+    const patched = await requestJson(baseUrl, `/api/v1/financial-titles/${titleInB}`, {
+      method: "PATCH",
+      headers: headersB,
+      body: { party: { name: "Cliente B", document } },
+    });
+    assert.equal(patched.status, 200);
+    assert.equal(patched.body.party.created, false);
+    assert.equal(patched.body.party.id, inB.body.party.id);
+    assert.equal(patched.body.data.partyName, "Cliente B");
+
+    const customersA = await requestJson(baseUrl, "/api/v1/customers", { headers: headersA });
+    assert.equal(customersA.body.pagination.total, 1);
+    assert.equal(customersA.body.items[0].name, "Cliente A");
+    const customersB = await requestJson(baseUrl, "/api/v1/customers", { headers: headersB });
+    assert.equal(customersB.body.pagination.total, 1);
+    assert.equal(customersB.body.items[0].name, "Cliente B");
+  });
+});
+
+test("A-SEG-02 · fornecedor: duplicata de OUTRA organização não vira ambiguous_party; a duplicata local vira", async () => {
+  await withApi(async ({ baseUrl, seed }) => {
+    const headersA = authHeaders(seed.tenantA, seed.adminA, "tenant_admin");
+    const headersB = authHeaders(seed.tenantB, seed.adminB, "tenant_admin");
+    const document = "55566677788";
+    for (const name of ["Fornecedor A1", "Fornecedor A2"]) {
+      const seeded = await requestJson(baseUrl, "/api/v1/suppliers", { method: "POST", headers: headersA, body: { name, document } });
+      assert.equal(seeded.status, 201);
+    }
+
+    const inB = await requestJson(baseUrl, "/api/v1/financial-titles", {
+      method: "POST",
+      headers: headersB,
+      body: quickTitleBody("payable", "supplier", { name: "Fornecedor B1", document }),
+    });
+    assert.equal(inB.status, 201, "as duplicatas de A não podem tornar o documento ambíguo em B");
+    assert.equal(inB.body.party.created, true);
+
+    const againInB = await requestJson(baseUrl, "/api/v1/financial-titles", {
+      method: "POST",
+      headers: headersB,
+      body: quickTitleBody("payable", "supplier", { name: "Fornecedor B1", document }),
+    });
+    assert.equal(againInB.status, 201);
+    assert.equal(againInB.body.party.created, false);
+    assert.equal(againInB.body.party.id, inB.body.party.id);
+
+    const secondLocal = await requestJson(baseUrl, "/api/v1/suppliers", {
+      method: "POST",
+      headers: headersB,
+      body: { name: "Fornecedor B2", document },
+    });
+    assert.equal(secondLocal.status, 201);
+
+    const ambiguousInB = await requestJson(baseUrl, "/api/v1/financial-titles", {
+      method: "POST",
+      headers: headersB,
+      body: quickTitleBody("payable", "supplier", { name: "Fornecedor B3", document }),
+    });
+    assert.equal(ambiguousInB.status, 409);
+    assert.equal(ambiguousInB.body.error.reason, "ambiguous_party");
+
+    const suppliersB = await requestJson(baseUrl, "/api/v1/suppliers", { headers: headersB });
+    assert.equal(suppliersB.body.pagination.total, 2);
+    const suppliersA = await requestJson(baseUrl, "/api/v1/suppliers", { headers: headersA });
+    assert.equal(suppliersA.body.pagination.total, 2);
+  });
+});
+
 type SeedData = { readonly tenantA: Tenant; readonly tenantB: Tenant; readonly adminA: User; readonly adminB: User; readonly financeA: User };
 type ApiContext = { readonly baseUrl: string; readonly seed: SeedData };
 

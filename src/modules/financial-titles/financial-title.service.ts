@@ -162,7 +162,7 @@ export class FinancialTitleService {
     if (body.party_id !== undefined || body.partyId !== undefined) {
       throw partyConflictError();
     }
-    const payload = parseQuickPartyPayload(body.party);
+    const payload = parseQuickPartyPayload(body.party, partyType);
     // Valida o título inteiro (inclui o CHOKEPOINT de período) com o nome do payload como snapshot provisório.
     const input = await this.buildCreateInput(actor, body, { partyType, partyName: payload.name });
     // A-02 — pessoa e título na MESMA unidade de trabalho tenant-scoped: qualquer falha posterior
@@ -405,7 +405,7 @@ export class FinancialTitleService {
       for (const requiredPermission of requiredPermissions) {
         if (!actor.permissions.includes(requiredPermission)) throw quickPartyPermissionError(requiredPermission);
       }
-      quickPartyPayload = parseQuickPartyPayload(body.party);
+      quickPartyPayload = parseQuickPartyPayload(body.party, current.partyType);
     }
     if (explicitPartyId !== undefined && current.partyType !== "customer" && current.partyType !== "supplier") {
       throw invalidPartyReferenceError();
