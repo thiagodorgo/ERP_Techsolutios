@@ -1,0 +1,53 @@
+import type { ReactNode } from "react";
+
+import { formatErpInstant, formatLegacyBusinessDate, legacyPeriodStateLabel, legacyRecordClassLabel } from "../legacy-archive.labels";
+import type { LegacyArchiveRecord } from "../legacy-archive.types";
+
+function formatPayloadValue(value: unknown): string {
+  if (value === null || value === undefined || value === "") return "—";
+  if (typeof value === "string" || typeof value === "number" || typeof value === "boolean") return String(value);
+  try {
+    return JSON.stringify(value);
+  } catch {
+    return String(value);
+  }
+}
+
+function Field({ label, children }: { readonly label: string; readonly children: ReactNode }) {
+  return (
+    <div className="pat-ab-detail-field">
+      <span className="pat-ab-detail-label">{label}</span>
+      <span className="pat-ab-detail-val">{children}</span>
+    </div>
+  );
+}
+
+// B-LEG-M14-08 — detalhe da linha no padrão D-PADRAO-BLOCOS-CLICAVEIS. Mostra SOMENTE o payload já
+// sanitizado pelo backend (`toLegacyArchiveRecordDto`); nunca chave externa, base64, storage key ou payload cru.
+export function LegacyArchiveDetail({ record }: { readonly record: LegacyArchiveRecord }) {
+  const entries = Object.entries(record.payload);
+  return (
+    <div className="pat-ab-detail-content">
+      <div className="pat-ab-detail-grid">
+        <div className="pat-ab-detail-col">
+          <Field label="Origem">Tabela antiga {record.sourceTable}</Field>
+          <Field label="Situação do registro">{legacyRecordClassLabel(record.recordClass)}</Field>
+          <Field label="Período">{legacyPeriodStateLabel(record.periodState)}</Field>
+          <Field label="Data do fato">{formatLegacyBusinessDate(record.businessDate)}</Field>
+        </div>
+        <div className="pat-ab-detail-col">
+          <Field label="Versão do formato">{record.payloadSchemaVersion}</Field>
+          <Field label="Importado em">{formatErpInstant(record.importedAt)}</Field>
+        </div>
+      </div>
+      <div className="pat-ab-detail-grid">
+        {entries.slice(0, 12).map(([key, value]) => (
+          <div className="pat-ab-detail-col" key={key}>
+            <Field label={key}>{formatPayloadValue(value)}</Field>
+          </div>
+        ))}
+      </div>
+      {entries.length > 12 ? <p className="pat-ab-detail-note">Mostrando os primeiros 12 campos. Abra o acervo verificado para o registro completo.</p> : null}
+    </div>
+  );
+}
