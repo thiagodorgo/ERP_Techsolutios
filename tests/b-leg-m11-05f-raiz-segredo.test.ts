@@ -125,3 +125,43 @@ test("E3-2a.2 — o padrão de dev e o `.env.example` têm 32+ caracteres com pr
   assert.equal(linha[1].length >= 32, true, `o exemplo precisa ter 32+ caracteres, veio ${linha[1].length}`);
   assert.equal(linha[1].startsWith("dev-only-"), true, "o exemplo continua sendo valor de dev");
 });
+
+// O aviso de subida é do CONSUMIDOR da raiz: o `env.ts` é importado pelo logger e não pode escrever
+// (guarda G3 de sec-log-sanitiza). Os dois casos prendem o aviso e o contraste da raiz longa.
+function subirComRaiz(raiz: string): ReturnType<typeof spawnSync> {
+  return spawnSync(
+    process.execPath,
+    ["--import", "tsx", "--input-type=module", "-e", "import('./src/modules/auth/auth-runtime.ts').then(m=>m.getAccountSecurityService())"],
+    {
+      cwd: process.cwd(),
+      encoding: "utf8",
+      timeout: 60_000,
+      env: {
+        ...process.env,
+        NODE_ENV: "test",
+        LOG_LEVEL: "warn",
+        CORE_SAAS_PERSISTENCE: "prisma",
+        JWT_SECRET: raiz,
+        DATABASE_URL: "postgresql://erp:erp@db.interno.exemplo.com:5432/erp?schema=public",
+      },
+    },
+  );
+}
+
+test("E4-3 — a subida com raiz curta avisa pelo logger, sem ecoar o valor", () => {
+  const raiz = "dev-only-change-me";
+
+  const filho = subirComRaiz(raiz);
+
+  assert.equal(filho.status, 0, `${filho.stdout}\n${filho.stderr}`);
+  assert.match(filho.stdout, /esticada por SHA-256/);
+  assert.equal(filho.stdout.includes(raiz), false, "o aviso não pode ecoar o valor do segredo");
+  assert.equal(filho.stderr.includes(raiz), false, "o aviso não pode ecoar o valor do segredo");
+});
+
+test("E4-3 — a subida com raiz de 32+ caracteres não estica nem avisa", () => {
+  const filho = subirComRaiz("d".repeat(32));
+
+  assert.equal(filho.status, 0, `${filho.stdout}\n${filho.stderr}`);
+  assert.equal(/esticada por SHA-256/.test(filho.stdout), false, "raiz longa não pode avisar esticamento");
+});

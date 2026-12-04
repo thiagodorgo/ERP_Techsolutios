@@ -938,12 +938,11 @@ export function getAccountSecurityRootSecret(): string {
   // B-LEG-M11-05F (E4-3/E4-5) — a derivação de conta exige raiz de 32+ caracteres. Fora de produção
   // (complemento exato do portão acima) a raiz curta é ESTICADA por SHA-256, para dev e CI seguirem
   // funcionando sem afrouxar o crypto. Em produção não há esticamento: o portão recusa a subida.
+  // O aviso do esticamento é do CONSUMIDOR (`createAccountSecurityService`), pelo logger: este módulo é
+  // importado pelo próprio logger, então não pode escrever nem importá-lo (guarda G3 de sec-log-sanitiza).
   if (env.NODE_ENV === "production" || secret.length >= 32) {
     return secret;
   }
-  console.warn(
-    "JWT_SECRET com menos de 32 caracteres fora de produção: raiz da segurança de conta esticada por SHA-256 (valor não registrado).",
-  );
   return createHash("sha256").update(`dev-only-stretch:${secret}`).digest("hex");
 }
 
