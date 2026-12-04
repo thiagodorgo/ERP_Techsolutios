@@ -2,7 +2,12 @@ import { env } from "../../config/env.js";
 import { createDefaultImpoundService, getMemoryImpoundRepositoryForTests } from "../impound/impound.service.js";
 import { createDefaultPresentationService, getMemoryPresentationRepositoryForTests } from "../impound/impound.presentation.service.js";
 import { getMemoryReleaseRepositoryForTests } from "../release/release.service.js";
-import { AntiAbuse, AUTHORITY_ANTI_ABUSE_DEFAULTS } from "../portal-shared/index.js";
+import {
+  AntiAbuse,
+  AUTHORITY_ANTI_ABUSE_DEFAULTS,
+  InMemoryPortalAccessLogRepository,
+  createPrismaPortalAccessLogRepository,
+} from "../portal-shared/index.js";
 import { getMemoryAuthorityCredentialRepository } from "./authority-credential.repository.js";
 import { getMemoryAuthorityRemovalRepositoryForTests } from "./authority-removal.runtime.js";
 import { InMemoryAuthorityReleaseApprovalRepository, PrismaAuthorityReleaseApprovalRepository } from "./authority-release-approval.repository.js";
@@ -26,6 +31,7 @@ export async function createDefaultAuthorityRepairPhotoService(): Promise<Author
         approvals: new PrismaAuthorityReleaseApprovalRepository(prisma),
         presentations,
         impound,
+        accessLog: await createPrismaPortalAccessLogRepository(),
         antiAbuse: new AntiAbuse(AUTHORITY_ANTI_ABUSE_DEFAULTS),
         logSecret: env.PORTAL_LOG_SECRET,
         sessionSecret: env.PORTAL_AUTHORITY_SESSION_SECRET,
@@ -42,6 +48,7 @@ export async function createDefaultAuthorityRepairPhotoService(): Promise<Author
       ),
       presentations: getMemoryPresentationRepositoryForTests(),
       impound: await createDefaultImpoundService(),
+      accessLog: new InMemoryPortalAccessLogRepository(),
       antiAbuse: new AntiAbuse(AUTHORITY_ANTI_ABUSE_DEFAULTS),
       logSecret: env.PORTAL_LOG_SECRET,
       sessionSecret: env.PORTAL_AUTHORITY_SESSION_SECRET,

@@ -9,6 +9,9 @@ import {
   photoRef,
   sessionRateKey,
   type AntiAbuse,
+  type PortalAccessLogRepository,
+  type PortalAction,
+  type PortalOutcome,
 } from "../portal-shared/index.js";
 import { resolveAuthoritySession } from "./authority-portal.session.js";
 
@@ -28,6 +31,8 @@ export type AuthorityRepairPhotoDeps = {
   readonly approvals: Pick<AuthorityReleaseApprovalRepository, "findLinkedRelease">;
   readonly presentations: Pick<PresentationRepository, "findById">;
   readonly impound: ImpoundService;
+  // I10 — trilha probatória append-only de toda tentativa nas três rotas públicas (A-02 da conferência).
+  readonly accessLog: PortalAccessLogRepository;
   readonly antiAbuse: AntiAbuse;
   readonly logSecret: string;
   readonly sessionSecret: string;
@@ -42,6 +47,8 @@ type RequestContext = {
   readonly ip: string;
   readonly userAgent?: string;
 };
+
+type AuthorizedContext = { readonly credentialId: string; readonly ip: string; readonly ua?: string; readonly credKey: string };
 
 export type AuthorityRepairPhotoItem = {
   readonly opaqueRef: string;
@@ -67,11 +74,15 @@ export class AuthorityRepairPhotoService {
 
   async list(ctx: RequestContext): Promise<AuthorityRepairPhotoResult> {
     const startMs = this.clock();
-    const access = await this.authorize(ctx);
-    if (typeof access !== "string") return this.settle(startMs, access);
-    const linked = await this.linkedPresentation(access, ctx.processId, ctx.presentationId);
-    if (!linked) return this.settle(startMs, { kind: "not_found" });
-    const photos = await this.deps.impound.listRepairPhotos(this.actor(access), ctx.processId, ctx.presentationId);
+    const access = await this.authorize(ctx, "REPAIR_PHOTO_LISTED");
+    if ("kind" in access) return this.settle(startMs, access);
+    const linked = await this.linkedPresentation(access.credentialId, ctx.processId, ctx.presentationId);
+    if (!linked) {
+      await this.log("REPAIR_PHOTO_LISTED", "NOT_FOUND", undefined, access);
+      return this.settle(startMs, { kind: "not_found" });
+    }
+    const photos = await this.deps.impound.listRepairPhotos(this.actor(access.credentialId), ctx.processId, ctx.presentationId);
+    await this.log("REPAIR_PHOTO_LISTED", "AUTHORIZED", ctx.processId, access);
     return this.settle(startMs, { kind: "ok", photos: photos.map((photo) => this.toItem(photo, ctx.processId)) });
   }
 
@@ -79,16 +90,22 @@ export class AuthorityRepairPhotoService {
     ctx: RequestContext & { readonly loadUpload: () => Promise<AuthorityRepairPhotoUpload> },
   ): Promise<AuthorityRepairPhotoResult> {
     const startMs = this.clock();
-    const access = await this.authorize(ctx);
-    if (typeof access !== "string") return this.settle(startMs, access);
-    const linked = await this.linkedPresentation(access, ctx.processId, ctx.presentationId);
-    if (!linked) return this.settle(startMs, { kind: "not_found" });
-    if (linked.presentedAt || linked.voidedAt) return this.settle(startMs, { kind: "conflict" });
+    const access = await this.authorize(ctx, "REPAIR_PHOTO_UPLOADED");
+    if ("kind" in access) return this.settle(startMs, access);
+    const linked = await this.linkedPresentation(access.credentialId, ctx.processId, ctx.presentationId);
+    if (!linked) {
+      await this.log("REPAIR_PHOTO_UPLOADED", "NOT_FOUND", undefined, access);
+      return this.settle(startMs, { kind: "not_found" });
+    }
+    if (linked.presentedAt || linked.voidedAt) {
+      await this.log("REPAIR_PHOTO_UPLOADED", "CONFLICT", undefined, access);
+      return this.settle(startMs, { kind: "conflict" });
+    }
     // O multipart só é lido DEPOIS de JWE + limitador + credencial ACTIVE + proveniência + reapresentação aberta
     // (mesma ordem do upload de documentos de custódia). Sessão inválida, limitada ou fora do escopo não consegue
     // fazer o servidor bufferizar nem verificar um arquivo.
     const upload = await ctx.loadUpload();
-    const photo = await this.deps.impound.addInspectionPhoto(this.actor(access), ctx.processId, {
+    const photo = await this.deps.impound.addInspectionPhoto(this.actor(access.credentialId), ctx.processId, {
       entityType: "",
       entityId: "",
       stage: "REPAIRS",
@@ -97,16 +114,20 @@ export class AuthorityRepairPhotoService {
       clientActionId: upload.clientActionId,
       file: upload.file,
     });
+    await this.log("REPAIR_PHOTO_UPLOADED", "AUTHORIZED", ctx.processId, access);
     return this.settle(startMs, { kind: "created", photo: this.toItem(photo, ctx.processId) });
   }
 
   async download(ctx: RequestContext & { readonly opaqueRef: string }): Promise<AuthorityRepairPhotoResult> {
     const startMs = this.clock();
-    const access = await this.authorize(ctx);
-    if (typeof access !== "string") return this.settle(startMs, access);
-    const linked = await this.linkedPresentation(access, ctx.processId, ctx.presentationId);
-    if (!linked) return this.settle(startMs, { kind: "not_found" });
-    const photos = await this.deps.impound.listRepairPhotos(this.actor(access), ctx.processId, ctx.presentationId);
+    const access = await this.authorize(ctx, "REPAIR_PHOTO_DOWNLOADED");
+    if ("kind" in access) return this.settle(startMs, access);
+    const linked = await this.linkedPresentation(access.credentialId, ctx.processId, ctx.presentationId);
+    if (!linked) {
+      await this.log("REPAIR_PHOTO_DOWNLOADED", "NOT_FOUND", undefined, access);
+      return this.settle(startMs, { kind: "not_found" });
+    }
+    const photos = await this.deps.impound.listRepairPhotos(this.actor(access.credentialId), ctx.processId, ctx.presentationId);
     const key = derivePhotoRefKey(this.deps.logSecret);
     let attachmentId: string | undefined;
     for (const photo of photos) {
@@ -116,24 +137,64 @@ export class AuthorityRepairPhotoService {
     if (photos.length === 0) {
       constantTimeEqual(key, photoRef(key, "00000000-0000-0000-0000-000000000000", ctx.processId), ctx.opaqueRef);
     }
-    if (!attachmentId) return this.settle(startMs, { kind: "not_found" });
-    const file = await this.deps.impound.getInspectionPhotoDownload(this.actor(access), ctx.processId, attachmentId);
+    if (!attachmentId) {
+      await this.log("REPAIR_PHOTO_DOWNLOADED", "NOT_FOUND", undefined, access);
+      return this.settle(startMs, { kind: "not_found" });
+    }
+    const file = await this.deps.impound.getInspectionPhotoDownload(this.actor(access.credentialId), ctx.processId, attachmentId);
+    await this.log("REPAIR_PHOTO_DOWNLOADED", "AUTHORIZED", ctx.processId, access);
     return this.settle(startMs, { kind: "download", file });
   }
 
-  private async authorize(ctx: RequestContext): Promise<string | { readonly kind: "session_invalid" | "rate_limited" }> {
+  // Toda tentativa entra na trilha I10 (mesma disciplina de AuthorityCustodyDocumentService): sessão inválida,
+  // limitada, credencial inativa, fora do escopo, conflito e autorizada. process_id só no AUTHORIZED.
+  private async authorize(
+    ctx: RequestContext,
+    action: PortalAction,
+  ): Promise<AuthorizedContext | { readonly kind: "session_invalid" | "rate_limited" }> {
     const nowMs = this.clock();
     const hashedIp = ipHash(this.deps.logSecret, ctx.ip);
+    const ua = ctx.userAgent?.slice(0, 200);
     const session = await resolveAuthoritySession(ctx.authorization, this.deps.sessionSecret);
     if (!session) {
-      return this.deps.antiAbuse.checkReadRate("anon", hashedIp, nowMs).limited
-        ? { kind: "rate_limited" }
-        : { kind: "session_invalid" };
+      const limited = this.deps.antiAbuse.checkReadRate("anon", hashedIp, nowMs).limited;
+      await this.deps.accessLog.append({
+        tenantId: this.deps.tenantId,
+        portal: "AUTHORITY",
+        action,
+        outcome: limited ? "RATE_LIMITED" : "SESSION_INVALID",
+        ipHash: hashedIp,
+        userAgent: ua,
+        occurredAt: new Date(),
+      });
+      return limited ? { kind: "rate_limited" } : { kind: "session_invalid" };
     }
-    const rateKey = sessionRateKey(this.deps.logSecret, session.credentialId);
-    if (this.deps.antiAbuse.checkReadRate(rateKey, hashedIp, nowMs).limited) return { kind: "rate_limited" };
+    const credKey = sessionRateKey(this.deps.logSecret, session.credentialId);
+    const authorized: AuthorizedContext = { credentialId: session.credentialId, ip: hashedIp, ua, credKey };
+    if (this.deps.antiAbuse.checkReadRate(credKey, hashedIp, nowMs).limited) {
+      await this.log(action, "RATE_LIMITED", undefined, authorized);
+      return { kind: "rate_limited" };
+    }
     const credential = await this.deps.credentials.findById(this.deps.tenantId, session.credentialId);
-    return credential?.status === "ACTIVE" ? session.credentialId : { kind: "session_invalid" };
+    if (credential?.status !== "ACTIVE") {
+      await this.log(action, "SESSION_INVALID", undefined, authorized);
+      return { kind: "session_invalid" };
+    }
+    return authorized;
+  }
+
+  private async log(action: PortalAction, outcome: PortalOutcome, processId: string | undefined, ctx: AuthorizedContext): Promise<void> {
+    await this.deps.accessLog.append({
+      tenantId: this.deps.tenantId,
+      portal: "AUTHORITY",
+      action,
+      outcome,
+      processId,
+      queryFingerprint: ctx.credKey,
+      ipHash: ctx.ip,
+      userAgent: ctx.ua,
+      occurredAt: new Date(),
+    });
   }
 
   private async linkedPresentation(credentialId: string, processId: string, presentationId: string) {

@@ -17,7 +17,12 @@ import { InMemoryPresentationRepository } from "../src/modules/impound/impound.p
 import { PresentationService } from "../src/modules/impound/impound.presentation.service.js";
 import { ImpoundService } from "../src/modules/impound/impound.service.js";
 import { ImpoundError, type ImpoundProcess } from "../src/modules/impound/impound.types.js";
-import { AntiAbuse, AUTHORITY_ANTI_ABUSE_DEFAULTS, signAuthoritySession } from "../src/modules/portal-shared/index.js";
+import {
+  AntiAbuse,
+  AUTHORITY_ANTI_ABUSE_DEFAULTS,
+  InMemoryPortalAccessLogRepository,
+  signAuthoritySession,
+} from "../src/modules/portal-shared/index.js";
 import { JPEG_BYTES, PDF_BYTES, uploadFile } from "./helpers/upload-fixtures.js";
 
 const sessionSecret = "authority-repair-photo-session-secret-32-bytes";
@@ -50,19 +55,21 @@ async function setup() {
     { tenantId, userId: randomUUID(), roles: ["manager"], permissions: ["impound:read", "impound:transition", "release:process"] },
     process.id,
   );
+  const accessLog = new InMemoryPortalAccessLogRepository();
   const service = new AuthorityRepairPhotoService({
     tenantId,
     credentials: { findById: async (candidateTenantId, candidateCredentialId) => candidateTenantId === tenantId && [credentialId, otherCredentialId].includes(candidateCredentialId) ? { status: "ACTIVE" } : undefined },
     approvals: { findLinkedRelease: async (candidateTenantId, candidateCredentialId, candidateProcessId) => candidateTenantId === tenantId && candidateCredentialId === credentialId && candidateProcessId === process.id ? { releaseId, alreadyApproved: true } : undefined },
     presentations: presentationRepository,
     impound,
+    accessLog,
     antiAbuse: new AntiAbuse(AUTHORITY_ANTI_ABUSE_DEFAULTS),
     logSecret,
     sessionSecret,
     minLatencyMs: 0,
   });
   return {
-    service, process, presentation,
+    service, process, presentation, accessLog, presentations, tenantId,
     session: await signAuthoritySession({ credentialId }, { secret: sessionSecret }),
     otherSession: await signAuthoritySession({ credentialId: otherCredentialId }, { secret: sessionSecret }),
   };
@@ -120,6 +127,62 @@ test("autoridade recusa PDF de reparo sem criar referência pública", async () 
   const listed = await service.list(context);
   assert.equal(listed.kind, "ok");
   if (listed.kind === "ok") assert.deepEqual(listed.photos, []);
+});
+
+// A-02 da conferência conf-pr722-seg-7-14 (decisão do dono de 04/12: migração com as 3 ações): toda tentativa nas três
+// rotas públicas entra na trilha I10 — sessão inválida, fora do escopo, conflito e autorizada —, com process_id só no
+// AUTHORIZED e sem nenhum identificador do anexo, referência opaca ou nome de arquivo.
+test("A-02: listar, enviar e baixar foto de reparo gravam a trilha probatória em todo desfecho", async () => {
+  const { service, process, presentation, session, otherSession, accessLog, tenantId } = await setup();
+  const base = { processId: process.id, presentationId: presentation.id, ip: "192.0.2.10", userAgent: "agente-teste" };
+  const upload = { position: "PHOTO_06", file: uploadFile(JPEG_BYTES, "reparo.jpg", "image/jpeg") };
+
+  assert.equal((await service.list({ ...base })).kind, "session_invalid");
+  assert.equal((await service.upload({ ...base, loadUpload: async () => upload })).kind, "session_invalid");
+  assert.equal((await service.download({ ...base, opaqueRef: "0".repeat(64) })).kind, "session_invalid");
+  assert.equal((await service.list({ ...base, authorization: `Bearer ${otherSession}` })).kind, "not_found");
+  assert.equal((await service.upload({ ...base, authorization: `Bearer ${otherSession}`, loadUpload: async () => upload })).kind, "not_found");
+  assert.equal((await service.download({ ...base, authorization: `Bearer ${otherSession}`, opaqueRef: "0".repeat(64) })).kind, "not_found");
+  assert.equal((await service.upload({ ...base, authorization: `Bearer ${session}`, loadUpload: async () => upload })).kind, "created");
+  const listed = await service.list({ ...base, authorization: `Bearer ${session}` });
+  assert.equal(listed.kind, "ok");
+  const opaqueRef = listed.kind === "ok" ? listed.photos[0].opaqueRef : "";
+  assert.equal((await service.download({ ...base, authorization: `Bearer ${session}`, opaqueRef: "f".repeat(64) })).kind, "not_found");
+  assert.equal((await service.download({ ...base, authorization: `Bearer ${session}`, opaqueRef })).kind, "download");
+
+  const rows = accessLog.readForTests();
+  const outcomes = (action: string) => rows.filter((row) => row.action === action).map((row) => row.outcome);
+  assert.deepEqual(outcomes("REPAIR_PHOTO_LISTED"), ["SESSION_INVALID", "NOT_FOUND", "AUTHORIZED"]);
+  assert.deepEqual(outcomes("REPAIR_PHOTO_UPLOADED"), ["SESSION_INVALID", "NOT_FOUND", "AUTHORIZED"]);
+  assert.deepEqual(outcomes("REPAIR_PHOTO_DOWNLOADED"), ["SESSION_INVALID", "NOT_FOUND", "NOT_FOUND", "AUTHORIZED"]);
+  for (const row of rows) {
+    assert.equal(row.tenantId, tenantId);
+    assert.equal(row.portal, "AUTHORITY");
+    assert.equal(row.processId, row.outcome === "AUTHORIZED" ? process.id : undefined);
+    assert.match(row.ipHash, /^[a-f0-9]{64}$/);
+    assert.notEqual(row.ipHash, "192.0.2.10");
+  }
+  const serialized = JSON.stringify(rows);
+  assert.equal(serialized.includes(opaqueRef), false, "a referência opaca não entra no log");
+  assert.equal(serialized.includes("reparo.jpg"), false, "o nome do arquivo não entra no log");
+  assert.equal(serialized.includes("192.0.2.10"), false, "o IP cru não entra no log");
+});
+
+test("A-02: envio para reapresentação encerrada responde conflito e grava CONFLICT sem process_id", async () => {
+  const { service, process, presentation, session, accessLog, presentations, tenantId } = await setup();
+  await presentations.void(
+    { tenantId, userId: randomUUID(), roles: ["manager"], permissions: ["impound:read", "impound:transition", "release:process"] },
+    process.id,
+    presentation.id,
+    { reason: "Reapresentação encerrada no teste" },
+  );
+  const result = await service.upload({
+    processId: process.id, presentationId: presentation.id, ip: "192.0.2.11", authorization: `Bearer ${session}`,
+    loadUpload: async () => { throw new Error("o corpo não pode ser lido numa reapresentação encerrada"); },
+  });
+  assert.equal(result.kind, "conflict");
+  const rows = accessLog.readForTests().filter((row) => row.action === "REPAIR_PHOTO_UPLOADED");
+  assert.deepEqual(rows.map((row) => [row.outcome, row.processId]), [["CONFLICT", undefined]]);
 });
 
 // A-01 da conferência conf-pr722-seg-7-14: a rota pública NÃO pode ler o multipart antes de a sessão, o limitador
