@@ -114,7 +114,12 @@ async function seedProcess(input: { plate: string; renavam: string; yardId?: str
     origin_authority: input.originAuthority ?? "Órgão Autuante XPTO",
     vehicle_plate: input.plate,
     vehicle_renavam: input.renavam,
-    yard_id: input.yardId,
+    // B-LEG-M12-12 — mínimo da entrada manual (RN-PP-016) exigido pelo servidor.
+    vehicle_brand: "VW",
+    vehicle_model: "Gol",
+    vehicle_color: "Prata",
+    removal_document_number: "REM-2026-0001",
+    yard_id: input.yardId ?? randomUUID(),
   });
 }
 

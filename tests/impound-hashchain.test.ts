@@ -230,7 +230,17 @@ test("serviço: create + transições reais → verify.valid=true e seq/head coe
   resetImpoundRuntimeForTests();
   const service = createMemoryImpoundService();
   const a = actor();
-  const process = await service.create(a, { profile_id: randomUUID(), origin_authority: "Órgão X", vehicle_plate: "ABC1D23" });
+  const process = await service.create(a, {
+    profile_id: randomUUID(),
+    origin_authority: "Órgão X",
+    vehicle_plate: "ABC1D23",
+    // B-LEG-M12-12 — mínimo da entrada manual (RN-PP-016) exigido pelo servidor.
+    vehicle_brand: "Fiat",
+    vehicle_model: "Uno",
+    vehicle_color: "Prata",
+    removal_document_number: "REM-2026-0001",
+    yard_id: randomUUID(),
+  });
   assert.equal(process.status, "IN_REMOVAL");
   assert.equal(process.custodySeqHead, 1); // evento de abertura
 
