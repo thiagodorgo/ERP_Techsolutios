@@ -58,6 +58,7 @@ const WorkOrdersPage = lazy(() =>
 );
 
 const ClientesPage = lazy(() => import("./modules/registry/customers/pages/ClientesPage").then((m) => ({ default: m.ClientesPage })));
+const PessoasPage = lazy(() => import("./modules/registry/parties/pages/PessoasPage").then((m) => ({ default: m.PessoasPage })));
 const ViaturasPage = lazy(() => import("./modules/registry/vehicles/pages/ViaturasPage").then((m) => ({ default: m.ViaturasPage })));
 const EquipesPage = lazy(() => import("./modules/registry/teams/pages/EquipesPage").then((m) => ({ default: m.EquipesPage })));
 const ServicosPage = lazy(() => import("./modules/registry/service-catalog/pages/ServicosPage").then((m) => ({ default: m.ServicosPage })));
@@ -309,6 +310,14 @@ export function App() {
               element={
                 <PermissionGuard permissions={["work_orders:read"]}>
                   <ApprovalDetailPage />
+                </PermissionGuard>
+              }
+            />
+            <Route
+              path="/cadastros/pessoas"
+              element={
+                <PermissionGuard permissions={["parties:read"]}>
+                  <PessoasPage />
                 </PermissionGuard>
               }
             />

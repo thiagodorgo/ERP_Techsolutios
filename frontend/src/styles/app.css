@@ -8118,6 +8118,41 @@ button.opmap-os--atd {
 .pat-kpi-row--6 .pat-kpi__value { font-size: 18px; letter-spacing: -0.5px; line-height: 1.15; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 @media (max-width: 1340px) { .pat-kpi-row--6 .pat-kpi__value { font-size: 15.5px; letter-spacing: -0.4px; } }
 
+/* B-LEG-M01-08b · complementos aprovados da tela de notificações. */
+.nt-weeks { margin-bottom: 14px; padding: 14px 16px; background: #fff; border: 1px solid #e2e8f0; border-radius: 12px; }
+.nt-weeks__head { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; margin-bottom: 10px; }
+.nt-weeks__head h2 { margin: 0; font-size: 14px; color: #0f172a; }
+.nt-weeks__head span, .nt-memory, .nt-refresh { color: #64748b; font-size: 11.5px; }
+.nt-weeks__bars { display: grid; gap: 7px; }
+.nt-weeks__bars button { display: grid; grid-template-columns: 130px minmax(0, 1fr) 30px; gap: 9px; align-items: center; padding: 3px 6px; border: 0; background: transparent; color: #475569; font: inherit; font-size: 11.5px; cursor: pointer; text-align: left; border-radius: 6px; }
+.nt-weeks__bars button:hover, .nt-weeks__bars button[aria-pressed="true"] { background: #eff6ff; }
+.nt-weeks__bars button:focus-visible { outline: 2px solid #2563eb; outline-offset: 2px; }
+.nt-weeks__bars i { height: 10px; border-radius: 3px; background: #e2e8f0; overflow: hidden; }
+.nt-weeks__bars i b { display: block; height: 100%; border-radius: inherit; background: #2563eb; }
+.nt-weeks__bars button:first-child i b { background: #dc2626; }
+.nt-weeks__bars button:nth-child(2) i b { background: #d97706; }
+.nt-toolbar { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 10px 18px 0; }
+.nt-search { width: min(360px, 100%); }
+.nt-memory { margin: 6px 18px 0; }
+.nt-next { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin: 10px 18px 0; padding: 9px 12px; border: 1px solid #bfdbfe; border-radius: 9px; background: #eff6ff; color: #1e3a8a; font-size: 12px; }
+.nt-outliers { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin: 10px 18px 0; font-size: 11.5px; }
+.nt-outliers strong { color: #b45309; }
+.nt-outliers span { padding: 3px 8px; border-radius: 99px; background: #fff7ed; border: 1px solid #fed7aa; color: #9a3412; }
+.nt-outlier-chip { padding: 3px 8px; border: 1px solid #fed7aa; border-radius: 99px; background: #fff7ed; color: #9a3412; font: inherit; cursor: pointer; }
+.nt-outlier-chip:hover { background: #ffedd5; }
+.nt-outlier-chip:focus-visible { outline: 2px solid #2563eb; outline-offset: 2px; }
+.nt-anomaly { display: grid; gap: 4px; margin-top: 10px; padding: 10px 12px; border: 1px solid #fed7aa; border-radius: 9px; background: #fff7ed; color: #9a3412; font-size: 12px; }
+.nt-anomaly strong { color: #7c2d12; }
+.nt-due--late { color: #dc2626; }
+.nt-due--soon { color: #b45309; }
+.nt-due--later { color: #64748b; }
+@media (max-width: 760px) {
+  .nt-toolbar, .nt-next, .nt-weeks__head { align-items: stretch; flex-direction: column; }
+  .nt-refresh { white-space: normal; }
+  .nt-weeks__bars button { grid-template-columns: 90px minmax(0, 1fr) 24px; }
+  .pat-kpi-row--6 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+
 /* Filtro ativo vindo de um bloco clicável: visível e removível */
 .pat-filtro-chip-bar { padding: 10px 18px 4px; display: flex; align-items: center; }
 .pat-filtro-chip { display: inline-flex; align-items: center; gap: 8px; padding: 4px 10px; border-radius: 99px; background: #eff6ff; border: 1px solid #bfdbfe; color: #1d4ed8; font-size: 11.5px; font-weight: 700; }

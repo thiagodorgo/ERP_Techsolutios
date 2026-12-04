@@ -213,6 +213,8 @@ export type InspectionPhoto = {
   readonly createdAt: Date;
   readonly uploadedByName?: string;
   readonly duplicate?: boolean;
+  readonly presentationId?: string;
+  readonly releaseId?: string;
   readonly invalidatedReason?: string;
   readonly invalidatedBy?: string;
   readonly invalidatedByName?: string;
@@ -264,6 +266,8 @@ export type AddInspectionPhotoInput = {
   readonly inspectionId: string;
   readonly stage: PhotoStage;
   readonly position: PhotoPosition;
+  readonly presentationId?: string;
+  readonly releaseId?: string;
   readonly fileUrl: string;
   readonly fileName?: string;
   readonly contentType?: string;

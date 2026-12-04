@@ -753,7 +753,12 @@ export class PrismaImpoundRepository implements ImpoundRepository {
         file_url: input.fileUrl,
         size_bytes: input.sizeBytes ?? null,
         status: "stored",
-        metadata: { stage: input.stage, position: input.position },
+        metadata: {
+          stage: input.stage,
+          position: input.position,
+          ...(input.presentationId ? { presentationId: input.presentationId } : {}),
+          ...(input.releaseId ? { releaseId: input.releaseId } : {}),
+        },
         uploaded_by: input.actorId ?? null,
         created_by: input.actorId ?? null,
       },
@@ -765,7 +770,12 @@ export class PrismaImpoundRepository implements ImpoundRepository {
     }
     const { process } = await this.insertEventTx(input.tenantId, input.processId, locked.custody_seq_head, locked.custody_hash_head, {
       type: "PHOTO_SET",
-      payload: { stage: input.stage, position: input.position, attachmentId: attachment.id },
+      payload: {
+        stage: input.stage,
+        position: input.position,
+        attachmentId: attachment.id,
+        ...(input.presentationId ? { presentationId: input.presentationId } : {}),
+      },
       occurredAt: input.occurredAt,
       actorId: input.actorId,
     });
@@ -776,6 +786,8 @@ export class PrismaImpoundRepository implements ImpoundRepository {
         position: input.position,
         status: attachment.status,
         createdAt: attachment.created_at,
+        presentationId: input.presentationId,
+        releaseId: input.releaseId,
       },
       process,
     };
@@ -787,6 +799,21 @@ export class PrismaImpoundRepository implements ImpoundRepository {
       orderBy: [{ created_at: "asc" }],
     });
     return this.enrichInspectionPhotos(tenantId, rows);
+  }
+
+  async listRepairPhotos(tenantId: string, inspectionId: string, presentationId: string): Promise<readonly InspectionPhoto[]> {
+    const rows = await this.client.attachment.findMany({
+      where: {
+        tenant_id: tenantId,
+        entity_type: "impound_intake_inspection",
+        entity_id: inspectionId,
+        status: "stored",
+        deleted_at: null,
+        metadata: { path: ["presentationId"], equals: presentationId },
+      },
+      orderBy: [{ created_at: "asc" }],
+    });
+    return rows.map((row) => mapInspectionPhoto(row)).filter((photo) => photo.stage === "REPAIRS");
   }
 
   // vfd-013 — histórico lista stored + invalidated: a foto invalidada some da galeria/contagem, NUNCA do registro.
@@ -1115,6 +1142,10 @@ export class RlsPrismaImpoundRepository implements ImpoundRepository {
 
   listInspectionPhotosByProcess(tenantId: string, processId: string): Promise<readonly InspectionPhoto[]> {
     return withTenantRls(this.prismaClient, tenantId, (tx) => new PrismaImpoundRepository(tx).listInspectionPhotosByProcess(tenantId, processId));
+  }
+
+  listRepairPhotos(tenantId: string, inspectionId: string, presentationId: string): Promise<readonly InspectionPhoto[]> {
+    return withTenantRls(this.prismaClient, tenantId, (tx) => new PrismaImpoundRepository(tx).listRepairPhotos(tenantId, inspectionId, presentationId));
   }
 
   getInspectionPhotoAttachment(tenantId: string, processId: string, attachmentId: string, includeInvalidated?: boolean): Promise<InspectionPhotoAttachment | undefined> {
@@ -1505,7 +1536,15 @@ function mapInspectionPhoto(
     invalidatedReason: photoInvalidatedReasonFromMetadata(row.metadata),
     invalidatedBy: photoInvalidatedByFromMetadata(row.metadata),
     invalidatedAt: photoInvalidatedAtFromMetadata(row.metadata),
+    presentationId: photoMetadataString(row.metadata, "presentationId"),
+    releaseId: photoMetadataString(row.metadata, "releaseId"),
   };
+}
+
+function photoMetadataString(metadata: unknown, key: "presentationId" | "releaseId"): string | undefined {
+  if (!metadata || typeof metadata !== "object" || !(key in metadata)) return undefined;
+  const value = (metadata as Record<string, unknown>)[key];
+  return typeof value === "string" && value.length > 0 ? value : undefined;
 }
 
 function photoInvalidatedReasonFromMetadata(metadata: unknown): string | undefined {

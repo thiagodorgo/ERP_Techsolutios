@@ -5,6 +5,7 @@ import { createLogger } from "../../infra/logging/logger.js";
 import { env } from "../../config/env.js";
 import { sniffMimeType, type SniffableMimeType } from "./content-sniff.js";
 import { resolveEvidenceScanner } from "./evidence-scanner.factory.js";
+import { inspectSafeSvg, SAFE_SVG_MIME_TYPE } from "./safe-svg.js";
 
 /**
  * B-O6R-07b (Ω6R-SEC-004) · §3.1 + §3.4 do plano, EMENDADOS pelo E1·3 — O GATE ÚNICO.
@@ -59,8 +60,14 @@ declare const uploadVerificationBrand: unique symbol;
  */
 export type UploadVerification = { readonly [uploadVerificationBrand]: never };
 
+/**
+ * B-LEG-M12-11b (emenda E-M12-11b-A2-A3, item 3') — o tipo verificado é um dos sniffáveis OU o SVG seguro; o SVG
+ * só existe quando a via pede `allowSafeSvg` por código (ver `safe-svg.ts`).
+ */
+export type VerifiedMimeType = SniffableMimeType | typeof SAFE_SVG_MIME_TYPE;
+
 export type VerifiedFacts = {
-  readonly mimeType: SniffableMimeType;
+  readonly mimeType: VerifiedMimeType;
   readonly sha256: string;
   readonly sizeBytes: number;
   readonly scanner: string;
@@ -110,6 +117,12 @@ export type VerifyUploadContentInput = {
   readonly buffer: Buffer;
   readonly declaredMimeType: string;
   readonly allowedMimeTypes: readonly string[];
+  /**
+   * B-LEG-M12-11b — SVG seguro (`safe-svg.ts`) só por decisão de CÓDIGO da via, nunca pela allowlist do
+   * ambiente: a allowlist com `image/svg+xml` continua sendo entrada morta (caso A11). Hoje só o logo da
+   * filial passa `true`.
+   */
+  readonly allowSafeSvg?: boolean;
   readonly scan: {
     readonly tenantId: string;
     readonly evidenceId: string;
@@ -154,11 +167,20 @@ export async function verifyUploadContent(input: VerifyUploadContentInput): Prom
   };
 
   // (1) SNIFF — o tipo efetivo sai dos bytes.
-  const sniffed = sniffMimeType(input.buffer);
+  let sniffed: VerifiedMimeType | undefined = sniffMimeType(input.buffer);
+  if (!sniffed && input.allowSafeSvg === true && declared === SAFE_SVG_MIME_TYPE) {
+    // SVG não tem assinatura de bytes: o "sniff" dele é a guarda de conteúdo inteira, fail-closed.
+    const verdict = inspectSafeSvg(input.buffer);
+    if (!verdict.ok) {
+      throw rejection("content_unrecognized", undefined, "SVG content is not allowed.", verdict.reason);
+    }
+    sniffed = SAFE_SVG_MIME_TYPE;
+  }
   if (!sniffed) {
     throw rejection("content_unrecognized", undefined, "File content does not match any supported file signature.");
   }
-  if (!allowed.includes(sniffed)) {
+  // O SVG seguro já foi autorizado pela flag de código acima; a allowlist do ambiente nunca o lista.
+  if (sniffed !== SAFE_SVG_MIME_TYPE && !allowed.includes(sniffed)) {
     throw rejection("unsupported_media_type", sniffed, "File content type is not allowed for this upload.");
   }
   if (sniffed !== declared) {
