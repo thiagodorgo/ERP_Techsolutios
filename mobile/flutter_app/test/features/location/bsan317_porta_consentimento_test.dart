@@ -333,6 +333,8 @@ void main() {
     w.api.script.add(const ApiNetworkError()); // a revogação fica pendente
     await t.tap(find.byKey(const Key('consent-revoke')));
     await t.pumpAndSettle();
+    await t.tap(find.text('Retirar e bloquear'));
+    await t.pumpAndSettle();
     final pending = await w.store.pendingDecisionFor(_owner);
     await container.read(deviceLocationProvider).currentLocation();
 
@@ -380,11 +382,11 @@ void main() {
           await w.sync.accept(_tenant);
           await w.sync.revoke(_tenant);
         },
-        'Revogado. Nada é capturado.',
+        'Aceite retirado. Nada é capturado.',
       ),
       'não permitido': (
         (w) => w.sync.decline(_tenant),
-        'Não permitido. Nada é capturado.',
+        'Aviso não aceito. Nada é capturado.',
       ),
     };
     for (final entry in cases.entries) {
@@ -423,20 +425,19 @@ void main() {
     handle.dispose();
   });
 
-  testWidgets('W8. "Agora não" registra a decisão "não", e o cartão do Início '
-      'some', (t) async {
+  testWidgets('W8. a tela de privacidade não cria recusa; a decisão do portão '
+      'continua chegando à organização', (t) async {
     final w = _World();
+    await w.sync.decline(_tenant);
     await t.pumpWidget(_app(w));
-    await t.pumpAndSettle();
-
-    await t.tap(find.byKey(const Key('consent-decline')));
     await t.pumpAndSettle();
     final status = await w.store.status();
 
     expect(w.api.calls, ['revoke'], reason: 'a decisão vai à organização');
     expect(status.kind, LocationConsentDecisionKind.declined);
-    expect(status.needsDecision, isFalse, reason: 'o cartão do Início some');
-    expect(find.text('Não permitido. Nada é capturado.'), findsOneWidget);
+    expect(find.byKey(const Key('consent-accept')), findsNothing);
+    expect(find.byKey(const Key('consent-decline')), findsNothing);
+    expect(find.text('Aviso não aceito. Nada é capturado.'), findsOneWidget);
   });
 
   testWidgets('W9. o 6º caso: "Agora não" sem "sim" antes é "Não permitido"; '
@@ -449,21 +450,18 @@ void main() {
       ).overrideWithValue(const AsyncValue.data(AppAppearance.a)),
     ]; // B-GUI-00: a A da Localização
     final w1 = _World();
+    await w1.sync.decline(_tenant);
     await t.pumpWidget(_app(w1, extra: aparenciaA));
     await t.pumpAndSettle();
-    await t.tap(find.byKey(const Key('consent-decline')));
-    await t.pumpAndSettle();
-    expect(find.text('Não permitido. Nada é capturado.'), findsOneWidget);
+    expect(find.text('Aviso não aceito. Nada é capturado.'), findsOneWidget);
 
     // (ii)
     final w2 = _World();
+    await w2.sync.accept(_tenant);
+    await w2.sync.revoke(_tenant);
     await t.pumpWidget(_app(w2, extra: aparenciaA));
     await t.pumpAndSettle();
-    await t.tap(find.byKey(const Key('consent-accept')));
-    await t.pumpAndSettle();
-    await t.tap(find.byKey(const Key('consent-revoke')));
-    await t.pumpAndSettle();
-    expect(find.text('Revogado. Nada é capturado.'), findsOneWidget);
+    expect(find.text('Aceite retirado. Nada é capturado.'), findsOneWidget);
 
     // (iii)
     final w3 = _World();
@@ -482,12 +480,14 @@ void main() {
       ),
       findsOneWidget,
     );
-    await t.tap(find.byKey(const Key('consent-decline')));
+    await w3.sync.decline(_tenant);
+    await t.pumpWidget(const SizedBox());
+    await t.pumpWidget(_app(w3, extra: aparenciaA));
     await t.pumpAndSettle();
-    expect(find.text('Não permitido. Nada é capturado.'), findsOneWidget);
+    expect(find.text('Aviso não aceito. Nada é capturado.'), findsOneWidget);
   });
 
-  group('W10. com a linha "Revogue quando quiser" aberta, a frase do '
+  group('W10. com a linha "Retirar o aceite" aberta, a frase do '
       'histórico aparece', () {
     final states = <String, Future<void> Function(_World w)>{
       'concedido': (w) => w.sync.accept(_tenant),
@@ -522,9 +522,8 @@ void main() {
     w.api.script.add(
       const LocationConsentRefusedError('permission_required', statusCode: 403),
     );
+    await w.sync.accept(_tenant);
     await t.pumpWidget(_app(w));
-    await t.pumpAndSettle();
-    await t.tap(find.byKey(const Key('consent-accept')));
     await t.pumpAndSettle();
 
     expect(find.text('Acesso não permitido'), findsOneWidget);
@@ -547,6 +546,8 @@ void main() {
     expect(find.text('Acesso não permitido'), findsOneWidget);
     await t.tap(find.byKey(const Key('consent-revoke')));
     await t.pumpAndSettle();
+    await t.tap(find.text('Retirar e bloquear'));
+    await t.pumpAndSettle();
     expect(w2.api.calls, ['grant', 'revoke']);
     expect((await w2.store.status()).kind, LocationConsentDecisionKind.revoked);
   });
@@ -556,8 +557,8 @@ void main() {
     for (final size in const [Size(390, 812), Size(360, 740)]) {
       for (final reconfirm in [false, true]) {
         testWidgets('W11 ${size.width.toInt()}×${size.height.toInt()} '
-            '${reconfirm ? 'confirme de novo' : 'não decidiu'}: Permitir, '
-            '"Agora não" e a nota cabem sem rolar', (t) async {
+            '${reconfirm ? 'confirme de novo' : 'não decidiu'}: a orientação '
+            'do portão cabe sem rolar', (t) async {
           await t.binding.setSurfaceSize(size);
           addTearDown(() => t.binding.setSurfaceSize(null));
           final w = _World();
@@ -574,11 +575,9 @@ void main() {
           await t.pumpAndSettle();
 
           final viewport = t.getRect(find.byType(SingleChildScrollView));
-          for (final key in const [
-            'consent-accept',
-            'consent-decline',
-            'consent-later-note',
-          ]) {
+          expect(find.byKey(const Key('consent-accept')), findsNothing);
+          expect(find.byKey(const Key('consent-decline')), findsNothing);
+          for (final key in const ['consent-gate-note']) {
             final rect = t.getRect(find.byKey(Key(key)));
             expect(
               rect.top >= viewport.top && rect.bottom <= viewport.bottom,
