@@ -57,9 +57,6 @@ LocationGateStatus evaluateLocationGate({
   if (accuracy == geo.LocationAccuracyStatus.reduced) {
     return LocationGateStatus.localizacaoExataPendente;
   }
-  if (accuracy != geo.LocationAccuracyStatus.precise) {
-    return LocationGateStatus.erro;
-  }
   if (serviceEnabled == null) return LocationGateStatus.conferindo;
   if (!serviceEnabled) return LocationGateStatus.localizacaoDesligada;
   return LocationGateStatus.aberto;
