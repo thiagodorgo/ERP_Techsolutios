@@ -185,6 +185,8 @@
  "GET /api/v1/parties": "NUCLEO",
  "GET /api/v1/parties/:partyId": "NUCLEO",
  "GET /api/v1/parties/:partyId/personal-data": "NUCLEO",
+ "GET /api/v1/parties/external-lookups/limits": "NUCLEO",
+ "GET /api/v1/parties/external-lookups/me": "NUCLEO",
  "GET /api/v1/parties/registry": "NUCLEO",
  "GET /api/v1/parties/registry/preferences": "NUCLEO",
  "GET /api/v1/patios/dashboard/summary": "{patios}",

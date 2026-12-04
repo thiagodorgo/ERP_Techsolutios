@@ -496,6 +496,12 @@
   "GET /api/v1/parties/:partyId/personal-data": {
     "classe": "NAO-ALCANCADA"
   },
+  "GET /api/v1/parties/external-lookups/limits": {
+    "classe": "NAO-ALCANCADA"
+  },
+  "GET /api/v1/parties/external-lookups/me": {
+    "classe": "NAO-ALCANCADA"
+  },
   "GET /api/v1/parties/registry": {
     "classe": "NAO-ALCANCADA"
   },
