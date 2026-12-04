@@ -200,7 +200,6 @@ class LocationGateNotifier extends Notifier<LocationGateState> {
     if (!identical(_listenedStore, changeSource)) {
       _listenedStore?.changes.removeListener(_onConsentChanged);
       _listenedStore = changeSource;
-      changeSource?.changes.addListener(_onConsentChanged);
     }
     if (!identical(_listenedPort, port)) {
       _listenedPort = port;
