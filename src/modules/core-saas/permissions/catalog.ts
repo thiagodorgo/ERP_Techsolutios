@@ -362,7 +362,6 @@ export const PERMISSION_CATALOG = [
   "parties:create",
   "parties:update",
   "parties:merge",
-  "parties:update_address",
   // B-LEG-M09-01 — fundação de remoção e prestadores: unidade da autoridade, veículo/reboque de
   // prestador e motorista terceirizado. As chaves nascem com a fundação (precedente parties:* do
   // M08-01); os guards de tela entram nos blocos 02/03/06. Distribuição: admins (catálogo integral /
@@ -377,6 +376,7 @@ export const PERMISSION_CATALOG = [
   "tow_drivers:create",
   "tow_drivers:update",
   "parties:external_lookup",
+  "parties:update_address",
   ...LEGACY_ACCESS_PERMISSION_KEYS,
 ] as const;
 
@@ -544,7 +544,6 @@ const PARTY_PERMISSIONS_BY_LEGACY_ROLE = {
     "parties:read_personal",
     "parties:create",
     "parties:update",
-    "parties:update_address",
   ],
   legacy_unit_manager: [
     "parties:read",
@@ -572,7 +571,7 @@ const PARTY_PERMISSIONS_BY_LEGACY_ROLE = {
 
 const EXTERNAL_LOOKUP_PERMISSIONS_BY_LEGACY_ROLE = {
   legacy_yard_operator: ["parties:external_lookup"],
-  legacy_yard_supervisor: ["parties:external_lookup"],
+  legacy_yard_supervisor: ["parties:external_lookup", "parties:update_address"],
 } as const satisfies Partial<Record<LegacyAccessRole, readonly Permission[]>>;
 
 // B-LEG-M09-01 — fundação de remoção: leitura para consulta/operação; gestão de reboque e motorista

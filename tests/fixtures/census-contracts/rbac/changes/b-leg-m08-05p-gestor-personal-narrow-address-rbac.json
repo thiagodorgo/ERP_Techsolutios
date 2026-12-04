@@ -14,6 +14,6 @@
     { "kind": "grant", "role": "legacy_unit_manager", "permission": "parties:update_address", "after": "parties:update" },
     { "kind": "grant", "role": "legacy_unit_authority_manager", "permission": "parties:update_address", "after": "parties:update" },
     { "kind": "grant", "role": "legacy_complement_notify_presentations", "permission": "parties:update_address", "after": "parties:read_personal" },
-    { "kind": "revoke", "role": "legacy_complement_notify_presentations", "permission": "parties:update" }
+    { "kind": "revoke", "role": "legacy_complement_notify_presentations", "permission": "parties:update", "supersedes": "b-leg-m08-01-parties-rbac" }
   ]
 }
