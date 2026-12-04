@@ -1,7 +1,7 @@
 import "dotenv/config";
 
 import assert from "node:assert/strict";
-import { execFileSync, fork, type ChildProcess } from "node:child_process";
+import { execFileSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { createRequire } from "node:module";
 import path from "node:path";
@@ -12,13 +12,14 @@ import { createPrismaClient } from "../src/database/pg-connection.js";
 import { PrismaExternalLookupRepository } from "../src/modules/parties/external-lookup/external-lookup-prisma.repository.js";
 import { ExternalLookupService } from "../src/modules/parties/external-lookup/external-lookup.service.js";
 import type { VehicleRegistryLookupResult, VehicleRegistryProvider } from "../src/modules/parties/external-lookup/external-lookup.types.js";
+import { startChildServer, type ChildServer } from "./helpers/child-server.js";
 import { waitForOwnBlockedStatement, withApplicationName } from "./helpers/pg-barrier.js";
 
 // -----------------------------------------------------------------------------------------------
 // B-LEG-M08-10C · Emenda 2 §E2.1.4 — a queda do processo na janela "reserva confirmada → liquidação confirmada".
-// O próprio arquivo se reexecuta como processo-filho (`fork` com `--import tsx`, variável M0810C_CRASH_CHILD): o
-// filho roda o serviço real + o repositório Prisma real + um provedor dublê, num banco próprio.
-//   [P-4f] o dublê avisa PROVIDER_RESPONDED por IPC e o filho sai com exit 97 ANTES de devolver (M28, M31, M32);
+// O próprio arquivo se reexecuta como processo-filho (helper gerenciado `startChildServer`, `--import tsx`, variável
+// M0810C_CRASH_CHILD; avisos por linha no stdout, o "vai" do pai pelo stdin, morte da árvore pelo `stop()`): o filho roda o serviço real + o repositório Prisma real + um provedor dublê, num banco próprio.
+//   [P-4f] o dublê avisa PROVIDER_RESPONDED no stdout e o filho sai com exit 97 ANTES de devolver (M28, M31, M32);
 //   [P-4g] o filho entra em recordResult e fica bloqueado na linha da reserva (segura pelo pai; visto em
 //          pg_stat_activity pelo application_name do filho); o pai mata o filho, SOLTA a trava e só então espera a
 //          sessão do filho sumir (lição medida na §E2.1.1) (M31, M32, M34);
@@ -45,18 +46,18 @@ if (CHILD) {
   const provider: VehicleRegistryProvider = {
     ready: true, source: "dublê", unitCost: "1.250000", currency: "BRL",
     async lookupOwnerByPlate() {
-      process.send!({ event: "PROVIDER_RESPONDED" });
+      process.stdout.write("PROVIDER_RESPONDED\n");
       if (CHILD === "exit-after-response") process.exit(97);
-      await new Promise<void>((resolve) => process.once("message", () => resolve())); // "vai" do pai
-      process.send!({ event: "TX_OPEN" });
+      await new Promise<void>((resolve) => process.stdin.once("data", () => resolve())); // "vai" do pai
+      process.stdout.write("TX_OPEN\n");
       return FOUND;
     },
   };
   const service = new ExternalLookupService(new PrismaExternalLookupRepository(client), provider, organizationWide, () => new Date(NOW_ISO));
   const actor = { tenantId: process.env.M0810C_TENANT!, userId: process.env.M0810C_USER!, roles: ["operator"], permissions: ["parties:external_lookup"] };
   service.lookupOwner(actor, process.env.M0810C_PROCESS!).then(
-    () => { process.send!({ event: "DONE" }); process.exit(0); },
-    () => { process.send!({ event: "ERROR" }); process.exit(1); },
+    () => { process.stdout.write("DONE\n"); process.exit(0); },
+    () => { process.stdout.write("ERROR\n"); process.exit(1); },
   );
 } else if (!process.env.DATABASE_URL) {
   test("B-LEG-M08-10C §E2.1.4 · queda do processo exige DATABASE_URL", { skip: "Executado no backend-postgres do CI." });
@@ -85,6 +86,7 @@ if (CHILD) {
   });
 
   after(async () => {
+    await Promise.all(children.map((child) => child.stop()));
     await db?.$disconnect();
     if (admin && databaseName) await admin.$executeRawUnsafe(`DROP DATABASE IF EXISTS "${databaseName}" WITH (FORCE)`);
     await admin?.$disconnect();
@@ -103,22 +105,20 @@ if (CHILD) {
     return { tenantId, userId: user.id as string, processId: process_.id as string, actor: { tenantId, userId: user.id as string, roles: ["operator"], permissions: ["parties:external_lookup"] } };
   }
 
-  function spawnChild(mode: string, w: Awaited<ReturnType<typeof world>>, applicationName: string) {
-    const child = fork(SELF, [], {
-      execArgv: ["--import", "tsx"],
+  const children: ChildServer[] = [];
+  async function spawnChild(mode: string, w: Awaited<ReturnType<typeof world>>, applicationName: string) {
+    const server = await startChildServer({
+      args: ["--import", "tsx", SELF],
+      cwd: ROOT,
       env: { ...process.env, M0810C_CRASH_CHILD: mode, DATABASE_URL: withApplicationName(drillUrl, applicationName), M0810C_TENANT: w.tenantId, M0810C_USER: w.userId, M0810C_PROCESS: w.processId, LOG_LEVEL: "silent" },
-      stdio: ["ignore", "ignore", "pipe", "ipc"],
+      waitForReady: false,
     });
-    const events: string[] = [];
-    const exited = new Promise<{ code: number | null; signal: NodeJS.Signals | null }>((resolve) => child.once("exit", (code, signal) => resolve({ code, signal })));
-    const waitEvent = (name: string) => new Promise<void>((resolve, reject) => {
-      if (events.includes(name)) return resolve();
-      const onMessage = (message: { event: string }) => { if (message.event === name) { child.off("message", onMessage); resolve(); } };
-      child.on("message", onMessage);
-      void exited.then((status) => { if (!events.includes(name)) reject(new Error(`o filho saiu (${JSON.stringify(status)}) antes de ${name}; eventos=${events.join(">")}`)); });
+    children.push(server);
+    const closed = new Promise<{ code: number | null; signal: NodeJS.Signals | null }>((resolve) => {
+      if (server.child.exitCode !== null || server.child.signalCode !== null) resolve({ code: server.child.exitCode, signal: server.child.signalCode });
+      else server.child.once("close", (code, signal) => resolve({ code, signal }));
     });
-    child.on("message", (message: { event: string }) => events.push(message.event));
-    return { child, events, exited, waitEvent };
+    return { server, closed };
   }
 
   async function sessionsOf(applicationName: string): Promise<number> {
@@ -161,10 +161,10 @@ if (CHILD) {
     const w = await world(3);
     const before = await state(w);
     const app = `m0810c-crash-f-${process.pid}`;
-    const run = spawnChild("exit-after-response", w, app);
-    await run.waitEvent("PROVIDER_RESPONDED");
-    const status = await run.exited;
-    assert.equal(status.code, 97, `saída do filho: ${JSON.stringify(status)}`);
+    const run = await spawnChild("exit-after-response", w, app);
+    const status = await run.closed; // "close" vem depois de o stdout acabar: a linha já está lida
+    assert.ok(run.server.stdout().split(/\r?\n/).includes("PROVIDER_RESPONDED"), `o dublê respondeu antes da saída: ${run.server.output().slice(-2000)}`);
+    assert.equal(status.code, 97, `saída do filho: ${JSON.stringify(status)} ${run.server.stderr().slice(-2000)}`);
     await waitSessionGone(app);
     await assertResidue(w, before, "[P-4f]");
     crashed = w;
@@ -174,8 +174,8 @@ if (CHILD) {
     const w = await world(3);
     const before = await state(w);
     const app = `m0810c-crash-g-${process.pid}`;
-    const run = spawnChild("block-in-tx", w, app);
-    await run.waitEvent("PROVIDER_RESPONDED");
+    const run = await spawnChild("block-in-tx", w, app);
+    await run.server.waitFor("PROVIDER_RESPONDED");
     const [reservation] = await db.$queryRawUnsafe(`SELECT id::text FROM external_lookup_reservations WHERE tenant_id=$1::uuid AND process_id=$2::uuid AND status='RESERVED'`, w.tenantId, w.processId);
     assert.ok(reservation, "a reserva já existe quando o provedor responde");
     let release!: () => void;
@@ -188,14 +188,14 @@ if (CHILD) {
       await gate;
     }, { timeout: 120_000, maxWait: 60_000 });
     await ready;
-    run.child.send({ go: true });
-    await run.waitEvent("TX_OPEN");
+    run.server.write("vai");
+    await run.server.waitFor("TX_OPEN");
     const probe = createPrismaClient(drillUrl, { max: 1 });
     try {
       await waitForOwnBlockedStatement(probe, { applicationName: app, fragment: "external_lookup_reservations", label: "[P-4g] filho bloqueado em recordResult" });
     } finally { await probe.$disconnect(); }
-    (run.child as ChildProcess).kill("SIGKILL");
-    await run.exited;
+    await run.server.stop(); // mata a árvore (taskkill /F no Windows; sinal no grupo no Linux) e espera a saída
+    await run.closed;
     release();
     await holding;
     await waitSessionGone(app);
