@@ -3,7 +3,7 @@ import { randomBytes } from "node:crypto";
 import test, { after } from "node:test";
 
 import { createOrgWithUser } from "./helpers/auth-identity-fixture.js";
-import { dropHarnessObjects, runHarnessDdl } from "./helpers/pg-barrier.js";
+import { dropHarnessObjects, runHarnessDdl, waitForRoleSessionBlockedBy } from "./helpers/pg-barrier.js";
 import { administradorDe, papelGlobal } from "./helpers/users-seg-desativado-sessao.js";
 import { bearer, call, desmontarArnes, login, montarArnes, novaFamilia, trocarSenha, type Arnes, type Familia } from "./bapporg2s_familia-helper.js";
 
@@ -243,7 +243,6 @@ for (const pares of [1, 2] as const) {
 
     let g!: Awaited<ReturnType<typeof call>>;
     let t!: Awaited<ReturnType<typeof call>>;
-    let esperou = 0;
     let corpo: unknown;
 
     try {
@@ -251,21 +250,37 @@ for (const pares of [1, 2] as const) {
       const solta = new Promise<void>((resolve) => { soltar = resolve; });
       let travou!: () => void;
       const travada = new Promise<void>((resolve) => { travou = resolve; });
+      let travaPid = 0;
       const trava = h.admin.$transaction(async (tx) => {
         await tx.$queryRaw`SELECT id FROM roles WHERE key = 'field_technician' FOR UPDATE`;
+        const [{ pid }] = await tx.$queryRaw<Array<{ pid: number }>>`SELECT pg_backend_pid() AS pid`;
+        travaPid = Number(pid);
         travou();
         await solta;
       }, { timeout: 60_000 });
 
       await travada;
       const grant = call(h, "/api/v1/users/access-grants", { method: "POST", headers: adminZ.headers, body: { email: f.email, name: "Técnico do grupo" } });
-      assert.equal(await ate(h, 1, 5_000), 1, "coreografia: a concessão está parada depois de ler a origem");
+      // W1: a CONCESSÃO parada na trava do papel (transactionid), bloqueada pelo pid da própria trava.
+      const w1 = await waitForRoleSessionBlockedBy(h.admin, {
+        roleName: h.role.roleName,
+        blockedByPid: travaPid,
+        locktypes: ["transactionid", "tuple"],
+        label: "a concessão parada na trava do papel",
+        timeoutMs: 5_000,
+      });
       const troca = trocarSenha(h, token, f.password, nova);
-      const w2 = await ate(h, 2, 1_500);
+      // W2: a TROCA esperando a CONCESSÃO na linha de origem (transactionid/tuple — nunca relation).
+      await waitForRoleSessionBlockedBy(h.admin, {
+        roleName: h.role.roleName,
+        blockedByPid: w1.pid,
+        locktypes: ["transactionid", "tuple"],
+        label: "a troca esperando a concessão na linha de origem",
+        timeoutMs: 1_500,
+      });
       soltar();
       await trava;
       [g, t] = await Promise.all([grant, troca]);
-      esperou = w2;
     } catch (error) {
       corpo = error;
     }
@@ -273,7 +288,6 @@ for (const pares of [1, 2] as const) {
     await dropHarnessObjects(h.admin, corpo, [`DROP TRIGGER IF EXISTS ${name} ON local_auth_credentials`, `DROP FUNCTION IF EXISTS ${name}_fn()`]);
     if (corpo !== undefined) throw corpo;
 
-    assert.equal(esperou, 2, "coreografia: a troca espera a concessão em voo");
     const rows = await h.admin.localAuthCredential.findMany({ where: { email: f.email }, select: { tenant_id: true, password_hash: true } });
     const mudaram = antes.filter((old) => rows.find((row) => row.tenant_id === old.tenant_id)?.password_hash !== old.password_hash).length;
     const copiaDeAntes = antes.some((old) => old.password_hash === rows.find((row) => row.tenant_id === z)?.password_hash);
@@ -288,6 +302,64 @@ for (const pares of [1, 2] as const) {
     assert.equal(velhaEmZ, 200, "GP-ATOM-TARDIA: a senha de antes segue valendo em todos");
   });
 }
+
+test("GP-ATOM-TARDIA+ — positivo: a troca grava ANTES de a concessão ler a origem: troca 200, um hash só, Z nasce com a senha nova e a velha não vale", { timeout: 120_000 }, async () => {
+  const h = await harness();
+  const f = await novaFamilia(h, "atomtpos", { pairs: 2 });
+  const quemTroca = f.orgs[f.orgs.length - 1]!;
+  const tenant = await h.admin.tenant.create({ data: { name: `S2P atompos ${randomBytes(4).toString("hex")}`, slug: `s2p-ap-${randomBytes(5).toString("hex")}` } });
+  const z = tenant.id;
+
+  h.tenantIds.push(z);
+  await papelGlobal(h, "field_technician", "tenant");
+  await h.admin.economicGroupMember.create({ data: { tenant_id: z, group_id: f.groupId, valid_from: new Date("2026-01-01T00:00:00Z"), valid_to: null } });
+  const adminZ = await administradorDe(h, z);
+  const session = await login(h, quemTroca.tenantId, f.email, f.password);
+
+  assert.equal(session.status, 200);
+  const token = String(session.body.data.access_token ?? session.body.data.accessToken);
+  const nova = "SenhaNova!2026-AtomPos-Aa";
+
+  // A concessão para na PRIMEIRA escrita (a linha 'em_curso' de user_creation_log), ANTES de ler a origem FOR SHARE.
+  let soltar!: () => void;
+  const solta = new Promise<void>((resolve) => { soltar = resolve; });
+  let travou!: () => void;
+  const travada = new Promise<void>((resolve) => { travou = resolve; });
+  let travaPid = 0;
+  const trava = h.admin.$transaction(async (tx) => {
+    await tx.$executeRaw`LOCK TABLE user_creation_log IN EXCLUSIVE MODE`;
+    const [{ pid }] = await tx.$queryRaw<Array<{ pid: number }>>`SELECT pg_backend_pid() AS pid`;
+    travaPid = Number(pid);
+    travou();
+    await solta;
+  }, { timeout: 60_000 });
+
+  await travada;
+  const grant = call(h, "/api/v1/users/access-grants", { method: "POST", headers: adminZ.headers, body: { email: f.email, name: "Técnico do grupo" } });
+  await waitForRoleSessionBlockedBy(h.admin, {
+    roleName: h.role.roleName,
+    blockedByPid: travaPid,
+    locktypes: ["relation", "transactionid", "tuple"],
+    label: "a concessão parada na primeira escrita",
+    timeoutMs: 5_000,
+  });
+  const t = await trocarSenha(h, token, f.password, nova);
+  assert.equal(t.status, 200, "a troca conclui 200 com a concessão ainda parada antes de ler a origem");
+  soltar();
+  await trava;
+  const g = await grant;
+  assert.equal(g.status, 201, "a concessão conclui 201 depois da troca");
+
+  const rows = await h.admin.localAuthCredential.findMany({ where: { email: f.email }, select: { tenant_id: true, password_hash: true } });
+  const novaEmZ = (await login(h, z, f.email, nova)).status;
+  const velhaEmZ = (await login(h, z, f.email, f.password)).status;
+  const velhaEmX = (await login(h, quemTroca.tenantId, f.email, f.password)).status;
+
+  assert.equal(new Set(rows.map((row) => row.password_hash)).size, 1, "GP-ATOM-TARDIA+: um hash só entre todos os pares");
+  assert.equal(novaEmZ, 200, "GP-ATOM-TARDIA+: Z nasce com a senha nova");
+  assert.equal(velhaEmZ, 401, "GP-ATOM-TARDIA+: a senha velha não entra em Z");
+  assert.equal(velhaEmX, 401, "GP-ATOM-TARDIA+: a senha velha não entra em X");
+});
 
 // B-APP-ORG-2S (Emenda 1.8.3.17 §2.3 (a), C5-02) — a redefinição por um pátio do grupo e a religação feita pelo técnico
 // num PAR do grupo se serializam. T tem a identidade em X e H (mesmo grupo); W é outra empresa, fora do grupo, com conta e

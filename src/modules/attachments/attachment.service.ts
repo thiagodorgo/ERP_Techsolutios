@@ -49,6 +49,8 @@ export class AttachmentService {
     entityTypeRaw: string,
     entityIdRaw: string,
     upload: AttachmentUpload,
+    // B-LEG-M12-11b — só o logo da filial pede SVG seguro (decisão de código, nunca do env nem da rota genérica).
+    options: { readonly allowSafeSvg?: boolean } = {},
   ): Promise<Attachment> {
     const entityType = parseRequiredEntityType(entityTypeRaw);
     const entityId = parseRequiredUuid(entityIdRaw, "entityId");
@@ -75,6 +77,7 @@ export class AttachmentService {
       buffer: upload.file.buffer,
       declaredMimeType: upload.file.mimeType,
       allowedMimeTypes: readChecklistStorageConfig().allowedMimeTypes,
+      allowSafeSvg: options.allowSafeSvg === true,
       scan: {
         tenantId: actor.tenantId,
         evidenceId: entityId,
@@ -264,7 +267,7 @@ async function createPrismaAttachmentService(): Promise<AttachmentService> {
  * 422/503 já existiam e ficam idênticos (contrato vigente, afirmado por `attachments-crud.test.ts`); o
  * 415 é a família nova do sniff, com o `reason` dizendo QUAL das três recusas de conteúdo ocorreu.
  */
-function toAttachmentGateError(error: unknown): unknown {
+export function toAttachmentGateError(error: unknown): unknown {
   if (!(error instanceof UploadGateError)) return error;
   const status = uploadGateStatus(error.kind);
   if (status === 422) {

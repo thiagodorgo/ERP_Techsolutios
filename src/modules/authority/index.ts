@@ -115,8 +115,30 @@ export {
   type AuthorityReleaseApprovalServiceResolver,
 } from "./authority-release-approval.controller.js";
 export { parseDecideRequest, parseProcessIdParam, type DecideRequestBody } from "./authority-release-approval.validators.js";
+// B-LEG-M02-07A — documentos de custódia no portal, sem papéis ERP fabricados; escopo por proveniência.
+export {
+  AuthorityCustodyDocumentService,
+  type AuthorityCustodyDocumentDeps,
+  type AuthorityDocumentResult,
+} from "./authority-custody-document.service.js";
+export {
+  InMemoryAuthorityCustodyDocumentScopeRepository,
+  PrismaAuthorityCustodyDocumentScopeRepository,
+} from "./authority-custody-document.repository.js";
+export type { AuthorityCustodyDocumentScopeRepository } from "./authority-custody-document.types.js";
+export {
+  AuthorityCustodyDocumentController,
+  type AuthorityCustodyDocumentServiceResolver,
+} from "./authority-custody-document.controller.js";
+export {
+  createDefaultAuthorityCustodyDocumentService,
+  resetAuthorityCustodyDocumentRuntimeForTests,
+} from "./authority-custody-document.runtime.js";
 export {
   getMemoryAuthorityRemovalRepository,
   resetMemoryAuthorityRemovalRepositoryForTests,
 } from "./authority-removal.repository.js";
 export { getMemoryAuthorityRemovalRepositoryForTests } from "./authority-removal.runtime.js";
+export { AuthorityRepairPhotoService, type AuthorityRepairPhotoDeps, type AuthorityRepairPhotoResult } from "./authority-repair-photo.service.js";
+export { createDefaultAuthorityRepairPhotoService, resetAuthorityRepairPhotoRuntimeForTests } from "./authority-repair-photo.runtime.js";
+export { AuthorityRepairPhotoController, type AuthorityRepairPhotoServiceResolver } from "./authority-repair-photo.controller.js";

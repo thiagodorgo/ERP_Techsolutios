@@ -135,11 +135,42 @@ export function parseOptionalUf(value: unknown): string | null | undefined {
   return uf;
 }
 
+// B-LEG-M12-11b — CNPJ da empresa (filial): gravado com EXATOS 14 dígitos (sem máscara), com os dois
+// dígitos verificadores validados (mod-11, pesos 5..2 / 6..2 — Anexo VI da IN RFB 1.863/2018). O
+// backend é a autoridade final (CLAUDE.md Parte B §2 item 4): a UI mascara e pré-valida, quem decide
+// é este parse. Sequências repetidas (11.111.111-11/11 etc.) passam no mod-11 e são recusadas aqui.
+const CNPJ_REPEATED = /^(\d)\1{13}$/;
+
+export function cnpjCheckDigit(digits: string, length: 12 | 13): number {
+  const weights = length === 12 ? [5, 4, 3, 2, 9, 8, 7, 6, 5, 4, 3, 2] : [6, 5, 4, 3, 2, 9, 8, 7, 6, 5, 4, 3, 2];
+  const sum = weights.reduce((total, weight, index) => total + weight * Number(digits[index]), 0);
+  const rest = sum % 11;
+  return rest < 2 ? 0 : 11 - rest;
+}
+
+export function isValidCnpj(value: string): boolean {
+  const digits = value.replace(/\D/g, "");
+  if (digits.length !== 14 || CNPJ_REPEATED.test(digits)) return false;
+  return Number(digits[12]) === cnpjCheckDigit(digits, 12) && Number(digits[13]) === cnpjCheckDigit(digits, 13);
+}
+
+/** Aceita com ou sem máscara ("12.345.678/0001-90" ou dígitos); devolve SOMENTE os 14 dígitos. */
+export function parseOptionalCnpj(value: unknown): string | null | undefined {
+  const text = parseOptionalCompanyText(value, "cnpj", 18);
+  if (text === null || text === undefined) return text;
+  if (!isValidCnpj(text)) {
+    throw new BranchError(400, "BRANCH_INVALID", "invalid_field", "cnpj is invalid.");
+  }
+  return text.replace(/\D/g, "");
+}
+
 export function parseBranchCompanyInput(body: Record<string, unknown>): BranchCompanyInput {
   return {
+    cnpj: parseOptionalCnpj(body.cnpj),
     tradeName: parseOptionalCompanyText(body.tradeName, "tradeName", 200),
     stateRegistration: parseOptionalCompanyText(body.stateRegistration, "stateRegistration", 40),
     phone: parseOptionalCompanyText(body.phone, "phone", 30),
+    companyEmail: parseOptionalCompanyEmail(body.companyEmail, "companyEmail"),
     postalCode: parseOptionalPostalCode(body.postalCode),
     street: parseOptionalCompanyText(body.street, "street", 200),
     number: parseOptionalCompanyText(body.number, "number", 20),

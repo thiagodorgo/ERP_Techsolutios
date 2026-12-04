@@ -20,7 +20,24 @@ export type PortalName = (typeof PORTAL_NAMES)[number];
 // Ω5P PR-17b (aditivo): PHOTO_VIEWED = leitura de UMA foto de evidência minimizada (I10: quem viu, quando, de
 // onde). A migração 20260852000000 alarga o CHECK de action (+PHOTO_VIEWED, aditivo/não-destrutivo). MESMO
 // allowlist do DOSSIER_VIEWED (A1 — junta-5): nunca attachmentId/opaqueRef em claro no log.
-export const PORTAL_ACTIONS = ["CHALLENGE_ISSUED", "LOOKUP", "DOSSIER_VIEWED", "RELEASE_REQUESTED", "LOGIN", "REMOVAL_REQUESTED", "RELEASE_DECIDED", "PHOTO_VIEWED"] as const;
+export const PORTAL_ACTIONS = [
+  "CHALLENGE_ISSUED",
+  "LOOKUP",
+  "DOSSIER_VIEWED",
+  "RELEASE_REQUESTED",
+  "LOGIN",
+  "REMOVAL_REQUESTED",
+  "RELEASE_DECIDED",
+  "PHOTO_VIEWED",
+  "CUSTODY_DOCUMENT_UPLOADED",
+  "CUSTODY_DOCUMENT_LISTED",
+  "CUSTODY_DOCUMENT_DOWNLOADED",
+  // B-LEG-M02-08 (aditivo): fotos de reparo da reapresentação pela autoridade (listar, enviar, baixar). A migração
+  // 20261204100000 alarga o CHECK de action. MESMA allowlist: nunca attachmentId/opaqueRef/storage key no log.
+  "REPAIR_PHOTO_LISTED",
+  "REPAIR_PHOTO_UPLOADED",
+  "REPAIR_PHOTO_DOWNLOADED",
+] as const;
 export type PortalAction = (typeof PORTAL_ACTIONS)[number];
 
 // Desfecho INTERNO (NUNCA exposto). ISSUED = desafio emitido; FOUND/NOT_FOUND/FACTOR_MISMATCH = resultado da
@@ -46,6 +63,9 @@ export const PORTAL_OUTCOMES = [
   "LOCKED",
   "APPROVED",
   "REJECTED",
+  // B-LEG-M02-08 (aditivo, só app): CONFLICT = envio de foto de reparo para reapresentação já encerrada (409). Sem
+  // CHECK de banco para outcome; sempre com process_id NULL (o CHECK process_found não o aceita).
+  "CONFLICT",
 ] as const;
 export type PortalOutcome = (typeof PORTAL_OUTCOMES)[number];
 

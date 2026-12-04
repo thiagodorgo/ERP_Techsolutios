@@ -102,6 +102,8 @@ export class PrismaImpoundRepository implements ImpoundRepository {
           unidentified_reason: input.unidentifiedReason ?? null,
           yard_id: input.yardId ?? null,
           profile_id: input.profileId,
+          branch_id: input.branchId ?? null,
+          uop_id: input.uopId ?? null,
           regime_scope: regime.scope,
           regime_owner_notif_days: regime.owner_notif_days,
           regime_notice_edict_day: regime.notice_edict_day,
@@ -687,7 +689,12 @@ export class PrismaImpoundRepository implements ImpoundRepository {
         file_url: input.fileUrl,
         size_bytes: input.sizeBytes ?? null,
         status: "stored",
-        metadata: { stage: input.stage, position: input.position },
+        metadata: {
+          stage: input.stage,
+          position: input.position,
+          ...(input.presentationId ? { presentationId: input.presentationId } : {}),
+          ...(input.releaseId ? { releaseId: input.releaseId } : {}),
+        },
         uploaded_by: input.actorId ?? null,
         created_by: input.actorId ?? null,
       },
@@ -699,7 +706,12 @@ export class PrismaImpoundRepository implements ImpoundRepository {
     }
     const { process } = await this.insertEventTx(input.tenantId, input.processId, locked.custody_seq_head, locked.custody_hash_head, {
       type: "PHOTO_SET",
-      payload: { stage: input.stage, position: input.position, attachmentId: attachment.id },
+      payload: {
+        stage: input.stage,
+        position: input.position,
+        attachmentId: attachment.id,
+        ...(input.presentationId ? { presentationId: input.presentationId } : {}),
+      },
       occurredAt: input.occurredAt,
       actorId: input.actorId,
     });
@@ -710,6 +722,8 @@ export class PrismaImpoundRepository implements ImpoundRepository {
         position: input.position,
         status: attachment.status,
         createdAt: attachment.created_at,
+        presentationId: input.presentationId,
+        releaseId: input.releaseId,
       },
       process,
     };
@@ -721,6 +735,21 @@ export class PrismaImpoundRepository implements ImpoundRepository {
       orderBy: [{ created_at: "asc" }],
     });
     return rows.map(mapInspectionPhoto);
+  }
+
+  async listRepairPhotos(tenantId: string, inspectionId: string, presentationId: string): Promise<readonly InspectionPhoto[]> {
+    const rows = await this.client.attachment.findMany({
+      where: {
+        tenant_id: tenantId,
+        entity_type: "impound_intake_inspection",
+        entity_id: inspectionId,
+        status: "stored",
+        deleted_at: null,
+        metadata: { path: ["presentationId"], equals: presentationId },
+      },
+      orderBy: [{ created_at: "asc" }],
+    });
+    return rows.map(mapInspectionPhoto).filter((photo) => photo.stage === "REPAIRS");
   }
 
   // vfd-013 — histórico lista stored + invalidated: a foto invalidada some da galeria/contagem, NUNCA do registro.
@@ -1017,6 +1046,10 @@ export class RlsPrismaImpoundRepository implements ImpoundRepository {
     return withTenantRls(this.prismaClient, tenantId, (tx) => new PrismaImpoundRepository(tx).listInspectionPhotosByProcess(tenantId, processId));
   }
 
+  listRepairPhotos(tenantId: string, inspectionId: string, presentationId: string): Promise<readonly InspectionPhoto[]> {
+    return withTenantRls(this.prismaClient, tenantId, (tx) => new PrismaImpoundRepository(tx).listRepairPhotos(tenantId, inspectionId, presentationId));
+  }
+
   getInspectionPhotoAttachment(tenantId: string, processId: string, attachmentId: string, includeInvalidated?: boolean): Promise<InspectionPhotoAttachment | undefined> {
     return withTenantRls(this.prismaClient, tenantId, (tx) => new PrismaImpoundRepository(tx).getInspectionPhotoAttachment(tenantId, processId, attachmentId, includeInvalidated));
   }
@@ -1207,6 +1240,8 @@ type ProcessRecord = {
   readonly unidentified_reason: string | null;
   readonly yard_id: string | null;
   readonly profile_id: string;
+  readonly branch_id?: string | null;
+  readonly uop_id?: string | null;
   readonly regime_scope: string;
   readonly regime_owner_notif_days: number;
   readonly regime_notice_edict_day: number;
@@ -1264,6 +1299,8 @@ function mapProcess(record: ProcessRecord): ImpoundProcess {
     unidentifiedReason: record.unidentified_reason ?? undefined,
     yardId: record.yard_id ?? undefined,
     profileId: record.profile_id,
+    branchId: record.branch_id ?? undefined,
+    uopId: record.uop_id ?? undefined,
     regime: {
       scope: record.regime_scope as NonNullable<ImpoundProcess["regime"]>["scope"],
       ownerNotifDays: record.regime_owner_notif_days,
@@ -1393,7 +1430,15 @@ function mapInspectionPhoto(row: {
     invalidatedReason: photoInvalidatedReasonFromMetadata(row.metadata),
     invalidatedBy: photoInvalidatedByFromMetadata(row.metadata),
     invalidatedAt: photoInvalidatedAtFromMetadata(row.metadata),
+    presentationId: photoMetadataString(row.metadata, "presentationId"),
+    releaseId: photoMetadataString(row.metadata, "releaseId"),
   };
+}
+
+function photoMetadataString(metadata: unknown, key: "presentationId" | "releaseId"): string | undefined {
+  if (!metadata || typeof metadata !== "object" || !(key in metadata)) return undefined;
+  const value = (metadata as Record<string, unknown>)[key];
+  return typeof value === "string" && value.length > 0 ? value : undefined;
 }
 
 function photoInvalidatedReasonFromMetadata(metadata: unknown): string | undefined {

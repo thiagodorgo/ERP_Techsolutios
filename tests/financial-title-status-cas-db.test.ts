@@ -6,7 +6,6 @@ import test from "node:test";
 import {
   assertApplicationNamePropagated,
   buildApplicationName,
-  countBlockedStatements,
   waitForOwnBlockedStatement,
   withApplicationName,
 } from "./helpers/pg-barrier.js";
@@ -148,17 +147,26 @@ if (!connectionString) {
       assert.equal(outcome.rejected, false, `a retentativa com o estado fresco tinha de vencer (${JSON.stringify((outcome.error as Error)?.message)})`);
       assert.equal((await h.client.financialTitle.findUniqueOrThrow({ where: { id: s.titleId } })).status, "cancelled");
     });
-    // (2) Três mudanças forçadas: open→scheduled (W1) e scheduled→in_dispute (W2, na fila atrás do perdedor). O perdedor
-    //     casa 0 em open, relê scheduled, tenta de novo, bloqueia em W2 e casa 0 de novo → 409, nunca uma 3ª tentativa.
+    // (2) Três mudanças forçadas: open→scheduled (W1) e scheduled→in_dispute (W2). O perdedor casa 0 em
+    //     open, relê scheduled, tenta de novo, bloqueia em W2 e casa 0 de novo → 409, nunca uma 3ª tentativa.
+    //     B-LEG-M12-03V — rendezvous DETERMINÍSTICO: a relêitura fresca do perdedor para num portão
+    //     explícito; W2 só parte quando a tentativa 1 JÁ DEVOLVEU 0 (sinal `reached`) e o portão só
+    //     abre com W2 segurando a trava da linha (sinal `updated`). Antes, o commit do W1 acordava
+    //     todos os esperadores do lock de tupla de uma vez (XactLockTableWait = broadcast) e o W2 podia
+    //     adquirir a tupla ANTES do re-check (EvalPlanQual) da tentativa 1 — o perdedor enroscava na tx
+    //     do W2, relia in_dispute e a retentativa ACEITAVA (vermelho do CI, run 47163451423:
+    //     "tinha de RECUSAR e aceitou"; reproduzido local em 5/5 com W2 enfileirado antes do perdedor).
     await withHarness(connection, "k11h-409", async (h, s) => {
+      const gate = makeFreshReadGate();
       const first = await holdWinner(h, s, "status-scheduled");
-      const loser = settle(h.titleService.changeStatus(s.actor, s.titleId, { status: "cancelled" }));
+      const loser = settle(h.titleServiceWithGatedFreshRead(gate).changeStatus(s.actor, s.titleId, { status: "cancelled" }));
       await waitForOwnBlockedStatement(h.client, { applicationName, fragment: "financial_titles", label: "perdedor atrás de W1" });
-      const second = await holdWinner(h, s, "status-in-dispute-after-scheduled");
-      await waitForBlockedCount(h, "financial_titles", 2, "perdedor e W2 na fila de W1");
       first.release();
       await first.done;
+      await gate.reached;
+      const second = await holdWinner(h, s, "status-in-dispute-after-scheduled");
       await second.updated;
+      gate.open();
       await waitForOwnBlockedStatement(h.client, { applicationName, fragment: "financial_titles", label: "retentativa do perdedor atrás de W2" });
       assert.equal(loser.settled(), false);
       second.release();
@@ -196,13 +204,52 @@ function expectRefusedOutcome(outcome: SettledOutcome, statusCode: number, reaso
   );
 }
 
-async function waitForBlockedCount(h: Harness, fragment: string, minimum: number, label: string): Promise<void> {
-  const deadline = Date.now() + 15000;
-  for (;;) {
-    if ((await countBlockedStatements(h.client, { fragment, applicationName })) >= minimum) return;
-    if (Date.now() > deadline) assert.fail(`timeout esperando ${minimum} statements bloqueados em ${fragment} — ${label}`);
-    await new Promise((resolve) => setTimeout(resolve, 25));
-  }
+// B-LEG-M12-03V — portão da relêitura fresca (T-K11h/2). O serviço chama `findById` duas vezes no
+// changeStatus: a leitura inicial (getWritable) e a relêitura após o primeiro CAS falhar. O portão
+// deixa a 1ª passar e SEGURA a 2ª até o teste abrir — o sinal explícito que ordena a coreografia:
+// tentativa 1 devolveu 0 → W2 toma a linha → só então a relêitura corre. Sem relógio, sem ordem de
+// fila de lock. Chamada extra além das duas esperadas é erro de coreografia, não silêncio.
+type FreshReadGate = {
+  readonly reached: Promise<void>;
+  open(): void;
+  arriveOnSecondCall(): Promise<void>;
+};
+
+function makeFreshReadGate(): FreshReadGate {
+  let markReached!: () => void;
+  const reached = new Promise<void>((resolve) => {
+    markReached = resolve;
+  });
+  let openGate!: () => void;
+  const opened = new Promise<void>((resolve) => {
+    openGate = resolve;
+  });
+  let calls = 0;
+  return {
+    reached,
+    open: () => openGate(),
+    arriveOnSecondCall: async () => {
+      calls += 1;
+      if (calls > 2) throw new Error(`fresh-read gate: findById chamado ${calls}× — a coreografia esperava exatamente 2`);
+      if (calls < 2) return;
+      markReached();
+      await opened;
+    },
+  };
+}
+
+function gatedFreshReadRepository<T extends { findById(tenantId: string, financialTitleId: string): Promise<unknown> }>(real: T, gate: FreshReadGate): T {
+  return new Proxy(real, {
+    get(target, prop) {
+      if (prop === "findById") {
+        return async (tenantId: string, financialTitleId: string) => {
+          await gate.arriveOnSecondCall();
+          return target.findById(tenantId, financialTitleId);
+        };
+      }
+      return Reflect.get(target, prop, target);
+    },
+  }) as T;
 }
 
 async function linkedDepositedCheque(h: Harness, s: Seed): Promise<string> {
@@ -259,9 +306,10 @@ async function holdWinner(h: Harness, s: Seed, kind: WinnerKind, chequeId?: stri
         assert.ok(await titles.changeStatus({ tenantId: s.tenantId, financialTitleId: s.titleId, fromStatus: "open", status: "scheduled" }));
         ready();
       } else {
-        // W2: entra na fila atrás de W1 (e do perdedor). O predicado aceita a versão VISÍVEL no snapshot (open — W1 ainda
-        // não commitou), senão o scan nem a consideraria e W2 não entraria na fila; quando W1 commita, a re-checagem
-        // (EvalPlanQual) roda sobre a tupla nova (scheduled) e casa.
+        // W2 (B-LEG-M12-03V): parte SOMENTE depois que W1 commitou e a tentativa 1 do perdedor já devolveu 0
+        // (sinal `gate.reached`) — adquire a trava da linha de imediato (não há concorrência na fila) e segura
+        // in_dispute sem commitar até o `release`. `updated` é o sinal explícito de que a trava está segurada
+        // antes de o portão liberar a relêitura fresca; a retentativa do perdedor bloqueia DETERMINISTICAMENTE aqui.
         const pending = txClient.$executeRawUnsafe(
           `UPDATE financial_titles SET status = 'in_dispute' WHERE tenant_id = $1::uuid AND id = $2::uuid AND status IN ('open', 'scheduled')`,
           s.tenantId,
@@ -300,7 +348,7 @@ type Seed = Awaited<ReturnType<typeof seed>>;
 async function bootstrap(connection: string) {
   const [
     { PrismaPg }, { PrismaClient }, { env }, { setTenantRlsContext, withTenantRls }, { acquirePeriodLockShared }, titles, entries, cheques,
-    { PrismaFinancialTitleRepository }, { PrismaChequeRepository }, { PrismaFinancialEntryRepository },
+    { PrismaFinancialTitleRepository, createPrismaFinancialPeriodCloseRepository }, { PrismaChequeRepository }, { PrismaFinancialEntryRepository },
   ] = await Promise.all([
     import("@prisma/adapter-pg"), import("@prisma/client"), import("../src/config/env.js"), import("../src/database/rls.js"),
     import("../src/database/financial-period-lock.js"),
@@ -313,6 +361,8 @@ async function bootstrap(connection: string) {
   assert.equal(env.CORE_SAAS_PERSISTENCE, "prisma");
   const client = new PrismaClient({ adapter: new PrismaPg({ connectionString: connection }) });
   await assertApplicationNamePropagated(client, applicationName);
+  const repo = new PrismaFinancialTitleRepository(client);
+  const periodCloseRepo = await createPrismaFinancialPeriodCloseRepository();
   return {
     client,
     withTenantRls,
@@ -323,9 +373,13 @@ async function bootstrap(connection: string) {
     PrismaFinancialEntryRepository,
     deriveCompetencia: titles.deriveCompetencia,
     titleService: await titles.createDefaultFinancialTitleService(),
+    // B-LEG-M12-03V (T-K11h/2) — serviço REAL montado com um portão na relêitura fresca: o CAS e a
+    // retentativa única são o código do produto; o portão só ORDENA a coreografia do teste (abaixo).
+    titleServiceWithGatedFreshRead: (gate: FreshReadGate) =>
+      new titles.FinancialTitleService(gatedFreshReadRepository(repo, gate), periodCloseRepo, async () => true),
     entryService: await entries.createDefaultFinancialEntryService(),
     chequeService: await cheques.createDefaultChequeService(),
-    repo: new PrismaFinancialTitleRepository(client),
+    repo,
     tenantIds: [] as string[],
   };
 }

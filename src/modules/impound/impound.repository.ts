@@ -104,6 +104,7 @@ export interface ImpoundRepository {
   // usada para RECOMPUTAR o opaqueRef contra o CONJUNTO COMPLETO (requisito C4: sem early-return). Nenhum
   // storage_key/fileUrl aqui (é o mesmo InspectionPhoto público, minimizado).
   listInspectionPhotosByProcess(tenantId: string, processId: string): Promise<readonly InspectionPhoto[]>;
+  listRepairPhotos(tenantId: string, inspectionId: string, presentationId: string): Promise<readonly InspectionPhoto[]>;
   // Ω5P PR-17b — leitura ESTREITA do Attachment BRUTO de UMA foto (storage_key/provider) — SÓ chamada DEPOIS que
   // o opaqueRef do cliente já foi validado por HMAC. undefined = não encontrada/removida/fora do processo.
   getInspectionPhotoAttachment(tenantId: string, processId: string, attachmentId: string, includeInvalidated?: boolean): Promise<InspectionPhotoAttachment | undefined>;
@@ -196,6 +197,8 @@ export class InMemoryImpoundRepository implements ImpoundRepository {
       unidentifiedReason: input.unidentifiedReason,
       yardId: input.yardId,
       profileId: input.profileId,
+      branchId: input.branchId,
+      uopId: input.uopId,
       status: "IN_REMOVAL",
       enteredAt: undefined,
       frozenAt: undefined,
@@ -549,12 +552,19 @@ export class InMemoryImpoundRepository implements ImpoundRepository {
       sizeBytes: input.sizeBytes,
       storageProvider: input.storageProvider,
       storageKey: input.storageKey,
+      presentationId: input.presentationId,
+      releaseId: input.releaseId,
     };
     this.photos.push(photo);
     // PHOTO_SET encadeado (prova hash) — etapa/posição + attachmentId.
     const { process: withEvent } = this.appendInternal(process, {
       type: "PHOTO_SET",
-      payload: { stage: input.stage, position: input.position, attachmentId: photo.id },
+      payload: {
+        stage: input.stage,
+        position: input.position,
+        attachmentId: photo.id,
+        ...(input.presentationId ? { presentationId: input.presentationId } : {}),
+      },
       occurredAt: input.occurredAt,
       actorId: input.actorId,
     });
@@ -564,6 +574,8 @@ export class InMemoryImpoundRepository implements ImpoundRepository {
       position: photo.position,
       status: photo.status,
       createdAt: photo.createdAt,
+      presentationId: photo.presentationId,
+      releaseId: photo.releaseId,
     };
     return { photo: publicPhoto, process: withEvent };
   }
@@ -577,6 +589,15 @@ export class InMemoryImpoundRepository implements ImpoundRepository {
         position: photo.position,
         status: photo.status,
         createdAt: photo.createdAt,
+      }));
+  }
+
+  async listRepairPhotos(tenantId: string, inspectionId: string, presentationId: string): Promise<readonly InspectionPhoto[]> {
+    return this.photos
+      .filter((photo) => photo.tenantId === tenantId && photo.inspectionId === inspectionId && photo.status === "stored"
+        && photo.stage === "REPAIRS" && photo.presentationId === presentationId)
+      .map(({ id, stage, position, status, createdAt, presentationId: linkedPresentationId, releaseId }) => ({
+        id, stage, position, status, createdAt, presentationId: linkedPresentationId, releaseId,
       }));
   }
 
