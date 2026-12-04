@@ -54,6 +54,8 @@ export type ProcessListItem = {
   readonly vehicleColor: string | null;
   readonly vehicleTypeId?: string | null;
   readonly removalDocumentNumber?: string | null;
+  readonly financialInstitutionId: string | null;
+  readonly financialInstitutionName: string | null;
   readonly vehicleUnidentified: boolean;
   readonly yardId: string | null;
   readonly profileId: string;
@@ -186,6 +188,8 @@ export type ProcessesFilters = {
   readonly status: ProcessStatusFilter;
   readonly yardId: string;
   readonly vehicleTypeId?: string;
+  readonly financialInstitutionId?: string;
+  readonly financed?: boolean;
   readonly plate: string;
   readonly limit?: number;
   // B-LEG-M01-02 — filtros de servidor (busca multi-campo, fila, período, autoridade, paginação).
@@ -268,6 +272,7 @@ export type ProcessUpdatePayload = {
   readonly authorityCaseNumber?: string | null;
   readonly incidentReportNumber?: string | null;
   readonly legalBasis?: string | null;
+  readonly financialInstitutionId?: string | null;
 };
 
 export type ProcessCreateField =

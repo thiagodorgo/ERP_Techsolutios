@@ -59,7 +59,10 @@ export class FinancialInstitutionService {
   }
 
   async update(actor: FinancialInstitutionActorContext, financialInstitutionId: string, body: RawRecord): Promise<FinancialInstitution> {
-    await this.get(actor, financialInstitutionId);
+    const current = await this.get(actor, financialInstitutionId);
+    if (current.tenantId === undefined) {
+      throw new FinancialInstitutionError(403, "FINANCIAL_INSTITUTION_FORBIDDEN", "global_catalog_read_only", "Global financial institutions can only be changed by the platform.");
+    }
     const input: UpdateFinancialInstitutionInput = {
       tenantId: actor.tenantId,
       financialInstitutionId: parseRequiredUuid(financialInstitutionId, "financialInstitutionId"),
