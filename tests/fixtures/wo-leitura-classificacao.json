@@ -493,7 +493,25 @@
   "GET /api/v1/parties/:partyId": {
     "classe": "NAO-ALCANCADA"
   },
+  "GET /api/v1/parties/:partyId/bank-accounts": {
+    "classe": "NAO-ALCANCADA"
+  },
   "GET /api/v1/parties/:partyId/personal-data": {
+    "classe": "NAO-ALCANCADA"
+  },
+  "GET /api/v1/parties/authorized-transporters": {
+    "classe": "NAO-ALCANCADA"
+  },
+  "GET /api/v1/parties/bank-accounts/:accountId/events": {
+    "classe": "NAO-ALCANCADA"
+  },
+  "GET /api/v1/parties/legal-entities/branches/:targetId": {
+    "classe": "NAO-ALCANCADA"
+  },
+  "GET /api/v1/parties/legal-entities/organization": {
+    "classe": "NAO-ALCANCADA"
+  },
+  "GET /api/v1/parties/legal-entities/yards/:targetId": {
     "classe": "NAO-ALCANCADA"
   },
   "GET /api/v1/parties/registry": {

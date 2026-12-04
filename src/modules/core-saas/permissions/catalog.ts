@@ -376,6 +376,11 @@ export const PERMISSION_CATALOG = [
   "tow_drivers:create",
   "tow_drivers:update",
   "parties:external_lookup",
+  // B-LEG-M08-07 — dados do emitente e conta de remessa sao administracao da organizacao;
+  // o cadastro de transportadores autorizados tambem atende o complemento legado especifico.
+  "organization_legal:manage",
+  "parties:bank_account_manage",
+  "parties:screen_authorized_transporters",
   ...LEGACY_ACCESS_PERMISSION_KEYS,
 ] as const;
 
@@ -564,6 +569,9 @@ const PARTY_PERMISSIONS_BY_LEGACY_ROLE = {
     "parties:read_personal",
     "parties:update",
   ],
+  legacy_complement_transport_authorizations: [
+    "parties:screen_authorized_transporters",
+  ],
 } as const satisfies Partial<Record<LegacyAccessRole, readonly Permission[]>>;
 
 const EXTERNAL_LOOKUP_PERMISSIONS_BY_LEGACY_ROLE = {
@@ -630,6 +638,12 @@ const legacyAccessRolePermissions = Object.fromEntries(
     ],
   ]),
 ) as unknown as Record<LegacyAccessRole, readonly Permission[]>;
+
+legacyAccessRolePermissions.legacy_complement_transport_authorizations = [
+  ...(LEGACY_ACCESS_ROLE_PERMISSIONS.legacy_complement_transport_authorizations as readonly Permission[]),
+  ...M09_FOUNDATION_PERMISSIONS_BY_LEGACY_ROLE.legacy_complement_transport_authorizations,
+  ...PARTY_PERMISSIONS_BY_LEGACY_ROLE.legacy_complement_transport_authorizations,
+];
 
 export const ROLE_PERMISSIONS = {
   super_admin: PERMISSION_CATALOG,
