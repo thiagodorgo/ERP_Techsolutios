@@ -38,6 +38,7 @@ const TENANT_SCREEN_PERMISSION_KEYS: readonly `screen:${string}`[] = [
   "screen:telemetry.rastreamento",
   "screen:patios.yards",
   "screen:patios.processes",
+  "screen:patios.inspectionReview",
   "screen:patios.releases",
   "screen:patios.auctions",
   "screen:patios.notifications",
@@ -86,6 +87,10 @@ const TENANT_SCREEN_PERMISSION_KEYS: readonly `screen:${string}`[] = [
   "screen:tenant.checklistEditor",
   "screen:operations.workOrderCreate",
   "screen:operations.workOrderDetail",
+  "screen:tenant.legacyArchive",
+  "screen:tenant.legacyArchiveAccessLog",
+  "screen:tenant.legacyArchiveMedia",
+  "screen:tenant.legacyHolds",
 ];
 
 export const LEGACY_ACCESS_PERMISSION_KEYS = [

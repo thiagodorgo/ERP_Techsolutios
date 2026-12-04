@@ -1,0 +1,272 @@
+{
+  "schemaVersion": 1,
+  "id": "b-leg-m14-08-archive-screens-rbac",
+  "reason": "Registra as 4 chaves de tela do arquivo do sistema velho e da area de espera no contrato derivado: o catalogo ganha screen:tenant.legacyArchive, screen:tenant.legacyArchiveAccessLog, screen:tenant.legacyArchiveMedia e screen:tenant.legacyHolds (super_admin/tenant_admin/platform_admin por derivacao; papeis principais legados por spread), preservando identidade e ordem.",
+  "decisionRef": "B-LEG-M14-08 (PLANO/M14.md; D-MIG-PERMISSAO-POR-TELA)",
+  "operations": [
+    {
+      "kind": "grant",
+      "role": "super_admin",
+      "permission": "screen:tenant.legacyArchive",
+      "after": "screen:operations.workOrderDetail"
+    },
+    {
+      "kind": "grant",
+      "role": "super_admin",
+      "permission": "screen:tenant.legacyArchiveAccessLog",
+      "after": "screen:tenant.legacyArchive"
+    },
+    {
+      "kind": "grant",
+      "role": "super_admin",
+      "permission": "screen:tenant.legacyArchiveMedia",
+      "after": "screen:tenant.legacyArchiveAccessLog"
+    },
+    {
+      "kind": "grant",
+      "role": "super_admin",
+      "permission": "screen:tenant.legacyHolds",
+      "after": "screen:tenant.legacyArchiveMedia"
+    },
+    {
+      "kind": "grant",
+      "role": "tenant_admin",
+      "permission": "screen:tenant.legacyArchive",
+      "after": "screen:operations.workOrderDetail"
+    },
+    {
+      "kind": "grant",
+      "role": "tenant_admin",
+      "permission": "screen:tenant.legacyArchiveAccessLog",
+      "after": "screen:tenant.legacyArchive"
+    },
+    {
+      "kind": "grant",
+      "role": "tenant_admin",
+      "permission": "screen:tenant.legacyArchiveMedia",
+      "after": "screen:tenant.legacyArchiveAccessLog"
+    },
+    {
+      "kind": "grant",
+      "role": "tenant_admin",
+      "permission": "screen:tenant.legacyHolds",
+      "after": "screen:tenant.legacyArchiveMedia"
+    },
+    {
+      "kind": "grant",
+      "role": "platform_admin",
+      "permission": "screen:tenant.legacyArchive",
+      "after": "screen:operations.workOrderDetail"
+    },
+    {
+      "kind": "grant",
+      "role": "platform_admin",
+      "permission": "screen:tenant.legacyArchiveAccessLog",
+      "after": "screen:tenant.legacyArchive"
+    },
+    {
+      "kind": "grant",
+      "role": "platform_admin",
+      "permission": "screen:tenant.legacyArchiveMedia",
+      "after": "screen:tenant.legacyArchiveAccessLog"
+    },
+    {
+      "kind": "grant",
+      "role": "platform_admin",
+      "permission": "screen:tenant.legacyHolds",
+      "after": "screen:tenant.legacyArchiveMedia"
+    },
+    {
+      "kind": "grant",
+      "role": "legacy_consultation",
+      "permission": "screen:tenant.legacyArchive",
+      "after": "screen:operations.workOrderDetail"
+    },
+    {
+      "kind": "grant",
+      "role": "legacy_consultation",
+      "permission": "screen:tenant.legacyArchiveAccessLog",
+      "after": "screen:tenant.legacyArchive"
+    },
+    {
+      "kind": "grant",
+      "role": "legacy_consultation",
+      "permission": "screen:tenant.legacyArchiveMedia",
+      "after": "screen:tenant.legacyArchiveAccessLog"
+    },
+    {
+      "kind": "grant",
+      "role": "legacy_consultation",
+      "permission": "screen:tenant.legacyHolds",
+      "after": "screen:tenant.legacyArchiveMedia"
+    },
+    {
+      "kind": "grant",
+      "role": "legacy_management_consultation",
+      "permission": "screen:tenant.legacyArchive",
+      "after": "screen:operations.workOrderDetail"
+    },
+    {
+      "kind": "grant",
+      "role": "legacy_management_consultation",
+      "permission": "screen:tenant.legacyArchiveAccessLog",
+      "after": "screen:tenant.legacyArchive"
+    },
+    {
+      "kind": "grant",
+      "role": "legacy_management_consultation",
+      "permission": "screen:tenant.legacyArchiveMedia",
+      "after": "screen:tenant.legacyArchiveAccessLog"
+    },
+    {
+      "kind": "grant",
+      "role": "legacy_management_consultation",
+      "permission": "screen:tenant.legacyHolds",
+      "after": "screen:tenant.legacyArchiveMedia"
+    },
+    {
+      "kind": "grant",
+      "role": "legacy_yard_operator",
+      "permission": "screen:tenant.legacyArchive",
+      "after": "screen:operations.workOrderDetail"
+    },
+    {
+      "kind": "grant",
+      "role": "legacy_yard_operator",
+      "permission": "screen:tenant.legacyArchiveAccessLog",
+      "after": "screen:tenant.legacyArchive"
+    },
+    {
+      "kind": "grant",
+      "role": "legacy_yard_operator",
+      "permission": "screen:tenant.legacyArchiveMedia",
+      "after": "screen:tenant.legacyArchiveAccessLog"
+    },
+    {
+      "kind": "grant",
+      "role": "legacy_yard_operator",
+      "permission": "screen:tenant.legacyHolds",
+      "after": "screen:tenant.legacyArchiveMedia"
+    },
+    {
+      "kind": "grant",
+      "role": "legacy_release_operator",
+      "permission": "screen:tenant.legacyArchive",
+      "after": "screen:operations.workOrderDetail"
+    },
+    {
+      "kind": "grant",
+      "role": "legacy_release_operator",
+      "permission": "screen:tenant.legacyArchiveAccessLog",
+      "after": "screen:tenant.legacyArchive"
+    },
+    {
+      "kind": "grant",
+      "role": "legacy_release_operator",
+      "permission": "screen:tenant.legacyArchiveMedia",
+      "after": "screen:tenant.legacyArchiveAccessLog"
+    },
+    {
+      "kind": "grant",
+      "role": "legacy_release_operator",
+      "permission": "screen:tenant.legacyHolds",
+      "after": "screen:tenant.legacyArchiveMedia"
+    },
+    {
+      "kind": "grant",
+      "role": "legacy_yard_supervisor",
+      "permission": "screen:tenant.legacyArchive",
+      "after": "screen:operations.workOrderDetail"
+    },
+    {
+      "kind": "grant",
+      "role": "legacy_yard_supervisor",
+      "permission": "screen:tenant.legacyArchiveAccessLog",
+      "after": "screen:tenant.legacyArchive"
+    },
+    {
+      "kind": "grant",
+      "role": "legacy_yard_supervisor",
+      "permission": "screen:tenant.legacyArchiveMedia",
+      "after": "screen:tenant.legacyArchiveAccessLog"
+    },
+    {
+      "kind": "grant",
+      "role": "legacy_yard_supervisor",
+      "permission": "screen:tenant.legacyHolds",
+      "after": "screen:tenant.legacyArchiveMedia"
+    },
+    {
+      "kind": "grant",
+      "role": "legacy_unit_manager",
+      "permission": "screen:tenant.legacyArchive",
+      "after": "screen:operations.workOrderDetail"
+    },
+    {
+      "kind": "grant",
+      "role": "legacy_unit_manager",
+      "permission": "screen:tenant.legacyArchiveAccessLog",
+      "after": "screen:tenant.legacyArchive"
+    },
+    {
+      "kind": "grant",
+      "role": "legacy_unit_manager",
+      "permission": "screen:tenant.legacyArchiveMedia",
+      "after": "screen:tenant.legacyArchiveAccessLog"
+    },
+    {
+      "kind": "grant",
+      "role": "legacy_unit_manager",
+      "permission": "screen:tenant.legacyHolds",
+      "after": "screen:tenant.legacyArchiveMedia"
+    },
+    {
+      "kind": "grant",
+      "role": "legacy_unit_authority_manager",
+      "permission": "screen:tenant.legacyArchive",
+      "after": "screen:operations.workOrderDetail"
+    },
+    {
+      "kind": "grant",
+      "role": "legacy_unit_authority_manager",
+      "permission": "screen:tenant.legacyArchiveAccessLog",
+      "after": "screen:tenant.legacyArchive"
+    },
+    {
+      "kind": "grant",
+      "role": "legacy_unit_authority_manager",
+      "permission": "screen:tenant.legacyArchiveMedia",
+      "after": "screen:tenant.legacyArchiveAccessLog"
+    },
+    {
+      "kind": "grant",
+      "role": "legacy_unit_authority_manager",
+      "permission": "screen:tenant.legacyHolds",
+      "after": "screen:tenant.legacyArchiveMedia"
+    },
+    {
+      "kind": "grant",
+      "role": "legacy_finance",
+      "permission": "screen:tenant.legacyArchive",
+      "after": "screen:operations.workOrderDetail"
+    },
+    {
+      "kind": "grant",
+      "role": "legacy_finance",
+      "permission": "screen:tenant.legacyArchiveAccessLog",
+      "after": "screen:tenant.legacyArchive"
+    },
+    {
+      "kind": "grant",
+      "role": "legacy_finance",
+      "permission": "screen:tenant.legacyArchiveMedia",
+      "after": "screen:tenant.legacyArchiveAccessLog"
+    },
+    {
+      "kind": "grant",
+      "role": "legacy_finance",
+      "permission": "screen:tenant.legacyHolds",
+      "after": "screen:tenant.legacyArchiveMedia"
+    }
+  ]
+}
