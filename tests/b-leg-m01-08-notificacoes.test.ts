@@ -147,6 +147,61 @@ test("A3 · blocos clicáveis: vencidas, vencem em 7 dias e todas; filtro por ja
   assert.equal(page2.total, 6);
 });
 
+test("A3-faixas · cada janela retorna exatamente os processos dos seus limites (filtro, não só contagem)", () => {
+  const days = [7, 8, 13, 14, 15, 20, 21, 22] as const;
+  const snapshot: ToNotifySnapshot = {
+    candidates: days.map((n) => candidate({ processId: `proc-${n}`, plate: `TST${n}A00`, enteredAt: NOW, ownerNotifDays: n, noticeEdictDay: 0 })),
+    notifications: [],
+  };
+  const ids = (result: { items: readonly ToNotifyItem[] }) => result.items.map((item) => item.vehicle.processId);
+
+  const parsed = parseToNotifyQuery({ window: "due_8_14", page: "1", pageSize: "25" });
+  const band8to14 = queryToNotify(snapshot, parsed, NOW);
+  assert.deepEqual(ids(band8to14), ["proc-8", "proc-13", "proc-14"], "8 e 14 entram; 7 e 15 ficam fora");
+  assert.equal(band8to14.total, 3);
+
+  const band15to21 = queryToNotify(snapshot, { window: "due_15_21", page: 1, pageSize: 25 }, NOW);
+  assert.deepEqual(ids(band15to21), ["proc-15", "proc-20", "proc-21"], "15 e 21 entram; 14 e 22 ficam fora");
+  assert.equal(band15to21.total, 3);
+
+  const after21 = queryToNotify(snapshot, { window: "due_after_21", page: 1, pageSize: 25 }, NOW);
+  assert.deepEqual(ids(after21), ["proc-22"], "21 não entra em >21; 22 entra");
+  assert.equal(after21.total, 1);
+
+  const soon = queryToNotify(snapshot, { window: "due_soon", page: 1, pageSize: 25 }, NOW);
+  assert.deepEqual(ids(soon), ["proc-7"]);
+  assert.equal(queryToNotify(snapshot, { window: "overdue", page: 1, pageSize: 25 }, NOW).total, 0);
+
+  const all = queryToNotify(snapshot, { page: 1, pageSize: 25 }, NOW);
+  assert.deepEqual(all.counts, { overdue: 0, dueSoon: 1, due8To14: 3, due15To21: 3, dueAfter21: 1, all: 8 });
+
+  const page1 = queryToNotify(snapshot, { window: "due_8_14", page: 1, pageSize: 2 }, NOW);
+  assert.deepEqual(ids(page1), ["proc-8", "proc-13"]);
+  assert.equal(page1.total, 3, "total é da janela inteira, não da página");
+  const page2 = queryToNotify(snapshot, { window: "due_8_14", page: 2, pageSize: 2 }, NOW);
+  assert.deepEqual(ids(page2), ["proc-14"]);
+
+  const byPlate = queryToNotify(snapshot, { window: "due_8_14", plate: "tst-13a00", page: 1, pageSize: 25 }, NOW);
+  assert.deepEqual(ids(byPlate), ["proc-13"], "placa intersecta a janela");
+  assert.equal(byPlate.counts.due8To14, 1, "contagem respeita a placa");
+});
+
+test("A3-faixas-kind · a janela intersecta o tipo do marco (edital complementar, não a inicial)", () => {
+  const snapshot: ToNotifySnapshot = {
+    candidates: [
+      candidate({ processId: "proc-duplo", plate: "TST90A00", enteredAt: NOW, ownerNotifDays: 10, noticeEdictDay: 13 }),
+      candidate({ processId: "proc-so-inicial", plate: "TST91A00", enteredAt: NOW, ownerNotifDays: 13, noticeEdictDay: 0 }),
+    ],
+    notifications: [],
+  };
+  const edicts = queryToNotify(snapshot, { window: "due_8_14", kind: "COMPLEMENTARY_EDICT", page: 1, pageSize: 25 }, NOW);
+  assert.deepEqual(edicts.items.map((item) => [item.vehicle.processId, item.kind]), [["proc-duplo", "COMPLEMENTARY_EDICT"]]);
+  assert.equal(edicts.total, 1);
+  assert.equal(edicts.counts.due8To14, 1, "contagem da janela respeita o tipo");
+  const initials = queryToNotify(snapshot, { window: "due_8_14", kind: "OWNER_INITIAL", page: 1, pageSize: 25 }, NOW);
+  assert.deepEqual(initials.items.map((item) => item.vehicle.processId), ["proc-duplo", "proc-so-inicial"]);
+});
+
 test("A4 · querystring inválida responde 400 com motivo estável", () => {
   const reasons = (fn: () => unknown) => {
     try {
