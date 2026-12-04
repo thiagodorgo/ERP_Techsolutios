@@ -197,6 +197,8 @@ export class InMemoryImpoundRepository implements ImpoundRepository {
       unidentifiedReason: input.unidentifiedReason,
       yardId: input.yardId,
       profileId: input.profileId,
+      branchId: input.branchId,
+      uopId: input.uopId,
       status: "IN_REMOVAL",
       enteredAt: undefined,
       frozenAt: undefined,
