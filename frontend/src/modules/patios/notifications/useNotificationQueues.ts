@@ -8,7 +8,11 @@ import { isQueueTarget, toNotifyQuery, trailQuery } from "./notifications.adapte
 import { fetchToNotify, fetchTrail } from "./notifications.service";
 import type { LoadStatus, NotificationsApiContext, NotificationsTarget, ToNotifyResult, TrailResult } from "./notifications.types";
 
-const EMPTY_QUEUE: ToNotifyResult = { items: [], total: 0, page: 1, pageSize: 25, counts: { overdue: 0, dueSoon: 0, all: 0 } };
+const EMPTY_QUEUE: ToNotifyResult = {
+  items: [], total: 0, page: 1, pageSize: 25,
+  counts: { overdue: 0, dueSoon: 0, due8To14: 0, due15To21: 0, dueAfter21: 0, all: 0 },
+  lastAutomaticRefreshAt: null, nextAutomaticRefreshAt: null, preferredChannel: null,
+};
 const EMPTY_TRAIL: TrailResult = { items: [], total: 0, page: 1, pageSize: 25, counts: { DUE: 0, ISSUED: 0, WAIVED: 0, FAILED: 0 } };
 
 // B-LEG-M01-08 — carrega as DUAS filas numa passada: a lista ativa na página pedida e a outra só pela contagem (os

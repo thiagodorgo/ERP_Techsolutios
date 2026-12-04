@@ -3,6 +3,7 @@ import {
   NOTIFICATION_KINDS,
   NOTIFICATION_STATUSES,
   NotificationError,
+  type NotificationChannel,
   type NotificationKind,
   type NotificationStatus,
   type ProcessNotification,
@@ -51,7 +52,7 @@ export type ToNotifySnapshot = {
   readonly notifications: readonly ProcessNotification[];
 };
 
-export type ToNotifyWindow = "overdue" | "due_soon";
+export type ToNotifyWindow = "overdue" | "due_soon" | "due_8_14" | "due_15_21" | "due_after_21";
 
 export type ToNotifyItem = {
   readonly vehicle: QueueVehicleSummary;
@@ -63,6 +64,10 @@ export type ToNotifyItem = {
   // Quando a varredura já materializou o marco (DUE ou FAILED), a linha carrega a notificação para as ações.
   readonly notificationId?: string;
   readonly notificationStatus?: NotificationStatus;
+  // Fundamento/canal da notificação correspondente à MESMA chave processo+tipo. A fila os transporta por
+  // allowlist para explicar uma falha sem depender da página auxiliar da trilha.
+  readonly notificationReason?: string;
+  readonly notificationChannel?: NotificationChannel;
 };
 
 export type ToNotifyQuery = {
@@ -78,7 +83,14 @@ export type ToNotifyResult = {
   readonly total: number;
   readonly page: number;
   readonly pageSize: number;
-  readonly counts: { readonly overdue: number; readonly dueSoon: number; readonly all: number };
+  readonly counts: {
+    readonly overdue: number;
+    readonly dueSoon: number;
+    readonly due8To14: number;
+    readonly due15To21: number;
+    readonly dueAfter21: number;
+    readonly all: number;
+  };
 };
 
 export type TrailItem = {
@@ -146,6 +158,8 @@ export function buildToNotifyItems(snapshot: ToNotifySnapshot, now: Date): reado
         daysToDue: deltaMs <= 0 ? -Math.floor(-deltaMs / MS_PER_DAY) : Math.ceil(deltaMs / MS_PER_DAY),
         notificationId: existing?.id,
         notificationStatus: existing?.status,
+        notificationReason: existing?.reason,
+        notificationChannel: existing?.channel,
       });
     }
   }
@@ -164,10 +178,22 @@ export function queryToNotify(snapshot: ToNotifySnapshot, query: ToNotifyQuery, 
   const counts = {
     overdue: scoped.filter((item) => item.overdue).length,
     dueSoon: scoped.filter((item) => isDueSoon(item, now)).length,
+    due8To14: scoped.filter((item) => item.daysToDue >= 8 && item.daysToDue <= 14).length,
+    due15To21: scoped.filter((item) => item.daysToDue >= 15 && item.daysToDue <= 21).length,
+    dueAfter21: scoped.filter((item) => item.daysToDue > 21).length,
     all: scoped.length,
   };
-  const filtered =
-    query.window === "overdue" ? scoped.filter((item) => item.overdue) : query.window === "due_soon" ? scoped.filter((item) => isDueSoon(item, now)) : scoped;
+  const filtered = query.window === "overdue"
+    ? scoped.filter((item) => item.overdue)
+    : query.window === "due_soon"
+      ? scoped.filter((item) => isDueSoon(item, now))
+      : query.window === "due_8_14"
+        ? scoped.filter((item) => item.daysToDue >= 8 && item.daysToDue <= 14)
+        : query.window === "due_15_21"
+          ? scoped.filter((item) => item.daysToDue >= 15 && item.daysToDue <= 21)
+          : query.window === "due_after_21"
+            ? scoped.filter((item) => item.daysToDue > 21)
+            : scoped;
   const start = (query.page - 1) * query.pageSize;
   return {
     items: filtered.slice(start, start + query.pageSize),
@@ -241,8 +267,8 @@ function parsePlate(value: unknown): string | undefined {
 
 export function parseToNotifyQuery(query: RawQuery): ToNotifyQuery {
   const window = firstString(query.window);
-  if (window !== undefined && window !== "overdue" && window !== "due_soon") {
-    throw new NotificationError(400, "NOTIFICATION_INVALID", "invalid_window", "window must be overdue or due_soon.");
+  if (window !== undefined && !["overdue", "due_soon", "due_8_14", "due_15_21", "due_after_21"].includes(window)) {
+    throw new NotificationError(400, "NOTIFICATION_INVALID", "invalid_window", "window is invalid.");
   }
   return {
     window: window as ToNotifyWindow | undefined,
