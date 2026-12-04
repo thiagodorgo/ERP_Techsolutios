@@ -155,11 +155,28 @@ test("T-A4b: serviço não tenta update quando a pessoa é de outra organizaçã
 });
 
 test("T-A5: resposta contém somente o endereço digitado e metadados mínimos", async () => {
-  const repository = new InMemoryPartyRepository(); const tenantId = randomUUID(); const party = await seed(repository, tenantId);
-  const result = await new PartyAddressService(repository).update(actor(tenantId), party.id, address);
-  assert.deepEqual(Object.keys(result).sort(), ["address", "contactId", "partyId", "unchanged", "validFrom"]);
-  const serialized = JSON.stringify(result);
-  for (const sentinel of [party.displayName, party.documentKey!, "11999990000", "pessoa@example.invalid"]) assert.ok(!serialized.includes(sentinel));
+  resetPartyRuntimeForTests();
+  const core = new CoreSaasRegistry(new InMemoryCoreSaasStore());
+  const tenant = core.createTenant({ name: "Organização Sintética", modules: ["customers"] });
+  const user = core.createUser({ tenantId: tenant.id, name: "Operador Sintético", email: "operator@example.invalid", roles: ["legacy_complement_notify_presentations"] });
+  const party = await seed(getMemoryPartyRepositoryForTests(), tenant.id);
+  const server: Server = createApp(new MemoryCoreSaasAdapter(core)).listen(0, "127.0.0.1");
+  await new Promise<void>((resolve) => server.once("listening", resolve));
+  try {
+    const response = await fetch(`http://127.0.0.1:${(server.address() as AddressInfo).port}/api/v1/parties/${party.id}/address`, {
+      method: "PATCH",
+      headers: { "content-type": "application/json", "x-tenant-id": tenant.id, "x-user-id": user.id, "x-role": "legacy_complement_notify_presentations" },
+      body: JSON.stringify(address),
+    });
+    assert.equal(response.status, 200);
+    const envelope = await response.json() as { data: Record<string, unknown> };
+    assert.deepEqual(Object.keys(envelope.data).sort(), ["address", "contactId", "partyId", "unchanged", "validFrom"]);
+    const serialized = JSON.stringify(envelope.data);
+    for (const sentinel of [party.displayName, party.documentKey!, "11999990000", "pessoa@example.invalid"]) assert.ok(!serialized.includes(sentinel));
+  } finally {
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+    resetPartyRuntimeForTests();
+  }
 });
 
 test("T-A6: endereço idêntico não cria nova versão", async () => {
