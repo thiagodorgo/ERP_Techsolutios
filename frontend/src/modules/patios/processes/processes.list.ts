@@ -18,6 +18,7 @@ export const PROCESS_COLUMN_OPTIONS: readonly ColumnOption[] = [
   { key: "removalDocument", label: "Documento de remoção" },
   { key: "status", label: "Situação" },
   { key: "yard", label: "Pátio" },
+  { key: "sectorUop", label: "Setor · UOP" },
   { key: "enteredAt", label: "Entrada" },
   { key: "releasedAt", label: "Saída" },
   { key: "entryCount", label: "Ent." },
@@ -25,7 +26,7 @@ export const PROCESS_COLUMN_OPTIONS: readonly ColumnOption[] = [
   { key: "actions", label: "Ações", locked: true },
 ];
 
-export const PROCESS_DEFAULT_COLUMNS: readonly string[] = ["brand", "model", "color", "vehicleType", "removalDocument", "status", "yard", "enteredAt", "releasedAt", "entryCount", "authority"];
+export const PROCESS_DEFAULT_COLUMNS: readonly string[] = ["brand", "model", "color", "vehicleType", "removalDocument", "status", "yard", "sectorUop", "enteredAt", "releasedAt", "entryCount", "authority"];
 
 // Coluna da grade → campo ordenável do servidor (allowlist IMPOUND_SORT_FIELDS do backend). Coluna fora daqui não ordena.
 export const PROCESS_SORT_FIELD_BY_COLUMN: Readonly<Record<string, ProcessSortField>> = {
@@ -42,6 +43,8 @@ export type ProcessListState = {
   readonly queue: ImpoundQueueFilter;
   readonly status: ProcessStatusFilter;
   readonly yardId: string;
+  // B-LEG-M12-12b — filtro por setor/filial da entrada (vai ao servidor como branch_id).
+  readonly branchId?: string;
   readonly vehicleTypeId: string;
   readonly search: string;
   readonly authority: string;
@@ -57,6 +60,7 @@ export function buildProcessListFilters(state: ProcessListState): ProcessesFilte
   return {
     status: state.status,
     yardId: state.yardId,
+    branchId: state.branchId ?? "",
     vehicleTypeId: state.vehicleTypeId,
     plate: "",
     queue: state.queue,
