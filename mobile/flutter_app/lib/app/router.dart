@@ -62,9 +62,7 @@ final appRouterProvider = Provider<GoRouter>((ref) {
       // Uma rota protegida só monta depois que a sessão é conhecida. A tela
       // neutra do portão não consulta registro, localização nem fila.
       if (authAsync.isLoading) return isPublic ? null : '/location-gate';
-      if (authAsync.hasError || !authAsync.hasValue) {
-        return loc == '/login' || loc == '/splash' ? null : '/login';
-      }
+      if (authAsync.asData?.value == null) return null;
 
       final authState = authAsync.requireValue;
 
