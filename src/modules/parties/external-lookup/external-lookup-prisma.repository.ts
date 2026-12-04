@@ -236,6 +236,9 @@ export class PrismaExternalLookupRepository implements ExternalLookupRepository 
 
   recordUnappliedResult(input: RecordLookupInput): Promise<ExternalLookupOutcome> {
     return withTenantRls(this.client, input.tenantId, async (tx) => {
+      // §3.3 — mesma ordem de travas de recordResult (processo → reserva): sem ela, a FK da chamada pede KEY SHARE no
+      // processo DEPOIS de travar a reserva e fecha um ciclo com recordResult (40P01, medido no [K-4a]).
+      await tx.$queryRaw`SELECT 1 FROM impound_processes WHERE tenant_id=${input.tenantId}::uuid AND id=${input.processId}::uuid FOR KEY SHARE`;
       const changed = await tx.$executeRaw`UPDATE external_lookup_reservations SET status='CONSUMED', updated_at=now() WHERE tenant_id=${input.tenantId}::uuid AND id=${input.reservation.id}::uuid AND status='RESERVED'`;
       if (changed !== 1) throw await settledReservation(tx, input.tenantId, input.reservation.id);
       const application = input.result.status === "FOUND" ? "NOT_APPLIED" : null;
@@ -246,6 +249,9 @@ export class PrismaExternalLookupRepository implements ExternalLookupRepository 
 
   recordFailure(input: Omit<RecordLookupInput, "result">, reason: string): Promise<ExternalLookupOutcome> {
     return withTenantRls(this.client, input.tenantId, async (tx) => {
+      // §3.3 — mesma ordem de travas de recordResult (processo → reserva): sem ela, a FK da chamada pede KEY SHARE no
+      // processo DEPOIS de travar a reserva e fecha um ciclo com recordResult (40P01, medido no [K-4a]).
+      await tx.$queryRaw`SELECT 1 FROM impound_processes WHERE tenant_id=${input.tenantId}::uuid AND id=${input.processId}::uuid FOR KEY SHARE`;
       // t1-10: grava FAILED e devolve a RESERVA na MESMA transação curta, no dia CONGELADO da reserva.
       // Idempotente: só a reserva ainda RESERVED libera cota; repetição ou sucesso já consumido não decrementa.
       const released = await tx.$queryRaw<Array<{ usage_date: Date }>>`
