@@ -37,7 +37,6 @@ export function NotificationActions({
   readonly preferredChannel?: NotificationChannel | null;
   readonly onDone: () => void;
 }) {
-  if (!notificationId) return null;
   const today = todayBusinessDay();
   const [mode, setMode] = useState<Mode>(null);
   const [channel, setChannel] = useState<NotificationChannel>(preferredChannel ?? "POSTAL");

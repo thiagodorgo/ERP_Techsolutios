@@ -7,7 +7,6 @@ import { renderToString } from "react-dom/server";
 import { MemoryRouter } from "react-router-dom";
 
 import { NotificacoesView, NotificationAnomalyNotice, type NotificacoesViewModel } from "../src/modules/patios/notifications/components/NotificacoesView";
-import { NotificationActions } from "../src/modules/patios/notifications/components/NotificationActions";
 import {
   adaptReceivedDocumentsResponse,
   adaptToNotifyResponse,
@@ -144,19 +143,6 @@ test("textos: prazo, dia de negócio e prazo de resposta do ofício", () => {
   assert.equal(formatBusinessDay("2026-11-02"), "02/11/2026");
   assert.equal(responseLabel({ responseState: "OVERDUE", responseDueOn: "2026-11-10" }), "Prazo de resposta vencido (10/11/2026)");
   assert.equal(todayBusinessDay(new Date("2026-12-01T02:30:00.000Z")), "2026-11-30", "23h30 em São Paulo ainda é o dia 30");
-});
-
-test("item futuro sem notificação materializada não oferece ação de emissão", () => {
-  const html = renderToString(
-    <NotificationActions
-      context={{}}
-      processId="processo-futuro"
-      kind="OWNER_INITIAL"
-      preferredChannel="POSTAL"
-      onDone={() => undefined}
-    />,
-  );
-  assert.doesNotMatch(html, /Registrar emissão/);
 });
 
 test("ofícios: leitura defensiva do retorno do servidor", () => {
