@@ -48,7 +48,16 @@ test("T-A8 (estático): a migração é atômica, aditiva e concede exatamente o
   assert.match(sql, /INSERT INTO permissions/);
   assert.match(sql, /ON CONFLICT \(key\) DO NOTHING/);
   assert.match(sql, /ON CONFLICT \(role_id, permission_id\) DO NOTHING/);
-  assert.doesNotMatch(sql.replace(/^--.*$/gm, ""), /\b(?:DELETE|UPDATE|TRUNCATE|DROP|ALTER|CREATE)\b/i);
+  // Aditiva: nenhuma sentença executável é DDL nem mutação de dado. Olha o INÍCIO de cada sentença —
+  // procurar a palavra solta no arquivo casaria com o nome das próprias chaves (`...:delete`).
+  const statements = sql
+    .replace(/^--.*$/gm, "")
+    .split(/;\s*\n/)
+    .map((statement) => statement.trim())
+    .filter(Boolean);
+  for (const statement of statements) {
+    assert.match(statement, /^(BEGIN|COMMIT|INSERT|WITH)\b/i, `sentença não aditiva: ${statement.slice(0, 60)}`);
+  }
 
   for (const key of KEYS) {
     const runtimeRoles = Object.entries(ROLE_PERMISSIONS)

@@ -992,7 +992,7 @@ Fontes: `financial-accounts/`, `financial-titles/` (+ `payable-source.routes.ts`
 | Método | Caminho | Permissão RBAC | Descrição |
 |---|---|---|---|
 | GET/POST/GET:id/PATCH:id/DELETE:id | `/financial-accounts` | `financial_accounts:read`/`create`/`update` | Contas financeiras (caixa/banco). |
-| GET/POST/GET:id/PATCH:id/DELETE:id | `/financial-titles` | `financial_titles:read`/`create`/`update` | Títulos (a receber/pagar). |
+| GET/POST/GET:id/PATCH:id/DELETE:id | `/financial-titles` | `financial_titles:read`/`create`/`update`/`delete` **ou** a chave do lado (`financial_receivables:*` / `financial_payables:*`) | Títulos (a receber/pagar). B-LEG-M04-02a: excluir tem chave própria e o lado do título é cobrado no serviço (contrato abaixo). |
 | PATCH | `/financial-titles/:id/status` | `financial_titles:update` | Muda status por CAS do estado lido (B-SAN3-20, D8). Caso sequencial inalterado; sob corrida, o perdedor relê e recebe o erro do caso sequencial (ex.: liquidação em voo → `422 invalid_status_transition`); estado mudado duas vezes durante a chamada (a retentativa única falhou) → `409 title_status_conflict`. |
 | GET/POST/DELETE | `/financial-titles/:id/payable` | `financial_titles:read`/`create`/`update` | Vínculo conta-a-pagar do título. |
 | POST | `/financial-titles/:id/pay` | `financial_entries:create` | Liquida título → gera lançamento no caixa (chokepoint de competência); `payment_method=check` → `422 cheque_required`. B-SAN3-12a: título com cheque vinculado pendente → `422 title_has_pending_cheque` com `details` (contrato abaixo). |
@@ -1126,6 +1126,29 @@ Erros saem no envelope de sempre `{ error: { code, reason, message } }`; os que 
   `400 FINANCIAL_TITLE_INVALID` com o `reason` do módulo alvo: `invalid_document`, `invalid_phone`,
   `invalid_email`, `invalid_address`, `invalid_city`, `invalid_state`, `invalid_zip_code`, `invalid_notes`,
   `invalid_category`. A validação roda ANTES do reuso por documento — documento já cadastrado não a dispensa.
+
+**Permissões de título (`financial_title_permissions@2026-12-04.b-leg-m04-02a`):**
+
+- Nove chaves novas: `financial_titles:delete` e `financial_receivables:read|create|update|delete` /
+  `financial_payables:read|create|update|delete`. A chave `financial_titles:<ação>` continua GERAL (vale
+  para os dois lados); a de lado vale só para o seu. Nada do que existia muda de dono.
+- Portão da rota: `requireAnyPermission([geral, lado a receber, lado a pagar])` da ação. Sem nenhuma →
+  `403 FORBIDDEN` com `reason: "permission_required"` (inalterado).
+- Regra do lado (serviço, sempre): permite se o ator tem a chave do LADO, ou tem a GERAL e o lado não está
+  negado. A negação individual vigente vence as duas. Recusa → `403` com
+  `{ error: { code: "FINANCIAL_TITLE_FORBIDDEN", reason: "direction_forbidden", message } }`.
+- Ordem dos desfechos: o `404 title_not_found` de outra organização vem SEMPRE antes do `403` de lado.
+- `GET /financial-titles`: `?direction=` de lado não permitido → `403 direction_forbidden`; sem `direction`,
+  quem só tem um lado recebe a lista só daquele lado, nos `items` **e** em `pagination.total`.
+- `DELETE /financial-titles/:id` exige `financial_titles:delete` (ou a do lado). Quem só tem
+  `financial_titles:update` recebe `403 permission_required`.
+- Concessão: `financial_titles:delete` → super_admin, platform_admin, tenant_admin, finance, legacy_finance;
+  as 8 chaves de lado → super_admin, platform_admin, tenant_admin. O complemento
+  `legacy_complement_manage_financial_titles` lê, lança e edita, e NÃO exclui. Nenhum perfil pronto carrega
+  um lado sozinho (composição do M11-07).
+- Caminhos internos NÃO passam pela regra de lado e mantêm a guarda que já têm: faturamento de OS
+  (`financial_titles:create`), contas a pagar por origem de frota (`financial_titles:read|create|update`,
+  inclusive o "retirar", que usa `deleteUnchecked`) e liquidação (`financial-entries`).
 
 **Invariantes de mutação de título (`financial_title_mutation@2026-10-21.b-san3-20`, apenso a `@2026-08-20.b-o6r-02-f6`):**
 
