@@ -18759,3 +18759,9 @@ Origem de todas: o diário do orquestrador fora do repositório (`REGISTRO-PENDE
 - **status:** ABERTA · **gravidade:** MÉDIA · **dono:** bloco backend do B-SAN3-17 · **bloqueia:** não.
 - **fato:** a auditoria é melhor esforço e reafirmar aceite num perfil já ligado mantém o carimbo anterior; a versão nova fica apenas em `audit_logs`.
 - **critério de encerramento:** o backend grava de forma durável a versão vigente também para perfil previamente ligado, com falha explícita e teste PostgreSQL.
+
+## P-LOC-GATE-POSICAO-AVISO-ANTIGO (2026-12-04) — posição colhida sob o aviso antigo ainda sai com o portão fechado — MÉDIA
+
+- **status:** ABERTA · **gravidade:** MÉDIA · **dono:** bloco seguinte de localização do app (M09) · **bloqueia:** não.
+- **fato:** com o aceite do texto antigo (`2026-11.b-san3-17.v1`), o portão fecha pedindo o aviso novo, mas o envio de posição (`field_location_service.dart`: `positionsStillAllowed` = aceito e registrado) e o envio da telemetria (só `settleDecision`) ainda mandam as posições colhidas sob o aceite antigo. A P1 (a) diz que nenhuma posição sai com o portão fechado. As posições foram colhidas com aceite válido e o servidor ainda guarda esse aceite; o conserto exige `field_location_service.dart` e `lib/core/telemetry/**`, proibidos no B-LOC-GATE-APP.
+- **critério de encerramento:** com o aviso mudado e ainda não aceito, o passe não envia posição nem telemetria com coordenada (teste no molde do F5 do `b129_location_gate_fila_test.dart`, com mutação), sem apagar o que foi colhido antes.
