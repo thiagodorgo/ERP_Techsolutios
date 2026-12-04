@@ -132,6 +132,12 @@ test("B-LEG-M12-05: controller devolve warnings ao entrar em custódia ativa sem
     origin_authority: "Autoridade de teste",
     vehicle_plate: "ABC1D23",
     vehicle_category: "MOTORCYCLE",
+    // B-LEG-M12-12 — mínimo da entrada manual (RN-PP-016) exigido pelo servidor.
+    vehicle_brand: "Fiat",
+    vehicle_model: "Uno",
+    vehicle_color: "Prata",
+    removal_document_number: "REM-2026-0001",
+    yard_id: "80000000-0000-4000-8000-000000000001",
   });
   const transitioned = {
     ...process,

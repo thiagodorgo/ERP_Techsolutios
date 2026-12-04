@@ -29,7 +29,17 @@ function setup() {
 }
 
 async function openProcess(service: ReturnType<typeof setup>, a: ImpoundActorContext) {
-  return service.create(a, { profile_id: randomUUID(), origin_authority: "Órgão X", vehicle_plate: "ABC1D23" });
+  return service.create(a, {
+    profile_id: randomUUID(),
+    origin_authority: "Órgão X",
+    vehicle_plate: "ABC1D23",
+    // B-LEG-M12-12 — mínimo da entrada manual (RN-PP-016) exigido pelo servidor.
+    vehicle_brand: "Fiat",
+    vehicle_model: "Uno",
+    vehicle_color: "Prata",
+    removal_document_number: "REM-2026-0001",
+    yard_id: randomUUID(),
+  });
 }
 
 // Move o processo (no store InMemory) para um `status` alvo SEM passar pela FSM (para exercitar arestas cuja

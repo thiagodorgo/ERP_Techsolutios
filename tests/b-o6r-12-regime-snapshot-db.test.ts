@@ -96,11 +96,18 @@ if (!connectionString) {
   // Abre o processo pelo caminho de produção (ImpoundService → requireProfileRegime → INSERT → gatilho) e o põe
   // em custódia com entrada em t0.
   async function abrir(c: Cenario, t0?: Date): Promise<string> {
+    // B-LEG-M12-12 — o pátio é obrigatório na entrada manual (RN-PP-016); pátio sintético da organização.
+    const yard = await admin.yard.create({ data: { tenant_id: c.tenantId, name: `Pátio ${c.profileId.slice(0, 8)}`, address: "Rua Sintética, 1" } });
     const processo = await impound.create(c.actor as never, {
       profile_id: c.profileId,
       origin_authority: "Autoridade solicitante",
       vehicle_unidentified: true,
       unidentified_reason: "Aguardando vistoria de recepção",
+      vehicle_brand: "Fiat",
+      vehicle_model: "Uno",
+      vehicle_color: "Prata",
+      removal_document_number: "REM-2026-0001",
+      yard_id: yard.id,
     });
     if (t0) await admin.impoundProcess.update({ where: { id: processo.id }, data: { entered_at: t0, status: "ACTIVE_CUSTODY" } });
     return processo.id;

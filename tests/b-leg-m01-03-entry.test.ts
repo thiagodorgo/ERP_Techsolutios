@@ -23,10 +23,21 @@ function setup() {
   return createMemoryImpoundService();
 }
 
+// B-LEG-M12-12 — mínimo da entrada manual (RN-PP-016) exigido pelo servidor; as regras do M01-03 abaixo
+// são exercitadas com a entrada completa.
+const MINIMUM_ENTRY = {
+  vehicle_brand: "Fiat",
+  vehicle_model: "Uno",
+  vehicle_color: "Prata",
+  removal_document_number: "REM-2026-0001",
+  yard_id: randomUUID(),
+};
+
 test("B-LEG-M01-03: placa, chassi e RENAVAM usam uma chave canônica na entrada e busca", async () => {
   const service = setup();
   const a = actor();
   const created = await service.create(a, {
+    ...MINIMUM_ENTRY,
     profile_id: randomUUID(),
     origin_authority: "Autoridade Municipal",
     vehicle_plate: "ABC-1D23",
@@ -45,6 +56,7 @@ test("B-LEG-M01-03: entrada grava proprietário, endereço editável e motorista
   const service = setup();
   const a = actor();
   const created = await service.create(a, {
+    ...MINIMUM_ENTRY,
     profile_id: randomUUID(), origin_authority: "Órgão A", vehicle_plate: "ABC1D23",
     driver_name: "Motorista de teste", owner_name: "Proprietário de teste", owner_postal_code: "01001-000",
     owner_street: "Praça da Sé", owner_number: "100", owner_complement: "Sala 1", owner_neighborhood: "Sé",
@@ -62,7 +74,7 @@ test("B-LEG-M01-03: data fora do prazo exige concessão diária por aprovador di
   const service = setup();
   const requester = actor();
   const approver: ImpoundActorContext = { ...actor(requester.tenantId), permissions: ["late_entry:grant"] };
-  const created = await service.create(requester, { profile_id: randomUUID(), origin_authority: "Órgão A", vehicle_plate: "ABC1D23" });
+  const created = await service.create(requester, { ...MINIMUM_ENTRY, profile_id: randomUUID(), origin_authority: "Órgão A", vehicle_plate: "ABC1D23" });
   await service.transition(requester, created.id, { to: "RECEPTION" });
   await assert.rejects(
     () => service.update({ ...requester, permissions: ["impound:update"] }, created.id, { entered_at: "2020-01-02", entry_date_reason: "Correção documental" }),
@@ -78,7 +90,7 @@ test("B-LEG-M01-03: data fora do prazo exige concessão diária por aprovador di
   );
   await service.grantLateEntry(approver, { requester_user_id: requester.userId, reason: "Documento recebido após conferência" });
   const otherTenantRequester: ImpoundActorContext = { ...actor(), userId: requester.userId };
-  const otherProcess = await service.create(otherTenantRequester, { profile_id: randomUUID(), origin_authority: "Órgão B", vehicle_plate: "DEF2E34" });
+  const otherProcess = await service.create(otherTenantRequester, { ...MINIMUM_ENTRY, profile_id: randomUUID(), origin_authority: "Órgão B", vehicle_plate: "DEF2E34" });
   await service.transition(otherTenantRequester, otherProcess.id, { to: "RECEPTION" });
   await assert.rejects(
     () => service.update(otherTenantRequester, otherProcess.id, { entered_at: "2020-01-02", entry_date_reason: "Correção alheia" }),
@@ -124,10 +136,12 @@ test("B-LEG-M01-03: tipo filtra por organização e documento de remoção parti
   const a = actor();
   const wantedType = randomUUID();
   const wanted = await service.create(a, {
+    ...MINIMUM_ENTRY,
     profile_id: randomUUID(), origin_authority: "Órgão A", vehicle_plate: "AAA1A11",
     vehicle_type_id: wantedType, removal_document_number: "REM-2026-0042",
   });
   await service.create(a, {
+    ...MINIMUM_ENTRY,
     profile_id: randomUUID(), origin_authority: "Órgão A", vehicle_plate: "BBB2B22",
     vehicle_type_id: randomUUID(), removal_document_number: "REM-2026-0099",
   });
@@ -141,6 +155,7 @@ test("B-LEG-M01-03: somente processo confirmado aceita correção e grava autor/
   const service = setup();
   const a = actor();
   const created = await service.create(a, {
+    ...MINIMUM_ENTRY,
     profile_id: randomUUID(), origin_authority: "Órgão A", vehicle_plate: "ABC1D23", vehicle_color: "Azul",
   });
   await assert.rejects(

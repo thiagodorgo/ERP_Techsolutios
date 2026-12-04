@@ -119,6 +119,34 @@ export function assertIdentity(input: IdentityInput): void {
   }
 }
 
+// B-LEG-M12-12 / RN-PP-016 — conjunto mínimo da entrada manual do sistema velho, exigido NO SERVIDOR
+// (chamada direta à API, não só o formulário). A mensagem nomeia o campo que falta, no mesmo contrato
+// `required_field` dos demais obrigatórios do módulo (originAuthority, profileId).
+export type ManualEntryMinimumInput = {
+  readonly vehicleBrand?: string;
+  readonly vehicleModel?: string;
+  readonly vehicleColor?: string;
+  readonly removalDocumentNumber?: string;
+  readonly yardId?: string;
+};
+
+const MANUAL_ENTRY_REQUIRED_FIELDS: ReadonlyArray<keyof ManualEntryMinimumInput> = [
+  "vehicleBrand",
+  "vehicleModel",
+  "vehicleColor",
+  "removalDocumentNumber",
+  "yardId",
+];
+
+export function assertManualEntryMinimum(input: ManualEntryMinimumInput): void {
+  for (const field of MANUAL_ENTRY_REQUIRED_FIELDS) {
+    const value = input[field];
+    if (typeof value !== "string" || !value.trim()) {
+      throw new ImpoundError(400, "IMPOUND_INVALID", "required_field", `${field} is required.`);
+    }
+  }
+}
+
 export function parsePlate(value: unknown): string | undefined {
   const normalized = optionalString(value, 16);
   if (!normalized) return undefined;
