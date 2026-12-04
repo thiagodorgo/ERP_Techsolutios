@@ -103,6 +103,8 @@ export class PrismaImpoundRepository implements ImpoundRepository {
           unidentified_reason: input.unidentifiedReason ?? null,
           yard_id: input.yardId ?? null,
           profile_id: input.profileId,
+          branch_id: input.branchId ?? null,
+          uop_id: input.uopId ?? null,
           regime_scope: regime.scope,
           regime_owner_notif_days: regime.owner_notif_days,
           regime_notice_edict_day: regime.notice_edict_day,
@@ -1305,6 +1307,8 @@ type ProcessRecord = {
   readonly unidentified_reason: string | null;
   readonly yard_id: string | null;
   readonly profile_id: string;
+  readonly branch_id?: string | null;
+  readonly uop_id?: string | null;
   readonly regime_scope: string;
   readonly regime_owner_notif_days: number;
   readonly regime_notice_edict_day: number;
@@ -1362,6 +1366,8 @@ function mapProcess(record: ProcessRecord): ImpoundProcess {
     unidentifiedReason: record.unidentified_reason ?? undefined,
     yardId: record.yard_id ?? undefined,
     profileId: record.profile_id,
+    branchId: record.branch_id ?? undefined,
+    uopId: record.uop_id ?? undefined,
     regime: {
       scope: record.regime_scope as NonNullable<ImpoundProcess["regime"]>["scope"],
       ownerNotifDays: record.regime_owner_notif_days,

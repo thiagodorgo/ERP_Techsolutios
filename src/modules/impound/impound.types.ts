@@ -107,6 +107,9 @@ export type ImpoundProcess = {
   readonly yardId?: string;
   readonly profileId: string;
   readonly regime?: ProcessRegime;
+  // B-LEG-M12-12 — setor/filial e UOP da entrada (vínculos aditivos; o órgão segue em originAuthority).
+  readonly branchId?: string;
+  readonly uopId?: string;
   readonly status: ImpoundStatus;
   readonly enteredAt?: Date;
   readonly frozenAt?: Date;
@@ -179,6 +182,9 @@ export type CreateImpoundProcessInput = {
   readonly yardId?: string;
   readonly profileId: string;
   readonly originAuthority: string;
+  // B-LEG-M12-12 — setor/filial e UOP informados ou herdados do recorte do usuário na entrada manual.
+  readonly branchId?: string;
+  readonly uopId?: string;
   readonly originAgentName?: string;
   readonly authorityCaseNumber?: string;
   readonly incidentReportNumber?: string;
