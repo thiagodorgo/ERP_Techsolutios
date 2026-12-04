@@ -7,12 +7,14 @@ export function normalizeExternalOwner(owner: ExternalOwner): ExternalOwner | un
   const displayName = text(owner.displayName);
   if (!displayName) return undefined;
   let documentType = owner.documentType;
-  let documentKey = text(owner.documentKey)?.replace(/\D/g, "");
+  // §3.1: CPF/CNPJ só dígitos (e dígito verificador válido); FOREIGN com trim + maiúsculas e país obrigatório.
+  let documentKey = documentType === "FOREIGN" ? text(owner.documentKey)?.toUpperCase() : text(owner.documentKey)?.replace(/\D/g, "") || undefined;
   let documentCountry = text(owner.documentCountry)?.toUpperCase();
   if (documentType === "CPF" && (!documentKey || !isValidCpf(documentKey))) { documentType = "NONE"; documentKey = undefined; }
   if (documentType === "CNPJ" && (!documentKey || !isValidCnpj(documentKey))) { documentType = "NONE"; documentKey = undefined; }
   if (documentType === "FOREIGN" && (!documentKey || !documentCountry)) { documentType = "NONE"; documentKey = undefined; documentCountry = undefined; }
   if (documentType !== "FOREIGN") documentCountry = undefined;
+  if (documentType === "NONE") documentKey = undefined;
   const street = text(owner.address?.street), city = text(owner.address?.city), state = text(owner.address?.state)?.toUpperCase();
   const address = street && city && state && /^[A-Z]{2}$/.test(state) ? {
     street, city, state, number: text(owner.address?.number), complement: text(owner.address?.complement), neighborhood: text(owner.address?.neighborhood),

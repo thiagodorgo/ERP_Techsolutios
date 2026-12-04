@@ -68,10 +68,37 @@ export type ExternalLookupOutcome = {
 };
 
 export type ExternalLookupApplication = "OWNER_CREATED" | "OWNER_LINKED" | "CONTACTS_MERGED" | "SUGGESTION_MISMATCH" | "SUGGESTION_UNCONFIRMED" | "NOT_APPLIED";
-export type ExternalLookupQuotaState = { readonly dailyLimit: number | null; readonly usedToday: number; readonly unsettledToday: number; readonly businessDate: string; readonly resetsAt: Date };
+
+/**
+ * L1/L3 (B-LEG-M08-10C §3.6, Emenda 2 §E2.1.6). `usedToday` = uso do dia de São Paulo (inclui a reserva
+ * ainda não liquidada); `unsettledToday` = reservas RESERVED do dia (busca em andamento ou órfã de queda);
+ * `remainingToday` nunca é negativo e é 0 sem teto. A leitura não reserva, não chama o provedor e não escreve.
+ */
+export type ExternalLookupQuotaState = {
+  readonly dailyLimit: number | null;
+  readonly usedToday: number;
+  readonly unsettledToday: number;
+  readonly remainingToday: number;
+  readonly businessDate: string;
+  readonly resetsAt: Date;
+};
 export type ExternalLookupLimitItem = ExternalLookupQuotaState & { readonly userId: string; readonly name: string; readonly updatedAt: Date };
 export type ExternalLookupPage = { readonly limit: number; readonly cursor?: string };
 export type ExternalLookupLimitPage = { readonly businessDate: string; readonly resetsAt: Date; readonly items: readonly ExternalLookupLimitItem[]; readonly nextCursor: string | null };
+
+/** L2 (§3.6): uma chamada do histórico do processo. Nunca carrega resultado privado, custo, moeda nem dado de proprietário. */
+export type ExternalLookupCallItem = {
+  readonly id: string;
+  readonly occurredAt: Date;
+  readonly status: "FOUND" | "NOT_FOUND" | "FAILED";
+  readonly source: string;
+  readonly failureReason: "timeout" | "provider_unavailable" | null;
+  readonly application: ExternalLookupApplication | null;
+  readonly contactsAdded: number | null;
+  readonly partyId: string | null;
+  readonly performedBy: { readonly userId: string; readonly name: string };
+};
+export type ExternalLookupCallPage = { readonly items: readonly ExternalLookupCallItem[]; readonly nextCursor: string | null };
 
 export type ExternalLookupOwnerSuggestion = {
   readonly partyId: string;
@@ -98,6 +125,7 @@ export interface ExternalLookupRepository {
   reserve(tenantId: string, userId: string, now: Date, processId: string): Promise<ExternalLookupReservation>;
   getQuotaState(tenantId: string, userId: string, now: Date): Promise<ExternalLookupQuotaState>;
   listLimits(tenantId: string, now: Date, page: ExternalLookupPage): Promise<ExternalLookupLimitPage>;
+  listCallsByProcess(tenantId: string, processId: string, page: ExternalLookupPage): Promise<ExternalLookupCallPage>;
   recordResult(input: RecordLookupInput): Promise<ExternalLookupOutcome>;
   recordUnappliedResult(input: RecordLookupInput): Promise<ExternalLookupOutcome>;
   recordFailure(input: Omit<RecordLookupInput, "result">, reason: string): Promise<ExternalLookupOutcome>;
@@ -113,4 +141,22 @@ export class ExternalLookupError extends Error {
     super(message);
     this.name = "ExternalLookupError";
   }
+}
+
+/**
+ * Emenda 1 §E1.1.2 item 3 — quem PERDE a transição da reserva em `recordResult`/`recordUnappliedResult`
+ * (a reserva já saiu de RESERVED) não grava nada e rejeita 409 `reservation_already_settled`.
+ * `settledAs` é interno: o tratador HTTP só emite `code`, `reason` e `message`.
+ */
+export class ExternalLookupReservationSettledError extends ExternalLookupError {
+  constructor(readonly settledAs: "CONSUMED" | "RELEASED") {
+    super(409, "EXTERNAL_LOOKUP_RESERVATION_SETTLED", "reservation_already_settled", "The external lookup reservation was already settled.");
+    this.name = "ExternalLookupReservationSettledError";
+  }
+}
+
+/** Falha do provedor gravada no histórico: só os dois motivos conhecidos saem; o resto vira `provider_unavailable`. */
+export function publicFailureReason(value: string | null): "timeout" | "provider_unavailable" | null {
+  if (value === null) return null;
+  return value === "timeout" ? "timeout" : "provider_unavailable";
 }
