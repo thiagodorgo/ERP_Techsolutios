@@ -37,10 +37,13 @@ export class AuthorityRepairPhotoController {
       return { status: 400, body: { error: { code: "BAD_REQUEST", message: "Envie uma foto em formulário multipart." } } };
     }
     try {
-      const parsed = await parseMultipartAttachmentRequest(request);
+      // A-01: o corpo é carregado pelo serviço SÓ depois da sessão, do limitador e da proveniência.
       return this.map(await (await this.resolveService()).upload({
         ...this.context(request),
-        upload: { position: parsed.position, clientActionId: parsed.clientActionId, file: parsed.file },
+        loadUpload: async () => {
+          const parsed = await parseMultipartAttachmentRequest(request);
+          return { position: parsed.position, clientActionId: parsed.clientActionId, file: parsed.file };
+        },
       }));
     } catch (error) {
       if (error instanceof AuthorityPortalBadRequestError) return this.badRequest();

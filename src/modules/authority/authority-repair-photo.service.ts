@@ -75,21 +75,27 @@ export class AuthorityRepairPhotoService {
     return this.settle(startMs, { kind: "ok", photos: photos.map((photo) => this.toItem(photo, ctx.processId)) });
   }
 
-  async upload(ctx: RequestContext & { readonly upload: AuthorityRepairPhotoUpload }): Promise<AuthorityRepairPhotoResult> {
+  async upload(
+    ctx: RequestContext & { readonly loadUpload: () => Promise<AuthorityRepairPhotoUpload> },
+  ): Promise<AuthorityRepairPhotoResult> {
     const startMs = this.clock();
     const access = await this.authorize(ctx);
     if (typeof access !== "string") return this.settle(startMs, access);
     const linked = await this.linkedPresentation(access, ctx.processId, ctx.presentationId);
     if (!linked) return this.settle(startMs, { kind: "not_found" });
     if (linked.presentedAt || linked.voidedAt) return this.settle(startMs, { kind: "conflict" });
+    // O multipart só é lido DEPOIS de JWE + limitador + credencial ACTIVE + proveniência + reapresentação aberta
+    // (mesma ordem do upload de documentos de custódia). Sessão inválida, limitada ou fora do escopo não consegue
+    // fazer o servidor bufferizar nem verificar um arquivo.
+    const upload = await ctx.loadUpload();
     const photo = await this.deps.impound.addInspectionPhoto(this.actor(access), ctx.processId, {
       entityType: "",
       entityId: "",
       stage: "REPAIRS",
-      position: ctx.upload.position,
+      position: upload.position,
       presentationId: ctx.presentationId,
-      clientActionId: ctx.upload.clientActionId,
-      file: ctx.upload.file,
+      clientActionId: upload.clientActionId,
+      file: upload.file,
     });
     return this.settle(startMs, { kind: "created", photo: this.toItem(photo, ctx.processId) });
   }

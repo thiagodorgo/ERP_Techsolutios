@@ -1,12 +1,15 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
-import type { Readable } from "node:stream";
+import { Readable } from "node:stream";
 import test from "node:test";
 
 process.env.CORE_SAAS_PERSISTENCE = "memory";
 process.env.LOG_LEVEL = "silent";
 
 import { configureAttachmentScannerForTests, resetAttachmentScannerForTests } from "../src/modules/attachments/attachment.storage.js";
+import type { Request } from "express";
+
+import { AuthorityRepairPhotoController } from "../src/modules/authority/authority-repair-photo.controller.js";
 import { AuthorityRepairPhotoService } from "../src/modules/authority/authority-repair-photo.service.js";
 import { FakeEvidenceScanner } from "../src/modules/evidence/evidence-storage.js";
 import { InMemoryImpoundRepository } from "../src/modules/impound/impound.repository.js";
@@ -70,8 +73,8 @@ test.afterEach(resetAttachmentScannerForTests);
 test("autoridade só envia e lista fotos na reapresentação que originou", async () => {
   const { service, process, presentation, session, otherSession } = await setup();
   const upload = { position: "PHOTO_03", file: uploadFile(JPEG_BYTES, "reparo.jpg", "image/jpeg") };
-  assert.equal((await service.upload({ authorization: `Bearer ${otherSession}`, processId: process.id, presentationId: presentation.id, upload, ip: "127.0.0.1" })).kind, "not_found");
-  assert.equal((await service.upload({ authorization: `Bearer ${session}`, processId: process.id, presentationId: presentation.id, upload, ip: "127.0.0.1" })).kind, "created");
+  assert.equal((await service.upload({ authorization: `Bearer ${otherSession}`, processId: process.id, presentationId: presentation.id, loadUpload: async () => upload, ip: "127.0.0.1" })).kind, "not_found");
+  assert.equal((await service.upload({ authorization: `Bearer ${session}`, processId: process.id, presentationId: presentation.id, loadUpload: async () => upload, ip: "127.0.0.1" })).kind, "created");
 
   const listed = await service.list({ authorization: `Bearer ${session}`, processId: process.id, presentationId: presentation.id, ip: "127.0.0.1" });
   assert.equal(listed.kind, "ok");
@@ -107,7 +110,7 @@ test("autoridade recusa PDF de reparo sem criar referência pública", async () 
   await assert.rejects(
     () => service.upload({
       ...context,
-      upload: { position: "PHOTO_04", file: uploadFile(PDF_BYTES, "reparo.pdf", "application/pdf") },
+      loadUpload: async () => ({ position: "PHOTO_04", file: uploadFile(PDF_BYTES, "reparo.pdf", "application/pdf") }),
     }),
     (error: unknown) => error instanceof ImpoundError
       && error.statusCode === 415
@@ -117,6 +120,80 @@ test("autoridade recusa PDF de reparo sem criar referência pública", async () 
   const listed = await service.list(context);
   assert.equal(listed.kind, "ok");
   if (listed.kind === "ok") assert.deepEqual(listed.photos, []);
+});
+
+// A-01 da conferência conf-pr722-seg-7-14: a rota pública NÃO pode ler o multipart antes de a sessão, o limitador
+// e a proveniência decidirem. O corpo é um Readable que só marca `pulled` quando alguém o consome; sem sessão,
+// com sessão fora do escopo ou com a reapresentação encerrada o servidor responde sem tocar em um byte.
+function multipartRequest(
+  params: { readonly processId: string; readonly presentationId: string },
+  authorization: string | undefined,
+): { readonly request: Request; readonly pulled: () => boolean } {
+  const boundary = "----repair-photo-boundary";
+  const body = Buffer.concat([
+    Buffer.from(`--${boundary}\r\nContent-Disposition: form-data; name="position"\r\n\r\nPHOTO_05\r\n`),
+    Buffer.from(`--${boundary}\r\nContent-Disposition: form-data; name="file"; filename="reparo.jpg"\r\nContent-Type: image/jpeg\r\n\r\n`),
+    JPEG_BYTES,
+    Buffer.from(`\r\n--${boundary}--\r\n`),
+  ]);
+  let pulled = false;
+  const stream = new Readable({
+    read() {
+      pulled = true;
+      this.push(body);
+      this.push(null);
+    },
+  });
+  const headers: Record<string, string> = {
+    "content-type": `multipart/form-data; boundary=${boundary}`,
+    "content-length": String(body.length),
+  };
+  if (authorization) headers.authorization = authorization;
+  const request = Object.assign(stream, {
+    headers,
+    params,
+    ip: "127.0.0.1",
+    is: (type: string) => (type === "multipart/form-data" ? "multipart/form-data" : false),
+  }) as unknown as Request;
+  return { request, pulled: () => pulled };
+}
+
+test("A-01: upload público não lê o multipart antes da sessão, do limitador e da proveniência", async () => {
+  const { service, process, presentation, session, otherSession } = await setup();
+  const controller = new AuthorityRepairPhotoController(async () => service);
+  const params = { processId: process.id, presentationId: presentation.id };
+
+  const anonymous = multipartRequest(params, undefined);
+  assert.equal((await controller.upload(anonymous.request)).status, 401);
+  assert.equal(anonymous.pulled(), false, "sem sessão o corpo não pode ser lido");
+
+  const forged = multipartRequest(params, "Bearer forjado");
+  assert.equal((await controller.upload(forged.request)).status, 401);
+  assert.equal(forged.pulled(), false, "sessão forjada não pode fazer o servidor ler o corpo");
+
+  const outOfScope = multipartRequest(params, `Bearer ${otherSession}`);
+  assert.equal((await controller.upload(outOfScope.request)).status, 404);
+  assert.equal(outOfScope.pulled(), false, "credencial sem proveniência não pode fazer o servidor ler o corpo");
+
+  const authorized = multipartRequest(params, `Bearer ${session}`);
+  const created = await controller.upload(authorized.request);
+  assert.equal(created.status, 201);
+  assert.equal(authorized.pulled(), true, "controle positivo: com sessão e vínculo o corpo é lido e a foto nasce");
+});
+
+test("A-01: upload público limitado pelo anti-abuso responde 429 sem ler o multipart", async () => {
+  const { service, process, presentation } = await setup();
+  const controller = new AuthorityRepairPhotoController(async () => service);
+  const params = { processId: process.id, presentationId: presentation.id };
+  let limited: { status: number; pulled: boolean } | undefined;
+  for (let attempt = 0; attempt < (AUTHORITY_ANTI_ABUSE_DEFAULTS.readBucket?.capacity ?? 60) + 5 && !limited; attempt += 1) {
+    const anonymous = multipartRequest(params, undefined);
+    const result = await controller.upload(anonymous.request);
+    if (result.status === 429) limited = { status: result.status, pulled: anonymous.pulled() };
+    else assert.equal(anonymous.pulled(), false);
+  }
+  assert.ok(limited, "o limitador anônimo precisa disparar dentro do orçamento");
+  assert.equal(limited.pulled, false, "requisição limitada não pode fazer o servidor ler o corpo");
 });
 
 async function streamToBuffer(stream: Readable): Promise<Buffer> {
