@@ -28,7 +28,7 @@ const { TenantProvider } = await import("../src/providers/TenantProvider");
 const { PermissionProvider } = await import("../src/providers/PermissionProvider");
 const { setStoredAuthSession } = await import("../src/modules/auth/auth.storage");
 const { mockSession } = await import("../src/mocks/auth/context");
-const { roleLabel } = await import("../src/modules/users/users.adapter");
+const { userRoleLabel } = await import("../src/modules/users/users.adapter");
 const { listRoleDefinitions } = await import("../../src/modules/core-saas/permissions/catalog");
 
 const h = React.createElement;
@@ -122,13 +122,13 @@ function chevronClass(row: MiniDomElement | undefined): string {
   return icon.getAttribute("class") ?? "";
 }
 
-test("[V1] o perfil sem definição ganha rótulo humano e neutro na função única; o perfil conhecido não muda", () => {
-  assert.equal(roleLabel(UNKNOWN_ROLE), NEUTRAL_LABEL);
-  assert.equal(roleLabel("perfil_que_nao_veio"), NEUTRAL_LABEL);
-  assert.equal(roleLabel("manager"), "Gestor Operacional");
-  assert.equal(roleLabel("legacy_unit_manager"), "Gestor de unidade");
-  assert.equal(roleLabel("super_admin"), "Super Admin");
-  assert.doesNotMatch(roleLabel(UNKNOWN_ROLE), /_/);
+test("[V1] o perfil sem definição ganha rótulo humano e neutro na função única da tela; o perfil conhecido não muda", () => {
+  assert.equal(userRoleLabel(UNKNOWN_ROLE), NEUTRAL_LABEL);
+  assert.equal(userRoleLabel("perfil_que_nao_veio"), NEUTRAL_LABEL);
+  assert.equal(userRoleLabel("manager"), "Gestor Operacional");
+  assert.equal(userRoleLabel("legacy_unit_manager"), "Gestor de unidade");
+  assert.equal(userRoleLabel("super_admin"), "Super Admin");
+  assert.doesNotMatch(userRoleLabel(UNKNOWN_ROLE), /_/);
 });
 
 test("[V1] nenhuma das três aparências mostra a chave técnica do perfil sem definição", async () => {

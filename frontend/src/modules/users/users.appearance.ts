@@ -1,5 +1,5 @@
 import type { AccessView, SessionView } from "../sessions/sessions.types";
-import { roleLabel, USER_ROLE_OPTIONS } from "./users.adapter";
+import { userRoleLabel, USER_ROLE_OPTIONS } from "./users.adapter";
 import type { RoleDefinition, User } from "./users.types";
 
 /**
@@ -353,7 +353,7 @@ export function buildUsersAccessModel(rows: readonly UserAccessRow[], sources: A
     usersWithSession: sessionsKnown ? usersWithSession : null,
     inactiveWithSession: sessionsKnown ? inactiveWithSession : null,
     profiles: [...profileMap.entries()]
-      .map(([key, value]) => ({ key, label: roleLabel(key), count: value.count, active: value.active, color: profileTone(key).color }))
+      .map(([key, value]) => ({ key, label: userRoleLabel(key), count: value.count, active: value.active, color: profileTone(key).color }))
       .sort((a, b) => b.count - a.count || a.label.localeCompare(b.label, "pt-BR")),
     recency: (accessKnown ? RECENCY_ORDER : (["inativo", "desconhecido"] as const)).map((key) => ({
       key,
@@ -578,7 +578,7 @@ export function resolveUserFilter(key: string | null, now: Date, matrix?: RoleMo
   const simple = simpleFilter(key, now);
   if (simple) return { key, ...simple };
   const [kind, a, b] = key.split(":");
-  if (kind === "perfil" && a) return { key, label: `Perfil: ${roleLabel(a)}`, test: (row) => row.user.roles.includes(a) };
+  if (kind === "perfil" && a) return { key, label: `Perfil: ${userRoleLabel(a)}`, test: (row) => row.user.roles.includes(a) };
   if (kind === "rec" && a && a in RECENCY_META) {
     const recency = a as Recency;
     return { key, label: `Último acesso: ${RECENCY_META[recency].label.toLowerCase()}`, test: (row) => row.recency === recency };
@@ -590,7 +590,7 @@ export function resolveUserFilter(key: string | null, now: Date, matrix?: RoleMo
   if (kind === "mx" && a && b && matrix) {
     const module = ACCESS_MODULES.find((candidate) => candidate.key === b);
     const level = matrix.get(a)?.[b] ?? "nenhum";
-    return { key, label: `${roleLabel(a)} · ${module?.label ?? b}: ${ACCESS_LEVEL_LABEL[level].toLowerCase()}`, test: (row) => row.user.roles.includes(a) };
+    return { key, label: `${userRoleLabel(a)} · ${module?.label ?? b}: ${ACCESS_LEVEL_LABEL[level].toLowerCase()}`, test: (row) => row.user.roles.includes(a) };
   }
   if (kind === "mod" && a && matrix) {
     const module = ACCESS_MODULES.find((candidate) => candidate.key === a);
@@ -607,6 +607,6 @@ export function resolveUserFilter(key: string | null, now: Date, matrix?: RoleMo
 export function matchesUserSearch(row: UserAccessRow, search: string): boolean {
   const query = search.trim().toLowerCase();
   if (!query) return true;
-  const haystack = `${row.user.name} ${row.user.email} ${row.user.roles.map(roleLabel).join(" ")}`.toLowerCase();
+  const haystack = `${row.user.name} ${row.user.email} ${row.user.roles.map(userRoleLabel).join(" ")}`.toLowerCase();
   return haystack.includes(query);
 }

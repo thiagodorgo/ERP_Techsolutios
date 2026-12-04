@@ -11,7 +11,7 @@ import {
   type RoleModuleMatrix,
   type UsersAccessModel,
 } from "../users.appearance";
-import { roleLabel } from "../users.adapter";
+import { userRoleLabel } from "../users.adapter";
 
 // B-LEG-M11-06 — blocos das três aparências de Usuários (referência aprovada
 // `docs/claude-code-handoff/screen-refs/usuarios-3opcoes.reference.html`). Todo indicador, barra, coluna, cartão e
@@ -572,7 +572,7 @@ export function UsersMatrixC(props: AlvoProps & { readonly model: UsersAccessMod
     const outside = [...counts.keys()].filter((role) => !props.matrix.has(role));
     const platformOutside = outside.filter((role) => PLATFORM_PROFILE_KEYS.has(role));
     const unknownOutside = outside.filter((role) => !PLATFORM_PROFILE_KEYS.has(role));
-    const describe = (list: readonly string[]) => list.map((role) => `${roleLabel(role)} (${counts.get(role) ?? 0})`).join(", ");
+    const describe = (list: readonly string[]) => list.map((role) => `${userRoleLabel(role)} (${counts.get(role) ?? 0})`).join(", ");
     const outsideNote =
       platformOutside.length || unknownOutside.length ? (
         <div className="users-legend users-legend--static users-matrix__outside" role="note">
@@ -615,9 +615,9 @@ export function UsersMatrixC(props: AlvoProps & { readonly model: UsersAccessMod
                   return (
                     <tr key={role}>
                       <th scope="row">
-                        <button type="button" className="users-matrix__role" aria-pressed={props.alvo === key} aria-label={`${roleLabel(role)}: ${count} usuários — filtrar a lista`} onClick={() => props.onAlvo(key)}>
+                        <button type="button" className="users-matrix__role" aria-pressed={props.alvo === key} aria-label={`${userRoleLabel(role)}: ${count} usuários — filtrar a lista`} onClick={() => props.onAlvo(key)}>
                           <i style={{ background: profileTone(role).color }} aria-hidden="true" />
-                          <span>{roleLabel(role)}</span>
+                          <span>{userRoleLabel(role)}</span>
                           <b>{count}</b>
                         </button>
                       </th>
@@ -635,7 +635,7 @@ export function UsersMatrixC(props: AlvoProps & { readonly model: UsersAccessMod
                                 type="button"
                                 className={`users-matrix__cell users-matrix__cell--${level}`}
                                 aria-pressed={props.alvo === cellKey}
-                                aria-label={`${roleLabel(role)} em ${module.label}: ${ACCESS_LEVEL_LABEL[level]} — ver os ${count} usuários`}
+                                aria-label={`${userRoleLabel(role)} em ${module.label}: ${ACCESS_LEVEL_LABEL[level]} — ver os ${count} usuários`}
                                 onClick={() => props.onAlvo(cellKey)}
                               >
                                 {ACCESS_LEVEL_LABEL[level]}

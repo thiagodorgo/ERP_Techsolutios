@@ -28,7 +28,7 @@ import {
   UsersKpiSkeleton,
   UsersMatrixC,
 } from "../components/UsersAccessPanels";
-import { getUserStatusLabel, interpretUserSubmitError, roleLabel } from "../users.adapter";
+import { getUserStatusLabel, interpretUserSubmitError, userRoleLabel } from "../users.adapter";
 import {
   attentionSignals,
   buildRoleModuleMatrix,
@@ -92,10 +92,10 @@ function ProfileCell({ row }: { readonly row: UserAccessRow }) {
   return (
     <span className="users-profile-cell">
       <span className="pat-role-chip" style={{ background: tone.bg, color: tone.fg }}>
-        {roleLabel(roles[0])}
+        {userRoleLabel(roles[0])}
       </span>
       {roles.length > 1 ? (
-        <span className="users-more" title={roles.slice(1).map(roleLabel).join(", ")}>
+        <span className="users-more" title={roles.slice(1).map(userRoleLabel).join(", ")}>
           +{roles.length - 1}
         </span>
       ) : null}
@@ -187,7 +187,7 @@ function PermitsColumn({
     <>
       {access.platformRoles.length ? (
         <DetailField label="Plataforma">
-          {`${access.platformRoles.map(roleLabel).join(", ")} — o acesso vem da plataforma, fora da definição dos perfis da organização`}
+          {`${access.platformRoles.map(userRoleLabel).join(", ")} — o acesso vem da plataforma, fora da definição dos perfis da organização`}
         </DetailField>
       ) : null}
       {hasKnown ? (
@@ -201,7 +201,7 @@ function PermitsColumn({
       ) : null}
       {access.unknownRoles.length ? (
         <span className="pat-ab-detail-note" data-acesso="incompleto">
-          {`${hasKnown ? "Resumo incompleto" : "Acesso indisponível"}: a definição de ${access.unknownRoles.map(roleLabel).join(", ")} não veio do servidor.`}
+          {`${hasKnown ? "Resumo incompleto" : "Acesso indisponível"}: a definição de ${access.unknownRoles.map(userRoleLabel).join(", ")} não veio do servidor.`}
         </span>
       ) : null}
       {!hasKnown && !access.unknownRoles.length && !access.platformRoles.length ? <span className="pat-ab-detail-note">Sem perfil de acesso.</span> : null}
@@ -321,9 +321,9 @@ export function UsersPage() {
       .sort((a, b) => {
         const ia = PROFILE_ORDER.indexOf(a);
         const ib = PROFILE_ORDER.indexOf(b);
-        return (ia < 0 ? 99 : ia) - (ib < 0 ? 99 : ib) || roleLabel(a).localeCompare(roleLabel(b), "pt-BR");
+        return (ia < 0 ? 99 : ia) - (ib < 0 ? 99 : ib) || userRoleLabel(a).localeCompare(userRoleLabel(b), "pt-BR");
       })
-      .map((value) => ({ value, label: roleLabel(value) }));
+      .map((value) => ({ value, label: userRoleLabel(value) }));
   }, [items]);
 
   const activeFilter = useMemo(() => resolveUserFilter(alvo, now, matrix ?? undefined), [alvo, now, matrix]);
@@ -342,7 +342,7 @@ export function UsersPage() {
 
   const chips: ActiveFilterChip[] = [];
   if (activeFilter) chips.push({ id: "alvo", label: activeFilter.label, onClear: () => toggleAlvo(null) });
-  if (roleFilter !== "all") chips.push({ id: "perfil", label: `Perfil: ${roleLabel(roleFilter)}`, onClear: () => { setRoleFilter("all"); setPage(0); } });
+  if (roleFilter !== "all") chips.push({ id: "perfil", label: `Perfil: ${userRoleLabel(roleFilter)}`, onClear: () => { setRoleFilter("all"); setPage(0); } });
   if (search.trim()) chips.push({ id: "busca", label: `Busca: “${search.trim()}”`, onClear: () => { setSearch(""); setPage(0); } });
   const hasFilters = chips.length > 0;
 
@@ -463,7 +463,7 @@ export function UsersPage() {
               </div>
               <div className="pat-ab-detail-col">
                 <span className="pat-ab-detail-label">Acesso</span>
-                <DetailField label="Perfis">{user.roles.length ? user.roles.map(roleLabel).join(", ") : "Sem perfil"}</DetailField>
+                <DetailField label="Perfis">{user.roles.length ? user.roles.map(userRoleLabel).join(", ") : "Sem perfil"}</DetailField>
                 <DetailField label="Situação">
                   <StatusPill label={getUserStatusLabel(user.status)} bg={tone.bg} fg={tone.fg} dot={tone.dot} sm />
                 </DetailField>
@@ -538,7 +538,7 @@ export function UsersPage() {
           className="pat-ab-row"
           tabIndex={0}
           aria-expanded={expanded}
-          aria-label={`${row.user.name} · ${row.user.roles.map(roleLabel).join(", ") || "sem perfil"} · ${getUserStatusLabel(row.user.status)}`}
+          aria-label={`${row.user.name} · ${row.user.roles.map(userRoleLabel).join(", ") || "sem perfil"} · ${getUserStatusLabel(row.user.status)}`}
           onClick={toggle}
           onKeyDown={(event) => {
             if (event.key === "Enter" || event.key === " ") {

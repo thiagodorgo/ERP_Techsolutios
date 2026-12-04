@@ -33,7 +33,7 @@ export function getUserStatusTone(status: UserStatus) {
 }
 
 // ── Papéis: reutiliza o mapa canônico chave->rótulo PT-BR (auth.adapter, fonte única) ─
-// Nunca inventa rótulo nem permissão: papel sem mapeamento recebe o rótulo humano e neutro abaixo.
+// Nunca inventa rótulo: papel sem mapeamento cai na própria chave (não some da tela).
 // PR-C TELAS PADRONIZADAS — sobreposição de EXIBIÇÃO (§3 + §11.3, PT-BR acentuado):
 //  · inventory → "Estoque" (o mapa do auth.adapter não cobre e caía na chave técnica);
 //  · field_technician → "Técnico de Campo" (rótulo canônico do §3; o token de sessão
@@ -74,13 +74,19 @@ const ROLE_DISPLAY_OVERRIDES: Record<string, string> = {
   ...LEGACY_PROFILE_LABELS,
 };
 
-// B-LEG-M11-06 (VOLTA visual V1) — a chave técnica nunca chega à tela (§3): o perfil cuja definição não veio do
-// servidor aparece com este rótulo humano e neutro, em todos os lugares que nomeiam o perfil. Não afirma acesso.
-const UNDEFINED_PROFILE_LABEL = "Perfil sem definição";
-
 export function roleLabel(key: string): string {
   const normalized = key.trim().toLowerCase();
-  return ROLE_DISPLAY_OVERRIDES[normalized] ?? resolveFrontendRoles([key])[0] ?? UNDEFINED_PROFILE_LABEL;
+  return ROLE_DISPLAY_OVERRIDES[normalized] ?? resolveFrontendRoles([key])[0] ?? key;
+}
+
+// B-LEG-M11-06 (VOLTA visual V1) — a chave técnica nunca chega à tela de Usuários (§3): o perfil cuja definição não
+// veio do servidor aparece com este rótulo humano e neutro. É a ÚNICA função de rótulo da tela — chip, legenda,
+// ficha, matriz e explicação do acesso chamam só ela. Não inventa permissão nem afirma acesso.
+const UNDEFINED_PROFILE_LABEL = "Perfil sem definição";
+
+export function userRoleLabel(key: string): string {
+  const label = roleLabel(key);
+  return label === key || label.trim() === "" ? UNDEFINED_PROFILE_LABEL : label;
 }
 
 // Papéis atribuíveis a usuários da organização (RBAC_MATRIX) com rótulos distintos.
@@ -99,13 +105,13 @@ const ASSIGNABLE_ROLE_KEYS = [
 
 export const USER_ROLE_OPTIONS: readonly { value: string; label: string }[] = ASSIGNABLE_ROLE_KEYS.map((value) => ({
   value,
-  label: roleLabel(value),
+  label: userRoleLabel(value),
 }));
 
 // Junta os papéis do usuário em rótulos PT-BR (dedup preservando ordem), "—" quando vazio.
 export function formatUserRoles(roles: readonly string[] | undefined): string {
   if (!roles || roles.length === 0) return "—";
-  const labels = [...new Set(roles.map((role) => roleLabel(role)))];
+  const labels = [...new Set(roles.map((role) => userRoleLabel(role)))];
   return labels.length > 0 ? labels.join(" · ") : "—";
 }
 
