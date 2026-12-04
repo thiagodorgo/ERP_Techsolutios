@@ -2,7 +2,9 @@ import type { PrismaClient } from "@prisma/client";
 import type { NextFunction, Request, Response } from "express";
 
 import { env } from "../../../config/env.js";
+import type { Permission } from "../permissions/catalog.js";
 import type { PersistentAuthorizationResult } from "../services/persistent-authorization.service.js";
+import type { AuthenticatedActor as CoreAuthenticatedActor } from "../types/core-saas.types.js";
 
 export type PersistentAuthorizationResolver = (input: {
   readonly tenantId: string;
@@ -15,6 +17,17 @@ type PersistentRbacContextMiddlewareOptions = {
 };
 
 let defaultResolverPromise: Promise<PersistentAuthorizationResolver | null> | undefined;
+
+// B-LEG-M04-02a (§3.1) — o contexto do ator carrega também as negações individuais VIGENTES. O campo é
+// OPCIONAL e só a regra por lado do Financeiro o lê (`readDeniedPermissions` abaixo); os demais consumidores
+// continuam recebendo o mesmo `CoreAuthenticatedActor` de sempre.
+type TenantContextWithDeniedPermissions = CoreAuthenticatedActor & {
+  readonly deniedPermissions?: readonly Permission[];
+};
+
+export function readDeniedPermissions(context: CoreAuthenticatedActor | undefined): readonly Permission[] {
+  return (context as TenantContextWithDeniedPermissions | undefined)?.deniedPermissions ?? [];
+}
 
 export function createPersistentRbacContextMiddleware(
   options: PersistentRbacContextMiddlewareOptions = {},
@@ -53,13 +66,15 @@ export function createPersistentRbacContextMiddleware(
         userId: request.actor.userId,
       });
 
-      request.tenantContext = {
+      const context: TenantContextWithDeniedPermissions = {
         tenantId: request.actor.tenantId,
         userId: request.actor.userId,
         roles: [...authorization.roles],
         permissions: [...authorization.permissions],
         explicitPermissions: false,
+        deniedPermissions: [...authorization.deniedPermissions],
       };
+      request.tenantContext = context;
 
       next();
     } catch {

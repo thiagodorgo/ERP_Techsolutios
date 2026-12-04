@@ -1,6 +1,7 @@
 import type { Request } from "express";
 
 import { recordRequestAuditBestEffort } from "../core-saas/audit/audit-request-context.js";
+import { readDeniedPermissions } from "../core-saas/middleware/persistent-rbac-context.middleware.js";
 import { requireTenantContext } from "../core-saas/middleware/rbac.middleware.js";
 import { readRouteParam } from "../core-saas/routes/http.js";
 import { toFinancialTitleDto, toFinancialTitleListDto, toPartyBridgeDto } from "./financial-title.dto.js";
@@ -107,6 +108,9 @@ export class FinancialTitleController {
   }
 
   private async resolveServiceWithActor(request: Request) {
-    return [await this.resolveService(), requireTenantContext(request)] as const;
+    const context = requireTenantContext(request);
+    // B-LEG-M04-02a (§3.1) — o ator leva as negações vigentes para a regra por lado do serviço.
+    const actor = { ...context, deniedPermissions: readDeniedPermissions(context) };
+    return [await this.resolveService(), actor] as const;
   }
 }

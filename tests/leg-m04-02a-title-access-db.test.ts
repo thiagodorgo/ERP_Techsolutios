@@ -53,7 +53,10 @@ if (!connectionString) {
 
   test("T-A6: negação VENCIDA não tira nada (a negação tem de estar vigente)", async () => {
     await withDenialHarness(async (h) => {
-      await h.deny("financial_payables:update", { expiresAt: new Date(Date.now() - 60_000) });
+      await h.deny("financial_payables:update", {
+        startsAt: new Date(Date.now() - 120_000),
+        expiresAt: new Date(Date.now() - 60_000),
+      });
       assert.equal((await h.patch(h.payableId, 150)).status, 200);
       assert.equal((await h.patch(h.receivableId, 160)).status, 200);
     });
@@ -64,7 +67,7 @@ type DenialHarness = {
   readonly payableId: string;
   readonly receivableId: string;
   readonly patch: (titleId: string, amount: number) => Promise<{ status: number; body: any }>;
-  readonly deny: (permissionKey: string, options?: { readonly expiresAt?: Date }) => Promise<void>;
+  readonly deny: (permissionKey: string, options?: { readonly startsAt?: Date; readonly expiresAt?: Date }) => Promise<void>;
 };
 
 async function withDenialHarness(work: (h: DenialHarness) => Promise<void>): Promise<void> {
@@ -162,6 +165,7 @@ async function withDenialHarness(work: (h: DenialHarness) => Promise<void>): Pro
               permission_id: permission.id,
               effect: "deny",
               reason: "T-A6 negação individual vigente",
+              starts_at: options.startsAt ?? new Date(),
               expires_at: options.expiresAt ?? null,
               created_by: user.id,
               updated_by: user.id,

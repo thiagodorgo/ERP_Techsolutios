@@ -64,6 +64,9 @@ export type ResolvePersistentAuthorizationInput = {
 export type PersistentAuthorizationResult = {
   readonly roles: readonly Role[];
   readonly permissions: readonly Permission[];
+  // B-LEG-M04-02a (§3.1) — as negações individuais VIGENTES, ordenadas. A lista efetiva acima já vem
+  // sem elas; este campo existe para a regra por lado do Financeiro (negar só um lado a quem tem a geral).
+  readonly deniedPermissions: readonly Permission[];
   readonly source: "persistent_rbac";
 };
 
@@ -92,6 +95,7 @@ export class PersistentAuthorizationService {
       return {
         roles: [],
         permissions: [],
+        deniedPermissions: [],
         source: "persistent_rbac",
       };
     }
@@ -123,6 +127,7 @@ export class PersistentAuthorizationService {
         .map((permission) => permission as Permission),
     );
     const effective = new Set<Permission>(basePermissions);
+    const vigenteDenials = new Set<Permission>();
 
     if (this.grants) {
       const now = this.now();
@@ -147,12 +152,16 @@ export class PersistentAuthorizationService {
 
       for (const permission of allowed) effective.add(permission);
       // Negação individual sempre vence categoria, complemento e concessão individual.
-      for (const permission of denied) effective.delete(permission);
+      for (const permission of denied) {
+        effective.delete(permission);
+        vigenteDenials.add(permission);
+      }
     }
 
     return {
       roles: [...new Set(validRoles)],
       permissions: [...effective].sort(),
+      deniedPermissions: [...vigenteDenials].sort(),
       source: "persistent_rbac",
     };
   }
