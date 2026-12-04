@@ -170,17 +170,19 @@ export class ImpoundService {
       query.vehicle_type_id ?? query.vehicleTypeId ?? query.vehicle_type ?? query.vehicleType ?? query.type,
       "vehicleTypeId",
     );
+    const financialInstitutionId = parseOptionalUuid(
+      query.financial_institution_id ?? query.financialInstitutionId,
+      "financialInstitutionId",
+    );
+    const financed = readOptionalBoolean(query.financed);
     return this.repository.listProcesses({
       tenantId: actor.tenantId,
       statuses,
       yardId: parseOptionalUuid(query.yard_id ?? query.yardId, "yardId"),
       profileId: parseOptionalUuid(query.profile_id ?? query.profileId, "profileId"),
       ...(vehicleTypeId === undefined ? {} : { vehicleTypeId }),
-      financialInstitutionId: parseOptionalUuid(
-        query.financial_institution_id ?? query.financialInstitutionId,
-        "financialInstitutionId",
-      ),
-      financed: readOptionalBoolean(query.financed),
+      ...(financialInstitutionId === undefined ? {} : { financialInstitutionId }),
+      ...(financed === undefined ? {} : { financed }),
       ...(scope.organizationWide
         ? {}
         : {

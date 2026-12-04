@@ -1,8 +1,9 @@
-import { ArrowLeft, PackageOpen, Plus } from "lucide-react";
+import { ArrowLeft, Landmark, PackageOpen, Plus } from "lucide-react";
 import type { CSSProperties } from "react";
 import { useState } from "react";
 import { Link, useParams } from "react-router-dom";
 
+import { StatusPill } from "../../../../components/patterns";
 import { Alert, Button, Card, EmptyState, Skeleton } from "../../../../components/ui";
 import { usePermissions } from "../../../../providers/PermissionProvider";
 import { AuctionPanel } from "../../auction/components/AuctionPanel";
@@ -96,7 +97,7 @@ export function ProcessoDossiePage() {
             <div>
               <span>Pátios · Processos</span>
               <h1>
-                {getVehicleLabel(process)} <ProcessStatusChip status={process.status} label={process.statusLabel} /> {process.financialInstitutionName ? <span className="pat-pill pat-pill--info">Financiado · {process.financialInstitutionName}</span> : null}
+                {getVehicleLabel(process)} <ProcessStatusChip status={process.status} label={process.statusLabel} /> {process.financialInstitutionName ? <StatusPill label={`Financiado · ${process.financialInstitutionName}`} bg="var(--surface-panel-muted)" fg="var(--color-status-info)" icon={<Landmark size={12} />} /> : null}
               </h1>
               <p>
                 Autoridade solicitante: {process.originAuthority || "—"}

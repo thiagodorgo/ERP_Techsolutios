@@ -1,4 +1,4 @@
-import { ArrowRight, FileStack, Landmark, Plus, RefreshCw } from "lucide-react";
+import { ArrowRight, FileStack, Landmark, Plus, RefreshCw, X } from "lucide-react";
 import type { CSSProperties } from "react";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
@@ -101,7 +101,8 @@ export function ProcessosPage() {
 
   const [yards, setYards] = useState<YardItem[]>([]);
   const [vehicleTypes, setVehicleTypes] = useState<VehicleTypeItem[]>([]);
-  const { items: financialInstitutions } = useFinancialInstitutions();
+  const canReadFinancialInstitutions = can("financial_institutions:read");
+  const { items: financialInstitutions } = useFinancialInstitutions({ enabled: canReadFinancialInstitutions });
 
   const canCreate = can("impound:create");
 
@@ -296,9 +297,17 @@ export function ProcessosPage() {
         </Alert>
       ) : null}
 
-      <div className="pat-kpis">
-        <KpiStatCard icon={Landmark} iconBg="var(--info-bg)" iconColor="var(--info-text)" value={financedOnly ? pagination.total : financialInstitutions.reduce((sum, item) => sum + item.processCount, 0)} label="Financiados" hint="clique para filtrar a lista" pressed={financedOnly} onClick={() => { setFinancedOnly((current) => !current); if (financedOnly) setFinancialInstitutionFilter(""); }} />
+      <div className="pat-kpi-row pat-kpi-row--5">
+        <KpiStatCard icon={Landmark} iconBg="var(--surface-panel-muted)" iconColor="var(--color-status-info)" value={financedOnly ? pagination.total : canReadFinancialInstitutions ? financialInstitutions.reduce((sum, item) => sum + item.processCount, 0) : "—"} label="Financiados" hint={financedOnly ? "processos financiados na lista · clique para tirar o filtro" : "em pátio · clique para filtrar a lista"} pressed={financedOnly} onClick={() => { setFinancedOnly((current) => !current); if (financedOnly) setFinancialInstitutionFilter(""); }} />
       </div>
+      {financedOnly ? (
+        <div className="pat-filtro-chip-bar">
+          <span className="pat-filtro-chip">
+            {financialInstitutionFilter ? `Financiados · ${financialInstitutions.find((item) => item.id === financialInstitutionFilter)?.name ?? "financeira escolhida"}` : "Financiados"}
+            <button type="button" aria-label="Limpar o filtro de financiados" onClick={() => { setFinancedOnly(false); setFinancialInstitutionFilter(""); }}><X size={11} aria-hidden /></button>
+          </span>
+        </div>
+      ) : null}
 
       <div style={filterRowStyle}>
         <Select label="Fila" value={queueFilter} onChange={(event) => setQueueFilter(event.target.value as ImpoundQueueFilter)}>
@@ -328,10 +337,10 @@ export function ProcessosPage() {
             <option key={item.id} value={item.id}>{item.name}</option>
           ))}
         </Select>
-        <Select label="Financeira" value={financialInstitutionFilter} onChange={(event) => { setFinancialInstitutionFilter(event.target.value); setFinancedOnly(Boolean(event.target.value)); }}>
+        {canReadFinancialInstitutions ? <Select label="Financeira" value={financialInstitutionFilter} onChange={(event) => { setFinancialInstitutionFilter(event.target.value); setFinancedOnly(Boolean(event.target.value)); }}>
           <option value="">Todas as financeiras</option>
           {financialInstitutions.filter((item) => item.isActive || item.id === financialInstitutionFilter).map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}
-        </Select>
+        </Select> : null}
         <Input label="Autoridade" value={authorityFilter} onChange={(event) => setAuthorityFilter(event.target.value)} placeholder="Autoridade solicitante" />
         <Input type="date" label="Período (de)" value={periodStart} onChange={(event) => setPeriodStart(event.target.value)} />
         <Input type="date" label="Período (até)" value={periodEnd} onChange={(event) => setPeriodEnd(event.target.value)} />

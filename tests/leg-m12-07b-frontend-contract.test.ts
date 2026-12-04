@@ -26,8 +26,8 @@ test("B-LEG-M12-07b mantém os 11 itens aprovados na tela e no dossiê", async (
     read("frontend/src/modules/patios/processes/components/ProcessFinancialInstitutionCard.tsx"),
     read("frontend/src/modules/patios/processes/pages/ProcessosPage.tsx"),
   ]);
-  for (const marker of ["Com outros nomes", "Comuns a todas", "Veículos financiados em pátio", "Também conhecida como", "Nomes parecidos", "Todas", "Ativas", "Inativas", "Editar", "Inativar"]) assert.match(page, new RegExp(marker));
-  for (const marker of ["Possui financiamento", "Incluir financeira", "Sem permissão para incluir", "Onde a financeira aparece", "Notificação ao proprietário", "Lote do leilão", "Na lista de Processos"]) assert.match(dossier, new RegExp(marker));
+  for (const marker of ["Com outros nomes", "Comuns a todas", "Veículos financiados em pátio", "Também conhecida como", "Nomes parecidos", "Usar a existente|onUseExisting", "Todas", "Ativas", "Inativas", "Editar", "Inativar"]) assert.match(page, new RegExp(marker));
+  for (const marker of ["Possui financiamento", "Incluir financeira", "Sem permissão para incluir", "Onde a financeira aparece", "Notificação ao proprietário", "Leilão", "Na lista de Processos", "Buscar financeira", "financiado=sim"]) assert.match(dossier, new RegExp(marker));
   assert.match(processes, /label="Financiados"/);
 });
 

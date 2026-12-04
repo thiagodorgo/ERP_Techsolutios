@@ -852,7 +852,7 @@ export const NAVIGATION_REGISTRY: readonly NavigationItem[] = [
     status: "implemented",
     requiredPermissions: ["financial_institutions:read"],
     requiredScreenPermissions: ["screen:registry.financialInstitutions"],
-    requiredModules: ["master_data"],
+    requiredModules: ["patios"],
     tenantOnly: true,
     relatedEndpoints: [
       "GET /api/v1/financial-institutions",

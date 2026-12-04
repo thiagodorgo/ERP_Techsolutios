@@ -76,7 +76,7 @@ export class PrismaFinancialInstitutionRepository implements FinancialInstitutio
             where: {
               tenant_id: input.tenantId,
               financial_institution_id: { in: items.map((item) => item.id) },
-              status: { in: ["RECEPTION", "ACTIVE_CUSTODY", "JUDICIAL_HOLD", "AUCTION_ELIGIBLE", "AUCTION_PREP", "LOTTED", "AUCTIONED", "AUCTION_CLOSED"] },
+              status: { in: ["RECEPTION", "ACTIVE_CUSTODY", "RELEASE_IN_PROGRESS", "JUDICIAL_HOLD", "AUCTION_ELIGIBLE", "AUCTION_PREP", "LOTTED", "AUCTIONED", "AUCTION_CLOSED"] },
             },
             _count: { _all: true },
           }),

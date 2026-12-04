@@ -5,7 +5,8 @@ import { useTenantContext } from "../../../providers/TenantProvider";
 import { listFinancialInstitutions } from "./financial-institutions.service";
 import type { FinancialInstitutionItem } from "./financial-institutions.types";
 
-export function useFinancialInstitutions() {
+export function useFinancialInstitutions(options: { readonly enabled?: boolean } = {}) {
+  const enabled = options.enabled ?? true;
   const { session } = useAuth();
   const { activeContext } = useTenantContext();
   const [items, setItems] = useState<FinancialInstitutionItem[]>([]);
@@ -21,7 +22,7 @@ export function useFinancialInstitutions() {
   }), [activeContext, session?.accessToken]);
 
   const refresh = useCallback(async () => {
-    if (!activeContext) {
+    if (!activeContext || !enabled) {
       setItems([]);
       setLoading(false);
       return;
@@ -35,7 +36,7 @@ export function useFinancialInstitutions() {
     } finally {
       setLoading(false);
     }
-  }, [activeContext, context]);
+  }, [activeContext, context, enabled]);
 
   useEffect(() => { void refresh(); }, [refresh]);
   return { items, loading, error, stale: Boolean(error && items.length), refresh, context };
