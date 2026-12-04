@@ -4,6 +4,10 @@ import type { Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import test from "node:test";
 
+import express from "express";
+
+import { createProcessPartyRouter } from "../../src/modules/parties/process-party.routes.js";
+
 // B-LEG-M08-03 — o backend é a autoridade: sem impound:update não registra papel; sem parties:read_personal
 // a resposta já sai mascarada do servidor (a tela só esconde).
 test("rotas de pessoas do processo: permissão no backend e máscara no servidor", async () => {
@@ -57,5 +61,48 @@ test("rotas de pessoas do processo: permissão no backend e máscara no servidor
   } finally {
     await new Promise<void>((resolve) => server.close(() => resolve()));
     resetImpoundRuntimeForTests(); resetPartyRuntimeForTests(); resetProcessPartyRuntimeForTests();
+  }
+});
+
+test("roteador de pessoas do processo não resolve RBAC para rota alheia", async () => {
+  let authorizationCalls = 0;
+  const app = express();
+  app.use((request, _response, next) => {
+    request.actor = {
+      userId: randomUUID(),
+      tenantId: randomUUID(),
+      email: "actor@example.invalid",
+      roles: ["tenant_admin"],
+      authType: "jwt",
+    };
+    next();
+  });
+  app.use(createProcessPartyRouter(
+    (() => {
+      throw new Error("serviço não deve ser resolvido para rota alheia");
+    }) as never,
+    async () => {
+      authorizationCalls += 1;
+      return { roles: ["tenant_admin"], permissions: ["impound:read"], source: "persistent_rbac" };
+    },
+  ));
+  app.get("/api/v1/users", (_request, response) => response.status(204).end());
+
+  const server = app.listen(0, "127.0.0.1");
+  await new Promise<void>((resolve) => server.once("listening", resolve));
+  try {
+    const port = (server.address() as AddressInfo).port;
+    const response = await fetch(`http://127.0.0.1:${port}/api/v1/users`, {
+      headers: {
+        "x-tenant-id": randomUUID(),
+        "x-user-id": randomUUID(),
+        "x-role": "tenant_admin",
+      },
+    });
+
+    assert.equal(response.status, 204);
+    assert.equal(authorizationCalls, 0);
+  } finally {
+    await new Promise<void>((resolve) => server.close(() => resolve()));
   }
 });
