@@ -44,6 +44,24 @@ const TENANT = randomUUID();
 const LOG_SECRET = "test-portal-log-secret";
 const SESSION_SECRET = "test-portal-session-secret";
 const UUID_RE = /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/i;
+const INTERNAL_SESSION_FIELDS = ["credential_id", "credentialid", "process_id", "processid", "tenant_id", "tenantid", "hash", "failed_login_count", "locked_until"];
+
+function assertOpaqueSession(value: unknown): asserts value is string {
+  assert.ok(typeof value === "string", "a sessão pública deve ser uma string opaca");
+  const segments = value.split(".");
+  assert.equal(segments.length, 5, "a sessão deve usar serialização JWE compacta");
+  const decodedJsonSegments = segments.flatMap((segment) => {
+    try {
+      return [JSON.parse(Buffer.from(segment, "base64url").toString("utf8")) as unknown];
+    } catch {
+      return [];
+    }
+  });
+  const decodedJsonText = JSON.stringify(decodedJsonSegments).toLowerCase();
+  for (const field of INTERNAL_SESSION_FIELDS) {
+    assert.equal(decodedJsonText.includes(field), false, `a sessão não pode decodificar ${field} como JSON público`);
+  }
+}
 
 function wrongSolutionFor(salt: string, difficulty: number): string {
   for (let attempt = 0; attempt < 10_000; attempt += 1) {
@@ -339,12 +357,15 @@ test("§2.8: resposta FOUND minimizada — allowlist de 6 campos, SEM UUID/orige
       ["enteredAt", "statusLabel", "status", "totalDueLabel", "yardPublicAddress", "yardPublicName"].sort(),
     );
     assert.equal(parsed.data.process.yardPublicName, "Pátio Municipal Central");
-    // NENHUM UUID em lugar nenhum do corpo (nem o processId — a sessão é JWE opaco, não base64-decodável).
-    assert.equal(UUID_RE.test(res.text), false, "a resposta pública não pode conter UUID");
+    const { session, ...publicData } = parsed.data;
+    assertOpaqueSession(session);
+    const publicText = JSON.stringify({ data: publicData });
+    // A sessão JWE é aleatória e foi provada opaca acima; o restante do corpo não pode conter UUID interno.
+    assert.equal(UUID_RE.test(publicText), false, "a resposta pública fora da sessão não pode conter UUID");
     // origem/Renavam/tenant_id NUNCA vazam.
     assert.equal(res.text.includes("Delegacia-Fantasma-SECRETA"), false);
     assert.equal(res.text.includes("44444444444"), false);
-    assert.equal(res.text.toLowerCase().includes("tenant"), false);
+    assert.equal(publicText.toLowerCase().includes("tenant"), false);
     assert.equal(res.text.includes(TENANT), false);
   });
 });
