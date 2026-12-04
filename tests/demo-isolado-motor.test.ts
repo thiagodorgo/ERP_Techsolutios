@@ -922,8 +922,11 @@ test("verificador: os predicados da matriz", () => {
 // ---------------------------------------------------------------------------------------------------------
 const EMAIL_TECNICA = fixture.usuarios.find((u: Json) => u.chave === "tecnica").email;
 const EMAIL_GESTOR = fixture.usuarios.find((u: Json) => u.chave === "gestor").email;
-const TEXTO_DO_APP = /locationConsentTextVersion = '([^']+)'/.exec(
-  fs.readFileSync(path.resolve("mobile/flutter_app/lib/core/location/location_consent_store.dart"), "utf8"),
+// B-LOC-GATE-APP (Emenda 3, E3-1): a versao do texto do aviso mora agora em
+// `location_notice_texts.dart` (`locationNoticeTextVersion`); a do registro
+// (`locationConsentTextVersion`) aponta para ela.
+const TEXTO_DO_APP = /const locationNoticeTextVersion = '([^']+)';/.exec(
+  fs.readFileSync(path.resolve("mobile/flutter_app/lib/core/location/location_notice_texts.dart"), "utf8"),
 )?.[1];
 const idDe = (api: Api, email: string) => api.contas.find((x) => x.email === email)?.id;
 const perfilDaTecnica = (api: Api) => api.colecoes.perfis.find((p) => p.userId === idDe(api, EMAIL_TECNICA));
@@ -962,7 +965,7 @@ test("SC1 ET6: perfil pelo admin so com user_id, aceite pela tecnica com o texto
     const aceites = posts(api.chamadas, "/mobile/location-consent");
     assert.equal(aceites.length, 1, "1 aceite");
     assert.equal(aceites[0].ator, EMAIL_TECNICA, "o aceite e da propria tecnica");
-    assert.ok(TEXTO_DO_APP, "a versao do texto do app foi lida");
+    assert.equal(TEXTO_DO_APP, "2026-12.b-loc-gate.v1", "a versao do texto do app foi lida");
     assert.equal(aceites[0].corpo?.text_version, TEXTO_DO_APP, "o texto do app");
     assert.match(String(aceites[0].corpo?.client_action_id), UUID_RE);
     const perfil = perfilDaTecnica(api);
