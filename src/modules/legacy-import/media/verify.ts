@@ -38,6 +38,8 @@ export async function verifyLegacyMediaBuffer(input: {
       },
     });
     const facts = assertUploadVerification(storageVerification, input.buffer);
+    // B-LEG-M12-11b — esta via (V8) nunca pede SVG ao gate; se um dia chegasse, falha fechado.
+    if (facts.mimeType === "image/svg+xml") throw new LegacyMediaVerificationError("unsupported_media_type");
     return {
       checksumSha256: facts.sha256,
       sizeBytes: facts.sizeBytes,

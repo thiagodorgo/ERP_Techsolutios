@@ -145,6 +145,23 @@ function buildDefaultResolver(): AttachmentEntityResolver {
       }),
   });
 
+  // B-LEG-M12-11b — LOGO DA FILIAL (entity_type 'branch'). Mapeamento fora do padrão `<ent>:create` para
+  // upload: enviar/trocar/remover o logo é ATUALIZAÇÃO da filial (`branches:update`), não criação de uma
+  // filial nova; leitura/download do binário fica em `branches:read`. A posse é a filial na organização do
+  // ator (BranchService.get é tenant-scoped; cross-tenant → 404). As rotas dedicadas
+  // POST/GET/DELETE `/branches/:id/logo` consomem este descriptor via AttachmentService.
+  registry.set("branch", {
+    permRead: "branches:read",
+    permCreate: "branches:update",
+    permUpdate: "branches:update",
+    get: (actor, entityId) =>
+      resolveVia(async () => {
+        const { createDefaultBranchService } = await import("../branches/branch.service.js");
+        const service = await createDefaultBranchService();
+        return service.get(actor, entityId);
+      }),
+  });
+
   // B-LEG-M01-08 — arquivo (PDF/imagem) do ofício recebido pelo processo de custódia. Mesmo eixo das rotas do ofício:
   // ver/baixar sob impound:read; anexar e remover sob impound:notify. A posse é o ofício na organização do ator (404 fora).
   registry.set("impound_received_document", {

@@ -1,0 +1,12 @@
+{
+  "schemaVersion": 1,
+  "id": "B-LEG-M14-09-legacy-reconciliation-results",
+  "reason": "Inclui a tabela tenant-scoped com FORCE RLS acrescentada pelo B-LEG-M14-09.",
+  "decisionRef": "prisma/migrations/20261202020000_add_legacy_reconciliation_results/migration.sql",
+  "operations": [
+    {
+      "kind": "include",
+      "table": "legacy_reconciliation_results"
+    }
+  ]
+}

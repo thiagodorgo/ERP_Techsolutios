@@ -27,9 +27,11 @@ export class PrismaBranchRepository implements BranchRepository {
           code: input.code,
           kind: input.kind,
           status: input.status,
+          cnpj: input.cnpj ?? null,
           trade_name: input.tradeName ?? null,
           state_registration: input.stateRegistration ?? null,
           phone: input.phone ?? null,
+          company_email: input.companyEmail ?? null,
           postal_code: input.postalCode ?? null,
           street: input.street ?? null,
           number: input.number ?? null,
@@ -80,9 +82,11 @@ export class PrismaBranchRepository implements BranchRepository {
           parent_branch_id: input.parentBranchId,
           yard_id: input.yardId,
           status: input.status,
+          cnpj: input.cnpj,
           trade_name: input.tradeName,
           state_registration: input.stateRegistration,
           phone: input.phone,
+          company_email: input.companyEmail,
           postal_code: input.postalCode,
           street: input.street,
           number: input.number,
@@ -97,6 +101,8 @@ export class PrismaBranchRepository implements BranchRepository {
           accountant_name: input.accountantName,
           accountant_email: input.accountantEmail,
           accountant_phone: input.accountantPhone,
+          // INTERNO (rotas de logo): o PATCH público não envia logoAttachmentId (o service não o lê do body).
+          logo_attachment_id: input.logoAttachmentId,
         }),
       });
       return updated[0] ? mapBranchRecord(updated[0]) : undefined;
@@ -158,10 +164,17 @@ function buildWhere(input: ListBranchInput): Prisma.BranchWhereInput {
           OR: [
             { name: { contains: input.search, mode: "insensitive" } },
             { code: { contains: input.search, mode: "insensitive" } },
+            // B-LEG-M12-11b — busca por CNPJ compara SÓ dígitos (aceita busca mascarada), mínimo de 2
+            // dígitos para não casar tudo; o cnpj é gravado sem máscara.
+            ...(searchDigits(input.search).length >= 2 ? [{ cnpj: { contains: searchDigits(input.search) } }] : []),
           ],
         }
       : {}),
   };
+}
+
+function searchDigits(search: string): string {
+  return search.replace(/\D/g, "");
 }
 
 function mapBranchRecord(record: {
@@ -173,9 +186,11 @@ function mapBranchRecord(record: {
   readonly code: string;
   readonly kind: string;
   readonly status: string;
+  readonly cnpj: string | null;
   readonly trade_name: string | null;
   readonly state_registration: string | null;
   readonly phone: string | null;
+  readonly company_email: string | null;
   readonly postal_code: string | null;
   readonly street: string | null;
   readonly number: string | null;
@@ -190,6 +205,7 @@ function mapBranchRecord(record: {
   readonly accountant_name: string | null;
   readonly accountant_email: string | null;
   readonly accountant_phone: string | null;
+  readonly logo_attachment_id: string | null;
   readonly created_at: Date;
   readonly updated_at: Date;
 }): Branch {
@@ -202,9 +218,11 @@ function mapBranchRecord(record: {
     code: record.code,
     kind: record.kind as Branch["kind"],
     status: record.status,
+    cnpj: record.cnpj,
     tradeName: record.trade_name,
     stateRegistration: record.state_registration,
     phone: record.phone,
+    companyEmail: record.company_email,
     postalCode: record.postal_code,
     street: record.street,
     number: record.number,
@@ -219,6 +237,7 @@ function mapBranchRecord(record: {
     accountantName: record.accountant_name,
     accountantEmail: record.accountant_email,
     accountantPhone: record.accountant_phone,
+    logoAttachmentId: record.logo_attachment_id,
     createdAt: record.created_at,
     updatedAt: record.updated_at,
   };

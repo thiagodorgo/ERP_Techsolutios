@@ -56,6 +56,7 @@ export const PERMISSION_CATALOG = [
   "legacy_import:read",
   "legacy_import:hold_resolve",
   "legacy_import:read_holds",
+  "legacy_import:read_reconciliation",
   "tenant.manage",
   "users.manage",
   "users.read",
@@ -301,6 +302,9 @@ export const PERMISSION_CATALOG = [
   "finance.manage",
   "finance.read",
   "finance:read",
+  // B-LEG-M07-01 — configuração fiscal versionada. A leitura inclui somente DTOs
+  // allowlisted; a referência da credencial do cofre nunca atravessa a API.
+  "fiscal_config:manage",
   "notifications:read",
   "notifications:update",
   // Ω4C PR-04 (D-Ω4C-NOTIF-RBAC) — criar/gerir/broadcast notificações AGENDADAS (PRIVADA/PÚBLICA/PERSONALIZADA).
@@ -354,6 +358,7 @@ export const PERMISSION_CATALOG = [
   "parties:create",
   "parties:update",
   "parties:merge",
+  "parties:external_lookup",
   ...LEGACY_ACCESS_PERMISSION_KEYS,
 ] as const;
 
@@ -514,13 +519,14 @@ const TENANT_ADMIN_PERMISSIONS = PERMISSION_CATALOG.filter(
 const PARTY_PERMISSIONS_BY_LEGACY_ROLE = {
   legacy_consultation: ["parties:read"],
   legacy_management_consultation: ["parties:read"],
-  legacy_yard_operator: ["parties:read", "parties:read_personal", "parties:create"],
+  legacy_yard_operator: ["parties:read", "parties:read_personal", "parties:create", "parties:external_lookup"],
   legacy_release_operator: ["parties:read", "parties:read_personal", "parties:create"],
   legacy_yard_supervisor: [
     "parties:read",
     "parties:read_personal",
     "parties:create",
     "parties:update",
+    "parties:external_lookup",
   ],
   legacy_unit_manager: [
     "parties:read",
@@ -580,6 +586,8 @@ export const ROLE_PERMISSIONS = {
     "os.read",
     "inventory.read",
     "finance.read",
+    "fiscal_documents:read",
+    "fiscal_config:manage",
     "notifications:read",
     "notifications:update",
     // Ω4C PR-04 — manager cria/gere notificações agendadas (gestão).
@@ -973,6 +981,7 @@ export const ROLE_PERMISSIONS = {
     "yard:read",
     "jurisdiction:read",
     "impound:read",
+    "parties:external_lookup",
     "charging:read",
     "service_quotes:read",
     "work_order_financials:read",
@@ -1044,10 +1053,12 @@ export const ROLE_PERMISSIONS = {
     "legacy_archive:read_media",
     "legacy_import:read",
     "legacy_import:read_holds",
+    "legacy_import:read_reconciliation",
     // B-ASS-04 — RBAC_MATRIX.md:50 (Billing: finance = full; a escrita é da plataforma, então aqui é leitura).
     "billing:read",
     "finance.manage",
     "finance.read",
+    "fiscal_documents:read",
     // B-LEG-M03-01 — preserva a tela de Serviços já concedida ao Financeiro; o novo gate exige poder + tela.
     "screen:billing_catalog",
     "screen:financial_receipt_detail",
@@ -1258,6 +1269,7 @@ export const ROLE_PERMISSIONS = {
     "os.read",
     "inventory.read",
     "finance.read",
+    "fiscal_documents:read",
     "notifications:read",
     "customers:read",
     "vehicles:read",

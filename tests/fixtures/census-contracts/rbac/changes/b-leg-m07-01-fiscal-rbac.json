@@ -1,0 +1,15 @@
+{
+  "schemaVersion": 1,
+  "id": "b-leg-m07-01-fiscal-rbac",
+  "reason": "Separa leitura fiscal de gestão: administradores integrais herdam ambas; manager gere; finance e auditor somente leem.",
+  "decisionRef": "B-LEG-M07-01",
+  "operations": [
+    { "kind": "grant", "role": "super_admin", "permission": "fiscal_config:manage", "after": "finance:read" },
+    { "kind": "grant", "role": "platform_admin", "permission": "fiscal_config:manage", "after": "finance:read" },
+    { "kind": "grant", "role": "tenant_admin", "permission": "fiscal_config:manage", "after": "finance:read" },
+    { "kind": "grant", "role": "manager", "permission": "fiscal_documents:read", "after": "finance.read" },
+    { "kind": "grant", "role": "manager", "permission": "fiscal_config:manage", "after": "fiscal_documents:read" },
+    { "kind": "grant", "role": "finance", "permission": "fiscal_documents:read", "after": "finance.read" },
+    { "kind": "grant", "role": "auditor", "permission": "fiscal_documents:read", "after": "finance.read" }
+  ]
+}
