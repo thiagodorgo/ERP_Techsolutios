@@ -209,6 +209,8 @@ export async function waitForOwnBlockedOrSettled(
     readonly loser: Promise<unknown>;
     /** B-SAN3-16, Emenda 1.2: o pid de quem espera; quando vem, só essa sessão conta como bloqueada. */
     readonly loserPid?: number;
+    /** Restringe a sessão ao statement que materializa a fase causal esperada. */
+    readonly queryFragment?: string;
     readonly label: string;
     readonly timeoutMs?: number;
   },
@@ -224,6 +226,7 @@ export async function waitForOwnBlockedOrSettled(
   );
   const minBlocked = options.minBlocked ?? 1;
   const blockedBy = options.blockedBy ?? null;
+  const queryFragment = options.queryFragment ?? null;
   const deadline = Date.now() + (options.timeoutMs ?? DEFAULT_TIMEOUT_MS);
   for (;;) {
     const rows = (options.loserPid !== undefined
@@ -233,6 +236,7 @@ export async function waitForOwnBlockedOrSettled(
       WHERE a.pid <> pg_backend_pid()
         AND a.pid = ${options.loserPid}::int
         AND a.application_name = ${options.applicationName}
+        AND (${queryFragment}::text IS NULL OR a.query ILIKE ('%' || ${queryFragment}::text || '%'))
         AND a.state = 'active'
         AND a.wait_event_type = 'Lock'
         AND (
@@ -245,6 +249,7 @@ export async function waitForOwnBlockedOrSettled(
       FROM pg_stat_activity a
       WHERE a.pid <> pg_backend_pid()
         AND a.application_name = ${options.applicationName}
+        AND (${queryFragment}::text IS NULL OR a.query ILIKE ('%' || ${queryFragment}::text || '%'))
         AND a.state = 'active'
         AND a.wait_event_type = 'Lock'
         AND (
