@@ -2,6 +2,7 @@ import type { CSSProperties, FormEvent } from "react";
 import { useEffect, useState } from "react";
 
 import { Alert, Button, Input, Modal, Select } from "../../../../components/ui";
+import { AddressFields, type AddressValue } from "../../../../components/patterns/AddressFields";
 import { ApiError } from "../../../../services/api/client";
 import { listVehicleTypesFromApi } from "../../../registry/vehicle-types/vehicle-types.service";
 import type { VehicleTypeItem } from "../../../registry/vehicle-types/vehicle-types.types";
@@ -32,6 +33,20 @@ export function EditarProcessoModal({
   const [year, setYear] = useState(process.vehicleYear == null ? "" : String(process.vehicleYear));
   const [vehicleTypeId, setVehicleTypeId] = useState(process.vehicleTypeId ?? "");
   const [removalDocumentNumber, setRemovalDocumentNumber] = useState(process.removalDocumentNumber ?? "");
+  const [driverName, setDriverName] = useState(process.driverName ?? "");
+  const [ownerName, setOwnerName] = useState(process.ownerName ?? "");
+  const [ownerAddress, setOwnerAddress] = useState<AddressValue>({
+    postalCode: process.ownerAddress?.postalCode ?? "",
+    street: process.ownerAddress?.street ?? "",
+    number: process.ownerAddress?.number ?? "",
+    complement: process.ownerAddress?.complement ?? "",
+    neighborhood: process.ownerAddress?.neighborhood ?? "",
+    city: process.ownerAddress?.city ?? "",
+    state: process.ownerAddress?.state ?? "",
+    ibge: process.ownerAddress?.ibge ?? "",
+  });
+  const [enteredAt, setEnteredAt] = useState(process.enteredAt?.slice(0, 10) ?? "");
+  const [entryDateReason, setEntryDateReason] = useState("");
   const [caseNumber, setCaseNumber] = useState(process.authorityCaseNumber ?? "");
   const [incidentNumber, setIncidentNumber] = useState(process.incidentReportNumber ?? "");
   const [legalBasis, setLegalBasis] = useState(process.legalBasis ?? "");
@@ -51,6 +66,8 @@ export function EditarProcessoModal({
     setSaving(true);
     setError(null);
     try {
+      const originalEnteredDate = process.enteredAt?.slice(0, 10) ?? "";
+      const enteredAtChanged = enteredAt !== originalEnteredDate;
       await updateProcess(context, process.id, {
         vehiclePlate: plate.trim() || null,
         vehicleChassis: chassis.trim() || null,
@@ -61,6 +78,11 @@ export function EditarProcessoModal({
         vehicleYear: year ? Number(year) : null,
         vehicleTypeId: vehicleTypeId || null,
         removalDocumentNumber: removalDocumentNumber.trim() || null,
+        driverName: driverName.trim() || null,
+        ownerName: ownerName.trim() || null,
+        ownerAddress,
+        enteredAt: enteredAtChanged ? (enteredAt || null) : undefined,
+        entryDateReason: enteredAtChanged ? (entryDateReason.trim() || null) : undefined,
         authorityCaseNumber: caseNumber.trim() || null,
         incidentReportNumber: incidentNumber.trim() || null,
         legalBasis: legalBasis.trim() || null,
@@ -92,6 +114,11 @@ export function EditarProcessoModal({
           <Input label="Cor" value={color} maxLength={40} onChange={(event) => setColor(event.target.value)} />
           <Input label="Ano" type="number" min={1900} max={2200} value={year} onChange={(event) => setYear(event.target.value)} />
           <Input label="Documento de remoção" value={removalDocumentNumber} maxLength={80} onChange={(event) => setRemovalDocumentNumber(event.target.value)} />
+          <Input label="Motorista" value={driverName} maxLength={160} onChange={(event) => setDriverName(event.target.value)} />
+          <Input label="Nome do proprietário" value={ownerName} maxLength={160} onChange={(event) => setOwnerName(event.target.value)} />
+          <AddressFields value={ownerAddress} onChange={setOwnerAddress} context={context} />
+          <Input label="Entrada no pátio" type="date" value={enteredAt} onChange={(event) => setEnteredAt(event.target.value)} helper="Corrigir a data de entrada exige uma permissão específica do seu perfil." />
+          <Input label="Motivo da correção da data" value={entryDateReason} maxLength={500} onChange={(event) => setEntryDateReason(event.target.value)} helper="Obrigatório quando a data de entrada for alterada." />
           <Input label="Nº do procedimento" value={caseNumber} maxLength={80} onChange={(event) => setCaseNumber(event.target.value)} />
           <Input label="Nº do auto/BO" value={incidentNumber} maxLength={80} onChange={(event) => setIncidentNumber(event.target.value)} />
           <Input label="Fundamento legal" value={legalBasis} maxLength={240} onChange={(event) => setLegalBasis(event.target.value)} />

@@ -40,6 +40,24 @@ const LOG_SECRET = "test-portal-log-secret";
 const AUTHORITY_SECRET = "test-authority-session-secret";
 const OWNER_SECRET = "test-owner-session-secret";
 const UUID_RE = /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/i;
+const INTERNAL_SESSION_FIELDS = ["credential_id", "credentialid", "process_id", "processid", "tenant_id", "tenantid", "hash", "failed_login_count", "locked_until"];
+
+function assertOpaqueSession(value: unknown): asserts value is string {
+  assert.ok(typeof value === "string", "a sessão pública deve ser uma string opaca");
+  const segments = value.split(".");
+  assert.equal(segments.length, 5, "a sessão deve usar serialização JWE compacta");
+  const decodedJsonSegments = segments.flatMap((segment) => {
+    try {
+      return [JSON.parse(Buffer.from(segment, "base64url").toString("utf8")) as unknown];
+    } catch {
+      return [];
+    }
+  });
+  const decodedJsonText = JSON.stringify(decodedJsonSegments).toLowerCase();
+  for (const field of INTERNAL_SESSION_FIELDS) {
+    assert.equal(decodedJsonText.includes(field), false, `a sessão não pode decodificar ${field} como JSON público`);
+  }
+}
 
 // Params scrypt REDUZIDOS para o pipeline (rápido); o teste-alvo de hashing (1) prova os OWASP + maxmem separado.
 const FAST_PARAMS: ScryptParams = { N: 2 ** 10, r: 8, p: 1, keylen: 32 };
@@ -419,14 +437,17 @@ test("§2.8: resposta OK = allowlist {session, authorityName}; SEM credentialId/
     const parsed = JSON.parse(res.text) as { data: Record<string, unknown> };
     assert.deepEqual(Object.keys(parsed.data).sort(), ["authorityName", "session"].sort());
     assert.equal(parsed.data.authorityName, "Departamento de Trânsito XYZ");
-    // NENHUM UUID no corpo (o credentialId é UUID; a sessão JWE é opaca/não-decodável).
-    assert.equal(UUID_RE.test(res.text), false, "a resposta pública não pode conter UUID (credentialId/tenant_id)");
+    const { session, ...publicData } = parsed.data;
+    assertOpaqueSession(session);
+    const publicText = JSON.stringify({ data: publicData });
+    // A sessão JWE é aleatória e foi provada opaca acima; o restante do corpo não pode conter campos internos.
+    assert.equal(UUID_RE.test(publicText), false, "a resposta pública fora da sessão não pode conter UUID (credentialId/tenant_id)");
     assert.equal(res.text.includes(id), false, "o credentialId nunca aparece");
     assert.equal(res.text.includes(TENANT), false, "o tenant_id nunca aparece");
-    assert.equal(res.text.toLowerCase().includes("tenant"), false);
-    assert.equal(res.text.toLowerCase().includes("hash"), false);
-    assert.equal(res.text.toLowerCase().includes("locked"), false);
-    assert.equal(res.text.toLowerCase().includes("failed"), false);
+    assert.equal(publicText.toLowerCase().includes("tenant"), false);
+    assert.equal(publicText.toLowerCase().includes("hash"), false);
+    assert.equal(publicText.toLowerCase().includes("locked"), false);
+    assert.equal(publicText.toLowerCase().includes("failed"), false);
   });
 });
 

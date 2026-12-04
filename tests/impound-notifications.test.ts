@@ -45,6 +45,15 @@ async function makeProcess(tenantId: string, t0: Date, profile: ProfileShape): P
     completedAt: t0,
     actorId: undefined,
   });
+  await impound.applyTransition({
+    tenantId: tenantId,
+    processId: process.id,
+    expectedFrom: "IN_REMOVAL",
+    to: "RECEPTION",
+    setEnteredAt: true,
+    setFrozenAt: false,
+    event: { type: "STATUS_CHANGE", payload: { from: "IN_REMOVAL", to: "RECEPTION", reason: null }, occurredAt: t0, actorId: undefined },
+  });
   getMemoryNotificationRepositoryForTests().setProfileForTests(tenantId, profileId, profile);
   return process.id;
 }

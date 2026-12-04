@@ -194,6 +194,14 @@ export function parseOptionalReason(value: unknown): string | undefined {
   return optionalString(value, 500);
 }
 
+// B-LEG-M01-03 (emenda E-M01-03-late-entry) — o escopo da concessão diária é domínio fechado: só "impound_entry".
+// Valor ausente/vazio cai no padrão; qualquer outro valor é recusado com 400 (nunca gravado em silêncio).
+export function parseLateEntryScope(value: unknown): "impound_entry" {
+  const normalized = optionalString(value);
+  if (normalized === undefined || normalized === "impound_entry") return "impound_entry";
+  throw new ImpoundError(400, "IMPOUND_INVALID", "late_entry_scope_invalid", "scope must be impound_entry.");
+}
+
 export function parseLimit(value: unknown): number {
   if (value === undefined || value === null || value === "") return 20;
   const parsed = Number.parseInt(String(value), 10);
