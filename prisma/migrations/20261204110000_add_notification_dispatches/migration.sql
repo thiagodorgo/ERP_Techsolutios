@@ -53,11 +53,11 @@ CREATE TABLE "process_notification_dispatches" (
 );
 
 ALTER TABLE "process_notification_dispatches"
-  ADD CONSTRAINT "process_notification_dispatches_tenant_fkey" FOREIGN KEY ("tenant_id") REFERENCES "tenants"("id") ON DELETE RESTRICT,
-  ADD CONSTRAINT "process_notification_dispatches_process_fkey" FOREIGN KEY ("tenant_id", "process_id") REFERENCES "impound_processes"("tenant_id", "id") ON DELETE RESTRICT,
-  ADD CONSTRAINT "process_notification_dispatches_notification_fkey" FOREIGN KEY ("tenant_id", "process_id", "notification_id") REFERENCES "process_notifications"("tenant_id", "process_id", "id") ON DELETE RESTRICT,
-  ADD CONSTRAINT "process_notification_dispatches_party_fkey" FOREIGN KEY ("tenant_id", "recipient_party_id") REFERENCES "parties"("tenant_id", "id") ON DELETE RESTRICT,
-  ADD CONSTRAINT "process_notification_dispatches_contact_fkey" FOREIGN KEY ("tenant_id", "recipient_party_id", "recipient_contact_id") REFERENCES "party_contacts"("tenant_id", "party_id", "id") ON DELETE RESTRICT;
+  ADD CONSTRAINT "process_notification_dispatches_tenant_fkey" FOREIGN KEY ("tenant_id") REFERENCES "tenants"("id") ON DELETE RESTRICT ON UPDATE CASCADE,
+  ADD CONSTRAINT "process_notification_dispatches_process_fkey" FOREIGN KEY ("tenant_id", "process_id") REFERENCES "impound_processes"("tenant_id", "id") ON DELETE RESTRICT ON UPDATE CASCADE,
+  ADD CONSTRAINT "process_notification_dispatches_notification_fkey" FOREIGN KEY ("tenant_id", "process_id", "notification_id") REFERENCES "process_notifications"("tenant_id", "process_id", "id") ON DELETE RESTRICT ON UPDATE CASCADE,
+  ADD CONSTRAINT "process_notification_dispatches_party_fkey" FOREIGN KEY ("tenant_id", "recipient_party_id") REFERENCES "parties"("tenant_id", "id") ON DELETE RESTRICT ON UPDATE CASCADE,
+  ADD CONSTRAINT "process_notification_dispatches_contact_fkey" FOREIGN KEY ("tenant_id", "recipient_party_id", "recipient_contact_id") REFERENCES "party_contacts"("tenant_id", "party_id", "id") ON DELETE RESTRICT ON UPDATE CASCADE;
 
 CREATE UNIQUE INDEX "process_notification_dispatches_tenant_id_key" ON "process_notification_dispatches"("tenant_id", "id");
 CREATE UNIQUE INDEX "process_notification_dispatches_sequence_key" ON "process_notification_dispatches"("tenant_id", "notification_id", "sequence");

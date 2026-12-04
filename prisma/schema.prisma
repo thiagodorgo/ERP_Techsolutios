@@ -4074,7 +4074,7 @@ model PartyContact {
   notification_dispatches ProcessNotificationDispatch[]
 
   @@unique([tenant_id, id])
-  @@unique([tenant_id, party_id, id])
+  @@unique([tenant_id, party_id, id], map: "party_contacts_tenant_party_id_key")
   @@index([tenant_id, party_id, kind, is_current])
   @@map("party_contacts")
 }
@@ -4797,7 +4797,7 @@ model ProcessNotification {
   dispatches    ProcessNotificationDispatch[]
 
   @@unique([tenant_id, id])
-  @@unique([tenant_id, process_id, id])
+  @@unique([tenant_id, process_id, id], map: "process_notifications_tenant_process_id_key")
   @@index([tenant_id, process_id])
   @@index([tenant_id, process_id, kind])
   @@index([tenant_id, status])
@@ -4832,17 +4832,17 @@ model ProcessNotificationDispatch {
   created_at           DateTime  @default(now()) @db.Timestamptz(6)
   updated_at           DateTime  @default(now()) @updatedAt @db.Timestamptz(6)
 
-  tenant            Tenant              @relation(fields: [tenant_id], references: [id], onDelete: Restrict)
-  process           ImpoundProcess      @relation(fields: [tenant_id, process_id], references: [tenant_id, id], onDelete: Restrict)
-  notification      ProcessNotification @relation(fields: [tenant_id, process_id, notification_id], references: [tenant_id, process_id, id], onDelete: Restrict)
+  tenant            Tenant              @relation(fields: [tenant_id], references: [id], onDelete: Restrict, onUpdate: Cascade, map: "process_notification_dispatches_tenant_fkey")
+  process           ImpoundProcess      @relation(fields: [tenant_id, process_id], references: [tenant_id, id], onDelete: Restrict, onUpdate: Cascade, map: "process_notification_dispatches_process_fkey")
+  notification      ProcessNotification @relation(fields: [tenant_id, process_id, notification_id], references: [tenant_id, process_id, id], onDelete: Restrict, onUpdate: Cascade, map: "process_notification_dispatches_notification_fkey")
   recipient_party   Party?              @relation(fields: [tenant_id, recipient_party_id], references: [tenant_id, id], onDelete: Restrict, map: "process_notification_dispatches_party_fkey")
   recipient_contact PartyContact?       @relation(fields: [tenant_id, recipient_party_id, recipient_contact_id], references: [tenant_id, party_id, id], onDelete: Restrict, map: "process_notification_dispatches_contact_fkey")
 
-  @@unique([tenant_id, id])
-  @@unique([tenant_id, notification_id, sequence])
-  @@index([tenant_id, process_id])
-  @@index([tenant_id, notification_id])
-  @@index([tenant_id, recipient_party_id])
+  @@unique([tenant_id, id], map: "process_notification_dispatches_tenant_id_key")
+  @@unique([tenant_id, notification_id, sequence], map: "process_notification_dispatches_sequence_key")
+  @@index([tenant_id, process_id], map: "process_notification_dispatches_process_idx")
+  @@index([tenant_id, notification_id], map: "process_notification_dispatches_notification_idx")
+  @@index([tenant_id, recipient_party_id], map: "process_notification_dispatches_recipient_idx")
   @@map("process_notification_dispatches")
 }
 
