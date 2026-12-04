@@ -1,7 +1,20 @@
 import { randomUUID } from "node:crypto";
 
-import type { Attachment, CreateAttachmentInput } from "./attachment.types.js";
-import { AttachmentError } from "./attachment.types.js";
+import type { Attachment, CreateAttachmentInput, CustodyDocumentType } from "./attachment.types.js";
+import {
+  AttachmentError,
+  CUSTODY_DOCUMENT_ENTITY_TYPE,
+  isCustodyDocumentType,
+} from "./attachment.types.js";
+
+export type CustodyDocumentMutation = {
+  readonly tenantId: string;
+  readonly processId: string;
+  readonly documentType: CustodyDocumentType;
+  readonly activeDocument?: Attachment;
+};
+
+export type CustodyDocumentMutationHandler = (mutation: CustodyDocumentMutation) => Promise<void>;
 
 export interface AttachmentRepository {
   createAttachment(input: CreateAttachmentInput): Promise<Attachment | undefined>;
@@ -19,6 +32,8 @@ export interface AttachmentRepository {
 
 export class InMemoryAttachmentRepository implements AttachmentRepository {
   private readonly attachments = new Map<string, Attachment>();
+
+  constructor(private readonly onCustodyDocumentMutation?: CustodyDocumentMutationHandler) {}
 
   async createAttachment(input: CreateAttachmentInput): Promise<Attachment | undefined> {
     // Idempotência TENANT-SCOPED (§6 / RN-ANEXO-06): duplicado ativo com o mesmo client_action_id
@@ -53,6 +68,7 @@ export class InMemoryAttachmentRepository implements AttachmentRepository {
       createdAt: now,
     };
     this.attachments.set(attachment.id, attachment);
+    await this.syncCustodyDocumentMutation(attachment);
     return attachment;
   }
 
@@ -89,10 +105,34 @@ export class InMemoryAttachmentRepository implements AttachmentRepository {
     // Delete LÓGICO (RN-ANEXO-05): carimba deletedAt; some dos reads.
     const removed: Attachment = { ...current, deletedAt: new Date() };
     this.attachments.set(removed.id, removed);
+    await this.syncCustodyDocumentMutation(removed);
     return removed;
   }
 
   reset(): void {
     this.attachments.clear();
+  }
+
+  private async syncCustodyDocumentMutation(attachment: Attachment): Promise<void> {
+    if (!this.onCustodyDocumentMutation || attachment.entityType !== CUSTODY_DOCUMENT_ENTITY_TYPE) return;
+    const documentType = attachment.metadata.documentType;
+    if (typeof documentType !== "string" || !isCustodyDocumentType(documentType)) return;
+    const activeDocument = [...this.attachments.values()]
+      .filter(
+        (candidate) =>
+          candidate.tenantId === attachment.tenantId &&
+          candidate.entityType === CUSTODY_DOCUMENT_ENTITY_TYPE &&
+          candidate.entityId === attachment.entityId &&
+          candidate.status === "stored" &&
+          !candidate.deletedAt &&
+          candidate.metadata.documentType === documentType,
+      )
+      .sort((left, right) => right.createdAt.getTime() - left.createdAt.getTime() || right.id.localeCompare(left.id))[0];
+    await this.onCustodyDocumentMutation({
+      tenantId: attachment.tenantId,
+      processId: attachment.entityId,
+      documentType,
+      activeDocument,
+    });
   }
 }

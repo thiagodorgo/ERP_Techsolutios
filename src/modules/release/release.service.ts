@@ -8,6 +8,7 @@ import type { CanonicalValue } from "../impound/impound.types.js";
 import { getMemoryYardRepositoryForTests } from "../yard/yard.service.js";
 import { buildPartySnapshot, createMemoryProcessPartyService } from "../parties/process-party.service.js";
 import { InMemoryReleaseRepository, type ReleaseRepository } from "./release.repository.js";
+import { isAutomaticallyManagedReleaseRequirement } from "./release-document-requirements.js";
 import {
   ReleaseError,
   type ImpoundRelease,
@@ -207,10 +208,19 @@ export class ReleaseService {
   // POST /impound-processes/:id/release/checks — marca UM requisito do checklist (release:process).
   async setRequirement(actor: { tenantId: string; userId?: string }, processId: string, body: RawRecord): Promise<ReleaseRequirementCheck> {
     const view = await this.get(actor, processId);
+    const code = parseRequirementCode(body.code);
+    if (isAutomaticallyManagedReleaseRequirement(code)) {
+      throw new ReleaseError(
+        422,
+        "RELEASE_REQUIREMENT_AUTOMATIC",
+        "requirement_automatic",
+        "This release requirement is derived from custody documents and cannot be changed by the client.",
+      );
+    }
     return this.repository.setRequirementCheck({
       tenantId: actor.tenantId,
       releaseId: view.release.id,
-      code: parseRequirementCode(body.code),
+      code,
       satisfied: parseSatisfied(body.satisfied),
       note: optionalString(body.note, 500),
       attachmentId: parseOptionalUuid(body.attachment_id ?? body.attachmentId, "attachmentId"),
@@ -390,7 +400,18 @@ export class ReleaseService {
 }
 
 // ── runtime (env-gate memory×prisma), espelha charge.service.ts / impound.notifications.service.ts ──────────────
-const memoryReleaseRepository = new InMemoryReleaseRepository(getMemoryImpoundRepositoryForTests(), getMemoryYardRepositoryForTests());
+const memoryReleaseRepository = new InMemoryReleaseRepository(
+  getMemoryImpoundRepositoryForTests(),
+  getMemoryYardRepositoryForTests(),
+  async (tenantId, processId) => {
+    const { getMemoryAttachmentRepositoryForTests } = await import("../attachments/attachment.service.js");
+    return getMemoryAttachmentRepositoryForTests().listAttachments(
+      tenantId,
+      "custody_document",
+      processId,
+    );
+  },
+);
 const memoryChargeService = createMemoryChargeService();
 let defaultReleaseServicePromise: Promise<ReleaseService> | undefined;
 
