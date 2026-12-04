@@ -184,7 +184,7 @@ test("(i) happy path: start→settle→approve→consume ⇒ RELEASED + RELEASE 
   const tenantId = await reset();
   const ctx = await makeActiveProcess(tenantId, {
     t0: new Date(Date.now() - 3_600_000),
-    requirements: [{ code: "AUTHORITY_RELEASE", label: "Autorização do órgão", required: true }],
+    requirements: [{ code: "MANUAL_RELEASE_CHECK", label: "Conferência manual", required: true }],
     withSpot: true,
   });
   await seedMemoryTariff(tenantId, ctx.dailyServiceCatalogId, 40);
@@ -200,7 +200,7 @@ test("(i) happy path: start→settle→approve→consume ⇒ RELEASED + RELEASE 
   const frozen = await getMemoryImpoundRepositoryForTests().findProcessById(tenantId, ctx.processId);
   assert.ok(frozen?.frozenAt, "frozen_at set no salto A");
 
-  await release.setRequirement(who, ctx.processId, { code: "AUTHORITY_RELEASE", satisfied: true });
+  await release.setRequirement(who, ctx.processId, { code: "MANUAL_RELEASE_CHECK", satisfied: true });
   const settle = await charge.settle(who, ctx.processId, {});
   assert.equal(settle.settledCount, 1);
   assert.equal(settle.settledTotal, "150.00");

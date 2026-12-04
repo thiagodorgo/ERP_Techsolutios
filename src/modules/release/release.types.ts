@@ -1,5 +1,7 @@
 import type { Permission, Role } from "../core-saas/permissions/catalog.js";
 import type { CanonicalValue, ImpoundStatus } from "../impound/impound.types.js";
+import type { Party } from "../parties/party.types.js";
+import type { PartyRoleSnapshot, ProcessPartyRole } from "../parties/process-party.types.js";
 
 export type ReleaseActorContext = {
   readonly tenantId: string;
@@ -19,8 +21,14 @@ export type ReleaseKind = (typeof RELEASE_KINDS)[number];
 export const RELEASE_STATUSES = ["IN_PROGRESS", "AUTHORIZED", "COMPLETED", "RETURNED"] as const;
 export type ReleaseStatus = (typeof RELEASE_STATUSES)[number];
 
-export const RECIPIENT_RELATIONSHIPS = ["OWNER", "ATTORNEY", "THIRD_PARTY"] as const;
+// B-LEG-M08-03 — DRIVER entra como relação de quem retira (o condutor das pessoas do processo; o velho guardava
+// condutor + CPF na liberação). Valor novo app-validado, sem enum no banco.
+export const RECIPIENT_RELATIONSHIPS = ["OWNER", "ATTORNEY", "DRIVER", "THIRD_PARTY"] as const;
 export type RecipientRelationship = (typeof RECIPIENT_RELATIONSHIPS)[number];
+
+// Quem recebe a nota (B-LEG-M08-03; o M07 consome): proprietário, procurador ou condutor, como no velho.
+export const INVOICE_RECIPIENT_ROLES = ["OWNER", "ATTORNEY", "DRIVER"] as const;
+export type InvoiceRecipientRole = (typeof INVOICE_RECIPIENT_ROLES)[number];
 
 // Item do checklist de liberação — SNAPSHOT do JurisdictionProfile.releaseRequirements no ATO (I9).
 export type ReleaseRequirementCheck = {
@@ -56,6 +64,9 @@ export type ImpoundRelease = {
   readonly recipientName?: string;
   readonly recipientDocument?: string;
   readonly recipientRelationship?: RecipientRelationship;
+  // B-LEG-M08-03 — quem retira escolhido entre as pessoas do processo (os campos de texto acima continuam como retrato).
+  readonly recipientPartyId?: string;
+  readonly invoiceRecipientRole?: InvoiceRecipientRole;
   readonly releasedAt?: Date;
   readonly repairDeadline?: Date;
   readonly settledTotal?: string;
@@ -93,6 +104,8 @@ export type StartReleaseInput = {
   readonly recipientName?: string;
   readonly recipientDocument?: string;
   readonly recipientRelationship?: RecipientRelationship;
+  readonly recipientPartyId?: string;
+  readonly invoiceRecipientRole?: InvoiceRecipientRole;
   readonly actorId?: string;
   readonly occurredAt: Date;
   readonly chargeBasis: ReleaseChargeBasis;
@@ -108,6 +121,8 @@ export type StartForRepairInput = {
   readonly recipientName?: string;
   readonly recipientDocument?: string;
   readonly recipientRelationship?: RecipientRelationship;
+  readonly recipientPartyId?: string;
+  readonly invoiceRecipientRole?: InvoiceRecipientRole;
   readonly actorId?: string;
 };
 
@@ -138,6 +153,8 @@ export type SetRecipientInput = {
   readonly recipientName?: string;
   readonly recipientDocument?: string;
   readonly recipientRelationship?: RecipientRelationship;
+  readonly recipientPartyId?: string;
+  readonly invoiceRecipientRole?: InvoiceRecipientRole;
   readonly actorId?: string;
 };
 
@@ -175,6 +192,15 @@ export type ConsumeReleaseInput = {
   readonly actorId?: string;
   readonly occurredAt: Date;
   readonly chargeBasis: ReleaseChargeBasis;
+};
+
+// B-LEG-M08-03 — port de pessoas para a liberação (dono = módulo parties; release só consome). Opcional no
+// construtor do serviço para não quebrar composições existentes; sem ele, o caminho por pessoa recusa.
+export type ReleasePartiesPort = {
+  findParty(tenantId: string, partyId: string): Promise<Party | undefined>;
+  activeRolesForParty(tenantId: string, processId: string, partyId: string): Promise<readonly ProcessPartyRole[]>;
+  hasActiveRole(tenantId: string, processId: string, role: string): Promise<boolean>;
+  registerRecipient(input: { tenantId: string; processId: string; partyId: string; snapshot: PartyRoleSnapshot; source: string; actorId?: string }): Promise<ProcessPartyRole>;
 };
 
 export class ReleaseError extends Error {
