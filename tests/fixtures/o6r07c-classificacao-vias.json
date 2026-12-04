@@ -467,6 +467,10 @@
   "classe": "LEITURA",
   "n": 1
  },
+ "ROTA GET /api/v1/fiscal/configuration": {
+  "classe": "LEITURA",
+  "n": 1
+ },
  "ROTA GET /api/v1/fuel-logs": {
   "classe": "LEITURA",
   "n": 1
@@ -1748,6 +1752,18 @@
   "n": 1
  },
  "ROTA POST /api/v1/fines/:id/payable": {
+  "classe": "SEM-ALCANCE-CAMPO",
+  "n": 1
+ },
+ "ROTA POST /api/v1/fiscal/issuer-settings": {
+  "classe": "SEM-ALCANCE-CAMPO",
+  "n": 1
+ },
+ "ROTA POST /api/v1/fiscal/service-classifications": {
+  "classe": "SEM-ALCANCE-CAMPO",
+  "n": 1
+ },
+ "ROTA POST /api/v1/fiscal/tax-rules": {
   "classe": "SEM-ALCANCE-CAMPO",
   "n": 1
  },

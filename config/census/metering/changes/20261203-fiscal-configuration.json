@@ -1,0 +1,11 @@
+{
+  "schemaVersion": 1,
+  "id": "B-LEG-M07-01-fiscal-configuration",
+  "reason": "Inclui no rateio de uso as tabelas fiscais tenant-scoped com FORCE RLS criadas pelo B-LEG-M07-01.",
+  "decisionRef": "prisma/migrations/20261203020000_add_fiscal_configuration/migration.sql",
+  "operations": [
+    { "kind": "include", "table": "fiscal_service_classifications" },
+    { "kind": "include", "table": "fiscal_tax_rules" },
+    { "kind": "include", "table": "tenant_fiscal_settings" }
+  ]
+}
