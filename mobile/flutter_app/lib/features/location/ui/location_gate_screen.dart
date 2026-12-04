@@ -205,6 +205,7 @@ class _LocationGateScreenState extends ConsumerState<LocationGateScreen> {
                           children: [
                             Icon(Icons.logout, size: 18),
                             SizedBox(width: 6),
+                            Text('Agora não'),
                             Text('Sair da conta'),
                           ],
                         ),
