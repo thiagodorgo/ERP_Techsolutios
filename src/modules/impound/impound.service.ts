@@ -204,13 +204,15 @@ export class ImpoundService {
       query.vehicle_type_id ?? query.vehicleTypeId ?? query.vehicle_type ?? query.vehicleType ?? query.type,
       "vehicleTypeId",
     );
+    const branchId = parseOptionalUuid(query.branch_id ?? query.branchId, "branchId");
+    const uopId = parseOptionalUuid(query.uop_id ?? query.uopId, "uopId");
     const result = await this.repository.listProcesses({
       tenantId: actor.tenantId,
       statuses,
       yardId: parseOptionalUuid(query.yard_id ?? query.yardId, "yardId"),
       profileId: parseOptionalUuid(query.profile_id ?? query.profileId, "profileId"),
-      branchId: parseOptionalUuid(query.branch_id ?? query.branchId, "branchId"),
-      uopId: parseOptionalUuid(query.uop_id ?? query.uopId, "uopId"),
+      ...(branchId === undefined ? {} : { branchId }),
+      ...(uopId === undefined ? {} : { uopId }),
       ...(vehicleTypeId === undefined ? {} : { vehicleTypeId }),
       ...(scope.organizationWide
         ? {}
