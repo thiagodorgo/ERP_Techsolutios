@@ -7,10 +7,14 @@
 export type BranchStatus = "active" | "inactive";
 
 // B-LEG-M12-11 — dados cadastrais da empresa legada (= filial, D-M02-7). Todos opcionais/nulos.
+// B-LEG-M12-11b — entram CNPJ (14 dígitos; o servidor valida os dígitos verificadores) e o e-mail
+// da empresa. O logo vive no storage único de anexos; a filial carrega só `logoAttachmentId`.
 export type BranchCompanyFields = {
+  readonly cnpj: string | null;
   readonly tradeName: string | null;
   readonly stateRegistration: string | null;
   readonly phone: string | null;
+  readonly companyEmail: string | null;
   readonly postalCode: string | null;
   readonly street: string | null;
   readonly number: string | null;
@@ -32,6 +36,8 @@ export type BranchItem = {
   readonly name: string;
   readonly code: string;
   readonly status: BranchStatus;
+  /** B-LEG-M12-11b — id do anexo com o logo (gerenciado pelas rotas de logo; nunca editável no form). */
+  readonly logoAttachmentId: string | null;
   readonly createdAt: string;
   readonly updatedAt: string;
 } & BranchCompanyFields;
