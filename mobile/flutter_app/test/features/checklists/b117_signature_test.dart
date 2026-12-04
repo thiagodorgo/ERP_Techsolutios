@@ -1,5 +1,6 @@
 import 'package:erp_techsolutions_mobile/core/bootstrap/bootstrap_repository.dart';
 import 'package:erp_techsolutions_mobile/core/bootstrap/bootstrap_session.dart';
+import 'package:erp_techsolutions_mobile/core/evidence/evidence_blob_store.dart';
 import 'package:erp_techsolutions_mobile/core/local_db/app_database.dart';
 import 'package:erp_techsolutions_mobile/core/local_db/drift_checklist_local_store.dart';
 import 'package:erp_techsolutions_mobile/core/permissions/permission_resolver.dart';
@@ -77,6 +78,7 @@ Widget _wrapRun(InMemoryChecklistLocalStore store) {
     overrides: [
       bootstrapSessionProvider.overrideWith((_) async => _session),
       checklistLocalStoreProvider.overrideWithValue(store),
+      evidenceBlobStoreProvider.overrideWithValue(InMemoryEvidenceBlobStore()),
       syncActionStoreProvider.overrideWithValue(InMemorySyncActionStore([])),
     ],
     child: MaterialApp.router(routerConfig: router),
