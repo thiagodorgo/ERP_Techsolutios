@@ -173,7 +173,7 @@ export function ConferenciaVistoriasPage() {
   const columns: readonly DenseColumn<InspectionReviewRow>[] = [
     { key: "vehicle", header: "Veículo", sortable: true, width: "22%", render: (row) => <strong>{vehicleLine(row)}</strong> },
     { key: "type", header: "Tipo", width: "10%", render: (row) => row.vehicleTypeName ?? "—" },
-    { key: "yard", header: "Pátio", width: "13%", render: (row) => row.yardName ?? "Sem pátio" },
+    { key: "yard", header: "Pátio", width: "11%", render: (row) => row.yardName ?? "Sem pátio" },
     { key: "enteredAt", header: "Entrada", sortable: true, tabular: true, width: "9%", render: (row) => formatEntryDate(row.enteredAt) },
     {
       key: "entryPhotos",
@@ -195,8 +195,8 @@ export function ConferenciaVistoriasPage() {
     { key: "exitPhotos", header: "Fotos de saída", sortable: true, tabular: true, width: "9%", render: (row) => String(row.exitPhotos.stored) },
     {
       key: "removalDocument",
-      header: "Docto. remoção",
-      width: "10%",
+      header: "Doc. de remoção",
+      width: "12%",
       render: (row) =>
         row.hasRemovalDocument ? <StatusPill label="Anexado" bg={OK.bg} fg={OK.fg} sm /> : <StatusPill label="Falta" bg={WARN.bg} fg={WARN.fg} sm />,
     },
@@ -223,7 +223,7 @@ export function ConferenciaVistoriasPage() {
         subtitle="Fotos de entrada e de saída, vistoria e documento de remoção de cada veículo em pátio."
         actions={
           <>
-            <SearchBar value={search} onChange={onSearch} placeholder="Buscar por placa, chassi, fabricante, modelo ou cor…" />
+            <SearchBar value={search} onChange={onSearch} placeholder="Buscar placa, chassi…" />
             <Button
               type="button"
               variant="secondary"
@@ -281,8 +281,8 @@ export function ConferenciaVistoriasPage() {
                   iconBg={DANGER.bg}
                   iconColor={DANGER.fg}
                   value={summary.withoutEntryPhotos}
-                  label="Sem foto de entrada"
-                  hint={`de ${totalInYard} veículos em pátio`}
+                  label="Faltam fotos de entrada"
+                  hint="falta foto em conjunto obrigatório"
                   onClick={() => chooseFilter("without_entry_photos")}
                   pressed={filter === "without_entry_photos"}
                 />

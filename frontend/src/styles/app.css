@@ -8889,6 +8889,7 @@ button.financeiro-bc__group-head:focus-visible { outline: 2px solid #2563eb; out
 .ui-proportion-bars__track { flex: 1; height: 6px; background: #f1f5f9; border-radius: 99px; overflow: hidden; min-width: 30px; }
 .ui-proportion-bars__fill { height: 100%; border-radius: 99px; display: block; }
 .ui-proportion-bars__value { font-weight: 800; font-family: var(--font-mono); font-size: 11px; color: #0f172a; text-align: right; white-space: nowrap; min-width: 88px; flex-shrink: 0; }
+[data-screen="conferencia-vistorias"] .ui-proportion-bars__value { font-family: var(--font-sans); font-variant-numeric: tabular-nums; }
 .ui-proportion-bar { display: inline-block; width: 40px; height: 6px; border-radius: 99px; background: #f1f5f9; overflow: hidden; flex-shrink: 0; vertical-align: middle; }
 .ui-proportion-bar i { display: block; height: 100%; border-radius: 99px; }
 

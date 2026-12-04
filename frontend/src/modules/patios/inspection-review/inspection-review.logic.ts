@@ -6,7 +6,7 @@ import type { InspectionReviewFilter, InspectionReviewRow } from "./inspection-r
 
 export const FILTER_LABEL: Readonly<Record<InspectionReviewFilter, string>> = {
   all: "Todos",
-  without_entry_photos: "Sem foto de entrada",
+  without_entry_photos: "Faltam fotos de entrada",
   inspection_incomplete: "Vistoria incompleta",
   without_removal_document: "Sem documento de remoção",
   complete: "Completos",
