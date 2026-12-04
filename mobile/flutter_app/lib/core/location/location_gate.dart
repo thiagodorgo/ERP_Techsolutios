@@ -49,8 +49,7 @@ LocationGateStatus evaluateLocationGate({
   if (permission == geo.LocationPermission.deniedForever) {
     return LocationGateStatus.permissaoNegadaParaSempre;
   }
-  if (permission != geo.LocationPermission.whileInUse &&
-      permission != geo.LocationPermission.always) {
+  if (permission != geo.LocationPermission.always) {
     return LocationGateStatus.erro;
   }
   if (accuracy == null) return LocationGateStatus.conferindo;
