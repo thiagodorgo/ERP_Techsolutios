@@ -32,6 +32,8 @@ export type UsersData = {
   readonly pagination: UsersPagination;
   readonly source: UsersSource;
   readonly fallbackReason?: string;
+  // B-LEG-M11-06 (VOLTA A2) — 401/403 na consulta: a lista sai e não vira "desatualizada".
+  readonly forbidden?: boolean;
 };
 
 export type UsersStatusFilter = "all" | "active" | "inactive";
@@ -90,4 +92,15 @@ export type CreatedUserResult = {
 export type PasswordResetResult = {
   readonly temporaryPassword: string;
   readonly affectedPatios: number;
+};
+
+// B-LEG-M11-06 — definição de perfil devolvida por GET /roles (perfil + permissões do catálogo).
+export type RoleDefinition = {
+  readonly role: string;
+  readonly permissions: readonly string[];
+};
+
+export type RoleDefinitionsData = {
+  readonly roles: readonly RoleDefinition[];
+  readonly source: "api" | "mock" | "fallback" | "forbidden";
 };

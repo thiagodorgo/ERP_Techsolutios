@@ -232,7 +232,10 @@ export class AttachmentService {
   }
 }
 
-const memoryRepository = new InMemoryAttachmentRepository();
+const memoryRepository = new InMemoryAttachmentRepository(async (mutation) => {
+  const { getMemoryReleaseRepositoryForTests } = await import("../release/release.service.js");
+  await getMemoryReleaseRepositoryForTests().syncCustodyDocumentRequirementForTests(mutation);
+});
 let defaultServicePromise: Promise<AttachmentService> | undefined;
 
 export function createMemoryAttachmentService(resolver: AttachmentEntityResolver = createDefaultAttachmentEntityResolver()): AttachmentService {

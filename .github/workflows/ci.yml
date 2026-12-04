@@ -111,6 +111,12 @@ jobs:
       - name: TypeScript check
         run: npm run check
 
+      - name: Build
+        # B-ARNES-RBAC-TIMEOUT: compila dist/ antes dos testes. persistent-rbac-middleware roda o filho
+        # contra dist/ (sem tsx), eliminando o estouro do prazo do filho sob carga; o check acima
+        # segue gateando os tipos.
+        run: npm run build
+
       - name: Tests
         # B-LEG-M06-03: o guard global de escritores mantém um Program/TypeChecker memoizado para
         # D1–D8; com 1087+ roots o heap padrão de 2 GiB aborta antes das fixtures. B-LEG-M11-04 CI:
@@ -121,9 +127,6 @@ jobs:
         env:
           NODE_OPTIONS: --max-old-space-size=4096
         run: npm test
-
-      - name: Build
-        run: npm run build
 
   # CHECK P1 PR-03 — SUBCONJUNTO DE ROTA CONTRA O POSTGRES (autorização do dono).
   #
