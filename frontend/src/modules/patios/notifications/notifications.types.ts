@@ -26,9 +26,18 @@ export type ToNotifyItem = QueueVehicle & {
   readonly notificationId: string | null;
   readonly notificationStatus: NotificationStatus | null;
   readonly notificationStatusLabel: string | null;
+  readonly notificationReason: string | null;
+  readonly notificationChannel: NotificationChannel | null;
 };
 
-export type ToNotifyCounts = { readonly overdue: number; readonly dueSoon: number; readonly all: number };
+export type ToNotifyCounts = {
+  readonly overdue: number;
+  readonly dueSoon: number;
+  readonly due8To14: number;
+  readonly due15To21: number;
+  readonly dueAfter21: number;
+  readonly all: number;
+};
 
 export type ToNotifyResult = {
   readonly items: readonly ToNotifyItem[];
@@ -36,6 +45,9 @@ export type ToNotifyResult = {
   readonly page: number;
   readonly pageSize: number;
   readonly counts: ToNotifyCounts;
+  readonly lastAutomaticRefreshAt: string | null;
+  readonly nextAutomaticRefreshAt: string | null;
+  readonly preferredChannel: NotificationChannel | null;
 };
 
 export type TrailItem = {
@@ -92,4 +104,4 @@ export type NotificationsApiContext = {
 export type LoadStatus = "loading" | "ready" | "error" | "forbidden";
 
 // Bloco clicável que filtra a lista (D-PADRAO-BLOCOS-CLICAVEIS). "a-notificar:*" age na fila; "situacao:*" na trilha.
-export type NotificationsTarget = "vencidas" | "vencem-7-dias" | "a-notificar" | "registradas" | "devidas" | "emitidas" | "dispensadas" | "falharam";
+export type NotificationsTarget = "vencidas" | "vencem-7-dias" | "vencem-8-14" | "vencem-15-21" | "vencem-depois-21" | "a-notificar" | "registradas" | "devidas" | "emitidas" | "dispensadas" | "falharam";

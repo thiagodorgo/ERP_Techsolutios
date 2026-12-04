@@ -69,6 +69,7 @@ export interface NotificationRepository {
   loadToNotifySnapshot(tenantId: string): Promise<ToNotifySnapshot>;
   listTrail(tenantId: string, query: TrailQuery): Promise<TrailPage>;
   countTrailByStatus(tenantId: string, filter: Pick<TrailQuery, "kind" | "plate">): Promise<TrailCounts>;
+  preferredChannel(tenantId: string): Promise<ProcessNotification["channel"]>;
   reset?(): void;
 }
 
@@ -259,6 +260,15 @@ export class InMemoryNotificationRepository implements NotificationRepository {
     const counts = emptyTrailCounts();
     for (const item of await this.matchTrail(tenantId, filter)) counts[item.notification.status] += 1;
     return counts;
+  }
+
+  async preferredChannel(tenantId: string): Promise<ProcessNotification["channel"]> {
+    const counts = new Map<NonNullable<ProcessNotification["channel"]>, number>();
+    for (const notification of this.notifications) {
+      if (notification.tenantId !== tenantId || notification.status !== "ISSUED" || !notification.channel) continue;
+      counts.set(notification.channel, (counts.get(notification.channel) ?? 0) + 1);
+    }
+    return [...counts.entries()].sort((left, right) => right[1] - left[1] || left[0].localeCompare(right[0]))[0]?.[0];
   }
 
   private async matchTrail(tenantId: string, filter: Pick<TrailQuery, "kind" | "plate">) {
