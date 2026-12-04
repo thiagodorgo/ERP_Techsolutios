@@ -4,7 +4,13 @@ import type { PrismaClient } from "@prisma/client";
 import { withTenantRls } from "../../database/rls.js";
 import type { Attachment, AttachmentStatus, CreateAttachmentInput } from "./attachment.types.js";
 import { AttachmentError } from "./attachment.types.js";
+import {
+  CUSTODY_DOCUMENT_ENTITY_TYPE,
+  isCustodyDocumentType,
+  type CustodyDocumentType,
+} from "./attachment.types.js";
 import type { AttachmentRepository } from "./attachment.repository.js";
+import { syncCustodyDocumentReleaseRequirements } from "../release/release-document-requirements.prisma.js";
 
 type PrismaExecutor = PrismaClient | Prisma.TransactionClient;
 
@@ -13,6 +19,10 @@ export class PrismaAttachmentRepository implements AttachmentRepository {
 
   async createAttachment(input: CreateAttachmentInput): Promise<Attachment | undefined> {
     try {
+      const custodyDocumentType = readCustodyDocumentType(input.entityType, input.metadata);
+      if (custodyDocumentType) {
+        await lockCustodyProcess(this.client, input.tenantId, input.entityId);
+      }
       const record = await this.client.attachment.create({
         data: {
           tenant_id: input.tenantId,
@@ -33,6 +43,13 @@ export class PrismaAttachmentRepository implements AttachmentRepository {
           created_by: input.createdBy ?? null,
         },
       });
+      if (custodyDocumentType) {
+        await syncCustodyDocumentReleaseRequirements(this.client, {
+          tenantId: input.tenantId,
+          processId: input.entityId,
+          documentTypes: [custodyDocumentType],
+        });
+      }
       return mapRecord(record);
     } catch (error) {
       // P2002 no índice único parcial de idempotência (tenant, entity_type, entity_id, client_action_id) → 409.
@@ -77,14 +94,27 @@ export class PrismaAttachmentRepository implements AttachmentRepository {
   }
 
   async deleteAttachment(tenantId: string, attachmentId: string): Promise<Attachment | undefined> {
-    const current = await this.findById(tenantId, attachmentId);
+    let current = await this.findById(tenantId, attachmentId);
     if (!current) return undefined;
+    const custodyDocumentType = readCustodyDocumentType(current.entityType, current.metadata);
+    if (custodyDocumentType) {
+      await lockCustodyProcess(this.client, tenantId, current.entityId);
+      current = await this.findById(tenantId, attachmentId);
+      if (!current) return undefined;
+    }
     // Delete LÓGICO (RN-ANEXO-05): carimba deleted_at; a row persiste mas some dos reads.
     const deletedAt = new Date();
     await this.client.attachment.updateMany({
-      where: { tenant_id: tenantId, id: attachmentId },
+      where: { tenant_id: tenantId, id: attachmentId, deleted_at: null },
       data: { deleted_at: deletedAt },
     });
+    if (custodyDocumentType) {
+      await syncCustodyDocumentReleaseRequirements(this.client, {
+        tenantId,
+        processId: current.entityId,
+        documentTypes: [custodyDocumentType],
+      });
+    }
     return { ...current, deletedAt };
   }
 }
@@ -167,4 +197,27 @@ function mapRecord(record: {
 
 function isPrismaError(error: unknown, code: string): boolean {
   return typeof error === "object" && error !== null && "code" in error && (error as { readonly code?: unknown }).code === code;
+}
+
+function readCustodyDocumentType(
+  entityType: string,
+  metadata: Readonly<Record<string, unknown>> | undefined,
+): CustodyDocumentType | undefined {
+  if (entityType !== CUSTODY_DOCUMENT_ENTITY_TYPE) return undefined;
+  const documentType = metadata?.documentType;
+  return typeof documentType === "string" && isCustodyDocumentType(documentType) ? documentType : undefined;
+}
+
+async function lockCustodyProcess(
+  client: PrismaExecutor,
+  tenantId: string,
+  processId: string,
+): Promise<void> {
+  await client.$queryRaw`
+    SELECT id
+    FROM impound_processes
+    WHERE tenant_id = ${tenantId}::uuid
+      AND id = ${processId}::uuid
+    FOR UPDATE
+  `;
 }

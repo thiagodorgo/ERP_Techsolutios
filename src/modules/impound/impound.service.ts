@@ -36,10 +36,12 @@ import {
   parsePhotoStage,
   parseSignatureStatus,
 } from "./impound.intake.validators.js";
+import { runEntryCorrection } from "./impound-entry-correction.js";
 import { InMemoryImpoundRepository, type ImpoundRepository } from "./impound.repository.js";
 import { resolveTransition } from "./impound.transitions.js";
 import type {
   CustodyEvent,
+  CustodyEventDraft,
   ImpoundActorContext,
   ImpoundProcess,
   ImpoundQueue,
@@ -55,6 +57,7 @@ import {
   nullableString,
   nullableYear,
   optionalString,
+  parseLateEntryScope,
   parseLimit,
   parseChassis,
   parseOffset,
@@ -425,8 +428,8 @@ export class ImpoundService {
   }
 
   // PR-06 (D-Ω5P-REC-03) — abertura de custódia pelo SWEEP (ator = SISTEMA, fora do RBAC HTTP). Cria o processo
-  // (IN_REMOVAL, identidade a confirmar pela vistoria — D-Ω5P-REC-10) e transiciona a RECEPÇÃO com occurredAt =
-  // OS.completed_at ⇒ entered_at = t0 = chegada (art. 21 §1º). IDEMPOTENTE: 409 duplicate_service_order (índice
+  // (IN_REMOVAL, identidade a confirmar pela vistoria — D-Ω5P-REC-10) e NÃO fixa a entrada: a confirmação de
+  // chegada (FSM IN_REMOVAL→RECEPTION) é um passo separado. IDEMPOTENTE: 409 duplicate_service_order (índice
   // PARCIAL único) é ENGOLIDO — 2º tick / criação-manual concorrente não duplicam.
   async openFromRemoval(input: {
     readonly tenantId: string;
@@ -455,7 +458,7 @@ export class ImpoundService {
         unidentifiedReason: "Aguardando vistoria de recepção",
         completedAt: input.completedAt,
         actorId: undefined,
-        vehiclePlate: input.vehiclePlate,
+        vehiclePlate: parsePlate(input.vehiclePlate),
         vehicleBrand: input.vehicleBrand,
         vehicleModel: input.vehicleModel,
         vehicleColor: input.vehicleColor,
@@ -471,53 +474,6 @@ export class ImpoundService {
       }
       throw error;
     }
-  }
-
-  // F-1(b) — CURA de half-open pré-existente: processo preso em IN_REMOVAL sem entered_at (herança do gatilho
-  // não-atômico anterior) → transiciona a RECEPÇÃO com entered_at=OS.completed_at (t0). Idempotente/race-safe:
-  // se já saiu de IN_REMOVAL ou já tem entered_at, no-op; corrida concorrente é engolida.
-  async cureHalfOpenRemoval(tenantId: string, processId: string, completedAt: Date): Promise<boolean> {
-    const process = await this.repository.findProcessById(tenantId, processId);
-    if (!process || process.status !== "IN_REMOVAL" || process.enteredAt !== undefined) {
-      return false;
-    }
-    try {
-      await this.transitionSystem(tenantId, processId, "RECEPTION", completedAt);
-      return true;
-    } catch (error) {
-      if (
-        error instanceof ImpoundError &&
-        (error.reason === "concurrent_custody_append" || error.reason === "invalid_transition")
-      ) {
-        return false; // outra passada/ator já curou — não é erro
-      }
-      throw error;
-    }
-  }
-
-  // Transição dirigida pelo SISTEMA (sem actor de usuário) com occurredAt explícito (t0 = completed_at). Passa
-  // pela MESMA legalidade/guarda da FSM (resolveTransition) — RECEPTION não tem guarda I3 (essa é de ACTIVE_CUSTODY).
-  private async transitionSystem(tenantId: string, processId: string, to: ImpoundStatus, occurredAt: Date): Promise<ImpoundProcess> {
-    const process = await this.repository.findProcessById(tenantId, processId);
-    if (!process) {
-      throw new ImpoundError(404, "IMPOUND_NOT_FOUND", "not_found", "Custody process was not found.");
-    }
-    if (process.status === to) return process; // no-op idempotente (já em RECEPÇÃO+)
-    const decision = resolveTransition(process, to);
-    return this.repository.applyTransition({
-      tenantId,
-      processId,
-      expectedFrom: decision.from,
-      to: decision.to,
-      setEnteredAt: decision.setEnteredAt,
-      setFrozenAt: decision.setFrozenAt,
-      event: {
-        type: "STATUS_CHANGE",
-        payload: { from: decision.from, to: decision.to, reason: decision.reason ?? null },
-        occurredAt,
-        actorId: undefined,
-      },
-    });
   }
 
   async update(actor: ImpoundActorContext, processId: string, body: RawRecord): Promise<ImpoundProcess> {
@@ -582,20 +538,35 @@ export class ImpoundService {
         lateEntryGrantId = grant.id;
       }
     }
+    const normalizedProcessId = parseRequiredUuid(processId, "processId");
+    const buildEvent = (fields: readonly string[]): CustodyEventDraft => ({
+      type: "ADJUSTMENT",
+      payload: entryDateReason
+        ? { fields: [...fields], reason: "entry_date_corrected", correctionReason: entryDateReason, lateEntryGrantId: lateEntryGrantId ?? null }
+        : { fields: [...fields], reason: "metadata_corrected" },
+      occurredAt: new Date(),
+      actorId: actor.userId,
+    });
+    // VOLTA conf-pr676-seg-7-559 (AT-01) — a correção da data de entrada e a reconciliação das diárias são UMA
+    // unidade de trabalho: entrada, evento, ledger, eventos financeiros e cadeia mudam juntos ou nada muda. A entrada
+    // ANTERIOR e o "nada mudou" são relidos SOB a trava da unidade, nunca do retrato lido acima.
+    if (patch.enteredAt !== undefined) {
+      return runEntryCorrection(this.repository, {
+        tenantId: actor.tenantId,
+        processId: normalizedProcessId,
+        actorId: actor.userId,
+        patch,
+        changedFields: (locked) => changedPatchFields(locked, patch),
+        buildEvent,
+      });
+    }
     // Metadado do bem/origem — NUNCA status (a FSM é o único caminho de status).
     const updated = await this.repository.updateProcess({
       tenantId: actor.tenantId,
-      processId: parseRequiredUuid(processId, "processId"),
+      processId: normalizedProcessId,
       ...patch,
       updatedBy: actor.userId,
-      event: {
-        type: "ADJUSTMENT",
-        payload: entryDateReason
-          ? { fields: changedFields, reason: "entry_date_corrected", correctionReason: entryDateReason, lateEntryGrantId: lateEntryGrantId ?? null }
-          : { fields: changedFields, reason: "metadata_corrected" },
-        occurredAt: new Date(),
-        actorId: actor.userId,
-      },
+      event: buildEvent(changedFields),
     });
     if (!updated) {
       throw new ImpoundError(404, "IMPOUND_NOT_FOUND", "not_found", "Custody process was not found.");
@@ -619,7 +590,7 @@ export class ImpoundService {
       tenantId: actor.tenantId,
       requesterUserId,
       approverUserId: actor.userId,
-      scope: "impound_entry",
+      scope: parseLateEntryScope(body.scope),
       reason: assertNonEmptyString(body.reason, "reason", 500),
       validOn,
     });

@@ -5,6 +5,7 @@ import React from "react";
 import { renderToString } from "react-dom/server";
 
 import { adaptProcessDetailResponse } from "../src/modules/patios/processes/processes.adapter";
+import { toProcessBody } from "../src/modules/patios/processes/processes.service";
 import { EditarProcessoModal } from "../src/modules/patios/processes/components/EditarProcessoModal";
 import { NovoProcessoModal } from "../src/modules/patios/processes/components/NovoProcessoModal";
 import type { ProcessDetail } from "../src/modules/patios/processes/processes.types";
@@ -20,6 +21,9 @@ const PROCESS: ProcessDetail = {
   vehicleYear: 2020,
   vehicleTypeId: "5f1d6ec1-f734-4db6-8165-1588bfece797",
   removalDocumentNumber: "REM-0042",
+  driverName: "Motorista de teste",
+  ownerName: "Proprietário de teste",
+  ownerAddress: { postalCode: "01001000", street: "Praça da Sé", number: "100", complement: null, neighborhood: "Sé", city: "São Paulo", state: "SP", ibge: "3550308" },
   vehicleUnidentified: false,
   unidentifiedReason: null,
   yardId: null,
@@ -46,6 +50,22 @@ test("B-LEG-M01-03: adaptador preserva tipo e documento de remoção do contrato
   assert.equal(adapted?.removalDocumentNumber, "REM-0042");
 });
 
+test("B-LEG-M01-03 (A4): adaptador preserva motorista, proprietário e endereço do DTO do detalhe", () => {
+  const dto = {
+    ...PROCESS,
+    driverName: "Motorista de teste",
+    owner: {
+      name: "Proprietário de teste",
+      address: { postalCode: "01001000", street: "Praça da Sé", number: "100", complement: null, neighborhood: "Sé", city: "São Paulo", state: "SP", ibge: "3550308" },
+    },
+  };
+  const adapted = adaptProcessDetailResponse({ data: dto });
+  assert.equal(adapted?.driverName, "Motorista de teste");
+  assert.equal(adapted?.ownerName, "Proprietário de teste");
+  assert.equal(adapted?.ownerAddress?.street, "Praça da Sé");
+  assert.equal(adapted?.ownerAddress?.ibge, "3550308");
+});
+
 test("B-LEG-M01-03: entrada guiada oferece todos os identificadores, tipo e documento", () => {
   const html = renderToString(
     <NovoProcessoModal context={{}} onClose={() => undefined} onCreated={() => undefined} />,
@@ -63,5 +83,32 @@ test("B-LEG-M01-03: correção parte do dossiê e pré-carrega os dados confirma
   assert.match(html, /Corrigir dados do processo/);
   assert.match(html, /value="Azul"/);
   assert.match(html, /value="REM-0042"/);
+  assert.match(html, /Motorista/);
+  assert.match(html, /value="Motorista de teste"/);
+  assert.match(html, /Nome do proprietário/);
+  assert.match(html, /value="Proprietário de teste"/);
+  assert.match(html, /value="Praça da Sé"/);
+  assert.match(html, /Entrada no pátio/);
+  assert.match(html, /value="2026-12-01"/);
+  assert.match(html, /Motivo da correção da data/);
   assert.match(html, /Salvar correção/);
+});
+
+test("B-LEG-M01-03 (A2): limpar campo de endereço envia string vazia ao servidor", () => {
+  const body = toProcessBody({
+    ownerName: null,
+    ownerAddress: { postalCode: "", complement: "", ibge: "" },
+  });
+  assert.equal(body.owner_name, null);
+  assert.equal(body.owner_postal_code, "");
+  assert.equal(body.owner_complement, "");
+  assert.equal(body.owner_ibge, "");
+});
+
+test("B-LEG-M01-03 (A3): correção não exibe chave técnica de permissão", () => {
+  const html = renderToString(
+    <EditarProcessoModal process={PROCESS} context={{}} onClose={() => undefined} onSaved={() => undefined} />,
+  );
+  assert.doesNotMatch(html, /impound:correct_entry_date/);
+  assert.match(html, /permissão específica do seu perfil/);
 });

@@ -1,4 +1,4 @@
-import { RECIPIENT_RELATIONSHIPS, ReleaseError, type RecipientRelationship } from "./release.types.js";
+import { INVOICE_RECIPIENT_ROLES, RECIPIENT_RELATIONSHIPS, ReleaseError, type InvoiceRecipientRole, type RecipientRelationship } from "./release.types.js";
 
 const uuidPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 
@@ -49,6 +49,21 @@ export function parseRecipientRelationship(value: unknown): RecipientRelationshi
     );
   }
   return normalized as RecipientRelationship;
+}
+
+// B-LEG-M08-03 — quem recebe a nota: proprietário, procurador ou condutor (o M07 consome). App-validado.
+export function parseInvoiceRecipientRole(value: unknown): InvoiceRecipientRole | undefined {
+  if (value === undefined || value === null || value === "") return undefined;
+  const normalized = typeof value === "string" ? value.trim().toUpperCase() : "";
+  if (!(INVOICE_RECIPIENT_ROLES as readonly string[]).includes(normalized)) {
+    throw new ReleaseError(
+      400,
+      "RELEASE_INVALID",
+      "invalid_invoice_recipient",
+      `invoiceRecipient must be one of: ${INVOICE_RECIPIENT_ROLES.join(", ")}.`,
+    );
+  }
+  return normalized as InvoiceRecipientRole;
 }
 
 // Referência do ato da autoridade (nº decisão/ofício — white-label, texto livre curto; sem PII do proprietário).
