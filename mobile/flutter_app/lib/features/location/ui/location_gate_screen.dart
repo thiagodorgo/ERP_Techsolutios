@@ -227,10 +227,10 @@ class _LocationGateScreenState extends ConsumerState<LocationGateScreen> {
       switch (gate.status) {
         case LocationGateStatus.avisoPendente:
           await notifier.acceptNotice();
-        case LocationGateStatus.permissaoPendente:
+        case LocationGateStatus.permissaoPendente ||
+            LocationGateStatus.permissaoNegadaParaSempre:
           await notifier.requestPermission();
-        case LocationGateStatus.permissaoNegadaParaSempre ||
-            LocationGateStatus.localizacaoExataPendente:
+        case LocationGateStatus.localizacaoExataPendente:
           await notifier.openAppSettings();
         case LocationGateStatus.localizacaoDesligada:
           await notifier.openLocationSettings();

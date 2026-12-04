@@ -362,9 +362,7 @@ class LocationGateNotifier extends Notifier<LocationGateState> {
 
   Future<void> requestPermission() async {
     final port = ref.read(geolocatorLocationPortProvider);
-    if (await port.checkPermission() == geo.LocationPermission.denied) {
-      await port.requestPermission();
-    }
+    await port.requestPermission();
     await recheck();
   }
 
