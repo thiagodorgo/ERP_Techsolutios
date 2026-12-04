@@ -8,7 +8,7 @@ import {
   Expand,
   ImagePlus,
 } from "lucide-react";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 
 import { Alert, Button, Chip, EmptyState, Modal } from "../../../../components/ui";
 import { useAuth } from "../../../../providers/AuthProvider";
@@ -70,6 +70,7 @@ export function InspectionPhotosPanel({
   const [actionError, setActionError] = useState<string | null>(null);
   const [pendingFile, setPendingFile] = useState<File | null>(null);
   const [reason, setReason] = useState("");
+  const fileInputRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => writePreference(preferenceKey, { stage, filter }), [filter, preferenceKey, stage]);
   useEffect(() => {
@@ -236,9 +237,13 @@ export function InspectionPhotosPanel({
                     ) : <p>Nenhuma foto enviada para esta posição.</p>}
                     {canUpload ? (
                       <div className="inspection-photos__actions">
-                        <label className="ui-field">
+                        <label className="ui-field inspection-photos__file">
                           <span>Arquivo {stage === "ENTRY" ? "de imagem" : "de imagem ou PDF"}</span>
-                          <input type="file" accept={stage === "ENTRY" ? "image/jpeg,image/png,image/webp" : "image/jpeg,image/png,image/webp,application/pdf"} onChange={(event) => chooseFile(event.currentTarget.files?.[0] ?? null)} />
+                          <input ref={fileInputRef} className="sr-only" type="file" accept={stage === "ENTRY" ? "image/jpeg,image/png,image/webp" : "image/jpeg,image/png,image/webp,application/pdf"} onChange={(event) => chooseFile(event.currentTarget.files?.[0] ?? null)} />
+                          <span className="inspection-photos__file-row">
+                            <Button type="button" size="sm" variant="secondary" onClick={() => fileInputRef.current?.click()}>Escolher arquivo</Button>
+                            <small>{pendingFile ? pendingFile.name : "Nenhum arquivo escolhido"}</small>
+                          </span>
                         </label>
                         <div className="inspection-photos__drop" onDragOver={(event) => event.preventDefault()} onDrop={(event) => { event.preventDefault(); chooseFile(event.dataTransfer.files[0] ?? null); }}>
                           Arraste o arquivo aqui ou escolha acima · máximo 10 MB
