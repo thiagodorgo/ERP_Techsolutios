@@ -1,9 +1,14 @@
 import "dotenv/config";
 
 import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
 import test, { after } from "node:test";
 
+import type { Prisma } from "@prisma/client";
+
 import { createPrismaClient } from "../src/database/pg-connection.js";
+import { withTenantRls } from "../src/database/rls.js";
+import { AuthSessionService } from "../src/modules/auth/services/auth-session.service.js";
 
 const connectionString = process.env.DATABASE_URL;
 
@@ -41,5 +46,48 @@ if (!connectionString) {
       "mfa_enrollments.failed_attempts",
       "mfa_enrollments.locked_until",
     ]);
+  });
+
+  test("T-S1 e T-D6 refresh revoga sessão sem marca e conserva sessão marcada", async () => {
+    const tenantId = randomUUID();
+    const userId = randomUUID();
+    const roleId = randomUUID();
+    await db.tenant.create({ data: { id: tenantId, name: `MFA ${tenantId}`, slug: `mfa-${tenantId}` } });
+    await db.user.create({ data: { id: userId, tenant_id: tenantId, name: "Usuário MFA", email: `mfa-${userId}@example.test` } });
+    await db.role.create({ data: { id: roleId, tenant_id: tenantId, key: "operator", name: "Operador", scope: "tenant" } });
+    await db.userRoleAssignment.create({ data: { tenant_id: tenantId, user_id: userId, role_id: roleId } });
+    const runWithTenantContext = async <T>(
+      scopedTenantId: string,
+      work: (tx: Prisma.TransactionClient) => Promise<T>,
+    ): Promise<T> => withTenantRls(db, scopedTenantId, work);
+    const sessions = new AuthSessionService(
+      runWithTenantContext,
+      undefined,
+      { resolveSecondFactorRequirement: async () => "verify" },
+    );
+    try {
+      const unmarked = await sessions.createSession({ tenant_id: tenantId, user_id: userId });
+      const unmarkedRow = await db.authSession.findUniqueOrThrow({ where: { id: unmarked.sessionId } });
+      assert.equal(unmarkedRow.second_factor_at, null);
+      assert.equal(unmarkedRow.second_factor_method, null);
+      const refused = await sessions.refreshSession(unmarked.refreshToken);
+      assert.deepEqual(refused, { ok: false, reason: "second_factor_required" });
+      const revoked = await db.authSession.findUniqueOrThrow({ where: { id: unmarked.sessionId } });
+      assert.ok(revoked.revoked_at instanceof Date);
+
+      const marked = await sessions.createSession({ tenant_id: tenantId, user_id: userId, second_factor_method: "totp" });
+      const markedRow = await db.authSession.findUniqueOrThrow({ where: { id: marked.sessionId } });
+      assert.ok(markedRow.second_factor_at instanceof Date);
+      assert.equal(markedRow.second_factor_method, "totp");
+      const renewed = await sessions.refreshSession(marked.refreshToken);
+      assert.equal(renewed.ok, true);
+    } finally {
+      await db.authSession.deleteMany({ where: { tenant_id: tenantId } });
+      await db.auditLog.deleteMany({ where: { tenant_id: tenantId } });
+      await db.userRoleAssignment.deleteMany({ where: { tenant_id: tenantId } });
+      await db.role.deleteMany({ where: { tenant_id: tenantId } });
+      await db.user.deleteMany({ where: { tenant_id: tenantId } });
+      await db.tenant.delete({ where: { id: tenantId } });
+    }
   });
 }

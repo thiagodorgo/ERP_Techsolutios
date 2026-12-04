@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
 import test from "node:test";
 import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
@@ -29,4 +30,13 @@ test("T-W3 e T-W4 cadastro só libera entrada após guardar os dez códigos", ()
   assert.match(html, /Guardei meus códigos/);
   assert.match(html, /<button[^>]*disabled=""[^>]*>Entrar/);
   assert.doesNotMatch(html, /challenge|passe/i);
+});
+
+test("T-W3 o passe do desafio não entra em localStorage nem sessionStorage", async () => {
+  const sources = await Promise.all([
+    readFile(new URL("../src/pages/LoginPage.tsx", import.meta.url), "utf8"),
+    readFile(new URL("../src/modules/auth/auth.adapter.ts", import.meta.url), "utf8"),
+  ]);
+  assert.doesNotMatch(sources.join("\n"), /(?:localStorage|sessionStorage)[\s\S]{0,160}challenge/i);
+  assert.doesNotMatch(sources.join("\n"), /challenge[\s\S]{0,160}(?:localStorage|sessionStorage)/i);
 });

@@ -16,3 +16,17 @@ test("T-G1 challengeToken só é lido nas três rotas públicas do desafio", asy
   const routes = await readFile(new URL("../src/modules/auth/routes/auth.routes.ts", import.meta.url), "utf8");
   assert.equal((routes.match(/body\.challengeToken/g) ?? []).length, 3);
 });
+
+test("T-A1 auditoria do desafio usa allowlist e nunca recebe passe ou código", async () => {
+  const repository = await readFile(
+    new URL("../src/modules/auth/repositories/account-security.repository.ts", import.meta.url),
+    "utf8",
+  );
+  const challengeAudit = repository.match(
+    /action: "auth\.login\.second_factor_required"[\s\S]*?metadata: \{([^}]*)\}/,
+  );
+  assert.ok(challengeAudit, "evento de auditoria do desafio ausente");
+  assert.match(challengeAudit[1] ?? "", /purpose/);
+  assert.match(challengeAudit[1] ?? "", /origin/);
+  assert.doesNotMatch(challengeAudit[1] ?? "", /token|code|secret|recovery/i);
+});
