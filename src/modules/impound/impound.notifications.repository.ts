@@ -150,6 +150,7 @@ export class InMemoryNotificationRepository implements NotificationRepository {
       issuedAt: input.issuedAt,
       channel: input.channel,
       recipientRef: input.recipientRef,
+      issueNote: input.issueNote,
       updatedBy: input.actorId,
       updatedAt: new Date(),
     };

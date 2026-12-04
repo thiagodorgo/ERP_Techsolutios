@@ -118,6 +118,7 @@ export class PrismaNotificationRepository implements NotificationRepository {
         issued_at: input.issuedAt,
         channel: input.channel,
         recipient_ref: input.recipientRef ?? null,
+        issue_note: input.issueNote ?? null,
         updated_by: input.actorId ?? null,
       },
     });
@@ -491,6 +492,7 @@ type NotificationRecord = {
   readonly channel: string | null;
   readonly recipient_ref: string | null;
   readonly reason: string | null;
+  readonly issue_note: string | null;
   readonly created_by: string | null;
   readonly updated_by: string | null;
   readonly created_at: Date;
@@ -509,6 +511,7 @@ function mapNotification(record: NotificationRecord): ProcessNotification {
     channel: (record.channel ?? undefined) as NotificationChannel | undefined,
     recipientRef: record.recipient_ref ?? undefined,
     reason: record.reason ?? undefined,
+    issueNote: record.issue_note ?? undefined,
     createdBy: record.created_by ?? undefined,
     updatedBy: record.updated_by ?? undefined,
     createdAt: record.created_at,

@@ -1,5 +1,6 @@
 import type { Permission, Role } from "../core-saas/permissions/catalog.js";
 import type { ProfileScope } from "../jurisdiction/jurisdiction.types.js";
+import type { DeliverySummary } from "./impound.notification-dispatch.types.js";
 
 export type NotificationActorContext = {
   readonly tenantId: string;
@@ -39,6 +40,8 @@ export type ProcessNotification = {
   readonly channel?: NotificationChannel;
   readonly recipientRef?: string; // MINIMIZADO (§2.8: rótulo/máscara, NUNCA PII/endereço)
   readonly reason?: string;
+  readonly issueNote?: string;
+  readonly delivery?: DeliverySummary;
   // B-LEG-M12-07 — financeira do processo (preenchida na leitura da trilha de notificações).
   readonly financialInstitutionName?: string;
   readonly createdBy?: string;
@@ -75,6 +78,7 @@ export type IssueNotificationInput = {
   readonly notificationId: string;
   readonly channel: NotificationChannel;
   readonly recipientRef?: string;
+  readonly issueNote?: string;
   readonly issuedAt: Date;
   readonly comprovante?: NotificationAttachmentInput;
   readonly actorId?: string;

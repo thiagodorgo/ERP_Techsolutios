@@ -321,6 +321,9 @@
   "GET /api/v1/impound-processes/:processId/notifications": {
     "classe": "SEM-DADO-DE-OS"
   },
+  "GET /api/v1/impound-processes/:processId/notifications/:notificationId/dispatches": {
+    "classe": "SEM-DADO-DE-OS"
+  },
   "GET /api/v1/impound-processes/:processId/online-payment": {
     "classe": "NAO-ALCANCADA"
   },
