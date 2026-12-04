@@ -17,6 +17,10 @@ export class PresentationService {
     return this.repository.list({ tenantId: actor.tenantId, state, limit: pageSize, offset: (page - 1) * pageSize, now });
   }
 
+  async findById(tenantId: string, processId: string, presentationId: string): Promise<ImpoundPresentation | undefined> {
+    return this.repository.findById(tenantId, processId, presentationId);
+  }
+
   async create(actor: PresentationActorContext, processId: string): Promise<ImpoundPresentation> {
     return this.repository.createFromForRepairRelease({ tenantId: actor.tenantId, processId: parseRequiredUuid(processId, "processId"), actorId: actor.userId });
   }

@@ -71,6 +71,7 @@ import { createFinancialPeriodCloseRouter } from "./modules/financial-period-clo
 import { createChequeRouter } from "./modules/cheques/index.js";
 import { createFinancialSummaryRouter } from "./modules/financial-summary/index.js";
 import { createGroupPanelRouter } from "./modules/group-panel/index.js";
+import { createFiscalRouter } from "./modules/fiscal/index.js";
 import { createTagRouter } from "./modules/tags/index.js";
 import { createGeographicCodeRouter } from "./modules/registry/geographic-codes/index.js";
 import { createCepRouter } from "./modules/registry/geo/index.js";
@@ -95,6 +96,8 @@ import { createReportRouter } from "./modules/reports/index.js";
 import type { LegacyArchiveServiceResolver } from "./modules/legacy-archive/legacy-archive.controller.js";
 import { createLegacyImportIssuesRouter } from "./modules/legacy-import/index.js";
 import type { LegacyImportIssuesServiceResolver } from "./modules/legacy-import/legacy-import-issues.controller.js";
+import { createLegacyReconciliationRouter } from "./modules/legacy-import/reconciliation.routes.js";
+import type { LegacyReconciliationServiceResolver } from "./modules/legacy-import/reconciliation.controller.js";
 import { healthRouter } from "./routes/health.routes.js";
 
 // B-O6R-01 — opções de composição do app. `getIdentityLinkService` existe para a suíte sob ROLE
@@ -105,6 +108,7 @@ export type CreateAppOptions = {
   readonly getIdentityLinkService?: Parameters<typeof createIdentityLinkRouter>[0];
   readonly resolveLegacyArchiveService?: LegacyArchiveServiceResolver;
   readonly resolveLegacyImportIssuesService?: LegacyImportIssuesServiceResolver;
+  readonly resolveLegacyReconciliationService?: LegacyReconciliationServiceResolver;
 };
 
 function rejectMalformedJson(error: unknown, _request: Request, response: Response, next: NextFunction): void {
@@ -189,6 +193,7 @@ export function createApp(service: ICoreSaasService, options: CreateAppOptions =
   app.use("/api/v1", attachAuthenticatedActor(), createLegacyArchiveRouter(options.resolveLegacyArchiveService));
   app.use("/api/v1", attachAuthenticatedActor(), createReportRouter());
   app.use("/api/v1", attachAuthenticatedActor(), createLegacyImportIssuesRouter(options.resolveLegacyImportIssuesService));
+  app.use("/api/v1", attachAuthenticatedActor(), createLegacyReconciliationRouter(options.resolveLegacyReconciliationService));
   app.use("/api/v1", attachAuthenticatedActor(), createDashboardRouter());
   app.use("/api/v1", attachAuthenticatedActor(), createCustomerRouter());
   app.use("/api/v1", attachAuthenticatedActor(), createPartyRouter());
@@ -288,6 +293,7 @@ export function createApp(service: ICoreSaasService, options: CreateAppOptions =
   // gestor do grupo (passo 0, no serviço); cada pátio é lido no contexto dele, com a permissão do usuário local dali.
   // Nenhuma entrada do cliente escolhe organização. git add src/app.ts, senão CI route_not_found.
   app.use("/api/v1", attachAuthenticatedActor(), createGroupPanelRouter(service));
+  app.use("/api/v1", attachAuthenticatedActor(), createFiscalRouter());
   app.use("/api/v1", attachAuthenticatedActor(), createTagRouter());
   app.use("/api/v1", attachAuthenticatedActor(), createGeographicCodeRouter());
   app.use("/api/v1", attachAuthenticatedActor(), createCepRouter());
