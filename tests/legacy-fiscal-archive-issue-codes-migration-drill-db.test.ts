@@ -16,6 +16,7 @@ import { createPrismaClient } from "../src/database/pg-connection.js";
 const connectionString = process.env.DATABASE_URL;
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const MIGRATION = "20261204140000_add_fiscal_archive_issue_codes";
+const PREVIOUS_MIGRATION = "20261201190000_add_legacy_import_issue";
 const sql = readFileSync(path.join(ROOT, "prisma", "migrations", MIGRATION, "migration.sql"), "utf8").replaceAll("\r\n", "\n");
 
 const OLD_CODES = [
@@ -28,6 +29,15 @@ function bodyStatements(): string[] {
   return sql.split("\n").filter((line) => !line.trimStart().startsWith("--")).join("\n")
     .split(/;\s*\n/).map((statement) => statement.replace(/;\s*$/, "").trim())
     .filter((statement) => statement && !/^(BEGIN|COMMIT)$/i.test(statement));
+}
+
+function historicalCodeList(): string {
+  const previous = readFileSync(path.join(ROOT, "prisma", "migrations", PREVIOUS_MIGRATION, "migration.sql"), "utf8")
+    .replaceAll("\r\n", "\n")
+    .split("\n").filter((line) => !line.trimStart().startsWith("--")).join("\n");
+  const found = /CONSTRAINT "legacy_import_issues_issue_code_check" CHECK \("issue_code" IN \(([\s\S]*?)\)\)/.exec(previous);
+  assert.ok(found, "a migração anterior define o CHECK de códigos");
+  return found[1].trim();
 }
 
 test("B-LEG-M07-08 G2: migração multipasso tem transação explícita e só recria o CHECK de códigos", () => {
@@ -66,6 +76,14 @@ if (!connectionString) {
       cwd: ROOT, env: { ...process.env, DATABASE_URL: drillUrl }, stdio: "pipe", timeout: 900_000,
     });
     db = createPrismaClient(drillUrl);
+
+    const historical = historicalCodeList();
+    await db.$transaction([
+      db.$executeRawUnsafe(`ALTER TABLE "legacy_import_issues" DROP CONSTRAINT "legacy_import_issues_issue_code_check"`),
+      db.$executeRawUnsafe(
+        `ALTER TABLE "legacy_import_issues" ADD CONSTRAINT "legacy_import_issues_issue_code_check" CHECK ("issue_code" IN (${historical}))`,
+      ),
+    ]);
 
     const original = await constraintDefinition(db);
     for (const code of OLD_CODES) assert.ok(original.includes(`'${code}'`), `código antigo presente: ${code}`);
