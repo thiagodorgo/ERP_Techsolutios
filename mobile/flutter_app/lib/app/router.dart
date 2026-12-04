@@ -4,6 +4,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
 import '../core/auth/auth_notifier.dart';
+import '../features/auth/auth_models.dart';
 import '../core/config/app_config.dart';
 import '../core/permissions/mobile_gates.dart';
 import '../core/location/location_gate.dart';
@@ -92,7 +93,7 @@ final appRouterProvider = Provider<GoRouter>((ref) {
 
       final gate = ref.read(locationGateProvider);
       unawaited(ref.read(locationGateProvider.notifier).recheck());
-      if (!gate.isOpen) {
+      if (!gate.isOpen && authState.status != AuthStatus.offlineCached) {
         return loc == '/location-gate' ? null : '/location-gate';
       }
 
