@@ -20,7 +20,7 @@ import {
   startForRepair,
   startRelease,
 } from "../release.service";
-import type { ApproveInput, ForRepairInput, RecipientInput, ReleaseApiContext, SettleResult } from "../release.types";
+import type { ApproveInput, ForRepairInput, RecipientInput, ReleaseApiContext, ReleaseCheckDto, SettleResult } from "../release.types";
 import { useRelease } from "../useRelease";
 import { AprovacaoAutoridade } from "./AprovacaoAutoridade";
 import { ComprovanteLiberacao } from "./ComprovanteLiberacao";
@@ -35,6 +35,34 @@ import { ReparoPanel } from "./ReparoPanel";
 // (gate I5, freeze, hash-chain, reconciliação).
 const chipRow: CSSProperties = { display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap", marginBottom: 10 };
 const subtitle: CSSProperties = { fontSize: 13, color: "#475569", margin: "0 0 10px" };
+
+export async function saveRequirementAndReload({
+  code,
+  satisfied,
+  save,
+  applyCheck,
+  reload,
+}: {
+  readonly code: string;
+  readonly satisfied: boolean;
+  readonly save: (code: string, satisfied: boolean) => Promise<ReleaseCheckDto | null>;
+  readonly applyCheck: (check: ReleaseCheckDto) => void;
+  readonly reload: () => Promise<unknown>;
+}): Promise<{ readonly saved: ReleaseCheckDto | null; readonly error: string | null; readonly automatic: boolean }> {
+  let saved: ReleaseCheckDto | null = null;
+  let error: string | null = null;
+  let automatic = false;
+  try {
+    saved = await save(code, satisfied);
+    if (saved) applyCheck(saved);
+  } catch (cause) {
+    automatic = cause instanceof ReleaseActionError && cause.reason === "requirement_automatic";
+    error = cause instanceof ReleaseActionError ? cause.message : "Não foi possível salvar o requisito.";
+  }
+  // Inclusive no 422: a resposta confirma que a origem é documental, então o estado autoritativo é relido.
+  await reload();
+  return { saved, error, automatic };
+}
 
 export function LiberacaoPanel({
   process,
@@ -63,6 +91,7 @@ export function LiberacaoPanel({
   // indisponível, com "Salvando…", até o servidor responder — um 2º clique não desfaz o 1º (demo 02/11).
   const savingRef = useRef<Set<string>>(new Set());
   const [savingCodes, setSavingCodes] = useState<ReadonlySet<string>>(() => new Set());
+  const [automaticCodes, setAutomaticCodes] = useState<ReadonlySet<string>>(() => new Set());
 
   const stage = resolveReleaseStage(process.status, release);
   const preconditions = release ? deriveReleaseGate(release, checks, statement) : [];
@@ -96,20 +125,23 @@ export function LiberacaoPanel({
     savingRef.current.add(code);
     setSavingCodes(new Set(savingRef.current));
     setActionError(null);
-    let saved: Awaited<ReturnType<typeof setRequirementCheck>> = null;
     try {
-      saved = await setRequirementCheck(context, process.id, { code, satisfied });
-      // A caixa e as pré-condições mostram o estado GRAVADO (a resposta do servidor), na hora.
-      if (saved) applyCheck(saved);
-    } catch (err) {
-      setActionError(err instanceof ReleaseActionError ? err.message : "Não foi possível salvar o requisito.");
+      const result = await saveRequirementAndReload({
+        code,
+        satisfied,
+        save: (nextCode, nextSatisfied) => setRequirementCheck(context, process.id, { code: nextCode, satisfied: nextSatisfied }),
+        applyCheck,
+        reload: () => reload(true),
+      });
+      if (result.automatic) {
+        setAutomaticCodes((current) => new Set(current).add(code));
+      }
+      setActionError(result.error);
+      if (result.saved) onDone();
     } finally {
       savingRef.current.delete(code);
       setSavingCodes(new Set(savingRef.current));
     }
-    // Releitura do servidor depois da gravação (a guarda "só a leitura mais nova vale" descarta respostas antigas).
-    await reload(true);
-    if (saved) onDone();
   }
 
   const handleCheck = (code: string, satisfied: boolean) => void saveCheck(code, satisfied);
@@ -219,7 +251,7 @@ export function LiberacaoPanel({
 
       {stage === "standard" && release ? (
         <>
-          <DossieLiberacao release={release} checks={checks} canProcess={canProcess} busy={busy} savingCodes={savingCodes} error={null} onRecipient={handleRecipient} onCheck={handleCheck} />
+          <DossieLiberacao release={release} checks={checks} canProcess={canProcess} busy={busy} savingCodes={savingCodes} automaticCodes={automaticCodes} error={null} onRecipient={handleRecipient} onCheck={handleCheck} />
           <QuitacaoPanel statement={statement} settleResult={settleResult} canSettle={canSettle} busy={busy} error={null} onSettle={handleSettle} />
           <AprovacaoAutoridade release={release} canApprove={canApprove} busy={busy} error={null} onApprove={handleApprove} />
           <GateLiberacaoChecklist preconditions={preconditions} canConsume={canTransition} busy={busy || checksSaving} error={null} onConsume={handleConsume} />
@@ -228,7 +260,7 @@ export function LiberacaoPanel({
 
       {stage === "for_repair_prep" && release ? (
         <>
-          <DossieLiberacao release={release} checks={checks} canProcess={canProcess} busy={busy} savingCodes={savingCodes} error={null} onRecipient={handleRecipient} onCheck={handleCheck} />
+          <DossieLiberacao release={release} checks={checks} canProcess={canProcess} busy={busy} savingCodes={savingCodes} automaticCodes={automaticCodes} error={null} onRecipient={handleRecipient} onCheck={handleCheck} />
           <AprovacaoAutoridade release={release} canApprove={canApprove} busy={busy} error={null} onApprove={handleApprove} />
           <ReparoPanel mode="effect" release={release} canTransition={canTransition} busy={busy || checksSaving} error={null} onPrepare={handlePrepareRepair} onEffect={handleEffectRepair} onReturn={handleReturnRepair} />
         </>
