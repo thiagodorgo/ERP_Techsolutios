@@ -619,6 +619,10 @@
   "classe": "LEITURA",
   "n": 1
  },
+ "ROTA GET /api/v1/impound-processes/branch-options": {
+  "classe": "LEITURA",
+  "n": 1
+ },
  "ROTA GET /api/v1/impound-qr/:code": {
   "classe": "LEITURA",
   "n": 1
