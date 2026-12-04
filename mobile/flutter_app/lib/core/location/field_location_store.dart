@@ -201,6 +201,9 @@ class DriftFieldLocationStore implements FieldLocationStore {
       "AND sync_status IN ('pending', 'failed')",
       [tenantId],
     );
+    await _db.customStatement('DELETE FROM expense_items WHERE tenant_id = ?', [
+      tenantId,
+    ]);
   }
 
   FieldLocationEvent _eventFromRow(QueryRow row) {
