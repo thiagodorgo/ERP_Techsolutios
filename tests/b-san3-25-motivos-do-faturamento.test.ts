@@ -87,10 +87,12 @@ const INVOICE_IMPORTS_SEM_MOTIVO: Record<string, string> = {
   "src/modules/customers/customer-prisma.repository.ts": "Porta de cliente da ponte de cadastro rápido do título à mão; o faturamento não faz cadastro rápido.",
   "src/modules/customers/customer.repository.ts": "Porta de cliente da ponte de cadastro rápido do título à mão; o faturamento não faz cadastro rápido.",
   "src/modules/customers/customer.types.ts": "Tipo de cliente para o journal da unidade de trabalho do cadastro rápido; o faturamento não usa tipos de pessoa.",
+  "src/modules/customers/customer.validators.ts": "Parsers canônicos do cliente chamados pelo cadastro rápido do título à mão (A-SEG-01); o faturamento não faz cadastro rápido e não chama esses parsers.",
   "src/modules/customers/customer.service.ts": "Cadastro de cliente do cadastro rápido do título à mão; o faturamento usa o cliente da OS.",
   "src/modules/suppliers/supplier-prisma.repository.ts": "Porta de fornecedor da ponte de cadastro rápido do título à mão; o faturamento não faz cadastro rápido.",
   "src/modules/suppliers/supplier.repository.ts": "Porta de fornecedor da ponte de cadastro rápido do título à mão; o faturamento não faz cadastro rápido.",
   "src/modules/suppliers/supplier.types.ts": "Tipo de fornecedor para o journal da unidade de trabalho do cadastro rápido; o faturamento não usa tipos de pessoa.",
+  "src/modules/suppliers/supplier.validators.ts": "Parsers canônicos do fornecedor chamados pelo cadastro rápido do título à mão (A-SEG-01); o faturamento não faz cadastro rápido e não chama esses parsers.",
   "src/modules/suppliers/supplier.service.ts": "Cadastro de fornecedor do cadastro rápido do título à mão; o faturamento não faz cadastro rápido.",
   "src/modules/financial-accounts/financial-account.service.ts": "Só o repositório de contas em memória para testes; contas são da baixa de título.",
   "src/modules/financial-entries/financial-entry-prisma.repository.ts": "Porta de lançamentos de caixa da unidade financeira, que o faturamento não chama.",
@@ -125,6 +127,10 @@ const INVOICE_SITIOS_NAO_LITERAIS: ReadonlyArray<{ readonly sitio: string; reado
   {
     sitio: "P1 src/modules/financial-titles/financial-title.validators.ts | throw new FinancialTitleError(400, \"FINANCIAL_TITLE_INVALID\", `invalid_${field}`, `${field} must be at most ${maxLength} characters.`);",
     produz: "400 invalid_document, invalid_category e invalid_description (parseOptionalBounded do título à mão); o faturamento não passa esses campos.",
+  },
+  {
+    sitio: "P1 src/modules/financial-titles/financial-title.validators.ts | throw new FinancialTitleError(400, \"FINANCIAL_TITLE_INVALID\", error.reason, error.message);",
+    produz: "400 com o reason do parser canônico de cliente/fornecedor no cadastro rápido (A-SEG-01): invalid_document, invalid_phone, invalid_email, invalid_address, invalid_city, invalid_state, invalid_zip_code, invalid_notes, invalid_category; o faturamento não faz cadastro rápido.",
   },
   {
     sitio: "P2 src/modules/tariffs/financial-item.shape.ts | throw errors.invalid(`invalid_${field}`, `${field} must be a number greater than or equal to zero.`);",
