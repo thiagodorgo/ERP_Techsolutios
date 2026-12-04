@@ -43,6 +43,8 @@ export type ProcessListState = {
   readonly status: ProcessStatusFilter;
   readonly yardId: string;
   readonly vehicleTypeId: string;
+  readonly financialInstitutionId?: string;
+  readonly financed?: boolean;
   readonly search: string;
   readonly authority: string;
   readonly periodStart: string;
@@ -58,6 +60,8 @@ export function buildProcessListFilters(state: ProcessListState): ProcessesFilte
     status: state.status,
     yardId: state.yardId,
     vehicleTypeId: state.vehicleTypeId,
+    financialInstitutionId: state.financialInstitutionId,
+    financed: state.financed,
     plate: "",
     queue: state.queue,
     search: state.search,

@@ -176,6 +176,11 @@ export class ImpoundService {
       yardId: parseOptionalUuid(query.yard_id ?? query.yardId, "yardId"),
       profileId: parseOptionalUuid(query.profile_id ?? query.profileId, "profileId"),
       ...(vehicleTypeId === undefined ? {} : { vehicleTypeId }),
+      financialInstitutionId: parseOptionalUuid(
+        query.financial_institution_id ?? query.financialInstitutionId,
+        "financialInstitutionId",
+      ),
+      financed: readOptionalBoolean(query.financed),
       ...(scope.organizationWide
         ? {}
         : {

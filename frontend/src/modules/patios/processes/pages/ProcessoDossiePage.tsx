@@ -17,6 +17,7 @@ import { CustodyHistoryPanel } from "../components/CustodyHistoryPanel";
 import { IntegritySeal } from "../components/IntegritySeal";
 import { InspectionSection } from "../components/InspectionSection";
 import { ProcessIdentityCard } from "../components/ProcessIdentityCard";
+import { ProcessFinancialInstitutionCard } from "../components/ProcessFinancialInstitutionCard";
 import { ProcessStatusChip } from "../components/ProcessStatusChip";
 import { ProcessTimeline } from "../components/ProcessTimeline";
 import { SpotPickerModal } from "../components/SpotPickerModal";
@@ -95,7 +96,7 @@ export function ProcessoDossiePage() {
             <div>
               <span>Pátios · Processos</span>
               <h1>
-                {getVehicleLabel(process)} <ProcessStatusChip status={process.status} label={process.statusLabel} />
+                {getVehicleLabel(process)} <ProcessStatusChip status={process.status} label={process.statusLabel} /> {process.financialInstitutionName ? <span className="pat-pill pat-pill--info">Financiado · {process.financialInstitutionName}</span> : null}
               </h1>
               <p>
                 Autoridade solicitante: {process.originAuthority || "—"}
@@ -123,6 +124,8 @@ export function ProcessoDossiePage() {
           </header>
 
           <ProcessIdentityCard process={process} yardName={yardName} currentSpot={currentSpot} />
+
+          <ProcessFinancialInstitutionCard process={process} context={context} onChanged={() => void reload()} />
 
           <Card title="Integridade do registro">
             <IntegritySeal verify={verify} loading={loading} />

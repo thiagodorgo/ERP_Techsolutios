@@ -240,6 +240,11 @@ test("create com financial_institution_id guarda a financeira do processo (escol
   const read = await service.get(a, process.id);
   assert.equal(read.financialInstitutionId, fin.id);
   assert.equal(read.financialInstitutionName, "Banco do Veículo S.A.");
+
+  const financed = await service.list(a, { financed: true });
+  assert.deepEqual(financed.items.map((item) => item.id), [process.id]);
+  const byInstitution = await service.list(a, { financial_institution_id: fin.id });
+  assert.deepEqual(byInstitution.items.map((item) => item.id), [process.id]);
 });
 
 test("create com financeira de OUTRO tenant → 404 FINANCIAL_INSTITUTION_NOT_FOUND (isolamento)", async () => {

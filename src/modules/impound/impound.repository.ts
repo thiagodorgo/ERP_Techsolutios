@@ -287,6 +287,8 @@ export class InMemoryImpoundRepository implements ImpoundRepository {
       .filter((process) => input.yardId === undefined || process.yardId === input.yardId)
       .filter((process) => input.profileId === undefined || process.profileId === input.profileId)
       .filter((process) => input.vehicleTypeId === undefined || process.vehicleTypeId === input.vehicleTypeId)
+      .filter((process) => input.financialInstitutionId === undefined || process.financialInstitutionId === input.financialInstitutionId)
+      .filter((process) => input.financed === undefined || (process.financialInstitutionId !== undefined) === input.financed)
       .filter(
         (process) =>
           input.allowedYardIds === undefined ||
