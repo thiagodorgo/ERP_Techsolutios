@@ -20,7 +20,7 @@ import { assertApplicationNamePropagated, buildApplicationName, captureSettled, 
 // Prisma real e o provedor dublê. A suíte carimba `application_name` no cliente da aplicação e prova que chegou;
 // a barreira (tests/helpers/pg-barrier.ts) só conta sentenças DESTA suíte bloqueadas, nunca tempo. Uma conexão
 // crua (cliente à parte) segura a linha certa com FOR UPDATE até os N concorrentes estarem bloqueados.
-//   [K-1] A11 (M1, M28) · [K-2] A12 · [K-3] A13′ com sucesso e falha alternados · [K-4a]–[K-4e] transição única,
+//   [K-1] A11 (M1, M28) · [K-2] A12 · [K-3] A13′ com sucesso e falha alternados · [K-4a]–[K-4e] e [K-4d′] transição única,
 //   20 rodadas cada (M2, M3, M19, M21, M22, M30) · [K-5] A10 (M4) · [K-6] A14 (M5) · [K-6b] A14 na virada de mês (M5).
 // Depois de cada cenário roda a conferência A13′ (i)–(iv) por SQL. Dados só sintéticos.
 // -----------------------------------------------------------------------------------------------
@@ -284,6 +284,15 @@ if (!connectionString) {
       assert.equal(a.status, "fulfilled");
       assert.ok(settledAs(b, "CONSUMED"), `o perdedor rejeita CONSUMED: ${String((b as { reason?: unknown }).reason)}`);
       assert.deepEqual(await perReservation(w.tenantId, reservation.id), { status: "CONSUMED", answered: 1, failed: 0 });
+    });
+  });
+
+  test("[K-4d′] recordUnappliedResult entra primeiro, recordResult depois: o não aplicado vence (CONSUMED), o resultado rejeita CONSUMED e não grava pessoa (M19)", async () => {
+    await race("[K-4d′]", "unapplied", "result", async ({ a, b, reservation, w, before }) => {
+      assert.equal(a.status, "fulfilled");
+      assert.ok(settledAs(b, "CONSUMED"), `o perdedor rejeita CONSUMED: ${String((b as { reason?: unknown }).reason)}`);
+      assert.deepEqual(await perReservation(w.tenantId, reservation.id), { status: "CONSUMED", answered: 1, failed: 0 });
+      assert.deepEqual(await ownerState(w.tenantId), before, "pessoas, contatos e papéis não mudam");
     });
   });
 
