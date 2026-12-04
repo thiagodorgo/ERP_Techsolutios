@@ -9,6 +9,7 @@ import {
   LEGACY_ARCHIVE_PAYLOAD_SCHEMAS,
   LegacyArchiveProjectionError,
 } from "../src/modules/legacy-archive/legacy-archive.types.js";
+import { LEGACY_FISCAL_ARCHIVE_TABLES } from "../src/modules/legacy-import/importers/fiscal-documents.js";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const MIGRATION = "20261201000000_add_legacy_archive";
@@ -39,7 +40,9 @@ const inventory = readFileSync(path.join(ROOT, "docs", "migracao-legado", "inven
 
 test("B-LEG-M14-02 S1: as 27 versões cobrem as 330 colunas uma vez, com anexo, estrutura e credencial explícitos", () => {
   assert.equal(inventory.length, 330);
-  const m14Schemas = Object.entries(LEGACY_ARCHIVE_PAYLOAD_SCHEMAS).filter(([table]) => table !== "usuarios");
+  const m14Schemas = Object.entries(LEGACY_ARCHIVE_PAYLOAD_SCHEMAS).filter(
+    ([table]) => table !== "usuarios" && !LEGACY_FISCAL_ARCHIVE_TABLES.includes(table as never),
+  );
   assert.equal(m14Schemas.length, 27);
 
   const documented = new Map<string, string>();

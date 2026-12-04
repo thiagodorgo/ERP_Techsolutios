@@ -54,6 +54,16 @@ export const LEGACY_ARCHIVE_PAYLOAD_SCHEMAS = {
     structureFields: [],
     structureOnly: false,
   },
+  // B-LEG-M07-08 — as notas do sistema velho vão ao arquivo histórico (decisão do dono), nunca à reemissão.
+  // A coluna `df_json` é sanitizada pelo transformador fiscal antes de chegar aqui; a credencial do emissor não entra.
+  "documentos_fiscais": {
+    version: "documentos_fiscais@1",
+    payloadFields: ["df_id", "df_id_nota", "df_id_veic", "df_empresa", "df_setor", "df_patio", "df_uop", "df_delegacia", "df_placa", "df_modelo", "df_numero", "df_emissao", "df_nome", "df_valor", "df_status", "df_apagado", "df_tipo", "df_serv", "df_json"],
+    attachmentFields: [],
+    redactedFields: [],
+    structureFields: [],
+    structureOnly: false,
+  },
   "feriados_municipais": {
     version: "feriados_municipais@1",
     payloadFields: ["fm_dia", "fm_nome"],
@@ -198,6 +208,15 @@ export const LEGACY_ARCHIVE_PAYLOAD_SCHEMAS = {
     structureFields: [],
     structureOnly: false,
   },
+  // B-LEG-M07-08 — tabela vazia no velho (0 linhas): estrutura preservada, sem configuração fiscal ativa.
+  "tabela_servicos": {
+    version: "tabela_servicos@1",
+    payloadFields: ["ts_id", "ts_empresa", "ts_cidade", "ts_cod_nac", "ts_cod_munic", "ts_cnae", "ts_descricao", "ts_apagado"],
+    attachmentFields: [],
+    redactedFields: [],
+    structureFields: [],
+    structureOnly: true,
+  },
   "tipo_veiculo_empresa": {
     version: "tipo_veiculo_empresa@1",
     payloadFields: ["tve_id", "tve_empresa", "tve_tipo_app", "tve_tipo_veiculo", "tve_apagado"],
@@ -219,6 +238,16 @@ export const LEGACY_ARCHIVE_PAYLOAD_SCHEMAS = {
     payloadFields: ["id", "nome", "ativo"],
     attachmentFields: [],
     redactedFields: ["token"],
+    structureFields: [],
+    structureOnly: false,
+  },
+  // B-LEG-M07-08 — alíquota interna sem uso no código vigente fica no histórico; regra fiscal ativa exige
+  // decisão do dono e validação do contador (M07 §8 D1). O cadastro IBGE da UF é do M12.
+  "unid_fed": {
+    version: "unid_fed@1",
+    payloadFields: ["uf_uf", "uf_cod_ibge", "uf_aliqinterna"],
+    attachmentFields: [],
+    redactedFields: [],
     structureFields: [],
     structureOnly: false,
   },
