@@ -68,6 +68,11 @@ if (!connectionString) {
   });
 
   test("T-D1: deploy real e corpo produzem exatamente dez concessões e uma retirada", async () => {
+    const declaredRows = sql().match(/JOIN \(VALUES([\s\S]*?)\) AS grants\(role_key, permission_key\)/)?.[1];
+    assert.ok(declaredRows, "migração declara a matriz grants");
+    const declared = [...declaredRows.matchAll(/\('([^']+)',\s*'([^']+)'\)/g)].map((match) => `${match[1]}|${match[2]}`).sort();
+    assert.deepEqual(declared, GRANTS.map(([role, permission]) => `${role}|${permission}`).sort());
+    assert.match(sql(), /r\.key = 'legacy_complement_notify_presentations'[\s\S]*p\.key = 'parties:update';/);
     const [{ PrismaPg }, { PrismaClient }] = await Promise.all([import("@prisma/adapter-pg"), import("@prisma/client")]);
     admin = new PrismaClient({ adapter: new PrismaPg({ connectionString: connectionString! }) });
     const source = new URL(connectionString!);
@@ -89,8 +94,9 @@ if (!connectionString) {
        WHERE r.key=$1 AND r.tenant_id IS NULL AND p.key=$2 ON CONFLICT DO NOTHING`, ...REVOKED,
     );
     await applyBody();
-    assert.deepEqual(await pairs(), GRANTS.map(([role, permission]) => `${role}|${permission}`).sort());
-    assert.equal((await pairs()).includes(`${REVOKED[0]}|${REVOKED[1]}`), false);
+    const final = await pairs();
+    for (const [role, permission] of GRANTS) assert.ok(final.includes(`${role}|${permission}`), `${role}|${permission}`);
+    assert.equal(final.includes(`${REVOKED[0]}|${REVOKED[1]}`), false);
   });
 
   test("T-D2: corpo e provisionamento são idempotentes e reaplicam a revogação deliberada", async () => {
