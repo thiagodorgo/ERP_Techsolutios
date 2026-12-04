@@ -320,6 +320,18 @@ export class PrismaNotificationRepository implements NotificationRepository {
     return counts;
   }
 
+  async preferredChannel(tenantId: string): Promise<NotificationChannel | undefined> {
+    const rows = await this.client.$queryRaw<Array<{ channel: string; total: number }>>`
+      SELECT channel, count(*)::int AS total
+      FROM process_notifications
+      WHERE tenant_id = ${tenantId}::uuid AND status = 'ISSUED' AND channel IS NOT NULL
+      GROUP BY channel
+      ORDER BY total DESC, channel ASC
+      LIMIT 1
+    `;
+    return rows[0]?.channel as NotificationChannel | undefined;
+  }
+
   // SELECT ... FOR UPDATE do processo — serializa appends concorrentes no MESMO processo (anti-corrida da cadeia).
   private async lockProcess(tenantId: string, processId: string): Promise<LockedProcessRow | undefined> {
     const rows = await this.client.$queryRaw<LockedProcessRow[]>`
@@ -455,6 +467,10 @@ export class RlsPrismaNotificationRepository implements NotificationRepository {
 
   countTrailByStatus(tenantId: string, filter: Pick<TrailQuery, "kind" | "plate">): Promise<TrailCounts> {
     return withTenantRls(this.prismaClient, tenantId, (tx) => new PrismaNotificationRepository(tx).countTrailByStatus(tenantId, filter));
+  }
+
+  preferredChannel(tenantId: string): Promise<NotificationChannel | undefined> {
+    return withTenantRls(this.prismaClient, tenantId, (tx) => new PrismaNotificationRepository(tx).preferredChannel(tenantId));
   }
 }
 

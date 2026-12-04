@@ -106,6 +106,17 @@ export const tenantNavigation: NavigationItem[] = [
     status: "implemented",
   },
   {
+    id: "tenant-registry-parties",
+    label: "Pessoas",
+    path: "/cadastros/pessoas",
+    scope: "registry",
+    mode: "operation",
+    requiredPermissions: ["parties:read"],
+    allowedRoles: REGISTRY_READ_ROLES,
+    icon: "CircleUserRound",
+    status: "implemented",
+  },
+  {
     id: "tenant-registry-customers",
     label: "Clientes",
     path: "/cadastros/clientes",

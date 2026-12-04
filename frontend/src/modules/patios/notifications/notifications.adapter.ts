@@ -106,6 +106,8 @@ export function adaptToNotifyResponse(response: unknown): ToNotifyResult {
       notificationId: text(raw.notificationId),
       notificationStatus: status,
       notificationStatusLabel: status ? (text(raw.notificationStatusLabel) ?? STATUS_LABELS[status]) : null,
+      notificationReason: text(raw.notificationReason),
+      notificationChannel: oneOf(raw.notificationChannel, CHANNELS),
     });
   }
   return {
@@ -113,7 +115,48 @@ export function adaptToNotifyResponse(response: unknown): ToNotifyResult {
     total: num(record?.total),
     page: num(record?.page) || 1,
     pageSize: num(record?.pageSize) || 25,
-    counts: { overdue: num(counts?.overdue), dueSoon: num(counts?.dueSoon), all: num(counts?.all) },
+    counts: {
+      overdue: num(counts?.overdue),
+      dueSoon: num(counts?.dueSoon),
+      due8To14: num(counts?.due8To14),
+      due15To21: num(counts?.due15To21),
+      dueAfter21: num(counts?.dueAfter21),
+      all: num(counts?.all),
+    },
+    lastAutomaticRefreshAt: text(record?.lastAutomaticRefreshAt),
+    nextAutomaticRefreshAt: text(record?.nextAutomaticRefreshAt),
+    preferredChannel: oneOf(record?.preferredChannel, CHANNELS),
+  };
+}
+
+export type ReturnedLetterPresentation = {
+  readonly plate: string;
+  readonly reason: string;
+  readonly guidance: string;
+};
+
+function normalizedReason(reason: string): string {
+  return reason.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
+}
+
+// Conservador: falha postal + fundamento afirmativo. Nem FAILED sozinho, nem POSTAL sozinho, nem uma negação
+// ("carta não devolvida") viram carta devolvida.
+export function returnedLetterPresentation(item: ToNotifyItem | TrailItem): ReturnedLetterPresentation | null {
+  const trail = "vehicle" in item;
+  const status = trail ? item.status : item.notificationStatus;
+  const channel = trail ? item.channel : item.notificationChannel;
+  const reason = trail ? item.reason : item.notificationReason;
+  if (status !== "FAILED" || channel !== "POSTAL" || !reason) return null;
+  const normalized = normalizedReason(reason);
+  if (/\b(?:nao|sem)\s+(?:foi\s+)?(?:devolvid|retornad)/.test(normalized)) return null;
+  const returned = /\b(?:carta|correspondencia)\b.{0,80}\b(?:devolvid|retornad)/.test(normalized)
+    || /\b(?:devolucao|retorno)\b.{0,80}\b(?:carta|correspondencia)\b/.test(normalized);
+  if (!returned) return null;
+  const plate = trail ? item.vehicle.plate : item.plate;
+  return {
+    plate: plate ?? "veículo sem placa",
+    reason,
+    guidance: "Próximo passo sugerido: preparar edital complementar.",
   };
 }
 
@@ -211,9 +254,20 @@ export function issueTimestamp(issuedOn: string, now: Date = new Date()): string
 export function dueLabel(item: Pick<ToNotifyItem, "overdue" | "daysToDue">): string {
   if (item.overdue) {
     const days = Math.abs(item.daysToDue);
-    return days === 0 ? "Vence hoje" : days === 1 ? "Vencida há 1 dia" : `Vencida há ${days} dias`;
+    return days === 0 ? "Venceu hoje" : days === 1 ? "Vencida há 1 dia" : `Vencida há ${days} dias`;
   }
   return item.daysToDue === 1 ? "Vence em 1 dia" : `Vence em ${item.daysToDue} dias`;
+}
+
+export function queueSituationLabel(item: Pick<ToNotifyItem, "notificationStatusLabel" | "overdue">): string {
+  return item.notificationStatusLabel ?? (item.overdue ? "Prazo vencido · entra para registro em até 1 hora" : "Prazo ainda não venceu");
+}
+
+export function queueAvailabilityMessage(item: Pick<ToNotifyItem, "notificationId" | "overdue">): string | null {
+  if (item.notificationId) return null;
+  return item.overdue
+    ? "O prazo venceu. A notificação entra para registro na próxima atualização automática da fila, em até 1 hora."
+    : "A notificação fica disponível automaticamente quando o prazo vencer. Se o envio já aconteceu, registre agora.";
 }
 
 export function vehicleLabel(vehicle: QueueVehicle): string {
@@ -235,12 +289,15 @@ export function responseLabel(document: Pick<ReceivedDocument, "responseState" |
 }
 
 // ── blocos clicáveis → consulta do servidor ─────────────────────────────────────────────────────────────────
-export const QUEUE_TARGETS: readonly NotificationsTarget[] = ["vencidas", "vencem-7-dias", "a-notificar"];
+export const QUEUE_TARGETS: readonly NotificationsTarget[] = ["vencidas", "vencem-7-dias", "vencem-8-14", "vencem-15-21", "vencem-depois-21", "a-notificar"];
 export const TRAIL_TARGETS: readonly NotificationsTarget[] = ["registradas", "devidas", "emitidas", "dispensadas", "falharam"];
 
 export const TARGET_LABELS: Record<NotificationsTarget, string> = {
   vencidas: "Prazo vencido",
   "vencem-7-dias": "Vencem em 7 dias",
+  "vencem-8-14": "Vencem em 8 a 14 dias",
+  "vencem-15-21": "Vencem em 15 a 21 dias",
+  "vencem-depois-21": "Vencem em mais de 21 dias",
   "a-notificar": "A notificar",
   registradas: "Registradas",
   devidas: "Devidas",
@@ -268,6 +325,9 @@ export function toNotifyQuery(target: NotificationsTarget | null, plate: string,
   const params = new URLSearchParams({ page: String(page), pageSize: String(pageSize) });
   if (target === "vencidas") params.set("window", "overdue");
   if (target === "vencem-7-dias") params.set("window", "due_soon");
+  if (target === "vencem-8-14") params.set("window", "due_8_14");
+  if (target === "vencem-15-21") params.set("window", "due_15_21");
+  if (target === "vencem-depois-21") params.set("window", "due_after_21");
   if (plate.trim()) params.set("plate", plate.trim());
   return params.toString();
 }

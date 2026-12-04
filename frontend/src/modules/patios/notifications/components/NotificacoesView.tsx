@@ -10,6 +10,7 @@ import {
   dueLabel,
   formatInstantDate,
   isQueueTarget,
+  returnedLetterPresentation,
   STATUS_TONES,
   TARGET_LABELS,
   vehicleLabel,
@@ -39,6 +40,7 @@ export type NotificacoesViewModel = {
   readonly onPageSize: (size: number) => void;
   readonly onToggle: (key: string) => void;
   readonly onRetry: () => void;
+  readonly onOpenNextStep: (key: string) => void;
   readonly renderQueueDetail: (item: ToNotifyItem) => ReactNode;
   readonly renderTrailDetail: (item: TrailItem) => ReactNode;
 };
@@ -57,11 +59,42 @@ function QueueSituation({ item }: { readonly item: ToNotifyItem }) {
   return <StatusPill sm label="A vencer" bg="#EFF6FF" fg="#1D4ED8" />;
 }
 
+function ShortDue({ item }: { readonly item: ToNotifyItem }) {
+  const tone = item.daysToDue <= 0 ? "nt-due--late" : item.daysToDue <= 7 ? "nt-due--soon" : "nt-due--later";
+  const amount = Math.abs(item.daysToDue);
+  const relative = item.daysToDue === 0 ? "venceu hoje" : item.daysToDue < 0 ? `há ${amount} ${amount === 1 ? "dia" : "dias"}` : `em ${amount} ${amount === 1 ? "dia" : "dias"}`;
+  return <span className="nt-due"><span>{formatInstantDate(item.dueAt)}</span> · <strong className={tone}>{relative}</strong></span>;
+}
+
+export function NotificationAnomalyNotice({ item }: { readonly item: ToNotifyItem | TrailItem }) {
+  const returned = returnedLetterPresentation(item);
+  if (!returned) return null;
+  return (
+    <aside className="nt-anomaly" role="status">
+      <strong>Carta devolvida · {returned.plate}</strong>
+      <span>{returned.reason}</span>
+      <span>{returned.guidance}</span>
+    </aside>
+  );
+}
+
 export function NotificacoesView(model: NotificacoesViewModel) {
   const onQueue = isQueueTarget(model.target);
   const loadingFirst = model.status === "loading";
 
   const press = (target: NotificationsTarget) => model.onTarget(model.target === target ? null : target);
+  const chart = [
+    ["vencidas", "Vencidos", model.queue.counts.overdue],
+    ["vencem-7-dias", "Até 7 dias", model.queue.counts.dueSoon],
+    ["vencem-8-14", "8 a 14 dias", model.queue.counts.due8To14],
+    ["vencem-15-21", "15 a 21 dias", model.queue.counts.due15To21],
+    ["vencem-depois-21", "Mais de 21 dias", model.queue.counts.dueAfter21],
+  ] as const;
+  const chartMax = Math.max(1, ...chart.map((entry) => entry[2]));
+  const returnedLetters = model.queue.items.filter((item) => returnedLetterPresentation(item) !== null);
+  const returnedNextStep = returnedLetters[0];
+  const nextStep = returnedNextStep ?? model.queue.items.find((item) => item.notificationStatus === "DUE" && item.overdue);
+  const delayed = model.queue.items.filter((item) => item.daysToDue < -3);
   const kpis = (
     <div className="pat-kpi-row pat-kpi-row--6" aria-busy={loadingFirst ? true : undefined}>
       <KpiStatCard
@@ -139,7 +172,7 @@ export function NotificacoesView(model: NotificacoesViewModel) {
     { key: "veiculo", header: "VEÍCULO", render: (item) => vehicleLabel(item) },
     { key: "tipo", header: "NOTIFICAÇÃO", width: "26%", render: (item) => item.kindLabel },
     { key: "entrada", header: "ENTRADA", width: 104, tabular: true, render: (item) => formatInstantDate(item.enteredAt) },
-    { key: "prazo", header: "PRAZO", width: 150, tabular: true, render: (item) => `${formatInstantDate(item.dueAt)} · ${dueLabel(item)}` },
+    { key: "prazo", header: "PRAZO", width: 150, tabular: true, render: (item) => <ShortDue item={item} /> },
     { key: "situacao", header: "SITUAÇÃO", width: 104, render: (item) => <QueueSituation item={item} /> },
   ];
   const trailColumns: readonly DenseColumn<TrailItem>[] = [
@@ -198,7 +231,7 @@ export function NotificacoesView(model: NotificacoesViewModel) {
         onRowClick={(item) => model.onToggle(queueRowKey(item))}
         expandedKey={model.openKey}
         renderDetail={model.renderQueueDetail}
-        cellTitle={(item, key) => (key === "veiculo" ? vehicleLabel(item) : key === "tipo" ? item.kindLabel : undefined)}
+        cellTitle={(item, key) => (key === "veiculo" ? vehicleLabel(item) : key === "tipo" ? item.kindLabel : key === "prazo" ? `${formatInstantDate(item.dueAt)} · ${dueLabel(item)}` : undefined)}
       />
     );
   } else {
@@ -212,7 +245,7 @@ export function NotificacoesView(model: NotificacoesViewModel) {
         onRowClick={(item) => model.onToggle(item.id)}
         expandedKey={model.openKey}
         renderDetail={model.renderTrailDetail}
-        cellTitle={(item, key) => (key === "veiculo" ? vehicleLabel(item.vehicle) : key === "tipo" ? item.kindLabel : undefined)}
+        cellTitle={(item, key) => (key === "veiculo" ? vehicleLabel(item.vehicle) : key === "tipo" ? item.kindLabel : key === "prazo" ? formatInstantDate(item.dueAt) : undefined)}
       />
     );
   }
@@ -229,6 +262,18 @@ export function NotificacoesView(model: NotificacoesViewModel) {
         </div>
       ) : null}
       {model.status === "forbidden" ? null : kpis}
+      {model.status === "forbidden" ? null : (
+        <section className="nt-weeks" aria-labelledby="nt-weeks-title">
+          <div className="nt-weeks__head"><h2 id="nt-weeks-title">Prazos nas próximas semanas</h2><span>clique numa barra para filtrar a lista</span></div>
+          <div className="nt-weeks__bars">
+            {chart.map(([target, label, value]) => (
+              <button key={target} type="button" aria-pressed={model.target === target} onClick={() => press(target)}>
+                <span>{label}</span><i><b style={{ width: `${Math.max(2, Math.round((value / chartMax) * 100))}%` }} /></i><strong>{value}</strong>
+              </button>
+            ))}
+          </div>
+        </section>
+      )}
       <div className="pat-table">
         <div className="pat-table__topbar">
           <div className="pat-os-tabs" role="tablist" aria-label="Listas de notificação">
@@ -254,9 +299,19 @@ export function NotificacoesView(model: NotificacoesViewModel) {
           </div>
           <span className="pat-table__count">{total === 0 ? "0 itens" : `${first}–${last} de ${total}`}</span>
         </div>
-        <div style={{ padding: "10px 18px 0", maxWidth: 360 }}>
-          <SearchBar value={model.plate} onChange={model.onPlate} placeholder="Buscar pela placa" />
+        <div className="nt-toolbar">
+          <div className="nt-search"><SearchBar value={model.plate} onChange={model.onPlate} placeholder="Buscar pela placa" /></div>
+          {onQueue && model.queue.lastAutomaticRefreshAt && model.queue.nextAutomaticRefreshAt ? (
+            <span className="nt-refresh">Fila atualizada sozinha às {timeFormatter.format(new Date(model.queue.lastAutomaticRefreshAt))} · a próxima até {timeFormatter.format(new Date(model.queue.nextAutomaticRefreshAt))}</span>
+          ) : null}
         </div>
+        {onQueue ? <p className="nt-memory">Seus filtros e a aba ficam guardados: ao voltar, a tela abre como você deixou.</p> : null}
+        {onQueue && nextStep ? (
+          <div className="nt-next" role="status"><span><strong>Próximo passo:</strong> {returnedNextStep ? `preparar edital complementar para ${nextStep.plate ?? "veículo sem placa"} após carta devolvida.` : `registrar a notificação de ${nextStep.plate ?? "veículo sem placa"}, ${dueLabel(nextStep).toLowerCase()}.`}</span><button type="button" className="pat-btn pat-btn--primary" onClick={() => model.onOpenNextStep(queueRowKey(nextStep))}>Abrir</button></div>
+        ) : null}
+        {onQueue && (returnedLetters.length > 0 || model.trail.counts.FAILED > 0 || delayed.length > 0) ? (
+          <div className="nt-outliers"><strong>Fora do normal</strong>{returnedLetters.map((item) => <button type="button" className="nt-outlier-chip" key={`returned:${queueRowKey(item)}`} onClick={() => model.onOpenNextStep(queueRowKey(item))}>Carta devolvida · {item.plate ?? "veículo sem placa"} · edital complementar</button>)}{model.trail.counts.FAILED > 0 && returnedLetters.length === 0 ? <span>{model.trail.counts.FAILED} notificação com falha</span> : null}{delayed.map((item) => <button type="button" className="nt-outlier-chip" key={`delayed:${queueRowKey(item)}`} onClick={() => model.onOpenNextStep(queueRowKey(item))}>{item.plate ?? "veículo sem placa"} · {dueLabel(item).toLowerCase()}</button>)}</div>
+        ) : null}
         {model.target && model.target !== "a-notificar" && model.target !== "registradas" ? (
           <div className="pat-filtro-chip-bar">
             <span className="pat-filtro-chip">
