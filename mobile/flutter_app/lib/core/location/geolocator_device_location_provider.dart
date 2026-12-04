@@ -8,19 +8,24 @@ import 'location_consent_store.dart';
 
 abstract class GeolocatorLocationPort {
   Future<bool> isLocationServiceEnabled();
-  Stream<geo.ServiceStatus> serviceStatusStream() => const Stream.empty();
   Future<geo.LocationPermission> checkPermission();
   Future<geo.LocationPermission> requestPermission();
-  Future<geo.LocationAccuracyStatus> locationAccuracy() async =>
-      geo.LocationAccuracyStatus.precise;
   Future<geo.Position> getCurrentPosition({
     geo.LocationSettings? locationSettings,
   });
   Future<bool> openAppSettings();
-  Future<bool> openLocationSettings() => openAppSettings();
 }
 
-class NativeGeolocatorLocationPort implements GeolocatorLocationPort {
+/// Capacidades adicionais usadas pelo portão. Separadas da porta histórica
+/// para não quebrar implementações de captura que usam `implements`.
+abstract interface class LocationGateGeolocatorPort {
+  Stream<geo.ServiceStatus> serviceStatusStream();
+  Future<geo.LocationAccuracyStatus> locationAccuracy();
+  Future<bool> openLocationSettings();
+}
+
+class NativeGeolocatorLocationPort
+    implements GeolocatorLocationPort, LocationGateGeolocatorPort {
   const NativeGeolocatorLocationPort();
 
   @override

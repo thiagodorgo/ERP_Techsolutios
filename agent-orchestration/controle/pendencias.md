@@ -18729,3 +18729,33 @@ Origem de todas: o diário do orquestrador fora do repositório (`REGISTRO-PENDE
 - **origem:** CI da `main` no head `df35b5cc9`, run `46208181403`, tentativa 1; comparação com o CI do #646, run `46224180562`.
 - **fato:** o teste `EN3b: corrida do G14 — dono liga outro provedor sem commitar, enable espera e vira 409`, em `tests/ass-08c3-provider-routes-db.test.ts`, falhou na primeira tentativa do job `backend-postgres` da `main` (`# tests 1535`, `# pass 1534`, `# fail 1`, `# skipped 0`) e passou quando o job foi executado novamente. No CI do #646 passou nos dois jobs de backend.
 - **critério de encerramento:** a trilha de testes reproduz e elimina a intermitência sem afrouxar a asserção; o mesmo teste passa em rodadas repetidas de `backend` e `backend-postgres`, preservando a propriedade da corrida.
+
+## P-WEB-PROFISSIONAIS-ROTULO-ACEITE (2026-12-04) — tela web mantém o rótulo antigo — BAIXA
+
+- **status:** ABERTA · **gravidade:** BAIXA · **dono:** `B-SAN3-17-W` · **bloqueia:** não.
+- **fato:** a tela web de Profissionais ainda usa “consentimento”; `frontend/**` é proibido no B-LOC-GATE-APP.
+- **critério de encerramento:** a UI web usa “aviso”/“aceite”, sem alterar os contratos técnicos.
+
+## P-LOC-NOMES-TECNICOS-CONSENT (2026-12-04) — rota e coluna preservam nome técnico antigo — BAIXA
+
+- **status:** ABERTA · **gravidade:** BAIXA · **dono:** bloco de compatibilidade de contrato · **bloqueia:** não.
+- **fato:** nomes técnicos versionados ainda contêm `consent`; renomeá-los quebraria contrato e está fora do bloco.
+- **critério de encerramento:** decidir compatibilidade e migração sem quebrar clientes existentes.
+
+## P-LOC-GATE-APP-AUTORIDADE (2026-12-04) — autoridade precisa aplicar a condição operacional — ALTA
+
+- **status:** ABERTA · **gravidade:** ALTA de permissão · **dono:** `M09-02` · **bloqueia:** ativação ampla, não este PR.
+- **fato:** este bloco fecha o app de guincho; o app da autoridade está fora do escopo.
+- **critério de encerramento:** a autoridade aplica e testa a política aprovada sem ampliar papéis.
+
+## P-LOC-CONTRATO-DO-PRESTADOR (2026-12-04) — formalizar a condição no vínculo de trabalho — MÉDIA
+
+- **status:** ABERTA · **gravidade:** MÉDIA · **dono:** produto/jurídico P8 · **bloqueia:** ativação ampla, não este PR.
+- **fato:** o app informa a condição de uso, mas a formalização externa não pertence ao código deste bloco.
+- **critério de encerramento:** produto e jurídico registram a base e o texto operacional aprovado.
+
+## P-LOC-TRILHA-ACEITE-MELHOR-ESFORCO (2026-12-04) — aviso novo de perfil já ligado fica provado só no audit log — MÉDIA
+
+- **status:** ABERTA · **gravidade:** MÉDIA · **dono:** bloco backend do B-SAN3-17 · **bloqueia:** não.
+- **fato:** a auditoria é melhor esforço e reafirmar aceite num perfil já ligado mantém o carimbo anterior; a versão nova fica apenas em `audit_logs`.
+- **critério de encerramento:** o backend grava de forma durável a versão vigente também para perfil previamente ligado, com falha explícita e teste PostgreSQL.

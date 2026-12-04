@@ -42,7 +42,7 @@ class _LocationGateScreenState extends ConsumerState<LocationGateScreen> {
     if (gate.isNeutral) return const _NeutralLocationGate();
 
     final queueCount =
-        ref.watch(_locationGateQueueCountProvider).valueOrNull ?? 0;
+        ref.watch(_locationGateQueueCountProvider).asData?.value ?? 0;
     return Scaffold(
       backgroundColor: ErpMobileTheme.pageBg,
       appBar: AppBar(title: const Text('Localização')),

@@ -283,10 +283,6 @@ class LocationConsentRecord {
 /// plugin); aceitar e revogar gravam também a decisão pendente, que o
 /// `LocationConsentSync` leva à organização antes de qualquer posição (P4).
 abstract class LocationConsentStore {
-  /// Pulso emitido depois de cada gravação. Stores antigos/falsos que não
-  /// precisam avisar o portão herdam o listenable silencioso.
-  Listenable get changes => _silentLocationConsentChanges;
-
   Future<bool> hasAcceptedManualCapture();
   Future<void> acceptManualCapture();
   Future<void> clearManualCapture();
@@ -329,10 +325,17 @@ abstract class LocationConsentStore {
   });
 }
 
-final ChangeNotifier _silentLocationConsentChanges = ChangeNotifier();
+abstract interface class LocationConsentChangeSource {
+  Listenable get changes;
+}
+
+class _LocationConsentChanges extends ChangeNotifier {
+  void pulse() => notifyListeners();
+}
 
 /// A lógica do registro por pessoa, sobre um armazenamento de chave e valor.
-abstract class _OwnerScopedConsentStore implements LocationConsentStore {
+abstract class _OwnerScopedConsentStore
+    implements LocationConsentStore, LocationConsentChangeSource {
   _OwnerScopedConsentStore({
     required LocationConsentOwnerResolver ownerResolver,
     DateTime Function()? clock,
@@ -344,7 +347,7 @@ abstract class _OwnerScopedConsentStore implements LocationConsentStore {
   final LocationConsentOwnerResolver _ownerResolver;
   final DateTime Function() _clock;
   final String Function() _idFactory;
-  final ChangeNotifier _changes = ChangeNotifier();
+  final _LocationConsentChanges _changes = _LocationConsentChanges();
 
   @override
   Listenable get changes => _changes;
@@ -378,7 +381,7 @@ abstract class _OwnerScopedConsentStore implements LocationConsentStore {
     LocationConsentRecord record,
   ) async {
     await _writeRaw(_keyFor(owner), jsonEncode(record.toJson()));
-    _changes.notifyListeners();
+    _changes.pulse();
   }
 
   /// A nova decisão nunca é anterior ao `profile_updated_at` que a organização

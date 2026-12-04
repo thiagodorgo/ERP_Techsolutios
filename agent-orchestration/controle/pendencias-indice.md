@@ -27,15 +27,15 @@
 
 | | qtde |
 |---|---:|
-| Cabecalhos `## P-` | **1512** |
-| IDs distintos | 1497 |
-| **ABERTAS** | **1167** |
+| Cabecalhos `## P-` | **1517** |
+| IDs distintos | 1502 |
+| **ABERTAS** | **1172** |
 | — das quais **diferidas** (balde C) | 61 |
-| — das quais **ativas nesta rodada** | **1106** |
+| — das quais **ativas nesta rodada** | **1111** |
 | **CONTRADITORIAS** (exigem decisao) | **0** |
 | FECHADAS | 341 |
 
-> O placar conta **cabecalhos**, nao pendencias distintas: **1512 cabecalhos para 1497 IDs**, porque
+> O placar conta **cabecalhos**, nao pendencias distintas: **1517 cabecalhos para 1502 IDs**, porque
 > **10 IDs aparecem mais de uma vez** (emendas apensadas, §A2). Quem citar "N pendencias abertas"
 > deve dizer qual das duas reguas esta usando.
 
@@ -70,7 +70,7 @@
 | ID | linha | severidade | dono | titulo |
 |---|--:|---|---|---|
 
-## ABERTAS · balde A — material — 447
+## ABERTAS · balde A — material — 450
 
 | ID | linha | severidade | dono | titulo |
 |---|--:|---|---|---|
@@ -521,8 +521,11 @@
 | `P-PLAT-ORG-PERFIL-PUT-SEM-GUARDA-NO-SERVIDOR` | 18615 | ALTA | sim | P-PLAT-ORG-PERFIL-PUT-SEM-GUARDA-NO-SERVIDOR (2026-11-28) — o PUT dos dados da empresa g |
 | `P-PLAT-TENANTS-CREATE-PASSOS-SEM-CHAVE` | 18698 | ALTA | sim | P-PLAT-TENANTS-CREATE-PASSOS-SEM-CHAVE (2026-11-28) — o POST de organizações executa pas |
 | `P-PLAT-ORG-MODULOS-ERRO-SEM-RETRY` | 18705 | MÉDIA | sim | P-PLAT-ORG-MODULOS-ERRO-SEM-RETRY (2026-11-28) — 403 aparece como módulos não encontrado |
+| `P-LOC-GATE-APP-AUTORIDADE` | 18744 | ALTA | sim | P-LOC-GATE-APP-AUTORIDADE (2026-12-04) — autoridade precisa aplicar a condição operacion |
+| `P-LOC-CONTRATO-DO-PRESTADOR` | 18750 | MÉDIA | sim | P-LOC-CONTRATO-DO-PRESTADOR (2026-12-04) — formalizar a condição no vínculo de trabalho  |
+| `P-LOC-TRILHA-ACEITE-MELHOR-ESFORCO` | 18756 | MÉDIA | sim | P-LOC-TRILHA-ACEITE-MELHOR-ESFORCO (2026-12-04) — aviso novo de perfil já ligado fica pr |
 
-## ABERTAS · balde B — processo/registro — 659
+## ABERTAS · balde B — processo/registro — 661
 
 | ID | linha | severidade | dono | titulo |
 |---|--:|---|---|---|
@@ -1185,6 +1188,8 @@
 | `P-PLAT-OVERVIEW-TOCOUNT-NAO-NUMERO` | 18712 | BAIXA | sim | P-PLAT-OVERVIEW-TOCOUNT-NAO-NUMERO (2026-11-28) — o adaptador da visão geral transforma  |
 | `P-PLAT-ALVOS-TOQUE-MENORES-44` | 18719 | BAIXA | sim | P-PLAT-ALVOS-TOQUE-MENORES-44 (2026-11-28) — botões e campos da biblioteca ficam abaixo  |
 | `P-TESTE-EN3B-CORRIDA-INTERMITENTE` | 18726 | BAIXA | sim | P-TESTE-EN3B-CORRIDA-INTERMITENTE (2026-11-28) — a corrida EN3b falhou uma vez na main e |
+| `P-WEB-PROFISSIONAIS-ROTULO-ACEITE` | 18732 | BAIXA | sim | P-WEB-PROFISSIONAIS-ROTULO-ACEITE (2026-12-04) — tela web mantém o rótulo antigo — BAIXA |
+| `P-LOC-NOMES-TECNICOS-CONSENT` | 18738 | BAIXA | sim | P-LOC-NOMES-TECNICOS-CONSENT (2026-12-04) — rota e coluna preservam nome técnico antigo  |
 
 ## ABERTAS · balde C — DIFERIDO-LEVE (lista nominal, vetavel) — 61
 

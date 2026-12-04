@@ -489,9 +489,7 @@ class _ConsentActionsView extends StatelessWidget {
 }
 
 class _ButtonSpinner extends StatelessWidget {
-  const _ButtonSpinner({this.onPrimary = false});
-
-  final bool onPrimary;
+  const _ButtonSpinner();
 
   @override
   Widget build(BuildContext context) => SizedBox(
@@ -499,7 +497,7 @@ class _ButtonSpinner extends StatelessWidget {
     height: 18,
     child: CircularProgressIndicator(
       strokeWidth: 2,
-      color: onPrimary ? Colors.white : null,
+      color: null,
       semanticsLabel: 'Registrando',
     ),
   );

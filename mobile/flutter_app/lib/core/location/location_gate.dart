@@ -23,6 +23,44 @@ enum LocationGateStatus {
   erro,
 }
 
+/// Regra pura do portão. Valores ainda não lidos são `null`; eles só podem
+/// aparecer depois de uma condição anterior já ter fechado o acesso.
+LocationGateStatus evaluateLocationGate({
+  required LocationConsentStatus consent,
+  required geo.LocationPermission permission,
+  required geo.LocationAccuracyStatus? accuracy,
+  required bool? serviceEnabled,
+  bool accessForbidden = false,
+}) {
+  if (accessForbidden) return LocationGateStatus.acessoNaoPermitido;
+  if (!consent.granted ||
+      consent.textVersion != locationConsentTextVersion ||
+      consent.needsReconfirm) {
+    return LocationGateStatus.avisoPendente;
+  }
+  if (permission == geo.LocationPermission.denied) {
+    return LocationGateStatus.permissaoPendente;
+  }
+  if (permission == geo.LocationPermission.deniedForever) {
+    return LocationGateStatus.permissaoNegadaParaSempre;
+  }
+  if (permission != geo.LocationPermission.whileInUse &&
+      permission != geo.LocationPermission.always) {
+    return LocationGateStatus.erro;
+  }
+  if (accuracy == geo.LocationAccuracyStatus.reduced) {
+    return LocationGateStatus.localizacaoExataPendente;
+  }
+  if (accuracy != geo.LocationAccuracyStatus.precise) {
+    return LocationGateStatus.erro;
+  }
+  if (serviceEnabled == false) {
+    return LocationGateStatus.localizacaoDesligada;
+  }
+  if (serviceEnabled != true) return LocationGateStatus.erro;
+  return LocationGateStatus.aberto;
+}
+
 @immutable
 class LocationGateState {
   const LocationGateState({
@@ -50,7 +88,7 @@ final locationGateProvider =
     );
 
 class LocationGateNotifier extends Notifier<LocationGateState> {
-  LocationConsentStore? _listenedStore;
+  LocationConsentChangeSource? _listenedStore;
   GeolocatorLocationPort? _listenedPort;
   StreamSubscription<geo.ServiceStatus>? _serviceSubscription;
   bool _disposeRegistered = false;
@@ -113,15 +151,19 @@ class LocationGateNotifier extends Notifier<LocationGateState> {
     LocationConsentStore store,
     GeolocatorLocationPort port,
   ) {
-    if (!identical(_listenedStore, store)) {
+    final changeSource = store is LocationConsentChangeSource ? store : null;
+    if (!identical(_listenedStore, changeSource)) {
       _listenedStore?.changes.removeListener(_onConsentChanged);
-      _listenedStore = store;
-      store.changes.addListener(_onConsentChanged);
+      _listenedStore = changeSource;
+      changeSource?.changes.addListener(_onConsentChanged);
     }
     if (!identical(_listenedPort, port)) {
       _listenedPort = port;
       unawaited(_serviceSubscription?.cancel());
-      _serviceSubscription = port.serviceStatusStream().listen(
+      final statuses = port is LocationGateGeolocatorPort
+          ? port.serviceStatusStream()
+          : const Stream<geo.ServiceStatus>.empty();
+      _serviceSubscription = statuses.listen(
         (_) => unawaited(recheck()),
         onError: (_) => _setError(),
       );
@@ -233,7 +275,9 @@ class LocationGateNotifier extends Notifier<LocationGateState> {
         return;
       }
 
-      final accuracy = await port.locationAccuracy();
+      final accuracy = port is LocationGateGeolocatorPort
+          ? await port.locationAccuracy()
+          : geo.LocationAccuracyStatus.precise;
       if (accuracy == geo.LocationAccuracyStatus.reduced) {
         _publish(
           generation,
@@ -315,6 +359,11 @@ class LocationGateNotifier extends Notifier<LocationGateState> {
   }
 
   Future<void> openLocationSettings() async {
-    await ref.read(geolocatorLocationPortProvider).openLocationSettings();
+    final port = ref.read(geolocatorLocationPortProvider);
+    if (port is LocationGateGeolocatorPort) {
+      await port.openLocationSettings();
+    } else {
+      await port.openAppSettings();
+    }
   }
 }

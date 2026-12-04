@@ -104,6 +104,8 @@ GET  /api/v1/field-locations/history
 
 Consentimento de localização (B-SAN3-17, contrato `mobile_location_consent@2026-11.b-san3-17`, itens 18 e 52):
 
+- no app de guincho, para quem tem `field_location:send`, o aviso vigente, a permissão durante o uso, a localização exata e a localização do aparelho ligada são condição para abrir qualquer rota protegida; sem a permissão, o portão não se aplica;
+
 - a posição do app só é gravada para quem tem cadastro de Profissional com o consentimento registrado: sem cadastro (ou com id que não é UUID), `422 operator_profile_required`; sem consentimento, `422 tracking_consent_required`; a validação (`400`) vem antes; na recusa nada é gravado nem publicado;
 - a rota móvel grava sempre a origem `mobile` e recusa `source` do cliente com `400 invalid_source`;
 - o técnico registra e revoga o PRÓPRIO consentimento: `POST /mobile/location-consent` (`field_location:send`) e `POST /mobile/location-consent/revoke` (só o ator com papel; núcleo no gate de módulo). Corpo `{decided_at, client_action_id, text_version}`; `200 {granted, granted_at, client_action_id, status, profile_updated_at}`. A organização e o usuário vêm sempre do ator;
@@ -179,4 +181,4 @@ Matriz aplicada:
 - evoluir rotas e eventos de campo para roteirizacao assistida;
 - validar piloto Android real em dispositivo fisico antes de qualquer ampliacao operacional;
 - avaliar geofencing, roteirizacao e provider externo de mapa somente se aprovados;
-- manter opt-in, captura manual e controles de privacidade antes de qualquer evolucao de coleta.
+- manter o aviso explícito, a captura somente em primeiro plano e os controles de privacidade antes de qualquer evolução de coleta.
