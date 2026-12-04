@@ -358,7 +358,7 @@ test("(vi) restituição definitiva aplica o gate COMPLETO: consumar sem aprova�
   const tenantId = await reset();
   const ctx = await makeActiveProcess(tenantId, {
     t0: new Date(Date.now() - 2 * MS_PER_DAY),
-    requirements: [{ code: "AUTHORITY_RELEASE", label: "Autorização do órgão", required: true }],
+    requirements: [{ code: "MANUAL_RELEASE_CHECK", label: "Conferência manual", required: true }],
     withSpot: true,
   });
   await seedMemoryTariff(tenantId, ctx.dailyServiceCatalogId, 40);
@@ -374,7 +374,7 @@ test("(vi) restituição definitiva aplica o gate COMPLETO: consumar sem aprova�
   const started = await release.start(who, ctx.processId, { recipient_name: "R" });
   assert.equal(started.checks.length, 1, "checklist do perfil snapshot na abertura (I9)");
   await charge.settle(who, ctx.processId, {});
-  await release.setRequirement(who, ctx.processId, { code: "AUTHORITY_RELEASE", satisfied: true });
+  await release.setRequirement(who, ctx.processId, { code: "MANUAL_RELEASE_CHECK", satisfied: true });
 
   // sem aprovação da autoridade → 409 (gate completo aplicado):
   await expectReason(release.consume(who, ctx.processId), "release_authority_missing");

@@ -5,6 +5,7 @@ import { moneyToCents } from "../charging/charge.validators.js";
 import { computeEventHash, genesisHash } from "../impound/impound.hashchain.js";
 import { appendOutboxEventTx, buildOutboxPayloadFromCustodyEvent } from "../impound/impound.outbox.repository.js";
 import type { CanonicalValue, CustodyEventType } from "../impound/impound.types.js";
+import { syncCustodyDocumentReleaseRequirements } from "./release-document-requirements.prisma.js";
 import type { ReleaseRepository } from "./release.repository.js";
 import {
   ReleaseError,
@@ -136,6 +137,13 @@ export class PrismaReleaseRepository implements ReleaseRepository {
         },
       });
     }
+    // Documento anexado ANTES da abertura conta no snapshot recém-criado. O lock do processo serializa
+    // este nascimento com upload/remoção de custody_document no repositório de anexos.
+    await syncCustodyDocumentReleaseRequirements(this.client, {
+      tenantId: input.tenantId,
+      processId: input.processId,
+      releaseId: releaseRow.id,
+    });
     // Salto A: freeze T_stop (só se ainda não congelado) + status RELEASE_IN_PROGRESS + STATUS_CHANGE na cadeia.
     await this.client.impoundProcess.update({
       where: { id: input.processId },

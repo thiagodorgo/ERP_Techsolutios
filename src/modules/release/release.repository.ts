@@ -3,6 +3,12 @@ import { randomUUID } from "node:crypto";
 import type { ImpoundRepository } from "../impound/impound.repository.js";
 import type { YardRepository } from "../yard/yard.repository.js";
 import {
+  CUSTODY_DOCUMENT_TYPES,
+} from "../attachments/attachment.types.js";
+import type { CustodyDocumentMutation } from "../attachments/attachment.repository.js";
+import type { Attachment } from "../attachments/attachment.types.js";
+import { custodyDocumentRequirementRule } from "./release-document-requirements.js";
+import {
   ReleaseError,
   type ApproveReleaseInput,
   type ConsumeReleaseInput,
@@ -61,6 +67,7 @@ export class InMemoryReleaseRepository implements ReleaseRepository {
   constructor(
     private readonly impound: ReleaseImpoundDep,
     private readonly yard: ReleaseYardDep,
+    private readonly listCustodyDocuments: (tenantId: string, processId: string) => Promise<readonly Attachment[]> = async () => [],
   ) {}
 
   async loadReleaseRequirements(tenantId: string, processId: string): Promise<readonly RequirementSnapshot[] | undefined> {
@@ -126,6 +133,15 @@ export class InMemoryReleaseRepository implements ReleaseRepository {
         satisfied: false,
         createdAt: now,
         updatedAt: now,
+      });
+    }
+    const documents = await this.listCustodyDocuments(input.tenantId, input.processId);
+    for (const documentType of CUSTODY_DOCUMENT_TYPES) {
+      await this.syncCustodyDocumentRequirementForTests({
+        tenantId: input.tenantId,
+        processId: input.processId,
+        documentType,
+        activeDocument: documents.find((document) => document.metadata.documentType === documentType),
       });
     }
     // Salto A: freeze T_stop + STATUS_CHANGE na cadeia (single-thread ⇒ atômico; a atomicidade REAL = 1 tx Postgres).
@@ -375,6 +391,35 @@ export class InMemoryReleaseRepository implements ReleaseRepository {
   // ── setters de teste ──────────────────────────────────────────────────────────────────────────────────────
   setProfileRequirementsForTests(tenantId: string, profileId: string, requirements: readonly RequirementSnapshot[]): void {
     this.profileRequirements.set(`${tenantId}:${profileId}`, requirements);
+  }
+
+  async syncCustodyDocumentRequirementForTests(mutation: CustodyDocumentMutation): Promise<void> {
+    const view = await this.getActiveReleaseView(mutation.tenantId, mutation.processId);
+    if (!view) return;
+    const rule = custodyDocumentRequirementRule(mutation.documentType);
+    if (rule.mode === "none") return;
+    const index = this.checks.findIndex(
+      (check) =>
+        check.tenantId === mutation.tenantId &&
+        check.releaseId === view.release.id &&
+        check.code === rule.requirementCode,
+    );
+    if (index < 0) return;
+    const current = this.checks[index];
+    if (rule.mode === "evidence" && current.satisfied) return;
+    const activeDocument = mutation.activeDocument;
+    this.checks[index] = {
+      ...current,
+      ...(rule.mode === "satisfies"
+        ? {
+            satisfied: activeDocument !== undefined,
+            checkedBy: activeDocument?.uploadedBy,
+            checkedAt: activeDocument?.uploadedAt,
+          }
+        : {}),
+      attachmentId: activeDocument?.id,
+      updatedAt: new Date(),
+    };
   }
 
   reset(): void {
