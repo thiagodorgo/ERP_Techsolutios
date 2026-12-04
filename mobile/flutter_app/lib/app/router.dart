@@ -46,6 +46,7 @@ const kRotasForaDoPortao = <String>{
   '/login',
   '/change-password',
   '/location-gate',
+  '/profile',
 };
 
 final appRouterProvider = Provider<GoRouter>((ref) {
