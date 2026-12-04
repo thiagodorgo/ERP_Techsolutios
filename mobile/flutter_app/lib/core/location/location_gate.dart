@@ -341,7 +341,7 @@ class LocationGateNotifier extends Notifier<LocationGateState> {
     _publish(
       generation,
       LocationGateState(
-        status: LocationGateStatus.erro,
+        status: LocationGateStatus.aberto,
         applies: true,
         consentStatus: consent,
       ),
