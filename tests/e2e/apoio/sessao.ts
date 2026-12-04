@@ -88,7 +88,7 @@ export async function entrarPelaTelaComSegundoFator(
 
   if (response.status() !== 401) return response;
 
-  const corpo = (await response.json().catch(() => null)) as { error?: { code?: string } } | null;
+  const corpo = (await response.json()) as { error?: { code?: string } };
   const codigo = corpo?.error?.code;
 
   if (codigo === "MFA_ENROLLMENT_REQUIRED") {
