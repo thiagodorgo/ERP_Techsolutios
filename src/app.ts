@@ -94,6 +94,7 @@ import { createFaqRouter } from "./modules/support/faq/index.js";
 import { createReferenceDocumentRouter } from "./modules/support/documents/index.js";
 import { createReportRouter } from "./modules/reports/index.js";
 import type { LegacyArchiveServiceResolver } from "./modules/legacy-archive/legacy-archive.controller.js";
+import type { LegacyArchivePromotionServiceResolver } from "./modules/legacy-archive/legacy-archive-promotion.controller.js";
 import { createLegacyImportIssuesRouter } from "./modules/legacy-import/index.js";
 import type { LegacyImportIssuesServiceResolver } from "./modules/legacy-import/legacy-import-issues.controller.js";
 import { createLegacyReconciliationRouter } from "./modules/legacy-import/reconciliation.routes.js";
@@ -107,6 +108,7 @@ import { healthRouter } from "./routes/health.routes.js";
 export type CreateAppOptions = {
   readonly getIdentityLinkService?: Parameters<typeof createIdentityLinkRouter>[0];
   readonly resolveLegacyArchiveService?: LegacyArchiveServiceResolver;
+  readonly resolveLegacyArchivePromotionService?: LegacyArchivePromotionServiceResolver;
   readonly resolveLegacyImportIssuesService?: LegacyImportIssuesServiceResolver;
   readonly resolveLegacyReconciliationService?: LegacyReconciliationServiceResolver;
 };
@@ -190,7 +192,7 @@ export function createApp(service: ICoreSaasService, options: CreateAppOptions =
   app.use("/api/v1", attachAuthenticatedActor(), createWorkOrderRouter(undefined, resolveUserName));
   // B-LEG-M14-03 — leitor tenant-scoped do arquivo do sistema antigo. O prefixo é NÚCLEO, mas
   // módulo+tela continuam obrigatórios no router; identidades de plataforma são recusadas no serviço.
-  app.use("/api/v1", attachAuthenticatedActor(), createLegacyArchiveRouter(options.resolveLegacyArchiveService));
+  app.use("/api/v1", attachAuthenticatedActor(), createLegacyArchiveRouter(options.resolveLegacyArchiveService, options.resolveLegacyArchivePromotionService));
   app.use("/api/v1", attachAuthenticatedActor(), createReportRouter());
   app.use("/api/v1", attachAuthenticatedActor(), createLegacyImportIssuesRouter(options.resolveLegacyImportIssuesService));
   app.use("/api/v1", attachAuthenticatedActor(), createLegacyReconciliationRouter(options.resolveLegacyReconciliationService));

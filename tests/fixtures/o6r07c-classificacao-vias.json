@@ -1563,6 +1563,10 @@
   "classe": "SEM-ALCANCE-CAMPO",
   "n": 1
  },
+ "ROTA POST /api/v1/approvals/legacy-archive-promotions": {
+  "classe": "SEM-ALCANCE-CAMPO",
+  "n": 1
+ },
  "ROTA POST /api/v1/attachments": {
   "classe": "N",
   "n": 1
@@ -2024,6 +2028,10 @@
   "n": 1
  },
  "ROTA POST /api/v1/jurisdiction-profiles": {
+  "classe": "SEM-ALCANCE-CAMPO",
+  "n": 1
+ },
+ "ROTA POST /api/v1/legacy-archive/records/:recordId/promotions": {
   "classe": "SEM-ALCANCE-CAMPO",
   "n": 1
  },

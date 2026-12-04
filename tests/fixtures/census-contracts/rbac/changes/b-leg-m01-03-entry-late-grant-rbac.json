@@ -1,0 +1,10 @@
+{
+  "schemaVersion": 1,
+  "id": "b-leg-m01-03-entry-late-grant-rbac",
+  "reason": "Une ao contrato RBAC derivado a concessão do bloco ao papel manager: corrigir a data de entrada (com motivo e trilha) e conceder autorização diária de lançamento fora do prazo, na ordem aprovada no bloco. As chaves já existem no catálogo via LEGACY_ACCESS_PERMISSION_KEYS; super_admin/tenant_admin as recebem por herança.",
+  "decisionRef": "B-LEG-M01-03-PR-676",
+  "operations": [
+    { "kind": "grant", "role": "manager", "permission": "impound:correct_entry_date", "after": "impound:update" },
+    { "kind": "grant", "role": "manager", "permission": "late_entry:grant", "after": "impound:correct_entry_date" }
+  ]
+}

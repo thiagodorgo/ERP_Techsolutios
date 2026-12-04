@@ -54,11 +54,23 @@ const settle = async () => {
 type Call = { readonly method: string; readonly url: string; readonly body: unknown };
 let calls: Call[] = [];
 let historyReply: unknown[] = [];
+let presentationsReply: unknown = { items: [], total: 0 };
 globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
-  const call: Call = { method: init?.method ?? "GET", url: String(input), body: init?.body ? JSON.parse(String(init.body)) : undefined };
+  const rawBody = init?.body;
+  const call: Call = {
+    method: init?.method ?? "GET",
+    url: String(input),
+    body: rawBody instanceof FormData ? rawBody : rawBody ? JSON.parse(String(rawBody)) : undefined,
+  };
   calls.push(call);
   if (call.method === "GET" && call.url.includes("/inspection/photos/history")) {
     return new Response(JSON.stringify({ data: historyReply }), { status: 200, headers: { "Content-Type": "application/json" } });
+  }
+  if (call.method === "GET" && call.url.includes("/impound-presentations")) {
+    return new Response(JSON.stringify(presentationsReply), { status: 200, headers: { "Content-Type": "application/json" } });
+  }
+  if (call.method === "POST" && call.url.endsWith("/inspection/photos")) {
+    return new Response(JSON.stringify({ data: null }), { status: 200, headers: { "Content-Type": "application/json" } });
   }
   if (call.method === "POST" && call.url.includes("/invalidate")) {
     return new Response(JSON.stringify({ data: null }), { status: 200, headers: { "Content-Type": "application/json" } });
@@ -344,6 +356,61 @@ test("F4-completas no painel: mostra 3 de 3 e a liberação para ativar, sem o a
     assert.match(content, /Obrigatórias da entrada: 3 de 3/);
     assert.match(content, /completas: a custódia pode ser ativada/);
     assert.doesNotMatch(content, /Fotos em vermelho são obrigatórias/);
+  } finally {
+    await view.unmount();
+  }
+});
+
+const REPAIRS_POSITIONS: InspectionView["positions"] = [
+  ...POSITIONS,
+  { stage: "REPAIRS", code: "PHOTO_01", label: "Reparo 1", howTo: "Fotografe o reparo.", recommended: false, compareKey: null },
+];
+const repairsView = () => ({ ...viewWith([]), positions: REPAIRS_POSITIONS });
+const repairsTab = (container: MiniDomElement) => elements(container, (el) => el.getAttribute("role") === "tab" && /Reparos/.test(text(el)))[0];
+const fileInput = (container: MiniDomElement) => elements(container, (el) => el.localName === "input" && propsOf(el).type === "file")[0];
+async function chooseRepairFile(container: MiniDomElement) {
+  const input = fileInput(container);
+  assert.ok(input, "campo de arquivo ausente");
+  await act(async () => {
+    (propsOf(input).onChange as (event: unknown) => void)({
+      currentTarget: { files: [new File([new Uint8Array([0xff, 0xd8, 0xff, 0xdb])], "reparo.jpg", { type: "image/jpeg" })] },
+    });
+  });
+  await settle();
+}
+
+test("REPAIRS com obrigação aberta: o painel consulta a obrigação e envia presentation_id no multipart", async () => {
+  presentationsReply = { items: [{ id: "obrigacao-test", processId: "process-test", presentedAt: null, voidedAt: null }], total: 1 };
+  const view = await mount(repairsView(), [], { status: "RELEASED_FOR_REPAIR", enteredAt: ENTERED_AT.toISOString() });
+  try {
+    await click(repairsTab(view.container));
+    assert.ok(calls.some((call) => call.url.includes("/impound-presentations")), "o painel consulta a obrigação de reapresentação");
+    await click(positionButton(view.container, "PHOTO_01"));
+    await chooseRepairFile(view.container);
+    const send = button(view.container, /Enviar para esta posição/);
+    assert.equal(propsOf(send!).disabled, false, "com obrigação aberta o envio fica disponível");
+    await click(send);
+    const post = calls.find((call) => call.method === "POST" && call.url.endsWith("/inspection/photos"));
+    assert.ok(post, "o envio foi pedido ao servidor");
+    const form = post.body as FormData;
+    assert.equal(form.get("stage"), "REPAIRS");
+    assert.equal(form.get("position"), "PHOTO_01");
+    assert.equal(form.get("presentation_id"), "obrigacao-test");
+  } finally {
+    await view.unmount();
+  }
+});
+
+test("REPAIRS sem obrigação aberta: o painel avisa, não deixa enviar e não chama o servidor", async () => {
+  presentationsReply = { items: [], total: 0 };
+  const view = await mount(repairsView(), [], { status: "RELEASED_FOR_REPAIR", enteredAt: ENTERED_AT.toISOString() });
+  try {
+    await click(repairsTab(view.container));
+    assert.match(text(view.container), /Reparos sem obrigação aberta/);
+    await click(positionButton(view.container, "PHOTO_01"));
+    await chooseRepairFile(view.container);
+    assert.equal(propsOf(button(view.container, /Enviar para esta posição/)!).disabled, true);
+    assert.equal(calls.some((call) => call.method === "POST" && call.url.endsWith("/inspection/photos")), false);
   } finally {
     await view.unmount();
   }

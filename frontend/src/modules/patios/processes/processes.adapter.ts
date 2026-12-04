@@ -15,10 +15,12 @@ import type {
   ProcessCreateFieldError,
   ProcessCreatePayload,
   ProcessDetail,
+  ProcessOwnerAddress,
   ProcessesData,
   ProcessesFilters,
   ProcessesPagination,
   ProcessListItem,
+  RepairPresentationPage,
   SignatureStatus,
   VerifyResult,
 } from "./processes.types";
@@ -274,6 +276,25 @@ export function adaptInspectionPhotoHistoryResponse(response: unknown): Inspecti
   return items.map(adaptPhotoHistoryItem).filter((item): item is InspectionPhotoHistoryItem => item !== null);
 }
 
+export function adaptRepairPresentationPage(response: unknown): RepairPresentationPage {
+  const payload = readRecord(response);
+  const data = readRecord(payload?.data);
+  const items = readArray(response) ?? readArray(payload?.data) ?? readArray(payload?.items) ?? readArray(data?.items) ?? [];
+  const rows = items.flatMap((item) => {
+    const row = readRecord(item);
+    const id = readString(row, ["id"]);
+    const processId = readString(row, ["processId", "process_id"]);
+    if (!id || !processId) return [];
+    return [{
+      id,
+      processId,
+      open: readString(row, ["presentedAt", "presented_at"]) === undefined
+        && readString(row, ["voidedAt", "voided_at"]) === undefined,
+    }];
+  });
+  return { items: rows, total: readNumber(data, ["total"]) ?? readNumber(payload, ["total"]) ?? rows.length };
+}
+
 // Agrupa as fotos por conjunto (set) — galeria por conjunto exigido (art. 9º I / art. 14).
 export function groupPhotosBySet(photos: readonly InspectionPhotoItem[]): { set: string; photos: InspectionPhotoItem[] }[] {
   const bySet = new Map<string, InspectionPhotoItem[]>();
@@ -387,6 +408,9 @@ function adaptDetail(input: unknown): ProcessDetail | null {
     serviceOrderId: readString(item, ["serviceOrderId", "service_order_id"]) ?? null,
     custodyHashHead: readString(item, ["custodyHashHead", "custody_hash_head"]) ?? null,
     updatedAt: readString(item, ["updatedAt", "updated_at"]) ?? base.createdAt,
+    driverName: readString(item, ["driverName", "driver_name"]) ?? null,
+    ownerName: readString(readRecord(item["owner"]), ["name"]) ?? null,
+    ownerAddress: adaptOwnerAddress(readRecord(readRecord(item["owner"])?.["address"])),
   };
 }
 
@@ -558,6 +582,20 @@ function readBoolean(input: Record<string, unknown> | undefined, keys: readonly 
     if (value === "false") return false;
   }
   return undefined;
+}
+
+function adaptOwnerAddress(input: Record<string, unknown> | undefined): ProcessOwnerAddress | null {
+  if (!input) return null;
+  return {
+    postalCode: readString(input, ["postalCode", "postal_code"]) ?? undefined,
+    street: readString(input, ["street"]) ?? undefined,
+    number: readString(input, ["number"]) ?? undefined,
+    complement: readString(input, ["complement"]) ?? undefined,
+    neighborhood: readString(input, ["neighborhood"]) ?? undefined,
+    city: readString(input, ["city"]) ?? undefined,
+    state: readString(input, ["state"]) ?? undefined,
+    ibge: readString(input, ["ibge"]) ?? undefined,
+  };
 }
 
 function normalize(value: string): string {

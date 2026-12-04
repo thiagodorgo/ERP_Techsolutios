@@ -7,12 +7,14 @@ import type { Permission } from "../core-saas/permissions/catalog.js";
 import { handleAsyncRoute } from "../core-saas/routes/http.js";
 import { sendVerifiedFile } from "../evidence/serve-verified-file.js";
 import { LegacyArchiveController, type LegacyArchiveServiceResolver } from "./legacy-archive.controller.js";
+import { LegacyArchivePromotionController, type LegacyArchivePromotionServiceResolver } from "./legacy-archive-promotion.controller.js";
 import { LEGACY_ARCHIVE_SCREENS, type LegacyArchiveScreen } from "./legacy-archive.validators.js";
 
 export const LEGACY_ARCHIVE_PERMISSIONS = {
   read: "legacy_archive:read",
   readFinancial: "legacy_archive:read_financial",
   export: "legacy_archive:export",
+  promote: "legacy_archive:promote",
   yard: "legacy_archive:read_yard",
   people: "legacy_archive:read_people",
   access_log: "legacy_archive:read_access_log",
@@ -21,9 +23,10 @@ export const LEGACY_ARCHIVE_PERMISSIONS = {
 
 type ControllerResult = { readonly status?: number; readonly data?: unknown; readonly meta?: unknown; readonly file?: { readonly body: Buffer | NodeJS.ReadableStream; readonly fileName: string; readonly sizeBytes?: number } };
 
-export function createLegacyArchiveRouter(resolveService?: LegacyArchiveServiceResolver): Router {
+export function createLegacyArchiveRouter(resolveService?: LegacyArchiveServiceResolver, resolvePromotionService?: LegacyArchivePromotionServiceResolver): Router {
   const router = Router();
   const controller = new LegacyArchiveController(resolveService);
+  const promotionController = new LegacyArchivePromotionController(resolvePromotionService);
   router.use(tenantContextMiddleware);
   router.use(createPersistentRbacContextMiddleware());
 
@@ -46,6 +49,25 @@ export function createLegacyArchiveRouter(resolveService?: LegacyArchiveServiceR
     requirePermission(LEGACY_ARCHIVE_PERMISSIONS.export),
     requireLegacyArchiveScreenPermission,
     handleAsyncRoute(async (request, response) => sendResult(response, await controller.requestExportApproval(request))),
+  );
+  // B-LEG-M14-03P — o leitor continua GET-only: a promoção é POST separado, com as chaves de leitura,
+  // ação, destino (`impound:create`) e tela; a decisão mora no fluxo durável de aprovações
+  // (outro administrador). A execução cria processo NOVO no domínio vivo; nunca edita o histórico.
+  const promotionGates = [
+    requirePermission(LEGACY_ARCHIVE_PERMISSIONS.read),
+    requirePermission(LEGACY_ARCHIVE_PERMISSIONS.promote),
+    requirePermission("impound:create"),
+    requireLegacyArchiveScreenPermission,
+  ];
+  router.post(
+    "/approvals/legacy-archive-promotions",
+    ...promotionGates,
+    handleAsyncRoute(async (request, response) => sendResult(response, await promotionController.requestApproval(request))),
+  );
+  router.post(
+    "/legacy-archive/records/:recordId/promotions",
+    ...promotionGates,
+    handleAsyncRoute(async (request, response) => sendResult(response, await promotionController.execute(request))),
   );
   return router;
 }

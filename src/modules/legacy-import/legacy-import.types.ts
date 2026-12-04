@@ -126,6 +126,42 @@ export type ProjectLegacyBranchesInput = {
   readonly uopRows: readonly Readonly<Record<string, unknown>>[];
 };
 
+/** B-LEG-M09-01 — fundação de remoção e prestadores (planner/executor em importers/m09*.ts). */
+export type ProjectLegacyM09FoundationInput = {
+  readonly sourceSystem: string;
+  readonly importBatchId: string;
+  readonly actorUserId?: string | null;
+  readonly inventory: readonly { readonly itemId: string; readonly description: string; readonly usage: string }[];
+  readonly authorityUnitRows?: {
+    readonly sectorRows: readonly Readonly<Record<string, unknown>>[];
+    readonly delegaciaRows: readonly Readonly<Record<string, unknown>>[];
+    readonly uopRows: readonly Readonly<Record<string, unknown>>[];
+  };
+  readonly reboqueRows?: readonly Readonly<Record<string, unknown>>[];
+  readonly veiculoAutorizadoRows?: readonly Readonly<Record<string, unknown>>[];
+  readonly motoristaRows?: readonly Readonly<Record<string, unknown>>[];
+  readonly autoridadeRows?: readonly Readonly<Record<string, unknown>>[];
+  readonly atendimentoRows?: readonly Readonly<Record<string, unknown>>[];
+  readonly veiculoRows?: readonly Readonly<Record<string, unknown>>[];
+  readonly atendimentoSeguradoraRows?: readonly Readonly<Record<string, unknown>>[];
+  readonly departamentoRows?: readonly Readonly<Record<string, unknown>>[];
+  readonly userRows?: readonly Readonly<Record<string, unknown>>[];
+  readonly sourceOrganizationMap?: Readonly<Record<string, string>>;
+};
+
+export type LegacyM09FoundationCounters = {
+  readonly archived: number;
+  readonly held: number;
+  readonly units: number;
+  readonly providerVehicles: number;
+  readonly authorizations: number;
+  readonly towDrivers: number;
+  readonly credentials: number;
+  readonly removalCalls: number;
+  readonly veiculoFields: number;
+  readonly seguradoraArchived: number;
+};
+
 export interface LegacyImportRepository {
   createBatch(tenantId: string, input: CreateLegacyImportBatchInput): Promise<LegacyImportBatch>;
   findBatch(tenantId: string, batchId: string): Promise<LegacyImportBatch | null>;
@@ -151,6 +187,8 @@ export interface LegacyImportRepository {
   projectDepartmentTeams?(tenantId: string, input: ProjectLegacyDepartmentTeamsInput): Promise<void>;
   /** Projeta setor/UOP em Branch; dependências sem de-para permanecem no acervo/área de espera. */
   projectBranches?(tenantId: string, input: ProjectLegacyBranchesInput): Promise<void>;
+  /** B-LEG-M09-01 — fundação de remoção: unidades, reboques, motoristas, credenciais e chamados. */
+  projectM09Foundation?(tenantId: string, input: ProjectLegacyM09FoundationInput): Promise<LegacyM09FoundationCounters>;
   /** Devolve, dentre `branchIds`, só os que são filiais da organização `tenantId` (RLS + filtro explícito). */
   listTenantBranchIds(tenantId: string, branchIds: readonly string[]): Promise<readonly string[]>;
   listRecordMapsByNormalizedSource(

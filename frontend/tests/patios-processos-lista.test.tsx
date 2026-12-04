@@ -125,13 +125,13 @@ test("colunas: travadas nunca somem; lixo guardado é descartado", async () => {
 
 test("colunas: o seletor da biblioteca lista as opcionais com o estado de cada uma, incluindo documento de remoção", async () => {
   const { ColumnSelector } = await import("../src/components/dense-list");
-  const { PROCESS_COLUMN_OPTIONS, PROCESS_DEFAULT_COLUMNS } = await import("../src/modules/patios/processes/processes.list");
+  const { PROCESS_ALTERNATE_COLUMNS, PROCESS_COLUMN_OPTIONS, PROCESS_DEFAULT_COLUMNS } = await import("../src/modules/patios/processes/processes.list");
   const html = renderToString(
     <ColumnSelector
       options={PROCESS_COLUMN_OPTIONS}
       visible={["vehicle", "brand", "actions"]}
       onToggle={() => undefined}
-      presets={[{ label: "Visão principal", columns: PROCESS_DEFAULT_COLUMNS }]}
+      presets={[{ label: "Visão principal", columns: PROCESS_DEFAULT_COLUMNS }, { label: "Visão alternativa", columns: PROCESS_ALTERNATE_COLUMNS }]}
       onPreset={() => undefined}
       defaultOpen
     />,
@@ -142,7 +142,7 @@ test("colunas: o seletor da biblioteca lista as opcionais com o estado de cada u
   assert.match(html, /N\. Chassi/);
   assert.doesNotMatch(html, /Lacre/, "coluna Lacre (M01-04) não é oferecida neste bloco");
   assert.match(html, /Documento de remoção/, "coluna de remoção pertence ao B-LEG-M01-03");
-  assert.doesNotMatch(html, /Visão alternativa/, "aceite 010 (visão alternativa) foi movido a M01-03");
+  assert.match(html, /Visão alternativa/, "aceite 010 (visão alternativa) é entregue no B-LEG-M01-03");
   assert.doesNotMatch(html, /Identificação/, "travada não aparece no seletor");
   assert.equal((html.match(/checked=""/g) ?? []).length, 1, "só Fabricante está marcada");
 });
@@ -152,5 +152,5 @@ test("colunas: Lacre segue fora; documento de remoção entrou no bloco de desti
   const keys = mod.PROCESS_COLUMN_OPTIONS.map((column) => column.key);
   assert.ok(!keys.includes("seal"), "Lacre foi movido a B-LEG-M01-04");
   assert.ok(keys.includes("removalDocument"), "Documento de remoção foi implementado no B-LEG-M01-03");
-  assert.ok(!("PROCESS_ALTERNATE_COLUMNS" in mod), "aceite 010 (visão alternativa) foi movido a B-LEG-M01-03");
+  assert.deepEqual(mod.PROCESS_ALTERNATE_COLUMNS, ["chassis", "removalDocument"], "aceite 010: visão alternativa mostra chassi e documento de remoção");
 });

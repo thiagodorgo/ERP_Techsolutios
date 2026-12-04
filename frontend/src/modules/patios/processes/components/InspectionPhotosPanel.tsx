@@ -14,6 +14,7 @@ import { Alert, Button, Chip, EmptyState, Modal } from "../../../../components/u
 import { useAuth } from "../../../../providers/AuthProvider";
 import { formatDateTime } from "../processes.adapter";
 import {
+  findOpenRepairPresentationId,
   invalidateInspectionPhoto,
   listInspectionPhotoHistory,
   uploadInspectionPhoto,
@@ -70,6 +71,9 @@ export function InspectionPhotosPanel({
   const [actionError, setActionError] = useState<string | null>(null);
   const [pendingFile, setPendingFile] = useState<File | null>(null);
   const [reason, setReason] = useState("");
+  const [repairPresentationId, setRepairPresentationId] = useState<string | null>(null);
+  const [repairPresentationError, setRepairPresentationError] = useState<string | null>(null);
+  const [repairPresentationBusy, setRepairPresentationBusy] = useState(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => writePreference(preferenceKey, { stage, filter }), [filter, preferenceKey, stage]);
@@ -99,6 +103,21 @@ export function InspectionPhotosPanel({
     target?.focus();
   }, [expanded, stage]);
 
+  useEffect(() => {
+    if (stage !== "REPAIRS") return;
+    let active = true;
+    setRepairPresentationBusy(true);
+    void findOpenRepairPresentationId(context, processId)
+      .then((id) => { if (active) { setRepairPresentationId(id); setRepairPresentationError(null); } })
+      .catch((error: unknown) => {
+        if (!active) return;
+        setRepairPresentationId(null);
+        setRepairPresentationError(error instanceof Error ? error.message : "Não foi possível consultar a obrigação de reapresentação.");
+      })
+      .finally(() => { if (active) setRepairPresentationBusy(false); });
+    return () => { active = false; };
+  }, [context, processId, stage, view?.photos.length]);
+
   if (!(context.permissions?.includes("impound:read") ?? false)) {
     return <EmptyState title="Sem acesso às fotos" detail="Seu perfil não tem permissão para consultar as fotos deste processo." />;
   }
@@ -120,10 +139,21 @@ export function InspectionPhotosPanel({
   };
   const doUpload = async (position: string) => {
     if (!pendingFile) return;
+    if (stage === "REPAIRS" && !repairPresentationId) {
+      setActionError(repairPresentationError ?? "As fotos de reparo só entram numa obrigação de reapresentação aberta deste processo.");
+      return;
+    }
     setBusy(true);
     setActionError(null);
     try {
-      await uploadInspectionPhoto(context, processId, stage, position, pendingFile);
+      await uploadInspectionPhoto(
+        context,
+        processId,
+        stage,
+        position,
+        pendingFile,
+        stage === "REPAIRS" ? repairPresentationId ?? undefined : undefined,
+      );
       setPendingFile(null);
       const nextMissing = data.rows.find((row) => row.required && row.photos.length === 0 && row.position.code !== position);
       setExpanded(nextMissing?.position.code ?? position);
@@ -207,6 +237,13 @@ export function InspectionPhotosPanel({
       <PhotoAbnormalHighlights items={highlights} />
       {actionError ? <Alert title="A ação não foi concluída" tone="danger">{actionError}</Alert> : null}
       {historyError ? <Alert title="Histórico indisponível" tone="warning">{historyError}</Alert> : null}
+      {stage === "REPAIRS" && !repairPresentationId ? (
+        <Alert title="Reparos sem obrigação aberta" tone="warning">
+          {repairPresentationBusy
+            ? "Consultando a obrigação de reapresentação deste processo…"
+            : repairPresentationError ?? "As fotos de reparo só entram numa obrigação de reapresentação aberta. A obrigação nasce da liberação para reparo."}
+        </Alert>
+      ) : null}
 
       <div className="inspection-photos__layout">
         <div className="inspection-photos__list">
@@ -248,7 +285,7 @@ export function InspectionPhotosPanel({
                         <div className="inspection-photos__drop" onDragOver={(event) => event.preventDefault()} onDrop={(event) => { event.preventDefault(); chooseFile(event.dataTransfer.files[0] ?? null); }}>
                           Arraste o arquivo aqui ou escolha acima · máximo 10 MB
                         </div>
-                        <Button type="button" size="sm" disabled={!pendingFile || busy} onClick={() => void doUpload(row.position.code)}>
+                        <Button type="button" size="sm" disabled={!pendingFile || busy || (stage === "REPAIRS" && !repairPresentationId)} onClick={() => void doUpload(row.position.code)}>
                           <ImagePlus size={15} aria-hidden /> {busy ? "Enviando…" : "Enviar para esta posição"}
                         </Button>
                       </div>

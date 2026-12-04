@@ -9,6 +9,7 @@ import {
   adaptInspectionPhotoResponse,
   adaptProcessDetailResponse,
   adaptProcessesResponse,
+  adaptRepairPresentationPage,
   adaptVerifyResponse,
 } from "./processes.adapter";
 import type {
@@ -134,10 +135,12 @@ export async function uploadInspectionPhoto(
   stage: InspectionPhotoStage,
   position: string,
   file: File,
+  presentationId?: string,
 ): Promise<InspectionPhotoItem | null> {
   const body = new FormData();
   body.append("stage", stage);
   body.append("position", position);
+  if (presentationId) body.append("presentation_id", presentationId);
   body.append("file", file);
   const response = await apiFormDataRequest<unknown>(`/impound-processes/${processId}/inspection/photos`, {
     ...context,
@@ -145,6 +148,27 @@ export async function uploadInspectionPhoto(
     body,
   });
   return adaptInspectionPhotoResponse(response);
+}
+
+// B-LEG-M02-08 (#722, na main): foto de Reparos só entra numa obrigação de reapresentação ABERTA. A leitura
+// disponível é a lista do tenant (sem filtro por processo), paginada no mesmo padrão de listProcessesByYard.
+// "Aberta" espelha o serviço: nem presentedAt nem voidedAt — o prazo vencido (OVERDUE) continua aberto.
+export async function findOpenRepairPresentationId(context: ProcessesApiContext, processId: string): Promise<string | null> {
+  if (isMockMode() || !processId) return null;
+  let seen = 0;
+  for (let pageIndex = 0; pageIndex < PROCESS_MAX_PAGES; pageIndex += 1) {
+    const query = new URLSearchParams({
+      page: String(pageIndex + 1),
+      page_size: String(PROCESS_PAGE_LIMIT),
+    });
+    const response = await apiRequest<unknown>(`/impound-presentations?${query.toString()}`, context);
+    const page = adaptRepairPresentationPage(response);
+    const match = page.items.find((item) => item.processId === processId && item.open);
+    if (match) return match.id;
+    seen += page.items.length;
+    if (page.items.length < PROCESS_PAGE_LIMIT || seen >= page.total) break;
+  }
+  return null;
 }
 
 export async function invalidateInspectionPhoto(
@@ -240,7 +264,8 @@ function toCreateBody(payload: ProcessCreatePayload): Record<string, unknown> {
     const aliases = { postalCode: "owner_postal_code", street: "owner_street", number: "owner_number", complement: "owner_complement", neighborhood: "owner_neighborhood", city: "owner_city", state: "owner_state", ibge: "owner_ibge" } as const;
     for (const [key, alias] of Object.entries(aliases) as Array<[keyof typeof aliases, string]>) {
       const value = payload.ownerAddress[key];
-      if (value?.trim()) body[alias] = value.trim();
+      if (value === undefined) continue;
+      body[alias] = typeof value === "string" && value.trim() ? value.trim() : value;
     }
   }
   if (payload.originAgentName?.trim()) body.origin_agent_name = payload.originAgentName.trim();
@@ -250,17 +275,27 @@ function toCreateBody(payload: ProcessCreatePayload): Record<string, unknown> {
   return body;
 }
 
-function toProcessBody(payload: ProcessUpdatePayload): Record<string, unknown> {
+export function toProcessBody(payload: ProcessUpdatePayload): Record<string, unknown> {
   const aliases: ReadonlyArray<readonly [keyof ProcessUpdatePayload, string]> = [
     ["vehiclePlate", "vehicle_plate"], ["vehicleChassis", "vehicle_chassis"],
     ["vehicleRenavam", "vehicle_renavam"], ["vehicleBrand", "vehicle_brand"],
     ["vehicleModel", "vehicle_model"], ["vehicleColor", "vehicle_color"],
     ["vehicleYear", "vehicle_year"], ["vehicleTypeId", "vehicle_type_id"],
-    ["removalDocumentNumber", "removal_document_number"], ["originAgentName", "origin_agent_name"],
-    ["authorityCaseNumber", "authority_case_number"], ["incidentReportNumber", "incident_report_number"],
-    ["legalBasis", "legal_basis"],
+    ["removalDocumentNumber", "removal_document_number"], ["driverName", "driver_name"],
+    ["ownerName", "owner_name"], ["enteredAt", "entered_at"], ["entryDateReason", "entry_date_reason"],
+    ["originAgentName", "origin_agent_name"], ["authorityCaseNumber", "authority_case_number"],
+    ["incidentReportNumber", "incident_report_number"], ["legalBasis", "legal_basis"],
   ];
-  return Object.fromEntries(aliases.filter(([key]) => payload[key] !== undefined).map(([key, alias]) => [alias, payload[key]]));
+  const body = Object.fromEntries(aliases.filter(([key]) => payload[key] !== undefined).map(([key, alias]) => [alias, payload[key]]));
+  if (payload.ownerAddress) {
+    const addressAliases = { postalCode: "owner_postal_code", street: "owner_street", number: "owner_number", complement: "owner_complement", neighborhood: "owner_neighborhood", city: "owner_city", state: "owner_state", ibge: "owner_ibge" } as const;
+    for (const [key, alias] of Object.entries(addressAliases) as Array<[keyof typeof addressAliases, string]>) {
+      const value = payload.ownerAddress[key];
+      if (value === undefined) continue;
+      body[alias] = typeof value === "string" && value.trim() ? value.trim() : value;
+    }
+  }
+  return body;
 }
 
 // Exportada para o teste de contrato da tela (a página 2 tem de chegar ao servidor como offset; a ordenação também).

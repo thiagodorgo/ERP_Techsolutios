@@ -16,9 +16,15 @@ import { toInspectionViewDto } from "../src/modules/impound/impound.intake.dto.j
 import { IMPOUND_PERMISSIONS } from "../src/modules/impound/impound.routes.js";
 import {
   createMemoryImpoundService,
+  getMemoryImpoundRepositoryForTests,
   resetImpoundRuntimeForTests,
 } from "../src/modules/impound/impound.service.js";
-import type { ImpoundActorContext } from "../src/modules/impound/impound.types.js";
+import {
+  createMemoryPresentationService,
+  getMemoryPresentationRepositoryForTests,
+  resetPresentationRuntimeForTests,
+} from "../src/modules/impound/impound.presentation.service.js";
+import type { ImpoundActorContext, ImpoundProcess } from "../src/modules/impound/impound.types.js";
 import { ImpoundError } from "../src/modules/impound/impound.types.js";
 import { JPEG_BYTES, uploadFile } from "./helpers/upload-fixtures.js";
 
@@ -36,6 +42,7 @@ function manualEntryMinimum() {
 test.afterEach(() => {
   resetAttachmentScannerForTests();
   resetImpoundRuntimeForTests();
+  resetPresentationRuntimeForTests();
 });
 
 test("B-LEG-M02-06b: contrato entrega quatro etapas, posições nomeadas e orientação em PT-BR", async () => {
@@ -107,6 +114,7 @@ test("B-LEG-M02-06b: agente de campo envia DOCUMENTS sem receber a permissão ge
 
 test("B-LEG-M02-06b: operação envia REPAIRS sem receber a permissão geral de vistoria", async () => {
   const { service, currentActor, process } = await setup();
+  const presentation = await openRepairObligation(currentActor, process);
   const operator: ImpoundActorContext = {
     ...currentActor,
     roles: ["operator"],
@@ -116,13 +124,38 @@ test("B-LEG-M02-06b: operação envia REPAIRS sem receber a permissão geral de 
   const photo = await service.addInspectionPhoto(operator, process.id, {
     stage: "REPAIRS",
     position: "PHOTO_01",
+    presentationId: presentation.id,
     file: uploadFile(JPEG_BYTES, "reparo-frente.jpg", "image/jpeg"),
   });
 
   assert.equal(photo.stage, "REPAIRS");
   assert.equal(photo.position, "PHOTO_01");
+  assert.equal(photo.presentationId, presentation.id);
   assert.equal(operator.permissions.includes("impound:inspect"), false);
   assert.equal(operator.permissions.includes("impound:photos_upload_documents"), false);
+});
+
+test("B-LEG-M02-06b: REPAIRS sem presentationId é recusado mesmo com a permissão de Reparos", async () => {
+  const { service, currentActor, process } = await setup();
+  await openRepairObligation(currentActor, process);
+  const operator: ImpoundActorContext = {
+    ...currentActor,
+    roles: ["operator"],
+    permissions: ROLE_PERMISSIONS.operator,
+  };
+
+  await assert.rejects(
+    () => service.addInspectionPhoto(operator, process.id, {
+      stage: "REPAIRS",
+      position: "PHOTO_01",
+      file: uploadFile(JPEG_BYTES, "reparo-sem-obrigacao.jpg", "image/jpeg"),
+    }),
+    (error: unknown) => error instanceof ImpoundError
+      && error.statusCode === 400
+      && error.code === "IMPOUND_REPAIR_PRESENTATION_REQUIRED"
+      && error.reason === "repair_presentation_required",
+  );
+  assert.equal((await service.getInspection(currentActor, process.id)).photos.length, 0);
 });
 
 test("B-LEG-M02-06b: filtro sem foto obrigatória atua antes da paginação e preserva o total", async () => {
@@ -238,4 +271,17 @@ async function setup() {
   });
   await service.saveInspection(currentActor, process.id, {});
   return { service, currentActor, process };
+}
+
+async function openRepairObligation(actor: ImpoundActorContext, process: ImpoundProcess) {
+  getMemoryImpoundRepositoryForTests().seedProcessForTests({ ...process, status: "RELEASED_FOR_REPAIR" });
+  getMemoryPresentationRepositoryForTests().registerForRepairReleaseForTests({
+    id: randomUUID(),
+    tenantId: process.tenantId,
+    processId: process.id,
+    kind: "FOR_REPAIR",
+    status: "AUTHORIZED",
+    repairDeadline: new Date(Date.now() + 7 * 24 * 60 * 60 * 1000),
+  });
+  return createMemoryPresentationService().create(actor, process.id);
 }

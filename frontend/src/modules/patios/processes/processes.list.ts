@@ -27,6 +27,10 @@ export const PROCESS_COLUMN_OPTIONS: readonly ColumnOption[] = [
 
 export const PROCESS_DEFAULT_COLUMNS: readonly string[] = ["brand", "model", "color", "vehicleType", "removalDocument", "status", "yard", "enteredAt", "releasedAt", "entryCount", "authority"];
 
+// B-LEG-M01-03 (aceite 010) — visão alternativa mostra chassi e documento de remoção por linha, sem alterar dado.
+// As travadas (vehicle, actions) entram sempre por resolveVisibleColumns.
+export const PROCESS_ALTERNATE_COLUMNS: readonly string[] = ["chassis", "removalDocument"];
+
 // Coluna da grade → campo ordenável do servidor (allowlist IMPOUND_SORT_FIELDS do backend). Coluna fora daqui não ordena.
 export const PROCESS_SORT_FIELD_BY_COLUMN: Readonly<Record<string, ProcessSortField>> = {
   vehicle: "vehicle_plate",
