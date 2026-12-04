@@ -127,6 +127,7 @@ const VOCAB: Record<string, { u: string[]; q: string[]; none?: boolean }> = {
   "consume/confirm": { u: [], q: ["consume"] },
   "request/approve-policy": { u: ["read", "create"], q: ["approve"] },
   "manage/read": { u: ["manage", "read"], q: [] },
+  manage: { u: ["manage", "read"], q: [] },
   "read-own": { u: ["read-own"], q: [] },
   "audit-read": { u: ["audit-read"], q: [] },
   "budget-check": { u: ["read"], q: [] },
@@ -299,6 +300,12 @@ const ROWS: Record<string, RowSpec> = {
     FULLADMIN: [...FIN.flatMap((f) => fam(f, RCU)), ...fam("financial_period", ["read", "close", "reopen"])],
     FULLREAD: [...FIN.map((f) => `${f}:read`), "financial_period:read"],
   },
+  "Fiscal configuration and tax rules": {
+    family: ["fiscal_documents:read", "fiscal_config:manage"],
+    act: { read: ["fiscal_documents:read"], manage: ["fiscal_documents:read", "fiscal_config:manage"] },
+    FULL: ["fiscal_documents:read", "fiscal_config:manage"],
+    FULLREAD: ["fiscal_documents:read"],
+  },
   // B-ASS-04 — `billing:read` ganhou rota (GET /billing/subscription*); `invoices:read` e `payments:read` seguem
   // órfãs (sem rota) e por isso ficam fora do FULL, mas na família: papel "none" que as tenha vira achado C.
   Billing: {
@@ -469,7 +476,7 @@ const ALLOWLIST_QUALIFICADAS: readonly AllowEntry[] = [
   },
   { line: 44, role: "support", perms: ["checklist_runs:read"], pendencia: "P-SAN3-04A-SUPPORT-SEM-POLITICA" },
   // B-ASS-04 — `billing:read` do support (célula "support-view", RBAC_MATRIX.md:50) entra pela M3b, sem política de suporte.
-  { line: 50, role: "support", perms: ["billing:read"], pendencia: "P-SAN3-04A-SUPPORT-SEM-POLITICA" },
+  { line: 51, role: "support", perms: ["billing:read"], pendencia: "P-SAN3-04A-SUPPORT-SEM-POLITICA" },
   {
     line: 45,
     role: "field_technician",
@@ -484,19 +491,19 @@ const ALLOWLIST_QUALIFICADAS: readonly AllowEntry[] = [
   },
   { line: 48, role: "support", perms: ["purchase_orders:read"], pendencia: "P-SAN3-04A-SUPPORT-SEM-POLITICA" },
   {
-    line: 55,
+    line: 56,
     role: "operator",
     perms: ["reports:read"],
     evidencia: "B-LEG-M13-01 — consultas e opções de relatório são reduzidas ao UserAccessScope persistido do ator",
   },
   {
-    line: 55,
+    line: 56,
     role: "support",
     perms: ["reports:read"],
     evidencia: "B-LEG-M13-01 — consultas e opções de relatório são reduzidas ao UserAccessScope persistido do ator",
   },
-  { line: 56, role: "manager", perms: ["audit:read"], pendencia: "P-SAN3-04A-AUDIT-SCOPED" },
-  { line: 56, role: "support", perms: ["audit:read"], pendencia: "P-SAN3-04A-SUPPORT-SEM-POLITICA" },
+  { line: 57, role: "manager", perms: ["audit:read"], pendencia: "P-SAN3-04A-AUDIT-SCOPED" },
+  { line: 57, role: "support", perms: ["audit:read"], pendencia: "P-SAN3-04A-SUPPORT-SEM-POLITICA" },
 ];
 
 // Conflitos INTERNOS da matriz (§A2 — registrados, NÃO resolvidos em silêncio; fail-closed: nada concedido).
@@ -558,9 +565,9 @@ const CAT_REAL = catalogFromRolePermissions(ROLE_PERMISSIONS as Record<string, r
 const REAL = evaluate(ROWS_REAL, CAT_REAL);
 const byKind = (kind: Kind) => REAL.findings.filter((f) => f.kind === kind);
 
-test("[CE-G1a] a fonte é a tabela real: 28 linhas × 9 papéis canônicos = 252 células, todas no dicionário e todas mapeadas", () => {
-  assert.equal(ROWS_REAL.length, 28);
-  assert.equal(ROWS_REAL.length * CANON.length, 252);
+test("[CE-G1a] a fonte é a tabela real: 29 linhas × 9 papéis canônicos = 261 células, todas no dicionário e todas mapeadas", () => {
+  assert.equal(ROWS_REAL.length, 29);
+  assert.equal(ROWS_REAL.length * CANON.length, 261);
   for (const row of ROWS_REAL) {
     assert.ok(ROWS[row.label], `linha sem mapeamento: l.${row.line} "${row.label}"`);
     for (const role of CANON) assert.ok(VOCAB[row.cells[role]], `valor fora do dicionário: l.${row.line} ${role} = "${row.cells[role]}"`);
@@ -672,6 +679,17 @@ const ORFAS_ESPERADAS = [
   "os.read",
   // B-LEG-M08-01: merge é catálogo antecipado; a operação pertence ao bloco M08-08.
   "parties:merge",
+  // B-LEG-M09-01: fundação de remoção e prestadores — catálogo antecipado; os guards de tela/rota
+  // entram nos blocos 02/03/06 (precedente parties:* do M08-01).
+  "authority_units:read",
+  "authority_units:create",
+  "authority_units:update",
+  "provider_vehicles:read",
+  "provider_vehicles:create",
+  "provider_vehicles:update",
+  "tow_drivers:read",
+  "tow_drivers:create",
+  "tow_drivers:update",
   "finance.manage",
   "finance.read",
   "finance:read",
@@ -687,7 +705,7 @@ function walkTs(dir: string, acc: string[] = []): string[] {
   return acc;
 }
 
-test("[órfãs] as 28 chaves que nenhuma rota compara são exatamente as nomeadas — órfã nova ou órfã que ganhou rota move o número COM nome", () => {
+test("[órfãs] as 37 chaves que nenhuma rota compara são exatamente as nomeadas — órfã nova ou órfã que ganhou rota move o número COM nome", () => {
   const files = walkTs(SRC_DIR)
     .map((f) => f.split("\\").join("/"))
     .filter((f) =>

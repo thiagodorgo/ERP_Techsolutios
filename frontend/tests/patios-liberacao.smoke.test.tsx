@@ -12,10 +12,13 @@ import { DossieLiberacao } from "../src/modules/patios/release/components/Dossie
 import {
   deriveReleaseGate,
   filterReleasableProcesses,
+  isAutomaticallyManagedReleaseCheck,
   isConsumeEnabled,
   releaseActionErrorMessage,
   resolveReleaseStage,
 } from "../src/modules/patios/release/release.adapter";
+import { ReleaseActionError } from "../src/modules/patios/release/release.service";
+import { saveRequirementAndReload } from "../src/modules/patios/release/components/LiberacaoPanel";
 import type { ReleaseCheckDto, ReleaseDto } from "../src/modules/patios/release/release.types";
 import type { ChargeStatementView } from "../src/modules/patios/charges/charges.types";
 import type { ProcessDetail, ProcessListItem } from "../src/modules/patios/processes/processes.types";
@@ -172,6 +175,53 @@ test("reason→PT-BR: os 5 reasons do gate + repair_deadline_invalid + release_a
   assert.match(releaseActionErrorMessage("repair_deadline_invalid"), /60 dias/);
   // Fallback por status (sessão/permissão) quando o reason é ausente.
   assert.match(releaseActionErrorMessage(null, 403), /sem permiss[ãa]o/i);
+});
+
+test("PEND-725-1: requisitos derivados de documentos são somente leitura; requisito manual mantém checkbox", () => {
+  const checks = [
+    buildCheck({ id: "auto-ok", code: "OWNERSHIP_PROOF", label: "Prova de propriedade", satisfied: true, note: "CRLV válido anexado." }),
+    buildCheck({ id: "auto-pending", code: "JUDICIAL_RELEASE", label: "Autorização judicial", satisfied: false, note: "Mandado judicial ainda não anexado." }),
+    // Procuração é só evidência de OWNER_ID: ter attachmentId NÃO transforma o requisito manual em automático.
+    buildCheck({ id: "manual", code: "OWNER_ID", label: "Identificação de quem retira", satisfied: false, attachmentId: INTERNAL_UUID }),
+  ];
+
+  assert.equal(isAutomaticallyManagedReleaseCheck(checks[0]), true);
+  assert.equal(isAutomaticallyManagedReleaseCheck(checks[1]), true);
+  assert.equal(isAutomaticallyManagedReleaseCheck(checks[2]), false);
+
+  const html = renderToString(
+    <DossieLiberacao release={buildRelease()} checks={checks} canProcess busy={false} error={null} onRecipient={() => undefined} onCheck={() => undefined} />,
+  );
+  const rows = html.split('role="listitem"').slice(1);
+  assert.equal(rows.length, 3);
+  assert.doesNotMatch(rows[0], /type="checkbox"/);
+  assert.match(rows[0], /Atualizado automaticamente/);
+  assert.match(rows[0], /CRLV válido anexado/);
+  assert.doesNotMatch(rows[1], /type="checkbox"/);
+  assert.match(rows[1], /Mandado judicial ainda não anexado/);
+  assert.match(rows[2], /type="checkbox"/);
+  assert.doesNotMatch(html, new RegExp(INTERNAL_UUID));
+});
+
+test("PEND-725-1: 422 requirement_automatic vira PT-BR, marca somente leitura e relê o servidor", async () => {
+  const events: string[] = [];
+  const result = await saveRequirementAndReload({
+    code: "AUTOMATIC_FUTURE_CODE",
+    satisfied: true,
+    save: async () => {
+      events.push("save");
+      throw new ReleaseActionError(422, "requirement_automatic");
+    },
+    applyCheck: () => events.push("apply"),
+    reload: async () => {
+      events.push("reload");
+    },
+  });
+
+  assert.deepEqual(events, ["save", "reload"]);
+  assert.equal(result.automatic, true);
+  assert.match(result.error ?? "", /documentos da custódia/i);
+  assert.doesNotMatch(result.error ?? "", /requirement_automatic|cannot be changed/i);
 });
 
 // ── (3) Honestidade de dinheiro: exibe settledTotal/total sem afirmar "quitado" com débito em aberto ─────────

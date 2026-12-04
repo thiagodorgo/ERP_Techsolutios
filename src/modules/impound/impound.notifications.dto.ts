@@ -81,6 +81,8 @@ function toToNotifyItemDto(item: ToNotifyItem) {
     notificationId: item.notificationId ?? null,
     notificationStatus: item.notificationStatus ?? null,
     notificationStatusLabel: item.notificationStatus ? STATUS_LABELS[item.notificationStatus] : null,
+    notificationReason: item.notificationReason ?? null,
+    notificationChannel: item.notificationChannel ?? null,
   };
 }
 
@@ -91,6 +93,9 @@ export function toToNotifyResultDto(result: ToNotifyResult) {
     page: result.page,
     pageSize: result.pageSize,
     counts: result.counts,
+    lastAutomaticRefreshAt: "lastAutomaticRefreshAt" in result && result.lastAutomaticRefreshAt instanceof Date ? result.lastAutomaticRefreshAt.toISOString() : null,
+    nextAutomaticRefreshAt: "nextAutomaticRefreshAt" in result && result.nextAutomaticRefreshAt instanceof Date ? result.nextAutomaticRefreshAt.toISOString() : null,
+    preferredChannel: "preferredChannel" in result ? result.preferredChannel ?? null : null,
   };
 }
 

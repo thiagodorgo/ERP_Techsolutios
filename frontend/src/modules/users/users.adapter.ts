@@ -39,16 +39,54 @@ export function getUserStatusTone(status: UserStatus) {
 //  · field_technician → "Técnico de Campo" (rótulo canônico do §3; o token de sessão
 //    "Operador Logistico" segue intocado no auth.adapter — é contrato de navegação);
 //  · operator/technician → "Operador Logístico" (acento correto só na exibição).
+// B-LEG-M11-06 (V6) — support → "Suporte": é o suporte interno (docs/03-atores-papeis.md:22); o "Supervisor" do
+// auth.adapter é token de sessão e segue intocado lá.
+// B-LEG-M11-06 (VOLTA A1) — os perfis fixos do sistema antigo (catálogo do servidor, `legacy-access.catalog.ts`, nomes
+// aprovados no M11) chegam a usuários reais e à definição de GET /roles; sem rótulo, a tela mostraria a chave técnica
+// (§3). Os nomes são os do catálogo do servidor, sem invenção.
+const LEGACY_PROFILE_LABELS: Record<string, string> = {
+  legacy_consultation: "Consulta",
+  legacy_management_consultation: "Consulta gerencial",
+  legacy_yard_operator: "Operador de pátio",
+  legacy_release_operator: "Liberação",
+  legacy_yard_supervisor: "Supervisor de pátio",
+  legacy_unit_manager: "Gestor de unidade",
+  legacy_unit_authority_manager: "Gestor de unidade — autoridade",
+  legacy_finance: "Financeiro",
+  legacy_complement_void_impound: "Anular lançamento",
+  legacy_complement_revert_release: "Estornar liberação",
+  legacy_complement_issue_fiscal_document: "Emitir nota do veículo",
+  legacy_complement_manage_fiscal_documents: "Documentos fiscais — ver e cancelar",
+  legacy_complement_read_fiscal_documents: "Ver documentos fiscais",
+  legacy_complement_manage_financial_titles: "Contas a pagar/receber — lançar títulos",
+  legacy_complement_manage_users: "Gestão de usuários",
+  legacy_complement_notify_presentations: "Notificar e veículos a apresentar",
+  legacy_complement_transport_authorizations: "Veículos autorizados a transportar",
+  legacy_complement_management_reports: "Relatórios gerenciais",
+};
+
 const ROLE_DISPLAY_OVERRIDES: Record<string, string> = {
   inventory: "Estoque",
+  support: "Suporte",
   field_technician: "Técnico de Campo",
   operator: "Operador Logístico",
   technician: "Operador Logístico",
+  ...LEGACY_PROFILE_LABELS,
 };
 
 export function roleLabel(key: string): string {
   const normalized = key.trim().toLowerCase();
   return ROLE_DISPLAY_OVERRIDES[normalized] ?? resolveFrontendRoles([key])[0] ?? key;
+}
+
+// B-LEG-M11-06 (VOLTA visual V1) — a chave técnica nunca chega à tela de Usuários (§3): o perfil cuja definição não
+// veio do servidor aparece com este rótulo humano e neutro. É a ÚNICA função de rótulo da tela — chip, legenda,
+// ficha, matriz e explicação do acesso chamam só ela. Não inventa permissão nem afirma acesso.
+const UNDEFINED_PROFILE_LABEL = "Perfil sem definição";
+
+export function userRoleLabel(key: string): string {
+  const label = roleLabel(key);
+  return label === key || label.trim() === "" ? UNDEFINED_PROFILE_LABEL : label;
 }
 
 // Papéis atribuíveis a usuários da organização (RBAC_MATRIX) com rótulos distintos.
@@ -61,17 +99,19 @@ const ASSIGNABLE_ROLE_KEYS = [
   "auditor",
   "support",
   "field_dispatcher",
+  "field_technician",
+  "inventory",
 ] as const;
 
 export const USER_ROLE_OPTIONS: readonly { value: string; label: string }[] = ASSIGNABLE_ROLE_KEYS.map((value) => ({
   value,
-  label: roleLabel(value),
+  label: userRoleLabel(value),
 }));
 
 // Junta os papéis do usuário em rótulos PT-BR (dedup preservando ordem), "—" quando vazio.
 export function formatUserRoles(roles: readonly string[] | undefined): string {
   if (!roles || roles.length === 0) return "—";
-  const labels = [...new Set(roles.map((role) => roleLabel(role)))];
+  const labels = [...new Set(roles.map((role) => userRoleLabel(role)))];
   return labels.length > 0 ? labels.join(" · ") : "—";
 }
 
@@ -225,7 +265,7 @@ export function validateUser(input: { name?: string; email?: string; roles?: rea
     else if (email.length > EMAIL_MAX || !isEmail(email)) errors.push({ field: "email", message: "E-mail inválido." });
   }
 
-  if (!input.roles || input.roles.length === 0) errors.push({ field: "roles", message: "Selecione ao menos um papel." });
+  if (!input.roles || input.roles.length === 0) errors.push({ field: "roles", message: "Selecione ao menos um perfil de acesso." });
 
   return errors;
 }
@@ -308,12 +348,12 @@ export const USER_REASON_FEEDBACK: Record<string, UserSubmitFeedback> = {
   invalid_role: {
     reason: "invalid_role",
     field: "roles",
-    message: "Papel inválido para esta organização. Revise os papéis selecionados.",
+    message: "Perfil de acesso inválido para esta organização. Revise os perfis selecionados.",
   },
   user_role_required: {
     reason: "user_role_required",
     field: "roles",
-    message: "Selecione ao menos um papel.",
+    message: "Selecione ao menos um perfil de acesso.",
   },
   invalid_user_email: {
     reason: "invalid_user_email",

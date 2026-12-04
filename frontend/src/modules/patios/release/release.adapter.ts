@@ -1,3 +1,5 @@
+import { isAutomaticallyManagedReleaseRequirement } from "../../../../../src/modules/release/release-document-requirements";
+
 import type { ChargeStatementView } from "../charges/charges.types";
 import type { ImpoundStatus, ProcessListItem } from "../processes/processes.types";
 import type {
@@ -33,6 +35,15 @@ const RELATIONSHIP_LABELS: Record<RecipientRelationship, string> = {
 
 const RELEASE_KINDS: readonly ReleaseKind[] = ["STANDARD", "FOR_REPAIR"];
 const RELEASE_STATUSES: readonly ReleaseStatus[] = ["IN_PROGRESS", "AUTHORIZED", "COMPLETED", "RETURNED"];
+
+// B-LEG-M02-07B — a classificação vive no contrato puro do backend. O frontend não mantém uma segunda lista:
+// códigos novos entram aqui automaticamente quando o mapa documento → exigência for ampliado no domínio.
+export function isAutomaticallyManagedReleaseCheck(
+  check: Pick<ReleaseCheckDto, "code">,
+  discoveredCodes?: ReadonlySet<string>,
+): boolean {
+  return isAutomaticallyManagedReleaseRequirement(check.code) || (discoveredCodes?.has(check.code) ?? false);
+}
 const RELATIONSHIPS: readonly RecipientRelationship[] = ["OWNER", "ATTORNEY", "THIRD_PARTY"];
 
 export const RECIPIENT_RELATIONSHIP_OPTIONS: readonly { value: RecipientRelationship; label: string }[] =
@@ -73,6 +84,8 @@ export function releaseActionErrorMessage(reason: string | null | undefined, sta
       return "Registre a quitação de todos os débitos exigíveis antes de consumar a liberação.";
     case "release_requirement_unmet":
       return "Conclua todos os requisitos obrigatórios do checklist de liberação.";
+    case "requirement_automatic":
+      return "Este requisito é atualizado automaticamente pelos documentos da custódia. O dossiê foi recarregado.";
     case "release_authority_missing":
       return "Registre a autorização da autoridade solicitante antes de consumar a liberação.";
     case "release_recipient_missing":

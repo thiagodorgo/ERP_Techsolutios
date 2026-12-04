@@ -49,6 +49,8 @@ export class AttachmentService {
     entityTypeRaw: string,
     entityIdRaw: string,
     upload: AttachmentUpload,
+    // B-LEG-M12-11b — só o logo da filial pede SVG seguro (decisão de código, nunca do env nem da rota genérica).
+    options: { readonly allowSafeSvg?: boolean } = {},
   ): Promise<Attachment> {
     const entityType = parseRequiredEntityType(entityTypeRaw);
     const entityId = parseRequiredUuid(entityIdRaw, "entityId");
@@ -75,6 +77,7 @@ export class AttachmentService {
       buffer: upload.file.buffer,
       declaredMimeType: upload.file.mimeType,
       allowedMimeTypes: readChecklistStorageConfig().allowedMimeTypes,
+      allowSafeSvg: options.allowSafeSvg === true,
       scan: {
         tenantId: actor.tenantId,
         evidenceId: entityId,
@@ -229,7 +232,10 @@ export class AttachmentService {
   }
 }
 
-const memoryRepository = new InMemoryAttachmentRepository();
+const memoryRepository = new InMemoryAttachmentRepository(async (mutation) => {
+  const { getMemoryReleaseRepositoryForTests } = await import("../release/release.service.js");
+  await getMemoryReleaseRepositoryForTests().syncCustodyDocumentRequirementForTests(mutation);
+});
 let defaultServicePromise: Promise<AttachmentService> | undefined;
 
 export function createMemoryAttachmentService(resolver: AttachmentEntityResolver = createDefaultAttachmentEntityResolver()): AttachmentService {

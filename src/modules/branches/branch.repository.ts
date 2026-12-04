@@ -30,6 +30,8 @@ export class InMemoryBranchRepository implements BranchRepository {
     const now = new Date();
     const branch: Branch = {
       ...input,
+      // O logo só entra pelas rotas dedicadas (POST /branches/:id/logo) — nunca na criação.
+      logoAttachmentId: null,
       id: randomUUID(),
       createdAt: now,
       updatedAt: now,
@@ -77,10 +79,14 @@ export class InMemoryBranchRepository implements BranchRepository {
       ...(input.status === undefined ? {} : { status: input.status }),
       ...(input.parentBranchId === undefined ? {} : { parentBranchId: input.parentBranchId ?? undefined }),
       ...(input.yardId === undefined ? {} : { yardId: input.yardId ?? undefined }),
+      // INTERNO (rotas de logo): o PATCH público não envia logoAttachmentId (o service não o lê do body).
+      ...(input.logoAttachmentId === undefined ? {} : { logoAttachmentId: input.logoAttachmentId }),
       ...definedFields({
+        cnpj: input.cnpj,
         tradeName: input.tradeName,
         stateRegistration: input.stateRegistration,
         phone: input.phone,
+        companyEmail: input.companyEmail,
         postalCode: input.postalCode,
         street: input.street,
         number: input.number,
@@ -128,7 +134,11 @@ export class InMemoryBranchRepository implements BranchRepository {
 function matchesSearch(branch: Branch, search: string | undefined): boolean {
   if (!search) return true;
   const normalized = search.toLowerCase();
-  return [branch.name, branch.code].some((value) => value.toLowerCase().includes(normalized));
+  if ([branch.name, branch.code].some((value) => value.toLowerCase().includes(normalized))) return true;
+  // B-LEG-M12-11b — busca por CNPJ compara SÓ dígitos (aceita busca mascarada), mínimo de 2 dígitos
+  // para não casar tudo com busca vazia de dígitos.
+  const digits = normalized.replace(/\D/g, "");
+  return digits.length >= 2 && (branch.cnpj ?? "").includes(digits);
 }
 
 function definedFields<T extends Record<string, unknown>>(input: T): Partial<T> {

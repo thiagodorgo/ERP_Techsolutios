@@ -1,0 +1,44 @@
+{
+  "schemaVersion": 1,
+  "id": "b-leg-m08-10-external-owner-lookup-rbac",
+  "reason": "Registra a capacidade estreita de consulta externa de proprietário para administradores e operação autorizada.",
+  "decisionRef": "B-LEG-M08-10",
+  "operations": [
+    {
+      "kind": "grant",
+      "role": "super_admin",
+      "permission": "parties:external_lookup",
+      "after": "parties:merge"
+    },
+    {
+      "kind": "grant",
+      "role": "tenant_admin",
+      "permission": "parties:external_lookup",
+      "after": "parties:merge"
+    },
+    {
+      "kind": "grant",
+      "role": "platform_admin",
+      "permission": "parties:external_lookup",
+      "after": "parties:merge"
+    },
+    {
+      "kind": "grant",
+      "role": "operator",
+      "permission": "parties:external_lookup",
+      "after": "impound:read"
+    },
+    {
+      "kind": "grant",
+      "role": "legacy_yard_operator",
+      "permission": "parties:external_lookup",
+      "after": "parties:create"
+    },
+    {
+      "kind": "grant",
+      "role": "legacy_yard_supervisor",
+      "permission": "parties:external_lookup",
+      "after": "parties:update"
+    }
+  ]
+}

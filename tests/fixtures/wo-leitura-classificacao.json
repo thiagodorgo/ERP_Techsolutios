@@ -33,6 +33,9 @@
   "GET /api/v1/branches/:branchId": {
     "classe": "SEM-DADO-DE-OS"
   },
+  "GET /api/v1/branches/:branchId/logo": {
+    "classe": "SEM-DADO-DE-OS"
+  },
   "GET /api/v1/cheques": {
     "classe": "NAO-ALCANCADA"
   },
@@ -216,6 +219,9 @@
   "GET /api/v1/fines/:id/payable": {
     "classe": "NAO-ALCANCADA"
   },
+  "GET /api/v1/fiscal/configuration": {
+    "classe": "NAO-ALCANCADA"
+  },
   "GET /api/v1/fuel-logs": {
     "classe": "SEM-DADO-DE-OS",
     "pendencia": "P-WO-LEITURA-ID-EM-FROTA"
@@ -321,6 +327,9 @@
   "GET /api/v1/impound-processes/:processId/online-payments": {
     "classe": "NAO-ALCANCADA"
   },
+  "GET /api/v1/impound-processes/:processId/parties": {
+    "classe": "SEM-DADO-DE-OS"
+  },
   "GET /api/v1/impound-processes/:processId/qr-label": {
     "classe": "SEM-DADO-DE-OS"
   },
@@ -376,6 +385,9 @@
     "classe": "NAO-ALCANCADA"
   },
   "GET /api/v1/legacy-archive/records/:recordId/attachments/:attachmentId/file": {
+    "classe": "NAO-ALCANCADA"
+  },
+  "GET /api/v1/legacy-import/batches/:batchId/reconciliation": {
     "classe": "NAO-ALCANCADA"
   },
   "GET /api/v1/legacy-import/issues": {
@@ -500,6 +512,12 @@
     "classe": "NAO-ALCANCADA"
   },
   "GET /api/v1/parties/legal-entities/yards/:targetId": {
+    "classe": "NAO-ALCANCADA"
+  },
+  "GET /api/v1/parties/registry": {
+    "classe": "NAO-ALCANCADA"
+  },
+  "GET /api/v1/parties/registry/preferences": {
     "classe": "NAO-ALCANCADA"
   },
   "GET /api/v1/patios/dashboard/summary": {
@@ -879,6 +897,10 @@
     "classe": "CAMADA-COM-CAMINHO",
     "nota": "camada sem rota própria; a resposta vem da rota de mesmo caminho ou do 404"
   },
+  "MIDDLEWARE /api/v1/impound-processes · domainErrorHandler": {
+    "classe": "CAMADA-COM-CAMINHO",
+    "nota": "camada sem rota própria; a resposta vem da rota de mesmo caminho ou do 404"
+  },
   "MIDDLEWARE /api/v1/me · (anônima)": {
     "classe": "CAMADA-COM-CAMINHO",
     "nota": "camada sem rota própria; a resposta vem da rota de mesmo caminho ou do 404"
@@ -892,6 +914,10 @@
     "nota": "camada sem rota própria; a resposta vem da rota de mesmo caminho ou do 404"
   },
   "MIDDLEWARE /api/v1/navigation · tenantContextMiddleware": {
+    "classe": "CAMADA-COM-CAMINHO",
+    "nota": "camada sem rota própria; a resposta vem da rota de mesmo caminho ou do 404"
+  },
+  "MIDDLEWARE /api/v1/parties · domainErrorHandler": {
     "classe": "CAMADA-COM-CAMINHO",
     "nota": "camada sem rota própria; a resposta vem da rota de mesmo caminho ou do 404"
   },

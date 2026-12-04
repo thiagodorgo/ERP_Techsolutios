@@ -77,6 +77,15 @@ async function makeClosedProcess(tenantId: string, opts: { enteredDaysAgo?: numb
     completedAt: new Date(Date.now() - (opts.enteredDaysAgo ?? 120) * MS_PER_DAY),
     actorId: undefined,
   });
+  await impound.applyTransition({
+    tenantId: tenantId,
+    processId: process.id,
+    expectedFrom: "IN_REMOVAL",
+    to: "RECEPTION",
+    setEnteredAt: true,
+    setFrozenAt: false,
+    event: { type: "STATUS_CHANGE", payload: { from: "IN_REMOVAL", to: "RECEPTION", reason: null }, occurredAt: new Date(Date.now() - (opts.enteredDaysAgo ?? 120) * MS_PER_DAY), actorId: undefined },
+  });
   const steps: Array<[ImpoundStatus, ImpoundStatus, boolean]> = [
     ["RECEPTION", "ACTIVE_CUSTODY", false],
     ["ACTIVE_CUSTODY", "AUCTION_ELIGIBLE", false],
@@ -346,6 +355,15 @@ test("(10) gate FSM: liquidar em ACTIVE_CUSTODY/AUCTIONED/DIRECT_RECYCLING → 4
       tenantId: actor.tenantId, serviceOrderId: randomUUID(), profileId: randomUUID(),
       originAuthority: "A", unidentifiedReason: "r", completedAt: new Date(Date.now() - 120 * MS_PER_DAY), actorId: undefined,
     });
+  await impound.applyTransition({
+    tenantId: actor.tenantId,
+    processId: process.id,
+    expectedFrom: "IN_REMOVAL",
+    to: "RECEPTION",
+    setEnteredAt: true,
+    setFrozenAt: false,
+    event: { type: "STATUS_CHANGE", payload: { from: "IN_REMOVAL", to: "RECEPTION", reason: null }, occurredAt: new Date(Date.now() - 120 * MS_PER_DAY), actorId: undefined },
+  });
     await impound.applyTransition({
       tenantId: actor.tenantId, processId: process.id, expectedFrom: "RECEPTION", to: status,
       setEnteredAt: false, setFrozenAt: false,
