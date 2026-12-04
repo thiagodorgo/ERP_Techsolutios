@@ -59,7 +59,6 @@ const WorkOrdersPage = lazy(() =>
 
 const ClientesPage = lazy(() => import("./modules/registry/customers/pages/ClientesPage").then((m) => ({ default: m.ClientesPage })));
 const PessoasPage = lazy(() => import("./modules/registry/parties/pages/PessoasPage").then((m) => ({ default: m.PessoasPage })));
-const DuplicadasPage = lazy(() => import("./modules/registry/parties/pages/DuplicadasPage").then((m) => ({ default: m.DuplicadasPage })));
 const ViaturasPage = lazy(() => import("./modules/registry/vehicles/pages/ViaturasPage").then((m) => ({ default: m.ViaturasPage })));
 const EquipesPage = lazy(() => import("./modules/registry/teams/pages/EquipesPage").then((m) => ({ default: m.EquipesPage })));
 const ServicosPage = lazy(() => import("./modules/registry/service-catalog/pages/ServicosPage").then((m) => ({ default: m.ServicosPage })));
@@ -319,14 +318,6 @@ export function App() {
               element={
                 <PermissionGuard permissions={["parties:read"]}>
                   <PessoasPage />
-                </PermissionGuard>
-              }
-            />
-            <Route
-              path="/cadastros/pessoas/duplicadas"
-              element={
-                <PermissionGuard permissions={["parties:merge"]}>
-                  <DuplicadasPage />
                 </PermissionGuard>
               }
             />

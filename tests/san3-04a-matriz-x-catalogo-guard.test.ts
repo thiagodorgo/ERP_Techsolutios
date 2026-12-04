@@ -677,8 +677,7 @@ const ORFAS_ESPERADAS = [
   "expense_audit:read",
   "os.manage",
   "os.read",
-  // B-LEG-M08-01: merge é catálogo antecipado; a operação pertence ao bloco M08-08.
-  "parties:merge",
+  // B-LEG-M08-04: `parties:merge` SAIU das órfãs — ganhou as rotas de fusão (party-merge.routes.ts).
   "finance.manage",
   "finance.read",
   "finance:read",
@@ -694,7 +693,7 @@ function walkTs(dir: string, acc: string[] = []): string[] {
   return acc;
 }
 
-test("[órfãs] as 28 chaves que nenhuma rota compara são exatamente as nomeadas — órfã nova ou órfã que ganhou rota move o número COM nome", () => {
+test("[órfãs] as 27 chaves que nenhuma rota compara são exatamente as nomeadas — órfã nova ou órfã que ganhou rota move o número COM nome", () => {
   const files = walkTs(SRC_DIR)
     .map((f) => f.split("\\").join("/"))
     .filter((f) =>

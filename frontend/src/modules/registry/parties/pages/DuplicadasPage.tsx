@@ -1,4 +1,4 @@
-// B-LEG-M08-04 — Pessoas possivelmente duplicadas. Nasce da tela-modelo de Pessoas (mesmo cabeçalho, mesmos
+// B-LEG-M08-04 — Pessoas possivelmente duplicadas (vista `/cadastros/pessoas?vista=duplicadas`). Nasce da tela-modelo de Pessoas (mesmo cabeçalho, mesmos
 // indicadores clicáveis, mesma lista densa de uma linha que abre o detalhe embaixo — D-PADRAO-BLOCOS-CLICAVEIS).
 // A sugestão é só sugestão: nada funde sozinho. Fundir pede motivo; toda fusão pode ser desfeita, também com motivo.
 // Os nomes e documentos chegam mascarados; o dado completo continua só pela tela de Pessoas, com finalidade.
@@ -145,7 +145,7 @@ export function DuplicadasPage() {
         <div className="pat-filtro-chip-bar">
           <span className="pat-filtro-chip">
             Filtro: parecidas com a pessoa escolhida{" "}
-            <button type="button" aria-label="Tirar o filtro" onClick={() => { setSearchParams({}); setPage(1); }}>
+            <button type="button" aria-label="Tirar o filtro" onClick={() => { setSearchParams({ vista: "duplicadas" }); setPage(1); }}>
               ×
             </button>
           </span>
