@@ -105,7 +105,8 @@ test("A1: a matriz da aparência C mostra os perfis fora dos nove e explica os q
   assert.match(html, /aria-label="Gestor de unidade: 1 usuários — filtrar a lista"/);
   assert.match(html, /Gestor de unidade em Pátios: (Total|Altera|Consulta)/);
   assert.match(html, /perfil de plataforma, fora da definição dos perfis da organização/);
-  assert.match(html, /perfil_que_nao_veio \(1\): definição indisponível/);
+  assert.match(html, /Perfil sem definição \(1\): definição indisponível/);
+  assert.doesNotMatch(html, /perfil_que_nao_veio/, "a chave técnica não chega à tela (VOLTA visual V1, §3)");
   // Cada módulo da matriz tem cabeçalho clicável.
   for (const module of ACCESS_MODULES) assert.match(html, new RegExp(`aria-label="Quem altera ${module.label} — filtrar a lista"`));
 });

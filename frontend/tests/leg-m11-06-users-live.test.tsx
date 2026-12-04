@@ -297,7 +297,8 @@ test("[A1] ficha da aparência C explica o acesso pela definição real: viewer 
     assert.match(caio, /Pátios/, "o gestor de unidade do sistema antigo mexe em Pátios");
 
     const eva = await detailText("Eva Desconhecida");
-    assert.match(eva, /Acesso indisponível: a definição de perfil_que_nao_veio não veio do servidor\./);
+    assert.match(eva, /Acesso indisponível: a definição de Perfil sem definição não veio do servidor\./);
+    assert.doesNotMatch(eva, /perfil_que_nao_veio/, "a chave técnica não chega à tela (VOLTA visual V1, §3)");
     assert.doesNotMatch(eva, /Altera:/, "sem perfil conhecido a ficha não afirma 'Altera: —'");
 
     const davi = await detailText("Davi Plataforma");

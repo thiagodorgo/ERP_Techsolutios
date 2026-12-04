@@ -1,4 +1,4 @@
-import { AlertTriangle, Ban, CheckCircle2, ChevronDown, Monitor, Pencil, Plus, RotateCcw, ScrollText, Search } from "lucide-react";
+import { AlertTriangle, Ban, CheckCircle2, ChevronDown, ChevronUp, Monitor, Pencil, Plus, RotateCcw, ScrollText, Search } from "lucide-react";
 import { Fragment, type ReactNode, useMemo, useState } from "react";
 import { Link } from "react-router-dom";
 
@@ -551,8 +551,8 @@ export function UsersPage() {
         >
           {cells(row)}
           <td>
-            <span className="pat-chevron-icon">
-              <ChevronDown size={15} aria-hidden="true" />
+            <span className="pat-chevron-icon users-chevron">
+              {expanded ? <ChevronUp size={15} aria-hidden="true" /> : <ChevronDown size={15} aria-hidden="true" />}
             </span>
           </td>
         </tr>

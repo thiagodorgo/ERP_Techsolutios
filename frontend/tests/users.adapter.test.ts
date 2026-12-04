@@ -64,8 +64,8 @@ test("users adapter: papéis → rótulos PT-BR (mapa reutilizado do auth.adapte
   assert.equal(roleLabel("inventory"), "Estoque");
   assert.equal(roleLabel("field_technician"), "Técnico de Campo");
   assert.equal(roleLabel("operator"), "Operador Logístico");
-  // Papel sem mapeamento não é inventado nem sumido — cai na própria chave.
-  assert.equal(roleLabel("papel_desconhecido"), "papel_desconhecido");
+  // Papel sem mapeamento não é inventado nem some — rótulo humano e neutro (VOLTA visual V1, §3).
+  assert.equal(roleLabel("papel_desconhecido"), "Perfil sem definição");
 
   assert.equal(formatUserRoles(["tenant_admin", "manager"]), "Administrador · Gestor Operacional");
   assert.equal(formatUserRoles([]), "—");
