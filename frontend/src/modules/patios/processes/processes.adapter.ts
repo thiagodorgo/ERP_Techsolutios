@@ -349,6 +349,8 @@ function adaptListItem(input: unknown): ProcessListItem | null {
     vehicleColor: readString(item, ["vehicleColor", "vehicle_color"]) ?? null,
     vehicleTypeId: readString(item, ["vehicleTypeId", "vehicle_type_id"]) ?? null,
     removalDocumentNumber: readString(item, ["removalDocumentNumber", "removal_document_number"]) ?? null,
+    financialInstitutionId: readString(item, ["financialInstitutionId", "financial_institution_id"]) ?? null,
+    financialInstitutionName: readString(item, ["financialInstitutionName", "financial_institution_name"]) ?? null,
     vehicleUnidentified: readBoolean(item, ["vehicleUnidentified", "vehicle_unidentified"]) ?? false,
     yardId: readString(item, ["yardId", "yard_id"]) ?? null,
     profileId: readString(item, ["profileId", "profile_id"]) ?? "",
