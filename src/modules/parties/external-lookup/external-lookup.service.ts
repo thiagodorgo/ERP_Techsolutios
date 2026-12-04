@@ -43,7 +43,6 @@ export class ExternalLookupService {
     try {
       result = await this.provider.lookupOwnerByPlate(context.plate);
     } catch (error) {
-      if (error instanceof ExternalLookupError) throw error;
       await this.repository.recordFailure(common, safeFailureReason(error));
       throw new ExternalLookupError(503, "EXTERNAL_LOOKUP_UNAVAILABLE", "provider_unavailable", "External lookup is temporarily unavailable.");
     }

@@ -7,7 +7,10 @@ import test from "node:test";
 import express from "express";
 
 import type { ExternalLookupServiceResolver } from "../../src/modules/parties/external-lookup/external-lookup.controller.js";
+import { InMemoryExternalLookupRepository } from "../../src/modules/parties/external-lookup/external-lookup.repository.js";
+import { ExternalLookupService } from "../../src/modules/parties/external-lookup/external-lookup.service.js";
 import { ExternalLookupError } from "../../src/modules/parties/external-lookup/external-lookup.types.js";
+import type { VehicleRegistryProvider } from "../../src/modules/parties/external-lookup/external-lookup.types.js";
 import { createPartyRouter } from "../../src/modules/parties/party.routes.js";
 import type { PartyServiceResolver } from "../../src/modules/parties/party.controller.js";
 
@@ -137,6 +140,51 @@ test("POST external-owner-lookup 403 de escopo sai no formato de erro do domíni
     const body = (await response.json()) as { error: { code: string; reason: string; message: string } };
     assert.equal(body.error.code, "EXTERNAL_LOOKUP_SCOPE_FORBIDDEN");
     assert.equal(body.error.reason, "scope_forbidden");
+  } finally {
+    await http.close();
+  }
+});
+
+test("POST external-owner-lookup 503 sanitizado quando o PROVEDOR lança erro estruturado (A01, serviço real)", async () => {
+  const tenantId = randomUUID();
+  const userId = randomUUID();
+  const processId = randomUUID();
+  const repository = new InMemoryExternalLookupRepository();
+  repository.seedProcess({ tenantId, processId, plate: "ABC1D23" });
+  const counter = { calls: 0 };
+  const provider: VehicleRegistryProvider = {
+    source: "fake-registry",
+    unitCost: "1.250000",
+    currency: "BRL",
+    async lookupOwnerByPlate() {
+      counter.calls += 1;
+      if (counter.calls === 1) throw new ExternalLookupError(503, "SYNTHETIC_UPSTREAM_CODE", "synthetic_upstream_reason", "upstream-detail-synthetic");
+      return { status: "NOT_FOUND", opaqueResult: {} };
+    },
+  };
+  const actor = { tenantId, userId, roles: ["operator"] as const, permissions: ["parties:external_lookup"] as const };
+  const service = new ExternalLookupService(repository, provider, { listByUserForTenant: async () => [{ scope_type: "ORGANIZATION" }] }, () => new Date("2026-12-04T15:00:00.000Z"));
+  await service.configureDailyLimit(actor, userId, 1);
+  const http = await httpWith(service as unknown as Record<string, unknown>);
+  try {
+    const url = http.url(`/api/v1/impound-processes/${processId}/external-owner-lookup`);
+    const headers = http.headers(tenantId, userId);
+    const first = await fetch(url, { method: "POST", headers });
+    assert.equal(first.status, 503);
+    const firstBody = (await first.json()) as { error: { code: string; reason: string; message: string } };
+    assert.deepEqual(firstBody.error, {
+      code: "EXTERNAL_LOOKUP_UNAVAILABLE",
+      reason: "provider_unavailable",
+      message: "External lookup is temporarily unavailable.",
+    });
+    assert.deepEqual(repository.outcomes.map((outcome) => outcome.status), ["FAILED"], "a tentativa fica registrada");
+    assert.equal(repository.usageCount(tenantId, userId, "2026-12-04"), 0, "a cota voltou no dia congelado");
+    assert.deepEqual([...repository.reservations.values()].map((reservation) => reservation.status), ["RELEASED"]);
+    const second = await fetch(url, { method: "POST", headers });
+    assert.equal(second.status, 201, "a consulta seguinte não fica bloqueada pela falha anterior");
+    const secondBody = (await second.json()) as { data: { status: string } };
+    assert.equal(secondBody.data.status, "NOT_FOUND");
+    assert.equal(counter.calls, 2, "o provedor foi chamado de novo");
   } finally {
     await http.close();
   }

@@ -11,6 +11,7 @@ import { fileURLToPath } from "node:url";
 import { createPrismaClient } from "../src/database/pg-connection.js";
 import { withTenantRls } from "../src/database/rls.js";
 import { PrismaExternalLookupRepository } from "../src/modules/parties/external-lookup/external-lookup-prisma.repository.js";
+import { ExternalLookupService } from "../src/modules/parties/external-lookup/external-lookup.service.js";
 import { ExternalLookupError } from "../src/modules/parties/external-lookup/external-lookup.types.js";
 import { createEphemeralRole, type EphemeralRole } from "./helpers/auth-identity-fixture.js";
 
@@ -265,5 +266,40 @@ if (!connectionString) {
       return { limits: limits[0].n, usages: usages[0].n, reservations: reservations[0].n, calls: calls[0].n };
     });
     assert.deepEqual(visible, { limits: 1, usages: 1, reservations: 1, calls: 1 }, "o papel limitado só enxerga a organização do GUC");
+  });
+
+  test("[R7] A01 pelo SERVIÇO com repositório Prisma: erro estruturado do provedor grava FAILED e devolve a reserva no dia congelado", async () => {
+    const tenantA = await newTenant();
+    const userA = await newUser(tenantA);
+    const profileA = await newProfile(tenantA);
+    const processA = await newProcess(tenantA, profileA, null, "ABC1D23");
+    const actor = { tenantId: tenantA, userId: userA, roles: ["operator"] as const, permissions: ["parties:external_lookup"] as const };
+    const counter = { calls: 0 };
+    const provider = {
+      source: "fake-registry",
+      unitCost: "1.250000",
+      currency: "BRL",
+      async lookupOwnerByPlate() {
+        counter.calls += 1;
+        if (counter.calls === 1) throw new ExternalLookupError(503, "SYNTHETIC_UPSTREAM_CODE", "synthetic_upstream_reason", "upstream-detail-synthetic");
+        return { status: "NOT_FOUND" as const, opaqueResult: {} };
+      },
+    };
+    const service = new ExternalLookupService(repository, provider, { listByUserForTenant: async () => [{ scope_type: "ORGANIZATION" }] }, () => new Date("2026-12-03T15:00:00.000Z"));
+    await service.configureDailyLimit(actor, userA, 1);
+    await assert.rejects(() => service.lookupOwner(actor, processA),
+      (error: unknown) => error instanceof ExternalLookupError && error.statusCode === 503 && error.code === "EXTERNAL_LOOKUP_UNAVAILABLE" && error.reason === "provider_unavailable");
+    assert.equal(await usedCount(tenantA, userA, "2026-12-03"), 0, "a cota voltou no dia CONGELADO da reserva");
+    const reservations = (await db.$queryRawUnsafe(
+      `SELECT status FROM external_lookup_reservations WHERE tenant_id = $1::uuid`, tenantA)) as Array<{ status: string }>;
+    assert.deepEqual(reservations.map((row) => row.status), ["RELEASED"]);
+    const failures = (await db.$queryRawUnsafe(
+      `SELECT count(*)::int AS n, min(failure_reason) AS failure_reason FROM external_lookup_calls WHERE tenant_id = $1::uuid AND status = 'FAILED'`, tenantA)) as Array<{ n: number; failure_reason: string | null }>;
+    assert.equal(failures[0]!.n, 1, "a tentativa ficou registrada como FAILED");
+    assert.equal(failures[0]!.failure_reason, "provider_unavailable", "sem detalhe do provedor no registro");
+    const second = await service.lookupOwner(actor, processA);
+    assert.equal(second.status, "NOT_FOUND");
+    assert.equal(counter.calls, 2, "a consulta seguinte chega ao provedor");
+    assert.equal(await usedCount(tenantA, userA, "2026-12-03"), 1, "consumo final 1");
   });
 }

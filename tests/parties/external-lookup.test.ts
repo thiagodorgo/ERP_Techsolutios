@@ -3,7 +3,7 @@ import { randomUUID } from "node:crypto";
 import test from "node:test";
 import { InMemoryExternalLookupRepository } from "../../src/modules/parties/external-lookup/external-lookup.repository.js";
 import { ExternalLookupService } from "../../src/modules/parties/external-lookup/external-lookup.service.js";
-import type { ExternalOwner, VehicleRegistryProvider } from "../../src/modules/parties/external-lookup/external-lookup.types.js";
+import type { ExternalLookupRepository, ExternalOwner, VehicleRegistryProvider } from "../../src/modules/parties/external-lookup/external-lookup.types.js";
 import { ExternalLookupError } from "../../src/modules/parties/external-lookup/external-lookup.types.js";
 import { deriveBusinessDate } from "../../src/config/business-time.js";
 
@@ -176,6 +176,80 @@ test("falha do provedor é registrada sem segredo ou payload e devolve 503 sanit
   await service.configureDailyLimit(actor(), userA, 1);
   await assert.rejects(() => service.lookupOwner(actor(), processA), (error: unknown) => error instanceof ExternalLookupError && error.statusCode === 503 && !error.message.includes("secret-value"));
   assert.equal(repository.outcomes[0]?.status, "FAILED");
+});
+
+test("A01: toda rejeição do provedor (Error, ExternalLookupError, não-Error) sai no envelope público sanitizado (t1-10)", async () => {
+  const rejections: ReadonlyArray<unknown> = [
+    new Error("upstream-detail-synthetic"),
+    new ExternalLookupError(503, "SYNTHETIC_UPSTREAM_CODE", "synthetic_upstream_reason", "upstream-detail-synthetic"),
+    { detail: "upstream-detail-synthetic" },
+  ];
+  for (const rejection of rejections) {
+    const repository = new InMemoryExternalLookupRepository();
+    repository.seedProcess({ tenantId: tenantA, processId: processA, plate: "ABC1D23" });
+    const failing: VehicleRegistryProvider = { source: "fake-registry", unitCost: "1.250000", currency: "BRL", async lookupOwnerByPlate() { throw rejection; } };
+    const service = new ExternalLookupService(repository, failing, organizationWide, () => new Date("2026-12-04T15:00:00.000Z"));
+    await service.configureDailyLimit(actor(), userA, 1);
+    await assert.rejects(() => service.lookupOwner(actor(), processA), (error: unknown) => {
+      assert.ok(error instanceof ExternalLookupError, "o erro público é do domínio, nunca a classe do provedor");
+      assert.equal(error.statusCode, 503);
+      assert.equal(error.code, "EXTERNAL_LOOKUP_UNAVAILABLE");
+      assert.equal(error.reason, "provider_unavailable");
+      assert.equal(error.message, "External lookup is temporarily unavailable.");
+      return true;
+    });
+  }
+});
+
+test("A01: erro estruturado grava FAILED, libera a reserva original e a consulta seguinte chega ao provedor (t1-10)", async () => {
+  const repository = new InMemoryExternalLookupRepository();
+  repository.seedProcess({ tenantId: tenantA, processId: processA, plate: "ABC1D23" });
+  const counter = { calls: 0 };
+  const intermitente: VehicleRegistryProvider = {
+    source: "fake-registry",
+    unitCost: "1.250000",
+    currency: "BRL",
+    async lookupOwnerByPlate() {
+      counter.calls += 1;
+      if (counter.calls === 1) throw new ExternalLookupError(503, "SYNTHETIC_UPSTREAM_CODE", "synthetic_upstream_reason", "upstream-detail-synthetic");
+      return { status: "NOT_FOUND", opaqueResult: {} };
+    },
+  };
+  const service = new ExternalLookupService(repository, intermitente, organizationWide, () => new Date("2026-12-04T15:00:00.000Z"));
+  await service.configureDailyLimit(actor(), userA, 1);
+  await assert.rejects(() => service.lookupOwner(actor(), processA), (error: unknown) => error instanceof ExternalLookupError && error.statusCode === 503);
+  assert.deepEqual(repository.outcomes.map((outcome) => outcome.status), ["FAILED"], "a tentativa fica registrada");
+  const [primeira] = [...repository.reservations.values()];
+  assert.equal(primeira.status, "RELEASED", "a reserva da falha volta para a cota");
+  assert.equal(repository.usageCount(tenantA, userA, "2026-12-04"), 0, "o contador devolveu a cota no dia congelado");
+  const segunda = await service.lookupOwner(actor(), processA);
+  assert.equal(segunda.status, "NOT_FOUND");
+  assert.equal(segunda.remainingToday, 0);
+  assert.equal(counter.calls, 2, "a consulta seguinte chega ao provedor");
+  assert.equal(repository.usageCount(tenantA, userA, "2026-12-04"), 1, "consumo final 1, nunca negativo nem 2");
+});
+
+test("A01: falha ao PERSISTIR um sucesso externo não chama recordFailure nem devolve a cota", async () => {
+  const base = new InMemoryExternalLookupRepository();
+  base.seedProcess({ tenantId: tenantA, processId: processA, plate: "ABC1D23" });
+  const counter = { calls: 0 };
+  let failureCalls = 0;
+  const repository: ExternalLookupRepository = {
+    getContext: (tenantId, processId) => base.getContext(tenantId, processId),
+    setDailyLimit: (tenantId, userId, dailyLimit, actorId) => base.setDailyLimit(tenantId, userId, dailyLimit, actorId),
+    reserve: (tenantId, userId, now) => base.reserve(tenantId, userId, now),
+    async recordResult() { throw new Error("persistencia-indisponivel"); },
+    recordFailure: (input, reason) => { failureCalls += 1; return base.recordFailure(input, reason); },
+  };
+  const service = new ExternalLookupService(repository, provider(counter), organizationWide, () => new Date("2026-12-04T15:00:00.000Z"));
+  await service.configureDailyLimit(actor(), userA, 1);
+  await assert.rejects(() => service.lookupOwner(actor(), processA), (error: unknown) => error instanceof Error && error.message === "persistencia-indisponivel");
+  assert.equal(counter.calls, 1, "a consulta externa aconteceu");
+  assert.equal(failureCalls, 0, "falha de persistência NÃO é falha do provedor");
+  assert.equal(base.usageCount(tenantA, userA, "2026-12-04"), 1, "a cota permanece consumida");
+  const [reserva] = [...base.reservations.values()];
+  assert.equal(reserva.status, "RESERVED", "a reserva de sucesso não é compensada");
+  assert.deepEqual(base.outcomes, [], "nenhum FAILED fabricado para uma consulta que aconteceu");
 });
 
 test("cota reinicia à meia-noite de São Paulo, não à meia-noite UTC (t1-08)", async () => {
