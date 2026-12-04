@@ -103,6 +103,10 @@
   "classe": "SEM-ALCANCE-CAMPO",
   "n": 1
  },
+ "ROTA DELETE /api/v1/branches/:branchId/logo": {
+  "classe": "SEM-ALCANCE-CAMPO",
+  "n": 1
+ },
  "ROTA DELETE /api/v1/cheques/:chequeId": {
   "classe": "SEM-ALCANCE-CAMPO",
   "n": 1
@@ -240,6 +244,10 @@
   "n": 1
  },
  "ROTA GET /api/v1/branches/:branchId": {
+  "classe": "LEITURA",
+  "n": 1
+ },
+ "ROTA GET /api/v1/branches/:branchId/logo": {
   "classe": "LEITURA",
   "n": 1
  },
@@ -1624,6 +1632,10 @@
   "n": 1
  },
  "ROTA POST /api/v1/branches": {
+  "classe": "SEM-ALCANCE-CAMPO",
+  "n": 1
+ },
+ "ROTA POST /api/v1/branches/:branchId/logo": {
   "classe": "SEM-ALCANCE-CAMPO",
   "n": 1
  },

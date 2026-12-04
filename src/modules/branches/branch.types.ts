@@ -14,10 +14,14 @@ export type BranchKind = (typeof BRANCH_KINDS)[number];
 // is_active/created_by/updated_by: desativação lógica = status "inactive" (sem delete físico).
 // B-LEG-M12-11 — dados cadastrais da empresa legada (= filial, D-M02-7). Todos opcionais/nulos;
 // nenhum segredo ou referência de storage em coluna de acesso público.
+// B-LEG-M12-11b — entram CNPJ (14 dígitos, DV validado no servidor) e o e-mail da empresa; o logo
+// vive no storage único de anexos (entity_type 'branch') e a filial guarda só `logoAttachmentId`.
 export type BranchCompanyFields = {
+  readonly cnpj: string | null;
   readonly tradeName: string | null;
   readonly stateRegistration: string | null;
   readonly phone: string | null;
+  readonly companyEmail: string | null;
   readonly postalCode: string | null;
   readonly street: string | null;
   readonly number: string | null;
@@ -45,6 +49,8 @@ export type Branch = {
   readonly code: string;
   readonly kind: BranchKind;
   readonly status: string;
+  /** B-LEG-M12-11b — id do anexo (entity_type 'branch') com o logo; gerenciado SÓ pelas rotas de logo. */
+  readonly logoAttachmentId: string | null;
   readonly createdAt: Date;
   readonly updatedAt: Date;
 } & BranchCompanyFields;
@@ -67,13 +73,16 @@ export type ListBranchResult = {
   readonly offset: number;
 };
 
-export type CreateBranchInput = Omit<Branch, "id" | "createdAt" | "updatedAt">;
+// O logo nunca nasce com a filial: `logoAttachmentId` fica fora da criação (as rotas de logo o gerenciam).
+export type CreateBranchInput = Omit<Branch, "id" | "createdAt" | "updatedAt" | "logoAttachmentId">;
 
 export type UpdateBranchInput = Partial<Pick<Branch, "name" | "code" | "kind" | "status">> & BranchCompanyInput & {
   readonly tenantId: string;
   readonly branchId: string;
   readonly parentBranchId?: string | null;
   readonly yardId?: string | null;
+  /** INTERNO (rotas de logo): o PATCH público não aceita este campo — ele não vem do body. */
+  readonly logoAttachmentId?: string | null;
 };
 
 export class BranchError extends Error {

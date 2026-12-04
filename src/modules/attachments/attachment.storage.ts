@@ -79,8 +79,14 @@ export function isMultipartAttachmentRequest(request: Request): boolean {
   return request.is("multipart/form-data") === "multipart/form-data";
 }
 
-export async function parseMultipartAttachmentRequest(request: Request): Promise<AttachmentUpload> {
+export async function parseMultipartAttachmentRequest(
+  request: Request,
+  // B-LEG-M12-11b — tipos declarados aceitos A MAIS por uma via específica (hoje só o SVG do logo da filial). Só
+  // o declarado passa aqui: o conteúdo continua decidido pelo gate único, que exige `allowSafeSvg` da via.
+  options: { readonly extraDeclaredMimeTypes?: readonly string[] } = {},
+): Promise<AttachmentUpload> {
   const config = readChecklistStorageConfig();
+  const allowedDeclared = [...config.allowedMimeTypes, ...(options.extraDeclaredMimeTypes ?? [])];
 
   return new Promise((resolve, reject) => {
     const fields = new Map<string, string>();
@@ -113,7 +119,7 @@ export async function parseMultipartAttachmentRequest(request: Request): Promise
       fileName = info.filename;
       mimeType = info.mimeType.toLowerCase();
 
-      if (!config.allowedMimeTypes.includes(mimeType)) {
+      if (!allowedDeclared.includes(mimeType)) {
         fail(new AttachmentError(415, "ATTACHMENT_UNSUPPORTED_MEDIA_TYPE", "unsupported_media_type", "Attachment MIME type is not allowed."));
         file.resume();
         return;
@@ -284,6 +290,9 @@ function extensionForMimeType(mimeType: string): string {
       return ".webp";
     case "application/pdf":
       return ".pdf";
+    // B-LEG-M12-11b — só o logo da filial chega aqui com SVG (gate único com `allowSafeSvg`).
+    case "image/svg+xml":
+      return ".svg";
     default:
       return ".bin";
   }
