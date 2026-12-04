@@ -4,6 +4,7 @@ import test from "node:test";
 import type { NavigationAccessContext } from "../src/navigation/types";
 
 const CADASTROS_PATHS = [
+  "/cadastros/pessoas",
   "/cadastros/clientes",
   "/cadastros/viaturas",
   "/cadastros/equipes",
@@ -18,6 +19,7 @@ const CADASTROS_PATHS = [
 ];
 
 const REGISTRY_PERMISSIONS = [
+  "parties:read",
   "customers:read",
   "vehicles:read",
   "teams:read",
@@ -35,7 +37,7 @@ function flattenPaths(items: readonly { path: string; children?: readonly { path
   return items.flatMap((item) => [item.path, ...(item.children?.map((child) => child.path) ?? [])]);
 }
 
-test("cadastros: Gestor com permissoes de leitura ve todas as 11 telas do menu Cadastros (A5 + Ω2-a + Ω2-b + Ω2-c + Ω2-d)", async () => {
+test("cadastros: Gestor com permissoes de leitura ve todas as 12 telas do menu Cadastros (A5 + M08-02)", async () => {
   const { filterNavigationItems } = await import("../src/navigation/types");
   const { tenantNavigation } = await import("../src/navigation/tenantNavigation");
 
@@ -113,7 +115,7 @@ test("cadastros: cada tela some individualmente ao faltar sua permissao de leitu
   assert.equal(paths.includes("/cadastros/servicos"), true);
 });
 
-test("cadastros: rotulo do grupo 'Cadastros' resolve e agrupa as 11 telas (A5 + Ω2-a + Ω2-b + Ω2-c + Ω2-d)", async () => {
+test("cadastros: rotulo do grupo 'Cadastros' resolve e agrupa as 12 telas (A5 + M08-02)", async () => {
   const { filterNavigationItems } = await import("../src/navigation/types");
   const { tenantNavigation } = await import("../src/navigation/tenantNavigation");
   const { groupNavigationItems, navigationGroupLabels } = await import("../src/modules/navigation/navigation.adapter");
@@ -133,7 +135,7 @@ test("cadastros: rotulo do grupo 'Cadastros' resolve e agrupa as 11 telas (A5 + 
 
   assert.ok(registryGroup, "grupo registry deve existir");
   assert.equal(registryGroup.label, "Cadastros");
-  assert.equal(registryGroup.items.length, 11);
+  assert.equal(registryGroup.items.length, 12);
   assert.deepEqual(
     registryGroup.items.map((item) => item.path).sort(),
     [...CADASTROS_PATHS].sort(),

@@ -378,6 +378,9 @@
   "GET /api/v1/legacy-archive/records/:recordId/attachments/:attachmentId/file": {
     "classe": "NAO-ALCANCADA"
   },
+  "GET /api/v1/legacy-import/batches/:batchId/reconciliation": {
+    "classe": "NAO-ALCANCADA"
+  },
   "GET /api/v1/legacy-import/issues": {
     "classe": "NAO-ALCANCADA"
   },
@@ -482,6 +485,12 @@
     "classe": "NAO-ALCANCADA"
   },
   "GET /api/v1/parties/:partyId/personal-data": {
+    "classe": "NAO-ALCANCADA"
+  },
+  "GET /api/v1/parties/registry": {
+    "classe": "NAO-ALCANCADA"
+  },
+  "GET /api/v1/parties/registry/preferences": {
     "classe": "NAO-ALCANCADA"
   },
   "GET /api/v1/patios/dashboard/summary": {
