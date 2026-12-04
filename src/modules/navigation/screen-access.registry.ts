@@ -63,6 +63,12 @@ const ROUTE_ONLY_SCREENS: readonly ScreenAccessEntry[] = [
     "PATCH /api/v1/work-orders/:workOrderId/status",
     "POST /api/v1/work-orders/:workOrderId/assign",
   ]),
+  screen("tenant.legacyArchiveAccessLog", "/legacy-archive/access-log", ["legacy_archive:read_access_log"], [
+    "GET /api/v1/legacy-archive/records",
+  ]),
+  screen("tenant.legacyArchiveMedia", "/legacy-archive/media", ["legacy_archive:read_media"], [
+    "GET /api/v1/legacy-archive/records",
+  ]),
 ];
 
 export const SCREEN_ACCESS_CATALOG: readonly ScreenAccessEntry[] = [

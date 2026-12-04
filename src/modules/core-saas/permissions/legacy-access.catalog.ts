@@ -85,6 +85,10 @@ const TENANT_SCREEN_PERMISSION_KEYS: readonly `screen:${string}`[] = [
   "screen:tenant.checklistEditor",
   "screen:operations.workOrderCreate",
   "screen:operations.workOrderDetail",
+  "screen:tenant.legacyArchive",
+  "screen:tenant.legacyArchiveAccessLog",
+  "screen:tenant.legacyArchiveMedia",
+  "screen:tenant.legacyHolds",
 ];
 
 export const LEGACY_ACCESS_PERMISSION_KEYS = [
