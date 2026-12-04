@@ -129,8 +129,9 @@ class _ChecklistRunScreenState extends ConsumerState<ChecklistRunScreen> {
     } catch (e) {
       if (mounted) {
         setState(() => _completing = false);
-        ScaffoldMessenger.of(context)
-            .showSnackBar(SnackBar(content: Text('Erro ao concluir: $e')));
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(SnackBar(content: Text('Erro ao concluir: $e')));
       }
     }
   }
@@ -643,8 +644,9 @@ class _VehicleSelectorFieldState extends State<_VehicleSelectorField> {
         const SizedBox(height: 12),
         Text(
           'Vista do veiculo',
-          style: Theme.of(context).textTheme.labelMedium
-              ?.copyWith(fontWeight: FontWeight.w600),
+          style: Theme.of(
+            context,
+          ).textTheme.labelMedium?.copyWith(fontWeight: FontWeight.w600),
         ),
         const SizedBox(height: 8),
         Row(
@@ -1042,8 +1044,9 @@ class _SignatureField extends StatelessWidget {
         if (deliveryMode) ...[
           Text(
             'Assinatura de quem recebeu',
-            style: Theme.of(context).textTheme.labelMedium
-                ?.copyWith(fontWeight: FontWeight.w600),
+            style: Theme.of(
+              context,
+            ).textTheme.labelMedium?.copyWith(fontWeight: FontWeight.w600),
           ),
           const SizedBox(height: 8),
         ],
