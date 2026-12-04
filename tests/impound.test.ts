@@ -36,6 +36,16 @@ function setup() {
   return createMemoryImpoundService(createMemoryOccupancyService());
 }
 
+// B-LEG-M12-12 — conjunto mínimo da entrada manual (RN-PP-016) exigido NO SERVIDOR. Os testes abaixo
+// exercitam as demais regras do módulo com a entrada completa; a recusa por campo ausente tem teste próprio.
+const MINIMUM_ENTRY = {
+  vehicle_brand: "Fiat",
+  vehicle_model: "Uno",
+  vehicle_color: "Prata",
+  removal_document_number: "REM-2026-0001",
+  yard_id: randomUUID(),
+};
+
 // Cria uma VAGA real (pátio→área→vaga) via o serviço de PR-01, para o assignSpot alocar de verdade.
 async function seedSpot(a: ImpoundActorContext, code = "A-01"): Promise<string> {
   const yardService = createMemoryYardService();
@@ -50,7 +60,7 @@ async function seedSpot(a: ImpoundActorContext, code = "A-01"): Promise<string> 
 test("create: processo nasce IN_REMOVAL com evento de abertura (seq=1, head coerente)", async () => {
   const service = setup();
   const a = actor();
-  const process = await service.create(a, { profile_id: randomUUID(), origin_authority: "Autoridade Municipal", vehicle_plate: "abc1d23" });
+  const process = await service.create(a, { ...MINIMUM_ENTRY, profile_id: randomUUID(), origin_authority: "Autoridade Municipal", vehicle_plate: "abc1d23" });
   assert.equal(process.status, "IN_REMOVAL");
   assert.equal(process.vehiclePlate, "ABC1D23"); // normalizado uppercase
   assert.equal(process.custodySeqHead, 1);
@@ -79,7 +89,7 @@ test("create sem profile_id → 400 (profile NOT NULL)", async () => {
 test("get/list/update: metadado do bem editável; status NUNCA muda via update", async () => {
   const service = setup();
   const a = actor();
-  const process = await service.create(a, { profile_id: randomUUID(), origin_authority: "X", vehicle_plate: "ABC1D23" });
+  const process = await service.create(a, { ...MINIMUM_ENTRY, profile_id: randomUUID(), origin_authority: "X", vehicle_plate: "ABC1D23" });
   const fetched = await service.get(a, process.id);
   assert.equal(fetched.id, process.id);
 
@@ -99,8 +109,8 @@ test("list: filtro por status e por placa; escopo por tenant", async () => {
   const service = setup();
   const a = actor();
   const b = actor();
-  const p1 = await service.create(a, { profile_id: randomUUID(), origin_authority: "X", vehicle_plate: "AAA1A11" });
-  await service.create(a, { profile_id: randomUUID(), origin_authority: "X", vehicle_plate: "BBB2B22" });
+  const p1 = await service.create(a, { ...MINIMUM_ENTRY, profile_id: randomUUID(), origin_authority: "X", vehicle_plate: "AAA1A11" });
+  await service.create(a, { ...MINIMUM_ENTRY, profile_id: randomUUID(), origin_authority: "X", vehicle_plate: "BBB2B22" });
   await service.transition(a, p1.id, { to: "RECEPTION" });
 
   const byStatus = await service.list(a, { status: "RECEPTION" });
@@ -121,6 +131,7 @@ test("unidentified=true + reason (sem placa) → OK", async () => {
   const service = setup();
   const a = actor();
   const process = await service.create(a, {
+    ...MINIMUM_ENTRY,
     profile_id: randomUUID(),
     origin_authority: "X",
     vehicle_unidentified: true,
@@ -152,9 +163,9 @@ test("2º processo para a MESMA service_order → 409 duplicate_service_order", 
   const service = setup();
   const a = actor();
   const orderId = randomUUID();
-  await service.create(a, { profile_id: randomUUID(), origin_authority: "X", vehicle_plate: "ABC1D23", service_order_id: orderId });
+  await service.create(a, { ...MINIMUM_ENTRY, profile_id: randomUUID(), origin_authority: "X", vehicle_plate: "ABC1D23", service_order_id: orderId });
   await assert.rejects(
-    () => service.create(a, { profile_id: randomUUID(), origin_authority: "X", vehicle_plate: "XYZ9Z99", service_order_id: orderId }),
+    () => service.create(a, { ...MINIMUM_ENTRY, profile_id: randomUUID(), origin_authority: "X", vehicle_plate: "XYZ9Z99", service_order_id: orderId }),
     (e: unknown) => e instanceof ImpoundError && e.statusCode === 409 && e.reason === "duplicate_service_order",
   );
 });
@@ -164,7 +175,7 @@ test("2º processo para a MESMA service_order → 409 duplicate_service_order", 
 test("append-only: o repositório NÃO expõe update/delete de evento; eventos só crescem", async () => {
   const service = setup();
   const a = actor();
-  const process = await service.create(a, { profile_id: randomUUID(), origin_authority: "X", vehicle_plate: "ABC1D23" });
+  const process = await service.create(a, { ...MINIMUM_ENTRY, profile_id: randomUUID(), origin_authority: "X", vehicle_plate: "ABC1D23" });
   await service.transition(a, process.id, { to: "RECEPTION" });
   const repo = getMemoryImpoundRepositoryForTests() as unknown as Record<string, unknown>;
   assert.equal(typeof repo.updateEvent, "undefined");
@@ -178,7 +189,7 @@ test("append-only: o repositório NÃO expõe update/delete de evento; eventos s
 test("assignSpot: aloca a vaga via OccupancyService e emite SPOT_ASSIGNED", async () => {
   const service = setup();
   const a = actor();
-  const process = await service.create(a, { profile_id: randomUUID(), origin_authority: "X", vehicle_plate: "ABC1D23" });
+  const process = await service.create(a, { ...MINIMUM_ENTRY, profile_id: randomUUID(), origin_authority: "X", vehicle_plate: "ABC1D23" });
 
   const spotId = await seedSpot(a);
   const withSpot = await service.assignSpot(a, process.id, { spot_id: spotId });
@@ -195,8 +206,8 @@ test("assignSpot: aloca a vaga via OccupancyService e emite SPOT_ASSIGNED", asyn
 test("assignSpot: NÃO-amplificador — falha de alocação NÃO deixa evento órfão", async () => {
   const service = setup();
   const a = actor();
-  const p1 = await service.create(a, { profile_id: randomUUID(), origin_authority: "X", vehicle_plate: "AAA1A11" });
-  const p2 = await service.create(a, { profile_id: randomUUID(), origin_authority: "X", vehicle_plate: "BBB2B22" });
+  const p1 = await service.create(a, { ...MINIMUM_ENTRY, profile_id: randomUUID(), origin_authority: "X", vehicle_plate: "AAA1A11" });
+  const p2 = await service.create(a, { ...MINIMUM_ENTRY, profile_id: randomUUID(), origin_authority: "X", vehicle_plate: "BBB2B22" });
   const spotId = await seedSpot(a);
   await service.assignSpot(a, p1.id, { spot_id: spotId });
   // A vaga já está ocupada por p1 → allocate para p2 falha ANTES de qualquer append.
@@ -216,6 +227,7 @@ test("create com financial_institution_id guarda a financeira do processo (escol
 
   const service = createMemoryImpoundService();
   const process = await service.create(a, {
+    ...MINIMUM_ENTRY,
     profile_id: randomUUID(),
     origin_authority: "Autoridade Municipal",
     vehicle_plate: "ABC1D23",
@@ -241,6 +253,7 @@ test("create com financeira de OUTRO tenant → 404 FINANCIAL_INSTITUTION_NOT_FO
   const service = createMemoryImpoundService();
   await assert.rejects(
     () => service.create(a, {
+      ...MINIMUM_ENTRY,
       profile_id: randomUUID(),
       origin_authority: "X",
       vehicle_plate: "ABC1D23",
@@ -259,6 +272,7 @@ test("create com financeira inexistente → 404 FINANCIAL_INSTITUTION_NOT_FOUND"
 
   await assert.rejects(
     () => service.create(a, {
+      ...MINIMUM_ENTRY,
       profile_id: randomUUID(),
       origin_authority: "X",
       vehicle_plate: "ABC1D23",
@@ -277,6 +291,7 @@ test("PATCH com financial_institution_id null remove a financeira do processo", 
   const fin = await finRepo.create({ tenantId: a.tenantId, name: "Banco Sintético" });
   const service = createMemoryImpoundService();
   const process = await service.create(a, {
+    ...MINIMUM_ENTRY,
     profile_id: randomUUID(),
     origin_authority: "Autoridade Municipal",
     vehicle_plate: "ABC1D23",
