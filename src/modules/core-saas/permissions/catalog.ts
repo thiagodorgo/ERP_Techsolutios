@@ -56,6 +56,7 @@ export const PERMISSION_CATALOG = [
   "legacy_import:read",
   "legacy_import:hold_resolve",
   "legacy_import:read_holds",
+  "legacy_import:read_reconciliation",
   "tenant.manage",
   "users.manage",
   "users.read",
@@ -1047,6 +1048,7 @@ export const ROLE_PERMISSIONS = {
     "legacy_archive:read_media",
     "legacy_import:read",
     "legacy_import:read_holds",
+    "legacy_import:read_reconciliation",
     // B-ASS-04 — RBAC_MATRIX.md:50 (Billing: finance = full; a escrita é da plataforma, então aqui é leitura).
     "billing:read",
     "finance.manage",

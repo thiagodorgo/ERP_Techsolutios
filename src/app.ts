@@ -95,6 +95,8 @@ import { createReportRouter } from "./modules/reports/index.js";
 import type { LegacyArchiveServiceResolver } from "./modules/legacy-archive/legacy-archive.controller.js";
 import { createLegacyImportIssuesRouter } from "./modules/legacy-import/index.js";
 import type { LegacyImportIssuesServiceResolver } from "./modules/legacy-import/legacy-import-issues.controller.js";
+import { createLegacyReconciliationRouter } from "./modules/legacy-import/reconciliation.routes.js";
+import type { LegacyReconciliationServiceResolver } from "./modules/legacy-import/reconciliation.controller.js";
 import { healthRouter } from "./routes/health.routes.js";
 
 // B-O6R-01 — opções de composição do app. `getIdentityLinkService` existe para a suíte sob ROLE
@@ -105,6 +107,7 @@ export type CreateAppOptions = {
   readonly getIdentityLinkService?: Parameters<typeof createIdentityLinkRouter>[0];
   readonly resolveLegacyArchiveService?: LegacyArchiveServiceResolver;
   readonly resolveLegacyImportIssuesService?: LegacyImportIssuesServiceResolver;
+  readonly resolveLegacyReconciliationService?: LegacyReconciliationServiceResolver;
 };
 
 function rejectMalformedJson(error: unknown, _request: Request, response: Response, next: NextFunction): void {
@@ -189,6 +192,7 @@ export function createApp(service: ICoreSaasService, options: CreateAppOptions =
   app.use("/api/v1", attachAuthenticatedActor(), createLegacyArchiveRouter(options.resolveLegacyArchiveService));
   app.use("/api/v1", attachAuthenticatedActor(), createReportRouter());
   app.use("/api/v1", attachAuthenticatedActor(), createLegacyImportIssuesRouter(options.resolveLegacyImportIssuesService));
+  app.use("/api/v1", attachAuthenticatedActor(), createLegacyReconciliationRouter(options.resolveLegacyReconciliationService));
   app.use("/api/v1", attachAuthenticatedActor(), createDashboardRouter());
   app.use("/api/v1", attachAuthenticatedActor(), createCustomerRouter());
   app.use("/api/v1", attachAuthenticatedActor(), createPartyRouter());
