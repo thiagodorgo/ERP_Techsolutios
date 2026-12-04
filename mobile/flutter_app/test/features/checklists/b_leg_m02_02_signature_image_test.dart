@@ -1,5 +1,3 @@
-import 'dart:ui';
-
 import 'package:erp_techsolutions_mobile/features/checklists/domain/signature_image.dart';
 import 'package:erp_techsolutions_mobile/features/checklists/domain/checklist_signature_answer.dart';
 import 'package:erp_techsolutions_mobile/features/checklists/domain/signature_strokes.dart';
