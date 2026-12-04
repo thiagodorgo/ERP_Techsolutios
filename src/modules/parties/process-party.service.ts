@@ -1,0 +1,205 @@
+import { env } from "../../config/env.js";
+import type { ImpoundRepository } from "../impound/impound.repository.js";
+import { getMemoryImpoundRepositoryForTests } from "../impound/impound.service.js";
+import { createMemoryPartyService, getMemoryPartyRepositoryForTests, type PartyService } from "./party.service.js";
+import type { PartyRepository } from "./party.repository.js";
+import { arrays, contacts, document, optional, required, uuid } from "./party.validators.js";
+import { InMemoryProcessPartyRoleRepository, type ProcessPartyRoleRepository } from "./process-party.repository.js";
+import { PROCESS_PARTY_ROLES, type PartyRoleSnapshot, type ProcessPartyRole, type ProcessPartyRoleKind, type SnapshotContact, type SnapshotDocument } from "./process-party.types.js";
+import { PartyError, type Party, type PartyActor } from "./party.types.js";
+
+type Raw = Record<string, unknown>;
+export type ProcessPartyEntry = { readonly role: ProcessPartyRole; readonly party: Party };
+
+export class ProcessPartyService {
+  constructor(
+    private readonly roles: ProcessPartyRoleRepository,
+    private readonly partyService: PartyService,
+    private readonly parties: PartyRepository,
+    private readonly impound: Pick<ImpoundRepository, "findProcessById">,
+  ) {}
+
+  // GET /impound-processes/:id/parties — papéis + pessoa; máscara no servidor sem parties:read_personal (D5).
+  async list(actor: PartyActor, processId: string): Promise<readonly ProcessPartyEntry[]> {
+    const normalizedId = uuid(processId, "processId");
+    await this.requireProcess(actor.tenantId, normalizedId);
+    const rows = await this.roles.listByProcess(actor.tenantId, normalizedId);
+    const personal = actor.permissions.includes("parties:read_personal");
+    const entries: ProcessPartyEntry[] = [];
+    const logged = new Set<string>();
+    for (const role of rows) {
+      const party = await this.parties.findById(actor.tenantId, role.partyId);
+      if (!party) continue;
+      if (personal && !logged.has(party.id)) {
+        logged.add(party.id);
+        await this.parties.logAccess({ tenantId: actor.tenantId, partyId: party.id, actorId: actor.userId, fieldClass: "PERSONAL_DATA", purpose: "process_party_roles" });
+      }
+      entries.push({ role, party });
+    }
+    return entries;
+  }
+
+  // POST /impound-processes/:id/parties — registra o papel com retrato imutável. Pessoa existente (party_id) ou
+  // cadastro inline; documento válido já conhecido REUTILIZA a pessoa sem modificá-la (RN-PP-039: pagador nunca
+  // altera o proprietário). ATTORNEY exige procuração. Papel ativo duplicado → 409 (correção = encerrar + registrar).
+  async register(actor: PartyActor, processId: string, body: Raw): Promise<ProcessPartyEntry> {
+    const normalizedId = uuid(processId, "processId");
+    await this.requireProcess(actor.tenantId, normalizedId);
+    const role = parseRole(body.role);
+    const source = optional(body.source, "source") ?? "operator";
+    const procuracaoReference = optional(body.procuracao_reference ?? body.procuracaoReference, "procuracao_reference");
+    if (role === "ATTORNEY" && !procuracaoReference) {
+      throw new PartyError(422, "PARTY_PROCURACAO_REQUIRED", "procuracao_required", "An attorney role requires the power of attorney reference.");
+    }
+    const linkedId = optional(body.party_id ?? body.partyId, "party_id");
+    let party: Party;
+    let snapshot: PartyRoleSnapshot;
+    if (linkedId) {
+      party = await this.partyService.get(actor, uuid(linkedId, "party_id"));
+      if (!party.isActive) {
+        throw new PartyError(409, "PARTY_INACTIVE", "party_inactive", "An inactive person cannot take a role in a process.");
+      }
+      snapshot = snapshotFromParty(party, procuracaoReference);
+    } else {
+      const displayName = required(body.display_name ?? body.displayName, "display_name");
+      const doc = document(body.document_type ?? body.documentType, body.document);
+      const parsedContacts = contacts(body.contacts).map(toSnapshotContact);
+      const documents = arrays(body.documents, "documents").map((d, i): SnapshotDocument => ({ type: required(d.type, `documents.${i}.type`), value: required(d.value, `documents.${i}.value`), issuer: optional(d.issuer, `documents.${i}.issuer`), source: required(d.source, `documents.${i}.source`) }));
+      snapshot = {
+        displayName,
+        tradeName: optional(body.trade_name ?? body.tradeName, "trade_name"),
+        documentType: doc.type,
+        documentKey: doc.key,
+        documentCountry: optional(body.document_country ?? body.documentCountry, "document_country"),
+        documents,
+        contacts: parsedContacts,
+        procuracaoReference,
+        recordedAt: new Date().toISOString(),
+      };
+      // Reutiliza a pessoa do mesmo documento na MESMA organização, sem alterar nada do cadastro existente.
+      // A igualdade é de TIPO DE DOCUMENTO (retrato), não despacho por `type` de ação: comparar pelo campo do
+      // retrato evita o falso positivo do censo 07c (analisarTipos trata todo `X.type` como discriminador de lote).
+      const existing = doc.key ? (await this.partyService.list(actor, { document: doc.key })).find((p) => p.documentType === snapshot.documentType) : undefined;
+      party = existing ?? (await this.partyService.create(actor, { ...body, kind: body.kind ?? "PERSON" }));
+    }
+    const active = await this.roles.findActiveByParty(actor.tenantId, normalizedId, party.id);
+    if (active.some((r) => r.role === role)) {
+      throw new PartyError(409, "PARTY_ROLE_CONFLICT", "role_already_active", "This person already has that active role in this process.");
+    }
+    const row = await this.roles.create({ tenantId: actor.tenantId, processId: normalizedId, partyId: party.id, role, snapshot, source, actorId: actor.userId });
+    return { role: row, party };
+  }
+
+  // POST /impound-processes/:id/parties/:roleId/end — encerra o papel; o retrato permanece como foi escrito.
+  async end(actor: PartyActor, processId: string, roleId: string): Promise<ProcessPartyRole> {
+    const normalizedProcessId = uuid(processId, "processId");
+    const normalizedRoleId = uuid(roleId, "roleId");
+    const current = await this.roles.findById(actor.tenantId, normalizedRoleId);
+    if (!current || current.processId !== normalizedProcessId) {
+      throw new PartyError(404, "PARTY_ROLE_NOT_FOUND", "role_not_found", "The process party role was not found.");
+    }
+    const ended = await this.roles.end(actor.tenantId, normalizedRoleId, actor.userId);
+    if (!ended) throw new PartyError(404, "PARTY_ROLE_NOT_FOUND", "role_not_found", "The process party role was not found.");
+    return ended;
+  }
+
+  // ── port consumido pela liberação (B-LEG-M08-03): quem retira entre as pessoas do processo ──
+  findParty(tenantId: string, partyId: string): Promise<Party | undefined> {
+    return this.parties.findById(tenantId, partyId);
+  }
+
+  activeRolesForParty(tenantId: string, processId: string, partyId: string): Promise<readonly ProcessPartyRole[]> {
+    return this.roles.findActiveByParty(tenantId, processId, partyId);
+  }
+
+  async hasActiveRole(tenantId: string, processId: string, role: string): Promise<boolean> {
+    return (await this.roles.findActiveByRole(tenantId, processId, role)).length > 0;
+  }
+
+  // Terceiro (fora das pessoas do processo) vira papel RECIPIENT com a autorização explícita no retrato.
+  registerRecipient(input: { tenantId: string; processId: string; partyId: string; snapshot: PartyRoleSnapshot; source: string; actorId?: string }): Promise<ProcessPartyRole> {
+    return this.roles.create({ ...input, role: "RECIPIENT" });
+  }
+
+  private async requireProcess(tenantId: string, processId: string): Promise<void> {
+    const process = await this.impound.findProcessById(tenantId, processId);
+    if (!process) throw new PartyError(404, "PARTY_PROCESS_NOT_FOUND", "process_not_found", "Custody process was not found.");
+  }
+}
+
+function parseRole(value: unknown): ProcessPartyRoleKind {
+  const normalized = typeof value === "string" ? value.trim().toUpperCase() : "";
+  if (!(PROCESS_PARTY_ROLES as readonly string[]).includes(normalized)) {
+    throw new PartyError(400, "PARTY_VALIDATION_ERROR", "role", `role must be one of: ${PROCESS_PARTY_ROLES.join(", ")}.`);
+  }
+  return normalized as ProcessPartyRoleKind;
+}
+
+function toSnapshotContact(raw: Raw): SnapshotContact {
+  return {
+    kind: raw.kind as SnapshotContact["kind"],
+    source: String(raw.source),
+    street: optional(raw.street, "street"),
+    number: optional(raw.number, "number"),
+    complement: optional(raw.complement, "complement"),
+    neighborhood: optional(raw.neighborhood, "neighborhood"),
+    city: optional(raw.city, "city"),
+    state: optional(raw.state, "state"),
+    postalCode: optional(raw.postal_code ?? raw.postalCode, "postal_code"),
+    ibgeCode: optional(raw.ibge_code ?? raw.ibgeCode, "ibge_code"),
+    phone: optional(raw.phone, "phone"),
+    email: optional(raw.email, "email"),
+  };
+}
+
+function snapshotFromParty(party: Party, procuracaoReference?: string): PartyRoleSnapshot {
+  return buildPartySnapshot(party, { procuracaoReference });
+}
+
+// Retrato da pessoa no momento do vínculo — consumido também pela liberação (terceiro autorizado).
+export function buildPartySnapshot(party: Party, extras: { procuracaoReference?: string; authorization?: string } = {}): PartyRoleSnapshot {
+  return {
+    displayName: party.displayName,
+    tradeName: party.tradeName,
+    documentType: party.documentType,
+    documentKey: party.documentKey,
+    documentCountry: party.documentCountry,
+    documents: party.documents.map((d) => ({ type: d.type, value: d.value, issuer: d.issuer, source: d.source })),
+    contacts: party.contacts.filter((c) => c.isCurrent).map((c) => ({ kind: c.kind, source: c.source, street: c.street, number: c.number, complement: c.complement, neighborhood: c.neighborhood, city: c.city, state: c.state, postalCode: c.postalCode, ibgeCode: c.ibgeCode, phone: c.phone, email: c.email })),
+    procuracaoReference: extras.procuracaoReference,
+    authorization: extras.authorization,
+    recordedAt: new Date().toISOString(),
+  };
+}
+
+// ── runtime (env-gate memory×prisma), espelha party.service.ts ──
+const memoryRoleRepository = new InMemoryProcessPartyRoleRepository();
+let defaultPromise: Promise<ProcessPartyService> | undefined;
+
+export function createMemoryProcessPartyService(): ProcessPartyService {
+  return new ProcessPartyService(memoryRoleRepository, createMemoryPartyService(), getMemoryPartyRepositoryForTests(), getMemoryImpoundRepositoryForTests());
+}
+
+export function getMemoryProcessPartyRoleRepositoryForTests(): InMemoryProcessPartyRoleRepository {
+  return memoryRoleRepository;
+}
+
+export function resetProcessPartyRuntimeForTests(): void {
+  memoryRoleRepository.reset();
+  defaultPromise = undefined;
+}
+
+export async function createDefaultProcessPartyService(): Promise<ProcessPartyService> {
+  if (env.CORE_SAAS_PERSISTENCE !== "prisma") return createMemoryProcessPartyService();
+  defaultPromise ??= (async () => {
+    const [{ createPrismaProcessPartyRoleRepository }, { createPrismaPartyRepository }, { createDefaultPartyService }, { createPrismaImpoundRepository }] = await Promise.all([
+      import("./process-party-prisma.repository.js"),
+      import("./party-prisma.repository.js"),
+      import("./party.service.js"),
+      import("../impound/impound-prisma.repository.js"),
+    ]);
+    const [roles, parties, partyService, impound] = await Promise.all([createPrismaProcessPartyRoleRepository(), createPrismaPartyRepository(), createDefaultPartyService(), createPrismaImpoundRepository()]);
+    return new ProcessPartyService(roles, partyService, parties, impound);
+  })();
+  return defaultPromise;
+}
