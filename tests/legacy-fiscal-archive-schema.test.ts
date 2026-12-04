@@ -115,11 +115,16 @@ test("B-LEG-M07-08 E5: espera fiscal FIS_* entra no catálogo e na trava do banc
   const executable = migrationSql.split("\n").filter((line) => line.trim() && !line.trimStart().startsWith("--"));
   assert.equal(executable[0]?.trim(), "BEGIN;");
   assert.equal(executable.at(-1)?.trim(), "COMMIT;");
-  for (const code of [
+  const body = executable.join("\n");
+  const list = /ADD CONSTRAINT "legacy_import_issues_issue_code_check" CHECK \("issue_code" IN \(([^)]*)\)\)/.exec(body);
+  assert.ok(list, "o CHECK de códigos é recriado com a lista explícita");
+  const codes = [...list![1]!.matchAll(/'([A-Z_]+)'/g)].map((match) => match[1]!).sort();
+  assert.deepEqual(codes, [
     "DATE_IMPOSSIBLE", "TEST_ROW", "NO_EXIT_DATE", "AMBIGUOUS_OPEN_STATE", "MISSING_MEDIA",
     "ORPHAN_PARENT", "UNKNOWN_CODE", "DUPLICATE_PERSON", "CREDENTIAL_REMOVED", "MONEY_UNEXPLAINED",
     "FIS_STATUS_UNKNOWN", "FIS_PROCESS_UNLINKED",
-  ]) assert.match(migrationSql, new RegExp(`'${code}'`));
+  ].sort(), "os 10 códigos do M14 continuam aceitos e os 2 FIS_* entram");
+  assert.deepEqual([...LEGACY_IMPORT_ISSUE_CODES].sort(), codes, "o catálogo da aplicação e a trava do banco coincidem");
   assert.equal(/\b(?:DROP\s+TABLE|TRUNCATE|RENAME)\b/i.test(migrationSql), false);
   assert.match(migrationSql, /ADD CONSTRAINT "legacy_import_issues_issue_code_check"/);
 });
