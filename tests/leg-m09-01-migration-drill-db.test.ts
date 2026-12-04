@@ -1,0 +1,420 @@
+import "dotenv/config";
+
+import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import { randomUUID } from "node:crypto";
+import { readFileSync } from "node:fs";
+import { createRequire } from "node:module";
+import path from "node:path";
+import test, { after } from "node:test";
+import { fileURLToPath } from "node:url";
+
+import type { PrismaClient } from "@prisma/client";
+import { createPrismaClient } from "../src/database/pg-connection.js";
+import { withTenantRls } from "../src/database/rls.js";
+import { PrismaLegacyImportRepository } from "../src/modules/legacy-import/legacy-import-prisma.repository.js";
+import { createEphemeralRole } from "./helpers/auth-identity-fixture.js";
+
+// -----------------------------------------------------------------------------------------------
+// B-LEG-M09-01 — drill da migração aditiva 20261203120000_add_m09_removal_foundation:
+// tabelas authority_units/provider_vehicles/tow_drivers + colunas em authority_credentials/work_orders,
+// RLS ENABLE+FORCE, FK compostas tenant-first, CHECKs, permissões e rollback de ensaio por prefixo.
+// Padrões: tests/leg-m12-08-financial-classifications-migration-drill-db.test.ts e
+// tests/legacy-import-migration-drill-db.test.ts (prefixo falho reverte; corpo íntegro reaplica).
+// -----------------------------------------------------------------------------------------------
+
+const connectionString = process.env.DATABASE_URL;
+const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
+const MIGRATION = "20261203120000_add_m09_removal_foundation";
+const BRANCH_MIGRATION = "20261204120000_add_m09_provider_driver_branch";
+const sql = readFileSync(path.join(ROOT, "prisma", "migrations", MIGRATION, "migration.sql"), "utf8").replace(/\r\n/g, "\n");
+const branchSql = readFileSync(path.join(ROOT, "prisma", "migrations", BRANCH_MIGRATION, "migration.sql"), "utf8").replace(/\r\n/g, "\n");
+const KEYS = [
+  "authority_units:read", "authority_units:create", "authority_units:update",
+  "provider_vehicles:read", "provider_vehicles:create", "provider_vehicles:update",
+  "tow_drivers:read", "tow_drivers:create", "tow_drivers:update",
+] as const;
+
+function bodyStatements(): string[] {
+  return sql
+    .split("\n")
+    .filter((line) => !line.trimStart().startsWith("--"))
+    .join("\n")
+    .split(/;\s*\n/)
+    .map((statement) => statement.replace(/;\s*$/, "").trim())
+    .filter((statement) => statement && !/^(BEGIN|COMMIT)$/i.test(statement));
+}
+
+test("B-LEG-M09-01 G1: migração aditiva, transacional e sem DROP/RENAME/TRUNCATE", () => {
+  const executable = sql.split("\n").filter((line) => line.trim() && !line.trimStart().startsWith("--"));
+  assert.equal(executable[0]?.trim(), "BEGIN;");
+  assert.equal(executable.at(-1)?.trim(), "COMMIT;");
+  assert.equal(/\b(?:DROP|RENAME|TRUNCATE)\b/i.test(executable.join("\n")), false);
+  assert.ok(bodyStatements().length >= 30);
+  assert.deepEqual(
+    [...sql.matchAll(/CREATE TABLE "([^"]+)"/g)].map((match) => match[1]),
+    ["authority_units", "provider_vehicles", "tow_drivers"],
+  );
+});
+
+test("B-LEG-M09-01 G2: filial de reboque e motorista nasce em migração aditiva tenant-first", () => {
+  const executable = branchSql.split("\n").filter((line) => line.trim() && !line.trimStart().startsWith("--"));
+  assert.equal(executable[0]?.trim(), "BEGIN;");
+  assert.equal(executable.at(-1)?.trim(), "COMMIT;");
+  assert.equal(/\b(?:DROP|RENAME|TRUNCATE)\b/i.test(executable.join("\n")), false);
+  assert.equal((branchSql.match(/ADD COLUMN "branch_id" UUID/g) ?? []).length, 2);
+  assert.equal((branchSql.match(/FOREIGN KEY \("tenant_id", "branch_id"\)/g) ?? []).length, 2);
+  assert.equal((branchSql.match(/ON DELETE RESTRICT/g) ?? []).length, 2);
+});
+
+if (!connectionString) {
+  test("B-LEG-M09-01 · drill exige DATABASE_URL e banco migrado", { skip: "Executado no backend-postgres do CI." });
+} else {
+  let admin: ReturnType<typeof createPrismaClient> | undefined;
+  const getAdmin = (): ReturnType<typeof createPrismaClient> => (admin ??= createPrismaClient(connectionString!));
+  after(async () => {
+    await admin?.$disconnect();
+  });
+
+  test("B-LEG-M09-01 D1: tabelas, RLS FORCE, políticas, colunas aditivas e FKs compostas", async () => {
+    const db = getAdmin();
+    const catalog = (await db.$queryRawUnsafe(`
+      SELECT
+        (SELECT count(*)::int FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+          WHERE n.nspname = 'public' AND c.relkind = 'r' AND c.relname IN ('authority_units','provider_vehicles','tow_drivers')) AS tables,
+        (SELECT count(*)::int FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+          WHERE n.nspname = 'public' AND c.relname IN ('authority_units','provider_vehicles','tow_drivers')
+            AND c.relrowsecurity AND c.relforcerowsecurity) AS forced,
+        (SELECT count(*)::int FROM pg_policies
+          WHERE tablename IN ('authority_units','provider_vehicles','tow_drivers')
+            AND qual LIKE '%app.current_tenant_id%') AS tenant_policies,
+        (SELECT count(*)::int FROM information_schema.columns
+          WHERE table_name = 'authority_credentials' AND column_name IN ('registration_number','functional_card','agent_name','authority_unit_id')) AS credential_columns,
+        (SELECT count(*)::int FROM information_schema.columns
+          WHERE table_name = 'work_orders' AND column_name IN ('removal_reason','occurrence_type','removal_requested_at','tow_km_to_delivery','authority_unit_id')) AS work_order_columns,
+        (SELECT count(*)::int FROM information_schema.columns
+          WHERE table_name IN ('provider_vehicles','tow_drivers') AND column_name = 'branch_id') AS branch_columns,
+        (SELECT count(*)::int FROM information_schema.table_constraints
+          WHERE constraint_name IN (
+            'authority_units_tenant_id_parent_unit_id_fkey','authority_units_tenant_id_default_yard_id_fkey',
+            'provider_vehicles_tenant_id_supplier_id_fkey','tow_drivers_tenant_id_supplier_id_fkey',
+            'tow_drivers_tenant_id_user_id_fkey','tow_drivers_tenant_id_usual_vehicle_id_fkey',
+            'authority_credentials_tenant_id_authority_unit_id_fkey','work_orders_tenant_id_authority_unit_id_fkey',
+            'provider_vehicles_tenant_id_branch_id_fkey','tow_drivers_tenant_id_branch_id_fkey')) AS composite_fks
+    `)) as Array<{ tables: number; forced: number; tenant_policies: number; credential_columns: number; work_order_columns: number; branch_columns: number; composite_fks: number }>;
+    assert.deepEqual(catalog, [{ tables: 3, forced: 3, tenant_policies: 3, credential_columns: 4, work_order_columns: 5, branch_columns: 2, composite_fks: 10 }]);
+  });
+
+  test("B-LEG-M09-01 D2: isolamento entre duas organizações e FK composta recusando prestador alheio", async () => {
+    const db = getAdmin();
+    const suffixA = randomUUID().replaceAll("-", "").slice(0, 8);
+    const suffixB = randomUUID().replaceAll("-", "").slice(0, 8);
+    const [tenantA, tenantB] = (await db.$queryRawUnsafe(
+      `INSERT INTO tenants (name, slug) VALUES ($1, $2), ($3, $4) RETURNING id`,
+      `M09 A ${suffixA}`, `leg-m09-a-${suffixA}`, `M09 B ${suffixB}`, `leg-m09-b-${suffixB}`,
+    )) as Array<{ id: string }>;
+    const a = tenantA!.id;
+    const b = tenantB!.id;
+    try {
+      await db.$executeRawUnsafe(`INSERT INTO authority_units (tenant_id, kind, name) VALUES ($1::uuid, 'ORGAO', 'Orgao A')`, a);
+      await db.$executeRawUnsafe(`INSERT INTO authority_units (tenant_id, kind, name) VALUES ($1::uuid, 'ORGAO', 'Orgao B')`, b);
+      const [supplierB] = (await db.$queryRawUnsafe(
+        `INSERT INTO suppliers (tenant_id, name) VALUES ($1::uuid, $2) RETURNING id`, b, `Prestador B ${suffixB}`,
+      )) as Array<{ id: string }>;
+      const [branchB] = (await db.$queryRawUnsafe(
+        `INSERT INTO branches (tenant_id, name, code) VALUES ($1::uuid, $2, $3) RETURNING id`, b, `Filial B ${suffixB}`, `FB-${suffixB}`,
+      )) as Array<{ id: string }>;
+
+      const role = await createEphemeralRole(db, connectionString!);
+      try {
+        const posture = (await role.client.$queryRawUnsafe(
+          `SELECT rolsuper, rolbypassrls FROM pg_roles WHERE rolname = current_user`,
+        )) as Array<{ rolsuper: boolean; rolbypassrls: boolean }>;
+        assert.deepEqual(posture, [{ rolsuper: false, rolbypassrls: false }]);
+
+        const semGuc = (await role.client.$queryRawUnsafe(`SELECT count(*)::int AS n FROM authority_units`)) as Array<{ n: number }>;
+        assert.equal(semGuc[0]!.n, 0, "sem GUC, nenhuma unidade aparece");
+
+        const visibleA = await withTenantRls(role.client, a, (tx) =>
+          tx.$queryRawUnsafe<Array<{ name: string }>>(`SELECT name FROM authority_units`),
+        );
+        assert.deepEqual(visibleA.map((row) => row.name), ["Orgao A"]);
+
+        // FK composta tenant-first: veículo da organização A não aceita prestador da organização B.
+        await assert.rejects(
+          withTenantRls(role.client, a, (tx) =>
+            tx.$executeRawUnsafe(
+              `INSERT INTO provider_vehicles (tenant_id, supplier_id, plate, kind) VALUES ($1::uuid, $2::uuid, 'ABC1234', 'RAMPA')`,
+              a, supplierB!.id,
+            ),
+          ),
+        );
+        await assert.rejects(
+          withTenantRls(role.client, a, (tx) =>
+            tx.$executeRawUnsafe(
+              `INSERT INTO provider_vehicles (tenant_id, branch_id, plate, kind) VALUES ($1::uuid, $2::uuid, 'DEF5678', 'RAMPA')`,
+              a, branchB!.id,
+            ),
+          ),
+        );
+      } finally {
+        await role.drop();
+      }
+    } finally {
+      await db.$executeRawUnsafe(`DELETE FROM provider_vehicles WHERE tenant_id = $1::uuid`, a);
+      await db.$executeRawUnsafe(`DELETE FROM authority_units WHERE tenant_id IN ($1::uuid, $2::uuid)`, a, b);
+      await db.$executeRawUnsafe(`DELETE FROM suppliers WHERE tenant_id = $1::uuid`, b);
+      await db.$executeRawUnsafe(`DELETE FROM branches WHERE tenant_id = $1::uuid`, b);
+      await db.$executeRawUnsafe(`DELETE FROM tenants WHERE id IN ($1::uuid, $2::uuid)`, a, b);
+    }
+  });
+
+  test("B-LEG-M09-01 D3: CHECKs de kind fechado e placa normalizada no próprio PostgreSQL", async () => {
+    const db = getAdmin();
+    const suffix = randomUUID().replaceAll("-", "").slice(0, 8);
+    const [tenant] = (await db.$queryRawUnsafe(
+      `INSERT INTO tenants (name, slug) VALUES ($1, $2) RETURNING id`, `M09 C ${suffix}`, `leg-m09-c-${suffix}`,
+    )) as Array<{ id: string }>;
+    const t = tenant!.id;
+    try {
+      await assert.rejects(
+        db.$executeRawUnsafe(`INSERT INTO authority_units (tenant_id, kind, name) VALUES ($1::uuid, 'PREFEITURA', 'X')`, t),
+      );
+      await assert.rejects(
+        db.$executeRawUnsafe(`INSERT INTO provider_vehicles (tenant_id, plate, kind) VALUES ($1::uuid, 'abc-1234', 'RAMPA')`, t),
+      );
+      await assert.rejects(
+        db.$executeRawUnsafe(`INSERT INTO provider_vehicles (tenant_id, plate, kind) VALUES ($1::uuid, 'ABC1234', 'GUINCHO')`, t),
+      );
+      await db.$executeRawUnsafe(`INSERT INTO provider_vehicles (tenant_id, plate, kind) VALUES ($1::uuid, 'ABC1D23', 'MUNK')`, t);
+    } finally {
+      await db.$executeRawUnsafe(`DELETE FROM provider_vehicles WHERE tenant_id = $1::uuid`, t);
+      await db.$executeRawUnsafe(`DELETE FROM authority_units WHERE tenant_id = $1::uuid`, t);
+      await db.$executeRawUnsafe(`DELETE FROM tenants WHERE id = $1::uuid`, t);
+    }
+  });
+
+  test("B-LEG-M09-01 D4: as 9 chaves existem e estão concedidas aos admins e aos perfis legados", async () => {
+    const db = getAdmin();
+    const rows = (await db.$queryRawUnsafe(
+      `SELECT r.key AS role, p.key AS permission
+         FROM role_permissions rp
+         JOIN roles r ON r.id = rp.role_id
+         JOIN permissions p ON p.id = rp.permission_id
+        WHERE p.key = ANY($1::text[]) AND r.tenant_id IS NULL`,
+      [...KEYS],
+    )) as Array<{ role: string; permission: string }>;
+    const byRole = new Map<string, Set<string>>();
+    for (const row of rows) {
+      const set = byRole.get(row.role) ?? new Set<string>();
+      set.add(row.permission);
+      byRole.set(row.role, set);
+    }
+    // platform_admin é papel de PLATAFORMA criado só pelo seed (não existe no banco do CI sem seed);
+    // o grant da migração o inclui para produção, e o catálogo/contrato RBAC o provam (census-contracts).
+    for (const role of ["super_admin", "tenant_admin", "legacy_unit_manager", "legacy_unit_authority_manager"]) {
+      assert.deepEqual([...(byRole.get(role) ?? [])].sort(), [...KEYS].sort(), `${role} recebe as 9 chaves`);
+    }
+    assert.deepEqual([...(byRole.get("legacy_finance") ?? [])].sort(), ["provider_vehicles:read", "tow_drivers:read"]);
+    assert.deepEqual([...(byRole.get("legacy_complement_transport_authorizations") ?? [])].sort(), [
+      "provider_vehicles:create", "provider_vehicles:read", "provider_vehicles:update",
+    ]);
+  });
+
+  test("B-LEG-M09-01 D5: replay no repositório real não duplica acervo, mapa nem alvo vivo", async () => {
+    const db = getAdmin();
+    const repository = new PrismaLegacyImportRepository(db as unknown as PrismaClient);
+    const suffix = randomUUID().replaceAll("-", "").slice(0, 8);
+    const tenant = await db.tenant.create({ data: { name: `M09 replay ${suffix}`, slug: `leg-m09-r-${suffix}` } });
+    const t = tenant.id;
+    const batch = await repository.createBatch(t, {
+      sourceSnapshot: "synthetic-m09", extractorVersion: "v1", transformerVersion: "v1", dictionaryVersion: "v1", scope: "archive",
+    });
+    const branch = await db.branch.create({ data: { tenant_id: t, name: `Filial ${suffix}`, code: `F-${suffix}`, kind: "FILIAL", status: "active" } });
+    const supplier = await db.supplier.create({ data: { tenant_id: t, name: `Prestador ${suffix}` } });
+    const yard = await db.yard.create({ data: { tenant_id: t, name: `Patio ${suffix}`, address: "Endereco sintatico" } });
+    const user = await db.user.create({ data: { tenant_id: t, name: "Motorista Sintetico", email: `motorista-${suffix}@example.invalid`, status: "active" } });
+    const city = await db.geographicCode.create({ data: { tenant_id: t, kind: "MUNICIPIO", code: "3550308", name: "Cidade Sintetica", version: "synthetic" } });
+    const veiculoWorkOrder = await db.workOrder.create({ data: { tenant_id: t, code: `LEG-VEI-${suffix}`, title: "Processo sintetico", status: "open" } });
+    const seedMap = (sourceTable: string, sourceKey: string, targetModel: string, targetId: string) =>
+      repository.putRecordMap(t, { sourceSystem: "patio_legacy", sourceTable, sourceKey, targetModel, targetId, relationType: "1:1", importBatchId: batch.id });
+    await seedMap("auto_socorro", "26", "Supplier", supplier.id);
+    await seedMap("patios", "4", "Yard", yard.id);
+    await seedMap("cidades", "1", "GeographicCode", city.id);
+    await seedMap("usuarios", "41", "User", user.id);
+    await seedMap("veiculos", "1", "WorkOrder", veiculoWorkOrder.id);
+
+    const inventory = readFileSync(path.join(ROOT, "docs", "migracao-legado", "inventario-esquema-m09.csv"), "utf8")
+      .replace(/\r\n/g, "\n").trim().split("\n").slice(1)
+      .map((line) => {
+        const columns = line.split(";");
+        return { itemId: columns[0]!, description: columns[3]!, usage: columns[5]! };
+      });
+    const projection = {
+      inventory,
+      authorityUnitRows: {
+        sectorRows: [{ st_id: 6, st_descricao: "Setor Sintetico", st_apagado: "N" }],
+        delegaciaRows: [{ de_id: 7, de_nome: "Delegacia Sintetica", de_setor: 6, de_apagado: "N" }],
+        uopRows: [{ uop_id: 5, uop_nome: "UOP Sintetica", uop_delegacia: 7, uop_patio: 4, uop_apagado: "N" }],
+      },
+      reboqueRows: [{ rb_id: 1, rb_empresa: 8, rb_placa: "ABC1234", rb_tipo: "Rampa", rb_auto_socorro: 26, rb_apagado: "N" }],
+      veiculoAutorizadoRows: [{ va_id: 1, va_placa_reboque: "ABC1234", va_liberado_ate: "2026-02-01", va_apagado: "N" }],
+      motoristaRows: [{ mt_id: 1, mt_empresa: 8, mt_auto_socorro: 26, mt_apagado: "N", mt_placa: "ABC1234" }],
+      autoridadeRows: [{ au_id: 8, au_empresa: 8, au_descricao: "Agente Sintetico", au_registro: "12345", au_cart_funcional: "CF-1", au_orgao: 0, au_delegacia: 7, au_uop: 5, au_setor: 6, au_cidade: 1, au_uf: "SP", au_apagado: "N", au_liberado: "S", au_lanca_foto: "N", au_trv: null }],
+      atendimentoRows: [{ at_id: 1, at_empresa: 8, at_data: "2026-01-15", at_hora: "10:30", at_aberto: "S", at_em_atendimento: "S", at_chegou: "N", at_status: "Em Aberto", at_tipo_ocorrencia: "Acidente", at_endereco: "Rua Sintetica, 100", at_autoridade: 8, at_motorista: 1, at_km_ate_entrega: 12, at_autoridade_latitude: "-23.5", at_autoridade_longitude: "-46.6", at_cidade: 1, at_motorista_latitude: "-23.6", at_motorista_longitude: "-46.7", at_motorista_latitude_atual: null, at_motorista_longitude_atual: null, at_km_ate_chegada: 3, at_setor: 6, at_delegacia: 7, at_uop: 5, at_veic_tipo: 1, at_usuario_visualizou: null, at_km_ate_chegada_atual: null, at_tempo_ate_chegada_atual: null, at_data_chegada: null, at_hora_chegada: null, at_data_entrega: null, at_hora_entrega: null, at_tipo_guincho: null, at_hora_visualizacao: null, at_veic_placa: null, at_veic_marca: null, at_veic_modelo: null, at_veic_obs: null, at_patio: null, at_quant_veic: null }],
+      veiculoRows: [{ ve_id: 1, ve_motivo_chamado: "Remocao administrativa", ve_cid_origem: "Cidade A", ve_cid_destino: "Cidade B", ve_uf_origem: "SP", ve_uf_destino: "PR" }],
+      userRows: [{ us_id: 41, us_motorista: 1 }],
+      sourceOrganizationMap: { "8": branch.id },
+    };
+    const input = { sourceSystem: "patio_legacy", importBatchId: batch.id, ...projection };
+    const first = await repository.projectM09Foundation!(t, input);
+    const second = await repository.projectM09Foundation!(t, input);
+    assert.deepEqual(second, first);
+    assert.equal(first.credentials, 1);
+    assert.equal(first.removalCalls, 1);
+    assert.equal(await db.providerVehicle.count({ where: { tenant_id: t } }), 1);
+    assert.equal(await db.towDriver.count({ where: { tenant_id: t } }), 1);
+    assert.equal(await db.authorityCredential.count({ where: { tenant_id: t } }), 1);
+    assert.equal(await db.authorityUnit.count({ where: { tenant_id: t } }), 3);
+    assert.equal(await db.workOrder.count({ where: { tenant_id: t, code: "LEG-CHM-1" } }), 1);
+    assert.equal(await db.historicalRecord.count({ where: { tenant_id: t } }), 4);
+    const credential = await db.authorityCredential.findFirstOrThrow({ where: { tenant_id: t } });
+    assert.equal(credential.status, "SUSPENDED");
+    assert.equal(credential.registration_number, "12345");
+    assert.equal(credential.functional_card, "CF-1");
+    const call = await db.workOrder.findFirstOrThrow({ where: { tenant_id: t, code: "LEG-CHM-1" } });
+    assert.equal(call.status, "on_route");
+    assert.equal(call.occurrence_type, "Acidente");
+    assert.equal(call.removal_requested_at?.toISOString(), "2026-01-15T13:30:00.000Z");
+    assert.equal(await db.fieldDispatchEvent.count({ where: { tenant_id: t, event_type: "field_dispatch_created" } }), 1);
+  });
+
+  test("B-LEG-M09-01 D6: projeção persiste e repara a filial de reboque e motorista sem cruzar organização", async () => {
+    const db = getAdmin();
+    const repository = new PrismaLegacyImportRepository(db as unknown as PrismaClient);
+    const suffix = randomUUID().replaceAll("-", "").slice(0, 8);
+    const tenantA = await db.tenant.create({ data: { name: `M09 filial A ${suffix}`, slug: `leg-m09-fa-${suffix}` } });
+    const tenantB = await db.tenant.create({ data: { name: `M09 filial B ${suffix}`, slug: `leg-m09-fb-${suffix}` } });
+    const branchA1 = await db.branch.create({ data: { tenant_id: tenantA.id, name: `Filial A1 ${suffix}`, code: `FA1-${suffix}` } });
+    const branchA2 = await db.branch.create({ data: { tenant_id: tenantA.id, name: `Filial A2 ${suffix}`, code: `FA2-${suffix}` } });
+    const branchB = await db.branch.create({ data: { tenant_id: tenantB.id, name: `Filial B ${suffix}`, code: `FB-${suffix}` } });
+    const supplierA = await db.supplier.create({ data: { tenant_id: tenantA.id, name: `Prestador A ${suffix}` } });
+    const batch = await repository.createBatch(tenantA.id, {
+      sourceSnapshot: "synthetic-m09-branch", extractorVersion: "v1", transformerVersion: "v1", dictionaryVersion: "v1", scope: "archive",
+    });
+    await repository.putRecordMap(tenantA.id, {
+      sourceSystem: "patio_legacy", sourceTable: "auto_socorro", sourceKey: "26", targetModel: "Supplier",
+      targetId: supplierA.id, relationType: "1:1", importBatchId: batch.id,
+    });
+    const inventory = readFileSync(path.join(ROOT, "docs", "migracao-legado", "inventario-esquema-m09.csv"), "utf8")
+      .replace(/\r\n/g, "\n").trim().split("\n").slice(1)
+      .map((line) => {
+        const columns = line.split(";");
+        return { itemId: columns[0]!, description: columns[3]!, usage: columns[5]! };
+      });
+    const input = {
+      sourceSystem: "patio_legacy", importBatchId: batch.id, inventory,
+      reboqueRows: [
+        { rb_id: 1, rb_empresa: 8, rb_placa: "ABC1234", rb_tipo: "Rampa", rb_auto_socorro: 26, rb_apagado: "N" },
+        { rb_id: 2, rb_empresa: 9, rb_placa: "DEF5678", rb_tipo: "Lança", rb_auto_socorro: 26, rb_apagado: "N" },
+      ],
+      motoristaRows: [
+        { mt_id: 1, mt_empresa: 8, mt_auto_socorro: 26, mt_apagado: "N", mt_placa: "" },
+        { mt_id: 2, mt_empresa: 9, mt_auto_socorro: 26, mt_apagado: "N", mt_placa: "" },
+      ],
+      sourceOrganizationMap: { "8": branchA1.id, "9": branchA2.id },
+    };
+
+    const first = await repository.projectM09Foundation!(tenantA.id, input);
+    assert.equal(first.providerVehicles, 2);
+    assert.equal(first.towDrivers, 2);
+    assert.equal(first.held, 0);
+    const maps = await db.legacyRecordMap.findMany({
+      where: { tenant_id: tenantA.id, target_model: { in: ["ProviderVehicle", "TowDriver"] } },
+      select: { source_table: true, source_key: true, target_id: true },
+    });
+    const targetByOrigin = new Map(maps.map((map) => [`${map.source_table}|${map.source_key}`, map.target_id]));
+    const vehicles = await db.providerVehicle.findMany({
+      where: { tenant_id: tenantA.id }, orderBy: { plate: "asc" }, select: { id: true, plate: true, branch_id: true },
+    });
+    const drivers = await db.towDriver.findMany({
+      where: { tenant_id: tenantA.id }, select: { id: true, branch_id: true },
+    });
+    assert.deepEqual(vehicles.map(({ plate, branch_id }) => ({ plate, branch_id })), [
+      { plate: "ABC1234", branch_id: branchA1.id },
+      { plate: "DEF5678", branch_id: branchA2.id },
+    ]);
+    assert.equal(drivers.find((driver) => driver.id === targetByOrigin.get("motoristas|1"))?.branch_id, branchA1.id);
+    assert.equal(drivers.find((driver) => driver.id === targetByOrigin.get("motoristas|2"))?.branch_id, branchA2.id);
+    assert.equal(vehicles.some((vehicle) => vehicle.branch_id === branchB.id), false, "filial do tenant B nunca é projetada em A");
+
+    const vehicle1Id = targetByOrigin.get("reboques|1")!;
+    const driver1Id = targetByOrigin.get("motoristas|1")!;
+    await db.providerVehicle.update({ where: { tenant_id_id: { tenant_id: tenantA.id, id: vehicle1Id } }, data: { branch_id: null } });
+    await db.towDriver.update({ where: { tenant_id_id: { tenant_id: tenantA.id, id: driver1Id } }, data: { branch_id: null } });
+    const second = await repository.projectM09Foundation!(tenantA.id, input);
+    assert.deepEqual(second, first);
+    assert.equal((await db.providerVehicle.findUniqueOrThrow({ where: { tenant_id_id: { tenant_id: tenantA.id, id: vehicle1Id } } })).branch_id, branchA1.id);
+    assert.equal((await db.towDriver.findUniqueOrThrow({ where: { tenant_id_id: { tenant_id: tenantA.id, id: driver1Id } } })).branch_id, branchA1.id);
+  });
+
+  test("B-LEG-M09-01 D7: rollback de ensaio — todo prefixo falho reverte; corpo íntegro reaplica", async () => {
+    const adminClient = createPrismaClient(connectionString!);
+    const source = new URL(connectionString!);
+    const base = decodeURIComponent(source.pathname.replace(/^\//, "")) || "postgres";
+    const databaseName = `${base}_m09_${randomUUID().replaceAll("-", "").slice(0, 8)}`.slice(0, 63);
+    assert.match(databaseName, /^[a-z0-9_]+$/);
+    let drill: ReturnType<typeof createPrismaClient> | undefined;
+    try {
+      await adminClient.$executeRawUnsafe(`CREATE DATABASE "${databaseName}" TEMPLATE template0`);
+      const target = new URL(connectionString!);
+      target.pathname = `/${databaseName}`;
+      const prismaCli = createRequire(path.join(ROOT, "package.json")).resolve("prisma/build/index.js");
+      execFileSync(process.execPath, [prismaCli, "migrate", "deploy"], {
+        cwd: ROOT,
+        env: { ...process.env, DATABASE_URL: target.toString() },
+        stdio: "pipe",
+        timeout: 900_000,
+      });
+      drill = createPrismaClient(target.toString());
+      await removeM09Objects(drill);
+      assert.deepEqual(await m09Objects(drill), { tables: 0, fks: 0 });
+
+      const statements = bodyStatements();
+      for (let prefix = 1; prefix <= statements.length; prefix += 1) {
+        await assert.rejects(
+          drill.$transaction([
+            ...statements.slice(0, prefix).map((statement) => drill!.$executeRawUnsafe(statement)),
+            drill.$executeRawUnsafe(`SELECT * FROM m09_prefix_failure_${prefix}`),
+          ]),
+        );
+        assert.deepEqual(await m09Objects(drill), { tables: 0, fks: 0 }, `prefixo ${prefix}`);
+      }
+      await drill.$transaction(statements.map((statement) => drill!.$executeRawUnsafe(statement)));
+      assert.deepEqual(await m09Objects(drill), { tables: 3, fks: 2 });
+    } finally {
+      await drill?.$disconnect();
+      await adminClient.$executeRawUnsafe(`DROP DATABASE IF EXISTS "${databaseName}" WITH (FORCE)`);
+      await adminClient.$disconnect();
+    }
+  });
+}
+
+async function removeM09Objects(db: ReturnType<typeof createPrismaClient>): Promise<void> {
+  await db.$executeRawUnsafe('DROP TABLE "tow_drivers"');
+  await db.$executeRawUnsafe('DROP TABLE "provider_vehicles"');
+  await db.$executeRawUnsafe('ALTER TABLE "authority_credentials" DROP CONSTRAINT "authority_credentials_tenant_id_authority_unit_id_fkey"');
+  await db.$executeRawUnsafe('ALTER TABLE "work_orders" DROP CONSTRAINT "work_orders_tenant_id_authority_unit_id_fkey"');
+  await db.$executeRawUnsafe('DROP TABLE "authority_units"');
+  await db.$executeRawUnsafe('ALTER TABLE "authority_credentials" DROP COLUMN "registration_number", DROP COLUMN "functional_card", DROP COLUMN "agent_name", DROP COLUMN "authority_unit_id"');
+  await db.$executeRawUnsafe('ALTER TABLE "work_orders" DROP COLUMN "removal_reason", DROP COLUMN "occurrence_type", DROP COLUMN "removal_requested_at", DROP COLUMN "tow_km_to_delivery", DROP COLUMN "authority_unit_id"');
+}
+
+async function m09Objects(db: ReturnType<typeof createPrismaClient>): Promise<{ tables: number; fks: number }> {
+  const [row] = await db.$queryRawUnsafe<Array<{ tables: number; fks: number }>>(`
+    SELECT
+      (SELECT count(*)::int FROM pg_class WHERE relkind='r' AND relname IN ('authority_units','provider_vehicles','tow_drivers')) AS tables,
+      (SELECT count(*)::int FROM pg_constraint WHERE contype='f' AND conname IN (
+        'authority_credentials_tenant_id_authority_unit_id_fkey','work_orders_tenant_id_authority_unit_id_fkey')) AS fks`);
+  return { tables: row!.tables, fks: row!.fks };
+}

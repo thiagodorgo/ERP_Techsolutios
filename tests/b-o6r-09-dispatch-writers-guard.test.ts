@@ -24,6 +24,11 @@ import { fileURLToPath } from "node:url";
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const SRC = path.join(ROOT, "src");
 const DISPATCH_REPOSITORY = "src/modules/field-dispatch/field-dispatch-prisma.repository.ts";
+// B-LEG-M09-01 — o importador de remoção (migração) grava o despacho E o evento `field_dispatch_created` na MESMA
+// transação do import (a OS e o despacho caem juntos). Ele não pode importar este repositório: puxaria
+// gateway/cobrança/job para o grafo do acervo (guard `legacy-import-no-external-effect`). Por isso é o único outro
+// escritor permitido, e o guard exige o PAR atômico (despacho + evento no mesmo arquivo).
+const LEGACY_IMPORT_DISPATCH_WRITER = "src/modules/legacy-import/legacy-import-prisma.repository.ts";
 
 // Medido por `grep -rn "new PrismaWorkOrderRepository(" src` em origin/main 07898adf (fatia 0 do bloco), mais o escopo de
 // escrita da fatia 6 (`work-order-scope.ts`: a OS criada dentro da transação da aprovação do orçamento).
@@ -54,9 +59,15 @@ test("[R2-10 · i] new PrismaFieldDispatchRepository( só no repositório Prisma
   assert.deepEqual(filesMatching(/new\s+PrismaFieldDispatchRepository\s*\(/), [DISPATCH_REPOSITORY]);
 });
 
-test("[R2-10 · ii] escrita pelos delegates fieldDispatch/fieldDispatchEvent só no repositório Prisma do despacho", () => {
+test("[R2-10 · ii] escrita pelos delegates fieldDispatch/fieldDispatchEvent só no repositório Prisma do despacho e no importador de remoção (par atômico)", () => {
   const writer = /\bfieldDispatch(Event)?\s*\.\s*(create|createMany|createManyAndReturn|update|updateMany|updateManyAndReturn|upsert|delete|deleteMany)\b/;
-  assert.deepEqual(filesMatching(writer), [DISPATCH_REPOSITORY]);
+  assert.deepEqual(filesMatching(writer), [DISPATCH_REPOSITORY, LEGACY_IMPORT_DISPATCH_WRITER]);
+  // O importador só é permitido enquanto gravar o par (despacho + `field_dispatch_created`) — despacho sem evento volta
+  // a reprovar, que é a propriedade que o guard (ii) protege.
+  const importText = readFileSync(path.join(ROOT, LEGACY_IMPORT_DISPATCH_WRITER), "utf8");
+  assert.match(importText, /\btx\.fieldDispatch\.create\(/);
+  assert.match(importText, /\btx\.fieldDispatchEvent\.create\(/);
+  assert.match(importText, /event_type:\s*"field_dispatch_created"/);
 });
 
 test("[R2-10 · iii] nenhum SQL cru de src/** escreve em field_dispatches/field_dispatch_events", () => {

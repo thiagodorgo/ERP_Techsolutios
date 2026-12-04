@@ -45,7 +45,11 @@ export class ImpoundController {
       severity: "info",
       metadata: { status: process.status },
     });
-    return { status: 201, data: toImpoundProcessDto(process) };
+    // B-LEG-M12-12 — a entrada manual AVISA no momento quando não há tarifa vigente para a filial e a
+    // categoria do veículo (paridade com cobranca-pagamento-005); o motor de diárias segue falhando fechado.
+    const { createDefaultChargeService } = await import("../charging/charge.service.js");
+    const entryTariffWarning = await (await createDefaultChargeService()).getEntryTariffWarning(actor.tenantId, process.id);
+    return { status: 201, data: { ...toImpoundProcessDto(process), warnings: entryTariffWarning ? [entryTariffWarning] : [] } };
   }
 
   async get(request: Request) {

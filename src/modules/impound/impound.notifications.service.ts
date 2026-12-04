@@ -3,6 +3,7 @@ import { createLogger } from "../../infra/logging/logger.js";
 import { env } from "../../config/env.js";
 import { getMemoryImpoundRepositoryForTests } from "./impound.service.js";
 import { computeNotificationSchedule } from "./impound.notifications.js";
+import { readNotificationSweep, resetNotificationSweepStatus } from "./impound.notifications.runtime.js";
 import { parseToNotifyQuery, parseTrailQuery, queryToNotify, type ToNotifyResult, type TrailResult } from "./impound.notification-queue.js";
 import { InMemoryNotificationRepository, type NotificationRepository } from "./impound.notifications.repository.js";
 import {
@@ -40,10 +41,18 @@ export class NotificationService {
 
   // B-LEG-M01-08 — GET /impound-notifications/to-notify — fila "Veículos a Notificar" da organização (impound:read).
   // A organização vem SEMPRE do ator autenticado; a querystring só filtra dentro dela.
-  async listToNotify(actor: NotificationActorContext, rawQuery: RawRecord, now: Date = new Date()): Promise<ToNotifyResult> {
+  async listToNotify(actor: NotificationActorContext, rawQuery: RawRecord, now: Date = new Date()): Promise<ToNotifyResult & {
+    readonly lastAutomaticRefreshAt?: Date;
+    readonly nextAutomaticRefreshAt?: Date;
+    readonly preferredChannel?: ProcessNotification["channel"];
+  }> {
     const query = parseToNotifyQuery(rawQuery);
-    const snapshot = await this.repository.loadToNotifySnapshot(actor.tenantId);
-    return queryToNotify(snapshot, query, now);
+    const [snapshot, preferredChannel] = await Promise.all([
+      this.repository.loadToNotifySnapshot(actor.tenantId),
+      this.repository.preferredChannel(actor.tenantId),
+    ]);
+    const sweep = readNotificationSweep(actor.tenantId);
+    return { ...queryToNotify(snapshot, query, now), ...sweep, preferredChannel };
   }
 
   // B-LEG-M01-08 — GET /impound-notifications — trilha da organização paginada no servidor + contagem por situação
@@ -193,6 +202,7 @@ export async function createDefaultNotificationService(): Promise<NotificationSe
 
 export function resetNotificationRuntimeForTests(): void {
   memoryRepository.reset();
+  resetNotificationSweepStatus();
   defaultNotificationServicePromise = undefined;
 }
 

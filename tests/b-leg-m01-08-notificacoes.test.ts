@@ -13,6 +13,7 @@ import {
   parseTrailQuery,
   queryToNotify,
   type ToNotifyCandidate,
+  type ToNotifyItem,
   type ToNotifySnapshot,
 } from "../src/modules/impound/impound.notification-queue.js";
 import {
@@ -21,6 +22,9 @@ import {
   resetNotificationRuntimeForTests,
 } from "../src/modules/impound/impound.notifications.service.js";
 import type { NotificationActorContext, ProcessNotification } from "../src/modules/impound/impound.notifications.types.js";
+import { toToNotifyResultDto } from "../src/modules/impound/impound.notifications.dto.js";
+import { recordNotificationSweep, resetNotificationSweepStatus } from "../src/modules/impound/impound.notifications.runtime.js";
+import { IMPOUND_NOTIFY_DUE_SCAN_INTERVAL_MS } from "../src/modules/impound/impound.notifications.sweep.service.js";
 import { getMemoryImpoundRepositoryForTests, resetImpoundRuntimeForTests } from "../src/modules/impound/impound.service.js";
 import { resetReceivedDocumentRuntimeForTests } from "../src/modules/impound/impound.received-document.service.js";
 import type { Tenant, User } from "../src/modules/core-saas/types/core-saas.types.js";
@@ -82,6 +86,41 @@ test("A2 · prazo ausente ou zero no regime não fabrica data (o marco não apar
   assert.equal(items.length, 0);
 });
 
+test("T12-6 · a fila preserva fundamento e canal da falha correspondente ao processo e tipo", () => {
+  const returned = candidate({ plate: "TST7A15" });
+  const returnedFailure: ProcessNotification = {
+    ...trailRow(returned.processId, "OWNER_INITIAL", "FAILED", new Date(returned.enteredAt.getTime() + 10 * MS_PER_DAY)),
+    channel: "POSTAL",
+    reason: "Carta devolvida: endereço não encontrado.",
+  };
+  const unrelatedFailure: ProcessNotification = {
+    ...trailRow(returned.processId, "COMPLEMENTARY_EDICT", "FAILED", new Date(returned.enteredAt.getTime() + 30 * MS_PER_DAY)),
+    channel: "SNE",
+    reason: "Serviço eletrônico indisponível.",
+  };
+
+  const result = queryToNotify({ candidates: [returned], notifications: [returnedFailure, unrelatedFailure] }, { page: 1, pageSize: 25 }, NOW);
+  const items = result.items;
+  const returnedItem = items.find((item) => item.vehicle.processId === returned.processId && item.kind === "OWNER_INITIAL");
+  assert.ok(returnedItem);
+  assert.deepEqual(
+    {
+      reason: (returnedItem as ToNotifyItem & { readonly notificationReason?: string }).notificationReason,
+      channel: (returnedItem as ToNotifyItem & { readonly notificationChannel?: string }).notificationChannel,
+    },
+    { reason: "Carta devolvida: endereço não encontrado.", channel: "POSTAL" },
+  );
+  const otherKind = items.find((item) => item.kind === "COMPLEMENTARY_EDICT");
+  assert.equal(otherKind?.notificationReason, "Serviço eletrônico indisponível.", "o cruzamento inclui o tipo, não só o processo");
+  const dto = toToNotifyResultDto(result);
+  assert.deepEqual(
+    { reason: dto.items[0]?.notificationReason, channel: dto.items[0]?.notificationChannel },
+    { reason: "Carta devolvida: endereço não encontrado.", channel: "POSTAL" },
+    "a allowlist REST preserva somente fundamento e canal",
+  );
+  assertNoForbiddenKeys(dto);
+});
+
 test("A3 · blocos clicáveis: vencidas, vencem em 7 dias e todas; filtro por janela, tipo e placa digitada de qualquer jeito", () => {
   const overdue = candidate({ plate: "ABC1D23" });
   const soon = candidate({ plate: "XYZ9K88", enteredAt: new Date(NOW.getTime() - 5 * MS_PER_DAY) }); // inicial vence em 5 dias
@@ -89,7 +128,7 @@ test("A3 · blocos clicáveis: vencidas, vencem em 7 dias e todas; filtro por ja
   const snapshot: ToNotifySnapshot = { candidates: [overdue, soon, far], notifications: [] };
 
   const all = queryToNotify(snapshot, { page: 1, pageSize: 25 }, NOW);
-  assert.deepEqual(all.counts, { overdue: 1, dueSoon: 1, all: 6 });
+  assert.deepEqual(all.counts, { overdue: 1, dueSoon: 1, due8To14: 1, due15To21: 1, dueAfter21: 2, all: 6 });
   assert.equal(all.total, 6);
 
   const onlyOverdue = queryToNotify(snapshot, { window: "overdue", page: 1, pageSize: 25 }, NOW);
@@ -100,7 +139,7 @@ test("A3 · blocos clicáveis: vencidas, vencem em 7 dias e todas; filtro por ja
 
   const byPlate = queryToNotify(snapshot, { plate: "abc-1d23", page: 1, pageSize: 25 }, NOW);
   assert.deepEqual(byPlate.items.map((item) => item.vehicle.plate), ["ABC1D23", "ABC1D23"]);
-  assert.deepEqual(byPlate.counts, { overdue: 1, dueSoon: 0, all: 2 });
+  assert.deepEqual(byPlate.counts, { overdue: 1, dueSoon: 0, due8To14: 0, due15To21: 1, dueAfter21: 0, all: 2 });
 
   const byKind = queryToNotify(snapshot, { kind: "COMPLEMENTARY_EDICT", page: 1, pageSize: 25 }, NOW);
   assert.equal(byKind.total, 3);
@@ -108,6 +147,61 @@ test("A3 · blocos clicáveis: vencidas, vencem em 7 dias e todas; filtro por ja
   const page2 = queryToNotify(snapshot, { page: 2, pageSize: 4 }, NOW);
   assert.equal(page2.items.length, 2);
   assert.equal(page2.total, 6);
+});
+
+test("A3-faixas · cada janela retorna exatamente os processos dos seus limites (filtro, não só contagem)", () => {
+  const days = [7, 8, 13, 14, 15, 20, 21, 22] as const;
+  const snapshot: ToNotifySnapshot = {
+    candidates: days.map((n) => candidate({ processId: `proc-${n}`, plate: `TST${n}A00`, enteredAt: NOW, ownerNotifDays: n, noticeEdictDay: 0 })),
+    notifications: [],
+  };
+  const ids = (result: { items: readonly ToNotifyItem[] }) => result.items.map((item) => item.vehicle.processId);
+
+  const parsed = parseToNotifyQuery({ window: "due_8_14", page: "1", pageSize: "25" });
+  const band8to14 = queryToNotify(snapshot, parsed, NOW);
+  assert.deepEqual(ids(band8to14), ["proc-8", "proc-13", "proc-14"], "8 e 14 entram; 7 e 15 ficam fora");
+  assert.equal(band8to14.total, 3);
+
+  const band15to21 = queryToNotify(snapshot, { window: "due_15_21", page: 1, pageSize: 25 }, NOW);
+  assert.deepEqual(ids(band15to21), ["proc-15", "proc-20", "proc-21"], "15 e 21 entram; 14 e 22 ficam fora");
+  assert.equal(band15to21.total, 3);
+
+  const after21 = queryToNotify(snapshot, { window: "due_after_21", page: 1, pageSize: 25 }, NOW);
+  assert.deepEqual(ids(after21), ["proc-22"], "21 não entra em >21; 22 entra");
+  assert.equal(after21.total, 1);
+
+  const soon = queryToNotify(snapshot, { window: "due_soon", page: 1, pageSize: 25 }, NOW);
+  assert.deepEqual(ids(soon), ["proc-7"]);
+  assert.equal(queryToNotify(snapshot, { window: "overdue", page: 1, pageSize: 25 }, NOW).total, 0);
+
+  const all = queryToNotify(snapshot, { page: 1, pageSize: 25 }, NOW);
+  assert.deepEqual(all.counts, { overdue: 0, dueSoon: 1, due8To14: 3, due15To21: 3, dueAfter21: 1, all: 8 });
+
+  const page1 = queryToNotify(snapshot, { window: "due_8_14", page: 1, pageSize: 2 }, NOW);
+  assert.deepEqual(ids(page1), ["proc-8", "proc-13"]);
+  assert.equal(page1.total, 3, "total é da janela inteira, não da página");
+  const page2 = queryToNotify(snapshot, { window: "due_8_14", page: 2, pageSize: 2 }, NOW);
+  assert.deepEqual(ids(page2), ["proc-14"]);
+
+  const byPlate = queryToNotify(snapshot, { window: "due_8_14", plate: "tst-13a00", page: 1, pageSize: 25 }, NOW);
+  assert.deepEqual(ids(byPlate), ["proc-13"], "placa intersecta a janela");
+  assert.equal(byPlate.counts.due8To14, 1, "contagem respeita a placa");
+});
+
+test("A3-faixas-kind · a janela intersecta o tipo do marco (edital complementar, não a inicial)", () => {
+  const snapshot: ToNotifySnapshot = {
+    candidates: [
+      candidate({ processId: "proc-duplo", plate: "TST90A00", enteredAt: NOW, ownerNotifDays: 10, noticeEdictDay: 13 }),
+      candidate({ processId: "proc-so-inicial", plate: "TST91A00", enteredAt: NOW, ownerNotifDays: 13, noticeEdictDay: 0 }),
+    ],
+    notifications: [],
+  };
+  const edicts = queryToNotify(snapshot, { window: "due_8_14", kind: "COMPLEMENTARY_EDICT", page: 1, pageSize: 25 }, NOW);
+  assert.deepEqual(edicts.items.map((item) => [item.vehicle.processId, item.kind]), [["proc-duplo", "COMPLEMENTARY_EDICT"]]);
+  assert.equal(edicts.total, 1);
+  assert.equal(edicts.counts.due8To14, 1, "contagem da janela respeita o tipo");
+  const initials = queryToNotify(snapshot, { window: "due_8_14", kind: "OWNER_INITIAL", page: 1, pageSize: 25 }, NOW);
+  assert.deepEqual(initials.items.map((item) => item.vehicle.processId), ["proc-duplo", "proc-so-inicial"]);
 });
 
 test("A4 · querystring inválida responde 400 com motivo estável", () => {
@@ -140,6 +234,20 @@ async function openProcess(tenantId: string, t0: Date, scope: "PUBLIC_AGREEMENT"
     originAuthority: "Autoridade sintética",
     unidentifiedReason: "Aguardando vistoria de recepção",
     completedAt: t0,
+  });
+  await getMemoryImpoundRepositoryForTests().applyTransition({
+    tenantId,
+    processId: process.id,
+    expectedFrom: "IN_REMOVAL",
+    to: "RECEPTION",
+    setEnteredAt: true,
+    setFrozenAt: false,
+    event: {
+      type: "STATUS_CHANGE",
+      payload: { from: "IN_REMOVAL", to: "RECEPTION", reason: null },
+      occurredAt: t0,
+      actorId: undefined,
+    },
   });
   getMemoryNotificationRepositoryForTests().setProfileForTests(tenantId, profileId, { scope, ownerNotifDays: 10, noticeEdictDay: 30 });
   return process.id;
@@ -186,6 +294,59 @@ test("A5 · prazo vencendo aparece na fila; emitir tira da fila e fica na trilha
   assert.deepEqual(otherTrail.counts, { DUE: 0, ISSUED: 0, WAIVED: 0, FAILED: 0 });
 });
 
+test("A5b · emissão devida aprende o canal da organização e não vaza entre organizações", async () => {
+  resetImpoundRuntimeForTests();
+  resetNotificationRuntimeForTests();
+  const service = createMemoryNotificationService();
+  const tenantA = randomUUID();
+  const tenantB = randomUUID();
+  const now = new Date();
+  const processId = await openProcess(tenantA, new Date(now.getTime() - 12 * MS_PER_DAY));
+  await service.markDueProcess(tenantA, processId, now);
+  const due = (await service.listToNotify(actor(tenantA), {}, now)).items.find((item) => item.kind === "OWNER_INITIAL");
+  assert.ok(due?.notificationId, "o fluxo devido materializa a notificação antes da emissão");
+  const issued = await service.issue(actor(tenantA), processId, due.notificationId, { channel: "SNE", issuedAt: now.toISOString() });
+  assert.equal(issued.status, "ISSUED");
+  assert.equal(issued.channel, "SNE");
+
+  const ownQueue = await service.listToNotify(actor(tenantA), {}, now);
+  assert.equal(ownQueue.items.some((item) => item.kind === "OWNER_INITIAL"), false);
+  assert.equal(ownQueue.preferredChannel, "SNE");
+  assert.equal((await service.listToNotify(actor(tenantB), {}, now)).preferredChannel, undefined);
+});
+
+test("A3-varredura · horário da fila vem do registro do sweep por organização (null antes; T e T+1h depois; substitui)", async () => {
+  resetImpoundRuntimeForTests();
+  resetNotificationRuntimeForTests();
+  const service = createMemoryNotificationService();
+  const tenantA = randomUUID();
+  const tenantB = randomUUID();
+  const now = new Date();
+  try {
+    const before = toToNotifyResultDto(await service.listToNotify(actor(tenantA), {}, now));
+    assert.equal(before.lastAutomaticRefreshAt, null, "sem varredura registrada não há horário");
+    assert.equal(before.nextAutomaticRefreshAt, null);
+
+    const first = new Date("2026-11-30T12:00:00.000Z");
+    recordNotificationSweep(tenantA, first, IMPOUND_NOTIFY_DUE_SCAN_INTERVAL_MS);
+    const after = toToNotifyResultDto(await service.listToNotify(actor(tenantA), {}, now));
+    assert.equal(after.lastAutomaticRefreshAt, first.toISOString());
+    assert.equal(after.nextAutomaticRefreshAt, new Date(first.getTime() + IMPOUND_NOTIFY_DUE_SCAN_INTERVAL_MS).toISOString(), "próxima = última + intervalo");
+
+    const other = toToNotifyResultDto(await service.listToNotify(actor(tenantB), {}, now));
+    assert.equal(other.lastAutomaticRefreshAt, null, "organização sem varredura continua sem horário");
+    assert.equal(other.nextAutomaticRefreshAt, null);
+
+    const second = new Date("2026-11-30T13:00:00.000Z");
+    recordNotificationSweep(tenantA, second, IMPOUND_NOTIFY_DUE_SCAN_INTERVAL_MS);
+    const replaced = toToNotifyResultDto(await service.listToNotify(actor(tenantA), {}, now));
+    assert.equal(replaced.lastAutomaticRefreshAt, second.toISOString(), "novo registro substitui o anterior");
+    assert.equal(replaced.nextAutomaticRefreshAt, new Date(second.getTime() + IMPOUND_NOTIFY_DUE_SCAN_INTERVAL_MS).toISOString());
+  } finally {
+    resetNotificationSweepStatus();
+  }
+});
+
 // ── (3) rotas no app real (memória): permissão, organização e ofícios ───────────────────────────────────────
 test("A6 · rotas das filas: 403 sem impound:read; 200 com; a organização vem do ator (B não vê A)", async () => {
   await withApi(async ({ baseUrl, seed }) => {
@@ -206,6 +367,18 @@ test("A6 · rotas das filas: 403 sem impound:read; 200 com; a organização vem 
     assert.equal(first.kindLabel, "Notificação inicial ao proprietário");
     assert.equal(first.notificationStatusLabel, "Devida");
     assertNoForbiddenKeys(queue.body);
+
+    const futureProcess = await openProcess(seed.tenantA.id, new Date());
+    const earlyPath = `/api/v1/impound-processes/${futureProcess}/notifications/issue-early`;
+    for (const headers of [
+      authHeaders(seed.tenantA, seed.operatorA, "operator"),
+      authHeaders(seed.tenantB, seed.adminB),
+      authHeaders(seed.tenantA, seed.adminA),
+    ]) {
+      const removed = await requestJson(baseUrl, earlyPath, { method: "POST", headers, body: { kind: "OWNER_INITIAL", channel: "POSTAL" } });
+      assert.equal(removed.status, 404, "a operação antecipada retirada não é publicada para nenhum ator");
+    }
+    assert.equal((await createMemoryNotificationService().list(seed.tenantA.id, futureProcess)).length, 0, "a rota retirada não altera a trilha");
 
     const trail = await requestJson(baseUrl, "/api/v1/impound-notifications?status=DUE", { headers: authHeaders(seed.tenantA, seed.adminA) });
     assert.equal(trail.status, 200);

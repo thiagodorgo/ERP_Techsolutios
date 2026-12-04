@@ -40,6 +40,10 @@ export const PERMISSION_CATALOG = [
   "legacy_archive:read",
   "legacy_archive:read_financial",
   "legacy_archive:export",
+  // B-LEG-M14-03P — promoção auditada de registro histórico a trabalho vivo (pergunta 12 do M14,
+  // decidida na recomendação): OUTRO administrador da organização aprova; por herança do catálogo,
+  // recebem tenant_admin e os dois papéis de plataforma (o serviço recusa identidade de plataforma).
+  "legacy_archive:promote",
   "legacy_archive:read_yard",
   "legacy_archive:read_people",
   "legacy_archive:read_access_log",
@@ -56,6 +60,7 @@ export const PERMISSION_CATALOG = [
   "legacy_import:read",
   "legacy_import:hold_resolve",
   "legacy_import:read_holds",
+  "legacy_import:read_reconciliation",
   "tenant.manage",
   "users.manage",
   "users.read",
@@ -301,6 +306,9 @@ export const PERMISSION_CATALOG = [
   "finance.manage",
   "finance.read",
   "finance:read",
+  // B-LEG-M07-01 — configuração fiscal versionada. A leitura inclui somente DTOs
+  // allowlisted; a referência da credencial do cofre nunca atravessa a API.
+  "fiscal_config:manage",
   "notifications:read",
   "notifications:update",
   // Ω4C PR-04 (D-Ω4C-NOTIF-RBAC) — criar/gerir/broadcast notificações AGENDADAS (PRIVADA/PÚBLICA/PERSONALIZADA).
@@ -354,6 +362,20 @@ export const PERMISSION_CATALOG = [
   "parties:create",
   "parties:update",
   "parties:merge",
+  // B-LEG-M09-01 — fundação de remoção e prestadores: unidade da autoridade, veículo/reboque de
+  // prestador e motorista terceirizado. As chaves nascem com a fundação (precedente parties:* do
+  // M08-01); os guards de tela entram nos blocos 02/03/06. Distribuição: admins (catálogo integral /
+  // filtro não-platform) + perfis legados no mapa abaixo.
+  "authority_units:read",
+  "authority_units:create",
+  "authority_units:update",
+  "provider_vehicles:read",
+  "provider_vehicles:create",
+  "provider_vehicles:update",
+  "tow_drivers:read",
+  "tow_drivers:create",
+  "tow_drivers:update",
+  "parties:external_lookup",
   ...LEGACY_ACCESS_PERMISSION_KEYS,
 ] as const;
 
@@ -544,12 +566,67 @@ const PARTY_PERMISSIONS_BY_LEGACY_ROLE = {
   ],
 } as const satisfies Partial<Record<LegacyAccessRole, readonly Permission[]>>;
 
+const EXTERNAL_LOOKUP_PERMISSIONS_BY_LEGACY_ROLE = {
+  legacy_yard_operator: ["parties:external_lookup"],
+  legacy_yard_supervisor: ["parties:external_lookup"],
+} as const satisfies Partial<Record<LegacyAccessRole, readonly Permission[]>>;
+
+// B-LEG-M09-01 — fundação de remoção: leitura para consulta/operação; gestão de reboque e motorista
+// para supervisor e gestores; o complemento "Veículos autorizados a transportar" ganha o cadastro
+// de veículo do prestador (paridade com a tela antiga). Provisionamento de autoridade continua SoD
+// dos gestores (authority_credentials:manage segue só admins).
+const M09_FOUNDATION_PERMISSIONS_BY_LEGACY_ROLE = {
+  legacy_consultation: ["authority_units:read", "provider_vehicles:read", "tow_drivers:read"],
+  legacy_management_consultation: ["authority_units:read", "provider_vehicles:read", "tow_drivers:read"],
+  legacy_yard_operator: ["authority_units:read", "provider_vehicles:read", "tow_drivers:read"],
+  legacy_release_operator: ["authority_units:read", "provider_vehicles:read", "tow_drivers:read"],
+  legacy_yard_supervisor: [
+    "authority_units:read",
+    "provider_vehicles:read",
+    "provider_vehicles:create",
+    "provider_vehicles:update",
+    "tow_drivers:read",
+    "tow_drivers:create",
+    "tow_drivers:update",
+  ],
+  legacy_unit_manager: [
+    "authority_units:read",
+    "authority_units:create",
+    "authority_units:update",
+    "provider_vehicles:read",
+    "provider_vehicles:create",
+    "provider_vehicles:update",
+    "tow_drivers:read",
+    "tow_drivers:create",
+    "tow_drivers:update",
+  ],
+  legacy_unit_authority_manager: [
+    "authority_units:read",
+    "authority_units:create",
+    "authority_units:update",
+    "provider_vehicles:read",
+    "provider_vehicles:create",
+    "provider_vehicles:update",
+    "tow_drivers:read",
+    "tow_drivers:create",
+    "tow_drivers:update",
+  ],
+  legacy_finance: ["provider_vehicles:read", "tow_drivers:read"],
+  legacy_complement_transport_authorizations: [
+    "provider_vehicles:read",
+    "provider_vehicles:create",
+    "provider_vehicles:update",
+  ],
+} as const satisfies Partial<Record<LegacyAccessRole, readonly Permission[]>>;
+
 const legacyAccessRolePermissions = Object.fromEntries(
   LEGACY_ACCESS_ROLE_KEYS.map((role) => [
     role,
     [
       ...LEGACY_ACCESS_ROLE_PERMISSIONS[role],
       ...(PARTY_PERMISSIONS_BY_LEGACY_ROLE[role as keyof typeof PARTY_PERMISSIONS_BY_LEGACY_ROLE] ?? []),
+      ...(M09_FOUNDATION_PERMISSIONS_BY_LEGACY_ROLE[role as keyof typeof M09_FOUNDATION_PERMISSIONS_BY_LEGACY_ROLE] ?? []),
+      ...(EXTERNAL_LOOKUP_PERMISSIONS_BY_LEGACY_ROLE[role as keyof typeof EXTERNAL_LOOKUP_PERMISSIONS_BY_LEGACY_ROLE] ?? []),
     ],
   ]),
 ) as unknown as Record<LegacyAccessRole, readonly Permission[]>;
@@ -580,6 +657,8 @@ export const ROLE_PERMISSIONS = {
     "os.read",
     "inventory.read",
     "finance.read",
+    "fiscal_documents:read",
+    "fiscal_config:manage",
     "notifications:read",
     "notifications:update",
     // Ω4C PR-04 — manager cria/gere notificações agendadas (gestão).
@@ -685,6 +764,8 @@ export const ROLE_PERMISSIONS = {
     "yard:update",
     "jurisdiction:update",
     "impound:update",
+    "impound:correct_entry_date",
+    "late_entry:grant",
     "impound:transition",
     "impound:inspect",
     "impound:allocate",
@@ -973,6 +1054,7 @@ export const ROLE_PERMISSIONS = {
     "yard:read",
     "jurisdiction:read",
     "impound:read",
+    "parties:external_lookup",
     "charging:read",
     "service_quotes:read",
     "work_order_financials:read",
@@ -1044,10 +1126,12 @@ export const ROLE_PERMISSIONS = {
     "legacy_archive:read_media",
     "legacy_import:read",
     "legacy_import:read_holds",
+    "legacy_import:read_reconciliation",
     // B-ASS-04 — RBAC_MATRIX.md:50 (Billing: finance = full; a escrita é da plataforma, então aqui é leitura).
     "billing:read",
     "finance.manage",
     "finance.read",
+    "fiscal_documents:read",
     // B-LEG-M03-01 — preserva a tela de Serviços já concedida ao Financeiro; o novo gate exige poder + tela.
     "screen:billing_catalog",
     "screen:financial_receipt_detail",
@@ -1258,6 +1342,7 @@ export const ROLE_PERMISSIONS = {
     "os.read",
     "inventory.read",
     "finance.read",
+    "fiscal_documents:read",
     "notifications:read",
     "customers:read",
     "vehicles:read",

@@ -1,6 +1,8 @@
 import type { CSSProperties } from "react";
 
 import { Card } from "../../../../components/ui";
+import { BranchLetterhead } from "../../../registry/branches/components/BranchLetterhead";
+import type { IssuingBranchState } from "../../../registry/branches/useIssuingBranch";
 import type { ChargeStatementView } from "../../charges/charges.types";
 import { GuiaDebitos } from "../../charges/components/GuiaDebitos";
 import { formatDateTime, getVehicleLabel } from "../processes.adapter";
@@ -31,6 +33,9 @@ export type DossiePrintDocumentProps = {
   // (white-label, §allowlist: rótulo `tenantName`, nunca tenant_id). Passados pela casca (issuedAt = hora do print).
   readonly issuedAt: string;
   readonly orgName: string | null;
+  // B-LEG-M12-11b (emenda E-M12-11b-A2-A3, item 1) — marca da filial do pátio (logo; sem logo, o nome), resolvida
+  // pela casca com `useIssuingBranch`. Ausente/indisponível → o nome da organização, como antes.
+  readonly issuingBranch?: IssuingBranchState;
   readonly yardName: string | null;
   readonly currentSpot: { readonly code: string } | null;
   readonly inspection: InspectionView;
@@ -49,6 +54,7 @@ export function DossiePrintDocument({
   process,
   issuedAt,
   orgName,
+  issuingBranch,
   yardName,
   currentSpot,
   inspection,
@@ -62,7 +68,11 @@ export function DossiePrintDocument({
   return (
     <article className="dossie-print__doc">
       <header className="dossie-print__head">
-        {orgName ? <p style={{ ...metaLine, fontWeight: 700, color: "#0F172A" }}>{orgName}</p> : null}
+        {issuingBranch?.status === "ready" ? (
+          <BranchLetterhead state={issuingBranch} />
+        ) : orgName ? (
+          <p style={{ ...metaLine, fontWeight: 700, color: "#0F172A" }}>{orgName}</p>
+        ) : null}
         <div style={titleRow}>
           <h1 style={h1}>{`Dossiê do veículo · ${getVehicleLabel(process)}`}</h1>
           <ProcessStatusChip status={process.status} label={process.statusLabel} />

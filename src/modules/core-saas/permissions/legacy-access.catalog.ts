@@ -44,6 +44,7 @@ const TENANT_SCREEN_PERMISSION_KEYS: readonly `screen:${string}`[] = [
   "screen:patios.profiles",
   "screen:patios.tariffs",
   "screen:operations.approvals",
+  "screen:registry.parties",
   "screen:registry.customers",
   "screen:registry.branches",
   "screen:registry.suppliers",

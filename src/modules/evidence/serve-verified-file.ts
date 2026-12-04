@@ -2,6 +2,7 @@ import type { Response } from "express";
 import type { Readable } from "node:stream";
 
 import { SNIFF_HEAD_BYTES, sniffMimeType } from "./content-sniff.js";
+import { inspectSafeSvg, SAFE_SVG_MIME_TYPE } from "./safe-svg.js";
 
 /**
  * B-O6R-07b (Ω6R-SEC-004) · §3.5 do plano — EGRESSO ENDURECIDO, usado pelas 4 rotas de download
@@ -209,5 +210,53 @@ function readStreamHead(stream: Readable, size: number): Promise<{ head: Buffer;
     stream.on("readable", onReadable);
     stream.on("end", onEnd);
     stream.on("error", onError);
+  });
+}
+
+/**
+ * B-LEG-M12-11b (emenda E-M12-11b-A2-A3, item 3') — egresso do LOGO DA FILIAL, a única via que guarda SVG.
+ * Lê o corpo inteiro (o logo tem teto de `maxBytes`; acima dele a resposta morre) e decide pelos BYTES, no ato:
+ *   - assinatura reconhecida (PNG/JPG…) → o egresso endurecido de sempre (`sendVerifiedFile`);
+ *   - SVG que passa de novo na guarda (`safe-svg.ts`) → `image/svg+xml` com CSP
+ *     `default-src 'none'; style-src 'unsafe-inline'` (nenhum script, nenhum recurso externo, mesmo se aberto
+ *     direto no navegador) e `nosniff`, mais o `attachment` e o resto dos headers do egresso;
+ *   - qualquer outra coisa → `sendVerifiedFile`, que a entrega como `application/octet-stream`.
+ * Nunca rejeita (mesma regra de `sendVerifiedFile`): erro de leitura encerra a conexão.
+ */
+export async function sendVerifiedLogoFile(response: Response, file: VerifiedFileToSend, maxBytes: number): Promise<void> {
+  try {
+    const body = Buffer.isBuffer(file.body) ? file.body : await readWholeStream(file.body as Readable, maxBytes);
+    if (sniffMimeType(body) === undefined && inspectSafeSvg(body).ok) {
+      response.setHeader("Content-Type", SAFE_SVG_MIME_TYPE);
+      response.setHeader("X-Content-Type-Options", "nosniff");
+      response.setHeader("Content-Disposition", buildContentDisposition(file.fileName));
+      response.setHeader("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'");
+      response.setHeader("Cross-Origin-Resource-Policy", "same-origin");
+      response.setHeader("Cache-Control", "private, no-store");
+      response.setHeader("Content-Length", body.byteLength.toString());
+      response.send(body);
+      return;
+    }
+    await writeVerifiedFile(response, { ...file, body, sizeBytes: body.byteLength });
+  } catch {
+    response.destroy();
+  }
+}
+
+function readWholeStream(stream: Readable, maxBytes: number): Promise<Buffer> {
+  return new Promise((resolve, reject) => {
+    const chunks: Buffer[] = [];
+    let total = 0;
+    stream.on("data", (chunk: Buffer) => {
+      total += chunk.length;
+      if (total > maxBytes) {
+        stream.destroy();
+        reject(new Error("verified_logo_too_large"));
+        return;
+      }
+      chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk));
+    });
+    stream.on("end", () => resolve(Buffer.concat(chunks)));
+    stream.on("error", reject);
   });
 }

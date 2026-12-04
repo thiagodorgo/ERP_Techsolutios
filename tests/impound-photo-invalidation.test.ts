@@ -44,6 +44,12 @@ async function setup() {
     profile_id: randomUUID(),
     origin_authority: "Autoridade de teste",
     vehicle_plate: "TST1A23",
+    // B-LEG-M12-12 — mínimo da entrada manual (RN-PP-016) exigido pelo servidor.
+    vehicle_brand: "Fiat",
+    vehicle_model: "Uno",
+    vehicle_color: "Prata",
+    removal_document_number: "REM-2026-0001",
+    yard_id: randomUUID(),
   });
   await service.saveInspection(currentActor, process.id, {});
   return { service, currentActor, process };
@@ -226,6 +232,12 @@ async function withApi(callback: (context: { baseUrl: string; seed: Seed }) => P
     profile_id: randomUUID(),
     origin_authority: "Autoridade de teste",
     vehicle_plate: "TST1A23",
+    // B-LEG-M12-12 — mínimo da entrada manual (RN-PP-016) exigido pelo servidor.
+    vehicle_brand: "Fiat",
+    vehicle_model: "Uno",
+    vehicle_color: "Prata",
+    removal_document_number: "REM-2026-0001",
+    yard_id: randomUUID(),
   });
   await service.saveInspection(serviceActor, process.id, {});
 

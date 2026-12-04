@@ -2,9 +2,10 @@ import type { Prisma, PrismaClient } from "@prisma/client";
 
 import { endOfBusinessDay } from "../../config/business-time.js";
 import { setTenantRlsContext, withTenantRls } from "../../database/rls.js";
-import { normalizePlateKey } from "../portal-shared/portal-crypto.js";
+import { normalizeChassisKey, normalizePlateKey, normalizeRenavamKey } from "../portal-shared/portal-crypto.js";
 import { PrismaVehicleIdentityRepository } from "../vehicle-identities/vehicle-identity-prisma.repository.js";
 import { PrismaImpoundChecklistLinkRepository } from "./impound.checklist-link-prisma.repository.js";
+import type { EntryCorrectionScope } from "./impound-entry-correction.js";
 import { computeEventHash, genesisHash, type CrossAnchor } from "./impound.hashchain.js";
 import { appendOutboxEventTx, buildOutboxPayloadFromCustodyEvent } from "./impound.outbox.repository.js";
 import type {
@@ -54,6 +55,9 @@ import { ImpoundError } from "./impound.types.js";
 
 type PrismaExecutor = PrismaClient | Prisma.TransactionClient;
 
+// AT-01 — prazo da transação da correção da entrada (reconciliação de muitas diárias numa só tx).
+const ENTRY_CORRECTION_TX_TIMEOUT_MS = 60_000;
+
 type LockedProcessRow = {
   readonly status: string;
   readonly entered_at: Date | null;
@@ -102,6 +106,8 @@ export class PrismaImpoundRepository implements ImpoundRepository {
           unidentified_reason: input.unidentifiedReason ?? null,
           yard_id: input.yardId ?? null,
           profile_id: input.profileId,
+          branch_id: input.branchId ?? null,
+          uop_id: input.uopId ?? null,
           regime_scope: regime.scope,
           regime_owner_notif_days: regime.owner_notif_days,
           regime_notice_edict_day: regime.notice_edict_day,
@@ -132,8 +138,8 @@ export class PrismaImpoundRepository implements ImpoundRepository {
   }
 
   // PR-06 (F-1) — abertura ATÔMICA do sweep numa ÚNICA tx (garantida pelo wrapper RLS): INSERT do processo
-  // (IN_REMOVAL) + abertura (seq=1) + UPDATE status=RECEPTION/entered_at=completedAt + STATUS_CHANGE (seq=2).
-  // Se qualquer passo falhar → rollback total ⇒ NENHUM half-open (IN_REMOVAL sem entered_at) nasce. Idempotência
+  // (IN_REMOVAL) + evento de abertura (seq=1). A chegada é CONFIRMADA depois (FSM IN_REMOVAL→RECEPTION).
+  // Se qualquer passo falhar → rollback total. Idempotência
   // OS→custódia pelo índice PARCIAL único (23505 → 409 duplicate_service_order) — a tx inteira reverte.
   async openFromRemovalAtomic(input: OpenFromRemovalInput): Promise<ImpoundProcess> {
     const regime = await this.requireProfileRegime(input.tenantId, input.profileId);
@@ -161,6 +167,7 @@ export class PrismaImpoundRepository implements ImpoundRepository {
           regime_daily_service_catalog_id: regime.daily_service_catalog_id,
           status: "IN_REMOVAL",
           origin_authority: input.originAuthority,
+          vehicle_plate: input.vehiclePlate ?? null,
           vehicle_chassis: input.vehicleChassis ?? null,
           vehicle_renavam: input.vehicleRenavam ?? null,
           removal_document_number: input.removalDocumentNumber ?? null,
@@ -180,26 +187,10 @@ export class PrismaImpoundRepository implements ImpoundRepository {
       occurredAt: input.completedAt,
       actorId: input.actorId,
     });
-    await this.client.impoundProcess.update({
-      where: { id: created.id },
-      data: { status: "RECEPTION", entered_at: input.completedAt },
-    });
-    const received = await this.insertEventTx(
-      input.tenantId,
-      created.id,
-      opening.process.custodySeqHead,
-      opening.process.custodyHashHead ?? null,
-      {
-        type: "STATUS_CHANGE",
-        payload: { from: "IN_REMOVAL", to: "RECEPTION", reason: "removal_reconciled" },
-        occurredAt: input.completedAt,
-        actorId: input.actorId,
-      },
-    );
     // Ω-VID PR-05 — AUTO-link dos ChecklistRun da OS ao processo (onde o checklist do guincho encontra o dossiê
     // de custódia). Idempotente (upsert na unique) e na MESMA tx: falha aqui reverte a abertura inteira.
     await this.autoLinkChecklistRuns(input.tenantId, created.id, input.serviceOrderId, input.actorId);
-    return received.process;
+    return opening.process;
   }
 
   // Ω-VID PR-05 (D-Ω-VID-05-SEED) — resolve/cria a identidade agregadora a partir do hint de placa da OS. Guard
@@ -341,6 +332,14 @@ export class PrismaImpoundRepository implements ImpoundRepository {
     return process ? mapProcess(process) : undefined;
   }
 
+  // VOLTA conf-pr676-seg-7-559 (AT-01) — leitura do processo SOB a trava (FOR UPDATE), para a unidade de trabalho da
+  // correção da entrada: a entrada anterior e o "nada mudou" vêm daqui, não de um retrato anterior à trava.
+  async findProcessByIdForUpdate(tenantId: string, processId: string): Promise<ImpoundProcess | undefined> {
+    const locked = await this.lockProcess(tenantId, processId);
+    if (!locked) return undefined;
+    return this.findProcessById(tenantId, processId);
+  }
+
   async updateProcess(input: UpdateImpoundProcessInput): Promise<ImpoundProcess | undefined> {
     const locked = await this.lockProcess(input.tenantId, input.processId);
     if (!locked) return undefined;
@@ -391,12 +390,18 @@ export class PrismaImpoundRepository implements ImpoundRepository {
 
   async createLateEntryGrant(input: CreateLateEntryGrantInput): Promise<LateEntryGrant> {
     const validOn = new Date(`${input.validOn}T00:00:00.000Z`);
-    const row = await this.client.impoundLateEntryGrant.upsert({
-      where: { tenant_id_requester_user_id_scope_valid_on: { tenant_id: input.tenantId, requester_user_id: input.requesterUserId, scope: input.scope, valid_on: validOn } },
-      update: { approver_user_id: input.approverUserId, reason: input.reason },
-      create: { tenant_id: input.tenantId, requester_user_id: input.requesterUserId, approver_user_id: input.approverUserId, scope: input.scope, reason: input.reason, valid_on: validOn },
-    });
-    return { id: row.id, tenantId: row.tenant_id, requesterUserId: row.requester_user_id, approverUserId: row.approver_user_id, scope: "impound_entry", reason: row.reason, validOn: row.valid_on.toISOString().slice(0, 10), createdAt: row.created_at };
+    try {
+      // SEG-1 (VOLTA) — a reemissão no MESMO dia preserva o aprovador e o motivo ORIGINAIS (paridade com o
+      // repositório de memória): o update é vazio, o upsert só cria quando não existe.
+      const row = await this.client.impoundLateEntryGrant.upsert({
+        where: { tenant_id_requester_user_id_scope_valid_on: { tenant_id: input.tenantId, requester_user_id: input.requesterUserId, scope: input.scope, valid_on: validOn } },
+        update: {},
+        create: { tenant_id: input.tenantId, requester_user_id: input.requesterUserId, approver_user_id: input.approverUserId, scope: input.scope, reason: input.reason, valid_on: validOn },
+      });
+      return { id: row.id, tenantId: row.tenant_id, requesterUserId: row.requester_user_id, approverUserId: row.approver_user_id, scope: "impound_entry", reason: row.reason, validOn: row.valid_on.toISOString().slice(0, 10), createdAt: row.created_at };
+    } catch (error) {
+      throw translateImpoundError(error);
+    }
   }
 
   async findLateEntryGrant(tenantId: string, requesterUserId: string, scope: "impound_entry", validOn: string): Promise<LateEntryGrant | undefined> {
@@ -687,7 +692,12 @@ export class PrismaImpoundRepository implements ImpoundRepository {
         file_url: input.fileUrl,
         size_bytes: input.sizeBytes ?? null,
         status: "stored",
-        metadata: { stage: input.stage, position: input.position },
+        metadata: {
+          stage: input.stage,
+          position: input.position,
+          ...(input.presentationId ? { presentationId: input.presentationId } : {}),
+          ...(input.releaseId ? { releaseId: input.releaseId } : {}),
+        },
         uploaded_by: input.actorId ?? null,
         created_by: input.actorId ?? null,
       },
@@ -699,7 +709,12 @@ export class PrismaImpoundRepository implements ImpoundRepository {
     }
     const { process } = await this.insertEventTx(input.tenantId, input.processId, locked.custody_seq_head, locked.custody_hash_head, {
       type: "PHOTO_SET",
-      payload: { stage: input.stage, position: input.position, attachmentId: attachment.id },
+      payload: {
+        stage: input.stage,
+        position: input.position,
+        attachmentId: attachment.id,
+        ...(input.presentationId ? { presentationId: input.presentationId } : {}),
+      },
       occurredAt: input.occurredAt,
       actorId: input.actorId,
     });
@@ -710,6 +725,8 @@ export class PrismaImpoundRepository implements ImpoundRepository {
         position: input.position,
         status: attachment.status,
         createdAt: attachment.created_at,
+        presentationId: input.presentationId,
+        releaseId: input.releaseId,
       },
       process,
     };
@@ -721,6 +738,21 @@ export class PrismaImpoundRepository implements ImpoundRepository {
       orderBy: [{ created_at: "asc" }],
     });
     return rows.map(mapInspectionPhoto);
+  }
+
+  async listRepairPhotos(tenantId: string, inspectionId: string, presentationId: string): Promise<readonly InspectionPhoto[]> {
+    const rows = await this.client.attachment.findMany({
+      where: {
+        tenant_id: tenantId,
+        entity_type: "impound_intake_inspection",
+        entity_id: inspectionId,
+        status: "stored",
+        deleted_at: null,
+        metadata: { path: ["presentationId"], equals: presentationId },
+      },
+      orderBy: [{ created_at: "asc" }],
+    });
+    return rows.map(mapInspectionPhoto).filter((photo) => photo.stage === "REPAIRS");
   }
 
   // vfd-013 — histórico lista stored + invalidated: a foto invalidada some da galeria/contagem, NUNCA do registro.
@@ -1017,6 +1049,10 @@ export class RlsPrismaImpoundRepository implements ImpoundRepository {
     return withTenantRls(this.prismaClient, tenantId, (tx) => new PrismaImpoundRepository(tx).listInspectionPhotosByProcess(tenantId, processId));
   }
 
+  listRepairPhotos(tenantId: string, inspectionId: string, presentationId: string): Promise<readonly InspectionPhoto[]> {
+    return withTenantRls(this.prismaClient, tenantId, (tx) => new PrismaImpoundRepository(tx).listRepairPhotos(tenantId, inspectionId, presentationId));
+  }
+
   getInspectionPhotoAttachment(tenantId: string, processId: string, attachmentId: string, includeInvalidated?: boolean): Promise<InspectionPhotoAttachment | undefined> {
     return withTenantRls(this.prismaClient, tenantId, (tx) => new PrismaImpoundRepository(tx).getInspectionPhotoAttachment(tenantId, processId, attachmentId, includeInvalidated));
   }
@@ -1053,6 +1089,38 @@ export class RlsPrismaImpoundRepository implements ImpoundRepository {
 
   moveSpotAtomic(input: MoveSpotAtomicInput): Promise<ImpoundProcess> {
     return withTenantRls(this.prismaClient, input.tenantId, (tx) => new PrismaImpoundRepository(tx).moveSpotAtomic(input));
+  }
+
+  // VOLTA conf-pr676-seg-7-559 (AT-01) — a correção da data de entrada é UMA transação: custódia (processo, evento,
+  // head/hash, âncora), ledger (estornos e diárias retroativas com os seus eventos) e a resolução de tarifa rodam
+  // TODOS sobre a mesma tx. Nenhum wrapper Rls* é chamado aqui dentro (abriria outra transação). Exceção em qualquer
+  // passo = rollback de tudo. O prazo é o da reconciliação de uma correção longa, não o padrão de 5 s.
+  async runEntryCorrection<T>(tenantId: string, _processId: string, work: (scope: EntryCorrectionScope) => Promise<T>): Promise<T> {
+    const [{ PrismaChargeRepository }, { ChargeService }, { PrismaTariffRepository }, { PrismaPriceTableRepository }, { resolveTariff }, { resolvePublishedPriceTableIdsScoped }] =
+      await Promise.all([
+        import("../charging/charge-prisma.repository.js"),
+        import("../charging/charge.service.js"),
+        import("../tariffs/tariff-prisma.repository.js"),
+        import("../price-tables/price-table-prisma.repository.js"),
+        import("../tariffs/tariff-resolution.js"),
+        import("../price-tables/price-table-resolution.js"),
+      ]);
+    return this.prismaClient.$transaction(
+      async (tx) => {
+        await setTenantRlsContext(tx, tenantId);
+        const tariffs = new PrismaTariffRepository(tx);
+        const priceTables = new PrismaPriceTableRepository(tx);
+        const charges = new ChargeService(new PrismaChargeRepository(tx), (input) =>
+          resolveTariff(tariffs, (scoped) => resolvePublishedPriceTableIdsScoped(priceTables, scoped), input),
+        );
+        return work({
+          impound: new PrismaImpoundRepository(tx),
+          reconcileDailyAccrual: (input) =>
+            charges.reconcileDailyAccrual(input.tenantId, input.processId, input.actorId, new Date(), input.previousEnteredAt),
+        });
+      },
+      { timeout: ENTRY_CORRECTION_TX_TIMEOUT_MS },
+    );
   }
 
   // verify-snapshot (D-Ω5P-REC-07): head/events/anchors num ÚNICO snapshot REPEATABLE READ ⇒ o verifyChain
@@ -1100,6 +1168,15 @@ function buildWhere(input: ListImpoundProcessInput): Prisma.ImpoundProcessWhereI
     const hyphenatedPlate = normalizedPlate ? withPlateHyphen(normalizedPlate) : undefined;
     if (hyphenatedPlate && hyphenatedPlate !== search && hyphenatedPlate !== normalizedPlate) {
       searchOr.push({ vehicle_plate: { contains: hyphenatedPlate, mode: "insensitive" } });
+    }
+    // B-LEG-M01-03 (aceite 013) — chassi e RENAVAM formatados (espaços/pontuação) também casam a chave canônica.
+    const normalizedChassis = search ? normalizeChassisKey(search) : undefined;
+    if (normalizedChassis && normalizedChassis !== search) {
+      searchOr.push({ vehicle_chassis: { contains: normalizedChassis, mode: "insensitive" } });
+    }
+    const normalizedRenavam = search ? normalizeRenavamKey(search) : undefined;
+    if (normalizedRenavam && normalizedRenavam !== search) {
+      searchOr.push({ vehicle_renavam: { contains: normalizedRenavam, mode: "insensitive" } });
     }
   }
 
@@ -1207,6 +1284,8 @@ type ProcessRecord = {
   readonly unidentified_reason: string | null;
   readonly yard_id: string | null;
   readonly profile_id: string;
+  readonly branch_id?: string | null;
+  readonly uop_id?: string | null;
   readonly regime_scope: string;
   readonly regime_owner_notif_days: number;
   readonly regime_notice_edict_day: number;
@@ -1264,6 +1343,8 @@ function mapProcess(record: ProcessRecord): ImpoundProcess {
     unidentifiedReason: record.unidentified_reason ?? undefined,
     yardId: record.yard_id ?? undefined,
     profileId: record.profile_id,
+    branchId: record.branch_id ?? undefined,
+    uopId: record.uop_id ?? undefined,
     regime: {
       scope: record.regime_scope as NonNullable<ImpoundProcess["regime"]>["scope"],
       ownerNotifDays: record.regime_owner_notif_days,
@@ -1393,7 +1474,15 @@ function mapInspectionPhoto(row: {
     invalidatedReason: photoInvalidatedReasonFromMetadata(row.metadata),
     invalidatedBy: photoInvalidatedByFromMetadata(row.metadata),
     invalidatedAt: photoInvalidatedAtFromMetadata(row.metadata),
+    presentationId: photoMetadataString(row.metadata, "presentationId"),
+    releaseId: photoMetadataString(row.metadata, "releaseId"),
   };
+}
+
+function photoMetadataString(metadata: unknown, key: "presentationId" | "releaseId"): string | undefined {
+  if (!metadata || typeof metadata !== "object" || !(key in metadata)) return undefined;
+  const value = (metadata as Record<string, unknown>)[key];
+  return typeof value === "string" && value.length > 0 ? value : undefined;
 }
 
 function photoInvalidatedReasonFromMetadata(metadata: unknown): string | undefined {

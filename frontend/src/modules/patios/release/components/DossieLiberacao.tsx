@@ -3,7 +3,7 @@ import type { CSSProperties } from "react";
 import { useState } from "react";
 
 import { Alert, Badge, Button, Card, Checkbox } from "../../../../components/ui";
-import { RECIPIENT_RELATIONSHIP_OPTIONS } from "../release.adapter";
+import { isAutomaticallyManagedReleaseCheck, RECIPIENT_RELATIONSHIP_OPTIONS } from "../release.adapter";
 import type { RecipientInput, RecipientRelationship, ReleaseCheckDto, ReleaseDto } from "../release.types";
 
 // Dossiê da liberação (release:process) — QUEM RETIRA (nome + documento + relação) + CHECKLIST de requisitos (I9,
@@ -18,6 +18,7 @@ export function DossieLiberacao({
   canProcess,
   busy,
   savingCodes,
+  automaticCodes,
   error,
   onRecipient,
   onCheck,
@@ -28,6 +29,8 @@ export function DossieLiberacao({
   readonly busy: boolean;
   /** Requisitos em gravação (código). Ficam indisponíveis e mostram "Salvando…" até o servidor responder. */
   readonly savingCodes?: ReadonlySet<string>;
+  /** Códigos que o backend confirmou como automáticos por 422; complementa o contrato puro durante a releitura. */
+  readonly automaticCodes?: ReadonlySet<string>;
   readonly error: string | null;
   readonly onRecipient: (input: RecipientInput) => void;
   readonly onCheck: (code: string, satisfied: boolean) => void;
@@ -116,12 +119,14 @@ export function DossieLiberacao({
           <div role="list">
             {checks.map((check) => {
               const saving = savingCodes?.has(check.code) ?? false;
+              const automatic = isAutomaticallyManagedReleaseCheck(check, automaticCodes);
               return (
               <div key={check.id} style={checkRow} role="listitem" aria-busy={saving || undefined}>
                 <div style={{ display: "flex", flexDirection: "column", gap: 2 }}>
                   <span style={{ fontSize: 14, color: "#0F172A" }}>
                     {check.label}
                     {check.required ? <Badge tone="warning">Obrigatório</Badge> : null}
+                    {automatic ? <Badge tone="info">Automático</Badge> : null}
                   </span>
                   {saving ? (
                     <small style={{ fontSize: 11, color: "#2563EB" }} role="status">
@@ -132,8 +137,13 @@ export function DossieLiberacao({
                   ) : (
                     <small style={{ fontSize: 11, color: "#B45309" }}>Pendente</small>
                   )}
+                  {automatic ? (
+                    <small style={{ fontSize: 11, color: "#475569" }}>
+                      Atualizado automaticamente pelos documentos da custódia. {check.note ?? (check.satisfied ? "Documento válido anexado." : "Documento exigido ainda não anexado.")}
+                    </small>
+                  ) : null}
                 </div>
-                {canProcess ? (
+                {canProcess && !automatic ? (
                   <Checkbox
                     label="Atendido"
                     checked={check.satisfied}
