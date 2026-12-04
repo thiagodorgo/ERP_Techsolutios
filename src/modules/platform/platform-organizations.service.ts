@@ -21,6 +21,7 @@ import {
   type PlatformOrganizationsRepository,
 } from "./platform-organizations.repository.js";
 import type { CreatePlatformOrganizationResult, CreatePlatformTenantDto, CreateTenantAdminDto, PlatformModule, PlatformOrganization, PlatformOrganizationRecord, ProvisioningStep, UpdatePlatformTenantDto, UpdatePlatformTenantModulesDto, UpdateTenantStatusDto } from "./platform.types.js";
+import { provisionDefaultCostCenterForTenant } from "../registry/financial-classifications/financial-classifications.service.js";
 
 export type PlatformOrganizationsServiceResolver = () => Promise<PlatformOrganizationsService>;
 
@@ -33,6 +34,7 @@ export class PlatformOrganizationsService {
     private readonly core?: ICoreSaasService,
     private readonly registerTenant: (row: PlatformOrganizationRecord) => void = () => undefined,
     private readonly modules = new PlatformModulesService(),
+    private readonly provisionDefaultCostCenter: (tenantId: string, actorUserId?: string) => Promise<unknown> = provisionDefaultCostCenterForTenant,
   ) {}
 
   async listTenants(): Promise<PlatformOrganization[]> {
@@ -56,6 +58,14 @@ export class PlatformOrganizationsService {
     const created = await this.createRecord(input.name, input.group, actorUserId);
     const row = created.organization;
     this.registerTenant(row);
+
+    let costCenter: ProvisioningStep;
+    try {
+      await this.provisionDefaultCostCenter(row.id, actorUserId);
+      costCenter = { status: "done" };
+    } catch (error) {
+      costCenter = failed(error);
+    }
 
     let group: ProvisioningStep;
     let resolvedGroup: OrganizationGroupRef | null = created.group ?? existingGroup;
@@ -85,7 +95,7 @@ export class PlatformOrganizationsService {
       } catch (error) { admin = failed(error); }
     }
     const organization = await this.toOrganization(row, resolvedGroup);
-    return { organization, provisioning: { group, profile, subscription, admin }, ...(temporaryPassword ? { temporaryPassword } : {}) };
+    return { organization, provisioning: { group, costCenter, profile, subscription, admin }, ...(temporaryPassword ? { temporaryPassword } : {}) };
   }
 
   async updateTenant(id: string, input: UpdatePlatformTenantDto, actorUserId: string): Promise<PlatformOrganization> {

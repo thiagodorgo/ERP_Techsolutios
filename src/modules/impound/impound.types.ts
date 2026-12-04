@@ -269,6 +269,8 @@ export type ListImpoundProcessInput = {
   readonly yardId?: string;
   readonly profileId?: string;
   readonly vehicleTypeId?: string;
+  readonly financialInstitutionId?: string;
+  readonly financed?: boolean;
   readonly allowedBranchIds?: readonly string[];
   readonly allowedYardIds?: readonly string[];
   readonly allowedProfileIds?: readonly string[];

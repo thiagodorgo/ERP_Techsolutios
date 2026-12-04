@@ -2,12 +2,14 @@ import type { PrismaClient } from "@prisma/client";
 
 import { withTenantRls } from "../../database/rls.js";
 import { PrismaChequeRepository } from "../cheques/cheque-prisma.repository.js";
+import { PrismaCustomerRepository } from "../customers/customer-prisma.repository.js";
 import { PrismaFinancialEntryRepository } from "../financial-entries/financial-entry-prisma.repository.js";
 import {
   PrismaFinancialTitleRepository,
   assertPeriodOpenSharedInTx,
 } from "../financial-titles/financial-title-prisma.repository.js";
 import { PrismaWorkOrderFinancialItemRepository } from "../work-order-financials/work-order-financial-prisma.repository.js";
+import { PrismaSupplierRepository } from "../suppliers/supplier-prisma.repository.js";
 import type { FinancialUnitOfWork, FinancialUowContext } from "./financial-uow.js";
 
 // B-O6R-02 — implementação Prisma da porta de Unit of Work do financeiro: `run` abre UMA transação
@@ -27,6 +29,9 @@ export class PrismaFinancialUnitOfWork implements FinancialUnitOfWork {
         cheques: new PrismaChequeRepository(tx),
         // B-SAN3-02 (D4) — itens de OS no MESMO tx: FOR UPDATE + carimbo commitam ou morrem com o título.
         workOrderItems: new PrismaWorkOrderFinancialItemRepository(tx),
+        // B-LEG-M04-01 (A-02) — pessoa no MESMO tx do título (cadastro rápido atômico).
+        customers: new PrismaCustomerRepository(tx),
+        suppliers: new PrismaSupplierRepository(tx),
         assertPeriodOpenShared: (period, onClosed) => assertPeriodOpenSharedInTx(tx, tenantId, period, onClosed),
       };
       return work(ctx);

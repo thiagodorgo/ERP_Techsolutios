@@ -64,6 +64,7 @@ export type CreatePlatformOrganizationResult = {
   readonly organization: PlatformOrganization;
   readonly provisioning: {
     readonly group: ProvisioningStep;
+    readonly costCenter: ProvisioningStep;
     readonly profile: ProvisioningStep;
     readonly subscription: ProvisioningStep;
     readonly admin: ProvisioningStep;

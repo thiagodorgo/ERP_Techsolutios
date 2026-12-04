@@ -285,6 +285,7 @@ export function toProcessBody(payload: ProcessUpdatePayload): Record<string, unk
     ["ownerName", "owner_name"], ["enteredAt", "entered_at"], ["entryDateReason", "entry_date_reason"],
     ["originAgentName", "origin_agent_name"], ["authorityCaseNumber", "authority_case_number"],
     ["incidentReportNumber", "incident_report_number"], ["legalBasis", "legal_basis"],
+    ["financialInstitutionId", "financial_institution_id"],
   ];
   const body = Object.fromEntries(aliases.filter(([key]) => payload[key] !== undefined).map(([key, alias]) => [alias, payload[key]]));
   if (payload.ownerAddress) {
@@ -305,6 +306,8 @@ export function buildQuery(params: Partial<ProcessesFilters>): string {
   if (params.queue && params.queue !== "all") query.set("queue", params.queue);
   if (params.yardId?.trim()) query.set("yard_id", params.yardId.trim());
   if (params.vehicleTypeId?.trim()) query.set("vehicle_type_id", params.vehicleTypeId.trim());
+  if (params.financialInstitutionId?.trim()) query.set("financial_institution_id", params.financialInstitutionId.trim());
+  if (params.financed !== undefined) query.set("financed", String(params.financed));
   const plate = params.plate?.trim();
   if (plate) query.set("plate", plate);
   const search = params.search?.trim();
