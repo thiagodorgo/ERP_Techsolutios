@@ -242,7 +242,7 @@ export function LiberacaoPanel({
         <ReparoPanel mode="return" release={release} canTransition={canTransition} busy={busy} error={null} onPrepare={handlePrepareRepair} onEffect={handleEffectRepair} onReturn={handleReturnRepair} />
       ) : null}
 
-      {comprovanteOpen && release ? <ComprovanteLiberacao release={release} process={process} onClose={() => setComprovanteOpen(false)} /> : null}
+      {comprovanteOpen && release ? <ComprovanteLiberacao release={release} process={process} context={context} onClose={() => setComprovanteOpen(false)} /> : null}
     </>
   );
 }

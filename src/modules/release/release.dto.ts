@@ -23,7 +23,15 @@ const STATUS_LABELS: Record<ReleaseStatus, string> = {
 const RELATIONSHIP_LABELS: Record<RecipientRelationship, string> = {
   OWNER: "Proprietário",
   ATTORNEY: "Procurador",
+  DRIVER: "Condutor",
   THIRD_PARTY: "Terceiro autorizado",
+};
+
+// B-LEG-M08-03 — quem recebe a nota (proprietário, procurador ou condutor; o M07 consome).
+const INVOICE_RECIPIENT_LABELS: Record<string, string> = {
+  OWNER: "Proprietário",
+  ATTORNEY: "Procurador",
+  DRIVER: "Condutor",
 };
 
 // §allowlist: tenant_id NUNCA é exposto (resolvido pelo ator autenticado). Superfície do CONSOLE AUTENTICADO
@@ -45,6 +53,9 @@ export function toImpoundReleaseDto(release: ImpoundRelease) {
     recipientDocument: release.recipientDocument ?? null,
     recipientRelationship: release.recipientRelationship ?? null,
     recipientRelationshipLabel: release.recipientRelationship ? RELATIONSHIP_LABELS[release.recipientRelationship] : null,
+    recipientPartyId: release.recipientPartyId ?? null,
+    invoiceRecipientRole: release.invoiceRecipientRole ?? null,
+    invoiceRecipientRoleLabel: release.invoiceRecipientRole ? INVOICE_RECIPIENT_LABELS[release.invoiceRecipientRole] : null,
     releasedAt: release.releasedAt ? release.releasedAt.toISOString() : null,
     repairDeadline: release.repairDeadline ? release.repairDeadline.toISOString() : null,
     // Ω5P PR-10b — observabilidade do estouro do prazo (art. 23 §1º): now > repair_deadline. NÃO muda o estado
