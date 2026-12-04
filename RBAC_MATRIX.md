@@ -47,6 +47,7 @@ Baseline authorization matrix for the ERP Techsolutions multi-tenant SaaS ERP. T
 | Inventory movements | full | full | read | request/use | read | full-operational | consume/confirm | read | support-view |
 | Purchasing | full | full | request/approve-policy | request | budget-check | stock-driven-request | none | read | support-view |
 | Finance | full | tenant-finance-admin | manager-view | none | full | stock-cost-view | none | read | support-view |
+| Fiscal configuration and tax rules | full | manage | manage | none | read | none | none | read | none |
 | Billing | full | full | read | none | full | none | none | read | support-view |
 | Cloud usage metering | full | none | none | none | none | none | none | read | support-view |
 | Cloud cost import | full | none | none | none | none | none | none | read | support-view |
@@ -92,6 +93,13 @@ Baseline authorization matrix for the ERP Techsolutions multi-tenant SaaS ERP. T
 - `reports:money:read`: tenant_admin, manager, finance e auditor; protege qualquer relatório que revele valores.
 - `reports:export`: tenant_admin, manager e finance; toda exportação registra usuário, filtros allowlisted, formato e quantidade.
 - Os filtros de filial, pátio e autoridade são reduzidos no servidor ao `UserAccessScope` do ator. Recurso fora do escopo recebe 403 sem consulta cross-tenant.
+
+### Configuração fiscal (B-LEG-M07-01)
+
+- `fiscal_documents:read`: tenant_admin, manager, finance e auditor consultam a configuração fiscal da própria organização.
+- `fiscal_config:manage`: tenant_admin e manager cadastram somente novas versões em rascunho; registros não são apagados nem alterados em lugar.
+- Configuração no escopo do grupo exige, além da permissão, a marca ativa de gestor do grupo para a identidade autenticada. Impostos estaduais e federais só aceitam esse escopo. Imposto municipal aceita grupo ou pátio.
+- Nenhuma versão nasce ativa. A ativação depende de decisão posterior do dono e do contador. A API nunca devolve a referência da credencial mantida no cofre.
 
 ## Auth and claim alignment
 This matrix assumes the authenticated context includes:

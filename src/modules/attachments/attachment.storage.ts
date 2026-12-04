@@ -33,6 +33,7 @@ export type AttachmentUpload = {
   readonly documentType?: string;
   readonly stage?: string;
   readonly position?: string;
+  readonly presentationId?: string;
   readonly file: {
     readonly buffer: Buffer;
     readonly originalName: string;
@@ -156,6 +157,7 @@ export async function parseMultipartAttachmentRequest(request: Request): Promise
       const documentType = (fields.get("document_type")?.trim() ?? fields.get("documentType")?.trim()) || undefined;
       const stage = fields.get("stage")?.trim();
       const position = fields.get("position")?.trim() ?? fields.get("set")?.trim();
+      const presentationId = fields.get("presentation_id")?.trim() ?? fields.get("presentationId")?.trim();
 
       resolve({
         entityType,
@@ -165,6 +167,7 @@ export async function parseMultipartAttachmentRequest(request: Request): Promise
         documentType: documentType ? documentType.slice(0, 64) : undefined,
         stage: stage || undefined,
         position: position || undefined,
+        presentationId: presentationId || undefined,
         file: { buffer: Buffer.concat(chunks), originalName: fileName, mimeType, sizeBytes },
       });
     });

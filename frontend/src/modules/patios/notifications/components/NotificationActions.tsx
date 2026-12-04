@@ -28,16 +28,18 @@ export function NotificationActions({
   context,
   processId,
   notificationId,
+  preferredChannel,
   onDone,
 }: {
   readonly context: NotificationsApiContext;
   readonly processId: string;
   readonly notificationId: string;
+  readonly preferredChannel?: NotificationChannel | null;
   readonly onDone: () => void;
 }) {
   const today = todayBusinessDay();
   const [mode, setMode] = useState<Mode>(null);
-  const [channel, setChannel] = useState<NotificationChannel>("POSTAL");
+  const [channel, setChannel] = useState<NotificationChannel>(preferredChannel ?? "POSTAL");
   const [issuedOn, setIssuedOn] = useState(today);
   const [recipient, setRecipient] = useState("");
   const [reason, setReason] = useState("");
@@ -49,12 +51,13 @@ export function NotificationActions({
     setError(null);
     try {
       if (mode === "issue") {
-        await issueNotification(context, processId, notificationId, {
+        const issueBody = {
           channel,
           recipientRef: recipient.trim() || undefined,
           // Hora real do ato (a data escolhida fica; a hora não é fabricada — nunca grava instante futuro).
           issuedAt: issueTimestamp(issuedOn),
-        });
+        };
+        await issueNotification(context, processId, notificationId, issueBody);
       } else if (mode === "waive") {
         await waiveNotification(context, processId, notificationId, reason.trim());
       }
@@ -80,23 +83,26 @@ export function NotificationActions({
         </button>
       </div>
       {mode === "issue" ? (
-        <div className="pat-ab-detail-grid">
-          <Select label="Canal" value={channel} onChange={(event) => setChannel(event.target.value as NotificationChannel)}>
-            {CHANNEL_OPTIONS.map((option) => (
-              <option key={option.value} value={option.value}>
-                {option.label}
-              </option>
-            ))}
-          </Select>
-          <Input label="Data da emissão" type="date" value={issuedOn} max={today} onChange={(event) => setIssuedOn(event.target.value)} required />
-          <Input
-            label="Destinatário (rótulo curto)"
-            helper="Sem endereço nem documento."
-            value={recipient}
-            maxLength={RECIPIENT_MAX}
-            onChange={(event) => setRecipient(event.target.value)}
-          />
-        </div>
+        <>
+          <p className="pat-ab-detail-note">O canal mais usado nesta organização já vem selecionado e a data é a de hoje.</p>
+          <div className="pat-ab-detail-grid">
+            <Select label="Canal" value={channel} onChange={(event) => setChannel(event.target.value as NotificationChannel)}>
+              {CHANNEL_OPTIONS.map((option) => (
+                <option key={option.value} value={option.value}>
+                  {option.label}
+                </option>
+              ))}
+            </Select>
+            <Input label="Data da emissão" type="date" value={issuedOn} max={today} onChange={(event) => setIssuedOn(event.target.value)} required />
+            <Input
+              label="Destinatário (rótulo curto)"
+              helper="Sem endereço nem documento."
+              value={recipient}
+              maxLength={RECIPIENT_MAX}
+              onChange={(event) => setRecipient(event.target.value)}
+            />
+          </div>
+        </>
       ) : null}
       {mode === "waive" ? (
         <label className="ui-field">
