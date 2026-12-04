@@ -26,8 +26,10 @@ import 'package:erp_techsolutions_mobile/core/location/field_location_models.dar
 import 'package:erp_techsolutions_mobile/core/location/field_location_store.dart';
 import 'package:erp_techsolutions_mobile/core/location/location_consent_sync.dart';
 import 'package:erp_techsolutions_mobile/core/location/location_gate.dart';
+import 'package:erp_techsolutions_mobile/core/network/api_contracts.dart';
 import 'package:erp_techsolutions_mobile/core/network/http_client.dart';
 import 'package:erp_techsolutions_mobile/core/sync/auto_sync_coordinator.dart';
+import 'package:erp_techsolutions_mobile/core/sync/inventory_sync_replay_service.dart';
 import 'package:erp_techsolutions_mobile/core/sync/sync_models.dart';
 import 'package:erp_techsolutions_mobile/core/sync/sync_providers.dart';
 import 'package:erp_techsolutions_mobile/core/sync/sync_queue_reclaim_service.dart';
@@ -51,13 +53,14 @@ const _otherTenant = 'tenant-b129-outra';
 const _fieldLocationsPath = '/api/v1/mobile/field-locations';
 
 /// As cinco famílias da fila de trabalho (OS, vistoria, evidência, despesa e
-/// material).
+/// material), com os tipos que o app produz de verdade: todos têm rota de
+/// envio (a varredura do passe não os marca como "não tem como sair").
 const _workTypes = <String>[
-  'work_order.status_changed',
-  'checklist.run_submitted',
-  'evidence.metadata_created',
-  'expense.report_created',
-  'inventory.material_consumed',
+  WorkOrderSyncActionTypes.statusUpdate,
+  ChecklistSyncActionTypes.answerUpsert,
+  EvidenceSyncActionTypes.workOrderPhoto,
+  ExpenseSyncActionTypes.reportCreate,
+  InventorySyncActionTypes.materialAdd,
 ];
 
 FieldLocationEvent _point(String id, {String tenantId = gateTenant}) =>
@@ -231,6 +234,23 @@ class _RecordingExpenseReplay extends SyncReplayService {
   }
 }
 
+class _RecordingInventoryReplay extends InventorySyncReplayService {
+  _RecordingInventoryReplay(this.calls, SyncQueueRepository queue)
+    : super(
+        queue: queue,
+        api: const PendingBackendInventorySyncBatchApi(),
+        workOrders: InMemoryWorkOrderLocalStore(),
+      );
+
+  final List<String> calls;
+
+  @override
+  Future<SyncReplayResult> replayTenant(String tenantId) async {
+    calls.add('inventory');
+    return _empty;
+  }
+}
+
 class _RecordingTelemetryApi implements TelemetryApi {
   final List<List<TelemetryEvent>> batches = [];
 
@@ -323,6 +343,9 @@ Future<_Pass> _coordinator(GateWorld world) async {
       ),
       syncReplayServiceProvider.overrideWithValue(
         _RecordingExpenseReplay(calls, world.queue),
+      ),
+      inventorySyncReplayServiceProvider.overrideWithValue(
+        _RecordingInventoryReplay(calls, world.queue),
       ),
       evidenceBinaryUploadServiceProvider.overrideWithValue(
         EvidenceBinaryUploadService(
@@ -451,20 +474,31 @@ void main() {
 
   group('F5 (P1 = a) com o portão fechado e rede, a fila de trabalho sai e '
       'nenhuma posição sai', () {
+    // Sem aceite nunca houve captura (`bsan317_captura_so_com_consentimento_guard`):
+    // o ponto `p-1` é o caso-limite do envio de posição (o envio confere o
+    // aceite); a telemetria só tem o evento sem coordenada.
     test('aviso nunca aceito', () async {
       final world = GateWorld();
       await _seedWork(world.queue);
       await world.fieldStore.save(_point('p-1'));
-      await world.telemetryStore.save(_heartbeat('hb-1'));
       await world.telemetryStore.save(_connect('ac-1'));
       final pass = await _coordinator(world);
       expect(_gateStatus(pass.container), LocationGateStatus.avisoPendente);
+      final queue = await _queueOf(world.queue);
 
       await pass.run();
       expect(
         pass.calls,
-        containsAll(['work_order', 'checklist', 'evidence', 'expense']),
+        containsAll([
+          'work_order',
+          'checklist',
+          'evidence',
+          'expense',
+          'inventory',
+        ]),
       );
+      expect(await _queueOf(world.queue), queue);
+      expect(await _pointsOf(world.fieldStore, gateTenant), ['p-1']);
       expect(pass.sentPosition, isFalse);
       expect(pass.telemetryApi.positions, 0);
       expect(_gateStatus(pass.container), isNot(LocationGateStatus.aberto));
@@ -486,7 +520,13 @@ void main() {
       await pass.run();
       expect(
         pass.calls,
-        containsAll(['work_order', 'checklist', 'evidence', 'expense']),
+        containsAll([
+          'work_order',
+          'checklist',
+          'evidence',
+          'expense',
+          'inventory',
+        ]),
       );
       expect(pass.sentPosition, isFalse);
       expect(pass.telemetryApi.positions, 0);

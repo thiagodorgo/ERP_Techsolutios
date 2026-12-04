@@ -28,6 +28,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:geolocator/geolocator.dart' as geo;
 import 'package:go_router/go_router.dart';
 
+import '../capturas/captura_helper.dart' show loadRoboto;
 import '../support/location_gate_test_support.dart';
 
 const _public = <String>{
@@ -130,6 +131,10 @@ Future<void> _everyProtectedRouteEndsAtGate(
 }
 
 void main() {
+  // A Roboto do repositório, como no aparelho: com a fonte de teste (1 em por
+  // letra) o cartão de OS do Início transborda 8 px a 390 de largura, o que
+  // não acontece no aparelho e não é deste bloco (`mobile_kit.dart`).
+  setUpAll(loadRoboto);
   setUp(() => FlutterSecureStorage.setMockInitialValues({}));
 
   group('T18 — a propriedade nas rotas reais', () {
