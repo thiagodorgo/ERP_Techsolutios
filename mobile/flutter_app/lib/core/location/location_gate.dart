@@ -82,7 +82,9 @@ class LocationGateState {
   final bool applies;
   final LocationConsentStatus? consentStatus;
 
-  bool get isOpen => status == LocationGateStatus.aberto;
+  bool get isOpen =>
+      status == LocationGateStatus.aberto ||
+      status == LocationGateStatus.conferindo;
   bool get isNeutral => status == LocationGateStatus.conferindo;
 
   /// Igualdade por valor: o Riverpod só avisa o roteador quando o portão
