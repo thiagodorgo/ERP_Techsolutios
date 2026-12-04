@@ -364,3 +364,30 @@ test("E10 motorista sem de-para cria exatamente a espera específica e não proj
     }],
   );
 });
+
+test("E11 filial do de-para fora da organização cria espera específica e não projeta", async () => {
+  const target = new MemoryTarget();
+  const input = baseInput(target);
+  const foreignBranchId = randomUUID();
+  input.sourceOrganizationMap = { "9": foreignBranchId };
+  input.authorityUnitRows = undefined;
+  input.veiculoAutorizadoRows = [];
+  input.motoristaRows = [];
+  input.autoridadeRows = [];
+  input.atendimentoRows = [];
+  input.veiculoRows = [];
+  input.atendimentoSeguradoraRows = [];
+  input.departamentoRows = [];
+  input.reboqueRows = [{ ...input.reboqueRows[0]!, rb_empresa: 9 }];
+
+  const result = await applyLegacyM09Foundation(input);
+
+  assert.equal(result.held, 1);
+  assert.equal(result.providerVehicles, 0);
+  assert.equal(target.vehicles.size, 0);
+  assert.equal(target.archived.get("reboques|1")?.branchId, foreignBranchId);
+  assert.deepEqual(
+    [...target.issues.values()].map((issue) => ({ issueCode: issue.issueCode, reason: issue.reason })),
+    [{ issueCode: "ORPHAN_PARENT", reason: "Filial do de-para não pertence à organização: 9." }],
+  );
+});

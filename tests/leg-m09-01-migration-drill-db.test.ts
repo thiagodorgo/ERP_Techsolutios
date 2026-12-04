@@ -121,6 +121,9 @@ if (!connectionString) {
       const [supplierB] = (await db.$queryRawUnsafe(
         `INSERT INTO suppliers (tenant_id, name) VALUES ($1::uuid, $2) RETURNING id`, b, `Prestador B ${suffixB}`,
       )) as Array<{ id: string }>;
+      const [branchB] = (await db.$queryRawUnsafe(
+        `INSERT INTO branches (tenant_id, name, code) VALUES ($1::uuid, $2, $3) RETURNING id`, b, `Filial B ${suffixB}`, `FB-${suffixB}`,
+      )) as Array<{ id: string }>;
 
       const role = await createEphemeralRole(db, connectionString!);
       try {
@@ -146,12 +149,21 @@ if (!connectionString) {
             ),
           ),
         );
+        await assert.rejects(
+          withTenantRls(role.client, a, (tx) =>
+            tx.$executeRawUnsafe(
+              `INSERT INTO provider_vehicles (tenant_id, branch_id, plate, kind) VALUES ($1::uuid, $2::uuid, 'DEF5678', 'RAMPA')`,
+              a, branchB!.id,
+            ),
+          ),
+        );
       } finally {
         await role.drop();
       }
     } finally {
       await db.$executeRawUnsafe(`DELETE FROM authority_units WHERE tenant_id IN ($1::uuid, $2::uuid)`, a, b);
       await db.$executeRawUnsafe(`DELETE FROM suppliers WHERE tenant_id = $1::uuid`, b);
+      await db.$executeRawUnsafe(`DELETE FROM branches WHERE tenant_id = $1::uuid`, b);
       await db.$executeRawUnsafe(`DELETE FROM tenants WHERE id IN ($1::uuid, $2::uuid)`, a, b);
     }
   });
