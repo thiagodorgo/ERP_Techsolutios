@@ -1,3 +1,5 @@
+// @dart=3.11
+
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
