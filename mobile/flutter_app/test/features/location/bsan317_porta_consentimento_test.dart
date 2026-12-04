@@ -25,7 +25,6 @@ import 'package:erp_techsolutions_mobile/core/telemetry/telemetry_local_store.da
 import 'package:erp_techsolutions_mobile/features/auth/auth_models.dart';
 import 'package:erp_techsolutions_mobile/features/expenses/data/expense_local_store.dart';
 import 'package:erp_techsolutions_mobile/features/expenses/data/expense_repository.dart';
-import 'package:erp_techsolutions_mobile/features/location/ui/location_consent_home_card.dart';
 import 'package:erp_techsolutions_mobile/features/location/ui/location_consent_screen.dart';
 import 'package:erp_techsolutions_mobile/features/work_orders/data/work_order_local_store.dart';
 import 'package:erp_techsolutions_mobile/features/work_orders/data/work_order_repository.dart';
@@ -174,6 +173,10 @@ class _World {
   ];
 }
 
+const _homeCard = Key('location-consent-home-card');
+const _homeCardMessage =
+    'Autorize o envio da sua localização durante o trabalho.';
+
 Widget _app(
   _World world, {
   String initial = '/location',
@@ -269,8 +272,12 @@ void main() {
     expect(find.byType(LocationConsentScreen), findsOneWidget);
   });
 
-  testWidgets('W2. Início, sem decisão e com permissão de enviar: o cartão '
-      'aparece e leva à tela de localização', (t) async {
+  // B-LOC-GATE-APP (Emenda 2/3): o cartão do Início saiu; quem decide a
+  // localização é o portão (b129 T1: sem aceite, toda rota protegida termina
+  // em /location-gate). Aqui fica a guarda de que o Início não volta a pedir
+  // a decisão, em nenhuma das três condições que o cartão tinha.
+  testWidgets('W2. Início, sem decisão e com permissão de enviar: sem '
+      'cartão; o aceite é só no portão', (t) async {
     final w = _World();
     final aparenciaA = [
       screenAppearanceProvider(
@@ -282,16 +289,11 @@ void main() {
     );
     await t.pumpAndSettle();
 
-    expect(find.byType(LocationConsentHomeCard), findsOneWidget);
-    await t.scrollUntilVisible(
-      find.text('Revisar'),
-      200,
-      scrollable: find.byType(Scrollable).first,
-    );
-    await t.pump();
-    await t.tap(find.text('Revisar'));
-    await t.pumpAndSettle();
-    expect(find.byType(LocationConsentScreen), findsOneWidget);
+    expect(find.byType(HomeScreen), findsOneWidget);
+    expect(find.byKey(_homeCard), findsNothing);
+    expect(find.text('Revisar'), findsNothing);
+    expect(find.text(_homeCardMessage), findsNothing);
+    expect(find.byType(LocationConsentScreen), findsNothing);
   });
 
   testWidgets('W3. Início, já decidiu: sem cartão', (t) async {
@@ -300,7 +302,9 @@ void main() {
     await t.pumpWidget(_app(w, initial: '/', extra: _homeOverrides()));
     await t.pumpAndSettle();
 
-    expect(find.byType(LocationConsentHomeCard), findsNothing);
+    expect(find.byType(HomeScreen), findsOneWidget);
+    expect(find.byKey(_homeCard), findsNothing);
+    expect(find.text('Revisar'), findsNothing);
   });
 
   testWidgets('W4. Início, sem permissão de enviar: sem cartão', (t) async {
@@ -310,7 +314,9 @@ void main() {
     );
     await t.pumpAndSettle();
 
-    expect(find.byType(LocationConsentHomeCard), findsNothing);
+    expect(find.byType(HomeScreen), findsOneWidget);
+    expect(find.byKey(_homeCard), findsNothing);
+    expect(find.text('Revisar'), findsNothing);
   });
 
   testWidgets('W5. na tela, Revogar → a decisão pendente é "não" e o plugin '

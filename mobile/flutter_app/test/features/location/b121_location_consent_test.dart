@@ -42,7 +42,7 @@ void main() {
       await t.pumpWidget(_wrap(InMemoryLocationConsentStore()));
       await t.pumpAndSettle();
 
-      expect(find.text('Consentimento pendente'), findsOneWidget);
+      expect(find.text('Aceite pendente'), findsOneWidget);
       expect(find.byKey(const Key('consent-gate-note')), findsOneWidget);
       expect(find.byKey(const Key('consent-accept')), findsNothing);
       expect(find.byKey(const Key('consent-decline')), findsNothing);
@@ -92,7 +92,7 @@ void main() {
       await t.tap(find.text('Retirar e bloquear'));
       await t.pumpAndSettle();
 
-      expect(find.text('Consentimento pendente'), findsOneWidget);
+      expect(find.text('Aceite pendente'), findsOneWidget);
       expect(await store.hasAcceptedManualCapture(), isFalse);
     });
 

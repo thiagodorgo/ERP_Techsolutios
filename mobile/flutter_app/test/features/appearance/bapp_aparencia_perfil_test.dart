@@ -51,7 +51,7 @@ void main() {
       find.byType(MobileExpandableRow),
       findsNWidgets(appAppearanceScreens.length),
     );
-    expect(find.text('Localização e consentimento'), findsOneWidget);
+    expect(find.text('Localização e aviso de uso'), findsOneWidget);
     expect(_meta(t), ' · B · Como o protótipo');
   });
 
@@ -100,7 +100,7 @@ void main() {
     await _profile(t);
     await _open(t);
     expect(t.widget<MobileExpandableRow>(find.byKey(_row)).expanded, isTrue);
-    await t.tap(find.text('Localização e consentimento'));
+    await t.tap(find.text('Localização e aviso de uso'));
     await t.pumpAndSettle();
     expect(t.widget<MobileExpandableRow>(find.byKey(_row)).expanded, isFalse);
     expect(find.byType(RadioListTile<AppAppearance>), findsNothing);
@@ -151,14 +151,14 @@ void main() {
     await _profile(t);
     await _open(t);
     expect(
-      t.getSize(find.text('Localização e consentimento')).height,
+      t.getSize(find.text('Localização e aviso de uso')).height,
       lessThanOrEqualTo(48),
     );
     expect(
       t
           .getSize(
             find.ancestor(
-              of: find.text('Localização e consentimento'),
+              of: find.text('Localização e aviso de uso'),
               matching: find.byType(InkWell),
             ),
           )
