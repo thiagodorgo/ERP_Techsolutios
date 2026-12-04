@@ -8,12 +8,16 @@ import 'location_consent_store.dart';
 
 abstract class GeolocatorLocationPort {
   Future<bool> isLocationServiceEnabled();
+  Stream<geo.ServiceStatus> serviceStatusStream() => const Stream.empty();
   Future<geo.LocationPermission> checkPermission();
   Future<geo.LocationPermission> requestPermission();
+  Future<geo.LocationAccuracyStatus> locationAccuracy() async =>
+      geo.LocationAccuracyStatus.precise;
   Future<geo.Position> getCurrentPosition({
     geo.LocationSettings? locationSettings,
   });
   Future<bool> openAppSettings();
+  Future<bool> openLocationSettings() => openAppSettings();
 }
 
 class NativeGeolocatorLocationPort implements GeolocatorLocationPort {
@@ -25,6 +29,11 @@ class NativeGeolocatorLocationPort implements GeolocatorLocationPort {
   }
 
   @override
+  Stream<geo.ServiceStatus> serviceStatusStream() {
+    return geo.Geolocator.getServiceStatusStream();
+  }
+
+  @override
   Future<geo.LocationPermission> checkPermission() {
     return geo.Geolocator.checkPermission();
   }
@@ -32,6 +41,11 @@ class NativeGeolocatorLocationPort implements GeolocatorLocationPort {
   @override
   Future<geo.LocationPermission> requestPermission() {
     return geo.Geolocator.requestPermission();
+  }
+
+  @override
+  Future<geo.LocationAccuracyStatus> locationAccuracy() {
+    return geo.Geolocator.getLocationAccuracy();
   }
 
   @override
@@ -46,6 +60,11 @@ class NativeGeolocatorLocationPort implements GeolocatorLocationPort {
   @override
   Future<bool> openAppSettings() {
     return geo.Geolocator.openAppSettings();
+  }
+
+  @override
+  Future<bool> openLocationSettings() {
+    return geo.Geolocator.openLocationSettings();
   }
 }
 
@@ -154,10 +173,8 @@ class GeolocatorDeviceLocationProvider
 String? _permissionUnavailable(geo.LocationPermission permission) {
   return switch (permission) {
     geo.LocationPermission.whileInUse || geo.LocationPermission.always => null,
-    geo.LocationPermission.denied =>
-      'Permissao de localizacao negada. Autorize o uso durante o app aberto para enviar o ponto operacional.',
-    geo.LocationPermission.deniedForever =>
-      'Permissao de localizacao negada permanentemente. Abra as configuracoes do app para permitir uso durante o app aberto.',
+    geo.LocationPermission.denied => 'Permissao de localizacao negada. Autorize o uso durante o app aberto para enviar o ponto operacional.',
+    geo.LocationPermission.deniedForever => 'Permissao de localizacao negada permanentemente. Abra as configuracoes do app para permitir uso durante o app aberto.',
     geo.LocationPermission.unableToDetermine =>
       'Nao foi possivel determinar a permissao de localizacao.',
   };

@@ -1,12 +1,15 @@
 import 'dart:convert';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:uuid/uuid.dart';
+
+import 'location_notice_texts.dart';
 
 /// Versão do texto de consentimento que o titular leu. Vai em toda decisão
 /// (`text_version` do contrato `mobile_location_consent@2026-11.b-san3-17`) e
 /// obedece ao padrão `^[a-z0-9][a-z0-9._@-]{0,63}$`.
-const locationConsentTextVersion = '2026-11.b-san3-17.v1';
+const locationConsentTextVersion = locationNoticeTextVersion;
 
 /// Quando a localização é capturada (detalhe da linha "quando" da tela).
 const locationConsentWhenText =
@@ -101,6 +104,7 @@ class LocationConsentStatus {
     this.kind,
     this.decidedAt,
     this.registeredAt,
+    this.textVersion,
   });
 
   const LocationConsentStatus.withoutOwner()
@@ -110,7 +114,8 @@ class LocationConsentStatus {
       serverState = LocationConsentServerState.none,
       kind = null,
       decidedAt = null,
-      registeredAt = null;
+      registeredAt = null,
+      textVersion = null;
 
   final bool hasOwner;
   final bool granted;
@@ -119,6 +124,7 @@ class LocationConsentStatus {
   final LocationConsentDecisionKind? kind;
   final DateTime? decidedAt;
   final DateTime? registeredAt;
+  final String? textVersion;
 
   /// Não decidiu, ou a organização pediu "confirme de novo".
   bool get needsDecision => hasOwner && (kind == null || needsReconfirm);
@@ -276,6 +282,10 @@ class LocationConsentRecord {
 /// plugin); aceitar e revogar gravam também a decisão pendente, que o
 /// `LocationConsentSync` leva à organização antes de qualquer posição (P4).
 abstract class LocationConsentStore {
+  /// Pulso emitido depois de cada gravação. Stores antigos/falsos que não
+  /// precisam avisar o portão herdam o listenable silencioso.
+  Listenable get changes => _silentLocationConsentChanges;
+
   Future<bool> hasAcceptedManualCapture();
   Future<void> acceptManualCapture();
   Future<void> clearManualCapture();
@@ -318,6 +328,8 @@ abstract class LocationConsentStore {
   });
 }
 
+final ChangeNotifier _silentLocationConsentChanges = ChangeNotifier();
+
 /// A lógica do registro por pessoa, sobre um armazenamento de chave e valor.
 abstract class _OwnerScopedConsentStore implements LocationConsentStore {
   _OwnerScopedConsentStore({
@@ -331,6 +343,10 @@ abstract class _OwnerScopedConsentStore implements LocationConsentStore {
   final LocationConsentOwnerResolver _ownerResolver;
   final DateTime Function() _clock;
   final String Function() _idFactory;
+  final ChangeNotifier _changes = ChangeNotifier();
+
+  @override
+  Listenable get changes => _changes;
 
   Future<String?> _readRaw(String key);
   Future<void> _writeRaw(String key, String value);
@@ -359,7 +375,10 @@ abstract class _OwnerScopedConsentStore implements LocationConsentStore {
   Future<void> _write(
     LocationConsentOwner owner,
     LocationConsentRecord record,
-  ) => _writeRaw(_keyFor(owner), jsonEncode(record.toJson()));
+  ) async {
+    await _writeRaw(_keyFor(owner), jsonEncode(record.toJson()));
+    _changes.notifyListeners();
+  }
 
   /// A nova decisão nunca é anterior ao `profile_updated_at` que a organização
   /// devolveu num `superseded` (CR17R2-04): max(agora, profile_updated_at + 1 ms).
@@ -416,6 +435,7 @@ abstract class _OwnerScopedConsentStore implements LocationConsentStore {
       kind: record.effectiveKind,
       decidedAt: record.decidedAt,
       registeredAt: record.registeredAt,
+      textVersion: record.textVersion,
     );
   }
 
