@@ -819,6 +819,14 @@
   "classe": "LEITURA",
   "n": 1
  },
+ "ROTA GET /api/v1/parties/duplicates": {
+  "classe": "LEITURA",
+  "n": 1
+ },
+ "ROTA GET /api/v1/parties/merges": {
+  "classe": "LEITURA",
+  "n": 1
+ },
  "ROTA GET /api/v1/parties/registry": {
   "classe": "LEITURA",
   "n": 1
@@ -2104,6 +2112,18 @@
   "n": 1
  },
  "ROTA POST /api/v1/parties": {
+  "classe": "SEM-ALCANCE-CAMPO",
+  "n": 1
+ },
+ "ROTA POST /api/v1/parties/:partyId/unmerge": {
+  "classe": "SEM-ALCANCE-CAMPO",
+  "n": 1
+ },
+ "ROTA POST /api/v1/parties/merges": {
+  "classe": "SEM-ALCANCE-CAMPO",
+  "n": 1
+ },
+ "ROTA POST /api/v1/parties/similar": {
   "classe": "SEM-ALCANCE-CAMPO",
   "n": 1
  },
