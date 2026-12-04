@@ -25,7 +25,11 @@
  },
  "MIDDLEWARE /api/v1 · (anônima)": {
   "classe": "MIDDLEWARE",
-  "n": 150
+  "n": 152
+ },
+ "MIDDLEWARE /api/v1 · domainErrorHandler": {
+  "classe": "MIDDLEWARE",
+  "n": 1
  },
  "MIDDLEWARE /api/v1 · moduleGate": {
   "classe": "MIDDLEWARE",
@@ -33,7 +37,7 @@
  },
  "MIDDLEWARE /api/v1 · tenantContextMiddleware": {
   "classe": "MIDDLEWARE",
-  "n": 72
+  "n": 73
  },
  "MIDDLEWARE /api/v1/auth/identity-links · (anônima)": {
   "classe": "MIDDLEWARE",
@@ -1423,6 +1427,10 @@
   "classe": "SEM-ALCANCE-CAMPO",
   "n": 1
  },
+ "ROTA PATCH /api/v1/parties/:partyId/address": {
+  "classe": "SEM-ALCANCE-CAMPO",
+  "n": 1
+ },
  "ROTA PATCH /api/v1/platform/billing/economic-groups/:groupId": {
   "classe": "SEM-ALCANCE-CAMPO",
   "n": 1
@@ -2477,7 +2485,7 @@
  },
  "ROTEADOR /api/v1": {
   "classe": "ROTEADOR",
-  "n": 78
+  "n": 79
  },
  "ROTEADOR /api/v1/audit-events": {
   "classe": "ROTEADOR",

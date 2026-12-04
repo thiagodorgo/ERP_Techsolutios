@@ -99,6 +99,18 @@ Baseline authorization matrix for the ERP Techsolutions multi-tenant SaaS ERP. T
 ### Configuração fiscal (B-LEG-M07-01)
 
 - `fiscal_documents:read`: tenant_admin, manager, finance e auditor consultam a configuração fiscal da própria organização.
+
+### Pessoas e dado pessoal (B-LEG-M08-05P)
+
+- `parties:read` — papéis: `super_admin`, `tenant_admin`, `manager`, `platform_admin`, `legacy_consultation`, `legacy_management_consultation`, `legacy_yard_operator`, `legacy_release_operator`, `legacy_yard_supervisor`, `legacy_unit_manager`, `legacy_unit_authority_manager`, `legacy_finance`, `legacy_complement_notify_presentations`.
+- `parties:read_personal` — papéis: `super_admin`, `tenant_admin`, `manager`, `platform_admin`, `legacy_yard_operator`, `legacy_release_operator`, `legacy_yard_supervisor`, `legacy_unit_manager`, `legacy_unit_authority_manager`, `legacy_finance`, `legacy_complement_notify_presentations`.
+- `parties:create` — papéis: `super_admin`, `tenant_admin`, `platform_admin`, `legacy_yard_operator`, `legacy_release_operator`, `legacy_yard_supervisor`, `legacy_unit_manager`, `legacy_unit_authority_manager`, `legacy_finance`.
+- `parties:update` — papéis: `super_admin`, `tenant_admin`, `platform_admin`, `legacy_yard_supervisor`, `legacy_unit_manager`, `legacy_unit_authority_manager`.
+- `parties:merge` — papéis: `super_admin`, `tenant_admin`, `platform_admin`, `legacy_unit_manager`, `legacy_unit_authority_manager`.
+- `parties:external_lookup` — papéis: `super_admin`, `tenant_admin`, `platform_admin`, `operator`, `legacy_yard_operator`, `legacy_yard_supervisor`. A regra operacional anterior permanece na seção de consulta externa.
+- `parties:update_address` — papéis: `super_admin`, `tenant_admin`, `platform_admin`, `legacy_yard_supervisor`, `legacy_unit_manager`, `legacy_unit_authority_manager`, `legacy_complement_notify_presentations`.
+
+O Gestor vê dado pessoal completo por `D-DONO-0412-GESTOR-CARTA-ENDERECO`; `parties:read_personal` isolada não abre a tela Pessoas. O complemento só corrige endereço. A máscara é aplicada pelo servidor, e as aberturas completas por lista, detalhe, pessoas do processo, cadastro no processo e carta são registradas antes da resposta.
 - `fiscal_config:manage`: tenant_admin e manager cadastram somente novas versões em rascunho; registros não são apagados nem alterados em lugar.
 - Configuração no escopo do grupo exige, além da permissão, a marca ativa de gestor do grupo para a identidade autenticada. Impostos estaduais e federais só aceitam esse escopo. Imposto municipal aceita grupo ou pátio.
 - Nenhuma versão nasce ativa. A ativação depende de decisão posterior do dono e do contador. A API nunca devolve a referência da credencial mantida no cofre.
