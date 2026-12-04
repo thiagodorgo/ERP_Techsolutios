@@ -689,26 +689,26 @@ class _DecisionView {
     final kind = status.kind;
     if (status.needsDecision || kind == null) {
       return const _DecisionView(
-        'Consentimento pendente',
-        'Autorize para poder enviar sua localização.',
+        'Aceite pendente',
+        'Aceite o aviso na entrada para continuar usando o app.',
         'Pendente',
       );
     }
     return switch (kind) {
       LocationConsentDecisionKind.granted => const _DecisionView(
-        'Consentimento concedido',
+        'Aviso aceito',
         'Permitido durante o uso do app.',
         'Permitido',
       ),
       LocationConsentDecisionKind.revoked => _DecisionView(
-        'Consentimento pendente',
+        'Aceite pendente',
         locationConsentDeclineLine(kind),
-        'Revogado',
+        'Aceite retirado',
       ),
       LocationConsentDecisionKind.declined => _DecisionView(
-        'Consentimento pendente',
+        'Aceite pendente',
         locationConsentDeclineLine(kind),
-        'Não permitido',
+        'Aviso não aceito',
       ),
     };
   }
@@ -772,8 +772,8 @@ class _OrganizationView {
   };
 }
 
-/// A linha de estado da organização (§2.4 do plano v2; "Revogado" e "Não
-/// permitido" moram no cartão da decisão, E2.6).
+/// A linha de estado da organização (§2.4 do plano v2; "Aceite retirado" e
+/// "Aviso não aceito" moram no cartão da decisão, E2.6).
 String locationConsentOrganizationLine(LocationConsentStatus status) {
   if (status.needsReconfirm) {
     return 'Confirme de novo: a sua organização não registrou a decisão anterior.';

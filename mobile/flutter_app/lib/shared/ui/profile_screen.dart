@@ -590,8 +590,8 @@ class _PrivacyLocationRow extends ConsumerWidget {
 }
 
 /// A situação da decisão de localização na linha do Perfil (B e C): as 4 da
-/// maquete, com os textos da tela de localização.
-/// tela de localização.
+/// maquete (Pendente, Permitido, Aceite retirado, Aviso não aceito), com os
+/// textos da tela de localização.
 class _LocationSituation {
   const _LocationSituation(this.short, this.line, this.tone);
 

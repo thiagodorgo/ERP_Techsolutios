@@ -25,7 +25,7 @@ const manualLocationConsentText =
 
 /// O que acontece com o que já foi registrado depois de revogar (P7 (a)).
 const locationConsentHistoryText =
-    'Quando a revogação chega à sua organização, o mapa e o despacho param de mostrar a localização enviada pelo app; o que já foi registrado continua guardado para a auditoria das OS, só para quem já pode ver o histórico.';
+    'Quando a retirada chega à sua organização, o mapa e o despacho param de mostrar a localização enviada pelo app; o que já foi registrado continua guardado para a auditoria das OS, só para quem já pode ver o histórico.';
 
 /// De quem é o consentimento: a pessoa (usuário) numa organização.
 class LocationConsentOwner {

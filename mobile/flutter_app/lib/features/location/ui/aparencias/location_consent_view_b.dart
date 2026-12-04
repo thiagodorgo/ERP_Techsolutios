@@ -112,7 +112,7 @@ class LocationConsentViewB extends StatelessWidget {
                   Expanded(
                     child: MobileStatusBlock(
                       key: const Key('consent-status-card'),
-                      label: 'Sua decisão',
+                      label: 'Aviso',
                       value: props.decisionTitle,
                       showDot: false,
                       valueFontSize: mobileStatusBlockFontSize(

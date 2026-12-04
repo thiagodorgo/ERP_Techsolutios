@@ -23,11 +23,15 @@ enum LocationGateStatus {
   erro,
 }
 
-/// Regra pura do portão. Valores ainda não lidos são `null`; eles só podem
-/// aparecer depois de uma condição anterior já ter fechado o acesso.
+/// Regra pura do portão, a única: o [LocationGateNotifier] lê cada entrada em
+/// ordem e chama esta função a cada passo. Entrada ainda não lida é `null`;
+/// quando a regra precisa dela para decidir, a resposta é
+/// [LocationGateStatus.conferindo] (o notifier então lê a próxima). Nada abre
+/// sem as quatro leituras: permissão, precisão e serviço desconhecidos falham
+/// fechados ([LocationGateStatus.erro]).
 LocationGateStatus evaluateLocationGate({
   required LocationConsentStatus consent,
-  required geo.LocationPermission permission,
+  required geo.LocationPermission? permission,
   required geo.LocationAccuracyStatus? accuracy,
   required bool? serviceEnabled,
   bool accessForbidden = false,
@@ -38,6 +42,7 @@ LocationGateStatus evaluateLocationGate({
       consent.needsReconfirm) {
     return LocationGateStatus.avisoPendente;
   }
+  if (permission == null) return LocationGateStatus.conferindo;
   if (permission == geo.LocationPermission.denied) {
     return LocationGateStatus.permissaoPendente;
   }
@@ -48,16 +53,15 @@ LocationGateStatus evaluateLocationGate({
       permission != geo.LocationPermission.always) {
     return LocationGateStatus.erro;
   }
+  if (accuracy == null) return LocationGateStatus.conferindo;
   if (accuracy == geo.LocationAccuracyStatus.reduced) {
     return LocationGateStatus.localizacaoExataPendente;
   }
   if (accuracy != geo.LocationAccuracyStatus.precise) {
     return LocationGateStatus.erro;
   }
-  if (serviceEnabled == false) {
-    return LocationGateStatus.localizacaoDesligada;
-  }
-  if (serviceEnabled != true) return LocationGateStatus.erro;
+  if (serviceEnabled == null) return LocationGateStatus.conferindo;
+  if (!serviceEnabled) return LocationGateStatus.localizacaoDesligada;
   return LocationGateStatus.aberto;
 }
 
@@ -80,7 +84,46 @@ class LocationGateState {
 
   bool get isOpen => status == LocationGateStatus.aberto;
   bool get isNeutral => status == LocationGateStatus.conferindo;
+
+  /// Igualdade por valor: o Riverpod só avisa o roteador quando o portão
+  /// MUDA. Sem isto, cada releitura publicava um objeto novo, o roteador
+  /// refazia o `redirect`, que relia o portão — um laço sem fim.
+  @override
+  bool operator ==(Object other) =>
+      other is LocationGateState &&
+      other.status == status &&
+      other.applies == applies &&
+      _sameConsent(other.consentStatus, consentStatus);
+
+  @override
+  int get hashCode => Object.hash(status, applies, _consentHash(consentStatus));
 }
+
+bool _sameConsent(LocationConsentStatus? a, LocationConsentStatus? b) {
+  if (identical(a, b)) return true;
+  if (a == null || b == null) return false;
+  return a.hasOwner == b.hasOwner &&
+      a.granted == b.granted &&
+      a.needsReconfirm == b.needsReconfirm &&
+      a.serverState == b.serverState &&
+      a.kind == b.kind &&
+      a.decidedAt == b.decidedAt &&
+      a.registeredAt == b.registeredAt &&
+      a.textVersion == b.textVersion;
+}
+
+int _consentHash(LocationConsentStatus? c) => c == null
+    ? 0
+    : Object.hash(
+        c.hasOwner,
+        c.granted,
+        c.needsReconfirm,
+        c.serverState,
+        c.kind,
+        c.decidedAt,
+        c.registeredAt,
+        c.textVersion,
+      );
 
 final locationGateProvider =
     NotifierProvider<LocationGateNotifier, LocationGateState>(
@@ -221,100 +264,69 @@ class LocationGateNotifier extends Notifier<LocationGateState> {
 
     try {
       final owner = locationConsentOwnerOf(ref);
-      if (owner != null &&
-          ref.read(locationConsentSyncProvider).grantForbiddenFor(owner)) {
-        _publish(
-          generation,
-          const LocationGateState(
-            status: LocationGateStatus.acessoNaoPermitido,
-            applies: true,
-          ),
-        );
-        return;
-      }
+      final forbidden =
+          owner != null &&
+          ref.read(locationConsentSyncProvider).grantForbiddenFor(owner);
+      LocationConsentStatus? consent;
+      geo.LocationPermission? permission;
+      geo.LocationAccuracyStatus? accuracy;
+      bool? serviceEnabled;
 
-      final consent = await store.status();
-      if (!consent.granted ||
-          consent.textVersion != locationConsentTextVersion ||
-          consent.needsReconfirm) {
-        _publish(
-          generation,
-          LocationGateState(
-            status: LocationGateStatus.avisoPendente,
-            applies: true,
-            consentStatus: consent,
-          ),
-        );
-        return;
-      }
-
-      final permission = await port.checkPermission();
-      if (permission == geo.LocationPermission.denied) {
-        _publish(
-          generation,
-          LocationGateState(
-            status: LocationGateStatus.permissaoPendente,
-            applies: true,
-            consentStatus: consent,
-          ),
-        );
-        return;
-      }
-      if (permission == geo.LocationPermission.deniedForever) {
-        _publish(
-          generation,
-          LocationGateState(
-            status: LocationGateStatus.permissaoNegadaParaSempre,
-            applies: true,
-            consentStatus: consent,
-          ),
-        );
-        return;
-      }
-      if (permission != geo.LocationPermission.whileInUse &&
-          permission != geo.LocationPermission.always) {
-        _publishError(generation, consent);
-        return;
-      }
-
-      final accuracy = port is LocationGateGeolocatorPort
-          ? await (port as LocationGateGeolocatorPort).locationAccuracy()
-          : geo.LocationAccuracyStatus.precise;
-      if (accuracy == geo.LocationAccuracyStatus.reduced) {
-        _publish(
-          generation,
-          LocationGateState(
-            status: LocationGateStatus.localizacaoExataPendente,
-            applies: true,
-            consentStatus: consent,
-          ),
-        );
-        return;
-      }
-      if (accuracy != geo.LocationAccuracyStatus.precise) {
-        _publishError(generation, consent);
-        return;
-      }
-
-      if (!await port.isLocationServiceEnabled()) {
-        _publish(
-          generation,
-          LocationGateState(
-            status: LocationGateStatus.localizacaoDesligada,
-            applies: true,
-            consentStatus: consent,
-          ),
-        );
-        return;
-      }
-
-      _publish(
+      // Cada passo lê UMA entrada e pergunta à regra pura; a primeira
+      // resposta que não seja "conferindo" é a do portão. Nada é lido além
+      // do que a regra precisa (permissão negada não consulta a precisão).
+      LocationGateStatus decide() => evaluateLocationGate(
+        consent: consent ?? const LocationConsentStatus.withoutOwner(),
+        permission: permission,
+        accuracy: accuracy,
+        serviceEnabled: serviceEnabled,
+        accessForbidden: forbidden,
+      );
+      void publish(LocationGateStatus status) => _publish(
         generation,
         LocationGateState(
-          status: LocationGateStatus.aberto,
+          status: status,
           applies: true,
           consentStatus: consent,
         ),
+      );
+
+      if (forbidden) {
+        publish(decide());
+        return;
+      }
+      consent = await store.status();
+      var status = decide();
+      if (status != LocationGateStatus.conferindo) {
+        publish(status);
+        return;
+      }
+
+      permission = await port.checkPermission();
+      status = decide();
+      if (status != LocationGateStatus.conferindo) {
+        publish(status);
+        return;
+      }
+
+      // Porta sem leitura de precisão não prova "exata": falha fechado.
+      accuracy = port is LocationGateGeolocatorPort
+          ? await (port as LocationGateGeolocatorPort).locationAccuracy()
+          : geo.LocationAccuracyStatus.unknown;
+      status = decide();
+      if (status != LocationGateStatus.conferindo) {
+        publish(status);
+        return;
+      }
+
+      serviceEnabled = await port.isLocationServiceEnabled();
+      status = decide();
+      // Com as quatro leituras a regra nunca responde "conferindo"; se
+      // responder, é defeito, e o portão fica fechado.
+      publish(
+        status == LocationGateStatus.conferindo
+            ? LocationGateStatus.erro
+            : status,
       );
     } catch (_) {
       _publishError(generation, null);

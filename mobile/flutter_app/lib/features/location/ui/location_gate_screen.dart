@@ -8,7 +8,20 @@ import '../../../core/location/location_gate.dart';
 import '../../../core/location/location_notice_texts.dart';
 import '../../../core/sync/sync_providers.dart';
 import '../../../shared/theme/erp_mobile_theme.dart';
+import '../../../shared/ui/mobile_kit.dart';
+import 'aparencias/location_consent_aparencias_shared.dart';
 
+// B-LOC-GATE-APP — a tela do portão de localização (maquete aprovada
+// `screen-refs/localizacao-bloqueio.reference.html`, uma aparência).
+//
+// Tela-modelo: a opção B da Privacidade (`location_consent_view_b.dart`). Só
+// peças que já existem no kit: cabeçalho sem Voltar, apresentação centrada,
+// faixa em destaque, cartão de situação, a lista "Como usamos sua
+// localização" e o rodapé fixo. A regra mora no LocationGateNotifier; a tela
+// só desenha o estado e chama a ação do botão.
+
+/// Quantos registros de trabalho estão guardados no aparelho (as filas de
+/// sincronização da organização ativa). Só lido fora da forma neutra.
 final _locationGateQueueCountProvider = FutureProvider.autoDispose<int>((
   ref,
 ) async {
@@ -24,6 +37,18 @@ final _locationGateQueueCountProvider = FutureProvider.autoDispose<int>((
           .pendingForTenant(tenantId))
       .length;
 });
+
+/// A linha da fila no rodapé, com singular e plural (Emenda 3): a parte em
+/// destaque e o resto.
+(String, String) _queueLine(int count) => count == 1
+    ? (
+        '1 registro guardado neste aparelho.',
+        ' Nada se perde: ele será enviado à sua organização.',
+      )
+    : (
+        '$count registros guardados neste aparelho.',
+        ' Nada se perde: eles serão enviados à sua organização.',
+      );
 
 class LocationGateScreen extends ConsumerStatefulWidget {
   const LocationGateScreen({super.key});
@@ -43,117 +68,154 @@ class _LocationGateScreenState extends ConsumerState<LocationGateScreen> {
 
     final queueCount =
         ref.watch(_locationGateQueueCountProvider).asData?.value ?? 0;
+    final consent = gate.consentStatus;
+    // "Aceite guardado…" só depois de aceitar, enquanto a organização ainda
+    // não registrou o aceite (Emenda 3).
+    final acceptedOffline =
+        consent != null &&
+        consent.granted &&
+        consent.serverState == LocationConsentServerState.pending;
+    final label = _buttonLabel(gate);
+    final support = _supportText(gate);
+    final (queueStrong, queueRest) = _queueLine(queueCount);
+
     return Scaffold(
       backgroundColor: ErpMobileTheme.pageBg,
-      appBar: AppBar(title: const Text('Localização')),
-      body: SafeArea(
-        child: ListView(
-          padding: const EdgeInsets.fromLTRB(16, 12, 16, 24),
-          children: [
-            const Text(
-              locationGateTitle,
-              style: TextStyle(
-                color: ErpMobileTheme.ink,
-                fontSize: 24,
-                fontWeight: FontWeight.w800,
-              ),
-            ),
-            const SizedBox(height: 8),
-            const Text(
-              locationGateDescription,
-              style: TextStyle(
-                color: ErpMobileTheme.inkMuted,
-                fontSize: 15,
-                height: 1.4,
-              ),
-            ),
-            const SizedBox(height: 16),
-            _HighlightCard(text: locationGateHighlight),
-            const SizedBox(height: 16),
-            Text(
-              _statusText(gate),
-              key: const Key('location-gate-status'),
-              style: const TextStyle(
-                color: ErpMobileTheme.ink,
-                fontWeight: FontWeight.w700,
-              ),
-            ),
-            if (_supportText(gate) case final support?) ...[
-              const SizedBox(height: 6),
-              Text(
-                support,
-                style: const TextStyle(color: ErpMobileTheme.inkMuted),
-              ),
-            ],
-            if (_buttonLabel(gate) case final label?) ...[
-              const SizedBox(height: 16),
-              Semantics(
-                button: true,
-                label: label,
-                child: FilledButton(
-                  key: const Key('location-gate-primary-action'),
-                  style: FilledButton.styleFrom(
-                    minimumSize: const Size.fromHeight(48),
+      body: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          // Sem Voltar: com o portão fechado não há para onde voltar.
+          const MobileScreenHeader(title: 'Localização'),
+          const Divider(height: 1, color: ErpMobileTheme.cardBorder),
+          Expanded(
+            child: ListView(
+              padding: const EdgeInsets.fromLTRB(16, 12, 16, 16),
+              children: [
+                const MobileIntroHeader(
+                  icon: Icons.location_on_outlined,
+                  title: locationGateTitle,
+                  message: locationGateDescription,
+                ),
+                const SizedBox(height: 10),
+                const MobileNoticeBanner(
+                  key: Key('location-gate-highlight'),
+                  icon: Icons.shield_outlined,
+                  tone: PillTone.info,
+                  message: locationGateHighlight,
+                ),
+                const SizedBox(height: 10),
+                Semantics(
+                  liveRegion: true,
+                  child: MobileStatusCard(
+                    key: const Key('location-gate-status'),
+                    icon: _statusIcon(gate),
+                    title: _statusText(gate),
+                    subtitle: '',
                   ),
-                  onPressed: _busy ? null : () => _act(gate),
-                  child: _busy
-                      ? const SizedBox.square(
-                          dimension: 20,
-                          child: CircularProgressIndicator.adaptive(
-                            strokeWidth: 2,
+                ),
+                if (label != null) ...[
+                  const SizedBox(height: 12),
+                  FilledButton.icon(
+                    key: const Key('location-gate-primary-action'),
+                    style: FilledButton.styleFrom(
+                      minimumSize: const Size.fromHeight(48),
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(10),
+                      ),
+                      textStyle: const TextStyle(fontWeight: FontWeight.w700),
+                    ),
+                    onPressed: _busy ? null : () => _act(gate),
+                    icon: _busy
+                        ? const LocationConsentButtonSpinner(onPrimary: true)
+                        : Icon(_buttonIcon(gate), size: 20),
+                    label: Text(label),
+                  ),
+                ],
+                if (support != null)
+                  Padding(
+                    padding: const EdgeInsets.only(top: 8),
+                    child: Text(
+                      support,
+                      key: const Key('location-gate-support'),
+                      textAlign: TextAlign.center,
+                      style: const TextStyle(
+                        fontSize: 12.5,
+                        height: 17 / 12.5,
+                        color: ErpMobileTheme.inkMuted,
+                      ),
+                    ),
+                  ),
+                const LocationConsentUsageLabel(),
+                LocationConsentUsageList(
+                  rows: _usageRows,
+                  openRow: _openRow,
+                  checkRows: _checkRows,
+                  onToggle: (id) =>
+                      setState(() => _openRow = _openRow == id ? null : id),
+                ),
+              ],
+            ),
+          ),
+          MobileStickyBar(
+            children: [
+              Expanded(
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    if (queueCount > 0)
+                      _FooterLine(
+                        key: const Key('location-gate-queue-count'),
+                        icon: Icons.inventory_2_outlined,
+                        text: Text.rich(
+                          TextSpan(
+                            children: [
+                              TextSpan(
+                                text: queueStrong,
+                                style: const TextStyle(
+                                  color: ErpMobileTheme.ink,
+                                  fontWeight: FontWeight.w700,
+                                ),
+                              ),
+                              TextSpan(text: queueRest),
+                            ],
                           ),
-                        )
-                      : Text(label),
+                          style: _footerStyle,
+                        ),
+                      ),
+                    if (acceptedOffline)
+                      const _FooterLine(
+                        key: Key('location-gate-offline'),
+                        icon: Icons.cloud_off_outlined,
+                        text: Text(
+                          locationGateOfflineNotice,
+                          style: _footerStyle,
+                        ),
+                      ),
+                    Center(
+                      child: TextButton(
+                        key: const Key('location-gate-logout'),
+                        style: TextButton.styleFrom(
+                          minimumSize: const Size(64, 48),
+                        ),
+                        onPressed: () =>
+                            ref.read(authStateProvider.notifier).logout(),
+                        child: const Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Icon(Icons.logout, size: 18),
+                            SizedBox(width: 6),
+                            Text('Sair da conta'),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ],
                 ),
               ),
             ],
-            const SizedBox(height: 20),
-            const Text(
-              'Como usamos sua localização',
-              style: TextStyle(
-                color: ErpMobileTheme.ink,
-                fontSize: 17,
-                fontWeight: FontWeight.w800,
-              ),
-            ),
-            const SizedBox(height: 8),
-            for (final row in _usageRows)
-              _UsageRow(
-                row: row,
-                open: _openRow == row.id,
-                onTap: () => setState(
-                  () => _openRow = _openRow == row.id ? null : row.id,
-                ),
-              ),
-            const SizedBox(height: 16),
-            Text(
-              '$queueCount registros guardados neste aparelho. '
-              'Nada se perde: eles serão enviados à sua organização.',
-              key: const Key('location-gate-queue-count'),
-              style: const TextStyle(color: ErpMobileTheme.inkMuted),
-            ),
-            if (gate.consentStatus?.serverState ==
-                LocationConsentServerState.pending) ...[
-              const SizedBox(height: 8),
-              const Text(
-                locationGateOfflineNotice,
-                style: TextStyle(color: ErpMobileTheme.warningInk),
-              ),
-            ],
-            const SizedBox(height: 8),
-            Semantics(
-              button: true,
-              label: 'Sair da conta',
-              child: TextButton(
-                style: TextButton.styleFrom(
-                  minimumSize: const Size.fromHeight(48),
-                ),
-                onPressed: () => ref.read(authStateProvider.notifier).logout(),
-                child: const Text('Sair da conta'),
-              ),
-            ),
-          ],
-        ),
+          ),
+        ],
       ),
     );
   }
@@ -183,6 +245,39 @@ class _LocationGateScreenState extends ConsumerState<LocationGateScreen> {
   }
 }
 
+const _footerStyle = TextStyle(
+  fontSize: 12.5,
+  height: 17 / 12.5,
+  color: ErpMobileTheme.inkMuted,
+);
+
+class _FooterLine extends StatelessWidget {
+  const _FooterLine({required this.icon, required this.text, super.key});
+
+  final IconData icon;
+  final Widget text;
+
+  @override
+  Widget build(BuildContext context) {
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 6),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Padding(
+            padding: const EdgeInsets.only(top: 1),
+            child: Icon(icon, size: 16, color: ErpMobileTheme.inkMuted),
+          ),
+          const SizedBox(width: 6),
+          Expanded(child: text),
+        ],
+      ),
+    );
+  }
+}
+
+/// A forma neutra (Emenda 1, E2): só "Conferindo a localização…". Sem
+/// rodapé, sem fila, sem "Sair da conta"; nada é lido aqui.
 class _NeutralLocationGate extends StatelessWidget {
   const _NeutralLocationGate();
 
@@ -190,130 +285,85 @@ class _NeutralLocationGate extends StatelessWidget {
   Widget build(BuildContext context) {
     return const Scaffold(
       backgroundColor: ErpMobileTheme.pageBg,
-      body: SafeArea(
-        child: Center(
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              CircularProgressIndicator.adaptive(),
-              SizedBox(height: 16),
-              Text(
-                'Conferindo a localização…',
-                key: Key('location-gate-neutral'),
-                style: TextStyle(
-                  color: ErpMobileTheme.ink,
-                  fontWeight: FontWeight.w700,
-                ),
-              ),
-            ],
-          ),
-        ),
-      ),
-    );
-  }
-}
-
-class _HighlightCard extends StatelessWidget {
-  const _HighlightCard({required this.text});
-
-  final String text;
-
-  @override
-  Widget build(BuildContext context) {
-    return Container(
-      key: const Key('location-gate-highlight'),
-      padding: const EdgeInsets.all(14),
-      decoration: BoxDecoration(
-        color: const Color(0xFFFFF7ED),
-        border: Border.all(color: const Color(0xFFFED7AA)),
-        borderRadius: BorderRadius.circular(12),
-      ),
-      child: Text(
-        text,
-        style: const TextStyle(
-          color: ErpMobileTheme.warningInk,
-          fontWeight: FontWeight.w700,
-          height: 1.35,
-        ),
-      ),
-    );
-  }
-}
-
-class _UsageData {
-  const _UsageData(this.id, this.title, this.detail);
-
-  final String id;
-  final String title;
-  final String detail;
-}
-
-const _usageRows = <_UsageData>[
-  _UsageData(
-    'purpose',
-    'Para que serve',
-    'Mapa do despacho, trajeto e quilometragem do dia, para a sua '
-        'organização enviar o chamado certo e conferir o atendimento.',
-  ),
-  _UsageData(
-    'when',
-    'Quando é capturada',
-    'Quando você toca em Enviar localização na OS e, com o app aberto, '
-        'a cada minuto.',
-  ),
-  _UsageData(
-    'closed',
-    'Com o app fechado, nada',
-    'Só com o app aberto: nada é capturado com o app fechado ou minimizado.',
-  ),
-  _UsageData(
-    'who',
-    'Quem vê',
-    'As pessoas da sua organização que cuidam do despacho e do mapa.',
-  ),
-  _UsageData(
-    'withdraw',
-    'Se você retirar o aceite',
-    'O app deixa de abrir até você aceitar de novo. A localização que ainda '
-        'não foi enviada é apagada do celular. Seus atendimentos, vistorias, '
-        'fotos e despesas ficam guardados e não se perdem. O que já foi '
-        'registrado continua guardado para a auditoria das OS.',
-  ),
-];
-
-class _UsageRow extends StatelessWidget {
-  const _UsageRow({required this.row, required this.open, required this.onTap});
-
-  final _UsageData row;
-  final bool open;
-  final VoidCallback onTap;
-
-  @override
-  Widget build(BuildContext context) {
-    return Card(
-      child: Column(
+      body: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          ListTile(
-            onTap: onTap,
-            title: Text(row.title),
-            trailing: Icon(open ? Icons.expand_less : Icons.expand_more),
-          ),
-          if (open)
-            Padding(
-              padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
-              child: Align(
-                alignment: Alignment.centerLeft,
-                child: Text(
-                  row.detail,
-                  style: const TextStyle(color: ErpMobileTheme.inkMuted),
+          MobileScreenHeader(title: 'Localização'),
+          Divider(height: 1, color: ErpMobileTheme.cardBorder),
+          Expanded(
+            child: Center(
+              child: Padding(
+                padding: EdgeInsets.all(24),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    CircularProgressIndicator.adaptive(),
+                    SizedBox(height: 14),
+                    Text(
+                      'Conferindo a localização…',
+                      key: Key('location-gate-neutral'),
+                      textAlign: TextAlign.center,
+                      style: TextStyle(fontSize: 14, color: ErpMobileTheme.ink),
+                    ),
+                  ],
                 ),
               ),
             ),
+          ),
         ],
       ),
     );
   }
 }
+
+const _checkRows = {'serve', 'quando', 'fechado', 'retirar'};
+
+const _usageRows = <LocationConsentUsageRowData>[
+  LocationConsentUsageRowData(
+    id: 'serve',
+    icon: Icons.map_outlined,
+    title: 'Para que serve',
+    lines: [
+      'Mapa do despacho, trajeto e quilometragem do dia, para a sua '
+          'organização enviar o chamado certo e conferir o atendimento.',
+    ],
+  ),
+  LocationConsentUsageRowData(
+    id: 'quando',
+    icon: Icons.touch_app_outlined,
+    title: 'Quando é capturada',
+    lines: [
+      'Quando você toca em Enviar localização na OS e, com o app aberto, '
+          'a cada minuto.',
+    ],
+  ),
+  LocationConsentUsageRowData(
+    id: 'fechado',
+    icon: Icons.block,
+    title: 'Com o app fechado, nada',
+    lines: [
+      'Só com o app aberto: nada é capturado com o app fechado ou '
+          'minimizado.',
+    ],
+  ),
+  LocationConsentUsageRowData(
+    id: 'quem',
+    icon: Icons.person_outline,
+    title: 'Quem vê',
+    lines: ['As pessoas da sua organização que cuidam do despacho e do mapa.'],
+  ),
+  LocationConsentUsageRowData(
+    id: 'retirar',
+    icon: Icons.undo,
+    title: 'Se você retirar o aceite',
+    lines: [
+      'O app deixa de abrir até você aceitar de novo. A localização que ainda '
+          'não foi enviada é apagada do celular. Seus atendimentos, vistorias, '
+          'fotos e despesas ficam guardados e não se perdem. O que já foi '
+          'registrado continua guardado para a auditoria das OS.',
+    ],
+  ),
+];
 
 String _statusText(LocationGateState gate) => switch (gate.status) {
   LocationGateStatus.conferindo => 'Conferindo a localização…',
@@ -331,6 +381,29 @@ String _statusText(LocationGateState gate) => switch (gate.status) {
     'Sua organização não liberou a localização para o seu acesso',
   LocationGateStatus.erro => 'Não foi possível conferir a localização',
 };
+
+IconData _statusIcon(LocationGateState gate) {
+  final consent = gate.consentStatus;
+  return switch (gate.status) {
+    LocationGateStatus.avisoPendente when consent?.needsReconfirm ?? false =>
+      Icons.business_outlined,
+    LocationGateStatus.avisoPendente
+        when consent?.kind == LocationConsentDecisionKind.revoked ||
+            consent?.kind == LocationConsentDecisionKind.declined =>
+      Icons.undo,
+    LocationGateStatus.avisoPendente when consent?.granted ?? false =>
+      Icons.info_outline,
+    LocationGateStatus.avisoPendente => Icons.privacy_tip_outlined,
+    LocationGateStatus.permissaoPendente => Icons.location_on_outlined,
+    LocationGateStatus.permissaoNegadaParaSempre => Icons.block,
+    LocationGateStatus.localizacaoExataPendente => Icons.my_location,
+    LocationGateStatus.localizacaoDesligada => Icons.location_disabled,
+    LocationGateStatus.acessoNaoPermitido => Icons.lock_outline,
+    LocationGateStatus.erro => Icons.error_outline,
+    LocationGateStatus.conferindo ||
+    LocationGateStatus.aberto => Icons.location_on_outlined,
+  };
+}
 
 String _noticePendingText(LocationConsentStatus? consent) {
   if (consent?.needsReconfirm ?? false) {
@@ -357,6 +430,15 @@ String? _buttonLabel(LocationGateState gate) => switch (gate.status) {
   LocationGateStatus.acessoNaoPermitido ||
   LocationGateStatus.erro => 'Tentar de novo',
   LocationGateStatus.conferindo || LocationGateStatus.aberto => null,
+};
+
+IconData _buttonIcon(LocationGateState gate) => switch (gate.status) {
+  LocationGateStatus.avisoPendente => Icons.check_circle_outline,
+  LocationGateStatus.permissaoPendente => Icons.location_on_outlined,
+  LocationGateStatus.permissaoNegadaParaSempre ||
+  LocationGateStatus.localizacaoExataPendente => Icons.settings_outlined,
+  LocationGateStatus.localizacaoDesligada => Icons.my_location,
+  _ => Icons.sync,
 };
 
 String? _supportText(LocationGateState gate) => switch (gate.status) {
