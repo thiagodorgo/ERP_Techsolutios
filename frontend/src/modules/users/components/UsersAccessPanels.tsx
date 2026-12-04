@@ -5,7 +5,8 @@ import { KpiStatCard } from "../../../components/patterns";
 import {
   ACCESS_LEVEL_LABEL,
   ACCESS_MODULES,
-  PROFILE_ORDER,
+  orderedMatrixRoles,
+  PLATFORM_PROFILE_KEYS,
   profileTone,
   type RoleModuleMatrix,
   type UsersAccessModel,
@@ -31,7 +32,6 @@ type PanelProps = AlvoProps & {
   readonly sessionsNote: string;
 };
 
-const num = (value: number | null) => (value === null ? "—" : value);
 const pct = (part: number, whole: number) => (whole > 0 ? Math.round((part / whole) * 100) : 0);
 
 const TAG = {
@@ -124,24 +124,28 @@ export function UsersKpisA(props: PanelProps & { readonly tenantHint: string }) 
         }
         {...kpiPress(props, "inativos", "Inativos", model.inactive)}
       />
-      <KpiStatCard
-        icon={LogIn}
-        iconColor="#7E22CE"
-        iconBg="#FAF5FF"
-        value={num(model.never)}
-        label="Nunca acessaram"
-        hint={model.never === null ? props.accessNote : "cadastrados que ainda não entraram"}
-        tag={
-          model.never === null
-            ? undefined
-            : model.neverOver7Days
+      {/* VOLTA A4 — sem o histórico de acessos o número é desconhecido: o bloco sai travado, com o motivo, e não
+          filtra (o filtro "nunca" esvaziaria a lista). Zero conhecido continua filtrando. */}
+      {model.never === null ? (
+        <LockedKpi label="Nunca acessaram" note={props.accessNote} />
+      ) : (
+        <KpiStatCard
+          icon={LogIn}
+          iconColor="#7E22CE"
+          iconBg="#FAF5FF"
+          value={model.never}
+          label="Nunca acessaram"
+          hint="cadastrados que ainda não entraram"
+          tag={
+            model.neverOver7Days
               ? { label: `${model.neverOver7Days} há 7+ dias`, ...TAG.warn }
               : model.never
                 ? { label: "aguardando", ...TAG.roxo }
                 : { label: "nenhum", ...TAG.ok }
-        }
-        {...kpiPress(props, "nunca", "Nunca acessaram", num(model.never))}
-      />
+          }
+          {...kpiPress(props, "nunca", "Nunca acessaram", model.never)}
+        />
+      )}
       <KpiStatCard
         icon={ShieldCheck}
         iconColor="#7E22CE"
@@ -557,13 +561,33 @@ export function UsersMatrixC(props: AlvoProps & { readonly model: UsersAccessMod
       </div>
     );
   } else {
-    const counts = new Map(props.model.profiles.map((profile) => [profile.key, profile.count]));
-    const roles = PROFILE_ORDER.filter((role) => counts.has(role) && props.matrix.has(role));
+    const counts = new Map<string, number>();
+    for (const profile of props.model.profiles) {
+      const key = profile.key.trim().toLowerCase();
+      counts.set(key, (counts.get(key) ?? 0) + profile.count);
+    }
+    // VOLTA A1 — todo perfil que o servidor definiu e que tem usuário na lista entra (não só os nove do formulário).
+    const roles = orderedMatrixRoles(props.matrix).filter((role) => counts.has(role));
+    // Perfis com usuário na lista mas fora da matriz: de plataforma (explicados à parte) ou sem definição recebida.
+    const outside = [...counts.keys()].filter((role) => !props.matrix.has(role));
+    const platformOutside = outside.filter((role) => PLATFORM_PROFILE_KEYS.has(role));
+    const unknownOutside = outside.filter((role) => !PLATFORM_PROFILE_KEYS.has(role));
+    const describe = (list: readonly string[]) => list.map((role) => `${roleLabel(role)} (${counts.get(role) ?? 0})`).join(", ");
+    const outsideNote =
+      platformOutside.length || unknownOutside.length ? (
+        <p className="pat-ab-detail-note users-matrix__outside" role="note">
+          {platformOutside.length ? `${describe(platformOutside)}: perfil de plataforma, fora da definição dos perfis da organização. ` : ""}
+          {unknownOutside.length ? `${describe(unknownOutside)}: definição indisponível — o acesso desses usuários não está explicado aqui.` : ""}
+        </p>
+      ) : null;
     body =
       roles.length === 0 ? (
-        <div className="users-locked">
-          <span>Nenhum perfil da organização na lista.</span>
-        </div>
+        <>
+          <div className="users-locked">
+            <span>Nenhum perfil da organização na lista.</span>
+          </div>
+          {outsideNote}
+        </>
       ) : (
         <>
           <div className="users-matrix-wrap">
@@ -641,6 +665,7 @@ export function UsersMatrixC(props: AlvoProps & { readonly model: UsersAccessMod
             </span>
             <span>Clique no perfil, na célula ou no nome do módulo para filtrar a lista.</span>
           </div>
+          {outsideNote}
         </>
       );
   }

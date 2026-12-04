@@ -446,12 +446,24 @@ function moduleOf(permission: string): string | undefined {
 }
 
 /**
+ * Perfis de PLATAFORMA (a autoridade vem da plataforma, não da organização; o servidor nunca os deixa atribuir por
+ * organização). Ficam FORA da matriz e do denominador do "Total" da organização; a ficha os explica à parte.
+ */
+export const PLATFORM_PROFILE_KEYS: ReadonlySet<string> = new Set(["super_admin", "platform_admin"]);
+
+const normalizeRoleKey = (role: string) => role.trim().toLowerCase();
+
+/**
  * Nível de cada perfil em cada módulo, só pelas permissões que GET /roles devolve:
  * Total = todas as permissões do módulo que algum perfil da organização tem, e ao menos uma altera;
  * Altera = ao menos uma permissão que não é de leitura; Consulta = só leitura; — = nenhuma.
+ *
+ * B-LEG-M11-06 (VOLTA A1): entram TODOS os perfis da organização que o servidor devolveu (os do formulário, mas também
+ * `technician`, `viewer` e os perfis fixos do sistema antigo); `PROFILE_ORDER` só ordena a exibição, nunca elimina
+ * perfil. Perfil de plataforma fica fora (ver `PLATFORM_PROFILE_KEYS`).
  */
 export function buildRoleModuleMatrix(definitions: readonly RoleDefinition[]): RoleModuleMatrix {
-  const orgRoles = definitions.filter((definition) => PROFILE_ORDER.includes(definition.role));
+  const orgRoles = definitions.filter((definition) => !PLATFORM_PROFILE_KEYS.has(normalizeRoleKey(definition.role)));
   const union = new Map<string, Set<string>>(ACCESS_MODULES.map((module) => [module.key, new Set<string>()]));
   for (const definition of orgRoles) {
     for (const permission of definition.permissions) {
@@ -479,19 +491,81 @@ export function buildRoleModuleMatrix(definitions: readonly RoleDefinition[]): R
       const hasAll = [...all].every((permission) => mine.has(permission));
       levels[module.key] = writes ? (hasAll ? "total" : "altera") : "consulta";
     }
-    matrix.set(definition.role, levels);
+    matrix.set(normalizeRoleKey(definition.role), levels);
   }
   return matrix;
 }
 
-/** O maior nível do usuário no módulo, somando os perfis dele. */
-export function userModuleLevel(user: User, moduleKey: string, matrix: RoleModuleMatrix): AccessLevel {
+/**
+ * O maior nível do usuário no módulo, somando os perfis dele cuja definição o servidor devolveu.
+ * B-LEG-M11-06 (VOLTA A1): perfil SEM definição não vira "nenhum". Se nenhum perfil conhecido dá acesso ao módulo e
+ * algum perfil do usuário é desconhecido, o nível é `null` (indisponível), nunca "sem acesso".
+ */
+export function userModuleLevel(user: User, moduleKey: string, matrix: RoleModuleMatrix): AccessLevel | null {
   let best: AccessLevel = "nenhum";
+  let unknown = false;
   for (const role of user.roles) {
-    const level = matrix.get(role.trim().toLowerCase())?.[moduleKey] ?? "nenhum";
+    const levels = matrix.get(normalizeRoleKey(role));
+    if (!levels) {
+      unknown = true;
+      continue;
+    }
+    const level = levels[moduleKey] ?? "nenhum";
     if (LEVEL_WEIGHT[level] > LEVEL_WEIGHT[best]) best = level;
   }
-  return best;
+  return best === "nenhum" && unknown ? null : best;
+}
+
+/** O que a ficha do usuário pode afirmar sobre o acesso dele, separando o conhecido do que não veio do servidor. */
+export type UserAccessExplanation = {
+  /** Módulos em que algum perfil conhecido altera (ou tem tudo). */
+  readonly changes: readonly string[];
+  /** Módulos em que os perfis conhecidos só consultam. */
+  readonly reads: readonly string[];
+  /** Perfis do usuário que são de plataforma (explicados à parte, fora da matriz da organização). */
+  readonly platformRoles: readonly string[];
+  /** Perfis do usuário da organização cuja definição não veio de GET /roles: o resumo fica incompleto. */
+  readonly unknownRoles: readonly string[];
+  /** Quantos perfis do usuário têm definição conhecida. */
+  readonly knownRoles: number;
+  /** Permissões dos perfis conhecidos que não caem em nenhum módulo da matriz (painel, relatórios, telas…). */
+  readonly otherPermissions: number;
+};
+
+export function explainUserAccess(user: User, matrix: RoleModuleMatrix, definitions: readonly RoleDefinition[]): UserAccessExplanation {
+  const roles = [...new Set(user.roles.map(normalizeRoleKey))];
+  const platformRoles = roles.filter((role) => PLATFORM_PROFILE_KEYS.has(role));
+  const orgRoles = roles.filter((role) => !PLATFORM_PROFILE_KEYS.has(role));
+  const known = orgRoles.filter((role) => matrix.has(role));
+  const unknownRoles = orgRoles.filter((role) => !matrix.has(role));
+  const changes: string[] = [];
+  const reads: string[] = [];
+  for (const module of ACCESS_MODULES) {
+    let best: AccessLevel = "nenhum";
+    for (const role of known) {
+      const level = matrix.get(role)?.[module.key] ?? "nenhum";
+      if (LEVEL_WEIGHT[level] > LEVEL_WEIGHT[best]) best = level;
+    }
+    if (best === "total" || best === "altera") changes.push(module.label);
+    else if (best === "consulta") reads.push(module.label);
+  }
+  const knownSet = new Set(known);
+  const other = new Set<string>();
+  for (const definition of definitions) {
+    if (!knownSet.has(normalizeRoleKey(definition.role))) continue;
+    for (const permission of definition.permissions) if (!moduleOf(permission)) other.add(permission.trim().toLowerCase());
+  }
+  return { changes, reads, platformRoles, unknownRoles, knownRoles: known.length, otherPermissions: other.size };
+}
+
+/**
+ * Ordem de exibição dos perfis da matriz: primeiro a ordem do formulário (`PROFILE_ORDER`), depois os demais na ordem
+ * em que o servidor os devolveu. Ordena, nunca elimina.
+ */
+export function orderedMatrixRoles(matrix: RoleModuleMatrix): string[] {
+  const keys = [...matrix.keys()];
+  const known = PROFILE_ORDER.filter((role) => matrix.has(role));
+  return [...known, ...keys.filter((role) => !PROFILE_ORDER.includes(role))];
 }
 
 /**
@@ -523,7 +597,7 @@ export function resolveUserFilter(key: string | null, now: Date, matrix?: RoleMo
     return {
       key,
       label: `Quem altera ${module?.label ?? a}`,
-      test: (row) => LEVEL_WEIGHT[userModuleLevel(row.user, a, matrix)] >= LEVEL_WEIGHT.altera,
+      test: (row) => LEVEL_WEIGHT[userModuleLevel(row.user, a, matrix) ?? "nenhum"] >= LEVEL_WEIGHT.altera,
     };
   }
   return null;

@@ -26,12 +26,15 @@ export async function listUsersFromApi(context: UsersApiContext, params: Partial
   try {
     const response = await apiRequest<unknown>(`/users${buildQuery(params)}`, context);
     return adaptUsersResponse(response, "api");
-  } catch {
+  } catch (error) {
+    // B-LEG-M11-06 (VOLTA A2) — 401/403 não é falha transitória: o hook não pode reter a última carga.
+    const forbidden = error instanceof ApiError && (error.status === 401 || error.status === 403);
     return {
       items: [],
       pagination: { ...EMPTY_PAGINATION },
       source: "fallback",
-      fallbackReason: "Não foi possível consultar os usuários.",
+      fallbackReason: forbidden ? "Seu perfil não consulta os usuários desta organização." : "Não foi possível consultar os usuários.",
+      forbidden,
     };
   }
 }

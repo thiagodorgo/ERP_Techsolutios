@@ -32,6 +32,8 @@ export type UsersData = {
   readonly pagination: UsersPagination;
   readonly source: UsersSource;
   readonly fallbackReason?: string;
+  // B-LEG-M11-06 (VOLTA A2) — 401/403 na consulta: a lista sai e não vira "desatualizada".
+  readonly forbidden?: boolean;
 };
 
 export type UsersStatusFilter = "all" | "active" | "inactive";

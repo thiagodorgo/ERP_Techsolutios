@@ -139,10 +139,12 @@ test("B-LEG-M11-06 (V3): matriz perfil × módulo sai das permissões reais de c
     { role: "tenant_admin", permissions: ["work_orders:read", "work_orders:create", "audit.read", "users.read", "users.manage"] },
     { role: "manager", permissions: ["work_orders:read", "work_orders:create", "audit.read", "users.read"] },
     { role: "auditor", permissions: ["work_orders:read", "audit.read", "users.read"] },
-    { role: "legacy_consultation", permissions: ["work_orders:delete"] },
+    { role: "legacy_consultation", permissions: ["work_orders:read"] },
   ];
   const matrix = buildRoleModuleMatrix(definitions);
-  assert.equal(matrix.has("legacy_consultation"), false);
+  // VOLTA A1 — perfil da organização fora dos nove do formulário ENTRA na matriz (antes era descartado e virava "sem acesso").
+  assert.equal(matrix.has("legacy_consultation"), true);
+  assert.equal(matrix.get("legacy_consultation")?.os, "consulta");
   assert.equal(matrix.get("tenant_admin")?.os, "total");
   assert.equal(matrix.get("tenant_admin")?.auditoria, "consulta");
   assert.equal(matrix.get("tenant_admin")?.usuarios, "total");

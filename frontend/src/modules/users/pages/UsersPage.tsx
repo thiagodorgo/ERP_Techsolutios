@@ -10,6 +10,7 @@ import { useAuth } from "../../../providers/AuthProvider";
 import { usePermissions } from "../../../providers/PermissionProvider";
 import { useTenantContext } from "../../../providers/TenantProvider";
 import { useScreenAppearance } from "../../appearance/useScreenAppearance";
+import { StaleDataBanner } from "../../work-orders/components/StaleDataBanner";
 import { useAccessHistory } from "../../sessions/useAccessHistory";
 import { useSessions } from "../../sessions/useSessions";
 import { AccessGrantDialog } from "../components/AccessGrantDialog";
@@ -29,10 +30,10 @@ import {
 } from "../components/UsersAccessPanels";
 import { getUserStatusLabel, interpretUserSubmitError, roleLabel } from "../users.adapter";
 import {
-  ACCESS_MODULES,
   attentionSignals,
   buildRoleModuleMatrix,
   buildUsersAccessModel,
+  explainUserAccess,
   formatLastAccess,
   formatSpDateTime,
   joinUserAccess,
@@ -47,10 +48,9 @@ import {
   resolveUserFilter,
   type RoleModuleMatrix,
   type UserAccessRow,
-  userModuleLevel,
 } from "../users.appearance";
 import { updateUser } from "../users.service";
-import type { User, UsersFilters, UserStatus } from "../users.types";
+import type { RoleDefinition, User, UsersFilters, UserStatus } from "../users.types";
 import { useRoleDefinitions } from "../useRoleDefinitions";
 import { useUsers } from "../useUsers";
 
@@ -162,19 +162,49 @@ function DetailField({ label, children }: { readonly label: string; readonly chi
   );
 }
 
-function PermitsColumn({ user, matrix }: { readonly user: User; readonly matrix: RoleModuleMatrix | null }) {
-  if (!matrix) return <span className="pat-ab-detail-note">Seu perfil não vê a definição dos perfis.</span>;
-  const changes: string[] = [];
-  const reads: string[] = [];
-  for (const module of ACCESS_MODULES) {
-    const level = userModuleLevel(user, module.key, matrix);
-    if (level === "total" || level === "altera") changes.push(module.label);
-    else if (level === "consulta") reads.push(module.label);
+// B-LEG-M11-06 (VOLTA A1) — a ficha explica o acesso pela definição REAL de cada perfil (GET /roles), sem recortar aos
+// nove perfis do formulário. O que não veio do servidor sai "indisponível", nunca "sem acesso"; perfil de plataforma é
+// explicado à parte. É explicação: quem autoriza cada operação continua sendo o servidor.
+function PermitsColumn({
+  user,
+  matrix,
+  definitions,
+  state,
+}: {
+  readonly user: User;
+  readonly matrix: RoleModuleMatrix | null;
+  readonly definitions: readonly RoleDefinition[];
+  readonly state: MatrixState;
+}) {
+  if (!matrix) {
+    const note =
+      state === "loading" ? "Carregando a definição dos perfis…" : state === "error" ? "Definição dos perfis indisponível no momento." : "Seu perfil não vê a definição dos perfis.";
+    return <span className="pat-ab-detail-note">{note}</span>;
   }
+  const access = explainUserAccess(user, matrix, definitions);
+  const hasKnown = access.knownRoles > 0;
   return (
     <>
-      <DetailField label="Altera">{changes.length ? changes.join(", ") : "—"}</DetailField>
-      <DetailField label="Só consulta">{reads.length ? reads.join(", ") : "—"}</DetailField>
+      {access.platformRoles.length ? (
+        <DetailField label="Plataforma">
+          {`${access.platformRoles.map(roleLabel).join(", ")} — o acesso vem da plataforma, fora da definição dos perfis da organização`}
+        </DetailField>
+      ) : null}
+      {hasKnown ? (
+        <>
+          <DetailField label="Altera">{access.changes.length ? access.changes.join(", ") : "—"}</DetailField>
+          <DetailField label="Só consulta">{access.reads.length ? access.reads.join(", ") : "—"}</DetailField>
+          {access.otherPermissions > 0 ? (
+            <DetailField label="Outras permissões">{`${access.otherPermissions} fora dos módulos acima (painel, relatórios, telas)`}</DetailField>
+          ) : null}
+        </>
+      ) : null}
+      {access.unknownRoles.length ? (
+        <span className="pat-ab-detail-note" data-acesso="incompleto">
+          {`${hasKnown ? "Resumo incompleto" : "Acesso indisponível"}: a definição de ${access.unknownRoles.map(roleLabel).join(", ")} não veio do servidor.`}
+        </span>
+      ) : null}
+      {!hasKnown && !access.unknownRoles.length && !access.platformRoles.length ? <span className="pat-ab-detail-note">Sem perfil de acesso.</span> : null}
     </>
   );
 }
@@ -183,7 +213,7 @@ export function UsersPage() {
   const { session } = useAuth();
   const { activeContext } = useTenantContext();
   const { can } = usePermissions();
-  const { items, pagination, loading, error, refresh } = useUsers(STABLE_FILTERS);
+  const { items, pagination, loading, error, forbidden, stale, lastUpdatedAt, refresh } = useUsers(STABLE_FILTERS);
   const { appearance } = useScreenAppearance("usuarios");
   // WS-UI-REFRESH — o sistema recarrega sozinho em segundo plano (sem botão "Atualizar").
   useAutoRefresh(refresh, { enabled: Boolean(activeContext) });
@@ -341,7 +371,7 @@ export function UsersPage() {
   function cells(row: UserAccessRow) {
     const tone = STATUS_TONE[row.user.status] ?? STATUS_TONE.inactive;
     const userCell = (
-      <td title={`${row.user.name}${row.user.email ? ` — ${row.user.email}` : ""}`}>
+      <td key="usuario" title={`${row.user.name}${row.user.email ? ` — ${row.user.email}` : ""}`}>
         <span className="users-row-name">
           <InitialsAvatar name={row.user.name} size={26} />
           <span className="pat-cell-main">{row.user.name}</span>
@@ -350,17 +380,17 @@ export function UsersPage() {
       </td>
     );
     const profile = (
-      <td>
+      <td key="perfil">
         <ProfileCell row={row} />
       </td>
     );
     const situation = (
-      <td>
+      <td key="situacao">
         <StatusPill label={getUserStatusLabel(row.user.status)} bg={tone.bg} fg={tone.fg} dot={tone.dot} sm />
       </td>
     );
     const last = (
-      <td>
+      <td key="ultimo">
         <LastAccessCell row={row} now={now} />
       </td>
     );
@@ -454,7 +484,7 @@ export function UsersPage() {
                 {appearance === "C" ? (
                   <>
                     <span className="pat-ab-detail-label">O que este acesso permite</span>
-                    <PermitsColumn user={user} matrix={matrix} />
+                    <PermitsColumn user={user} matrix={matrix} definitions={rolesData.roles} state={matrixState} />
                   </>
                 ) : (
                   <>
@@ -624,7 +654,19 @@ export function UsersPage() {
         }
       />
 
-      {error ? (
+      {/* VOLTA A2 — §7: há dado na tela e a atualização em segundo plano falhou → a lista fica e a faixa diz a hora da
+          última carga boa (componente da tela-modelo de OS). "Tentar novamente" refaz em segundo plano: se falhar de
+          novo, a lista continua. 401/403 → "Acesso não permitido", sem dado. */}
+      {stale ? <StaleDataBanner lastUpdatedAt={lastUpdatedAt} onRetry={() => void refresh(true)} /> : null}
+
+      {!stale && forbidden ? (
+        <div role="alert" className="pat-banner pat-banner--error" data-state="forbidden">
+          <AlertTriangle size={14} aria-hidden="true" />
+          <span>Acesso não permitido. {error}</span>
+        </div>
+      ) : null}
+
+      {!stale && !forbidden && error ? (
         <div role="alert" className="pat-banner pat-banner--warning">
           <AlertTriangle size={14} aria-hidden="true" />
           <span>Não foi possível carregar os usuários.</span>
