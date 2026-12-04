@@ -65,7 +65,6 @@ class _ErpMobileAppState extends ConsumerState<ErpMobileApp>
   }
 
   Future<void> _resumeAfterGateCheck() async {
-    await ref.read(locationGateProvider.notifier).recheck();
     final tenantId = _activeTenantId();
     if (!_isAuthenticated() ||
         tenantId == null ||
