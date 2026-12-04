@@ -88,6 +88,13 @@ export class PrismaImpoundRepository implements ImpoundRepository {
           vehicle_category: input.vehicleCategory ?? null,
           vehicle_type_id: input.vehicleTypeId ?? null,
           removal_document_number: input.removalDocumentNumber ?? null,
+          seal_number: input.sealNumber ?? null,
+          engine_number: input.engineNumber ?? null,
+          removal_called_time: input.removalCalledTime ?? null,
+          removal_arrival_time: input.removalArrivalTime ?? null,
+          removal_distance_km: input.removalDistanceKm ?? null,
+          removal_origin_city: input.removalOriginCity ?? null,
+          removal_destination_city: input.removalDestinationCity ?? null,
           driver_name: input.driverName ?? null,
           owner_name: input.ownerName ?? null,
           owner_postal_code: input.ownerPostalCode ?? null,
@@ -1125,6 +1132,8 @@ function buildWhere(input: ListImpoundProcessInput): Prisma.ImpoundProcessWhereI
     ...(input.statuses !== undefined ? { status: { in: [...input.statuses] } } : {}),
     ...(input.yardId !== undefined ? { yard_id: input.yardId } : {}),
     ...(input.profileId !== undefined ? { profile_id: input.profileId } : {}),
+    ...(input.branchId !== undefined ? { branch_id: input.branchId } : {}),
+    ...(input.uopId !== undefined ? { uop_id: input.uopId } : {}),
     ...(input.vehicleTypeId !== undefined ? { vehicle_type_id: input.vehicleTypeId } : {}),
     ...(input.plate !== undefined ? { vehicle_plate: input.plate } : {}),
     ...(input.authority !== undefined ? { origin_authority: { contains: input.authority, mode: "insensitive" } } : {}),
@@ -1195,6 +1204,13 @@ type ProcessRecord = {
   readonly vehicle_category: string | null;
   readonly vehicle_type_id: string | null;
   readonly removal_document_number: string | null;
+  readonly seal_number?: string | null;
+  readonly engine_number?: string | null;
+  readonly removal_called_time?: string | null;
+  readonly removal_arrival_time?: string | null;
+  readonly removal_distance_km?: Prisma.Decimal | null;
+  readonly removal_origin_city?: string | null;
+  readonly removal_destination_city?: string | null;
   readonly driver_name: string | null;
   readonly owner_name: string | null;
   readonly owner_postal_code: string | null;
@@ -1254,6 +1270,13 @@ function mapProcess(record: ProcessRecord): ImpoundProcess {
     vehicleCategory: record.vehicle_category ?? undefined,
     vehicleTypeId: record.vehicle_type_id ?? undefined,
     removalDocumentNumber: record.removal_document_number ?? undefined,
+    sealNumber: record.seal_number ?? undefined,
+    engineNumber: record.engine_number ?? undefined,
+    removalCalledTime: record.removal_called_time ?? undefined,
+    removalArrivalTime: record.removal_arrival_time ?? undefined,
+    removalDistanceKm: record.removal_distance_km?.toString(),
+    removalOriginCity: record.removal_origin_city ?? undefined,
+    removalDestinationCity: record.removal_destination_city ?? undefined,
     driverName: record.driver_name ?? undefined,
     ownerName: record.owner_name ?? undefined,
     ownerPostalCode: record.owner_postal_code ?? undefined,

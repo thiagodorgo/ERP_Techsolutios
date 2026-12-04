@@ -182,6 +182,13 @@ export class InMemoryImpoundRepository implements ImpoundRepository {
       vehicleCategory: input.vehicleCategory,
       vehicleTypeId: input.vehicleTypeId,
       removalDocumentNumber: input.removalDocumentNumber,
+      sealNumber: input.sealNumber,
+      engineNumber: input.engineNumber,
+      removalCalledTime: input.removalCalledTime,
+      removalArrivalTime: input.removalArrivalTime,
+      removalDistanceKm: input.removalDistanceKm,
+      removalOriginCity: input.removalOriginCity,
+      removalDestinationCity: input.removalDestinationCity,
       driverName: input.driverName,
       ownerName: input.ownerName,
       ownerPostalCode: input.ownerPostalCode,
@@ -285,6 +292,8 @@ export class InMemoryImpoundRepository implements ImpoundRepository {
       .filter((process) => input.statuses === undefined || (input.statuses as readonly string[]).includes(process.status))
       .filter((process) => input.yardId === undefined || process.yardId === input.yardId)
       .filter((process) => input.profileId === undefined || process.profileId === input.profileId)
+      .filter((process) => input.branchId === undefined || process.branchId === input.branchId)
+      .filter((process) => input.uopId === undefined || process.uopId === input.uopId)
       .filter((process) => input.vehicleTypeId === undefined || process.vehicleTypeId === input.vehicleTypeId)
       .filter(
         (process) =>
