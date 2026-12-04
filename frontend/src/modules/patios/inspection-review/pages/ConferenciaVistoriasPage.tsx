@@ -173,7 +173,7 @@ export function ConferenciaVistoriasPage() {
   const columns: readonly DenseColumn<InspectionReviewRow>[] = [
     { key: "vehicle", header: "Veículo", sortable: true, width: "22%", render: (row) => <strong>{vehicleLine(row)}</strong> },
     { key: "type", header: "Tipo", width: "10%", render: (row) => row.vehicleTypeName ?? "—" },
-    { key: "yard", header: "Pátio", width: "11%", render: (row) => row.yardName ?? "Sem pátio" },
+    { key: "yard", header: "Pátio", width: "13%", render: (row) => row.yardName ?? "Sem pátio" },
     { key: "enteredAt", header: "Entrada", sortable: true, tabular: true, width: "9%", render: (row) => formatEntryDate(row.enteredAt) },
     {
       key: "entryPhotos",
@@ -195,8 +195,8 @@ export function ConferenciaVistoriasPage() {
     { key: "exitPhotos", header: "Fotos de saída", sortable: true, tabular: true, width: "9%", render: (row) => String(row.exitPhotos.stored) },
     {
       key: "removalDocument",
-      header: "Doc. de remoção",
-      width: "12%",
+      header: "Documento",
+      width: "10%",
       render: (row) =>
         row.hasRemovalDocument ? <StatusPill label="Anexado" bg={OK.bg} fg={OK.fg} sm /> : <StatusPill label="Falta" bg={WARN.bg} fg={WARN.fg} sm />,
     },
@@ -223,7 +223,7 @@ export function ConferenciaVistoriasPage() {
         subtitle="Fotos de entrada e de saída, vistoria e documento de remoção de cada veículo em pátio."
         actions={
           <>
-            <SearchBar value={search} onChange={onSearch} placeholder="Buscar placa, chassi…" />
+            <SearchBar value={search} onChange={onSearch} placeholder="Buscar por placa, chassi, fabricante, modelo ou cor…" />
             <Button
               type="button"
               variant="secondary"
@@ -276,13 +276,14 @@ export function ConferenciaVistoriasPage() {
               ))
             ) : (
               <>
+                {/* Conta os veículos com NENHUMA foto de entrada (servidor: entryPhotos.stored === 0); o incompleto fica em Vistoria incompleta. */}
                 <KpiStatCard
                   icon={ImageOff}
                   iconBg={DANGER.bg}
                   iconColor={DANGER.fg}
                   value={summary.withoutEntryPhotos}
-                  label="Faltam fotos de entrada"
-                  hint="falta foto em conjunto obrigatório"
+                  label="Nenhuma foto de entrada"
+                  hint={`de ${totalInYard} veículos em pátio`}
                   onClick={() => chooseFilter("without_entry_photos")}
                   pressed={filter === "without_entry_photos"}
                 />

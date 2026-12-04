@@ -62,9 +62,13 @@ const SETS = [
 const YARD_NORTH = "00000000-0000-4000-8000-0000000000a1";
 const YARD_SOUTH = "00000000-0000-4000-8000-0000000000a2";
 
-function row(index: number, yardId: string, yardName: string, missingRear: boolean) {
-  const missing = missingRear ? [SETS[1]] : [];
+// `entry`: "none" = nenhuma foto de entrada (é o que o indicador V1 conta: servidor `entryPhotos.stored === 0`,
+// src/modules/impound/impound.inspection-review.ts); "rear" = 10 de 11 (falta a traseira: conta em Vistoria incompleta,
+// NÃO no indicador V1); "full" = 11 de 11.
+function row(index: number, yardId: string, yardName: string, entry: "none" | "rear" | "full") {
+  const missing = entry === "none" ? SETS : entry === "rear" ? [SETS[1]] : [];
   const present = SETS.filter((set) => !missing.includes(set));
+  const missingRear = entry !== "full";
   return {
     id: `00000000-0000-4000-8000-${String(1000 + index).padStart(12, "0")}`,
     vehiclePlate: `TST${index}A${10 + index}`,
@@ -80,7 +84,7 @@ function row(index: number, yardId: string, yardName: string, missingRear: boole
     enteredAt: "2026-11-30T12:00:00.000Z",
     removalDocumentNumber: `TRV-${1000 + index}`,
     hasRemovalDocument: true,
-    entryPhotos: { stored: present.length, required: SETS.length, present: present.length, missingSets: missing, presentSets: present },
+    entryPhotos: { stored: entry === "none" ? 0 : present.length, required: SETS.length, present: present.length, missingSets: missing, presentSets: present },
     exitPhotos: { stored: 0 },
     inspectionState: missingRear ? "pending" : "complete",
     inspectionStateLabel: missingRear ? "Vistoria incompleta" : "Vistoria completa",
@@ -90,12 +94,17 @@ function row(index: number, yardId: string, yardName: string, missingRear: boole
 }
 
 const RESPONSE = {
-  items: [row(0, YARD_NORTH, "Pátio Norte", true), row(1, YARD_NORTH, "Pátio Norte", false), row(2, YARD_SOUTH, "Pátio Sul", false)],
-  pagination: { limit: 25, offset: 0, total: 3 },
+  items: [
+    row(0, YARD_NORTH, "Pátio Norte", "none"),
+    row(1, YARD_NORTH, "Pátio Norte", "rear"),
+    row(2, YARD_NORTH, "Pátio Norte", "full"),
+    row(3, YARD_SOUTH, "Pátio Sul", "full"),
+  ],
+  pagination: { limit: 25, offset: 0, total: 4 },
   filter: "all",
-  summary: { total: 3, withoutEntryPhotos: 1, inspectionIncomplete: 1, withoutRemovalDocument: 0, complete: 2 },
+  summary: { total: 4, withoutEntryPhotos: 1, inspectionIncomplete: 2, withoutRemovalDocument: 0, complete: 2 },
   byYard: [
-    { yardId: YARD_NORTH, yardName: "Pátio Norte", total: 2, complete: 1 },
+    { yardId: YARD_NORTH, yardName: "Pátio Norte", total: 3, complete: 1 },
     { yardId: YARD_SOUTH, yardName: "Pátio Sul", total: 1, complete: 1 },
   ],
   truncated: false,
@@ -152,30 +161,41 @@ const kpiByLabel = (root: MiniDomElement, label: string) =>
 const headerCells = (root: MiniDomElement) => elements(root, (el) => el.localName === "th").map((el) => text(el));
 const searchInput = (root: MiniDomElement) => elements(root, (el) => el.localName === "input")[0];
 
-test("V1: o indicador do conjunto de entrada incompleto se chama Faltam fotos de entrada", async () => {
+test("V1: o indicador diz o que conta — veículos com NENHUMA foto de entrada (o incompleto fica em Vistoria incompleta)", async () => {
   const { container, unmount } = await mountPage();
-  const card = kpiByLabel(container, "Faltam fotos de entrada");
-  assert.ok(card, "o indicador clicável tem o rótulo novo (o antigo dizia Sem foto de entrada para 10 de 11 conjuntos)");
-  assert.match(text(card), /Faltam fotos de entrada/);
-  assert.doesNotMatch(text(container), /Sem foto de entrada/);
-  assert.equal(FILTER_LABEL.without_entry_photos, "Faltam fotos de entrada", "o chip do filtro usa o mesmo rótulo");
+  const card = kpiByLabel(container, "Nenhuma foto de entrada");
+  assert.ok(card, "o indicador clicável se chama Nenhuma foto de entrada");
+  assert.match(text(card), /^1Nenhuma foto de entradade 4 veículos em pátio$/, "valor, rótulo e subtítulo do indicador");
+  assert.doesNotMatch(text(container), /Faltam fotos de entrada|falta foto em conjunto obrigatório/, "o rótulo não descreve o conjunto incompleto, que o número não conta");
+  assert.doesNotMatch(text(container), /Sem foto de entrada/, "o rótulo antigo saiu");
+  assert.equal(FILTER_LABEL.without_entry_photos, "Nenhuma foto de entrada", "o chip do filtro usa o mesmo rótulo");
   await act(async () => {
     (propsOf(card).onClick as (event?: unknown) => void)({ target: card });
   });
   await settle();
-  assert.match(text(container), /Filtro: Faltam fotos de entrada/);
+  assert.match(text(container), /Filtro: Nenhuma foto de entrada/);
   await unmount();
 });
 
-test("V3: cabeçalho Doc. de remoção e busca curta no cabeçalho da página", async () => {
+test("V3: cabeçalho Documento por extenso e a busca com o texto inteiro, sem corte", async () => {
   const { container, unmount } = await mountPage();
   const headers = headerCells(container);
-  assert.ok(headers.includes("Doc. de remoção"), `cabeçalho novo entre ${JSON.stringify(headers)}`);
-  assert.ok(!headers.includes("Docto. remoção"), "a abreviação antiga saiu");
+  assert.ok(headers.includes("Documento"), `cabeçalho por extenso entre ${JSON.stringify(headers)}`);
+  assert.ok(!headers.some((header) => /\bDoc(to)?\./.test(header)), "nenhuma abreviação (Docto. / Doc.) no cabeçalho");
   const input = searchInput(container);
   assert.ok(input, "a busca do cabeçalho existe");
-  assert.equal(input.getAttribute("placeholder"), "Buscar placa, chassi…");
+  assert.equal(input.getAttribute("placeholder"), "Buscar por placa, chassi, fabricante, modelo ou cor…", "o texto da busca diz tudo o que ela procura");
   await unmount();
+
+  // Sem corte: a regra desta tela dá à busca largura para o texto inteiro (368 px de texto + 44 px de recuo, medidos
+  // no navegador a 1440 e a 924 px). Sem a regra, o padrão é 240 px e o texto corta em "fab…".
+  const css = readFileSync(fileURLToPath(new URL("../src/styles/app.css", import.meta.url)), "utf8").replace(/\/\*[\s\S]*?\*\//g, "");
+  const rule = [...css.matchAll(/([^{}]+)\{([^{}]*)\}/g)]
+    .map(([, selector, body]) => ({ selector: selector.trim(), body }))
+    .find((candidate) => candidate.selector === '[data-screen="conferencia-vistorias"] .pat-page-header__actions .ui-search' && /min-width\s*:\s*[1-9]/.test(candidate.body));
+  assert.ok(rule, "há a regra de largura da busca recortada para esta tela");
+  const rem = Number(/min-width\s*:\s*([\d.]+)rem/.exec(rule.body)?.[1] ?? "0");
+  assert.ok(rem * 16 >= 368 + 44 + 2, `a busca mede ${rem * 16} px e o texto pede 414 px`);
 });
 
 test("V2: o valor por pátio usa a fonte do sistema com algarismos tabulares, não a monoespaçada", async () => {
@@ -183,7 +203,7 @@ test("V2: o valor por pátio usa a fonte do sistema com algarismos tabulares, n�
   const screen = elements(container, (el) => el.getAttribute("data-screen") === "conferencia-vistorias")[0];
   assert.ok(screen, "a tela marca o data-screen que o CSS usa para o recorte");
   const values = elements(screen, (el) => el.localName === "span" && (el.getAttribute("class") ?? "").includes("ui-proportion-bars__value"));
-  assert.deepEqual(values.map((el) => text(el)), ["1 de 2 (50%)", "1 de 1 (100%)"]);
+  assert.deepEqual(values.map((el) => text(el)), ["1 de 3 (33%)", "1 de 1 (100%)"]);
   await unmount();
 
   const css = readFileSync(fileURLToPath(new URL("../src/styles/app.css", import.meta.url)), "utf8").replace(/\/\*[\s\S]*?\*\//g, "");
