@@ -9133,14 +9133,14 @@ button.financeiro-bc__group-head:focus-visible { outline: 2px solid #2563eb; out
 .users-row-name{display:flex;align-items:center;gap:8px;min-width:0;overflow:hidden;white-space:nowrap}
 .users-row-name .pat-cell-main{flex:0 0 auto;font-weight:700;color:var(--text-primary)}
 .users-row-name .pat-cell-sub{min-width:0;overflow:hidden;text-overflow:ellipsis}
-.users-profile-cell{display:inline-flex;align-items:center;gap:6px;max-width:100%;overflow:hidden;white-space:nowrap}
+.users-profile-cell{display:inline-flex;align-items:center;gap:6px;max-width:100%;overflow:hidden;white-space:nowrap;line-height:1.2;vertical-align:middle}
 .users-more{font-size:11px;font-weight:700;color:#64748b}
 .users-last{display:inline-flex;align-items:center;gap:6px;white-space:nowrap;font-size:12.5px}
 .users-last i{width:7px;height:7px;border-radius:50%}
 .users-last small{font-size:11px;color:#94a3b8}
 .users-last--unknown{color:#cbd5e1}
 .users-ses-n{font-weight:800;font-variant-numeric:tabular-nums}
-.users-signal{display:inline-flex;align-items:center;gap:5px;max-width:100%;padding:3px 8px;border-radius:7px;overflow:hidden;font-size:11px;font-weight:700;text-overflow:ellipsis;white-space:nowrap}
+.users-signal{display:inline-flex;align-items:center;gap:5px;max-width:100%;padding:3px 8px;border-radius:7px;overflow:hidden;font-size:11px;font-weight:700;line-height:1.2;vertical-align:middle;text-overflow:ellipsis;white-space:nowrap}
 .users-signals{display:flex;flex-wrap:wrap;gap:6px;margin-bottom:10px}
 .users-group-row td{padding:10px 12px 6px;font-size:11px;font-weight:800;letter-spacing:.06em;text-transform:uppercase;background:#fff;border-top:1px solid #e2e8f0}
 .users-group-row__n{display:inline-block;margin:0 8px;padding:1px 7px;border-radius:99px;font-size:10.5px}

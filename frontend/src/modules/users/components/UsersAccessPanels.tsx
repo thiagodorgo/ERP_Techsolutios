@@ -575,10 +575,10 @@ export function UsersMatrixC(props: AlvoProps & { readonly model: UsersAccessMod
     const describe = (list: readonly string[]) => list.map((role) => `${roleLabel(role)} (${counts.get(role) ?? 0})`).join(", ");
     const outsideNote =
       platformOutside.length || unknownOutside.length ? (
-        <p className="pat-ab-detail-note users-matrix__outside" role="note">
-          {platformOutside.length ? `${describe(platformOutside)}: perfil de plataforma, fora da definição dos perfis da organização. ` : ""}
-          {unknownOutside.length ? `${describe(unknownOutside)}: definição indisponível — o acesso desses usuários não está explicado aqui.` : ""}
-        </p>
+        <div className="users-legend users-legend--static users-matrix__outside" role="note">
+          {platformOutside.length ? <span>{`${describe(platformOutside)}: perfil de plataforma, fora da definição dos perfis da organização.`}</span> : null}
+          {unknownOutside.length ? <span>{`${describe(unknownOutside)}: definição indisponível — o acesso desses usuários não está explicado aqui.`}</span> : null}
+        </div>
       ) : null;
     body =
       roles.length === 0 ? (
