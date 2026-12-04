@@ -1,5 +1,5 @@
 import type { Prisma, PrismaClient } from "@prisma/client";
-import { deriveBusinessDate } from "../../../config/business-time.js";
+import { deriveBusinessDate, endOfBusinessDay } from "../../../config/business-time.js";
 import { withTenantRls } from "../../../database/rls.js";
 import type { ExternalLookupOutcome, ExternalLookupOwnerSuggestion, ExternalLookupRepository, RecordLookupInput } from "./external-lookup.types.js";
 import { buildOwnerSuggestion, compareOwnerIdentity } from "./external-lookup.identity.js";
@@ -34,7 +34,7 @@ export class PrismaExternalLookupRepository implements ExternalLookupRepository 
     });
   }
 
-  reserve(tenantId: string, userId: string, now: Date) {
+  reserve(tenantId: string, userId: string, now: Date, processId: string) {
     // t1-08 (E-M08-10-achados-do-designer): dia de negócio America/Sao_Paulo; o DATE guarda a data civil derivada.
     const usageDate = deriveBusinessDate(now);
     return withTenantRls(this.client, tenantId, async (tx) => {
@@ -63,24 +63,56 @@ export class PrismaExternalLookupRepository implements ExternalLookupRepository 
       });
       // t1-10: a reserva ganha identidade persistida; a compensação na falha é idempotente por este id.
       const [reservation] = await tx.$queryRaw<Array<{ id: string }>>`
-        INSERT INTO external_lookup_reservations (tenant_id, user_id, usage_date, status)
-        VALUES (${tenantId}::uuid, ${userId}::uuid, ${usageDate}::date, 'RESERVED')
+        INSERT INTO external_lookup_reservations (tenant_id, user_id, process_id, usage_date, status)
+        VALUES (${tenantId}::uuid, ${userId}::uuid, ${processId}::uuid, ${usageDate}::date, 'RESERVED')
         RETURNING id::text
       `;
       return { id: reservation!.id, remaining: dailyLimit - used - 1, usageDate };
     });
   }
 
+  getQuotaState(tenantId: string, userId: string, now: Date) {
+    const businessDate = deriveBusinessDate(now);
+    return withTenantRls(this.client, tenantId, async (tx) => {
+      const rows = await tx.$queryRaw<Array<{ daily_limit: number | null; used_today: number; unsettled_today: bigint }>>`
+        SELECT l.daily_limit, COALESCE(u.used_count, 0)::int AS used_today,
+          (SELECT count(*) FROM external_lookup_reservations r WHERE r.tenant_id=${tenantId}::uuid AND r.user_id=${userId}::uuid AND r.usage_date=${businessDate}::date AND r.status='RESERVED') AS unsettled_today
+        FROM (SELECT 1) seed LEFT JOIN external_lookup_limits l ON l.tenant_id=${tenantId}::uuid AND l.user_id=${userId}::uuid
+        LEFT JOIN external_lookup_daily_usages u ON u.tenant_id=${tenantId}::uuid AND u.user_id=${userId}::uuid AND u.usage_date=${businessDate}::date`;
+      const row = rows[0]!;
+      return { dailyLimit: row.daily_limit, usedToday: row.used_today, unsettledToday: Number(row.unsettled_today), businessDate, resetsAt: new Date(endOfBusinessDay(now).getTime() + 1) };
+    });
+  }
+
+  listLimits(tenantId: string, now: Date, page: { limit: number; cursor?: string }) {
+    const businessDate = deriveBusinessDate(now), offset = decodeOffset(page.cursor);
+    return withTenantRls(this.client, tenantId, async (tx) => {
+      const rows = await tx.$queryRaw<Array<{ user_id: string; name: string; daily_limit: number; used_today: number; unsettled_today: bigint; updated_at: Date }>>`
+        SELECT l.user_id::text, u.name, l.daily_limit, COALESCE(d.used_count,0)::int AS used_today,
+          (SELECT count(*) FROM external_lookup_reservations r WHERE r.tenant_id=${tenantId}::uuid AND r.user_id=l.user_id AND r.usage_date=${businessDate}::date AND r.status='RESERVED') AS unsettled_today,
+          l.updated_at FROM external_lookup_limits l JOIN users u ON u.tenant_id=${tenantId}::uuid AND u.id=l.user_id
+        LEFT JOIN external_lookup_daily_usages d ON d.tenant_id=${tenantId}::uuid AND d.user_id=l.user_id AND d.usage_date=${businessDate}::date
+        WHERE l.tenant_id=${tenantId}::uuid ORDER BY u.name, l.user_id LIMIT ${page.limit + 1} OFFSET ${offset}`;
+      const more = rows.length > page.limit; rows.splice(page.limit);
+      const resetsAt = new Date(endOfBusinessDay(now).getTime() + 1);
+      return { businessDate, resetsAt, items: rows.map((r) => ({ userId:r.user_id,name:r.name,dailyLimit:r.daily_limit,usedToday:r.used_today,unsettledToday:Number(r.unsettled_today),businessDate,resetsAt,updatedAt:r.updated_at })), nextCursor: more ? Buffer.from(String(offset + page.limit)).toString("base64url") : null };
+    });
+  }
+
   recordResult(input: RecordLookupInput): Promise<ExternalLookupOutcome> {
     return withTenantRls(this.client, input.tenantId, async (tx) => {
-      await tx.$executeRaw`
+      const processes = await tx.$queryRaw<Array<{ id: string }>>`SELECT id::text FROM impound_processes WHERE tenant_id=${input.tenantId}::uuid AND id=${input.processId}::uuid FOR UPDATE`;
+      if (!processes.length) throw new ExternalLookupError(404, "IMPOUND_PROCESS_NOT_FOUND", "not_found", "Process was not found.");
+      const changed = await tx.$executeRaw`
         UPDATE external_lookup_reservations SET status = 'CONSUMED', updated_at = now()
         WHERE tenant_id = ${input.tenantId}::uuid AND id = ${input.reservation.id}::uuid AND status = 'RESERVED'
       `;
+      if (changed !== 1) throw settledReservation();
       let partyId: string | undefined;
       let partyCreated = false;
       let contactsAdded = 0;
       let ownerSuggestion: ExternalLookupOwnerSuggestion | undefined;
+      let application: ExternalLookupOutcome["application"] = null;
       if (input.result.status === "FOUND") {
         const owner = input.result.owner;
         const role = await tx.processPartyRole.findFirst({
@@ -102,8 +134,10 @@ export class PrismaExternalLookupRepository implements ExternalLookupRepository 
           );
           if (comparison === "MATCH") {
             contactsAdded = await addMissingContacts(tx, input.tenantId, partyId, input.userId, owner);
+            application = "CONTACTS_MERGED";
           } else {
             ownerSuggestion = buildOwnerSuggestion(partyId, comparison, owner);
+            application = comparison === "MISMATCH" ? "SUGGESTION_MISMATCH" : "SUGGESTION_UNCONFIRMED";
           }
         } else {
         if (owner.documentKey) {
@@ -111,7 +145,7 @@ export class PrismaExternalLookupRepository implements ExternalLookupRepository 
             where: { tenant_id: input.tenantId, document_type: owner.documentType, document_key: owner.documentKey },
             select: { id: true, document_type: true, document_key: true, document_country: true },
           });
-          if (candidate && compareOwnerIdentity({ documentType: candidate.document_type, documentKey: candidate.document_key, documentCountry: candidate.document_country }, owner) === "MATCH") partyId = candidate.id;
+          if (candidate && compareOwnerIdentity({ documentType: candidate.document_type, documentKey: candidate.document_key, documentCountry: candidate.document_country }, owner) === "MATCH") { partyId = candidate.id; application = "OWNER_LINKED"; }
         }
         if (!partyId) {
           const party = await tx.party.create({
@@ -130,6 +164,7 @@ export class PrismaExternalLookupRepository implements ExternalLookupRepository 
           });
           partyId = party.id;
           partyCreated = true;
+          application = "OWNER_CREATED";
         }
         contactsAdded = await addMissingContacts(tx, input.tenantId, partyId, input.userId, owner);
         await tx.processPartyRole.create({
@@ -139,7 +174,7 @@ export class PrismaExternalLookupRepository implements ExternalLookupRepository 
             party_id: partyId,
             role: "OWNER",
             source: "external_lookup",
-            snapshot: owner as unknown as Prisma.InputJsonObject,
+            snapshot: (await import("./external-lookup.normalize.js")).buildOwnerSnapshot(owner, new Date()) as unknown as Prisma.InputJsonObject,
             created_by: input.userId,
           },
         });
@@ -156,9 +191,22 @@ export class PrismaExternalLookupRepository implements ExternalLookupRepository 
           unit_cost: input.unitCost,
           currency: input.currency,
           result_opaque: input.result.opaqueResult as Prisma.InputJsonObject,
+          reservation_id: input.reservation.id,
+          application,
+          contacts_added: input.result.status === "FOUND" ? contactsAdded : null,
         },
       });
-      return { id: call.id, status: input.result.status, source: call.source, occurredAt: call.occurred_at, partyId, partyCreated, contactsAdded, ...(ownerSuggestion ? { ownerSuggestion } : {}) };
+      return { id: call.id, status: input.result.status, source: call.source, occurredAt: call.occurred_at, partyId, partyCreated, contactsAdded: input.result.status === "FOUND" ? contactsAdded : null, application, ...(ownerSuggestion ? { ownerSuggestion } : {}) };
+    });
+  }
+
+  recordUnappliedResult(input: RecordLookupInput): Promise<ExternalLookupOutcome> {
+    return withTenantRls(this.client, input.tenantId, async (tx) => {
+      const changed = await tx.$executeRaw`UPDATE external_lookup_reservations SET status='CONSUMED', updated_at=now() WHERE tenant_id=${input.tenantId}::uuid AND id=${input.reservation.id}::uuid AND status='RESERVED'`;
+      if (changed !== 1) throw settledReservation();
+      const application = input.result.status === "FOUND" ? "NOT_APPLIED" : null;
+      const call = await tx.externalLookupCall.create({ data: { tenant_id:input.tenantId,user_id:input.userId,process_id:input.processId,source:input.source,status:input.result.status,unit_cost:input.unitCost,currency:input.currency,result_opaque:input.result.opaqueResult as Prisma.InputJsonObject,reservation_id:input.reservation.id,application,contacts_added:null } });
+      return { id:call.id,status:input.result.status,source:call.source,occurredAt:call.occurred_at,partyCreated:false,contactsAdded:null,application };
     });
   }
 
@@ -178,11 +226,14 @@ export class PrismaExternalLookupRepository implements ExternalLookupRepository 
             AND usage_date = ${released[0]!.usage_date} AND used_count > 0
         `;
       }
-      const call = await tx.externalLookupCall.create({ data: { tenant_id: input.tenantId, user_id: input.userId, process_id: input.processId, source: input.source, status: "FAILED", unit_cost: input.unitCost, currency: input.currency, failure_reason: reason } });
-      return { id: call.id, status: "FAILED", source: call.source, occurredAt: call.occurred_at, partyCreated: false, contactsAdded: 0 };
+      const call = await tx.externalLookupCall.create({ data: { tenant_id: input.tenantId, user_id: input.userId, process_id: input.processId, source: input.source, status: "FAILED", unit_cost: "0", currency: input.currency, failure_reason: reason, reservation_id: input.reservation.id } });
+      return { id: call.id, status: "FAILED", source: call.source, occurredAt: call.occurred_at, partyCreated: false, contactsAdded: null, application: null };
     });
   }
 }
+
+function settledReservation() { return new ExternalLookupError(409, "EXTERNAL_LOOKUP_RESERVATION_SETTLED", "reservation_already_settled", "The external lookup reservation was already settled."); }
+function decodeOffset(cursor?: string): number { if (!cursor) return 0; const value=Number(Buffer.from(cursor,"base64url").toString("utf8")); if (!Number.isSafeInteger(value)||value<0) throw new ExternalLookupError(422,"VALIDATION_ERROR","invalid_cursor","cursor is invalid."); return value; }
 
 type Owner = Extract<RecordLookupInput["result"], { status: "FOUND" }>["owner"];
 async function addMissingContacts(tx: Prisma.TransactionClient, tenantId: string, partyId: string, actorId: string, owner: Owner): Promise<number> {

@@ -4220,12 +4220,14 @@ model ExternalLookupReservation {
   id         String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
   tenant_id  String   @db.Uuid
   user_id    String   @db.Uuid
+  process_id String   @db.Uuid
   usage_date DateTime @db.Date
   status     String   @default("RESERVED")
   created_at DateTime @default(now()) @db.Timestamptz(6)
   updated_at DateTime @default(now()) @updatedAt @db.Timestamptz(6)
   tenant     Tenant   @relation(fields: [tenant_id], references: [id], onDelete: Restrict)
   user       User     @relation(fields: [tenant_id, user_id], references: [tenant_id, id], onDelete: Restrict)
+  process    ImpoundProcess @relation(fields: [tenant_id, process_id], references: [tenant_id, id], onDelete: Restrict)
   @@unique([tenant_id, id])
   @@index([tenant_id, user_id, usage_date])
   @@map("external_lookup_reservations")
@@ -4244,6 +4246,9 @@ model ExternalLookupCall {
   currency       String
   result_opaque  Json?
   failure_reason String?
+  application    String?
+  contacts_added Int?
+  reservation_id String?   @db.Uuid
   occurred_at    DateTime  @default(now()) @db.Timestamptz(6)
   tenant         Tenant         @relation(fields: [tenant_id], references: [id], onDelete: Restrict)
   user           User           @relation(fields: [tenant_id, user_id], references: [tenant_id, id], onDelete: Restrict)
@@ -4344,6 +4349,7 @@ model ImpoundProcess {
   presentations          ImpoundPresentation[] // B-LEG-M01-09 — baixa não reabre custódia
   party_roles            ProcessPartyRole[]
   external_lookup_calls  ExternalLookupCall[]
+  external_lookup_reservations ExternalLookupReservation[]
 
   @@unique([tenant_id, id])
   @@index([tenant_id, yard_id, status])
