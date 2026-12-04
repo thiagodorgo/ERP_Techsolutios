@@ -1,0 +1,11 @@
+{
+  "schemaVersion": 1,
+  "id": "B-LEG-M08-10-external-owner-lookup",
+  "reason": "Inclui no rateio de uso as três tabelas tenant-scoped com FORCE RLS da consulta externa paga.",
+  "decisionRef": "D-MIG-ARQUIVO-COM-CUSTO-SEMPRE-NO-RATEIO",
+  "operations": [
+    { "kind": "include", "table": "external_lookup_calls" },
+    { "kind": "include", "table": "external_lookup_daily_usages" },
+    { "kind": "include", "table": "external_lookup_limits" }
+  ]
+}

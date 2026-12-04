@@ -93,6 +93,7 @@ Baseline authorization matrix for the ERP Techsolutions multi-tenant SaaS ERP. T
 - `reports:money:read`: tenant_admin, manager, finance e auditor; protege qualquer relatório que revele valores.
 - `reports:export`: tenant_admin, manager e finance; toda exportação registra usuário, filtros allowlisted, formato e quantidade.
 - Os filtros de filial, pátio e autoridade são reduzidos no servidor ao `UserAccessScope` do ator. Recurso fora do escopo recebe 403 sem consulta cross-tenant.
+- `parties:external_lookup`: consulta paga de proprietário pela placa. Concedida a administradores da organização, `operator`, Operador de pátio e Supervisor de pátio; cada usuário precisa ainda de teto diário configurado por administrador (`tenant_settings:update`). Sem teto, a chamada falha fechada. O backend registra fonte, data, custo e resultado privado, sem sobrescrever dado informado pelo operador.
 
 ### Configuração fiscal (B-LEG-M07-01)
 

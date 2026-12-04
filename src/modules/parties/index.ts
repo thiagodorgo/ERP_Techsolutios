@@ -7,3 +7,6 @@ export * from "./process-party.types.js";
 export * from "./process-party.repository.js";
 export * from "./process-party.service.js";
 export * from "./process-party.routes.js";
+export * from "./external-lookup/external-lookup.service.js";
+export type { ExternalLookupRepository, VehicleRegistryProvider } from "./external-lookup/external-lookup.types.js";
+export { InMemoryExternalLookupRepository } from "./external-lookup/external-lookup.repository.js";

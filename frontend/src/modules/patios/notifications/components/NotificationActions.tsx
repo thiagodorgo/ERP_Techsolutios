@@ -5,10 +5,13 @@ import { ApiError } from "../../../../services/api/client";
 import { CHANNEL_OPTIONS, issueTimestamp, todayBusinessDay } from "../notifications.adapter";
 import { issueNotification, waiveNotification } from "../notifications.service";
 import type { NotificationChannel, NotificationsApiContext } from "../notifications.types";
+import { NotificacaoProprietarioPrint } from "./NotificacaoProprietarioDocument";
 
 // B-LEG-M01-08 — registrar a emissão ou a dispensa de uma notificação DEVIDA (impound:notify; o backend recusa quem não
 // tem). O destinatário é só um rótulo curto (o backend corta em 120 caracteres): endereço e documento do proprietário
 // não entram aqui. A dispensa exige o fundamento escrito.
+// B-LEG-M12-11b (emenda E-M12-11b-A2-A3, item 2') — "Imprimir notificação" abre o documento no modelo do sistema
+// antigo, com a marca e os dados da filial do pátio; o rótulo do destinatário digitado entra na coluna "Proprietário".
 
 type Mode = "issue" | "waive" | null;
 
@@ -45,6 +48,7 @@ export function NotificationActions({
   const [reason, setReason] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [printOpen, setPrintOpen] = useState(false);
 
   const submit = async () => {
     setBusy(true);
@@ -80,6 +84,9 @@ export function NotificationActions({
         </button>
         <button type="button" className={mode === "waive" ? "pat-btn pat-btn--engaged" : "pat-btn"} aria-expanded={mode === "waive"} onClick={() => setMode(mode === "waive" ? null : "waive")}>
           Dispensar
+        </button>
+        <button type="button" className="pat-btn" aria-haspopup="dialog" onClick={() => setPrintOpen(true)}>
+          Imprimir notificação
         </button>
       </div>
       {mode === "issue" ? (
@@ -124,6 +131,9 @@ export function NotificationActions({
         <Alert title="Não registrado" tone="danger">
           {error}
         </Alert>
+      ) : null}
+      {printOpen ? (
+        <NotificacaoProprietarioPrint context={context} processId={processId} recipientLabel={recipient} onClose={() => setPrintOpen(false)} />
       ) : null}
     </div>
   );
