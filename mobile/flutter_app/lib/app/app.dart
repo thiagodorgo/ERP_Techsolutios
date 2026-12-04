@@ -75,7 +75,9 @@ class _ErpMobileAppState extends ConsumerState<ErpMobileApp>
     final capture = ref.read(telemetryCaptureServiceProvider);
     capture.start(_activeTenantId);
     // APP_CONNECT (foreground) — de-dup por estado no serviço.
-    capture.recordAppConnect(tenantId: tenantId).catchError((_) => null);
+    unawaited(
+      capture.recordAppConnect(tenantId: tenantId).catchError((_) => null),
+    );
   }
 
   void _onBackgrounded({required bool emitDisconnect}) {
