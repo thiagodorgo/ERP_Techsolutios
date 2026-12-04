@@ -6,15 +6,28 @@ import test, { after } from "node:test";
 
 import type { Prisma } from "@prisma/client";
 
-import { createPrismaClient } from "../src/database/pg-connection.js";
-import { withTenantRls } from "../src/database/rls.js";
-import { AuthSessionService } from "../src/modules/auth/services/auth-session.service.js";
-
 const connectionString = process.env.DATABASE_URL;
 
 if (!connectionString) {
   test("B-LEG-M11-05F banco real exige DATABASE_URL", { skip: "Executado no backend-postgres do CI." });
 } else {
+  // B-LEG-M11-05F (E4-4): a regra do 2º fator na renovação vale no modo prisma. O job `backend` export
+  // CORE_SAAS_PERSISTENCE=memory, e o import ESTÁTICO congelaria o env antes desta linha — por isso os
+  // módulos de src entram por import DINÂMICO, como nos irmãos -db.
+  process.env.CORE_SAAS_PERSISTENCE = "prisma";
+  process.env.LOG_LEVEL = "silent";
+  process.env.JWT_SECRET = process.env.JWT_SECRET || "dev-only-change-me";
+  process.env.JWT_EXPIRES_IN = "15m";
+
+  const [{ createPrismaClient }, { withTenantRls }, { AuthSessionService }, { env }] = await Promise.all([
+    import("../src/database/pg-connection.js"),
+    import("../src/database/rls.js"),
+    import("../src/modules/auth/services/auth-session.service.js"),
+    import("../src/config/env.js"),
+  ]);
+
+  assert.equal(env.CORE_SAAS_PERSISTENCE, "prisma", "a suíte roda em prisma, nunca em memória");
+
   const db = createPrismaClient(connectionString);
   after(async () => db.$disconnect());
 

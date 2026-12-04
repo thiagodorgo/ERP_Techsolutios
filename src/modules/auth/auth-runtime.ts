@@ -3,6 +3,16 @@ import type { AuthSessionService } from "./services/auth-session.service.js";
 import type { SharedPasswordPair } from "./services/password-family.js";
 import type { AccountSecurityService } from "./services/account-security.service.js";
 
+import { ROLE_PERMISSIONS, resolvePermissionsForRoles, type Role } from "../core-saas/permissions/catalog.js";
+
+// B-LEG-M11-05F (E4-1) — a MESMA resolução de permissões de papel do login e da renovação. Chave fora do
+// catálogo não entra no cálculo: o spread de `ROLE_PERMISSIONS[role]` lançaria TypeError e o catch
+// fail-closed da renovação revogaria quem NÃO é obrigado ao 2º fator. O filtro só REMOVE permissões.
+export function resolveKnownRolePermissions(roleKeys: readonly string[]): string[] {
+  const known = roleKeys.filter((key): key is Role => key in ROLE_PERMISSIONS);
+  return resolvePermissionsForRoles(known);
+}
+
 let localAuthLoginServicePromise: Promise<LocalAuthLoginService> | undefined;
 let authSessionServicePromise: Promise<AuthSessionService> | undefined;
 let accountSecurityServicePromise: Promise<AccountSecurityService> | undefined;
@@ -126,14 +136,12 @@ async function createAuthSessionService(): Promise<AuthSessionService> {
     { withTenantRls },
     { AuditLogRepository },
     { AuthSessionService },
-    { resolvePermissionsForRoles },
     { resolveSecondFactorRequirement },
   ] = await Promise.all([
     import("../../database/prisma.js"),
     import("../../database/rls.js"),
     import("../core-saas/repositories/index.js"),
     import("./services/auth-session.service.js"),
-    import("../core-saas/permissions/catalog.js"),
     import("./services/second-factor-policy.js"),
   ]);
 
@@ -162,7 +170,7 @@ async function createAuthSessionService(): Promise<AuthSessionService> {
         return resolveSecondFactorRequirement({
           roles: input.roleKeys,
           permissions: [
-            ...resolvePermissionsForRoles(input.roleKeys as Parameters<typeof resolvePermissionsForRoles>[0]),
+            ...resolveKnownRolePermissions(input.roleKeys),
             ...grants.map((grant) => grant.permission.key),
           ],
           enrollmentStatus: enrollment?.status === "active" || enrollment?.status === "pending" || enrollment?.status === "revoked"

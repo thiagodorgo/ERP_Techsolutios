@@ -1,6 +1,11 @@
 import { Router, type Request, type Response } from "express";
 
-import { getAccountSecurityService, getAuthSessionService, getLocalAuthLoginService } from "../auth-runtime.js";
+import {
+  getAccountSecurityService,
+  getAuthSessionService,
+  getLocalAuthLoginService,
+  resolveKnownRolePermissions,
+} from "../auth-runtime.js";
 import {
   getAccessTokenExpiresInSeconds,
   signAccessToken,
@@ -29,7 +34,6 @@ import type { LocalAuthLoginService, AnonymousCandidateResult } from "../service
 import type { LocalAuthLoginResult } from "../types/auth.types.js";
 import type { verifyPassword } from "../services/password.service.js";
 import type { ICoreSaasService } from "../../core-saas/services/core-saas-service.interface.js";
-import { ROLE_PERMISSIONS, resolvePermissionsForRoles, type Role } from "../../core-saas/permissions/catalog.js";
 import { CoreSaasError } from "../../core-saas/types/core-saas.types.js";
 import {
   createPersistentRbacContextMiddleware,
@@ -50,8 +54,19 @@ import type { SecondFactorMethod } from "../services/second-factor-policy.js";
 // no RBAC (tenant-context). Vai no corpo do login para o frontend derivar os guards
 // da fonte de verdade (catálogo), em vez de um mapa hardcoded que sai de sincronia.
 function resolveLoginPermissions(roleKeys: readonly string[]): string[] {
-  const known = roleKeys.filter((key): key is Role => key in ROLE_PERMISSIONS);
-  return resolvePermissionsForRoles(known);
+  return resolveKnownRolePermissions(roleKeys);
+}
+
+// B-LEG-M11-05F (E3-2a.3) — o 503 do 2º fator não pode ser mudo: a CLASSE e o motivo do erro vão no log
+// da requisição (logger único, com saneador), nunca o segredo nem o token.
+function logSecondFactorCheckFailure(request: Request, error: unknown): void {
+  request.log?.warn(
+    {
+      errorClass: error instanceof Error ? error.name : typeof error,
+      reason: error instanceof Error ? error.message : "unknown",
+    },
+    "Second factor check unavailable.",
+  );
 }
 
 type AuthRouterOptions = {
@@ -431,6 +446,7 @@ export function createAuthRouter(options: AuthRouterOptions = {}): Router {
             sendAccountSecurityError(response, error);
             return;
           }
+          logSecondFactorCheckFailure(request, error);
           response.status(503).json({ error: { code: "SERVICE_UNAVAILABLE", reason: "second_factor_check_unavailable", message: "Unable to confirm the second factor now." } });
           return;
         }
@@ -618,6 +634,7 @@ export function createAuthRouter(options: AuthRouterOptions = {}): Router {
             sendAccountSecurityError(response, error);
             return;
           }
+          logSecondFactorCheckFailure(request, error);
           response.status(503).json({ error: { code: "SERVICE_UNAVAILABLE", reason: "second_factor_check_unavailable", message: "Unable to confirm the second factor now." } });
           return;
         }
