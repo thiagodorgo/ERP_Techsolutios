@@ -64,7 +64,9 @@ class _LocationGateScreenState extends ConsumerState<LocationGateScreen> {
   @override
   Widget build(BuildContext context) {
     final gate = ref.watch(locationGateProvider);
-    if (gate.isNeutral) return const _NeutralLocationGate();
+    if (gate.isNeutral && gate.consentStatus != null) {
+      return const _NeutralLocationGate();
+    }
 
     final queueCount =
         ref.watch(_locationGateQueueCountProvider).asData?.value ?? 0;
