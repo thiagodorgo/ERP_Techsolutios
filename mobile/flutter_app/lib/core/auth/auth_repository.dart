@@ -214,6 +214,22 @@ PasswordChangeError mapPasswordChangeError(DioException e) {
   return PasswordChangeError(failure);
 }
 
+base class SecondFactorRequiredError extends ApiUnauthorizedError {
+  const SecondFactorRequiredError(this.challenge)
+    : super('Confirme o segundo fator para continuar.');
+
+  final SecondFactorChallenge challenge;
+}
+
+final class SecondFactorEnrollmentRequiredError
+    extends SecondFactorRequiredError {
+  const SecondFactorEnrollmentRequiredError(super.challenge);
+
+  @override
+  String get safeMessage =>
+      'Sua conta exige o segundo fator. Faça o cadastro pelo portal web e entre de novo aqui.';
+}
+
 // ── Local / dev implementation ────────────────────────────────────────────────
 
 class LocalDevAuthRepository implements AuthRepository {
@@ -412,6 +428,28 @@ ApiError mapLoginError(DioException e) {
   final data = e.response?.data;
   final error = data is Map ? data['error'] : null;
   final errorCode = error is Map ? error['code'] : null;
+
+  if (status == 401 &&
+      (errorCode == 'MFA_REQUIRED' || errorCode == 'MFA_ENROLLMENT_REQUIRED')) {
+    final token = error is Map ? error['challenge_token'] : null;
+    final expires = error is Map ? error['challenge_expires_in'] : null;
+    if (token is! String || token.isEmpty || expires is! num) {
+      return const ApiServerError(
+        statusCode: 503,
+        safeMessage: 'Não foi possível confirmar agora. Tente de novo.',
+      );
+    }
+    final challenge = SecondFactorChallenge(
+      token: token,
+      purpose: errorCode == 'MFA_REQUIRED'
+          ? SecondFactorPurpose.verify
+          : SecondFactorPurpose.enroll,
+      expiresIn: Duration(seconds: expires.toInt()),
+    );
+    return errorCode == 'MFA_REQUIRED'
+        ? SecondFactorRequiredError(challenge)
+        : SecondFactorEnrollmentRequiredError(challenge);
+  }
 
   if (status == 409 && errorCode == 'TENANT_SELECTION_REQUIRED') {
     final tenants = _tenantChoicesFrom(error);

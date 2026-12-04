@@ -199,6 +199,8 @@ class AuthNotifier extends AsyncNotifier<AuthState> {
       _recordTelemetry((service) {
         return service.recordAppConnect(tenantId: session.user.tenantId);
       });
+    } on SecondFactorRequiredError catch (error) {
+      state = AsyncValue.data(AuthState.awaitingSecondFactor(error.challenge));
     } catch (e, st) {
       state = AsyncValue.error(e, st);
     } finally {
