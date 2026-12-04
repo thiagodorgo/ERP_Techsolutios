@@ -47,6 +47,7 @@ export function toInspectionPhotoDto(photo: InspectionPhoto, processId: string) 
     id: photo.id,
     stage: photo.stage,
     position: photo.position,
+    presentationId: photo.presentationId ?? null,
     downloadPath:
       (photo.status === "stored" || photo.status === "invalidated")
         ? `/api/v1/impound-processes/${encodeURIComponent(processId)}/inspection/photos/${encodeURIComponent(photo.id)}/download`

@@ -1,0 +1,21 @@
+import type { FiscalConfiguration, FiscalServiceClassification, FiscalTaxRule, TenantFiscalSetting } from "./fiscal.types.js";
+
+export function toFiscalConfigurationDto(configuration: FiscalConfiguration) {
+  return {
+    serviceClassifications: configuration.serviceClassifications.map(toServiceDto),
+    taxRules: configuration.taxRules.map(toTaxRuleDto),
+    issuerSettings: configuration.issuerSettings.map(toIssuerSettingDto),
+  };
+}
+
+export function toServiceDto(item: FiscalServiceClassification) {
+  return { id: item.id, branchId: item.branchId, serviceCode: item.serviceCode, nationalServiceCode: item.nationalServiceCode, municipalServiceCode: item.municipalServiceCode, cnaeCode: item.cnaeCode, description: item.description, isWithheld: item.isWithheld, isCte: item.isCte, status: item.status, effectiveFrom: item.effectiveFrom, effectiveTo: item.effectiveTo, createdBy: item.createdBy, createdAt: item.createdAt.toISOString() };
+}
+
+export function toTaxRuleDto(item: FiscalTaxRule) {
+  return { id: item.id, economicGroupId: item.economicGroupId, yardId: item.yardId, supersedesRuleId: item.supersedesRuleId, scopeType: item.scopeType, taxLevel: item.taxLevel, taxCode: item.taxCode, ratePercent: item.ratePercent, regime: item.regime, incidenceMunicipalityCode: item.incidenceMunicipalityCode, status: item.status, effectiveFrom: item.effectiveFrom, effectiveTo: item.effectiveTo, source: item.source, approvedBy: item.approvedBy, approvedAt: item.approvedAt?.toISOString(), createdBy: item.createdBy, createdAt: item.createdAt.toISOString() };
+}
+
+export function toIssuerSettingDto(item: TenantFiscalSetting) {
+  return { id: item.id, economicGroupId: item.economicGroupId, supersedesSettingId: item.supersedesSettingId, scopeType: item.scopeType, issuerDocument: item.issuerDocument, issuerMunicipalityCode: item.issuerMunicipalityCode, status: item.status, effectiveFrom: item.effectiveFrom, effectiveTo: item.effectiveTo, createdBy: item.createdBy, createdAt: item.createdAt.toISOString(), credentialConfigured: true };
+}
