@@ -80,18 +80,17 @@ if (!connectionString) {
     db = new PrismaClient({ adapter: new PrismaPg({ connectionString: url }) });
     const applied = await db.$queryRawUnsafe(`SELECT count(*)::int AS n FROM _prisma_migrations WHERE migration_name=$1 AND finished_at IS NOT NULL`, MIGRATION_NAME) as Array<{ n: number }>;
     assert.equal(applied[0]?.n, 1);
-    for (const role of ROLES) await db.$executeRawUnsafe(`INSERT INTO roles (key,name,scope) VALUES ($1,$1,'system') ON CONFLICT DO NOTHING`, role);
+    for (const role of ROLES) await db.$executeRawUnsafe(
+      `INSERT INTO roles (key,name,scope) SELECT $1,$1,'system'
+       WHERE NOT EXISTS (SELECT 1 FROM roles WHERE key=$1 AND tenant_id IS NULL)`, role,
+    );
     await db.$executeRawUnsafe(
       `INSERT INTO role_permissions(role_id,permission_id) SELECT r.id,p.id FROM roles r CROSS JOIN permissions p
        WHERE r.key=$1 AND r.tenant_id IS NULL AND p.key=$2 ON CONFLICT DO NOTHING`, ...REVOKED,
     );
-    const before = new Set(await pairs());
     await applyBody();
-    const after = new Set(await pairs());
-    const added = [...after].filter((pair) => !before.has(pair)).sort();
-    const removed = [...before].filter((pair) => !after.has(pair)).sort();
-    assert.deepEqual(added, GRANTS.map(([role, permission]) => `${role}|${permission}`).sort());
-    assert.deepEqual(removed, [`${REVOKED[0]}|${REVOKED[1]}`]);
+    assert.deepEqual(await pairs(), GRANTS.map(([role, permission]) => `${role}|${permission}`).sort());
+    assert.equal((await pairs()).includes(`${REVOKED[0]}|${REVOKED[1]}`), false);
   });
 
   test("T-D2: corpo e provisionamento são idempotentes e reaplicam a revogação deliberada", async () => {
