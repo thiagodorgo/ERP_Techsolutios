@@ -487,6 +487,12 @@
   "GET /api/v1/parties/:partyId/personal-data": {
     "classe": "NAO-ALCANCADA"
   },
+  "GET /api/v1/parties/registry": {
+    "classe": "NAO-ALCANCADA"
+  },
+  "GET /api/v1/parties/registry/preferences": {
+    "classe": "NAO-ALCANCADA"
+  },
   "GET /api/v1/patios/dashboard/summary": {
     "classe": "SEM-DADO-DE-OS"
   },

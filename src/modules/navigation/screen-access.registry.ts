@@ -1,7 +1,7 @@
 import { NAVIGATION_REGISTRY } from "./navigation.registry.js";
 import type { NavigationItem } from "./navigation.types.js";
 
-export const SCREEN_ACCESS_CATALOG_VERSION = "2026-12-01.m11-03";
+export const SCREEN_ACCESS_CATALOG_VERSION = "2026-12-03.m11-03";
 
 export type ScreenAccessEntry = {
   readonly id: string;

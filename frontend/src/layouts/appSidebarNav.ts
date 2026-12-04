@@ -10,6 +10,7 @@ import {
   CalendarCheck,
   Car,
   CheckCircle,
+  CircleUserRound,
   ClipboardList,
   Coins,
   ConciergeBell,
@@ -85,6 +86,7 @@ const DANOS: NavItem = { label: "Danos", path: "/fleet/damages", icon: AlertTria
 const EXTRATO_PROFISSIONAL: NavItem = { label: "Extrato do Profissional", path: "/fleet/statement", icon: BookUser };
 
 const CLIENTES: NavItem = { label: "Clientes", path: "/cadastros/clientes", icon: Contact };
+const PESSOAS: NavItem = { label: "Pessoas", path: "/cadastros/pessoas", icon: CircleUserRound };
 const FILIAIS: NavItem = { label: "Filiais", path: "/cadastros/filiais", icon: Building2 };
 const FORNECEDORES: NavItem = { label: "Fornecedores", path: "/cadastros/fornecedores", icon: Factory };
 const EQUIPES: NavItem = { label: "Equipes", path: "/cadastros/equipes", icon: UsersRound };
@@ -169,7 +171,7 @@ const G_FROTA_OPERACIONAL: NavGroup = {
 };
 const G_GESTAO_FULL: NavGroup = {
   label: "GESTÃO",
-  items: [CLIENTES, FILIAIS, FORNECEDORES, EQUIPES, PROFISSIONAIS, SERVICOS, TABELAS_VALORES, TARIFAS, TAGS, TIPOS_VEICULO, PONTOS_INTERESSE, CIDADES, ESTOQUE, REMUNERACOES, FINANCEIRO, COBRANCAS, PAGAMENTOS, CHEQUES, FECHAMENTO],
+  items: [PESSOAS, CLIENTES, FILIAIS, FORNECEDORES, EQUIPES, PROFISSIONAIS, SERVICOS, TABELAS_VALORES, TARIFAS, TAGS, TIPOS_VEICULO, PONTOS_INTERESSE, CIDADES, ESTOQUE, REMUNERACOES, FINANCEIRO, COBRANCAS, PAGAMENTOS, CHEQUES, FECHAMENTO],
 };
 const G_ADMIN_FULL: NavGroup = {
   label: "ADMINISTRAÇÃO",
@@ -202,7 +204,7 @@ export const NAV_BY_ROLE: Record<RoleKind, readonly NavGroup[]> = {
     G_VISAO_GERAL,
     G_OPERACAO_FULL,
     G_FROTA_OPERACIONAL,
-    { label: "GESTÃO", items: [CLIENTES, EQUIPES, SERVICOS, TABELAS_VALORES, TARIFAS, ESTOQUE] },
+    { label: "GESTÃO", items: [PESSOAS, CLIENTES, EQUIPES, SERVICOS, TABELAS_VALORES, TARIFAS, ESTOQUE] },
     G_PATIOS,
     G_TELEMETRIA,
     { label: "ADMINISTRAÇÃO", items: [NOTIFICACOES, CENTRAL_NOTIFICACOES] },
@@ -217,7 +219,7 @@ export const NAV_BY_ROLE: Record<RoleKind, readonly NavGroup[]> = {
     // levava ao 403. O backend é a autoridade; esta camada só molda o menu.
     { label: "OPERAÇÃO", items: [OS, ORCAMENTOS, APROVACOES, CHECKLISTS] },
     { label: "FROTA", items: [ABASTECIMENTO, MANUTENCAO, MULTAS, SEGUROS, DANOS, EXTRATO_PROFISSIONAL] },
-    { label: "GESTÃO", items: [CLIENTES, SERVICOS, ESTOQUE, REMUNERACOES, FINANCEIRO, COBRANCAS, PAGAMENTOS, CHEQUES, FECHAMENTO] },
+    { label: "GESTÃO", items: [PESSOAS, CLIENTES, SERVICOS, ESTOQUE, REMUNERACOES, FINANCEIRO, COBRANCAS, PAGAMENTOS, CHEQUES, FECHAMENTO] },
     { label: "ADMINISTRAÇÃO", items: [NOTIFICACOES, MODELOS_CHECKLIST, MINHA_ASSINATURA] },
   ],
   // B-SAN3-04a (item 38, P-026) — Estoque (inventory): menu PRÓPRIO. Antes o papel não tinha rótulo, caía em "gestor"
@@ -257,6 +259,7 @@ export const MVP_NAV_PATHS = new Set<string>([
   "/operations/checklists",
   "/approvals",
   "/cadastros/clientes",
+  "/cadastros/pessoas",
   "/cadastros/filiais",
   "/cadastros/fornecedores",
   "/cadastros/viaturas",
