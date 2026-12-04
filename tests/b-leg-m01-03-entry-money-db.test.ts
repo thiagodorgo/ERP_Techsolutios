@@ -81,6 +81,17 @@ if (!connectionString) {
           daily_service_catalog_id: serviceCatalog.id,
         },
       });
+      // B-LEG-M12-12 — mínimo da entrada manual (RN-PP-016) exigido pelo servidor: pátio sintético da organização.
+      const yard = await client.yard.create({
+        data: { tenant_id: tenant.id, name: `Pátio M01-03 ${suffix}`, address: "Rua Sintética, 1" },
+      });
+      const minimumEntry = {
+        vehicle_brand: "Fiat",
+        vehicle_model: "Uno",
+        vehicle_color: "Prata",
+        removal_document_number: "REM-2026-0001",
+        yard_id: yard.id,
+      };
       const actor = {
         tenantId: tenant.id,
         userId: user.id,
@@ -88,6 +99,7 @@ if (!connectionString) {
         permissions: ["impound:read", "impound:create", "charging:read", "charging:create"] as const,
       };
       const process = await impound.create(actor, {
+        ...minimumEntry,
         profile_id: profile.id,
         origin_authority: "Autoridade solicitante",
         vehicle_unidentified: true,
@@ -173,6 +185,7 @@ if (!connectionString) {
       assert.equal(replay.accrued, 0, "replay após a concorrência é idempotente");
 
       const fallbackProcess = await impound.create(actor, {
+        ...minimumEntry,
         profile_id: profile.id,
         origin_authority: "Autoridade solicitante",
         vehicle_unidentified: true,
@@ -215,6 +228,7 @@ if (!connectionString) {
           await tx.$executeRawUnsafe(`DELETE FROM process_charges WHERE tenant_id = '${tenantId}'::uuid`);
           await tx.$executeRawUnsafe(`DELETE FROM daily_accrual_runs WHERE tenant_id = '${tenantId}'::uuid`);
           await tx.$executeRawUnsafe(`DELETE FROM impound_processes WHERE tenant_id = '${tenantId}'::uuid`);
+          await tx.$executeRawUnsafe(`DELETE FROM yards WHERE tenant_id = '${tenantId}'::uuid`);
           await tx.$executeRawUnsafe(`DELETE FROM audit_logs WHERE tenant_id = '${tenantId}'::uuid`);
           await tx.$executeRawUnsafe(`DELETE FROM jurisdiction_profiles WHERE tenant_id = '${tenantId}'::uuid`);
           await tx.$executeRawUnsafe(`DELETE FROM service_catalog WHERE tenant_id = '${tenantId}'::uuid`);
