@@ -1,0 +1,280 @@
+import { Prisma, type PrismaClient } from "@prisma/client";
+
+import { withTenantRls } from "../../database/rls.js";
+import type {
+  CreateIssuerSettingInput,
+  CreateServiceClassificationInput,
+  CreateTaxRuleInput,
+  FiscalRepository,
+} from "./fiscal.repository.js";
+import type { FiscalConfiguration, FiscalServiceClassification, FiscalTaxRule, TenantFiscalSetting } from "./fiscal.types.js";
+import { FiscalError } from "./fiscal.types.js";
+
+type Tx = Prisma.TransactionClient;
+type ServiceRow = Prisma.FiscalServiceClassificationGetPayload<Record<string, never>>;
+type TaxRuleRow = Prisma.FiscalTaxRuleGetPayload<Record<string, never>>;
+type SettingRow = Prisma.TenantFiscalSettingGetPayload<Record<string, never>>;
+
+export class PrismaFiscalRepository implements FiscalRepository {
+  constructor(private readonly tx: Tx) {}
+
+  async list(tenantId: string): Promise<FiscalConfiguration> {
+    const [services, taxRules, issuerSettings] = await Promise.all([
+      this.tx.fiscalServiceClassification.findMany({ where: { tenant_id: tenantId }, orderBy: { created_at: "asc" } }),
+      this.tx.fiscalTaxRule.findMany({ where: { tenant_id: tenantId }, orderBy: { created_at: "asc" } }),
+      this.tx.tenantFiscalSetting.findMany({ where: { tenant_id: tenantId }, orderBy: { created_at: "asc" } }),
+    ]);
+    return {
+      serviceClassifications: services.map(mapService),
+      taxRules: taxRules.map(mapTaxRule),
+      issuerSettings: issuerSettings.map(mapSetting),
+    };
+  }
+
+  async listGroup(tenantId: string, groupId: string): Promise<Pick<FiscalConfiguration, "taxRules" | "issuerSettings">> {
+    const [taxRules, issuerSettings] = await Promise.all([
+      this.tx.fiscalTaxRule.findMany({
+        where: { tenant_id: tenantId, economic_group_id: groupId, scope_type: "GROUP" },
+        orderBy: { created_at: "asc" },
+      }),
+      this.tx.tenantFiscalSetting.findMany({
+        where: { tenant_id: tenantId, economic_group_id: groupId, scope_type: "GROUP" },
+        orderBy: { created_at: "asc" },
+      }),
+    ]);
+    return { taxRules: taxRules.map(mapTaxRule), issuerSettings: issuerSettings.map(mapSetting) };
+  }
+
+  async createServiceClassification(input: CreateServiceClassificationInput): Promise<FiscalServiceClassification> {
+    const row = await this.tx.fiscalServiceClassification.create({
+      data: {
+        tenant_id: input.tenantId,
+        branch_id: input.branchId,
+        service_code: input.serviceCode,
+        national_service_code: input.nationalServiceCode,
+        municipal_service_code: input.municipalServiceCode,
+        cnae_code: input.cnaeCode,
+        description: input.description,
+        is_withheld: input.isWithheld,
+        is_cte: input.isCte,
+        status: "DRAFT",
+        effective_from: toDate(input.effectiveFrom),
+        effective_to: toDate(input.effectiveTo),
+        created_by: input.createdBy,
+        updated_by: input.createdBy,
+      },
+    });
+    return mapService(row);
+  }
+
+  async createTaxRule(input: CreateTaxRuleInput): Promise<FiscalTaxRule> {
+    await this.assertPrevious("rule", input.tenantId, input.supersedesRuleId, input.scopeType, input.economicGroupId, input.yardId);
+    await this.assertGroupMembership(input.tenantId, input.economicGroupId);
+    try {
+      const row = await this.tx.fiscalTaxRule.create({
+        data: {
+          tenant_id: input.tenantId,
+          economic_group_id: input.economicGroupId,
+          yard_id: input.yardId,
+          supersedes_rule_id: input.supersedesRuleId,
+          scope_type: input.scopeType,
+          tax_level: input.taxLevel,
+          tax_code: input.taxCode,
+          rate_percent: new Prisma.Decimal(input.ratePercent),
+          regime: input.regime,
+          incidence_municipality_code: input.incidenceMunicipalityCode,
+          status: "DRAFT",
+          effective_from: toDate(input.effectiveFrom),
+          effective_to: toDate(input.effectiveTo),
+          source: input.source,
+          created_by: input.createdBy,
+        },
+      });
+      return mapTaxRule(row);
+    } catch (error) {
+      throw translateConstraint(error);
+    }
+  }
+
+  async createIssuerSetting(input: CreateIssuerSettingInput): Promise<TenantFiscalSetting> {
+    await this.assertPrevious("setting", input.tenantId, input.supersedesSettingId, input.scopeType, input.economicGroupId);
+    await this.assertGroupMembership(input.tenantId, input.economicGroupId);
+    const row = await this.tx.tenantFiscalSetting.create({
+      data: {
+        tenant_id: input.tenantId,
+        economic_group_id: input.economicGroupId,
+        supersedes_setting_id: input.supersedesSettingId,
+        scope_type: input.scopeType,
+        issuer_document: input.issuerDocument,
+        issuer_municipality_code: input.issuerMunicipalityCode,
+        credential_secret_ref: input.credentialSecretRef,
+        status: "DRAFT",
+        effective_from: toDate(input.effectiveFrom),
+        effective_to: toDate(input.effectiveTo),
+        created_by: input.createdBy,
+      },
+    });
+    return mapSetting(row);
+  }
+
+  private async assertPrevious(
+    kind: "rule" | "setting",
+    tenantId: string,
+    id: string | undefined,
+    scopeType: string,
+    groupId?: string,
+    yardId?: string,
+  ): Promise<void> {
+    if (!id) return;
+    const found = kind === "rule"
+      ? await this.tx.fiscalTaxRule.findFirst({
+          where: { tenant_id: tenantId, id },
+          select: { id: true, scope_type: true, economic_group_id: true, yard_id: true },
+        })
+      : await this.tx.tenantFiscalSetting.findFirst({
+          where: { tenant_id: tenantId, id },
+          select: { id: true, scope_type: true, economic_group_id: true },
+        });
+    if (!found) throw new FiscalError(404, "FISCAL_VERSION_NOT_FOUND", "not_found", "Previous fiscal version was not found.");
+    if (
+      found.scope_type !== scopeType ||
+      found.economic_group_id !== (groupId ?? null) ||
+      (kind === "rule" && "yard_id" in found && found.yard_id !== (yardId ?? null))
+    ) {
+      throw new FiscalError(409, "FISCAL_VERSION_SCOPE_MISMATCH", "version_scope_mismatch", "Previous fiscal version belongs to another scope.");
+    }
+  }
+
+  private async assertGroupMembership(tenantId: string, groupId?: string): Promise<void> {
+    if (!groupId) return;
+    const membership = await this.tx.economicGroupMember.findFirst({
+      where: { tenant_id: tenantId, group_id: groupId, valid_from: { lte: new Date() }, OR: [{ valid_to: null }, { valid_to: { gt: new Date() } }] },
+      select: { id: true },
+    });
+    if (!membership) throw new FiscalError(404, "FISCAL_GROUP_NOT_FOUND", "not_found", "Economic group was not found.");
+  }
+}
+
+export class RlsPrismaFiscalRepository implements FiscalRepository {
+  constructor(private readonly prisma: PrismaClient) {}
+
+  async list(tenantId: string): Promise<FiscalConfiguration> {
+    const local = await withTenantRls(this.prisma, tenantId, (tx) => new PrismaFiscalRepository(tx).list(tenantId));
+    const groupId = await this.activeGroupId(tenantId);
+    const localOnly: FiscalConfiguration = {
+      serviceClassifications: local.serviceClassifications,
+      taxRules: local.taxRules.filter((rule) => rule.scopeType !== "GROUP"),
+      issuerSettings: local.issuerSettings.filter((setting) => setting.scopeType !== "GROUP"),
+    };
+    if (!groupId) return localOnly;
+    const source = await this.prisma.economicGroupFiscalSource.findUnique({
+      where: { group_id: groupId },
+      select: { source_tenant_id: true, group: { select: { deleted_at: true } } },
+    });
+    if (!source) return localOnly;
+    if (source.group.deleted_at !== null) {
+      throw new FiscalError(409, "FISCAL_GROUP_SOURCE_INVALID", "invalid_group_source", "Fiscal group source is invalid.");
+    }
+    await this.assertActiveMembership(source.source_tenant_id, groupId);
+    const inherited = await withTenantRls(this.prisma, source.source_tenant_id, (tx) =>
+      new PrismaFiscalRepository(tx).listGroup(source.source_tenant_id, groupId));
+    return {
+      serviceClassifications: localOnly.serviceClassifications,
+      taxRules: uniqueById([...localOnly.taxRules, ...inherited.taxRules]),
+      issuerSettings: uniqueById([...localOnly.issuerSettings, ...inherited.issuerSettings]),
+    };
+  }
+
+  createServiceClassification(input: CreateServiceClassificationInput) { return withTenantRls(this.prisma, input.tenantId, (tx) => new PrismaFiscalRepository(tx).createServiceClassification(input)); }
+
+  async createTaxRule(input: CreateTaxRuleInput): Promise<FiscalTaxRule> {
+    const tenantId = input.scopeType === "GROUP"
+      ? await this.resolveOrCreateGroupSource(input.tenantId, input.economicGroupId!, input.createdBy)
+      : input.tenantId;
+    return withTenantRls(this.prisma, tenantId, (tx) => new PrismaFiscalRepository(tx).createTaxRule({ ...input, tenantId }));
+  }
+
+  async createIssuerSetting(input: CreateIssuerSettingInput): Promise<TenantFiscalSetting> {
+    const tenantId = input.scopeType === "GROUP"
+      ? await this.resolveOrCreateGroupSource(input.tenantId, input.economicGroupId!, input.createdBy)
+      : input.tenantId;
+    return withTenantRls(this.prisma, tenantId, (tx) => new PrismaFiscalRepository(tx).createIssuerSetting({ ...input, tenantId }));
+  }
+
+  private async activeGroupId(tenantId: string): Promise<string | undefined> {
+    const now = new Date();
+    const memberships = await withTenantRls(this.prisma, tenantId, (tx) => tx.economicGroupMember.findMany({
+      where: { tenant_id: tenantId, valid_from: { lte: now }, OR: [{ valid_to: null }, { valid_to: { gt: now } }] },
+      select: { group_id: true },
+      take: 2,
+    }));
+    if (memberships.length > 1) {
+      throw new FiscalError(409, "FISCAL_GROUP_AMBIGUOUS", "ambiguous_group_membership", "Economic group membership is ambiguous.");
+    }
+    return memberships[0]?.group_id;
+  }
+
+  private async assertActiveMembership(tenantId: string, groupId: string): Promise<void> {
+    const active = await this.activeGroupId(tenantId);
+    if (active !== groupId) {
+      throw new FiscalError(409, "FISCAL_GROUP_SOURCE_INVALID", "invalid_group_source", "Fiscal group source is invalid.");
+    }
+  }
+
+  private async resolveOrCreateGroupSource(tenantId: string, groupId: string, createdBy: string): Promise<string> {
+    const active = await this.activeGroupId(tenantId);
+    const group = await this.prisma.economicGroup.findFirst({ where: { id: groupId, deleted_at: null }, select: { id: true } });
+    if (active !== groupId || !group) {
+      throw new FiscalError(404, "FISCAL_GROUP_NOT_FOUND", "not_found", "Economic group was not found.");
+    }
+    const source = await this.prisma.economicGroupFiscalSource.upsert({
+      where: { group_id: groupId },
+      update: {},
+      create: { group_id: groupId, source_tenant_id: tenantId, created_by: createdBy },
+      select: { source_tenant_id: true },
+    });
+    await this.assertActiveMembership(source.source_tenant_id, groupId);
+    return source.source_tenant_id;
+  }
+}
+
+export async function createPrismaFiscalRepository(): Promise<RlsPrismaFiscalRepository> {
+  const { prisma } = await import("../../database/prisma.js");
+  return new RlsPrismaFiscalRepository(prisma);
+}
+
+function mapService(row: ServiceRow): FiscalServiceClassification {
+  return { id: row.id, tenantId: row.tenant_id, branchId: row.branch_id ?? undefined, serviceCode: row.service_code, nationalServiceCode: row.national_service_code ?? undefined, municipalServiceCode: row.municipal_service_code ?? undefined, cnaeCode: row.cnae_code ?? undefined, description: row.description, isWithheld: row.is_withheld, isCte: row.is_cte, status: fiscalStatus(row.status), effectiveFrom: dateText(row.effective_from), effectiveTo: dateText(row.effective_to), createdBy: row.created_by, createdAt: row.created_at };
+}
+function mapTaxRule(row: TaxRuleRow): FiscalTaxRule {
+  return { id: row.id, tenantId: row.tenant_id, economicGroupId: row.economic_group_id ?? undefined, yardId: row.yard_id ?? undefined, supersedesRuleId: row.supersedes_rule_id ?? undefined, scopeType: taxScope(row.scope_type), taxLevel: taxLevel(row.tax_level), taxCode: row.tax_code, ratePercent: row.rate_percent.toString(), regime: row.regime, incidenceMunicipalityCode: row.incidence_municipality_code ?? undefined, status: fiscalStatus(row.status), effectiveFrom: dateText(row.effective_from), effectiveTo: dateText(row.effective_to), source: row.source ?? undefined, approvedBy: row.approved_by ?? undefined, approvedAt: row.approved_at ?? undefined, createdBy: row.created_by, createdAt: row.created_at };
+}
+function mapSetting(row: SettingRow): TenantFiscalSetting {
+  return { id: row.id, tenantId: row.tenant_id, economicGroupId: row.economic_group_id ?? undefined, supersedesSettingId: row.supersedes_setting_id ?? undefined, scopeType: issuerScope(row.scope_type), issuerDocument: row.issuer_document, issuerMunicipalityCode: row.issuer_municipality_code, credentialSecretRef: row.credential_secret_ref, status: fiscalStatus(row.status), effectiveFrom: dateText(row.effective_from), effectiveTo: dateText(row.effective_to), createdBy: row.created_by, createdAt: row.created_at };
+}
+function toDate(value?: string): Date | undefined { return value ? new Date(`${value}T00:00:00.000Z`) : undefined; }
+function dateText(value?: Date | null): string | undefined { return value ? value.toISOString().slice(0, 10) : undefined; }
+function fiscalStatus(value: string): FiscalServiceClassification["status"] {
+  if (value === "DRAFT" || value === "ACTIVE" || value === "RETIRED") return value;
+  throw new FiscalError(500, "INVALID_FISCAL_STATE", "invalid_status", "Stored fiscal status is invalid.");
+}
+function taxScope(value: string): FiscalTaxRule["scopeType"] {
+  if (value === "GROUP" || value === "YARD") return value;
+  throw new FiscalError(500, "INVALID_FISCAL_STATE", "invalid_scope", "Stored fiscal scope is invalid.");
+}
+function taxLevel(value: string): FiscalTaxRule["taxLevel"] {
+  if (value === "MUNICIPAL" || value === "STATE" || value === "FEDERAL") return value;
+  throw new FiscalError(500, "INVALID_FISCAL_STATE", "invalid_level", "Stored fiscal level is invalid.");
+}
+function issuerScope(value: string): TenantFiscalSetting["scopeType"] {
+  if (value === "GROUP" || value === "TENANT") return value;
+  throw new FiscalError(500, "INVALID_FISCAL_STATE", "invalid_scope", "Stored issuer scope is invalid.");
+}
+function translateConstraint(error: unknown): unknown {
+  if (typeof error === "object" && error !== null && "code" in error && (error as { code?: unknown }).code === "P2003") return new FiscalError(404, "FISCAL_SCOPE_NOT_FOUND", "not_found", "Fiscal scope was not found.");
+  return error;
+}
+
+function uniqueById<T extends { readonly id: string }>(items: readonly T[]): T[] {
+  return [...new Map(items.map((item) => [item.id, item])).values()];
+}

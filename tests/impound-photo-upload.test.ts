@@ -168,12 +168,27 @@ test("etapa/posição: combinação inválida é recusada e foto de DOCUMENTS n�
   assert.deepEqual(stateAfterEntry?.storedSets, ["FRONT"]);
 });
 
+test("DOCUMENTS continua aceitando PDF", async () => {
+  const { service, currentActor, process } = await setup();
+  const photo = await service.addInspectionPhoto(currentActor, process.id, {
+    stage: "DOCUMENTS",
+    position: "PHOTO_01",
+    file: uploadFile(PDF_BYTES, "documento.pdf", "application/pdf"),
+  });
+
+  assert.equal(photo.stage, "DOCUMENTS");
+  assert.equal(photo.position, "PHOTO_01");
+  const download = await service.getInspectionPhotoDownload(currentActor, process.id, photo.id);
+  const bytes = Buffer.isBuffer(download.body) ? download.body : await streamToBuffer(download.body);
+  assert.deepEqual(bytes, PDF_BYTES);
+});
+
 test("download autenticado respeita organização e devolve os mesmos bytes", async () => {
   const { service, currentActor, process } = await setup();
   const photo = await service.addInspectionPhoto(currentActor, process.id, {
-    stage: "REPAIRS",
-    position: "PHOTO_01",
-    file: uploadFile(JPEG_BYTES, "reparo.jpg", "image/jpeg"),
+    stage: "ENTRY",
+    position: "FRONT",
+    file: uploadFile(JPEG_BYTES, "entrada.jpg", "image/jpeg"),
   });
   const ownDownload = await service.getInspectionPhotoDownload(currentActor, process.id, photo.id);
   const downloaded = Buffer.isBuffer(ownDownload.body) ? ownDownload.body : await streamToBuffer(ownDownload.body);
