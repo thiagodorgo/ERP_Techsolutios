@@ -208,6 +208,36 @@ class AuthNotifier extends AsyncNotifier<AuthState> {
     }
   }
 
+  Future<void> verifySecondFactor(String code) async {
+    final current = state.asData?.value;
+    final challenge = current?.secondFactorChallenge;
+    if (challenge == null || challenge.purpose != SecondFactorPurpose.verify) {
+      return;
+    }
+    final repository = ref.read(authRepositoryProvider);
+    try {
+      final session = await repository.verifySecondFactor(
+        challengeToken: challenge.token,
+        code: code,
+      );
+      state = AsyncValue.data(
+        AuthState(status: AuthStatus.authenticated, session: session),
+      );
+    } on ApiError catch (error) {
+      state = AsyncValue.data(
+        AuthState.awaitingSecondFactor(
+          challenge,
+        ).copyWith(safeError: error.safeMessage),
+      );
+    }
+  }
+
+  void dismissSecondFactor() {
+    state = const AsyncValue.data(
+      AuthState(status: AuthStatus.unauthenticated),
+    );
+  }
+
   /// B-USERS-ACESSO-SEG (T2): troca a senha provisória. Sucesso → sessão local
   /// apagada e volta ao login com o aviso. Sessão vencida → volta ao login com
   /// o texto de sessão expirada. Os demais erros sobem para a tela, que fica.

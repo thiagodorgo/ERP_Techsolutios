@@ -1591,7 +1591,19 @@
   "classe": "SEM-ALCANCE-CAMPO",
   "n": 1
  },
+ "ROTA POST /api/v1/auth/mfa/challenge/confirm": {
+  "classe": "SEM-ALCANCE-CAMPO",
+  "n": 1
+ },
+ "ROTA POST /api/v1/auth/mfa/challenge/enroll": {
+  "classe": "SEM-ALCANCE-CAMPO",
+  "n": 1
+ },
  "ROTA POST /api/v1/auth/mfa/enroll": {
+  "classe": "SEM-ALCANCE-CAMPO",
+  "n": 1
+ },
+ "ROTA POST /api/v1/auth/mfa/verify": {
   "classe": "SEM-ALCANCE-CAMPO",
   "n": 1
  },

@@ -7,6 +7,8 @@ import '../core/permissions/mobile_gates.dart';
 import '../core/diagnostics/diagnostics_screen.dart';
 import '../features/auth/change_password_screen.dart';
 import '../features/auth/login_screen.dart';
+import '../features/auth/auth_models.dart';
+import '../features/auth/second_factor_screen.dart';
 import '../features/auth/splash_screen.dart';
 import '../features/expenses/ui/expense_item_receipts_screen.dart';
 import '../features/expenses/ui/expense_report_detail_screen.dart';
@@ -54,6 +56,12 @@ final appRouterProvider = Provider<GoRouter>((ref) {
 
       final loc = state.matchedLocation;
 
+      final isSecondFactor = loc == '/second-factor';
+      if (authState.status == AuthStatus.secondFactorRequired) {
+        return isSecondFactor ? null : '/second-factor';
+      }
+      if (isSecondFactor) return '/login';
+
       // B-USERS-ACESSO-SEG (T2) — regra da troca de senha, antes das outras:
       // a sessão restrita (senha provisória) só abre a troca, e toda outra rota
       // volta para ela; a troca só abre na sessão restrita (sessão inteira vai
@@ -88,6 +96,24 @@ final appRouterProvider = Provider<GoRouter>((ref) {
         builder: (context, state) => const SplashScreen(),
       ),
       GoRoute(path: '/login', builder: (context, state) => const LoginScreen()),
+      GoRoute(
+        path: '/second-factor',
+        builder: (context, state) {
+          final challenge = ref
+              .read(authStateProvider)
+              .asData
+              ?.value
+              .secondFactorChallenge;
+          if (challenge == null) return const LoginScreen();
+          return SecondFactorScreen(
+            challenge: challenge,
+            onSubmit: (code) =>
+                ref.read(authStateProvider.notifier).verifySecondFactor(code),
+            onBack: () =>
+                ref.read(authStateProvider.notifier).dismissSecondFactor(),
+          );
+        },
+      ),
       GoRoute(
         path: '/change-password',
         builder: (context, state) => const ChangePasswordScreen(),

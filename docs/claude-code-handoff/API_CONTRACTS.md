@@ -15,8 +15,12 @@ header `Authorization: Bearer` + `X-Tenant-Id` · `Idempotency-Key` em POST.
 | POST | `/auth/refresh` | renova access token | interceptor |
 | POST | `/auth/logout` | encerra sessão | perfil |
 | POST | `/auth/active-tenant` | fixa organização ativa | Seleção de Organização |
+| POST | `/auth/mfa/verify` | confirma TOTP/recuperação do passe efêmero e só então emite sessão | Login web/mobile |
+| POST | `/auth/mfa/challenge/enroll` · `/auth/mfa/challenge/confirm` | cadastro obrigatório após a senha; sessão e 10 recuperações só na confirmação | Login web |
 | GET | `/me` · `/me/tenants` | usuário + organizações | perfil, seleção |
 | GET | `/mobile/bootstrap` | usuário+orgs+papel+módulos+flags | Splash/Home mobile |
+
+`/auth/login` e `/auth/active-tenant` podem responder `401 MFA_REQUIRED` ou `401 MFA_ENROLLMENT_REQUIRED` com passe de uso único que vence em 5 min, sem access/refresh token. Cinco códigos errados bloqueiam por 15 min. O app confirma cadastro ativo; cadastro obrigatório é concluído pelo portal web.
 
 ## work-orders (OS)
 | Método | Rota | Uso |

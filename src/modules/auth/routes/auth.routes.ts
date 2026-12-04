@@ -39,7 +39,12 @@ import { requirePermission } from "../../core-saas/middleware/rbac.middleware.js
 import { tenantContextMiddleware } from "../../core-saas/middleware/tenant-context.middleware.js";
 import { readRouteParam } from "../../core-saas/routes/http.js";
 import { resolveAccessTokenScope } from "../services/access-token-scope.js";
-import { AccountSecurityError, type AccountSecurityService } from "../services/account-security.service.js";
+import {
+  AccountSecurityError,
+  type AccountSecurityService,
+  type SecurityLoginPair,
+} from "../services/account-security.service.js";
+import type { SecondFactorMethod } from "../services/second-factor-policy.js";
 
 // Permissões efetivas dos papéis do usuário — a MESMA resolução que o backend usa
 // no RBAC (tenant-context). Vai no corpo do login para o frontend derivar os guards
@@ -154,6 +159,89 @@ export function createAuthRouter(options: AuthRouterOptions = {}): Router {
     refillTokens: 5,
     refillIntervalMs: 60 * 60 * 1000,
   });
+
+  const consumeSecondFactorIpBucket = (request: Request, response: Response): boolean => {
+    const clientIp = resolveLoginClientIp(request);
+    const key = loginIpBucketKey(env.JWT_SECRET, clientIp);
+    const now = loginIpClock();
+    if (!loginIpBucket.wouldAllow(key, now)) {
+      response.status(429).json({ error: { code: "RATE_LIMITED", message: "Too many attempts. Try again later." } });
+      return false;
+    }
+    loginIpBucket.consume(key, now);
+    return true;
+  };
+
+  const sendCompletedSecondFactorLogin = async (input: {
+    pair: SecurityLoginPair;
+    method: SecondFactorMethod;
+    request: Request;
+    response: Response;
+    recoveryCodesRemaining?: number;
+    recoveryCodes?: readonly string[];
+  }): Promise<void> => {
+    const roleKeys = input.pair.roles.map((role) => role.key);
+    const tokenScope = resolveAccessTokenScope(input.pair.mustChangePassword, roleKeys);
+    let identityId: string | null = null;
+    if (resolveCoreSaasService) {
+      try {
+        identityId = await (await resolveCoreSaasService()).resolveIdentityForUser({
+          tenantId: input.pair.tenant.id,
+          userId: input.pair.user.id,
+        });
+      } catch {
+        identityId = null;
+      }
+    }
+    const loginSession = await (await resolveSessionService()).createSession({
+      tenant_id: input.pair.tenant.id,
+      user_id: input.pair.user.id,
+      user_agent: readHeader(input.request.headers["user-agent"]),
+      ip_address: input.request.ip,
+      second_factor_method: input.method,
+    });
+    const accessToken = await issueAccessToken({
+      user_id: input.pair.user.id,
+      tenant_id: input.pair.tenant.id,
+      email: input.pair.user.email,
+      roles: tokenScope.roles,
+      ...(tokenScope.scope ? { scope: tokenScope.scope } : {}),
+      ...(identityId ? { identity_id: identityId } : {}),
+      session_id: loginSession.sessionId,
+    });
+    const accessTokenExpiresIn = resolveTokenExpiration();
+    input.response.status(200).json({
+      data: {
+        authenticated: true,
+        access_token: accessToken,
+        accessToken,
+        token_type: "Bearer",
+        tokenType: "Bearer",
+        expires_in: accessTokenExpiresIn,
+        expiresIn: accessTokenExpiresIn,
+        refresh_token: loginSession.refreshToken,
+        refreshToken: loginSession.refreshToken,
+        refresh_expires_at: loginSession.refreshTokenExpiresAt.toISOString(),
+        refreshExpiresAt: loginSession.refreshTokenExpiresAt.toISOString(),
+        refresh_expires_in: loginSession.refreshTokenExpiresIn,
+        refreshExpiresIn: loginSession.refreshTokenExpiresIn,
+        session_id: loginSession.sessionId,
+        sessionId: loginSession.sessionId,
+        user: input.pair.user,
+        tenant: input.pair.tenant,
+        must_change_password: tokenScope.restricted,
+        roles: tokenScope.restricted ? [] : input.pair.roles,
+        permissions: tokenScope.restricted ? [] : resolveLoginPermissions(tokenScope.roles),
+        second_factor: {
+          method: input.method,
+          ...(input.recoveryCodesRemaining !== undefined
+            ? { recovery_codes_remaining: input.recoveryCodesRemaining }
+            : {}),
+        },
+        ...(input.recoveryCodes ? { recovery_codes: input.recoveryCodes } : {}),
+      },
+    });
+  };
 
   router.post("/login", async (request, response) => {
     try {
@@ -317,6 +405,36 @@ export function createAuthRouter(options: AuthRouterOptions = {}): Router {
       }
 
       const roleKeys = loginResult.roles.map((role) => role.key);
+      if (env.CORE_SAAS_PERSISTENCE === "prisma" || options.getAccountSecurityService) {
+        try {
+          const security = await resolveAccountSecurityService();
+          const requirement = await security.resolveLoginSecondFactor({
+            tenantId: loginResult.user.tenant_id,
+            userId: loginResult.user.id,
+            roleKeys,
+            rolePermissions: resolveLoginPermissions(roleKeys),
+          });
+          if (requirement !== "none") {
+            const challenge = await security.issueLoginChallenge({
+              tenantId: loginResult.user.tenant_id,
+              userId: loginResult.user.id,
+              purpose: requirement,
+              origin: "login",
+              ipAddress: request.ip,
+              userAgent: readHeader(request.headers["user-agent"]),
+            });
+            sendSecondFactorRequirement(response, requirement, challenge);
+            return;
+          }
+        } catch (error) {
+          if (error instanceof AccountSecurityError) {
+            sendAccountSecurityError(response, error);
+            return;
+          }
+          response.status(503).json({ error: { code: "SERVICE_UNAVAILABLE", reason: "second_factor_check_unavailable", message: "Unable to confirm the second factor now." } });
+          return;
+        }
+      }
       const tokenScope = resolveAccessTokenScope(loginResult.mustChangePassword, roleKeys);
       // B-USERS-SEG-DESATIVADO (P-SESSAO-VIVA) — a sessão nasce ANTES do token, para o token carregá-la (`sid`).
       // Se a assinatura falhar depois, sobra uma sessão sem token entregue, que vence sozinha (R4 do plano).
@@ -396,6 +514,7 @@ export function createAuthRouter(options: AuthRouterOptions = {}): Router {
         response.status(401).json({
           error: {
             code: "INVALID_REFRESH_TOKEN",
+            ...(refreshResult.reason === "second_factor_required" ? { reason: "second_factor_required" } : {}),
             message: "Invalid or expired refresh token.",
           },
         });
@@ -471,6 +590,37 @@ export function createAuthRouter(options: AuthRouterOptions = {}): Router {
           error: { code: "FORBIDDEN", message: "User does not belong to the requested tenant." },
         });
         return;
+      }
+
+      if (env.CORE_SAAS_PERSISTENCE === "prisma" || options.getAccountSecurityService) {
+        try {
+          const security = await resolveAccountSecurityService();
+          const requirement = await security.resolveLoginSecondFactor({
+            tenantId: match.tenant.id,
+            userId: match.user.id,
+            roleKeys: match.user.roles,
+            rolePermissions: resolveLoginPermissions(match.user.roles),
+          });
+          if (requirement !== "none") {
+            const challenge = await security.issueLoginChallenge({
+              tenantId: match.tenant.id,
+              userId: match.user.id,
+              purpose: requirement,
+              origin: "tenant_switch",
+              ipAddress: request.ip,
+              userAgent: readHeader(request.headers["user-agent"]),
+            });
+            sendSecondFactorRequirement(response, requirement, challenge);
+            return;
+          }
+        } catch (error) {
+          if (error instanceof AccountSecurityError) {
+            sendAccountSecurityError(response, error);
+            return;
+          }
+          response.status(503).json({ error: { code: "SERVICE_UNAVAILABLE", reason: "second_factor_check_unavailable", message: "Unable to confirm the second factor now." } });
+          return;
+        }
       }
 
       let identityId: string | null = null;
@@ -615,6 +765,75 @@ export function createAuthRouter(options: AuthRouterOptions = {}): Router {
     }
   });
 
+  router.post("/mfa/verify", async (request, response) => {
+    response.setHeader("Cache-Control", "no-store");
+    if (!consumeSecondFactorIpBucket(request, response)) return;
+    const body = isRecord(request.body) ? request.body : {};
+    const challengeToken = readString(body.challengeToken ?? body.challenge_token);
+    const code = readString(body.code);
+    if (!challengeToken || (!/^\d{6}$/.test(code) && !/^[A-Fa-f0-9-]{20,24}$/.test(code))) {
+      response.status(400).json({ error: { code: "BAD_REQUEST", reason: "invalid_request", message: "Challenge and code are required." } });
+      return;
+    }
+    try {
+      const security = await resolveAccountSecurityService();
+      const result = await security.verifyLoginChallenge(challengeToken, code);
+      const pair = await security.readLoginPairForChallenge(result.challenge);
+      await sendCompletedSecondFactorLogin({
+        pair,
+        method: result.method,
+        request,
+        response,
+        recoveryCodesRemaining: result.recoveryCodesRemaining,
+      });
+    } catch (error) {
+      sendAccountSecurityError(response, error);
+    }
+  });
+
+  router.post("/mfa/challenge/enroll", async (request, response) => {
+    response.setHeader("Cache-Control", "no-store");
+    if (!consumeSecondFactorIpBucket(request, response)) return;
+    const body = isRecord(request.body) ? request.body : {};
+    const challengeToken = readString(body.challengeToken ?? body.challenge_token);
+    if (!challengeToken) {
+      response.status(400).json({ error: { code: "BAD_REQUEST", reason: "invalid_request", message: "Challenge is required." } });
+      return;
+    }
+    try {
+      const result = await (await resolveAccountSecurityService()).startChallengeEnrollment(challengeToken);
+      response.status(201).json({ data: { secret: result.secret, otpauth_uri: result.otpauthUri } });
+    } catch (error) {
+      sendAccountSecurityError(response, error);
+    }
+  });
+
+  router.post("/mfa/challenge/confirm", async (request, response) => {
+    response.setHeader("Cache-Control", "no-store");
+    if (!consumeSecondFactorIpBucket(request, response)) return;
+    const body = isRecord(request.body) ? request.body : {};
+    const challengeToken = readString(body.challengeToken ?? body.challenge_token);
+    const code = readString(body.code);
+    if (!challengeToken || !/^\d{6}$/.test(code)) {
+      response.status(400).json({ error: { code: "BAD_REQUEST", reason: "invalid_request", message: "Challenge and code are required." } });
+      return;
+    }
+    try {
+      const security = await resolveAccountSecurityService();
+      const result = await security.confirmChallengeEnrollment(challengeToken, code);
+      const pair = await security.readLoginPairForChallenge(result.challenge);
+      await sendCompletedSecondFactorLogin({
+        pair,
+        method: "enrollment",
+        request,
+        response,
+        recoveryCodes: result.recoveryCodes,
+      });
+    } catch (error) {
+      sendAccountSecurityError(response, error);
+    }
+  });
+
   router.post("/mfa/enroll", attachAuthenticatedActor(), async (request, response) => {
     response.setHeader("Cache-Control", "no-store");
     const actor = getAuthenticatedActor(request);
@@ -648,6 +867,9 @@ export function createAuthRouter(options: AuthRouterOptions = {}): Router {
         userId: actor.userId,
         code: readString(body.code),
       });
+      if (actor.sessionId) {
+        await (await resolveSessionService()).markSecondFactor(actor.tenantId, actor.sessionId, "enrollment");
+      }
       response.status(200).json({ data: { enabled: true, recovery_codes: result.recoveryCodes } });
     } catch (error) {
       sendAccountSecurityError(response, error);
@@ -834,13 +1056,43 @@ function readString(value: unknown): string {
   return typeof value === "string" ? value : "";
 }
 
+function sendSecondFactorRequirement(
+  response: Response,
+  requirement: "verify" | "enroll",
+  challenge: { readonly challengeToken: string; readonly expiresIn: number },
+): void {
+  response.setHeader("Cache-Control", "no-store");
+  response.status(401).json({
+    error: {
+      code: requirement === "verify" ? "MFA_REQUIRED" : "MFA_ENROLLMENT_REQUIRED",
+      reason: requirement === "verify" ? "second_factor_required" : "mfa_enrollment_required",
+      message: requirement === "verify" ? "Second factor required." : "Second factor enrollment required.",
+      challenge_token: challenge.challengeToken,
+      challenge_expires_in: challenge.expiresIn,
+      ...(requirement === "verify" ? { methods: ["totp", "recovery_code"] } : {}),
+    },
+  });
+}
+
 function sendAccountSecurityError(response: Response, error: unknown): void {
   const failure = error instanceof AccountSecurityError
     ? error
     : new AccountSecurityError("invalid_or_expired_token", 400);
   response.status(failure.statusCode).json({
     error: {
-      code: failure.statusCode === 503 ? "SERVICE_UNAVAILABLE" : failure.statusCode === 409 ? "CONFLICT" : "BAD_REQUEST",
+      code: failure.reason === "invalid_or_expired_challenge"
+        ? "invalid_or_expired_challenge"
+        : failure.reason === "invalid_mfa_code"
+          ? "invalid_mfa_code"
+          : failure.statusCode === 503
+        ? "SERVICE_UNAVAILABLE"
+        : failure.statusCode === 423
+          ? "ACCOUNT_LOCKED"
+          : failure.statusCode === 409
+            ? "CONFLICT"
+            : failure.statusCode === 401
+              ? "UNAUTHORIZED"
+              : "BAD_REQUEST",
       reason: failure.reason,
       message: failure.reason === "delivery_unavailable"
         ? "Invitation delivery is not configured."

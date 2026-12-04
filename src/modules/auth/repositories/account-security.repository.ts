@@ -181,6 +181,8 @@ export class PrismaAccountSecurityRepository implements AccountSecurityRepositor
         encrypted: value.encrypted_secret,
         iv: value.secret_iv,
         authTag: value.secret_auth_tag,
+        failedAttempts: value.failed_attempts,
+        lockedUntil: value.locked_until,
       };
     });
   }
@@ -240,6 +242,152 @@ export class PrismaAccountSecurityRepository implements AccountSecurityRepositor
         data: { used_at: new Date() },
       });
       return result.count === 1;
+    });
+  }
+
+  listIndividualPermissionKeys(tenantId: string, userId: string): Promise<readonly string[]> {
+    return withTenantRls(this.client, tenantId, async (tx) => {
+      const now = new Date();
+      const grants = await tx.userPermissionGrant.findMany({
+        where: {
+          tenant_id: tenantId,
+          user_id: userId,
+          revoked_at: null,
+          starts_at: { lte: now },
+          OR: [{ expires_at: null }, { expires_at: { gt: now } }],
+        },
+        select: { effect: true, permission: { select: { key: true } } },
+      });
+      const denied = new Set(grants.filter((grant) => grant.effect === "deny").map((grant) => grant.permission.key));
+      return grants
+        .filter((grant) => grant.effect === "allow" && !denied.has(grant.permission.key))
+        .map((grant) => grant.permission.key);
+    });
+  }
+
+  replaceLoginChallenge(input: Parameters<NonNullable<AccountSecurityRepository["replaceLoginChallenge"]>>[0]): Promise<void> {
+    return withTenantRls(this.client, input.tenantId, async (tx) => {
+      await lockUserSecurityFlow(tx, input.tenantId, input.userId, "mfa-login");
+      await tx.mfaLoginChallenge.updateMany({
+        where: { tenant_id: input.tenantId, user_id: input.userId, consumed_at: null, revoked_at: null },
+        data: { revoked_at: new Date() },
+      });
+      const created = await tx.mfaLoginChallenge.create({
+        data: {
+          tenant_id: input.tenantId,
+          user_id: input.userId,
+          token_hash: input.tokenHash,
+          purpose: input.purpose,
+          origin: input.origin,
+          expires_at: input.expiresAt,
+          ip_address: input.ipAddress,
+          user_agent: input.userAgent,
+        },
+        select: { id: true },
+      });
+      await new AuditLogRepository(tx).create({
+        tenant_id: input.tenantId,
+        actor_user_id: input.userId,
+        action: "auth.login.second_factor_required",
+        entity: "mfa_login_challenge",
+        entity_id: created.id,
+        metadata: { purpose: input.purpose, origin: input.origin },
+      });
+    });
+  }
+
+  findLoginChallenge(tenantId: string, tokenHash: string) {
+    return withTenantRls(this.client, tenantId, async (tx) => {
+      const value = await tx.mfaLoginChallenge.findFirst({
+        where: {
+          tenant_id: tenantId,
+          token_hash: tokenHash,
+          consumed_at: null,
+          revoked_at: null,
+          expires_at: { gt: new Date() },
+        },
+      });
+      if (!value || (value.purpose !== "verify" && value.purpose !== "enroll")
+        || (value.origin !== "login" && value.origin !== "tenant_switch")) return null;
+      return {
+        id: value.id,
+        tenantId: value.tenant_id,
+        userId: value.user_id,
+        purpose: value.purpose as "verify" | "enroll",
+        origin: value.origin as "login" | "tenant_switch",
+        expiresAt: value.expires_at,
+      };
+    });
+  }
+
+  consumeLoginChallenge(tenantId: string, challengeId: string): Promise<boolean> {
+    return withTenantRls(this.client, tenantId, async (tx) => {
+      const result = await tx.mfaLoginChallenge.updateMany({
+        where: {
+          tenant_id: tenantId,
+          id: challengeId,
+          consumed_at: null,
+          revoked_at: null,
+          expires_at: { gt: new Date() },
+        },
+        data: { consumed_at: new Date() },
+      });
+      return result.count === 1;
+    });
+  }
+
+  registerMfaFailure(tenantId: string, userId: string, now: Date) {
+    return withTenantRls(this.client, tenantId, async (tx) => {
+      const rows = await tx.$queryRaw<Array<{ failed_attempts: number; locked_until: Date | null }>>`
+        UPDATE mfa_enrollments
+        SET failed_attempts = failed_attempts + 1,
+            locked_until = CASE
+              WHEN failed_attempts + 1 >= 5 THEN ${now} + INTERVAL '15 minutes'
+              ELSE locked_until
+            END,
+            updated_at = ${now}
+        WHERE tenant_id = ${tenantId}::uuid AND user_id = ${userId}::uuid AND status = 'active'
+        RETURNING failed_attempts, locked_until
+      `;
+      const row = rows[0];
+      return row
+        ? { failedAttempts: row.failed_attempts, lockedUntil: row.locked_until }
+        : { failedAttempts: 0, lockedUntil: null };
+    });
+  }
+
+  clearMfaFailures(tenantId: string, userId: string): Promise<void> {
+    return withTenantRls(this.client, tenantId, async (tx) => {
+      await tx.mfaEnrollment.updateMany({
+        where: { tenant_id: tenantId, user_id: userId },
+        data: { failed_attempts: 0, locked_until: null },
+      });
+    });
+  }
+
+  countRemainingRecoveryCodes(tenantId: string, userId: string): Promise<number> {
+    return withTenantRls(this.client, tenantId, (tx) => tx.mfaRecoveryCode.count({
+      where: { tenant_id: tenantId, user_id: userId, used_at: null },
+    }));
+  }
+
+  readLoginPair(tenantId: string, userId: string) {
+    return withTenantRls(this.client, tenantId, async (tx) => {
+      const user = await tx.user.findFirst({
+        where: { id: userId, tenant_id: tenantId, status: "active", tenant: { status: "active" } },
+        include: {
+          tenant: { select: { id: true, name: true } },
+          role_assignments: { include: { role: { select: { id: true, key: true, name: true } } } },
+          local_auth_credentials: { select: { must_change_password: true }, take: 1 },
+        },
+      });
+      if (!user) return null;
+      return {
+        user: { id: user.id, tenant_id: user.tenant_id, email: user.email, name: user.name, status: user.status },
+        tenant: user.tenant,
+        roles: user.role_assignments.map((assignment) => assignment.role),
+        mustChangePassword: user.local_auth_credentials[0]?.must_change_password ?? false,
+      };
     });
   }
 }

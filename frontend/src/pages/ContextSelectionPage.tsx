@@ -3,6 +3,8 @@ import { Navigate, useNavigate } from "react-router-dom";
 
 import { PATIOSUL_LOGO_ALT, PATIOSUL_LOGO_LOGIN_ESCURO, PATIOSUL_NOME } from "../brand/patiosul";
 import { listAvailableContexts, switchTenantContext } from "../modules/context/repository";
+import { SecondFactorChallengeError } from "../modules/auth/auth.adapter";
+import { holdSecondFactorChallenge } from "../modules/auth/auth.service";
 import { resolveContextLandingRoute } from "../modules/context/landing-route";
 import type { TenantContext } from "../modules/context/types";
 import { useAuth } from "../providers/AuthProvider";
@@ -55,6 +57,11 @@ export function ContextSelectionPage() {
       setActiveContext({ ...context, permissions });
       navigate(landing);
     } catch (err) {
+      if (err instanceof SecondFactorChallengeError) {
+        holdSecondFactorChallenge(err.challenge);
+        navigate("/login", { state: { segundoFator: true } });
+        return;
+      }
       setActivateError(err instanceof Error ? err.message : "Não foi possível acessar a organização.");
       setActivating(null);
     }

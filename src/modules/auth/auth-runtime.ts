@@ -121,16 +121,56 @@ async function createLocalAuthLoginService(): Promise<LocalAuthLoginService> {
 }
 
 async function createAuthSessionService(): Promise<AuthSessionService> {
-  const [{ prisma }, { withTenantRls }, { AuditLogRepository }, { AuthSessionService }] = await Promise.all([
+  const [
+    { prisma },
+    { withTenantRls },
+    { AuditLogRepository },
+    { AuthSessionService },
+    { resolvePermissionsForRoles },
+    { resolveSecondFactorRequirement },
+  ] = await Promise.all([
     import("../../database/prisma.js"),
     import("../../database/rls.js"),
     import("../core-saas/repositories/index.js"),
     import("./services/auth-session.service.js"),
+    import("../core-saas/permissions/catalog.js"),
+    import("./services/second-factor-policy.js"),
   ]);
 
   return new AuthSessionService(
     (tenantId, work) => withTenantRls(prisma, tenantId, work),
     (tx) => new AuditLogRepository(tx),
+    {
+      resolveSecondFactorRequirement: async (tx, input) => {
+        const [enrollment, grants] = await Promise.all([
+          tx.mfaEnrollment.findUnique({
+            where: { tenant_id_user_id: { tenant_id: input.tenantId, user_id: input.userId } },
+            select: { status: true },
+          }),
+          tx.userPermissionGrant.findMany({
+            where: {
+              tenant_id: input.tenantId,
+              user_id: input.userId,
+              effect: "allow",
+              revoked_at: null,
+              starts_at: { lte: new Date() },
+              OR: [{ expires_at: null }, { expires_at: { gt: new Date() } }],
+            },
+            select: { permission: { select: { key: true } } },
+          }),
+        ]);
+        return resolveSecondFactorRequirement({
+          roles: input.roleKeys,
+          permissions: [
+            ...resolvePermissionsForRoles(input.roleKeys as Parameters<typeof resolvePermissionsForRoles>[0]),
+            ...grants.map((grant) => grant.permission.key),
+          ],
+          enrollmentStatus: enrollment?.status === "active" || enrollment?.status === "pending" || enrollment?.status === "revoked"
+            ? enrollment.status
+            : null,
+        });
+      },
+    },
   );
 }
 
