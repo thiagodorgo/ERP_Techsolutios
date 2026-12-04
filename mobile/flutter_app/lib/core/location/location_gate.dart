@@ -151,7 +151,9 @@ class LocationGateNotifier extends Notifier<LocationGateState> {
     LocationConsentStore store,
     GeolocatorLocationPort port,
   ) {
-    final changeSource = store is LocationConsentChangeSource ? store : null;
+    final changeSource = store is LocationConsentChangeSource
+        ? store as LocationConsentChangeSource
+        : null;
     if (!identical(_listenedStore, changeSource)) {
       _listenedStore?.changes.removeListener(_onConsentChanged);
       _listenedStore = changeSource;
@@ -161,7 +163,7 @@ class LocationGateNotifier extends Notifier<LocationGateState> {
       _listenedPort = port;
       unawaited(_serviceSubscription?.cancel());
       final statuses = port is LocationGateGeolocatorPort
-          ? port.serviceStatusStream()
+          ? (port as LocationGateGeolocatorPort).serviceStatusStream()
           : const Stream<geo.ServiceStatus>.empty();
       _serviceSubscription = statuses.listen(
         (_) => unawaited(recheck()),
@@ -276,7 +278,7 @@ class LocationGateNotifier extends Notifier<LocationGateState> {
       }
 
       final accuracy = port is LocationGateGeolocatorPort
-          ? await port.locationAccuracy()
+          ? await (port as LocationGateGeolocatorPort).locationAccuracy()
           : geo.LocationAccuracyStatus.precise;
       if (accuracy == geo.LocationAccuracyStatus.reduced) {
         _publish(
@@ -361,7 +363,7 @@ class LocationGateNotifier extends Notifier<LocationGateState> {
   Future<void> openLocationSettings() async {
     final port = ref.read(geolocatorLocationPortProvider);
     if (port is LocationGateGeolocatorPort) {
-      await port.openLocationSettings();
+      await (port as LocationGateGeolocatorPort).openLocationSettings();
     } else {
       await port.openAppSettings();
     }
