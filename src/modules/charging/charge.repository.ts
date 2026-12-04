@@ -506,6 +506,19 @@ export class InMemoryChargeRepository implements ChargeRepository {
     return [...this.runs];
   }
 
+  // VOLTA conf-pr676-seg-7-559 (AT-01) — captura o ledger de UM processo para a unidade de trabalho da correção da
+  // entrada (impound.repository.ts). A função devolvida repõe exatamente as linhas desse processo como estavam
+  // (descarta as acrescentadas, devolve as alteradas), sem tocar linha de outro processo.
+  captureProcessCharges(tenantId: string, processId: string): () => void {
+    const belongs = (charge: ProcessCharge): boolean => charge.tenantId === tenantId && charge.processId === processId;
+    const saved = this.charges.filter(belongs);
+    return () => {
+      const others = this.charges.filter((charge) => !belongs(charge));
+      this.charges.length = 0;
+      this.charges.push(...others, ...saved);
+    };
+  }
+
   reset(): void {
     this.charges.length = 0;
     this.runs.length = 0;

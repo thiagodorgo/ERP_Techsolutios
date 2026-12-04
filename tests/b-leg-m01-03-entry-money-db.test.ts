@@ -239,4 +239,172 @@ if (!connectionString) {
       await client.$disconnect();
     }
   });
+  // AT-01 (VOLTA conf-pr676-seg-7-559 · dinheiro) — a correção da data de entrada pelo serviço REAL do produto
+  // (ImpoundService sobre RlsPrismaImpoundRepository) é UMA transação: processo, evento de correção, estornos,
+  // diárias retroativas, eventos financeiros, head/hash e âncoras em audit_logs mudam juntos ou nada muda. O
+  // retrato é lido pelo client FORA da transação abortada; comparar só o total não basta.
+  test("B-LEG-M01-03 DB (AT1–AT4): correção da entrada é atômica com a reconciliação das diárias", async () => {
+    const { createPrismaClient } = await import("../src/database/pg-connection.js");
+    const { RlsPrismaImpoundRepository } = await import("../src/modules/impound/impound-prisma.repository.js");
+    const { ImpoundService } = await import("../src/modules/impound/impound.service.js");
+    const { PrismaChargeRepository, RlsPrismaChargeRepository } = await import("../src/modules/charging/charge-prisma.repository.js");
+    const { ChargeService } = await import("../src/modules/charging/charge.service.js");
+    type Tariff = import("../src/modules/tariffs/tariff.types.js").Tariff;
+
+    const marker = "injected-entry-correction-failure";
+    const client = createPrismaClient(connectionString);
+    const impound = new ImpoundService(new RlsPrismaImpoundRepository(client));
+    const chargeRepository = new RlsPrismaChargeRepository(client);
+    const stubTariff = async (): Promise<Tariff> => ({
+      id: randomUUID(), tenantId: "stub", priceTableId: randomUUID(), name: "Diária", unitPrice: 10, currency: "BRL",
+      origin: "test", status: "active", isActive: true, createdAt: new Date(), updatedAt: new Date(),
+    });
+    const charging = new ChargeService(chargeRepository, stubTariff);
+    const suffix = `${Date.now()}-${Math.random().toString(16).slice(2)}`;
+    let tenantId: string | undefined;
+
+    async function patched<T extends object, K extends keyof T>(target: T, key: K, replacement: T[K], run: () => Promise<void>): Promise<void> {
+      const original = target[key];
+      target[key] = replacement;
+      try {
+        await run();
+      } finally {
+        target[key] = original;
+      }
+    }
+
+    try {
+      const tenant = await client.tenant.create({ data: { name: `M01-03 AT Tenant ${suffix}`, slug: `m01-03-at-${suffix}` } });
+      tenantId = tenant.id;
+      const requesterUser = await client.user.create({ data: { tenant_id: tenant.id, name: "Operador AT", email: `m01-03-at-req-${suffix}@example.com` } });
+      const approverUser = await client.user.create({ data: { tenant_id: tenant.id, name: "Aprovador AT", email: `m01-03-at-apr-${suffix}@example.com` } });
+      const serviceCatalog = await client.serviceCatalog.create({ data: { tenant_id: tenant.id, name: `Diária AT ${suffix}` } });
+      const profile = await client.jurisdictionProfile.create({
+        data: { tenant_id: tenant.id, name: `Perfil AT ${suffix}`, scope: "PUBLIC_AGREEMENT", daily_model: "ROLLING_24H", daily_cap: "SIX_MONTHS", daily_service_catalog_id: serviceCatalog.id },
+      });
+      const yard = await client.yard.create({ data: { tenant_id: tenant.id, name: `Pátio AT ${suffix}`, address: "Rua Sintética, 2" } });
+      // Tarifa publicada genérica (sem filial, escopo ou categoria): a que a reconciliação retroativa resolve DENTRO da tx.
+      const priceTable = await client.priceTable.create({ data: { tenant_id: tenant.id, name: `Tabela AT ${suffix}`, status: "published" } });
+      await client.tariff.create({ data: { tenant_id: tenant.id, price_table_id: priceTable.id, service_catalog_id: serviceCatalog.id, name: "Diária", unit_price: "10.00", origin: "test" } });
+      const creator = { tenantId: tenant.id, userId: requesterUser.id, roles: ["manager"], permissions: ["impound:read", "impound:create"] };
+      const requester = { tenantId: tenant.id, userId: requesterUser.id, roles: ["manager"], permissions: ["impound:read", "impound:update", "impound:correct_entry_date"] };
+      const approver = { tenantId: tenant.id, userId: approverUser.id, roles: ["manager"], permissions: ["late_entry:grant"] };
+      await impound.grantLateEntry(approver as never, { requester_user_id: requesterUser.id, reason: "Documento recebido após conferência" });
+
+      async function createProcessAt(entry: Date, asOf: Date): Promise<string> {
+        const process = await impound.create(creator as never, {
+          vehicle_brand: "Fiat", vehicle_model: "Uno", vehicle_color: "Prata", removal_document_number: `REM-AT-${randomUUID().slice(0, 8)}`,
+          yard_id: yard.id, profile_id: profile.id, origin_authority: "Autoridade solicitante", vehicle_unidentified: true, unidentified_reason: "Aguardando vistoria de recepção",
+        });
+        await client.impoundProcess.updateMany({ where: { tenant_id: tenant.id, id: process.id }, data: { entered_at: entry, status: "ACTIVE_CUSTODY" } });
+        await charging.accrueProcess(tenant.id, process.id, asOf);
+        return process.id;
+      }
+
+      async function snapshot(processId: string): Promise<unknown> {
+        const processRow = await client.impoundProcess.findFirst({ where: { tenant_id: tenant.id, id: processId } });
+        const events = await client.custodyEvent.findMany({ where: { tenant_id: tenant.id, process_id: processId }, orderBy: { seq: "asc" } });
+        const anchors = await client.$queryRaw<Array<{ id: string; seq: number; hash: string }>>`
+          SELECT id::text AS id, (metadata->>'seq')::int AS seq, metadata->>'hash' AS hash FROM audit_logs
+          WHERE tenant_id = ${tenant.id}::uuid AND action = 'impound.custody_event.appended' AND metadata->>'processId' = ${processId}
+          ORDER BY (metadata->>'seq')::int ASC
+        `;
+        const charges = await client.processCharge.findMany({ where: { tenant_id: tenant.id, process_id: processId }, orderBy: [{ created_at: "asc" }, { id: "asc" }] });
+        return {
+          process: processRow
+            ? { enteredAt: processRow.entered_at?.toISOString(), seq: processRow.custody_seq_head, hash: processRow.custody_hash_head, updatedAt: processRow.updated_at.toISOString(), updatedBy: processRow.updated_by }
+            : null,
+          events: events.map((event) => [event.id, event.seq, event.type, event.hash, JSON.stringify(event.payload)]),
+          anchors: anchors.map((anchor) => [anchor.id, Number(anchor.seq), anchor.hash]),
+          charges: charges.map((charge) => [charge.id, charge.kind, charge.total_amount.toFixed(2), charge.adjustment_of_charge_id]),
+        };
+      }
+
+      async function totalOf(processId: string): Promise<string | undefined> {
+        const rows = await client.$queryRaw<Array<{ total: string }>>`
+          SELECT to_char(COALESCE(sum(total_amount), 0), 'FM999999999999990.00') AS total FROM process_charges
+          WHERE tenant_id = ${tenant.id}::uuid AND process_id = ${processId}::uuid
+        `;
+        return rows[0]?.total;
+      }
+
+      const asOf = new Date("2026-01-06T03:00:00.000Z");
+      const correctLater = { entered_at: "2026-01-04", entry_date_reason: "Correção documental" };
+
+      // AT1: falha antes da primeira escrita financeira, no ponto real da reconciliação da unidade.
+      const at1 = await createProcessAt(new Date("2026-01-01T03:00:00.000Z"), asOf);
+      assert.equal(await totalOf(at1), "50.00");
+      const at1Before = await snapshot(at1);
+      let at1Calls = 0;
+      await patched(ChargeService.prototype, "reconcileDailyAccrual", async function () {
+        at1Calls += 1;
+        throw new Error(marker);
+      }, async () => {
+        await assert.rejects(impound.update(requester as never, at1, correctLater), new RegExp(marker));
+      });
+      assert.equal(at1Calls, 1, "AT1: a injeção foi alcançada");
+      assert.deepEqual(await snapshot(at1), at1Before, "AT1: entrada, evento, cadeia e âncoras ficam como antes");
+      assert.equal(await totalOf(at1), "50.00");
+
+      // AT2: o estorno REAL escreve e só então falha; nada pode ser publicado.
+      const at2 = await createProcessAt(new Date("2026-01-01T03:00:00.000Z"), asOf);
+      const at2Before = await snapshot(at2);
+      const originalReverse = PrismaChargeRepository.prototype.reverseDailyCharges;
+      let at2Reversed = 0;
+      await patched(PrismaChargeRepository.prototype, "reverseDailyCharges", async function (this: InstanceType<typeof PrismaChargeRepository>, input) {
+        at2Reversed = await originalReverse.call(this, input);
+        throw new Error(marker);
+      }, async () => {
+        await assert.rejects(impound.update(requester as never, at2, correctLater), new RegExp(marker));
+      });
+      assert.equal(at2Reversed, 3, "AT2: o estorno real escreveu três compensações antes da falha");
+      assert.deepEqual(await snapshot(at2), at2Before, "AT2: estornos, eventos financeiros e entrada voltam ao estado anterior");
+
+      // AT3: 04/01→01/01; a primeira diária retroativa é gravada, a segunda falha, e a primeira não sobrevive.
+      const at3 = await createProcessAt(new Date("2026-01-04T03:00:00.000Z"), asOf);
+      assert.equal(await totalOf(at3), "20.00");
+      const at3Before = await snapshot(at3);
+      const originalAccrue = PrismaChargeRepository.prototype.accrueDailyCharge;
+      let at3Calls = 0;
+      await patched(PrismaChargeRepository.prototype, "accrueDailyCharge", async function (this: InstanceType<typeof PrismaChargeRepository>, input) {
+        at3Calls += 1;
+        if (at3Calls === 2) throw new Error(marker);
+        return originalAccrue.call(this, input);
+      }, async () => {
+        await assert.rejects(impound.update(requester as never, at3, { entered_at: "2026-01-01", entry_date_reason: "Correção documental" }), new RegExp(marker));
+      });
+      assert.equal(at3Calls, 2, "AT3: a primeira diária retroativa executou e a segunda falhou");
+      assert.deepEqual(await snapshot(at3), at3Before, "AT3: a primeira diária retroativa é desfeita com a entrada");
+      assert.equal(await totalOf(at3), "20.00");
+
+      // AT3 (sucesso): sem falha, a mesma correção resolve a tarifa publicada dentro da tx e cobra R$ 50,00.
+      const at3Ok = await impound.update(requester as never, at3, { entered_at: "2026-01-01", entry_date_reason: "Correção documental" });
+      assert.equal(at3Ok.enteredAt?.toISOString(), "2026-01-01T03:00:00.000Z");
+      assert.equal(await totalOf(at3), "50.00", "AT3: a correção para mais cedo acumula as três diárias faltantes");
+
+      // AT4: o retry depois da falha do AT1 aplica a correção completa uma vez; repetir não cria nada.
+      const returned = await impound.update(requester as never, at1, correctLater);
+      assert.equal(returned.enteredAt?.toISOString(), "2026-01-04T03:00:00.000Z");
+      assert.equal(await totalOf(at1), "20.00", "AT4: o retry aplica a reconciliação completa");
+      const stored = await client.impoundProcess.findFirst({ where: { tenant_id: tenant.id, id: at1 } });
+      assert.equal(returned.custodySeqHead, stored?.custody_seq_head, "AT4: o processo devolvido traz o head depois dos eventos financeiros");
+      assert.equal(returned.custodyHashHead, stored?.custody_hash_head);
+      const adjustments = await client.processCharge.count({ where: { tenant_id: tenant.id, process_id: at1, kind: "ADJUSTMENT" } });
+      assert.equal(adjustments, 3, "AT4: três compensações");
+      const afterRetry = await snapshot(at1);
+      await impound.update(requester as never, at1, correctLater);
+      assert.deepEqual(await snapshot(at1), afterRetry, "AT4: repetir a mesma correção não cria linha nem evento");
+    } finally {
+      if (tenantId) {
+        await client.$transaction(async (tx) => {
+          await tx.$executeRawUnsafe("SET LOCAL session_replication_role = 'replica'");
+          for (const table of ["custody_events", "process_charges", "daily_accrual_runs", "impound_late_entry_grants", "impound_processes", "tariffs", "price_tables", "yards", "audit_logs", "jurisdiction_profiles", "service_catalog", "users"]) {
+            await tx.$executeRawUnsafe(`DELETE FROM ${table} WHERE tenant_id = '${tenantId}'::uuid`);
+          }
+          await tx.$executeRawUnsafe(`DELETE FROM tenants WHERE id = '${tenantId}'::uuid`);
+        });
+      }
+      await client.$disconnect();
+    }
+  });
 }

@@ -583,13 +583,6 @@ export async function createDefaultChargeService(): Promise<ChargeService> {
   return defaultChargeServicePromise;
 }
 
-// B-LEG-M01-03 (conserto SEG-7-12-01) — ponto de entrada usado pelo ImpoundService.update quando a data de
-// entrada muda. A resolução do serviço é adiada p/ evitar import circular impound↔charging no módulo.
-export async function reconcileDailyAccrualAfterEntryChange(tenantId: string, processId: string, actorId?: string, previousEnteredAt?: Date): Promise<number> {
-  const service = await createDefaultChargeService();
-  return service.reconcileDailyAccrual(tenantId, processId, actorId, new Date(), previousEnteredAt);
-}
-
 export function resetChargeRuntimeForTests(): void {
   memoryRepository.reset();
   defaultChargeServicePromise = undefined;

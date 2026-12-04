@@ -7,7 +7,7 @@ process.env.LOG_LEVEL = "silent";
 
 import { ChargeService, createChargeServiceWithResolver, getMemoryChargeRepositoryForTests, resetChargeRuntimeForTests } from "../src/modules/charging/charge.service.js";
 import { getMemoryBranchRepositoryForTests } from "../src/modules/branches/branch.service.js";
-import { dailyNetCents } from "../src/modules/charging/charge.repository.js";
+import { dailyNetCents, InMemoryChargeRepository } from "../src/modules/charging/charge.repository.js";
 import type { ChargeActorContext } from "../src/modules/charging/charge.types.js";
 import { createMemoryImpoundService, getMemoryImpoundRepositoryForTests, resetImpoundRuntimeForTests } from "../src/modules/impound/impound.service.js";
 import type { ImpoundActorContext } from "../src/modules/impound/impound.types.js";
@@ -740,4 +740,153 @@ test("B-LEG-M01-03 (SEG-7-515-01): retroativo cobra tarifa especifica de entrada
   statement = await chargeService.getStatement(chargeActor(tenantId), processId, RETRO_PREVIOUS_ENTERED_AT);
   assert.equal(statement.total, "129.00", "replay conserva o total");
   assert.equal((await chargeRepo.listCharges({ tenantId, processId })).length, lines.length, "replay não acrescenta linhas");
+});
+
+// ── AT-01 (VOLTA conf-pr676-seg-7-559 · dinheiro) — a correção da data de entrada é UMA unidade de trabalho:
+// processo, evento de correção, estornos/diárias, eventos financeiros, head/hash da cadeia e âncoras mudam juntos
+// ou nada muda. Cada falha é injetada no ponto REAL da unidade e propagada (AT5: exceção nunca vira sucesso).
+const ATOMIC_MARKER = "injected-entry-correction-failure";
+
+type AtomicCase = {
+  readonly tenantId: string;
+  readonly processId: string;
+  readonly impoundRepo: ReturnType<typeof getMemoryImpoundRepositoryForTests>;
+  readonly chargeRepo: ReturnType<typeof getMemoryChargeRepositoryForTests>;
+  readonly chargeService: ChargeService;
+  readonly impoundService: ReturnType<typeof createMemoryImpoundService>;
+  readonly requester: ImpoundActorContext;
+  readonly asOf: Date;
+};
+
+async function setupAtomicCase(entryIso: string): Promise<AtomicCase> {
+  resetImpoundRuntimeForTests();
+  resetChargeRuntimeForTests();
+  const tenantId = randomUUID();
+  const profileId = randomUUID();
+  const impoundRepo = getMemoryImpoundRepositoryForTests();
+  const chargeRepo = getMemoryChargeRepositoryForTests();
+  chargeRepo.setProfileForTests(tenantId, profileId, { scope: "PUBLIC_AGREEMENT", model: "ROLLING_24H", cap: "UNLIMITED", dailyServiceCatalogId: "svc-daily" });
+  const t0 = new Date(entryIso);
+  const process = await impoundRepo.openFromRemovalAtomic({
+    tenantId, serviceOrderId: randomUUID(), profileId, originAuthority: "Autoridade de teste", unidentifiedReason: "Aguardando vistoria", completedAt: t0, actorId: undefined,
+  });
+  await impoundRepo.applyTransition({
+    tenantId,
+    processId: process.id,
+    expectedFrom: "IN_REMOVAL",
+    to: "RECEPTION",
+    setEnteredAt: true,
+    setFrozenAt: false,
+    event: { type: "STATUS_CHANGE", payload: { from: "IN_REMOVAL", to: "RECEPTION", reason: null }, occurredAt: t0, actorId: undefined },
+  });
+  chargeRepo.setTimezoneForTests(tenantId, process.id, SP);
+  await seedDailyTariff(tenantId, "svc-daily", 10);
+  const chargeService = createChargeServiceWithResolver(fixedResolver(10));
+  const asOf = new Date("2026-01-06T03:00:00.000Z");
+  await chargeService.accrueProcess(tenantId, process.id, asOf, undefined);
+  const impoundService = createMemoryImpoundService();
+  const requesterId = randomUUID();
+  const requester: ImpoundActorContext = { tenantId, userId: requesterId, roles: ["manager"], permissions: ["impound:read", "impound:update", "impound:correct_entry_date"] };
+  const approver: ImpoundActorContext = { tenantId, userId: randomUUID(), roles: ["manager"], permissions: ["late_entry:grant"] };
+  await impoundService.grantLateEntry(approver, { requester_user_id: requesterId, reason: "Documento recebido após conferência" });
+  return { tenantId, processId: process.id, impoundRepo, chargeRepo, chargeService, impoundService, requester, asOf };
+}
+
+// Retrato COMPLETO do que a correção pode tocar: o processo inteiro (data, head/hash, carimbos), a cadeia de eventos
+// (id/seq/hash/tipo), as âncoras e o ledger (id/tipo/valor/alvo). Comparar só o total não basta.
+async function snapshotEntryState(c: AtomicCase): Promise<unknown> {
+  const process = await c.impoundRepo.findProcessById(c.tenantId, c.processId);
+  const events = await c.impoundRepo.listEvents(c.tenantId, c.processId);
+  const anchors = await c.impoundRepo.listAuditAnchors(c.tenantId, c.processId);
+  const charges = await c.chargeRepo.listCharges({ tenantId: c.tenantId, processId: c.processId });
+  return {
+    process,
+    events: events.map((event) => [event.id, event.seq, event.type, event.hash]),
+    anchors: anchors.map((anchor) => [anchor.seq, anchor.hash]),
+    charges: charges.map((charge) => [charge.id, charge.kind, charge.totalAmount, charge.refDate ?? null, charge.adjustmentOfChargeId ?? null]),
+  };
+}
+
+async function withPatched<T extends object, K extends keyof T>(target: T, key: K, replacement: T[K], run: () => Promise<void>): Promise<void> {
+  const original = target[key];
+  target[key] = replacement;
+  try {
+    await run();
+  } finally {
+    target[key] = original;
+  }
+}
+
+test("B-LEG-M01-03 (AT1): falha financeira preserva entrada e cadeia anteriores", async () => {
+  const c = await setupAtomicCase("2026-01-01T03:00:00.000Z");
+  const before = await snapshotEntryState(c);
+  let calls = 0;
+  await withPatched(ChargeService.prototype, "reconcileDailyAccrual", async function () {
+    calls += 1;
+    throw new Error(ATOMIC_MARKER);
+  }, async () => {
+    await assert.rejects(c.impoundService.update(c.requester, c.processId, { entered_at: "2026-01-04", entry_date_reason: "Correção documental" }), new RegExp(ATOMIC_MARKER));
+  });
+  assert.equal(calls, 1, "a injeção foi alcançada pela correção");
+  assert.deepEqual(await snapshotEntryState(c), before, "nada da correção sobrevive à falha financeira");
+  const statement = await c.chargeService.getStatement(chargeActor(c.tenantId), c.processId, c.asOf);
+  assert.equal(statement.total, "50.00");
+});
+
+test("B-LEG-M01-03 (AT2): falha depois do estorno não publica nenhuma parte", async () => {
+  const c = await setupAtomicCase("2026-01-01T03:00:00.000Z");
+  const before = await snapshotEntryState(c);
+  const proto = Object.getPrototypeOf(c.chargeRepo) as InMemoryChargeRepository;
+  const original = proto.reverseDailyCharges;
+  let reversedBeforeFailure = 0;
+  await withPatched(proto, "reverseDailyCharges", async function (this: InMemoryChargeRepository, input) {
+    reversedBeforeFailure = await original.call(this, input);
+    throw new Error(ATOMIC_MARKER);
+  }, async () => {
+    await assert.rejects(c.impoundService.update(c.requester, c.processId, { entered_at: "2026-01-04", entry_date_reason: "Correção documental" }), new RegExp(ATOMIC_MARKER));
+  });
+  assert.equal(reversedBeforeFailure, 3, "o estorno real escreveu antes da falha");
+  assert.deepEqual(await snapshotEntryState(c), before, "estornos, eventos e entrada voltam ao estado anterior");
+});
+
+test("B-LEG-M01-03 (AT3): falha na segunda diária retroativa reverte a primeira", async () => {
+  const c = await setupAtomicCase("2026-01-04T03:00:00.000Z");
+  const before = await snapshotEntryState(c);
+  const proto = Object.getPrototypeOf(c.chargeRepo) as InMemoryChargeRepository;
+  const original = proto.accrueDailyCharge;
+  let accrualCalls = 0;
+  await withPatched(proto, "accrueDailyCharge", async function (this: InMemoryChargeRepository, input) {
+    accrualCalls += 1;
+    if (accrualCalls === 2) throw new Error(ATOMIC_MARKER);
+    return original.call(this, input);
+  }, async () => {
+    await assert.rejects(c.impoundService.update(c.requester, c.processId, { entered_at: "2026-01-01", entry_date_reason: "Correção documental" }), new RegExp(ATOMIC_MARKER));
+  });
+  assert.equal(accrualCalls, 2, "a primeira diária retroativa executou; a segunda falhou");
+  assert.deepEqual(await snapshotEntryState(c), before, "a primeira diária retroativa não sobrevive à falha da segunda");
+  const statement = await c.chargeService.getStatement(chargeActor(c.tenantId), c.processId, c.asOf);
+  assert.equal(statement.total, "20.00");
+});
+
+test("B-LEG-M01-03 (AT4): retry depois da falha aplica a correção completa uma vez", async () => {
+  const c = await setupAtomicCase("2026-01-01T03:00:00.000Z");
+  await withPatched(ChargeService.prototype, "reconcileDailyAccrual", async function () {
+    throw new Error(ATOMIC_MARKER);
+  }, async () => {
+    await assert.rejects(c.impoundService.update(c.requester, c.processId, { entered_at: "2026-01-04", entry_date_reason: "Correção documental" }), new RegExp(ATOMIC_MARKER));
+  });
+  const returned = await c.impoundService.update(c.requester, c.processId, { entered_at: "2026-01-04", entry_date_reason: "Correção documental" });
+  assert.equal(returned.enteredAt?.toISOString(), "2026-01-04T03:00:00.000Z");
+  const stored = await c.impoundRepo.findProcessById(c.tenantId, c.processId);
+  assert.equal(returned.custodySeqHead, stored?.custodySeqHead, "o processo devolvido traz o head depois dos eventos financeiros");
+  assert.equal(returned.custodyHashHead, stored?.custodyHashHead);
+  let statement = await c.chargeService.getStatement(chargeActor(c.tenantId), c.processId, c.asOf);
+  assert.equal(statement.total, "20.00", "o retry aplica a reconciliação completa");
+  const lines = await c.chargeRepo.listCharges({ tenantId: c.tenantId, processId: c.processId });
+  assert.equal(lines.filter((line) => line.kind === "ADJUSTMENT").length, 3, "três compensações, uma por diária sobre-acumulada");
+  const afterRetry = await snapshotEntryState(c);
+  await c.impoundService.update(c.requester, c.processId, { entered_at: "2026-01-04", entry_date_reason: "Correção documental" });
+  assert.deepEqual(await snapshotEntryState(c), afterRetry, "repetir a mesma correção não cria linha nem evento");
+  statement = await c.chargeService.getStatement(chargeActor(c.tenantId), c.processId, c.asOf);
+  assert.equal(statement.total, "20.00");
 });

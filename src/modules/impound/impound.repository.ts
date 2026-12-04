@@ -3,6 +3,7 @@ import { randomUUID } from "node:crypto";
 import { endOfBusinessDay } from "../../config/business-time.js";
 import { normalizeChassisKey, normalizePlateKey, normalizeRenavamKey } from "../portal-shared/portal-crypto.js";
 import type { YardRepository } from "../yard/yard.repository.js";
+import type { EntryCorrectionScope } from "./impound-entry-correction.js";
 import { computeEventHash, genesisHash, type CrossAnchor } from "./impound.hashchain.js";
 import type {
   AddInspectionPhotoInput,
@@ -124,6 +125,10 @@ export interface ImpoundRepository {
   // ── PR-06: verify-snapshot (I2, leitura consistente num só ponto) ─────────────────────────────────────────
   readChainSnapshot(tenantId: string, processId: string): Promise<ChainSnapshot | undefined>;
 
+  // VOLTA conf-pr676-seg-7-559 (AT-01) — unidade de trabalho da correção da data de entrada (porta em
+  // impound-entry-correction.ts). Opcional: sem ela, a correção da entrada falha fechada (nunca em passos soltos).
+  runEntryCorrection?<T>(tenantId: string, processId: string, work: (scope: EntryCorrectionScope) => Promise<T>): Promise<T>;
+
   reset?(): void;
 }
 
@@ -152,6 +157,7 @@ export class InMemoryImpoundRepository implements ImpoundRepository {
   // em produção a data nasce em impound_releases.released_at (consumação da liberação, bloco 06).
   private readonly releaseDates = new Map<string, Date>();
   private readonly lateEntryGrants: LateEntryGrant[] = [];
+  private readonly entryCorrectionQueue = new Map<string, Promise<void>>();
 
   // yardRepository OPCIONAL: habilita a alocação atômica cross-módulo (I1). Em memória a "atomicidade" é
   // single-thread; a corrida/rollback REAL (1 tx Postgres) roda no teste DB-gated.
@@ -822,7 +828,66 @@ export class InMemoryImpoundRepository implements ImpoundRepository {
     return this.profileRequiredSets.get(`${tenantId}:${profileId}`) ?? null;
   }
 
+  // VOLTA conf-pr676-seg-7-559 (AT-01) — a unidade de trabalho da correção da entrada em memória. O estado do
+  // PROCESSO (registro, eventos, âncoras e o ledger do repositório de cobrança de memória) é capturado antes e
+  // reposto na exceção; nada de outro processo é tocado. Correções do mesmo processo são serializadas entre si. A
+  // atomicidade real (transação) é a do PostgreSQL; este dublê só prova a lógica.
+  async runEntryCorrection<T>(tenantId: string, processId: string, work: (scope: EntryCorrectionScope) => Promise<T>): Promise<T> {
+    const { createMemoryChargeService, getMemoryChargeRepositoryForTests } = await import("../charging/charge.service.js");
+    const chargeRepository = getMemoryChargeRepositoryForTests();
+    const charges = createMemoryChargeService();
+    const key = `${tenantId}:${processId}`;
+    const previous = this.entryCorrectionQueue.get(key) ?? Promise.resolve();
+    const run = previous.then(async () => {
+      const restoreCustody = this.captureProcessState(tenantId, processId);
+      const restoreLedger = chargeRepository.captureProcessCharges(tenantId, processId);
+      try {
+        return await work({
+          impound: this,
+          reconcileDailyAccrual: (input) =>
+            charges.reconcileDailyAccrual(input.tenantId, input.processId, input.actorId, new Date(), input.previousEnteredAt),
+        });
+      } catch (error) {
+        restoreLedger();
+        restoreCustody();
+        throw error;
+      }
+    });
+    const settled = run.then(() => undefined, () => undefined);
+    this.entryCorrectionQueue.set(key, settled);
+    try {
+      return await run;
+    } finally {
+      if (this.entryCorrectionQueue.get(key) === settled) this.entryCorrectionQueue.delete(key);
+    }
+  }
+
+  async findProcessByIdForUpdate(tenantId: string, processId: string): Promise<ImpoundProcess | undefined> {
+    return this.findProcessById(tenantId, processId);
+  }
+
+  // Captura o registro, os eventos e as âncoras de UM processo; a função devolvida repõe exatamente esse estado
+  // (remove o que foi acrescentado depois), sem tocar outro processo.
+  private captureProcessState(tenantId: string, processId: string): () => void {
+    const process = this.processes.get(processId);
+    const events = new Set(this.events);
+    const anchors = new Set(this.anchors);
+    return () => {
+      if (process) this.processes.set(processId, process);
+      else this.processes.delete(processId);
+      for (let index = this.events.length - 1; index >= 0; index -= 1) {
+        const event = this.events[index]!;
+        if (event.tenantId === tenantId && event.processId === processId && !events.has(event)) this.events.splice(index, 1);
+      }
+      for (let index = this.anchors.length - 1; index >= 0; index -= 1) {
+        const anchor = this.anchors[index]!;
+        if (anchor.tenantId === tenantId && anchor.processId === processId && !anchors.has(anchor)) this.anchors.splice(index, 1);
+      }
+    };
+  }
+
   reset(): void {
+    this.entryCorrectionQueue.clear();
     this.processes.clear();
     this.events.length = 0;
     this.anchors.length = 0;

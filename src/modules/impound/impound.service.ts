@@ -36,10 +36,12 @@ import {
   parsePhotoStage,
   parseSignatureStatus,
 } from "./impound.intake.validators.js";
+import { runEntryCorrection } from "./impound-entry-correction.js";
 import { InMemoryImpoundRepository, type ImpoundRepository } from "./impound.repository.js";
 import { resolveTransition } from "./impound.transitions.js";
 import type {
   CustodyEvent,
+  CustodyEventDraft,
   ImpoundActorContext,
   ImpoundProcess,
   ImpoundQueue,
@@ -469,7 +471,6 @@ export class ImpoundService {
 
   async update(actor: ImpoundActorContext, processId: string, body: RawRecord): Promise<ImpoundProcess> {
     const current = await this.get(actor, processId);
-    const previousEnteredAt = current.enteredAt;
     if (current.status === "IN_REMOVAL") {
       throw new ImpoundError(409, "IMPOUND_CONFLICT", "process_not_confirmed", "Only a confirmed custody process can be corrected.");
     }
@@ -530,27 +531,38 @@ export class ImpoundService {
         lateEntryGrantId = grant.id;
       }
     }
+    const normalizedProcessId = parseRequiredUuid(processId, "processId");
+    const buildEvent = (fields: readonly string[]): CustodyEventDraft => ({
+      type: "ADJUSTMENT",
+      payload: entryDateReason
+        ? { fields: [...fields], reason: "entry_date_corrected", correctionReason: entryDateReason, lateEntryGrantId: lateEntryGrantId ?? null }
+        : { fields: [...fields], reason: "metadata_corrected" },
+      occurredAt: new Date(),
+      actorId: actor.userId,
+    });
+    // VOLTA conf-pr676-seg-7-559 (AT-01) — a correção da data de entrada e a reconciliação das diárias são UMA
+    // unidade de trabalho: entrada, evento, ledger, eventos financeiros e cadeia mudam juntos ou nada muda. A entrada
+    // ANTERIOR e o "nada mudou" são relidos SOB a trava da unidade, nunca do retrato lido acima.
+    if (patch.enteredAt !== undefined) {
+      return runEntryCorrection(this.repository, {
+        tenantId: actor.tenantId,
+        processId: normalizedProcessId,
+        actorId: actor.userId,
+        patch,
+        changedFields: (locked) => changedPatchFields(locked, patch),
+        buildEvent,
+      });
+    }
     // Metadado do bem/origem — NUNCA status (a FSM é o único caminho de status).
     const updated = await this.repository.updateProcess({
       tenantId: actor.tenantId,
-      processId: parseRequiredUuid(processId, "processId"),
+      processId: normalizedProcessId,
       ...patch,
       updatedBy: actor.userId,
-      event: {
-        type: "ADJUSTMENT",
-        payload: entryDateReason
-          ? { fields: changedFields, reason: "entry_date_corrected", correctionReason: entryDateReason, lateEntryGrantId: lateEntryGrantId ?? null }
-          : { fields: changedFields, reason: "metadata_corrected" },
-        occurredAt: new Date(),
-        actorId: actor.userId,
-      },
+      event: buildEvent(changedFields),
     });
     if (!updated) {
       throw new ImpoundError(404, "IMPOUND_NOT_FOUND", "not_found", "Custody process was not found.");
-    }
-    if (changedFields.includes("enteredAt")) {
-      const { reconcileDailyAccrualAfterEntryChange } = await import("../charging/charge.service.js");
-      await reconcileDailyAccrualAfterEntryChange(actor.tenantId, parseRequiredUuid(processId, "processId"), actor.userId, previousEnteredAt);
     }
     return updated;
   }

@@ -5,6 +5,7 @@ import { setTenantRlsContext, withTenantRls } from "../../database/rls.js";
 import { normalizeChassisKey, normalizePlateKey, normalizeRenavamKey } from "../portal-shared/portal-crypto.js";
 import { PrismaVehicleIdentityRepository } from "../vehicle-identities/vehicle-identity-prisma.repository.js";
 import { PrismaImpoundChecklistLinkRepository } from "./impound.checklist-link-prisma.repository.js";
+import type { EntryCorrectionScope } from "./impound-entry-correction.js";
 import { computeEventHash, genesisHash, type CrossAnchor } from "./impound.hashchain.js";
 import { appendOutboxEventTx, buildOutboxPayloadFromCustodyEvent } from "./impound.outbox.repository.js";
 import type {
@@ -53,6 +54,9 @@ import type {
 import { ImpoundError } from "./impound.types.js";
 
 type PrismaExecutor = PrismaClient | Prisma.TransactionClient;
+
+// AT-01 — prazo da transação da correção da entrada (reconciliação de muitas diárias numa só tx).
+const ENTRY_CORRECTION_TX_TIMEOUT_MS = 60_000;
 
 type LockedProcessRow = {
   readonly status: string;
@@ -326,6 +330,14 @@ export class PrismaImpoundRepository implements ImpoundRepository {
       include: { financial_institution: { select: { id: true, name: true } } },
     });
     return process ? mapProcess(process) : undefined;
+  }
+
+  // VOLTA conf-pr676-seg-7-559 (AT-01) — leitura do processo SOB a trava (FOR UPDATE), para a unidade de trabalho da
+  // correção da entrada: a entrada anterior e o "nada mudou" vêm daqui, não de um retrato anterior à trava.
+  async findProcessByIdForUpdate(tenantId: string, processId: string): Promise<ImpoundProcess | undefined> {
+    const locked = await this.lockProcess(tenantId, processId);
+    if (!locked) return undefined;
+    return this.findProcessById(tenantId, processId);
   }
 
   async updateProcess(input: UpdateImpoundProcessInput): Promise<ImpoundProcess | undefined> {
@@ -1046,6 +1058,38 @@ export class RlsPrismaImpoundRepository implements ImpoundRepository {
 
   moveSpotAtomic(input: MoveSpotAtomicInput): Promise<ImpoundProcess> {
     return withTenantRls(this.prismaClient, input.tenantId, (tx) => new PrismaImpoundRepository(tx).moveSpotAtomic(input));
+  }
+
+  // VOLTA conf-pr676-seg-7-559 (AT-01) — a correção da data de entrada é UMA transação: custódia (processo, evento,
+  // head/hash, âncora), ledger (estornos e diárias retroativas com os seus eventos) e a resolução de tarifa rodam
+  // TODOS sobre a mesma tx. Nenhum wrapper Rls* é chamado aqui dentro (abriria outra transação). Exceção em qualquer
+  // passo = rollback de tudo. O prazo é o da reconciliação de uma correção longa, não o padrão de 5 s.
+  async runEntryCorrection<T>(tenantId: string, _processId: string, work: (scope: EntryCorrectionScope) => Promise<T>): Promise<T> {
+    const [{ PrismaChargeRepository }, { ChargeService }, { PrismaTariffRepository }, { PrismaPriceTableRepository }, { resolveTariff }, { resolvePublishedPriceTableIdsScoped }] =
+      await Promise.all([
+        import("../charging/charge-prisma.repository.js"),
+        import("../charging/charge.service.js"),
+        import("../tariffs/tariff-prisma.repository.js"),
+        import("../price-tables/price-table-prisma.repository.js"),
+        import("../tariffs/tariff-resolution.js"),
+        import("../price-tables/price-table-resolution.js"),
+      ]);
+    return this.prismaClient.$transaction(
+      async (tx) => {
+        await setTenantRlsContext(tx, tenantId);
+        const tariffs = new PrismaTariffRepository(tx);
+        const priceTables = new PrismaPriceTableRepository(tx);
+        const charges = new ChargeService(new PrismaChargeRepository(tx), (input) =>
+          resolveTariff(tariffs, (scoped) => resolvePublishedPriceTableIdsScoped(priceTables, scoped), input),
+        );
+        return work({
+          impound: new PrismaImpoundRepository(tx),
+          reconcileDailyAccrual: (input) =>
+            charges.reconcileDailyAccrual(input.tenantId, input.processId, input.actorId, new Date(), input.previousEnteredAt),
+        });
+      },
+      { timeout: ENTRY_CORRECTION_TX_TIMEOUT_MS },
+    );
   }
 
   // verify-snapshot (D-Ω5P-REC-07): head/events/anchors num ÚNICO snapshot REPEATABLE READ ⇒ o verifyChain
