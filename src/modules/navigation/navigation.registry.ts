@@ -150,6 +150,38 @@ export const NAVIGATION_REGISTRY: readonly NavigationItem[] = [
     requiredPermissions: ["billing:read"],
     tenantOnly: true,
     relatedEndpoints: ["GET /api/v1/billing/subscription"],
+  },  // B-LEG-M14-08 — Arquivo do sistema velho (T1) e Área de espera (T6). A chave de tela governa o item; o backend
+  // mantém o gate duplo (módulo + tela). `legacy-archive` é NÚCLEO na API (route-modules.ts) e não vira módulo novo.
+  {
+    id: "tenant.legacyArchive",
+    label: "Arquivo do sistema velho",
+    description: "Consulta somente leitura dos registros encerrados do sistema antigo.",
+    path: "/legacy-archive",
+    icon: "FileText",
+    group: "tenant",
+    order: 146,
+    status: "implemented",
+    requiredPermissions: ["legacy_archive:read_yard"],
+    requiredModules: ["patios"],
+    tenantOnly: true,
+    relatedEndpoints: ["GET /api/v1/legacy-archive/records"],
+  },
+  {
+    id: "tenant.legacyHolds",
+    label: "Área de espera",
+    description: "Fila de decisão humana da migração do sistema antigo.",
+    path: "/legacy-import/holds",
+    icon: "ClipboardList",
+    group: "tenant",
+    order: 147,
+    status: "implemented",
+    requiredPermissions: ["legacy_import:read_holds"],
+    requiredModules: ["finance"],
+    tenantOnly: true,
+    relatedEndpoints: [
+      "GET /api/v1/legacy-import/issues",
+      "POST /api/v1/legacy-import/issues/:issueId/resolve",
+    ],
   },
   {
     id: "tenant.notifications",

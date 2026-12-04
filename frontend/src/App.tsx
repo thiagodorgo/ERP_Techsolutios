@@ -119,6 +119,8 @@ const RemuneracoesPage = lazy(() => import("./modules/finance/commissions/pages/
 const ChequesPage = lazy(() => import("./modules/finance/cheques/ChequesPage").then((m) => ({ default: m.ChequesPage })));
 const FechamentoPage = lazy(() => import("./modules/finance/period-closes/FechamentoPage").then((m) => ({ default: m.FechamentoPage })));
 const MySubscriptionPage = lazy(() => import("./modules/settings/subscription/MySubscriptionPage").then((m) => ({ default: m.MySubscriptionPage })));
+const LegacyArchivePage = lazy(() => import("./modules/legacy-archive/pages/LegacyArchivePage").then((m) => ({ default: m.LegacyArchivePage })));
+const LegacyHoldsPage = lazy(() => import("./modules/legacy-archive/pages/LegacyHoldsPage").then((m) => ({ default: m.LegacyHoldsPage })));
 
 const PlatformCloudBillingPage = lazy(() =>
   import("./modules/platform/cloud-billing/pages/PlatformCloudBillingPage").then((m) => ({
@@ -836,6 +838,39 @@ export function App() {
               element={
                 <PermissionGuard permissions={["billing:read"]}>
                   <MySubscriptionPage />
+                </PermissionGuard>
+              }
+            />            {/* B-LEG-M14-08 — Arquivo do sistema velho (T1/T4/T8) e Área de espera (T6). O guard da rota usa a
+                chave de tela; o backend continua sendo a autoridade (módulo + tela). */}
+            <Route
+              path="/legacy-archive"
+              element={
+                <PermissionGuard permissions={["legacy_archive:read_yard"]}>
+                  <LegacyArchivePage />
+                </PermissionGuard>
+              }
+            />
+            <Route
+              path="/legacy-archive/access-log"
+              element={
+                <PermissionGuard permissions={["legacy_archive:read_access_log"]}>
+                  <LegacyArchivePage fixedScreen="access_log" />
+                </PermissionGuard>
+              }
+            />
+            <Route
+              path="/legacy-archive/media"
+              element={
+                <PermissionGuard permissions={["legacy_archive:read_media"]}>
+                  <LegacyArchivePage fixedScreen="media" />
+                </PermissionGuard>
+              }
+            />
+            <Route
+              path="/legacy-import/holds"
+              element={
+                <PermissionGuard permissions={["legacy_import:read_holds"]}>
+                  <LegacyHoldsPage />
                 </PermissionGuard>
               }
             />
