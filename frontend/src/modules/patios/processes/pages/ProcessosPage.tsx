@@ -31,6 +31,7 @@ import { NovoProcessoModal } from "../components/NovoProcessoModal";
 import { ProcessStatusChip } from "../components/ProcessStatusChip";
 import { formatDate, getVehicleLabel, STATUS_OPTIONS } from "../processes.adapter";
 import {
+  PROCESS_ALTERNATE_COLUMNS,
   PROCESS_COLUMN_OPTIONS,
   PROCESS_DEFAULT_COLUMNS,
   PROCESS_LIST_SCREEN_KEY,
@@ -350,6 +351,7 @@ export function ProcessosPage() {
           onToggle={(columnKey) => chooseColumns(toggleColumn(visibleColumns, PROCESS_COLUMN_OPTIONS, columnKey))}
           presets={[
             { label: "Visão principal", columns: PROCESS_DEFAULT_COLUMNS },
+            { label: "Visão alternativa", columns: PROCESS_ALTERNATE_COLUMNS },
           ]}
           onPreset={chooseColumns}
         />

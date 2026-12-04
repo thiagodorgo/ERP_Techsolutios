@@ -1,9 +1,11 @@
 import { isMockMode } from "../../config/env";
-import { apiRequest } from "../../services/api/client";
+import { ApiError, apiRequest } from "../../services/api/client";
 import { adaptCreatedUserResponse, adaptPasswordResetResponse, adaptUserResponse, adaptUsersResponse } from "./users.adapter";
 import type {
   CreatedUserResult,
   PasswordResetResult,
+  RoleDefinition,
+  RoleDefinitionsData,
   User,
   UserAccessGrantPayload,
   UserCreatePayload,
@@ -24,12 +26,15 @@ export async function listUsersFromApi(context: UsersApiContext, params: Partial
   try {
     const response = await apiRequest<unknown>(`/users${buildQuery(params)}`, context);
     return adaptUsersResponse(response, "api");
-  } catch {
+  } catch (error) {
+    // B-LEG-M11-06 (VOLTA A2) — 401/403 não é falha transitória: o hook não pode reter a última carga.
+    const forbidden = error instanceof ApiError && (error.status === 401 || error.status === 403);
     return {
       items: [],
       pagination: { ...EMPTY_PAGINATION },
       source: "fallback",
-      fallbackReason: "Não foi possível consultar os usuários.",
+      fallbackReason: forbidden ? "Seu perfil não consulta os usuários desta organização." : "Não foi possível consultar os usuários.",
+      forbidden,
     };
   }
 }
@@ -84,4 +89,30 @@ function buildQuery(params: Partial<UsersFilters>): string {
   if (search) query.set("search", search);
   if (params.limit && Number.isFinite(params.limit)) query.set("limit", String(params.limit));
   return query.size ? `?${query.toString()}` : "";
+}
+
+// B-LEG-M11-06 — GET /roles (perm roles.manage, `src/modules/core-saas/routes/roles.routes.ts`): a definição REAL de cada
+// perfil (perfil + permissões), base da matriz "quem pode o quê" da aparência C. Rota existente; nada é inventado no
+// cliente. Mock → lista vazia; 403 → `forbidden`; erro → `fallback` (a tela diz que a matriz não carregou).
+export async function listRoleDefinitions(context: UsersApiContext): Promise<RoleDefinitionsData> {
+  if (isMockMode()) return { roles: [], source: "mock" };
+  try {
+    const response = await apiRequest<{ data: unknown }>("/roles", context);
+    return { roles: adaptRoleDefinitions(response.data), source: "api" };
+  } catch (error) {
+    if (error instanceof ApiError && error.status === 403) return { roles: [], source: "forbidden" };
+    return { roles: [], source: "fallback" };
+  }
+}
+
+function adaptRoleDefinitions(raw: unknown): RoleDefinition[] {
+  if (!Array.isArray(raw)) return [];
+  const out: RoleDefinition[] = [];
+  for (const entry of raw) {
+    if (!entry || typeof entry !== "object") continue;
+    const row = entry as Record<string, unknown>;
+    if (typeof row.role !== "string" || !Array.isArray(row.permissions)) continue;
+    out.push({ role: row.role, permissions: row.permissions.filter((p): p is string => typeof p === "string") });
+  }
+  return out;
 }
