@@ -1,7 +1,7 @@
 // B-LEG-M14-03P — serviço da promoção auditada. Regras da decisão (pergunta 12 do M14, decidida na
 // recomendação) e do contrato da ação (EXEC/decisoes-propostas/B-LEG-M14-03.md §5):
 //  1. só registro RECONHECIDO como processo/veículo antigo (allowlist fail-closed), encerrado e não-teste;
-//  2. solicitante com `legacy_archive:promote` + leitura + tela; OUTRO administrador aprova (a SoD é
+//  2. solicitante com `legacy_archive:promote` + `impound:create` + leitura + tela; OUTRO administrador aprova (a SoD é
 //     imposta na decisão da aprovação e REVALIDADA aqui — decided_by ≠ requested_by);
 //  3. aprovação vinculada a origem + destino + motivo por hash, uso único, válida por 24 h;
 //  4. a execução NUNCA edita o registro histórico: cria processo NOVO no domínio vivo + HistoricalLink;
@@ -154,6 +154,9 @@ export class LegacyArchivePromotionService {
   private assertPromotePermission(actor: AuthenticatedActor): void {
     if (!actor.permissions.includes("legacy_archive:promote")) {
       throw new LegacyArchiveError(403, "FORBIDDEN", "promote_permission_required", "Acesso não permitido.");
+    }
+    if (!actor.permissions.includes("impound:create")) {
+      throw new LegacyArchiveError(403, "FORBIDDEN", "destination_permission_required", "Acesso não permitido.");
     }
   }
 

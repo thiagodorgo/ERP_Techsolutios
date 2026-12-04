@@ -113,6 +113,31 @@ test("B-LEG-M14-03P P3: sem a chave de promoção o backend recusa, ainda que a 
   assert.deepEqual(h.promotion.executions, []);
 });
 
+test("B-LEG-M14-03P A01-serviço: permissão do destino é exigida no pedido e revalidada na execução", async () => {
+  const h = harness();
+  const approvals = memoryApprovalService();
+  const service = new LegacyArchivePromotionService(h.read, h.promotion, async () => approvals);
+  const request = promotionRequest();
+  const authorized = adminActor();
+  const withoutDestination = adminActor({
+    permissions: ROLE_PERMISSIONS.tenant_admin.filter((key) => key !== "impound:create"),
+  });
+
+  await assert.rejects(
+    service.requestPromotionApproval(withoutDestination, PROMOTION_RECORD_ID, request),
+    archiveError(403, "destination_permission_required"),
+  );
+  assert.deepEqual(h.read.calls, [], "o pedido sem permissão do destino para antes de ler o arquivo");
+
+  const { approval } = await service.requestPromotionApproval(authorized, PROMOTION_RECORD_ID, request);
+  h.read.approval = approvalRecordFrom(await approvals.approve(approverContext(), approval.id, {}));
+  await assert.rejects(
+    service.executePromotion(withoutDestination, PROMOTION_RECORD_ID, approval.id, request),
+    archiveError(403, "destination_permission_required"),
+  );
+  assert.deepEqual(h.promotion.executions, [], "revogar a permissão entre pedido e execução impede criar o processo");
+});
+
 test("B-LEG-M14-03P P4: só a tabela reconhecida, encerrada e histórica pode virar trabalho", async () => {
   assert.deepEqual([...PROMOTABLE_LEGACY_SOURCES], ["veiculos"], "allowlist fail-closed e curta");
   const refusals: ReadonlyArray<{ readonly overrides: Partial<HistoricalRecord>; readonly reason: string }> = [

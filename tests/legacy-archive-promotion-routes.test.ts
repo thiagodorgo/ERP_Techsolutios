@@ -1,7 +1,7 @@
 // B-LEG-M14-03P — rotas HTTP da promoção auditada. Prova que o gate exige SIMULTANEAMENTE a chave do
-// módulo (`legacy_archive:read`), a chave da ação (`legacy_archive:promote`) e a chave da tela
-// (`legacy_archive:read_yard`), que o pedido é ato de NÚCLEO (não depende do módulo comercial de
-// aprovações), que a execução devolve o processo novo com a data efetiva aprovada, e que a resposta
+// arquivo (`legacy_archive:read`), a chave da ação (`legacy_archive:promote`), a chave do destino
+// (`impound:create`) e a chave da tela (`legacy_archive:read_yard`), que pedido e execução exigem
+// o módulo Pátios, que a execução devolve o processo novo com a data efetiva aprovada, e que a resposta
 // pública não carrega dado interno nem pessoal (allowlist do §B2 item 8).
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
@@ -26,9 +26,9 @@ import {
 } from "./legacy-archive-promotion-test-support.js";
 import { FakeLegacyArchiveRepository, memoryApprovalService } from "./legacy-archive-test-support.js";
 
-const ALL_KEYS = "legacy_archive:read,legacy_archive:read_yard,legacy_archive:promote";
+const ALL_KEYS = "legacy_archive:read,legacy_archive:read_yard,legacy_archive:promote,impound:create";
 
-test("B-LEG-M14-03P R1: gate triplo, pedido núcleo, execução idempotente e resposta allowlist", async () => {
+test("B-LEG-M14-03P R1: gate quádruplo, pedido Pátios, execução idempotente e resposta allowlist", async () => {
   process.env.LOG_LEVEL = "silent";
   process.env.CORE_SAAS_PERSISTENCE = "memory";
   const [{ createApp }, approvalModule] = await Promise.all([
@@ -37,7 +37,7 @@ test("B-LEG-M14-03P R1: gate triplo, pedido núcleo, execução idempotente e re
   ]);
   approvalModule.resetApprovalRuntimeForTests();
   const core = new CoreSaasRegistry(new InMemoryCoreSaasStore());
-  const tenant = core.createTenant({ name: "Organização sintética", modules: [] });
+  const tenant = core.createTenant({ name: "Organização sintética", modules: ["patios"] });
   const requester = core.createUser({ tenantId: tenant.id, name: "Administrador solicitante", email: "solicitante@example.invalid", roles: ["tenant_admin"] });
   const approver = core.createUser({ tenantId: tenant.id, name: "Outro administrador", email: "aprovador@example.invalid", roles: ["tenant_admin"] });
 
@@ -72,8 +72,13 @@ test("B-LEG-M14-03P R1: gate triplo, pedido núcleo, execução idempotente e re
     const post = (path: string, payload: unknown, headers: Record<string, string> = adminHeaders) =>
       fetch(`${baseUrl}${path}`, { method: "POST", headers, body: JSON.stringify(payload) });
 
-    // (a) o gate é triplo: tirar QUALQUER uma das três chaves fecha a rota.
-    for (const permissions of ["legacy_archive:read,legacy_archive:read_yard", "legacy_archive:read,legacy_archive:promote", "legacy_archive:read_yard,legacy_archive:promote"]) {
+    // (a) o gate é quádruplo: tirar QUALQUER uma das quatro chaves fecha a rota.
+    for (const permissions of [
+      "legacy_archive:read,legacy_archive:read_yard,legacy_archive:promote",
+      "legacy_archive:read,legacy_archive:read_yard,impound:create",
+      "legacy_archive:read,legacy_archive:promote,impound:create",
+      "legacy_archive:read_yard,legacy_archive:promote,impound:create",
+    ]) {
       const callsBefore = promotionResolverCalls;
       const response = await post("/api/v1/approvals/legacy-archive-promotions", body, { ...adminHeaders, "x-permissions": permissions });
       assert.equal(response.status, 403, `faltando chave (${permissions}) a rota fecha`);
@@ -100,7 +105,7 @@ test("B-LEG-M14-03P R1: gate triplo, pedido núcleo, execução idempotente e re
     assert.equal(((await invalid.json()) as { error: { code: string } }).error.code, "LEGACY_ARCHIVE_PROMOTION_INVALID");
     assert.equal(promotionResolverCalls, callsBeforeScreen, "corpo inválido é recusado pelo validador do controller, antes de resolver o serviço");
 
-    // (c) pedido com as três chaves → 201 NÚCLEO (a organização não contratou o módulo de aprovações).
+    // (c) pedido com as quatro chaves → 201; Pátios basta, sem exigir o módulo geral de aprovações.
     const requested = await post("/api/v1/approvals/legacy-archive-promotions", body);
     assert.equal(requested.status, 201);
     const requestedBody = (await requested.json()) as { data: { approval: { id: string; entity_type: string; status: string }; historical_record_id: string } };
@@ -108,7 +113,7 @@ test("B-LEG-M14-03P R1: gate triplo, pedido núcleo, execução idempotente e re
     assert.equal(requestedBody.data.approval.status, "pending_approval");
     assert.equal(requestedBody.data.historical_record_id, PROMOTION_RECORD_ID);
     const approvalId = requestedBody.data.approval.id;
-    assert.ok(promotionResolverCalls >= 1, "com as três chaves o gate abre e o controller resolve o serviço");
+    assert.ok(promotionResolverCalls >= 1, "com as quatro chaves o gate abre e o controller resolve o serviço");
 
     // (d) executar ANTES da decisão → 403 (a aprovação não carrega poder antigo).
     const beforeDecision = await post(`/api/v1/legacy-archive/records/${PROMOTION_RECORD_ID}/promotions`, { ...body, approval_id: approvalId });
@@ -161,6 +166,36 @@ test("B-LEG-M14-03P R1: gate triplo, pedido núcleo, execução idempotente e re
   } finally {
     await close(server);
     approvalModule.resetApprovalRuntimeForTests();
+  }
+});
+
+test("B-LEG-M14-03P A02-JWT-sem-patios: pedido e execução exigem Pátios; leitura histórica continua núcleo", async () => {
+  const { abrirArnesDoGate } = await import("./helpers/san3-18-gate.js");
+  const gate = await abrirArnesDoGate();
+  try {
+    for (const modules of [[], ["approvals"]] as const) {
+      const organization = gate.criarOrganizacao(modules);
+      const user = gate.criarUsuario(organization.id, ["tenant_admin"]);
+      const token = await gate.token({ tenantId: organization.id, userId: user.id, email: user.email, roles: ["tenant_admin"] });
+      for (const path of [
+        "/api/v1/approvals/legacy-archive-promotions",
+        `/api/v1/legacy-archive/records/${PROMOTION_RECORD_ID}/promotions`,
+      ]) {
+        const blocked = await gate.chamar("POST", path, { token, body: {} });
+        assert.equal(blocked.status, 403, `${path} deve fechar sem Pátios: ${JSON.stringify(blocked.body)}`);
+        assert.equal(blocked.reason, "module_not_enabled");
+      }
+      const historicalRead = await gate.chamar("GET", "/api/v1/legacy-archive/records", { token });
+      assert.notEqual(historicalRead.reason, "module_not_enabled", "a leitura do passado continua no núcleo");
+    }
+
+    const patiosOrganization = gate.criarOrganizacao(["patios"]);
+    const patiosUser = gate.criarUsuario(patiosOrganization.id, ["tenant_admin"]);
+    const patiosToken = await gate.token({ tenantId: patiosOrganization.id, userId: patiosUser.id, email: patiosUser.email, roles: ["tenant_admin"] });
+    const withoutApprovalsModule = await gate.chamar("POST", "/api/v1/approvals/legacy-archive-promotions", { token: patiosToken, body: {} });
+    assert.notEqual(withoutApprovalsModule.reason, "module_not_enabled", "Pátios abre o gate sem contratar o módulo geral de aprovações");
+  } finally {
+    await gate.fechar();
   }
 });
 

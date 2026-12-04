@@ -50,12 +50,13 @@ export function createLegacyArchiveRouter(resolveService?: LegacyArchiveServiceR
     requireLegacyArchiveScreenPermission,
     handleAsyncRoute(async (request, response) => sendResult(response, await controller.requestExportApproval(request))),
   );
-  // B-LEG-M14-03P — o leitor continua GET-only: a promoção é POST separado, com a chave de módulo
-  // `legacy_archive:promote` + a chave da tela, e a decisão mora no fluxo durável de aprovações
+  // B-LEG-M14-03P — o leitor continua GET-only: a promoção é POST separado, com as chaves de leitura,
+  // ação, destino (`impound:create`) e tela; a decisão mora no fluxo durável de aprovações
   // (outro administrador). A execução cria processo NOVO no domínio vivo; nunca edita o histórico.
   const promotionGates = [
     requirePermission(LEGACY_ARCHIVE_PERMISSIONS.read),
     requirePermission(LEGACY_ARCHIVE_PERMISSIONS.promote),
+    requirePermission("impound:create"),
     requireLegacyArchiveScreenPermission,
   ];
   router.post(
