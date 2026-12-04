@@ -190,25 +190,42 @@ test("T-C11: tabela fixa dos 31 papéis impede qualquer delta lateral", () => {
 });
 
 test("T-C12 e T-C13: lista e detalhe completos registram antes de devolver", async () => {
-  const repository = new InMemoryPartyRepository();
-  const tenantId = randomUUID();
+  resetPartyRuntimeForTests();
+  const repository = getMemoryPartyRepositoryForTests();
+  const core = new CoreSaasRegistry(new InMemoryCoreSaasStore());
+  const tenant = core.createTenant({ name: "Organização C12", modules: ["customers"] });
+  const manager = core.createUser({ tenantId: tenant.id, name: "Gestor", email: "manager-c12@example.invalid", roles: ["manager"] });
+  const yard = core.createUser({ tenantId: tenant.id, name: "Pátio", email: "yard-c12@example.invalid", roles: ["legacy_yard_operator"] });
+  const consultation = core.createUser({ tenantId: tenant.id, name: "Consulta", email: "consultation-c12@example.invalid", roles: ["legacy_consultation"] });
+  const tenantId = tenant.id;
   const [one, two] = await Promise.all([seed(repository, tenantId, "Um"), seed(repository, tenantId, "Dois")]);
-  const resolve = withPersonalReadLog(async () => new PartyService(repository));
-  const service = await resolve();
-  const manager = actor(tenantId, "manager");
-  assert.equal((await service.list(manager, {})).length, 2);
-  assert.deepEqual(repository.accesses.map((row) => [row.partyId, row.actorId, row.fieldClass, row.purpose]).sort(), [
-    [one.id, manager.userId, "PERSONAL_DATA", "party_list"],
-    [two.id, manager.userId, "PERSONAL_DATA", "party_list"],
-  ].sort());
-  repository.accesses.length = 0;
-  assert.equal((await service.get(manager, one.id)).displayName, "Um");
-  assert.deepEqual(repository.accesses.map((row) => [row.partyId, row.actorId, row.purpose]), [[one.id, manager.userId, "party_detail"]]);
-  repository.accesses.length = 0;
-  const consultation = actor(tenantId, "legacy_consultation");
-  await service.list(consultation, {});
-  await service.get(consultation, one.id);
-  assert.equal(repository.accesses.length, 0);
+  const server: Server = createApp(new MemoryCoreSaasAdapter(core)).listen(0, "127.0.0.1");
+  await new Promise<void>((resolve) => server.once("listening", resolve));
+  try {
+    const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}/api/v1/parties`;
+    const headers = (user: { id: string }, role: string) => ({ "x-tenant-id": tenantId, "x-user-id": user.id, "x-role": role });
+    const managerList = await fetch(base, { headers: headers(manager, "manager") });
+    assert.equal(managerList.status, 200); assert.match(await managerList.text(), /\"displayName\":\"(Um|Dois)\"/);
+    assert.deepEqual(repository.accesses.map((row) => [row.partyId, row.actorId, row.fieldClass, row.purpose]).sort(), [
+      [one.id, manager.id, "PERSONAL_DATA", "party_list"], [two.id, manager.id, "PERSONAL_DATA", "party_list"],
+    ].sort());
+    repository.accesses.length = 0;
+    assert.equal((await fetch(base, { headers: headers(yard, "legacy_yard_operator") })).status, 200);
+    assert.equal(repository.accesses.length, 2, "papel legado pessoal também registra cada pessoa da lista");
+    repository.accesses.length = 0;
+    const detail = await fetch(`${base}/${one.id}`, { headers: headers(manager, "manager") });
+    assert.equal(detail.status, 200); assert.match(await detail.text(), /\"displayName\":\"Um\"/);
+    assert.deepEqual(repository.accesses.map((row) => [row.partyId, row.actorId, row.purpose]), [[one.id, manager.id, "party_detail"]]);
+    repository.accesses.length = 0;
+    const maskedList = await fetch(base, { headers: headers(consultation, "legacy_consultation") });
+    const maskedDetail = await fetch(`${base}/${one.id}`, { headers: headers(consultation, "legacy_consultation") });
+    assert.equal(maskedList.status, 200); assert.equal(maskedDetail.status, 200);
+    assert.equal((await maskedList.text()).includes(`\"displayName\":\"Um\"`), false);
+    assert.equal((await maskedDetail.text()).includes(`\"displayName\":\"Um\"`), false);
+    assert.equal(repository.accesses.length, 0);
+  } finally {
+    await new Promise<void>((resolve) => server.close(() => resolve())); resetPartyRuntimeForTests();
+  }
 });
 
 test("T-C7: pessoas do processo registram uma abertura por pessoa somente para papéis pessoais", async () => {
