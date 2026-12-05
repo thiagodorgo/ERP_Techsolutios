@@ -149,7 +149,7 @@ void main() {
         kDetalheOsAppearanceKey,
       ]);
       final screen = appAppearanceScreens.firstWhere((s) => s.key == _key);
-      expect(screen.label, 'Localização e consentimento');
+      expect(screen.label, 'Localização e aviso de uso');
       expect(screen.options.map((o) => o.label), [
         'Cartões de hoje',
         'Como o protótipo',

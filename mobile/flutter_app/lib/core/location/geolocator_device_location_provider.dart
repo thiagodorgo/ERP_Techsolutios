@@ -16,12 +16,26 @@ abstract class GeolocatorLocationPort {
   Future<bool> openAppSettings();
 }
 
-class NativeGeolocatorLocationPort implements GeolocatorLocationPort {
+/// Capacidades adicionais usadas pelo portão. Separadas da porta histórica
+/// para não quebrar implementações de captura que usam `implements`.
+abstract interface class LocationGateGeolocatorPort {
+  Stream<geo.ServiceStatus> serviceStatusStream();
+  Future<geo.LocationAccuracyStatus> locationAccuracy();
+  Future<bool> openLocationSettings();
+}
+
+class NativeGeolocatorLocationPort
+    implements GeolocatorLocationPort, LocationGateGeolocatorPort {
   const NativeGeolocatorLocationPort();
 
   @override
   Future<bool> isLocationServiceEnabled() {
     return geo.Geolocator.isLocationServiceEnabled();
+  }
+
+  @override
+  Stream<geo.ServiceStatus> serviceStatusStream() {
+    return geo.Geolocator.getServiceStatusStream();
   }
 
   @override
@@ -32,6 +46,11 @@ class NativeGeolocatorLocationPort implements GeolocatorLocationPort {
   @override
   Future<geo.LocationPermission> requestPermission() {
     return geo.Geolocator.requestPermission();
+  }
+
+  @override
+  Future<geo.LocationAccuracyStatus> locationAccuracy() {
+    return geo.Geolocator.getLocationAccuracy();
   }
 
   @override
@@ -46,6 +65,11 @@ class NativeGeolocatorLocationPort implements GeolocatorLocationPort {
   @override
   Future<bool> openAppSettings() {
     return geo.Geolocator.openAppSettings();
+  }
+
+  @override
+  Future<bool> openLocationSettings() {
+    return geo.Geolocator.openLocationSettings();
   }
 }
 

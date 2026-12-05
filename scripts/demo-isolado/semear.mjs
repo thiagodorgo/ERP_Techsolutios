@@ -59,7 +59,7 @@ const CHAVE_MARCADOR = "demo_isolado.fixture_sha256";
 // O consentimento de rastreio (B-SAN3-10b-SEED-CONSENT): a versao do texto e a do app
 // (`mobile/flutter_app/lib/core/location/location_consent_store.dart`), e ele so se liga pela rota do app, com a
 // sessao do proprio titular (D-ORQ-568-CONSENTIMENTO-SO-PELO-APP).
-const TEXTO_DO_CONSENTIMENTO = "2026-11.b-san3-17.v1";
+const TEXTO_DO_CONSENTIMENTO = "2026-12.b-loc-gate.v1";
 const ROTA_DO_ACEITE = "/mobile/location-consent";
 
 // UUID v4 deterministico a partir de uma semente (o aceite exige UUID): a repeticao e a mesma decisao na auditoria.

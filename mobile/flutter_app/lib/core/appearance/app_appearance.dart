@@ -65,7 +65,7 @@ const kLocationConsentAppearanceKey = 'localizacao-consentimento';
 /// O rótulo da tela de localização no seletor (Emenda 3, §1: o título da
 /// maquete e o nome da chave; "Localização" sozinho repetiria a linha de
 /// Privacidade do Perfil).
-const kLocationConsentAppearanceLabel = 'Localização e consentimento';
+const kLocationConsentAppearanceLabel = 'Localização e aviso de uso';
 
 /// A chave da execução do guincho, seção Vistorias
 /// (`execucao-guincho-3opcoes.reference.html`; F2).

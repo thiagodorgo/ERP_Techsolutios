@@ -55,6 +55,8 @@ import 'package:erp_techsolutions_mobile/shared/theme/erp_mobile_theme.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+
+import '../support/location_gate_test_support.dart';
 import 'package:go_router/go_router.dart';
 
 import 'bapporg2_fakes.dart';
@@ -287,6 +289,7 @@ Future<_H> _abre(
   final container = ProviderContainer(
     retry: (_, _) => null,
     overrides: [
+      ...locationGateOpenOverrides,
       authTokenStorageProvider.overrideWithValue(storage),
       authRepositoryProvider.overrideWithValue(
         DioAuthRepository(client: authDio, storage: storage),

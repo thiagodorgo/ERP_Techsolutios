@@ -38,8 +38,8 @@ final _captureRegisteredProvider = FutureProvider.autoDispose<bool>((
 /// "Como usamos sua localização", em que cada linha abre o detalhe logo abaixo
 /// (`MobileExpandableRow`). Cada cartão abre a linha correspondente.
 ///
-/// A decisão (aceitar, revogar e "Agora não") vai à organização pelo
-/// `LocationConsentSync`, antes de qualquer posição; sem conexão, ela espera.
+/// A retirada vai à organização pelo `LocationConsentSync`, antes de qualquer
+/// posição; sem conexão, ela espera. O aceite acontece somente no portão.
 class LocationConsentScreen extends ConsumerStatefulWidget {
   const LocationConsentScreen({super.key});
 
@@ -266,8 +266,8 @@ class _LocationConsentScreenState extends ConsumerState<LocationConsentScreen> {
             ),
           ),
           const SizedBox(height: 16),
-          // As ações vêm logo depois dos três cartões (W11): "Agora não" fica
-          // inteiro na tela, sem rolar, sempre que "Permitir" aparece.
+          // A retirada fica logo depois dos cartões. O aceite acontece somente
+          // no portão obrigatório de entrada.
           const _ConsentActions(),
           const SizedBox(height: 16),
           _ConsentUsageList(
@@ -310,10 +310,10 @@ class _LocationConsentScreenState extends ConsumerState<LocationConsentScreen> {
       const _UsageRow(
         id: 'mudar',
         icon: Icons.undo_outlined,
-        title: 'Revogue quando quiser',
+        title: 'Retirar o aceite',
         lines: [
-          'Você pode revogar a qualquer momento em Perfil › Privacidade.',
-          'Ao revogar, a captura para na hora, e o que ainda não foi enviado é apagado do celular.',
+          'Você pode retirar o aceite em Perfil › Privacidade. Sem o aceite, o app deixa de abrir até você aceitar de novo.',
+          'Ao retirar o aceite, a captura para na hora, e a localização ainda não enviada é apagada do celular. Atendimentos, vistorias, fotos e despesas ficam guardados.',
           locationConsentHistoryText,
         ],
       ),
@@ -327,8 +327,8 @@ class _LocationConsentScreenState extends ConsumerState<LocationConsentScreen> {
         ),
         lines: [organization.line],
         facts: [
-          ('Sua decisão', decision.short),
-          ('Decidida em', _dayTime(status.decidedAt)),
+          ('Aviso', decision.short),
+          ('Aceito em', _dayTime(status.decidedAt)),
           ('Na organização', organization.short),
         ],
       ),
@@ -372,8 +372,32 @@ class _ConsentScreenSync {
   Future<void> decline(String tenantId) =>
       _run('decline', (sync) => sync.decline(tenantId));
 
-  Future<void> revoke(String tenantId) =>
-      _run('revoke', (sync) => sync.revoke(tenantId));
+  Future<void> revoke(String tenantId) => _confirmAndRevoke(tenantId);
+
+  Future<void> _confirmAndRevoke(String tenantId) async {
+    final confirmed = await showDialog<bool>(
+      context: _state.context,
+      builder: (context) => AlertDialog(
+        title: const Text('Retirar o aceite da localização?'),
+        content: const Text(
+          'O app será bloqueado até você aceitar de novo. O que você já fez continua guardado.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(context).pop(false),
+            child: const Text('Cancelar'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.of(context).pop(true),
+            child: const Text('Retirar e bloquear'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed == true) {
+      await _run('revoke', (sync) => sync.revoke(tenantId));
+    }
+  }
 
   Future<void> _run(
     String action,
@@ -452,44 +476,20 @@ class _ConsentActionsView extends StatelessWidget {
         icon: busy == 'revoke'
             ? const _ButtonSpinner()
             : const Icon(Icons.block_outlined),
-        label: const Text('Revogar consentimento'),
+        label: const Text('Retirar o aceite'),
       );
     }
-    final permit = FilledButton.icon(
-      key: const Key('consent-accept'),
-      onPressed: () => consentSync.accept(tenantId),
-      icon: busy == 'accept'
-          ? const _ButtonSpinner(onPrimary: true)
-          : const Icon(Icons.check_circle_outline),
-      label: const Text('Permitir durante o uso do app'),
-    );
-    if (!status.needsDecision) return permit;
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        permit,
-        const SizedBox(height: 10),
-        OutlinedButton(
-          key: const Key('consent-decline'),
-          onPressed: () => consentSync.decline(tenantId),
-          child: const Text('Agora não'),
-        ),
-        const SizedBox(height: 10),
-        const Text(
-          'Você pode mudar isso depois em Perfil › Privacidade.',
-          key: Key('consent-later-note'),
-          textAlign: TextAlign.center,
-          style: TextStyle(fontSize: 12.5, color: ErpMobileTheme.inkMuted),
-        ),
-      ],
+    return const Text(
+      'O aviso é aceito na entrada do app. Volte ao início para continuar.',
+      key: Key('consent-gate-note'),
+      textAlign: TextAlign.center,
+      style: TextStyle(fontSize: 12.5, color: ErpMobileTheme.inkMuted),
     );
   }
 }
 
 class _ButtonSpinner extends StatelessWidget {
-  const _ButtonSpinner({this.onPrimary = false});
-
-  final bool onPrimary;
+  const _ButtonSpinner();
 
   @override
   Widget build(BuildContext context) => SizedBox(
@@ -497,7 +497,7 @@ class _ButtonSpinner extends StatelessWidget {
     height: 18,
     child: CircularProgressIndicator(
       strokeWidth: 2,
-      color: onPrimary ? Colors.white : null,
+      color: null,
       semanticsLabel: 'Registrando',
     ),
   );
@@ -661,7 +661,7 @@ class _BlockedBody extends StatelessWidget {
           if (scope.status.granted) ...[
             const SizedBox(height: 14),
             const Text(
-              'Consentimento concedido · Permitido durante o uso do app.',
+              'Aviso aceito · Permitido durante o uso do app.',
               textAlign: TextAlign.center,
               style: TextStyle(fontSize: 13, color: ErpMobileTheme.inkMuted),
             ),
@@ -672,7 +672,7 @@ class _BlockedBody extends StatelessWidget {
               icon: scope.busy == 'revoke'
                   ? const _ButtonSpinner()
                   : const Icon(Icons.block_outlined),
-              label: const Text('Revogar consentimento'),
+              label: const Text('Retirar o aceite'),
             ),
           ],
         ],
@@ -689,26 +689,26 @@ class _DecisionView {
     final kind = status.kind;
     if (status.needsDecision || kind == null) {
       return const _DecisionView(
-        'Consentimento pendente',
-        'Autorize para poder enviar sua localização.',
+        'Aceite pendente',
+        'Aceite o aviso na entrada para continuar usando o app.',
         'Pendente',
       );
     }
     return switch (kind) {
       LocationConsentDecisionKind.granted => const _DecisionView(
-        'Consentimento concedido',
+        'Aviso aceito',
         'Permitido durante o uso do app.',
         'Permitido',
       ),
       LocationConsentDecisionKind.revoked => _DecisionView(
-        'Consentimento pendente',
+        'Aceite pendente',
         locationConsentDeclineLine(kind),
-        'Revogado',
+        'Aceite retirado',
       ),
       LocationConsentDecisionKind.declined => _DecisionView(
-        'Consentimento pendente',
+        'Aceite pendente',
         locationConsentDeclineLine(kind),
-        'Não permitido',
+        'Aviso não aceito',
       ),
     };
   }
@@ -772,8 +772,8 @@ class _OrganizationView {
   };
 }
 
-/// A linha de estado da organização (§2.4 do plano v2; "Revogado" e "Não
-/// permitido" moram no cartão da decisão, E2.6).
+/// A linha de estado da organização (§2.4 do plano v2; "Aceite retirado" e
+/// "Aviso não aceito" moram no cartão da decisão, E2.6).
 String locationConsentOrganizationLine(LocationConsentStatus status) {
   if (status.needsReconfirm) {
     return 'Confirme de novo: a sua organização não registrou a decisão anterior.';
