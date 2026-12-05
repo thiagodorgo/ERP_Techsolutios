@@ -57,6 +57,10 @@ if (!connectionString) {
       for (const action of PORTAL_ACTIONS) {
         assert.match(checks[0].definition, new RegExp(`'${action}'`), `PORTAL_ACTIONS ⊆ CHECK: ${action}`);
       }
+      // IGUALDADE nos dois sentidos: ação no CHECK ausente da allowlist do app (ou vice-versa) é divergência
+      // entre o predicado do banco e o catálogo da aplicação — mata MU-16 (remover QUEUE_LISTED da lista) por NOME.
+      const constraintActions = (checks[0].definition.match(/'[A-Z_]+'/g) ?? []).map((value) => value.slice(1, -1));
+      assert.deepEqual(new Set(constraintActions), new Set([...PORTAL_ACTIONS]));
 
       // (2) INSERT real de cada ação (14 antigas + 2 novas) sob RLS — todas aceitas; inválida rejeitada.
       const tenant = await client.tenant.create({ data: { name: `Queue log drill ${suffix}`, slug: `queue-log-drill-${suffix}` } });
