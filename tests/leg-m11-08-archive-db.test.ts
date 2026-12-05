@@ -6,11 +6,98 @@ import { createPrismaClient } from "../src/database/pg-connection.js";
 import { withTenantRls } from "../src/database/rls.js";
 import { PrismaLegacyArchiveReadRepository } from "../src/modules/legacy-archive/legacy-archive-prisma.repository.js";
 import { PrismaLegacyArchiveRepository } from "../src/modules/legacy-archive/legacy-archive.repository.js";
+import { PrismaLegacyImportRepository } from "../src/modules/legacy-import/legacy-import-prisma.repository.js";
+import { PrismaLegacyUserReconciliationRepository } from "../src/modules/legacy-import/legacy-user-reconciliation-prisma.repository.js";
+import { LEGACY_USER_COLUMNS, reconcileLegacyUser, type LegacyUserRow } from "../src/modules/legacy-import/legacy-user-reconciliation.js";
 import { createEphemeralRole } from "./helpers/auth-identity-fixture.js";
 
 const connectionString = process.env.DATABASE_URL;
 
 if (connectionString) {
+  test("T-07 banco: S01–S13 preservados sem Permission, RolePermission ou grant", async () => {
+    const admin = createPrismaClient(connectionString);
+    const role = await createEphemeralRole(admin, connectionString);
+    let tenantId: string | undefined;
+    try {
+      const posture = await role.client.$queryRawUnsafe<Array<{ rolsuper: boolean; rolbypassrls: boolean }>>(
+        "SELECT rolsuper, rolbypassrls FROM pg_roles WHERE rolname = current_user",
+      );
+      assert.deepEqual(posture, [{ rolsuper: false, rolbypassrls: false }]);
+      const globalCounts = async () => {
+        const [counts] = await admin.$queryRawUnsafe<Array<{ permissions: number; role_permissions: number; user_permission_grants: number }>>(
+          `SELECT (SELECT count(*)::int FROM permissions) permissions,
+                  (SELECT count(*)::int FROM role_permissions) role_permissions,
+                  (SELECT count(*)::int FROM user_permission_grants) user_permission_grants`,
+        );
+        return counts!;
+      };
+      const before = await globalCounts();
+      const suffix = randomUUID().replaceAll("-", "").slice(0, 12);
+      const tenant = await admin.tenant.create({ data: { name: "Acervo sintético letras", slug: `m11-08-letters-${suffix}` } });
+      tenantId = tenant.id;
+      const batch = await new PrismaLegacyImportRepository(role.client).createBatch(tenantId, {
+        sourceSnapshot: "snapshot-sintetico", extractorVersion: "1", transformerVersion: "m11-08@1",
+        dictionaryVersion: "m14-04@1", scope: "people",
+      });
+      const repo = new PrismaLegacyUserReconciliationRepository(role.client);
+      const createdIds: string[] = [];
+      for (let n = 1; n <= 13; n++) {
+        const letter = `S${String(n).padStart(2, "0")}`;
+        const fields = Object.fromEntries(LEGACY_USER_COLUMNS.map((column) => [column, null]));
+        const row = {
+          ...fields, us_id: `LEG-${letter}`, us_nome: `Pessoa sintética ${letter}`,
+          us_email: `leg-${letter.toLowerCase()}@example.invalid`, us_status: "S",
+          us_empresa: "EMP-A", us_empresa_acesso: "EMP-A", us_nivel: letter,
+        } as LegacyUserRow;
+        const decision = reconcileLegacyUser(row, {
+          cutoverAt: new Date("2026-12-01T15:00:00.000Z"), businessTimeZone: "America/Sao_Paulo",
+          activityEvidence: { occurredAt: new Date("2026-12-01T14:00:00.000Z"), sourceRef: "evento-sintetico", unambiguous: true },
+          organizationMapping: { version: "mapa-v1", approvedByRole: "group_admin", bothCompaniesResolved: true },
+          permissionMappingResolved: true, operationalScopeResolved: true,
+        });
+        const result = await repo.persist(tenantId, { importBatchId: batch.id, businessTimeZone: "America/Sao_Paulo", decision });
+        assert.equal(result.status, "awaiting_invitation", letter);
+        assert.ok(result.user_id);
+        createdIds.push(result.user_id);
+      }
+      assert.deepEqual(await globalCounts(), before, "nenhum Permission, RolePermission ou UserPermissionGrant novo");
+      const [rows] = await withTenantRls(role.client, tenantId, (tx) => tx.$queryRawUnsafe<Array<{
+        reconciliations: number; inactive_users: number; assignments: number; grants: number;
+        credentials: number; sessions: number; preserved: number;
+      }>>(
+        `SELECT (SELECT count(*)::int FROM legacy_user_reconciliations WHERE status='awaiting_invitation') reconciliations,
+                (SELECT count(*)::int FROM users WHERE status='inactive') inactive_users,
+                (SELECT count(*)::int FROM user_role_assignments WHERE user_id = ANY($1::uuid[])) assignments,
+                (SELECT count(*)::int FROM user_permission_grants WHERE user_id = ANY($1::uuid[])) grants,
+                (SELECT count(*)::int FROM local_auth_credentials WHERE user_id = ANY($1::uuid[])) credentials,
+                (SELECT count(*)::int FROM auth_sessions WHERE user_id = ANY($1::uuid[])) sessions,
+                (SELECT count(*)::int FROM historical_records WHERE source_table='usuarios'
+                  AND payload->>'us_nivel' = ANY($2::text[])) preserved`,
+        createdIds, Array.from({ length: 13 }, (_, i) => `S${String(i + 1).padStart(2, "0")}`),
+      ));
+      assert.deepEqual(rows, { reconciliations: 13, inactive_users: 13, assignments: 0, grants: 0, credentials: 0, sessions: 0, preserved: 13 });
+      const historical = await withTenantRls(role.client, tenantId, (tx) => tx.historicalRecord.findMany({
+        where: { tenant_id: tenantId, source_table: "usuarios" }, select: { source_key: true, payload: true },
+      }));
+      for (const item of historical) {
+        const letter = item.source_key.slice(4);
+        assert.equal((item.payload as Record<string, unknown>).us_nivel, letter);
+      }
+    } finally {
+      try {
+        if (tenantId) {
+          for (const table of ["legacy_user_reconciliations", "legacy_record_maps", "historical_records", "legacy_import_batches", "users"]) {
+            await admin.$executeRawUnsafe(`DELETE FROM ${table} WHERE tenant_id = $1::uuid`, tenantId);
+          }
+          await admin.tenant.delete({ where: { id: tenantId } });
+        }
+      } finally {
+        await role.drop();
+        await admin.$disconnect();
+      }
+    }
+  });
+
   test("T-05/T-06 banco: três tenants, predicado da lista e FORCE RLS sob NOBYPASSRLS", async () => {
     const admin = createPrismaClient(connectionString);
     const role = await createEphemeralRole(admin, connectionString);
