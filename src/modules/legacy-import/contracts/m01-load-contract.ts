@@ -518,7 +518,9 @@ function zoneOffsetMinutes(utcMs: number, timeZone: string): number {
     minute: "2-digit",
     second: "2-digit",
   }).formatToParts(new Date(utcMs));
-  const read = (type: string): number => Number(parts.find((part) => part.type === type)?.value);
+  // Mapa por campo do relógio (ano, mês, dia...): sem comparar `type` solto, que o censo do despacho lê como despacho.
+  const fields = new Map(parts.map((part) => [part.type as string, part.value]));
+  const read = (field: string): number => Number(fields.get(field));
   const asUtc = Date.UTC(read("year"), read("month") - 1, read("day"), read("hour"), read("minute"), read("second"));
   return Math.round((asUtc - utcMs) / 60_000);
 }
