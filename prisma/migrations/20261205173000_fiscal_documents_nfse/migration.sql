@@ -1,4 +1,8 @@
--- B-LEG-M07-02a. Reservation and durable dispatch intent; no external call in this transaction.
+-- B-LEG-M07-02a (plano-B-LEG-M07-02 §2/§5, Emenda E2) — fiscal_documents: reserva de NFS-e por encargo e
+-- intenção durável de despacho. ADITIVA e forward-only: nenhuma tabela existente é alterada. A chamada externa
+-- NÃO acontece nesta transação (porta NfseIssuerPort; worker com lease fora da tx). TRANSAÇÃO EXPLÍCITA
+-- (D-MIGRACAO-COM-TRANSACAO-EXPLICITA). RLS ENABLE+FORCE no molde 20261203020000 (NULLIF no GUC).
+-- ROLLBACK (runbook, MANUAL): bloco -- down no fim deste arquivo.
 BEGIN;
 
 CREATE TABLE "fiscal_documents" (
@@ -54,7 +58,12 @@ ALTER TABLE "fiscal_documents" ADD CONSTRAINT "fiscal_documents_issuer_fkey" FOR
 ALTER TABLE "fiscal_documents" ENABLE ROW LEVEL SECURITY;
 ALTER TABLE "fiscal_documents" FORCE ROW LEVEL SECURITY;
 CREATE POLICY "fiscal_documents_tenant_isolation" ON "fiscal_documents"
-  USING ("tenant_id" = current_setting('app.current_tenant_id', true)::uuid)
-  WITH CHECK ("tenant_id" = current_setting('app.current_tenant_id', true)::uuid);
+  USING ("tenant_id" = NULLIF(current_setting('app.current_tenant_id', true), '')::uuid)
+  WITH CHECK ("tenant_id" = NULLIF(current_setting('app.current_tenant_id', true), '')::uuid);
 
 COMMIT;
+
+-- down (MANUAL, nunca automático; só em ambiente SEM dado real; psql -v ON_ERROR_STOP=1 --single-transaction -f <down.sql>):
+--   DROP TABLE IF EXISTS "fiscal_documents";
+--   DELETE FROM "_prisma_migrations" WHERE "migration_name" = '20261205173000_fiscal_documents_nfse';
+--   -- políticas, índices, CHECKs e FKs caem junto com a tabela; nenhuma outra tabela é tocada.

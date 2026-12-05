@@ -19,3 +19,16 @@ export function toTaxRuleDto(item: FiscalTaxRule) {
 export function toIssuerSettingDto(item: TenantFiscalSetting) {
   return { id: item.id, economicGroupId: item.economicGroupId, supersedesSettingId: item.supersedesSettingId, scopeType: item.scopeType, issuerDocument: item.issuerDocument, issuerMunicipalityCode: item.issuerMunicipalityCode, status: item.status, effectiveFrom: item.effectiveFrom, effectiveTo: item.effectiveTo, createdBy: item.createdBy, createdAt: item.createdAt.toISOString(), credentialConfigured: true };
 }
+
+// B-LEG-M07-02a — allowlist ESTRITA da resposta pública do documento fiscal (plano §2): id, status, valor e
+// papel do tomador. Sem CPF/CNPJ, endereço, segredo, chave, URL de storage, path, bucket, pedido bruto ou
+// tenant_id.
+export function toFiscalDocumentDto(document: import("./fiscal-document.types.js").FiscalDocument) {
+  return {
+    id: document.id,
+    status: document.status,
+    totalAmount: document.totalAmount,
+    currency: document.currency,
+    recipientRole: document.recipientRole,
+  };
+}

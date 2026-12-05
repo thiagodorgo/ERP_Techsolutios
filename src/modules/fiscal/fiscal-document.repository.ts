@@ -1,0 +1,345 @@
+// B-LEG-M07-02a — repositório do documento fiscal: reserva atômica (valida ledger + grava documento + intenção
+// durável de despacho numa transação só), idempotência (tenant_id, actor_id, client_action_id) com digest privado
+// e exclusividade (tenant_id, charge_id, document_type). A chamada externa NUNCA acontece aqui.
+import { createHash, randomUUID } from "node:crypto";
+
+import { calculateIssCents } from "./fiscal.service.js";
+import { getMemoryChargeRepositoryForTests } from "../charging/charge.service.js";
+import { getMemoryImpoundRepositoryForTests } from "../impound/impound.service.js";
+import { getMemoryYardRepositoryForTests } from "../yard/yard.service.js";
+import {
+  FISCAL_DOCUMENT_TYPE,
+  FiscalDocumentError,
+  type FiscalDocument,
+  type FiscalDocumentProcessContext,
+  type FiscalDocumentRecipient,
+  type FiscalDocumentServiceSnapshot,
+} from "./fiscal-document.types.js";
+import type { FiscalServiceClassification, FiscalTaxRule, TenantFiscalSetting } from "./fiscal.types.js";
+
+export type ReserveFiscalDocumentInput = {
+  readonly tenantId: string;
+  readonly actorId: string;
+  readonly clientActionId: string;
+  readonly processId: string;
+  readonly chargeId: string;
+  readonly recipient: FiscalDocumentRecipient;
+  readonly classification: FiscalServiceClassification;
+  readonly taxRule: FiscalTaxRule;
+  readonly issuerSetting: TenantFiscalSetting;
+  readonly now: Date;
+};
+
+export type ReserveFiscalDocumentResult = {
+  readonly document: FiscalDocument;
+  readonly replayed: boolean;
+};
+
+export interface FiscalDocumentRepository {
+  loadProcessContext(tenantId: string, processId: string): Promise<FiscalDocumentProcessContext | undefined>;
+  reserve(input: ReserveFiscalDocumentInput): Promise<ReserveFiscalDocumentResult>;
+  findByCharge(tenantId: string, processId: string, chargeId: string): Promise<FiscalDocument | undefined>;
+  leaseNextPending(tenantId: string, now: Date, leaseMs: number): Promise<FiscalDocument | undefined>;
+  leaseForResolution(tenantId: string, now: Date, leaseMs: number): Promise<FiscalDocument | undefined>;
+  markSent(tenantId: string, documentId: string, now: Date, leaseMs: number): Promise<void>;
+  markProcessing(tenantId: string, documentId: string, externalId: string, at: Date): Promise<FiscalDocument | undefined>;
+  markRejected(tenantId: string, documentId: string, code: string, at: Date): Promise<FiscalDocument | undefined>;
+  markUnknown(tenantId: string, documentId: string, at: Date): Promise<FiscalDocument | undefined>;
+  releaseLease(tenantId: string, documentId: string): Promise<void>;
+  reset?(): void;
+}
+
+export type FiscalLedgerProcess = {
+  readonly status: string;
+  readonly yardId: string | null;
+  readonly removalDocumentNumber: string | null;
+};
+
+export type FiscalLedgerCharge = {
+  readonly id: string;
+  readonly kind: string;
+  readonly totalAmount: string;
+  readonly currency: string;
+  readonly description: string | null;
+  readonly refDate: string | null;
+  readonly settledAt: Date | null;
+};
+
+export type FiscalLedgerYard = {
+  readonly id: string;
+  readonly cityIbgeCode: string | null;
+};
+
+export interface FiscalDocumentLedger {
+  loadProcess(tenantId: string, processId: string): Promise<FiscalLedgerProcess | undefined>;
+  loadCharge(tenantId: string, processId: string, chargeId: string): Promise<FiscalLedgerCharge | undefined>;
+  loadYard(tenantId: string, yardId: string): Promise<FiscalLedgerYard | undefined>;
+}
+
+export class MemoryFiscalDocumentLedger implements FiscalDocumentLedger {
+  async loadProcess(tenantId: string, processId: string): Promise<FiscalLedgerProcess | undefined> {
+    const process = await getMemoryImpoundRepositoryForTests().findProcessById(tenantId, processId);
+    if (!process) return undefined;
+    return {
+      status: process.status,
+      yardId: process.yardId ?? null,
+      removalDocumentNumber: process.removalDocumentNumber ?? null,
+    };
+  }
+
+  async loadCharge(tenantId: string, processId: string, chargeId: string): Promise<FiscalLedgerCharge | undefined> {
+    const charges = await getMemoryChargeRepositoryForTests().listCharges({ tenantId, processId });
+    const charge = charges.find((item) => item.id === chargeId);
+    if (!charge) return undefined;
+    return {
+      id: charge.id,
+      kind: charge.kind,
+      totalAmount: charge.totalAmount,
+      currency: charge.currency,
+      description: charge.description ?? null,
+      refDate: charge.refDate ?? null,
+      settledAt: charge.settledAt ?? null,
+    };
+  }
+
+  async loadYard(tenantId: string, yardId: string): Promise<FiscalLedgerYard | undefined> {
+    const yard = await getMemoryYardRepositoryForTests().findYardById(tenantId, yardId);
+    if (!yard) return undefined;
+    return { id: yard.id, cityIbgeCode: yard.cityIbgeCode ?? null };
+  }
+}
+
+const CANONICAL_AMOUNT = /^-?\d+\.\d{2}$/;
+
+export function parseCanonicalAmountCents(value: string): bigint {
+  if (!CANONICAL_AMOUNT.test(value)) {
+    throw new FiscalDocumentError(422, "FISCAL_AMOUNT_INVALID", "ledger_amount_invalid", "Persisted ledger amount is not canonical money.");
+  }
+  const [whole, fraction] = value.split(".");
+  const sign = whole!.startsWith("-") ? -1n : 1n;
+  const digits = sign === -1n ? whole!.slice(1) : whole!;
+  return sign * (BigInt(digits) * 100n + BigInt(fraction!));
+}
+
+export function isoBusinessDateUtc(now: Date): string {
+  return now.toISOString().slice(0, 10);
+}
+
+export function computePayloadDigest(input: ReserveFiscalDocumentInput): string {
+  const canonical = JSON.stringify({
+    v: 1,
+    documentType: FISCAL_DOCUMENT_TYPE,
+    processId: input.processId,
+    chargeId: input.chargeId,
+    recipientRole: input.recipient.role,
+    partyId: input.recipient.partyId,
+    classificationId: input.classification.id,
+    taxRuleId: input.taxRule.id,
+    issuerSettingId: input.issuerSetting.id,
+  });
+  return createHash("sha256").update(canonical).digest("hex");
+}
+
+export type LedgerEligibilityContext = {
+  readonly process: FiscalLedgerProcess;
+  readonly yardCityIbgeCode: string | null;
+  readonly charge: FiscalLedgerCharge;
+};
+
+// Validações de elegibilidade do ledger (plano §2): processo liberado, encargo liquidado e positivo, pátio do
+// processo com município de prestação. Roda DENTRO da transação de reserva (memória e Prisma) — nunca antes.
+export function assertLedgerEligibility(context: LedgerEligibilityContext): void {
+  if (context.process.status !== "RELEASED") {
+    throw new FiscalDocumentError(422, "FISCAL_DOCUMENT_PENDING", "process_not_released", "Only a released impound process may issue an NFS-e.");
+  }
+  if (!context.process.yardId) {
+    throw new FiscalDocumentError(422, "FISCAL_DOCUMENT_PENDING", "yard_required", "The impound process has no yard; NFS-e requires the provision municipality.");
+  }
+  if (!context.yardCityIbgeCode) {
+    throw new FiscalDocumentError(422, "FISCAL_DOCUMENT_PENDING", "yard_municipality_required", "The yard has no municipal IBGE code; NFS-e requires the provision municipality.");
+  }
+  if (!context.charge.settledAt) {
+    throw new FiscalDocumentError(422, "FISCAL_DOCUMENT_PENDING", "charge_not_settled", "Only a settled charge may issue an NFS-e.");
+  }
+  if (parseCanonicalAmountCents(context.charge.totalAmount) <= 0n) {
+    throw new FiscalDocumentError(422, "FISCAL_DOCUMENT_PENDING", "non_positive_amount", "Zero or negative charges do not issue an NFS-e.");
+  }
+}
+
+export function buildFiscalDocumentRecord(
+  input: ReserveFiscalDocumentInput,
+  context: LedgerEligibilityContext,
+): FiscalDocument {
+  const amountCents = parseCanonicalAmountCents(context.charge.totalAmount);
+  const businessDate = isoBusinessDateUtc(input.now);
+  const issCents = calculateIssCents(amountCents, input.taxRule, businessDate);
+  const serviceSnapshot: FiscalDocumentServiceSnapshot = {
+    serviceCode: input.classification.serviceCode,
+    description: input.classification.description,
+    amountCents: amountCents.toString(),
+    issCents: issCents.toString(),
+    ratePercent: input.taxRule.ratePercent,
+    regime: input.taxRule.regime,
+    taxCode: input.taxRule.taxCode,
+    provisionMunicipalityCode: context.yardCityIbgeCode!,
+    issuerMunicipalityCode: input.issuerSetting.issuerMunicipalityCode,
+    ...(context.process.removalDocumentNumber ? { removalDocumentNumber: context.process.removalDocumentNumber } : {}),
+    businessDate,
+    competence: businessDate.slice(0, 7),
+  };
+  return {
+    id: randomUUID(),
+    tenantId: input.tenantId,
+    processId: input.processId,
+    chargeId: input.chargeId,
+    yardId: context.process.yardId!,
+    documentType: FISCAL_DOCUMENT_TYPE,
+    status: "DRAFT",
+    totalAmount: context.charge.totalAmount,
+    currency: context.charge.currency,
+    recipientRole: input.recipient.role,
+    recipientSnapshot: input.recipient,
+    classificationId: input.classification.id,
+    taxRuleId: input.taxRule.id,
+    issuerSettingId: input.issuerSetting.id,
+    serviceSnapshot,
+    actorId: input.actorId,
+    clientActionId: input.clientActionId,
+    payloadDigest: computePayloadDigest(input),
+    dispatchState: "PENDING",
+    dispatchLeaseUntil: null,
+    externalId: null,
+    issuedAt: null,
+    failureCode: null,
+    createdAt: input.now,
+    updatedAt: input.now,
+  };
+}
+
+export class InMemoryFiscalDocumentRepository implements FiscalDocumentRepository {
+  private readonly rows: FiscalDocument[] = [];
+
+  constructor(private readonly ledger: FiscalDocumentLedger = new MemoryFiscalDocumentLedger()) {}
+
+  async loadProcessContext(tenantId: string, processId: string): Promise<FiscalDocumentProcessContext | undefined> {
+    return this.ledger.loadProcess(tenantId, processId);
+  }
+
+  async reserve(input: ReserveFiscalDocumentInput): Promise<ReserveFiscalDocumentResult> {
+    const digest = computePayloadDigest(input);
+    const existingByKey = this.rows.find(
+      (row) => row.tenantId === input.tenantId && row.actorId === input.actorId && row.clientActionId === input.clientActionId,
+    );
+    if (existingByKey) {
+      if (existingByKey.payloadDigest === digest) return { document: existingByKey, replayed: true };
+      throw new FiscalDocumentError(409, "FISCAL_DOCUMENT_CONFLICT", "idempotency_conflict", "The client action id was already used with a different payload.");
+    }
+    const process = await this.ledger.loadProcess(input.tenantId, input.processId);
+    if (!process) {
+      throw new FiscalDocumentError(404, "NOT_FOUND", "process_not_found", "Impound process was not found.");
+    }
+    const charge = await this.ledger.loadCharge(input.tenantId, input.processId, input.chargeId);
+    if (!charge) {
+      throw new FiscalDocumentError(404, "NOT_FOUND", "charge_not_found", "Process charge was not found.");
+    }
+    const yard = process.yardId ? await this.ledger.loadYard(input.tenantId, process.yardId) : undefined;
+    assertLedgerEligibility({ process, yardCityIbgeCode: yard?.cityIbgeCode ?? null, charge });
+    if (this.rows.some((row) => row.tenantId === input.tenantId && row.chargeId === input.chargeId && row.documentType === FISCAL_DOCUMENT_TYPE)) {
+      throw new FiscalDocumentError(409, "FISCAL_DOCUMENT_CONFLICT", "document_exists", "An NFS-e document already exists for this charge.");
+    }
+    const document = buildFiscalDocumentRecord(input, { process, yardCityIbgeCode: yard!.cityIbgeCode, charge });
+    this.rows.push(document);
+    return { document, replayed: false };
+  }
+
+  async findByCharge(tenantId: string, processId: string, chargeId: string): Promise<FiscalDocument | undefined> {
+    return this.rows.find(
+      (row) => row.tenantId === tenantId && row.processId === processId && row.chargeId === chargeId && row.documentType === FISCAL_DOCUMENT_TYPE,
+    );
+  }
+
+  async leaseNextPending(tenantId: string, now: Date, leaseMs: number): Promise<FiscalDocument | undefined> {
+    const candidate = this.rows.find(
+      (row) =>
+        row.tenantId === tenantId &&
+        row.dispatchState === "PENDING" &&
+        (!row.dispatchLeaseUntil || row.dispatchLeaseUntil.getTime() <= now.getTime()),
+    );
+    return candidate ? this.lease(candidate, now, leaseMs) : undefined;
+  }
+
+  async leaseForResolution(tenantId: string, now: Date, leaseMs: number): Promise<FiscalDocument | undefined> {
+    const candidate = this.rows.find(
+      (row) =>
+        row.tenantId === tenantId &&
+        (row.dispatchState === "SENT" || row.dispatchState === "UNKNOWN") &&
+        (!row.dispatchLeaseUntil || row.dispatchLeaseUntil.getTime() <= now.getTime()),
+    );
+    return candidate ? this.lease(candidate, now, leaseMs) : undefined;
+  }
+
+  async markSent(tenantId: string, documentId: string, now: Date, leaseMs: number): Promise<void> {
+    this.mutate(tenantId, documentId, (row) => ({ ...row, dispatchState: "SENT", dispatchLeaseUntil: new Date(now.getTime() + leaseMs), updatedAt: now }));
+  }
+
+  async markProcessing(tenantId: string, documentId: string, externalId: string, at: Date): Promise<FiscalDocument | undefined> {
+    return this.mutate(tenantId, documentId, (row) => ({
+      ...row,
+      status: "PROCESSING",
+      dispatchState: "DONE",
+      dispatchLeaseUntil: null,
+      externalId,
+      issuedAt: at,
+      failureCode: null,
+      updatedAt: at,
+    }));
+  }
+
+  async markRejected(tenantId: string, documentId: string, code: string, at: Date): Promise<FiscalDocument | undefined> {
+    return this.mutate(tenantId, documentId, (row) => ({
+      ...row,
+      status: "REJECTED",
+      dispatchState: "REJECTED",
+      dispatchLeaseUntil: null,
+      failureCode: code,
+      updatedAt: at,
+    }));
+  }
+
+  async markUnknown(tenantId: string, documentId: string, at: Date): Promise<FiscalDocument | undefined> {
+    return this.mutate(tenantId, documentId, (row) => ({
+      ...row,
+      status: "UNKNOWN",
+      dispatchState: "UNKNOWN",
+      dispatchLeaseUntil: null,
+      updatedAt: at,
+    }));
+  }
+
+  async releaseLease(tenantId: string, documentId: string): Promise<void> {
+    this.mutate(tenantId, documentId, (row) => (row.dispatchState === "LEASED" || row.dispatchState === "SENT" ? { ...row, dispatchState: "PENDING", dispatchLeaseUntil: null, updatedAt: new Date() } : row));
+  }
+
+  reset(): void {
+    this.rows.length = 0;
+  }
+
+  private lease(row: FiscalDocument, now: Date, leaseMs: number): FiscalDocument {
+    const leased: FiscalDocument = { ...row, dispatchState: "LEASED", dispatchLeaseUntil: new Date(now.getTime() + leaseMs), updatedAt: now };
+    this.replace(row, leased);
+    return leased;
+  }
+
+  private mutate(tenantId: string, documentId: string, update: (row: FiscalDocument) => FiscalDocument): FiscalDocument | undefined {
+    const row = this.rows.find((item) => item.tenantId === tenantId && item.id === documentId);
+    if (!row) return undefined;
+    const next = update(row);
+    this.replace(row, next);
+    return next;
+  }
+
+  private replace(previous: FiscalDocument, next: FiscalDocument): void {
+    const index = this.rows.indexOf(previous);
+    if (index >= 0) this.rows[index] = next;
+  }
+}
