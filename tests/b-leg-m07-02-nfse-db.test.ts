@@ -1,0 +1,503 @@
+// B-LEG-M07-02a · T-02/T-04/T-05/T-06/T-07/T-09 em PostgreSQL 16 real.
+// O produto exercitado é o repositório Prisma do documento fiscal (reserva numa transação só, com FOR UPDATE
+// SKIP LOCKED no lease), o autorizador de escopo de pátio e o catálogo do banco. Dinheiro vem do ledger
+// persistido; o CHECK de valor positivo é atacado DIRETO no banco (mutação M1). O RLS é medido sob role
+// EFÊMERA NOSUPERUSER NOBYPASSRLS — sob a conexão `postgres` toda política ficaria verde para sempre.
+import "dotenv/config";
+
+import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
+import test, { after, afterEach } from "node:test";
+
+const connectionString = process.env.DATABASE_URL;
+
+if (!connectionString) {
+  test("b-leg-m07-02-nfse-db exige DATABASE_URL", { skip: "Roda no job backend-postgres." });
+} else {
+  process.env.CORE_SAAS_PERSISTENCE = "prisma";
+  process.env.LOG_LEVEL ??= "silent";
+
+  const { createPrismaClient } = await import("../src/database/pg-connection.js");
+  const { withTenantRls } = await import("../src/database/rls.js");
+  const { PrismaFiscalDocumentRepository } = await import("../src/modules/fiscal/fiscal-document-prisma.repository.js");
+  const { PrismaFiscalYardAuthorizer } = await import("../src/modules/fiscal/fiscal.service.js");
+  const { createEphemeralRole } = await import("./helpers/auth-identity-fixture.js");
+
+  const client = createPrismaClient(connectionString);
+  const repository = new PrismaFiscalDocumentRepository(client);
+  const created: string[] = [];
+
+  type Ctx = {
+    tenantId: string;
+    userId: string;
+    yardId: string;
+    secondYardId: string;
+    processId: string;
+    secondProcessId: string;
+    chargeIds: string[];
+    zeroChargeId: string;
+    unsettledChargeId: string;
+    classificationId: string;
+    taxRuleId: string;
+    issuerSettingId: string;
+  };
+
+  const SECRET_REF = "secret://fiscal/ensaio-m0702a-db";
+
+  function recipient(role: "OWNER" | "ATTORNEY" | "DRIVER" = "OWNER") {
+    return {
+      role,
+      partyId: randomUUID(),
+      displayName: "Tomador Sintetico",
+      documentType: "CPF" as const,
+      documentKey: "39053344705",
+      street: "Rua das Flores",
+      number: "120",
+      neighborhood: "Centro",
+      city: "Sao Paulo",
+      state: "SP",
+      postalCode: "01310000",
+      ibgeCode: "3550308",
+    };
+  }
+
+  function fiscalConfiguration(ctx: Ctx) {
+    return {
+      classification: {
+        id: ctx.classificationId, serviceCode: "06.04", description: "Estadia e remocao de veiculos",
+        isWithheld: false, isCte: false, status: "ACTIVE",
+      },
+      taxRule: {
+        id: ctx.taxRuleId, scopeType: "YARD", yardId: ctx.yardId, taxLevel: "MUNICIPAL", taxCode: "ISS",
+        ratePercent: "5", regime: "1", status: "ACTIVE", approvedBy: ctx.userId, approvedAt: new Date(),
+      },
+      issuerSetting: {
+        id: ctx.issuerSettingId, scopeType: "TENANT", issuerDocument: "12345678000190",
+        issuerMunicipalityCode: "3550308", credentialSecretRef: SECRET_REF, status: "ACTIVE",
+      },
+    } as any;
+  }
+
+  function reserveInput(ctx: Ctx, overrides: Record<string, unknown> = {}) {
+    const configuration = fiscalConfiguration(ctx);
+    return {
+      tenantId: ctx.tenantId,
+      actorId: ctx.userId,
+      clientActionId: `ca-${randomUUID()}`,
+      processId: ctx.processId,
+      chargeId: ctx.chargeIds[0]!,
+      recipient: recipient(),
+      classification: configuration.classification,
+      taxRule: configuration.taxRule,
+      issuerSetting: configuration.issuerSetting,
+      now: new Date(),
+      ...overrides,
+    } as any;
+  }
+
+  const actorOf = (ctx: Ctx) => ({
+    tenantId: ctx.tenantId,
+    userId: ctx.userId,
+    roles: ["manager"],
+    permissions: ["fiscal_documents:issue", "fiscal_documents:read"],
+  });
+
+  async function countDocuments(tenantId: string): Promise<number> {
+    const rows = await withTenantRls(client, tenantId, (tx: any) =>
+      tx.$queryRaw<Array<{ n: number }>>`SELECT count(*)::int AS n FROM fiscal_documents WHERE tenant_id = ${tenantId}::uuid`,
+    );
+    return rows[0]!.n;
+  }
+
+  async function seed(label: string): Promise<Ctx> {
+    const suffix = `${label}-${Date.now()}-${Math.random().toString(16).slice(2, 8)}`.toLowerCase();
+    const tenant = await client.tenant.create({ data: { name: `NFS-e ${suffix}`, slug: `nfse-${suffix}` } });
+    created.push(tenant.id);
+    return withTenantRls(client, tenant.id, async (tx: any) => {
+      const [profile] = await tx.$queryRaw<Array<{ id: string }>>`
+        INSERT INTO jurisdiction_profiles (tenant_id, name, scope)
+        VALUES (${tenant.id}::uuid, 'Perfil', 'PUBLIC_AGREEMENT') RETURNING id`;
+      const [user] = await tx.$queryRaw<Array<{ id: string }>>`
+        INSERT INTO users (tenant_id, name, email, status)
+        VALUES (${tenant.id}::uuid, 'Emissor', ${`nfse-${suffix}@example.invalid`}, 'active') RETURNING id`;
+      const [yard] = await tx.$queryRaw<Array<{ id: string }>>`
+        INSERT INTO yards (tenant_id, name, address, city_ibge_code)
+        VALUES (${tenant.id}::uuid, 'Patio Um', 'Rua X, 1', '3550308') RETURNING id`;
+      const [secondYard] = await tx.$queryRaw<Array<{ id: string }>>`
+        INSERT INTO yards (tenant_id, name, address, city_ibge_code)
+        VALUES (${tenant.id}::uuid, 'Patio Dois', 'Rua Y, 2', '3304557') RETURNING id`;
+      const makeProcess = async (yardId: string) => {
+        const [row] = await tx.$queryRaw<Array<{ id: string }>>`
+          INSERT INTO impound_processes (tenant_id, profile_id, origin_authority, vehicle_unidentified, unidentified_reason,
+            status, entered_at, yard_id, removal_document_number, custody_seq_head, custody_hash_head)
+          VALUES (${tenant.id}::uuid, ${profile.id}::uuid, 'Autoridade', true, 'Placa adulterada',
+            'RELEASED', now(), ${yardId}::uuid, 'RM-' || substr(${tenant.id}::text, 1, 8), 0, NULL) RETURNING id`;
+        return row.id;
+      };
+      const processId = await makeProcess(yard.id);
+      const secondProcessId = await makeProcess(secondYard.id);
+      const makeCharge = async (processId: string, kind: string, amount: string, settled: boolean) => {
+        const [row] = await tx.$queryRaw<Array<{ id: string }>>`
+          INSERT INTO process_charges (tenant_id, process_id, kind, description, quantity, unit_amount, total_amount, currency, settled_at)
+          VALUES (${tenant.id}::uuid, ${processId}::uuid, ${kind}, 'Encargo sintetico', 1, ${amount}::numeric, ${amount}::numeric, 'BRL',
+            ${settled ? new Date() : null}) RETURNING id`;
+        return row.id;
+      };
+      const chargeIds = [
+        await makeCharge(processId, "REMOVAL", "150.00", true),
+        await makeCharge(processId, "ADDITIONAL", "50.00", true),
+      ];
+      const zeroChargeId = await makeCharge(processId, "ADJUSTMENT", "0.00", true);
+      const unsettledChargeId = await makeCharge(processId, "ADDITIONAL", "70.00", false);
+      const secondChargeId = await makeCharge(secondProcessId, "REMOVAL", "200.00", true);
+
+      const [classification] = await tx.$queryRaw<Array<{ id: string }>>`
+        INSERT INTO fiscal_service_classifications (tenant_id, service_code, description, is_withheld, is_cte, status,
+          approved_by, approved_at, created_by, updated_by)
+        VALUES (${tenant.id}::uuid, '06.04', 'Estadia e remocao de veiculos', false, false, 'ACTIVE',
+          ${user.id}::uuid, now(), ${user.id}::uuid, ${user.id}::uuid) RETURNING id`;
+      const [taxRule] = await tx.$queryRaw<Array<{ id: string }>>`
+        INSERT INTO fiscal_tax_rules (tenant_id, yard_id, scope_type, tax_level, tax_code, rate_percent, regime, status,
+          approved_by, approved_at, created_by)
+        VALUES (${tenant.id}::uuid, ${yard.id}::uuid, 'YARD', 'MUNICIPAL', 'ISS', 5, '1', 'ACTIVE',
+          ${user.id}::uuid, now(), ${user.id}::uuid) RETURNING id`;
+      const [issuerSetting] = await tx.$queryRaw<Array<{ id: string }>>`
+        INSERT INTO tenant_fiscal_settings (tenant_id, scope_type, issuer_document, issuer_municipality_code,
+          credential_secret_ref, status, approved_by, approved_at, created_by)
+        VALUES (${tenant.id}::uuid, 'TENANT', '12345678000190', '3550308', ${SECRET_REF}, 'ACTIVE',
+          ${user.id}::uuid, now(), ${user.id}::uuid) RETURNING id`;
+
+      return {
+        tenantId: tenant.id,
+        userId: user.id,
+        yardId: yard.id,
+        secondYardId: secondYard.id,
+        processId,
+        secondProcessId,
+        chargeIds: [...chargeIds, secondChargeId],
+        zeroChargeId,
+        unsettledChargeId,
+        classificationId: classification.id,
+        taxRuleId: taxRule.id,
+        issuerSettingId: issuerSetting.id,
+      } as Ctx;
+    });
+  }
+
+  async function teardown(tenantId: string): Promise<void> {
+    const tables = [
+      "fiscal_documents", "process_charges", "impound_processes", "custody_events", "audit_logs",
+      "fiscal_service_classifications", "fiscal_tax_rules", "tenant_fiscal_settings",
+      "user_access_scopes", "yards", "jurisdiction_profiles", "users",
+    ];
+    await client.$transaction(async (tx: any) => {
+      await tx.$executeRawUnsafe("SET LOCAL session_replication_role = 'replica'");
+      for (const table of tables) {
+        await tx.$executeRawUnsafe(`DELETE FROM "${table}" WHERE tenant_id = $1::uuid`, tenantId);
+      }
+    });
+    await client.tenant.deleteMany({ where: { id: tenantId } });
+  }
+
+  afterEach(async () => {
+    for (const tenantId of created.splice(0)) {
+      await teardown(tenantId);
+    }
+  });
+
+  after(async () => {
+    await client.$disconnect();
+  });
+
+  test("T-02 db: o CHECK de valor positivo recusa zero DIRETO no banco e o repositorio recusa o encargo zerado", async () => {
+    const ctx = await seed("t02");
+    // (a) ataque DIRETO ao predicado: nada no repositório valida antes, é o CHECK da migração que segura.
+    const rawError = await client.$executeRawUnsafe(
+      `INSERT INTO fiscal_documents (tenant_id, process_id, charge_id, yard_id, document_type, status, total_amount,
+        currency, recipient_role, recipient_snapshot, classification_id, tax_rule_id, issuer_setting_id,
+        service_snapshot, actor_id, client_action_id, payload_digest, dispatch_state, created_by, updated_by)
+       VALUES ($1::uuid,$2::uuid,$3::uuid,$4::uuid,'NFSE','DRAFT',0.00,'BRL','OWNER',$5::jsonb,$6::uuid,$7::uuid,$8::uuid,
+        $9::jsonb,$10::uuid,'ca-direto',repeat('d',64),'PENDING',$10::uuid,$10::uuid)`,
+      ctx.tenantId, ctx.processId, ctx.chargeIds[0], ctx.yardId,
+      JSON.stringify(recipient()), ctx.classificationId, ctx.taxRuleId, ctx.issuerSettingId,
+      JSON.stringify({ serviceCode: "06.04" }), ctx.userId,
+    ).then(() => undefined, (error: unknown) => error as { code?: string; message?: string });
+    assert.ok(rawError, "o INSERT com total_amount = 0 deve ser recusado pelo banco");
+    assert.equal(rawError.code, "P2010", "Prisma embrulha a falha da sentença crua; o código PG 23514 vem no texto");
+    assert.match(String(rawError.message), /23514/, "o texto traz o código do CHECK violado");
+    assert.match(String(rawError.message), /fiscal_documents_amount_chk/, "o texto nomeia a restrição violada");
+    assert.equal(await countDocuments(ctx.tenantId), 0);
+
+    // (b) pela rota de reserva do produto: encargo liquidado e ZERADO não emite.
+    const zero = await repository.reserve(reserveInput(ctx, { chargeId: ctx.zeroChargeId })).then(
+      () => undefined,
+      (error: unknown) => error as { reason?: string },
+    );
+    assert.equal(zero?.reason, "non_positive_amount");
+    assert.equal(await countDocuments(ctx.tenantId), 0, "erro pré-reserva deixa o banco igual");
+
+    // (c) encargo não liquidado também não emite.
+    const unsettled = await repository.reserve(reserveInput(ctx, { chargeId: ctx.unsettledChargeId })).then(
+      () => undefined,
+      (error: unknown) => error as { reason?: string },
+    );
+    assert.equal(unsettled?.reason, "charge_not_settled");
+    assert.equal(await countDocuments(ctx.tenantId), 0);
+  });
+
+  test("T-04 db: replay devolve a mesma nota, chave com payload diferente dá 409 e a corrida grava uma linha só", async () => {
+    const ctx = await seed("t04");
+    const input = reserveInput(ctx);
+    const first = await repository.reserve(input);
+    assert.equal(first.replayed, false);
+    assert.equal(await countDocuments(ctx.tenantId), 1);
+
+    const replay = await repository.reserve(input);
+    assert.equal(replay.replayed, true);
+    assert.equal(replay.document.id, first.document.id);
+    assert.equal(await countDocuments(ctx.tenantId), 1, "replay não cria segunda nota");
+
+    const conflicting = await repository
+      .reserve(reserveInput(ctx, { clientActionId: input.clientActionId, chargeId: ctx.chargeIds[1] }))
+      .then(() => undefined, (error: unknown) => error as { reason?: string });
+    assert.equal(conflicting?.reason, "idempotency_conflict");
+
+    const duplicated = await repository
+      .reserve(reserveInput(ctx, { chargeId: ctx.chargeIds[0] }))
+      .then(() => undefined, (error: unknown) => error as { reason?: string });
+    assert.equal(duplicated?.reason, "document_exists");
+    assert.equal(await countDocuments(ctx.tenantId), 1);
+
+    // Corrida real: duas reservas concorrentes com a MESMA chave terminam no índice único e são reconciliadas.
+    const raceInput = reserveInput(ctx, { chargeId: ctx.chargeIds[1] });
+    const racers = await Promise.allSettled([repository.reserve(raceInput), repository.reserve(raceInput)]);
+    const fulfilled = racers.filter((r) => r.status === "fulfilled") as Array<PromiseFulfilledResult<{ document: { id: string }; replayed: boolean }>>;
+    const rejected = racers.filter((r) => r.status === "rejected") as Array<PromiseRejectedResult>;
+    // A5/T-04: a corrida de duas pontas com a MESMA chave produz UM despacho só. O desfecho de cada ponta
+    // depende do entrelaçamento (a perdedora converge em replay OU recebe 409 controlado); NENHUMA ponta
+    // estoura com 5xx e o encargo não ganha segunda nota. Mede-se o invariante, não o número de verdes.
+    assert.ok(fulfilled.length >= 1, `ao menos uma ponta reserva: ${JSON.stringify(racers.map((r) => r.status))}`);
+    for (const rejection of rejected) {
+      const failure = rejection.reason as { statusCode?: number; reason?: string };
+      assert.equal(failure?.statusCode, 409, `nenhuma ponta falha com 5xx: ${String(rejection.reason)}`);
+      assert.ok(
+        failure?.reason === "document_exists" || failure?.reason === "idempotency_conflict",
+        `409 controlado na corrida, não ${failure?.reason}`,
+      );
+    }
+    const fulfilledIds = fulfilled.map((r) => r.value.document.id);
+    assert.ok(new Set(fulfilledIds).size <= 1, `todas as pontas que reservam apontam a mesma nota: ${fulfilledIds.join(",")}`);
+    assert.equal(await countDocuments(ctx.tenantId), 2, "uma nota por encargo: a corrida cria exatamente uma linha para chargeIds[1]");
+    // Convergência idempotente: reenvio posterior com a mesma chave devolve a ÚNICA nota (replayed), nunca duplica.
+    const converged = await repository.reserve(raceInput);
+    assert.equal(converged.replayed, true, "o reenvio converge para replay");
+    assert.equal(converged.document.id, fulfilledIds[0], "o reenvio devolve a mesma nota gravada pela corrida");
+
+    // O índice único que garante a exclusividade existe, pelo nome.
+    const uniqueIndex = await client.$queryRawUnsafe(
+      `SELECT indexdef FROM pg_indexes WHERE schemaname = 'public' AND tablename = 'fiscal_documents' AND indexname = $1`,
+      "fiscal_documents_tenant_charge_type_key",
+    ) as Array<{ indexdef: string }>;
+    assert.equal(uniqueIndex.length, 1);
+    assert.equal(
+      uniqueIndex[0]!.indexdef.trim(),
+      "CREATE UNIQUE INDEX fiscal_documents_tenant_charge_type_key ON public.fiscal_documents USING btree (tenant_id, charge_id, document_type)",
+    );
+  });
+
+  test("T-05 db: os estados do despacho ficam no banco — PROCESSING com externo e data, REJECTED com código, UNKNOWN sem perda", async () => {
+    const ctx = await seed("t05");
+    const reserved = await repository.reserve(reserveInput(ctx));
+    const id = reserved.document.id;
+    const readState = async () => {
+      const rows = await withTenantRls(client, ctx.tenantId, (tx: any) =>
+        tx.$queryRaw<Array<{ status: string; dispatch_state: string; external_id: string | null; issued_at: Date | null; failure_code: string | null }>>`
+          SELECT status, dispatch_state, external_id, issued_at, failure_code FROM fiscal_documents
+          WHERE tenant_id = ${ctx.tenantId}::uuid AND id = ${id}::uuid`,
+      );
+      assert.equal(rows.length, 1);
+      return rows[0]!;
+    };
+
+    assert.deepEqual(await readState(), { status: "DRAFT", dispatch_state: "PENDING", external_id: null, issued_at: null, failure_code: null });
+
+    const leased = await repository.leaseNextPending(ctx.tenantId, new Date(), 30_000);
+    assert.equal(leased?.id, id);
+    assert.equal((await readState()).dispatch_state, "LEASED");
+    assert.equal(await repository.leaseNextPending(ctx.tenantId, new Date(), 30_000), undefined, "lease tomado não é entregue de novo");
+
+    await repository.markSent(ctx.tenantId, id, new Date(), 30_000);
+    assert.equal((await readState()).dispatch_state, "SENT");
+
+    // Timeout depois do envio: UNKNOWN, sem apagar a nota e sem virar erro definitivo.
+    const unknown = await repository.markUnknown(ctx.tenantId, id, new Date());
+    assert.equal(unknown?.status, "UNKNOWN");
+    const unknownRow = await readState();
+    assert.equal(unknownRow.status, "UNKNOWN");
+    assert.equal(unknownRow.dispatch_state, "UNKNOWN");
+
+    // A resolução só pega SENT/UNKNOWN — nunca PENDING/DONE.
+    const forResolution = await repository.leaseForResolution(ctx.tenantId, new Date(), 30_000);
+    assert.equal(forResolution?.id, id);
+
+    const processing = await repository.markProcessing(ctx.tenantId, id, "ext-do-provedor", new Date());
+    assert.equal(processing?.status, "PROCESSING");
+    const processingRow = await readState();
+    assert.equal(processingRow.status, "PROCESSING");
+    assert.equal(processingRow.dispatch_state, "DONE");
+    assert.equal(processingRow.external_id, "ext-do-provedor");
+    assert.ok(processingRow.issued_at, "issued_at carimbado no aceite");
+
+    // Segunda nota: rejeição inequívoca guarda o código do provedor.
+    const second = await repository.reserve(reserveInput(ctx, { chargeId: ctx.chargeIds[1] }));
+    await repository.leaseNextPending(ctx.tenantId, new Date(), 30_000);
+    const rejected = await repository.markRejected(ctx.tenantId, second.document.id, "provider_schema_invalid", new Date());
+    assert.equal(rejected?.status, "REJECTED");
+    assert.equal(rejected?.failureCode, "provider_schema_invalid");
+    assert.equal(await countDocuments(ctx.tenantId), 2, "a nota rejeitada permanece — exclusividade preservada");
+  });
+
+  test("T-06 db: três organizações isoladas; objeto alheio não aparece; dois pátios do mesmo tenant coexistem", async () => {
+    const ctxA = await seed("t06a");
+    const ctxB = await seed("t06b");
+    const ctxC = await seed("t06c");
+    const inA = await repository.reserve(reserveInput(ctxA));
+    assert.equal(inA.document.tenantId, ctxA.tenantId);
+
+    assert.equal(await repository.findByCharge(ctxA.tenantId, ctxA.processId, ctxA.chargeIds[0]!) !== undefined, true);
+    assert.equal(await repository.findByCharge(ctxB.tenantId, ctxA.processId, ctxA.chargeIds[0]!), undefined, "B não vê a nota de A");
+    assert.equal(await repository.findByCharge(ctxC.tenantId, ctxA.processId, ctxA.chargeIds[0]!), undefined, "C não vê a nota de A");
+    assert.equal(await repository.loadProcessContext(ctxB.tenantId, ctxA.processId), undefined, "processo alheio não existe para B");
+    assert.equal(await repository.loadProcessContext(ctxC.tenantId, ctxA.processId), undefined);
+
+    const crossReserve = await repository
+      .reserve(reserveInput(ctxA, { tenantId: ctxB.tenantId }))
+      .then(() => undefined, (error: unknown) => error as { reason?: string });
+    assert.equal(crossReserve?.reason, "process_not_found");
+    assert.equal(await countDocuments(ctxB.tenantId), 0);
+
+    // Dois pátios do MESMO tenant: processos e notas distintos, cada um com o seu município de prestação.
+    const second = await repository.reserve(reserveInput(ctxA, {
+      processId: ctxA.secondProcessId,
+      chargeId: ctxA.chargeIds[2]!,
+      taxRule: { ...fiscalConfiguration(ctxA).taxRule, yardId: ctxA.secondYardId },
+    }));
+    assert.notEqual(second.document.id, inA.document.id);
+    assert.equal(second.document.yardId, ctxA.secondYardId);
+    assert.equal(await countDocuments(ctxA.tenantId), 2);
+  });
+
+  test("T-07 db: RLS ENABLE+FORCE sob role EFÊMERA NOSUPERUSER NOBYPASSRLS — leitura e escrita adversas são recusadas", async () => {
+    const ctxA = await seed("t07a");
+    const ctxB = await seed("t07b");
+    await repository.reserve(reserveInput(ctxA));
+    const role = await createEphemeralRole(client, connectionString);
+    try {
+      const flags = (await role.client.$queryRawUnsafe(
+        `SELECT rolname, rolsuper, rolbypassrls FROM pg_roles WHERE rolname = $1`, role.roleName,
+      )) as Array<{ rolname: string; rolsuper: boolean; rolbypassrls: boolean }>;
+      assert.equal(flags.length, 1, "a role efêmera existe");
+      assert.equal(flags[0]!.rolsuper, false, "NOSUPERUSER");
+      assert.equal(flags[0]!.rolbypassrls, false, "NOBYPASSRLS");
+
+      const scoped = await withTenantRls(role.client, ctxA.tenantId, async (tx: any) => {
+        const own = await tx.$queryRaw<Array<{ n: number }>>`
+          SELECT count(*)::int AS n FROM fiscal_documents WHERE tenant_id = ${ctxA.tenantId}::uuid`;
+        const adverse = await tx.$queryRaw<Array<{ n: number }>>`
+          SELECT count(*)::int AS n FROM fiscal_documents WHERE tenant_id = ${ctxB.tenantId}::uuid`;
+        const unfiltered = await tx.$queryRaw<Array<{ n: number }>>`SELECT count(*)::int AS n FROM fiscal_documents`;
+        return { own: own[0]!.n, adverse: adverse[0]!.n, unfiltered: unfiltered[0]!.n };
+      });
+      assert.equal(scoped.own, 1, "a própria organização é visível");
+      assert.equal(scoped.adverse, 0, "a organização alheia não é visível");
+      assert.equal(scoped.unfiltered, 1, "sem filtro o RLS ainda reduz ao tenant da sessão");
+
+      // WITH CHECK adverso: inserir linha de OUTRO tenant dentro da sessão do tenant A é recusado.
+      const insertError = await withTenantRls(role.client, ctxA.tenantId, (tx: any) =>
+        tx.$executeRawUnsafe(
+          `INSERT INTO fiscal_documents (tenant_id, process_id, charge_id, yard_id, document_type, status, total_amount,
+            currency, recipient_role, recipient_snapshot, classification_id, tax_rule_id, issuer_setting_id,
+            service_snapshot, actor_id, client_action_id, payload_digest, dispatch_state, created_by, updated_by)
+           VALUES ($1::uuid,$2::uuid,$3::uuid,$4::uuid,'NFSE','DRAFT',10.00,'BRL','OWNER',$5::jsonb,$6::uuid,$7::uuid,$8::uuid,
+            $9::jsonb,$10::uuid,'ca-adverso',repeat('a',64),'PENDING',$10::uuid,$10::uuid)`,
+          ctxB.tenantId, ctxB.processId, ctxB.chargeIds[0], ctxB.yardId,
+          JSON.stringify(recipient()), ctxB.classificationId, ctxB.taxRuleId, ctxB.issuerSettingId,
+          JSON.stringify({ serviceCode: "06.04" }), ctxB.userId,
+        ),
+      ).then(() => undefined, (error: unknown) => error as { code?: string; message?: string });
+      assert.ok(insertError, "a escrita de outro tenant deve ser recusada");
+      assert.equal(insertError.code, "P2010", "Prisma embrulha a falha de RLS; o código PG 42501 vem no texto");
+      assert.match(String(insertError.message), /42501|row-level security/i, "row-level security recusou a escrita alheia");
+      assert.equal(await countDocuments(ctxB.tenantId), 0, "nada foi gravado no tenant alheio");
+
+      // Sessão SEM GUC: nada é visível (fail-closed).
+      const withoutGuc = (await role.client.$queryRawUnsafe(
+        `SELECT count(*)::int AS n FROM fiscal_documents`,
+      )) as Array<{ n: number }>;
+      assert.equal(withoutGuc[0]!.n, 0, "sem contexto de organização a tabela é vazia");
+
+      const catalog = (await role.client.$queryRawUnsafe(
+        `SELECT c.relrowsecurity AS enabled, c.relforcerowsecurity AS forced
+         FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+         WHERE n.nspname = 'public' AND c.relname = 'fiscal_documents'`,
+      )) as Array<{ enabled: boolean; forced: boolean }>;
+      assert.deepEqual(catalog[0], { enabled: true, forced: true }, "RLS ENABLE e FORCE");
+    } finally {
+      await role.drop();
+    }
+  });
+
+  test("T-09 db: seed real — a chave de emitir existe e nenhum papel canônico a recebe; escopo de pátio é exigido", async () => {
+    const ctx = await seed("t09");
+    const permissionRows = (await client.$queryRawUnsafe(
+      `SELECT key FROM permissions WHERE key = 'fiscal_documents:issue'`,
+    )) as Array<{ key: string }>;
+    assert.equal(permissionRows.length, 1, "a permissão de emitir está no catálogo persistido");
+
+    const granted = (await client.$queryRawUnsafe(
+      `SELECT r.key FROM role_permissions rp
+         JOIN roles r ON r.id = rp.role_id
+         JOIN permissions p ON p.id = rp.permission_id
+        WHERE p.key = 'fiscal_documents:issue' ORDER BY r.key`,
+    )) as Array<{ key: string }>;
+    // Medido no banco migrado: só chaves legadas individuais. P2 segue sem resposta do dono, então este bloco
+    // NÃO acrescenta concessão nenhuma; a lista abaixo prende o seed e avisa se alguém ampliar.
+    assert.deepEqual(granted.map((row) => row.key), [
+      "legacy_complement_issue_fiscal_document",
+      "legacy_unit_authority_manager",
+      "legacy_unit_manager",
+    ]);
+    const CANONICAL = ["tenant_admin", "manager", "operator", "finance", "inventory", "field_technician", "auditor", "support"];
+    for (const role of CANONICAL) {
+      const rows = (await client.$queryRawUnsafe(
+        `SELECT count(*)::int AS n FROM role_permissions rp
+           JOIN roles r ON r.id = rp.role_id JOIN permissions p ON p.id = rp.permission_id
+          WHERE p.key = 'fiscal_documents:issue' AND r.key = $1`,
+        role,
+      )) as Array<{ n: number }>;
+      assert.equal(rows[0]!.n, 0, `o papel canônico ${role} não recebe issue no seed`);
+    }
+
+    // Escopo de pátio persistido (user_access_scopes) é o portão adicional da rota: sem ele, o autorizador nega
+    // e o serviço converte em 404 uniforme (medido no ensaio de rota).
+    const authorizer = new PrismaFiscalYardAuthorizer(client);
+    const actor = actorOf(ctx);
+    const denied = await authorizer.assertAccess(actor, ctx.yardId).then(
+      () => undefined,
+      (error: unknown) => error as { reason?: string },
+    );
+    assert.equal(denied?.reason, "yard_scope_forbidden", "sem escopo persistido o pátio é negado (fail-closed)");
+
+    await client.$executeRawUnsafe(
+      `INSERT INTO user_access_scopes (tenant_id, user_id, scope_type, yard_id, created_by, updated_by)
+       VALUES ($1::uuid, $2::uuid, 'YARD', $3::uuid, $2::uuid, $2::uuid)`,
+      ctx.tenantId, ctx.userId, ctx.yardId,
+    );
+    await authorizer.assertAccess(actor, ctx.yardId);
+    const otherYard = await authorizer.assertAccess(actor, ctx.secondYardId).then(
+      () => undefined,
+      (error: unknown) => error as { reason?: string },
+    );
+    assert.equal(otherYard?.reason, "yard_scope_forbidden", "o escopo é por pátio: o segundo pátio continua negado");
+  });
+}
