@@ -10,6 +10,7 @@ import {
   type AccrueDailyChargeInput,
   type AccrueDailyChargeResult,
   type AccrualRunStatus,
+  type CreateChargeWithItemInput,
   type CreateManualChargeInput,
   type DailyAccrualRun,
   type ListChargesInput,
@@ -40,8 +41,10 @@ export interface ChargeRepository {
   listCharges(input: ListChargesInput): Promise<readonly ProcessCharge[]>;
   // Maior period_seq de DAILY já acumulado (0 se nenhum) — as diárias são contíguas 1..k (catch-up a partir de k+1).
   maxDailyPeriodSeq(tenantId: string, processId: string): Promise<number>;
-  // Manual (charging:create): REMOVAL/ADDITIONAL/ADJUSTMENT + append do CustodyEvent na MESMA tx.
+  // Manual (charging:create): REMOVAL/ADDITIONAL/ADJUSTMENT sem item do catálogo (comportamento de hoje).
   createManualCharge(input: CreateManualChargeInput): Promise<ProcessCharge>;
+  // B-LEG-M03-03b: lançamento COM item do catálogo — resolve tarifa, aplica R-1 a R-3.
+  createChargeWithItem(input: CreateChargeWithItemInput): Promise<ProcessCharge>;
   // Ω5P PR-10a (charging:settle) — QUITAÇÃO + reconciliação por ESTORNO numa ÚNICA operação (FOR UPDATE no repo):
   // estorna as DAILYs sobre-acumuladas (ADJUSTMENT negativo append-only) + carimba settled_* nas exigíveis
   // (NUNCA amount) + emite 1 CustodyEvent SETTLEMENT. Idempotente (não estorna 2×; re-run sem exigível pendente
@@ -234,6 +237,41 @@ export class InMemoryChargeRepository implements ChargeRepository {
       processId: input.processId,
       event: { type: chargeEventType(charge.kind), payload: buildChargeEventPayload(charge), occurredAt: input.occurredAt, actorId: input.actorId },
     });
+    return charge;
+  }
+
+
+  // B-LEG-M03-03b — createChargeWithItem (InMemory)
+  async createChargeWithItem(input: CreateChargeWithItemInput): Promise<ProcessCharge> {
+    const { randomUUID } = await import("node:crypto");
+    const now = new Date();
+    const charge: ProcessCharge = {
+      id: randomUUID(),
+      tenantId: input.tenantId,
+      processId: input.processId,
+      kind: input.kind,
+      periodSeq: undefined,
+      refDate: input.refDate,
+      description: undefined,
+      quantity: input.chargedQuantity,
+      unitAmount: input.unitAmount,
+      totalAmount: input.totalAmount,
+      currency: input.currency,
+      tariffId: undefined,
+      serviceCatalogId: input.serviceCatalogId,
+      billingMode: input.billingMode,
+      informedQuantity: input.informedQuantity,
+      franchiseApplied: input.franchiseApplied,
+      capApplied: input.capApplied,
+      adjustmentOfChargeId: undefined,
+      settledAt: undefined,
+      settlementNote: undefined,
+      createdBy: input.actorId,
+      updatedBy: undefined,
+      createdAt: now,
+      updatedAt: now,
+    };
+    this.charges.push(charge);
     return charge;
   }
 

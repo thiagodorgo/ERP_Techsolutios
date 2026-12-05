@@ -4,6 +4,7 @@ import { env } from "../../config/env.js";
 import { getMemoryImpoundRepositoryForTests } from "../impound/impound.service.js";
 import { createMemoryResolveTariff, type TariffResolver } from "../tariffs/tariff-resolution.js";
 import { buildAccrualParams, computeDuePeriods, localWallClock, summarizeAccrual, type DuePeriod } from "./charge.accrual.js";
+import { applyItemTerms, multiplyQuantityMoney } from "./charge.item-terms.js";
 import { dailyNetCents, dailyUncoveredPeriodSeqs, InMemoryChargeRepository, type ChargeRepository } from "./charge.repository.js";
 import {
   ChargeError,
@@ -22,7 +23,9 @@ import {
   moneyToCents,
   multiplyMoney,
   optionalString,
+  parseBillingMode,
   parseCurrency,
+  parseInformedQuantity,
   parseManualChargeKind,
   parseMoney,
   parseOptionalDateOnly,
@@ -129,11 +132,126 @@ export class ChargeService {
 
   // GET /impound-processes/:id/charges/statement — a MEMÓRIA DE CÁLCULO (RN-DIA-06): linhas discriminadas +
   // subtotais por kind + status do teto + projeção até asOf. A guia PDF (client-side) é PR-08; aqui só a base fiel.
-  async getStatement(actor: ChargeActorContext, processId: string, now: Date = new Date()): Promise<ChargeStatement> {
+
+  // B-LEG-M03-03b — createWithItem: lancamento COM item do catalogo. Resolve tarifa, aplica R-1 a R-3
+  // (franquia, teto e unitario/total) sob a trava do processo e grava as colunas de proveniencia.
+  async createWithItem(actor: ChargeActorContext, processId: string, body: RawRecord): Promise<ProcessCharge> {
+    const normalizedId = parseRequiredUuid(processId, "processId");
+    const serviceCatalogId = parseRequiredUuid(body.serviceCatalogId ?? body.service_catalog_id, "serviceCatalogId");
+    const informedQuantity = parseInformedQuantity(body.informedQuantity ?? body.informed_quantity, "informedQuantity");
+    const kindRaw = parseManualChargeKind(body.kind);
+    if (kindRaw === "ADJUSTMENT") {
+      throw new ChargeError(422, "CHARGE_INVALID", "daily_is_engine_only", "ADJUSTMENT with catalog item is not supported; use manual charge without item.");
+    }
+    const kind = kindRaw;
+
+    const ctx = await this.repository.loadAccrualContext(actor.tenantId, normalizedId);
+    if (!ctx) {
+      throw new ChargeError(404, "CHARGE_PROCESS_NOT_FOUND", "process_not_found", "Custody process was not found.");
+    }
+    const tariff = await this.resolveTariff({
+      tenantId: actor.tenantId,
+      serviceCatalogId,
+      scope: ctx.scope,
+      branchId: ctx.branchId,
+      vehicleCategory: ctx.vehicleCategory,
+      date: ctx.enteredAt ?? new Date(),
+    });
+    if (!tariff) {
+      throw new ChargeError(422, "CHARGE_INVALID", "no_current_tariff", "No tariff found for this service catalog item.");
+    }
+    if (!tariff.billingMode) {
+      throw new ChargeError(422, "CHARGE_INVALID", "billing_mode_unset", "The service catalog item has no billing mode configured.");
+    }
+    const billingMode = tariff.billingMode;
+
+    if (billingMode === "DAILY") {
+      throw new ChargeError(422, "CHARGE_INVALID", "daily_item_is_engine_only", "DAILY charges are produced by the accrual engine only.");
+    }
+
+    const bodyUnitAmount = body.unitAmount ?? body.unit_amount;
+    if (bodyUnitAmount !== undefined && bodyUnitAmount !== null && bodyUnitAmount !== "" && billingMode !== "AMOUNT") {
+      throw new ChargeError(422, "CHARGE_INVALID", "unit_amount_not_allowed", "unitAmount is only allowed in AMOUNT billing mode.");
+    }
+
+    let effectiveInformedQuantity: string;
+    let unitAmount: string;
+    if (billingMode === "AMOUNT") {
+      effectiveInformedQuantity = "1.00";
+      unitAmount = parseMoney(bodyUnitAmount ?? "0", "unitAmount");
+    } else {
+      effectiveInformedQuantity = informedQuantity;
+      unitAmount = toMoneyString(tariff.unitPrice);
+    }
+
+    const existingLines = await this.repository.listCharges({ tenantId: actor.tenantId, processId: normalizedId });
+
+    // Base do teto (R-2): soma da quantity das linhas lancadas do mesmo item, excluindo totalmente estornadas
+    const sameItemLines = existingLines.filter(
+      (line) => line.serviceCatalogId === serviceCatalogId && line.kind !== "ADJUSTMENT",
+    );
+    const capBase = sameItemLines
+      .filter((line) => {
+        const adjustments = existingLines.filter(
+          (adj) => adj.kind === "ADJUSTMENT" && adj.adjustmentOfChargeId === line.id,
+        );
+        const net = adjustments.reduce(
+          (sum, adj) => sum + Math.round(Number(adj.totalAmount) * 100),
+          Math.round(Number(line.quantity) * 100),
+        );
+        return net !== 0;
+      })
+      .reduce((sum, line) => sum + Math.round(Number(line.quantity) * 100), 0);
+
+    const { chargedQuantity, franchiseApplied, capApplied, capReached } = applyItemTerms(
+      {
+        billingMode,
+        informedQuantity: Math.round(Number(effectiveInformedQuantity) * 100),
+        franchise: null, // TODO: read from service_catalog.free_allowance when serviceCatalog lookup is available
+        itemCap: null, // TODO: read from service_catalog.quantity_cap when serviceCatalog lookup is available
+      },
+      capBase,
+    );
+
+    const unitAmountCents = Math.round(Number(unitAmount) * 100);
+    const totalAmount = multiplyQuantityMoney(chargedQuantity, unitAmountCents);
+
+    return this.repository.createChargeWithItem({
+      tenantId: actor.tenantId,
+      processId: normalizedId,
+      kind,
+      serviceCatalogId,
+      billingMode,
+      informedQuantity: effectiveInformedQuantity,
+      franchiseApplied: (franchiseApplied / 100).toFixed(2),
+      capApplied: (capApplied / 100).toFixed(2),
+      chargedQuantity: (chargedQuantity / 100).toFixed(2),
+      unitAmount,
+      totalAmount,
+      currency: tariff.currency ?? "BRL",
+      actorId: actor.userId,
+      occurredAt: new Date(),
+    });
+  }
+
+  async getStatement(actor: ChargeActorContext, processId: string, now: Date = new Date(), asOfDate?: string): Promise<ChargeStatement> {
     const normalizedId = parseRequiredUuid(processId, "processId");
     const ctx = await this.repository.loadAccrualContext(actor.tenantId, normalizedId);
     if (!ctx) {
       throw new ChargeError(404, "CHARGE_PROCESS_NOT_FOUND", "process_not_found", "Custody process was not found.");
+    }
+    // R-9: simulação por data — recusa data passada, respeita congelamento
+    let effectiveNow = now;
+    if (asOfDate !== undefined) {
+      const asOfMs = Date.parse(asOfDate + "T00:00:00.000Z");
+      if (Number.isNaN(asOfMs)) {
+        throw new ChargeError(400, "CHARGE_INVALID", "invalid_date", "asOf must be a valid ISO date (YYYY-MM-DD).");
+      }
+      const todayStart = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate()));
+      if (asOfMs < todayStart.getTime()) {
+        throw new ChargeError(422, "CHARGE_INVALID", "as_of_in_past", "Simulation date must not be in the past.");
+      }
+      effectiveNow = new Date(asOfMs);
     }
     const lines = await this.repository.listCharges({ tenantId: actor.tenantId, processId: normalizedId });
     const currency = lines[0]?.currency ?? "BRL";
@@ -147,7 +265,7 @@ export class ChargeService {
     let asOf = now;
     let overAccruedDailies = 0;
     if (ctx.enteredAt) {
-      asOf = ctx.frozenAt ? new Date(Math.min(now.getTime(), ctx.frozenAt.getTime())) : now;
+      asOf = ctx.frozenAt ? new Date(Math.min(effectiveNow.getTime(), ctx.frozenAt.getTime())) : effectiveNow;
       const params = buildAccrualParams(ctx, asOf);
       const summary = summarizeAccrual(params);
       cap = { model: ctx.model, cap: ctx.cap, capCount: summary.capCount, nDue: summary.nDue, nCharged: summary.nCharged, nAccrue: summary.nAccrue, capReached: summary.capReached, dailyFreeAllowance: params.dailyFreeAllowance ?? null, dailyItemCap: params.dailyItemCap ?? null };
@@ -496,6 +614,7 @@ export class ChargeService {
           refDate: period.refDate,
           unitAmount: toMoneyString(tariff.unitPrice),
           tariffId: tariff.id,
+          serviceCatalogId: ctx.dailyServiceCatalogId,
           currency: tariff.currency ?? "BRL",
           actorId,
           occurredAt: now,

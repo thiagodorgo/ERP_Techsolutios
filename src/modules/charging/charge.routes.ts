@@ -44,11 +44,21 @@ export function createChargeRouter(resolveService: ChargeServiceResolver = creat
     }),
   );
   // Memória de cálculo (RN-DIA-06) — a base fiel da guia PDF client-side (PR-08). Path de 4 segmentos.
+  // B-LEG-M03-03b (R-9): com ?asOf=YYYY-MM-DD → simulação (também exige charging:project).
   router.get(
     "/impound-processes/:processId/charges/statement",
     requirePermission(CHARGING_PERMISSIONS.read),
     requirePermission(M03_SCREEN_PERMISSIONS.charges),
     handleAsyncRoute(async (request, response) => {
+      // R-9: projeção com asOf exige charging:project além das permissões de leitura.
+      if (typeof request.query?.asOf === "string" && request.query.asOf) {
+        const { requireTenantContext } = await import("../core-saas/middleware/rbac.middleware.js");
+        const actor = requireTenantContext(request);
+        if (!actor.permissions.includes("charging:project")) {
+          response.status(403).json({ error: { code: "FORBIDDEN", reason: "permission_required" } });
+          return;
+        }
+      }
       sendResult(response, await controller.statement(request));
     }),
   );

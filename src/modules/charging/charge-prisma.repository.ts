@@ -21,6 +21,7 @@ import {
   type AccrualContext,
   type AccrueDailyChargeInput,
   type AccrueDailyChargeResult,
+  type CreateChargeWithItemInput,
   type CreateManualChargeInput,
   type DailyAccrualRun,
   type ListChargesInput,
@@ -100,6 +101,53 @@ export class PrismaChargeRepository implements ChargeRepository {
         total_amount: input.totalAmount,
         currency: input.currency,
         adjustment_of_charge_id: input.adjustmentOfChargeId ?? null,
+        created_by: input.actorId ?? null,
+        updated_by: input.actorId ?? null,
+      },
+    });
+    const charge = mapCharge(chargeRow);
+    await this.appendChargeEventTx(input.tenantId, input.processId, locked, {
+      type: chargeEventType(charge.kind),
+      payload: buildChargeEventPayload(charge),
+      occurredAt: input.occurredAt,
+      actorId: input.actorId,
+    });
+    return charge;
+  }
+
+
+  // B-LEG-M03-03b — createChargeWithItem: lançamento COM item do catalogo. A tarifa e os descontos
+  // (R-1 a R-3) ja foram resolvidos pelo servico; aqui so grava.
+  async createChargeWithItem(input: CreateChargeWithItemInput): Promise<ProcessCharge> {
+    const locked = await this.lockProcess(input.tenantId, input.processId);
+    if (!locked) {
+      throw new ChargeError(404, "CHARGE_PROCESS_NOT_FOUND", "process_not_found", "Custody process was not found.");
+    }
+    if (input.kind === "REMOVAL") {
+      const clash = await this.client.$queryRaw<Array<{ one: number }>>`
+        SELECT 1 AS one FROM process_charges
+        WHERE tenant_id = ${input.tenantId}::uuid AND process_id = ${input.processId}::uuid AND kind = 'REMOVAL'
+        LIMIT 1
+      `;
+      if (clash.length > 0) {
+        throw new ChargeError(409, "CHARGE_CONFLICT", "removal_already_charged", "A removal charge already exists for this process.");
+      }
+    }
+    const chargeRow = await this.client.processCharge.create({
+      data: {
+        tenant_id: input.tenantId,
+        process_id: input.processId,
+        kind: input.kind,
+        ref_date: refDateToDb(input.refDate),
+        quantity: input.chargedQuantity,
+        unit_amount: input.unitAmount,
+        total_amount: input.totalAmount,
+        currency: input.currency,
+        service_catalog_id: input.serviceCatalogId,
+        billing_mode: input.billingMode,
+        informed_quantity: input.informedQuantity,
+        franchise_applied: input.franchiseApplied,
+        cap_applied: input.capApplied,
         created_by: input.actorId ?? null,
         updated_by: input.actorId ?? null,
       },
@@ -254,6 +302,8 @@ export class PrismaChargeRepository implements ChargeRepository {
         total_amount: input.unitAmount, // quantity=1 ⇒ total = unit
         currency: input.currency,
         tariff_id: input.tariffId ?? null,
+        service_catalog_id: input.serviceCatalogId ?? null,
+        billing_mode: "DAILY",
         created_by: input.actorId ?? null,
         updated_by: input.actorId ?? null,
       },
@@ -482,6 +532,10 @@ export class RlsPrismaChargeRepository implements ChargeRepository {
     return withTenantRls(this.prismaClient, input.tenantId, (tx) => new PrismaChargeRepository(tx).createManualCharge(input));
   }
 
+  createChargeWithItem(input: CreateChargeWithItemInput): Promise<ProcessCharge> {
+    return withTenantRls(this.prismaClient, input.tenantId, (tx) => new PrismaChargeRepository(tx).createChargeWithItem(input));
+  }
+
   settleProcess(input: SettleProcessInput): Promise<SettleResult> {
     return withTenantRls(this.prismaClient, input.tenantId, (tx) => new PrismaChargeRepository(tx).settleProcess(input));
   }
@@ -530,6 +584,11 @@ type ChargeRecord = {
   readonly total_amount: Prisma.Decimal;
   readonly currency: string;
   readonly tariff_id: string | null;
+  readonly service_catalog_id: string | null;
+  readonly billing_mode: string | null;
+  readonly informed_quantity: Prisma.Decimal | null;
+  readonly franchise_applied: Prisma.Decimal | null;
+  readonly cap_applied: Prisma.Decimal | null;
   readonly adjustment_of_charge_id: string | null;
   readonly settled_at: Date | null;
   readonly settlement_note: string | null;
@@ -553,6 +612,12 @@ function mapCharge(record: ChargeRecord): ProcessCharge {
     totalAmount: toMoneyString(Number(record.total_amount)),
     currency: record.currency,
     tariffId: record.tariff_id ?? undefined,
+    serviceCatalogId: record.service_catalog_id ?? undefined,
+    billingMode: record.billing_mode ?? undefined,
+    informedQuantity: record.informed_quantity !== null ? toMoneyString(Number(record.informed_quantity)) : undefined,
+    franchiseApplied: record.franchise_applied !== null ? toMoneyString(Number(record.franchise_applied)) : undefined,
+    capApplied: record.cap_applied !== null ? toMoneyString(Number(record.cap_applied)) : undefined,
+    capReached: undefined,
     adjustmentOfChargeId: record.adjustment_of_charge_id ?? undefined,
     settledAt: record.settled_at ?? undefined,
     settlementNote: record.settlement_note ?? undefined,

@@ -19,21 +19,26 @@ export class ChargeController {
 
   async statement(request: Request) {
     const [service, actor] = await this.resolveServiceWithActor(request);
-    const statement = await service.getStatement(actor, readRouteParam(request.params.processId));
+    const asOf = typeof request.query?.asOf === "string" ? request.query.asOf : undefined;
+    const statement = await service.getStatement(actor, readRouteParam(request.params.processId), new Date(), asOf);
     return { body: toChargeStatementDto(statement) };
   }
 
   async create(request: Request) {
     const [service, actor] = await this.resolveServiceWithActor(request);
-    const charge = await service.createManual(actor, readRouteParam(request.params.processId), request.body ?? {});
-    // Auditoria best-effort SEM PII/valores (§2.8): só id/kind (nunca amount/tarifa/placa/origem).
+    const body = request.body ?? {};
+    // B-LEG-M03-03b: com serviceCatalogId → rota de item (R-1 a R-3); sem → manual.
+    const hasItem = !!(body.serviceCatalogId ?? body.service_catalog_id);
+    const charge = hasItem
+      ? await service.createWithItem(actor, readRouteParam(request.params.processId), body)
+      : await service.createManual(actor, readRouteParam(request.params.processId), body);
     await recordRequestAuditBestEffort(request, {
       action: "charging.charge.created",
       resourceType: "process_charge",
       resourceId: charge.id,
       outcome: "success",
       severity: "info",
-      metadata: { kind: charge.kind },
+      metadata: { kind: charge.kind, hasCatalogItem: hasItem || undefined },
     });
     return { status: 201, data: toProcessChargeDto(charge) };
   }

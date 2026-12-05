@@ -34,9 +34,15 @@ export type ProcessCharge = {
   readonly totalAmount: string;
   readonly currency: string;
   readonly tariffId?: string;
+  readonly serviceCatalogId?: string;
+  readonly billingMode?: string;
+  readonly informedQuantity?: string;
+  readonly franchiseApplied?: string;
+  readonly capApplied?: string;
   readonly adjustmentOfChargeId?: string;
   readonly settledAt?: Date;
   readonly settlementNote?: string;
+  readonly capReached?: boolean;
   readonly createdBy?: string;
   readonly updatedBy?: string;
   readonly createdAt: Date;
@@ -73,6 +79,12 @@ export type CreateManualChargeInput = {
   readonly currency: string;
   readonly refDate?: string; // "YYYY-MM-DD" — ADJUSTMENT: data corrigida
   readonly adjustmentOfChargeId?: string;
+  // B-LEG-M03-03b: proveniência do item do catálogo (opcional — manual sem item segue como hoje)
+  readonly serviceCatalogId?: string;
+  readonly billingMode?: string;
+  readonly informedQuantity?: string;
+  readonly franchiseApplied?: string;
+  readonly capApplied?: string;
   readonly actorId?: string;
   readonly occurredAt: Date;
 };
@@ -83,6 +95,7 @@ type AccrueDailyChargeBase = {
   readonly refDate: string; // "YYYY-MM-DD"
   readonly unitAmount: string; // canonical "0.00"
   readonly tariffId?: string;
+  readonly serviceCatalogId?: string;
   readonly currency: string;
   readonly actorId?: string;
   readonly occurredAt: Date;
@@ -229,3 +242,22 @@ export class ChargeError extends Error {
     this.name = "ChargeError";
   }
 }
+
+// B-LEG-M03-03b — lançamento COM item do catálogo (POST …/charges com serviceCatalogId).
+export type CreateChargeWithItemInput = {
+  readonly tenantId: string;
+  readonly processId: string;
+  readonly kind: "REMOVAL" | "ADDITIONAL";
+  readonly serviceCatalogId: string;
+  readonly billingMode: string;
+  readonly informedQuantity: string; // quantidade informada (Decimal)
+  readonly franchiseApplied: string; // desconto da franquia (Decimal, >= 0)
+  readonly capApplied: string; // desconto do teto (Decimal, >= 0)
+  readonly chargedQuantity: string; // quantidade cobrada (Decimal)
+  readonly unitAmount: string;
+  readonly totalAmount: string;
+  readonly currency: string;
+  readonly refDate?: string;
+  readonly actorId?: string;
+  readonly occurredAt: Date;
+};
