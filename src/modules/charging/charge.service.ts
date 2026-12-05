@@ -3,7 +3,7 @@ import { createLogger } from "../../infra/logging/logger.js";
 import { env } from "../../config/env.js";
 import { getMemoryImpoundRepositoryForTests } from "../impound/impound.service.js";
 import { createMemoryResolveTariff, type TariffResolver } from "../tariffs/tariff-resolution.js";
-import { computeDuePeriods, localWallClock, summarizeAccrual, type AccrualParams, type DuePeriod } from "./charge.accrual.js";
+import { buildAccrualParams, computeDuePeriods, localWallClock, summarizeAccrual, type DuePeriod } from "./charge.accrual.js";
 import { dailyNetCents, dailyUncoveredPeriodSeqs, InMemoryChargeRepository, type ChargeRepository } from "./charge.repository.js";
 import {
   ChargeError,
@@ -148,9 +148,9 @@ export class ChargeService {
     let overAccruedDailies = 0;
     if (ctx.enteredAt) {
       asOf = ctx.frozenAt ? new Date(Math.min(now.getTime(), ctx.frozenAt.getTime())) : now;
-      const params: AccrualParams = { t0: ctx.enteredAt, asOf, timezone: ctx.timezone, model: ctx.model, cap: ctx.cap, suspensions: ctx.suspensions };
+      const params = buildAccrualParams(ctx, asOf);
       const summary = summarizeAccrual(params);
-      cap = { model: ctx.model, cap: ctx.cap, capCount: summary.capCount, nDue: summary.nDue, nAccrue: summary.nAccrue, capReached: summary.capReached };
+      cap = { model: ctx.model, cap: ctx.cap, capCount: summary.capCount, nDue: summary.nDue, nCharged: summary.nCharged, nAccrue: summary.nAccrue, capReached: summary.capReached, dailyFreeAllowance: params.dailyFreeAllowance ?? null, dailyItemCap: params.dailyItemCap ?? null };
       // C3 — pendência de reconciliação: mais DAILY persistidas do que o motor projeta AGORA (congelamento
       // retroativo / queda de teto). O ledger é append-only → NÃO estorna aqui; só sinaliza (reconciliação = PR-10).
       const persistedDailies = lines.filter((line) => line.kind === "DAILY").length;
@@ -215,10 +215,10 @@ export class ChargeService {
     if (ctx.enteredAt) {
       // freeze-retroactive (salto A): nDue (uncapped, time-based) AT now. Se < persistedDailyCount, congelar em now
       // estranharia DAILYs já acumuladas (period termina depois de now) — MODEL-CORRECT p/ ROLLING e CALENDAR.
-      nDueNow = summarizeAccrual({ t0: ctx.enteredAt, asOf: now, timezone: ctx.timezone, model: ctx.model, cap: ctx.cap, suspensions: ctx.suspensions }).nDue;
+      nDueNow = summarizeAccrual(buildAccrualParams(ctx, now)).nDue;
       // over-accrual (reconciliação): DAILYs além do teto AT asOf=min(now, frozen_at). frozen ⇒ estável.
       const freezeAsOf = ctx.frozenAt ? new Date(Math.min(now.getTime(), ctx.frozenAt.getTime())) : now;
-      const freezeSummary = summarizeAccrual({ t0: ctx.enteredAt, asOf: freezeAsOf, timezone: ctx.timezone, model: ctx.model, cap: ctx.cap, suspensions: ctx.suspensions });
+      const freezeSummary = summarizeAccrual(buildAccrualParams(ctx, freezeAsOf));
       const nAccrueAtFreeze = freezeSummary.nAccrue;
       const overAccruedUnpaid = dailies.slice(nAccrueAtFreeze).filter((daily) => daily.settledAt === undefined);
       overAccruedDailyIds = overAccruedUnpaid.map((daily) => daily.id);
@@ -304,7 +304,7 @@ export class ChargeService {
     const ctx = await this.repository.loadAccrualContext(tenantId, processId);
     if (ctx?.enteredAt) {
       const asOf = ctx.frozenAt ? new Date(Math.min(now.getTime(), ctx.frozenAt.getTime())) : now;
-      capReached = summarizeAccrual({ t0: ctx.enteredAt, asOf, timezone: ctx.timezone, model: ctx.model, cap: ctx.cap, suspensions: ctx.suspensions }).capReached;
+      capReached = summarizeAccrual(buildAccrualParams(ctx, asOf)).capReached;
     }
     return { currency, items, capReached, totalDueCents };
   }
@@ -398,7 +398,7 @@ export class ChargeService {
     now: Date,
   ): Promise<number> {
     const asOf = ctx.frozenAt ? new Date(Math.min(now.getTime(), ctx.frozenAt.getTime())) : now;
-    const params: AccrualParams = { t0: ctx.enteredAt!, asOf, timezone: ctx.timezone, model: ctx.model, cap: ctx.cap, suspensions: ctx.suspensions };
+    const params = buildAccrualParams(ctx, asOf);
     const newPeriods = computeDuePeriods(params);
     const pad = (n: number): string => String(n).padStart(2, "0");
     const previousWall = localWallClock(previousEnteredAt, ctx.timezone);
@@ -451,7 +451,7 @@ export class ChargeService {
     if (!ctx || !ctx.enteredAt) return { examined: false, accrued: 0, errors: 0 };
 
     const asOf = ctx.frozenAt ? new Date(Math.min(now.getTime(), ctx.frozenAt.getTime())) : now; // congelamento RN-DIA-04
-    const params: AccrualParams = { t0: ctx.enteredAt, asOf, timezone: ctx.timezone, model: ctx.model, cap: ctx.cap, suspensions: ctx.suspensions };
+    const params = buildAccrualParams(ctx, asOf);
     const periods = computeDuePeriods(params);
     const maxExisting = await this.repository.maxDailyPeriodSeq(tenantId, processId);
     // A-01 — a cobertura é o LÍQUIDO POSITIVO por refDate do horizonte vigente, não o maior period_seq histórico:

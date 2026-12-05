@@ -10,6 +10,7 @@ import type {
 } from "./jurisdiction.types.js";
 import { JurisdictionError } from "./jurisdiction.types.js";
 import {
+  assertDailyDateRules,
   parseLimit,
   parseName,
   parseOffset,
@@ -66,6 +67,11 @@ export class JurisdictionService {
     // Scope resolve os defaults federais que preenchem os campos omitidos (resolveDefaults, foundation I4/I6).
     const scope = parseScope(body.scope);
     const defaults = resolveDefaults(scope);
+    // B-LEG-M03-03a (R-6) — as regras de data valem só com DATE_BASED e nunca as duas juntas (422).
+    const dailyModel = parseOptionalDailyModel(body.daily_model ?? body.dailyModel) ?? defaults.dailyModel;
+    const dailyDateMidnightRule = readOptionalBoolean(body.daily_date_midnight_rule ?? body.dailyDateMidnightRule) ?? false;
+    const dailyDateOvernightRule = readOptionalBoolean(body.daily_date_overnight_rule ?? body.dailyDateOvernightRule) ?? false;
+    assertDailyDateRules(dailyModel, dailyDateMidnightRule, dailyDateOvernightRule);
     return this.repository.createProfile({
       tenantId: actor.tenantId,
       name: parseName(body.name),
@@ -75,8 +81,10 @@ export class JurisdictionService {
       auctionEligibleDay: parseOptionalPositiveDeadline(body.auction_eligible_day ?? body.auctionEligibleDay, "auctionEligibleDay") ?? defaults.auctionEligibleDay,
       auctionEdictBusinessDays:
         parseOptionalPositiveDeadline(body.auction_edict_business_days ?? body.auctionEdictBusinessDays, "auctionEdictBusinessDays") ?? defaults.auctionEdictBusinessDays,
-      dailyModel: parseOptionalDailyModel(body.daily_model ?? body.dailyModel) ?? defaults.dailyModel,
+      dailyModel,
       dailyCap: parseOptionalDailyCap(body.daily_cap ?? body.dailyCap) ?? defaults.dailyCap,
+      dailyDateMidnightRule,
+      dailyDateOvernightRule,
       releaseRequirements: parseReleaseRequirements(body.release_requirements ?? body.releaseRequirements),
       notes: parseOptionalNotes(body.notes) ?? undefined,
       active: readOptionalBoolean(body.active) ?? true,
@@ -100,7 +108,17 @@ export class JurisdictionService {
   // B-O6R-12 (P-AUDIT) — a mesma edição, devolvendo também o que mudou (lido sob trava na mesma transação), para a
   // auditoria do PATCH registrar campo a campo.
   async updateWithChanges(actor: JurisdictionActorContext, profileId: string, body: RawRecord): Promise<ProfileUpdateResult> {
-    await this.get(actor, profileId);
+    const current = await this.get(actor, profileId);
+    // B-LEG-M03-03a (R-6) — valida a combinação RESULTANTE (entrada explícita ?? valor atual): as regras de
+    // data só com DATE_BASED e nunca as duas juntas. Trocar o modelo sem desligar a regra também cai aqui.
+    const nextDailyModel = parseOptionalDailyModel(body.daily_model ?? body.dailyModel);
+    const nextMidnightRule = readOptionalBoolean(body.daily_date_midnight_rule ?? body.dailyDateMidnightRule);
+    const nextOvernightRule = readOptionalBoolean(body.daily_date_overnight_rule ?? body.dailyDateOvernightRule);
+    assertDailyDateRules(
+      nextDailyModel ?? current.dailyModel,
+      nextMidnightRule ?? current.dailyDateMidnightRule,
+      nextOvernightRule ?? current.dailyDateOvernightRule,
+    );
     const updated = await this.repository.updateProfile({
       tenantId: actor.tenantId,
       profileId: parseRequiredUuid(profileId, "profileId"),
@@ -110,8 +128,10 @@ export class JurisdictionService {
       noticeEdictDay: parseOptionalPositiveDeadline(body.notice_edict_day ?? body.noticeEdictDay, "noticeEdictDay"),
       auctionEligibleDay: parseOptionalPositiveDeadline(body.auction_eligible_day ?? body.auctionEligibleDay, "auctionEligibleDay"),
       auctionEdictBusinessDays: parseOptionalPositiveDeadline(body.auction_edict_business_days ?? body.auctionEdictBusinessDays, "auctionEdictBusinessDays"),
-      dailyModel: parseOptionalDailyModel(body.daily_model ?? body.dailyModel),
+      dailyModel: nextDailyModel,
       dailyCap: parseOptionalDailyCap(body.daily_cap ?? body.dailyCap),
+      dailyDateMidnightRule: nextMidnightRule,
+      dailyDateOvernightRule: nextOvernightRule,
       releaseRequirements: parseOptionalReleaseRequirements(body.release_requirements ?? body.releaseRequirements),
       notes: parseOptionalNotes(body.notes),
       active: readOptionalBoolean(body.active),

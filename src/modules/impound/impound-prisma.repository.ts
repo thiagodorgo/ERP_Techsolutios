@@ -1478,6 +1478,10 @@ type ProcessRecord = {
   readonly regime_daily_cap: string;
   readonly regime_release_requirements: Prisma.JsonValue;
   readonly regime_daily_service_catalog_id: string | null;
+  readonly regime_daily_date_midnight_rule: boolean;
+  readonly regime_daily_date_overnight_rule: boolean;
+  readonly regime_daily_free_allowance: Prisma.Decimal | null;
+  readonly regime_daily_quantity_cap: Prisma.Decimal | null;
   readonly status: string;
   readonly entered_at: Date | null;
   readonly frozen_at: Date | null;
@@ -1545,6 +1549,10 @@ function mapProcess(record: ProcessRecord): ImpoundProcess {
       dailyCap: record.regime_daily_cap as NonNullable<ImpoundProcess["regime"]>["dailyCap"],
       releaseRequirements: releaseRequirementsFromJson(record.regime_release_requirements),
       dailyServiceCatalogId: record.regime_daily_service_catalog_id ?? undefined,
+      dailyDateMidnightRule: record.regime_daily_date_midnight_rule === true,
+      dailyDateOvernightRule: record.regime_daily_date_overnight_rule === true,
+      dailyFreeAllowance: record.regime_daily_free_allowance?.toString(),
+      dailyQuantityCap: record.regime_daily_quantity_cap?.toString(),
     },
     status: record.status as ImpoundStatus,
     enteredAt: record.entered_at ?? undefined,
