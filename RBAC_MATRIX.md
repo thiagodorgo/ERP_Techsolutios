@@ -103,6 +103,11 @@ Baseline authorization matrix for the ERP Techsolutions multi-tenant SaaS ERP. T
 - Configuração no escopo do grupo exige, além da permissão, a marca ativa de gestor do grupo para a identidade autenticada. Impostos estaduais e federais só aceitam esse escopo. Imposto municipal aceita grupo ou pátio.
 - Nenhuma versão nasce ativa. A ativação depende de decisão posterior do dono e do contador. A API nunca devolve a referência da credencial mantida no cofre.
 
+### Pessoas jurídicas e remessa (B-LEG-M08-07)
+
+- `organization_legal:manage` e `parties:bank_account_manage`: somente `tenant_admin`, além dos administradores de plataforma que recebem o catálogo integral. A conta nasce pendente e só outro administrador da mesma organização pode confirmá-la.
+- `parties:screen_authorized_transporters`: administradores e o complemento legado `legacy_complement_transport_authorizations`; nenhuma das chaves remove o recorte obrigatório por organização.
+
 ## Auth and claim alignment
 This matrix assumes the authenticated context includes:
 - sub

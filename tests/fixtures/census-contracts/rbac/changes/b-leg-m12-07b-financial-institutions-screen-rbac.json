@@ -1,0 +1,19 @@
+{
+  "schemaVersion": 1,
+  "id": "b-leg-m12-07b-financial-institutions-screen-rbac",
+  "reason": "Registra no contrato RBAC derivado a tela de cadastro de financeiras (Cadastros) para administradores e perfis principais do pátio, na mesma lista da migração 20261204143000, preservando a ordem do catálogo de telas.",
+  "decisionRef": "B-LEG-M12-07b",
+  "operations": [
+    { "kind": "grant", "role": "super_admin", "permission": "screen:registry.financialInstitutions", "after": "screen:registry.branches" },
+    { "kind": "grant", "role": "tenant_admin", "permission": "screen:registry.financialInstitutions", "after": "screen:registry.branches" },
+    { "kind": "grant", "role": "platform_admin", "permission": "screen:registry.financialInstitutions", "after": "screen:registry.branches" },
+    { "kind": "grant", "role": "legacy_consultation", "permission": "screen:registry.financialInstitutions", "after": "screen:registry.branches" },
+    { "kind": "grant", "role": "legacy_management_consultation", "permission": "screen:registry.financialInstitutions", "after": "screen:registry.branches" },
+    { "kind": "grant", "role": "legacy_yard_operator", "permission": "screen:registry.financialInstitutions", "after": "screen:registry.branches" },
+    { "kind": "grant", "role": "legacy_release_operator", "permission": "screen:registry.financialInstitutions", "after": "screen:registry.branches" },
+    { "kind": "grant", "role": "legacy_yard_supervisor", "permission": "screen:registry.financialInstitutions", "after": "screen:registry.branches" },
+    { "kind": "grant", "role": "legacy_unit_manager", "permission": "screen:registry.financialInstitutions", "after": "screen:registry.branches" },
+    { "kind": "grant", "role": "legacy_unit_authority_manager", "permission": "screen:registry.financialInstitutions", "after": "screen:registry.branches" },
+    { "kind": "grant", "role": "legacy_finance", "permission": "screen:registry.financialInstitutions", "after": "screen:registry.branches" }
+  ]
+}

@@ -1,8 +1,9 @@
-import { ArrowLeft, PackageOpen, Pencil, Plus } from "lucide-react";
+import { ArrowLeft, Landmark, PackageOpen, Pencil, Plus } from "lucide-react";
 import type { CSSProperties } from "react";
 import { useEffect, useState } from "react";
 import { Link, useParams } from "react-router-dom";
 
+import { StatusPill } from "../../../../components/patterns";
 import { Alert, Button, Card, EmptyState, Skeleton } from "../../../../components/ui";
 import { usePermissions } from "../../../../providers/PermissionProvider";
 import { AuctionPanel } from "../../auction/components/AuctionPanel";
@@ -17,7 +18,9 @@ import { CustodyHistoryPanel } from "../components/CustodyHistoryPanel";
 import { IntegritySeal } from "../components/IntegritySeal";
 import { InspectionSection } from "../components/InspectionSection";
 import { EditarProcessoModal } from "../components/EditarProcessoModal";
+import { InspectionPhotosPanel } from "../components/InspectionPhotosPanel";
 import { ProcessIdentityCard } from "../components/ProcessIdentityCard";
+import { ProcessFinancialInstitutionCard } from "../components/ProcessFinancialInstitutionCard";
 import { ProcessStatusChip } from "../components/ProcessStatusChip";
 import { ProcessTimeline } from "../components/ProcessTimeline";
 import { SpotPickerModal } from "../components/SpotPickerModal";
@@ -112,7 +115,7 @@ export function ProcessoDossiePage() {
             <div>
               <span>Pátios · Processos</span>
               <h1>
-                {getVehicleLabel(process)} <ProcessStatusChip status={process.status} label={process.statusLabel} />
+                {getVehicleLabel(process)} <ProcessStatusChip status={process.status} label={process.statusLabel} /> {process.financialInstitutionName ? <StatusPill label={`Financiado · ${process.financialInstitutionName}`} bg="var(--surface-panel-muted)" fg="var(--color-status-info)" icon={<Landmark size={12} />} /> : null}
               </h1>
               <p>
                 Autoridade solicitante: {process.originAuthority || "—"}
@@ -146,6 +149,8 @@ export function ProcessoDossiePage() {
 
           <ProcessIdentityCard process={process} yardName={yardName} currentSpot={currentSpot} vehicleTypeName={vehicleTypeName} />
 
+          <ProcessFinancialInstitutionCard process={process} context={context} onChanged={() => void reload()} />
+
           <Card title="Integridade do registro">
             <IntegritySeal verify={verify} loading={loading} />
           </Card>
@@ -157,9 +162,15 @@ export function ProcessoDossiePage() {
           {/* P-DOSSIE-PAGE-TABS — Histórico de Custódias (PR-09): as passagens do mesmo veículo. impound:read. */}
           <CustodyHistoryPanel items={historyItems} loading={historyLoading} error={historyError} onRetry={() => void reloadHistory()} />
 
-          <Card title="Vistoria de recepção">
-            <InspectionSection view={inspection} context={context} />
-          </Card>
+          <div id="vistoria-fotos">
+            <Card title="Vistoria de recepção">
+              <InspectionSection view={inspection} context={context} />
+            </Card>
+
+            <Card title="Fotos do veículo">
+              <InspectionPhotosPanel processId={process.id} view={inspection} context={context} processSummary={{ status: process.status, enteredAt: process.enteredAt }} onChanged={() => void reload()} />
+            </Card>
+          </div>
 
           {/* B-LEG-M01-08 — Ofícios recebidos (data, descrição, prazo de resposta e arquivo). Ler: impound:read;
               registrar/anular/anexar: impound:notify (o backend é a autoridade). Anular nunca apaga. */}

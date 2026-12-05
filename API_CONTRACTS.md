@@ -1110,6 +1110,23 @@ Erros saem no envelope de sempre `{ error: { code, reason, message } }`; os que 
   `invalid_cost_center_reference` / `invalid_financial_category_reference` (lista fechada, B-LEG-M12-08; o
   `category` texto livre continua aceito como fallback/snapshot).
 
+- **`GET /financial-accounts` (B-LEG-M04-01):** o filtro `search` acima de 160 caracteres → `400
+  FINANCIAL_ACCOUNT_FILTER_INVALID` `invalid_search`.
+- **`POST`/`PATCH` `/financial-titles` com cadastro rápido de pessoa (campo `party`, B-LEG-M04-01):** `party`
+  precisa ser um objeto com os campos do cadastro (senão `400 FINANCIAL_TITLE_INVALID` `invalid_party`);
+  `party` e `party_id` juntos → `400 FINANCIAL_TITLE_INVALID` `party_conflict`; `party_id` que não existe na
+  organização ou cujo tipo não casa com o declarado → `400 FINANCIAL_TITLE_INVALID` `invalid_party_reference`;
+  mais de um fornecedor com o mesmo documento no reuso determinístico → `409 FINANCIAL_TITLE_CONFLICT`
+  `ambiguous_party` (não funde; aguarda a mesclagem do módulo de pessoas).
+  Em `PATCH /financial-titles/:id`, o título preserva o mesmo `id`, a resposta mantém `data` e acrescenta
+  `party` no mesmo formato do POST; criação/reuso da pessoa e atualização do vínculo commitam na mesma UoW.
+  O payload `party` é validado pelos parsers CANÔNICOS do módulo alvo (A-SEG-01): o que `POST /customers`
+  ou `POST /suppliers` recusa, o atalho recusa igual, e a normalização é a mesma (e-mail de fornecedor em
+  minúsculas; cliente preserva a caixa). O erro de validação da pessoa volta no envelope financeiro
+  `400 FINANCIAL_TITLE_INVALID` com o `reason` do módulo alvo: `invalid_document`, `invalid_phone`,
+  `invalid_email`, `invalid_address`, `invalid_city`, `invalid_state`, `invalid_zip_code`, `invalid_notes`,
+  `invalid_category`. A validação roda ANTES do reuso por documento — documento já cadastrado não a dispensa.
+
 **Invariantes de mutação de título (`financial_title_mutation@2026-10-21.b-san3-20`, apenso a `@2026-08-20.b-o6r-02-f6`):**
 
 - `PATCH /financial-titles/:id` é CAS tenant-scoped. Se `amount < paidAmount`, retorna `422`
@@ -1253,7 +1270,7 @@ o estado atual não permite o salto.
 | GET | `/impound-processes/:id/received-documents` | `impound:read` | B-LEG-M01-08 — ofícios recebidos pelo processo (`receivedOn`, `description`, `sender`, `responseDueOn`, `responseState` = `NONE|OPEN|DUE_TODAY|OVERDUE` no dia de São Paulo). Anulados só com `?includeVoided=true`. Processo de outra organização → 404. |
 | POST | `/impound-processes/:id/received-documents` | `impound:notify` | B-LEG-M01-08 — registra ofício (201). `receivedOn` AAAA-MM-DD ≤ hoje (422 `received_on_in_future`), `description` 1..1000, `sender` ≤ 200, `responseDueOn` ≥ `receivedOn` (422 `response_before_received`). O arquivo entra por `POST /attachments` com `entityType=impound_received_document` (conteúdo verificado; ler `impound:read`, anexar/remover `impound:notify`). |
 | POST | `/impound-processes/:id/received-documents/:documentId/void` | `impound:notify` | B-LEG-M01-08 — anula com `reason` obrigatório (422 `reason_required`); já anulado → 409. Nunca apaga: a linha fica com motivo, quem e quando. |
-| GET/PUT | `/impound-processes/:id/inspection` (+ `/photos`, `/complete`) | `impound:read` / `impound:inspect` | Vistoria de recepção. B-LEG-M02-08: foto multipart com `stage=REPAIRS` exige `presentation_id` de uma obrigação aberta do mesmo processo e organização; posições `PHOTO_01`…`PHOTO_18`. A resposta inclui `presentationId`, nunca chave/caminho de storage. |
+| GET/PUT | `/impound-processes/:id/inspection` (+ `/photos`, `/complete`) | `impound:read` / `impound:inspect` | Vistoria de recepção. **B-LEG-M02-06b:** a leitura devolve `stages[]` e `positions[]` (código, rótulo, orientação, recomendação e chave de comparação), e cada foto pode trazer `uploadedByName` e `duplicate`; checksum e chave de armazenamento nunca saem. O upload (`POST …/inspection/photos`) exige `screen:patios:processo:fotos` na rota e, no serviço, a permissão da etapa: `impound:inspect` envia em todas as etapas (Entrada e Saída só com ela); `impound:photos_upload_documents` envia só em Documentos e `impound:photos_upload_repairs` só em Reparos (decisão do dono M02-8: o agente de campo envia em Documentos e a operação e a autoridade em Reparos, além da gestão); sem a permissão da etapa → 403 `forbidden`. Salvar e concluir a vistoria (`PUT`, `/complete`) seguem com `impound:inspect`. Invalidar exige `screen:patios:processo:fotos:invalidar`, motivo e preserva o histórico. B-LEG-M02-08: foto multipart com `stage=REPAIRS` exige `presentation_id` de uma obrigação aberta do mesmo processo e organização; posições `PHOTO_01`…`PHOTO_18`. A resposta inclui `presentationId`, nunca chave/caminho de storage. |
 | GET/POST | `/portal/v1/authority/presentations/:processId/:presentationId/repair-photos` | sessão JWE da autoridade | B-LEG-M02-08: lista ou envia foto de reparo somente quando a credencial da sessão originou o processo e a reapresentação pertence à mesma liberação. Upload multipart usa `position` + `file`; lista devolve apenas `{opaqueRef,position,capturedAt}`. Sem vínculo → 404 uniforme; obrigação encerrada → 409. |
 | GET | `/portal/v1/authority/presentations/:processId/:presentationId/repair-photos/:opaqueRef` | sessão JWE da autoridade | Baixa a foto vinculada. O cliente nunca recebe `attachmentId`, URL, caminho ou chave de storage; a referência HMAC é recomposta contra o conjunto completo da reapresentação. |
 | POST/DELETE | `/impound-processes/:id/spot` (+ `/spot/move`) | `impound:allocate` | Aloca/desaloca/move vaga. |

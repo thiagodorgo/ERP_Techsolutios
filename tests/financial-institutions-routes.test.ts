@@ -17,6 +17,9 @@ test("POST /financial-institutions cria financeira e retorna 201 sem vazar tenan
     assert.equal(created.body.data.name, "Banco Safra");
     assert.equal(created.body.data.isActive, true);
     assert.deepEqual(created.body.data.aliases, ["Safra Financeira"]);
+    assert.equal(created.body.data.isGlobal, false);
+    assert.equal(created.body.data.processCount, 0);
+    assert.equal(created.body.data.createdByName, null);
     assert.equal(created.body.data.tenant_id, undefined);
     assert.equal(created.body.data.tenantId, undefined);
     assert.ok(created.body.data.id);
@@ -75,6 +78,8 @@ test("GET /financial-institutions pagina, filtra por nome e isola tenants", asyn
     assert.equal(listA.status, 200);
     assert.equal(listA.body.items.length, 1);
     assert.equal(listA.body.items[0].name, "Banco Safra");
+    assert.equal(listA.body.items[0].isGlobal, false);
+    assert.equal(listA.body.items[0].processCount, 0);
     assert.equal(listB.body.items.length, 0);
   });
 });

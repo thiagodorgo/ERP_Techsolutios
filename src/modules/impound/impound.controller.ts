@@ -19,6 +19,7 @@ import {
   toInspectionViewDto,
   toIntakeInspectionDto,
 } from "./impound.intake.dto.js";
+import { toInspectionReviewDto } from "./impound.inspection-review.dto.js";
 import type { ImpoundService } from "./impound.service.js";
 import { ImpoundError } from "./impound.types.js";
 
@@ -31,6 +32,13 @@ export class ImpoundController {
     const [service, actor] = await this.resolveServiceWithActor(request);
     const result = await service.list(actor, request.query as Record<string, unknown>);
     return { body: toImpoundProcessListDto(result) };
+  }
+
+  // B-LEG-M02-09 — fila de conferência de vistorias e fotos (leitura; impound:read + recorte do ator).
+  async listInspectionReview(request: Request) {
+    const [service, actor] = await this.resolveServiceWithActor(request);
+    const result = await service.listInspectionReview(actor, request.query as Record<string, unknown>);
+    return { body: toInspectionReviewDto(result) };
   }
 
   async create(request: Request) {

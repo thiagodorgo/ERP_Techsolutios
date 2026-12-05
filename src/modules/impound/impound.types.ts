@@ -269,6 +269,8 @@ export type ListImpoundProcessInput = {
   readonly yardId?: string;
   readonly profileId?: string;
   readonly vehicleTypeId?: string;
+  readonly financialInstitutionId?: string;
+  readonly financed?: boolean;
   readonly allowedBranchIds?: readonly string[];
   readonly allowedYardIds?: readonly string[];
   readonly allowedProfileIds?: readonly string[];
@@ -281,6 +283,8 @@ export type ListImpoundProcessInput = {
   readonly periodField?: ImpoundPeriodField;
   // Filtro por autoridade solicitante.
   readonly authority?: string;
+  // Dossiê fotográfico: somente processos cuja ENTRADA ainda não cobre todos os conjuntos obrigatórios válidos.
+  readonly missingRequiredEntryPhotos?: boolean;
   // Ordenação de servidor (B-LEG-M01-02): campo permitido + direção. Ausente = created_at desc (default).
   readonly sortBy?: ImpoundSortField;
   readonly sortDir?: ImpoundSortDir;

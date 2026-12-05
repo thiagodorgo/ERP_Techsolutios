@@ -470,6 +470,9 @@ class DioChecklistRemoteApi implements ChecklistRemoteApi {
         options: (j['options'] as List<dynamic>?)
             ?.map((o) => _optionFromJson(o as Map<String, dynamic>))
             .toList(),
+        metadata: (j['metadata'] as Map<String, dynamic>?)?.map(
+          (key, value) => MapEntry(key, '$value'),
+        ),
       );
 
   MobileChecklistFieldOption _optionFromJson(Map<String, dynamic> j) =>

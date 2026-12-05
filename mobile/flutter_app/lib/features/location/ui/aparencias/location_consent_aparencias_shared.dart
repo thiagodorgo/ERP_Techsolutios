@@ -420,7 +420,7 @@ class LocationConsentDeclineButton extends StatelessWidget {
   );
 }
 
-/// "Revogar consentimento" em vermelho de contorno (B e C; a A mantém o
+/// "Retirar o aceite" em vermelho de contorno (B e C; a A mantém o
 /// contorno azul).
 class LocationConsentRevokeButton extends StatelessWidget {
   const LocationConsentRevokeButton({required this.props, super.key});
@@ -434,7 +434,7 @@ class LocationConsentRevokeButton extends StatelessWidget {
     icon: props.busy == 'revoke'
         ? const LocationConsentButtonSpinner()
         : const Icon(Icons.block_outlined),
-    label: 'Revogar consentimento',
+    label: 'Retirar o aceite',
   );
 }
 
@@ -443,7 +443,7 @@ const locationConsentLaterNote =
     'Você pode mudar isso depois em Perfil › Privacidade.';
 
 /// "Acesso não permitido" das opções B e C: o mesmo estado da A, com o
-/// "Revogar consentimento" vermelho quando havia consentimento.
+/// "Retirar o aceite" vermelho quando havia aceite.
 class LocationConsentBlockedView extends StatelessWidget {
   const LocationConsentBlockedView({required this.props, super.key});
 
@@ -462,7 +462,7 @@ class LocationConsentBlockedView extends StatelessWidget {
             if (props.granted) ...[
               const SizedBox(height: 14),
               const Text(
-                'Consentimento concedido · Permitido durante o uso do app.',
+                'Aviso aceito · Permitido durante o uso do app.',
                 textAlign: TextAlign.center,
                 style: TextStyle(fontSize: 13, color: Color(0xFF475569)),
               ),

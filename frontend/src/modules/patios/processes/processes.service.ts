@@ -9,6 +9,7 @@ import {
   adaptInspectionPhotoResponse,
   adaptProcessDetailResponse,
   adaptProcessesResponse,
+  adaptRepairPresentationPage,
   adaptVerifyResponse,
 } from "./processes.adapter";
 import type {
@@ -134,10 +135,12 @@ export async function uploadInspectionPhoto(
   stage: InspectionPhotoStage,
   position: string,
   file: File,
+  presentationId?: string,
 ): Promise<InspectionPhotoItem | null> {
   const body = new FormData();
   body.append("stage", stage);
   body.append("position", position);
+  if (presentationId) body.append("presentation_id", presentationId);
   body.append("file", file);
   const response = await apiFormDataRequest<unknown>(`/impound-processes/${processId}/inspection/photos`, {
     ...context,
@@ -145,6 +148,27 @@ export async function uploadInspectionPhoto(
     body,
   });
   return adaptInspectionPhotoResponse(response);
+}
+
+// B-LEG-M02-08 (#722, na main): foto de Reparos só entra numa obrigação de reapresentação ABERTA. A leitura
+// disponível é a lista do tenant (sem filtro por processo), paginada no mesmo padrão de listProcessesByYard.
+// "Aberta" espelha o serviço: nem presentedAt nem voidedAt — o prazo vencido (OVERDUE) continua aberto.
+export async function findOpenRepairPresentationId(context: ProcessesApiContext, processId: string): Promise<string | null> {
+  if (isMockMode() || !processId) return null;
+  let seen = 0;
+  for (let pageIndex = 0; pageIndex < PROCESS_MAX_PAGES; pageIndex += 1) {
+    const query = new URLSearchParams({
+      page: String(pageIndex + 1),
+      page_size: String(PROCESS_PAGE_LIMIT),
+    });
+    const response = await apiRequest<unknown>(`/impound-presentations?${query.toString()}`, context);
+    const page = adaptRepairPresentationPage(response);
+    const match = page.items.find((item) => item.processId === processId && item.open);
+    if (match) return match.id;
+    seen += page.items.length;
+    if (page.items.length < PROCESS_PAGE_LIMIT || seen >= page.total) break;
+  }
+  return null;
 }
 
 export async function invalidateInspectionPhoto(
@@ -261,6 +285,7 @@ export function toProcessBody(payload: ProcessUpdatePayload): Record<string, unk
     ["ownerName", "owner_name"], ["enteredAt", "entered_at"], ["entryDateReason", "entry_date_reason"],
     ["originAgentName", "origin_agent_name"], ["authorityCaseNumber", "authority_case_number"],
     ["incidentReportNumber", "incident_report_number"], ["legalBasis", "legal_basis"],
+    ["financialInstitutionId", "financial_institution_id"],
   ];
   const body = Object.fromEntries(aliases.filter(([key]) => payload[key] !== undefined).map(([key, alias]) => [alias, payload[key]]));
   if (payload.ownerAddress) {
@@ -281,6 +306,8 @@ export function buildQuery(params: Partial<ProcessesFilters>): string {
   if (params.queue && params.queue !== "all") query.set("queue", params.queue);
   if (params.yardId?.trim()) query.set("yard_id", params.yardId.trim());
   if (params.vehicleTypeId?.trim()) query.set("vehicle_type_id", params.vehicleTypeId.trim());
+  if (params.financialInstitutionId?.trim()) query.set("financial_institution_id", params.financialInstitutionId.trim());
+  if (params.financed !== undefined) query.set("financed", String(params.financed));
   const plate = params.plate?.trim();
   if (plate) query.set("plate", plate);
   const search = params.search?.trim();
@@ -289,6 +316,7 @@ export function buildQuery(params: Partial<ProcessesFilters>): string {
   if (authority) query.set("authority", authority);
   if (params.periodStart?.trim()) query.set("period_start", params.periodStart.trim());
   if (params.periodEnd?.trim()) query.set("period_end", params.periodEnd.trim());
+  if (params.missingRequiredEntryPhotos === true) query.set("missing_required_entry_photos", "true");
   if (params.limit && Number.isFinite(params.limit)) query.set("limit", String(params.limit));
   if (Number.isFinite(params.offset) && (params.offset ?? 0) > 0) query.set("offset", String(params.offset));
   if (params.sortBy) {

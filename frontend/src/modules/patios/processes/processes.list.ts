@@ -47,10 +47,13 @@ export type ProcessListState = {
   readonly status: ProcessStatusFilter;
   readonly yardId: string;
   readonly vehicleTypeId: string;
+  readonly financialInstitutionId?: string;
+  readonly financed?: boolean;
   readonly search: string;
   readonly authority: string;
   readonly periodStart: string;
   readonly periodEnd: string;
+  readonly missingRequiredEntryPhotos: boolean;
   readonly sort: DenseListSort | null;
   readonly page: number; // 1-based
   readonly pageSize: number;
@@ -62,16 +65,23 @@ export function buildProcessListFilters(state: ProcessListState): ProcessesFilte
     status: state.status,
     yardId: state.yardId,
     vehicleTypeId: state.vehicleTypeId,
+    financialInstitutionId: state.financialInstitutionId,
+    financed: state.financed,
     plate: "",
     queue: state.queue,
     search: state.search,
     authority: state.authority,
     periodStart: state.periodStart,
     periodEnd: state.periodEnd,
+    missingRequiredEntryPhotos: state.missingRequiredEntryPhotos,
     limit: state.pageSize,
     offset: (Math.max(1, state.page) - 1) * state.pageSize,
     ...(sortBy && state.sort ? { sortBy, sortDir: state.sort.dir } : {}),
   };
+}
+
+export function createdProcessPhotoTarget(processId: string): string {
+  return `/patios/processos/${encodeURIComponent(processId)}#vistoria-fotos`;
 }
 
 /** A fila de liberados sem período informado mostra só as saídas dos últimos 3 meses — e a tela avisa. */

@@ -4,6 +4,10 @@ import type {
   IntakeInspection,
   SignatureStatus,
 } from "./impound.intake.types.js";
+import {
+  PHOTO_POSITION_DESCRIPTORS,
+  PHOTO_STAGE_DESCRIPTORS,
+} from "./impound.intake.types.js";
 
 // Labels PT-BR (neutralidade white-label — nada de "polícia"/público-alvo).
 const SIGNATURE_LABELS: Record<SignatureStatus, string> = {
@@ -54,6 +58,8 @@ export function toInspectionPhotoDto(photo: InspectionPhoto, processId: string) 
         : null,
     status: photo.status,
     createdAt: photo.createdAt.toISOString(),
+    uploadedByName: photo.uploadedByName ?? null,
+    duplicate: photo.duplicate === true,
   };
 }
 
@@ -63,6 +69,7 @@ export function toInspectionPhotoHistoryDto(photo: InspectionPhoto, processId: s
     ...toInspectionPhotoDto(photo, processId),
     invalidatedReason: photo.invalidatedReason ?? null,
     invalidatedBy: photo.invalidatedBy ?? null,
+    invalidatedByName: photo.invalidatedByName ?? null,
     invalidatedAt: photo.invalidatedAt ? photo.invalidatedAt.toISOString() : null,
   };
 }
@@ -73,5 +80,7 @@ export function toInspectionViewDto(view: InspectionView) {
     photos: view.photos.map((photo) => toInspectionPhotoDto(photo, view.inspection.processId)),
     requiredSets: [...view.requiredSets],
     complete: view.complete,
+    stages: PHOTO_STAGE_DESCRIPTORS.map((stage) => ({ ...stage })),
+    positions: PHOTO_POSITION_DESCRIPTORS.map((position) => ({ ...position })),
   };
 }
