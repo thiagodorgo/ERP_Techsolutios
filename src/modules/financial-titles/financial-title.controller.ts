@@ -7,6 +7,7 @@ import { readRouteParam } from "../core-saas/routes/http.js";
 import { toFinancialTitleDto, toFinancialTitleLaunchDto, toFinancialTitleListDto, toPartyBridgeDto } from "./financial-title.dto.js";
 import type { FinancialTitle } from "./financial-title.types.js";
 import type { FinancialTitleService } from "./financial-title.service.js";
+import { parseOptionalClientActionId } from "./financial-title.validators.js";
 
 export type FinancialTitleServiceResolver = () => Promise<FinancialTitleService>;
 
@@ -28,6 +29,22 @@ export class FinancialTitleController {
     // repetição do MESMO pedido devolve o título existente com 200 e o corpo igual ao do 201 (sem
     // campo novo, sem `party` — o vínculo está no partyId do título). Replay NÃO audita: não houve
     // criação nova.
+    // §3.5 — "Sem client_action_id, nada muda (…) vale para o caminho com party também": o atalho
+    // SEM chave preserva o despacho direto original (createWithParty); COM chave, a entrada única
+    // createTitle (lançamento 1/1, replay 200, conflito 409).
+    if (
+      parseOptionalClientActionId(body.client_action_id ?? body.clientActionId) === undefined &&
+      body.party !== undefined &&
+      body.party !== null
+    ) {
+      const { title, party } = await service.createWithParty(actor, body);
+      await this.auditTitle(request, "financial_title.created", title);
+      if (party.created) {
+        const resourceType = party.type === "customer" ? "customer" : "supplier";
+        await this.auditResource(request, `${resourceType}.created`, resourceType, party.id, { party_type: party.type });
+      }
+      return { status: 201, body: { data: toFinancialTitleDto(title), party: toPartyBridgeDto(party) } };
+    }
     const { title, party, replayed } = await service.createTitle(actor, body);
     if (!replayed) {
       await this.auditTitle(request, "financial_title.created", title);

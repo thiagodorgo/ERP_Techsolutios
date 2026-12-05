@@ -45,17 +45,17 @@ ALTER TABLE "financial_titles" ADD CONSTRAINT "financial_titles_installment_chk"
     AND "installment_number" <= "installment_total"
   )
 );
-ALTER TABLE "financial_titles" ADD CONSTRAINT "financial_titles_tenant_launch_id_fkey" FOREIGN KEY ("tenant_id", "launch_id") REFERENCES "financial_title_launches"("tenant_id", "id") ON DELETE RESTRICT ON UPDATE CASCADE;
+ALTER TABLE "financial_titles" ADD CONSTRAINT "financial_titles_tenant_id_launch_id_fkey" FOREIGN KEY ("tenant_id", "launch_id") REFERENCES "financial_title_launches"("tenant_id", "id") ON DELETE RESTRICT ON UPDATE CASCADE;
 -- Origem das contas (categoria kind=ORIGEM). FK simples, mesma forma de financial_category_id: a
 -- categoria pode ser global (tenant_id nulo); o isolamento é a validação do serviço + RLS da categoria.
 ALTER TABLE "financial_titles" ADD CONSTRAINT "financial_titles_origin_category_id_fkey" FOREIGN KEY ("origin_category_id") REFERENCES "financial_categories"("id") ON DELETE RESTRICT ON UPDATE CASCADE;
 -- Forma de pagamento prevista (cadastro DocumentType, #697): FK composta tenant-scoped.
-ALTER TABLE "financial_titles" ADD CONSTRAINT "financial_titles_document_type_id_fkey" FOREIGN KEY ("tenant_id", "document_type_id") REFERENCES "document_types"("tenant_id", "id") ON DELETE RESTRICT ON UPDATE CASCADE;
+ALTER TABLE "financial_titles" ADD CONSTRAINT "financial_titles_tenant_id_document_type_id_fkey" FOREIGN KEY ("tenant_id", "document_type_id") REFERENCES "document_types"("tenant_id", "id") ON DELETE RESTRICT ON UPDATE CASCADE;
 
 CREATE UNIQUE INDEX "financial_titles_tenant_launch_installment_key" ON "financial_titles"("tenant_id", "launch_id", "installment_number");
-CREATE INDEX "financial_titles_launch_id_idx" ON "financial_titles"("tenant_id", "launch_id");
-CREATE INDEX "financial_titles_origin_category_id_idx" ON "financial_titles"("tenant_id", "origin_category_id");
-CREATE INDEX "financial_titles_document_type_id_idx" ON "financial_titles"("tenant_id", "document_type_id");
+CREATE INDEX "financial_titles_tenant_id_launch_id_idx" ON "financial_titles"("tenant_id", "launch_id");
+CREATE INDEX "financial_titles_tenant_id_origin_category_id_idx" ON "financial_titles"("tenant_id", "origin_category_id");
+CREATE INDEX "financial_titles_tenant_id_document_type_id_idx" ON "financial_titles"("tenant_id", "document_type_id");
 
 -- Tabela só-inserção: o ato de lançar nunca muda depois de gravado (molde external_lookup_calls).
 CREATE OR REPLACE FUNCTION financial_title_launches_block_mutation() RETURNS trigger LANGUAGE plpgsql AS $$
@@ -73,13 +73,13 @@ COMMIT;
 
 -- ROLLBACK (descida da fatia 02b — só o que ela criou; NÃO é destrutiva para dado anterior ao bloco,
 -- mas apaga os vínculos de parcela criados depois dele; em produção a volta é decisão do dono, §9.2):
--- DROP INDEX IF EXISTS "financial_titles_document_type_id_idx";
--- DROP INDEX IF EXISTS "financial_titles_origin_category_id_idx";
--- DROP INDEX IF EXISTS "financial_titles_launch_id_idx";
+-- DROP INDEX IF EXISTS "financial_titles_tenant_id_document_type_id_idx";
+-- DROP INDEX IF EXISTS "financial_titles_tenant_id_origin_category_id_idx";
+-- DROP INDEX IF EXISTS "financial_titles_tenant_id_launch_id_idx";
 -- DROP INDEX IF EXISTS "financial_titles_tenant_launch_installment_key";
--- ALTER TABLE "financial_titles" DROP CONSTRAINT IF EXISTS "financial_titles_document_type_id_fkey";
+-- ALTER TABLE "financial_titles" DROP CONSTRAINT IF EXISTS "financial_titles_tenant_id_document_type_id_fkey";
 -- ALTER TABLE "financial_titles" DROP CONSTRAINT IF EXISTS "financial_titles_origin_category_id_fkey";
--- ALTER TABLE "financial_titles" DROP CONSTRAINT IF EXISTS "financial_titles_tenant_launch_id_fkey";
+-- ALTER TABLE "financial_titles" DROP CONSTRAINT IF EXISTS "financial_titles_tenant_id_launch_id_fkey";
 -- ALTER TABLE "financial_titles" DROP CONSTRAINT IF EXISTS "financial_titles_installment_chk";
 -- ALTER TABLE "financial_titles" DROP COLUMN IF EXISTS "document_type_id";
 -- ALTER TABLE "financial_titles" DROP COLUMN IF EXISTS "origin_category_id";

@@ -397,15 +397,14 @@ type Harness = Awaited<ReturnType<typeof bootstrap>>;
 type Seed = Awaited<ReturnType<typeof seedTenant>>;
 
 async function bootstrap(connection: string) {
-  const [{ PrismaPg }, { PrismaClient }, { env }, { withTenantRls }, titles] = await Promise.all([
-    import("@prisma/adapter-pg"),
-    import("@prisma/client"),
+  const [{ createCensusPrismaClient }, { env }, { withTenantRls }, titles] = await Promise.all([
+    import("./helpers/census-db.js"),
     import("../src/config/env.js"),
     import("../src/database/rls.js"),
     import("../src/modules/financial-titles/index.js"),
   ]);
   assert.equal(env.CORE_SAAS_PERSISTENCE, "prisma");
-  const client = new PrismaClient({ adapter: new PrismaPg({ connectionString: connection }) });
+  const client = createCensusPrismaClient(connection);
   return {
     client,
     withTenantRls,
