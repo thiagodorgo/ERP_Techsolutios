@@ -71,10 +71,9 @@ type DenialHarness = {
 };
 
 async function withDenialHarness(work: (h: DenialHarness) => Promise<void>): Promise<void> {
-  const [{ PrismaPg }, { PrismaClient }, { withTenantRls }, { createApp }, { PrismaCoreSaasService }, { PrismaCoreSaasStore }, repositories, { signAccessToken }, { deriveCompetencia }] =
+  const [{ createPrismaClient }, { withTenantRls }, { createApp }, { PrismaCoreSaasService }, { PrismaCoreSaasStore }, repositories, { signAccessToken }, { deriveCompetencia }] =
     await Promise.all([
-      import("@prisma/adapter-pg"),
-      import("@prisma/client"),
+      import("../src/database/pg-connection.js"),
       import("../src/database/rls.js"),
       import("../src/app.js"),
       import("../src/modules/core-saas/services/prisma-core-saas.service.js"),
@@ -84,7 +83,7 @@ async function withDenialHarness(work: (h: DenialHarness) => Promise<void>): Pro
       import("../src/modules/financial-titles/index.js"),
     ]);
 
-  const client = new PrismaClient({ adapter: new PrismaPg({ connectionString: connectionString! }) });
+  const client = createPrismaClient(connectionString!);
   const servers: Server[] = [];
   const mark = `m0402a-${Date.now()}-${Math.random().toString(16).slice(2, 8)}`;
   let tenantId = "";

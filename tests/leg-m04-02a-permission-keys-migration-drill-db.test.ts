@@ -136,8 +136,8 @@ if (!connectionString) {
   });
 
   test("T-A8 (a): deploy real em base própria → as 9 chaves existem e os vínculos são exatamente os do plano", async () => {
-    const [{ PrismaPg }, { PrismaClient }] = await Promise.all([import("@prisma/adapter-pg"), import("@prisma/client")]);
-    admin = new PrismaClient({ adapter: new PrismaPg({ connectionString: connectionString! }) });
+    const [{ createPrismaClient }] = await Promise.all([import("../src/database/pg-connection.js")]);
+    admin = createPrismaClient(connectionString!);
     const source = new URL(connectionString!);
     const baseName = decodeURIComponent(source.pathname.replace(/^\//, "")) || "postgres";
     const name = `${baseName}_drill_${randomUUID().replace(/-/g, "").slice(0, 10)}`.slice(0, 63);
@@ -151,7 +151,7 @@ if (!connectionString) {
       env: { ...process.env, DATABASE_URL: target.toString() },
       stdio: "pipe",
     });
-    db = new PrismaClient({ adapter: new PrismaPg({ connectionString: target.toString() }) });
+    db = createPrismaClient(target.toString());
 
     const applied = (await db.$queryRawUnsafe(
       `SELECT count(*)::int AS n FROM _prisma_migrations WHERE migration_name = $1 AND finished_at IS NOT NULL`,
