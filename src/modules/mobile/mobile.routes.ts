@@ -3,10 +3,12 @@ import { Router, type Response } from "express";
 import { handleAsyncRoute } from "../core-saas/routes/http.js";
 import type { ICoreSaasService } from "../core-saas/services/core-saas-service.interface.js";
 import type { AuthenticatedActor } from "../core-saas/types/core-saas.types.js";
+import { createPersistentRbacContextMiddleware } from "../core-saas/middleware/persistent-rbac-context.middleware.js";
 import { tenantContextMiddleware } from "../core-saas/middleware/tenant-context.middleware.js";
 import { createDefaultExpenseManagementService } from "../expense-management/expense-management.service.js";
 import { createDefaultInventoryService } from "../inventory/inventory.service.js";
 import { createDefaultWorkOrderService } from "../work-orders/work-order.service.js";
+import { buildMobileAccess } from "./mobile-access.js";
 import { syncMobileChecklistActions } from "./mobile-checklist-sync.js";
 import { syncMobileEvidenceActions } from "./mobile-evidence-sync.js";
 import { uploadMobileEvidenceFile } from "./mobile-evidence-upload.js";
@@ -48,6 +50,12 @@ export function createMobileRouter(service: ICoreSaasService): Router {
   const resolveWorkOrderService = () => workOrderServicePromise ??= createDefaultWorkOrderService();
 
   router.use(tenantContextMiddleware);
+  // B-LEG-M10-01a (L-3, item 046 da paridade) — o app passa a ler o perfil DO BANCO, como os outros 70
+  // roteadores: o ajuste por organização (D-MIG-M11-PERFIS) e a negação individual (B-LEG-M04-02a) valem
+  // aqui como valem na web. Com o caminho "/mobile" de propósito: este roteador é montado em /api/v1 e um
+  // router.use sem caminho consultaria o banco em TODA requisição que o atravessa, inclusive as que não
+  // são do app.
+  router.use("/mobile", createPersistentRbacContextMiddleware());
 
   router.get(
     "/mobile/bootstrap",
@@ -130,6 +138,7 @@ export function createMobileRouter(service: ICoreSaasService): Router {
           })),
           feature_flags: featureFlags,
           mobile_policy: buildMobilePolicy(),
+          access: buildMobileAccess(actor.permissions),
           catalogs: buildCatalogs(tenant.modules, actor, expenseCategories),
           expenseCategories,
           serverTime: serverTime.toISOString(),

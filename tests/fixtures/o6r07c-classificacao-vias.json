@@ -71,6 +71,10 @@
   "classe": "MIDDLEWARE",
   "n": 1
  },
+ "MIDDLEWARE /api/v1/mobile · (anônima)": {
+  "classe": "MIDDLEWARE",
+  "n": 1
+ },
  "MIDDLEWARE /api/v1/navigation · (anônima)": {
   "classe": "MIDDLEWARE",
   "n": 2
