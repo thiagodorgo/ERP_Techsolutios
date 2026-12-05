@@ -1,4 +1,6 @@
 import type { PartyRepository } from "./party.repository.js";
+import type { Party } from "./party.types.js";
+import { isValidCnpj, isValidCpf } from "./party.validators.js";
 import type { ProcessPartyRoleRepository } from "./process-party.repository.js";
 import type { LetterAddress } from "../impound/impound.notification-dispatch.types.js";
 
@@ -14,6 +16,10 @@ export type ResolvedNotificationRecipient = {
 export type LetterRecipient = ResolvedNotificationRecipient & {
   readonly name: string;
   readonly address: LetterAddress | null;
+  readonly documentType: "CPF" | "CNPJ" | null;
+  readonly documentNumber: string | null;
+  /** Presente só quando pedido (`withPhone`): o comprador não tem telefone na carta. */
+  readonly phone?: string | null;
 };
 
 const ROLE_LABELS: Record<string, string> = {
@@ -71,12 +77,29 @@ export class NotificationRecipientAdapter {
       (item) => item.partyId === partyId && item.role === role,
     )?.id;
   }
+  // B-LEG-M08-05 (E4.22 A4, R2.2) — os papéis do processo, sem dado pessoal: o serviço escolhe a pessoa de cada
+  // página da carta (OWNER na p.1, BUYER na p.2) pelo papel ATIVO, nunca pelo destinatário do envio.
+  async listProcessRoles(
+    tenantId: string,
+    processId: string,
+  ): Promise<readonly LetterProcessRole[]> {
+    return (await this.roles.listByProcess(tenantId, processId)).map((item) => ({
+      id: item.id,
+      role: item.role,
+      endedAt: item.endedAt,
+    }));
+  }
+  // B-LEG-M08-05 (E4.21 Q1, E4.22 A3/A4, R1.2) — abre UMA pessoa para a carta e audita o acesso antes de devolver.
+  // O endereço é o contato do envio quando a página é da destinatária (contactId); senão, o endereço vigente da
+  // própria pessoa (o mesmo critério de `resolve`). CPF/CNPJ só válido e confirmado; telefone só com `withPhone`
+  // (o comprador não tem Fone no molde). Nenhum valor vai para o log de acesso.
   async loadLetterRecipient(
     tenantId: string,
     processId: string,
     roleId: string,
     contactId: string | undefined,
     actorId: string,
+    options: { readonly withPhone: boolean },
   ): Promise<LetterRecipient | undefined> {
     const resolved = await this.resolve(tenantId, processId, roleId, contactId);
     if (!resolved) return undefined;
@@ -89,9 +112,13 @@ export class NotificationRecipientAdapter {
       tenantId,
       partyId: party.id,
       actorId,
-      fieldClass: "notification_letter_recipient",
+      fieldClass: "NOTIFICATION_LETTER_PERSONAL",
       purpose: "print_notification_letter",
     });
+    const document = letterDocument(party);
+    const phone = options.withPhone
+      ? party.contacts.find((c) => c.isCurrent && c.kind === "PHONE")?.phone?.trim() || null
+      : undefined;
     return {
       ...resolved,
       name: party.displayName,
@@ -106,6 +133,28 @@ export class NotificationRecipientAdapter {
             postalCode: address.postalCode,
           }
         : null,
+      documentType: document?.type ?? null,
+      documentNumber: document?.number ?? null,
+      ...(phone === undefined ? {} : { phone }),
     };
   }
+}
+
+export type LetterProcessRole = {
+  readonly id: string;
+  readonly role: string;
+  readonly endedAt?: Date;
+};
+
+// Só CPF/CNPJ com dígito verificador válido e identidade confirmada (E4.21 Q1); o resto não imprime documento.
+function letterDocument(
+  party: Party,
+): { readonly type: "CPF" | "CNPJ"; readonly number: string } | undefined {
+  const key = party.documentKey?.replace(/\D/g, "") ?? "";
+  if (party.identityConfidence !== "CONFIRMED") return undefined;
+  if (party.documentType === "CPF" && isValidCpf(key))
+    return { type: "CPF", number: key.replace(/^(\d{3})(\d{3})(\d{3})(\d{2})$/, "$1.$2.$3-$4") };
+  if (party.documentType === "CNPJ" && isValidCnpj(key))
+    return { type: "CNPJ", number: key.replace(/^(\d{2})(\d{3})(\d{3})(\d{4})(\d{2})$/, "$1.$2.$3/$4-$5") };
+  return undefined;
 }

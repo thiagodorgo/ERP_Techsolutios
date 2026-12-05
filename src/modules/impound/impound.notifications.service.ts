@@ -20,7 +20,13 @@ import {
 } from "./impound.notifications.repository.js";
 import { InMemoryNotificationDispatchRepository } from "./impound.notification-dispatch.repository.js";
 import { NotificationDispatchService } from "./impound.notification-dispatch.service.js";
-import { NotificationDispatchError } from "./impound.notification-dispatch.types.js";
+import {
+  NotificationDispatchError,
+  type LetterIssuerPort,
+} from "./impound.notification-dispatch.types.js";
+import type { ImpoundRepository } from "./impound.repository.js";
+import type { BranchRepository } from "../branches/branch.repository.js";
+import { getMemoryBranchRepositoryForTests } from "../branches/branch.service.js";
 import { NotificationRecipientAdapter } from "../parties/notification-recipient.adapter.js";
 import { getMemoryPartyRepositoryForTests } from "../parties/party.service.js";
 import { getMemoryProcessPartyRoleRepositoryForTests } from "../parties/process-party.service.js";
@@ -341,6 +347,23 @@ const memoryRepository = new InMemoryNotificationRepository(
 );
 let defaultNotificationServicePromise: Promise<NotificationService> | undefined;
 
+// B-LEG-M08-05 (E4.22 A5, R1.3) — a filial emissora da carta é a do PÁTIO do processo (yard → branch), lida pelas
+// portas oficiais com o tenant do ATOR; nunca do cliente. Processo sem pátio ou pátio sem filial → sem emissor.
+export function createLetterIssuerPort(
+  processes: Pick<ImpoundRepository, "findProcessById">,
+  branches: Pick<BranchRepository, "findYardBranchId" | "findById">,
+): LetterIssuerPort {
+  return {
+    async loadForProcess(tenantId, processId) {
+      const process = await processes.findProcessById(tenantId, processId);
+      if (!process?.yardId) return undefined;
+      const branchId = await branches.findYardBranchId(tenantId, process.yardId);
+      if (!branchId) return undefined;
+      return branches.findById(tenantId, branchId);
+    },
+  };
+}
+
 export function createMemoryNotificationService(): NotificationService {
   const recipients = new NotificationRecipientAdapter(
     getMemoryProcessPartyRoleRepositoryForTests(),
@@ -352,6 +375,8 @@ export function createMemoryNotificationService(): NotificationService {
       memoryDispatchRepository,
       memoryRepository,
       recipients,
+      createLetterIssuerPort(getMemoryImpoundRepositoryForTests(), getMemoryBranchRepositoryForTests()),
+      getMemoryPartyRepositoryForTests(),
     ),
   );
 }
@@ -381,17 +406,23 @@ async function createPrismaNotificationService(): Promise<NotificationService> {
     { createPrismaNotificationDispatchRepository },
     { createPrismaPartyRepository },
     { createPrismaProcessPartyRoleRepository },
+    { createPrismaImpoundRepository },
+    { createPrismaBranchRepository },
   ] = await Promise.all([
     import("./impound.notifications-prisma.repository.js"),
     import("./impound.notification-dispatch-prisma.repository.js"),
     import("../parties/party-prisma.repository.js"),
     import("../parties/process-party-prisma.repository.js"),
+    import("./impound-prisma.repository.js"),
+    import("../branches/branch-prisma.repository.js"),
   ]);
-  const [notifications, dispatches, parties, roles] = await Promise.all([
+  const [notifications, dispatches, parties, roles, processes, branches] = await Promise.all([
     createPrismaNotificationRepository(),
     createPrismaNotificationDispatchRepository(),
     createPrismaPartyRepository(),
     createPrismaProcessPartyRoleRepository(),
+    createPrismaImpoundRepository(),
+    createPrismaBranchRepository(),
   ]);
   return new NotificationService(
     notifications,
@@ -399,6 +430,8 @@ async function createPrismaNotificationService(): Promise<NotificationService> {
       dispatches,
       notifications,
       new NotificationRecipientAdapter(roles, parties),
+      createLetterIssuerPort(processes, branches),
+      parties,
     ),
   );
 }

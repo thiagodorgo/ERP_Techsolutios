@@ -5,10 +5,15 @@ import type {
 import {
   NotificationDispatchError,
   type DeliverySummary,
+  type LetterIssuer,
+  type LetterIssuerBranch,
+  type LetterIssuerPort,
+  type LetterLegalPartyPort,
   type NotificationDispatch,
   type NotificationLetter,
   type OwnerArSummary,
 } from "./impound.notification-dispatch.types.js";
+import type { Party } from "../parties/party.types.js";
 import type { NotificationDispatchRepository } from "./impound.notification-dispatch.repository.js";
 import type { NotificationRepository } from "./impound.notifications.repository.js";
 import type {
@@ -35,6 +40,9 @@ export class NotificationDispatchService {
     private readonly dispatches: NotificationDispatchRepository,
     private readonly notifications: NotificationRepository,
     private readonly recipients: NotificationRecipientAdapter,
+    // B-LEG-M08-05 (E4.22 A5, R2.1) — portas da carta: filial emissora do pátio do processo e sede da organização.
+    private readonly issuers?: LetterIssuerPort,
+    private readonly parties?: LetterLegalPartyPort,
   ) {}
   async list(
     actor: NotificationActorContext,
@@ -365,6 +373,20 @@ export class NotificationDispatchService {
         "recipient_role_not_found",
         "Recipient role was not found.",
       );
+    if (!this.issuers || !this.parties)
+      throw new NotificationDispatchError(
+        503,
+        "NOTIFICATION_UNAVAILABLE",
+        "letter_issuer_unavailable",
+        "Letter issuer data could not be loaded.",
+      );
+    // A filial emissora é a do pátio do processo, lida pelo tenant do ATOR (nunca do cliente). Sem filial, os
+    // campos dela saem nulos: a carta não inventa emissor.
+    const branch = await this.issuers.loadForProcess(actor.tenantId, ids.processId);
+    // Rodapé de sede (R2.1): a pessoa jurídica da organização do ator; sem ela, rótulos com valor vazio.
+    const legal = await this.parties.findLegalParty(actor.tenantId, { type: "ORGANIZATION" });
+    const issuer = letterIssuer(branch, legal);
+    const marks = { primaryLogoAvailable: Boolean(branch?.logoAttachmentId) };
     if (!canReadPersonal)
       return {
         source,
@@ -375,15 +397,44 @@ export class NotificationDispatchService {
           hasAddress: Boolean(selectedContact),
           name: null,
           address: null,
+          documentType: null,
+          documentNumber: null,
+          phone: null,
         },
+        buyer: null,
+        issuer,
+        marks,
       };
-    let full;
+    // A p.1 é do proprietário e a p.2 do comprador, pelos papéis ATIVOS do mesmo processo e tenant (E4.22 A4,
+    // R2.2: vale também para envio a condutor, procurador ou pagador). O contato do envio só vale na página da
+    // própria destinatária; na outra, o endereço vigente da pessoa (R1.2).
+    const roles = await this.recipients.listProcessRoles(actor.tenantId, ids.processId);
+    const owners = roles.filter(({ id, role, endedAt }) => role === "OWNER" && !endedAt);
+    const buyers = roles.filter(({ role, endedAt }) => role === "BUYER" && !endedAt);
+    if (owners.length > 1 || buyers.length > 1)
+      throw new NotificationDispatchError(
+        409,
+        "NOTIFICATION_CONFLICT",
+        "letter_role_ambiguous",
+        "More than one active owner or buyer in the process.",
+      );
+    const owner = owners[0];
+    const buyer = buyers[0];
+    const contactFor = (roleIdOfPage: string) =>
+      roleIdOfPage === selectedRole ? selectedContact : undefined;
+    let ownerPerson;
+    let buyerPerson;
     try {
-      full = await this.recipients.loadLetterRecipient(actor.tenantId, ids.processId, selectedRole, selectedContact, actor.userId);
+      ownerPerson = owner
+        ? await this.recipients.loadLetterRecipient(actor.tenantId, ids.processId, owner.id, contactFor(owner.id), actor.userId, { withPhone: true })
+        : undefined;
+      buyerPerson = buyer
+        ? await this.recipients.loadLetterRecipient(actor.tenantId, ids.processId, buyer.id, contactFor(buyer.id), actor.userId, { withPhone: false })
+        : undefined;
     } catch {
       throw new NotificationDispatchError(503, "NOTIFICATION_UNAVAILABLE", "recipient_access_log_failed", "Recipient access could not be recorded.");
     }
-    if (!full)
+    if ((owner && !ownerPerson) || (buyer && !buyerPerson))
       throw new NotificationDispatchError(
         503,
         "NOTIFICATION_UNAVAILABLE",
@@ -394,12 +445,27 @@ export class NotificationDispatchService {
       source,
       restricted: false,
       recipient: {
-        roleLabel: full.roleLabel,
-        label: full.maskedLabel,
-        hasAddress: Boolean(full.address),
-        name: full.name,
-        address: full.address,
+        roleLabel: ownerPerson?.roleLabel ?? "Proprietário",
+        label: label ?? "Destinatário",
+        hasAddress: Boolean(ownerPerson?.address),
+        name: ownerPerson?.name ?? null,
+        address: ownerPerson?.address ?? null,
+        documentType: ownerPerson?.documentType ?? null,
+        documentNumber: ownerPerson?.documentNumber ?? null,
+        phone: ownerPerson?.phone ?? null,
       },
+      buyer: buyerPerson
+        ? {
+            roleLabel: buyerPerson.roleLabel,
+            name: buyerPerson.name,
+            address: buyerPerson.address,
+            documentType: buyerPerson.documentType,
+            documentNumber: buyerPerson.documentNumber,
+            ...("phone" in buyerPerson ? { phone: buyerPerson.phone } : {}),
+          }
+        : null,
+      issuer,
+      marks,
     };
   }
   async summary(
@@ -512,4 +578,47 @@ function assertPostalAddress(
       "recipient_without_address",
       "Postal dispatch requires an address.",
     );
+}
+
+// Endereço em uma linha, na ordem do molde: logradouro, número - complemento - bairro - cidade-UF - CEP.
+function addressLine(parts: {
+  readonly street?: string | null;
+  readonly number?: string | null;
+  readonly complement?: string | null;
+  readonly district?: string | null;
+  readonly city?: string | null;
+  readonly state?: string | null;
+  readonly postalCode?: string | null;
+}): string {
+  const text = (value?: string | null) => value?.trim() ?? "";
+  let line = text(parts.street);
+  if (text(parts.number)) line += `, ${text(parts.number)}`;
+  for (const value of [parts.complement, parts.district, parts.city])
+    if (text(value)) line += ` - ${text(value)}`;
+  if (text(parts.state)) line += `-${text(parts.state)}`;
+  if (text(parts.postalCode)) line += ` - CEP: ${text(parts.postalCode)}`;
+  return line;
+}
+function letterIssuer(
+  branch: LetterIssuerBranch | undefined,
+  legal: Party | undefined,
+): LetterIssuer {
+  const current = (kind: "ADDRESS" | "PHONE" | "EMAIL") =>
+    legal?.contacts.find((contact) => contact.isCurrent && contact.kind === kind);
+  const seat = current("ADDRESS");
+  const branchAddress = branch ? addressLine({ ...branch }) : "";
+  return {
+    organizationName: branch ? branch.tradeName?.trim() || branch.name : null,
+    branchCity: branch?.city?.trim() || null,
+    branchAddress: branchAddress || null,
+    branchPhone: branch?.phone?.trim() || null,
+    branchEmail: branch?.companyEmail?.trim() || null,
+    footer: {
+      address: seat
+        ? addressLine({ ...seat, district: seat.neighborhood })
+        : "",
+      phone: current("PHONE")?.phone?.trim() ?? "",
+      email: current("EMAIL")?.email?.trim() ?? "",
+    },
+  };
 }

@@ -1,3 +1,5 @@
+import type { Branch } from "../branches/branch.types.js";
+import type { PartyRepository } from "../parties/party.repository.js";
 import type { NotificationChannel } from "./impound.notifications.types.js";
 
 export const DISPATCH_RESULTS = [
@@ -71,18 +73,53 @@ export type CreateDispatchInput = Omit<
   | "voidReason"
 >;
 
+// B-LEG-M08-05 (E4.21 + E4.22 + R1 + R2, fatia 21A) — a carta ao proprietário no molde do sistema velho. A p.1 é
+// SEMPRE do proprietário (OWNER ativo) e a p.2 do comprador (BUYER ativo), qualquer que seja o destinatário do envio;
+// o envio só decide o endereço do envelope (o contato do envio vale na página da própria destinatária). Dado pessoal
+// só no modo completo (`parties:read_personal`), auditado por pessoa aberta. Nada do que depende do B-LEG-M08-05C
+// (órgão, leiloeiro, assinaturas, brasão) entra aqui.
+export type LetterPerson = {
+  readonly roleLabel?: string;
+  readonly name: string | null;
+  readonly address: LetterAddress | null;
+  readonly documentType: "CPF" | "CNPJ" | null;
+  readonly documentNumber: string | null;
+};
+
+export type LetterIssuer = {
+  readonly organizationName: string | null;
+  readonly branchCity: string | null;
+  readonly branchAddress: string | null;
+  readonly branchPhone: string | null;
+  readonly branchEmail: string | null;
+  /** Rodapé de sede (D-DONO-0512-CARTA-RODAPE-B3-B4-A): a pessoa jurídica da organização do ator; "" quando falta. */
+  readonly footer: { readonly address: string; readonly phone: string; readonly email: string };
+};
+
 export type NotificationLetter = {
   readonly source: "dispatch" | "preview";
   readonly restricted: boolean;
-  readonly recipient: {
-    readonly roleLabel?: string;
+  readonly recipient: LetterPerson & {
     readonly label: string;
     readonly hasAddress: boolean;
-    readonly name: string | null;
-    readonly address: LetterAddress | null;
+    readonly phone: string | null;
   };
+  readonly buyer: LetterPerson | null;
+  readonly issuer: LetterIssuer;
+  readonly marks: { readonly primaryLogoAvailable: boolean };
   readonly restrictedReason?: "personal_data_permission_required";
 };
+
+/** Filial emissora do pátio do processo, lida pela porta oficial (tenant do ator + processo). */
+export type LetterIssuerBranch = Pick<
+  Branch,
+  "name" | "tradeName" | "city" | "street" | "number" | "complement" | "district" | "state" | "postalCode" | "phone" | "companyEmail" | "logoAttachmentId"
+>;
+export interface LetterIssuerPort {
+  loadForProcess(tenantId: string, processId: string): Promise<LetterIssuerBranch | undefined>;
+}
+/** Sede: a pessoa jurídica da organização (Tenant.legal_party_id), pela porta já existente do cadastro de pessoas. */
+export type LetterLegalPartyPort = Pick<PartyRepository, "findLegalParty">;
 
 export type LetterAddress = {
   readonly street: string;

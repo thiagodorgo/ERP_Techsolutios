@@ -1,6 +1,7 @@
 import type { NotificationActorContext } from "./impound.notifications.types.js";
 import type {
   DeliverySummary,
+  LetterAddress,
   NotificationDispatch,
   NotificationLetter,
 } from "./impound.notification-dispatch.types.js";
@@ -82,6 +83,62 @@ export function toDeliverySummaryDto(value: DeliverySummary) {
     detailed: value.detailed,
   };
 }
+// B-LEG-M08-05 (E4.21, E4.22 A4/A6, R2.1) — allowlist EXPLÍCITA da carta: só as chaves abaixo saem, copiadas uma a
+// uma (nunca o objeto do serviço). Sem ids de pessoa, papel ou contato, sem tenant_id, sem token, caminho, bucket,
+// chave de storage, base64 ou binário (§2.8). O comprador não tem telefone (o molde não imprime Fone na p.2).
+function letterAddressDto(address: LetterAddress | null) {
+  return address
+    ? {
+        street: address.street,
+        number: address.number ?? null,
+        complement: address.complement ?? null,
+        neighborhood: address.neighborhood ?? null,
+        city: address.city ?? null,
+        state: address.state ?? null,
+        postalCode: address.postalCode ?? null,
+      }
+    : null;
+}
 export function toNotificationLetterDto(letter: NotificationLetter) {
-  return { data: letter };
+  return {
+    data: {
+      source: letter.source,
+      restricted: letter.restricted,
+      ...(letter.restrictedReason
+        ? { restrictedReason: letter.restrictedReason }
+        : {}),
+      recipient: {
+        roleLabel: letter.recipient.roleLabel ?? null,
+        label: letter.recipient.label,
+        hasAddress: letter.recipient.hasAddress,
+        name: letter.recipient.name,
+        address: letterAddressDto(letter.recipient.address),
+        documentType: letter.recipient.documentType,
+        documentNumber: letter.recipient.documentNumber,
+        phone: letter.recipient.phone,
+      },
+      buyer: letter.buyer
+        ? {
+            roleLabel: letter.buyer.roleLabel ?? null,
+            name: letter.buyer.name,
+            address: letterAddressDto(letter.buyer.address),
+            documentType: letter.buyer.documentType,
+            documentNumber: letter.buyer.documentNumber,
+          }
+        : null,
+      issuer: {
+        organizationName: letter.issuer.organizationName,
+        branchCity: letter.issuer.branchCity,
+        branchAddress: letter.issuer.branchAddress,
+        branchPhone: letter.issuer.branchPhone,
+        branchEmail: letter.issuer.branchEmail,
+        footer: {
+          address: letter.issuer.footer.address,
+          phone: letter.issuer.footer.phone,
+          email: letter.issuer.footer.email,
+        },
+      },
+      marks: { primaryLogoAvailable: letter.marks.primaryLogoAvailable },
+    },
+  };
 }

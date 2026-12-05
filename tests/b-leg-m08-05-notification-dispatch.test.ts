@@ -306,3 +306,403 @@ test("T-R7 pela rota (memória): emissão recusada → a notificação continua 
     await new Promise<void>((resolve, reject) => server.close((error) => (error ? reject(error) : resolve())));
   }
 });
+
+// ── B-LEG-M08-05 fatia 21A (E4.21 Q1/Q2, E4.22 A3/A4/A6, R1.2, R2.1, R2.2) — a carta ao proprietário ──────────
+// p.1 sempre do proprietário (OWNER ativo), p.2 do comprador (BUYER ativo); documento e telefone só no modo
+// completo, auditados por pessoa aberta sem valor no log; sede da organização do ator no rodapé. Dado sintético.
+
+// Dígitos verificadores calculados aqui: nenhum documento numérico fixo no repositório.
+function cpfFrom(base9: string): string {
+  const digit = (s: string) => {
+    const sum = [...s].reduce((acc, d, i) => acc + Number(d) * (s.length + 1 - i), 0);
+    const rest = (sum * 10) % 11;
+    return rest === 10 ? 0 : rest;
+  };
+  const d1 = digit(base9);
+  return `${base9}${d1}${digit(`${base9}${d1}`)}`;
+}
+const CPF = cpfFrom("100200300");
+const CPF_FMT = `${CPF.slice(0, 3)}.${CPF.slice(3, 6)}.${CPF.slice(6, 9)}-${CPF.slice(9)}`;
+const CPF2 = cpfFrom("100200301");
+const CPF2_FMT = `${CPF2.slice(0, 3)}.${CPF2.slice(3, 6)}.${CPF2.slice(6, 9)}-${CPF2.slice(9)}`;
+
+type PersonSpec = {
+  readonly role: "OWNER" | "BUYER" | "DRIVER" | "ATTORNEY" | "PAYER";
+  readonly name: string;
+  readonly street: string;
+  readonly document?: string;
+  readonly confirmed?: boolean;
+  readonly phone?: string;
+};
+async function makePerson(tenantId: string, processId: string, userId: string, spec: PersonSpec) {
+  const parties = getMemoryPartyRepositoryForTests();
+  const party = await parties.create({
+    tenantId,
+    kind: "PERSON",
+    displayName: spec.name,
+    documentType: spec.document ? "CPF" : "NONE",
+    documentKey: spec.document,
+    identityConfidence: spec.confirmed === false ? "PROVISIONAL" : "CONFIRMED",
+    isActive: true,
+    documents: [],
+    contacts: [
+      { kind: "ADDRESS", source: "test", street: spec.street, number: "1", neighborhood: "Bairro Sintetico", city: "Cidade X", state: "SP", postalCode: "00000-001" },
+      ...(spec.phone ? [{ kind: "PHONE" as const, source: "test", phone: spec.phone }] : []),
+    ],
+    kinds: [],
+    createdBy: userId,
+    updatedBy: userId,
+  });
+  const role = await getMemoryProcessPartyRoleRepositoryForTests().create({
+    tenantId,
+    processId,
+    partyId: party.id,
+    role: spec.role,
+    snapshot: { displayName: party.displayName, documentType: "NONE", documents: [], contacts: [], recordedAt: new Date().toISOString() },
+    source: "test",
+  });
+  const contactId = party.contacts.find((c) => c.kind === "ADDRESS")!.id;
+  return { roleId: role.id, partyId: party.id, contactId };
+}
+
+// Rota real (memória) com as permissões pedidas em `x-permissions` (interseção com as do papel).
+async function withLetterRoute(fn: (call: (tenantId: string, userId: string, processId: string, notificationId: string, body: unknown, personal: boolean) => Promise<{ status: number; json: any }>) => Promise<void>) {
+  const app = express();
+  app.use(express.json());
+  app.use("/api/v1", createImpoundRouter());
+  const server = app.listen(0, "127.0.0.1");
+  await new Promise((resolve) => server.once("listening", resolve));
+  try {
+    const address = server.address();
+    if (!address || typeof address === "string") throw new Error("server address unavailable");
+    await fn(async (tenantId, userId, processId, notificationId, body, personal) => {
+      const response = await fetch(
+        `http://127.0.0.1:${address.port}/api/v1/impound-processes/${processId}/notifications/${notificationId}/letter`,
+        {
+          method: "POST",
+          headers: {
+            "content-type": "application/json",
+            "x-tenant-id": tenantId,
+            "x-user-id": userId,
+            "x-role": "tenant_admin",
+            "x-permissions": personal ? "impound:read,impound:notify,parties:read_personal" : "impound:read,impound:notify",
+          },
+          body: JSON.stringify(body),
+        },
+      );
+      return { status: response.status, json: await response.json().catch(() => undefined) };
+    });
+  } finally {
+    await new Promise<void>((resolve, reject) => server.close((error) => (error ? reject(error) : resolve())));
+  }
+}
+
+// Processo com notificação EMITIDA e envio nº 1 à pessoa `to` (contato opcional); devolve o id do envio.
+async function issuedTo(tenantId: string, userId: string, processId: string, to: { roleId: string; contactId?: string }) {
+  const service = createMemoryNotificationService();
+  const notification = await dueOwnerNotification(getMemoryNotificationRepositoryForTests(), tenantId, processId);
+  await service.issue(actor(tenantId, userId), processId, notification.id, {
+    channel: "POSTAL",
+    recipient_role_id: to.roleId,
+    ...(to.contactId ? { recipient_contact_id: to.contactId } : {}),
+  });
+  const [dispatch] = await service.dispatchService!.list(actor(tenantId, userId), processId, notification.id);
+  return { service, notificationId: notification.id, dispatchId: dispatch!.id };
+}
+
+function accessesOf(tenantId: string) {
+  return getMemoryPartyRepositoryForTests().accesses.filter((row) => row.tenantId === tenantId);
+}
+
+function reset() {
+  resetImpoundRuntimeForTests();
+  resetNotificationRuntimeForTests();
+  getMemoryPartyRepositoryForTests().reset();
+  getMemoryProcessPartyRoleRepositoryForTests().reset?.();
+}
+
+test("T-E421-Q1 documento e telefone só no DTO da carta, auditados por pessoa com classe e propósito, sem valores no log", async () => {
+  reset();
+  const tenantId = randomUUID();
+  const userId = randomUUID();
+  const processId = await makeProcess(tenantId);
+  const owner = await makePerson(tenantId, processId, userId, { role: "OWNER", name: "Dona Sintetica Q1", street: "Rua Q1", document: CPF, phone: "(00) 90000-0001" });
+  const sent = await issuedTo(tenantId, userId, processId, owner);
+  await withLetterRoute(async (call) => {
+    const response = await call(tenantId, userId, processId, sent.notificationId, { dispatch_id: sent.dispatchId }, true);
+    assert.equal(response.status, 200);
+    const data = response.json.data;
+    assert.deepEqual(Object.keys(data).sort(), ["buyer", "issuer", "marks", "recipient", "restricted", "source"]);
+    assert.deepEqual(Object.keys(data.recipient).sort(), ["address", "documentNumber", "documentType", "hasAddress", "label", "name", "phone", "roleLabel"]);
+    assert.equal(data.recipient.name, "Dona Sintetica Q1");
+    assert.equal(data.recipient.documentType, "CPF");
+    assert.equal(data.recipient.documentNumber, CPF_FMT);
+    assert.equal(data.recipient.phone, "(00) 90000-0001");
+    assert.equal(JSON.stringify(data).includes(owner.partyId), false, "sem id de pessoa");
+    assert.equal(JSON.stringify(data).includes(tenantId), false, "sem tenant_id");
+  });
+  const logs = accessesOf(tenantId);
+  assert.equal(logs.length, 1, "uma pessoa aberta, um registro");
+  assert.deepEqual(
+    { partyId: logs[0]!.partyId, actorId: logs[0]!.actorId, fieldClass: logs[0]!.fieldClass, purpose: logs[0]!.purpose },
+    { partyId: owner.partyId, actorId: userId, fieldClass: "NOTIFICATION_LETTER_PERSONAL", purpose: "print_notification_letter" },
+  );
+  const logText = JSON.stringify(logs);
+  for (const value of [CPF, CPF_FMT, "90000-0001", "Dona Sintetica", "Rua Q1"]) assert.equal(logText.includes(value), false, `log sem valor: ${value}`);
+});
+
+test("T-E421-Q1 documento não confirmado ou inválido e telefone ausente não saem", async () => {
+  reset();
+  const tenantId = randomUUID();
+  const userId = randomUUID();
+  const processId = await makeProcess(tenantId);
+  const owner = await makePerson(tenantId, processId, userId, { role: "OWNER", name: "Dono Provisorio", street: "Rua P", document: CPF, confirmed: false });
+  const sent = await issuedTo(tenantId, userId, processId, owner);
+  const letter = await sent.service.dispatchService!.letter(actor(tenantId, userId), processId, sent.notificationId, { dispatch_id: sent.dispatchId }, true);
+  assert.equal(letter.recipient.documentType, null);
+  assert.equal(letter.recipient.documentNumber, null);
+  assert.equal(letter.recipient.phone, null);
+  reset();
+  const t2 = randomUUID();
+  const p2 = await makeProcess(t2);
+  const invalid = await makePerson(t2, p2, userId, { role: "OWNER", name: "Dono Invalido", street: "Rua I", document: `${CPF.slice(0, 10)}${(Number(CPF[10]) + 1) % 10}` });
+  const sent2 = await issuedTo(t2, userId, p2, invalid);
+  const letter2 = await sent2.service.dispatchService!.letter(actor(t2, userId), p2, sent2.notificationId, { dispatch_id: sent2.dispatchId }, true);
+  assert.equal(letter2.recipient.documentNumber, null, "CPF com dígito errado não imprime");
+});
+
+test("T-E421-Q1 restrictedReason presente sem PII", async () => {
+  reset();
+  const tenantId = randomUUID();
+  const userId = randomUUID();
+  const processId = await makeProcess(tenantId);
+  const owner = await makePerson(tenantId, processId, userId, { role: "OWNER", name: "Dona Restrita", street: "Rua R", document: CPF, phone: "(00) 90000-0002" });
+  await makePerson(tenantId, processId, userId, { role: "BUYER", name: "Comprador Restrito", street: "Rua CR", document: CPF2 });
+  const sent = await issuedTo(tenantId, userId, processId, owner);
+  await withLetterRoute(async (call) => {
+    const response = await call(tenantId, userId, processId, sent.notificationId, { dispatch_id: sent.dispatchId }, false);
+    assert.equal(response.status, 200);
+    const data = response.json.data;
+    assert.equal(data.restricted, true);
+    assert.equal(data.restrictedReason, "personal_data_permission_required");
+    assert.deepEqual(
+      [data.recipient.name, data.recipient.address, data.recipient.documentType, data.recipient.documentNumber, data.recipient.phone, data.buyer],
+      [null, null, null, null, null, null],
+    );
+    const text = JSON.stringify(data);
+    for (const value of ["Dona Restrita", "Comprador Restrito", "Rua R", CPF, CPF_FMT, CPF2, CPF2_FMT, "90000-0002"]) assert.equal(text.includes(value), false, `sem PII: ${value}`);
+  });
+  assert.equal(accessesOf(tenantId).length, 0, "modo restrito não abre nem audita pessoa");
+});
+
+test("T-E421-Q1 falha de auditoria → 503 sem dado", async () => {
+  reset();
+  const tenantId = randomUUID();
+  const userId = randomUUID();
+  const processId = await makeProcess(tenantId);
+  const owner = await makePerson(tenantId, processId, userId, { role: "OWNER", name: "Dona Auditoria", street: "Rua A", document: CPF });
+  const sent = await issuedTo(tenantId, userId, processId, owner);
+  const parties = getMemoryPartyRepositoryForTests();
+  const original = parties.logAccess.bind(parties);
+  parties.logAccess = async () => {
+    throw new Error("log indisponível");
+  };
+  try {
+    await withLetterRoute(async (call) => {
+      const response = await call(tenantId, userId, processId, sent.notificationId, { dispatch_id: sent.dispatchId }, true);
+      assert.equal(response.status, 503);
+      assert.equal(response.json?.error?.reason ?? response.json?.reason, "recipient_access_log_failed");
+      const text = JSON.stringify(response.json);
+      for (const value of ["Dona Auditoria", "Rua A", CPF, CPF_FMT]) assert.equal(text.includes(value), false, `503 sem PII: ${value}`);
+    });
+  } finally {
+    parties.logAccess = original;
+  }
+});
+
+test("T-E421-Q1 sede oficial do tenant do ator, sem fallback de cobrança", async () => {
+  reset();
+  const parties = getMemoryPartyRepositoryForTests();
+  const userId = randomUUID();
+  const seat = async (tenantId: string, tag: string) => {
+    const party = await parties.create({
+      tenantId,
+      kind: "COMPANY",
+      displayName: `Sede ${tag}`,
+      documentType: "NONE",
+      identityConfidence: "CONFIRMED",
+      isActive: true,
+      documents: [],
+      contacts: [
+        { kind: "ADDRESS", source: "test", street: `Rua Sede ${tag}`, number: "9", neighborhood: "Centro", city: `Cidade ${tag}`, state: "PR", postalCode: "00000-009" },
+        { kind: "PHONE", source: "test", phone: `(00) 3000-000${tag}` },
+        { kind: "EMAIL", source: "test", email: `sede${tag}@exemplo.test` },
+      ],
+      kinds: [],
+      createdBy: userId,
+      updatedBy: userId,
+    });
+    assert.equal(await parties.linkLegalParty(tenantId, party.id, { type: "ORGANIZATION" }), true);
+  };
+  const tenantA = randomUUID();
+  const tenantB = randomUUID();
+  await seat(tenantA, "1");
+  await seat(tenantB, "2");
+  const processA = await makeProcess(tenantA);
+  const ownerA = await makePerson(tenantA, processA, userId, { role: "OWNER", name: "Dono Sede", street: "Rua D" });
+  const sentA = await issuedTo(tenantA, userId, processA, ownerA);
+  for (const personal of [true, false]) {
+    const letter = await sentA.service.dispatchService!.letter(actor(tenantA, userId), processA, sentA.notificationId, { dispatch_id: sentA.dispatchId }, personal);
+    assert.deepEqual(letter.issuer.footer, {
+      address: "Rua Sede 1, 9 - Centro - Cidade 1-PR - CEP: 00000-009",
+      phone: "(00) 3000-0001",
+      email: "sede1@exemplo.test",
+    }, "rodapé = sede da organização do ator, nunca da outra");
+  }
+  // Organização sem pessoa jurídica vinculada: rótulos com valor vazio, sem cair em outra fonte.
+  const tenantC = randomUUID();
+  const processC = await makeProcess(tenantC);
+  const ownerC = await makePerson(tenantC, processC, userId, { role: "OWNER", name: "Dono Sem Sede", street: "Rua E" });
+  const sentC = await issuedTo(tenantC, userId, processC, ownerC);
+  const letterC = await sentC.service.dispatchService!.letter(actor(tenantC, userId), processC, sentC.notificationId, { dispatch_id: sentC.dispatchId }, true);
+  assert.deepEqual(letterC.issuer.footer, { address: "", phone: "", email: "" });
+});
+
+test("T-E421-Q2 envio ao comprador preserva proprietário p.1 e comprador p.2", async () => {
+  reset();
+  const tenantId = randomUUID();
+  const userId = randomUUID();
+  const processId = await makeProcess(tenantId);
+  const owner = await makePerson(tenantId, processId, userId, { role: "OWNER", name: "Dona Pagina Um", street: "Rua Dona", document: CPF, phone: "(00) 90000-0003" });
+  const buyer = await makePerson(tenantId, processId, userId, { role: "BUYER", name: "Comprador Pagina Dois", street: "Rua Comprador", document: CPF2 });
+  const sent = await issuedTo(tenantId, userId, processId, buyer);
+  const letter = await sent.service.dispatchService!.letter(actor(tenantId, userId), processId, sent.notificationId, { dispatch_id: sent.dispatchId }, true);
+  assert.equal(letter.recipient.name, "Dona Pagina Um", "p.1 é do proprietário, não do destinatário do envio");
+  assert.equal(letter.recipient.address?.street, "Rua Dona");
+  assert.equal(letter.recipient.phone, "(00) 90000-0003");
+  assert.equal(letter.buyer?.name, "Comprador Pagina Dois");
+  assert.equal(letter.buyer?.address?.street, "Rua Comprador");
+  assert.equal(letter.buyer?.documentNumber, CPF2_FMT);
+  assert.deepEqual(new Set(accessesOf(tenantId).map((row) => row.partyId)), new Set([owner.partyId, buyer.partyId]), "cada pessoa aberta é auditada");
+});
+
+test("T-E421-Q2 comprador sem Fone", async () => {
+  reset();
+  const tenantId = randomUUID();
+  const userId = randomUUID();
+  const processId = await makeProcess(tenantId);
+  const owner = await makePerson(tenantId, processId, userId, { role: "OWNER", name: "Dona Fone", street: "Rua F" });
+  await makePerson(tenantId, processId, userId, { role: "BUYER", name: "Comprador Fone", street: "Rua CF", phone: "(00) 90000-0004" });
+  const sent = await issuedTo(tenantId, userId, processId, owner);
+  const letter = await sent.service.dispatchService!.letter(actor(tenantId, userId), processId, sent.notificationId, { dispatch_id: sent.dispatchId }, true);
+  assert.deepEqual(Object.keys(letter.buyer ?? {}).sort(), ["address", "documentNumber", "documentType", "name", "roleLabel"], "chaves exatas do comprador no serviço");
+  await withLetterRoute(async (call) => {
+    const response = await call(tenantId, userId, processId, sent.notificationId, { dispatch_id: sent.dispatchId }, true);
+    assert.deepEqual(Object.keys(response.json.data.buyer).sort(), ["address", "documentNumber", "documentType", "name", "roleLabel"], "chaves exatas do comprador no DTO");
+    assert.equal(JSON.stringify(response.json.data.buyer).includes("90000-0004"), false);
+  });
+});
+
+test("T-E421-Q2 endereço da p.1 é o vigente do proprietário quando o envio é ao comprador", async () => {
+  reset();
+  const tenantId = randomUUID();
+  const userId = randomUUID();
+  const processId = await makeProcess(tenantId);
+  const owner = await makePerson(tenantId, processId, userId, { role: "OWNER", name: "Dona Mudou", street: "Rua Antiga" });
+  // O endereço novo entra como vigente e o antigo fica ANTES na lista, não vigente.
+  await getMemoryPartyRepositoryForTests().update({
+    tenantId,
+    partyId: owner.partyId,
+    contacts: [{ kind: "ADDRESS", source: "test", street: "Rua Nova Vigente", city: "Cidade X", state: "SP" }],
+    updatedBy: userId,
+  });
+  const buyer = await makePerson(tenantId, processId, userId, { role: "BUYER", name: "Comprador Envelope", street: "Rua Envelope" });
+  const sent = await issuedTo(tenantId, userId, processId, buyer);
+  const letter = await sent.service.dispatchService!.letter(actor(tenantId, userId), processId, sent.notificationId, { dispatch_id: sent.dispatchId }, true);
+  assert.equal(letter.recipient.address?.street, "Rua Nova Vigente");
+  assert.ok(accessesOf(tenantId).some((row) => row.partyId === owner.partyId), "o proprietário aberto é auditado");
+});
+
+test("T-E421-Q2 p.2 usa o contato do envio quando o comprador é o destinatário", async () => {
+  reset();
+  const tenantId = randomUUID();
+  const userId = randomUUID();
+  const processId = await makeProcess(tenantId);
+  await makePerson(tenantId, processId, userId, { role: "OWNER", name: "Dona Envio", street: "Rua Dona Envio" });
+  const buyer = await makePerson(tenantId, processId, userId, { role: "BUYER", name: "Comprador Dois Enderecos", street: "Rua Do Envio" });
+  // Endereço novo vigente; o envio foi ao contato ANTERIOR (o escolhido pelo operador).
+  await getMemoryPartyRepositoryForTests().update({
+    tenantId,
+    partyId: buyer.partyId,
+    contacts: [{ kind: "ADDRESS", source: "test", street: "Rua Vigente Nao Usada" }],
+    updatedBy: userId,
+  });
+  // O envio nº 1 foi ao contato ANTERIOR do comprador (o escolhido pelo operador, não o vigente).
+  const sent = await issuedTo(tenantId, userId, processId, buyer);
+  const letter = await sent.service.dispatchService!.letter(actor(tenantId, userId), processId, sent.notificationId, { dispatch_id: sent.dispatchId }, true);
+  assert.equal(letter.buyer?.address?.street, "Rua Do Envio", "p.2 usa o contato do envio da destinatária");
+  assert.equal(letter.recipient.address?.street, "Rua Dona Envio");
+});
+
+test("T-E421-Q2 envio a DRIVER/ATTORNEY/PAYER mantém a carta do proprietário", async () => {
+  for (const role of ["DRIVER", "ATTORNEY", "PAYER"] as const) {
+    reset();
+    const tenantId = randomUUID();
+    const userId = randomUUID();
+    const processId = await makeProcess(tenantId);
+    const owner = await makePerson(tenantId, processId, userId, { role: "OWNER", name: "Dona Carta Unica", street: "Rua Dona Unica" });
+    const buyer = await makePerson(tenantId, processId, userId, { role: "BUYER", name: "Comprador Carta Unica", street: "Rua Comprador Unica" });
+    const other = await makePerson(tenantId, processId, userId, { role, name: `Destinatario ${role}`, street: `Rua ${role}` });
+    const sent = await issuedTo(tenantId, userId, processId, other);
+    const letter = await sent.service.dispatchService!.letter(actor(tenantId, userId), processId, sent.notificationId, { dispatch_id: sent.dispatchId }, true);
+    assert.equal(letter.recipient.name, "Dona Carta Unica", `${role}: p.1 do proprietário`);
+    assert.equal(letter.recipient.address?.street, "Rua Dona Unica", `${role}: endereço vigente do proprietário`);
+    assert.equal(letter.buyer?.name, "Comprador Carta Unica", `${role}: p.2 do comprador`);
+    assert.equal(JSON.stringify(letter).includes(`Destinatario ${role}`), false, `${role}: nome da destinatária não vai à carta`);
+    const audited = new Set(accessesOf(tenantId).map((row) => row.partyId));
+    assert.deepEqual(audited, new Set([owner.partyId, buyer.partyId]), `${role}: auditoria recai no proprietário e no comprador`);
+    const [dispatch] = await sent.service.dispatchService!.list(actor(tenantId, userId), processId, sent.notificationId);
+    assert.equal(dispatch!.recipientPartyId, other.partyId, `${role}: o envio registra a destinatária`);
+    assert.equal(dispatch!.recipientContactId, other.contactId, `${role}: e o endereço do envelope`);
+  }
+});
+
+test("T-E421-Q2 sem comprador uma página; comprador encerrado, de outra organização, ambíguo ou auditoria falha → sem vazamento", async () => {
+  reset();
+  const userId = randomUUID();
+  const tenantId = randomUUID();
+  const processId = await makeProcess(tenantId);
+  const owner = await makePerson(tenantId, processId, userId, { role: "OWNER", name: "Dona Isolada", street: "Rua Isolada" });
+  const sent = await issuedTo(tenantId, userId, processId, owner);
+  const letter = () => sent.service.dispatchService!.letter(actor(tenantId, userId), processId, sent.notificationId, { dispatch_id: sent.dispatchId }, true);
+  assert.equal((await letter()).buyer, null, "sem BUYER → uma página");
+  // Comprador encerrado não entra.
+  const ended = await makePerson(tenantId, processId, userId, { role: "BUYER", name: "Comprador Encerrado", street: "Rua Encerrada" });
+  const roles = getMemoryProcessPartyRoleRepositoryForTests();
+  await roles.end(tenantId, ended.roleId, userId);
+  assert.equal((await letter()).buyer, null, "BUYER encerrado não vira p.2");
+  // Comprador de outra organização no MESMO id de processo não aparece.
+  const otherTenant = randomUUID();
+  await makePerson(otherTenant, processId, userId, { role: "BUYER", name: "Comprador Outra Org", street: "Rua Outra Org" });
+  const afterOther = await letter();
+  assert.equal(afterOther.buyer, null);
+  assert.equal(JSON.stringify(afterOther).includes("Outra Org"), false);
+  // Um comprador ativo cuja auditoria falha: 503 sem dado de ninguém.
+  const one = await makePerson(tenantId, processId, userId, { role: "BUYER", name: "Comprador Ativo Um", street: "Rua Um" });
+  const parties = getMemoryPartyRepositoryForTests();
+  const original = parties.logAccess.bind(parties);
+  parties.logAccess = async (input) => {
+    if (input.partyId === one.partyId) throw new Error("log indisponível");
+    return original(input);
+  };
+  try {
+    await assert.rejects(letter(), (error: any) => error.statusCode === 503 && error.reason === "recipient_access_log_failed" && !String(error.message).includes("Comprador"));
+  } finally {
+    parties.logAccess = original;
+  }
+  // Dois compradores ativos: erro sem dado de ninguém.
+  const before = accessesOf(tenantId).length;
+  await makePerson(tenantId, processId, userId, { role: "BUYER", name: "Comprador Ativo Dois", street: "Rua Dois" });
+  await assert.rejects(letter(), (error: any) => error.statusCode === 409 && error.reason === "letter_role_ambiguous" && !String(error.message).includes("Comprador"));
+  assert.equal(accessesOf(tenantId).length, before, "papel ambíguo não abre nem audita ninguém");
+});

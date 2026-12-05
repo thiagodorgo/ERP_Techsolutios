@@ -14,6 +14,8 @@ import { createImpoundRouter } from "../src/modules/impound/impound.routes.js";
 import { InMemoryPartyRepository } from "../src/modules/parties/party.repository.js";
 import { InMemoryProcessPartyRoleRepository } from "../src/modules/parties/process-party.repository.js";
 import { NotificationRecipientAdapter } from "../src/modules/parties/notification-recipient.adapter.js";
+import { createLetterIssuerPort } from "../src/modules/impound/impound.notifications.service.js";
+import { InMemoryBranchRepository } from "../src/modules/branches/branch.repository.js";
 
 const tenant = "11111111-1111-4111-8111-111111111111",
   processId = "22222222-2222-4222-8222-222222222222",
@@ -62,6 +64,9 @@ function fixture() {
           }
         : undefined,
     findRoleId: async () => roleId,
+    // B-LEG-M08-05 (E4.22 A4) — o serviço escolhe o proprietário pelo papel ativo do processo.
+    listProcessRoles: async (t: string, p: string) =>
+      t === tenant && p === processId ? [{ id: roleId, role: "OWNER" }] : [],
     loadLetterRecipient: async () => {
       loads++;
       return {
@@ -74,13 +79,65 @@ function fixture() {
         addressIsCurrent: true,
         name: "Pessoa Sintética",
         address: { street: "Rua de Teste", number: "10" },
+        documentType: null,
+        documentNumber: null,
+        phone: null,
       };
     },
   } as any;
+  // B-LEG-M08-05 (E4.22 A5, R1.3) — a porta da filial emissora só responde ao par tenant do ATOR + processo.
+  const issuers = {
+    loadForProcess: async (t: string, p: string) =>
+      t === tenant && p === processId ? ISSUING_BRANCH : undefined,
+  };
+  const parties = { findLegalParty: async () => undefined };
   return {
-    service: new NotificationDispatchService(rows, notifications, recipients),
+    service: new NotificationDispatchService(rows, notifications, recipients, issuers, parties),
     rows,
     loads: () => loads,
+  };
+}
+const ISSUING_BRANCH = {
+  name: "Filial Sintética Emissora",
+  tradeName: null,
+  city: "Cidade Emissora Sintética",
+  street: "Rua do Pátio Sintético",
+  number: "100",
+  complement: null,
+  district: "Bairro Sintético",
+  state: "SP",
+  postalCode: "00000-000",
+  phone: "(00) 0000-0000",
+  companyEmail: "patio@exemplo.test",
+  logoAttachmentId: null,
+};
+// Forma completa da carta (allowlist da E4.21/R2), para os dublês do controlador e da rota.
+function fakeLetter(canReadPersonal: boolean) {
+  return {
+    source: "preview",
+    restricted: !canReadPersonal,
+    recipient: {
+      label: "P. S.",
+      hasAddress: canReadPersonal,
+      name: canReadPersonal ? "Pessoa Sintética" : null,
+      address: canReadPersonal ? { street: "Rua de Teste" } : null,
+      documentType: null,
+      documentNumber: null,
+      phone: null,
+    },
+    buyer: null,
+    issuer: {
+      organizationName: null,
+      branchCity: null,
+      branchAddress: null,
+      branchPhone: null,
+      branchEmail: null,
+      footer: { address: "", phone: "", email: "" },
+    },
+    marks: { primaryLogoAvailable: false },
+    ...(!canReadPersonal
+      ? { restrictedReason: "personal_data_permission_required" }
+      : {}),
   };
 }
 
@@ -225,19 +282,7 @@ test("controlador só libera carta completa com parties:read_personal", async ()
         canReadPersonal: boolean,
       ) => {
         observed.push(canReadPersonal);
-        return {
-          source: "preview",
-          restricted: !canReadPersonal,
-          recipient: {
-            label: "P. S.",
-            hasAddress: canReadPersonal,
-            name: canReadPersonal ? "Pessoa Sintética" : null,
-            address: canReadPersonal ? { street: "Rua de Teste" } : null,
-          },
-          ...(!canReadPersonal
-            ? { restrictedReason: "personal_data_permission_required" }
-            : {}),
-        };
+        return fakeLetter(canReadPersonal);
       },
     },
   };
@@ -265,16 +310,7 @@ test("rota da carta exige impound:notify mesmo para papel com leitura pessoal", 
     dispatchService: {
       letter: async () => {
         called++;
-        return {
-          source: "preview",
-          restricted: false,
-          recipient: {
-            label: "P. S.",
-            hasAddress: true,
-            name: "Pessoa Sintética",
-            address: { street: "Rua" },
-          },
-        };
+        return fakeLetter(true);
       },
     },
   };
@@ -353,3 +389,62 @@ test("adaptador nunca põe nome inteiro no rótulo da trilha", async () => {
   assert.equal(resolved.maskedLabel.includes(party.displayName), false);
   assert.equal(resolved.maskedLabel, "Proprietário · S. N. C.");
 });
+
+test("T-E422-A5 composição usa a filial emissora do pátio do processo (yard → branch), filtrada pelo tenant do ator", async () => {
+  // Serviço: o emissor da carta vem da porta oficial chamada com (tenant do ATOR, processo) — o dublê só responde a
+  // esse par; trocar a ordem ou o tenant deixa a carta sem emissor.
+  const f = fixture();
+  const made = await f.service.create(actor(), processId, notificationId, {
+    channel: "POSTAL",
+    recipient_role_id: roleId,
+  });
+  for (const canReadPersonal of [false, true]) {
+    const letter = await f.service.letter(
+      actor(["impound:notify", "parties:read_personal"]),
+      processId,
+      notificationId,
+      { dispatch_id: made.dispatch.id },
+      canReadPersonal,
+    );
+    assert.deepEqual(
+      letter.issuer,
+      {
+        organizationName: "Filial Sintética Emissora",
+        branchCity: "Cidade Emissora Sintética",
+        branchAddress: "Rua do Pátio Sintético, 100 - Bairro Sintético - Cidade Emissora Sintética-SP - CEP: 00000-000",
+        branchPhone: "(00) 0000-0000",
+        branchEmail: "patio@exemplo.test",
+        footer: { address: "", phone: "", email: "" },
+      },
+      `emissor = filial do pátio do processo (modo ${canReadPersonal ? "completo" : "restrito"})`,
+    );
+    assert.deepEqual(letter.marks, { primaryLogoAvailable: false });
+  }
+  // Porta real: pátio → filial pelos repositórios oficiais, sempre com o tenant do ator.
+  const branches = new InMemoryBranchRepository();
+  const branch = await branches.create({
+    tenantId: tenant,
+    name: "Filial Real Sintética",
+    code: "FRS",
+    kind: "FILIAL",
+    status: "active",
+    ...EMPTY_COMPANY,
+    city: "Cidade Real Sintética",
+  } as any);
+  const otherTenant = "99999999-9999-4999-8999-999999999999";
+  const yardId = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
+  branches.registerYardForTests(tenant, yardId, branch.id);
+  const processes = {
+    findProcessById: async (t: string, p: string) =>
+      p === processId && (t === tenant || t === otherTenant) ? ({ id: p, tenantId: t, yardId } as any) : undefined,
+  };
+  const port = createLetterIssuerPort(processes, branches);
+  assert.equal((await port.loadForProcess(tenant, processId))?.city, "Cidade Real Sintética");
+  assert.equal(await port.loadForProcess(otherTenant, processId), undefined, "pátio de outra organização não resolve filial");
+  assert.equal(await port.loadForProcess(tenant, "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb"), undefined);
+});
+const EMPTY_COMPANY = {
+  cnpj: null, tradeName: null, stateRegistration: null, phone: null, companyEmail: null, postalCode: null, street: null,
+  number: null, complement: null, district: null, city: null, cityIbge: null, state: null, contactName: null,
+  contactEmail: null, contactPhone: null, accountantName: null, accountantEmail: null, accountantPhone: null,
+};

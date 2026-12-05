@@ -8,6 +8,7 @@
 //   S3    o segundo envio em aberto com client_action_id novo é 409 dispatch_open (não 400);
 //   T-R7  pela rota: emissão recusada → notificação DUE, cadeia, fila de interoperabilidade e envios intactos;
 //   T-R8  a emissão de OWNER_INITIAL com o processo loteado não muda de regra (200 e 1 envio).
+// Fatia 21A da carta (E4.21 Q1/Q2, E4.22 A4, R1.2, R2.1, R2.2): T-E421-Q1 e T-E421-Q2 pela rota, sob RLS.
 // Sem sleep, retry nem skip com banco presente. Todo dado pessoal é sintético.
 import "dotenv/config";
 
@@ -26,7 +27,9 @@ import { withTenantRls } from "../src/database/rls.js";
 import { RlsPrismaNotificationDispatchRepository } from "../src/modules/impound/impound.notification-dispatch-prisma.repository.js";
 import { NotificationDispatchService } from "../src/modules/impound/impound.notification-dispatch.service.js";
 import { RlsPrismaNotificationRepository } from "../src/modules/impound/impound.notifications-prisma.repository.js";
-import { NotificationService } from "../src/modules/impound/impound.notifications.service.js";
+import { NotificationService, createLetterIssuerPort } from "../src/modules/impound/impound.notifications.service.js";
+import { RlsPrismaImpoundRepository } from "../src/modules/impound/impound-prisma.repository.js";
+import { RlsPrismaBranchRepository } from "../src/modules/branches/branch-prisma.repository.js";
 import { createImpoundRouter } from "../src/modules/impound/impound.routes.js";
 import { NotificationRecipientAdapter } from "../src/modules/parties/notification-recipient.adapter.js";
 import { RlsPrismaPartyRepository } from "../src/modules/parties/party-prisma.repository.js";
@@ -156,6 +159,8 @@ if (!connectionString) {
         new RlsPrismaNotificationDispatchRepository(client),
         notifications,
         new NotificationRecipientAdapter(new RlsPrismaProcessPartyRoleRepository(client), new RlsPrismaPartyRepository(client)),
+        createLetterIssuerPort(new RlsPrismaImpoundRepository(client), new RlsPrismaBranchRepository(client)),
+        new RlsPrismaPartyRepository(client),
       ),
     );
   }
@@ -480,5 +485,209 @@ if (!connectionString) {
     const after = await state(o, n);
     assert.equal(after.status, "ISSUED");
     assert.equal(after.dispatches, 1);
+  });
+
+  // ── fatia 21A: a carta ao proprietário (E4.21 Q1/Q2, E4.22 A4, R1.2, R2.1, R2.2) ─────────────────────────────
+  function cpfFrom(base9: string): string {
+    const digit = (value: string) => {
+      const sum = [...value].reduce((acc, d, i) => acc + Number(d) * (value.length + 1 - i), 0);
+      const rest = (sum * 10) % 11;
+      return rest === 10 ? 0 : rest;
+    };
+    const d1 = digit(base9);
+    return `${base9}${d1}${digit(`${base9}${d1}`)}`;
+  }
+  const fmt = (cpf: string) => `${cpf.slice(0, 3)}.${cpf.slice(3, 6)}.${cpf.slice(6, 9)}-${cpf.slice(9)}`;
+
+  type LetterOrg = {
+    tenant: string;
+    process: string;
+    notification: string;
+    user: string;
+    owner: { party: string; role: string; cpf: string };
+    buyer: { party: string; role: string; contact: string; cpf: string };
+    driver: { party: string; role: string; contact: string };
+    tag: string;
+  };
+
+  async function seedLetter(tag: string, base: string): Promise<LetterOrg> {
+    const o = await seed(`l${tag}`);
+    // O OWNER do `seed` comum fica encerrado: a carta só conta papel ATIVO.
+    await q(`UPDATE process_party_roles SET ended_at=now() WHERE id=$1::uuid`, o.role);
+    const person = async (name: string, cpf: string | null) => {
+      const [row] = await q(
+        `INSERT INTO parties (tenant_id, kind, display_name, document_type, document_key, identity_confidence) VALUES ($1::uuid,'PERSON',$2,$3,$4,'CONFIRMED') RETURNING id::text`,
+        o.tenant,
+        name,
+        cpf ? "CPF" : "NONE",
+        cpf,
+      );
+      return row.id as string;
+    };
+    const contact = async (party: string, kind: string, fields: Record<string, string>, current = true) => {
+      const keys = Object.keys(fields);
+      const [row] = await q(
+        `INSERT INTO party_contacts (tenant_id, party_id, kind, source, is_current${keys.map((k) => `, ${k}`).join("")}) VALUES ($1::uuid,$2::uuid,$3,'test',$4${keys.map((_, i) => `,$${i + 5}`).join("")}) RETURNING id::text`,
+        o.tenant,
+        party,
+        kind,
+        current,
+        ...keys.map((k) => fields[k]),
+      );
+      return row.id as string;
+    };
+    const role = async (party: string, kind: string) => {
+      const [row] = await q(
+        `INSERT INTO process_party_roles (tenant_id, process_id, party_id, role, snapshot, source) VALUES ($1::uuid,$2::uuid,$3::uuid,$4,'{}'::jsonb,'test') RETURNING id::text`,
+        o.tenant,
+        o.process,
+        party,
+        kind,
+      );
+      return row.id as string;
+    };
+    // Sede (pessoa jurídica da organização) e filial emissora do pátio do processo.
+    const legal = await person(`Sede Juridica ${tag}`, null);
+    await contact(legal, "ADDRESS", { street: `Rua Sede ${tag}`, number: "9", city: `Cidade Sede ${tag}`, state: "PR" });
+    await contact(legal, "PHONE", { phone: `(00) 3000-000${tag}` });
+    await contact(legal, "EMAIL", { email: `sede${tag}@exemplo.test` });
+    await q(`UPDATE tenants SET legal_party_id=$2::uuid WHERE id=$1::uuid`, o.tenant, legal);
+    const [b] = await q(
+      `INSERT INTO branches (tenant_id, name, code, city, street, phone, company_email) VALUES ($1::uuid,$2,$3,$4,'Rua da Filial','(00) 2000-0000','filial@exemplo.test') RETURNING id::text`,
+      o.tenant,
+      `Filial ${tag}`,
+      `F${tag}`,
+      `Cidade Filial ${tag}`,
+    );
+    await q(`UPDATE yards SET branch_id=$2::uuid WHERE tenant_id=$1::uuid`, o.tenant, b.id);
+    // Proprietário: endereço antigo (não vigente, inserido ANTES) e o vigente; telefone vigente.
+    const ownerCpf = cpfFrom(`${base}1`);
+    const owner = await person(`Dona Banco ${tag}`, ownerCpf);
+    await contact(owner, "ADDRESS", { street: `Rua Antiga ${tag}`, city: "Cidade X", state: "SP" }, false);
+    await contact(owner, "ADDRESS", { street: `Rua Vigente ${tag}`, city: "Cidade X", state: "SP" });
+    await contact(owner, "PHONE", { phone: `(00) 90000-100${tag}` });
+    const buyerCpf = cpfFrom(`${base}2`);
+    const buyer = await person(`Comprador Banco ${tag}`, buyerCpf);
+    const buyerContact = await contact(buyer, "ADDRESS", { street: `Rua Comprador ${tag}`, city: "Cidade X", state: "SP" });
+    await contact(buyer, "PHONE", { phone: `(00) 90000-200${tag}` });
+    const driver = await person(`Condutor Banco ${tag}`, null);
+    const driverContact = await contact(driver, "ADDRESS", { street: `Rua Condutor ${tag}`, city: "Cidade X", state: "SP" });
+    const notificationId = await notification(o, "ISSUED");
+    return {
+      tenant: o.tenant,
+      process: o.process,
+      notification: notificationId,
+      user: o.user,
+      owner: { party: owner, role: await role(owner, "OWNER"), cpf: ownerCpf },
+      buyer: { party: buyer, role: await role(buyer, "BUYER"), contact: buyerContact, cpf: buyerCpf },
+      driver: { party: driver, role: await role(driver, "DRIVER"), contact: driverContact },
+      tag,
+    };
+  }
+
+  async function dispatchTo(o: LetterOrg, roleId: string, contactId: string): Promise<string> {
+    const service = prismaService(appRole().client);
+    const made = await service.dispatchService!.create(
+      { tenantId: o.tenant, userId: o.user, roles: ["tenant_admin"], permissions: ["impound:notify"] },
+      o.process,
+      o.notification,
+      { channel: "POSTAL", recipient_role_id: roleId, recipient_contact_id: contactId },
+    );
+    return made.dispatch.id;
+  }
+
+  function letterHeaders(o: LetterOrg, personal: boolean): Record<string, string> {
+    return {
+      "content-type": "application/json",
+      "x-tenant-id": o.tenant,
+      "x-user-id": o.user,
+      "x-role": "tenant_admin",
+      "x-permissions": personal ? "impound:read,impound:notify,parties:read_personal" : "impound:read,impound:notify",
+    };
+  }
+
+  const accessLogs = (o: LetterOrg) =>
+    q<{ party_id: string; actor_id: string; field_class: string; purpose: string }>(
+      `SELECT party_id::text, actor_id::text, field_class, purpose FROM party_data_access_logs WHERE tenant_id=$1::uuid ORDER BY accessed_at`,
+      o.tenant,
+    );
+
+  test("T-E421-Q1 (db) documento, telefone e sede do tenant do ator pela rota sob RLS; log com classe e propósito, sem valores; restrito sem PII; outra organização 404", async () => {
+    const a = await seedLetter("1", "30040050");
+    const b = await seedLetter("2", "30040060");
+    const toBuyer = await dispatchTo(a, a.buyer.role, a.buyer.contact);
+    const path = `/impound-processes/${a.process}/notifications/${a.notification}/letter`;
+    const full = await call("POST", path, letterHeaders(a, true), { dispatch_id: toBuyer });
+    assert.equal(full.status, 200, JSON.stringify(full.json));
+    const data = full.json.data;
+    assert.equal(data.recipient.name, "Dona Banco 1");
+    assert.equal(data.recipient.documentType, "CPF");
+    assert.equal(data.recipient.documentNumber, fmt(a.owner.cpf));
+    assert.equal(data.recipient.phone, "(00) 90000-1001");
+    assert.deepEqual(data.issuer.footer, {
+      address: "Rua Sede 1, 9 - Cidade Sede 1-PR",
+      phone: "(00) 3000-0001",
+      email: "sede1@exemplo.test",
+    });
+    assert.equal(data.issuer.branchCity, "Cidade Filial 1");
+    assert.equal(data.issuer.organizationName, "Filial 1");
+    const text = JSON.stringify(data);
+    for (const leaked of [a.tenant, a.owner.party, a.buyer.party, "Sede 2", "Banco 2", b.owner.cpf]) assert.equal(text.includes(leaked), false, `sem ${leaked}`);
+    const logs = await accessLogs(a);
+    assert.deepEqual(
+      new Set(logs.map((row) => `${row.party_id}|${row.actor_id}|${row.field_class}|${row.purpose}`)),
+      new Set([a.owner.party, a.buyer.party].map((party) => `${party}|${a.user}|NOTIFICATION_LETTER_PERSONAL|print_notification_letter`)),
+    );
+    const [cols] = await q<{ cols: string }>(
+      `SELECT string_agg(column_name, ',' ORDER BY column_name) AS cols FROM information_schema.columns WHERE table_name='party_data_access_logs'`,
+    );
+    assert.equal(cols.cols, "accessed_at,actor_id,field_class,id,party_id,purpose,tenant_id", "o log não tem coluna de valor");
+    // Modo restrito: motivo presente, nenhuma pessoa aberta nem auditada.
+    const restricted = await call("POST", path, letterHeaders(a, false), { dispatch_id: toBuyer });
+    assert.equal(restricted.status, 200);
+    assert.equal(restricted.json.data.restrictedReason, "personal_data_permission_required");
+    assert.equal(restricted.json.data.buyer, null);
+    for (const leaked of ["Dona Banco", "Comprador Banco", a.owner.cpf, fmt(a.owner.cpf), "90000-1001"])
+      assert.equal(JSON.stringify(restricted.json).includes(leaked), false, `restrito sem ${leaked}`);
+    assert.equal((await accessLogs(a)).length, logs.length, "restrito não grava acesso");
+    // Ator da organização B no processo da A: 404 indistinguível, nos dois modos, sem log.
+    for (const personal of [true, false]) {
+      const cross = await call("POST", path, letterHeaders(b, personal), { dispatch_id: toBuyer });
+      assert.equal(cross.status, 404);
+      assert.equal(JSON.stringify(cross.json).includes("Banco"), false);
+    }
+    assert.equal((await accessLogs(b)).length, 0);
+  });
+
+  test("T-E421-Q2 (db) envio ao comprador preserva proprietário p.1 (endereço vigente) e comprador p.2 sem Fone; envio a condutor mantém a carta", async () => {
+    const a = await seedLetter("3", "30040070");
+    const path = `/impound-processes/${a.process}/notifications/${a.notification}/letter`;
+    const toBuyer = await dispatchTo(a, a.buyer.role, a.buyer.contact);
+    const viaBuyer = await call("POST", path, letterHeaders(a, true), { dispatch_id: toBuyer });
+    assert.equal(viaBuyer.status, 200, JSON.stringify(viaBuyer.json));
+    assert.equal(viaBuyer.json.data.recipient.name, "Dona Banco 3", "p.1 do proprietário");
+    assert.equal(viaBuyer.json.data.recipient.address.street, "Rua Vigente 3", "endereço vigente do proprietário, não o antigo");
+    assert.equal(viaBuyer.json.data.buyer.name, "Comprador Banco 3");
+    assert.equal(viaBuyer.json.data.buyer.address.street, "Rua Comprador 3", "contato do envio na página da destinatária");
+    assert.equal(viaBuyer.json.data.buyer.documentNumber, fmt(a.buyer.cpf));
+    assert.deepEqual(Object.keys(viaBuyer.json.data.buyer).sort(), ["address", "documentNumber", "documentType", "name", "roleLabel"], "comprador sem Fone");
+    assert.equal(JSON.stringify(viaBuyer.json).includes("90000-2003"), false);
+    const toDriver = await dispatchTo(a, a.driver.role, a.driver.contact);
+    const before = (await accessLogs(a)).length;
+    const viaDriver = await call("POST", path, letterHeaders(a, true), { dispatch_id: toDriver });
+    assert.equal(viaDriver.status, 200);
+    assert.equal(viaDriver.json.data.recipient.name, "Dona Banco 3", "envio ao condutor mantém a carta do proprietário");
+    assert.equal(viaDriver.json.data.recipient.address.street, "Rua Vigente 3");
+    assert.equal(viaDriver.json.data.buyer.name, "Comprador Banco 3");
+    assert.equal(JSON.stringify(viaDriver.json).includes("Condutor Banco"), false);
+    const newLogs = (await accessLogs(a)).slice(before);
+    assert.deepEqual(new Set(newLogs.map((row) => row.party_id)), new Set([a.owner.party, a.buyer.party]), "auditoria recai no proprietário e no comprador");
+    const [d] = await q(`SELECT recipient_party_id::text AS party, recipient_contact_id::text AS contact FROM process_notification_dispatches WHERE id=$1::uuid`, toDriver);
+    assert.deepEqual(d, { party: a.driver.party, contact: a.driver.contact }, "o envio registra a destinatária e o envelope");
+    // Comprador encerrado: uma página só.
+    await q(`UPDATE process_party_roles SET ended_at=now() WHERE id=$1::uuid`, a.buyer.role);
+    const ended = await call("POST", path, letterHeaders(a, true), { dispatch_id: toDriver });
+    assert.equal(ended.status, 200);
+    assert.equal(ended.json.data.buyer, null);
   });
 }
