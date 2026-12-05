@@ -8,6 +8,7 @@ import { PrismaImpoundChecklistLinkRepository } from "./impound.checklist-link-p
 import type { EntryCorrectionScope } from "./impound-entry-correction.js";
 import { computeEventHash, genesisHash, type CrossAnchor } from "./impound.hashchain.js";
 import { resolveRequiredPhotoSets } from "./impound.intake.js";
+import type { InspectionReviewFacts } from "./impound.inspection-review.js";
 import { appendOutboxEventTx, buildOutboxPayloadFromCustodyEvent } from "./impound.outbox.repository.js";
 import type {
   AddInspectionPhotoResult,
@@ -970,6 +971,67 @@ export class PrismaImpoundRepository implements ImpoundRepository {
     return { inspection: mapInspection(updated), process };
   }
 
+  // B-LEG-M02-09 — fatos da fila de conferência em LOTE (uma consulta por tabela, nunca uma por processo).
+  async listInspectionReviewFacts(tenantId: string, processes: readonly ImpoundProcess[]): Promise<readonly InspectionReviewFacts[]> {
+    const own = processes.filter((process) => process.tenantId === tenantId);
+    if (own.length === 0) return [];
+    const processIds = own.map((process) => process.id);
+    const inspections = await this.client.intakeInspection.findMany({ where: { tenant_id: tenantId, process_id: { in: processIds } } });
+    const inspectionByProcess = new Map(inspections.map((row) => [row.process_id, mapInspection(row)] as const));
+    const inspectionIds = inspections.map((row) => row.id);
+    const photoRows = inspectionIds.length === 0
+      ? []
+      : await this.client.attachment.findMany({
+        where: { tenant_id: tenantId, entity_type: "impound_intake_inspection", entity_id: { in: inspectionIds }, status: "stored", deleted_at: null },
+        select: { entity_id: true, metadata: true },
+      });
+    const photosByInspection = new Map<string, { stage: string; position: string }[]>();
+    for (const row of photoRows) {
+      const list = photosByInspection.get(row.entity_id) ?? [];
+      list.push({ stage: photoStageFromMetadata(row.metadata), position: photoPositionFromMetadata(row.metadata) });
+      photosByInspection.set(row.entity_id, list);
+    }
+    const documentRows = await this.client.attachment.findMany({
+      where: { tenant_id: tenantId, entity_type: "custody_document", entity_id: { in: processIds }, status: "stored", deleted_at: null },
+      select: { entity_id: true, metadata: true },
+    });
+    const withRemovalDocument = new Set(
+      documentRows
+        .filter((row) => row.metadata !== null && typeof row.metadata === "object" && (row.metadata as Record<string, unknown>).documentType === "trv")
+        .map((row) => row.entity_id),
+    );
+    const profileIds = [...new Set(own.map((process) => process.profileId))];
+    const profiles = await this.client.jurisdictionProfile.findMany({
+      where: { tenant_id: tenantId, id: { in: profileIds } },
+      select: { id: true, required_photo_sets: true },
+    });
+    const requiredByProfile = new Map(profiles.map((row) => [row.id, normalizeRequiredSets(row.required_photo_sets)] as const));
+    const yardIds = [...new Set(own.flatMap((process) => (process.yardId ? [process.yardId] : [])))];
+    const yards = yardIds.length === 0
+      ? []
+      : await this.client.yard.findMany({ where: { tenant_id: tenantId, id: { in: yardIds } }, select: { id: true, name: true } });
+    const yardName = new Map(yards.map((row) => [row.id, row.name] as const));
+    const vehicleTypeIds = [...new Set(own.flatMap((process) => (process.vehicleTypeId ? [process.vehicleTypeId] : [])))];
+    const vehicleTypes = vehicleTypeIds.length === 0
+      ? []
+      : await this.client.vehicleType.findMany({ where: { tenant_id: tenantId, id: { in: vehicleTypeIds } }, select: { id: true, name: true } });
+    const vehicleTypeName = new Map(vehicleTypes.map((row) => [row.id, row.name] as const));
+    return own.map((process) => {
+      const inspection = inspectionByProcess.get(process.id);
+      const yard = process.yardId ? yardName.get(process.yardId) : undefined;
+      const type = process.vehicleTypeId ? vehicleTypeName.get(process.vehicleTypeId) : undefined;
+      return {
+        processId: process.id,
+        ...(inspection ? { inspection } : {}),
+        photos: inspection ? photosByInspection.get(inspection.id) ?? [] : [],
+        profileRequiredSets: requiredByProfile.get(process.profileId) ?? null,
+        hasRemovalDocument: withRemovalDocument.has(process.id),
+        ...(yard !== undefined ? { yardName: yard } : {}),
+        ...(type !== undefined ? { vehicleTypeName: type } : {}),
+      };
+    });
+  }
+
   async getIntakeState(tenantId: string, processId: string): Promise<IntakeState | undefined> {
     const process = await this.client.impoundProcess.findFirst({ where: { tenant_id: tenantId, id: processId }, select: { profile_id: true } });
     if (!process) return undefined;
@@ -1169,6 +1231,10 @@ export class RlsPrismaImpoundRepository implements ImpoundRepository {
 
   getIntakeState(tenantId: string, processId: string): Promise<IntakeState | undefined> {
     return withTenantRls(this.prismaClient, tenantId, (tx) => new PrismaImpoundRepository(tx).getIntakeState(tenantId, processId));
+  }
+
+  async listInspectionReviewFacts(tenantId: string, processes: readonly ImpoundProcess[]): Promise<readonly InspectionReviewFacts[]> {
+    return withTenantRls(this.prismaClient, tenantId, (tx) => new PrismaImpoundRepository(tx).listInspectionReviewFacts(tenantId, processes));
   }
 
   findSpotAccessScope(tenantId: string, spotId: string): Promise<SpotAccessScope | undefined> {
