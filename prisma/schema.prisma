@@ -4390,6 +4390,9 @@ model ImpoundProcess {
   regime_daily_service_catalog_id    String?                       @db.Uuid
   status                             String                        @default("IN_REMOVAL")
   entered_at                         DateTime?                     @db.Timestamptz(6)
+  // B-LEG-M12-12C — data de entrada INFORMADA na criação (t4-07). Não alimenta o motor de diárias nem o de
+  // notificações (esses leem entered_at); vira entered_at na recepção. NULL = ninguém declarou (comportamento anterior).
+  declared_entered_at                DateTime?                     @db.Timestamptz(6)
   frozen_at                          DateTime?                     @db.Timestamptz(6)
   origin_authority                   String
   origin_agent_name                  String?

@@ -1,4 +1,5 @@
 import {
+  KeyRound,
   AlertTriangle,
   Ban,
   Banknote,
@@ -113,6 +114,7 @@ const CHEQUES: NavItem = { label: "Cheques", path: "/finance/cheques", icon: Ban
 const FECHAMENTO: NavItem = { label: "Fechamento do mês", path: "/finance/fechamento", icon: CalendarCheck };
 
 const USUARIOS: NavItem = { label: "Usuários", path: "/users", icon: Users };
+const PERFIS_ACESSO: NavItem = { label: "Perfis de acesso", path: "/controle/usuarios/perfis", icon: KeyRound };
 const NOTIFICACOES: NavItem = { label: "Notificações", path: "/notifications", icon: Bell };
 // Ω4C PR-20 — Central de Notificações (tenant-wide, gestão). Distinta do inbox (Notificações/Bell):
 // governada por notifications:create; o esconde-fino (governed path) a oculta de quem não tem a permissão.
@@ -180,7 +182,7 @@ const G_GESTAO_FULL: NavGroup = {
 };
 const G_ADMIN_FULL: NavGroup = {
   label: "ADMINISTRAÇÃO",
-  items: [USUARIOS, ACESSOS, SESSOES, NOTIFICACOES, CENTRAL_NOTIFICACOES, MODELOS_CHECKLIST, CONFIGURACOES, AUDITORIA, MINHA_ASSINATURA],
+  items: [USUARIOS, PERFIS_ACESSO, ACESSOS, SESSOES, NOTIFICACOES, CENTRAL_NOTIFICACOES, MODELOS_CHECKLIST, CONFIGURACOES, AUDITORIA, MINHA_ASSINATURA],
 };
 // Ω4C PR-14 — grupo TELEMETRIA (papéis com telemetry:read: tenant_admin/manager/field_dispatcher/auditor).
 // Visível para os roleKind admin/gestor/dispatcher; o backend é a autoridade final (rota PermissionGuard
@@ -239,7 +241,7 @@ export const NAV_BY_ROLE: Record<RoleKind, readonly NavGroup[]> = {
     { label: "ADMINISTRAÇÃO", items: [NOTIFICACOES, MODELOS_CHECKLIST] },
   ],
   // support — apenas administração limitada (nunca Frota/Cadastros/Operação).
-  support: [{ label: "ADMINISTRAÇÃO", items: [USUARIOS, NOTIFICACOES, AUDITORIA, MINHA_ASSINATURA] }],
+  support: [{ label: "ADMINISTRAÇÃO", items: [USUARIOS, NOTIFICACOES, PERFIS_ACESSO, AUDITORIA, MINHA_ASSINATURA] }],
 };
 
 export const ROLE_SUBTITLE: Record<RoleKind, string> = {
@@ -304,6 +306,7 @@ export const MVP_NAV_PATHS = new Set<string>([
   "/audit",
   "/controle/usuarios/acessos",
   "/controle/usuarios/sessoes",
+  "/controle/usuarios/perfis",
   "/telemetria/quilometragem",
   "/telemetria/acessos",
   "/telemetria/recusas",
