@@ -488,3 +488,20 @@ test("T-Q1 · unsettledToday em L1 e L3 com uma reserva deixada RESERVED; no dia
   assert.deepEqual(await read(), [0, 0, 3, 0, 0], "a órfã de ontem não entra no hoje");
   assert.equal([...s.repository.reservations.values()].filter((r) => r.status === "RESERVED").length, 1, "e continua RESERVED");
 });
+
+test("T-L2c · L2 pela rota: 200 para quem tem parties:external_lookup, 403 para os demais papéis, 404 outra organização (M12)", async () => {
+  // D-DONO-0512-M08-10C-P2-SO-QUEM-CONSULTA: opção (a) — mesma permissão da ação, parties:external_lookup.
+  const s = setup({ now: () => new Date("2026-12-04T15:00:00.000Z") });
+  await s.service.configureDailyLimit(s.actor, s.userId, 2);
+  const server = await http(s.service);
+  try {
+    const l2 = async (role: string) => (await server.get(`/impound-processes/${s.processId}/external-owner-lookups`, s.tenantId, s.userId, role)).status;
+    // Quem tem parties:external_lookup → 200
+    assert.deepEqual([await l2("operator"), await l2("tenant_admin")], [200, 200]);
+    // Quem não tem → 403
+    assert.deepEqual([await l2("manager"), await l2("auditor"), await l2("finance"), await l2("inventory"), await l2("field_technician"), await l2("support")], [403, 403, 403, 403, 403, 403]);
+    // Outra organização → 404
+    const other = (await server.get(`/impound-processes/${s.processId}/external-owner-lookups`, randomUUID(), s.userId, "operator")).status;
+    assert.equal(other, 404);
+  } finally { await server.close(); }
+});
