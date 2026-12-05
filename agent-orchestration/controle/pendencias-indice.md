@@ -27,15 +27,15 @@
 
 | | qtde |
 |---|---:|
-| Cabecalhos `## P-` | **1518** |
-| IDs distintos | 1503 |
-| **ABERTAS** | **1173** |
+| Cabecalhos `## P-` | **1523** |
+| IDs distintos | 1508 |
+| **ABERTAS** | **1178** |
 | — das quais **diferidas** (balde C) | 61 |
-| — das quais **ativas nesta rodada** | **1112** |
+| — das quais **ativas nesta rodada** | **1117** |
 | **CONTRADITORIAS** (exigem decisao) | **0** |
 | FECHADAS | 341 |
 
-> O placar conta **cabecalhos**, nao pendencias distintas: **1518 cabecalhos para 1503 IDs**, porque
+> O placar conta **cabecalhos**, nao pendencias distintas: **1523 cabecalhos para 1508 IDs**, porque
 > **10 IDs aparecem mais de uma vez** (emendas apensadas, §A2). Quem citar "N pendencias abertas"
 > deve dizer qual das duas reguas esta usando.
 
@@ -70,7 +70,7 @@
 | ID | linha | severidade | dono | titulo |
 |---|--:|---|---|---|
 
-## ABERTAS · balde A — material — 451
+## ABERTAS · balde A — material — 453
 
 | ID | linha | severidade | dono | titulo |
 |---|--:|---|---|---|
@@ -525,8 +525,10 @@
 | `P-LOC-CONTRATO-DO-PRESTADOR` | 18751 | MÉDIA | sim | P-LOC-CONTRATO-DO-PRESTADOR (2026-12-04) — formalizar a condição no vínculo de trabalho  |
 | `P-LOC-TRILHA-ACEITE-MELHOR-ESFORCO` | 18757 | MÉDIA | sim | P-LOC-TRILHA-ACEITE-MELHOR-ESFORCO (2026-12-04) — aviso novo de perfil já ligado fica pr |
 | `P-LOC-GATE-POSICAO-AVISO-ANTIGO` | 18763 | MÉDIA | sim | P-LOC-GATE-POSICAO-AVISO-ANTIGO (2026-12-04) — posição colhida sob o aviso antigo ainda  |
+| `P-LEG-M11-06B-DICIONARIO-PERMISSOES` | 18769 | MÉDIA | sim | P-LEG-M11-06B-DICIONARIO-PERMISSOES (2026-12-05) — a tela Perfis de acesso não tem nome  |
+| `P-LEG-M11-06B-CONTAGEM-POR-PERFIL` | 18776 | MÉDIA | sim | P-LEG-M11-06B-CONTAGEM-POR-PERFIL (2026-12-05) — o servidor não diz quantas pessoas têm  |
 
-## ABERTAS · balde B — processo/registro — 661
+## ABERTAS · balde B — processo/registro — 664
 
 | ID | linha | severidade | dono | titulo |
 |---|--:|---|---|---|
@@ -1191,6 +1193,9 @@
 | `P-TESTE-EN3B-CORRIDA-INTERMITENTE` | 18726 | BAIXA | sim | P-TESTE-EN3B-CORRIDA-INTERMITENTE (2026-11-28) — a corrida EN3b falhou uma vez na main e |
 | `P-WEB-PROFISSIONAIS-ROTULO-ACEITE` | 18733 | BAIXA | sim | P-WEB-PROFISSIONAIS-ROTULO-ACEITE (2026-12-04) — tela web mantém o rótulo antigo — BAIXA |
 | `P-LOC-NOMES-TECNICOS-CONSENT` | 18739 | BAIXA | sim | P-LOC-NOMES-TECNICOS-CONSENT (2026-12-04) — rota e coluna preservam nome técnico antigo  |
+| `P-LEG-M11-06B-AJUSTE-INDIVIDUAL-E-LEGADO-SEM-PAR` | 18783 | BAIXA | sim | P-LEG-M11-06B-AJUSTE-INDIVIDUAL-E-LEGADO-SEM-PAR (2026-12-05) — dois indicadores da tela |
+| `P-LEG-M11-06B-ROTULO-OPERADOR-DUPLICADO` | 18790 | BAIXA | sim | P-LEG-M11-06B-ROTULO-OPERADOR-DUPLICADO (2026-12-05) — dois perfis aparecem com o mesmo  |
+| `P-LEG-M11-06B-INVENTARIO-DE-FLUXOS-DEFASADO` | 18797 | BAIXA | sim | P-LEG-M11-06B-INVENTARIO-DE-FLUXOS-DEFASADO (2026-12-05) — o inventário de fluxos não ci |
 
 ## ABERTAS · balde C — DIFERIDO-LEVE (lista nominal, vetavel) — 61
 

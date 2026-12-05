@@ -196,8 +196,8 @@ test("as 21 telas cruzam destino e rota no objeto julgado", () => {
   }
 
   const proposed = contract.screens.filter((screen) => screen.routeStatus === "proposed");
-  assert.deepEqual(proposed.map((screen) => screen.destination), ["/controle/usuarios/perfis"]);
-  assert.doesNotMatch(app, /path=["']\/controle\/usuarios\/perfis["']/);
+  // B-LEG-M11-06b: a tela Perfis de acesso nasceu; com routeStatus "existing" o laço acima afirma que a rota existe.
+  assert.deepEqual(proposed.map((screen) => screen.destination), []);
 });
 
 test("late_entry fica decidida, as demais perguntas seguem abertas e as invariantes falham fechado", () => {
