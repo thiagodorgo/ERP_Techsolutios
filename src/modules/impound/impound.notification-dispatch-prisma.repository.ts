@@ -145,10 +145,20 @@ export class RlsPrismaNotificationDispatchRepository implements NotificationDisp
       );
     } catch (e) {
       if (!isUnique(e)) throw e;
-      if (i.clientActionId) {
-        const row = await this.findByClientAction(i.tenantId, i.clientActionId);
-        if (row) return row;
+      if (i.clientActionId && i.createdBy) {
+        const row = await withTenantRls(this.client, i.tenantId, (db) =>
+          db.processNotificationDispatch.findFirst({
+            where: {
+              tenant_id: i.tenantId,
+              client_action_id: i.clientActionId,
+              created_by: i.createdBy,
+            },
+          }),
+        );
+        if (row) return map(row);
       }
+      const constraint = uniqueConstraintName(e);
+      if (constraint !== "process_notification_dispatches_open_recipient_key") throw e;
       throw new NotificationDispatchError(
         409,
         "NOTIFICATION_CONFLICT",
@@ -220,4 +230,10 @@ function isUnique(e: unknown) {
     "code" in e &&
     (e as { code?: unknown }).code === "P2002"
   );
+}
+function uniqueConstraintName(error: unknown): string | undefined {
+  if (!isUnique(error)) return undefined;
+  const meta = (error as { meta?: { driverAdapterError?: { cause?: { originalMessage?: unknown } } } }).meta;
+  const message = meta?.driverAdapterError?.cause?.originalMessage;
+  return typeof message === "string" ? /unique constraint "([^"]+)"/.exec(message)?.[1] : undefined;
 }

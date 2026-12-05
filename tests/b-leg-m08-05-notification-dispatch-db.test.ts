@@ -22,6 +22,7 @@ import { fileURLToPath } from "node:url";
 import express from "express";
 
 import { createPrismaClient } from "../src/database/pg-connection.js";
+import { withTenantRls } from "../src/database/rls.js";
 import { RlsPrismaNotificationDispatchRepository } from "../src/modules/impound/impound.notification-dispatch-prisma.repository.js";
 import { NotificationDispatchService } from "../src/modules/impound/impound.notification-dispatch.service.js";
 import { RlsPrismaNotificationRepository } from "../src/modules/impound/impound.notifications-prisma.repository.js";
@@ -312,6 +313,64 @@ if (!connectionString) {
     ]);
   });
 
+  test("T-D16b índice de sequência relança P2002 e open_recipient vira 409, com fidelidade ao erro real", async () => {
+    const o = await seed("td16b");
+    const n = await notification(o, "ISSUED");
+    const first = {
+      tenant_id: o.tenant, process_id: o.process, notification_id: n, sequence: 1,
+      channel: "POSTAL" as const, sent_at: new Date(Date.now() - 60_000), recipient_label: "Destinatário sintético",
+    };
+    await withTenantRls(appRole().client, o.tenant, (tx) => tx.processNotificationDispatch.create({ data: first }));
+    const shape = (error: any) => ({
+      code: error?.code,
+      message: error?.meta?.driverAdapterError?.cause?.originalMessage,
+    });
+    let real: ReturnType<typeof shape> | undefined;
+    try {
+      await withTenantRls(appRole().client, o.tenant, (tx) => tx.processNotificationDispatch.create({ data: { ...first, recipient_label: "Outro destinatário sintético" } }));
+    } catch (error) { real = shape(error); }
+    assert.deepEqual(real, { code: "P2002", message: 'duplicate key value violates unique constraint "process_notification_dispatches_sequence_key"' });
+    const trigger = "d738_td16b_unique_trigger";
+    const fn = "d738_td16b_unique_fn";
+    const install = async (constraint: string) => {
+      assert.ok(["process_notification_dispatches_sequence_key", "process_notification_dispatches_open_recipient_key"].includes(constraint));
+      const columns = constraint.endsWith("open_recipient_key") ? "tenant_id, notification_id, recipient_party_id" : "tenant_id, notification_id, sequence";
+      await db.$executeRawUnsafe(`CREATE OR REPLACE FUNCTION ${fn}() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN
+        IF NEW.process_id = '${o.process}'::uuid THEN
+          RAISE EXCEPTION USING ERRCODE = 'unique_violation',
+            MESSAGE = 'duplicate key value violates unique constraint "${constraint}"',
+            CONSTRAINT = '${constraint}', TABLE = 'process_notification_dispatches', SCHEMA = 'public',
+            DETAIL = 'Key (${columns})=(${o.tenant}, ${n}, 1) already exists.';
+        END IF;
+        RETURN NEW;
+      END $$`);
+    };
+    try {
+      await install("process_notification_dispatches_sequence_key");
+      await db.$executeRawUnsafe(`CREATE TRIGGER ${trigger} BEFORE INSERT ON process_notification_dispatches FOR EACH ROW EXECUTE FUNCTION ${fn}()`);
+      let injected: ReturnType<typeof shape> | undefined;
+      try {
+        await withTenantRls(appRole().client, o.tenant, (tx) => tx.processNotificationDispatch.create({ data: { ...first, sequence: 2 } }));
+      } catch (error) { injected = shape(error); }
+      assert.deepEqual(injected, real, "erro injetado e real chegam no mesmo campo do Prisma");
+      const path = `/impound-processes/${o.process}/notifications/${n}/dispatches`;
+      const body = { channel: "POSTAL", recipient_label: "Destinatário sintético" };
+      const sequence = await call("POST", path, o.headers, body);
+      assert.notEqual(sequence.status, 409, JSON.stringify(sequence.json));
+      assert.notEqual(sequence.reason, "dispatch_open");
+      assert.ok(sequence.status >= 400, `esperado erro que não é 409 dispatch_open, veio ${sequence.status}`);
+      const [beforeControl] = await q<{ n: number }>(`SELECT count(*)::int AS n FROM process_notification_dispatches WHERE notification_id=$1::uuid`, n);
+      assert.equal(beforeControl.n, 1);
+      await install("process_notification_dispatches_open_recipient_key");
+      const recipient = await call("POST", path, o.headers, body);
+      assert.equal(recipient.status, 409, JSON.stringify(recipient.json));
+      assert.equal(recipient.reason, "dispatch_open");
+    } finally {
+      await db.$executeRawUnsafe(`DROP TRIGGER IF EXISTS ${trigger} ON process_notification_dispatches`);
+      await db.$executeRawUnsafe(`DROP FUNCTION IF EXISTS ${fn}()`);
+    }
+  });
+
   test("S3 segundo envio em aberto com client_action_id novo → 409 dispatch_open; o mesmo client_action_id devolve o envio existente", async () => {
     const o = await seed("s3");
     const n = await notification(o, "ISSUED");
@@ -334,9 +393,56 @@ if (!connectionString) {
       (error: any) => error.statusCode === 409 && error.reason === "dispatch_open",
     );
     const replay = await repo.create(input(action));
-    assert.equal(replay.id, first.id);
+    assert.equal(replay.id, first.id, "colisão dupla (mesmo client_action_id + mesmo destinatário em aberto) é replay, não 409");
     const [count] = await q(`SELECT count(*)::int AS n FROM process_notification_dispatches WHERE notification_id=$1::uuid`, n);
     assert.equal(count.n, 1);
+  });
+
+  test("T-D18 colisão dupla (mesmo client_action_id e mesmo destinatário em aberto) devolve o envio existente, sem depender de qual índice o Postgres reporta", async () => {
+    const o = await seed("td18");
+    const n = await notification(o, "ISSUED");
+    const repo = new RlsPrismaNotificationDispatchRepository(appRole().client);
+    const input = (clientActionId: string) => ({
+      tenantId: o.tenant,
+      processId: o.process,
+      notificationId: n,
+      channel: "POSTAL" as const,
+      recipientPartyId: o.party,
+      recipientRole: "OWNER",
+      sentAt: new Date(Date.UTC(2026, 10, 1, 15)),
+      clientActionId,
+      createdBy: o.user,
+    });
+    const action = randomUUID();
+    const first = await repo.create(input(action));
+    const replay = await repo.create(input(action));
+    assert.equal(replay.id, first.id, "colisão dupla é replay, não 409");
+    const [count] = await q(`SELECT count(*)::int AS n FROM process_notification_dispatches WHERE notification_id=$1::uuid`, n);
+    assert.equal(count.n, 1);
+  });
+
+  test("E4.19-F1 client_action_id sem createdBy numa colisão de client_action_key relança, não devolve a linha existente", async () => {
+    const o = await seed("e419f1");
+    const n = await notification(o, "ISSUED");
+    const repo = new RlsPrismaNotificationDispatchRepository(appRole().client);
+    const action = randomUUID();
+    const first = await repo.create({
+      tenantId: o.tenant, processId: o.process, notificationId: n,
+      channel: "POSTAL", recipientPartyId: o.party, recipientRole: "OWNER",
+      sentAt: new Date(Date.UTC(2026, 10, 1, 15)), clientActionId: action, createdBy: o.user,
+    });
+    await assert.rejects(
+      () => repo.create({
+        tenantId: o.tenant, processId: o.process, notificationId: n,
+        channel: "POSTAL", recipientPartyId: o.party2, recipientRole: "OWNER",
+        sentAt: new Date(Date.UTC(2026, 10, 2, 15)), clientActionId: action,
+      }),
+      (error: any) => error?.code === "P2002",
+      "sem createdBy não há replay: a colisão de client_action_key relança, não devolve a linha de outro ator",
+    );
+    const [count] = await q(`SELECT count(*)::int AS n FROM process_notification_dispatches WHERE notification_id=$1::uuid`, n);
+    assert.equal(count.n, 1);
+    assert.ok(first.id);
   });
 
   test("T-R7 pela rota (Postgres): emissão recusada → DUE, issued_at nulo, cabeça igual, 0 evento, 0 linha na fila, 0 envio; a nova tentativa correta → 200 e 1 envio", async () => {
