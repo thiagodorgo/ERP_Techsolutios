@@ -113,6 +113,7 @@ test("T-M2 drill por prefixo preserva 12 códigos e aceita 10 novos por INSERT r
 });
 
 test("T-M3 pg_get_constraintdef coincide com o texto inteiro da lista de 22 códigos", async () => {
+  assert.deepEqual([...LEGACY_IMPORT_ISSUE_CODES], [...oldCodes, ...newCodes]);
   const actual = await definition();
   const expected = await db.$transaction(async (tx) => {
     await tx.$executeRawUnsafe(`CREATE TEMP TABLE d0808f1_expected (issue_code text CONSTRAINT legacy_import_issues_issue_code_check ${checkSql([...oldCodes, ...newCodes])}) ON COMMIT DROP`);

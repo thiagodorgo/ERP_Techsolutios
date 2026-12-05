@@ -4,10 +4,10 @@ atendimento_seguradora.at_fone;COL;F3v2/veiculos;trabalho → PartyContact;sim;a
 atendimento_seguradora.at_email_resp;COL;F3v2/veiculos;trabalho → PartyContact;sim;ativo;M08
 autoridades.au_fone;COL;F3v2/veiculos;trabalho → PartyContact;sim;ativo;M08
 autoridades.au_email;COL;F3v2/veiculos;trabalho → PartyContact;sim;ativo;M08
-conta_corrente.cc_tipo_pessoa;COL;F3v2/usuarios-cadastros;texto preservado → M05;sim;ativo;M08
-itens_planilha_setor_split.ips_tipo_pessoa;COL;F3v2/usuarios-cadastros;texto preservado → M05;sim;ativo;M08
+conta_corrente.cc_tipo_pessoa;COL;F3v2/dinheiro;texto preservado → M05;sim;ativo;M08
+itens_planilha_setor_split.ips_tipo_pessoa;COL;F3v2/dinheiro;texto preservado → M05;sim;ativo;M08
 motoristas.mt_descricao;COL;F3v2/veiculos;trabalho → Party;sim;ativo;M08
-patio_split.ps_tipo_pessoa;COL;F3v2/usuarios-cadastros;texto preservado → M05;sim;ativo;M08
+patio_split.ps_tipo_pessoa;COL;F3v2/dinheiro;texto preservado → M05;sim;ativo;M08
 patios.pa_cpfcnpj;COL;F3v2/usuarios-cadastros;trabalho → PartyDocument;sim;ativo;M08
 patios.pa_rgie;COL;F3v2/usuarios-cadastros;trabalho → PartyDocument;sim;ativo;M08
 patios.pa_razao;COL;F3v2/usuarios-cadastros;trabalho → Party;sim;ativo;M08
@@ -32,7 +32,7 @@ pessoas.pe_fornecedor;COL;F3v2/usuarios-cadastros;trabalho → PartyKind;sim;ati
 pessoas.pe_auto_socorro;COL;F3v2/usuarios-cadastros;trabalho → PartyKind;sim;ativo;M08
 pessoas.pe_patio;COL;F3v2/usuarios-cadastros;trabalho → PartyKind;sim;ativo;M08
 pessoas.pe_financeira;COL;F3v2/usuarios-cadastros;trabalho → PartyKind;sim;ativo;M08
-plataforma_pessoa.pp_tipo_pessoa;COL;F3v2/usuarios-cadastros;texto preservado → M05;sim;ativo;M08
+plataforma_pessoa.pp_tipo_pessoa;COL;F3v2/dinheiro;texto preservado → M05;sim;ativo;M08
 veiculos.ve_prop_nome;COL;F3v2/veiculos;trabalho → Party;sim;ativo;M08
 veiculos.ve_prop_cpfcnpj;COL;F3v2/veiculos;trabalho → PartyDocument;sim;ativo;M08
 veiculos.ve_prop_cnh;COL;F3v2/veiculos;trabalho → PartyDocument;sim;ativo;M08
