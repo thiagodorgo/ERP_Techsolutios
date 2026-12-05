@@ -12,7 +12,16 @@ test("CI: seleção-base permanece coberta e suíte nova -db entra sem editar YA
   const result = discoverPostgresSuites();
   assert.equal(result.basePreserved, true);
   assert.ok(result.byDestination.postgres.includes("tests/census-rls-db.test.ts"));
-  assert.deepEqual(result.byDestination["postgres-serial"], ["tests/bapporg2s_latencia-db.test.ts"]);
+  // Processo isolado: a HC1b (latência) e as suítes que seguram trava GLOBAL do caminho da criação de usuário
+  // (concessao, senha, senha-corrida) ou dependem de nenhuma trava alheia (trava-rotas). Em paralelo no mesmo
+  // banco, as barreiras das primeiras viravam 503 K14 nas vizinhas.
+  assert.deepEqual(result.byDestination["postgres-serial"], [
+    "tests/bapporg2s_concessao-db.test.ts",
+    "tests/bapporg2s_latencia-db.test.ts",
+    "tests/bapporg2s_senha-corrida-db.test.ts",
+    "tests/bapporg2s_senha-db.test.ts",
+    "tests/bapporg2s_trava-rotas-db.test.ts",
+  ]);
   const workflow = readFileSync(new URL("../.github/workflows/ci.yml", import.meta.url), "utf8");
   assert.doesNotMatch(workflow, /\bSUITES=/);
   assert.match(workflow, /timeout 3600 node scripts\/run-postgres-tests\.mjs --destination postgres/);
