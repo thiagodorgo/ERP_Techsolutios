@@ -406,6 +406,9 @@ export const LEGACY_FIXED_ACCESS_PROFILES = [
       "financial_titles:read",
       "financial_titles:create",
       "financial_titles:update",
+      // B-LEG-M04-02a — o perfil "Financeiro" do velho opera contas e títulos: exclui pela chave própria.
+      // O complemento "lançar títulos" (abaixo) NÃO recebe esta chave.
+      "financial_titles:delete",
       "financial_entries:read",
       "financial_entries:create",
       "financial_entries:update",

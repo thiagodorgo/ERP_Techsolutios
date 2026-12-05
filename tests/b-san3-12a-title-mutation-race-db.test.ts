@@ -329,7 +329,7 @@ async function seed(h: Harness, tag: string) {
     tenant_id: tenant.id, name: `Conta ${mark}`, kind: "cash", currency: "BRL", is_active: true,
   } }));
   const title = await h.withTenantRls(h.client, tenant.id, (tx) => tx.financialTitle.create({ data: titleData(tenant.id, `Parte ${mark}`, h.deriveCompetencia(new Date())) }));
-  const permissions = ["cheques:read", "cheques:create", "cheques:update", "financial_titles:read", "financial_titles:update"] as const;
+  const permissions = ["cheques:read", "cheques:create", "cheques:update", "financial_titles:read", "financial_titles:update", "financial_titles:delete"] as const;
   return {
     tenantId: tenant.id,
     accountId: account.id,

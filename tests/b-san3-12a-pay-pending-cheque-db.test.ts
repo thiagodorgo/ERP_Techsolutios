@@ -257,7 +257,7 @@ async function seed(h: Harness, tag: string) {
     tenant_id: tenant.id, direction: "receivable", party_type: "customer", party_name: `Parte ${mark}`, amount: 100, currency: "BRL",
     issue_date: new Date(), due_date: new Date(), paid_amount: 0, status: "open", competencia: h.deriveCompetencia(new Date()),
   } }));
-  const base = ["cheques:read", "cheques:create", "cheques:update", "financial_entries:create", "financial_entries:read", "financial_titles:update"] as const;
+  const base = ["cheques:read", "cheques:create", "cheques:update", "financial_entries:create", "financial_entries:read", "financial_titles:update", "financial_titles:delete"] as const;
   return {
     tenantId: tenant.id,
     accountId: account.id,

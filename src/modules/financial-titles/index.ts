@@ -1,3 +1,4 @@
+export * from "./financial-title.access.js";
 export * from "./financial-title.controller.js";
 export * from "./financial-title.dto.js";
 export * from "./financial-title-party-bridge.js";

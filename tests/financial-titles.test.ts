@@ -20,7 +20,7 @@ function actor(tenantId = randomUUID()): FinancialTitleActorContext {
     tenantId,
     userId: randomUUID(),
     roles: ["finance"],
-    permissions: ["financial_titles:read", "financial_titles:create", "financial_titles:update"],
+    permissions: ["financial_titles:read", "financial_titles:create", "financial_titles:update", "financial_titles:delete"],
   };
 }
 

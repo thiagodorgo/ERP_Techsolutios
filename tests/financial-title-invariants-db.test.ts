@@ -377,7 +377,7 @@ async function seedTenant(h: Harness, tag: string) {
       tenantId: tenant.id,
       userId: user.id,
       roles: [],
-      permissions: ["customers:read", "customers:create", "suppliers:read", "suppliers:create"],
+      permissions: ["customers:read", "customers:create", "suppliers:read", "suppliers:create", "financial_titles:update", "financial_titles:delete"],
     } };
 }
 
@@ -410,6 +410,9 @@ async function startApi(h: Harness, seed: Seed) {
   // cria o que faltar, sem nunca sobrescrever catalogo.
   const permission = await ensurePermission(h.client, FINANCIAL_TITLE_PERMISSIONS.update);
   await h.client.rolePermission.create({ data: { role_id: role.id, permission_id: permission.id } });
+  // B-LEG-M04-02a — excluir passou a exigir chave PRÓPRIA; o ator desta suíte também exclui (G7/DELETE).
+  const deletePermission = await ensurePermission(h.client, FINANCIAL_TITLE_PERMISSIONS.delete);
+  await h.client.rolePermission.create({ data: { role_id: role.id, permission_id: deletePermission.id } });
   await h.client.userRoleAssignment.create({ data: { tenant_id: seed.tenantId, user_id: seed.userId, role_id: role.id } });
   const service = new PrismaCoreSaasService(new PrismaCoreSaasStore(h.client, new repositories.TenantRepository(h.client), new repositories.UserRepository(h.client), new repositories.RoleRepository(h.client), new repositories.UserRoleRepository(h.client), new repositories.AuditLogRepository(h.client)));
   const server = createApp(service).listen(0);
