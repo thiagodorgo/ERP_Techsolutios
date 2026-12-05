@@ -86,7 +86,7 @@ if (connectionString) {
     } finally {
       try {
         if (tenantId) {
-          for (const table of ["legacy_user_reconciliations", "legacy_record_maps", "historical_records", "legacy_import_batches", "users"]) {
+          for (const table of ["user_permission_grants", "legacy_user_reconciliations", "legacy_record_maps", "historical_records", "legacy_import_batches", "users"]) {
             await admin.$executeRawUnsafe(`DELETE FROM ${table} WHERE tenant_id = $1::uuid`, tenantId);
           }
           await admin.tenant.delete({ where: { id: tenantId } });
