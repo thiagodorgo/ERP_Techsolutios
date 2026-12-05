@@ -1,0 +1,6 @@
+{
+  "schemaVersion": 1,
+  "suite": "tests/b-leg-m02-15a-inspections-db.test.ts",
+  "destination": "backend-postgres",
+  "reason": "Testes de projeção M02 exigem PostgreSQL para ChecklistRun + LegacyInspectionMap com RLS e transação."
+}

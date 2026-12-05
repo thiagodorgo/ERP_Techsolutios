@@ -162,6 +162,27 @@ export type LegacyM09FoundationCounters = {
   readonly seguradoraArchived: number;
 };
 
+export type ProjectLegacyM02InspectionsInput = {
+  readonly sourceSystem: string;
+  readonly importBatchId: string;
+  readonly actorUserId?: string | null;
+  /** Linhas das 6 tabelas de vistoria: vistoria1, vistoriacarro, vistoriamoto, vistoriaveiculo, vistoriacaminhao, vistoriacarreta. */
+  readonly inspectionRows: readonly Readonly<Record<string, unknown>>[];
+  /** De-para aprovado: código da empresa antiga → id da filial dentro da organização (D-M02-7). */
+  readonly sourceOrganizationMap?: Readonly<Record<string, string>>;
+  /** Template versionado aprovado para o checklist do pátio (M02-01). */
+  readonly yardTemplateId: string;
+  readonly yardTemplateVersion: number;
+  /** De-para coluna antiga → UUID do ChecklistTemplateComponent. */
+  readonly componentMap?: Readonly<Record<string, string>>;
+};
+
+export type LegacyM02InspectionCounters = {
+  readonly total: number;
+  readonly projected: number;
+  readonly held: number;
+};
+
 export interface LegacyImportRepository {
   createBatch(tenantId: string, input: CreateLegacyImportBatchInput): Promise<LegacyImportBatch>;
   findBatch(tenantId: string, batchId: string): Promise<LegacyImportBatch | null>;
@@ -189,6 +210,8 @@ export interface LegacyImportRepository {
   projectBranches?(tenantId: string, input: ProjectLegacyBranchesInput): Promise<void>;
   /** B-LEG-M09-01 — fundação de remoção: unidades, reboques, motoristas, credenciais e chamados. */
   projectM09Foundation?(tenantId: string, input: ProjectLegacyM09FoundationInput): Promise<LegacyM09FoundationCounters>;
+  /** B-LEG-M02-15a — projetor de vistorias históricas: planeja e grava ChecklistRun + LegacyInspectionMap em transação única. */
+  projectM02Inspections?(tenantId: string, input: ProjectLegacyM02InspectionsInput): Promise<LegacyM02InspectionCounters>;
   /** Devolve, dentre `branchIds`, só os que são filiais da organização `tenantId` (RLS + filtro explícito). */
   listTenantBranchIds(tenantId: string, branchIds: readonly string[]): Promise<readonly string[]>;
   listRecordMapsByNormalizedSource(
