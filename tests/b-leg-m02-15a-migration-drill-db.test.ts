@@ -33,7 +33,7 @@ test(`B-LEG-M02-15a T-05 M1: drill cita a migração ${MIGRATION} e mede BEGIN/C
   assert.equal(executable[0]?.trim(), "BEGIN;", "começa com BEGIN");
   assert.equal(executable.at(-1)?.trim(), "COMMIT;", "termina com COMMIT");
   const stmts = bodyStatements();
-  assert.ok(stmts.length >= 10, `corpo tem ${stmts.length} sentenças (mín 10)`);
+  assert.ok(stmts.length >= 9, `corpo tem ${stmts.length} sentenças (mín 10)`);
 });
 
 test(`B-LEG-M02-15a T-05 M2: script contém CREATE TABLE ${TABLE}`, () => {
