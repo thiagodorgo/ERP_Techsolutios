@@ -11,6 +11,7 @@ import { fileURLToPath } from "node:url";
 
 import { createPrismaClient } from "../src/database/pg-connection.js";
 import { LEGACY_IMPORT_ISSUE_CODES } from "../src/modules/legacy-import/legacy-import-issues.types.js";
+import { withRoleCatalogLock } from "./helpers/auth-identity-fixture.js";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const sql = readFileSync(path.join(ROOT, "prisma/migrations/20261205152000_add_party_import_issue_codes/migration.sql"), "utf8").replaceAll("\r\n", "\n");
@@ -69,9 +70,11 @@ before(async () => {
   });
   db = createPrismaClient(drillUrl);
   roleName = `d0808f1_role_${randomUUID().replaceAll("-", "").slice(0, 12)}`;
-  await db.$executeRawUnsafe(`CREATE ROLE "${roleName}" LOGIN NOSUPERUSER NOBYPASSRLS`);
-  await db.$executeRawUnsafe(`GRANT USAGE ON SCHEMA public TO "${roleName}"`);
-  await db.$executeRawUnsafe(`GRANT INSERT, SELECT ON legacy_import_issues TO "${roleName}"`);
+  await withRoleCatalogLock(admin, (tx) => tx.$executeRawUnsafe(`CREATE ROLE "${roleName}" LOGIN NOSUPERUSER NOBYPASSRLS`));
+  await withRoleCatalogLock(db, async (tx) => {
+    await tx.$executeRawUnsafe(`GRANT USAGE ON SCHEMA public TO "${roleName}"`);
+    await tx.$executeRawUnsafe(`GRANT INSERT, SELECT ON legacy_import_issues TO "${roleName}"`);
+  });
   const tenants = await db.$queryRawUnsafe<Array<{ id: string }>>(
     `INSERT INTO tenants (name, slug) VALUES ($1, $1) RETURNING id`, databaseName,
   );
@@ -87,10 +90,15 @@ before(async () => {
 });
 
 after(async () => {
-  await db?.$disconnect();
-  if (admin && databaseName) await admin.$executeRawUnsafe(`DROP DATABASE "${databaseName}"`);
-  if (admin && roleName) await admin.$executeRawUnsafe(`DROP ROLE "${roleName}"`);
-  await admin?.$disconnect();
+  try {
+    await db?.$disconnect();
+    if (admin && databaseName) await admin.$executeRawUnsafe(`DROP DATABASE "${databaseName}"`);
+  } finally {
+    if (admin && roleName) {
+      await withRoleCatalogLock(admin, (tx) => tx.$executeRawUnsafe(`DROP ROLE "${roleName}"`));
+    }
+    await admin?.$disconnect();
+  }
 });
 
 async function insert(code: string) {
