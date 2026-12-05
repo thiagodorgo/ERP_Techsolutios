@@ -855,6 +855,10 @@
   "classe": "LEITURA",
   "n": 1
  },
+ "ROTA GET /api/v1/parties/duplicates": {
+  "classe": "LEITURA",
+  "n": 1
+ },
  "ROTA GET /api/v1/parties/legal-entities/branches/:targetId": {
   "classe": "LEITURA",
   "n": 1
@@ -864,6 +868,10 @@
   "n": 1
  },
  "ROTA GET /api/v1/parties/legal-entities/yards/:targetId": {
+  "classe": "LEITURA",
+  "n": 1
+ },
+ "ROTA GET /api/v1/parties/merges": {
   "classe": "LEITURA",
   "n": 1
  },
@@ -2183,11 +2191,23 @@
   "classe": "SEM-ALCANCE-CAMPO",
   "n": 1
  },
+ "ROTA POST /api/v1/parties/:partyId/unmerge": {
+  "classe": "SEM-ALCANCE-CAMPO",
+  "n": 1
+ },
  "ROTA POST /api/v1/parties/authorized-transporters": {
   "classe": "SEM-ALCANCE-CAMPO",
   "n": 1
  },
  "ROTA POST /api/v1/parties/bank-accounts/:accountId/confirm": {
+  "classe": "SEM-ALCANCE-CAMPO",
+  "n": 1
+ },
+ "ROTA POST /api/v1/parties/merges": {
+  "classe": "SEM-ALCANCE-CAMPO",
+  "n": 1
+ },
+ "ROTA POST /api/v1/parties/similar": {
   "classe": "SEM-ALCANCE-CAMPO",
   "n": 1
  },

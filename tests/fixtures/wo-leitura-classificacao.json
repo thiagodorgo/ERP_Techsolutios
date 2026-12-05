@@ -508,6 +508,9 @@
   "GET /api/v1/parties/bank-accounts/:accountId/events": {
     "classe": "NAO-ALCANCADA"
   },
+  "GET /api/v1/parties/duplicates": {
+    "classe": "NAO-ALCANCADA"
+  },
   "GET /api/v1/parties/legal-entities/branches/:targetId": {
     "classe": "NAO-ALCANCADA"
   },
@@ -515,6 +518,9 @@
     "classe": "NAO-ALCANCADA"
   },
   "GET /api/v1/parties/legal-entities/yards/:targetId": {
+    "classe": "NAO-ALCANCADA"
+  },
+  "GET /api/v1/parties/merges": {
     "classe": "NAO-ALCANCADA"
   },
   "GET /api/v1/parties/registry": {
