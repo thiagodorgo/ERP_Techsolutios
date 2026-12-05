@@ -1,8 +1,10 @@
 import assert from "node:assert/strict";
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import type { Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import test from "node:test";
+
+import { EncryptJWT } from "jose";
 
 process.env.CORE_SAAS_PERSISTENCE = "memory";
 process.env.LOG_LEVEL = "silent";
@@ -542,6 +544,22 @@ test("T-013 token ERP/owner não passa: JWE owner (audience errada), secret erra
     // Sessão OWNER (audience erp-owner-portal) — mesmo shape JWE, audience/secret diferentes → 401 (MU-17).
     const ownerToken = await signOwnerSession({ processId: randomUUID() }, { secret: OWNER_SECRET });
     assert.equal((await get(ctx, "/impound-queue", ownerToken)).status, 401);
+    // JWE owner com o MESMO secret da authority (payload owner): recusada por audience + claim shape.
+    const ownerMesmoSecret = await signOwnerSession({ processId: randomUUID() }, { secret: SESSION_SECRET });
+    assert.equal((await get(ctx, "/impound-queue", ownerMesmoSecret)).status, 401);
+
+    // FORJA HÍBRIDA: audience do portal do OWNER + claim credential_id da authority + secret da authority.
+    // Aqui a AUDIENCE é a ÚNICA fronteira que resta — é este caso que mata MU-17 (verifyAuthoritySession
+    // aceitar erp-owner-portal) por NOME: sem a checagem de audience, o token vira sessão válida (200).
+    const hybridKey = createHash("sha256").update(SESSION_SECRET, "utf8").digest();
+    const ownerAudienceComCredencial = await new EncryptJWT({ credential_id: cred.id })
+      .setProtectedHeader({ alg: "dir", enc: "A256GCM" })
+      .setIssuedAt()
+      .setExpirationTime("+5m")
+      .setIssuer("erp-portal")
+      .setAudience("erp-owner-portal")
+      .encrypt(hybridKey);
+    assert.equal((await get(ctx, "/impound-queue", ownerAudienceComCredencial)).status, 401);
 
     // JWE authority assinado com o SECRET DO OWNER (fronteira dupla: audience + secret próprio) → 401.
     const secretErrado = await signAuthoritySession({ credentialId: cred.id }, { secret: OWNER_SECRET });
