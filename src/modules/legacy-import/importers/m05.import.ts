@@ -4,6 +4,7 @@ import type { LegacyImportIssueDraft, LegacyImportIssueCode } from "../legacy-im
 import { legacyIssueKeyRef } from "../legacy-import-issues.service.js";
 import { transformLegacyRow, type LegacySourceRow } from "../legacy-row.transformer.js";
 import type { LegacyColumnInventoryRow } from "../legacy-column-plan.js";
+import type { LegacyReconciliationSnapshot } from "../reconciliation.types.js";
 import { compileLegacyM05ColumnPlan, LEGACY_M05_KEY_COLUMNS, LEGACY_M05_TABLES, legacyM05Percent, type LegacyM05Table } from "./m05.js";
 
 export type M05ArchiveInput = {
@@ -23,12 +24,19 @@ export type M05ArchiveTarget = {
   hasMap(sourceTable: string, sourceKey: string): Promise<boolean>;
 };
 
-export type M05ArchiveCounters = { readonly archived: number; readonly held: number };
+export type M05ArchiveCounters = {
+  readonly archived: number;
+  readonly held: number;
+  readonly tables: LegacyReconciliationSnapshot["tables"];
+};
 
 export async function archiveLegacyM05(input: M05ArchiveInput, target: M05ArchiveTarget): Promise<M05ArchiveCounters> {
   const columns = compileLegacyM05ColumnPlan(input.inventory);
   const paidYards = new Set(input.paidYardSourceKeys ?? []);
   const splitSums = new Map<string, bigint>();
+  const tables: LegacyReconciliationSnapshot["tables"] = [
+    ...LEGACY_M05_TABLES, "perc_rateio_contas", "rateio_contas",
+  ].map((sourceTable) => ({ sourceTable, sourceKeys: [], preservedKeys: [], heldKeys: [], structureOnlyKeys: [] }));
   let archived = 0;
   let held = 0;
   for (const table of LEGACY_M05_TABLES) {
@@ -93,6 +101,9 @@ export async function archiveLegacyM05(input: M05ArchiveInput, target: M05Archiv
       await target.archive(record);
       archived += 1;
       for (const issue of issues) { await target.hold(issue); held += 1; }
+      const tableCounts = tables.find((item) => item.sourceTable === table)!;
+      tableCounts.sourceKeys.push(sourceKeyRef);
+      (issues.length > 0 ? tableCounts.heldKeys : tableCounts.preservedKeys).push(sourceKeyRef);
     }
   }
   for (const [group, sum] of splitSums) {
@@ -101,7 +112,7 @@ export async function archiveLegacyM05(input: M05ArchiveInput, target: M05Archiv
     await target.hold(draft(table, legacyIssueKeyRef(input.sourceSystem, table, yardKey), "M05_E03", "review", "Soma histórica do split diverge de 100%."));
     held += 1;
   }
-  return { archived, held };
+  return { archived, held, tables };
 }
 
 function companyColumn(table: LegacyM05Table): string {

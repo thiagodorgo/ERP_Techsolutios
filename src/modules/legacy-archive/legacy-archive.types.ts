@@ -9,6 +9,23 @@ export type LegacyArchiveJsonValue =
   | { readonly [key: string]: LegacyArchiveJsonValue };
 
 export const LEGACY_ARCHIVE_PAYLOAD_SCHEMAS = {
+  // B-LEG-M05-05 F1 — fontes documentadas sem linhas no acervo do sistema antigo.
+  "perc_rateio_contas": {
+    version: "perc_rateio_contas@1",
+    payloadFields: [],
+    attachmentFields: [],
+    redactedFields: [],
+    structureFields: [],
+    structureOnly: true,
+  },
+  "rateio_contas": {
+    version: "rateio_contas@1",
+    payloadFields: [],
+    attachmentFields: [],
+    redactedFields: [],
+    structureFields: [],
+    structureOnly: true,
+  },
   // B-LEG-M08-08 F1 — registro completo das 14 tabelas de pessoas do sistema antigo.
   "itens_planilha_setor_split": {
     version: "itens_planilha_setor_split@1",

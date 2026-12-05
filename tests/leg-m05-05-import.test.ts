@@ -12,10 +12,56 @@ import type { LegacyHistoricalRecordInput } from "../src/modules/legacy-import/l
 import type { LegacyImportIssueDraft } from "../src/modules/legacy-import/legacy-import-issues.types.js";
 import { FINANCIAL_LEGACY_SOURCES, parseLegacyArchiveFilters } from "../src/modules/legacy-archive/legacy-archive.validators.js";
 import { LEGACY_FINANCIAL_SOURCES, LEGACY_SCREEN_SOURCES } from "../frontend/src/modules/legacy-archive/legacy-archive.types.js";
+import { legacyHoldIssueLabel } from "../frontend/src/modules/legacy-archive/legacy-archive.labels.js";
+import { reconcileLegacySnapshot } from "../src/modules/legacy-import/reconciliation.engine.js";
 
 const SOURCES = ["patios", "patio_split", "itens_planilha_setor_split", "pessoas"] as const;
 const COUNTS = { patios: 40, patio_split: 9, itens_planilha_setor_split: 9, pessoas: 40 } as const;
 const KEY_COLUMNS = { patios: "pa_id", patio_split: "ps_id", itens_planilha_setor_split: "ips_id", pessoas: "pe_id" } as const;
+
+test("B-LEG-M05-05 T-16: duas fontes ausentes constam só como estrutura com zero linhas", async () => {
+  for (const source of ["perc_rateio_contas", "rateio_contas"] as const) {
+    const schema = LEGACY_ARCHIVE_PAYLOAD_SCHEMAS[source];
+    assert.equal(schema.version, `${source}@1`);
+    assert.equal(schema.structureOnly, true);
+    assert.deepEqual([schema.payloadFields, schema.attachmentFields, schema.redactedFields, schema.structureFields], [[], [], [], []]);
+  }
+  const target: M05ArchiveTarget = {
+    archive: async () => { throw new Error("linha inexistente não pode ser arquivada"); },
+    hold: async () => { throw new Error("linha inexistente não gera issue"); },
+    hasMap: async () => { throw new Error("linha inexistente não cria mapa"); },
+  };
+  const result = await archiveLegacyM05({
+    sourceSystem: "patio_legacy", importBatchId: "00000000-0000-4000-8000-000000000001",
+    inventory: m05Inventory(), rows: {},
+  }, target);
+  assert.deepEqual({ archived: result.archived, held: result.held }, { archived: 0, held: 0 });
+  const report = reconcileLegacySnapshot({
+    batchId: "00000000-0000-4000-8000-000000000001",
+    tables: result.tables, money: [], fiscal: [], media: [], parity: [],
+  });
+  for (const source of ["perc_rateio_contas", "rateio_contas"]) {
+    assert.deepEqual(report.counts.tables.find((table) => table.sourceTable === source), {
+      sourceTable: source, sourceCount: 0, preservedCount: 0, heldCount: 0,
+      structureOnlyCount: 0, missingCount: 0, unexpectedCount: 0, closed: true,
+    });
+  }
+});
+
+test("B-LEG-M05-05 T-18: seis códigos de espera têm rótulos financeiros exatos", () => {
+  const expected = {
+    M05_E01: "Repasse sem percentual definido",
+    M05_E02: "Recebedor de teste",
+    M05_E03: "Soma do repasse diferente de 100%",
+    M05_E04: "Correspondência não encontrada",
+    M05_E05: "Percentual de pessoa só no histórico",
+    M05_E06: "Percentual ou conta de repasse inválidos",
+  } as const;
+  for (const [code, label] of Object.entries(expected)) {
+    assert.equal(legacyHoldIssueLabel(code), label, code);
+    assert.notEqual(legacyHoldIssueLabel(code), "Outra ocorrência");
+  }
+});
 
 test("B-LEG-M05-05 T-13: 98 colunas M05 têm classificação exata sem duplicata", () => {
   const inventory = readFileSync("docs/migracao-legado/esquema-esperado.csv", "utf8")

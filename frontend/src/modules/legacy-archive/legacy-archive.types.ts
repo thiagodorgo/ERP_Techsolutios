@@ -21,7 +21,7 @@ export const LEGACY_SCREEN_SOURCES: Readonly<Record<LegacyArchiveScreen, readonl
     "patios", "patio_split", "itens_planilha_setor_split",
     "documentos_fiscais", "tabela_servicos", "unid_fed",
   ],
-  people: ["perfil", "pessoas"],
+  people: ["perfil", "usuarios", "pessoas"],
   access_log: ["log", "log_navegacao"],
   media: ["fotos"],
 };
