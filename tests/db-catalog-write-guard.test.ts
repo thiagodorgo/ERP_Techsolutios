@@ -157,6 +157,14 @@ const FROZEN_ALLOWLIST: ReadonlyMap<string, { readonly count: number; readonly r
       },
     ],
     [
+      "leg-m08-08-issue-codes-migration-drill-db.test.ts",
+      {
+        count: 4,
+        reason:
+          "B-LEG-M08-08 F1 (Errata F1-2): drill da migração dos códigos de espera em base PRÓPRIA E DESCARTÁVEL (CREATE DATABASE … TEMPLATE por execução). Composição das 4: CREATE ROLE 1 e DROP ROLE 1, os únicos de cluster, dentro de withRoleCatalogLock tomado na base compartilhada (a trava consultiva é por base) · GRANT 2 (USAGE do esquema public e INSERT, SELECT da tabela do drill), ACL da base própria e descartável, dentro de withRoleCatalogLock tomado no cliente do drill · limpeza em finally dentro da trava",
+      },
+    ],
+    [
       "inventory-migration-drill-db.test.ts",
       {
         count: 4,
