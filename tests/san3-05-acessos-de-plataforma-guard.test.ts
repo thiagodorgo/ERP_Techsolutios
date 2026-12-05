@@ -118,10 +118,26 @@ const SUMIDAS: ReadonlyMap<string, string> = new Map([
     k("L2", "src/modules/auth/auth-runtime.ts", "new LocalAuthCredentialRepository(tx)", "PARAMETRO(tx)", "×1"),
     "B-APP-ORG-2S, Emenda 1.8.3.17 §2.2 (C2-04): a contagem desta chave do origin/main passa de ×1 a ×2 (a de ×2 está em NOVAS, com o motivo); a ocorrência do `buildService` não mudou.",
   ],
+  [
+    k("L2", "src/modules/auth/services/auth-session.service.ts", "new AuthSessionRepository(tx)", "PARAMETRO(tx de callback de runWithTenantContext)", "×3"),
+    "B-LEG-M11-05F (E4-4): a contagem desta chave passa de ×3 a ×4 com o markSecondFactor do 2º fator (a de ×4 está em NOVAS, com o motivo); as três ocorrências anteriores não mudaram.",
+  ],
 ]);
 
 // O que este bloco ACRESCENTOU ao inventário, com o motivo (nenhuma é acesso a tabela FORCE sem contexto).
 const NOVAS: ReadonlyMap<string, string> = new Map([
+  [
+    k("L1", "src/modules/auth/auth-runtime.ts", "-.createAuthSessionService", "tx.mfaEnrollment", "mfaEnrollment.findUnique", "mfa_enrollments", "PARAMETRO(tx)", "×1"),
+    "B-LEG-M11-05F (E4-4): a porta do 2º fator da RENOVAÇÃO lê o status do cadastro no `tx` do callback de withTenantRls aberto em createAuthSessionService; o GUC da organização é setado antes e a consulta repete tenant_id + user_id na chave única.",
+  ],
+  [
+    k("L1", "src/modules/auth/auth-runtime.ts", "-.createAuthSessionService", "tx.userPermissionGrant", "userPermissionGrant.findMany", "user_permission_grants", "PARAMETRO(tx)", "×1"),
+    "B-LEG-M11-05F (E4-4): as concessões individuais que obrigam ao 2º fator são lidas no MESMO `tx` tenant-scoped da porta, filtrando tenant_id, user_id, efeito, revogação e vigência — sem client raiz.",
+  ],
+  [
+    k("L2", "src/modules/auth/services/auth-session.service.ts", "new AuthSessionRepository(tx)", "PARAMETRO(tx de callback de runWithTenantContext)", "×4"),
+    "B-LEG-M11-05F (E4-4): markSecondFactor grava a marca do 2º fator no `tx` do MESMO runWithTenantContext dos outros três sítios (createSession/refreshSession/revoke), e o repositório filtra session_id + tenant_id; a chave de ×3 está em SUMIDAS.",
+  ],
   [
     k("L2", "src/modules/support/faq/faq-prisma.repository.ts", "new PrismaFaqRepository(this.prismaClient)", "INJETADO-TRANSITIVO:SUSPEITO-ACIMA(src/modules/support/faq/faq-prisma.repository.ts:new RlsPrismaFaqRepository(prisma) CRU)", "×1"),
     "B-LEG-M12-10: somente a criação de FAQ GLOBAL (tenant_id NULL) usa o client raiz; a política FORCE de faq_items admite explicitamente tenant_id IS NULL no WITH CHECK, e o serviço recusa is_global sem papel de plataforma antes de chegar ao repositório. Criações da organização continuam sob withTenantRls.",

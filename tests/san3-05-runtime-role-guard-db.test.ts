@@ -551,7 +551,7 @@ async function waitForCloseCode(child: ReturnType<typeof spawn>, timeoutMs: numb
 
 const PROD_BASE = {
   NODE_ENV: "production",
-  JWT_SECRET: "s305-jwt-production-value",
+  JWT_SECRET: "s305-jwt-production-value-with-32-plus-chars",
   JWT_REFRESH_SECRET: "s305-refresh-production-value",
   CORS_ORIGIN: "https://app.exemplo.com",
   PORTAL_SESSION_SECRET: "s305-portal-session-production-value",

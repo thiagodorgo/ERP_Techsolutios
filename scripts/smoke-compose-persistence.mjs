@@ -47,7 +47,7 @@
 // local-prod que o dono possa ter de pé, e o volume criado aqui morre no `down -v` daqui.
 
 import { spawnSync } from "node:child_process";
-import { randomBytes, randomUUID } from "node:crypto";
+import { createHmac, randomBytes, randomUUID } from "node:crypto";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -76,6 +76,8 @@ const ORG_NAME = `Validacao Local-Prod O6R ${randomUUID()}`;
 const ADMIN_EMAIL = `smoke-${randomUUID()}@local-prod-validation.invalid`;
 const ADMIN_PASSWORD = randomBytes(18).toString("base64url");
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+let platformTotpSecret = null;
 
 // §2.8 — o que NUNCA pode aparecer no corpo de um endpoint público de saúde.
 const FORBIDDEN_IN_HEALTH_BODY = [
@@ -134,7 +136,34 @@ function numberEnv(name, fallback) {
 function redact(text) {
   return String(text ?? "")
     .replace(/\b[a-z][a-z0-9+.-]*:\/\/[^\s"'`]+/gi, "<uri-redigida>")
-    .replace(/local-prod-validation-[a-z0-9-]*not-a-secret/gi, "<placeholder-redigido>");
+    .replace(/local-prod-validation-[a-z0-9-]*not-a-secret/gi, "<placeholder-redigido>")
+    .replace(
+      /("(?:challenge_token|challengeToken|secret|otpauth_uri|otpauthUri|access_token|accessToken|refresh_token|refreshToken)"\s*:\s*")[^"]*(")/gi,
+      "$1<redigido>$2",
+    )
+    .replace(/("recovery_codes"\s*:\s*)\[[^\]]*\]/gi, '$1["<redigido>"]')
+    .replace(/("code"\s*:\s*")\d{6}(")/gi, "$1<redigido>$2")
+    .replace(/\b[A-F0-9]{5}-[A-F0-9]{5}-[A-F0-9]{5}-[A-F0-9]{5}\b/g, "<recovery-redigido>")
+    .replace(/\b[A-Z2-7]{32}\b/g, "<base32-redigido>");
+}
+
+function assertRedactMasksSecrets() {
+  const syntheticSecret = "JBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXP";
+  const syntheticRecovery = "A1B2C-3D4E5-F6A7B-8C9D0";
+  const cases = [
+    ["challenge_token", '{"error":{"code":"MFA_REQUIRED","challenge_token":"desafio-sintetico-abc123"}}', "desafio-sintetico-abc123"],
+    ["chave base32 (secret)", `{"data":{"secret":"${syntheticSecret}"}}`, syntheticSecret],
+    ["otpauth_uri", `{"data":{"otpauth_uri":"otpauth://totp/ERP:sintetico?secret=${syntheticSecret}"}}`, syntheticSecret],
+    ["recovery_codes", `{"data":{"recovery_codes":["${syntheticRecovery}"]}}`, syntheticRecovery],
+    ["código TOTP", '{"challenge_token":"desafio-sintetico-abc123","code":"043035"}', "043035"],
+    ["chave base32 solta", syntheticSecret, syntheticSecret],
+    ["código de recuperação solto", syntheticRecovery, syntheticRecovery],
+  ];
+  for (const [label, sample, needle] of cases) {
+    if (redact(sample).includes(needle)) {
+      throw new Error(`redact() não mascara ${label} — o roteiro não pode logar segredos do 2º fator`);
+    }
+  }
 }
 
 function composeEnv(extra = {}) {
@@ -210,25 +239,33 @@ function sleep(ms) {
  * referenciado torna esse estado inalcançável — enquanto houver requisição pendente, há trabalho.
  */
 async function fetchJson(pathname, options = {}) {
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), 10_000);
+  let lastNetworkError = null;
+  for (let attempt = 1; attempt <= 3; attempt += 1) {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 10_000);
 
-  try {
-    const response = await fetch(`${BASE}${pathname}`, {
-      ...options,
-      signal: controller.signal,
-    });
-    const text = await response.text();
-    let body = null;
     try {
-      body = JSON.parse(text);
-    } catch {
-      // corpo não-JSON: `body` fica null e o texto cru continua disponível para a asserção
+      const response = await fetch(`${BASE}${pathname}`, {
+        ...options,
+        signal: controller.signal,
+      });
+      const text = await response.text();
+      let body = null;
+      try {
+        body = JSON.parse(text);
+      } catch {
+        // corpo não-JSON: `body` fica null e o texto cru continua disponível para a asserção
+      }
+      return { status: response.status, body, text };
+    } catch (error) {
+      const cause = error?.cause?.code ?? error?.cause?.message ?? error?.name;
+      lastNetworkError = new Error(`${error.message} (${cause})`);
+      if (attempt < 3) await sleep(1_000);
+    } finally {
+      clearTimeout(timer);
     }
-    return { status: response.status, body, text };
-  } finally {
-    clearTimeout(timer);
   }
+  throw lastNetworkError;
 }
 
 /**
@@ -279,18 +316,118 @@ function psql(sql) {
  * (E2.1): é exatamente o que o portão exige. Nunca imprime e-mail, senha nem token.
  */
 async function loginPlatformAdmin(email, password, tenantId) {
-  const { status, body, text } = await fetchJson("/api/v1/auth/login", {
+  const { status, body } = await fetchJson("/api/v1/auth/login", {
     method: "POST",
     headers: { "content-type": "application/json" },
     body: JSON.stringify({ email, password, tenantId }),
   });
 
-  if (status !== 200) {
-    throw new Error(`login na API devolveu ${status}: ${redact(text).slice(0, 160)}`);
+  const expectedChallenge = platformTotpSecret ? "MFA_REQUIRED" : "MFA_ENROLLMENT_REQUIRED";
+  if (status !== 401 || body?.error?.code !== expectedChallenge) {
+    throw new Error(
+      `login na API devia responder 401 ${expectedChallenge}; veio ${describeApiFailure(status, body)}`,
+    );
   }
+  const challengeToken = body?.error?.challenge_token;
+  if (!challengeToken || typeof challengeToken !== "string") {
+    throw new Error(`desafio ${expectedChallenge} sem challenge_token`);
+  }
+  return expectedChallenge === "MFA_ENROLLMENT_REQUIRED"
+    ? enrollSecondFactor(challengeToken)
+    : verifySecondFactor(challengeToken);
+}
+
+function describeApiFailure(status, body) {
+  const code = typeof body?.error?.code === "string" ? body.error.code : "sem-codigo";
+  const reason = typeof body?.error?.reason === "string" ? body.error.reason : "sem-razao";
+  return `HTTP ${status} (${code}/${reason})`;
+}
+
+function decodeBase32(secret) {
+  const alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567";
+  const clean = String(secret).toUpperCase().replace(/=+$/, "");
+  let bits = 0;
+  let value = 0;
+  const bytes = [];
+  for (const character of clean) {
+    const index = alphabet.indexOf(character);
+    if (index < 0) throw new Error("chave TOTP fora do alfabeto base32");
+    value = (value << 5) | index;
+    bits += 5;
+    if (bits >= 8) {
+      bytes.push((value >>> (bits - 8)) & 0xff);
+      bits -= 8;
+    }
+  }
+  return Buffer.from(bytes);
+}
+
+function generateTotpCode(secret, atMs = Date.now()) {
+  const counter = Buffer.alloc(8);
+  counter.writeBigUInt64BE(BigInt(Math.floor(atMs / 1000 / 30)));
+  const digest = createHmac("sha1", decodeBase32(secret)).update(counter).digest();
+  const offset = digest[digest.length - 1] & 0x0f;
+  const binary =
+    ((digest[offset] & 0x7f) << 24) |
+    ((digest[offset + 1] & 0xff) << 16) |
+    ((digest[offset + 2] & 0xff) << 8) |
+    (digest[offset + 3] & 0xff);
+  return String(binary % 1_000_000).padStart(6, "0");
+}
+
+function extractSessionToken(body, label) {
   const token = body?.data?.access_token;
-  if (!token) throw new Error("login na API não devolveu access_token");
+  if (!token || typeof token !== "string") {
+    throw new Error(`${label} não devolveu access_token`);
+  }
+  const segments = token.split(".");
+  let payload = null;
+  try {
+    payload = JSON.parse(Buffer.from(segments[1] ?? "", "base64url").toString("utf8"));
+  } catch {
+    payload = null;
+  }
+  if (!payload?.sid) {
+    throw new Error(`${label}: access_token sem claim sid (sessão viva)`);
+  }
   return token;
+}
+
+async function enrollSecondFactor(challengeToken) {
+  const enroll = await fetchJson("/api/v1/auth/mfa/challenge/enroll", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ challenge_token: challengeToken }),
+  });
+  if (enroll.status !== 201) {
+    throw new Error(`enroll do 2º fator falhou: ${describeApiFailure(enroll.status, enroll.body)}`);
+  }
+  const secret = enroll.body?.data?.secret;
+  if (typeof secret !== "string" || !/^[A-Z2-7]{16,}$/i.test(secret.replace(/=+$/, ""))) {
+    throw new Error("enroll do 2º fator não devolveu chave base32 na forma esperada");
+  }
+  const confirm = await fetchJson("/api/v1/auth/mfa/challenge/confirm", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ challenge_token: challengeToken, code: generateTotpCode(secret) }),
+  });
+  if (confirm.status !== 200) {
+    throw new Error(`confirm do 2º fator falhou: ${describeApiFailure(confirm.status, confirm.body)}`);
+  }
+  platformTotpSecret = secret;
+  return extractSessionToken(confirm.body, "confirm do 2º fator");
+}
+
+async function verifySecondFactor(challengeToken) {
+  const verify = await fetchJson("/api/v1/auth/mfa/verify", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ challenge_token: challengeToken, code: generateTotpCode(platformTotpSecret) }),
+  });
+  if (verify.status !== 200) {
+    throw new Error(`verify do 2º fator falhou: ${describeApiFailure(verify.status, verify.body)}`);
+  }
+  return extractSessionToken(verify.body, "verify do 2º fator");
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -379,6 +516,7 @@ try {
         throw new Error("o serviço alvo não declara NODE_ENV=production — não é o compose de produção");
       }
 
+      assertRedactMasksSecrets();
     },
   );
 
@@ -543,6 +681,17 @@ try {
       throw new Error("a organização lida depois do restart tem outro id");
     }
   });
+
+  await step(
+    "2º login REAL pós-restart: MFA_REQUIRED → /mfa/verify devolve sessão viva (2º fator persistiu)",
+    async () => {
+      const secondToken = await loginPlatformAdmin(ADMIN_EMAIL, ADMIN_PASSWORD, platformTenantId);
+      const detail = await readOrganization(organizationId, secondToken);
+      if (detail.id !== organizationId || detail.name !== ORG_NAME) {
+        throw new Error("o token do 2º login não lê a mesma organização");
+      }
+    },
+  );
 
   console.log("[smoke-compose] VERDE — worker de pé no boot e no restart; organização gravada sobreviveu.");
   process.exitCode = 0;

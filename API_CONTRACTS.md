@@ -212,6 +212,11 @@ Fontes: `src/modules/auth/routes/auth.routes.ts`, `identity-links.routes.ts`, `m
 | POST | `/auth/password-recovery/complete` | Pública, posse do token | Corpo `{token,password}`. Consome o desafio atomicamente, troca a senha e revoga todas as sessões. Expiração, replay e corrida perdedora → `400 invalid_or_expired_token`. |
 | POST | `/auth/mfa/enroll` | Bearer válido | Cria enrollment TOTP pendente e devolve segredo/URI uma vez, com `Cache-Control: no-store`; segredo persistido cifrado com AES-256-GCM. |
 | POST | `/auth/mfa/confirm` | Bearer válido | Confirma TOTP e devolve dez códigos de recuperação uma vez. Banco conserva somente hashes. |
+| POST | `/auth/mfa/verify` | Passe efêmero do login | Corpo `{challengeToken,code}`. TOTP ou recuperação válidos consomem o passe e só então emitem a sessão marcada. Passe vence em 5 min e é de uso único. |
+| POST | `/auth/mfa/challenge/enroll` | Passe efêmero `enroll` | Inicia/substitui o cadastro exigido e devolve segredo/URI com `Cache-Control: no-store`; nenhuma sessão é emitida. |
+| POST | `/auth/mfa/challenge/confirm` | Passe efêmero `enroll` | Confirma o primeiro código, consome o passe e devolve a sessão e dez códigos de recuperação uma única vez. |
+
+`POST /auth/login` e `POST /auth/active-tenant` respondem `401 MFA_REQUIRED` para cadastro ativo ou `401 MFA_ENROLLMENT_REQUIRED` para pessoa obrigada sem cadastro, com `challenge_token` e `challenge_expires_in`; nunca incluem token de sessão nesse 401. O segundo fator é obrigatório para `platform_admin`/`super_admin`, `tenant_admin`, `manager`, `finance` e para concessões individuais `users.manage`, `charging:settle`, `charging:reverse_settlement`, `commissions:approve` ou `financial_period:close`. Cadastro ativo sempre exige confirmação. Cinco erros bloqueiam por 15 min (`423 ACCOUNT_LOCKED`, `reason=second_factor_locked`). O passe, código, segredo, URI e códigos de recuperação não entram em log ou auditoria.
 
 > **Sessão da senha provisória (B-USERS-ACESSO-SEG, P-SEG-2; conserto do #527, P-SESSAO-RESTRITA).** A senha
 > provisória (criação de usuário, `POST /users`, e reset por administrador) **dá login**, mas a sessão sai RESTRITA:

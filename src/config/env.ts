@@ -1,3 +1,5 @@
+import { createHash } from "node:crypto";
+
 import { config } from "dotenv";
 import { z } from "zod";
 
@@ -377,6 +379,9 @@ export const envSchema = z.object({
     "dev-only-refresh-change-me",
     "change-me-in-local-development",
     "change-me-refresh-in-local-development",
+    // B-LEG-M11-05F (E3-2a.2) — os defaults de dev com 32+ caracteres continuam recusados em produção.
+    "dev-only-change-me-0123456789abcdef",
+    "dev-only-change-me-in-local-development",
     // Ω5P PR-16 — defaults de dev do portal público (rejeitados em produção, como os do JWT).
     "dev-only-portal-session-change-me",
     "dev-only-portal-log-change-me",
@@ -446,6 +451,17 @@ export const envSchema = z.object({
       code: z.ZodIssueCode.custom,
       path: ["JWT_SECRET"],
       message: "JWT_SECRET must be set to a production secret.",
+    });
+  }
+
+  // B-LEG-M11-05F (E4-2/E4-5) — a raiz da cripto de conta exige 32+ caracteres em TODA derivação
+  // (`account-security.crypto.ts`). Em produção a subida recusa a raiz curta, sem ecoar o valor.
+  // Fora de produção o esticamento de `getAccountSecurityRootSecret` cobre dev e CI.
+  if (value.NODE_ENV === "production" && value.JWT_SECRET && value.JWT_SECRET.length < 32) {
+    context.addIssue({
+      code: z.ZodIssueCode.custom,
+      path: ["JWT_SECRET"],
+      message: "JWT_SECRET must contain at least 32 characters in production.",
     });
   }
 
@@ -892,7 +908,7 @@ export const env = {
   // B-O6R-05 — default de DEV do Redis (em produção o gate G5 exige a URL declarada e fora do loopback).
   // Mesma mecânica dos secrets: optional no schema, `??` aqui. O tipo exportado continua `string`.
   REDIS_URL: parsedEnv.REDIS_URL ?? "redis://localhost:6379",
-  JWT_SECRET: parsedEnv.JWT_SECRET ?? "dev-only-change-me",
+  JWT_SECRET: parsedEnv.JWT_SECRET ?? "dev-only-change-me-0123456789abcdef",
   JWT_REFRESH_SECRET: parsedEnv.JWT_REFRESH_SECRET ?? "dev-only-refresh-change-me",
   CHECKLIST_STORAGE_PROVIDER: parsedEnv.CHECKLIST_STORAGE_PROVIDER ?? parsedEnv.CHECKLIST_ATTACHMENT_STORAGE_DRIVER ?? "local",
   CHECKLIST_STORAGE_LOCAL_DIR: parsedEnv.CHECKLIST_STORAGE_LOCAL_DIR ?? parsedEnv.CHECKLIST_ATTACHMENT_STORAGE_PATH ?? "storage/checklist-attachments",
@@ -917,7 +933,21 @@ export const env = {
     parsedEnv.DATABASE_RUNTIME_ROLE_GUARD ?? (parsedEnv.NODE_ENV === "production" ? "enforce" : "skip"),
 };
 
+// B-LEG-M11-05F (E4-3/E4-5) — a derivação de conta exige raiz de 32+ caracteres. Fora de produção
+// (complemento exato do portão acima) a raiz curta é ESTICADA por SHA-256, para dev e CI seguirem
+// funcionando sem afrouxar o crypto. Em produção não há esticamento: o portão recusa a subida.
+// A decisão fica AQUI e o consumidor só pergunta o booleano: o valor do segredo do ERP não sai destes
+// pontos fechados (guarda (c) de users-acesso-seg-portao-estatico). O aviso é do consumidor, pelo logger:
+// este módulo é importado pelo próprio logger e não pode escrever (guarda G3 de sec-log-sanitiza).
+export function accountSecurityRootSecretIsStretched(): boolean {
+  return !(env.NODE_ENV === "production" || env.JWT_SECRET.length >= 32);
+}
+
 export function getAccountSecurityRootSecret(): string {
-  return env.JWT_SECRET;
+  const secret = env.JWT_SECRET;
+  if (!accountSecurityRootSecretIsStretched()) {
+    return secret;
+  }
+  return createHash("sha256").update(`dev-only-stretch:${secret}`).digest("hex");
 }
 

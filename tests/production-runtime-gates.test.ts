@@ -23,7 +23,7 @@ import { envSchema } from "../src/config/env.js";
 const PROD_OK = {
   NODE_ENV: "production",
   // Gates pré-existentes (segredo/CORS) — satisfeitos para que a rejeição observada seja SÓ a de runtime.
-  JWT_SECRET: "a-real-production-secret",
+  JWT_SECRET: "a-real-production-secret-with-32-plus-chars",
   JWT_REFRESH_SECRET: "a-real-production-refresh-secret",
   CORS_ORIGIN: "https://app.exemplo.com",
   PORTAL_SESSION_SECRET: "a-real-production-portal-session-secret",
