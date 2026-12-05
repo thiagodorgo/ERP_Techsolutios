@@ -1,12 +1,45 @@
+import { randomUUID } from "node:crypto";
 import type { Prisma, PrismaClient } from "@prisma/client";
 import { deriveBusinessDate, endOfBusinessDay } from "../../../config/business-time.js";
 import { withTenantRls } from "../../../database/rls.js";
+// B-LEG-M01-13a1 §3.3 — importar é permitido (PROIBIDO é EDITAR o módulo): o preenchimento da ficha
+// passa pelo MESMO caminho da correção manual, com a trava do processo e o evento na cadeia de custódia.
+import { PrismaImpoundRepository } from "../../impound/impound-prisma.repository.js";
 import type { ExternalLookupApplication, ExternalLookupCallPage, ExternalLookupOutcome, ExternalLookupOwnerSuggestion, ExternalLookupPage, ExternalLookupRepository, RecordLookupInput } from "./external-lookup.types.js";
 import { buildOwnerSuggestion, compareOwnerIdentity } from "./external-lookup.identity.js";
 import { buildOwnerSnapshot } from "./external-lookup.normalize.js";
 import { ExternalLookupError, ExternalLookupReservationSettledError, publicFailureReason } from "./external-lookup.types.js";
+import { buildVehicleResultJson, planVehicleFill, readVehicleResultJson } from "./external-vehicle-lookup.apply.js";
+import type { ExternalVehicleLookupRepository, RecordVehicleLookupInput, VehicleLookupApplication, VehicleLookupCallItem, VehicleLookupCallPage, VehicleLookupContext, VehicleLookupOutcome, VehicleResultJson } from "./external-vehicle-lookup.types.js";
 
-export class PrismaExternalLookupRepository implements ExternalLookupRepository {
+/** §3.2/§3.3 — o que a consulta de veículo precisa saber do processo. A identidade agregadora NÃO entra. */
+const VEHICLE_CONTEXT_SELECT = {
+  id: true,
+  vehicle_plate: true,
+  yard_id: true,
+  profile_id: true,
+  status: true,
+  vehicle_unidentified: true,
+  vehicle_chassis: true,
+  vehicle_renavam: true,
+  vehicle_brand: true,
+  vehicle_model: true,
+  vehicle_color: true,
+  vehicle_year: true,
+} as const;
+
+/** §3.4 passo 3 — a ficha relida SOB a trava do processo, nunca do retrato lido no portão. */
+const VEHICLE_FICHA_SELECT = {
+  vehicle_unidentified: true,
+  vehicle_chassis: true,
+  vehicle_renavam: true,
+  vehicle_brand: true,
+  vehicle_model: true,
+  vehicle_color: true,
+  vehicle_year: true,
+} as const;
+
+export class PrismaExternalLookupRepository implements ExternalLookupRepository, ExternalVehicleLookupRepository {
   constructor(private readonly client: PrismaClient) {}
 
   getContext(tenantId: string, processId: string) {
@@ -35,7 +68,7 @@ export class PrismaExternalLookupRepository implements ExternalLookupRepository 
     });
   }
 
-  reserve(tenantId: string, userId: string, now: Date, processId: string) {
+  reserve(tenantId: string, userId: string, now: Date, processId: string, clientActionId?: string) {
     // t1-08 (E-M08-10-achados-do-designer): dia de negócio America/Sao_Paulo; o DATE guarda a data civil derivada.
     const usageDate = deriveBusinessDate(now);
     return withTenantRls(this.client, tenantId, async (tx) => {
@@ -63,12 +96,23 @@ export class PrismaExternalLookupRepository implements ExternalLookupRepository 
         data: { used_count: { increment: 1 } },
       });
       // t1-10: a reserva ganha identidade persistida; a compensação na falha é idempotente por este id.
-      const [reservation] = await tx.$queryRaw<Array<{ id: string }>>`
-        INSERT INTO external_lookup_reservations (tenant_id, user_id, process_id, usage_date, status)
-        VALUES (${tenantId}::uuid, ${userId}::uuid, ${processId}::uuid, ${usageDate}::date, 'RESERVED')
-        RETURNING id::text
-      `;
-      return { id: reservation!.id, remaining: dailyLimit - used - 1, usageDate };
+      // B-LEG-M01-13a1 §3.2 portão 7 — o client_action_id vai na RESERVA, não na chamada: a segunda
+      // requisição com o mesmo id colide no índice único parcial ANTES do provedor, e a transação da
+      // reserva desfaz o incremento de uso (§0.2 N2). Sem id (consulta de proprietário) a coluna é nula
+      // e o índice parcial ignora a linha.
+      try {
+        const [reservation] = await tx.$queryRaw<Array<{ id: string }>>`
+          INSERT INTO external_lookup_reservations (tenant_id, user_id, process_id, usage_date, status, client_action_id)
+          VALUES (${tenantId}::uuid, ${userId}::uuid, ${processId}::uuid, ${usageDate}::date, 'RESERVED', ${clientActionId ?? null}::uuid)
+          RETURNING id::text
+        `;
+        return { id: reservation!.id, remaining: dailyLimit - used - 1, usageDate };
+      } catch (error) {
+        if (isClientActionConflict(error)) {
+          throw new ExternalLookupError(409, "EXTERNAL_LOOKUP_DUPLICATE_ACTION", "duplicate_client_action_id", "The client_action_id was already used for an external lookup reservation.");
+        }
+        throw error;
+      }
     });
   }
 
@@ -111,7 +155,7 @@ export class PrismaExternalLookupRepository implements ExternalLookupRepository 
           c.status, c.source, c.failure_reason, c.application, c.contacts_added, c.party_id::text, c.user_id::text, u.name AS user_name
         FROM external_lookup_calls c
         LEFT JOIN users u ON u.tenant_id = ${tenantId}::uuid AND u.id = c.user_id
-        WHERE c.tenant_id = ${tenantId}::uuid AND c.process_id = ${processId}::uuid
+        WHERE c.tenant_id = ${tenantId}::uuid AND c.process_id = ${processId}::uuid AND c.lookup_kind = 'OWNER'
           AND (${after?.occurredKey ?? null}::timestamptz IS NULL OR (c.occurred_at, c.id) < (${after?.occurredKey ?? null}::timestamptz, ${after?.id ?? null}::uuid))
         ORDER BY c.occurred_at DESC, c.id DESC
         LIMIT ${page.limit + 1}`;
@@ -266,8 +310,182 @@ export class PrismaExternalLookupRepository implements ExternalLookupRepository 
             AND usage_date = ${released[0]!.usage_date} AND used_count > 0
         `;
       }
-      const call = await tx.externalLookupCall.create({ data: { tenant_id: input.tenantId, user_id: input.userId, process_id: input.processId, source: input.source, status: "FAILED", unit_cost: input.unitCost, currency: input.currency, failure_reason: reason, reservation_id: input.reservation.id } });
+      // B-LEG-M01-13a1 §3.5 — a falha do provedor fica no histórico do TIPO da consulta (ausente = OWNER).
+      const call = await tx.externalLookupCall.create({ data: { tenant_id: input.tenantId, user_id: input.userId, process_id: input.processId, source: input.source, status: "FAILED", unit_cost: input.unitCost, currency: input.currency, lookup_kind: input.lookupKind ?? "OWNER", failure_reason: reason, reservation_id: input.reservation.id } });
       return { id: call.id, status: "FAILED", source: call.source, occurredAt: call.occurred_at, partyCreated: false, contactsAdded: null, application: null };
+    });
+  }
+
+  // ---------------------------------------------------------------------------------------------
+  // B-LEG-M01-13a1 §3.1 — consulta de VEÍCULO: a MESMA classe implementa a interface nova (uma
+  // integração, uma credencial, uma cota, uma tabela de chamadas). Todo acesso fica DENTRO do callback
+  // de `withTenantRls`, em método da classe: nenhuma função solta recebe `tx` (§3.4), que é a forma que
+  // gera chave na catraca T13. A identidade agregadora não é lida nem escrita aqui (§3.3, A1.6, M12).
+  // ---------------------------------------------------------------------------------------------
+
+  getVehicleContext(tenantId: string, processId: string): Promise<VehicleLookupContext | undefined> {
+    return withTenantRls(this.client, tenantId, async (tx) => {
+      const row = await tx.impoundProcess.findFirst({ where: { tenant_id: tenantId, id: processId }, select: VEHICLE_CONTEXT_SELECT });
+      if (!row) return undefined;
+      return {
+        processId: row.id,
+        // §3.2 portão 5: a placa é validada aqui, mas o portão é decidido no SERVIÇO — depois do portão
+        // de processo não confirmado, porque a ordem do §3.2 é 4 antes de 5.
+        plate: normalizePlate(row.vehicle_plate),
+        yardId: row.yard_id,
+        authorityId: row.profile_id,
+        status: row.status,
+        vehicleUnidentified: row.vehicle_unidentified,
+        vehicleChassis: row.vehicle_chassis,
+        vehicleRenavam: row.vehicle_renavam,
+        vehicleBrand: row.vehicle_brand,
+        vehicleModel: row.vehicle_model,
+        vehicleColor: row.vehicle_color,
+        vehicleYear: row.vehicle_year,
+      };
+    });
+  }
+
+  /** §3.4 — UMA transação, ordem fixa: trava do processo → reserva → ficha → linha da chamada por último. */
+  recordVehicleResult(input: RecordVehicleLookupInput): Promise<VehicleLookupOutcome> {
+    return withTenantRls(this.client, input.tenantId, async (tx) => {
+      // A trava do processo é a PRIMEIRA sentença — a mesma ordem da irmã e da cadeia de custódia. É o
+      // que evita 40P01 com a correção manual ([V10]) e com a mescla de identidade ([V11]: identidades →
+      // processo); como a consulta NUNCA trava identidade, não há ciclo possível (§0.1 ACHADO 1).
+      const processes = await tx.$queryRaw<Array<{ id: string }>>`SELECT id::text FROM impound_processes WHERE tenant_id=${input.tenantId}::uuid AND id=${input.processId}::uuid FOR UPDATE`;
+      if (!processes.length) throw new ExternalLookupError(404, "IMPOUND_PROCESS_NOT_FOUND", "not_found", "Process was not found.");
+      const consumed = await tx.$executeRaw`
+        UPDATE external_lookup_reservations SET status = 'CONSUMED', updated_at = now()
+        WHERE tenant_id = ${input.tenantId}::uuid AND id = ${input.reservation.id}::uuid AND status = 'RESERVED'
+      `;
+      // Transição única: quem perde (0 linhas) não grava nada e a transação desfaz (Emenda 1 §E1.1.2).
+      if (consumed !== 1) throw await settledReservation(tx, input.tenantId, input.reservation.id);
+      // §3.4 passo 4 — o id da chamada é gerado ANTES para o evento da cadeia poder citá-lo.
+      const callId = randomUUID();
+      let vehicleApplication: VehicleLookupApplication | null = null;
+      let vehicleResult: VehicleResultJson | null = null;
+      if (input.result.status === "FOUND") {
+        const ficha = await tx.impoundProcess.findFirst({ where: { tenant_id: input.tenantId, id: input.processId }, select: VEHICLE_FICHA_SELECT });
+        if (!ficha) throw new ExternalLookupError(404, "IMPOUND_PROCESS_NOT_FOUND", "not_found", "Process was not found.");
+        const plan = planVehicleFill(
+          {
+            vehicleUnidentified: ficha.vehicle_unidentified,
+            vehicleChassis: ficha.vehicle_chassis,
+            vehicleRenavam: ficha.vehicle_renavam,
+            vehicleBrand: ficha.vehicle_brand,
+            vehicleModel: ficha.vehicle_model,
+            vehicleColor: ficha.vehicle_color,
+            vehicleYear: ficha.vehicle_year,
+          },
+          input.result.vehicle,
+        );
+        vehicleResult = buildVehicleResultJson(input.result, plan.fields);
+        vehicleApplication = plan.fields.length > 0 ? "FILLED" : "NO_EMPTY_FIELD";
+        if (plan.fields.length > 0) {
+          // §3.3 — o MESMO caminho da correção manual: trava do processo, `updated_by` e 1 evento
+          // ADJUSTMENT contíguo na cadeia. O payload leva NOMES de campo, nunca valores, custo ou
+          // resposta do provedor (A1.5).
+          await new PrismaImpoundRepository(tx).updateProcess({
+            tenantId: input.tenantId,
+            processId: input.processId,
+            vehicleChassis: plan.patch.vehicleChassis,
+            vehicleRenavam: plan.patch.vehicleRenavam,
+            vehicleBrand: plan.patch.vehicleBrand,
+            vehicleModel: plan.patch.vehicleModel,
+            vehicleColor: plan.patch.vehicleColor,
+            vehicleYear: plan.patch.vehicleYear,
+            updatedBy: input.userId,
+            event: {
+              type: "ADJUSTMENT",
+              payload: { fields: [...plan.fields], reason: "external_lookup_filled", lookupCallId: callId },
+              occurredAt: new Date(),
+              actorId: input.userId,
+            },
+          });
+        }
+      }
+      // §3.4 passo 4 — a linha da chamada por último. `result_opaque`, `application`, `party_id` e
+      // `contacts_added` ficam nulos em linha de veículo; o custo é o de veículo (A1.10).
+      const call = await tx.externalLookupCall.create({
+        data: {
+          id: callId,
+          tenant_id: input.tenantId,
+          user_id: input.userId,
+          process_id: input.processId,
+          source: input.source,
+          status: input.result.status,
+          unit_cost: input.unitCost, currency: input.currency, lookup_kind: "VEHICLE",
+          reservation_id: input.reservation.id,
+          vehicle_application: vehicleApplication,
+          ...(vehicleResult ? { vehicle_result: vehicleResult as unknown as Prisma.InputJsonObject } : {}),
+        },
+      });
+      return vehicleOutcome(call.id, call.status, call.source, call.occurred_at, vehicleApplication, vehicleResult);
+    });
+  }
+
+  /** §3.5 destino (ii) — consome a reserva e grava o custo, SEM tocar ficha nem cadeia de custódia. */
+  recordUnappliedVehicleResult(input: RecordVehicleLookupInput): Promise<VehicleLookupOutcome> {
+    return withTenantRls(this.client, input.tenantId, async (tx) => {
+      // Mesma ordem de travas de recordVehicleResult (processo → reserva): sem ela a FK da chamada pede
+      // KEY SHARE no processo DEPOIS de travar a reserva e fecha um ciclo (40P01, medido no [K-4a]).
+      await tx.$queryRaw`SELECT 1 FROM impound_processes WHERE tenant_id=${input.tenantId}::uuid AND id=${input.processId}::uuid FOR KEY SHARE`;
+      const transitioned = await tx.$executeRaw`UPDATE external_lookup_reservations SET status='CONSUMED', updated_at=now() WHERE tenant_id=${input.tenantId}::uuid AND id=${input.reservation.id}::uuid AND status='RESERVED'`;
+      if (transitioned !== 1) throw await settledReservation(tx, input.tenantId, input.reservation.id);
+      const vehicleApplication: VehicleLookupApplication | null = input.result.status === "FOUND" ? "NOT_APPLIED" : null;
+      const vehicleResult: VehicleResultJson | null = input.result.status === "FOUND" ? buildVehicleResultJson(input.result, []) : null;
+      const call = await tx.externalLookupCall.create({
+        data: {
+          tenant_id: input.tenantId,
+          user_id: input.userId,
+          process_id: input.processId,
+          source: input.source,
+          status: input.result.status,
+          unit_cost: input.unitCost,
+          currency: input.currency,
+          lookup_kind: "VEHICLE",
+          reservation_id: input.reservation.id,
+          vehicle_application: vehicleApplication,
+          ...(vehicleResult ? { vehicle_result: vehicleResult as unknown as Prisma.InputJsonObject } : {}),
+        },
+      });
+      return vehicleOutcome(call.id, call.status, call.source, call.occurred_at, vehicleApplication, vehicleResult);
+    });
+  }
+
+  /** §3.6 — histórico de VEÍCULO do processo: mesma paginação da irmã, só linhas `lookup_kind='VEHICLE'`. */
+  listVehicleCallsByProcess(tenantId: string, processId: string, page: ExternalLookupPage): Promise<VehicleLookupCallPage> {
+    const after = decodeCallCursor(page.cursor);
+    return withTenantRls(this.client, tenantId, async (tx) => {
+      // tenant_id explícito em todo filtro: o RLS não é o único filtro (A1.11 sob conexão privilegiada).
+      const rows = await tx.$queryRaw<Array<{ id: string; occurred_key: string; occurred_at: Date; status: string; source: string; failure_reason: string | null; vehicle_application: string | null; vehicle_result: unknown; user_id: string; user_name: string | null }>>`
+        SELECT c.id::text, to_char(c.occurred_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS occurred_key, c.occurred_at,
+          c.status, c.source, c.failure_reason, c.vehicle_application, c.vehicle_result, c.user_id::text, u.name AS user_name
+        FROM external_lookup_calls c
+        LEFT JOIN users u ON u.tenant_id = ${tenantId}::uuid AND u.id = c.user_id
+        WHERE c.tenant_id = ${tenantId}::uuid AND c.process_id = ${processId}::uuid AND c.lookup_kind = 'VEHICLE'
+          AND (${after?.occurredKey ?? null}::timestamptz IS NULL OR (c.occurred_at, c.id) < (${after?.occurredKey ?? null}::timestamptz, ${after?.id ?? null}::uuid))
+        ORDER BY c.occurred_at DESC, c.id DESC
+        LIMIT ${page.limit + 1}`;
+      const more = rows.length > page.limit; rows.splice(page.limit);
+      const last = rows.at(-1);
+      return {
+        items: rows.map((r) => {
+          // §3.6 — sem reler o resultado guardado, o dado pago sumiria ao recarregar a página (§0.2 N4).
+          const stored = readVehicleResultJson(r.vehicle_result);
+          return {
+            id: r.id, occurredAt: r.occurred_at, status: r.status as VehicleLookupCallItem["status"], source: r.source,
+            failureReason: r.status === "FAILED" ? publicFailureReason(r.failure_reason ?? "") : null,
+            vehicleApplication: (r.vehicle_application ?? null) as VehicleLookupApplication | null,
+            filledFields: stored?.filledFields ?? [],
+            vehicle: stored?.vehicle ?? null,
+            restrictions: stored?.restrictions ?? null,
+            observedAt: stored?.observedAt ?? null,
+            performedBy: { userId: r.user_id, name: r.user_name ?? "" },
+          } satisfies VehicleLookupCallItem;
+        }),
+        nextCursor: more && last ? Buffer.from(`${last.occurred_key}|${last.id}`).toString("base64url") : null,
+      };
     });
   }
 }
@@ -303,6 +521,48 @@ function normalizePlate(value: string | null): string | null {
   if (!value) return null;
   const plate = value.toUpperCase().replace(/[^A-Z0-9]/g, "");
   return /^[A-Z]{3}[0-9][A-Z0-9][0-9]{2}$/.test(plate) ? plate : null;
+}
+
+/** §3.7 — allowlist de saída: em NOT_FOUND e FAILED o resultado é "desconhecido" (nulo), nunca vazio. */
+function vehicleOutcome(
+  id: string,
+  status: string,
+  source: string,
+  occurredAt: Date,
+  vehicleApplication: VehicleLookupApplication | null,
+  vehicleResult: VehicleResultJson | null,
+): VehicleLookupOutcome {
+  return {
+    id,
+    status: status as VehicleLookupOutcome["status"],
+    source,
+    occurredAt,
+    vehicleApplication,
+    filledFields: vehicleResult?.filledFields ?? [],
+    vehicle: vehicleResult?.vehicle ?? null,
+    restrictions: vehicleResult?.restrictions ?? null,
+    observedAt: vehicleResult?.observedAt ?? null,
+  };
+}
+
+/**
+ * §3.2 portão 7 — colisão no índice único parcial `external_lookup_reservations_client_action_key`.
+ * Em SQL cru o Prisma 7 embrulha o SQLSTATE real (`23505`) em `P2010` → `meta.driverAdapterError.cause`
+ * (forma medida em src/modules/auth/repositories/login-candidates.repository.ts:28); por isso a
+ * conferência olha o código de topo E o NOME do índice no texto, para não confundir com outra colisão.
+ */
+function isClientActionConflict(error: unknown): boolean {
+  if (typeof error !== "object" || error === null) return false;
+  const record = error as { readonly code?: unknown; readonly message?: unknown; readonly meta?: unknown };
+  if (record.code === "P2002") return true;
+  let meta = "";
+  try {
+    meta = JSON.stringify(record.meta) ?? "";
+  } catch {
+    meta = "";
+  }
+  const text = `${typeof record.message === "string" ? record.message : ""} ${meta}`;
+  return text.includes("external_lookup_reservations_client_action_key");
 }
 
 export async function createPrismaExternalLookupRepository(): Promise<PrismaExternalLookupRepository> {

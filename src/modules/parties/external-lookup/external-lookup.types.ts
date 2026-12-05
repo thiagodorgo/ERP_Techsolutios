@@ -2,6 +2,9 @@ import type { PartyActor } from "../party.types.js";
 
 export type ExternalLookupActor = PartyActor;
 
+/** B-LEG-M01-13a1 — as duas consultas pagas compartilham a porta, a cota, a reserva e a tabela de chamadas. */
+export type ExternalLookupKind = "OWNER" | "VEHICLE";
+
 export type ExternalOwner = {
   readonly displayName: string;
   readonly documentType: "CPF" | "CNPJ" | "FOREIGN" | "NONE";
@@ -25,13 +28,31 @@ export type VehicleRegistryLookupResult =
   | { readonly status: "FOUND"; readonly owner: ExternalOwner; readonly opaqueResult: Readonly<Record<string, unknown>> }
   | { readonly status: "NOT_FOUND"; readonly opaqueResult: Readonly<Record<string, unknown>> };
 
+/**
+ * B-LEG-M01-13a1 — resultado da consulta de VEÍCULO (placa/BIN) na MESMA porta. O adaptador converte a
+ * resposta do provedor e DESCARTA o bruto: não existe campo de resposta crua neste tipo, logo dado de
+ * pessoa não tem por onde passar (§3.1). `vehicle` e `restrictions` chegam como registro opaco de
+ * propósito: a allowlist de chaves é aplicada pelas funções puras de `external-vehicle-lookup.apply.ts`.
+ */
+export type VehicleRegistryVehicleResult =
+  | {
+      readonly status: "FOUND";
+      readonly vehicle: Readonly<Record<string, unknown>>;
+      readonly restrictions: readonly Readonly<Record<string, unknown>>[];
+      readonly observedAt: string | null;
+    }
+  | { readonly status: "NOT_FOUND" };
+
 /** Porta compartilhada com B-LEG-M01-13: placa e proprietário usam o mesmo provedor e a mesma credencial. */
 export interface VehicleRegistryProvider {
   readonly ready: boolean;
   readonly source: string;
   readonly unitCost: string;
+  /** B-LEG-M01-13a1 — custo unitário da consulta de VEÍCULO; o de proprietário continua em `unitCost`. */
+  readonly vehicleUnitCost: string;
   readonly currency: string;
   lookupOwnerByPlate(plate: string): Promise<VehicleRegistryLookupResult>;
+  lookupVehicleByPlate(plate: string): Promise<VehicleRegistryVehicleResult>;
 }
 
 export type ExternalLookupContext = {
@@ -115,6 +136,8 @@ export type RecordLookupInput = {
   readonly source: string;
   readonly unitCost: string;
   readonly currency: string;
+  /** B-LEG-M01-13a1 — tipo da chamada gravada; ausente = `OWNER` (o padrão da coluna). */
+  readonly lookupKind?: ExternalLookupKind;
   readonly reservation: ExternalLookupReservation;
   readonly result: VehicleRegistryLookupResult;
 };
@@ -122,7 +145,7 @@ export type RecordLookupInput = {
 export interface ExternalLookupRepository {
   getContext(tenantId: string, processId: string): Promise<ExternalLookupContext | undefined>;
   setDailyLimit(tenantId: string, userId: string, dailyLimit: number | null, actorId: string): Promise<void>;
-  reserve(tenantId: string, userId: string, now: Date, processId: string): Promise<ExternalLookupReservation>;
+  reserve(tenantId: string, userId: string, now: Date, processId: string, clientActionId?: string): Promise<ExternalLookupReservation>;
   getQuotaState(tenantId: string, userId: string, now: Date): Promise<ExternalLookupQuotaState>;
   listLimits(tenantId: string, now: Date, page: ExternalLookupPage): Promise<ExternalLookupLimitPage>;
   listCallsByProcess(tenantId: string, processId: string, page: ExternalLookupPage): Promise<ExternalLookupCallPage>;
