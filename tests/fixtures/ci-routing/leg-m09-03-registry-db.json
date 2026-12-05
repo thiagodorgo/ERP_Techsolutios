@@ -1,0 +1,6 @@
+{
+  "suites": {
+    "tests/leg-m09-03-registry-db.test.ts": "postgres",
+    "tests/leg-m09-03-registry-migration-drill-db.test.ts": "postgres"
+  }
+}

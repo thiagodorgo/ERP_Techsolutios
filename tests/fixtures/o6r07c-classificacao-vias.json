@@ -25,7 +25,7 @@
  },
  "MIDDLEWARE /api/v1 · (anônima)": {
   "classe": "MIDDLEWARE",
-  "n": 150
+  "n": 154
  },
  "MIDDLEWARE /api/v1 · moduleGate": {
   "classe": "MIDDLEWARE",
@@ -33,7 +33,7 @@
  },
  "MIDDLEWARE /api/v1 · tenantContextMiddleware": {
   "classe": "MIDDLEWARE",
-  "n": 72
+  "n": 74
  },
  "MIDDLEWARE /api/v1/auth/identity-links · (anônima)": {
   "classe": "MIDDLEWARE",
@@ -1091,6 +1091,14 @@
   "classe": "LEITURA",
   "n": 1
  },
+ "ROTA GET /api/v1/provider-vehicles": {
+  "classe": "LEITURA",
+  "n": 1
+ },
+ "ROTA GET /api/v1/provider-vehicles/:vehicleId": {
+  "classe": "LEITURA",
+  "n": 1
+ },
  "ROTA GET /api/v1/reference-documents": {
   "classe": "LEITURA",
   "n": 1
@@ -1240,6 +1248,14 @@
   "n": 1
  },
  "ROTA GET /api/v1/tenants/:tenantId": {
+  "classe": "LEITURA",
+  "n": 1
+ },
+ "ROTA GET /api/v1/tow-drivers": {
+  "classe": "LEITURA",
+  "n": 1
+ },
+ "ROTA GET /api/v1/tow-drivers/:driverId": {
   "classe": "LEITURA",
   "n": 1
  },
@@ -1515,6 +1531,10 @@
   "classe": "SEM-ALCANCE-CAMPO",
   "n": 1
  },
+ "ROTA PATCH /api/v1/provider-vehicles/:vehicleId": {
+  "classe": "SEM-ALCANCE-CAMPO",
+  "n": 1
+ },
  "ROTA PATCH /api/v1/service-catalog/:serviceId": {
   "classe": "SEM-ALCANCE-CAMPO",
   "n": 1
@@ -1548,6 +1568,10 @@
   "n": 1
  },
  "ROTA PATCH /api/v1/tenant/checklists/:checklistId": {
+  "classe": "SEM-ALCANCE-CAMPO",
+  "n": 1
+ },
+ "ROTA PATCH /api/v1/tow-drivers/:driverId": {
   "classe": "SEM-ALCANCE-CAMPO",
   "n": 1
  },
@@ -2355,6 +2379,10 @@
   "classe": "SEM-ALCANCE-CAMPO",
   "n": 1
  },
+ "ROTA POST /api/v1/provider-vehicles": {
+  "classe": "SEM-ALCANCE-CAMPO",
+  "n": 1
+ },
  "ROTA POST /api/v1/service-catalog": {
   "classe": "SEM-ALCANCE-CAMPO",
   "n": 1
@@ -2412,6 +2440,14 @@
   "n": 1
  },
  "ROTA POST /api/v1/tenant/checklists/:checklistId/publish": {
+  "classe": "SEM-ALCANCE-CAMPO",
+  "n": 1
+ },
+ "ROTA POST /api/v1/tow-drivers": {
+  "classe": "SEM-ALCANCE-CAMPO",
+  "n": 1
+ },
+ "ROTA POST /api/v1/tow-drivers/from-user": {
   "classe": "SEM-ALCANCE-CAMPO",
   "n": 1
  },
@@ -2565,7 +2601,7 @@
  },
  "ROTEADOR /api/v1": {
   "classe": "ROTEADOR",
-  "n": 78
+  "n": 80
  },
  "ROTEADOR /api/v1/audit-events": {
   "classe": "ROTEADOR",

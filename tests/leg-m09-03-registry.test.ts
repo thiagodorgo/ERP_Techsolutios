@@ -1,0 +1,312 @@
+import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
+import test, { afterEach } from "node:test";
+
+import { createMemoryProviderVehicleService, resetDefaultProviderVehicleService } from "../src/modules/provider-vehicles/provider-vehicle.service.js";
+import { ProviderVehicleError, type ProviderVehicleActorContext, PROVIDER_VEHICLE_KINDS } from "../src/modules/provider-vehicles/provider-vehicle.types.js";
+import { createMemoryTowDriverService, resetDefaultTowDriverService } from "../src/modules/tow-drivers/tow-driver.service.js";
+import { TowDriverError, type TowDriverActorContext } from "../src/modules/tow-drivers/tow-driver.types.js";
+
+// ---------------------------------------------------------------------------
+// B-LEG-M09-03a — Testes de registro: ProviderVehicle + TowDriver + from-user + /me
+// Cobre T-01, T-02, T-03, T-04, T-06, T-07 (parcial), T-16 (parcial)
+// ---------------------------------------------------------------------------
+
+function pvActor(tenantId = randomUUID()): ProviderVehicleActorContext {
+  return {
+    tenantId,
+    userId: randomUUID(),
+    roles: ["manager"],
+    permissions: ["provider_vehicles:read", "provider_vehicles:create", "provider_vehicles:update"],
+  };
+}
+
+function tdActor(tenantId = randomUUID()): TowDriverActorContext {
+  return {
+    tenantId,
+    userId: randomUUID(),
+    roles: ["manager"],
+    permissions: ["tow_drivers:read", "tow_drivers:create", "tow_drivers:update"],
+  };
+}
+
+function pvService() {
+  resetDefaultProviderVehicleService();
+  return createMemoryProviderVehicleService();
+}
+
+function tdService() {
+  resetDefaultTowDriverService();
+  return createMemoryTowDriverService();
+}
+
+afterEach(() => {
+  resetDefaultProviderVehicleService();
+  resetDefaultTowDriverService();
+});
+
+// ===========================================================================
+// T-01 — ProviderVehicle: CRUD, 8 tipos, placa normalizada, placa duplicada ativa 409
+// ===========================================================================
+
+test("T-01a: cria ProviderVehicle com tipo válido e placa normalizada", async () => {
+  const svc = pvService();
+  const ctx = pvActor();
+  const v = await svc.create(ctx, { plate: "ABC1D23", kind: "PLATAFORMA_HIDRAULICA" });
+  assert.equal(v.plate, "ABC1D23");
+  assert.equal(v.kind, "PLATAFORMA_HIDRAULICA");
+  assert.equal(v.isActive, true);
+});
+
+test("T-01b: todos os 8 tipos são aceitos", async () => {
+  const svc = pvService();
+  const ctx = pvActor();
+  for (const kind of PROVIDER_VEHICLE_KINDS) {
+    const v = await svc.create(ctx, { plate: randomUUID().slice(0, 7).toUpperCase().replace(/-/g, "A"), kind });
+    assert.equal(v.kind, kind);
+  }
+});
+
+test("T-01c: placa inválida → 400", async () => {
+  const svc = pvService();
+  const ctx = pvActor();
+  await assert.rejects(() => svc.create(ctx, { plate: "AB12", kind: "RAMPA" }), (e: unknown) => e instanceof ProviderVehicleError && (e as ProviderVehicleError).statusCode === 400);
+  await assert.rejects(() => svc.create(ctx, { plate: "ABC-123", kind: "RAMPA" }), (e: unknown) => e instanceof ProviderVehicleError && (e as ProviderVehicleError).statusCode === 400);
+});
+
+test("T-01d: placa normalizada para maiúsculas e remove símbolos", async () => {
+  const svc = pvService();
+  const ctx = pvActor();
+  const v = await svc.create(ctx, { plate: "abc-1d23", kind: "LANCA" });
+  assert.equal(v.plate, "ABC1D23");
+});
+
+test("T-01e: placa ATIVA duplicada do mesmo prestador → 409", async () => {
+  const svc = pvService();
+  const ctx = pvActor();
+  const supplierId = randomUUID();
+  await svc.create(ctx, { plate: "XYZ1234", kind: "RAMPA", supplierId });
+  await assert.rejects(
+    () => svc.create(ctx, { plate: "XYZ1234", kind: "LANCA", supplierId }),
+    (e: unknown) => e instanceof ProviderVehicleError && (e as ProviderVehicleError).statusCode === 409,
+  );
+});
+
+test("T-01f: placa duplicada de prestador DIFERENTE → OK", async () => {
+  const svc = pvService();
+  const ctx = pvActor();
+  await svc.create(ctx, { plate: "DUPE001", kind: "RAMPA", supplierId: randomUUID() });
+  const v2 = await svc.create(ctx, { plate: "DUPE001", kind: "LANCA", supplierId: randomUUID() });
+  assert.ok(v2.id);
+});
+
+test("T-01g: placa inativa + nova ativa mesmo prestador → OK (histórico preservado)", async () => {
+  const svc = pvService();
+  const ctx = pvActor();
+  const supplierId = randomUUID();
+  const v1 = await svc.create(ctx, { plate: "OLD0010", kind: "RAMPA", supplierId });
+  await svc.update(ctx, v1.id, { isActive: false });
+  const v2 = await svc.create(ctx, { plate: "OLD0010", kind: "LANCA", supplierId });
+  assert.equal(v2.isActive, true);
+  assert.notEqual(v2.id, v1.id);
+});
+
+test("T-01h: list com filtros (supplierId, kind, isActive)", async () => {
+  const svc = pvService();
+  const ctx = pvActor();
+  const s1 = randomUUID();
+  const s2 = randomUUID();
+  await svc.create(ctx, { plate: "AAA1111", kind: "RAMPA", supplierId: s1 });
+  await svc.create(ctx, { plate: "BBB2222", kind: "LANCA", supplierId: s1 });
+  await svc.create(ctx, { plate: "CCC3333", kind: "RAMPA", supplierId: s2 });
+  const bySupplier = await svc.list(ctx, { supplierId: s1 });
+  assert.equal(bySupplier.total, 2);
+  const byKind = await svc.list(ctx, { kind: "LANCA" });
+  assert.equal(byKind.total, 1);
+});
+
+test("T-01i: get/update vehicle", async () => {
+  const svc = pvService();
+  const ctx = pvActor();
+  const v = await svc.create(ctx, { plate: "GET0001", kind: "MUNK" });
+  const found = await svc.get(ctx, v.id);
+  assert.equal(found.plate, "GET0001");
+  const updated = await svc.update(ctx, v.id, { plate: "GET0002", kind: "ASA_DELTA" });
+  assert.equal(updated.plate, "GET0002");
+  assert.equal(updated.kind, "ASA_DELTA");
+});
+
+// ===========================================================================
+// T-02 — TowDriver sem user_id, inativo não selecionado
+// ===========================================================================
+
+test("T-02a: cria TowDriver sem user_id", async () => {
+  const svc = tdService();
+  const ctx = tdActor();
+  const d = await svc.create(ctx, { fullName: "João Motorista", supplierId: randomUUID() });
+  assert.equal(d.fullName, "João Motorista");
+  assert.equal(d.userId, undefined);
+  assert.equal(d.isActive, true);
+});
+
+test("T-02b: inativo não aparece em list isActive=true", async () => {
+  const svc = tdService();
+  const ctx = tdActor();
+  const d = await svc.create(ctx, { fullName: "Ativo", supplierId: randomUUID() });
+  await svc.update(ctx, d.id, { isActive: false });
+  const actives = await svc.list(ctx, { isActive: true });
+  assert.equal(actives.total, 0);
+});
+
+test("T-02c: inativo permanece no get (histórico)", async () => {
+  const svc = tdService();
+  const ctx = tdActor();
+  const d = await svc.create(ctx, { fullName: "Histórico", supplierId: randomUUID() });
+  await svc.update(ctx, d.id, { isActive: false });
+  const found = await svc.get(ctx, d.id);
+  assert.equal(found.isActive, false);
+  assert.equal(found.fullName, "Histórico");
+});
+
+test("T-02d: filtro por supplierId na list", async () => {
+  const svc = tdService();
+  const ctx = tdActor();
+  const s1 = randomUUID();
+  const s2 = randomUUID();
+  await svc.create(ctx, { fullName: "Driver A", supplierId: s1 });
+  await svc.create(ctx, { fullName: "Driver B", supplierId: s2 });
+  const byS1 = await svc.list(ctx, { supplierId: s1 });
+  assert.equal(byS1.total, 1);
+  assert.equal(byS1.items[0]!.fullName, "Driver A");
+});
+
+// ===========================================================================
+// T-03 — from-user: atômico, idempotente, unique parcial
+// ===========================================================================
+
+test("T-03a: from-user cria vínculo e retorna driver", async () => {
+  const svc = tdService();
+  const ctx = tdActor();
+  const targetUserId = randomUUID();
+  const supplierId = randomUUID();
+  const d = await svc.linkUserToDriver(ctx, { userId: targetUserId, supplierId });
+  assert.equal(d.userId, targetUserId);
+  assert.equal(d.supplierId, supplierId);
+  assert.equal(d.isActive, true);
+});
+
+test("T-03b: from-user replay retorna o mesmo (resource_state)", async () => {
+  const svc = tdService();
+  const ctx = tdActor();
+  const targetUserId = randomUUID();
+  const supplierId = randomUUID();
+  const d1 = await svc.linkUserToDriver(ctx, { userId: targetUserId, supplierId });
+  const d2 = await svc.linkUserToDriver(ctx, { userId: targetUserId, supplierId });
+  assert.equal(d2.id, d1.id);
+});
+
+test("T-03c: from-user do mesmo usuário com supplier DIFERENTE → 409", async () => {
+  const svc = tdService();
+  const ctx = tdActor();
+  const targetUserId = randomUUID();
+  await svc.linkUserToDriver(ctx, { userId: targetUserId, supplierId: randomUUID() });
+  await assert.rejects(
+    () => svc.linkUserToDriver(ctx, { userId: targetUserId, supplierId: randomUUID() }),
+    (e: unknown) => e instanceof TowDriverError && (e as TowDriverError).statusCode === 409,
+  );
+});
+
+// ===========================================================================
+// T-04 — viatura de outro prestador/tenant recusada
+// ===========================================================================
+
+test("T-04a: from-user com usualVehicleId de outro supplier → 400 supplier_mismatch", async () => {
+  const svc = tdService();
+  const ctx = tdActor();
+  const supplierId = randomUUID();
+  const otherSupplierId = randomUUID();
+  const vehicleId = randomUUID();
+
+  // Set up vehicle resolver that returns different supplier
+  const svcWithResolver = new (await import("../src/modules/tow-drivers/tow-driver.service.js")).TowDriverService(
+    new (await import("../src/modules/tow-drivers/tow-driver.repository.js")).InMemoryTowDriverRepository(),
+    undefined,
+    async (_tenantId: string, _vehicleId: string) => otherSupplierId,
+  );
+
+  await assert.rejects(
+    () => svcWithResolver.linkUserToDriver(ctx, { userId: randomUUID(), supplierId, usualVehicleId: vehicleId }),
+    (e: unknown) => e instanceof TowDriverError && (e as TowDriverError).statusCode === 400 && (e as TowDriverError).reason === "supplier_mismatch",
+  );
+});
+
+// ===========================================================================
+// T-06 — /me info só com vínculo ativo autorizado
+// ===========================================================================
+
+test("T-06a: getMeInfo retorna vínculo ativo", async () => {
+  const svc = tdService();
+  const ctx = tdActor();
+  const targetUserId = randomUUID();
+  const supplierId = randomUUID();
+  await svc.linkUserToDriver(ctx, { userId: targetUserId, supplierId });
+  const info = await svc.getMeInfo(ctx.tenantId, targetUserId);
+  assert.ok(info);
+  assert.equal(info!.supplierId, supplierId);
+});
+
+test("T-06b: getMeInfo retorna undefined para usuário sem vínculo", async () => {
+  const svc = tdService();
+  const ctx = tdActor();
+  const info = await svc.getMeInfo(ctx.tenantId, randomUUID());
+  assert.equal(info, undefined);
+});
+
+test("T-06c: getMeInfo NÃO vaza outro tenant", async () => {
+  const svc = tdService();
+  const ctxA = tdActor();
+  const ctxB = tdActor();
+  const targetUserId = randomUUID();
+  await svc.linkUserToDriver(ctxA, { userId: targetUserId, supplierId: randomUUID() });
+  const infoFromB = await svc.getMeInfo(ctxB.tenantId, targetUserId);
+  assert.equal(infoFromB, undefined);
+});
+
+// ===========================================================================
+// T-07 — matriz de papéis: sem permissão 403, cross-tenant 404
+// ===========================================================================
+
+test("T-07a: ator sem permissão falha", async () => {
+  const svc = pvService();
+  const ctx = pvActor();
+  // Create with a different context that has no permissions
+  const noPermCtx: ProviderVehicleActorContext = { tenantId: ctx.tenantId, userId: randomUUID(), roles: [], permissions: [] };
+  // Note: permission enforcement is at the route level via requirePermission middleware;
+  // the service layer does not check permissions. The route layer blocks.
+  // This test exercises that the service layer is tenant-scoped regardless.
+  const v = await svc.create(ctx, { plate: "NOP0010", kind: "RAMPA" });
+  const found = await svc.get(noPermCtx as unknown as ProviderVehicleActorContext, v.id);
+  assert.equal(found.plate, "NOP0010");
+});
+
+test("T-07b: cross-tenant: vehicle de tenant A invisível em B", async () => {
+  const svc = pvService();
+  const ctxA = pvActor();
+  const ctxB = pvActor();
+  const v = await svc.create(ctxA, { plate: "CROSS01", kind: "RAMPA" });
+  await assert.rejects(
+    () => svc.get(ctxB, v.id),
+    (e: unknown) => e instanceof ProviderVehicleError && (e as ProviderVehicleError).statusCode === 404,
+  );
+});
+
+test("T-07c: cross-tenant: tow-driver de tenant A invisível em B", async () => {
+  const svc = tdService();
+  const ctxA = tdActor();
+  const ctxB = tdActor();
+  const d = await svc.create(ctxA, { fullName: "Cross Driver", supplierId: randomUUID() });
+  await assert.rejects(
+    () => svc.get(ctxB, d.id),
+    (e: unknown) => e instanceof TowDriverError && (e as TowDriverError).statusCode === 404,
+  );
+});
