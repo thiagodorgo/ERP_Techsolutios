@@ -522,6 +522,7 @@ export class PrismaImpoundRepository implements ImpoundRepository {
         status: input.to,
         entered_at: input.setEnteredAt && !locked.entered_at ? input.event.occurredAt : undefined,
         frozen_at: input.setFrozenAt ? input.event.occurredAt : undefined,
+        seal_number: input.sealNumber,
       }),
     });
     const result = await this.insertEventTx(
@@ -531,6 +532,14 @@ export class PrismaImpoundRepository implements ImpoundRepository {
       locked.custody_hash_head,
       input.event,
     );
+    let current = result.process;
+    if (input.sealNumber) {
+      const sealed = await this.insertEventTx(
+        input.tenantId, input.processId, current.custodySeqHead, current.custodyHashHead ?? null,
+        { type: "SEAL", payload: { sealNumber: input.sealNumber }, occurredAt: input.event.occurredAt, actorId: input.event.actorId },
+      );
+      current = sealed.process;
+    }
     // Ω5P PR-20 — captura de interop na MESMA tx do append (I2): falha de qualquer passo → rollback de AMBOS
     // (o outbox nunca fica sem o CustodyEvent de origem, e vice-versa). SÓ captura — nunca chama Sivec real.
     if (OUTBOX_MILESTONE_STATUSES.has(input.to)) {
@@ -542,7 +551,7 @@ export class PrismaImpoundRepository implements ImpoundRepository {
         occurredAt: input.event.occurredAt,
       });
     }
-    return result.process;
+    return current;
   }
 
   async appendEvent(input: AppendEventInput): Promise<AppendEventResult> {

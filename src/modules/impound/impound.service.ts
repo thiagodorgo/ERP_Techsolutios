@@ -778,6 +778,11 @@ export class ImpoundService {
     const process = await this.get(actor, processId);
     const to = parseStatus(body.to);
     const reason = parseOptionalReason(body.reason);
+    const sealInput = body.sealNumber ?? body.seal_number;
+    if (sealInput !== undefined && !(process.status === "IN_REMOVAL" && to === "RECEPTION")) {
+      throw new ImpoundError(400, "IMPOUND_INVALID", "seal_only_on_reception", "Lacre só pode ser confirmado na chegada.");
+    }
+    const sealNumber = sealInput === undefined ? undefined : optionalString(sealInput, 80);
 
     // F2 (I3 REAL) — a guarda RECEPTION→ACTIVE_CUSTODY lê a VISTORIA de recepção REAL do processo, NÃO um flag do
     // cliente. `body.inspection_complete` foi REMOVIDO/ignorado: forjá-lo NÃO burla a guarda. Para as demais
@@ -793,6 +798,7 @@ export class ImpoundService {
       to: decision.to,
       setEnteredAt: decision.setEnteredAt,
       setFrozenAt: decision.setFrozenAt,
+      sealNumber,
       event: {
         type: "STATUS_CHANGE",
         payload: { from: decision.from, to: decision.to, reason: decision.reason ?? null },

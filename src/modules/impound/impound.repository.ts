@@ -449,10 +449,26 @@ export class InMemoryImpoundRepository implements ImpoundRepository {
       status: input.to,
       enteredAt: input.setEnteredAt ? process.enteredAt ?? input.event.occurredAt : process.enteredAt,
       frozenAt: input.setFrozenAt ? process.frozenAt ?? input.event.occurredAt : process.frozenAt,
+      sealNumber: input.sealNumber ?? process.sealNumber,
     };
-    this.processes.set(patched.id, patched);
-    const { process: withHead } = this.appendInternal(patched, input.event);
-    return withHead;
+    const eventCount = this.events.length;
+    const anchorCount = this.anchors.length;
+    try {
+      const { process: withHead } = this.appendInternal(patched, input.event);
+      if (!input.sealNumber) return withHead;
+      const sealed = this.appendInternal(withHead, {
+        type: "SEAL",
+        payload: { sealNumber: input.sealNumber },
+        occurredAt: input.event.occurredAt,
+        actorId: input.event.actorId,
+      });
+      return sealed.process;
+    } catch (error) {
+      this.events.length = eventCount;
+      this.anchors.length = anchorCount;
+      this.processes.set(process.id, process);
+      throw error;
+    }
   }
 
   async appendEvent(input: AppendEventInput): Promise<AppendEventResult> {

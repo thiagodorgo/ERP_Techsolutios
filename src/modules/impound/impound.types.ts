@@ -43,6 +43,7 @@ export const CUSTODY_EVENT_TYPES = [
   "NOTIFICATION",
   "PRESENTATION",
   "STATUS_CHANGE",
+  "SEAL",
   "RELEASE",
   // Ω5P PR-10a — SETTLEMENT: registro do ATO DE QUITAÇÃO (settled_*) na cadeia hash (I2). type é TEXT livre no
   // banco; a union é a allowlist da APP. RELEASE já existia (consumação da liberação).
@@ -338,6 +339,7 @@ export type ApplyTransitionInput = {
   readonly setEnteredAt: boolean;
   readonly setFrozenAt: boolean;
   readonly event: CustodyEventDraft;
+  readonly sealNumber?: string;
 };
 
 export type AppendEventInput = {
