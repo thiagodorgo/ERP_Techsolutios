@@ -1,8 +1,34 @@
 // B-LEG-M08-03 — pessoas do processo: o papel liga a pessoa à entrada e o retrato (snapshot) guarda, imutável,
 // o que foi escrito naquela entrada. DRIVER (quem dirigia na remoção) e RECIPIENT (quem retirou, confirmado pela
 // liberação) são papéis distintos (decisão do dono, recomendação aprovada em 01/12).
-export const PROCESS_PARTY_ROLES = ["OWNER", "BUYER", "DRIVER", "ATTORNEY", "PAYER"] as const;
+// B-LEG-M08-06 (§3.2) — vocabulário ÚNICO de papéis, igual ao CHECK process_party_roles_role_chk da
+// migração 20261202010000 (9 valores). Antes esta lista tinha 5 e a do módulo de fusão tinha 9: o banco
+// aceitava REPAIR_SHOP_CONTACT/TRANSPORTER, mas nenhuma rota conseguia registrá-los. Uma fonte só.
+export const PROCESS_PARTY_ROLES = [
+  "OWNER",
+  "BUYER",
+  "DRIVER",
+  "ATTORNEY",
+  "PAYER",
+  "RECIPIENT",
+  "REPAIR_SHOP_CONTACT",
+  "TRANSPORTER",
+  "AUCTION_WINNER",
+] as const;
 export type ProcessPartyRoleKind = (typeof PROCESS_PARTY_ROLES)[number];
+
+// O que a rota POST /impound-processes/:processId/parties pode registrar. RECIPIENT nasce pela liberação
+// (ProcessPartyService.registerRecipient) e AUCTION_WINNER pelo leilão — ficam FORA do cadastro manual.
+export const REGISTERABLE_PROCESS_PARTY_ROLES = [
+  "OWNER",
+  "BUYER",
+  "DRIVER",
+  "ATTORNEY",
+  "PAYER",
+  "REPAIR_SHOP_CONTACT",
+  "TRANSPORTER",
+] as const;
+export type RegisterableProcessPartyRoleKind = (typeof REGISTERABLE_PROCESS_PARTY_ROLES)[number];
 
 export type SnapshotContact = {
   readonly kind: "ADDRESS" | "PHONE" | "EMAIL";

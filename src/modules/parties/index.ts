@@ -10,6 +10,13 @@ export * from "./process-party.types.js";
 export * from "./process-party.repository.js";
 export * from "./process-party.service.js";
 export * from "./process-party.routes.js";
+// B-LEG-M08-06 — documentos de saída (Autorização de Transporte, Termo do Condutor, Termo da Oficina)
+// e o registro append-only de cada impressão.
+export * from "./process-document.types.js";
+export * from "./process-document.js";
+export * from "./process-document.repository.js";
+export * from "./process-document.service.js";
+export * from "./process-document.routes.js";
 export * from "./external-lookup/external-lookup.service.js";
 export type { ExternalLookupRepository, VehicleRegistryProvider } from "./external-lookup/external-lookup.types.js";
 export { InMemoryExternalLookupRepository } from "./external-lookup/external-lookup.repository.js";
