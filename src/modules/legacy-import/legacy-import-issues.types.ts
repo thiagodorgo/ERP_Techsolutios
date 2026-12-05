@@ -9,6 +9,12 @@ export const LEGACY_IMPORT_ISSUE_CODES = [
   "DUPLICATE_PERSON",
   "CREDENTIAL_REMOVED",
   "MONEY_UNEXPLAINED",
+  "M05_E01",
+  "M05_E02",
+  "M05_E03",
+  "M05_E04",
+  "M05_E05",
+  "M05_E06",
   // B-LEG-M07-08 — espera fiscal do arquivo antigo: situação fora do mapa e nota sem vínculo com o veículo/processo.
   "FIS_STATUS_UNKNOWN",
   "FIS_PROCESS_UNLINKED",

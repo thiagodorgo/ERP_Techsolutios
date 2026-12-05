@@ -49,6 +49,11 @@ export type RunLegacyImportInput = LegacyImportBatchIdentity & {
     import("./legacy-import.types.js").ProjectLegacyM09FoundationInput,
     "sourceSystem" | "importBatchId" | "actorUserId" | "sourceOrganizationMap"
   >;
+  /** B-LEG-M05-05 F1: acervo adicional, fora do manifesto M14. */
+  readonly m05Projection?: Omit<
+    import("./importers/m05.import.js").M05ArchiveInput,
+    "sourceSystem" | "importBatchId" | "actorUserId" | "sourceOrganizationMap"
+  >;
 };
 
 export class LegacyImportBatchRunner {
@@ -108,6 +113,7 @@ export class LegacyImportBatchRunner {
     await this.projectDepartmentTeams(input, batch.id);
     await this.projectBranches(input, batch.id);
     await this.projectM09Foundation(input, batch.id);
+    await this.projectM05Archive(input, batch.id);
 
     reconcileLegacyImportCounters(counters);
     if (await this.repository.countOpenBlockingIssues(input.tenantId, batch.id)) {
@@ -152,6 +158,18 @@ export class LegacyImportBatchRunner {
     if (!input.m09Projection) return;
     await this.repository.projectM09Foundation(input.tenantId, {
       ...input.m09Projection,
+      sourceSystem: input.sourceSystem,
+      importBatchId,
+      actorUserId: input.actorUserId,
+      sourceOrganizationMap: input.sourceOrganizationMap,
+    });
+  }
+
+  private async projectM05Archive(input: RunLegacyImportInput, importBatchId: string): Promise<void> {
+    if (!input.m05Projection) return;
+    if (!this.repository.projectM05Archive) throw new Error("legacy_m05_archive_target_missing");
+    await this.repository.projectM05Archive(input.tenantId, {
+      ...input.m05Projection,
       sourceSystem: input.sourceSystem,
       importBatchId,
       actorUserId: input.actorUserId,
