@@ -6,6 +6,8 @@ import { tenantContextMiddleware } from "../core-saas/middleware/tenant-context.
 import { handleAsyncRoute } from "../core-saas/routes/http.js";
 import { AuthorityCredentialController, type AuthorityCredentialServiceResolver } from "./authority-credential.controller.js";
 import { createDefaultAuthorityCredentialService } from "./authority-credential.service.js";
+import { createAuthorityUnitRouter, type AuthorityUnitServiceResolver } from "./authority-unit.routes.js";
+import { createDefaultAuthorityUnitService } from "./authority-unit.service.js";
 
 type ControllerResult = {
   readonly status?: number;
@@ -22,6 +24,8 @@ export const AUTHORITY_CREDENTIAL_PERMISSIONS = {
 
 export function createAuthorityCredentialRouter(
   resolveService: AuthorityCredentialServiceResolver = createDefaultAuthorityCredentialService,
+  // B-LEG-M09-02 — 2º resolvedor no FIM da assinatura (chamadas posicionais existentes seguem válidas).
+  resolveUnitService: AuthorityUnitServiceResolver = createDefaultAuthorityUnitService,
 ): Router {
   const router = Router();
   const controller = new AuthorityCredentialController(resolveService);
@@ -58,6 +62,14 @@ export function createAuthorityCredentialRouter(
       sendResult(response, await controller.suspend(request));
     }),
   );
+  // B-LEG-M09-02 (A-3) — reativar (SÓ SUSPENDED→ACTIVE; REVOKED é terminal → 409 no serviço).
+  router.post(
+    "/authority-credentials/:credentialId/reactivate",
+    requirePermission(AUTHORITY_CREDENTIAL_PERMISSIONS.manage),
+    handleAsyncRoute(async (request, response) => {
+      sendResult(response, await controller.reactivate(request));
+    }),
+  );
   router.post(
     "/authority-credentials/:credentialId/revoke",
     requirePermission(AUTHORITY_CREDENTIAL_PERMISSIONS.manage),
@@ -65,6 +77,11 @@ export function createAuthorityCredentialRouter(
       sendResult(response, await controller.revoke(request));
     }),
   );
+
+  // B-LEG-M09-02 — o router das UNIDADES é COMPOSTO aqui (o app.ts monta este router em /api/v1 e NÃO está no
+  // PERMITIDO da fatia 1): /api/v1/authority-units fica alcançável sem tocar no bootstrap. O sub-router traz os
+  // próprios middlewares (tenantContext + RBAC persistente) e as permissões authority_units:* (§5.3).
+  router.use(createAuthorityUnitRouter(resolveUnitService));
 
   return router;
 }

@@ -4,6 +4,9 @@ import type { AuthorityCredential } from "./authority-credential.types.js";
 // gerir (por isso failedLoginCount/lockedUntil ENTRAM aqui — é o console, não a resposta pública do login). O que
 // NUNCA sai: `passwordHash` (§2.8) e `tenantId` (resolvido pelo ator/claim; nunca ecoado). O ID é o da credencial
 // (recurso do console autenticado), não um oráculo público.
+// B-LEG-M09-02 (aditivo) — SUPERFÍCIE DO CONSOLE (T-016/S-03): + registration_number, functional_card,
+// agent_name, authority_unit_id e o RÓTULO da unidade (authorityUnitName, resolvido pelo controller). A
+// resposta do LOGIN do portal segue `{session, authorityName}` (authority-portal.dto.ts) SEM estes campos.
 
 export type AuthorityCredentialDto = {
   readonly id: string;
@@ -13,11 +16,16 @@ export type AuthorityCredentialDto = {
   readonly failedLoginCount: number;
   readonly lockedUntil: string | null;
   readonly lastLoginAt: string | null;
+  readonly registrationNumber: string | null;
+  readonly functionalCard: string | null;
+  readonly agentName: string | null;
+  readonly authorityUnitId: string | null;
+  readonly authorityUnitName: string | null;
   readonly createdAt: string;
   readonly updatedAt: string;
 };
 
-export function toAuthorityCredentialDto(credential: AuthorityCredential): AuthorityCredentialDto {
+export function toAuthorityCredentialDto(credential: AuthorityCredential, unitName?: string | null): AuthorityCredentialDto {
   return {
     id: credential.id,
     authorityName: credential.authorityName,
@@ -26,13 +34,28 @@ export function toAuthorityCredentialDto(credential: AuthorityCredential): Autho
     failedLoginCount: credential.failedLoginCount,
     lockedUntil: credential.lockedUntil ? credential.lockedUntil.toISOString() : null,
     lastLoginAt: credential.lastLoginAt ? credential.lastLoginAt.toISOString() : null,
+    registrationNumber: credential.registrationNumber,
+    functionalCard: credential.functionalCard,
+    agentName: credential.agentName,
+    authorityUnitId: credential.authorityUnitId,
+    authorityUnitName: credential.authorityUnitId ? unitName ?? null : null,
     createdAt: credential.createdAt.toISOString(),
     updatedAt: credential.updatedAt.toISOString(),
   };
 }
 
-export function toAuthorityCredentialListDto(credentials: readonly AuthorityCredential[]): {
+export function toAuthorityCredentialListDto(
+  credentials: readonly AuthorityCredential[],
+  unitNames?: ReadonlyMap<string, string>,
+): {
   readonly data: readonly AuthorityCredentialDto[];
 } {
-  return { data: credentials.map(toAuthorityCredentialDto) };
+  return {
+    data: credentials.map((credential) =>
+      toAuthorityCredentialDto(
+        credential,
+        credential.authorityUnitId ? unitNames?.get(credential.authorityUnitId) ?? null : null,
+      ),
+    ),
+  };
 }
