@@ -7588,7 +7588,7 @@ $ git show <head>:agent-orchestration/controle/decisoes.md | grep -A15 "D-INDICE
 ## D-DONO-0412-ALI-API-4-E-RITMO (2026-12-04 15:55 SP) — uma chave nova do Alibaba ("Ali API 4") e trava de ritmo semanal
 
 - **Palavras do dono:** *"pegue essa key do Alibaba [...], chame ela de \"Ali API 4\" e coloque ela qwen/deepseek com ate 6 tarefas paralelas, retire das do codex e uma sua do limite que estipulamos"* / *"Suavize o codex e você. Retire 2 tarefas do codex e uma sua."* / *"Você vai poder lançar até 6 no Alibaba novo."* / *"[...] Temos que ter uma estratégia para você nem o Codex acabarem tudo de uma hora só."* (a frase sobre o consumo da semana fica fora, por ser uso de conta).
-- **Regra:** a chave nova vive só numa variável de ambiente do usuário, fora do repositório; até 6 tarefas somadas nos braços dela; o Codex Plus e o Claude perdem uma vaga cada nessa hora (ajustadas depois pela `D-DONO-0412-MAIS-CADEIRAS`). **Leitura declarada:** "retire 2 tarefas do codex" = o Plus, a única conta com mais de uma tarefa.
+- **Regra:** a chave nova vive só numa variável de ambiente do usuário, fora do repositório; até 6 tarefas somadas nos braços dela; nessa hora o Codex Plus perde 2 tarefas e o Claude perde 1 subagente (ajustados depois pela `D-DONO-0412-MAIS-CADEIRAS`). **Leitura declarada:** "retire 2 tarefas do codex" = o Plus, a única conta com mais de uma tarefa.
 - **Trava de ritmo semanal** no lançador (ferramenta fora do repositório): cada conta Codex só lança abaixo de uma linha de consumo proporcional ao tempo até a renovação; desligá-la é só por ordem do dono.
 
 ## D-DONO-0412-CADEIRAS-FIXAS (2026-12-04 15:59 SP) e D-DONO-0412-MAIS-CADEIRAS (16:48 SP) — capacidade do Claude e do Codex Plus
