@@ -13,6 +13,9 @@ export interface CustomerRepository {
   create(input: CreateCustomerInput): Promise<Customer>;
   list(input: ListCustomersInput): Promise<ListCustomersResult>;
   findById(tenantId: string, customerId: string): Promise<Customer | undefined>;
+  // B-LEG-M04-01 — lookup DETERMINÍSTICO por documento EXATO no tenant (ponte do cadastro rápido).
+  // A unicidade [tenant_id, document] garante no máximo 1; devolve array para uniformidade com fornecedor.
+  findByDocument(tenantId: string, document: string): Promise<Customer[]>;
   update(input: UpdateCustomerInput): Promise<Customer | undefined>;
   reset?(): void;
 }
@@ -58,6 +61,12 @@ export class InMemoryCustomerRepository implements CustomerRepository {
     return customer?.tenantId === tenantId ? customer : undefined;
   }
 
+  async findByDocument(tenantId: string, document: string): Promise<Customer[]> {
+    return [...this.customers.values()].filter(
+      (customer) => customer.tenantId === tenantId && customer.document === document,
+    );
+  }
+
   async update(input: UpdateCustomerInput): Promise<Customer | undefined> {
     const current = await this.findById(input.tenantId, input.customerId);
     if (!current) return undefined;
@@ -70,6 +79,19 @@ export class InMemoryCustomerRepository implements CustomerRepository {
     this.customers.set(updated.id, updated);
 
     return updated;
+  }
+
+  // B-LEG-M04-01 (A-02) — portas de journal da unidade de trabalho (mesmo contrato dos repositórios InMemory
+  // do financeiro): snapshot/restore por tenant para o rollback desfazer SOMENTE o que a unidade escreveu.
+  snapshotTenantForUow(tenantId: string): Customer[] {
+    return [...this.customers.values()].filter((customer) => customer.tenantId === tenantId).map((customer) => ({ ...customer }));
+  }
+
+  restoreTenantForUow(tenantId: string, rows: readonly Customer[]): void {
+    for (const [id, customer] of [...this.customers]) {
+      if (customer.tenantId === tenantId) this.customers.delete(id);
+    }
+    for (const row of rows) this.customers.set(row.id, { ...row });
   }
 
   reset(): void {

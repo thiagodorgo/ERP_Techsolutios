@@ -5,6 +5,7 @@ import { normalizeChassisKey, normalizePlateKey, normalizeRenavamKey } from "../
 import type { YardRepository } from "../yard/yard.repository.js";
 import type { EntryCorrectionScope } from "./impound-entry-correction.js";
 import { computeEventHash, genesisHash, type CrossAnchor } from "./impound.hashchain.js";
+import type { InspectionReviewFacts } from "./impound.inspection-review.js";
 import type {
   AddInspectionPhotoInput,
   CompleteInspectionInput,
@@ -116,6 +117,10 @@ export interface ImpoundRepository {
   completeInspection(input: CompleteInspectionInput): Promise<CompleteInspectionResult>;
   // Estado bruto para a guarda I3 (inspeção + conjuntos armazenados + conjuntos obrigatórios configurados).
   getIntakeState(tenantId: string, processId: string): Promise<IntakeState | undefined>;
+  // B-LEG-M02-09 — fatos da fila de conferência, em LOTE, para os processos já recortados pelo serviço: vistoria,
+  // fotos armazenadas (só estágio/posição), conjuntos do perfil, T.R.V. anexado e nomes de pátio/tipo. Tudo dentro
+  // da organização; nenhum storage_key/fileUrl.
+  listInspectionReviewFacts(tenantId: string, processes: readonly ImpoundProcess[]): Promise<readonly InspectionReviewFacts[]>;
 
   // ── PR-06: ocupação ATÔMICA (I1 real, 1 tx cross-módulo) ──────────────────────────────────────────────────
   findSpotAccessScope(tenantId: string, spotId: string): Promise<SpotAccessScope | undefined>;
@@ -724,6 +729,38 @@ export class InMemoryImpoundRepository implements ImpoundRepository {
       actorId: input.actorId,
     });
     return { inspection: completed, process: withEvent };
+  }
+
+  async listInspectionReviewFacts(tenantId: string, processes: readonly ImpoundProcess[]): Promise<readonly InspectionReviewFacts[]> {
+    const { getMemoryAttachmentRepositoryForTests } = await import("../attachments/attachment.service.js");
+    const { getMemoryVehicleTypeRepositoryForTests } = await import("../vehicle-types/vehicle-types.service.js");
+    const attachments = getMemoryAttachmentRepositoryForTests();
+    const vehicleTypes = getMemoryVehicleTypeRepositoryForTests();
+    const facts: InspectionReviewFacts[] = [];
+    for (const process of processes) {
+      if (process.tenantId !== tenantId) continue;
+      const inspection = this.inspections.get(process.id);
+      const ownInspection = inspection && inspection.tenantId === tenantId ? inspection : undefined;
+      const photos = ownInspection
+        ? this.photos
+          .filter((photo) => photo.tenantId === tenantId && photo.inspectionId === ownInspection.id && photo.status === "stored")
+          .map((photo) => ({ stage: photo.stage, position: photo.position }))
+        : [];
+      const documents = await attachments.listAttachments(tenantId, "custody_document", process.id);
+      const hasRemovalDocument = documents.some((document) => document.status === "stored" && document.metadata.documentType === "trv");
+      const yard = process.yardId && this.yardRepository ? await this.yardRepository.findYardById(tenantId, process.yardId) : undefined;
+      const vehicleType = process.vehicleTypeId ? await vehicleTypes.findById(tenantId, process.vehicleTypeId) : undefined;
+      facts.push({
+        processId: process.id,
+        ...(ownInspection ? { inspection: ownInspection } : {}),
+        photos,
+        profileRequiredSets: this.profileRequiredSets.get(`${tenantId}:${process.profileId}`) ?? null,
+        hasRemovalDocument,
+        ...(yard ? { yardName: yard.name } : {}),
+        ...(vehicleType ? { vehicleTypeName: vehicleType.name } : {}),
+      });
+    }
+    return facts;
   }
 
   async getIntakeState(tenantId: string, processId: string): Promise<IntakeState | undefined> {

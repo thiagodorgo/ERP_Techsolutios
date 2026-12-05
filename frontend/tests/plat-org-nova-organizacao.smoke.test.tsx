@@ -20,7 +20,7 @@ const plans: PlatformCatalogPlan[] = [{ id: "plan-1", code: "business", name: "P
 const profile = { complete: false, missing: ["email"], legalName: "Empresa Existente", document: "11222333000181", email: null, address: { postalCode: null, street: null, number: null, district: null, city: null, cityIbge: null, state: null }, paymentMethod: "pix" } as const;
 const result: CreatePlatformOrganizationResult = {
   organization: ORGANIZATION_A,
-  provisioning: { group: { status: "done" }, profile: { status: "skipped" }, subscription: { status: "skipped" }, admin: { status: "skipped" } },
+  provisioning: { group: { status: "done" }, costCenter: { status: "done" }, profile: { status: "skipped" }, subscription: { status: "skipped" }, admin: { status: "skipped" } },
 };
 
 const settle = async () => {
@@ -120,7 +120,7 @@ test("FT8 Alterar fica desligado durante o envio e não troca o passo corrente",
     assert.equal(propsOf(alter).disabled, true);
     await React.act(async () => (propsOf(alter).onClick as () => void)());
     assert.match(text(elements(container, (element) => element.getAttribute("aria-current") === "step")[0]!), /Etapa 4 de 4/);
-    finish(jsonResponse({ data: { organization: ORGANIZATION_A, provisioning: { group: { status: "done" }, profile: { status: "skipped" }, subscription: { status: "skipped" }, admin: { status: "skipped" } } } }));
+    finish(jsonResponse({ data: { organization: ORGANIZATION_A, provisioning: { group: { status: "done" }, costCenter: { status: "done" }, profile: { status: "skipped" }, subscription: { status: "skipped" }, admin: { status: "skipped" } } } }));
     await settle();
   } finally {
     globalThis.fetch = previous;
@@ -134,7 +134,7 @@ test("FT2 grupo e nome chegam ao POST real, sem slug ou roles", async () => {
   const previous = globalThis.fetch;
   globalThis.fetch = (async (_input: RequestInfo | URL, init?: RequestInit) => {
     calls.push({ method: init?.method, body: init?.body ? JSON.parse(String(init.body)) : undefined });
-    return jsonResponse({ data: { organization: ORGANIZATION_A, provisioning: { group: { status: "done" }, profile: { status: "skipped" }, subscription: { status: "skipped" }, admin: { status: "skipped" } } } });
+    return jsonResponse({ data: { organization: ORGANIZATION_A, provisioning: { group: { status: "done" }, costCenter: { status: "done" }, profile: { status: "skipped" }, subscription: { status: "skipped" }, admin: { status: "skipped" } } } });
   }) as typeof fetch;
   try { await createPlatformTenant({ name: "Filial Norte", group: { id: "group-1" } }); }
   finally { globalThis.fetch = previous; }
@@ -148,7 +148,7 @@ test("FT2 grupo e nome chegam ao POST real, sem slug ou roles", async () => {
 test("FT3 resultado parcial lista somente complementos específicos e nunca recria", () => {
   const result: CreatePlatformOrganizationResult = {
     organization: ORGANIZATION_A,
-    provisioning: { group: { status: "done" }, profile: { status: "failed" }, subscription: { status: "skipped" }, admin: { status: "failed" } },
+    provisioning: { group: { status: "done" }, costCenter: { status: "done" }, profile: { status: "failed" }, subscription: { status: "skipped" }, admin: { status: "failed" } },
   };
   assert.deepEqual(pendingProvisioningSteps(result), ["profile", "subscription", "admin"]);
 });
@@ -239,7 +239,7 @@ test("FT4 senha efêmera copia no clique e não reaparece ao reabrir", async () 
   const container = dom.doc.createElement("div");
   dom.doc.body.appendChild(container);
   const root = createRoot(container as unknown as Element);
-  const result: CreatePlatformOrganizationResult = { organization: ORGANIZATION_A, provisioning: { group: { status: "done" }, profile: { status: "skipped" }, subscription: { status: "skipped" }, admin: { status: "done" } }, temporaryPassword: "Unica-9x!" };
+  const result: CreatePlatformOrganizationResult = { organization: ORGANIZATION_A, provisioning: { group: { status: "done" }, costCenter: { status: "done" }, profile: { status: "skipped" }, subscription: { status: "skipped" }, admin: { status: "done" } }, temporaryPassword: "Unica-9x!" };
   await React.act(async () => root.render(<NewOrganizationResultView result={result} onClose={() => undefined} />));
   const copy = elements(container, (element) => element.localName === "button" && text(element) === "Copiar")[0];
   assert.ok(copy);

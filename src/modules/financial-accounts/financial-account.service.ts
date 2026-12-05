@@ -24,6 +24,7 @@ import {
   parseOptionalBankName,
   parseOptionalDocument,
   parseOptionalNotes,
+  parseOptionalSearch,
   parseRequiredUuid,
   readOptionalBoolean,
 } from "./financial-account.validators.js";
@@ -38,6 +39,7 @@ export class FinancialAccountService {
       tenantId: actor.tenantId,
       includeInactive: readOptionalBoolean(query.include_inactive ?? query.includeInactive) ?? false,
       kind: parseKindFilter(query.kind),
+      search: parseOptionalSearch(query.search),
       limit: parseLimit(query.limit),
       offset: parseOffset(query.offset),
     };
