@@ -44,6 +44,7 @@ assert.ok(sourceUrl, "T-M2..T-M5 exigem DATABASE_URL em Postgres próprio ou no 
 let admin: ReturnType<typeof createPrismaClient>;
 let db: ReturnType<typeof createPrismaClient>;
 let databaseName: string;
+let roleName: string;
 let tenantId: string;
 let batchId: string;
 
@@ -67,6 +68,10 @@ before(async () => {
     cwd: ROOT, env: { ...process.env, DATABASE_URL: drillUrl }, stdio: "pipe", timeout: 900_000,
   });
   db = createPrismaClient(drillUrl);
+  roleName = `d0808f1_role_${randomUUID().replaceAll("-", "").slice(0, 12)}`;
+  await db.$executeRawUnsafe(`CREATE ROLE "${roleName}" LOGIN NOSUPERUSER NOBYPASSRLS`);
+  await db.$executeRawUnsafe(`GRANT USAGE ON SCHEMA public TO "${roleName}"`);
+  await db.$executeRawUnsafe(`GRANT INSERT, SELECT ON legacy_import_issues TO "${roleName}"`);
   const tenants = await db.$queryRawUnsafe<Array<{ id: string }>>(
     `INSERT INTO tenants (name, slug) VALUES ($1, $1) RETURNING id`, databaseName,
   );
@@ -84,15 +89,20 @@ before(async () => {
 after(async () => {
   await db?.$disconnect();
   if (admin && databaseName) await admin.$executeRawUnsafe(`DROP DATABASE "${databaseName}"`);
+  if (admin && roleName) await admin.$executeRawUnsafe(`DROP ROLE "${roleName}"`);
   await admin?.$disconnect();
 });
 
 async function insert(code: string) {
-  await db.$executeRawUnsafe(
-    `INSERT INTO legacy_import_issues (tenant_id, import_batch_id, source_table, source_key_ref, issue_code, severity, reason)
-     VALUES ($1::uuid, $2::uuid, 'synthetic', $3, $4, 'blocking', 'synthetic_reason')`,
-    tenantId, batchId, randomUUID(), code,
-  );
+  await db.$transaction(async (tx) => {
+    await tx.$executeRawUnsafe(`SET LOCAL ROLE "${roleName}"`);
+    await tx.$queryRawUnsafe(`SELECT set_config('app.current_tenant_id', $1, true)`, tenantId);
+    await tx.$executeRawUnsafe(
+      `INSERT INTO legacy_import_issues (tenant_id, import_batch_id, source_table, source_key_ref, issue_code, severity, reason)
+       VALUES ($1::uuid, $2::uuid, 'synthetic', $3, $4, 'blocking', 'synthetic_reason')`,
+      tenantId, batchId, randomUUID(), code,
+    );
+  });
 }
 
 test("T-M2 drill por prefixo preserva 12 códigos e aceita 10 novos por INSERT real", async () => {
@@ -127,6 +137,10 @@ test("T-M3 pg_get_constraintdef coincide com o texto inteiro da lista de 22 cód
 });
 
 test("T-M5 RLS FORCE política e índices permanecem pelo nome", async () => {
+  const role = await db.$queryRawUnsafe<Array<{ rolsuper: boolean; rolbypassrls: boolean }>>(
+    `SELECT rolsuper, rolbypassrls FROM pg_roles WHERE rolname=$1`, roleName,
+  );
+  assert.deepEqual(role, [{ rolsuper: false, rolbypassrls: false }]);
   const rows = await db.$queryRawUnsafe<Array<{ relrowsecurity: boolean; relforcerowsecurity: boolean }>>(
     `SELECT relrowsecurity, relforcerowsecurity FROM pg_class WHERE relname='legacy_import_issues'`,
   );
@@ -143,6 +157,18 @@ test("T-M5 RLS FORCE política e índices permanecem pelo nome", async () => {
     "legacy_import_issues_tenant_batch_state_idx", "legacy_import_issues_tenant_code_created_idx",
     "legacy_import_issues_tenant_id_id_key", "legacy_import_issues_tenant_severity_state_idx",
   ]);
+  const visible = await db.$transaction(async (tx) => {
+    await tx.$executeRawUnsafe(`SET LOCAL ROLE "${roleName}"`);
+    await tx.$queryRawUnsafe(`SELECT set_config('app.current_tenant_id', $1, true)`, tenantId);
+    return tx.$queryRawUnsafe<Array<{ count: bigint }>>(`SELECT count(*) AS count FROM legacy_import_issues`);
+  });
+  assert.equal(Number(visible[0]!.count), 22);
+  const hidden = await db.$transaction(async (tx) => {
+    await tx.$executeRawUnsafe(`SET LOCAL ROLE "${roleName}"`);
+    await tx.$queryRawUnsafe(`SELECT set_config('app.current_tenant_id', $1, true)`, randomUUID());
+    return tx.$queryRawUnsafe<Array<{ count: bigint }>>(`SELECT count(*) AS count FROM legacy_import_issues`);
+  });
+  assert.equal(Number(hidden[0]!.count), 0);
 });
 
 test("T-M4 rollback devolve 12 códigos sem perder linha antiga", async () => {
