@@ -148,18 +148,20 @@ if (!connectionString) {
     const tenantA = await newTenant();
     const userA = await newUser(tenantA);
     const userB = await newUser(tenantA);
-    await assert.rejects(() => repository.reserve(tenantA, userA, new Date("2026-12-03T15:00:00.000Z")),
+    // B-LEG-M08-10C (Emenda 1 §E1.2.7): a reserva passa a guardar o processo; só o ponto de chamada muda.
+    const processA = await newProcess(tenantA, await newProfile(tenantA), null, "ABC1D23");
+    await assert.rejects(() => repository.reserve(tenantA, userA, new Date("2026-12-03T15:00:00.000Z"), processA),
       (error: unknown) => error instanceof ExternalLookupError && error.statusCode === 403 && error.reason === "daily_limit_not_configured");
     await repository.setDailyLimit(tenantA, userA, 1, userA);
     await repository.setDailyLimit(tenantA, userB, 1, userA);
-    const first = await repository.reserve(tenantA, userA, new Date("2026-12-03T23:59:59.000Z")); // 20:59 SP 03/12
+    const first = await repository.reserve(tenantA, userA, new Date("2026-12-03T23:59:59.000Z"), processA); // 20:59 SP 03/12
     assert.equal(first.remaining, 0);
     assert.equal(first.usageDate, "2026-12-03", "dia de negócio SP");
-    await assert.rejects(() => repository.reserve(tenantA, userA, new Date("2026-12-04T02:59:59.000Z")), // 23:59 SP 03/12 — MESMO dia
+    await assert.rejects(() => repository.reserve(tenantA, userA, new Date("2026-12-04T02:59:59.000Z"), processA), // 23:59 SP 03/12 — MESMO dia
       (error: unknown) => error instanceof ExternalLookupError && error.statusCode === 429);
-    const otherUser = await repository.reserve(tenantA, userB, new Date("2026-12-04T02:59:59.000Z"));
+    const otherUser = await repository.reserve(tenantA, userB, new Date("2026-12-04T02:59:59.000Z"), processA);
     assert.equal(otherUser.remaining, 0, "o teto é por usuário");
-    const nextDay = await repository.reserve(tenantA, userA, new Date("2026-12-04T03:00:00.000Z")); // 00:00 SP 04/12 — dia NOVO
+    const nextDay = await repository.reserve(tenantA, userA, new Date("2026-12-04T03:00:00.000Z"), processA); // 00:00 SP 04/12 — dia NOVO
     assert.equal(nextDay.usageDate, "2026-12-04");
     assert.equal(await usedCount(tenantA, userA, "2026-12-03"), 1);
     assert.equal(await usedCount(tenantA, userA, "2026-12-04"), 1);
@@ -171,7 +173,7 @@ if (!connectionString) {
     const profileA = await newProfile(tenantA);
     const processA = await newProcess(tenantA, profileA, null, "ABC1D23");
     await repository.setDailyLimit(tenantA, userA, 1, userA);
-    const reservation = await repository.reserve(tenantA, userA, new Date("2026-12-03T23:59:59.000Z")); // dia SP 2026-12-03
+    const reservation = await repository.reserve(tenantA, userA, new Date("2026-12-03T23:59:59.000Z"), processA); // dia SP 2026-12-03
     assert.equal(await usedCount(tenantA, userA, "2026-12-03"), 1);
     const failureInput = { tenantId: tenantA, userId: userA, processId: processA, ...commonCall, reservation };
     const outcome = await repository.recordFailure(failureInput, "provider_unavailable");
@@ -183,7 +185,7 @@ if (!connectionString) {
     const [failedCalls] = await db.$queryRawUnsafe<Array<{ n: number }>>(
       `SELECT count(*)::int AS n FROM external_lookup_calls WHERE tenant_id = $1::uuid AND status = 'FAILED'`, tenantA);
     assert.equal(failedCalls.n, 2, "o registro de chamada é append-only: as duas falhas ficam gravadas");
-    const retry = await repository.reserve(tenantA, userA, new Date("2026-12-04T02:00:00.000Z")); // ainda dia SP 03/12
+    const retry = await repository.reserve(tenantA, userA, new Date("2026-12-04T02:00:00.000Z"), processA); // ainda dia SP 03/12
     assert.equal(retry.remaining, 0, "com a cota devolvida, a nova tentativa no MESMO dia SP é permitida");
   });
 
@@ -193,7 +195,7 @@ if (!connectionString) {
     const profileA = await newProfile(tenantA);
     const processA = await newProcess(tenantA, profileA, null, "ABC1D23");
     await repository.setDailyLimit(tenantA, userA, 1, userA);
-    const reservation = await repository.reserve(tenantA, userA, new Date("2026-12-03T15:00:00.000Z"));
+    const reservation = await repository.reserve(tenantA, userA, new Date("2026-12-03T15:00:00.000Z"), processA);
     const outcome = await repository.recordResult({ tenantId: tenantA, userId: userA, processId: processA, ...commonCall, reservation, result: { status: "NOT_FOUND", opaqueResult: { providerReference: "db-fixture" } } });
     assert.equal(outcome.status, "NOT_FOUND");
     assert.equal(await reservationStatus(reservation.id), "CONSUMED");
@@ -213,7 +215,7 @@ if (!connectionString) {
       `INSERT INTO process_party_roles (tenant_id, process_id, party_id, role, source, snapshot) VALUES ($1::uuid, $2::uuid, $3::uuid, 'OWNER', 'operator', '{}'::jsonb)`, tenantA, processA, ownerParty);
 
     await repository.setDailyLimit(tenantA, userA, 5, userA);
-    const reservation1 = await repository.reserve(tenantA, userA, new Date("2026-12-03T15:00:00.000Z"));
+    const reservation1 = await repository.reserve(tenantA, userA, new Date("2026-12-03T15:00:00.000Z"), processA);
     const divergente = await repository.recordResult({
       tenantId: tenantA, userId: userA, processId: processA, ...commonCall, reservation: reservation1,
       result: found({ displayName: "Outra Pessoa Sintética", documentType: "CPF", documentKey: "99988877766", phone: "22222222222" }),
@@ -230,7 +232,7 @@ if (!connectionString) {
     assert.equal(roleRows.length, 1, "nenhum papel OWNER novo foi criado");
     assert.equal(roleRows[0]!.party_id, ownerParty);
 
-    const reservation2 = await repository.reserve(tenantA, userA, new Date("2026-12-03T15:10:00.000Z"));
+    const reservation2 = await repository.reserve(tenantA, userA, new Date("2026-12-03T15:10:00.000Z"), processA);
     const coincidente = await repository.recordResult({
       tenantId: tenantA, userId: userA, processId: processA, ...commonCall, reservation: reservation2,
       result: found({ displayName: "Pessoa Sintética da Base", documentType: "CPF", documentKey: "111.222.333-44", phone: "33333333333" }),
@@ -255,7 +257,7 @@ if (!connectionString) {
       await withTenantRls(db, tenantId, async (tx: any) => {
         await tx.$executeRawUnsafe(`INSERT INTO external_lookup_limits (tenant_id, user_id, daily_limit) VALUES ($1::uuid, $2::uuid, 2)`, tenantId, userId);
       });
-      const reservation = await repository.reserve(tenantId, userId, new Date("2026-12-03T15:00:00.000Z"));
+      const reservation = await repository.reserve(tenantId, userId, new Date("2026-12-03T15:00:00.000Z"), processId);
       await repository.recordFailure({ tenantId, userId, processId, ...commonCall, reservation }, "provider_unavailable");
     }
     const visible = await withTenantRls(role.client, tenantA, async (tx: any) => {
@@ -276,6 +278,7 @@ if (!connectionString) {
     const actor = { tenantId: tenantA, userId: userA, roles: ["operator"] as const, permissions: ["parties:external_lookup"] as const };
     const counter = { calls: 0 };
     const provider = {
+      ready: true,
       source: "fake-registry",
       unitCost: "1.250000",
       currency: "BRL",

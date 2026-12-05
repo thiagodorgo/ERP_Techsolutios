@@ -511,6 +511,12 @@
   "GET /api/v1/parties/duplicates": {
     "classe": "NAO-ALCANCADA"
   },
+  "GET /api/v1/parties/external-lookups/limits": {
+    "classe": "NAO-ALCANCADA"
+  },
+  "GET /api/v1/parties/external-lookups/me": {
+    "classe": "NAO-ALCANCADA"
+  },
   "GET /api/v1/parties/legal-entities/branches/:targetId": {
     "classe": "NAO-ALCANCADA"
   },

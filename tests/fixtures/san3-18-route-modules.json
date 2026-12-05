@@ -190,6 +190,8 @@
  "GET /api/v1/parties/authorized-transporters": "NUCLEO",
  "GET /api/v1/parties/bank-accounts/:accountId/events": "NUCLEO",
  "GET /api/v1/parties/duplicates": "NUCLEO",
+ "GET /api/v1/parties/external-lookups/limits": "NUCLEO",
+ "GET /api/v1/parties/external-lookups/me": "NUCLEO",
  "GET /api/v1/parties/legal-entities/branches/:targetId": "NUCLEO",
  "GET /api/v1/parties/legal-entities/organization": "NUCLEO",
  "GET /api/v1/parties/legal-entities/yards/:targetId": "NUCLEO",

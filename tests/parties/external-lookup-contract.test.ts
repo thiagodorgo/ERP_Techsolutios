@@ -63,6 +63,7 @@ test("POST external-owner-lookup 201 devolve SOMENTE a allowlist (sem opaco, cus
         partyId: randomUUID(),
         partyCreated: true,
         contactsAdded: 2,
+        application: "OWNER_CREATED",
         remainingToday: 3,
       };
     },
@@ -75,7 +76,7 @@ test("POST external-owner-lookup 201 devolve SOMENTE a allowlist (sem opaco, cus
     assert.equal(response.status, 201);
     const body = (await response.json()) as { data: Record<string, unknown> };
     assert.deepEqual(Object.keys(body.data).sort(), [
-      "contactsAdded", "id", "occurredAt", "ownerSuggestion", "partyCreated", "partyId", "remainingToday", "source", "status",
+      "application", "contactsAdded", "id", "occurredAt", "ownerSuggestion", "partyCreated", "partyId", "remainingToday", "source", "status",
     ]);
     assert.equal(body.data.occurredAt, "2026-12-03T15:00:00.000Z");
     assert.equal(body.data.ownerSuggestion, null);
@@ -97,6 +98,7 @@ test("POST external-owner-lookup 201 expõe a sugestão t1-14 apenas mascarada",
         partyId: randomUUID(),
         partyCreated: false,
         contactsAdded: 0,
+        application: "SUGGESTION_MISMATCH",
         remainingToday: 1,
         ownerSuggestion: {
           partyId: randomUUID(),
@@ -153,6 +155,7 @@ test("POST external-owner-lookup 503 sanitizado quando o PROVEDOR lança erro es
   repository.seedProcess({ tenantId, processId, plate: "ABC1D23" });
   const counter = { calls: 0 };
   const provider: VehicleRegistryProvider = {
+    ready: true,
     source: "fake-registry",
     unitCost: "1.250000",
     currency: "BRL",

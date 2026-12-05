@@ -889,6 +889,10 @@ const NOVAS: ReadonlyMap<string, string> = new Map([
     k("L1", "src/modules/release/release-document-requirements.prisma.ts", "-.syncCustodyDocumentReleaseRequirements", "client.releaseRequirementCheck", "releaseRequirementCheck.updateMany", "release_requirement_checks", "PARAMETRO(client)", "×2"),
     "B-LEG-M02-07B: as duas projeções (satisfação e evidência) rodam no mesmo tx tenant-scoped e restringem update por tenant_id, release_id e code; a projeção de evidência ainda exige satisfied=false. Os testes do bloco cobrem isolamento, última exclusão e concorrência.",
   ],
+  [
+    k("L1", "src/modules/parties/external-lookup/external-lookup-prisma.repository.ts", "-.settledReservation", "tx", "RAW-SQL($queryRaw)", "external_lookup_reservations", "PARAMETRO(tx)", "×1"),
+    "B-LEG-M08-10C: settledReservation só é chamada dentro do callback de withTenantRls de recordResult e recordUnappliedResult (o tx recebido já tem app.current_tenant_id); lê o status de UMA reserva filtrando tenant_id e id, depois de o UPDATE da transição única não achar a reserva RESERVED, para responder 409 reservation_already_settled. Não escreve nada.",
+  ],
 ]);
 
 type GeneratorRun = { readonly status: number | null; readonly stdout: string; readonly stderr: string; readonly keys: string[] };

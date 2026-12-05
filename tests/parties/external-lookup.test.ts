@@ -14,12 +14,36 @@ const userA = randomUUID();
 const userB = randomUUID();
 const processA = randomUUID();
 
+// B-LEG-M08-10C: a normalização (§3.1) só aceita CPF/CNPJ com dígito verificador válido; os documentos são
+// SINTÉTICOS, gerados por função (nunca documento real).
+function syntheticCpf(base9: string): string {
+  const digits = base9.split("").map(Number);
+  for (const length of [9, 10]) {
+    const rest = (digits.slice(0, length).reduce((total, digit, index) => total + digit * (length + 1 - index), 0) * 10) % 11;
+    digits.push(rest === 10 ? 0 : rest);
+  }
+  return digits.join("");
+}
+function syntheticCnpj(base12: string): string {
+  const digits = base12.split("").map(Number);
+  for (const weights of [[5, 4, 3, 2, 9, 8, 7, 6, 5, 4, 3, 2], [6, 5, 4, 3, 2, 9, 8, 7, 6, 5, 4, 3, 2]]) {
+    const rest = weights.reduce((total, weight, index) => total + digits[index]! * weight, 0) % 11;
+    digits.push(rest < 2 ? 0 : 11 - rest);
+  }
+  return digits.join("");
+}
+const CPF_A = syntheticCpf("900000002");
+const CPF_A_PONTUADO = `${CPF_A.slice(0, 3)}.${CPF_A.slice(3, 6)}.${CPF_A.slice(6, 9)}-${CPF_A.slice(9)}`;
+const CPF_B = syntheticCpf("900000003");
+const CNPJ_A = syntheticCnpj("900000000002");
+
 function actor(tenantId = tenantA, userId = userA) {
   return { tenantId, userId, roles: ["operator"] as const, permissions: ["parties:external_lookup"] as const };
 }
 
 function provider(counter: { calls: number }): VehicleRegistryProvider {
   return {
+    ready: true,
     source: "fake-registry",
     unitCost: "1.250000",
     currency: "BRL",
@@ -42,6 +66,7 @@ function provider(counter: { calls: number }): VehicleRegistryProvider {
 
 function providerWithOwner(owner: ExternalOwner, counter: { calls: number }): VehicleRegistryProvider {
   return {
+    ready: true,
     source: "fake-registry",
     unitCost: "1.250000",
     currency: "BRL",
@@ -83,10 +108,10 @@ test("resultado externo com MESMA identidade acrescenta contato sem sobrescrever
   // emenda). As provas de não-sobrescrita e de privacidade do opaco foram MANTIDAS.
   const repository = new InMemoryExternalLookupRepository();
   const partyId = randomUUID();
-  repository.seedParty({ id: partyId, tenantId: tenantA, displayName: "Pessoa Informada pela Operação", documentType: "CPF", documentKey: "11122233344", contacts: [{ kind: "PHONE", source: "operator", phone: "11111111111" }] });
+  repository.seedParty({ id: partyId, tenantId: tenantA, displayName: "Pessoa Informada pela Operação", documentType: "CPF", documentKey: CPF_A, contacts: [{ kind: "PHONE", source: "operator", phone: "11111111111" }] });
   repository.seedProcess({ tenantId: tenantA, processId: processA, plate: "ABC1D23", ownerPartyId: partyId });
   const counter = { calls: 0 };
-  const service = new ExternalLookupService(repository, providerWithOwner({ displayName: "Pessoa Sintética da Base", documentType: "CPF", documentKey: "111.222.333-44", address: { street: "Via Sintética", city: "Cidade Sintética", state: "SP", postalCode: "01001000" }, phone: "00000000000" }, counter), organizationWide);
+  const service = new ExternalLookupService(repository, providerWithOwner({ displayName: "Pessoa Sintética da Base", documentType: "CPF", documentKey: CPF_A_PONTUADO, address: { street: "Via Sintética", city: "Cidade Sintética", state: "SP", postalCode: "01001000" }, phone: "00000000000" }, counter), organizationWide);
   await service.configureDailyLimit(actor(), userA, 2);
   const result = await service.lookupOwner(actor(), processA);
   const party = repository.parties.get(partyId)!;
@@ -103,10 +128,10 @@ test("resultado externo com MESMA identidade acrescenta contato sem sobrescrever
 test("documento externo divergente preserva proprietário e todos os contatos (t1-14)", async () => {
   const repository = new InMemoryExternalLookupRepository();
   const partyId = randomUUID();
-  repository.seedParty({ id: partyId, tenantId: tenantA, displayName: "Proprietário Cadastrado", documentType: "CPF", documentKey: "11122233344", contacts: [{ kind: "PHONE", source: "operator", phone: "11111111111" }] });
+  repository.seedParty({ id: partyId, tenantId: tenantA, displayName: "Proprietário Cadastrado", documentType: "CPF", documentKey: CPF_A, contacts: [{ kind: "PHONE", source: "operator", phone: "11111111111" }] });
   repository.seedProcess({ tenantId: tenantA, processId: processA, plate: "ABC1D23", ownerPartyId: partyId });
   const counter = { calls: 0 };
-  const service = new ExternalLookupService(repository, providerWithOwner({ displayName: "Outra Pessoa da Base", documentType: "CPF", documentKey: "99988877766", phone: "22222222222", email: "outra@example.invalid" }, counter), organizationWide);
+  const service = new ExternalLookupService(repository, providerWithOwner({ displayName: "Outra Pessoa da Base", documentType: "CPF", documentKey: CPF_B, phone: "22222222222", email: "outra@example.invalid" }, counter), organizationWide);
   await service.configureDailyLimit(actor(), userA, 2);
   const result = await service.lookupOwner(actor(), processA);
   const party = repository.parties.get(partyId)!;
@@ -119,8 +144,8 @@ test("documento externo divergente preserva proprietário e todos os contatos (t
   assert.ok(result.ownerSuggestion, "sugestão devolvida para ação explícita do operador");
   assert.equal(result.ownerSuggestion.reason, "IDENTITY_MISMATCH");
   assert.equal(result.ownerSuggestion.partyId, partyId);
-  assert.equal(result.ownerSuggestion.externalDocumentMasked, "*".repeat(8) + "766", "documento mascarado no padrão do DTO de pessoas");
-  assert.equal(JSON.stringify(result).includes("99988877766"), false, "PII bruta não trafega na resposta");
+  assert.equal(result.ownerSuggestion.externalDocumentMasked, "*".repeat(8) + CPF_B.slice(-3), "documento mascarado no padrão do DTO de pessoas");
+  assert.equal(JSON.stringify(result).includes(CPF_B), false, "PII bruta não trafega na resposta");
   assert.equal(JSON.stringify(result).includes("Outra Pessoa da Base"), false, "nome bruto não trafega na resposta");
   assert.equal(counter.calls, 1);
 });
@@ -150,7 +175,7 @@ test("mesmo documento com tipo ou país diferentes não mescla (t1-14)", async (
   const result = await service.lookupOwner(actor(), processA);
   assert.equal(result.contactsAdded, 0);
   assert.equal(result.ownerSuggestion?.reason, "IDENTITY_MISMATCH");
-  const tipoDiferente = new ExternalLookupService(repository, providerWithOwner({ displayName: "CNPJ da Base", documentType: "CNPJ", documentKey: "11122233344", phone: "44444444444" }, counter), organizationWide);
+  const tipoDiferente = new ExternalLookupService(repository, providerWithOwner({ displayName: "CNPJ da Base", documentType: "CNPJ", documentKey: CNPJ_A, phone: "44444444444" }, counter), organizationWide);
   const resultado2 = await tipoDiferente.lookupOwner(actor(), processA);
   assert.equal(resultado2.contactsAdded, 0, "tipo diferente com dígitos iguais não mescla");
   assert.equal(resultado2.ownerSuggestion?.reason, "IDENTITY_MISMATCH");
@@ -171,7 +196,7 @@ test("processo de outra organização é 404 e não consome nem chama o provedor
 test("falha do provedor é registrada sem segredo ou payload e devolve 503 sanitizado", async () => {
   const repository = new InMemoryExternalLookupRepository();
   repository.seedProcess({ tenantId: tenantA, processId: processA, plate: "ABC1D23" });
-  const failing: VehicleRegistryProvider = { source: "fake-registry", unitCost: "1.250000", currency: "BRL", async lookupOwnerByPlate() { throw new Error("secret-value-from-provider"); } };
+  const failing: VehicleRegistryProvider = { ready: true, source: "fake-registry", unitCost: "1.250000", currency: "BRL", async lookupOwnerByPlate() { throw new Error("secret-value-from-provider"); } };
   const service = new ExternalLookupService(repository, failing, organizationWide);
   await service.configureDailyLimit(actor(), userA, 1);
   await assert.rejects(() => service.lookupOwner(actor(), processA), (error: unknown) => error instanceof ExternalLookupError && error.statusCode === 503 && !error.message.includes("secret-value"));
@@ -187,7 +212,7 @@ test("A01: toda rejeição do provedor (Error, ExternalLookupError, não-Error) 
   for (const rejection of rejections) {
     const repository = new InMemoryExternalLookupRepository();
     repository.seedProcess({ tenantId: tenantA, processId: processA, plate: "ABC1D23" });
-    const failing: VehicleRegistryProvider = { source: "fake-registry", unitCost: "1.250000", currency: "BRL", async lookupOwnerByPlate() { throw rejection; } };
+    const failing: VehicleRegistryProvider = { ready: true, source: "fake-registry", unitCost: "1.250000", currency: "BRL", async lookupOwnerByPlate() { throw rejection; } };
     const service = new ExternalLookupService(repository, failing, organizationWide, () => new Date("2026-12-04T15:00:00.000Z"));
     await service.configureDailyLimit(actor(), userA, 1);
     await assert.rejects(() => service.lookupOwner(actor(), processA), (error: unknown) => {
@@ -206,6 +231,7 @@ test("A01: erro estruturado grava FAILED, libera a reserva original e a consulta
   repository.seedProcess({ tenantId: tenantA, processId: processA, plate: "ABC1D23" });
   const counter = { calls: 0 };
   const intermitente: VehicleRegistryProvider = {
+    ready: true,
     source: "fake-registry",
     unitCost: "1.250000",
     currency: "BRL",
@@ -237,8 +263,12 @@ test("A01: falha ao PERSISTIR um sucesso externo não chama recordFailure nem de
   const repository: ExternalLookupRepository = {
     getContext: (tenantId, processId) => base.getContext(tenantId, processId),
     setDailyLimit: (tenantId, userId, dailyLimit, actorId) => base.setDailyLimit(tenantId, userId, dailyLimit, actorId),
-    reserve: (tenantId, userId, now) => base.reserve(tenantId, userId, now),
+    reserve: (tenantId, userId, now, processId) => base.reserve(tenantId, userId, now, processId),
+    getQuotaState: (tenantId, userId, now) => base.getQuotaState(tenantId, userId, now),
+    listLimits: (tenantId, now, page) => base.listLimits(tenantId, now, page),
+    listCallsByProcess: (tenantId, processId, page) => base.listCallsByProcess(tenantId, processId, page),
     async recordResult() { throw new Error("persistencia-indisponivel"); },
+    recordUnappliedResult: (input) => base.recordUnappliedResult(input),
     recordFailure: (input, reason) => { failureCalls += 1; return base.recordFailure(input, reason); },
   };
   const service = new ExternalLookupService(repository, provider(counter), organizationWide, () => new Date("2026-12-04T15:00:00.000Z"));
@@ -248,8 +278,11 @@ test("A01: falha ao PERSISTIR um sucesso externo não chama recordFailure nem de
   assert.equal(failureCalls, 0, "falha de persistência NÃO é falha do provedor");
   assert.equal(base.usageCount(tenantA, userA, "2026-12-04"), 1, "a cota permanece consumida");
   const [reserva] = [...base.reservations.values()];
-  assert.equal(reserva.status, "RESERVED", "a reserva de sucesso não é compensada");
-  assert.deepEqual(base.outcomes, [], "nenhum FAILED fabricado para uma consulta que aconteceu");
+  // B-LEG-M08-10C (A15, §3.4): a busca paga fica registrada como "não aplicada" — a reserva é CONSUMIDA (nunca
+  // compensada) e há UMA chamada FOUND com application NOT_APPLIED e o resultado privado guardado.
+  assert.equal(reserva.status, "CONSUMED", "a reserva de sucesso não é compensada: fica consumida pelo registro não aplicado");
+  assert.deepEqual(base.outcomes.map((outcome) => [outcome.status, outcome.application]), [["FOUND", "NOT_APPLIED"]], "nenhum FAILED fabricado; o registro é o não aplicado");
+  assert.equal(base.privateResults.length, 1, "o resultado pago fica guardado (privado)");
 });
 
 test("cota reinicia à meia-noite de São Paulo, não à meia-noite UTC (t1-08)", async () => {
@@ -319,6 +352,7 @@ test("falha externa devolve a mesma reserva e permite a próxima consulta (t1-10
   repository.seedProcess({ tenantId: tenantA, processId: processA, plate: "ABC1D23" });
   let indisponivel = true;
   const intermitente: VehicleRegistryProvider = {
+    ready: true,
     source: "fake-registry",
     unitCost: "1.250000",
     currency: "BRL",
@@ -352,7 +386,7 @@ test("falha externa devolve a mesma reserva e permite a próxima consulta (t1-10
 test("falha atravessando a meia-noite devolve a cota do dia ORIGINAL da reserva (t1-10 + t1-08)", async () => {
   const repository = new InMemoryExternalLookupRepository();
   repository.seedProcess({ tenantId: tenantA, processId: processA, plate: "ABC1D23" });
-  const falho: VehicleRegistryProvider = { source: "fake-registry", unitCost: "1.250000", currency: "BRL", async lookupOwnerByPlate() { throw new Error("timeout-no-provedor"); } };
+  const falho: VehicleRegistryProvider = { ready: true, source: "fake-registry", unitCost: "1.250000", currency: "BRL", async lookupOwnerByPlate() { throw new Error("timeout-no-provedor"); } };
   let now = new Date("2026-12-04T02:59:00.000Z"); // 23:59 SP de 03/12
   const service = new ExternalLookupService(repository, falho, organizationWide, () => now);
   await service.configureDailyLimit(actor(), userA, 1);

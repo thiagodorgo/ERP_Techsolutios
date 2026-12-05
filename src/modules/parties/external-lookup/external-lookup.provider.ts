@@ -2,6 +2,7 @@ import type { VehicleRegistryLookupResult, VehicleRegistryProvider } from "./ext
 
 /** Fail-closed até o B-LEG-M01-13 fornecer o contrato HTTP real do provedor compartilhado. */
 export class PendingVehicleRegistryProvider implements VehicleRegistryProvider {
+  readonly ready = false;
   readonly source = "vehicle_registry_pending_m01_13";
   readonly unitCost = "0";
   readonly currency = "BRL";
