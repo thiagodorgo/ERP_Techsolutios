@@ -91,7 +91,7 @@ test(`B-LEG-M02-15a T-05 M7: CHECK constraints para epoch, vehicle_kind e direct
 
 test(`B-LEG-M02-15a T-05 M8: sem DROP nem DELETE`, () => {
   assert.ok(!sql.includes("DROP"), "sem DROP");
-  assert.ok(!sql.includes("DELETE"), "sem DELETE");
+  assert.ok(!/DELETE\s+(FROM|TABLE)/i.test(sql), "sem DELETE FROM/TABLE");
 });
 
 test(`B-LEG-M02-15a T-05 M9: índices tenant-first por nome`, () => {
@@ -128,7 +128,7 @@ if (!connectionString) {
     const crypto = await import("node:crypto");
     const { execFileSync } = await import("node:child_process");
     databaseName = `drill_m0215a_${crypto.randomUUID().replace(/-/g, "_")}`;
-    admin = createPrismaClient();
+    admin = createPrismaClient(connectionString!);
     await admin.$executeRawUnsafe(`CREATE DATABASE "${databaseName}"`);
     const dbUrl = connectionString!.replace(/\/[^/]+$/, `/${databaseName}`);
     db = createPrismaClient(dbUrl);

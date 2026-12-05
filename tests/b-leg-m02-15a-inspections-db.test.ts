@@ -217,7 +217,7 @@ if (!connectionString) {
 // ── Helpers ──
 
 async function bootstrap() {
-  const admin = createPrismaClient();
+  const admin = createPrismaClient(connectionString!);
   const role = await createEphemeralRole(admin, {
     createTenant: true,
     tenantName: `m0215a-${randomUUID().replace(/-/g, "").slice(0, 12)}`,
