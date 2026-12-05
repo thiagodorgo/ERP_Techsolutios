@@ -288,10 +288,12 @@ export class InMemoryFinancialTitleRepository implements FinancialTitleRepositor
       .filter((title) => title.tenantId === input.tenantId)
       .filter((title) => (input.includeDeleted ? true : title.deletedAt == null))
       .filter((title) => input.direction === undefined || title.direction === input.direction)
+      .filter((title) => input.directions === undefined || input.directions.includes(title.direction))
       .filter((title) => input.status === undefined || title.status === input.status)
       .filter((title) => input.partyType === undefined || title.partyType === input.partyType)
       .filter((title) => input.costCenterId === undefined || title.costCenterId === input.costCenterId)
       .filter((title) => input.financialCategoryId === undefined || title.financialCategoryId === input.financialCategoryId)
+      .filter((title) => input.accountId === undefined || title.accountId === input.accountId)
       .filter((title) => input.overdue === undefined || isTitleOverdue(title.status, title.dueDate, now) === input.overdue)
       .filter((title) => input.dueFrom === undefined || title.dueDate.getTime() >= input.dueFrom.getTime())
       .filter((title) => input.dueTo === undefined || title.dueDate.getTime() <= input.dueTo.getTime());
@@ -320,6 +322,7 @@ export class InMemoryFinancialTitleRepository implements FinancialTitleRepositor
     const updated: FinancialTitle = {
       ...current,
       ...definedFields({
+        partyId: input.partyId,
         partyName: input.partyName,
         document: input.document,
         category: input.category,

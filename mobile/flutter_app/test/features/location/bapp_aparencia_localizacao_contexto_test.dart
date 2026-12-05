@@ -1,8 +1,14 @@
 // B-APP-APARENCIA (F1) — a opção da localização também no Perfil (linha
 // "Localização" de Privacidade) e no Início (o aviso), Emenda 1, A1: a mesma
-// chave muda as três peças juntas.
+// chave muda as peças juntas.
+//
+// B-LOC-GATE-APP (Emendas 2 e 3): o aceite passou para o portão de entrada.
+// O Início não mostra mais cartão nem faixa da localização em aparência
+// nenhuma (quem pede o aceite é o portão: b129 T1); a linha do Perfil segue
+// nas três aparências, com as palavras novas ("Aceite retirado", "Aviso não
+// aceito"), e continua abrindo a tela de localização na mesma aparência.
 import 'package:erp_techsolutions_mobile/core/appearance/app_appearance.dart';
-import 'package:erp_techsolutions_mobile/features/location/ui/location_consent_home_card.dart';
+import 'package:erp_techsolutions_mobile/shared/ui/home_screen.dart';
 import 'package:erp_techsolutions_mobile/shared/ui/mobile_kit.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -12,10 +18,14 @@ import '../../capturas/captura_helper.dart';
 const _key = kLocationConsentAppearanceKey;
 
 const _situations = [
-  ('nao-decidiu', 'Pendente', 'Autorize para poder enviar sua localização.'),
+  (
+    'nao-decidiu',
+    'Pendente',
+    'Aceite o aviso na entrada para continuar usando o app.',
+  ),
   ('concedido', 'Permitido', 'Permitido durante o uso do app.'),
-  ('revogado', 'Revogado', 'Revogado. Nada é capturado.'),
-  ('nao-permitido', 'Não permitido', 'Não permitido. Nada é capturado.'),
+  ('revogado', 'Aceite retirado', 'Aceite retirado. Nada é capturado.'),
+  ('nao-permitido', 'Aviso não aceito', 'Aviso não aceito. Nada é capturado.'),
 ];
 
 Future<void> _pump(
@@ -69,51 +79,56 @@ void main() {
         expect(find.byKey(const Key('profile-location-pill')), findsNothing);
       });
     }
+
+    for (final ap in AppAppearance.values) {
+      testWidgets('P${ap.letter}-abre. a linha leva à tela de localização na '
+          'mesma aparência', (t) async {
+        await _pump(t, '/profile', ap);
+        final row = ap == AppAppearance.a
+            ? find.text('Localização')
+            : find.byKey(Key('profile-location-row-${ap.letter}'));
+        await t.ensureVisible(row);
+        await t.pumpAndSettle();
+        await t.tap(row);
+        await t.pumpAndSettle();
+        // A raiz de cada aparência (a A é a única com o cartão da
+        // organização; ver `bapp_aparencia_localizacao_test.dart`).
+        final roots = {
+          AppAppearance.a: const Key('consent-organization-card'),
+          AppAppearance.b: const Key('aparencia-localizacao-consentimento-B'),
+          AppAppearance.c: const Key('aparencia-localizacao-consentimento-C'),
+        };
+        for (final MapEntry(key: other, value: root) in roots.entries) {
+          expect(
+            find.byKey(root),
+            other == ap ? findsOneWidget : findsNothing,
+            reason: 'só a ${ap.letter} na tela',
+          );
+        }
+      });
+    }
   });
 
   group('Início', () {
-    double topOf(WidgetTester t, Finder f) => t.getRect(f).top;
-
-    testWidgets('IA. na A, o cartão fica depois dos atalhos', (t) async {
-      await _pump(t, '/', AppAppearance.a);
-      expect(find.byType(LocationConsentHomeCard), findsOneWidget);
-      expect(
-        topOf(t, find.byType(LocationConsentHomeCard)),
-        greaterThan(topOf(t, find.text('ATALHOS OPCIONAIS'))),
-      );
-    });
-
-    for (final state in ['nao-decidiu', 'confirme']) {
-      testWidgets('IB-$state. na B, o cartão branco sobe para logo depois do '
-          'cartão do usuário', (t) async {
-        await _pump(t, '/', AppAppearance.b, state: state);
-        final card = find.byType(LocationConsentHomeCardB);
-        expect(card, findsOneWidget);
-        expect(find.byType(LocationConsentHomeCard), findsNothing);
-        expect(topOf(t, card), lessThan(topOf(t, find.text('RESUMO DE HOJE'))));
-      });
-
-      testWidgets('IC-$state. na C, a faixa com "Revisar" sobe para logo '
-          'depois do cartão do usuário', (t) async {
-        await _pump(t, '/', AppAppearance.c, state: state);
-        final band = find.byType(LocationConsentHomeBandC);
-        expect(band, findsOneWidget);
-        expect(
-          find.descendant(of: band, matching: find.text('Revisar')),
-          findsOneWidget,
-        );
-        expect(topOf(t, band), lessThan(topOf(t, find.text('RESUMO DE HOJE'))));
-      });
-    }
-
-    for (final ap in [AppAppearance.b, AppAppearance.c]) {
-      testWidgets('I${ap.letter}-decidiu. já decidiu: sem aviso', (t) async {
-        await _pump(t, '/', ap, state: 'concedido');
-        expect(
-          find.byKey(const Key('location-consent-home-card')),
-          findsNothing,
-        );
-      });
+    for (final ap in AppAppearance.values) {
+      for (final state in ['nao-decidiu', 'confirme', 'concedido']) {
+        testWidgets('I${ap.letter}-$state. sem cartão nem faixa da '
+            'localização; o aceite é no portão', (t) async {
+          await _pump(t, '/', ap, state: state);
+          expect(find.byType(HomeScreen), findsOneWidget);
+          expect(
+            find.byKey(const Key('location-consent-home-card')),
+            findsNothing,
+          );
+          expect(find.text('Revisar'), findsNothing);
+          expect(
+            find.text(
+              'Autorize o envio da sua localização durante o trabalho.',
+            ),
+            findsNothing,
+          );
+        });
+      }
 
       testWidgets('I${ap.letter}-semperm. sem permissão de enviar: sem aviso', (
         t,
@@ -123,17 +138,7 @@ void main() {
           find.byKey(const Key('location-consent-home-card')),
           findsNothing,
         );
-      });
-
-      testWidgets('I${ap.letter}-abre. "Revisar" leva à tela de localização na '
-          'mesma aparência', (t) async {
-        await _pump(t, '/', ap);
-        await t.tap(find.byKey(const Key('location-consent-home-card')));
-        await t.pumpAndSettle();
-        expect(
-          find.byKey(Key('aparencia-localizacao-consentimento-${ap.letter}')),
-          findsOneWidget,
-        );
+        expect(find.text('Revisar'), findsNothing);
       });
     }
   });

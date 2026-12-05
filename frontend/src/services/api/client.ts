@@ -13,6 +13,8 @@ export class ApiError extends Error {
     readonly safeMessage: string,
     readonly code?: string,
     readonly reason?: string,
+    // B-LEG-M12-12b — campo que o servidor apontou na recusa (ex.: "vehicleModel"); só identificador, nunca texto livre.
+    readonly field?: string,
   ) {
     super(safeMessage);
     this.name = "ApiError";
@@ -33,11 +35,13 @@ function safeMessageFor(status: number): string {
  * code/reason (comportamento idêntico ao anterior). Consome o body só no caminho de erro (já vamos lançar).
  */
 async function buildApiError(response: Response): Promise<ApiError> {
-  const { code, reason } = await readErrorEnvelope(response);
-  return new ApiError(response.status, safeMessageFor(response.status), code, reason);
+  const { code, reason, field } = await readErrorEnvelope(response);
+  return new ApiError(response.status, safeMessageFor(response.status), code, reason, field);
 }
 
-async function readErrorEnvelope(response: Response): Promise<{ code?: string; reason?: string }> {
+const FIELD_NAME = /^[A-Za-z][A-Za-z0-9_]{0,63}$/;
+
+async function readErrorEnvelope(response: Response): Promise<{ code?: string; reason?: string; field?: string }> {
   try {
     const body: unknown = await response.json();
     if (body && typeof body === "object" && "error" in body) {
@@ -45,9 +49,11 @@ async function readErrorEnvelope(response: Response): Promise<{ code?: string; r
       if (error && typeof error === "object") {
         const code = (error as { code?: unknown }).code;
         const reason = (error as { reason?: unknown }).reason;
+        const field = (error as { field?: unknown }).field;
         return {
           code: typeof code === "string" ? code : undefined,
           reason: typeof reason === "string" ? reason : undefined,
+          field: typeof field === "string" && FIELD_NAME.test(field) ? field : undefined,
         };
       }
     }

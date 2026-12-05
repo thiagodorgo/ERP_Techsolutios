@@ -36,6 +36,12 @@ import {
   parsePhotoStage,
   parseSignatureStatus,
 } from "./impound.intake.validators.js";
+import {
+  INSPECTION_REVIEW_MAX_PROCESSES,
+  buildInspectionReview,
+  parseInspectionReviewQuery,
+  type InspectionReviewResult,
+} from "./impound.inspection-review.js";
 import { runEntryCorrection } from "./impound-entry-correction.js";
 import { InMemoryImpoundRepository, type ImpoundRepository } from "./impound.repository.js";
 import { resolveTransition } from "./impound.transitions.js";
@@ -62,6 +68,8 @@ import {
   parseChassis,
   parseOffset,
   parseOptionalDate,
+  parseOptionalClock,
+  parseOptionalDistance,
   parseOptionalQueue,
   parseOptionalReason,
   parseOptionalStatus,
@@ -85,6 +93,45 @@ export type InspectionView = {
 };
 
 type RawRecord = Record<string, unknown>;
+
+// B-LEG-M12-12b — opções do modal de entrada manual (setor/filial e UOP).
+export type EntryBranchOption = { readonly id: string; readonly name: string; readonly kind: Branch["kind"] };
+export type EntryBranchOptions = {
+  readonly yardId?: string;
+  readonly sectors: readonly EntryBranchOption[];
+  readonly uops: readonly EntryBranchOption[];
+  readonly defaultBranchId?: string;
+  readonly defaultUopId?: string;
+};
+
+// O setor informado na entrada fica preso ao recorte quando o usuário tem recorte por filial (regra do create).
+function restrictsEntryBranch(scope: EffectiveUserAccessScope): boolean {
+  return !scope.organizationWide && scope.branchIds.size > 0;
+}
+
+const ENTRY_BRANCH_PAGE = 100;
+const ENTRY_BRANCH_MAX_PAGES = 20;
+
+async function listAllEntryBranches(
+  reader: Pick<BranchRepository, "list">,
+  filter: { readonly tenantId: string; readonly kind: Branch["kind"]; readonly status: string; readonly yardId?: string },
+): Promise<Branch[]> {
+  const rows: Branch[] = [];
+  for (let page = 0; page < ENTRY_BRANCH_MAX_PAGES; page += 1) {
+    const result = await reader.list({ ...filter, limit: ENTRY_BRANCH_PAGE, offset: page * ENTRY_BRANCH_PAGE });
+    rows.push(...result.items);
+    if (result.items.length < ENTRY_BRANCH_PAGE || rows.length >= result.total) break;
+  }
+  return rows;
+}
+
+function toEntryBranchOption(branch: Branch): EntryBranchOption {
+  return { id: branch.id, name: branch.name, kind: branch.kind };
+}
+
+function byEntryBranchName(a: EntryBranchOption, b: EntryBranchOption): number {
+  return a.name.localeCompare(b.name, "pt-BR");
+}
 
 type FinancialInstitutionRef = { readonly id: string; readonly name: string } | undefined;
 type FinancialInstitutionResolver = (tenantId: string, financialInstitutionId: string) => Promise<FinancialInstitutionRef>;
@@ -173,12 +220,23 @@ export class ImpoundService {
       query.vehicle_type_id ?? query.vehicleTypeId ?? query.vehicle_type ?? query.vehicleType ?? query.type,
       "vehicleTypeId",
     );
-    return this.repository.listProcesses({
+    const branchId = parseOptionalUuid(query.branch_id ?? query.branchId, "branchId");
+    const uopId = parseOptionalUuid(query.uop_id ?? query.uopId, "uopId");
+    const financialInstitutionId = parseOptionalUuid(
+      query.financial_institution_id ?? query.financialInstitutionId,
+      "financialInstitutionId",
+    );
+    const financed = readOptionalBoolean(query.financed);
+    const result = await this.repository.listProcesses({
       tenantId: actor.tenantId,
       statuses,
       yardId: parseOptionalUuid(query.yard_id ?? query.yardId, "yardId"),
       profileId: parseOptionalUuid(query.profile_id ?? query.profileId, "profileId"),
+      ...(branchId === undefined ? {} : { branchId }),
+      ...(uopId === undefined ? {} : { uopId }),
       ...(vehicleTypeId === undefined ? {} : { vehicleTypeId }),
+      ...(financialInstitutionId === undefined ? {} : { financialInstitutionId }),
+      ...(financed === undefined ? {} : { financed }),
       ...(scope.organizationWide
         ? {}
         : {
@@ -194,10 +252,79 @@ export class ImpoundService {
       periodField,
       sortBy: parseSortBy(query.sort_by ?? query.sortBy),
       sortDir: parseSortDir(query.sort_dir ?? query.sortDir),
+      ...(readOptionalBoolean(query.missing_required_entry_photos ?? query.missingRequiredEntryPhotos) === true
+        ? { missingRequiredEntryPhotos: true }
+        : {}),
       includeListColumns: true,
       limit: parseLimit(query.limit),
       offset: parseOffset(query.offset),
     });
+    return { ...result, items: await this.withEntryBranchNamesMany(actor.tenantId, result.items) };
+  }
+
+  // B-LEG-M12-12b — setores e UOPs do modal de entrada manual e do filtro da lista, lidos sob `impound:read`: o
+  // operador de pátio lança processo sem ter `branches:read`. O recorte é a MESMA regra com que `create` aceita o
+  // setor (resolveEntryBranchId) e a UOP (resolveEntryUopId); os padrões são os que o servidor herdaria.
+  async listBranchOptions(actor: ImpoundActorContext, query: RawRecord): Promise<EntryBranchOptions> {
+    const scope = await this.resolveScope(actor);
+    const reader = await this.entryBranchReader();
+    const yardId = parseOptionalUuid(query.yard_id ?? query.yardId, "yardId");
+    if (yardId && !scope.organizationWide && !scope.yardIds.has(yardId)) {
+      const yardBranchId = await reader.findYardBranchId(actor.tenantId, yardId);
+      if (!yardBranchId || !scope.branchIds.has(yardBranchId)) {
+        throw new ImpoundError(404, "IMPOUND_NOT_FOUND", "not_found", "Yard was not found.");
+      }
+    }
+    const sectorRows = [
+      ...(await listAllEntryBranches(reader, { tenantId: actor.tenantId, kind: "SETOR", status: "active" })),
+      ...(await listAllEntryBranches(reader, { tenantId: actor.tenantId, kind: "FILIAL", status: "active" })),
+    ];
+    const sectors = sectorRows
+      .filter((branch) => !restrictsEntryBranch(scope) || scope.branchIds.has(branch.id))
+      .map(toEntryBranchOption)
+      .sort(byEntryBranchName);
+    const uops = yardId
+      ? (await listAllEntryBranches(reader, { tenantId: actor.tenantId, kind: "UOP", yardId, status: "active" }))
+          .map(toEntryBranchOption)
+          .sort(byEntryBranchName)
+      : [];
+    const inherited = yardId ? await this.inheritedEntryBranchId(actor.tenantId, scope, yardId) : undefined;
+    const defaultBranchId = inherited && sectors.some((sector) => sector.id === inherited)
+      ? inherited
+      : sectors.length === 1 ? sectors[0].id : undefined;
+    return {
+      yardId,
+      sectors,
+      uops,
+      defaultBranchId,
+      defaultUopId: uops.length === 1 ? uops[0].id : undefined,
+    };
+  }
+
+  // B-LEG-M02-09 — fila de conferência de vistorias e fotos (modo F do velho): todos os veículos em pátio do recorte
+  // do ator, com as contagens de foto de entrada/saída, a vistoria (predicado I3) e o documento de remoção.
+  async listInspectionReview(actor: ImpoundActorContext, query: RawRecord): Promise<InspectionReviewResult> {
+    const parsed = parseInspectionReviewQuery(query);
+    const search = parseSearch(query.search ?? query.q);
+    const scope = await this.resolveScope(actor);
+    const universe = await this.repository.listProcesses({
+      tenantId: actor.tenantId,
+      statuses: statusesForQueue("in_yard"),
+      ...(scope.organizationWide
+        ? {}
+        : {
+            allowedBranchIds: [...scope.branchIds],
+            allowedYardIds: [...scope.yardIds],
+            allowedProfileIds: [...scope.authorityIds],
+          }),
+      search,
+      sortBy: "entered_at",
+      sortDir: "asc",
+      limit: INSPECTION_REVIEW_MAX_PROCESSES,
+      offset: 0,
+    });
+    const facts = await this.repository.listInspectionReviewFacts(actor.tenantId, universe.items);
+    return buildInspectionReview(universe.items, facts, parsed, universe.total > universe.items.length, new Date());
   }
 
   async create(actor: ImpoundActorContext, body: RawRecord): Promise<ImpoundProcess> {
@@ -229,7 +356,7 @@ export class ImpoundService {
 
     const now = new Date();
     const financeira = await this.resolveOptionalFinancialInstitution(actor.tenantId, body.financial_institution_id ?? body.financialInstitutionId);
-    return this.repository.createProcess({
+    const created = await this.repository.createProcess({
       tenantId: actor.tenantId,
       vehiclePlate,
       vehicleChassis,
@@ -241,6 +368,13 @@ export class ImpoundService {
       vehicleCategory: parseOptionalVehicleCategory(body.vehicle_category ?? body.vehicleCategory),
       vehicleTypeId: parseOptionalUuid(body.vehicle_type_id ?? body.vehicleTypeId, "vehicleTypeId"),
       removalDocumentNumber,
+      sealNumber: optionalString(body.seal_number ?? body.sealNumber, 80),
+      engineNumber: optionalString(body.engine_number ?? body.engineNumber, 120),
+      removalCalledTime: parseOptionalClock(body.removal_called_time ?? body.removalCalledTime, "removalCalledTime"),
+      removalArrivalTime: parseOptionalClock(body.removal_arrival_time ?? body.removalArrivalTime, "removalArrivalTime"),
+      removalDistanceKm: parseOptionalDistance(body.removal_distance_km ?? body.removalDistanceKm, "removalDistanceKm"),
+      removalOriginCity: optionalString(body.removal_origin_city ?? body.removalOriginCity, 160),
+      removalDestinationCity: optionalString(body.removal_destination_city ?? body.removalDestinationCity, 160),
       driverName: optionalString(body.driver_name ?? body.driverName, 160),
       ownerName: optionalString(body.owner_name ?? body.ownerName, 160),
       ownerPostalCode: optionalPostalCode(body.owner_postal_code ?? body.ownerPostalCode),
@@ -275,6 +409,7 @@ export class ImpoundService {
         actorId: actor.userId,
       },
     });
+    return this.withEntryBranchNames(actor.tenantId, created);
   }
 
   // Ω5P PR-16 — READ-PORT do owner-portal (BFF público, ator de SISTEMA escopado ao tenant vinculado; SEM RBAC
@@ -317,7 +452,33 @@ export class ImpoundService {
   }
 
   async get(actor: ImpoundActorContext, processId: string): Promise<ImpoundProcess> {
-    return (await this.getWithScope(actor, processId)).process;
+    return this.withEntryBranchNames(actor.tenantId, (await this.getWithScope(actor, processId)).process);
+  }
+
+  private async withEntryBranchNames(tenantId: string, process: ImpoundProcess): Promise<ImpoundProcess> {
+    return (await this.withEntryBranchNamesMany(tenantId, [process]))[0];
+  }
+
+  // B-LEG-M12-12b — nomes do setor e da UOP no processo (lista e detalhe). Cada filial é lida UMA vez por
+  // chamada, dentro da organização do ator; filial que não existe mais fica sem nome (nunca inventado).
+  private async withEntryBranchNamesMany(tenantId: string, processes: readonly ImpoundProcess[]): Promise<ImpoundProcess[]> {
+    const ids = new Set<string>();
+    for (const process of processes) {
+      if (process.branchId) ids.add(process.branchId);
+      if (process.uopId) ids.add(process.uopId);
+    }
+    if (ids.size === 0) return [...processes];
+    const reader = await this.entryBranchReader();
+    const names = new Map<string, string>();
+    for (const id of ids) {
+      const branch = await reader.findById(tenantId, id);
+      if (branch) names.set(id, branch.name);
+    }
+    return processes.map((process) => ({
+      ...process,
+      branchName: process.branchId ? names.get(process.branchId) : undefined,
+      uopName: process.uopId ? names.get(process.uopId) : undefined,
+    }));
   }
 
   private async getWithScope(
@@ -366,7 +527,7 @@ export class ImpoundService {
     const explicit = parseOptionalUuid(body.yard_id ?? body.yardId, "yardId");
     if (explicit) return explicit;
     if (scope.yardIds.size === 1) return [...scope.yardIds][0];
-    throw new ImpoundError(400, "IMPOUND_INVALID", "required_field", "yardId is required.");
+    throw new ImpoundError(400, "IMPOUND_INVALID", "required_field", "yardId is required.", "yardId");
   }
 
   // Setor/filial do processo: informado (validado por organização e tipo) ou herdado — recorte do usuário
@@ -377,15 +538,25 @@ export class ImpoundService {
     scope: EffectiveUserAccessScope,
     yardId: string,
   ): Promise<string | undefined> {
-    const reader = await this.entryBranchReader();
     const explicit = parseOptionalUuid(body.branch_id ?? body.branchId, "branchId");
     if (explicit) {
       const branch = await this.requireEntryBranch(tenantId, explicit, "branchId", ["FILIAL", "SETOR"]);
-      if (!scope.organizationWide && scope.branchIds.size > 0 && !scope.branchIds.has(branch.id)) {
+      if (restrictsEntryBranch(scope) && !scope.branchIds.has(branch.id)) {
         throw new ImpoundError(404, "IMPOUND_NOT_FOUND", "not_found", "Custody process was not found.");
       }
       return branch.id;
     }
+    return this.inheritedEntryBranchId(tenantId, scope, yardId);
+  }
+
+  // Herança do setor quando a entrada não o informa: recorte do usuário com UMA filial, senão a filial do
+  // pátio. Usada pelo `create` e pelas listas do modal (B-LEG-M12-12b), para o padrão da tela ser o do servidor.
+  private async inheritedEntryBranchId(
+    tenantId: string,
+    scope: EffectiveUserAccessScope,
+    yardId: string,
+  ): Promise<string | undefined> {
+    const reader = await this.entryBranchReader();
     const inherited = scope.branchIds.size === 1
       ? [...scope.branchIds][0]
       : (await reader.findYardBranchId(tenantId, yardId)) || undefined;
@@ -696,6 +867,12 @@ export class ImpoundService {
       throw new ImpoundError(409, "IMPOUND_INSPECTION_REQUIRED", "inspection_required", "Register the intake inspection before attaching photos.");
     }
     const stage = parsePhotoStage(upload.stage);
+    const mayUploadStage = actor.permissions.includes("impound:inspect")
+      || (stage === "DOCUMENTS" && actor.permissions.includes("impound:photos_upload_documents"))
+      || (stage === "REPAIRS" && actor.permissions.includes("impound:photos_upload_repairs"));
+    if (!mayUploadStage) {
+      throw new ImpoundError(403, "IMPOUND_PHOTO_FORBIDDEN", "forbidden", "Você não tem permissão para enviar fotos.");
+    }
     const position = parsePhotoPosition(stage, upload.position);
     let repairPresentation: { readonly id: string; readonly releaseId: string } | undefined;
     if (stage === "REPAIRS") {

@@ -119,7 +119,8 @@ export class PrismaFinancialTitleRepository implements FinancialTitleRepository 
       // por row lock (EvalPlanQual). Nenhum campo lateral pode escapar se o CAS falhar.
       const updatedCount = await this.client.$executeRaw`
         UPDATE financial_titles
-           SET party_name = CASE WHEN ${input.partyName !== undefined} THEN ${input.partyName ?? null} ELSE party_name END,
+           SET party_id = CASE WHEN ${input.partyId !== undefined} THEN ${input.partyId ?? null}::uuid ELSE party_id END,
+               party_name = CASE WHEN ${input.partyName !== undefined} THEN ${input.partyName ?? null} ELSE party_name END,
                document = CASE WHEN ${input.document !== undefined} THEN ${input.document ?? null} ELSE document END,
                category = CASE WHEN ${input.category !== undefined} THEN ${input.category ?? null} ELSE category END,
                cost_center_id = CASE WHEN ${input.costCenterId !== undefined} THEN ${input.costCenterId ?? null}::uuid ELSE cost_center_id END,
@@ -375,10 +376,14 @@ function buildWhere(input: ListFinancialTitleInput): Prisma.FinancialTitleWhereI
   const now = new Date();
   const and: Prisma.FinancialTitleWhereInput[] = [];
   if (input.direction !== undefined) and.push({ direction: input.direction });
+  // B-LEG-M04-02a (§3.1) — recorte por lados permitidos, aplicado no WHERE (itens E total).
+  if (input.directions !== undefined) and.push({ direction: { in: [...input.directions] } });
   if (input.status !== undefined) and.push({ status: input.status });
   if (input.partyType !== undefined) and.push({ party_type: input.partyType });
   if (input.costCenterId !== undefined) and.push({ cost_center_id: input.costCenterId });
   if (input.financialCategoryId !== undefined) and.push({ financial_category_id: input.financialCategoryId });
+  // B-LEG-M04-01 — filtro por caixa/conta de liquidação prevista (financeiro-001 "Caixa"; T-12).
+  if (input.accountId !== undefined) and.push({ account_id: input.accountId });
   if (input.dueFrom !== undefined) and.push({ due_date: { gte: input.dueFrom } });
   if (input.dueTo !== undefined) and.push({ due_date: { lte: input.dueTo } });
   // overdue DERIVADO: vencido (due_date < agora) E status não-final. Espelha isTitleOverdue (InMemory).

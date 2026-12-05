@@ -1,14 +1,17 @@
 import { isMockMode } from "../../../config/env";
 import { ApiError, apiBlobRequest, apiFormDataRequest, apiRequest } from "../../../services/api/client";
 import {
+  adaptBranchOptionsResponse,
   adaptChecklistRunsResponse,
   adaptCustodyHistoryResponse,
   adaptEventsResponse,
   adaptInspectionResponse,
   adaptInspectionPhotoHistoryResponse,
   adaptInspectionPhotoResponse,
+  adaptProcessCreateResponse,
   adaptProcessDetailResponse,
   adaptProcessesResponse,
+  adaptRepairPresentationPage,
   adaptVerifyResponse,
 } from "./processes.adapter";
 import type {
@@ -19,7 +22,9 @@ import type {
   InspectionPhotoHistoryItem,
   InspectionPhotoItem,
   InspectionPhotoStage,
+  ProcessBranchOptions,
   ProcessCreatePayload,
+  ProcessCreateResult,
   ProcessDetail,
   ProcessUpdatePayload,
   ProcessesApiContext,
@@ -88,9 +93,19 @@ export async function getProcess(context: ProcessesApiContext, processId: string
   return adaptProcessDetailResponse(response);
 }
 
-export async function createProcess(context: ProcessesApiContext, payload: ProcessCreatePayload): Promise<ProcessDetail | null> {
-  const response = await apiRequest<unknown>("/impound-processes", { ...context, method: "POST", body: toCreateBody(payload) });
-  return adaptProcessDetailResponse(response);
+// B-LEG-M12-12b — a criação devolve o processo e os avisos da entrada (ex.: sem tarifa vigente).
+export async function createProcess(context: ProcessesApiContext, payload: ProcessCreatePayload): Promise<ProcessCreateResult> {
+  const response = await apiRequest<unknown>("/impound-processes", { ...context, method: "POST", body: buildProcessCreateBody(payload) });
+  return adaptProcessCreateResponse(response);
+}
+
+// B-LEG-M12-12b — setores e UOPs do recorte do usuário (modal de entrada e filtro da lista). Com pátio, vêm também
+// as UOPs dele. Mock → listas vazias (D-007); erro sobe para a tela decidir o estado.
+export async function listProcessBranchOptions(context: ProcessesApiContext, yardId?: string): Promise<ProcessBranchOptions> {
+  if (isMockMode()) return { sectors: [], uops: [], defaultBranchId: null, defaultUopId: null };
+  const query = yardId ? `?${new URLSearchParams({ yard_id: yardId }).toString()}` : "";
+  const response = await apiRequest<unknown>(`/impound-processes/branch-options${query}`, context);
+  return adaptBranchOptionsResponse(response);
 }
 
 export async function updateProcess(context: ProcessesApiContext, processId: string, patch: ProcessUpdatePayload): Promise<ProcessDetail | null> {
@@ -134,10 +149,12 @@ export async function uploadInspectionPhoto(
   stage: InspectionPhotoStage,
   position: string,
   file: File,
+  presentationId?: string,
 ): Promise<InspectionPhotoItem | null> {
   const body = new FormData();
   body.append("stage", stage);
   body.append("position", position);
+  if (presentationId) body.append("presentation_id", presentationId);
   body.append("file", file);
   const response = await apiFormDataRequest<unknown>(`/impound-processes/${processId}/inspection/photos`, {
     ...context,
@@ -145,6 +162,27 @@ export async function uploadInspectionPhoto(
     body,
   });
   return adaptInspectionPhotoResponse(response);
+}
+
+// B-LEG-M02-08 (#722, na main): foto de Reparos só entra numa obrigação de reapresentação ABERTA. A leitura
+// disponível é a lista do tenant (sem filtro por processo), paginada no mesmo padrão de listProcessesByYard.
+// "Aberta" espelha o serviço: nem presentedAt nem voidedAt — o prazo vencido (OVERDUE) continua aberto.
+export async function findOpenRepairPresentationId(context: ProcessesApiContext, processId: string): Promise<string | null> {
+  if (isMockMode() || !processId) return null;
+  let seen = 0;
+  for (let pageIndex = 0; pageIndex < PROCESS_MAX_PAGES; pageIndex += 1) {
+    const query = new URLSearchParams({
+      page: String(pageIndex + 1),
+      page_size: String(PROCESS_PAGE_LIMIT),
+    });
+    const response = await apiRequest<unknown>(`/impound-presentations?${query.toString()}`, context);
+    const page = adaptRepairPresentationPage(response);
+    const match = page.items.find((item) => item.processId === processId && item.open);
+    if (match) return match.id;
+    seen += page.items.length;
+    if (page.items.length < PROCESS_PAGE_LIMIT || seen >= page.total) break;
+  }
+  return null;
 }
 
 export async function invalidateInspectionPhoto(
@@ -213,13 +251,30 @@ export async function moveSpot(context: ProcessesApiContext, processId: string, 
   return adaptProcessDetailResponse(response);
 }
 
-// Corpo em snake_case (contrato REST do backend — impound.service.ts create). Só campos preenchidos.
-function toCreateBody(payload: ProcessCreatePayload): Record<string, unknown> {
+// Corpo em snake_case (contrato REST do backend — impound.service.ts create). Só campos preenchidos. Exportada para o
+// teste de contrato da tela (B-LEG-M12-12b).
+export function buildProcessCreateBody(payload: ProcessCreatePayload): Record<string, unknown> {
   const body: Record<string, unknown> = {
     profile_id: payload.profileId,
     origin_authority: payload.originAuthority.trim(),
   };
   if (payload.yardId) body.yard_id = payload.yardId;
+  if (payload.branchId) body.branch_id = payload.branchId;
+  if (payload.uopId) body.uop_id = payload.uopId;
+  const removal = {
+    sealNumber: "seal_number",
+    engineNumber: "engine_number",
+    removalCalledTime: "removal_called_time",
+    removalArrivalTime: "removal_arrival_time",
+    removalOriginCity: "removal_origin_city",
+    removalDestinationCity: "removal_destination_city",
+  } as const;
+  for (const [key, alias] of Object.entries(removal) as Array<[keyof typeof removal, string]>) {
+    const value = payload[key]?.trim();
+    if (value) body[alias] = value;
+  }
+  const distance = payload.removalDistanceKm?.trim().replace(",", ".");
+  if (distance) body.removal_distance_km = distance;
   if (payload.vehicleUnidentified) {
     body.vehicle_unidentified = true;
     if (payload.unidentifiedReason?.trim()) body.unidentified_reason = payload.unidentifiedReason.trim();
@@ -261,6 +316,7 @@ export function toProcessBody(payload: ProcessUpdatePayload): Record<string, unk
     ["ownerName", "owner_name"], ["enteredAt", "entered_at"], ["entryDateReason", "entry_date_reason"],
     ["originAgentName", "origin_agent_name"], ["authorityCaseNumber", "authority_case_number"],
     ["incidentReportNumber", "incident_report_number"], ["legalBasis", "legal_basis"],
+    ["financialInstitutionId", "financial_institution_id"],
   ];
   const body = Object.fromEntries(aliases.filter(([key]) => payload[key] !== undefined).map(([key, alias]) => [alias, payload[key]]));
   if (payload.ownerAddress) {
@@ -280,7 +336,10 @@ export function buildQuery(params: Partial<ProcessesFilters>): string {
   if (params.status && params.status !== "all") query.set("status", params.status);
   if (params.queue && params.queue !== "all") query.set("queue", params.queue);
   if (params.yardId?.trim()) query.set("yard_id", params.yardId.trim());
+  if (params.branchId?.trim()) query.set("branch_id", params.branchId.trim());
   if (params.vehicleTypeId?.trim()) query.set("vehicle_type_id", params.vehicleTypeId.trim());
+  if (params.financialInstitutionId?.trim()) query.set("financial_institution_id", params.financialInstitutionId.trim());
+  if (params.financed !== undefined) query.set("financed", String(params.financed));
   const plate = params.plate?.trim();
   if (plate) query.set("plate", plate);
   const search = params.search?.trim();
@@ -289,6 +348,7 @@ export function buildQuery(params: Partial<ProcessesFilters>): string {
   if (authority) query.set("authority", authority);
   if (params.periodStart?.trim()) query.set("period_start", params.periodStart.trim());
   if (params.periodEnd?.trim()) query.set("period_end", params.periodEnd.trim());
+  if (params.missingRequiredEntryPhotos === true) query.set("missing_required_entry_photos", "true");
   if (params.limit && Number.isFinite(params.limit)) query.set("limit", String(params.limit));
   if (Number.isFinite(params.offset) && (params.offset ?? 0) > 0) query.set("offset", String(params.offset));
   if (params.sortBy) {

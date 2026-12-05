@@ -45,6 +45,7 @@ import { hashPassword } from "../../auth/services/password.service.js";
 import { generateInitialPassword } from "../../authority/authority-password.js";
 import { withTenantRls } from "../../../database/rls.js";
 import { UserPermissionGrantRepository } from "../repositories/user-permission-grant.repository.js";
+import { provisionDefaultCostCenterForTenant } from "../../registry/financial-classifications/financial-classifications.service.js";
 
 export class PrismaCoreSaasService {
   // B-USERS-ACESSO-SEG (P-SEG-2) — `identityClient` é o client dos fluxos de identidade (listagem de
@@ -53,6 +54,7 @@ export class PrismaCoreSaasService {
   constructor(
     private readonly store: AsyncCoreSaasStore = new PrismaCoreSaasStore(),
     private readonly identityClient?: PrismaClient,
+    private readonly provisionDefaultCostCenter: (tenantId: string, actorUserId?: string) => Promise<unknown> = provisionDefaultCostCenterForTenant,
   ) {}
 
   private async identityPrisma(): Promise<PrismaClient> {
@@ -80,6 +82,8 @@ export class PrismaCoreSaasService {
       modules: uniqueStrings(input.modules ?? []),
       actorUserId: actor?.userId,
     });
+
+    await this.provisionDefaultCostCenter(tenant.id, actor?.userId);
 
     return tenant;
   }

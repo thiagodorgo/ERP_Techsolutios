@@ -5,6 +5,8 @@ import { normalizeChassisKey, normalizePlateKey, normalizeRenavamKey } from "../
 import type { YardRepository } from "../yard/yard.repository.js";
 import type { EntryCorrectionScope } from "./impound-entry-correction.js";
 import { computeEventHash, genesisHash, type CrossAnchor } from "./impound.hashchain.js";
+import { resolveRequiredPhotoSets } from "./impound.intake.js";
+import type { InspectionReviewFacts } from "./impound.inspection-review.js";
 import type {
   AddInspectionPhotoInput,
   CompleteInspectionInput,
@@ -116,6 +118,10 @@ export interface ImpoundRepository {
   completeInspection(input: CompleteInspectionInput): Promise<CompleteInspectionResult>;
   // Estado bruto para a guarda I3 (inspeção + conjuntos armazenados + conjuntos obrigatórios configurados).
   getIntakeState(tenantId: string, processId: string): Promise<IntakeState | undefined>;
+  // B-LEG-M02-09 — fatos da fila de conferência, em LOTE, para os processos já recortados pelo serviço: vistoria,
+  // fotos armazenadas (só estágio/posição), conjuntos do perfil, T.R.V. anexado e nomes de pátio/tipo. Tudo dentro
+  // da organização; nenhum storage_key/fileUrl.
+  listInspectionReviewFacts(tenantId: string, processes: readonly ImpoundProcess[]): Promise<readonly InspectionReviewFacts[]>;
 
   // ── PR-06: ocupação ATÔMICA (I1 real, 1 tx cross-módulo) ──────────────────────────────────────────────────
   findSpotAccessScope(tenantId: string, spotId: string): Promise<SpotAccessScope | undefined>;
@@ -144,6 +150,8 @@ type StoredInspectionPhoto = InspectionPhoto & {
   readonly sizeBytes?: number;
   readonly storageProvider?: string;
   readonly storageKey?: string;
+  readonly checksumSha256?: string;
+  readonly uploadedBy?: string;
 };
 
 export class InMemoryImpoundRepository implements ImpoundRepository {
@@ -189,6 +197,13 @@ export class InMemoryImpoundRepository implements ImpoundRepository {
       vehicleCategory: input.vehicleCategory,
       vehicleTypeId: input.vehicleTypeId,
       removalDocumentNumber: input.removalDocumentNumber,
+      sealNumber: input.sealNumber,
+      engineNumber: input.engineNumber,
+      removalCalledTime: input.removalCalledTime,
+      removalArrivalTime: input.removalArrivalTime,
+      removalDistanceKm: input.removalDistanceKm,
+      removalOriginCity: input.removalOriginCity,
+      removalDestinationCity: input.removalDestinationCity,
       driverName: input.driverName,
       ownerName: input.ownerName,
       ownerPostalCode: input.ownerPostalCode,
@@ -285,7 +300,11 @@ export class InMemoryImpoundRepository implements ImpoundRepository {
       .filter((process) => input.statuses === undefined || (input.statuses as readonly string[]).includes(process.status))
       .filter((process) => input.yardId === undefined || process.yardId === input.yardId)
       .filter((process) => input.profileId === undefined || process.profileId === input.profileId)
+      .filter((process) => input.branchId === undefined || process.branchId === input.branchId)
+      .filter((process) => input.uopId === undefined || process.uopId === input.uopId)
       .filter((process) => input.vehicleTypeId === undefined || process.vehicleTypeId === input.vehicleTypeId)
+      .filter((process) => input.financialInstitutionId === undefined || process.financialInstitutionId === input.financialInstitutionId)
+      .filter((process) => input.financed === undefined || (process.financialInstitutionId !== undefined) === input.financed)
       .filter(
         (process) =>
           input.allowedYardIds === undefined ||
@@ -296,6 +315,7 @@ export class InMemoryImpoundRepository implements ImpoundRepository {
       .filter((process) => input.plate === undefined || (process.vehiclePlate ?? "").toUpperCase() === input.plate.toUpperCase())
       .filter((process) => search === undefined || matchesSearch(process, search))
       .filter((process) => authority === undefined || (process.originAuthority ?? "").toLowerCase().includes(authority))
+      .filter((process) => input.missingRequiredEntryPhotos !== true || this.hasMissingRequiredEntryPhotos(process))
       .filter((process) => matchesPeriod(process, input, this.releaseDates.get(process.id)));
     const sorted = sortProcesses(filtered, input);
     const page = sorted.slice(input.offset, input.offset + input.limit);
@@ -305,6 +325,26 @@ export class InMemoryImpoundRepository implements ImpoundRepository {
       limit: input.limit,
       offset: input.offset,
     };
+  }
+
+  private hasMissingRequiredEntryPhotos(process: ImpoundProcess): boolean {
+    const inspection = this.inspections.get(process.id);
+    if (!inspection || inspection.tenantId !== process.tenantId) return true;
+    const required = resolveRequiredPhotoSets(
+      this.profileRequiredSets.get(`${process.tenantId}:${process.profileId}`) ?? null,
+    );
+    const stored = new Set(
+      this.photos
+        .filter(
+          (photo) =>
+            photo.tenantId === process.tenantId
+            && photo.inspectionId === inspection.id
+            && photo.status === "stored"
+            && photo.stage === "ENTRY",
+        )
+        .map((photo) => photo.position),
+    );
+    return required.some((position) => !stored.has(position));
   }
 
   // B-LEG-M01-02 — "Saída" (data de saída consumada) e "Ent." (passagens da mesma identidade de veículo na
@@ -551,6 +591,8 @@ export class InMemoryImpoundRepository implements ImpoundRepository {
       sizeBytes: input.sizeBytes,
       storageProvider: input.storageProvider,
       storageKey: input.storageKey,
+      checksumSha256: input.checksumSha256,
+      uploadedBy: input.actorId,
       presentationId: input.presentationId,
       releaseId: input.releaseId,
     };
@@ -580,14 +622,18 @@ export class InMemoryImpoundRepository implements ImpoundRepository {
   }
 
   async listInspectionPhotos(tenantId: string, inspectionId: string): Promise<readonly InspectionPhoto[]> {
-    return this.photos
-      .filter((photo) => photo.tenantId === tenantId && photo.inspectionId === inspectionId && photo.status === "stored")
+    const stored = this.photos.filter(
+      (photo) => photo.tenantId === tenantId && photo.inspectionId === inspectionId && photo.status === "stored",
+    );
+    const duplicateChecksums = duplicatePhotoChecksums(stored);
+    return stored
       .map((photo) => ({
         id: photo.id,
         stage: photo.stage,
         position: photo.position,
         status: photo.status,
         createdAt: photo.createdAt,
+        duplicate: photo.checksumSha256 !== undefined && duplicateChecksums.has(photo.checksumSha256),
       }));
   }
 
@@ -683,14 +729,16 @@ export class InMemoryImpoundRepository implements ImpoundRepository {
   }
 
   async listInspectionPhotosHistory(tenantId: string, inspectionId: string): Promise<readonly InspectionPhoto[]> {
-    return this.photos
-      .filter((photo) => photo.tenantId === tenantId && photo.inspectionId === inspectionId)
+    const history = this.photos.filter((photo) => photo.tenantId === tenantId && photo.inspectionId === inspectionId);
+    const duplicateChecksums = duplicatePhotoChecksums(history.filter((photo) => photo.status === "stored"));
+    return history
       .map((photo) => ({
         id: photo.id,
         stage: photo.stage,
         position: photo.position,
         status: photo.status,
         createdAt: photo.createdAt,
+        duplicate: photo.checksumSha256 !== undefined && duplicateChecksums.has(photo.checksumSha256),
         invalidatedReason: photo.invalidatedReason,
         invalidatedBy: photo.invalidatedBy,
         invalidatedAt: photo.invalidatedAt,
@@ -722,6 +770,38 @@ export class InMemoryImpoundRepository implements ImpoundRepository {
       actorId: input.actorId,
     });
     return { inspection: completed, process: withEvent };
+  }
+
+  async listInspectionReviewFacts(tenantId: string, processes: readonly ImpoundProcess[]): Promise<readonly InspectionReviewFacts[]> {
+    const { getMemoryAttachmentRepositoryForTests } = await import("../attachments/attachment.service.js");
+    const { getMemoryVehicleTypeRepositoryForTests } = await import("../vehicle-types/vehicle-types.service.js");
+    const attachments = getMemoryAttachmentRepositoryForTests();
+    const vehicleTypes = getMemoryVehicleTypeRepositoryForTests();
+    const facts: InspectionReviewFacts[] = [];
+    for (const process of processes) {
+      if (process.tenantId !== tenantId) continue;
+      const inspection = this.inspections.get(process.id);
+      const ownInspection = inspection && inspection.tenantId === tenantId ? inspection : undefined;
+      const photos = ownInspection
+        ? this.photos
+          .filter((photo) => photo.tenantId === tenantId && photo.inspectionId === ownInspection.id && photo.status === "stored")
+          .map((photo) => ({ stage: photo.stage, position: photo.position }))
+        : [];
+      const documents = await attachments.listAttachments(tenantId, "custody_document", process.id);
+      const hasRemovalDocument = documents.some((document) => document.status === "stored" && document.metadata.documentType === "trv");
+      const yard = process.yardId && this.yardRepository ? await this.yardRepository.findYardById(tenantId, process.yardId) : undefined;
+      const vehicleType = process.vehicleTypeId ? await vehicleTypes.findById(tenantId, process.vehicleTypeId) : undefined;
+      facts.push({
+        processId: process.id,
+        ...(ownInspection ? { inspection: ownInspection } : {}),
+        photos,
+        profileRequiredSets: this.profileRequiredSets.get(`${tenantId}:${process.profileId}`) ?? null,
+        hasRemovalDocument,
+        ...(yard ? { yardName: yard.name } : {}),
+        ...(vehicleType ? { vehicleTypeName: vehicleType.name } : {}),
+      });
+    }
+    return facts;
   }
 
   async getIntakeState(tenantId: string, processId: string): Promise<IntakeState | undefined> {
@@ -978,6 +1058,23 @@ type DailySuspensionRecord = {
   readonly endedAt?: Date;
   readonly reason: string;
 };
+
+function duplicatePhotoChecksums(
+  photos: readonly Pick<StoredInspectionPhoto, "checksumSha256" | "position">[],
+): ReadonlySet<string> {
+  const positionsByChecksum = new Map<string, Set<string>>();
+  for (const photo of photos) {
+    if (!photo.checksumSha256) continue;
+    const positions = positionsByChecksum.get(photo.checksumSha256) ?? new Set<string>();
+    positions.add(photo.position);
+    positionsByChecksum.set(photo.checksumSha256, positions);
+  }
+  return new Set(
+    [...positionsByChecksum.entries()]
+      .filter(([, positions]) => positions.size > 1)
+      .map(([checksum]) => checksum),
+  );
+}
 
 // B-LEG-M01-02 — busca de servidor multi-campo (placa normalizada, chassi, RENAVAM, fabricante, modelo, cor,
 // autoridade solicitante). A autoridade entra para preservar a regressão da tela (a busca global do velho casa

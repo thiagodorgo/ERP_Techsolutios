@@ -1,5 +1,19 @@
-import type { FinancialTitle, ListFinancialTitleResult } from "./financial-title.types.js";
+import type { FinancialTitle, ListFinancialTitleResult, PartyBridgeResult } from "./financial-title.types.js";
 import { isTitleOverdue } from "./financial-title.validators.js";
+
+// B-LEG-M04-01 — entidade da pessoa criada/reusada no cadastro rápido, devolvida junto do título para o
+// formulário em curso manter o vínculo sem perder dado. Mesma exposição do cadastro de cliente/fornecedor
+// (id/nome/documento são dado de negócio do PRÓPRIO tenant; nada de tenant_id/segredo). `created` distingue
+// cadastro novo de reuso determinístico por documento.
+export function toPartyBridgeDto(party: PartyBridgeResult) {
+  return {
+    type: party.type,
+    id: party.id,
+    name: party.name,
+    document: party.document ?? null,
+    created: party.created,
+  };
+}
 
 // §2.8 — a resposta OMITE tenant_id (resolvido pelo ator) e deleted_at (só expõe `active`). amount/
 // paid_amount saem como number. direction/party_type/status/competencia são valores de NEGÓCIO (não

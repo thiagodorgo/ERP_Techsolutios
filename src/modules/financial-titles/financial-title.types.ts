@@ -34,6 +34,9 @@ export type FinancialTitleActorContext = {
   readonly userId: string;
   readonly roles: readonly Role[];
   readonly permissions: readonly Permission[];
+  // B-LEG-M04-02a (§3.1) — negações individuais VIGENTES do ator. Ausente = lista vazia (modo memória).
+  // Só a regra por lado lê este campo; a lista efetiva de `permissions` já vem sem as chaves negadas.
+  readonly deniedPermissions?: readonly Permission[];
 };
 
 export type FinancialTitle = {
@@ -143,6 +146,7 @@ export type CreateFinancialTitleForSourceInput = {
 export type UpdateFinancialTitleInput = {
   readonly tenantId: string;
   readonly financialTitleId: string;
+  readonly partyId?: string;
   readonly partyName?: string;
   readonly document?: string;
   readonly category?: string;
@@ -193,10 +197,15 @@ export type ListFinancialTitleInput = {
   readonly tenantId: string;
   readonly includeDeleted: boolean;
   readonly direction?: string;
+  // B-LEG-M04-02a (§3.1) — recorte por lados permitidos: quem só tem um lado vê só aquele lado,
+  // nos itens E no total. Ausente = os dois lados (quem tem a chave geral).
+  readonly directions?: readonly string[];
   readonly status?: string;
   readonly partyType?: string;
   readonly costCenterId?: string;
   readonly financialCategoryId?: string;
+  // B-LEG-M04-01 — filtro por CAIXA/conta de liquidação prevista (financeiro-001 "Caixa"; T-12).
+  readonly accountId?: string;
   readonly overdue?: boolean;
   readonly dueFrom?: Date;
   readonly dueTo?: Date;
@@ -222,3 +231,32 @@ export class FinancialTitleError extends Error {
     this.name = "FinancialTitleError";
   }
 }
+
+// B-LEG-M04-01 — PONTE DETERMINÍSTICA pessoa→título (cadastro rápido no ato, financeiro-004). O título
+// referencia Customer/Supplier (snapshots financeiros) por party_type+party_id; a identidade multipapel
+// completa é do M08. Ambíguos NÃO são fundidos aqui (esperam o fluxo de mesclagem do M08).
+export type QuickPartyType = "customer" | "supplier";
+
+// Payload de cadastro rápido aceito em POST /financial-titles (campo `party`), subconjunto do cadastro
+// de cliente/fornecedor. name obrigatório; document habilita o reuso determinístico por documento EXATO.
+export type QuickPartyPayload = {
+  readonly name: string;
+  readonly document?: string;
+  readonly phone?: string;
+  readonly email?: string;
+  readonly address?: string;
+  readonly city?: string;
+  readonly state?: string;
+  readonly zipCode?: string;
+  readonly notes?: string;
+  readonly category?: string; // fornecedor
+};
+
+// Resultado da ponte: a pessoa vinculada ao título. created=true → cadastro novo; false → reuso por documento.
+export type PartyBridgeResult = {
+  readonly type: QuickPartyType;
+  readonly id: string;
+  readonly name: string;
+  readonly document?: string;
+  readonly created: boolean;
+};

@@ -36,6 +36,8 @@ export function ProcessIdentityCard({
           <Info label="RENAVAM" value={process.vehicleRenavam ?? "—"} />
           <Info label="Tipo de veículo" value={vehicleTypeName ?? "—"} />
           <Info label="Documento de remoção" value={process.removalDocumentNumber ?? "—"} />
+          {process.sealNumber ? <Info label="Lacre" value={process.sealNumber} /> : null}
+          {process.engineNumber ? <Info label="Nº do motor" value={process.engineNumber} /> : null}
           <Info label="Motorista" value={process.driverName ?? "—"} />
           <Info label="Proprietário" value={process.ownerName ?? "—"} />
           <Info label="Endereço do proprietário" value={formatOwnerAddress(process.ownerAddress)} />
@@ -45,6 +47,11 @@ export function ProcessIdentityCard({
           <Info label="Entrada no pátio" value={formatDateTime(process.enteredAt)} />
           {process.frozenAt ? <Info label="Congelamento" value={formatDateTime(process.frozenAt)} /> : null}
           {process.vehicleUnidentified && process.unidentifiedReason ? <Info label="Justificativa (não identificado)" value={process.unidentifiedReason} /> : null}
+          {process.removalCalledTime ? <Info label="Hora do chamado" value={process.removalCalledTime} /> : null}
+          {process.removalArrivalTime ? <Info label="Chegada ao local" value={process.removalArrivalTime} /> : null}
+          {process.removalDistanceKm ? <Info label="Km percorrido (só ida)" value={process.removalDistanceKm.replace(".", ",")} /> : null}
+          {process.removalOriginCity ? <Info label="Cidade de origem" value={process.removalOriginCity} /> : null}
+          {process.removalDestinationCity ? <Info label="Cidade de destino" value={process.removalDestinationCity} /> : null}
         </div>
       </Card>
 
@@ -55,6 +62,11 @@ export function ProcessIdentityCard({
             {yardName ? yardName : process.yardId ? "Pátio" : "Ainda sem pátio definido"}
             {currentSpot ? ` · Vaga ${currentSpot.code}` : process.yardId ? " · Sem vaga alocada" : ""}
           </span>
+        </div>
+        {/* B-LEG-M12-12b — setor e UOP da entrada, pelos nomes que o servidor resolve. */}
+        <div style={{ ...infoGrid, marginTop: 12 }}>
+          <Info label="Setor" value={process.branchName ?? "—"} />
+          <Info label="UOP" value={process.uopName ?? "—"} />
         </div>
       </Card>
     </>

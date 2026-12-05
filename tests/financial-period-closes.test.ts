@@ -35,7 +35,7 @@ function actor(tenantId = randomUUID()): FinancialPeriodCloseActorContext {
     tenantId,
     userId: randomUUID(),
     roles: ["finance"],
-    permissions: ["financial_period:read", "financial_period:close", "financial_period:reopen"],
+    permissions: ["financial_period:read", "financial_period:close", "financial_period:reopen", "financial_titles:create", "financial_titles:update"],
   };
 }
 

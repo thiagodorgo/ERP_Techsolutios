@@ -52,6 +52,8 @@ function actor(tenantId = randomUUID()): WorkOrderFinancialActorContext {
       "work_order_financials:update",
       "financial_titles:read",
       "financial_titles:create",
+      "financial_titles:update",
+      "financial_titles:delete",
       "work_orders:read",
       "work_orders:create",
     ],

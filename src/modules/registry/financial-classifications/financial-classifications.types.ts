@@ -21,12 +21,19 @@ export function isFinancialCategoryKind(value: unknown): value is FinancialCateg
   return typeof value === "string" && (FINANCIAL_CATEGORY_KINDS as readonly string[]).includes(value);
 }
 
+// B-LEG-M04-01 (conserto A-03 do PR #707) — marca de sistema do centro de custo padrão protegido.
+// system_key é INTERNA (nunca aceita no payload público): identifica o padrão provisionado por
+// organização, independentemente do nome visível (que pode ganhar sufixo ".2"/".3" em colisão).
+export const DEFAULT_COST_CENTER_SYSTEM_KEY = "administrativo";
+export const DEFAULT_COST_CENTER_NAME = "Administrativo";
+
 // Centro de custo (tenant-scoped). Chave natural [tenant_id, name] (409 duplicate_name). Desativação
 // lógica via is_active=false (sem delete físico): título referenciando preserva o histórico.
 export type CostCenter = {
   readonly id: string;
   readonly tenantId: string;
   readonly name: string;
+  readonly systemKey?: string;
   readonly description?: string;
   readonly isActive: boolean;
   readonly createdBy?: string;
@@ -82,13 +89,22 @@ export type ListFinancialCategoryResult = {
   readonly offset: number;
 };
 
-export type CreateCostCenterInput = Omit<CostCenter, "id" | "isActive" | "createdAt" | "updatedAt"> & {
+// systemKey fica FORA do create público: a marca de sistema só nasce pelo provisionamento.
+export type CreateCostCenterInput = Omit<CostCenter, "id" | "isActive" | "createdAt" | "updatedAt" | "systemKey"> & {
   readonly isActive?: boolean;
 };
 
 export type UpdateCostCenterInput = Partial<Pick<CostCenter, "name" | "description" | "isActive" | "updatedBy">> & {
   readonly tenantId: string;
   readonly costCenterId: string;
+};
+
+// Entrada interna do provisionamento do padrão protegido (nunca exposta ao payload).
+export type ProvisionCostCenterInput = {
+  readonly tenantId: string;
+  readonly name: string;
+  readonly systemKey: string;
+  readonly createdBy?: string;
 };
 
 export type CreateFinancialCategoryInput = Omit<
@@ -114,5 +130,26 @@ export class FinancialClassificationError extends Error {
   ) {
     super(message);
     this.name = "FinancialClassificationError";
+  }
+}
+
+export function protectedCostCenterError(): FinancialClassificationError {
+  return new FinancialClassificationError(
+    409,
+    "COST_CENTER_PROTECTED",
+    "system_cost_center_immutable",
+    "The protected default cost center cannot be renamed, re-described or deactivated.",
+  );
+}
+
+// O padrão protegido (systemKey presente) não aceita renomear, alterar descrição nem inativar.
+// A autorização vem da MARCA DE SISTEMA, nunca do texto "Administrativo" (§A-03 do estudo).
+export function assertProtectedCostCenterEditable(
+  current: Pick<CostCenter, "systemKey">,
+  changes: { readonly name?: unknown; readonly description?: unknown; readonly isActive?: unknown },
+): void {
+  if (current.systemKey === undefined) return;
+  if (changes.name !== undefined || changes.description !== undefined || changes.isActive !== undefined) {
+    throw protectedCostCenterError();
   }
 }

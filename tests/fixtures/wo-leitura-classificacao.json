@@ -264,6 +264,9 @@
   "GET /api/v1/holidays/:holidayId": {
     "classe": "SEM-DADO-DE-OS"
   },
+  "GET /api/v1/impound-inspection-review": {
+    "classe": "SEM-DADO-DE-OS"
+  },
   "GET /api/v1/impound-notifications": {
     "classe": "SEM-DADO-DE-OS"
   },
@@ -309,6 +312,9 @@
   "GET /api/v1/impound-processes/:processId/events": {
     "classe": "SEM-DADO-DE-OS"
   },
+  "GET /api/v1/impound-processes/:processId/external-owner-lookups": {
+    "classe": "NAO-ALCANCADA"
+  },
   "GET /api/v1/impound-processes/:processId/inspection": {
     "classe": "SEM-DADO-DE-OS"
   },
@@ -340,6 +346,9 @@
     "classe": "SEM-DADO-DE-OS"
   },
   "GET /api/v1/impound-processes/:processId/verify": {
+    "classe": "SEM-DADO-DE-OS"
+  },
+  "GET /api/v1/impound-processes/branch-options": {
     "classe": "SEM-DADO-DE-OS"
   },
   "GET /api/v1/impound-qr/:code": {
@@ -493,7 +502,37 @@
   "GET /api/v1/parties/:partyId": {
     "classe": "NAO-ALCANCADA"
   },
+  "GET /api/v1/parties/:partyId/bank-accounts": {
+    "classe": "NAO-ALCANCADA"
+  },
   "GET /api/v1/parties/:partyId/personal-data": {
+    "classe": "NAO-ALCANCADA"
+  },
+  "GET /api/v1/parties/authorized-transporters": {
+    "classe": "NAO-ALCANCADA"
+  },
+  "GET /api/v1/parties/bank-accounts/:accountId/events": {
+    "classe": "NAO-ALCANCADA"
+  },
+  "GET /api/v1/parties/duplicates": {
+    "classe": "NAO-ALCANCADA"
+  },
+  "GET /api/v1/parties/external-lookups/limits": {
+    "classe": "NAO-ALCANCADA"
+  },
+  "GET /api/v1/parties/external-lookups/me": {
+    "classe": "NAO-ALCANCADA"
+  },
+  "GET /api/v1/parties/legal-entities/branches/:targetId": {
+    "classe": "NAO-ALCANCADA"
+  },
+  "GET /api/v1/parties/legal-entities/organization": {
+    "classe": "NAO-ALCANCADA"
+  },
+  "GET /api/v1/parties/legal-entities/yards/:targetId": {
+    "classe": "NAO-ALCANCADA"
+  },
+  "GET /api/v1/parties/merges": {
     "classe": "NAO-ALCANCADA"
   },
   "GET /api/v1/parties/registry": {

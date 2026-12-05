@@ -25,14 +25,26 @@ import {
   type FinancialTitleRepository,
 } from "./financial-title.repository.js";
 import { createDefaultChequePendingReader, type ChequePendingReader } from "./cheque-pending-reader.js";
+import { allowedTitleDirections, assertTitleDirection, directionForbiddenError } from "./financial-title.access.js";
+import {
+  createDefaultPartyBridge,
+  invalidPartyReferenceError,
+  invalidQuickPartyTypeError,
+  partyConflictError,
+  quickPartyPermissionError,
+  RepoPartyBridge,
+  type PartyBridge,
+} from "./financial-title-party-bridge.js";
 import { FinancialTitleError } from "./financial-title.types.js";
 import type {
   CreateFinancialTitleForSourceInput,
   CreateFinancialTitleForWorkOrderInput,
+  CreateFinancialTitleInput,
   FinancialTitle,
   FinancialTitleActorContext,
   ListFinancialTitleInput,
   ListFinancialTitleResult,
+  PartyBridgeResult,
 } from "./financial-title.types.js";
 import {
   assertStatusTransition,
@@ -54,6 +66,7 @@ import {
   parseOptionalUuid,
   parsePartyName,
   parsePartyType,
+  parseQuickPartyPayload,
   parseRequiredUuid,
   parseSourceType,
   parseTargetStatus,
@@ -84,17 +97,28 @@ export class FinancialTitleService {
     // unidade própria (uma receita só). Default = o resolver por env, como o FinancialEntryService.
     private readonly resolveUow: FinancialUowResolver = createDefaultFinancialUnitOfWork,
     private readonly classificationResolver: FinancialClassificationResolver = permissiveClassificationResolver,
+    // B-LEG-M04-01 — ponte determinística pessoa→título (vínculo party_id + cadastro rápido `party`).
+    private readonly partyBridgeResolver: () => Promise<PartyBridge> = createDefaultPartyBridge,
   ) {}
 
   async list(actor: FinancialTitleActorContext, query: RawRecord): Promise<ListFinancialTitleResult> {
+    // B-LEG-M04-02a (§3.1) — o lado pedido e não permitido é 403; sem lado pedido, a lista vem só dos
+    // lados que o ator pode (itens E total). Quem tem a chave geral continua vendo os dois.
+    const directions = allowedTitleDirections(actor, "read");
+    const requestedDirection = parseFilterToken(query.direction);
+    if (requestedDirection !== undefined && !(directions as readonly string[]).includes(requestedDirection)) {
+      throw directionForbiddenError();
+    }
     const input: ListFinancialTitleInput = {
       tenantId: actor.tenantId,
       includeDeleted: readOptionalBoolean(query.include_deleted ?? query.includeDeleted, "includeDeleted") ?? false,
-      direction: parseFilterToken(query.direction),
+      direction: requestedDirection,
+      ...(directions.length < 2 ? { directions } : {}),
       status: parseFilterToken(query.status),
       partyType: parseFilterToken(query.party_type ?? query.partyType),
       costCenterId: parseFilterToken(query.cost_center_id ?? query.costCenterId),
       financialCategoryId: parseFilterToken(query.financial_category_id ?? query.financialCategoryId),
+      accountId: parseFilterToken(query.account_id ?? query.accountId),
       overdue: readOptionalBoolean(query.overdue, "overdue"),
       dueFrom: parseOptionalFilterDate(query.from ?? query.dueFrom),
       dueTo: parseOptionalFilterDate(query.to ?? query.dueTo),
@@ -105,14 +129,84 @@ export class FinancialTitleService {
   }
 
   async create(actor: FinancialTitleActorContext, body: RawRecord): Promise<FinancialTitle> {
+    // B-LEG-M04-01 — cadastro rápido de pessoa no ato (campo `party`): cria/reusa o cliente/fornecedor e
+    // vincula o título na mesma operação, devolvendo a entidade (createWithParty). Sem `party`, fluxo normal.
+    if (body.party !== undefined && body.party !== null) {
+      return (await this.createWithParty(actor, body)).title;
+    }
     // Tenant vem SEMPRE do ator autenticado; tenant_id no body é ignorado.
+    const input = await this.buildCreateInput(actor, body);
+    // B-LEG-M04-01 — VÍNCULO determinístico: party_id informado tem de existir no tenant como o party_type
+    // declarado (customer/supplier). party_type=other segue polimórfico (sem alvo cadastrado). A checagem
+    // roda DEPOIS do chokepoint de período (mesma precedência do fluxo original) e ANTES de gravar.
+    if (input.partyId !== undefined && (input.partyType === "customer" || input.partyType === "supplier")) {
+      const bridge = await this.partyBridgeResolver();
+      if (!(await bridge.exists(actor.tenantId, input.partyType, input.partyId))) {
+        throw invalidPartyReferenceError();
+      }
+    }
+    return this.repository.create(input);
+  }
+
+  // B-LEG-M04-01 — cadastro rápido preserva o formulário em curso: o payload `party` cria (ou reusa por
+  // documento EXATO) a pessoa no módulo alvo e o título nasce vinculado (party_id/party_name snapshot).
+  // O backend exige create E read do módulo da pessoa (customers/suppliers): o reuso por documento LÊ o
+  // cadastro existente, então read é necessário mesmo sem documento no payload; quem não lê a pessoa
+  // direto também não pode obtê-la de volta pelo atalho. Não escalonamos: quem não cria a pessoa direto
+  // também não cria pelo atalho.
+  // Toda a validação do título (referências + período fechado) roda ANTES de criar a pessoa: competência
+  // fechada não deixa cadastro órfão. Reuso por documento torna a re-tentativa idempotente (sem duplicar).
+  async createWithParty(actor: FinancialTitleActorContext, body: RawRecord): Promise<{ title: FinancialTitle; party: PartyBridgeResult }> {
+    const partyType = parsePartyType(body.party_type ?? body.partyType);
+    if (partyType !== "customer" && partyType !== "supplier") {
+      throw invalidQuickPartyTypeError();
+    }
+    const requiredPermissions =
+      partyType === "customer" ? (["customers:read", "customers:create"] as const) : (["suppliers:read", "suppliers:create"] as const);
+    for (const requiredPermission of requiredPermissions) {
+      if (!actor.permissions.includes(requiredPermission)) {
+        throw quickPartyPermissionError(requiredPermission);
+      }
+    }
+    if (body.party_id !== undefined || body.partyId !== undefined) {
+      throw partyConflictError();
+    }
+    const payload = parseQuickPartyPayload(body.party, partyType);
+    // Valida o título inteiro (inclui o CHOKEPOINT de período) com o nome do payload como snapshot provisório.
+    const input = await this.buildCreateInput(actor, body, { partyType, partyName: payload.name });
+    // A-02 — pessoa e título na MESMA unidade de trabalho tenant-scoped: qualquer falha posterior
+    // (inclusive a FK de conta no banco, que só falha depois da pessoa) desfaz a pessoa criada. A ponte é
+    // montada a partir dos repositórios do contexto da unidade — nunca dos wrappers RLS, que abririam
+    // transações independentes. O período é rechecado DENTRO da unidade (DIN-008); a validação antecipada
+    // acima continua só para erro de entrada, sem ser tratada como rollback.
+    const uow = await this.resolveUow();
+    return uow.run(actor.tenantId, async (ctx) => {
+      await ctx.assertPeriodOpenShared(input.competencia, periodClosedError);
+      const bridge = new RepoPartyBridge(ctx.customers, ctx.suppliers);
+      const party = await bridge.resolveOrCreate(actor.tenantId, partyType, payload, actor.userId);
+      const title = await ctx.titles.create({ ...input, partyId: party.id, partyName: party.name });
+      return { title, party };
+    });
+  }
+
+  // Parser compartilhado do create/createWithParty: valida referências (conta/centro/categoria) e o
+  // CHOKEPOINT de período ANTES de montar o input. `overrides` injeta party_type/party_name do cadastro
+  // rápido (o corpo não traz party_name nesse fluxo); sem overrides, lê tudo do corpo como no fluxo normal.
+  private async buildCreateInput(
+    actor: FinancialTitleActorContext,
+    body: RawRecord,
+    overrides: { partyType?: string; partyName?: string } = {},
+  ): Promise<CreateFinancialTitleInput> {
+    // B-LEG-M04-02a (§3.1) — a direção do corpo decide o lado exigido. Vale para o lançamento simples e
+    // para o cadastro rápido (`createWithParty`), ANTES de qualquer gravação ou cadastro de pessoa.
+    const direction = parseDirection(body.direction);
+    assertTitleDirection(actor, "create", direction);
     const issueDate = parseIssueDate(body.issue_date ?? body.issueDate);
     const competencia = deriveCompetencia(issueDate);
     const accountId = parseOptionalUuid(body.account_id ?? body.accountId, "accountId");
     if (accountId !== undefined && !(await this.accountResolver(actor.tenantId, accountId))) {
       throw invalidAccountReferenceError();
     }
-
     const costCenterId = parseOptionalUuid(body.cost_center_id ?? body.costCenterId, "costCenterId");
     if (costCenterId !== undefined && !(await this.classificationResolver.costCenter(actor.tenantId, costCenterId))) {
       throw invalidCostCenterReferenceError();
@@ -125,12 +219,12 @@ export class FinancialTitleService {
     // CHOKEPOINT — toda escrita atravessa ANTES de gravar (competência fechada → 422 period_closed).
     await this.assertPeriodOpen(actor.tenantId, competencia);
 
-    return this.repository.create({
+    return {
       tenantId: actor.tenantId,
-      direction: parseDirection(body.direction),
-      partyType: parsePartyType(body.party_type ?? body.partyType),
+      direction,
+      partyType: overrides.partyType ?? parsePartyType(body.party_type ?? body.partyType),
       partyId: parseOptionalUuid(body.party_id ?? body.partyId, "partyId"),
-      partyName: parsePartyName(body.party_name ?? body.partyName),
+      partyName: overrides.partyName ?? parsePartyName(body.party_name ?? body.partyName),
       document: parseOptionalDocument(body.document),
       category: parseOptionalCategory(body.category),
       costCenterId,
@@ -146,7 +240,7 @@ export class FinancialTitleService {
       clientActionId: parseOptionalClientActionId(body.client_action_id ?? body.clientActionId),
       createdBy: actor.userId,
       updatedBy: actor.userId,
-    });
+    };
   }
 
   // Ω4-3 (D-Ω4-C1/C2) — FATURAMENTO OS→Título. Chamado (via dynamic import) pelo módulo de faturamento
@@ -275,7 +369,7 @@ export class FinancialTitleService {
     if (!active) {
       throw titleNotFoundError();
     }
-    return this.delete(actor, active.id);
+    return this.deleteUnchecked(actor, active.id);
   }
 
   async get(actor: FinancialTitleActorContext, financialTitleId: string): Promise<FinancialTitle> {
@@ -283,13 +377,55 @@ export class FinancialTitleService {
     if (!title) {
       throw titleNotFoundError();
     }
+    // B-LEG-M04-02a (§3.1) — o 404 de outra organização vem SEMPRE antes do 403 de lado.
+    assertTitleDirection(actor, "read", title.direction);
     return title;
   }
 
   async update(actor: FinancialTitleActorContext, financialTitleId: string, body: RawRecord): Promise<FinancialTitle> {
+    return (await this.updateInternal(actor, financialTitleId, body)).title;
+  }
+
+  async updateWithParty(
+    actor: FinancialTitleActorContext,
+    financialTitleId: string,
+    body: RawRecord,
+  ): Promise<{ title: FinancialTitle; party: PartyBridgeResult }> {
+    const result = await this.updateInternal(actor, financialTitleId, body);
+    if (!result.party) {
+      throw new FinancialTitleError(400, "FINANCIAL_TITLE_INVALID", "invalid_party", "party is required for quick registration.");
+    }
+    return { title: result.title, party: result.party };
+  }
+
+  private async updateInternal(
+    actor: FinancialTitleActorContext,
+    financialTitleId: string,
+    body: RawRecord,
+  ): Promise<{ title: FinancialTitle; party?: PartyBridgeResult }> {
     // PATCH em título deletado/inexistente/cross-tenant → 404 (o current serve o chokepoint e o 404).
     const current = await this.getWritable(actor, financialTitleId);
+    assertTitleDirection(actor, "update", current.direction);
     await this.assertPeriodOpen(actor.tenantId, current.competencia);
+
+    const hasQuickParty = body.party !== undefined && body.party !== null;
+    const rawPartyId = body.party_id ?? body.partyId;
+    if (hasQuickParty && rawPartyId !== undefined) throw partyConflictError();
+    const explicitPartyId = hasQuickParty ? undefined : parseOptionalUuid(rawPartyId, "partyId");
+    let quickPartyPayload: ReturnType<typeof parseQuickPartyPayload> | undefined;
+    if (hasQuickParty) {
+      if (current.partyType !== "customer" && current.partyType !== "supplier") throw invalidQuickPartyTypeError();
+      const requiredPermissions = current.partyType === "customer"
+        ? (["customers:read", "customers:create"] as const)
+        : (["suppliers:read", "suppliers:create"] as const);
+      for (const requiredPermission of requiredPermissions) {
+        if (!actor.permissions.includes(requiredPermission)) throw quickPartyPermissionError(requiredPermission);
+      }
+      quickPartyPayload = parseQuickPartyPayload(body.party, current.partyType);
+    }
+    if (explicitPartyId !== undefined && current.partyType !== "customer" && current.partyType !== "supplier") {
+      throw invalidPartyReferenceError();
+    }
 
     const rawDueDate = body.due_date ?? body.dueDate;
     const rawAmount = body.amount;
@@ -344,15 +480,41 @@ export class FinancialTitleService {
       if (amount !== undefined && amount !== locked.amount) {
         await assertNoPendingCheque(ctx.cheques, actor.tenantId, locked.id);
       }
-      const result = await ctx.titles.update(input);
+      const bridge = new RepoPartyBridge(ctx.customers, ctx.suppliers);
+      let party: PartyBridgeResult | undefined;
+      if (quickPartyPayload) {
+        party = await bridge.resolveOrCreate(
+          actor.tenantId,
+          locked.partyType as "customer" | "supplier",
+          quickPartyPayload,
+          actor.userId,
+        );
+      } else if (explicitPartyId !== undefined) {
+        const entity = locked.partyType === "customer"
+          ? await ctx.customers.findById(actor.tenantId, explicitPartyId)
+          : await ctx.suppliers.findById(actor.tenantId, explicitPartyId);
+        if (!entity) throw invalidPartyReferenceError();
+        party = {
+          type: locked.partyType as "customer" | "supplier",
+          id: entity.id,
+          name: entity.name,
+          document: entity.document,
+          created: false,
+        };
+      }
+      const result = await ctx.titles.update({
+        ...input,
+        ...(party ? { partyId: party.id, partyName: party.name } : {}),
+      });
       if (result.outcome === "not_found") throw titleNotFoundError();
       if (result.outcome === "amount_below_paid") throw amountBelowPaidError();
-      return result.title;
+      return { title: result.title, ...(party ? { party } : {}) };
     });
   }
 
   async changeStatus(actor: FinancialTitleActorContext, financialTitleId: string, body: RawRecord): Promise<FinancialTitle> {
     const current = await this.getWritable(actor, financialTitleId);
+    assertTitleDirection(actor, "update", current.direction);
 
     // CHOKEPOINT primeiro: competência fechada congela QUALQUER mutação, mesmo transição válida.
     await this.assertPeriodOpen(actor.tenantId, current.competencia);
@@ -438,6 +600,20 @@ export class FinancialTitleService {
 
   async delete(actor: FinancialTitleActorContext, financialTitleId: string): Promise<FinancialTitle> {
     const current = await this.getWritable(actor, financialTitleId);
+    // B-LEG-M04-02a (§3.1) — excluir é chave PRÓPRIA e cobra o lado do título.
+    assertTitleDirection(actor, "delete", current.direction);
+    return this.deleteInternal(actor, current);
+  }
+
+  // B-LEG-M04-02a (§3.1, N-7 declarado) — caminho INTERNO de exclusão (retirar o lançamento de frota).
+  // Mantém a guarda que a rota de origem já tem (`financial_titles:update`) e NÃO passa pela regra de lado.
+  // A tela de frota compara `financial_titles:update`; alinhá-la é pendência do §9.3, não desta fatia.
+  async deleteUnchecked(actor: FinancialTitleActorContext, financialTitleId: string): Promise<FinancialTitle> {
+    const current = await this.getWritable(actor, financialTitleId);
+    return this.deleteInternal(actor, current);
+  }
+
+  private async deleteInternal(actor: FinancialTitleActorContext, current: FinancialTitle): Promise<FinancialTitle> {
     await this.assertPeriodOpen(actor.tenantId, current.competencia);
     // B-SAN3-12a (§4.3; fecha P-SAN3-20-DELETE-TITULO-COM-CHEQUE na origem) — título com cheque pendente vinculado
     // não se apaga: o cheque compensaria contra um título que sumiu. FAST-FAIL pelo pool; a corrida é fechada abaixo.

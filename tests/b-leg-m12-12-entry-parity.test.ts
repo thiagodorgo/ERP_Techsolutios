@@ -96,6 +96,7 @@ test("B-LEG-M12-12: entrada manual recusa NO SERVIDOR cada campo mínimo ausente
         error instanceof ImpoundError &&
         error.statusCode === 400 &&
         error.reason === "required_field" &&
+        error.field === camel &&
         error.message.includes(camel),
       `campo ausente: ${snake}`,
     );
@@ -230,8 +231,9 @@ test("B-LEG-M12-12: HTTP POST /impound-processes recusa sem fabricante e avisa a
     delete semFabricante.vehicle_brand;
     const recusado = await fetch(base, { method: "POST", headers, body: JSON.stringify(semFabricante) });
     assert.equal(recusado.status, 400);
-    const erro = (await recusado.json()) as { error: { reason: string; message: string } };
+    const erro = (await recusado.json()) as { error: { reason: string; message: string; field: string } };
     assert.equal(erro.error.reason, "required_field");
+    assert.equal(erro.error.field, "vehicleBrand");
     assert.match(erro.error.message, /vehicleBrand/);
 
     const completo = await fetch(base, { method: "POST", headers, body: JSON.stringify(minimumEntry()) });

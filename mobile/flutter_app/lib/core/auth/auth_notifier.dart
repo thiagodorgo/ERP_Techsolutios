@@ -9,6 +9,7 @@ import '../../features/auth/auth_models.dart';
 import '../config/app_config.dart';
 import '../network/api_error.dart';
 import '../network/http_client.dart';
+import '../location/location_gate.dart';
 import '../telemetry/telemetry_capture_service.dart';
 import '../telemetry/telemetry_event.dart';
 import '../telemetry/telemetry_providers.dart';
@@ -556,6 +557,9 @@ class AuthNotifier extends AsyncNotifier<AuthState> {
 class RouterNotifier extends ChangeNotifier {
   RouterNotifier(this._ref) {
     _ref.listen<AsyncValue<AuthState>>(authStateProvider, (_, _) {
+      notifyListeners();
+    });
+    _ref.listen(locationGateProvider, (_, _) {
       notifyListeners();
     });
   }
