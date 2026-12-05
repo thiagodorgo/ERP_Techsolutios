@@ -148,6 +148,29 @@ test("T-R11 falha de leitura do segundo fator responde 503 e nunca cria sessão"
   }
 });
 
+test("T-R11b o 503 de avaliação do segundo fator grava linha de log sem segredo", async () => {
+  for (const mode of ["account_unavailable", "raw"] as const) {
+    const harness = await authLogHarness(mode);
+    try {
+      const response = await harness.login();
+      const body = await response.json() as { error: Record<string, unknown> };
+      assert.equal(response.status, 503, mode);
+      assert.equal(body.error.reason, "second_factor_check_unavailable", mode);
+      assert.equal(harness.sessions(), 0, mode);
+      const lines = harness.lines();
+      assert.equal(lines.length, 1, mode);
+      assert.equal(lines[0].msg, "Second factor check unavailable.", mode);
+      assert.deepEqual(Object.keys(lines[0].obj).sort(), ["errorClass", "reason"], mode);
+      assert.equal(lines[0].obj.errorClass, mode === "account_unavailable" ? "AccountSecurityError" : "Error", mode);
+      const serialized = JSON.stringify(lines);
+      assert.equal(serialized.includes(ROOT_SECRET), false, mode);
+      assert.equal(serialized.includes("correct"), false, mode);
+    } finally {
+      await harness.close();
+    }
+  }
+});
+
 test("T-R5 e T-R6 passe é de uso único, vence e não cruza purpose", async () => {
   const harness = challengeHarness();
   const issued = await harness.service.issueLoginChallenge({
@@ -456,6 +479,82 @@ async function authHarness(enrollment: StoredMfaEnrollment | null, failRead = fa
         body: JSON.stringify({ email: "user@example.test", password: "correct" }),
       });
     },
+    close: async () => { server.close(); await once(server, "close"); },
+  };
+}
+
+async function authLogHarness(mode: "account_unavailable" | "raw") {
+  const lines: Array<{ obj: Record<string, unknown>; msg: string }> = [];
+  let createdSessions = 0;
+  const repository = {
+    listIndividualPermissionKeys: async () => [],
+    replaceLoginChallenge: async () => {
+      // "raw" exercita o ramo não-AccountSecurityError da rota: o serviço NÃO embrulha o erro
+      // da emissão do passe em AccountSecurityError, então a linha de log vem do ramo antigo.
+      if (mode === "raw") throw new Error("repository unavailable");
+    },
+    clearMfaFailures: async () => {},
+    findEnrollment: async () => {
+      // "account_unavailable" passa pelo embrulho do resolveLoginSecondFactor e vira um
+      // AccountSecurityError(503); sem a guarda nova, esse 503 sairia mudo.
+      if (mode === "account_unavailable") throw new Error("repository unavailable");
+      return null;
+    },
+  } as unknown as AccountSecurityRepository;
+  const security = new AccountSecurityService(
+    repository,
+    { isAvailable: () => false, deliverInvitation: async () => {}, deliverPasswordRecovery: async () => {} },
+    ROOT_SECRET,
+  );
+  const loginService = {
+    authenticateLocalCredential: async () => ({
+      ok: true as const,
+      user: { id: USER, tenant_id: TENANT, email: "user@example.test", name: "Usuário", status: "active" },
+      tenant: { id: TENANT, name: "Organização" },
+      roles: [{ id: "role", key: "tenant_admin", name: "tenant_admin" }],
+      mustChangePassword: false,
+    }),
+  } as unknown as LocalAuthLoginService;
+  const sessionService = {
+    createSession: async () => {
+      createdSessions += 1;
+      return {
+        sessionId: "44444444-4444-4444-8444-444444444444",
+        refreshToken: "refresh-test",
+        refreshTokenExpiresAt: new Date("2030-01-01T00:00:00.000Z"),
+        refreshTokenExpiresIn: 3600,
+      };
+    },
+  } as unknown as AuthSessionService;
+  const app = express();
+  app.use((request, _response, next) => {
+    (request as unknown as { log: { warn: (obj: Record<string, unknown>, msg: string) => void } }).log = {
+      warn: (obj, msg) => { lines.push({ obj, msg }); },
+    };
+    next();
+  });
+  app.use(express.json());
+  app.use("/api/v1/auth", createAuthRouter({
+    getLoginService: async () => loginService,
+    getSessionService: async () => sessionService,
+    getAccountSecurityService: async () => security,
+    signAccessToken: async () => "access-test",
+    getAccessTokenExpiresInSeconds: () => 900,
+    loginIpRateLimit: { resolveClientIp: () => "127.0.0.1" },
+  }));
+  const server: Server = createServer(app);
+  server.listen(0, "127.0.0.1");
+  await once(server, "listening");
+  const address = server.address();
+  assert(address && typeof address === "object");
+  return {
+    sessions: () => createdSessions,
+    lines: () => lines,
+    login: () => fetch("http://127.0.0.1:" + address.port + "/api/v1/auth/login", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ tenantId: TENANT, email: "user@example.test", password: "correct" }),
+    }),
     close: async () => { server.close(); await once(server, "close"); },
   };
 }

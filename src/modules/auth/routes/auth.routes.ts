@@ -443,6 +443,9 @@ export function createAuthRouter(options: AuthRouterOptions = {}): Router {
           }
         } catch (error) {
           if (error instanceof AccountSecurityError) {
+            if (error.statusCode === 503) {
+              logSecondFactorCheckFailure(request, error);
+            }
             sendAccountSecurityError(response, error);
             return;
           }
@@ -631,6 +634,9 @@ export function createAuthRouter(options: AuthRouterOptions = {}): Router {
           }
         } catch (error) {
           if (error instanceof AccountSecurityError) {
+            if (error.statusCode === 503) {
+              logSecondFactorCheckFailure(request, error);
+            }
             sendAccountSecurityError(response, error);
             return;
           }
@@ -804,6 +810,9 @@ export function createAuthRouter(options: AuthRouterOptions = {}): Router {
         recoveryCodesRemaining: result.recoveryCodesRemaining,
       });
     } catch (error) {
+      if (error instanceof AccountSecurityError && error.statusCode === 503) {
+        logSecondFactorCheckFailure(request, error);
+      }
       sendAccountSecurityError(response, error);
     }
   });

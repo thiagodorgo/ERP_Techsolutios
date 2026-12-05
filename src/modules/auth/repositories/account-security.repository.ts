@@ -1,5 +1,9 @@
 import type { Prisma, PrismaClient } from "@prisma/client";
 
+import {
+  LOGIN_LOCKOUT_MAX_FAILED_ATTEMPTS,
+  LOGIN_LOCKOUT_MINUTES,
+} from "../anonymous-login.constants.js";
 import { acquireNamedLockExclusive } from "../../../database/financial-period-lock.js";
 import { withTenantRls } from "../../../database/rls.js";
 import { AuditLogRepository } from "../../core-saas/repositories/audit-log.repository.js";
@@ -342,7 +346,8 @@ export class PrismaAccountSecurityRepository implements AccountSecurityRepositor
         UPDATE mfa_enrollments
         SET failed_attempts = failed_attempts + 1,
             locked_until = CASE
-              WHEN failed_attempts + 1 >= 5 THEN ${now} + INTERVAL '15 minutes'
+              WHEN failed_attempts + 1 >= ${LOGIN_LOCKOUT_MAX_FAILED_ATTEMPTS}
+                THEN ${now}::timestamptz + make_interval(mins => ${LOGIN_LOCKOUT_MINUTES})
               ELSE locked_until
             END,
             updated_at = ${now}

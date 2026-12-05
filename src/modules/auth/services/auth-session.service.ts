@@ -283,11 +283,18 @@ export class AuthSessionService {
       const resolveSecondFactor = this.options.resolveSecondFactorRequirement;
       if (env.CORE_SAAS_PERSISTENCE === "prisma") {
         let requirement: SecondFactorRequirement;
+        // SAVEPOINT obrigatório: a avaliação lê mfa_enrollments e, sob falha de banco
+        // (ex.: privilégio revogado), abortaria a transação inteira (25P02) e mataria a
+        // revogação fail-closed do mesmo trecho. O molde é identity-resolver.ts:49-77 e
+        // password-family.ts:93-108.
+        await tx.$executeRaw`SAVEPOINT refresh_second_factor`;
         try {
           requirement = resolveSecondFactor
             ? await resolveSecondFactor(tx, { tenantId: payload.tenant_id, userId: payload.user_id, roleKeys })
             : "verify";
+          await tx.$executeRaw`RELEASE SAVEPOINT refresh_second_factor`;
         } catch {
+          await tx.$executeRaw`ROLLBACK TO SAVEPOINT refresh_second_factor`;
           requirement = "verify";
         }
         if (requirement !== "none" && !session.second_factor_at) {
