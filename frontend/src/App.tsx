@@ -103,6 +103,7 @@ const ExtratoProfissionalPage = lazy(() => import("./modules/fleet/statement/pag
 const EstoquePage = lazy(() => import("./modules/inventory/pages/EstoquePage").then((m) => ({ default: m.EstoquePage })));
 const EstoqueDetailPage = lazy(() => import("./modules/inventory/pages/EstoqueDetailPage").then((m) => ({ default: m.EstoqueDetailPage })));
 const UsersPage = lazy(() => import("./modules/users/pages/UsersPage").then((m) => ({ default: m.UsersPage })));
+const AccessProfilesPage = lazy(() => import("./modules/users/pages/AccessProfilesPage").then((m) => ({ default: m.AccessProfilesPage })));
 const AuditTenantPage = lazy(() => import("./modules/audit/pages/AuditTenantPage").then((m) => ({ default: m.AuditTenantPage })));
 const CentralNotificacoesPage = lazy(() =>
   import("./modules/notifications/pages/CentralNotificacoesPage").then((m) => ({ default: m.CentralNotificacoesPage })),
@@ -620,6 +621,14 @@ export function App() {
               element={
                 <PermissionGuard permissions={["users.read", "users:read"]}>
                   <UsersPage />
+                </PermissionGuard>
+              }
+            />
+            <Route
+              path="/controle/usuarios/perfis"
+              element={
+                <PermissionGuard permissions={["roles.manage"]}>
+                  <AccessProfilesPage />
                 </PermissionGuard>
               }
             />
