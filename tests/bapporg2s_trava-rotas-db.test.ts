@@ -30,8 +30,9 @@ import {
 // "Nenhum 5xx" só vale sem detentor de trava ALHEIO: o orçamento da criação (USER_CREATION_BUDGET, lock 2 s)
 // vira 503 K14 quando outro arquivo do mesmo banco segura, por mais de 2 s, trava que a criação precisa (o papel
 // global `field_technician` FOR UPDATE, `LOCK TABLE user_creation_log`/`auth_identity_links`, DDL em
-// `local_auth_credentials`). Por isso este arquivo roda no destino `postgres-serial`
-// (tests/fixtures/ci-routing/bapporg2s_trava-rotas-db.json), sozinho no banco.
+// `local_auth_credentials`). Por isso este arquivo e os que seguram essas travas (bapporg2s_senha-corrida,
+// bapporg2s_senha, bapporg2s_concessao) rodam no destino `postgres-serial` (tests/fixtures/ci-routing/), um de
+// cada vez no banco.
 // -----------------------------------------------------------------------------------------------
 
 const connectionString = process.env.DATABASE_URL;
