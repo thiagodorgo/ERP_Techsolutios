@@ -45,14 +45,21 @@ async function makeActiveProcess(tenantId: string): Promise<{ processId: string;
   const impound = getMemoryImpoundRepositoryForTests();
   const profileId = randomUUID();
   const dailyServiceCatalogId = randomUUID();
+  const arrivedAt = new Date(Date.now() - 2 * 86_400_000);
   const process = await impound.openFromRemovalAtomic({
     tenantId,
     serviceOrderId: randomUUID(),
     profileId,
     originAuthority: "Autoridade Sintética",
     unidentifiedReason: "Aguardando vistoria",
-    completedAt: new Date(Date.now() - 2 * 86_400_000),
+    completedAt: arrivedAt,
     actorId: undefined,
+  });
+  // Desde o B-LEG-M01-03 (#676, A-02) a remoção concluída abre o processo Em remoção (IN_REMOVAL); a chegada ao
+  // pátio (IN_REMOVAL→RECEPTION, que fixa entered_at) é um passo separado. Mesmo molde de tests/release.test.ts.
+  await impound.applyTransition({
+    tenantId, processId: process.id, expectedFrom: "IN_REMOVAL", to: "RECEPTION", setEnteredAt: true, setFrozenAt: false,
+    event: { type: "STATUS_CHANGE", payload: { from: "IN_REMOVAL", to: "RECEPTION", reason: null }, occurredAt: arrivedAt, actorId: undefined },
   });
   await impound.applyTransition({
     tenantId, processId: process.id, expectedFrom: "RECEPTION", to: "ACTIVE_CUSTODY", setEnteredAt: false, setFrozenAt: false,
