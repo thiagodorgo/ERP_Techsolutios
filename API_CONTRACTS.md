@@ -1380,6 +1380,23 @@ por organização resolvidos no controller/serviço; DTO respeita **§2.8** (sem
 | GET | `/attachments/:attachmentId/download` | Autenticado (controller) | Baixa o anexo. |
 | DELETE | `/attachments/:attachmentId` | Autenticado (controller) | Remove o anexo. |
 
+### 3.17 Fiscal — NFS-e por encargo do pátio (B-LEG-M07-02a)
+
+Fonte: `src/modules/fiscal/{fiscal.routes.ts,fiscal-document.controller.ts,fiscal-document.service.ts,fiscal-document.repository.ts,fiscal-document-prisma.repository.ts,fiscal-document.validators.ts,nfse-issuer.port.ts,nfse-dispatch.jobs.ts}`. Montado no router fiscal sob `/api/v1`, depois de `tenantContextMiddleware` e do RBAC persistente. Tabela nova `fiscal_documents` (migração `20261205173000_fiscal_documents_nfse`), aditiva, RLS `ENABLE`+`FORCE` por organização.
+
+| Método | Caminho | Permissão RBAC | Descrição |
+|---|---|---|---|
+| POST | `/impound-processes/:processId/charges/:chargeId/nfse` | `fiscal_documents:issue` + escopo de pátio | Reserva a NFS-e do encargo. Body `{ recipientRole: OWNER\|ATTORNEY\|DRIVER, client_action_id }`; **qualquer outro campo é ignorado** — o valor vem somente de `process_charges.total_amount` persistido. Responde `202` com a nota em `DRAFT` (a emissão real está fechada nesta entrega). |
+| GET | `/impound-processes/:processId/charges/:chargeId/nfse` | `fiscal_documents:read` + escopo de pátio | Estado da nota do encargo. `200` com a allowlist `{ id, status, totalAmount, currency, recipientRole }`. |
+
+**Status e reasons.** `400 invalid_enum` (papel de tomador fora de OWNER/ATTORNEY/DRIVER) · `400 client_action_id_required` (ausente ou fora de 8..128) · `403 permission_required` · `403 screen_permission_required` (quando a operação tiver chave de tela classificada; a tela do modal entra com M11/02c) · `404 process_not_found` / `charge_not_found` / `document_not_found` — **404 uniforme**: outra organização, pátio fora do escopo e objeto inexistente respondem igual, sem confirmar existência · `409 idempotency_conflict` (mesmo `tenant + ator + client_action_id` com payload diferente) · `409 document_exists` (já existe NFSE para o encargo) · `409 ambiguous_service_classification` / `ambiguous_tax_rule` · `422 process_not_released` · `422 charge_not_settled` · `422 non_positive_amount` · `422 yard_required` / `yard_municipality_required` · `422 recipient_missing` / `recipient_fields_missing` (nomeia os campos, **sem eco de PII**) · `422 foreign_recipient_fiscal_review` (P1 sem resposta: tomador estrangeiro para em revisão fiscal e não emite) · `422 service_classification_pending` / `approved_rule_required` / `issuer_setting_not_active` (configuração DRAFT, não aprovada ou não vigente — nada é gravado) · `422 cte_document_not_supported` · `422 ledger_amount_invalid`.
+
+**Idempotência e despacho.** Chave `tenant_id + actor_id + client_action_id` com digest privado do payload (`processId`, `chargeId`, papel e `partyId` do tomador, ids de classificação, regra e emissor). Replay devolve o mesmo `id` e o mesmo estado. A exclusividade `(tenant_id, charge_id, document_type)` garante **uma** NFSE por encargo. A reserva ocorre numa transação só (documento + intenção durável de despacho); a chamada externa é **fora** dela, pela porta `NfseIssuerPort`, com lease, chave estável `nfse-<documentId>` e **consulta ao provedor antes de qualquer reenvio**. Timeout depois do envio mantém `UNKNOWN` — nunca erro definitivo com nota já despachada. Em produção a porta é `ClosedNfseIssuer`: a intenção volta a `PENDING` e nenhum byte sai.
+
+**Vínculo encargo → serviço (P3 sem resposta).** A classificação usada é a **única** `FiscalServiceClassification` ACTIVE e vigente da organização; nenhuma (422) ou mais de uma (409) para a emissão. Nada é inferido por descrição do encargo. A regra de imposto é a municipal ACTIVE aprovada e vigente do pátio do processo; sem ela, a do grupo econômico quando houver vínculo.
+
+**Auditoria.** `fiscal.document.issue_requested` e `fiscal.document.read`, `resourceType: fiscal_document`, `resourceId` opaco e metadados allowlisted (`status`, `replayed`). Nome, documento e endereço do tomador nunca entram em log, trilha de auditoria ou resposta.
+
 ---
 
 ### 3.N — Verificação de conteúdo de upload e egresso de arquivo (B-O6R-07b · Ω6R-SEC-004)
