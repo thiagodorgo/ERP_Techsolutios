@@ -18,6 +18,17 @@ import {
 export function createUsersRouter(service: ICoreSaasService): Router {
   const router = Router();
 
+  // B-LEG-M09-02 — resolução do usuário-alvo com 404 UNIFORME (inexistente ≡ outro tenant): a primitiva
+  // getUserForTenant distingue 404 de 403 cross-tenant (oráculo de existência); o plano do bloco exige
+  // uniforme, então a distinção é colapsada aqui — só nesta rota nova (as rotas-irmãs seguem como estão).
+  const requireUserInTenant = async (coreService: ICoreSaasService, userId: string, tenantId: string): Promise<void> => {
+    try {
+      await coreService.getUserForTenant(userId, tenantId);
+    } catch {
+      throw new CoreSaasError(404, "NOT_FOUND", "user_not_found", "User was not found for this organization.");
+    }
+  };
+
   router.get(
     "/",
     requirePermission("users.read"),
@@ -186,7 +197,7 @@ export function createUsersRouter(service: ICoreSaasService): Router {
     handleAsyncRoute(async (request, response) => {
       const actor = requireTenantContext(request);
       const userId = readRouteParam(request.params.userId);
-      await service.getUserForTenant(userId, actor.tenantId);
+      await requireUserInTenant(service, userId, actor.tenantId);
       const store = await createDefaultUserAccessScopeStore();
       const rows = await store.listByUserForTenant(userId, actor.tenantId);
       response.status(200).json({
@@ -201,7 +212,7 @@ export function createUsersRouter(service: ICoreSaasService): Router {
     handleAsyncRoute(async (request, response) => {
       const actor = requireTenantContext(request);
       const userId = readRouteParam(request.params.userId);
-      await service.getUserForTenant(userId, actor.tenantId);
+      await requireUserInTenant(service, userId, actor.tenantId);
       const scopes = parseUserAccessScopesPayload((request.body ?? {}) as Record<string, unknown>);
       const store = await createDefaultUserAccessScopeStore();
       const rows = await store.replace({ tenantId: actor.tenantId, userId, actorUserId: actor.userId, scopes });

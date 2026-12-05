@@ -123,7 +123,11 @@ export class InMemoryUserAccessScopeStore implements UserAccessScopeStore {
   private readonly rows: MemoryRow[] = [];
 
   async listByUserForTenant(userId: string, tenantId: string): Promise<readonly PersistedUserAccessScope[]> {
-    return this.rows.filter((row) => row.tenant_id === tenantId && row.user_id === userId);
+    // MESMA ordenação do store Prisma (orderBy scope_type asc, created_at asc) — paridade memory×prisma.
+    return this.rows
+      .filter((row) => row.tenant_id === tenantId && row.user_id === userId)
+      .slice()
+      .sort((left, right) => left.scope_type.localeCompare(right.scope_type) || left.created_at.getTime() - right.created_at.getTime());
   }
 
   async replace(input: {
