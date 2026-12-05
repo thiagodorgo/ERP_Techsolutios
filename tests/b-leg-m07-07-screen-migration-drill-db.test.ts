@@ -38,7 +38,8 @@ test("T-P1: migração fiscal é transacional, aditiva e idempotente", async () 
   assert.match(sql, /\nCOMMIT;\s*$/);
 });
 
-test("T-P4-a: banco concede a chave fiscal aos dez papéis persistidos exatos", async () => {
+// O job backend migra um banco vazio; só backend-postgres provisiona os papéis globais.
+if (process.env.RBAC_DB_PARITY === "1") test("T-P4-a: banco concede a chave fiscal aos dez papéis persistidos exatos", async () => {
   const url = process.env.DATABASE_URL;
   assert.ok(url, "DATABASE_URL é obrigatória no drill -db");
   const admin = createPrismaClient(url);
