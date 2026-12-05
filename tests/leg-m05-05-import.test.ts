@@ -67,6 +67,7 @@ test("B-LEG-M05-05 T-13: 98 colunas M05 têm classificação exata sem duplicata
   const inventory = readFileSync("docs/migracao-legado/esquema-esperado.csv", "utf8")
     .trim().split(/\r?\n/).slice(1).map((line) => line.split(";"));
   for (const source of SOURCES) {
+    assert.doesNotThrow(() => assertLegacyArchiveProjection(source, {}), `${source}: projeção real aceita a origem`);
     const schema = LEGACY_ARCHIVE_PAYLOAD_SCHEMAS[source];
     const actual = [
       ...schema.payloadFields, ...schema.attachmentFields, ...schema.redactedFields, ...schema.structureFields,
