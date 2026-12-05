@@ -6,9 +6,6 @@ import { tenantContextMiddleware } from "../core-saas/middleware/tenant-context.
 import { handleAsyncRoute } from "../core-saas/routes/http.js";
 import { AuthorityCredentialController, type AuthorityCredentialServiceResolver } from "./authority-credential.controller.js";
 import { createDefaultAuthorityCredentialService } from "./authority-credential.service.js";
-import { createAuthorityUnitRouter } from "./authority-unit.routes.js";
-import type { AuthorityUnitServiceResolver } from "./authority-unit.controller.js";
-import { createDefaultAuthorityUnitService } from "./authority-unit.service.js";
 
 type ControllerResult = {
   readonly status?: number;
@@ -25,8 +22,6 @@ export const AUTHORITY_CREDENTIAL_PERMISSIONS = {
 
 export function createAuthorityCredentialRouter(
   resolveService: AuthorityCredentialServiceResolver = createDefaultAuthorityCredentialService,
-  // B-LEG-M09-02 — 2º resolvedor no FIM da assinatura (chamadas posicionais existentes seguem válidas).
-  resolveUnitService: AuthorityUnitServiceResolver = createDefaultAuthorityUnitService,
 ): Router {
   const router = Router();
   const controller = new AuthorityCredentialController(resolveService);
@@ -78,11 +73,6 @@ export function createAuthorityCredentialRouter(
       sendResult(response, await controller.revoke(request));
     }),
   );
-
-  // B-LEG-M09-02 — o router das UNIDADES é COMPOSTO aqui (o app.ts monta este router em /api/v1 e NÃO está no
-  // PERMITIDO da fatia 1): /api/v1/authority-units fica alcançável sem tocar no bootstrap. O sub-router traz os
-  // próprios middlewares (tenantContext + RBAC persistente) e as permissões authority_units:* (§5.3).
-  router.use(createAuthorityUnitRouter(resolveUnitService));
 
   return router;
 }
