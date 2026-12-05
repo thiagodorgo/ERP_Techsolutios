@@ -138,6 +138,8 @@ export const LEGACY_ACCESS_PERMISSION_KEYS = [
   "screen:owner_portal_payment",
   // Chave de tela nominalmente aprovada pela emenda E-M11-03.
   "impound:read_notifications",
+  "screen:patios:processo:fotos",
+  "screen:patios:processo:fotos:invalidar",
   ...TENANT_SCREEN_PERMISSION_KEYS,
 ] as const;
 
@@ -193,6 +195,7 @@ const COMMON_READ = [
   "faq:read",
   "help_articles:read",
   "impound:read",
+  "screen:patios:processo:fotos",
   "legacy_archive:read",
   "notifications:read",
   "notifications:update",
@@ -213,6 +216,7 @@ const YARD_WORK = [
   "impound:allocate",
   "impound:create",
   "impound:inspect",
+  "impound:photos_upload_repairs",
   "impound:yard_checklist_create",
   "impound:transition",
   "impound:update",
@@ -224,6 +228,8 @@ const UNIT_MANAGEMENT = [
   "auction:appraise",
   "auction:pickup",
   "auction:reclaim",
+  "impound:photos_upload_documents",
+  "screen:patios:processo:fotos:invalidar",
   "branches:read",
   "branches:create",
   "branches:update",

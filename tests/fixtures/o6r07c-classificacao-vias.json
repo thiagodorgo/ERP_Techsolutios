@@ -1956,7 +1956,7 @@
   "n": 1
  },
  "ROTA POST /api/v1/impound-processes/:processId/inspection/photos": {
-  "classe": "SEM-ALCANCE-CAMPO",
+  "classe": "R",
   "n": 1
  },
  "ROTA POST /api/v1/impound-processes/:processId/inspection/photos/:photoId/invalidate": {

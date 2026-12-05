@@ -18,6 +18,7 @@ import { CustodyHistoryPanel } from "../components/CustodyHistoryPanel";
 import { IntegritySeal } from "../components/IntegritySeal";
 import { InspectionSection } from "../components/InspectionSection";
 import { EditarProcessoModal } from "../components/EditarProcessoModal";
+import { InspectionPhotosPanel } from "../components/InspectionPhotosPanel";
 import { ProcessIdentityCard } from "../components/ProcessIdentityCard";
 import { ProcessFinancialInstitutionCard } from "../components/ProcessFinancialInstitutionCard";
 import { ProcessStatusChip } from "../components/ProcessStatusChip";
@@ -161,9 +162,15 @@ export function ProcessoDossiePage() {
           {/* P-DOSSIE-PAGE-TABS — Histórico de Custódias (PR-09): as passagens do mesmo veículo. impound:read. */}
           <CustodyHistoryPanel items={historyItems} loading={historyLoading} error={historyError} onRetry={() => void reloadHistory()} />
 
-          <Card title="Vistoria de recepção">
-            <InspectionSection view={inspection} context={context} />
-          </Card>
+          <div id="vistoria-fotos">
+            <Card title="Vistoria de recepção">
+              <InspectionSection view={inspection} context={context} />
+            </Card>
+
+            <Card title="Fotos do veículo">
+              <InspectionPhotosPanel processId={process.id} view={inspection} context={context} processSummary={{ status: process.status, enteredAt: process.enteredAt }} onChanged={() => void reload()} />
+            </Card>
+          </div>
 
           {/* B-LEG-M01-08 — Ofícios recebidos (data, descrição, prazo de resposta e arquivo). Ler: impound:read;
               registrar/anular/anexar: impound:notify (o backend é a autoridade). Anular nunca apaga. */}

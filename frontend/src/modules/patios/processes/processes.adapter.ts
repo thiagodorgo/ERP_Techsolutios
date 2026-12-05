@@ -9,6 +9,8 @@ import type {
   InspectionPhotoHistoryItem,
   InspectionPhotoItem,
   InspectionPhotoStage,
+  InspectionPhotoStageDescriptor,
+  InspectionPhotoPositionDescriptor,
   InspectionView,
   ProcessCreateFieldError,
   ProcessCreatePayload,
@@ -18,6 +20,7 @@ import type {
   ProcessesFilters,
   ProcessesPagination,
   ProcessListItem,
+  RepairPresentationPage,
   SignatureStatus,
   VerifyResult,
 } from "./processes.types";
@@ -257,7 +260,9 @@ export function adaptInspectionResponse(response: unknown): InspectionView {
   const requiredSets = (readArray(record?.requiredSets) ?? readArray(record?.required_sets) ?? [])
     .map((value) => (typeof value === "string" ? value : String(value)))
     .filter(Boolean);
-  return { inspection, photos, requiredSets, complete: readBoolean(record, ["complete"]) ?? false };
+  const stages = (readArray(record?.stages) ?? []).map(adaptPhotoStageDescriptor).filter((item): item is InspectionPhotoStageDescriptor => item !== null);
+  const positions = (readArray(record?.positions) ?? []).map(adaptPhotoPositionDescriptor).filter((item): item is InspectionPhotoPositionDescriptor => item !== null);
+  return { inspection, photos, requiredSets, complete: readBoolean(record, ["complete"]) ?? false, stages, positions };
 }
 
 export function adaptInspectionPhotoResponse(response: unknown): InspectionPhotoItem | null {
@@ -269,6 +274,25 @@ export function adaptInspectionPhotoHistoryResponse(response: unknown): Inspecti
   const payload = readRecord(response);
   const items = readArray(response) ?? readArray(payload?.data) ?? readArray(payload?.items) ?? [];
   return items.map(adaptPhotoHistoryItem).filter((item): item is InspectionPhotoHistoryItem => item !== null);
+}
+
+export function adaptRepairPresentationPage(response: unknown): RepairPresentationPage {
+  const payload = readRecord(response);
+  const data = readRecord(payload?.data);
+  const items = readArray(response) ?? readArray(payload?.data) ?? readArray(payload?.items) ?? readArray(data?.items) ?? [];
+  const rows = items.flatMap((item) => {
+    const row = readRecord(item);
+    const id = readString(row, ["id"]);
+    const processId = readString(row, ["processId", "process_id"]);
+    if (!id || !processId) return [];
+    return [{
+      id,
+      processId,
+      open: readString(row, ["presentedAt", "presented_at"]) === undefined
+        && readString(row, ["voidedAt", "voided_at"]) === undefined,
+    }];
+  });
+  return { items: rows, total: readNumber(data, ["total"]) ?? readNumber(payload, ["total"]) ?? rows.length };
 }
 
 // Agrupa as fotos por conjunto (set) — galeria por conjunto exigido (art. 9º I / art. 14).
@@ -453,6 +477,8 @@ function adaptPhoto(input: unknown): InspectionPhotoItem | null {
     fileUrl,
     status: readString(item, ["status"]) ?? "stored",
     createdAt: readString(item, ["createdAt", "created_at"]) ?? new Date().toISOString(),
+    uploadedByName: readString(item, ["uploadedByName", "uploaded_by_name"]) ?? null,
+    duplicate: readBoolean(item, ["duplicate"]) ?? false,
   };
 }
 
@@ -464,7 +490,32 @@ function adaptPhotoHistoryItem(input: unknown): InspectionPhotoHistoryItem | nul
     ...photo,
     invalidatedReason: readString(item, ["invalidatedReason", "invalidated_reason"]) ?? null,
     invalidatedBy: readString(item, ["invalidatedBy", "invalidated_by"]) ?? null,
+    invalidatedByName: readString(item, ["invalidatedByName", "invalidated_by_name"]) ?? null,
     invalidatedAt: readString(item, ["invalidatedAt", "invalidated_at"]) ?? null,
+  };
+}
+
+function adaptPhotoStageDescriptor(input: unknown): InspectionPhotoStageDescriptor | null {
+  const item = readRecord(input);
+  const code = coercePhotoStage(readString(item, ["code"]));
+  const label = readString(item, ["label"]);
+  return code && label ? { code, label } : null;
+}
+
+function adaptPhotoPositionDescriptor(input: unknown): InspectionPhotoPositionDescriptor | null {
+  const item = readRecord(input);
+  const stage = coercePhotoStage(readString(item, ["stage"]));
+  const code = readString(item, ["code"]);
+  const label = readString(item, ["label"]);
+  const howTo = readString(item, ["howTo", "how_to"]);
+  if (!stage || !code || !label || !howTo) return null;
+  return {
+    stage,
+    code,
+    label,
+    howTo,
+    recommended: readBoolean(item, ["recommended"]) ?? false,
+    compareKey: readString(item, ["compareKey", "compare_key"]) ?? null,
   };
 }
 

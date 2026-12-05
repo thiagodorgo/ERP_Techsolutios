@@ -120,6 +120,20 @@ export type VerifyResult = {
 
 export type InspectionPhotoStage = "ENTRY" | "EXIT" | "DOCUMENTS" | "REPAIRS";
 
+export type InspectionPhotoStageDescriptor = {
+  readonly code: InspectionPhotoStage;
+  readonly label: string;
+};
+
+export type InspectionPhotoPositionDescriptor = {
+  readonly stage: InspectionPhotoStage;
+  readonly code: string;
+  readonly label: string;
+  readonly howTo: string;
+  readonly recommended: boolean;
+  readonly compareKey: string | null;
+};
+
 // Vistoria de recepção (art. 14 §1º). §2.8: fileUrl é o único link de mídia (console autenticado).
 export type InspectionPhotoItem = {
   readonly id: string;
@@ -129,12 +143,20 @@ export type InspectionPhotoItem = {
   readonly fileUrl: string;
   readonly status: string;
   readonly createdAt: string;
+  readonly uploadedByName: string | null;
+  readonly duplicate: boolean;
 };
 
 export type InspectionPhotoHistoryItem = InspectionPhotoItem & {
   readonly invalidatedReason: string | null;
   readonly invalidatedBy: string | null;
+  readonly invalidatedByName: string | null;
   readonly invalidatedAt: string | null;
+};
+
+export type RepairPresentationPage = {
+  readonly items: readonly { readonly id: string; readonly processId: string; readonly open: boolean }[];
+  readonly total: number;
 };
 
 export type InspectionData = {
@@ -162,6 +184,8 @@ export type InspectionView = {
   readonly photos: InspectionPhotoItem[];
   readonly requiredSets: string[];
   readonly complete: boolean;
+  readonly stages: InspectionPhotoStageDescriptor[];
+  readonly positions: InspectionPhotoPositionDescriptor[];
 } | null;
 
 export type ProcessesPagination = {
@@ -198,6 +222,7 @@ export type ProcessesFilters = {
   readonly authority?: string;
   readonly periodStart?: string;
   readonly periodEnd?: string;
+  readonly missingRequiredEntryPhotos?: boolean;
   readonly offset?: number;
   // Ordenação de SERVIDOR (o estoque inteiro, não só a página carregada). Campo da allowlist do backend.
   readonly sortBy?: ProcessSortField;

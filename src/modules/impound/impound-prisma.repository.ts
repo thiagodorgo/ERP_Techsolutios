@@ -7,6 +7,7 @@ import { PrismaVehicleIdentityRepository } from "../vehicle-identities/vehicle-i
 import { PrismaImpoundChecklistLinkRepository } from "./impound.checklist-link-prisma.repository.js";
 import type { EntryCorrectionScope } from "./impound-entry-correction.js";
 import { computeEventHash, genesisHash, type CrossAnchor } from "./impound.hashchain.js";
+import { resolveRequiredPhotoSets } from "./impound.intake.js";
 import type { InspectionReviewFacts } from "./impound.inspection-review.js";
 import { appendOutboxEventTx, buildOutboxPayloadFromCustodyEvent } from "./impound.outbox.repository.js";
 import type {
@@ -261,7 +262,13 @@ export class PrismaImpoundRepository implements ImpoundRepository {
   }
 
   async listProcesses(input: ListImpoundProcessInput): Promise<ListImpoundProcessResult> {
-    const where = buildWhere(input);
+    const baseWhere = buildWhere(input);
+    const missingIds = input.missingRequiredEntryPhotos === true
+      ? await this.findProcessesMissingRequiredEntryPhotos(input.tenantId, baseWhere)
+      : undefined;
+    const where: Prisma.ImpoundProcessWhereInput = missingIds === undefined
+      ? baseWhere
+      : { AND: [baseWhere, { id: { in: [...missingIds] } }] };
     const [items, total] = await Promise.all([
       this.client.impoundProcess.findMany({ where, orderBy: buildOrderBy(input), take: input.limit, skip: input.offset, include: { financial_institution: { select: { id: true, name: true } } } }),
       this.client.impoundProcess.count({ where }),
@@ -283,6 +290,63 @@ export class PrismaImpoundRepository implements ImpoundRepository {
       };
     });
     return { items: rows, total, limit: input.limit, offset: input.offset };
+  }
+
+  private async findProcessesMissingRequiredEntryPhotos(
+    tenantId: string,
+    where: Prisma.ImpoundProcessWhereInput,
+  ): Promise<readonly string[]> {
+    const candidates = await this.client.impoundProcess.findMany({
+      where,
+      select: { id: true, profile_id: true },
+    });
+    if (candidates.length === 0) return [];
+
+    const processIds = candidates.map((process) => process.id);
+    const profileIds = [...new Set(candidates.map((process) => process.profile_id))];
+    const [inspections, profiles] = await Promise.all([
+      this.client.intakeInspection.findMany({
+        where: { tenant_id: tenantId, process_id: { in: processIds } },
+        select: { id: true, process_id: true },
+      }),
+      this.client.jurisdictionProfile.findMany({
+        where: { tenant_id: tenantId, id: { in: profileIds } },
+        select: { id: true, required_photo_sets: true },
+      }),
+    ]);
+    const inspectionByProcess = new Map(inspections.map((inspection) => [inspection.process_id, inspection]));
+    const inspectionIds = inspections.map((inspection) => inspection.id);
+    const attachments = inspectionIds.length === 0
+      ? []
+      : await this.client.attachment.findMany({
+          where: {
+            tenant_id: tenantId,
+            entity_type: "impound_intake_inspection",
+            entity_id: { in: inspectionIds },
+            status: "stored",
+            deleted_at: null,
+          },
+          select: { entity_id: true, metadata: true },
+        });
+    const requiredByProfile = new Map(
+      profiles.map((profile) => [profile.id, resolveRequiredPhotoSets(normalizeRequiredSets(profile.required_photo_sets))]),
+    );
+    const storedByInspection = new Map<string, Set<string>>();
+    for (const attachment of attachments) {
+      if (photoStageFromMetadata(attachment.metadata) !== "ENTRY") continue;
+      const stored = storedByInspection.get(attachment.entity_id) ?? new Set<string>();
+      stored.add(photoPositionFromMetadata(attachment.metadata));
+      storedByInspection.set(attachment.entity_id, stored);
+    }
+    return candidates
+      .filter((process) => {
+        const inspection = inspectionByProcess.get(process.id);
+        if (!inspection) return true;
+        const required = requiredByProfile.get(process.profile_id) ?? resolveRequiredPhotoSets(null);
+        const stored = storedByInspection.get(inspection.id) ?? new Set<string>();
+        return required.some((position) => !stored.has(position));
+      })
+      .map((process) => process.id);
   }
 
   // B-LEG-M01-02 — coluna "Saída": a última released_at consumada de cada processo da página (tenant-first).
@@ -738,7 +802,7 @@ export class PrismaImpoundRepository implements ImpoundRepository {
       where: { tenant_id: tenantId, entity_type: "impound_intake_inspection", entity_id: inspectionId, status: "stored", deleted_at: null },
       orderBy: [{ created_at: "asc" }],
     });
-    return rows.map(mapInspectionPhoto);
+    return this.enrichInspectionPhotos(tenantId, rows);
   }
 
   async listRepairPhotos(tenantId: string, inspectionId: string, presentationId: string): Promise<readonly InspectionPhoto[]> {
@@ -753,7 +817,7 @@ export class PrismaImpoundRepository implements ImpoundRepository {
       },
       orderBy: [{ created_at: "asc" }],
     });
-    return rows.map(mapInspectionPhoto).filter((photo) => photo.stage === "REPAIRS");
+    return rows.map((row) => mapInspectionPhoto(row)).filter((photo) => photo.stage === "REPAIRS");
   }
 
   // vfd-013 — histórico lista stored + invalidated: a foto invalidada some da galeria/contagem, NUNCA do registro.
@@ -762,7 +826,41 @@ export class PrismaImpoundRepository implements ImpoundRepository {
       where: { tenant_id: tenantId, entity_type: "impound_intake_inspection", entity_id: inspectionId, deleted_at: null },
       orderBy: [{ created_at: "asc" }],
     });
-    return rows.map(mapInspectionPhoto);
+    return this.enrichInspectionPhotos(tenantId, rows);
+  }
+
+  private async enrichInspectionPhotos(
+    tenantId: string,
+    rows: readonly InspectionAttachmentRow[],
+  ): Promise<readonly InspectionPhoto[]> {
+    const actorIds = new Set<string>();
+    const positionsByChecksum = new Map<string, Set<string>>();
+    for (const row of rows) {
+      if (row.uploaded_by) actorIds.add(row.uploaded_by);
+      const invalidatedBy = photoInvalidatedByFromMetadata(row.metadata);
+      if (invalidatedBy) actorIds.add(invalidatedBy);
+      if (row.status === "stored" && row.checksum_sha256) {
+        const positions = positionsByChecksum.get(row.checksum_sha256) ?? new Set<string>();
+        positions.add(photoPositionFromMetadata(row.metadata));
+        positionsByChecksum.set(row.checksum_sha256, positions);
+      }
+    }
+    const users = actorIds.size === 0
+      ? []
+      : await this.client.user.findMany({
+          where: { tenant_id: tenantId, id: { in: [...actorIds] } },
+          select: { id: true, name: true },
+        });
+    const names = new Map(users.map((user) => [user.id, user.name]));
+    return rows.map((row) => {
+      const invalidatedBy = photoInvalidatedByFromMetadata(row.metadata);
+      return mapInspectionPhoto(row, {
+        uploadedByName: row.uploaded_by ? names.get(row.uploaded_by) : undefined,
+        invalidatedByName: invalidatedBy ? names.get(invalidatedBy) : undefined,
+        duplicate: row.status === "stored" && row.checksum_sha256 !== null
+          && (positionsByChecksum.get(row.checksum_sha256)?.size ?? 0) > 1,
+      });
+    });
   }
 
   // Ω5P PR-17b — leitura ESTREITA de TODAS as fotos do PROCESSO (via a inspeção única do processo). [] se não há
@@ -1528,18 +1626,26 @@ function mapInspection(record: InspectionRecord): IntakeInspection {
 }
 
 // Linha de foto da vistoria → InspectionPhoto público (campos de invalidação presentes quando houver).
-function mapInspectionPhoto(row: {
+type InspectionAttachmentRow = {
   readonly id: string;
   readonly metadata: unknown;
   readonly status: string;
   readonly created_at: Date;
-}): InspectionPhoto {
+  readonly checksum_sha256: string | null;
+  readonly uploaded_by: string | null;
+};
+
+function mapInspectionPhoto(
+  row: Pick<InspectionAttachmentRow, "id" | "metadata" | "status" | "created_at">,
+  extra: Pick<InspectionPhoto, "uploadedByName" | "invalidatedByName" | "duplicate"> = {},
+): InspectionPhoto {
   return {
     id: row.id,
     stage: photoStageFromMetadata(row.metadata),
     position: photoPositionFromMetadata(row.metadata),
     status: row.status,
     createdAt: row.created_at,
+    ...extra,
     invalidatedReason: photoInvalidatedReasonFromMetadata(row.metadata),
     invalidatedBy: photoInvalidatedByFromMetadata(row.metadata),
     invalidatedAt: photoInvalidatedAtFromMetadata(row.metadata),

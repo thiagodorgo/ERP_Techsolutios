@@ -1,0 +1,27 @@
+{
+  "schemaVersion": 1,
+  "id": "b-leg-m02-06b-photo-dossier-rbac",
+  "reason": "Registra as permissões de consulta e invalidação das fotos do dossiê, preservando a ordem do catálogo runtime.",
+  "decisionRef": "B-LEG-M02-06b-PR-717",
+  "operations": [
+    { "kind": "grant", "role": "super_admin", "permission": "screen:patios:processo:fotos", "after": "impound:read_notifications" },
+    { "kind": "grant", "role": "super_admin", "permission": "screen:patios:processo:fotos:invalidar", "after": "screen:patios:processo:fotos" },
+    { "kind": "grant", "role": "tenant_admin", "permission": "screen:patios:processo:fotos", "after": "impound:read_notifications" },
+    { "kind": "grant", "role": "tenant_admin", "permission": "screen:patios:processo:fotos:invalidar", "after": "screen:patios:processo:fotos" },
+    { "kind": "grant", "role": "manager", "permission": "screen:patios:processo:fotos", "after": "impound:read" },
+    { "kind": "grant", "role": "manager", "permission": "screen:patios:processo:fotos:invalidar", "after": "impound:inspect" },
+    { "kind": "grant", "role": "platform_admin", "permission": "screen:patios:processo:fotos", "after": "impound:read_notifications" },
+    { "kind": "grant", "role": "platform_admin", "permission": "screen:patios:processo:fotos:invalidar", "after": "screen:patios:processo:fotos" },
+    { "kind": "grant", "role": "operator", "permission": "screen:patios:processo:fotos", "after": "impound:read" },
+    { "kind": "grant", "role": "field_technician", "permission": "screen:patios:processo:fotos", "after": "impound:yard_checklist_create" },
+    { "kind": "grant", "role": "legacy_consultation", "permission": "screen:patios:processo:fotos", "after": "impound:read" },
+    { "kind": "grant", "role": "legacy_management_consultation", "permission": "screen:patios:processo:fotos", "after": "impound:read" },
+    { "kind": "grant", "role": "legacy_yard_operator", "permission": "screen:patios:processo:fotos", "after": "impound:read" },
+    { "kind": "grant", "role": "legacy_release_operator", "permission": "screen:patios:processo:fotos", "after": "impound:read" },
+    { "kind": "grant", "role": "legacy_yard_supervisor", "permission": "screen:patios:processo:fotos", "after": "impound:read" },
+    { "kind": "grant", "role": "legacy_unit_manager", "permission": "screen:patios:processo:fotos", "after": "impound:read" },
+    { "kind": "grant", "role": "legacy_unit_manager", "permission": "screen:patios:processo:fotos:invalidar", "after": "release:process" },
+    { "kind": "grant", "role": "legacy_unit_authority_manager", "permission": "screen:patios:processo:fotos", "after": "impound:read" },
+    { "kind": "grant", "role": "legacy_unit_authority_manager", "permission": "screen:patios:processo:fotos:invalidar", "after": "release:process" }
+  ]
+}
