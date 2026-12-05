@@ -1,6 +1,10 @@
+import { createLogger } from "../../../infra/logging/logger.js";
 import { canAccessScopedResource, resolveActorAccessScope, type UserAccessScopeReader } from "../../core-saas/access-scope/user-access-scope.js";
 import type { ExternalLookupActor, ExternalLookupOutcome, ExternalLookupRepository, VehicleRegistryLookupResult, VehicleRegistryProvider } from "./external-lookup.types.js";
-import { ExternalLookupError } from "./external-lookup.types.js";
+import { ExternalLookupError, ExternalLookupReservationSettledError } from "./external-lookup.types.js";
+import { normalizeExternalOwner } from "./external-lookup.normalize.js";
+
+const logger = createLogger();
 
 export class ExternalLookupService {
   constructor(
@@ -16,6 +20,36 @@ export class ExternalLookupService {
     return { userId, dailyLimit };
   }
 
+  /** L1 (§3.6): só o uso do próprio ator; não reserva, não chama o provedor, não escreve. */
+  async getMyState(actor: ExternalLookupActor) {
+    const state = await this.repository.getQuotaState(actor.tenantId, actor.userId, this.now());
+    const availability = !this.provider.ready ? "PROVIDER_UNAVAILABLE" : state.dailyLimit === null ? "NO_DAILY_LIMIT" : state.remainingToday === 0 ? "LIMIT_REACHED" : "AVAILABLE";
+    return { ...state, availability } as const;
+  }
+
+  /** L3 (§3.6): a rota exige `tenant_settings:update`; só quem tem teto configurado. */
+  async listLimits(actor: ExternalLookupActor, limitValue: unknown, cursorValue: unknown) {
+    const page = parsePage(limitValue, cursorValue, 50, 200);
+    return this.repository.listLimits(actor.tenantId, this.now(), page);
+  }
+
+  /**
+   * L2 (§3.6; F3a da Emenda 1): histórico do processo. A ROTA está PARADA até a resposta P2 do dono (F3b);
+   * aqui só o serviço, com a MESMA redução de escopo do POST aplicada ANTES de ler qualquer chamada
+   * (404 outra organização, 403 `scope_forbidden`, 422 id inválido).
+   */
+  async listProcessCalls(actor: ExternalLookupActor, processIdValue: string, limitValue: unknown, cursorValue: unknown) {
+    const processId = parseUuid(processIdValue, "processId");
+    const page = parsePage(limitValue, cursorValue, 20, 100);
+    const context = await this.repository.getContext(actor.tenantId, processId);
+    if (!context) throw new ExternalLookupError(404, "IMPOUND_PROCESS_NOT_FOUND", "not_found", "Process was not found.");
+    const scope = await resolveActorAccessScope(this.accessScopes, actor);
+    if (!canAccessScopedResource(scope, { yardId: context.yardId, authorityId: context.authorityId })) {
+      throw new ExternalLookupError(403, "EXTERNAL_LOOKUP_SCOPE_FORBIDDEN", "scope_forbidden", "The process is outside the actor access scope.");
+    }
+    return this.repository.listCallsByProcess(actor.tenantId, context.processId, page);
+  }
+
   async lookupOwner(actor: ExternalLookupActor, processIdValue: string): Promise<ExternalLookupOutcome & { remainingToday: number }> {
     const processId = parseUuid(processIdValue, "processId");
     const context = await this.repository.getContext(actor.tenantId, processId);
@@ -26,7 +60,8 @@ export class ExternalLookupService {
     if (!canAccessScopedResource(scope, { yardId: context.yardId, authorityId: context.authorityId })) {
       throw new ExternalLookupError(403, "EXTERNAL_LOOKUP_SCOPE_FORBIDDEN", "scope_forbidden", "The process is outside the actor access scope.");
     }
-    const reservation = await this.repository.reserve(actor.tenantId, actor.userId, this.now());
+    // Emenda 1 §E1.2.2 item 1 — registro ANTES da chamada: a reserva (com o processo) é confirmada antes do provedor.
+    const reservation = await this.repository.reserve(actor.tenantId, actor.userId, this.now(), context.processId);
     const common = {
       tenantId: actor.tenantId,
       userId: actor.userId,
@@ -46,9 +81,38 @@ export class ExternalLookupService {
       await this.repository.recordFailure(common, safeFailureReason(error));
       throw new ExternalLookupError(503, "EXTERNAL_LOOKUP_UNAVAILABLE", "provider_unavailable", "External lookup is temporarily unavailable.");
     }
-    const recorded = await this.repository.recordResult({ ...common, result });
+    if (result.status === "FOUND") {
+      const owner = normalizeExternalOwner(result.owner);
+      if (!owner) {
+        const recorded = await this.repository.recordUnappliedResult({ ...common, result });
+        return { ...recorded, remainingToday: reservation.remaining };
+      }
+      result = { ...result, owner };
+    }
+    // §3.4 / Emenda 1 §E1.2.2 — um destino só depois da resposta. Se `recordResult` falhar por outro motivo
+    // que não a transição já liquidada, tenta-se `recordUnappliedResult` (melhor esforço) e o erro ORIGINAL sobe.
+    let recorded: ExternalLookupOutcome;
+    try {
+      recorded = await this.repository.recordResult({ ...common, result });
+    } catch (error) {
+      if (error instanceof ExternalLookupReservationSettledError) throw error;
+      try {
+        await this.repository.recordUnappliedResult({ ...common, result });
+      } catch (fallbackError) {
+        // Destino (iii): a reserva fica RESERVED (com processo, usuário e hora). Log sem dado pessoal.
+        logger.warn({ reservationId: reservation.id, fallback: fallbackError instanceof ExternalLookupError ? fallbackError.reason : "persistence_error" }, "external lookup result not recorded");
+      }
+      throw error;
+    }
     return { ...recorded, remainingToday: reservation.remaining };
   }
+}
+
+function parsePage(limitValue: unknown, cursorValue: unknown, fallback: number, maximum: number) {
+  const limit = limitValue === undefined ? fallback : Number(limitValue);
+  if (!Number.isInteger(limit) || limit < 1 || limit > maximum) throw new ExternalLookupError(422, "VALIDATION_ERROR", "invalid_limit", `limit must be an integer from 1 to ${maximum}.`);
+  if (cursorValue !== undefined && (typeof cursorValue !== "string" || !cursorValue)) throw new ExternalLookupError(422, "VALIDATION_ERROR", "invalid_cursor", "cursor must be a non-empty string.");
+  return { limit, ...(typeof cursorValue === "string" ? { cursor: cursorValue } : {}) };
 }
 
 function parseDailyLimit(value: unknown): number | null {

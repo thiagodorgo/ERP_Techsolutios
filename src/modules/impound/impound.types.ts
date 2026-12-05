@@ -92,6 +92,13 @@ export type ImpoundProcess = {
   readonly vehicleCategory?: string;
   readonly vehicleTypeId?: string;
   readonly removalDocumentNumber?: string;
+  readonly sealNumber?: string;
+  readonly engineNumber?: string;
+  readonly removalCalledTime?: string;
+  readonly removalArrivalTime?: string;
+  readonly removalDistanceKm?: string;
+  readonly removalOriginCity?: string;
+  readonly removalDestinationCity?: string;
   readonly driverName?: string;
   readonly ownerName?: string;
   readonly ownerPostalCode?: string;
@@ -109,7 +116,9 @@ export type ImpoundProcess = {
   readonly regime?: ProcessRegime;
   // B-LEG-M12-12 — setor/filial e UOP da entrada (vínculos aditivos; o órgão segue em originAuthority).
   readonly branchId?: string;
+  readonly branchName?: string;
   readonly uopId?: string;
+  readonly uopName?: string;
   readonly status: ImpoundStatus;
   readonly enteredAt?: Date;
   readonly frozenAt?: Date;
@@ -167,6 +176,13 @@ export type CreateImpoundProcessInput = {
   readonly vehicleCategory?: string;
   readonly vehicleTypeId?: string;
   readonly removalDocumentNumber?: string;
+  readonly sealNumber?: string;
+  readonly engineNumber?: string;
+  readonly removalCalledTime?: string;
+  readonly removalArrivalTime?: string;
+  readonly removalDistanceKm?: string;
+  readonly removalOriginCity?: string;
+  readonly removalDestinationCity?: string;
   readonly driverName?: string;
   readonly ownerName?: string;
   readonly ownerPostalCode?: string;
@@ -268,6 +284,8 @@ export type ListImpoundProcessInput = {
   readonly statuses?: readonly ImpoundStatus[];
   readonly yardId?: string;
   readonly profileId?: string;
+  readonly branchId?: string;
+  readonly uopId?: string;
   readonly vehicleTypeId?: string;
   readonly financialInstitutionId?: string;
   readonly financed?: boolean;
@@ -283,6 +301,8 @@ export type ListImpoundProcessInput = {
   readonly periodField?: ImpoundPeriodField;
   // Filtro por autoridade solicitante.
   readonly authority?: string;
+  // Dossiê fotográfico: somente processos cuja ENTRADA ainda não cobre todos os conjuntos obrigatórios válidos.
+  readonly missingRequiredEntryPhotos?: boolean;
   // Ordenação de servidor (B-LEG-M01-02): campo permitido + direção. Ausente = created_at desc (default).
   readonly sortBy?: ImpoundSortField;
   readonly sortDir?: ImpoundSortDir;
@@ -402,6 +422,7 @@ export class ImpoundError extends Error {
     readonly code: string,
     readonly reason: string,
     message: string,
+    readonly field?: string,
   ) {
     super(message);
     this.name = "ImpoundError";

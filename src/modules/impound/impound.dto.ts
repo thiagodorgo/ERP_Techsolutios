@@ -1,4 +1,5 @@
 import type { VerifyChainResult } from "./impound.hashchain.js";
+import type { EntryBranchOptions } from "./impound.service.js";
 import type {
   CustodyEvent,
   CustodyEventType,
@@ -64,6 +65,13 @@ export function toImpoundProcessDto(process: ImpoundProcess) {
     vehicleCategory: process.vehicleCategory ?? null,
     vehicleTypeId: process.vehicleTypeId ?? null,
     removalDocumentNumber: process.removalDocumentNumber ?? null,
+    sealNumber: process.sealNumber ?? null,
+    engineNumber: process.engineNumber ?? null,
+    removalCalledTime: process.removalCalledTime ?? null,
+    removalArrivalTime: process.removalArrivalTime ?? null,
+    removalDistanceKm: process.removalDistanceKm ?? null,
+    removalOriginCity: process.removalOriginCity ?? null,
+    removalDestinationCity: process.removalDestinationCity ?? null,
     driverName: process.driverName ?? null,
     owner: {
       name: process.ownerName ?? null,
@@ -83,7 +91,9 @@ export function toImpoundProcessDto(process: ImpoundProcess) {
     yardId: process.yardId ?? null,
     profileId: process.profileId,
     branchId: process.branchId ?? null,
+    branchName: process.branchName ?? null,
     uopId: process.uopId ?? null,
+    uopName: process.uopName ?? null,
     status: process.status,
     statusLabel: STATUS_LABELS[process.status],
     enteredAt: process.enteredAt ? process.enteredAt.toISOString() : null,
@@ -119,9 +129,14 @@ export function toImpoundProcessListDto(result: ListImpoundProcessResult) {
       vehicleColor: process.vehicleColor ?? null,
       vehicleTypeId: process.vehicleTypeId ?? null,
       removalDocumentNumber: process.removalDocumentNumber ?? null,
+      sealNumber: process.sealNumber ?? null,
       vehicleUnidentified: process.vehicleUnidentified,
       yardId: process.yardId ?? null,
       profileId: process.profileId,
+      branchId: process.branchId ?? null,
+      branchName: process.branchName ?? null,
+      uopId: process.uopId ?? null,
+      uopName: process.uopName ?? null,
       status: process.status,
       statusLabel: STATUS_LABELS[process.status],
       enteredAt: process.enteredAt ? process.enteredAt.toISOString() : null,
@@ -172,5 +187,17 @@ export function toVerifyDto(result: VerifyChainResult) {
     headHash: result.headHash,
     brokenAt: result.brokenAt ?? null,
     checkedAt: result.checkedAt,
+  };
+}
+
+// B-LEG-M12-12b — opções do modal de entrada manual: só id, nome e tipo de cada filial (nada de endereço, CNPJ
+// ou contato), e os padrões que o servidor herdaria.
+export function toEntryBranchOptionsDto(options: EntryBranchOptions) {
+  return {
+    yardId: options.yardId ?? null,
+    sectors: options.sectors.map((sector) => ({ id: sector.id, name: sector.name, kind: sector.kind })),
+    uops: options.uops.map((uop) => ({ id: uop.id, name: uop.name })),
+    defaultBranchId: options.defaultBranchId ?? null,
+    defaultUopId: options.defaultUopId ?? null,
   };
 }

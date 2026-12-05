@@ -34,6 +34,8 @@ import 'package:erp_techsolutions_mobile/shared/theme/erp_mobile_theme.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+
+import '../support/location_gate_test_support.dart';
 import 'package:go_router/go_router.dart';
 
 // ── Dados fictícios ──────────────────────────────────────────────────────────
@@ -208,6 +210,7 @@ _Harness _harness(Map<String, _Reply> replies) {
   final telemetry = _SpyTelemetry();
   final container = ProviderContainer(
     overrides: [
+      ...locationGateOpenOverrides,
       authTokenStorageProvider.overrideWithValue(storage),
       authRepositoryProvider.overrideWithValue(repo),
       syncQueueRepositoryProvider.overrideWithValue(queue),

@@ -186,6 +186,9 @@ export const PERMISSION_CATALOG = [
   // Ω5P PR-06 (D-Ω5P-REC-06) — impound:inspect (vistoria de recepção I3 — operador de recepção) + impound:allocate
   // (allocate/vacate/move de vaga I1 — operador de pátio). Distribuição espelha impound:transition (gestão+admins).
   "impound:inspect",
+  // B-LEG-M02-06b — capacidades estreitas por etapa. Não reutilizar a chave de tela como autorização de escrita.
+  "impound:photos_upload_documents",
+  "impound:photos_upload_repairs",
   // B-LEG-M02-01 — porta dedicada para criar a vistoria de pátio server-driven. Não reutiliza
   // impound:inspect nem checklist_runs:create, pois ambas abrem superfícies genéricas adicionais.
   "impound:yard_checklist_create",
@@ -216,6 +219,20 @@ export const PERMISSION_CATALOG = [
   "work_order_financials:update",
   "financial_accounts:update",
   "financial_titles:update",
+  // B-LEG-M04-02a (decisão do dono, Q7 opção B) — granularidade do Financeiro. `financial_titles:<ação>`
+  // continua sendo a chave GERAL (vale para os dois lados); `financial_receivables:<ação>` e
+  // `financial_payables:<ação>` valem só para o seu lado. Excluir vira chave PRÓPRIA (não é mais `update`).
+  // Concessão: admins por herança do catálogo; `finance`/`legacy_finance` recebem só a geral de excluir;
+  // o complemento "lançar títulos" NÃO exclui. Nenhum perfil pronto carrega um lado sozinho (isso é do M11-07).
+  "financial_titles:delete",
+  "financial_receivables:read",
+  "financial_receivables:create",
+  "financial_receivables:update",
+  "financial_receivables:delete",
+  "financial_payables:read",
+  "financial_payables:create",
+  "financial_payables:update",
+  "financial_payables:delete",
   "professional_statements:update",
   "financial_entries:update",
   // B-SAN3-12a (§4.4, decisão do dono 24/10: "admin, mas deve existir a opcao do financeiro receber esse privilegio")
@@ -715,6 +732,7 @@ export const ROLE_PERMISSIONS = {
     "yard:read",
     "jurisdiction:read",
     "impound:read",
+    "screen:patios:processo:fotos",
     "charging:read",
     "charging:project",
     "charging:reverse_settlement",
@@ -782,6 +800,9 @@ export const ROLE_PERMISSIONS = {
     "late_entry:grant",
     "impound:transition",
     "impound:inspect",
+    "impound:photos_upload_documents",
+    "impound:photos_upload_repairs",
+    "screen:patios:processo:fotos:invalidar",
     "impound:allocate",
     "impound:notify",
     "service_quotes:update",
@@ -1069,6 +1090,8 @@ export const ROLE_PERMISSIONS = {
     "jurisdiction:read",
     "impound:read",
     "parties:external_lookup",
+    "screen:patios:processo:fotos",
+    "impound:photos_upload_repairs",
     "charging:read",
     "service_quotes:read",
     "work_order_financials:read",
@@ -1218,6 +1241,9 @@ export const ROLE_PERMISSIONS = {
     "work_order_financials:update",
     "financial_accounts:update",
     "financial_titles:update",
+    // B-LEG-M04-02a — a tesouraria opera contas, títulos e baixas (PLANO/M04.md:305): exclui pela chave
+    // PRÓPRIA, não mais pela de editar. Os lados continuam cobertos pela geral.
+    "financial_titles:delete",
     "professional_statements:update",
     "financial_entries:update",
     "holidays:manage",
@@ -1278,6 +1304,8 @@ export const ROLE_PERMISSIONS = {
     "customers:read",
     // B-LEG-M02-01 / C03 — capacidade estreita: só a porta server-driven de vistoria do pátio.
     "impound:yard_checklist_create",
+    "screen:patios:processo:fotos",
+    "impound:photos_upload_documents",
     "vehicles:read",
     "teams:read",
     "service_catalog:read",

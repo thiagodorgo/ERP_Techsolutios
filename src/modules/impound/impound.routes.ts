@@ -71,10 +71,14 @@ export const IMPOUND_PERMISSIONS = {
   update: "impound:update",
   transition: "impound:transition",
   inspect: "impound:inspect",
+  uploadDocumentPhotos: "impound:photos_upload_documents",
+  uploadRepairPhotos: "impound:photos_upload_repairs",
   allocate: "impound:allocate",
   notify: "impound:notify",
   correctEntryDate: "impound:correct_entry_date",
   grantLateEntry: "late_entry:grant",
+  photosScreen: "screen:patios:processo:fotos",
+  invalidatePhoto: "screen:patios:processo:fotos:invalidar",
 } as const;
 
 export function createImpoundRouter(
@@ -162,6 +166,15 @@ export function createImpoundRouter(
       sendResult(response, await presentationController.void(request));
     }),
   );
+  // B-LEG-M12-12b — setores e UOPs do recorte, para o modal de entrada manual e o filtro da lista. Só id, nome
+  // e tipo, sob a mesma leitura dos processos (impound:read); antes de "/impound-processes/:processId".
+  router.get(
+    "/impound-processes/branch-options",
+    requirePermission(IMPOUND_PERMISSIONS.read),
+    handleAsyncRoute(async (request, response) => {
+      sendResult(response, await controller.listBranchOptions(request));
+    }),
+  );
   router.post(
     "/impound-processes",
     requirePermission(IMPOUND_PERMISSIONS.create),
@@ -197,7 +210,7 @@ export function createImpoundRouter(
   // Invalidação de foto (vfd-013): ato probatório de nível total — NUNCA apaga, só invalida (D-MIG-FOTO-INVALIDA-NAO-APAGA).
   router.post(
     "/impound-processes/:processId/inspection/photos/:photoId/invalidate",
-    requirePermission(IMPOUND_PERMISSIONS.transition),
+    requirePermission(IMPOUND_PERMISSIONS.invalidatePhoto),
     handleAsyncRoute(async (request, response) => {
       sendResult(response, await controller.invalidateInspectionPhoto(request));
     }),
@@ -258,7 +271,7 @@ export function createImpoundRouter(
   );
   router.post(
     "/impound-processes/:processId/inspection/photos",
-    requirePermission(IMPOUND_PERMISSIONS.inspect),
+    requirePermission(IMPOUND_PERMISSIONS.photosScreen),
     handleAsyncRoute(async (request, response) => {
       sendResult(response, await controller.addInspectionPhoto(request));
     }),

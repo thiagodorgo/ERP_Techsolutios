@@ -1,9 +1,10 @@
 import { Router, type Response } from "express";
 
 import { createPersistentRbacContextMiddleware } from "../core-saas/middleware/persistent-rbac-context.middleware.js";
-import { requirePermission } from "../core-saas/middleware/rbac.middleware.js";
+import { requireAnyPermission } from "../core-saas/middleware/rbac.middleware.js";
 import { tenantContextMiddleware } from "../core-saas/middleware/tenant-context.middleware.js";
 import { handleAsyncRoute } from "../core-saas/routes/http.js";
+import { titleRoutePermissions } from "./financial-title.access.js";
 import { FinancialTitleController, type FinancialTitleServiceResolver } from "./financial-title.controller.js";
 import { createDefaultFinancialTitleService } from "./financial-title.service.js";
 
@@ -17,6 +18,7 @@ export const FINANCIAL_TITLE_PERMISSIONS = {
   read: "financial_titles:read",
   create: "financial_titles:create",
   update: "financial_titles:update",
+  delete: "financial_titles:delete",
 } as const;
 
 export function createFinancialTitleRouter(
@@ -30,7 +32,7 @@ export function createFinancialTitleRouter(
 
   router.get(
     "/financial-titles",
-    requirePermission(FINANCIAL_TITLE_PERMISSIONS.read),
+    requireAnyPermission(titleRoutePermissions("read")),
     handleAsyncRoute(async (request, response) => {
       sendResult(response, await controller.list(request));
     }),
@@ -38,7 +40,7 @@ export function createFinancialTitleRouter(
 
   router.post(
     "/financial-titles",
-    requirePermission(FINANCIAL_TITLE_PERMISSIONS.create),
+    requireAnyPermission(titleRoutePermissions("create")),
     handleAsyncRoute(async (request, response) => {
       sendResult(response, await controller.create(request));
     }),
@@ -46,7 +48,7 @@ export function createFinancialTitleRouter(
 
   router.get(
     "/financial-titles/:financialTitleId",
-    requirePermission(FINANCIAL_TITLE_PERMISSIONS.read),
+    requireAnyPermission(titleRoutePermissions("read")),
     handleAsyncRoute(async (request, response) => {
       sendResult(response, await controller.get(request));
     }),
@@ -55,7 +57,7 @@ export function createFinancialTitleRouter(
   // Transição de status (máquina de estado). Usa a permissão de update (é uma mutação de estado).
   router.patch(
     "/financial-titles/:financialTitleId/status",
-    requirePermission(FINANCIAL_TITLE_PERMISSIONS.update),
+    requireAnyPermission(titleRoutePermissions("update")),
     handleAsyncRoute(async (request, response) => {
       sendResult(response, await controller.changeStatus(request));
     }),
@@ -63,16 +65,16 @@ export function createFinancialTitleRouter(
 
   router.patch(
     "/financial-titles/:financialTitleId",
-    requirePermission(FINANCIAL_TITLE_PERMISSIONS.update),
+    requireAnyPermission(titleRoutePermissions("update")),
     handleAsyncRoute(async (request, response) => {
       sendResult(response, await controller.update(request));
     }),
   );
 
-  // DELETE lógico usa a permissão de update (não é remoção física — é mutação de estado via deleted_at).
+  // B-LEG-M04-02a — DELETE lógico (deleted_at) exige a chave PRÓPRIA de excluir: geral ou do lado.
   router.delete(
     "/financial-titles/:financialTitleId",
-    requirePermission(FINANCIAL_TITLE_PERMISSIONS.update),
+    requireAnyPermission(titleRoutePermissions("delete")),
     handleAsyncRoute(async (request, response) => {
       sendResult(response, await controller.delete(request));
     }),

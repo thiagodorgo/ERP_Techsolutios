@@ -1,5 +1,9 @@
 # Status Geral
 
+## Atualização 2026-12-05 — B-REG-0412: as decisões do dono de 03 a 05/12 no repositório
+
+Registro `B-REG-0412` (redator `reg-0512-cl-215`, Claude Opus 5.5, nível normal, declarado): 20 decisões do dono de 03 a 05/12 entram em `controle/decisoes.md` (as superadas marcadas, sem apagar), o item 13 do §C7 entra em `CLAUDE.md` e no espelho `AGENTS.md` (1ª passada no normal, topo só na VOLTA, junta completa de 2 julgadores Opus 5.5 e GPT-6 Sol, triagem rígida, teste instável morre no mesmo dia com a exceção nominal do HC1b, lotes de tela aprovados pelo Claude), e a linha "respostas P1–P6" da `D-DONO-0412-LOCALIZACAO-PRE-REQUISITO` ganha a correção `P-742-DECISOES-TRANSCRICAO`; `Kpis/**` congelado e intocado.
+
 ## Atualização 2026-11-19 (noite) — registro da tarde/noite de 19/11
 
 Em 19/11 (tarde/noite), ficaram consolidados na `main` os PRs #603 (`3e2349ca`), #604 (`ff572fcf`), #606 (`f15b38d6`), #605 (`a4768db2`) e #607 (`7b39c01a`), com as travas da rodada em verde; o 08c3 entrou em integração com PR #608 (`feat/billing-channel-enable`, ainda em rascunho) e a trilha da AWS permaneceu em verificação da conta nova (CloudShell bloqueado até concluir a validação da conta).

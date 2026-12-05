@@ -1,9 +1,10 @@
 import type { Prisma, PrismaClient } from "@prisma/client";
-import { deriveBusinessDate } from "../../../config/business-time.js";
+import { deriveBusinessDate, endOfBusinessDay } from "../../../config/business-time.js";
 import { withTenantRls } from "../../../database/rls.js";
-import type { ExternalLookupOutcome, ExternalLookupOwnerSuggestion, ExternalLookupRepository, RecordLookupInput } from "./external-lookup.types.js";
+import type { ExternalLookupApplication, ExternalLookupCallPage, ExternalLookupOutcome, ExternalLookupOwnerSuggestion, ExternalLookupPage, ExternalLookupRepository, RecordLookupInput } from "./external-lookup.types.js";
 import { buildOwnerSuggestion, compareOwnerIdentity } from "./external-lookup.identity.js";
-import { ExternalLookupError } from "./external-lookup.types.js";
+import { buildOwnerSnapshot } from "./external-lookup.normalize.js";
+import { ExternalLookupError, ExternalLookupReservationSettledError, publicFailureReason } from "./external-lookup.types.js";
 
 export class PrismaExternalLookupRepository implements ExternalLookupRepository {
   constructor(private readonly client: PrismaClient) {}
@@ -34,7 +35,7 @@ export class PrismaExternalLookupRepository implements ExternalLookupRepository 
     });
   }
 
-  reserve(tenantId: string, userId: string, now: Date) {
+  reserve(tenantId: string, userId: string, now: Date, processId: string) {
     // t1-08 (E-M08-10-achados-do-designer): dia de negócio America/Sao_Paulo; o DATE guarda a data civil derivada.
     const usageDate = deriveBusinessDate(now);
     return withTenantRls(this.client, tenantId, async (tx) => {
@@ -63,24 +64,88 @@ export class PrismaExternalLookupRepository implements ExternalLookupRepository 
       });
       // t1-10: a reserva ganha identidade persistida; a compensação na falha é idempotente por este id.
       const [reservation] = await tx.$queryRaw<Array<{ id: string }>>`
-        INSERT INTO external_lookup_reservations (tenant_id, user_id, usage_date, status)
-        VALUES (${tenantId}::uuid, ${userId}::uuid, ${usageDate}::date, 'RESERVED')
+        INSERT INTO external_lookup_reservations (tenant_id, user_id, process_id, usage_date, status)
+        VALUES (${tenantId}::uuid, ${userId}::uuid, ${processId}::uuid, ${usageDate}::date, 'RESERVED')
         RETURNING id::text
       `;
       return { id: reservation!.id, remaining: dailyLimit - used - 1, usageDate };
     });
   }
 
+  getQuotaState(tenantId: string, userId: string, now: Date) {
+    const businessDate = deriveBusinessDate(now);
+    return withTenantRls(this.client, tenantId, async (tx) => {
+      const rows = await tx.$queryRaw<Array<{ daily_limit: number | null; used_today: number; unsettled_today: bigint }>>`
+        SELECT l.daily_limit, COALESCE(u.used_count, 0)::int AS used_today,
+          (SELECT count(*) FROM external_lookup_reservations r WHERE r.tenant_id=${tenantId}::uuid AND r.user_id=${userId}::uuid AND r.usage_date=${businessDate}::date AND r.status='RESERVED') AS unsettled_today
+        FROM (SELECT 1) seed LEFT JOIN external_lookup_limits l ON l.tenant_id=${tenantId}::uuid AND l.user_id=${userId}::uuid
+        LEFT JOIN external_lookup_daily_usages u ON u.tenant_id=${tenantId}::uuid AND u.user_id=${userId}::uuid AND u.usage_date=${businessDate}::date`;
+      const row = rows[0]!;
+      const remainingToday = row.daily_limit === null ? 0 : Math.max(0, row.daily_limit - row.used_today);
+      return { dailyLimit: row.daily_limit, usedToday: row.used_today, unsettledToday: Number(row.unsettled_today), remainingToday, businessDate, resetsAt: new Date(endOfBusinessDay(now).getTime() + 1) };
+    });
+  }
+
+  listLimits(tenantId: string, now: Date, page: { limit: number; cursor?: string }) {
+    const businessDate = deriveBusinessDate(now), offset = decodeOffset(page.cursor);
+    return withTenantRls(this.client, tenantId, async (tx) => {
+      const rows = await tx.$queryRaw<Array<{ user_id: string; name: string; daily_limit: number; used_today: number; unsettled_today: bigint; updated_at: Date }>>`
+        SELECT l.user_id::text, u.name, l.daily_limit, COALESCE(d.used_count,0)::int AS used_today,
+          (SELECT count(*) FROM external_lookup_reservations r WHERE r.tenant_id=${tenantId}::uuid AND r.user_id=l.user_id AND r.usage_date=${businessDate}::date AND r.status='RESERVED') AS unsettled_today,
+          l.updated_at FROM external_lookup_limits l JOIN users u ON u.tenant_id=${tenantId}::uuid AND u.id=l.user_id
+        LEFT JOIN external_lookup_daily_usages d ON d.tenant_id=${tenantId}::uuid AND d.user_id=l.user_id AND d.usage_date=${businessDate}::date
+        WHERE l.tenant_id=${tenantId}::uuid ORDER BY u.name, l.user_id LIMIT ${page.limit + 1} OFFSET ${offset}`;
+      const more = rows.length > page.limit; rows.splice(page.limit);
+      const resetsAt = new Date(endOfBusinessDay(now).getTime() + 1);
+      return { businessDate, resetsAt, items: rows.map((r) => ({ userId:r.user_id,name:r.name,dailyLimit:r.daily_limit,usedToday:r.used_today,unsettledToday:Number(r.unsettled_today),remainingToday:Math.max(0,r.daily_limit-r.used_today),businessDate,resetsAt,updatedAt:r.updated_at })), nextCursor: more ? Buffer.from(String(offset + page.limit)).toString("base64url") : null };
+    });
+  }
+
+  listCallsByProcess(tenantId: string, processId: string, page: ExternalLookupPage): Promise<ExternalLookupCallPage> {
+    const after = decodeCallCursor(page.cursor);
+    return withTenantRls(this.client, tenantId, async (tx) => {
+      // L2 (§3.6): tenant_id explícito em todo filtro (o RLS não é o único filtro; A7 sob conexão privilegiada).
+      // Ordem estável occurred_at DESC, id DESC; o cursor carrega o instante com microssegundos (texto do banco).
+      const rows = await tx.$queryRaw<Array<{ id: string; occurred_key: string; occurred_at: Date; status: string; source: string; failure_reason: string | null; application: string | null; contacts_added: number | null; party_id: string | null; user_id: string; user_name: string | null }>>`
+        SELECT c.id::text, to_char(c.occurred_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS occurred_key, c.occurred_at,
+          c.status, c.source, c.failure_reason, c.application, c.contacts_added, c.party_id::text, c.user_id::text, u.name AS user_name
+        FROM external_lookup_calls c
+        LEFT JOIN users u ON u.tenant_id = ${tenantId}::uuid AND u.id = c.user_id
+        WHERE c.tenant_id = ${tenantId}::uuid AND c.process_id = ${processId}::uuid
+          AND (${after?.occurredKey ?? null}::timestamptz IS NULL OR (c.occurred_at, c.id) < (${after?.occurredKey ?? null}::timestamptz, ${after?.id ?? null}::uuid))
+        ORDER BY c.occurred_at DESC, c.id DESC
+        LIMIT ${page.limit + 1}`;
+      const more = rows.length > page.limit; rows.splice(page.limit);
+      const last = rows.at(-1);
+      return {
+        items: rows.map((r) => ({
+          id: r.id, occurredAt: r.occurred_at, status: r.status as "FOUND" | "NOT_FOUND" | "FAILED", source: r.source,
+          failureReason: r.status === "FAILED" ? publicFailureReason(r.failure_reason ?? "") : null,
+          application: r.application as ExternalLookupApplication | null, contactsAdded: r.contacts_added, partyId: r.party_id,
+          performedBy: { userId: r.user_id, name: r.user_name ?? "" },
+        })),
+        nextCursor: more && last ? Buffer.from(`${last.occurred_key}|${last.id}`).toString("base64url") : null,
+      };
+    });
+  }
+
   recordResult(input: RecordLookupInput): Promise<ExternalLookupOutcome> {
     return withTenantRls(this.client, input.tenantId, async (tx) => {
-      await tx.$executeRaw`
+      // §3.3 — uma busca por vez em cada processo: a trava do processo é a PRIMEIRA sentença (ordem: processo →
+      // reserva → pessoas; mesmo padrão de impound-prisma.repository). A segunda espera e cai no caminho de identidade.
+      const processes = await tx.$queryRaw<Array<{ id: string }>>`SELECT id::text FROM impound_processes WHERE tenant_id=${input.tenantId}::uuid AND id=${input.processId}::uuid FOR UPDATE`;
+      if (!processes.length) throw new ExternalLookupError(404, "IMPOUND_PROCESS_NOT_FOUND", "not_found", "Process was not found.");
+      const changed = await tx.$executeRaw`
         UPDATE external_lookup_reservations SET status = 'CONSUMED', updated_at = now()
         WHERE tenant_id = ${input.tenantId}::uuid AND id = ${input.reservation.id}::uuid AND status = 'RESERVED'
       `;
+      // Emenda 1 §E1.1.2 — transição única: quem perde (0 linhas) não grava nada; a transação desfaz.
+      if (changed !== 1) throw await settledReservation(tx, input.tenantId, input.reservation.id);
       let partyId: string | undefined;
       let partyCreated = false;
       let contactsAdded = 0;
       let ownerSuggestion: ExternalLookupOwnerSuggestion | undefined;
+      let application: ExternalLookupOutcome["application"] = null;
       if (input.result.status === "FOUND") {
         const owner = input.result.owner;
         const role = await tx.processPartyRole.findFirst({
@@ -102,8 +167,10 @@ export class PrismaExternalLookupRepository implements ExternalLookupRepository 
           );
           if (comparison === "MATCH") {
             contactsAdded = await addMissingContacts(tx, input.tenantId, partyId, input.userId, owner);
+            application = "CONTACTS_MERGED";
           } else {
             ownerSuggestion = buildOwnerSuggestion(partyId, comparison, owner);
+            application = comparison === "MISMATCH" ? "SUGGESTION_MISMATCH" : "SUGGESTION_UNCONFIRMED";
           }
         } else {
         if (owner.documentKey) {
@@ -111,7 +178,7 @@ export class PrismaExternalLookupRepository implements ExternalLookupRepository 
             where: { tenant_id: input.tenantId, document_type: owner.documentType, document_key: owner.documentKey },
             select: { id: true, document_type: true, document_key: true, document_country: true },
           });
-          if (candidate && compareOwnerIdentity({ documentType: candidate.document_type, documentKey: candidate.document_key, documentCountry: candidate.document_country }, owner) === "MATCH") partyId = candidate.id;
+          if (candidate && compareOwnerIdentity({ documentType: candidate.document_type, documentKey: candidate.document_key, documentCountry: candidate.document_country }, owner) === "MATCH") { partyId = candidate.id; application = "OWNER_LINKED"; }
         }
         if (!partyId) {
           const party = await tx.party.create({
@@ -130,6 +197,7 @@ export class PrismaExternalLookupRepository implements ExternalLookupRepository 
           });
           partyId = party.id;
           partyCreated = true;
+          application = "OWNER_CREATED";
         }
         contactsAdded = await addMissingContacts(tx, input.tenantId, partyId, input.userId, owner);
         await tx.processPartyRole.create({
@@ -139,7 +207,8 @@ export class PrismaExternalLookupRepository implements ExternalLookupRepository 
             party_id: partyId,
             role: "OWNER",
             source: "external_lookup",
-            snapshot: owner as unknown as Prisma.InputJsonObject,
+            // N-1: o retrato nasce na forma PartyRoleSnapshot que o dossiê (#708) lê.
+            snapshot: buildOwnerSnapshot(owner, new Date()) as unknown as Prisma.InputJsonObject,
             created_by: input.userId,
           },
         });
@@ -156,14 +225,33 @@ export class PrismaExternalLookupRepository implements ExternalLookupRepository 
           unit_cost: input.unitCost,
           currency: input.currency,
           result_opaque: input.result.opaqueResult as Prisma.InputJsonObject,
+          reservation_id: input.reservation.id,
+          application,
+          contacts_added: input.result.status === "FOUND" ? contactsAdded : null,
         },
       });
-      return { id: call.id, status: input.result.status, source: call.source, occurredAt: call.occurred_at, partyId, partyCreated, contactsAdded, ...(ownerSuggestion ? { ownerSuggestion } : {}) };
+      return { id: call.id, status: input.result.status, source: call.source, occurredAt: call.occurred_at, partyId, partyCreated, contactsAdded: input.result.status === "FOUND" ? contactsAdded : null, application, ...(ownerSuggestion ? { ownerSuggestion } : {}) };
+    });
+  }
+
+  recordUnappliedResult(input: RecordLookupInput): Promise<ExternalLookupOutcome> {
+    return withTenantRls(this.client, input.tenantId, async (tx) => {
+      // §3.3 — mesma ordem de travas de recordResult (processo → reserva): sem ela, a FK da chamada pede KEY SHARE no
+      // processo DEPOIS de travar a reserva e fecha um ciclo com recordResult (40P01, medido no [K-4a]).
+      await tx.$queryRaw`SELECT 1 FROM impound_processes WHERE tenant_id=${input.tenantId}::uuid AND id=${input.processId}::uuid FOR KEY SHARE`;
+      const changed = await tx.$executeRaw`UPDATE external_lookup_reservations SET status='CONSUMED', updated_at=now() WHERE tenant_id=${input.tenantId}::uuid AND id=${input.reservation.id}::uuid AND status='RESERVED'`;
+      if (changed !== 1) throw await settledReservation(tx, input.tenantId, input.reservation.id);
+      const application = input.result.status === "FOUND" ? "NOT_APPLIED" : null;
+      const call = await tx.externalLookupCall.create({ data: { tenant_id:input.tenantId,user_id:input.userId,process_id:input.processId,source:input.source,status:input.result.status,unit_cost:input.unitCost,currency:input.currency,result_opaque:input.result.opaqueResult as Prisma.InputJsonObject,reservation_id:input.reservation.id,application,contacts_added:null } });
+      return { id:call.id,status:input.result.status,source:call.source,occurredAt:call.occurred_at,partyCreated:false,contactsAdded:null,application };
     });
   }
 
   recordFailure(input: Omit<RecordLookupInput, "result">, reason: string): Promise<ExternalLookupOutcome> {
     return withTenantRls(this.client, input.tenantId, async (tx) => {
+      // §3.3 — mesma ordem de travas de recordResult (processo → reserva): sem ela, a FK da chamada pede KEY SHARE no
+      // processo DEPOIS de travar a reserva e fecha um ciclo com recordResult (40P01, medido no [K-4a]).
+      await tx.$queryRaw`SELECT 1 FROM impound_processes WHERE tenant_id=${input.tenantId}::uuid AND id=${input.processId}::uuid FOR KEY SHARE`;
       // t1-10: grava FAILED e devolve a RESERVA na MESMA transação curta, no dia CONGELADO da reserva.
       // Idempotente: só a reserva ainda RESERVED libera cota; repetição ou sucesso já consumido não decrementa.
       const released = await tx.$queryRaw<Array<{ usage_date: Date }>>`
@@ -178,11 +266,25 @@ export class PrismaExternalLookupRepository implements ExternalLookupRepository 
             AND usage_date = ${released[0]!.usage_date} AND used_count > 0
         `;
       }
-      const call = await tx.externalLookupCall.create({ data: { tenant_id: input.tenantId, user_id: input.userId, process_id: input.processId, source: input.source, status: "FAILED", unit_cost: input.unitCost, currency: input.currency, failure_reason: reason } });
-      return { id: call.id, status: "FAILED", source: call.source, occurredAt: call.occurred_at, partyCreated: false, contactsAdded: 0 };
+      const call = await tx.externalLookupCall.create({ data: { tenant_id: input.tenantId, user_id: input.userId, process_id: input.processId, source: input.source, status: "FAILED", unit_cost: input.unitCost, currency: input.currency, failure_reason: reason, reservation_id: input.reservation.id } });
+      return { id: call.id, status: "FAILED", source: call.source, occurredAt: call.occurred_at, partyCreated: false, contactsAdded: null, application: null };
     });
   }
 }
+
+async function settledReservation(tx: Prisma.TransactionClient, tenantId: string, reservationId: string): Promise<ExternalLookupReservationSettledError> {
+  const rows = await tx.$queryRaw<Array<{ status: string }>>`SELECT status FROM external_lookup_reservations WHERE tenant_id = ${tenantId}::uuid AND id = ${reservationId}::uuid`;
+  return new ExternalLookupReservationSettledError(rows[0]?.status === "RELEASED" ? "RELEASED" : "CONSUMED");
+}
+function decodeCallCursor(cursor?: string): { occurredKey: string; id: string } | undefined {
+  if (!cursor) return undefined;
+  const [occurredKey, id] = Buffer.from(cursor, "base64url").toString("utf8").split("|");
+  if (!occurredKey || !id || !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{6}Z$/.test(occurredKey) || !/^[0-9a-f-]{36}$/i.test(id)) {
+    throw new ExternalLookupError(422, "VALIDATION_ERROR", "invalid_cursor", "cursor is invalid.");
+  }
+  return { occurredKey, id };
+}
+function decodeOffset(cursor?: string): number { if (!cursor) return 0; const value=Number(Buffer.from(cursor,"base64url").toString("utf8")); if (!Number.isSafeInteger(value)||value<0) throw new ExternalLookupError(422,"VALIDATION_ERROR","invalid_cursor","cursor is invalid."); return value; }
 
 type Owner = Extract<RecordLookupInput["result"], { status: "FOUND" }>["owner"];
 async function addMissingContacts(tx: Prisma.TransactionClient, tenantId: string, partyId: string, actorId: string, owner: Owner): Promise<number> {

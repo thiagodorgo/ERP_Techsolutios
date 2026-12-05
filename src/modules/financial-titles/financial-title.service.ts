@@ -25,6 +25,7 @@ import {
   type FinancialTitleRepository,
 } from "./financial-title.repository.js";
 import { createDefaultChequePendingReader, type ChequePendingReader } from "./cheque-pending-reader.js";
+import { allowedTitleDirections, assertTitleDirection, directionForbiddenError } from "./financial-title.access.js";
 import {
   createDefaultPartyBridge,
   invalidPartyReferenceError,
@@ -101,10 +102,18 @@ export class FinancialTitleService {
   ) {}
 
   async list(actor: FinancialTitleActorContext, query: RawRecord): Promise<ListFinancialTitleResult> {
+    // B-LEG-M04-02a (§3.1) — o lado pedido e não permitido é 403; sem lado pedido, a lista vem só dos
+    // lados que o ator pode (itens E total). Quem tem a chave geral continua vendo os dois.
+    const directions = allowedTitleDirections(actor, "read");
+    const requestedDirection = parseFilterToken(query.direction);
+    if (requestedDirection !== undefined && !(directions as readonly string[]).includes(requestedDirection)) {
+      throw directionForbiddenError();
+    }
     const input: ListFinancialTitleInput = {
       tenantId: actor.tenantId,
       includeDeleted: readOptionalBoolean(query.include_deleted ?? query.includeDeleted, "includeDeleted") ?? false,
-      direction: parseFilterToken(query.direction),
+      direction: requestedDirection,
+      ...(directions.length < 2 ? { directions } : {}),
       status: parseFilterToken(query.status),
       partyType: parseFilterToken(query.party_type ?? query.partyType),
       costCenterId: parseFilterToken(query.cost_center_id ?? query.costCenterId),
@@ -188,6 +197,10 @@ export class FinancialTitleService {
     body: RawRecord,
     overrides: { partyType?: string; partyName?: string } = {},
   ): Promise<CreateFinancialTitleInput> {
+    // B-LEG-M04-02a (§3.1) — a direção do corpo decide o lado exigido. Vale para o lançamento simples e
+    // para o cadastro rápido (`createWithParty`), ANTES de qualquer gravação ou cadastro de pessoa.
+    const direction = parseDirection(body.direction);
+    assertTitleDirection(actor, "create", direction);
     const issueDate = parseIssueDate(body.issue_date ?? body.issueDate);
     const competencia = deriveCompetencia(issueDate);
     const accountId = parseOptionalUuid(body.account_id ?? body.accountId, "accountId");
@@ -208,7 +221,7 @@ export class FinancialTitleService {
 
     return {
       tenantId: actor.tenantId,
-      direction: parseDirection(body.direction),
+      direction,
       partyType: overrides.partyType ?? parsePartyType(body.party_type ?? body.partyType),
       partyId: parseOptionalUuid(body.party_id ?? body.partyId, "partyId"),
       partyName: overrides.partyName ?? parsePartyName(body.party_name ?? body.partyName),
@@ -356,7 +369,7 @@ export class FinancialTitleService {
     if (!active) {
       throw titleNotFoundError();
     }
-    return this.delete(actor, active.id);
+    return this.deleteUnchecked(actor, active.id);
   }
 
   async get(actor: FinancialTitleActorContext, financialTitleId: string): Promise<FinancialTitle> {
@@ -364,6 +377,8 @@ export class FinancialTitleService {
     if (!title) {
       throw titleNotFoundError();
     }
+    // B-LEG-M04-02a (§3.1) — o 404 de outra organização vem SEMPRE antes do 403 de lado.
+    assertTitleDirection(actor, "read", title.direction);
     return title;
   }
 
@@ -390,6 +405,7 @@ export class FinancialTitleService {
   ): Promise<{ title: FinancialTitle; party?: PartyBridgeResult }> {
     // PATCH em título deletado/inexistente/cross-tenant → 404 (o current serve o chokepoint e o 404).
     const current = await this.getWritable(actor, financialTitleId);
+    assertTitleDirection(actor, "update", current.direction);
     await this.assertPeriodOpen(actor.tenantId, current.competencia);
 
     const hasQuickParty = body.party !== undefined && body.party !== null;
@@ -498,6 +514,7 @@ export class FinancialTitleService {
 
   async changeStatus(actor: FinancialTitleActorContext, financialTitleId: string, body: RawRecord): Promise<FinancialTitle> {
     const current = await this.getWritable(actor, financialTitleId);
+    assertTitleDirection(actor, "update", current.direction);
 
     // CHOKEPOINT primeiro: competência fechada congela QUALQUER mutação, mesmo transição válida.
     await this.assertPeriodOpen(actor.tenantId, current.competencia);
@@ -583,6 +600,20 @@ export class FinancialTitleService {
 
   async delete(actor: FinancialTitleActorContext, financialTitleId: string): Promise<FinancialTitle> {
     const current = await this.getWritable(actor, financialTitleId);
+    // B-LEG-M04-02a (§3.1) — excluir é chave PRÓPRIA e cobra o lado do título.
+    assertTitleDirection(actor, "delete", current.direction);
+    return this.deleteInternal(actor, current);
+  }
+
+  // B-LEG-M04-02a (§3.1, N-7 declarado) — caminho INTERNO de exclusão (retirar o lançamento de frota).
+  // Mantém a guarda que a rota de origem já tem (`financial_titles:update`) e NÃO passa pela regra de lado.
+  // A tela de frota compara `financial_titles:update`; alinhá-la é pendência do §9.3, não desta fatia.
+  async deleteUnchecked(actor: FinancialTitleActorContext, financialTitleId: string): Promise<FinancialTitle> {
+    const current = await this.getWritable(actor, financialTitleId);
+    return this.deleteInternal(actor, current);
+  }
+
+  private async deleteInternal(actor: FinancialTitleActorContext, current: FinancialTitle): Promise<FinancialTitle> {
     await this.assertPeriodOpen(actor.tenantId, current.competencia);
     // B-SAN3-12a (§4.3; fecha P-SAN3-20-DELETE-TITULO-COM-CHEQUE na origem) — título com cheque pendente vinculado
     // não se apaga: o cheque compensaria contra um título que sumiu. FAST-FAIL pelo pool; a corrida é fechada abaixo.

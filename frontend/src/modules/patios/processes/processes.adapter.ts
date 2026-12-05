@@ -9,8 +9,15 @@ import type {
   InspectionPhotoHistoryItem,
   InspectionPhotoItem,
   InspectionPhotoStage,
+  InspectionPhotoStageDescriptor,
+  InspectionPhotoPositionDescriptor,
   InspectionView,
+  ProcessBranchOption,
+  ProcessBranchOptions,
+  ProcessCreateField,
   ProcessCreateFieldError,
+  ProcessCreateResult,
+  ProcessCreateWarning,
   ProcessCreatePayload,
   ProcessDetail,
   ProcessOwnerAddress,
@@ -18,6 +25,7 @@ import type {
   ProcessesFilters,
   ProcessesPagination,
   ProcessListItem,
+  RepairPresentationPage,
   SignatureStatus,
   VerifyResult,
 } from "./processes.types";
@@ -221,6 +229,38 @@ export function adaptProcessDetailResponse(response: unknown): ProcessDetail | n
   return adaptDetail(readRecord(payload?.data) ?? response);
 }
 
+// B-LEG-M12-12b — a criação devolve o processo e os avisos (ex.: NO_CURRENT_TARIFF, "sem tarifa vigente").
+export function adaptProcessCreateResponse(response: unknown): ProcessCreateResult {
+  const payload = readRecord(response);
+  const data = readRecord(payload?.data) ?? payload;
+  const warnings = (readArray(data?.warnings) ?? [])
+    .map((item) => readRecord(item))
+    .map((item) => ({ code: readString(item, ["code"]) ?? "", message: readString(item, ["message"]) ?? "" }))
+    .filter((item): item is ProcessCreateWarning => Boolean(item.code && item.message));
+  return { process: adaptProcessDetailResponse(response), warnings };
+}
+
+// B-LEG-M12-12b — setores e UOPs do recorte (GET /impound-processes/branch-options). Linha sem id ou nome cai fora.
+export function adaptBranchOptionsResponse(response: unknown): ProcessBranchOptions {
+  const payload = readRecord(response);
+  const data = readRecord(payload?.data) ?? payload;
+  const options = (value: unknown): ProcessBranchOption[] =>
+    (readArray(value) ?? [])
+      .map((item) => readRecord(item))
+      .map((item) => ({ id: readString(item, ["id"]) ?? "", name: readString(item, ["name"]) ?? "" }))
+      .filter((item) => Boolean(item.id && item.name));
+  const sectors = options(data?.sectors);
+  const uops = options(data?.uops);
+  const defaultBranchId = readString(data, ["defaultBranchId", "default_branch_id"]) ?? null;
+  const defaultUopId = readString(data, ["defaultUopId", "default_uop_id"]) ?? null;
+  return {
+    sectors,
+    uops,
+    defaultBranchId: defaultBranchId && sectors.some((item) => item.id === defaultBranchId) ? defaultBranchId : null,
+    defaultUopId: defaultUopId && uops.some((item) => item.id === defaultUopId) ? defaultUopId : null,
+  };
+}
+
 export function adaptEventsResponse(response: unknown): CustodyEventItem[] {
   const payload = readRecord(response);
   const dataRecord = readRecord(payload?.data);
@@ -257,7 +297,9 @@ export function adaptInspectionResponse(response: unknown): InspectionView {
   const requiredSets = (readArray(record?.requiredSets) ?? readArray(record?.required_sets) ?? [])
     .map((value) => (typeof value === "string" ? value : String(value)))
     .filter(Boolean);
-  return { inspection, photos, requiredSets, complete: readBoolean(record, ["complete"]) ?? false };
+  const stages = (readArray(record?.stages) ?? []).map(adaptPhotoStageDescriptor).filter((item): item is InspectionPhotoStageDescriptor => item !== null);
+  const positions = (readArray(record?.positions) ?? []).map(adaptPhotoPositionDescriptor).filter((item): item is InspectionPhotoPositionDescriptor => item !== null);
+  return { inspection, photos, requiredSets, complete: readBoolean(record, ["complete"]) ?? false, stages, positions };
 }
 
 export function adaptInspectionPhotoResponse(response: unknown): InspectionPhotoItem | null {
@@ -269,6 +311,25 @@ export function adaptInspectionPhotoHistoryResponse(response: unknown): Inspecti
   const payload = readRecord(response);
   const items = readArray(response) ?? readArray(payload?.data) ?? readArray(payload?.items) ?? [];
   return items.map(adaptPhotoHistoryItem).filter((item): item is InspectionPhotoHistoryItem => item !== null);
+}
+
+export function adaptRepairPresentationPage(response: unknown): RepairPresentationPage {
+  const payload = readRecord(response);
+  const data = readRecord(payload?.data);
+  const items = readArray(response) ?? readArray(payload?.data) ?? readArray(payload?.items) ?? readArray(data?.items) ?? [];
+  const rows = items.flatMap((item) => {
+    const row = readRecord(item);
+    const id = readString(row, ["id"]);
+    const processId = readString(row, ["processId", "process_id"]);
+    if (!id || !processId) return [];
+    return [{
+      id,
+      processId,
+      open: readString(row, ["presentedAt", "presented_at"]) === undefined
+        && readString(row, ["voidedAt", "voided_at"]) === undefined,
+    }];
+  });
+  return { items: rows, total: readNumber(data, ["total"]) ?? readNumber(payload, ["total"]) ?? rows.length };
 }
 
 // Agrupa as fotos por conjunto (set) — galeria por conjunto exigido (art. 9º I / art. 14).
@@ -317,7 +378,94 @@ export function validateProcessCreate(input: ProcessCreatePayload): ProcessCreat
     errors.push({ field: "unidentifiedReason", message: `Máximo de ${REASON_MAX} caracteres.` });
   }
 
+  // B-LEG-M12-12b — o mínimo da entrada manual (RN-PP-016) que o servidor também exige (B-LEG-M12-12).
+  for (const field of ["vehicleBrand", "vehicleModel", "vehicleColor", "removalDocumentNumber", "yardId"] as const) {
+    if (!(input[field] ?? "").trim()) errors.push({ field, message: PROCESS_CREATE_REQUIRED_MESSAGES[field] });
+  }
+  for (const field of ["removalCalledTime", "removalArrivalTime"] as const) {
+    const value = (input[field] ?? "").trim();
+    if (value && !CLOCK_PATTERN.test(value)) errors.push({ field, message: "Use o formato hh:mm (ex.: 09:40)." });
+  }
+  const distance = (input.removalDistanceKm ?? "").trim();
+  if (distance && !DISTANCE_PATTERN.test(distance.replace(",", "."))) {
+    errors.push({ field: "removalDistanceKm", message: "Informe só números, sem sinal (ex.: 18,5)." });
+  }
+
   return errors;
+}
+
+const CLOCK_PATTERN = /^(?:[01]\d|2[0-3]):[0-5]\d$/;
+const DISTANCE_PATTERN = /^(?:0|[1-9]\d{0,8})(?:\.\d{1,3})?$/;
+
+const PROCESS_CREATE_REQUIRED_MESSAGES = {
+  vehicleBrand: "Informe o fabricante.",
+  vehicleModel: "Informe o modelo.",
+  vehicleColor: "Informe a cor.",
+  removalDocumentNumber: "Informe o documento de remoção.",
+  yardId: "Escolha o pátio.",
+} as const;
+
+// B-LEG-M12-12b — mensagem de quando o SERVIDOR recusa um campo (o erro traz `field`): diz o que falta, em PT-BR.
+const SERVER_FIELD_MESSAGES: Readonly<Record<ProcessCreateField, string>> = {
+  profileId: "Falta o perfil normativo.",
+  originAuthority: "Falta a autoridade solicitante.",
+  vehiclePlate: "Falta a identificação do veículo.",
+  unidentifiedReason: "Falta a justificativa do bem não identificado.",
+  vehicleBrand: "Falta o fabricante do veículo.",
+  vehicleModel: "Falta o modelo do veículo.",
+  vehicleColor: "Falta a cor do veículo.",
+  removalDocumentNumber: "Falta o documento de remoção.",
+  yardId: "Falta o pátio.",
+  branchId: "O setor escolhido não vale para este lançamento.",
+  uopId: "A UOP escolhida não vale para este pátio.",
+  removalCalledTime: "A hora do chamado está em formato inválido.",
+  removalArrivalTime: "A hora da chegada está em formato inválido.",
+  removalDistanceKm: "O km percorrido está inválido.",
+};
+
+/** Campo do formulário que o servidor apontou no erro; campo desconhecido = nenhum (a tela mostra a mensagem geral). */
+export function processCreateServerField(field: string | undefined): ProcessCreateField | null {
+  return field && Object.prototype.hasOwnProperty.call(SERVER_FIELD_MESSAGES, field) ? (field as ProcessCreateField) : null;
+}
+
+export function processCreateServerMessage(field: ProcessCreateField): string {
+  return SERVER_FIELD_MESSAGES[field];
+}
+
+// Passo do modal onde cada campo mora: 0 = Veículo e proprietário, 1 = Origem e remoção.
+const STEP_BY_FIELD: Readonly<Record<ProcessCreateField, 0 | 1>> = {
+  vehiclePlate: 0,
+  unidentifiedReason: 0,
+  vehicleBrand: 0,
+  vehicleModel: 0,
+  vehicleColor: 0,
+  profileId: 1,
+  originAuthority: 1,
+  removalDocumentNumber: 1,
+  yardId: 1,
+  branchId: 1,
+  uopId: 1,
+  removalCalledTime: 1,
+  removalArrivalTime: 1,
+  removalDistanceKm: 1,
+};
+
+export function processCreateFieldStep(field: ProcessCreateField): 0 | 1 {
+  return STEP_BY_FIELD[field];
+}
+
+/** O primeiro passo com erro (para a tela voltar a ele); sem erro, null. */
+export function firstStepWithError(errors: readonly ProcessCreateFieldError[]): 0 | 1 | null {
+  if (errors.length === 0) return null;
+  return errors.some((error) => STEP_BY_FIELD[error.field] === 0) ? 0 : 1;
+}
+
+/** Aviso (não bloqueia): a chegada ao local antes do chamado, no mesmo dia. A remoção pode atravessar a meia-noite. */
+export function removalTimesWarning(calledTime: string | undefined, arrivalTime: string | undefined): string | null {
+  const called = (calledTime ?? "").trim();
+  const arrival = (arrivalTime ?? "").trim();
+  if (!CLOCK_PATTERN.test(called) || !CLOCK_PATTERN.test(arrival)) return null;
+  return arrival < called ? "A chegada está antes do chamado. Confira as horas (se a remoção passou da meia-noite, está certo)." : null;
 }
 
 export function formatDate(value: string | null | undefined): string {
@@ -353,6 +501,11 @@ function adaptListItem(input: unknown): ProcessListItem | null {
     financialInstitutionName: readString(item, ["financialInstitutionName", "financial_institution_name"]) ?? null,
     vehicleUnidentified: readBoolean(item, ["vehicleUnidentified", "vehicle_unidentified"]) ?? false,
     yardId: readString(item, ["yardId", "yard_id"]) ?? null,
+    branchId: readString(item, ["branchId", "branch_id"]) ?? null,
+    branchName: readString(item, ["branchName", "branch_name"]) ?? null,
+    uopId: readString(item, ["uopId", "uop_id"]) ?? null,
+    uopName: readString(item, ["uopName", "uop_name"]) ?? null,
+    sealNumber: readString(item, ["sealNumber", "seal_number"]) ?? null,
     profileId: readString(item, ["profileId", "profile_id"]) ?? "",
     status,
     statusLabel: readString(item, ["statusLabel"]) ?? getStatusLabel(status),
@@ -386,7 +539,13 @@ function adaptDetail(input: unknown): ProcessDetail | null {
     serviceOrderId: readString(item, ["serviceOrderId", "service_order_id"]) ?? null,
     custodyHashHead: readString(item, ["custodyHashHead", "custody_hash_head"]) ?? null,
     updatedAt: readString(item, ["updatedAt", "updated_at"]) ?? base.createdAt,
+    engineNumber: readString(item, ["engineNumber", "engine_number"]) ?? null,
     driverName: readString(item, ["driverName", "driver_name"]) ?? null,
+    removalCalledTime: readString(item, ["removalCalledTime", "removal_called_time"]) ?? null,
+    removalArrivalTime: readString(item, ["removalArrivalTime", "removal_arrival_time"]) ?? null,
+    removalDistanceKm: readString(item, ["removalDistanceKm", "removal_distance_km"]) ?? null,
+    removalOriginCity: readString(item, ["removalOriginCity", "removal_origin_city"]) ?? null,
+    removalDestinationCity: readString(item, ["removalDestinationCity", "removal_destination_city"]) ?? null,
     ownerName: readString(readRecord(item["owner"]), ["name"]) ?? null,
     ownerAddress: adaptOwnerAddress(readRecord(readRecord(item["owner"])?.["address"])),
   };
@@ -453,6 +612,8 @@ function adaptPhoto(input: unknown): InspectionPhotoItem | null {
     fileUrl,
     status: readString(item, ["status"]) ?? "stored",
     createdAt: readString(item, ["createdAt", "created_at"]) ?? new Date().toISOString(),
+    uploadedByName: readString(item, ["uploadedByName", "uploaded_by_name"]) ?? null,
+    duplicate: readBoolean(item, ["duplicate"]) ?? false,
   };
 }
 
@@ -464,7 +625,32 @@ function adaptPhotoHistoryItem(input: unknown): InspectionPhotoHistoryItem | nul
     ...photo,
     invalidatedReason: readString(item, ["invalidatedReason", "invalidated_reason"]) ?? null,
     invalidatedBy: readString(item, ["invalidatedBy", "invalidated_by"]) ?? null,
+    invalidatedByName: readString(item, ["invalidatedByName", "invalidated_by_name"]) ?? null,
     invalidatedAt: readString(item, ["invalidatedAt", "invalidated_at"]) ?? null,
+  };
+}
+
+function adaptPhotoStageDescriptor(input: unknown): InspectionPhotoStageDescriptor | null {
+  const item = readRecord(input);
+  const code = coercePhotoStage(readString(item, ["code"]));
+  const label = readString(item, ["label"]);
+  return code && label ? { code, label } : null;
+}
+
+function adaptPhotoPositionDescriptor(input: unknown): InspectionPhotoPositionDescriptor | null {
+  const item = readRecord(input);
+  const stage = coercePhotoStage(readString(item, ["stage"]));
+  const code = readString(item, ["code"]);
+  const label = readString(item, ["label"]);
+  const howTo = readString(item, ["howTo", "how_to"]);
+  if (!stage || !code || !label || !howTo) return null;
+  return {
+    stage,
+    code,
+    label,
+    howTo,
+    recommended: readBoolean(item, ["recommended"]) ?? false,
+    compareKey: readString(item, ["compareKey", "compare_key"]) ?? null,
   };
 }
 

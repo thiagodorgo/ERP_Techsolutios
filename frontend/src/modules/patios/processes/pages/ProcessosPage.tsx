@@ -1,7 +1,7 @@
 import { ArrowRight, FileStack, Landmark, Plus, RefreshCw, X } from "lucide-react";
 import type { CSSProperties } from "react";
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { Link, useSearchParams } from "react-router-dom";
+import { Link, useNavigate, useSearchParams } from "react-router-dom";
 
 import {
   ColumnSelector,
@@ -37,10 +37,12 @@ import {
   PROCESS_LIST_SCREEN_KEY,
   PROCESS_SORT_FIELD_BY_COLUMN,
   buildProcessListFilters,
+  createdProcessPhotoTarget,
   queueFromSearchParam,
   showReleasedWindowNotice,
 } from "../processes.list";
-import type { ImpoundQueueFilter, ProcessListItem, ProcessesFilters, ProcessStatusFilter } from "../processes.types";
+import { listProcessBranchOptions } from "../processes.service";
+import type { ImpoundQueueFilter, ProcessBranchOption, ProcessCreateWarning, ProcessListItem, ProcessesFilters, ProcessStatusFilter } from "../processes.types";
 import { useProcesses } from "../useProcesses";
 
 // Ω5P PR-08a — Processos de custódia ligada a GET /api/v1/impound-processes. B-LEG-M01-02: a busca multi-campo,
@@ -53,6 +55,7 @@ const countStyle: CSSProperties = { fontSize: "var(--text-sm)", color: "var(--te
 const mutedStyle: CSSProperties = { color: "var(--text-secondary)" };
 
 export function ProcessosPage() {
+  const navigate = useNavigate();
   const { session } = useAuth();
   const { activeContext } = useTenantContext();
   const { can } = usePermissions();
@@ -61,13 +64,16 @@ export function ProcessosPage() {
   const [queueFilter, setQueueFilter] = useState<ImpoundQueueFilter>(() => queueFromSearchParam(searchParams.get("fila")));
   const [statusFilter, setStatusFilter] = useState<ProcessStatusFilter>("all");
   const [yardFilter, setYardFilter] = useState("");
+  const [sectorFilter, setSectorFilter] = useState("");
   const [vehicleTypeFilter, setVehicleTypeFilter] = useState("");
   const [financialInstitutionFilter, setFinancialInstitutionFilter] = useState(() => searchParams.get("financeira") ?? "");
   const [financedOnly, setFinancedOnly] = useState(() => searchParams.get("financiado") === "sim" || Boolean(searchParams.get("financeira")));
   const [authorityFilter, setAuthorityFilter] = useState("");
   const [periodStart, setPeriodStart] = useState("");
   const [periodEnd, setPeriodEnd] = useState("");
+  const [missingRequiredEntryPhotos, setMissingRequiredEntryPhotos] = useState(false);
   const [modalOpen, setModalOpen] = useState(false);
+  const [createWarnings, setCreateWarnings] = useState<readonly ProcessCreateWarning[]>([]);
   const [sort, setSort] = useState<DenseListSort | null>({ key: "enteredAt", dir: "desc" });
   const [page, setPage] = useState(1);
   const [pageSize, setPageSize] = useState(DEFAULT_PAGE_SIZE);
@@ -75,7 +81,7 @@ export function ProcessosPage() {
   // Filtro ou ordenação trocados → volta para a primeira página (o servidor é a fonte da página).
   useEffect(() => {
     setPage(1);
-  }, [serverSearch, queueFilter, statusFilter, yardFilter, vehicleTypeFilter, financialInstitutionFilter, financedOnly, authorityFilter, periodStart, periodEnd, sort]);
+  }, [serverSearch, queueFilter, statusFilter, yardFilter, sectorFilter, vehicleTypeFilter, financialInstitutionFilter, financedOnly, authorityFilter, periodStart, periodEnd, missingRequiredEntryPhotos, sort]);
 
   // B-LEG-M01-02 — filtros, PAGINAÇÃO e ORDENAÇÃO vão para o servidor (processes.list.ts monta offset e sort_by).
   const filters = useMemo<ProcessesFilters>(
@@ -84,6 +90,7 @@ export function ProcessosPage() {
         queue: queueFilter,
         status: statusFilter,
         yardId: yardFilter,
+        branchId: sectorFilter,
         vehicleTypeId: vehicleTypeFilter,
         financialInstitutionId: financialInstitutionFilter || undefined,
         financed: financedOnly ? true : undefined,
@@ -91,17 +98,19 @@ export function ProcessosPage() {
         authority: authorityFilter,
         periodStart,
         periodEnd,
+        missingRequiredEntryPhotos,
         sort,
         page,
         pageSize,
       }),
-    [statusFilter, yardFilter, vehicleTypeFilter, financialInstitutionFilter, financedOnly, queueFilter, serverSearch, authorityFilter, periodStart, periodEnd, sort, page, pageSize],
+    [statusFilter, yardFilter, sectorFilter, vehicleTypeFilter, financialInstitutionFilter, financedOnly, queueFilter, serverSearch, authorityFilter, periodStart, periodEnd, missingRequiredEntryPhotos, sort, page, pageSize],
   );
   const { items, pagination, loading, error, refresh } = useProcesses(filters);
   useAutoRefresh(refresh, { enabled: Boolean(activeContext) });
 
   const [yards, setYards] = useState<YardItem[]>([]);
   const [vehicleTypes, setVehicleTypes] = useState<VehicleTypeItem[]>([]);
+  const [sectors, setSectors] = useState<readonly ProcessBranchOption[]>([]);
   const canReadFinancialInstitutions = can("financial_institutions:read");
   const { items: financialInstitutions } = useFinancialInstitutions({ enabled: canReadFinancialInstitutions });
 
@@ -127,6 +136,12 @@ export function ProcessosPage() {
     void listVehicleTypesFromApi(context, { limit: 100, isActive: "active" }).then((data) => {
       if (active) setVehicleTypes(data.items);
     });
+    // B-LEG-M12-12b — setores do recorte para o filtro. Sem resposta, o filtro fica só com "Todos os setores".
+    void listProcessBranchOptions(context)
+      .then((data) => {
+        if (active) setSectors(data.sectors);
+      })
+      .catch(() => undefined);
     return () => {
       active = false;
     };
@@ -210,6 +225,14 @@ export function ProcessosPage() {
       render: (process) => (process.yardId ? yardNameById.get(process.yardId) ?? "Pátio" : <span style={mutedStyle}>Sem pátio</span>),
     },
     {
+      key: "sectorUop",
+      header: "Setor · UOP",
+      render: (process) => {
+        const label = sectorUopLabel(process);
+        return label ? <span title={label}>{label}</span> : <span style={mutedStyle}>—</span>;
+      },
+    },
+    {
       key: "enteredAt",
       header: "Entrada",
       sortable: true,
@@ -267,7 +290,7 @@ export function ProcessosPage() {
   const pageStart = pagination.total === 0 ? 0 : (page - 1) * pageSize + 1;
   const pageEnd = Math.min(page * pageSize, pagination.total);
 
-  const hasAnyFilter = serverSearch.trim().length > 0 || queueFilter !== "all" || statusFilter !== "all" || yardFilter.length > 0 || vehicleTypeFilter.length > 0 || financialInstitutionFilter.length > 0 || financedOnly || authorityFilter.trim().length > 0 || periodStart.length > 0 || periodEnd.length > 0;
+  const hasAnyFilter = serverSearch.trim().length > 0 || queueFilter !== "all" || statusFilter !== "all" || yardFilter.length > 0 || sectorFilter.length > 0 || vehicleTypeFilter.length > 0 || financialInstitutionFilter.length > 0 || financedOnly || authorityFilter.trim().length > 0 || periodStart.length > 0 || periodEnd.length > 0 || missingRequiredEntryPhotos;
 
   return (
     <section className="page-stack work-orders-page">
@@ -332,6 +355,12 @@ export function ProcessosPage() {
             </option>
           ))}
         </Select>
+        <Select label="Setor" value={sectorFilter} onChange={(event) => setSectorFilter(event.target.value)}>
+          <option value="">Todos os setores</option>
+          {sectors.map((sector) => (
+            <option key={sector.id} value={sector.id}>{sector.name}</option>
+          ))}
+        </Select>
         <Select label="Tipo de veículo" value={vehicleTypeFilter} onChange={(event) => setVehicleTypeFilter(event.target.value)}>
           <option value="">Todos os tipos</option>
           {vehicleTypes.map((item) => (
@@ -345,6 +374,10 @@ export function ProcessosPage() {
         <Input label="Autoridade" value={authorityFilter} onChange={(event) => setAuthorityFilter(event.target.value)} placeholder="Autoridade solicitante" />
         <Input type="date" label="Período (de)" value={periodStart} onChange={(event) => setPeriodStart(event.target.value)} />
         <Input type="date" label="Período (até)" value={periodEnd} onChange={(event) => setPeriodEnd(event.target.value)} />
+        <label className="ui-field ui-field--checkbox">
+          <span>Fotos obrigatórias</span>
+          <span><input type="checkbox" checked={missingRequiredEntryPhotos} onChange={(event) => setMissingRequiredEntryPhotos(event.target.checked)} /> Sem foto obrigatória</span>
+        </label>
         <ColumnSelector
           options={PROCESS_COLUMN_OPTIONS}
           visible={visibleColumns}
@@ -356,6 +389,15 @@ export function ProcessosPage() {
           onPreset={chooseColumns}
         />
       </div>
+
+      {createWarnings.length > 0 ? (
+        <Alert title="Processo criado, sem tarifa vigente" tone="warning">
+          {createWarnings.map((warning) => warning.message).join(" ")} A diária não será calculada até alguém cadastrar a tarifa.{" "}
+          <Button type="button" size="sm" variant="ghost" onClick={() => setCreateWarnings([])}>
+            Fechar aviso
+          </Button>
+        </Alert>
+      ) : null}
 
       {showReleasedWindowNotice(queueFilter, periodStart, periodEnd) ? (
         <p style={mutedStyle}>A fila Liberados mostra as saídas dos últimos 3 meses por padrão. Informe um período para consultar saídas fora dessa janela.</p>
@@ -403,14 +445,22 @@ export function ProcessosPage() {
         <NovoProcessoModal
           context={context}
           onClose={() => setModalOpen(false)}
-          onCreated={() => {
+          onCreated={(created, warnings) => {
             setModalOpen(false);
-            void refresh();
+            setCreateWarnings(warnings);
+            if (created) navigate(createdProcessPhotoTarget(created.id));
+            else void refresh();
           }}
         />
       ) : null}
     </section>
   );
+}
+
+// B-LEG-M12-12b — "Setor · UOP" da lista: os nomes que o servidor resolve; sem UOP, só o setor.
+export function sectorUopLabel(process: Pick<ProcessListItem, "branchName" | "uopName">): string | null {
+  const parts = [process.branchName, process.uopName].filter((part): part is string => Boolean(part && part.trim()));
+  return parts.length > 0 ? parts.join(" · ") : null;
 }
 
 export default ProcessosPage;

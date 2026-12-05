@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -5,6 +7,7 @@ import 'router.dart';
 import '../core/auth/auth_notifier.dart';
 import '../core/bootstrap/bootstrap_repository.dart';
 import '../core/network/connectivity_bridge.dart';
+import '../core/location/location_gate.dart';
 import '../core/sync/auto_sync_coordinator.dart';
 import '../core/telemetry/telemetry_capture_service.dart';
 import '../core/telemetry/telemetry_providers.dart';
@@ -58,12 +61,23 @@ class _ErpMobileAppState extends ConsumerState<ErpMobileApp>
   }
 
   void _onResumed() {
+    unawaited(_resumeAfterGateCheck());
+  }
+
+  Future<void> _resumeAfterGateCheck() async {
+    await ref.read(locationGateProvider.notifier).recheck();
     final tenantId = _activeTenantId();
-    if (!_isAuthenticated() || tenantId == null) return;
+    if (!_isAuthenticated() ||
+        tenantId == null ||
+        !ref.read(locationGateProvider).isOpen) {
+      return;
+    }
     final capture = ref.read(telemetryCaptureServiceProvider);
     capture.start(_activeTenantId);
     // APP_CONNECT (foreground) — de-dup por estado no serviço.
-    capture.recordAppConnect(tenantId: tenantId).catchError((_) => null);
+    unawaited(
+      capture.recordAppConnect(tenantId: tenantId).catchError((_) => null),
+    );
   }
 
   void _onBackgrounded({required bool emitDisconnect}) {
