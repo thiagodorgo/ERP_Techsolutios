@@ -20,6 +20,8 @@ import { sweepTenant } from "./helpers/sweep-tenant.js";
 // T-D9: RLS — sob a organização A, `declared_entered_at` do processo da organização B não se lê e o UPDATE cruzado
 //       afeta 0 linhas.
 // T-D10: a categoria derivada do tipo muda dinheiro: CAR e TRUCK do mesmo perfil acumulam diárias de valor diferente.
+// T-D11 (Emenda VOLTA-J762): a filial que dá a tabela é SÓ a do pátio — pátio sem filial e pátio com filial, com o
+//       setor da entrada com tabela própria na prévia e no corpo: a prévia da diária é a diária que o motor acumula.
 //
 // O serviço roda com o env em `memory` só para os leitores que o teste não injeta; os repositórios de interesse são os
 // Prisma do papel. Por isso TODO import de `src/` é dinâmico (depois do env). Dados sintéticos; preços fictícios.
@@ -145,7 +147,7 @@ if (!connectionString) {
   async function seedDailyTariff(
     org: Org,
     price: string,
-    window: { readonly validFrom?: Date; readonly validTo?: Date; readonly vehicleCategory?: string } = {},
+    window: { readonly validFrom?: Date; readonly validTo?: Date; readonly vehicleCategory?: string; readonly branchId?: string } = {},
   ): Promise<void> {
     const table = await admin.priceTable.create({
       data: {
@@ -157,6 +159,7 @@ if (!connectionString) {
         valid_from: window.validFrom ?? null,
         valid_to: window.validTo ?? null,
         vehicle_category: window.vehicleCategory ?? null,
+        branch_id: window.branchId ?? null,
       },
     });
     await admin.tariff.create({
@@ -241,6 +244,39 @@ if (!connectionString) {
     assert.ok(amounts.length >= 3, `diárias retroativas desde a data declarada: ${amounts.length}`);
     assert.deepEqual(amounts, amounts.map(() => preview.daily.unitAmount), "cada diária acumulada tem o valor que a prévia mostrou");
   });
+
+  for (const yardHasBranch of [false, true]) {
+    test(`T-D11 (pátio ${yardHasBranch ? "COM" : "SEM"} filial): a prévia da diária é a diária que o motor acumula, com o setor da entrada com tabela própria`, { timeout: CASE_TIMEOUT_MS }, async () => {
+      const org = await seedOrg();
+      const now = new Date();
+      const declared = new Date(currentMinute().getTime() - 3 * DAY_MS);
+      const sector = await admin.branch.create({ data: { tenant_id: org.tenantId, name: "Setor da Entrada", code: `SET-${randomUUID().slice(0, 6)}`, kind: "SETOR", status: "active" } });
+      if (yardHasBranch) await admin.yard.update({ where: { id: org.yardId }, data: { branch_id: sector.id } });
+      await seedDailyTariff(org, "40.00");
+      await seedDailyTariff(org, "60.00", { branchId: sector.id });
+      await admin.impoundLateEntryGrant.create({
+        data: {
+          tenant_id: org.tenantId,
+          requester_user_id: org.actor.userId,
+          approver_user_id: org.approverId,
+          scope: "impound_entry",
+          reason: "Lançamento atrasado autorizado",
+          valid_on: new Date(`${m.deriveBusinessDate(now)}T00:00:00.000Z`),
+        },
+      });
+
+      const preview = await m.service.previewEntryCharges(org.actor, { profile_id: org.profileId, yard_id: org.yardId, branch_id: sector.id, entered_at: declared.toISOString() });
+      assert.equal(preview.daily?.unitAmount, yardHasBranch ? "60.00" : "40.00", "a tabela da prévia é a da filial do PÁTIO (sem filial: a geral), nunca a do setor da entrada");
+
+      const created = await m.service.create(org.actor, entry(org, { branch_id: sector.id, entered_at: declared.toISOString(), entry_date_reason: "Remoção registrada com atraso" }));
+      await m.service.transition(org.actor, created.id, { to: "RECEPTION" });
+      const result = await m.charges.accrueProcess(org.tenantId, created.id, now);
+      assert.equal(result.errors, 0);
+      const amounts = await dailies(org, created.id);
+      assert.ok(amounts.length >= 3, `diárias retroativas desde a data declarada: ${amounts.length}`);
+      assert.deepEqual(amounts, amounts.map(() => preview.daily.unitAmount), "cada diária acumulada tem o valor que a prévia mostrou");
+    });
+  }
 
   test("T-D9: RLS — sob a organização A, o declared_entered_at do processo de B não se lê e o UPDATE cruzado afeta 0 linhas", { timeout: CASE_TIMEOUT_MS }, async () => {
     const a = await seedOrg();

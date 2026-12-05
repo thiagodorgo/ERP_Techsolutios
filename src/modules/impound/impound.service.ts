@@ -259,19 +259,20 @@ function assertEntryDateNotFuture(declared: Date, now: Date): void {
   }
 }
 
-// As MESMAS entradas do motor (loadAccrualContext): escopo do perfil, filial do PÁTIO, categoria, data. Pátio sem
-// filial usa a filial da entrada (prévia e criação iguais — o operador nunca vê um preço que o salvamento recusa).
+// As MESMAS entradas do motor (loadAccrualContext): escopo do perfil, filial do PÁTIO, categoria, data. A filial que
+// dá a tabela é SÓ a do pátio (yards.branch_id), como no motor: pátio sem filial ⇒ tabela geral. O setor da entrada
+// NÃO entra na resolução (Emenda VOLTA-J762) — prévia, criação e motor leem a mesma fonte, por esta função única.
 function entryTariffInput(
   tenantId: string,
   serviceCatalogId: string,
   context: EntryPricingContext,
-  entry: { readonly branchId: string | undefined; readonly vehicleCategory: string | undefined; readonly date: Date },
+  entry: { readonly vehicleCategory: string | undefined; readonly date: Date },
 ) {
   return {
     tenantId,
     serviceCatalogId,
     scope: context.profileScope,
-    branchId: context.yardBranchId ?? entry.branchId,
+    branchId: context.yardBranchId,
     vehicleCategory: entry.vehicleCategory,
     date: entry.date,
   };
@@ -543,7 +544,6 @@ export class ImpoundService {
     const charges = await this.resolveEntryCharges(actor, body, {
       profileId,
       yardId,
-      branchId,
       vehicleCategory,
       date: entryDate.declaredAt ?? now,
     });
@@ -701,7 +701,6 @@ export class ImpoundService {
     entry: {
       readonly profileId: string;
       readonly yardId: string;
-      readonly branchId: string | undefined;
       readonly vehicleCategory: string | undefined;
       readonly date: Date;
     },
@@ -757,7 +756,7 @@ export class ImpoundService {
   // sem tarifa vigente), o salvamento sem itens segue permitido (A17).
   private async assertEntryChargeItemsOptional(
     tenantId: string,
-    entry: { readonly profileId: string; readonly yardId: string; readonly branchId: string | undefined; readonly vehicleCategory: string | undefined; readonly date: Date },
+    entry: { readonly profileId: string; readonly yardId: string; readonly vehicleCategory: string | undefined; readonly date: Date },
   ): Promise<void> {
     let suggested: unknown;
     try {
@@ -784,7 +783,7 @@ export class ImpoundService {
     tenantId: string,
     profileId: string,
     context: EntryPricingContext,
-    entry: { readonly branchId: string | undefined; readonly vehicleCategory: string | undefined; readonly date: Date },
+    entry: { readonly vehicleCategory: string | undefined; readonly date: Date },
     resolve: TariffResolver,
   ): Promise<{ readonly catalogId: string; readonly catalogName: string; readonly tariff: Tariff } | undefined> {
     // A ordem determinística é do serviço (não depende de o repositório ordenar): created_at ASC, id ASC.
@@ -805,7 +804,8 @@ export class ImpoundService {
     if (!profileId) throw new ImpoundError(400, "IMPOUND_INVALID", "invalid_uuid", "profileId must be a valid UUID.", "profileId");
     const yardId = parseOptionalUuid(query.yard_id ?? query.yardId, "yardId");
     if (!yardId) throw new ImpoundError(400, "IMPOUND_INVALID", "invalid_uuid", "yardId must be a valid UUID.", "yardId");
-    const queryBranchId = parseOptionalUuid(query.branch_id ?? query.branchId, "branchId");
+    // Aceito por compatibilidade e só validado: a filial da tabela é a do pátio (entryTariffInput).
+    parseOptionalUuid(query.branch_id ?? query.branchId, "branchId");
     const vehicleTypeId = parseOptionalUuid(query.vehicle_type_id ?? query.vehicleTypeId, "vehicleTypeId");
     const explicitCategory = parseOptionalVehicleCategory(query.vehicle_category ?? query.vehicleCategory);
     const now = new Date();
@@ -822,7 +822,7 @@ export class ImpoundService {
     }
     const vehicleCategory = await this.resolveEntryVehicleCategory(actor.tenantId, explicitCategory, vehicleTypeId);
     const date = declaredAt ?? now;
-    const entry = { branchId: queryBranchId, vehicleCategory, date };
+    const entry = { vehicleCategory, date };
     const resolve = await this.resolveTariffFn();
     const warnings: { code: "NO_REMOVAL_SERVICE" | "NO_CURRENT_TARIFF"; message: string }[] = [];
 

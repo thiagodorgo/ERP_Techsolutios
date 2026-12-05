@@ -5,11 +5,13 @@ import test from "node:test";
 process.env.CORE_SAAS_PERSISTENCE = "memory";
 process.env.LOG_LEVEL = "silent";
 
+import { deriveBusinessDate } from "../src/config/business-time.js";
 import { getMemoryBranchRepositoryForTests, resetBranchRuntimeForTests } from "../src/modules/branches/branch.service.js";
-import { createMemoryChargeService, resetChargeRuntimeForTests } from "../src/modules/charging/charge.service.js";
+import { createMemoryChargeService, getMemoryChargeRepositoryForTests, resetChargeRuntimeForTests } from "../src/modules/charging/charge.service.js";
 import type { UserAccessScopeReader } from "../src/modules/core-saas/access-scope/user-access-scope.js";
 import { toEntryChargePreviewDto } from "../src/modules/impound/impound.dto.js";
 import {
+  ENTRY_DATE_MINUTE_MS,
   ImpoundService,
   NO_CURRENT_TARIFF_MESSAGE,
   getMemoryImpoundRepositoryForTests,
@@ -224,4 +226,91 @@ test("T-U35 (prévia): o DTO da prévia é allowlist — sem tenant_id e com din
   assert.doesNotMatch(text, /tenant/i);
   assert.equal(typeof dto.items[0]?.unitAmount, "string");
   assert.equal(typeof dto.items[0]?.totalAmount, "string");
+});
+
+// ── Emenda VOLTA-J762 — a filial que dá a tabela é SÓ a do pátio, a mesma que o motor de diárias lê. ──────────────
+// A prévia é comparada com a diária que o motor ACUMULA de verdade (A15), nas duas formas: pátio sem filial e pátio
+// com filial; em ambas o setor da entrada tem tabela própria e viaja na query da prévia.
+
+async function previewVersusEngine(yardHasBranch: boolean): Promise<{ readonly previewDaily: string | undefined; readonly accrued: string[]; readonly general: string; readonly sector: string }> {
+  const sector = randomUUID();
+  const ctx = scenario(yardHasBranch ? sector : undefined);
+  const { tenantId } = ctx.actor;
+  const daily = await seedCatalog(tenantId, "Diária");
+  getMemoryImpoundRepositoryForTests().setEntryPricingProfileForTests(tenantId, ctx.profileId, { scope: "PUBLIC_AGREEMENT", dailyServiceCatalogId: daily });
+  getMemoryChargeRepositoryForTests().setProfileForTests(tenantId, ctx.profileId, { scope: "PUBLIC_AGREEMENT", model: "ROLLING_24H", cap: "SIX_MONTHS", dailyServiceCatalogId: daily });
+  await seedTariff(tenantId, daily, 40, {}, "DAILY");
+  await seedTariff(tenantId, daily, 60, { branchId: sector }, "DAILY");
+  const now = new Date();
+  const declared = new Date(Math.floor(now.getTime() / ENTRY_DATE_MINUTE_MS) * ENTRY_DATE_MINUTE_MS - 3 * DAY_MS);
+  await getMemoryImpoundRepositoryForTests().createLateEntryGrant({
+    tenantId,
+    requesterUserId: ctx.actor.userId,
+    approverUserId: randomUUID(),
+    scope: "impound_entry",
+    reason: "Autorização do supervisor",
+    validOn: deriveBusinessDate(now),
+  });
+  const preview = await service().previewEntryCharges(ctx.actor, query(ctx, { branch_id: sector, entered_at: declared.toISOString() }));
+  const created = await service().create(ctx.actor, {
+      ...query(ctx),
+      origin_authority: "Autoridade Municipal",
+      vehicle_plate: "ABC1D23",
+      vehicle_brand: "Fabricante",
+      vehicle_model: "Modelo",
+      vehicle_color: "Cor",
+      removal_document_number: "REM-0001",
+      entered_at: declared.toISOString(),
+      entry_date_reason: "Remoção registrada com atraso",
+  });
+  await service().transition(ctx.actor, created.id, { to: "RECEPTION" });
+  const result = await createMemoryChargeService().accrueProcess(tenantId, created.id, now);
+  assert.equal(result.errors, 0);
+  const accrued = (await getMemoryChargeRepositoryForTests().listCharges({ tenantId, processId: created.id }))
+    .filter((line) => line.kind === "DAILY")
+    .map((line) => line.unitAmount);
+  assert.ok(accrued.length >= 3, `diárias retroativas desde a data declarada: ${accrued.length}`);
+  return { previewDaily: preview.daily?.unitAmount, accrued, general: "40.00", sector: "60.00" };
+}
+
+test("T-V1 (P7, pátio SEM filial): setor da entrada com tabela própria ⇒ a prévia da diária é a que o motor acumula (tabela geral)", async () => {
+  const { previewDaily, accrued, general } = await previewVersusEngine(false);
+  assert.equal(previewDaily, general, "a prévia não usa a tabela do setor da entrada");
+  assert.deepEqual(accrued, accrued.map(() => previewDaily), "cada diária acumulada tem o valor que a prévia mostrou");
+});
+
+test("T-V2 (P7, pátio COM filial): a prévia da diária é a que o motor acumula (tabela da filial do pátio)", async () => {
+  const { previewDaily, accrued, sector } = await previewVersusEngine(true);
+  assert.equal(previewDaily, sector, "a prévia usa a tabela da filial do pátio");
+  assert.deepEqual(accrued, accrued.map(() => previewDaily), "cada diária acumulada tem o valor que a prévia mostrou");
+});
+
+test("T-V3: pátio SEM filial — a remoção da prévia e a aceita na criação saem da MESMA tabela (geral), nunca da do setor da entrada", async () => {
+  const sector = randomUUID();
+  const ctx = scenario();
+  const { tenantId } = ctx.actor;
+  const removal = await seedCatalog(tenantId, "Remoção");
+  getMemoryImpoundRepositoryForTests().linkRemovalCatalogForTests(tenantId, ctx.profileId, removal);
+  getMemoryImpoundRepositoryForTests().setEntryPricingProfileForTests(tenantId, ctx.profileId, { scope: "PUBLIC_AGREEMENT" });
+  const generalTariff = await seedTariff(tenantId, removal, 210);
+  const sectorTariff = await seedTariff(tenantId, removal, 300, { branchId: sector });
+  const preview = await service().previewEntryCharges(ctx.actor, query(ctx, { branch_id: sector }));
+  assert.equal(preview.items[0]?.tariffId, generalTariff);
+  assert.equal(preview.items[0]?.unitAmount, "210.00");
+
+  const body = (tariffId: string) => ({
+    ...query(ctx),
+    origin_authority: "Autoridade Municipal",
+    vehicle_plate: "ABC1D23",
+    vehicle_brand: "Fabricante",
+    vehicle_model: "Modelo",
+    vehicle_color: "Cor",
+    removal_document_number: "REM-0001",
+    charge_items: [{ kind: "REMOVAL", tariff_id: tariffId, service_catalog_id: removal, quantity: "1" }],
+  });
+  await assert.rejects(() => service().create(ctx.actor, body(sectorTariff)), isError(422, "entry_charge_tariff_not_applicable"));
+  assert.equal((await service().list(ctx.actor, {})).total, 0, "nada gravado na recusa");
+  const created = await service().create(ctx.actor, body(generalTariff));
+  const [charge] = await getMemoryChargeRepositoryForTests().listCharges({ tenantId, processId: created.id });
+  assert.deepEqual({ kind: charge?.kind, unitAmount: charge?.unitAmount, tariffId: charge?.tariffId }, { kind: "REMOVAL", unitAmount: "210.00", tariffId: generalTariff });
 });
