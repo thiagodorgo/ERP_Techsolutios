@@ -1,4 +1,7 @@
-import type { ImpoundPresentation, PresentationListResult } from "./impound.presentation.types.js";
+import type {
+  ImpoundPresentation,
+  PresentationListResult,
+} from "./impound.presentation.types.js";
 
 export function toPresentationDto(row: ImpoundPresentation) {
   return {
@@ -19,7 +22,21 @@ export function toPresentationListDto(result: PresentationListResult) {
     items: result.items.map((item) => ({
       ...toPresentationDto(item.presentation),
       state: item.state,
-      vehicle: { plate: item.plate ?? null, brand: item.brand ?? null, model: item.model ?? null, color: item.color ?? null },
+      vehicle: {
+        plate: item.plate ?? null,
+        brand: item.brand ?? null,
+        model: item.model ?? null,
+        color: item.color ?? null,
+      },
+      notification: item.notification
+        ? {
+            id: item.notification.id,
+            status: item.notification.status,
+            issuedAt: item.notification.issuedAt?.toISOString() ?? null,
+            channel: item.notification.channel ?? null,
+            note: item.notification.note ?? null,
+          }
+        : null,
     })),
     total: result.total,
   };

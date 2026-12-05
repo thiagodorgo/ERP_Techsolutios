@@ -13,6 +13,7 @@ import {
   type TrailPage,
   type TrailQuery,
 } from "./impound.notification-queue.js";
+import type { NotificationDispatchRepository } from "./impound.notification-dispatch.repository.js";
 import type { ImpoundRepository } from "./impound.repository.js";
 import type { CanonicalValue } from "./impound.types.js";
 import {
@@ -87,7 +88,12 @@ export class InMemoryNotificationRepository implements NotificationRepository {
   private readonly profiles = new Map<string, StoredProfile>();
   private readonly regimeByProcess = new Map<string, StoredProfile>();
 
-  constructor(private readonly impound: Pick<ImpoundRepository, "appendEvent" | "findProcessById" | "listProcesses">) {}
+  // B-LEG-M08-05 (E1.5) — o repositório de envios em memória, para a emissão criar o envio nº 1 ANTES de marcar
+  // ISSUED: se o envio falhar, a notificação continua DUE (espelho da transação única do Prisma).
+  constructor(
+    private readonly impound: Pick<ImpoundRepository, "appendEvent" | "findProcessById" | "listProcesses">,
+    private readonly dispatches?: Pick<NotificationDispatchRepository, "create">,
+  ) {}
 
   async listNotifications(input: ListNotificationsInput): Promise<readonly ProcessNotification[]> {
     const process = await this.impound.findProcessById(input.tenantId, input.processId);
@@ -144,12 +150,26 @@ export class InMemoryNotificationRepository implements NotificationRepository {
     if (this.notifications[index].status !== "DUE") {
       throw new NotificationError(409, "NOTIFICATION_CONFLICT", "not_due", "Only a DUE notification can be issued.");
     }
+    if (input.firstDispatch) {
+      if (!this.dispatches) {
+        throw new NotificationError(503, "NOTIFICATION_UNAVAILABLE", "dispatch_repository_unavailable", "Dispatch repository is unavailable.");
+      }
+      await this.dispatches.create({
+        ...input.firstDispatch,
+        tenantId: input.tenantId,
+        processId: input.processId,
+        notificationId: input.notificationId,
+        channel: input.channel,
+        sentAt: input.issuedAt,
+      });
+    }
     const updated: ProcessNotification = {
       ...this.notifications[index],
       status: "ISSUED",
       issuedAt: input.issuedAt,
       channel: input.channel,
       recipientRef: input.recipientRef,
+      issueNote: input.issueNote,
       updatedBy: input.actorId,
       updatedAt: new Date(),
     };

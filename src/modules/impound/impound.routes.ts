@@ -7,23 +7,45 @@ import { requirePermission } from "../core-saas/middleware/rbac.middleware.js";
 import { tenantContextMiddleware } from "../core-saas/middleware/tenant-context.middleware.js";
 import { handleAsyncRoute } from "../core-saas/routes/http.js";
 import { sendVerifiedFile } from "../evidence/serve-verified-file.js";
-import { ImpoundController, type ImpoundServiceResolver } from "./impound.controller.js";
+import {
+  ImpoundController,
+  type ImpoundServiceResolver,
+} from "./impound.controller.js";
 import { createDefaultImpoundService } from "./impound.service.js";
-import { NotificationController, type NotificationServiceResolver } from "./impound.notifications.controller.js";
+import {
+  NotificationController,
+  type NotificationServiceResolver,
+} from "./impound.notifications.controller.js";
 import { createDefaultNotificationService } from "./impound.notifications.service.js";
-import { ImpoundChecklistLinkController, type ImpoundChecklistLinkServiceResolver } from "./impound.checklist-link.controller.js";
+import {
+  ImpoundChecklistLinkController,
+  type ImpoundChecklistLinkServiceResolver,
+} from "./impound.checklist-link.controller.js";
 import { createDefaultImpoundChecklistLinkService } from "./impound.checklist-link.service.js";
-import { ImpoundCustodyHistoryController, type ImpoundCustodyHistoryServiceResolver } from "./impound.custody-history.controller.js";
+import {
+  ImpoundCustodyHistoryController,
+  type ImpoundCustodyHistoryServiceResolver,
+} from "./impound.custody-history.controller.js";
 import { createDefaultImpoundCustodyHistoryService } from "./impound.custody-history.service.js";
-import { ImpoundDocumentController, type ImpoundDocumentServiceResolver } from "./impound.document.controller.js";
+import {
+  ImpoundDocumentController,
+  type ImpoundDocumentServiceResolver,
+} from "./impound.document.controller.js";
 import { createDefaultImpoundDocumentService } from "./impound.document.service.js";
-import { ReceivedDocumentController, type ReceivedDocumentServiceResolver } from "./impound.received-document.controller.js";
+import {
+  ReceivedDocumentController,
+  type ReceivedDocumentServiceResolver,
+} from "./impound.received-document.controller.js";
 import { createDefaultReceivedDocumentService } from "./impound.received-document.service.js";
-import { PresentationController, type PresentationServiceResolver } from "./impound.presentation.controller.js";
+import {
+  PresentationController,
+  type PresentationServiceResolver,
+} from "./impound.presentation.controller.js";
 import { createDefaultPresentationService } from "./impound.presentation.service.js";
 
 type ControllerResult = {
   readonly status?: number;
+  readonly headers?: Readonly<Record<string, string>>;
   readonly body?: unknown;
   readonly data?: unknown;
   readonly file?: {
@@ -70,12 +92,24 @@ export function createImpoundRouter(
 ): Router {
   const router = Router();
   const controller = new ImpoundController(resolveService);
-  const notificationController = new NotificationController(resolveNotificationService);
-  const checklistLinkController = new ImpoundChecklistLinkController(resolveChecklistLinkService);
-  const custodyHistoryController = new ImpoundCustodyHistoryController(resolveCustodyHistoryService);
-  const documentController = new ImpoundDocumentController(resolveDocumentService);
-  const receivedDocumentController = new ReceivedDocumentController(resolveReceivedDocumentService);
-  const presentationController = new PresentationController(resolvePresentationService);
+  const notificationController = new NotificationController(
+    resolveNotificationService,
+  );
+  const checklistLinkController = new ImpoundChecklistLinkController(
+    resolveChecklistLinkService,
+  );
+  const custodyHistoryController = new ImpoundCustodyHistoryController(
+    resolveCustodyHistoryService,
+  );
+  const documentController = new ImpoundDocumentController(
+    resolveDocumentService,
+  );
+  const receivedDocumentController = new ReceivedDocumentController(
+    resolveReceivedDocumentService,
+  );
+  const presentationController = new PresentationController(
+    resolvePresentationService,
+  );
 
   router.use(tenantContextMiddleware);
   router.use(createPersistentRbacContextMiddleware());
@@ -167,7 +201,10 @@ export function createImpoundRouter(
     "/impound-processes/:processId/inspection/photos/history",
     requirePermission(IMPOUND_PERMISSIONS.read),
     handleAsyncRoute(async (request, response) => {
-      sendResult(response, await controller.listInspectionPhotosHistory(request));
+      sendResult(
+        response,
+        await controller.listInspectionPhotosHistory(request),
+      );
     }),
   );
   // Invalidação de foto (vfd-013): ato probatório de nível total — NUNCA apaga, só invalida (D-MIG-FOTO-INVALIDA-NAO-APAGA).
@@ -295,6 +332,50 @@ export function createImpoundRouter(
       sendResult(response, await notificationController.waive(request));
     }),
   );
+  router.get(
+    "/impound-processes/:processId/notifications/:notificationId/dispatches",
+    requirePermission(IMPOUND_PERMISSIONS.read),
+    handleAsyncRoute(async (request, response) => {
+      sendResult(
+        response,
+        await notificationController.listDispatches(request),
+      );
+    }),
+  );
+  router.post(
+    "/impound-processes/:processId/notifications/:notificationId/dispatches",
+    requirePermission(IMPOUND_PERMISSIONS.notify),
+    handleAsyncRoute(async (request, response) => {
+      sendResult(
+        response,
+        await notificationController.createDispatch(request),
+      );
+    }),
+  );
+  router.post(
+    "/impound-processes/:processId/notifications/:notificationId/dispatches/:dispatchId/return",
+    requirePermission(IMPOUND_PERMISSIONS.notify),
+    handleAsyncRoute(async (request, response) => {
+      sendResult(
+        response,
+        await notificationController.returnDispatch(request),
+      );
+    }),
+  );
+  router.post(
+    "/impound-processes/:processId/notifications/:notificationId/dispatches/:dispatchId/void",
+    requirePermission(IMPOUND_PERMISSIONS.notify),
+    handleAsyncRoute(async (request, response) => {
+      sendResult(response, await notificationController.voidDispatch(request));
+    }),
+  );
+  router.post(
+    "/impound-processes/:processId/notifications/:notificationId/letter",
+    requirePermission(IMPOUND_PERMISSIONS.notify),
+    handleAsyncRoute(async (request, response) => {
+      sendResult(response, await notificationController.letter(request));
+    }),
+  );
 
   // ── B-LEG-M01-08: filas de notificação da organização (só leitura, impound:read) ─────────────────────────────
   // "Veículos a Notificar" (marcos ainda não emitidos nem dispensados, com o prazo) e "Notificações" (a trilha inteira
@@ -336,7 +417,10 @@ export function createImpoundRouter(
     "/impound-processes/:processId/received-documents/:documentId/void",
     requirePermission(IMPOUND_PERMISSIONS.notify),
     handleAsyncRoute(async (request, response) => {
-      sendResult(response, await receivedDocumentController.voidDocument(request));
+      sendResult(
+        response,
+        await receivedDocumentController.voidDocument(request),
+      );
     }),
   );
 
@@ -356,7 +440,10 @@ export function createImpoundRouter(
     "/impound-processes/:processId/checklist-runs",
     requirePermission("impound:yard_checklist_create"),
     handleAsyncRoute(async (request, response) => {
-      sendResult(response, await checklistLinkController.createYardChecklistRun(request));
+      sendResult(
+        response,
+        await checklistLinkController.createYardChecklistRun(request),
+      );
     }),
   );
   router.get(
@@ -364,7 +451,10 @@ export function createImpoundRouter(
     requirePermission(IMPOUND_PERMISSIONS.read),
     requirePermission("checklist_runs:read"),
     handleAsyncRoute(async (request, response) => {
-      sendResult(response, await checklistLinkController.listChecklistRuns(request));
+      sendResult(
+        response,
+        await checklistLinkController.listChecklistRuns(request),
+      );
     }),
   );
 
@@ -375,7 +465,10 @@ export function createImpoundRouter(
     "/impound-processes/:processId/custody-history",
     requirePermission(IMPOUND_PERMISSIONS.read),
     handleAsyncRoute(async (request, response) => {
-      sendResult(response, await custodyHistoryController.listCustodyHistory(request));
+      sendResult(
+        response,
+        await custodyHistoryController.listCustodyHistory(request),
+      );
     }),
   );
 
@@ -407,14 +500,20 @@ export function createImpoundRouter(
     "/impound-processes/:processId/documents/:documentId/versions",
     requirePermission(IMPOUND_PERMISSIONS.read),
     handleAsyncRoute(async (request, response) => {
-      sendResult(response, await documentController.listDocumentVersions(request));
+      sendResult(
+        response,
+        await documentController.listDocumentVersions(request),
+      );
     }),
   );
   router.post(
     "/impound-processes/:processId/documents/:documentId/versions",
     requirePermission("release:process"),
     handleAsyncRoute(async (request, response) => {
-      sendResult(response, await documentController.createDocumentVersion(request));
+      sendResult(
+        response,
+        await documentController.createDocumentVersion(request),
+      );
     }),
   );
   router.get(
@@ -436,10 +535,13 @@ export function createImpoundRouter(
 }
 
 function sendResult(response: Response, result: ControllerResult): void {
+  if (result.headers) response.set(result.headers);
   if (result.file) {
     response.status(result.status ?? 200);
     void sendVerifiedFile(response, result.file);
     return;
   }
-  response.status(result.status ?? 200).json(result.body ?? { data: result.data });
+  response
+    .status(result.status ?? 200)
+    .json(result.body ?? { data: result.data });
 }
