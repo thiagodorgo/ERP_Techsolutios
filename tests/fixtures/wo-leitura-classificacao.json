@@ -210,6 +210,9 @@
   "GET /api/v1/financial-titles/:financialTitleId": {
     "classe": "NAO-ALCANCADA"
   },
+  "GET /api/v1/financial-titles/next-document": {
+    "classe": "NAO-ALCANCADA"
+  },
   "GET /api/v1/fines": {
     "classe": "SEM-DADO-DE-OS"
   },

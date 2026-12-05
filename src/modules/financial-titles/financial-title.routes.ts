@@ -46,6 +46,35 @@ export function createFinancialTitleRouter(
     }),
   );
 
+  // B-LEG-M04-02b (§3.4) — lançamento em N parcelas (um lançamento, uma chave contra duplicidade).
+  // Permissão de CRIAR do lado declarado no corpo (a regra por lado roda no serviço).
+  router.post(
+    "/financial-titles/installments",
+    requireAnyPermission(titleRoutePermissions("create")),
+    handleAsyncRoute(async (request, response) => {
+      sendResult(response, await controller.createInstallments(request));
+    }),
+  );
+
+  // B-LEG-M04-02b (§3.4) — prévia da grade: a ÚNICA fonte da divisão para a tela (não escreve nada).
+  router.post(
+    "/financial-titles/installments/preview",
+    requireAnyPermission(titleRoutePermissions("create")),
+    handleAsyncRoute(async (request, response) => {
+      sendResult(response, await controller.previewInstallments(request));
+    }),
+  );
+
+  // B-LEG-M04-02b (§3.4) — sugestão do próximo documento. Registrada ANTES de
+  // "/financial-titles/:financialTitleId", senão "next-document" cai no parâmetro de detalhe.
+  router.get(
+    "/financial-titles/next-document",
+    requireAnyPermission(titleRoutePermissions("create")),
+    handleAsyncRoute(async (request, response) => {
+      sendResult(response, await controller.nextDocument(request));
+    }),
+  );
+
   router.get(
     "/financial-titles/:financialTitleId",
     requireAnyPermission(titleRoutePermissions("read")),
