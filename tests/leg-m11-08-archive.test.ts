@@ -23,7 +23,7 @@ async function serverFixture(role: "manager" | "tenant_admin" = "manager") {
   repository.records = [
     historicalRecord({ id: "30000000-0000-4000-8000-000000000011", tenant_id: tenant.id, source_table: "usuarios", payload_schema_version: "usuarios@1", payload: { us_id: 1, us_nome: "Pessoa sintética" } }),
     historicalRecord({ id: "30000000-0000-4000-8000-000000000012", tenant_id: tenant.id, source_table: "perfil", payload_schema_version: "perfil@1", payload: { pe_id: 2, pe_descricao: "Perfil sintético", pe_nota: "S" } }),
-    historicalRecord({ id: "30000000-0000-4000-8000-000000000013", tenant_id: tenant.id, source_table: "token", payload_schema_version: "token@1", payload: { id: 3, nome: "Integração sintética", ativo: false, token: "LEGACY_SECRET_SENTINEL" } }),
+    historicalRecord({ id: "30000000-0000-4000-8000-000000000013", tenant_id: tenant.id, source_table: "token", payload_schema_version: "token@1", payload: { id: 3, nome: "Integração sintética", ativo: false } }),
     historicalRecord({ id: "30000000-0000-4000-8000-000000000014", tenant_id: tenant.id, source_table: "documentos_fiscais", payload_schema_version: "documentos_fiscais@1", payload: {} }),
     historicalRecord({ id: "30000000-0000-4000-8000-000000000015", tenant_id: otherTenant.id, source_table: "usuarios", payload_schema_version: "usuarios@1", payload: { us_id: 5, us_nome: "Outra pessoa sintética" } }),
     historicalRecord({ id: "30000000-0000-4000-8000-000000000016", tenant_id: thirdTenant.id, source_table: "usuarios", payload_schema_version: "usuarios@1", payload: { us_id: 6, us_nome: "Terceira pessoa sintética" } }),
@@ -91,6 +91,10 @@ test("T-09 DTO e erro não expõem credencial nem tenant alheio", async () => {
     assert.equal(raw.includes(fixture.otherTenant.id), false);
     assert.equal(raw.includes("bucket"), false);
     assert.equal(raw.includes("base64"), false);
+    (fixture.repository.records[2]!.payload as Record<string, unknown>).token = "LEGACY_SECRET_SENTINEL";
+    const unsafe = await fetch(`${fixture.base}/api/v1/legacy-archive/records?screen=yard&source_table=token`, { headers });
+    assert.equal(unsafe.status, 400, "payload inseguro é recusado");
+    assert.equal((await unsafe.text()).includes("LEGACY_SECRET_SENTINEL"), false);
     const denied = await fetch(`${fixture.base}/api/v1/legacy-archive/records/30000000-0000-4000-8000-000000000015?screen=people&source_table=usuarios`, { headers });
     assert.equal(denied.status, 403);
     assert.equal((await denied.text()).includes(fixture.otherTenant.id), false);
