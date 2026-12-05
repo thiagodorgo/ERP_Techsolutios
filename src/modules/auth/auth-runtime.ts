@@ -183,7 +183,7 @@ async function createAuthSessionService(): Promise<AuthSessionService> {
 }
 
 async function createAccountSecurityService(): Promise<AccountSecurityService> {
-  const [{ prisma }, { env, getAccountSecurityRootSecret }, { PrismaAccountSecurityRepository }, { AccountSecurityService }] = await Promise.all([
+  const [{ prisma }, { accountSecurityRootSecretIsStretched, getAccountSecurityRootSecret }, { PrismaAccountSecurityRepository }, { AccountSecurityService }] = await Promise.all([
     import("../../database/prisma.js"),
     import("../../config/env.js"),
     import("./repositories/account-security.repository.js"),
@@ -191,7 +191,7 @@ async function createAccountSecurityService(): Promise<AccountSecurityService> {
   ]);
 
   const rootSecret = getAccountSecurityRootSecret();
-  if (rootSecret !== env.JWT_SECRET) {
+  if (accountSecurityRootSecretIsStretched()) {
     const { createLogger } = await import("../../infra/logging/logger.js");
     createLogger().warn(
       "JWT_SECRET com menos de 32 caracteres fora de produção: raiz da segurança de conta esticada por SHA-256 (valor não registrado).",

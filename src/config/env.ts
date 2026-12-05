@@ -933,14 +933,19 @@ export const env = {
     parsedEnv.DATABASE_RUNTIME_ROLE_GUARD ?? (parsedEnv.NODE_ENV === "production" ? "enforce" : "skip"),
 };
 
+// B-LEG-M11-05F (E4-3/E4-5) — a derivação de conta exige raiz de 32+ caracteres. Fora de produção
+// (complemento exato do portão acima) a raiz curta é ESTICADA por SHA-256, para dev e CI seguirem
+// funcionando sem afrouxar o crypto. Em produção não há esticamento: o portão recusa a subida.
+// A decisão fica AQUI e o consumidor só pergunta o booleano: o valor do segredo do ERP não sai destes
+// pontos fechados (guarda (c) de users-acesso-seg-portao-estatico). O aviso é do consumidor, pelo logger:
+// este módulo é importado pelo próprio logger e não pode escrever (guarda G3 de sec-log-sanitiza).
+export function accountSecurityRootSecretIsStretched(): boolean {
+  return !(env.NODE_ENV === "production" || env.JWT_SECRET.length >= 32);
+}
+
 export function getAccountSecurityRootSecret(): string {
   const secret = env.JWT_SECRET;
-  // B-LEG-M11-05F (E4-3/E4-5) — a derivação de conta exige raiz de 32+ caracteres. Fora de produção
-  // (complemento exato do portão acima) a raiz curta é ESTICADA por SHA-256, para dev e CI seguirem
-  // funcionando sem afrouxar o crypto. Em produção não há esticamento: o portão recusa a subida.
-  // O aviso do esticamento é do CONSUMIDOR (`createAccountSecurityService`), pelo logger: este módulo é
-  // importado pelo próprio logger, então não pode escrever nem importá-lo (guarda G3 de sec-log-sanitiza).
-  if (env.NODE_ENV === "production" || secret.length >= 32) {
+  if (!accountSecurityRootSecretIsStretched()) {
     return secret;
   }
   return createHash("sha256").update(`dev-only-stretch:${secret}`).digest("hex");
