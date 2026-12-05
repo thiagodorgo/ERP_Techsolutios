@@ -167,6 +167,7 @@ describe("B-LEG-M11-05F Emenda 6 — contador, bloqueio, status e SAVEPOINT do 2
   let cleanupIdentityFixture: any;
   let closeServer: any;
   let createEphemeralRole: any;
+  let withRoleCatalogLock: any;
   let getBaseUrl: any;
   const tenantIds: string[] = [];
 
@@ -262,6 +263,7 @@ describe("B-LEG-M11-05F Emenda 6 — contador, bloqueio, status e SAVEPOINT do 2
     encryptTotpSecret = cryptoModule.encryptTotpSecret;
     AccountSecurityError = serviceModule.AccountSecurityError;
     createEphemeralRole = fixtureModule.createEphemeralRole;
+    withRoleCatalogLock = fixtureModule.withRoleCatalogLock;
     createOrgWithUser = fixtureModule.createOrgWithUser;
     cleanupIdentityFixture = fixtureModule.cleanupIdentityFixture;
     closeServer = fixtureModule.closeServer;
@@ -554,9 +556,14 @@ describe("B-LEG-M11-05F Emenda 6 — contador, bloqueio, status e SAVEPOINT do 2
       tenant_id: pair.org.tenantId,
       user_id: pair.org.userId,
     });
-    await admin.$executeRawUnsafe(
-      `REVOKE SELECT, UPDATE ON mfa_enrollments FROM "${role.roleName}"`,
-    );
+    // A ACL de mfa_enrollments (pg_class.relacl) é a mesma tupla que createEphemeralRole de outras
+    // suítes escreve: a retirada e a devolução do privilégio entram no lock de catálogo do arnês,
+    // cada uma na sua transação (a retirada precisa estar commitada para a conexão do papel vê-la).
+    await withRoleCatalogLock(admin, async (tx: Prisma.TransactionClient) => {
+      await tx.$executeRawUnsafe(
+        `REVOKE SELECT, UPDATE ON mfa_enrollments FROM "${role.roleName}"`,
+      );
+    });
     try {
       const response = await post("/api/v1/auth/refresh", { refreshToken: session.refreshToken });
       assert.equal(response.status, 401);
@@ -566,9 +573,11 @@ describe("B-LEG-M11-05F Emenda 6 — contador, bloqueio, status e SAVEPOINT do 2
       const row = await admin.authSession.findUniqueOrThrow({ where: { id: session.sessionId } });
       assert.ok(row.revoked_at instanceof Date, "a sessão fica revogada");
     } finally {
-      await admin.$executeRawUnsafe(
-        `GRANT SELECT, UPDATE ON mfa_enrollments TO "${role.roleName}"`,
-      );
+      await withRoleCatalogLock(admin, async (tx: Prisma.TransactionClient) => {
+        await tx.$executeRawUnsafe(
+          `GRANT SELECT, UPDATE ON mfa_enrollments TO "${role.roleName}"`,
+        );
+      });
     }
   });
 });

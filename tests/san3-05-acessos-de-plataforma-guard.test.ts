@@ -139,6 +139,10 @@ const NOVAS: ReadonlyMap<string, string> = new Map([
     "B-LEG-M11-05F (E4-4): markSecondFactor grava a marca do 2º fator no `tx` do MESMO runWithTenantContext dos outros três sítios (createSession/refreshSession/revoke), e o repositório filtra session_id + tenant_id; a chave de ×3 está em SUMIDAS.",
   ],
   [
+    k("L1", "src/modules/auth/services/auth-session.service.ts", "AuthSessionService.refreshSession", "tx", "RAW-SQL($executeRaw) OPACO", "?", "PARAMETRO(tx de callback de runWithTenantContext)", "×3"),
+    "B-LEG-M11-05F (E7-escopo): os 3 $executeRaw de refreshSession (l.290/295/297) são SAVEPOINT refresh_second_factor / RELEASE SAVEPOINT / ROLLBACK TO SAVEPOINT — controle de sub-transação sem tabela, literais fixos sem parâmetro (OPACO por desenho do gerador, a classe de withSampleSavepoint e normalizePairIdentity já congeladas); o tx é o do callback de runWithTenantContext(payload.tenant_id, …) (l.143), composto em auth-runtime como withTenantRls(prisma, tenantId, work), cujo setter do GUC é a 1ª instrução da transação (src/database/rls.ts); não lê nem grava dado.",
+  ],
+  [
     k("L2", "src/modules/support/faq/faq-prisma.repository.ts", "new PrismaFaqRepository(this.prismaClient)", "INJETADO-TRANSITIVO:SUSPEITO-ACIMA(src/modules/support/faq/faq-prisma.repository.ts:new RlsPrismaFaqRepository(prisma) CRU)", "×1"),
     "B-LEG-M12-10: somente a criação de FAQ GLOBAL (tenant_id NULL) usa o client raiz; a política FORCE de faq_items admite explicitamente tenant_id IS NULL no WITH CHECK, e o serviço recusa is_global sem papel de plataforma antes de chegar ao repositório. Criações da organização continuam sob withTenantRls.",
   ],
