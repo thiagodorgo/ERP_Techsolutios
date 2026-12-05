@@ -32,7 +32,7 @@ if (!connectionString) {
   process.env.JWT_SECRET ??= "dev-only-change-me";
   process.env.JWT_EXPIRES_IN ??= "15m";
 
-  const [{ PrismaPg }, { PrismaClient }] = await Promise.all([import("@prisma/adapter-pg"), import("@prisma/client")]);
+  const [{ createPgAdapter }, { PrismaClient }] = await Promise.all([import("../src/database/pg-connection.js"), import("@prisma/client")]);
   const { RlsPrismaImpoundRepository } = await import("../src/modules/impound/impound-prisma.repository.js");
   const { ImpoundService } = await import("../src/modules/impound/impound.service.js");
   const { RlsPrismaChargeRepository } = await import("../src/modules/charging/charge-prisma.repository.js");
@@ -40,7 +40,7 @@ if (!connectionString) {
   type Tariff = import("../src/modules/tariffs/tariff.types.js").Tariff;
   type TariffResolver = import("../src/modules/tariffs/tariff-resolution.js").TariffResolver;
 
-  const admin = new PrismaClient({ adapter: new PrismaPg({ connectionString }) });
+  const admin = new PrismaClient({ adapter: createPgAdapter(connectionString) });
   const tenantsCriados: string[] = [];
   const MS_PER_DAY = 86_400_000;
 

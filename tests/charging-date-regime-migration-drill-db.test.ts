@@ -583,16 +583,18 @@ if (!connectionString) {
         "as nove colunas do retrato antigo continuam (nada destrutivo)",
       );
       assert.equal((await db.query(`SELECT 1 FROM pg_trigger WHERE tgname LIKE 'impound_processes_regime_%'`)).rowCount, 2, "os dois gatilhos continuam");
-      // O retrato já gravado sobrevive, e a abertura seguinte segue carimbando as colunas antigas.
+      // O retrato já gravado sobrevive — comparado sem o processo `novo` (criado antes do rollback) para a
+      // prova não depender da ordem física dos UUIDs; e a abertura seguinte segue carimbando as colunas antigas.
       const sobrevivente = (
         await db.query(
           `SELECT id, regime_scope, regime_owner_notif_days, regime_notice_edict_day, regime_auction_eligible_day,
                   regime_auction_edict_business_days, regime_daily_model, regime_daily_cap, regime_release_requirements,
                   regime_daily_service_catalog_id
-             FROM impound_processes ORDER BY id`,
+             FROM impound_processes WHERE id <> $1 ORDER BY id`,
+          [novo.id],
         )
       ).rows;
-      assert.deepEqual(sobrevivente.slice(0, retratoAntes.length), retratoAntes);
+      assert.deepEqual(sobrevivente, retratoAntes);
       const posRollback = (await db.query(abrirProcessoCru(comDiaria.tenantId, comDiaria.profileId))).rows[0]!;
       assert.equal(posRollback.regime_daily_model, "DATE_BASED", "o gatilho restaurado continua carimbando");
       assert.equal(posRollback.regime_daily_cap, "SIX_MONTHS");
