@@ -69,15 +69,17 @@ if (!connectionString) {
             VALUES (${seededTenant}::uuid, 'AUTHORITY', ${action}::text, 'AUTHORIZED', 'hmac-ip-drill', now())
           `;
         }
-        await assert.rejects(
-          () => tx.$executeRaw`
-            INSERT INTO portal_access_logs (tenant_id, portal, action, outcome, ip_hash, occurred_at)
-            VALUES (${seededTenant}::uuid, 'AUTHORITY', 'ACAO_NAO_EXISTE'::text, 'AUTHORIZED', 'hmac-ip-drill', now())
-          `,
-          /portal_access_logs_action_chk/,
-          "ação fora da allowlist é rejeitada pelo CHECK",
-        );
       });
+      // O INSERT rejeitado roda em OUTRA transação: dentro da mesma tx o 1º erro ABORTA tudo e o COMMIT
+      // vira ROLLBACK (25P02 — lição #659), apagando as 16 ações válidas (medido: inserted.length 0 !== 16).
+      await assert.rejects(
+        () => withTenantRls(client, seededTenant, (tx) => tx.$executeRaw`
+          INSERT INTO portal_access_logs (tenant_id, portal, action, outcome, ip_hash, occurred_at)
+          VALUES (${seededTenant}::uuid, 'AUTHORITY', 'ACAO_NAO_EXISTE'::text, 'AUTHORIZED', 'hmac-ip-drill', now())
+        `),
+        /portal_access_logs_action_chk/,
+        "ação fora da allowlist é rejeitada pelo CHECK",
+      );
       const inserted = await withTenantRls(client, seededTenant, (tx) =>
         tx.$queryRaw<Array<{ action: string }>>`
           SELECT action FROM portal_access_logs WHERE tenant_id = ${seededTenant}::uuid ORDER BY action
