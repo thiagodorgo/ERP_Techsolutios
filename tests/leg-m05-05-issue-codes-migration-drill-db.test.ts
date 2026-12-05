@@ -176,18 +176,27 @@ test("T-17e RLS FORCE política e índices permanecem pelo nome", async () => {
     `SELECT relrowsecurity, relforcerowsecurity FROM pg_class WHERE relname='legacy_import_issues'`,
   );
   assert.deepEqual(rows, [{ relrowsecurity: true, relforcerowsecurity: true }]);
-  const policies = await db.$queryRawUnsafe<Array<{ polname: string }>>(
-    `SELECT polname FROM pg_policy WHERE polrelid='legacy_import_issues'::regclass`,
+  const policies = await db.$queryRawUnsafe<Array<{ polname: string; predicate: string; check: string }>>(
+    `SELECT polname, pg_get_expr(polqual, polrelid) AS predicate, pg_get_expr(polwithcheck, polrelid) AS check
+     FROM pg_policy WHERE polrelid='legacy_import_issues'::regclass`,
   );
-  assert.deepEqual(policies.map((row) => row.polname), ["legacy_import_issues_tenant_isolation"]);
-  const indexes = await db.$queryRawUnsafe<Array<{ indexname: string }>>(
-    `SELECT indexname FROM pg_indexes WHERE tablename='legacy_import_issues' ORDER BY indexname`,
+  const tenantPredicate = "(tenant_id = (current_setting('app.current_tenant_id'::text, true))::uuid)";
+  assert.deepEqual(policies, [{ polname: "legacy_import_issues_tenant_isolation", predicate: tenantPredicate, check: tenantPredicate }]);
+  const indexes = await db.$queryRawUnsafe<Array<{ indexname: string; indexdef: string }>>(
+    `SELECT indexname, indexdef FROM pg_indexes WHERE tablename='legacy_import_issues' ORDER BY indexname`,
   );
-  assert.deepEqual(indexes.map((row) => row.indexname), [
-    "legacy_import_issues_origin_code_key", "legacy_import_issues_pkey",
-    "legacy_import_issues_tenant_batch_state_idx", "legacy_import_issues_tenant_code_created_idx",
-    "legacy_import_issues_tenant_id_id_key", "legacy_import_issues_tenant_severity_state_idx",
-  ]);
+  const expectedIndexes = [
+    ["legacy_import_issues_origin_code_key", "UNIQUE", "tenant_id, import_batch_id, source_table, source_key_ref, issue_code"],
+    ["legacy_import_issues_pkey", "UNIQUE", "id"],
+    ["legacy_import_issues_tenant_batch_state_idx", "", "tenant_id, import_batch_id, state"],
+    ["legacy_import_issues_tenant_code_created_idx", "", "tenant_id, issue_code, created_at"],
+    ["legacy_import_issues_tenant_id_id_key", "UNIQUE", "tenant_id, id"],
+    ["legacy_import_issues_tenant_severity_state_idx", "", "tenant_id, severity, state"],
+  ].map(([indexname, unique, columns]) => ({
+    indexname,
+    indexdef: `CREATE ${unique ? `${unique} ` : ""}INDEX ${indexname} ON public.legacy_import_issues USING btree (${columns})`,
+  }));
+  assert.deepEqual(indexes.map((row) => ({ ...row, indexdef: row.indexdef.replace(/\s+/g, " ").trim() })), expectedIndexes);
   const visible = await db.$transaction(async (tx) => {
     await tx.$executeRawUnsafe(`SET LOCAL ROLE "${roleName}"`);
     await tx.$queryRawUnsafe(`SELECT set_config('app.current_tenant_id', $1, true)`, tenantId);

@@ -15,9 +15,8 @@ import { LEGACY_M05_KEY_COLUMNS, LEGACY_M05_TABLES } from "../src/modules/legacy
 import { createEphemeralRole, type EphemeralRole } from "./helpers/auth-identity-fixture.js";
 
 const connectionString = process.env.DATABASE_URL;
-if (!connectionString) {
-  test("B-LEG-M05-05 -db exige DATABASE_URL", { skip: "Executado no backend-postgres do CI" });
-} else {
+assert.ok(connectionString, "B-LEG-M05-05 -db exige DATABASE_URL em Postgres próprio ou no CI");
+{
   let admin: PrismaClient;
   let role: EphemeralRole;
   let tenantA: string;

@@ -1,6 +1,6 @@
 // B-LEG-M05-05 F1 — acervo e espera. A projeção não escreve dinheiro vivo.
 import type { LegacyHistoricalRecordInput } from "../legacy-import.types.js";
-import type { LegacyImportIssueDraft, LegacyImportIssueCode } from "../legacy-import-issues.types.js";
+import { LEGACY_IMPORT_ISSUE_CODES, type LegacyImportIssueDraft, type LegacyImportIssueCode } from "../legacy-import-issues.types.js";
 import { legacyIssueKeyRef } from "../legacy-import-issues.service.js";
 import { transformLegacyRow, type LegacySourceRow } from "../legacy-row.transformer.js";
 import type { LegacyColumnInventoryRow } from "../legacy-column-plan.js";
@@ -129,5 +129,6 @@ function isTestName(value: unknown): boolean {
 }
 
 function draft(sourceTable: string, sourceKeyRef: string, issueCode: LegacyImportIssueCode, severity: LegacyImportIssueDraft["severity"], reason: string): LegacyImportIssueDraft {
+  if (!LEGACY_IMPORT_ISSUE_CODES.includes(issueCode)) throw new Error("legacy_import_issue_code_not_allowed");
   return { sourceTable, sourceKeyRef, issueCode, severity, reason };
 }
