@@ -16,6 +16,7 @@ const SCOPE_LABELS: Record<ProfileScope, string> = {
 const DAILY_MODEL_LABELS: Record<DailyModel, string> = {
   ROLLING_24H: "24 horas corridas",
   CALENDAR: "Dia-calendário",
+  DATE_BASED: "Por data",
 };
 
 const DAILY_CAP_LABELS: Record<DailyCap, string> = {
@@ -39,6 +40,8 @@ export function toJurisdictionProfileDto(profile: JurisdictionProfile) {
     dailyModelLabel: DAILY_MODEL_LABELS[profile.dailyModel],
     dailyCap: profile.dailyCap,
     dailyCapLabel: DAILY_CAP_LABELS[profile.dailyCap],
+    dailyDateMidnightRule: profile.dailyDateMidnightRule,
+    dailyDateOvernightRule: profile.dailyDateOvernightRule,
     releaseRequirements: profile.releaseRequirements.map((requirement) => ({
       code: requirement.code,
       label: requirement.label,

@@ -125,6 +125,12 @@ export type AccrualContext = {
   readonly branchId?: string;
   readonly vehicleCategory?: string;
   readonly suspensions: readonly AccrualSuspension[];
+  // B-LEG-M03-03a (R-6) — as quatro colunas do retrato do processo (congeladas na abertura pelo gatilho;
+  // processo anterior à migração ⇒ false/NULL, conta como hoje). F/C são a parte inteira lida pelo motor.
+  readonly dailyDateMidnightRule?: boolean;
+  readonly dailyDateOvernightRule?: boolean;
+  readonly dailyFreeAllowance?: number | null; // F — regime_daily_free_allowance
+  readonly dailyItemCap?: number | null; // C — regime_daily_quantity_cap
 };
 
 export type AccrueProcessResult = {
@@ -139,8 +145,12 @@ export type ChargeStatementCap = {
   readonly cap: DailyCap;
   readonly capCount: number | null; // teto em diárias (null = ilimitado)
   readonly nDue: number; // devidas pelo tempo decorrido
+  readonly nCharged: number; // depois da franquia da diária (R-6): max(0, nDue − F)
   readonly nAccrue: number; // efetivamente devidas (min(nDue,cap))
   readonly capReached: boolean;
+  // B-LEG-M03-03a (R-6) — termos congelados no retrato (parte inteira); null = sem termo.
+  readonly dailyFreeAllowance: number | null;
+  readonly dailyItemCap: number | null;
 };
 
 export type ChargeStatement = {

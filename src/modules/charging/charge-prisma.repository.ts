@@ -5,7 +5,7 @@ import { computeEventHash, genesisHash } from "../impound/impound.hashchain.js";
 import type { CanonicalValue, CustodyEventType } from "../impound/impound.types.js";
 import type { DailyCap, DailyModel, ProfileScope } from "../jurisdiction/jurisdiction.types.js";
 import { assertSettlementBeforeAuctionList } from "./charge.settlement-cutoff.js";
-import { computeDuePeriods, summarizeAccrual, type AccrualSuspension } from "./charge.accrual.js";
+import { buildAccrualParams, computeDuePeriods, summarizeAccrual, type AccrualSuspension } from "./charge.accrual.js";
 import { centsToMoney, moneyToCents, toMoneyString } from "./charge.validators.js";
 import {
   buildChargeEventPayload,
@@ -40,6 +40,14 @@ type LockedProcessRow = {
 
 function toAccrualSuspension(row: { started_at: Date; ended_at: Date | null }): AccrualSuspension {
   return { from: row.started_at, to: row.ended_at ?? undefined };
+}
+
+// B-LEG-M03-03a (R-6) — termos congelados do retrato: DECIMAL(20,6) pode chegar como Prisma.Decimal, string
+// ou number conforme o driver; a parte inteira é aplicada pelo motor (integerTerm). NULL ⇒ sem termo.
+function toTermNumber(value: unknown): number | null {
+  if (value === null || value === undefined) return null;
+  const asNumber = Number(String(value));
+  return Number.isFinite(asNumber) ? asNumber : null;
 }
 
 // Repositório de baixo nível sobre um executor de tx. As acumulações/lançamentos rodam FOR UPDATE do processo +
@@ -273,14 +281,7 @@ export class PrismaChargeRepository implements ChargeRepository {
     const lockedCtx = await this.loadAccrualContext(tenantId, processId);
     if (lockedCtx?.enteredAt) {
       const lockedAsOf = lockedCtx.frozenAt ? new Date(Math.min(occurredAt.getTime(), lockedCtx.frozenAt.getTime())) : occurredAt;
-      const lockedDueCount = summarizeAccrual({
-        t0: lockedCtx.enteredAt,
-        asOf: lockedAsOf,
-        timezone: lockedCtx.timezone,
-        model: lockedCtx.model,
-        cap: lockedCtx.cap,
-        suspensions: lockedCtx.suspensions,
-      }).nAccrue;
+      const lockedDueCount = summarizeAccrual(buildAccrualParams(lockedCtx, lockedAsOf)).nAccrue;
       if (periodSeq > lockedDueCount) {
         throw new ChargeError(409, "CHARGE_CONFLICT", "daily_not_due_under_lock", "The daily charge is not due under the process lock (auction period open).");
       }
@@ -303,14 +304,7 @@ export class PrismaChargeRepository implements ChargeRepository {
       throw new ChargeError(409, "CHARGE_CONFLICT", "daily_not_due_under_lock", "The daily charge is not due under the process lock (auction period open).");
     }
     const lockedAsOf = lockedCtx.frozenAt ? new Date(Math.min(occurredAt.getTime(), lockedCtx.frozenAt.getTime())) : occurredAt;
-    const periods = computeDuePeriods({
-      t0: lockedCtx.enteredAt,
-      asOf: lockedAsOf,
-      timezone: lockedCtx.timezone,
-      model: lockedCtx.model,
-      cap: lockedCtx.cap,
-      suspensions: lockedCtx.suspensions,
-    });
+    const periods = computeDuePeriods(buildAccrualParams(lockedCtx, lockedAsOf));
     const due = periods[duePeriodSeq - 1];
     const occurrenceUnderLock = periods.slice(0, duePeriodSeq).filter((period) => period.refDate === refDate).length;
     if (!due || due.refDate !== refDate || occurrenceUnderLock !== refDateOccurrence) {
@@ -333,12 +327,18 @@ export class PrismaChargeRepository implements ChargeRepository {
         daily_service_catalog_id: string | null;
         branch_id: string | null;
         vehicle_category: string | null;
+        regime_daily_date_midnight_rule: boolean;
+        regime_daily_date_overnight_rule: boolean;
+        regime_daily_free_allowance: unknown;
+        regime_daily_quantity_cap: unknown;
       }>
     >`
       SELECT ip.entered_at, ip.frozen_at, COALESCE(y.timezone, 'America/Sao_Paulo') AS timezone,
              ip.regime_scope AS scope, ip.regime_daily_model AS daily_model, ip.regime_daily_cap AS daily_cap,
              COALESCE(ip.regime_daily_service_catalog_id, jp.daily_service_catalog_id) AS daily_service_catalog_id,
-             y.branch_id, ip.vehicle_category
+             y.branch_id, ip.vehicle_category,
+             ip.regime_daily_date_midnight_rule, ip.regime_daily_date_overnight_rule,
+             ip.regime_daily_free_allowance, ip.regime_daily_quantity_cap
       FROM impound_processes ip
       JOIN jurisdiction_profiles jp ON jp.tenant_id = ip.tenant_id AND jp.id = ip.profile_id
       LEFT JOIN yards y ON y.tenant_id = ip.tenant_id AND y.id = ip.yard_id
@@ -362,6 +362,10 @@ export class PrismaChargeRepository implements ChargeRepository {
       model: row.daily_model as DailyModel,
       cap: row.daily_cap as DailyCap,
       dailyServiceCatalogId: row.daily_service_catalog_id ?? undefined,
+      dailyDateMidnightRule: row.regime_daily_date_midnight_rule === true,
+      dailyDateOvernightRule: row.regime_daily_date_overnight_rule === true,
+      dailyFreeAllowance: toTermNumber(row.regime_daily_free_allowance),
+      dailyItemCap: toTermNumber(row.regime_daily_quantity_cap),
       branchId: row.branch_id ?? undefined,
       vehicleCategory: row.vehicle_category ?? undefined,
       suspensions: suspensionRows.map(toAccrualSuspension),
