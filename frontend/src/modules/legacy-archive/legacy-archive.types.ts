@@ -18,13 +18,14 @@ export const LEGACY_SCREEN_SOURCES: Readonly<Record<LegacyArchiveScreen, readonl
     "itens_planilha", "itens_planilha_setor_antiga", "marcas_fipe", "mensagens", "modelos_fipe",
     "notificacao", "origem_veiculos_uf", "ramos", "situacoes", "status_notificacao", "status_veiculos",
     "teste", "tipo_veiculo_empresa", "tipo_veiculo_fipe", "token", "veiculos_renajud", "webhook",
+    "patios", "patio_split", "itens_planilha_setor_split",
   ],
-  people: ["perfil"],
+  people: ["perfil", "pessoas"],
   access_log: ["log", "log_navegacao"],
   media: ["fotos"],
 };
 
-export const LEGACY_FINANCIAL_SOURCES: readonly string[] = ["conta_corrente", "webhook", "itens_planilha", "itens_planilha_setor_antiga"];
+export const LEGACY_FINANCIAL_SOURCES: readonly string[] = ["conta_corrente", "webhook", "itens_planilha", "itens_planilha_setor_antiga", "patios", "patio_split", "itens_planilha_setor_split", "pessoas"];
 
 export type LegacyArchiveRecord = {
   readonly id: string;

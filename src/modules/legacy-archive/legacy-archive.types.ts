@@ -9,6 +9,54 @@ export type LegacyArchiveJsonValue =
   | { readonly [key: string]: LegacyArchiveJsonValue };
 
 export const LEGACY_ARCHIVE_PAYLOAD_SCHEMAS = {
+  // B-LEG-M05-05 — as quatro origens de remuneração ficam só no acervo.
+  // Credenciais e URL de câmera são conhecidas pelo inventário, mas nunca projetadas.
+  "patios": {
+    version: "patios@1",
+    payloadFields: [
+      "pa_id", "pa_descricao", "pa_empresa", "pa_setor", "pa_apagado", "pa_perc", "pa_cpfcnpj",
+      "pa_rgie", "pa_razao", "pa_fantasia", "pa_endereco", "pa_end_num", "pa_end_comp",
+      "pa_bairro", "pa_cidade", "pa_uf", "pa_cep", "pa_fone", "pa_email", "pa_resp_nome",
+      "pa_resp_cpf", "pa_conta_num", "pa_conta_num_dig", "pa_conta_agencia",
+      "pa_conta_agengia_dig", "pa_conta_cod_banco", "pa_conta_tipo", "pa_s2p_id",
+      "pa_delegacia", "pa_caixa", "pa_latitude", "pa_longitude", "pa_cod_cid", "pa_iss", "pa_icms",
+    ],
+    attachmentFields: [],
+    redactedFields: ["pa_url_cameras", "pa_s2p_token", "pa_s2p_secretkey", "pa_s2p_tokensandbox", "pa_s2p_secretkeysandbox"],
+    structureFields: [],
+    structureOnly: false,
+  },
+  "patio_split": {
+    version: "patio_split@1",
+    payloadFields: ["ps_id", "ps_empresa", "ps_patio", "ps_id_s2p", "ps_id_pessoa", "ps_tipo_pessoa", "ps_nome_pessoa", "ps_apagado", "ps_perc"],
+    attachmentFields: [],
+    redactedFields: [],
+    structureFields: [],
+    structureOnly: false,
+  },
+  "itens_planilha_setor_split": {
+    version: "itens_planilha_setor_split@1",
+    payloadFields: ["ips_id", "ips_id_ips", "ips_empresa", "ips_patio", "ips_id_s2p", "ips_tipo_pessoa", "ips_id_pessoa", "ips_apagado", "ips_perc"],
+    attachmentFields: [],
+    redactedFields: [],
+    structureFields: [],
+    structureOnly: false,
+  },
+  "pessoas": {
+    version: "pessoas@1",
+    payloadFields: [
+      "pe_id", "pe_empresa", "pe_razao", "pe_fantasia", "pe_endereco", "pe_end_num", "pe_end_comp",
+      "pe_bairro", "pe_cidade", "pe_uf", "pe_cep", "pe_rgie", "pe_cpfcnpj", "pe_fone", "pe_email",
+      "pe_cont", "pe_fonecont", "pe_celular", "pe_banco1", "pe_ag1", "pe_cc1", "pe_contbanco1",
+      "pe_banco2", "pe_ag2", "pe_cc2", "pe_contbanco2", "pe_cadastro", "pe_funcionario",
+      "pe_observ", "pe_cod_cid", "pe_ativo", "pe_apagado", "pe_cliente", "pe_fornecedor",
+      "pe_auto_socorro", "pe_patio", "pe_percentual", "pe_latitude", "pe_longitude", "pe_financeira",
+    ],
+    attachmentFields: [],
+    redactedFields: [],
+    structureFields: [],
+    structureOnly: false,
+  },
   "usuarios": {
     version: "usuarios@1",
     payloadFields: [
