@@ -1,7 +1,5 @@
 // B-LEG-M11-06b — tipos da tela Perfis de acesso (catálogo fixo, só leitura).
 
-import type { RoleDefinition } from "./users.types";
-
 export type ProfileKind = "principal" | "complement" | "standard" | "platform";
 
 export type EnrichedRole = {
@@ -13,7 +11,9 @@ export type EnrichedRole = {
 
 export type ProfilesTab = "todos" | "principais" | "complementos" | "gerais";
 
-export type ProfileFilter = "todos" | "em-uso" | "sem-ninguem" | "amplo" | "ajuste" | "pend";
+// Só os filtros que a tela cumpre com o dado que o servidor devolve. "Em uso", "sem ninguém", "com ajuste individual"
+// e "do sistema antigo sem par" dependem de leituras que ainda não existem (pendências do bloco).
+export type ProfileFilter = "todos" | "amplo";
 
 export type ProfilesView = "painel" | "matriz" | "comparar" | "antigo";
 
@@ -23,7 +23,7 @@ export type ProfilesData = {
   readonly forbidden?: boolean;
 };
 
-// Matriz: tela → ação → perfis que podem
+// Matriz: tela → perfis que têm ao menos uma das ações daquela tela.
 export type ScreenMatrix = {
   readonly screen: string;
   readonly label: string;
@@ -31,4 +31,10 @@ export type ScreenMatrix = {
   readonly roleMap: Record<string, readonly string[]>;
 };
 
-export type ProfilesState = "dados" | "carregando" | "vazio" | "erro" | "sem-permissao" | "desatualizado";
+// Uma área de negócio com as ações do perfil: as que têm nome em português aparecem; as outras viram contagem.
+export type PermissionArea = {
+  readonly area: string;
+  readonly labeled: readonly string[];
+  readonly unlabeledCount: number;
+  readonly total: number;
+};

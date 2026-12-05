@@ -1,11 +1,10 @@
-// B-LEG-M11-06b — hook que carrega GET /roles e enriquece com tipo e nome PT-BR do catálogo.
+// B-LEG-M11-06b — a tela Perfis de acesso lê GET /roles pelo MESMO hook da tela Usuários (`useRoleDefinitions`, do
+// bloco pai B-LEG-M11-06) e só enriquece cada perfil com o tipo e o nome em português do catálogo fixo.
 
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useMemo } from "react";
 
-import { useAuth } from "../../providers/AuthProvider";
-import { useTenantContext } from "../../providers/TenantProvider";
-import { listRoleDefinitions } from "./users.service";
 import type { EnrichedRole, ProfileKind, ProfilesData } from "./access-profiles.types";
+import { useRoleDefinitions } from "./useRoleDefinitions";
 
 // Mapeamento de chave → tipo, espelhando o catálogo do servidor (legacy-access.catalog.ts + catalog.ts).
 // Sem invenção: só o que está no código do servidor.
@@ -47,7 +46,8 @@ const ROLE_KIND: Record<string, ProfileKind> = {
   legacy_complement_management_reports: "complement",
 };
 
-// Rótulos PT-BR, mesma fonte única do adaptador de Usuários (§3 sem termo técnico na UI).
+// Rótulos PT-BR (§3 sem termo técnico na UI). Os dois perfis "Financeiro" levam o lugar no nome, como a maquete
+// aprovada (itens t1-15): o do pátio e o geral do ERP fazem coisas diferentes.
 const ROLE_LABEL: Record<string, string> = {
   super_admin: "Super Admin",
   platform_admin: "Admin Plataforma",
@@ -57,7 +57,7 @@ const ROLE_LABEL: Record<string, string> = {
   technician: "Operador Logístico",
   viewer: "Visualizador",
   operator: "Operador Logístico",
-  finance: "Financeiro",
+  finance: "Financeiro · geral",
   inventory: "Estoque",
   field_technician: "Técnico de Campo",
   auditor: "Auditor",
@@ -69,7 +69,7 @@ const ROLE_LABEL: Record<string, string> = {
   legacy_yard_supervisor: "Supervisor de pátio",
   legacy_unit_manager: "Gestor de unidade",
   legacy_unit_authority_manager: "Gestor de unidade — autoridade",
-  legacy_finance: "Financeiro",
+  legacy_finance: "Financeiro · pátio",
   legacy_complement_void_impound: "Anular lançamento",
   legacy_complement_revert_release: "Estornar liberação",
   legacy_complement_issue_fiscal_document: "Emitir nota do veículo",
@@ -82,59 +82,32 @@ const ROLE_LABEL: Record<string, string> = {
   legacy_complement_management_reports: "Relatórios gerenciais",
 };
 
-function enrichRole(role: string, permissions: readonly string[]): EnrichedRole {
+// Perfil que o catálogo ainda não conhece não mostra a chave técnica: aparece como "Perfil sem nome".
+export function enrichRole(role: string, permissions: readonly string[]): EnrichedRole {
   const normalized = role.trim().toLowerCase();
   return {
     role: normalized,
-    label: ROLE_LABEL[normalized] ?? role,
+    label: ROLE_LABEL[normalized] ?? "Perfil sem nome",
     kind: ROLE_KIND[normalized] ?? "standard",
     permissions,
   };
 }
 
-function enrichRoles(raw: readonly { role: string; permissions: readonly string[] }[]): EnrichedRole[] {
+export function enrichRoles(raw: readonly { role: string; permissions: readonly string[] }[]): EnrichedRole[] {
   return raw.map((r) => enrichRole(r.role, r.permissions));
 }
 
-export function useAccessProfiles() {
-  const { session } = useAuth();
-  const { activeContext } = useTenantContext();
-  const [data, setData] = useState<ProfilesData>({ roles: [], source: "api" });
-  const [loading, setLoading] = useState(false);
+export function useAccessProfiles(enabled: boolean) {
+  const { data: raw, loading, refresh, stale, lastUpdatedAt } = useRoleDefinitions(enabled);
 
-  const context = useMemo(
-    () => ({
-      token: session?.accessToken,
-      tenantId: activeContext?.tenantId,
-      branchId: activeContext?.branchId,
-      role: activeContext?.role,
-      permissions: activeContext?.permissions,
-    }),
-    [activeContext, session?.accessToken],
-  );
+  const data = useMemo<ProfilesData>(() => {
+    if (raw.source === "forbidden") return { roles: [], source: "forbidden", forbidden: true };
+    if (raw.source === "fallback") return { roles: [], source: "fallback" };
+    return { roles: enrichRoles(raw.roles), source: raw.source };
+  }, [raw]);
 
-  const refresh = useCallback(async () => {
-    if (!activeContext) return;
-    setLoading(true);
-    try {
-      const result = await listRoleDefinitions(context);
-      if (result.source === "forbidden") {
-        setData({ roles: [], source: "forbidden", forbidden: true });
-      } else if (result.source === "fallback") {
-        setData({ roles: [], source: "fallback" });
-      } else {
-        setData({ roles: enrichRoles(result.roles), source: result.source });
-      }
-    } catch {
-      setData({ roles: [], source: "fallback" });
-    } finally {
-      setLoading(false);
-    }
-  }, [activeContext, context]);
+  // Antes da primeira resposta o hook ainda está em { source: "api", roles: [] } sem hora: é carregamento, não vazio.
+  const settled = lastUpdatedAt !== null || raw.source !== "api";
 
-  useEffect(() => {
-    void refresh();
-  }, [refresh]);
-
-  return { data, loading, refresh };
+  return { data, loading: loading || (enabled && !settled), refresh, stale, lastUpdatedAt };
 }
