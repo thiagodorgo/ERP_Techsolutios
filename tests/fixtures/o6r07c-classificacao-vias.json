@@ -603,6 +603,10 @@
   "classe": "LEITURA",
   "n": 1
  },
+ "ROTA GET /api/v1/impound-processes/:processId/external-owner-lookups": {
+  "classe": "LEITURA",
+  "n": 1
+ },
  "ROTA GET /api/v1/impound-processes/:processId/inspection": {
   "classe": "LEITURA",
   "n": 1
@@ -644,6 +648,10 @@
   "n": 1
  },
  "ROTA GET /api/v1/impound-processes/:processId/verify": {
+  "classe": "LEITURA",
+  "n": 1
+ },
+ "ROTA GET /api/v1/impound-processes/branch-options": {
   "classe": "LEITURA",
   "n": 1
  },

@@ -132,6 +132,15 @@ export function createImpoundRouter(
       sendResult(response, await presentationController.void(request));
     }),
   );
+  // B-LEG-M12-12b — setores e UOPs do recorte, para o modal de entrada manual e o filtro da lista. Só id, nome
+  // e tipo, sob a mesma leitura dos processos (impound:read); antes de "/impound-processes/:processId".
+  router.get(
+    "/impound-processes/branch-options",
+    requirePermission(IMPOUND_PERMISSIONS.read),
+    handleAsyncRoute(async (request, response) => {
+      sendResult(response, await controller.listBranchOptions(request));
+    }),
+  );
   router.post(
     "/impound-processes",
     requirePermission(IMPOUND_PERMISSIONS.create),

@@ -612,7 +612,7 @@ Norma permanente (não só de uma rodada). Substitui, onde aplicável, a aprova�
    | Nível | Claude Code | Codex | Papéis |
    |---|---|---|---|
    | **Topo** | **Qwen 4 Max** pelo braço externo, desde 2026-11-28 (`D-DONO-2811-TOPO-QWEN4`); **o Fable fica guardado** — era o que valia até 2026-11-27 | GPT-6 Astra | o plano inicial do bloco; em TODA reprovação de junta, a auditoria e o plano de resolução (§C7.4) |
-   | **Menor**, sempre DECLARADO no artefato | Opus | GPT-5.6 Sol (§C7.6-bis) | dev, crítico, inspetor, cadeiras da junta, fábrica e porteiro |
+   | **Menor**, sempre DECLARADO no artefato | Opus | **GPT-6 Sol** desde 2026-12-04 (`D-DONO-0412-CODEX-GPT6-SOL`, item 13); era GPT-5.6 Sol até então (§C7.6-bis) | dev, crítico, inspetor, cadeiras da junta, fábrica e porteiro |
 
    **O TOPO RODA NO QWEN 4 MAX DESDE 2026-11-28 (decisão do dono, `D-DONO-2811-TOPO-QWEN4`).** Nas palavras do
    dono: *"economizar fable, trocar  por qwen4"*. O papel de topo deste item sai do **Fable** e vai para o
@@ -792,7 +792,7 @@ Norma permanente (não só de uma rodada). Substitui, onde aplicável, a aprova�
    | Papel de contrato | Claude Code | Codex |
    |---|---|---|
    | Modelo de topo (§C7.6) | **Fable** | **GPT-6 Astra** — *equivalência declarada pelo dono* |
-   | Nível menor (§C7.6) e degrau único de fallback do topo | **Opus** | **GPT-5.6 Sol** — *derivado da ordem do roster, não declarado nominalmente* |
+   | Nível menor (§C7.6) e degrau único de fallback do topo | **Opus** | **GPT-6 Sol** desde 2026-12-04 — *declarado pelo dono* (`D-DONO-0412-CODEX-GPT6-SOL`, item 13); até então **GPT-5.6 Sol** — *derivado da ordem do roster, não declarado nominalmente* |
    | Abaixo disso | **PARA** | **PARA** |
 
    A linha do Astra é **fato dito pelo dono**; a do Sol é **derivada** de ele ser o degrau imediatamente
@@ -1090,6 +1090,50 @@ Norma permanente (não só de uma rodada). Substitui, onde aplicável, a aprova�
    - **(7) O porteiro sai.** No lugar dele, um **checklist do orquestrador, por comando, logo depois do merge**: a **árvore do merge igual à do objeto testado**, o **CI da `main`**, a **limpeza** (§C5) e o **registro**. **O corpo do agente `porteiro-pos-merge` fica onde está** (`.claude/agents/` e o espelho `.agents/agents/`): ele só **deixa de ser chamado**. A etapa 8 da §C2 passa a ser este checklist.
    - **(8) O que continua inteiro:** quem acha não conserta (§C7.4-bis); o verificador de outro modelo (item 11); **P1 a P8**; as paradas imediatas irredutíveis (§C7.5); e a **trava automática do nível** (item 10(2)).
    - **Risco assumido, declarado:** sem o porteiro, **quem entrega o merge confere o próprio merge**, por checklist e por comando; e sem as conferências antes da junta, **o primeiro olhar independente sobre o objeto é a cadeira**. A mitigação que sobra é o **CI inteiro**, o **checklist do terreno**, o **verificador de outro modelo** e o **checklist pós-merge**.
+
+13. **ORQUESTRAÇÃO DE 03 A 05/12: NORMAL NA 1ª PASSADA, TOPO SÓ NA VOLTA, JUNTA DE 2 JULGADORES, TRIAGEM RÍGIDA (decisões do dono, 2026-12-03 a 2026-12-05).** Nas palavras do dono (literais, com os erros de digitação e de ditado por voz):
+   *"Vamos aumentar o nível de todos os codecs tanto as contas quanto o plus, para 6.0 Sol."* (04/12 ~22:29, `D-DONO-0412-CODEX-GPT6-SOL`);
+   *"Em vez do fable, vamos usar o Opus 5.5 Ultracode. E em vez do Astra 6.2 no codex, vamos usar o 6.0 sol. nao eh mais topo"* (~22:45, `D-DONO-0412-JUNTA-DOIS-JULGADORES-OPUS-SOL`, que fecha a série aberta às 22:36 com *"a junta agora vai ser substituída por um único modelo de topo"* e ajustada às 22:40 com *"Vamos fazer com 2. E pode ser da mesma casa que fez codificou o programa"*);
+   *"A primeira vez entra tudo com o modelo normal. Se voltar, aí já volta com o modelo de topo na mesma arquitetura que a gente tinha feito."* (~22:53, `D-DONO-0412-NORMAL-PRIMEIRO-TOPO-NA-VOLTA`, sobre a `D-DONO-0412-DEV-NO-TOPO` das 22:50);
+   *"o Alibaba tem os modelos de topo e os modelos normais. Não é um DeepSeek só não, tem os modelos de DeepSeek. E o Queen também."* (~23:00, `D-DONO-0412-ALI-TOPO-NORMAL`);
+   *"Pode colocar o Alibaba para fazer o estudo da falha. Só tem o Opus e o GPT-Sol. O Alibaba também entra com os modelos correspondentes."* (~23:58, `D-DONO-0412-ALI-NO-ESTUDO-DA-FALHA`);
+   e *"E se faltar limite de uma casa, só pode ser repetida. Com memórias diferentes. Com contextos diferentes para cada agente."* (05/12 ~00:00, `D-DONO-0512-MESMA-CASA-SEM-LIMITE`).
+   O registro completo, com as versões superadas e as leituras declaradas, está em `agent-orchestration/controle/decisoes.md` (registro de 05/12, `B-REG-0412`). As horas são de São Paulo.
+
+   **PREVALÊNCIA DESTE ITEM.** Onde este item divergir dos trechos abaixo, **vale este item**. **Nenhum texto antigo foi apagado** (§A2): todos continuam escritos e voltam a valer inteiros, sem outra mudança, se o dono desfizer estas decisões.
+   - **§C7.6, a tabela** — linha **Topo** ("o plano inicial do bloco; em TODA reprovação de junta, a auditoria e o plano de resolução"): o **plano inicial passa ao nível NORMAL**; o topo entra **só na VOLTA**, no **plano e no dev do conserto**; a auditoria da reprovação vira o **estudo da falha por 2 normais** ((c) abaixo). Linha **Menor**: no Codex, **GPT-6 Sol** no lugar de "GPT-5.6 Sol". Alcança também o cabeçalho do item 6 e o parágrafo "O `planejador-mestre` roda em **Fable por padrão**", no que mandam o plano inicial ao topo.
+   - **§C7.6, a coluna Claude Code da linha Topo** (o Qwen 4 Max pela `D-DONO-2811-TOPO-QWEN4`) e o parágrafo de prevalência que a acompanha: **o topo de cada casa é o da tabela (a)** — Fable no Claude, GPT-6 Astra no Codex, Qwen 4 Max e DeepSeek V4 Pro 0813 no Alibaba. **Leitura do orquestrador, declarada (§A6):** vem do mapa de 04/12 respondido no seletor ("Fable no Claude, GPT-6 Astra no Codex") e do "Confirmo" da `D-DONO-0412-ALI-TOPO-NORMAL`, e é coerente com a `D-DONO-2811-QWEN-MESMO-NIVEL` (o Qwen é casa inteira, com o seu próprio topo).
+   - **§C7.6, a `D-DONO-2811-TOPO-SO-ALTA-GRAVIDADE-E-ESFORCO`:** continua — **leitura do orquestrador, declarada (§A6):** pela triagem rígida ((e) abaixo), VOLTA só existe com achado GRAVE, então o topo na VOLTA continua sendo topo só em problema grave. A escada de subida por esforço (`D-DONO-2811-ESCADA-MODELOS-ESFORCO`) não muda.
+   - **§C7.6-bis, o mapa do espelho Codex** (a linha "Nível menor … **GPT-5.6 Sol** — *derivado da ordem do roster*"): passa a ser **GPT-6 Sol**, agora **declarado pelo dono**. A escada continua: esgotado o topo, cai para o normal da mesma casa, **declarado**; esgotado o normal, **PARA**. `Terra`, `Luna` e `GPT-5.5` seguem fora.
+   - **§C7.4, "EM TODA reprovação de junta, o modelo de TOPO audita e replaneja"**, e o **item 10(5)** (a auditoria do topo): o estudo de toda VOLTA é dos **2 normais**; o topo faz o **plano e o dev do conserto**.
+   - **Item 10(1)** ("inspetor + 3 cadeiras, unanimidade"), **item 12(2)** (a junta tem sempre 3 cadeiras) e a regra das cadeiras no Claude (`D-DONO-2211-J2S-CADEIRAS-CLAUDE`): a junta completa passa a ter **2 julgadores** ((b) abaixo). O resto do item 12 continua: uma votação, um conserto só dos achados de quem votou VOLTA, verificador de outro modelo, e os checklists do orquestrador no lugar do inspetor e do porteiro.
+   - **Item 10(3) passo 3 e item 12(3)** (a triagem): vale a **triagem rígida** ((e) abaixo).
+   - **§4 item 7, "A escolha"**, e o "o dono define tela a tela" dos lotes: para os **lotes de tela**, quem aprova é o **Claude**, com "fez, mostra" ((g) abaixo).
+
+   - **(a) Os modelos.**
+
+     | Casa | Normal | Topo |
+     |---|---|---|
+     | Claude | Opus 5.5 | Fable |
+     | Codex | GPT-6 Sol | GPT-6 Astra |
+     | Alibaba | Qwen 3.8 Max · DeepSeek V4 Pro | Qwen 4 Max · DeepSeek V4 Pro 0813 |
+
+   - **(b) Junta completa = 2 julgadores NORMAIS**, com identidades novas: **Claude Opus 5.5 em ultracode** e **Codex GPT-6 Sol**. A mesma casa do dev é permitida. Cada um recebe a **lista COMPLETA de itens** (inclusive as regras do desenho, uma a uma) e julga **sem ver o voto do outro**. O PR **volta** se UM dos dois achar GRAVE dentro do bloco, com o comando que o reproduz; **aprova só se os dois aprovarem**. **Leitura do orquestrador, declarada (§A6):** o lado Claude roda como um fluxo de vários agentes Opus, com achadores por dimensão e verificação adversarial de cada achado antes do voto. A **trava automática** que decide quem vai à junta (item 10(2)) não muda; as revisões reforçada e simples seguem com um revisor. As juntas em voo em 04/12 22:36 (#741 e #742) terminaram no formato antigo.
+   - **(c) A 1ª passada e a VOLTA.** Todo bloco novo passa a **1ª vez inteira no normal**: plano, crítica, dev, integração, verificação e julgamento. **Se o PR VOLTAR:**
+
+     | Etapa na VOLTA | Nível | Claude | Codex | Alibaba |
+     |---|---|---|---|---|
+     | Estudo da falha (2 agentes, independentes, de casas diferentes) | normal | Opus 5.5 em ultracode | GPT-6 Sol | Qwen 3.8 Max ou DeepSeek V4 Pro |
+     | Plano do conserto | TOPO | Fable | GPT-6 Astra | Qwen 4 Max ou DeepSeek V4 Pro 0813 |
+     | Dev do conserto | TOPO | Fable | GPT-6 Astra | Qwen 4 Max ou DeepSeek V4 Pro 0813 |
+     | Conferência / julgamento (outra casa) | normal | Opus 5.5 | GPT-6 Sol | Qwen 3.8 Max ou DeepSeek V4 Pro |
+
+     Sem cota de topo em nenhuma casa, o plano e o dev do conserto caem para o normal, **declarado no diário**. A cada nova VOLTA do mesmo PR, o topo continua no plano e no dev do conserto. **Sem segunda casa com limite** (`D-DONO-0512-MESMA-CASA-SEM-LIMITE`), os 2 do estudo, e o verificador, podem ser da mesma casa: cada um com identidade, mandato, diário e worktree próprios; nenhum lê a saída, o diário ou a conversa do outro antes de entregar a sua; o diário declara qual limite faltou. Quem estuda não conserta (§C7.4-bis).
+   - **(d) A escolha da casa:** as IAs externas primeiro (§C7.6, `D-IAS-EXTERNAS-PRIMEIRO`), conforme vaga e limite; **quem fez não verifica** (item 11).
+   - **(e) Triagem rígida** (`D-DONO-0412-TRIAGEM-RIGIDA`). **Só achado GRAVE volta o PR** — erra dinheiro, quebra permissão, vaza dado entre organizações ou perde dado —, sempre com o comando que o reproduz. **Médio e simples:** conserta na mesma leva, e o verificador confere pelo comando de cada achado, pelo teste que fica vermelho sem o conserto e pelo CI, sem nova rodada inteira. **Todo o resto** vira **pendência com bloco dono**, e o PR entra. Vereditos: `APROVA`, `APROVA-COM-PENDENCIAS` ou `VOLTA`; VOLTA sem achado grave o orquestrador converte em `APROVA-COM-PENDENCIAS`.
+   - **(f) Teste instável morre no mesmo dia** (`D-DONO-0312-TESTE-INSTAVEL-MORRE`). Teste que falha sem diff é registrado com a prova e entra no bloco de arnês aberto **no mesmo dia**; rerun destrava o PR mas **não fecha** o assunto. Conserto proibido: `sleep`, timeout maior, retry, skip ou asserção removida. **Exceção nominal, só no HC1b (PR #747):** a `D-DONO-0512-HC1B-TEMPO-LIMITE-POR-EMENDA` sobe, por emenda, os tempos-limite da parede do arnês em 3 pontos (teardown, montagem e o `timeout` do teste); o teto de 300 ms do veredito não muda, e a exceção não se estende a outro teste.
+   - **(g) Lotes de tela aprovados pelo Claude, com "fez, mostra"** (`D-DONO-0312-CLAUDE-APROVA-LOTES-DE-TELA`). O Claude aprova cada lote de tela num artefato, com a decisão e o porquê item a item, e manda o link ao dono sem perguntar; o dono revisa na fase de correção. O shell das telas é o de produção (PR #663). Design continua **só no Claude** (`D-DESIGN-SO-CLAUDE`); decisão de negócio nova, dinheiro, permissão e serviço externo pago continuam com o dono e a junta.
+   - **O que continua inteiro:** as paradas irredutíveis (§C7.5); quem acha não conserta (§C7.4-bis); **P1 a P8**; "um faz, o outro verifica" (item 11); a trava automática do nível (item 10(2)); e o **KPI congelado** (item 8(5)).
 
 ## 8. GitHub Flow & governança de commits
 

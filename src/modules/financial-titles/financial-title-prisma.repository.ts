@@ -376,6 +376,8 @@ function buildWhere(input: ListFinancialTitleInput): Prisma.FinancialTitleWhereI
   const now = new Date();
   const and: Prisma.FinancialTitleWhereInput[] = [];
   if (input.direction !== undefined) and.push({ direction: input.direction });
+  // B-LEG-M04-02a (§3.1) — recorte por lados permitidos, aplicado no WHERE (itens E total).
+  if (input.directions !== undefined) and.push({ direction: { in: [...input.directions] } });
   if (input.status !== undefined) and.push({ status: input.status });
   if (input.partyType !== undefined) and.push({ party_type: input.partyType });
   if (input.costCenterId !== undefined) and.push({ cost_center_id: input.costCenterId });

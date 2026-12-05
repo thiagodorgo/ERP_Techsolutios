@@ -26,8 +26,8 @@ export type LegacyArchiveListInput = LegacyArchiveFilters & {
 
 export type LegacyArchiveCursor = { readonly businessDate: string | null; readonly id: string };
 
-const SCREEN_SOURCES: Readonly<Record<LegacyArchiveScreen, readonly LegacyArchiveSourceTable[]>> = {
-  people: ["perfil"],
+export const SCREEN_SOURCES: Readonly<Record<LegacyArchiveScreen, readonly LegacyArchiveSourceTable[]>> = {
+  people: ["perfil", "usuarios"],
   access_log: ["log", "log_navegacao"],
   media: ["fotos"],
   yard: [

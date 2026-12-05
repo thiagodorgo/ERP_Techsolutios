@@ -417,7 +417,7 @@ async function seed(h: Harness, tag: string) {
       tenantId: tenant.id,
       userId: user.id,
       roles: ["finance" as const],
-      permissions: ["cheques:read" as const, "cheques:create" as const, "cheques:update" as const, "financial_entries:create" as const],
+      permissions: ["cheques:read" as const, "cheques:create" as const, "cheques:update" as const, "financial_entries:create" as const, "financial_titles:update" as const],
     },
   };
 }

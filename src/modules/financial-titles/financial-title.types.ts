@@ -34,6 +34,9 @@ export type FinancialTitleActorContext = {
   readonly userId: string;
   readonly roles: readonly Role[];
   readonly permissions: readonly Permission[];
+  // B-LEG-M04-02a (§3.1) — negações individuais VIGENTES do ator. Ausente = lista vazia (modo memória).
+  // Só a regra por lado lê este campo; a lista efetiva de `permissions` já vem sem as chaves negadas.
+  readonly deniedPermissions?: readonly Permission[];
 };
 
 export type FinancialTitle = {
@@ -194,6 +197,9 @@ export type ListFinancialTitleInput = {
   readonly tenantId: string;
   readonly includeDeleted: boolean;
   readonly direction?: string;
+  // B-LEG-M04-02a (§3.1) — recorte por lados permitidos: quem só tem um lado vê só aquele lado,
+  // nos itens E no total. Ausente = os dois lados (quem tem a chave geral).
+  readonly directions?: readonly string[];
   readonly status?: string;
   readonly partyType?: string;
   readonly costCenterId?: string;
