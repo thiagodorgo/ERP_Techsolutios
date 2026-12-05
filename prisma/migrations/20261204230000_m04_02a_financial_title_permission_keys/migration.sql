@@ -20,7 +20,7 @@ ON CONFLICT (key) DO NOTHING;
 -- Quem recebe o quê (§3.1): administradores herdam o catálogo inteiro; o perfil Financeiro (novo e do
 -- velho) recebe a chave GERAL de excluir; o complemento "Contas a pagar/receber — lançar títulos" NÃO
 -- exclui. Nenhum perfil pronto carrega um lado sozinho — essa composição é do módulo de usuários (M11-07).
-WITH grants(role_key, permission_key) AS (
+WITH legacy_grants(role_key, permission_key) AS (
   VALUES
     ('super_admin','financial_titles:delete'),
     ('platform_admin','financial_titles:delete'),
@@ -53,7 +53,7 @@ WITH grants(role_key, permission_key) AS (
     ('tenant_admin','financial_payables:delete')
 )
 INSERT INTO role_permissions (role_id, permission_id)
-SELECT r.id, p.id FROM grants g JOIN roles r ON r.key=g.role_key AND r.tenant_id IS NULL JOIN permissions p ON p.key=g.permission_key
+SELECT r.id, p.id FROM legacy_grants g JOIN roles r ON r.key=g.role_key AND r.tenant_id IS NULL JOIN permissions p ON p.key=g.permission_key
 ON CONFLICT (role_id, permission_id) DO NOTHING;
 
 COMMIT;
