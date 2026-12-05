@@ -20,10 +20,28 @@ const uuidPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}
 export function assertNonEmptyString(value: unknown, field: string, maxLength = 160): string {
   const normalized = typeof value === "string" ? value.trim() : "";
   if (!normalized) {
-    throw new ImpoundError(400, "IMPOUND_INVALID", "required_field", `${field} is required.`);
+    throw new ImpoundError(400, "IMPOUND_INVALID", "required_field", `${field} is required.`, field);
   }
   if (normalized.length > maxLength) {
     throw new ImpoundError(400, "IMPOUND_INVALID", "field_too_long", `${field} must be at most ${maxLength} characters.`);
+  }
+  return normalized;
+}
+
+export function parseOptionalClock(value: unknown, field: string): string | undefined {
+  const normalized = optionalString(value, 5);
+  if (normalized === undefined) return undefined;
+  if (!/^(?:[01]\d|2[0-3]):[0-5]\d$/.test(normalized)) {
+    throw new ImpoundError(400, "IMPOUND_INVALID", "invalid_time", `${field} must use HH:mm.`, field);
+  }
+  return normalized;
+}
+
+export function parseOptionalDistance(value: unknown, field: string): string | undefined {
+  if (value === undefined || value === null || value === "") return undefined;
+  const normalized = String(value).trim().replace(",", ".");
+  if (!/^(?:0|[1-9]\d{0,8})(?:\.\d{1,3})?$/.test(normalized)) {
+    throw new ImpoundError(400, "IMPOUND_INVALID", "invalid_distance", `${field} must be a non-negative distance.`, field);
   }
   return normalized;
 }
@@ -47,7 +65,7 @@ export function nullableString(value: unknown, maxLength = 240): string | null |
 export function parseRequiredUuid(value: unknown, field: string): string {
   const normalized = assertNonEmptyString(value, field);
   if (!uuidPattern.test(normalized)) {
-    throw new ImpoundError(400, "IMPOUND_INVALID", "invalid_uuid", `${field} must be a valid UUID.`);
+    throw new ImpoundError(400, "IMPOUND_INVALID", "invalid_uuid", `${field} must be a valid UUID.`, field);
   }
   return normalized;
 }
@@ -56,7 +74,7 @@ export function parseOptionalUuid(value: unknown, field: string): string | undef
   const normalized = optionalString(value);
   if (normalized === undefined) return undefined;
   if (!uuidPattern.test(normalized)) {
-    throw new ImpoundError(400, "IMPOUND_INVALID", "invalid_uuid", `${field} must be a valid UUID.`);
+    throw new ImpoundError(400, "IMPOUND_INVALID", "invalid_uuid", `${field} must be a valid UUID.`, field);
   }
   return normalized;
 }
@@ -142,7 +160,7 @@ export function assertManualEntryMinimum(input: ManualEntryMinimumInput): void {
   for (const field of MANUAL_ENTRY_REQUIRED_FIELDS) {
     const value = input[field];
     if (typeof value !== "string" || !value.trim()) {
-      throw new ImpoundError(400, "IMPOUND_INVALID", "required_field", `${field} is required.`);
+      throw new ImpoundError(400, "IMPOUND_INVALID", "required_field", `${field} is required.`, field);
     }
   }
 }

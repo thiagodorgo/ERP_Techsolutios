@@ -4349,6 +4349,14 @@ model ImpoundProcess {
   vehicle_category       String?
   vehicle_type_id         String?   @db.Uuid
   removal_document_number String?
+  // B-LEG-M12-12b — dados da remoção manual aprovados na Tela 4.
+  seal_number              String?
+  engine_number            String?
+  removal_called_time      String?
+  removal_arrival_time     String?
+  removal_distance_km      Decimal?  @db.Decimal(12, 3)
+  removal_origin_city      String?
+  removal_destination_city String?
   driver_name             String?
   owner_name              String?
   owner_postal_code       String?

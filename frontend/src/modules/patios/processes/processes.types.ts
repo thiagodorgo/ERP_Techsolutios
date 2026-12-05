@@ -58,6 +58,12 @@ export type ProcessListItem = {
   readonly financialInstitutionName: string | null;
   readonly vehicleUnidentified: boolean;
   readonly yardId: string | null;
+  // B-LEG-M12-12b — setor/filial e UOP da entrada, com os nomes que o servidor resolve (lista e detalhe).
+  readonly branchId?: string | null;
+  readonly branchName?: string | null;
+  readonly uopId?: string | null;
+  readonly uopName?: string | null;
+  readonly sealNumber?: string | null;
   readonly profileId: string;
   readonly status: ImpoundStatus;
   readonly statusLabel: string;
@@ -87,12 +93,33 @@ export type ProcessDetail = ProcessListItem & {
   readonly serviceOrderId: string | null;
   readonly custodyHashHead: string | null;
   readonly updatedAt: string;
+  // B-LEG-M12-12b — dados da remoção manual (paridade com a aba Dados do Veículo do sistema velho).
+  readonly engineNumber?: string | null;
+  readonly driverName?: string | null;
+  readonly removalCalledTime?: string | null;
+  readonly removalArrivalTime?: string | null;
+  readonly removalDistanceKm?: string | null;
+  readonly removalOriginCity?: string | null;
+  readonly removalDestinationCity?: string | null;
   // B-LEG-M01-03 (aceite 017 / ENDERECO-E-CEP) — proprietário, endereço e motorista do contrato REST do detalhe.
   // Opcionais no tipo para não quebrar os fixtures existentes; o adaptador os preenche a partir do DTO do detalhe.
-  readonly driverName?: string | null;
   readonly ownerName?: string | null;
   readonly ownerAddress?: ProcessOwnerAddress | null;
 };
+
+// B-LEG-M12-12b — setores e UOPs do recorte do usuário (GET /impound-processes/branch-options), com os padrões que
+// o servidor herdaria na entrada. Só id, nome e tipo.
+export type ProcessBranchOption = { readonly id: string; readonly name: string };
+export type ProcessBranchOptions = {
+  readonly sectors: readonly ProcessBranchOption[];
+  readonly uops: readonly ProcessBranchOption[];
+  readonly defaultBranchId: string | null;
+  readonly defaultUopId: string | null;
+};
+
+// Aviso que a criação devolve junto do processo (ex.: sem tarifa vigente para a filial e a categoria).
+export type ProcessCreateWarning = { readonly code: string; readonly message: string };
+export type ProcessCreateResult = { readonly process: ProcessDetail | null; readonly warnings: readonly ProcessCreateWarning[] };
 
 // Evento da cadeia de custódia (I2) — hashes/seq/prev_hash são PROVA (exibíveis). payload = dado do evento.
 export type CustodyEventItem = {
@@ -211,6 +238,8 @@ export type ImpoundQueueFilter = "all" | "in_yard" | "released";
 export type ProcessesFilters = {
   readonly status: ProcessStatusFilter;
   readonly yardId: string;
+  // B-LEG-M12-12b — filtro por setor/filial da entrada.
+  readonly branchId?: string;
   readonly vehicleTypeId?: string;
   readonly financialInstitutionId?: string;
   readonly financed?: boolean;
@@ -258,6 +287,16 @@ export type ProcessCreatePayload = {
   readonly profileId: string;
   readonly originAuthority: string;
   readonly yardId?: string;
+  // B-LEG-M12-12b — setor/filial e UOP da entrada; lacre, motor e dados da remoção.
+  readonly branchId?: string;
+  readonly uopId?: string;
+  readonly sealNumber?: string;
+  readonly engineNumber?: string;
+  readonly removalCalledTime?: string;
+  readonly removalArrivalTime?: string;
+  readonly removalDistanceKm?: string;
+  readonly removalOriginCity?: string;
+  readonly removalDestinationCity?: string;
   readonly vehiclePlate?: string;
   readonly vehicleChassis?: string;
   readonly vehicleRenavam?: string;
@@ -304,7 +343,18 @@ export type ProcessCreateField =
   | "profileId"
   | "originAuthority"
   | "vehiclePlate"
-  | "unidentifiedReason";
+  | "unidentifiedReason"
+  // B-LEG-M12-12b — mínimo da entrada manual (RN-PP-016) e os campos da remoção.
+  | "vehicleBrand"
+  | "vehicleModel"
+  | "vehicleColor"
+  | "removalDocumentNumber"
+  | "yardId"
+  | "branchId"
+  | "uopId"
+  | "removalCalledTime"
+  | "removalArrivalTime"
+  | "removalDistanceKm";
 
 export type ProcessCreateFieldError = {
   readonly field: ProcessCreateField;

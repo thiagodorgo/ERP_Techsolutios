@@ -18,6 +18,7 @@ export const PROCESS_COLUMN_OPTIONS: readonly ColumnOption[] = [
   { key: "removalDocument", label: "Documento de remoção" },
   { key: "status", label: "Situação" },
   { key: "yard", label: "Pátio" },
+  { key: "sectorUop", label: "Setor · UOP" },
   { key: "enteredAt", label: "Entrada" },
   { key: "releasedAt", label: "Saída" },
   { key: "entryCount", label: "Ent." },
@@ -25,7 +26,7 @@ export const PROCESS_COLUMN_OPTIONS: readonly ColumnOption[] = [
   { key: "actions", label: "Ações", locked: true },
 ];
 
-export const PROCESS_DEFAULT_COLUMNS: readonly string[] = ["brand", "model", "color", "vehicleType", "removalDocument", "status", "yard", "enteredAt", "releasedAt", "entryCount", "authority"];
+export const PROCESS_DEFAULT_COLUMNS: readonly string[] = ["brand", "model", "color", "vehicleType", "removalDocument", "status", "yard", "sectorUop", "enteredAt", "releasedAt", "entryCount", "authority"];
 
 // B-LEG-M01-03 (aceite 010) — visão alternativa mostra chassi e documento de remoção por linha, sem alterar dado.
 // As travadas (vehicle, actions) entram sempre por resolveVisibleColumns.
@@ -46,6 +47,8 @@ export type ProcessListState = {
   readonly queue: ImpoundQueueFilter;
   readonly status: ProcessStatusFilter;
   readonly yardId: string;
+  // B-LEG-M12-12b — filtro por setor/filial da entrada (vai ao servidor como branch_id).
+  readonly branchId?: string;
   readonly vehicleTypeId: string;
   readonly financialInstitutionId?: string;
   readonly financed?: boolean;
@@ -64,6 +67,7 @@ export function buildProcessListFilters(state: ProcessListState): ProcessesFilte
   return {
     status: state.status,
     yardId: state.yardId,
+    branchId: state.branchId ?? "",
     vehicleTypeId: state.vehicleTypeId,
     financialInstitutionId: state.financialInstitutionId,
     financed: state.financed,

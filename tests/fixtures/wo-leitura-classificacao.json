@@ -345,6 +345,9 @@
   "GET /api/v1/impound-processes/:processId/verify": {
     "classe": "SEM-DADO-DE-OS"
   },
+  "GET /api/v1/impound-processes/branch-options": {
+    "classe": "SEM-DADO-DE-OS"
+  },
   "GET /api/v1/impound-qr/:code": {
     "classe": "SEM-DADO-DE-OS"
   },
