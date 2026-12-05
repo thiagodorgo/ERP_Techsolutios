@@ -49,6 +49,12 @@ export type RunLegacyImportInput = LegacyImportBatchIdentity & {
     import("./legacy-import.types.js").ProjectLegacyM09FoundationInput,
     "sourceSystem" | "importBatchId" | "actorUserId" | "sourceOrganizationMap"
   >;
+  /** B-LEG-M02-15a — projetor de vistorias históricas: rows das 6 tabelas de vistoria + template aprovado. */
+  readonly m02Projection?: {
+    readonly inspectionRows: readonly LegacySourceRow[];
+    readonly yardTemplateId: string;
+    readonly yardTemplateVersion: number;
+  };
 };
 
 export class LegacyImportBatchRunner {
@@ -109,6 +115,8 @@ export class LegacyImportBatchRunner {
     await this.projectBranches(input, batch.id);
     await this.projectM09Foundation(input, batch.id);
 
+    await this.projectM02Inspections(input, batch.id);
+
     reconcileLegacyImportCounters(counters);
     if (await this.repository.countOpenBlockingIssues(input.tenantId, batch.id)) {
       throw new Error("legacy_import_blocking_issues_open");
@@ -155,6 +163,20 @@ export class LegacyImportBatchRunner {
       sourceSystem: input.sourceSystem,
       importBatchId,
       actorUserId: input.actorUserId,
+      sourceOrganizationMap: input.sourceOrganizationMap,
+    });
+  }
+
+  private async projectM02Inspections(input: RunLegacyImportInput, importBatchId: string): Promise<void> {
+    if (!this.repository.projectM02Inspections) return;
+    if (!input.m02Projection) return;
+    await this.repository.projectM02Inspections(input.tenantId, {
+      sourceSystem: input.sourceSystem,
+      importBatchId,
+      actorUserId: input.actorUserId,
+      inspectionRows: input.m02Projection.inspectionRows,
+      yardTemplateId: input.m02Projection.yardTemplateId,
+      yardTemplateVersion: input.m02Projection.yardTemplateVersion,
       sourceOrganizationMap: input.sourceOrganizationMap,
     });
   }
