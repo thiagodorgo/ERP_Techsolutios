@@ -104,9 +104,8 @@ export function toNotificationLetterDto(letter: NotificationLetter) {
     data: {
       source: letter.source,
       restricted: letter.restricted,
-      ...(letter.restrictedReason
-        ? { restrictedReason: letter.restrictedReason }
-        : {}),
+      // ausente fora do modo restrito: `undefined` não sai no JSON.
+      restrictedReason: letter.restrictedReason,
       recipient: {
         roleLabel: letter.recipient.roleLabel ?? null,
         label: letter.recipient.label,
