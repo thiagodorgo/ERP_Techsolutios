@@ -57,8 +57,11 @@ export function toChargeStatementDto(statement: ChargeStatement) {
           cap: statement.cap.cap,
           capCount: statement.cap.capCount,
           nDue: statement.cap.nDue,
+          nCharged: statement.cap.nCharged,
           nAccrue: statement.cap.nAccrue,
           capReached: statement.cap.capReached,
+          dailyFreeAllowance: statement.cap.dailyFreeAllowance,
+          dailyItemCap: statement.cap.dailyItemCap,
         }
       : null,
     asOf: statement.asOf,

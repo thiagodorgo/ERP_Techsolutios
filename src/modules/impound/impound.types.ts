@@ -77,6 +77,12 @@ export type ProcessRegime = {
   readonly dailyCap: DailyCap;
   readonly releaseRequirements: readonly ReleaseRequirement[];
   readonly dailyServiceCatalogId?: string;
+  // B-LEG-M03-03a (R-6) — regras de data e termos da diária congelados na abertura (retrato). Processo
+  // anterior à migração ⇒ regras false e termos ausentes (conta como hoje). Decimais como string canônica.
+  readonly dailyDateMidnightRule?: boolean;
+  readonly dailyDateOvernightRule?: boolean;
+  readonly dailyFreeAllowance?: string;
+  readonly dailyQuantityCap?: string;
 };
 
 export type ImpoundProcess = {
