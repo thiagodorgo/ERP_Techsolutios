@@ -38,9 +38,9 @@ test("G2: unique parcial tow_drivers_user_active_key com predicado correto", () 
   assert.ok(sql.includes("WHERE user_id IS NOT NULL AND is_active = TRUE"));
 });
 
-test("G3: CHECK tow_drivers_supplier_vehicle_match existe", () => {
-  assert.ok(sql.includes("tow_drivers_supplier_vehicle_match"));
-  assert.ok(sql.includes("supplier_id IS NULL"));
+test("G3: trigger check_tow_driver_vehicle_supplier existe", () => {
+  assert.ok(sql.includes(\"check_tow_driver_vehicle_supplier\"));
+  assert.ok(sql.includes(\"supplier_id IS NOT NULL\"));
   assert.ok(sql.includes("usual_vehicle_id IS NULL"));
 });
 
@@ -56,3 +56,4 @@ if (!process.env.DATABASE_URL) {
   test("D1: unique parcial bloqueia duplicata de (tenant_id, user_id) ativo", { skip: "Requer PG com migração aplicada — CI executa" });
   test("D2: CHECK rejeita motorista com viatura de outro prestador", { skip: "Requer PG com migração aplicada — CI executa" });
 }
+
