@@ -315,6 +315,9 @@
   "GET /api/v1/impound-processes/:processId/external-owner-lookups": {
     "classe": "NAO-ALCANCADA"
   },
+  "GET /api/v1/impound-processes/:processId/external-vehicle-lookups": {
+    "classe": "NAO-ALCANCADA"
+  },
   "GET /api/v1/impound-processes/:processId/inspection": {
     "classe": "SEM-DADO-DE-OS"
   },
