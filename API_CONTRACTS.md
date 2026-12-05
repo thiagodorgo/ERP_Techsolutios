@@ -1484,6 +1484,10 @@ contratado, a permissão do ato e a permissão `screen:*`; ausência de qualquer
 
 ## 6. Nota de manutenção
 
+### Documentos fiscais — catálogo de acesso (B-LEG-M07-07p)
+
+A chave de tela `screen:finance.fiscalDocuments` identifica `/finance/documentos-fiscais` e depende de `fiscal_documents:read`. Esta fatia provisiona a chave e suas concessões, sem publicar rota fiscal. A fatia 07a deverá vincular, ao montar as rotas, `GET /api/v1/fiscal/documents`, `GET /api/v1/fiscal/documents/:id/print` e `GET /api/v1/fiscal/documents/report` à chave de tela. A organização será resolvida pelo ator autenticado.
+
 ### 4.1 Relatórios — base comum (B-LEG-M13-01)
 
 Rotas tenant-scoped; a organização e o usuário vêm somente do ator autenticado.
