@@ -16,6 +16,16 @@ import type {
 } from "../financial-titles/financial-title.repository.js";
 import type { FinancialTitle } from "../financial-titles/financial-title.types.js";
 import type {
+  CustomerRepository,
+  InMemoryCustomerRepository,
+} from "../customers/customer.repository.js";
+import type { Customer } from "../customers/customer.types.js";
+import type {
+  InMemorySupplierRepository,
+  SupplierRepository,
+} from "../suppliers/supplier.repository.js";
+import type { Supplier } from "../suppliers/supplier.types.js";
+import type {
   InMemoryWorkOrderFinancialItemRepository,
   WorkOrderFinancialItemRepository,
 } from "../work-order-financials/work-order-financial.repository.js";
@@ -65,6 +75,10 @@ export interface FinancialUowContext {
   // B-SAN3-02 (D4, D-SAN3-02-TITULO-COMPLEMENTAR (3)) — itens do Financeiro da OS na MESMA unidade: o faturamento
   // trava os itens faturáveis (FOR UPDATE), cria o título e carimba os itens juntos; falha → nada persiste.
   readonly workOrderItems: WorkOrderFinancialItemRepository;
+  // B-LEG-M04-01 (A-02) — cadastro rápido de pessoa na MESMA unidade do título: cliente/fornecedor
+  // ligados ao mesmo tx; falha posterior do título desfaz a pessoa criada (nunca os wrappers RLS).
+  readonly customers: CustomerRepository;
+  readonly suppliers: SupplierRepository;
   /**
    * DIN-008 — trava SHARED de (tenant, period) + re-check de isPeriodClosed DENTRO da unidade.
    * Período fechado → lança `onClosed(period)` e a unidade inteira desfaz.
@@ -84,6 +98,8 @@ export type MemoryFinancialUowDeps = {
   readonly entries: InMemoryFinancialEntryRepository;
   readonly cheques: InMemoryChequeRepository;
   readonly workOrderItems: InMemoryWorkOrderFinancialItemRepository;
+  readonly customers: InMemoryCustomerRepository;
+  readonly suppliers: InMemorySupplierRepository;
   readonly periodCloses: FinancialPeriodCloseRepository;
 };
 
@@ -99,12 +115,16 @@ export class MemoryFinancialUnitOfWork implements FinancialUnitOfWork {
       const entryJournal = new TenantRowJournal(this.deps.entries, tenantId);
       const chequeJournal = new TenantRowJournal(this.deps.cheques, tenantId);
       const workOrderItemJournal = new TenantRowJournal(this.deps.workOrderItems, tenantId);
+      const customerJournal = new TenantRowJournal(this.deps.customers, tenantId);
+      const supplierJournal = new TenantRowJournal(this.deps.suppliers, tenantId);
 
       const ctx: FinancialUowContext = {
         titles: journaledTitles(this.deps.titles, titleJournal),
         entries: journaledEntries(this.deps.entries, entryJournal),
         cheques: journaledCheques(this.deps.cheques, chequeJournal),
         workOrderItems: journaledWorkOrderItems(this.deps.workOrderItems, workOrderItemJournal, tenantId),
+        customers: journaledCustomers(this.deps.customers, customerJournal),
+        suppliers: journaledSuppliers(this.deps.suppliers, supplierJournal),
         assertPeriodOpenShared: async (period, onClosed) => {
           // Memória não tem advisory lock — o mutex por tenant serializa as UNIDADES entre si (e só
           // isso: escrita direta no repositório não passa por ele). Aqui fica o re-check, que é a
@@ -123,6 +143,8 @@ export class MemoryFinancialUnitOfWork implements FinancialUnitOfWork {
         chequeJournal.rollback();
         entryJournal.rollback();
         titleJournal.rollback();
+        supplierJournal.rollback();
+        customerJournal.rollback();
         throw error;
       }
     });
@@ -329,6 +351,40 @@ function journaledTitles(base: InMemoryFinancialTitleRepository, journal: Tenant
   };
 }
 
+function journaledCustomers(base: InMemoryCustomerRepository, journal: TenantRowJournal<Customer>): CustomerRepository {
+  return {
+    create: async (input) => {
+      const created = await base.create(input);
+      journal.remember(created.id, undefined); // não existia
+      return created;
+    },
+    update: async (input) => {
+      await journal.rememberById(input.customerId, (id) => base.findById(input.tenantId, id));
+      return base.update(input);
+    },
+    list: (input) => base.list(input),
+    findById: (tenantId, customerId) => base.findById(tenantId, customerId),
+    findByDocument: (tenantId, document) => base.findByDocument(tenantId, document),
+  };
+}
+
+function journaledSuppliers(base: InMemorySupplierRepository, journal: TenantRowJournal<Supplier>): SupplierRepository {
+  return {
+    create: async (input) => {
+      const created = await base.create(input);
+      journal.remember(created.id, undefined); // não existia
+      return created;
+    },
+    update: async (input) => {
+      await journal.rememberById(input.supplierId, (id) => base.findById(input.tenantId, id));
+      return base.update(input);
+    },
+    list: (input) => base.list(input),
+    findById: (tenantId, supplierId) => base.findById(tenantId, supplierId),
+    findByDocument: (tenantId, document) => base.findByDocument(tenantId, document),
+  };
+}
+
 function journaledEntries(base: InMemoryFinancialEntryRepository, journal: TenantRowJournal<FinancialEntry>): FinancialEntryRepository {
   return {
     create: async (input) => {
@@ -460,17 +516,21 @@ export function resetFinancialUowRuntimeForTests(): void {
 
 async function createFinancialUnitOfWork(): Promise<FinancialUnitOfWork> {
   if (env.CORE_SAAS_PERSISTENCE !== "prisma") {
-    const [titleModule, entryModule, chequeModule, workOrderItemModule] = await Promise.all([
+    const [titleModule, entryModule, chequeModule, workOrderItemModule, customerModule, supplierModule] = await Promise.all([
       import("../financial-titles/financial-title.service.js"),
       import("../financial-entries/financial-entry.service.js"),
       import("../cheques/cheque.service.js"),
       import("../work-order-financials/work-order-financial.service.js"),
+      import("../customers/customer.service.js"),
+      import("../suppliers/supplier.service.js"),
     ]);
     return createMemoryFinancialUnitOfWork({
       titles: titleModule.getMemoryFinancialTitleRepositoryForTests(),
       entries: entryModule.getMemoryFinancialEntryRepositoryForTests(),
       cheques: chequeModule.getMemoryChequeRepositoryForTests(),
       workOrderItems: workOrderItemModule.getMemoryWorkOrderFinancialRepositoryForTests(),
+      customers: customerModule.getMemoryCustomerRepositoryForTests(),
+      suppliers: supplierModule.getMemorySupplierRepositoryForTests(),
       periodCloses: titleModule.getMemoryFinancialPeriodCloseRepositoryForTests(),
     });
   }

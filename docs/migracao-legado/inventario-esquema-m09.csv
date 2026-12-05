@@ -1,0 +1,93 @@
+item_id;tipo;origem;descricao;status_erp;em_uso;modulo
+departamentos.dt_id;COL;F3v2/usuarios-cadastros;correspondencia → LegacyRecordMap;na;ativo;M09
+departamentos.dt_empresa;COL;F3v2/usuarios-cadastros;correspondencia → LegacyRecordMap;na;ativo;M09
+departamentos.dt_descricao;COL;F3v2/usuarios-cadastros;trabalho → Team;sim;ativo;M09
+departamentos.dt_apagado;COL;F3v2/usuarios-cadastros;trabalho → Team;sim;ativo;M09
+atendimento.at_id;COL;F3v2/veiculos;correspondencia → LegacyRecordMap;nao;ativo;M09
+atendimento.at_data;COL;F3v2/veiculos;trabalho → WorkOrder;sim;ativo;M09
+atendimento.at_hora;COL;F3v2/veiculos;trabalho → WorkOrder;sim;ativo;M09
+atendimento.at_autoridade;COL;F3v2/veiculos;correspondencia → LegacyRecordMap;sim;ativo;M09
+atendimento.at_empresa;COL;F3v2/veiculos;correspondencia → LegacyRecordMap;nao;ativo;M09
+atendimento.at_setor;COL;F3v2/veiculos;correspondencia → LegacyRecordMap;sim;ativo;M09
+atendimento.at_delegacia;COL;F3v2/veiculos;correspondencia → LegacyRecordMap;sim;ativo;M09
+atendimento.at_uop;COL;F3v2/veiculos;correspondencia → LegacyRecordMap;nao;ativo;M09
+atendimento.at_cidade;COL;F3v2/veiculos;trabalho → WorkOrder;sim;ativo;M09
+atendimento.at_autoridade_latitude;COL;F3v2/veiculos;trabalho → WorkOrder;sim;ativo;M09
+atendimento.at_autoridade_longitude;COL;F3v2/veiculos;trabalho → WorkOrder;sim;ativo;M09
+atendimento.at_motorista;COL;F3v2/veiculos;correspondencia → LegacyRecordMap;nao;ativo;M09
+atendimento.at_motorista_latitude;COL;F3v2/veiculos;trabalho → FieldDispatchEvent;sim;ativo;M09
+atendimento.at_motorista_longitude;COL;F3v2/veiculos;trabalho → FieldDispatchEvent;sim;ativo;M09
+atendimento.at_data_chegada;COL;F3v2/veiculos;sem_destino → (sem destino);sim;sempre_vazia;M09
+atendimento.at_hora_chegada;COL;F3v2/veiculos;sem_destino → (sem destino);sim;sempre_vazia;M09
+atendimento.at_km_ate_chegada;COL;F3v2/veiculos;trabalho → FieldDispatchEvent;sim;ativo;M09
+atendimento.at_data_entrega;COL;F3v2/veiculos;sem_destino → (sem destino);sim;sempre_vazia;M09
+atendimento.at_hora_entrega;COL;F3v2/veiculos;sem_destino → (sem destino);sim;sempre_vazia;M09
+atendimento.at_km_ate_entrega;COL;F3v2/veiculos;trabalho → WorkOrder;sim;ativo;M09
+atendimento.at_aberto;COL;F3v2/veiculos;trabalho → WorkOrder;sim;ativo;M09
+atendimento.at_em_atendimento;COL;F3v2/veiculos;trabalho → WorkOrder;sim;ativo;M09
+atendimento.at_chegou;COL;F3v2/veiculos;trabalho → WorkOrder;sim;ativo;M09
+atendimento.at_status;COL;F3v2/veiculos;correspondencia → LegacyRecordMap;sim;ativo;M09
+atendimento.at_tipo_guincho;COL;F3v2/veiculos;sem_destino → (sem destino);sim;sempre_vazia;M09
+atendimento.at_tipo_ocorrencia;COL;F3v2/veiculos;trabalho → WorkOrder;sim;ativo;M09
+atendimento.at_motorista_latitude_atual;COL;F3v2/veiculos;trabalho → FieldDispatchEvent;sim;ativo;M09
+atendimento.at_motorista_longitude_atual;COL;F3v2/veiculos;trabalho → FieldDispatchEvent;sim;ativo;M09
+atendimento.at_km_ate_chegada_atual;COL;F3v2/veiculos;historico → HistoricalRecord;nao;ativo;M09
+atendimento.at_tempo_ate_chegada_atual;COL;F3v2/veiculos;historico → HistoricalRecord;nao;ativo;M09
+atendimento.at_endereco;COL;F3v2/veiculos;trabalho → WorkOrder;sim;ativo;M09
+atendimento.at_usuario_visualizou;COL;F3v2/veiculos;historico → HistoricalRecord;nao;ativo;M09
+atendimento.at_hora_visualizacao;COL;F3v2/veiculos;historico → HistoricalRecord;nao;sempre_vazia;M09
+atendimento.at_veic_tipo;COL;F3v2/veiculos;correspondencia → LegacyRecordMap;nao;ativo;M09
+atendimento.at_veic_placa;COL;F3v2/veiculos;sem_destino → (sem destino);sim;sempre_vazia;M09
+atendimento.at_veic_marca;COL;F3v2/veiculos;sem_destino → (sem destino);sim;sempre_vazia;M09
+atendimento.at_veic_modelo;COL;F3v2/veiculos;sem_destino → (sem destino);sim;sempre_vazia;M09
+atendimento.at_veic_obs;COL;F3v2/veiculos;sem_destino → (sem destino);sim;sempre_vazia;M09
+atendimento.at_patio;COL;F3v2/veiculos;sem_destino → (sem destino);sim;sempre_vazia;M09
+atendimento.at_quant_veic;COL;F3v2/veiculos;sem_destino → (sem destino);sim;sempre_vazia;M09
+atendimento_seguradora.at_id;COL;F3v2/veiculos;correspondencia → LegacyRecordMap;nao;sem_uso_no_codigo;M09
+atendimento_seguradora.at_usuario;COL;F3v2/veiculos;correspondencia → LegacyRecordMap;nao;sem_uso_no_codigo;M09
+atendimento_seguradora.at_data;COL;F3v2/veiculos;trabalho → WorkOrder;sim;sem_uso_no_codigo;M09
+atendimento_seguradora.at_hora;COL;F3v2/veiculos;trabalho → WorkOrder;sim;sem_uso_no_codigo;M09
+atendimento_seguradora.at_ocorrencia_tipo;COL;F3v2/veiculos;correspondencia → LegacyRecordMap;sim;sem_uso_no_codigo;M09
+atendimento_seguradora.at_cliente;COL;F3v2/veiculos;correspondencia → LegacyRecordMap;sim;sem_uso_no_codigo;M09
+atendimento_seguradora.at_empresa;COL;F3v2/veiculos;correspondencia → LegacyRecordMap;nao;sem_uso_no_codigo;M09
+atendimento_seguradora.at_endereco;COL;F3v2/veiculos;trabalho → WorkOrder;sim;sem_uso_no_codigo;M09
+atendimento_seguradora.at_end_num;COL;F3v2/veiculos;sem_destino → (sem destino);sim;sempre_vazia;M09
+atendimento_seguradora.at_bairro;COL;F3v2/veiculos;sem_destino → (sem destino);sim;sempre_vazia;M09
+atendimento_seguradora.at_cidade;COL;F3v2/veiculos;sem_destino → (sem destino);sim;sempre_vazia;M09
+atendimento_seguradora.at_uf;COL;F3v2/veiculos;trabalho → WorkOrder;sim;sem_uso_no_codigo;M09
+atendimento_seguradora.at_cep;COL;F3v2/veiculos;trabalho → WorkOrder;sim;sem_uso_no_codigo;M09
+atendimento_seguradora.at_ponto_referencia;COL;F3v2/veiculos;trabalho → WorkOrder;sim;sem_uso_no_codigo;M09
+atendimento_seguradora.at_ocorrencia_latitude;COL;F3v2/veiculos;trabalho → WorkOrder;sim;sem_uso_no_codigo;M09
+atendimento_seguradora.at_ocorrencia_longitude;COL;F3v2/veiculos;trabalho → WorkOrder;sim;sem_uso_no_codigo;M09
+atendimento_seguradora.at_status;COL;F3v2/veiculos;correspondencia → LegacyRecordMap;sim;sem_uso_no_codigo;M09
+atendimento_seguradora.at_prestador;COL;F3v2/veiculos;correspondencia → LegacyRecordMap;sim;sem_uso_no_codigo;M09
+atendimento_seguradora.at_valor_prestador;COL;F3v2/veiculos;historico → HistoricalRecord;nao;sem_uso_no_codigo;M09
+atendimento_seguradora.at_apagado;COL;F3v2/veiculos;correspondencia → LegacyRecordMap;nao;sem_uso_no_codigo;M09
+atendimento_seguradora.at_nf;COL;F3v2/veiculos;historico → HistoricalRecord;nao;sem_uso_no_codigo;M09
+atendimento_seguradora.at_nf_prestador;COL;F3v2/veiculos;historico → HistoricalRecord;nao;sem_uso_no_codigo;M09
+autoridades.au_id;COL;F3v2/veiculos;correspondencia → LegacyRecordMap;nao;ativo;M09
+autoridades.au_empresa;COL;F3v2/veiculos;correspondencia → LegacyRecordMap;nao;ativo;M09
+autoridades.au_descricao;COL;F3v2/veiculos;trabalho → AuthorityCredential;sim;ativo;M09
+autoridades.au_registro;COL;F3v2/veiculos;trabalho → AuthorityCredential;nao;ativo;M09
+autoridades.au_uop;COL;F3v2/veiculos;correspondencia → LegacyRecordMap;sim;ativo;M09
+autoridades.au_apagado;COL;F3v2/veiculos;correspondencia → LegacyRecordMap;nao;ativo;M09
+autoridades.au_uf;COL;F3v2/veiculos;correspondencia → LegacyRecordMap;nao;ativo;M09
+autoridades.au_delegacia;COL;F3v2/veiculos;correspondencia → LegacyRecordMap;sim;ativo;M09
+autoridades.au_setor;COL;F3v2/veiculos;correspondencia → LegacyRecordMap;sim;ativo;M09
+autoridades.au_cidade;COL;F3v2/veiculos;correspondencia → LegacyRecordMap;nao;ativo;M09
+autoridades.au_orgao;COL;F3v2/veiculos;correspondencia → LegacyRecordMap;sim;ativo;M09
+autoridades.au_liberado;COL;F3v2/veiculos;historico → HistoricalRecord;nao;ativo;M09
+autoridades.au_lanca_foto;COL;F3v2/veiculos;historico → HistoricalRecord;nao;so_leitura;M09
+autoridades.au_cart_funcional;COL;F3v2/veiculos;trabalho → AuthorityCredential;nao;so_leitura;M09
+autoridades.au_trv;COL;F3v2/veiculos;historico → HistoricalRecord;nao;sempre_vazia;M09
+motoristas.mt_id;COL;F3v2/veiculos;correspondencia → LegacyRecordMap;nao;ativo;M09
+motoristas.mt_empresa;COL;F3v2/veiculos;correspondencia → LegacyRecordMap;nao;ativo;M09
+motoristas.mt_auto_socorro;COL;F3v2/veiculos;correspondencia → LegacyRecordMap;nao;ativo;M09
+motoristas.mt_apagado;COL;F3v2/veiculos;correspondencia → LegacyRecordMap;nao;ativo;M09
+motoristas.mt_placa;COL;F3v2/veiculos;trabalho → ProviderVehicle;nao;so_leitura;M09
+reboques.rb_id;COL;F3v2/veiculos;correspondencia → LegacyRecordMap;nao;ativo;M09
+reboques.rb_empresa;COL;F3v2/veiculos;correspondencia → LegacyRecordMap;nao;ativo;M09
+reboques.rb_placa;COL;F3v2/veiculos;trabalho → ProviderVehicle;nao;ativo;M09
+reboques.rb_tipo;COL;F3v2/veiculos;trabalho → ProviderVehicle;nao;ativo;M09
+reboques.rb_auto_socorro;COL;F3v2/veiculos;correspondencia → LegacyRecordMap;nao;ativo;M09
+reboques.rb_apagado;COL;F3v2/veiculos;correspondencia → LegacyRecordMap;nao;ativo;M09

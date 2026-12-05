@@ -19,8 +19,7 @@ type RemovalCandidate = {
   // Ω-VID PR-05 — payload livre da OS (JSON): fonte dos hints do veículo {plate, vehicle, color} p/ semear a
   // identidade AGREGADORA na abertura. Pode ser null/qualquer forma (validado por extractVehicleHints).
   readonly service_details: unknown;
-  // F-1(b) — se houver processo, seu id/estado: `null` = OS sem processo (abrir); IN_REMOVAL+entered_at NULL =
-  // half-open pré-existente (curar).
+  // se houver processo, seu id: `null` = OS sem processo (abrir).
   readonly process_id: string | null;
   readonly process_status: string | null;
 };
@@ -80,8 +79,8 @@ export async function runImpoundReconcileScan(now: Date = new Date()): Promise<n
 // ÚNICO marcador origem-agnóstico de "esta OS abre custódia" (D-Ω5P-REC-04). NÃO há sinal INDEPENDENTE de
 // "remoção" no modelo (service_type é soft-enum configurável por org; WorkOrder não tem flag de remoção), então
 // não existe "lacuna" observável a registrar: uma OS sem custody_profile_id simplesmente não é, por config, uma
-// OS que abre custódia. O candidato cobre DOIS casos (F-1b): (i) OS sem processo → abre atômico; (ii) processo
-// half-open (IN_REMOVAL sem entered_at) → cura para RECEPÇÃO com entered_at=OS.completed_at. Idempotência do (i)
+// OS que abre custódia. O candidato cobre UM caso: OS sem processo → abre atômico (Em remoção); a chegada é
+// confirmada depois (FSM IN_REMOVAL→RECEPTION). Idempotência do (i)
 // pelo índice PARCIAL único (tenant, service_order) → 409 ENGOLIDO. Ator = SISTEMA (fora do RBAC HTTP). F-4:
 // try/catch POR candidato isola o raio de dano de um candidato que lance.
 export async function reconcileTenantRemovals(
@@ -100,14 +99,14 @@ export async function reconcileTenantRemovals(
       WHERE wo.tenant_id = ${tenantId}::uuid
         AND wo.status = 'completed'
         AND sc.custody_profile_id IS NOT NULL
-        AND (ip.id IS NULL OR (ip.status = 'IN_REMOVAL' AND ip.entered_at IS NULL))
+        AND ip.id IS NULL
       ORDER BY wo.completed_at ASC NULLS LAST
       LIMIT 500
     `,
   );
   let opened = 0;
   for (const candidate of candidates) {
-    const completedAt = candidate.completed_at ?? now; // t0 = chegada = OS.completed_at (art. 21 §1º)
+    const completedAt = candidate.completed_at ?? now; // referência t0 da OS (art. 21 §1º)
     try {
       if (candidate.process_id === null) {
         // (i) OS sem processo → abre custódia ATÔMICA. Origem NEUTRA white-label (sem PII — só o código da OS).
@@ -130,10 +129,6 @@ export async function reconcileTenantRemovals(
           driverName: hints.driverName,
         });
         if (result.opened) opened += 1;
-      } else {
-        // (ii) half-open pré-existente → cura para RECEPÇÃO com entered_at=completed_at.
-        const cured = await service.cureHalfOpenRemoval(tenantId, candidate.process_id, completedAt);
-        if (cured) opened += 1;
       }
     } catch (error) {
       logger.warn(

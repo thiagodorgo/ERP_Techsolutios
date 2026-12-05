@@ -1,0 +1,393 @@
+import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
+import { readFileSync } from "node:fs";
+import test from "node:test";
+
+import { applyLegacyM09Foundation, type M09ProjectionTarget } from "../src/modules/legacy-import/importers/m09.import.js";
+import type { LegacyHistoricalRecordInput } from "../src/modules/legacy-import/legacy-import.types.js";
+import type { LegacyImportIssueDraft } from "../src/modules/legacy-import/legacy-import-issues.types.js";
+import { legacyIssueKeyRef } from "../src/modules/legacy-import/legacy-import-issues.service.js";
+
+// B-LEG-M09-01 — executor da fundação contra alvo em memória: replay idempotente, órfã na espera,
+// original sempre no acervo (nunca descartar), posição do motorista só com conta resolvida por id.
+
+const branchId = randomUUID();
+
+function readInventory() {
+  const lines = readFileSync(new URL("../docs/migracao-legado/inventario-esquema-m09.csv", import.meta.url), "utf8")
+    .replaceAll("\r\n", "\n")
+    .trimEnd()
+    .split("\n");
+  lines.shift();
+  return lines.map((line) => {
+    const columns = line.split(";");
+    return { itemId: columns[0]!, description: columns[3]!, usage: columns[5]! };
+  });
+}
+
+class MemoryTarget implements M09ProjectionTarget {
+  maps = new Map<string, string>();
+  archived = new Map<string, LegacyHistoricalRecordInput>();
+  issues = new Map<string, LegacyImportIssueDraft>();
+  units = new Map<string, { id: string; name: string }>();
+  vehicles = new Map<string, { id: string; plate: string; authorizedUntil: Date | null; branchId: string | null }>();
+  drivers = new Map<string, { id: string; userId: string | null; branchId: string | null }>();
+  credentials = new Map<string, { id: string; status: string; passwordHash: string }>();
+  workOrders = new Map<string, { id: string; code: string }>();
+  dispatchEvents = new Map<string, { id: string; workOrderId: string }>();
+  veiculoFieldsApplied: string[] = [];
+  cities = new Map<string, string>([["city-1", "Cidade Sintetica"]]);
+
+  seedMap(sourceTable: string, sourceKey: string, targetModel: string, targetId: string) {
+    this.maps.set(`${sourceTable}|${sourceKey}|${targetModel}`, targetId);
+  }
+  resolveMap(sourceTable: string, sourceKey: string, targetModel: string): Promise<string | null> {
+    return Promise.resolve(this.maps.get(`${sourceTable}|${sourceKey}|${targetModel}`) ?? null);
+  }
+  putMap(input: { sourceTable: string; sourceKey: string; targetModel: string; targetId: string }): Promise<void> {
+    this.maps.set(`${input.sourceTable}|${input.sourceKey}|${input.targetModel}`, input.targetId);
+    return Promise.resolve();
+  }
+  archive(record: LegacyHistoricalRecordInput): Promise<void> {
+    this.archived.set(`${record.sourceTable}|${record.sourceKey}`, record);
+    return Promise.resolve();
+  }
+  hold(issue: LegacyImportIssueDraft): Promise<void> {
+    this.issues.set(`${issue.sourceTable}|${issue.sourceKeyRef}|${issue.issueCode}`, issue);
+    return Promise.resolve();
+  }
+  resolveSupplierId(sourceKey: string): Promise<string | null> {
+    return this.resolveMap("auto_socorro", sourceKey, "Supplier");
+  }
+  resolveYardId(sourceKey: string): Promise<string | null> {
+    return this.resolveMap("patios", sourceKey, "Yard");
+  }
+  resolveBranchId(code: string): Promise<string | null> {
+    return Promise.resolve(code === "8" ? branchId : null);
+  }
+  resolveCityName(sourceKey: string): Promise<string | null> {
+    const id = this.maps.get(`cidades|${sourceKey}|GeographicCode`);
+    return Promise.resolve(id ? this.cities.get(id) ?? null : null);
+  }
+  async resolveAuthorityUnit(sourceTable: string, sourceKey: string): Promise<{ id: string; name: string } | null> {
+    const id = await this.resolveMap(sourceTable, sourceKey, "AuthorityUnit");
+    return id ? this.units.get(id) ?? null : null;
+  }
+  async ensureAuthorityUnit(input: { sourceTable: string; sourceKey: string; name: string }): Promise<{ id: string }> {
+    const existing = await this.resolveMap(input.sourceTable, input.sourceKey, "AuthorityUnit");
+    if (existing) return { id: existing };
+    const id = `unit-${input.sourceTable}-${input.sourceKey}`;
+    this.units.set(id, { id, name: input.name });
+    return { id };
+  }
+  async ensureProviderVehicle(input: { sourceKey: string; plate: string; branchId: string | null }): Promise<{ id: string }> {
+    const existing = await this.resolveMap("reboques", input.sourceKey, "ProviderVehicle");
+    if (existing) {
+      const vehicle = this.vehicles.get(existing);
+      if (vehicle) vehicle.branchId = input.branchId;
+      return { id: existing };
+    }
+    const id = `vehicle-${input.sourceKey}`;
+    this.vehicles.set(id, { id, plate: input.plate, authorizedUntil: null, branchId: input.branchId });
+    return { id };
+  }
+  findProviderVehicleIdsByPlate(plate: string): Promise<readonly string[]> {
+    return Promise.resolve([...this.vehicles.values()].filter((vehicle) => vehicle.plate === plate).map((vehicle) => vehicle.id));
+  }
+  setProviderVehicleAuthorization(providerVehicleId: string, authorizedUntil: Date | null): Promise<void> {
+    const vehicle = this.vehicles.get(providerVehicleId);
+    if (vehicle) vehicle.authorizedUntil = authorizedUntil;
+    return Promise.resolve();
+  }
+  resolveMotoristaUserId(sourceKey: string): Promise<string | null> {
+    return Promise.resolve(this.driverUserLinks.get(sourceKey) ?? null);
+  }
+  driverUserLinks = new Map<string, string>();
+  async ensureTowDriver(input: { sourceKey: string; userId: string | null; branchId: string | null }): Promise<{ id: string }> {
+    const existing = await this.resolveMap("motoristas", input.sourceKey, "TowDriver");
+    if (existing) {
+      const driver = this.drivers.get(existing);
+      if (driver) driver.branchId = input.branchId;
+      return { id: existing };
+    }
+    const id = `driver-${input.sourceKey}`;
+    this.drivers.set(id, { id, userId: input.userId, branchId: input.branchId });
+    return { id };
+  }
+  async ensureAuthorityCredential(input: { sourceKey: string; status: "SUSPENDED" | "REVOKED"; passwordHash: string }): Promise<{ id: string }> {
+    const existing = await this.resolveMap("autoridades", input.sourceKey, "AuthorityCredential");
+    if (existing) return { id: existing };
+    const id = `credential-${input.sourceKey}`;
+    this.credentials.set(id, { id, status: input.status, passwordHash: input.passwordHash });
+    return { id };
+  }
+  async ensureRemovalCall(input: { call: { sourceKey: string; code: string; driverPosition: Record<string, string | null> }; driverUserId: string | null }): Promise<{ workOrderId: string; dispatchEventId: string | null }> {
+    const existing = await this.resolveMap("atendimento", input.call.sourceKey, "WorkOrder");
+    if (existing) {
+      const eventId = await this.resolveMap("atendimento", input.call.sourceKey, "FieldDispatchEvent");
+      return { workOrderId: existing, dispatchEventId: eventId };
+    }
+    const workOrderId = `wo-at-${input.call.sourceKey}`;
+    this.workOrders.set(workOrderId, { id: workOrderId, code: input.call.code });
+    let dispatchEventId: string | null = null;
+    const hasPosition = Object.values(input.call.driverPosition).some((value) => value !== null);
+    if (input.driverUserId && hasPosition) {
+      dispatchEventId = `ev-at-${input.call.sourceKey}`;
+      this.dispatchEvents.set(dispatchEventId, { id: dispatchEventId, workOrderId });
+    }
+    return { workOrderId, dispatchEventId };
+  }
+  resolveVeiculoWorkOrderId(sourceKey: string): Promise<string | null> {
+    return this.resolveMap("veiculos", sourceKey, "WorkOrder");
+  }
+  applyVeiculoCallFields(workOrderId: string): Promise<void> {
+    this.veiculoFieldsApplied.push(workOrderId);
+    return Promise.resolve();
+  }
+}
+
+function baseInput(target: MemoryTarget) {
+  target.seedMap("auto_socorro", "26", "Supplier", "supplier-26");
+  target.seedMap("patios", "4", "Yard", "yard-4");
+  target.seedMap("cidades", "1", "GeographicCode", "city-1");
+  target.seedMap("usuarios", "41", "User", "user-41");
+  target.seedMap("veiculos", "1", "WorkOrder", "wo-veiculo-1");
+  target.driverUserLinks.set("1", "user-41");
+  return {
+    sourceSystem: "patio_legacy",
+    importBatchId: randomUUID(),
+    inventory: readInventory(),
+    authorityUnitRows: {
+      sectorRows: [{ st_id: 6, st_descricao: "Setor Sintetico", st_apagado: "N" }],
+      delegaciaRows: [{ de_id: 7, de_nome: "Delegacia Sintetica", de_setor: 6, de_apagado: "N" }],
+      uopRows: [{ uop_id: 5, uop_nome: "UOP Sintetica", uop_delegacia: 7, uop_patio: 4, uop_apagado: "N" }],
+    },
+    reboqueRows: [
+      { rb_id: 1, rb_empresa: 8, rb_placa: "ABC1234", rb_tipo: "Rampa", rb_auto_socorro: 26, rb_apagado: "N" },
+      { rb_id: 2, rb_empresa: 8, rb_placa: "DEF5678", rb_tipo: "Lança", rb_auto_socorro: 26, rb_apagado: "N" },
+    ],
+    veiculoAutorizadoRows: [{ va_id: 1, va_placa_reboque: "ABC1234", va_liberado_ate: "2026-02-01", va_apagado: "N" }],
+    motoristaRows: [
+      { mt_id: 1, mt_empresa: 8, mt_auto_socorro: 26, mt_apagado: "N", mt_placa: "ABC1234" },
+      { mt_id: 2, mt_empresa: 8, mt_auto_socorro: 26, mt_apagado: "N", mt_placa: "" },
+    ],
+    autoridadeRows: [{ au_id: 8, au_empresa: 8, au_descricao: "Agente Sintetico", au_registro: "12345", au_cart_funcional: "CF-1", au_orgao: 0, au_delegacia: 7, au_uop: 5, au_setor: 6, au_cidade: 1, au_uf: "SP", au_apagado: "N", au_liberado: "S", au_lanca_foto: "N", au_trv: null }],
+    atendimentoRows: [{ at_id: 1, at_empresa: 8, at_data: "2026-01-15", at_hora: "10:30", at_aberto: "S", at_em_atendimento: "S", at_chegou: "N", at_status: "Em Aberto", at_tipo_ocorrencia: "Acidente", at_endereco: "Rua Sintetica, 100", at_autoridade: 8, at_motorista: 1, at_km_ate_entrega: 12, at_autoridade_latitude: "-23.5", at_autoridade_longitude: "-46.6", at_cidade: 1, at_motorista_latitude: "-23.6", at_motorista_longitude: "-46.7", at_motorista_latitude_atual: null, at_motorista_longitude_atual: null, at_km_ate_chegada: 3, at_setor: 6, at_delegacia: 7, at_uop: 5, at_veic_tipo: 1, at_usuario_visualizou: null, at_km_ate_chegada_atual: null, at_tempo_ate_chegada_atual: null, at_data_chegada: null, at_hora_chegada: null, at_data_entrega: null, at_hora_entrega: null, at_tipo_guincho: null, at_hora_visualizacao: null, at_veic_placa: null, at_veic_marca: null, at_veic_modelo: null, at_veic_obs: null, at_patio: null, at_quant_veic: null }],
+    veiculoRows: [{ ve_id: 1, ve_motivo_chamado: "Remocao administrativa", ve_cid_origem: "Cidade A", ve_cid_destino: "Cidade B", ve_uf_origem: "SP", ve_uf_destino: "PR" }],
+    atendimentoSeguradoraRows: [{ at_id: 1, at_data: "2026-01-15", at_hora: "09:00", at_usuario: 41, at_ocorrencia_tipo: "Pane", at_cliente: 1, at_empresa: 8, at_endereco: "Rua Sintetica", at_uf: "SP", at_cep: "01000000", at_ponto_referencia: null, at_ocorrencia_latitude: null, at_ocorrencia_longitude: null, at_status: "Em Aberto", at_prestador: 26, at_valor_prestador: null, at_apagado: "N", at_nf: null, at_nf_prestador: null, at_end_num: null, at_bairro: null, at_cidade: null }],
+    departamentoRows: [{ dt_id: 7, dt_empresa: 8, dt_descricao: "Administrativo", dt_apagado: "N" }],
+    userRows: [{ us_id: 41, us_motorista: 1 }],
+    sourceOrganizationMap: { "8": branchId },
+    target,
+  };
+}
+
+test("E1 caminho feliz: contadores fecham e nada vai à espera", async () => {
+  const target = new MemoryTarget();
+  const result = await applyLegacyM09Foundation(baseInput(target));
+  assert.deepEqual(result, {
+    archived: 8,
+    held: 0,
+    units: 3,
+    providerVehicles: 2,
+    authorizations: 1,
+    towDrivers: 2,
+    credentials: 1,
+    removalCalls: 1,
+    veiculoFields: 1,
+    seguradoraArchived: 1,
+  });
+  assert.equal(target.archived.size, 8);
+  assert.equal(target.issues.size, 0);
+  assert.equal(target.workOrders.size, 1);
+  assert.equal(target.dispatchEvents.size, 1);
+  assert.equal(target.credentials.values().next().value?.status, "SUSPENDED");
+  assert.deepEqual([...target.vehicles.values()].map((vehicle) => vehicle.branchId), [branchId, branchId]);
+  assert.deepEqual([...target.drivers.values()].map((driver) => driver.branchId), [branchId, branchId]);
+  assert.equal(target.vehicles.get("vehicle-1")?.authorizedUntil?.toISOString(), "2026-02-01T00:00:00.000Z");
+  assert.deepEqual(target.veiculoFieldsApplied, ["wo-veiculo-1"]);
+});
+
+test("E2 replay: repetir o mesmo lote não duplica acervo, mapa nem alvo vivo", async () => {
+  const target = new MemoryTarget();
+  const input = baseInput(target);
+  const first = await applyLegacyM09Foundation(input);
+  const second = await applyLegacyM09Foundation(input);
+  assert.deepEqual(second, first);
+  assert.equal(target.archived.size, 8);
+  assert.equal(target.units.size, 3);
+  assert.equal(target.vehicles.size, 2);
+  assert.equal(target.drivers.size, 2);
+  assert.equal(target.credentials.size, 1);
+  assert.equal(target.workOrders.size, 1);
+  assert.equal(target.dispatchEvents.size, 1);
+});
+
+test("E3 órfã: prestador não resolvido manda reboque e motorista à espera, mas o original fica no acervo", async () => {
+  const target = new MemoryTarget();
+  const input = baseInput(target);
+  target.maps.delete("auto_socorro|26|Supplier");
+  const result = await applyLegacyM09Foundation(input);
+  assert.equal(result.providerVehicles, 0);
+  assert.equal(result.towDrivers, 0);
+  assert.ok(result.held >= 4);
+  assert.equal(target.archived.size, 8, "nunca descartar: as 8 linhas seguem no acervo");
+  assert.ok([...target.issues.values()].some((issue) => issue.sourceTable === "reboques" && issue.issueCode === "ORPHAN_PARENT"));
+});
+
+test("E4 órfã: autoridade sem unidade resolvida fica em espera; chamado sem autoridade também", async () => {
+  const target = new MemoryTarget();
+  const input = baseInput(target);
+  input.authorityUnitRows = undefined;
+  const result = await applyLegacyM09Foundation(input);
+  assert.equal(result.credentials, 0);
+  assert.equal(result.removalCalls, 0);
+  assert.ok([...target.issues.values()].some((issue) => issue.sourceTable === "autoridades" && issue.issueCode === "ORPHAN_PARENT"));
+  assert.ok([...target.issues.values()].some((issue) => issue.sourceTable === "atendimento" && issue.issueCode === "ORPHAN_PARENT"));
+  assert.equal(target.archived.size, 8);
+});
+
+test("E5 placa ambígua: dois reboques com a mesma placa normalizada mandam a autorização à espera", async () => {
+  const target = new MemoryTarget();
+  const input = baseInput(target);
+  input.reboqueRows = [
+    { rb_id: 1, rb_empresa: 8, rb_placa: "ABC1234", rb_tipo: "Rampa", rb_auto_socorro: 26, rb_apagado: "N" },
+    { rb_id: 2, rb_empresa: 8, rb_placa: "ABC1234", rb_tipo: "Lança", rb_auto_socorro: 26, rb_apagado: "N" },
+  ];
+  const result = await applyLegacyM09Foundation(input);
+  assert.equal(result.authorizations, 0);
+  assert.ok([...target.issues.values()].some((issue) => issue.sourceTable === "veiculos_autorizados" && issue.reason.includes("Mais de um reboque")));
+});
+
+test("E6 sem conta de motorista: chamado nasce sem despacho e a posição permanece no acervo", async () => {
+  const target = new MemoryTarget();
+  const input = baseInput(target);
+  input.userRows = [];
+  target.driverUserLinks.clear();
+  const result = await applyLegacyM09Foundation(input);
+  assert.equal(result.removalCalls, 1);
+  assert.equal(target.dispatchEvents.size, 0);
+  const archived = target.archived.get("atendimento|1");
+  assert.equal(archived?.payload.at_motorista_latitude, "-23.6");
+});
+
+test("E7 empresa sem de-para: pendência e acervo com filial nula; nada é escrito com filial alheia", async () => {
+  const target = new MemoryTarget();
+  const input = baseInput(target);
+  input.sourceOrganizationMap = {};
+  const result = await applyLegacyM09Foundation(input);
+  assert.ok(result.held > 0);
+  assert.equal(result.providerVehicles, 0);
+  assert.equal(result.removalCalls, 0);
+  for (const record of target.archived.values()) {
+    assert.equal(record.branchId, null);
+  }
+});
+
+test("E8 veiculos sem WorkOrder do processo (M01) vai à espera, nunca some", async () => {
+  const target = new MemoryTarget();
+  const input = baseInput(target);
+  target.maps.delete("veiculos|1|WorkOrder");
+  const result = await applyLegacyM09Foundation(input);
+  assert.equal(result.veiculoFields, 0);
+  assert.ok([...target.issues.values()].some((issue) => issue.sourceTable === "veiculos" && issue.issueCode === "ORPHAN_PARENT"));
+});
+
+test("E9 reboque sem de-para cria exatamente a espera específica e não projeta", async () => {
+  const target = new MemoryTarget();
+  const input = baseInput(target);
+  input.sourceOrganizationMap = {};
+  input.authorityUnitRows = undefined;
+  input.veiculoAutorizadoRows = [];
+  input.motoristaRows = [];
+  input.autoridadeRows = [];
+  input.atendimentoRows = [];
+  input.veiculoRows = [];
+  input.atendimentoSeguradoraRows = [];
+  input.departamentoRows = [];
+  input.reboqueRows = [input.reboqueRows[0]!];
+
+  const result = await applyLegacyM09Foundation(input);
+
+  assert.equal(result.held, 1);
+  assert.equal(result.providerVehicles, 0);
+  assert.equal(target.vehicles.size, 0);
+  assert.equal(target.archived.get("reboques|1")?.branchId, null);
+  assert.deepEqual(
+    [...target.issues.values()].map((issue) => ({
+      sourceTable: issue.sourceTable,
+      sourceKeyRef: issue.sourceKeyRef,
+      issueCode: issue.issueCode,
+      reason: issue.reason,
+    })),
+    [{
+      sourceTable: "reboques",
+      sourceKeyRef: legacyIssueKeyRef("patio_legacy", "reboques", "1"),
+      issueCode: "ORPHAN_PARENT",
+      reason: "Empresa antiga sem de-para aprovado: 8.",
+    }],
+  );
+});
+
+test("E10 motorista sem de-para cria exatamente a espera específica e não projeta", async () => {
+  const target = new MemoryTarget();
+  const input = baseInput(target);
+  input.sourceOrganizationMap = {};
+  input.authorityUnitRows = undefined;
+  input.reboqueRows = [];
+  input.veiculoAutorizadoRows = [];
+  input.autoridadeRows = [];
+  input.atendimentoRows = [];
+  input.veiculoRows = [];
+  input.atendimentoSeguradoraRows = [];
+  input.departamentoRows = [];
+  input.motoristaRows = [input.motoristaRows[1]!];
+
+  const result = await applyLegacyM09Foundation(input);
+
+  assert.equal(result.held, 1);
+  assert.equal(result.towDrivers, 0);
+  assert.equal(target.drivers.size, 0);
+  assert.equal(target.archived.get("motoristas|2")?.branchId, null);
+  assert.deepEqual(
+    [...target.issues.values()].map((issue) => ({
+      sourceTable: issue.sourceTable,
+      sourceKeyRef: issue.sourceKeyRef,
+      issueCode: issue.issueCode,
+      reason: issue.reason,
+    })),
+    [{
+      sourceTable: "motoristas",
+      sourceKeyRef: legacyIssueKeyRef("patio_legacy", "motoristas", "2"),
+      issueCode: "ORPHAN_PARENT",
+      reason: "Empresa antiga sem de-para aprovado: 8.",
+    }],
+  );
+});
+
+test("E11 filial do de-para fora da organização cria espera específica e não projeta", async () => {
+  const target = new MemoryTarget();
+  const input = baseInput(target);
+  const foreignBranchId = randomUUID();
+  input.sourceOrganizationMap = { "9": foreignBranchId };
+  input.authorityUnitRows = undefined;
+  input.veiculoAutorizadoRows = [];
+  input.motoristaRows = [];
+  input.autoridadeRows = [];
+  input.atendimentoRows = [];
+  input.veiculoRows = [];
+  input.atendimentoSeguradoraRows = [];
+  input.departamentoRows = [];
+  input.reboqueRows = [{ ...input.reboqueRows[0]!, rb_empresa: 9 }];
+
+  const result = await applyLegacyM09Foundation(input);
+
+  assert.equal(result.held, 1);
+  assert.equal(result.providerVehicles, 0);
+  assert.equal(target.vehicles.size, 0);
+  assert.equal(target.archived.get("reboques|1")?.branchId, foreignBranchId);
+  assert.deepEqual(
+    [...target.issues.values()].map((issue) => ({ issueCode: issue.issueCode, reason: issue.reason })),
+    [{ issueCode: "ORPHAN_PARENT", reason: "Filial do de-para não pertence à organização: 9." }],
+  );
+});

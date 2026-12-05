@@ -287,6 +287,8 @@ export type ListImpoundProcessInput = {
   readonly branchId?: string;
   readonly uopId?: string;
   readonly vehicleTypeId?: string;
+  readonly financialInstitutionId?: string;
+  readonly financed?: boolean;
   readonly allowedBranchIds?: readonly string[];
   readonly allowedYardIds?: readonly string[];
   readonly allowedProfileIds?: readonly string[];
@@ -299,6 +301,8 @@ export type ListImpoundProcessInput = {
   readonly periodField?: ImpoundPeriodField;
   // Filtro por autoridade solicitante.
   readonly authority?: string;
+  // Dossiê fotográfico: somente processos cuja ENTRADA ainda não cobre todos os conjuntos obrigatórios válidos.
+  readonly missingRequiredEntryPhotos?: boolean;
   // Ordenação de servidor (B-LEG-M01-02): campo permitido + direção. Ausente = created_at desc (default).
   readonly sortBy?: ImpoundSortField;
   readonly sortDir?: ImpoundSortDir;
@@ -343,8 +347,8 @@ export type AppendEventInput = {
 };
 
 // Ω5P PR-06 (F-1) — abertura de custódia pelo SWEEP em UMA ÚNICA tx: INSERT do processo (IN_REMOVAL) + evento de
-// abertura + STATUS_CHANGE→RECEPTION (entered_at = completedAt = t0) + âncora. Atômico ⇒ nenhum half-open
-// (IN_REMOVAL sem entered_at) pode nascer. occurredAt de AMBOS os eventos = completedAt (t0 = chegada, art. 21 §1º).
+// abertura + âncora. A chegada é CONFIRMADA depois (FSM IN_REMOVAL→RECEPTION); o processo fica Em remoção até lá.
+// occurredAt do evento de abertura = completedAt (referência t0 da OS, art. 21 §1º).
 export type OpenFromRemovalInput = {
   readonly tenantId: string;
   readonly serviceOrderId: string;

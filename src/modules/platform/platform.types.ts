@@ -27,6 +27,6 @@ export type PlatformModule = { readonly key: string; readonly name: string; read
 export type ProvisioningStep = { readonly status: "done" | "skipped" | "failed"; readonly reason?: string };
 export type CreatePlatformOrganizationResult = {
   readonly organization: PlatformOrganization;
-  readonly provisioning: { readonly group: ProvisioningStep; readonly profile: ProvisioningStep; readonly subscription: ProvisioningStep; readonly admin: ProvisioningStep };
+  readonly provisioning: { readonly group: ProvisioningStep; readonly costCenter: ProvisioningStep; readonly profile: ProvisioningStep; readonly subscription: ProvisioningStep; readonly admin: ProvisioningStep };
   readonly temporaryPassword?: string;
 };

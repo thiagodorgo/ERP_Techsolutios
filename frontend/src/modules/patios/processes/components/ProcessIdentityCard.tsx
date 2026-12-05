@@ -3,7 +3,7 @@ import type { CSSProperties } from "react";
 
 import { Card } from "../../../../components/ui";
 import { formatDateTime } from "../processes.adapter";
-import type { ProcessDetail } from "../processes.types";
+import type { ProcessDetail, ProcessOwnerAddress } from "../processes.types";
 
 // Ω-VID PR-07 — Identificação/origem + Local de guarda extraídos da ProcessoDossiePage para reuso na aba "Visão
 // Geral" do VehicleDossieModal (mesmo conteúdo, sem duplicar). §allowlist: currentProcessId/tenant_id NUNCA
@@ -38,13 +38,15 @@ export function ProcessIdentityCard({
           <Info label="Documento de remoção" value={process.removalDocumentNumber ?? "—"} />
           {process.sealNumber ? <Info label="Lacre" value={process.sealNumber} /> : null}
           {process.engineNumber ? <Info label="Nº do motor" value={process.engineNumber} /> : null}
+          <Info label="Motorista" value={process.driverName ?? "—"} />
+          <Info label="Proprietário" value={process.ownerName ?? "—"} />
+          <Info label="Endereço do proprietário" value={formatOwnerAddress(process.ownerAddress)} />
           <Info label="Órgão / agente" value={process.originAgentName ?? "—"} />
           <Info label="Nº do procedimento" value={process.authorityCaseNumber ?? "—"} />
           <Info label="Nº do auto/BO" value={process.incidentReportNumber ?? "—"} />
           <Info label="Entrada no pátio" value={formatDateTime(process.enteredAt)} />
           {process.frozenAt ? <Info label="Congelamento" value={formatDateTime(process.frozenAt)} /> : null}
           {process.vehicleUnidentified && process.unidentifiedReason ? <Info label="Justificativa (não identificado)" value={process.unidentifiedReason} /> : null}
-          {process.driverName ? <Info label="Motorista" value={process.driverName} /> : null}
           {process.removalCalledTime ? <Info label="Hora do chamado" value={process.removalCalledTime} /> : null}
           {process.removalArrivalTime ? <Info label="Chegada ao local" value={process.removalArrivalTime} /> : null}
           {process.removalDistanceKm ? <Info label="Km percorrido (só ida)" value={process.removalDistanceKm.replace(".", ",")} /> : null}
@@ -78,6 +80,12 @@ function Info({ label, value }: { readonly label: string; readonly value: string
       <span style={valueStyle}>{value}</span>
     </div>
   );
+}
+
+function formatOwnerAddress(address: ProcessOwnerAddress | null | undefined): string {
+  if (!address) return "—";
+  const parts = [address.street, address.number, address.complement, address.neighborhood, address.city, address.state].filter(Boolean);
+  return parts.length > 0 ? parts.join(", ") : "—";
 }
 
 export default ProcessIdentityCard;

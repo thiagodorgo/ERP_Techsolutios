@@ -54,6 +54,8 @@ export type ProcessListItem = {
   readonly vehicleColor: string | null;
   readonly vehicleTypeId?: string | null;
   readonly removalDocumentNumber?: string | null;
+  readonly financialInstitutionId: string | null;
+  readonly financialInstitutionName: string | null;
   readonly vehicleUnidentified: boolean;
   readonly yardId: string | null;
   // B-LEG-M12-12b — setor/filial e UOP da entrada, com os nomes que o servidor resolve (lista e detalhe).
@@ -99,6 +101,10 @@ export type ProcessDetail = ProcessListItem & {
   readonly removalDistanceKm?: string | null;
   readonly removalOriginCity?: string | null;
   readonly removalDestinationCity?: string | null;
+  // B-LEG-M01-03 (aceite 017 / ENDERECO-E-CEP) — proprietário, endereço e motorista do contrato REST do detalhe.
+  // Opcionais no tipo para não quebrar os fixtures existentes; o adaptador os preenche a partir do DTO do detalhe.
+  readonly ownerName?: string | null;
+  readonly ownerAddress?: ProcessOwnerAddress | null;
 };
 
 // B-LEG-M12-12b — setores e UOPs do recorte do usuário (GET /impound-processes/branch-options), com os padrões que
@@ -141,6 +147,20 @@ export type VerifyResult = {
 
 export type InspectionPhotoStage = "ENTRY" | "EXIT" | "DOCUMENTS" | "REPAIRS";
 
+export type InspectionPhotoStageDescriptor = {
+  readonly code: InspectionPhotoStage;
+  readonly label: string;
+};
+
+export type InspectionPhotoPositionDescriptor = {
+  readonly stage: InspectionPhotoStage;
+  readonly code: string;
+  readonly label: string;
+  readonly howTo: string;
+  readonly recommended: boolean;
+  readonly compareKey: string | null;
+};
+
 // Vistoria de recepção (art. 14 §1º). §2.8: fileUrl é o único link de mídia (console autenticado).
 export type InspectionPhotoItem = {
   readonly id: string;
@@ -150,12 +170,20 @@ export type InspectionPhotoItem = {
   readonly fileUrl: string;
   readonly status: string;
   readonly createdAt: string;
+  readonly uploadedByName: string | null;
+  readonly duplicate: boolean;
 };
 
 export type InspectionPhotoHistoryItem = InspectionPhotoItem & {
   readonly invalidatedReason: string | null;
   readonly invalidatedBy: string | null;
+  readonly invalidatedByName: string | null;
   readonly invalidatedAt: string | null;
+};
+
+export type RepairPresentationPage = {
+  readonly items: readonly { readonly id: string; readonly processId: string; readonly open: boolean }[];
+  readonly total: number;
 };
 
 export type InspectionData = {
@@ -183,6 +211,8 @@ export type InspectionView = {
   readonly photos: InspectionPhotoItem[];
   readonly requiredSets: string[];
   readonly complete: boolean;
+  readonly stages: InspectionPhotoStageDescriptor[];
+  readonly positions: InspectionPhotoPositionDescriptor[];
 } | null;
 
 export type ProcessesPagination = {
@@ -211,6 +241,8 @@ export type ProcessesFilters = {
   // B-LEG-M12-12b — filtro por setor/filial da entrada.
   readonly branchId?: string;
   readonly vehicleTypeId?: string;
+  readonly financialInstitutionId?: string;
+  readonly financed?: boolean;
   readonly plate: string;
   readonly limit?: number;
   // B-LEG-M01-02 — filtros de servidor (busca multi-campo, fila, período, autoridade, paginação).
@@ -219,6 +251,7 @@ export type ProcessesFilters = {
   readonly authority?: string;
   readonly periodStart?: string;
   readonly periodEnd?: string;
+  readonly missingRequiredEntryPhotos?: boolean;
   readonly offset?: number;
   // Ordenação de SERVIDOR (o estoque inteiro, não só a página carregada). Campo da allowlist do backend.
   readonly sortBy?: ProcessSortField;
@@ -234,6 +267,18 @@ export type ProcessesApiContext = {
   readonly branchId?: string;
   readonly role?: string;
   readonly permissions?: string[];
+};
+
+// Endereço em partes (D-MIG-ENDERECO-EM-TODO-CADASTRO): todos os campos editáveis; CEP preenche, operador completa.
+export type ProcessOwnerAddress = {
+  readonly postalCode?: string;
+  readonly street?: string;
+  readonly number?: string;
+  readonly complement?: string;
+  readonly neighborhood?: string;
+  readonly city?: string;
+  readonly state?: string;
+  readonly ibge?: string;
 };
 
 // Criação manual MÍNIMA (R3): identidade + origin_authority (req) + profile_id (req) + yard_id (opcional).
@@ -263,10 +308,7 @@ export type ProcessCreatePayload = {
   readonly removalDocumentNumber?: string;
   readonly driverName?: string;
   readonly ownerName?: string;
-  readonly ownerAddress?: {
-    readonly postalCode?: string; readonly street?: string; readonly number?: string; readonly complement?: string;
-    readonly neighborhood?: string; readonly city?: string; readonly state?: string; readonly ibge?: string;
-  };
+  readonly ownerAddress?: ProcessOwnerAddress;
   readonly vehicleUnidentified?: boolean;
   readonly unidentifiedReason?: string;
   readonly originAgentName?: string;
@@ -285,10 +327,16 @@ export type ProcessUpdatePayload = {
   readonly vehicleYear?: number | null;
   readonly vehicleTypeId?: string | null;
   readonly removalDocumentNumber?: string | null;
+  readonly driverName?: string | null;
+  readonly ownerName?: string | null;
+  readonly ownerAddress?: ProcessOwnerAddress;
+  readonly enteredAt?: string | null;
+  readonly entryDateReason?: string | null;
   readonly originAgentName?: string | null;
   readonly authorityCaseNumber?: string | null;
   readonly incidentReportNumber?: string | null;
   readonly legalBasis?: string | null;
+  readonly financialInstitutionId?: string | null;
 };
 
 export type ProcessCreateField =

@@ -175,22 +175,40 @@ void main() {
       expect(provider.currentLocationCalls, 1);
     });
 
-    test('13. adapter nao referencia stream nem timer', () {
+    test('13. adapter nao referencia stream de posicao, timer nem segundo '
+        'plano; o unico stream e o do estado do servico (B-LOC-GATE-APP)', () {
       final source = File(
         'lib/core/location/geolocator_device_location_provider.dart',
       ).readAsStringSync();
       final forbidden = [
         'getPosition'
             'Stream',
-        'getServiceStatus'
-            'Stream',
         'Timer'
             '.periodic',
+        'Timer(',
+        'Background',
+        'background',
       ];
 
       for (final term in forbidden) {
         expect(source, isNot(contains(term)));
       }
+
+      // O portão (B-LOC-GATE-APP) escuta só o estado do serviço de
+      // localização: exatamente uma chamada, e ela é o corpo inteiro do
+      // método da porta.
+      final serviceStream = RegExp(
+        'getServiceStatus'
+        'Stream',
+      );
+      expect(serviceStream.allMatches(source).length, 1);
+      final body = RegExp(
+        r'Stream<geo\.ServiceStatus> serviceStatusStream\(\) \{\s*'
+        r'return geo\.Geolocator\.getServiceStatus'
+        r'Stream\(\);\s*\}',
+      );
+      expect(body.allMatches(source).length, 1);
+      expect(RegExp('Stream<').allMatches(source).length, 2);
     });
 
     test('14. AutoSyncCoordinator continua sem captura automatica', () async {

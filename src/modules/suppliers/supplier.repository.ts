@@ -13,6 +13,9 @@ export interface SupplierRepository {
   create(input: CreateSupplierInput): Promise<Supplier>;
   list(input: ListSupplierInput): Promise<ListSupplierResult>;
   findById(tenantId: string, supplierId: string): Promise<Supplier | undefined>;
+  // B-LEG-M04-01 — lookup DETERMINÍSTICO por documento EXATO no tenant (ponte do cadastro rápido).
+  // Fornecedor NÃO tem unicidade de documento: pode devolver >1 → a ponte recusa fundir (espera M08).
+  findByDocument(tenantId: string, document: string): Promise<Supplier[]>;
   update(input: UpdateSupplierInput): Promise<Supplier | undefined>;
   reset?(): void;
 }
@@ -57,6 +60,12 @@ export class InMemorySupplierRepository implements SupplierRepository {
     return supplier?.tenantId === tenantId ? supplier : undefined;
   }
 
+  async findByDocument(tenantId: string, document: string): Promise<Supplier[]> {
+    return [...this.suppliers.values()].filter(
+      (supplier) => supplier.tenantId === tenantId && supplier.document === document,
+    );
+  }
+
   async update(input: UpdateSupplierInput): Promise<Supplier | undefined> {
     const current = await this.findById(input.tenantId, input.supplierId);
     if (!current) return undefined;
@@ -72,6 +81,19 @@ export class InMemorySupplierRepository implements SupplierRepository {
     };
     this.suppliers.set(updated.id, updated);
     return updated;
+  }
+
+  // B-LEG-M04-01 (A-02) — portas de journal da unidade de trabalho (mesmo contrato dos repositórios InMemory
+  // do financeiro): snapshot/restore por tenant para o rollback desfazer SOMENTE o que a unidade escreveu.
+  snapshotTenantForUow(tenantId: string): Supplier[] {
+    return [...this.suppliers.values()].filter((supplier) => supplier.tenantId === tenantId).map((supplier) => ({ ...supplier }));
+  }
+
+  restoreTenantForUow(tenantId: string, rows: readonly Supplier[]): void {
+    for (const [id, supplier] of [...this.suppliers]) {
+      if (supplier.tenantId === tenantId) this.suppliers.delete(id);
+    }
+    for (const row of rows) this.suppliers.set(row.id, { ...row });
   }
 
   reset(): void {

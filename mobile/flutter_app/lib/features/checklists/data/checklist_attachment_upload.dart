@@ -1,4 +1,5 @@
 import 'dart:typed_data';
+import 'dart:convert';
 
 import 'package:dio/dio.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -12,6 +13,7 @@ import '../../../core/network/api_error.dart';
 import '../../../core/network/http_client.dart';
 import '../../../core/sync/sync_models.dart';
 import '../domain/checklist_models.dart';
+import '../domain/checklist_signature_answer.dart';
 import 'checklist_local_store.dart';
 import '../../../core/auth/session_http_client.dart';
 
@@ -27,6 +29,7 @@ class ChecklistAttachmentUploadRequest {
     required this.fileName,
     required this.mimeType,
     required this.bytes,
+    this.metadata = const {},
   });
 
   /// server_run_id — o `:runId` do endpoint multipart.
@@ -35,6 +38,7 @@ class ChecklistAttachmentUploadRequest {
   final String fileName;
   final String mimeType;
   final Uint8List bytes;
+  final Map<String, String> metadata;
 }
 
 class ChecklistAttachmentUploadResponse {
@@ -91,6 +95,8 @@ class DioChecklistAttachmentUploadApi implements ChecklistAttachmentUploadApi {
       final form = FormData.fromMap({
         // O backend (busboy) exige o campo `componentId` + o arquivo `file`.
         'componentId': request.componentId,
+        if (request.metadata.isNotEmpty)
+          'metadata': jsonEncode(request.metadata),
         'file': MultipartFile.fromBytes(
           request.bytes,
           filename: request.fileName,
@@ -161,6 +167,9 @@ class ChecklistAttachmentUploadService {
       }
 
       try {
+        final signature = MobileChecklistSignatureAnswer.tryDecode(
+          run.answers[att.fieldId]?.textValue,
+        );
         final response = await _api.upload(
           ChecklistAttachmentUploadRequest(
             runServerId: runServerId,
@@ -168,6 +177,13 @@ class ChecklistAttachmentUploadService {
             fileName: att.fileName,
             mimeType: att.mimeType,
             bytes: bytes,
+            metadata: signature?.isSigned == true
+                ? {
+                    'signatureStatus': 'signed',
+                    'signatureRole': signature!.role,
+                    'signerName': signature.name,
+                  }
+                : const {},
           ),
         );
         if (_isStoredStatus(response.status)) {

@@ -118,23 +118,13 @@ class LocationConsentViewC extends StatelessWidget {
                   children: [
                     if (props.granted)
                       LocationConsentRevokeButton(props: props)
-                    else ...[
-                      LocationConsentPermitButton(props: props),
-                      if (props.askDecline) ...[
-                        const SizedBox(height: 8),
-                        LocationConsentDeclineButton(props: props),
-                        const SizedBox(height: 6),
-                        const Text(
-                          locationConsentLaterNote,
-                          key: Key('consent-later-note'),
-                          textAlign: TextAlign.center,
-                          style: TextStyle(
-                            fontSize: 12,
-                            color: ErpMobileTheme.inkMuted,
-                          ),
-                        ),
-                      ],
-                    ],
+                    else
+                      const Text(
+                        'O aviso é aceito na entrada do app. Volte ao início para continuar.',
+                        key: Key('consent-gate-note'),
+                        textAlign: TextAlign.center,
+                        style: TextStyle(color: ErpMobileTheme.inkMuted),
+                      ),
                   ],
                 ),
               ),

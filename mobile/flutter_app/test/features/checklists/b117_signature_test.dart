@@ -1,5 +1,6 @@
 import 'package:erp_techsolutions_mobile/core/bootstrap/bootstrap_repository.dart';
 import 'package:erp_techsolutions_mobile/core/bootstrap/bootstrap_session.dart';
+import 'package:erp_techsolutions_mobile/core/evidence/evidence_blob_store.dart';
 import 'package:erp_techsolutions_mobile/core/local_db/app_database.dart';
 import 'package:erp_techsolutions_mobile/core/local_db/drift_checklist_local_store.dart';
 import 'package:erp_techsolutions_mobile/core/permissions/permission_resolver.dart';
@@ -77,6 +78,7 @@ Widget _wrapRun(InMemoryChecklistLocalStore store) {
     overrides: [
       bootstrapSessionProvider.overrideWith((_) async => _session),
       checklistLocalStoreProvider.overrideWithValue(store),
+      evidenceBlobStoreProvider.overrideWithValue(InMemoryEvidenceBlobStore()),
       syncActionStoreProvider.overrideWithValue(InMemorySyncActionStore([])),
     ],
     child: MaterialApp.router(routerConfig: router),
@@ -215,6 +217,14 @@ void main() {
       await t.tap(find.byKey(const Key('signature-open')));
       await t.pumpAndSettle();
 
+      expect(find.byKey(const Key('signature-name')), findsOneWidget);
+      await t.enterText(
+        find.byKey(const Key('signature-name')),
+        'Pessoa de Teste',
+      );
+      await t.tap(find.byKey(const Key('signature-name-confirm')));
+      await t.pumpAndSettle();
+
       expect(find.byKey(const Key('signature-confirm')), findsOneWidget);
       expect(find.byKey(const Key('signature-clear')), findsOneWidget);
     });
@@ -226,6 +236,13 @@ void main() {
       await t.pumpAndSettle();
 
       await t.tap(find.byKey(const Key('signature-open')));
+      await t.pumpAndSettle();
+
+      await t.enterText(
+        find.byKey(const Key('signature-name')),
+        'Pessoa de Teste',
+      );
+      await t.tap(find.byKey(const Key('signature-name-confirm')));
       await t.pumpAndSettle();
 
       // Confirmar comeca desabilitado (sem tracos)
@@ -244,6 +261,12 @@ void main() {
       expect(confirmAfter.onPressed, isNotNull);
 
       await t.tap(find.byKey(const Key('signature-confirm')));
+      // B-LEG-M02-02 rasteriza os traços e persiste o PNG antes de registrar
+      // a resposta. Libera o loop real usado por Picture.toImage e então
+      // aguarda a atualização da tela; as asserções de produto seguem iguais.
+      await t.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 100)),
+      );
       await t.pumpAndSettle();
 
       expect(find.text('Assinatura registrada'), findsOneWidget);

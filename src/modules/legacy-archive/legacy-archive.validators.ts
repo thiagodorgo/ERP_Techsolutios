@@ -35,10 +35,15 @@ const SCREEN_SOURCES: Readonly<Record<LegacyArchiveScreen, readonly LegacyArchiv
     "itens_planilha", "itens_planilha_setor_antiga", "marcas_fipe", "mensagens", "modelos_fipe", "notificacao",
     "origem_veiculos_uf", "ramos", "situacoes", "status_notificacao", "status_veiculos", "teste",
     "tipo_veiculo_empresa", "tipo_veiculo_fipe", "token", "veiculos_renajud", "webhook",
+    "documentos_fiscais", "tabela_servicos", "unid_fed",
   ],
 };
 
-export const FINANCIAL_LEGACY_SOURCES: readonly LegacyArchiveSourceTable[] = ["conta_corrente", "webhook", "itens_planilha", "itens_planilha_setor_antiga"];
+// B-LEG-M07-08 — o arquivo fiscal antigo é leitura financeira: exige `legacy_archive:read_financial`.
+export const FINANCIAL_LEGACY_SOURCES: readonly LegacyArchiveSourceTable[] = [
+  "conta_corrente", "webhook", "itens_planilha", "itens_planilha_setor_antiga",
+  "documentos_fiscais", "tabela_servicos", "unid_fed",
+];
 
 export function parseLegacyArchiveFilters(query: Record<string, unknown>, timeZone: string = BUSINESS_TIMEZONE): LegacyArchiveFilters {
   const screen = requireEnum(query.screen, LEGACY_ARCHIVE_SCREENS, "screen_invalid");

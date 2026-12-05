@@ -48,6 +48,60 @@ if (!connectionString) {
     });
   });
 
+  test("M04 — PATCH cadastra e vincula cliente na mesma transação PostgreSQL", async () => {
+    await withHarness("m04-party-atomic", async (h, s) => {
+      const partyName = `Cliente rápido ${s.titleId}`;
+      const result = await h.titleService.updateWithParty(s.actor, s.titleId, {
+        party: { name: partyName },
+      });
+
+      assert.equal(result.party.type, "customer");
+      assert.equal(result.party.created, true);
+      assert.equal(result.title.partyId, result.party.id);
+      assert.equal(result.title.partyName, partyName);
+      assert.equal(await h.client.customer.count({
+        where: { tenant_id: s.tenantId, id: result.party.id, name: partyName },
+      }), 1);
+      assert.equal((await projection(h, s)).party_id, result.party.id);
+    });
+  });
+
+  test("M04 — falha posterior ao cadastro rápido reverte pessoa e título", async () => {
+    await withHarness("m04-party-rollback", async (h, s) => {
+      await setPaid(h, s, 80);
+      const before = await projection(h, s);
+      const beforeCustomers = await h.client.customer.count({ where: { tenant_id: s.tenantId } });
+
+      await assert.rejects(
+        h.titleService.updateWithParty(s.actor, s.titleId, {
+          amount: 50,
+          party: { name: `Cliente revertido ${s.titleId}` },
+        }),
+        (error: unknown) => domain(error, 422, "amount_below_paid"),
+      );
+
+      assert.equal(await h.client.customer.count({ where: { tenant_id: s.tenantId } }), beforeCustomers);
+      assert.deepEqual(await projection(h, s), before);
+    });
+  });
+
+  test("M04 — party_id de outra organização é recusado e não altera o título", async () => {
+    await withHarness("m04-party-tenant", async (h, s) => {
+      const other = await seedTenant(h, "m04-party-other");
+      const foreign = await h.withTenantRls(h.client, other.tenantId, (tx) => tx.customer.create({
+        data: { tenant_id: other.tenantId, name: `Cliente externo ${other.titleId}` },
+      }));
+      const before = await projection(h, s);
+
+      await assert.rejects(
+        h.titleService.update(s.actor, s.titleId, { party_id: foreign.id }),
+        (error: unknown) => domain(error, 400, "invalid_party_reference"),
+      );
+
+      assert.deepEqual(await projection(h, s), before);
+    });
+  });
+
   test("G7 — pagamento primeiro: PATCH espera e reavalia o paid_amount commitado", async () => {
     await withHarness("g7-pay-first", async (h, s) => {
       const release = deferred();
@@ -319,7 +373,12 @@ async function seedTenant(h: Harness, tag: string) {
     due_date: now, paid_amount: 0, status: "open", competencia: period,
   } }));
   return { tenantId: tenant.id, userId: user.id, accountId: account.id, titleId: title.id, period, partyName,
-    actor: { tenantId: tenant.id, userId: user.id, roles: [], permissions: [] } };
+    actor: {
+      tenantId: tenant.id,
+      userId: user.id,
+      roles: [],
+      permissions: ["customers:read", "customers:create", "suppliers:read", "suppliers:create"],
+    } };
 }
 
 async function setPaid(h: Harness, s: Seed, amount: number) {
@@ -332,7 +391,7 @@ async function closePeriod(h: Harness, s: Seed) {
 
 async function projection(h: Harness, s: Seed) {
   const rows = await h.client.$queryRawUnsafe<Array<Record<string, unknown>>>(
-    "select amount::text, paid_amount::text, status, party_name, description, category, due_date::text, account_id::text, deleted_at from financial_titles where tenant_id=$1::uuid and id=$2::uuid",
+    "select amount::text, paid_amount::text, status, party_id::text, party_name, description, category, due_date::text, account_id::text, deleted_at from financial_titles where tenant_id=$1::uuid and id=$2::uuid",
     s.tenantId, s.titleId,
   );
   return rows[0]!;
@@ -392,6 +451,8 @@ async function teardown(h: Harness) {
       await h.client.$executeRawUnsafe("delete from financial_titles where tenant_id=$1::uuid", tenantId);
       await h.client.$executeRawUnsafe("delete from financial_period_closes where tenant_id=$1::uuid", tenantId);
       await h.client.$executeRawUnsafe("delete from financial_accounts where tenant_id=$1::uuid", tenantId);
+      await h.client.$executeRawUnsafe("delete from customers where tenant_id=$1::uuid", tenantId);
+      await h.client.$executeRawUnsafe("delete from suppliers where tenant_id=$1::uuid", tenantId);
       await h.client.$executeRawUnsafe("delete from audit_logs where tenant_id=$1::uuid", tenantId);
       await h.client.$executeRawUnsafe("delete from cloud_usage_events where tenant_id=$1::uuid", tenantId);
       await h.client.$executeRawUnsafe("delete from role_permissions where role_id in (select id from roles where tenant_id=$1::uuid)", tenantId);

@@ -124,6 +124,17 @@ function buildWhere(input: ListFinancialAccountInput): Prisma.FinancialAccountWh
     tenant_id: input.tenantId,
     ...(input.includeInactive ? {} : { is_active: true }),
     ...(input.kind !== undefined ? { kind: input.kind } : {}),
+    // B-LEG-M04-01 — "procurar" (financeiro-014): nome/banco/número/documento, case-insensitive.
+    ...(input.search
+      ? {
+          OR: [
+            { name: { contains: input.search, mode: "insensitive" } },
+            { bank_name: { contains: input.search, mode: "insensitive" } },
+            { account_number: { contains: input.search, mode: "insensitive" } },
+            { document: { contains: input.search, mode: "insensitive" } },
+          ],
+        }
+      : {}),
   };
 }
 

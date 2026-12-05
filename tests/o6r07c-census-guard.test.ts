@@ -71,10 +71,23 @@ const LISTA_07C_B: readonly string[] = [];
 // mesma chave de rota — o T1 não a vê, o T13 vê.
 // B-LEG-M01-08: + "impound_received_document" (arquivo do ofício recebido pelo processo de custódia; ler sob
 // impound:read, anexar/remover sob impound:notify; posse = ofício na organização do ator). Não é dado de OS.
+// B-LEG-M12-11b: + "branch" (logo da filial em POST/GET/DELETE /branches/:branchId/logo; anexar/remover sob
+// branches:update, ler sob branches:read; posse = filial da organização do ator). Não é dado de OS.
 // B-LEG-M02-07: + "custody_document" (documento do veículo anexado à custódia — T.R.V., CRLV, ofício, procuração,
 // mandado; ver/baixar sob impound:read, anexar sob impound:create, remover sob impound:update; posse = processo de
 // custódia na organização do ator). Não é dado de OS.
-const ENTIDADES_ATTACHMENTS = ["custody_document", "damage", "fine", "impound_received_document", "insurance_policy", "maintenance_order"];
+// B-LEG-M02-02: + "user_term_identity" (assinatura e carteira funcional privadas do agente responsável; leitura sob
+// release:process, cadastro/remoção sob users.manage; posse = usuário na organização do ator). Não é dado de OS.
+const ENTIDADES_ATTACHMENTS = [
+  "branch",
+  "custody_document",
+  "damage",
+  "fine",
+  "impound_received_document",
+  "insurance_policy",
+  "maintenance_order",
+  "user_term_identity",
+];
 
 // Toda categoria de violação que o classificador emite tem um T dono abaixo. Categoria nova sem dono = T0 vermelho.
 const CATEGORIAS: Record<string, string> = {
@@ -297,7 +310,7 @@ test("T12 — as formas das duas críticas, injetadas no app real, são achadas 
   });
 });
 
-test("T13 — a rota polimórfica /attachments resolve exatamente as 6 entidades de hoje", async () => {
+test("T13 — a rota polimórfica /attachments resolve exatamente as 8 entidades de hoje", async () => {
   const { createDefaultAttachmentEntityResolver } = await import(
     "../src/modules/attachments/attachment-entity-resolver.js"
   );
