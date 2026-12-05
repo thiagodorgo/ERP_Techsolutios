@@ -3,13 +3,19 @@ import type { Prisma, PrismaClient } from "@prisma/client";
 import { withTenantRls } from "../../database/rls.js";
 import {
   resolveYardVehicleInspectionType,
+  YARD_VEHICLE_INSPECTION_TYPES,
   type YardChecklistRole,
   type YardVehicleInspectionType,
 } from "../checklists/yard-checklist.types.js";
+import type { ChecklistTransactionToken } from "../checklists/checklist.repository.js";
 import {
   resolveCurrentRunId,
   type ImpoundChecklistLinkRepository,
   type YardChecklistProcessContext,
+  type YardProcessLocation,
+  type YardProcessPage,
+  type YardProcessQuery,
+  type YardProcessSummary,
 } from "./impound.checklist-link.repository.js";
 import type { ChecklistLinkSource, ChecklistRunSummary, CreateChecklistLinkInput, ImpoundProcessChecklistLink } from "./impound.checklist-link.types.js";
 
@@ -82,6 +88,86 @@ export class PrismaImpoundChecklistLinkRepository implements ImpoundChecklistLin
       update: {},
     });
     return mapLink(created);
+  }
+
+  // ── B-LEG-M02-03a · lista estreita de custódias para o app de campo ─────────────────────────────────────
+  // `select` fechado: só o que o app usa para escolher a custódia. Proprietário, motorista, chassi, RENAVAM,
+  // auto de infração e documento ficam FORA — o campo não ganha leitura ampla de dossiê (§2.7 do plano).
+  async listYardProcesses(tenantId: string, query: YardProcessQuery): Promise<YardProcessPage> {
+    const where = buildYardProcessWhere(tenantId, query);
+    const [rows, total] = await Promise.all([
+      this.client.impoundProcess.findMany({
+        where,
+        select: {
+          id: true,
+          status: true,
+          vehicle_plate: true,
+          entered_at: true,
+          branch_id: true,
+          uop_id: true,
+          yard_id: true,
+          profile_id: true,
+          service_order_id: true,
+          vehicle_type: { select: { name: true, category: true } },
+        },
+        orderBy: [{ created_at: "desc" }, { id: "asc" }],
+        take: query.limit,
+        skip: query.offset,
+      }),
+      this.client.impoundProcess.count({ where }),
+    ]);
+
+    return { items: rows.map(mapYardProcess), total };
+  }
+
+  async getYardProcessLocation(tenantId: string, processId: string): Promise<YardProcessLocation | undefined> {
+    const row = await this.client.impoundProcess.findFirst({
+      where: { tenant_id: tenantId, id: processId },
+      select: { branch_id: true, uop_id: true, yard_id: true, profile_id: true },
+    });
+    if (!row) return undefined;
+
+    return {
+      profileId: row.profile_id,
+      ...(row.branch_id === null ? {} : { branchId: row.branch_id }),
+      ...(row.uop_id === null ? {} : { uopId: row.uop_id }),
+      ...(row.yard_id === null ? {} : { yardId: row.yard_id }),
+    };
+  }
+
+  async listYardInspectionTypesWithTemplate(
+    tenantId: string,
+    role: YardChecklistRole,
+  ): Promise<readonly YardVehicleInspectionType[]> {
+    const rules = await this.client.checklistApplicabilityRule.findMany({
+      where: {
+        tenant_id: tenantId,
+        role,
+        is_active: true,
+        deleted_at: null,
+        vehicle_inspection_type: { not: null },
+        template: { status: "published" },
+      },
+      distinct: ["vehicle_inspection_type"],
+      select: { vehicle_inspection_type: true },
+    });
+
+    // O vocabulário do banco é app-validado (sem CHECK de enum): só entra na resposta o que está na fonte
+    // única `YARD_VEHICLE_INSPECTION_TYPES`. Valor desconhecido SOME (D-007 — dado corrompido não vira
+    // dado inventado, e o app simplesmente não oferece a entrada para aquele processo).
+    return rules
+      .map((rule) => rule.vehicle_inspection_type)
+      .filter(
+        (type): type is YardVehicleInspectionType =>
+          type !== null && (YARD_VEHICLE_INSPECTION_TYPES as readonly string[]).includes(type),
+      );
+  }
+
+  createLinkInTransaction(
+    transaction: ChecklistTransactionToken,
+    input: CreateChecklistLinkInput,
+  ): Promise<ImpoundProcessChecklistLink> {
+    return linkInChecklistTransaction(transaction, input);
   }
 
   async listChecklistRunsForProcess(tenantId: string, processId: string): Promise<readonly ChecklistRunSummary[]> {
@@ -204,6 +290,109 @@ export class RlsPrismaImpoundChecklistLinkRepository implements ImpoundChecklist
       new PrismaImpoundChecklistLinkRepository(tx).listChecklistRunsForProcess(tenantId, processId),
     );
   }
+
+  // ── B-LEG-M02-03a ──────────────────────────────────────────────────────────────────────────────────────
+  listYardProcesses(tenantId: string, query: YardProcessQuery): Promise<YardProcessPage> {
+    return withTenantRls(this.prismaClient, tenantId, (tx) =>
+      new PrismaImpoundChecklistLinkRepository(tx).listYardProcesses(tenantId, query),
+    );
+  }
+
+  getYardProcessLocation(tenantId: string, processId: string): Promise<YardProcessLocation | undefined> {
+    return withTenantRls(this.prismaClient, tenantId, (tx) =>
+      new PrismaImpoundChecklistLinkRepository(tx).getYardProcessLocation(tenantId, processId),
+    );
+  }
+
+  listYardInspectionTypesWithTemplate(
+    tenantId: string,
+    role: YardChecklistRole,
+  ): Promise<readonly YardVehicleInspectionType[]> {
+    return withTenantRls(this.prismaClient, tenantId, (tx) =>
+      new PrismaImpoundChecklistLinkRepository(tx).listYardInspectionTypesWithTemplate(tenantId, role),
+    );
+  }
+
+  // Não abre transação nova: a alça JÁ É a transação que inseriu a run, aberta pelo módulo checklists sob o
+  // mesmo GUC de tenant. Abrir outra aqui é exatamente o defeito que o §2.3 do plano manda evitar (M-06).
+  createLinkInTransaction(
+    transaction: ChecklistTransactionToken,
+    input: CreateChecklistLinkInput,
+  ): Promise<ImpoundProcessChecklistLink> {
+    return linkInChecklistTransaction(transaction, input);
+  }
+}
+
+/**
+ * Grava o vínculo pela transação que o módulo checklists abriu para inserir a run — é o que torna
+ * run + vínculo AUTO UMA unidade atômica (A-03). Se a alça não carregar uma transação, o erro é explícito:
+ * um vínculo commitado fora da transação da run é precisamente a prova órfã que isto existe para impedir.
+ */
+function linkInChecklistTransaction(
+  transaction: ChecklistTransactionToken,
+  input: CreateChecklistLinkInput,
+): Promise<ImpoundProcessChecklistLink> {
+  const handle = transaction.checklistTransaction;
+  if (typeof handle !== "object" || handle === null) {
+    throw new Error("checklist_transaction_handle_required");
+  }
+
+  return new PrismaImpoundChecklistLinkRepository(handle as Prisma.TransactionClient).createLink(input);
+}
+
+/**
+ * Filtro da lista estreita de pátio. O recorte do ator entra em OU nas mesmas dimensões que o módulo impound
+ * já usa na lista do console (`allowedBranchIds`/`allowedYardIds`/`allowedProfileIds`), mais a UOP — que
+ * também é uma filial (`Branch` de outra natureza). Sem concessão ORGANIZATION os conjuntos podem vir vazios:
+ * `IN ()` não casa nada, e é esse mesmo o resultado correto para quem não tem grant (falha fechada).
+ */
+function buildYardProcessWhere(tenantId: string, query: YardProcessQuery): Prisma.ImpoundProcessWhereInput {
+  return {
+    tenant_id: tenantId,
+    ...(query.statuses && query.statuses.length > 0 ? { status: { in: [...query.statuses] } } : {}),
+    ...(query.branchId ? { branch_id: query.branchId } : {}),
+    ...(query.uopId ? { uop_id: query.uopId } : {}),
+    ...(query.yardId ? { yard_id: query.yardId } : {}),
+    ...(query.search ? { vehicle_plate: { contains: query.search, mode: "insensitive" } } : {}),
+    ...(query.scope
+      ? {
+          OR: [
+            { branch_id: { in: [...query.scope.branchIds] } },
+            { uop_id: { in: [...query.scope.branchIds] } },
+            { yard_id: { in: [...query.scope.yardIds] } },
+            { profile_id: { in: [...query.scope.authorityIds] } },
+          ],
+        }
+      : {}),
+  };
+}
+
+function mapYardProcess(row: {
+  readonly id: string;
+  readonly status: string;
+  readonly vehicle_plate: string | null;
+  readonly entered_at: Date | null;
+  readonly branch_id: string | null;
+  readonly uop_id: string | null;
+  readonly yard_id: string | null;
+  readonly profile_id: string;
+  readonly service_order_id: string | null;
+  readonly vehicle_type: { readonly name: string; readonly category: string } | null;
+}): YardProcessSummary {
+  const vehicleInspectionType = row.vehicle_type ? resolveYardVehicleInspectionType(row.vehicle_type) : undefined;
+
+  return {
+    id: row.id,
+    status: row.status,
+    hasServiceOrder: row.service_order_id !== null,
+    profileId: row.profile_id,
+    enteredAt: row.entered_at ?? undefined,
+    ...(row.vehicle_plate === null ? {} : { vehiclePlate: row.vehicle_plate }),
+    ...(vehicleInspectionType ? { vehicleInspectionType } : {}),
+    ...(row.branch_id === null ? {} : { branchId: row.branch_id }),
+    ...(row.uop_id === null ? {} : { uopId: row.uop_id }),
+    ...(row.yard_id === null ? {} : { yardId: row.yard_id }),
+  };
 }
 
 export async function createPrismaImpoundChecklistLinkRepository(): Promise<RlsPrismaImpoundChecklistLinkRepository> {
