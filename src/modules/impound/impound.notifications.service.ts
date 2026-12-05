@@ -20,6 +20,7 @@ import {
 } from "./impound.notifications.repository.js";
 import { InMemoryNotificationDispatchRepository } from "./impound.notification-dispatch.repository.js";
 import { NotificationDispatchService } from "./impound.notification-dispatch.service.js";
+import { NotificationDispatchError } from "./impound.notification-dispatch.types.js";
 import { NotificationRecipientAdapter } from "../parties/notification-recipient.adapter.js";
 import { getMemoryPartyRepositoryForTests } from "../parties/party.service.js";
 import { getMemoryProcessPartyRoleRepositoryForTests } from "../parties/process-party.service.js";
@@ -167,26 +168,37 @@ export class NotificationService {
       actorId: actor.userId,
       occurredAt: new Date(),
     };
-    const notification = await this.repository.issue(input);
-    if (this.dispatchService) {
-      await this.dispatchService.create(
-        actor,
-        normalizedProcessId,
-        normalizedId,
-        {
-          channel: input.channel,
-          recipient_role_id: body.recipient_role_id ?? body.recipientRoleId,
-          recipient_contact_id:
-            body.recipient_contact_id ?? body.recipientContactId,
-          recipient_label: body.recipient_label ?? body.recipientLabel,
-          recipient_ref_override: input.recipientRef,
-          ar_number: body.ar_number ?? body.arNumber,
-          sent_at: input.issuedAt.toISOString(),
-          client_action_id: body.client_action_id ?? body.clientActionId,
-        },
-      );
+    // B-LEG-M08-05 (E1.5, estudo §4.1) — o envio nº 1 é validado e resolvido ANTES de qualquer gravação e vai no
+    // MESMO input da emissão: o repositório grava emissão + envio numa transação só. Recusa aqui = nada gravado.
+    const roleId = body.recipient_role_id ?? body.recipientRoleId;
+    if (!this.dispatchService) {
+      // Falha fechada (§3.3): sem a porta do destinatário, um pedido COM destinatário nunca é ignorado em silêncio.
+      if (roleId !== undefined && roleId !== null && roleId !== "")
+        throw new NotificationDispatchError(
+          503,
+          "NOTIFICATION_UNAVAILABLE",
+          "recipient_resolution_unavailable",
+          "Recipient resolution is unavailable.",
+        );
+      return this.repository.issue(input);
     }
-    return notification;
+    const firstDispatch = await this.dispatchService.prepareFirstDispatch(
+      actor,
+      normalizedProcessId,
+      normalizedId,
+      {
+        recipient_role_id: roleId,
+        recipient_contact_id:
+          body.recipient_contact_id ?? body.recipientContactId,
+        recipient_label: body.recipient_label ?? body.recipientLabel,
+        recipient_ref_override: input.recipientRef,
+        ar_number: body.ar_number ?? body.arNumber,
+        client_action_id: body.client_action_id ?? body.clientActionId,
+      },
+      input.channel,
+      input.issuedAt,
+    );
+    return this.repository.issue({ ...input, firstDispatch });
   }
 
   // POST .../notifications/:id/waive — DUE→WAIVED com fundamento (impound:notify).
@@ -322,10 +334,11 @@ export class NotificationService {
 }
 
 // ── runtime (env-gate memory×prisma), espelha charge.service.ts ─────────────────────────────────────────────
+const memoryDispatchRepository = new InMemoryNotificationDispatchRepository();
 const memoryRepository = new InMemoryNotificationRepository(
   getMemoryImpoundRepositoryForTests(),
+  memoryDispatchRepository,
 );
-const memoryDispatchRepository = new InMemoryNotificationDispatchRepository();
 let defaultNotificationServicePromise: Promise<NotificationService> | undefined;
 
 export function createMemoryNotificationService(): NotificationService {

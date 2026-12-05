@@ -1,4 +1,7 @@
-import type { NotificationRecipientAdapter } from "../parties/notification-recipient.adapter.js";
+import type {
+  NotificationRecipientAdapter,
+  ResolvedNotificationRecipient,
+} from "../parties/notification-recipient.adapter.js";
 import {
   NotificationDispatchError,
   type DeliverySummary,
@@ -8,7 +11,11 @@ import {
 } from "./impound.notification-dispatch.types.js";
 import type { NotificationDispatchRepository } from "./impound.notification-dispatch.repository.js";
 import type { NotificationRepository } from "./impound.notifications.repository.js";
-import type { NotificationActorContext } from "./impound.notifications.types.js";
+import type {
+  FirstDispatchInput,
+  NotificationActorContext,
+  NotificationChannel,
+} from "./impound.notifications.types.js";
 import {
   parseArNumber,
   parseDispatchResult,
@@ -78,6 +85,78 @@ export class NotificationDispatchService {
         return { dispatch: existing, replayed: true };
       }
     }
+    const recipient = await this.resolveRecipientFields(actor, ids.processId, body);
+    const channel = parseNotificationChannel(body.channel);
+    assertPostalAddress(channel, recipient.resolved);
+    const dispatch = await this.dispatches.create({
+      tenantId: actor.tenantId,
+      processId: ids.processId,
+      notificationId: ids.notificationId,
+      channel,
+      recipientPartyId: recipient.resolved?.partyId,
+      recipientRole: recipient.resolved?.role,
+      recipientContactId: recipient.resolved?.contactId,
+      recipientLabel: recipient.recipientLabel,
+      addressIsCurrent: recipient.resolved?.addressIsCurrent,
+      arNumber: parseArNumber(body.ar_number ?? body.arNumber),
+      sentAt: parseSentAt(body.sent_at ?? body.sentAt),
+      clientActionId,
+      createdBy: actor.userId,
+    });
+    return { dispatch, replayed: false };
+  }
+  // B-LEG-M08-05 (E1.5, estudo §4.1) — valida e resolve o envio nº 1 da EMISSÃO sem gravar nada. Roda ANTES de
+  // `repository.issue`: qualquer recusa (papel, rótulo, contato, endereço, AR, client_action_id) sai daqui com a
+  // notificação ainda DUE. Não exige ISSUED e não aplica `process_in_auction` (§3.2 regra 4: a emissão não muda de
+  // regra). O envio em si nasce no repositório, na mesma transação da emissão.
+  async prepareFirstDispatch(
+    actor: NotificationActorContext,
+    processId: string,
+    notificationId: string,
+    body: Raw,
+    channel: NotificationChannel,
+    sentAt: Date,
+  ): Promise<FirstDispatchInput> {
+    // §3.2 regra 7: o envio nº 1 nasce com sent_at = issued_at, que nunca está no futuro.
+    parseSentAt(sentAt.toISOString());
+    const clientActionId = parseOptionalUuid(
+      body.client_action_id ?? body.clientActionId,
+      "clientActionId",
+    );
+    if (clientActionId) {
+      const existing = await this.dispatches.findByClientAction(
+        actor.tenantId,
+        clientActionId,
+      );
+      // A chave de outro envio é conflito. A da própria notificação (reenvio do mesmo clique) segue: a emissão
+      // já confirmada responde 409 not_due no repositório. Se a corrida furar esta leitura, o índice único derruba
+      // a transação inteira e a notificação continua DUE.
+      if (existing && existing.notificationId !== notificationId)
+        throw new NotificationDispatchError(
+          409,
+          "NOTIFICATION_CONFLICT",
+          "client_action_conflict",
+          "clientActionId belongs to another dispatch.",
+        );
+    }
+    const recipient = await this.resolveRecipientFields(actor, processId, body);
+    assertPostalAddress(channel, recipient.resolved);
+    return {
+      recipientPartyId: recipient.resolved?.partyId,
+      recipientRole: recipient.resolved?.role,
+      recipientContactId: recipient.resolved?.contactId,
+      recipientLabel: recipient.recipientLabel,
+      arNumber: parseArNumber(body.ar_number ?? body.arNumber),
+      clientActionId,
+      createdBy: actor.userId,
+    };
+  }
+  // Validação e resolução do destinatário, comum ao novo envio e ao envio nº 1 da emissão.
+  private async resolveRecipientFields(
+    actor: NotificationActorContext,
+    processId: string,
+    body: Raw,
+  ): Promise<{ resolved?: ResolvedNotificationRecipient; recipientLabel?: string }> {
     const roleId = parseOptionalUuid(
       body.recipient_role_id ?? body.recipientRoleId,
       "recipientRoleId",
@@ -95,11 +174,11 @@ export class NotificationDispatchService {
         "recipient_conflict",
         "Use either recipientRoleId or recipientLabel.",
       );
-    let resolved;
+    let resolved: ResolvedNotificationRecipient | undefined;
     if (roleId) {
       resolved = await this.recipients.resolve(
         actor.tenantId,
-        ids.processId,
+        processId,
         roleId,
         contactId,
       );
@@ -118,30 +197,10 @@ export class NotificationDispatchService {
           "The contact does not belong to this recipient.",
         );
     }
-    const channel = parseNotificationChannel(body.channel);
-    if (channel === "POSTAL" && resolved && !resolved.hasAddress)
-      throw new NotificationDispatchError(
-        422,
-        "NOTIFICATION_INVALID",
-        "recipient_without_address",
-        "Postal dispatch requires an address.",
-      );
-    const dispatch = await this.dispatches.create({
-      tenantId: actor.tenantId,
-      processId: ids.processId,
-      notificationId: ids.notificationId,
-      channel,
-      recipientPartyId: resolved?.partyId,
-      recipientRole: resolved?.role,
-      recipientContactId: resolved?.contactId,
+    return {
+      resolved,
       recipientLabel: legacyLabel ?? resolved?.maskedLabel ?? label,
-      addressIsCurrent: resolved?.addressIsCurrent,
-      arNumber: parseArNumber(body.ar_number ?? body.arNumber),
-      sentAt: parseSentAt(body.sent_at ?? body.sentAt),
-      clientActionId,
-      createdBy: actor.userId,
-    });
-    return { dispatch, replayed: false };
+    };
   }
   async recordReturn(
     actor: NotificationActorContext,
@@ -441,4 +500,16 @@ export class NotificationDispatchService {
   ): Promise<string | undefined> {
     return this.recipients.findRoleId(tenantId, processId, partyId, role);
   }
+}
+function assertPostalAddress(
+  channel: NotificationChannel,
+  resolved: ResolvedNotificationRecipient | undefined,
+): void {
+  if (channel === "POSTAL" && resolved && !resolved.hasAddress)
+    throw new NotificationDispatchError(
+      422,
+      "NOTIFICATION_INVALID",
+      "recipient_without_address",
+      "Postal dispatch requires an address.",
+    );
 }

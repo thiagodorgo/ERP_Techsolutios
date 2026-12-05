@@ -34,6 +34,7 @@ CREATE TABLE "process_notification_dispatches" (
   "created_at" TIMESTAMPTZ(6) NOT NULL DEFAULT CURRENT_TIMESTAMP,
   "updated_at" TIMESTAMPTZ(6) NOT NULL DEFAULT CURRENT_TIMESTAMP,
   CONSTRAINT "process_notification_dispatches_pkey" PRIMARY KEY ("id"),
+  CONSTRAINT "process_notification_dispatches_sequence_chk" CHECK ("sequence" >= 1),
   CONSTRAINT "process_notification_dispatches_recipient_chk" CHECK (
     ("recipient_party_id" IS NULL AND "recipient_role" IS NULL AND "recipient_contact_id" IS NULL)
     OR ("recipient_party_id" IS NOT NULL AND "recipient_role" IS NOT NULL)
@@ -62,8 +63,8 @@ ALTER TABLE "process_notification_dispatches"
 CREATE UNIQUE INDEX "process_notification_dispatches_tenant_id_key" ON "process_notification_dispatches"("tenant_id", "id");
 CREATE UNIQUE INDEX "process_notification_dispatches_sequence_key" ON "process_notification_dispatches"("tenant_id", "notification_id", "sequence");
 CREATE UNIQUE INDEX "process_notification_dispatches_open_recipient_key"
-  ON "process_notification_dispatches"("tenant_id", "notification_id", "recipient_party_id", "recipient_role")
-  WHERE "voided_at" IS NULL AND "recipient_party_id" IS NOT NULL;
+  ON "process_notification_dispatches"("tenant_id", "notification_id", "recipient_party_id")
+  WHERE "returned_at" IS NULL AND "voided_at" IS NULL AND "recipient_party_id" IS NOT NULL;
 CREATE UNIQUE INDEX "process_notification_dispatches_client_action_key"
   ON "process_notification_dispatches"("tenant_id", "client_action_id") WHERE "client_action_id" IS NOT NULL;
 CREATE INDEX "process_notification_dispatches_process_idx" ON "process_notification_dispatches"("tenant_id", "process_id");

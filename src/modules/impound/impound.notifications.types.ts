@@ -83,6 +83,19 @@ export type IssueNotificationInput = {
   readonly comprovante?: NotificationAttachmentInput;
   readonly actorId?: string;
   readonly occurredAt: Date;
+  // B-LEG-M08-05 (E1.5) — envio nº 1, já validado e com o destinatário resolvido pelo serviço ANTES de qualquer
+  // gravação. O repositório o grava na MESMA transação da emissão (canal e data = os da emissão; sequência 1).
+  readonly firstDispatch?: FirstDispatchInput;
+};
+
+export type FirstDispatchInput = {
+  readonly recipientPartyId?: string;
+  readonly recipientRole?: string;
+  readonly recipientContactId?: string;
+  readonly recipientLabel?: string;
+  readonly arNumber?: string;
+  readonly clientActionId?: string;
+  readonly createdBy?: string;
 };
 
 // Comprovante opcional da emissão (Attachment polimórfico, entity_type="process_notification"). §2.8: file_url/

@@ -3,6 +3,7 @@ import type { Prisma, PrismaClient } from "@prisma/client";
 import { withTenantRls } from "../../database/rls.js";
 import type { ProfileScope } from "../jurisdiction/jurisdiction.types.js";
 import { computeEventHash, genesisHash } from "./impound.hashchain.js";
+import { PrismaNotificationDispatchRepository } from "./impound.notification-dispatch-prisma.repository.js";
 import { appendOutboxEventTx, buildOutboxPayloadFromCustodyEvent } from "./impound.outbox.repository.js";
 import type { CanonicalValue, CustodyEventType } from "./impound.types.js";
 import {
@@ -159,6 +160,18 @@ export class PrismaNotificationRepository implements NotificationRepository {
       payload: buildOutboxPayloadFromCustodyEvent(appended),
       occurredAt: input.occurredAt,
     });
+    // B-LEG-M08-05 (E1.5) — envio nº 1 com o MESMO executor (this.client): se o banco recusar o envio, a emissão,
+    // o evento da cadeia e a linha da fila caem juntos e a notificação continua DUE.
+    if (input.firstDispatch) {
+      await new PrismaNotificationDispatchRepository(this.client).insertFirst({
+        ...input.firstDispatch,
+        tenantId: input.tenantId,
+        processId: input.processId,
+        notificationId: input.notificationId,
+        channel: input.channel,
+        sentAt: input.issuedAt,
+      });
+    }
     return notification;
   }
 

@@ -86,8 +86,8 @@ export class InMemoryNotificationDispatchRepository implements NotificationDispa
           r.tenantId === input.tenantId &&
           r.notificationId === input.notificationId &&
           r.recipientPartyId === input.recipientPartyId &&
-          r.recipientRole === input.recipientRole &&
-          !r.voidedAt,
+          !r.voidedAt &&
+          !r.returnedAt,
       )
     )
       throw new NotificationDispatchError(

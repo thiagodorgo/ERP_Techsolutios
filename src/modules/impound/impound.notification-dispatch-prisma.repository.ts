@@ -30,46 +30,41 @@ export class PrismaNotificationDispatchRepository implements NotificationDispatc
     });
     return row ? map(row) : undefined;
   }
+  // Erro de unicidade NÃO é apanhado aqui: depois dele a transação está abortada (25P02) e qualquer consulta
+  // falharia. Quem decide (replay do client_action_id ou 409 dispatch_open) é o wrapper RLS, fora da transação.
   async create(i: CreateDispatchInput) {
     const last = await this.client.processNotificationDispatch.findFirst({
       where: { tenant_id: i.tenantId, notification_id: i.notificationId },
       orderBy: { sequence: "desc" },
       select: { sequence: true },
     });
-    try {
-      return map(
-        await this.client.processNotificationDispatch.create({
-          data: {
-            tenant_id: i.tenantId,
-            process_id: i.processId,
-            notification_id: i.notificationId,
-            sequence: (last?.sequence ?? 0) + 1,
-            channel: i.channel,
-            recipient_party_id: i.recipientPartyId ?? null,
-            recipient_role: i.recipientRole ?? null,
-            recipient_contact_id: i.recipientContactId ?? null,
-            recipient_label: i.recipientLabel ?? null,
-            ar_number: i.arNumber ?? null,
-            sent_at: i.sentAt,
-            client_action_id: i.clientActionId ?? null,
-            created_by: i.createdBy ?? null,
-          },
-        }),
-      );
-    } catch (e) {
-      if (isUnique(e) && i.clientActionId) {
-        const row = await this.findByClientAction(i.tenantId, i.clientActionId);
-        if (row) return row;
-      }
-      if (isUnique(e))
-        throw new NotificationDispatchError(
-          409,
-          "NOTIFICATION_CONFLICT",
-          "dispatch_open",
-          "An open dispatch already exists.",
-        );
-      throw e;
-    }
+    return this.insert(i, (last?.sequence ?? 0) + 1);
+  }
+  // B-LEG-M08-05 (E1.5) — envio nº 1 da emissão, com o MESMO executor da emissão (uma transação só). INSERT simples
+  // com sequence = 1; não apanha erro nem consulta depois dele: a transação inteira tem de cair.
+  async insertFirst(i: CreateDispatchInput) {
+    return this.insert(i, 1);
+  }
+  private async insert(i: CreateDispatchInput, sequence: number) {
+    return map(
+      await this.client.processNotificationDispatch.create({
+        data: {
+          tenant_id: i.tenantId,
+          process_id: i.processId,
+          notification_id: i.notificationId,
+          sequence,
+          channel: i.channel,
+          recipient_party_id: i.recipientPartyId ?? null,
+          recipient_role: i.recipientRole ?? null,
+          recipient_contact_id: i.recipientContactId ?? null,
+          recipient_label: i.recipientLabel ?? null,
+          ar_number: i.arNumber ?? null,
+          sent_at: i.sentAt,
+          client_action_id: i.clientActionId ?? null,
+          created_by: i.createdBy ?? null,
+        },
+      }),
+    );
   }
   async recordReturn(
     t: string,
@@ -142,10 +137,25 @@ export class RlsPrismaNotificationDispatchRepository implements NotificationDisp
       new PrismaNotificationDispatchRepository(tx).findByClientAction(t, c),
     );
   }
-  create(i: CreateDispatchInput) {
-    return withTenantRls(this.client, i.tenantId, (tx) =>
-      new PrismaNotificationDispatchRepository(tx).create(i),
-    );
+  // S3 (estudo §4.3): a unicidade derruba a transação; a decisão é tomada aqui, já fora dela.
+  async create(i: CreateDispatchInput) {
+    try {
+      return await withTenantRls(this.client, i.tenantId, (tx) =>
+        new PrismaNotificationDispatchRepository(tx).create(i),
+      );
+    } catch (e) {
+      if (!isUnique(e)) throw e;
+      if (i.clientActionId) {
+        const row = await this.findByClientAction(i.tenantId, i.clientActionId);
+        if (row) return row;
+      }
+      throw new NotificationDispatchError(
+        409,
+        "NOTIFICATION_CONFLICT",
+        "dispatch_open",
+        "An open dispatch already exists.",
+      );
+    }
   }
   recordReturn(
     t: string,

@@ -33,7 +33,7 @@ if (!connectionString) {
 } else {
   const shared = createPrismaClient(connectionString);
   test.after(async () => shared.$disconnect());
-  test("B-LEG-M08-05: catálogo tem RLS forçada, FKs tenant-first e índices parciais", async () => {
+  test("B-LEG-M08-05 T-D1: catálogo tem RLS forçada, FKs tenant-first, índices parciais e CHECK da sequência", async () => {
     const [rls] = await shared.$queryRawUnsafe<
       Array<{ relrowsecurity: boolean; relforcerowsecurity: boolean }>
     >(
@@ -65,6 +65,19 @@ if (!connectionString) {
         /client_action_id.*WHERE .*client_action_id.*IS NOT NULL/i.test(row.indexdef),
       ),
     );
+    // T-D1 (estudo §4.2, item 8 do §5) — o índice de "um envio em aberto por pessoa" conferido PELO NOME e pelo
+    // texto inteiro (3 colunas; devolvido OU anulado libera a pessoa), nunca por `some(regex)`.
+    const [open] = await shared.$queryRawUnsafe<Array<{ indexdef: string }>>(
+      `SELECT indexdef FROM pg_indexes WHERE tablename='process_notification_dispatches' AND indexname='process_notification_dispatches_open_recipient_key'`,
+    );
+    assert.equal(
+      open?.indexdef.replace(/\bpublic\./g, "").replace(/\s+/g, " "),
+      "CREATE UNIQUE INDEX process_notification_dispatches_open_recipient_key ON process_notification_dispatches USING btree (tenant_id, notification_id, recipient_party_id) WHERE ((returned_at IS NULL) AND (voided_at IS NULL) AND (recipient_party_id IS NOT NULL))",
+    );
+    const [sequenceCheck] = await shared.$queryRawUnsafe<Array<{ def: string }>>(
+      `SELECT pg_get_constraintdef(oid) AS def FROM pg_constraint WHERE conrelid='process_notification_dispatches'::regclass AND conname='process_notification_dispatches_sequence_chk'`,
+    );
+    assert.equal(sequenceCheck?.def, "CHECK ((sequence >= 1))");
   });
   test("B-LEG-M08-05: cada prefixo quebrado reverte no banco descartável", async () => {
     const body = statements();
