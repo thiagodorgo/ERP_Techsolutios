@@ -16,7 +16,15 @@ import {
   type AttachmentUpload,
 } from "./attachment.storage.js";
 import type { Attachment, AttachmentActorContext } from "./attachment.types.js";
-import { AttachmentError, CUSTODY_DOCUMENT_ENTITY_TYPE, CUSTODY_DOCUMENT_TYPES, isCustodyDocumentType } from "./attachment.types.js";
+import {
+  AttachmentError,
+  CUSTODY_DOCUMENT_ENTITY_TYPE,
+  CUSTODY_DOCUMENT_TYPES,
+  USER_TERM_IDENTITY_DOCUMENT_TYPES,
+  USER_TERM_IDENTITY_ENTITY_TYPE,
+  isCustodyDocumentType,
+  isUserTermIdentityDocumentType,
+} from "./attachment.types.js";
 import { parseRequiredEntityType, parseRequiredUuid } from "./attachment.validators.js";
 
 export class AttachmentService {
@@ -58,6 +66,11 @@ export class AttachmentService {
     this.requirePermission(actor, descriptor.permCreate);
     await this.assertOwnership(actor, descriptor, entityId);
     await this.assertWritable(actor, descriptor, entityId);
+
+    if (entityType === USER_TERM_IDENTITY_ENTITY_TYPE && !upload.file.mimeType.toLowerCase().startsWith("image/")) {
+      throw new AttachmentError(415, "ATTACHMENT_UNSUPPORTED_MEDIA_TYPE", "identity_image_required", "User term identity attachments must be images.");
+    }
+    const publicMetadata = this.buildAttachmentMetadata(entityType, upload);
 
     // Idempotência TENANT-SCOPED (§6 / RN-ANEXO-06): duplicado ativo com o mesmo client_action_id → 409,
     // ANTES de escanear/armazenar.
@@ -110,7 +123,7 @@ export class AttachmentService {
         storageKey: stored.storageKey,
         status: "stored",
         clientActionId: upload.clientActionId,
-        metadata: this.buildAttachmentMetadata(entityType, upload),
+        metadata: publicMetadata,
         uploadedBy: actor.userId,
         createdBy: actor.userId,
       });
@@ -185,6 +198,17 @@ export class AttachmentService {
       }
       metadata.documentType = upload.documentType;
     }
+    if (entityType === USER_TERM_IDENTITY_ENTITY_TYPE) {
+      if (!upload.documentType || !isUserTermIdentityDocumentType(upload.documentType)) {
+        throw new AttachmentError(
+          422,
+          "ATTACHMENT_INVALID",
+          "invalid_document_type",
+          `document_type must be one of: ${USER_TERM_IDENTITY_DOCUMENT_TYPES.join(", ")}.`,
+        );
+      }
+      metadata.documentType = upload.documentType;
+    }
     return metadata;
   }
   private requireDescriptor(entityType: string): AttachmentEntityDescriptor {
@@ -232,7 +256,10 @@ export class AttachmentService {
   }
 }
 
-const memoryRepository = new InMemoryAttachmentRepository();
+const memoryRepository = new InMemoryAttachmentRepository(async (mutation) => {
+  const { getMemoryReleaseRepositoryForTests } = await import("../release/release.service.js");
+  await getMemoryReleaseRepositoryForTests().syncCustodyDocumentRequirementForTests(mutation);
+});
 let defaultServicePromise: Promise<AttachmentService> | undefined;
 
 export function createMemoryAttachmentService(resolver: AttachmentEntityResolver = createDefaultAttachmentEntityResolver()): AttachmentService {

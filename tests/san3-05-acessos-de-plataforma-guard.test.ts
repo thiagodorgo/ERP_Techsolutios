@@ -872,6 +872,23 @@ const NOVAS: ReadonlyMap<string, string> = new Map([
     k("L1", "src/modules/legacy-archive/retention.service.ts", "PrismaLegacyRetentionOrderRepository.markExecuted", "this.tx.legacyRetentionOrder", "legacyRetentionOrder.updateMany", "legacy_retention_orders", "INJETADO", "×1"),
     "B-LEG-M14-12: a conclusão usa o mesmo Prisma.TransactionClient injetado e restringe o update pela composição id + tenant_id + state=planned; o bloco não publica rota nem instancia o repositório com o cliente global.",
   ],
+  // B-LEG-M02-07B: as 4 chaves do vínculo documento de custódia → exigência, medidas no head do bloco.
+  [
+    k("L1", "src/modules/attachments/attachment-prisma.repository.ts", "-.lockCustodyProcess", "client", "RAW-SQL($queryRaw)", "impound_processes", "PARAMETRO(client)", "×1"),
+    "B-LEG-M02-07B: a trava do processo recebe exclusivamente o executor do PrismaAttachmentRepository, que em produção é criado pelo RlsPrismaAttachmentRepository dentro de withTenantRls; o SELECT FOR UPDATE repete tenant_id e id. A suíte b-leg-m02-07b-document-requirements-db prova a serialização e o isolamento sob o envoltório RLS.",
+  ],
+  [
+    k("L1", "src/modules/release/release-document-requirements.prisma.ts", "-.findActiveReleaseId", "client.impoundRelease", "impoundRelease.findFirst", "impound_releases", "PARAMETRO(client)", "×1"),
+    "B-LEG-M02-07B: o projetor recebe o tx já tenant-scoped do RlsPrismaAttachmentRepository ou do RlsPrismaReleaseRepository; a busca da liberação ativa repete tenant_id e process_id, e nunca devolve dado ao cliente.",
+  ],
+  [
+    k("L1", "src/modules/release/release-document-requirements.prisma.ts", "-.syncCustodyDocumentReleaseRequirements", "client.attachment", "attachment.findFirst", "attachments", "PARAMETRO(client)", "×1"),
+    "B-LEG-M02-07B: a leitura do documento ativo usa o mesmo tx tenant-scoped e filtra tenant_id, entity_type, entity_id, status e deleted_at; a suíte PostgreSQL do bloco prova que documento de outra organização não altera o checklist.",
+  ],
+  [
+    k("L1", "src/modules/release/release-document-requirements.prisma.ts", "-.syncCustodyDocumentReleaseRequirements", "client.releaseRequirementCheck", "releaseRequirementCheck.updateMany", "release_requirement_checks", "PARAMETRO(client)", "×2"),
+    "B-LEG-M02-07B: as duas projeções (satisfação e evidência) rodam no mesmo tx tenant-scoped e restringem update por tenant_id, release_id e code; a projeção de evidência ainda exige satisfied=false. Os testes do bloco cobrem isolamento, última exclusão e concorrência.",
+  ],
 ]);
 
 type GeneratorRun = { readonly status: number | null; readonly stdout: string; readonly stderr: string; readonly keys: string[] };

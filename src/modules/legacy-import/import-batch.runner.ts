@@ -44,6 +44,11 @@ export type RunLegacyImportInput = LegacyImportBatchIdentity & {
     readonly sectorRows: readonly LegacySourceRow[];
     readonly uopRows: readonly LegacySourceRow[];
   };
+  /** B-LEG-M09-01 — fundação de remoção e prestadores; a carga real só roda na virada. */
+  readonly m09Projection?: Omit<
+    import("./legacy-import.types.js").ProjectLegacyM09FoundationInput,
+    "sourceSystem" | "importBatchId" | "actorUserId" | "sourceOrganizationMap"
+  >;
 };
 
 export class LegacyImportBatchRunner {
@@ -102,6 +107,7 @@ export class LegacyImportBatchRunner {
 
     await this.projectDepartmentTeams(input, batch.id);
     await this.projectBranches(input, batch.id);
+    await this.projectM09Foundation(input, batch.id);
 
     reconcileLegacyImportCounters(counters);
     if (await this.repository.countOpenBlockingIssues(input.tenantId, batch.id)) {
@@ -138,6 +144,18 @@ export class LegacyImportBatchRunner {
       actorUserId: input.actorUserId,
       sectorRows: input.branchProjection.sectorRows,
       uopRows: input.branchProjection.uopRows,
+    });
+  }
+
+  private async projectM09Foundation(input: RunLegacyImportInput, importBatchId: string): Promise<void> {
+    if (!this.repository.projectM09Foundation) return;
+    if (!input.m09Projection) return;
+    await this.repository.projectM09Foundation(input.tenantId, {
+      ...input.m09Projection,
+      sourceSystem: input.sourceSystem,
+      importBatchId,
+      actorUserId: input.actorUserId,
+      sourceOrganizationMap: input.sourceOrganizationMap,
     });
   }
 

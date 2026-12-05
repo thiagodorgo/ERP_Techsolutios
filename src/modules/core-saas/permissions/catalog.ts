@@ -40,6 +40,10 @@ export const PERMISSION_CATALOG = [
   "legacy_archive:read",
   "legacy_archive:read_financial",
   "legacy_archive:export",
+  // B-LEG-M14-03P — promoção auditada de registro histórico a trabalho vivo (pergunta 12 do M14,
+  // decidida na recomendação): OUTRO administrador da organização aprova; por herança do catálogo,
+  // recebem tenant_admin e os dois papéis de plataforma (o serviço recusa identidade de plataforma).
+  "legacy_archive:promote",
   "legacy_archive:read_yard",
   "legacy_archive:read_people",
   "legacy_archive:read_access_log",
@@ -358,7 +362,25 @@ export const PERMISSION_CATALOG = [
   "parties:create",
   "parties:update",
   "parties:merge",
+  // B-LEG-M09-01 — fundação de remoção e prestadores: unidade da autoridade, veículo/reboque de
+  // prestador e motorista terceirizado. As chaves nascem com a fundação (precedente parties:* do
+  // M08-01); os guards de tela entram nos blocos 02/03/06. Distribuição: admins (catálogo integral /
+  // filtro não-platform) + perfis legados no mapa abaixo.
+  "authority_units:read",
+  "authority_units:create",
+  "authority_units:update",
+  "provider_vehicles:read",
+  "provider_vehicles:create",
+  "provider_vehicles:update",
+  "tow_drivers:read",
+  "tow_drivers:create",
+  "tow_drivers:update",
   "parties:external_lookup",
+  // B-LEG-M08-07 — dados do emitente e conta de remessa sao administracao da organizacao;
+  // o cadastro de transportadores autorizados tambem atende o complemento legado especifico.
+  "organization_legal:manage",
+  "parties:bank_account_manage",
+  "parties:screen_authorized_transporters",
   ...LEGACY_ACCESS_PERMISSION_KEYS,
 ] as const;
 
@@ -519,14 +541,13 @@ const TENANT_ADMIN_PERMISSIONS = PERMISSION_CATALOG.filter(
 const PARTY_PERMISSIONS_BY_LEGACY_ROLE = {
   legacy_consultation: ["parties:read"],
   legacy_management_consultation: ["parties:read"],
-  legacy_yard_operator: ["parties:read", "parties:read_personal", "parties:create", "parties:external_lookup"],
+  legacy_yard_operator: ["parties:read", "parties:read_personal", "parties:create"],
   legacy_release_operator: ["parties:read", "parties:read_personal", "parties:create"],
   legacy_yard_supervisor: [
     "parties:read",
     "parties:read_personal",
     "parties:create",
     "parties:update",
-    "parties:external_lookup",
   ],
   legacy_unit_manager: [
     "parties:read",
@@ -548,6 +569,62 @@ const PARTY_PERMISSIONS_BY_LEGACY_ROLE = {
     "parties:read_personal",
     "parties:update",
   ],
+  legacy_complement_transport_authorizations: [
+    "parties:screen_authorized_transporters",
+  ],
+} as const satisfies Partial<Record<LegacyAccessRole, readonly Permission[]>>;
+
+const EXTERNAL_LOOKUP_PERMISSIONS_BY_LEGACY_ROLE = {
+  legacy_yard_operator: ["parties:external_lookup"],
+  legacy_yard_supervisor: ["parties:external_lookup"],
+} as const satisfies Partial<Record<LegacyAccessRole, readonly Permission[]>>;
+
+// B-LEG-M09-01 — fundação de remoção: leitura para consulta/operação; gestão de reboque e motorista
+// para supervisor e gestores; o complemento "Veículos autorizados a transportar" ganha o cadastro
+// de veículo do prestador (paridade com a tela antiga). Provisionamento de autoridade continua SoD
+// dos gestores (authority_credentials:manage segue só admins).
+const M09_FOUNDATION_PERMISSIONS_BY_LEGACY_ROLE = {
+  legacy_consultation: ["authority_units:read", "provider_vehicles:read", "tow_drivers:read"],
+  legacy_management_consultation: ["authority_units:read", "provider_vehicles:read", "tow_drivers:read"],
+  legacy_yard_operator: ["authority_units:read", "provider_vehicles:read", "tow_drivers:read"],
+  legacy_release_operator: ["authority_units:read", "provider_vehicles:read", "tow_drivers:read"],
+  legacy_yard_supervisor: [
+    "authority_units:read",
+    "provider_vehicles:read",
+    "provider_vehicles:create",
+    "provider_vehicles:update",
+    "tow_drivers:read",
+    "tow_drivers:create",
+    "tow_drivers:update",
+  ],
+  legacy_unit_manager: [
+    "authority_units:read",
+    "authority_units:create",
+    "authority_units:update",
+    "provider_vehicles:read",
+    "provider_vehicles:create",
+    "provider_vehicles:update",
+    "tow_drivers:read",
+    "tow_drivers:create",
+    "tow_drivers:update",
+  ],
+  legacy_unit_authority_manager: [
+    "authority_units:read",
+    "authority_units:create",
+    "authority_units:update",
+    "provider_vehicles:read",
+    "provider_vehicles:create",
+    "provider_vehicles:update",
+    "tow_drivers:read",
+    "tow_drivers:create",
+    "tow_drivers:update",
+  ],
+  legacy_finance: ["provider_vehicles:read", "tow_drivers:read"],
+  legacy_complement_transport_authorizations: [
+    "provider_vehicles:read",
+    "provider_vehicles:create",
+    "provider_vehicles:update",
+  ],
 } as const satisfies Partial<Record<LegacyAccessRole, readonly Permission[]>>;
 
 const legacyAccessRolePermissions = Object.fromEntries(
@@ -556,9 +633,17 @@ const legacyAccessRolePermissions = Object.fromEntries(
     [
       ...LEGACY_ACCESS_ROLE_PERMISSIONS[role],
       ...(PARTY_PERMISSIONS_BY_LEGACY_ROLE[role as keyof typeof PARTY_PERMISSIONS_BY_LEGACY_ROLE] ?? []),
+      ...(M09_FOUNDATION_PERMISSIONS_BY_LEGACY_ROLE[role as keyof typeof M09_FOUNDATION_PERMISSIONS_BY_LEGACY_ROLE] ?? []),
+      ...(EXTERNAL_LOOKUP_PERMISSIONS_BY_LEGACY_ROLE[role as keyof typeof EXTERNAL_LOOKUP_PERMISSIONS_BY_LEGACY_ROLE] ?? []),
     ],
   ]),
 ) as unknown as Record<LegacyAccessRole, readonly Permission[]>;
+
+legacyAccessRolePermissions.legacy_complement_transport_authorizations = [
+  ...(LEGACY_ACCESS_ROLE_PERMISSIONS.legacy_complement_transport_authorizations as readonly Permission[]),
+  ...M09_FOUNDATION_PERMISSIONS_BY_LEGACY_ROLE.legacy_complement_transport_authorizations,
+  ...PARTY_PERMISSIONS_BY_LEGACY_ROLE.legacy_complement_transport_authorizations,
+];
 
 export const ROLE_PERMISSIONS = {
   super_admin: PERMISSION_CATALOG,
@@ -693,6 +778,8 @@ export const ROLE_PERMISSIONS = {
     "yard:update",
     "jurisdiction:update",
     "impound:update",
+    "impound:correct_entry_date",
+    "late_entry:grant",
     "impound:transition",
     "impound:inspect",
     "impound:allocate",

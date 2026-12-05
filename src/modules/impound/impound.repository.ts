@@ -1,9 +1,11 @@
 import { randomUUID } from "node:crypto";
 
 import { endOfBusinessDay } from "../../config/business-time.js";
-import { normalizePlateKey } from "../portal-shared/portal-crypto.js";
+import { normalizeChassisKey, normalizePlateKey, normalizeRenavamKey } from "../portal-shared/portal-crypto.js";
 import type { YardRepository } from "../yard/yard.repository.js";
+import type { EntryCorrectionScope } from "./impound-entry-correction.js";
 import { computeEventHash, genesisHash, type CrossAnchor } from "./impound.hashchain.js";
+import type { InspectionReviewFacts } from "./impound.inspection-review.js";
 import type {
   AddInspectionPhotoInput,
   CompleteInspectionInput,
@@ -115,6 +117,10 @@ export interface ImpoundRepository {
   completeInspection(input: CompleteInspectionInput): Promise<CompleteInspectionResult>;
   // Estado bruto para a guarda I3 (inspeção + conjuntos armazenados + conjuntos obrigatórios configurados).
   getIntakeState(tenantId: string, processId: string): Promise<IntakeState | undefined>;
+  // B-LEG-M02-09 — fatos da fila de conferência, em LOTE, para os processos já recortados pelo serviço: vistoria,
+  // fotos armazenadas (só estágio/posição), conjuntos do perfil, T.R.V. anexado e nomes de pátio/tipo. Tudo dentro
+  // da organização; nenhum storage_key/fileUrl.
+  listInspectionReviewFacts(tenantId: string, processes: readonly ImpoundProcess[]): Promise<readonly InspectionReviewFacts[]>;
 
   // ── PR-06: ocupação ATÔMICA (I1 real, 1 tx cross-módulo) ──────────────────────────────────────────────────
   findSpotAccessScope(tenantId: string, spotId: string): Promise<SpotAccessScope | undefined>;
@@ -124,6 +130,10 @@ export interface ImpoundRepository {
 
   // ── PR-06: verify-snapshot (I2, leitura consistente num só ponto) ─────────────────────────────────────────
   readChainSnapshot(tenantId: string, processId: string): Promise<ChainSnapshot | undefined>;
+
+  // VOLTA conf-pr676-seg-7-559 (AT-01) — unidade de trabalho da correção da data de entrada (porta em
+  // impound-entry-correction.ts). Opcional: sem ela, a correção da entrada falha fechada (nunca em passos soltos).
+  runEntryCorrection?<T>(tenantId: string, processId: string, work: (scope: EntryCorrectionScope) => Promise<T>): Promise<T>;
 
   reset?(): void;
 }
@@ -153,6 +163,7 @@ export class InMemoryImpoundRepository implements ImpoundRepository {
   // em produção a data nasce em impound_releases.released_at (consumação da liberação, bloco 06).
   private readonly releaseDates = new Map<string, Date>();
   private readonly lateEntryGrants: LateEntryGrant[] = [];
+  private readonly entryCorrectionQueue = new Map<string, Promise<void>>();
 
   // yardRepository OPCIONAL: habilita a alocação atômica cross-módulo (I1). Em memória a "atomicidade" é
   // single-thread; a corrida/rollback REAL (1 tx Postgres) roda no teste DB-gated.
@@ -223,8 +234,8 @@ export class InMemoryImpoundRepository implements ImpoundRepository {
     return process;
   }
 
-  // PR-06 (F-1) — abertura ATÔMICA do sweep: create (IN_REMOVAL) + abertura + RECEPTION (entered_at=completedAt),
-  // tudo numa operação (single-thread InMemory / 1 tx no Prisma). Nenhum half-open pode nascer.
+  // PR-06 (F-1) — abertura ATÔMICA do sweep: create (IN_REMOVAL) + evento de abertura, numa operação
+  // (single-thread InMemory / 1 tx no Prisma). A chegada é confirmada depois (FSM IN_REMOVAL→RECEPTION).
   // Ω-VID PR-05 — a semeadura da identidade agregadora e o AUTO-link de checklist são DB-gated (o InMemory não
   // injeta os repositórios de vehicle-identity/checklist): aqui os hints de veículo do input são OPCIONAIS e
   // ignorados (a prova autoritativa — identity_id setado, FK/CHECK, links AUTO — roda contra o Postgres vivo).
@@ -248,6 +259,7 @@ export class InMemoryImpoundRepository implements ImpoundRepository {
       enteredAt: undefined,
       frozenAt: undefined,
       originAuthority: input.originAuthority,
+      vehiclePlate: input.vehiclePlate,
       vehicleChassis: input.vehicleChassis,
       vehicleRenavam: input.vehicleRenavam,
       removalDocumentNumber: input.removalDocumentNumber,
@@ -267,15 +279,7 @@ export class InMemoryImpoundRepository implements ImpoundRepository {
       occurredAt: input.completedAt,
       actorId: input.actorId,
     });
-    const receiving: ImpoundProcess = { ...opened.process, status: "RECEPTION", enteredAt: input.completedAt };
-    this.processes.set(receiving.id, receiving);
-    const received = this.appendInternal(receiving, {
-      type: "STATUS_CHANGE",
-      payload: { from: "IN_REMOVAL", to: "RECEPTION", reason: "removal_reconciled" },
-      occurredAt: input.completedAt,
-      actorId: input.actorId,
-    });
-    return received.process;
+    return opened.process;
   }
 
   async listProcesses(input: ListImpoundProcessInput): Promise<ListImpoundProcessResult> {
@@ -287,6 +291,8 @@ export class InMemoryImpoundRepository implements ImpoundRepository {
       .filter((process) => input.yardId === undefined || process.yardId === input.yardId)
       .filter((process) => input.profileId === undefined || process.profileId === input.profileId)
       .filter((process) => input.vehicleTypeId === undefined || process.vehicleTypeId === input.vehicleTypeId)
+      .filter((process) => input.financialInstitutionId === undefined || process.financialInstitutionId === input.financialInstitutionId)
+      .filter((process) => input.financed === undefined || (process.financialInstitutionId !== undefined) === input.financed)
       .filter(
         (process) =>
           input.allowedYardIds === undefined ||
@@ -725,6 +731,38 @@ export class InMemoryImpoundRepository implements ImpoundRepository {
     return { inspection: completed, process: withEvent };
   }
 
+  async listInspectionReviewFacts(tenantId: string, processes: readonly ImpoundProcess[]): Promise<readonly InspectionReviewFacts[]> {
+    const { getMemoryAttachmentRepositoryForTests } = await import("../attachments/attachment.service.js");
+    const { getMemoryVehicleTypeRepositoryForTests } = await import("../vehicle-types/vehicle-types.service.js");
+    const attachments = getMemoryAttachmentRepositoryForTests();
+    const vehicleTypes = getMemoryVehicleTypeRepositoryForTests();
+    const facts: InspectionReviewFacts[] = [];
+    for (const process of processes) {
+      if (process.tenantId !== tenantId) continue;
+      const inspection = this.inspections.get(process.id);
+      const ownInspection = inspection && inspection.tenantId === tenantId ? inspection : undefined;
+      const photos = ownInspection
+        ? this.photos
+          .filter((photo) => photo.tenantId === tenantId && photo.inspectionId === ownInspection.id && photo.status === "stored")
+          .map((photo) => ({ stage: photo.stage, position: photo.position }))
+        : [];
+      const documents = await attachments.listAttachments(tenantId, "custody_document", process.id);
+      const hasRemovalDocument = documents.some((document) => document.status === "stored" && document.metadata.documentType === "trv");
+      const yard = process.yardId && this.yardRepository ? await this.yardRepository.findYardById(tenantId, process.yardId) : undefined;
+      const vehicleType = process.vehicleTypeId ? await vehicleTypes.findById(tenantId, process.vehicleTypeId) : undefined;
+      facts.push({
+        processId: process.id,
+        ...(ownInspection ? { inspection: ownInspection } : {}),
+        photos,
+        profileRequiredSets: this.profileRequiredSets.get(`${tenantId}:${process.profileId}`) ?? null,
+        hasRemovalDocument,
+        ...(yard ? { yardName: yard.name } : {}),
+        ...(vehicleType ? { vehicleTypeName: vehicleType.name } : {}),
+      });
+    }
+    return facts;
+  }
+
   async getIntakeState(tenantId: string, processId: string): Promise<IntakeState | undefined> {
     const process = await this.findProcessById(tenantId, processId);
     if (!process) return undefined;
@@ -848,7 +886,66 @@ export class InMemoryImpoundRepository implements ImpoundRepository {
     return this.profileRequiredSets.get(`${tenantId}:${profileId}`) ?? null;
   }
 
+  // VOLTA conf-pr676-seg-7-559 (AT-01) — a unidade de trabalho da correção da entrada em memória. O estado do
+  // PROCESSO (registro, eventos, âncoras e o ledger do repositório de cobrança de memória) é capturado antes e
+  // reposto na exceção; nada de outro processo é tocado. Correções do mesmo processo são serializadas entre si. A
+  // atomicidade real (transação) é a do PostgreSQL; este dublê só prova a lógica.
+  async runEntryCorrection<T>(tenantId: string, processId: string, work: (scope: EntryCorrectionScope) => Promise<T>): Promise<T> {
+    const { createMemoryChargeService, getMemoryChargeRepositoryForTests } = await import("../charging/charge.service.js");
+    const chargeRepository = getMemoryChargeRepositoryForTests();
+    const charges = createMemoryChargeService();
+    const key = `${tenantId}:${processId}`;
+    const previous = this.entryCorrectionQueue.get(key) ?? Promise.resolve();
+    const run = previous.then(async () => {
+      const restoreCustody = this.captureProcessState(tenantId, processId);
+      const restoreLedger = chargeRepository.captureProcessCharges(tenantId, processId);
+      try {
+        return await work({
+          impound: this,
+          reconcileDailyAccrual: (input) =>
+            charges.reconcileDailyAccrual(input.tenantId, input.processId, input.actorId, new Date(), input.previousEnteredAt),
+        });
+      } catch (error) {
+        restoreLedger();
+        restoreCustody();
+        throw error;
+      }
+    });
+    const settled = run.then(() => undefined, () => undefined);
+    this.entryCorrectionQueue.set(key, settled);
+    try {
+      return await run;
+    } finally {
+      if (this.entryCorrectionQueue.get(key) === settled) this.entryCorrectionQueue.delete(key);
+    }
+  }
+
+  async findProcessByIdForUpdate(tenantId: string, processId: string): Promise<ImpoundProcess | undefined> {
+    return this.findProcessById(tenantId, processId);
+  }
+
+  // Captura o registro, os eventos e as âncoras de UM processo; a função devolvida repõe exatamente esse estado
+  // (remove o que foi acrescentado depois), sem tocar outro processo.
+  private captureProcessState(tenantId: string, processId: string): () => void {
+    const process = this.processes.get(processId);
+    const events = new Set(this.events);
+    const anchors = new Set(this.anchors);
+    return () => {
+      if (process) this.processes.set(processId, process);
+      else this.processes.delete(processId);
+      for (let index = this.events.length - 1; index >= 0; index -= 1) {
+        const event = this.events[index]!;
+        if (event.tenantId === tenantId && event.processId === processId && !events.has(event)) this.events.splice(index, 1);
+      }
+      for (let index = this.anchors.length - 1; index >= 0; index -= 1) {
+        const anchor = this.anchors[index]!;
+        if (anchor.tenantId === tenantId && anchor.processId === processId && !anchors.has(anchor)) this.anchors.splice(index, 1);
+      }
+    };
+  }
+
   reset(): void {
+    this.entryCorrectionQueue.clear();
     this.processes.clear();
     this.events.length = 0;
     this.anchors.length = 0;
@@ -940,8 +1037,18 @@ function matchesSearch(process: ImpoundProcess, search: string): boolean {
 
   // Placa normalizada (Mercosul com/sem hífen): a busca "ZZZ-9Z99" tem de achar "ZZZ9Z99" gravada, e vice-versa.
   const normalizedSearch = normalizePlateKey(search);
-  if (normalizedSearch.length > 0 && process.vehiclePlate !== undefined) {
-    return normalizePlateKey(process.vehiclePlate).includes(normalizedSearch);
+  if (normalizedSearch.length > 0 && process.vehiclePlate !== undefined && normalizePlateKey(process.vehiclePlate).includes(normalizedSearch)) {
+    return true;
+  }
+  // B-LEG-M01-03 (aceite 013) — chassi e RENAVAM também casam pela chave canônica: busca "9bw zz" acha "9BWZZ",
+  // e "001.234.567-89" acha "00123456789".
+  const normalizedChassis = normalizeChassisKey(search);
+  if (normalizedChassis.length > 0 && process.vehicleChassis !== undefined && normalizeChassisKey(process.vehicleChassis).includes(normalizedChassis)) {
+    return true;
+  }
+  const normalizedRenavam = normalizeRenavamKey(search);
+  if (normalizedRenavam.length > 0 && process.vehicleRenavam !== undefined && normalizeRenavamKey(process.vehicleRenavam).includes(normalizedRenavam)) {
+    return true;
   }
   return false;
 }

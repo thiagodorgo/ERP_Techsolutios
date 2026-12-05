@@ -4,6 +4,7 @@ import test, { after } from "node:test";
 
 import { createOrgWithUser } from "./helpers/auth-identity-fixture.js";
 import { dropHarnessObjects, runHarnessDdl, waitForRoleSessionBlockedBy } from "./helpers/pg-barrier.js";
+import { travarConcessaoAposOrigem, travarPrimeiraEscritaDoEmail, travarReligacaoAposMover } from "./helpers/senha-corrida-barreiras.js";
 import { administradorDe, papelGlobal } from "./helpers/users-seg-desativado-sessao.js";
 import { bearer, call, desmontarArnes, login, montarArnes, novaFamilia, trocarSenha, type Arnes, type Familia } from "./bapporg2s_familia-helper.js";
 
@@ -140,25 +141,17 @@ for (const quem of ["origem", "outro"] as const) {
     const adminR = await administradorDe(h, resetter.tenantId);
     const adminZ = await administradorDe(h, z);
 
-    let soltar!: () => void;
-    const solta = new Promise<void>((resolve) => { soltar = resolve; });
-    let travou!: () => void;
-    const travada = new Promise<void>((resolve) => { travou = resolve; });
-    const trava = h.admin.$transaction(async (tx) => {
-      await tx.$queryRaw`SELECT id FROM roles WHERE key = 'field_technician' FOR UPDATE`;
-      travou();
-      await solta;
-    }, { timeout: 60_000 });
-
-    await travada;
+    // A barreira é a identidade DESTA família (helpers/senha-corrida-barreiras.ts): a concessão para no vínculo do par
+    // novo, depois de ler a origem com FOR SHARE. Nunca a linha de sistema de `roles`, que é de todas as suítes do banco.
+    const barreira = await travarConcessaoAposOrigem(h, f.identityId);
     const grant = call(h, "/api/v1/users/access-grants", { method: "POST", headers: adminZ.headers, body: { email: f.email, name: "Técnico do grupo" } });
     const w1 = await ate(h, 1, 5_000);
-    assert.equal(w1, 1, "coreografia: a concessão está parada na trava do papel");
+    assert.equal(w1, 1, "coreografia: a concessão está parada na trava da identidade");
     const reset = call(h, `/api/v1/auth/users/${resetter.userId}/reset-password`, { method: "POST", headers: adminR.headers, body: {} });
     const w2 = await ate(h, 2, 1_500);
     console.log(`# SONDA ${quem}: esperando na trava antes de soltar = ${w2}`);
-    soltar();
-    await trava;
+    barreira.soltar();
+    await barreira.fim;
     const [g, r] = await Promise.all([grant, reset]);
 
     assert.equal(g.status, 201, `concessão ${g.status} ${JSON.stringify(g.body).slice(0, 160)}`);
@@ -186,23 +179,13 @@ for (const pares of [1, 2] as const) {
     const token = String(session.body.data.access_token ?? session.body.data.accessToken);
     const nova = "SenhaNova!2026-G9b-Aa";
 
-    let soltar!: () => void;
-    const solta = new Promise<void>((resolve) => { soltar = resolve; });
-    let travou!: () => void;
-    const travada = new Promise<void>((resolve) => { travou = resolve; });
-    const trava = h.admin.$transaction(async (tx) => {
-      await tx.$queryRaw`SELECT id FROM roles WHERE key = 'field_technician' FOR UPDATE`;
-      travou();
-      await solta;
-    }, { timeout: 60_000 });
-
-    await travada;
+    const barreira = await travarConcessaoAposOrigem(h, f.identityId);
     const grant = call(h, "/api/v1/users/access-grants", { method: "POST", headers: adminZ.headers, body: { email: f.email, name: "Técnico do grupo" } });
-    assert.equal(await ate(h, 1, 5_000), 1, "coreografia: a concessão está parada na trava do papel");
+    assert.equal(await ate(h, 1, 5_000), 1, "coreografia: a concessão está parada na trava da identidade");
     const troca = trocarSenha(h, token, f.password, nova);
     const w2 = await ate(h, 2, 1_500);
-    soltar();
-    await trava;
+    barreira.soltar();
+    await barreira.fim;
     const [g, t] = await Promise.all([grant, troca]);
 
     assert.equal(g.status, 201, `concessão ${g.status} ${JSON.stringify(g.body).slice(0, 160)}`);
@@ -246,27 +229,14 @@ for (const pares of [1, 2] as const) {
     let corpo: unknown;
 
     try {
-      let soltar!: () => void;
-      const solta = new Promise<void>((resolve) => { soltar = resolve; });
-      let travou!: () => void;
-      const travada = new Promise<void>((resolve) => { travou = resolve; });
-      let travaPid = 0;
-      const trava = h.admin.$transaction(async (tx) => {
-        await tx.$queryRaw`SELECT id FROM roles WHERE key = 'field_technician' FOR UPDATE`;
-        const [{ pid }] = await tx.$queryRaw<Array<{ pid: number }>>`SELECT pg_backend_pid() AS pid`;
-        travaPid = Number(pid);
-        travou();
-        await solta;
-      }, { timeout: 60_000 });
-
-      await travada;
+      const barreira = await travarConcessaoAposOrigem(h, f.identityId);
       const grant = call(h, "/api/v1/users/access-grants", { method: "POST", headers: adminZ.headers, body: { email: f.email, name: "Técnico do grupo" } });
-      // W1: a CONCESSÃO parada na trava do papel (transactionid), bloqueada pelo pid da própria trava.
+      // W1: a CONCESSÃO parada na trava da identidade da família (transactionid/tuple), bloqueada pelo pid da barreira.
       const w1 = await waitForRoleSessionBlockedBy(h.admin, {
         roleName: h.role.roleName,
-        blockedByPid: travaPid,
+        blockedByPid: barreira.pid,
         locktypes: ["transactionid", "tuple"],
-        label: "a concessão parada na trava do papel",
+        label: "a concessão parada na trava da identidade",
         timeoutMs: 5_000,
       });
       const troca = trocarSenha(h, token, f.password, nova);
@@ -278,8 +248,8 @@ for (const pares of [1, 2] as const) {
         label: "a troca esperando a concessão na linha de origem",
         timeoutMs: 1_500,
       });
-      soltar();
-      await trava;
+      barreira.soltar();
+      await barreira.fim;
       [g, t] = await Promise.all([grant, troca]);
     } catch (error) {
       corpo = error;
@@ -320,33 +290,21 @@ test("GP-ATOM-TARDIA+ — positivo: a troca grava ANTES de a concessão ler a or
   const token = String(session.body.data.access_token ?? session.body.data.accessToken);
   const nova = "SenhaNova!2026-AtomPos-Aa";
 
-  // A concessão para na PRIMEIRA escrita (a linha 'em_curso' de user_creation_log), ANTES de ler a origem FOR SHARE.
-  let soltar!: () => void;
-  const solta = new Promise<void>((resolve) => { soltar = resolve; });
-  let travou!: () => void;
-  const travada = new Promise<void>((resolve) => { travou = resolve; });
-  let travaPid = 0;
-  const trava = h.admin.$transaction(async (tx) => {
-    await tx.$executeRaw`LOCK TABLE user_creation_log IN EXCLUSIVE MODE`;
-    const [{ pid }] = await tx.$queryRaw<Array<{ pid: number }>>`SELECT pg_backend_pid() AS pid`;
-    travaPid = Number(pid);
-    travou();
-    await solta;
-  }, { timeout: 60_000 });
-
-  await travada;
+  // A concessão para na PRIMEIRA escrita (a linha 'em_curso' de user_creation_log), ANTES de ler a origem FOR SHARE: a
+  // barreira é uma linha 'em_curso' do MESMO e-mail (índice único parcial), nunca a tabela inteira de todas as suítes.
+  const barreira = await travarPrimeiraEscritaDoEmail(h, z, f.email);
   const grant = call(h, "/api/v1/users/access-grants", { method: "POST", headers: adminZ.headers, body: { email: f.email, name: "Técnico do grupo" } });
   await waitForRoleSessionBlockedBy(h.admin, {
     roleName: h.role.roleName,
-    blockedByPid: travaPid,
+    blockedByPid: barreira.pid,
     locktypes: ["relation", "transactionid", "tuple"],
     label: "a concessão parada na primeira escrita",
     timeoutMs: 5_000,
   });
   const t = await trocarSenha(h, token, f.password, nova);
   assert.equal(t.status, 200, "a troca conclui 200 com a concessão ainda parada antes de ler a origem");
-  soltar();
-  await trava;
+  barreira.soltar();
+  await barreira.fim;
   const g = await grant;
   assert.equal(g.status, 201, "a concessão conclui 201 depois da troca");
 
@@ -435,29 +393,25 @@ for (const ordem of ["x<h", "x>h"] as const) {
     const h = await harness();
     const c = await cenarioGr8(h, `gr8lv${ordem === "x<h" ? "a" : "b"}`, ordem);
     const antes = await credenciaisXH(h, c);
-    const p = portaoGr8();
-    const trava = h.admin.$transaction(async (tx) => {
-      await tx.$executeRaw`LOCK TABLE auth_identity_link_events IN SHARE MODE`;
-      p.avisar();
-      await p.aberto;
-    }, { maxWait: 10_000, timeout: 60_000 });
-    await p.pronto;
+    // A barreira é a identidade da família (o UPDATE que move o vínculo provado espera a FK dela), nunca a tabela
+    // inteira da trilha, que é de todas as suítes do banco.
+    const trava = await travarReligacaoAposMover(h, c.f.identityId);
     let religacao: RespGr8 | undefined;
     let reset: RespGr8 | undefined;
     try {
       const relP = call(h, "/api/v1/auth/identity-links", { method: "POST", headers: bearer(c.token), body: { tenantId: c.w.tenantId, email: c.f.email, password: c.wPassword } });
-      assert.equal(await bloqueadoOuRespondeu(h, relP, /auth_identity_link_events/), "bloqueado", "coreografia: a religação parou depois de mover o vínculo");
+      assert.equal(await bloqueadoOuRespondeu(h, relP, /UPDATE\s+"public"\."auth_identity_links"\s+SET/), "bloqueado", "coreografia: a religação parou depois de mover o vínculo");
       const resetP = call(h, `/api/v1/auth/users/${c.home.userId}/reset-password`, { method: "POST", headers: c.adminH.headers, body: {} });
       const barreira = await bloqueadoOuRespondeu(h, resetP, /FROM auth_identity_links[\s\S]*FOR UPDATE/);
       console.log(`# GR8-LV ${ordem} barreira da redefinição: ${barreira}`);
       assert.equal(barreira, "bloqueado", "GR8-LV: a redefinição espera a religação em voo (não decide sobre vínculo não confirmado)");
-      p.abrir();
-      await trava;
+      trava.soltar();
+      await trava.fim;
       religacao = await relP;
       reset = await resetP;
     } finally {
-      p.abrir();
-      await trava.catch(() => undefined);
+      trava.soltar();
+      await trava.fim.catch(() => undefined);
     }
     console.log(`# GR8-LV ${ordem} ${JSON.stringify({ religacao: religacao.status, reset: reset.status, reason: reset.body?.error?.reason ?? null })}`);
     assert.equal(religacao.status, 201, "GR8-LV: a religação confirma");

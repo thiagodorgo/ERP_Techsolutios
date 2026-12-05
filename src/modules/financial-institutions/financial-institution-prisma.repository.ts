@@ -61,8 +61,35 @@ export class PrismaFinancialInstitutionRepository implements FinancialInstitutio
       this.client.financialInstitution.count({ where }),
     ]);
 
+    const creatorIds = [...new Set(items.map((item) => item.created_by).filter((id): id is string => id !== null))];
+    const [creators, processCounts] = await Promise.all([
+      creatorIds.length === 0
+        ? Promise.resolve([])
+        : this.client.user.findMany({
+            where: { tenant_id: input.tenantId, id: { in: creatorIds } },
+            select: { id: true, name: true },
+          }),
+      items.length === 0
+        ? Promise.resolve([])
+        : this.client.impoundProcess.groupBy({
+            by: ["financial_institution_id"],
+            where: {
+              tenant_id: input.tenantId,
+              financial_institution_id: { in: items.map((item) => item.id) },
+              status: { in: ["RECEPTION", "ACTIVE_CUSTODY", "RELEASE_IN_PROGRESS", "JUDICIAL_HOLD", "AUCTION_ELIGIBLE", "AUCTION_PREP", "LOTTED", "AUCTIONED", "AUCTION_CLOSED"] },
+            },
+            _count: { _all: true },
+          }),
+    ]);
+    const creatorNameById = new Map(creators.map((creator) => [creator.id, creator.name]));
+    const processCountById = new Map(processCounts.map((entry) => [entry.financial_institution_id, entry._count._all]));
+
     return {
-      items: items.map(mapFinancialInstitutionRecord),
+      items: items.map((item) => ({
+        ...mapFinancialInstitutionRecord(item),
+        processCount: processCountById.get(item.id) ?? 0,
+        createdByName: item.created_by ? creatorNameById.get(item.created_by) : undefined,
+      })),
       total,
       limit: input.limit,
       offset: input.offset,

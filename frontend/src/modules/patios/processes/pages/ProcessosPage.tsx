@@ -1,4 +1,4 @@
-import { ArrowRight, FileStack, Plus, RefreshCw } from "lucide-react";
+import { ArrowRight, FileStack, Landmark, Plus, RefreshCw, X } from "lucide-react";
 import type { CSSProperties } from "react";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
@@ -21,6 +21,8 @@ import { useAutoRefresh } from "../../../../hooks/useAutoRefresh";
 import { useAuth } from "../../../../providers/AuthProvider";
 import { usePermissions } from "../../../../providers/PermissionProvider";
 import { useTenantContext } from "../../../../providers/TenantProvider";
+import { KpiStatCard } from "../../../../components/patterns";
+import { useFinancialInstitutions } from "../../../registry/financial-institutions/useFinancialInstitutions";
 import { listYardsFromApi } from "../../yards/yards.service";
 import type { YardItem } from "../../yards/yards.types";
 import { listVehicleTypesFromApi } from "../../../registry/vehicle-types/vehicle-types.service";
@@ -29,6 +31,7 @@ import { NovoProcessoModal } from "../components/NovoProcessoModal";
 import { ProcessStatusChip } from "../components/ProcessStatusChip";
 import { formatDate, getVehicleLabel, STATUS_OPTIONS } from "../processes.adapter";
 import {
+  PROCESS_ALTERNATE_COLUMNS,
   PROCESS_COLUMN_OPTIONS,
   PROCESS_DEFAULT_COLUMNS,
   PROCESS_LIST_SCREEN_KEY,
@@ -59,6 +62,8 @@ export function ProcessosPage() {
   const [statusFilter, setStatusFilter] = useState<ProcessStatusFilter>("all");
   const [yardFilter, setYardFilter] = useState("");
   const [vehicleTypeFilter, setVehicleTypeFilter] = useState("");
+  const [financialInstitutionFilter, setFinancialInstitutionFilter] = useState(() => searchParams.get("financeira") ?? "");
+  const [financedOnly, setFinancedOnly] = useState(() => searchParams.get("financiado") === "sim" || Boolean(searchParams.get("financeira")));
   const [authorityFilter, setAuthorityFilter] = useState("");
   const [periodStart, setPeriodStart] = useState("");
   const [periodEnd, setPeriodEnd] = useState("");
@@ -70,7 +75,7 @@ export function ProcessosPage() {
   // Filtro ou ordenação trocados → volta para a primeira página (o servidor é a fonte da página).
   useEffect(() => {
     setPage(1);
-  }, [serverSearch, queueFilter, statusFilter, yardFilter, vehicleTypeFilter, authorityFilter, periodStart, periodEnd, sort]);
+  }, [serverSearch, queueFilter, statusFilter, yardFilter, vehicleTypeFilter, financialInstitutionFilter, financedOnly, authorityFilter, periodStart, periodEnd, sort]);
 
   // B-LEG-M01-02 — filtros, PAGINAÇÃO e ORDENAÇÃO vão para o servidor (processes.list.ts monta offset e sort_by).
   const filters = useMemo<ProcessesFilters>(
@@ -80,6 +85,8 @@ export function ProcessosPage() {
         status: statusFilter,
         yardId: yardFilter,
         vehicleTypeId: vehicleTypeFilter,
+        financialInstitutionId: financialInstitutionFilter || undefined,
+        financed: financedOnly ? true : undefined,
         search: serverSearch,
         authority: authorityFilter,
         periodStart,
@@ -88,13 +95,15 @@ export function ProcessosPage() {
         page,
         pageSize,
       }),
-    [statusFilter, yardFilter, vehicleTypeFilter, queueFilter, serverSearch, authorityFilter, periodStart, periodEnd, sort, page, pageSize],
+    [statusFilter, yardFilter, vehicleTypeFilter, financialInstitutionFilter, financedOnly, queueFilter, serverSearch, authorityFilter, periodStart, periodEnd, sort, page, pageSize],
   );
   const { items, pagination, loading, error, refresh } = useProcesses(filters);
   useAutoRefresh(refresh, { enabled: Boolean(activeContext) });
 
   const [yards, setYards] = useState<YardItem[]>([]);
   const [vehicleTypes, setVehicleTypes] = useState<VehicleTypeItem[]>([]);
+  const canReadFinancialInstitutions = can("financial_institutions:read");
+  const { items: financialInstitutions } = useFinancialInstitutions({ enabled: canReadFinancialInstitutions });
 
   const canCreate = can("impound:create");
 
@@ -258,7 +267,7 @@ export function ProcessosPage() {
   const pageStart = pagination.total === 0 ? 0 : (page - 1) * pageSize + 1;
   const pageEnd = Math.min(page * pageSize, pagination.total);
 
-  const hasAnyFilter = serverSearch.trim().length > 0 || queueFilter !== "all" || statusFilter !== "all" || yardFilter.length > 0 || vehicleTypeFilter.length > 0 || authorityFilter.trim().length > 0 || periodStart.length > 0 || periodEnd.length > 0;
+  const hasAnyFilter = serverSearch.trim().length > 0 || queueFilter !== "all" || statusFilter !== "all" || yardFilter.length > 0 || vehicleTypeFilter.length > 0 || financialInstitutionFilter.length > 0 || financedOnly || authorityFilter.trim().length > 0 || periodStart.length > 0 || periodEnd.length > 0;
 
   return (
     <section className="page-stack work-orders-page">
@@ -289,6 +298,18 @@ export function ProcessosPage() {
         </Alert>
       ) : null}
 
+      <div className="pat-kpi-row pat-kpi-row--5">
+        <KpiStatCard icon={Landmark} iconBg="var(--surface-panel-muted)" iconColor="var(--color-status-info)" value={financedOnly ? pagination.total : canReadFinancialInstitutions ? financialInstitutions.reduce((sum, item) => sum + item.processCount, 0) : "—"} label="Financiados" hint={financedOnly ? "processos financiados na lista · clique para tirar o filtro" : "em pátio · clique para filtrar a lista"} pressed={financedOnly} onClick={() => { setFinancedOnly((current) => !current); if (financedOnly) setFinancialInstitutionFilter(""); }} />
+      </div>
+      {financedOnly ? (
+        <div className="pat-filtro-chip-bar">
+          <span className="pat-filtro-chip">
+            {financialInstitutionFilter ? `Financiados · ${financialInstitutions.find((item) => item.id === financialInstitutionFilter)?.name ?? "financeira escolhida"}` : "Financiados"}
+            <button type="button" aria-label="Limpar o filtro de financiados" onClick={() => { setFinancedOnly(false); setFinancialInstitutionFilter(""); }}><X size={11} aria-hidden /></button>
+          </span>
+        </div>
+      ) : null}
+
       <div style={filterRowStyle}>
         <Select label="Fila" value={queueFilter} onChange={(event) => setQueueFilter(event.target.value as ImpoundQueueFilter)}>
           <option value="all">Todas as filas</option>
@@ -317,6 +338,10 @@ export function ProcessosPage() {
             <option key={item.id} value={item.id}>{item.name}</option>
           ))}
         </Select>
+        {canReadFinancialInstitutions ? <Select label="Financeira" value={financialInstitutionFilter} onChange={(event) => { setFinancialInstitutionFilter(event.target.value); setFinancedOnly(Boolean(event.target.value)); }}>
+          <option value="">Todas as financeiras</option>
+          {financialInstitutions.filter((item) => item.isActive || item.id === financialInstitutionFilter).map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}
+        </Select> : null}
         <Input label="Autoridade" value={authorityFilter} onChange={(event) => setAuthorityFilter(event.target.value)} placeholder="Autoridade solicitante" />
         <Input type="date" label="Período (de)" value={periodStart} onChange={(event) => setPeriodStart(event.target.value)} />
         <Input type="date" label="Período (até)" value={periodEnd} onChange={(event) => setPeriodEnd(event.target.value)} />
@@ -326,6 +351,7 @@ export function ProcessosPage() {
           onToggle={(columnKey) => chooseColumns(toggleColumn(visibleColumns, PROCESS_COLUMN_OPTIONS, columnKey))}
           presets={[
             { label: "Visão principal", columns: PROCESS_DEFAULT_COLUMNS },
+            { label: "Visão alternativa", columns: PROCESS_ALTERNATE_COLUMNS },
           ]}
           onPreset={chooseColumns}
         />

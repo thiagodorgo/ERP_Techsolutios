@@ -898,17 +898,78 @@ if (!connectionString) {
 
   test("[T-17-CADASTRO-db] o cadastro desliga e nunca liga o consentimento, nem para o titular", async () => {
     const h = await harness();
-    // (a) concorrente: A segura; R (app) na fila; o PATCH do titular-gestor com tracking_consent:true atrás dela.
+    // (a) concorrente, ordem A→R→F na linha (Emenda 1.1): A segura a linha; o formulário F lê o consentimento AINDA
+    // ligado; a revogação R (app) entra na fila da linha com o UPDATE dela; a escrita de F entra ATRÁS de R. Soltando A,
+    // R confirma a revogação antes da escrita de F: só a omissão do campo `true` (no-op) impede F de religar. Com F na
+    // frente e R por último, R apagaria a escrita indevida de F e o caso não provaria nada.
+    // A revogação pelo app espera a trava no máximo 3 s (prazo do produto) e o PATCH leva de 1 a 3 s só para chegar ao
+    // handler; por isso F começa antes e para num portão do arnês entre a leitura/guarda e a escrita (nenhuma transação
+    // aberta), e só segue depois que R está provada na fila. As esperas são provadas pelo grafo do Postgres (pid +
+    // statement + application_name) e pelo portão, nunca por relógio; o prazo só transforma espera sem fim em vermelho.
     const s = await holderManager(h, "cad-a");
     await pause(20);
     const { A, aPid, releaseAll } = await holdA(h, s, 1);
+    const inFlight: Promise<unknown>[] = [];
+    const { createDefaultOperatorProfileService } = await import("../src/modules/operator-profiles/operator-profile.service.js");
+    type ProfileWrite = { readonly profileId?: string; readonly lockTimeoutMs?: number };
+    const liveRepository = ((await createDefaultOperatorProfileService()) as unknown as {
+      repository: { update: (input: ProfileWrite) => Promise<unknown> };
+    }).repository;
+    const realUpdate = liveRepository.update;
+    const ownUpdate = Object.prototype.hasOwnProperty.call(liveRepository, "update");
+    const fAtWrite = gate();
+    const fGo = gate();
+    // Só a escrita do cadastro deste perfil (sem prazo de trava) para no portão; a da revogação (com prazo) passa direto.
+    liveRepository.update = (input) => {
+      if (input.profileId === s.profileId && input.lockTimeoutMs === undefined) {
+        fAtWrite.open();
+        return fGo.opened.then(() => realUpdate.call(liveRepository, input));
+      }
+      return realUpdate.call(liveRepository, input);
+    };
     try {
-      const R = captureSettled(post(h, REVOKE_ROUTE, s.tech, decision()));
-      const seenR = await waitForOwnBlockedOrSettled(h.admin, { applicationName: APP, loser: R, blockedBy: aPid, label: "R", timeoutMs: 3_000 });
-      assert.match(String(seenR), /^bloqueado/, `R espera A (${String(seenR)})`);
+      assert.ok(aPid !== undefined, "a sessão de A, que segura a linha do perfil, tem pid observável");
       const F = captureSettled(patchProfile(h, s, s.tech, { phone: "11988887777", tracking_consent: true }));
-      const seenF = await waitBlockedCount(h, 2, F, "F");
-      assert.match(seenF, /^bloqueado/, `o formulário espera na fila da linha (${seenF})`);
+      inFlight.push(F);
+      const fStage = await Promise.race([
+        fAtWrite.opened.then(() => "no portão"),
+        F.then((o) => `resolvido antes da escrita: ${outcomeOf(o as never)}`),
+        pause(10_000).then(() => "prazo"),
+      ]);
+      assert.equal(fStage, "no portão", "o formulário leu o consentimento ligado, passou a guarda e parou antes de escrever");
+      const R = captureSettled(post(h, REVOKE_ROUTE, s.tech, decision()));
+      inFlight.push(R);
+      const seenR = await waitForOwnBlockedOrSettled(h.admin, {
+        applicationName: APP,
+        loser: R,
+        blockedBy: aPid,
+        queryFragment: 'UPDATE "public"."operator_profiles"',
+        label: "R atrás de A",
+        timeoutMs: 3_000,
+      });
+      assert.match(seenR, /^bloqueado/, `o UPDATE da revogação espera A (${seenR})`);
+      const rPid = (await lockGraph(h)).find(
+        (row) => row.wait === "Lock" && row.blockers.includes(aPid) && /UPDATE.*operator_profiles/i.test(row.query),
+      )?.pid;
+      assert.ok(rPid !== undefined, "a sessão da revogação bloqueada por A tem pid observável");
+      fGo.open();
+      const seenF = await waitForOwnBlockedOrSettled(h.admin, {
+        applicationName: APP,
+        loser: F,
+        blockedBy: rPid,
+        queryFragment: 'UPDATE "public"."operator_profiles"',
+        label: "F atrás de R",
+        timeoutMs: 3_000,
+      });
+      assert.match(seenF, /^bloqueado/, `o formulário leu o estado ligado e espera a revogação na escrita (${seenF})`);
+      // As duas arestas no grafo da própria suíte, com A ainda retida: R→A e F→R, com F ≠ R.
+      const graph = await lockGraph(h);
+      const rRow = graph.find((row) => row.pid === rPid);
+      const fRow = graph.find(
+        (row) => row.pid !== rPid && row.wait === "Lock" && row.blockers.includes(rPid) && /UPDATE.*operator_profiles/i.test(row.query),
+      );
+      assert.ok(rRow !== undefined && rRow.wait === "Lock" && rRow.blockers.includes(aPid), `aresta R→A (${JSON.stringify(graph)})`);
+      assert.ok(fRow !== undefined, `aresta F→R no UPDATE do formulário (${JSON.stringify(graph)})`);
       releaseAll();
       const [, r, f] = await Promise.all([A, R, F]);
       const phone = (await h.admin.$queryRawUnsafe<Array<{ phone: string | null }>>("SELECT phone FROM operator_profiles WHERE id = $1::uuid", s.profileId))[0]?.phone;
@@ -918,8 +979,11 @@ if (!connectionString) {
         { R: "http200:applied", F: "http200", final: false, phone: "11988887777", next: 422 },
       );
     } finally {
+      fGo.open();
       releaseAll();
-      await A;
+      await Promise.all([A, ...inFlight]);
+      if (ownUpdate) liveRepository.update = realUpdate;
+      else Reflect.deleteProperty(liveRepository, "update");
     }
     // (b) em série: revoga pelo app; DEPOIS o formulário que ainda mostra "consentiu".
     const s2 = await holderManager(h, "cad-b");

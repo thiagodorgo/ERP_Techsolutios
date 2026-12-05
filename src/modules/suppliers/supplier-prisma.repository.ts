@@ -57,6 +57,14 @@ export class PrismaSupplierRepository implements SupplierRepository {
     return supplier ? mapSupplierRecord(supplier) : undefined;
   }
 
+  async findByDocument(tenantId: string, document: string): Promise<Supplier[]> {
+    const records = await this.client.supplier.findMany({
+      where: { tenant_id: tenantId, document },
+      orderBy: [{ created_at: "desc" }],
+    });
+    return records.map(mapSupplierRecord);
+  }
+
   async update(input: UpdateSupplierInput): Promise<Supplier | undefined> {
     try {
       const updated = await this.client.supplier.updateManyAndReturn({
@@ -97,6 +105,10 @@ export class RlsPrismaSupplierRepository implements SupplierRepository {
 
   findById(tenantId: string, supplierId: string): Promise<Supplier | undefined> {
     return withTenantRls(this.prismaClient, tenantId, (tx) => new PrismaSupplierRepository(tx).findById(tenantId, supplierId));
+  }
+
+  findByDocument(tenantId: string, document: string): Promise<Supplier[]> {
+    return withTenantRls(this.prismaClient, tenantId, (tx) => new PrismaSupplierRepository(tx).findByDocument(tenantId, document));
   }
 
   update(input: UpdateSupplierInput): Promise<Supplier | undefined> {

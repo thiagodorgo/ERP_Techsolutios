@@ -2,10 +2,12 @@ import type { Prisma, PrismaClient } from "@prisma/client";
 
 import { endOfBusinessDay } from "../../config/business-time.js";
 import { setTenantRlsContext, withTenantRls } from "../../database/rls.js";
-import { normalizePlateKey } from "../portal-shared/portal-crypto.js";
+import { normalizeChassisKey, normalizePlateKey, normalizeRenavamKey } from "../portal-shared/portal-crypto.js";
 import { PrismaVehicleIdentityRepository } from "../vehicle-identities/vehicle-identity-prisma.repository.js";
 import { PrismaImpoundChecklistLinkRepository } from "./impound.checklist-link-prisma.repository.js";
+import type { EntryCorrectionScope } from "./impound-entry-correction.js";
 import { computeEventHash, genesisHash, type CrossAnchor } from "./impound.hashchain.js";
+import type { InspectionReviewFacts } from "./impound.inspection-review.js";
 import { appendOutboxEventTx, buildOutboxPayloadFromCustodyEvent } from "./impound.outbox.repository.js";
 import type {
   AddInspectionPhotoResult,
@@ -53,6 +55,9 @@ import type {
 import { ImpoundError } from "./impound.types.js";
 
 type PrismaExecutor = PrismaClient | Prisma.TransactionClient;
+
+// AT-01 — prazo da transação da correção da entrada (reconciliação de muitas diárias numa só tx).
+const ENTRY_CORRECTION_TX_TIMEOUT_MS = 60_000;
 
 type LockedProcessRow = {
   readonly status: string;
@@ -134,8 +139,8 @@ export class PrismaImpoundRepository implements ImpoundRepository {
   }
 
   // PR-06 (F-1) — abertura ATÔMICA do sweep numa ÚNICA tx (garantida pelo wrapper RLS): INSERT do processo
-  // (IN_REMOVAL) + abertura (seq=1) + UPDATE status=RECEPTION/entered_at=completedAt + STATUS_CHANGE (seq=2).
-  // Se qualquer passo falhar → rollback total ⇒ NENHUM half-open (IN_REMOVAL sem entered_at) nasce. Idempotência
+  // (IN_REMOVAL) + evento de abertura (seq=1). A chegada é CONFIRMADA depois (FSM IN_REMOVAL→RECEPTION).
+  // Se qualquer passo falhar → rollback total. Idempotência
   // OS→custódia pelo índice PARCIAL único (23505 → 409 duplicate_service_order) — a tx inteira reverte.
   async openFromRemovalAtomic(input: OpenFromRemovalInput): Promise<ImpoundProcess> {
     const regime = await this.requireProfileRegime(input.tenantId, input.profileId);
@@ -163,6 +168,7 @@ export class PrismaImpoundRepository implements ImpoundRepository {
           regime_daily_service_catalog_id: regime.daily_service_catalog_id,
           status: "IN_REMOVAL",
           origin_authority: input.originAuthority,
+          vehicle_plate: input.vehiclePlate ?? null,
           vehicle_chassis: input.vehicleChassis ?? null,
           vehicle_renavam: input.vehicleRenavam ?? null,
           removal_document_number: input.removalDocumentNumber ?? null,
@@ -182,26 +188,10 @@ export class PrismaImpoundRepository implements ImpoundRepository {
       occurredAt: input.completedAt,
       actorId: input.actorId,
     });
-    await this.client.impoundProcess.update({
-      where: { id: created.id },
-      data: { status: "RECEPTION", entered_at: input.completedAt },
-    });
-    const received = await this.insertEventTx(
-      input.tenantId,
-      created.id,
-      opening.process.custodySeqHead,
-      opening.process.custodyHashHead ?? null,
-      {
-        type: "STATUS_CHANGE",
-        payload: { from: "IN_REMOVAL", to: "RECEPTION", reason: "removal_reconciled" },
-        occurredAt: input.completedAt,
-        actorId: input.actorId,
-      },
-    );
     // Ω-VID PR-05 — AUTO-link dos ChecklistRun da OS ao processo (onde o checklist do guincho encontra o dossiê
     // de custódia). Idempotente (upsert na unique) e na MESMA tx: falha aqui reverte a abertura inteira.
     await this.autoLinkChecklistRuns(input.tenantId, created.id, input.serviceOrderId, input.actorId);
-    return received.process;
+    return opening.process;
   }
 
   // Ω-VID PR-05 (D-Ω-VID-05-SEED) — resolve/cria a identidade agregadora a partir do hint de placa da OS. Guard
@@ -343,6 +333,14 @@ export class PrismaImpoundRepository implements ImpoundRepository {
     return process ? mapProcess(process) : undefined;
   }
 
+  // VOLTA conf-pr676-seg-7-559 (AT-01) — leitura do processo SOB a trava (FOR UPDATE), para a unidade de trabalho da
+  // correção da entrada: a entrada anterior e o "nada mudou" vêm daqui, não de um retrato anterior à trava.
+  async findProcessByIdForUpdate(tenantId: string, processId: string): Promise<ImpoundProcess | undefined> {
+    const locked = await this.lockProcess(tenantId, processId);
+    if (!locked) return undefined;
+    return this.findProcessById(tenantId, processId);
+  }
+
   async updateProcess(input: UpdateImpoundProcessInput): Promise<ImpoundProcess | undefined> {
     const locked = await this.lockProcess(input.tenantId, input.processId);
     if (!locked) return undefined;
@@ -393,12 +391,18 @@ export class PrismaImpoundRepository implements ImpoundRepository {
 
   async createLateEntryGrant(input: CreateLateEntryGrantInput): Promise<LateEntryGrant> {
     const validOn = new Date(`${input.validOn}T00:00:00.000Z`);
-    const row = await this.client.impoundLateEntryGrant.upsert({
-      where: { tenant_id_requester_user_id_scope_valid_on: { tenant_id: input.tenantId, requester_user_id: input.requesterUserId, scope: input.scope, valid_on: validOn } },
-      update: { approver_user_id: input.approverUserId, reason: input.reason },
-      create: { tenant_id: input.tenantId, requester_user_id: input.requesterUserId, approver_user_id: input.approverUserId, scope: input.scope, reason: input.reason, valid_on: validOn },
-    });
-    return { id: row.id, tenantId: row.tenant_id, requesterUserId: row.requester_user_id, approverUserId: row.approver_user_id, scope: "impound_entry", reason: row.reason, validOn: row.valid_on.toISOString().slice(0, 10), createdAt: row.created_at };
+    try {
+      // SEG-1 (VOLTA) — a reemissão no MESMO dia preserva o aprovador e o motivo ORIGINAIS (paridade com o
+      // repositório de memória): o update é vazio, o upsert só cria quando não existe.
+      const row = await this.client.impoundLateEntryGrant.upsert({
+        where: { tenant_id_requester_user_id_scope_valid_on: { tenant_id: input.tenantId, requester_user_id: input.requesterUserId, scope: input.scope, valid_on: validOn } },
+        update: {},
+        create: { tenant_id: input.tenantId, requester_user_id: input.requesterUserId, approver_user_id: input.approverUserId, scope: input.scope, reason: input.reason, valid_on: validOn },
+      });
+      return { id: row.id, tenantId: row.tenant_id, requesterUserId: row.requester_user_id, approverUserId: row.approver_user_id, scope: "impound_entry", reason: row.reason, validOn: row.valid_on.toISOString().slice(0, 10), createdAt: row.created_at };
+    } catch (error) {
+      throw translateImpoundError(error);
+    }
   }
 
   async findLateEntryGrant(tenantId: string, requesterUserId: string, scope: "impound_entry", validOn: string): Promise<LateEntryGrant | undefined> {
@@ -869,6 +873,67 @@ export class PrismaImpoundRepository implements ImpoundRepository {
     return { inspection: mapInspection(updated), process };
   }
 
+  // B-LEG-M02-09 — fatos da fila de conferência em LOTE (uma consulta por tabela, nunca uma por processo).
+  async listInspectionReviewFacts(tenantId: string, processes: readonly ImpoundProcess[]): Promise<readonly InspectionReviewFacts[]> {
+    const own = processes.filter((process) => process.tenantId === tenantId);
+    if (own.length === 0) return [];
+    const processIds = own.map((process) => process.id);
+    const inspections = await this.client.intakeInspection.findMany({ where: { tenant_id: tenantId, process_id: { in: processIds } } });
+    const inspectionByProcess = new Map(inspections.map((row) => [row.process_id, mapInspection(row)] as const));
+    const inspectionIds = inspections.map((row) => row.id);
+    const photoRows = inspectionIds.length === 0
+      ? []
+      : await this.client.attachment.findMany({
+        where: { tenant_id: tenantId, entity_type: "impound_intake_inspection", entity_id: { in: inspectionIds }, status: "stored", deleted_at: null },
+        select: { entity_id: true, metadata: true },
+      });
+    const photosByInspection = new Map<string, { stage: string; position: string }[]>();
+    for (const row of photoRows) {
+      const list = photosByInspection.get(row.entity_id) ?? [];
+      list.push({ stage: photoStageFromMetadata(row.metadata), position: photoPositionFromMetadata(row.metadata) });
+      photosByInspection.set(row.entity_id, list);
+    }
+    const documentRows = await this.client.attachment.findMany({
+      where: { tenant_id: tenantId, entity_type: "custody_document", entity_id: { in: processIds }, status: "stored", deleted_at: null },
+      select: { entity_id: true, metadata: true },
+    });
+    const withRemovalDocument = new Set(
+      documentRows
+        .filter((row) => row.metadata !== null && typeof row.metadata === "object" && (row.metadata as Record<string, unknown>).documentType === "trv")
+        .map((row) => row.entity_id),
+    );
+    const profileIds = [...new Set(own.map((process) => process.profileId))];
+    const profiles = await this.client.jurisdictionProfile.findMany({
+      where: { tenant_id: tenantId, id: { in: profileIds } },
+      select: { id: true, required_photo_sets: true },
+    });
+    const requiredByProfile = new Map(profiles.map((row) => [row.id, normalizeRequiredSets(row.required_photo_sets)] as const));
+    const yardIds = [...new Set(own.flatMap((process) => (process.yardId ? [process.yardId] : [])))];
+    const yards = yardIds.length === 0
+      ? []
+      : await this.client.yard.findMany({ where: { tenant_id: tenantId, id: { in: yardIds } }, select: { id: true, name: true } });
+    const yardName = new Map(yards.map((row) => [row.id, row.name] as const));
+    const vehicleTypeIds = [...new Set(own.flatMap((process) => (process.vehicleTypeId ? [process.vehicleTypeId] : [])))];
+    const vehicleTypes = vehicleTypeIds.length === 0
+      ? []
+      : await this.client.vehicleType.findMany({ where: { tenant_id: tenantId, id: { in: vehicleTypeIds } }, select: { id: true, name: true } });
+    const vehicleTypeName = new Map(vehicleTypes.map((row) => [row.id, row.name] as const));
+    return own.map((process) => {
+      const inspection = inspectionByProcess.get(process.id);
+      const yard = process.yardId ? yardName.get(process.yardId) : undefined;
+      const type = process.vehicleTypeId ? vehicleTypeName.get(process.vehicleTypeId) : undefined;
+      return {
+        processId: process.id,
+        ...(inspection ? { inspection } : {}),
+        photos: inspection ? photosByInspection.get(inspection.id) ?? [] : [],
+        profileRequiredSets: requiredByProfile.get(process.profileId) ?? null,
+        hasRemovalDocument: withRemovalDocument.has(process.id),
+        ...(yard !== undefined ? { yardName: yard } : {}),
+        ...(type !== undefined ? { vehicleTypeName: type } : {}),
+      };
+    });
+  }
+
   async getIntakeState(tenantId: string, processId: string): Promise<IntakeState | undefined> {
     const process = await this.client.impoundProcess.findFirst({ where: { tenant_id: tenantId, id: processId }, select: { profile_id: true } });
     if (!process) return undefined;
@@ -1070,6 +1135,10 @@ export class RlsPrismaImpoundRepository implements ImpoundRepository {
     return withTenantRls(this.prismaClient, tenantId, (tx) => new PrismaImpoundRepository(tx).getIntakeState(tenantId, processId));
   }
 
+  async listInspectionReviewFacts(tenantId: string, processes: readonly ImpoundProcess[]): Promise<readonly InspectionReviewFacts[]> {
+    return withTenantRls(this.prismaClient, tenantId, (tx) => new PrismaImpoundRepository(tx).listInspectionReviewFacts(tenantId, processes));
+  }
+
   findSpotAccessScope(tenantId: string, spotId: string): Promise<SpotAccessScope | undefined> {
     return withTenantRls(this.prismaClient, tenantId, (tx) =>
       new PrismaImpoundRepository(tx).findSpotAccessScope(tenantId, spotId),
@@ -1086,6 +1155,38 @@ export class RlsPrismaImpoundRepository implements ImpoundRepository {
 
   moveSpotAtomic(input: MoveSpotAtomicInput): Promise<ImpoundProcess> {
     return withTenantRls(this.prismaClient, input.tenantId, (tx) => new PrismaImpoundRepository(tx).moveSpotAtomic(input));
+  }
+
+  // VOLTA conf-pr676-seg-7-559 (AT-01) — a correção da data de entrada é UMA transação: custódia (processo, evento,
+  // head/hash, âncora), ledger (estornos e diárias retroativas com os seus eventos) e a resolução de tarifa rodam
+  // TODOS sobre a mesma tx. Nenhum wrapper Rls* é chamado aqui dentro (abriria outra transação). Exceção em qualquer
+  // passo = rollback de tudo. O prazo é o da reconciliação de uma correção longa, não o padrão de 5 s.
+  async runEntryCorrection<T>(tenantId: string, _processId: string, work: (scope: EntryCorrectionScope) => Promise<T>): Promise<T> {
+    const [{ PrismaChargeRepository }, { ChargeService }, { PrismaTariffRepository }, { PrismaPriceTableRepository }, { resolveTariff }, { resolvePublishedPriceTableIdsScoped }] =
+      await Promise.all([
+        import("../charging/charge-prisma.repository.js"),
+        import("../charging/charge.service.js"),
+        import("../tariffs/tariff-prisma.repository.js"),
+        import("../price-tables/price-table-prisma.repository.js"),
+        import("../tariffs/tariff-resolution.js"),
+        import("../price-tables/price-table-resolution.js"),
+      ]);
+    return this.prismaClient.$transaction(
+      async (tx) => {
+        await setTenantRlsContext(tx, tenantId);
+        const tariffs = new PrismaTariffRepository(tx);
+        const priceTables = new PrismaPriceTableRepository(tx);
+        const charges = new ChargeService(new PrismaChargeRepository(tx), (input) =>
+          resolveTariff(tariffs, (scoped) => resolvePublishedPriceTableIdsScoped(priceTables, scoped), input),
+        );
+        return work({
+          impound: new PrismaImpoundRepository(tx),
+          reconcileDailyAccrual: (input) =>
+            charges.reconcileDailyAccrual(input.tenantId, input.processId, input.actorId, new Date(), input.previousEnteredAt),
+        });
+      },
+      { timeout: ENTRY_CORRECTION_TX_TIMEOUT_MS },
+    );
   }
 
   // verify-snapshot (D-Ω5P-REC-07): head/events/anchors num ÚNICO snapshot REPEATABLE READ ⇒ o verifyChain
@@ -1134,6 +1235,15 @@ function buildWhere(input: ListImpoundProcessInput): Prisma.ImpoundProcessWhereI
     if (hyphenatedPlate && hyphenatedPlate !== search && hyphenatedPlate !== normalizedPlate) {
       searchOr.push({ vehicle_plate: { contains: hyphenatedPlate, mode: "insensitive" } });
     }
+    // B-LEG-M01-03 (aceite 013) — chassi e RENAVAM formatados (espaços/pontuação) também casam a chave canônica.
+    const normalizedChassis = search ? normalizeChassisKey(search) : undefined;
+    if (normalizedChassis && normalizedChassis !== search) {
+      searchOr.push({ vehicle_chassis: { contains: normalizedChassis, mode: "insensitive" } });
+    }
+    const normalizedRenavam = search ? normalizeRenavamKey(search) : undefined;
+    if (normalizedRenavam && normalizedRenavam !== search) {
+      searchOr.push({ vehicle_renavam: { contains: normalizedRenavam, mode: "insensitive" } });
+    }
   }
 
   return {
@@ -1157,6 +1267,9 @@ function buildWhere(input: ListImpoundProcessInput): Prisma.ImpoundProcessWhereI
     ...(input.yardId !== undefined ? { yard_id: input.yardId } : {}),
     ...(input.profileId !== undefined ? { profile_id: input.profileId } : {}),
     ...(input.vehicleTypeId !== undefined ? { vehicle_type_id: input.vehicleTypeId } : {}),
+    ...(input.financialInstitutionId !== undefined ? { financial_institution_id: input.financialInstitutionId } : {}),
+    ...(input.financed === true ? { financial_institution_id: { not: null } } : {}),
+    ...(input.financed === false ? { financial_institution_id: null } : {}),
     ...(input.plate !== undefined ? { vehicle_plate: input.plate } : {}),
     ...(input.authority !== undefined ? { origin_authority: { contains: input.authority, mode: "insensitive" } } : {}),
     ...(searchOr ? { OR: searchOr } : {}),

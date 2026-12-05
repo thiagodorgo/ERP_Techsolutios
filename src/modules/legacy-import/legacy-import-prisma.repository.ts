@@ -9,14 +9,17 @@ import {
   type CommitLegacyImportTableInput,
   type CreateLegacyImportBatchInput,
   type LegacyImportRepository,
-  type PutLegacyRecordMapInput,
+  type LegacyM09FoundationCounters,
   type ProjectLegacyBranchesInput,
   type ProjectLegacyDepartmentTeamsInput,
+  type ProjectLegacyM09FoundationInput,
+  type PutLegacyRecordMapInput,
   type ResumeLegacyImportBatchInput,
 } from "./legacy-import.types.js";
 import { applyLegacyDepartmentTeams } from "./importers/departments.import.js";
 import type { LegacyDepartmentRow, LegacyDepartmentUserRow } from "./importers/departments.js";
 import { planLegacyBranches, type LegacySectorRow, type LegacyUopRow } from "./importers/branches.js";
+import { applyLegacyM09Foundation, type M09ProjectionTarget } from "./importers/m09.import.js";
 
 export class PrismaLegacyImportRepository implements LegacyImportRepository {
   constructor(private readonly client: PrismaClient) {}
@@ -582,6 +585,335 @@ export class PrismaLegacyImportRepository implements LegacyImportRepository {
     });
   }
 
+  /**
+   * B-LEG-M09-01 — fundação de remoção e prestadores sob RLS. O executor (importers/m09.import.ts)
+   * planeja e aplica; este alvo concreto grava com idempotência por origem+id legado (LegacyRecordMap)
+   * e preserva o original íntegro no acervo antes de qualquer espera. Replay não duplica: o mapa
+   * resolve o destino existente e o upsert do acervo mantém a cardinalidade por origem.
+   */
+  projectM09Foundation(tenantId: string, input: ProjectLegacyM09FoundationInput): Promise<LegacyM09FoundationCounters> {
+    return withTenantRls(this.client, tenantId, async (tx) => {
+      const sourceSystem = input.sourceSystem;
+      const organizationMap = input.sourceOrganizationMap ?? {};
+      const actor = input.actorUserId ?? null;
+      const userByMotorista = new Map<string, string>();
+      for (const row of input.userRows ?? []) {
+        const usId = String(row.us_id ?? "").trim();
+        const mtId = String(row.us_motorista ?? "").trim();
+        if (usId && mtId && mtId !== "0") userByMotorista.set(mtId, usId);
+      }
+
+      const resolveMap = async (sourceTable: string, sourceKey: string, targetModel: string): Promise<string | null> => {
+        const mapping = await tx.legacyRecordMap.findFirst({
+          where: { tenant_id: tenantId, source_system: sourceSystem, source_table: sourceTable, source_key: sourceKey, target_model: targetModel },
+          orderBy: { created_at: "asc" },
+        });
+        return mapping?.target_id ?? null;
+      };
+      const putMap: M09ProjectionTarget["putMap"] = async (mapInput) => {
+        await tx.legacyRecordMap.upsert({
+          where: {
+            tenant_id_source_system_source_table_source_key_target_model_target_id: {
+              tenant_id: tenantId,
+              source_system: sourceSystem,
+              source_table: mapInput.sourceTable,
+              source_key: mapInput.sourceKey,
+              target_model: mapInput.targetModel,
+              target_id: mapInput.targetId,
+            },
+          },
+          create: {
+            tenant_id: tenantId,
+            source_system: sourceSystem,
+            source_table: mapInput.sourceTable,
+            source_key: mapInput.sourceKey,
+            source_key_normalized: normalizeLegacySourceKey(mapInput.sourceKey),
+            target_model: mapInput.targetModel,
+            target_id: mapInput.targetId,
+            relation_type: mapInput.relationType,
+            import_batch_id: input.importBatchId,
+            created_by: actor,
+            updated_by: actor,
+          },
+          update: {},
+        });
+      };
+
+      const target: M09ProjectionTarget = {
+        resolveMap,
+        putMap,
+        archive: async (record) => {
+          const historical = await tx.historicalRecord.upsert({
+            where: { tenant_id_source_table_source_key: { tenant_id: tenantId, source_table: record.sourceTable, source_key: record.sourceKey } },
+            create: {
+              tenant_id: tenantId,
+              source_system: record.sourceSystem,
+              source_table: record.sourceTable,
+              source_key: record.sourceKey,
+              record_class: record.recordClass,
+              period_state: record.periodState,
+              branch_id: record.branchId ?? null,
+              business_date: record.businessDate,
+              payload: record.payload as Prisma.InputJsonValue,
+              payload_schema_version: record.payloadSchemaVersion,
+              integrity_sha256: record.integritySha256,
+              import_batch_id: input.importBatchId,
+              created_by: actor,
+              updated_by: actor,
+            },
+            update: {},
+          });
+          for (const map of record.recordMaps) {
+            await tx.legacyRecordMap.upsert({
+              where: {
+                tenant_id_source_system_source_table_source_key_target_model_target_id: {
+                  tenant_id: tenantId,
+                  source_system: sourceSystem,
+                  source_table: map.sourceTable,
+                  source_key: map.sourceKey,
+                  target_model: LEGACY_HISTORICAL_RECORD_TARGET_MODEL,
+                  target_id: historical.id,
+                },
+              },
+              create: {
+                tenant_id: tenantId,
+                source_system: sourceSystem,
+                source_table: map.sourceTable,
+                source_key: map.sourceKey,
+                source_key_normalized: normalizeLegacySourceKey(map.sourceKey),
+                target_model: LEGACY_HISTORICAL_RECORD_TARGET_MODEL,
+                target_id: historical.id,
+                relation_type: map.relationType,
+                import_batch_id: input.importBatchId,
+                created_by: actor,
+                updated_by: actor,
+              },
+              update: {},
+            });
+          }
+        },
+        hold: async (issue) => {
+          await tx.legacyImportIssue.upsert({
+            where: {
+              tenant_id_import_batch_id_source_table_source_key_ref_issue_code: {
+                tenant_id: tenantId,
+                import_batch_id: input.importBatchId,
+                source_table: issue.sourceTable,
+                source_key_ref: issue.sourceKeyRef,
+                issue_code: issue.issueCode,
+              },
+            },
+            create: {
+              tenant_id: tenantId,
+              import_batch_id: input.importBatchId,
+              source_table: issue.sourceTable,
+              source_key_ref: issue.sourceKeyRef,
+              issue_code: issue.issueCode,
+              severity: issue.severity,
+              reason: issue.reason,
+              created_by: actor,
+              updated_by: actor,
+            },
+            update: {},
+          });
+        },
+        resolveSupplierId: (sourceKey) => resolveMap("auto_socorro", sourceKey, "Supplier"),
+        resolveYardId: (sourceKey) => resolveMap("patios", sourceKey, "Yard"),
+        resolveBranchId: async (code) => {
+          const branchId = organizationMap[code];
+          if (!branchId) return null;
+          const branch = await tx.branch.findFirst({ where: { tenant_id: tenantId, id: branchId }, select: { id: true } });
+          return branch?.id ?? null;
+        },
+        resolveCityName: async (sourceKey) => {
+          const id = await resolveMap("cidades", sourceKey, "GeographicCode");
+          if (!id) return null;
+          const city = await tx.geographicCode.findFirst({ where: { id }, select: { name: true } });
+          return city?.name ?? null;
+        },
+        resolveAuthorityUnit: async (sourceTable, sourceKey) => {
+          const id = await resolveMap(sourceTable, sourceKey, "AuthorityUnit");
+          if (!id) return null;
+          return tx.authorityUnit.findFirst({ where: { tenant_id: tenantId, id }, select: { id: true, name: true } });
+        },
+        ensureAuthorityUnit: async (unitInput) => {
+          const existingId = await resolveMap(unitInput.sourceTable, unitInput.sourceKey, "AuthorityUnit");
+          const data = {
+            kind: unitInput.kind,
+            name: unitInput.name,
+            parent_unit_id: unitInput.parentUnitId,
+            default_yard_id: unitInput.defaultYardId,
+            is_active: unitInput.isActive,
+            updated_by: actor,
+          };
+          if (existingId) {
+            const updated = await tx.authorityUnit.update({ where: { tenant_id_id: { tenant_id: tenantId, id: existingId } }, data });
+            return { id: updated.id };
+          }
+          const created = await tx.authorityUnit.create({ data: { tenant_id: tenantId, ...data, created_by: actor } });
+          return { id: created.id };
+        },
+        ensureProviderVehicle: async (vehicleInput) => {
+          const existingId = await resolveMap("reboques", vehicleInput.sourceKey, "ProviderVehicle");
+          const data = {
+            plate: vehicleInput.plate,
+            kind: vehicleInput.kind,
+            branch_id: vehicleInput.branchId,
+            supplier_id: vehicleInput.supplierId,
+            is_active: vehicleInput.isActive,
+            updated_by: actor,
+          };
+          if (existingId) {
+            const updated = await tx.providerVehicle.update({ where: { tenant_id_id: { tenant_id: tenantId, id: existingId } }, data });
+            return { id: updated.id };
+          }
+          const created = await tx.providerVehicle.create({ data: { tenant_id: tenantId, ...data, created_by: actor } });
+          return { id: created.id };
+        },
+        findProviderVehicleIdsByPlate: async (plate) => {
+          const rows = await tx.providerVehicle.findMany({ where: { tenant_id: tenantId, plate }, select: { id: true } });
+          return rows.map((row) => row.id);
+        },
+        setProviderVehicleAuthorization: async (providerVehicleId, authorizedUntil) => {
+          await tx.providerVehicle.update({
+            where: { tenant_id_id: { tenant_id: tenantId, id: providerVehicleId } },
+            data: { authorized_until: authorizedUntil, updated_by: actor },
+          });
+        },
+        resolveMotoristaUserId: async (sourceKey) => {
+          const usId = userByMotorista.get(sourceKey);
+          if (!usId) return null;
+          return resolveMap("usuarios", usId, "User");
+        },
+        ensureTowDriver: async (driverInput) => {
+          const existingId = await resolveMap("motoristas", driverInput.sourceKey, "TowDriver");
+          const data = {
+            branch_id: driverInput.branchId,
+            supplier_id: driverInput.supplierId,
+            usual_vehicle_id: driverInput.usualVehicleId,
+            user_id: driverInput.userId,
+            is_active: driverInput.isActive,
+            updated_by: actor,
+          };
+          if (existingId) {
+            const updated = await tx.towDriver.update({ where: { tenant_id_id: { tenant_id: tenantId, id: existingId } }, data });
+            return { id: updated.id };
+          }
+          const created = await tx.towDriver.create({ data: { tenant_id: tenantId, ...data, created_by: actor } });
+          return { id: created.id };
+        },
+        ensureAuthorityCredential: async (credentialInput) => {
+          const existingId = await resolveMap("autoridades", credentialInput.sourceKey, "AuthorityCredential");
+          if (existingId) {
+            // Replay: atualiza só o cadastro; NUNCA rotaciona senha nem reabre credencial suspensa.
+            const updated = await tx.authorityCredential.update({
+              where: { tenant_id_id: { tenant_id: tenantId, id: existingId } },
+              data: {
+                agent_name: credentialInput.agentName,
+                registration_number: credentialInput.registrationNumber,
+                functional_card: credentialInput.functionalCard,
+                authority_unit_id: credentialInput.authorityUnitId,
+              },
+            });
+            return { id: updated.id };
+          }
+          const created = await tx.authorityCredential.create({
+            data: {
+              tenant_id: tenantId,
+              username: credentialInput.username,
+              authority_name: credentialInput.authorityName,
+              agent_name: credentialInput.agentName,
+              registration_number: credentialInput.registrationNumber,
+              functional_card: credentialInput.functionalCard,
+              authority_unit_id: credentialInput.authorityUnitId,
+              password_hash: credentialInput.passwordHash,
+              status: credentialInput.status,
+              created_by: actor,
+            },
+          });
+          return { id: created.id };
+        },
+        ensureRemovalCall: async ({ call, authorityUnitId, driverUserId, cityName }) => {
+          const existingId = await resolveMap("atendimento", call.sourceKey, "WorkOrder");
+          if (existingId) {
+            const eventId = await resolveMap("atendimento", call.sourceKey, "FieldDispatchEvent");
+            return { workOrderId: existingId, dispatchEventId: eventId };
+          }
+          const workOrder = await tx.workOrder.create({
+            data: {
+              tenant_id: tenantId,
+              code: call.code,
+              title: "Chamado de remoção",
+              status: call.status,
+              service_address: call.address,
+              service_city: cityName,
+              service_latitude: call.latitude,
+              service_longitude: call.longitude,
+              removal_reason: call.removalReason,
+              occurrence_type: call.occurrenceType,
+              removal_requested_at: call.requestedAt,
+              tow_km_to_delivery: call.kmToDelivery,
+              authority_unit_id: authorityUnitId,
+              created_by: actor,
+              updated_by: actor,
+            },
+          });
+          let dispatchEventId: string | null = null;
+          const position = call.driverPosition;
+          const hasPosition = [position.latitude, position.longitude, position.latitudeAtual, position.longitudeAtual, position.kmAteChegada].some((value) => value !== null);
+          // FieldDispatch exige conta de usuário (FK NOT NULL): sem conta resolvida por id, a posição
+          // permanece no acervo e o chamado segue sem despacho (§3.2 "onde o contrato já couber").
+          if (driverUserId && hasPosition) {
+            const dispatch = await tx.fieldDispatch.create({
+              data: {
+                tenant_id: tenantId,
+                work_order_id: workOrder.id,
+                operator_user_id: driverUserId,
+                status: dispatchStatusForCall(call.status),
+                metadata: {},
+                created_by: actor,
+                updated_by: actor,
+              },
+            });
+            const event = await tx.fieldDispatchEvent.create({
+              data: {
+                tenant_id: tenantId,
+                dispatch_id: dispatch.id,
+                work_order_id: workOrder.id,
+                event_type: "field_dispatch_created",
+                message: "Despacho criado na importação; posição do motorista do sistema antigo no metadata.",
+                metadata: {
+                  latitude: position.latitude,
+                  longitude: position.longitude,
+                  latitude_atual: position.latitudeAtual,
+                  longitude_atual: position.longitudeAtual,
+                  km_ate_chegada: position.kmAteChegada,
+                  source_table: "atendimento",
+                  source_key: call.sourceKey,
+                },
+                actor_user_id: driverUserId,
+              },
+            });
+            dispatchEventId = event.id;
+          }
+          return { workOrderId: workOrder.id, dispatchEventId };
+        },
+        resolveVeiculoWorkOrderId: (sourceKey) => resolveMap("veiculos", sourceKey, "WorkOrder"),
+        applyVeiculoCallFields: async (workOrderId, fields) => {
+          const data: Prisma.WorkOrderUncheckedUpdateInput = { updated_by: actor };
+          if (fields.removalReason !== null) data.removal_reason = fields.removalReason;
+          if (fields.originCity !== null) data.service_city = fields.originCity;
+          if (fields.destinationCity !== null) data.destination_city = fields.destinationCity;
+          if (fields.originState !== null) data.service_state = fields.originState;
+          if (fields.destinationState !== null) data.destination_state = fields.destinationState;
+          await tx.workOrder.update({ where: { tenant_id_id: { tenant_id: tenantId, id: workOrderId } }, data });
+        },
+      };
+
+      return applyLegacyM09Foundation({ ...input, target });
+    });
+  }
+
   listRecordMapsByNormalizedSource(
     tenantId: string,
     sourceSystem: string,
@@ -601,6 +933,24 @@ export class PrismaLegacyImportRepository implements LegacyImportRepository {
     );
   }
 }
+
+function dispatchStatusForCall(status: string): string {
+  switch (status) {
+    case "on_route":
+      return "on_route";
+    case "on_site":
+      return "arrived";
+    case "in_progress":
+      return "in_service";
+    case "completed":
+      return "completed";
+    case "accepted":
+      return "accepted";
+    default:
+      return "assigned";
+  }
+}
+
 function assertIdentity(input: CreateLegacyImportBatchInput): void {
   assertNonBlank(input.sourceSnapshot, "source_snapshot_required", true);
   assertNonBlank(input.extractorVersion, "extractor_version_required", true);

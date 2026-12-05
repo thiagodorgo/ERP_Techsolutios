@@ -57,6 +57,7 @@ import type {
   UpdateChecklistRunInput,
   UpdateChecklistTemplateInput,
 } from "./checklist.validator.js";
+import { assertChecklistSignatureAnswer, assertChecklistSignatureUpload } from "./checklist.signature.js";
 
 type ActorContext = {
   readonly tenantId: string;
@@ -574,6 +575,14 @@ export class ChecklistService {
     const existing = await this.assertRunMutationScope(actor, runId);
     assertChecklistRunFieldWritable(existing.run);
     assertChecklistRunStatusTransition(input.status);
+    const template = await this.repository.getTemplateForRun(actor.tenantId, existing.run.templateId);
+    for (const answer of input.answers) {
+      const component = template?.components.find((item) => item.id === answer.componentId);
+      if (!component) {
+        throw new ChecklistError(404, "CHECKLIST_COMPONENT_NOT_FOUND", "checklist_component_not_found", "Checklist component not found.");
+      }
+      assertChecklistSignatureAnswer(component, answer.value);
+    }
 
     const run = await this.repository.updateRun({
       tenantId: actor.tenantId,
@@ -616,7 +625,8 @@ export class ChecklistService {
     runId: string,
     upload: ChecklistAttachmentUpload,
   ): Promise<ChecklistAttachment> {
-    await this.assertRunComponent(actor, runId, upload.componentId);
+    const component = await this.assertRunComponent(actor, runId, upload.componentId);
+    const publicMetadata = assertChecklistSignatureUpload(component, upload.file.mimeType, upload.metadata);
 
     // B-O6R-07b (Ω6R-SEC-004) — O SCAN NASCE AQUI. Esta via NÃO tinha scanner nenhum: nem Noop.
     // `createUploadedAttachment` ia direto de `assertRunComponent` para `saveChecklistAttachmentFile`,
@@ -651,7 +661,7 @@ export class ChecklistService {
         mimeType: stored.mimeType,
         sizeBytes: stored.sizeBytes,
         metadata: {
-          ...upload.metadata,
+          ...publicMetadata,
           storageProvider: stored.storageDriver,
           storageDriver: stored.storageDriver,
           storageKey: stored.storageKey,
@@ -670,8 +680,6 @@ export class ChecklistService {
         fileName: attachment.fileName,
         mimeType: attachment.mimeType,
         sizeBytes: attachment.sizeBytes,
-        tenantId: actor.tenantId,
-        actorId: actor.userId,
       });
 
       await publishDomainEvent(
@@ -1035,17 +1043,18 @@ export class ChecklistService {
   // Pré-condição comum das escritas de anexo: a run existe no tenant, o ator tem escopo de objeto (07c-b),
   // AINDA aceita escrita (PR-03) e o campo pertence ao modelo dela. A ordem importa no caminho multipart:
   // a trava roda ANTES de gravar o binário — vistoria travada ou fora de escopo nunca chega a escrever arquivo.
-  private async assertRunComponent(actor: ActorContext, runId: string, componentId: string): Promise<void> {
+  private async assertRunComponent(actor: ActorContext, runId: string, componentId: string): Promise<ChecklistTemplateComponent> {
     const details = await this.assertRunMutationScope(actor, runId);
 
     assertChecklistRunFieldWritable(details.run);
 
     const template = await this.repository.getTemplateForRun(actor.tenantId, details.run.templateId);
-    const componentBelongsToRun = template?.components.some((component) => component.id === componentId) ?? false;
+    const component = template?.components.find((item) => item.id === componentId);
 
-    if (!componentBelongsToRun) {
+    if (!component) {
       throw new ChecklistError(404, "CHECKLIST_COMPONENT_NOT_FOUND", "checklist_component_not_found", "Checklist component not found.");
     }
+    return component;
   }
 
   private async resolveWorkOrderService(): Promise<WorkOrderService> {

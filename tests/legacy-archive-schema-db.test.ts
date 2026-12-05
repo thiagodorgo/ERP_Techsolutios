@@ -39,7 +39,10 @@ const inventory = readFileSync(path.join(ROOT, "docs", "migracao-legado", "inven
 
 test("B-LEG-M14-02 S1: as 27 versões cobrem as 330 colunas uma vez, com anexo, estrutura e credencial explícitos", () => {
   assert.equal(inventory.length, 330);
-  const m14Schemas = Object.entries(LEGACY_ARCHIVE_PAYLOAD_SCHEMAS).filter(([table]) => table !== "usuarios");
+  // B-LEG-M09-01: o censo M14 é derivado do inventário M14 (fonte), não do registro inteiro — o
+  // registro também carrega usuarios (M11-02) e as 6 tabelas do M09, cada uma com o seu dono.
+  const m14Tables = new Set(inventory.map((row) => row.table));
+  const m14Schemas = Object.entries(LEGACY_ARCHIVE_PAYLOAD_SCHEMAS).filter(([table]) => m14Tables.has(table));
   assert.equal(m14Schemas.length, 27);
 
   const documented = new Map<string, string>();

@@ -1,4 +1,6 @@
 import assert from "node:assert/strict";
+import { existsSync } from "node:fs";
+import { join } from "node:path";
 import { execFile, spawn } from "node:child_process";
 import type { Server } from "node:http";
 import type { AddressInfo } from "node:net";
@@ -386,6 +388,13 @@ async function closeServer(server: Server): Promise<void> {
 }
 
 async function runMemoryRuntimeCheck() {
+  // O custo do filho era a compilacao tsx de TODO o src/app (medido: ~119s na maquina, sob carga ainda maior).
+  // O build (dist/) ja existe quando a CI roda os testes; usar o app pre-compilado tira esse custo
+  // e mantem exatamente o que o teste prova (boot memory + catalogo JWT, sem abrir o Prisma).
+  const usesBuiltApp = existsSync(join(process.cwd(), "dist", "app.js"));
+  const appEntry = usesBuiltApp ? "./dist/app.js" : "./src/app.js";
+  const coreEntry = usesBuiltApp ? "./dist/core-saas.js" : "./src/core-saas.js";
+  const authEntry = usesBuiltApp ? "./dist/modules/auth/index.js" : "./src/modules/auth/index.js";
   const script = `
 process.env.LOG_LEVEL = "silent";
 process.env.JWT_SECRET = "dev-only-change-me";
@@ -393,13 +402,13 @@ process.env.JWT_EXPIRES_IN = "15m";
 process.env.CORE_SAAS_PERSISTENCE = "memory";
 delete process.env.DATABASE_URL;
 
-const { createApp } = await import("./src/app.js");
+const { createApp } = await import(${JSON.stringify(appEntry)});
 const {
   CoreSaasRegistry,
   InMemoryCoreSaasStore,
   MemoryCoreSaasAdapter,
-} = await import("./src/core-saas.js");
-const { signAccessToken } = await import("./src/modules/auth/index.js");
+} = await import(${JSON.stringify(coreEntry)});
+const { signAccessToken } = await import(${JSON.stringify(authEntry)});
 
 const service = new CoreSaasRegistry(new InMemoryCoreSaasStore());
 const tenant = service.createTenant({ name: "Memory RBAC Tenant" });
@@ -443,9 +452,13 @@ try {
 }
 `;
 
+  const childArgs = usesBuiltApp
+    ? ["--input-type=module", "-e", script]
+    : ["--import", "tsx", "--input-type=module", "-e", script];
+
   const result = await runOneShotCommand({
     command: process.execPath,
-    args: ["--import", "tsx", "--input-type=module", "-e", script],
+    args: childArgs,
     cwd: process.cwd(),
     env: {
       ...process.env,
