@@ -2,6 +2,11 @@ import { Router } from "express";
 
 import { requirePermission, requireRole, requireTenantContext } from "../middleware/rbac.middleware.js";
 import type { ICoreSaasService } from "../services/core-saas-service.interface.js";
+import {
+  createDefaultUserAccessScopeStore,
+  parseUserAccessScopesPayload,
+  toUserAccessScopeEntry,
+} from "../services/user-access-scope.service.js";
 import { CoreSaasError, type UpdateUserInput, type UserStatus } from "../types/core-saas.types.js";
 import {
   handleAsyncRoute,
@@ -168,6 +173,41 @@ export function createUsersRouter(service: ICoreSaasService): Router {
         actor,
       );
       response.status(204).send();
+    }),
+  );
+
+  // B-LEG-M09-02 (T-018) — configuração do escopo de acesso do usuário (linha-por-tipo em
+  // user_access_scopes). `users.manage` (não requireRole): superfície de administração do tenant —
+  // E4(d) da Emenda 1. O usuário é resolvido no tenant do ator ANTES (id de outro tenant → 404, nunca oráculo);
+  // o tenant vem SEMPRE do claim (corpo é ignorado). PUT SUBSTITUI o conjunto inteiro.
+  router.get(
+    "/:userId/access-scope",
+    requirePermission("users.manage"),
+    handleAsyncRoute(async (request, response) => {
+      const actor = requireTenantContext(request);
+      const userId = readRouteParam(request.params.userId);
+      await service.getUserForTenant(userId, actor.tenantId);
+      const store = await createDefaultUserAccessScopeStore();
+      const rows = await store.listByUserForTenant(userId, actor.tenantId);
+      response.status(200).json({
+        data: { userId, scopes: rows.map(toUserAccessScopeEntry) },
+      });
+    }),
+  );
+
+  router.put(
+    "/:userId/access-scope",
+    requirePermission("users.manage"),
+    handleAsyncRoute(async (request, response) => {
+      const actor = requireTenantContext(request);
+      const userId = readRouteParam(request.params.userId);
+      await service.getUserForTenant(userId, actor.tenantId);
+      const scopes = parseUserAccessScopesPayload((request.body ?? {}) as Record<string, unknown>);
+      const store = await createDefaultUserAccessScopeStore();
+      const rows = await store.replace({ tenantId: actor.tenantId, userId, actorUserId: actor.userId, scopes });
+      response.status(200).json({
+        data: { userId, scopes: rows.map(toUserAccessScopeEntry) },
+      });
     }),
   );
 

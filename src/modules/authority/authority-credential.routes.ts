@@ -6,7 +6,8 @@ import { tenantContextMiddleware } from "../core-saas/middleware/tenant-context.
 import { handleAsyncRoute } from "../core-saas/routes/http.js";
 import { AuthorityCredentialController, type AuthorityCredentialServiceResolver } from "./authority-credential.controller.js";
 import { createDefaultAuthorityCredentialService } from "./authority-credential.service.js";
-import { createAuthorityUnitRouter, type AuthorityUnitServiceResolver } from "./authority-unit.routes.js";
+import { createAuthorityUnitRouter } from "./authority-unit.routes.js";
+import type { AuthorityUnitServiceResolver } from "./authority-unit.controller.js";
 import { createDefaultAuthorityUnitService } from "./authority-unit.service.js";
 
 type ControllerResult = {

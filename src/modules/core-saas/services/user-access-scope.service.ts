@@ -1,0 +1,221 @@
+import { randomUUID } from "node:crypto";
+
+import type { PrismaClient } from "@prisma/client";
+
+import { env } from "../../../config/env.js";
+import { withTenantRls } from "../../../database/rls.js";
+import {
+  USER_ACCESS_SCOPE_TYPES,
+  type PersistedUserAccessScope,
+  type UserAccessScopeReader,
+  type UserAccessScopeType,
+} from "../access-scope/user-access-scope.js";
+import { CoreSaasError } from "../types/core-saas.types.js";
+
+// B-LEG-M09-02 — escrita/leitura do escopo de acesso do usuário (tabela user_access_scopes, linha-por-tipo,
+// já existente). A LEITURA efetiva (resolveActorAccessScope/resolveUserAccessScope) já existe em
+// access-scope/user-access-scope.ts; este serviço entrega a SUPERFÍCIE de configuração (GET/PUT
+// /users/:userId/access-scope sob users.manage) e o store memory×prisma pelo env-gate da casa.
+// PUT SUBSTITUI o conjunto inteiro (deleteMany+createMany numa tx — linha-por-tipo). Sem linhas ⇒ o
+// resolvedor devolve Sets VAZIOS (fail-closed — nunca organizationWide; T-020).
+
+export type UserAccessScopeEntry = {
+  readonly scopeType: UserAccessScopeType;
+  readonly resourceId: string | null;
+};
+
+export interface UserAccessScopeStore extends UserAccessScopeReader {
+  replace(input: {
+    readonly tenantId: string;
+    readonly userId: string;
+    readonly actorUserId: string;
+    readonly scopes: readonly UserAccessScopeEntry[];
+  }): Promise<readonly PersistedUserAccessScope[]>;
+}
+
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+// Payload do PUT: `{ scopes: [{ scope_type, resource_id? }] }` (aceita também camelCase). ORGANIZATION não
+// leva recurso; os demais tipos EXIGEM resource_id UUID. Inválido ⇒ 422 (CoreSaasError).
+export function parseUserAccessScopesPayload(body: Record<string, unknown>): readonly UserAccessScopeEntry[] {
+  const raw = body.scopes;
+  if (!Array.isArray(raw)) {
+    throw new CoreSaasError(422, "USER_ACCESS_SCOPE_INVALID", "scopes_required", "scopes must be an array.");
+  }
+  const entries: UserAccessScopeEntry[] = [];
+  for (const item of raw) {
+    if (typeof item !== "object" || item === null) {
+      throw new CoreSaasError(422, "USER_ACCESS_SCOPE_INVALID", "scope_invalid", "Each scope must be an object.");
+    }
+    const record = item as Record<string, unknown>;
+    const scopeType = record.scope_type ?? record.scopeType;
+    if (typeof scopeType !== "string" || !(USER_ACCESS_SCOPE_TYPES as readonly string[]).includes(scopeType)) {
+      throw new CoreSaasError(
+        422,
+        "USER_ACCESS_SCOPE_INVALID",
+        "scope_type_invalid",
+        `scope_type must be one of ${USER_ACCESS_SCOPE_TYPES.join(", ")}.`,
+      );
+    }
+    const resourceId = record.resource_id ?? record.resourceId ?? null;
+    if (scopeType === "ORGANIZATION") {
+      if (resourceId !== null && resourceId !== undefined) {
+        throw new CoreSaasError(
+          422,
+          "USER_ACCESS_SCOPE_INVALID",
+          "organization_scope_resource_forbidden",
+          "ORGANIZATION scope must not carry a resource id.",
+        );
+      }
+      entries.push({ scopeType: "ORGANIZATION", resourceId: null });
+      continue;
+    }
+    if (typeof resourceId !== "string" || !UUID_RE.test(resourceId.trim())) {
+      throw new CoreSaasError(
+        422,
+        "USER_ACCESS_SCOPE_INVALID",
+        "resource_id_required",
+        `${scopeType} scope requires a resource_id UUID.`,
+      );
+    }
+    entries.push({ scopeType: scopeType as UserAccessScopeType, resourceId: resourceId.trim() });
+  }
+  return entries;
+}
+
+export function toPersistedScopeRow(entry: UserAccessScopeEntry): {
+  readonly scope_type: UserAccessScopeType;
+  readonly branch_id: string | null;
+  readonly yard_id: string | null;
+  readonly team_id: string | null;
+  readonly jurisdiction_profile_id: string | null;
+} {
+  return {
+    scope_type: entry.scopeType,
+    branch_id: entry.scopeType === "BRANCH" ? entry.resourceId : null,
+    yard_id: entry.scopeType === "YARD" ? entry.resourceId : null,
+    team_id: entry.scopeType === "TEAM" ? entry.resourceId : null,
+    jurisdiction_profile_id: entry.scopeType === "AUTHORITY" ? entry.resourceId : null,
+  };
+}
+
+export function toUserAccessScopeEntry(row: PersistedUserAccessScope): UserAccessScopeEntry {
+  if (row.scope_type === "ORGANIZATION") return { scopeType: "ORGANIZATION", resourceId: null };
+  if (row.scope_type === "BRANCH") return { scopeType: "BRANCH", resourceId: row.branch_id ?? null };
+  if (row.scope_type === "YARD") return { scopeType: "YARD", resourceId: row.yard_id ?? null };
+  if (row.scope_type === "TEAM") return { scopeType: "TEAM", resourceId: row.team_id ?? null };
+  if (row.scope_type === "AUTHORITY") return { scopeType: "AUTHORITY", resourceId: row.jurisdiction_profile_id ?? null };
+  throw new CoreSaasError(422, "USER_ACCESS_SCOPE_INVALID", "scope_type_invalid", "Unsupported scope type.");
+}
+
+// ── InMemory (dev/test) ────────────────────────────────────────────────────────────────────────────────────────
+type MemoryRow = PersistedUserAccessScope & {
+  readonly id: string;
+  readonly tenant_id: string;
+  readonly user_id: string;
+  readonly created_by: string;
+  readonly updated_by: string;
+  readonly created_at: Date;
+  readonly updated_at: Date;
+};
+
+export class InMemoryUserAccessScopeStore implements UserAccessScopeStore {
+  private readonly rows: MemoryRow[] = [];
+
+  async listByUserForTenant(userId: string, tenantId: string): Promise<readonly PersistedUserAccessScope[]> {
+    return this.rows.filter((row) => row.tenant_id === tenantId && row.user_id === userId);
+  }
+
+  async replace(input: {
+    readonly tenantId: string;
+    readonly userId: string;
+    readonly actorUserId: string;
+    readonly scopes: readonly UserAccessScopeEntry[];
+  }): Promise<readonly PersistedUserAccessScope[]> {
+    for (let index = this.rows.length - 1; index >= 0; index -= 1) {
+      const row = this.rows[index];
+      if (row && row.tenant_id === input.tenantId && row.user_id === input.userId) this.rows.splice(index, 1);
+    }
+    const now = new Date();
+    for (const scope of input.scopes) {
+      this.rows.push({
+        id: randomUUID(),
+        tenant_id: input.tenantId,
+        user_id: input.userId,
+        ...toPersistedScopeRow(scope),
+        created_by: input.actorUserId,
+        updated_by: input.actorUserId,
+        created_at: now,
+        updated_at: now,
+      });
+    }
+    return this.listByUserForTenant(input.userId, input.tenantId);
+  }
+
+  reset(): void {
+    this.rows.length = 0;
+  }
+}
+
+// ── Prisma (produção) ───────────────────────────────────────────────────────────────────────────────────────────
+// SUBSTITUIÇÃO numa tx sob RLS (deleteMany+createMany). created_by/updated_by são NOT NULL FK → o ator.
+export class PrismaUserAccessScopeStore implements UserAccessScopeStore {
+  constructor(private readonly prismaClient: PrismaClient) {}
+
+  async listByUserForTenant(userId: string, tenantId: string): Promise<readonly PersistedUserAccessScope[]> {
+    return withTenantRls(this.prismaClient, tenantId, (tx) =>
+      tx.userAccessScope.findMany({
+        where: { tenant_id: tenantId, user_id: userId },
+        orderBy: [{ scope_type: "asc" }, { created_at: "asc" }],
+      }),
+    );
+  }
+
+  async replace(input: {
+    readonly tenantId: string;
+    readonly userId: string;
+    readonly actorUserId: string;
+    readonly scopes: readonly UserAccessScopeEntry[];
+  }): Promise<readonly PersistedUserAccessScope[]> {
+    return withTenantRls(this.prismaClient, input.tenantId, async (tx) => {
+      await tx.userAccessScope.deleteMany({ where: { tenant_id: input.tenantId, user_id: input.userId } });
+      if (input.scopes.length > 0) {
+        await tx.userAccessScope.createMany({
+          data: input.scopes.map((scope) => ({
+            tenant_id: input.tenantId,
+            user_id: input.userId,
+            ...toPersistedScopeRow(scope),
+            created_by: input.actorUserId,
+            updated_by: input.actorUserId,
+          })),
+        });
+      }
+      return tx.userAccessScope.findMany({
+        where: { tenant_id: input.tenantId, user_id: input.userId },
+        orderBy: [{ scope_type: "asc" }, { created_at: "asc" }],
+      });
+    });
+  }
+}
+
+// ── wiring DEFAULT (memory×prisma pelo env-gate) ────────────────────────────────────────────────────────────────
+const memoryStore = new InMemoryUserAccessScopeStore();
+let prismaStorePromise: Promise<PrismaUserAccessScopeStore> | undefined;
+
+export function getMemoryUserAccessScopeStoreForTests(): InMemoryUserAccessScopeStore {
+  return memoryStore;
+}
+
+export async function createDefaultUserAccessScopeStore(): Promise<UserAccessScopeStore> {
+  if (env.CORE_SAAS_PERSISTENCE !== "prisma") return memoryStore;
+  prismaStorePromise ??= (async () => {
+    const { prisma } = await import("../../../database/prisma.js");
+    return new PrismaUserAccessScopeStore(prisma);
+  })();
+  return prismaStorePromise;
+}
+
+export function resetUserAccessScopeRuntimeForTests(): void {
+  memoryStore.reset();
+  prismaStorePromise = undefined;
+}
