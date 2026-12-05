@@ -121,6 +121,8 @@ export const ROUTE_MODULE_PREFIXES: Readonly<Record<string, readonly string[]>> 
   "impound-notifications": ["patios"],
   "impound-inspection-review": ["patios"],
   "patios": ["patios"],
+  "provider-vehicles": ["patios"],
+  "tow-drivers": ["patios"],
   "vehicle-identities": ["patios"],
   "authority-credentials": ["patios"],
   "price-tables": ["master_data", "patios"],
