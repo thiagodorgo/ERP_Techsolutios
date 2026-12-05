@@ -24,6 +24,7 @@ import { FakeLegacyArchiveRepository, TENANT_A, USER_FINANCE, memoryApprovalServ
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const MIGRATION = "20261204140000_add_fiscal_archive_issue_codes";
 const migrationSql = readFileSync(path.join(ROOT, "prisma", "migrations", MIGRATION, "migration.sql"), "utf8").replaceAll("\r\n", "\n");
+const partyMigrationSql = readFileSync(path.join(ROOT, "prisma", "migrations", "20261205152000_add_party_import_issue_codes", "migration.sql"), "utf8").replaceAll("\r\n", "\n");
 const expectedSchema = readFileSync(path.join(ROOT, "docs", "migracao-legado", "esquema-esperado.csv"), "utf8").replaceAll("\r\n", "\n").trim().split("\n").slice(1);
 
 test("B-LEG-M07-08 E1: as três tabelas fiscais têm versão própria e cobrem exatamente as colunas do esquema esperado", () => {
@@ -127,7 +128,17 @@ test("B-LEG-M07-08 E5: espera fiscal FIS_* entra no catálogo e na trava do banc
     "ORPHAN_PARENT", "UNKNOWN_CODE", "DUPLICATE_PERSON", "CREDENTIAL_REMOVED", "MONEY_UNEXPLAINED",
     "FIS_STATUS_UNKNOWN", "FIS_PROCESS_UNLINKED",
   ].sort(), "os 10 códigos do M14 continuam aceitos e os 2 FIS_* entram");
-  assert.deepEqual([...LEGACY_IMPORT_ISSUE_CODES].sort(), codes, "o catálogo da aplicação e a trava do banco coincidem");
+  const partyExecutable = partyMigrationSql.split("\n").filter((line) => !line.trimStart().startsWith("--")).join("\n");
+  const partyList = /ADD CONSTRAINT "legacy_import_issues_issue_code_check" CHECK \("issue_code" IN \(([^)]*)\)\)/.exec(partyExecutable);
+  assert.ok(partyList, "a migração M08 recria o CHECK com lista completa");
+  const allCodes = [...partyList![1]!.matchAll(/'([A-Z_]+)'/g)].map((match) => match[1]!).sort();
+  const newCodes = allCodes.filter((code) => !codes.includes(code));
+  assert.deepEqual(newCodes, [
+    "DOCUMENTO_INVALIDO", "DOCUMENTO_COM_FORMATO_DE_OUTRO_CAMPO", "PROCURADOR_SEM_DADOS",
+    "CONDUTOR_PAPEL_AMBIGUO", "EMAIL_INVALIDO", "FONE_COM_TEXTO", "CONTA_BANCARIA_A_CONFIRMAR",
+    "PESSOA_SEM_NOME", "TABELA_SEM_USO_NO_CODIGO", "MEDICAO_MISTURADA",
+  ].sort(), "a migração M08 acrescenta exatamente dez códigos");
+  assert.deepEqual([...LEGACY_IMPORT_ISSUE_CODES].sort(), allCodes, "o catálogo equivale à união cumulativa das migrações");
   assert.equal(/\b(?:DROP\s+TABLE|TRUNCATE|RENAME)\b/i.test(migrationSql), false);
   assert.match(migrationSql, /ADD CONSTRAINT "legacy_import_issues_issue_code_check"/);
 });

@@ -91,6 +91,7 @@ const TENANT_SCREEN_PERMISSION_KEYS: readonly `screen:${string}`[] = [
   "screen:tenant.legacyArchiveAccessLog",
   "screen:tenant.legacyArchiveMedia",
   "screen:tenant.legacyHolds",
+  "screen:tenant.accessProfiles",
 ];
 
 export const LEGACY_ACCESS_PERMISSION_KEYS = [

@@ -18765,3 +18765,38 @@ Origem de todas: o diário do orquestrador fora do repositório (`REGISTRO-PENDE
 - **status:** ABERTA · **gravidade:** MÉDIA · **dono:** bloco seguinte de localização do app (M09) · **bloqueia:** não.
 - **fato:** com o aceite do texto antigo (`2026-11.b-san3-17.v1`), o portão fecha pedindo o aviso novo, mas o envio de posição (`field_location_service.dart`: `positionsStillAllowed` = aceito e registrado) e o envio da telemetria (só `settleDecision`) ainda mandam as posições colhidas sob o aceite antigo. A P1 (a) diz que nenhuma posição sai com o portão fechado. As posições foram colhidas com aceite válido e o servidor ainda guarda esse aceite; o conserto exige `field_location_service.dart` e `lib/core/telemetry/**`, proibidos no B-LOC-GATE-APP.
 - **critério de encerramento:** com o aviso mudado e ainda não aceito, o passe não envia posição nem telemetria com coordenada (teste no molde do F5 do `b129_location_gate_fila_test.dart`, com mutação), sem apagar o que foi colhido antes.
+
+## P-LEG-M11-06B-DICIONARIO-PERMISSOES (2026-12-05) — a tela Perfis de acesso não tem nome em português para toda ação — MÉDIA
+
+- **status:** ABERTA · **gravidade:** MÉDIA · **dono:** bloco de catálogo de rótulos de permissão (trilha de Usuários e perfis) · **bloqueia:** não.
+- **origem:** `B-LEG-M11-06b` (PR #750), resposta do dono Q29 = A.
+- **fato:** a tela mostra só as ações que já têm nome em português; o que não tem vira contagem por área ("+N outras ações de <área>"), sem chave técnica. Não existe fonte única de rótulo por permissão fora da página, e `RBAC_MATRIX.md` não dá rótulo.
+- **critério de encerramento:** existe uma fonte única e aprovada de rótulo em português por permissão, fora da página, e a tela deixa de agregar o que tem nome.
+
+## P-LEG-M11-06B-CONTAGEM-POR-PERFIL (2026-12-05) — o servidor não diz quantas pessoas têm cada perfil — MÉDIA
+
+- **status:** ABERTA · **gravidade:** MÉDIA · **dono:** bloco de leitura de usuários por perfil (backend de Usuários e perfis) · **bloqueia:** não.
+- **origem:** `B-LEG-M11-06b` (PR #750), resposta do dono Q28 = A.
+- **fato:** a leitura de perfis devolve perfil e permissões, sem a contagem de pessoas. Por isso o indicador se chama "Perfis no catálogo" e ficam fora da tela: "Perfis em uso", "Perfis sem ninguém", "Usuários por perfil", a coluna de usuários da lista e o alerta de combinações fora do normal.
+- **critério de encerramento:** o servidor devolve, por perfil, quantas pessoas o têm, e a tela passa a mostrar os indicadores acima com esse número.
+
+## P-LEG-M11-06B-AJUSTE-INDIVIDUAL-E-LEGADO-SEM-PAR (2026-12-05) — dois indicadores da tela Perfis de acesso seguem sem leitura — BAIXA
+
+- **status:** ABERTA · **gravidade:** BAIXA · **dono:** bloco de leitura agregada de ajustes individuais e do mapa de perfis do sistema antigo · **bloqueia:** não.
+- **origem:** `B-LEG-M11-06b` (PR #750).
+- **fato:** "Com ajuste individual" e "Do sistema antigo sem par" aparecem como "—" com "leitura ainda indisponível" e não são clicáveis: os ajustes individuais só se leem pessoa por pessoa, e o mapa do perfil antigo para a categoria nova não tem leitura para a tela.
+- **critério de encerramento:** existem a leitura agregada de ajustes individuais e a leitura do mapa do perfil antigo, e os dois indicadores mostram número e filtram a lista.
+
+## P-LEG-M11-06B-ROTULO-OPERADOR-DUPLICADO (2026-12-05) — dois perfis aparecem com o mesmo nome "Operador Logístico" — BAIXA
+
+- **status:** ABERTA · **gravidade:** BAIXA · **dono:** decisão do dono sobre o nome dos dois perfis · **bloqueia:** não.
+- **origem:** `B-LEG-M11-06b` (PR #750).
+- **fato:** os perfis `operator` e `technician` têm o mesmo rótulo desde o bloco pai (#714). A tela Perfis de acesso já separa "Financeiro · pátio" de "Financeiro · geral", mas a tela de Usuários mantém "Financeiro" para os dois; a divergência entre as duas telas fica registrada aqui.
+- **critério de encerramento:** o dono decide se os dois perfis ganham nomes distintos ou são agrupados, e se a tela de Usuários adota a mesma separação do Financeiro.
+
+## P-LEG-M11-06B-INVENTARIO-DE-FLUXOS-DEFASADO (2026-12-05) — o inventário de fluxos não cita a tela nova como leitora dos perfis — BAIXA
+
+- **status:** ABERTA · **gravidade:** BAIXA de documentação · **dono:** bloco que regenerar `docs/refino/inventario-fluxos.json` · **bloqueia:** não.
+- **origem:** `B-LEG-M11-06b` (PR #750), nota da revisão da Emenda 4.
+- **fato:** o arquivo gerado diz que nenhuma tela chama a leitura de perfis; a tela Perfis de acesso passou a chamá-la. O arquivo está fora do escopo permitido do bloco e nenhum teste o confere.
+- **critério de encerramento:** o inventário é regenerado e cita a tela Perfis de acesso.

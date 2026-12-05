@@ -4,6 +4,7 @@ import {
   adaptBranchOptionsResponse,
   adaptChecklistRunsResponse,
   adaptCustodyHistoryResponse,
+  adaptEntryChargePreviewResponse,
   adaptEventsResponse,
   adaptInspectionResponse,
   adaptInspectionPhotoHistoryResponse,
@@ -18,6 +19,8 @@ import type {
   ChecklistRunSummaryItem,
   CustodyEventItem,
   CustodyHistoryItem,
+  EntryChargePreview,
+  EntryChargePreviewParams,
   InspectionView,
   InspectionPhotoHistoryItem,
   InspectionPhotoItem,
@@ -97,6 +100,18 @@ export async function getProcess(context: ProcessesApiContext, processId: string
 export async function createProcess(context: ProcessesApiContext, payload: ProcessCreatePayload): Promise<ProcessCreateResult> {
   const response = await apiRequest<unknown>("/impound-processes", { ...context, method: "POST", body: buildProcessCreateBody(payload) });
   return adaptProcessCreateResponse(response);
+}
+
+// B-LEG-M12-12C — prévia dos itens de cobrança da entrada (o servidor resolve a tarifa; a tela só mostra e devolve o
+// que mostrou). Mock → sem itens e sem diária (D-007: nada de valor inventado). Erro sobe para a tela decidir o estado.
+export async function listEntryChargePreview(context: ProcessesApiContext, params: EntryChargePreviewParams): Promise<EntryChargePreview> {
+  if (isMockMode()) return { currency: "BRL", items: [], daily: null, warnings: [] };
+  const query = new URLSearchParams({ profile_id: params.profileId, yard_id: params.yardId });
+  if (params.branchId) query.set("branch_id", params.branchId);
+  if (params.vehicleTypeId) query.set("vehicle_type_id", params.vehicleTypeId);
+  if (params.enteredAt) query.set("entered_at", params.enteredAt);
+  const response = await apiRequest<unknown>(`/impound-processes/entry-charge-preview?${query.toString()}`, context);
+  return adaptEntryChargePreviewResponse(response);
 }
 
 // B-LEG-M12-12b — setores e UOPs do recorte do usuário (modal de entrada e filtro da lista). Com pátio, vêm também
@@ -303,6 +318,20 @@ export function buildProcessCreateBody(payload: ProcessCreatePayload): Record<st
   if (payload.authorityCaseNumber?.trim()) body.authority_case_number = payload.authorityCaseNumber.trim();
   if (payload.incidentReportNumber?.trim()) body.incident_report_number = payload.incidentReportNumber.trim();
   if (payload.legalBasis?.trim()) body.legal_basis = payload.legalBasis.trim();
+  // B-LEG-M12-12C — data de entrada informada, motivo (outro dia) e os itens confirmados, com a tarifa e o valor da prévia.
+  if (payload.enteredAt?.trim()) body.entered_at = payload.enteredAt.trim();
+  if (payload.entryDateReason?.trim()) body.entry_date_reason = payload.entryDateReason.trim();
+  if (payload.chargeItems && payload.chargeItems.length > 0) {
+    body.charge_items = payload.chargeItems.map((item) => ({
+      source: item.source,
+      kind: item.kind,
+      tariff_id: item.tariffId,
+      service_catalog_id: item.serviceCatalogId,
+      quantity: item.quantity,
+      unit_amount: item.unitAmount,
+      currency: item.currency,
+    }));
+  }
   return body;
 }
 

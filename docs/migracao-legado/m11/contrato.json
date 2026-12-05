@@ -80,7 +80,7 @@
     { "legacyId": "usuarios-fiscal-dash-004", "destination": "auth:mfa-step", "routeStatus": "dependency" },
     { "legacyId": "usuarios-fiscal-dash-005", "destination": "/login#recuperar-senha", "routeStatus": "dependency" },
     { "legacyId": "usuarios-fiscal-dash-006", "destination": "/change-password", "routeStatus": "existing" },
-    { "legacyId": "usuarios-fiscal-dash-007", "destination": "/controle/usuarios/perfis", "routeStatus": "proposed" },
+    { "legacyId": "usuarios-fiscal-dash-007", "destination": "/controle/usuarios/perfis", "routeStatus": "existing" },
     { "legacyId": "usuarios-fiscal-dash-010", "destination": "/controle/usuarios/logs", "routeStatus": "existing" },
     { "legacyId": "usuarios-fiscal-dash-011", "destination": "/controle/usuarios/logs", "routeStatus": "existing" },
     { "legacyId": "usuarios-fiscal-dash-012", "destination": "archive:M14/adm-perfil", "routeStatus": "archive" },
