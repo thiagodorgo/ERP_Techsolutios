@@ -142,6 +142,7 @@ export const INVOICE_REASONS_OUT_OF_SCOPE: Readonly<Record<string, string>> = Ob
   "400 invalid_amount": "Valor de título à mão menor ou igual a zero; no faturamento a soma zero vira 422 nothing_to_invoice antes (service.ts:436,454).",
   "400 invalid_boolean": "Filtro da lista de títulos.",
   "400 invalid_direction": "Direção do título à mão ou do filtro; o faturamento fixa a receber.",
+  "403 direction_forbidden": "Direção do título (a pagar × a receber) conferida nas rotas de título feito à mão (financial-title.access.ts:75); o faturamento de OS não alcança.",
   "400 invalid_issue_date": "Data de emissão do título à mão; o faturamento usa a hora do servidor.",
   "400 invalid_limit": "Paginação da lista de títulos.",
   "400 invalid_offset": "Paginação da lista de títulos.",
