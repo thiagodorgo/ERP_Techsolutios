@@ -9,7 +9,6 @@ import {
 import {
   PERMISSION_CATALOG,
   ROLE_PERMISSIONS,
-  listRoleDefinitions,
 } from "../src/modules/core-saas/permissions/catalog.js";
 
 const SCREEN_KEY = "screen:finance.fiscalDocuments";
@@ -34,9 +33,3 @@ test("T-P2: catálogo da tela fiscal possui chave, caminho e permissão únicos 
   assert.deepEqual(screensForOperation("GET", "/api/v1/fiscal/documents"), []);
 });
 
-test("T-P4-b: platform_admin recebe a chave fiscal pelo catálogo sem linha persistida", () => {
-  const definition = listRoleDefinitions().find((entry) => entry.role === "platform_admin");
-  assert.ok(definition);
-  assert.ok(definition.permissions.includes(SCREEN_KEY));
-  assert.ok(ROLE_PERMISSIONS.platform_admin.includes(SCREEN_KEY));
-});

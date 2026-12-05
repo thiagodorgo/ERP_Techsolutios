@@ -3,6 +3,7 @@ import { readFile } from "node:fs/promises";
 import test from "node:test";
 
 import { createPrismaClient } from "../src/database/pg-connection.js";
+import { ROLE_PERMISSIONS, listRoleDefinitions } from "../src/modules/core-saas/permissions/catalog.js";
 import { createEphemeralRole } from "./helpers/auth-identity-fixture.js";
 
 const MIGRATION_NAME = "20261205150000_grant_fiscal_documents_screen";
@@ -36,6 +37,13 @@ test("T-P1: migração fiscal é transacional, aditiva e idempotente", async () 
   assert.match(sql, /ON CONFLICT \(role_id, permission_id\) DO NOTHING/);
   assert.doesNotMatch(sql, /\b(?:DROP|TRUNCATE|DELETE)\b/i);
   assert.match(sql, /\nCOMMIT;\s*$/);
+});
+
+test("T-P4-b: platform_admin recebe a chave fiscal pelo catálogo sem linha persistida", () => {
+  const definition = listRoleDefinitions().find((entry) => entry.role === "platform_admin");
+  assert.ok(definition);
+  assert.ok(definition.permissions.includes(SCREEN_KEY));
+  assert.ok(ROLE_PERMISSIONS.platform_admin.includes(SCREEN_KEY));
 });
 
 // O job backend migra um banco vazio; só backend-postgres provisiona os papéis globais.
