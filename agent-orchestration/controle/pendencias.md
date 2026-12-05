@@ -18765,3 +18765,33 @@ Origem de todas: o diário do orquestrador fora do repositório (`REGISTRO-PENDE
 - **status:** ABERTA · **gravidade:** MÉDIA · **dono:** bloco seguinte de localização do app (M09) · **bloqueia:** não.
 - **fato:** com o aceite do texto antigo (`2026-11.b-san3-17.v1`), o portão fecha pedindo o aviso novo, mas o envio de posição (`field_location_service.dart`: `positionsStillAllowed` = aceito e registrado) e o envio da telemetria (só `settleDecision`) ainda mandam as posições colhidas sob o aceite antigo. A P1 (a) diz que nenhuma posição sai com o portão fechado. As posições foram colhidas com aceite válido e o servidor ainda guarda esse aceite; o conserto exige `field_location_service.dart` e `lib/core/telemetry/**`, proibidos no B-LOC-GATE-APP.
 - **critério de encerramento:** com o aviso mudado e ainda não aceito, o passe não envia posição nem telemetria com coordenada (teste no molde do F5 do `b129_location_gate_fila_test.dart`, com mutação), sem apagar o que foi colhido antes.
+
+## P-M10-01-CHAVE-TELA-MAIUSCULA (2026-12-05) — chave de permissão com maiúscula some do perfil resolvido no banco — ALTA
+
+- **status:** ABERTA · **gravidade:** ALTA de permissão · **dono:** dono do produto (decisão) + orquestrador (emenda) · **bloqueia:** o critério A6 da fatia 01a do `B-LEG-M10-01` e, na main, as 29 chaves de tela da web herdadas do M11-03/M14-08.
+- **fato:** `isValidPermission` normaliza a chave para minúsculas e a compara com um conjunto case-sensitive montado a partir de `PERMISSION_CATALOG`; toda chave não-minúscula é descartada pelo `.filter(isValidPermission)` do resolvedor de RBAC persistente. Medido: 403 chaves no catálogo, 32 não-minúsculas; 2999 grants, 334 invisíveis, em 13 papéis. Na 01a isso esvazia `access.screens` e `access.home` no modo banco, que é o modo de produção. Registro completo e as três saídas possíveis: `decisoes.md`, `D-LEG-M10-01a-DIVERGENCIAS`, item D-6. Nenhuma saída foi escolhida pelo dev.
+- **critério de encerramento:** emenda escrita ao plano escolhendo uma das saídas (ou outra), com o alcance medido; depois, `access.screens` do guincheiro real no modo banco traz as três telas na ordem do registro (T-A6a–d verdes) e nenhuma chave de tela da web some do perfil resolvido.
+
+## P-M10-01-CANAL-DURO (2026-12-05) — recusa dura de canal no bootstrap do app — MÉDIA
+
+- **status:** ABERTA · **gravidade:** MÉDIA · **dono:** `B-LEG-M10-07` · **bloqueia:** não (na 01a o canal é informativo, leitura L-1).
+- **fato:** a 01a devolve `access.channel.tow_app = { allowed: false, reason: "profile_without_tow_app" }` com **200**; quem não é guincheiro continua baixando o bootstrap como hoje, sem dado novo.
+- **critério de encerramento:** ligar o 403 `channel_not_allowed` no bootstrap para perfil sem canal, junto da tela do app que o trata.
+
+## P-M10-01-ESTADO-SEM-CONSTANTE (2026-12-05) — ação de escrita cujo serviço não exporta a constante de estado — MÉDIA
+
+- **status:** ABERTA · **gravidade:** MÉDIA · **dono:** `B-LEG-M10-05` · **bloqueia:** não a 01a (é da fatia 01c).
+- **fato:** o registro de ações do menu ⋮ (01c) importa a constante de estado do serviço; onde o serviço não exporta constante, a entrada fica `"any"` e o estado é garantido pelo 409 do servidor, sem inventar regra.
+- **critério de encerramento:** o serviço exporta a constante de estado e a entrada do registro passa a apontar para ela por referência (identidade, não cópia).
+
+## P-M10-01-APP-CONTEXTO-PLATAFORMA (2026-12-05) — ator com contexto de plataforma no app do guincho — MÉDIA
+
+- **status:** ABERTA · **gravidade:** MÉDIA · **dono:** `B-LEG-M10-07` · **bloqueia:** não.
+- **fato:** o ator com `tenantId = "platform"` no app passa pelo resolvedor do banco como nos outros 70 roteadores; a 01a não mediu se esse caminho responde 500 (`AUTHORIZATION_CONTEXT_ERROR`).
+- **critério de encerramento:** medir o contexto de plataforma no app e, se responder 500, decidir com o M10-07 o comportamento (recusa explícita ou opt-in), com teste.
+
+## P-M10-01-FILA-TROCA-DE-ORG (2026-12-05) — troca de organização com fila pendente nos dois lados — MÉDIA
+
+- **status:** ABERTA · **gravidade:** MÉDIA · **dono:** `B-LEG-M10-07` · **bloqueia:** não a 01a (a fatia não altera a fila nem `mobile/flutter_app/lib/**`).
+- **fato:** o teste exigido em `PLANO/M10.md` §6 para o `B-LEG-M10-01` (troca de organização com fila pendente, l.327) fica com o M10-07; o §6 daquele bloco já lista "fila pendente" (l.375), mas o caso COMBINADO precisa ser nomeado e provado. Registrado pela Emenda 1, E-3.
+- **critério de encerramento (obrigatório no M10-07):** teste Flutter de ponta a ponta `T-M10-07-FILA-TROCA-DE-ORG` em `mobile/flutter_app/test/features/`, no plano reemitido, executado com o Dart/Flutter do CI: item pendente de A e item pendente de B, troca A→B com sessão válida, prova de que só a fila de B é enviada na sessão B, item de A permanece intacto e sai ao voltar a A; falha ou timeout de troca mantém a sessão e ambas as filas; nenhum envio usa a organização errada. Mutação literal de controle já ancorada na main: em `mobile/flutter_app/lib/core/auth/tenant_switch_orchestrator.dart`, trocar a ocorrência única de `port.releaseAfterSessionChange(switchedTo: switched ? tenantId : null);` por `port.releaseAfterSessionChange(switchedTo: null);`.

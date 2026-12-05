@@ -27,15 +27,15 @@
 
 | | qtde |
 |---|---:|
-| Cabecalhos `## P-` | **1518** |
-| IDs distintos | 1503 |
-| **ABERTAS** | **1173** |
+| Cabecalhos `## P-` | **1523** |
+| IDs distintos | 1508 |
+| **ABERTAS** | **1178** |
 | — das quais **diferidas** (balde C) | 61 |
-| — das quais **ativas nesta rodada** | **1112** |
+| — das quais **ativas nesta rodada** | **1117** |
 | **CONTRADITORIAS** (exigem decisao) | **0** |
 | FECHADAS | 341 |
 
-> O placar conta **cabecalhos**, nao pendencias distintas: **1518 cabecalhos para 1503 IDs**, porque
+> O placar conta **cabecalhos**, nao pendencias distintas: **1523 cabecalhos para 1508 IDs**, porque
 > **10 IDs aparecem mais de uma vez** (emendas apensadas, §A2). Quem citar "N pendencias abertas"
 > deve dizer qual das duas reguas esta usando.
 
@@ -70,7 +70,7 @@
 | ID | linha | severidade | dono | titulo |
 |---|--:|---|---|---|
 
-## ABERTAS · balde A — material — 451
+## ABERTAS · balde A — material — 456
 
 | ID | linha | severidade | dono | titulo |
 |---|--:|---|---|---|
@@ -525,6 +525,11 @@
 | `P-LOC-CONTRATO-DO-PRESTADOR` | 18751 | MÉDIA | sim | P-LOC-CONTRATO-DO-PRESTADOR (2026-12-04) — formalizar a condição no vínculo de trabalho  |
 | `P-LOC-TRILHA-ACEITE-MELHOR-ESFORCO` | 18757 | MÉDIA | sim | P-LOC-TRILHA-ACEITE-MELHOR-ESFORCO (2026-12-04) — aviso novo de perfil já ligado fica pr |
 | `P-LOC-GATE-POSICAO-AVISO-ANTIGO` | 18763 | MÉDIA | sim | P-LOC-GATE-POSICAO-AVISO-ANTIGO (2026-12-04) — posição colhida sob o aviso antigo ainda  |
+| `P-M10-01-CHAVE-TELA-MAIUSCULA` | 18769 | ALTA | sim | P-M10-01-CHAVE-TELA-MAIUSCULA (2026-12-05) — chave de permissão com maiúscula some do pe |
+| `P-M10-01-CANAL-DURO` | 18775 | MÉDIA | sim | P-M10-01-CANAL-DURO (2026-12-05) — recusa dura de canal no bootstrap do app — MÉDIA |
+| `P-M10-01-ESTADO-SEM-CONSTANTE` | 18781 | MÉDIA | sim | P-M10-01-ESTADO-SEM-CONSTANTE (2026-12-05) — ação de escrita cujo serviço não exporta a  |
+| `P-M10-01-APP-CONTEXTO-PLATAFORMA` | 18787 | MÉDIA | sim | P-M10-01-APP-CONTEXTO-PLATAFORMA (2026-12-05) — ator com contexto de plataforma no app d |
+| `P-M10-01-FILA-TROCA-DE-ORG` | 18793 | MÉDIA | sim | P-M10-01-FILA-TROCA-DE-ORG (2026-12-05) — troca de organização com fila pendente nos doi |
 
 ## ABERTAS · balde B — processo/registro — 661
 
