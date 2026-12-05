@@ -9,6 +9,269 @@ export type LegacyArchiveJsonValue =
   | { readonly [key: string]: LegacyArchiveJsonValue };
 
 export const LEGACY_ARCHIVE_PAYLOAD_SCHEMAS = {
+  // B-LEG-M08-08 F1 — registro completo das 14 tabelas de pessoas do sistema antigo.
+  "itens_planilha_setor_split": {
+    version: "itens_planilha_setor_split@1",
+    payloadFields: [
+      "ips_id", "ips_id_ips", "ips_empresa", "ips_patio", "ips_id_s2p",
+      "ips_tipo_pessoa", "ips_id_pessoa", "ips_apagado", "ips_perc"
+    ],
+    attachmentFields: [
+    ],
+    redactedFields: [
+    ],
+    structureFields: [
+    ],
+    structureOnly: false,
+  },
+  "patio_split": {
+    version: "patio_split@1",
+    payloadFields: [
+      "ps_id", "ps_empresa", "ps_patio", "ps_id_s2p", "ps_id_pessoa",
+      "ps_tipo_pessoa", "ps_nome_pessoa", "ps_apagado", "ps_perc"
+    ],
+    attachmentFields: [
+    ],
+    redactedFields: [
+    ],
+    structureFields: [
+    ],
+    structureOnly: false,
+  },
+  "patios": {
+    version: "patios@1",
+    payloadFields: [
+      "pa_id", "pa_descricao", "pa_empresa", "pa_setor", "pa_apagado",
+      "pa_url_cameras", "pa_perc", "pa_cpfcnpj", "pa_rgie", "pa_razao",
+      "pa_fantasia", "pa_endereco", "pa_end_num", "pa_end_comp", "pa_bairro",
+      "pa_cidade", "pa_uf", "pa_cep", "pa_fone", "pa_email",
+      "pa_resp_nome", "pa_resp_cpf", "pa_conta_num", "pa_conta_num_dig", "pa_conta_agencia",
+      "pa_conta_agengia_dig", "pa_conta_cod_banco", "pa_conta_tipo", "pa_s2p_id", "pa_delegacia",
+      "pa_caixa", "pa_latitude", "pa_longitude", "pa_cod_cid", "pa_iss",
+      "pa_icms"
+    ],
+    attachmentFields: [
+    ],
+    redactedFields: [
+      "pa_s2p_token", "pa_s2p_secretkey", "pa_s2p_tokensandbox", "pa_s2p_secretkeysandbox"
+    ],
+    structureFields: [
+    ],
+    structureOnly: false,
+  },
+  "pessoas": {
+    version: "pessoas@1",
+    payloadFields: [
+      "pe_id", "pe_empresa", "pe_razao", "pe_fantasia", "pe_endereco",
+      "pe_end_num", "pe_end_comp", "pe_bairro", "pe_cidade", "pe_uf",
+      "pe_cep", "pe_rgie", "pe_cpfcnpj", "pe_fone", "pe_email",
+      "pe_cont", "pe_fonecont", "pe_celular", "pe_banco1", "pe_ag1",
+      "pe_cc1", "pe_contbanco1", "pe_banco2", "pe_ag2", "pe_cc2",
+      "pe_contbanco2", "pe_cadastro", "pe_funcionario", "pe_observ", "pe_cod_cid",
+      "pe_ativo", "pe_apagado", "pe_cliente", "pe_fornecedor", "pe_auto_socorro",
+      "pe_patio", "pe_percentual", "pe_latitude", "pe_longitude", "pe_financeira"
+    ],
+    attachmentFields: [
+    ],
+    redactedFields: [
+    ],
+    structureFields: [
+    ],
+    structureOnly: false,
+  },
+  "plataforma_pessoa": {
+    version: "plataforma_pessoa@1",
+    payloadFields: [
+      "pp_id", "pp_id_plataforma", "pp_id_pessoa", "pp_tipo_pessoa", "pp_id_pessoanaplataforma"
+    ],
+    attachmentFields: [
+    ],
+    redactedFields: [
+      "pp_token", "pp_secretkey", "pp_tokensandbox", "pp_secretkeysandbox"
+    ],
+    structureFields: [
+    ],
+    structureOnly: false,
+  },
+  "veiculos": {
+    version: "veiculos@1",
+    payloadFields: [
+      "ve_id", "ve_setor", "ve_patio", "ve_origem", "ve_tipo_veiculo",
+      "ve_data_entrada", "ve_hora_entrada", "ve_usuario_entrada", "ve_status", "ve_drv",
+      "ve_veic_placa", "ve_veic_chassi", "ve_veic_motor", "ve_veic_renavan", "ve_veic_marca",
+      "ve_veic_modelo", "ve_veic_cor", "ve_veic_marca_fipe", "ve_veic_modelo_fipe", "ve_veic_ano",
+      "ve_veic_lacre", "ve_veic_chave", "ve_veic_local_chave", "ve_prop_nome", "ve_prop_cpfcnpj",
+      "ve_prop_cnh", "ve_prop_end", "ve_prop_end_num", "ve_prop_end_compl", "ve_prop_bairro",
+      "ve_prop_cidade", "ve_prop_uf", "ve_prop_cep", "ve_prop_fone", "ve_prop_email",
+      "ve_prop_estrangeiro", "ve_prop_cod_estrangeiro", "ve_prop_cod_pais", "ve_prop_cod_cid", "ve_data_saida",
+      "ve_hora_saida", "ve_usuario_saida", "ve_historico", "ve_empresa", "ve_apagado",
+      "ve_uop", "ve_referencia", "ve_auto_socorro", "ve_data_pagto", "ve_condutor_nome",
+      "ve_condutor_cpf", "ve_condutor_cnh", "ve_condutor_fone", "ve_condutor_end", "ve_condutor_end_num",
+      "ve_condutor_end_compl", "ve_condutor_bairro", "ve_condutor_cidade", "ve_condutor_uf", "ve_condutor_cep",
+      "ve_condutor_estrangeiro", "ve_condutor_cod_estrangeiro", "ve_condutor_cod_pais", "ve_condutor_cod_cid", "ve_obs_entrada",
+      "ve_obs_saida", "ve_obs_agente", "ve_confirmado", "ve_tipo_dfe", "ve_chave_dfe",
+      "ve_num_dfe", "ve_data_dfe", "ve_obs_dfe", "ve_trans_conv_ant", "ve_hora_chamado",
+      "ve_hora_chegada", "ve_km_percorrido", "ve_link_dfe", "ve_link2_dfe", "ve_link3_dfe",
+      "ve_link4_dfe", "ve_destino", "ve_autoridade", "ve_motorista", "ve_id_chamado",
+      "ve_tem_vistoria_saida", "ve_motivo_chamado", "ve_plataforma", "ve_valor", "ve_valor_pago",
+      "ve_cid_origem", "ve_cid_destino", "ve_proc_nome", "ve_proc_cpfcnpj", "ve_proc_cnh",
+      "ve_proc_cep", "ve_proc_end", "ve_proc_end_num", "ve_proc_end_compl", "ve_proc_bairro",
+      "ve_proc_cidade", "ve_proc_uf", "ve_proc_fone", "ve_proc_estrangeiro", "ve_proc_cod_estrangeiro",
+      "ve_proc_cod_pais", "ve_proc_cod_cid", "ve_tem_procurador", "ve_tem_reparo", "ve_doctoPDF1",
+      "ve_doctoPDF2", "ve_doctoPDF3", "ve_doctoPDF4", "ve_doctoPDF5", "ve_doctoPDF6",
+      "ve_doctoPDF7", "ve_doctoPDF8", "ve_num_inquerito", "ve_num_processo", "ve_num_re",
+      "ve_num_bem", "ve_pagador_nome", "ve_pagador_cpf", "ve_pagador_fone", "ve_data_lancto",
+      "ve_leilao_entrada", "ve_leilao_num", "ve_leilao_data", "ve_leilao_lote", "ve_leilao_class",
+      "ve_nf_para", "ve_uf_origem", "ve_uf_destino", "ve_cod_cid_origem", "ve_cod_cid_destino",
+      "ve_prop_rgie", "ve_cons_final"
+    ],
+    attachmentFields: [
+      "ve_nome_foto_adicional1", "ve_nome_foto_adicional2", "ve_nome_foto_adicional3", "ve_nome_foto_adicional4", "ve_nome_foto_adicional5",
+      "ve_nome_foto_adicional6", "ve_nome_foto_adicional7", "ve_nome_foto_adicional8", "ve_nome_foto_adicional9", "ve_nome_foto_adicional10",
+      "ve_nome_foto_adicional11", "ve_qnt_foto_reparo", "ve_qnt_foto_docto"
+    ],
+    redactedFields: [
+    ],
+    structureFields: [
+    ],
+    structureOnly: false,
+  },
+  "veiculos_adicional": {
+    version: "veiculos_adicional@1",
+    payloadFields: [
+      "vea_id", "vea_id_veic", "vea_empresa", "vea_financiado", "vea_financeira",
+      "vea_tem_renajud", "vea_num_processo", "vea_comprador_nome", "vea_comprador_cpfcnpj", "vea_comprador_end",
+      "vea_comprador_end_num", "vea_comprador_end_compl", "vea_comprador_bairro", "vea_comprador_cidade", "vea_comprador_uf",
+      "vea_comprador_cep", "vea_comprador_rg", "vea_comprador_email", "vea_comprador_fone", "vea_notificado",
+      "vea_data_envio", "vea_data_retorno", "vea_id_notificacao", "vea_roubo", "vea_pendencias",
+      "vea_val_pendencias", "vea_situacao", "vea_motivo", "vea_qnt_autos", "vea_bloqueio",
+      "vea_leilao_drv", "vea_leilao_chassi", "vea_leilao_renavan", "vea_consulta_inicial", "vea_consulta_final",
+      "vea_consulta_proprietario", "vea_divergencia_cadastral"
+    ],
+    attachmentFields: [
+    ],
+    redactedFields: [
+    ],
+    structureFields: [
+    ],
+    structureOnly: false,
+  },
+  "veiculos_apresentar": {
+    version: "veiculos_apresentar@1",
+    payloadFields: [
+      "ve_id", "ve_veic_placa", "ve_veic_chassi", "ve_veic_renavan", "ve_veic_marca",
+      "ve_veic_modelo", "ve_veic_cor", "ve_prop_nome", "ve_prop_cpfcnpj", "ve_prop_cnh",
+      "ve_prop_end", "ve_prop_end_num", "ve_prop_end_compl", "ve_prop_bairro", "ve_prop_cidade",
+      "ve_prop_uf", "ve_prop_cep", "ve_prop_fone", "ve_data_saida", "ve_data_apresentacao",
+      "ve_empresa", "ve_apagado", "ve_reparo", "ve_confirmado", "ve_status",
+      "ve_obs", "ve_data_baixa", "ve_usuario", "ve_notificado"
+    ],
+    attachmentFields: [
+    ],
+    redactedFields: [
+    ],
+    structureFields: [
+    ],
+    structureOnly: false,
+  },
+  "veiculos_autorizados": {
+    version: "veiculos_autorizados@1",
+    payloadFields: [
+      "va_id", "va_placa", "va_placa_reboque", "va_data", "va_liberado_ate",
+      "va_usuario", "va_empresa", "va_prop_nome", "va_prop_cpfcnpj", "va_prop_cnh",
+      "va_prop_cep", "va_prop_end", "va_prop_end_num", "va_prop_end_compl", "va_prop_bairro",
+      "va_prop_cidade", "va_prop_uf", "va_apagado", "va_marca", "va_modelo",
+      "va_prop_fone"
+    ],
+    attachmentFields: [
+    ],
+    redactedFields: [
+    ],
+    structureFields: [
+    ],
+    structureOnly: false,
+  },
+  "veiculos_documentos": {
+    version: "veiculos_documentos@1",
+    payloadFields: [
+      "vd_id", "vd_id_veiculo", "vd_placa", "vd_data", "vd_hora",
+      "vd_tipo_documento", "vd_usuario", "vd_empresa", "vd_prop_nome", "vd_prop_cpfcnpj",
+      "vd_prop_cnh", "vd_prop_cep", "vd_prop_end", "vd_prop_end_num", "vd_prop_end_compl",
+      "vd_prop_bairro", "vd_prop_cidade", "vd_prop_uf", "vd_prop_fone", "vd_lib_nome",
+      "vd_lib_cpfcnpj", "vd_lib_cnh", "vd_lib_cep", "vd_lib_end", "vd_lib_end_num",
+      "vd_lib_end_compl", "vd_lib_bairro", "vd_lib_cidade", "vd_lib_uf", "vd_lib_fone",
+      "vd_resp_nome", "vd_resp_cpf", "vd_obs", "vd_apagado", "vd_proc_nome",
+      "vd_proc_cpfcnpj", "vd_proc_cnh", "vd_proc_cep", "vd_proc_end", "vd_proc_end_num",
+      "vd_proc_end_compl", "vd_proc_bairro", "vd_proc_cidade", "vd_proc_uf", "vd_proc_fone",
+      "vd_tem_procurador", "vd_placa_lib", "vd_placa_reboque", "vd_tem_reparo", "vd_dias_reparo",
+      "vd_veic_conv", "vd_placa_transp"
+    ],
+    attachmentFields: [
+    ],
+    redactedFields: [
+    ],
+    structureFields: [
+    ],
+    structureOnly: false,
+  },
+  "veiculos_emails": {
+    version: "veiculos_emails@1",
+    payloadFields: [
+    ],
+    attachmentFields: [
+    ],
+    redactedFields: [
+    ],
+    structureFields: [
+      "ve_id", "ve_id_veic", "ve_tipo_pessoa", "ve_email"
+    ],
+    structureOnly: true,
+  },
+  "veiculos_enderecos": {
+    version: "veiculos_enderecos@1",
+    payloadFields: [
+    ],
+    attachmentFields: [
+    ],
+    redactedFields: [
+    ],
+    structureFields: [
+      "ve_id", "ve_id_veic", "ve_tipo_pessoa", "ve_end_tipo_logradouro", "ve_end_logradouro",
+      "ve_end_num", "ve_end_compl", "ve_end_bairro", "ve_end_cidade", "ve_end_uf",
+      "ve_end_cep"
+    ],
+    structureOnly: true,
+  },
+  "veiculos_fones": {
+    version: "veiculos_fones@1",
+    payloadFields: [
+    ],
+    attachmentFields: [
+    ],
+    redactedFields: [
+    ],
+    structureFields: [
+      "vf_id", "vf_id_veic", "vf_tipo_pessoa", "vf_fone"
+    ],
+    structureOnly: true,
+  },
+  "veiculos_pessoas": {
+    version: "veiculos_pessoas@1",
+    payloadFields: [
+    ],
+    attachmentFields: [
+    ],
+    redactedFields: [
+    ],
+    structureFields: [
+      "vp_id", "vp_id_veic", "vp_tipo_pessoa", "vp_docto", "vp_tipo_docto",
+      "vp_nome", "vp_nacto", "vp_data_consulta", "vp_email", "vp_end_tipo_logradouro",
+      "vp_end_logradouro", "vp_end_num", "vp_end_compl", "vp_end_bairro", "vp_end_cidade",
+      "vp_end_uf", "vp_end_cep", "vp_idade", "vp_rg", "vp_nome_mae",
+      "vp_sexo", "vp_situacao_docto"
+    ],
+    structureOnly: true,
+  },
   "usuarios": {
     version: "usuarios@1",
     payloadFields: [
