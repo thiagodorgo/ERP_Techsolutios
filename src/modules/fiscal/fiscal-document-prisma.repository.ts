@@ -18,6 +18,7 @@ import {
 import {
   assertLedgerEligibility,
   buildFiscalDocumentRecord,
+  canonicalLedgerAmount,
   computePayloadDigest,
   type FiscalDocumentRepository,
   type ReserveFiscalDocumentInput,
@@ -32,7 +33,7 @@ type DocumentRow = {
   yard_id: string;
   document_type: string;
   status: string;
-  total_amount: { toString(): string };
+  total_amount: { toFixed(scale: number): string };
   currency: string;
   recipient_role: string;
   recipient_snapshot: unknown;
@@ -61,7 +62,7 @@ function mapDocumentRow(row: DocumentRow): FiscalDocument {
     yardId: row.yard_id,
     documentType: row.document_type as FiscalDocument["documentType"],
     status: row.status as FiscalDocumentStatus,
-    totalAmount: row.total_amount.toString(),
+    totalAmount: canonicalLedgerAmount(row.total_amount),
     currency: row.currency,
     recipientRole: row.recipient_role as FiscalDocument["recipientRole"],
     recipientSnapshot: row.recipient_snapshot as FiscalDocumentRecipient,
@@ -138,7 +139,7 @@ export class PrismaFiscalDocumentRepository implements FiscalDocumentRepository 
           charge: {
             id: charge.id,
             kind: charge.kind,
-            totalAmount: charge.total_amount.toString(),
+            totalAmount: canonicalLedgerAmount(charge.total_amount),
             currency: charge.currency,
             description: charge.description ?? null,
             refDate: charge.ref_date ? new Date(charge.ref_date).toISOString().slice(0, 10) : null,
@@ -158,7 +159,7 @@ export class PrismaFiscalDocumentRepository implements FiscalDocumentRepository 
           charge: {
             id: charge.id,
             kind: charge.kind,
-            totalAmount: charge.total_amount.toString(),
+            totalAmount: canonicalLedgerAmount(charge.total_amount),
             currency: charge.currency,
             description: charge.description ?? null,
             refDate: charge.ref_date ? new Date(charge.ref_date).toISOString().slice(0, 10) : null,

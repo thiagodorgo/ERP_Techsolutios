@@ -111,6 +111,13 @@ export class MemoryFiscalDocumentLedger implements FiscalDocumentLedger {
 
 const CANONICAL_AMOUNT = /^-?\d+\.\d{2}$/;
 
+// O Prisma devolve `Decimal`, e `Decimal.toString()` DERRUBA os zeros à direita ("150" para 150.00). O ledger
+// canônico deste módulo tem SEMPRE duas casas — é o que `parseCanonicalAmountCents` exige e o que o DTO publica.
+// A coluna é `numeric(12,2)`, então `toFixed(2)` é exato e não arredonda nada.
+export function canonicalLedgerAmount(value: { toFixed(scale: number): string }): string {
+  return value.toFixed(2);
+}
+
 export function parseCanonicalAmountCents(value: string): bigint {
   if (!CANONICAL_AMOUNT.test(value)) {
     throw new FiscalDocumentError(422, "FISCAL_AMOUNT_INVALID", "ledger_amount_invalid", "Persisted ledger amount is not canonical money.");
