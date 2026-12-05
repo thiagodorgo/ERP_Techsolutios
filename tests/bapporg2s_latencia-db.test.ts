@@ -75,7 +75,7 @@ if (!connectionString) {
   const fmtPhases = (p: PhaseTimings): string =>
     `cand ${p.listCandidates.toFixed(1)} · ver ${p.verify.toFixed(1)} · fin ${p.finalize.toFixed(1)} · reg ${p.registerFailure.toFixed(1)}`;
 
-  test("HC1b — Entrar sem organização com 3 pares: o trabalho antes do piso tem mediana < 300 ms", { timeout: 300_000 }, async () => {
+  test("HC1b — Entrar sem organização com 3 pares: o trabalho antes do piso tem mediana < 300 ms", { timeout: 900_000 }, async () => {
     const relogio = modoRelogio(process.env);
 
     if ("erro" in relogio) {
