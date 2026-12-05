@@ -60,6 +60,10 @@ test("T-03 people exige read e read_people", async () => {
         assert.equal(response.status, 403, `${source}: ${permissions}`);
       }
     }
+    const wrongScreen = await fetch(`${fixture.base}/api/v1/legacy-archive/records?screen=yard&source_table=usuarios`, {
+      headers: fixture.headers("legacy_archive:read,legacy_archive:read_yard"),
+    });
+    assert.equal(wrongScreen.status, 400, "usuarios não pode contornar read_people via tela yard");
   } finally { await fixture.close(); }
 });
 

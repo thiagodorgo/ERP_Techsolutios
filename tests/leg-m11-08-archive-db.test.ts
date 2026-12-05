@@ -125,6 +125,10 @@ if (connectionString) {
       const page = await reader.list(tenantIds[0]!, input);
       assert.deepEqual(page.records.map((record) => record.id), [records[0]!.id]);
       assert.equal(await reader.findById(tenantIds[0]!, records[1]!.id), null);
+      const adminReader = new PrismaLegacyArchiveReadRepository(admin);
+      const adminPage = await adminReader.list(tenantIds[0]!, input);
+      assert.deepEqual(adminPage.records.map((record) => record.id), [records[0]!.id], "predicado tenant explícito sob cliente que bypassa RLS");
+      assert.equal(await adminReader.findById(tenantIds[0]!, records[1]!.id), null);
       const invisible = await role.client.$queryRawUnsafe<Array<{ count: number }>>(
         "SELECT count(*)::int AS count FROM historical_records WHERE tenant_id = $1::uuid", tenantIds[1],
       );
