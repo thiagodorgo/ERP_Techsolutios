@@ -32,4 +32,3 @@ test("T-P2: catálogo da tela fiscal possui chave, caminho e permissão únicos 
   assert.ok(ROLE_PERMISSIONS.legacy_consultation.includes(SCREEN_KEY));
   assert.deepEqual(screensForOperation("GET", "/api/v1/fiscal/documents"), []);
 });
-
