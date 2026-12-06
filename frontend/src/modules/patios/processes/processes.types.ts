@@ -105,6 +105,8 @@ export type ProcessDetail = ProcessListItem & {
   // Opcionais no tipo para não quebrar os fixtures existentes; o adaptador os preenche a partir do DTO do detalhe.
   readonly ownerName?: string | null;
   readonly ownerAddress?: ProcessOwnerAddress | null;
+  // B-LEG-M12-12C — data de entrada INFORMADA na criação; vira a entrada no pátio quando a recepção confirma.
+  readonly declaredEnteredAt?: string | null;
 };
 
 // B-LEG-M12-12b — setores e UOPs do recorte do usuário (GET /impound-processes/branch-options), com os padrões que
@@ -315,7 +317,64 @@ export type ProcessCreatePayload = {
   readonly authorityCaseNumber?: string;
   readonly incidentReportNumber?: string;
   readonly legalBasis?: string;
+  // B-LEG-M12-12C — data de entrada informada (ISO), motivo quando é de outro dia e os itens de cobrança confirmados.
+  readonly enteredAt?: string;
+  readonly entryDateReason?: string;
+  readonly chargeItems?: readonly ProcessChargeItemInput[];
 };
+
+// B-LEG-M12-12C — item de cobrança confirmado na entrada: devolve ao servidor a tarifa que a prévia mostrou (ele
+// recarrega a tarifa e grava SEMPRE o preço dela; eco diferente = prévia vencida). Só REMOVAL nasce da prévia.
+export type ProcessChargeItemInput = {
+  readonly source: "PROFILE_REMOVAL";
+  readonly kind: "REMOVAL";
+  readonly tariffId: string;
+  readonly serviceCatalogId: string;
+  readonly quantity: string;
+  readonly unitAmount: string;
+  readonly currency: string;
+};
+
+// B-LEG-M12-12C — prévia dos itens de cobrança da entrada (GET /impound-processes/entry-charge-preview).
+export type EntryChargePreviewItem = {
+  readonly source: "PROFILE_REMOVAL";
+  readonly serviceCatalogId: string;
+  readonly serviceCatalogName: string;
+  readonly kind: "REMOVAL";
+  readonly kindLabel: string;
+  readonly billingModeLabel: string;
+  readonly quantity: string;
+  readonly unitAmount: string;
+  readonly totalAmount: string;
+  readonly tariffId: string;
+};
+export type EntryChargePreviewDaily = {
+  readonly serviceCatalogName: string;
+  readonly billingModeLabel: string;
+  readonly quantity: string;
+  readonly unitAmount: string;
+  readonly currency: string;
+};
+export type EntryChargePreview = {
+  readonly currency: string;
+  readonly items: readonly EntryChargePreviewItem[];
+  readonly daily: EntryChargePreviewDaily | null;
+  readonly warnings: readonly ProcessCreateWarning[];
+};
+export type EntryChargePreviewParams = {
+  readonly profileId: string;
+  readonly yardId: string;
+  readonly branchId?: string;
+  readonly vehicleTypeId?: string;
+  readonly enteredAt?: string;
+};
+// Estado da seção na tela: "forbidden" esconde a seção (o servidor segue sendo a autoridade).
+export type EntryChargePreviewState =
+  | { readonly status: "idle" }
+  | { readonly status: "loading" }
+  | { readonly status: "ready"; readonly preview: EntryChargePreview }
+  | { readonly status: "error" }
+  | { readonly status: "forbidden" };
 
 export type ProcessUpdatePayload = {
   readonly vehiclePlate?: string | null;
@@ -354,7 +413,11 @@ export type ProcessCreateField =
   | "uopId"
   | "removalCalledTime"
   | "removalArrivalTime"
-  | "removalDistanceKm";
+  | "removalDistanceKm"
+  // B-LEG-M12-12C — data de entrada (passo 2), motivo do lançamento de outro dia (passo 2) e itens (passo 3).
+  | "enteredAt"
+  | "entryDateReason"
+  | "chargeItems";
 
 export type ProcessCreateFieldError = {
   readonly field: ProcessCreateField;

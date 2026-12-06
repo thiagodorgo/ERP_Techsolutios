@@ -44,6 +44,8 @@ const { NOTIFICACAO_COLUMNS, NotificacaoProprietarioDocument, NotificacaoProprie
 );
 const { adaptBranchResponse } = await import("../src/modules/registry/branches/branches.adapter");
 const { loadIssuingBranch } = await import("../src/modules/registry/branches/useIssuingBranch");
+const { BranchLetterhead } = await import("../src/modules/registry/branches/components/BranchLetterhead");
+const { readFileSync } = await import("node:fs");
 
 const act = (React as unknown as { act: (callback: () => Promise<void> | void) => Promise<void> }).act;
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -483,4 +485,143 @@ test("B-LEG-M12-11b item 2': a fila de notificações oferece 'Imprimir notifica
   assert.ok(byAria(view.container, "Notificação ao proprietário"), "o documento abriu");
   assert.equal(logos(view.container).length, 1);
   await view.unmount();
+});
+
+// ================== B-LEG-IMPRESSOS-CONF F1 — T-imp-01: timbre do termo no MOLDE do sistema velho ==================
+// Oráculo: `tests/fixtures/impressos/letterhead.json`, transcrito do fonte do velho (imprLiberacao, jsPDF A4 em pt).
+// Prende a SEQUÊNCIA (campo → rótulo → valor, na ordem) e a GEOMETRIA (logo 70×70 em 20/15; texto em x 130 nas linhas
+// de base 42/53/61/69/77; 16 pt negrito no nome, 8 pt no resto; cinza 40) nos estados com logo, sem logo,
+// indisponível e sem CNPJ. Razão social e CNPJ vêm do emitente (Q1 = A), nunca do nome/CNPJ da filial.
+
+type LetterheadFixture = {
+  readonly pagina_largura_pt: number;
+  readonly cor_texto_cinza: number;
+  readonly logo: { readonly x: number; readonly y: number; readonly largura: number; readonly altura: number };
+  readonly linhas: readonly {
+    readonly ordem: number;
+    readonly campo: string;
+    readonly rotulo: string;
+    readonly x: number;
+    readonly y: number;
+    readonly fonte_pt: number;
+    readonly negrito: boolean;
+  }[];
+  readonly separadores_endereco: { readonly rua_numero: string; readonly entre_partes: string };
+};
+
+const MOLDE = JSON.parse(readFileSync(new URL("./fixtures/impressos/letterhead.json", import.meta.url), "utf8")) as LetterheadFixture;
+const EMITENTE = { legalName: "Remoção Exemplo Ltda", document: "99888777000199" } as const;
+const EMITENTE_CNPJ_FORMATADO = "99.888.777/0001-99";
+
+const decodeHtml = (value: string) =>
+  value.replace(/&amp;/g, "&").replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&quot;/g, '"').replace(/&#x27;/g, "'");
+
+function attrsOf(raw: string): Record<string, string> {
+  const out: Record<string, string> = {};
+  for (const match of raw.matchAll(/([\w:-]+)="([^"]*)"/g)) out[match[1]] = decodeHtml(match[2]);
+  return out;
+}
+
+/** Linhas de texto do timbre do termo, na ordem do DOM renderizado. */
+function termoLines(html: string) {
+  return [...html.matchAll(/<text([^>]*)>([^<]*)<\/text>/g)].map((match) => ({ attrs: attrsOf(match[1]), value: decodeHtml(match[2]) }));
+}
+
+function termoLogo(html: string) {
+  const match = html.match(/<image([^>]*)\/?>/);
+  return match ? attrsOf(match[1]) : null;
+}
+
+function renderTermo(state: unknown, issuer: unknown = EMITENTE) {
+  return renderToString(h(BranchLetterhead as never, { state, variant: "termo", issuer }));
+}
+
+/** Valores esperados, montados pelo rótulo e pelos separadores do molde (não pelo componente). */
+function expectedValues(opts: { branch: boolean; cnpj: boolean }) {
+  const sep = MOLDE.separadores_endereco;
+  const rotulo = (campo: string) => MOLDE.linhas.find((linha) => linha.campo === campo)!.rotulo;
+  return {
+    razao_social: `${rotulo("razao_social")}${EMITENTE.legalName}`,
+    cnpj: opts.cnpj ? `${rotulo("cnpj")}${EMITENTE_CNPJ_FORMATADO}` : "",
+    endereco: opts.branch
+      ? `Rua Exemplo${sep.rua_numero}100${sep.entre_partes}Centro${sep.entre_partes}Cidade Exemplo${sep.entre_partes}SP`
+      : "",
+    telefone: opts.branch ? `${rotulo("telefone")}(11) 0000-0000` : "",
+    email: opts.branch ? `${rotulo("email")}contato@patio.example` : "",
+  } as Record<string, string>;
+}
+
+function assertSequenceAndGeometry(html: string, expected: Record<string, string>, caso: string) {
+  const svg = html.match(/<svg([^>]*)>/);
+  assert.ok(svg, `${caso}: o timbre do termo é desenhado no sistema de coordenadas da página`);
+  const svgAttrs = attrsOf(svg[1]);
+  assert.equal(svgAttrs["data-doc-letterhead"], "termo", `${caso}: variante do termo`);
+  assert.equal(Number(svgAttrs.viewBox.split(" ")[2]), MOLDE.pagina_largura_pt, `${caso}: largura A4 em pt`);
+  const lines = termoLines(html);
+  const molde = [...MOLDE.linhas].sort((a, b) => a.ordem - b.ordem);
+  assert.deepEqual(
+    lines.map((line) => line.attrs["data-campo"]),
+    molde.map((linha) => linha.campo),
+    `${caso}: sequência do molde (razão social → CNPJ → endereço → telefone → e-mail)`,
+  );
+  const cinza = MOLDE.cor_texto_cinza.toString(16).padStart(2, "0");
+  molde.forEach((linha, index) => {
+    const line = lines[index];
+    assert.equal(Number(line.attrs.x), linha.x, `${caso}/${linha.campo}: x`);
+    assert.equal(Number(line.attrs.y), linha.y, `${caso}/${linha.campo}: linha de base`);
+    assert.equal(Number(line.attrs["font-size"]), linha.fonte_pt, `${caso}/${linha.campo}: corpo da fonte`);
+    assert.equal(line.attrs["font-weight"], linha.negrito ? "bold" : "normal", `${caso}/${linha.campo}: peso`);
+    assert.equal(line.attrs.fill.toLowerCase(), `#${cinza}${cinza}${cinza}`, `${caso}/${linha.campo}: cinza ${MOLDE.cor_texto_cinza}`);
+    assert.equal(line.value, expected[linha.campo], `${caso}/${linha.campo}: valor e rótulo literal`);
+  });
+}
+
+test("T-imp-01: timbre do termo COM logo — sequência, rótulo e geometria do molde do velho", () => {
+  const html = renderTermo(READY_WITH_LOGO);
+  assertSequenceAndGeometry(html, expectedValues({ branch: true, cnpj: true }), "com logo");
+  const logo = termoLogo(html);
+  assert.ok(logo, "com logo: a imagem está no lugar do logo antigo");
+  assert.equal(logo.href, "blob:logo-mock");
+  assert.deepEqual(
+    [Number(logo.x), Number(logo.y), Number(logo.width), Number(logo.height)],
+    [MOLDE.logo.x, MOLDE.logo.y, MOLDE.logo.largura, MOLDE.logo.altura],
+    "com logo: 70×70 em (20, 15)",
+  );
+  // Fonte semântica (Q1 = A): razão social e CNPJ do emitente, nunca o nome de exibição nem o CNPJ da filial.
+  assert.doesNotMatch(html, /Pátio Exemplo|Matriz Exemplo|11\.222\.333/);
+});
+
+test("T-imp-01: timbre do termo SEM logo — mesmas linhas e posições, lugar do logo vazio (sem a marca antiga)", () => {
+  const html = renderTermo(READY_NO_LOGO);
+  assertSequenceAndGeometry(html, expectedValues({ branch: true, cnpj: true }), "sem logo");
+  assert.equal(termoLogo(html), null, "sem logo: nenhuma imagem");
+  assert.match(html, /data-letterhead-status="filial"/);
+});
+
+test("T-imp-01: timbre do termo com a filial INDISPONÍVEL — sem marca nem dado de filial, mesmas posições", () => {
+  for (const state of [{ status: "unavailable" }, { status: "idle" }, { status: "loading" }]) {
+    const html = renderTermo(state);
+    assertSequenceAndGeometry(html, expectedValues({ branch: false, cnpj: true }), `indisponível/${state.status}`);
+    assert.equal(termoLogo(html), null, `indisponível/${state.status}: nunca a marca de outra filial`);
+    assert.match(html, /data-letterhead-status="indisponivel"/);
+    assert.doesNotMatch(html, /Pátio Outro|Pátio Exemplo|Rua Exemplo/);
+  }
+});
+
+test("T-imp-01: timbre do termo SEM CNPJ — a linha do CNPJ fica vazia no lugar dela, como no velho", () => {
+  const html = renderTermo(READY_WITH_LOGO, { ...EMITENTE, document: null });
+  assertSequenceAndGeometry(html, expectedValues({ branch: true, cnpj: false }), "sem CNPJ");
+  assert.doesNotMatch(html, /CNPJ/);
+  // Sem emitente algum: razão social também vazia, sem trocar pelo nome da filial nem da organização.
+  const semEmitente = termoLines(renderToString(h(BranchLetterhead as never, { state: READY_WITH_LOGO, variant: "termo", fallbackName: "Organização de Teste" })));
+  assert.equal(semEmitente[0].value, "");
+  assert.equal(semEmitente[1].value, "");
+});
+
+test("T-imp-01: a variante padrão (carta, dossiê, comprovante de hoje) não muda", () => {
+  const html = renderToString(h(BranchLetterhead as never, { state: READY_WITH_LOGO }));
+  assert.match(html, /data-doc-letterhead="filial"/);
+  assert.doesNotMatch(html, /<svg|data-doc-letterhead="termo"/);
+  assert.match(html, /<img[^>]*src="blob:logo-mock"[^>]*width="120"[^>]*height="48"/);
+  assert.match(html, /CNPJ (?:<!-- -->)?11\.222\.333\/0001-81/);
 });

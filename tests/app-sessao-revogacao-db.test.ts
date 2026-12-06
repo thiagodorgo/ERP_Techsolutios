@@ -85,15 +85,53 @@ if (!connectionString) {
 
     // Monta o serviço real sobre o papel sem bypass, com as opções do teste (as janelas).
     const buildService = async (options?: Record<string, number>): Promise<Service> => {
-      const [{ withTenantRls }, { AuditLogRepository }] = await Promise.all([
+      const [{ withTenantRls }, { AuditLogRepository }, { resolveSecondFactorRequirement }, { resolveKnownRolePermissions }] = await Promise.all([
         import("../src/database/rls.js"),
         import("../src/modules/core-saas/repositories/index.js"),
+        import("../src/modules/auth/services/second-factor-policy.js"),
+        import("../src/modules/auth/auth-runtime.js"),
       ]);
       const ServiceClass = svcModule.AuthSessionService as unknown as new (...args: unknown[]) => Service;
       return new ServiceClass(
         (tenantId: string, work: (tx: never) => Promise<unknown>) => withTenantRls(role.client, tenantId, work as never),
         (tx: never) => new AuditLogRepository(tx),
-        ...(options ? [options] : []),
+        {
+          ...(options ?? {}),
+          // B-LEG-M11-05F (E4-4): a porta REAL do runtime (auth-runtime.ts, createAuthSessionService),
+          // com o helper de papel compartilhado. Dublê "none" esconderia o contrato novo do 2º fator.
+          resolveSecondFactorRequirement: async (
+            tx: any,
+            input: { tenantId: string; userId: string; roleKeys: readonly string[] },
+          ) => {
+            const [enrollment, grants] = await Promise.all([
+              tx.mfaEnrollment.findUnique({
+                where: { tenant_id_user_id: { tenant_id: input.tenantId, user_id: input.userId } },
+                select: { status: true },
+              }),
+              tx.userPermissionGrant.findMany({
+                where: {
+                  tenant_id: input.tenantId,
+                  user_id: input.userId,
+                  effect: "allow",
+                  revoked_at: null,
+                  starts_at: { lte: new Date() },
+                  OR: [{ expires_at: null }, { expires_at: { gt: new Date() } }],
+                },
+                select: { permission: { select: { key: true } } },
+              }),
+            ]);
+            return resolveSecondFactorRequirement({
+              roles: input.roleKeys,
+              permissions: [
+                ...resolveKnownRolePermissions(input.roleKeys),
+                ...grants.map((grant: { permission: { key: string } }) => grant.permission.key),
+              ],
+              enrollmentStatus: enrollment?.status === "active" || enrollment?.status === "pending" || enrollment?.status === "revoked"
+                ? enrollment.status
+                : null,
+            });
+          },
+        },
       );
     };
 

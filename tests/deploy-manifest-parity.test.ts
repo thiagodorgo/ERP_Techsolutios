@@ -259,7 +259,7 @@ const PROD_BASELINE: Record<string, string> = {
   JOBS_WORKER_ENABLED: "true",
   DATABASE_URL: "postgresql://erp:erp@db.interno.exemplo.com:5432/erp?schema=public",
   REDIS_URL: "redis://redis.interno.exemplo.com:6379",
-  JWT_SECRET: "a-real-production-secret",
+  JWT_SECRET: "a-real-production-secret-with-32-plus-chars",
   JWT_REFRESH_SECRET: "a-real-production-refresh-secret",
   JWT_EXPIRES_IN: "15m",
   CORS_ORIGIN: "https://app.exemplo.com",

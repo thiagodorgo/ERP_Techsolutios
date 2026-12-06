@@ -155,6 +155,23 @@ if (!connectionString) {
 
   type Org = Awaited<ReturnType<typeof createOrgWithUser>>;
 
+  // B-LEG-M11-05F (E4-4) — papel de plataforma é OBRIGADO ao 2º fator: o login devolve 401 com o passe
+  // do desafio. O helper atravessa o desafio pela API (cadastro + código, ou só o código) e devolve a
+  // resposta CONCLUÍDA do login, sem trocar o papel do alvo nem a asserção de escopo restrito.
+  async function loginComSegundoFator(
+    h: Harness,
+    body: { readonly tenantId: string; readonly email: string; readonly password: string },
+  ) {
+    const { completarSegundoFator } = await import("./helpers/users-seg-desativado-sessao.js");
+    const login = await requestJson(h.baseUrl, "/api/v1/auth/login", { method: "POST", body });
+
+    if (login.status === 401 && (login.body?.error?.code === "MFA_ENROLLMENT_REQUIRED" || login.body?.error?.code === "MFA_REQUIRED")) {
+      return completarSegundoFator(h.baseUrl, body.email, login.body.error as { code: string; challenge_token?: string });
+    }
+
+    return login;
+  }
+
   async function newOrg(h: Harness, tag: string, email?: string, password = "SenhaCasaPortao!1"): Promise<Org> {
     const suffix = `${tag}-${Date.now()}-${Math.random().toString(16).slice(2)}`;
     const org = await createOrgWithUser(h.admin, {
@@ -304,10 +321,7 @@ if (!connectionString) {
 
       assert.equal(marked.count, 1);
 
-      const login = await requestJson(h.baseUrl, "/api/v1/auth/login", {
-        method: "POST",
-        body: { tenantId: org.tenantId, email, password: org.password },
-      });
+      const login = await loginComSegundoFator(h, { tenantId: org.tenantId, email, password: org.password });
 
       assert.equal(login.status, 200, platformRole);
 
@@ -351,10 +365,7 @@ if (!connectionString) {
 
     if (reset.status === 200) {
       const temporary = String(reset.body.data?.temporary_password ?? "");
-      const first = await requestJson(h.baseUrl, "/api/v1/auth/login", {
-        method: "POST",
-        body: { tenantId: org.tenantId, email, password: temporary },
-      });
+      const first = await loginComSegundoFator(h, { tenantId: org.tenantId, email, password: temporary });
 
       steps.push(`login-provisoria=${first.status}`);
 
@@ -366,10 +377,7 @@ if (!connectionString) {
 
       steps.push(`troca=${changed.status}`);
 
-      const second = await requestJson(h.baseUrl, "/api/v1/auth/login", {
-        method: "POST",
-        body: { tenantId: org.tenantId, email, password: "SenhaTomadaA8b!9" },
-      });
+      const second = await loginComSegundoFator(h, { tenantId: org.tenantId, email, password: "SenhaTomadaA8b!9" });
 
       steps.push(`login-nova=${second.status}`);
 
@@ -383,10 +391,7 @@ if (!connectionString) {
     assert.equal(reset.status, 403, `a cadeia de tomada: ${steps.join(" → ")}`);
     assert.equal(reset.body.error?.reason, "target_not_manageable");
 
-    const stillOld = await requestJson(h.baseUrl, "/api/v1/auth/login", {
-      method: "POST",
-      body: { tenantId: org.tenantId, email, password: org.password },
-    });
+    const stillOld = await loginComSegundoFator(h, { tenantId: org.tenantId, email, password: org.password });
 
     assert.equal(stillOld.status, 200, "a senha do alvo não mudou");
   });
