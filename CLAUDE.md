@@ -1123,7 +1123,7 @@ Norma permanente (não só de uma rodada). Substitui, onde aplicável, a aprova�
    | Estudo da falha | — | 2 normais de casas diferentes |
    | Junta completa | 2 julgadores normais (item 13(b)) | idem |
 
-   Os modelos de cada nível são os da tabela do item 13(a): topo = Fable (Claude), GPT-6 Astra (Codex), Qwen 4 Max ou DeepSeek V4 Pro 0813 (Alibaba); normal = Opus 5.5, GPT-6 Sol, Qwen 3.8 Max ou DeepSeek V4 Pro.
+   Os modelos de cada nível são os da tabela do item 13(a): topo = Fable 5.2 (Claude; escolha do dono em 2026-12-05 ~23:50 SP, a versão mais recente disponível), GPT-6 Astra (Codex), Qwen 4 Max ou DeepSeek V4 Pro 0813 (Alibaba); normal = Opus 5.5, GPT-6 Sol, Qwen 3.8 Max ou DeepSeek V4 Pro.
 
    **O plano do topo instrui o dev até o fim (complemento do dono, 2026-12-05 ~23:45 SP).** Nas palavras do dono (literais, ditadas por voz): *"O modelo de topo que vai fazer o plano, ele tem que passar a lista de testes necessários e o checklist para aprovação do que o deve fazer. Tá entendendo? Ele deve instruir bem o dev para fazer o código de acordo com o que ele está pedindo, fazer os testes, certificar que está fazendo isso, aquilo, deixar o código bem redondinho para a tarefa do dev ser considerada concluída. Tá me entendendo?"* Todo plano escrito pelo topo traz, além do desenho:
    - **(a) A lista de testes necessários**, cada um com o nome do arquivo, o caso, o que afirma e o comando que o roda, inclusive o que tem de ficar vermelho sem o código novo (o vermelho-controle) e as mutações, escritas de forma literal.
