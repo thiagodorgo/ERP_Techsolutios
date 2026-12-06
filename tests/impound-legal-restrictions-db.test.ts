@@ -246,6 +246,30 @@ if (!connectionString) {
       );
     }
 
+    // M1 — o predicado tenant_id do repositório é a ÚLTIMA barreira: chamada DIRETA (sem o portão 404 do
+    // serviço) sob cliente superuser, onde o RLS não atua. Sem o predicado, a restrição de A vaza para B.
+    assert.deepEqual(
+      await repository.listLegalRestrictions(b.tenantId, processA),
+      [],
+      "a busca direta de B não alcança a restrição de A",
+    );
+    assert.deepEqual(
+      await repository.listActiveLegalRestrictions(b.tenantId, [processA]),
+      [],
+      "os alertas diretos de B não alcançam a restrição de A",
+    );
+    assert.equal(
+      await repository.updateLegalRestriction({
+        tenantId: b.tenantId,
+        processId: processA,
+        restrictionId: criada.id,
+        reason: "Adulterado direto",
+        updatedBy: b.userId,
+      }),
+      undefined,
+      "a escrita direta de B não alcança a restrição de A",
+    );
+
     // Body forjado: o tenant do corpo é ignorado; a restrição nasce no tenant das claims.
     const forjada = await service.createLegalRestriction(a.manager, processA, {
       type: "BLOCK", reason: "Bloqueio com tenant forjado", origin: "MANUAL",
