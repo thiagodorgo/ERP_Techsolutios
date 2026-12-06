@@ -21,7 +21,6 @@ import type {
   AppendEventInput,
   AppendEventResult,
   ApplyTransitionInput,
-  CloseLegalRestrictionInput,
   CreateLegalRestrictionInput,
   AssignSpotAtomicInput,
   CreateImpoundProcessInput,
@@ -41,6 +40,7 @@ import type {
   MoveSpotAtomicInput,
   OpenFromRemovalInput,
   UpdateImpoundProcessInput,
+  UpdateLegalRestrictionInput,
   UpsertOperationalProfileInput,
   VacateSpotAtomicInput,
 } from "./impound.types.js";
@@ -90,7 +90,7 @@ export interface ImpoundRepository {
   listLegalRestrictions(tenantId: string, processId: string): Promise<readonly ProcessLegalRestriction[]>;
   listActiveLegalRestrictions(tenantId: string, processIds: readonly string[]): Promise<readonly ProcessLegalRestriction[]>;
   createLegalRestriction(input: CreateLegalRestrictionInput): Promise<ProcessLegalRestriction>;
-  closeLegalRestriction(input: CloseLegalRestrictionInput): Promise<ProcessLegalRestriction | undefined>;
+  updateLegalRestriction(input: UpdateLegalRestrictionInput): Promise<ProcessLegalRestriction | undefined>;
   getOperationalProfile(tenantId: string, processId: string): Promise<ProcessOperationalProfile | undefined>;
   upsertOperationalProfile(input: UpsertOperationalProfileInput): Promise<ProcessOperationalProfile>;
   // Ω5P PR-16 — read-port do owner-portal: o processo MAIS RECENTE por placa normalizada (1º fator). O 2º fator
@@ -504,13 +504,25 @@ export class InMemoryImpoundRepository implements ImpoundRepository {
     return item;
   }
 
-  async closeLegalRestriction(input: CloseLegalRestrictionInput): Promise<ProcessLegalRestriction | undefined> {
+  // Encerramento/correção SEM delete físico (§1.2). Restrição de outro tenant ou processo → undefined (404 na
+  // superfície); já encerrada → 409; data anterior ao início → 400 (o CHECK do banco é a segunda trava).
+  async updateLegalRestriction(input: UpdateLegalRestrictionInput): Promise<ProcessLegalRestriction | undefined> {
     const current = this.legalRestrictions.get(input.restrictionId);
     if (!current || current.tenantId !== input.tenantId || current.processId !== input.processId) return undefined;
-    if (current.validTo) throw new ImpoundError(409, "IMPOUND_CONFLICT", "restriction_closed", "Restriction already closed.");
-    if (input.validTo < current.validFrom) throw new ImpoundError(400, "IMPOUND_INVALID", "invalid_validity", "End date precedes start date.");
-    const updated = { ...current, validTo: input.validTo, closureReason: input.closureReason,
-      updatedBy: input.updatedBy, updatedAt: new Date() };
+    if (input.validTo !== undefined) {
+      if (current.validTo) throw new ImpoundError(409, "IMPOUND_CONFLICT", "restriction_closed", "A restrição já está encerrada.");
+      if (input.validTo < current.validFrom) {
+        throw new ImpoundError(400, "IMPOUND_INVALID", "invalid_validity", "O encerramento antecede o início da vigência.");
+      }
+    }
+    const updated: ProcessLegalRestriction = {
+      ...current,
+      ...(input.reason === undefined ? {} : { reason: input.reason }),
+      ...(input.validTo === undefined ? {} : { validTo: input.validTo }),
+      ...(input.closureReason === undefined ? {} : { closureReason: input.closureReason }),
+      updatedBy: input.updatedBy,
+      updatedAt: new Date(),
+    };
     this.legalRestrictions.set(updated.id, updated);
     return updated;
   }

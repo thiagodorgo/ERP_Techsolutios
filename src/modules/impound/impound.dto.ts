@@ -4,8 +4,13 @@ import type {
   CustodyEvent,
   CustodyEventType,
   ImpoundProcess,
+  ImpoundProcessDetail,
   ImpoundStatus,
+  LegalRestrictionOrigin,
+  LegalRestrictionType,
   ListImpoundProcessResult,
+  ProcessLegalRestriction,
+  ProcessOperationalProfile,
 } from "./impound.types.js";
 
 // Labels PT-BR (neutralidade white-label: "autoridade/órgão/pátio/vaga", NUNCA termo de público-alvo/"polícia").
@@ -133,6 +138,13 @@ export function toImpoundProcessListDto(result: ListImpoundProcessResult) {
       vehicleTypeId: process.vehicleTypeId ?? null,
       removalDocumentNumber: process.removalDocumentNumber ?? null,
       sealNumber: process.sealNumber ?? null,
+      // B-LEG-M01-04a (A4) — motivos EM TEXTO das restrições ativas. Vetor vazio = nenhuma restrição
+      // registrada; a lista nunca afirma "sem restrição" (T-03) e nunca carrega case_number (A9/M9).
+      restrictionAlerts: (process.restrictionAlerts ?? []).map((alert) => ({
+        type: alert.type,
+        typeLabel: LEGAL_RESTRICTION_TYPE_LABELS[alert.type],
+        reason: alert.reason,
+      })),
       vehicleUnidentified: process.vehicleUnidentified,
       yardId: process.yardId ?? null,
       profileId: process.profileId,
@@ -241,5 +253,76 @@ export function toEntryChargePreviewDto(preview: EntryChargePreview) {
         }
       : null,
     warnings: preview.warnings.map((warning) => ({ code: warning.code, message: warning.message })),
+  };
+}
+// B-LEG-M01-04a — rótulos PT-BR das restrições legais: a tela mostra TEXTO, nunca só cor ou sigla (A4/A11).
+const LEGAL_RESTRICTION_TYPE_LABELS: Record<LegalRestrictionType, string> = {
+  RENAJUD: "Renajud",
+  FINANCING: "Financiamento",
+  THEFT: "Furto/Roubo",
+  BLOCK: "Bloqueio",
+  JUDICIAL_CASE: "Processo judicial",
+};
+
+const LEGAL_RESTRICTION_ORIGIN_LABELS: Record<LegalRestrictionOrigin, string> = {
+  MANUAL: "Registro manual",
+  OFFICIAL_DOCUMENT: "Documento oficial",
+  EXTERNAL_LOOKUP: "Consulta externa",
+};
+
+// A9/E6 — caseNumber (número do processo judicial) aparece SÓ na superfície autenticada de leitura do dossiê
+// (impound:read). Nunca em lista, log, AuditLog, analytics, resposta de erro ou portal público.
+export function toLegalRestrictionDto(restriction: ProcessLegalRestriction) {
+  return {
+    id: restriction.id,
+    processId: restriction.processId,
+    type: restriction.type,
+    typeLabel: LEGAL_RESTRICTION_TYPE_LABELS[restriction.type],
+    reason: restriction.reason,
+    origin: restriction.origin,
+    originLabel: LEGAL_RESTRICTION_ORIGIN_LABELS[restriction.origin],
+    validFrom: restriction.validFrom.toISOString(),
+    validTo: restriction.validTo ? restriction.validTo.toISOString() : null,
+    caseNumber: restriction.caseNumber ?? null,
+    legacyBlockCode: restriction.legacyBlockCode ?? null,
+    closureReason: restriction.closureReason ?? null,
+    createdBy: restriction.createdBy ?? null,
+    updatedBy: restriction.updatedBy ?? null,
+    createdAt: restriction.createdAt.toISOString(),
+    updatedAt: restriction.updatedAt.toISOString(),
+  };
+}
+
+export function toLegalRestrictionListDto(restrictions: readonly ProcessLegalRestriction[]) {
+  return { items: restrictions.map(toLegalRestrictionDto) };
+}
+
+export function toLegalRestrictionAlertsDto(alerts: readonly { readonly type: LegalRestrictionType; readonly reason: string }[]) {
+  return alerts.map((alert) => ({
+    type: alert.type,
+    typeLabel: LEGAL_RESTRICTION_TYPE_LABELS[alert.type],
+    reason: alert.reason,
+  }));
+}
+
+// §1.1 — perfil operacional: km CALCULADO da remoção e plataforma do guincho. declaredVehicleValue é somente
+// leitura nesta superfície (a coluna existe para a carga do M14) e não alimenta cobrança.
+export function toOperationalProfileDto(profile: ProcessOperationalProfile | undefined) {
+  if (!profile) return null;
+  return {
+    removalKm: profile.removalKm ?? null,
+    removalPlatformType: profile.removalPlatformType ?? null,
+    declaredVehicleValue: profile.declaredVehicleValue ?? null,
+    updatedAt: profile.updatedAt.toISOString(),
+  };
+}
+
+// A5 — dossiê: o processo do M01 (com o documento de remoção do 03 e o lacre corrente) + restrições + perfil
+// operacional. ADITIVO: nenhuma chave existente foi removida ou renomeada (A12).
+export function toImpoundProcessDetailDto(detail: ImpoundProcessDetail) {
+  return {
+    ...toImpoundProcessDto(detail.process),
+    legalRestrictions: detail.legalRestrictions.map(toLegalRestrictionDto),
+    operationalProfile: toOperationalProfileDto(detail.operationalProfile),
   };
 }

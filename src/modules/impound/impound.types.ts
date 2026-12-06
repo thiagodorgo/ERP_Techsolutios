@@ -366,6 +366,22 @@ export type ListImpoundProcessInput = {
 export type ImpoundProcessListRow = ImpoundProcess & {
   readonly releasedAt?: Date;
   readonly entryCount?: number;
+  // B-LEG-M01-04a (A4) — motivos EM TEXTO das restrições ATIVAS do processo. Vetor vazio = nenhuma restrição
+  // registrada; nunca significa "consultado e sem restrição" (T-03). case_number NUNCA entra aqui (A9).
+  readonly restrictionAlerts?: readonly LegalRestrictionAlert[];
+};
+
+// Alerta textual da lista: tipo + motivo. Sem número de processo judicial, sem tenant, sem autor.
+export type LegalRestrictionAlert = {
+  readonly type: LegalRestrictionType;
+  readonly reason: string;
+};
+
+// Dossiê (GET /impound-processes/:processId): processo + restrições + perfil operacional (A5).
+export type ImpoundProcessDetail = {
+  readonly process: ImpoundProcess;
+  readonly legalRestrictions: readonly ProcessLegalRestriction[];
+  readonly operationalProfile?: ProcessOperationalProfile;
 };
 
 export const LEGAL_RESTRICTION_TYPES = ["RENAJUD", "FINANCING", "THEFT", "BLOCK", "JUDICIAL_CASE"] as const;
@@ -406,12 +422,15 @@ export type ProcessOperationalProfile = {
 
 export type CreateLegalRestrictionInput = Pick<ProcessLegalRestriction,
   "tenantId" | "processId" | "type" | "reason" | "origin" | "validFrom" | "caseNumber" | "legacyBlockCode" | "createdBy">;
-export type CloseLegalRestrictionInput = {
+// PATCH de restrição (§1.2): encerramento (validTo + closureReason) e/ou correção de motivo. Nunca delete
+// físico; `origin` é imutável pela API pública (E4 — EXTERNAL_LOOKUP só pelo adaptador interno do bloco 13).
+export type UpdateLegalRestrictionInput = {
   readonly tenantId: string;
   readonly processId: string;
   readonly restrictionId: string;
-  readonly validTo: Date;
-  readonly closureReason: string;
+  readonly reason?: string;
+  readonly validTo?: Date;
+  readonly closureReason?: string;
   readonly updatedBy: string;
 };
 export type UpsertOperationalProfileInput = {

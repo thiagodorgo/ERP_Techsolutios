@@ -37,7 +37,6 @@ import type {
   AppendEventInput,
   AppendEventResult,
   ApplyTransitionInput,
-  CloseLegalRestrictionInput,
   CreateLegalRestrictionInput,
   AssignSpotAtomicInput,
   CanonicalValue,
@@ -60,6 +59,7 @@ import type {
   MoveSpotAtomicInput,
   OpenFromRemovalInput,
   UpdateImpoundProcessInput,
+  UpdateLegalRestrictionInput,
   UpsertOperationalProfileInput,
   VacateSpotAtomicInput,
 } from "./impound.types.js";
@@ -559,27 +559,47 @@ export class PrismaImpoundRepository implements ImpoundRepository {
     return mapLegalRestriction(row);
   }
 
-  async closeLegalRestriction(input: CloseLegalRestrictionInput): Promise<ProcessLegalRestriction | undefined> {
+  // Encerramento/correção SEM delete físico (§1.2). O UPDATE carrega `valid_to: null` no predicado quando há
+  // baixa: encerramento concorrente não atravessa (count 0 -> 409). Auditoria só com ID opaco, tipo e origem —
+  // nunca motivo livre nem número de processo (A9/T-11).
+  async updateLegalRestriction(input: UpdateLegalRestrictionInput): Promise<ProcessLegalRestriction | undefined> {
+    const current = await this.client.processLegalRestriction.findFirst({
+      where: { id: input.restrictionId, tenant_id: input.tenantId, process_id: input.processId },
+    });
+    if (!current) return undefined;
+    if (input.validTo !== undefined) {
+      if (current.valid_to) {
+        throw new ImpoundError(409, "IMPOUND_CONFLICT", "restriction_closed", "A restrição já está encerrada.");
+      }
+      if (input.validTo < current.valid_from) {
+        throw new ImpoundError(400, "IMPOUND_INVALID", "invalid_validity", "O encerramento antecede o início da vigência.");
+      }
+    }
     const updated = await this.client.processLegalRestriction.updateMany({
-      where: { id: input.restrictionId, tenant_id: input.tenantId, process_id: input.processId, valid_to: null,
-        valid_from: { lte: input.validTo } },
-      data: { valid_to: input.validTo, closure_reason: input.closureReason, updated_by: input.updatedBy },
+      where: {
+        id: input.restrictionId,
+        tenant_id: input.tenantId,
+        process_id: input.processId,
+        ...(input.validTo === undefined ? {} : { valid_to: null }),
+      },
+      data: {
+        ...(input.reason === undefined ? {} : { reason: input.reason }),
+        ...(input.validTo === undefined ? {} : { valid_to: input.validTo }),
+        ...(input.closureReason === undefined ? {} : { closure_reason: input.closureReason }),
+        updated_by: input.updatedBy,
+      },
     });
     if (updated.count === 0) {
-      const current = await this.client.processLegalRestriction.findFirst({
-        where: { id: input.restrictionId, tenant_id: input.tenantId, process_id: input.processId },
-      });
-      if (!current) return undefined;
-      throw new ImpoundError(current.valid_to ? 409 : 400, current.valid_to ? "IMPOUND_CONFLICT" : "IMPOUND_INVALID",
-        current.valid_to ? "restriction_closed" : "invalid_validity", "Restriction cannot be closed.");
+      throw new ImpoundError(409, "IMPOUND_CONFLICT", "restriction_closed", "A restrição já está encerrada.");
     }
     const row = await this.client.processLegalRestriction.findFirstOrThrow({
       where: { id: input.restrictionId, tenant_id: input.tenantId, process_id: input.processId },
     });
     await this.client.auditLog.create({ data: {
       tenant_id: input.tenantId, actor_user_id: input.updatedBy,
-      action: "impound.legal_restriction.closed", entity: "process_legal_restriction", entity_id: row.id,
-      metadata: { type: row.type, origin: row.origin },
+      action: input.validTo === undefined ? "impound.legal_restriction.updated" : "impound.legal_restriction.closed",
+      entity: "process_legal_restriction", entity_id: row.id,
+      metadata: { type: row.type, origin: row.origin, closed: input.validTo !== undefined },
     } });
     return mapLegalRestriction(row);
   }
@@ -1393,8 +1413,8 @@ export class RlsPrismaImpoundRepository implements ImpoundRepository {
     return withTenantRls(this.prismaClient, input.tenantId, (tx) => new PrismaImpoundRepository(tx).createLegalRestriction(input));
   }
 
-  closeLegalRestriction(input: CloseLegalRestrictionInput): Promise<ProcessLegalRestriction | undefined> {
-    return withTenantRls(this.prismaClient, input.tenantId, (tx) => new PrismaImpoundRepository(tx).closeLegalRestriction(input));
+  updateLegalRestriction(input: UpdateLegalRestrictionInput): Promise<ProcessLegalRestriction | undefined> {
+    return withTenantRls(this.prismaClient, input.tenantId, (tx) => new PrismaImpoundRepository(tx).updateLegalRestriction(input));
   }
 
   getOperationalProfile(tenantId: string, processId: string): Promise<ProcessOperationalProfile | undefined> {
