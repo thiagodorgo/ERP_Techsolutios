@@ -316,7 +316,7 @@ test("T-F2a-15: serviço sem leitores fecha pela rota antes de qualquer leitura"
     const response = await fetch(url, { headers: headers(ORG_A, "manager") });
     const text = await response.text();
     for (const sentinel of ["AAAA001", "CHASSIS_A_ONLY", "OWNER_A_ONLY", "RECIPIENT_A_ONLY", "12345678901", "********901", "98765432100", "11999990011", "********011"]) {
-      assert.equal(text.includes(sentinel), false, sentinel);
+      assert.equal(text.includes(sentinel), false, `${sentinel}; observed status ${response.status}`);
     }
     assert.deepEqual(JSON.parse(text), { error: { code: "RELEASE_TERM_UNAVAILABLE", reason: "term_unavailable", message: "Release term is unavailable." } });
     assert.equal(response.status, 503);
