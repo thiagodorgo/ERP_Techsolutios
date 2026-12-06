@@ -19,6 +19,8 @@ COPY tsconfig.json ./
 COPY scripts/build-metering-census.mjs ./scripts/build-metering-census.mjs
 COPY config/census/metering ./config/census/metering
 COPY src ./src
+# Q-CI-HEAP (06/12): o tsc do build estourou o heap padrão do Node na imagem (OOM no job docker).
+ENV NODE_OPTIONS=--max-old-space-size=4096
 RUN npm run build
 
 # ---- runtime: só deps de produção + client Prisma gerado + dist ----

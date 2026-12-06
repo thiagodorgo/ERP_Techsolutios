@@ -10,7 +10,12 @@ import { isIssuingBranchSettled, useIssuingBranch, type IssuingBranchState } fro
 import { formatDateTime } from "../../processes/processes.adapter";
 import { getProcess } from "../../processes/processes.service";
 import type { ProcessDetail } from "../../processes/processes.types";
-import type { NotificationsApiContext } from "../notifications.types";
+import type {
+  NotificationLetter,
+  NotificationLetterAddress,
+  NotificationLetterPerson,
+  NotificationsApiContext,
+} from "../notifications.types";
 
 // B-LEG-M12-11b (emenda E-M12-11b-A2-A3, item 2' — decisão do dono de 03/12: "Pode usar o modelo do sistema antigo
 // para notificação da empresa"). Documento IMPRIMÍVEL da notificação ao proprietário, no MODELO do sistema antigo
@@ -138,6 +143,134 @@ export function NotificacaoProprietarioDocument({
         {`Emitida em ${formatDateTime(issuedAt)}`}
         {cnpj ? ` · CNPJ do depósito ${cnpj}` : ""}
       </p>
+    </article>
+  );
+}
+
+// ── B-LEG-M08-05 fatia 21A — a CARTA ao proprietário no molde do sistema velho ────────────────────────────────
+// D-DONO-0512-IMPRESSOS-IGUAL-LEGADO: mesmas linhas, rótulos, ordem, posições (pt, A4 retrato), tamanhos (8/12 pt) e
+// negritos do documento velho; p.1 do proprietário e, havendo comprador ativo, p.2 do comprador no MESMO documento,
+// repetindo o molde. Os dados vêm SÓ da carta auditada do backend (`NotificationLetter`) e do processo.
+// Fica para a fatia 21B, depois do B-LEG-M08-05C (cadastros oficiais): o corpo (órgão, empresa e leiloeiro), o fecho
+// com a cidade da filial, as duas assinaturas e o brasão do órgão à esquerda (sem cadastro, a posição fica sem
+// imagem). Por isso esta carta ainda não é ligada à impressão; o edital acima continua onde está.
+
+type Box = { readonly x: number; readonly y: number; readonly width: number; readonly height: number };
+/** Geometria das marcas da variante 70×70 (órgão, à esquerda) e 120×70 (organização, à direita), y=15 (E4.22 A2). */
+export const CARTA_MARCAS_70_120: { readonly esquerda: Box; readonly direita: Box } = {
+  esquerda: { x: 20, y: 15, width: 70, height: 70 },
+  direita: { x: 450, y: 15, width: 120, height: 70 },
+};
+
+type CartaLinha = {
+  readonly block: string;
+  readonly x: number;
+  readonly y: number;
+  readonly size: 8 | 12;
+  readonly bold: boolean;
+  readonly text: string;
+};
+
+/** Sufixo do molde: só sai com valor; sem valor, nada (nem rótulo, nem traço). */
+function suffix(label: string, value: string | null | undefined): string {
+  if (!value) return "";
+  return `${label}${value}`;
+}
+
+/** Endereço em uma linha, na ordem do molde: logradouro, número - complemento - bairro - cidade-UF - CEP. */
+function cartaEndereco(address: NotificationLetterAddress | null): string {
+  if (!address) return "";
+  let line = address.street ?? "";
+  if (address.number) line += `, ${address.number}`;
+  for (const part of [address.complement, address.neighborhood, address.city]) if (part) line += ` - ${part}`;
+  if (address.state) line += `-${address.state}`;
+  if (address.postalCode) line += ` - CEP: ${address.postalCode}`;
+  return line;
+}
+
+/** Veículo em uma linha, na ordem do molde: marca - modelo - Cor - Ano - Placas - Chassi - Renavan. */
+function cartaVeiculo(process: ProcessDetail): string {
+  let line = process.vehicleBrand ?? "";
+  const parts: ReadonlyArray<readonly [string, string | number | null | undefined]> = [
+    [" - ", process.vehicleModel],
+    [" - Cor: ", process.vehicleColor],
+    [" - Ano: ", process.vehicleYear],
+    [" - Placas: ", process.vehicleUnidentified ? null : process.vehiclePlate],
+    [" - Chassi: ", process.vehicleChassis],
+    [" - Renavan: ", process.vehicleRenavam],
+  ];
+  for (const [label, value] of parts) if (value !== null && value !== undefined && value !== "") line += `${label}${value}`;
+  return line;
+}
+
+/** As linhas de UMA página da carta, na ordem do molde (a pessoa da página e, só na p.1, o telefone). */
+export function cartaLinhas(letter: NotificationLetter, process: ProcessDetail, page: 1 | 2): readonly CartaLinha[] {
+  const person: NotificationLetterPerson | null = page === 1 ? letter.recipient : letter.buyer;
+  const name = person?.name ? `${person.name}${suffix(" - CPF/CNPJ: ", person.documentNumber)}` : "";
+  const address = `${cartaEndereco(person?.address ?? null)}${page === 1 ? suffix(" - Fone: ", letter.recipient.phone) : ""}`;
+  const issuer = letter.issuer;
+  return [
+    { block: "titulo", x: 110, y: 150, size: 12, bold: false, text: "NOTIFICAÇÃO PARA RETIRADA DE VEÍCULO APREENDIDO" },
+    { block: "destinatario-rotulo", x: 20, y: 180, size: 8, bold: false, text: "Notificação para o Sr(a): " },
+    { block: "endereco-rotulo", x: 20, y: 190, size: 8, bold: false, text: "Endereço: " },
+    { block: "veiculo-rotulo", x: 20, y: 200, size: 8, bold: false, text: "Veículo: " },
+    { block: "destinatario-valor", x: 110, y: 180, size: 8, bold: true, text: name },
+    { block: "endereco-valor", x: 60, y: 190, size: 8, bold: true, text: address },
+    { block: "veiculo-valor", x: 55, y: 200, size: 8, bold: true, text: cartaVeiculo(process) },
+    { block: "patio-fone", x: 20, y: 400, size: 8, bold: false, text: `Pátio Fone: ${issuer.branchPhone ?? ""}` },
+    { block: "patio-endereco", x: 20, y: 410, size: 8, bold: false, text: `Endereço: ${issuer.branchAddress ?? ""}` },
+    { block: "rodape-divisor", x: 60, y: 770, size: 8, bold: false, text: "_".repeat(107) },
+    { block: "rodape-endereco", x: 140, y: 780, size: 8, bold: false, text: issuer.footer.address },
+    { block: "rodape-telefone", x: 250, y: 790, size: 8, bold: false, text: "Telefone: " + issuer.footer.phone },
+    { block: "rodape-email", x: 240, y: 800, size: 8, bold: false, text: issuer.footer.email },
+  ];
+}
+
+const cartaPagina: CSSProperties = { position: "relative", width: "595pt", height: "842pt", background: "#FFFFFF", color: "#000000", fontFamily: "Helvetica, Arial, sans-serif", overflow: "hidden", breakAfter: "page" };
+
+function CartaMarca({ side, box, logoUrl, fallbackName }: { readonly side: "esquerda" | "direita"; readonly box: Box; readonly logoUrl?: string | null; readonly fallbackName?: string | null }) {
+  const style: CSSProperties = { position: "absolute", left: `${box.x}pt`, top: `${box.y}pt`, width: `${box.width}pt`, height: `${box.height}pt`, display: "flex", alignItems: "center", justifyContent: "center", fontSize: "8pt", textAlign: "center" };
+  return (
+    <div data-carta-marca={side} data-x={box.x} data-y={box.y} data-largura={box.width} data-altura={box.height} style={style}>
+      {logoUrl ? <img src={logoUrl} alt={fallbackName ?? "Marca da organização"} style={{ width: "100%", height: "100%", objectFit: "contain" }} /> : (fallbackName ?? null)}
+    </div>
+  );
+}
+
+/** Carta PURA (SSR-testável): p.1 do proprietário; p.2 do comprador quando há. */
+export function CartaProprietarioDocument({
+  letter,
+  process,
+  logoUrl,
+}: {
+  readonly letter: NotificationLetter;
+  readonly process: ProcessDetail;
+  /** Logo da organização emissora, já decodificado (blob autenticado); sem logo, o nome da organização. */
+  readonly logoUrl?: string | null;
+}) {
+  const pages: ReadonlyArray<1 | 2> = letter.buyer ? [1, 2] : [1];
+  return (
+    <article className="notificacao-proprietario__carta">
+      {pages.map((page) => (
+        <section key={page} data-carta-pagina={page} style={cartaPagina}>
+          {/* Brasão do órgão: só com cadastro oficial (B-LEG-M08-05C); até lá, a posição fica sem imagem. */}
+          <CartaMarca side="esquerda" box={CARTA_MARCAS_70_120.esquerda} />
+          <CartaMarca side="direita" box={CARTA_MARCAS_70_120.direita} logoUrl={logoUrl} fallbackName={letter.issuer.organizationName} />
+          {cartaLinhas(letter, process, page).map((line) => (
+            <p
+              key={line.block}
+              data-carta-bloco={line.block}
+              data-x={line.x}
+              data-y={line.y}
+              data-tamanho={line.size}
+              data-peso={line.bold ? "negrito" : "normal"}
+              style={{ position: "absolute", left: `${line.x}pt`, top: `${line.y - line.size}pt`, margin: 0, fontSize: `${line.size}pt`, fontWeight: line.bold ? 700 : 400, whiteSpace: "pre", lineHeight: 1 }}
+            >
+              {line.text}
+            </p>
+          ))}
+        </section>
+      ))}
     </article>
   );
 }
