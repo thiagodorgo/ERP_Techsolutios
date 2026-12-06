@@ -81,9 +81,9 @@ export type ChargeStatementView = {
   readonly currency: string;
   readonly lines: ChargeLine[];
   readonly subtotals: ChargeSubtotal[];
-  readonly total: string;
+  readonly total: string | null;
   readonly paidTotal: string;
-  readonly balance: string;
+  readonly balance: string | null;
   readonly asOfSource: "now" | "frozen" | "requested";
   readonly projectedLines: ProjectedDailyLine[] | null;
   readonly projectedTotal: string | null;

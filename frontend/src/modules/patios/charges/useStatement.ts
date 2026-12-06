@@ -20,6 +20,8 @@ export function useStatement(processId: string | undefined) {
   const canProject = can("charging:project") && canRead;
 
   const [statement, setStatement] = useState<ChargeStatementView | null>(null);
+  const statementIdentity = `${activeContext?.tenantId ?? ""}/${processId ?? ""}`;
+  const loadedIdentity = useRef<string | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [denied, setDenied] = useState(false);
@@ -53,6 +55,7 @@ export function useStatement(processId: string | undefined) {
         const next = await getStatement(context, processId, canProject ? asOfDate : undefined);
         if (!gate.isLatest(ticket)) return;
         setStatement(next);
+        loadedIdentity.current = statementIdentity;
         setDenied(false);
         setStale(false);
         lastUpdatedAtRef.current = new Date().toISOString();
@@ -73,7 +76,7 @@ export function useStatement(processId: string | undefined) {
         }
       }
     },
-    [processId, activeContext, canRead, canProject, asOfDate, context, gate],
+    [processId, activeContext, canRead, canProject, asOfDate, context, gate, statementIdentity],
   );
 
   useEffect(() => {
@@ -82,5 +85,5 @@ export function useStatement(processId: string | undefined) {
 
   useAutoRefresh(reload, { enabled: Boolean(processId && activeContext && canRead) });
 
-  return { statement, loading, error, denied: denied || !canRead, loaded, reload, stale, lastUpdatedAt, canProject, asOfDate, setAsOfDate };
+  return { statement: loadedIdentity.current === statementIdentity ? statement : null, loading, error, denied: denied || !canRead, loaded, reload, stale, lastUpdatedAt, canProject, asOfDate, setAsOfDate };
 }
