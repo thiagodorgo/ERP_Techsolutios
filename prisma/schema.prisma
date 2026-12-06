@@ -21,6 +21,7 @@ model Tenant {
   user_invitations              UserInvitation[]
   password_recovery_challenges PasswordRecoveryChallenge[]
   mfa_enrollments               MfaEnrollment[]
+  mfa_login_challenges          MfaLoginChallenge[]
   mfa_recovery_codes            MfaRecoveryCode[]
   branches                      Branch[]
   user_access_scopes            UserAccessScope[]
@@ -308,6 +309,7 @@ model User {
   user_invitations                 UserInvitation[]
   password_recovery_challenges     PasswordRecoveryChallenge[]
   mfa_enrollments                  MfaEnrollment[]
+  mfa_login_challenges             MfaLoginChallenge[]
   mfa_recovery_codes               MfaRecoveryCode[]
   branch                           Branch?                    @relation(fields: [branch_id], references: [id], onDelete: SetNull)
   local_auth_credentials           LocalAuthCredential[]
@@ -435,6 +437,8 @@ model MfaEnrollment {
   verified_at      DateTime?         @db.Timestamptz(6)
   revoked_at       DateTime?         @db.Timestamptz(6)
   last_totp_step   BigInt?
+  failed_attempts  Int               @default(0)
+  locked_until     DateTime?         @db.Timestamptz(6)
   created_by       String?           @db.Uuid
   updated_by       String?           @db.Uuid
   created_at       DateTime          @default(now()) @db.Timestamptz(6)
@@ -447,6 +451,30 @@ model MfaEnrollment {
   @@unique([tenant_id, user_id])
   @@index([tenant_id, status])
   @@map("mfa_enrollments")
+}
+
+// B-LEG-M11-05F — passe opaco, curto e de uso único entre a senha e o segundo fator.
+// O valor em claro nunca é persistido: somente o SHA-256 fica no banco.
+model MfaLoginChallenge {
+  id          String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenant_id   String    @db.Uuid
+  user_id     String    @db.Uuid
+  token_hash  String    @unique @db.Char(64)
+  purpose     String
+  origin      String
+  expires_at  DateTime  @db.Timestamptz(6)
+  consumed_at DateTime? @db.Timestamptz(6)
+  revoked_at  DateTime? @db.Timestamptz(6)
+  ip_address  String?
+  user_agent  String?
+  created_at  DateTime  @default(now()) @db.Timestamptz(6)
+  updated_at  DateTime  @default(now()) @updatedAt @db.Timestamptz(6)
+  tenant      Tenant    @relation(fields: [tenant_id], references: [id], onDelete: Restrict)
+  user        User      @relation(fields: [tenant_id, user_id], references: [tenant_id, id], onDelete: Cascade)
+
+  @@index([tenant_id, user_id])
+  @@index([tenant_id, expires_at])
+  @@map("mfa_login_challenges")
 }
 
 // B-LEG-M11-05 — códigos de recuperação são armazenados somente como SHA-256 e consumidos
@@ -586,6 +614,8 @@ model AuthSession {
   ip_address         String?
   expires_at         DateTime  @db.Timestamptz(6)
   revoked_at         DateTime? @db.Timestamptz(6)
+  second_factor_at   DateTime? @db.Timestamptz(6)
+  second_factor_method String?
   created_at         DateTime  @default(now()) @db.Timestamptz(6)
   updated_at         DateTime  @default(now()) @updatedAt @db.Timestamptz(6)
   tenant             Tenant    @relation(fields: [tenant_id], references: [id], onDelete: Restrict)
@@ -4788,6 +4818,11 @@ model ProcessCharge {
   total_amount            Decimal        @db.Decimal(12, 2) // = quantity × unit_amount (CHECK estrutural, relaxado p/ ADJUSTMENT)
   currency                String         @default("BRL")
   tariff_id               String?        @db.Uuid // proveniência SOFT (sem FK dura — padrão source_id da casa; tarifa arquiva)
+  service_catalog_id      String?        @db.Uuid // B-LEG-M03-03b: item do catálogo que gerou este encargo (NULL = manual)
+  billing_mode            String? // B-LEG-M03-03b: modalidade (DAILY|DISTANCE|HOURLY|UNIT|AMOUNT)
+  informed_quantity       Decimal?       @db.Decimal(12, 2) // B-LEG-M03-03b: quantidade digitada pelo operador
+  franchise_applied       Decimal?       @db.Decimal(20, 6) // B-LEG-M03-03b: desconto da franquia (sempre >= 0)
+  cap_applied             Decimal?       @db.Decimal(20, 6) // B-LEG-M03-03b: desconto do teto (sempre >= 0)
   adjustment_of_charge_id String?        @db.Uuid // ADJUSTMENT: encargo corrigido (linkage append-only, soft)
   settled_at              DateTime?      @db.Timestamptz(6) // carimbo da LIBERAÇÃO (PR-10) — NÃO escrito em PR-07
   settlement_note         String? // idem PR-10
@@ -4803,6 +4838,7 @@ model ProcessCharge {
   @@index([tenant_id, process_id])
   @@index([tenant_id, process_id, kind])
   @@index([tenant_id, kind])
+  @@index([tenant_id, process_id, service_catalog_id]) // B-LEG-M03-03b: base do teto por item (R-2)
   @@map("process_charges")
 }
 

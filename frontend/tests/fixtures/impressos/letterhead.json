@@ -1,0 +1,16 @@
+{
+  "documento": "timbre do termo de liberação de veículo (sistema velho)",
+  "fonte": "pagInicial_Patio.php:23027-23061 (função imprLiberacao) e cabecalho.php:55-65, acervo de leitura do sistema velho, fora do repositório; transcrição só de ordem, rótulo fixo e geometria, sem dado de pessoa",
+  "mecanismo": "jsPDF('p', 'pt', 'a4'): unidade pt, origem no canto superior esquerdo da página, y do texto = linha de base",
+  "pagina_largura_pt": 595.28,
+  "cor_texto_cinza": 40,
+  "logo": { "x": 20, "y": 15, "largura": 70, "altura": 70, "sem_logo_no_velho": "imagem fixa com a marca antiga; no ERP, o logo da organização no mesmo lugar (D-DONO-0512-IMPRESSOS-IGUAL-LEGADO)" },
+  "linhas": [
+    { "ordem": 1, "campo": "razao_social", "origem_velho": "em_razao", "rotulo": "", "x": 130, "y": 42, "fonte_pt": 16, "negrito": true },
+    { "ordem": 2, "campo": "cnpj", "origem_velho": "em_cnpj_matriz", "rotulo": "CNPJ: ", "x": 130, "y": 53, "fonte_pt": 8, "negrito": false, "sem_valor": "linha vazia" },
+    { "ordem": 3, "campo": "endereco", "origem_velho": "em_end + ', ' + em_end_num + ' - ' + em_bairro + ' - ' + em_cid + ' - ' + em_uf", "rotulo": "", "x": 130, "y": 61, "fonte_pt": 8, "negrito": false },
+    { "ordem": 4, "campo": "telefone", "origem_velho": "em_fone", "rotulo": "", "x": 130, "y": 69, "fonte_pt": 8, "negrito": false },
+    { "ordem": 5, "campo": "email", "origem_velho": "em_email", "rotulo": "", "x": 130, "y": 77, "fonte_pt": 8, "negrito": false }
+  ],
+  "separadores_endereco": { "rua_numero": ", ", "entre_partes": " - " }
+}

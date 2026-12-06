@@ -746,10 +746,19 @@ if (!connectionString) {
 
           try {
             // Login direcionado com tenantId → 200
-            const loginRes = await requestJson(baseUrl, "/api/v1/auth/login", {
-              method: "POST",
-              body: { tenantId: firstTenantId!, email: ADMIN_EMAIL, password: senhaAtual },
-            });
+            // B-LEG-M11-05F (E4-4): super_admin é OBRIGADO ao 2º fator. O helper atravessa o desafio
+            // (cadastro + código) pela API e devolve o login CONCLUÍDO, sem trocar o papel do administrador.
+            const { completarSegundoFator } = await import("./helpers/users-seg-desativado-sessao.js");
+            const loginComDesafio = async (corpo: Record<string, unknown>) => {
+              const resposta = await requestJson(baseUrl, "/api/v1/auth/login", { method: "POST", body: corpo });
+
+              if (resposta.status === 401 && (resposta.body?.error?.code === "MFA_ENROLLMENT_REQUIRED" || resposta.body?.error?.code === "MFA_REQUIRED")) {
+                return completarSegundoFator(baseUrl, ADMIN_EMAIL, resposta.body.error as { code: string; challenge_token?: string });
+              }
+
+              return resposta;
+            };
+            const loginRes = await loginComDesafio({ tenantId: firstTenantId!, email: ADMIN_EMAIL, password: senhaAtual });
             assert.equal(loginRes.status, 200, `login direcionado deve retornar 200, body: ${JSON.stringify(loginRes.body).slice(0, 200)}`);
             const rolesData: unknown[] = loginRes.body?.data?.roles ?? [];
             const hasSupAdmin = rolesData.some((r) =>
@@ -829,10 +838,7 @@ if (!connectionString) {
             });
 
             // Depois da concessão → 200, com a organização do administrador e o papel de plataforma.
-            const loginSemOrganizacao = await requestJson(baseUrl, "/api/v1/auth/login", {
-              method: "POST",
-              body: corpoSemOrganizacao,
-            });
+            const loginSemOrganizacao = await loginComDesafio(corpoSemOrganizacao);
             assert.equal(
               loginSemOrganizacao.status,
               200,

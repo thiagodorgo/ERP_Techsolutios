@@ -120,3 +120,90 @@ export class AuthorityPortalController {
     }
   }
 }
+
+// ── B-LEG-M09-02 (aditivo) — controller das FILAS só-leitura (A-6..A-9, A-6a) ──────────────────────────────────
+import {
+  isPortalQueueId,
+  type AuthorityPortalQueueService,
+  type PortalQueueRequestContext,
+} from "./authority-portal-queue.service.js";
+import {
+  toPortalDashboardDto,
+  toPortalPresentationPageDto,
+  toPortalQueuePageDto,
+  toPortalQueuesMetadataDto,
+  type PortalQueueMetadataDto,
+} from "./authority-portal.dto.js";
+import { parseQueuePagination } from "./authority-portal.validators.js";
+
+export type AuthorityPortalQueueServiceResolver = () => Promise<AuthorityPortalQueueService>;
+
+// Respostas UNIFORMES (mesmos corpos das demais rotas do portal — sem oráculo): sessão inválida/credencial
+// não-ACTIVE ⇒ 401 SESSION_INVALID_BODY; abuso ⇒ 429; paginação inválida ⇒ 400 genérico.
+export class AuthorityPortalQueueController {
+  constructor(private readonly resolveQueueService: AuthorityPortalQueueServiceResolver) {}
+
+  async queues(request: Request): Promise<ControllerResult> {
+    const ctx = this.context(request);
+    if ("status" in ctx) return ctx;
+    const service = await this.resolveQueueService();
+    const result = await service.queues(ctx);
+    if (result.kind !== "ok") return this.deny(result.kind);
+    return { status: 200, body: { data: toPortalQueuesMetadataDto(result.value.queues as readonly PortalQueueMetadataDto[]) } };
+  }
+
+  async listQueue(request: Request, queueId: string): Promise<ControllerResult> {
+    if (!isPortalQueueId(queueId)) {
+      return { status: 400, body: { error: { code: "BAD_REQUEST", message: "Requisição inválida." } } };
+    }
+    const ctx = this.context(request);
+    if ("status" in ctx) return ctx;
+    const service = await this.resolveQueueService();
+    const result = await service.listQueue(ctx, queueId);
+    if (result.kind !== "ok") return this.deny(result.kind);
+    return { status: 200, body: { data: toPortalQueuePageDto(result.value) } };
+  }
+
+  async presentations(request: Request): Promise<ControllerResult> {
+    const ctx = this.context(request);
+    if ("status" in ctx) return ctx;
+    const service = await this.resolveQueueService();
+    const result = await service.presentations(ctx);
+    if (result.kind !== "ok") return this.deny(result.kind);
+    return { status: 200, body: { data: toPortalPresentationPageDto(result.value) } };
+  }
+
+  async dashboard(request: Request): Promise<ControllerResult> {
+    const ctx = this.context(request);
+    if ("status" in ctx) return ctx;
+    const service = await this.resolveQueueService();
+    const result = await service.dashboard(ctx);
+    if (result.kind !== "ok") return this.deny(result.kind);
+    return { status: 200, body: { data: toPortalDashboardDto(result.value.queues) } };
+  }
+
+  // Paginação inválida ⇒ 400 GENÉRICO (erro de formato independe da sessão → não é oráculo). O `handle()`
+  // das rotas traduziria qualquer throw em 500, então o 400 é resolvido AQUI e devolvido como resultado.
+  private context(request: Request): PortalQueueRequestContext | ControllerResult {
+    try {
+      const pagination = parseQueuePagination((request.query ?? {}) as Record<string, unknown>);
+      return {
+        authorization: authorization(request),
+        ip: clientIp(request),
+        userAgent: userAgent(request),
+        pagination,
+      };
+    } catch (error) {
+      if (error instanceof AuthorityPortalBadRequestError) {
+        return { status: 400, body: { error: { code: "BAD_REQUEST", message: "Requisição inválida." } } };
+      }
+      throw error;
+    }
+  }
+
+  private deny(kind: "session_invalid" | "rate_limited"): ControllerResult {
+    return kind === "rate_limited"
+      ? { status: 429, body: RATE_LIMITED_BODY }
+      : { status: 401, body: SESSION_INVALID_BODY };
+  }
+}

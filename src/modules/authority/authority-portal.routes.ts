@@ -2,9 +2,12 @@ import { Router, type Request, type Response } from "express";
 
 import {
   AuthorityPortalController,
+  AuthorityPortalQueueController,
+  type AuthorityPortalQueueServiceResolver,
   type AuthorityPortalServiceResolver,
   type AuthorityRemovalServiceResolver,
 } from "./authority-portal.controller.js";
+import { createDefaultAuthorityPortalQueueService } from "./authority-portal-queue.service.js";
 import { createDefaultAuthorityPortalService } from "./authority-portal.runtime.js";
 import { createDefaultAuthorityRemovalService } from "./authority-removal.runtime.js";
 import {
@@ -35,12 +38,15 @@ export function createAuthorityPortalRouter(
   resolveApprovalService: AuthorityReleaseApprovalServiceResolver = createDefaultAuthorityReleaseApprovalService,
   resolveCustodyDocumentService: AuthorityCustodyDocumentServiceResolver = createDefaultAuthorityCustodyDocumentService,
   resolveRepairPhotoService: AuthorityRepairPhotoServiceResolver = createDefaultAuthorityRepairPhotoService,
+  // B-LEG-M09-02 — 6º resolvedor no FIM da assinatura (as chamadas posicionais existentes seguem válidas).
+  resolveQueueService: AuthorityPortalQueueServiceResolver = createDefaultAuthorityPortalQueueService,
 ): Router {
   const router = Router();
   const controller = new AuthorityPortalController(resolveService, resolveRemovalService);
   const approvalController = new AuthorityReleaseApprovalController(resolveApprovalService);
   const custodyDocumentController = new AuthorityCustodyDocumentController(resolveCustodyDocumentService);
   const repairPhotoController = new AuthorityRepairPhotoController(resolveRepairPhotoService);
+  const queueController = new AuthorityPortalQueueController(resolveQueueService);
 
   // B-LEG-M14-03 — recusa uniforme ANTES de qualquer consulta ao arquivo. O portal nunca compartilha
   // o leitor tenant do ERP; este caminho existe apenas para tornar a negativa contratual explícita.
@@ -94,6 +100,37 @@ export function createAuthorityPortalRouter(
   router.post(
     "/approvals/:processId/decide",
     handle((request) => approvalController.decide(request)),
+  );
+
+  // B-LEG-M09-02 — filas SÓ-LEITURA da autoridade (A-6..A-9 + A-6a/E1). Bearer JWE authority obrigatório;
+  // credencial ACTIVE por-requisição; escopo = unidade + descendentes (sem unidade ⇒ vazio, fail-closed).
+  router.get(
+    "/queues",
+    handle((request) => queueController.queues(request)),
+  );
+  router.get(
+    "/impound-queue",
+    handle((request) => queueController.listQueue(request, "impound-queue")),
+  );
+  router.get(
+    "/released",
+    handle((request) => queueController.listQueue(request, "released")),
+  );
+  router.get(
+    "/other-destinations",
+    handle((request) => queueController.listQueue(request, "other-destinations")),
+  );
+  router.get(
+    "/official-justice",
+    handle((request) => queueController.listQueue(request, "official-justice")),
+  );
+  router.get(
+    "/presentations",
+    handle((request) => queueController.presentations(request)),
+  );
+  router.get(
+    "/dashboard",
+    handle((request) => queueController.dashboard(request)),
   );
 
   return router;

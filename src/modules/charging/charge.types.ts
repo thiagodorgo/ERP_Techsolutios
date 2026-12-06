@@ -34,9 +34,15 @@ export type ProcessCharge = {
   readonly totalAmount: string;
   readonly currency: string;
   readonly tariffId?: string;
+  readonly serviceCatalogId?: string;
+  readonly billingMode?: string;
+  readonly informedQuantity?: string;
+  readonly franchiseApplied?: string;
+  readonly capApplied?: string;
   readonly adjustmentOfChargeId?: string;
   readonly settledAt?: Date;
   readonly settlementNote?: string;
+  readonly capReached?: boolean;
   readonly createdBy?: string;
   readonly updatedBy?: string;
   readonly createdAt: Date;
@@ -73,6 +79,12 @@ export type CreateManualChargeInput = {
   readonly currency: string;
   readonly refDate?: string; // "YYYY-MM-DD" — ADJUSTMENT: data corrigida
   readonly adjustmentOfChargeId?: string;
+  // B-LEG-M03-03b: proveniência do item do catálogo (opcional — manual sem item segue como hoje)
+  readonly serviceCatalogId?: string;
+  readonly billingMode?: string;
+  readonly informedQuantity?: string;
+  readonly franchiseApplied?: string;
+  readonly capApplied?: string;
   readonly actorId?: string;
   readonly occurredAt: Date;
 };
@@ -83,6 +95,7 @@ type AccrueDailyChargeBase = {
   readonly refDate: string; // "YYYY-MM-DD"
   readonly unitAmount: string; // canonical "0.00"
   readonly tariffId?: string;
+  readonly serviceCatalogId?: string;
   readonly currency: string;
   readonly actorId?: string;
   readonly occurredAt: Date;
@@ -109,6 +122,28 @@ export type AccrueDailyChargeResult = {
   readonly created: boolean;
   readonly charge?: ProcessCharge;
 };
+
+
+// B-LEG-M03-03b — resolvedor de metadados do catálogo (free_allowance, quantity_cap) para R-1 e R-2.
+// Injetado no ChargeService; o repositório memory provê stub, o Prisma lê de service_catalog.
+export type ServiceCatalogMetaResolver = (input: {
+  readonly tenantId: string;
+  readonly serviceCatalogId: string;
+}) => Promise<{ readonly freeAllowance: number | null; readonly quantityCap: number | null } | undefined>;
+
+// B-LEG-M03-03b (R-9) — diária SIMULADA até a data pedida: ainda não lançada, sem id, unitário = tarifa da entrada.
+export type ProjectedDailyLine = {
+  readonly kind: "DAILY";
+  readonly periodSeq: number;
+  readonly refDate: string;
+  readonly quantity: string;
+  readonly unitAmount: string;
+  readonly totalAmount: string;
+  readonly currency: string;
+  readonly projected: true;
+};
+
+export type ChargeStatementAsOfSource = "now" | "frozen" | "requested";
 
 // Contexto de acumulação de um processo (juntando impound_processes + jurisdiction_profiles + yards.timezone).
 // enteredAt undefined ⇒ processo ainda não entrou (t0 ausente) → nada acumula. frozenAt ⇒ T_stop.
@@ -157,8 +192,20 @@ export type ChargeStatement = {
   readonly processId: string;
   readonly currency: string;
   readonly lines: readonly ProcessCharge[];
-  readonly subtotals: ReadonlyArray<{ readonly kind: ChargeKind; readonly total: string }>;
+  // B-LEG-M03-03b (R-8): paid/balance por tipo, calculados no servidor (ADJUSTMENT dobra no líquido da linha que
+  // aponta; a linha do tipo ADJUSTMENT traz paid/balance "0.00" para não contar o ajuste duas vezes).
+  readonly subtotals: ReadonlyArray<{ readonly kind: ChargeKind; readonly total: string; readonly paid: string; readonly balance: string }>;
   readonly total: string;
+  readonly paidTotal: string; // R-8: Σ líquido das exigíveis quitadas
+  readonly balance: string; // R-8: = getPublicSummary().totalDueCents (um só valor de débito em todas as superfícies)
+  readonly asOfSource: ChargeStatementAsOfSource; // R-9
+  // R-9 (só com ?asOf): diárias simuladas até a data; nada é gravado.
+  readonly projection?: {
+    readonly lines: readonly ProjectedDailyLine[];
+    readonly total: string;
+    readonly balance: string;
+    readonly blocked?: "no_current_tariff";
+  };
   readonly cap?: ChargeStatementCap; // ausente se não há t0 (processo não entrou)
   readonly asOf: string; // ISO — instante da projeção (min(now, frozen_at))
   // C3 — sinaliza inconsistência OBSERVÁVEL: nº de DAILY persistidas > nAccrue projetado (congelamento retroativo /
@@ -229,3 +276,24 @@ export class ChargeError extends Error {
     this.name = "ChargeError";
   }
 }
+
+// B-LEG-M03-03b — lançamento COM item do catálogo (POST …/charges com serviceCatalogId). O serviço resolve a
+// tarifa, a modalidade e os termos do catálogo; o REPOSITÓRIO lê a base do teto SOB a trava do processo e aplica
+// R-1 a R-3 por applyItemTerms (charge.item-terms.ts) na MESMA transação em que grava a linha.
+export type CreateChargeWithItemInput = {
+  readonly tenantId: string;
+  readonly processId: string;
+  readonly kind: "REMOVAL" | "ADDITIONAL";
+  readonly serviceCatalogId: string;
+  readonly tariffId?: string;
+  readonly billingMode: "DISTANCE" | "HOURLY" | "UNIT" | "AMOUNT";
+  readonly informedQuantity: string; // "0.00" — a quantidade digitada (AMOUNT: "1.00")
+  readonly franchise: number | null; // service_catalog.free_allowance (NULL = não configurado)
+  readonly itemCap: number | null; // service_catalog.quantity_cap (NULL = não configurado)
+  readonly unitAmount: string; // "0.00" — tarifa vigente na entrada (AMOUNT: o valor digitado)
+  readonly currency: string;
+  readonly description?: string;
+  readonly refDate?: string;
+  readonly actorId?: string;
+  readonly occurredAt: Date;
+};

@@ -7,15 +7,26 @@ import {
   encryptTotpSecret,
   formatRecoveryCode,
   hashOpaqueValue,
+  openLoginChallenge,
   openActionToken,
+  sealLoginChallenge,
   sealActionToken,
   verifyTotp,
   type EncryptedSecret,
 } from "./account-security.crypto.js";
+import {
+  resolveSecondFactorRequirement,
+  requiresSecondFactorForAccess,
+  type SecondFactorMethod,
+  type SecondFactorRequirement,
+} from "./second-factor-policy.js";
 
 export const PASSWORD_RECOVERY_TTL_MS = 30 * 60 * 1000;
 export const INVITATION_TTL_MS = 24 * 60 * 60 * 1000;
 export const MFA_RECOVERY_CODE_COUNT = 10;
+export const MFA_LOGIN_CHALLENGE_TTL_MS = 5 * 60 * 1000;
+export const MFA_MAX_FAILED_ATTEMPTS = 5;
+export const MFA_LOCK_MS = 15 * 60 * 1000;
 
 export type SecurityUser = {
   readonly tenantId: string;
@@ -31,6 +42,24 @@ export type StoredMfaEnrollment = EncryptedSecret & {
   readonly tenantId: string;
   readonly userId: string;
   readonly status: "pending" | "active" | "revoked";
+  readonly failedAttempts?: number;
+  readonly lockedUntil?: Date | null;
+};
+
+export type StoredMfaLoginChallenge = {
+  readonly id: string;
+  readonly tenantId: string;
+  readonly userId: string;
+  readonly purpose: "verify" | "enroll";
+  readonly origin: "login" | "tenant_switch";
+  readonly expiresAt: Date;
+};
+
+export type SecurityLoginPair = {
+  readonly user: { readonly id: string; readonly tenant_id: string; readonly email: string; readonly name: string; readonly status: string };
+  readonly tenant: { readonly id: string; readonly name: string };
+  readonly roles: readonly { readonly id: string; readonly key: string; readonly name: string }[];
+  readonly mustChangePassword: boolean;
 };
 
 export interface AccountSecurityRepository {
@@ -68,6 +97,23 @@ export interface AccountSecurityRepository {
   }): Promise<boolean>;
   consumeTotpStep(tenantId: string, userId: string, step: bigint): Promise<boolean>;
   consumeRecoveryCode(tenantId: string, userId: string, codeHash: string): Promise<boolean>;
+  listIndividualPermissionKeys?(tenantId: string, userId: string): Promise<readonly string[]>;
+  replaceLoginChallenge?(input: {
+    tenantId: string;
+    userId: string;
+    tokenHash: string;
+    purpose: "verify" | "enroll";
+    origin: "login" | "tenant_switch";
+    expiresAt: Date;
+    ipAddress?: string;
+    userAgent?: string;
+  }): Promise<void>;
+  findLoginChallenge?(tenantId: string, tokenHash: string): Promise<StoredMfaLoginChallenge | null>;
+  consumeLoginChallenge?(tenantId: string, challengeId: string): Promise<boolean>;
+  registerMfaFailure?(tenantId: string, userId: string, now: Date): Promise<{ failedAttempts: number; lockedUntil: Date | null }>;
+  clearMfaFailures?(tenantId: string, userId: string): Promise<void>;
+  countRemainingRecoveryCodes?(tenantId: string, userId: string): Promise<number>;
+  readLoginPair?(tenantId: string, userId: string): Promise<SecurityLoginPair | null>;
 }
 
 export type AccountSecurityDelivery = {
@@ -96,6 +142,9 @@ export class AccountSecurityError extends Error {
       | "invalid_or_expired_token"
       | "invalid_password"
       | "invalid_mfa_code"
+      | "invalid_or_expired_challenge"
+      | "second_factor_locked"
+      | "second_factor_check_unavailable"
       | "mfa_enrollment_required"
       | "mfa_already_active"
       | "inactive_account"
@@ -219,12 +268,12 @@ export class AccountSecurityService {
     userId: string;
     permissions: readonly string[];
     code?: string;
-  }): Promise<void> {
+  }): Promise<Exclude<SecondFactorMethod, "enrollment"> | null> {
     const enrollment = await this.repository.findEnrollment(input.tenantId, input.userId);
     const requiredByPolicy = requiresMfaForPermissions(input.permissions);
     if (!enrollment || enrollment.status !== "active") {
       if (requiredByPolicy) throw new AccountSecurityError("mfa_enrollment_required", 403);
-      return;
+      return null;
     }
     if (!input.code) throw new AccountSecurityError("invalid_mfa_code", 401);
     const normalizedRecovery = formatRecoveryCode(input.code);
@@ -234,7 +283,7 @@ export class AccountSecurityService {
         input.userId,
         hashOpaqueValue(normalizedRecovery),
       );
-      if (consumed) return;
+      if (consumed) return "recovery_code";
       throw new AccountSecurityError("invalid_mfa_code", 401);
     }
     const secret = decryptTotpSecret(enrollment, this.rootSecret);
@@ -245,6 +294,142 @@ export class AccountSecurityService {
     if (!(await this.repository.consumeTotpStep(input.tenantId, input.userId, verification.step))) {
       throw new AccountSecurityError("invalid_mfa_code", 401);
     }
+    return "totp";
+  }
+
+  async resolveLoginSecondFactor(input: {
+    tenantId: string;
+    userId: string;
+    roleKeys: readonly string[];
+    rolePermissions: readonly string[];
+  }): Promise<SecondFactorRequirement> {
+    try {
+      const enrollment = await this.repository.findEnrollment(input.tenantId, input.userId);
+      const individual = this.repository.listIndividualPermissionKeys
+        ? await this.repository.listIndividualPermissionKeys(input.tenantId, input.userId)
+        : [];
+      return resolveSecondFactorRequirement({
+        roles: input.roleKeys,
+        permissions: [...new Set([...input.rolePermissions, ...individual])],
+        enrollmentStatus: enrollment?.status ?? null,
+      });
+    } catch {
+      throw new AccountSecurityError("second_factor_check_unavailable", 503);
+    }
+  }
+
+  async issueLoginChallenge(input: {
+    tenantId: string;
+    userId: string;
+    purpose: "verify" | "enroll";
+    origin: "login" | "tenant_switch";
+    ipAddress?: string;
+    userAgent?: string;
+  }): Promise<{ readonly challengeToken: string; readonly expiresIn: number }> {
+    if (!this.repository.replaceLoginChallenge) {
+      throw new AccountSecurityError("second_factor_check_unavailable", 503);
+    }
+    const challengeToken = sealLoginChallenge(input.tenantId, this.rootSecret);
+    await this.repository.replaceLoginChallenge({
+      ...input,
+      tokenHash: hashOpaqueValue(challengeToken),
+      expiresAt: new Date(this.clock().getTime() + MFA_LOGIN_CHALLENGE_TTL_MS),
+    });
+    return { challengeToken, expiresIn: MFA_LOGIN_CHALLENGE_TTL_MS / 1000 };
+  }
+
+  async inspectLoginChallenge(
+    token: string,
+    expectedPurpose: "verify" | "enroll",
+  ): Promise<StoredMfaLoginChallenge> {
+    const routing = openLoginChallenge(token, this.rootSecret);
+    if (!routing || !this.repository.findLoginChallenge) {
+      throw new AccountSecurityError("invalid_or_expired_challenge", 401);
+    }
+    const challenge = await this.repository.findLoginChallenge(routing.tenantId, hashOpaqueValue(token));
+    if (!challenge || challenge.purpose !== expectedPurpose || challenge.expiresAt <= this.clock()) {
+      throw new AccountSecurityError("invalid_or_expired_challenge", 401);
+    }
+    return challenge;
+  }
+
+  async verifyLoginChallenge(token: string, code: string): Promise<{
+    readonly challenge: StoredMfaLoginChallenge;
+    readonly method: Exclude<SecondFactorMethod, "enrollment">;
+    readonly recoveryCodesRemaining: number;
+  }> {
+    const challenge = await this.inspectLoginChallenge(token, "verify");
+    const enrollment = await this.repository.findEnrollment(challenge.tenantId, challenge.userId);
+    if (enrollment?.lockedUntil && enrollment.lockedUntil > this.clock()) {
+      throw new AccountSecurityError("second_factor_locked", 423);
+    }
+    try {
+      const method = await this.verifyLoginSecondFactor({
+        tenantId: challenge.tenantId,
+        userId: challenge.userId,
+        permissions: [],
+        code,
+      });
+      if (!method || !this.repository.consumeLoginChallenge) {
+        throw new AccountSecurityError("invalid_or_expired_challenge", 401);
+      }
+      if (!(await this.repository.consumeLoginChallenge(challenge.tenantId, challenge.id))) {
+        throw new AccountSecurityError("invalid_or_expired_challenge", 401);
+      }
+      await this.repository.clearMfaFailures?.(challenge.tenantId, challenge.userId);
+      const recoveryCodesRemaining = this.repository.countRemainingRecoveryCodes
+        ? await this.repository.countRemainingRecoveryCodes(challenge.tenantId, challenge.userId)
+        : 0;
+      return { challenge, method, recoveryCodesRemaining };
+    } catch (error) {
+      if (error instanceof AccountSecurityError && error.reason === "invalid_mfa_code") {
+        const failure = await this.repository.registerMfaFailure?.(
+          challenge.tenantId,
+          challenge.userId,
+          this.clock(),
+        );
+        if (failure && failure.failedAttempts >= MFA_MAX_FAILED_ATTEMPTS) {
+          throw new AccountSecurityError("second_factor_locked", 423);
+        }
+      }
+      throw error;
+    }
+  }
+
+  async startChallengeEnrollment(token: string): Promise<{
+    readonly challenge: StoredMfaLoginChallenge;
+    readonly secret: string;
+    readonly otpauthUri: string;
+  }> {
+    const challenge = await this.inspectLoginChallenge(token, "enroll");
+    const user = await this.repository.findSecurityUserById(challenge.tenantId, challenge.userId);
+    assertEligible(user);
+    return { challenge, ...(await this.startMfaEnrollment({
+      tenantId: challenge.tenantId,
+      userId: challenge.userId,
+      email: user.email,
+    })) };
+  }
+
+  async confirmChallengeEnrollment(token: string, code: string): Promise<{
+    readonly challenge: StoredMfaLoginChallenge;
+    readonly recoveryCodes: readonly string[];
+  }> {
+    const challenge = await this.inspectLoginChallenge(token, "enroll");
+    const result = await this.confirmMfaEnrollment({ tenantId: challenge.tenantId, userId: challenge.userId, code });
+    if (!this.repository.consumeLoginChallenge
+      || !(await this.repository.consumeLoginChallenge(challenge.tenantId, challenge.id))) {
+      throw new AccountSecurityError("invalid_or_expired_challenge", 401);
+    }
+    await this.repository.clearMfaFailures?.(challenge.tenantId, challenge.userId);
+    return { challenge, recoveryCodes: result.recoveryCodes };
+  }
+
+  async readLoginPairForChallenge(challenge: StoredMfaLoginChallenge): Promise<SecurityLoginPair> {
+    if (!this.repository.readLoginPair) throw new AccountSecurityError("second_factor_check_unavailable", 503);
+    const pair = await this.repository.readLoginPair(challenge.tenantId, challenge.userId);
+    if (!pair) throw new AccountSecurityError("inactive_account", 401);
+    return pair;
   }
 
   private async consumePassword(
@@ -278,8 +463,7 @@ export class AccountSecurityService {
 }
 
 export function requiresMfaForPermissions(permissions: readonly string[]): boolean {
-  return permissions.includes("users.manage") || permissions.some((permission) =>
-    /^(financial_|charging:|cloud:billing|commissions:)/.test(permission));
+  return requiresSecondFactorForAccess({ roles: [], permissions });
 }
 
 function normalizeEmail(email: string): string {

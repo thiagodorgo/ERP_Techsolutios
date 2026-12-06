@@ -9,7 +9,7 @@ import { envSchema } from "../src/config/env.js";
 
 const PROD_BASE = {
   NODE_ENV: "production",
-  JWT_SECRET: "a-real-production-secret",
+  JWT_SECRET: "a-real-production-secret-with-32-plus-chars",
   JWT_REFRESH_SECRET: "a-real-production-refresh-secret",
   // Ω5P PR-16 — o portal público adiciona 4 gates de produção (secrets próprios + binding de tenant + CORS
   // allowlist). Estas fixtures afirmam parse com SUCESSO, então precisam satisfazer os novos gates (distintos
