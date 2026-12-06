@@ -303,6 +303,9 @@
   "GET /api/v1/impound-processes/:processId/charges": {
     "classe": "NAO-ALCANCADA"
   },
+  "GET /api/v1/impound-processes/:processId/charges/:chargeId/nfse": {
+    "classe": "NAO-ALCANCADA"
+  },
   "GET /api/v1/impound-processes/:processId/charges/statement": {
     "classe": "NAO-ALCANCADA"
   },
