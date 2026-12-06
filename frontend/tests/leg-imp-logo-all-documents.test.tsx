@@ -248,13 +248,19 @@ const binaryCalls = () => calls.filter((call) => call.startsWith("GET /branches/
 const registryBinaryCalls = () => calls.filter((call) => /^GET \/branches\/[^/]+\/logo$/.test(call));
 const dossiePrint = () => all(dom.doc.body, (el) => (el.getAttribute("class") ?? "").split(/\s+/).includes("dossie-print"));
 
+// Montagens vivas: um caso que falha no meio não deixa a sua árvore no <body> para o caso seguinte.
+const liveViews = new Set<{ readonly unmount: () => Promise<void> }>();
+test.beforeEach(async () => {
+  for (const view of [...liveViews]) await view.unmount();
+});
+
 async function mount(node: React.ReactElement) {
   const container = dom.doc.body.appendChild(dom.doc.createElement("div"));
   const root = createRoot(container as unknown as Element);
   await act(async () => {
     root.render(node);
   });
-  return {
+  const view = {
     container,
     rerender: async (next: React.ReactElement) => {
       await act(async () => {
@@ -262,10 +268,13 @@ async function mount(node: React.ReactElement) {
       });
     },
     unmount: async () => {
+      if (!liveViews.delete(view)) return;
       await act(async () => root.unmount());
       dom.doc.body.removeChild(container);
     },
   };
+  liveViews.add(view);
+  return view;
 }
 
 async function press(el: MiniDomElement | undefined, what: string) {
