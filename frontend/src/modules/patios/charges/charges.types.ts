@@ -118,3 +118,12 @@ export type ChargeCreateInput = {
 };
 
 export type ChargeStatementSource = "api" | "mock" | "fallback";
+
+export type ChargeCommentView = {
+  readonly id: string;
+  readonly chargeId: string | null;
+  readonly authorName: string;
+  readonly body: string;
+  readonly alert: boolean;
+  readonly createdAt: string;
+};

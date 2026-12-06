@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import test from "node:test";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
@@ -40,4 +41,18 @@ test("T-E10 dinheiro só formatado: total e saldo são os do servidor, mesmo qua
 
 test("T-E10 contrato: dinheiro numérico não é arredondado pelo cliente", () => {
   assert.equal(adaptStatement(fixture(100)), null);
+});
+
+test("T-E20 bloco CSS isolado: foco usa token e regras ficam sob a guia", () => {
+  const css = readFileSync(new URL("../src/styles/app.css", import.meta.url), "utf8");
+  const start = "/* B-LEG-M03-03e guia de debitos */";
+  const end = "/* fim B-LEG-M03-03e */";
+  assert.equal(css.split(start).length, 2);
+  assert.equal(css.split(end).length, 2);
+  const block = css.split(start)[1]?.split(end)[0] ?? "";
+  assert.match(block, /outline: 2px solid var\(--ps-foco\); \/\* M03-03e focus \*\//);
+  assert.doesNotMatch(block, /#[\da-fA-F]{3,8}\b|rgba?\(/);
+  const selectors = [...block.matchAll(/(?:^|})\s*([^{}]+)\s*\{/g)].map((match) => match[1]?.trim());
+  assert.ok(selectors.length > 0);
+  assert.ok(selectors.every((selector) => selector?.startsWith(".m03-guia-debitos")), selectors.join(" | "));
 });

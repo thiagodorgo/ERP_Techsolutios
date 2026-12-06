@@ -1,14 +1,17 @@
 import { isMockMode } from "../../../config/env";
 import { apiRequest } from "../../../services/api/client";
 import { adaptStatement } from "./charges.adapter";
-import type { ChargeCreateInput, ChargeStatementView, ChargesApiContext } from "./charges.types";
+import type { ChargeCommentView, ChargeCreateInput, ChargeStatementView, ChargesApiContext } from "./charges.types";
 
 // Guia de débitos (memória de cálculo, RN-DIA-06). Caminho REAL = /charges/statement (4 segmentos; SEM query —
 // asOf é "agora" server-side). D-007: modo mock → null (guia vazia honesta, NUNCA fabricar linhas de dinheiro).
-export async function getStatement(context: ChargesApiContext, processId: string): Promise<ChargeStatementView | null> {
+export async function getStatement(context: ChargesApiContext, processId: string, asOfDate?: string): Promise<ChargeStatementView | null> {
   if (isMockMode() || !processId) return null;
-  const response = await apiRequest<unknown>(`/impound-processes/${encodeURIComponent(processId)}/charges/statement`, context);
-  return adaptStatement(response);
+  const query = asOfDate === undefined ? "" : `?asOf=${encodeURIComponent(asOfDate)}`;
+  const response = await apiRequest<unknown>(`/impound-processes/${encodeURIComponent(processId)}/charges/statement${query}`, context);
+  const statement = adaptStatement(response);
+  if (!statement) throw new Error("Contrato da guia de débitos indisponível");
+  return statement;
 }
 
 // Lançamento manual (charging:create) — ADDITIONAL | ADJUSTMENT. DAILY é engine-only (backend → 422
@@ -19,6 +22,27 @@ export async function createCharge(context: ChargesApiContext, processId: string
     ...context,
     method: "POST",
     body: toCreateBody(input),
+  });
+}
+
+export async function getChargeComments(context: ChargesApiContext, processId: string): Promise<ChargeCommentView[]> {
+  if (isMockMode() || !processId) return [];
+  const response = await apiRequest<unknown>(`/impound-processes/${encodeURIComponent(processId)}/charge-comments`, context);
+  if (typeof response !== "object" || response === null || !("data" in response) || !Array.isArray(response.data)) {
+    throw new Error("Contrato das observações indisponível");
+  }
+  return response.data.map((value: unknown) => {
+    if (typeof value !== "object" || value === null) throw new Error("Contrato das observações indisponível");
+    const record = value as Record<string, unknown>;
+    if (typeof record.id !== "string" || typeof record.authorName !== "string" || typeof record.body !== "string" ||
+        typeof record.alert !== "boolean" || typeof record.createdAt !== "string") throw new Error("Contrato das observações indisponível");
+    return { id: record.id, chargeId: typeof record.chargeId === "string" ? record.chargeId : null, authorName: record.authorName, body: record.body, alert: record.alert, createdAt: record.createdAt };
+  });
+}
+
+export async function createChargeComment(context: ChargesApiContext, processId: string, body: string, alert: boolean): Promise<void> {
+  await apiRequest<unknown>(`/impound-processes/${encodeURIComponent(processId)}/charge-comments`, {
+    ...context, method: "POST", body: { body, alert },
   });
 }
 

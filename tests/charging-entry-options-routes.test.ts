@@ -35,12 +35,58 @@ test("T-E04 isolamento: processo B e inexistente respondem igual; catálogo B/C 
   });
 });
 
-type Reply = { status: number; body: { data: { items: Array<{ serviceCatalogName: string }> }; error: { reason: string } } };
+test("T-E02 elegibilidade: percorre 101 itens e exclui diária e item sem tarifa", async () => {
+  await withApi(async (api) => {
+    const processId = await api.openProcess(api.a);
+    const oldest = await api.addItem(api.a, "Elegível da segunda página", "UNIT");
+    for (let i = 0; i < 100; i += 1) await api.addItem(api.a, `Item ${String(i).padStart(3, "0")}`, "UNIT");
+    await api.addItem(api.a, "Diária reservada", "DAILY");
+    await api.addCatalogOnly(api.a, "Sem tarifa");
+    await api.addItem(api.a, "Sem modalidade", undefined);
+    const result = await api.options(api.a, processId);
+    assert.equal(result.status, 200, JSON.stringify(result.body));
+    assert.equal(result.body.data.items.length, 101);
+    assert.ok(result.body.data.items.some((item: { serviceCatalogId: string }) => item.serviceCatalogId === oldest));
+    assert.ok(result.body.data.items.every((item: { serviceCatalogName: string }) => item.serviceCatalogName !== "Diária reservada"));
+    assert.ok(result.body.data.items.every((item: { serviceCatalogName: string }) => !["Sem tarifa", "Sem modalidade"].includes(item.serviceCatalogName)));
+  });
+});
+
+test("T-E03 dois portões: create e tela são ambos necessários", async () => {
+  await withApi(async (api) => {
+    const processId = await api.openProcess(api.a);
+    const allowed = await api.options(api.a, processId);
+    assert.equal(allowed.status, 200, JSON.stringify(allowed.body));
+    const withoutCreate = await api.options(api.a, processId, ["screen:impound_charges"]);
+    assert.equal(withoutCreate.status, 403, JSON.stringify(withoutCreate.body));
+    const withoutScreen = await api.options(api.a, processId, ["charging:create"]);
+    assert.equal(withoutScreen.status, 403, JSON.stringify(withoutScreen.body));
+  });
+});
+
+test("T-E03 catálogo de papéis: cada papel recebe o portão real da rota", async () => {
+  const { DEFAULT_ROLES, ROLE_PERMISSIONS } = await import("../src/modules/core-saas/permissions/catalog.js");
+  await withApi(async (api) => {
+    const processId = await api.openProcess(api.a);
+    let allowed = 0;
+    for (const role of DEFAULT_ROLES) {
+      const grants = new Set<string>((ROLE_PERMISSIONS as Record<string, readonly string[]>)[role] ?? []);
+      const expected = grants.has("charging:create") && grants.has("screen:impound_charges") ? 200 : 403;
+      const result = await api.options(api.a, processId, undefined, role);
+      assert.equal(result.status, expected, `${role}: ${JSON.stringify(result.body)}`);
+      if (expected === 200) allowed += 1;
+    }
+    assert.equal(allowed, 7);
+  });
+});
+
+type Reply = { status: number; body: { data: { items: Array<{ serviceCatalogId: string; serviceCatalogName: string }> }; error: { reason: string } } };
 type Api = {
   a: Tenant; b: Tenant; c: Tenant;
   openProcess(tenant: Tenant): Promise<string>;
-  addItem(tenant: Tenant, name: string, mode: "UNIT" | "DAILY", freeAllowance?: number, quantityCap?: number): Promise<string>;
-  options(tenant: Tenant, processId: string): Promise<Reply>;
+  addItem(tenant: Tenant, name: string, mode?: "UNIT" | "DAILY", freeAllowance?: number, quantityCap?: number): Promise<string>;
+  addCatalogOnly(tenant: Tenant, name: string): Promise<string>;
+  options(tenant: Tenant, processId: string, permissions?: readonly string[], role?: string): Promise<Reply>;
 };
 
 async function withApi(callback: (api: Api) => Promise<void>): Promise<void> {
@@ -96,11 +142,15 @@ async function withApi(callback: (api: Api) => Promise<void>): Promise<void> {
       },
       async addItem(tenant, name, mode, freeAllowance, quantityCap) {
         const item = await catalog.getMemoryServiceCatalogRepositoryForTests().create({ tenantId: tenant.id, name, requiresDestination: false, status: "active", ...(freeAllowance === undefined ? {} : { freeAllowance }), ...(quantityCap === undefined ? {} : { quantityCap }) });
-        await tariffs.getMemoryTariffRepositoryForTests().create({ tenantId: tenant.id, priceTableId: await tableOf(tenant.id), serviceCatalogId: item.id, name: "Tarifa", unitPrice: 10, currency: "BRL", origin: "test", status: "active", billingMode: mode });
+        await tariffs.getMemoryTariffRepositoryForTests().create({ tenantId: tenant.id, priceTableId: await tableOf(tenant.id), serviceCatalogId: item.id, name: "Tarifa", unitPrice: 10, currency: "BRL", origin: "test", status: "active", ...(mode === undefined ? {} : { billingMode: mode }) });
         return item.id;
       },
-      async options(tenant, processId) {
-        const response = await fetch(`${base}/api/v1/impound-processes/${processId}/entry-charge-options`, { headers: { "x-tenant-id": tenant.id, "x-user-id": randomUUID(), "x-role": "tenant_admin", "x-permissions": "charging:create,screen:impound_charges" } });
+      async addCatalogOnly(tenant, name) {
+        const item = await catalog.getMemoryServiceCatalogRepositoryForTests().create({ tenantId: tenant.id, name, requiresDestination: false, status: "active" });
+        return item.id;
+      },
+      async options(tenant, processId, permissions = ["charging:create", "screen:impound_charges"], role = "tenant_admin") {
+        const response = await fetch(`${base}/api/v1/impound-processes/${processId}/entry-charge-options`, { headers: { "x-tenant-id": tenant.id, "x-user-id": randomUUID(), "x-role": role, "x-permissions": permissions.join(",") } });
         return { status: response.status, body: await response.json() as Reply["body"] };
       },
     });
