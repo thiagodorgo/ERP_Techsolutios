@@ -3,9 +3,33 @@ import { createLogger } from "../../infra/logging/logger.js";
 import { env } from "../../config/env.js";
 import { getMemoryImpoundRepositoryForTests } from "./impound.service.js";
 import { computeNotificationSchedule } from "./impound.notifications.js";
-import { readNotificationSweep, resetNotificationSweepStatus } from "./impound.notifications.runtime.js";
-import { parseToNotifyQuery, parseTrailQuery, queryToNotify, type ToNotifyResult, type TrailResult } from "./impound.notification-queue.js";
-import { InMemoryNotificationRepository, type NotificationRepository } from "./impound.notifications.repository.js";
+import {
+  readNotificationSweep,
+  resetNotificationSweepStatus,
+} from "./impound.notifications.runtime.js";
+import {
+  parseToNotifyQuery,
+  parseTrailQuery,
+  queryToNotify,
+  type ToNotifyResult,
+  type TrailResult,
+} from "./impound.notification-queue.js";
+import {
+  InMemoryNotificationRepository,
+  type NotificationRepository,
+} from "./impound.notifications.repository.js";
+import { InMemoryNotificationDispatchRepository } from "./impound.notification-dispatch.repository.js";
+import { NotificationDispatchService } from "./impound.notification-dispatch.service.js";
+import {
+  NotificationDispatchError,
+  type LetterIssuerPort,
+} from "./impound.notification-dispatch.types.js";
+import type { ImpoundRepository } from "./impound.repository.js";
+import type { BranchRepository } from "../branches/branch.repository.js";
+import { getMemoryBranchRepositoryForTests } from "../branches/branch.service.js";
+import { NotificationRecipientAdapter } from "../parties/notification-recipient.adapter.js";
+import { getMemoryPartyRepositoryForTests } from "../parties/party.service.js";
+import { getMemoryProcessPartyRoleRepositoryForTests } from "../parties/process-party.service.js";
 import {
   type IssueNotificationInput,
   type MarkDueProcessResult,
@@ -21,6 +45,7 @@ import {
   parseOptionalRecipientRef,
   parseRequiredReason,
   parseRequiredUuid,
+  optionalString,
 } from "./impound.notifications.validators.js";
 
 type RawRecord = Record<string, unknown>;
@@ -31,44 +56,100 @@ const CANDIDATE_PAGE = 500;
 const logger = createLogger();
 
 export class NotificationService {
-  constructor(private readonly repository: NotificationRepository) {}
+  constructor(
+    private readonly repository: NotificationRepository,
+    readonly dispatchService?: NotificationDispatchService,
+  ) {}
 
   // GET /impound-processes/:id/notifications — a trilha (impound:read).
-  async list(actor: NotificationActorContext, processId: string): Promise<readonly ProcessNotification[]> {
+  async list(
+    actor: NotificationActorContext,
+    processId: string,
+  ): Promise<readonly ProcessNotification[]> {
     const normalizedId = parseRequiredUuid(processId, "processId");
-    return this.repository.listNotifications({ tenantId: actor.tenantId, processId: normalizedId });
+    const rows = await this.repository.listNotifications({
+      tenantId: actor.tenantId,
+      processId: normalizedId,
+    });
+    if (!this.dispatchService) return rows;
+    const delivery = await this.dispatchService.summaries(
+      actor.tenantId,
+      rows.map((row) => row.id),
+    );
+    return rows.map((row) => ({ ...row, delivery: delivery.get(row.id) }));
   }
 
   // B-LEG-M01-08 — GET /impound-notifications/to-notify — fila "Veículos a Notificar" da organização (impound:read).
   // A organização vem SEMPRE do ator autenticado; a querystring só filtra dentro dela.
-  async listToNotify(actor: NotificationActorContext, rawQuery: RawRecord, now: Date = new Date()): Promise<ToNotifyResult & {
-    readonly lastAutomaticRefreshAt?: Date;
-    readonly nextAutomaticRefreshAt?: Date;
-    readonly preferredChannel?: ProcessNotification["channel"];
-  }> {
+  async listToNotify(
+    actor: NotificationActorContext,
+    rawQuery: RawRecord,
+    now: Date = new Date(),
+  ): Promise<
+    ToNotifyResult & {
+      readonly lastAutomaticRefreshAt?: Date;
+      readonly nextAutomaticRefreshAt?: Date;
+      readonly preferredChannel?: ProcessNotification["channel"];
+    }
+  > {
     const query = parseToNotifyQuery(rawQuery);
     const [snapshot, preferredChannel] = await Promise.all([
       this.repository.loadToNotifySnapshot(actor.tenantId),
       this.repository.preferredChannel(actor.tenantId),
     ]);
     const sweep = readNotificationSweep(actor.tenantId);
-    return { ...queryToNotify(snapshot, query, now), ...sweep, preferredChannel };
+    return {
+      ...queryToNotify(snapshot, query, now),
+      ...sweep,
+      preferredChannel,
+    };
   }
 
   // B-LEG-M01-08 — GET /impound-notifications — trilha da organização paginada no servidor + contagem por situação
   // (os blocos clicáveis da tela). As contagens respeitam o tipo e a placa, não a situação (o bloco mostra o total dele).
-  async listTrail(actor: NotificationActorContext, rawQuery: RawRecord): Promise<TrailResult> {
+  async listTrail(
+    actor: NotificationActorContext,
+    rawQuery: RawRecord,
+  ): Promise<TrailResult> {
     const query = parseTrailQuery(rawQuery);
-    const [page, counts] = await Promise.all([
+    const scope = { kind: query.kind, plate: query.plate };
+    const [page, counts, deliveryCounts] = await Promise.all([
       this.repository.listTrail(actor.tenantId, query),
-      this.repository.countTrailByStatus(actor.tenantId, { kind: query.kind, plate: query.plate }),
+      this.repository.countTrailByStatus(actor.tenantId, scope),
+      this.repository.countTrailByDelivery(actor.tenantId, scope),
     ]);
-    return { ...page, page: query.page, pageSize: query.pageSize, counts };
+    // O resumo de entrega da página inteira sai de UMA leitura (E4.5), não de uma por item.
+    const delivery = await this.dispatchService?.summaries(
+      actor.tenantId,
+      page.items.map((item) => item.notification.id),
+    );
+    const items = delivery
+      ? page.items.map((item) => ({
+          ...item,
+          notification: {
+            ...item.notification,
+            delivery: delivery.get(item.notification.id),
+          },
+        }))
+      : page.items;
+    return {
+      ...page,
+      items,
+      page: query.page,
+      pageSize: query.pageSize,
+      counts,
+      deliveryCounts,
+    };
   }
 
   // POST .../notifications/:id/issue — DUE→ISSUED (impound:notify). Carimba channel/recipient_ref minimizado/
   // issued_at + comprovante Attachment OPCIONAL. A DUE-marking é do SISTEMA (sem ponta HTTP de criação manual).
-  async issue(actor: NotificationActorContext, processId: string, notificationId: string, body: RawRecord): Promise<ProcessNotification> {
+  async issue(
+    actor: NotificationActorContext,
+    processId: string,
+    notificationId: string,
+    body: RawRecord,
+  ): Promise<ProcessNotification> {
     const normalizedProcessId = parseRequiredUuid(processId, "processId");
     const normalizedId = parseRequiredUuid(notificationId, "notificationId");
     const input: IssueNotificationInput = {
@@ -76,17 +157,57 @@ export class NotificationService {
       processId: normalizedProcessId,
       notificationId: normalizedId,
       channel: parseNotificationChannel(body.channel),
-      recipientRef: parseOptionalRecipientRef(body.recipient_ref ?? body.recipientRef),
-      issuedAt: parseOptionalDateTime(body.issued_at ?? body.issuedAt, "issuedAt") ?? new Date(),
+      recipientRef: parseOptionalRecipientRef(
+        body.recipient_ref ?? body.recipientRef,
+      ),
+      issueNote: optionalString(body.note, 500),
+      issuedAt:
+        parseOptionalDateTime(body.issued_at ?? body.issuedAt, "issuedAt") ??
+        new Date(),
       comprovante: parseOptionalAttachment(body),
       actorId: actor.userId,
       occurredAt: new Date(),
     };
-    return this.repository.issue(input);
+    // B-LEG-M08-05 (E1.5, estudo §4.1) — o envio nº 1 é validado e resolvido ANTES de qualquer gravação e vai no
+    // MESMO input da emissão: o repositório grava emissão + envio numa transação só. Recusa aqui = nada gravado.
+    const roleId = body.recipient_role_id ?? body.recipientRoleId;
+    if (!this.dispatchService) {
+      // Falha fechada (§3.3): sem a porta do destinatário, um pedido COM destinatário nunca é ignorado em silêncio.
+      if (roleId !== undefined && roleId !== null && roleId !== "")
+        throw new NotificationDispatchError(
+          503,
+          "NOTIFICATION_UNAVAILABLE",
+          "recipient_resolution_unavailable",
+          "Recipient resolution is unavailable.",
+        );
+      return this.repository.issue(input);
+    }
+    const firstDispatch = await this.dispatchService.prepareFirstDispatch(
+      actor,
+      normalizedProcessId,
+      normalizedId,
+      {
+        recipient_role_id: roleId,
+        recipient_contact_id:
+          body.recipient_contact_id ?? body.recipientContactId,
+        recipient_label: body.recipient_label ?? body.recipientLabel,
+        recipient_ref_override: input.recipientRef,
+        ar_number: body.ar_number ?? body.arNumber,
+        client_action_id: body.client_action_id ?? body.clientActionId,
+      },
+      input.channel,
+      input.issuedAt,
+    );
+    return this.repository.issue({ ...input, firstDispatch });
   }
 
   // POST .../notifications/:id/waive — DUE→WAIVED com fundamento (impound:notify).
-  async waive(actor: NotificationActorContext, processId: string, notificationId: string, body: RawRecord): Promise<ProcessNotification> {
+  async waive(
+    actor: NotificationActorContext,
+    processId: string,
+    notificationId: string,
+    body: RawRecord,
+  ): Promise<ProcessNotification> {
     const normalizedProcessId = parseRequiredUuid(processId, "processId");
     const normalizedId = parseRequiredUuid(notificationId, "notificationId");
     const input: WaiveNotificationInput = {
@@ -104,15 +225,26 @@ export class NotificationService {
   // FAIL-CLOSED: scope != público ⇒ não roda o rito; prazo ausente/<=0 ⇒ pula o marco + warn (jamais fabrica data).
   // Congelamento/suspensão: frozen_at set ⇒ sem novo DUE; JUDICIAL_HOLD ⇒ suspenso. Marcos já materializados
   // PERSISTEM (append-only) mesmo se depois liberado — é a trilha probatória.
-  async markDueProcess(tenantId: string, processId: string, now: Date, actorId?: string): Promise<MarkDueProcessResult> {
+  async markDueProcess(
+    tenantId: string,
+    processId: string,
+    now: Date,
+    actorId?: string,
+  ): Promise<MarkDueProcessResult> {
     const ctx = await this.repository.loadScheduleContext(tenantId, processId);
-    if (!ctx || !ctx.enteredAt) return { examined: false, marked: 0, errors: 0 };
+    if (!ctx || !ctx.enteredAt)
+      return { examined: false, marked: 0, errors: 0 };
     // Privado NÃO roda o rito administrativo do art. 328 (resolveDefaults: scope público × privado).
-    if (ctx.scope !== "PUBLIC_AGREEMENT") return { examined: false, marked: 0, errors: 0 };
+    if (ctx.scope !== "PUBLIC_AGREEMENT")
+      return { examined: false, marked: 0, errors: 0 };
     // Congelamento (RELEASED/AUCTIONED/…→CLOSED) e suspensão judicial (§§14-15) NÃO geram novo DUE.
-    if (ctx.frozenAt || ctx.status === "JUDICIAL_HOLD") return { examined: true, marked: 0, errors: 0 };
+    if (ctx.frozenAt || ctx.status === "JUDICIAL_HOLD")
+      return { examined: true, marked: 0, errors: 0 };
 
-    const profile = { ownerNotifDays: ctx.ownerNotifDays, noticeEdictDay: ctx.noticeEdictDay };
+    const profile = {
+      ownerNotifDays: ctx.ownerNotifDays,
+      noticeEdictDay: ctx.noticeEdictDay,
+    };
     const schedule = computeNotificationSchedule(ctx.enteredAt, profile);
     const scheduledKinds = new Set(schedule.map((mark) => mark.kind));
 
@@ -124,7 +256,16 @@ export class NotificationService {
     ] as const) {
       if (!scheduledKinds.has(kind)) {
         errors += 1;
-        logger.warn({ tenantId, processId, kind, days, reason: "missing_or_nonpositive_deadline" }, "impound.notify-due: fail-closed (prazo ausente/<=0); marco NÃO agendado");
+        logger.warn(
+          {
+            tenantId,
+            processId,
+            kind,
+            days,
+            reason: "missing_or_nonpositive_deadline",
+          },
+          "impound.notify-due: fail-closed (prazo ausente/<=0); marco NÃO agendado",
+        );
       }
     }
 
@@ -146,7 +287,13 @@ export class NotificationService {
 
   // B-LEG-M01-09 — o vencimento da reapresentação nasce da liberação FOR_REPAIR, não do perfil jurisdicional.
   // A chave única (tenant, process, kind) torna o sweep idempotente e preserva a trilha existente.
-  async markRepairPresentationOverdue(tenantId: string, processId: string, dueAt: Date, now: Date, actorId?: string): Promise<boolean> {
+  async markRepairPresentationOverdue(
+    tenantId: string,
+    processId: string,
+    dueAt: Date,
+    now: Date,
+    actorId?: string,
+  ): Promise<boolean> {
     if (dueAt.getTime() >= now.getTime()) return false;
     const result = await this.repository.markDue({
       tenantId,
@@ -161,8 +308,14 @@ export class NotificationService {
 
   // Varredura de UM tenant (o sweep chama por tenant). try/catch POR candidato isola o raio de dano — um processo
   // que lance NÃO derruba a varredura dos demais.
-  async markDueTenantScan(tenantId: string, now: Date = new Date()): Promise<TenantNotifyScanResult> {
-    const candidates = await this.repository.listNotificationCandidates(tenantId, CANDIDATE_PAGE);
+  async markDueTenantScan(
+    tenantId: string,
+    now: Date = new Date(),
+  ): Promise<TenantNotifyScanResult> {
+    const candidates = await this.repository.listNotificationCandidates(
+      tenantId,
+      CANDIDATE_PAGE,
+    );
     let processed = 0;
     let marked = 0;
     let errors = 0;
@@ -181,11 +334,46 @@ export class NotificationService {
 }
 
 // ── runtime (env-gate memory×prisma), espelha charge.service.ts ─────────────────────────────────────────────
-const memoryRepository = new InMemoryNotificationRepository(getMemoryImpoundRepositoryForTests());
+// E4.3 — o repositório de envios encadeia `dispatched`/`returned`/`dispatch_voided` na MESMA cadeia do processo.
+const memoryDispatchRepository = new InMemoryNotificationDispatchRepository(getMemoryImpoundRepositoryForTests());
+const memoryRepository = new InMemoryNotificationRepository(
+  getMemoryImpoundRepositoryForTests(),
+  memoryDispatchRepository,
+);
 let defaultNotificationServicePromise: Promise<NotificationService> | undefined;
 
+// B-LEG-M08-05 (E4.22 A5, R1.3) — a filial emissora da carta é a do PÁTIO do processo (yard → branch), lida pelas
+// portas oficiais com o tenant do ATOR; nunca do cliente. Processo sem pátio ou pátio sem filial → sem emissor.
+export function createLetterIssuerPort(
+  processes: Pick<ImpoundRepository, "findProcessById">,
+  branches: Pick<BranchRepository, "findYardBranchId" | "findById">,
+): LetterIssuerPort {
+  return {
+    async loadForProcess(tenantId, processId) {
+      const process = await processes.findProcessById(tenantId, processId);
+      if (!process?.yardId) return undefined;
+      const branchId = await branches.findYardBranchId(tenantId, process.yardId);
+      if (!branchId) return undefined;
+      return branches.findById(tenantId, branchId);
+    },
+  };
+}
+
 export function createMemoryNotificationService(): NotificationService {
-  return new NotificationService(memoryRepository);
+  const recipients = new NotificationRecipientAdapter(
+    getMemoryProcessPartyRoleRepositoryForTests(),
+    getMemoryPartyRepositoryForTests(),
+  );
+  return new NotificationService(
+    memoryRepository,
+    new NotificationDispatchService(
+      memoryDispatchRepository,
+      memoryRepository,
+      recipients,
+      createLetterIssuerPort(getMemoryImpoundRepositoryForTests(), getMemoryBranchRepositoryForTests()),
+      getMemoryPartyRepositoryForTests(),
+    ),
+  );
 }
 
 export function getMemoryNotificationRepositoryForTests(): InMemoryNotificationRepository {
@@ -202,11 +390,43 @@ export async function createDefaultNotificationService(): Promise<NotificationSe
 
 export function resetNotificationRuntimeForTests(): void {
   memoryRepository.reset();
+  memoryDispatchRepository.reset();
   resetNotificationSweepStatus();
   defaultNotificationServicePromise = undefined;
 }
 
 async function createPrismaNotificationService(): Promise<NotificationService> {
-  const { createPrismaNotificationRepository } = await import("./impound.notifications-prisma.repository.js");
-  return new NotificationService(await createPrismaNotificationRepository());
+  const [
+    { createPrismaNotificationRepository },
+    { createPrismaNotificationDispatchRepository },
+    { createPrismaPartyRepository },
+    { createPrismaProcessPartyRoleRepository },
+    { createPrismaImpoundRepository },
+    { createPrismaBranchRepository },
+  ] = await Promise.all([
+    import("./impound.notifications-prisma.repository.js"),
+    import("./impound.notification-dispatch-prisma.repository.js"),
+    import("../parties/party-prisma.repository.js"),
+    import("../parties/process-party-prisma.repository.js"),
+    import("./impound-prisma.repository.js"),
+    import("../branches/branch-prisma.repository.js"),
+  ]);
+  const [notifications, dispatches, parties, roles, processes, branches] = await Promise.all([
+    createPrismaNotificationRepository(),
+    createPrismaNotificationDispatchRepository(),
+    createPrismaPartyRepository(),
+    createPrismaProcessPartyRoleRepository(),
+    createPrismaImpoundRepository(),
+    createPrismaBranchRepository(),
+  ]);
+  return new NotificationService(
+    notifications,
+    new NotificationDispatchService(
+      dispatches,
+      notifications,
+      new NotificationRecipientAdapter(roles, parties),
+      createLetterIssuerPort(processes, branches),
+      parties,
+    ),
+  );
 }
