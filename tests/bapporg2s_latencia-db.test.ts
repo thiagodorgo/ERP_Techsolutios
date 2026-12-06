@@ -2,14 +2,38 @@ import assert from "node:assert/strict";
 import { performance } from "node:perf_hooks";
 import test, { after } from "node:test";
 
+import { PrismaPg } from "@prisma/adapter-pg";
+import { PrismaClient } from "@prisma/client";
+
+import { withUtcSessionTimezone } from "../src/database/pg-connection.js";
 import { credenciais, desmontarArnes, montarArnes, novaFamilia, type Arnes } from "./bapporg2s_familia-helper.js";
+
+function criarClienteParaCarga(url: string): PrismaClient {
+  return new PrismaClient({
+    adapter: new PrismaPg({
+      connectionString: withUtcSessionTimezone(url),
+      max: 10,
+      idleTimeoutMillis: 0,
+      connectionTimeoutMillis: 30_000,
+    }),
+  });
+}
 
 // -----------------------------------------------------------------------------------------------
 // B-APP-ORG-2S, fatia S2p — trava HC1b (Emenda 1.8.3 §6, l.227; entrou na S2p pela 1.8.3.11 §4). Entrar sem
 // organização com 3 pares, senha certa e senha errada, 12 medidas de cada, já com a validade e a conta da
-// senha: o trabalho ANTES do piso não pode crescer em ordem de grandeza (piso de 400 ms). O gate tem duas
-// partes: a MEDIANA das 12 amostras de relógio abaixo de 300 ms, por forma, e as unidades determinísticas
-// caras — uma listagem, três verificações scrypt sequenciais e uma única transição final por tentativa.
+// senha: o trabalho ANTES do piso não pode crescer em ordem de grandeza (piso de 400 ms). O gate tem três
+// partes: as unidades determinísticas caras — uma listagem, três verificações scrypt sequenciais e uma
+// única transição final por tentativa —, a MEDIANA do residual (total menos a soma das fases) abaixo de
+// 50 ms, por forma, e a MEDIANA das 12 amostras de relógio abaixo de 300 ms, por forma, esta última só
+// como trava quando HC1B_RELOGIO vale exatamente "gate".
+//
+// D-DONO-0412-HC1B-OPCAO-A (opção A do dono, 04/12): o teto de 300 ms não muda e segue reprovando no passo
+// dedicado do CI "Route HC1b latency suite alone", que exporta HC1B_RELOGIO=gate. Fora dele o relógio é
+// publicado e o veredito fica com a contagem de trabalho e com o residual, que não dependem da carga da
+// máquina. No GitHub (GITHUB_ACTIONS=true) a ausência de HC1B_RELOGIO=gate reprova ANTES de medir: falha
+// fechada, para o passo dedicado não sumir em silêncio. Ligar HC1B_RELOGIO=gate numa estação ocupada
+// reproduz o vermelho por carga — é escolha explícita de quem ligou.
 //
 // Como se mede: o `AnonymousLoginService` montado com as MESMAS dependências da produção (`auth.routes.ts`,
 // a montagem do serviço anônimo), ligadas ao runtime real no papel sem bypass; só duas trocas: a listagem de
@@ -25,6 +49,20 @@ import { credenciais, desmontarArnes, montarArnes, novaFamilia, type Arnes } fro
 
 const connectionString = process.env.DATABASE_URL;
 
+type ModoRelogio = { readonly modo: "gate" | "publica" } | { readonly erro: string };
+
+const modoRelogio = (env: Record<string, string | undefined>): ModoRelogio => {
+  if (env.HC1B_RELOGIO === "gate") {
+    return { modo: "gate" };
+  }
+
+  if (env.GITHUB_ACTIONS === "true") {
+    return { erro: "HC1b: no CI o relógio é trava — o passo dedicado precisa exportar HC1B_RELOGIO=gate" };
+  }
+
+  return { modo: "publica" };
+};
+
 if (!connectionString) {
   test("B-APP-ORG-2S S2p · HC1b exige DATABASE_URL e um PostgreSQL migrado", {
     skip: "Defina DATABASE_URL e rode as migrações para executar esta suíte.",
@@ -36,7 +74,7 @@ if (!connectionString) {
   process.env.JWT_EXPIRES_IN = "15m";
 
   let harnessPromise: Promise<Arnes> | undefined;
-  const harness = (): Promise<Arnes> => (harnessPromise ??= montarArnes(connectionString));
+  const harness = (): Promise<Arnes> => (harnessPromise ??= montarArnes(connectionString, { criarCliente: criarClienteParaCarga }));
 
   after(async () => {
     const h = harnessPromise ? await harnessPromise.catch(() => undefined) : undefined;
@@ -52,7 +90,14 @@ if (!connectionString) {
   const fmtPhases = (p: PhaseTimings): string =>
     `cand ${p.listCandidates.toFixed(1)} · ver ${p.verify.toFixed(1)} · fin ${p.finalize.toFixed(1)} · reg ${p.registerFailure.toFixed(1)}`;
 
-  test("HC1b — Entrar sem organização com 3 pares: o trabalho antes do piso tem mediana < 300 ms", { timeout: 300_000 }, async () => {
+  test("HC1b — Entrar sem organização com 3 pares: o trabalho antes do piso tem mediana < 300 ms", { timeout: 900_000 }, async () => {
+    const relogio = modoRelogio(process.env);
+
+    if ("erro" in relogio) {
+      assert.fail(relogio.erro);
+    }
+
+    const relogioEhTrava = relogio.modo === "gate";
     const h = await harness();
     const f = await novaFamilia(h, "hc1b");
     const [{ AnonymousLoginService }, { getLocalAuthLoginService }, { listLoginCandidatesViaFunction }, { ANONYMOUS_LOGIN_MIN_LATENCY_MS }] =
@@ -214,13 +259,51 @@ if (!connectionString) {
     console.log(`HC1b diagnóstico certa — ${breakdown(right, rightPhases, "amostra lenta")}`);
     console.log(`HC1b diagnóstico errada — ${breakdown(wrong, wrongPhases, "amostra lenta")}`);
 
+    const residualRight = median(right.map((ms, i) => residual(ms, rightPhases[i]!)));
+    const residualWrong = median(wrong.map((ms, i) => residual(ms, wrongPhases[i]!)));
+
     assert.ok(
-      median(right) < 300,
-      `HC1b: a mediana das 12 amostras da senha certa fica abaixo do teto de 300 ms (veio ${median(right).toFixed(1)} ms)`,
+      residualRight < 50,
+      `HC1b: a mediana do residual (tempo do próprio serviço) da senha certa fica abaixo de 50 ms (veio ${residualRight.toFixed(1)} ms)`,
     );
     assert.ok(
-      median(wrong) < 300,
-      `HC1b: a mediana das 12 amostras da senha errada fica abaixo do teto de 300 ms (veio ${median(wrong).toFixed(1)} ms)`,
+      residualWrong < 50,
+      `HC1b: a mediana do residual (tempo do próprio serviço) da senha errada fica abaixo de 50 ms (veio ${residualWrong.toFixed(1)} ms)`,
     );
+
+    if (relogioEhTrava) {
+      assert.ok(
+        median(right) < 300,
+        `HC1b: a mediana das 12 amostras da senha certa fica abaixo do teto de 300 ms (veio ${median(right).toFixed(1)} ms)`,
+      );
+      assert.ok(
+        median(wrong) < 300,
+        `HC1b: a mediana das 12 amostras da senha errada fica abaixo do teto de 300 ms (veio ${median(wrong).toFixed(1)} ms)`,
+      );
+    } else {
+      console.log("HC1b relógio: publicado; só é trava no passo dedicado do CI");
+    }
   });
 }
+
+test("HC1b-modo — o relógio só é trava com HC1B_RELOGIO=gate e falha fechado no CI", () => {
+  assert.deepEqual(modoRelogio({}), { modo: "publica" });
+  assert.deepEqual(modoRelogio({ HC1B_RELOGIO: "gate" }), { modo: "gate" });
+  assert.deepEqual(modoRelogio({ GITHUB_ACTIONS: "true", HC1B_RELOGIO: "gate" }), { modo: "gate" });
+
+  const semVariavel = modoRelogio({ GITHUB_ACTIONS: "true" });
+
+  if ("modo" in semVariavel) {
+    assert.fail("HC1b-modo: no GitHub sem HC1B_RELOGIO=gate o modo tem de ser erro");
+  }
+
+  assert.match(semVariavel.erro, /no CI o relógio é trava/);
+
+  const valorErrado = modoRelogio({ GITHUB_ACTIONS: "true", HC1B_RELOGIO: "1" });
+
+  if ("modo" in valorErrado) {
+    assert.fail("HC1b-modo: só o valor exato gate liga a trava do relógio");
+  }
+
+  assert.match(valorErrado.erro, /no CI o relógio é trava/);
+});

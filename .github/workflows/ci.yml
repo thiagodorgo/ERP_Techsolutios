@@ -210,6 +210,8 @@ jobs:
           timeout 3600 node scripts/run-postgres-tests.mjs --destination postgres 2>&1 | tee postgres-subset.tap
 
       - name: Route HC1b latency suite alone
+        env:
+          HC1B_RELOGIO: gate
         run: |
           set -o pipefail
           timeout 900 node scripts/run-postgres-tests.mjs --destination postgres-serial 2>&1 | tee bapporg2s-latencia.tap
