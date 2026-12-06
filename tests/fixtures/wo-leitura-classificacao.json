@@ -315,6 +315,9 @@
   "GET /api/v1/impound-processes/:processId/events": {
     "classe": "SEM-DADO-DE-OS"
   },
+  "GET /api/v1/impound-processes/:processId/external-owner-lookups": {
+    "classe": "NAO-ALCANCADA"
+  },
   "GET /api/v1/impound-processes/:processId/inspection": {
     "classe": "SEM-DADO-DE-OS"
   },
@@ -346,6 +349,12 @@
     "classe": "SEM-DADO-DE-OS"
   },
   "GET /api/v1/impound-processes/:processId/verify": {
+    "classe": "SEM-DADO-DE-OS"
+  },
+  "GET /api/v1/impound-processes/branch-options": {
+    "classe": "SEM-DADO-DE-OS"
+  },
+  "GET /api/v1/impound-processes/entry-charge-preview": {
     "classe": "SEM-DADO-DE-OS"
   },
   "GET /api/v1/impound-qr/:code": {

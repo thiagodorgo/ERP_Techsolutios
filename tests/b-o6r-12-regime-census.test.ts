@@ -114,6 +114,20 @@ export const LEITORES_VIVOS: readonly Leitor[] = [
     motivo: "falso positivo (E1.6): assinatura de tipo do cliente da cobrança, sem relação com o perfil normativo",
     pendencia: null,
   },
+  {
+    arquivo: "src/modules/impound/impound-prisma.repository.ts",
+    regra: "R1",
+    texto: "FROM jurisdiction_profiles jp",
+    motivo: "B-LEG-M12-12C: prévia/aplicabilidade da entrada lê escopo e catálogo da diária do perfil vivo (o processo ainda não existe; mesmas entradas do loadAccrualContext)",
+    pendencia: null,
+  },
+  {
+    arquivo: "src/modules/impound/impound.repository.ts",
+    regra: "R3",
+    texto: 'profile: { readonly scope?: EntryPricingContext["profileScope"]; readonly dailyServiceCatalogId?: string },',
+    motivo: "porta em memória do mesmo leitor (anotação de tipo)",
+    pendencia: null,
+  },
 ];
 
 // O fuso e a filial do pátio são insumos vivos DECLARADOS; o ponteiro é a exceção do A1.

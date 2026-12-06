@@ -607,6 +607,10 @@
   "classe": "LEITURA",
   "n": 1
  },
+ "ROTA GET /api/v1/impound-processes/:processId/external-owner-lookups": {
+  "classe": "LEITURA",
+  "n": 1
+ },
  "ROTA GET /api/v1/impound-processes/:processId/inspection": {
   "classe": "LEITURA",
   "n": 1
@@ -648,6 +652,14 @@
   "n": 1
  },
  "ROTA GET /api/v1/impound-processes/:processId/verify": {
+  "classe": "LEITURA",
+  "n": 1
+ },
+ "ROTA GET /api/v1/impound-processes/branch-options": {
+  "classe": "LEITURA",
+  "n": 1
+ },
+ "ROTA GET /api/v1/impound-processes/entry-charge-preview": {
   "classe": "LEITURA",
   "n": 1
  },
@@ -1643,8 +1655,20 @@
   "classe": "SEM-ALCANCE-CAMPO",
   "n": 1
  },
+ "ROTA POST /api/v1/auth/mfa/challenge/confirm": {
+  "classe": "N",
+  "n": 1
+ },
+ "ROTA POST /api/v1/auth/mfa/challenge/enroll": {
+  "classe": "N",
+  "n": 1
+ },
  "ROTA POST /api/v1/auth/mfa/enroll": {
   "classe": "SEM-ALCANCE-CAMPO",
+  "n": 1
+ },
+ "ROTA POST /api/v1/auth/mfa/verify": {
+  "classe": "N",
   "n": 1
  },
  "ROTA POST /api/v1/auth/password": {

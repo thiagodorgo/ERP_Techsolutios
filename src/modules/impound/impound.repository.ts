@@ -26,6 +26,9 @@ import type {
   CreateLateEntryGrantInput,
   CustodyEvent,
   CustodyEventDraft,
+  EntryCatalogRef,
+  EntryChargeDraft,
+  EntryPricingContext,
   ImpoundProcess,
   ImpoundProcessListRow,
   ListImpoundProcessInput,
@@ -136,6 +139,12 @@ export interface ImpoundRepository {
   // impound-entry-correction.ts). Opcional: sem ela, a correção da entrada falha fechada (nunca em passos soltos).
   runEntryCorrection?<T>(tenantId: string, processId: string, work: (scope: EntryCorrectionScope) => Promise<T>): Promise<T>;
 
+  // B-LEG-M12-12C — leituras da prévia e da criação com itens de cobrança. As MESMAS entradas do motor de diárias
+  // (loadAccrualContext): escopo e catálogo da diária do PERFIL, filial do PÁTIO. undefined = perfil fora da organização.
+  loadEntryPricingContext(tenantId: string, profileId: string, yardId: string | undefined): Promise<EntryPricingContext | undefined>;
+  // Catálogos ATIVOS da organização com custody_profile_id = perfil (o serviço impõe a ordem created_at ASC, id ASC).
+  listProfileRemovalCatalogs(tenantId: string, profileId: string): Promise<readonly EntryCatalogRef[]>;
+
   reset?(): void;
 }
 
@@ -167,6 +176,11 @@ export class InMemoryImpoundRepository implements ImpoundRepository {
   private readonly releaseDates = new Map<string, Date>();
   private readonly lateEntryGrants: LateEntryGrant[] = [];
   private readonly entryCorrectionQueue = new Map<string, Promise<void>>();
+  // B-LEG-M12-12C — test-only: o retrato de cobrança do perfil (escopo + catálogo da diária) e o vínculo
+  // catálogo→perfil (custody_profile_id). Em produção os dois vivem só no PostgreSQL (jurisdiction_profiles e
+  // service_catalog); a memória não tem essas colunas, então o teste as declara por aqui.
+  private readonly entryPricingProfiles = new Map<string, { readonly scope?: EntryPricingContext["profileScope"]; readonly dailyServiceCatalogId?: string }>();
+  private readonly removalCatalogLinks: { readonly tenantId: string; readonly profileId: string; readonly serviceCatalogId: string }[] = [];
 
   // yardRepository OPCIONAL: habilita a alocação atômica cross-módulo (I1). Em memória a "atomicidade" é
   // single-thread; a corrida/rollback REAL (1 tx Postgres) roda no teste DB-gated.
@@ -197,6 +211,13 @@ export class InMemoryImpoundRepository implements ImpoundRepository {
       vehicleCategory: input.vehicleCategory,
       vehicleTypeId: input.vehicleTypeId,
       removalDocumentNumber: input.removalDocumentNumber,
+      sealNumber: input.sealNumber,
+      engineNumber: input.engineNumber,
+      removalCalledTime: input.removalCalledTime,
+      removalArrivalTime: input.removalArrivalTime,
+      removalDistanceKm: input.removalDistanceKm,
+      removalOriginCity: input.removalOriginCity,
+      removalDestinationCity: input.removalDestinationCity,
       driverName: input.driverName,
       ownerName: input.ownerName,
       ownerPostalCode: input.ownerPostalCode,
@@ -215,6 +236,7 @@ export class InMemoryImpoundRepository implements ImpoundRepository {
       uopId: input.uopId,
       status: "IN_REMOVAL",
       enteredAt: undefined,
+      declaredEnteredAt: input.declaredEnteredAt,
       frozenAt: undefined,
       originAuthority: input.originAuthority,
       originAgentName: input.originAgentName,
@@ -234,7 +256,94 @@ export class InMemoryImpoundRepository implements ImpoundRepository {
     this.processes.set(base.id, base);
     // Evento de abertura (seq=1) na MESMA operação.
     const { process } = this.appendInternal(base, input.openingEvent);
-    return process;
+    if (!input.charges || input.charges.length === 0) return process;
+    // B-LEG-M12-12C — itens de cobrança da entrada na MESMA unidade: processo, abertura, encargos e os eventos
+    // CHARGE_ACCRUAL mudam juntos ou nada muda. A atomicidade real é a do PostgreSQL (T-D4); este dublê repõe o
+    // estado do processo e do ledger de memória na exceção, como a correção da entrada faz.
+    const { getMemoryChargeRepositoryForTests } = await import("../charging/charge.service.js");
+    const ledger = getMemoryChargeRepositoryForTests();
+    const restoreLedger = ledger.captureProcessCharges(input.tenantId, process.id);
+    try {
+      for (const draft of input.charges) {
+        await assertEntryChargeTariffUnchanged(input.tenantId, draft);
+        const charge = await ledger.createManualCharge({
+          tenantId: input.tenantId,
+          processId: process.id,
+          kind: draft.kind,
+          description: draft.description,
+          quantity: draft.quantity,
+          unitAmount: draft.unitAmount,
+          totalAmount: draft.totalAmount,
+          currency: draft.currency,
+          actorId: input.openingEvent.actorId,
+          occurredAt: input.openingEvent.occurredAt,
+        });
+        // O dublê do ledger não recebe a proveniência pelo lançamento avulso (CreateManualChargeInput não tem
+        // tariffId e o charging está fora do escopo deste bloco): ela é carimbada no MESMO registro que o dublê
+        // guardou. No PostgreSQL, tariff_id vai no próprio INSERT.
+        Object.assign(charge as { tariffId?: string }, { tariffId: draft.tariffId });
+      }
+    } catch (error) {
+      restoreLedger();
+      this.removeProcessForRollback(input.tenantId, process.id);
+      throw error;
+    }
+    return (await this.findProcessById(input.tenantId, process.id)) ?? process;
+  }
+
+  // B-LEG-M12-12C — desfaz um processo recém-criado (registro, eventos e âncoras) quando a unidade da criação falha.
+  private removeProcessForRollback(tenantId: string, processId: string): void {
+    this.processes.delete(processId);
+    for (let index = this.events.length - 1; index >= 0; index -= 1) {
+      const event = this.events[index]!;
+      if (event.tenantId === tenantId && event.processId === processId) this.events.splice(index, 1);
+    }
+    for (let index = this.anchors.length - 1; index >= 0; index -= 1) {
+      const anchor = this.anchors[index]!;
+      if (anchor.tenantId === tenantId && anchor.processId === processId) this.anchors.splice(index, 1);
+    }
+  }
+
+  async loadEntryPricingContext(tenantId: string, profileId: string, yardId: string | undefined): Promise<EntryPricingContext | undefined> {
+    const profile = this.entryPricingProfiles.get(`${tenantId}:${profileId}`);
+    const { getMemoryBranchRepositoryForTests } = await import("../branches/branch.service.js");
+    const yardBranchId = yardId ? await getMemoryBranchRepositoryForTests().findYardBranchId(tenantId, yardId) : undefined;
+    let dailyServiceCatalogName: string | undefined;
+    if (profile?.dailyServiceCatalogId) {
+      const { getMemoryServiceCatalogRepositoryForTests } = await import("../service-catalog/service-catalog.service.js");
+      dailyServiceCatalogName = (await getMemoryServiceCatalogRepositoryForTests().findById(tenantId, profile.dailyServiceCatalogId))?.name;
+    }
+    return {
+      profileScope: profile?.scope,
+      dailyServiceCatalogId: profile?.dailyServiceCatalogId,
+      dailyServiceCatalogName,
+      yardBranchId: yardBranchId || undefined,
+    };
+  }
+
+  async listProfileRemovalCatalogs(tenantId: string, profileId: string): Promise<readonly EntryCatalogRef[]> {
+    const { getMemoryServiceCatalogRepositoryForTests } = await import("../service-catalog/service-catalog.service.js");
+    const catalogs = getMemoryServiceCatalogRepositoryForTests();
+    const rows: { id: string; name: string; createdAt: Date }[] = [];
+    for (const link of this.removalCatalogLinks) {
+      if (link.tenantId !== tenantId || link.profileId !== profileId) continue;
+      const catalog = await catalogs.findById(tenantId, link.serviceCatalogId);
+      if (catalog && catalog.isActive) rows.push({ id: catalog.id, name: catalog.name, createdAt: catalog.createdAt });
+    }
+    return rows;
+  }
+
+  // B-LEG-M12-12C — test-only (ver o comentário dos campos).
+  setEntryPricingProfileForTests(
+    tenantId: string,
+    profileId: string,
+    profile: { readonly scope?: EntryPricingContext["profileScope"]; readonly dailyServiceCatalogId?: string },
+  ): void {
+    this.entryPricingProfiles.set(`${tenantId}:${profileId}`, profile);
+  }
+
+  linkRemovalCatalogForTests(tenantId: string, profileId: string, serviceCatalogId: string): void {
+    this.removalCatalogLinks.push({ tenantId, profileId, serviceCatalogId });
   }
 
   // PR-06 (F-1) — abertura ATÔMICA do sweep: create (IN_REMOVAL) + evento de abertura, numa operação
@@ -293,6 +402,8 @@ export class InMemoryImpoundRepository implements ImpoundRepository {
       .filter((process) => input.statuses === undefined || (input.statuses as readonly string[]).includes(process.status))
       .filter((process) => input.yardId === undefined || process.yardId === input.yardId)
       .filter((process) => input.profileId === undefined || process.profileId === input.profileId)
+      .filter((process) => input.branchId === undefined || process.branchId === input.branchId)
+      .filter((process) => input.uopId === undefined || process.uopId === input.uopId)
       .filter((process) => input.vehicleTypeId === undefined || process.vehicleTypeId === input.vehicleTypeId)
       .filter((process) => input.financialInstitutionId === undefined || process.financialInstitutionId === input.financialInstitutionId)
       .filter((process) => input.financed === undefined || (process.financialInstitutionId !== undefined) === input.financed)
@@ -438,7 +549,7 @@ export class InMemoryImpoundRepository implements ImpoundRepository {
     const patched: ImpoundProcess = {
       ...process,
       status: input.to,
-      enteredAt: input.setEnteredAt ? process.enteredAt ?? input.event.occurredAt : process.enteredAt,
+      enteredAt: input.setEnteredAt ? process.enteredAt ?? process.declaredEnteredAt ?? input.event.occurredAt : process.enteredAt,
       frozenAt: input.setFrozenAt ? process.frozenAt ?? input.event.occurredAt : process.frozenAt,
     };
     this.processes.set(patched.id, patched);
@@ -987,6 +1098,8 @@ export class InMemoryImpoundRepository implements ImpoundRepository {
     this.dailySuspensions.length = 0;
     this.releaseDates.clear();
     this.lateEntryGrants.length = 0;
+    this.entryPricingProfiles.clear();
+    this.removalCatalogLinks.length = 0;
   }
 
   getAuditAnchorsForTests(): readonly CustodyAuditAnchor[] {
@@ -1156,4 +1269,20 @@ function sortProcesses(items: readonly ImpoundProcess[], input: ListImpoundProce
     const compared = typeof a === "number" && typeof b === "number" ? a - b : String(a).localeCompare(String(b), "pt-BR", { sensitivity: "base", numeric: true });
     return direction * compared || byId(left, right);
   });
+}
+
+// B-LEG-M12-12C — a tarifa do item, relida no momento da gravação, ainda é a que o serviço resolveu (mesmo catálogo,
+// mesmo preço, mesma moeda). Mudou entre a resolução e a gravação ⇒ 422: não se grava preço que o operador não viu.
+async function assertEntryChargeTariffUnchanged(tenantId: string, draft: EntryChargeDraft): Promise<void> {
+  const { getMemoryTariffRepositoryForTests } = await import("../tariffs/tariff.service.js");
+  const { toMoneyString } = await import("../charging/charge.validators.js");
+  const tariff = await getMemoryTariffRepositoryForTests().findById(tenantId, draft.tariffId);
+  if (
+    !tariff ||
+    tariff.serviceCatalogId !== draft.serviceCatalogId ||
+    toMoneyString(tariff.unitPrice) !== draft.unitAmount ||
+    (tariff.currency || "BRL") !== draft.currency
+  ) {
+    throw new ImpoundError(422, "CHARGE_INVALID", "entry_charge_preview_stale", "A tarifa mudou entre a prévia e o salvamento; confira os itens de novo.");
+  }
 }

@@ -14,7 +14,8 @@ export type ChargeKind = "REMOVAL" | "DAILY" | "ADDITIONAL" | "ADJUSTMENT";
 export type ManualChargeKind = "ADDITIONAL" | "ADJUSTMENT";
 
 // Modelo/teto de diária (perfil normativo, PR-02) — o statement já traz o resolvido; a UI só rotula em PT-BR.
-export type DailyModel = "ROLLING_24H" | "CALENDAR";
+// B-LEG-M03-03a (R-6) — DATE_BASED: diária por data (regras de meia-noite/pernoite resolvidas no backend).
+export type DailyModel = "ROLLING_24H" | "CALENDAR" | "DATE_BASED";
 export type DailyCap = "SIX_MONTHS" | "THIRTY_DAYS_LEGACY" | "UNLIMITED";
 
 // Linha discriminada do statement (subconjunto de charge.dto.ts toProcessChargeDto). Money = string canônica.

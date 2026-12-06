@@ -1,4 +1,5 @@
 import type { VerifyChainResult } from "./impound.hashchain.js";
+import type { EntryBranchOptions, EntryChargePreview } from "./impound.service.js";
 import type {
   CustodyEvent,
   CustodyEventType,
@@ -64,6 +65,13 @@ export function toImpoundProcessDto(process: ImpoundProcess) {
     vehicleCategory: process.vehicleCategory ?? null,
     vehicleTypeId: process.vehicleTypeId ?? null,
     removalDocumentNumber: process.removalDocumentNumber ?? null,
+    sealNumber: process.sealNumber ?? null,
+    engineNumber: process.engineNumber ?? null,
+    removalCalledTime: process.removalCalledTime ?? null,
+    removalArrivalTime: process.removalArrivalTime ?? null,
+    removalDistanceKm: process.removalDistanceKm ?? null,
+    removalOriginCity: process.removalOriginCity ?? null,
+    removalDestinationCity: process.removalDestinationCity ?? null,
     driverName: process.driverName ?? null,
     owner: {
       name: process.ownerName ?? null,
@@ -83,10 +91,14 @@ export function toImpoundProcessDto(process: ImpoundProcess) {
     yardId: process.yardId ?? null,
     profileId: process.profileId,
     branchId: process.branchId ?? null,
+    branchName: process.branchName ?? null,
     uopId: process.uopId ?? null,
+    uopName: process.uopName ?? null,
     status: process.status,
     statusLabel: STATUS_LABELS[process.status],
     enteredAt: process.enteredAt ? process.enteredAt.toISOString() : null,
+    // B-LEG-M12-12C — data de entrada informada na criação; confirma na recepção (vira enteredAt).
+    declaredEnteredAt: process.declaredEnteredAt ? process.declaredEnteredAt.toISOString() : null,
     frozenAt: process.frozenAt ? process.frozenAt.toISOString() : null,
     originAuthority: process.originAuthority,
     originAgentName: process.originAgentName ?? null,
@@ -119,12 +131,18 @@ export function toImpoundProcessListDto(result: ListImpoundProcessResult) {
       vehicleColor: process.vehicleColor ?? null,
       vehicleTypeId: process.vehicleTypeId ?? null,
       removalDocumentNumber: process.removalDocumentNumber ?? null,
+      sealNumber: process.sealNumber ?? null,
       vehicleUnidentified: process.vehicleUnidentified,
       yardId: process.yardId ?? null,
       profileId: process.profileId,
+      branchId: process.branchId ?? null,
+      branchName: process.branchName ?? null,
+      uopId: process.uopId ?? null,
+      uopName: process.uopName ?? null,
       status: process.status,
       statusLabel: STATUS_LABELS[process.status],
       enteredAt: process.enteredAt ? process.enteredAt.toISOString() : null,
+      declaredEnteredAt: process.declaredEnteredAt ? process.declaredEnteredAt.toISOString() : null,
       releasedAt: process.releasedAt ? process.releasedAt.toISOString() : null,
       entryCount: process.entryCount ?? null,
       frozenAt: process.frozenAt ? process.frozenAt.toISOString() : null,
@@ -172,5 +190,55 @@ export function toVerifyDto(result: VerifyChainResult) {
     headHash: result.headHash,
     brokenAt: result.brokenAt ?? null,
     checkedAt: result.checkedAt,
+  };
+}
+
+// B-LEG-M12-12b — opções do modal de entrada manual: só id, nome e tipo de cada filial (nada de endereço, CNPJ
+// ou contato), e os padrões que o servidor herdaria.
+export function toEntryBranchOptionsDto(options: EntryBranchOptions) {
+  return {
+    yardId: options.yardId ?? null,
+    sectors: options.sectors.map((sector) => ({ id: sector.id, name: sector.name, kind: sector.kind })),
+    uops: options.uops.map((uop) => ({ id: uop.id, name: uop.name })),
+    defaultBranchId: options.defaultBranchId ?? null,
+    defaultUopId: options.defaultUopId ?? null,
+  };
+}
+
+// B-LEG-M12-12C — prévia dos itens de cobrança da entrada. Allowlist §2.8: nada de tenant_id, endereço ou CNPJ;
+// dinheiro em string canônica; tariffId/serviceCatalogId são referências que a tela devolve, nunca renderiza.
+export function toEntryChargePreviewDto(preview: EntryChargePreview) {
+  return {
+    entryDate: preview.entryDate.toISOString(),
+    currency: preview.currency,
+    items: preview.items.map((item) => ({
+      source: item.source,
+      serviceCatalogId: item.serviceCatalogId,
+      serviceCatalogName: item.serviceCatalogName,
+      kind: item.kind,
+      kindLabel: item.kindLabel,
+      billingMode: item.billingMode,
+      billingModeLabel: item.billingModeLabel,
+      quantity: item.quantity,
+      unitAmount: item.unitAmount,
+      totalAmount: item.totalAmount,
+      currency: item.currency,
+      tariffId: item.tariffId,
+      editable: item.editable,
+    })),
+    daily: preview.daily
+      ? {
+          serviceCatalogId: preview.daily.serviceCatalogId,
+          serviceCatalogName: preview.daily.serviceCatalogName,
+          billingMode: preview.daily.billingMode,
+          billingModeLabel: preview.daily.billingModeLabel,
+          quantity: preview.daily.quantity,
+          unitAmount: preview.daily.unitAmount,
+          currency: preview.daily.currency,
+          tariffId: preview.daily.tariffId,
+          previewOnly: preview.daily.previewOnly,
+        }
+      : null,
+    warnings: preview.warnings.map((warning) => ({ code: warning.code, message: warning.message })),
   };
 }

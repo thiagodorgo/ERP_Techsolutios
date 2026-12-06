@@ -21,6 +21,7 @@ model Tenant {
   user_invitations              UserInvitation[]
   password_recovery_challenges PasswordRecoveryChallenge[]
   mfa_enrollments               MfaEnrollment[]
+  mfa_login_challenges          MfaLoginChallenge[]
   mfa_recovery_codes            MfaRecoveryCode[]
   branches                      Branch[]
   user_access_scopes            UserAccessScope[]
@@ -308,6 +309,7 @@ model User {
   user_invitations                 UserInvitation[]
   password_recovery_challenges     PasswordRecoveryChallenge[]
   mfa_enrollments                  MfaEnrollment[]
+  mfa_login_challenges             MfaLoginChallenge[]
   mfa_recovery_codes               MfaRecoveryCode[]
   branch                           Branch?                    @relation(fields: [branch_id], references: [id], onDelete: SetNull)
   local_auth_credentials           LocalAuthCredential[]
@@ -434,6 +436,8 @@ model MfaEnrollment {
   verified_at      DateTime?         @db.Timestamptz(6)
   revoked_at       DateTime?         @db.Timestamptz(6)
   last_totp_step   BigInt?
+  failed_attempts  Int               @default(0)
+  locked_until     DateTime?         @db.Timestamptz(6)
   created_by       String?           @db.Uuid
   updated_by       String?           @db.Uuid
   created_at       DateTime          @default(now()) @db.Timestamptz(6)
@@ -446,6 +450,30 @@ model MfaEnrollment {
   @@unique([tenant_id, user_id])
   @@index([tenant_id, status])
   @@map("mfa_enrollments")
+}
+
+// B-LEG-M11-05F — passe opaco, curto e de uso único entre a senha e o segundo fator.
+// O valor em claro nunca é persistido: somente o SHA-256 fica no banco.
+model MfaLoginChallenge {
+  id          String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenant_id   String    @db.Uuid
+  user_id     String    @db.Uuid
+  token_hash  String    @unique @db.Char(64)
+  purpose     String
+  origin      String
+  expires_at  DateTime  @db.Timestamptz(6)
+  consumed_at DateTime? @db.Timestamptz(6)
+  revoked_at  DateTime? @db.Timestamptz(6)
+  ip_address  String?
+  user_agent  String?
+  created_at  DateTime  @default(now()) @db.Timestamptz(6)
+  updated_at  DateTime  @default(now()) @updatedAt @db.Timestamptz(6)
+  tenant      Tenant    @relation(fields: [tenant_id], references: [id], onDelete: Restrict)
+  user        User      @relation(fields: [tenant_id, user_id], references: [tenant_id, id], onDelete: Cascade)
+
+  @@index([tenant_id, user_id])
+  @@index([tenant_id, expires_at])
+  @@map("mfa_login_challenges")
 }
 
 // B-LEG-M11-05 — códigos de recuperação são armazenados somente como SHA-256 e consumidos
@@ -585,6 +613,8 @@ model AuthSession {
   ip_address         String?
   expires_at         DateTime  @db.Timestamptz(6)
   revoked_at         DateTime? @db.Timestamptz(6)
+  second_factor_at   DateTime? @db.Timestamptz(6)
+  second_factor_method String?
   created_at         DateTime  @default(now()) @db.Timestamptz(6)
   updated_at         DateTime  @default(now()) @updatedAt @db.Timestamptz(6)
   tenant             Tenant    @relation(fields: [tenant_id], references: [id], onDelete: Restrict)
@@ -3974,6 +4004,11 @@ model JurisdictionProfile {
   auction_edict_business_days Int              @default(15)
   daily_model                 String           @default("ROLLING_24H")
   daily_cap                   String           @default("SIX_MONTHS")
+  // B-LEG-M03-03a (R-6) — diária por data (DATE_BASED): regra da meia-noite (nDue = D+1 por data cruzada)
+  // e regra do pernoite (nDue = D; mesmo dia = 0). Só valem com daily_model DATE_BASED; as duas juntas são
+  // recusadas no validador do perfil (422 daily_date_rules_combination_not_supported — §11 do plano).
+  daily_date_midnight_rule    Boolean          @default(false)
+  daily_date_overnight_rule   Boolean          @default(false)
   release_requirements        Json             @default("[]")
   // Ω5P PR-06 (D-Ω5P-REC-09) — conjuntos fotográficos OBRIGATÓRIOS da vistoria de recepção (I3), PARAMETRIZADOS
   // por perfil (não hardcode). Json array de SET codes (subconjunto de FRONT|REAR|LEFT|RIGHT|ROOF|DASH_PANEL|
@@ -4396,6 +4431,14 @@ model ImpoundProcess {
   vehicle_category       String?
   vehicle_type_id         String?   @db.Uuid
   removal_document_number String?
+  // B-LEG-M12-12b — dados da remoção manual aprovados na Tela 4.
+  seal_number              String?
+  engine_number            String?
+  removal_called_time      String?
+  removal_arrival_time     String?
+  removal_distance_km      Decimal?  @db.Decimal(12, 3)
+  removal_origin_city      String?
+  removal_destination_city String?
   driver_name             String?
   owner_name              String?
   owner_postal_code       String?
@@ -4423,8 +4466,19 @@ model ImpoundProcess {
   regime_daily_cap                   String
   regime_release_requirements        Json
   regime_daily_service_catalog_id    String?                       @db.Uuid
+  // B-LEG-M03-03a (R-6) — retrato das regras de data e dos termos da diária (franquia F e teto C do item,
+  // lidos do serviço-catálogo apontado pelo perfil). Congelados na abertura pelo gatilho
+  // impound_process_regime_stamp e travados por impound_process_regime_immutable. Processo aberto antes da
+  // migração ⇒ false/NULL, e conta exatamente como hoje (nada retroage).
+  regime_daily_date_midnight_rule    Boolean                       @default(false)
+  regime_daily_date_overnight_rule   Boolean                       @default(false)
+  regime_daily_free_allowance        Decimal?                      @db.Decimal(20, 6)
+  regime_daily_quantity_cap          Decimal?                      @db.Decimal(20, 6)
   status                             String                        @default("IN_REMOVAL")
   entered_at                         DateTime?                     @db.Timestamptz(6)
+  // B-LEG-M12-12C — data de entrada INFORMADA na criação (t4-07). Não alimenta o motor de diárias nem o de
+  // notificações (esses leem entered_at); vira entered_at na recepção. NULL = ninguém declarou (comportamento anterior).
+  declared_entered_at                DateTime?                     @db.Timestamptz(6)
   frozen_at                          DateTime?                     @db.Timestamptz(6)
   origin_authority                   String
   origin_agent_name                  String?
