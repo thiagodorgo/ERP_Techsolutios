@@ -259,6 +259,10 @@
   "classe": "LEITURA",
   "n": 1
  },
+ "ROTA GET /api/v1/branches/logo-by-yard/:yardId": {
+  "classe": "LEITURA",
+  "n": 1
+ },
  "ROTA GET /api/v1/cheques": {
   "classe": "LEITURA",
   "n": 1
@@ -660,6 +664,10 @@
   "n": 1
  },
  "ROTA GET /api/v1/impound-processes/:processId/release": {
+  "classe": "LEITURA",
+  "n": 1
+ },
+ "ROTA GET /api/v1/impound-processes/:processId/release/term": {
   "classe": "LEITURA",
   "n": 1
  },
