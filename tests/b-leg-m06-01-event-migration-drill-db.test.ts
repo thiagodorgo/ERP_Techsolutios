@@ -61,13 +61,18 @@ test("T-07 migration drill: every failed DDL prefix rolls back and deploy conver
     });
     deploy();
     db = new PrismaClient({ adapter: new PrismaPg({ connectionString: target.toString() }) });
+    // Assinatura do que a migração cria: as 3 tabelas, mais a coluna do edital, a função append-only e as 3 policies.
+    // Prefixo que falha não pode deixar NENHUM desses objetos para trás.
     const count = async () => {
       const rows = await db!.$queryRawUnsafe<Array<{ count: number }>>(
-        "SELECT count(*)::int AS count FROM pg_class WHERE relname IN ('auction_events','auction_event_changes','auction_lots') AND relkind = 'r'",
+        `SELECT (SELECT count(*) FROM pg_class WHERE relname IN ('auction_events','auction_event_changes','auction_lots') AND relkind = 'r')
+          + (SELECT count(*) FROM information_schema.columns WHERE table_name = 'auction_edicts' AND column_name = 'event_id')
+          + (SELECT count(*) FROM pg_proc WHERE proname = 'auction_event_changes_block_mutation')
+          + (SELECT count(*) FROM pg_policies WHERE tablename IN ('auction_events','auction_event_changes','auction_lots')) AS count`,
       );
-      return rows[0]?.count;
+      return Number(rows[0]?.count);
     };
-    assert.equal(await count(), 3);
+    assert.equal(await count(), 8);
     // Down is test-only, on a disposable database. The published migration remains up-only.
     await db.$executeRawUnsafe(`
       BEGIN;
@@ -91,9 +96,9 @@ test("T-07 migration drill: every failed DDL prefix rolls back and deploy conver
       assert.equal(await count(), 0, `prefix ${prefix} left a table behind`);
     }
     deploy();
-    assert.equal(await count(), 3);
+    assert.equal(await count(), 8);
     deploy();
-    assert.equal(await count(), 3);
+    assert.equal(await count(), 8);
   } finally {
     await db?.$disconnect();
     await admin.$executeRawUnsafe(`DROP DATABASE IF EXISTS "${databaseName}" WITH (FORCE)`);
