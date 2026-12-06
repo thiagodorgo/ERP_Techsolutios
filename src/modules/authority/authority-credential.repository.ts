@@ -20,6 +20,17 @@ export type CreateAuthorityCredentialInput = {
   readonly username: string; // já normalizado
   readonly passwordHash: string;
   readonly createdBy: string | null;
+  // B-LEG-M09-02 — dados do agente + unidade (opcionais; colunas já existem desde 20261203120000).
+  readonly registrationNumber?: string | null;
+  readonly functionalCard?: string | null;
+  readonly agentName?: string | null;
+  readonly authorityUnitId?: string | null;
+};
+
+// B-LEG-M09-02 — filtros da lista do CONSOLE (status + unidade). Ausente = sem filtro (lista tudo do tenant).
+export type AuthorityCredentialListFilter = {
+  readonly status?: AuthorityCredentialStatus;
+  readonly authorityUnitId?: string;
 };
 
 // Entrada do incremento ATÔMICO de falha de login. O threshold/duração vêm da config do BFF; o relógio é injetado
@@ -56,7 +67,18 @@ export interface AuthorityCredentialLoginPort {
 export interface AuthorityCredentialRepository extends AuthorityCredentialLoginPort {
   create(input: CreateAuthorityCredentialInput): Promise<AuthorityCredential>;
   findById(tenantId: string, id: string): Promise<AuthorityCredential | undefined>;
-  list(tenantId: string): Promise<readonly AuthorityCredential[]>;
+  list(tenantId: string, filter?: AuthorityCredentialListFilter): Promise<readonly AuthorityCredential[]>;
+  // B-LEG-M09-02 — edição dos campos do agente/vínculo de unidade (PATCH parcial; undefined = não muda).
+  updateAgentFields(
+    tenantId: string,
+    id: string,
+    patch: {
+      readonly registrationNumber?: string | null;
+      readonly functionalCard?: string | null;
+      readonly agentName?: string | null;
+      readonly authorityUnitId?: string | null;
+    },
+  ): Promise<AuthorityCredential | undefined>;
   // Setter ABSOLUTO do estado de falha (last-write-wins) — provisionamento/seed administrativo e testes; NÃO é o
   // caminho contendível do login (esse usa registerFailedLogin, incremento atômico).
   applyFailedLogin(tenantId: string, id: string, failedLoginCount: number, lockedUntil: Date | null): Promise<void>;
@@ -77,6 +99,10 @@ type Row = {
   failedLoginCount: number;
   lockedUntil: Date | null;
   lastLoginAt: Date | null;
+  registrationNumber: string | null;
+  functionalCard: string | null;
+  agentName: string | null;
+  authorityUnitId: string | null;
   createdBy: string | null;
   createdAt: Date;
   updatedAt: Date;
@@ -106,6 +132,10 @@ export class InMemoryAuthorityCredentialRepository implements AuthorityCredentia
       failedLoginCount: 0,
       lockedUntil: null,
       lastLoginAt: null,
+      registrationNumber: input.registrationNumber ?? null,
+      functionalCard: input.functionalCard ?? null,
+      agentName: input.agentName ?? null,
+      authorityUnitId: input.authorityUnitId ?? null,
       createdBy: input.createdBy,
       createdAt: now,
       updatedAt: now,
@@ -124,8 +154,35 @@ export class InMemoryAuthorityCredentialRepository implements AuthorityCredentia
     return row ? toEntity(row) : undefined;
   }
 
-  async list(tenantId: string): Promise<readonly AuthorityCredential[]> {
-    return this.rows.filter((r) => r.tenantId === tenantId).map(toEntity);
+  async list(tenantId: string, filter?: AuthorityCredentialListFilter): Promise<readonly AuthorityCredential[]> {
+    return this.rows
+      .filter(
+        (r) =>
+          r.tenantId === tenantId &&
+          (filter?.status === undefined || r.status === filter.status) &&
+          (filter?.authorityUnitId === undefined || r.authorityUnitId === filter.authorityUnitId),
+      )
+      .map(toEntity);
+  }
+
+  async updateAgentFields(
+    tenantId: string,
+    id: string,
+    patch: {
+      readonly registrationNumber?: string | null;
+      readonly functionalCard?: string | null;
+      readonly agentName?: string | null;
+      readonly authorityUnitId?: string | null;
+    },
+  ): Promise<AuthorityCredential | undefined> {
+    const row = this.rows.find((r) => r.tenantId === tenantId && r.id === id);
+    if (!row) return undefined;
+    if (patch.registrationNumber !== undefined) row.registrationNumber = patch.registrationNumber;
+    if (patch.functionalCard !== undefined) row.functionalCard = patch.functionalCard;
+    if (patch.agentName !== undefined) row.agentName = patch.agentName;
+    if (patch.authorityUnitId !== undefined) row.authorityUnitId = patch.authorityUnitId;
+    row.updatedAt = new Date();
+    return toEntity(row);
   }
 
   async applyFailedLogin(tenantId: string, id: string, failedLoginCount: number, lockedUntil: Date | null): Promise<void> {
@@ -203,6 +260,10 @@ type PrismaRow = {
   failed_login_count: number;
   locked_until: Date | null;
   last_login_at: Date | null;
+  registration_number: string | null;
+  functional_card: string | null;
+  agent_name: string | null;
+  authority_unit_id: string | null;
   created_by: string | null;
   created_at: Date;
   updated_at: Date;
@@ -219,6 +280,10 @@ function fromPrisma(row: PrismaRow): AuthorityCredential {
     failedLoginCount: Number(row.failed_login_count),
     lockedUntil: row.locked_until,
     lastLoginAt: row.last_login_at,
+    registrationNumber: row.registration_number,
+    functionalCard: row.functional_card,
+    agentName: row.agent_name,
+    authorityUnitId: row.authority_unit_id,
     createdBy: row.created_by,
     createdAt: row.created_at,
     updatedAt: row.updated_at,
@@ -239,8 +304,11 @@ export class PrismaAuthorityCredentialRepository implements AuthorityCredentialR
     try {
       return await withTenantRls(this.prismaClient, input.tenantId, async (tx) => {
         const rows = await tx.$queryRaw<PrismaRow[]>`
-          INSERT INTO authority_credentials (tenant_id, authority_name, username, password_hash, created_by)
-          VALUES (${input.tenantId}::uuid, ${input.authorityName}, ${input.username}, ${input.passwordHash}, ${input.createdBy}::uuid)
+          INSERT INTO authority_credentials
+            (tenant_id, authority_name, username, password_hash, created_by,
+             registration_number, functional_card, agent_name, authority_unit_id)
+          VALUES (${input.tenantId}::uuid, ${input.authorityName}, ${input.username}, ${input.passwordHash}, ${input.createdBy}::uuid,
+             ${input.registrationNumber ?? null}, ${input.functionalCard ?? null}, ${input.agentName ?? null}, ${input.authorityUnitId ?? null}::uuid)
           RETURNING *
         `;
         return fromPrisma(rows[0]);
@@ -271,12 +339,46 @@ export class PrismaAuthorityCredentialRepository implements AuthorityCredentialR
     });
   }
 
-  async list(tenantId: string): Promise<readonly AuthorityCredential[]> {
+  async list(tenantId: string, filter?: AuthorityCredentialListFilter): Promise<readonly AuthorityCredential[]> {
     return withTenantRls(this.prismaClient, tenantId, async (tx) => {
+      const status = filter?.status ?? null;
+      const authorityUnitId = filter?.authorityUnitId ?? null;
       const rows = await tx.$queryRaw<PrismaRow[]>`
-        SELECT * FROM authority_credentials WHERE tenant_id = ${tenantId}::uuid ORDER BY created_at DESC
+        SELECT * FROM authority_credentials
+        WHERE tenant_id = ${tenantId}::uuid
+          AND (${status}::text IS NULL OR status = ${status}::text)
+          AND (${authorityUnitId}::uuid IS NULL OR authority_unit_id = ${authorityUnitId}::uuid)
+        ORDER BY created_at DESC
       `;
       return rows.map(fromPrisma);
+    });
+  }
+
+  async updateAgentFields(
+    tenantId: string,
+    id: string,
+    patch: {
+      readonly registrationNumber?: string | null;
+      readonly functionalCard?: string | null;
+      readonly agentName?: string | null;
+      readonly authorityUnitId?: string | null;
+    },
+  ): Promise<AuthorityCredential | undefined> {
+    return withTenantRls(this.prismaClient, tenantId, async (tx) => {
+      // COALESCE por coluna: campo ausente no patch preserva o valor atual (semântica PATCH).
+      const rows = await tx.$queryRaw<PrismaRow[]>`
+        UPDATE authority_credentials SET
+          registration_number = COALESCE(${patch.registrationNumber ?? null}::text, registration_number),
+          functional_card = COALESCE(${patch.functionalCard ?? null}::text, functional_card),
+          agent_name = COALESCE(${patch.agentName ?? null}::text, agent_name),
+          authority_unit_id = CASE
+            WHEN ${patch.authorityUnitId === undefined}::boolean THEN authority_unit_id
+            ELSE ${patch.authorityUnitId ?? null}::uuid END,
+          updated_at = now()
+        WHERE tenant_id = ${tenantId}::uuid AND id = ${id}::uuid
+        RETURNING *
+      `;
+      return rows[0] ? fromPrisma(rows[0]) : undefined;
     });
   }
 

@@ -7,6 +7,7 @@ import type { DailyCap, DailyModel, ProfileScope } from "../jurisdiction/jurisdi
 import { assertSettlementBeforeAuctionList } from "./charge.settlement-cutoff.js";
 import { buildAccrualParams, computeDuePeriods, summarizeAccrual, type AccrualSuspension } from "./charge.accrual.js";
 import { centsToMoney, moneyToCents, toMoneyString } from "./charge.validators.js";
+import { applyItemTerms, capBaseFor } from "./charge.item-terms.js";
 import {
   buildChargeEventPayload,
   buildSettlementEventPayload,
@@ -21,6 +22,7 @@ import {
   type AccrualContext,
   type AccrueDailyChargeInput,
   type AccrueDailyChargeResult,
+  type CreateChargeWithItemInput,
   type CreateManualChargeInput,
   type DailyAccrualRun,
   type ListChargesInput,
@@ -112,6 +114,59 @@ export class PrismaChargeRepository implements ChargeRepository {
       actorId: input.actorId,
     });
     return charge;
+  }
+
+
+  // B-LEG-M03-03b — createChargeWithItem: lançamento COM item do catálogo. A ORDEM é a prova de R-2 sob corrida:
+  // (1) trava o processo (FOR UPDATE); (2) SÓ ENTÃO lê o ledger do processo e calcula a base do teto (capBaseFor);
+  // (3) aplica R-1 a R-3 (applyItemTerms) e grava a linha + o CustodyEvent — tudo na MESMA transação (withTenantRls).
+  // Dois lançamentos simultâneos do mesmo item serializam na trava: o segundo lê a base JÁ com a linha do primeiro.
+  async createChargeWithItem(input: CreateChargeWithItemInput): Promise<ProcessCharge> {
+    const locked = await this.lockProcess(input.tenantId, input.processId);
+    if (!locked) {
+      throw new ChargeError(404, "CHARGE_PROCESS_NOT_FOUND", "process_not_found", "Custody process was not found.");
+    }
+    const processLines = await this.listCharges({ tenantId: input.tenantId, processId: input.processId });
+    if (input.kind === "REMOVAL" && processLines.some((line) => line.kind === "REMOVAL")) {
+      throw new ChargeError(409, "CHARGE_CONFLICT", "removal_already_charged", "A removal charge already exists for this process.");
+    }
+    const terms = applyItemTerms({
+      billingMode: input.billingMode,
+      informedQuantity: input.informedQuantity,
+      franchise: input.franchise,
+      itemCap: input.itemCap,
+      unitAmount: input.unitAmount,
+      capBase: capBaseFor(processLines, input.serviceCatalogId),
+    });
+    const chargeRow = await this.client.processCharge.create({
+      data: {
+        tenant_id: input.tenantId,
+        process_id: input.processId,
+        kind: input.kind,
+        ref_date: refDateToDb(input.refDate),
+        description: input.description ?? null,
+        quantity: terms.chargedQuantity,
+        unit_amount: input.unitAmount,
+        total_amount: terms.totalAmount,
+        currency: input.currency,
+        tariff_id: input.tariffId ?? null,
+        service_catalog_id: input.serviceCatalogId,
+        billing_mode: input.billingMode,
+        informed_quantity: input.informedQuantity,
+        franchise_applied: terms.franchiseApplied,
+        cap_applied: terms.capApplied,
+        created_by: input.actorId ?? null,
+        updated_by: input.actorId ?? null,
+      },
+    });
+    const charge = mapCharge(chargeRow);
+    await this.appendChargeEventTx(input.tenantId, input.processId, locked, {
+      type: chargeEventType(charge.kind),
+      payload: buildChargeEventPayload(charge),
+      occurredAt: input.occurredAt,
+      actorId: input.actorId,
+    });
+    return { ...charge, capReached: terms.capReached };
   }
 
   // Ω5P PR-10a (charging:settle) — QUITAÇÃO + reconciliação ATÔMICA sob FOR UPDATE (fecha TOCTOU do invariante
@@ -254,6 +309,8 @@ export class PrismaChargeRepository implements ChargeRepository {
         total_amount: input.unitAmount, // quantity=1 ⇒ total = unit
         currency: input.currency,
         tariff_id: input.tariffId ?? null,
+        service_catalog_id: input.serviceCatalogId ?? null,
+        billing_mode: "DAILY",
         created_by: input.actorId ?? null,
         updated_by: input.actorId ?? null,
       },
@@ -482,6 +539,10 @@ export class RlsPrismaChargeRepository implements ChargeRepository {
     return withTenantRls(this.prismaClient, input.tenantId, (tx) => new PrismaChargeRepository(tx).createManualCharge(input));
   }
 
+  createChargeWithItem(input: CreateChargeWithItemInput): Promise<ProcessCharge> {
+    return withTenantRls(this.prismaClient, input.tenantId, (tx) => new PrismaChargeRepository(tx).createChargeWithItem(input));
+  }
+
   settleProcess(input: SettleProcessInput): Promise<SettleResult> {
     return withTenantRls(this.prismaClient, input.tenantId, (tx) => new PrismaChargeRepository(tx).settleProcess(input));
   }
@@ -530,6 +591,11 @@ type ChargeRecord = {
   readonly total_amount: Prisma.Decimal;
   readonly currency: string;
   readonly tariff_id: string | null;
+  readonly service_catalog_id: string | null;
+  readonly billing_mode: string | null;
+  readonly informed_quantity: Prisma.Decimal | null;
+  readonly franchise_applied: Prisma.Decimal | null;
+  readonly cap_applied: Prisma.Decimal | null;
   readonly adjustment_of_charge_id: string | null;
   readonly settled_at: Date | null;
   readonly settlement_note: string | null;
@@ -553,6 +619,11 @@ function mapCharge(record: ChargeRecord): ProcessCharge {
     totalAmount: toMoneyString(Number(record.total_amount)),
     currency: record.currency,
     tariffId: record.tariff_id ?? undefined,
+    serviceCatalogId: record.service_catalog_id ?? undefined,
+    billingMode: record.billing_mode ?? undefined,
+    informedQuantity: record.informed_quantity !== null ? toMoneyString(Number(record.informed_quantity)) : undefined,
+    franchiseApplied: record.franchise_applied !== null ? toMoneyString(Number(record.franchise_applied)) : undefined,
+    capApplied: record.cap_applied !== null ? toMoneyString(Number(record.cap_applied)) : undefined,
     adjustmentOfChargeId: record.adjustment_of_charge_id ?? undefined,
     settledAt: record.settled_at ?? undefined,
     settlementNote: record.settlement_note ?? undefined,

@@ -1,0 +1,33 @@
+// B-LEG-M03-03b — T-42 do plano v3 (§9) e A-34: o contrato M03 ganha a chave 012 ATIVA (memória de cálculo com pago e
+// saldo do servidor e a simulação por data, R-8 e R-9) e a versão nova. A chave 006 (entrada com itens) é da fatia 03c
+// e NÃO entra aqui; o teste trava isso para a 03c ter de mudar este arquivo junto (§8, PERMITIDO da 03c).
+import assert from "node:assert/strict";
+import test from "node:test";
+
+import {
+  M03_CONTRACT_VERSION,
+  M03_FLOW_CONTRACTS,
+  M03_POWER_PERMISSIONS,
+} from "../src/modules/charging/m03-access.contract.js";
+import { PERMISSION_CATALOG } from "../src/modules/core-saas/permissions/catalog.js";
+
+test("T-42/A-34: versão do contrato é a da fatia 03b", () => {
+  assert.equal(M03_CONTRACT_VERSION, "m03_access@2026-12-05.b-leg-m03-03b");
+});
+
+test("T-42/A-34: fluxo 012 ativo, com os códigos do §4.2 e idempotência resource_state", () => {
+  assert.deepEqual(M03_FLOW_CONTRACTS["012"], {
+    implementation: "active",
+    errorCodes: ["process_not_found", "as_of_in_past"],
+    idempotency: "resource_state",
+  });
+});
+
+test("T-42: a simulação usa um poder que já existe no catálogo (nenhuma permissão nova, §5)", () => {
+  assert.equal(M03_POWER_PERMISSIONS.project, "charging:project");
+  assert.ok(PERMISSION_CATALOG.includes("charging:project"));
+});
+
+test("T-42: a chave 006 (entrada com itens) ainda não existe — é da fatia 03c", () => {
+  assert.equal(Object.hasOwn(M03_FLOW_CONTRACTS, "006"), false);
+});

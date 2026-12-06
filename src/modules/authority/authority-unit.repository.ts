@@ -1,0 +1,289 @@
+import { randomUUID } from "node:crypto";
+
+import type { PrismaClient } from "@prisma/client";
+
+import { withTenantRls } from "../../database/rls.js";
+import {
+  AUTHORITY_UNIT_MAX_DEPTH,
+  type AuthorityUnit,
+  type AuthorityUnitKind,
+} from "./authority-unit.types.js";
+
+// B-LEG-M09-02 — repositório da AuthorityUnit (memory×prisma pelo mesmo env-gate das demais fatias). A tabela
+// já existe com RLS ENABLE+FORCE+POLICY (migração 20261203120000) — toda operação Prisma passa por
+// withTenantRls(tenant do ator). SEM delete físico: a "exclusão" é o update is_active=false (a FK RESTRICT de
+// credenciais/WorkOrders proíbe remover uma unidade em uso; e o histórico não se apaga).
+
+export type CreateAuthorityUnitInput = {
+  readonly tenantId: string;
+  readonly kind: AuthorityUnitKind;
+  readonly name: string;
+  readonly parentUnitId: string | null;
+  readonly defaultYardId: string | null;
+  readonly createdBy: string | null;
+};
+
+export type UpdateAuthorityUnitPatch = {
+  readonly kind?: AuthorityUnitKind;
+  readonly name?: string;
+  readonly parentUnitId?: string | null;
+  readonly defaultYardId?: string | null;
+  readonly isActive?: boolean;
+  readonly updatedBy?: string | null;
+};
+
+export type AuthorityUnitListFilter = {
+  readonly kind?: AuthorityUnitKind;
+  readonly isActive?: boolean;
+  readonly parentUnitId?: string;
+};
+
+export interface AuthorityUnitRepository {
+  create(input: CreateAuthorityUnitInput): Promise<AuthorityUnit>;
+  findById(tenantId: string, id: string): Promise<AuthorityUnit | undefined>;
+  list(tenantId: string, filter?: AuthorityUnitListFilter): Promise<readonly AuthorityUnit[]>;
+  update(tenantId: string, id: string, patch: UpdateAuthorityUnitPatch): Promise<AuthorityUnit | undefined>;
+  // self + descendentes (pai→filhos) com TETO de profundidade e guarda de ciclo (dedup). Raiz inexistente
+  // (ou de outro tenant — RLS/FK a tornam invisível) → VAZIO: falha fechada, nunca "todas as unidades".
+  descendantUnitIds(tenantId: string, rootId: string): Promise<readonly string[]>;
+}
+
+// ── InMemory (dev/test) ────────────────────────────────────────────────────────────────────────────────────────
+type Row = {
+  id: string;
+  tenantId: string;
+  kind: AuthorityUnitKind;
+  name: string;
+  parentUnitId: string | null;
+  defaultYardId: string | null;
+  isActive: boolean;
+  createdBy: string | null;
+  updatedBy: string | null;
+  createdAt: Date;
+  updatedAt: Date;
+};
+
+function toEntity(row: Row): AuthorityUnit {
+  return { ...row };
+}
+
+function matchesFilter(row: Row, filter: AuthorityUnitListFilter | undefined): boolean {
+  if (!filter) return true;
+  if (filter.kind !== undefined && row.kind !== filter.kind) return false;
+  if (filter.isActive !== undefined && row.isActive !== filter.isActive) return false;
+  if (filter.parentUnitId !== undefined && row.parentUnitId !== filter.parentUnitId) return false;
+  return true;
+}
+
+export class InMemoryAuthorityUnitRepository implements AuthorityUnitRepository {
+  private readonly rows: Row[] = [];
+
+  async create(input: CreateAuthorityUnitInput): Promise<AuthorityUnit> {
+    // Espelha a FK composta tenant-first: pai de OUTRO tenant é invisível (≡ inexistente) — fail-closed.
+    if (input.parentUnitId !== null) {
+      const parent = this.rows.find((row) => row.tenantId === input.tenantId && row.id === input.parentUnitId);
+      if (!parent) {
+        throw new Error("Authority unit parent was not found.");
+      }
+    }
+    const now = new Date();
+    const row: Row = {
+      id: randomUUID(),
+      tenantId: input.tenantId,
+      kind: input.kind,
+      name: input.name,
+      parentUnitId: input.parentUnitId,
+      defaultYardId: input.defaultYardId,
+      isActive: true,
+      createdBy: input.createdBy,
+      updatedBy: input.createdBy,
+      createdAt: now,
+      updatedAt: now,
+    };
+    this.rows.push(row);
+    return toEntity(row);
+  }
+
+  async findById(tenantId: string, id: string): Promise<AuthorityUnit | undefined> {
+    const row = this.rows.find((candidate) => candidate.tenantId === tenantId && candidate.id === id);
+    return row ? toEntity(row) : undefined;
+  }
+
+  async list(tenantId: string, filter?: AuthorityUnitListFilter): Promise<readonly AuthorityUnit[]> {
+    return this.rows
+      .filter((row) => row.tenantId === tenantId && matchesFilter(row, filter))
+      .map(toEntity);
+  }
+
+  async update(tenantId: string, id: string, patch: UpdateAuthorityUnitPatch): Promise<AuthorityUnit | undefined> {
+    const row = this.rows.find((candidate) => candidate.tenantId === tenantId && candidate.id === id);
+    if (!row) return undefined;
+    if (patch.kind !== undefined) row.kind = patch.kind;
+    if (patch.name !== undefined) row.name = patch.name;
+    if (patch.parentUnitId !== undefined) row.parentUnitId = patch.parentUnitId;
+    if (patch.defaultYardId !== undefined) row.defaultYardId = patch.defaultYardId;
+    if (patch.isActive !== undefined) row.isActive = patch.isActive;
+    if (patch.updatedBy !== undefined) row.updatedBy = patch.updatedBy;
+    row.updatedAt = new Date();
+    return toEntity(row);
+  }
+
+  async descendantUnitIds(tenantId: string, rootId: string): Promise<readonly string[]> {
+    const root = this.rows.find((row) => row.tenantId === tenantId && row.id === rootId);
+    if (!root) return [];
+    // BFS com visited-set (guarda de ciclo) e teto de profundidade por nível (backstop estrutural).
+    const visited = new Set<string>([rootId]);
+    let frontier: string[] = [rootId];
+    for (let depth = 0; depth < AUTHORITY_UNIT_MAX_DEPTH && frontier.length > 0; depth += 1) {
+      const next: string[] = [];
+      for (const row of this.rows) {
+        if (row.tenantId !== tenantId) continue;
+        if (row.parentUnitId === null || !frontier.includes(row.parentUnitId)) continue;
+        if (visited.has(row.id)) continue; // ciclo: o nó já visto não reentra (não há recursão infinita)
+        visited.add(row.id);
+        next.push(row.id);
+      }
+      frontier = next;
+    }
+    return [...visited];
+  }
+
+  reset(): void {
+    this.rows.length = 0;
+  }
+}
+
+// Singleton in-memory COMPARTILHADO (mesmo padrão de authority-credential.repository.ts): o console e o
+// resolvedor de escopo do portal veem as mesmas unidades em dev/memory (paridade com o Prisma, 1 tabela só).
+const memoryRepository = new InMemoryAuthorityUnitRepository();
+
+export function getMemoryAuthorityUnitRepository(): InMemoryAuthorityUnitRepository {
+  return memoryRepository;
+}
+
+// ── Prisma (produção) ───────────────────────────────────────────────────────────────────────────────────────────
+type PrismaRow = {
+  id: string;
+  tenant_id: string;
+  kind: string;
+  name: string;
+  parent_unit_id: string | null;
+  default_yard_id: string | null;
+  is_active: boolean;
+  created_by: string | null;
+  updated_by: string | null;
+  created_at: Date;
+  updated_at: Date;
+};
+
+function fromPrisma(row: PrismaRow): AuthorityUnit {
+  return {
+    id: row.id,
+    tenantId: row.tenant_id,
+    kind: row.kind as AuthorityUnitKind,
+    name: row.name,
+    parentUnitId: row.parent_unit_id,
+    defaultYardId: row.default_yard_id,
+    isActive: row.is_active,
+    createdBy: row.created_by,
+    updatedBy: row.updated_by,
+    createdAt: row.created_at,
+    updatedAt: row.updated_at,
+  };
+}
+
+export class PrismaAuthorityUnitRepository implements AuthorityUnitRepository {
+  constructor(private readonly prismaClient: PrismaClient) {}
+
+  async create(input: CreateAuthorityUnitInput): Promise<AuthorityUnit> {
+    return withTenantRls(this.prismaClient, input.tenantId, async (tx) => {
+      const rows = await tx.$queryRaw<PrismaRow[]>`
+        INSERT INTO authority_units (tenant_id, kind, name, parent_unit_id, default_yard_id, is_active, created_by, updated_by)
+        VALUES (
+          ${input.tenantId}::uuid, ${input.kind}::text, ${input.name}::text,
+          ${input.parentUnitId}::uuid, ${input.defaultYardId}::uuid, true,
+          ${input.createdBy}::uuid, ${input.createdBy}::uuid
+        )
+        RETURNING *
+      `;
+      return fromPrisma(rows[0]!);
+    });
+  }
+
+
+  async findById(tenantId: string, id: string): Promise<AuthorityUnit | undefined> {
+    return withTenantRls(this.prismaClient, tenantId, async (tx) => {
+      const rows = await tx.$queryRaw<PrismaRow[]>`
+        SELECT * FROM authority_units WHERE id = ${id}::uuid
+      `;
+      return rows[0] ? fromPrisma(rows[0]) : undefined;
+    });
+  }
+
+  async list(tenantId: string, filter?: AuthorityUnitListFilter): Promise<readonly AuthorityUnit[]> {
+    return withTenantRls(this.prismaClient, tenantId, async (tx) => {
+      const kind = filter?.kind ?? null;
+      const isActive = filter?.isActive ?? null;
+      const parentUnitId = filter?.parentUnitId ?? null;
+      const rows = await tx.$queryRaw<PrismaRow[]>`
+        SELECT * FROM authority_units
+        WHERE (${kind}::text IS NULL OR kind = ${kind}::text)
+          AND (${isActive}::boolean IS NULL OR is_active = ${isActive}::boolean)
+          AND (${parentUnitId}::uuid IS NULL OR parent_unit_id = ${parentUnitId}::uuid)
+        ORDER BY created_at ASC, id ASC
+      `;
+      return rows.map(fromPrisma);
+    });
+  }
+
+  async update(tenantId: string, id: string, patch: UpdateAuthorityUnitPatch): Promise<AuthorityUnit | undefined> {
+    return withTenantRls(this.prismaClient, tenantId, async (tx) => {
+      // COALESCE por coluna: campo ausente no patch preserva o valor atual (semântica PATCH).
+      const rows = await tx.$queryRaw<PrismaRow[]>`
+        UPDATE authority_units SET
+          kind = COALESCE(${patch.kind ?? null}::text, kind),
+          name = COALESCE(${patch.name ?? null}::text, name),
+          parent_unit_id = CASE
+            WHEN ${patch.parentUnitId === undefined}::boolean THEN parent_unit_id
+            ELSE ${patch.parentUnitId ?? null}::uuid END,
+          default_yard_id = CASE
+            WHEN ${patch.defaultYardId === undefined}::boolean THEN default_yard_id
+            ELSE ${patch.defaultYardId ?? null}::uuid END,
+          is_active = COALESCE(${patch.isActive ?? null}::boolean, is_active),
+          updated_by = COALESCE(${patch.updatedBy ?? null}::uuid, updated_by),
+          updated_at = now()
+        WHERE id = ${id}::uuid
+        RETURNING *
+      `;
+      return rows[0] ? fromPrisma(rows[0]) : undefined;
+    });
+  }
+
+  async descendantUnitIds(tenantId: string, rootId: string): Promise<readonly string[]> {
+    return withTenantRls(this.prismaClient, tenantId, async (tx) => {
+      // CTE recursiva com TETO de profundidade (depth <= AUTHORITY_UNIT_MAX_DEPTH) e UNION (dedup de caminho),
+      // que também é a guarda de ciclo do SQL: um nó já visitado não reentra na recursão. Raiz inexistente ou de
+      // outro tenant (RLS/FK a tornam invisível) → resultado VAZIO: falha fechada, nunca "todas as unidades".
+      const maxDepth = AUTHORITY_UNIT_MAX_DEPTH;
+      const rows = await tx.$queryRaw<{ id: string }[]>`
+        WITH RECURSIVE scope AS (
+          SELECT id, 0 AS depth
+          FROM authority_units
+          WHERE id = ${rootId}::uuid
+          UNION
+          SELECT child.id, scope.depth + 1
+          FROM authority_units child
+          JOIN scope ON child.parent_unit_id = scope.id
+          WHERE scope.depth < ${maxDepth}::int
+        )
+        SELECT DISTINCT id FROM scope
+      `;
+      return rows.map((row) => row.id);
+    });
+  }
+}
+
+export async function createPrismaAuthorityUnitRepository(): Promise<PrismaAuthorityUnitRepository> {
+  const { prisma } = await import("../../database/prisma.js");
+  return new PrismaAuthorityUnitRepository(prisma);
+}
