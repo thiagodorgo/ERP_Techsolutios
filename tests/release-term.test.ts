@@ -194,6 +194,26 @@ test("T-F2a-08: parte estrangeira altera só o tipo do documento", async () => {
   assert.equal(got.body.data.recipient.document, "PASS-123");
 });
 
+test("T-F2a-09: FOR_REPAIR usa o total quitado da liberação", async () => {
+  const { getMemoryReleaseRepositoryForTests } = await import("../src/modules/release/release.service.js");
+  const view = await getMemoryReleaseRepositoryForTests().getActiveReleaseView(ORG_A, f.x2.processId);
+  assert.ok(view);
+  const release = view.release as { kind: string; settledTotal?: string };
+  const previousKind = release.kind;
+  const previousTotal = release.settledTotal;
+  try {
+    release.kind = "FOR_REPAIR";
+    release.settledTotal = "151.25";
+    const got = await getTerm(f.x2);
+    assert.equal(got.status, 200);
+    assert.equal(got.body.data.kind, "FOR_REPAIR");
+    assert.equal(got.body.data.amount.receivedTotal, "151.25");
+  } finally {
+    release.kind = previousKind;
+    release.settledTotal = previousTotal;
+  }
+});
+
 test("T-F2a-10: hora de entrada respeita o fuso do pátio perto da meia-noite", async () => {
   const got = await getTerm(f.x1);
   assert.equal(got.status, 200);
