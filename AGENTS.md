@@ -1153,6 +1153,13 @@ Norma permanente (não só de uma rodada). Substitui, onde aplicável, a aprova�
 
    Os modelos de cada nível são os da tabela do item 13(a): topo = Fable (Claude), GPT-6 Astra (Codex), Qwen 4 Max ou DeepSeek V4 Pro 0813 (Alibaba); normal = Opus 5.5, GPT-6 Sol, Qwen 3.8 Max ou DeepSeek V4 Pro.
 
+   **O plano do topo instrui o dev até o fim (complemento do dono, 2026-12-05 ~23:45 SP).** Nas palavras do dono (literais, ditadas por voz): *"O modelo de topo que vai fazer o plano, ele tem que passar a lista de testes necessários e o checklist para aprovação do que o deve fazer. Tá entendendo? Ele deve instruir bem o dev para fazer o código de acordo com o que ele está pedindo, fazer os testes, certificar que está fazendo isso, aquilo, deixar o código bem redondinho para a tarefa do dev ser considerada concluída. Tá me entendendo?"* Todo plano escrito pelo topo traz, além do desenho:
+   - **(a) A lista de testes necessários**, cada um com o nome do arquivo, o caso, o que afirma e o comando que o roda, inclusive o que tem de ficar vermelho sem o código novo (o vermelho-controle) e as mutações, escritas de forma literal.
+   - **(b) O checklist de aprovação da tarefa do dev**: os itens que o dev confere e marca, um a um e com o comando e a saída, antes de dizer que terminou. Exemplos: cada critério de aceite, os testes da lista verdes, a suíte e o CI inteiros verdes, o escopo PERMITIDO e PROIBIDO respeitado, a cópia da tela e a limpeza. **A tarefa do dev só conta como concluída com o checklist inteiro marcado.** Item não marcado = entrega PARCIAL, com o motivo.
+   - **(c) Instruções para o dev**, claras o bastante para o código sair "redondinho" de primeira: onde mexer, o que não mexer, a ordem dos passos e o que certificar em cada um.
+
+   **Leitura do orquestrador, declarada (§A6):** a crítica do plano (topo, outra casa) confere também a lista de testes e o checklist, e a conferência e a verificação (normal) usam o mesmo checklist como roteiro. Plano sem a lista ou sem o checklist volta na crítica.
+
    **Leituras do orquestrador, declaradas (§A6), que o dono desfaz numa linha:**
    - **"Crítica do plano" inclui a revisão de emenda de plano** feita antes do código: é crítica de plano com outro nome. Fica no topo.
    - **A crítica é de outra casa que a do plano** (item 11, "um faz, o outro verifica"): plano no Fable → crítica no Astra ou no topo da Alibaba, e o inverso. Sem limite de topo em outra casa, vale a `D-DONO-0512-MESMA-CASA-SEM-LIMITE` (mesma casa, identidade, mandato, diário e worktree próprios, declarado).
