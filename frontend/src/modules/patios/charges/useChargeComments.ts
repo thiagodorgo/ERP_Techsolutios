@@ -46,12 +46,12 @@ export function useChargeComments(processId: string | undefined) {
 
   useEffect(() => { void reload(); }, [reload]);
 
-  const create = useCallback(async (body: string, alert: boolean): Promise<boolean> => {
+  const create = useCallback(async (body: string, alert: boolean, chargeId?: string): Promise<boolean> => {
     if (!processId || !canCreate) return false;
     setSaving(true);
     setError(null);
     try {
-      await createChargeComment(context, processId, body, alert);
+      await createChargeComment(context, processId, body, alert, chargeId);
       await reload();
       return true;
     } catch {

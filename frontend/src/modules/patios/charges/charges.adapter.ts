@@ -77,6 +77,29 @@ export function formatDateTime(value: string | null | undefined): string {
   return new Intl.DateTimeFormat("pt-BR", { day: "2-digit", month: "2-digit", year: "numeric", hour: "2-digit", minute: "2-digit" }).format(date);
 }
 
+// B-LEG-M03-03e-a — data do lançamento (só a data, no fuso do navegador); a da diária segue `formatRefDate`.
+export function formatDate(value: string | null | undefined): string {
+  if (!value) return "—";
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return "—";
+  return new Intl.DateTimeFormat("pt-BR", { day: "2-digit", month: "2-digit", year: "numeric" }).format(date);
+}
+
+// B-LEG-M03-03e-a — rótulo PT-BR da modalidade de cobrança que o servidor gravou na linha (o "Tipo de Cobrança" do
+// sistema anterior). Modalidade desconhecida ou ausente cai no rótulo do tipo do encargo; nunca o código cru.
+const BILLING_MODE_LABELS: Record<string, string> = {
+  UNIT: "Unitária",
+  DISTANCE: "Por km rodado",
+  HOURLY: "Por hora",
+  AMOUNT: "Por valor",
+  DAILY: "Diária",
+};
+
+export function getBillingModeLabel(line: Pick<ChargeLine, "kind" | "kindLabel" | "billingMode">): string {
+  if (line.kind === "DAILY") return "Diária";
+  return (line.billingMode ? BILLING_MODE_LABELS[line.billingMode] : undefined) ?? (line.kindLabel || getKindLabel(line.kind));
+}
+
 // F4 (herdado do PR-07) — o TÍTULO PRIMÁRIO de uma linha. Em DAILY o identificador é o `periodSeq`
 // ("Diária #N"), NUNCA a `refDate` (não-injetiva no DST em ROLLING_24H). Nas demais, description → kindLabel.
 export function getLinePrimaryLabel(line: ChargeLine): string {
@@ -164,6 +187,7 @@ function adaptLine(input: unknown, fallbackCurrency: string): ChargeLine | null 
     tariffId: readString(item, ["tariffId", "tariff_id"]) ?? null,
     adjustmentOfChargeId: readString(item, ["adjustmentOfChargeId", "adjustment_of_charge_id"]) ?? null,
     settledAt: readString(item, ["settledAt", "settled_at"]) ?? null,
+    createdAt: readString(item, ["createdAt", "created_at"]) ?? null,
   };
 }
 

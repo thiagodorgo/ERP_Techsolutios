@@ -40,9 +40,10 @@ export async function getChargeComments(context: ChargesApiContext, processId: s
   });
 }
 
-export async function createChargeComment(context: ChargesApiContext, processId: string, body: string, alert: boolean): Promise<void> {
+// B-LEG-M03-03e-a — `chargeId` liga a observação a um encargo do processo (o servidor confere que ele é do processo).
+export async function createChargeComment(context: ChargesApiContext, processId: string, body: string, alert: boolean, chargeId?: string): Promise<void> {
   await apiRequest<unknown>(`/impound-processes/${encodeURIComponent(processId)}/charge-comments`, {
-    ...context, method: "POST", body: { body, alert },
+    ...context, method: "POST", body: chargeId ? { body, alert, chargeId } : { body, alert },
   });
 }
 

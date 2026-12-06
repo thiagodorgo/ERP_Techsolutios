@@ -214,6 +214,10 @@ export function ProcessoDossiePage() {
             onAsOfDateChange={setChargeAsOfDate}
             stale={statementStale}
             lastUpdatedAt={statementLastUpdatedAt}
+            comments={chargeComments.comments}
+            canComment={chargeComments.canCreate}
+            commentSaving={chargeComments.saving}
+            onComment={(body, alert, chargeId) => chargeComments.create(body, alert, chargeId)}
           />
 
           <ChargeCommentsPanel

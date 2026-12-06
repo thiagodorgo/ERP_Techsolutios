@@ -41,6 +41,7 @@ export type ChargeLine = {
   readonly tariffId: string | null; // ref. interna — NÃO renderizar cru
   readonly adjustmentOfChargeId: string | null; // ref. interna — NÃO renderizar cru
   readonly settledAt: string | null; // carimbo da liberação (PR-10) — null nesta fatia
+  readonly createdAt?: string | null; // B-LEG-M03-03e-a — data do lançamento (coluna DATA das linhas que não são diária)
 };
 
 export type ChargeSubtotal = {
