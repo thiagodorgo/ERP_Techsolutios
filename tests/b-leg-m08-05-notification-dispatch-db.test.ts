@@ -24,11 +24,13 @@ import express from "express";
 
 import { createPrismaClient } from "../src/database/pg-connection.js";
 import { withTenantRls } from "../src/database/rls.js";
-import { RlsPrismaNotificationDispatchRepository } from "../src/modules/impound/impound.notification-dispatch-prisma.repository.js";
+import { PrismaNotificationDispatchRepository, RlsPrismaNotificationDispatchRepository } from "../src/modules/impound/impound.notification-dispatch-prisma.repository.js";
 import { matchesDeliveryFilter, summarizeDelivery } from "../src/modules/impound/impound.notification-dispatch.js";
 import { NotificationDispatchService } from "../src/modules/impound/impound.notification-dispatch.service.js";
 import { RlsPrismaNotificationRepository } from "../src/modules/impound/impound.notifications-prisma.repository.js";
 import { NotificationService, createLetterIssuerPort } from "../src/modules/impound/impound.notifications.service.js";
+import { RlsPrismaPresentationRepository } from "../src/modules/impound/impound.presentation-prisma.repository.js";
+import { PresentationService } from "../src/modules/impound/impound.presentation.service.js";
 import { RlsPrismaImpoundRepository } from "../src/modules/impound/impound-prisma.repository.js";
 import { ImpoundService } from "../src/modules/impound/impound.service.js";
 import { RlsPrismaBranchRepository } from "../src/modules/branches/branch-prisma.repository.js";
@@ -54,6 +56,8 @@ if (!connectionString) {
   let base = "";
   // URL do papel sem bypass (capturada na criação): o T-D16 abre com ela clientes com `application_name` próprio.
   let roleUrl = "";
+  // URL de administração da base própria do arquivo (o T-D7 roda o censo contra ela).
+  let targetUrl = "";
   let server: ReturnType<ReturnType<typeof express>["listen"]> | undefined;
 
   type Org = {
@@ -280,7 +284,8 @@ if (!connectionString) {
       env: { ...process.env, DATABASE_URL: target.toString() },
       stdio: "pipe",
     });
-    db = createPrismaClient(target.toString());
+    targetUrl = target.toString();
+    db = createPrismaClient(targetUrl);
     role = await createEphemeralRole(db, target.toString(), (url) => {
       roleUrl = url;
       return createPrismaClient(url);
@@ -1338,6 +1343,348 @@ if (!connectionString) {
     );
     assert.deepEqual(await snapshot(), afterVoid, "a linha anulada não recebe retorno nem muda de motivo");
     assert.deepEqual(await chain(o), chained, "as recusas não gravam evento nem movem a cabeça");
+  });
+
+  // ---- E4.11 passo 5: os casos restantes do banco. Todos sob o papel sem bypass, com o GUC da organização. ----
+  const asTenant = <T>(tenant: string, work: Parameters<typeof withTenantRls<T>>[2]) => withTenantRls<T>(appRole().client, tenant, work);
+
+  // Texto do erro do banco (código do Prisma, mensagem e meta), para afirmar SQLSTATE e nome de restrição.
+  async function failure(run: () => Promise<unknown>): Promise<string> {
+    try {
+      await run();
+    } catch (error: any) {
+      let meta = "";
+      try {
+        meta = JSON.stringify(error?.meta ?? {});
+      } catch {
+        meta = "";
+      }
+      return `${error?.code ?? ""} ${error?.message ?? ""} ${meta}`;
+    }
+    return "";
+  }
+
+  const RAW_DISPATCH = `INSERT INTO process_notification_dispatches
+       (tenant_id, process_id, notification_id, sequence, channel, recipient_party_id, recipient_role, recipient_contact_id, sent_at)
+     VALUES ($1::uuid,$2::uuid,$3::uuid,$4::int,'POSTAL',$5::uuid,$6,$7::uuid,$8::timestamptz)`;
+
+  test("T-D2 FK de três colunas: INSERT direto com contato de OUTRA pessoa → 23503; com o contato da própria pessoa, passa", async () => {
+    const o = await seed("td2");
+    const n = await notification(o, "ISSUED");
+    const [other] = await q(
+      `INSERT INTO party_contacts (tenant_id, party_id, kind, source, street, city, state, is_current) VALUES ($1::uuid,$2::uuid,'ADDRESS','test','Rua Sintetica Dois','Cidade X','SP',true) RETURNING id::text`,
+      o.tenant,
+      o.party2,
+    );
+    const sentAt = new Date(Date.now() - 86_400_000);
+    const refused = await failure(() => asTenant(o.tenant, (tx) => tx.$executeRawUnsafe(RAW_DISPATCH, o.tenant, o.process, n, 1, o.party, "OWNER", other.id, sentAt)));
+    assert.match(refused, /23503|foreign key|P2003/i, `contato de outra pessoa é recusado pela FK, veio: ${refused.slice(0, 300)}`);
+    assert.match(refused, /process_notification_dispatches_contact_fkey|recipient_contact|foreign key/i);
+    const [none] = await q(`SELECT count(*)::int AS n FROM process_notification_dispatches WHERE notification_id=$1::uuid`, n);
+    assert.equal(none.n, 0);
+    // Controle: o contato da própria pessoa passa (a recusa acima não vem de outra coluna).
+    await asTenant(o.tenant, (tx) => tx.$executeRawUnsafe(RAW_DISPATCH, o.tenant, o.process, n, 1, o.party, "OWNER", o.contact, sentAt));
+    const [one] = await q(`SELECT count(*)::int AS n FROM process_notification_dispatches WHERE notification_id=$1::uuid`, n);
+    assert.equal(one.n, 1);
+  });
+
+  test("T-D3 RLS forçada: com o GUC da organização A, SELECT não vê os envios de B e INSERT com tenant_id de B é recusado; com o GUC de B, vê", async () => {
+    const a = await seed("td3a");
+    const b = await seed("td3b");
+    const na = await notification(a, "ISSUED");
+    const nb = await notification(b, "ISSUED");
+    const ida = await dispatchRow(a, na, 1, { party: a.party });
+    const idb = await dispatchRow(b, nb, 1, { party: b.party });
+    const [catalog] = await q(`SELECT relrowsecurity AS rls, relforcerowsecurity AS force FROM pg_class WHERE oid = 'process_notification_dispatches'::regclass`);
+    assert.deepEqual(catalog, { rls: true, force: true }, "a tabela tem RLS ligada e FORÇADA");
+    const seen = (tenant: string) =>
+      asTenant(tenant, (tx) => tx.$queryRawUnsafe(`SELECT id::text AS id FROM process_notification_dispatches WHERE id IN ($1::uuid,$2::uuid) ORDER BY id`, ida, idb)) as Promise<
+        Array<{ id: string }>
+      >;
+    assert.deepEqual(
+      (await seen(a.tenant)).map((row) => row.id),
+      [ida],
+      "com o GUC de A, só o envio de A",
+    );
+    assert.deepEqual(
+      (await seen(b.tenant)).map((row) => row.id),
+      [idb],
+      "controle: com o GUC de B, o envio de B aparece",
+    );
+    const [foreign] = (await asTenant(a.tenant, (tx) =>
+      tx.$queryRawUnsafe(`SELECT count(*)::int AS n FROM process_notification_dispatches WHERE tenant_id=$1::uuid`, b.tenant),
+    )) as Array<{ n: number }>;
+    assert.equal(foreign.n, 0);
+    const refused = await failure(() =>
+      asTenant(a.tenant, (tx) => tx.$executeRawUnsafe(RAW_DISPATCH, b.tenant, b.process, nb, 2, null, null, null, new Date(Date.now() - 3_600_000))),
+    );
+    assert.match(refused, /42501|row-level security/i, `INSERT com tenant_id de B sob o GUC de A é recusado, veio: ${refused.slice(0, 300)}`);
+    const [count] = await q(`SELECT count(*)::int AS n FROM process_notification_dispatches WHERE notification_id=$1::uuid`, nb);
+    assert.equal(count.n, 1, "nenhuma linha nova em B");
+    // Sem GUC nenhum, o papel sem bypass não lê linha nenhuma: a política falha fechada (erro) ou devolve zero.
+    let bare: number | "erro" = "erro";
+    try {
+      const rows = (await appRole().client.$queryRawUnsafe(
+        `SELECT count(*)::int AS n FROM process_notification_dispatches WHERE id IN ($1::uuid,$2::uuid)`,
+        ida,
+        idb,
+      )) as Array<{ n: number }>;
+      bare = rows[0].n;
+    } catch {
+      bare = "erro";
+    }
+    assert.ok(bare === "erro" || bare === 0, `sem GUC, nada é lido (veio ${bare})`);
+  });
+
+  test("T-D4 corrida pela rota: dois POST dispatches para a mesma pessoa, soltos juntos por barreira → um 201, um 409 dispatch_open e uma linha só", { timeout: 120_000 }, async () => {
+    const o = await seed("td4");
+    const n = await notification(o, "ISSUED");
+    const url = new URL(roleUrl);
+    url.searchParams.set("application_name", "m0805-td4-t0");
+    const t0Client = createPrismaClient(url.toString());
+    let release: () => void = () => undefined;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    let t0: Promise<unknown> | undefined;
+    let posts: Promise<Array<Awaited<ReturnType<typeof call>>>> | undefined;
+    try {
+      // T0 (papel sem bypass, GUC da organização) segura a trava do processo: os dois POST param no FOR UPDATE.
+      const holding = new Promise<number>((resolve, reject) => {
+        t0 = t0Client
+          .$transaction(
+            async (tx) => {
+              await tx.$executeRawUnsafe(`SELECT set_config('app.current_tenant_id', $1, true)`, o.tenant);
+              await tx.$queryRawUnsafe(`SELECT id FROM impound_processes WHERE tenant_id=$1::uuid AND id=$2::uuid FOR UPDATE`, o.tenant, o.process);
+              const [me] = (await tx.$queryRawUnsafe(`SELECT pg_backend_pid()::int AS pid`)) as Array<{ pid: number }>;
+              resolve(me.pid);
+              await gate;
+            },
+            { timeout: 90_000, maxWait: 30_000 },
+          )
+          .catch((error) => {
+            reject(error);
+            throw error;
+          });
+      });
+      const t0Pid = await holding;
+      let settled = 0;
+      const post = () =>
+        call("POST", `/impound-processes/${o.process}/notifications/${n}/dispatches`, o.headers, {
+          channel: "POSTAL",
+          recipient_role_id: o.role,
+          recipient_contact_id: o.contact,
+        }).finally(() => {
+          settled += 1;
+        });
+      posts = Promise.all([post(), post()]);
+      // Barreira: consulta repetida (nunca o relógio como prova), com teto de 30 s — os DOIS pedidos parados em T0.
+      const deadline = Date.now() + 30_000;
+      for (;;) {
+        // Parado em T0 diretamente, ou atrás de quem está parado em T0 (a fila da trava da linha do processo).
+        const [blocked] = await q<{ n: number }>(
+          `WITH direct AS (SELECT pid FROM pg_stat_activity WHERE $1::int = ANY(pg_blocking_pids(pid)))
+           SELECT count(*)::int AS n FROM pg_stat_activity a
+            WHERE $1::int = ANY(pg_blocking_pids(a.pid)) OR pg_blocking_pids(a.pid) && ARRAY(SELECT pid FROM direct)`,
+          t0Pid,
+        );
+        if (blocked.n >= 2) break;
+        if (settled > 0) assert.fail("um POST terminou sem esperar a trava do processo");
+        if (Date.now() > deadline) assert.fail(`barreira não apareceu em 30 s (parados: ${blocked.n})`);
+      }
+      const [early] = await q(`SELECT count(*)::int AS n FROM process_notification_dispatches WHERE notification_id=$1::uuid`, n);
+      assert.equal(early.n, 0, "nenhum dos dois gravou antes de a trava soltar");
+      release();
+      await t0;
+      const results = await posts;
+      assert.deepEqual(results.map((result) => result.status).sort(), [201, 409], `um 201 e um 409, veio: ${JSON.stringify(results.map((r) => [r.status, r.reason]))}`);
+      assert.equal(results.find((result) => result.status === 409)?.reason, "dispatch_open");
+      const rows = await q(`SELECT sequence FROM process_notification_dispatches WHERE notification_id=$1::uuid`, n);
+      assert.deepEqual(rows, [{ sequence: 1 }], "uma linha só");
+    } finally {
+      release();
+      await t0?.catch(() => undefined);
+      await posts?.catch(() => undefined);
+      await t0Client.$disconnect();
+    }
+  });
+
+  test("T-D5 CHECK do dia de São Paulo: retorno no dia anterior → 23514; no mesmo dia, inclusive com hora ANTERIOR à do envio, é aceito", async () => {
+    const o = await seed("td5");
+    const n = await notification(o, "ISSUED");
+    // Enviado em 10/11 às 12:00 de São Paulo (15:00 UTC).
+    const sentAt = new Date("2026-11-10T15:00:00.000Z");
+    const id = await dispatchRow(o, n, 1, { party: o.party, sentAt });
+    const giveBack = (returnedAt: string) =>
+      asTenant(o.tenant, (tx) =>
+        tx.$executeRawUnsafe(
+          `UPDATE process_notification_dispatches SET returned_at=$1::timestamptz, result='DELIVERED', returned_by=$2::uuid WHERE tenant_id=$3::uuid AND id=$4::uuid`,
+          new Date(returnedAt),
+          o.user,
+          o.tenant,
+          id,
+        ),
+      );
+    // 10/11 às 02:00 UTC é 09/11 às 23:00 em São Paulo: dia anterior.
+    const refused = await failure(() => giveBack("2026-11-10T02:00:00.000Z"));
+    assert.match(refused, /23514|check constraint/i, `retorno no dia anterior de São Paulo é recusado, veio: ${refused.slice(0, 300)}`);
+    assert.match(refused, /process_notification_dispatches_return_chk/);
+    const [open] = await q(`SELECT returned_at IS NULL AS open FROM process_notification_dispatches WHERE id=$1::uuid`, id);
+    assert.equal(open.open, true);
+    // 10/11 às 04:00 UTC é 10/11 à 01:00 em São Paulo: MESMO dia, com hora anterior à do envio.
+    assert.equal(await giveBack("2026-11-10T04:00:00.000Z"), 1, "mesmo dia de São Paulo, hora anterior à do envio: aceito");
+    const [row] = await q(`SELECT returned_at < sent_at AS earlier, result FROM process_notification_dispatches WHERE id=$1::uuid`, id);
+    assert.deepEqual(row, { earlier: true, result: "DELIVERED" });
+  });
+
+  test("T-D7 censo: node scripts/gen-tenant-tables.mjs --check verde no banco migrado, com a tabela dos envios entre as tabelas forçadas", async () => {
+    const [forced] = await q(
+      `SELECT count(*)::int AS n FROM pg_class c JOIN pg_attribute a ON a.attrelid = c.oid
+        WHERE c.oid = 'process_notification_dispatches'::regclass AND c.relforcerowsecurity AND a.attname = 'tenant_id' AND a.attnotnull`,
+    );
+    assert.equal(forced.n, 1, "a tabela nova entra no universo do censo (RLS forçada e tenant_id NOT NULL)");
+    let output = "";
+    try {
+      output = execFileSync(process.execPath, [path.join(ROOT, "scripts", "gen-tenant-tables.mjs"), "--check"], {
+        cwd: ROOT,
+        env: { ...process.env, DATABASE_URL: targetUrl },
+        stdio: "pipe",
+        encoding: "utf8",
+      });
+    } catch (error: any) {
+      assert.fail(`o censo divergiu: ${String(error?.stderr ?? error?.message ?? error).slice(0, 600)}`);
+    }
+    assert.match(output, /gen-tenant-tables: \d+ tabelas aprovadas, catálogo idêntico/);
+  });
+
+  test("T-D8 retorno uma vez só (Prisma): recordReturn com D1/ABSENT passa; o 2º com D2/DELIVERED → 409 return_already_registered; o banco guarda D1/ABSENT", async () => {
+    const o = await seed("td8");
+    const n = await notification(o, "ISSUED");
+    const id = await dispatchRow(o, n, 1, { party: o.party, sentAt: new Date("2026-11-01T15:00:00.000Z") });
+    const repo = new RlsPrismaNotificationDispatchRepository(appRole().client);
+    const d1 = new Date("2026-11-03T15:00:00.000Z");
+    const d2 = new Date("2026-11-05T15:00:00.000Z");
+    const first = await repo.recordReturn(o.tenant, o.process, n, id, d1, "ABSENT", undefined, o.user);
+    assert.equal(first.result, "ABSENT");
+    await assert.rejects(
+      () => repo.recordReturn(o.tenant, o.process, n, id, d2, "DELIVERED", undefined, o.user),
+      (error: any) => error.statusCode === 409 && error.reason === "return_already_registered",
+    );
+    const [row] = await q(`SELECT returned_at, result FROM process_notification_dispatches WHERE id=$1::uuid`, id);
+    assert.equal(new Date(row.returned_at).toISOString(), d1.toISOString());
+    assert.equal(row.result, "ABSENT");
+  });
+
+  test("T-D10 filtro de organização na consulta, sem depender do RLS: com o GUC de B, find/recordReturn/void chamados com a organização A não veem nem alteram a linha de B; com B, sim", async () => {
+    const a = await seed("td10a");
+    const b = await seed("td10b");
+    const nb = await notification(b, "ISSUED");
+    const idb = await dispatchRow(b, nb, 1, { party: b.party, sentAt: new Date("2026-11-01T15:00:00.000Z") });
+    const inB = <T>(work: (repo: PrismaNotificationDispatchRepository) => Promise<T>) => asTenant(b.tenant, (tx) => work(new PrismaNotificationDispatchRepository(tx)));
+    const snapshot = async () =>
+      (await q(`SELECT returned_at IS NULL AS open, result, voided_at IS NULL AS live, void_reason FROM process_notification_dispatches WHERE id=$1::uuid`, idb))[0];
+    const untouched = { open: true, result: null, live: true, void_reason: null };
+    const returnedAt = new Date("2026-11-03T15:00:00.000Z");
+    const notFound = (error: any) => error?.statusCode === 404;
+
+    // find — controle: nessa transação o RLS DEIXA ver a linha de B.
+    assert.equal((await inB((repo) => repo.find(b.tenant, b.process, nb, idb)))?.id, idb, "controle: com a organização B, a linha aparece");
+    assert.equal(await inB((repo) => repo.find(a.tenant, b.process, nb, idb)), undefined, "chamado com a organização A, não devolve a linha de B");
+
+    // recordReturn — pelo método inteiro e pelo UPDATE (applyReturn), sempre com o GUC de B.
+    await assert.rejects(() => inB((repo) => repo.recordReturn(a.tenant, b.process, nb, idb, returnedAt, "DELIVERED", undefined, a.user)), notFound);
+    await assert.rejects(
+      () => inB((repo) => repo.applyReturn(a.tenant, b.process, nb, idb, returnedAt, "DELIVERED", undefined, a.user)),
+      (error: any) => error?.statusCode === 404 && error?.reason === "dispatch_not_found",
+    );
+    assert.deepEqual(await snapshot(), untouched, "o retorno pedido em nome de A não altera a linha de B");
+
+    // void — idem.
+    await assert.rejects(() => inB((repo) => repo.void(a.tenant, b.process, nb, idb, "Anulacao indevida", a.user)), notFound);
+    await assert.rejects(
+      () => inB((repo) => repo.applyVoid(a.tenant, b.process, nb, idb, "Anulacao indevida", a.user)),
+      (error: any) => error?.statusCode === 404 && error?.reason === "dispatch_not_found",
+    );
+    assert.deepEqual(await snapshot(), untouched, "a anulação pedida em nome de A não altera a linha de B");
+
+    // Controles: com a organização B, as mesmas chamadas alteram a linha (o RLS não as impedia).
+    assert.equal((await inB((repo) => repo.recordReturn(b.tenant, b.process, nb, idb, returnedAt, "DELIVERED", undefined, b.user))).result, "DELIVERED");
+    assert.ok((await inB((repo) => repo.void(b.tenant, b.process, nb, idb, "Anulacao do cenario sintetico", b.user))).voidedAt);
+    assert.deepEqual(await snapshot(), { open: false, result: "DELIVERED", live: false, void_reason: "Anulacao do cenario sintetico" });
+  });
+
+  test("T-D13 vínculo da reapresentação pelo due_at (Postgres, serviço sobre os repositórios Prisma): notificação de OUTRO vencimento não marca a obrigação; a do mesmo vencimento marca", async () => {
+    const o = await seed("td13");
+    const day = 86_400_000;
+    const now = new Date();
+    const dueAt = new Date(now.getTime() - 4 * day);
+    const otherDue = new Date(now.getTime() - 34 * day);
+    const [source] = await q(`SELECT profile_id::text AS profile, yard_id::text AS yard FROM impound_processes WHERE id=$1::uuid`, o.process);
+    const [second] = await q(
+      `INSERT INTO impound_processes (tenant_id, profile_id, yard_id, vehicle_plate, origin_authority, vehicle_unidentified, unidentified_reason, status, entered_at, custody_seq_head, custody_hash_head)
+       VALUES ($1::uuid,$2::uuid,$3::uuid,'TDT0013','Autoridade Sintética',true,'Placa legível','ACTIVE_CUSTODY',now(),0,NULL) RETURNING id::text`,
+      o.tenant,
+      source.profile,
+      source.yard,
+    );
+    const obligation = async (processId: string) => {
+      const [release] = await q(
+        `INSERT INTO impound_releases (tenant_id, process_id, kind, status) VALUES ($1::uuid,$2::uuid,'STANDARD','IN_PROGRESS') RETURNING id::text`,
+        o.tenant,
+        processId,
+      );
+      const [row] = await q(
+        `INSERT INTO impound_presentations (tenant_id, process_id, release_id, due_at) VALUES ($1::uuid,$2::uuid,$3::uuid,$4::timestamptz) RETURNING id::text`,
+        o.tenant,
+        processId,
+        release.id,
+        dueAt,
+      );
+      return row.id as string;
+    };
+    const mismatched = { process: o.process, presentation: await obligation(o.process) };
+    const matched = { process: second.id as string, presentation: await obligation(second.id as string) };
+
+    const notifications = prismaService(appRole().client);
+    const service = new PresentationService(new RlsPrismaPresentationRepository(appRole().client), notifications);
+    // No processo 1 a notificação de reapresentação vencida é de OUTRO vencimento; no processo 2, do MESMO.
+    assert.ok(await notifications.markRepairPresentationOverdue(o.tenant, mismatched.process, otherDue, new Date(otherDue.getTime() + day)));
+    assert.ok(await notifications.markRepairPresentationOverdue(o.tenant, matched.process, dueAt, new Date(dueAt.getTime() + day)));
+    const stored = await q<{ process_id: string; due_at: Date; status: string }>(
+      `SELECT process_id::text, due_at, status FROM process_notifications WHERE tenant_id=$1::uuid AND kind='REPAIR_PRESENTATION_OVERDUE' ORDER BY due_at`,
+      o.tenant,
+    );
+    assert.deepEqual(
+      stored.map((row) => [row.process_id, new Date(row.due_at).toISOString(), row.status]),
+      [
+        [mismatched.process, otherDue.toISOString(), "DUE"],
+        [matched.process, dueAt.toISOString(), "DUE"],
+      ],
+      "controle: as duas notificações existem, cada uma com o seu vencimento",
+    );
+
+    const actor = { tenantId: o.tenant, userId: o.user, roles: ["manager"], permissions: ["impound:read", "impound:notify"] } as unknown as Parameters<PresentationService["list"]>[0];
+    const all = await service.list(actor, {}, now);
+    const of = (presentationId: string) => all.items.find((item) => item.presentation.id === presentationId);
+    assert.ok(of(mismatched.presentation) && of(matched.presentation), "controle: as duas obrigações aparecem na lista");
+    assert.equal(of(mismatched.presentation)?.notification, undefined, "outro vencimento: a obrigação não aparece notificada");
+    assert.equal(of(matched.presentation)?.notification?.status, "DUE", "mesmo vencimento: a obrigação traz a notificação");
+  });
+
+  test("T-D17 sequência do envio: INSERT cru com sequence 0 e -1 → 23514 com process_notification_dispatches_sequence_chk no erro; com 1, passa", async () => {
+    const o = await seed("td17");
+    const n = await notification(o, "ISSUED");
+    const sentAt = new Date(Date.now() - 86_400_000);
+    for (const sequence of [0, -1]) {
+      const refused = await failure(() => asTenant(o.tenant, (tx) => tx.$executeRawUnsafe(RAW_DISPATCH, o.tenant, o.process, n, sequence, null, null, null, sentAt)));
+      assert.match(refused, /23514|check constraint/i, `sequence = ${sequence} é recusada, veio: ${refused.slice(0, 300)}`);
+      assert.match(refused, /process_notification_dispatches_sequence_chk/, `o erro nomeia a restrição (sequence = ${sequence})`);
+    }
+    const [none] = await q(`SELECT count(*)::int AS n FROM process_notification_dispatches WHERE notification_id=$1::uuid`, n);
+    assert.equal(none.n, 0);
+    assert.equal(await asTenant(o.tenant, (tx) => tx.$executeRawUnsafe(RAW_DISPATCH, o.tenant, o.process, n, 1, null, null, null, sentAt)), 1);
+    const rows = await q(`SELECT sequence FROM process_notification_dispatches WHERE notification_id=$1::uuid`, n);
+    assert.deepEqual(rows, [{ sequence: 1 }]);
   });
 
   test("T-E421-Q1 (db) documento, telefone e sede do tenant do ator pela rota sob RLS; log com classe e propósito, sem valores; restrito sem PII; outra organização 404", async () => {

@@ -11,14 +11,16 @@ process.env.LOG_LEVEL = "silent";
 
 import express from "express";
 
-import { ROLE_PERMISSIONS } from "../src/modules/core-saas/permissions/catalog.js";
+import { ROLE_PERMISSIONS, TENANT_ASSIGNABLE_ROLES, getRolePermissions } from "../src/modules/core-saas/permissions/catalog.js";
 import {
+  createMemoryNotificationService,
   getMemoryNotificationRepositoryForTests,
   resetNotificationRuntimeForTests,
 } from "../src/modules/impound/impound.notifications.service.js";
 import type { ProcessNotification } from "../src/modules/impound/impound.notifications.types.js";
 import { createImpoundRouter } from "../src/modules/impound/impound.routes.js";
 import { getMemoryImpoundRepositoryForTests, resetImpoundRuntimeForTests } from "../src/modules/impound/impound.service.js";
+import { NotificationRecipientAdapter } from "../src/modules/parties/notification-recipient.adapter.js";
 import { getMemoryPartyRepositoryForTests } from "../src/modules/parties/party.service.js";
 import { getMemoryProcessPartyRoleRepositoryForTests } from "../src/modules/parties/process-party.service.js";
 
@@ -361,11 +363,17 @@ const sentinelHits = (value: unknown, keys: readonly (keyof typeof SENTINELS)[] 
   keys.filter((key) => JSON.stringify(value ?? null).includes(SENTINELS[key]));
 
 // Pessoa com TODAS as sentinelas no cadastro (endereço completo e e-mail) e papel ativo no processo.
-async function makeSentinelPerson(tenantId: string, processId: string, userId: string, role: "OWNER" | "BUYER" = "OWNER") {
+async function makeSentinelPerson(
+  tenantId: string,
+  processId: string,
+  userId: string,
+  role: "OWNER" | "BUYER" = "OWNER",
+  identity: { name: string; street: string } = SENTINELS,
+) {
   const party = await getMemoryPartyRepositoryForTests().create({
     tenantId,
     kind: "PERSON",
-    displayName: SENTINELS.name,
+    displayName: identity.name,
     documentType: "NONE",
     identityConfidence: "CONFIRMED",
     isActive: true,
@@ -374,7 +382,7 @@ async function makeSentinelPerson(tenantId: string, processId: string, userId: s
       {
         kind: "ADDRESS",
         source: "test",
-        street: SENTINELS.street,
+        street: identity.street,
         number: SENTINELS.number,
         neighborhood: SENTINELS.neighborhood,
         city: SENTINELS.city,
@@ -399,13 +407,18 @@ async function makeSentinelPerson(tenantId: string, processId: string, userId: s
 }
 
 // Processo com notificação OWNER_INITIAL emitida pela rota à pessoa das sentinelas; devolve os ids e o envio nº 1.
-async function seedLetterScene(tenantId: string, userId: string) {
+async function seedLetterScene(tenantId: string, userId: string, options: { identity?: { name: string; street: string }; arNumber?: string } = {}) {
   const admin = headersFor(tenantId, userId);
   const processId = await makeProcess(tenantId);
-  const person = await makeSentinelPerson(tenantId, processId, userId);
+  const person = await makeSentinelPerson(tenantId, processId, userId, "OWNER", options.identity);
   const notification = await dueNotification(tenantId, processId);
   const root = base(processId, notification.id);
-  const issued = await call("POST", `${root}/issue`, admin, { channel: "POSTAL", recipient_role_id: person.roleId, issued_at: hoursAgo(72) });
+  const issued = await call("POST", `${root}/issue`, admin, {
+    channel: "POSTAL",
+    recipient_role_id: person.roleId,
+    issued_at: hoursAgo(72),
+    ...(options.arNumber ? { ar_number: options.arNumber } : {}),
+  });
   assert.equal(issued.status, 200, issued.text);
   const [dispatch] = itemsOf(await call("GET", `${root}/dispatches`, admin));
   assert.ok(dispatch?.id);
@@ -492,4 +505,397 @@ test("T-R3b carta completa (impound:notify + parties:read_personal): nome e ende
   } finally {
     parties.logAccess = original;
   }
+});
+
+// ── E4.11 passo 5 — matriz de permissão, isolamento entre organizações, carta restrita e trilha mascarada ──
+// Contador que só repassa: quantas vezes a leitura do dado completo da carta (adaptador REAL) foi chamada.
+async function countingLetterLoads<T>(fn: (loads: () => number) => Promise<T>): Promise<T> {
+  const original = NotificationRecipientAdapter.prototype.loadLetterRecipient;
+  let loads = 0;
+  NotificationRecipientAdapter.prototype.loadLetterRecipient = function (this: NotificationRecipientAdapter, ...args) {
+    loads += 1;
+    return original.apply(this, args);
+  };
+  try {
+    return await fn(() => loads);
+  } finally {
+    NotificationRecipientAdapter.prototype.loadLetterRecipient = original;
+  }
+}
+const MASKED_LABEL = "Proprietário · Z. S. N.";
+
+test("T-R1 matriz de permissão das 5 rotas novas por papel real do catálogo (gerada de ROLE_PERMISSIONS): 403 onde falta a chave, e só onde falta", async () => {
+  reset();
+  getMemoryPartyRepositoryForTests().reset();
+  const tenantId = randomUUID();
+  const scene = await seedLetterScene(tenantId, randomUUID());
+  const ghost = randomUUID();
+  const routes: Array<{ name: string; method: string; path: string; body?: unknown; permission: "impound:read" | "impound:notify" }> = [
+    { name: "GET dispatches", method: "GET", path: `${scene.root}/dispatches`, permission: "impound:read" },
+    { name: "POST dispatches", method: "POST", path: `${scene.root}/dispatches`, body: {}, permission: "impound:notify" },
+    { name: "POST return", method: "POST", path: `${scene.root}/dispatches/${ghost}/return`, body: {}, permission: "impound:notify" },
+    { name: "POST void", method: "POST", path: `${scene.root}/dispatches/${ghost}/void`, body: {}, permission: "impound:notify" },
+    { name: "POST letter", method: "POST", path: `${scene.root}/letter`, body: {}, permission: "impound:notify" },
+  ];
+  const roles = [...TENANT_ASSIGNABLE_ROLES];
+  assert.ok(roles.length >= 5, "a lista de papéis vem do catálogo e não está vazia");
+  const sides = new Map<string, { allowed: string[]; denied: string[] }>();
+  for (const route of routes) sides.set(route.name, { allowed: [], denied: [] });
+  for (const role of roles) {
+    const permissions = getRolePermissions(role);
+    for (const route of routes) {
+      const reply = await call(route.method, route.path, headersFor(tenantId, randomUUID(), { role }), route.body);
+      const has = permissions.includes(route.permission);
+      if (has) {
+        assert.notEqual(reply.status, 403, `${role} tem ${route.permission}: ${route.name} não pode ser 403`);
+        assert.notEqual(reply.status, 401, `${role}: ${route.name}`);
+        sides.get(route.name)!.allowed.push(role);
+      } else {
+        assert.equal(reply.status, 403, `${role} não tem ${route.permission}: ${route.name} → 403 (veio ${reply.status})`);
+        assert.deepEqual(sentinelHits(reply.text), [], `${role}: 403 sem dado`);
+        sides.get(route.name)!.denied.push(role);
+      }
+    }
+  }
+  for (const [name, side] of sides) {
+    assert.ok(side.allowed.length > 0, `${name}: algum papel do catálogo passa`);
+    assert.ok(side.denied.length > 0, `${name}: algum papel do catálogo é barrado`);
+  }
+  // A matriz só morde a troca de chave se existir papel que lê e não notifica (e ele tem de ser barrado nas 4 rotas de escrita).
+  const readOnly = roles.filter((role) => getRolePermissions(role).includes("impound:read") && !getRolePermissions(role).includes("impound:notify"));
+  assert.ok(readOnly.length > 0, "há papel com impound:read e sem impound:notify");
+  for (const name of ["POST dispatches", "POST return", "POST void", "POST letter"])
+    for (const role of readOnly) assert.ok(sides.get(name)!.denied.includes(role), `${role} lê e não notifica: barrado em ${name}`);
+  assert.equal(accessLogs(tenantId).length, 0, "nenhuma chamada da matriz abriu dado pessoal de fato (corpo vazio)");
+});
+
+test("T-R2 três organizações: ids de B e C usados por A → 404 em todas as rotas (inclusive a carta, nos dois modos); listas e contagens de A não trazem nada de B e C", async () => {
+  reset();
+  getMemoryPartyRepositoryForTests().reset();
+  const orgs = { a: randomUUID(), b: randomUUID(), c: randomUUID() };
+  const users = { a: randomUUID(), b: randomUUID(), c: randomUUID() };
+  const identities = {
+    a: { name: "Pessoa Da Organizacao A", street: "Rua Da Organizacao A" },
+    b: { name: "Fulana Marcador Beta", street: "Rua Marcador Beta" },
+    c: { name: "Sicrano Marcador Gama", street: "Rua Marcador Gama" },
+  };
+  const a = await seedLetterScene(orgs.a, users.a, { identity: identities.a });
+  const b = await seedLetterScene(orgs.b, users.b, { identity: identities.b });
+  const c = await seedLetterScene(orgs.c, users.c, { identity: identities.c });
+  const foreignMarks = ["Marcador Beta", "Marcador Gama"];
+  const clean = (reply: Reply, where: string) => {
+    for (const mark of foreignMarks) assert.equal(reply.text.includes(mark), false, `${where}: sem "${mark}"`);
+    for (const foreign of [b, c])
+      for (const id of [foreign.person.partyId, foreign.person.contactId, foreign.dispatchId, foreign.notificationId])
+        assert.equal(reply.text.includes(id), false, `${where}: sem id de outra organização`);
+  };
+  const modes = [
+    { name: "com as duas chaves", headers: headersFor(orgs.a, users.a, { permissions: ["impound:read", "impound:notify", "parties:read_personal"] }) },
+    { name: "só impound:notify", headers: headersFor(orgs.a, users.a, { permissions: ["impound:read", "impound:notify"] }) },
+  ];
+  const logsBefore = { a: accessLogs(orgs.a).length, b: accessLogs(orgs.b).length, c: accessLogs(orgs.c).length };
+
+  await countingLetterLoads(async (loads) => {
+    for (const foreign of [b, c]) {
+      for (const mode of modes) {
+        const attempts: Array<{ name: string; method: string; path: string; body?: unknown }> = [
+          // Caminho inteiro da outra organização.
+          { name: "GET dispatches", method: "GET", path: `${foreign.root}/dispatches` },
+          { name: "POST dispatches", method: "POST", path: `${foreign.root}/dispatches`, body: { channel: "POSTAL", recipient_label: "Destinatario Sintetico" } },
+          { name: "POST return", method: "POST", path: `${foreign.root}/dispatches/${foreign.dispatchId}/return`, body: { returned_at: hoursAgo(1), result: "DELIVERED" } },
+          { name: "POST void", method: "POST", path: `${foreign.root}/dispatches/${foreign.dispatchId}/void`, body: { reason: "Tentativa de outra organizacao" } },
+          { name: "POST letter (dispatch_id)", method: "POST", path: `${foreign.root}/letter`, body: { dispatch_id: foreign.dispatchId } },
+          { name: "POST letter (recipient_role_id)", method: "POST", path: `${foreign.root}/letter`, body: { recipient_role_id: foreign.person.roleId } },
+          { name: "POST issue", method: "POST", path: `${foreign.root}/issue`, body: { channel: "POSTAL" } },
+          // Processo e notificação de A, com ids de B/C no meio.
+          { name: "A + notificação alheia", method: "GET", path: `${base(a.processId, foreign.notificationId)}/dispatches` },
+          { name: "A + envio alheio (return)", method: "POST", path: `${a.root}/dispatches/${foreign.dispatchId}/return`, body: { returned_at: hoursAgo(1), result: "DELIVERED" } },
+          { name: "A + envio alheio (void)", method: "POST", path: `${a.root}/dispatches/${foreign.dispatchId}/void`, body: { reason: "Tentativa de outra organizacao" } },
+          { name: "A + envio alheio (carta)", method: "POST", path: `${a.root}/letter`, body: { dispatch_id: foreign.dispatchId } },
+          { name: "A + papel alheio (carta)", method: "POST", path: `${a.root}/letter`, body: { recipient_role_id: foreign.person.roleId } },
+          { name: "A + papel e contato alheios (carta)", method: "POST", path: `${a.root}/letter`, body: { recipient_role_id: foreign.person.roleId, recipient_contact_id: foreign.person.contactId } },
+          { name: "A + papel alheio (novo envio)", method: "POST", path: `${a.root}/dispatches`, body: { channel: "POSTAL", recipient_role_id: foreign.person.roleId } },
+        ];
+        for (const attempt of attempts) {
+          const reply = await call(attempt.method, attempt.path, mode.headers, attempt.body);
+          assert.equal(reply.status, 404, `${attempt.name} (${mode.name}): 404, nunca 200 restrito (veio ${reply.status} ${reply.text})`);
+          clean(reply, `${attempt.name} (${mode.name})`);
+        }
+      }
+    }
+    assert.equal(loads(), 0, "a leitura do dado completo não foi chamada nenhuma vez");
+  });
+  assert.deepEqual({ a: accessLogs(orgs.a).length, b: accessLogs(orgs.b).length, c: accessLogs(orgs.c).length }, logsBefore, "0 linha de acesso nova em A, B e C");
+
+  // Papel de A com o contato de outra organização: o novo envio recusa (422), e a prévia da carta nunca traz o
+  // endereço alheio (a página 1 é da pessoa de A, com o endereço dela; nada de B ou C é aberto nem registrado).
+  for (const foreign of [b, c]) {
+    const body = { recipient_role_id: a.person.roleId, recipient_contact_id: foreign.person.contactId };
+    const refused = await call("POST", `${a.root}/dispatches`, modes[0]!.headers, { channel: "POSTAL", ...body });
+    assert.equal(refused.status, 422, refused.text);
+    assert.equal(refused.reason, "recipient_contact_mismatch");
+    for (const mode of modes) {
+      const preview = await call("POST", `${a.root}/letter`, mode.headers, body);
+      clean(preview, `prévia com papel de A e contato alheio (${mode.name})`);
+      if (preview.status === 200)
+        assert.ok(
+          preview.json.data.recipient.address === null || preview.json.data.recipient.address.street === identities.a.street,
+          "a prévia só pode trazer o endereço da própria pessoa de A (ou nenhum), nunca o do contato alheio",
+        );
+      else assert.ok(preview.status === 404 || preview.status === 422, `prévia (${mode.name}): ${preview.status}`);
+    }
+  }
+  assert.deepEqual({ b: accessLogs(orgs.b).length, c: accessLogs(orgs.c).length }, { b: logsBefore.b, c: logsBefore.c }, "nenhuma pessoa de B ou C foi aberta");
+
+  // Nada mudou em B e C.
+  for (const [key, foreign] of [["b", b], ["c", c]] as const) {
+    const own = itemsOf(await call("GET", `${foreign.root}/dispatches`, headersFor(orgs[key], users[key])));
+    assert.equal(own.length, 1);
+    assert.deepEqual({ returnedAt: own[0].returnedAt, voidedAt: own[0].voidedAt }, { returnedAt: null, voidedAt: null }, `o envio de ${key} segue intacto`);
+  }
+
+  // Listas e contagens de A só com o que é de A (itens, delivery e deliveryCounts).
+  const trail = await call("GET", "/impound-notifications?pageSize=100", a.admin);
+  assert.equal(trail.status, 200);
+  assert.deepEqual(trail.json.items.map((item: any) => item.id), [a.notificationId]);
+  assert.equal(trail.json.total, 1);
+  assert.deepEqual(trail.json.deliveryCounts, { awaitingReturn: 1, returnedUndelivered: 0 });
+  assert.equal(trail.json.items[0].delivery.dispatchCount, 1);
+  clean(trail, "trilha de A");
+  const awaiting = await call("GET", "/impound-notifications?delivery=awaiting_return&pageSize=100", a.admin);
+  assert.deepEqual(awaiting.json.items.map((item: any) => item.id), [a.notificationId]);
+  const byProcess = await call("GET", `/impound-processes/${a.processId}/notifications`, a.admin);
+  assert.equal(byProcess.status, 200);
+  assert.deepEqual(itemsOf(byProcess).map((item: any) => item.id), [a.notificationId]);
+  clean(byProcess, "notificações do processo de A");
+  const foreignProcess = await call("GET", `/impound-processes/${b.processId}/notifications`, a.admin);
+  assert.ok(foreignProcess.status === 404 || itemsOf(foreignProcess).length === 0, "processo de B visto por A: 404 ou lista vazia");
+  clean(foreignProcess, "notificações do processo de B vistas por A");
+
+  // O repositório de envios em memória filtra pela organização na própria busca (não depende do serviço acima dele).
+  const repository = (createMemoryNotificationService().dispatchService as any).dispatches;
+  assert.equal((await repository.find(orgs.b, b.processId, b.notificationId, b.dispatchId))?.id, b.dispatchId, "controle: B acha o próprio envio");
+  assert.equal(await repository.find(orgs.a, b.processId, b.notificationId, b.dispatchId), undefined, "A não acha o envio de B pelo repositório");
+});
+
+test("T-R3 carta restrita (impound:notify sem parties:read_personal): manager do catálogo, só impound:notify e impound:notify + parties:read → 200 restrito, sem nome nem endereço, leitura completa não chamada, 0 linha de acesso", async () => {
+  reset();
+  getMemoryPartyRepositoryForTests().reset();
+  const tenantId = randomUUID();
+  const scene = await seedLetterScene(tenantId, randomUUID());
+  assert.ok(ROLE_PERMISSIONS.manager.includes("impound:notify"), "o manager do catálogo tem impound:notify");
+  assert.equal((ROLE_PERMISSIONS.manager as readonly string[]).includes("parties:read_personal"), false, "e não tem parties:read_personal");
+  const actors = [
+    { name: "papel manager do catálogo", options: { role: "manager" } },
+    { name: "sintético só com impound:notify", options: { permissions: ["impound:notify"] } },
+    { name: "sintético com impound:notify + parties:read", options: { permissions: ["impound:notify", "parties:read"] } },
+  ];
+  await countingLetterLoads(async (loads) => {
+    for (const who of actors) {
+      const headers = headersFor(tenantId, randomUUID(), who.options);
+      for (const body of [{ dispatch_id: scene.dispatchId }, { recipient_role_id: scene.person.roleId }]) {
+        const reply = await call("POST", `${scene.root}/letter`, headers, body);
+        assert.equal(reply.status, 200, `${who.name}: ${reply.text}`);
+        const data = reply.json.data;
+        assert.equal(data.restricted, true, who.name);
+        assert.equal(data.restrictedReason, "personal_data_permission_required");
+        assert.equal(data.recipient.name, null);
+        assert.equal(data.recipient.address, null);
+        assert.equal(data.recipient.label, MASKED_LABEL, "o rótulo é o mascarado");
+        assert.equal(data.recipient.hasAddress, true);
+        assert.deepEqual(sentinelHits(reply.json), [], `${who.name}: sentinelas = 0`);
+        assert.equal(reply.text.includes(scene.person.partyId), false);
+      }
+    }
+    assert.equal(loads(), 0, "loadLetterRecipient foi chamada 0 vezes");
+  });
+  assert.equal(accessLogs(tenantId).length, 0, "0 linha de acesso: nada foi aberto");
+});
+
+test("T-R3c matriz gerada do catálogo: para cada papel com impound:notify, a carta sai completa se e só se o papel tem parties:read_personal", async () => {
+  reset();
+  getMemoryPartyRepositoryForTests().reset();
+  const tenantId = randomUUID();
+  const scene = await seedLetterScene(tenantId, randomUUID());
+  const notifiers = TENANT_ASSIGNABLE_ROLES.filter((role) => getRolePermissions(role).includes("impound:notify"));
+  assert.ok(notifiers.length > 0, "a lista gerada não pode vir vazia");
+  for (const role of notifiers) {
+    const personal = getRolePermissions(role).includes("parties:read_personal");
+    for (const body of [{ dispatch_id: scene.dispatchId }, { recipient_role_id: scene.person.roleId }]) {
+      const before = accessLogs(tenantId).length;
+      const reply = await call("POST", `${scene.root}/letter`, headersFor(tenantId, randomUUID(), { role }), body);
+      assert.equal(reply.status, 200, `${role}: ${reply.text}`);
+      assert.equal(reply.json.data.restricted, !personal, `${role}: completa se e só se tem parties:read_personal`);
+      if (personal) {
+        assert.equal(reply.json.data.recipient.name, SENTINELS.name, role);
+        assert.equal(reply.json.data.recipient.address.street, SENTINELS.street, role);
+        assert.equal(accessLogs(tenantId).length, before + 1, `${role}: uma linha de acesso`);
+      } else {
+        assert.deepEqual(sentinelHits(reply.json), [], `${role}: sentinelas = 0`);
+        assert.equal(reply.json.data.recipient.name, null, role);
+        assert.equal(reply.json.data.recipient.address, null, role);
+        assert.equal(accessLogs(tenantId).length, before, `${role}: nenhuma linha de acesso`);
+      }
+    }
+  }
+});
+
+test("T-R3d carta com parties:read_personal e sem impound:notify → 403, sentinelas = 0 e 0 linha de acesso", async () => {
+  reset();
+  getMemoryPartyRepositoryForTests().reset();
+  const tenantId = randomUUID();
+  const scene = await seedLetterScene(tenantId, randomUUID());
+  await countingLetterLoads(async (loads) => {
+    for (const permissions of [["parties:read_personal"], ["impound:read", "parties:read", "parties:read_personal"]]) {
+      for (const body of [{ dispatch_id: scene.dispatchId }, { recipient_role_id: scene.person.roleId }]) {
+        const reply = await call("POST", `${scene.root}/letter`, headersFor(tenantId, randomUUID(), { permissions }), body);
+        assert.equal(reply.status, 403, reply.text);
+        assert.deepEqual(sentinelHits(reply.text), []);
+      }
+    }
+    assert.equal(loads(), 0);
+  });
+  assert.equal(accessLogs(tenantId).length, 0);
+});
+
+const AR_FULL = "AR123456789BR";
+const AR_MASKED = "*********89BR";
+
+test("T-R4 trilha de envios: destinatário mascarado com e sem parties:read_personal; número do AR inteiro só com impound:notify", async () => {
+  reset();
+  getMemoryPartyRepositoryForTests().reset();
+  const tenantId = randomUUID();
+  const scene = await seedLetterScene(tenantId, randomUUID(), { arNumber: AR_FULL });
+  const read = async (permissions: readonly string[]) => {
+    const reply = await call("GET", `${scene.root}/dispatches`, headersFor(tenantId, randomUUID(), { permissions }));
+    assert.equal(reply.status, 200, reply.text);
+    const [item] = itemsOf(reply);
+    assert.deepEqual(
+      { role: item.recipient.role, roleLabel: item.recipient.roleLabel, label: item.recipient.label, hasAddress: item.recipient.hasAddress, addressIsCurrent: item.recipient.addressIsCurrent },
+      { role: "OWNER", roleLabel: "Proprietário", label: MASKED_LABEL, hasAddress: true, addressIsCurrent: true },
+      `destinatário mascarado (${permissions.join(",")})`,
+    );
+    assert.deepEqual(sentinelHits(reply.json), [], `sentinelas = 0 (${permissions.join(",")})`);
+    return item.arNumber as string;
+  };
+  assert.equal(await read(["impound:read", "impound:notify"]), AR_FULL, "com impound:notify o AR vem inteiro");
+  assert.equal(await read(["impound:read", "impound:notify", "parties:read_personal"]), AR_FULL);
+  assert.equal(await read(["impound:read"]), AR_MASKED, "sem impound:notify, só os 4 últimos caracteres");
+  assert.equal(await read(["impound:read", "parties:read_personal"]), AR_MASKED, "parties:read_personal não abre o AR nem o destinatário");
+  assert.equal(accessLogs(tenantId).length, 0, "a trilha nunca abre dado pessoal");
+});
+
+test("T-R4b trilha sem endereço para impound:read: envios, notificações do processo e trilha da organização só com rótulo mascarado e AR com os 4 últimos; com parties:read_personal o resultado é o mesmo", async () => {
+  reset();
+  getMemoryPartyRepositoryForTests().reset();
+  const tenantId = randomUUID();
+  const scene = await seedLetterScene(tenantId, randomUUID(), { arNumber: AR_FULL });
+  const userId = randomUUID();
+  const paths = [`${scene.root}/dispatches`, `/impound-processes/${scene.processId}/notifications`, "/impound-notifications?pageSize=100"];
+  const snapshotOf = async (permissions: readonly string[]) => {
+    const replies: string[] = [];
+    for (const path of paths) {
+      const reply = await call("GET", path, headersFor(tenantId, userId, { permissions }));
+      assert.equal(reply.status, 200, `${path}: ${reply.text}`);
+      assert.deepEqual(sentinelHits(reply.json), [], `${path} (${permissions.join(",")}): sentinelas = 0`);
+      assert.equal(reply.text.includes(AR_FULL), false, `${path}: o AR inteiro não sai`);
+      for (const id of [scene.person.partyId, scene.person.contactId, tenantId]) assert.equal(reply.text.includes(id), false, `${path}: sem id de pessoa, contato ou organização`);
+      replies.push(reply.text);
+    }
+    return replies;
+  };
+  const plain = await snapshotOf(["impound:read"]);
+  const [dispatch] = JSON.parse(plain[0]!).items ?? JSON.parse(plain[0]!).data?.items ?? JSON.parse(plain[0]!).data;
+  assert.equal(dispatch.recipient.label, MASKED_LABEL);
+  assert.equal(dispatch.arNumber, AR_MASKED);
+  // Nas duas listas de notificações, o destinatário (recipientRef) ou não vem ou é o rótulo mascarado; nunca outro texto.
+  const refs = [...(JSON.parse(plain[1]!).items ?? JSON.parse(plain[1]!).data?.items ?? []), ...JSON.parse(plain[2]!).items].map((item: any) => item.recipientRef);
+  assert.equal(refs.length, 2);
+  for (const ref of refs) assert.ok(ref === null || ref === MASKED_LABEL, `recipientRef só nulo ou mascarado (veio ${ref})`);
+  const personal = await snapshotOf(["impound:read", "parties:read_personal"]);
+  assert.deepEqual(personal, plain, "com parties:read_personal a trilha é a mesma: ela nunca abre o dado");
+  assert.equal(accessLogs(tenantId).length, 0);
+});
+
+test("T-R5 nenhuma resposta das 8 rotas de notificação, nem de GET /impound-presentations, traz tenant_id, recipient_party_id ou recipient_contact_id (varredura recursiva de chaves e valores)", async () => {
+  reset();
+  getMemoryPartyRepositoryForTests().reset();
+  const tenantId = randomUUID();
+  const userId = randomUUID();
+  const scene = await seedLetterScene(tenantId, userId, { arNumber: AR_FULL });
+  const headers = headersFor(tenantId, userId, { permissions: undefined });
+  const buyer = await makeSentinelPerson(tenantId, scene.processId, userId, "BUYER", { name: "Comprador Sintetico Varredura", street: "Rua Do Comprador Varredura" });
+  // Uma 2ª notificação DEVIDA no mesmo processo (edital), para exercitar a emissão dentro da varredura.
+  const second = await dueNotification(tenantId, scene.processId, "COMPLEMENTARY_EDICT");
+  const forbiddenKey = /^(tenant_?id|recipient_?party_?id|recipient_?contact_?id|party_?id|contact_?id)$/i;
+  const forbiddenValues = [tenantId, scene.person.partyId, scene.person.contactId, buyer.partyId, buyer.contactId];
+  const scan = (value: unknown, where: string, trail = "$"): void => {
+    if (Array.isArray(value)) return value.forEach((item, index) => scan(item, where, `${trail}[${index}]`));
+    if (value && typeof value === "object") {
+      for (const [key, inner] of Object.entries(value)) {
+        assert.equal(forbiddenKey.test(key), false, `${where}: chave proibida ${trail}.${key}`);
+        scan(inner, where, `${trail}.${key}`);
+      }
+      return;
+    }
+    if (typeof value === "string") for (const forbidden of forbiddenValues) assert.equal(value.includes(forbidden), false, `${where}: valor proibido em ${trail}`);
+  };
+  const seen: string[] = [];
+  const check = async (name: string, method: string, path: string, body: unknown, expected: number) => {
+    const reply = await call(method, path, headers, body);
+    assert.equal(reply.status, expected, `${name}: ${reply.text}`);
+    assert.ok(reply.json && typeof reply.json === "object", `${name}: corpo JSON`);
+    scan(reply.json, name);
+    seen.push(name);
+    return reply;
+  };
+  await check("GET notificações do processo", "GET", `/impound-processes/${scene.processId}/notifications`, undefined, 200);
+  await check("GET trilha da organização", "GET", "/impound-notifications?pageSize=100", undefined, 200);
+  await check("POST issue", "POST", `${base(scene.processId, second.id)}/issue`, { channel: "POSTAL", recipient_role_id: buyer.roleId, recipient_contact_id: buyer.contactId }, 200);
+  await check("GET dispatches", "GET", `${scene.root}/dispatches`, undefined, 200);
+  const created = await check("POST dispatches", "POST", `${scene.root}/dispatches`, { channel: "POSTAL", recipient_role_id: buyer.roleId, recipient_contact_id: buyer.contactId, ar_number: "AR987654321BR" }, 201);
+  const createdId = (created.json.data?.id ?? created.json.id) as string;
+  await check("POST return", "POST", `${scene.root}/dispatches/${scene.dispatchId}/return`, { returned_at: hoursAgo(1), result: "ABSENT" }, 200);
+  await check("POST void", "POST", `${scene.root}/dispatches/${createdId}/void`, { reason: "Registro lancado na notificacao errada" }, 200);
+  await check("POST letter (completa)", "POST", `${scene.root}/letter`, { dispatch_id: scene.dispatchId }, 200);
+  await check("POST letter (prévia)", "POST", `${scene.root}/letter`, { recipient_role_id: scene.person.roleId }, 200);
+  await check("GET /impound-presentations", "GET", "/impound-presentations", undefined, 200);
+  await check("GET /impound-notifications/to-notify", "GET", "/impound-notifications/to-notify", undefined, 200);
+  assert.equal(seen.length, 11);
+  // Os erros também não vazam.
+  for (const [name, method, path, body] of [
+    ["404 do envio", "POST", `${scene.root}/dispatches/${randomUUID()}/return`, { returned_at: hoursAgo(1), result: "ABSENT" }],
+    ["409 do envio anulado", "POST", `${scene.root}/dispatches/${createdId}/void`, { reason: "De novo" }],
+    ["400 da trilha", "GET", "/impound-notifications?delivery=talvez", undefined],
+  ] as const) {
+    const reply = await call(method, path, headers, body);
+    assert.ok(reply.status >= 400 && reply.status < 500, `${name}: ${reply.status}`);
+    scan(reply.json, name);
+  }
+});
+
+test("T-R6 client_action_id repetido → 200 com o mesmo envio, sem linha nova; a mesma chave em outra notificação → 409 client_action_conflict", async () => {
+  reset();
+  getMemoryPartyRepositoryForTests().reset();
+  const tenantId = randomUUID();
+  const userId = randomUUID();
+  const scene = await seedLetterScene(tenantId, userId);
+  const clientActionId = randomUUID();
+  const body = { channel: "POSTAL", recipient_label: "Destinatario Sintetico Repetido", ar_number: AR_FULL, client_action_id: clientActionId };
+  const first = await call("POST", `${scene.root}/dispatches`, scene.admin, body);
+  assert.equal(first.status, 201, first.text);
+  const firstId = first.json.data?.id ?? first.json.id;
+  for (let attempt = 0; attempt < 3; attempt += 1) {
+    const replay = await call("POST", `${scene.root}/dispatches`, scene.admin, body);
+    assert.equal(replay.status, 200, `repetição ${attempt + 1}: ${replay.text}`);
+    assert.equal(replay.json.data?.id ?? replay.json.id, firstId, "o mesmo envio");
+  }
+  const rows = itemsOf(await call("GET", `${scene.root}/dispatches`, scene.admin));
+  assert.deepEqual(rows.map((row) => row.sequence).sort(), [1, 2], "a repetição não cria linha");
+  // A mesma chave em outra notificação é conflito, e nada nasce lá.
+  const other = await seedLetterScene(tenantId, userId, { identity: { name: "Outra Pessoa Sintetica", street: "Rua Outra" } });
+  const conflict = await call("POST", `${other.root}/dispatches`, other.admin, body);
+  assert.equal(conflict.status, 409, conflict.text);
+  assert.equal(conflict.reason, "client_action_conflict");
+  assert.equal(itemsOf(await call("GET", `${other.root}/dispatches`, other.admin)).length, 1);
 });

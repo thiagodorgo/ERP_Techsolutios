@@ -13,7 +13,9 @@ import express from "express";
 
 import { verifyChain } from "../src/modules/impound/impound.hashchain.js";
 import { InMemoryNotificationDispatchRepository } from "../src/modules/impound/impound.notification-dispatch.repository.js";
+import { countDelivery, matchesDeliveryFilter, summarizeDelivery } from "../src/modules/impound/impound.notification-dispatch.js";
 import { NotificationDispatchService } from "../src/modules/impound/impound.notification-dispatch.service.js";
+import type { NotificationDispatch } from "../src/modules/impound/impound.notification-dispatch.types.js";
 import { InMemoryNotificationRepository } from "../src/modules/impound/impound.notifications.repository.js";
 import {
   NotificationService,
@@ -926,4 +928,316 @@ test("T-U7 endereço corrigido: a carta do envio nº 1 devolve o endereço usado
     const letter = await call(tenantId, userId, processId, sent.notificationId, { dispatch_id: second.id }, true);
     assert.equal(letter.json.data.recipient.address.street, "Rua Nova Sentinela Y");
   });
+});
+
+// ── Emenda 4, E4.11 passo 5 — os casos restantes da tabela de E4.6 (memória) ─────────────────────────────────
+test("T-U2 emitir com o corpo antigo: a resposta mantém os campos antigos e o envio nº 1 nasce só com canal e data (com recipient_ref, o rótulo digitado)", async () => {
+  reset();
+  const tenantId = randomUUID();
+  const userId = randomUUID();
+  const a = actor(tenantId, userId);
+  const service = createMemoryNotificationService();
+  const issuedAt = new Date(Date.now() - 2 * MS_PER_DAY);
+
+  // Só canal e data.
+  const processId = await makeProcess(tenantId);
+  const due = await dueOwnerNotification(getMemoryNotificationRepositoryForTests(), tenantId, processId);
+  const issued = await service.issue(a, processId, due.id, { channel: "POSTAL", issued_at: issuedAt.toISOString() });
+  assert.deepEqual(
+    { id: issued.id, status: issued.status, channel: issued.channel, issuedAt: issued.issuedAt?.toISOString(), recipientRef: issued.recipientRef, kind: issued.kind },
+    { id: due.id, status: "ISSUED", channel: "POSTAL", issuedAt: issuedAt.toISOString(), recipientRef: undefined, kind: "OWNER_INITIAL" },
+  );
+  const rows = await service.dispatchService!.list(a, processId, due.id);
+  assert.equal(rows.length, 1);
+  const first = rows[0]!;
+  assert.deepEqual(
+    {
+      sequence: first.sequence,
+      channel: first.channel,
+      sentAt: first.sentAt.toISOString(),
+      party: first.recipientPartyId,
+      role: first.recipientRole,
+      contact: first.recipientContactId,
+      label: first.recipientLabel,
+      ar: first.arNumber,
+      returnedAt: first.returnedAt,
+    },
+    { sequence: 1, channel: "POSTAL", sentAt: issuedAt.toISOString(), party: undefined, role: undefined, contact: undefined, label: undefined, ar: undefined, returnedAt: undefined },
+    "envio nº 1 só com canal e data",
+  );
+
+  // Corpo antigo com o rótulo digitado (recipient_ref): fica na notificação e vira o rótulo do envio nº 1.
+  const process2 = await makeProcess(tenantId);
+  const due2 = await dueOwnerNotification(getMemoryNotificationRepositoryForTests(), tenantId, process2);
+  const issued2 = await service.issue(a, process2, due2.id, { channel: "IN_PERSON", recipient_ref: "Rotulo Antigo Digitado" });
+  assert.deepEqual({ status: issued2.status, channel: issued2.channel, recipientRef: issued2.recipientRef }, { status: "ISSUED", channel: "IN_PERSON", recipientRef: "Rotulo Antigo Digitado" });
+  const [second] = await service.dispatchService!.list(a, process2, due2.id);
+  assert.deepEqual(
+    { sequence: second!.sequence, channel: second!.channel, party: second!.recipientPartyId, label: second!.recipientLabel, sentAt: second!.sentAt.getTime() },
+    { sequence: 1, channel: "IN_PERSON", party: undefined, label: "Rotulo Antigo Digitado", sentAt: issued2.issuedAt!.getTime() },
+  );
+});
+
+test("T-U3 retorno: uma vez só (o segundo → 409 return_already_registered); OTHER sem nota → 400; data futura → 400; nada muda nas recusas", async () => {
+  reset();
+  const tenantId = randomUUID();
+  const userId = randomUUID();
+  const processId = await makeProcess(tenantId);
+  const owner = await makePerson(tenantId, processId, userId, { role: "OWNER", name: "Dona Sintetica Retorno", street: "Rua Retorno" });
+  const sent = await issuedTo(tenantId, userId, processId, owner);
+  const a = actor(tenantId, userId);
+  const dispatches = sent.service.dispatchService!;
+  const [first] = await dispatches.list(a, processId, sent.notificationId);
+  const day = first!.sentAt.toISOString();
+  const current = async () => (await dispatches.list(a, processId, sent.notificationId)).find((row) => row.id === first!.id)!;
+
+  await assert.rejects(
+    () => dispatches.recordReturn(a, processId, sent.notificationId, first!.id, { returned_at: day, result: "OTHER" }),
+    (error: any) => error.statusCode === 400 && error.reason === "other_note_required",
+  );
+  await assert.rejects(
+    () => dispatches.recordReturn(a, processId, sent.notificationId, first!.id, { returned_at: new Date(Date.now() + MS_PER_DAY).toISOString(), result: "DELIVERED" }),
+    (error: any) => error.statusCode === 400 && error.reason === "future_date",
+  );
+  await assert.rejects(
+    () => dispatches.recordReturn(a, processId, sent.notificationId, first!.id, { result: "DELIVERED" }),
+    (error: any) => error.statusCode === 400 && error.reason === "required_field",
+  );
+  await assert.rejects(
+    () => dispatches.recordReturn(a, processId, sent.notificationId, first!.id, { returned_at: day, result: "TALVEZ" }),
+    (error: any) => error.statusCode === 400 && error.reason === "invalid_result",
+  );
+  assert.equal((await current()).returnedAt, undefined, "as recusas não gravam retorno");
+
+  const returned = await dispatches.recordReturn(a, processId, sent.notificationId, first!.id, { returned_at: day, result: "ABSENT" });
+  assert.deepEqual({ result: returned.result, by: returned.returnedBy, at: returned.returnedAt?.toISOString() }, { result: "ABSENT", by: userId, at: day });
+  await assert.rejects(
+    () => dispatches.recordReturn(a, processId, sent.notificationId, first!.id, { returned_at: day, result: "DELIVERED" }),
+    (error: any) => error.statusCode === 409 && error.reason === "return_already_registered",
+  );
+  const kept = await current();
+  assert.deepEqual({ result: kept.result, at: kept.returnedAt?.toISOString() }, { result: "ABSENT", at: day }, "o 1º retorno fica");
+  // OTHER com nota é aceito (em outro envio).
+  const second = (await dispatches.create(a, processId, sent.notificationId, { channel: "POSTAL", recipient_role_id: owner.roleId })).dispatch;
+  const other = await dispatches.recordReturn(a, processId, sent.notificationId, second.id, {
+    returned_at: second.sentAt.toISOString(),
+    result: "OTHER",
+    note: "Devolvida sem motivo impresso",
+  });
+  assert.deepEqual({ result: other.result, note: other.resultNote }, { result: "OTHER", note: "Devolvida sem motivo impresso" });
+});
+
+// Serviço de envios sobre dublês (notificação e destinatário), para os casos em que o processo é só um uuid.
+function stubbedDispatchService(options: { kind?: ProcessNotification["kind"]; processStatus?: () => string } = {}) {
+  const tenant = randomUUID();
+  const processId = randomUUID();
+  const notificationId = randomUUID();
+  const notifications = {
+    findNotificationById: async (t: string, id: string) =>
+      t === tenant && id === notificationId
+        ? { id, tenantId: tenant, processId, kind: options.kind ?? "OWNER_INITIAL", status: "ISSUED", dueAt: new Date(), createdAt: new Date(), updatedAt: new Date() }
+        : undefined,
+    loadScheduleContext: async () => ({ status: options.processStatus?.() ?? "IN_YARD" }),
+  } as any;
+  const recipients = { resolve: async () => undefined, currentAddressContactIds: async () => new Map() } as any;
+  const service = new NotificationDispatchService(new InMemoryNotificationDispatchRepository(semCadeia), notifications, recipients);
+  return { service, a: actor(tenant), processId, notificationId };
+}
+
+test("T-U4 retorno no mesmo dia de São Paulo do envio é aceito, inclusive com envio às 23:30 de São Paulo (dia seguinte em UTC); retorno no dia anterior → 422 return_before_sent", async () => {
+  const { service, a, processId, notificationId } = stubbedDispatchService();
+  const send = async (sentAt: string, label: string) => (await service.create(a, processId, notificationId, { channel: "POSTAL", recipient_label: label, sent_at: sentAt })).dispatch;
+  const give = (id: string, returnedAt: string) => service.recordReturn(a, processId, notificationId, id, { returned_at: returnedAt, result: "DELIVERED" });
+
+  // Envio às 23:30 de São Paulo do dia 09/11 = 02:30Z do dia 10/11.
+  const late = await send("2026-11-10T02:30:00Z", "Destinatario Sintetico A");
+  // 23:59 de São Paulo do dia 08/11 (02:59Z do dia 09): dia anterior em São Paulo → 422.
+  await assert.rejects(
+    () => give(late.id, "2026-11-09T02:59:00Z"),
+    (error: any) => error.statusCode === 422 && error.reason === "return_before_sent",
+  );
+  // 09:00 de São Paulo do mesmo dia 09/11 (12:00Z do dia 09): mesmo dia de São Paulo, hora anterior e DATA UTC anterior → aceito.
+  const sameDay = await give(late.id, "2026-11-09T12:00:00Z");
+  assert.equal(sameDay.returnedAt?.toISOString(), "2026-11-09T12:00:00.000Z");
+
+  // Envio às 23:30 de São Paulo, retorno às 23:45 do mesmo dia (02:45Z do dia seguinte em UTC) → aceito.
+  const late2 = await send("2026-11-10T02:30:00Z", "Destinatario Sintetico B");
+  assert.equal((await give(late2.id, "2026-11-10T02:45:00Z")).result, "DELIVERED");
+
+  // Envio ao meio-dia de São Paulo; retorno na véspera às 23:59 de São Paulo, que em UTC JÁ é o dia do envio → 422.
+  const noon = await send("2026-11-10T15:00:00Z", "Destinatario Sintetico C");
+  await assert.rejects(
+    () => give(noon.id, "2026-11-10T02:59:00Z"),
+    (error: any) => error.statusCode === 422 && error.reason === "return_before_sent",
+    "a régua é o dia de São Paulo, não o dia UTC",
+  );
+  assert.equal((await service.list(a, processId, notificationId)).find((row) => row.id === noon.id)?.returnedAt, undefined);
+});
+
+test("T-U8 destinatário inválido: papel de outro processo e papel encerrado → 404; contato de outra pessoa e contato que não é endereço → 422; nada gravado (no novo envio e na emissão)", async () => {
+  reset();
+  const tenantId = randomUUID();
+  const userId = randomUUID();
+  const a = actor(tenantId, userId);
+  const processId = await makeProcess(tenantId);
+  const otherProcess = await makeProcess(tenantId);
+  const owner = await makePerson(tenantId, processId, userId, { role: "OWNER", name: "Dona Sintetica Valida", street: "Rua Valida", phone: "(00) 90000-0008" });
+  const elsewhere = await makePerson(tenantId, otherProcess, userId, { role: "OWNER", name: "Pessoa De Outro Processo", street: "Rua Outro Processo" });
+  const ended = await makePerson(tenantId, processId, userId, { role: "DRIVER", name: "Condutor Encerrado", street: "Rua Encerrada" });
+  await getMemoryProcessPartyRoleRepositoryForTests().end(tenantId, ended.roleId, userId);
+  const stranger = await makePerson(tenantId, processId, userId, { role: "BUYER", name: "Comprador Sintetico", street: "Rua Do Comprador" });
+  const phoneContact = (await getMemoryPartyRepositoryForTests().findById(tenantId, owner.partyId))!.contacts.find((c) => c.kind === "PHONE")!.id;
+  const cases: Array<{ name: string; body: Record<string, unknown>; status: number; reason: string }> = [
+    { name: "papel de outro processo", body: { recipient_role_id: elsewhere.roleId }, status: 404, reason: "recipient_role_not_found" },
+    { name: "papel encerrado", body: { recipient_role_id: ended.roleId }, status: 404, reason: "recipient_role_not_found" },
+    { name: "papel inexistente", body: { recipient_role_id: randomUUID() }, status: 404, reason: "recipient_role_not_found" },
+    { name: "contato de outra pessoa", body: { recipient_role_id: owner.roleId, recipient_contact_id: stranger.contactId }, status: 422, reason: "recipient_contact_mismatch" },
+    { name: "contato que não é endereço", body: { recipient_role_id: owner.roleId, recipient_contact_id: phoneContact }, status: 422, reason: "recipient_contact_mismatch" },
+  ];
+
+  // Na emissão: a notificação continua DUE e sem envio.
+  const service = createMemoryNotificationService();
+  const due = await dueOwnerNotification(getMemoryNotificationRepositoryForTests(), tenantId, processId);
+  const before = await snapshot(service, tenantId, processId, due.id, userId);
+  for (const item of cases) {
+    await assert.rejects(
+      () => service.issue(a, processId, due.id, { channel: "POSTAL", ...item.body }),
+      (error: any) => error.statusCode === item.status && error.reason === item.reason,
+      `emissão: ${item.name}`,
+    );
+    assert.deepEqual(await snapshot(service, tenantId, processId, due.id, userId), before, `emissão: ${item.name} não grava nada`);
+  }
+  assert.equal(before.status, "DUE");
+
+  // No novo envio: nenhuma linha nova e nenhum evento novo.
+  await service.issue(a, processId, due.id, { channel: "POSTAL", recipient_role_id: owner.roleId });
+  const issued = await snapshot(service, tenantId, processId, due.id, userId);
+  assert.equal(issued.dispatches, 1);
+  for (const item of cases) {
+    await assert.rejects(
+      () => service.dispatchService!.create(a, processId, due.id, { channel: "POSTAL", ...item.body }),
+      (error: any) => error.statusCode === item.status && error.reason === item.reason,
+      `novo envio: ${item.name}`,
+    );
+    assert.deepEqual(await snapshot(service, tenantId, processId, due.id, userId), issued, `novo envio: ${item.name} não grava nada`);
+  }
+  // Controle positivo: o comprador com o próprio endereço passa.
+  const ok = await service.dispatchService!.create(a, processId, due.id, { channel: "POSTAL", recipient_role_id: stranger.roleId, recipient_contact_id: stranger.contactId });
+  assert.equal(ok.dispatch.sequence, 2);
+});
+
+test("T-U9 process_in_auction: nos três estados de leilão e só para NOVO envio de OWNER_INITIAL; retorno e anulação seguem permitidos; outro tipo de notificação não é barrado", async () => {
+  let status = "IN_YARD";
+  const { service, a, processId, notificationId } = stubbedDispatchService({ processStatus: () => status });
+  const body = (label: string) => ({ channel: "POSTAL", recipient_label: label, sent_at: "2026-11-01T12:00:00Z" });
+  const open = (await service.create(a, processId, notificationId, body("Destinatario Antes Do Leilao 1"))).dispatch;
+  const open2 = (await service.create(a, processId, notificationId, body("Destinatario Antes Do Leilao 2"))).dispatch;
+  const open3 = (await service.create(a, processId, notificationId, body("Destinatario Antes Do Leilao 3"))).dispatch;
+  const targets = [open, open2, open3];
+  for (const [index, auction] of (["LOTTED", "AUCTIONED", "AUCTION_CLOSED"] as const).entries()) {
+    status = auction;
+    await assert.rejects(
+      () => service.create(a, processId, notificationId, body(`Destinatario Em ${auction}`)),
+      (error: any) => error.statusCode === 409 && error.reason === "process_in_auction",
+      `novo envio com o processo ${auction}`,
+    );
+    // Retorno e anulação seguem permitidos nesse estado.
+    const returned = await service.recordReturn(a, processId, notificationId, targets[index]!.id, { returned_at: "2026-11-02T12:00:00Z", result: "DELIVERED" });
+    assert.equal(returned.result, "DELIVERED", `retorno com o processo ${auction}`);
+    const voided = await service.void(a, processId, notificationId, targets[index]!.id, { reason: `Anulado em ${auction}` });
+    assert.ok(voided.voidedAt, `anulação com o processo ${auction}`);
+  }
+  assert.equal((await service.list(a, processId, notificationId)).length, 3, "nenhum envio novo nasceu durante o leilão");
+  for (const allowed of ["IN_YARD", "RECEPTION", "RELEASED"]) {
+    status = allowed;
+    assert.ok((await service.create(a, processId, notificationId, body(`Destinatario Em ${allowed}`))).dispatch.id, `fora do leilão (${allowed}) o novo envio passa`);
+  }
+
+  // Só OWNER_INITIAL: outro tipo de notificação recebe novo envio com o processo em leilão.
+  let otherStatus = "LOTTED";
+  const other = stubbedDispatchService({ kind: "COMPLEMENTARY_EDICT", processStatus: () => otherStatus });
+  for (const auction of ["LOTTED", "AUCTIONED", "AUCTION_CLOSED"]) {
+    otherStatus = auction;
+    const made = await other.service.create(other.a, other.processId, other.notificationId, { channel: "EDICT", recipient_label: `Edital Em ${auction}` });
+    assert.ok(made.dispatch.id, `edital complementar em ${auction}`);
+  }
+});
+
+test("T-U11 summarizeDelivery: tabela de casos (sem envio; só anulados; um em aberto; dois envios; último devolvido; anulado não é o último; sent_at retroativo; empate de sent_at desempata pela sequência)", () => {
+  let counter = 0;
+  const at = (day: number, hour = 12) => new Date(Date.UTC(2026, 10, day, hour));
+  const row = (sequence: number, sentAt: Date, fields: Partial<NotificationDispatch> = {}): NotificationDispatch => ({
+    id: `00000000-0000-4000-8000-${String(++counter).padStart(12, "0")}`,
+    tenantId: "t",
+    processId: "p",
+    notificationId: "n",
+    sequence,
+    channel: "POSTAL",
+    sentAt,
+    createdAt: sentAt,
+    updatedAt: sentAt,
+    ...fields,
+  });
+  const returned = (day: number, result: NotificationDispatch["result"]) => ({ returnedAt: at(day), result });
+  const voided = { voidedAt: at(20), voidedBy: "u", voidReason: "motivo sintetico" };
+  const pick = (rows: readonly NotificationDispatch[]) => {
+    const summary = summarizeDelivery(rows);
+    return {
+      count: summary.dispatchCount,
+      open: summary.openDispatches,
+      first: summary.firstSentAt?.toISOString().slice(0, 10),
+      last: summary.lastSentAt?.toISOString().slice(0, 10),
+      lastResult: summary.lastResult,
+      undelivered: summary.returnedUndelivered,
+      detailed: summary.detailed,
+      awaiting: matchesDeliveryFilter(summary, "awaiting_return"),
+      filterUndelivered: matchesDeliveryFilter(summary, "returned_undelivered"),
+    };
+  };
+  const none = { count: 0, open: 0, first: undefined, last: undefined, lastResult: undefined, undelivered: false, detailed: false, awaiting: false, filterUndelivered: false };
+  const table: Array<{ name: string; rows: NotificationDispatch[]; expected: ReturnType<typeof pick> }> = [
+    { name: "sem envio (emitida antiga, sem linha)", rows: [], expected: none },
+    { name: "só anulados", rows: [row(1, at(1), voided), row(2, at(2), { ...returned(3, "ABSENT"), ...voided })], expected: none },
+    {
+      name: "um envio em aberto",
+      rows: [row(1, at(1))],
+      expected: { count: 1, open: 1, first: "2026-11-01", last: "2026-11-01", lastResult: undefined, undelivered: false, detailed: true, awaiting: true, filterUndelivered: false },
+    },
+    {
+      name: "dois envios, o último entregue",
+      rows: [row(1, at(1), returned(2, "WRONG_ADDRESS")), row(2, at(3), returned(5, "DELIVERED"))],
+      expected: { count: 2, open: 0, first: "2026-11-01", last: "2026-11-03", lastResult: "DELIVERED", undelivered: false, detailed: true, awaiting: false, filterUndelivered: false },
+    },
+    {
+      name: "último devolvido",
+      rows: [row(1, at(1), returned(2, "DELIVERED")), row(2, at(3), returned(5, "REFUSED"))],
+      expected: { count: 2, open: 0, first: "2026-11-01", last: "2026-11-03", lastResult: "REFUSED", undelivered: true, detailed: true, awaiting: false, filterUndelivered: true },
+    },
+    {
+      name: "o último é anulado: vale o anterior",
+      rows: [row(1, at(1), returned(2, "DELIVERED")), row(2, at(3), { ...returned(5, "ABSENT"), ...voided })],
+      expected: { count: 1, open: 0, first: "2026-11-01", last: "2026-11-01", lastResult: "DELIVERED", undelivered: false, detailed: true, awaiting: false, filterUndelivered: false },
+    },
+    {
+      name: "em aberto para um e devolvido para outro (as duas situações juntas)",
+      rows: [row(1, at(1)), row(2, at(3), returned(5, "REFUSED"))],
+      expected: { count: 2, open: 1, first: "2026-11-01", last: "2026-11-03", lastResult: "REFUSED", undelivered: true, detailed: true, awaiting: true, filterUndelivered: true },
+    },
+    {
+      name: "sent_at retroativo: o nº 2 foi enviado ANTES do nº 1; o último é o nº 1",
+      rows: [row(1, at(5), returned(6, "REFUSED")), row(2, at(2))],
+      expected: { count: 2, open: 1, first: "2026-11-02", last: "2026-11-05", lastResult: "REFUSED", undelivered: true, detailed: true, awaiting: true, filterUndelivered: true },
+    },
+    {
+      name: "empate de sent_at: desempata pela maior sequência",
+      rows: [row(2, at(4), returned(6, "DELIVERED")), row(1, at(4), returned(5, "ABSENT"))],
+      expected: { count: 2, open: 0, first: "2026-11-04", last: "2026-11-04", lastResult: "DELIVERED", undelivered: false, detailed: true, awaiting: false, filterUndelivered: false },
+    },
+  ];
+  for (const item of table) {
+    assert.deepEqual(pick(item.rows), item.expected, item.name);
+    assert.deepEqual(pick([...item.rows].reverse()), item.expected, `${item.name} (ordem de entrada invertida)`);
+  }
+  // As contagens da trilha saem da mesma função e se sobrepõem.
+  assert.deepEqual(countDelivery(table.map((item) => summarizeDelivery(item.rows))), { awaitingReturn: 3, returnedUndelivered: 3 });
 });
