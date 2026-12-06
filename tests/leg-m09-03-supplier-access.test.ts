@@ -537,3 +537,173 @@ test("T-05-recorte-filial-patio-perfil-filtros (filhos) e T-05-volta-nulos (filh
   assert.deepEqual(ids(await pv.list(t.org, {})), { ids: [vVis.id, vInv.id, vNul.id].sort(), total: 3 });
   assert.deepEqual(ids(await td.list(t.org, {})), { ids: [dVis.id, dInv.id, dNul.id].sort(), total: 3 });
 });
+
+// ---------------------------------------------------------------------------------------------
+// Rotas reais (app em memória): consumidor do abastecimento e permissão de escrita do vínculo.
+// ---------------------------------------------------------------------------------------------
+
+type RouteSeed = {
+  readonly baseUrl: string;
+  readonly tenantId: string;
+  readonly orgManagerId: string;
+  readonly restrictedManagerId: string;
+  readonly viewerId: string;
+  readonly branchVisible: string;
+  readonly branchOther: string;
+};
+
+async function withSupplierRoutes(callback: (seed: RouteSeed) => Promise<void>): Promise<void> {
+  process.env.LOG_LEVEL = "silent";
+  process.env.CORE_SAAS_PERSISTENCE = "memory";
+  const [
+    { createApp },
+    { resetFuelLogRuntimeForTests },
+    { resetVehicleRuntimeForTests },
+    { resetSupplierRuntimeForTests, getMemorySupplierRepositoryForTests },
+    { CoreSaasRegistry },
+    { MemoryCoreSaasAdapter },
+    { InMemoryCoreSaasStore },
+  ] = await Promise.all([
+    import("../src/app.js"),
+    import("../src/modules/fuel-logs/index.js"),
+    import("../src/modules/vehicles/index.js"),
+    import("../src/modules/suppliers/index.js"),
+    import("../src/modules/core-saas/services/core-saas.service.js"),
+    import("../src/modules/core-saas/services/memory-core-saas.adapter.js"),
+    import("../src/modules/core-saas/store/core-saas.store.js"),
+  ]);
+  resetFuelLogRuntimeForTests();
+  resetVehicleRuntimeForTests();
+  resetSupplierRuntimeForTests();
+  const core = new CoreSaasRegistry(new InMemoryCoreSaasStore());
+  const tenant = core.createTenant({ name: "Org Rotas M09-03", modules: ["dashboard", "work_orders"] });
+  const mk = (name: string, roles: string[]) =>
+    core.createUser({ tenantId: tenant.id, name, email: `${randomUUID()}@example.com`, roles });
+  const orgManager = mk("Gestor Org", ["manager"]);
+  const restrictedManager = mk("Gestor Restrito", ["manager"]);
+  const viewer = mk("Consulta", ["viewer"]);
+  const branchVisible = randomUUID();
+  const branchOther = randomUUID();
+  const directory = getMemorySupplierRepositoryForTests().accessDirectory;
+  directory.registerTarget(tenant.id, "BRANCH", branchVisible);
+  directory.registerTarget(tenant.id, "BRANCH", branchOther);
+  directory.grant(tenant.id, orgManager.id, { type: "ORGANIZATION", resourceId: null });
+  directory.grant(tenant.id, viewer.id, { type: "ORGANIZATION", resourceId: null });
+  directory.grant(tenant.id, restrictedManager.id, { type: "BRANCH", resourceId: branchVisible });
+  const server = createApp(new MemoryCoreSaasAdapter(core)).listen(0);
+  await new Promise<void>((resolve) => server.once("listening", resolve));
+  const address = server.address() as { port: number };
+  try {
+    await callback({
+      baseUrl: `http://127.0.0.1:${address.port}`,
+      tenantId: tenant.id,
+      orgManagerId: orgManager.id,
+      restrictedManagerId: restrictedManager.id,
+      viewerId: viewer.id,
+      branchVisible,
+      branchOther,
+    });
+  } finally {
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+    resetFuelLogRuntimeForTests();
+    resetVehicleRuntimeForTests();
+    resetSupplierRuntimeForTests();
+  }
+}
+
+async function call(
+  seed: RouteSeed,
+  userId: string,
+  role: string,
+  method: string,
+  path: string,
+  body?: unknown,
+): Promise<{ readonly status: number; readonly body: any }> {
+  const response = await fetch(`${seed.baseUrl}${path}`, {
+    method,
+    headers: { "content-type": "application/json", "x-tenant-id": seed.tenantId, "x-user-id": userId, "x-role": role },
+    body: body === undefined ? undefined : JSON.stringify(body),
+  });
+  const text = await response.text();
+  return { status: response.status, body: text ? JSON.parse(text) : null };
+}
+
+test("T-05-volta-fuel-consumidor: referência invisível → 400 invalid_supplier_reference sem mudança; visível funciona; leitura não resolve nome invisível", async () => {
+  await withSupplierRoutes(async (seed) => {
+    const mkSupplier = async (name: string, branch: string) => {
+      const res = await call(seed, seed.orgManagerId, "manager", "POST", "/api/v1/suppliers", {
+        name,
+        accessScopes: [{ type: "BRANCH", resourceId: branch }],
+      });
+      assert.equal(res.status, 201, JSON.stringify(res.body));
+      return res.body.data.id as string;
+    };
+    const visible = await mkSupplier("Posto Visível", seed.branchVisible);
+    const hidden = await mkSupplier("Posto Oculto", seed.branchOther);
+    const vehicle = await call(seed, seed.orgManagerId, "manager", "POST", "/api/v1/vehicles", { plate: "MNO9P03", model: "Guincho" });
+    assert.equal(vehicle.status, 201, JSON.stringify(vehicle.body));
+    const vehicleId = vehicle.body.data.id as string;
+    const base = { vehicle_id: vehicleId, station_type: "external", liters: 10, total_value: 50, odometer: 1000 };
+
+    const before = await call(seed, seed.orgManagerId, "manager", "GET", "/api/v1/fuel-logs");
+    const denied = await call(seed, seed.restrictedManagerId, "manager", "POST", "/api/v1/fuel-logs", { ...base, supplier_id: hidden });
+    assert.equal(denied.status, 400);
+    assert.equal(denied.body.error.reason, "invalid_supplier_reference");
+    const afterDenied = await call(seed, seed.orgManagerId, "manager", "GET", "/api/v1/fuel-logs");
+    assert.equal(afterDenied.body.items.length, before.body.items.length);
+
+    const ok = await call(seed, seed.restrictedManagerId, "manager", "POST", "/api/v1/fuel-logs", { ...base, supplier_id: visible });
+    assert.equal(ok.status, 201, JSON.stringify(ok.body));
+    assert.equal(ok.body.data.supplierId, visible);
+    assert.equal(ok.body.data.supplierName, "Posto Visível");
+    const logId = ok.body.data.id as string;
+
+    const patchDenied = await call(seed, seed.restrictedManagerId, "manager", "PATCH", `/api/v1/fuel-logs/${logId}`, { supplier_id: hidden });
+    assert.equal(patchDenied.status, 400);
+    assert.equal(patchDenied.body.error.reason, "invalid_supplier_reference");
+    const unchanged = await call(seed, seed.orgManagerId, "manager", "GET", `/api/v1/fuel-logs/${logId}`);
+    assert.equal(unchanged.body.data.supplierId, visible);
+
+    const hiddenLog = await call(seed, seed.orgManagerId, "manager", "POST", "/api/v1/fuel-logs", { ...base, odometer: 1200, supplier_id: hidden });
+    assert.equal(hiddenLog.status, 201, JSON.stringify(hiddenLog.body));
+    const readByOrg = await call(seed, seed.orgManagerId, "manager", "GET", `/api/v1/fuel-logs/${hiddenLog.body.data.id}`);
+    assert.equal(readByOrg.body.data.supplierName, "Posto Oculto");
+    const readByRestricted = await call(seed, seed.restrictedManagerId, "manager", "GET", `/api/v1/fuel-logs/${hiddenLog.body.data.id}`);
+    assert.equal(readByRestricted.status, 200);
+    assert.equal(readByRestricted.body.data.supplierName, null);
+  });
+});
+
+test("T-05-vinculo-escrita-permissao e T-05-escrita-permissoes: sem create/update → 403 e nada muda; read sozinho não escreve; com permissão e escopo positivo POST/PATCH funcionam; GET só exige read", async () => {
+  await withSupplierRoutes(async (seed) => {
+    const listCount = async () =>
+      (await call(seed, seed.orgManagerId, "manager", "GET", "/api/v1/suppliers")).body.items.length as number;
+    const n0 = await listCount();
+    const postDenied = await call(seed, seed.viewerId, "viewer", "POST", "/api/v1/suppliers", {
+      name: "Sem permissão",
+      accessScopes: [{ type: "BRANCH", resourceId: seed.branchVisible }],
+    });
+    assert.equal(postDenied.status, 403);
+    assert.equal(await listCount(), n0);
+
+    const created = await call(seed, seed.restrictedManagerId, "manager", "POST", "/api/v1/suppliers", {
+      name: "Com permissão",
+      accessScopes: [{ type: "BRANCH", resourceId: seed.branchVisible }],
+    });
+    assert.equal(created.status, 201, JSON.stringify(created.body));
+    const id = created.body.data.id as string;
+
+    const patchDenied = await call(seed, seed.viewerId, "viewer", "PATCH", `/api/v1/suppliers/${id}`, {
+      name: "Alterado sem update",
+      accessScopes: [],
+    });
+    assert.equal(patchDenied.status, 403);
+    const readByViewer = await call(seed, seed.viewerId, "viewer", "GET", `/api/v1/suppliers/${id}`);
+    assert.equal(readByViewer.status, 200);
+    assert.equal(readByViewer.body.data.name, "Com permissão");
+
+    const patched = await call(seed, seed.restrictedManagerId, "manager", "PATCH", `/api/v1/suppliers/${id}`, { name: "Alterado" });
+    assert.equal(patched.status, 200, JSON.stringify(patched.body));
+    assert.equal(patched.body.data.name, "Alterado");
+  });
+});
