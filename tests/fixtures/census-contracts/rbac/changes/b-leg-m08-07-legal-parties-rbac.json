@@ -1,0 +1,18 @@
+{
+  "schemaVersion": 1,
+  "id": "b-leg-m08-07-legal-parties-rbac",
+  "reason": "B-LEG-M08-07: administradores gerem o emitente e a conta de remessa; o complemento legado de autorizacao de transporte acessa somente o cadastro correspondente.",
+  "decisionRef": "B-LEG-M08-07",
+  "operations": [
+    { "kind": "grant", "role": "super_admin", "permission": "organization_legal:manage", "after": "parties:merge" },
+    { "kind": "grant", "role": "super_admin", "permission": "parties:bank_account_manage", "after": "organization_legal:manage" },
+    { "kind": "grant", "role": "super_admin", "permission": "parties:screen_authorized_transporters", "after": "parties:bank_account_manage" },
+    { "kind": "grant", "role": "platform_admin", "permission": "organization_legal:manage", "after": "parties:merge" },
+    { "kind": "grant", "role": "platform_admin", "permission": "parties:bank_account_manage", "after": "organization_legal:manage" },
+    { "kind": "grant", "role": "platform_admin", "permission": "parties:screen_authorized_transporters", "after": "parties:bank_account_manage" },
+    { "kind": "grant", "role": "tenant_admin", "permission": "organization_legal:manage", "after": "parties:merge" },
+    { "kind": "grant", "role": "tenant_admin", "permission": "parties:bank_account_manage", "after": "organization_legal:manage" },
+    { "kind": "grant", "role": "tenant_admin", "permission": "parties:screen_authorized_transporters", "after": "parties:bank_account_manage" },
+    { "kind": "grant", "role": "legacy_complement_transport_authorizations", "permission": "parties:screen_authorized_transporters", "after": "vehicles:update" }
+  ]
+}

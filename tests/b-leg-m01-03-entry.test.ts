@@ -8,6 +8,10 @@ process.env.LOG_LEVEL = "silent";
 
 import { createMemoryImpoundService, resetImpoundRuntimeForTests } from "../src/modules/impound/impound.service.js";
 import { ImpoundError, type ImpoundActorContext } from "../src/modules/impound/impound.types.js";
+import {
+  getMemoryVehicleTypeRepositoryForTests,
+  resetVehicleTypeRuntimeForTests,
+} from "../src/modules/vehicle-types/vehicle-types.service.js";
 
 function actor(tenantId = randomUUID()): ImpoundActorContext {
   return {
@@ -20,7 +24,15 @@ function actor(tenantId = randomUUID()): ImpoundActorContext {
 
 function setup() {
   resetImpoundRuntimeForTests();
+  resetVehicleTypeRuntimeForTests();
   return createMemoryImpoundService();
+}
+
+// B-LEG-M12-12C (A18/T-U33) — o servidor passou a exigir que o tipo informado exista NA organização (404 senão).
+// O teste semeia os tipos que usa; as asserções do M01-03 não mudam.
+async function seedVehicleType(tenantId: string): Promise<string> {
+  const created = await getMemoryVehicleTypeRepositoryForTests().create({ tenantId, name: `Tipo ${randomUUID().slice(0, 6)}`, category: "CAR" });
+  return created.id;
 }
 
 // B-LEG-M12-12 — mínimo da entrada manual (RN-PP-016) exigido pelo servidor; as regras do M01-03 abaixo
@@ -134,7 +146,8 @@ test("B-LEG-M01-03: conclusão do app leva chassi, RENAVAM, documento e motorist
 test("B-LEG-M01-03: tipo filtra por organização e documento de remoção participa da busca", async () => {
   const service = setup();
   const a = actor();
-  const wantedType = randomUUID();
+  const wantedType = await seedVehicleType(a.tenantId);
+  const otherType = await seedVehicleType(a.tenantId);
   const wanted = await service.create(a, {
     ...MINIMUM_ENTRY,
     profile_id: randomUUID(), origin_authority: "Órgão A", vehicle_plate: "AAA1A11",
@@ -143,7 +156,7 @@ test("B-LEG-M01-03: tipo filtra por organização e documento de remoção parti
   await service.create(a, {
     ...MINIMUM_ENTRY,
     profile_id: randomUUID(), origin_authority: "Órgão A", vehicle_plate: "BBB2B22",
-    vehicle_type_id: randomUUID(), removal_document_number: "REM-2026-0099",
+    vehicle_type_id: otherType, removal_document_number: "REM-2026-0099",
   });
 
   assert.deepEqual((await service.list(a, { vehicle_type_id: wantedType })).items.map((item) => item.id), [wanted.id]);

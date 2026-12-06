@@ -65,6 +65,20 @@ export const LEITORES_VIVOS: readonly Leitor[] = [
     pendencia: null,
   },
   {
+    arquivo: "src/modules/impound/impound-prisma.repository.ts",
+    regra: "R2",
+    texto: "this.client.jurisdictionProfile.findMany({",
+    motivo: "filtro servidor de processos sem foto obrigatória lê required_photo_sets por tenant antes da paginação",
+    pendencia: null,
+  },
+  {
+    arquivo: "src/modules/impound/impound-prisma.repository.ts",
+    regra: "R2",
+    texto: "const profiles = await this.client.jurisdictionProfile.findMany({",
+    motivo: "conferência de vistorias (M02-09): required_photo_sets em LOTE, uma consulta por tabela; filtrada por tenant_id + id do perfil dos processos da própria organização",
+    pendencia: null,
+  },
+  {
     arquivo: "src/modules/owner-portal/owner-portal.service.ts",
     regra: "R4",
     texto: "getPortalProfile(",
@@ -98,6 +112,20 @@ export const LEITORES_VIVOS: readonly Leitor[] = [
     texto:
       "): (row: BillingOutboxRow, port: { ensureCustomer(profile: { readonly name: string; readonly document: string; readonly email?: string }): Promise<{ readonly customerId: string }> }) => Promise<CustomerResolution> {",
     motivo: "falso positivo (E1.6): assinatura de tipo do cliente da cobrança, sem relação com o perfil normativo",
+    pendencia: null,
+  },
+  {
+    arquivo: "src/modules/impound/impound-prisma.repository.ts",
+    regra: "R1",
+    texto: "FROM jurisdiction_profiles jp",
+    motivo: "B-LEG-M12-12C: prévia/aplicabilidade da entrada lê escopo e catálogo da diária do perfil vivo (o processo ainda não existe; mesmas entradas do loadAccrualContext)",
+    pendencia: null,
+  },
+  {
+    arquivo: "src/modules/impound/impound.repository.ts",
+    regra: "R3",
+    texto: 'profile: { readonly scope?: EntryPricingContext["profileScope"]; readonly dailyServiceCatalogId?: string },',
+    motivo: "porta em memória do mesmo leitor (anotação de tipo)",
     pendencia: null,
   },
 ];

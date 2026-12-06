@@ -1,0 +1,19 @@
+{
+  "schemaVersion": 1,
+  "id": "b-leg-m02-09-inspection-review-screen-rbac",
+  "reason": "Registra no contrato RBAC derivado a tela de conferência de vistorias e fotos (Pátios) para administradores e perfis principais, preservando a ordem do catálogo de telas.",
+  "decisionRef": "B-LEG-M02-09",
+  "operations": [
+    { "kind": "grant", "role": "super_admin", "permission": "screen:patios.inspectionReview", "after": "screen:patios.processes" },
+    { "kind": "grant", "role": "tenant_admin", "permission": "screen:patios.inspectionReview", "after": "screen:patios.processes" },
+    { "kind": "grant", "role": "platform_admin", "permission": "screen:patios.inspectionReview", "after": "screen:patios.processes" },
+    { "kind": "grant", "role": "legacy_consultation", "permission": "screen:patios.inspectionReview", "after": "screen:patios.processes" },
+    { "kind": "grant", "role": "legacy_management_consultation", "permission": "screen:patios.inspectionReview", "after": "screen:patios.processes" },
+    { "kind": "grant", "role": "legacy_yard_operator", "permission": "screen:patios.inspectionReview", "after": "screen:patios.processes" },
+    { "kind": "grant", "role": "legacy_release_operator", "permission": "screen:patios.inspectionReview", "after": "screen:patios.processes" },
+    { "kind": "grant", "role": "legacy_yard_supervisor", "permission": "screen:patios.inspectionReview", "after": "screen:patios.processes" },
+    { "kind": "grant", "role": "legacy_unit_manager", "permission": "screen:patios.inspectionReview", "after": "screen:patios.processes" },
+    { "kind": "grant", "role": "legacy_unit_authority_manager", "permission": "screen:patios.inspectionReview", "after": "screen:patios.processes" },
+    { "kind": "grant", "role": "legacy_finance", "permission": "screen:patios.inspectionReview", "after": "screen:patios.processes" }
+  ]
+}

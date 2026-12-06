@@ -34,6 +34,9 @@ export type FinancialTitleActorContext = {
   readonly userId: string;
   readonly roles: readonly Role[];
   readonly permissions: readonly Permission[];
+  // B-LEG-M04-02a (§3.1) — negações individuais VIGENTES do ator. Ausente = lista vazia (modo memória).
+  // Só a regra por lado lê este campo; a lista efetiva de `permissions` já vem sem as chaves negadas.
+  readonly deniedPermissions?: readonly Permission[];
 };
 
 export type FinancialTitle = {
@@ -65,6 +68,13 @@ export type FinancialTitle = {
   // e direção (delta de itens lançados depois do 1º faturamento). Só o caminho de faturamento popula.
   readonly parentTitleId?: string;
   readonly clientActionId?: string;
+  // B-LEG-M04-02b (§3.2) — vínculo de parcela: os três juntos ou nenhum (CHECK financial_titles_installment_chk).
+  readonly launchId?: string;
+  readonly installmentNumber?: number;
+  readonly installmentTotal?: number;
+  // B-LEG-M04-02b (§3.6) — origem da conta (categoria kind=ORIGEM) e forma de pagamento prevista (DocumentType).
+  readonly originCategoryId?: string;
+  readonly documentTypeId?: string;
   readonly createdBy?: string;
   readonly updatedBy?: string;
   readonly createdAt: Date;
@@ -100,6 +110,12 @@ export type CreateFinancialTitleInput = {
   // B-SAN3-02 — só o faturamento (createForWorkOrderInUnit) popula; o create público NUNCA.
   readonly parentTitleId?: string;
   readonly clientActionId?: string;
+  // B-LEG-M04-02b — só os caminhos de lançamento em parcelas (installments / create com chave) populam.
+  readonly launchId?: string;
+  readonly installmentNumber?: number;
+  readonly installmentTotal?: number;
+  readonly originCategoryId?: string;
+  readonly documentTypeId?: string;
   readonly createdBy?: string;
   readonly updatedBy?: string;
 };
@@ -143,6 +159,7 @@ export type CreateFinancialTitleForSourceInput = {
 export type UpdateFinancialTitleInput = {
   readonly tenantId: string;
   readonly financialTitleId: string;
+  readonly partyId?: string;
   readonly partyName?: string;
   readonly document?: string;
   readonly category?: string;
@@ -152,6 +169,9 @@ export type UpdateFinancialTitleInput = {
   readonly amount?: number;
   readonly dueDate?: Date;
   readonly accountId?: string;
+  // B-LEG-M04-02b (§3.6) — PATCH: ausente = não muda (não há "limpar").
+  readonly originCategoryId?: string;
+  readonly documentTypeId?: string;
   readonly updatedBy?: string;
 };
 
@@ -193,10 +213,19 @@ export type ListFinancialTitleInput = {
   readonly tenantId: string;
   readonly includeDeleted: boolean;
   readonly direction?: string;
+  // B-LEG-M04-02a (§3.1) — recorte por lados permitidos: quem só tem um lado vê só aquele lado,
+  // nos itens E no total. Ausente = os dois lados (quem tem a chave geral).
+  readonly directions?: readonly string[];
   readonly status?: string;
   readonly partyType?: string;
   readonly costCenterId?: string;
   readonly financialCategoryId?: string;
+  // B-LEG-M04-01 — filtro por CAIXA/conta de liquidação prevista (financeiro-001 "Caixa"; T-12).
+  readonly accountId?: string;
+  // B-LEG-M04-02b (§3.6) — filtros novos da lista.
+  readonly launchId?: string;
+  readonly originCategoryId?: string;
+  readonly documentTypeId?: string;
   readonly overdue?: boolean;
   readonly dueFrom?: Date;
   readonly dueTo?: Date;
@@ -222,3 +251,32 @@ export class FinancialTitleError extends Error {
     this.name = "FinancialTitleError";
   }
 }
+
+// B-LEG-M04-01 — PONTE DETERMINÍSTICA pessoa→título (cadastro rápido no ato, financeiro-004). O título
+// referencia Customer/Supplier (snapshots financeiros) por party_type+party_id; a identidade multipapel
+// completa é do M08. Ambíguos NÃO são fundidos aqui (esperam o fluxo de mesclagem do M08).
+export type QuickPartyType = "customer" | "supplier";
+
+// Payload de cadastro rápido aceito em POST /financial-titles (campo `party`), subconjunto do cadastro
+// de cliente/fornecedor. name obrigatório; document habilita o reuso determinístico por documento EXATO.
+export type QuickPartyPayload = {
+  readonly name: string;
+  readonly document?: string;
+  readonly phone?: string;
+  readonly email?: string;
+  readonly address?: string;
+  readonly city?: string;
+  readonly state?: string;
+  readonly zipCode?: string;
+  readonly notes?: string;
+  readonly category?: string; // fornecedor
+};
+
+// Resultado da ponte: a pessoa vinculada ao título. created=true → cadastro novo; false → reuso por documento.
+export type PartyBridgeResult = {
+  readonly type: QuickPartyType;
+  readonly id: string;
+  readonly name: string;
+  readonly document?: string;
+  readonly created: boolean;
+};

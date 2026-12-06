@@ -7495,3 +7495,204 @@ $ git show <head>:agent-orchestration/controle/decisoes.md | grep -A15 "D-INDICE
 - **Pendências da saída (a) que o DoD da §E2.4 lista — conferidas por `git grep` na `origin/main` (`80e9fc4ba`) e neste head, as três JÁ registradas em `controle/pendencias.md`, nenhuma duplicada aqui:** **(1)** `P-SAN305-T11G-SEM-COMPLETUDE` (BAIXA; o censo T11g não confere completude da lista contra o que a rota lê) — 1 ocorrência nos dois lados; **(2)** `P-RATEIO-PERIODO-POR-TABELA-SEM-TESTE` (BAIXA; o filtro PRÓPRIO de cada uma das outras 3 consultas de anexo segue sem teste) — 1 ocorrência nos dois lados; **(3)** o item do comentário defasado DENTRO da `P-EVIDENCIA-FORA-DA-FRANQUIA` (MÉDIA), que a entrada traz como "acrescentado pela Emenda E2 (só se o dono escolher a saída (a) do cartão `indice-rateio`): o comentário de `src/modules/subscription-billing/metering/metering.types.ts:9` passa a estar defasado — o inventário do rateio teria 5 tabelas e o medidor de arquivos, 4". **Com esta decisão a condição está satisfeita e o item passa a valer**, sem mudar o dono (o bloco de assinatura que tocar o medidor, único que pode editar o arquivo, PROIBIDO para este bloco). A `P-EVIDENCIA-FORA-DO-RATEIO`, que é da saída (b), **NÃO é criada**: segue citada apenas como irmã na entrada da franquia.
 - **Índice de pendências:** `controle/pendencias-indice.md` é GERADO por `agent-orchestration/controle/gerar-indice-pendencias.py` e não é digitado. Como esta fatia não alterou nenhuma entrada de `controle/pendencias.md`, rodar o gerador de novo não deixa diff (medido, item 3 do diário do dev).
 - **KPI:** não tocado — congelado por `D-GOV-PROPORCIONAL` (§C3, item 8(5)).
+
+# D-DONO-0412-LOCALIZACAO-PRE-REQUISITO (2026-12-04) — localização é condição para entrar no app de guincho
+
+- **decisão do dono:** a localização é pré-requisito de uso para a pessoa alcançada por `field_location:send`; atualiza o item 1 (C1) de `REGISTRO-B-SAN3-17-CONFLITOS` para o celular em serviço.
+- **respostas P1–P6 (TRANSCRIÇÃO ERRADA de 04/12 — não vale; o texto fica como estava, e a correção de 05/12 está logo abaixo):** todas na alternativa (a): a fila de trabalho continua guardada; a chave geral desligada abre as configurações de localização; quem não tem a permissão não passa pelo portão; localização aproximada bloqueia; nenhum envio em segundo plano; uma aparência com tokens Pátio Sul.
+- **execução:** bloco `B-LOC-GATE-APP`; aviso versionado `2026-12.b-loc-gate.v1`; somente quatro rotas ficam fora do portão: `/splash`, `/login`, `/change-password`, `/location-gate`.
+
+### Correção de 2026-12-05 — `P-742-DECISOES-TRANSCRICAO` (achado C2-02 da junta do #742, médio, registro)
+
+> Redator `reg-0512-cl-215` (Claude Opus 5.5, nível normal, declarado), no PR de registro `B-REG-0412`. O que estava escrito
+> fica na linha marcada acima, sem apagar. **Por que mudou:** a junta do #742 (cadeira C2) comparou a linha "respostas P1–P6"
+> com a fonte, a emenda global da localização (fora do repositório, linhas 27–44), e achou P1, P5 e P6 com outro sentido; nesta
+> correção, conferindo P2, P3 e P4 contra a mesma fonte, a P3 e a P2 também estavam imprecisas. Comando da junta:
+> `git diff origin/main...e07dd40cd -- agent-orchestration/controle/decisoes.md | grep '^+'`.
+
+- **Palavras do dono (04/12 ~11:21 SP):** *"O consentimento de localização, tanto para o app de guincho quanto para o app de polícia, eles devem ser pré-requisito para iniciar o sistema. Sem a autorização de localização, beleza, a gente tem que pedir autorização ao usuário, mas sem autorização ele não entra no sistema. A gente tem que pedir por causa da LGPD, não é isso??"*
+- **Resposta do dono às 11:22, sobre a base legal:** *"Contrato / função pública (Recomendado)"*. App de guincho: execução do contrato com o prestador (LGPD art. 7 V); app da autoridade: execução de política pública / competência legal (art. 7 III e art. 23); aviso em destaque de que a localização é condição de uso (art. 9 §3). Atualiza a resposta 6.1 = (a) de 13–14/11 (`REGISTRO-B-SAN3-17-CONFLITOS`, C1) para o celular em serviço; o registro do aceite do aviso continua, mas o texto deixa de chamar de "consentimento livre".
+- **Respostas P1–P8 do plano do `B-LOC-GATE-APP` (04/12 ~12:10 SP), todas na recomendação — a transcrição certa:**
+  - **P1 = (a):** o trabalho já guardado no celular **continua sendo ENVIADO** com o app bloqueado; só não se captura localização nova. **Conflito §A2 registrado e resolvido pelo dono:** a emenda dizia que a fila "sincroniza quando a localização voltar"; vale a resposta P1 — o trabalho sobe, e é a localização nova que espera.
+  - **P2 = (a):** a chave geral de localização do aparelho desligada **também bloqueia** (tela com "Ligar a localização").
+  - **P3 = (a):** o portão **barra só os perfis de campo que enviam localização** (hoje, todo guincheiro).
+  - **P4 = (a):** exige localização **exata**; a aproximada não entra.
+  - **P5 = (a):** na revogação, as localizações capturadas e não enviadas são apagadas, como hoje; **trabalho nunca é apagado**.
+  - **P6 = (a):** quem aceitou o aviso antigo **aceita uma vez o novo** ("condição de uso"), por nova versão do texto.
+  - **P7 = (a)** (recomendado) e **P8** (conferir o contrato do prestador antes de ligar em produção) não bloqueiam o código.
+- **Fecha** a `P-742-DECISOES-TRANSCRICAO` (pendência da migração, fora do repositório) no merge deste PR.
+
+## Registro de 05/12 — B-REG-0412: as decisões do dono de 03 a 05/12 (redator `reg-0512-cl-215`, Claude Opus 5.5, nível normal, declarado)
+
+> Fonte das palavras do dono: o registro de decisões do estudo da migração e as emendas globais, fora do repositório
+> (`~/erp-pausa-2026-10-03/legado-patio/estudo-2911/decisoes-dono.md` e `.../EXEC/emendas/EM-GLOBAL-*.md`). As palavras vão
+> literais, entre aspas, com os erros de digitação e de ditado por voz. O que é leitura do orquestrador está marcado como
+> "leitura declarada" (§A6). As que entram no contrato estão no item 13 do §C7 (`CLAUDE.md` e o espelho `AGENTS.md`), no
+> mesmo PR. Nada foi apagado: as versões superadas ficam escritas, marcadas como tal.
+> **Repositório público:** ficam fora daqui chaves, caminhos com nome de usuário, e-mails (inclusive o endereço do
+> remetente do sistema), valores de conta, percentuais de uso e nomes de pessoa.
+
+## D-DONO-0312-TOPO-ESTUDA-TODA-REPROVACAO (2026-12-03 ~08:35 SP; ampliada ~10:50) — SUPERADA em 04/12 pela D-DONO-0412-NORMAL-PRIMEIRO-TOPO-NA-VOLTA e pela D-DONO-0412-ALI-NO-ESTUDO-DA-FALHA
+
+- **Palavras do dono:** *"Quando um bloco não for aprovado, coloca o modelo de topo investigando sua falha. O que aconteceu? Como é que se deve consertar aquela falha e tal. Uma análise preliminar com modelo de topo. Um estudo."* E, às ~10:50: *"Não existe de um PR voltar 210 vezes... Voltou a segunda vez, já é para fazer um estudo com modelo de topo e ver o que está acontecendo. E montar um plano para que ela volte corrigida de verdade."*
+- **O que valeu de 03/12 a 04/12 22:50:** todo PR em VOLTA passava primeiro por um estudo da falha no topo (GPT-6 Astra), com 6 partes (o que aconteceu, causa raiz, gravidade, conserto com teste vermelho, como evitar, bateria); o conserto, por outro agente, seguia o estudo; quem estuda não conserta.
+- **Por que está superada:** desde 04/12 22:50–22:53 o estudo da falha é de **2 modelos normais**, independentes e de casas diferentes; o topo entra na VOLTA só no **plano e no dev do conserto** (ver as duas decisões abaixo e o item 13(c) do §C7). Nunca tinha chegado ao repositório; entra aqui só como histórico.
+
+## D-DONO-0312-TESTE-INSTAVEL-MORRE (2026-12-03 16:20 SP) — teste instável não vira pendência: morre no bloco de arnês aberto no mesmo dia
+
+- **Palavras do dono:** *"os testes instáveis do 708 tem que morrer. Não pode sobrar pendência para frente. É igual às telas. Não vamos deixar lixo para trás. Vamos limpar tudo, deixar tudo redondinho."*
+- **Regra:** todo mandato que acha teste que falha sem diff registra a prova (teste, arquivo:linha, job, log) no diário e marca uma linha `INSTAVEL:`; o orquestrador o põe no bloco de arnês aberto **no mesmo dia**.
+- Rerun pode destravar o PR em curso, mas **nunca encerra o assunto**: o teste instável é consertado, não esquecido.
+- **Conserto proibido:** `sleep`, timeout maior, retry, skip ou asserção removida. **Leitura declarada:** o conserto é barreira determinística (rendezvous), como o contrato já pede para arnês concorrente.
+- **No contrato:** item 13(f) do §C7. **Exceção nominal:** a `D-DONO-0512-HC1B-TEMPO-LIMITE-POR-EMENDA`, abaixo.
+
+## D-DONO-0312-CLAUDE-APROVA-LOTES-DE-TELA (2026-12-03 ~12:20 e ~12:27 SP) — o Claude aprova os lotes de tela, num artefato com o porquê; o dono revisa na correção
+
+- **Palavras do dono (~12:20):** *"Claude, só um detalhe dessas telas. A sidebar, aprovada, já está em produção, é outro estilo, viu? E tudo que você aprovar pode seguir, não precisa de eu estar falando não. A gente já vai para correção quando tudo estiver pronto. Eu quero que você deixe no mais alto padrão, num padrão que a gente vinha trabalhando. [...] Não se esquecer da sidebar que entrou no sistema todinho. O padrão está aprovado e está em produção. Pode olhar lá. No AWS."*
+- **Palavras do dono (~12:27):** *"Agora é importante você criar uns artefatos igual esse que você me mostrou para aprovação. [...] E nos artefatos você dizer por que você aprova ou não aprova aquilo ali. [...] Eu quero ver. Eu não quero que você faça no escuro. Mas também eu não quero que você fique me perguntando direto. Fez, me mostra. Fez, me mostra. Não precisa da minha aprovação, eu quero ver."*
+- **O que muda:** o Claude aprova cada **lote de tela** e o libera para o dev, sem esperar o dono. Cada aprovação sai num artefato com a decisão item a item (APROVADO, APROVADO COM RESSALVA ou NÃO APROVADO) e 1 ou 2 linhas de porquê; o link vai ao dono, sem pergunta ("fez, mostra"). O dono revisa na fase de correção, com tudo pronto.
+- **Shell das telas:** o que está em produção (a sidebar da marca, PR #663). Nenhuma maquete ou tela usa outra sidebar.
+- **O que fica:** a maquete continua só no Claude (`D-DESIGN-SO-CLAUDE`); decisão de negócio nova, dinheiro, permissão e serviço externo pago continuam com o dono e a junta. **Leitura declarada:** a delegação vale para o que a tela mostra.
+- **No contrato:** item 13(g) do §C7, que prevalece sobre o §4 item 7 ("A escolha") só para os lotes de tela.
+
+## D-DONO-0412-TRIAGEM-RIGIDA (2026-12-04 ~09:40 SP) — só achado GRAVE volta o PR
+
+- **Como o dono decidiu:** perguntado como aumentar o ritmo, escolheu, entre 4 opções, **só a "Triagem rígida"** (as outras três ficaram como estavam). Não há fala literal além da escolha; a regra é o texto da opção.
+- **Regra:** vale para toda conferência, verificação e triagem de PR, e aplica à risca o item 10(3) do §C7.
+  1. **Só achado GRAVE volta o PR.** Grave é o que erra dinheiro, quebra permissão, vaza dado entre organizações ou perde dado, sempre com o comando que o reproduz.
+  2. **Médio e simples:** o conserto entra na mesma leva; o verificador não faz nova rodada inteira — roda o comando de cada achado, confere o teste que fica vermelho sem o conserto e confere o CI.
+  3. **Todo o resto** (médio grande, leve, forma, registro, texto) vira **pendência com bloco dono**, e o PR **entra**.
+  4. **Vereditos:** `APROVA`, `APROVA-COM-PENDENCIAS` (com a lista e o bloco dono de cada uma) ou `VOLTA` (só com achado grave).
+  5. O orquestrador faz a triagem final de toda VOLTA: VOLTA sem achado grave vira `APROVA-COM-PENDENCIAS`, e o PR segue para o merge com CI verde.
+- **No contrato:** item 13(e) do §C7.
+
+## D-DONO-0412-MFA-EMAIL-SES (2026-12-04 ~11:32 SP) — SUPERADA na resposta 1 pela D-DONO-0512-MFA-SO-POR-APP
+
+- **O que dizia a resposta 1 (escolhida no seletor, na opção recomendada pelo orquestrador):** nos perfis com 2FA obrigatório, o 2º fator seguia o app autenticador; para quem não era obrigado, ela abria também um código enviado por e-mail como 2º fator. **Esta parte não vale mais: não existe 2º fator por e-mail.**
+- **A resposta 2 continua:** preparar a contratação do Amazon SES, só de envio, sem caixa de resposta. Serviço pago: pesquisa (PD, ≥ 3 fontes) e junta unânime de 5 antes de ligar, e nada criado na AWS nem no DNS sem o "pode" final do dono. O endereço do remetente não se escreve neste repositório.
+
+## D-DONO-0512-MFA-SO-POR-APP (2026-12-05 ~00:15 SP) — o 2º fator é SÓ por app; o e-mail é só para a senha (VIGENTE)
+
+- **Palavras do dono:** *"MFA por e-mail; nós tínhamos definido que Receber e-mail era só receber a senha, resetada ou trocar a senha. Colocar a senha nova. O MFA ficou definido que seria por app. Lembra? Para quando, se o usuário tiver um e-mail invadido, ele não ter acesso ao MFA."*
+- **Regra:** o 2FA é **sempre** pelo app autenticador (TOTP), com os códigos de recuperação, para todos — obrigatórios e opcionais. **Não existe código de 2FA por e-mail.** Motivo do dono: quem invade o e-mail não pode ganhar o 2º fator.
+- **O e-mail (Amazon SES) serve só para a senha:** recuperação, troca, convite para criar a senha e senha provisória do 1º login. **Leitura declarada:** os avisos de segurança e a validação de e-mail da carência de 48 h do 2FA por app continuam, porque não entregam 2º fator.
+- **Supera** a resposta 1 da `D-DONO-0412-MFA-EMAIL-SES`, que fica escrita acima como histórico. A palavra do dono vale sobre a opção que o seletor tinha recomendado.
+- **Bloco:** `B-MFA-EMAIL-SES` passa a ser **`B-EMAIL-SENHA-SES`** (convite, recuperação, troca e senha provisória pelo SES, mais a carência de 48 h do 2FA por app); toca autenticação → junta completa.
+- **Conferido em 05/12:** o #705 (na `main`) já faz o 2FA só por TOTP e usa o e-mail só para convite e recuperação; nada no código precisa ser desfeito. O desvio existiu só no registro de 04/12 11:32.
+
+## D-DONO-0412-ANTIGRAVITY-2REV (2026-12-04 15:35 SP) — o Antigravity como segundo revisor dos PRs da migração
+
+- **Palavras do dono:** *"Vou usar o Gmail como segundo revisor aí"* / *"gemini..."* / *"vamos usar o antigravity como segundo revisor"* (ditado por voz: "Gmail" é o Gemini).
+- **Leitura declarada:** o Antigravity (Gemini) entra como **segundo** revisor de cada PR da migração, em paralelo com o 1º verificador de outra casa. Não substitui o 1º, e o achado dele é conferido antes de valer (`D-GEMINI-SEGUNDO-REVISOR`).
+
+## D-DONO-0412-ALI-API-4-E-RITMO (2026-12-04 15:55 SP) — uma chave nova do Alibaba ("Ali API 4") e trava de ritmo semanal
+
+- **Palavras do dono:** *"pegue essa key do Alibaba [...], chame ela de \"Ali API 4\" e coloque ela qwen/deepseek com ate 6 tarefas paralelas, retire das do codex e uma sua do limite que estipulamos"* / *"Suavize o codex e você. Retire 2 tarefas do codex e uma sua."* / *"Você vai poder lançar até 6 no Alibaba novo."* / *"[...] Temos que ter uma estratégia para você nem o Codex acabarem tudo de uma hora só."* (a frase sobre o consumo da semana fica fora, por ser uso de conta).
+- **Regra:** a chave nova vive só numa variável de ambiente do usuário, fora do repositório; até 6 tarefas somadas nos braços dela; nessa hora o Codex Plus perde 2 tarefas e o Claude perde 1 subagente (ajustados depois pela `D-DONO-0412-MAIS-CADEIRAS`). **Leitura declarada:** "retire 2 tarefas do codex" = o Plus, a única conta com mais de uma tarefa.
+- **Trava de ritmo semanal** no lançador (ferramenta fora do repositório): cada conta Codex só lança abaixo de uma linha de consumo proporcional ao tempo até a renovação; desligá-la é só por ordem do dono.
+
+## D-DONO-0412-CADEIRAS-FIXAS (2026-12-04 15:59 SP) e D-DONO-0412-MAIS-CADEIRAS (16:48 SP) — capacidade do Claude e do Codex Plus
+
+- **Palavras do dono (15:59):** *"Claude, eu quero duas cadeiras suas ajudando permanente no desenvolvimento e você faz as outras tarefas que você acabou de descrever."* / *"2 Permanente do Codex Plus. E a cobertura das contas codecs que porventura estiverem caídas. No máximo, 3 a 4 coberturas."*
+- **Palavras do dono (16:48):** *"Acrescente nos limites mais uma cadeira para você e outra cadeira para o Codex para ajudar no desenvolvimento. Precisamos andar."* e *"O codex 3 tem limite. Use-o."*
+- **Vigente:** Claude com até **5 subagentes**, 3 deles cadeiras fixas de dev; o orquestrador faz o resto (orquestração, telas, planos, emergência). Codex Plus com **3 tarefas fixas + até 4 coberturas** de conta Codex caída. As contas Codex 1 a 6 seguem com uma demanda cada; a conta 3 fica isenta da trava de ritmo. **Leitura declarada:** "3 a 4 coberturas" → teto 4; a cadeira nova do Codex foi para o Plus.
+
+## D-DONO-0412-CODEX-GPT6-SOL (2026-12-04 ~22:29 SP) — o nível normal do Codex passa a ser o GPT-6 Sol
+
+- **Palavras do dono:** *"Vamos aumentar o nível de todos os codecs tanto as contas quanto o plus, para 6.0 Sol."*
+- **Aplicado às 22:32:** o modelo padrão de todas as contas Codex passou de GPT-5.6 Sol para **GPT-6 Sol**. O topo segue **GPT-6 Astra**. Tarefas já em voo terminaram no modelo com que nasceram.
+- **No contrato:** item 13(a) do §C7, que atualiza a linha "Menor" da tabela do §C7.6 e o mapa do espelho Codex do §C7.6-bis ("GPT-5.6 Sol" → "GPT-6 Sol"). Ali a linha do Sol era "derivada da ordem do roster"; agora é **declarada pelo dono**.
+
+## D-DONO-0412-JUNTA-VIRA-TOPO-UNICO (2026-12-04 ~22:36 SP) — SUPERADA às 22:40 e às 22:45
+
+- **Palavras do dono:** *"Vamos alterar a orquestração a junta agora vai ser substituída por um único modelo de topo."*
+- **Respostas no seletor:** (1) o topo da OUTRA casa do dev; (2) as juntas em andamento (#741 e #742) terminam como estão; (3) vale só para a junta completa; (4) sem cota de topo, cai para o normal, declarado. Os itens 2 e 3 continuam valendo nas versões seguintes.
+
+## D-DONO-0412-JUNTA-VIRA-DOIS-TOPOS (2026-12-04 ~22:40 SP) — SUPERADA às 22:45
+
+- **Palavras do dono:** *"o modelo de topo da junta, na verdade, não é um. Vamos fazer com 2. E pode ser da mesma casa que fez codificou o programa. Pode ser da mesma casa do dev, com identidade nova. Dois modelos de topo no lugar das juntas."*
+- **O que fica dela na vigente:** 2 julgadores, identidades novas, a mesma casa do dev permitida, cada um com a lista COMPLETA de itens e sem ver o voto do outro; VOLTA se um achar GRAVE com comando; aprova só se os dois aprovam.
+
+## D-DONO-0412-JUNTA-DOIS-JULGADORES-OPUS-SOL (2026-12-04 ~22:45 SP) — a junta completa é de 2 julgadores NORMAIS (VIGENTE)
+
+- **Palavras do dono:** *"Em vez do fable, vamos usar o Opus 5.5 Ultracode. E em vez do Astra 6.2 no codex, vamos usar o 6.0 sol. nao eh mais topo"*.
+- **Regra:** a junta completa tem **2 julgadores**, com identidades novas: **Claude Opus 5.5 em ultracode** e **Codex GPT-6 Sol**. A mesma casa do dev é permitida. Cada um recebe a lista COMPLETA de itens (inclusive as regras do desenho, uma a uma) e julga sem ver o voto do outro. O PR **volta** se UM dos dois achar GRAVE dentro do bloco, com o comando que o reproduz; **aprova só se os dois aprovarem**. Os julgadores não usam a cota de topo.
+- **Leitura declarada:** o lado Claude roda como um fluxo de vários agentes Opus, com achadores por dimensão e verificação adversarial de cada achado antes do voto.
+- **Alcance:** só a junta completa; a trava automática que decide quem vai à junta (item 10(2) do §C7) não muda; as revisões reforçada e simples seguem com um revisor. As juntas em voo naquela hora (#741 e #742) terminaram no formato antigo.
+- **Confirmação do dono às ~22:47:** *"Vamos usar também o modelo de topo para planejar"* — o plano de bloco ficava no topo. **Superada às 22:53** pela `D-DONO-0412-NORMAL-PRIMEIRO-TOPO-NA-VOLTA` (o plano da 1ª passada é normal).
+- **No contrato:** item 13(b) do §C7, que prevalece sobre o item 10(1) e o item 12(2) ("3 cadeiras") só na composição da junta completa.
+
+## D-DONO-0412-DEV-NO-TOPO (2026-12-04 ~22:50 SP) — SUPERADA às 22:53 na 1ª passada; vale na VOLTA
+
+- **Palavras do dono:** *"No estudo da falha em toda volta, vamos botar 2 modelos normais, o Opus 5.5 em ultracode ou o GPT 6 Sol. Já o dev, vai ser o modelo de topo, somente o dev. O desenvolvedor, o resto fica nos modelos normais. Beleza?"*
+- **Respostas no seletor:** o plano segue no topo; sem cota de topo, o dev cai para o normal (Opus 5.5 ou GPT-6 Sol), com a troca declarada no diário; os devs já em voo terminam como estão.
+- **O que fica:** é a "arquitetura da VOLTA" a que a decisão seguinte se refere.
+
+## D-DONO-0412-NORMAL-PRIMEIRO-TOPO-NA-VOLTA (2026-12-04 ~22:53 SP) — 1ª passada toda no normal; o topo só quando o PR VOLTA (VIGENTE)
+
+- **Palavras do dono:** *"o plano que a gente tinha falado há pouco fica todos no modelo normal. Quando voltar por erro, aí entra essa arquitetura que a gente acabou de fazer com os modelos de topo. [...] A primeira vez entra tudo com o modelo normal. Se voltar, aí já volta com o modelo de topo na mesma arquitetura que a gente tinha feito."*
+- **1ª passada (todo bloco novo):** plano, crítica, dev, integração, verificação e julgamento nos modelos **normais**.
+- **Na VOLTA:** estudo da falha por **2 normais**; **plano e dev do conserto no TOPO**; conferência por normais. Sem cota de topo, cai para o normal, declarado no diário. A cada nova VOLTA do mesmo PR, o topo continua no plano e no dev do conserto. Devs em voo terminaram como estavam.
+- **No contrato:** item 13(c) do §C7.
+
+## D-DONO-0412-ALI-TOPO-NORMAL (2026-12-04 ~23:00 SP) — o Alibaba também tem normal e topo
+
+- **Palavras do dono:** *"o Alibaba tem os modelos de topo e os modelos normais. Não é um DeepSeek só não, tem os modelos de DeepSeek. E o Queen também."* (ditado por voz: "Queen" é o Qwen). No seletor: DeepSeek normal = `deepseek-v4-pro`, e "Confirmo" para o mapeamento abaixo.
+- **NORMAL:** Qwen 3.8 Max e DeepSeek V4 Pro. **TOPO (só na VOLTA, plano e dev do conserto):** Qwen 4 Max e DeepSeek V4 Pro 0813. Os quatro dividem a mesma chave e o mesmo teto de tarefas.
+- **No contrato:** item 13(a) do §C7.
+
+## D-DONO-0412-ALI-NO-ESTUDO-DA-FALHA (2026-12-04 ~23:58 SP) — o Alibaba entra no estudo da falha
+
+- **Palavras do dono:** *"Pode colocar o Alibaba para fazer o estudo da falha. Só tem o Opus e o GPT-Sol. O Alibaba também entra com os modelos correspondentes."*
+- **Regra:** o estudo da falha em toda VOLTA é de **2 modelos normais, independentes e de casas diferentes**, escolhidos entre Opus 5.5 em ultracode, GPT-6 Sol, Qwen 3.8 Max e DeepSeek V4 Pro. **Leitura declarada:** "modelos correspondentes" = os normais do Alibaba, porque o estudo é etapa normal. Confirmado ao dono: o topo só entra quando o PR volta.
+- **No contrato:** item 13(c) do §C7.
+
+## D-DONO-0512-MESMA-CASA-SEM-LIMITE (2026-12-05 ~00:00 SP) — sem segunda casa com limite, a mesma casa se repete, com contextos separados
+
+- **Palavras do dono:** *"E se faltar limite de uma casa, só pode ser repetida. Com memórias diferentes. Com contextos diferentes para cada agente."*
+- **Regra:** sem segunda casa com limite, os 2 agentes do estudo da falha podem ser da **mesma casa**. Cada um nasce com identidade nova, mandato, diário e worktree próprios; nenhum lê a saída, o diário ou a conversa do outro antes de entregar a sua; o diário de cada um declara qual limite faltou.
+- **Leitura declarada:** é a lógica do cruzamento do item 11(2) do §C7, e vale também para a conferência.
+- **No contrato:** item 13(c) do §C7.
+
+## D-DONO-0512-HC1B-TEMPO-LIMITE-POR-EMENDA (2026-12-05 10:08 SP) — EXCEÇÃO nominal à D-DONO-0312-TESTE-INSTAVEL-MORRE, só no HC1b (PR #747)
+
+- **Palavras do dono:** *"Pode subir o tempo limite do checklist por emenda e pode começar."* (resposta à pergunta do §6 do diário do dev do HC1b, depois de 3 das 25 rodadas do aceite 4 caírem por tempo de parede do arnês).
+- **Leitura declarada:** "checklist" = o arnês do teste do HC1b (a pergunta que estava na mesa). A saída escolhida é a (a): uma **emenda ao plano** do `B-ARNES-HC1B-CARGA` (a Emenda 2), escrita antes do código, que sobe os tempos-limite da PAREDE do arnês em três pontos, e só neles:
+  1. a transação do **teardown** em `tests/helpers/users-seg-desativado-sessao.ts`;
+  2. a transação da **montagem** que estourou o tempo para começar (no mesmo helper ou em `tests/bapporg2s_familia-helper.ts`; fora deles, o dev para e pede nova emenda);
+  3. o `timeout` do **teste** HC1b em `tests/bapporg2s_latencia-db.test.ts`.
+- **O que NÃO muda:** o **teto de 300 ms** do veredito (a asserção do bloco), as amostras, os aquecimentos, as contagens e a mediana do residual. Continuam proibidos `sleep`, retry, skip, `only` e asserção afrouxada.
+- **Conflito registrado (§A2), sem apagar a regra geral:** a `D-DONO-0312-TESTE-INSTAVEL-MORRE` proíbe "timeout maior" como conserto de teste instável. Esta decisão é do dono (fonte 1, §A1) e abre **uma exceção nominal**, restrita aos 3 pontos da Emenda 2 do HC1b. A regra geral continua inteira para todo o resto: a exceção não se estende por analogia a outro teste nem a outro número; outro caso precisa de nova decisão do dono. **Leitura declarada:** a exceção é compatível com o espírito da regra porque o que sobe é o tempo de limpeza e de montagem do arnês, não o que o teste mede.
+- **Fluxo:** emenda escrita antes do código → crítica de outra casa → dev → verificação de outra casa → merge. **Prova exigida pela emenda:** controle de fiação (o tempo novo trocado por 1 deixa o gancho vermelho, restaurado volta verde) e o aceite 4 refeito com 25/25 verdes; vermelho que sobrar é registrado e PARA.
+
+## D-DONO-0512-CHAVE-CAIXA-A (2026-12-05 ~21:26 SP) — chave de permissão com maiúscula passa a valer no modo banco, para TODAS as chaves (B-RBAC-CHAVE-CAIXA)
+
+- **Palavras do dono:** *"Confirmo que as perguntas foram dos fornecedores. E estou de acordo com as suas recomendações dessas perguntas agora."* (sobre as 4 perguntas listadas às ~18:21 com recomendação A; a pergunta P-CHAVE-CAIXA tinha recomendação A).
+- **O que a resposta A diz:** um bloco próprio corrige a comparação das chaves de permissão com maiúscula (`isValidPermission`: conjunto do catálogo na grafia original × consulta em minúsculas) **para TODAS as chaves**; é bloco de permissão, logo junta completa. O critério A6 do `B-LEG-M10-01a` espera este bloco.
+- **Leitura do planejador, declarada (§A6):** o desenho é o do §2.1 do plano do `B-RBAC-CHAVE-CAIXA` com a Emenda 1. O conjunto do catálogo vira um índice (chave normalizada → grafia do catálogo), com falha na carga do módulo se duas chaves colidirem depois de normalizar; `canonicalizePermission` devolve a grafia do catálogo e é a única porta de comparação (`isValidPermission` e `validatePermission` a chamam; o cabeçalho de desenvolvimento `x-permissions` também). **Só entrada toda ASCII é comparada com o catálogo:** `toLowerCase` dobra o sinal Kelvin (U+212A) em "k" e `trim` remove 19 espaços fora do ASCII, e a variante não pode passar a valer como a chave do catálogo. Isso deixa o bloco **mais estrito que a base** para entrada com ponto fora do ASCII nas chaves minúsculas (que a base aceitava); nenhuma chave do catálogo usa caractere fora do ASCII. O resolvedor do banco (`persistent-authorization.service.ts`) não muda: entrega a chave como está gravada, e as portas comparam por igualdade exata, então nenhuma permissão nasce por normalização.
+- **Efeito visível, declarado:** no modo banco, os perfis `legacy_*` deixam de receber 403 `screen_permission_required` nas telas cuja chave tem maiúscula, e `super_admin`, `platform_admin` e `tenant_admin` passam a ver "Instituições financeiras" no menu. É o que o catálogo aprovado já concede (o modo memória já se comportava assim).
+- **Pendências abertas pelo bloco:** `P-RBAC-GRAFIA-NAO-CANONICA-PASSA-INERTE`, `P-RBAC-PLATFORM-ADMIN-SEM-CONCESSAO-GLOBAL`, `P-RBAC-TELAS-PLATAFORMA-FORA-DO-CATALOGO`, `P-RBAC-CHAVE-FORA-DO-ASCII-NO-BANCO`, `P-RBAC-PAPEL-FORA-DO-ASCII` (em `pendencias.md`).
+
+## D-DONO-0512-TOPO-NO-PLANO-E-NA-CRITICA (2026-12-05 ~23:28 SP) — plano e crítica do plano no topo já na 1ª passada; dev e verificação no normal
+
+- **Fato (palavras do dono, ditadas por voz):** *"Vamos mudar agora, já documente tudo, já faça PR disso com mais alta prioridade. Agora, o plano do bloco, na primeira passada quem faz é o modelo de topo. A crítica do plano é o modelo de topo também. Aí vem o dev normal, a conferência de verificação normal. Beleza?"*
+- **Efeito:** na 1ª passada, o plano do bloco e a crítica do plano rodam no TOPO (Fable, GPT-6 Astra, Qwen 4 Max ou DeepSeek V4 Pro 0813); o dev, a integração e a conferência/verificação seguem no NORMAL (Opus 5.5, GPT-6 Sol, Qwen 3.8 Max ou DeepSeek V4 Pro). Atualiza, só no plano e na crítica, a `D-DONO-0412-NORMAL-PRIMEIRO-TOPO-NA-VOLTA` (item 13(c) do §C7). A VOLTA, a junta de 2 julgadores normais e a triagem rígida não mudam. Texto no contrato: §C7 item 14 do `CLAUDE.md`, espelhado no `AGENTS.md`.
+- **Por quê, medido pelo orquestrador em 05/12** (fora do repositório): 22 das 27 voltas do dia foram na crítica ou revisão de emenda do plano, e o topo entrou 24 vezes, quase sempre para refazer plano; as voltas depois do código caíram para 0,08 por tarefa de dev, mas a vazão caiu para 18 PRs e +149 h do plano.
+- **Leituras do orquestrador, declaradas (§A6):** a revisão de emenda de plano é crítica de plano (topo); a crítica é de outra casa que a do plano (item 11); sem cota de topo, cai para o normal declarado; vale para planos e críticas lançados a partir desta decisão, sem refazer o que já foi criticado.
+
+- **Complemento (2026-12-05 ~23:45 SP), palavras do dono:** *"O modelo de topo que vai fazer o plano, ele tem que passar a lista de testes necessários e o checklist para aprovação do que o deve fazer. [...] Ele deve instruir bem o dev para fazer o código de acordo com o que ele está pedindo, fazer os testes, certificar que está fazendo isso, aquilo, deixar o código bem redondinho para a tarefa do dev ser considerada concluída."* Efeito: todo plano do topo traz (a) a lista de testes necessários, com vermelho-controle e mutações literais; (b) o checklist de aprovação da tarefa do dev, que só conta como concluída com ele inteiro marcado, com comando e saída; (c) instruções ao dev. Leitura do orquestrador, declarada: a crítica confere a lista e o checklist, e a verificação usa o checklist como roteiro; plano sem eles volta na crítica. Texto no §C7 item 14.
+
+- **Complemento (2026-12-05 ~23:50 SP):** o dono escolheu o **Fable 5.2** como topo da casa Claude. Ele pediu "Fable 5.0"; o orquestrador informou que a versão disponível no Claude Code é a 5.2 e o dono escolheu a 5.2.
+
+## D-B-LEG-IMPRESSOS-F2A-LEITURA-TERMO (2026-12-06) — leitura declarada da F2a
+
+- **Leitura do bloco, declarada (§A6):** quem pode processar a liberação, dentro da alçada do processo, lê no termo os dados cadastrais que o documento imprime; quem só consulta o processo não lê o termo. A rota exige `impound:read`; o serviço exige também `release:process` e a alçada de pátio ou autoridade. A resposta é uma allowlist e mascara os dados pessoais sem `parties:read_personal`.
+- **Decisão do dono aplicada:** todo membro autenticado da organização pode ler somente o binário do logotipo da própria organização, por filial ou pátio, mesmo sem `branches:read` e fora da alçada operacional. Cadastro, anexo genérico e escrita do logo mantêm os portões anteriores. A organização vem do ator autenticado.
+- **Fonte e alcance:** plano B-LEG-IMPRESSOS-F2, §3.2, §3.3-bis, §3.5 e Emenda 5. F2a implementa apenas servidor e provas; as folhas visuais pertencem às fatias seguintes.
+
+## D-B-LEG-IMPRESSOS-F2B-LEITURAS (2026-12-06) — leituras declaradas da F2b (folha do termo de liberação)
+
+- **Leitura do dev, declarada (§A6):** o "dublê de fetch ganha a resposta do termo" do smoke da liberação foi feito chamando o leitor real do termo contra um `fetch` dublado, e a resposta passa por propriedade ao SSR, porque o smoke usa `renderToString` e não tem dublê de rede.
+- **Leitura do dev, declarada (§A6):** o logo da folha é a `<image>` do timbre da F1 dentro do SVG (mesma caixa de 70 × 70 pt), e não uma `<img>`, porque o plano manda reusar o timbre da F1; o rótulo acessível é `Logo de <razão social>`.
+- **Leitura do dev, declarada (§A6):** valor recebido vazio conta como `0,00` e como total zero (data da saída, sem rodapé de recibo), como o `number_format('')` do acervo.
+- **Fonte e alcance:** plano B-LEG-IMPRESSOS-F2, §6, §14.3, §14.6, §14.7, E4.1, E4.7 e E5.3. A F2b entra depois do #772 (F2a). As divergências que pedem decisão ficaram como pendência: `P-IMP-F2B-DATA-NO-FUSO-DO-PATIO`, `P-IMP-F2B-ENDERECO-DO-EMITENTE`, `P-IMP-F2B-RODAPE-CORPO` e `P-IMP-F2C-ITENS-COBRADOS`.

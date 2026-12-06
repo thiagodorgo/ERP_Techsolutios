@@ -1,10 +1,16 @@
 import type { VerifyChainResult } from "./impound.hashchain.js";
+import type { EntryBranchOptions, EntryChargePreview } from "./impound.service.js";
 import type {
   CustodyEvent,
   CustodyEventType,
   ImpoundProcess,
+  ImpoundProcessDetail,
   ImpoundStatus,
+  LegalRestrictionOrigin,
+  LegalRestrictionType,
   ListImpoundProcessResult,
+  ProcessLegalRestriction,
+  ProcessOperationalProfile,
 } from "./impound.types.js";
 
 // Labels PT-BR (neutralidade white-label: "autoridade/órgão/pátio/vaga", NUNCA termo de público-alvo/"polícia").
@@ -37,6 +43,7 @@ const EVENT_TYPE_LABELS: Record<CustodyEventType, string> = {
   NOTIFICATION: "Notificação",
   PRESENTATION: "Reapresentação",
   STATUS_CHANGE: "Mudança de estado",
+  SEAL: "Lacre confirmado",
   RELEASE: "Liberação",
   SETTLEMENT: "Quitação",
   AUCTION_PREP: "Preparação de leilão",
@@ -64,6 +71,13 @@ export function toImpoundProcessDto(process: ImpoundProcess) {
     vehicleCategory: process.vehicleCategory ?? null,
     vehicleTypeId: process.vehicleTypeId ?? null,
     removalDocumentNumber: process.removalDocumentNumber ?? null,
+    sealNumber: process.sealNumber ?? null,
+    engineNumber: process.engineNumber ?? null,
+    removalCalledTime: process.removalCalledTime ?? null,
+    removalArrivalTime: process.removalArrivalTime ?? null,
+    removalDistanceKm: process.removalDistanceKm ?? null,
+    removalOriginCity: process.removalOriginCity ?? null,
+    removalDestinationCity: process.removalDestinationCity ?? null,
     driverName: process.driverName ?? null,
     owner: {
       name: process.ownerName ?? null,
@@ -83,10 +97,14 @@ export function toImpoundProcessDto(process: ImpoundProcess) {
     yardId: process.yardId ?? null,
     profileId: process.profileId,
     branchId: process.branchId ?? null,
+    branchName: process.branchName ?? null,
     uopId: process.uopId ?? null,
+    uopName: process.uopName ?? null,
     status: process.status,
     statusLabel: STATUS_LABELS[process.status],
     enteredAt: process.enteredAt ? process.enteredAt.toISOString() : null,
+    // B-LEG-M12-12C — data de entrada informada na criação; confirma na recepção (vira enteredAt).
+    declaredEnteredAt: process.declaredEnteredAt ? process.declaredEnteredAt.toISOString() : null,
     frozenAt: process.frozenAt ? process.frozenAt.toISOString() : null,
     originAuthority: process.originAuthority,
     originAgentName: process.originAgentName ?? null,
@@ -119,12 +137,25 @@ export function toImpoundProcessListDto(result: ListImpoundProcessResult) {
       vehicleColor: process.vehicleColor ?? null,
       vehicleTypeId: process.vehicleTypeId ?? null,
       removalDocumentNumber: process.removalDocumentNumber ?? null,
+      sealNumber: process.sealNumber ?? null,
+      // B-LEG-M01-04a (A4) — motivos EM TEXTO das restrições ativas. Vetor vazio = nenhuma restrição
+      // registrada; a lista nunca afirma "sem restrição" (T-03) e nunca carrega case_number (A9/M9).
+      restrictionAlerts: (process.restrictionAlerts ?? []).map((alert) => ({
+        type: alert.type,
+        typeLabel: LEGAL_RESTRICTION_TYPE_LABELS[alert.type],
+        reason: alert.reason,
+      })),
       vehicleUnidentified: process.vehicleUnidentified,
       yardId: process.yardId ?? null,
       profileId: process.profileId,
+      branchId: process.branchId ?? null,
+      branchName: process.branchName ?? null,
+      uopId: process.uopId ?? null,
+      uopName: process.uopName ?? null,
       status: process.status,
       statusLabel: STATUS_LABELS[process.status],
       enteredAt: process.enteredAt ? process.enteredAt.toISOString() : null,
+      declaredEnteredAt: process.declaredEnteredAt ? process.declaredEnteredAt.toISOString() : null,
       releasedAt: process.releasedAt ? process.releasedAt.toISOString() : null,
       entryCount: process.entryCount ?? null,
       frozenAt: process.frozenAt ? process.frozenAt.toISOString() : null,
@@ -172,5 +203,126 @@ export function toVerifyDto(result: VerifyChainResult) {
     headHash: result.headHash,
     brokenAt: result.brokenAt ?? null,
     checkedAt: result.checkedAt,
+  };
+}
+
+// B-LEG-M12-12b — opções do modal de entrada manual: só id, nome e tipo de cada filial (nada de endereço, CNPJ
+// ou contato), e os padrões que o servidor herdaria.
+export function toEntryBranchOptionsDto(options: EntryBranchOptions) {
+  return {
+    yardId: options.yardId ?? null,
+    sectors: options.sectors.map((sector) => ({ id: sector.id, name: sector.name, kind: sector.kind })),
+    uops: options.uops.map((uop) => ({ id: uop.id, name: uop.name })),
+    defaultBranchId: options.defaultBranchId ?? null,
+    defaultUopId: options.defaultUopId ?? null,
+  };
+}
+
+// B-LEG-M12-12C — prévia dos itens de cobrança da entrada. Allowlist §2.8: nada de tenant_id, endereço ou CNPJ;
+// dinheiro em string canônica; tariffId/serviceCatalogId são referências que a tela devolve, nunca renderiza.
+export function toEntryChargePreviewDto(preview: EntryChargePreview) {
+  return {
+    entryDate: preview.entryDate.toISOString(),
+    currency: preview.currency,
+    items: preview.items.map((item) => ({
+      source: item.source,
+      serviceCatalogId: item.serviceCatalogId,
+      serviceCatalogName: item.serviceCatalogName,
+      kind: item.kind,
+      kindLabel: item.kindLabel,
+      billingMode: item.billingMode,
+      billingModeLabel: item.billingModeLabel,
+      quantity: item.quantity,
+      unitAmount: item.unitAmount,
+      totalAmount: item.totalAmount,
+      currency: item.currency,
+      tariffId: item.tariffId,
+      editable: item.editable,
+    })),
+    daily: preview.daily
+      ? {
+          serviceCatalogId: preview.daily.serviceCatalogId,
+          serviceCatalogName: preview.daily.serviceCatalogName,
+          billingMode: preview.daily.billingMode,
+          billingModeLabel: preview.daily.billingModeLabel,
+          quantity: preview.daily.quantity,
+          unitAmount: preview.daily.unitAmount,
+          currency: preview.daily.currency,
+          tariffId: preview.daily.tariffId,
+          previewOnly: preview.daily.previewOnly,
+        }
+      : null,
+    warnings: preview.warnings.map((warning) => ({ code: warning.code, message: warning.message })),
+  };
+}
+// B-LEG-M01-04a — rótulos PT-BR das restrições legais: a tela mostra TEXTO, nunca só cor ou sigla (A4/A11).
+const LEGAL_RESTRICTION_TYPE_LABELS: Record<LegalRestrictionType, string> = {
+  RENAJUD: "Renajud",
+  FINANCING: "Financiamento",
+  THEFT: "Furto/Roubo",
+  BLOCK: "Bloqueio",
+  JUDICIAL_CASE: "Processo judicial",
+};
+
+const LEGAL_RESTRICTION_ORIGIN_LABELS: Record<LegalRestrictionOrigin, string> = {
+  MANUAL: "Registro manual",
+  OFFICIAL_DOCUMENT: "Documento oficial",
+  EXTERNAL_LOOKUP: "Consulta externa",
+};
+
+// A9/E6 — caseNumber (número do processo judicial) aparece SÓ na superfície autenticada de leitura do dossiê
+// (impound:read). Nunca em lista, log, AuditLog, analytics, resposta de erro ou portal público.
+export function toLegalRestrictionDto(restriction: ProcessLegalRestriction) {
+  return {
+    id: restriction.id,
+    processId: restriction.processId,
+    type: restriction.type,
+    typeLabel: LEGAL_RESTRICTION_TYPE_LABELS[restriction.type],
+    reason: restriction.reason,
+    origin: restriction.origin,
+    originLabel: LEGAL_RESTRICTION_ORIGIN_LABELS[restriction.origin],
+    validFrom: restriction.validFrom.toISOString(),
+    validTo: restriction.validTo ? restriction.validTo.toISOString() : null,
+    caseNumber: restriction.caseNumber ?? null,
+    legacyBlockCode: restriction.legacyBlockCode ?? null,
+    closureReason: restriction.closureReason ?? null,
+    createdBy: restriction.createdBy ?? null,
+    updatedBy: restriction.updatedBy ?? null,
+    createdAt: restriction.createdAt.toISOString(),
+    updatedAt: restriction.updatedAt.toISOString(),
+  };
+}
+
+export function toLegalRestrictionListDto(restrictions: readonly ProcessLegalRestriction[]) {
+  return { items: restrictions.map(toLegalRestrictionDto) };
+}
+
+export function toLegalRestrictionAlertsDto(alerts: readonly { readonly type: LegalRestrictionType; readonly reason: string }[]) {
+  return alerts.map((alert) => ({
+    type: alert.type,
+    typeLabel: LEGAL_RESTRICTION_TYPE_LABELS[alert.type],
+    reason: alert.reason,
+  }));
+}
+
+// §1.1 — perfil operacional: km CALCULADO da remoção e plataforma do guincho. declaredVehicleValue é somente
+// leitura nesta superfície (a coluna existe para a carga do M14) e não alimenta cobrança.
+export function toOperationalProfileDto(profile: ProcessOperationalProfile | undefined) {
+  if (!profile) return null;
+  return {
+    removalKm: profile.removalKm ?? null,
+    removalPlatformType: profile.removalPlatformType ?? null,
+    declaredVehicleValue: profile.declaredVehicleValue ?? null,
+    updatedAt: profile.updatedAt.toISOString(),
+  };
+}
+
+// A5 — dossiê: o processo do M01 (com o documento de remoção do 03 e o lacre corrente) + restrições + perfil
+// operacional. ADITIVO: nenhuma chave existente foi removida ou renomeada (A12).
+export function toImpoundProcessDetailDto(detail: ImpoundProcessDetail) {
+  return {
+    ...toImpoundProcessDto(detail.process),
+    legalRestrictions: detail.legalRestrictions.map(toLegalRestrictionDto),
+    operationalProfile: toOperationalProfileDto(detail.operationalProfile),
   };
 }

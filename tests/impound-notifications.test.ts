@@ -253,12 +253,22 @@ test("(vii) issue/waive: carimba ISSUED (channel/recipient_ref/issued_at); WAIVE
     (error: unknown) => (error as { reason?: string }).reason === "notification_not_found",
   );
 
-  // cadeia I2: 2 DUE + 1 issued + 1 waived = 4 NOTIFICATION; verifyChain permanece valid.
+  // cadeia I2: 2 DUE + 1 issued + 1 dispatched + 1 waived = 5 NOTIFICATION; verifyChain permanece valid.
   const snapshot = await getMemoryImpoundRepositoryForTests().readChainSnapshot(tenantId, processId);
   assert.ok(snapshot);
   const result = verifyChain({ tenantId, processId, events: snapshot.events, head: snapshot.head, crossAnchors: snapshot.crossAnchors });
   assert.equal(result.valid, true);
-  assert.equal(snapshot.events.filter((event) => event.type === "NOTIFICATION").length, 4);
+  const chained = snapshot.events.filter((event) => event.type === "NOTIFICATION");
+  assert.equal(chained.length, 5);
+  // B-LEG-M08-05 (E4.3, E4.16) — a emissão com envio encadeia exatamente 1 `dispatched`, logo depois do `issued`
+  // da mesma notificação (seq do `dispatched` = seq do `issued` + 1).
+  const eventOf = (event: (typeof chained)[number]) => event.payload as { event?: string; notificationId?: string };
+  const dispatched = chained.filter((event) => eventOf(event).event === "dispatched");
+  assert.equal(dispatched.length, 1, "exatamente 1 dispatched");
+  const issuedEvent = chained.find((event) => eventOf(event).event === "issued" && eventOf(event).notificationId === ownerN.id);
+  assert.ok(issuedEvent, "o issued da notificação do proprietário está na cadeia");
+  assert.equal(eventOf(dispatched[0]).notificationId, ownerN.id);
+  assert.equal(dispatched[0].seq, issuedEvent.seq + 1, "o dispatched vem imediatamente depois do issued");
 });
 
 // ── (viii) isNotificationTrailComplete — true só com kinds exigíveis ISSUED/WAIVED; false com DUE/ausente ────

@@ -17,6 +17,8 @@ import { FinancialTitleError } from "./financial-title.types.js";
 import {
   PERIOD_WRITE_BLOCKING_STATUSES,
   invalidAccountReferenceError,
+  invalidDocumentTypeReferenceError,
+  invalidOriginCategoryReferenceError,
   invalidParentTitleReferenceError,
   periodClosedError,
   sourceAlreadyLaunchedError,
@@ -66,6 +68,13 @@ export class PrismaFinancialTitleRepository implements FinancialTitleRepository 
           // à mesma organização, OS e direção (migration 20260878000000).
           parent_title_id: input.parentTitleId ?? null,
           client_action_id: input.clientActionId ?? null,
+          // B-LEG-M04-02b — vínculo de parcela (só os lançamentos em parcelas/create com chave populam;
+          // os três nascem e morrem juntos pelo CHECK) + origem (categoria ORIGEM) + forma prevista.
+          launch_id: input.launchId ?? null,
+          installment_number: input.installmentNumber ?? null,
+          installment_total: input.installmentTotal ?? null,
+          origin_category_id: input.originCategoryId ?? null,
+          document_type_id: input.documentTypeId ?? null,
           created_by: input.createdBy ?? null,
           updated_by: input.updatedBy ?? null,
         },
@@ -112,6 +121,41 @@ export class PrismaFinancialTitleRepository implements FinancialTitleRepository 
     return record ? mapRecord(record) : undefined;
   }
 
+  // B-LEG-M04-02b (§3.4) — os títulos do lançamento em ordem de parcela, INCLUSIVE os excluídos
+  // logicamente (o replay os devolve com active=false). Sem filtro deleted_at de propósito.
+  async listByLaunch(tenantId: string, launchId: string): Promise<FinancialTitle[]> {
+    const records = await this.client.financialTitle.findMany({
+      where: { tenant_id: tenantId, launch_id: launchId },
+      orderBy: [{ installment_number: "asc" }, { id: "asc" }],
+    });
+    return records.map(mapRecord);
+  }
+
+  // E1-3 — janela da chave legada: o título MAIS ANTIGO com a mesma client_action_id na organização
+  // (criado antes do merge, quando a chave não tinha índice único). Determinístico: created_at, id.
+  async findFirstByClientActionId(tenantId: string, clientActionId: string): Promise<FinancialTitle | undefined> {
+    const record = await this.client.financialTitle.findFirst({
+      where: { tenant_id: tenantId, client_action_id: clientActionId },
+      orderBy: [{ created_at: "asc" }, { id: "asc" }],
+    });
+    return record ? mapRecord(record) : undefined;
+  }
+
+  // §3.4 — next-document: o maior `document` PURAMENTE NUMÉRICO (^[0-9]{1,9}$) entre os títulos NÃO
+  // excluídos da organização e da direção. Comparação NUMÉRICA (document é texto); sem nenhum -> undefined.
+  async findMaxNumericDocument(tenantId: string, direction: string): Promise<string | undefined> {
+    const rows = await this.client.$queryRaw<Array<{ document: string | null }>>`
+      SELECT document FROM financial_titles
+       WHERE tenant_id = ${tenantId}::uuid
+         AND direction = ${direction}
+         AND deleted_at IS NULL
+         AND document ~ '^[0-9]{1,9}$'
+       ORDER BY document::bigint DESC
+       LIMIT 1
+    `;
+    return rows[0]?.document ?? undefined;
+  }
+
   async update(input: UpdateFinancialTitleInput): Promise<UpdateFinancialTitleResult> {
     try {
       // DIN-004 — um UNICO UPDATE composto. O predicado monetario e o CASE de status leem a
@@ -119,7 +163,8 @@ export class PrismaFinancialTitleRepository implements FinancialTitleRepository 
       // por row lock (EvalPlanQual). Nenhum campo lateral pode escapar se o CAS falhar.
       const updatedCount = await this.client.$executeRaw`
         UPDATE financial_titles
-           SET party_name = CASE WHEN ${input.partyName !== undefined} THEN ${input.partyName ?? null} ELSE party_name END,
+           SET party_id = CASE WHEN ${input.partyId !== undefined} THEN ${input.partyId ?? null}::uuid ELSE party_id END,
+               party_name = CASE WHEN ${input.partyName !== undefined} THEN ${input.partyName ?? null} ELSE party_name END,
                document = CASE WHEN ${input.document !== undefined} THEN ${input.document ?? null} ELSE document END,
                category = CASE WHEN ${input.category !== undefined} THEN ${input.category ?? null} ELSE category END,
                cost_center_id = CASE WHEN ${input.costCenterId !== undefined} THEN ${input.costCenterId ?? null}::uuid ELSE cost_center_id END,
@@ -133,6 +178,8 @@ export class PrismaFinancialTitleRepository implements FinancialTitleRepository 
                END,
                due_date = CASE WHEN ${input.dueDate !== undefined} THEN ${input.dueDate ?? null}::timestamptz ELSE due_date END,
                account_id = CASE WHEN ${input.accountId !== undefined} THEN ${input.accountId ?? null}::uuid ELSE account_id END,
+               origin_category_id = CASE WHEN ${input.originCategoryId !== undefined} THEN ${input.originCategoryId ?? null}::uuid ELSE origin_category_id END,
+               document_type_id = CASE WHEN ${input.documentTypeId !== undefined} THEN ${input.documentTypeId ?? null}::uuid ELSE document_type_id END,
                updated_by = COALESCE(${input.updatedBy ?? null}::uuid, updated_by),
                updated_at = now()
          WHERE tenant_id = ${input.tenantId}::uuid
@@ -306,6 +353,16 @@ export class RlsPrismaFinancialTitleRepository implements FinancialTitleReposito
   findActiveBySource(tenantId: string, sourceType: string, sourceId: string, direction: string): Promise<FinancialTitle | undefined> {
     return withTenantRls(this.prismaClient, tenantId, (tx) => new PrismaFinancialTitleRepository(tx).findActiveBySource(tenantId, sourceType, sourceId, direction));
   }
+  // B-LEG-M04-02b — delegações RLS das leituras novas (mesmo idioma das demais).
+  listByLaunch(tenantId: string, launchId: string): Promise<FinancialTitle[]> {
+    return withTenantRls(this.prismaClient, tenantId, (tx) => new PrismaFinancialTitleRepository(tx).listByLaunch(tenantId, launchId));
+  }
+  findFirstByClientActionId(tenantId: string, clientActionId: string): Promise<FinancialTitle | undefined> {
+    return withTenantRls(this.prismaClient, tenantId, (tx) => new PrismaFinancialTitleRepository(tx).findFirstByClientActionId(tenantId, clientActionId));
+  }
+  findMaxNumericDocument(tenantId: string, direction: string): Promise<string | undefined> {
+    return withTenantRls(this.prismaClient, tenantId, (tx) => new PrismaFinancialTitleRepository(tx).findMaxNumericDocument(tenantId, direction));
+  }
   update(input: UpdateFinancialTitleInput): Promise<UpdateFinancialTitleResult> {
     return withTenantRls(this.prismaClient, input.tenantId, async (tx) => {
       const repository = new PrismaFinancialTitleRepository(tx);
@@ -375,10 +432,18 @@ function buildWhere(input: ListFinancialTitleInput): Prisma.FinancialTitleWhereI
   const now = new Date();
   const and: Prisma.FinancialTitleWhereInput[] = [];
   if (input.direction !== undefined) and.push({ direction: input.direction });
+  // B-LEG-M04-02a (§3.1) — recorte por lados permitidos, aplicado no WHERE (itens E total).
+  if (input.directions !== undefined) and.push({ direction: { in: [...input.directions] } });
   if (input.status !== undefined) and.push({ status: input.status });
   if (input.partyType !== undefined) and.push({ party_type: input.partyType });
   if (input.costCenterId !== undefined) and.push({ cost_center_id: input.costCenterId });
   if (input.financialCategoryId !== undefined) and.push({ financial_category_id: input.financialCategoryId });
+  // B-LEG-M04-01 — filtro por caixa/conta de liquidação prevista (financeiro-001 "Caixa"; T-12).
+  if (input.accountId !== undefined) and.push({ account_id: input.accountId });
+  // B-LEG-M04-02b (§3.6) — filtros novos da lista.
+  if (input.launchId !== undefined) and.push({ launch_id: input.launchId });
+  if (input.originCategoryId !== undefined) and.push({ origin_category_id: input.originCategoryId });
+  if (input.documentTypeId !== undefined) and.push({ document_type_id: input.documentTypeId });
   if (input.dueFrom !== undefined) and.push({ due_date: { gte: input.dueFrom } });
   if (input.dueTo !== undefined) and.push({ due_date: { lte: input.dueTo } });
   // overdue DERIVADO: vencido (due_date < agora) E status não-final. Espelha isTitleOverdue (InMemory).
@@ -418,6 +483,12 @@ function mapRecord(record: {
   readonly source_id: string | null;
   readonly parent_title_id: string | null;
   readonly client_action_id: string | null;
+  // B-LEG-M04-02b — vínculo de parcela + origem + forma.
+  readonly launch_id: string | null;
+  readonly installment_number: number | null;
+  readonly installment_total: number | null;
+  readonly origin_category_id: string | null;
+  readonly document_type_id: string | null;
   readonly created_by: string | null;
   readonly updated_by: string | null;
   readonly created_at: Date;
@@ -450,6 +521,11 @@ function mapRecord(record: {
     sourceId: record.source_id ?? undefined,
     parentTitleId: record.parent_title_id ?? undefined,
     clientActionId: record.client_action_id ?? undefined,
+    launchId: record.launch_id ?? undefined,
+    installmentNumber: record.installment_number ?? undefined,
+    installmentTotal: record.installment_total ?? undefined,
+    originCategoryId: record.origin_category_id ?? undefined,
+    documentTypeId: record.document_type_id ?? undefined,
     createdBy: record.created_by ?? undefined,
     updatedBy: record.updated_by ?? undefined,
     createdAt: record.created_at,
@@ -478,6 +554,13 @@ function translatePersistenceError(error: unknown): unknown {
     // `work_order` (as colunas da FK nova contêm work_order_id).
     if (target.includes("parent")) {
       return invalidParentTitleReferenceError();
+    }
+    // B-LEG-M04-02b — FKs novas: origem (categoria), forma (DocumentType) e lançamento.
+    if (target.includes("origin_category")) {
+      return invalidOriginCategoryReferenceError();
+    }
+    if (target.includes("document_type")) {
+      return invalidDocumentTypeReferenceError();
     }
     if (target.includes("work_order")) {
       return new FinancialTitleError(400, "FINANCIAL_TITLE_INVALID", "invalid_work_order_reference", "The referenced work order does not exist for this tenant.");

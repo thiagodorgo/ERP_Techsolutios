@@ -18729,3 +18729,152 @@ Origem de todas: o diário do orquestrador fora do repositório (`REGISTRO-PENDE
 - **origem:** CI da `main` no head `df35b5cc9`, run `46208181403`, tentativa 1; comparação com o CI do #646, run `46224180562`.
 - **fato:** o teste `EN3b: corrida do G14 — dono liga outro provedor sem commitar, enable espera e vira 409`, em `tests/ass-08c3-provider-routes-db.test.ts`, falhou na primeira tentativa do job `backend-postgres` da `main` (`# tests 1535`, `# pass 1534`, `# fail 1`, `# skipped 0`) e passou quando o job foi executado novamente. No CI do #646 passou nos dois jobs de backend.
 - **critério de encerramento:** a trilha de testes reproduz e elimina a intermitência sem afrouxar a asserção; o mesmo teste passa em rodadas repetidas de `backend` e `backend-postgres`, preservando a propriedade da corrida.
+
+## P-WEB-PROFISSIONAIS-ROTULO-ACEITE (2026-12-04) — tela web mantém o rótulo antigo — BAIXA
+
+- **status:** ABERTA · **gravidade:** BAIXA · **dono:** `B-SAN3-17-W` · **bloqueia:** não.
+- **fato:** a tela web de Profissionais ainda usa “consentimento”; `frontend/**` é proibido no B-LOC-GATE-APP.
+- **critério de encerramento:** a UI web usa “aviso”/“aceite”, sem alterar os contratos técnicos.
+
+## P-LOC-NOMES-TECNICOS-CONSENT (2026-12-04) — rota e coluna preservam nome técnico antigo — BAIXA
+
+- **status:** ABERTA · **gravidade:** BAIXA · **dono:** bloco de compatibilidade de contrato · **bloqueia:** não.
+- **fato:** nomes técnicos versionados ainda contêm `consent`; renomeá-los quebraria contrato e está fora do bloco.
+- **critério de encerramento:** decidir compatibilidade e migração sem quebrar clientes existentes.
+
+## P-LOC-GATE-APP-AUTORIDADE (2026-12-04) — autoridade precisa aplicar a condição operacional — ALTA
+
+- **status:** ABERTA · **gravidade:** ALTA de permissão · **dono:** `M09-02` · **bloqueia:** ativação ampla, não este PR.
+- **fato:** este bloco fecha o app de guincho; o app da autoridade está fora do escopo.
+- **critério de encerramento:** a autoridade aplica e testa a política aprovada sem ampliar papéis.
+
+## P-LOC-CONTRATO-DO-PRESTADOR (2026-12-04) — formalizar a condição no vínculo de trabalho — MÉDIA
+
+- **status:** ABERTA · **gravidade:** MÉDIA · **dono:** produto/jurídico P8 · **bloqueia:** ativação ampla, não este PR.
+- **fato:** o app informa a condição de uso, mas a formalização externa não pertence ao código deste bloco.
+- **critério de encerramento:** produto e jurídico registram a base e o texto operacional aprovado.
+
+## P-LOC-TRILHA-ACEITE-MELHOR-ESFORCO (2026-12-04) — aviso novo de perfil já ligado fica provado só no audit log — MÉDIA
+
+- **status:** ABERTA · **gravidade:** MÉDIA · **dono:** bloco backend do B-SAN3-17 · **bloqueia:** não.
+- **fato:** a auditoria é melhor esforço e reafirmar aceite num perfil já ligado mantém o carimbo anterior; a versão nova fica apenas em `audit_logs`.
+- **critério de encerramento:** o backend grava de forma durável a versão vigente também para perfil previamente ligado, com falha explícita e teste PostgreSQL.
+
+## P-LOC-GATE-POSICAO-AVISO-ANTIGO (2026-12-04) — posição colhida sob o aviso antigo ainda sai com o portão fechado — MÉDIA
+
+- **status:** ABERTA · **gravidade:** MÉDIA · **dono:** bloco seguinte de localização do app (M09) · **bloqueia:** não.
+- **fato:** com o aceite do texto antigo (`2026-11.b-san3-17.v1`), o portão fecha pedindo o aviso novo, mas o envio de posição (`field_location_service.dart`: `positionsStillAllowed` = aceito e registrado) e o envio da telemetria (só `settleDecision`) ainda mandam as posições colhidas sob o aceite antigo. A P1 (a) diz que nenhuma posição sai com o portão fechado. As posições foram colhidas com aceite válido e o servidor ainda guarda esse aceite; o conserto exige `field_location_service.dart` e `lib/core/telemetry/**`, proibidos no B-LOC-GATE-APP.
+- **critério de encerramento:** com o aviso mudado e ainda não aceito, o passe não envia posição nem telemetria com coordenada (teste no molde do F5 do `b129_location_gate_fila_test.dart`, com mutação), sem apagar o que foi colhido antes.
+
+## P-LEG-M11-06B-DICIONARIO-PERMISSOES (2026-12-05) — a tela Perfis de acesso não tem nome em português para toda ação — MÉDIA
+
+- **status:** ABERTA · **gravidade:** MÉDIA · **dono:** bloco de catálogo de rótulos de permissão (trilha de Usuários e perfis) · **bloqueia:** não.
+- **origem:** `B-LEG-M11-06b` (PR #750), resposta do dono Q29 = A.
+- **fato:** a tela mostra só as ações que já têm nome em português; o que não tem vira contagem por área ("+N outras ações de <área>"), sem chave técnica. Não existe fonte única de rótulo por permissão fora da página, e `RBAC_MATRIX.md` não dá rótulo.
+- **critério de encerramento:** existe uma fonte única e aprovada de rótulo em português por permissão, fora da página, e a tela deixa de agregar o que tem nome.
+
+## P-LEG-M11-06B-CONTAGEM-POR-PERFIL (2026-12-05) — o servidor não diz quantas pessoas têm cada perfil — MÉDIA
+
+- **status:** ABERTA · **gravidade:** MÉDIA · **dono:** bloco de leitura de usuários por perfil (backend de Usuários e perfis) · **bloqueia:** não.
+- **origem:** `B-LEG-M11-06b` (PR #750), resposta do dono Q28 = A.
+- **fato:** a leitura de perfis devolve perfil e permissões, sem a contagem de pessoas. Por isso o indicador se chama "Perfis no catálogo" e ficam fora da tela: "Perfis em uso", "Perfis sem ninguém", "Usuários por perfil", a coluna de usuários da lista e o alerta de combinações fora do normal.
+- **critério de encerramento:** o servidor devolve, por perfil, quantas pessoas o têm, e a tela passa a mostrar os indicadores acima com esse número.
+
+## P-LEG-M11-06B-AJUSTE-INDIVIDUAL-E-LEGADO-SEM-PAR (2026-12-05) — dois indicadores da tela Perfis de acesso seguem sem leitura — BAIXA
+
+- **status:** ABERTA · **gravidade:** BAIXA · **dono:** bloco de leitura agregada de ajustes individuais e do mapa de perfis do sistema antigo · **bloqueia:** não.
+- **origem:** `B-LEG-M11-06b` (PR #750).
+- **fato:** "Com ajuste individual" e "Do sistema antigo sem par" aparecem como "—" com "leitura ainda indisponível" e não são clicáveis: os ajustes individuais só se leem pessoa por pessoa, e o mapa do perfil antigo para a categoria nova não tem leitura para a tela.
+- **critério de encerramento:** existem a leitura agregada de ajustes individuais e a leitura do mapa do perfil antigo, e os dois indicadores mostram número e filtram a lista.
+
+## P-LEG-M11-06B-ROTULO-OPERADOR-DUPLICADO (2026-12-05) — dois perfis aparecem com o mesmo nome "Operador Logístico" — BAIXA
+
+- **status:** ABERTA · **gravidade:** BAIXA · **dono:** decisão do dono sobre o nome dos dois perfis · **bloqueia:** não.
+- **origem:** `B-LEG-M11-06b` (PR #750).
+- **fato:** os perfis `operator` e `technician` têm o mesmo rótulo desde o bloco pai (#714). A tela Perfis de acesso já separa "Financeiro · pátio" de "Financeiro · geral", mas a tela de Usuários mantém "Financeiro" para os dois; a divergência entre as duas telas fica registrada aqui.
+- **critério de encerramento:** o dono decide se os dois perfis ganham nomes distintos ou são agrupados, e se a tela de Usuários adota a mesma separação do Financeiro.
+
+## P-LEG-M11-06B-INVENTARIO-DE-FLUXOS-DEFASADO (2026-12-05) — o inventário de fluxos não cita a tela nova como leitora dos perfis — BAIXA
+
+- **status:** ABERTA · **gravidade:** BAIXA de documentação · **dono:** bloco que regenerar `docs/refino/inventario-fluxos.json` · **bloqueia:** não.
+- **origem:** `B-LEG-M11-06b` (PR #750), nota da revisão da Emenda 4.
+- **fato:** o arquivo gerado diz que nenhuma tela chama a leitura de perfis; a tela Perfis de acesso passou a chamá-la. O arquivo está fora do escopo permitido do bloco e nenhum teste o confere.
+- **critério de encerramento:** o inventário é regenerado e cita a tela Perfis de acesso.
+
+## P-RBAC-GRAFIA-NAO-CANONICA-PASSA-INERTE (2026-12-05) — chave gravada no banco em outra grafia passa o filtro e aparece sem abrir porta — BAIXA
+
+- **status:** ABERTA · **gravidade:** BAIXA (leitura do dev, declarada) · **dono:** bloco de endurecimento do resolvedor de permissões do banco (trilha de permissões) · **bloqueia:** não.
+- **origem:** `B-RBAC-CHAVE-CAIXA`, plano §11 e §2.2 item 2.
+- **fato:** o resolvedor do banco filtra a chave gravada com `isValidPermission`, que normaliza caixa e espaço ASCII; uma chave gravada como `SCREEN:OPERATIONS.WORKORDERS` passa o filtro e entra em `actor.permissions` na grafia gravada, mas não abre porta nenhuma, porque as portas comparam por igualdade exata. Já era assim para as chaves minúsculas antes do bloco.
+- **critério de encerramento:** o resolvedor do banco aceita só a grafia exata do catálogo, com teste que fique vermelho quando uma grafia diferente aparecer em `actor.permissions`.
+
+## P-RBAC-PLATFORM-ADMIN-SEM-CONCESSAO-GLOBAL (2026-12-05) — no banco semeado, o papel de plataforma não tem as concessões do catálogo em linha global — MÉDIA
+
+- **status:** ABERTA · **gravidade:** MÉDIA (leitura do dev, declarada) · **dono:** trilha de permissões de plataforma · **bloqueia:** não.
+- **origem:** `B-RBAC-CHAVE-CAIXA`, plano §3 (medido na ref `732a37308`; a Emenda 1 não refez a medida).
+- **fato:** no banco semeado, `platform_admin` tem 0 ou 1 concessão em linha global, antes e depois do bloco. Não se mediu o que resolve esse papel em produção.
+- **critério de encerramento:** medido, só leitura, o que resolve `platform_admin` em produção, e o resultado bate com `ROLE_PERMISSIONS.platform_admin` ou tem decisão registrada.
+
+## P-RBAC-TELAS-PLATAFORMA-FORA-DO-CATALOGO (2026-12-05) — 12 telas de plataforma classificadas e fora do catálogo de permissões — BAIXA
+
+- **status:** ABERTA · **gravidade:** BAIXA (leitura do dev, declarada) · **dono:** trilha de permissões de plataforma · **bloqueia:** não.
+- **origem:** `B-RBAC-CHAVE-CAIXA`, plano §3 (medido em `f27d10a73` com a sonda de alcance).
+- **fato:** 12 chaves de tela `screen:platform.*` estão classificadas no registro de acesso às telas e não estão em `PERMISSION_CATALOG`; seguem inválidas, antes e depois do bloco.
+- **critério de encerramento:** cada uma das 12 entra no catálogo com concessão decidida, ou sai do registro de telas, com teste que confira as duas listas.
+
+## P-RBAC-CHAVE-FORA-DO-ASCII-NO-BANCO (2026-12-05) — contar em produção chaves de permissão gravadas com caractere fora do ASCII — BAIXA
+
+- **status:** ABERTA · **gravidade:** BAIXA (leitura do dev, declarada; o esperado é zero) · **dono:** operação, consulta só leitura · **bloqueia:** não.
+- **origem:** `B-RBAC-CHAVE-CAIXA`, Emenda 1 do plano (§2.2 item 6 e §12).
+- **fato:** o bloco passa a recusar toda entrada de chave com caractere fora do ASCII. Uma chave assim gravada na tabela `permissions` de produção deixaria de aparecer em `actor.permissions` (onde hoje aparece sem abrir porta). O banco semeado tem 0 (401 chaves, todas ASCII). Produção não foi medida.
+- **critério de encerramento:** consulta só leitura em produção conta as linhas de `permissions` cuja chave tem caractere fora do ASCII ou espaço nas pontas; resultado registrado aqui (zero fecha; diferente de zero vira decisão).
+
+## P-RBAC-PAPEL-FORA-DO-ASCII (2026-12-05) — a chave de papel usa a mesma normalização e aceita espaço fora do ASCII nas pontas — BAIXA
+
+- **status:** ABERTA · **gravidade:** BAIXA (leitura do dev, declarada) · **dono:** bloco próprio de papéis (fora da decisão do dono sobre chaves de permissão) · **bloqueia:** não.
+- **origem:** `B-RBAC-CHAVE-CAIXA`, Emenda 1 do plano (§11).
+- **fato:** `normalizeRole` e `isValidRole` usam `trim` + `toLowerCase`. Nenhuma das chaves de papel tem `k`, então o sinal Kelvin não alcança papel hoje; os 19 espaços fora do ASCII nas pontas são aceitos (`isValidRole` de `<U+00A0>tenant_admin` devolve `true`).
+- **critério de encerramento:** a comparação de papel recusa entrada fora do ASCII como a de permissão, com teste derivado do motor, ou decisão registrada de manter.
+
+## P-REL-TELA-LEGADO-ACAO-403 (2026-12-06) — ação de liberação e regra de tela do legado
+
+- **status:** ABERTA · **gravidade:** MÉDIA (leitura do bloco, declarada) · **dono:** bloco próprio de liberação · **bloqueia:** não a F2a.
+- **fato:** o middleware de permissão aplica `screen:patios.releases` às rotas de ação existentes. O plano F2 (§E1.2) mediu a negação de `POST …/release/recipient` para perfis legados em dublê do middleware; esta F2a só adicionou uma rota de leitura.
+- **critério de encerramento:** reproduzir por HTTP a rota de ação para os perfis legados autorizados, decidir o portão correto e cobrir a correção em bloco próprio.
+
+## P-IMP-F2-JUDICIAL-LIGACAO-01B (2026-12-06) — ligação do termo judicial à fonte 01b
+
+- **status:** ABERTA · **gravidade:** MÉDIA (leitura do bloco, declarada) · **dono:** bloco do termo judicial · **bloqueia:** não a F2a.
+- **fato:** o plano F2 (§4.4 e §E1.2) registra que a 01b ainda não entrega à F2 o dado necessário para escolher o título judicial. A F2a devolve `titleVariant=DEFAULT` e não cria um estado judicial provisório.
+- **critério de encerramento:** emenda do plano dono da 01b definindo a origem e a passagem do dado até o DTO do termo, seguida de implementação e testes no bloco correspondente.
+
+## P-IMP-F2-REIMPRESSAO-APOS-SAIDA (2026-12-06) — termo após conclusão da liberação
+
+- **status:** ABERTA · **gravidade:** MÉDIA (leitura do bloco, declarada) · **dono:** decisão de produto e bloco próprio · **bloqueia:** não a F2a.
+- **fato:** `getActiveReleaseView` em memória e Prisma filtra apenas `IN_PROGRESS` e `AUTHORIZED`. A F2a usa esse leitor, portanto não recupera uma liberação `COMPLETED` para reimpressão depois da saída. O botão existente abre o comprovante enquanto o painel tem a liberação em curso.
+- **pergunta ao dono:** a reimpressão depois da saída deve existir no ERP como no sistema legado? A F2a não adicionou essa função.
+- **critério de encerramento:** resposta de produto; se aprovada, plano de leitura por liberação concluída com autorização, alçada, máscara e testes de reimpressão.
+
+## P-IMP-F2C-ITENS-COBRADOS (2026-12-06) — itens cobrados e observação no termo de liberação
+
+- **status:** ABERTA · **gravidade:** MÉDIA (leitura do bloco, declarada) · **dono:** F2c-srv e F2c-web (plano B-LEG-IMPRESSOS-F2, Emenda 3) · **bloqueia:** não a F2b.
+- **fato:** a folha do termo da F2b sai sem os elementos #34–#35 do molde ("Itens Cobrados" e a tabela) e sem dado para o #36 (`Obs:`); a regra do `Obs:` já está na folha, por propriedade e sem chamador. Medido no raster 150 DPI da F2b: a faixa de 340 a 360 pt só tem tinta no velho.
+- **critério de encerramento:** F2c-srv e F2c-web na `main`, com o bloco de itens e a observação ligados ao termo e conferidos no raster contra a referência do acervo.
+
+## P-IMP-F2B-DATA-NO-FUSO-DO-PATIO (2026-12-06) — data e hora do termo no fuso do pátio
+
+- **status:** ABERTA · **gravidade:** BAIXA (leitura do bloco, declarada) · **dono:** bloco do termo no servidor (sucessor da F2a) · **bloqueia:** não a F2b.
+- **fato:** o plano F2 (§2) quer `paidAt` e `releasedAt` "no fuso do pátio"; o DTO da F2a manda os dois como instantes ISO, sem o fuso, e a folha da F2b formata no fuso do navegador (padrão do sistema). Para quem imprime em outro fuso, a data pode trocar de dia.
+- **critério de encerramento:** o servidor formata as duas datas no fuso do pátio (como já faz com `enteredDate`), com teste de virada de dia.
+
+## P-IMP-F2B-ENDERECO-DO-EMITENTE (2026-12-06) — separadores do endereço no timbre do termo
+
+- **status:** ABERTA · **gravidade:** BAIXA (leitura do bloco, declarada) · **dono:** bloco do termo no servidor (sucessor da F2a) · **bloqueia:** não a F2b.
+- **fato:** o §1.1 #4 do plano F2 quer `rua, número - bairro - cidade - UF`; o `joinAddress` da F2a junta todas as partes com `, `. A folha da F2b imprime o que o servidor manda, sem reformatar.
+- **critério de encerramento:** o servidor monta o endereço no formato do molde, com teste da string exata.
+
+## P-IMP-F2B-RODAPE-CORPO (2026-12-06) — corpo da nota de rodapé do termo: 10 pt no acervo, 8 pt no plano
+
+- **status:** FECHADA (2026-12-06, PR #774, Emenda 6 do plano: vale o velho, 10 pt com a mesma fonte e cor da declaração, pelo limite do dono `D-DONO-0512-IMPRESSOS-IGUAL-LEGADO`; folha ajustada, teste "T-imp-02 rodapé do recibo" vermelho com 8 pt no head 4ec50fff6 e verde com 10 pt; raster das 4 variantes refeito, faixa 790–810 pt com 0 px de diferença > 64). Valor anterior: ABERTA · **gravidade:** BAIXA (leitura do bloco, declarada) · **dono:** emenda do plano B-LEG-IMPRESSOS-F2 · **bloqueia:** não a F2b.
+- **fato:** no raster da F2b, a nota de rodapé do velho sai em 10 pt: o tamanho 10 definido antes da declaração continua valendo até o rodapé no molde do acervo. O §1.1 #43 do plano diz 8 pt, e a F2b seguiu o plano. O dev não decidiu a divergência.
+- **critério de encerramento:** emenda do plano fixando o corpo (8 ou 10 pt) e, se mudar, o ajuste da folha com o raster refeito.

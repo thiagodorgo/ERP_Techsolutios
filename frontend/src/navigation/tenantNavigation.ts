@@ -213,6 +213,18 @@ export const tenantNavigation: NavigationItem[] = [
     status: "implemented",
   },
   {
+    // B-LEG-M12-07b — cadastro de financeiras credoras, com permissão própria no servidor.
+    id: "tenant-registry-financial-institutions",
+    label: "Financeiras",
+    path: "/cadastros/financeiras",
+    scope: "registry",
+    mode: "operation",
+    requiredPermissions: ["financial_institutions:read"],
+    allowedRoles: REGISTRY_READ_ROLES,
+    icon: "Landmark",
+    status: "implemented",
+  },
+  {
     // Ω2-d — Tags/Etiquetas. Gate por permissão real (tags:read); sem requiredModules
     // (mesmo padrão dos demais Cadastros irmãos).
     id: "tenant-registry-tags",

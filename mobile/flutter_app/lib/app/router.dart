@@ -1,12 +1,17 @@
+import 'dart:async';
+
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
 import '../core/auth/auth_notifier.dart';
 import '../core/config/app_config.dart';
 import '../core/permissions/mobile_gates.dart';
+import '../core/location/location_gate.dart';
 import '../core/diagnostics/diagnostics_screen.dart';
 import '../features/auth/change_password_screen.dart';
 import '../features/auth/login_screen.dart';
+import '../features/auth/auth_models.dart';
+import '../features/auth/second_factor_screen.dart';
 import '../features/auth/splash_screen.dart';
 import '../features/expenses/ui/expense_item_receipts_screen.dart';
 import '../features/expenses/ui/expense_report_detail_screen.dart';
@@ -23,6 +28,7 @@ import '../features/checklists/ui/checklist_comparison_screen.dart';
 import '../features/checklists/ui/checklist_damage_map_screen.dart';
 import '../features/checklists/ui/checklist_run_screen.dart';
 import '../features/location/ui/location_consent_screen.dart';
+import '../features/location/ui/location_gate_screen.dart';
 import '../features/prestador/ui/prestador_service_screen.dart';
 import '../features/prestador/ui/technician_stock_screen.dart';
 import '../features/work_orders/ui/new_work_order_screen.dart';
@@ -37,6 +43,13 @@ import '../shared/ui/profile_screen.dart';
 import '../shared/ui/home_screen.dart';
 import '../shared/ui/sync_screen.dart';
 
+const kRotasForaDoPortao = <String>{
+  '/splash',
+  '/login',
+  '/change-password',
+  '/location-gate',
+};
+
 final appRouterProvider = Provider<GoRouter>((ref) {
   final notifier = ref.watch(routerNotifierProvider);
 
@@ -45,14 +58,23 @@ final appRouterProvider = Provider<GoRouter>((ref) {
     initialLocation: '/splash',
     redirect: (context, state) {
       final authAsync = ref.read(authStateProvider);
-
-      // While auth is resolving, don't redirect — let screens show their own loaders
-      if (authAsync.isLoading) return null;
-
-      final authState = authAsync.asData?.value;
-      if (authState == null) return null;
-
       final loc = state.matchedLocation;
+      final isPublic = kRotasForaDoPortao.contains(loc);
+
+      // Uma rota protegida só monta depois que a sessão é conhecida. A tela
+      // neutra do portão não consulta registro, localização nem fila.
+      if (authAsync.isLoading) return isPublic ? null : '/location-gate';
+      if (authAsync.hasError || !authAsync.hasValue) {
+        return loc == '/login' || loc == '/splash' ? null : '/login';
+      }
+
+      final authState = authAsync.requireValue;
+
+      final isSecondFactor = loc == '/second-factor';
+      if (authState.status == AuthStatus.secondFactorRequired) {
+        return isSecondFactor ? null : '/second-factor';
+      }
+      if (isSecondFactor) return '/login';
 
       // B-USERS-ACESSO-SEG (T2) — regra da troca de senha, antes das outras:
       // a sessão restrita (senha provisória) só abre a troca, e toda outra rota
@@ -74,11 +96,19 @@ final appRouterProvider = Provider<GoRouter>((ref) {
 
       if (!authState.isAuthenticated && !isLoginRoute) return '/login';
 
+      if (!authState.isAuthenticated) return null;
+
+      final gate = ref.read(locationGateProvider);
+      unawaited(ref.read(locationGateProvider.notifier).recheck());
+      if (!gate.isOpen) {
+        return loc == '/location-gate' ? null : '/location-gate';
+      }
+
       // B-APP-ORG (69): a organização já foi escolhida no login (a senha decidiu,
       // ou a pessoa escolheu no 409). Trocar é um ato voluntário: B-APP-ORG-2
       // (A2) tirou a rota da Seleção; troca-se tocando num chamado ou num bloco
       // de "Outros pátios", na lista de chamados.
-      if (authState.isAuthenticated && isLoginRoute) return '/';
+      if (isLoginRoute || loc == '/location-gate') return '/';
 
       return null;
     },
@@ -89,8 +119,30 @@ final appRouterProvider = Provider<GoRouter>((ref) {
       ),
       GoRoute(path: '/login', builder: (context, state) => const LoginScreen()),
       GoRoute(
+        path: '/second-factor',
+        builder: (context, state) {
+          final challenge = ref
+              .read(authStateProvider)
+              .asData
+              ?.value
+              .secondFactorChallenge;
+          if (challenge == null) return const LoginScreen();
+          return SecondFactorScreen(
+            challenge: challenge,
+            onSubmit: (code) =>
+                ref.read(authStateProvider.notifier).verifySecondFactor(code),
+            onBack: () =>
+                ref.read(authStateProvider.notifier).dismissSecondFactor(),
+          );
+        },
+      ),
+      GoRoute(
         path: '/change-password',
         builder: (context, state) => const ChangePasswordScreen(),
+      ),
+      GoRoute(
+        path: '/location-gate',
+        builder: (context, state) => const LocationGateScreen(),
       ),
       GoRoute(path: '/', builder: (context, state) => const HomeScreen()),
       GoRoute(

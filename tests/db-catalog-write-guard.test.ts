@@ -157,6 +157,14 @@ const FROZEN_ALLOWLIST: ReadonlyMap<string, { readonly count: number; readonly r
       },
     ],
     [
+      "leg-m08-08-issue-codes-migration-drill-db.test.ts",
+      {
+        count: 4,
+        reason:
+          "B-LEG-M08-08 F1 (Errata F1-2): drill da migração dos códigos de espera em base PRÓPRIA E DESCARTÁVEL (CREATE DATABASE … TEMPLATE por execução). Composição das 4: CREATE ROLE 1 e DROP ROLE 1, os únicos de cluster, dentro de withRoleCatalogLock tomado na base compartilhada (a trava consultiva é por base) · GRANT 2 (USAGE do esquema public e INSERT, SELECT da tabela do drill), ACL da base própria e descartável, dentro de withRoleCatalogLock tomado no cliente do drill · limpeza em finally dentro da trava",
+      },
+    ],
+    [
       "inventory-migration-drill-db.test.ts",
       {
         count: 4,
@@ -193,6 +201,14 @@ const FROZEN_ALLOWLIST: ReadonlyMap<string, { readonly count: number; readonly r
         count: 1,
         reason:
           "B-DB-FUSO-UTC, Emenda 2 E2.1: o único ALTER ROLE fixa timezone America/Sao_Paulo no papel efêmero do §2 para reproduzir a sessão fora de UTC; o papel é criado e descartado pelo arnês",
+      },
+    ],
+    [
+      "b-leg-m11-05f-login-second-factor-db.test.ts",
+      {
+        count: 2,
+        reason:
+          "B-LEG-M11-05F (E7-escopo/E7-R1): o T-D7 tira SELECT, UPDATE de mfa_enrollments do papel efêmero (REVOKE) para simular a avaliação do 2o fator quebrada no refresh e devolve no finally (GRANT); cada escrita roda dentro de withRoleCatalogLock, numa transação própria, porque a ACL de mfa_enrollments é a mesma tupla que createEphemeralRole escreve; o papel é criado e descartado pelo arnês",
       },
     ],
   ]);

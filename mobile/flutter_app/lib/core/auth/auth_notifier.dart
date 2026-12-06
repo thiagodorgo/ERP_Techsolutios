@@ -9,6 +9,7 @@ import '../../features/auth/auth_models.dart';
 import '../config/app_config.dart';
 import '../network/api_error.dart';
 import '../network/http_client.dart';
+import '../location/location_gate.dart';
 import '../telemetry/telemetry_capture_service.dart';
 import '../telemetry/telemetry_event.dart';
 import '../telemetry/telemetry_providers.dart';
@@ -199,11 +200,43 @@ class AuthNotifier extends AsyncNotifier<AuthState> {
       _recordTelemetry((service) {
         return service.recordAppConnect(tenantId: session.user.tenantId);
       });
+    } on SecondFactorRequiredError catch (error) {
+      state = AsyncValue.data(AuthState.awaitingSecondFactor(error.challenge));
     } catch (e, st) {
       state = AsyncValue.error(e, st);
     } finally {
       release();
     }
+  }
+
+  Future<void> verifySecondFactor(String code) async {
+    final current = state.asData?.value;
+    final challenge = current?.secondFactorChallenge;
+    if (challenge == null || challenge.purpose != SecondFactorPurpose.verify) {
+      return;
+    }
+    final repository = ref.read(authRepositoryProvider);
+    try {
+      final session = await repository.verifySecondFactor(
+        challengeToken: challenge.token,
+        code: code,
+      );
+      state = AsyncValue.data(
+        AuthState(status: AuthStatus.authenticated, session: session),
+      );
+    } on ApiError catch (error) {
+      state = AsyncValue.data(
+        AuthState.awaitingSecondFactor(
+          challenge,
+        ).copyWith(safeError: error.safeMessage),
+      );
+    }
+  }
+
+  void dismissSecondFactor() {
+    state = const AsyncValue.data(
+      AuthState(status: AuthStatus.unauthenticated),
+    );
   }
 
   /// B-USERS-ACESSO-SEG (T2): troca a senha provisória. Sucesso → sessão local
@@ -524,6 +557,9 @@ class AuthNotifier extends AsyncNotifier<AuthState> {
 class RouterNotifier extends ChangeNotifier {
   RouterNotifier(this._ref) {
     _ref.listen<AsyncValue<AuthState>>(authStateProvider, (_, _) {
+      notifyListeners();
+    });
+    _ref.listen(locationGateProvider, (_, _) {
       notifyListeners();
     });
   }

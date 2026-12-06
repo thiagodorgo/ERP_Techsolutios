@@ -71,6 +71,110 @@ export type PhotoPosition =
   | (typeof EXIT_PHOTO_POSITIONS)[number]
   | (typeof AUXILIARY_PHOTO_POSITIONS)[number];
 
+export type PhotoStageDescriptor = {
+  readonly code: PhotoStage;
+  readonly label: string;
+};
+
+export type PhotoPositionDescriptor = {
+  readonly stage: PhotoStage;
+  readonly code: PhotoPosition;
+  readonly label: string;
+  readonly howTo: string;
+  readonly recommended: boolean;
+  readonly compareKey?: string;
+};
+
+export const PHOTO_STAGE_DESCRIPTORS: readonly PhotoStageDescriptor[] = [
+  { code: "ENTRY", label: "Entrada" },
+  { code: "EXIT", label: "Saída" },
+  { code: "DOCUMENTS", label: "Documentos" },
+  { code: "REPAIRS", label: "Reparos" },
+] as const;
+
+const ENTRY_POSITION_LABELS: Readonly<Record<(typeof ENTRY_PHOTO_POSITIONS)[number], string>> = {
+  FRONT: "Frente do veículo",
+  REAR: "Traseira do veículo",
+  LEFT: "Lateral esquerda",
+  RIGHT: "Lateral direita",
+  ROOF: "Teto",
+  DASH_PANEL: "Painel",
+  ENGINE: "Compartimento do motor",
+  CHASSIS_ID: "Identificação do chassi",
+  ODOMETER: "Hodômetro",
+  INNER_OBJECTS: "Objetos no interior",
+  DAMAGES: "Avarias",
+  ADDITIONAL_01: "Foto adicional 1",
+  ADDITIONAL_02: "Foto adicional 2",
+  ADDITIONAL_03: "Foto adicional 3",
+  ADDITIONAL_04: "Foto adicional 4",
+  ADDITIONAL_05: "Foto adicional 5",
+  ADDITIONAL_06: "Foto adicional 6",
+  ADDITIONAL_07: "Foto adicional 7",
+};
+
+const EXIT_POSITION_LABELS: Readonly<Record<(typeof EXIT_PHOTO_POSITIONS)[number], string>> = {
+  RELEASE_DOCUMENT: "Documento de liberação",
+  PHOTO_01: "Frente na saída",
+  PHOTO_02: "Traseira na saída",
+  PHOTO_03: "Lateral esquerda na saída",
+  PHOTO_04: "Lateral direita na saída",
+  PHOTO_05: "Teto na saída",
+  PHOTO_06: "Painel na saída",
+  PHOTO_07: "Compartimento do motor na saída",
+  PHOTO_08: "Identificação do chassi na saída",
+  PHOTO_09: "Hodômetro na saída",
+  PHOTO_10: "Interior na saída",
+  PHOTO_11: "Avarias na saída",
+};
+
+const ENTRY_COMPARE_KEYS: Partial<Record<(typeof ENTRY_PHOTO_POSITIONS)[number], string>> = {
+  FRONT: "FRONT", REAR: "REAR", LEFT: "LEFT", RIGHT: "RIGHT", ROOF: "ROOF",
+  DASH_PANEL: "DASH_PANEL", ENGINE: "ENGINE", CHASSIS_ID: "CHASSIS_ID",
+  ODOMETER: "ODOMETER", INNER_OBJECTS: "INNER_OBJECTS", DAMAGES: "DAMAGES",
+};
+
+const EXIT_COMPARE_KEYS: Partial<Record<(typeof EXIT_PHOTO_POSITIONS)[number], string>> = {
+  PHOTO_01: "FRONT", PHOTO_02: "REAR", PHOTO_03: "LEFT", PHOTO_04: "RIGHT", PHOTO_05: "ROOF",
+  PHOTO_06: "DASH_PANEL", PHOTO_07: "ENGINE", PHOTO_08: "CHASSIS_ID", PHOTO_09: "ODOMETER",
+  PHOTO_10: "INNER_OBJECTS", PHOTO_11: "DAMAGES",
+};
+
+function auxiliaryDescriptors(stage: "DOCUMENTS" | "REPAIRS", noun: string): readonly PhotoPositionDescriptor[] {
+  return AUXILIARY_PHOTO_POSITIONS.map((code, index) => ({
+    stage,
+    code,
+    label: `${noun} ${index + 1}`,
+    howTo: stage === "DOCUMENTS"
+      ? "Fotografe o documento inteiro, sem cortes, reflexos ou texto ilegível."
+      : "Fotografe a área reparada com iluminação suficiente e o veículo inteiro como referência.",
+    recommended: false,
+  }));
+}
+
+export const PHOTO_POSITION_DESCRIPTORS: readonly PhotoPositionDescriptor[] = [
+  ...ENTRY_PHOTO_POSITIONS.map((code) => ({
+    stage: "ENTRY" as const,
+    code,
+    label: ENTRY_POSITION_LABELS[code],
+    howTo: `Enquadre ${ENTRY_POSITION_LABELS[code].toLowerCase()} com o veículo visível e boa iluminação.`,
+    recommended: false,
+    compareKey: ENTRY_COMPARE_KEYS[code],
+  })),
+  ...EXIT_PHOTO_POSITIONS.map((code) => ({
+    stage: "EXIT" as const,
+    code,
+    label: EXIT_POSITION_LABELS[code],
+    howTo: code === "RELEASE_DOCUMENT"
+      ? "Fotografe o documento inteiro e legível; a ausência não bloqueia a saída."
+      : `Repita o enquadramento de ${EXIT_POSITION_LABELS[code].toLowerCase()} para permitir a comparação.`,
+    recommended: code === "RELEASE_DOCUMENT",
+    compareKey: EXIT_COMPARE_KEYS[code],
+  })),
+  ...auxiliaryDescriptors("DOCUMENTS", "Documento"),
+  ...auxiliaryDescriptors("REPAIRS", "Reparo"),
+] as const;
+
 // art. 14 §2º — presente no ato = notificado, ainda que se recuse a assinar.
 export const SIGNATURE_STATUSES = ["SIGNED", "REFUSED", "ABSENT"] as const;
 export type SignatureStatus = (typeof SIGNATURE_STATUSES)[number];
@@ -107,10 +211,13 @@ export type InspectionPhoto = {
   readonly position: PhotoPosition;
   readonly status: string;
   readonly createdAt: Date;
+  readonly uploadedByName?: string;
+  readonly duplicate?: boolean;
   readonly presentationId?: string;
   readonly releaseId?: string;
   readonly invalidatedReason?: string;
   readonly invalidatedBy?: string;
+  readonly invalidatedByName?: string;
   readonly invalidatedAt?: Date;
 };
 

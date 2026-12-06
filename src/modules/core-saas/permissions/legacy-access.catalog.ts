@@ -27,6 +27,7 @@ const TENANT_SCREEN_PERMISSION_KEYS: readonly `screen:${string}`[] = [
   "screen:finance.dashboard",
   "screen:finance.charges",
   "screen:finance.invoices",
+  "screen:finance.fiscalDocuments",
   "screen:finance.payments",
   "screen:finance.cheques",
   "screen:finance.period_closes",
@@ -38,6 +39,7 @@ const TENANT_SCREEN_PERMISSION_KEYS: readonly `screen:${string}`[] = [
   "screen:telemetry.rastreamento",
   "screen:patios.yards",
   "screen:patios.processes",
+  "screen:patios.inspectionReview",
   "screen:patios.releases",
   "screen:patios.auctions",
   "screen:patios.notifications",
@@ -47,6 +49,7 @@ const TENANT_SCREEN_PERMISSION_KEYS: readonly `screen:${string}`[] = [
   "screen:registry.parties",
   "screen:registry.customers",
   "screen:registry.branches",
+  "screen:registry.financialInstitutions",
   "screen:registry.suppliers",
   "screen:registry.vehicles",
   "screen:registry.teams",
@@ -85,6 +88,11 @@ const TENANT_SCREEN_PERMISSION_KEYS: readonly `screen:${string}`[] = [
   "screen:tenant.checklistEditor",
   "screen:operations.workOrderCreate",
   "screen:operations.workOrderDetail",
+  "screen:tenant.legacyArchive",
+  "screen:tenant.legacyArchiveAccessLog",
+  "screen:tenant.legacyArchiveMedia",
+  "screen:tenant.legacyHolds",
+  "screen:tenant.accessProfiles",
 ];
 
 export const LEGACY_ACCESS_PERMISSION_KEYS = [
@@ -132,6 +140,8 @@ export const LEGACY_ACCESS_PERMISSION_KEYS = [
   "screen:owner_portal_payment",
   // Chave de tela nominalmente aprovada pela emenda E-M11-03.
   "impound:read_notifications",
+  "screen:patios:processo:fotos",
+  "screen:patios:processo:fotos:invalidar",
   ...TENANT_SCREEN_PERMISSION_KEYS,
 ] as const;
 
@@ -187,6 +197,7 @@ const COMMON_READ = [
   "faq:read",
   "help_articles:read",
   "impound:read",
+  "screen:patios:processo:fotos",
   "legacy_archive:read",
   "notifications:read",
   "notifications:update",
@@ -207,6 +218,7 @@ const YARD_WORK = [
   "impound:allocate",
   "impound:create",
   "impound:inspect",
+  "impound:photos_upload_repairs",
   "impound:yard_checklist_create",
   "impound:transition",
   "impound:update",
@@ -218,6 +230,8 @@ const UNIT_MANAGEMENT = [
   "auction:appraise",
   "auction:pickup",
   "auction:reclaim",
+  "impound:photos_upload_documents",
+  "screen:patios:processo:fotos:invalidar",
   "branches:read",
   "branches:create",
   "branches:update",
@@ -394,6 +408,9 @@ export const LEGACY_FIXED_ACCESS_PROFILES = [
       "financial_titles:read",
       "financial_titles:create",
       "financial_titles:update",
+      // B-LEG-M04-02a — o perfil "Financeiro" do velho opera contas e títulos: exclui pela chave própria.
+      // O complemento "lançar títulos" (abaixo) NÃO recebe esta chave.
+      "financial_titles:delete",
       "financial_entries:read",
       "financial_entries:create",
       "financial_entries:update",

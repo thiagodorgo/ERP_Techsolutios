@@ -1,0 +1,19 @@
+{
+  "schemaVersion": 1,
+  "id": "b-leg-m11-06b-access-profiles-screen-rbac",
+  "reason": "Registra no contrato RBAC derivado a tela Perfis de acesso (Usuários e perfis) para administradores e perfis principais do pátio, na mesma lista da migração 20261205190000 e das telas irmãs de Usuários, preservando a ordem do catálogo de telas. A chave classifica a tela; quem pode abri-la continua sendo quem gerencia perfis.",
+  "decisionRef": "B-LEG-M11-06b",
+  "operations": [
+    { "kind": "grant", "role": "super_admin", "permission": "screen:tenant.accessProfiles", "after": "screen:operations.workOrderDetail" },
+    { "kind": "grant", "role": "tenant_admin", "permission": "screen:tenant.accessProfiles", "after": "screen:operations.workOrderDetail" },
+    { "kind": "grant", "role": "platform_admin", "permission": "screen:tenant.accessProfiles", "after": "screen:operations.workOrderDetail" },
+    { "kind": "grant", "role": "legacy_consultation", "permission": "screen:tenant.accessProfiles", "after": "screen:operations.workOrderDetail" },
+    { "kind": "grant", "role": "legacy_management_consultation", "permission": "screen:tenant.accessProfiles", "after": "screen:operations.workOrderDetail" },
+    { "kind": "grant", "role": "legacy_yard_operator", "permission": "screen:tenant.accessProfiles", "after": "screen:operations.workOrderDetail" },
+    { "kind": "grant", "role": "legacy_release_operator", "permission": "screen:tenant.accessProfiles", "after": "screen:operations.workOrderDetail" },
+    { "kind": "grant", "role": "legacy_yard_supervisor", "permission": "screen:tenant.accessProfiles", "after": "screen:operations.workOrderDetail" },
+    { "kind": "grant", "role": "legacy_unit_manager", "permission": "screen:tenant.accessProfiles", "after": "screen:operations.workOrderDetail" },
+    { "kind": "grant", "role": "legacy_unit_authority_manager", "permission": "screen:tenant.accessProfiles", "after": "screen:operations.workOrderDetail" },
+    { "kind": "grant", "role": "legacy_finance", "permission": "screen:tenant.accessProfiles", "after": "screen:operations.workOrderDetail" }
+  ]
+}

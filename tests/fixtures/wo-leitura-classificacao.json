@@ -24,6 +24,12 @@
   "GET /api/v1/authority-credentials": {
     "classe": "NAO-ALCANCADA"
   },
+  "GET /api/v1/authority-units": {
+    "classe": "NAO-ALCANCADA"
+  },
+  "GET /api/v1/authority-units/:unitId": {
+    "classe": "NAO-ALCANCADA"
+  },
   "GET /api/v1/billing/subscription": {
     "classe": "NAO-ALCANCADA"
   },
@@ -34,6 +40,9 @@
     "classe": "SEM-DADO-DE-OS"
   },
   "GET /api/v1/branches/:branchId/logo": {
+    "classe": "SEM-DADO-DE-OS"
+  },
+  "GET /api/v1/branches/logo-by-yard/:yardId": {
     "classe": "SEM-DADO-DE-OS"
   },
   "GET /api/v1/cheques": {
@@ -210,6 +219,9 @@
   "GET /api/v1/financial-titles/:financialTitleId": {
     "classe": "NAO-ALCANCADA"
   },
+  "GET /api/v1/financial-titles/next-document": {
+    "classe": "NAO-ALCANCADA"
+  },
   "GET /api/v1/fines": {
     "classe": "SEM-DADO-DE-OS"
   },
@@ -264,6 +276,9 @@
   "GET /api/v1/holidays/:holidayId": {
     "classe": "SEM-DADO-DE-OS"
   },
+  "GET /api/v1/impound-inspection-review": {
+    "classe": "SEM-DADO-DE-OS"
+  },
   "GET /api/v1/impound-notifications": {
     "classe": "SEM-DADO-DE-OS"
   },
@@ -285,7 +300,13 @@
   "GET /api/v1/impound-processes/:processId/auction/settlement": {
     "classe": "SEM-DADO-DE-OS"
   },
+  "GET /api/v1/impound-processes/:processId/charge-comments": {
+    "classe": "NAO-ALCANCADA"
+  },
   "GET /api/v1/impound-processes/:processId/charges": {
+    "classe": "NAO-ALCANCADA"
+  },
+  "GET /api/v1/impound-processes/:processId/charges/:chargeId/nfse": {
     "classe": "NAO-ALCANCADA"
   },
   "GET /api/v1/impound-processes/:processId/charges/statement": {
@@ -309,6 +330,9 @@
   "GET /api/v1/impound-processes/:processId/events": {
     "classe": "SEM-DADO-DE-OS"
   },
+  "GET /api/v1/impound-processes/:processId/external-owner-lookups": {
+    "classe": "NAO-ALCANCADA"
+  },
   "GET /api/v1/impound-processes/:processId/inspection": {
     "classe": "SEM-DADO-DE-OS"
   },
@@ -318,7 +342,13 @@
   "GET /api/v1/impound-processes/:processId/inspection/photos/history": {
     "classe": "SEM-DADO-DE-OS"
   },
+  "GET /api/v1/impound-processes/:processId/legal-restrictions": {
+    "classe": "SEM-DADO-DE-OS"
+  },
   "GET /api/v1/impound-processes/:processId/notifications": {
+    "classe": "SEM-DADO-DE-OS"
+  },
+  "GET /api/v1/impound-processes/:processId/notifications/:notificationId/dispatches": {
     "classe": "SEM-DADO-DE-OS"
   },
   "GET /api/v1/impound-processes/:processId/online-payment": {
@@ -339,7 +369,16 @@
   "GET /api/v1/impound-processes/:processId/release": {
     "classe": "SEM-DADO-DE-OS"
   },
+  "GET /api/v1/impound-processes/:processId/release/term": {
+    "classe": "NAO-ALCANCADA"
+  },
   "GET /api/v1/impound-processes/:processId/verify": {
+    "classe": "SEM-DADO-DE-OS"
+  },
+  "GET /api/v1/impound-processes/branch-options": {
+    "classe": "SEM-DADO-DE-OS"
+  },
+  "GET /api/v1/impound-processes/entry-charge-preview": {
     "classe": "SEM-DADO-DE-OS"
   },
   "GET /api/v1/impound-qr/:code": {
@@ -493,7 +532,37 @@
   "GET /api/v1/parties/:partyId": {
     "classe": "NAO-ALCANCADA"
   },
+  "GET /api/v1/parties/:partyId/bank-accounts": {
+    "classe": "NAO-ALCANCADA"
+  },
   "GET /api/v1/parties/:partyId/personal-data": {
+    "classe": "NAO-ALCANCADA"
+  },
+  "GET /api/v1/parties/authorized-transporters": {
+    "classe": "NAO-ALCANCADA"
+  },
+  "GET /api/v1/parties/bank-accounts/:accountId/events": {
+    "classe": "NAO-ALCANCADA"
+  },
+  "GET /api/v1/parties/duplicates": {
+    "classe": "NAO-ALCANCADA"
+  },
+  "GET /api/v1/parties/external-lookups/limits": {
+    "classe": "NAO-ALCANCADA"
+  },
+  "GET /api/v1/parties/external-lookups/me": {
+    "classe": "NAO-ALCANCADA"
+  },
+  "GET /api/v1/parties/legal-entities/branches/:targetId": {
+    "classe": "NAO-ALCANCADA"
+  },
+  "GET /api/v1/parties/legal-entities/organization": {
+    "classe": "NAO-ALCANCADA"
+  },
+  "GET /api/v1/parties/legal-entities/yards/:targetId": {
+    "classe": "NAO-ALCANCADA"
+  },
+  "GET /api/v1/parties/merges": {
     "classe": "NAO-ALCANCADA"
   },
   "GET /api/v1/parties/registry": {
@@ -767,6 +836,9 @@
     "classe": "NAO-ALCANCADA"
   },
   "GET /api/v1/users/:userId": {
+    "classe": "NAO-ALCANCADA"
+  },
+  "GET /api/v1/users/:userId/access-scope": {
     "classe": "NAO-ALCANCADA"
   },
   "GET /api/v1/users/:userId/permission-grants": {

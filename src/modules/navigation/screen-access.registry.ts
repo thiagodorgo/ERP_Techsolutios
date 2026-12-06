@@ -1,7 +1,7 @@
 import { NAVIGATION_REGISTRY } from "./navigation.registry.js";
 import type { NavigationItem } from "./navigation.types.js";
 
-export const SCREEN_ACCESS_CATALOG_VERSION = "2026-12-03.m11-03";
+export const SCREEN_ACCESS_CATALOG_VERSION = "2026-12-05.m11-03";
 
 export type ScreenAccessEntry = {
   readonly id: string;
@@ -62,6 +62,12 @@ const ROUTE_ONLY_SCREENS: readonly ScreenAccessEntry[] = [
     "PATCH /api/v1/work-orders/:workOrderId",
     "PATCH /api/v1/work-orders/:workOrderId/status",
     "POST /api/v1/work-orders/:workOrderId/assign",
+  ]),
+  screen("tenant.legacyArchiveAccessLog", "/legacy-archive/access-log", ["legacy_archive:read_access_log"], [
+    "GET /api/v1/legacy-archive/records",
+  ]),
+  screen("tenant.legacyArchiveMedia", "/legacy-archive/media", ["legacy_archive:read_media"], [
+    "GET /api/v1/legacy-archive/records",
   ]),
 ];
 

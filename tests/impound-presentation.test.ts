@@ -111,3 +111,118 @@ test("reapresentação: termo usa tipo próprio e versões preservam o retrato a
   assert.equal(second.version, 2);
   assert.equal((await service.listDocumentVersions(user, processId, first.documentId)).length, 2);
 });
+
+// ── B-LEG-M08-05 (Emenda 4, E4.6) — reapresentação × notificação: T-P1 a T-P4 (só acréscimo) ────────────────
+// Processo liberado para reparo com a obrigação de reapresentar em `dueAt`.
+async function presentationScene(dueAt: Date, tenantId?: string) {
+  const env = setup();
+  const user = actor(tenantId);
+  const notifier = { ...user, permissions: ["impound:read", "impound:notify"] } as PresentationActorContext;
+  const add = async (due: Date = dueAt) => {
+    const row = processRow(user.tenantId);
+    env.impoundRepo.seedProcessForTests(row);
+    registerRelease(env.presentationRepo, row, due);
+    const presentation = await env.service.create(user, row.id);
+    return { row, presentation };
+  };
+  const notificationOf = async (processId: string) =>
+    (await env.notificationRepo.listNotifications({ tenantId: user.tenantId, processId })).find((item) => item.kind === "REPAIR_PRESENTATION_OVERDUE");
+  const idsOf = (result: { items: ReadonlyArray<{ presentation: { id: string } }> }) => result.items.map((item) => item.presentation.id).sort();
+  return { ...env, user, notifier, notification: createMemoryNotificationService(), add, notificationOf, idsOf };
+}
+
+test("T-P1 reapresentação vencida → marcada devida → emitida com observação: o item traz notification.status = ISSUED e a nota; notified=true devolve, notified=false não", async () => {
+  const dueAt = new Date("2026-12-01T00:00:00.000Z");
+  const now = new Date("2026-12-05T00:00:00.000Z");
+  const scene = await presentationScene(dueAt);
+  const notified = await scene.add();
+  const pending = await scene.add();
+  assert.equal(await scene.service.markOverdueTenant(scene.user.tenantId, new Date("2026-12-02T00:00:00.000Z")), 2);
+
+  // Antes da emissão: a notificação existe (DEVIDA), mas a obrigação ainda não conta como notificada.
+  const before = await scene.service.list(scene.user, { notified: "true" }, now);
+  assert.equal(before.total, 0);
+  const due = (await scene.notificationOf(notified.row.id))!;
+  assert.equal(due.status, "DUE");
+  await scene.notification.issue(scene.notifier, notified.row.id, due.id, {
+    channel: "IN_PERSON",
+    issued_at: "2026-12-03T12:00:00.000Z",
+    note: "Proprietario avisado no balcao",
+  });
+
+  const all = await scene.service.list(scene.user, {}, now);
+  const item = all.items.find((entry) => entry.presentation.id === notified.presentation.id)!;
+  assert.deepEqual(
+    { id: item.notification?.id, status: item.notification?.status, note: item.notification?.note, channel: item.notification?.channel, issuedAt: item.notification?.issuedAt?.toISOString() },
+    { id: due.id, status: "ISSUED", note: "Proprietario avisado no balcao", channel: "IN_PERSON", issuedAt: "2026-12-03T12:00:00.000Z" },
+  );
+  assert.equal(all.items.find((entry) => entry.presentation.id === pending.presentation.id)?.notification?.status, "DUE");
+
+  const yes = await scene.service.list(scene.user, { notified: "true" }, now);
+  assert.deepEqual(scene.idsOf(yes), [notified.presentation.id], "notified=true devolve só a notificada");
+  assert.equal(yes.total, 1);
+  const no = await scene.service.list(scene.user, { notified: "false" }, now);
+  assert.deepEqual(scene.idsOf(no), [pending.presentation.id], "notified=false não devolve a notificada");
+  assert.equal(no.total, 1);
+  assert.deepEqual(scene.idsOf(await scene.service.list(scene.user, { state: "OVERDUE", notified: "true" }, now)), [notified.presentation.id]);
+});
+
+test("T-P2 apresentada depois de notificada: state=PRESENTED&notified=true devolve; a apresentada sem notificação não entra", async () => {
+  const dueAt = new Date("2026-12-01T00:00:00.000Z");
+  const now = new Date("2026-12-10T00:00:00.000Z");
+  const scene = await presentationScene(dueAt);
+  const notified = await scene.add();
+  const quiet = await scene.add();
+  // Só a primeira é marcada e emitida: a segunda é apresentada sem nunca ter sido notificada.
+  const marked = await scene.notification.markRepairPresentationOverdue(scene.user.tenantId, notified.row.id, dueAt, new Date("2026-12-02T00:00:00.000Z"));
+  assert.ok(marked);
+  const due = (await scene.notificationOf(notified.row.id))!;
+  await scene.notification.issue(scene.notifier, notified.row.id, due.id, { channel: "IN_PERSON", issued_at: "2026-12-03T12:00:00.000Z" });
+  await scene.service.complete(scene.user, notified.row.id, notified.presentation.id, new Date("2026-12-06T09:00:00.000Z"));
+  await scene.service.complete(scene.user, quiet.row.id, quiet.presentation.id, new Date("2026-12-06T10:00:00.000Z"));
+
+  const both = await scene.service.list(scene.user, { state: "PRESENTED" }, now);
+  assert.deepEqual(scene.idsOf(both), [notified.presentation.id, quiet.presentation.id].sort(), "controle: as duas estão apresentadas");
+  const yes = await scene.service.list(scene.user, { state: "PRESENTED", notified: "true" }, now);
+  assert.deepEqual(scene.idsOf(yes), [notified.presentation.id]);
+  assert.equal(yes.total, 1);
+  assert.equal(yes.items[0]?.notification?.status, "ISSUED");
+  const no = await scene.service.list(scene.user, { state: "PRESENTED", notified: "false" }, now);
+  assert.deepEqual(scene.idsOf(no), [quiet.presentation.id], "a apresentada sem notificação só aparece em notified=false");
+  assert.equal(no.items[0]?.notification, undefined);
+});
+
+test("T-P3 notificação de OUTRO vencimento no mesmo processo não marca a obrigação como notificada; a do mesmo vencimento marca", async () => {
+  const dueAt = new Date("2026-12-01T00:00:00.000Z");
+  const otherDue = new Date("2026-11-01T00:00:00.000Z");
+  const now = new Date("2026-12-05T00:00:00.000Z");
+  const scene = await presentationScene(dueAt);
+  const mismatched = await scene.add();
+  const matched = await scene.add();
+  // No processo 1, a notificação de reapresentação vencida é de OUTRO vencimento (uma obrigação anterior).
+  assert.ok(await scene.notification.markRepairPresentationOverdue(scene.user.tenantId, mismatched.row.id, otherDue, new Date("2026-11-02T00:00:00.000Z")));
+  // No processo 2, é do MESMO vencimento.
+  assert.ok(await scene.notification.markRepairPresentationOverdue(scene.user.tenantId, matched.row.id, dueAt, new Date("2026-12-02T00:00:00.000Z")));
+  for (const target of [mismatched, matched]) {
+    const due = (await scene.notificationOf(target.row.id))!;
+    await scene.notification.issue(scene.notifier, target.row.id, due.id, { channel: "IN_PERSON", issued_at: "2026-12-03T12:00:00.000Z" });
+    assert.equal((await scene.notificationOf(target.row.id))?.status, "ISSUED");
+  }
+  const all = await scene.service.list(scene.user, {}, now);
+  assert.equal(all.items.find((entry) => entry.presentation.id === mismatched.presentation.id)?.notification, undefined, "outro vencimento: a obrigação não é notificada");
+  assert.equal(all.items.find((entry) => entry.presentation.id === matched.presentation.id)?.notification?.status, "ISSUED");
+  assert.deepEqual(scene.idsOf(await scene.service.list(scene.user, { notified: "true" }, now)), [matched.presentation.id]);
+  assert.deepEqual(scene.idsOf(await scene.service.list(scene.user, { notified: "false" }, now)), [mismatched.presentation.id]);
+});
+
+test("T-P4 notified=talvez → 400 invalid_notified; true e false (texto ou booleano) são aceitos", async () => {
+  const scene = await presentationScene(new Date("2026-12-01T00:00:00.000Z"));
+  await scene.add();
+  for (const value of ["talvez", "1", "sim", "TRUE", 0])
+    await assert.rejects(
+      () => scene.service.list(scene.user, { notified: value }),
+      (error: unknown) => error instanceof PresentationError && error.statusCode === 400 && error.reason === "invalid_notified",
+      `notified=${String(value)}`,
+    );
+  for (const value of ["true", "false", true, false, "", undefined]) assert.ok((await scene.service.list(scene.user, { notified: value })).total >= 0);
+});

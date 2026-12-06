@@ -1,0 +1,25 @@
+{
+  "schemaVersion": 1,
+  "id": "b-leg-m02-06b-photo-stage-upload-rbac",
+  "reason": "Capacidades estreitas aprovadas para envio por etapa do dossiê fotográfico: Documents para campo e gestão; Repairs para operação, autoridade e gestão.",
+  "decisionRef": "D-M02-8-t1-15-B-LEG-M02-06b",
+  "operations": [
+    { "kind": "grant", "role": "super_admin", "permission": "impound:photos_upload_documents", "after": "impound:inspect" },
+    { "kind": "grant", "role": "super_admin", "permission": "impound:photos_upload_repairs", "after": "impound:photos_upload_documents" },
+    { "kind": "grant", "role": "tenant_admin", "permission": "impound:photos_upload_documents", "after": "impound:inspect" },
+    { "kind": "grant", "role": "tenant_admin", "permission": "impound:photos_upload_repairs", "after": "impound:photos_upload_documents" },
+    { "kind": "grant", "role": "manager", "permission": "impound:photos_upload_documents", "after": "impound:inspect" },
+    { "kind": "grant", "role": "manager", "permission": "impound:photos_upload_repairs", "after": "impound:photos_upload_documents" },
+    { "kind": "grant", "role": "platform_admin", "permission": "impound:photos_upload_documents", "after": "impound:inspect" },
+    { "kind": "grant", "role": "platform_admin", "permission": "impound:photos_upload_repairs", "after": "impound:photos_upload_documents" },
+    { "kind": "grant", "role": "operator", "permission": "impound:photos_upload_repairs", "after": "screen:patios:processo:fotos" },
+    { "kind": "grant", "role": "field_technician", "permission": "impound:photos_upload_documents", "after": "screen:patios:processo:fotos" },
+    { "kind": "grant", "role": "legacy_yard_operator", "permission": "impound:photos_upload_repairs", "after": "impound:inspect" },
+    { "kind": "grant", "role": "legacy_release_operator", "permission": "impound:photos_upload_repairs", "after": "impound:inspect" },
+    { "kind": "grant", "role": "legacy_yard_supervisor", "permission": "impound:photos_upload_repairs", "after": "impound:inspect" },
+    { "kind": "grant", "role": "legacy_unit_manager", "permission": "impound:photos_upload_repairs", "after": "impound:inspect" },
+    { "kind": "grant", "role": "legacy_unit_manager", "permission": "impound:photos_upload_documents", "after": "release:process" },
+    { "kind": "grant", "role": "legacy_unit_authority_manager", "permission": "impound:photos_upload_repairs", "after": "impound:inspect" },
+    { "kind": "grant", "role": "legacy_unit_authority_manager", "permission": "impound:photos_upload_documents", "after": "release:process" }
+  ]
+}

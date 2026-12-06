@@ -1,0 +1,10 @@
+{
+  "schemaVersion": 1,
+  "id": "b-leg-m08-07-bank-accounts",
+  "reason": "B-LEG-M08-07 cria duas tabelas tenant-scoped com RLS forcado para conta de remessa e sua trilha.",
+  "decisionRef": "EM-GLOBAL-custo-no-rateio",
+  "operations": [
+    { "kind": "include", "table": "party_bank_accounts" },
+    { "kind": "include", "table": "party_bank_account_events" }
+  ]
+}

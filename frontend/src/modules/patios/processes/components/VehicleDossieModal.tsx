@@ -6,7 +6,7 @@ import { createPortal } from "react-dom";
 import { Alert, Button, Card, EmptyState, Modal, Skeleton, Tabs } from "../../../../components/ui";
 import { usePermissions } from "../../../../providers/PermissionProvider";
 import { useTenantContext } from "../../../../providers/TenantProvider";
-import { isIssuingBranchSettled, useIssuingBranch } from "../../../registry/branches/useIssuingBranch";
+import { isIssuingBranchSettled, isIssuingLogoSettled, useIssuingBranch, useIssuingLogo } from "../../../registry/branches/useIssuingBranch";
 import { AuctionPanel } from "../../auction/components/AuctionPanel";
 import { GuiaDebitos } from "../../charges/components/GuiaDebitos";
 import { LancamentoChargeModal } from "../../charges/components/LancamentoChargeModal";
@@ -23,6 +23,7 @@ import { ChecklistRunsPanel } from "./ChecklistRunsPanel";
 import { CustodyHistoryPanel } from "./CustodyHistoryPanel";
 import { DossiePrintDocument } from "./DossiePrintDocument";
 import { InspectionSection } from "./InspectionSection";
+import { InspectionPhotosPanel } from "./InspectionPhotosPanel";
 import { IntegritySeal } from "./IntegritySeal";
 import { ProcessIdentityCard } from "./ProcessIdentityCard";
 import { ProcessStatusChip } from "./ProcessStatusChip";
@@ -40,13 +41,14 @@ import { TransicaoFsmPanel } from "./TransicaoFsmPanel";
 // A camada de APRESENTAÇÃO (VehicleDossieView) é separada da fiação de hooks (VehicleDossieModal) — o mesmo padrão
 // dos demais painéis puros do módulo (GuiaDebitos, InspectionSection…) — para ser testável com fixtures em SSR.
 
-export type DossieTabId = "overview" | "inspection" | "checklist" | "timeline" | "history" | "charges" | "release" | "auction";
+export type DossieTabId = "overview" | "inspection" | "photos" | "checklist" | "timeline" | "history" | "charges" | "release" | "auction";
 
 // Abas SEM o "Checklist do Guincho" — base do dossiê (usada quando o ator não tem checklist_runs:read; a UI molda).
 // A aba "Histórico de Custódias" (PR-09) fica sob a MESMA guarda do dossiê (impound:read) → sempre presente aqui.
 export const DOSSIE_TABS: readonly { id: DossieTabId; label: string }[] = [
   { id: "overview", label: "Visão Geral" },
   { id: "inspection", label: "Vistoria de Recepção" },
+  { id: "photos", label: "Fotos" },
   { id: "timeline", label: "Linha do Tempo" },
   { id: "history", label: "Histórico de Custódias" },
   { id: "charges", label: "Débitos" },
@@ -227,6 +229,12 @@ export function VehicleDossieView({
           </Card>
         ) : null}
 
+        {effectiveTab === "photos" ? (
+          <Card title="Fotos do veículo">
+            <InspectionPhotosPanel processId={process.id} view={inspection} context={context} processSummary={{ status: process.status, enteredAt: process.enteredAt }} onChanged={onReload} />
+          </Card>
+        ) : null}
+
         {/* Ω-VID PR-08 — aba "Checklist do Guincho": só é ALCANÇÁVEL para quem tem checklist_runs:read (a aba nem
             aparece sem a permissão — dossieTabsFor); o painel ainda defende com o estado "denied" (backend é a
             autoridade do gate duplo). Somente leitura: o guincheiro preenche no mobile. */}
@@ -334,14 +342,18 @@ export function VehicleDossieModal({ processId, onClose }: { readonly processId:
   const canReadCharging = can("charging:read") && can("screen:impound_charges");
   // B-LEG-M12-11b (emenda E-M12-11b-A2-A3, item 1) — a marca da filial do pátio entra no dossiê impresso; o botão
   // só libera depois de ela estar decidida (logo decodificado, ou sem logo/sem filial), senão sairia sem a imagem.
-  const issuingBranch = useIssuingBranch(canRead && process ? context : undefined, process?.yardId);
+  // B-LEG-IMPRESSOS-F2b (E4.1/E5.3) — o logo vem à parte do cadastro (todo membro da organização vê a imagem); o
+  // cadastro não baixa imagem (modo external) e o botão espera as DUAS decisões.
+  const issuingBranch = useIssuingBranch(canRead && process ? context : undefined, process?.yardId, undefined, { logoMode: "external" });
+  const printLogo = useIssuingLogo(canRead && process ? context : undefined, process?.yardId);
   const printReady = Boolean(
     process &&
       !loading &&
       historyLoaded &&
       (!canReadCharging || statementLoaded) &&
       (!canReadChecklist || checklistLoaded) &&
-      isIssuingBranchSettled(issuingBranch),
+      isIssuingBranchSettled(issuingBranch) &&
+      isIssuingLogoSettled(printLogo),
   );
 
   // O carimbo "Emitido em" reflete a HORA do clique. Escopa a supressão do app à classe body.dossie-printing (só
@@ -440,6 +452,7 @@ export function VehicleDossieModal({ processId, onClose }: { readonly processId:
                 issuedAt={issuedAt}
                 orgName={orgName}
                 issuingBranch={issuingBranch}
+                printLogo={printLogo}
                 yardName={yardName}
                 currentSpot={currentSpot}
                 inspection={inspection}

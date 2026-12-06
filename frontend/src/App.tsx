@@ -66,6 +66,7 @@ const TabelasValoresPage = lazy(() => import("./modules/registry/price-tables/pa
 const TarifasPage = lazy(() => import("./modules/registry/tariffs/pages/TarifasPage").then((m) => ({ default: m.TarifasPage })));
 const OrcamentosPage = lazy(() => import("./modules/registry/service-quotes/pages/OrcamentosPage").then((m) => ({ default: m.OrcamentosPage })));
 const FiliaisPage = lazy(() => import("./modules/registry/branches/pages/FiliaisPage").then((m) => ({ default: m.FiliaisPage })));
+const FinancialInstitutionsPage = lazy(() => import("./modules/registry/financial-institutions/pages/FinancialInstitutionsPage").then((m) => ({ default: m.FinancialInstitutionsPage })));
 const FornecedoresPage = lazy(() => import("./modules/registry/suppliers/pages/FornecedoresPage").then((m) => ({ default: m.FornecedoresPage })));
 const TagsPage = lazy(() => import("./modules/registry/tags/pages/TagsPage").then((m) => ({ default: m.TagsPage })));
 const VehicleTypesPage = lazy(() => import("./modules/registry/vehicle-types/pages/VehicleTypesPage").then((m) => ({ default: m.VehicleTypesPage })));
@@ -80,6 +81,10 @@ const PerfisPage = lazy(() => import("./modules/patios/profiles/pages/PerfisPage
 // Ω5P PR-08a — console de operação: Processos de custódia (lista + dossiê). Gate impound:read (rota); dossiê é
 // gated pelo route-guard (não é item de menu → não é governed).
 const ProcessosPage = lazy(() => import("./modules/patios/processes/pages/ProcessosPage").then((m) => ({ default: m.ProcessosPage })));
+// B-LEG-M02-09 — Conferência de vistorias e fotos (impound:read; o envio de foto exige impound:inspect no servidor).
+const ConferenciaVistoriasPage = lazy(() =>
+  import("./modules/patios/inspection-review/pages/ConferenciaVistoriasPage").then((m) => ({ default: m.ConferenciaVistoriasPage })),
+);
 const ProcessoDossiePage = lazy(() => import("./modules/patios/processes/pages/ProcessoDossiePage").then((m) => ({ default: m.ProcessoDossiePage })));
 // Ω5P PR-11 — fila de Liberações (governada por impound:read; o dossiê /patios/processos/:id hospeda o painel).
 const LiberacoesPage = lazy(() => import("./modules/patios/release/pages/LiberacoesPage").then((m) => ({ default: m.LiberacoesPage })));
@@ -98,6 +103,7 @@ const ExtratoProfissionalPage = lazy(() => import("./modules/fleet/statement/pag
 const EstoquePage = lazy(() => import("./modules/inventory/pages/EstoquePage").then((m) => ({ default: m.EstoquePage })));
 const EstoqueDetailPage = lazy(() => import("./modules/inventory/pages/EstoqueDetailPage").then((m) => ({ default: m.EstoqueDetailPage })));
 const UsersPage = lazy(() => import("./modules/users/pages/UsersPage").then((m) => ({ default: m.UsersPage })));
+const AccessProfilesPage = lazy(() => import("./modules/users/pages/AccessProfilesPage").then((m) => ({ default: m.AccessProfilesPage })));
 const AuditTenantPage = lazy(() => import("./modules/audit/pages/AuditTenantPage").then((m) => ({ default: m.AuditTenantPage })));
 const CentralNotificacoesPage = lazy(() =>
   import("./modules/notifications/pages/CentralNotificacoesPage").then((m) => ({ default: m.CentralNotificacoesPage })),
@@ -119,6 +125,8 @@ const RemuneracoesPage = lazy(() => import("./modules/finance/commissions/pages/
 const ChequesPage = lazy(() => import("./modules/finance/cheques/ChequesPage").then((m) => ({ default: m.ChequesPage })));
 const FechamentoPage = lazy(() => import("./modules/finance/period-closes/FechamentoPage").then((m) => ({ default: m.FechamentoPage })));
 const MySubscriptionPage = lazy(() => import("./modules/settings/subscription/MySubscriptionPage").then((m) => ({ default: m.MySubscriptionPage })));
+const LegacyArchivePage = lazy(() => import("./modules/legacy-archive/pages/LegacyArchivePage").then((m) => ({ default: m.LegacyArchivePage })));
+const LegacyHoldsPage = lazy(() => import("./modules/legacy-archive/pages/LegacyHoldsPage").then((m) => ({ default: m.LegacyHoldsPage })));
 
 const PlatformCloudBillingPage = lazy(() =>
   import("./modules/platform/cloud-billing/pages/PlatformCloudBillingPage").then((m) => ({
@@ -382,6 +390,16 @@ export function App() {
               }
             />
             <Route
+              path="/cadastros/financeiras"
+              element={
+                <PermissionGuard permissions={["financial_institutions:read"]}>
+                  <PermissionGuard permissions={["screen:registry.financialInstitutions"]}>
+                    <FinancialInstitutionsPage />
+                  </PermissionGuard>
+                </PermissionGuard>
+              }
+            />
+            <Route
               path="/cadastros/fornecedores"
               element={
                 <PermissionGuard permissions={["suppliers:read"]}>
@@ -454,6 +472,14 @@ export function App() {
               element={
                 <PermissionGuard permissions={["impound:read"]}>
                   <ProcessosPage />
+                </PermissionGuard>
+              }
+            />
+            <Route
+              path="/patios/conferencia-vistorias"
+              element={
+                <PermissionGuard permissions={["impound:read"]}>
+                  <ConferenciaVistoriasPage />
                 </PermissionGuard>
               }
             />
@@ -595,6 +621,14 @@ export function App() {
               element={
                 <PermissionGuard permissions={["users.read", "users:read"]}>
                   <UsersPage />
+                </PermissionGuard>
+              }
+            />
+            <Route
+              path="/controle/usuarios/perfis"
+              element={
+                <PermissionGuard permissions={["roles.manage"]}>
+                  <AccessProfilesPage />
                 </PermissionGuard>
               }
             />
@@ -836,6 +870,39 @@ export function App() {
               element={
                 <PermissionGuard permissions={["billing:read"]}>
                   <MySubscriptionPage />
+                </PermissionGuard>
+              }
+            />            {/* B-LEG-M14-08 — Arquivo do sistema velho (T1/T4/T8) e Área de espera (T6). O guard da rota usa a
+                chave de tela; o backend continua sendo a autoridade (módulo + tela). */}
+            <Route
+              path="/legacy-archive"
+              element={
+                <PermissionGuard permissions={["legacy_archive:read_yard"]}>
+                  <LegacyArchivePage />
+                </PermissionGuard>
+              }
+            />
+            <Route
+              path="/legacy-archive/access-log"
+              element={
+                <PermissionGuard permissions={["legacy_archive:read_access_log"]}>
+                  <LegacyArchivePage fixedScreen="access_log" />
+                </PermissionGuard>
+              }
+            />
+            <Route
+              path="/legacy-archive/media"
+              element={
+                <PermissionGuard permissions={["legacy_archive:read_media"]}>
+                  <LegacyArchivePage fixedScreen="media" />
+                </PermissionGuard>
+              }
+            />
+            <Route
+              path="/legacy-import/holds"
+              element={
+                <PermissionGuard permissions={["legacy_import:read_holds"]}>
+                  <LegacyHoldsPage />
                 </PermissionGuard>
               }
             />

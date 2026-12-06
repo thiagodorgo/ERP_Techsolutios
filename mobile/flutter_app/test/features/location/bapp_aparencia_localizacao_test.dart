@@ -2,6 +2,12 @@
 // (`localizacao-consentimento-3opcoes.reference.html`; plano §2.1, Emendas 1 a
 // 3). Os 14 estados da maquete têm par na B e na C; as chaves que os testes da
 // A prendem existem nas três, com o mesmo efeito.
+//
+// B-LOC-GATE-APP (Emendas 2 e 3): o aceite passou para o portão de entrada.
+// A Privacidade segue com as três aparências, mas perde "Permitir" e "Agora
+// não": sem aceite, as três mostram a mesma nota do portão
+// (`consent-gate-note`), no lugar onde ficavam as ações; com aceite, só
+// "Retirar o aceite", com confirmação. As palavras seguem o §5.2 do plano.
 import 'dart:async';
 
 import 'package:erp_techsolutions_mobile/core/appearance/app_appearance.dart';
@@ -20,6 +26,20 @@ const _key = kLocationConsentAppearanceKey;
 const _rootA = Key('consent-organization-card'); // só a A tem este cartão
 const _rootB = Key('aparencia-localizacao-consentimento-B');
 const _rootC = Key('aparencia-localizacao-consentimento-C');
+const _gateNote = Key('consent-gate-note');
+const _gateNoteText =
+    'O aviso é aceito na entrada do app. Volte ao início para continuar.';
+
+/// Sem aceite, a tela só aponta o portão: nem "Permitir" nem "Agora não" nem
+/// "Retirar o aceite"; a nota exata, uma vez.
+void _expectGateNoteOnly(WidgetTester t) {
+  expect(find.byKey(_gateNote), findsOneWidget);
+  expect(t.widget<Text>(find.byKey(_gateNote)).data, _gateNoteText);
+  expect(find.byKey(const Key('consent-accept')), findsNothing);
+  expect(find.byKey(const Key('consent-decline')), findsNothing);
+  expect(find.byKey(const Key('consent-revoke')), findsNothing);
+  expect(find.text('Agora não'), findsNothing);
+}
 
 Future<AparWorld> _pump(
   WidgetTester t,
@@ -126,15 +146,14 @@ void main() {
   });
 
   group('B, "Como o protótipo"', () {
-    testWidgets('B1. sem decisão: apresentação, 3 blocos, ações antes da '
-        'lista, check nas 4 linhas', (t) async {
+    testWidgets('B1. sem decisão: apresentação, 3 blocos, a nota do portão '
+        'antes da lista, check nas 4 linhas', (t) async {
       await _pump(t, AppAppearance.b);
       expect(find.byType(MobileIntroHeader), findsOneWidget);
       expect(find.byType(MobileStatusBlock), findsNWidgets(3));
-      expect(find.byKey(const Key('consent-accept')), findsOneWidget);
-      expect(find.byKey(const Key('consent-decline')), findsOneWidget);
+      _expectGateNoteOnly(t);
       expect(
-        t.getRect(find.byKey(const Key('consent-decline'))).top,
+        t.getRect(find.byKey(_gateNote)).bottom,
         lessThan(t.getRect(find.byKey(const Key('consent-row-uso'))).top),
       );
       for (final id in ['uso', 'quando', 'fechado', 'mudar']) {
@@ -152,17 +171,17 @@ void main() {
         _bannerText(t, 'consent-b-reconfirm-banner'),
         contains('Confirme de novo: a sua organização não registrou'),
       );
-      expect(find.byKey(const Key('consent-decline')), findsOneWidget);
+      _expectGateNoteOnly(t);
     });
 
     testWidgets('B3. concedido e registrado: cartão verde, 2 blocos, faixa, '
-        'check nas 4 linhas e Revogar vermelho no fim', (t) async {
+        'check nas 4 linhas e "Retirar o aceite" vermelho no fim', (t) async {
       await _pump(t, AppAppearance.b, state: 'concedido');
       final card = t.widget<MobileStatusCard>(
         find.byKey(const Key('consent-status-card')),
       );
       expect(card.success, isTrue);
-      expect(card.title, 'Consentimento concedido');
+      expect(card.title, 'Aviso aceito');
       expect(find.byType(MobileStatusBlock), findsNWidgets(2));
       expect(
         _bannerText(t, 'consent-b-organization-banner'),
@@ -209,22 +228,19 @@ void main() {
     }
 
     for (final (state, subtitle) in [
-      ('revogado', 'Revogado. Nada é capturado.'),
-      ('revogado-aguardando', 'Revogado. Nada é capturado.'),
-      ('nao-permitido', 'Não permitido. Nada é capturado.'),
+      ('revogado', 'Aceite retirado. Nada é capturado.'),
+      ('revogado-aguardando', 'Aceite retirado. Nada é capturado.'),
+      ('nao-permitido', 'Aviso não aceito. Nada é capturado.'),
     ]) {
-      testWidgets('B-$state. o cartão é o neutro, nunca verde, e só Permitir', (
-        t,
-      ) async {
+      testWidgets('B-$state. o cartão é o neutro, nunca verde, e só a nota do '
+          'portão', (t) async {
         await _pump(t, AppAppearance.b, state: state);
         final card = t.widget<MobileStatusCard>(
           find.byKey(const Key('consent-status-card')),
         );
         expect(card.success, isFalse);
         expect(card.subtitle, subtitle);
-        expect(find.byKey(const Key('consent-accept')), findsOneWidget);
-        expect(find.byKey(const Key('consent-decline')), findsNothing);
-        expect(find.byKey(const Key('consent-revoke')), findsNothing);
+        _expectGateNoteOnly(t);
       });
     }
 
@@ -253,7 +269,7 @@ void main() {
       expect(find.byKey(_rootB), findsOneWidget);
     });
 
-    testWidgets('B-bloqueado-com. com consentimento, o Revogar continua, '
+    testWidgets('B-bloqueado-com. com aceite, o "Retirar o aceite" continua, '
         'vermelho', (t) async {
       await _pump(t, AppAppearance.b, state: 'concedido', send: false);
       expect(find.text('Acesso não permitido'), findsOneWidget);
@@ -279,44 +295,27 @@ void main() {
       expect(find.text('Privacidade · Localização'), findsOneWidget);
     });
 
-    testWidgets('B-ação. Permitir vai à organização e a tela vira concedido', (
-      t,
-    ) async {
-      final w = AparWorld.live(prefs: {_key: AppAppearance.b});
+    testWidgets('B-ação. "Retirar o aceite" pede confirmação; Cancelar não '
+        'muda nada; confirmar vai à organização e a tela vira a nota do '
+        'portão', (t) async {
+      final w = await _liveAccepted(AppAppearance.b);
       await t.pumpWidget(aparApp(w));
       await t.pumpAndSettle();
-      await t.tap(find.byKey(const Key('consent-accept')));
-      await t.pumpAndSettle();
       expect(w.api.calls, ['grant']);
-      expect(find.byKey(const Key('consent-revoke')), findsOneWidget);
-      await t.ensureVisible(find.byKey(const Key('consent-revoke')));
-      await t.pumpAndSettle();
-      await t.tap(find.byKey(const Key('consent-revoke')));
-      await t.pumpAndSettle();
-      expect(w.api.calls, ['grant', 'revoke']);
-      expect(find.byKey(const Key('consent-accept')), findsOneWidget);
+      await _confirmRevoke(t, w);
     });
   });
 
   group('C, "Resumo e ações fixas"', () {
-    testWidgets('C1. sem decisão: faixa da decisão, 3 blocos, Permitir e '
-        'Agora não na barra fixa', (t) async {
+    testWidgets('C1. sem decisão: faixa da decisão, 3 blocos e a nota do '
+        'portão na barra fixa', (t) async {
       await _pump(t, AppAppearance.c);
       expect(find.byType(MobileStatTile), findsNWidgets(3));
       expect(_tileValue(t, 'consent-c-block-capture'), 'Desligada');
       final sticky = find.byKey(const Key('consent-c-sticky'));
+      _expectGateNoteOnly(t);
       expect(
-        find.descendant(
-          of: sticky,
-          matching: find.byKey(const Key('consent-accept')),
-        ),
-        findsOneWidget,
-      );
-      expect(
-        find.descendant(
-          of: sticky,
-          matching: find.byKey(const Key('consent-decline')),
-        ),
+        find.descendant(of: sticky, matching: find.byKey(_gateNote)),
         findsOneWidget,
       );
       expect(find.text('Localização em campo'), findsOneWidget);
@@ -333,7 +332,7 @@ void main() {
     });
 
     testWidgets('C3. concedido e registrado: Captura "Com o app aberto" e '
-        'Revogar vermelho na barra', (t) async {
+        '"Retirar o aceite" vermelho na barra', (t) async {
       await _pump(t, AppAppearance.c, state: 'concedido');
       expect(_tileValue(t, 'consent-c-block-capture'), 'Com o app aberto');
       expect(_tileValue(t, 'consent-c-block-organization'), 'Registrado');
@@ -370,12 +369,11 @@ void main() {
     }
 
     for (final state in ['revogado', 'revogado-aguardando', 'nao-permitido']) {
-      testWidgets('C-$state. sem consentimento: Captura Desligada e só '
-          'Permitir', (t) async {
+      testWidgets('C-$state. sem aceite: Captura Desligada e só a nota do '
+          'portão', (t) async {
         await _pump(t, AppAppearance.c, state: state);
         expect(_tileValue(t, 'consent-c-block-capture'), 'Desligada');
-        expect(find.byKey(const Key('consent-accept')), findsOneWidget);
-        expect(find.byKey(const Key('consent-decline')), findsNothing);
+        _expectGateNoteOnly(t);
       });
     }
 
@@ -400,7 +398,7 @@ void main() {
       expect(find.byKey(const Key('consent-accept')), findsNothing);
     });
 
-    testWidgets('C-bloqueado-com. com consentimento, o Revogar continua, '
+    testWidgets('C-bloqueado-com. com aceite, o "Retirar o aceite" continua, '
         'vermelho', (t) async {
       await _pump(t, AppAppearance.c, state: 'concedido', send: false);
       expect(
@@ -448,13 +446,13 @@ void main() {
       );
     });
 
-    testWidgets('C-ação. Agora não vai à organização como "não"', (t) async {
-      final w = AparWorld.live(prefs: {_key: AppAppearance.c});
+    testWidgets('C-ação. "Retirar o aceite" com confirmação vai à '
+        'organização como "não" e a Captura fica Desligada', (t) async {
+      final w = await _liveAccepted(AppAppearance.c);
       await t.pumpWidget(aparApp(w));
       await t.pumpAndSettle();
-      await t.tap(find.byKey(const Key('consent-decline')));
-      await t.pumpAndSettle();
-      expect(w.api.calls, ['revoke']);
+      expect(_tileValue(t, 'consent-c-block-capture'), isNot('Desligada'));
+      await _confirmRevoke(t, w);
       expect(_tileValue(t, 'consent-c-block-capture'), 'Desligada');
     });
   });
@@ -465,21 +463,18 @@ void main() {
       for (final ap in [AppAppearance.b, AppAppearance.c]) {
         for (final state in ['nao-decidiu', 'confirme']) {
           testWidgets('W11-${ap.letter} ${size.width.toInt()}×'
-              '${size.height.toInt()} $state: Agora não inteiro sem rolar', (
-            t,
-          ) async {
+              '${size.height.toInt()} $state: a nota do portão inteira sem '
+              'rolar', (t) async {
             fixarTela(t, size);
             await _pump(t, ap, state: state);
             final screen = t.getRect(find.byType(LocationConsentScreen));
             final nav = t.getRect(find.byType(MobileBottomNav));
-            for (final key in const ['consent-accept', 'consent-decline']) {
-              final rect = t.getRect(find.byKey(Key(key)));
-              expect(
-                rect.top >= screen.top && rect.bottom <= nav.top,
-                isTrue,
-                reason: 'W11: $key inteiro na área visível ($rect, nav $nav)',
-              );
-            }
+            final rect = t.getRect(find.byKey(_gateNote));
+            expect(
+              rect.top >= screen.top && rect.bottom <= nav.top,
+              isTrue,
+              reason: 'W11: a nota inteira na área visível ($rect, nav $nav)',
+            );
           });
         }
       }
@@ -504,14 +499,11 @@ void main() {
   // Conferência visual do orquestrador (conf-visual-583-orq.md, CV-1 a CV-6):
   // cada ajuste preso por um teste novo.
   group('conferência visual', () {
-    testWidgets('CV-1. B sem decisão: "SUA DECISÃO" diz "Consentimento '
-        'pendente", sem bolinha', (t) async {
+    testWidgets('CV-1. B sem decisão: "AVISO" diz "Aceite pendente", sem '
+        'bolinha', (t) async {
       await _pump(t, AppAppearance.b);
       final block = find.byKey(const Key('consent-status-card'));
-      expect(
-        t.widget<MobileStatusBlock>(block).value,
-        'Consentimento pendente',
-      );
+      expect(t.widget<MobileStatusBlock>(block).value, 'Aceite pendente');
       expect(
         find.descendant(
           of: block,
@@ -532,13 +524,11 @@ void main() {
       setUpAll(loadRoboto);
       for (final size in const [Size(390, 812), Size(360, 740)]) {
         testWidgets('CV-1b. B sem decisão a ${size.width.toInt()}: '
-            '"Consentimento" inteiro numa linha (nunca quebra no meio)', (
-          t,
-        ) async {
+            '"Aceite" inteiro numa linha (nunca quebra no meio)', (t) async {
           fixarTela(t, size);
           await _pump(t, AppAppearance.b);
           final paragraph = t.renderObject<RenderParagraph>(
-            find.text('Consentimento pendente'),
+            find.text('Aceite pendente'),
           );
           // O começo e o fim da palavra ficam na mesma linha.
           final start = paragraph.getOffsetForCaret(
@@ -547,7 +537,7 @@ void main() {
           );
           final end = paragraph.getOffsetForCaret(
             const TextPosition(
-              offset: 'Consentimento'.length,
+              offset: 'Aceite'.length,
               affinity: TextAffinity.upstream,
             ),
             Rect.zero,
@@ -557,23 +547,26 @@ void main() {
       }
     });
 
-    testWidgets('CV-2. B: "Agora não" neutro (texto escuro, borda clara)', (
+    testWidgets('CV-2. B: "Retirar o aceite" no vermelho de contorno do kit', (
       t,
     ) async {
-      await _pump(t, AppAppearance.b);
-      final style = t
-          .widget<OutlinedButton>(find.byKey(const Key('consent-decline')))
-          .style;
-      expect(style?.foregroundColor?.resolve({}), ErpMobileTheme.ink);
-      expect(style?.side?.resolve({})?.color, ErpMobileTheme.cardBorder);
+      await _pump(t, AppAppearance.b, state: 'concedido');
+      final button = t.widget<MobileDangerOutlineButton>(
+        find.byKey(const Key('consent-revoke')),
+      );
+      expect(button.label, 'Retirar o aceite');
+      expect(find.byKey(const Key('consent-decline')), findsNothing);
     });
 
-    testWidgets('CV-2c. C: "Agora não" continua no azul do tema', (t) async {
-      await _pump(t, AppAppearance.c);
-      final style = t
-          .widget<OutlinedButton>(find.byKey(const Key('consent-decline')))
-          .style;
-      expect(style?.foregroundColor, isNull);
+    testWidgets('CV-2c. C: "Retirar o aceite" no vermelho de contorno do kit', (
+      t,
+    ) async {
+      await _pump(t, AppAppearance.c, state: 'concedido');
+      final button = t.widget<MobileDangerOutlineButton>(
+        find.byKey(const Key('consent-revoke')),
+      );
+      expect(button.label, 'Retirar o aceite');
+      expect(find.byKey(const Key('consent-decline')), findsNothing);
     });
 
     testWidgets('CV-3. B: a lista usa o ✓ simples, neutro', (t) async {
@@ -653,4 +646,39 @@ class _NeverStore extends FixedConsentStore {
   @override
   Future<LocationConsentStatus> status() =>
       Completer<LocationConsentStatus>().future;
+}
+
+/// O mundo de verdade com o aviso aceito e registrado na organização.
+Future<AparWorld> _liveAccepted(AppAppearance appearance) async {
+  final w = AparWorld.live(prefs: {_key: appearance});
+  await w.sync.accept(aparTenant);
+  return w;
+}
+
+/// "Retirar o aceite": Cancelar não muda nada; "Retirar e bloquear" vai à
+/// organização e a tela passa à nota do portão.
+Future<void> _confirmRevoke(WidgetTester t, AparWorld w) async {
+  final revoke = find.byKey(const Key('consent-revoke'));
+  await t.ensureVisible(revoke);
+  await t.pumpAndSettle();
+  await t.tap(revoke);
+  await t.pumpAndSettle();
+  expect(find.text('Retirar o aceite da localização?'), findsOneWidget);
+  await t.tap(find.text('Cancelar'));
+  await t.pumpAndSettle();
+  expect(w.api.calls, ['grant']);
+  expect(revoke, findsOneWidget);
+
+  await t.ensureVisible(revoke);
+  await t.pumpAndSettle();
+  await t.tap(revoke);
+  await t.pumpAndSettle();
+  await t.tap(find.text('Retirar e bloquear'));
+  await t.pumpAndSettle();
+  expect(w.api.calls, ['grant', 'revoke']);
+  expect(
+    (await w.consentStore.status()).kind,
+    LocationConsentDecisionKind.revoked,
+  );
+  _expectGateNoteOnly(t);
 }

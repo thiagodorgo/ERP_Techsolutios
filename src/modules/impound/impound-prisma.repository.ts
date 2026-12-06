@@ -1,12 +1,16 @@
-import type { Prisma, PrismaClient } from "@prisma/client";
+import type { Prisma, PrismaClient, ProcessLegalRestriction as DbLegalRestriction, ProcessOperationalProfile as DbOperationalProfile } from "@prisma/client";
 
 import { endOfBusinessDay } from "../../config/business-time.js";
 import { setTenantRlsContext, withTenantRls } from "../../database/rls.js";
+import { buildChargeEventPayload, chargeEventType } from "../charging/charge.repository.js";
+import type { ProcessCharge } from "../charging/charge.types.js";
 import { normalizeChassisKey, normalizePlateKey, normalizeRenavamKey } from "../portal-shared/portal-crypto.js";
 import { PrismaVehicleIdentityRepository } from "../vehicle-identities/vehicle-identity-prisma.repository.js";
 import { PrismaImpoundChecklistLinkRepository } from "./impound.checklist-link-prisma.repository.js";
 import type { EntryCorrectionScope } from "./impound-entry-correction.js";
 import { computeEventHash, genesisHash, type CrossAnchor } from "./impound.hashchain.js";
+import { resolveRequiredPhotoSets } from "./impound.intake.js";
+import type { InspectionReviewFacts } from "./impound.inspection-review.js";
 import { appendOutboxEventTx, buildOutboxPayloadFromCustodyEvent } from "./impound.outbox.repository.js";
 import type {
   AddInspectionPhotoResult,
@@ -33,6 +37,7 @@ import type {
   AppendEventInput,
   AppendEventResult,
   ApplyTransitionInput,
+  CreateLegalRestrictionInput,
   AssignSpotAtomicInput,
   CanonicalValue,
   CreateImpoundProcessInput,
@@ -40,15 +45,22 @@ import type {
   CustodyEvent,
   CustodyEventDraft,
   CustodyEventType,
+  EntryCatalogRef,
+  EntryChargeDraft,
+  EntryPricingContext,
   ImpoundProcess,
   ImpoundProcessListRow,
   ImpoundStatus,
   ListImpoundProcessInput,
   ListImpoundProcessResult,
+  ProcessLegalRestriction,
+  ProcessOperationalProfile,
   LateEntryGrant,
   MoveSpotAtomicInput,
   OpenFromRemovalInput,
   UpdateImpoundProcessInput,
+  UpdateLegalRestrictionInput,
+  UpsertOperationalProfileInput,
   VacateSpotAtomicInput,
 } from "./impound.types.js";
 import { ImpoundError } from "./impound.types.js";
@@ -61,6 +73,8 @@ const ENTRY_CORRECTION_TX_TIMEOUT_MS = 60_000;
 type LockedProcessRow = {
   readonly status: string;
   readonly entered_at: Date | null;
+  // B-LEG-M12-12C — a data declarada na criação vira entered_at na recepção (lida sob a MESMA trava).
+  readonly declared_entered_at: Date | null;
   readonly custody_seq_head: number;
   readonly custody_hash_head: string | null;
 };
@@ -92,6 +106,13 @@ export class PrismaImpoundRepository implements ImpoundRepository {
           vehicle_category: input.vehicleCategory ?? null,
           vehicle_type_id: input.vehicleTypeId ?? null,
           removal_document_number: input.removalDocumentNumber ?? null,
+          seal_number: input.sealNumber ?? null,
+          engine_number: input.engineNumber ?? null,
+          removal_called_time: input.removalCalledTime ?? null,
+          removal_arrival_time: input.removalArrivalTime ?? null,
+          removal_distance_km: input.removalDistanceKm ?? null,
+          removal_origin_city: input.removalOriginCity ?? null,
+          removal_destination_city: input.removalDestinationCity ?? null,
           driver_name: input.driverName ?? null,
           owner_name: input.ownerName ?? null,
           owner_postal_code: input.ownerPostalCode ?? null,
@@ -118,6 +139,8 @@ export class PrismaImpoundRepository implements ImpoundRepository {
           regime_release_requirements: releaseRequirementsInput(regime.release_requirements),
           regime_daily_service_catalog_id: regime.daily_service_catalog_id,
           status: "IN_REMOVAL",
+          // B-LEG-M12-12C — a data informada fica DECLARADA; entered_at (t0 dos varredores) só nasce na recepção.
+          declared_entered_at: input.declaredEnteredAt ?? null,
           origin_authority: input.originAuthority,
           origin_agent_name: input.originAgentName ?? null,
           authority_case_number: input.authorityCaseNumber ?? null,
@@ -134,7 +157,125 @@ export class PrismaImpoundRepository implements ImpoundRepository {
     }
     // Evento de abertura (seq=1) na MESMA tx. O processo recém-criado tem head 0/null → prev = GENESIS.
     const opening = await this.insertEventTx(input.tenantId, created.id, 0, null, input.openingEvent);
-    return opening.process;
+    let process = opening.process;
+    // B-LEG-M12-12C — itens de cobrança da entrada na MESMA tx, na ordem recebida: encargo + CHARGE_ACCRUAL
+    // encadeado (seq 2, 3, …). Qualquer falha reverte processo, abertura, encargos e eventos juntos.
+    for (const draft of input.charges ?? []) {
+      process = await this.insertEntryChargeTx(input.tenantId, process, draft, input.openingEvent);
+    }
+    return process;
+  }
+
+  // B-LEG-M12-12C — um encargo da entrada. A tarifa é relida SOB a tx (FOR SHARE: ninguém a altera até o commit) e
+  // tem de ser exatamente a que o serviço resolveu; mudou entre a resolução e a gravação ⇒ 422 e rollback total.
+  private async insertEntryChargeTx(
+    tenantId: string,
+    process: ImpoundProcess,
+    draft: EntryChargeDraft,
+    opening: CustodyEventDraft,
+  ): Promise<ImpoundProcess> {
+    const tariffs = await this.client.$queryRaw<Array<{ service_catalog_id: string | null; unit_price: string; currency: string }>>`
+      SELECT service_catalog_id, unit_price::text AS unit_price, currency
+      FROM tariffs
+      WHERE tenant_id = ${tenantId}::uuid AND id = ${draft.tariffId}::uuid
+      FOR SHARE
+    `;
+    const tariff = tariffs[0];
+    if (
+      !tariff ||
+      tariff.service_catalog_id !== draft.serviceCatalogId ||
+      tariff.unit_price !== draft.unitAmount ||
+      tariff.currency !== draft.currency
+    ) {
+      throw new ImpoundError(422, "CHARGE_INVALID", "entry_charge_preview_stale", "A tarifa mudou entre a prévia e o salvamento; confira os itens de novo.");
+    }
+    let row;
+    try {
+      row = await this.client.processCharge.create({
+        data: {
+          tenant_id: tenantId,
+          process_id: process.id,
+          kind: draft.kind,
+          description: draft.description ?? null,
+          quantity: draft.quantity,
+          unit_amount: draft.unitAmount,
+          total_amount: draft.totalAmount,
+          currency: draft.currency,
+          tariff_id: draft.tariffId,
+          created_by: opening.actorId ?? null,
+          updated_by: opening.actorId ?? null,
+        },
+      });
+    } catch (error) {
+      // 1 REMOVAL por processo (process_charges_removal_once_key) é o backstop do banco da pré-checagem do serviço.
+      if (isPrismaError(error, "P2002") && errorTarget(error).includes("removal")) {
+        throw new ImpoundError(422, "CHARGE_INVALID", "removal_duplicated", "Só pode haver um item de remoção por processo.");
+      }
+      throw translateImpoundError(error);
+    }
+    const charge: ProcessCharge = {
+      id: row.id,
+      tenantId,
+      processId: process.id,
+      kind: draft.kind,
+      description: draft.description,
+      quantity: draft.quantity,
+      unitAmount: draft.unitAmount,
+      totalAmount: draft.totalAmount,
+      currency: draft.currency,
+      tariffId: draft.tariffId,
+      createdBy: opening.actorId,
+      updatedBy: opening.actorId,
+      createdAt: row.created_at,
+      updatedAt: row.updated_at,
+    };
+    const appended = await this.insertEventTx(tenantId, process.id, process.custodySeqHead, process.custodyHashHead ?? null, {
+      type: chargeEventType(charge.kind),
+      payload: buildChargeEventPayload(charge),
+      occurredAt: opening.occurredAt,
+      actorId: opening.actorId,
+    });
+    return appended.process;
+  }
+
+  // B-LEG-M12-12C — as MESMAS entradas do loadAccrualContext do motor de diárias: escopo e catálogo da diária do
+  // perfil (o que vira regime_* no processo) e a filial do PÁTIO (yards.branch_id). Tudo dentro da organização.
+  async loadEntryPricingContext(tenantId: string, profileId: string, yardId: string | undefined): Promise<EntryPricingContext | undefined> {
+    const profiles = await this.client.$queryRaw<Array<{ scope: string; daily_service_catalog_id: string | null; daily_name: string | null }>>`
+      SELECT jp.scope, jp.daily_service_catalog_id, sc.name AS daily_name
+      FROM jurisdiction_profiles jp
+      LEFT JOIN service_catalog sc ON sc.tenant_id = jp.tenant_id AND sc.id = jp.daily_service_catalog_id
+      WHERE jp.tenant_id = ${tenantId}::uuid AND jp.id = ${profileId}::uuid
+    `;
+    const profile = profiles[0];
+    if (!profile) return undefined;
+    let yardBranchId: string | undefined;
+    if (yardId) {
+      const yards = await this.client.$queryRaw<Array<{ branch_id: string | null }>>`
+        SELECT branch_id FROM yards WHERE tenant_id = ${tenantId}::uuid AND id = ${yardId}::uuid
+      `;
+      // Pátio inexistente na organização ⇒ o contexto não existe (a prévia devolve 404, nunca um preço "sem filial").
+      if (!yards[0]) return undefined;
+      yardBranchId = yards[0].branch_id ?? undefined;
+    }
+    return {
+      profileScope: profile.scope === "PUBLIC_AGREEMENT" || profile.scope === "PRIVATE_CONTRACT" ? profile.scope : undefined,
+      dailyServiceCatalogId: profile.daily_service_catalog_id ?? undefined,
+      dailyServiceCatalogName: profile.daily_name ?? undefined,
+      yardBranchId,
+    };
+  }
+
+  // B-LEG-M12-12C — "sugerido pelo perfil" (Q7 = A): catálogos ATIVOS com custody_profile_id = perfil, em ordem
+  // determinística (created_at ASC, id ASC).
+  async listProfileRemovalCatalogs(tenantId: string, profileId: string): Promise<readonly EntryCatalogRef[]> {
+    const rows = await this.client.$queryRaw<Array<{ id: string; name: string; created_at: Date }>>`
+      SELECT id, name, created_at
+      FROM service_catalog
+      WHERE tenant_id = ${tenantId}::uuid AND custody_profile_id = ${profileId}::uuid AND is_active = true
+      ORDER BY created_at ASC, id ASC
+    `;
+    return rows.map((row) => ({ id: row.id, name: row.name, createdAt: row.created_at }));
   }
 
   // PR-06 (F-1) — abertura ATÔMICA do sweep numa ÚNICA tx (garantida pelo wrapper RLS): INSERT do processo
@@ -260,7 +401,16 @@ export class PrismaImpoundRepository implements ImpoundRepository {
   }
 
   async listProcesses(input: ListImpoundProcessInput): Promise<ListImpoundProcessResult> {
-    const where = buildWhere(input);
+    const baseWhere = buildWhere(input);
+    const missingIds = input.missingRequiredEntryPhotos === true
+      ? await this.findProcessesMissingRequiredEntryPhotos(input.tenantId, baseWhere)
+      : undefined;
+    const conditions: Prisma.ImpoundProcessWhereInput[] = [baseWhere];
+    if (missingIds !== undefined) conditions.push({ id: { in: [...missingIds] } });
+    if (input.restrictionType !== undefined) conditions.push({ legal_restrictions: { some: {
+      tenant_id: input.tenantId, type: input.restrictionType, valid_from: { lte: new Date() }, valid_to: null,
+    } } });
+    const where: Prisma.ImpoundProcessWhereInput = { AND: conditions };
     const [items, total] = await Promise.all([
       this.client.impoundProcess.findMany({ where, orderBy: buildOrderBy(input), take: input.limit, skip: input.offset, include: { financial_institution: { select: { id: true, name: true } } } }),
       this.client.impoundProcess.count({ where }),
@@ -282,6 +432,63 @@ export class PrismaImpoundRepository implements ImpoundRepository {
       };
     });
     return { items: rows, total, limit: input.limit, offset: input.offset };
+  }
+
+  private async findProcessesMissingRequiredEntryPhotos(
+    tenantId: string,
+    where: Prisma.ImpoundProcessWhereInput,
+  ): Promise<readonly string[]> {
+    const candidates = await this.client.impoundProcess.findMany({
+      where,
+      select: { id: true, profile_id: true },
+    });
+    if (candidates.length === 0) return [];
+
+    const processIds = candidates.map((process) => process.id);
+    const profileIds = [...new Set(candidates.map((process) => process.profile_id))];
+    const [inspections, profiles] = await Promise.all([
+      this.client.intakeInspection.findMany({
+        where: { tenant_id: tenantId, process_id: { in: processIds } },
+        select: { id: true, process_id: true },
+      }),
+      this.client.jurisdictionProfile.findMany({
+        where: { tenant_id: tenantId, id: { in: profileIds } },
+        select: { id: true, required_photo_sets: true },
+      }),
+    ]);
+    const inspectionByProcess = new Map(inspections.map((inspection) => [inspection.process_id, inspection]));
+    const inspectionIds = inspections.map((inspection) => inspection.id);
+    const attachments = inspectionIds.length === 0
+      ? []
+      : await this.client.attachment.findMany({
+          where: {
+            tenant_id: tenantId,
+            entity_type: "impound_intake_inspection",
+            entity_id: { in: inspectionIds },
+            status: "stored",
+            deleted_at: null,
+          },
+          select: { entity_id: true, metadata: true },
+        });
+    const requiredByProfile = new Map(
+      profiles.map((profile) => [profile.id, resolveRequiredPhotoSets(normalizeRequiredSets(profile.required_photo_sets))]),
+    );
+    const storedByInspection = new Map<string, Set<string>>();
+    for (const attachment of attachments) {
+      if (photoStageFromMetadata(attachment.metadata) !== "ENTRY") continue;
+      const stored = storedByInspection.get(attachment.entity_id) ?? new Set<string>();
+      stored.add(photoPositionFromMetadata(attachment.metadata));
+      storedByInspection.set(attachment.entity_id, stored);
+    }
+    return candidates
+      .filter((process) => {
+        const inspection = inspectionByProcess.get(process.id);
+        if (!inspection) return true;
+        const required = requiredByProfile.get(process.profile_id) ?? resolveRequiredPhotoSets(null);
+        const stored = storedByInspection.get(inspection.id) ?? new Set<string>();
+        return required.some((position) => !stored.has(position));
+      })
+      .map((process) => process.id);
   }
 
   // B-LEG-M01-02 — coluna "Saída": a última released_at consumada de cada processo da página (tenant-first).
@@ -319,6 +526,104 @@ export class PrismaImpoundRepository implements ImpoundRepository {
   async findProcessById(tenantId: string, processId: string): Promise<ImpoundProcess | undefined> {
     const process = await this.client.impoundProcess.findFirst({ where: { tenant_id: tenantId, id: processId }, include: { financial_institution: { select: { id: true, name: true } } } });
     return process ? mapProcess(process) : undefined;
+  }
+
+  async listLegalRestrictions(tenantId: string, processId: string): Promise<readonly ProcessLegalRestriction[]> {
+    const rows = await this.client.processLegalRestriction.findMany({
+      where: { tenant_id: tenantId, process_id: processId }, orderBy: [{ created_at: "asc" }, { id: "asc" }],
+    });
+    return rows.map(mapLegalRestriction);
+  }
+
+  async listActiveLegalRestrictions(tenantId: string, processIds: readonly string[]): Promise<readonly ProcessLegalRestriction[]> {
+    if (processIds.length === 0) return [];
+    const rows = await this.client.processLegalRestriction.findMany({
+      where: { tenant_id: tenantId, process_id: { in: [...processIds] }, valid_from: { lte: new Date() }, valid_to: null },
+      orderBy: [{ created_at: "asc" }, { id: "asc" }],
+    });
+    return rows.map(mapLegalRestriction);
+  }
+
+  async createLegalRestriction(input: CreateLegalRestrictionInput): Promise<ProcessLegalRestriction> {
+    const row = await this.client.processLegalRestriction.create({ data: {
+      tenant_id: input.tenantId, process_id: input.processId, type: input.type, reason: input.reason,
+      origin: input.origin, valid_from: input.validFrom, case_number: input.caseNumber ?? null,
+      legacy_block_code: input.legacyBlockCode ?? null, created_by: input.createdBy ?? null,
+      updated_by: input.createdBy ?? null,
+    } });
+    await this.client.auditLog.create({ data: {
+      tenant_id: input.tenantId, actor_user_id: input.createdBy ?? null,
+      action: "impound.legal_restriction.created", entity: "process_legal_restriction", entity_id: row.id,
+      metadata: { type: input.type, origin: input.origin },
+    } });
+    return mapLegalRestriction(row);
+  }
+
+  // Encerramento/correção SEM delete físico (§1.2). O UPDATE carrega `valid_to: null` no predicado quando há
+  // baixa: encerramento concorrente não atravessa (count 0 -> 409). Auditoria só com ID opaco, tipo e origem —
+  // nunca motivo livre nem número de processo (A9/T-11).
+  async updateLegalRestriction(input: UpdateLegalRestrictionInput): Promise<ProcessLegalRestriction | undefined> {
+    const current = await this.client.processLegalRestriction.findFirst({
+      where: { id: input.restrictionId, tenant_id: input.tenantId, process_id: input.processId },
+    });
+    if (!current) return undefined;
+    if (input.validTo !== undefined) {
+      if (current.valid_to) {
+        throw new ImpoundError(409, "IMPOUND_CONFLICT", "restriction_closed", "A restrição já está encerrada.");
+      }
+      if (input.validTo < current.valid_from) {
+        throw new ImpoundError(400, "IMPOUND_INVALID", "invalid_validity", "O encerramento antecede o início da vigência.");
+      }
+    }
+    const updated = await this.client.processLegalRestriction.updateMany({
+      where: {
+        id: input.restrictionId,
+        tenant_id: input.tenantId,
+        process_id: input.processId,
+        ...(input.validTo === undefined ? {} : { valid_to: null }),
+      },
+      data: {
+        ...(input.reason === undefined ? {} : { reason: input.reason }),
+        ...(input.validTo === undefined ? {} : { valid_to: input.validTo }),
+        ...(input.closureReason === undefined ? {} : { closure_reason: input.closureReason }),
+        updated_by: input.updatedBy,
+      },
+    });
+    if (updated.count === 0) {
+      throw new ImpoundError(409, "IMPOUND_CONFLICT", "restriction_closed", "A restrição já está encerrada.");
+    }
+    const row = await this.client.processLegalRestriction.findFirstOrThrow({
+      where: { id: input.restrictionId, tenant_id: input.tenantId, process_id: input.processId },
+    });
+    await this.client.auditLog.create({ data: {
+      tenant_id: input.tenantId, actor_user_id: input.updatedBy,
+      action: input.validTo === undefined ? "impound.legal_restriction.updated" : "impound.legal_restriction.closed",
+      entity: "process_legal_restriction", entity_id: row.id,
+      metadata: { type: row.type, origin: row.origin, closed: input.validTo !== undefined },
+    } });
+    return mapLegalRestriction(row);
+  }
+
+  async getOperationalProfile(tenantId: string, processId: string): Promise<ProcessOperationalProfile | undefined> {
+    const row = await this.client.processOperationalProfile.findFirst({ where: { tenant_id: tenantId, process_id: processId } });
+    return row ? mapOperationalProfile(row) : undefined;
+  }
+
+  async upsertOperationalProfile(input: UpsertOperationalProfileInput): Promise<ProcessOperationalProfile> {
+    const row = await this.client.processOperationalProfile.upsert({
+      where: { tenant_id_process_id: { tenant_id: input.tenantId, process_id: input.processId } },
+      create: { tenant_id: input.tenantId, process_id: input.processId,
+        removal_km: input.removalKm ?? null, removal_platform_type: input.removalPlatformType ?? null,
+        created_by: input.updatedBy, updated_by: input.updatedBy },
+      update: { removal_km: input.removalKm, removal_platform_type: input.removalPlatformType,
+        updated_by: input.updatedBy },
+    });
+    await this.client.auditLog.create({ data: {
+      tenant_id: input.tenantId, actor_user_id: input.updatedBy,
+      action: "impound.operational_profile.updated", entity: "process_operational_profile", entity_id: row.id,
+      metadata: {},
+    } });
+    return mapOperationalProfile(row);
   }
 
   // Ω5P PR-16 — read-port do owner-portal: processo MAIS RECENTE por placa (índice tenant_id,vehicle_plate). RLS
@@ -448,8 +753,9 @@ export class PrismaImpoundRepository implements ImpoundRepository {
       where: { id: input.processId },
       data: compact({
         status: input.to,
-        entered_at: input.setEnteredAt && !locked.entered_at ? input.event.occurredAt : undefined,
+        entered_at: input.setEnteredAt && !locked.entered_at ? (locked.declared_entered_at ?? input.event.occurredAt) : undefined,
         frozen_at: input.setFrozenAt ? input.event.occurredAt : undefined,
+        seal_number: input.sealNumber,
       }),
     });
     const result = await this.insertEventTx(
@@ -459,6 +765,14 @@ export class PrismaImpoundRepository implements ImpoundRepository {
       locked.custody_hash_head,
       input.event,
     );
+    let current = result.process;
+    if (input.sealNumber) {
+      const sealed = await this.insertEventTx(
+        input.tenantId, input.processId, current.custodySeqHead, current.custodyHashHead ?? null,
+        { type: "SEAL", payload: { sealNumber: input.sealNumber }, occurredAt: input.event.occurredAt, actorId: input.event.actorId },
+      );
+      current = sealed.process;
+    }
     // Ω5P PR-20 — captura de interop na MESMA tx do append (I2): falha de qualquer passo → rollback de AMBOS
     // (o outbox nunca fica sem o CustodyEvent de origem, e vice-versa). SÓ captura — nunca chama Sivec real.
     if (OUTBOX_MILESTONE_STATUSES.has(input.to)) {
@@ -470,7 +784,7 @@ export class PrismaImpoundRepository implements ImpoundRepository {
         occurredAt: input.event.occurredAt,
       });
     }
-    return result.process;
+    return current;
   }
 
   async appendEvent(input: AppendEventInput): Promise<AppendEventResult> {
@@ -484,7 +798,7 @@ export class PrismaImpoundRepository implements ImpoundRepository {
   // SELECT ... FOR UPDATE do processo — serializa appends concorrentes no MESMO processo (anti-corrida da FSM).
   private async lockProcess(tenantId: string, processId: string): Promise<LockedProcessRow | undefined> {
     const rows = await this.client.$queryRaw<LockedProcessRow[]>`
-      SELECT status, entered_at, custody_seq_head, custody_hash_head
+      SELECT status, entered_at, declared_entered_at, custody_seq_head, custody_hash_head
       FROM impound_processes
       WHERE tenant_id = ${tenantId}::uuid AND id = ${processId}::uuid
       FOR UPDATE
@@ -737,7 +1051,7 @@ export class PrismaImpoundRepository implements ImpoundRepository {
       where: { tenant_id: tenantId, entity_type: "impound_intake_inspection", entity_id: inspectionId, status: "stored", deleted_at: null },
       orderBy: [{ created_at: "asc" }],
     });
-    return rows.map(mapInspectionPhoto);
+    return this.enrichInspectionPhotos(tenantId, rows);
   }
 
   async listRepairPhotos(tenantId: string, inspectionId: string, presentationId: string): Promise<readonly InspectionPhoto[]> {
@@ -752,7 +1066,7 @@ export class PrismaImpoundRepository implements ImpoundRepository {
       },
       orderBy: [{ created_at: "asc" }],
     });
-    return rows.map(mapInspectionPhoto).filter((photo) => photo.stage === "REPAIRS");
+    return rows.map((row) => mapInspectionPhoto(row)).filter((photo) => photo.stage === "REPAIRS");
   }
 
   // vfd-013 — histórico lista stored + invalidated: a foto invalidada some da galeria/contagem, NUNCA do registro.
@@ -761,7 +1075,41 @@ export class PrismaImpoundRepository implements ImpoundRepository {
       where: { tenant_id: tenantId, entity_type: "impound_intake_inspection", entity_id: inspectionId, deleted_at: null },
       orderBy: [{ created_at: "asc" }],
     });
-    return rows.map(mapInspectionPhoto);
+    return this.enrichInspectionPhotos(tenantId, rows);
+  }
+
+  private async enrichInspectionPhotos(
+    tenantId: string,
+    rows: readonly InspectionAttachmentRow[],
+  ): Promise<readonly InspectionPhoto[]> {
+    const actorIds = new Set<string>();
+    const positionsByChecksum = new Map<string, Set<string>>();
+    for (const row of rows) {
+      if (row.uploaded_by) actorIds.add(row.uploaded_by);
+      const invalidatedBy = photoInvalidatedByFromMetadata(row.metadata);
+      if (invalidatedBy) actorIds.add(invalidatedBy);
+      if (row.status === "stored" && row.checksum_sha256) {
+        const positions = positionsByChecksum.get(row.checksum_sha256) ?? new Set<string>();
+        positions.add(photoPositionFromMetadata(row.metadata));
+        positionsByChecksum.set(row.checksum_sha256, positions);
+      }
+    }
+    const users = actorIds.size === 0
+      ? []
+      : await this.client.user.findMany({
+          where: { tenant_id: tenantId, id: { in: [...actorIds] } },
+          select: { id: true, name: true },
+        });
+    const names = new Map(users.map((user) => [user.id, user.name]));
+    return rows.map((row) => {
+      const invalidatedBy = photoInvalidatedByFromMetadata(row.metadata);
+      return mapInspectionPhoto(row, {
+        uploadedByName: row.uploaded_by ? names.get(row.uploaded_by) : undefined,
+        invalidatedByName: invalidatedBy ? names.get(invalidatedBy) : undefined,
+        duplicate: row.status === "stored" && row.checksum_sha256 !== null
+          && (positionsByChecksum.get(row.checksum_sha256)?.size ?? 0) > 1,
+      });
+    });
   }
 
   // Ω5P PR-17b — leitura ESTREITA de TODAS as fotos do PROCESSO (via a inspeção única do processo). [] se não há
@@ -870,6 +1218,67 @@ export class PrismaImpoundRepository implements ImpoundRepository {
       actorId: input.actorId,
     });
     return { inspection: mapInspection(updated), process };
+  }
+
+  // B-LEG-M02-09 — fatos da fila de conferência em LOTE (uma consulta por tabela, nunca uma por processo).
+  async listInspectionReviewFacts(tenantId: string, processes: readonly ImpoundProcess[]): Promise<readonly InspectionReviewFacts[]> {
+    const own = processes.filter((process) => process.tenantId === tenantId);
+    if (own.length === 0) return [];
+    const processIds = own.map((process) => process.id);
+    const inspections = await this.client.intakeInspection.findMany({ where: { tenant_id: tenantId, process_id: { in: processIds } } });
+    const inspectionByProcess = new Map(inspections.map((row) => [row.process_id, mapInspection(row)] as const));
+    const inspectionIds = inspections.map((row) => row.id);
+    const photoRows = inspectionIds.length === 0
+      ? []
+      : await this.client.attachment.findMany({
+        where: { tenant_id: tenantId, entity_type: "impound_intake_inspection", entity_id: { in: inspectionIds }, status: "stored", deleted_at: null },
+        select: { entity_id: true, metadata: true },
+      });
+    const photosByInspection = new Map<string, { stage: string; position: string }[]>();
+    for (const row of photoRows) {
+      const list = photosByInspection.get(row.entity_id) ?? [];
+      list.push({ stage: photoStageFromMetadata(row.metadata), position: photoPositionFromMetadata(row.metadata) });
+      photosByInspection.set(row.entity_id, list);
+    }
+    const documentRows = await this.client.attachment.findMany({
+      where: { tenant_id: tenantId, entity_type: "custody_document", entity_id: { in: processIds }, status: "stored", deleted_at: null },
+      select: { entity_id: true, metadata: true },
+    });
+    const withRemovalDocument = new Set(
+      documentRows
+        .filter((row) => row.metadata !== null && typeof row.metadata === "object" && (row.metadata as Record<string, unknown>).documentType === "trv")
+        .map((row) => row.entity_id),
+    );
+    const profileIds = [...new Set(own.map((process) => process.profileId))];
+    const profiles = await this.client.jurisdictionProfile.findMany({
+      where: { tenant_id: tenantId, id: { in: profileIds } },
+      select: { id: true, required_photo_sets: true },
+    });
+    const requiredByProfile = new Map(profiles.map((row) => [row.id, normalizeRequiredSets(row.required_photo_sets)] as const));
+    const yardIds = [...new Set(own.flatMap((process) => (process.yardId ? [process.yardId] : [])))];
+    const yards = yardIds.length === 0
+      ? []
+      : await this.client.yard.findMany({ where: { tenant_id: tenantId, id: { in: yardIds } }, select: { id: true, name: true } });
+    const yardName = new Map(yards.map((row) => [row.id, row.name] as const));
+    const vehicleTypeIds = [...new Set(own.flatMap((process) => (process.vehicleTypeId ? [process.vehicleTypeId] : [])))];
+    const vehicleTypes = vehicleTypeIds.length === 0
+      ? []
+      : await this.client.vehicleType.findMany({ where: { tenant_id: tenantId, id: { in: vehicleTypeIds } }, select: { id: true, name: true } });
+    const vehicleTypeName = new Map(vehicleTypes.map((row) => [row.id, row.name] as const));
+    return own.map((process) => {
+      const inspection = inspectionByProcess.get(process.id);
+      const yard = process.yardId ? yardName.get(process.yardId) : undefined;
+      const type = process.vehicleTypeId ? vehicleTypeName.get(process.vehicleTypeId) : undefined;
+      return {
+        processId: process.id,
+        ...(inspection ? { inspection } : {}),
+        photos: inspection ? photosByInspection.get(inspection.id) ?? [] : [],
+        profileRequiredSets: requiredByProfile.get(process.profileId) ?? null,
+        hasRemovalDocument: withRemovalDocument.has(process.id),
+        ...(yard !== undefined ? { yardName: yard } : {}),
+        ...(type !== undefined ? { vehicleTypeName: type } : {}),
+      };
+    });
   }
 
   async getIntakeState(tenantId: string, processId: string): Promise<IntakeState | undefined> {
@@ -992,6 +1401,30 @@ export class RlsPrismaImpoundRepository implements ImpoundRepository {
     return withTenantRls(this.prismaClient, tenantId, (tx) => new PrismaImpoundRepository(tx).findProcessById(tenantId, processId));
   }
 
+  listLegalRestrictions(tenantId: string, processId: string): Promise<readonly ProcessLegalRestriction[]> {
+    return withTenantRls(this.prismaClient, tenantId, (tx) => new PrismaImpoundRepository(tx).listLegalRestrictions(tenantId, processId));
+  }
+
+  listActiveLegalRestrictions(tenantId: string, processIds: readonly string[]): Promise<readonly ProcessLegalRestriction[]> {
+    return withTenantRls(this.prismaClient, tenantId, (tx) => new PrismaImpoundRepository(tx).listActiveLegalRestrictions(tenantId, processIds));
+  }
+
+  createLegalRestriction(input: CreateLegalRestrictionInput): Promise<ProcessLegalRestriction> {
+    return withTenantRls(this.prismaClient, input.tenantId, (tx) => new PrismaImpoundRepository(tx).createLegalRestriction(input));
+  }
+
+  updateLegalRestriction(input: UpdateLegalRestrictionInput): Promise<ProcessLegalRestriction | undefined> {
+    return withTenantRls(this.prismaClient, input.tenantId, (tx) => new PrismaImpoundRepository(tx).updateLegalRestriction(input));
+  }
+
+  getOperationalProfile(tenantId: string, processId: string): Promise<ProcessOperationalProfile | undefined> {
+    return withTenantRls(this.prismaClient, tenantId, (tx) => new PrismaImpoundRepository(tx).getOperationalProfile(tenantId, processId));
+  }
+
+  upsertOperationalProfile(input: UpsertOperationalProfileInput): Promise<ProcessOperationalProfile> {
+    return withTenantRls(this.prismaClient, input.tenantId, (tx) => new PrismaImpoundRepository(tx).upsertOperationalProfile(input));
+  }
+
   findLatestByPlate(tenantId: string, plate: string): Promise<ImpoundProcess | undefined> {
     return withTenantRls(this.prismaClient, tenantId, (tx) => new PrismaImpoundRepository(tx).findLatestByPlate(tenantId, plate));
   }
@@ -1073,6 +1506,10 @@ export class RlsPrismaImpoundRepository implements ImpoundRepository {
     return withTenantRls(this.prismaClient, tenantId, (tx) => new PrismaImpoundRepository(tx).getIntakeState(tenantId, processId));
   }
 
+  async listInspectionReviewFacts(tenantId: string, processes: readonly ImpoundProcess[]): Promise<readonly InspectionReviewFacts[]> {
+    return withTenantRls(this.prismaClient, tenantId, (tx) => new PrismaImpoundRepository(tx).listInspectionReviewFacts(tenantId, processes));
+  }
+
   findSpotAccessScope(tenantId: string, spotId: string): Promise<SpotAccessScope | undefined> {
     return withTenantRls(this.prismaClient, tenantId, (tx) =>
       new PrismaImpoundRepository(tx).findSpotAccessScope(tenantId, spotId),
@@ -1126,6 +1563,14 @@ export class RlsPrismaImpoundRepository implements ImpoundRepository {
   // verify-snapshot (D-Ω5P-REC-07): head/events/anchors num ÚNICO snapshot REPEATABLE READ ⇒ o verifyChain
   // nunca vê estados de instantes diferentes sob append concorrente (elimina o count_/cross_anchor_mismatch
   // TRANSITÓRIO; jamais falso-negativo — nunca esconde adulteração).
+  loadEntryPricingContext(tenantId: string, profileId: string, yardId: string | undefined): Promise<EntryPricingContext | undefined> {
+    return withTenantRls(this.prismaClient, tenantId, (tx) => new PrismaImpoundRepository(tx).loadEntryPricingContext(tenantId, profileId, yardId));
+  }
+
+  listProfileRemovalCatalogs(tenantId: string, profileId: string): Promise<readonly EntryCatalogRef[]> {
+    return withTenantRls(this.prismaClient, tenantId, (tx) => new PrismaImpoundRepository(tx).listProfileRemovalCatalogs(tenantId, profileId));
+  }
+
   readChainSnapshot(tenantId: string, processId: string): Promise<ChainSnapshot | undefined> {
     return this.prismaClient.$transaction(
       async (tx) => {
@@ -1200,7 +1645,12 @@ function buildWhere(input: ListImpoundProcessInput): Prisma.ImpoundProcessWhereI
     ...(input.statuses !== undefined ? { status: { in: [...input.statuses] } } : {}),
     ...(input.yardId !== undefined ? { yard_id: input.yardId } : {}),
     ...(input.profileId !== undefined ? { profile_id: input.profileId } : {}),
+    ...(input.branchId !== undefined ? { branch_id: input.branchId } : {}),
+    ...(input.uopId !== undefined ? { uop_id: input.uopId } : {}),
     ...(input.vehicleTypeId !== undefined ? { vehicle_type_id: input.vehicleTypeId } : {}),
+    ...(input.financialInstitutionId !== undefined ? { financial_institution_id: input.financialInstitutionId } : {}),
+    ...(input.financed === true ? { financial_institution_id: { not: null } } : {}),
+    ...(input.financed === false ? { financial_institution_id: null } : {}),
     ...(input.plate !== undefined ? { vehicle_plate: input.plate } : {}),
     ...(input.authority !== undefined ? { origin_authority: { contains: input.authority, mode: "insensitive" } } : {}),
     ...(searchOr ? { OR: searchOr } : {}),
@@ -1270,6 +1720,13 @@ type ProcessRecord = {
   readonly vehicle_category: string | null;
   readonly vehicle_type_id: string | null;
   readonly removal_document_number: string | null;
+  readonly seal_number?: string | null;
+  readonly engine_number?: string | null;
+  readonly removal_called_time?: string | null;
+  readonly removal_arrival_time?: string | null;
+  readonly removal_distance_km?: Prisma.Decimal | null;
+  readonly removal_origin_city?: string | null;
+  readonly removal_destination_city?: string | null;
   readonly driver_name: string | null;
   readonly owner_name: string | null;
   readonly owner_postal_code: string | null;
@@ -1295,8 +1752,13 @@ type ProcessRecord = {
   readonly regime_daily_cap: string;
   readonly regime_release_requirements: Prisma.JsonValue;
   readonly regime_daily_service_catalog_id: string | null;
+  readonly regime_daily_date_midnight_rule: boolean;
+  readonly regime_daily_date_overnight_rule: boolean;
+  readonly regime_daily_free_allowance: Prisma.Decimal | null;
+  readonly regime_daily_quantity_cap: Prisma.Decimal | null;
   readonly status: string;
   readonly entered_at: Date | null;
+  readonly declared_entered_at?: Date | null;
   readonly frozen_at: Date | null;
   readonly origin_authority: string;
   readonly origin_agent_name: string | null;
@@ -1315,6 +1777,28 @@ type ProcessRecord = {
   readonly updated_at: Date;
 };
 
+function mapLegalRestriction(row: DbLegalRestriction): ProcessLegalRestriction {
+  return {
+    id: row.id, tenantId: row.tenant_id, processId: row.process_id,
+    type: row.type as ProcessLegalRestriction["type"], reason: row.reason,
+    origin: row.origin as ProcessLegalRestriction["origin"], validFrom: row.valid_from,
+    validTo: row.valid_to ?? undefined, caseNumber: row.case_number ?? undefined,
+    legacyBlockCode: row.legacy_block_code ?? undefined, closureReason: row.closure_reason ?? undefined,
+    createdBy: row.created_by ?? undefined, updatedBy: row.updated_by ?? undefined,
+    createdAt: row.created_at, updatedAt: row.updated_at,
+  };
+}
+
+function mapOperationalProfile(row: DbOperationalProfile): ProcessOperationalProfile {
+  return {
+    id: row.id, tenantId: row.tenant_id, processId: row.process_id,
+    removalKm: row.removal_km?.toString(), removalPlatformType: row.removal_platform_type ?? undefined,
+    declaredVehicleValue: row.declared_vehicle_value?.toString(),
+    createdBy: row.created_by ?? undefined, updatedBy: row.updated_by ?? undefined,
+    createdAt: row.created_at, updatedAt: row.updated_at,
+  };
+}
+
 function mapProcess(record: ProcessRecord): ImpoundProcess {
   return {
     id: record.id,
@@ -1329,6 +1813,13 @@ function mapProcess(record: ProcessRecord): ImpoundProcess {
     vehicleCategory: record.vehicle_category ?? undefined,
     vehicleTypeId: record.vehicle_type_id ?? undefined,
     removalDocumentNumber: record.removal_document_number ?? undefined,
+    sealNumber: record.seal_number ?? undefined,
+    engineNumber: record.engine_number ?? undefined,
+    removalCalledTime: record.removal_called_time ?? undefined,
+    removalArrivalTime: record.removal_arrival_time ?? undefined,
+    removalDistanceKm: record.removal_distance_km?.toString(),
+    removalOriginCity: record.removal_origin_city ?? undefined,
+    removalDestinationCity: record.removal_destination_city ?? undefined,
     driverName: record.driver_name ?? undefined,
     ownerName: record.owner_name ?? undefined,
     ownerPostalCode: record.owner_postal_code ?? undefined,
@@ -1355,9 +1846,14 @@ function mapProcess(record: ProcessRecord): ImpoundProcess {
       dailyCap: record.regime_daily_cap as NonNullable<ImpoundProcess["regime"]>["dailyCap"],
       releaseRequirements: releaseRequirementsFromJson(record.regime_release_requirements),
       dailyServiceCatalogId: record.regime_daily_service_catalog_id ?? undefined,
+      dailyDateMidnightRule: record.regime_daily_date_midnight_rule === true,
+      dailyDateOvernightRule: record.regime_daily_date_overnight_rule === true,
+      dailyFreeAllowance: record.regime_daily_free_allowance?.toString(),
+      dailyQuantityCap: record.regime_daily_quantity_cap?.toString(),
     },
     status: record.status as ImpoundStatus,
     enteredAt: record.entered_at ?? undefined,
+    declaredEnteredAt: record.declared_entered_at ?? undefined,
     frozenAt: record.frozen_at ?? undefined,
     originAuthority: record.origin_authority,
     originAgentName: record.origin_agent_name ?? undefined,
@@ -1459,18 +1955,26 @@ function mapInspection(record: InspectionRecord): IntakeInspection {
 }
 
 // Linha de foto da vistoria → InspectionPhoto público (campos de invalidação presentes quando houver).
-function mapInspectionPhoto(row: {
+type InspectionAttachmentRow = {
   readonly id: string;
   readonly metadata: unknown;
   readonly status: string;
   readonly created_at: Date;
-}): InspectionPhoto {
+  readonly checksum_sha256: string | null;
+  readonly uploaded_by: string | null;
+};
+
+function mapInspectionPhoto(
+  row: Pick<InspectionAttachmentRow, "id" | "metadata" | "status" | "created_at">,
+  extra: Pick<InspectionPhoto, "uploadedByName" | "invalidatedByName" | "duplicate"> = {},
+): InspectionPhoto {
   return {
     id: row.id,
     stage: photoStageFromMetadata(row.metadata),
     position: photoPositionFromMetadata(row.metadata),
     status: row.status,
     createdAt: row.created_at,
+    ...extra,
     invalidatedReason: photoInvalidatedReasonFromMetadata(row.metadata),
     invalidatedBy: photoInvalidatedByFromMetadata(row.metadata),
     invalidatedAt: photoInvalidatedAtFromMetadata(row.metadata),
@@ -1581,6 +2085,11 @@ function translateImpoundError(error: unknown): unknown {
   }
   if (isPrismaError(error, "P2003")) {
     const target = errorTarget(error);
+    // B-LEG-M12-12C (EM1) — o tipo de veículo lido pelo serviço deixou de existir antes do INSERT (apagado no meio):
+    // a FK composta recusa e nada é gravado; a resposta aponta o campo, como a recusa do tipo inexistente.
+    if (target.includes("vehicle_type")) {
+      return new ImpoundError(422, "IMPOUND_INVALID", "vehicle_type_not_found", "O tipo de veículo não existe mais nesta organização.", "vehicleTypeId");
+    }
     if (target.includes("profile")) {
       return invalidProfileReference();
     }

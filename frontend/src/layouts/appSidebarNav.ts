@@ -1,4 +1,5 @@
 import {
+  KeyRound,
   AlertTriangle,
   Ban,
   Banknote,
@@ -18,6 +19,7 @@ import {
   CreditCard,
   Factory,
   FileStack,
+  ImageUp,
   Fuel,
   Gauge,
   Gavel,
@@ -25,6 +27,7 @@ import {
   IdCard,
   LayoutDashboard,
   LayoutPanelTop,
+  Landmark,
   ListChecks,
   LogIn,
   MapPin,
@@ -88,6 +91,7 @@ const EXTRATO_PROFISSIONAL: NavItem = { label: "Extrato do Profissional", path: 
 const CLIENTES: NavItem = { label: "Clientes", path: "/cadastros/clientes", icon: Contact };
 const PESSOAS: NavItem = { label: "Pessoas", path: "/cadastros/pessoas", icon: CircleUserRound };
 const FILIAIS: NavItem = { label: "Filiais", path: "/cadastros/filiais", icon: Building2 };
+const FINANCEIRAS: NavItem = { label: "Financeiras", path: "/cadastros/financeiras", icon: Landmark };
 const FORNECEDORES: NavItem = { label: "Fornecedores", path: "/cadastros/fornecedores", icon: Factory };
 const EQUIPES: NavItem = { label: "Equipes", path: "/cadastros/equipes", icon: UsersRound };
 const PROFISSIONAIS: NavItem = { label: "Profissionais", path: "/cadastros/profissionais", icon: IdCard };
@@ -110,6 +114,7 @@ const CHEQUES: NavItem = { label: "Cheques", path: "/finance/cheques", icon: Ban
 const FECHAMENTO: NavItem = { label: "Fechamento do mês", path: "/finance/fechamento", icon: CalendarCheck };
 
 const USUARIOS: NavItem = { label: "Usuários", path: "/users", icon: Users };
+const PERFIS_ACESSO: NavItem = { label: "Perfis de acesso", path: "/controle/usuarios/perfis", icon: KeyRound };
 const NOTIFICACOES: NavItem = { label: "Notificações", path: "/notifications", icon: Bell };
 // Ω4C PR-20 — Central de Notificações (tenant-wide, gestão). Distinta do inbox (Notificações/Bell):
 // governada por notifications:create; o esconde-fino (governed path) a oculta de quem não tem a permissão.
@@ -141,6 +146,8 @@ const TELE_RASTREAMENTO: NavItem = { label: "Rastreamento", path: "/telemetria/r
 const PATIOS: NavItem = { label: "Pátios", path: "/patios/patios", icon: Warehouse };
 // Ω5P PR-08a — console de operação: Processos de custódia (governado por impound:read; esconde-fino no registry).
 const PROCESSOS_CUSTODIA: NavItem = { label: "Processos", path: "/patios/processos", icon: FileStack };
+// B-LEG-M02-09 — Conferência de vistorias e fotos (modo F da Análise de Veículos em Pátio do sistema anterior).
+const CONFERENCIA_VISTORIAS: NavItem = { label: "Conferência de vistorias", path: "/patios/conferencia-vistorias", icon: ImageUp };
 // Ω5P PR-11 — Liberações (fila de restituições/saídas para reparo em andamento; governado por impound:read).
 const LIBERACOES: NavItem = { label: "Liberações", path: "/patios/liberacoes", icon: Unlock };
 // B-LEG-M01-08 — Notificações ao proprietário (prazos a notificar + trilha de emissões/dispensas; governado por
@@ -171,11 +178,11 @@ const G_FROTA_OPERACIONAL: NavGroup = {
 };
 const G_GESTAO_FULL: NavGroup = {
   label: "GESTÃO",
-  items: [PESSOAS, CLIENTES, FILIAIS, FORNECEDORES, EQUIPES, PROFISSIONAIS, SERVICOS, TABELAS_VALORES, TARIFAS, TAGS, TIPOS_VEICULO, PONTOS_INTERESSE, CIDADES, ESTOQUE, REMUNERACOES, FINANCEIRO, COBRANCAS, PAGAMENTOS, CHEQUES, FECHAMENTO],
+  items: [PESSOAS, CLIENTES, FILIAIS, FORNECEDORES, EQUIPES, PROFISSIONAIS, SERVICOS, TABELAS_VALORES, TARIFAS, TAGS, TIPOS_VEICULO, PONTOS_INTERESSE, CIDADES, ESTOQUE, REMUNERACOES, FINANCEIRO, COBRANCAS, PAGAMENTOS, CHEQUES, FECHAMENTO, FINANCEIRAS],
 };
 const G_ADMIN_FULL: NavGroup = {
   label: "ADMINISTRAÇÃO",
-  items: [USUARIOS, ACESSOS, SESSOES, NOTIFICACOES, CENTRAL_NOTIFICACOES, MODELOS_CHECKLIST, CONFIGURACOES, AUDITORIA, MINHA_ASSINATURA],
+  items: [USUARIOS, PERFIS_ACESSO, ACESSOS, SESSOES, NOTIFICACOES, CENTRAL_NOTIFICACOES, MODELOS_CHECKLIST, CONFIGURACOES, AUDITORIA, MINHA_ASSINATURA],
 };
 // Ω4C PR-14 — grupo TELEMETRIA (papéis com telemetry:read: tenant_admin/manager/field_dispatcher/auditor).
 // Visível para os roleKind admin/gestor/dispatcher; o backend é a autoridade final (rota PermissionGuard
@@ -186,7 +193,7 @@ const G_TELEMETRIA: NavGroup = {
 };
 // Ω5P PR-04 — grupo PÁTIOS (admin/gestor completo; dispatcher/campo tem os 3 reads → vê a leitura; ações
 // Novo/Editar são gated por :create/:update na tela). finance/support não têm as permissões → o esconde-fino oculta.
-const G_PATIOS: NavGroup = { label: "PÁTIOS", items: [PAINEL_PATIOS, PATIOS, PROCESSOS_CUSTODIA, LIBERACOES, NOTIFICACOES_PATIO, LEILOES, PERFIS_NORMATIVOS, TABELA_VALORES_PATIO] };
+const G_PATIOS: NavGroup = { label: "PÁTIOS", items: [PAINEL_PATIOS, PATIOS, PROCESSOS_CUSTODIA, CONFERENCIA_VISTORIAS, LIBERACOES, NOTIFICACOES_PATIO, LEILOES, PERFIS_NORMATIVOS, TABELA_VALORES_PATIO] };
 
 // Navegação por papel (5 grupos da IA aprovada). Distribuição por RoleKind
 // segundo a tabela "Visibilidade por papel" (sidebar-ia.md) + navigation-matrix.md.
@@ -234,7 +241,7 @@ export const NAV_BY_ROLE: Record<RoleKind, readonly NavGroup[]> = {
     { label: "ADMINISTRAÇÃO", items: [NOTIFICACOES, MODELOS_CHECKLIST] },
   ],
   // support — apenas administração limitada (nunca Frota/Cadastros/Operação).
-  support: [{ label: "ADMINISTRAÇÃO", items: [USUARIOS, NOTIFICACOES, AUDITORIA, MINHA_ASSINATURA] }],
+  support: [{ label: "ADMINISTRAÇÃO", items: [USUARIOS, NOTIFICACOES, PERFIS_ACESSO, AUDITORIA, MINHA_ASSINATURA] }],
 };
 
 export const ROLE_SUBTITLE: Record<RoleKind, string> = {
@@ -261,6 +268,7 @@ export const MVP_NAV_PATHS = new Set<string>([
   "/cadastros/clientes",
   "/cadastros/pessoas",
   "/cadastros/filiais",
+  "/cadastros/financeiras",
   "/cadastros/fornecedores",
   "/cadastros/viaturas",
   "/cadastros/equipes",
@@ -275,6 +283,7 @@ export const MVP_NAV_PATHS = new Set<string>([
   "/patios/painel",
   "/patios/patios",
   "/patios/processos",
+  "/patios/conferencia-vistorias",
   "/patios/liberacoes",
   "/patios/notificacoes",
   "/patios/leiloes",
@@ -297,6 +306,7 @@ export const MVP_NAV_PATHS = new Set<string>([
   "/audit",
   "/controle/usuarios/acessos",
   "/controle/usuarios/sessoes",
+  "/controle/usuarios/perfis",
   "/telemetria/quilometragem",
   "/telemetria/acessos",
   "/telemetria/recusas",

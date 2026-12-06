@@ -84,6 +84,16 @@ const INVOICE_IMPORTS_SEM_MOTIVO: Record<string, string> = {
   "src/modules/cheques/cheque.types.ts": "Tipos de cheque da unidade financeira.",
   "src/modules/core-saas/audit/audit-request-context.ts": "Contexto de auditoria do pedido (best-effort); não responde.",
   "src/modules/core-saas/permissions/catalog.ts": "Catálogo de permissões (constantes); o RoleNotAssignableError dele é do provisionamento de papel.",
+  "src/modules/customers/customer-prisma.repository.ts": "Porta de cliente da ponte de cadastro rápido do título à mão; o faturamento não faz cadastro rápido.",
+  "src/modules/customers/customer.repository.ts": "Porta de cliente da ponte de cadastro rápido do título à mão; o faturamento não faz cadastro rápido.",
+  "src/modules/customers/customer.types.ts": "Tipo de cliente para o journal da unidade de trabalho do cadastro rápido; o faturamento não usa tipos de pessoa.",
+  "src/modules/customers/customer.validators.ts": "Parsers canônicos do cliente chamados pelo cadastro rápido do título à mão (A-SEG-01); o faturamento não faz cadastro rápido e não chama esses parsers.",
+  "src/modules/customers/customer.service.ts": "Cadastro de cliente do cadastro rápido do título à mão; o faturamento usa o cliente da OS.",
+  "src/modules/suppliers/supplier-prisma.repository.ts": "Porta de fornecedor da ponte de cadastro rápido do título à mão; o faturamento não faz cadastro rápido.",
+  "src/modules/suppliers/supplier.repository.ts": "Porta de fornecedor da ponte de cadastro rápido do título à mão; o faturamento não faz cadastro rápido.",
+  "src/modules/suppliers/supplier.types.ts": "Tipo de fornecedor para o journal da unidade de trabalho do cadastro rápido; o faturamento não usa tipos de pessoa.",
+  "src/modules/suppliers/supplier.validators.ts": "Parsers canônicos do fornecedor chamados pelo cadastro rápido do título à mão (A-SEG-01); o faturamento não faz cadastro rápido e não chama esses parsers.",
+  "src/modules/suppliers/supplier.service.ts": "Cadastro de fornecedor do cadastro rápido do título à mão; o faturamento não faz cadastro rápido.",
   "src/modules/financial-accounts/financial-account.service.ts": "Só o repositório de contas em memória para testes; contas são da baixa de título.",
   "src/modules/financial-entries/financial-entry-prisma.repository.ts": "Porta de lançamentos de caixa da unidade financeira, que o faturamento não chama.",
   "src/modules/financial-entries/financial-entry.repository.ts": "Porta de lançamentos de caixa da unidade financeira, que o faturamento não chama.",
@@ -93,6 +103,8 @@ const INVOICE_IMPORTS_SEM_MOTIVO: Record<string, string> = {
   "src/modules/service-quotes/service-quote.service.ts": "Resolvedor de tarifa do lançamento de item por tabela; o faturamento não resolve tarifa.",
   "src/modules/work-orders/work-order.service.ts": "get() da OS: o 404 é traduzido para 404 work_order_not_found (work-order-financial.service.ts:502-503); o 400 de id só nasce com id inválido na URL, e a tela usa o id da OS carregada.",
   "src/modules/work-orders/work-order.types.ts": "A classe WorkOrderError, usada só para reconhecer o 404 do get(); as fábricas de lá são do cancelamento e do app de campo.",
+  "src/modules/document-types/document-types.service.ts": "Leitura de forma de pagamento prevista para validar o título à mão; o faturamento não passa forma de pagamento prevista.",
+  "src/modules/document-types/document-types-prisma.repository.ts": "Porta de forma de pagamento prevista; o faturamento não referencia forma de pagamento."
 };
 
 // (c) Os sítios NÃO literais conhecidos, chave `P<n> <arquivo> | <texto normalizado da linha>`, comparados como
@@ -117,6 +129,10 @@ const INVOICE_SITIOS_NAO_LITERAIS: ReadonlyArray<{ readonly sitio: string; reado
   {
     sitio: "P1 src/modules/financial-titles/financial-title.validators.ts | throw new FinancialTitleError(400, \"FINANCIAL_TITLE_INVALID\", `invalid_${field}`, `${field} must be at most ${maxLength} characters.`);",
     produz: "400 invalid_document, invalid_category e invalid_description (parseOptionalBounded do título à mão); o faturamento não passa esses campos.",
+  },
+  {
+    sitio: "P1 src/modules/financial-titles/financial-title.validators.ts | throw new FinancialTitleError(400, \"FINANCIAL_TITLE_INVALID\", error.reason, error.message);",
+    produz: "400 com o reason do parser canônico de cliente/fornecedor no cadastro rápido (A-SEG-01): invalid_document, invalid_phone, invalid_email, invalid_address, invalid_city, invalid_state, invalid_zip_code, invalid_notes, invalid_category; o faturamento não faz cadastro rápido.",
   },
   {
     sitio: "P2 src/modules/tariffs/financial-item.shape.ts | throw errors.invalid(`invalid_${field}`, `${field} must be a number greater than or equal to zero.`);",
@@ -162,6 +178,14 @@ const INVOICE_SITIOS_NAO_LITERAIS: ReadonlyArray<{ readonly sitio: string; reado
     sitio: "P5 src/modules/navigation/module-gate.middleware.ts | response.status(status).json({",
     produz: "o corpo do deny, com status e motivo recebidos por parâmetro: os pares da linha acima.",
   },
+  {
+    sitio: "P1 src/modules/financial-titles/financial-title.installments.ts | return new FinancialTitleError(400, \"FINANCIAL_TITLE_INVALID\", reason, message);",
+    produz: "fábrica 400 de parcelas: invalid_amount, invalid_amount_precision, invalid_due_date, due_date_required, missingReason (invalid_due_date | due_date_required), invalid_installments, invalid_installment_structure; nasce nas rotas de parcelas e na prévia.",
+  },
+  {
+    sitio: "P1 src/modules/financial-titles/financial-title.installments.ts | return new FinancialTitleError(422, \"FINANCIAL_TITLE_UNPROCESSABLE\", reason, message);",
+    produz: "fábrica 422 de parcelas: amount_overflow, installment_amount_too_small, installment_sum_mismatch; nasce nas rotas de parcelas e na prévia.",
+  }
 ];
 
 // (iii) Controles positivos: o par e o arquivo de onde ele TEM de vir (v2 + Emenda 1 §E1.3 (d)).

@@ -87,6 +87,12 @@ export class BranchController {
     return { file };
   }
 
+  async downloadLogoByYard(request: Request) {
+    const [service, actor] = await this.resolveServiceWithActor(request);
+    const file = await service.getLogoDownloadByYard(actor, readRouteParam(request.params.yardId));
+    return { file };
+  }
+
   async removeLogo(request: Request) {
     const [service, actor] = await this.resolveServiceWithActor(request);
     const branch = await service.removeLogo(actor, readRouteParam(request.params.branchId));

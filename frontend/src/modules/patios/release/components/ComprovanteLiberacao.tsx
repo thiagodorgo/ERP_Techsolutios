@@ -1,66 +1,139 @@
 import { Printer, X } from "lucide-react";
 import type { CSSProperties } from "react";
+import { useEffect, useState } from "react";
 
-import { Button } from "../../../../components/ui";
-import { BranchLetterhead } from "../../../registry/branches/components/BranchLetterhead";
-import { isIssuingBranchSettled, useIssuingBranch, type IssuingBranchState } from "../../../registry/branches/useIssuingBranch";
-import { formatMoney } from "../../charges/charges.adapter";
-import { formatDateTime, getVehicleLabel } from "../../processes/processes.adapter";
+import { Alert, Button, Skeleton } from "../../../../components/ui";
+import { fetchBranchLogoObjectUrl } from "../../../registry/branches/branches.service";
+import { decodeImageInBrowser, useDecodedLogo, type IssuingLogoState } from "../../../registry/branches/useIssuingBranch";
+import { formatDateTime } from "../../processes/processes.adapter";
 import type { ProcessDetail, ProcessesApiContext } from "../../processes/processes.types";
-import type { ReleaseDto } from "../release.types";
+import { ReleaseActionError, getReleaseTerm } from "../release.service";
+import type { ReleaseDto, ReleaseTerm } from "../release.types";
+import { TermoLiberacaoFolha } from "./TermoLiberacaoFolha";
 
 // Comprovante de liberação (art. 24) — impressão CLIENT-SIDE (window.print, SEM PSP). §2.8: este é o ÚNICO lugar
-// do console onde recipientDocument e authorityReference renderizam (comprovante autenticado) — JAMAIS em log/
-// telemetria. White-label: "comprovante de liberação / autoridade solicitante / quem retira", NUNCA "polícia".
-// O container tem escopo de impressão (@media print oculta o chrome do app; só o comprovante é impresso).
-// B-LEG-M12-11b (emenda E-M12-11b-A2-A3, item 1) — o comprovante sai com a MARCA DA FILIAL do pátio do processo
-// (logo; sem logo, o nome) e o botão Imprimir só libera depois de a marca estar decidida (logo decodificado).
+// do console onde o documento de quem retira e a referência do ato da autoridade renderizam (comprovante
+// autenticado) — JAMAIS em log/telemetria. White-label: "comprovante de liberação / autoridade solicitante / quem
+// retira".
+// B-LEG-IMPRESSOS-F2b — o que se imprime é a FOLHA do termo no molde do sistema velho (D-DONO-0512-IMPRESSOS-IGUAL-
+// LEGADO), lida da rota do termo (GET /impound-processes/:id/release/term). Só a folha vai para o papel; os dados do
+// comprovante que o molde não tem continuam visíveis no modal, num bloco que não imprime. O logo vem pela rota da
+// filial indicada no próprio termo (todo membro da organização lê a imagem): o comprovante não lê o cadastro do pátio
+// nem o da filial. Imprimir só libera depois de o logo decodificar (ou de não haver logo a buscar).
 const overlay: CSSProperties = { position: "fixed", inset: 0, background: "rgba(15,23,42,.5)", display: "flex", alignItems: "flex-start", justifyContent: "center", padding: 24, overflow: "auto", zIndex: 60 };
-const sheet: CSSProperties = { background: "#FFFFFF", borderRadius: 12, width: "min(720px, 100%)", boxShadow: "0 20px 45px rgba(15,23,42,.25)" };
+const sheet: CSSProperties = { background: "#FFFFFF", borderRadius: 12, width: "min(760px, 100%)", boxShadow: "0 20px 45px rgba(15,23,42,.25)" };
 const header: CSSProperties = { display: "flex", alignItems: "center", justifyContent: "space-between", padding: "16px 20px", borderBottom: "1px solid #E2E8F0" };
-const body: CSSProperties = { padding: "20px 24px" };
-const grid: CSSProperties = { display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(200px, 1fr))", gap: 14, marginTop: 12 };
+const body: CSSProperties = { padding: "20px 24px", display: "flex", flexDirection: "column", gap: 14 };
+const grid: CSSProperties = { display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(200px, 1fr))", gap: 14 };
 const label: CSSProperties = { fontSize: 11, color: "#64748B", fontWeight: 700, textTransform: "uppercase", letterSpacing: ".03em" };
 const value: CSSProperties = { fontSize: 14, color: "#0F172A" };
+const blockTitle: CSSProperties = { fontSize: 13, fontWeight: 700, color: "#0F172A", margin: 0 };
 
-const PRINT_STYLE = `@media print {
+const PRINT_STYLE = `@media screen {
+  [data-release-print-sheet] { border: 1px solid #E2E8F0; }
+}
+@page { size: A4; margin: 0; }
+@media print {
+  html, body { margin: 0 !important; padding: 0 !important; height: 297mm !important; overflow: hidden !important; }
   body * { visibility: hidden !important; }
-  .comprovante-liberacao-print, .comprovante-liberacao-print * { visibility: visible !important; }
-  .comprovante-liberacao-print { position: absolute; left: 0; top: 0; width: 100%; box-shadow: none; }
+  [data-release-print-sheet], [data-release-print-sheet] * { visibility: visible !important; }
+  [data-release-print-sheet] { position: fixed; left: 0; top: 0; width: 210mm; height: 297mm; margin: 0; padding: 0; border: 0; background: #FFFFFF; }
+  [data-release-print-sheet] > svg { width: 210mm; height: 297mm; }
   .comprovante-liberacao-noprint { display: none !important; }
 }`;
+
+type TermLoad =
+  | { readonly status: "loading" }
+  | { readonly status: "ready"; readonly term: ReleaseTerm }
+  | { readonly status: "forbidden" }
+  | { readonly status: "error" };
+
+/** Lê o termo da liberação; termo já lido por quem chama dispensa a busca. */
+function useReleaseTermLoad(context: ProcessesApiContext | undefined, processId: string, preloaded: ReleaseTerm | undefined) {
+  const [load, setLoad] = useState<TermLoad>(preloaded ? { status: "ready", term: preloaded } : { status: "loading" });
+  const [attempt, setAttempt] = useState(0);
+
+  useEffect(() => {
+    if (preloaded) {
+      setLoad({ status: "ready", term: preloaded });
+      return;
+    }
+    if (!context) {
+      setLoad({ status: "error" });
+      return;
+    }
+    let cancelled = false;
+    setLoad({ status: "loading" });
+    getReleaseTerm(context, processId)
+      .then((term) => {
+        if (!cancelled) setLoad(term ? { status: "ready", term } : { status: "error" });
+      })
+      .catch((error: unknown) => {
+        if (cancelled) return;
+        setLoad(error instanceof ReleaseActionError && error.status === 403 ? { status: "forbidden" } : { status: "error" });
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [context, processId, preloaded, attempt]);
+
+  return { load, retry: () => setAttempt((current) => current + 1) };
+}
+
+/** Filial cujo logo o termo indica; sem logo ou sem filial (pátio sem filial), não há imagem a buscar. */
+function termLogoBranchId(term: ReleaseTerm): string | null {
+  const shouldLoadTermLogo = Boolean(term.letterhead.hasLogo && term.letterhead.branchId);
+  return shouldLoadTermLogo ? term.letterhead.branchId : null;
+}
+
+async function loadTermLogo(
+  context: ProcessesApiContext,
+  branchId: string,
+): Promise<Extract<IssuingLogoState, { status: "ready" | "unavailable" }>> {
+  let createdUrl: string | null = null;
+  try {
+    const logoUrl = await fetchBranchLogoObjectUrl(context, branchId);
+    createdUrl = logoUrl;
+    await decodeImageInBrowser(logoUrl);
+    return { status: "ready", logoUrl };
+  } catch {
+    // Logo que falha (404, 500, rede, imagem ilegível): a caixa do logo fica vazia e a impressão segue.
+    if (createdUrl) URL.revokeObjectURL(createdUrl);
+    return { status: "unavailable" };
+  }
+}
 
 export function ComprovanteLiberacao({
   release,
   process,
   onClose,
   context,
-  issuingBranch,
+  term: preloadedTerm,
 }: {
   readonly release: ReleaseDto;
   readonly process: ProcessDetail;
   readonly onClose: () => void;
-  /** Contexto autenticado para resolver a filial emissora (pátio do processo → filial). */
+  /** Contexto autenticado para ler o termo e o logo. */
   readonly context?: ProcessesApiContext;
-  /** Marca já resolvida por quem chama (documento puro); quando presente, o componente não busca. */
-  readonly issuingBranch?: IssuingBranchState;
+  /** Termo já lido por quem chama (documento puro); quando presente, o componente não busca o termo. */
+  readonly term?: ReleaseTerm;
 }) {
-  const loadedBranch = useIssuingBranch(issuingBranch ? undefined : context, process.yardId);
-  const branchState = issuingBranch ?? loadedBranch;
-  const printReady = isIssuingBranchSettled(branchState);
+  const { load, retry } = useReleaseTermLoad(context, process.id, preloadedTerm);
+  const term = load.status === "ready" ? load.term : null;
+  const logo = useDecodedLogo(context, term ? termLogoBranchId(term) : null, loadTermLogo);
+  const printReady = term !== null && logo.status !== "loading";
   const isForRepair = release.kind === "FOR_REPAIR";
-  const saida = release.releasedAt ?? release.updatedAt;
 
   return (
     <div style={overlay} role="presentation">
       <style>{PRINT_STYLE}</style>
-      <section className="comprovante-liberacao-print" style={sheet} role="dialog" aria-modal="true" aria-label="Comprovante de liberação">
-        <header style={header}>
+      <section style={sheet} role="dialog" aria-modal="true" aria-label="Comprovante de liberação">
+        <header style={header} className="comprovante-liberacao-noprint">
           <div>
             <strong style={{ fontSize: 16, color: "#0F172A" }}>Comprovante de liberação</strong>
             <p style={{ fontSize: 12, color: "#64748B", margin: "2px 0 0" }}>{release.kindLabel} · art. 24</p>
           </div>
-          <div className="comprovante-liberacao-noprint" style={{ display: "flex", gap: 8 }}>
+          <div style={{ display: "flex", gap: 8 }}>
             <Button type="button" variant="secondary" size="sm" onClick={() => window.print()} disabled={!printReady} aria-label="Imprimir comprovante">
               <Printer size={14} aria-hidden /> {printReady ? "Imprimir" : "Preparando…"}
             </Button>
@@ -71,32 +144,61 @@ export function ComprovanteLiberacao({
         </header>
 
         <div style={body}>
-          <BranchLetterhead state={branchState} />
-          <div style={{ display: "flex", flexDirection: "column", gap: 2 }}>
-            <span style={label}>Veículo</span>
-            <span style={{ ...value, fontSize: 16, fontWeight: 700 }}>{getVehicleLabel(process)}</span>
-          </div>
-
-          <div style={grid}>
-            <Field label="Marca / Modelo" text={[process.vehicleBrand, process.vehicleModel].filter(Boolean).join(" ") || "—"} />
-            <Field label="Autoridade solicitante" text={process.originAuthority || "—"} />
-            <Field label="Entrada no pátio" text={formatDateTime(process.enteredAt)} />
-            <Field label={isForRepair ? "Saída para reparo" : "Restituição em"} text={formatDateTime(saida)} />
-            {isForRepair && release.repairDeadline ? <Field label="Prazo de reparo" text={formatDateTime(release.repairDeadline)} /> : null}
-            <Field label="Quem retira" text={release.recipientName ?? "—"} />
-            {/* §2.8 — documento e referência do ato renderizam SÓ AQUI (comprovante autenticado). */}
-            <Field label="Documento de quem retira" text={release.recipientDocument ?? "—"} />
-            <Field label="Relação com o veículo" text={release.recipientRelationshipLabel ?? "—"} />
-            <Field label="Referência do ato da autoridade" text={release.authorityReference ?? "—"} />
-            <Field label="Autorizada em" text={formatDateTime(release.authorityApprovedAt)} />
-          </div>
-
-          <div style={{ marginTop: 18, paddingTop: 14, borderTop: "1px solid #E2E8F0", display: "flex", justifyContent: "space-between", alignItems: "baseline" }}>
-            <span style={{ fontSize: 14, fontWeight: 700, color: "#0F172A" }}>{isForRepair ? "Débitos" : "Total quitado"}</span>
-            <span style={{ fontSize: 16, fontWeight: 700, color: "#0F172A" }}>
-              {release.settledTotal != null ? formatMoney(release.settledTotal, "BRL") : isForRepair ? "Em aberto (art. 271 §2º)" : "—"}
-            </span>
-          </div>
+          {load.status === "loading" ? (
+            <div className="comprovante-liberacao-noprint" role="status" aria-label="Carregando o termo de liberação">
+              <Skeleton lines={8} />
+            </div>
+          ) : null}
+          {load.status === "forbidden" ? (
+            <div className="comprovante-liberacao-noprint">
+              <Alert title="Acesso não permitido" tone="warning">
+                O seu perfil não pode imprimir o termo de liberação deste veículo.
+              </Alert>
+            </div>
+          ) : null}
+          {load.status === "error" ? (
+            <div className="comprovante-liberacao-noprint">
+              <Alert title="Não foi possível carregar o termo de liberação" tone="danger">
+                <span>Os dados do termo não chegaram. </span>
+                <button type="button" className="pat-btn" onClick={retry}>
+                  Tentar de novo
+                </button>
+              </Alert>
+            </div>
+          ) : null}
+          {term ? (
+            <>
+              {term.personalDataMasked || !term.issuer.configured ? (
+                <div className="comprovante-liberacao-noprint" style={{ display: "flex", flexDirection: "column", gap: 8 }}>
+                  {term.personalDataMasked ? (
+                    <Alert title="Alguns dados pessoais estão ocultos para o seu perfil" tone="info">
+                      O termo sai com esses dados mascarados.
+                    </Alert>
+                  ) : null}
+                  {!term.issuer.configured ? (
+                    <Alert title="Dados da empresa não cadastrados" tone="warning">
+                      A razão social e o CNPJ saem em branco no termo.
+                    </Alert>
+                  ) : null}
+                </div>
+              ) : null}
+              <div data-release-print-sheet="">
+                <TermoLiberacaoFolha term={term} logoUrl={logo.status === "ready" ? logo.logoUrl : null} />
+              </div>
+              <div className="comprovante-liberacao-noprint" style={{ display: "flex", flexDirection: "column", gap: 10 }}>
+                <p style={blockTitle}>Dados da liberação que não saem no termo</p>
+                <div style={grid}>
+                  <Field label="Tipo de liberação" text={release.kindLabel} />
+                  <Field label="Autoridade solicitante" text={process.originAuthority || "—"} />
+                  {isForRepair && release.repairDeadline ? <Field label="Prazo de reparo" text={formatDateTime(release.repairDeadline)} /> : null}
+                  <Field label="Relação com o veículo" text={release.recipientRelationshipLabel ?? "—"} />
+                  {/* §2.8 — a referência do ato renderiza SÓ AQUI (comprovante autenticado). */}
+                  <Field label="Referência do ato da autoridade" text={release.authorityReference ?? "—"} />
+                  <Field label="Autorizada em" text={formatDateTime(release.authorityApprovedAt)} />
+                </div>
+              </div>
+            </>
+          ) : null}
         </div>
       </section>
     </div>

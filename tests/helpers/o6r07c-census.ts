@@ -421,7 +421,7 @@ export function classificar(c3: any, s3: any, snap: Instantaneo | null): Classif
   // D-07c-DESPACHO-ALVO). As `·07c-b` seguem aceitas aqui para que reabrir uma via acenda o T11, e não outro T.
   const IN_PROP = new Set(["OS·07a", "OS·07c-a", "VISTORIA·07c-b", "DESPACHO·07c-b", "EVIDENCIA-OS·07c-b", "VISTORIA·ESCOPO", "DESPACHO·ALVO", "EVIDENCIA-OS·ESCOPO", "OS·SEM-ALCANCE", "LOTE"]);
   const G07A = new Set(["ROTA PATCH /api/v1/work-orders/:workOrderId", "ROTA PATCH /api/v1/work-orders/:workOrderId/status", "PAR /api/v1/mobile/sync/work-order-actions · work_order.status_change"]);
-  const R = new Set(["ROTA POST /api/v1/mobile/telemetry", "ROTA POST /api/v1/fuel-logs", "ROTA PATCH /api/v1/fuel-logs/:fuelLogId", "ROTA POST /api/v1/damages", "ROTA POST /api/v1/expense-reports", "ROTA PATCH /api/v1/expense-reports/:reportId", "ROTA POST /api/v1/expense-reports/:reportId/items", "ROTA POST /api/v1/expense-reports/:reportId/items/:itemId/receipt", "ROTA POST /api/v1/impound-processes/:processId/checklist-runs"]); // B-RDV-COMPROVANTE: upload do comprovante — mesma família R (RDV escrito pelo campo). B-LEG-M02-01: vistoria do pátio por capacidade dedicada, tenant/process-scoped.
+  const R = new Set(["ROTA POST /api/v1/mobile/telemetry", "ROTA POST /api/v1/fuel-logs", "ROTA PATCH /api/v1/fuel-logs/:fuelLogId", "ROTA POST /api/v1/damages", "ROTA POST /api/v1/expense-reports", "ROTA PATCH /api/v1/expense-reports/:reportId", "ROTA POST /api/v1/expense-reports/:reportId/items", "ROTA POST /api/v1/expense-reports/:reportId/items/:itemId/receipt", "ROTA POST /api/v1/impound-processes/:processId/checklist-runs", "ROTA POST /api/v1/impound-processes/:processId/inspection/photos"]); // B-RDV-COMPROVANTE: upload do comprovante — mesma família R (RDV escrito pelo campo). B-LEG-M02-01: vistoria do pátio por capacidade dedicada, tenant/process-scoped. B-LEG-M02-06b: foto da custódia escrita pelo campo, com tenant/processo e impound:inspect validados no serviço.
   // B-USERS-ACESSO-SEG (S7): "ROTA POST /api/v1/auth/password" entra em N — o campo alcança (todo usuário troca a
   // PRÓPRIA senha, só com o JWT), e a rota não toca OS, vistoria, despacho nem evidência.
   // B-ASS-08b — o webhook de cobrança entra em N (infra, sem módulo — S7 do plano): router próprio montado sob /api/v1
@@ -439,6 +439,15 @@ export function classificar(c3: any, s3: any, snap: Instantaneo | null): Classif
     "ROTA POST /api/v1/auth/invitations/accept",
     "ROTA POST /api/v1/auth/password-recovery/request",
     "ROTA POST /api/v1/auth/password-recovery/complete",
+  ]) N.add(chave);
+  // B-LEG-M11-05F (E4-4) — as três rotas de DESAFIO do 2º fator entram em N pela MESMA regra: nascem sem
+  // `attachAuthenticatedActor`, o passe vai no corpo (nunca em Authorization) e a resposta é igual com e sem
+  // access token (prova em tests/b-leg-m11-05f-rotas-anonimas-mfa.test.ts). `/mfa/enroll` e `/mfa/confirm`
+  // exigem ator autenticado e por isso NÃO entram.
+  for (const chave of [
+    "ROTA POST /api/v1/auth/mfa/verify",
+    "ROTA POST /api/v1/auth/mfa/challenge/enroll",
+    "ROTA POST /api/v1/auth/mfa/challenge/confirm",
   ]) N.add(chave);
   const lotes = new Set(s3.lotes);
   const vivas = new Map<string, any>();

@@ -77,6 +77,15 @@ export async function fetchBranchLogoObjectUrl(context: BranchesApiContext, bran
 }
 
 /**
+ * B-LEG-IMPRESSOS-F2b (E4.1) — o logo do pátio para os documentos impressos: só a imagem (todo membro da organização
+ * lê), sem ler o cadastro do pátio nem o da filial. Blob → object URL de quem chama.
+ */
+export async function fetchYardLogoObjectUrl(context: BranchesApiContext, yardId: string): Promise<string> {
+  const result = await apiBlobRequest(`/branches/logo-by-yard/${encodeURIComponent(yardId)}`, context);
+  return URL.createObjectURL(result.blob);
+}
+
+/**
  * B-LEG-M12-11b (emenda E-M12-11b-A2-A3, item 1) — a FILIAL EMISSORA de um documento é a do pátio onde o veículo
  * está guardado: `GET /yards/:id` → `branchId`. Nunca "a primeira filial" nem filial escolhida pela tela; sem pátio,
  * sem vínculo ou sem permissão, devolve `null` e o documento sai sem marca de filial (nunca com a de outra).

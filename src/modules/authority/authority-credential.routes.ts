@@ -58,6 +58,14 @@ export function createAuthorityCredentialRouter(
       sendResult(response, await controller.suspend(request));
     }),
   );
+  // B-LEG-M09-02 (A-3) — reativar (SÓ SUSPENDED→ACTIVE; REVOKED é terminal → 409 no serviço).
+  router.post(
+    "/authority-credentials/:credentialId/reactivate",
+    requirePermission(AUTHORITY_CREDENTIAL_PERMISSIONS.manage),
+    handleAsyncRoute(async (request, response) => {
+      sendResult(response, await controller.reactivate(request));
+    }),
+  );
   router.post(
     "/authority-credentials/:credentialId/revoke",
     requirePermission(AUTHORITY_CREDENTIAL_PERMISSIONS.manage),

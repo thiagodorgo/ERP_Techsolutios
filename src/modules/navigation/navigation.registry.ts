@@ -150,6 +150,38 @@ export const NAVIGATION_REGISTRY: readonly NavigationItem[] = [
     requiredPermissions: ["billing:read"],
     tenantOnly: true,
     relatedEndpoints: ["GET /api/v1/billing/subscription"],
+  },  // B-LEG-M14-08 — Arquivo do sistema velho (T1) e Área de espera (T6). A chave de tela governa o item; o backend
+  // mantém o gate duplo (módulo + tela). `legacy-archive` é NÚCLEO na API (route-modules.ts) e não vira módulo novo.
+  {
+    id: "tenant.legacyArchive",
+    label: "Arquivo do sistema velho",
+    description: "Consulta somente leitura dos registros encerrados do sistema antigo.",
+    path: "/legacy-archive",
+    icon: "FileText",
+    group: "tenant",
+    order: 146,
+    status: "implemented",
+    requiredPermissions: ["legacy_archive:read_yard"],
+    requiredModules: ["patios"],
+    tenantOnly: true,
+    relatedEndpoints: ["GET /api/v1/legacy-archive/records"],
+  },
+  {
+    id: "tenant.legacyHolds",
+    label: "Área de espera",
+    description: "Fila de decisão humana da migração do sistema antigo.",
+    path: "/legacy-import/holds",
+    icon: "ClipboardList",
+    group: "tenant",
+    order: 147,
+    status: "implemented",
+    requiredPermissions: ["legacy_import:read_holds"],
+    requiredModules: ["finance"],
+    tenantOnly: true,
+    relatedEndpoints: [
+      "GET /api/v1/legacy-import/issues",
+      "POST /api/v1/legacy-import/issues/:issueId/resolve",
+    ],
   },
   {
     id: "tenant.notifications",
@@ -407,6 +439,19 @@ export const NAVIGATION_REGISTRY: readonly NavigationItem[] = [
     tenantOnly: true,
   },
   {
+    id: "finance.fiscalDocuments",
+    label: "Documentos Fiscais",
+    description: "Documentos fiscais da organização.",
+    path: "/finance/documentos-fiscais",
+    icon: "FileText",
+    group: "finance",
+    order: 425,
+    status: "implemented",
+    requiredPermissions: ["fiscal_documents:read"],
+    requiredModules: ["finance"],
+    tenantOnly: true,
+  },
+  {
     id: "finance.payments",
     label: "Pagamentos",
     description: "Pagamentos da organização.",
@@ -604,6 +649,26 @@ export const NAVIGATION_REGISTRY: readonly NavigationItem[] = [
       "GET /api/v1/impound-processes/:processId/inspection",
     ],
   },
+  // B-LEG-M02-09 — Conferência de vistorias e fotos (Análise de Veículos em Pátio, modo F do velho): path GOVERNADO
+  // por impound:read, ESPELHA patios.processes (sem requiredScreenPermissions, como as demais telas de Pátios). A
+  // permissão de tela `screen:patios.inspectionReview` nasce do catálogo (screen-access) e é provisionada por migração
+  // para os perfis do legado. O envio da foto que falta reusa a rota do dossiê (impound:inspect), que NÃO entra aqui.
+  {
+    id: "patios.inspectionReview",
+    label: "Conferência de vistorias",
+    description: "Veículos em pátio com as fotos de entrada e de saída, a vistoria e o documento de remoção.",
+    path: "/patios/conferencia-vistorias",
+    icon: "ImageUp",
+    group: "tenant",
+    order: 266,
+    status: "implemented",
+    requiredPermissions: ["impound:read"],
+    requiredModules: ["patios"],
+    tenantOnly: true,
+    relatedEndpoints: [
+      "GET /api/v1/impound-inspection-review",
+    ],
+  },
   // Ω5P PR-11 — Liberações (console de operação): path GOVERNADO por impound:read (esconde-fino, ESPELHA
   // patios.processes). SEM requiredModules até o B-SAN3-18 (hoje com o módulo da área) (permissão pura). Quem não tem impound:read (finance/inventory/support)
   // NÃO vê o item e segue barrado no 403 do backend. As AÇÕES de liberação (start/consume/for-repair) exigem
@@ -624,6 +689,7 @@ export const NAVIGATION_REGISTRY: readonly NavigationItem[] = [
     relatedEndpoints: [
       "GET /api/v1/impound-processes",
       "GET /api/v1/impound-processes/:processId/release",
+      "GET /api/v1/impound-processes/:processId/release/term",
       "POST /api/v1/impound-processes/:processId/release/start",
       "POST /api/v1/impound-processes/:processId/release/recipient",
       "POST /api/v1/impound-processes/:processId/release/checks",
@@ -839,6 +905,26 @@ export const NAVIGATION_REGISTRY: readonly NavigationItem[] = [
       "POST /api/v1/suppliers",
       "GET /api/v1/suppliers/:supplierId",
       "PATCH /api/v1/suppliers/:supplierId",
+    ],
+  },
+  {
+    id: "registry.financialInstitutions",
+    label: "Financeiras",
+    description: "Cadastro das financeiras credoras dos veículos em custódia.",
+    path: "/cadastros/financeiras",
+    icon: "Landmark",
+    group: "tenant",
+    order: 508,
+    status: "implemented",
+    requiredPermissions: ["financial_institutions:read"],
+    requiredScreenPermissions: ["screen:registry.financialInstitutions"],
+    requiredModules: ["patios"],
+    tenantOnly: true,
+    relatedEndpoints: [
+      "GET /api/v1/financial-institutions",
+      "POST /api/v1/financial-institutions",
+      "GET /api/v1/financial-institutions/:financialInstitutionId",
+      "PATCH /api/v1/financial-institutions/:financialInstitutionId",
     ],
   },
   {
@@ -1339,6 +1425,19 @@ export const NAVIGATION_REGISTRY: readonly NavigationItem[] = [
       "GET /api/v1/sessions",
       "POST /api/v1/sessions/:id/revoke",
     ],
+  },
+  {
+    id: "tenant.accessProfiles",
+    label: "Perfis de acesso",
+    description: "Perfis de acesso da organização e o que cada um permite.",
+    path: "/controle/usuarios/perfis",
+    icon: "ShieldCheck",
+    group: "tenant",
+    order: 134,
+    status: "implemented",
+    requiredPermissions: ["roles.manage"],
+    tenantOnly: true,
+    relatedEndpoints: ["GET /api/v1/roles"],
   },
   {
     id: "tenant.auditWeb",
