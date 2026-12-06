@@ -65,6 +65,8 @@ function fixture() {
           }
         : undefined,
     findRoleId: async () => roleId,
+    // E4.1 F9 — `addressIsCurrent` é calculado na leitura; aqui ninguém mudou de endereço.
+    currentAddressContactIds: async () => new Map([["77777777-7777-4777-8777-777777777777", contactId]]),
     // B-LEG-M08-05 (E4.22 A4) — o serviço escolhe o proprietário pelo papel ativo do processo.
     listProcessRoles: async (t: string, p: string) =>
       t === tenant && p === processId ? [{ id: roleId, role: "OWNER" }] : [],

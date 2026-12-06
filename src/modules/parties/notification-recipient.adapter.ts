@@ -67,6 +67,20 @@ export class NotificationRecipientAdapter {
       addressIsCurrent: Boolean(selected?.isCurrent),
     };
   }
+  // B-LEG-M08-05 (E4.1 F9, §3.3) — o contato de ENDEREÇO vigente de cada pessoa, hoje. Só ids: nenhum dado
+  // pessoal sai daqui. Pessoa de outra organização, inexistente ou sem endereço vigente fica fora do mapa.
+  async currentAddressContactIds(
+    tenantId: string,
+    partyIds: readonly string[],
+  ): Promise<ReadonlyMap<string, string>> {
+    const current = new Map<string, string>();
+    for (const partyId of new Set(partyIds)) {
+      const party = await this.parties.findById(tenantId, partyId);
+      const contact = party?.contacts.find((c) => c.kind === "ADDRESS" && c.isCurrent);
+      if (party && contact) current.set(party.id, contact.id);
+    }
+    return current;
+  }
   async findRoleId(
     tenantId: string,
     processId: string,

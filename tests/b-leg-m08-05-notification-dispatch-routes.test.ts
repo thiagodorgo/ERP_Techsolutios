@@ -11,6 +11,7 @@ process.env.LOG_LEVEL = "silent";
 
 import express from "express";
 
+import { ROLE_PERMISSIONS } from "../src/modules/core-saas/permissions/catalog.js";
 import {
   getMemoryNotificationRepositoryForTests,
   resetNotificationRuntimeForTests,
@@ -343,4 +344,152 @@ test("T-U13 trilha pela rota (memória): delivery=awaiting_return e returned_und
 
   const invalid = await call("GET", "/impound-notifications?delivery=talvez", headers);
   assert.equal(`${invalid.status}:${invalid.reason}`, "400:invalid_delivery_filter");
+});
+
+// ── Carta: sentinelas de dado pessoal (E1.3) ────────────────────────────────────────────────────────────────
+// Textos únicos semeados no cadastro. "Sentinelas = 0" = nenhuma delas em chave ou valor da resposta inteira.
+const SENTINELS = {
+  name: "Zelia Sentinela Nominal",
+  street: "Rua Sentinela Logradouro",
+  number: "4321",
+  neighborhood: "Bairro Sentinela",
+  city: "Cidade Sentinela",
+  postalCode: "98765-432",
+  email: "sentinela.carta@exemplo.test",
+} as const;
+const sentinelHits = (value: unknown, keys: readonly (keyof typeof SENTINELS)[] = Object.keys(SENTINELS) as (keyof typeof SENTINELS)[]) =>
+  keys.filter((key) => JSON.stringify(value ?? null).includes(SENTINELS[key]));
+
+// Pessoa com TODAS as sentinelas no cadastro (endereço completo e e-mail) e papel ativo no processo.
+async function makeSentinelPerson(tenantId: string, processId: string, userId: string, role: "OWNER" | "BUYER" = "OWNER") {
+  const party = await getMemoryPartyRepositoryForTests().create({
+    tenantId,
+    kind: "PERSON",
+    displayName: SENTINELS.name,
+    documentType: "NONE",
+    identityConfidence: "CONFIRMED",
+    isActive: true,
+    documents: [],
+    contacts: [
+      {
+        kind: "ADDRESS",
+        source: "test",
+        street: SENTINELS.street,
+        number: SENTINELS.number,
+        neighborhood: SENTINELS.neighborhood,
+        city: SENTINELS.city,
+        state: "SP",
+        postalCode: SENTINELS.postalCode,
+      },
+      { kind: "EMAIL", source: "test", email: SENTINELS.email },
+    ],
+    kinds: [],
+    createdBy: userId,
+    updatedBy: userId,
+  });
+  const created = await getMemoryProcessPartyRoleRepositoryForTests().create({
+    tenantId,
+    processId,
+    partyId: party.id,
+    role,
+    snapshot: { displayName: "x", documentType: "NONE", documents: [], contacts: [], recordedAt: new Date().toISOString() },
+    source: "test",
+  });
+  return { roleId: created.id, partyId: party.id, contactId: party.contacts.find((c) => c.kind === "ADDRESS")!.id };
+}
+
+// Processo com notificação OWNER_INITIAL emitida pela rota à pessoa das sentinelas; devolve os ids e o envio nº 1.
+async function seedLetterScene(tenantId: string, userId: string) {
+  const admin = headersFor(tenantId, userId);
+  const processId = await makeProcess(tenantId);
+  const person = await makeSentinelPerson(tenantId, processId, userId);
+  const notification = await dueNotification(tenantId, processId);
+  const root = base(processId, notification.id);
+  const issued = await call("POST", `${root}/issue`, admin, { channel: "POSTAL", recipient_role_id: person.roleId, issued_at: hoursAgo(72) });
+  assert.equal(issued.status, 200, issued.text);
+  const [dispatch] = itemsOf(await call("GET", `${root}/dispatches`, admin));
+  assert.ok(dispatch?.id);
+  return { admin, processId, notificationId: notification.id, root, person, dispatchId: dispatch.id as string };
+}
+
+const accessLogs = (tenantId: string) => getMemoryPartyRepositoryForTests().accesses.filter((row) => row.tenantId === tenantId);
+
+test("T-R3b carta completa (impound:notify + parties:read_personal): nome e endereço semeados, sem e-mail, uma linha de acesso por chamada gravada antes da entrega; registro que falha → 503 sem dado", async () => {
+  reset();
+  getMemoryPartyRepositoryForTests().reset();
+  const tenantId = randomUUID();
+  const userId = randomUUID();
+  const scene = await seedLetterScene(tenantId, userId);
+  for (const permission of ["impound:notify", "parties:read_personal"] as const)
+    assert.ok(ROLE_PERMISSIONS.legacy_yard_supervisor.includes(permission), `o papel real do catálogo tem ${permission}`);
+  const actors = [
+    { name: "papel legacy_yard_supervisor do catálogo", userId: randomUUID(), options: { role: "legacy_yard_supervisor" } },
+    { name: "sintético com as duas chaves", userId: randomUUID(), options: { permissions: ["impound:notify", "parties:read_personal"] } },
+  ];
+  for (const who of actors) {
+    const headers = headersFor(tenantId, who.userId, who.options);
+    for (const body of [{ dispatch_id: scene.dispatchId }, { recipient_role_id: scene.person.roleId }]) {
+      const before = accessLogs(tenantId).length;
+      const reply = await call("POST", `${scene.root}/letter`, headers, body);
+      assert.equal(reply.status, 200, `${who.name}: ${reply.text}`);
+      const data = reply.json.data;
+      assert.equal(data.restricted, false);
+      assert.equal(data.restrictedReason, undefined);
+      assert.equal(data.recipient.name, SENTINELS.name);
+      assert.deepEqual(
+        {
+          street: data.recipient.address.street,
+          number: data.recipient.address.number,
+          neighborhood: data.recipient.address.neighborhood,
+          city: data.recipient.address.city,
+          postalCode: data.recipient.address.postalCode,
+        },
+        { street: SENTINELS.street, number: SENTINELS.number, neighborhood: SENTINELS.neighborhood, city: SENTINELS.city, postalCode: SENTINELS.postalCode },
+        "o endereço é o semeado",
+      );
+      assert.deepEqual(sentinelHits(reply.json, ["email"]), [], "a carta não traz e-mail");
+      assert.equal(reply.text.includes(scene.person.partyId), false, "sem id de pessoa");
+      assert.equal(reply.text.includes(scene.person.contactId), false, "sem id de contato");
+      assert.equal(reply.text.includes(tenantId), false, "sem tenant_id");
+      // Uma linha de acesso por chamada, com a classe e o propósito vigentes (E4.21 Q1) e o ator certo, sem valor pessoal.
+      const logs = accessLogs(tenantId).slice(before);
+      assert.equal(logs.length, 1, `${who.name}: uma linha de acesso por chamada`);
+      assert.deepEqual(
+        { partyId: logs[0]!.partyId, actorId: logs[0]!.actorId, fieldClass: logs[0]!.fieldClass, purpose: logs[0]!.purpose },
+        { partyId: scene.person.partyId, actorId: who.userId, fieldClass: "NOTIFICATION_LETTER_PERSONAL", purpose: "print_notification_letter" },
+      );
+      assert.deepEqual(sentinelHits(logs), [], "o registro de acesso não guarda valor pessoal");
+    }
+  }
+
+  // Ordem: a gravação vem ANTES da entrega. O registro do acesso é embrulhado por um contador que só repassa;
+  // quando a resposta chega, a linha já existe; e, se a gravação lança, nada é entregue (503, sentinelas = 0).
+  const parties = getMemoryPartyRepositoryForTests();
+  const original = parties.logAccess.bind(parties);
+  const order: string[] = [];
+  parties.logAccess = async (input) => {
+    const row = await original(input);
+    order.push("gravou");
+    return row;
+  };
+  try {
+    const headers = headersFor(tenantId, actors[1]!.userId, actors[1]!.options);
+    const reply = await call("POST", `${scene.root}/letter`, headers, { dispatch_id: scene.dispatchId });
+    order.push("entregou");
+    assert.equal(reply.status, 200);
+    assert.deepEqual(order, ["gravou", "entregou"]);
+    parties.logAccess = async () => {
+      throw new Error("registro de acesso indisponível");
+    };
+    const before = accessLogs(tenantId).length;
+    for (const body of [{ dispatch_id: scene.dispatchId }, { recipient_role_id: scene.person.roleId }]) {
+      const failed = await call("POST", `${scene.root}/letter`, headers, body);
+      assert.equal(failed.status, 503, failed.text);
+      assert.deepEqual(sentinelHits(failed.json), [], "503 sem nenhuma sentinela");
+      assert.deepEqual(sentinelHits(failed.text), []);
+    }
+    assert.equal(accessLogs(tenantId).length, before);
+  } finally {
+    parties.logAccess = original;
+  }
 });

@@ -184,22 +184,18 @@ export class PrismaNotificationDispatchRepository implements NotificationDispatc
   ) {
     const rows =
       await this.client.processNotificationDispatch.updateManyAndReturn({
-        where: {
-          tenant_id: t,
-          process_id: p,
-          notification_id: notificationId,
-          id,
-          voided_at: null,
-        },
+        where: { tenant_id: t, process_id: p, notification_id: notificationId, id, voided_at: null },
         data: { voided_at: new Date(), voided_by: a, void_reason: reason },
       });
-    if (!rows[0])
-      throw new NotificationDispatchError(
-        404,
-        "NOTIFICATION_NOT_FOUND",
-        "dispatch_not_found",
-        "Dispatch not found or already voided.",
-      );
+    if (!rows[0]) {
+      // E4.1 F10 — anular duas vezes é 409 dispatch_voided (como na memória e no §4.2); 404 só para o que não existe.
+      const alreadyVoided = await this.client.processNotificationDispatch.findFirst({
+        where: { tenant_id: t, process_id: p, notification_id: notificationId, id },
+      });
+      if (!alreadyVoided)
+        throw new NotificationDispatchError(404, "NOTIFICATION_NOT_FOUND", "dispatch_not_found", "Dispatch not found.");
+      throw new NotificationDispatchError(409, "NOTIFICATION_CONFLICT", "dispatch_voided", "Dispatch is already voided.");
+    }
     return map(rows[0]);
   }
   // O evento da cadeia (carga pela allowlist de `buildDispatchEventPayload`), com a cabeça lida sob a trava.

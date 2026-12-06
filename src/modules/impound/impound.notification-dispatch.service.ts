@@ -59,11 +59,26 @@ export class NotificationDispatchService {
       processId,
       notificationId,
     );
-    return this.dispatches.list(
+    return this.withCurrentAddress(
       actor.tenantId,
-      ids.processId,
-      ids.notificationId,
+      await this.dispatches.list(actor.tenantId, ids.processId, ids.notificationId),
     );
+  }
+  // B-LEG-M08-05 (E4.1 F9) — `addressIsCurrent` é calculado NA LEITURA: o contato gravado no envio é, hoje, o
+  // endereço vigente da pessoa? Não é coluna nem retrato do dia do envio. Uma leitura de pessoas para a lista inteira.
+  private async withCurrentAddress(
+    tenantId: string,
+    rows: readonly NotificationDispatch[],
+  ): Promise<readonly NotificationDispatch[]> {
+    const partyIds = rows.flatMap((row) => (row.recipientPartyId && row.recipientContactId ? [row.recipientPartyId] : []));
+    const current = partyIds.length > 0 ? await this.recipients.currentAddressContactIds(tenantId, partyIds) : new Map<string, string>();
+    return rows.map((row) => ({
+      ...row,
+      addressIsCurrent: Boolean(row.recipientContactId) && current.get(row.recipientPartyId ?? "") === row.recipientContactId,
+    }));
+  }
+  private async oneWithCurrentAddress(tenantId: string, row: NotificationDispatch): Promise<NotificationDispatch> {
+    return (await this.withCurrentAddress(tenantId, [row]))[0]!;
   }
   async create(
     actor: NotificationActorContext,
@@ -95,7 +110,7 @@ export class NotificationDispatchService {
             "client_action_conflict",
             "clientActionId belongs to another dispatch.",
           );
-        return { dispatch: existing, replayed: true };
+        return { dispatch: await this.oneWithCurrentAddress(actor.tenantId, existing), replayed: true };
       }
     }
     const recipient = await this.resolveRecipientFields(actor, ids.processId, body);
@@ -111,13 +126,12 @@ export class NotificationDispatchService {
       recipientRole: recipient.resolved?.role,
       recipientContactId: recipient.resolved?.contactId,
       recipientLabel: recipient.recipientLabel,
-      addressIsCurrent: recipient.resolved?.addressIsCurrent,
       arNumber: parseArNumber(body.ar_number ?? body.arNumber),
       sentAt: parseSentAt(body.sent_at ?? body.sentAt),
       clientActionId,
       createdBy: actor.userId,
     });
-    return { dispatch, replayed: false };
+    return { dispatch: await this.oneWithCurrentAddress(actor.tenantId, dispatch), replayed: false };
   }
   // B-LEG-M08-05 (E1.5, estudo §4.1) — valida e resolve o envio nº 1 da EMISSÃO sem gravar nada. Roda ANTES de
   // `repository.issue`: qualquer recusa (papel, rótulo, contato, endereço, AR, client_action_id) sai daqui com a
@@ -259,15 +273,18 @@ export class NotificationDispatchService {
         "other_note_required",
         "OTHER requires a note.",
       );
-    return this.dispatches.recordReturn(
+    return this.oneWithCurrentAddress(
       actor.tenantId,
-      ids.processId,
-      ids.notificationId,
-      normalizedDispatch,
-      returnedAt,
-      result,
-      note,
-      actor.userId,
+      await this.dispatches.recordReturn(
+        actor.tenantId,
+        ids.processId,
+        ids.notificationId,
+        normalizedDispatch,
+        returnedAt,
+        result,
+        note,
+        actor.userId,
+      ),
     );
   }
   async void(
@@ -289,7 +306,10 @@ export class NotificationDispatchService {
         "reason_required",
         "reason is required.",
       );
-    return this.dispatches.void(actor.tenantId, ids.processId, ids.notificationId, id, reason, actor.userId);
+    return this.oneWithCurrentAddress(
+      actor.tenantId,
+      await this.dispatches.void(actor.tenantId, ids.processId, ids.notificationId, id, reason, actor.userId),
+    );
   }
   async letter(
     actor: NotificationActorContext,

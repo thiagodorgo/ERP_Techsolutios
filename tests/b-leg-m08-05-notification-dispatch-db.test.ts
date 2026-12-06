@@ -35,6 +35,7 @@ import { RlsPrismaBranchRepository } from "../src/modules/branches/branch-prisma
 import { createImpoundRouter } from "../src/modules/impound/impound.routes.js";
 import { NotificationRecipientAdapter } from "../src/modules/parties/notification-recipient.adapter.js";
 import { RlsPrismaPartyRepository } from "../src/modules/parties/party-prisma.repository.js";
+import { PartyService } from "../src/modules/parties/party.service.js";
 import { RlsPrismaProcessPartyRoleRepository } from "../src/modules/parties/process-party-prisma.repository.js";
 import { createEphemeralRole, type EphemeralRole } from "./helpers/auth-identity-fixture.js";
 
@@ -1247,6 +1248,96 @@ if (!connectionString) {
     const invalid = await call("GET", "/impound-notifications?delivery=talvez", a.headers);
     assert.equal(invalid.status, 400);
     assert.equal(invalid.reason, "invalid_delivery_filter");
+  });
+
+  // ── E4.11 passo 4 — F9 (`addressIsCurrent` na leitura) e F10 (anular duas vezes → 409) no Postgres ───────
+  test("T-D18 endereço corrigido (Postgres, pela rota): depois da correção do cadastro, GET …/dispatches dá addressIsCurrent falso no nº 1 e verdadeiro no nº 2; a carta do nº 1 (com as duas chaves) devolve o logradouro antigo", async () => {
+    const a = await seedLetter("8", "30040080");
+    const headers = letterHeaders(a, true);
+    const root = `/impound-processes/${a.process}/notifications/${a.notification}`;
+    const list = async () => {
+      const reply = await call("GET", `${root}/dispatches`, headers);
+      assert.equal(reply.status, 200, JSON.stringify(reply.json));
+      const items = (reply.json?.items ?? reply.json?.data?.items ?? reply.json?.data ?? []) as Array<{ sequence: number; recipient: { addressIsCurrent: boolean; hasAddress: boolean } }>;
+      return items.map((item) => [item.sequence, item.recipient.hasAddress, item.recipient.addressIsCurrent]).sort();
+    };
+    const first = await call("POST", `${root}/dispatches`, headers, { channel: "POSTAL", recipient_role_id: a.owner.role, sent_at: new Date(Date.now() - 3 * 86_400_000).toISOString() });
+    assert.equal(first.status, 201, JSON.stringify(first.json));
+    const firstId = (first.json?.data?.id ?? first.json?.id) as string;
+    assert.deepEqual(await list(), [[1, true, true]], "antes da correção, o endereço do envio nº 1 é o vigente");
+
+    // A correção do cadastro, pelo serviço por trás do PATCH de pessoas, sob o papel sem bypass.
+    await new PartyService(new RlsPrismaPartyRepository(appRole().client)).update(
+      { tenantId: a.tenant, userId: a.user, roles: ["tenant_admin"], permissions: ["parties:update"] } as any,
+      a.owner.party,
+      { contacts: [{ kind: "ADDRESS", source: "test", street: "Rua Corrigida 8", city: "Cidade X", state: "SP" }] },
+    );
+    const contacts = await q(
+      `SELECT street, is_current FROM party_contacts WHERE party_id=$1::uuid AND kind='ADDRESS' ORDER BY street`,
+      a.owner.party,
+    );
+    assert.deepEqual(contacts, [
+      { street: "Rua Antiga 8", is_current: false },
+      { street: "Rua Corrigida 8", is_current: true },
+      { street: "Rua Vigente 8", is_current: false },
+    ]);
+    assert.deepEqual(await list(), [[1, true, false]], "depois da correção, o nº 1 aponta um endereço que deixou de ser o vigente");
+
+    const returned = await call("POST", `${root}/dispatches/${firstId}/return`, headers, { returned_at: new Date(Date.now() - 86_400_000).toISOString(), result: "WRONG_ADDRESS" });
+    assert.equal(returned.status, 200, JSON.stringify(returned.json));
+    const second = await call("POST", `${root}/dispatches`, headers, { channel: "POSTAL", recipient_role_id: a.owner.role });
+    assert.equal(second.status, 201, JSON.stringify(second.json));
+    assert.deepEqual(await list(), [
+      [1, true, false],
+      [2, true, true],
+    ]);
+    const [stored] = await q(
+      `SELECT c.street FROM process_notification_dispatches d JOIN party_contacts c ON c.id = d.recipient_contact_id WHERE d.notification_id=$1::uuid AND d.sequence=2`,
+      a.notification,
+    );
+    assert.equal(stored.street, "Rua Corrigida 8", "o envio nº 2 aponta o endereço novo");
+
+    const letter = await call("POST", `${root}/letter`, headers, { dispatch_id: firstId });
+    assert.equal(letter.status, 200, JSON.stringify(letter.json));
+    assert.equal(letter.json.data.restricted, false);
+    assert.equal(letter.json.data.recipient.address.street, "Rua Vigente 8", "a carta do envio nº 1 continua com o logradouro usado naquele envio");
+    assert.equal(JSON.stringify(letter.json).includes("Rua Corrigida 8"), false);
+  });
+
+  test("T-D9 envio anulado (Postgres, papel sem bypass): recordReturn → 409 dispatch_voided e a linha fica sem retorno; anular duas vezes → 409 dispatch_voided; inexistente → 404", async () => {
+    const o = await chainOrg("td9");
+    const n = await notification(o, "ISSUED");
+    const repo = new RlsPrismaNotificationDispatchRepository(appRole().client);
+    const id = await dispatchRow(o, n, 1, { party: o.party, contact: o.contact });
+    const snapshot = async () =>
+      (
+        await q(
+          `SELECT returned_at IS NULL AS open, result, voided_at IS NOT NULL AS voided, void_reason, voided_by::text AS by FROM process_notification_dispatches WHERE id=$1::uuid`,
+          id,
+        )
+      )[0];
+    const voided = await repo.void(o.tenant, o.process, n, id, "Registro lancado na notificacao errada", o.user);
+    assert.ok(voided.voidedAt);
+    const afterVoid = await snapshot();
+    assert.deepEqual(afterVoid, { open: true, result: null, voided: true, void_reason: "Registro lancado na notificacao errada", by: o.user });
+    const chained = await chain(o);
+
+    await assert.rejects(
+      () => repo.recordReturn(o.tenant, o.process, n, id, new Date(), "DELIVERED", undefined, o.user),
+      (error: any) => error.statusCode === 409 && error.reason === "dispatch_voided",
+      "retorno em envio anulado",
+    );
+    await assert.rejects(
+      () => repo.void(o.tenant, o.process, n, id, "De novo", o.user),
+      (error: any) => error.statusCode === 409 && error.reason === "dispatch_voided",
+      "anular duas vezes é 409, não 404 (F10)",
+    );
+    await assert.rejects(
+      () => repo.void(o.tenant, o.process, n, randomUUID(), "Nao existe", o.user),
+      (error: any) => error.statusCode === 404 && error.reason === "dispatch_not_found",
+    );
+    assert.deepEqual(await snapshot(), afterVoid, "a linha anulada não recebe retorno nem muda de motivo");
+    assert.deepEqual(await chain(o), chained, "as recusas não gravam evento nem movem a cabeça");
   });
 
   test("T-E421-Q1 (db) documento, telefone e sede do tenant do ator pela rota sob RLS; log com classe e propósito, sem valores; restrito sem PII; outra organização 404", async () => {

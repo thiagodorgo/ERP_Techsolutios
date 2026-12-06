@@ -24,7 +24,7 @@ import {
 import type { NotificationActorContext, ProcessNotification } from "../src/modules/impound/impound.notifications.types.js";
 import { createImpoundRouter } from "../src/modules/impound/impound.routes.js";
 import { getMemoryImpoundRepositoryForTests, resetImpoundRuntimeForTests } from "../src/modules/impound/impound.service.js";
-import { getMemoryPartyRepositoryForTests } from "../src/modules/parties/party.service.js";
+import { PartyService, getMemoryPartyRepositoryForTests } from "../src/modules/parties/party.service.js";
 import { getMemoryProcessPartyRoleRepositoryForTests } from "../src/modules/parties/process-party.service.js";
 
 const MS_PER_DAY = 86_400_000;
@@ -218,6 +218,7 @@ test("T-U5 novo envio: exige ISSUED; dispatch_open para a mesma pessoa (em qualq
   } as any;
   // A mesma pessoa em dois papéis do processo (proprietário e comprador).
   const recipients = {
+    currentAddressContactIds: async () => new Map([[partyId, contactId]]),
     resolve: async (_t: string, _p: string, roleId: string) =>
       roleId === ownerRole || roleId === buyerRole
         ? {
@@ -805,4 +806,124 @@ test("T-E421-Q2 sem comprador uma página; comprador encerrado, de outra organiz
   await makePerson(tenantId, processId, userId, { role: "BUYER", name: "Comprador Ativo Dois", street: "Rua Dois" });
   await assert.rejects(letter(), (error: any) => error.statusCode === 409 && error.reason === "letter_role_ambiguous" && !String(error.message).includes("Comprador"));
   assert.equal(accessesOf(tenantId).length, before, "papel ambíguo não abre nem audita ninguém");
+});
+
+// ── Emenda 4, E4.11 passo 4 — F9 (`addressIsCurrent` calculado na leitura) e F10 (anular duas vezes → 409) ──
+test("T-U6 anular: motivo obrigatório; a linha fica; o envio anulado sai do resumo de entrega e do resumo do AR; anular duas vezes e retorno em envio anulado → 409 dispatch_voided", async () => {
+  reset();
+  const tenantId = randomUUID();
+  const userId = randomUUID();
+  const processId = await makeProcess(tenantId);
+  const owner = await makePerson(tenantId, processId, userId, { role: "OWNER", name: "Dona Sintetica Anulacao", street: "Rua Anulacao" });
+  const sent = await issuedTo(tenantId, userId, processId, owner);
+  const a = actor(tenantId, userId);
+  const dispatches = sent.service.dispatchService!;
+  const [first] = await dispatches.list(a, processId, sent.notificationId);
+  await dispatches.recordReturn(a, processId, sent.notificationId, first!.id, { returned_at: first!.sentAt.toISOString(), result: "DELIVERED" });
+  const second = (
+    await dispatches.create(a, processId, sent.notificationId, { channel: "POSTAL", recipient_role_id: owner.roleId, ar_number: "CC777888999BR" })
+  ).dispatch;
+  await dispatches.recordReturn(a, processId, sent.notificationId, second.id, { returned_at: second.sentAt.toISOString(), result: "ABSENT" });
+
+  const before = await dispatches.summary(tenantId, processId, sent.notificationId);
+  assert.deepEqual(
+    { count: before.dispatchCount, open: before.openDispatches, last: before.lastResult, undelivered: before.returnedUndelivered },
+    { count: 2, open: 0, last: "ABSENT", undelivered: true },
+  );
+  const arBefore = await dispatches.getOwnerArSummary(tenantId, processId);
+  assert.deepEqual({ source: arBefore.source, last: arBefore.lastResult, ar: arBefore.arNumber }, { source: "dispatch", last: "ABSENT", ar: "CC777888999BR" });
+
+  // Motivo obrigatório: nada muda.
+  for (const body of [{}, { reason: "" }, { reason: "   " }])
+    await assert.rejects(
+      () => dispatches.void(a, processId, sent.notificationId, second.id, body),
+      (error: any) => error.statusCode === 400 && error.reason === "reason_required",
+    );
+  assert.equal((await dispatches.list(a, processId, sent.notificationId)).find((row) => row.id === second.id)?.voidedAt, undefined);
+
+  const voided = await dispatches.void(a, processId, sent.notificationId, second.id, { reason: "Registro lancado na notificacao errada" });
+  assert.ok(voided.voidedAt);
+  // A linha fica (com quem anulou e o motivo), mas sai dos resumos.
+  const rows = await dispatches.list(a, processId, sent.notificationId);
+  assert.equal(rows.length, 2, "a linha anulada continua na trilha");
+  const kept = rows.find((row) => row.id === second.id)!;
+  assert.deepEqual(
+    { voided: Boolean(kept.voidedAt), by: kept.voidedBy, reason: kept.voidReason, result: kept.result },
+    { voided: true, by: userId, reason: "Registro lancado na notificacao errada", result: "ABSENT" },
+  );
+  const after = await dispatches.summary(tenantId, processId, sent.notificationId);
+  assert.deepEqual(
+    { count: after.dispatchCount, open: after.openDispatches, last: after.lastResult, undelivered: after.returnedUndelivered },
+    { count: 1, open: 0, last: "DELIVERED", undelivered: false },
+    "o envio anulado não conta no resumo de entrega",
+  );
+  const arAfter = await dispatches.getOwnerArSummary(tenantId, processId);
+  assert.deepEqual(
+    { source: arAfter.source, last: arAfter.lastResult, ar: arAfter.arNumber },
+    { source: "dispatch", last: "DELIVERED", ar: undefined },
+    "o envio anulado não conta no resumo do AR",
+  );
+
+  // Anular duas vezes → 409 dispatch_voided (F10); retorno em envio anulado → 409 dispatch_voided.
+  await assert.rejects(
+    () => dispatches.void(a, processId, sent.notificationId, second.id, { reason: "De novo" }),
+    (error: any) => error.statusCode === 409 && error.reason === "dispatch_voided",
+  );
+  const third = (await dispatches.create(a, processId, sent.notificationId, { channel: "POSTAL", recipient_role_id: owner.roleId })).dispatch;
+  await dispatches.void(a, processId, sent.notificationId, third.id, { reason: "Envio que nao saiu" });
+  await assert.rejects(
+    () => dispatches.recordReturn(a, processId, sent.notificationId, third.id, { returned_at: third.sentAt.toISOString(), result: "DELIVERED" }),
+    (error: any) => error.statusCode === 409 && error.reason === "dispatch_voided",
+  );
+  const final = (await dispatches.list(a, processId, sent.notificationId)).find((row) => row.id === third.id)!;
+  assert.equal(final.returnedAt, undefined, "o envio anulado não recebe retorno");
+});
+
+test("T-U7 endereço corrigido: a carta do envio nº 1 devolve o endereço usado naquele envio; o nº 2 aponta o novo; addressIsCurrent é calculado na leitura (falso no nº 1, verdadeiro no nº 2)", async () => {
+  reset();
+  const tenantId = randomUUID();
+  const userId = randomUUID();
+  const processId = await makeProcess(tenantId);
+  const owner = await makePerson(tenantId, processId, userId, { role: "OWNER", name: "Dona Sintetica Endereco", street: "Rua Antiga Sentinela X" });
+  const sent = await issuedTo(tenantId, userId, processId, owner);
+  const a = actor(tenantId, userId);
+  const dispatches = sent.service.dispatchService!;
+  const [first] = await dispatches.list(a, processId, sent.notificationId);
+  assert.equal(first!.recipientContactId, owner.contactId, "o envio nº 1 aponta o endereço X");
+  assert.equal(first!.addressIsCurrent, true, "antes da correção, X é o endereço vigente");
+
+  // A correção do cadastro (o serviço por trás do PATCH de pessoas): X deixa de ser vigente e nasce Y.
+  const updated = await new PartyService(getMemoryPartyRepositoryForTests()).update(
+    { tenantId, userId, roles: ["tenant_admin"], permissions: ["parties:update"] } as any,
+    owner.partyId,
+    { contacts: [{ kind: "ADDRESS", source: "test", street: "Rua Nova Sentinela Y", number: "2", city: "Cidade X", state: "SP" }] },
+  );
+  const newContact = updated.contacts.find((c) => c.kind === "ADDRESS" && c.isCurrent)!;
+  assert.notEqual(newContact.id, owner.contactId);
+
+  await withLetterRoute(async (call) => {
+    const letter = await call(tenantId, userId, processId, sent.notificationId, { dispatch_id: sent.dispatchId }, true);
+    assert.equal(letter.status, 200);
+    assert.equal(letter.json.data.recipient.address.street, "Rua Antiga Sentinela X", "a carta já enviada continua apontando o endereço usado");
+    assert.equal(JSON.stringify(letter.json).includes("Rua Nova Sentinela Y"), false);
+  });
+
+  await dispatches.recordReturn(a, processId, sent.notificationId, first!.id, { returned_at: first!.sentAt.toISOString(), result: "WRONG_ADDRESS" });
+  const second = (await dispatches.create(a, processId, sent.notificationId, { channel: "POSTAL", recipient_role_id: owner.roleId })).dispatch;
+  assert.equal(second.recipientContactId, newContact.id, "o envio nº 2 aponta o endereço Y");
+  assert.equal(second.addressIsCurrent, true);
+
+  const rows = await dispatches.list(a, processId, sent.notificationId);
+  assert.deepEqual(
+    rows.map((row) => [row.sequence, row.addressIsCurrent]).sort(),
+    [
+      [1, false],
+      [2, true],
+    ],
+    "addressIsCurrent: falso no nº 1 (endereço corrigido depois do envio), verdadeiro no nº 2",
+  );
+  await withLetterRoute(async (call) => {
+    const letter = await call(tenantId, userId, processId, sent.notificationId, { dispatch_id: second.id }, true);
+    assert.equal(letter.json.data.recipient.address.street, "Rua Nova Sentinela Y");
+  });
 });

@@ -63,6 +63,7 @@ export type CreateDispatchInput = Omit<
   NotificationDispatch,
   | "id"
   | "sequence"
+  | "addressIsCurrent"
   | "createdAt"
   | "updatedAt"
   | "returnedAt"
