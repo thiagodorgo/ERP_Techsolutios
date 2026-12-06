@@ -9,7 +9,7 @@ import type {
 } from "./charges.types";
 
 const CHARGE_KINDS: readonly ChargeKind[] = ["REMOVAL", "DAILY", "ADDITIONAL", "ADJUSTMENT"];
-const DAILY_MODELS: readonly DailyModel[] = ["ROLLING_24H", "CALENDAR"];
+const DAILY_MODELS: readonly DailyModel[] = ["ROLLING_24H", "CALENDAR", "DATE_BASED"];
 const DAILY_CAPS: readonly DailyCap[] = ["SIX_MONTHS", "THIRTY_DAYS_LEGACY", "UNLIMITED"];
 
 // Rótulos PT-BR de FALLBACK (o backend já devolve kindLabel; a UI reusa e só cai aqui se ausente). White-label.
@@ -25,6 +25,7 @@ const KIND_LABELS: Record<ChargeKind, string> = {
 const DAILY_MODEL_LABELS: Record<DailyModel, string> = {
   ROLLING_24H: "Diária de 24h (janela rolante)",
   CALENDAR: "Diária por calendário",
+  DATE_BASED: "Diária por data",
 };
 
 // Teto intertemporal (I4): pela DATA DE ENTRADA — 6 meses (Res. 1025) | 30 diárias (Tema 124/STJ legado) | ilimitado.
@@ -85,7 +86,10 @@ export function getLinePrimaryLabel(line: ChargeLine): string {
 
 // F4 — legenda da JANELA da diária (rótulo do período de 24h). Para CALENDAR, "dia de calendário".
 export function getDailyWindowLabel(model: DailyModel | string | null | undefined): string {
-  return (model ?? "ROLLING_24H") === "CALENDAR" ? "Dia de calendário" : "Janela de 24h";
+  const resolved = (model ?? "ROLLING_24H") as DailyModel;
+  if (resolved === "CALENDAR") return "Dia de calendário";
+  if (resolved === "DATE_BASED") return "Dia por data";
+  return "Janela de 24h";
 }
 
 export function adaptStatement(response: unknown): ChargeStatementView | null {

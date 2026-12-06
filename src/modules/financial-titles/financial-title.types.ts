@@ -34,6 +34,9 @@ export type FinancialTitleActorContext = {
   readonly userId: string;
   readonly roles: readonly Role[];
   readonly permissions: readonly Permission[];
+  // B-LEG-M04-02a (§3.1) — negações individuais VIGENTES do ator. Ausente = lista vazia (modo memória).
+  // Só a regra por lado lê este campo; a lista efetiva de `permissions` já vem sem as chaves negadas.
+  readonly deniedPermissions?: readonly Permission[];
 };
 
 export type FinancialTitle = {
@@ -65,6 +68,13 @@ export type FinancialTitle = {
   // e direção (delta de itens lançados depois do 1º faturamento). Só o caminho de faturamento popula.
   readonly parentTitleId?: string;
   readonly clientActionId?: string;
+  // B-LEG-M04-02b (§3.2) — vínculo de parcela: os três juntos ou nenhum (CHECK financial_titles_installment_chk).
+  readonly launchId?: string;
+  readonly installmentNumber?: number;
+  readonly installmentTotal?: number;
+  // B-LEG-M04-02b (§3.6) — origem da conta (categoria kind=ORIGEM) e forma de pagamento prevista (DocumentType).
+  readonly originCategoryId?: string;
+  readonly documentTypeId?: string;
   readonly createdBy?: string;
   readonly updatedBy?: string;
   readonly createdAt: Date;
@@ -100,6 +110,12 @@ export type CreateFinancialTitleInput = {
   // B-SAN3-02 — só o faturamento (createForWorkOrderInUnit) popula; o create público NUNCA.
   readonly parentTitleId?: string;
   readonly clientActionId?: string;
+  // B-LEG-M04-02b — só os caminhos de lançamento em parcelas (installments / create com chave) populam.
+  readonly launchId?: string;
+  readonly installmentNumber?: number;
+  readonly installmentTotal?: number;
+  readonly originCategoryId?: string;
+  readonly documentTypeId?: string;
   readonly createdBy?: string;
   readonly updatedBy?: string;
 };
@@ -153,6 +169,9 @@ export type UpdateFinancialTitleInput = {
   readonly amount?: number;
   readonly dueDate?: Date;
   readonly accountId?: string;
+  // B-LEG-M04-02b (§3.6) — PATCH: ausente = não muda (não há "limpar").
+  readonly originCategoryId?: string;
+  readonly documentTypeId?: string;
   readonly updatedBy?: string;
 };
 
@@ -194,12 +213,19 @@ export type ListFinancialTitleInput = {
   readonly tenantId: string;
   readonly includeDeleted: boolean;
   readonly direction?: string;
+  // B-LEG-M04-02a (§3.1) — recorte por lados permitidos: quem só tem um lado vê só aquele lado,
+  // nos itens E no total. Ausente = os dois lados (quem tem a chave geral).
+  readonly directions?: readonly string[];
   readonly status?: string;
   readonly partyType?: string;
   readonly costCenterId?: string;
   readonly financialCategoryId?: string;
   // B-LEG-M04-01 — filtro por CAIXA/conta de liquidação prevista (financeiro-001 "Caixa"; T-12).
   readonly accountId?: string;
+  // B-LEG-M04-02b (§3.6) — filtros novos da lista.
+  readonly launchId?: string;
+  readonly originCategoryId?: string;
+  readonly documentTypeId?: string;
   readonly overdue?: boolean;
   readonly dueFrom?: Date;
   readonly dueTo?: Date;

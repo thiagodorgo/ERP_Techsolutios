@@ -1,0 +1,12 @@
+{
+  "schemaVersion": 1,
+  "id": "B-LEG-M04-02b-financial-title-launches",
+  "reason": "Inclui no rateio de uso a tabela tenant-scoped com FORCE RLS criada pelo B-LEG-M04-02b (ato de lançar títulos em parcelas).",
+  "decisionRef": "prisma/migrations/20261205150000_m04_02b_financial_title_launches/migration.sql",
+  "operations": [
+    {
+      "kind": "include",
+      "table": "financial_title_launches"
+    }
+  ]
+}

@@ -9,6 +9,8 @@ import { requireTenantContext } from "../core-saas/middleware/rbac.middleware.js
 import { readRouteParam } from "../core-saas/routes/http.js";
 import {
   toCustodyEventListDto,
+  toEntryBranchOptionsDto,
+  toEntryChargePreviewDto,
   toImpoundProcessDto,
   toImpoundProcessListDto,
   toVerifyDto,
@@ -58,6 +60,20 @@ export class ImpoundController {
     const { createDefaultChargeService } = await import("../charging/charge.service.js");
     const entryTariffWarning = await (await createDefaultChargeService()).getEntryTariffWarning(actor.tenantId, process.id);
     return { status: 201, data: { ...toImpoundProcessDto(process), warnings: entryTariffWarning ? [entryTariffWarning] : [] } };
+  }
+
+  // B-LEG-M12-12C — prévia dos itens de cobrança da entrada (impound:read + charging:read; leitura, nada lançado).
+  async previewEntryCharges(request: Request) {
+    const [service, actor] = await this.resolveServiceWithActor(request);
+    const preview = await service.previewEntryCharges(actor, request.query as Record<string, unknown>);
+    return { data: toEntryChargePreviewDto(preview) };
+  }
+
+  // B-LEG-M12-12b — setores e UOPs do recorte (modal de entrada e filtro da lista).
+  async listBranchOptions(request: Request) {
+    const [service, actor] = await this.resolveServiceWithActor(request);
+    const options = await service.listBranchOptions(actor, request.query as Record<string, unknown>);
+    return { data: toEntryBranchOptionsDto(options) };
   }
 
   async get(request: Request) {

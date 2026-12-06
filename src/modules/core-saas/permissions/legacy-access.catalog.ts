@@ -27,6 +27,7 @@ const TENANT_SCREEN_PERMISSION_KEYS: readonly `screen:${string}`[] = [
   "screen:finance.dashboard",
   "screen:finance.charges",
   "screen:finance.invoices",
+  "screen:finance.fiscalDocuments",
   "screen:finance.payments",
   "screen:finance.cheques",
   "screen:finance.period_closes",
@@ -91,6 +92,7 @@ const TENANT_SCREEN_PERMISSION_KEYS: readonly `screen:${string}`[] = [
   "screen:tenant.legacyArchiveAccessLog",
   "screen:tenant.legacyArchiveMedia",
   "screen:tenant.legacyHolds",
+  "screen:tenant.accessProfiles",
 ];
 
 export const LEGACY_ACCESS_PERMISSION_KEYS = [
@@ -406,6 +408,9 @@ export const LEGACY_FIXED_ACCESS_PROFILES = [
       "financial_titles:read",
       "financial_titles:create",
       "financial_titles:update",
+      // B-LEG-M04-02a — o perfil "Financeiro" do velho opera contas e títulos: exclui pela chave própria.
+      // O complemento "lançar títulos" (abaixo) NÃO recebe esta chave.
+      "financial_titles:delete",
       "financial_entries:read",
       "financial_entries:create",
       "financial_entries:update",

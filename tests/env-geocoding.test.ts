@@ -22,7 +22,7 @@ test("B1: booleanFlag parseia strings de forma estrita (false não vira true)", 
 
 const PROD_BASE = {
   NODE_ENV: "production",
-  JWT_SECRET: "a-real-production-secret",
+  JWT_SECRET: "a-real-production-secret-with-32-plus-chars",
   JWT_REFRESH_SECRET: "a-real-production-refresh-secret",
   // Ω-INFRA-3 (P-SAN-CORS): produção agora exige allowlist de CORS explícita (o gate rejeita vazio/'*').
   CORS_ORIGIN: "https://app.exemplo.com",

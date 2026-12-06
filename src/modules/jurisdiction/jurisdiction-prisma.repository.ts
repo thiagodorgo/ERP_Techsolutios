@@ -35,6 +35,8 @@ export class PrismaJurisdictionRepository implements JurisdictionRepository {
           auction_edict_business_days: input.auctionEdictBusinessDays,
           daily_model: input.dailyModel,
           daily_cap: input.dailyCap,
+          daily_date_midnight_rule: input.dailyDateMidnightRule ?? false,
+          daily_date_overnight_rule: input.dailyDateOvernightRule ?? false,
           release_requirements: input.releaseRequirements as unknown as Prisma.InputJsonValue,
           notes: input.notes ?? null,
           active: input.active ?? true,
@@ -84,6 +86,8 @@ export class PrismaJurisdictionRepository implements JurisdictionRepository {
           auction_edict_business_days: input.auctionEdictBusinessDays,
           daily_model: input.dailyModel,
           daily_cap: input.dailyCap,
+          daily_date_midnight_rule: input.dailyDateMidnightRule,
+          daily_date_overnight_rule: input.dailyDateOvernightRule,
           release_requirements:
             input.releaseRequirements === undefined
               ? undefined
@@ -155,6 +159,8 @@ function mapProfile(record: {
   readonly auction_edict_business_days: number;
   readonly daily_model: string;
   readonly daily_cap: string;
+  readonly daily_date_midnight_rule: boolean;
+  readonly daily_date_overnight_rule: boolean;
   readonly release_requirements: Prisma.JsonValue;
   readonly notes: string | null;
   readonly active: boolean;
@@ -174,6 +180,8 @@ function mapProfile(record: {
     auctionEdictBusinessDays: record.auction_edict_business_days,
     dailyModel: record.daily_model as DailyModel,
     dailyCap: record.daily_cap as DailyCap,
+    dailyDateMidnightRule: record.daily_date_midnight_rule === true,
+    dailyDateOvernightRule: record.daily_date_overnight_rule === true,
     releaseRequirements: mapReleaseRequirements(record.release_requirements),
     notes: record.notes ?? undefined,
     active: record.active,

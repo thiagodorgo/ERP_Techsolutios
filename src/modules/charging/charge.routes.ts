@@ -1,4 +1,4 @@
-import { Router, type Response } from "express";
+import { Router, type RequestHandler, type Response } from "express";
 
 import { createPersistentRbacContextMiddleware } from "../core-saas/middleware/persistent-rbac-context.middleware.js";
 import { requirePermission } from "../core-saas/middleware/rbac.middleware.js";
@@ -6,7 +6,7 @@ import { tenantContextMiddleware } from "../core-saas/middleware/tenant-context.
 import { handleAsyncRoute } from "../core-saas/routes/http.js";
 import { ChargeController, type ChargeServiceResolver } from "./charge.controller.js";
 import { createDefaultChargeService } from "./charge.service.js";
-import { M03_SCREEN_PERMISSIONS } from "./m03-access.contract.js";
+import { M03_POWER_PERMISSIONS, M03_SCREEN_PERMISSIONS } from "./m03-access.contract.js";
 
 type ControllerResult = {
   readonly status?: number;
@@ -26,12 +26,39 @@ export const CHARGING_PERMISSIONS = {
   settle: "charging:settle",
 } as const;
 
+// R-9: o portão da simulação só vale quando a query traz asOf (presente, mesmo vazio ou repetido).
+const requireProjection = requirePermission(M03_POWER_PERMISSIONS.project);
+const requireProjectionPermissionWhenAsOf: RequestHandler = (request, response, next) => {
+  if (request.query?.asOf === undefined) {
+    next();
+    return;
+  }
+  requireProjection(request, response, next).catch(next);
+};
+
 export function createChargeRouter(resolveService: ChargeServiceResolver = createDefaultChargeService): Router {
   const router = Router();
   const controller = new ChargeController(resolveService);
 
   router.use(tenantContextMiddleware);
   router.use(createPersistentRbacContextMiddleware());
+
+  router.get(
+    "/impound-processes/:processId/charge-comments",
+    requirePermission(CHARGING_PERMISSIONS.read),
+    requirePermission(M03_SCREEN_PERMISSIONS.charges),
+    handleAsyncRoute(async (request, response) => {
+      sendResult(response, await controller.listComments(request));
+    }),
+  );
+  router.post(
+    "/impound-processes/:processId/charge-comments",
+    requirePermission(CHARGING_PERMISSIONS.create),
+    requirePermission(M03_SCREEN_PERMISSIONS.charges),
+    handleAsyncRoute(async (request, response) => {
+      sendResult(response, await controller.createComment(request));
+    }),
+  );
 
   // Ledger de encargos (read-only via HTTP; DIÁRIA só pelo motor). Paths de 3 segmentos — sem colisão com o
   // router de impound (/impound-processes, /impound-processes/:id, .../events, .../verify, .../inspection, .../spot).
@@ -44,10 +71,13 @@ export function createChargeRouter(resolveService: ChargeServiceResolver = creat
     }),
   );
   // Memória de cálculo (RN-DIA-06) — a base fiel da guia PDF client-side (PR-08). Path de 4 segmentos.
+  // B-LEG-M03-03b (R-9): com ?asOf → simulação da retirada, que exige TAMBÉM charging:project (terceiro portão).
+  // Sem asOf, comportamento e portões de hoje.
   router.get(
     "/impound-processes/:processId/charges/statement",
     requirePermission(CHARGING_PERMISSIONS.read),
     requirePermission(M03_SCREEN_PERMISSIONS.charges),
+    requireProjectionPermissionWhenAsOf,
     handleAsyncRoute(async (request, response) => {
       sendResult(response, await controller.statement(request));
     }),

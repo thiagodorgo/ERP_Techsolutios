@@ -1,3 +1,4 @@
+import { installmentLabel } from "./financial-title.installments.js";
 import type { FinancialTitle, ListFinancialTitleResult, PartyBridgeResult } from "./financial-title.types.js";
 import { isTitleOverdue } from "./financial-title.validators.js";
 
@@ -47,6 +48,10 @@ export function toFinancialTitleDto(title: FinancialTitle) {
     // B-SAN3-02 — id do título ORIGINAL quando este é COMPLEMENTAR (null nos originais e no legado). Id do PRÓPRIO
     // tenant, mesma exposição de workOrderId.
     parentTitleId: title.parentTitleId ?? null,
+    // B-LEG-M04-02b (§3.7) — aditivo: origem da conta, forma prevista e vínculo de parcela.
+    originCategoryId: title.originCategoryId ?? null,
+    documentTypeId: title.documentTypeId ?? null,
+    installment: toInstallmentDto(title),
     overdue: isTitleOverdue(title.status, title.dueDate),
     active: title.deletedAt == null,
     createdBy: title.createdBy ?? null,
@@ -77,6 +82,10 @@ export function toFinancialTitleListDto(result: ListFinancialTitleResult) {
       // B-SAN3-12a (§4.7) — o nº da OS na linha da lista (a maquete marcava "falta"). Id do PRÓPRIO tenant.
       workOrderId: title.workOrderId ?? null,
       parentTitleId: title.parentTitleId ?? null,
+      // B-LEG-M04-02b (§3.7) — os mesmos campos novos do detalhe, também na lista.
+      originCategoryId: title.originCategoryId ?? null,
+      documentTypeId: title.documentTypeId ?? null,
+      installment: toInstallmentDto(title),
       overdue: isTitleOverdue(title.status, title.dueDate),
       active: title.deletedAt == null,
       createdAt: title.createdAt.toISOString(),
@@ -86,5 +95,38 @@ export function toFinancialTitleListDto(result: ListFinancialTitleResult) {
       offset: result.offset,
       total: result.total,
     },
+  };
+}
+
+// B-LEG-M04-02b (§3.7) — parcela do título: `null` quando o título não nasceu de um lançamento em
+// parcelas (legado, faturamento de OS, origem de frota). O RÓTULO (NN/NN) é DERIVADO no backend — a
+// tela não faz conta de dinheiro; o banco guarda só os inteiros. launchId é id do PRÓPRIO tenant.
+export function toInstallmentDto(title: FinancialTitle) {
+  const { launchId, installmentNumber, installmentTotal } = title;
+  if (launchId === undefined || installmentNumber === undefined || installmentTotal === undefined) {
+    return null;
+  }
+  return {
+    launchId,
+    number: installmentNumber,
+    total: installmentTotal,
+    label: installmentLabel(installmentNumber, installmentTotal),
+  };
+}
+
+// B-LEG-M04-02b (§3.4) — o ato de lançar, como sai no corpo do endpoint de parcelas. `document` é o
+// documento COMUM das parcelas (§3.4, 5d); `totalAmount` é o total lançado, não a soma exposta pela tela.
+export function toFinancialTitleLaunchDto(launch: {
+  readonly id: string;
+  readonly direction: string;
+  readonly totalAmount: number;
+  readonly installmentsCount: number;
+}, document: string | null) {
+  return {
+    id: launch.id,
+    direction: launch.direction,
+    totalAmount: launch.totalAmount,
+    installmentsCount: launch.installmentsCount,
+    document,
   };
 }

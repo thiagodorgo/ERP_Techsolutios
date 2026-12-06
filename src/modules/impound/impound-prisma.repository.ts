@@ -2,6 +2,8 @@ import type { Prisma, PrismaClient } from "@prisma/client";
 
 import { endOfBusinessDay } from "../../config/business-time.js";
 import { setTenantRlsContext, withTenantRls } from "../../database/rls.js";
+import { buildChargeEventPayload, chargeEventType } from "../charging/charge.repository.js";
+import type { ProcessCharge } from "../charging/charge.types.js";
 import { normalizeChassisKey, normalizePlateKey, normalizeRenavamKey } from "../portal-shared/portal-crypto.js";
 import { PrismaVehicleIdentityRepository } from "../vehicle-identities/vehicle-identity-prisma.repository.js";
 import { PrismaImpoundChecklistLinkRepository } from "./impound.checklist-link-prisma.repository.js";
@@ -42,6 +44,9 @@ import type {
   CustodyEvent,
   CustodyEventDraft,
   CustodyEventType,
+  EntryCatalogRef,
+  EntryChargeDraft,
+  EntryPricingContext,
   ImpoundProcess,
   ImpoundProcessListRow,
   ImpoundStatus,
@@ -63,6 +68,8 @@ const ENTRY_CORRECTION_TX_TIMEOUT_MS = 60_000;
 type LockedProcessRow = {
   readonly status: string;
   readonly entered_at: Date | null;
+  // B-LEG-M12-12C — a data declarada na criação vira entered_at na recepção (lida sob a MESMA trava).
+  readonly declared_entered_at: Date | null;
   readonly custody_seq_head: number;
   readonly custody_hash_head: string | null;
 };
@@ -94,6 +101,13 @@ export class PrismaImpoundRepository implements ImpoundRepository {
           vehicle_category: input.vehicleCategory ?? null,
           vehicle_type_id: input.vehicleTypeId ?? null,
           removal_document_number: input.removalDocumentNumber ?? null,
+          seal_number: input.sealNumber ?? null,
+          engine_number: input.engineNumber ?? null,
+          removal_called_time: input.removalCalledTime ?? null,
+          removal_arrival_time: input.removalArrivalTime ?? null,
+          removal_distance_km: input.removalDistanceKm ?? null,
+          removal_origin_city: input.removalOriginCity ?? null,
+          removal_destination_city: input.removalDestinationCity ?? null,
           driver_name: input.driverName ?? null,
           owner_name: input.ownerName ?? null,
           owner_postal_code: input.ownerPostalCode ?? null,
@@ -120,6 +134,8 @@ export class PrismaImpoundRepository implements ImpoundRepository {
           regime_release_requirements: releaseRequirementsInput(regime.release_requirements),
           regime_daily_service_catalog_id: regime.daily_service_catalog_id,
           status: "IN_REMOVAL",
+          // B-LEG-M12-12C — a data informada fica DECLARADA; entered_at (t0 dos varredores) só nasce na recepção.
+          declared_entered_at: input.declaredEnteredAt ?? null,
           origin_authority: input.originAuthority,
           origin_agent_name: input.originAgentName ?? null,
           authority_case_number: input.authorityCaseNumber ?? null,
@@ -136,7 +152,125 @@ export class PrismaImpoundRepository implements ImpoundRepository {
     }
     // Evento de abertura (seq=1) na MESMA tx. O processo recém-criado tem head 0/null → prev = GENESIS.
     const opening = await this.insertEventTx(input.tenantId, created.id, 0, null, input.openingEvent);
-    return opening.process;
+    let process = opening.process;
+    // B-LEG-M12-12C — itens de cobrança da entrada na MESMA tx, na ordem recebida: encargo + CHARGE_ACCRUAL
+    // encadeado (seq 2, 3, …). Qualquer falha reverte processo, abertura, encargos e eventos juntos.
+    for (const draft of input.charges ?? []) {
+      process = await this.insertEntryChargeTx(input.tenantId, process, draft, input.openingEvent);
+    }
+    return process;
+  }
+
+  // B-LEG-M12-12C — um encargo da entrada. A tarifa é relida SOB a tx (FOR SHARE: ninguém a altera até o commit) e
+  // tem de ser exatamente a que o serviço resolveu; mudou entre a resolução e a gravação ⇒ 422 e rollback total.
+  private async insertEntryChargeTx(
+    tenantId: string,
+    process: ImpoundProcess,
+    draft: EntryChargeDraft,
+    opening: CustodyEventDraft,
+  ): Promise<ImpoundProcess> {
+    const tariffs = await this.client.$queryRaw<Array<{ service_catalog_id: string | null; unit_price: string; currency: string }>>`
+      SELECT service_catalog_id, unit_price::text AS unit_price, currency
+      FROM tariffs
+      WHERE tenant_id = ${tenantId}::uuid AND id = ${draft.tariffId}::uuid
+      FOR SHARE
+    `;
+    const tariff = tariffs[0];
+    if (
+      !tariff ||
+      tariff.service_catalog_id !== draft.serviceCatalogId ||
+      tariff.unit_price !== draft.unitAmount ||
+      tariff.currency !== draft.currency
+    ) {
+      throw new ImpoundError(422, "CHARGE_INVALID", "entry_charge_preview_stale", "A tarifa mudou entre a prévia e o salvamento; confira os itens de novo.");
+    }
+    let row;
+    try {
+      row = await this.client.processCharge.create({
+        data: {
+          tenant_id: tenantId,
+          process_id: process.id,
+          kind: draft.kind,
+          description: draft.description ?? null,
+          quantity: draft.quantity,
+          unit_amount: draft.unitAmount,
+          total_amount: draft.totalAmount,
+          currency: draft.currency,
+          tariff_id: draft.tariffId,
+          created_by: opening.actorId ?? null,
+          updated_by: opening.actorId ?? null,
+        },
+      });
+    } catch (error) {
+      // 1 REMOVAL por processo (process_charges_removal_once_key) é o backstop do banco da pré-checagem do serviço.
+      if (isPrismaError(error, "P2002") && errorTarget(error).includes("removal")) {
+        throw new ImpoundError(422, "CHARGE_INVALID", "removal_duplicated", "Só pode haver um item de remoção por processo.");
+      }
+      throw translateImpoundError(error);
+    }
+    const charge: ProcessCharge = {
+      id: row.id,
+      tenantId,
+      processId: process.id,
+      kind: draft.kind,
+      description: draft.description,
+      quantity: draft.quantity,
+      unitAmount: draft.unitAmount,
+      totalAmount: draft.totalAmount,
+      currency: draft.currency,
+      tariffId: draft.tariffId,
+      createdBy: opening.actorId,
+      updatedBy: opening.actorId,
+      createdAt: row.created_at,
+      updatedAt: row.updated_at,
+    };
+    const appended = await this.insertEventTx(tenantId, process.id, process.custodySeqHead, process.custodyHashHead ?? null, {
+      type: chargeEventType(charge.kind),
+      payload: buildChargeEventPayload(charge),
+      occurredAt: opening.occurredAt,
+      actorId: opening.actorId,
+    });
+    return appended.process;
+  }
+
+  // B-LEG-M12-12C — as MESMAS entradas do loadAccrualContext do motor de diárias: escopo e catálogo da diária do
+  // perfil (o que vira regime_* no processo) e a filial do PÁTIO (yards.branch_id). Tudo dentro da organização.
+  async loadEntryPricingContext(tenantId: string, profileId: string, yardId: string | undefined): Promise<EntryPricingContext | undefined> {
+    const profiles = await this.client.$queryRaw<Array<{ scope: string; daily_service_catalog_id: string | null; daily_name: string | null }>>`
+      SELECT jp.scope, jp.daily_service_catalog_id, sc.name AS daily_name
+      FROM jurisdiction_profiles jp
+      LEFT JOIN service_catalog sc ON sc.tenant_id = jp.tenant_id AND sc.id = jp.daily_service_catalog_id
+      WHERE jp.tenant_id = ${tenantId}::uuid AND jp.id = ${profileId}::uuid
+    `;
+    const profile = profiles[0];
+    if (!profile) return undefined;
+    let yardBranchId: string | undefined;
+    if (yardId) {
+      const yards = await this.client.$queryRaw<Array<{ branch_id: string | null }>>`
+        SELECT branch_id FROM yards WHERE tenant_id = ${tenantId}::uuid AND id = ${yardId}::uuid
+      `;
+      // Pátio inexistente na organização ⇒ o contexto não existe (a prévia devolve 404, nunca um preço "sem filial").
+      if (!yards[0]) return undefined;
+      yardBranchId = yards[0].branch_id ?? undefined;
+    }
+    return {
+      profileScope: profile.scope === "PUBLIC_AGREEMENT" || profile.scope === "PRIVATE_CONTRACT" ? profile.scope : undefined,
+      dailyServiceCatalogId: profile.daily_service_catalog_id ?? undefined,
+      dailyServiceCatalogName: profile.daily_name ?? undefined,
+      yardBranchId,
+    };
+  }
+
+  // B-LEG-M12-12C — "sugerido pelo perfil" (Q7 = A): catálogos ATIVOS com custody_profile_id = perfil, em ordem
+  // determinística (created_at ASC, id ASC).
+  async listProfileRemovalCatalogs(tenantId: string, profileId: string): Promise<readonly EntryCatalogRef[]> {
+    const rows = await this.client.$queryRaw<Array<{ id: string; name: string; created_at: Date }>>`
+      SELECT id, name, created_at
+      FROM service_catalog
+      WHERE tenant_id = ${tenantId}::uuid AND custody_profile_id = ${profileId}::uuid AND is_active = true
+      ORDER BY created_at ASC, id ASC
+    `;
+    return rows.map((row) => ({ id: row.id, name: row.name, createdAt: row.created_at }));
   }
 
   // PR-06 (F-1) — abertura ATÔMICA do sweep numa ÚNICA tx (garantida pelo wrapper RLS): INSERT do processo
@@ -513,7 +647,7 @@ export class PrismaImpoundRepository implements ImpoundRepository {
       where: { id: input.processId },
       data: compact({
         status: input.to,
-        entered_at: input.setEnteredAt && !locked.entered_at ? input.event.occurredAt : undefined,
+        entered_at: input.setEnteredAt && !locked.entered_at ? (locked.declared_entered_at ?? input.event.occurredAt) : undefined,
         frozen_at: input.setFrozenAt ? input.event.occurredAt : undefined,
       }),
     });
@@ -549,7 +683,7 @@ export class PrismaImpoundRepository implements ImpoundRepository {
   // SELECT ... FOR UPDATE do processo — serializa appends concorrentes no MESMO processo (anti-corrida da FSM).
   private async lockProcess(tenantId: string, processId: string): Promise<LockedProcessRow | undefined> {
     const rows = await this.client.$queryRaw<LockedProcessRow[]>`
-      SELECT status, entered_at, custody_seq_head, custody_hash_head
+      SELECT status, entered_at, declared_entered_at, custody_seq_head, custody_hash_head
       FROM impound_processes
       WHERE tenant_id = ${tenantId}::uuid AND id = ${processId}::uuid
       FOR UPDATE
@@ -1290,6 +1424,14 @@ export class RlsPrismaImpoundRepository implements ImpoundRepository {
   // verify-snapshot (D-Ω5P-REC-07): head/events/anchors num ÚNICO snapshot REPEATABLE READ ⇒ o verifyChain
   // nunca vê estados de instantes diferentes sob append concorrente (elimina o count_/cross_anchor_mismatch
   // TRANSITÓRIO; jamais falso-negativo — nunca esconde adulteração).
+  loadEntryPricingContext(tenantId: string, profileId: string, yardId: string | undefined): Promise<EntryPricingContext | undefined> {
+    return withTenantRls(this.prismaClient, tenantId, (tx) => new PrismaImpoundRepository(tx).loadEntryPricingContext(tenantId, profileId, yardId));
+  }
+
+  listProfileRemovalCatalogs(tenantId: string, profileId: string): Promise<readonly EntryCatalogRef[]> {
+    return withTenantRls(this.prismaClient, tenantId, (tx) => new PrismaImpoundRepository(tx).listProfileRemovalCatalogs(tenantId, profileId));
+  }
+
   readChainSnapshot(tenantId: string, processId: string): Promise<ChainSnapshot | undefined> {
     return this.prismaClient.$transaction(
       async (tx) => {
@@ -1364,6 +1506,8 @@ function buildWhere(input: ListImpoundProcessInput): Prisma.ImpoundProcessWhereI
     ...(input.statuses !== undefined ? { status: { in: [...input.statuses] } } : {}),
     ...(input.yardId !== undefined ? { yard_id: input.yardId } : {}),
     ...(input.profileId !== undefined ? { profile_id: input.profileId } : {}),
+    ...(input.branchId !== undefined ? { branch_id: input.branchId } : {}),
+    ...(input.uopId !== undefined ? { uop_id: input.uopId } : {}),
     ...(input.vehicleTypeId !== undefined ? { vehicle_type_id: input.vehicleTypeId } : {}),
     ...(input.financialInstitutionId !== undefined ? { financial_institution_id: input.financialInstitutionId } : {}),
     ...(input.financed === true ? { financial_institution_id: { not: null } } : {}),
@@ -1437,6 +1581,13 @@ type ProcessRecord = {
   readonly vehicle_category: string | null;
   readonly vehicle_type_id: string | null;
   readonly removal_document_number: string | null;
+  readonly seal_number?: string | null;
+  readonly engine_number?: string | null;
+  readonly removal_called_time?: string | null;
+  readonly removal_arrival_time?: string | null;
+  readonly removal_distance_km?: Prisma.Decimal | null;
+  readonly removal_origin_city?: string | null;
+  readonly removal_destination_city?: string | null;
   readonly driver_name: string | null;
   readonly owner_name: string | null;
   readonly owner_postal_code: string | null;
@@ -1462,8 +1613,13 @@ type ProcessRecord = {
   readonly regime_daily_cap: string;
   readonly regime_release_requirements: Prisma.JsonValue;
   readonly regime_daily_service_catalog_id: string | null;
+  readonly regime_daily_date_midnight_rule: boolean;
+  readonly regime_daily_date_overnight_rule: boolean;
+  readonly regime_daily_free_allowance: Prisma.Decimal | null;
+  readonly regime_daily_quantity_cap: Prisma.Decimal | null;
   readonly status: string;
   readonly entered_at: Date | null;
+  readonly declared_entered_at?: Date | null;
   readonly frozen_at: Date | null;
   readonly origin_authority: string;
   readonly origin_agent_name: string | null;
@@ -1496,6 +1652,13 @@ function mapProcess(record: ProcessRecord): ImpoundProcess {
     vehicleCategory: record.vehicle_category ?? undefined,
     vehicleTypeId: record.vehicle_type_id ?? undefined,
     removalDocumentNumber: record.removal_document_number ?? undefined,
+    sealNumber: record.seal_number ?? undefined,
+    engineNumber: record.engine_number ?? undefined,
+    removalCalledTime: record.removal_called_time ?? undefined,
+    removalArrivalTime: record.removal_arrival_time ?? undefined,
+    removalDistanceKm: record.removal_distance_km?.toString(),
+    removalOriginCity: record.removal_origin_city ?? undefined,
+    removalDestinationCity: record.removal_destination_city ?? undefined,
     driverName: record.driver_name ?? undefined,
     ownerName: record.owner_name ?? undefined,
     ownerPostalCode: record.owner_postal_code ?? undefined,
@@ -1522,9 +1685,14 @@ function mapProcess(record: ProcessRecord): ImpoundProcess {
       dailyCap: record.regime_daily_cap as NonNullable<ImpoundProcess["regime"]>["dailyCap"],
       releaseRequirements: releaseRequirementsFromJson(record.regime_release_requirements),
       dailyServiceCatalogId: record.regime_daily_service_catalog_id ?? undefined,
+      dailyDateMidnightRule: record.regime_daily_date_midnight_rule === true,
+      dailyDateOvernightRule: record.regime_daily_date_overnight_rule === true,
+      dailyFreeAllowance: record.regime_daily_free_allowance?.toString(),
+      dailyQuantityCap: record.regime_daily_quantity_cap?.toString(),
     },
     status: record.status as ImpoundStatus,
     enteredAt: record.entered_at ?? undefined,
+    declaredEnteredAt: record.declared_entered_at ?? undefined,
     frozenAt: record.frozen_at ?? undefined,
     originAuthority: record.origin_authority,
     originAgentName: record.origin_agent_name ?? undefined,
@@ -1756,6 +1924,11 @@ function translateImpoundError(error: unknown): unknown {
   }
   if (isPrismaError(error, "P2003")) {
     const target = errorTarget(error);
+    // B-LEG-M12-12C (EM1) — o tipo de veículo lido pelo serviço deixou de existir antes do INSERT (apagado no meio):
+    // a FK composta recusa e nada é gravado; a resposta aponta o campo, como a recusa do tipo inexistente.
+    if (target.includes("vehicle_type")) {
+      return new ImpoundError(422, "IMPOUND_INVALID", "vehicle_type_not_found", "O tipo de veículo não existe mais nesta organização.", "vehicleTypeId");
+    }
     if (target.includes("profile")) {
       return invalidProfileReference();
     }

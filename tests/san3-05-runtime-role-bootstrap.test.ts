@@ -36,7 +36,7 @@ const ENV_MODULE = pathToFileURL(path.join(REPO_ROOT, "src/config/env.ts")).href
 
 const PROD_OK: Record<string, string> = {
   NODE_ENV: "production",
-  JWT_SECRET: "a-real-production-secret",
+  JWT_SECRET: "a-real-production-secret-with-32-plus-chars",
   JWT_REFRESH_SECRET: "a-real-production-refresh-secret",
   CORS_ORIGIN: "https://app.exemplo.com",
   PORTAL_SESSION_SECRET: "a-real-production-portal-session-secret",

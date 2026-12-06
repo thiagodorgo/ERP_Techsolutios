@@ -2,10 +2,13 @@ import { isMockMode } from "../../config/env";
 import { mockSession, mockSessionForEmail } from "../../mocks/auth/context";
 import {
   changePasswordWithJwt,
+  confirmForcedEnrollment,
   loginWithJwt,
   logoutWithJwt,
   PasswordChangeError,
   refreshWithJwt,
+  startForcedEnrollment,
+  verifySecondFactorWithJwt,
   type PasswordChangeInput,
 } from "./auth.adapter";
 import {
@@ -19,6 +22,7 @@ import {
 import type { AuthSession, LoginCredentials } from "./types";
 
 let refreshPromise: Promise<AuthSession> | undefined;
+let pendingSecondFactorChallenge: import("./types").SecondFactorChallenge | null = null;
 
 export async function login(credentials: LoginCredentials): Promise<AuthSession> {
   if (isMockMode()) {
@@ -38,6 +42,28 @@ export async function login(credentials: LoginCredentials): Promise<AuthSession>
   setStoredAuthSession(session);
 
   return session;
+}
+
+export async function verifySecondFactor(challengeToken: string, code: string): Promise<AuthSession> {
+  const session = await verifySecondFactorWithJwt(challengeToken, code);
+  setStoredAuthSession(session);
+  return session;
+}
+
+export { confirmForcedEnrollment, startForcedEnrollment };
+
+export function storeCompletedSecondFactorSession(session: AuthSession): void {
+  setStoredAuthSession(session);
+}
+
+export function holdSecondFactorChallenge(challenge: import("./types").SecondFactorChallenge): void {
+  pendingSecondFactorChallenge = challenge;
+}
+
+export function takeSecondFactorChallenge(): import("./types").SecondFactorChallenge | null {
+  const challenge = pendingSecondFactorChallenge;
+  pendingSecondFactorChallenge = null;
+  return challenge;
 }
 
 export async function refreshSession(): Promise<AuthSession> {

@@ -5,8 +5,9 @@ import { computeEventHash, genesisHash } from "../impound/impound.hashchain.js";
 import type { CanonicalValue, CustodyEventType } from "../impound/impound.types.js";
 import type { DailyCap, DailyModel, ProfileScope } from "../jurisdiction/jurisdiction.types.js";
 import { assertSettlementBeforeAuctionList } from "./charge.settlement-cutoff.js";
-import { computeDuePeriods, summarizeAccrual, type AccrualSuspension } from "./charge.accrual.js";
+import { buildAccrualParams, computeDuePeriods, summarizeAccrual, type AccrualSuspension } from "./charge.accrual.js";
 import { centsToMoney, moneyToCents, toMoneyString } from "./charge.validators.js";
+import { applyItemTerms, capBaseFor } from "./charge.item-terms.js";
 import {
   buildChargeEventPayload,
   buildSettlementEventPayload,
@@ -21,6 +22,7 @@ import {
   type AccrualContext,
   type AccrueDailyChargeInput,
   type AccrueDailyChargeResult,
+  type CreateChargeWithItemInput,
   type CreateManualChargeInput,
   type DailyAccrualRun,
   type ListChargesInput,
@@ -40,6 +42,14 @@ type LockedProcessRow = {
 
 function toAccrualSuspension(row: { started_at: Date; ended_at: Date | null }): AccrualSuspension {
   return { from: row.started_at, to: row.ended_at ?? undefined };
+}
+
+// B-LEG-M03-03a (R-6) — termos congelados do retrato: DECIMAL(20,6) pode chegar como Prisma.Decimal, string
+// ou number conforme o driver; a parte inteira é aplicada pelo motor (integerTerm). NULL ⇒ sem termo.
+function toTermNumber(value: unknown): number | null {
+  if (value === null || value === undefined) return null;
+  const asNumber = Number(String(value));
+  return Number.isFinite(asNumber) ? asNumber : null;
 }
 
 // Repositório de baixo nível sobre um executor de tx. As acumulações/lançamentos rodam FOR UPDATE do processo +
@@ -104,6 +114,59 @@ export class PrismaChargeRepository implements ChargeRepository {
       actorId: input.actorId,
     });
     return charge;
+  }
+
+
+  // B-LEG-M03-03b — createChargeWithItem: lançamento COM item do catálogo. A ORDEM é a prova de R-2 sob corrida:
+  // (1) trava o processo (FOR UPDATE); (2) SÓ ENTÃO lê o ledger do processo e calcula a base do teto (capBaseFor);
+  // (3) aplica R-1 a R-3 (applyItemTerms) e grava a linha + o CustodyEvent — tudo na MESMA transação (withTenantRls).
+  // Dois lançamentos simultâneos do mesmo item serializam na trava: o segundo lê a base JÁ com a linha do primeiro.
+  async createChargeWithItem(input: CreateChargeWithItemInput): Promise<ProcessCharge> {
+    const locked = await this.lockProcess(input.tenantId, input.processId);
+    if (!locked) {
+      throw new ChargeError(404, "CHARGE_PROCESS_NOT_FOUND", "process_not_found", "Custody process was not found.");
+    }
+    const processLines = await this.listCharges({ tenantId: input.tenantId, processId: input.processId });
+    if (input.kind === "REMOVAL" && processLines.some((line) => line.kind === "REMOVAL")) {
+      throw new ChargeError(409, "CHARGE_CONFLICT", "removal_already_charged", "A removal charge already exists for this process.");
+    }
+    const terms = applyItemTerms({
+      billingMode: input.billingMode,
+      informedQuantity: input.informedQuantity,
+      franchise: input.franchise,
+      itemCap: input.itemCap,
+      unitAmount: input.unitAmount,
+      capBase: capBaseFor(processLines, input.serviceCatalogId),
+    });
+    const chargeRow = await this.client.processCharge.create({
+      data: {
+        tenant_id: input.tenantId,
+        process_id: input.processId,
+        kind: input.kind,
+        ref_date: refDateToDb(input.refDate),
+        description: input.description ?? null,
+        quantity: terms.chargedQuantity,
+        unit_amount: input.unitAmount,
+        total_amount: terms.totalAmount,
+        currency: input.currency,
+        tariff_id: input.tariffId ?? null,
+        service_catalog_id: input.serviceCatalogId,
+        billing_mode: input.billingMode,
+        informed_quantity: input.informedQuantity,
+        franchise_applied: terms.franchiseApplied,
+        cap_applied: terms.capApplied,
+        created_by: input.actorId ?? null,
+        updated_by: input.actorId ?? null,
+      },
+    });
+    const charge = mapCharge(chargeRow);
+    await this.appendChargeEventTx(input.tenantId, input.processId, locked, {
+      type: chargeEventType(charge.kind),
+      payload: buildChargeEventPayload(charge),
+      occurredAt: input.occurredAt,
+      actorId: input.actorId,
+    });
+    return { ...charge, capReached: terms.capReached };
   }
 
   // Ω5P PR-10a (charging:settle) — QUITAÇÃO + reconciliação ATÔMICA sob FOR UPDATE (fecha TOCTOU do invariante
@@ -246,6 +309,8 @@ export class PrismaChargeRepository implements ChargeRepository {
         total_amount: input.unitAmount, // quantity=1 ⇒ total = unit
         currency: input.currency,
         tariff_id: input.tariffId ?? null,
+        service_catalog_id: input.serviceCatalogId ?? null,
+        billing_mode: "DAILY",
         created_by: input.actorId ?? null,
         updated_by: input.actorId ?? null,
       },
@@ -273,14 +338,7 @@ export class PrismaChargeRepository implements ChargeRepository {
     const lockedCtx = await this.loadAccrualContext(tenantId, processId);
     if (lockedCtx?.enteredAt) {
       const lockedAsOf = lockedCtx.frozenAt ? new Date(Math.min(occurredAt.getTime(), lockedCtx.frozenAt.getTime())) : occurredAt;
-      const lockedDueCount = summarizeAccrual({
-        t0: lockedCtx.enteredAt,
-        asOf: lockedAsOf,
-        timezone: lockedCtx.timezone,
-        model: lockedCtx.model,
-        cap: lockedCtx.cap,
-        suspensions: lockedCtx.suspensions,
-      }).nAccrue;
+      const lockedDueCount = summarizeAccrual(buildAccrualParams(lockedCtx, lockedAsOf)).nAccrue;
       if (periodSeq > lockedDueCount) {
         throw new ChargeError(409, "CHARGE_CONFLICT", "daily_not_due_under_lock", "The daily charge is not due under the process lock (auction period open).");
       }
@@ -303,14 +361,7 @@ export class PrismaChargeRepository implements ChargeRepository {
       throw new ChargeError(409, "CHARGE_CONFLICT", "daily_not_due_under_lock", "The daily charge is not due under the process lock (auction period open).");
     }
     const lockedAsOf = lockedCtx.frozenAt ? new Date(Math.min(occurredAt.getTime(), lockedCtx.frozenAt.getTime())) : occurredAt;
-    const periods = computeDuePeriods({
-      t0: lockedCtx.enteredAt,
-      asOf: lockedAsOf,
-      timezone: lockedCtx.timezone,
-      model: lockedCtx.model,
-      cap: lockedCtx.cap,
-      suspensions: lockedCtx.suspensions,
-    });
+    const periods = computeDuePeriods(buildAccrualParams(lockedCtx, lockedAsOf));
     const due = periods[duePeriodSeq - 1];
     const occurrenceUnderLock = periods.slice(0, duePeriodSeq).filter((period) => period.refDate === refDate).length;
     if (!due || due.refDate !== refDate || occurrenceUnderLock !== refDateOccurrence) {
@@ -333,12 +384,18 @@ export class PrismaChargeRepository implements ChargeRepository {
         daily_service_catalog_id: string | null;
         branch_id: string | null;
         vehicle_category: string | null;
+        regime_daily_date_midnight_rule: boolean;
+        regime_daily_date_overnight_rule: boolean;
+        regime_daily_free_allowance: unknown;
+        regime_daily_quantity_cap: unknown;
       }>
     >`
       SELECT ip.entered_at, ip.frozen_at, COALESCE(y.timezone, 'America/Sao_Paulo') AS timezone,
              ip.regime_scope AS scope, ip.regime_daily_model AS daily_model, ip.regime_daily_cap AS daily_cap,
              COALESCE(ip.regime_daily_service_catalog_id, jp.daily_service_catalog_id) AS daily_service_catalog_id,
-             y.branch_id, ip.vehicle_category
+             y.branch_id, ip.vehicle_category,
+             ip.regime_daily_date_midnight_rule, ip.regime_daily_date_overnight_rule,
+             ip.regime_daily_free_allowance, ip.regime_daily_quantity_cap
       FROM impound_processes ip
       JOIN jurisdiction_profiles jp ON jp.tenant_id = ip.tenant_id AND jp.id = ip.profile_id
       LEFT JOIN yards y ON y.tenant_id = ip.tenant_id AND y.id = ip.yard_id
@@ -362,6 +419,10 @@ export class PrismaChargeRepository implements ChargeRepository {
       model: row.daily_model as DailyModel,
       cap: row.daily_cap as DailyCap,
       dailyServiceCatalogId: row.daily_service_catalog_id ?? undefined,
+      dailyDateMidnightRule: row.regime_daily_date_midnight_rule === true,
+      dailyDateOvernightRule: row.regime_daily_date_overnight_rule === true,
+      dailyFreeAllowance: toTermNumber(row.regime_daily_free_allowance),
+      dailyItemCap: toTermNumber(row.regime_daily_quantity_cap),
       branchId: row.branch_id ?? undefined,
       vehicleCategory: row.vehicle_category ?? undefined,
       suspensions: suspensionRows.map(toAccrualSuspension),
@@ -478,6 +539,10 @@ export class RlsPrismaChargeRepository implements ChargeRepository {
     return withTenantRls(this.prismaClient, input.tenantId, (tx) => new PrismaChargeRepository(tx).createManualCharge(input));
   }
 
+  createChargeWithItem(input: CreateChargeWithItemInput): Promise<ProcessCharge> {
+    return withTenantRls(this.prismaClient, input.tenantId, (tx) => new PrismaChargeRepository(tx).createChargeWithItem(input));
+  }
+
   settleProcess(input: SettleProcessInput): Promise<SettleResult> {
     return withTenantRls(this.prismaClient, input.tenantId, (tx) => new PrismaChargeRepository(tx).settleProcess(input));
   }
@@ -526,6 +591,11 @@ type ChargeRecord = {
   readonly total_amount: Prisma.Decimal;
   readonly currency: string;
   readonly tariff_id: string | null;
+  readonly service_catalog_id: string | null;
+  readonly billing_mode: string | null;
+  readonly informed_quantity: Prisma.Decimal | null;
+  readonly franchise_applied: Prisma.Decimal | null;
+  readonly cap_applied: Prisma.Decimal | null;
   readonly adjustment_of_charge_id: string | null;
   readonly settled_at: Date | null;
   readonly settlement_note: string | null;
@@ -549,6 +619,11 @@ function mapCharge(record: ChargeRecord): ProcessCharge {
     totalAmount: toMoneyString(Number(record.total_amount)),
     currency: record.currency,
     tariffId: record.tariff_id ?? undefined,
+    serviceCatalogId: record.service_catalog_id ?? undefined,
+    billingMode: record.billing_mode ?? undefined,
+    informedQuantity: record.informed_quantity !== null ? toMoneyString(Number(record.informed_quantity)) : undefined,
+    franchiseApplied: record.franchise_applied !== null ? toMoneyString(Number(record.franchise_applied)) : undefined,
+    capApplied: record.cap_applied !== null ? toMoneyString(Number(record.cap_applied)) : undefined,
     adjustmentOfChargeId: record.adjustment_of_charge_id ?? undefined,
     settledAt: record.settled_at ?? undefined,
     settlementNote: record.settlement_note ?? undefined,

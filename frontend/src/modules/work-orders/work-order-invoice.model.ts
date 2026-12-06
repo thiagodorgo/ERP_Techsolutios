@@ -142,6 +142,7 @@ export const INVOICE_REASONS_OUT_OF_SCOPE: Readonly<Record<string, string>> = Ob
   "400 invalid_amount": "Valor de título à mão menor ou igual a zero; no faturamento a soma zero vira 422 nothing_to_invoice antes (service.ts:436,454).",
   "400 invalid_boolean": "Filtro da lista de títulos.",
   "400 invalid_direction": "Direção do título à mão ou do filtro; o faturamento fixa a receber.",
+  "403 direction_forbidden": "Direção do título (a pagar × a receber) conferida nas rotas de título feito à mão (financial-title.access.ts:75); o faturamento de OS não alcança.",
   "400 invalid_issue_date": "Data de emissão do título à mão; o faturamento usa a hora do servidor.",
   "400 invalid_limit": "Paginação da lista de títulos.",
   "400 invalid_offset": "Paginação da lista de títulos.",
@@ -167,6 +168,10 @@ export const INVOICE_REASONS_OUT_OF_SCOPE: Readonly<Record<string, string>> = Ob
   "422 title_cancelled": "Baixa ou edição de título cancelado.",
   "422 title_has_payments": "Apagar ou cancelar título com pagamento.",
   "422 title_has_pending_cheque": "Mexer em título com cheque pendente vinculado.",
+  "409 client_action_conflict": "Mesmo id de ação com pedido diferente no lançamento de título à mão (simples com o id ou em parcelas); o faturamento não usa lançamento nem esse id.",
+  "400 client_action_id_required": "Id de ação exigido no lançamento de título à mão (simples com o id ou em parcelas); o faturamento não usa lançamento.",
+  "400 invalid_origin_category_reference": "Origem inexistente, inativa ou de outro tipo na criação ou edição de título à mão; o faturamento grava o título sem origem.",
+  "400 invalid_document_type_reference": "Forma de pagamento prevista inexistente ou inativa na criação ou edição de título à mão; o faturamento grava o título sem forma prevista.",
   // --- a casa: o gate e o RBAC antes do router, e o tratador genérico de erro
   "403 legacy_headers_disabled": "Cabeçalhos legados de contexto; a web só os manda no modo demonstração (client.ts buildAuthHeaders).",
   "403 platform_actor_on_tenant_route": "Ator de plataforma numa rota de organização; quem fatura é usuário da organização.",

@@ -31,6 +31,15 @@ abstract class AuthRepository {
     String? tenantId,
   });
 
+  Future<AuthSession> verifySecondFactor({
+    required String challengeToken,
+    required String code,
+  }) {
+    throw const ApiIntegrationUnavailableError(
+      'A confirmação do segundo fator exige conexão com o servidor.',
+    );
+  }
+
   /// B-APP-SESSAO-RENOVA (D1): pede ao servidor a sessão renovada e a
   /// DEVOLVE, sem gravar nada. Só o notifier grava, dentro da trava
   /// ([commitRefreshed]). A recusa do servidor (400, 401, 403) e a falta de
@@ -214,6 +223,22 @@ PasswordChangeError mapPasswordChangeError(DioException e) {
   return PasswordChangeError(failure);
 }
 
+base class SecondFactorRequiredError extends ApiUnauthorizedError {
+  const SecondFactorRequiredError(this.challenge)
+    : super('Confirme o segundo fator para continuar.');
+
+  final SecondFactorChallenge challenge;
+}
+
+final class SecondFactorEnrollmentRequiredError
+    extends SecondFactorRequiredError {
+  const SecondFactorEnrollmentRequiredError(super.challenge);
+
+  @override
+  String get safeMessage =>
+      'Sua conta exige o segundo fator. Faça o cadastro pelo portal web e entre de novo aqui.';
+}
+
 // ── Local / dev implementation ────────────────────────────────────────────────
 
 class LocalDevAuthRepository implements AuthRepository {
@@ -244,6 +269,16 @@ class LocalDevAuthRepository implements AuthRepository {
     _current = session;
     await _storage.saveSession(session);
     return session;
+  }
+
+  @override
+  Future<AuthSession> verifySecondFactor({
+    required String challengeToken,
+    required String code,
+  }) async {
+    throw const ApiIntegrationUnavailableError(
+      'A confirmação do segundo fator exige conexão com o servidor.',
+    );
   }
 
   @override
@@ -413,6 +448,28 @@ ApiError mapLoginError(DioException e) {
   final error = data is Map ? data['error'] : null;
   final errorCode = error is Map ? error['code'] : null;
 
+  if (status == 401 &&
+      (errorCode == 'MFA_REQUIRED' || errorCode == 'MFA_ENROLLMENT_REQUIRED')) {
+    final token = error is Map ? error['challenge_token'] : null;
+    final expires = error is Map ? error['challenge_expires_in'] : null;
+    if (token is! String || token.isEmpty || expires is! num) {
+      return const ApiServerError(
+        statusCode: 503,
+        safeMessage: 'Não foi possível confirmar agora. Tente de novo.',
+      );
+    }
+    final challenge = SecondFactorChallenge(
+      token: token,
+      purpose: errorCode == 'MFA_REQUIRED'
+          ? SecondFactorPurpose.verify
+          : SecondFactorPurpose.enroll,
+      expiresIn: Duration(seconds: expires.toInt()),
+    );
+    return errorCode == 'MFA_REQUIRED'
+        ? SecondFactorRequiredError(challenge)
+        : SecondFactorEnrollmentRequiredError(challenge);
+  }
+
   if (status == 409 && errorCode == 'TENANT_SELECTION_REQUIRED') {
     final tenants = _tenantChoicesFrom(error);
     // dart format off
@@ -566,6 +623,50 @@ class DioAuthRepository implements AuthRepository {
       return session;
     } on DioException catch (e) {
       throw mapLoginError(e);
+    }
+  }
+
+  @override
+  Future<AuthSession> verifySecondFactor({
+    required String challengeToken,
+    required String code,
+  }) async {
+    try {
+      final response = await _client.post(
+        '/api/v1/auth/mfa/verify',
+        data: {'challengeToken': challengeToken, 'code': code},
+      );
+      final parsed = _sessionFromJson(response.data as Map<String, dynamic>);
+      final session = AuthSession(
+        tokens: parsed.tokens,
+        user: parsed.user,
+        sessionNonce: const Uuid().v4(),
+      );
+      _current = session;
+      await _storage.saveSession(session);
+      return session;
+    } on DioException catch (error) {
+      final status = error.response?.statusCode;
+      final data = error.response?.data;
+      final envelope = data is Map ? data['error'] : null;
+      final code = envelope is Map ? envelope['code'] : null;
+      final reason = envelope is Map ? envelope['reason'] : null;
+      if (status == 423) {
+        throw const ApiServerError(
+          statusCode: 423,
+          safeMessage: 'Muitas tentativas. Tente de novo em 15 minutos.',
+        );
+      }
+      if (status == 401 && code == 'invalid_or_expired_challenge') {
+        throw const ApiUnauthorizedError(
+          'O tempo para confirmar acabou. Entre de novo.',
+        );
+      }
+      if (status == 401 &&
+          (code == 'invalid_mfa_code' || reason == 'invalid_mfa_code')) {
+        throw const ApiUnauthorizedError('O código informado não confere.');
+      }
+      throw mapDioError(error);
     }
   }
 

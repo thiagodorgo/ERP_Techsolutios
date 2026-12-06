@@ -47,6 +47,13 @@ export interface FinancialTitleRepository {
   // (`status IN ('paid','partially_paid') AND paid_amount - X >= 0`). undefined = título não
   // restaurável (deletado/estado legado) — o chamador aborta a unidade inteira (fail-closed).
   restorePaymentGuarded(input: GuardedTitlePaymentInput): Promise<FinancialTitle | undefined>;
+  // B-LEG-M04-02b (§3.4/§3.5/E1-3) — os títulos de um lançamento (INCLUSIVE os excluídos logicamente,
+  // em ordem de parcela; sustenta o replay), o título MAIS ANTIGO com a chave legada client_action_id
+  // (janela E1-3: criados antes do merge) e o maior `document` PURAMENTE NUMÉRICO (^[0-9]{1,9}$) entre
+  // os títulos não excluídos da organização e da direção (next-document; sem nenhum -> undefined).
+  listByLaunch(tenantId: string, launchId: string): Promise<FinancialTitle[]>;
+  findFirstByClientActionId(tenantId: string, clientActionId: string): Promise<FinancialTitle | undefined>;
+  findMaxNumericDocument(tenantId: string, direction: string): Promise<string | undefined>;
   reset?(): void;
 }
 
@@ -198,6 +205,28 @@ export function sourceAlreadyLaunchedError(): FinancialTitleError {
   );
 }
 
+// B-LEG-M04-02b (§3.4/§3.6) — referência de ORIGEM inválida: categoria inexistente, não visível à
+// organização, inativa ou de kind diferente de ORIGEM. Rede da FK simples + validação do serviço.
+export function invalidOriginCategoryReferenceError(): FinancialTitleError {
+  return new FinancialTitleError(
+    400,
+    "FINANCIAL_TITLE_INVALID",
+    "invalid_origin_category_reference",
+    "The referenced origin category does not exist, is not visible to this organization, is inactive, or is not an origin category.",
+  );
+}
+
+// B-LEG-M04-02b (§3.6) — referência de FORMA DE PAGAMENTO prevista inválida: DocumentType inexistente
+// na organização ou inativo. Rede da FK composta (tenant_id, document_type_id) + validação do serviço.
+export function invalidDocumentTypeReferenceError(): FinancialTitleError {
+  return new FinancialTitleError(
+    400,
+    "FINANCIAL_TITLE_INVALID",
+    "invalid_document_type_reference",
+    "The referenced document type does not exist for this organization or is inactive.",
+  );
+}
+
 export class InMemoryFinancialTitleRepository implements FinancialTitleRepository {
   private readonly titles = new Map<string, FinancialTitle>();
 
@@ -274,6 +303,41 @@ export class InMemoryFinancialTitleRepository implements FinancialTitleRepositor
     );
   }
 
+  // B-LEG-M04-02b — títulos do lançamento em ordem de parcela (inclui excluídos: o replay mostra
+  // active=false). Desempate por id, como o sorted() da casa.
+  async listByLaunch(tenantId: string, launchId: string): Promise<FinancialTitle[]> {
+    return [...this.titles.values()]
+      .filter((title) => title.tenantId === tenantId && title.launchId === launchId)
+      .sort((left, right) => (left.installmentNumber ?? 0) - (right.installmentNumber ?? 0) || (left.id < right.id ? -1 : left.id > right.id ? 1 : 0));
+  }
+
+  // E1-3 — janela da chave legada: o título MAIS ANTIGO com a mesma client_action_id na organização
+  // (criado antes do merge; N-1 podia ter duplicado — devolve o primeiro, determinístico).
+  async findFirstByClientActionId(tenantId: string, clientActionId: string): Promise<FinancialTitle | undefined> {
+    return [...this.titles.values()]
+      .filter((title) => title.tenantId === tenantId && title.clientActionId === clientActionId)
+      .sort((left, right) => left.createdAt.getTime() - right.createdAt.getTime() || (left.id < right.id ? -1 : left.id > right.id ? 1 : 0))[0];
+  }
+
+  // §3.4 — next-document: o maior document PURAMENTE NUMÉRICO entre os títulos não excluídos da
+  // organização e da direção (espelho do WHERE regex do Prisma).
+  async findMaxNumericDocument(tenantId: string, direction: string): Promise<string | undefined> {
+    const numericPattern = /^[0-9]{1,9}$/;
+    let max: bigint | undefined;
+    let maxDocument: string | undefined;
+    for (const title of this.titles.values()) {
+      if (title.tenantId !== tenantId || title.direction !== direction || title.deletedAt != null) continue;
+      const document = title.document;
+      if (document === undefined || !numericPattern.test(document)) continue;
+      const value = BigInt(document);
+      if (max === undefined || value > max) {
+        max = value;
+        maxDocument = document;
+      }
+    }
+    return maxDocument;
+  }
+
   // Ω4-6 — leitura ESTREITA por competência (títulos ATIVOS do tenant nessa competência) que alimenta o
   // snapshot de fechamento. tenant_id filtrado EXPLICITAMENTE (g/ataque), não só por confiança em camada acima.
   async findByCompetencia(tenantId: string, competencia: string): Promise<FinancialTitle[]> {
@@ -288,11 +352,16 @@ export class InMemoryFinancialTitleRepository implements FinancialTitleRepositor
       .filter((title) => title.tenantId === input.tenantId)
       .filter((title) => (input.includeDeleted ? true : title.deletedAt == null))
       .filter((title) => input.direction === undefined || title.direction === input.direction)
+      .filter((title) => input.directions === undefined || input.directions.includes(title.direction))
       .filter((title) => input.status === undefined || title.status === input.status)
       .filter((title) => input.partyType === undefined || title.partyType === input.partyType)
       .filter((title) => input.costCenterId === undefined || title.costCenterId === input.costCenterId)
       .filter((title) => input.financialCategoryId === undefined || title.financialCategoryId === input.financialCategoryId)
       .filter((title) => input.accountId === undefined || title.accountId === input.accountId)
+      // B-LEG-M04-02b (§3.6) — filtros novos da lista.
+      .filter((title) => input.launchId === undefined || title.launchId === input.launchId)
+      .filter((title) => input.originCategoryId === undefined || title.originCategoryId === input.originCategoryId)
+      .filter((title) => input.documentTypeId === undefined || title.documentTypeId === input.documentTypeId)
       .filter((title) => input.overdue === undefined || isTitleOverdue(title.status, title.dueDate, now) === input.overdue)
       .filter((title) => input.dueFrom === undefined || title.dueDate.getTime() >= input.dueFrom.getTime())
       .filter((title) => input.dueTo === undefined || title.dueDate.getTime() <= input.dueTo.getTime());
@@ -331,6 +400,9 @@ export class InMemoryFinancialTitleRepository implements FinancialTitleRepositor
         amount: input.amount,
         dueDate: input.dueDate,
         accountId: input.accountId,
+        // B-LEG-M04-02b (§3.6) — origem e forma editáveis (ausente = não muda).
+        originCategoryId: input.originCategoryId,
+        documentTypeId: input.documentTypeId,
         updatedBy: input.updatedBy,
       }),
       ...(input.amount !== undefined && current.paidAmount > 0

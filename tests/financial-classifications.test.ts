@@ -125,7 +125,7 @@ test("categoria GLOBAL é visível (get) para qualquer tenant e não editável p
 // ---------- integração com FinancialTitle (lista fechada + inativação com referência) ----------
 
 function titleActor(tenantId: string): FinancialTitleActorContext {
-  return { tenantId, userId: randomUUID(), roles: ["finance"], permissions: ["financial_titles:create"] };
+  return { tenantId, userId: randomUUID(), roles: ["finance"], permissions: ["financial_titles:create", "financial_titles:read"] };
 }
 
 function receivable(overrides: Record<string, unknown> = {}): Record<string, unknown> {

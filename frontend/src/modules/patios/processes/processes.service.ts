@@ -1,12 +1,15 @@
 import { isMockMode } from "../../../config/env";
 import { ApiError, apiBlobRequest, apiFormDataRequest, apiRequest } from "../../../services/api/client";
 import {
+  adaptBranchOptionsResponse,
   adaptChecklistRunsResponse,
   adaptCustodyHistoryResponse,
+  adaptEntryChargePreviewResponse,
   adaptEventsResponse,
   adaptInspectionResponse,
   adaptInspectionPhotoHistoryResponse,
   adaptInspectionPhotoResponse,
+  adaptProcessCreateResponse,
   adaptProcessDetailResponse,
   adaptProcessesResponse,
   adaptRepairPresentationPage,
@@ -16,11 +19,15 @@ import type {
   ChecklistRunSummaryItem,
   CustodyEventItem,
   CustodyHistoryItem,
+  EntryChargePreview,
+  EntryChargePreviewParams,
   InspectionView,
   InspectionPhotoHistoryItem,
   InspectionPhotoItem,
   InspectionPhotoStage,
+  ProcessBranchOptions,
   ProcessCreatePayload,
+  ProcessCreateResult,
   ProcessDetail,
   ProcessUpdatePayload,
   ProcessesApiContext,
@@ -89,9 +96,31 @@ export async function getProcess(context: ProcessesApiContext, processId: string
   return adaptProcessDetailResponse(response);
 }
 
-export async function createProcess(context: ProcessesApiContext, payload: ProcessCreatePayload): Promise<ProcessDetail | null> {
-  const response = await apiRequest<unknown>("/impound-processes", { ...context, method: "POST", body: toCreateBody(payload) });
-  return adaptProcessDetailResponse(response);
+// B-LEG-M12-12b — a criação devolve o processo e os avisos da entrada (ex.: sem tarifa vigente).
+export async function createProcess(context: ProcessesApiContext, payload: ProcessCreatePayload): Promise<ProcessCreateResult> {
+  const response = await apiRequest<unknown>("/impound-processes", { ...context, method: "POST", body: buildProcessCreateBody(payload) });
+  return adaptProcessCreateResponse(response);
+}
+
+// B-LEG-M12-12C — prévia dos itens de cobrança da entrada (o servidor resolve a tarifa; a tela só mostra e devolve o
+// que mostrou). Mock → sem itens e sem diária (D-007: nada de valor inventado). Erro sobe para a tela decidir o estado.
+export async function listEntryChargePreview(context: ProcessesApiContext, params: EntryChargePreviewParams): Promise<EntryChargePreview> {
+  if (isMockMode()) return { currency: "BRL", items: [], daily: null, warnings: [] };
+  const query = new URLSearchParams({ profile_id: params.profileId, yard_id: params.yardId });
+  if (params.branchId) query.set("branch_id", params.branchId);
+  if (params.vehicleTypeId) query.set("vehicle_type_id", params.vehicleTypeId);
+  if (params.enteredAt) query.set("entered_at", params.enteredAt);
+  const response = await apiRequest<unknown>(`/impound-processes/entry-charge-preview?${query.toString()}`, context);
+  return adaptEntryChargePreviewResponse(response);
+}
+
+// B-LEG-M12-12b — setores e UOPs do recorte do usuário (modal de entrada e filtro da lista). Com pátio, vêm também
+// as UOPs dele. Mock → listas vazias (D-007); erro sobe para a tela decidir o estado.
+export async function listProcessBranchOptions(context: ProcessesApiContext, yardId?: string): Promise<ProcessBranchOptions> {
+  if (isMockMode()) return { sectors: [], uops: [], defaultBranchId: null, defaultUopId: null };
+  const query = yardId ? `?${new URLSearchParams({ yard_id: yardId }).toString()}` : "";
+  const response = await apiRequest<unknown>(`/impound-processes/branch-options${query}`, context);
+  return adaptBranchOptionsResponse(response);
 }
 
 export async function updateProcess(context: ProcessesApiContext, processId: string, patch: ProcessUpdatePayload): Promise<ProcessDetail | null> {
@@ -237,13 +266,30 @@ export async function moveSpot(context: ProcessesApiContext, processId: string, 
   return adaptProcessDetailResponse(response);
 }
 
-// Corpo em snake_case (contrato REST do backend — impound.service.ts create). Só campos preenchidos.
-function toCreateBody(payload: ProcessCreatePayload): Record<string, unknown> {
+// Corpo em snake_case (contrato REST do backend — impound.service.ts create). Só campos preenchidos. Exportada para o
+// teste de contrato da tela (B-LEG-M12-12b).
+export function buildProcessCreateBody(payload: ProcessCreatePayload): Record<string, unknown> {
   const body: Record<string, unknown> = {
     profile_id: payload.profileId,
     origin_authority: payload.originAuthority.trim(),
   };
   if (payload.yardId) body.yard_id = payload.yardId;
+  if (payload.branchId) body.branch_id = payload.branchId;
+  if (payload.uopId) body.uop_id = payload.uopId;
+  const removal = {
+    sealNumber: "seal_number",
+    engineNumber: "engine_number",
+    removalCalledTime: "removal_called_time",
+    removalArrivalTime: "removal_arrival_time",
+    removalOriginCity: "removal_origin_city",
+    removalDestinationCity: "removal_destination_city",
+  } as const;
+  for (const [key, alias] of Object.entries(removal) as Array<[keyof typeof removal, string]>) {
+    const value = payload[key]?.trim();
+    if (value) body[alias] = value;
+  }
+  const distance = payload.removalDistanceKm?.trim().replace(",", ".");
+  if (distance) body.removal_distance_km = distance;
   if (payload.vehicleUnidentified) {
     body.vehicle_unidentified = true;
     if (payload.unidentifiedReason?.trim()) body.unidentified_reason = payload.unidentifiedReason.trim();
@@ -272,6 +318,20 @@ function toCreateBody(payload: ProcessCreatePayload): Record<string, unknown> {
   if (payload.authorityCaseNumber?.trim()) body.authority_case_number = payload.authorityCaseNumber.trim();
   if (payload.incidentReportNumber?.trim()) body.incident_report_number = payload.incidentReportNumber.trim();
   if (payload.legalBasis?.trim()) body.legal_basis = payload.legalBasis.trim();
+  // B-LEG-M12-12C — data de entrada informada, motivo (outro dia) e os itens confirmados, com a tarifa e o valor da prévia.
+  if (payload.enteredAt?.trim()) body.entered_at = payload.enteredAt.trim();
+  if (payload.entryDateReason?.trim()) body.entry_date_reason = payload.entryDateReason.trim();
+  if (payload.chargeItems && payload.chargeItems.length > 0) {
+    body.charge_items = payload.chargeItems.map((item) => ({
+      source: item.source,
+      kind: item.kind,
+      tariff_id: item.tariffId,
+      service_catalog_id: item.serviceCatalogId,
+      quantity: item.quantity,
+      unit_amount: item.unitAmount,
+      currency: item.currency,
+    }));
+  }
   return body;
 }
 
@@ -305,6 +365,7 @@ export function buildQuery(params: Partial<ProcessesFilters>): string {
   if (params.status && params.status !== "all") query.set("status", params.status);
   if (params.queue && params.queue !== "all") query.set("queue", params.queue);
   if (params.yardId?.trim()) query.set("yard_id", params.yardId.trim());
+  if (params.branchId?.trim()) query.set("branch_id", params.branchId.trim());
   if (params.vehicleTypeId?.trim()) query.set("vehicle_type_id", params.vehicleTypeId.trim());
   if (params.financialInstitutionId?.trim()) query.set("financial_institution_id", params.financialInstitutionId.trim());
   if (params.financed !== undefined) query.set("financed", String(params.financed));

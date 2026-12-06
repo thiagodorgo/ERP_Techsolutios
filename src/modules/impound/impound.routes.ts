@@ -7,6 +7,7 @@ import { requirePermission } from "../core-saas/middleware/rbac.middleware.js";
 import { tenantContextMiddleware } from "../core-saas/middleware/tenant-context.middleware.js";
 import { handleAsyncRoute } from "../core-saas/routes/http.js";
 import { sendVerifiedFile } from "../evidence/serve-verified-file.js";
+import { CHARGING_PERMISSIONS } from "../charging/charge.routes.js";
 import { ImpoundController, type ImpoundServiceResolver } from "./impound.controller.js";
 import { createDefaultImpoundService } from "./impound.service.js";
 import { NotificationController, type NotificationServiceResolver } from "./impound.notifications.controller.js";
@@ -130,6 +131,25 @@ export function createImpoundRouter(
     requirePermission("release:process"),
     handleAsyncRoute(async (request, response) => {
       sendResult(response, await presentationController.void(request));
+    }),
+  );
+  // B-LEG-M12-12b — setores e UOPs do recorte, para o modal de entrada manual e o filtro da lista. Só id, nome
+  // e tipo, sob a mesma leitura dos processos (impound:read); antes de "/impound-processes/:processId".
+  router.get(
+    "/impound-processes/branch-options",
+    requirePermission(IMPOUND_PERMISSIONS.read),
+    handleAsyncRoute(async (request, response) => {
+      sendResult(response, await controller.listBranchOptions(request));
+    }),
+  );
+  // B-LEG-M12-12C — prévia dos itens de cobrança da entrada (leitura). Montada ANTES de
+  // "/impound-processes/:processId" (senão o parâmetro a captura); exige também charging:read.
+  router.get(
+    "/impound-processes/entry-charge-preview",
+    requirePermission(IMPOUND_PERMISSIONS.read),
+    requirePermission(CHARGING_PERMISSIONS.read),
+    handleAsyncRoute(async (request, response) => {
+      sendResult(response, await controller.previewEntryCharges(request));
     }),
   );
   router.post(

@@ -12,7 +12,9 @@ import {
   amountBelowPaidError,
   invalidAccountReferenceError,
   invalidCostCenterReferenceError,
+  invalidDocumentTypeReferenceError,
   invalidFinancialCategoryReferenceError,
+  invalidOriginCategoryReferenceError,
   invalidParentTitleReferenceError,
   overpaymentError,
   periodClosedError,
@@ -25,6 +27,23 @@ import {
   type FinancialTitleRepository,
 } from "./financial-title.repository.js";
 import { createDefaultChequePendingReader, type ChequePendingReader } from "./cheque-pending-reader.js";
+import {
+  buildInstallmentPreview,
+  buildLaunchFingerprint,
+  centavosToAmount,
+  installmentLabel,
+  parseAmountCentavos,
+  parseInstallmentsInput,
+  type InstallmentGrade,
+} from "./financial-title.installments.js";
+import {
+  InMemoryFinancialTitleLaunchRepository,
+  clientActionConflictError,
+  clientActionIdRequiredError,
+  type FinancialTitleLaunch,
+  type FinancialTitleLaunchRepository,
+} from "./financial-title-launch.repository.js";
+import { allowedTitleDirections, assertTitleDirection, directionForbiddenError } from "./financial-title.access.js";
 import {
   createDefaultPartyBridge,
   invalidPartyReferenceError,
@@ -42,6 +61,8 @@ import type {
   FinancialTitle,
   FinancialTitleActorContext,
   ListFinancialTitleInput,
+  QuickPartyPayload,
+  QuickPartyType,
   ListFinancialTitleResult,
   PartyBridgeResult,
 } from "./financial-title.types.js";
@@ -85,6 +106,21 @@ export type AccountResolver = (tenantId: string, accountId: string) => Promise<b
 export type FinancialClassificationResolver = {
   costCenter: (tenantId: string, costCenterId: string) => Promise<boolean>;
   financialCategory: (tenantId: string, financialCategoryId: string) => Promise<boolean>;
+  // B-LEG-M04-02b (§3.6) — origem da conta (categoria ATIVA, VISÍVEL e kind=ORIGEM) e forma de
+  // pagamento prevista (DocumentType ATIVO da organização). Opcionais: ausente = permissivo
+  // (mesmo idioma do default; a FK composta é o backstop de existência).
+  originCategory?: (tenantId: string, originCategoryId: string) => Promise<boolean>;
+  documentType?: (tenantId: string, documentTypeId: string) => Promise<boolean>;
+};
+
+// B-LEG-M04-02b (§3.4) — resultado do lançamento em parcelas: o ato de lançar (imutável), os títulos
+// em ordem de parcela e, no cadastro rápido, a pessoa criada/reusada. replayed=true → repetição da
+// mesma chave com o mesmo pedido (200; party não volta — o vínculo está no partyId de cada título).
+export type InstallmentLaunchResult = {
+  readonly launch: FinancialTitleLaunch;
+  readonly titles: readonly FinancialTitle[];
+  readonly party?: PartyBridgeResult;
+  readonly replayed: boolean;
 };
 
 export class FinancialTitleService {
@@ -98,18 +134,33 @@ export class FinancialTitleService {
     private readonly classificationResolver: FinancialClassificationResolver = permissiveClassificationResolver,
     // B-LEG-M04-01 — ponte determinística pessoa→título (vínculo party_id + cadastro rápido `party`).
     private readonly partyBridgeResolver: () => Promise<PartyBridge> = createDefaultPartyBridge,
+    // B-LEG-M04-02b (§3.4, passo 3) — repositório de lançamentos da LEITURA RÁPIDA da chave (fora da
+    // unidade; a reivindicação é sempre ctx.launches DENTRO dela).
+    private readonly resolveLaunchRepository: () => Promise<FinancialTitleLaunchRepository> = createDefaultFinancialTitleLaunchRepository,
   ) {}
 
   async list(actor: FinancialTitleActorContext, query: RawRecord): Promise<ListFinancialTitleResult> {
+    // B-LEG-M04-02a (§3.1) — o lado pedido e não permitido é 403; sem lado pedido, a lista vem só dos
+    // lados que o ator pode (itens E total). Quem tem a chave geral continua vendo os dois.
+    const directions = allowedTitleDirections(actor, "read");
+    const requestedDirection = parseFilterToken(query.direction);
+    if (requestedDirection !== undefined && !(directions as readonly string[]).includes(requestedDirection)) {
+      throw directionForbiddenError();
+    }
     const input: ListFinancialTitleInput = {
       tenantId: actor.tenantId,
       includeDeleted: readOptionalBoolean(query.include_deleted ?? query.includeDeleted, "includeDeleted") ?? false,
-      direction: parseFilterToken(query.direction),
+      direction: requestedDirection,
+      ...(directions.length < 2 ? { directions } : {}),
       status: parseFilterToken(query.status),
       partyType: parseFilterToken(query.party_type ?? query.partyType),
       costCenterId: parseFilterToken(query.cost_center_id ?? query.costCenterId),
       financialCategoryId: parseFilterToken(query.financial_category_id ?? query.financialCategoryId),
       accountId: parseFilterToken(query.account_id ?? query.accountId),
+      // B-LEG-M04-02b (§3.6) — filtros novos (lenientes, como os demais).
+      launchId: parseFilterToken(query.launch_id ?? query.launchId),
+      originCategoryId: parseFilterToken(query.origin_category_id ?? query.originCategoryId),
+      documentTypeId: parseFilterToken(query.document_type_id ?? query.documentTypeId),
       overdue: readOptionalBoolean(query.overdue, "overdue"),
       dueFrom: parseOptionalFilterDate(query.from ?? query.dueFrom),
       dueTo: parseOptionalFilterDate(query.to ?? query.dueTo),
@@ -120,23 +171,42 @@ export class FinancialTitleService {
   }
 
   async create(actor: FinancialTitleActorContext, body: RawRecord): Promise<FinancialTitle> {
-    // B-LEG-M04-01 — cadastro rápido de pessoa no ato (campo `party`): cria/reusa o cliente/fornecedor e
-    // vincula o título na mesma operação, devolvendo a entidade (createWithParty). Sem `party`, fluxo normal.
-    if (body.party !== undefined && body.party !== null) {
-      return (await this.createWithParty(actor, body)).title;
+    return (await this.createTitle(actor, body)).title;
+  }
+
+  // B-LEG-M04-02b (§3.5) — entrada ÚNICA do POST /financial-titles. SEM client_action_id o comportamento
+  // é o de hoje (título nasce sem lançamento e sem parcela; cadastro rápido `party` incluído). COM a
+  // chave, o lançamento simples deixa de duplicar (N-1): o título nasce ligado a um lançamento 1/1 e a
+  // repetição do MESMO pedido devolve o MESMO título (replayed=true → 200); pedido diferente → 409.
+  async createTitle(
+    actor: FinancialTitleActorContext,
+    body: RawRecord,
+  ): Promise<{ title: FinancialTitle; party?: PartyBridgeResult; replayed: boolean }> {
+    const clientActionId = parseOptionalClientActionId(body.client_action_id ?? body.clientActionId);
+    if (clientActionId === undefined) {
+      // B-LEG-M04-01 — cadastro rápido de pessoa no ato (campo `party`). Sem `party`, fluxo normal.
+      if (body.party !== undefined && body.party !== null) {
+        const { title, party } = await this.createWithParty(actor, body);
+        return { title, party, replayed: false };
+      }
+      // Tenant vem SEMPRE do ator autenticado; tenant_id no body é ignorado.
+      const input = await this.buildCreateInput(actor, body);
+      await this.assertPartyReference(actor, input);
+      return { title: await this.repository.create(input), replayed: false };
     }
-    // Tenant vem SEMPRE do ator autenticado; tenant_id no body é ignorado.
-    const input = await this.buildCreateInput(actor, body);
-    // B-LEG-M04-01 — VÍNCULO determinístico: party_id informado tem de existir no tenant como o party_type
-    // declarado (customer/supplier). party_type=other segue polimórfico (sem alvo cadastrado). A checagem
-    // roda DEPOIS do chokepoint de período (mesma precedência do fluxo original) e ANTES de gravar.
+    return this.createWithClientAction(actor, body, clientActionId);
+  }
+
+  // B-LEG-M04-01 — VÍNCULO determinístico: party_id informado tem de existir no tenant como o party_type
+  // declarado (customer/supplier). party_type=other segue polimórfico (sem alvo cadastrado). A checagem
+  // roda DEPOIS do chokepoint de período (mesma precedência do fluxo original) e ANTES de gravar.
+  private async assertPartyReference(actor: FinancialTitleActorContext, input: CreateFinancialTitleInput): Promise<void> {
     if (input.partyId !== undefined && (input.partyType === "customer" || input.partyType === "supplier")) {
       const bridge = await this.partyBridgeResolver();
       if (!(await bridge.exists(actor.tenantId, input.partyType, input.partyId))) {
         throw invalidPartyReferenceError();
       }
     }
-    return this.repository.create(input);
   }
 
   // B-LEG-M04-01 — cadastro rápido preserva o formulário em curso: o payload `party` cria (ou reusa por
@@ -187,7 +257,15 @@ export class FinancialTitleService {
     actor: FinancialTitleActorContext,
     body: RawRecord,
     overrides: { partyType?: string; partyName?: string } = {},
+    // B-LEG-M04-02b (§3.4/§3.5, R4) — o caminho COM CHAVE pula o chokepoint AQUI: a leitura rápida da
+    // chave (replay) não depende do mês estar aberto; a pré-checagem roda depois dela e a trava real é
+    // a shared DENTRO da unidade.
+    options: { skipPeriodChokepoint?: boolean } = {},
   ): Promise<CreateFinancialTitleInput> {
+    // B-LEG-M04-02a (§3.1) — a direção do corpo decide o lado exigido. Vale para o lançamento simples e
+    // para o cadastro rápido (`createWithParty`), ANTES de qualquer gravação ou cadastro de pessoa.
+    const direction = parseDirection(body.direction);
+    assertTitleDirection(actor, "create", direction);
     const issueDate = parseIssueDate(body.issue_date ?? body.issueDate);
     const competencia = deriveCompetencia(issueDate);
     const accountId = parseOptionalUuid(body.account_id ?? body.accountId, "accountId");
@@ -202,13 +280,26 @@ export class FinancialTitleService {
     if (financialCategoryId !== undefined && !(await this.classificationResolver.financialCategory(actor.tenantId, financialCategoryId))) {
       throw invalidFinancialCategoryReferenceError();
     }
+    // B-LEG-M04-02b (§3.6) — origem (categoria kind=ORIGEM ativa e visível) e forma prevista (DocumentType
+    // ativo da organização). financial_category_id NÃO muda de regra (histórico continua aceitando qualquer
+    // tipo; estreitar quebraria contrato em uso — M12-08/#707).
+    const originCategoryId = parseOptionalUuid(body.origin_category_id ?? body.originCategoryId, "originCategoryId");
+    if (originCategoryId !== undefined && !(await this.classificationResolver.originCategory?.(actor.tenantId, originCategoryId) ?? true)) {
+      throw invalidOriginCategoryReferenceError();
+    }
+    const documentTypeId = parseOptionalUuid(body.document_type_id ?? body.documentTypeId, "documentTypeId");
+    if (documentTypeId !== undefined && !(await this.classificationResolver.documentType?.(actor.tenantId, documentTypeId) ?? true)) {
+      throw invalidDocumentTypeReferenceError();
+    }
 
     // CHOKEPOINT — toda escrita atravessa ANTES de gravar (competência fechada → 422 period_closed).
-    await this.assertPeriodOpen(actor.tenantId, competencia);
+    if (!options.skipPeriodChokepoint) {
+      await this.assertPeriodOpen(actor.tenantId, competencia);
+    }
 
     return {
       tenantId: actor.tenantId,
-      direction: parseDirection(body.direction),
+      direction,
       partyType: overrides.partyType ?? parsePartyType(body.party_type ?? body.partyType),
       partyId: parseOptionalUuid(body.party_id ?? body.partyId, "partyId"),
       partyName: overrides.partyName ?? parsePartyName(body.party_name ?? body.partyName),
@@ -224,12 +315,247 @@ export class FinancialTitleService {
       status: parseInitialStatus(body.status),
       competencia,
       accountId,
+      originCategoryId,
+      documentTypeId,
       clientActionId: parseOptionalClientActionId(body.client_action_id ?? body.clientActionId),
       createdBy: actor.userId,
       updatedBy: actor.userId,
     };
   }
 
+  // ---------------------------------------------------------------------------------------------
+  // B-LEG-M04-02b (§3.4/§3.5) — LANÇAMENTO EM PARCELAS E CHAVE CONTRA DUPLICIDADE
+  //
+  // Ordem do plano (§3.4), a que a junta confere: (1) valida a entrada inteira e as referências SEM
+  // escrever; (2) regra de lado; (3) leitura RÁPIDA da chave FORA de transação (replay × 409 — a
+  // repetição não toma trava nem depende do mês estar aberto); (4) pré-checagem de período; (5)
+  // unidade de trabalho na ordem de travas período -> lançamento -> pessoa -> títulos. Qualquer
+  // falha em (5) desfaz TUDO (lançamento, pessoa nova e as N parcelas).
+  // ---------------------------------------------------------------------------------------------
+
+  /** `POST /financial-titles/installments` (§3.4) — N parcelas, UM lançamento, UMA chave. */
+  async createInstallments(actor: FinancialTitleActorContext, body: RawRecord): Promise<InstallmentLaunchResult> {
+    const clientActionId = parseOptionalClientActionId(body.client_action_id ?? body.clientActionId);
+    if (clientActionId === undefined) {
+      throw clientActionIdRequiredError();
+    }
+    const prepared = await this.prepareInstallmentLaunch(actor, body);
+
+    // (3) leitura rápida da chave, fora de transação.
+    const launchRepository = await this.resolveLaunchRepository();
+    const existing = await launchRepository.findByKey(actor.tenantId, actor.userId, clientActionId);
+    if (existing) {
+      return {
+        launch: existing,
+        titles: await replayLaunchTitles(this.repository, actor.tenantId, existing, prepared.requestFingerprint),
+        replayed: true,
+      };
+    }
+
+    // (4) pré-checagem de período (erro rápido; a trava REAL é a shared dentro da unidade).
+    await this.assertPeriodOpen(actor.tenantId, prepared.baseInput.competencia);
+
+    // (5) unidade de trabalho: período -> lançamento -> pessoa -> N títulos.
+    const uow = await this.resolveUow();
+    return uow.run(actor.tenantId, async (ctx): Promise<InstallmentLaunchResult> => {
+      await ctx.assertPeriodOpenShared(prepared.baseInput.competencia, periodClosedError);
+      const claimed = await ctx.launches.claim({
+        tenantId: actor.tenantId,
+        direction: prepared.baseInput.direction,
+        installmentsCount: prepared.grades.length,
+        totalAmount: centavosToAmount(prepared.totalCentavos),
+        currency: prepared.baseInput.currency,
+        clientActionId,
+        requestFingerprint: prepared.requestFingerprint,
+        createdBy: actor.userId,
+      });
+      if (!claimed) {
+        // Outra transação ganhou a chave: o INSERT ... ON CONFLICT DO NOTHING ESPEROU ela decidir.
+        // Relê o vencedor e classifica pela impressão digital (replay × 409). Nada mais é escrito.
+        const winner = await ctx.launches.findByKey(actor.tenantId, actor.userId, clientActionId);
+        if (!winner) throw clientActionConflictError();
+        return {
+          launch: winner,
+          titles: await replayLaunchTitles(ctx.titles, actor.tenantId, winner, prepared.requestFingerprint),
+          replayed: true,
+        };
+      }
+      const party = await this.resolveLaunchParty(ctx, actor, prepared);
+      const titles: FinancialTitle[] = [];
+      for (const grade of prepared.grades) {
+        // §3.4 (5d) — o MESMO document, pessoa, emissão, competência e situação inicial em todas as
+        // parcelas; só o valor, o vencimento e o número mudam. A chave mora no LANÇAMENTO: o
+        // client_action_id do título fica nulo.
+        titles.push(
+          await ctx.titles.create({
+            ...prepared.baseInput,
+            ...(party ? { partyId: party.id, partyName: party.name } : {}),
+            amount: centavosToAmount(grade.amountCentavos),
+            dueDate: grade.dueDate,
+            launchId: claimed.id,
+            installmentNumber: grade.number,
+            installmentTotal: prepared.grades.length,
+            clientActionId: undefined,
+          }),
+        );
+      }
+      return { launch: claimed, titles, ...(party ? { party } : {}), replayed: false };
+    });
+  }
+
+  /**
+   * `POST /financial-titles/installments/preview` (§3.4) — a ÚNICA fonte da grade para a tela (a tela
+   * não soma nem divide). Mesma entrada sem `client_action_id`, NÃO escreve nada e NÃO valida
+   * período; usa a MESMA função do §3.3 do lançamento.
+   */
+  async previewInstallments(actor: FinancialTitleActorContext, body: RawRecord) {
+    const prepared = await this.prepareInstallmentLaunch(actor, body);
+    return buildInstallmentPreview(prepared.totalCentavos, prepared.grades);
+  }
+
+  /**
+   * `GET /financial-titles/next-document?direction=receivable|payable` (§3.4) — sugestão: o maior
+   * `document` PURAMENTE NUMÉRICO (^[0-9]{1,9}$) entre os títulos NÃO EXCLUÍDOS da organização e da
+   * direção, mais 1; sem nenhum -> "1". É só sugestão: não reserva e não é único (como no velho).
+   */
+  async nextDocument(actor: FinancialTitleActorContext, query: RawRecord): Promise<{ suggestion: string }> {
+    const direction = parseDirection(query.direction);
+    assertTitleDirection(actor, "create", direction);
+    const max = await this.repository.findMaxNumericDocument(actor.tenantId, direction);
+    return { suggestion: max === undefined ? "1" : (BigInt(max) + 1n).toString() };
+  }
+
+  /**
+   * §3.5 — `POST /financial-titles` COM `client_action_id`: o título nasce dentro de um lançamento
+   * (`installments_count = 1`, parcela 1/1) e a repetição da mesma chave com o mesmo pedido devolve o
+   * título existente (200 replayed); pedido diferente -> 409. Vale para o caminho com `party`.
+   * SEM a chave, nada muda (o título nasce sem lançamento e sem parcela, como hoje).
+   */
+  private async createWithClientAction(
+    actor: FinancialTitleActorContext,
+    body: RawRecord,
+    clientActionId: string,
+  ): Promise<{ title: FinancialTitle; party?: PartyBridgeResult; replayed: boolean }> {
+    const quickParty = readQuickPartyRequest(actor, body);
+    const baseInput = await this.buildCreateInput(
+      actor,
+      body,
+      quickParty ? { partyType: quickParty.partyType, partyName: quickParty.payload.name } : {},
+      { skipPeriodChokepoint: true },
+    );
+    const totalCentavos = amountToCentavos(baseInput.amount);
+    const grades: InstallmentGrade[] = [
+      { number: 1, label: installmentLabel(1, 1), dueDate: baseInput.dueDate, amountCentavos: totalCentavos },
+    ];
+    const requestFingerprint = buildLaunchFingerprint(
+      buildNormalizedLaunchRequest(baseInput, body, grades, totalCentavos, quickParty?.payload),
+    );
+
+    // (3) leitura rápida da chave, fora de transação.
+    const launchRepository = await this.resolveLaunchRepository();
+    const existing = await launchRepository.findByKey(actor.tenantId, actor.userId, clientActionId);
+    if (existing) {
+      const [title] = await replayLaunchTitles(this.repository, actor.tenantId, existing, requestFingerprint);
+      if (title) return { title, replayed: true };
+    }
+    // E1-3 — janela da chave LEGADA: título criado ANTES do merge com a mesma chave na organização
+    // (a coluna client_action_id do título). Devolve o existente como replay; nenhum título novo.
+    const legacy = await this.repository.findFirstByClientActionId(actor.tenantId, clientActionId);
+    if (legacy) return { title: legacy, replayed: true };
+
+    // (4) pré-checagem de período (erro rápido).
+    await this.assertPeriodOpen(actor.tenantId, baseInput.competencia);
+
+    // (5) unidade de trabalho.
+    const uow = await this.resolveUow();
+    return uow.run(
+      actor.tenantId,
+      async (ctx): Promise<{ title: FinancialTitle; party?: PartyBridgeResult; replayed: boolean }> => {
+        await ctx.assertPeriodOpenShared(baseInput.competencia, periodClosedError);
+        const claimed = await ctx.launches.claim({
+          tenantId: actor.tenantId,
+          direction: baseInput.direction,
+          installmentsCount: 1,
+          totalAmount: baseInput.amount,
+          currency: baseInput.currency,
+          clientActionId,
+          requestFingerprint,
+          createdBy: actor.userId,
+        });
+        if (!claimed) {
+          const winner = await ctx.launches.findByKey(actor.tenantId, actor.userId, clientActionId);
+          if (!winner) throw clientActionConflictError();
+          const [replayed] = await replayLaunchTitles(ctx.titles, actor.tenantId, winner, requestFingerprint);
+          if (!replayed) throw clientActionConflictError();
+          return { title: replayed, replayed: true };
+        }
+        const titleInput: CreateFinancialTitleInput = {
+          ...baseInput,
+          launchId: claimed.id,
+          installmentNumber: 1,
+          installmentTotal: 1,
+          clientActionId: undefined,
+        };
+        const party = await this.resolveLaunchParty(ctx, actor, { baseInput, quickParty });
+        const title = await ctx.titles.create(
+          party ? { ...titleInput, partyId: party.id, partyName: party.name } : titleInput,
+        );
+        return { title, ...(party ? { party } : {}), replayed: false };
+      },
+    );
+  }
+
+  /**
+   * Passo (1)+(2) do §3.4: valida o dinheiro pela REGRA DO CENTAVO (§3.3), calcula a grade, valida as
+   * referências e a regra de lado pelo parser compartilhado do create (sem escrever) e monta a
+   * impressão digital do pedido normalizado (E1-2: padrões resolvidos ANTES do hash).
+   */
+  private async prepareInstallmentLaunch(
+    actor: FinancialTitleActorContext,
+    body: RawRecord,
+  ): Promise<PreparedInstallmentLaunch> {
+    const totalCentavos = parseAmountCentavos(body.total_amount ?? body.totalAmount);
+    const grades = parseInstallmentsInput(totalCentavos, body.installments);
+    const quickParty = readQuickPartyRequest(actor, body);
+    const baseInput = await this.buildCreateInput(
+      actor,
+      // O corpo do endpoint de parcelas traz `total_amount` + `installments`; o parser compartilhado
+      // do create lê `amount`/`due_date`. A grade já foi calculada pela regra do centavo: os valores
+      // da PRIMEIRA parcela servem só para validar o resto — cada título recebe o seu próprio par.
+      { ...body, amount: centavosToAmount(grades[0].amountCentavos), due_date: grades[0].dueDate.toISOString() },
+      quickParty ? { partyType: quickParty.partyType, partyName: quickParty.payload.name } : {},
+      { skipPeriodChokepoint: true },
+    );
+    const requestFingerprint = buildLaunchFingerprint(
+      buildNormalizedLaunchRequest(baseInput, body, grades, totalCentavos, quickParty?.payload),
+    );
+    return { grades, totalCentavos, baseInput, requestFingerprint, quickParty };
+  }
+
+  /**
+   * Passo (5c) do §3.4 — pessoa: cadastro rápido (`party`, mesmas permissões e regras do #707, pela
+   * ponte montada com os repositórios DA UNIDADE) ou `party_id` validado na organização DENTRO da
+   * transação. Nunca pelos wrappers RLS, que abririam transações independentes.
+   */
+  private async resolveLaunchParty(
+    ctx: FinancialUowContext,
+    actor: FinancialTitleActorContext,
+    prepared: { baseInput: CreateFinancialTitleInput; quickParty?: QuickPartyRequest },
+  ): Promise<PartyBridgeResult | undefined> {
+    if (prepared.quickParty) {
+      const bridge = new RepoPartyBridge(ctx.customers, ctx.suppliers);
+      return bridge.resolveOrCreate(actor.tenantId, prepared.quickParty.partyType, prepared.quickParty.payload, actor.userId);
+    }
+    const { partyId, partyType } = prepared.baseInput;
+    if (partyId !== undefined && (partyType === "customer" || partyType === "supplier")) {
+      const entity =
+        partyType === "customer"
+          ? await ctx.customers.findById(actor.tenantId, partyId)
+          : await ctx.suppliers.findById(actor.tenantId, partyId);
+      if (!entity) throw invalidPartyReferenceError();
+    }
+    return undefined;
+  }
   // Ω4-3 (D-Ω4-C1/C2) — FATURAMENTO OS→Título. Chamado (via dynamic import) pelo módulo de faturamento
   // com o agregado JÁ CONGELADO (amount/currency somados lá; este caminho NUNCA relê tarifa). Grava
   // work_order_id (proveniência + âncora do índice parcial). status nasce 'open'; competencia derivada de
@@ -356,7 +682,7 @@ export class FinancialTitleService {
     if (!active) {
       throw titleNotFoundError();
     }
-    return this.delete(actor, active.id);
+    return this.deleteUnchecked(actor, active.id);
   }
 
   async get(actor: FinancialTitleActorContext, financialTitleId: string): Promise<FinancialTitle> {
@@ -364,6 +690,8 @@ export class FinancialTitleService {
     if (!title) {
       throw titleNotFoundError();
     }
+    // B-LEG-M04-02a (§3.1) — o 404 de outra organização vem SEMPRE antes do 403 de lado.
+    assertTitleDirection(actor, "read", title.direction);
     return title;
   }
 
@@ -390,6 +718,7 @@ export class FinancialTitleService {
   ): Promise<{ title: FinancialTitle; party?: PartyBridgeResult }> {
     // PATCH em título deletado/inexistente/cross-tenant → 404 (o current serve o chokepoint e o 404).
     const current = await this.getWritable(actor, financialTitleId);
+    assertTitleDirection(actor, "update", current.direction);
     await this.assertPeriodOpen(actor.tenantId, current.competencia);
 
     const hasQuickParty = body.party !== undefined && body.party !== null;
@@ -425,7 +754,16 @@ export class FinancialTitleService {
     if (financialCategoryId !== undefined && !(await this.classificationResolver.financialCategory(actor.tenantId, financialCategoryId))) {
       throw invalidFinancialCategoryReferenceError();
     }
-    // B-SAN3-12a (§4.3, corolário do "Só cheque do valor exato") — com cheque pendente vinculado, o valor do título
+    // B-LEG-M04-02b (§3.6) — PATCH: origem (categoria ATIVA, VISÍVEL e kind=ORIGEM) e forma prevista
+    // (DocumentType ATIVO da organização). Semântica atual do PATCH: ausente = não muda (não há "limpar").
+    const originCategoryId = parseOptionalUuid(body.origin_category_id ?? body.originCategoryId, "originCategoryId");
+    if (originCategoryId !== undefined && !(await this.classificationResolver.originCategory?.(actor.tenantId, originCategoryId) ?? true)) {
+      throw invalidOriginCategoryReferenceError();
+    }
+    const documentTypeId = parseOptionalUuid(body.document_type_id ?? body.documentTypeId, "documentTypeId");
+    if (documentTypeId !== undefined && !(await this.classificationResolver.documentType?.(actor.tenantId, documentTypeId) ?? true)) {
+      throw invalidDocumentTypeReferenceError();
+    }    // B-SAN3-12a (§4.3, corolário do "Só cheque do valor exato") — com cheque pendente vinculado, o valor do título
     // não muda: o cheque foi vinculado pelo saldo exato, e mudar o valor faria dele complemento (ou sobra).
     // FAST-FAIL pelo pool (precedência pública; nenhuma transação abre). A corrida com o vínculo é fechada pelo re-check
     // SOB o lock, na unidade abaixo (ciclo 2, A29).
@@ -448,6 +786,8 @@ export class FinancialTitleService {
       amount,
       dueDate: rawDueDate === undefined ? undefined : parseDueDate(rawDueDate),
       accountId,
+      originCategoryId,
+      documentTypeId,
       updatedBy: actor.userId,
     };
 
@@ -498,6 +838,7 @@ export class FinancialTitleService {
 
   async changeStatus(actor: FinancialTitleActorContext, financialTitleId: string, body: RawRecord): Promise<FinancialTitle> {
     const current = await this.getWritable(actor, financialTitleId);
+    assertTitleDirection(actor, "update", current.direction);
 
     // CHOKEPOINT primeiro: competência fechada congela QUALQUER mutação, mesmo transição válida.
     await this.assertPeriodOpen(actor.tenantId, current.competencia);
@@ -583,6 +924,20 @@ export class FinancialTitleService {
 
   async delete(actor: FinancialTitleActorContext, financialTitleId: string): Promise<FinancialTitle> {
     const current = await this.getWritable(actor, financialTitleId);
+    // B-LEG-M04-02a (§3.1) — excluir é chave PRÓPRIA e cobra o lado do título.
+    assertTitleDirection(actor, "delete", current.direction);
+    return this.deleteInternal(actor, current);
+  }
+
+  // B-LEG-M04-02a (§3.1, N-7 declarado) — caminho INTERNO de exclusão (retirar o lançamento de frota).
+  // Mantém a guarda que a rota de origem já tem (`financial_titles:update`) e NÃO passa pela regra de lado.
+  // A tela de frota compara `financial_titles:update`; alinhá-la é pendência do §9.3, não desta fatia.
+  async deleteUnchecked(actor: FinancialTitleActorContext, financialTitleId: string): Promise<FinancialTitle> {
+    const current = await this.getWritable(actor, financialTitleId);
+    return this.deleteInternal(actor, current);
+  }
+
+  private async deleteInternal(actor: FinancialTitleActorContext, current: FinancialTitle): Promise<FinancialTitle> {
     await this.assertPeriodOpen(actor.tenantId, current.competencia);
     // B-SAN3-12a (§4.3; fecha P-SAN3-20-DELETE-TITULO-COM-CHEQUE na origem) — título com cheque pendente vinculado
     // não se apaga: o cheque compensaria contra um título que sumiu. FAST-FAIL pelo pool; a corrida é fechada abaixo.
@@ -639,15 +994,118 @@ async function assertNoPendingCheque(reader: ChequePendingReader, tenantId: stri
   }
 }
 
+// -----------------------------------------------------------------------------------------------
+// B-LEG-M04-02b (§3.4/§3.5) — auxiliares do lançamento (fora da classe: são puros)
+// -----------------------------------------------------------------------------------------------
+
+/** Cadastro rápido (`party`) já validado: tipo, permissões do lado, conflito com `party_id` e payload. */
+type QuickPartyRequest = { readonly partyType: QuickPartyType; readonly payload: QuickPartyPayload };
+
+type PreparedInstallmentLaunch = {
+  readonly grades: readonly InstallmentGrade[];
+  readonly totalCentavos: number;
+  readonly baseInput: CreateFinancialTitleInput;
+  readonly requestFingerprint: string;
+  readonly quickParty?: QuickPartyRequest;
+};
+
+// Mesmas regras do #707 (createWithParty), extraídas para valer também no endpoint de parcelas.
+function readQuickPartyRequest(actor: FinancialTitleActorContext, body: RawRecord): QuickPartyRequest | undefined {
+  if (body.party === undefined || body.party === null) return undefined;
+  const partyType = parsePartyType(body.party_type ?? body.partyType);
+  if (partyType !== "customer" && partyType !== "supplier") {
+    throw invalidQuickPartyTypeError();
+  }
+  const requiredPermissions =
+    partyType === "customer" ? (["customers:read", "customers:create"] as const) : (["suppliers:read", "suppliers:create"] as const);
+  for (const requiredPermission of requiredPermissions) {
+    if (!actor.permissions.includes(requiredPermission)) {
+      throw quickPartyPermissionError(requiredPermission);
+    }
+  }
+  if (body.party_id !== undefined || body.partyId !== undefined) {
+    throw partyConflictError();
+  }
+  return { partyType, payload: parseQuickPartyPayload(body.party, partyType) };
+}
+
+/** Dinheiro do título (numeric(12,2), já arredondado a 2 casas) -> centavos inteiros. */
+function amountToCentavos(amount: number): number {
+  return Math.round(amount * 100);
+}
+
+/**
+ * Replay (§3.4, passo 3): impressão digital IGUAL -> os títulos do lançamento, em ordem de parcela
+ * (INCLUSIVE os excluídos logicamente, marcados active=false pelo DTO); DIFERENTE -> 409
+ * client_action_conflict (nunca sobrescrever em silêncio). `titles` é o repositório do contexto
+ * quando chamado dentro da unidade, e o do pool na leitura rápida.
+ */
+async function replayLaunchTitles(
+  titles: Pick<FinancialTitleRepository, "listByLaunch">,
+  tenantId: string,
+  launch: FinancialTitleLaunch,
+  requestFingerprint: string,
+): Promise<FinancialTitle[]> {
+  if (launch.requestFingerprint !== requestFingerprint) {
+    throw clientActionConflictError();
+  }
+  return titles.listByLaunch(tenantId, launch.id);
+}
+
+// §3.4 + E1-2 — impressão digital do pedido: sha-256 do JSON canônico dos campos COMO VIERAM,
+// normalizados pelos MESMOS parsers e com os padrões resolvidos ANTES do hash (interval_months
+// omitido = 1, status "open", currency "BRL", a grade já calculada pelo §3.3). Assim um reenvio
+// semanticamente igual devolve o MESMO lançamento (replay), nunca 409. Valor derivado (competência,
+// "agora") não entra; `issue_date` só entra se informado.
+function buildNormalizedLaunchRequest(
+  input: CreateFinancialTitleInput,
+  body: RawRecord,
+  grades: readonly InstallmentGrade[],
+  totalCentavos: number,
+  quickParty?: QuickPartyPayload,
+): Record<string, unknown> {
+  return {
+    direction: input.direction,
+    party_type: input.partyType,
+    party_id: input.partyId ?? null,
+    party: quickParty ? { ...quickParty } : null,
+    party_name: input.partyName ?? null,
+    document: input.document ?? null,
+    description: input.description ?? null,
+    category: input.category ?? null,
+    issue_date: body.issue_date === undefined && body.issueDate === undefined ? undefined : input.issueDate.toISOString(),
+    status: input.status,
+    currency: input.currency,
+    account_id: input.accountId ?? null,
+    cost_center_id: input.costCenterId ?? null,
+    financial_category_id: input.financialCategoryId ?? null,
+    origin_category_id: input.originCategoryId ?? null,
+    document_type_id: input.documentTypeId ?? null,
+    total_centavos: totalCentavos,
+    installments: grades.map((grade) => ({
+      number: grade.number,
+      due_date: grade.dueDate.toISOString(),
+      amount_centavos: grade.amountCentavos,
+    })),
+  };
+}
 const memoryTitleRepository = new InMemoryFinancialTitleRepository();
 const memoryPeriodCloseRepository = new InMemoryFinancialPeriodCloseRepository();
+// B-LEG-M04-02b (§3.4, passo 3) — singleton de memória dos lançamentos: é o MESMO objeto que a
+// unidade de trabalho de memória journala (createFinancialUnitOfWork), senão a leitura rápida da
+// chave não enxergaria o que a unidade gravou.
+const memoryLaunchRepository = new InMemoryFinancialTitleLaunchRepository();
 let defaultServicePromise: Promise<FinancialTitleService> | undefined;
+let defaultLaunchRepositoryPromise: Promise<FinancialTitleLaunchRepository> | undefined;
 
 // Default PERMISSIVO: os caminhos diretos (tests -db) que montam o serviço manualmente não validam
 // classificação; o FK (Prisma) é a autoridade de existência e a lista fechada ativa é do produto.
 const permissiveClassificationResolver: FinancialClassificationResolver = {
   costCenter: async () => true,
   financialCategory: async () => true,
+  // B-LEG-M04-02b (§3.6) — origem e forma: a FK (simples/composta) é a autoridade de existência.
+  originCategory: async () => true,
+  documentType: async () => true,
 };
 
 // Resolver InMemory: a FK composta ao Conta financeira é validada consultando o repositório InMemory de
@@ -664,6 +1122,19 @@ const memoryClassificationResolver: FinancialClassificationResolver = {
   },
   financialCategory: async (tenantId, financialCategoryId) => {
     const item = await getMemoryFinancialCategoryRepositoryForTests().findVisibleById(tenantId, financialCategoryId);
+    return item !== undefined && item.isActive;
+  },
+  // B-LEG-M04-02b (§3.6) — origem: categoria ATIVA, VISÍVEL à organização (global OU do tenant) e de
+  // kind=ORIGEM (categoria HISTORICO em origin_category_id -> 400; T-B12/M15).
+  originCategory: async (tenantId, originCategoryId) => {
+    const item = await getMemoryFinancialCategoryRepositoryForTests().findVisibleById(tenantId, originCategoryId);
+    return item !== undefined && item.isActive && item.kind === "ORIGEM";
+  },
+  // B-LEG-M04-02b (§3.6) — forma prevista: DocumentType ATIVO da organização (#697). Import dinâmico
+  // para não criar ciclo entre módulos.
+  documentType: async (tenantId, documentTypeId) => {
+    const { getMemoryDocumentTypeRepositoryForTests } = await import("../document-types/document-types.service.js");
+    const item = await getMemoryDocumentTypeRepositoryForTests().findById(tenantId, documentTypeId);
     return item !== undefined && item.isActive;
   },
 };
@@ -688,10 +1159,28 @@ export async function createDefaultFinancialTitleService(): Promise<FinancialTit
   return defaultServicePromise;
 }
 
+/** B-LEG-M04-02b — o repositório de lançamentos da LEITURA RÁPIDA da chave (fora da unidade). */
+export async function createDefaultFinancialTitleLaunchRepository(): Promise<FinancialTitleLaunchRepository> {
+  if (env.CORE_SAAS_PERSISTENCE !== "prisma") {
+    return memoryLaunchRepository;
+  }
+  defaultLaunchRepositoryPromise ??= (async () => {
+    const { createPrismaFinancialTitleLaunchRepository } = await import("./financial-title-launch-prisma.repository.js");
+    return createPrismaFinancialTitleLaunchRepository();
+  })();
+  return defaultLaunchRepositoryPromise;
+}
+
+export function getMemoryFinancialTitleLaunchRepositoryForTests(): InMemoryFinancialTitleLaunchRepository {
+  return memoryLaunchRepository;
+}
+
 export function resetFinancialTitleRuntimeForTests(): void {
   memoryTitleRepository.reset();
   memoryPeriodCloseRepository.reset();
+  memoryLaunchRepository.reset();
   defaultServicePromise = undefined;
+  defaultLaunchRepositoryPromise = undefined;
 }
 
 async function createPrismaFinancialTitleService(): Promise<FinancialTitleService> {
@@ -708,9 +1197,11 @@ async function createPrismaFinancialTitleService(): Promise<FinancialTitleServic
   const { createPrismaCostCenterRepository, createPrismaFinancialCategoryRepository } = await import(
     "../registry/financial-classifications/index.js"
   );
-  const [costCenters, categories] = await Promise.all([
+  const { createPrismaDocumentTypeRepository } = await import("../document-types/document-types-prisma.repository.js");
+  const [costCenters, categories, documentTypes] = await Promise.all([
     createPrismaCostCenterRepository(),
     createPrismaFinancialCategoryRepository(),
+    createPrismaDocumentTypeRepository(),
   ]);
   const classificationResolver: FinancialClassificationResolver = {
     costCenter: async (tenantId, costCenterId) => {
@@ -719,6 +1210,18 @@ async function createPrismaFinancialTitleService(): Promise<FinancialTitleServic
     },
     financialCategory: async (tenantId, financialCategoryId) => {
       const item = await categories.findVisibleById(tenantId, financialCategoryId);
+      return item !== undefined && item.isActive;
+    },
+    // B-LEG-M04-02b (§3.6) — origem: categoria ATIVA, VISÍVEL e kind=ORIGEM. A FK simples é o
+    // backstop de existência; aqui checa-se visibilidade, estado e tipo.
+    originCategory: async (tenantId, originCategoryId) => {
+      const item = await categories.findVisibleById(tenantId, originCategoryId);
+      return item !== undefined && item.isActive && item.kind === "ORIGEM";
+    },
+    // B-LEG-M04-02b (§3.6) — forma prevista: DocumentType ATIVO da organização. A FK composta
+    // (tenant_id, document_type_id) é o backstop de existência e de isolamento.
+    documentType: async (tenantId, documentTypeId) => {
+      const item = await documentTypes.findById(tenantId, documentTypeId);
       return item !== undefined && item.isActive;
     },
   };

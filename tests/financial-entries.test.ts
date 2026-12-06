@@ -57,7 +57,7 @@ function actor(tenantId = randomUUID()): FinancialEntryActorContext {
     // B-SAN3-12a (§4.4) — desfazer conciliação passou a exigir `financial_entries:unreconcile` (ou a política da
     // organização). As provas deste arquivo são da SEMÂNTICA da conciliação, não do RBAC (que vive em
     // tests/b-san3-12a-unreconcile-policy.test.ts): o ator daqui carrega a permissão explicitamente.
-    permissions: ["financial_entries:read", "financial_entries:create", "financial_entries:update", "financial_entries:unreconcile"],
+    permissions: ["financial_entries:read", "financial_entries:create", "financial_entries:update", "financial_entries:unreconcile", "financial_titles:read", "financial_titles:create", "financial_titles:update", "financial_titles:delete"],
   };
 }
 
