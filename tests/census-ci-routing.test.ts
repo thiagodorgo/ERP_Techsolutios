@@ -71,3 +71,30 @@ test("CI: selecionado precisa ser executado e cada processo inválido derruba a 
   assert.equal(timedOut.ok, false, "timeout não pode retornar verde");
   assert.equal(timedOut.timedOut, true);
 });
+
+test("CI: o passo dedicado do HC1b roda serial e mantém o relógio como trava", () => {
+  const workflow = readFileSync(new URL("../.github/workflows/ci.yml", import.meta.url), "utf8");
+  const lines = workflow.split(/\r?\n/);
+  const jobStart = lines.findIndex((line) => /^ {2}backend-postgres:\s*$/.test(line));
+  assert.ok(jobStart >= 0, "ci.yml perdeu o job backend-postgres");
+  const nextJob = lines.findIndex((line, index) => index > jobStart && /^ {2}[A-Za-z0-9_-]+:\s*$/.test(line));
+  const jobEnd = nextJob === -1 ? lines.length : nextJob;
+  const stepStart = lines.findIndex((line, index) => index > jobStart && index < jobEnd && line.includes("- name: Route HC1b latency suite alone"));
+  assert.ok(stepStart >= 0, "o passo Route HC1b latency suite alone precisa existir no job backend-postgres");
+  const nextStep = lines.findIndex((line, index) => index > stepStart && /^ {6}- (name|uses):/.test(line));
+  const step = lines.slice(stepStart, nextStep === -1 ? jobEnd : Math.min(nextStep, jobEnd)).join("\n");
+  assert.match(step, /^\s+env:\s*$/m, "o passo dedicado precisa de env:");
+  assert.match(step, /^\s+HC1B_RELOGIO:\s*gate\s*$/m, "o passo dedicado precisa exportar HC1B_RELOGIO: gate");
+  assert.match(step, /--destination postgres-serial/, "o passo dedicado roda a suíte serial");
+});
+
+test("CI: o teste HC1b consulta o modo do relógio antes de medir e falha fechado", () => {
+  const source = readFileSync(new URL("../tests/bapporg2s_latencia-db.test.ts", import.meta.url), "utf8");
+  const call = source.indexOf("const relogio = modoRelogio(process.env);");
+  assert.ok(call >= 0, "o teste HC1b precisa chamar modoRelogio(process.env)");
+  assert.match(source, /if \("erro" in relogio\) \{\s*assert\.fail\(relogio\.erro\);/, "o erro do modo precisa derrubar o teste");
+  const attempt = source.indexOf("await service.attempt(");
+  assert.ok(attempt > call, "o modo do relógio é resolvido antes de medir");
+  assert.match(source, /const relogioEhTrava = relogio\.modo === "gate";/, "o modo gate liga a trava do relógio");
+  assert.match(source, /if \(relogioEhTrava\) \{\s*assert\.ok\(\s*median\(right\) < 300,/, "as medianas de 300 ms são trava no modo gate");
+});
