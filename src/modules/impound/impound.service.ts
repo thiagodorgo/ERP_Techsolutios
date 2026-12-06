@@ -83,6 +83,7 @@ import { ImpoundError, LEGAL_RESTRICTION_TYPES } from "./impound.types.js";
 import {
   assertIdentity,
   assertManualEntryMinimum,
+  assertNoSealWrite,
   assertNonEmptyString,
   nullableString,
   nullableYear,
@@ -1160,6 +1161,7 @@ export class ImpoundService {
 
   async update(actor: ImpoundActorContext, processId: string, body: RawRecord): Promise<ImpoundProcess> {
     const current = await this.get(actor, processId);
+    assertNoSealWrite(body);
     if (current.status === "IN_REMOVAL") {
       throw new ImpoundError(409, "IMPOUND_CONFLICT", "process_not_confirmed", "Only a confirmed custody process can be corrected.");
     }
@@ -1439,6 +1441,7 @@ export class ImpoundService {
   // digitada errada casando o plate_key de OUTRO veículo). Metadado do agregado, fora da FSM/hash-chain.
   async saveInspection(actor: ImpoundActorContext, processId: string, body: RawRecord): Promise<IntakeInspection> {
     const process = await this.get(actor, processId);
+    assertNoSealWrite(body);
     const inspectedAtRaw = body.inspected_at ?? body.inspectedAt;
     const inspectedAt =
       inspectedAtRaw === undefined || inspectedAtRaw === null || inspectedAtRaw === "" ? undefined : parseInspectedAt(inspectedAtRaw);

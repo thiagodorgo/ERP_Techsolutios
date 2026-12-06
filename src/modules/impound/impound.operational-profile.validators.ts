@@ -1,4 +1,5 @@
 import { ImpoundError } from "./impound.types.js";
+import { assertNoSealWrite } from "./impound.validators.js";
 import { optionalNonnegativeDecimal } from "./impound.legal-restrictions.validators.js";
 
 export type OperationalProfileDraft = {
@@ -14,6 +15,8 @@ function present(value: unknown): boolean {
 // entrega (nunca o odômetro do veículo, que mora na vistoria); `declared_vehicle_value` é somente leitura
 // neste fluxo: a coluna existe para a carga do M14 e a API manual não a escreve (T-04).
 export function parseOperationalProfileBody(body: Record<string, unknown>): OperationalProfileDraft {
+  // E1 / Emenda 1d item 2 — o perfil operacional não é porta alternativa para escrever lacre.
+  assertNoSealWrite(body);
   if (present(body.declared_vehicle_value ?? body.declaredVehicleValue)) {
     throw new ImpoundError(400, "IMPOUND_INVALID", "declared_value_readonly", "O valor declarado não é escriturável por esta rota.");
   }
