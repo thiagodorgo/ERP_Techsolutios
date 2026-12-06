@@ -476,6 +476,23 @@ export class ChargeService {
     return { currency, items, capReached, totalDueCents };
   }
 
+  // B-LEG-IMPRESSOS-F2c-srv — o livro do processo e o teto do item diária para a tabela de itens do termo de liberação
+  // (charge.term-items.ts). Só leitura, sem ator: quem chama já passou pelos portões do termo. Fica AQUI porque o elenco de
+  // arquivos que montam os parâmetros do motor é fechado (tests/charging-accrual-params-guard.test.ts). O teto é o do
+  // retrato do processo (parte inteira), lido como getPublicItemizedSummary lê: asOf congelado quando frozen.
+  // undefined = o processo não existe nesta organização.
+  async getTermLedger(tenantId: string, processId: string, now: Date): Promise<{ readonly lines: readonly ProcessCharge[]; readonly dailyItemCap: number } | undefined> {
+    const ctx = await this.repository.loadAccrualContext(tenantId, processId);
+    if (!ctx) return undefined;
+    const lines = await this.repository.listCharges({ tenantId, processId });
+    let dailyItemCap = 0;
+    if (ctx.enteredAt) {
+      const asOf = ctx.frozenAt ? new Date(Math.min(now.getTime(), ctx.frozenAt.getTime())) : now;
+      dailyItemCap = buildAccrualParams(ctx, asOf).dailyItemCap ?? 0;
+    }
+    return { lines, dailyItemCap };
+  }
+
   // Ω5P PR-14a — CLAIM item I (REMOVAL_STORAGE) da liquidação em cascata §6º, CAPADO ao teto I4/CTB §10. READ-ONLY:
   // NÃO escreve no ledger, NÃO carimba settled_at, NÃO posta ADJUSTMENT — só LÊ. O capping mora AQUI (o charging é o
   // dono do teto de estada): o claim considera o líquido do ledger e desconta o líquido das DAILYs SOBRE-ACUMULADAS (as que
