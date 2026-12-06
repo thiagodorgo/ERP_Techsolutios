@@ -913,6 +913,23 @@ const NOVAS: ReadonlyMap<string, string> = new Map([
     k("L1", "src/modules/parties/external-lookup/external-lookup-prisma.repository.ts", "-.settledReservation", "tx", "RAW-SQL($queryRaw)", "external_lookup_reservations", "PARAMETRO(tx)", "×1"),
     "B-LEG-M08-10C: settledReservation só é chamada dentro do callback de withTenantRls de recordResult e recordUnappliedResult (o tx recebido já tem app.current_tenant_id); lê o status de UMA reserva filtrando tenant_id e id, depois de o UPDATE da transição única não achar a reserva RESERVED, para responder 409 reservation_already_settled. Não escreve nada.",
   ],
+  // B-LEG-M08-05 (E4.23): as 4 chaves do helper da cadeia de notificação (impound.notification-chain-tx.ts), coladas da saída do gerador no head do bloco.
+  [
+    k("L1", "src/modules/impound/impound.notification-chain-tx.ts", "-.appendNotificationEventTx", "client.auditLog", "auditLog.create", "audit_logs", "PARAMETRO(client)", "×1"),
+    "B-LEG-M08-05 (E4.3): helper da cadeia de notificação extraído de PrismaNotificationRepository sem mudar o comportamento; recebe o cliente da transação de quem chama (RlsPrismaNotificationDispatchRepository / RlsPrismaNotificationRepository), sempre dentro de withTenantRls com o tenant do ator. O create grava tenant_id = tenantId; audit_logs tem FORCE ROW LEVEL SECURITY. PARAMETRO(client) é a classificação do gerador para o cliente recebido por parâmetro, não acesso sem contexto.",
+  ],
+  [
+    k("L1", "src/modules/impound/impound.notification-chain-tx.ts", "-.appendNotificationEventTx", "client.custodyEvent", "custodyEvent.create", "custody_events", "PARAMETRO(client)", "×1"),
+    "B-LEG-M08-05 (E4.3): mesmo helper, mesmo cliente de transação sob withTenantRls do tenant do ator. O create grava tenant_id = tenantId e process_id; custody_events tem FORCE ROW LEVEL SECURITY. Réplica fiel do appendChargeEventTx já congelado; PARAMETRO(client) é a forma do cliente por parâmetro, sem acesso novo sem contexto.",
+  ],
+  [
+    k("L1", "src/modules/impound/impound.notification-chain-tx.ts", "-.appendNotificationEventTx", "client.impoundProcess", "impoundProcess.update", "impound_processes", "PARAMETRO(client)", "×1"),
+    "B-LEG-M08-05 (E4.3): mesmo helper, mesmo cliente de transação sob withTenantRls do tenant do ator. O update usa where { id: processId } SEM tenant_id no where; o isolamento vem do FORCE ROW LEVEL SECURITY de impound_processes, que restringe a linha ao tenant do GUC, e de processId já resolvido por lockProcessTx (WHERE tenant_id = ... AND id = ...). Predicado idêntico ao de origin/main (impound.notifications-prisma.repository.ts, appendNotificationEventTx): a extração não mudou o comportamento. PARAMETRO(client) é a forma do cliente por parâmetro.",
+  ],
+  [
+    k("L1", "src/modules/impound/impound.notification-chain-tx.ts", "-.lockProcessTx", "client", "RAW-SQL($queryRaw)", "impound_processes", "PARAMETRO(client)", "×1"),
+    "B-LEG-M08-05 (E4.3): trava SELECT ... FOR UPDATE do processo, extraída sem mudar o comportamento; recebe o cliente da transação sob withTenantRls do tenant do ator. O SQL cru filtra explicitamente WHERE tenant_id = ${tenantId}::uuid AND id = ${processId}::uuid; impound_processes tem FORCE ROW LEVEL SECURITY. PARAMETRO(client) é a forma do cliente por parâmetro; RAW-SQL($queryRaw) com tabela literal impound_processes.",
+  ],
 ]);
 
 type GeneratorRun = { readonly status: number | null; readonly stdout: string; readonly stderr: string; readonly keys: string[] };
