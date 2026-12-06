@@ -775,6 +775,9 @@ export class ImpoundService {
   // Serviço ÚNICO da FSM (RN-CUS-03). resolveTransition = portão 1 (legalidade) + portão 2 (guarda); o repo
   // aplica a decisão sob lock na MESMA tx do append do STATUS_CHANGE.
   async transition(actor: ImpoundActorContext, processId: string, body: RawRecord): Promise<ImpoundProcess> {
+    if (!actor.permissions.includes("impound:transition")) {
+      throw new ImpoundError(403, "IMPOUND_FORBIDDEN", "transition_forbidden", "A transição exige permissão.");
+    }
     const process = await this.get(actor, processId);
     const to = parseStatus(body.to);
     const reason = parseOptionalReason(body.reason);

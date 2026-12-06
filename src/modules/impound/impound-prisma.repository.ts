@@ -1,4 +1,4 @@
-import type { Prisma, PrismaClient } from "@prisma/client";
+import type { Prisma, PrismaClient, ProcessLegalRestriction as DbLegalRestriction, ProcessOperationalProfile as DbOperationalProfile } from "@prisma/client";
 
 import { endOfBusinessDay } from "../../config/business-time.js";
 import { setTenantRlsContext, withTenantRls } from "../../database/rls.js";
@@ -35,6 +35,8 @@ import type {
   AppendEventInput,
   AppendEventResult,
   ApplyTransitionInput,
+  CloseLegalRestrictionInput,
+  CreateLegalRestrictionInput,
   AssignSpotAtomicInput,
   CanonicalValue,
   CreateImpoundProcessInput,
@@ -47,10 +49,13 @@ import type {
   ImpoundStatus,
   ListImpoundProcessInput,
   ListImpoundProcessResult,
+  ProcessLegalRestriction,
+  ProcessOperationalProfile,
   LateEntryGrant,
   MoveSpotAtomicInput,
   OpenFromRemovalInput,
   UpdateImpoundProcessInput,
+  UpsertOperationalProfileInput,
   VacateSpotAtomicInput,
 } from "./impound.types.js";
 import { ImpoundError } from "./impound.types.js";
@@ -273,9 +278,12 @@ export class PrismaImpoundRepository implements ImpoundRepository {
     const missingIds = input.missingRequiredEntryPhotos === true
       ? await this.findProcessesMissingRequiredEntryPhotos(input.tenantId, baseWhere)
       : undefined;
-    const where: Prisma.ImpoundProcessWhereInput = missingIds === undefined
-      ? baseWhere
-      : { AND: [baseWhere, { id: { in: [...missingIds] } }] };
+    const conditions: Prisma.ImpoundProcessWhereInput[] = [baseWhere];
+    if (missingIds !== undefined) conditions.push({ id: { in: [...missingIds] } });
+    if (input.restrictionType !== undefined) conditions.push({ legal_restrictions: { some: {
+      tenant_id: input.tenantId, type: input.restrictionType, valid_from: { lte: new Date() }, valid_to: null,
+    } } });
+    const where: Prisma.ImpoundProcessWhereInput = { AND: conditions };
     const [items, total] = await Promise.all([
       this.client.impoundProcess.findMany({ where, orderBy: buildOrderBy(input), take: input.limit, skip: input.offset, include: { financial_institution: { select: { id: true, name: true } } } }),
       this.client.impoundProcess.count({ where }),
@@ -391,6 +399,84 @@ export class PrismaImpoundRepository implements ImpoundRepository {
   async findProcessById(tenantId: string, processId: string): Promise<ImpoundProcess | undefined> {
     const process = await this.client.impoundProcess.findFirst({ where: { tenant_id: tenantId, id: processId }, include: { financial_institution: { select: { id: true, name: true } } } });
     return process ? mapProcess(process) : undefined;
+  }
+
+  async listLegalRestrictions(tenantId: string, processId: string): Promise<readonly ProcessLegalRestriction[]> {
+    const rows = await this.client.processLegalRestriction.findMany({
+      where: { tenant_id: tenantId, process_id: processId }, orderBy: [{ created_at: "asc" }, { id: "asc" }],
+    });
+    return rows.map(mapLegalRestriction);
+  }
+
+  async listActiveLegalRestrictions(tenantId: string, processIds: readonly string[]): Promise<readonly ProcessLegalRestriction[]> {
+    if (processIds.length === 0) return [];
+    const rows = await this.client.processLegalRestriction.findMany({
+      where: { tenant_id: tenantId, process_id: { in: [...processIds] }, valid_from: { lte: new Date() }, valid_to: null },
+      orderBy: [{ created_at: "asc" }, { id: "asc" }],
+    });
+    return rows.map(mapLegalRestriction);
+  }
+
+  async createLegalRestriction(input: CreateLegalRestrictionInput): Promise<ProcessLegalRestriction> {
+    const row = await this.client.processLegalRestriction.create({ data: {
+      tenant_id: input.tenantId, process_id: input.processId, type: input.type, reason: input.reason,
+      origin: input.origin, valid_from: input.validFrom, case_number: input.caseNumber ?? null,
+      legacy_block_code: input.legacyBlockCode ?? null, created_by: input.createdBy ?? null,
+      updated_by: input.createdBy ?? null,
+    } });
+    await this.client.auditLog.create({ data: {
+      tenant_id: input.tenantId, actor_user_id: input.createdBy ?? null,
+      action: "impound.legal_restriction.created", entity: "process_legal_restriction", entity_id: row.id,
+      metadata: { type: input.type, origin: input.origin },
+    } });
+    return mapLegalRestriction(row);
+  }
+
+  async closeLegalRestriction(input: CloseLegalRestrictionInput): Promise<ProcessLegalRestriction | undefined> {
+    const updated = await this.client.processLegalRestriction.updateMany({
+      where: { id: input.restrictionId, tenant_id: input.tenantId, process_id: input.processId, valid_to: null,
+        valid_from: { lte: input.validTo } },
+      data: { valid_to: input.validTo, closure_reason: input.closureReason, updated_by: input.updatedBy },
+    });
+    if (updated.count === 0) {
+      const current = await this.client.processLegalRestriction.findFirst({
+        where: { id: input.restrictionId, tenant_id: input.tenantId, process_id: input.processId },
+      });
+      if (!current) return undefined;
+      throw new ImpoundError(current.valid_to ? 409 : 400, current.valid_to ? "IMPOUND_CONFLICT" : "IMPOUND_INVALID",
+        current.valid_to ? "restriction_closed" : "invalid_validity", "Restriction cannot be closed.");
+    }
+    const row = await this.client.processLegalRestriction.findFirstOrThrow({
+      where: { id: input.restrictionId, tenant_id: input.tenantId, process_id: input.processId },
+    });
+    await this.client.auditLog.create({ data: {
+      tenant_id: input.tenantId, actor_user_id: input.updatedBy,
+      action: "impound.legal_restriction.closed", entity: "process_legal_restriction", entity_id: row.id,
+      metadata: { type: row.type, origin: row.origin },
+    } });
+    return mapLegalRestriction(row);
+  }
+
+  async getOperationalProfile(tenantId: string, processId: string): Promise<ProcessOperationalProfile | undefined> {
+    const row = await this.client.processOperationalProfile.findFirst({ where: { tenant_id: tenantId, process_id: processId } });
+    return row ? mapOperationalProfile(row) : undefined;
+  }
+
+  async upsertOperationalProfile(input: UpsertOperationalProfileInput): Promise<ProcessOperationalProfile> {
+    const row = await this.client.processOperationalProfile.upsert({
+      where: { tenant_id_process_id: { tenant_id: input.tenantId, process_id: input.processId } },
+      create: { tenant_id: input.tenantId, process_id: input.processId,
+        removal_km: input.removalKm ?? null, removal_platform_type: input.removalPlatformType ?? null,
+        created_by: input.updatedBy, updated_by: input.updatedBy },
+      update: { removal_km: input.removalKm, removal_platform_type: input.removalPlatformType,
+        updated_by: input.updatedBy },
+    });
+    await this.client.auditLog.create({ data: {
+      tenant_id: input.tenantId, actor_user_id: input.updatedBy,
+      action: "impound.operational_profile.updated", entity: "process_operational_profile", entity_id: row.id,
+      metadata: {},
+    } });
+    return mapOperationalProfile(row);
   }
 
   // Ω5P PR-16 — read-port do owner-portal: processo MAIS RECENTE por placa (índice tenant_id,vehicle_plate). RLS
@@ -1168,6 +1254,30 @@ export class RlsPrismaImpoundRepository implements ImpoundRepository {
     return withTenantRls(this.prismaClient, tenantId, (tx) => new PrismaImpoundRepository(tx).findProcessById(tenantId, processId));
   }
 
+  listLegalRestrictions(tenantId: string, processId: string): Promise<readonly ProcessLegalRestriction[]> {
+    return withTenantRls(this.prismaClient, tenantId, (tx) => new PrismaImpoundRepository(tx).listLegalRestrictions(tenantId, processId));
+  }
+
+  listActiveLegalRestrictions(tenantId: string, processIds: readonly string[]): Promise<readonly ProcessLegalRestriction[]> {
+    return withTenantRls(this.prismaClient, tenantId, (tx) => new PrismaImpoundRepository(tx).listActiveLegalRestrictions(tenantId, processIds));
+  }
+
+  createLegalRestriction(input: CreateLegalRestrictionInput): Promise<ProcessLegalRestriction> {
+    return withTenantRls(this.prismaClient, input.tenantId, (tx) => new PrismaImpoundRepository(tx).createLegalRestriction(input));
+  }
+
+  closeLegalRestriction(input: CloseLegalRestrictionInput): Promise<ProcessLegalRestriction | undefined> {
+    return withTenantRls(this.prismaClient, input.tenantId, (tx) => new PrismaImpoundRepository(tx).closeLegalRestriction(input));
+  }
+
+  getOperationalProfile(tenantId: string, processId: string): Promise<ProcessOperationalProfile | undefined> {
+    return withTenantRls(this.prismaClient, tenantId, (tx) => new PrismaImpoundRepository(tx).getOperationalProfile(tenantId, processId));
+  }
+
+  upsertOperationalProfile(input: UpsertOperationalProfileInput): Promise<ProcessOperationalProfile> {
+    return withTenantRls(this.prismaClient, input.tenantId, (tx) => new PrismaImpoundRepository(tx).upsertOperationalProfile(input));
+  }
+
   findLatestByPlate(tenantId: string, plate: string): Promise<ImpoundProcess | undefined> {
     return withTenantRls(this.prismaClient, tenantId, (tx) => new PrismaImpoundRepository(tx).findLatestByPlate(tenantId, plate));
   }
@@ -1506,6 +1616,28 @@ type ProcessRecord = {
   readonly created_at: Date;
   readonly updated_at: Date;
 };
+
+function mapLegalRestriction(row: DbLegalRestriction): ProcessLegalRestriction {
+  return {
+    id: row.id, tenantId: row.tenant_id, processId: row.process_id,
+    type: row.type as ProcessLegalRestriction["type"], reason: row.reason,
+    origin: row.origin as ProcessLegalRestriction["origin"], validFrom: row.valid_from,
+    validTo: row.valid_to ?? undefined, caseNumber: row.case_number ?? undefined,
+    legacyBlockCode: row.legacy_block_code ?? undefined, closureReason: row.closure_reason ?? undefined,
+    createdBy: row.created_by ?? undefined, updatedBy: row.updated_by ?? undefined,
+    createdAt: row.created_at, updatedAt: row.updated_at,
+  };
+}
+
+function mapOperationalProfile(row: DbOperationalProfile): ProcessOperationalProfile {
+  return {
+    id: row.id, tenantId: row.tenant_id, processId: row.process_id,
+    removalKm: row.removal_km?.toString(), removalPlatformType: row.removal_platform_type ?? undefined,
+    declaredVehicleValue: row.declared_vehicle_value?.toString(),
+    createdBy: row.created_by ?? undefined, updatedBy: row.updated_by ?? undefined,
+    createdAt: row.created_at, updatedAt: row.updated_at,
+  };
+}
 
 function mapProcess(record: ProcessRecord): ImpoundProcess {
   return {

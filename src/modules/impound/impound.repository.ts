@@ -21,6 +21,8 @@ import type {
   AppendEventInput,
   AppendEventResult,
   ApplyTransitionInput,
+  CloseLegalRestrictionInput,
+  CreateLegalRestrictionInput,
   AssignSpotAtomicInput,
   CreateImpoundProcessInput,
   CreateLateEntryGrantInput,
@@ -30,10 +32,13 @@ import type {
   ImpoundProcessListRow,
   ListImpoundProcessInput,
   ListImpoundProcessResult,
+  ProcessLegalRestriction,
+  ProcessOperationalProfile,
   LateEntryGrant,
   MoveSpotAtomicInput,
   OpenFromRemovalInput,
   UpdateImpoundProcessInput,
+  UpsertOperationalProfileInput,
   VacateSpotAtomicInput,
 } from "./impound.types.js";
 import { ImpoundError } from "./impound.types.js";
@@ -79,6 +84,12 @@ export interface ImpoundRepository {
   createProcess(input: CreateImpoundProcessInput): Promise<ImpoundProcess>;
   listProcesses(input: ListImpoundProcessInput): Promise<ListImpoundProcessResult>;
   findProcessById(tenantId: string, processId: string): Promise<ImpoundProcess | undefined>;
+  listLegalRestrictions(tenantId: string, processId: string): Promise<readonly ProcessLegalRestriction[]>;
+  listActiveLegalRestrictions(tenantId: string, processIds: readonly string[]): Promise<readonly ProcessLegalRestriction[]>;
+  createLegalRestriction(input: CreateLegalRestrictionInput): Promise<ProcessLegalRestriction>;
+  closeLegalRestriction(input: CloseLegalRestrictionInput): Promise<ProcessLegalRestriction | undefined>;
+  getOperationalProfile(tenantId: string, processId: string): Promise<ProcessOperationalProfile | undefined>;
+  upsertOperationalProfile(input: UpsertOperationalProfileInput): Promise<ProcessOperationalProfile>;
   // Ω5P PR-16 — read-port do owner-portal: o processo MAIS RECENTE por placa normalizada (1º fator). O 2º fator
   // (Renavam) é confrontado em TEMPO CONSTANTE na CAMADA DE SEGURANÇA do portal (não no banco) — assim o banco
   // nunca vira oráculo de Renavam e a distinção interna NOT_FOUND×FACTOR_MISMATCH (I10) é preservada.
@@ -156,6 +167,8 @@ type StoredInspectionPhoto = InspectionPhoto & {
 
 export class InMemoryImpoundRepository implements ImpoundRepository {
   private readonly processes = new Map<string, ImpoundProcess>();
+  private readonly legalRestrictions = new Map<string, ProcessLegalRestriction>();
+  private readonly operationalProfiles = new Map<string, ProcessOperationalProfile>();
   private readonly events: CustodyEvent[] = [];
   private readonly anchors: CustodyAuditAnchor[] = [];
   private readonly inspections = new Map<string, IntakeInspection>(); // keyed by processId (1 por processo)
@@ -305,6 +318,9 @@ export class InMemoryImpoundRepository implements ImpoundRepository {
       .filter((process) => input.vehicleTypeId === undefined || process.vehicleTypeId === input.vehicleTypeId)
       .filter((process) => input.financialInstitutionId === undefined || process.financialInstitutionId === input.financialInstitutionId)
       .filter((process) => input.financed === undefined || (process.financialInstitutionId !== undefined) === input.financed)
+      .filter((process) => input.restrictionType === undefined || [...this.legalRestrictions.values()].some((restriction) =>
+        restriction.tenantId === input.tenantId && restriction.processId === process.id
+        && restriction.type === input.restrictionType && restriction.validFrom <= new Date() && !restriction.validTo))
       .filter(
         (process) =>
           input.allowedYardIds === undefined ||
@@ -361,6 +377,62 @@ export class InMemoryImpoundRepository implements ImpoundRepository {
   async findProcessById(tenantId: string, processId: string): Promise<ImpoundProcess | undefined> {
     const process = this.processes.get(processId);
     return process?.tenantId === tenantId ? process : undefined;
+  }
+
+  async listLegalRestrictions(tenantId: string, processId: string): Promise<readonly ProcessLegalRestriction[]> {
+    return [...this.legalRestrictions.values()].filter((item) => item.tenantId === tenantId && item.processId === processId)
+      .sort((a, b) => a.createdAt.getTime() - b.createdAt.getTime());
+  }
+
+  async listActiveLegalRestrictions(tenantId: string, processIds: readonly string[]): Promise<readonly ProcessLegalRestriction[]> {
+    const now = new Date();
+    return [...this.legalRestrictions.values()].filter((item) => item.tenantId === tenantId
+      && processIds.includes(item.processId) && item.validFrom <= now && !item.validTo);
+  }
+
+  async createLegalRestriction(input: CreateLegalRestrictionInput): Promise<ProcessLegalRestriction> {
+    if (!await this.findProcessById(input.tenantId, input.processId)) {
+      throw new ImpoundError(404, "IMPOUND_NOT_FOUND", "not_found", "Custody process was not found.");
+    }
+    const now = new Date();
+    const item: ProcessLegalRestriction = {
+      ...input, id: randomUUID(), createdAt: now, updatedAt: now, updatedBy: input.createdBy,
+    };
+    this.legalRestrictions.set(item.id, item);
+    return item;
+  }
+
+  async closeLegalRestriction(input: CloseLegalRestrictionInput): Promise<ProcessLegalRestriction | undefined> {
+    const current = this.legalRestrictions.get(input.restrictionId);
+    if (!current || current.tenantId !== input.tenantId || current.processId !== input.processId) return undefined;
+    if (current.validTo) throw new ImpoundError(409, "IMPOUND_CONFLICT", "restriction_closed", "Restriction already closed.");
+    if (input.validTo < current.validFrom) throw new ImpoundError(400, "IMPOUND_INVALID", "invalid_validity", "End date precedes start date.");
+    const updated = { ...current, validTo: input.validTo, closureReason: input.closureReason,
+      updatedBy: input.updatedBy, updatedAt: new Date() };
+    this.legalRestrictions.set(updated.id, updated);
+    return updated;
+  }
+
+  async getOperationalProfile(tenantId: string, processId: string): Promise<ProcessOperationalProfile | undefined> {
+    const profile = this.operationalProfiles.get(processId);
+    return profile?.tenantId === tenantId ? profile : undefined;
+  }
+
+  async upsertOperationalProfile(input: UpsertOperationalProfileInput): Promise<ProcessOperationalProfile> {
+    if (!await this.findProcessById(input.tenantId, input.processId)) {
+      throw new ImpoundError(404, "IMPOUND_NOT_FOUND", "not_found", "Custody process was not found.");
+    }
+    const now = new Date();
+    const current = await this.getOperationalProfile(input.tenantId, input.processId);
+    const profile: ProcessOperationalProfile = current
+      ? { ...current, removalKm: input.removalKm ?? current.removalKm,
+          removalPlatformType: input.removalPlatformType ?? current.removalPlatformType,
+          updatedBy: input.updatedBy, updatedAt: now }
+      : { id: randomUUID(), tenantId: input.tenantId, processId: input.processId,
+          removalKm: input.removalKm, removalPlatformType: input.removalPlatformType,
+          createdBy: input.updatedBy, updatedBy: input.updatedBy, createdAt: now, updatedAt: now };
+    this.operationalProfiles.set(profile.processId, profile);
+    return profile;
   }
 
   async findLatestByPlate(tenantId: string, plate: string): Promise<ImpoundProcess | undefined> {
@@ -1002,6 +1074,8 @@ export class InMemoryImpoundRepository implements ImpoundRepository {
   }
 
   reset(): void {
+    this.legalRestrictions.clear();
+    this.operationalProfiles.clear();
     this.entryCorrectionQueue.clear();
     this.processes.clear();
     this.events.length = 0;
