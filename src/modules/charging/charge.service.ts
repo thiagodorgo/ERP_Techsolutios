@@ -2,9 +2,12 @@ import { createLogger } from "../../infra/logging/logger.js";
 
 import { env } from "../../config/env.js";
 import { getMemoryImpoundRepositoryForTests } from "../impound/impound.service.js";
+import { createDefaultImpoundService } from "../impound/impound.service.js";
 import type { ServiceCatalogRepository } from "../service-catalog/service-catalog.repository.js";
+import { withChargeCatalogNames } from "./charge.names.js";
 import { getMemoryServiceCatalogRepositoryForTests } from "../service-catalog/service-catalog.service.js";
 import { createMemoryResolveTariff, type TariffResolver } from "../tariffs/tariff-resolution.js";
+import type { EntryChargeOptionPorts } from "./charge.entry-options.js";
 import { buildAccrualParams, computeDuePeriods, localWallClock, summarizeAccrual, type DuePeriod } from "./charge.accrual.js";
 import { dailyNetCents, dailyUncoveredPeriodSeqs, InMemoryChargeRepository, type ChargeRepository } from "./charge.repository.js";
 import {
@@ -56,6 +59,7 @@ export class ChargeService {
     // B-LEG-M03-03b: termos do catálogo (franquia e teto) por porta de LEITURA do service-catalog. Sem composição,
     // falha FECHADO (o lançamento com item responde no_current_tariff; nunca aplica "sem franquia/sem teto" em silêncio).
     private readonly resolveCatalogMeta: ServiceCatalogMetaResolver = NO_CATALOG_TERMS,
+    private readonly catalogForNames?: Pick<ServiceCatalogRepository, "findById">,
   ) {}
 
   async getEntryTariffWarning(
@@ -83,7 +87,8 @@ export class ChargeService {
   // GET /impound-processes/:id/charges — o ledger (charging:read).
   async list(actor: ChargeActorContext, processId: string): Promise<readonly ProcessCharge[]> {
     const normalizedId = parseRequiredUuid(processId, "processId");
-    return this.repository.listCharges({ tenantId: actor.tenantId, processId: normalizedId });
+    const charges = await this.repository.listCharges({ tenantId: actor.tenantId, processId: normalizedId });
+    return this.catalogForNames ? withChargeCatalogNames(actor.tenantId, charges, this.catalogForNames) : charges;
   }
 
   // POST /impound-processes/:id/charges — REMOVAL/ADDITIONAL/ADJUSTMENT manual (charging:create). DAILY é privativa
@@ -282,7 +287,7 @@ export class ChargeService {
     return {
       processId: normalizedId,
       currency,
-      lines,
+      lines: this.catalogForNames ? await withChargeCatalogNames(actor.tenantId, lines, this.catalogForNames) : lines,
       subtotals,
       total,
       paidTotal: centsToMoneyString(paidCents),
@@ -768,12 +773,14 @@ const memoryRepository = new InMemoryChargeRepository(getMemoryImpoundRepository
 let defaultChargeServicePromise: Promise<ChargeService> | undefined;
 
 export function createMemoryChargeService(): ChargeService {
-  return new ChargeService(memoryRepository, createMemoryResolveTariff(), catalogTermsResolver(getMemoryServiceCatalogRepositoryForTests()));
+  const catalog = getMemoryServiceCatalogRepositoryForTests();
+  return new ChargeService(memoryRepository, createMemoryResolveTariff(), catalogTermsResolver(catalog), catalog);
 }
 
 // Testes InMemory injetam um resolveTariff STUB (determinismo + fail-closed) sobre o MESMO repo de memória.
 export function createChargeServiceWithResolver(resolveTariff: TariffResolver): ChargeService {
-  return new ChargeService(memoryRepository, resolveTariff, catalogTermsResolver(getMemoryServiceCatalogRepositoryForTests()));
+  const catalog = getMemoryServiceCatalogRepositoryForTests();
+  return new ChargeService(memoryRepository, resolveTariff, catalogTermsResolver(catalog), catalog);
 }
 
 // B-LEG-M03-03b — franquia e teto do item, lidos pela porta que JÁ EXISTE (ServiceCatalogRepository.findById,
@@ -805,13 +812,39 @@ export function resetChargeRuntimeForTests(): void {
   defaultChargeServicePromise = undefined;
 }
 
+export async function createDefaultEntryChargeOptionPorts(): Promise<EntryChargeOptionPorts> {
+  const impound = await createDefaultImpoundService();
+  if (env.CORE_SAAS_PERSISTENCE !== "prisma") {
+    return {
+      getProcess: (actor, id) => impound.get(actor, id),
+      repository: memoryRepository,
+      catalog: getMemoryServiceCatalogRepositoryForTests(),
+      resolveCatalogMeta: catalogTermsResolver(getMemoryServiceCatalogRepositoryForTests()),
+      resolveTariff: createMemoryResolveTariff(),
+    };
+  }
+  const { createPrismaChargeRepository } = await import("./charge-prisma.repository.js");
+  const { createPrismaServiceCatalogRepository } = await import("../service-catalog/service-catalog-prisma.repository.js");
+  const { createResolveTariff } = await import("../tariffs/tariff-resolution.js");
+  const catalog = await createPrismaServiceCatalogRepository();
+  return {
+    getProcess: (actor, id) => impound.get(actor, id),
+    repository: await createPrismaChargeRepository(),
+    catalog,
+    resolveCatalogMeta: catalogTermsResolver(catalog),
+    resolveTariff: await createResolveTariff(),
+  };
+}
+
 async function createPrismaChargeService(): Promise<ChargeService> {
   const { createPrismaChargeRepository } = await import("./charge-prisma.repository.js");
   const { createResolveTariff } = await import("../tariffs/tariff-resolution.js");
   const { createPrismaServiceCatalogRepository } = await import("../service-catalog/service-catalog-prisma.repository.js");
+  const catalog = await createPrismaServiceCatalogRepository();
   return new ChargeService(
     await createPrismaChargeRepository(),
     await createResolveTariff(),
-    catalogTermsResolver(await createPrismaServiceCatalogRepository()),
+    catalogTermsResolver(catalog),
+    catalog,
   );
 }

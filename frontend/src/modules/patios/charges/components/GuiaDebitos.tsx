@@ -53,6 +53,7 @@ export function GuiaDebitos({
   const hasLines = Boolean(statement && statement.lines.length > 0);
 
   return (
+    <div className="m03-guia-debitos">
     <Card title="Guia de débitos" action={launchAction}>
       {denied ? (
         <EmptyState
@@ -113,13 +114,27 @@ export function GuiaDebitos({
                 <span>{formatMoney(subtotal.total, statement.currency)}</span>
               </div>
             ))}
+            <div style={totalsRow}><span>Pago</span><span>{formatMoney(statement.paidTotal, statement.currency)}</span></div>
             <div style={{ ...totalsRow, borderTop: "1px solid #E2E8F0", marginTop: 4, fontSize: 16, fontWeight: 700, color: "#0F172A" }}>
               {/* Honestidade: sob reconciliação pendente o ledger (append-only) inclui diárias que o PR-10 estornará —
                   o rótulo vira "apurado" (memória de cálculo), não "devido". Caso normal = "Total devido". */}
               <span>{statement.reconciliationPending || statement.overAccruedDailies > 0 ? "Total apurado (memória de cálculo)" : "Total devido"}</span>
               <span>{formatMoney(statement.total, statement.currency)}</span>
             </div>
+            <div style={totalsRow}><strong>Saldo devido</strong><strong>{formatMoney(statement.balance, statement.currency)}</strong></div>
           </div>
+
+          {statement.projectedLines ? (
+            <div aria-label="Simulação de retirada">
+              <strong>Simulação de retirada</strong>
+              {statement.projectionBlocked ? <Alert title="Simulação indisponível" tone="warning">Não há tarifa vigente para projetar as diárias.</Alert> : (
+                <>
+                  <p>Total simulado: {formatMoney(statement.projectedTotal, statement.currency)}</p>
+                  <p>Saldo simulado: {formatMoney(statement.projectedBalance, statement.currency)}</p>
+                </>
+              )}
+            </div>
+          ) : null}
 
           {statement.cap ? (
             <div style={capBox}>
@@ -139,6 +154,7 @@ export function GuiaDebitos({
         </>
       ) : null}
     </Card>
+    </div>
   );
 }
 
@@ -151,7 +167,13 @@ function ChargeLineLabel({ line, model }: { readonly line: ChargeLine; readonly 
       {line.kind === "DAILY" ? (
         <small style={legendStyle}>{`${getDailyWindowLabel(model)} · ref. ${formatRefDate(line.refDate)}`}</small>
       ) : (
-        <small style={legendStyle}>{line.kindLabel}</small>
+        <small style={legendStyle}>
+          {line.kindLabel}
+          {line.informedQuantity ? ` · Informada: ${line.informedQuantity}` : ""}
+          {line.quantity ? ` · Cobrada: ${line.quantity}` : ""}
+          {line.franchiseApplied ? ` · Franquia: ${line.franchiseApplied}` : ""}
+          {line.capApplied ? ` · Teto: ${line.capApplied}` : ""}
+        </small>
       )}
       {line.settledAt ? <small style={{ ...legendStyle, color: "#16A34A" }}>Quitado em {formatDateTime(line.settledAt)}</small> : null}
     </div>
