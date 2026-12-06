@@ -54,7 +54,7 @@ export function planVehicleFill(
   const vehicleBrand = fillIfBlank(current.vehicleBrand, normalized.brand, "vehicleBrand", fields);
   const vehicleModel = fillIfBlank(current.vehicleModel, normalized.model, "vehicleModel", fields);
   const vehicleColor = fillIfBlank(current.vehicleColor, normalized.color, "vehicleColor", fields);
-  const vehicleYear = fillIfBlank(current.vehicleYear, normalized.year, "vehicleYear", fields);
+  const vehicleYear = isBlank(current.vehicleYear) && normalized.year !== null ? (fields.push("vehicleYear"), normalized.year) : (current.vehicleYear ?? null);
 
   // Chassis and renavam only when vehicle is identified
   let vehicleChassis: string | null = null;
@@ -87,23 +87,23 @@ function normalizeProviderVehicle(vehicle: VehicleRegistryVehicle): {
     brand: nullableString(vehicle.brand, 80) ?? null,
     model: nullableString(vehicle.model, 80) ?? null,
     color: nullableString(vehicle.color, 40) ?? null,
-    year: nullableYear(vehicle.year) ?? null,
+    year: typeof vehicle.year === "number" ? vehicle.year : null,
     chassis: parseChassis(vehicle.chassis) ?? null,
     renavam: parseRenavam(vehicle.renavam) ?? null,
   };
 }
 
 function fillIfBlank(
-  currentValue: string | number | null | undefined,
+  currentValue: unknown,
   newValue: string | number | null,
   fieldName: string,
   fields: string[],
-): string | number | null {
+): string | null {
   if (isBlank(currentValue) && newValue !== null && newValue !== undefined) {
     fields.push(fieldName);
-    return newValue;
+    return String(newValue);
   }
-  return (currentValue ?? null) as string | number | null;
+  return typeof currentValue === "string" ? currentValue : null;
 }
 
 function isBlank(value: unknown): boolean {

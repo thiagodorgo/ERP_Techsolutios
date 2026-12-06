@@ -121,8 +121,6 @@ export interface ExternalVehicleLookupRepository {
   recordVehicleResult(input: RecordVehicleLookupInput): Promise<AccountedVehicleCall>;
   recordUnappliedVehicleResult(input: RecordVehicleLookupInput): Promise<AccountedVehicleCall>;
   listVehicleCallsByProcess(tenantId: string, processId: string, page: ExternalLookupPage): Promise<AccountedVehicleCallPage>;
-  reserve(tenantId: string, userId: string, now: Date, processId: string, clientActionId: string): Promise<ExternalLookupReservation>;
-  recordFailure(input: Omit<RecordVehicleLookupInput, "result"> & { lookupKind: "VEHICLE" }, reason: string): Promise<AccountedVehicleCall>;
 }
 
-export type ExtendedExternalLookupRepository = ExternalLookupRepository & ExternalVehicleLookupRepository;
+
