@@ -294,6 +294,9 @@
   "GET /api/v1/impound-processes/:processId/auction/settlement": {
     "classe": "SEM-DADO-DE-OS"
   },
+  "GET /api/v1/impound-processes/:processId/charge-comments": {
+    "classe": "NAO-ALCANCADA"
+  },
   "GET /api/v1/impound-processes/:processId/charges": {
     "classe": "NAO-ALCANCADA"
   },
