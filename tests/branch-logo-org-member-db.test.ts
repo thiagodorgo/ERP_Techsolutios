@@ -115,7 +115,7 @@ if (!url) {
     }
     const before = calls.length;
     await assert.rejects(() => service.getLogoDownloadByYard(actor, "abc"), (error: unknown) =>
-      typeof error === "object" && error !== null && "statusCode" in error && error.statusCode === 400 && "reason" in error && error.reason === "invalid_uuid");
+      typeof error === "object" && error !== null && "statusCode" in error && error.statusCode === 400 && "code" in error && error.code === "BRANCH_INVALID" && "reason" in error && error.reason === "invalid_uuid");
     assert.equal(calls.length, before);
     await assert.rejects(() => service.getLogoDownloadByYard({ ...actor, roles: [] }, "abc"), (error: unknown) =>
       typeof error === "object" && error !== null && "statusCode" in error && error.statusCode === 403 && "reason" in error && error.reason === "role_required");
