@@ -1,105 +1,381 @@
-// B-LEG-M02-15a — executor do projetor de vistorias históricas.
-// Aplica o plano em UMA transação Prisma: ChecklistRun + ChecklistRunAnswer + LegacyInspectionMap.
-// Falha atômica não grava metade (A4). Nunca descarta linha nem coluna vazia.
+// B-LEG-M02-15a — executor do projetor de vistorias históricas (E2.3-D3 a D9 com as trocas de E3.2).
+// Aplica o planejador PURO de m02.ts contra o banco: TODA linha vira acervo + mapa; a pendência é
+// explícita (D7) e a run histórica só nasce quando tudo está comprovado (D5), com o veículo resolvido
+// para EXATAMENTE um processo de custódia pela porta declarada do LegacyRecordMap (D6).
+// Escritas em fatias de no máximo LEGACY_M02_SLICE_SIZE linhas de origem, cada fatia numa transação
+// `withTenantRls`; dentro da fatia, primeiro se lê os mapas existentes e só depois se escreve (D8).
+// Repetir não duplica e converge para o mesmo estado; origem com conteúdo divergente falha fechado
+// (E3.2-D3). A 15a não cria processo, veículo, modelo de pátio nem mapa de `veiculos`.
 
-import type { PrismaClient } from "@prisma/client";
+import type { Prisma, PrismaClient } from "@prisma/client";
 
 import { withTenantRls } from "../../../database/rls.js";
-import type {
-  LegacyM02InspectionCounters,
-  ProjectLegacyM02InspectionsInput,
+import type { YardVehicleInspectionType } from "../../checklists/yard-checklist.types.js";
+import { legacyIssueKeyRef } from "../legacy-import-issues.service.js";
+import type { LegacyImportIssueCode, LegacyImportIssueDraft } from "../legacy-import-issues.types.js";
+import {
+  LegacyImportError,
+  type LegacyM02InspectionCounters,
+  type ProjectLegacyM02InspectionsInput,
 } from "../legacy-import.types.js";
-import { planLegacyM02Inspections, type LegacyInspectionSourceRow } from "./m02.js";
+import {
+  LEGACY_M02_TABLE_SPECS,
+  planLegacyM02Projection,
+  type PlannedLegacyM02Issue,
+  type PlannedLegacyM02Row,
+} from "./m02.js";
+
+/** D8 — máximo de linhas de origem por transação; os testes leem esta constante. */
+export const LEGACY_M02_SLICE_SIZE = 50;
+
+const VEHICLE_COLUMN_BY_TABLE: ReadonlyMap<string, string> = new Map(
+  LEGACY_M02_TABLE_SPECS.map((spec) => [spec.name, spec.vehicleColumn]),
+);
+
+type YardTemplateRef = { readonly id: string; readonly version: number };
 
 export async function applyLegacyM02Inspections(
   client: PrismaClient,
   tenantId: string,
   input: ProjectLegacyM02InspectionsInput,
 ): Promise<LegacyM02InspectionCounters> {
-  const rows = input.inspectionRows as readonly LegacyInspectionSourceRow[];
+  // D2 — validação completa da entrada contra o catálogo ANTES de tocar o banco.
+  const plan = planLegacyM02Projection({ snapshotDate: input.snapshotDate, tables: input.tables });
 
-  // Agrupa linhas por tabela de origem (cada tabela tem seu vehicle_kind).
-  const byTable = new Map<string, LegacyInspectionSourceRow[]>();
-  for (const row of rows) {
-    const table = String(row._source_table ?? "vistoria1").trim();
-    if (!byTable.has(table)) byTable.set(table, []);
-    byTable.get(table)!.push(row);
-  }
-
-  // Planeja cada tabela separadamente (vehicle_kind deduzido da tabela).
-  const allPlanned: { sourceTable: string; planned: ReturnType<typeof planLegacyM02Inspections> }[] = [];
-  let totalHeld = 0;
-  let totalSource = 0;
-
-  for (const [table, tableRows] of byTable) {
-    const plan = planLegacyM02Inspections(table, tableRows);
-    allPlanned.push({ sourceTable: table, planned: plan });
-    totalSource += tableRows.length;
-    totalHeld += plan.held.length;
-  }
-
-  // Grava tudo em UMA transação (A4: falha atômica → nada gravado).
-  let projected = 0;
-
+  // E3.2-D5 — exatamente um modelo de pátio publicado por tipo presente na entrada, antes de qualquer
+  // escrita; zero ou mais de um falha fechado com o código do plano.
+  const typesPresent = [...new Set(plan.rows.map((row) => row.vehicleInspectionType))].sort();
+  const templates = new Map<YardVehicleInspectionType, YardTemplateRef>();
+  const componentsByType = new Map<YardVehicleInspectionType, ReadonlyMap<string, string>>();
   await withTenantRls(client, tenantId, async (tx) => {
-    for (const { sourceTable, planned: plan } of allPlanned) {
-      for (const insp of plan.planned) {
-        // 1. Cria ChecklistRun
-        const run = await tx.checklistRun.create({
-          data: {
-            tenant_id: tenantId,
-            template_id: input.yardTemplateId,
-            template_version: input.yardTemplateVersion,
-            role: insp.direction === "E" ? "custody_yard" : "custody_exit",
-            status: "completed",
-            started_at: insp.businessDate ?? new Date(),
-            completed_at: insp.businessDate ?? new Date(),
-            started_by: input.actorUserId ?? null,
-            completed_by: input.actorUserId ?? null,
-          },
+    const published = await tx.checklistTemplate.findMany({
+      where: {
+        tenant_id: tenantId,
+        status: "published",
+        deleted_at: null,
+        schema: { path: ["kind"], equals: "yard_inspection" },
+      },
+    });
+    for (const type of typesPresent) {
+      const matching = published.filter((template) => yardTemplateTypeOf(template.schema) === type);
+      if (matching.length === 0) throw new Error(`legacy_m02_yard_template_missing:${type}`);
+      if (matching.length > 1) throw new Error(`legacy_m02_yard_template_ambiguous:${type}`);
+      const template = matching[0]!;
+      templates.set(type, { id: template.id, version: template.version });
+      const components = await tx.checklistTemplateComponent.findMany({
+        where: { tenant_id: tenantId, template_id: template.id },
+      });
+      componentsByType.set(
+        type,
+        new Map(components.map((component) => [component.component_key, component.id])),
+      );
+    }
+  });
+
+  // D5 — componente ausente para uma resposta candidata: erro antes de qualquer escrita.
+  for (const row of plan.rows) {
+    if (row.run === null) continue;
+    const components = componentsByType.get(row.vehicleInspectionType);
+    for (const answer of row.run.answers) {
+      if (!components?.has(answer.componentKey)) {
+        throw new Error(`legacy_m02_component_missing:${answer.componentKey}`);
+      }
+    }
+  }
+
+  let total = 0;
+  let projected = 0;
+  let held = 0;
+  for (let start = 0; start < plan.rows.length; start += LEGACY_M02_SLICE_SIZE) {
+    const slice = plan.rows.slice(start, start + LEGACY_M02_SLICE_SIZE);
+    const counters = await withTenantRls(client, tenantId, (tx) =>
+      applySlice(tx, tenantId, input, templates, componentsByType, slice),
+    );
+    total += counters.total;
+    projected += counters.projected;
+    held += counters.held;
+  }
+  return { total, projected, held };
+}
+
+function yardTemplateTypeOf(schema: Prisma.JsonValue): YardVehicleInspectionType | null {
+  if (typeof schema !== "object" || schema === null || Array.isArray(schema)) return null;
+  const value = (schema as Record<string, unknown>).vehicleInspectionType;
+  return typeof value === "string" ? (value as YardVehicleInspectionType) : null;
+}
+
+async function applySlice(
+  tx: Prisma.TransactionClient,
+  tenantId: string,
+  input: ProjectLegacyM02InspectionsInput,
+  templates: ReadonlyMap<YardVehicleInspectionType, YardTemplateRef>,
+  componentsByType: ReadonlyMap<YardVehicleInspectionType, ReadonlyMap<string, string>>,
+  slice: readonly PlannedLegacyM02Row[],
+): Promise<LegacyM02InspectionCounters> {
+  // D8 — ordem dentro da fatia: primeiro lê os mapas existentes das origens, só depois escreve.
+  const existingMaps = new Map<string, { readonly id: string; readonly runId: string | null }>();
+  if (slice.length > 0) {
+    const found = await tx.legacyInspectionMap.findMany({
+      where: {
+        tenant_id: tenantId,
+        source_system: input.sourceSystem,
+        OR: slice.map((row) => ({ source_table: row.sourceTable, source_key: row.sourceKey })),
+      },
+    });
+    for (const map of found) {
+      existingMaps.set(originKey(map.source_table, map.source_key), { id: map.id, runId: map.run_id });
+    }
+  }
+
+  let projected = 0;
+  let held = 0;
+  for (const row of slice) {
+    const existing = existingMaps.get(originKey(row.sourceTable, row.sourceKey)) ?? null;
+
+    // D6 — veículo → EXATAMENTE um processo de custódia, pelo mapa declarado (a 15a não o cria).
+    let process: { readonly id: string; readonly branchId: string | null } | null = null;
+    const extraIssues: PlannedLegacyM02Issue[] = [];
+    if (row.run !== null && row.vehicleSourceKey !== null) {
+      const vehicleColumn = VEHICLE_COLUMN_BY_TABLE.get(row.sourceTable)!;
+      const destinations = await tx.legacyRecordMap.findMany({
+        where: {
+          tenant_id: tenantId,
+          source_system: input.sourceSystem,
+          source_table: "veiculos",
+          source_key: row.vehicleSourceKey,
+          target_model: "ImpoundProcess",
+        },
+      });
+      const targetIds = [...new Set(destinations.map((destination) => destination.target_id))];
+      if (targetIds.length === 1) {
+        const resolved = await tx.impoundProcess.findFirst({
+          where: { tenant_id: tenantId, id: targetIds[0] },
+          select: { id: true, branch_id: true },
         });
+        if (resolved) process = { id: resolved.id, branchId: resolved.branch_id };
+      }
+      if (process === null) {
+        extraIssues.push({
+          code: "ORPHAN_PARENT",
+          column: vehicleColumn,
+          issueClass: targetIds.length > 1 ? "ambiguous_destination" : "no_unique_destination",
+        });
+      }
+    }
 
-        // 2. Cria ChecklistRunAnswer para cada item S/N/A.
-        // Usa componentMap quando disponível; senão, usa o label diretamente (testes sintéticos).
-        for (const item of insp.items) {
-          const componentId = input.componentMap?.[item.componentLabel] ?? item.componentLabel;
-          await tx.checklistRunAnswer.create({
-            data: {
-              tenant_id: tenantId,
-              run_id: run.id,
-              component_id: componentId,
-              value: { answer: item.value },
-              metadata: {
-                source: "legacy_import",
-                source_table: sourceTable,
-                source_key: insp.sourceKey,
-                epoch: insp.epoch,
-              },
-            },
-          });
-        }
+    // E3.2-D3 — o original inteiro vai ao acervo SEMPRE (upsert pela origem), e a conferência de
+    // identidade roda para toda linha, em toda execução, antes de o D8 decidir pular.
+    const record = await archiveRow(tx, tenantId, input, row, process?.branchId ?? null);
 
-        // 3. Cria LegacyInspectionMap
-        await tx.legacyInspectionMap.create({
+    // E3.2-D3 — anexo pendente por coluna de assinatura preenchida: busca e só então cria (repetir
+    // não duplica). Sem chave de armazenamento e sem hash; os bytes são da 15b.
+    for (const column of row.signatureColumns) {
+      const attachment = await tx.historicalAttachment.findFirst({
+        where: {
+          tenant_id: tenantId,
+          historical_record_id: record.id,
+          source_column: column,
+          kind: "legacy_base64",
+        },
+      });
+      if (!attachment) {
+        await tx.historicalAttachment.create({
           data: {
             tenant_id: tenantId,
-            source_system: input.sourceSystem,
-            source_table: sourceTable,
-            source_key: insp.sourceKey,
-            run_id: run.id,
-            epoch: insp.epoch,
-            vehicle_kind: insp.vehicleKind,
-            direction: insp.direction,
+            historical_record_id: record.id,
+            source_table: row.sourceTable,
+            source_column: column,
+            kind: "legacy_base64",
+            status: "pending_ingestion",
             import_batch_id: input.importBatchId,
             created_by: input.actorUserId ?? null,
             updated_by: input.actorUserId ?? null,
           },
         });
-
-        projected++;
       }
     }
-  });
 
-  return { total: totalSource, projected, held: totalHeld };
+    if (existing?.runId) {
+      // D8 — origem com run: pula; o estado continua "projetada" (igual na 1ª execução e no replay).
+      projected += 1;
+      continue;
+    }
+
+    let runId: string | null = null;
+    if (row.run !== null && process !== null) {
+      // D5 — run histórica somente leitura: completed, papel pelo sentido, instante pela régua do M01.
+      const template = templates.get(row.vehicleInspectionType)!;
+      const components = componentsByType.get(row.vehicleInspectionType)!;
+      const run = await tx.checklistRun.create({
+        data: {
+          tenant_id: tenantId,
+          template_id: template.id,
+          template_version: template.version,
+          role: row.run.role,
+          status: "completed",
+          related_entity_type: "impound_process",
+          related_entity_id: process.id,
+          started_at: new Date(row.run.startedAt),
+          completed_at: new Date(row.run.completedAt),
+          started_by: input.actorUserId ?? null,
+          completed_by: input.actorUserId ?? null,
+        },
+      });
+      if (row.run.answers.length > 0) {
+        await tx.checklistRunAnswer.createMany({
+          data: row.run.answers.map((answer) => ({
+            tenant_id: tenantId,
+            run_id: run.id,
+            component_id: components.get(answer.componentKey)!,
+            value: answer.value,
+            metadata: {
+              source: "legacy_import",
+              source_table: row.sourceTable,
+              source_key: row.sourceKey,
+              epoch: row.epoch,
+            },
+          })),
+        });
+      }
+      await tx.impoundProcessChecklistLink.create({
+        data: {
+          tenant_id: tenantId,
+          process_id: process.id,
+          checklist_run_id: run.id,
+          link_source: "AUTO",
+          created_by: input.actorUserId ?? null,
+        },
+      });
+      runId = run.id;
+    }
+
+    // D4 — mapa para toda linha: um por origem, sempre apontando para o acervo; `run_id` só com run.
+    // A única atualização permitida num mapa existente é preencher o `run_id` quando a run nasce (D8).
+    if (existing) {
+      if (runId !== null) {
+        await tx.legacyInspectionMap.update({
+          where: { tenant_id_id: { tenant_id: tenantId, id: existing.id } },
+          data: { run_id: runId, updated_by: input.actorUserId ?? null },
+        });
+      }
+    } else {
+      await tx.legacyInspectionMap.create({
+        data: {
+          tenant_id: tenantId,
+          source_system: input.sourceSystem,
+          source_table: row.sourceTable,
+          source_key: row.sourceKey,
+          historical_record_id: record.id,
+          run_id: runId,
+          epoch: row.epoch,
+          vehicle_kind: row.vehicleInspectionType,
+          direction: row.direction,
+          import_batch_id: input.importBatchId,
+          created_by: input.actorUserId ?? null,
+          updated_by: input.actorUserId ?? null,
+        },
+      });
+      // D7/D8 — pendência explícita só quando a origem é encontrada pela primeira vez: origem em
+      // espera que continua em espera não ganha nada novo (a pendência antiga fica para fechamento
+      // humano). O motivo cita a coluna e a classe do problema, nunca texto livre da linha.
+      for (const issue of mergeIssuesByCode(input.sourceSystem, row, extraIssues)) {
+        await tx.legacyImportIssue.upsert({
+          where: {
+            tenant_id_import_batch_id_source_table_source_key_ref_issue_code: {
+              tenant_id: tenantId,
+              import_batch_id: input.importBatchId,
+              source_table: issue.sourceTable,
+              source_key_ref: issue.sourceKeyRef,
+              issue_code: issue.issueCode,
+            },
+          },
+          create: {
+            tenant_id: tenantId,
+            import_batch_id: input.importBatchId,
+            source_table: issue.sourceTable,
+            source_key_ref: issue.sourceKeyRef,
+            issue_code: issue.issueCode,
+            severity: issue.severity,
+            reason: issue.reason,
+            created_by: input.actorUserId ?? null,
+            updated_by: input.actorUserId ?? null,
+          },
+          update: {},
+        });
+      }
+    }
+
+    if (runId !== null) projected += 1;
+    else held += 1;
+  }
+  return { total: slice.length, projected, held };
+}
+
+async function archiveRow(
+  tx: Prisma.TransactionClient,
+  tenantId: string,
+  input: ProjectLegacyM02InspectionsInput,
+  row: PlannedLegacyM02Row,
+  branchId: string | null,
+) {
+  const saved = await tx.historicalRecord.upsert({
+    where: {
+      tenant_id_source_table_source_key: {
+        tenant_id: tenantId,
+        source_table: row.sourceTable,
+        source_key: row.sourceKey,
+      },
+    },
+    create: {
+      tenant_id: tenantId,
+      source_system: input.sourceSystem,
+      source_table: row.sourceTable,
+      source_key: row.sourceKey,
+      record_class: "historical",
+      // D3 — `undetermined` sem data válida; a data civil válida vale mesmo com a linha em espera.
+      period_state: row.businessDate === null ? "undetermined" : "historical",
+      branch_id: branchId,
+      business_date: row.businessDate === null ? null : new Date(`${row.businessDate}T00:00:00.000Z`),
+      payload: row.payload as Prisma.InputJsonObject,
+      payload_schema_version: `${row.sourceTable}@1`,
+      integrity_sha256: row.integritySha256,
+      import_batch_id: input.importBatchId,
+      created_by: input.actorUserId ?? null,
+      updated_by: input.actorUserId ?? null,
+    },
+    update: {},
+  });
+  // E3.2-D3 — origem divergente falha fechado: nada é sobrescrito e a fatia inteira recua.
+  if (saved.integrity_sha256 !== row.integritySha256 || saved.source_system !== input.sourceSystem) {
+    throw new LegacyImportError(
+      "legacy_import_checkpoint_identity_mismatch",
+      `source_record_changed:${row.sourceTable}:${row.sourceKey}`,
+    );
+  }
+  return saved;
+}
+
+function originKey(sourceTable: string, sourceKey: string): string {
+  return `${sourceTable}\n${sourceKey}`;
+}
+
+function mergeIssuesByCode(
+  sourceSystem: string,
+  row: PlannedLegacyM02Row,
+  extraIssues: readonly PlannedLegacyM02Issue[],
+): readonly LegacyImportIssueDraft[] {
+  const reasonsByCode = new Map<LegacyImportIssueCode, string[]>();
+  for (const issue of [...row.issues, ...extraIssues]) {
+    const reasons = reasonsByCode.get(issue.code) ?? [];
+    reasons.push(`${issue.column}:${issue.issueClass}`);
+    reasonsByCode.set(issue.code, reasons);
+  }
+  const sourceKeyRef = legacyIssueKeyRef(sourceSystem, row.sourceTable, row.sourceKey);
+  return [...reasonsByCode.entries()].map(([issueCode, reasons]) => ({
+    sourceTable: row.sourceTable,
+    sourceKeyRef,
+    issueCode,
+    severity: "review" as const,
+    reason: reasons.join(";"),
+  }));
 }

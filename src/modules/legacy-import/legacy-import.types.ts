@@ -166,15 +166,13 @@ export type ProjectLegacyM02InspectionsInput = {
   readonly sourceSystem: string;
   readonly importBatchId: string;
   readonly actorUserId?: string | null;
-  /** Linhas das 6 tabelas de vistoria: vistoria1, vistoriacarro, vistoriamoto, vistoriaveiculo, vistoriacaminhao, vistoriacarreta. */
-  readonly inspectionRows: readonly Readonly<Record<string, unknown>>[];
-  /** De-para aprovado: código da empresa antiga → id da filial dentro da organização (D-M02-7). */
-  readonly sourceOrganizationMap?: Readonly<Record<string, string>>;
-  /** Template versionado aprovado para o checklist do pátio (M02-01). */
-  readonly yardTemplateId: string;
-  readonly yardTemplateVersion: number;
-  /** De-para coluna antiga → UUID do ChecklistTemplateComponent. */
-  readonly componentMap?: Readonly<Record<string, string>>;
+  /** Data do original da virada (aaaa-mm-dd): teto de plausibilidade da régua do M01, nunca o relógio da máquina. */
+  readonly snapshotDate: string;
+  /** Entrada por tabela (E2.3-D2): só as 6 tabelas reais do catálogo; nenhuma coluna é adivinhada. */
+  readonly tables: readonly {
+    readonly name: string;
+    readonly rows: readonly Readonly<Record<string, unknown>>[];
+  }[];
 };
 
 export type LegacyM02InspectionCounters = {

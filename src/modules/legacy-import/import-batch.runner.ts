@@ -2,7 +2,12 @@ import type { LegacyImportBatch } from "@prisma/client";
 
 import type { LegacyColumnPlan } from "./legacy-column-plan.js";
 import { reconcileLegacyImportCounters } from "./legacy-import-issues.service.js";
-import type { LegacyImportBatchIdentity, LegacyImportCounters, LegacyImportRepository } from "./legacy-import.types.js";
+import type {
+  LegacyImportBatchIdentity,
+  LegacyImportCounters,
+  LegacyImportRepository,
+  LegacyM02InspectionCounters,
+} from "./legacy-import.types.js";
 import { transformLegacyRow, type LegacySourceRow } from "./legacy-row.transformer.js";
 
 export type LegacyImportTableInput = {
@@ -49,11 +54,13 @@ export type RunLegacyImportInput = LegacyImportBatchIdentity & {
     import("./legacy-import.types.js").ProjectLegacyM09FoundationInput,
     "sourceSystem" | "importBatchId" | "actorUserId" | "sourceOrganizationMap"
   >;
-  /** B-LEG-M02-15a — projetor de vistorias históricas: rows das 6 tabelas de vistoria + template aprovado. */
+  /** B-LEG-M02-15a — projetor de vistorias históricas: entrada por tabela + data do original (E2.3-D2). */
   readonly m02Projection?: {
-    readonly inspectionRows: readonly LegacySourceRow[];
-    readonly yardTemplateId: string;
-    readonly yardTemplateVersion: number;
+    readonly snapshotDate: string;
+    readonly tables: readonly {
+      readonly name: string;
+      readonly rows: readonly LegacySourceRow[];
+    }[];
   };
 };
 
@@ -115,7 +122,18 @@ export class LegacyImportBatchRunner {
     await this.projectBranches(input, batch.id);
     await this.projectM09Foundation(input, batch.id);
 
-    await this.projectM02Inspections(input, batch.id);
+    // D9 — contadores do M02 por DELTA contra o checkpoint anterior do lote: retomar o mesmo lote
+    // não conta duas vezes. A chave `m02` só entra no checkpoint final quando a projeção rodou.
+    const previousM02 = m02CheckpointOf(batch.checkpoint);
+    const m02Result = await this.projectM02Inspections(input, batch.id);
+    if (m02Result) {
+      counters = {
+        rowsRead: counters.rowsRead + BigInt(m02Result.total - (previousM02?.total ?? 0)),
+        rowsWritten: counters.rowsWritten + BigInt(m02Result.projected - (previousM02?.projected ?? 0)),
+        rowsHeld: counters.rowsHeld + BigInt(m02Result.held - (previousM02?.held ?? 0)),
+        rowsSkippedStructureOnly: counters.rowsSkippedStructureOnly,
+      };
+    }
 
     reconcileLegacyImportCounters(counters);
     if (await this.repository.countOpenBlockingIssues(input.tenantId, batch.id)) {
@@ -123,7 +141,13 @@ export class LegacyImportBatchRunner {
     }
     return this.repository.resumeBatch(input.tenantId, batch.id, {
       ...input,
-      checkpoint: { nextTableIndex: input.tables.length, complete: true },
+      checkpoint: m02Result
+        ? {
+            nextTableIndex: input.tables.length,
+            complete: true,
+            m02: { total: m02Result.total, projected: m02Result.projected, held: m02Result.held },
+          }
+        : { nextTableIndex: input.tables.length, complete: true },
       counters,
       state: "done",
       finishedAt: new Date(),
@@ -167,17 +191,18 @@ export class LegacyImportBatchRunner {
     });
   }
 
-  private async projectM02Inspections(input: RunLegacyImportInput, importBatchId: string): Promise<void> {
-    if (!this.repository.projectM02Inspections) return;
-    if (!input.m02Projection) return;
-    await this.repository.projectM02Inspections(input.tenantId, {
+  private async projectM02Inspections(
+    input: RunLegacyImportInput,
+    importBatchId: string,
+  ): Promise<LegacyM02InspectionCounters | null> {
+    if (!this.repository.projectM02Inspections) return null;
+    if (!input.m02Projection) return null;
+    return this.repository.projectM02Inspections(input.tenantId, {
       sourceSystem: input.sourceSystem,
       importBatchId,
       actorUserId: input.actorUserId,
-      inspectionRows: input.m02Projection.inspectionRows,
-      yardTemplateId: input.m02Projection.yardTemplateId,
-      yardTemplateVersion: input.m02Projection.yardTemplateVersion,
-      sourceOrganizationMap: input.sourceOrganizationMap,
+      snapshotDate: input.m02Projection.snapshotDate,
+      tables: input.m02Projection.tables,
     });
   }
 
@@ -214,6 +239,15 @@ function checkpointIndex(value: unknown): number {
   if (typeof value !== "object" || value === null || !("nextTableIndex" in value)) return 0;
   const next = (value as { nextTableIndex?: unknown }).nextTableIndex;
   return Number.isInteger(next) && Number(next) >= 0 ? Number(next) : 0;
+}
+
+/** Estado anterior dos contadores do M02 no checkpoint do lote (D9); null quando nunca rodou. */
+function m02CheckpointOf(value: unknown): LegacyM02InspectionCounters | null {
+  if (typeof value !== "object" || value === null || !("m02" in value)) return null;
+  const m02 = (value as { m02?: unknown }).m02;
+  if (typeof m02 !== "object" || m02 === null) return null;
+  const state = m02 as Record<string, unknown>;
+  return { total: Number(state.total ?? 0), projected: Number(state.projected ?? 0), held: Number(state.held ?? 0) };
 }
 
 function countersFromBatch(batch: LegacyImportBatch): LegacyImportCounters {
