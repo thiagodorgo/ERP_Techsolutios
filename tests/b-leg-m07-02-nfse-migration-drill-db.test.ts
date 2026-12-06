@@ -158,8 +158,8 @@ if (!connectionString) {
   });
 
   test("T-08: migrate deploy aplica a tabela e o catálogo inteiro (índice, constraint, política e RLS) é o medido", async () => {
-    const [{ PrismaPg }, { PrismaClient }] = await Promise.all([import("@prisma/adapter-pg"), import("@prisma/client")]);
-    admin = new PrismaClient({ adapter: new PrismaPg({ connectionString: connectionString! }) });
+    const [{ createPgAdapter }, { PrismaClient }] = await Promise.all([import("../src/database/pg-connection.js"), import("@prisma/client")]);
+    admin = new PrismaClient({ adapter: createPgAdapter(connectionString!) });
     const source = new URL(connectionString!);
     const base = decodeURIComponent(source.pathname.replace(/^\//, "")) || "postgres";
     databaseName = `${base}_m0702a_${randomUUID().replaceAll("-", "").slice(0, 8)}`.slice(0, 63);
@@ -173,7 +173,7 @@ if (!connectionString) {
       env: { ...process.env, DATABASE_URL: target.toString() },
       stdio: "pipe",
     });
-    db = new PrismaClient({ adapter: new PrismaPg({ connectionString: target.toString() }) });
+    db = new PrismaClient({ adapter: createPgAdapter(target.toString()) });
 
     const applied = (await db.$queryRawUnsafe(
       `SELECT count(*)::int AS n FROM _prisma_migrations WHERE migration_name = $1 AND finished_at IS NOT NULL`,
