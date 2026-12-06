@@ -460,19 +460,33 @@ if (!connectionString) {
          JOIN permissions p ON p.id = rp.permission_id
         WHERE p.key = 'fiscal_documents:issue' ORDER BY r.key`,
     )) as Array<{ key: string }>;
-    // Medido no banco PROVISIONADO como o CI (migrate + db:seed): o catálogo de papéis da main JÁ distribui
-    // fiscal_documents:issue a tenant_admin (e super_admin por herança de plataforma) ANTES deste bloco —
-    // divergência pré-existente registrada em RBAC_MATRIX.md (seção B-LEG-M07-02a). Este bloco NÃO acrescenta
-    // concessão nenhuma (E3: grants formais e chave de tela só na 02a-2); a lista abaixo PRENDE o seed real e
-    // avisa se alguém ampliar.
-    assert.deepEqual(granted.map((row) => row.key), [
-      "legacy_complement_issue_fiscal_document",
-      "legacy_unit_authority_manager",
-      "legacy_unit_manager",
-      "super_admin",
-      "tenant_admin",
-    ]);
-    const CANONICAL = ["manager", "operator", "finance", "inventory", "field_technician", "auditor", "support"];
+    // O job backend do CI roda esta suíte no banco SÓ MIGRADO (role_permissions vem apenas das migrações:
+    // as 3 chaves legadas individuais); o job backend-postgres PROVISIONA (migrate + db:seed) e declara isso
+    // com RBAC_DB_PARITY=1 — o mesmo idioma de permission-catalog-db-parity.test.ts e b-leg-m02-01. No banco
+    // provisionado, o catálogo de papéis da main JÁ distribui fiscal_documents:issue a tenant_admin (e
+    // super_admin por herança de plataforma) ANTES deste bloco — divergência pré-existente registrada em
+    // RBAC_MATRIX.md (seção B-LEG-M07-02a). Este bloco NÃO acrescenta concessão nenhuma (E3: grants formais e
+    // chave de tela só na 02a-2); as duas listas abaixo PRENDEM os dois estados e avisam se alguém ampliar.
+    const provisionado = process.env.RBAC_DB_PARITY === "1";
+    assert.deepEqual(
+      granted.map((row) => row.key),
+      provisionado
+        ? [
+            "legacy_complement_issue_fiscal_document",
+            "legacy_unit_authority_manager",
+            "legacy_unit_manager",
+            "super_admin",
+            "tenant_admin",
+          ]
+        : [
+            "legacy_complement_issue_fiscal_document",
+            "legacy_unit_authority_manager",
+            "legacy_unit_manager",
+          ],
+    );
+    const CANONICAL = provisionado
+      ? ["manager", "operator", "finance", "inventory", "field_technician", "auditor", "support"]
+      : ["tenant_admin", "manager", "operator", "finance", "inventory", "field_technician", "auditor", "support"];
     for (const role of CANONICAL) {
       const rows = (await client.$queryRawUnsafe(
         `SELECT count(*)::int AS n FROM role_permissions rp
