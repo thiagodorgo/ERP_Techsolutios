@@ -571,6 +571,10 @@
   "classe": "LEITURA",
   "n": 1
  },
+ "ROTA GET /api/v1/impound-processes/:processId/charge-comments": {
+  "classe": "LEITURA",
+  "n": 1
+ },
  "ROTA GET /api/v1/impound-processes/:processId/charges": {
   "classe": "LEITURA",
   "n": 1
@@ -1944,6 +1948,10 @@
   "n": 1
  },
  "ROTA POST /api/v1/impound-processes/:processId/auction/withdraw-settled": {
+  "classe": "SEM-ALCANCE-CAMPO",
+  "n": 1
+ },
+ "ROTA POST /api/v1/impound-processes/:processId/charge-comments": {
   "classe": "SEM-ALCANCE-CAMPO",
   "n": 1
  },

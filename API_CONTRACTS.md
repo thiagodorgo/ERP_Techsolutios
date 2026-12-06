@@ -1300,6 +1300,8 @@ o estado atual não permite o salto.
 | GET/POST | `/impound-processes/:id/notifications` (+ `/:notificationId/issue`, `/waive`) | `impound:read` / `impound:notify` | Notificações legais do processo. |
 | GET | `/impound-processes/:id/charges` (+ `/charges/statement`) | `charging:read` | Ledger de encargos / memória de cálculo (diária I4). |
 | POST | `/impound-processes/:id/charges` | `charging:create` | Encargo manual (remoção/adicional/ajuste). |
+| GET | `/impound-processes/:id/charge-comments[?chargeId=uuid]` | `charging:read` + `screen:impound_charges` | Observações do processo, com filtro opcional por encargo. Resposta `{data:[{id,processId,chargeId,authorName,body,alert,createdAt}]}`; 400 `invalid_uuid`, 404 `process_not_found`. |
+| POST | `/impound-processes/:id/charge-comments` | `charging:create` + `screen:impound_charges` | Cria observação imutável `{body,chargeId?,alert?}`; 201 com o mesmo DTO; 400 `required_field`/`field_too_long`, 422 `comment_charge_mismatch`, 404 `process_not_found`. `tenant_id` do corpo é ignorado. Auditoria `charging.comment.created` contém somente `hasChargeId` e `alert`. |
 | POST | `/impound-processes/:id/charges/settle` | `charging:settle` | Quitação dos encargos. |
 | GET/POST | `/impound-processes/:id/release` (+ `/start`, `/consume`, `/recipient`, `/checks`, `/approve`, `/for-repair/start`, `/for-repair/return`) | `impound:read`/`transition`, `release:process`/`approve` | Liberação do veículo (I5). |
 | GET/POST | `/impound-processes/:id/auction` (+ `/eligibility`, `/attempts`, `/edicts`, `/appraisal`, `/lot`, `/sale`, `/settlement`, …) | `impound:read`/`transition`, `auction:appraise` | Funil de leilão / elegibilidade (2-strikes, I8) e liquidação em cascata. |

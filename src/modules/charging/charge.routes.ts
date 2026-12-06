@@ -33,6 +33,23 @@ export function createChargeRouter(resolveService: ChargeServiceResolver = creat
   router.use(tenantContextMiddleware);
   router.use(createPersistentRbacContextMiddleware());
 
+  router.get(
+    "/impound-processes/:processId/charge-comments",
+    requirePermission(CHARGING_PERMISSIONS.read),
+    requirePermission(M03_SCREEN_PERMISSIONS.charges),
+    handleAsyncRoute(async (request, response) => {
+      sendResult(response, await controller.listComments(request));
+    }),
+  );
+  router.post(
+    "/impound-processes/:processId/charge-comments",
+    requirePermission(CHARGING_PERMISSIONS.create),
+    requirePermission(M03_SCREEN_PERMISSIONS.charges),
+    handleAsyncRoute(async (request, response) => {
+      sendResult(response, await controller.createComment(request));
+    }),
+  );
+
   // Ledger de encargos (read-only via HTTP; DIÁRIA só pelo motor). Paths de 3 segmentos — sem colisão com o
   // router de impound (/impound-processes, /impound-processes/:id, .../events, .../verify, .../inspection, .../spot).
   router.get(

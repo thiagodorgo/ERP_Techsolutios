@@ -77,6 +77,7 @@ model Tenant {
   impound_process_documents     ImpoundProcessDocument[] // B-LEG-M01-07 — atos versionados (termo de liberação/termo do arrematante)
   impound_presentations         ImpoundPresentation[] // B-LEG-M01-09 — obrigação após liberação para reparo
   process_charges               ProcessCharge[]
+  process_charge_comments       ProcessChargeComment[]
   impound_payment_intents       ImpoundPaymentIntent[] // B-PATIO-REC-01 — cobranças on-line da taxa de pátio
   impound_payment_refs          ImpoundPaymentRef[]    // B-PATIO-REC-01 — referência GLOBAL (só ids e datas)
   daily_accrual_runs            DailyAccrualRun[]
@@ -343,6 +344,7 @@ model User {
   // do conjunto, e por quê" — a pergunta de uma disputa sobre o veículo.
   work_order_checklists_added      WorkOrderChecklist[]    @relation("WorkOrderChecklistAddedBy")
   work_order_checklists_removed    WorkOrderChecklist[]    @relation("WorkOrderChecklistRemovedBy")
+  charge_comments_authored         ProcessChargeComment[]
   custody_events                   CustodyEvent[]          @relation("CustodyEventActor")
   late_entry_grants_requested      ImpoundLateEntryGrant[] @relation("ImpoundLateEntryRequester")
   late_entry_grants_approved       ImpoundLateEntryGrant[] @relation("ImpoundLateEntryApprover")
@@ -4432,6 +4434,7 @@ model ImpoundProcess {
   intake_inspection      IntakeInspection?   // Ω5P PR-06 — 1 vistoria de recepção por processo (I3)
   parked_spots           YardSpot[]          @relation("YardSpotCurrentProcess") // Ω5P PR-06 — FK dura da ocupação (I1)
   charges                ProcessCharge[]     // Ω5P PR-07 — ledger de encargos (diárias I4 + remoção/adicional/ajuste)
+  charge_comments        ProcessChargeComment[]
   notifications          ProcessNotification[] // Ω5P PR-09 — trilha de notificações legais (I6)
   releases               ImpoundRelease[]    // Ω5P PR-10a — liberações do veículo (I5)
   auction_attempts       AuctionAttempt[]    // Ω5P PR-12 — contador append-only de rodadas de leilão desertas (I8)
@@ -4794,12 +4797,33 @@ model ProcessCharge {
   updated_at              DateTime       @default(now()) @updatedAt @db.Timestamptz(6)
   tenant                  Tenant         @relation(fields: [tenant_id], references: [id], onDelete: Restrict)
   process                 ImpoundProcess @relation(fields: [tenant_id, process_id], references: [tenant_id, id], onDelete: Restrict)
+  comments                ProcessChargeComment[]
 
   @@unique([tenant_id, id])
   @@index([tenant_id, process_id])
   @@index([tenant_id, process_id, kind])
   @@index([tenant_id, kind])
   @@map("process_charges")
+}
+
+model ProcessChargeComment {
+  id             String         @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenant_id      String         @db.Uuid
+  process_id     String         @db.Uuid
+  charge_id      String?        @db.Uuid
+  author_user_id String         @db.Uuid
+  body           String
+  alert          Boolean        @default(false)
+  created_at     DateTime       @default(now()) @db.Timestamptz(6)
+  tenant         Tenant         @relation(fields: [tenant_id], references: [id], onDelete: Restrict)
+  process        ImpoundProcess @relation(fields: [tenant_id, process_id], references: [tenant_id, id], onDelete: Restrict)
+  charge         ProcessCharge? @relation(fields: [tenant_id, charge_id], references: [tenant_id, id], onDelete: Restrict)
+  author         User           @relation(fields: [tenant_id, author_user_id], references: [tenant_id, id], onDelete: Restrict)
+
+  @@unique([tenant_id, id])
+  @@index([tenant_id, process_id, created_at])
+  @@index([tenant_id, charge_id])
+  @@map("process_charge_comments")
 }
 
 // Ω5P PR-07 — bookkeeping do SWEEP de diárias (durabilidade/observabilidade, NÃO a fonte de idempotência — essa
