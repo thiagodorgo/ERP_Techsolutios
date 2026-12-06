@@ -123,6 +123,14 @@ export type AccrueDailyChargeResult = {
   readonly charge?: ProcessCharge;
 };
 
+
+// B-LEG-M03-03b — resolvedor de metadados do catálogo (free_allowance, quantity_cap) para R-1 e R-2.
+// Injetado no ChargeService; o repositório memory provê stub, o Prisma lê de service_catalog.
+export type ServiceCatalogMetaResolver = (input: {
+  readonly tenantId: string;
+  readonly serviceCatalogId: string;
+}) => Promise<{ readonly freeAllowance: number | null; readonly quantityCap: number | null } | undefined>;
+
 // Contexto de acumulação de um processo (juntando impound_processes + jurisdiction_profiles + yards.timezone).
 // enteredAt undefined ⇒ processo ainda não entrou (t0 ausente) → nada acumula. frozenAt ⇒ T_stop.
 export type AccrualContext = {

@@ -176,6 +176,24 @@ describe("R-3 Unitário e total", () => {
   });
 });
 
+
+  it("T-12: 0.07 x R$ 0.30 = R$ 0.02 (precisao inteira vs float)", () => {
+    // 7 centesimos * 30 centavos / 100 = Math.round(2.1) = 2 -> 0.02
+    const result = multiplyQuantityMoney(7, 30);
+    assert.strictEqual(result, "0.02");
+  });
+
+  it("T-12: 0.01 x R$ 0.01 = R$ 0.00 (zero com precisao)", () => {
+    // 1 centesimo * 1 centavo / 100 = Math.round(0.01) = 0 -> 0.00
+    const result = multiplyQuantityMoney(1, 1);
+    assert.strictEqual(result, "0.00");
+  });
+
+  it("T-12: 3.33 x R$ 100.00 = R$ 333.00", () => {
+    const result = multiplyQuantityMoney(333, 10000);
+    assert.strictEqual(result, "333.00");
+  });
+
 // ── applyItemTerms (orquestração completa) ──────────────────────────────────────────────────────────────────
 describe("applyItemTerms (R-1 + R-2 combinados)", () => {
   it("T-10+T-11: DISTANCE 10.1 com franquia 10, teto 5, base 0", () => {

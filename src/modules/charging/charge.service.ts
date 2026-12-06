@@ -17,6 +17,7 @@ import {
   type EstornoInstruction,
   type ProcessCharge,
   type ReleaseChargeState,
+  type ServiceCatalogMetaResolver,
   type SettleResult,
 } from "./charge.types.js";
 import {
@@ -52,6 +53,7 @@ export class ChargeService {
   constructor(
     private readonly repository: ChargeRepository,
     private readonly resolveTariff: TariffResolver,
+    private readonly resolveCatalogMeta?: ServiceCatalogMetaResolver,
   ) {}
 
   async getEntryTariffWarning(
