@@ -35,6 +35,14 @@ export type AuctionLotRecord = {
 
 export type AuctionEventFields = Pick<AuctionEventRecord, "branchId" | "name" | "auctionOn" | "edictOn" | "classification" | "legacyClassificationLabel">;
 
+// Lista de eventos (A3): ordem pelos campos do cadastro antigo; desempate sempre por id ascendente.
+export const AUCTION_EVENT_SORT_FIELDS = ["auction_on", "edict_on", "name", "classification", "status", "id"] as const;
+
+export type AuctionEventListQuery = {
+  search: string; sort: (typeof AUCTION_EVENT_SORT_FIELDS)[number]; order: "asc" | "desc";
+  offset: number; limit: number; includeCancelled: boolean;
+};
+
 // Ω5P PR-12 — enums em INGLÊS validados na APP (SEM CHECK de enum no banco). Labels PT-BR ficam no DTO.
 // DESERTED   = rodada de leilão SEM arremate (deserta) — o único outcome que PR-12 GRAVA (regra dos 2-strikes I8).
 // SOLD       = arrematado (rodada com venda) — DECLARADO p/ o PR-13 USÁ-LO; PR-12 NÃO produz.

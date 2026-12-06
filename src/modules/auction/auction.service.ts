@@ -11,11 +11,12 @@ import { isIntakeComplete } from "../impound/impound.intake.js";
 import { resolveTransition } from "../impound/impound.transitions.js";
 import { AUCTION_MAX_ATTEMPTS } from "../jurisdiction/jurisdiction.defaults.js";
 import { getMemoryReleaseRepositoryForTests } from "../release/release.service.js";
+import { getMemoryBranchRepositoryForTests } from "../branches/branch.service.js";
 import type { ReleaseChargeBasis } from "../release/release.types.js";
 import { isAuctionDeadlineReached, isOwnerInitialSatisfied } from "./auction.eligibility.js";
 import { evaluateScrapEdictGate, findActiveSoldRound, isEdictComplete, isResalePending, isRoundNotNew, InMemoryAuctionRepository, type AuctionRepository } from "./auction.repository.js";
 import { InMemoryAuctionEventRepository, type AuctionEventRepository } from "./auction.repository.js";
-import type { AuctionActorContext, AuctionEventFields } from "./auction.types.js";
+import { AUCTION_EVENT_SORT_FIELDS, type AuctionActorContext, type AuctionEventFields, type AuctionEventListQuery } from "./auction.types.js";
 import { custodyDocumentationGap as resolveCustodyDocumentationGap } from "./auction.custody-documentation.js";
 import {
   AuctionError,
@@ -35,6 +36,8 @@ import {
   parseBusinessDays,
   parseClassification,
   parseCustodySeq,
+  parseLegacyClassificationLabel,
+  mapLegacyAuctionClassification,
   parseNotes,
   parseOptionalLabel,
   parseOptionalMoney,
@@ -782,13 +785,12 @@ function readEventFields(body: RawRecord): AuctionEventFields {
     if (Number.isNaN(parsed.getTime()) || parsed.toISOString().slice(0, 10) !== value) throw new AuctionError(422, "AUCTION_INVALID", `${field}_invalid`, "Date is invalid.");
     return parsed;
   };
-  const legacyClassificationLabel = typeof body.legacy_classification_label === "string" && body.legacy_classification_label.length > 0
-    ? body.legacy_classification_label : null;
-  if (legacyClassificationLabel && legacyClassificationLabel.length > 200) throw new AuctionError(422, "AUCTION_INVALID", "legacy_label_invalid", "Legacy label is too long.");
+  const legacyClassificationLabel = parseLegacyClassificationLabel(body.legacy_classification_label);
   return {
     branchId: body.branch_id === undefined || body.branch_id === null ? null : parseRequiredUuid(body.branch_id, "branch_id"),
     name, auctionOn: date(body.auction_on, true, "auction_on")!, edictOn: date(body.edict_on, false, "edict_on"),
-    classification: parseClassification(body.classification) ?? null,
+    // Classe explícita vale; sem ela, só o mapa APROVADO decide (vazio hoje → null = espera, E6/D5).
+    classification: parseClassification(body.classification) ?? mapLegacyAuctionClassification(legacyClassificationLabel),
     legacyClassificationLabel,
   };
 }
@@ -813,6 +815,20 @@ function page(query: RawRecord) {
   return { offset: (pageValue - 1) * limit, limit, page: pageValue };
 }
 
+function listQuery(query: RawRecord): AuctionEventListQuery {
+  const { offset, limit } = page(query);
+  const sort = query.sort === undefined ? "auction_on" : query.sort;
+  if (typeof sort !== "string" || !(AUCTION_EVENT_SORT_FIELDS as readonly string[]).includes(sort))
+    throw new AuctionError(422, "AUCTION_INVALID", "sort_invalid", "Sort field is invalid.");
+  return {
+    search: typeof query.search === "string" ? query.search.trim().slice(0, 100) : "",
+    sort: sort as AuctionEventListQuery["sort"],
+    order: query.order === "asc" ? "asc" : "desc",
+    offset, limit,
+    includeCancelled: query.includeCancelled === "true",
+  };
+}
+
 export class AuctionEventService {
   constructor(private readonly repository: AuctionEventRepository) {}
 
@@ -820,11 +836,7 @@ export class AuctionEventService {
     return this.repository.create(actor.tenantId, actor.userId, parseRequiredUuid(body.client_action_id, "client_action_id"), readEventFields(body));
   }
   list(actor: AuctionActorContext, query: RawRecord) {
-    const { offset, limit } = page(query);
-    const search = typeof query.search === "string" ? query.search.trim().slice(0, 100) : "";
-    const order = query.order === "asc" ? "asc" : "desc";
-    const includeCancelled = query.includeCancelled === "true";
-    return this.repository.list(actor.tenantId, search, order, offset, limit, includeCancelled);
+    return this.repository.list(actor.tenantId, listQuery(query));
   }
   async get(actor: AuctionActorContext, eventId: string) {
     const id = parseRequiredUuid(eventId, "eventId");
@@ -851,10 +863,9 @@ export class AuctionEventService {
     return this.repository.cancel(actor.tenantId, parseRequiredUuid(eventId, "eventId"), actor.userId, expectedVersion(body), requiredReason(body));
   }
   addLot(actor: AuctionActorContext, eventId: string, body: RawRecord) {
-    const legacyLabel = typeof body.legacy_classification_label === "string" && body.legacy_classification_label.length > 0
-      ? body.legacy_classification_label : null;
+    const legacyLabel = parseLegacyClassificationLabel(body.legacy_classification_label);
     return this.repository.addLot(actor.tenantId, parseRequiredUuid(eventId, "eventId"), parseRequiredUuid(body.process_id, "process_id"),
-      actor.userId, parseClassification(body.classification) ?? null, legacyLabel);
+      actor.userId, parseClassification(body.classification) ?? mapLegacyAuctionClassification(legacyLabel), legacyLabel);
   }
   async listLots(actor: AuctionActorContext, eventId: string, query: RawRecord) {
     const id = parseRequiredUuid(eventId, "eventId");
@@ -867,6 +878,7 @@ export class AuctionEventService {
 const memoryEventRepository = new InMemoryAuctionEventRepository(
   async (tenantId, processId) => Boolean(await getMemoryImpoundRepositoryForTests().findProcessById(tenantId, processId)),
   async (tenantId, processId) => findActiveSoldRound((await memoryAuctionRepository.getState(tenantId, processId))?.attempts ?? []) !== undefined,
+  async (tenantId, branchId) => Boolean(await getMemoryBranchRepositoryForTests().findById(tenantId, branchId)),
 );
 memoryAuctionRepository.setEventRepository(memoryEventRepository);
 let prismaEventService: Promise<AuctionEventService> | undefined;

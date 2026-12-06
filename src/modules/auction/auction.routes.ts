@@ -58,9 +58,9 @@ export function createAuctionRouter(
     sendResult(response, await eventController.update(request))));
   router.post("/auction-events/:eventId/cancel", eventScreen, eventManage, handleAsyncRoute(async (request, response) =>
     sendResult(response, await eventController.cancel(request))));
-  router.post("/auction-events/:eventId/lots", eventScreen, eventManage,
-    requirePermission(AUCTION_PERMISSIONS.transition), handleAsyncRoute(async (request, response) =>
-      sendResult(response, await eventController.addLot(request))));
+  // Plano §8: vínculo de lote exige tela + manage; impound:transition só no que move a FSM (o lote PLANNED não move).
+  router.post("/auction-events/:eventId/lots", eventScreen, eventManage, handleAsyncRoute(async (request, response) =>
+    sendResult(response, await eventController.addLot(request))));
   router.get("/auction-events/:eventId/lots", eventScreen, eventRead, handleAsyncRoute(async (request, response) =>
     sendResult(response, await eventController.listLots(request))));
 

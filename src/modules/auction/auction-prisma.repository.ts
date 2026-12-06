@@ -1,7 +1,7 @@
 import { Prisma, type PrismaClient } from "@prisma/client";
 import type { AuctionEventRepository } from "./auction.repository.js";
-import { publicEventFields } from "./auction.repository.js";
-import type { AuctionEventChangeRecord, AuctionEventFields, AuctionEventRecord, AuctionLotRecord } from "./auction.types.js";
+import { AUCTION_EVENT_SEARCH_DATE, AUCTION_EVENT_SEARCH_UUID, publicEventFields } from "./auction.repository.js";
+import type { AuctionEventChangeRecord, AuctionEventFields, AuctionEventListQuery, AuctionEventRecord, AuctionLotRecord } from "./auction.types.js";
 
 import { withTenantRls } from "../../database/rls.js";
 import { createLockedChargeReader } from "../charging/charge-locked-reader.js";
@@ -1104,11 +1104,22 @@ function lotFromDb(row: NonNullable<LotDbRow>): AuctionLotRecord {
     createdAt: row.created_at, updatedAt: row.updated_at };
 }
 
+// Filial de outra organização (ou inexistente) responde 404 indistinguível, antes da FK composta virar erro 500.
+async function assertBranchInTenant(tx: Prisma.TransactionClient, tenantId: string, branchId: string | null): Promise<void> {
+  if (!branchId) return;
+  const rows = await tx.$queryRaw<Array<{ id: string }>>`
+    SELECT id FROM branches WHERE tenant_id = ${tenantId}::uuid AND id = ${branchId}::uuid`;
+  if (!rows.length) throw new AuctionError(404, "AUCTION_BRANCH_NOT_FOUND", "branch_not_found", "Branch was not found.");
+}
+
 export class RlsPrismaAuctionEventRepository implements AuctionEventRepository {
   constructor(private readonly prismaClient: PrismaClient) {}
 
   create(tenantId: string, actorId: string, actionId: string, fields: AuctionEventFields) {
     return withTenantRls(this.prismaClient, tenantId, async (tx) => {
+      const replay = await tx.auctionEvent.findFirst({ where: { tenant_id: tenantId, created_by: actorId, client_action_id: actionId } });
+      if (replay) return { event: eventFromDb(replay), created: false };
+      await assertBranchInTenant(tx, tenantId, fields.branchId);
       const inserted = await tx.$queryRaw<Array<{ id: string }>>`
         INSERT INTO auction_events (tenant_id, branch_id, name, auction_on, edict_on, classification,
           legacy_classification_label, created_by, updated_by, client_action_id)
@@ -1127,18 +1138,26 @@ export class RlsPrismaAuctionEventRepository implements AuctionEventRepository {
     });
   }
 
-  list(tenantId: string, search: string, order: "asc" | "desc", offset: number, limit: number, includeCancelled: boolean) {
+  list(tenantId: string, query: AuctionEventListQuery) {
     return withTenantRls(this.prismaClient, tenantId, async (tx) => {
+      const search = query.search;
+      const anyOf: Prisma.AuctionEventWhereInput[] = search ? [
+        { name: { contains: search, mode: "insensitive" } },
+        { status: { contains: search, mode: "insensitive" } },
+        { classification: { contains: search, mode: "insensitive" } },
+        ...(AUCTION_EVENT_SEARCH_UUID.test(search) ? [{ id: search.toLowerCase() }] : []),
+        ...(AUCTION_EVENT_SEARCH_DATE.test(search) && !Number.isNaN(new Date(`${search}T00:00:00.000Z`).getTime())
+          ? [{ auction_on: new Date(`${search}T00:00:00.000Z`) }, { edict_on: new Date(`${search}T00:00:00.000Z`) }] : []),
+      ] : [];
       const where: Prisma.AuctionEventWhereInput = { tenant_id: tenantId,
-        ...(!includeCancelled ? { status: { not: "CANCELLED" } } : {}),
-        ...(search ? { OR: [
-          { id: /^[0-9a-f-]{36}$/i.test(search) ? search : undefined },
-          { name: { contains: search, mode: "insensitive" } },
-          { status: { contains: search, mode: "insensitive" } },
-          { classification: { contains: search, mode: "insensitive" } },
-        ] } : {}) };
+        ...(!query.includeCancelled ? { status: { not: "CANCELLED" } } : {}),
+        ...(anyOf.length ? { OR: anyOf } : {}) };
+      const orderBy: Prisma.AuctionEventOrderByWithRelationInput[] = query.sort === "id" ? [{ id: query.order }]
+        : query.sort === "edict_on" || query.sort === "classification"
+          ? [{ [query.sort]: { sort: query.order, nulls: "last" } }, { id: "asc" }]
+          : [{ [query.sort]: query.order }, { id: "asc" }];
       const [rows, total] = await Promise.all([
-        tx.auctionEvent.findMany({ where, orderBy: [{ auction_on: order }, { id: "asc" }], skip: offset, take: limit,
+        tx.auctionEvent.findMany({ where, orderBy, skip: query.offset, take: query.limit,
           include: { _count: { select: { lots: { where: { status: "PLANNED" } } } } } }),
         tx.auctionEvent.count({ where }),
       ]);
@@ -1168,6 +1187,7 @@ export class RlsPrismaAuctionEventRepository implements AuctionEventRepository {
       if (!current) throw new AuctionError(404, "AUCTION_EVENT_NOT_FOUND", "event_not_found", "Auction event was not found.");
       if (current.status === "CANCELLED" || current.version !== expectedVersion) throw new AuctionError(409, "AUCTION_CONFLICT", "version_conflict", "Auction event version changed.");
       if (current.status === "PUBLISHED" && !reason) throw new AuctionError(422, "AUCTION_INVALID", "reason_required", "A reason is required after publication.");
+      if (fields.branchId !== current.branch_id) await assertBranchInTenant(tx, tenantId, fields.branchId);
       const result = await tx.auctionEvent.updateMany({ where: { tenant_id: tenantId, id: eventId, version: expectedVersion, status: { not: "CANCELLED" } },
         data: { branch_id: fields.branchId, name: fields.name, auction_on: fields.auctionOn, edict_on: fields.edictOn,
           classification: fields.classification, legacy_classification_label: fields.legacyClassificationLabel,
