@@ -7689,3 +7689,15 @@ $ git show <head>:agent-orchestration/controle/decisoes.md | grep -A15 "D-INDICE
 - **Leitura do bloco, declarada (§A6):** quem pode processar a liberação, dentro da alçada do processo, lê no termo os dados cadastrais que o documento imprime; quem só consulta o processo não lê o termo. A rota exige `impound:read`; o serviço exige também `release:process` e a alçada de pátio ou autoridade. A resposta é uma allowlist e mascara os dados pessoais sem `parties:read_personal`.
 - **Decisão do dono aplicada:** todo membro autenticado da organização pode ler somente o binário do logotipo da própria organização, por filial ou pátio, mesmo sem `branches:read` e fora da alçada operacional. Cadastro, anexo genérico e escrita do logo mantêm os portões anteriores. A organização vem do ator autenticado.
 - **Fonte e alcance:** plano B-LEG-IMPRESSOS-F2, §3.2, §3.3-bis, §3.5 e Emenda 5. F2a implementa apenas servidor e provas; as folhas visuais pertencem às fatias seguintes.
+
+## D-B-LEG-IMPRESSOS-F2C-SRV-ITENS (2026-12-06) — itens cobrados no termo: respostas do dono e leituras do dev
+
+- **Respostas do dono aplicadas** (rodada de 06/12, ~15:40 SP; palavras do dono: *"o operador de pátio vê os itens cobrados no termo que eu imprimo? Sim, só o termo. Terceira pergunta. Outra recomendação."*):
+  - **P-F2c-2 = A:** todo perfil que lê o termo (os 9 com `impound:read` e `release:process`) recebe `charges`, inclusive o operador de pátio; nenhuma guarda `charging:read` no termo; as rotas de cobrança (`…/charges`, `…/charges/statement`, `…/charge-comments`) seguem fechadas para ele. `charges` nunca é `null`.
+  - **P-F2c-3 = A:** `showMaxQuantity` segue a sequência executada pelo termo antigo: a quantidade já reduzida pelo teto e só depois a comparação teto < quantidade, nas partes inteiras. No ERP a quantidade gravada no livro já é a reduzida (com o já lançado do mesmo item absorvido em `capBaseFor`), então a coluna quase nunca aparece, como no antigo. Nada de cobrança, total, franquia ou teto muda.
+- **Leituras do dev, declaradas (§A6):**
+  - O plano (E4.2/E4.3) pedia uma emenda de resposta antes do código para as opções A; ela não foi escrita. O dev aplicou a opção A como o plano a descreve (E3.8 e E4.3) e registrou a pendência `P-IMP-F2C-EMENDA-RESPOSTA`. A mutação M-F2c-06 (guarda do cenário B) e a M-F2c-10 (sem literal) não têm âncora sob A; no lugar delas o PR executa duas mutações extras declaradas, que deixam T-F2c-09 e T-F2c-14 vermelhos.
+  - `getTermLedger` devolve `{ lines, dailyItemCap }`; o `dailyCapCut` do plano só servia à opção B e não foi criado.
+  - O leitor de itens roda em `getTerm` depois dos três portões e das leituras da F2a e antes do registro de acesso a dado pessoal: o 409 `term_items_unbalanced` não registra acesso.
+  - Consequência para a F2c-web: sob A o servidor nunca manda `charges: null`; a fixture de itens retidos fica só defensiva.
+- **Fonte e alcance:** plano B-LEG-IMPRESSOS-F2, Emenda 3 (E3.2, E3.5, E3.6), E4.2/E4.3, E5.1/E5.2/E5.4. Só servidor; a folha é da F2c-web.

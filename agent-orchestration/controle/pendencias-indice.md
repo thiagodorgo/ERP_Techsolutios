@@ -27,15 +27,15 @@
 
 | | qtde |
 |---|---:|
-| Cabecalhos `## P-` | **1531** |
-| IDs distintos | 1516 |
-| **ABERTAS** | **1186** |
+| Cabecalhos `## P-` | **1536** |
+| IDs distintos | 1521 |
+| **ABERTAS** | **1191** |
 | — das quais **diferidas** (balde C) | 61 |
-| — das quais **ativas nesta rodada** | **1125** |
+| — das quais **ativas nesta rodada** | **1130** |
 | **CONTRADITORIAS** (exigem decisao) | **0** |
 | FECHADAS | 341 |
 
-> O placar conta **cabecalhos**, nao pendencias distintas: **1531 cabecalhos para 1516 IDs**, porque
+> O placar conta **cabecalhos**, nao pendencias distintas: **1536 cabecalhos para 1521 IDs**, porque
 > **10 IDs aparecem mais de uma vez** (emendas apensadas, §A2). Quem citar "N pendencias abertas"
 > deve dizer qual das duas reguas esta usando.
 
@@ -70,7 +70,7 @@
 | ID | linha | severidade | dono | titulo |
 |---|--:|---|---|---|
 
-## ABERTAS · balde A — material — 457
+## ABERTAS · balde A — material — 461
 
 | ID | linha | severidade | dono | titulo |
 |---|--:|---|---|---|
@@ -531,8 +531,12 @@
 | `P-REL-TELA-LEGADO-ACAO-403` | 18839 | MÉDIA | sim | P-REL-TELA-LEGADO-ACAO-403 (2026-12-06) — ação de liberação e regra de tela do legado |
 | `P-IMP-F2-JUDICIAL-LIGACAO-01B` | 18845 | MÉDIA | sim | P-IMP-F2-JUDICIAL-LIGACAO-01B (2026-12-06) — ligação do termo judicial à fonte 01b |
 | `P-IMP-F2-REIMPRESSAO-APOS-SAIDA` | 18851 | MÉDIA | sim | P-IMP-F2-REIMPRESSAO-APOS-SAIDA (2026-12-06) — termo após conclusão da liberação |
+| `P-IMP-F2C-ITENS-COBRADOS` | 18858 | MÉDIA | sim | P-IMP-F2C-ITENS-COBRADOS (2026-12-06) — itens cobrados no termo de liberação |
+| `P-IMP-F2C-NAO-CABE-NO-MOLDE` | 18864 | MÉDIA | sim | P-IMP-F2C-NAO-CABE-NO-MOLDE (2026-12-06) — itens ou observação que não cabem no molde |
+| `P-IMP-F2C-OPERADOR-DE-PATIO-ITENS` | 18870 | MÉDIA | sim | P-IMP-F2C-OPERADOR-DE-PATIO-ITENS (2026-12-06) — o operador de pátio vê os itens no term |
+| `P-IMP-F2C-JUDICIAL-ITENS` | 18876 | MÉDIA | sim | P-IMP-F2C-JUDICIAL-ITENS (2026-12-06) — itens e saldo no termo judicial |
 
-## ABERTAS · balde B — processo/registro — 668
+## ABERTAS · balde B — processo/registro — 669
 
 | ID | linha | severidade | dono | titulo |
 |---|--:|---|---|---|
@@ -1204,6 +1208,7 @@
 | `P-RBAC-TELAS-PLATAFORMA-FORA-DO-CATALOGO` | 18818 | BAIXA | sim | P-RBAC-TELAS-PLATAFORMA-FORA-DO-CATALOGO (2026-12-05) — 12 telas de plataforma classific |
 | `P-RBAC-CHAVE-FORA-DO-ASCII-NO-BANCO` | 18825 | BAIXA | sim | P-RBAC-CHAVE-FORA-DO-ASCII-NO-BANCO (2026-12-05) — contar em produção chaves de permissã |
 | `P-RBAC-PAPEL-FORA-DO-ASCII` | 18832 | BAIXA | sim | P-RBAC-PAPEL-FORA-DO-ASCII (2026-12-05) — a chave de papel usa a mesma normalização e ac |
+| `P-IMP-F2C-EMENDA-RESPOSTA` | 18882 | BAIXA | sim | P-IMP-F2C-EMENDA-RESPOSTA (2026-12-06) — emenda de resposta às P-F2c-2 e P-F2c-3 não esc |
 
 ## ABERTAS · balde C — DIFERIDO-LEVE (lista nominal, vetavel) — 61
 

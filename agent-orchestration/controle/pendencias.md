@@ -18854,3 +18854,33 @@ Origem de todas: o diário do orquestrador fora do repositório (`REGISTRO-PENDE
 - **fato:** `getActiveReleaseView` em memória e Prisma filtra apenas `IN_PROGRESS` e `AUTHORIZED`. A F2a usa esse leitor, portanto não recupera uma liberação `COMPLETED` para reimpressão depois da saída. O botão existente abre o comprovante enquanto o painel tem a liberação em curso.
 - **pergunta ao dono:** a reimpressão depois da saída deve existir no ERP como no sistema legado? A F2a não adicionou essa função.
 - **critério de encerramento:** resposta de produto; se aprovada, plano de leitura por liberação concluída com autorização, alçada, máscara e testes de reimpressão.
+
+## P-IMP-F2C-ITENS-COBRADOS (2026-12-06) — itens cobrados no termo de liberação
+
+- **status:** ABERTA · **gravidade:** MÉDIA · **dono:** F2c-srv (este PR) e F2c-web · **bloqueia:** a F2c-web.
+- **fato:** a entrega tem duas fatias. A F2c-srv põe `charges` no DTO do termo (B-LEG-IMPRESSOS-F2c-srv); a F2c-web desenha a tabela na folha.
+- **critério de encerramento:** F2c-srv e F2c-web mergeadas.
+
+## P-IMP-F2C-NAO-CABE-NO-MOLDE (2026-12-06) — itens ou observação que não cabem no molde
+
+- **status:** ABERTA · **gravidade:** MÉDIA · **dono:** F2c-web · **bloqueia:** o PR final da F2c-web.
+- **fato:** o dono respondeu P-F2c-1 = B (igual ao antigo enquanto cabe; quando não cabe, o resto da folha desce, todos os itens saem e a observação quebra em linhas). A F2c-srv não muda por isso.
+- **critério de encerramento:** F2c-web mergeada com a opção B e os testes de excesso.
+
+## P-IMP-F2C-OPERADOR-DE-PATIO-ITENS (2026-12-06) — o operador de pátio vê os itens no termo
+
+- **status:** ABERTA · **gravidade:** MÉDIA · **dono:** F2c-srv (este PR) · **bloqueia:** não.
+- **fato:** o dono respondeu P-F2c-2 = A. A F2c-srv liga os itens no termo para os 9 perfis que o leem, sem guarda `charging:read`; T-F2c-09 trava a lista e T-F2c-12 prova que as rotas de cobrança seguem fechadas ao operador de pátio.
+- **critério de encerramento:** merge da F2c-srv.
+
+## P-IMP-F2C-JUDICIAL-ITENS (2026-12-06) — itens e saldo no termo judicial
+
+- **status:** ABERTA · **gravidade:** MÉDIA · **dono:** `B-LEG-M01-01` 01b · **bloqueia:** não a F2c.
+- **fato:** no termo judicial a tabela de itens e o saldo devedor vêm da 01b; a F2c não os liga.
+- **critério de encerramento:** a 01b entrega o dado e o bloco dela o liga ao termo judicial.
+
+## P-IMP-F2C-EMENDA-RESPOSTA (2026-12-06) — emenda de resposta às P-F2c-2 e P-F2c-3 não escrita
+
+- **status:** ABERTA · **gravidade:** BAIXA (leitura do dev, declarada) · **dono:** planejador do plano F2 · **bloqueia:** não.
+- **fato:** o plano F2 (E4.2/E4.3) pedia uma emenda de resposta antes do código das opções A (matriz, guarda e mutações M-F2c-06 e M-F2c-10). As respostas chegaram sem a emenda. O dev da F2c-srv aplicou a opção A como o plano a descreve e executou duas mutações extras declaradas no lugar das que não têm âncora sob A (diário do dev e corpo do PR).
+- **critério de encerramento:** a junta da F2c-srv aceita as leituras, ou a emenda é escrita e a diferença vira conserto.
