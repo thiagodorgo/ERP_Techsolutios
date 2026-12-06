@@ -2,7 +2,22 @@ import assert from "node:assert/strict";
 import { performance } from "node:perf_hooks";
 import test, { after } from "node:test";
 
+import { PrismaPg } from "@prisma/adapter-pg";
+import { PrismaClient } from "@prisma/client";
+
+import { withUtcSessionTimezone } from "../src/database/pg-connection.js";
 import { credenciais, desmontarArnes, montarArnes, novaFamilia, type Arnes } from "./bapporg2s_familia-helper.js";
+
+function criarClienteParaCarga(url: string): PrismaClient {
+  return new PrismaClient({
+    adapter: new PrismaPg({
+      connectionString: withUtcSessionTimezone(url),
+      max: 10,
+      idleTimeoutMillis: 0,
+      connectionTimeoutMillis: 30_000,
+    }),
+  });
+}
 
 // -----------------------------------------------------------------------------------------------
 // B-APP-ORG-2S, fatia S2p — trava HC1b (Emenda 1.8.3 §6, l.227; entrou na S2p pela 1.8.3.11 §4). Entrar sem
@@ -59,7 +74,7 @@ if (!connectionString) {
   process.env.JWT_EXPIRES_IN = "15m";
 
   let harnessPromise: Promise<Arnes> | undefined;
-  const harness = (): Promise<Arnes> => (harnessPromise ??= montarArnes(connectionString));
+  const harness = (): Promise<Arnes> => (harnessPromise ??= montarArnes(connectionString, { criarCliente: criarClienteParaCarga }));
 
   after(async () => {
     const h = harnessPromise ? await harnessPromise.catch(() => undefined) : undefined;
