@@ -628,10 +628,11 @@ export const HISTORICAL_ATTACHMENT_KINDS = [
   "dfe_link",
   "message_body",
   "webhook_body",
+  "legacy_base64",
 ] as const;
 export type HistoricalAttachmentKind = (typeof HISTORICAL_ATTACHMENT_KINDS)[number];
 
-export const HISTORICAL_ATTACHMENT_STATUSES = ["stored", "missing", "quarantine", "scan_failed"] as const;
+export const HISTORICAL_ATTACHMENT_STATUSES = ["stored", "missing", "quarantine", "scan_failed", "pending_ingestion"] as const;
 export type HistoricalAttachmentStatus = (typeof HISTORICAL_ATTACHMENT_STATUSES)[number];
 
 export const HISTORICAL_LINK_CONFIDENCES = ["exact", "by_rule", "pending"] as const;
