@@ -35,7 +35,7 @@ export class PrismaFinancialUnitOfWork implements FinancialUnitOfWork {
         workOrderItems: new PrismaWorkOrderFinancialItemRepository(tx),
         // B-LEG-M04-01 (A-02) — pessoa no MESMO tx do título (cadastro rápido atômico).
         customers: new PrismaCustomerRepository(tx),
-        suppliers: new PrismaSupplierRepository(tx),
+        suppliers: new PrismaSupplierRepository(tx, this.prisma),
         assertPeriodOpenShared: (period, onClosed) => assertPeriodOpenSharedInTx(tx, tenantId, period, onClosed),
       };
       return work(ctx);

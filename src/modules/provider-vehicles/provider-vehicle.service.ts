@@ -31,6 +31,7 @@ export class ProviderVehicleService {
   async list(actor: ProviderVehicleActorContext, query: RawRecord): Promise<ListProviderVehicleResult> {
     const input: ListProviderVehicleInput = {
       tenantId: actor.tenantId,
+      actorUserId: actor.userId,
       supplierId: parseOptionalUuid(query.supplier_id ?? query.supplierId, "supplierId"),
       isActive: readOptionalBoolean(query.is_active ?? query.isActive),
       kind: query.kind !== undefined && query.kind !== "" ? parseKind(query.kind) : undefined,
@@ -56,7 +57,7 @@ export class ProviderVehicleService {
   }
 
   async get(actor: ProviderVehicleActorContext, vehicleId: string): Promise<ProviderVehicle> {
-    const vehicle = await this.repository.findById(actor.tenantId, parseRequiredUuid(vehicleId, "vehicleId"));
+    const vehicle = await this.repository.findVisibleById({ tenantId: actor.tenantId, userId: actor.userId }, parseRequiredUuid(vehicleId, "vehicleId"));
     if (!vehicle) {
       throw new ProviderVehicleError(404, "PROVIDER_VEHICLE_NOT_FOUND", "not_found", "Provider vehicle was not found.");
     }

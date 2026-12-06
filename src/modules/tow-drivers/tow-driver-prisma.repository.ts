@@ -10,7 +10,8 @@ import type {
   LinkUserToTowDriverInput,
 } from "./tow-driver.types.js";
 import { TowDriverError } from "./tow-driver.types.js";
-import type { TowDriverRepository } from "./tow-driver.repository.js";
+import type { ChildActor, TowDriverRepository } from "./tow-driver.repository.js";
+import { resolveSupplierChildParentWhereInTx } from "../suppliers/supplier-access-scope.repository.js";
 
 type PrismaExecutor = PrismaClient | Prisma.TransactionClient;
 
@@ -42,7 +43,9 @@ export class PrismaTowDriverRepository implements TowDriverRepository {
   }
 
   async list(input: ListTowDriverInput): Promise<ListTowDriverResult> {
-    const where = buildWhere(input);
+    // B-LEG-M09-03a-v (462 §3): visibilidade do prestador pai pela relação, em adição aos filtros próprios.
+    const parent = await resolveSupplierChildParentWhereInTx(this.client as Prisma.TransactionClient, { tenantId: input.tenantId, userId: input.actorUserId });
+    const where: Prisma.TowDriverWhereInput = { AND: [buildWhere(input), ...(parent ? [{ supplier: { is: parent } }] : [])] };
     const [items, total] = await Promise.all([
       this.client.towDriver.findMany({ where, orderBy: [{ created_at: "desc" }], take: input.limit, skip: input.offset }),
       this.client.towDriver.count({ where }),
@@ -52,6 +55,14 @@ export class PrismaTowDriverRepository implements TowDriverRepository {
 
   async findById(tenantId: string, driverId: string): Promise<TowDriver | undefined> {
     const driver = await this.client.towDriver.findFirst({ where: { tenant_id: tenantId, id: driverId } });
+    return driver ? mapDriverRecord(driver) : undefined;
+  }
+
+  async findVisibleById(actor: ChildActor, driverId: string): Promise<TowDriver | undefined> {
+    const parent = await resolveSupplierChildParentWhereInTx(this.client as Prisma.TransactionClient, actor);
+    const driver = await this.client.towDriver.findFirst({
+      where: { tenant_id: actor.tenantId, id: driverId, ...(parent ? { supplier: { is: parent } } : {}) },
+    });
     return driver ? mapDriverRecord(driver) : undefined;
   }
 
@@ -135,6 +146,10 @@ export class RlsPrismaTowDriverRepository implements TowDriverRepository {
 
   findById(tenantId: string, driverId: string): Promise<TowDriver | undefined> {
     return withTenantRls(this.prismaClient, tenantId, (tx) => new PrismaTowDriverRepository(tx).findById(tenantId, driverId));
+  }
+
+  findVisibleById(actor: ChildActor, driverId: string): Promise<TowDriver | undefined> {
+    return withTenantRls(this.prismaClient, actor.tenantId, (tx) => new PrismaTowDriverRepository(tx).findVisibleById(actor, driverId));
   }
 
   findByUserId(tenantId: string, userId: string): Promise<TowDriver | undefined> {

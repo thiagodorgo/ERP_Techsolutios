@@ -1,3 +1,4 @@
+import { findVisibleSupplierById } from "../suppliers/supplier.service.js";
 import { env } from "../../config/env.js";
 import { getMemoryFinancialAccountRepositoryForTests } from "../financial-accounts/financial-account.service.js";
 import { getMemoryCostCenterRepositoryForTests, getMemoryFinancialCategoryRepositoryForTests } from "../registry/financial-classifications/index.js";
@@ -203,7 +204,7 @@ export class FinancialTitleService {
   private async assertPartyReference(actor: FinancialTitleActorContext, input: CreateFinancialTitleInput): Promise<void> {
     if (input.partyId !== undefined && (input.partyType === "customer" || input.partyType === "supplier")) {
       const bridge = await this.partyBridgeResolver();
-      if (!(await bridge.exists(actor.tenantId, input.partyType, input.partyId))) {
+      if (!(await bridge.exists(actor, input.partyType, input.partyId))) {
         throw invalidPartyReferenceError();
       }
     }
@@ -244,7 +245,7 @@ export class FinancialTitleService {
     return uow.run(actor.tenantId, async (ctx) => {
       await ctx.assertPeriodOpenShared(input.competencia, periodClosedError);
       const bridge = new RepoPartyBridge(ctx.customers, ctx.suppliers);
-      const party = await bridge.resolveOrCreate(actor.tenantId, partyType, payload, actor.userId);
+      const party = await bridge.resolveOrCreate(actor, partyType, payload);
       const title = await ctx.titles.create({ ...input, partyId: party.id, partyName: party.name });
       return { title, party };
     });
@@ -544,14 +545,14 @@ export class FinancialTitleService {
   ): Promise<PartyBridgeResult | undefined> {
     if (prepared.quickParty) {
       const bridge = new RepoPartyBridge(ctx.customers, ctx.suppliers);
-      return bridge.resolveOrCreate(actor.tenantId, prepared.quickParty.partyType, prepared.quickParty.payload, actor.userId);
+      return bridge.resolveOrCreate(actor, prepared.quickParty.partyType, prepared.quickParty.payload);
     }
     const { partyId, partyType } = prepared.baseInput;
     if (partyId !== undefined && (partyType === "customer" || partyType === "supplier")) {
       const entity =
         partyType === "customer"
           ? await ctx.customers.findById(actor.tenantId, partyId)
-          : await ctx.suppliers.findById(actor.tenantId, partyId);
+          : await ctx.suppliers.withAccessUnit(actor, (unit) => findVisibleSupplierById(unit, actor, partyId));
       if (!entity) throw invalidPartyReferenceError();
     }
     return undefined;
@@ -808,15 +809,14 @@ export class FinancialTitleService {
       let party: PartyBridgeResult | undefined;
       if (quickPartyPayload) {
         party = await bridge.resolveOrCreate(
-          actor.tenantId,
+          actor,
           locked.partyType as "customer" | "supplier",
           quickPartyPayload,
-          actor.userId,
         );
       } else if (explicitPartyId !== undefined) {
         const entity = locked.partyType === "customer"
           ? await ctx.customers.findById(actor.tenantId, explicitPartyId)
-          : await ctx.suppliers.findById(actor.tenantId, explicitPartyId);
+          : await ctx.suppliers.withAccessUnit(actor, (unit) => findVisibleSupplierById(unit, actor, explicitPartyId));
         if (!entity) throw invalidPartyReferenceError();
         party = {
           type: locked.partyType as "customer" | "supplier",

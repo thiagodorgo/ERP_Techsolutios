@@ -1,5 +1,7 @@
 import { randomUUID } from "node:crypto";
 
+import { getMemorySupplierRepositoryForTests } from "../suppliers/supplier.service.js";
+
 import type {
   TowDriver,
   CreateTowDriverInput,
@@ -14,14 +16,25 @@ export interface TowDriverRepository {
   create(input: CreateTowDriverInput): Promise<TowDriver>;
   list(input: ListTowDriverInput): Promise<ListTowDriverResult>;
   findById(tenantId: string, driverId: string): Promise<TowDriver | undefined>;
+  // B-LEG-M09-03a-v: detalhe por ator, com a visibilidade do prestador pai (462 §3).
+  findVisibleById(actor: ChildActor, driverId: string): Promise<TowDriver | undefined>;
   findByUserId(tenantId: string, userId: string): Promise<TowDriver | undefined>;
   linkUserToDriver(input: LinkUserToTowDriverInput): Promise<TowDriver>;
   update(input: UpdateTowDriverInput): Promise<TowDriver | undefined>;
   reset?(): void;
 }
 
+export type ChildActor = { readonly tenantId: string; readonly userId: string };
+export type SupplierParentFilterResolver = (actor: ChildActor) => Promise<(supplierId: string | undefined) => boolean>;
+
+// Memória: o filtro do pai vem do cadastro de prestador em memória (mesmo construtor; fail-closed, R4).
+const memorySupplierParentFilter: SupplierParentFilterResolver = (actor) =>
+  getMemorySupplierRepositoryForTests().childParentFilter(actor);
+
 export class InMemoryTowDriverRepository implements TowDriverRepository {
   private readonly drivers = new Map<string, TowDriver>();
+
+  constructor(private readonly parentFilter: SupplierParentFilterResolver = memorySupplierParentFilter) {}
 
   async create(input: CreateTowDriverInput): Promise<TowDriver> {
     const now = new Date();
@@ -38,8 +51,10 @@ export class InMemoryTowDriverRepository implements TowDriverRepository {
   }
 
   async list(input: ListTowDriverInput): Promise<ListTowDriverResult> {
+    const parentVisible = await this.parentFilter({ tenantId: input.tenantId, userId: input.actorUserId });
     const filtered = this.sorted()
       .filter((d) => d.tenantId === input.tenantId)
+      .filter((d) => parentVisible(d.supplierId))
       .filter((d) => input.supplierId === undefined || d.supplierId === input.supplierId)
       .filter((d) => input.isActive === undefined || d.isActive === input.isActive)
       .filter((d) => matchesSearch(d, input.search));
@@ -50,6 +65,13 @@ export class InMemoryTowDriverRepository implements TowDriverRepository {
       limit: input.limit,
       offset: input.offset,
     };
+  }
+
+  async findVisibleById(actor: ChildActor, driverId: string): Promise<TowDriver | undefined> {
+    const row = await this.findById(actor.tenantId, driverId);
+    if (!row) return undefined;
+    const parentVisible = await this.parentFilter(actor);
+    return parentVisible(row.supplierId) ? row : undefined;
   }
 
   async findById(tenantId: string, driverId: string): Promise<TowDriver | undefined> {

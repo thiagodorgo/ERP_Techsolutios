@@ -1,5 +1,7 @@
 import { randomUUID } from "node:crypto";
 
+import { getMemorySupplierRepositoryForTests } from "../suppliers/supplier.service.js";
+
 import type {
   ProviderVehicle,
   CreateProviderVehicleInput,
@@ -14,13 +16,24 @@ export interface ProviderVehicleRepository {
   create(input: CreateProviderVehicleInput): Promise<ProviderVehicle>;
   list(input: ListProviderVehicleInput): Promise<ListProviderVehicleResult>;
   findById(tenantId: string, vehicleId: string): Promise<ProviderVehicle | undefined>;
+  // B-LEG-M09-03a-v: detalhe por ator, com a visibilidade do prestador pai (462 §3).
+  findVisibleById(actor: ChildActor, vehicleId: string): Promise<ProviderVehicle | undefined>;
   findByPlate(tenantId: string, supplierId: string, plate: string): Promise<ProviderVehicle[]>;
   update(input: UpdateProviderVehicleInput): Promise<ProviderVehicle | undefined>;
   reset?(): void;
 }
 
+export type ChildActor = { readonly tenantId: string; readonly userId: string };
+export type SupplierParentFilterResolver = (actor: ChildActor) => Promise<(supplierId: string | undefined) => boolean>;
+
+// Memória: o filtro do pai vem do cadastro de prestador em memória (mesmo construtor; fail-closed, R4).
+const memorySupplierParentFilter: SupplierParentFilterResolver = (actor) =>
+  getMemorySupplierRepositoryForTests().childParentFilter(actor);
+
 export class InMemoryProviderVehicleRepository implements ProviderVehicleRepository {
   private readonly vehicles = new Map<string, ProviderVehicle>();
+
+  constructor(private readonly parentFilter: SupplierParentFilterResolver = memorySupplierParentFilter) {}
 
   async create(input: CreateProviderVehicleInput): Promise<ProviderVehicle> {
     if (input.supplierId) {
@@ -45,8 +58,10 @@ export class InMemoryProviderVehicleRepository implements ProviderVehicleReposit
   }
 
   async list(input: ListProviderVehicleInput): Promise<ListProviderVehicleResult> {
+    const parentVisible = await this.parentFilter({ tenantId: input.tenantId, userId: input.actorUserId });
     const filtered = this.sorted()
       .filter((v) => v.tenantId === input.tenantId)
+      .filter((v) => parentVisible(v.supplierId))
       .filter((v) => input.supplierId === undefined || v.supplierId === input.supplierId)
       .filter((v) => input.isActive === undefined || v.isActive === input.isActive)
       .filter((v) => input.kind === undefined || v.kind === input.kind)
@@ -58,6 +73,13 @@ export class InMemoryProviderVehicleRepository implements ProviderVehicleReposit
       limit: input.limit,
       offset: input.offset,
     };
+  }
+
+  async findVisibleById(actor: ChildActor, vehicleId: string): Promise<ProviderVehicle | undefined> {
+    const row = await this.findById(actor.tenantId, vehicleId);
+    if (!row) return undefined;
+    const parentVisible = await this.parentFilter(actor);
+    return parentVisible(row.supplierId) ? row : undefined;
   }
 
   async findById(tenantId: string, vehicleId: string): Promise<ProviderVehicle | undefined> {

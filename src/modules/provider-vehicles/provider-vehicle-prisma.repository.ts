@@ -9,7 +9,8 @@ import type {
   UpdateProviderVehicleInput,
 } from "./provider-vehicle.types.js";
 import { ProviderVehicleError } from "./provider-vehicle.types.js";
-import type { ProviderVehicleRepository } from "./provider-vehicle.repository.js";
+import type { ChildActor, ProviderVehicleRepository } from "./provider-vehicle.repository.js";
+import { resolveSupplierChildParentWhereInTx } from "../suppliers/supplier-access-scope.repository.js";
 
 type PrismaExecutor = PrismaClient | Prisma.TransactionClient;
 
@@ -41,7 +42,9 @@ export class PrismaProviderVehicleRepository implements ProviderVehicleRepositor
   }
 
   async list(input: ListProviderVehicleInput): Promise<ListProviderVehicleResult> {
-    const where = buildWhere(input);
+    // B-LEG-M09-03a-v (462 §3): visibilidade do prestador pai pela relação, em adição aos filtros próprios.
+    const parent = await resolveSupplierChildParentWhereInTx(this.client as Prisma.TransactionClient, { tenantId: input.tenantId, userId: input.actorUserId });
+    const where: Prisma.ProviderVehicleWhereInput = { AND: [buildWhere(input), ...(parent ? [{ supplier: { is: parent } }] : [])] };
     const [items, total] = await Promise.all([
       this.client.providerVehicle.findMany({ where, orderBy: [{ created_at: "desc" }], take: input.limit, skip: input.offset }),
       this.client.providerVehicle.count({ where }),
@@ -51,6 +54,14 @@ export class PrismaProviderVehicleRepository implements ProviderVehicleRepositor
 
   async findById(tenantId: string, vehicleId: string): Promise<ProviderVehicle | undefined> {
     const vehicle = await this.client.providerVehicle.findFirst({ where: { tenant_id: tenantId, id: vehicleId } });
+    return vehicle ? mapVehicleRecord(vehicle) : undefined;
+  }
+
+  async findVisibleById(actor: ChildActor, vehicleId: string): Promise<ProviderVehicle | undefined> {
+    const parent = await resolveSupplierChildParentWhereInTx(this.client as Prisma.TransactionClient, actor);
+    const vehicle = await this.client.providerVehicle.findFirst({
+      where: { tenant_id: actor.tenantId, id: vehicleId, ...(parent ? { supplier: { is: parent } } : {}) },
+    });
     return vehicle ? mapVehicleRecord(vehicle) : undefined;
   }
 
@@ -99,6 +110,10 @@ export class RlsPrismaProviderVehicleRepository implements ProviderVehicleReposi
 
   findById(tenantId: string, vehicleId: string): Promise<ProviderVehicle | undefined> {
     return withTenantRls(this.prismaClient, tenantId, (tx) => new PrismaProviderVehicleRepository(tx).findById(tenantId, vehicleId));
+  }
+
+  findVisibleById(actor: ChildActor, vehicleId: string): Promise<ProviderVehicle | undefined> {
+    return withTenantRls(this.prismaClient, actor.tenantId, (tx) => new PrismaProviderVehicleRepository(tx).findVisibleById(actor, vehicleId));
   }
 
   findByPlate(tenantId: string, supplierId: string, plate: string): Promise<ProviderVehicle[]> {

@@ -24,6 +24,8 @@ export type TowDriver = {
 
 export type ListTowDriverInput = {
   readonly tenantId: string;
+  // B-LEG-M09-03a-v: ator da sessão; a lista aplica a visibilidade do prestador pai (462 §3).
+  readonly actorUserId: string;
   readonly supplierId?: string;
   readonly isActive?: boolean;
   readonly search?: string;

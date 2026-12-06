@@ -43,6 +43,7 @@ export class TowDriverService {
   async list(actor: TowDriverActorContext, query: RawRecord): Promise<ListTowDriverResult> {
     const input: ListTowDriverInput = {
       tenantId: actor.tenantId,
+      actorUserId: actor.userId,
       supplierId: parseOptionalUuid(query.supplier_id ?? query.supplierId, "supplierId"),
       isActive: readOptionalBoolean(query.is_active ?? query.isActive),
       search: parseOptionalSearch(query.search),
@@ -66,7 +67,7 @@ export class TowDriverService {
   }
 
   async get(actor: TowDriverActorContext, driverId: string): Promise<TowDriver> {
-    const driver = await this.repository.findById(actor.tenantId, parseRequiredUuid(driverId, "driverId"));
+    const driver = await this.repository.findVisibleById({ tenantId: actor.tenantId, userId: actor.userId }, parseRequiredUuid(driverId, "driverId"));
     if (!driver) {
       throw new TowDriverError(404, "TOW_DRIVER_NOT_FOUND", "not_found", "Tow driver was not found.");
     }
