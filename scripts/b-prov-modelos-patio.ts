@@ -5,13 +5,12 @@ import "dotenv/config";
 import type { PrismaClient } from "@prisma/client";
 
 import { createPrismaClient } from "../src/database/pg-connection.js";
-import { withTenantRls } from "../src/database/rls.js";
+import { setTenantRlsContext } from "../src/database/rls.js";
 import {
   hasYardModule,
   provisionYardChecklistTemplates,
   type YardProvisioner,
 } from "../src/modules/checklists/yard-checklist.provisioning.js";
-import type { YardProvisioningResult } from "../src/modules/checklists/yard-checklist.provisioning.js";
 
 class SimulacaoDesfeita extends Error {
   constructor(readonly resultado: Omit<ProvisionamentoPatioRelatorio, "linhas" | "codigoDeSaida">) {
@@ -68,7 +67,7 @@ export async function provisionarModelosDePatio(
 
   const escopo = opcoes.somenteOrganizacoes ? [...opcoes.somenteOrganizacoes] : undefined;
 
-  // Varredura
+  // Varredura (tabela global, sem RLS)
   const orgs = await client.$queryRawUnsafe<Array<{ id: string; slug: string; modules: string[] }>>(
     `SELECT id::text AS id, slug, modules FROM tenants${escopo ? " WHERE id = ANY($1::uuid[])" : ""} ORDER BY id`,
     ...(escopo ? [escopo] : []),
@@ -82,16 +81,18 @@ export async function provisionarModelosDePatio(
   let falhas = 0;
   const falhaIds: string[] = [];
 
+  // Transação única: cada organização recebe setTenantRlsContext + provisionar
   try {
     await client.$transaction(async (tx) => {
       for (const org of alvos) {
         try {
-          const resultado = await withTenantRls(
-            // withTenantRls takes a PrismaClient; we use a wrapper that delegates to tx
-            { $transaction: async <T>(fn: (tx2: Parameters<typeof provisionar>[0]) => Promise<T>) => fn(tx) } as unknown as PrismaClient,
-            org.id,
-            async (tx2) => provisionar(tx2, { tenantId: org.id, actorUserId: null, trigger: "backfill", publishAuditEvent: false }),
-          );
+          await setTenantRlsContext(tx , org.id);
+          const resultado = await provisionar(tx , {
+            tenantId: org.id,
+            actorUserId: null,
+            trigger: "backfill",
+            publishAuditEvent: false,
+          });
           modelosCriados += resultado.created.length;
           regrasCriadas += resultado.rulesCreated;
           if (resultado.created.length > 0) provisionadas += 1;
@@ -113,15 +114,22 @@ export async function provisionarModelosDePatio(
 
   // Conferência final (com --aplicar)
   let incompletasDepois = 0;
-  if (opcoes.aplicar) {
+  if (opcoes.aplicar && falhas === 0) {
     for (const org of alvos) {
-      const temModelo = await client.$queryRawUnsafe<Array<{ type: string }>>(
-        `SELECT DISTINCT schema->>'vehicleInspectionType' AS type FROM checklist_templates WHERE tenant_id = $1::uuid AND schema->>'kind' = 'yard_inspection'`,
-        org.id,
-      );
-      const tiposComModelo = new Set(temModelo.map((r) => r.type));
-      const faltando = ["CAR", "MOTORCYCLE", "TRUCK", "TRAILER"].filter((t) => !tiposComModelo.has(t));
-      if (faltando.length > 0) incompletasDepois += 1;
+      try {
+        await client.$transaction(async (tx) => {
+          await setTenantRlsContext(tx , org.id);
+          const temModelo = await (tx ).$queryRawUnsafe<Array<{ type: string }>>(
+            `SELECT DISTINCT schema->>'vehicleInspectionType' AS type FROM checklist_templates WHERE tenant_id = $1::uuid AND schema->>'kind' = 'yard_inspection'`,
+            org.id,
+          );
+          const tiposComModelo = new Set(temModelo.map((r) => r.type));
+          const faltando = ["CAR", "MOTORCYCLE", "TRUCK", "TRAILER"].filter((t) => !tiposComModelo.has(t));
+          if (faltando.length > 0) incompletasDepois += 1;
+        });
+      } catch {
+        incompletasDepois += 1;
+      }
     }
   }
 

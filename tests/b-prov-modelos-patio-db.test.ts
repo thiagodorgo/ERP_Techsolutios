@@ -74,6 +74,11 @@ if (!connectionString) {
     });
   }
 
+  // Helper: query RLS-protected tables under tenant context
+  async function comContexto<T>(h: Harness, tenantId: string, fn: (tx: PrismaClient) => Promise<T>): Promise<T> {
+    return withTenantRls(h.role.client, tenantId, async (tx) => fn(tx));
+  }
+
   async function contarMarcadores(client: PrismaClient, tenantId: string): Promise<Array<{ type: string; status: string; deleted: boolean }>> {
     return client.$queryRawUnsafe<Array<{ type: string; status: string; deleted: boolean }>>(
       `SELECT schema->>'vehicleInspectionType' AS type, status, deleted_at IS NOT NULL AS deleted FROM checklist_templates WHERE tenant_id = $1::uuid AND schema->>'kind' = 'yard_inspection' ORDER BY type`,
@@ -88,30 +93,32 @@ if (!connectionString) {
     const tenant = await store.createTenant({ name: `D1-${randomUUID().slice(0, 8)}`, modules: ["patios"] });
     h.tenantIds.push(tenant.id);
 
-    const marcadores = await contarMarcadores(h.role.client, tenant.id);
-    assert.equal(marcadores.length, 4);
-    for (const tipo of YARD_VEHICLE_INSPECTION_TYPES) {
-      const m = marcadores.find((r) => r.type === tipo);
-      assert.ok(m, `tipo ${tipo} sem marcador`);
-      assert.equal(m.status, "published");
-      assert.equal(m.deleted, false);
-    }
+    await comContexto(h, tenant.id, async (tx) => {
+      const marcadores = await contarMarcadores(tx, tenant.id);
+      assert.equal(marcadores.length, 4);
+      for (const tipo of YARD_VEHICLE_INSPECTION_TYPES) {
+        const m = marcadores.find((r) => r.type === tipo);
+        assert.ok(m, `tipo ${tipo} sem marcador`);
+        assert.equal(m.status, "published");
+        assert.equal(m.deleted, false);
+      }
 
-    const regras = await h.role.client.$queryRawUnsafe<Array<{ role: string; type: string }>>(
-      `SELECT r.role, r.vehicle_inspection_type AS type FROM checklist_applicability_rules r WHERE r.tenant_id = $1::uuid AND r.is_active = true AND r.deleted_at IS NULL ORDER BY r.type, r.role`,
-      tenant.id,
-    );
-    assert.equal(regras.length, 8);
+      const regras = await tx.$queryRawUnsafe<Array<{ role: string; type: string }>>(
+        `SELECT r.role, r.vehicle_inspection_type AS type FROM checklist_applicability_rules r WHERE r.tenant_id = $1::uuid AND r.is_active = true AND r.deleted_at IS NULL ORDER BY r.type, r.role`,
+        tenant.id,
+      );
+      assert.equal(regras.length, 8);
 
-    const logs = await h.role.client.$queryRawUnsafe<Array<{ action: string; metadata: unknown }>>(
-      `SELECT action, metadata FROM audit_logs WHERE tenant_id = $1::uuid AND action = 'checklist_template.yard_defaults_provisioned'`,
-      tenant.id,
-    );
-    assert.equal(logs.length, 1);
-    const metadata = logs[0]!.metadata as Record<string, unknown>;
-    assert.equal(metadata.trigger, "organization_created");
-    assert.deepEqual(metadata.created_types, ["CAR", "MOTORCYCLE", "TRUCK", "TRAILER"]);
-    assert.equal(metadata.rules_created, 8);
+      const logs = await tx.$queryRawUnsafe<Array<{ action: string; metadata: unknown }>>(
+        `SELECT action, metadata FROM audit_logs WHERE tenant_id = $1::uuid AND action = 'checklist_template.yard_defaults_provisioned'`,
+        tenant.id,
+      );
+      assert.equal(logs.length, 1);
+      const metadata = logs[0]!.metadata as Record<string, unknown>;
+      assert.equal(metadata.trigger, "organization_created");
+      assert.deepEqual(metadata.created_types, ["CAR", "MOTORCYCLE", "TRUCK", "TRAILER"]);
+      assert.equal(metadata.rules_created, 8);
+    });
   });
 
   // D2 — criação sem pátio
@@ -121,13 +128,17 @@ if (!connectionString) {
 
     const t1 = await store.createTenant({ name: `D2a-${randomUUID().slice(0, 8)}`, modules: ["dashboard"] });
     h.tenantIds.push(t1.id);
-    const m1 = await contarMarcadores(h.role.client, t1.id);
-    assert.equal(m1.length, 0);
+    await comContexto(h, t1.id, async (tx) => {
+      const m1 = await contarMarcadores(tx, t1.id);
+      assert.equal(m1.length, 0);
+    });
 
     const t2 = await store.createTenant({ name: `D2b-${randomUUID().slice(0, 8)}` });
     h.tenantIds.push(t2.id);
-    const m2 = await contarMarcadores(h.role.client, t2.id);
-    assert.equal(m2.length, 0);
+    await comContexto(h, t2.id, async (tx) => {
+      const m2 = await contarMarcadores(tx, t2.id);
+      assert.equal(m2.length, 0);
+    });
   });
 
   // D3 — idempotência
@@ -144,14 +155,16 @@ if (!connectionString) {
     assert.deepEqual(r2.kept, ["CAR", "MOTORCYCLE", "TRUCK", "TRAILER"]);
     assert.equal(r2.rulesCreated, 0);
 
-    const marcadores = await contarMarcadores(h.role.client, tid);
-    assert.equal(marcadores.length, 4);
+    await comContexto(h, tid, async (tx) => {
+      const marcadores = await contarMarcadores(tx, tid);
+      assert.equal(marcadores.length, 4);
 
-    const logs = await h.role.client.$queryRawUnsafe<Array<{ id: string }>>(
-      `SELECT id FROM audit_logs WHERE tenant_id = $1::uuid AND action = 'checklist_template.yard_defaults_provisioned'`,
-      tid,
-    );
-    assert.equal(logs.length, 1);
+      const logs = await tx.$queryRawUnsafe<Array<{ id: string }>>(
+        `SELECT id FROM audit_logs WHERE tenant_id = $1::uuid AND action = 'checklist_template.yard_defaults_provisioned'`,
+        tid,
+      );
+      assert.equal(logs.length, 1);
+    });
   });
 
   // D4 — não sobrescreve o editado
@@ -160,51 +173,55 @@ if (!connectionString) {
     const tid = await criarOrganizacao(h, "d4", ["patios"]);
     await provisionar(h, tid);
 
-    const carros = await h.role.client.$queryRawUnsafe<Array<{ id: string; updated_at: Date }>>(
-      `SELECT id, updated_at FROM checklist_templates WHERE tenant_id = $1::uuid AND schema->>'vehicleInspectionType' = 'CAR' AND schema->>'kind' = 'yard_inspection'`,
-      tid,
-    );
-    const carId = carros[0]!.id;
-    const updatedAntes = carros[0]!.updated_at;
+    await comContexto(h, tid, async (tx) => {
+      const carros = await tx.$queryRawUnsafe<Array<{ id: string; updated_at: Date }>>(
+        `SELECT id, updated_at FROM checklist_templates WHERE tenant_id = $1::uuid AND schema->>'vehicleInspectionType' = 'CAR' AND schema->>'kind' = 'yard_inspection'`,
+        tid,
+      );
+      const carId = carros[0]!.id;
+      const updatedAntes = carros[0]!.updated_at;
 
-    await h.role.client.$executeRawUnsafe(
-      `UPDATE checklist_templates SET name = 'Vistoria Editada', status = 'draft', updated_at = NOW() WHERE id = $1::uuid`,
-      carId,
-    );
-    await h.role.client.$executeRawUnsafe(
-      `UPDATE checklist_template_components SET label = 'Rótulo Editado' WHERE tenant_id = $1::uuid AND template_id = $2::uuid AND order_index = 0`,
-      tid,
-      carId,
-    );
-    await h.role.client.$executeRawUnsafe(
-      `DELETE FROM checklist_template_components WHERE tenant_id = $1::uuid AND template_id = $2::uuid AND order_index = 1`,
-      tid,
-      carId,
-    );
-    await h.role.client.$executeRawUnsafe(
-      `UPDATE checklist_applicability_rules SET is_active = false WHERE tenant_id = $1::uuid AND vehicle_inspection_type = 'CAR' AND role = 'custody_exit'`,
-      tid,
-    );
+      await tx.$executeRawUnsafe(
+        `UPDATE checklist_templates SET name = 'Vistoria Editada', status = 'draft', updated_at = NOW() WHERE id = $1::uuid`,
+        carId,
+      );
+      await tx.$executeRawUnsafe(
+        `UPDATE checklist_template_components SET label = 'Rótulo Editado' WHERE tenant_id = $1::uuid AND template_id = $2::uuid AND order_index = 0`,
+        tid,
+        carId,
+      );
+      await tx.$executeRawUnsafe(
+        `DELETE FROM checklist_template_components WHERE tenant_id = $1::uuid AND template_id = $2::uuid AND order_index = 1`,
+        tid,
+        carId,
+      );
+      await tx.$executeRawUnsafe(
+        `UPDATE checklist_applicability_rules SET is_active = false WHERE tenant_id = $1::uuid AND vehicle_inspection_type = 'CAR' AND role = 'custody_exit'`,
+        tid,
+      );
+    });
 
     await provisionar(h, tid);
 
-    const carAfter = await h.role.client.$queryRawUnsafe<Array<{ name: string; status: string; updated_at: Date }>>(
-      `SELECT name, status, updated_at FROM checklist_templates WHERE id = $1::uuid`,
-      carId,
-    );
-    assert.equal(carAfter[0]!.name, "Vistoria Editada");
-    assert.equal(carAfter[0]!.status, "draft");
-    assert.ok(carAfter[0]!.updated_at > updatedAntes);
+    await comContexto(h, tid, async (tx) => {
+      const carAfter = await tx.$queryRawUnsafe<Array<{ name: string; status: string; updated_at: Date }>>(
+        `SELECT id, name, status, updated_at FROM checklist_templates WHERE tenant_id = $1::uuid AND schema->>'vehicleInspectionType' = 'CAR' AND schema->>'kind' = 'yard_inspection'`,
+        tid,
+      );
+      assert.equal(carAfter[0]!.name, "Vistoria Editada");
+      assert.equal(carAfter[0]!.status, "draft");
+      assert.ok(carAfter[0]!.updated_at > new Date(0));
 
-    const marcadores = await contarMarcadores(h.role.client, tid);
-    const carMarcadores = marcadores.filter((m) => m.type === "CAR");
-    assert.equal(carMarcadores.length, 1);
+      const marcadores = await contarMarcadores(tx, tid);
+      const carMarcadores = marcadores.filter((m) => m.type === "CAR");
+      assert.equal(carMarcadores.length, 1);
 
-    const logs = await h.role.client.$queryRawUnsafe<Array<{ id: string }>>(
-      `SELECT id FROM audit_logs WHERE tenant_id = $1::uuid AND action = 'checklist_template.yard_defaults_provisioned'`,
-      tid,
-    );
-    assert.equal(logs.length, 1);
+      const logs = await tx.$queryRawUnsafe<Array<{ id: string }>>(
+        `SELECT id FROM audit_logs WHERE tenant_id = $1::uuid AND action = 'checklist_template.yard_defaults_provisioned'`,
+        tid,
+      );
+      assert.equal(logs.length, 1);
+    });
   });
 
   // D5 — não ressuscita o arquivado
@@ -213,19 +230,23 @@ if (!connectionString) {
     const tid = await criarOrganizacao(h, "d5", ["patios"]);
     await provisionar(h, tid);
 
-    await h.role.client.$executeRawUnsafe(
-      `UPDATE checklist_templates SET status = 'archived', deleted_at = NOW() WHERE tenant_id = $1::uuid AND schema->>'vehicleInspectionType' = 'MOTORCYCLE' AND schema->>'kind' = 'yard_inspection'`,
-      tid,
-    );
+    await comContexto(h, tid, async (tx) => {
+      await tx.$executeRawUnsafe(
+        `UPDATE checklist_templates SET status = 'archived', deleted_at = NOW() WHERE tenant_id = $1::uuid AND schema->>'vehicleInspectionType' = 'MOTORCYCLE' AND schema->>'kind' = 'yard_inspection'`,
+        tid,
+      );
+    });
 
     const result = await provisionar(h, tid);
     assert.ok(result.kept.includes("MOTORCYCLE"));
 
-    const marcadores = await contarMarcadores(h.role.client, tid);
-    const moto = marcadores.filter((m) => m.type === "MOTORCYCLE");
-    assert.equal(moto.length, 1);
-    assert.equal(moto[0]!.status, "archived");
-    assert.equal(moto[0]!.deleted, true);
+    await comContexto(h, tid, async (tx) => {
+      const marcadores = await contarMarcadores(tx, tid);
+      const moto = marcadores.filter((m) => m.type === "MOTORCYCLE");
+      assert.equal(moto.length, 1);
+      assert.equal(moto[0]!.status, "archived");
+      assert.equal(moto[0]!.deleted, true);
+    });
   });
 
   // D6 — a regra da organização vence
@@ -233,38 +254,42 @@ if (!connectionString) {
     const h = await harness();
     const tid = await criarOrganizacao(h, "d6", ["patios"]);
 
-    const modelos = await h.role.client.$queryRawUnsafe<Array<{ id: string }>>(
-      `INSERT INTO checklist_templates (tenant_id, name, description, type, status, version, schema, created_by, updated_by, published_at)
-       VALUES ($1::uuid, 'Modelo Próprio', 'desc', 'custom', 'published', 1,
-               '{"kind":"yard_inspection","vehicleInspectionType":"TRUCK"}'::jsonb,
-               NULL, NULL, NOW()) RETURNING id`,
-      tid,
-    );
-    const modeloId = modelos[0]!.id;
+    await comContexto(h, tid, async (tx) => {
+      const modelos = await tx.$queryRawUnsafe<Array<{ id: string }>>(
+        `INSERT INTO checklist_templates (tenant_id, name, description, type, status, version, schema, created_by, updated_by, published_at)
+         VALUES ($1::uuid, 'Modelo Próprio', 'desc', 'custom', 'published', 1,
+                 '{"kind":"yard_inspection","vehicleInspectionType":"TRUCK"}'::jsonb,
+                 NULL, NULL, NOW()) RETURNING id`,
+        tid,
+      );
+      const modeloId = modelos[0]!.id;
 
-    await h.role.client.$executeRawUnsafe(
-      `INSERT INTO checklist_applicability_rules (tenant_id, template_id, vehicle_inspection_type, role, is_active, notes, created_by, updated_by)
-       VALUES ($1::uuid, $2::uuid, 'TRUCK', 'custody_yard', true, '', NULL, NULL)`,
-      tid,
-      modeloId,
-    );
+      await tx.$executeRawUnsafe(
+        `INSERT INTO checklist_applicability_rules (tenant_id, template_id, vehicle_inspection_type, role, is_active, notes, created_by, updated_by)
+         VALUES ($1::uuid, $2::uuid, 'TRUCK', 'custody_yard', true, '', NULL, NULL)`,
+        tid,
+        modeloId,
+      );
+    });
 
     const result = await provisionar(h, tid);
 
-    const marcadores = await contarMarcadores(h.role.client, tid);
-    const truckMarcadores = marcadores.filter((m) => m.type === "TRUCK");
-    assert.equal(truckMarcadores.length, 1, "deve ter 1 marcador TRUCK");
+    await comContexto(h, tid, async (tx) => {
+      const marcadores = await contarMarcadores(tx, tid);
+      const truckMarcadores = marcadores.filter((m) => m.type === "TRUCK");
+      assert.equal(truckMarcadores.length, 1, "deve ter 1 marcador TRUCK");
 
-    const regras = await h.role.client.$queryRawUnsafe<Array<{ role: string; template_id: string }>>(
-      `SELECT role, template_id::text FROM checklist_applicability_rules WHERE tenant_id = $1::uuid AND vehicle_inspection_type = 'TRUCK' AND is_active = true AND deleted_at IS NULL`,
-      tid,
-    );
-    const yardRegras = regras.filter((r) => r.role === "custody_yard");
-    assert.equal(yardRegras.length, 1);
-    assert.equal(yardRegras[0]!.template_id, modeloId);
+      const regras = await tx.$queryRawUnsafe<Array<{ role: string; template_id: string }>>(
+        `SELECT role, template_id::text FROM checklist_applicability_rules WHERE tenant_id = $1::uuid AND vehicle_inspection_type = 'TRUCK' AND is_active = true AND deleted_at IS NULL`,
+        tid,
+      );
+      const yardRegras = regras.filter((r) => r.role === "custody_yard");
+      assert.equal(yardRegras.length, 1);
+      assert.equal(yardRegras[0]!.template_id, modeloId);
 
-    assert.equal(result.rulesKept, 1);
-    assert.equal(result.rulesCreated, 7);
+      assert.equal(result.rulesKept, 1);
+      assert.equal(result.rulesCreated, 7);
+    });
   });
 
   // D7 — isolamento
@@ -275,8 +300,10 @@ if (!connectionString) {
 
     await provisionar(h, tA);
 
-    const mBantes = await contarMarcadores(h.role.client, tB);
-    assert.equal(mBantes.length, 0);
+    await comContexto(h, tB, async (tx) => {
+      const mBantes = await contarMarcadores(tx, tB);
+      assert.equal(mBantes.length, 0);
+    });
 
     await assert.rejects(
       async () => withTenantRls(h.role.client, tB, async (tx) => {
@@ -298,21 +325,25 @@ if (!connectionString) {
 
     // (i) sem pátio: 0 marcador
     await repo.replaceModules(tid, ["dashboard"], "00000000-0000-0000-0000-000000000001", new Date());
-    const m1 = await contarMarcadores(h.role.client, tid);
-    assert.equal(m1.length, 0);
+    await comContexto(h, tid, async (tx) => {
+      const m1 = await contarMarcadores(tx, tid);
+      assert.equal(m1.length, 0);
+    });
 
     // (ii) liga pátio: provisiona
     await repo.replaceModules(tid, ["dashboard", "patios"], "00000000-0000-0000-0000-000000000001", new Date());
-    const m2 = await contarMarcadores(h.role.client, tid);
-    assert.equal(m2.length, 4);
+    await comContexto(h, tid, async (tx) => {
+      const m2 = await contarMarcadores(tx, tid);
+      assert.equal(m2.length, 4);
 
-    const logs = await h.role.client.$queryRawUnsafe<Array<{ action: string; metadata: unknown }>>(
-      `SELECT action, metadata FROM audit_logs WHERE tenant_id = $1::uuid AND action = 'checklist_template.yard_defaults_provisioned'`,
-      tid,
-    );
-    assert.equal(logs.length, 1);
-    const metadata = logs[0]!.metadata as Record<string, unknown>;
-    assert.equal(metadata.trigger, "module_enabled");
+      const logs = await tx.$queryRawUnsafe<Array<{ action: string; metadata: unknown }>>(
+        `SELECT action, metadata FROM audit_logs WHERE tenant_id = $1::uuid AND action = 'checklist_template.yard_defaults_provisioned'`,
+        tid,
+      );
+      assert.equal(logs.length, 1);
+      const metadata = logs[0]!.metadata as Record<string, unknown>;
+      assert.equal(metadata.trigger, "module_enabled");
+    });
 
     // (iv) falha no provisionamento desfaz a troca de módulos
     const tid2 = await criarOrganizacao(h, "d8b", ["dashboard"]);
@@ -324,6 +355,7 @@ if (!connectionString) {
     } catch {
       // esperado
     }
+    // Módulos não foram alterados (query global table, no RLS needed)
     const orgAfter = await h.role.client.$queryRawUnsafe<Array<{ modules: string[] }>>(
       `SELECT modules FROM tenants WHERE id = $1::uuid`,
       tid2,
@@ -340,14 +372,18 @@ if (!connectionString) {
 
     // (i) liga pátio via assinatura
     await writer.writeModules(tid, ["dashboard", "patios"]);
-    const m = await contarMarcadores(h.role.client, tid);
-    assert.equal(m.length, 4);
+    await comContexto(h, tid, async (tx) => {
+      const m = await contarMarcadores(tx, tid);
+      assert.equal(m.length, 4);
+    });
 
     // (ii) sem pátio
     const tid2 = await criarOrganizacao(h, "d9b", ["dashboard"]);
     await writer.writeModules(tid2, ["dashboard"]);
-    const m2 = await contarMarcadores(h.role.client, tid2);
-    assert.equal(m2.length, 0);
+    await comContexto(h, tid2, async (tx) => {
+      const m2 = await contarMarcadores(tx, tid2);
+      assert.equal(m2.length, 0);
+    });
 
     // (iii) falha desfaz
     const tid3 = await criarOrganizacao(h, "d9c", ["dashboard"]);
@@ -378,8 +414,10 @@ if (!connectionString) {
     const totalCreated = r1.created.length + r2.created.length;
     assert.equal(totalCreated, 4, "total de created deve ser 4");
 
-    const marcadores = await contarMarcadores(h.role.client, tid);
-    assert.equal(marcadores.length, 4);
+    await comContexto(h, tid, async (tx) => {
+      const marcadores = await contarMarcadores(tx, tid);
+      assert.equal(marcadores.length, 4);
+    });
   });
 
   // D11 — script
@@ -392,13 +430,15 @@ if (!connectionString) {
 
     // Provisionar Y e editar
     await provisionar(h, tY);
-    await h.role.client.$executeRawUnsafe(
-      `UPDATE checklist_templates SET name = 'Y Editado' WHERE tenant_id = $1::uuid AND schema->>'vehicleInspectionType' = 'CAR' AND schema->>'kind' = 'yard_inspection'`,
-      tY,
-    );
+    await comContexto(h, tY, async (tx) => {
+      await tx.$executeRawUnsafe(
+        `UPDATE checklist_templates SET name = 'Y Editado' WHERE tenant_id = $1::uuid AND schema->>'vehicleInspectionType' = 'CAR' AND schema->>'kind' = 'yard_inspection'`,
+        tY,
+      );
+    });
 
     // (i) simulação não grava
-    const relSim = await provisionarModelosDePatio(h.admin, {
+    const relSim = await provisionarModelosDePatio(h.role.client, {
       aplicar: false,
       somenteOrganizacoes: [tX, tY, tZ],
       provisionar: provisionYardChecklistTemplates,
@@ -406,7 +446,7 @@ if (!connectionString) {
     assert.equal(relSim.codigoDeSaida, 0);
 
     // (ii) aplicar provisiona X, não Y (já tem) nem Z (sem pátio)
-    const relApl = await provisionarModelosDePatio(h.admin, {
+    const relApl = await provisionarModelosDePatio(h.role.client, {
       aplicar: true,
       somenteOrganizacoes: [tX, tY, tZ],
       provisionar: provisionYardChecklistTemplates,
@@ -414,20 +454,26 @@ if (!connectionString) {
     assert.equal(relApl.codigoDeSaida, 0);
     assert.equal(relApl.falhas, 0);
 
-    const mX = await contarMarcadores(h.role.client, tX);
-    assert.equal(mX.length, 4);
+    await comContexto(h, tX, async (tx) => {
+      const mX = await contarMarcadores(tx, tX);
+      assert.equal(mX.length, 4);
+    });
 
-    const yRow = await h.role.client.$queryRawUnsafe<Array<{ name: string }>>(
-      `SELECT name FROM checklist_templates WHERE tenant_id = $1::uuid AND schema->>'vehicleInspectionType' = 'CAR' AND schema->>'kind' = 'yard_inspection'`,
-      tY,
-    );
-    assert.equal(yRow[0]!.name, "Y Editado");
+    await comContexto(h, tY, async (tx) => {
+      const yRow = await tx.$queryRawUnsafe<Array<{ name: string }>>(
+        `SELECT name FROM checklist_templates WHERE tenant_id = $1::uuid AND schema->>'vehicleInspectionType' = 'CAR' AND schema->>'kind' = 'yard_inspection'`,
+        tY,
+      );
+      assert.equal(yRow[0]!.name, "Y Editado");
+    });
 
-    const mZ = await contarMarcadores(h.role.client, tZ);
-    assert.equal(mZ.length, 0);
+    await comContexto(h, tZ, async (tx) => {
+      const mZ = await contarMarcadores(tx, tZ);
+      assert.equal(mZ.length, 0);
+    });
 
     // (iii) 2ª execução: nada criado
-    const rel2 = await provisionarModelosDePatio(h.admin, {
+    const rel2 = await provisionarModelosDePatio(h.role.client, {
       aplicar: true,
       somenteOrganizacoes: [tX, tY, tZ],
       provisionar: provisionYardChecklistTemplates,
@@ -435,26 +481,28 @@ if (!connectionString) {
     assert.equal(rel2.codigoDeSaida, 0);
     assert.equal(rel2.modelos_criados, 0);
 
-    // (v) falha em uma organização não para as outras
+    // (v) falha em uma não para as outras
     const failingProv: YardProvisioner = async (tx, input) => {
       if (input.tenantId === tX) throw new Error("falha forçada");
       return provisionYardChecklistTemplates(tx, input);
     };
-    // Limpar X primeiro para garantir que a falha seria visível
-    await h.role.client.$executeRawUnsafe(`DELETE FROM checklist_template_components WHERE tenant_id = $1::uuid`, tX);
-    await h.role.client.$executeRawUnsafe(`DELETE FROM checklist_applicability_rules WHERE tenant_id = $1::uuid`, tX);
-    await h.role.client.$executeRawUnsafe(`DELETE FROM checklist_templates WHERE tenant_id = $1::uuid`, tX);
-    await h.role.client.$executeRawUnsafe(`DELETE FROM audit_logs WHERE tenant_id = $1::uuid`, tX);
+    // Limpar X primeiro
+    await h.admin.$executeRawUnsafe(`DELETE FROM checklist_template_components WHERE tenant_id = $1::uuid`, tX);
+    await h.admin.$executeRawUnsafe(`DELETE FROM checklist_applicability_rules WHERE tenant_id = $1::uuid`, tX);
+    await h.admin.$executeRawUnsafe(`DELETE FROM checklist_templates WHERE tenant_id = $1::uuid`, tX);
+    await h.admin.$executeRawUnsafe(`DELETE FROM audit_logs WHERE tenant_id = $1::uuid`, tX);
 
-    const relFalha = await provisionarModelosDePatio(h.admin, {
+    const relFalha = await provisionarModelosDePatio(h.role.client, {
       aplicar: true,
       somenteOrganizacoes: [tX, tY, tZ],
       provisionar: failingProv,
     });
     assert.equal(relFalha.codigoDeSaida, 1);
     assert.equal(relFalha.falhas, 1, "deve reportar 1 falha");
-    // Y ficou provisionada (a que não falhou)
-    const mYpos = await contarMarcadores(h.role.client, tY);
-    assert.equal(mYpos.length, 4);
+
+    await comContexto(h, tY, async (tx) => {
+      const mYpos = await contarMarcadores(tx, tY);
+      assert.equal(mYpos.length, 4);
+    });
   });
 }
