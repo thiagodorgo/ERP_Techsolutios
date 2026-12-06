@@ -18835,3 +18835,22 @@ Origem de todas: o diário do orquestrador fora do repositório (`REGISTRO-PENDE
 - **origem:** `B-RBAC-CHAVE-CAIXA`, Emenda 1 do plano (§11).
 - **fato:** `normalizeRole` e `isValidRole` usam `trim` + `toLowerCase`. Nenhuma das chaves de papel tem `k`, então o sinal Kelvin não alcança papel hoje; os 19 espaços fora do ASCII nas pontas são aceitos (`isValidRole` de `<U+00A0>tenant_admin` devolve `true`).
 - **critério de encerramento:** a comparação de papel recusa entrada fora do ASCII como a de permissão, com teste derivado do motor, ou decisão registrada de manter.
+
+## P-REL-TELA-LEGADO-ACAO-403 (2026-12-06) — ação de liberação e regra de tela do legado
+
+- **status:** ABERTA · **gravidade:** MÉDIA (leitura do bloco, declarada) · **dono:** bloco próprio de liberação · **bloqueia:** não a F2a.
+- **fato:** o middleware de permissão aplica `screen:patios.releases` às rotas de ação existentes. O plano F2 (§E1.2) mediu a negação de `POST …/release/recipient` para perfis legados em dublê do middleware; esta F2a só adicionou uma rota de leitura.
+- **critério de encerramento:** reproduzir por HTTP a rota de ação para os perfis legados autorizados, decidir o portão correto e cobrir a correção em bloco próprio.
+
+## P-IMP-F2-JUDICIAL-LIGACAO-01B (2026-12-06) — ligação do termo judicial à fonte 01b
+
+- **status:** ABERTA · **gravidade:** MÉDIA (leitura do bloco, declarada) · **dono:** bloco do termo judicial · **bloqueia:** não a F2a.
+- **fato:** o plano F2 (§4.4 e §E1.2) registra que a 01b ainda não entrega à F2 o dado necessário para escolher o título judicial. A F2a devolve `titleVariant=DEFAULT` e não cria um estado judicial provisório.
+- **critério de encerramento:** emenda do plano dono da 01b definindo a origem e a passagem do dado até o DTO do termo, seguida de implementação e testes no bloco correspondente.
+
+## P-IMP-F2-REIMPRESSAO-APOS-SAIDA (2026-12-06) — termo após conclusão da liberação
+
+- **status:** ABERTA · **gravidade:** MÉDIA (leitura do bloco, declarada) · **dono:** decisão de produto e bloco próprio · **bloqueia:** não a F2a.
+- **fato:** `getActiveReleaseView` em memória e Prisma filtra apenas `IN_PROGRESS` e `AUTHORIZED`. A F2a usa esse leitor, portanto não recupera uma liberação `COMPLETED` para reimpressão depois da saída. O botão existente abre o comprovante enquanto o painel tem a liberação em curso.
+- **pergunta ao dono:** a reimpressão depois da saída deve existir no ERP como no sistema legado? A F2a não adicionou essa função.
+- **critério de encerramento:** resposta de produto; se aprovada, plano de leitura por liberação concluída com autorização, alçada, máscara e testes de reimpressão.

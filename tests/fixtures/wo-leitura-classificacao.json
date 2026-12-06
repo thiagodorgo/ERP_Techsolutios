@@ -42,6 +42,9 @@
   "GET /api/v1/branches/:branchId/logo": {
     "classe": "SEM-DADO-DE-OS"
   },
+  "GET /api/v1/branches/logo-by-yard/:yardId": {
+    "classe": "SEM-DADO-DE-OS"
+  },
   "GET /api/v1/cheques": {
     "classe": "NAO-ALCANCADA"
   },
@@ -361,6 +364,9 @@
     "classe": "SEM-DADO-DE-OS"
   },
   "GET /api/v1/impound-processes/:processId/release": {
+    "classe": "SEM-DADO-DE-OS"
+  },
+  "GET /api/v1/impound-processes/:processId/release/term": {
     "classe": "SEM-DADO-DE-OS"
   },
   "GET /api/v1/impound-processes/:processId/verify": {

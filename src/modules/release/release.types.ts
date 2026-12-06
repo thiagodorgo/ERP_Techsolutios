@@ -2,6 +2,13 @@ import type { Permission, Role } from "../core-saas/permissions/catalog.js";
 import type { CanonicalValue, ImpoundStatus } from "../impound/impound.types.js";
 import type { Party } from "../parties/party.types.js";
 import type { PartyRoleSnapshot, ProcessPartyRole } from "../parties/process-party.types.js";
+import type { UserAccessScopeReader } from "../core-saas/access-scope/user-access-scope.js";
+import type { YardRepository } from "../yard/yard.repository.js";
+import type { BranchRepository } from "../branches/branch.repository.js";
+import type { VehicleTypeRepository } from "../vehicle-types/vehicle-types.repository.js";
+import type { ProcessPartyRoleRepository } from "../parties/process-party.repository.js";
+import type { PartyRepository } from "../parties/party.repository.js";
+import type { ImpoundRepository } from "../impound/impound.repository.js";
 
 export type ReleaseActorContext = {
   readonly tenantId: string;
@@ -79,6 +86,27 @@ export type ImpoundRelease = {
 export type ReleaseView = {
   readonly release: ImpoundRelease;
   readonly checks: readonly ReleaseRequirementCheck[];
+};
+
+export type ReleaseTermReaders = {
+  readonly accessScopes: UserAccessScopeReader;
+  readonly yards: Pick<YardRepository, "findYardById">;
+  readonly branches: Pick<BranchRepository, "findById">;
+  readonly vehicleTypes: Pick<VehicleTypeRepository, "findById">;
+  readonly processParties: Pick<ProcessPartyRoleRepository, "listByProcess">;
+  readonly parties: Pick<PartyRepository, "findLegalParty" | "findById" | "logAccess">;
+  readonly events: Pick<ImpoundRepository, "listEvents">;
+};
+
+export type ReleaseTerm = {
+  readonly kind: ReleaseKind;
+  readonly issuer: { readonly legalName: string; readonly document: string; readonly configured: boolean };
+  readonly letterhead: { readonly source: "BRANCH" | "YARD"; readonly branchId: string | null; readonly hasLogo: boolean; readonly address: string; readonly phone: string; readonly email: string };
+  readonly vehicle: { readonly enteredDate: string; readonly enteredTime: string; readonly origin: string; readonly removalDocumentNumber: string; readonly typeName: string; readonly plate: string; readonly brand: string; readonly model: string; readonly color: string; readonly chassis: string; readonly renavam: string; readonly ownerName: string; readonly ownerDocument: string };
+  readonly recipient: { readonly name: string; readonly document: string; readonly documentKind: "CPF_CNPJ" | "FOREIGN"; readonly phone: string };
+  readonly yard: { readonly addressLine: string; readonly neighborhood: string; readonly cityState: string; readonly city: string };
+  readonly amount: { readonly receivedTotal: string; readonly paidAt: string | null; readonly releasedAt: string | null };
+  readonly personalDataRead: boolean;
 };
 
 // Snapshot de UM requisito do perfil (o que o start congela na tabela-filha).
