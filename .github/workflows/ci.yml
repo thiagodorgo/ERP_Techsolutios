@@ -115,6 +115,9 @@ jobs:
         # B-ARNES-RBAC-TIMEOUT: compila dist/ antes dos testes. persistent-rbac-middleware roda o filho
         # contra dist/ (sem tsx), eliminando o estouro do prazo do filho sob carga; o check acima
         # segue gateando os tipos.
+        # Q-CI-HEAP (06/12): o tsc do build estourou o heap padrão do runner (OOM antes de qualquer teste, #765 e #755).
+        env:
+          NODE_OPTIONS: --max-old-space-size=4096
         run: npm run build
 
       - name: Tests
@@ -210,6 +213,8 @@ jobs:
           timeout 3600 node scripts/run-postgres-tests.mjs --destination postgres 2>&1 | tee postgres-subset.tap
 
       - name: Route HC1b latency suite alone
+        env:
+          HC1B_RELOGIO: gate
         run: |
           set -o pipefail
           timeout 900 node scripts/run-postgres-tests.mjs --destination postgres-serial 2>&1 | tee bapporg2s-latencia.tap

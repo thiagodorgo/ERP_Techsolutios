@@ -1,4 +1,8 @@
 import type { Permission, Role } from "../core-saas/permissions/catalog.js";
+import type {
+  NotificationChannel,
+  NotificationStatus,
+} from "./impound.notifications.types.js";
 
 export type PresentationActorContext = {
   readonly tenantId: string;
@@ -33,6 +37,13 @@ export type PresentationListItem = {
   readonly brand?: string;
   readonly model?: string;
   readonly color?: string;
+  readonly notification?: {
+    readonly id: string;
+    readonly status: NotificationStatus;
+    readonly issuedAt?: Date;
+    readonly channel?: NotificationChannel;
+    readonly note?: string;
+  };
 };
 
 export type PresentationListResult = {

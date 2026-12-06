@@ -1,0 +1,9 @@
+{
+  "schemaVersion": 1,
+  "id": "B-LEG-M08-05-notification-dispatches",
+  "reason": "Inclui no censo de rateio a tabela tenant-scoped com FORCE RLS que registra os envios das notificações.",
+  "decisionRef": "prisma/migrations/20261204110000_add_notification_dispatches/migration.sql",
+  "operations": [
+    { "kind": "include", "table": "process_notification_dispatches" }
+  ]
+}
