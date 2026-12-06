@@ -11,6 +11,7 @@ process.env.LOG_LEVEL = "silent";
 
 import express from "express";
 
+import { verifyChain } from "../src/modules/impound/impound.hashchain.js";
 import { InMemoryNotificationDispatchRepository } from "../src/modules/impound/impound.notification-dispatch.repository.js";
 import { NotificationDispatchService } from "../src/modules/impound/impound.notification-dispatch.service.js";
 import { InMemoryNotificationRepository } from "../src/modules/impound/impound.notifications.repository.js";
@@ -27,6 +28,10 @@ import { getMemoryPartyRepositoryForTests } from "../src/modules/parties/party.s
 import { getMemoryProcessPartyRoleRepositoryForTests } from "../src/modules/parties/process-party.service.js";
 
 const MS_PER_DAY = 86_400_000;
+
+// Dublê da cadeia para os casos em que o processo é só um uuid (a notificação é um dublê): aceita o evento e não
+// guarda nada. Os casos que provam a cadeia usam o repositório de memória do impound.
+const semCadeia = { appendEvent: async () => ({}) as never };
 
 function actor(tenantId: string, userId: string = randomUUID()): NotificationActorContext {
   return { tenantId, userId, roles: ["tenant_admin"], permissions: ["impound:read", "impound:notify"] };
@@ -147,7 +152,7 @@ test("T-U1 (falha injetada no dublê do envio) — a emissão inteira volta atr�
   const impound = getMemoryImpoundRepositoryForTests();
   let attempts = 0;
   const failingDispatches = {
-    create: async () => {
+    insertFirst: async () => {
       attempts += 1;
       throw new Error("falha injetada na criação do envio");
     },
@@ -182,7 +187,7 @@ test("T-U10 sem a porta do destinatário e com recipient_role_id → 503, nada g
   resetImpoundRuntimeForTests();
   const tenantId = randomUUID();
   const impound = getMemoryImpoundRepositoryForTests();
-  const repository = new InMemoryNotificationRepository(impound, new InMemoryNotificationDispatchRepository());
+  const repository = new InMemoryNotificationRepository(impound, new InMemoryNotificationDispatchRepository(impound));
   const service = new NotificationService(repository);
   const processId = await makeProcess(tenantId);
   const notification = await dueOwnerNotification(repository, tenantId, processId);
@@ -226,7 +231,7 @@ test("T-U5 novo envio: exige ISSUED; dispatch_open para a mesma pessoa (em qualq
           }
         : undefined,
   } as any;
-  const service = new NotificationDispatchService(new InMemoryNotificationDispatchRepository(), notifications, recipients);
+  const service = new NotificationDispatchService(new InMemoryNotificationDispatchRepository(semCadeia), notifications, recipients);
   const a = actor(tenant);
   const body = (role: string, day: number) => ({ channel: "POSTAL", recipient_role_id: role, sent_at: `2026-11-0${day}T12:00:00Z` });
 
@@ -301,10 +306,105 @@ test("T-R7 pela rota (memória): emissão recusada → a notificação continua 
     const final = await snapshot(service, tenantId, processId, notification.id, userId);
     assert.equal(final.status, "ISSUED");
     assert.equal(final.dispatches, 1);
-    assert.equal(final.events, before.events + 1);
+    assert.equal(final.events, before.events + 2, "a emissão com envio encadeia `issued` e `dispatched` (E4.3)");
   } finally {
     await new Promise<void>((resolve, reject) => server.close((error) => (error ? reject(error) : resolve())));
   }
+});
+
+// ── E4.3 — os eventos de cadeia dos envios (`dispatched`, `returned`, `dispatch_voided`) ─────────────────────
+const DISPATCH_EVENT_KEYS = ["channel", "dispatchSeq", "event", "kind", "notificationId", "recipientRole", "sentAt"];
+
+test("T-U12 cadeia dos envios (memória): emissão, novo envio, retorno e anulação encadeiam dispatched, returned e dispatch_voided, só com a lista permitida, e a cadeia continua válida", async () => {
+  resetImpoundRuntimeForTests();
+  resetNotificationRuntimeForTests();
+  const tenantId = randomUUID();
+  const userId = randomUUID();
+  const service = createMemoryNotificationService();
+  const impound = getMemoryImpoundRepositoryForTests();
+  const processId = await makeProcess(tenantId);
+  const owner = await makeOwner(tenantId, processId, userId);
+  const notification = await dueOwnerNotification(getMemoryNotificationRepositoryForTests(), tenantId, processId);
+  const a = actor(tenantId, userId);
+  const chained = async () =>
+    (await impound.listEvents(tenantId, processId))
+      .filter((event) => event.type === "NOTIFICATION")
+      .map((event) => event.payload as Record<string, unknown>);
+  const sentinels = {
+    ar1: "AA111222333BR",
+    ar2: "BB444555666BR",
+    label: "Rotulo Digitado Sentinela",
+    note: "Nota Sentinela Do Retorno",
+    reason: "Motivo Sentinela Da Anulacao",
+  };
+
+  const baseline = (await chained()).length;
+  await service.issue(a, processId, notification.id, {
+    channel: "POSTAL",
+    recipient_role_id: owner.roleId,
+    ar_number: sentinels.ar1,
+    issued_at: new Date(Date.now() - 3_600_000).toISOString(),
+  });
+  const dispatches = service.dispatchService!;
+  const second = await dispatches.create(a, processId, notification.id, {
+    channel: "IN_PERSON",
+    recipient_label: sentinels.label,
+    ar_number: sentinels.ar2,
+  });
+  const [first] = (await dispatches.list(a, processId, notification.id)).filter((row) => row.sequence === 1);
+  const returnedAt = new Date(first.sentAt.getTime() + 1000);
+  await dispatches.recordReturn(a, processId, notification.id, first.id, {
+    returned_at: returnedAt.toISOString(),
+    result: "OTHER",
+    note: sentinels.note,
+  });
+  await dispatches.void(a, processId, notification.id, second.dispatch.id, { reason: sentinels.reason });
+
+  const events = (await chained()).slice(baseline);
+  assert.deepEqual(
+    events.map((payload) => payload.event),
+    ["issued", "dispatched", "dispatched", "returned", "dispatch_voided"],
+    "um evento por ação, na ordem em que aconteceram",
+  );
+  const [, dispatchedFirst, dispatchedSecond, returned, voided] = events;
+  assert.deepEqual(Object.keys(dispatchedFirst).sort(), DISPATCH_EVENT_KEYS, "dispatched do envio nº 1");
+  assert.equal(dispatchedFirst.dispatchSeq, 1);
+  assert.equal(dispatchedFirst.recipientRole, "OWNER");
+  assert.equal(dispatchedFirst.kind, "OWNER_INITIAL");
+  assert.equal(dispatchedFirst.notificationId, notification.id);
+  assert.equal(dispatchedFirst.sentAt, first.sentAt.toISOString());
+  assert.deepEqual(
+    Object.keys(dispatchedSecond).sort(),
+    DISPATCH_EVENT_KEYS.filter((key) => key !== "recipientRole"),
+    "sem pessoa não há recipientRole",
+  );
+  assert.equal(dispatchedSecond.dispatchSeq, 2);
+  assert.equal(dispatchedSecond.channel, "IN_PERSON");
+  assert.deepEqual(Object.keys(returned).sort(), [...DISPATCH_EVENT_KEYS, "result", "returnedAt"].sort(), "returned");
+  assert.equal(returned.dispatchSeq, 1);
+  assert.equal(returned.result, "OTHER");
+  assert.equal(returned.returnedAt, returnedAt.toISOString());
+  assert.deepEqual(
+    Object.keys(voided).sort(),
+    DISPATCH_EVENT_KEYS.filter((key) => key !== "recipientRole"),
+    "dispatch_voided",
+  );
+  assert.equal(voided.dispatchSeq, 2);
+
+  // §2.8 — nada de nome, rótulo, AR, nota do retorno, motivo da anulação, id de pessoa nem organização na cadeia.
+  const text = JSON.stringify(events);
+  for (const [name, value] of Object.entries({ ...sentinels, name: "Pessoa Sintetica Conserto", party: owner.partyId, tenant: tenantId })) {
+    assert.equal(text.includes(value), false, `sentinela ${name} fora da cadeia`);
+  }
+
+  const snap = await impound.readChainSnapshot(tenantId, processId);
+  assert.ok(snap);
+  assert.equal(snap.head.seq, snap.events.length, "a cabeça acompanha o último evento");
+  assert.equal(
+    verifyChain({ tenantId, processId, events: snap.events, head: snap.head, crossAnchors: snap.crossAnchors }).valid,
+    true,
+    "a cadeia do processo continua válida",
+  );
 });
 
 // ── B-LEG-M08-05 fatia 21A (E4.21 Q1/Q2, E4.22 A3/A4/A6, R1.2, R2.1, R2.2) — a carta ao proprietário ──────────

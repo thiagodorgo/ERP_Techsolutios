@@ -13,7 +13,9 @@ import {
   type TrailPage,
   type TrailQuery,
 } from "./impound.notification-queue.js";
+import { buildDispatchEventPayload } from "./impound.notification-dispatch.js";
 import type { NotificationDispatchRepository } from "./impound.notification-dispatch.repository.js";
+import type { NotificationDispatch } from "./impound.notification-dispatch.types.js";
 import type { ImpoundRepository } from "./impound.repository.js";
 import type { CanonicalValue } from "./impound.types.js";
 import {
@@ -89,10 +91,11 @@ export class InMemoryNotificationRepository implements NotificationRepository {
   private readonly regimeByProcess = new Map<string, StoredProfile>();
 
   // B-LEG-M08-05 (E1.5) — o repositório de envios em memória, para a emissão criar o envio nº 1 ANTES de marcar
-  // ISSUED: se o envio falhar, a notificação continua DUE (espelho da transação única do Prisma).
+  // ISSUED: se o envio falhar, a notificação continua DUE (espelho da transação única do Prisma). E4.3: a linha
+  // nasce por `insertFirst` (sem evento) e o `dispatched` é encadeado aqui, logo depois do `issued`.
   constructor(
     private readonly impound: Pick<ImpoundRepository, "appendEvent" | "findProcessById" | "listProcesses">,
-    private readonly dispatches?: Pick<NotificationDispatchRepository, "create">,
+    private readonly dispatches?: Pick<NotificationDispatchRepository, "insertFirst">,
   ) {}
 
   async listNotifications(input: ListNotificationsInput): Promise<readonly ProcessNotification[]> {
@@ -150,15 +153,17 @@ export class InMemoryNotificationRepository implements NotificationRepository {
     if (this.notifications[index].status !== "DUE") {
       throw new NotificationError(409, "NOTIFICATION_CONFLICT", "not_due", "Only a DUE notification can be issued.");
     }
+    let firstDispatch: NotificationDispatch | undefined;
     if (input.firstDispatch) {
       if (!this.dispatches) {
         throw new NotificationError(503, "NOTIFICATION_UNAVAILABLE", "dispatch_repository_unavailable", "Dispatch repository is unavailable.");
       }
-      await this.dispatches.create({
+      firstDispatch = await this.dispatches.insertFirst({
         ...input.firstDispatch,
         tenantId: input.tenantId,
         processId: input.processId,
         notificationId: input.notificationId,
+        notificationKind: this.notifications[index].kind,
         channel: input.channel,
         sentAt: input.issuedAt,
       });
@@ -179,6 +184,13 @@ export class InMemoryNotificationRepository implements NotificationRepository {
       processId: input.processId,
       event: { type: "NOTIFICATION", payload: buildNotificationEventPayload(updated, "issued"), occurredAt: input.occurredAt, actorId: input.actorId },
     });
+    if (firstDispatch) {
+      await this.impound.appendEvent({
+        tenantId: input.tenantId,
+        processId: input.processId,
+        event: { type: "NOTIFICATION", payload: buildDispatchEventPayload(updated.kind, firstDispatch, "dispatched"), occurredAt: input.occurredAt, actorId: input.actorId },
+      });
+    }
     return updated;
   }
 

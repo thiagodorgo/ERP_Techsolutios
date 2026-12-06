@@ -43,7 +43,8 @@ const actor = (
   permissions,
 });
 function fixture() {
-  const rows = new InMemoryNotificationDispatchRepository();
+  // A notificação deste arquivo é um dublê (o processo é só um uuid): a cadeia é um dublê que aceita o evento.
+  const rows = new InMemoryNotificationDispatchRepository({ appendEvent: async () => ({}) as never });
   let loads = 0;
   const notifications = {
     findNotificationById: async (t: string, id: string) =>

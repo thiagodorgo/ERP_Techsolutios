@@ -340,7 +340,8 @@ export class NotificationService {
 }
 
 // ── runtime (env-gate memory×prisma), espelha charge.service.ts ─────────────────────────────────────────────
-const memoryDispatchRepository = new InMemoryNotificationDispatchRepository();
+// E4.3 — o repositório de envios encadeia `dispatched`/`returned`/`dispatch_voided` na MESMA cadeia do processo.
+const memoryDispatchRepository = new InMemoryNotificationDispatchRepository(getMemoryImpoundRepositoryForTests());
 const memoryRepository = new InMemoryNotificationRepository(
   getMemoryImpoundRepositoryForTests(),
   memoryDispatchRepository,

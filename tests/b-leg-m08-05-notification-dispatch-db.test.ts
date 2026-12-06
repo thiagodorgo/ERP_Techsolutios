@@ -29,6 +29,7 @@ import { NotificationDispatchService } from "../src/modules/impound/impound.noti
 import { RlsPrismaNotificationRepository } from "../src/modules/impound/impound.notifications-prisma.repository.js";
 import { NotificationService, createLetterIssuerPort } from "../src/modules/impound/impound.notifications.service.js";
 import { RlsPrismaImpoundRepository } from "../src/modules/impound/impound-prisma.repository.js";
+import { ImpoundService } from "../src/modules/impound/impound.service.js";
 import { RlsPrismaBranchRepository } from "../src/modules/branches/branch-prisma.repository.js";
 import { createImpoundRouter } from "../src/modules/impound/impound.routes.js";
 import { NotificationRecipientAdapter } from "../src/modules/parties/notification-recipient.adapter.js";
@@ -49,6 +50,8 @@ if (!connectionString) {
   let role: EphemeralRole | undefined;
   let databaseName: string | undefined;
   let base = "";
+  // URL do papel sem bypass (capturada na criação): o T-D16 abre com ela clientes com `application_name` próprio.
+  let roleUrl = "";
   let server: ReturnType<ReturnType<typeof express>["listen"]> | undefined;
 
   type Org = {
@@ -146,6 +149,82 @@ if (!connectionString) {
     return { status: n.status, notIssued: n.not_issued, head: p.head, events: e.n, outbox: ob.n, dispatches: d.n };
   }
 
+  // Envio semeado por SQL (superusuário), para os casos que partem de uma notificação já com envios.
+  async function dispatchRow(
+    o: Org,
+    notificationId: string,
+    sequence: number,
+    fields: {
+      party?: string;
+      role?: string;
+      contact?: string;
+      label?: string;
+      ar?: string;
+      sentAt?: Date;
+      returnedAt?: Date;
+      result?: string;
+      voided?: boolean;
+    } = {},
+  ): Promise<string> {
+    const [row] = await q(
+      `INSERT INTO process_notification_dispatches
+         (tenant_id, process_id, notification_id, sequence, channel, recipient_party_id, recipient_role, recipient_contact_id, recipient_label, ar_number,
+          sent_at, returned_at, result, returned_by, voided_at, voided_by, void_reason)
+       VALUES ($1::uuid,$2::uuid,$3::uuid,$4::int,'POSTAL',$5::uuid,$6,$7::uuid,$8,$9,$10::timestamptz,$11::timestamptz,$12,$13::uuid,$14::timestamptz,$15::uuid,$16)
+       RETURNING id::text`,
+      o.tenant,
+      o.process,
+      notificationId,
+      sequence,
+      fields.party ?? null,
+      fields.party ? (fields.role ?? "OWNER") : null,
+      fields.contact ?? null,
+      fields.label ?? null,
+      fields.ar ?? null,
+      fields.sentAt ?? new Date(Date.now() - 2 * 86_400_000),
+      fields.returnedAt ?? null,
+      fields.returnedAt ? (fields.result ?? "DELIVERED") : null,
+      fields.returnedAt ? o.user : null,
+      fields.voided ? new Date() : null,
+      fields.voided ? o.user : null,
+      fields.voided ? "Anulado no cenário sintético" : null,
+    );
+    return row.id as string;
+  }
+
+  // Organização cujo processo tem a cadeia VÁLIDA desde o início, para os casos que conferem o `verify` no fim:
+  // a cabeça que o `seed` grava à mão (seq 1 com hash sintético, sem evento) é zerada, e a cadeia nasce do gênese.
+  async function chainOrg(tag: string): Promise<Org> {
+    const o = await seed(tag);
+    await q(`UPDATE impound_processes SET custody_seq_head=0, custody_hash_head=NULL WHERE id=$1::uuid`, o.process);
+    return o;
+  }
+
+  function custodyActor(o: Org) {
+    return {
+      tenantId: o.tenant,
+      userId: o.user,
+      roles: ["manager" as const],
+      permissions: ["impound:read", "impound:create", "impound:notify"] as const,
+    } as unknown as Parameters<ImpoundService["verify"]>[0];
+  }
+
+  // A cadeia do processo lida por SQL (superusuário): cabeça, eventos NOTIFICATION e as linhas de cross-anchor.
+  async function chain(o: Org) {
+    const [p] = await q(`SELECT custody_seq_head::int AS head, custody_hash_head AS hash FROM impound_processes WHERE id=$1::uuid`, o.process);
+    const events = await q<{ seq: number; payload: Record<string, unknown> }>(
+      `SELECT seq::int AS seq, payload FROM custody_events WHERE process_id=$1::uuid AND type='NOTIFICATION' ORDER BY seq`,
+      o.process,
+    );
+    const [all] = await q(`SELECT count(*)::int AS n FROM custody_events WHERE process_id=$1::uuid`, o.process);
+    const [a] = await q(
+      `SELECT count(*)::int AS n FROM audit_logs WHERE tenant_id=$1::uuid AND action='impound.custody_event.appended' AND metadata->>'processId'=$2`,
+      o.tenant,
+      o.process,
+    );
+    return { head: p.head as number, hash: p.hash as string | null, events, eventCount: all.n as number, anchors: a.n as number };
+  }
+
   function appRole(): EphemeralRole {
     if (!role) throw new Error("papel efêmero ausente: o setup não rodou");
     return role;
@@ -200,7 +279,10 @@ if (!connectionString) {
       stdio: "pipe",
     });
     db = createPrismaClient(target.toString());
-    role = await createEphemeralRole(db, target.toString());
+    role = await createEphemeralRole(db, target.toString(), (url) => {
+      roleUrl = url;
+      return createPrismaClient(url);
+    });
     const [who] = (await role.client.$queryRawUnsafe(
       `SELECT rolsuper AS su, rolbypassrls AS by FROM pg_roles WHERE rolname = current_user`,
     )) as Array<{ su: boolean; by: boolean }>;
@@ -272,11 +354,29 @@ if (!connectionString) {
     assert.deepEqual(rows, [{ sequence: 1, channel: "POSTAL", same_instant: true, party: o.party, contact: o.contact, ar_number: "AA111111111BR" }]);
     const after = await state(o, n);
     assert.equal(after.status, "ISSUED");
-    assert.equal(after.head, before.head + 1);
-    // Leitura declarada (estudo §4.4): o evento de cadeia `dispatched` é pendência de outro bloco; hoje a emissão
-    // encadeia só o `issued`.
-    assert.equal(after.events, before.events + 1);
+    // E4.3 — a emissão com envio encadeia 2 eventos, nesta ordem: `issued` (n+1) e `dispatched` (n+2). A fila de
+    // interoperabilidade ganha só a linha da emissão.
+    assert.equal(after.events, before.events + 2);
+    assert.equal(after.head, before.head + 2);
     assert.equal(after.outbox, before.outbox + 1);
+    const chained = await q<{ seq: number; payload: Record<string, unknown> }>(
+      `SELECT seq::int AS seq, payload FROM custody_events WHERE process_id=$1::uuid AND type='NOTIFICATION' ORDER BY seq`,
+      o.process,
+    );
+    assert.deepEqual(
+      chained.map((row) => [row.seq, row.payload.event]),
+      [
+        [before.head + 1, "issued"],
+        [before.head + 2, "dispatched"],
+      ],
+    );
+    const dispatched = chained[1].payload;
+    assert.deepEqual(Object.keys(dispatched).sort(), ["channel", "dispatchSeq", "event", "kind", "notificationId", "recipientRole", "sentAt"]);
+    assert.equal(dispatched.dispatchSeq, 1);
+    assert.equal(dispatched.notificationId, n);
+    assert.equal(dispatched.kind, "OWNER_INITIAL");
+    assert.equal(dispatched.recipientRole, "OWNER");
+    assert.equal(dispatched.sentAt, issuedAt.toISOString());
   });
 
   test("T-D14 um envio em aberto por pessoa: o 2º lança 409 dispatch_open (também em outro papel); depois do retorno, o novo passa com sequência 2", async () => {
@@ -287,6 +387,7 @@ if (!connectionString) {
       tenantId: o.tenant,
       processId: o.process,
       notificationId: n,
+      notificationKind: "OWNER_INITIAL" as const,
       channel: "POSTAL" as const,
       recipientPartyId: o.party,
       recipientRole,
@@ -305,7 +406,7 @@ if (!connectionString) {
       (error: any) => error.statusCode === 409 && error.reason === "dispatch_open",
       "um envio em aberto por PESSOA, em qualquer papel",
     );
-    await repo.recordReturn(o.tenant, first.id, new Date(Date.UTC(2026, 10, 3, 15)), "WRONG_ADDRESS", undefined, o.user);
+    await repo.recordReturn(o.tenant, o.process, n, first.id, new Date(Date.UTC(2026, 10, 3, 15)), "WRONG_ADDRESS", undefined, o.user);
     const second = await repo.create(input("OWNER", 4));
     assert.equal(second.sequence, 2, "reenvio depois do retorno é permitido");
     const rows = await q(
@@ -384,6 +485,7 @@ if (!connectionString) {
       tenantId: o.tenant,
       processId: o.process,
       notificationId: n,
+      notificationKind: "OWNER_INITIAL" as const,
       channel: "POSTAL" as const,
       recipientPartyId: o.party,
       recipientRole: "OWNER",
@@ -411,6 +513,7 @@ if (!connectionString) {
       tenantId: o.tenant,
       processId: o.process,
       notificationId: n,
+      notificationKind: "OWNER_INITIAL" as const,
       channel: "POSTAL" as const,
       recipientPartyId: o.party,
       recipientRole: "OWNER",
@@ -432,13 +535,13 @@ if (!connectionString) {
     const repo = new RlsPrismaNotificationDispatchRepository(appRole().client);
     const action = randomUUID();
     const first = await repo.create({
-      tenantId: o.tenant, processId: o.process, notificationId: n,
+      tenantId: o.tenant, processId: o.process, notificationId: n, notificationKind: "OWNER_INITIAL",
       channel: "POSTAL", recipientPartyId: o.party, recipientRole: "OWNER",
       sentAt: new Date(Date.UTC(2026, 10, 1, 15)), clientActionId: action, createdBy: o.user,
     });
     await assert.rejects(
       () => repo.create({
-        tenantId: o.tenant, processId: o.process, notificationId: n,
+        tenantId: o.tenant, processId: o.process, notificationId: n, notificationKind: "OWNER_INITIAL",
         channel: "POSTAL", recipientPartyId: o.party2, recipientRole: "OWNER",
         sentAt: new Date(Date.UTC(2026, 10, 2, 15)), clientActionId: action,
       }),
@@ -485,6 +588,396 @@ if (!connectionString) {
     const after = await state(o, n);
     assert.equal(after.status, "ISSUED");
     assert.equal(after.dispatches, 1);
+  });
+
+  // ── E4.3 — eventos de cadeia dos envios, no banco ───────────────────────────────────────────────────────────
+  const EVENT_KEYS = ["channel", "dispatchSeq", "event", "kind", "notificationId", "recipientRole", "sentAt"];
+
+  test("T-D15 cadeia dos envios no Postgres: novo envio, retorno e anulação gravam 1 evento, 1 passo na cabeça e 1 cross-anchor cada, só com a lista permitida; verify válido; 2º retorno não muda nada", async () => {
+    const o = await chainOrg("td15");
+    const n = await notification(o, "DUE");
+    const client = appRole().client;
+    const repo = new RlsPrismaNotificationDispatchRepository(client);
+    const sentinels = {
+      name: "Pessoa Sintetica Um",
+      street: "Rua Sintetica",
+      label: "Rotulo Digitado Sentinela",
+      ar1: "AA111222333BR",
+      ar2: "BB444555666BR",
+      note: "Nota Sentinela Do Retorno",
+      reason: "Motivo Sentinela Da Anulacao",
+    };
+    const issuedAt = new Date(Date.now() - 3 * 3_600_000);
+    await new RlsPrismaNotificationRepository(client).issue({
+      tenantId: o.tenant,
+      processId: o.process,
+      notificationId: n,
+      channel: "POSTAL",
+      issuedAt,
+      occurredAt: new Date(),
+      actorId: o.user,
+      firstDispatch: { recipientPartyId: o.party, recipientRole: "OWNER", recipientContactId: o.contact, recipientLabel: "Proprietário · P. S. U.", arNumber: sentinels.ar1, createdBy: o.user },
+    });
+    const [first] = await repo.list(o.tenant, o.process, n);
+    assert.equal(first.sequence, 1);
+
+    let second: Awaited<ReturnType<typeof repo.create>> | undefined;
+    const returnedAt = new Date(issuedAt.getTime() + 60_000);
+    const steps: ReadonlyArray<{ name: string; event: string; seq: number; keys: string[]; run: () => Promise<unknown> }> = [
+      {
+        name: "novo envio (nº 2)",
+        event: "dispatched",
+        seq: 2,
+        keys: EVENT_KEYS.filter((key) => key !== "recipientRole"),
+        run: async () => {
+          second = await repo.create({
+            tenantId: o.tenant,
+            processId: o.process,
+            notificationId: n,
+            notificationKind: "OWNER_INITIAL",
+            channel: "POSTAL",
+            recipientLabel: sentinels.label,
+            arNumber: sentinels.ar2,
+            sentAt: new Date(issuedAt.getTime() + 30_000),
+            createdBy: o.user,
+          });
+          assert.equal(second.sequence, 2);
+        },
+      },
+      {
+        name: "retorno do nº 1",
+        event: "returned",
+        seq: 1,
+        keys: [...EVENT_KEYS, "result", "returnedAt"].sort(),
+        run: () => repo.recordReturn(o.tenant, o.process, n, first.id, returnedAt, "OTHER", sentinels.note, o.user),
+      },
+      {
+        name: "anulação do nº 2",
+        event: "dispatch_voided",
+        seq: 2,
+        keys: EVENT_KEYS.filter((key) => key !== "recipientRole"),
+        run: () => repo.void(o.tenant, o.process, n, second!.id, sentinels.reason, o.user),
+      },
+    ];
+    for (const step of steps) {
+      const before = await chain(o);
+      await step.run();
+      const after = await chain(o);
+      assert.equal(after.events.length, before.events.length + 1, `${step.name}: exatamente 1 evento NOTIFICATION novo`);
+      assert.equal(after.eventCount, before.eventCount + 1, `${step.name}: nenhum outro evento`);
+      assert.equal(after.head, before.head + 1, `${step.name}: a cabeça andou 1`);
+      assert.equal(after.anchors, before.anchors + 1, `${step.name}: 1 cross-anchor novo`);
+      const added = after.events.at(-1)!;
+      assert.equal(added.seq, after.head, `${step.name}: o evento novo é a cabeça`);
+      assert.equal(added.payload.event, step.event, step.name);
+      assert.equal(added.payload.dispatchSeq, step.seq, step.name);
+      assert.equal(added.payload.notificationId, n, step.name);
+      assert.equal(added.payload.kind, "OWNER_INITIAL", step.name);
+      assert.deepEqual(Object.keys(added.payload).sort(), step.keys, `${step.name}: chaves da carga`);
+    }
+    const returned = (await chain(o)).events.find((row) => row.payload.event === "returned")!;
+    assert.equal(returned.payload.result, "OTHER");
+    assert.equal(returned.payload.returnedAt, returnedAt.toISOString());
+
+    // §2.8 — as sentinelas não aparecem na cadeia nem nos cross-anchors.
+    for (const [name, value] of Object.entries(sentinels)) {
+      const [hits] = await q(
+        `SELECT (SELECT count(*)::int FROM custody_events WHERE tenant_id=$1::uuid AND payload::text LIKE '%' || $2 || '%') AS events,
+                (SELECT count(*)::int FROM audit_logs WHERE tenant_id=$1::uuid AND metadata::text LIKE '%' || $2 || '%') AS audits`,
+        o.tenant,
+        value,
+      );
+      assert.deepEqual(hits, { events: 0, audits: 0 }, `sentinela ${name}`);
+    }
+    // Controle da varredura: um valor que TEM de estar na cadeia é achado pelo mesmo comando.
+    const [control] = await q(`SELECT count(*)::int AS n FROM custody_events WHERE tenant_id=$1::uuid AND payload::text LIKE '%' || $2 || '%'`, o.tenant, n);
+    assert.ok(control.n >= 4, "a varredura enxerga a cadeia (issued, dispatched, dispatched, returned, dispatch_voided)");
+
+    const verify = await new ImpoundService(new RlsPrismaImpoundRepository(client)).verify(custodyActor(o), o.process);
+    assert.equal(verify.valid, true, "a cadeia do processo continua válida depois dos três eventos");
+
+    // Falha ANTES do append: um segundo retorno do nº 1 não muda cabeça, eventos nem cross-anchors.
+    const before = await chain(o);
+    await assert.rejects(
+      () => repo.recordReturn(o.tenant, o.process, n, first.id, returnedAt, "DELIVERED", undefined, o.user),
+      (error: any) => error.statusCode === 409 && error.reason === "return_already_registered",
+    );
+    assert.deepEqual(await chain(o), before, "segundo retorno: nada mudou");
+  });
+
+  // ── E4.4 — a sequência do novo envio é lida sob a trava do processo ───────────────────────────────────────
+  test("T-D16 novo envio espera a trava do processo: com outra transação segurando o processo e o envio nº 2, o create fica parado no FOR UPDATE e depois grava o nº 3", { timeout: 120_000 }, async () => {
+    const o = await seed("td16");
+    const n = await notification(o, "ISSUED");
+    await dispatchRow(o, n, 1, { party: o.party });
+    const [p3] = await q(
+      `INSERT INTO parties (tenant_id, kind, display_name, document_type, identity_confidence) VALUES ($1::uuid,'PERSON','Pessoa Sintetica Tres','NONE','PROVISIONAL') RETURNING id::text`,
+      o.tenant,
+    );
+    const named = (name: string) => {
+      const url = new URL(roleUrl);
+      url.searchParams.set("application_name", name);
+      return createPrismaClient(url.toString());
+    };
+    const createClient = named("m0805-create");
+    const t0Client = named("m0805-t0");
+    let release: () => void = () => undefined;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    let t0: Promise<unknown> | undefined;
+    let outcome: Promise<{ row?: Awaited<ReturnType<RlsPrismaNotificationDispatchRepository["create"]>>; error?: any }> | undefined;
+    try {
+      // T0: papel sem bypass, GUC da organização, trava o processo, insere o envio nº 2 (pessoa P2) e segura.
+      const holding = new Promise<number>((resolve, reject) => {
+        t0 = t0Client
+          .$transaction(
+            async (tx) => {
+              await tx.$executeRawUnsafe(`SELECT set_config('app.current_tenant_id', $1, true)`, o.tenant);
+              await tx.$queryRawUnsafe(`SELECT id FROM impound_processes WHERE tenant_id=$1::uuid AND id=$2::uuid FOR UPDATE`, o.tenant, o.process);
+              await tx.$executeRawUnsafe(
+                `INSERT INTO process_notification_dispatches (tenant_id, process_id, notification_id, sequence, channel, recipient_party_id, recipient_role, sent_at)
+                 VALUES ($1::uuid,$2::uuid,$3::uuid,2,'POSTAL',$4::uuid,'BUYER',now() - interval '1 day')`,
+                o.tenant,
+                o.process,
+                n,
+                o.party2,
+              );
+              const [me] = (await tx.$queryRawUnsafe(`SELECT pg_backend_pid()::int AS pid`)) as Array<{ pid: number }>;
+              resolve(me.pid);
+              await gate;
+            },
+            { timeout: 90_000, maxWait: 30_000 },
+          )
+          .catch((error) => {
+            reject(error);
+            throw error;
+          });
+      });
+      const t0Pid = await holding;
+
+      let settled = false;
+      outcome = new RlsPrismaNotificationDispatchRepository(createClient)
+        .create({
+          tenantId: o.tenant,
+          processId: o.process,
+          notificationId: n,
+          notificationKind: "OWNER_INITIAL",
+          channel: "POSTAL",
+          recipientPartyId: p3.id,
+          recipientRole: "DRIVER",
+          sentAt: new Date(Date.now() - 3_600_000),
+          createdBy: o.user,
+        })
+        .then(
+          (row) => ({ row }),
+          (error) => ({ error }),
+        )
+        .finally(() => {
+          settled = true;
+        });
+
+      // Barreira: consulta repetida (nunca o relógio como prova), com teto de 30 s.
+      const deadline = Date.now() + 30_000;
+      let waiting: { pid: number; query: string } | undefined;
+      while (!waiting) {
+        const rows = await q<{ pid: number; query: string }>(
+          `SELECT pid::int AS pid, query FROM pg_stat_activity WHERE application_name = 'm0805-create' AND $1::int = ANY(pg_blocking_pids(pid))`,
+          t0Pid,
+        );
+        waiting = rows[0];
+        if (waiting) break;
+        if (settled) assert.fail(`o create terminou sem esperar a transação que segura o processo: ${JSON.stringify(await outcome, null, 0).slice(0, 300)}`);
+        if (Date.now() > deadline) assert.fail("barreira não apareceu em 30 s");
+      }
+      assert.match(waiting.query, /FOR UPDATE/i, `o comando em espera é a trava do processo, veio: ${waiting.query.slice(0, 200)}`);
+      assert.match(waiting.query, /impound_processes/i);
+      assert.doesNotMatch(waiting.query, /INSERT/i, "o create não chegou ao INSERT antes da trava");
+
+      release();
+      await t0;
+      const result = await outcome;
+      assert.equal(result.error, undefined, `o create passa depois do COMMIT: ${result.error?.message ?? ""}`);
+      assert.equal(result.row?.sequence, 3, "a sequência foi lida depois da trava");
+      const rows = await q(`SELECT sequence FROM process_notification_dispatches WHERE notification_id=$1::uuid ORDER BY sequence`, n);
+      assert.deepEqual(
+        rows.map((row) => row.sequence),
+        [1, 2, 3],
+      );
+    } finally {
+      release();
+      await t0?.catch(() => undefined);
+      await outcome;
+      await createClient.$disconnect();
+      await t0Client.$disconnect();
+    }
+  });
+
+  // ── E4.3 (E4.14, C2-1) — se o evento da cadeia não grava, a escrita inteira cai ───────────────────────────
+  // Tudo o que um envio, um retorno, uma anulação ou uma emissão podem mexer, lido por SQL (superusuário).
+  async function everything(o: Org, notificationId: string, dispatchId?: string) {
+    const [d] = await q(`SELECT count(*)::int AS n FROM process_notification_dispatches WHERE process_id=$1::uuid`, o.process);
+    const target = dispatchId
+      ? await q(
+          `SELECT returned_at, result, voided_at, void_reason FROM process_notification_dispatches WHERE id=$1::uuid`,
+          dispatchId,
+        )
+      : [];
+    const [nt] = await q(`SELECT status, issued_at FROM process_notifications WHERE id=$1::uuid`, notificationId);
+    const c = await chain(o);
+    const [ob] = await q(`SELECT count(*)::int AS n FROM impound_outbox_events WHERE tenant_id=$1::uuid AND process_id=$2::uuid`, o.tenant, o.process);
+    return {
+      dispatches: d.n,
+      target,
+      status: nt.status,
+      issuedAt: nt.issued_at,
+      head: c.head,
+      hash: c.hash,
+      custodyEvents: c.eventCount,
+      anchors: c.anchors,
+      outbox: ob.n,
+    };
+  }
+
+  test("T-D19 falha injetada por gatilho no append da cadeia, pela rota: novo envio, retorno, anulação e emissão não deixam NADA; sem o gatilho, a mesma chamada passa", async () => {
+    const trigger = "d738_td19_append_trigger";
+    const fn = "d738_td19_append_fn";
+    const arm = async (processId: string, event: string) => {
+      assert.match(processId, /^[0-9a-f-]{36}$/);
+      assert.ok(["dispatched", "returned", "dispatch_voided"].includes(event));
+      await db.$executeRawUnsafe(`CREATE OR REPLACE FUNCTION ${fn}() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN
+        IF NEW.process_id = '${processId}'::uuid AND NEW.payload->>'event' = '${event}' THEN
+          RAISE EXCEPTION USING ERRCODE = 'P0001', MESSAGE = 'm0805_injected_append_failure';
+        END IF;
+        RETURN NEW;
+      END $$`);
+      await db.$executeRawUnsafe(`DROP TRIGGER IF EXISTS ${trigger} ON custody_events`);
+      await db.$executeRawUnsafe(`CREATE TRIGGER ${trigger} BEFORE INSERT ON custody_events FOR EACH ROW EXECUTE FUNCTION ${fn}()`);
+    };
+    const disarm = async () => {
+      await db.$executeRawUnsafe(`DROP TRIGGER IF EXISTS ${trigger} ON custody_events`);
+      await db.$executeRawUnsafe(`DROP FUNCTION IF EXISTS ${fn}()`);
+    };
+    const hoursAgo = (hours: number) => new Date(Date.now() - hours * 3_600_000).toISOString();
+    type Case = {
+      name: string;
+      event: string;
+      newEvents: number;
+      okStatus: number;
+      prepare: () => Promise<{ o: Org; n: string; target?: string; run: () => ReturnType<typeof call> }>;
+    };
+    const cases: readonly Case[] = [
+      {
+        name: "caso 1 — novo envio (nº 2)",
+        event: "dispatched",
+        newEvents: 1,
+        okStatus: 201,
+        prepare: async () => {
+          const o = await seed("td19a");
+          const n = await notification(o, "ISSUED");
+          await dispatchRow(o, n, 1, { party: o.party });
+          return {
+            o,
+            n,
+            run: () =>
+              call("POST", `/impound-processes/${o.process}/notifications/${n}/dispatches`, o.headers, {
+                channel: "POSTAL",
+                recipient_label: "Credor Sintetico",
+                sent_at: hoursAgo(24),
+              }),
+          };
+        },
+      },
+      {
+        name: "caso 2 — retorno",
+        event: "returned",
+        newEvents: 1,
+        okStatus: 200,
+        prepare: async () => {
+          const o = await seed("td19b");
+          const n = await notification(o, "ISSUED");
+          const target = await dispatchRow(o, n, 1, { party: o.party });
+          return {
+            o,
+            n,
+            target,
+            run: () =>
+              call("POST", `/impound-processes/${o.process}/notifications/${n}/dispatches/${target}/return`, o.headers, {
+                returned_at: hoursAgo(2),
+                result: "ABSENT",
+              }),
+          };
+        },
+      },
+      {
+        name: "caso 3 — anulação",
+        event: "dispatch_voided",
+        newEvents: 1,
+        okStatus: 200,
+        prepare: async () => {
+          const o = await seed("td19c");
+          const n = await notification(o, "ISSUED");
+          const target = await dispatchRow(o, n, 1, { party: o.party });
+          return {
+            o,
+            n,
+            target,
+            run: () =>
+              call("POST", `/impound-processes/${o.process}/notifications/${n}/dispatches/${target}/void`, o.headers, {
+                reason: "Registro duplicado",
+              }),
+          };
+        },
+      },
+      {
+        name: "caso 4 — emissão com destinatário (o dispatched falha depois do issued)",
+        event: "dispatched",
+        newEvents: 2,
+        okStatus: 200,
+        prepare: async () => {
+          const o = await seed("td19d");
+          const n = await notification(o, "DUE");
+          return {
+            o,
+            n,
+            run: () =>
+              call("POST", `/impound-processes/${o.process}/notifications/${n}/issue`, o.headers, {
+                channel: "POSTAL",
+                recipient_role_id: o.role,
+              }),
+          };
+        },
+      },
+    ];
+    try {
+      for (const item of cases) {
+        const { o, n, target, run } = await item.prepare();
+        const before = await everything(o, n, target);
+        await arm(o.process, item.event);
+        const failed = await run();
+        // O tratador de rotas responde erro de banco não classificado como 400 `invalid_request` (medido; o
+        // plano esperava 5xx). O que este caso trava: a resposta é de erro e NADA ficou gravado.
+        assert.ok(failed.status >= 400, `${item.name}: a rota responde erro (veio ${failed.status})`);
+        assert.notEqual(failed.status, item.okStatus);
+        assert.deepEqual(await everything(o, n, target), before, `${item.name}: tudo igual ao de antes`);
+        if (item.newEvents === 2) {
+          assert.equal(before.status, "DUE");
+          assert.equal(before.issuedAt, null);
+          assert.equal(before.dispatches, 0);
+        }
+        // Controle positivo: sem o gatilho, a mesma chamada passa — o gatilho era a única causa da falha.
+        await disarm();
+        const passed = await run();
+        assert.equal(passed.status, item.okStatus, `${item.name} sem o gatilho: ${passed.status}:${passed.reason}`);
+        const after = await everything(o, n, target);
+        assert.equal(after.custodyEvents, before.custodyEvents + item.newEvents, `${item.name}: eventos novos`);
+        assert.equal(after.head, before.head + item.newEvents);
+        assert.equal(after.anchors, before.anchors + item.newEvents);
+        assert.notDeepEqual({ dispatches: after.dispatches, target: after.target }, { dispatches: before.dispatches, target: before.target }, `${item.name}: a escrita aconteceu`);
+      }
+    } finally {
+      await disarm();
+    }
   });
 
   // ── fatia 21A: a carta ao proprietário (E4.21 Q1/Q2, E4.22 A4, R1.2, R2.1, R2.2) ─────────────────────────────

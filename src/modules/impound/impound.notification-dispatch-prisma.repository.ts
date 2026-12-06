@@ -1,5 +1,14 @@
 import type { Prisma, PrismaClient } from "@prisma/client";
 import { withTenantRls } from "../../database/rls.js";
+import {
+  appendNotificationEventTx,
+  lockProcessTx,
+  type LockedProcessRow,
+} from "./impound.notification-chain-tx.js";
+import {
+  buildDispatchEventPayload,
+  type DispatchEventAction,
+} from "./impound.notification-dispatch.js";
 import type {
   CreateDispatchInput,
   DispatchResult,
@@ -7,7 +16,11 @@ import type {
 } from "./impound.notification-dispatch.types.js";
 import { NotificationDispatchError } from "./impound.notification-dispatch.types.js";
 import type { NotificationDispatchRepository } from "./impound.notification-dispatch.repository.js";
+import type { NotificationKind } from "./impound.notifications.types.js";
 type Executor = PrismaClient | Prisma.TransactionClient;
+// B-LEG-M08-05 (E4.3) — cada escrita é a MESMA sequência de três passos, na transação de quem chama:
+// `lockProcessTx` (trava do processo) → `apply…` (a linha) → `appendNotificationEventTx` (o evento da cadeia).
+// Se o evento não grava, a transação inteira cai: não sobra linha de envio, de retorno nem de anulação.
 export class PrismaNotificationDispatchRepository implements NotificationDispatchRepository {
   constructor(private readonly client: Executor) {}
   async list(t: string, p: string, n: string) {
@@ -15,6 +28,14 @@ export class PrismaNotificationDispatchRepository implements NotificationDispatc
       await this.client.processNotificationDispatch.findMany({
         where: { tenant_id: t, process_id: p, notification_id: n },
         orderBy: { sequence: "desc" },
+      })
+    ).map(map);
+  }
+  async listByNotifications(t: string, notificationIds: readonly string[]) {
+    if (notificationIds.length === 0) return [];
+    return (
+      await this.client.processNotificationDispatch.findMany({
+        where: { tenant_id: t, notification_id: { in: [...notificationIds] } },
       })
     ).map(map);
   }
@@ -33,6 +54,15 @@ export class PrismaNotificationDispatchRepository implements NotificationDispatc
   // Erro de unicidade NÃO é apanhado aqui: depois dele a transação está abortada (25P02) e qualquer consulta
   // falharia. Quem decide (replay do client_action_id ou 409 dispatch_open) é o wrapper RLS, fora da transação.
   async create(i: CreateDispatchInput) {
+    const head = await lockProcessTx(this.client, i.tenantId, i.processId);
+    if (!head) throw processNotFound();
+    const row = await this.applyCreate(i);
+    await this.appendDispatchEvent(head, row, i.notificationKind, "dispatched", row.sentAt, i.createdBy);
+    return row;
+  }
+  // A maior sequência é lida DEPOIS da trava do processo (E4.4, §3.2 regra 2): dois envios novos da mesma
+  // notificação nunca leem o mesmo número.
+  async applyCreate(i: CreateDispatchInput) {
     const last = await this.client.processNotificationDispatch.findFirst({
       where: { tenant_id: i.tenantId, notification_id: i.notificationId },
       orderBy: { sequence: "desc" },
@@ -41,7 +71,8 @@ export class PrismaNotificationDispatchRepository implements NotificationDispatc
     return this.insert(i, (last?.sequence ?? 0) + 1);
   }
   // B-LEG-M08-05 (E1.5) — envio nº 1 da emissão, com o MESMO executor da emissão (uma transação só). INSERT simples
-  // com sequence = 1; não apanha erro nem consulta depois dele: a transação inteira tem de cair.
+  // com sequence = 1; não apanha erro nem consulta depois dele: a transação inteira tem de cair. NÃO grava evento:
+  // o `dispatched` do nº 1 é de quem emite, logo depois do `issued` (E4.3).
   async insertFirst(i: CreateDispatchInput) {
     return this.insert(i, 1);
   }
@@ -68,6 +99,24 @@ export class PrismaNotificationDispatchRepository implements NotificationDispatc
   }
   async recordReturn(
     t: string,
+    p: string,
+    notificationId: string,
+    id: string,
+    d: Date,
+    r: DispatchResult,
+    n: string | undefined,
+    a: string,
+  ) {
+    const head = await lockProcessTx(this.client, t, p);
+    if (!head) throw processNotFound();
+    const row = await this.applyReturn(t, p, notificationId, id, d, r, n, a);
+    await this.appendDispatchEvent(head, row, await this.kindOf(row), "returned", d, a);
+    return row;
+  }
+  async applyReturn(
+    t: string,
+    p: string,
+    notificationId: string,
     id: string,
     d: Date,
     r: DispatchResult,
@@ -76,7 +125,14 @@ export class PrismaNotificationDispatchRepository implements NotificationDispatc
   ) {
     const rows =
       await this.client.processNotificationDispatch.updateManyAndReturn({
-        where: { tenant_id: t, id, returned_at: null, voided_at: null },
+        where: {
+          tenant_id: t,
+          process_id: p,
+          notification_id: notificationId,
+          id,
+          returned_at: null,
+          voided_at: null,
+        },
         data: {
           returned_at: d,
           result: r,
@@ -86,7 +142,7 @@ export class PrismaNotificationDispatchRepository implements NotificationDispatc
       });
     if (!rows[0]) {
       const current = await this.client.processNotificationDispatch.findFirst({
-        where: { tenant_id: t, id },
+        where: { tenant_id: t, process_id: p, notification_id: notificationId, id },
       });
       if (!current)
         throw new NotificationDispatchError(
@@ -104,10 +160,37 @@ export class PrismaNotificationDispatchRepository implements NotificationDispatc
     }
     return map(rows[0]);
   }
-  async void(t: string, id: string, reason: string, a: string) {
+  async void(
+    t: string,
+    p: string,
+    notificationId: string,
+    id: string,
+    reason: string,
+    a: string,
+  ) {
+    const head = await lockProcessTx(this.client, t, p);
+    if (!head) throw processNotFound();
+    const row = await this.applyVoid(t, p, notificationId, id, reason, a);
+    await this.appendDispatchEvent(head, row, await this.kindOf(row), "dispatch_voided", row.voidedAt ?? new Date(), a);
+    return row;
+  }
+  async applyVoid(
+    t: string,
+    p: string,
+    notificationId: string,
+    id: string,
+    reason: string,
+    a: string,
+  ) {
     const rows =
       await this.client.processNotificationDispatch.updateManyAndReturn({
-        where: { tenant_id: t, id, voided_at: null },
+        where: {
+          tenant_id: t,
+          process_id: p,
+          notification_id: notificationId,
+          id,
+          voided_at: null,
+        },
         data: { voided_at: new Date(), voided_by: a, void_reason: reason },
       });
     if (!rows[0])
@@ -119,12 +202,52 @@ export class PrismaNotificationDispatchRepository implements NotificationDispatc
       );
     return map(rows[0]);
   }
+  // O evento da cadeia (carga pela allowlist de `buildDispatchEventPayload`), com a cabeça lida sob a trava.
+  async appendDispatchEvent(
+    head: LockedProcessRow,
+    row: NotificationDispatch,
+    kind: NotificationKind,
+    action: DispatchEventAction,
+    occurredAt: Date,
+    actorId: string | undefined,
+  ) {
+    return appendNotificationEventTx(
+      this.client,
+      row.tenantId,
+      row.processId,
+      head,
+      buildDispatchEventPayload(kind, row, action),
+      occurredAt,
+      actorId,
+    );
+  }
+  // O tipo da notificação (a carga do evento o exige; não é coluna do envio), lido na mesma transação.
+  async kindOf(row: NotificationDispatch): Promise<NotificationKind> {
+    const notification = await this.client.processNotification.findFirst({
+      where: {
+        tenant_id: row.tenantId,
+        process_id: row.processId,
+        id: row.notificationId,
+      },
+      select: { kind: true },
+    });
+    if (!notification) throw processNotFound();
+    return notification.kind as NotificationKind;
+  }
 }
 export class RlsPrismaNotificationDispatchRepository implements NotificationDispatchRepository {
   constructor(private readonly client: PrismaClient) {}
   list(t: string, p: string, n: string) {
     return withTenantRls(this.client, t, (tx) =>
       new PrismaNotificationDispatchRepository(tx).list(t, p, n),
+    );
+  }
+  listByNotifications(t: string, notificationIds: readonly string[]) {
+    return withTenantRls(this.client, t, (tx) =>
+      new PrismaNotificationDispatchRepository(tx).listByNotifications(
+        t,
+        notificationIds,
+      ),
     );
   }
   find(t: string, p: string, n: string, id: string) {
@@ -135,6 +258,11 @@ export class RlsPrismaNotificationDispatchRepository implements NotificationDisp
   findByClientAction(t: string, c: string) {
     return withTenantRls(this.client, t, (tx) =>
       new PrismaNotificationDispatchRepository(tx).findByClientAction(t, c),
+    );
+  }
+  insertFirst(i: CreateDispatchInput) {
+    return withTenantRls(this.client, i.tenantId, (tx) =>
+      new PrismaNotificationDispatchRepository(tx).insertFirst(i),
     );
   }
   // S3 (estudo §4.3): a unicidade derruba a transação; a decisão é tomada aqui, já fora dela.
@@ -169,6 +297,8 @@ export class RlsPrismaNotificationDispatchRepository implements NotificationDisp
   }
   recordReturn(
     t: string,
+    p: string,
+    notificationId: string,
     id: string,
     d: Date,
     r: DispatchResult,
@@ -178,6 +308,8 @@ export class RlsPrismaNotificationDispatchRepository implements NotificationDisp
     return withTenantRls(this.client, t, (tx) =>
       new PrismaNotificationDispatchRepository(tx).recordReturn(
         t,
+        p,
+        notificationId,
         id,
         d,
         r,
@@ -186,9 +318,23 @@ export class RlsPrismaNotificationDispatchRepository implements NotificationDisp
       ),
     );
   }
-  void(t: string, id: string, r: string, a: string) {
+  void(
+    t: string,
+    p: string,
+    notificationId: string,
+    id: string,
+    r: string,
+    a: string,
+  ) {
     return withTenantRls(this.client, t, (tx) =>
-      new PrismaNotificationDispatchRepository(tx).void(t, id, r, a),
+      new PrismaNotificationDispatchRepository(tx).void(
+        t,
+        p,
+        notificationId,
+        id,
+        r,
+        a,
+      ),
     );
   }
 }
@@ -236,4 +382,12 @@ function uniqueConstraintName(error: unknown): string | undefined {
   const meta = (error as { meta?: { driverAdapterError?: { cause?: { originalMessage?: unknown } } } }).meta;
   const message = meta?.driverAdapterError?.cause?.originalMessage;
   return typeof message === "string" ? /unique constraint "([^"]+)"/.exec(message)?.[1] : undefined;
+}
+function processNotFound() {
+  return new NotificationDispatchError(
+    404,
+    "NOTIFICATION_NOT_FOUND",
+    "notification_not_found",
+    "Notification not found.",
+  );
 }

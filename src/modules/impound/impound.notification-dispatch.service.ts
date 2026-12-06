@@ -100,6 +100,7 @@ export class NotificationDispatchService {
       tenantId: actor.tenantId,
       processId: ids.processId,
       notificationId: ids.notificationId,
+      notificationKind: ids.row.kind,
       channel,
       recipientPartyId: recipient.resolved?.partyId,
       recipientRole: recipient.resolved?.role,
@@ -255,6 +256,8 @@ export class NotificationDispatchService {
       );
     return this.dispatches.recordReturn(
       actor.tenantId,
+      ids.processId,
+      ids.notificationId,
       normalizedDispatch,
       returnedAt,
       result,
@@ -281,7 +284,7 @@ export class NotificationDispatchService {
         "reason_required",
         "reason is required.",
       );
-    return this.dispatches.void(actor.tenantId, id, reason, actor.userId);
+    return this.dispatches.void(actor.tenantId, ids.processId, ids.notificationId, id, reason, actor.userId);
   }
   async letter(
     actor: NotificationActorContext,

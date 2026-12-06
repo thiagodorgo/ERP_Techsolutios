@@ -1,6 +1,6 @@
 import type { Branch } from "../branches/branch.types.js";
 import type { PartyRepository } from "../parties/party.repository.js";
-import type { NotificationChannel } from "./impound.notifications.types.js";
+import type { NotificationChannel, NotificationKind } from "./impound.notifications.types.js";
 
 export const DISPATCH_RESULTS = [
   "DELIVERED",
@@ -58,6 +58,7 @@ export type OwnerArSummary = {
   readonly arNumber?: string;
 };
 
+// `notificationKind` (E4.3): o tipo da notificação entra na carga do evento `dispatched`; não é coluna do envio.
 export type CreateDispatchInput = Omit<
   NotificationDispatch,
   | "id"
@@ -71,7 +72,7 @@ export type CreateDispatchInput = Omit<
   | "voidedAt"
   | "voidedBy"
   | "voidReason"
->;
+> & { readonly notificationKind: NotificationKind };
 
 // B-LEG-M08-05 (E4.21 + E4.22 + R1 + R2, fatia 21A) — a carta ao proprietário no molde do sistema velho. A p.1 é
 // SEMPRE do proprietário (OWNER ativo) e a p.2 do comprador (BUYER ativo), qualquer que seja o destinatário do envio;
