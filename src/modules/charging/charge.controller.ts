@@ -3,6 +3,7 @@ import type { Request } from "express";
 import { recordRequestAuditBestEffort } from "../core-saas/audit/audit-request-context.js";
 import { requireTenantContext } from "../core-saas/middleware/rbac.middleware.js";
 import { readRouteParam } from "../core-saas/routes/http.js";
+import { createDefaultChargeCommentsService } from "./charge.comments.js";
 import { toChargeStatementDto, toProcessChargeDto, toProcessChargeListDto, toSettleResultDto } from "./charge.dto.js";
 import type { ChargeService } from "./charge.service.js";
 
@@ -10,6 +11,28 @@ export type ChargeServiceResolver = () => Promise<ChargeService>;
 
 export class ChargeController {
   constructor(private readonly resolveService: ChargeServiceResolver) {}
+
+  async listComments(request: Request) {
+    const actor = requireTenantContext(request);
+    const service = await createDefaultChargeCommentsService();
+    const comments = await service.list(actor, readRouteParam(request.params.processId), request.query.chargeId);
+    return { body: { data: comments } };
+  }
+
+  async createComment(request: Request) {
+    const actor = requireTenantContext(request);
+    const service = await createDefaultChargeCommentsService();
+    const comment = await service.create(actor, readRouteParam(request.params.processId), request.body);
+    await recordRequestAuditBestEffort(request, {
+      action: "charging.comment.created",
+      resourceType: "process_charge_comment",
+      resourceId: comment.id,
+      outcome: "success",
+      severity: "info",
+      metadata: { hasChargeId: comment.chargeId !== null, alert: comment.alert },
+    });
+    return { status: 201, data: comment };
+  }
 
   async list(request: Request) {
     const [service, actor] = await this.resolveServiceWithActor(request);
