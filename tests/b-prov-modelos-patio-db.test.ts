@@ -262,7 +262,7 @@ if (!connectionString) {
                  NULL, NULL, NOW()) RETURNING id`,
         tid,
       );
-      const modeloId = modelos[0]!.id;
+      modeloId = modelos[0]!.id;
 
       await tx.$executeRawUnsafe(
         `INSERT INTO checklist_applicability_rules (tenant_id, template_id, vehicle_inspection_type, role, is_active, notes, created_by, updated_by)
