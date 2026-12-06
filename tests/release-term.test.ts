@@ -167,9 +167,17 @@ test("T-F2a-05: emitente usa pessoa jurídica da organização, não CNPJ da fil
 
 test("T-F2a-06: pátio sem filial usa seus dados e devolve termo completo", async () => {
   const withBranch = await getTerm(f.x1);
-  const withoutBranch = await getTerm(f.empty);
+  const { getMemoryBranchRepositoryForTests } = await import("../src/modules/branches/branch.service.js");
+  const repo = getMemoryBranchRepositoryForTests();
+  const original = repo.findById.bind(repo);
+  let branchLookups = 0;
+  repo.findById = async (tenantId, branchId) => { branchLookups += 1; return original(tenantId, branchId); };
+  let withoutBranch;
+  try { withoutBranch = await getTerm(f.empty); }
+  finally { repo.findById = original; }
   assert.equal(withBranch.status, 200);
   assert.equal(withoutBranch.status, 200);
+  assert.equal(branchLookups, 0, "pátio sem filial não consulta filial inexistente");
   assert.equal(withBranch.body.data.letterhead.source, "BRANCH");
   assert.equal(withoutBranch.body.data.letterhead.source, "YARD");
   assert.equal(withoutBranch.body.data.letterhead.hasLogo, false);
