@@ -643,6 +643,10 @@
   "classe": "LEITURA",
   "n": 1
  },
+ "ROTA GET /api/v1/impound-processes/:processId/legal-restrictions": {
+  "classe": "LEITURA",
+  "n": 1
+ },
  "ROTA GET /api/v1/impound-processes/:processId/notifications": {
   "classe": "LEITURA",
   "n": 1
@@ -1479,6 +1483,14 @@
   "classe": "SEM-ALCANCE-CAMPO",
   "n": 1
  },
+ "ROTA PATCH /api/v1/impound-processes/:processId/legal-restrictions/:restrictionId": {
+  "classe": "SEM-ALCANCE-CAMPO",
+  "n": 1
+ },
+ "ROTA PATCH /api/v1/impound-processes/:processId/operational-profile": {
+  "classe": "SEM-ALCANCE-CAMPO",
+  "n": 1
+ },
  "ROTA PATCH /api/v1/insurance-policies/:insurancePolicyId": {
   "classe": "SEM-ALCANCE-CAMPO",
   "n": 1
@@ -2056,6 +2068,10 @@
   "n": 1
  },
  "ROTA POST /api/v1/impound-processes/:processId/inspection/photos/:photoId/invalidate": {
+  "classe": "SEM-ALCANCE-CAMPO",
+  "n": 1
+ },
+ "ROTA POST /api/v1/impound-processes/:processId/legal-restrictions": {
   "classe": "SEM-ALCANCE-CAMPO",
   "n": 1
  },
