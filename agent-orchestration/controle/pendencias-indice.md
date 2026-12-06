@@ -29,11 +29,11 @@
 |---|---:|
 | Cabecalhos `## P-` | **1540** |
 | IDs distintos | 1525 |
-| **ABERTAS** | **1194** |
+| **ABERTAS** | **1193** |
 | — das quais **diferidas** (balde C) | 61 |
-| — das quais **ativas nesta rodada** | **1133** |
+| — das quais **ativas nesta rodada** | **1132** |
 | **CONTRADITORIAS** (exigem decisao) | **0** |
-| FECHADAS | 342 |
+| FECHADAS | 343 |
 
 > O placar conta **cabecalhos**, nao pendencias distintas: **1540 cabecalhos para 1525 IDs**, porque
 > **10 IDs aparecem mais de uma vez** (emendas apensadas, §A2). Quem citar "N pendencias abertas"
@@ -70,7 +70,7 @@
 | ID | linha | severidade | dono | titulo |
 |---|--:|---|---|---|
 
-## ABERTAS · balde A — material — 463
+## ABERTAS · balde A — material — 462
 
 | ID | linha | severidade | dono | titulo |
 |---|--:|---|---|---|
@@ -525,7 +525,6 @@
 | `P-LOC-CONTRATO-DO-PRESTADOR` | 18751 | MÉDIA | sim | P-LOC-CONTRATO-DO-PRESTADOR (2026-12-04) — formalizar a condição no vínculo de trabalho  |
 | `P-LOC-TRILHA-ACEITE-MELHOR-ESFORCO` | 18757 | MÉDIA | sim | P-LOC-TRILHA-ACEITE-MELHOR-ESFORCO (2026-12-04) — aviso novo de perfil já ligado fica pr |
 | `P-LOC-GATE-POSICAO-AVISO-ANTIGO` | 18763 | MÉDIA | sim | P-LOC-GATE-POSICAO-AVISO-ANTIGO (2026-12-04) — posição colhida sob o aviso antigo ainda  |
-| `P-M10-01-CHAVE-TELA-MAIUSCULA` | 18769 | ALTA | sim | P-M10-01-CHAVE-TELA-MAIUSCULA (2026-12-05) — chave de permissão com maiúscula some do pe |
 | `P-M10-01-CANAL-DURO` | 18775 | MÉDIA | sim | P-M10-01-CANAL-DURO (2026-12-05) — recusa dura de canal no bootstrap do app — MÉDIA |
 | `P-M10-01-ESTADO-SEM-CONSTANTE` | 18781 | MÉDIA | sim | P-M10-01-ESTADO-SEM-CONSTANTE (2026-12-05) — ação de escrita cujo serviço não exporta a  |
 | `P-M10-01-APP-CONTEXTO-PLATAFORMA` | 18787 | MÉDIA | sim | P-M10-01-APP-CONTEXTO-PLATAFORMA (2026-12-05) — ator com contexto de plataforma no app d |
@@ -1279,7 +1278,7 @@
 | `P-O6R-B05-REDIS-HOST-DNS-DIFERIDO` | 3754 | — | **a atribuir** | P-O6R-B05-REDIS-HOST-DNS-DIFERIDO (2026-08-15 — bloco B-O6R-05) |
 | `P-REDIS-DEV-LIXO-DE-FILA` | 3798 | — | **a atribuir** | P-REDIS-DEV-LIXO-DE-FILA (2026-08-15 — achado lateral da junta do PR #353) |
 
-## FECHADAS — 342
+## FECHADAS — 343
 
 | ID | linha | severidade | dono | titulo |
 |---|--:|---|---|---|
@@ -1624,4 +1623,5 @@
 | `P-EVIDENCIA-METADADO-EM-MEMORIA` | 18315 | — | sim | P-EVIDENCIA-METADADO-EM-MEMORIA (2026-11-27) — o metadado aceito da evidência e a trilha |
 | `P-TESTE-T40-NOME-23-ENDPOINTS` | 18662 | BAIXA | sim | P-TESTE-T40-NOME-23-ENDPOINTS (2026-11-28) — o nome do T40 dizia 23 endpoints, e a asser |
 | `P-TESTE-FIXTURE-COM-NOME-DE-PESSOA` | 18669 | BAIXA | sim | P-TESTE-FIXTURE-COM-NOME-DE-PESSOA (2026-11-28) — a fixture do teste do detalhe da organ |
+| `P-M10-01-CHAVE-TELA-MAIUSCULA` | 18769 | ALTA | sim | P-M10-01-CHAVE-TELA-MAIUSCULA (2026-12-05) — chave de permissão com maiúscula some do pe |
 | `P-IMP-F2B-RODAPE-CORPO` | 18906 | BAIXA | sim | P-IMP-F2B-RODAPE-CORPO (2026-12-06) — corpo da nota de rodapé do termo: 10 pt no acervo, |

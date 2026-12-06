@@ -7707,3 +7707,9 @@ Fonte: `PLANO/M10.md`, `PLANO/M10-rastreabilidade.csv` e o plano `plano-B-LEG-M1
 - **Leitura do dev, declarada (§A6):** o logo da folha é a `<image>` do timbre da F1 dentro do SVG (mesma caixa de 70 × 70 pt), e não uma `<img>`, porque o plano manda reusar o timbre da F1; o rótulo acessível é `Logo de <razão social>`.
 - **Leitura do dev, declarada (§A6):** valor recebido vazio conta como `0,00` e como total zero (data da saída, sem rodapé de recibo), como o `number_format('')` do acervo.
 - **Fonte e alcance:** plano B-LEG-IMPRESSOS-F2, §6, §14.3, §14.6, §14.7, E4.1, E4.7 e E5.3. A F2b entra depois do #772 (F2a). As divergências que pedem decisão ficaram como pendência: `P-IMP-F2B-DATA-NO-FUSO-DO-PATIO`, `P-IMP-F2B-ENDERECO-DO-EMITENTE`, `P-IMP-F2B-RODAPE-CORPO` e `P-IMP-F2C-ITENS-COBRADOS`.
+
+## D-LEG-M10-01a-D6-RESOLVIDA (2026-12-06) — o D-6 da 01a (chave com maiúscula) foi resolvido fora da fatia; dois "D-6" no mesmo plano
+
+- **Fato:** o D-6 de `D-LEG-M10-01a-DIVERGENCIAS` (chave de permissão com maiúscula invisível ao resolvedor do banco) teve a saída escolhida pelo dono em `D-DONO-0512-CHAVE-CAIXA-A` (bloco próprio para todas as chaves) e o conserto entrou na main pelo #767 (`B-RBAC-CHAVE-CAIXA`). A fatia 01a segue o plano como está escrito (chaves `screen:mobile.*` em camelCase, D-3); nenhuma emenda da 01a foi necessária. A pendência `P-M10-01-CHAVE-TELA-MAIUSCULA` fecha no PR da 01a.
+- **Colisão de nome, registrada (§A2):** a Emenda P-01-P-02-A do plano do `B-LEG-M10-01` também tem um "D-6" (a mensagem de organização suspensa na tela) e um "D-7" (o 403 de foto do portal). São outros itens; quem citar um deles diz de qual lista é (`D-LEG-M10-01a-DIVERGENCIAS` ou PA-3 da Emenda P-01-P-02-A). Os da PA-3 são gravados pelos PRs das fatias 01m e 01p.
+- **Migração da 01a renomeada:** `20261206130100_m10_01a_mobile_tow_access` (a main já tinha o prefixo `20261205120000`); regra do §5.1 do plano.
