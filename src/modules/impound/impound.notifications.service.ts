@@ -72,16 +72,11 @@ export class NotificationService {
       processId: normalizedId,
     });
     if (!this.dispatchService) return rows;
-    return Promise.all(
-      rows.map(async (row) => ({
-        ...row,
-        delivery: await this.dispatchService?.summary(
-          actor.tenantId,
-          normalizedId,
-          row.id,
-        ),
-      })),
+    const delivery = await this.dispatchService.summaries(
+      actor.tenantId,
+      rows.map((row) => row.id),
     );
+    return rows.map((row) => ({ ...row, delivery: delivery.get(row.id) }));
   }
 
   // B-LEG-M01-08 — GET /impound-notifications/to-notify — fila "Veículos a Notificar" da organização (impound:read).
@@ -117,27 +112,25 @@ export class NotificationService {
     rawQuery: RawRecord,
   ): Promise<TrailResult> {
     const query = parseTrailQuery(rawQuery);
-    const [page, counts] = await Promise.all([
+    const scope = { kind: query.kind, plate: query.plate };
+    const [page, counts, deliveryCounts] = await Promise.all([
       this.repository.listTrail(actor.tenantId, query),
-      this.repository.countTrailByStatus(actor.tenantId, {
-        kind: query.kind,
-        plate: query.plate,
-      }),
+      this.repository.countTrailByStatus(actor.tenantId, scope),
+      this.repository.countTrailByDelivery(actor.tenantId, scope),
     ]);
-    const items = this.dispatchService
-      ? await Promise.all(
-          page.items.map(async (item) => ({
-            ...item,
-            notification: {
-              ...item.notification,
-              delivery: await this.dispatchService?.summary(
-                actor.tenantId,
-                item.notification.processId,
-                item.notification.id,
-              ),
-            },
-          })),
-        )
+    // O resumo de entrega da página inteira sai de UMA leitura (E4.5), não de uma por item.
+    const delivery = await this.dispatchService?.summaries(
+      actor.tenantId,
+      page.items.map((item) => item.notification.id),
+    );
+    const items = delivery
+      ? page.items.map((item) => ({
+          ...item,
+          notification: {
+            ...item.notification,
+            delivery: delivery.get(item.notification.id),
+          },
+        }))
       : page.items;
     return {
       ...page,
@@ -145,6 +138,7 @@ export class NotificationService {
       page: query.page,
       pageSize: query.pageSize,
       counts,
+      deliveryCounts,
     };
   }
 

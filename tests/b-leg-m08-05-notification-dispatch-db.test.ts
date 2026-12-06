@@ -25,6 +25,7 @@ import express from "express";
 import { createPrismaClient } from "../src/database/pg-connection.js";
 import { withTenantRls } from "../src/database/rls.js";
 import { RlsPrismaNotificationDispatchRepository } from "../src/modules/impound/impound.notification-dispatch-prisma.repository.js";
+import { matchesDeliveryFilter, summarizeDelivery } from "../src/modules/impound/impound.notification-dispatch.js";
 import { NotificationDispatchService } from "../src/modules/impound/impound.notification-dispatch.service.js";
 import { RlsPrismaNotificationRepository } from "../src/modules/impound/impound.notifications-prisma.repository.js";
 import { NotificationService, createLetterIssuerPort } from "../src/modules/impound/impound.notifications.service.js";
@@ -1104,6 +1105,149 @@ if (!connectionString) {
       `SELECT party_id::text, actor_id::text, field_class, purpose FROM party_data_access_logs WHERE tenant_id=$1::uuid ORDER BY accessed_at`,
       o.tenant,
     );
+
+  // ── T-D6 — filtro `delivery` e `deliveryCounts` da trilha no Postgres (E4.5) ─────────────────────────────
+  // Os sete casos do plano, um processo por caso, mais um edital complementar com envio em aberto (filtro por tipo):
+  //   c1 sem envio · c2 um envio em aberto · c3 último DELIVERED · c4 último ABSENT ·
+  //   c5 último ABSENT, mas anulado, com o anterior DELIVERED · c6 em aberto para P1 e REFUSED para P2 ·
+  //   c7 envio nº 2 com sent_at ANTERIOR ao do nº 1, com o nº 1 REFUSED e o nº 2 em aberto.
+  async function deliveryCases(o: Org, platePrefix: string): Promise<Record<string, string>> {
+    const [source] = await q(`SELECT profile_id::text AS profile, yard_id::text AS yard FROM impound_processes WHERE id=$1::uuid`, o.process);
+    const days = (n: number) => new Date(Date.now() - n * 86_400_000);
+    const ids: Record<string, string> = {};
+    const at: Record<string, Org> = {};
+    for (let index = 1; index <= 7; index += 1) {
+      const [p] = await q(
+        `INSERT INTO impound_processes (tenant_id, profile_id, yard_id, vehicle_plate, origin_authority, vehicle_unidentified, unidentified_reason, status, entered_at, custody_seq_head, custody_hash_head)
+         VALUES ($1::uuid,$2::uuid,$3::uuid,$4,'Autoridade Sintética',true,'Placa legível','ACTIVE_CUSTODY',now(),0,NULL) RETURNING id::text`,
+        o.tenant,
+        source.profile,
+        source.yard,
+        `${platePrefix}000${index}`,
+      );
+      const scoped: Org = { ...o, process: p.id as string };
+      const [n] = await q(
+        `INSERT INTO process_notifications (tenant_id, process_id, kind, status, due_at, issued_at, channel, issue_note)
+         VALUES ($1::uuid,$2::uuid,'OWNER_INITIAL','ISSUED',now()-interval '6 days',now()-interval '5 days','POSTAL',$3) RETURNING id::text`,
+        o.tenant,
+        p.id,
+        index === 1 ? "Observacao sintetica da emissao" : null,
+      );
+      ids[`c${index}`] = n.id as string;
+      at[`c${index}`] = scoped;
+      if (index === 2) {
+        const [e] = await q(
+          `INSERT INTO process_notifications (tenant_id, process_id, kind, status, due_at, issued_at, channel)
+           VALUES ($1::uuid,$2::uuid,'COMPLEMENTARY_EDICT','ISSUED',now()-interval '6 days',now()-interval '5 days','EDICT') RETURNING id::text`,
+          o.tenant,
+          p.id,
+        );
+        ids.edict = e.id as string;
+        at.edict = scoped;
+      }
+    }
+    const row = (key: string, sequence: number, fields: Parameters<typeof dispatchRow>[3]) => dispatchRow(at[key]!, ids[key]!, sequence, fields);
+    await row("c2", 1, { label: "Destinatario Sintetico Um", sentAt: days(4) });
+    await row("edict", 1, { label: "Destinatario Sintetico Um", sentAt: days(4) });
+    await row("c3", 1, { label: "Destinatario Sintetico Um", sentAt: days(4), returnedAt: days(2), result: "DELIVERED" });
+    await row("c4", 1, { label: "Destinatario Sintetico Um", sentAt: days(4), returnedAt: days(2), result: "ABSENT" });
+    await row("c5", 1, { label: "Destinatario Sintetico Um", sentAt: days(4), returnedAt: days(3), result: "DELIVERED" });
+    await row("c5", 2, { label: "Destinatario Sintetico Dois", sentAt: days(2), returnedAt: days(1), result: "ABSENT", voided: true });
+    await row("c6", 1, { label: "Destinatario Sintetico Um", sentAt: days(4) });
+    await row("c6", 2, { label: "Destinatario Sintetico Dois", sentAt: days(2), returnedAt: days(1), result: "REFUSED" });
+    await row("c7", 1, { label: "Destinatario Sintetico Um", sentAt: days(2), returnedAt: days(1), result: "REFUSED" });
+    await row("c7", 2, { label: "Destinatario Sintetico Dois", sentAt: days(4) }); // enviado ANTES do nº 1
+    return ids;
+  }
+
+  test("T-D6 trilha pela rota (Postgres, papel sem bypass): delivery=awaiting_return e returned_undelivered, deliveryCounts, soma com tipo e placa, paridade com summarizeDelivery, nada da outra organização e issueNote no item", async () => {
+    const a = await seed("td6a");
+    const b = await seed("td6b");
+    const idsA = await deliveryCases(a, "TDA");
+    const idsB = await deliveryCases(b, "TDB");
+    const trail = async (o: Org, query: string) => {
+      const reply = await call("GET", `/impound-notifications?${query}`, o.headers);
+      assert.equal(reply.status, 200, `${query}: ${JSON.stringify(reply.json)}`);
+      return reply.json as { items: Array<{ id: string; issueNote: string | null; delivery: any }>; total: number; deliveryCounts: unknown };
+    };
+    const idsOf = (page: { items: Array<{ id: string }> }) => page.items.map((item) => item.id).sort();
+    const set = (ids: Record<string, string>, ...keys: string[]) => keys.map((key) => ids[key]!).sort();
+
+    for (const [o, ids, prefix] of [
+      [a, idsA, "TDA"],
+      [b, idsB, "TDB"],
+    ] as const) {
+      const awaiting = await trail(o, "delivery=awaiting_return&pageSize=100");
+      assert.deepEqual(idsOf(awaiting), set(ids, "c2", "edict", "c6", "c7"), "aguardando retorno");
+      assert.equal(awaiting.total, 4);
+      const undelivered = await trail(o, "delivery=returned_undelivered&pageSize=100");
+      assert.deepEqual(idsOf(undelivered), set(ids, "c4", "c6", "c7"), "devolvidas sem entrega: o caso 5 (anulado) fica fora; o 7 conta pelo sent_at");
+      assert.equal(undelivered.total, 3);
+      assert.deepEqual(awaiting.deliveryCounts, { awaitingReturn: 4, returnedUndelivered: 3 });
+      assert.deepEqual(undelivered.deliveryCounts, { awaitingReturn: 4, returnedUndelivered: 3 });
+
+      // Somado a tipo e a placa: itens, total e contagens.
+      const owners = await trail(o, "kind=OWNER_INITIAL&delivery=awaiting_return&pageSize=100");
+      assert.deepEqual(idsOf(owners), set(ids, "c2", "c6", "c7"));
+      assert.equal(owners.total, 3);
+      assert.deepEqual(owners.deliveryCounts, { awaitingReturn: 3, returnedUndelivered: 3 });
+      const edicts = await trail(o, "kind=COMPLEMENTARY_EDICT&delivery=returned_undelivered&pageSize=100");
+      assert.equal(edicts.total, 0);
+      assert.deepEqual(edicts.deliveryCounts, { awaitingReturn: 1, returnedUndelivered: 0 });
+      const plate2 = await trail(o, `plate=${prefix}0002&delivery=awaiting_return&pageSize=100`);
+      assert.deepEqual(idsOf(plate2), set(ids, "c2", "edict"));
+      assert.deepEqual(plate2.deliveryCounts, { awaitingReturn: 2, returnedUndelivered: 0 });
+      const plate6 = await trail(o, `plate=${prefix}0006&delivery=returned_undelivered&pageSize=100`);
+      assert.deepEqual(idsOf(plate6), set(ids, "c6"));
+      assert.equal(plate6.total, 1);
+      assert.deepEqual(plate6.deliveryCounts, { awaitingReturn: 1, returnedUndelivered: 1 });
+      assert.equal((await trail(o, `plate=${prefix}0005&delivery=returned_undelivered`)).total, 0);
+
+      // O filtro vem antes da paginação.
+      const page1 = await trail(o, "delivery=awaiting_return&pageSize=3&page=1");
+      const page2 = await trail(o, "delivery=awaiting_return&pageSize=3&page=2");
+      assert.deepEqual([page1.total, page2.total, page1.items.length, page2.items.length], [4, 4, 3, 1]);
+      assert.deepEqual([...idsOf(page1), ...idsOf(page2)].sort(), set(ids, "c2", "edict", "c6", "c7"));
+
+      // Paridade: pertencer ao filtro no SQL == `summarizeDelivery` sobre as linhas lidas por SQL (superusuário).
+      const rows = await q<any>(
+        `SELECT id::text, notification_id::text AS "notificationId", sequence::int AS sequence, sent_at AS "sentAt", returned_at AS "returnedAt",
+                result, voided_at AS "voidedAt"
+           FROM process_notification_dispatches WHERE tenant_id=$1::uuid`,
+        o.tenant,
+      );
+      const all = await trail(o, "pageSize=100");
+      assert.equal(all.total, 8);
+      assert.deepEqual(idsOf(all), Object.values(ids).sort());
+      for (const [key, id] of Object.entries(ids)) {
+        const summary = summarizeDelivery(
+          rows
+            .filter((row) => row.notificationId === id)
+            .map((row) => ({ ...row, returnedAt: row.returnedAt ?? undefined, result: row.result ?? undefined, voidedAt: row.voidedAt ?? undefined })),
+        );
+        assert.equal(idsOf(awaiting).includes(id), matchesDeliveryFilter(summary, "awaiting_return"), `paridade awaiting_return em ${key}`);
+        assert.equal(idsOf(undelivered).includes(id), matchesDeliveryFilter(summary, "returned_undelivered"), `paridade returned_undelivered em ${key}`);
+        const item = all.items.find((entry) => entry.id === id)!;
+        assert.equal(item.delivery.openDispatches, summary.openDispatches, `openDispatches de ${key}`);
+        assert.equal(item.delivery.returnedUndelivered, summary.returnedUndelivered, `returnedUndelivered de ${key}`);
+        assert.equal(item.delivery.dispatchCount, summary.dispatchCount, `dispatchCount de ${key}`);
+      }
+      assert.equal(all.items.find((item) => item.id === ids.c1)?.issueNote, "Observacao sintetica da emissao", "issueNote no item da trilha");
+      assert.equal(all.items.find((item) => item.id === ids.c2)?.issueNote ?? null, null);
+      assert.equal(all.items.find((item) => item.id === ids.c5)?.delivery.lastResult, "DELIVERED", "o envio anulado não é o último");
+      assert.equal(all.items.find((item) => item.id === ids.c7)?.delivery.lastResult, "REFUSED", "o último é o de maior sent_at");
+    }
+
+    // Nada de B aparece nem é contado em A (e vice-versa): os conjuntos são disjuntos e os totais acima já são só os da organização.
+    const allA = idsOf(await trail(a, "pageSize=100"));
+    assert.equal(allA.some((id) => Object.values(idsB).includes(id)), false);
+    assert.equal((await trail(a, "plate=TDB0006&delivery=returned_undelivered")).total, 0, "placa de B não acha nada em A");
+    assert.deepEqual((await trail(a, "plate=TDB0006")).deliveryCounts, { awaitingReturn: 0, returnedUndelivered: 0 });
+
+    const invalid = await call("GET", "/impound-notifications?delivery=talvez", a.headers);
+    assert.equal(invalid.status, 400);
+    assert.equal(invalid.reason, "invalid_delivery_filter");
+  });
 
   test("T-E421-Q1 (db) documento, telefone e sede do tenant do ator pela rota sob RLS; log com classe e propósito, sem valores; restrito sem PII; outra organização 404", async () => {
     const a = await seedLetter("1", "30040050");

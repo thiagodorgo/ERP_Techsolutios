@@ -13,7 +13,13 @@ import {
   type TrailPage,
   type TrailQuery,
 } from "./impound.notification-queue.js";
-import { buildDispatchEventPayload } from "./impound.notification-dispatch.js";
+import {
+  buildDispatchEventPayload,
+  countDelivery,
+  matchesDeliveryFilter,
+  summarizeDeliveryByNotification,
+  type DeliveryCounts,
+} from "./impound.notification-dispatch.js";
 import type { NotificationDispatchRepository } from "./impound.notification-dispatch.repository.js";
 import type { NotificationDispatch } from "./impound.notification-dispatch.types.js";
 import type { ImpoundRepository } from "./impound.repository.js";
@@ -72,6 +78,8 @@ export interface NotificationRepository {
   loadToNotifySnapshot(tenantId: string): Promise<ToNotifySnapshot>;
   listTrail(tenantId: string, query: TrailQuery): Promise<TrailPage>;
   countTrailByStatus(tenantId: string, filter: Pick<TrailQuery, "kind" | "plate">): Promise<TrailCounts>;
+  // B-LEG-M08-05 (E4.5) — quantas notificações aguardam retorno e quantas voltaram sem entrega (tipo e placa).
+  countTrailByDelivery(tenantId: string, filter: Pick<TrailQuery, "kind" | "plate">): Promise<DeliveryCounts>;
   preferredChannel(tenantId: string): Promise<ProcessNotification["channel"]>;
   reset?(): void;
 }
@@ -95,7 +103,7 @@ export class InMemoryNotificationRepository implements NotificationRepository {
   // nasce por `insertFirst` (sem evento) e o `dispatched` é encadeado aqui, logo depois do `issued`.
   constructor(
     private readonly impound: Pick<ImpoundRepository, "appendEvent" | "findProcessById" | "listProcesses">,
-    private readonly dispatches?: Pick<NotificationDispatchRepository, "insertFirst">,
+    private readonly dispatches?: Pick<NotificationDispatchRepository, "insertFirst"> & Partial<Pick<NotificationDispatchRepository, "listByNotifications">>,
   ) {}
 
   async listNotifications(input: ListNotificationsInput): Promise<readonly ProcessNotification[]> {
@@ -282,7 +290,12 @@ export class InMemoryNotificationRepository implements NotificationRepository {
 
   async listTrail(tenantId: string, query: TrailQuery): Promise<TrailPage> {
     const matching = await this.matchTrail(tenantId, query);
-    const filtered = matching.filter((item) => (query.status ? item.notification.status === query.status : true));
+    const byStatus = matching.filter((item) => (query.status ? item.notification.status === query.status : true));
+    const delivery = query.delivery ? await this.deliveryOf(tenantId, byStatus) : undefined;
+    const filtered = byStatus.filter((item) => {
+      const summary = delivery?.get(item.notification.id);
+      return query.delivery && summary ? matchesDeliveryFilter(summary, query.delivery) : true;
+    });
     filtered.sort((left, right) => right.notification.dueAt.getTime() - left.notification.dueAt.getTime() || left.notification.id.localeCompare(right.notification.id));
     const start = (query.page - 1) * query.pageSize;
     return { items: filtered.slice(start, start + query.pageSize), total: filtered.length };
@@ -292,6 +305,17 @@ export class InMemoryNotificationRepository implements NotificationRepository {
     const counts = emptyTrailCounts();
     for (const item of await this.matchTrail(tenantId, filter)) counts[item.notification.status] += 1;
     return counts;
+  }
+
+  async countTrailByDelivery(tenantId: string, filter: Pick<TrailQuery, "kind" | "plate">): Promise<DeliveryCounts> {
+    return countDelivery((await this.deliveryOf(tenantId, await this.matchTrail(tenantId, filter))).values());
+  }
+
+  // Resumo de entrega de cada notificação da lista, pela MESMA função pura do serviço (paridade com o SQL do Prisma).
+  private async deliveryOf(tenantId: string, items: readonly { readonly notification: ProcessNotification }[]) {
+    const ids = items.map((item) => item.notification.id);
+    const rows = (await this.dispatches?.listByNotifications?.(tenantId, ids)) ?? [];
+    return summarizeDeliveryByNotification(ids, rows);
   }
 
   async preferredChannel(tenantId: string): Promise<ProcessNotification["channel"]> {

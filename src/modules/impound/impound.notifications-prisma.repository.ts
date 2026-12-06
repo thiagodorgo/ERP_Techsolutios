@@ -1,9 +1,9 @@
-import type { Prisma, PrismaClient } from "@prisma/client";
+import { Prisma, type PrismaClient } from "@prisma/client";
 
 import { withTenantRls } from "../../database/rls.js";
 import type { ProfileScope } from "../jurisdiction/jurisdiction.types.js";
 import { appendNotificationEventTx, isUniqueViolation, lockProcessTx, type LockedProcessRow } from "./impound.notification-chain-tx.js";
-import { buildDispatchEventPayload } from "./impound.notification-dispatch.js";
+import { buildDispatchEventPayload, type DeliveryCounts } from "./impound.notification-dispatch.js";
 import { PrismaNotificationDispatchRepository } from "./impound.notification-dispatch-prisma.repository.js";
 import { appendOutboxEventTx, buildOutboxPayloadFromCustodyEvent } from "./impound.outbox.repository.js";
 import {
@@ -35,6 +35,24 @@ import {
 } from "./impound.notifications.types.js";
 
 type PrismaExecutor = PrismaClient | Prisma.TransactionClient;
+
+// B-LEG-M08-05 (E4.5) — situação de entrega da notificação `pn`, no SQL. As MESMAS regras da função pura
+// `summarizeDelivery` (a paridade é provada no T-D6):
+//   aguardando retorno      = existe envio não anulado e sem retorno;
+//   devolvida sem entrega   = o ÚLTIMO envio não anulado (maior sent_at; no empate, maior sequence) tem resultado
+//                             diferente de DELIVERED. Sem envio, ou com o último ainda em aberto, não conta.
+const AWAITING_RETURN_SQL = Prisma.sql`EXISTS (
+        SELECT 1 FROM process_notification_dispatches open_dispatch
+        WHERE open_dispatch.tenant_id = pn.tenant_id AND open_dispatch.notification_id = pn.id
+          AND open_dispatch.voided_at IS NULL AND open_dispatch.returned_at IS NULL
+      )`;
+const RETURNED_UNDELIVERED_SQL = Prisma.sql`COALESCE((
+        SELECT last_dispatch.result FROM process_notification_dispatches last_dispatch
+        WHERE last_dispatch.tenant_id = pn.tenant_id AND last_dispatch.notification_id = pn.id
+          AND voided_at IS NULL
+        ORDER BY sent_at DESC, sequence DESC
+        LIMIT 1
+      ), 'DELIVERED') <> 'DELIVERED'`;
 
 // Repositório de baixo nível sobre um executor de tx. markDue/issue/waive rodam FOR UPDATE do processo + INSERT/
 // UPDATE da projeção + append do CustodyEvent NOTIFICATION (RÉPLICA FIEL de charge-prisma:appendChargeEventTx
@@ -290,9 +308,11 @@ export class PrismaNotificationRepository implements NotificationRepository {
     const plate = normalizePlateQuery(query.plate) ?? null;
     const status = query.status ?? null;
     const kind = query.kind ?? null;
+    const delivery = query.delivery ?? null;
     const offset = (query.page - 1) * query.pageSize;
     const rows = await this.client.$queryRaw<TrailRow[]>`
       SELECT pn.id, pn.tenant_id, pn.process_id, pn.kind, pn.status, pn.due_at, pn.issued_at, pn.channel, pn.recipient_ref,
+             pn.issue_note,
              pn.reason, pn.created_by, pn.updated_by, pn.created_at, pn.updated_at,
              ip.vehicle_plate, ip.vehicle_brand, ip.vehicle_model, ip.vehicle_color, ip.entered_at, ip.status AS process_status
       FROM process_notifications pn
@@ -301,6 +321,8 @@ export class PrismaNotificationRepository implements NotificationRepository {
         AND (${status}::text IS NULL OR pn.status = ${status}::text)
         AND (${kind}::text IS NULL OR pn.kind = ${kind}::text)
         AND (${plate}::text IS NULL OR regexp_replace(upper(coalesce(ip.vehicle_plate, '')), '[^0-9A-Z]', '', 'g') LIKE '%' || ${plate}::text || '%')
+        AND (${delivery}::text IS DISTINCT FROM 'awaiting_return' OR ${AWAITING_RETURN_SQL})
+        AND (${delivery}::text IS DISTINCT FROM 'returned_undelivered' OR ${RETURNED_UNDELIVERED_SQL})
       ORDER BY pn.due_at DESC, pn.id ASC
       LIMIT ${query.pageSize} OFFSET ${offset}
     `;
@@ -312,6 +334,8 @@ export class PrismaNotificationRepository implements NotificationRepository {
         AND (${status}::text IS NULL OR pn.status = ${status}::text)
         AND (${kind}::text IS NULL OR pn.kind = ${kind}::text)
         AND (${plate}::text IS NULL OR regexp_replace(upper(coalesce(ip.vehicle_plate, '')), '[^0-9A-Z]', '', 'g') LIKE '%' || ${plate}::text || '%')
+        AND (${delivery}::text IS DISTINCT FROM 'awaiting_return' OR ${AWAITING_RETURN_SQL})
+        AND (${delivery}::text IS DISTINCT FROM 'returned_undelivered' OR ${RETURNED_UNDELIVERED_SQL})
     `;
     return {
       items: rows.map((row) => ({
@@ -339,6 +363,24 @@ export class PrismaNotificationRepository implements NotificationRepository {
       if (row.status in counts) counts[row.status as NotificationStatus] = Number(row.total);
     }
     return counts;
+  }
+
+  async countTrailByDelivery(tenantId: string, filter: Pick<TrailQuery, "kind" | "plate">): Promise<DeliveryCounts> {
+    const plate = normalizePlateQuery(filter.plate) ?? null;
+    const kind = filter.kind ?? null;
+    const rows = await this.client.$queryRaw<Array<{ awaiting_return: number; returned_undelivered: number }>>`
+      SELECT count(*) FILTER (WHERE ${AWAITING_RETURN_SQL})::int AS awaiting_return,
+             count(*) FILTER (WHERE ${RETURNED_UNDELIVERED_SQL})::int AS returned_undelivered
+      FROM process_notifications pn
+      JOIN impound_processes ip ON ip.tenant_id = pn.tenant_id AND ip.id = pn.process_id
+      WHERE pn.tenant_id = ${tenantId}::uuid
+        AND (${kind}::text IS NULL OR pn.kind = ${kind}::text)
+        AND (${plate}::text IS NULL OR regexp_replace(upper(coalesce(ip.vehicle_plate, '')), '[^0-9A-Z]', '', 'g') LIKE '%' || ${plate}::text || '%')
+    `;
+    return {
+      awaitingReturn: Number(rows[0]?.awaiting_return ?? 0),
+      returnedUndelivered: Number(rows[0]?.returned_undelivered ?? 0),
+    };
   }
 
   async preferredChannel(tenantId: string): Promise<NotificationChannel | undefined> {
@@ -409,6 +451,10 @@ export class RlsPrismaNotificationRepository implements NotificationRepository {
 
   countTrailByStatus(tenantId: string, filter: Pick<TrailQuery, "kind" | "plate">): Promise<TrailCounts> {
     return withTenantRls(this.prismaClient, tenantId, (tx) => new PrismaNotificationRepository(tx).countTrailByStatus(tenantId, filter));
+  }
+
+  countTrailByDelivery(tenantId: string, filter: Pick<TrailQuery, "kind" | "plate">): Promise<DeliveryCounts> {
+    return withTenantRls(this.prismaClient, tenantId, (tx) => new PrismaNotificationRepository(tx).countTrailByDelivery(tenantId, filter));
   }
 
   preferredChannel(tenantId: string): Promise<NotificationChannel | undefined> {

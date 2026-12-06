@@ -35,18 +35,17 @@ export function buildDispatchEventPayload(
   return payload;
 }
 
-// Envios NÃO anulados, do mais antigo para o mais novo: por `sentAt` e, no empate, por `sequence`. O último da
-// lista é o "último envio" da notificação (E4.5; o mesmo ORDER BY sent_at DESC, sequence DESC do SQL da trilha).
-export function activeDispatchesInOrder(dispatches: readonly NotificationDispatch[]): readonly NotificationDispatch[] {
-  return dispatches
-    .filter((row) => !row.voidedAt)
-    .sort((left, right) => left.sentAt.getTime() - right.sentAt.getTime() || left.sequence - right.sequence);
+// Do mais antigo para o mais novo: por `sentAt` e, no empate, por `sequence`. O último da lista é o "último envio"
+// (E4.5; o mesmo ORDER BY sent_at DESC, sequence DESC do SQL da trilha). Não filtra: quem chama tira os anulados.
+export function dispatchesInOrder(dispatches: readonly NotificationDispatch[]): readonly NotificationDispatch[] {
+  return [...dispatches].sort((left, right) => left.sentAt.getTime() - right.sentAt.getTime() || left.sequence - right.sequence);
 }
 
-// Resumo de entrega de UMA notificação a partir dos envios dela. `openDispatches > 0` é o "aguardando retorno";
-// `returnedUndelivered` é o último envio com resultado diferente de DELIVERED. As duas situações podem valer juntas.
+// Resumo de entrega de UMA notificação a partir dos envios dela (só os NÃO anulados contam). `openDispatches > 0`
+// é o "aguardando retorno"; `returnedUndelivered` é o último envio com resultado diferente de DELIVERED. As duas
+// situações podem valer juntas (envio em aberto para uma pessoa e devolvido para outra).
 export function summarizeDelivery(dispatches: readonly NotificationDispatch[]): DeliverySummary {
-  const rows = activeDispatchesInOrder(dispatches);
+  const rows = dispatchesInOrder(dispatches.filter((row) => !row.voidedAt));
   const last = rows.at(-1);
   return {
     dispatchCount: rows.length,
@@ -60,7 +59,31 @@ export function summarizeDelivery(dispatches: readonly NotificationDispatch[]): 
   };
 }
 
-export type DeliveryFilter = "awaiting_return" | "returned_undelivered";
+export const DELIVERY_FILTERS = ["awaiting_return", "returned_undelivered"] as const;
+export type DeliveryFilter = (typeof DELIVERY_FILTERS)[number];
+
+// Contagens da trilha por situação de entrega. Podem se sobrepor (a mesma notificação conta nas duas).
+export type DeliveryCounts = { readonly awaitingReturn: number; readonly returnedUndelivered: number };
+
+export function countDelivery(summaries: Iterable<DeliverySummary>): DeliveryCounts {
+  let awaitingReturn = 0;
+  let returnedUndelivered = 0;
+  for (const summary of summaries) {
+    if (matchesDeliveryFilter(summary, "awaiting_return")) awaitingReturn += 1;
+    if (matchesDeliveryFilter(summary, "returned_undelivered")) returnedUndelivered += 1;
+  }
+  return { awaitingReturn, returnedUndelivered };
+}
+
+// Resumo por notificação a partir dos envios de VÁRIAS notificações (uma leitura para a página inteira).
+export function summarizeDeliveryByNotification(
+  notificationIds: readonly string[],
+  dispatches: readonly NotificationDispatch[],
+): ReadonlyMap<string, DeliverySummary> {
+  const grouped = new Map<string, NotificationDispatch[]>(notificationIds.map((id) => [id, []]));
+  for (const row of dispatches) grouped.get(row.notificationId)?.push(row);
+  return new Map([...grouped].map(([id, rows]) => [id, summarizeDelivery(rows)]));
+}
 
 export function matchesDeliveryFilter(summary: DeliverySummary, filter: DeliveryFilter): boolean {
   return filter === "awaiting_return" ? summary.openDispatches > 0 : summary.returnedUndelivered;

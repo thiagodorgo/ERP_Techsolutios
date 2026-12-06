@@ -231,3 +231,116 @@ test("T-U14 falha injetada no appendEvent da memória, pela rota: novo envio, re
     impound.appendEvent = original as typeof impound.appendEvent;
   }
 });
+
+// ── T-U13 — filtro `delivery` e `deliveryCounts` da trilha (E4.5) ──────────────────────────────────────────
+// Os sete casos do plano, um processo por caso (placas TUA0001…TUA0007):
+//   1 sem envio (ainda devida) · 2 um envio em aberto · 3 último DELIVERED · 4 último ABSENT ·
+//   5 último ABSENT, mas anulado, com o anterior DELIVERED · 6 em aberto para um destinatário e REFUSED para outro ·
+//   7 envio nº 2 com sent_at ANTERIOR ao do nº 1, com o nº 1 REFUSED e o nº 2 em aberto.
+// Todos emitidos (OWNER_INITIAL), menos o caso 1. Mais um edital complementar (outro tipo) com envio em aberto no processo do caso 2, para o filtro por tipo.
+async function seedDeliveryCases(tenantId: string, userId: string, headers: Headers) {
+  const post = async (urlPath: string, body: unknown, expected: number) => {
+    const reply = await call("POST", urlPath, headers, body);
+    assert.equal(reply.status, expected, `${urlPath}: ${reply.text}`);
+    return reply.json?.data;
+  };
+  const ids: Record<string, string> = {};
+  const roots: Record<string, string> = {};
+  for (let index = 1; index <= 7; index += 1) {
+    const processId = await makeProcess(tenantId, `TUA000${index}`);
+    const notification = await dueNotification(tenantId, processId);
+    ids[`c${index}`] = notification.id;
+    roots[`c${index}`] = base(processId, notification.id);
+    if (index === 2) {
+      const edict = await dueNotification(tenantId, processId, "COMPLEMENTARY_EDICT");
+      ids.edict = edict.id;
+      roots.edict = base(processId, edict.id);
+    }
+  }
+  const issue = (key: string, _withDispatch: true, note?: string) =>
+    post(`${roots[key]}/issue`, { channel: "POSTAL", issued_at: hoursAgo(72), recipient_label: "Destinatario Sintetico Um", ...(note ? { note } : {}) }, 200);
+  const firstOf = async (key: string) => itemsOf(await call("GET", `${roots[key]}/dispatches`, headers)).find((row) => row.sequence === 1);
+  const ret = (key: string, dispatchId: string, result: string, hours: number) =>
+    post(`${roots[key]}/dispatches/${dispatchId}/return`, { returned_at: hoursAgo(hours), result }, 200);
+  const add = (key: string, hours: number) =>
+    post(`${roots[key]}/dispatches`, { channel: "POSTAL", recipient_label: "Destinatario Sintetico Dois", sent_at: hoursAgo(hours) }, 201);
+
+  // caso 1: fica DEVIDA, sem emissão e sem envio (a emissão pela rota sempre registra o envio nº 1).
+  await issue("c2", true, "Observacao sintetica da emissao");
+  await issue("edict", true);
+  await issue("c3", true);
+  await ret("c3", (await firstOf("c3")).id, "DELIVERED", 48);
+  await issue("c4", true);
+  await ret("c4", (await firstOf("c4")).id, "ABSENT", 48);
+  await issue("c5", true);
+  await ret("c5", (await firstOf("c5")).id, "DELIVERED", 60);
+  const c5second = await add("c5", 40);
+  await ret("c5", c5second.id, "ABSENT", 30);
+  await post(`${roots.c5}/dispatches/${c5second.id}/void`, { reason: "Registro lancado na notificacao errada" }, 200);
+  await issue("c6", true);
+  const c6second = await add("c6", 40);
+  await ret("c6", c6second.id, "REFUSED", 30);
+  await issue("c7", true);
+  await ret("c7", (await firstOf("c7")).id, "REFUSED", 30);
+  await add("c7", 96); // enviado ANTES do nº 1 (72 h atrás): o "último envio" continua sendo o nº 1
+  return ids;
+}
+
+test("T-U13 trilha pela rota (memória): delivery=awaiting_return e returned_undelivered, deliveryCounts, total paginado, soma com tipo/placa/situação e 400 invalid_delivery_filter", async () => {
+  reset();
+  const tenantId = randomUUID();
+  const userId = randomUUID();
+  const headers = headersFor(tenantId, userId);
+  const ids = await seedDeliveryCases(tenantId, userId, headers);
+  const trail = async (query: string) => {
+    const reply = await call("GET", `/impound-notifications?${query}`, headers);
+    assert.equal(reply.status, 200, `${query}: ${reply.text}`);
+    return reply.json as { items: Array<{ id: string; issueNote: string | null; delivery: any }>; total: number; deliveryCounts: unknown; counts: unknown };
+  };
+  const idsOf = (page: { items: Array<{ id: string }> }) => page.items.map((item) => item.id).sort();
+  const set = (...keys: string[]) => keys.map((key) => ids[key]).sort();
+
+  const awaiting = await trail("delivery=awaiting_return&pageSize=100");
+  assert.deepEqual(idsOf(awaiting), set("c2", "edict", "c6", "c7"), "aguardando retorno");
+  assert.equal(awaiting.total, 4);
+  const undelivered = await trail("delivery=returned_undelivered&pageSize=100");
+  assert.deepEqual(idsOf(undelivered), set("c4", "c6", "c7"), "devolvidas sem entrega (o caso 5, anulado, fica fora; o 7 conta pelo sent_at)");
+  assert.equal(undelivered.total, 3);
+  assert.deepEqual(awaiting.deliveryCounts, { awaitingReturn: 4, returnedUndelivered: 3 });
+
+  // As contagens ignoram `status` e `delivery`; respeitam tipo e placa.
+  const all = await trail("pageSize=100");
+  assert.equal(all.total, 8);
+  assert.deepEqual(all.deliveryCounts, { awaitingReturn: 4, returnedUndelivered: 3 });
+  assert.deepEqual((await trail("status=DUE&delivery=awaiting_return")).deliveryCounts, { awaitingReturn: 4, returnedUndelivered: 3 });
+  assert.equal((await trail("status=DUE&delivery=awaiting_return")).total, 0, "o filtro soma com a situação");
+  const owners = await trail("kind=OWNER_INITIAL&delivery=awaiting_return&pageSize=100");
+  assert.deepEqual(idsOf(owners), set("c2", "c6", "c7"));
+  assert.deepEqual(owners.deliveryCounts, { awaitingReturn: 3, returnedUndelivered: 3 });
+  const byPlate = await trail("plate=tua-0002&delivery=awaiting_return");
+  assert.deepEqual(idsOf(byPlate), set("c2", "edict"));
+  assert.deepEqual(byPlate.deliveryCounts, { awaitingReturn: 2, returnedUndelivered: 0 });
+  assert.deepEqual(idsOf(await trail("plate=TUA0006&delivery=returned_undelivered")), set("c6"));
+  assert.equal((await trail("plate=TUA0005&delivery=returned_undelivered")).total, 0);
+
+  // O filtro vem ANTES da paginação: o total é o do filtro e as páginas não repetem nem perdem item.
+  const page1 = await trail("delivery=awaiting_return&pageSize=3&page=1");
+  const page2 = await trail("delivery=awaiting_return&pageSize=3&page=2");
+  assert.equal(page1.total, 4);
+  assert.equal(page2.total, 4);
+  assert.deepEqual([page1.items.length, page2.items.length], [3, 1]);
+  assert.deepEqual([...idsOf(page1), ...idsOf(page2)].sort(), set("c2", "edict", "c6", "c7"));
+
+  // O resumo de cada item bate com o filtro, e a observação da emissão vem no item.
+  for (const item of all.items) {
+    assert.equal(item.delivery.openDispatches > 0, idsOf(awaiting).includes(item.id), `openDispatches de ${item.id}`);
+    assert.equal(item.delivery.returnedUndelivered, idsOf(undelivered).includes(item.id), `returnedUndelivered de ${item.id}`);
+  }
+  assert.equal(all.items.find((item) => item.id === ids.c2)?.issueNote, "Observacao sintetica da emissao");
+  assert.equal(all.items.find((item) => item.id === ids.c1)?.delivery.dispatchCount, 0, "caso 1: sem envio");
+  assert.equal(all.items.find((item) => item.id === ids.c5)?.delivery.lastResult, "DELIVERED", "o envio anulado não é o último");
+  assert.equal(all.items.find((item) => item.id === ids.c7)?.delivery.lastResult, "REFUSED", "o último é o de maior sent_at, não o de maior sequência");
+
+  const invalid = await call("GET", "/impound-notifications?delivery=talvez", headers);
+  assert.equal(`${invalid.status}:${invalid.reason}`, "400:invalid_delivery_filter");
+});

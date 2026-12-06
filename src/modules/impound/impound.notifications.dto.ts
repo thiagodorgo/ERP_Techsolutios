@@ -109,5 +109,6 @@ export function toTrailResultDto(result: TrailResult) {
     page: result.page,
     pageSize: result.pageSize,
     counts: result.counts,
+    deliveryCounts: result.deliveryCounts,
   };
 }

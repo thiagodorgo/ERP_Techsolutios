@@ -14,6 +14,11 @@ import {
   type OwnerArSummary,
 } from "./impound.notification-dispatch.types.js";
 import type { Party } from "../parties/party.types.js";
+import {
+  dispatchesInOrder,
+  summarizeDelivery,
+  summarizeDeliveryByNotification,
+} from "./impound.notification-dispatch.js";
 import type { NotificationDispatchRepository } from "./impound.notification-dispatch.repository.js";
 import type { NotificationRepository } from "./impound.notifications.repository.js";
 import type {
@@ -476,22 +481,21 @@ export class NotificationDispatchService {
     processId: string,
     notificationId: string,
   ): Promise<DeliverySummary> {
-    const rows = (
-      await this.dispatches.list(tenantId, processId, notificationId)
-    )
-      .filter((r) => !r.voidedAt)
-      .sort((a, b) => a.sentAt.getTime() - b.sentAt.getTime());
-    const last = rows.at(-1);
-    return {
-      dispatchCount: rows.length,
-      openDispatches: rows.filter((r) => !r.returnedAt).length,
-      firstSentAt: rows[0]?.sentAt,
-      lastSentAt: last?.sentAt,
-      lastReturnedAt: last?.returnedAt,
-      lastResult: last?.result,
-      returnedUndelivered: Boolean(last?.result && last.result !== "DELIVERED"),
-      detailed: rows.length > 0,
-    };
+    return summarizeDelivery(
+      await this.dispatches.list(tenantId, processId, notificationId),
+    );
+  }
+  // E4.5 — o resumo de entrega de VÁRIAS notificações numa leitura só (a página inteira da trilha ou a lista do
+  // processo), em vez de uma transação por item.
+  async summaries(
+    tenantId: string,
+    notificationIds: readonly string[],
+  ): Promise<ReadonlyMap<string, DeliverySummary>> {
+    if (notificationIds.length === 0) return new Map();
+    return summarizeDeliveryByNotification(
+      notificationIds,
+      await this.dispatches.listByNotifications(tenantId, notificationIds),
+    );
   }
   async getOwnerArSummary(
     tenantId: string,
@@ -501,9 +505,11 @@ export class NotificationDispatchService {
       await this.notifications.listNotifications({ tenantId, processId })
     ).find((row) => row.kind === "OWNER_INITIAL");
     if (!owner) return { source: "none" };
-    const rows = (await this.dispatches.list(tenantId, processId, owner.id))
-      .filter((row) => !row.voidedAt && row.channel === "POSTAL")
-      .sort((a, b) => a.sentAt.getTime() - b.sentAt.getTime());
+    const rows = dispatchesInOrder(
+      (await this.dispatches.list(tenantId, processId, owner.id)).filter(
+        (row) => !row.voidedAt && row.channel === "POSTAL",
+      ),
+    );
     const last = rows.at(-1);
     if (last)
       return {
