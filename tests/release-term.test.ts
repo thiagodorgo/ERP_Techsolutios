@@ -81,7 +81,7 @@ before(async () => {
     const process = await impoundRepo.createProcess({ tenantId, profileId, yardId: yard.id, vehicleUnidentified: false, vehiclePlate: plate, vehicleChassis: tag === "B" ? "CHASSIS_B_ONLY" : tag === "P2" ? "CHASSIS_P2_ONLY" : "CHASSIS_A_ONLY", ownerName: tag === "B" ? "OWNER_B_ONLY" : tag === "P2" ? "OWNER_P2_ONLY" : "OWNER_A_ONLY", originAuthority: `Autoridade ${tag}`, openingEvent: { type: "STATUS_CHANGE", payload: { from: null, to: "IN_REMOVAL", reason: null }, occurredAt: new Date("2026-01-02T02:00:00.000Z") } });
     await impoundRepo.applyTransition({ tenantId, processId: process.id, expectedFrom: "IN_REMOVAL", to: "RECEPTION", setEnteredAt: true, setFrozenAt: false, event: { type: "STATUS_CHANGE", payload: { from: "IN_REMOVAL", to: "RECEPTION", reason: null }, occurredAt: new Date("2026-01-02T02:30:00.000Z") } });
     await impoundRepo.applyTransition({ tenantId, processId: process.id, expectedFrom: "RECEPTION", to: "ACTIVE_CUSTODY", setEnteredAt: false, setFrozenAt: false, event: { type: "STATUS_CHANGE", payload: { from: "RECEPTION", to: "ACTIVE_CUSTODY", reason: null }, occurredAt: new Date("2026-01-02T03:00:00.000Z") } });
-    await releaseRepo.startReleaseAtomic({ tenantId, processId: process.id, expectedFrom: "ACTIVE_CUSTODY", kind: "STANDARD", requirements: [], occurredAt: new Date("2026-01-03T12:00:00.000Z"), chargeBasis: { expectedDailyCount: 0, enteredAt: process.enteredAt ?? null, frozenAt: null }, recipientName: tag === "B" ? "RECIPIENT_B_ONLY" : tag === "P2" ? "RECIPIENT_P2_ONLY" : "RECIPIENT_A_ONLY", recipientDocument: "12345678901" });
+    await releaseRepo.startReleaseAtomic({ tenantId, processId: process.id, expectedFrom: "ACTIVE_CUSTODY", kind: "STANDARD", requirements: [], occurredAt: new Date("2026-01-03T12:00:00.000Z"), chargeBasis: { expectedDailyCount: 0, enteredAt: process.enteredAt ?? null, frozenAt: null }, recipientName: withOwner ? tag === "B" ? "RECIPIENT_B_ONLY" : tag === "P2" ? "RECIPIENT_P2_ONLY" : "RECIPIENT_A_ONLY" : undefined, recipientDocument: withOwner ? "98765432100" : undefined });
     if (withOwner) {
       await partyRoles.create({ tenantId, processId: process.id, partyId: randomUUID(), role: "OWNER", source: "test", snapshot: { displayName: process.ownerName!, documentType: "CPF", documentKey: "12345678901", documents: [], contacts: [], recordedAt: "2026-01-02T02:00:00.000Z" } });
     }
@@ -91,6 +91,12 @@ before(async () => {
   const x2 = await makeRow(ORG_A, "P2");
   const b1 = await makeRow(ORG_B, "B");
   const empty = await makeRow(ORG_C, "C", false, false);
+  const recipient = await partyRepo.create({ tenantId: ORG_A, kind: "PERSON", displayName: "RECIPIENT_A_ONLY", documentType: "CPF", documentKey: "98765432100", identityConfidence: "CONFIRMED", isActive: true, documents: [], contacts: [{ kind: "PHONE", source: "test", phone: "11999990011" }], kinds: ["PERSON"] });
+  const viewA = await releaseRepo.getActiveReleaseView(ORG_A, x1.processId);
+  await releaseRepo.setRecipient({ tenantId: ORG_A, releaseId: viewA!.release.id, recipientPartyId: recipient.id });
+  const foreign = await partyRepo.create({ tenantId: ORG_A, kind: "PERSON", displayName: "RECIPIENT_P2_ONLY", documentType: "FOREIGN", documentKey: "PASS-123", identityConfidence: "CONFIRMED", isActive: true, documents: [], contacts: [], kinds: ["PERSON"] });
+  const viewP2 = await releaseRepo.getActiveReleaseView(ORG_A, x2.processId);
+  await releaseRepo.setRecipient({ tenantId: ORG_A, releaseId: viewP2!.release.id, recipientPartyId: foreign.id, recipientDocument: "PASS-123" });
   for (const [tenantId, name, document] of [[ORG_A, "LEGAL_A_ONLY", "11222333000181"], [ORG_B, "LEGAL_B_ONLY", "12345678000200"]]) {
     const party = await partyRepo.create({ tenantId: tenantId!, kind: "COMPANY", displayName: name!, documentType: "CNPJ", documentKey: document!, identityConfidence: "CONFIRMED", isActive: true, documents: [], contacts: [], kinds: ["ORGANIZATION"] });
     await partyRepo.linkLegalParty(tenantId!, party.id, { type: "ORGANIZATION" });
@@ -113,6 +119,25 @@ test("T-F2a-01: resposta tem só a allowlist do termo", async () => {
   assert.deepEqual(Object.keys(data.recipient), ["name", "document", "documentKind", "phone"]);
   assert.deepEqual(Object.keys(data.yard), ["addressLine", "neighborhood", "cityState", "city"]);
   assert.deepEqual(Object.keys(data.amount), ["receivedTotal", "paidAt", "releasedAt"]);
+});
+
+test("T-F2a-02: dado pessoal novo é mascarado sem permissão e auditado em claro", async () => {
+  const { getMemoryPartyRepositoryForTests } = await import("../src/modules/parties/party.service.js");
+  const accesses = getMemoryPartyRepositoryForTests().accesses;
+  accesses.length = 0;
+  const masked = await getTerm(f.x1, ORG_A, "manager");
+  assert.equal(masked.status, 200);
+  assert.equal(masked.body.data.vehicle.ownerDocument, "********901");
+  assert.equal(masked.body.data.recipient.phone, "********011");
+  assert.equal(masked.body.data.personalDataMasked, true);
+  assert.equal(accesses.length, 0);
+  const clear = await getTerm(f.x1, ORG_A, "tenant_admin");
+  assert.equal(clear.status, 200);
+  assert.equal(clear.body.data.vehicle.ownerDocument, "12345678901");
+  assert.equal(clear.body.data.recipient.phone, "11999990011");
+  assert.equal(clear.body.data.personalDataMasked, false);
+  assert.equal(accesses.length, 1);
+  assert.equal(accesses[0]!.fieldClass, "PERSONAL_DATA");
 });
 
 test("T-F2a-03: outra organização e processo inexistente têm corpo idêntico sem sentinelas", async () => {
@@ -152,6 +177,37 @@ test("T-F2a-06: pátio sem filial usa seus dados e devolve termo completo", asyn
   assert.equal(withoutBranch.status, 200);
 });
 
+test("T-F2a-07: ausências legítimas viram vazio ou null", async () => {
+  const got = await getTerm(f.empty);
+  assert.equal(got.status, 200);
+  assert.equal(got.body.data.vehicle.ownerDocument, "");
+  assert.equal(got.body.data.vehicle.typeName, "");
+  assert.equal(got.body.data.recipient.name, "");
+  assert.equal(got.body.data.recipient.phone, "");
+  assert.equal(got.body.data.amount.paidAt, null);
+});
+
+test("T-F2a-08: parte estrangeira altera só o tipo do documento", async () => {
+  const got = await getTerm(f.x2);
+  assert.equal(got.status, 200);
+  assert.equal(got.body.data.recipient.documentKind, "FOREIGN");
+  assert.equal(got.body.data.recipient.document, "PASS-123");
+});
+
+test("T-F2a-10: hora de entrada respeita o fuso do pátio perto da meia-noite", async () => {
+  const got = await getTerm(f.x1);
+  assert.equal(got.status, 200);
+  assert.equal(got.body.data.vehicle.enteredDate, "01/01/2026");
+  assert.equal(got.body.data.vehicle.enteredTime, "23:30");
+});
+
+test("T-F2a-11: operador de liberação lê o termo, mas não o cadastro do pátio", async () => {
+  const got = await getTerm(f.x1, ORG_A, "legacy_release_operator");
+  assert.equal(got.status, 200);
+  const response = await fetch(`${f.baseUrl}/api/v1/yards/${f.x1.yardId}`, { headers: headers(ORG_A, "legacy_release_operator") });
+  assert.equal(response.status, 403);
+});
+
 test("T-F2a-12: outro pátio da mesma organização não revela sentinelas", async () => {
   const { setMemoryReleaseTermAccessScopesForTests } = await import("../src/modules/release/release.service.js");
   const userId = f.users.get(`${ORG_A}:legacy_yard_operator`)!.id;
@@ -160,9 +216,99 @@ test("T-F2a-12: outro pátio da mesma organização não revela sentinelas", asy
     const own = await getTerm(f.x1, ORG_A, "legacy_yard_operator");
     assert.equal(own.status, 200);
     const got = await getTerm(f.x2, ORG_A, "legacy_yard_operator");
+    const absent = await getTerm({ ...f.x2, processId: randomUUID() }, ORG_A, "legacy_yard_operator");
     for (const sentinel of SENTINELS_P2) assert.equal(got.text.includes(sentinel), false, sentinel);
+    assert.deepEqual(got.body, absent.body);
     assert.equal(got.status, 404);
+    setMemoryReleaseTermAccessScopesForTests({ listByUserForTenant: async (id) => id === userId ? [{ scope_type: "YARD", yard_id: f.x1.yardId }, { scope_type: "YARD", yard_id: f.x2.yardId }] : [{ scope_type: "ORGANIZATION" }] });
+    const granted = await getTerm(f.x2, ORG_A, "legacy_yard_operator");
+    assert.equal(granted.status, 200);
+    assert.equal(granted.body.data.vehicle.plate, "P2A9001");
   } finally {
     setMemoryReleaseTermAccessScopesForTests({ listByUserForTenant: async () => [{ scope_type: "ORGANIZATION" }] });
   }
+});
+
+test("T-F2a-13: autoridade, ausência de alçada e concessão total", async () => {
+  const { setMemoryReleaseTermAccessScopesForTests } = await import("../src/modules/release/release.service.js");
+  const userId = f.users.get(`${ORG_A}:manager`)!.id;
+  try {
+    setMemoryReleaseTermAccessScopesForTests({ listByUserForTenant: async (id) => id === userId ? [{ scope_type: "AUTHORITY", jurisdiction_profile_id: f.x1.profileId }] : [{ scope_type: "ORGANIZATION" }] });
+    assert.equal((await getTerm(f.x1)).status, 200);
+    assert.equal((await getTerm(f.x2)).status, 404);
+    setMemoryReleaseTermAccessScopesForTests({ listByUserForTenant: async (id) => id === userId ? [] : [{ scope_type: "ORGANIZATION" }] });
+    assert.equal((await getTerm(f.x1)).status, 404);
+    setMemoryReleaseTermAccessScopesForTests({ listByUserForTenant: async () => [{ scope_type: "ORGANIZATION" }] });
+    assert.equal((await getTerm(f.x2)).status, 200);
+  } finally {
+    setMemoryReleaseTermAccessScopesForTests({ listByUserForTenant: async () => [{ scope_type: "ORGANIZATION" }] });
+  }
+});
+
+test("T-F2a-14: matriz fechada dos 31 papéis deriva do catálogo", async () => {
+  const roles = Object.keys(ROLE_PERMISSIONS) as Role[];
+  assert.equal(roles.length, 31);
+  const calculated = roles.filter((role) => ROLE_PERMISSIONS[role].includes("impound:read") && ROLE_PERMISSIONS[role].includes("release:process"));
+  assert.deepEqual(calculated.sort(), ["tenant_admin", "platform_admin", "super_admin", "manager", "legacy_release_operator", "legacy_yard_operator", "legacy_yard_supervisor", "legacy_unit_manager", "legacy_unit_authority_manager"].sort());
+  for (const role of roles) {
+    const got = await getTerm(f.x1, ORG_A, role);
+    assert.equal(got.status, calculated.includes(role) ? 200 : 403, role);
+    if (!calculated.includes(role)) assert.equal("data" in got.body, false, role);
+  }
+});
+
+test("T-F2a-15: serviço sem leitores fecha pela rota antes de qualquer leitura", async () => {
+  const positive = await getTerm(f.x1);
+  assert.equal(positive.status, 200);
+  assert.equal(positive.body.data.vehicle.plate, "AAAA001");
+  assert.equal(positive.body.data.vehicle.ownerDocument, "********901");
+  assert.equal(positive.body.data.personalDataMasked, true);
+  for (const raw of ["12345678901", "11999990011"]) assert.equal(positive.text.includes(raw), false);
+
+  const express = (await import("express")).default;
+  const { attachAuthenticatedActor } = await import("../src/modules/auth/middleware/authenticated-actor.middleware.js");
+  const { createReleaseRouter } = await import("../src/modules/release/release.routes.js");
+  const { ReleaseService, getMemoryReleaseRepositoryForTests } = await import("../src/modules/release/release.service.js");
+  const { getMemoryImpoundRepositoryForTests } = await import("../src/modules/impound/impound.service.js");
+  const { createMemoryProcessPartyService } = await import("../src/modules/parties/process-party.service.js");
+  const { getMemoryPartyRepositoryForTests } = await import("../src/modules/parties/party.service.js");
+  const { ReleaseError } = await import("../src/modules/release/release.types.js");
+  getMemoryPartyRepositoryForTests().accesses.length = 0;
+  let reads = 0;
+  const impound = getMemoryImpoundRepositoryForTests();
+  const service = new ReleaseService(getMemoryReleaseRepositoryForTests(), {
+    findProcessById: async (tenantId, id) => { reads += 1; return impound.findProcessById(tenantId, id); },
+  }, (async () => undefined) as never, (async () => ({})) as never, createMemoryProcessPartyService());
+  const app = express();
+  app.use("/api/v1", attachAuthenticatedActor(), createReleaseRouter(async () => service));
+  const local = app.listen(0);
+  try {
+    const url = `http://127.0.0.1:${(local.address() as AddressInfo).port}/api/v1/impound-processes/${f.x1.processId}/release/term`;
+    const response = await fetch(url, { headers: headers(ORG_A, "manager") });
+    const text = await response.text();
+    for (const sentinel of ["AAAA001", "CHASSIS_A_ONLY", "OWNER_A_ONLY", "RECIPIENT_A_ONLY", "12345678901", "********901", "98765432100", "11999990011", "********011"]) {
+      assert.equal(text.includes(sentinel), false, sentinel);
+    }
+    assert.deepEqual(JSON.parse(text), { error: { code: "RELEASE_TERM_UNAVAILABLE", reason: "term_unavailable", message: "Release term is unavailable." } });
+    assert.equal(response.status, 503);
+    assert.equal(reads, 0);
+    assert.equal(getMemoryPartyRepositoryForTests().accesses.length, 0);
+    await assert.rejects(() => service.getTerm({ tenantId: ORG_A, userId: f.users.get(`${ORG_A}:manager`)!.id, permissions: ROLE_PERMISSIONS.manager }, f.x1.processId), (error: unknown) => error instanceof ReleaseError && error.statusCode === 503 && error.reason === "term_unavailable");
+  } finally {
+    await new Promise<void>((resolve, reject) => local.close((error) => error ? reject(error) : resolve()));
+  }
+});
+
+test("T-F2a-16: perfil legado precisa da tela de liberações", async () => {
+  for (const path of ["", "/patios/processos"]) {
+    const got = await getTerm(f.x1, ORG_A, "legacy_release_operator", { "x-screen-path": path });
+    assert.equal(got.status, 403);
+    assert.equal(got.body.error.reason, "screen_permission_required");
+  }
+});
+
+test("T-F2a-17: módulo de liberação não contém ramo de organização inteira", async () => {
+  const { readFileSync } = await import("node:fs");
+  const text = readFileSync(new URL("../src/modules/release/release.service.ts", import.meta.url), "utf8");
+  assert.equal(text.includes("organizationWide"), false);
 });
