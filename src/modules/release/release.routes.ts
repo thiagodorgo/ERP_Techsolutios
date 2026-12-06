@@ -43,6 +43,13 @@ export function createReleaseRouter(resolveService: ReleaseServiceResolver = cre
       sendResult(response, await controller.get(request));
     }),
   );
+  router.get(
+    "/impound-processes/:processId/release/term",
+    requirePermission(RELEASE_PERMISSIONS.read), // release-term-read
+    handleAsyncRoute(async (request, response) => {
+      sendResult(response, await controller.getTerm(request));
+    }),
+  );
   // Salto A — abrir a liberação + freeze (impound:transition dirige a FSM; o gate é resolvido pelo release.service).
   router.post(
     "/impound-processes/:processId/release/start",
