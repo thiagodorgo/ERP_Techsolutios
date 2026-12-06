@@ -42,3 +42,77 @@ export function parseOptionalPassword(value: unknown): string | undefined {
   }
   return password;
 }
+
+// ── B-LEG-M09-02 (aditivo) — campos do agente, vínculo de unidade e filtros da lista do console ────────────────
+
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+// Texto opcional curto (matrícula/cartão funcional): undefined = ausente (não muda); null = limpar.
+export function parseOptionalShortText(value: unknown, max: number, reason: string): string | null | undefined {
+  if (value === undefined) return undefined;
+  if (value === null) return null;
+  if (typeof value !== "string") badRequest(reason, `${reason} must be a string or null.`);
+  const trimmed = (value as string).trim();
+  if (trimmed.length === 0) return null;
+  if (trimmed.length > max) badRequest(reason, `${reason} must have at most ${max} characters.`);
+  return trimmed;
+}
+
+// UUID opcional (authority_unit_id): undefined = ausente; null = desvincular (escopo do portal fica VAZIO).
+export function parseOptionalUnitId(value: unknown): string | null | undefined {
+  if (value === undefined) return undefined;
+  if (value === null) return null;
+  if (typeof value !== "string") badRequest("authority_unit_id_invalid", "authority_unit_id must be a UUID or null.");
+  const trimmed = (value as string).trim();
+  if (!UUID_RE.test(trimmed)) badRequest("authority_unit_id_invalid", "authority_unit_id must be a UUID or null.");
+  return trimmed;
+}
+
+export type AgentFields = {
+  readonly registrationNumber?: string | null;
+  readonly functionalCard?: string | null;
+  readonly agentName?: string | null;
+  readonly authorityUnitId?: string | null;
+};
+
+// Campos do agente no provisionamento/edição. Aceita snake_case e camelCase (padrão do módulo).
+export function parseAgentFields(body: Record<string, unknown>): AgentFields {
+  const fields: {
+    registrationNumber?: string | null;
+    functionalCard?: string | null;
+    agentName?: string | null;
+    authorityUnitId?: string | null;
+  } = {};
+  const registration = parseOptionalShortText(body.registration_number ?? body.registrationNumber, 50, "registration_number");
+  if (registration !== undefined) fields.registrationNumber = registration;
+  const card = parseOptionalShortText(body.functional_card ?? body.functionalCard, 50, "functional_card");
+  if (card !== undefined) fields.functionalCard = card;
+  const agentName = parseOptionalShortText(body.agent_name ?? body.agentName, 200, "agent_name");
+  if (agentName !== undefined) fields.agentName = agentName;
+  const unitId = parseOptionalUnitId(body.authority_unit_id ?? body.authorityUnitId);
+  if (unitId !== undefined) fields.authorityUnitId = unitId;
+  return fields;
+}
+
+export type AuthorityCredentialListQuery = {
+  readonly status?: string;
+  readonly authorityUnitId?: string;
+};
+
+// Filtros da lista do console (querystring): status ∈ AUTHORITY_CREDENTIAL_STATUSES; authority_unit_id UUID.
+export function parseCredentialListQuery(query: Record<string, unknown>): AuthorityCredentialListQuery {
+  const result: { status?: string; authorityUnitId?: string } = {};
+  const status = query.status;
+  if (status !== undefined && status !== "") {
+    if (typeof status !== "string" || !["ACTIVE", "SUSPENDED", "REVOKED"].includes(status.trim().toUpperCase())) {
+      badRequest("status_invalid", "status must be one of ACTIVE, SUSPENDED, REVOKED.");
+    }
+    result.status = status.trim().toUpperCase();
+  }
+  const unitId = query.authority_unit_id ?? query.authorityUnitId;
+  if (unitId !== undefined && unitId !== "") {
+    const parsed = parseOptionalUnitId(unitId);
+    if (parsed) result.authorityUnitId = parsed;
+  }
+  return result;
+}

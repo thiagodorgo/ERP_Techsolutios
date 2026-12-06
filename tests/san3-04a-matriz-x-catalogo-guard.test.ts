@@ -680,9 +680,8 @@ const ORFAS_ESPERADAS = [
   // B-LEG-M08-04: `parties:merge` SAIU das órfãs — ganhou as rotas de fusão (party-merge.routes.ts).
   // B-LEG-M09-01: fundação de remoção e prestadores — catálogo antecipado; os guards de tela/rota
   // entram nos blocos 02/03/06 (precedente parties:* do M08-01).
-  "authority_units:read",
-  "authority_units:create",
-  "authority_units:update",
+  // B-LEG-M09-02: `authority_units:read|create|update` SAÍRAM das órfãs — ganharam as rotas de unidades
+  // (authority-unit.routes.ts).
   "provider_vehicles:read",
   "provider_vehicles:create",
   "provider_vehicles:update",
@@ -704,7 +703,7 @@ function walkTs(dir: string, acc: string[] = []): string[] {
   return acc;
 }
 
-test("[órfãs] as 36 chaves que nenhuma rota compara são exatamente as nomeadas — órfã nova ou órfã que ganhou rota move o número COM nome", () => {
+test("[órfãs] as 33 chaves que nenhuma rota compara são exatamente as nomeadas — órfã nova ou órfã que ganhou rota move o número COM nome", () => {
   const files = walkTs(SRC_DIR)
     .map((f) => f.split("\\").join("/"))
     .filter((f) =>

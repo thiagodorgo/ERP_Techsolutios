@@ -25,7 +25,7 @@
  },
  "MIDDLEWARE /api/v1 · (anônima)": {
   "classe": "MIDDLEWARE",
-  "n": 150
+  "n": 152
  },
  "MIDDLEWARE /api/v1 · moduleGate": {
   "classe": "MIDDLEWARE",
@@ -33,7 +33,7 @@
  },
  "MIDDLEWARE /api/v1 · tenantContextMiddleware": {
   "classe": "MIDDLEWARE",
-  "n": 72
+  "n": 73
  },
  "MIDDLEWARE /api/v1/auth/identity-links · (anônima)": {
   "classe": "MIDDLEWARE",
@@ -232,6 +232,14 @@
   "n": 1
  },
  "ROTA GET /api/v1/authority-credentials": {
+  "classe": "LEITURA",
+  "n": 1
+ },
+ "ROTA GET /api/v1/authority-units": {
+  "classe": "LEITURA",
+  "n": 1
+ },
+ "ROTA GET /api/v1/authority-units/:unitId": {
   "classe": "LEITURA",
   "n": 1
  },
@@ -568,6 +576,10 @@
   "n": 1
  },
  "ROTA GET /api/v1/impound-processes/:processId/auction/settlement": {
+  "classe": "LEITURA",
+  "n": 1
+ },
+ "ROTA GET /api/v1/impound-processes/:processId/charge-comments": {
   "classe": "LEITURA",
   "n": 1
  },
@@ -1259,6 +1271,10 @@
   "classe": "LEITURA",
   "n": 1
  },
+ "ROTA GET /api/v1/users/:userId/access-scope": {
+  "classe": "LEITURA",
+  "n": 1
+ },
  "ROTA GET /api/v1/users/:userId/permission-grants": {
   "classe": "LEITURA",
   "n": 1
@@ -1357,6 +1373,10 @@
  },
  "ROTA GET /api/v1/yards/:yardId/occupancy": {
   "classe": "LEITURA",
+  "n": 1
+ },
+ "ROTA PATCH /api/v1/authority-units/:unitId": {
+  "classe": "SEM-ALCANCE-CAMPO",
   "n": 1
  },
  "ROTA PATCH /api/v1/branches/:branchId": {
@@ -1655,8 +1675,20 @@
   "classe": "SEM-ALCANCE-CAMPO",
   "n": 1
  },
+ "ROTA POST /api/v1/auth/mfa/challenge/confirm": {
+  "classe": "N",
+  "n": 1
+ },
+ "ROTA POST /api/v1/auth/mfa/challenge/enroll": {
+  "classe": "N",
+  "n": 1
+ },
  "ROTA POST /api/v1/auth/mfa/enroll": {
   "classe": "SEM-ALCANCE-CAMPO",
+  "n": 1
+ },
+ "ROTA POST /api/v1/auth/mfa/verify": {
+  "classe": "N",
   "n": 1
  },
  "ROTA POST /api/v1/auth/password": {
@@ -1687,6 +1719,10 @@
   "classe": "SEM-ALCANCE-CAMPO",
   "n": 1
  },
+ "ROTA POST /api/v1/authority-credentials/:credentialId/reactivate": {
+  "classe": "SEM-ALCANCE-CAMPO",
+  "n": 1
+ },
  "ROTA POST /api/v1/authority-credentials/:credentialId/revoke": {
   "classe": "SEM-ALCANCE-CAMPO",
   "n": 1
@@ -1696,6 +1732,10 @@
   "n": 1
  },
  "ROTA POST /api/v1/authority-credentials/:credentialId/suspend": {
+  "classe": "SEM-ALCANCE-CAMPO",
+  "n": 1
+ },
+ "ROTA POST /api/v1/authority-units": {
   "classe": "SEM-ALCANCE-CAMPO",
   "n": 1
  },
@@ -1948,6 +1988,10 @@
   "n": 1
  },
  "ROTA POST /api/v1/impound-processes/:processId/auction/withdraw-settled": {
+  "classe": "SEM-ALCANCE-CAMPO",
+  "n": 1
+ },
+ "ROTA POST /api/v1/impound-processes/:processId/charge-comments": {
   "classe": "SEM-ALCANCE-CAMPO",
   "n": 1
  },
@@ -2587,9 +2631,13 @@
   "classe": "SEM-ALCANCE-CAMPO",
   "n": 1
  },
+ "ROTA PUT /api/v1/users/:userId/access-scope": {
+  "classe": "SEM-ALCANCE-CAMPO",
+  "n": 1
+ },
  "ROTEADOR /api/v1": {
   "classe": "ROTEADOR",
-  "n": 78
+  "n": 79
  },
  "ROTEADOR /api/v1/audit-events": {
   "classe": "ROTEADOR",

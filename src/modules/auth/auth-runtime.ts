@@ -3,6 +3,16 @@ import type { AuthSessionService } from "./services/auth-session.service.js";
 import type { SharedPasswordPair } from "./services/password-family.js";
 import type { AccountSecurityService } from "./services/account-security.service.js";
 
+import { ROLE_PERMISSIONS, resolvePermissionsForRoles, type Role } from "../core-saas/permissions/catalog.js";
+
+// B-LEG-M11-05F (E4-1) — a MESMA resolução de permissões de papel do login e da renovação. Chave fora do
+// catálogo não entra no cálculo: o spread de `ROLE_PERMISSIONS[role]` lançaria TypeError e o catch
+// fail-closed da renovação revogaria quem NÃO é obrigado ao 2º fator. O filtro só REMOVE permissões.
+export function resolveKnownRolePermissions(roleKeys: readonly string[]): string[] {
+  const known = roleKeys.filter((key): key is Role => key in ROLE_PERMISSIONS);
+  return resolvePermissionsForRoles(known);
+}
+
 let localAuthLoginServicePromise: Promise<LocalAuthLoginService> | undefined;
 let authSessionServicePromise: Promise<AuthSessionService> | undefined;
 let accountSecurityServicePromise: Promise<AccountSecurityService> | undefined;
@@ -121,26 +131,72 @@ async function createLocalAuthLoginService(): Promise<LocalAuthLoginService> {
 }
 
 async function createAuthSessionService(): Promise<AuthSessionService> {
-  const [{ prisma }, { withTenantRls }, { AuditLogRepository }, { AuthSessionService }] = await Promise.all([
+  const [
+    { prisma },
+    { withTenantRls },
+    { AuditLogRepository },
+    { AuthSessionService },
+    { resolveSecondFactorRequirement },
+  ] = await Promise.all([
     import("../../database/prisma.js"),
     import("../../database/rls.js"),
     import("../core-saas/repositories/index.js"),
     import("./services/auth-session.service.js"),
+    import("./services/second-factor-policy.js"),
   ]);
 
   return new AuthSessionService(
     (tenantId, work) => withTenantRls(prisma, tenantId, work),
     (tx) => new AuditLogRepository(tx),
+    {
+      resolveSecondFactorRequirement: async (tx, input) => {
+        const [enrollment, grants] = await Promise.all([
+          tx.mfaEnrollment.findUnique({
+            where: { tenant_id_user_id: { tenant_id: input.tenantId, user_id: input.userId } },
+            select: { status: true },
+          }),
+          tx.userPermissionGrant.findMany({
+            where: {
+              tenant_id: input.tenantId,
+              user_id: input.userId,
+              effect: "allow",
+              revoked_at: null,
+              starts_at: { lte: new Date() },
+              OR: [{ expires_at: null }, { expires_at: { gt: new Date() } }],
+            },
+            select: { permission: { select: { key: true } } },
+          }),
+        ]);
+        return resolveSecondFactorRequirement({
+          roles: input.roleKeys,
+          permissions: [
+            ...resolveKnownRolePermissions(input.roleKeys),
+            ...grants.map((grant) => grant.permission.key),
+          ],
+          enrollmentStatus: enrollment?.status === "active" || enrollment?.status === "pending" || enrollment?.status === "revoked"
+            ? enrollment.status
+            : null,
+        });
+      },
+    },
   );
 }
 
 async function createAccountSecurityService(): Promise<AccountSecurityService> {
-  const [{ prisma }, { getAccountSecurityRootSecret }, { PrismaAccountSecurityRepository }, { AccountSecurityService }] = await Promise.all([
+  const [{ prisma }, { accountSecurityRootSecretIsStretched, getAccountSecurityRootSecret }, { PrismaAccountSecurityRepository }, { AccountSecurityService }] = await Promise.all([
     import("../../database/prisma.js"),
     import("../../config/env.js"),
     import("./repositories/account-security.repository.js"),
     import("./services/account-security.service.js"),
   ]);
+
+  const rootSecret = getAccountSecurityRootSecret();
+  if (accountSecurityRootSecretIsStretched()) {
+    const { createLogger } = await import("../../infra/logging/logger.js");
+    createLogger().warn(
+      "JWT_SECRET com menos de 32 caracteres fora de produção: raiz da segurança de conta esticada por SHA-256 (valor não registrado).",
+    );
+  }
 
   return new AccountSecurityService(
     new PrismaAccountSecurityRepository(prisma),
@@ -151,7 +207,7 @@ async function createAccountSecurityService(): Promise<AccountSecurityService> {
       deliverInvitation: async () => { throw new Error("account_security_delivery_unavailable"); },
       deliverPasswordRecovery: async () => { throw new Error("account_security_delivery_unavailable"); },
     },
-    getAccountSecurityRootSecret(),
+    rootSecret,
   );
 }
 

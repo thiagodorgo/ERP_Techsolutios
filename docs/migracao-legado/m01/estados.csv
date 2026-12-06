@@ -1,0 +1,24 @@
+sv_id;rotulo_dominio;significado_antigo;ocorrencia_dump;modos_tela_antiga;regua_modo_a;classe_com_saida;classe_sem_saida;motivo_espera;presenca_fisica;impound_status;evento_custodia;dependencia;materializacao;map_version
+1;Em Pátio;veículo recebido e em custódia no pátio;com_ocorrencia;A|F;sim;trabalho;trabalho;;no_patio;ACTIVE_CUSTODY;STATUS_CHANGE;;aguarda_projecao_m14;ve_status@1
+2;Retirado pelo Proprietário;saída pelo proprietário (código do domínio sem uso no dump);sem_ocorrencia;B;nao;espera;espera;codigo_sem_ocorrencia;desconhecida;;;;espera;ve_status@1
+3;Em Leilão;em leilão (código do domínio sem uso no dump);sem_ocorrencia;B;nao;espera;espera;codigo_sem_ocorrencia;desconhecida;;;;espera;ve_status@1
+4;Leiloado;arrematado (código do domínio sem uso no dump);sem_ocorrencia;B;nao;espera;espera;codigo_sem_ocorrencia;desconhecida;;;;espera;ve_status@1
+5;Em Pátio;veículo recebido e em custódia no pátio;com_ocorrencia;A|F;sim;trabalho;trabalho;;no_patio;ACTIVE_CUSTODY;STATUS_CHANGE;;aguarda_projecao_m14;ve_status@1
+6;Retirado pelo Proprietário;saída física pelo proprietário;com_ocorrencia;B;nao;historico;espera;sem_data_saida_fisica;saida_registrada_ou_espera;;;;historico;ve_status@1
+7;Em Processo de Leilão;em custódia e encaminhado ao leilão;com_ocorrencia;A|F;sim;trabalho;trabalho;;no_patio;;;M06;bloqueada_dependencia;ve_status@1
+8;Leiloado;arrematado e ainda no pátio pela régua da tela;com_ocorrencia;A|F;sim;trabalho;trabalho;;no_patio;;;M06;bloqueada_dependencia;ve_status@1
+9;Débitos Quitados;débitos pagos e saída ainda não registrada;com_ocorrencia;A|F;sim;trabalho;trabalho;;no_patio;;;M01-01;bloqueada_dependencia;ve_status@1
+10;Removido Outros Destinos;saída para outro destino;com_ocorrencia;R;nao;historico;espera;sem_data_saida_fisica;saida_registrada_ou_espera;;;;historico;ve_status@1
+11;Liberado por Leilão;saída pela via do leilão (origem leilão preservada);com_ocorrencia;L;nao;historico;espera;sem_data_saida_fisica;saida_registrada_ou_espera;;;;historico;ve_status@1
+12;Liberado por Autoridade;liberação da autoridade com o veículo ainda no pátio pela régua da tela;com_ocorrencia;A|F;sim;trabalho;trabalho;;no_patio;;;M01-01;bloqueada_dependencia;ve_status@1
+13;Em Trânsito;remoção em curso, ainda não recebido no pátio;com_ocorrencia;A|F;sim;trabalho;trabalho;;a_caminho;IN_REMOVAL;STATUS_CHANGE;;aguarda_projecao_m14;ve_status@1
+14;Liberado por Autoridade-Leilão;liberação pela autoridade na via do leilão (código do domínio sem uso no dump);sem_ocorrencia;B;nao;espera;espera;codigo_sem_ocorrencia;desconhecida;;;;espera;ve_status@1
+15;Bloqueado;em custódia com bloqueio;com_ocorrencia;A|F|B;sim;trabalho;trabalho;;no_patio;ACTIVE_CUSTODY;STATUS_CHANGE;M01-04;bloqueada_dependencia;ve_status@1
+16;Furto/Roubo-Está no Pátio;em custódia com registro de furto ou roubo;com_ocorrencia;A|F|B;sim;trabalho;trabalho;;no_patio;ACTIVE_CUSTODY;STATUS_CHANGE;M01-04;bloqueada_dependencia;ve_status@1
+17;Furto/Roubo-Está na Delegacia;veículo de furto ou roubo encaminhado à delegacia;com_ocorrencia;R|B;nao;historico;espera;sem_data_saida_fisica;saida_registrada_ou_espera;;;;historico;ve_status@1
+18;Retirado por Oficial de Justiça/Juiz;saída por ordem judicial;com_ocorrencia;R|O|B;nao;historico;espera;sem_data_saida_fisica;saida_registrada_ou_espera;;;;historico;ve_status@1
+19;Loteamento;loteamento (código do domínio sem uso no dump);sem_ocorrencia;B;nao;espera;espera;codigo_sem_ocorrencia;desconhecida;;;;espera;ve_status@1
+20;Bloqueado (Em Leilão);bloqueio na via do leilão, fora da régua da tela;com_ocorrencia;B;nao;historico;espera;sem_data_saida_fisica;saida_registrada_ou_espera;;;;historico;ve_status@1
+21;Preparação para Leilão;preparação para leilão, fora da régua da tela;com_ocorrencia;B;nao;historico;espera;sem_data_saida_fisica;saida_registrada_ou_espera;;;;historico;ve_status@1
+22;Preparação para Leilão - RENAJUD;preparação para leilão com RENAJUD (código do domínio sem uso no dump);sem_ocorrencia;B;nao;espera;espera;codigo_sem_ocorrencia;desconhecida;;;;espera;ve_status@1
+23;RENAJUD em Pátio;restrição RENAJUD, fora da régua da tela;com_ocorrencia;B;nao;historico;espera;sem_data_saida_fisica;saida_registrada_ou_espera;;;;historico;ve_status@1

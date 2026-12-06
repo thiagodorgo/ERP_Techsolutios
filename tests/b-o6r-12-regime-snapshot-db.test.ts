@@ -199,10 +199,30 @@ if (!connectionString) {
     );
     const colunas = await admin.$queryRawUnsafe<Array<{ column_name: string; is_nullable: string }>>(
       `SELECT column_name, is_nullable FROM information_schema.columns
-        WHERE table_schema='public' AND table_name='impound_processes' AND column_name LIKE 'regime_%'`,
+        WHERE table_schema='public' AND table_name='impound_processes' AND column_name LIKE 'regime_%'
+        ORDER BY column_name`,
     );
-    assert.equal(colunas.length, 9);
-    assert.ok(colunas.every((col) => col.is_nullable === (col.column_name === "regime_daily_service_catalog_id" ? "YES" : "NO")));
+    // B-LEG-M03-03a — às nove colunas deste bloco somam-se as quatro do retrato da diária por data (as duas regras
+    // de data NOT NULL e os termos F/C, DECIMAL(20,6) nulos quando o perfil não tem serviço de diária). A lista é
+    // explícita por nome e nulidade: nenhuma asserção foi afrouxada, ela ficou mais estrita.
+    assert.deepEqual(
+      colunas.map((col) => `${col.column_name}=${col.is_nullable}`),
+      [
+        "regime_auction_edict_business_days=NO",
+        "regime_auction_eligible_day=NO",
+        "regime_daily_cap=NO",
+        "regime_daily_date_midnight_rule=NO",
+        "regime_daily_date_overnight_rule=NO",
+        "regime_daily_free_allowance=YES",
+        "regime_daily_model=NO",
+        "regime_daily_quantity_cap=YES",
+        "regime_daily_service_catalog_id=YES",
+        "regime_notice_edict_day=NO",
+        "regime_owner_notif_days=NO",
+        "regime_release_requirements=NO",
+        "regime_scope=NO",
+      ],
+    );
   });
 
   test("B-O6R-12 C17 + E1.9′: sob o papel de runtime o carimbo grava o regime certo; escrita cruzada dá 23503", async () => {

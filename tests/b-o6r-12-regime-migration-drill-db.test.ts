@@ -31,6 +31,11 @@ const { Client } = pg;
 // Critérios donos aqui: C4, C5, C6, C7, C7b, C14, C16, C23 e o R2-2 (sombra por tabela temporária, E1.2′).
 
 const MIGRATION_NAME = "20260901100000_impound_process_regime_snapshot";
+// B-LEG-M03-03a — a migração da diária por data reescreve (CREATE OR REPLACE) as duas funções do gatilho deste
+// bloco. Se entrasse na base "antes", o CREATE FUNCTION de 20260901100000 aplicado no clone acharia a função já
+// criada e este drill deixaria de medir a migração do B-O6R-12. Fica omitida daqui; o drill dela é
+// tests/charging-date-regime-migration-drill-db.test.ts. Nenhuma asserção deste arquivo foi afrouxada por isso.
+const MIGRACAO_DIARIA_POR_DATA = "20261205120000_m03_03a_daily_date_regime";
 const ROOT = path.resolve(path.dirname(new URL(import.meta.url).pathname.replace(/^\/([A-Za-z]:)/, "$1")), "..");
 const MIGRATION_PATH = path.join(ROOT, "prisma/migrations", MIGRATION_NAME, "migration.sql");
 const connectionString = process.env.DATABASE_URL;
@@ -162,6 +167,7 @@ if (!connectionString) {
     mkdirSync(dir);
     const origem = path.join(ROOT, "prisma/migrations");
     for (const entrada of readdirSync(origem)) {
+      if (entrada === MIGRACAO_DIARIA_POR_DATA) continue;
       if (entrada === MIGRATION_NAME) {
         if (sqlDoBloco === null) continue;
         mkdirSync(path.join(dir, entrada));
