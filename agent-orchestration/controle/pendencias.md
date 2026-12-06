@@ -18875,6 +18875,6 @@ Origem de todas: o diário do orquestrador fora do repositório (`REGISTRO-PENDE
 
 ## P-IMP-F2B-RODAPE-CORPO (2026-12-06) — corpo da nota de rodapé do termo: 10 pt no acervo, 8 pt no plano
 
-- **status:** ABERTA · **gravidade:** BAIXA (leitura do bloco, declarada) · **dono:** emenda do plano B-LEG-IMPRESSOS-F2 · **bloqueia:** não a F2b.
+- **status:** FECHADA (2026-12-06, PR #774, Emenda 6 do plano: vale o velho, 10 pt com a mesma fonte e cor da declaração, pelo limite do dono `D-DONO-0512-IMPRESSOS-IGUAL-LEGADO`; folha ajustada, teste "T-imp-02 rodapé do recibo" vermelho com 8 pt no head 4ec50fff6 e verde com 10 pt; raster das 4 variantes refeito, faixa 790–810 pt com 0 px de diferença > 64). Valor anterior: ABERTA · **gravidade:** BAIXA (leitura do bloco, declarada) · **dono:** emenda do plano B-LEG-IMPRESSOS-F2 · **bloqueia:** não a F2b.
 - **fato:** no raster da F2b, a nota de rodapé do velho sai em 10 pt: o tamanho 10 definido antes da declaração continua valendo até o rodapé no molde do acervo. O §1.1 #43 do plano diz 8 pt, e a F2b seguiu o plano. O dev não decidiu a divergência.
 - **critério de encerramento:** emenda do plano fixando o corpo (8 ou 10 pt) e, se mudar, o ajuste da folha com o raster refeito.

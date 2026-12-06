@@ -498,6 +498,23 @@ test("T-imp-02 declaração: as 6 linhas, byte a byte, nas 6 coordenadas", async
   await view.unmount();
 });
 
+// Emenda 6 (D-6): no velho, o tamanho 10 da declaração continua valendo até o rodapé do recibo.
+test("T-imp-02 rodapé do recibo: 10 pt, mesma fonte e cor da declaração (Emenda 6)", async () => {
+  const view = await renderFolha("regular");
+  const footnote = byTermo(view.container, "footnote")[0];
+  const declaration = byTermo(view.container, "declaration1")[0];
+  assert.ok(footnote, "rodapé presente");
+  assert.ok(declaration, "declaração presente");
+  assert.equal(num(footnote, "font-size"), 10, "rodapé: corpo 10 pt");
+  assert.deepEqual(
+    [footnote.getAttribute("font-size"), footnote.getAttribute("font-weight"), footnote.getAttribute("fill"), footnote.getAttribute("font-family")],
+    [declaration.getAttribute("font-size"), declaration.getAttribute("font-weight"), declaration.getAttribute("fill"), declaration.getAttribute("font-family")],
+    "rodapé: mesmo corpo, peso, cor e família da declaração",
+  );
+  assert.deepEqual([num(footnote, "x"), num(footnote, "y")], [30, 800], "rodapé: posição sem mudança");
+  await view.unmount();
+});
+
 // ================================================ O modal ================================================
 
 test("T-imp-02 rota real: GET /impound-processes/<id>/release/term, e a fixture tem exatamente as chaves do DTO da F2a", async () => {

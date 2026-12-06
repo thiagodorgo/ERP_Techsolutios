@@ -287,7 +287,7 @@ export function TermoLiberacaoFolha({ term, logoUrl = null, judicialBalance = nu
       </g>
       {showReceiptFooter ? (
         <g data-termo-grupo="footnote">
-          <Text k="footnote" x={30} y={800} size={8}>
+          <Text k="footnote" x={30} y={800} size={10}>
             *Documento válido como RECIBO de quitação de débitos.
           </Text>
         </g>

@@ -29,11 +29,11 @@
 |---|---:|
 | Cabecalhos `## P-` | **1535** |
 | IDs distintos | 1520 |
-| **ABERTAS** | **1190** |
+| **ABERTAS** | **1189** |
 | — das quais **diferidas** (balde C) | 61 |
-| — das quais **ativas nesta rodada** | **1129** |
+| — das quais **ativas nesta rodada** | **1128** |
 | **CONTRADITORIAS** (exigem decisao) | **0** |
-| FECHADAS | 341 |
+| FECHADAS | 342 |
 
 > O placar conta **cabecalhos**, nao pendencias distintas: **1535 cabecalhos para 1520 IDs**, porque
 > **10 IDs aparecem mais de uma vez** (emendas apensadas, §A2). Quem citar "N pendencias abertas"
@@ -533,7 +533,7 @@
 | `P-IMP-F2-REIMPRESSAO-APOS-SAIDA` | 18851 | MÉDIA | sim | P-IMP-F2-REIMPRESSAO-APOS-SAIDA (2026-12-06) — termo após conclusão da liberação |
 | `P-IMP-F2C-ITENS-COBRADOS` | 18858 | MÉDIA | sim | P-IMP-F2C-ITENS-COBRADOS (2026-12-06) — itens cobrados e observação no termo de liberaçã |
 
-## ABERTAS · balde B — processo/registro — 671
+## ABERTAS · balde B — processo/registro — 670
 
 | ID | linha | severidade | dono | titulo |
 |---|--:|---|---|---|
@@ -1207,7 +1207,6 @@
 | `P-RBAC-PAPEL-FORA-DO-ASCII` | 18832 | BAIXA | sim | P-RBAC-PAPEL-FORA-DO-ASCII (2026-12-05) — a chave de papel usa a mesma normalização e ac |
 | `P-IMP-F2B-DATA-NO-FUSO-DO-PATIO` | 18864 | BAIXA | sim | P-IMP-F2B-DATA-NO-FUSO-DO-PATIO (2026-12-06) — data e hora do termo no fuso do pátio |
 | `P-IMP-F2B-ENDERECO-DO-EMITENTE` | 18870 | BAIXA | sim | P-IMP-F2B-ENDERECO-DO-EMITENTE (2026-12-06) — separadores do endereço no timbre do termo |
-| `P-IMP-F2B-RODAPE-CORPO` | 18876 | BAIXA | sim | P-IMP-F2B-RODAPE-CORPO (2026-12-06) — corpo da nota de rodapé do termo: 10 pt no acervo, |
 
 ## ABERTAS · balde C — DIFERIDO-LEVE (lista nominal, vetavel) — 61
 
@@ -1275,7 +1274,7 @@
 | `P-O6R-B05-REDIS-HOST-DNS-DIFERIDO` | 3754 | — | **a atribuir** | P-O6R-B05-REDIS-HOST-DNS-DIFERIDO (2026-08-15 — bloco B-O6R-05) |
 | `P-REDIS-DEV-LIXO-DE-FILA` | 3798 | — | **a atribuir** | P-REDIS-DEV-LIXO-DE-FILA (2026-08-15 — achado lateral da junta do PR #353) |
 
-## FECHADAS — 341
+## FECHADAS — 342
 
 | ID | linha | severidade | dono | titulo |
 |---|--:|---|---|---|
@@ -1620,3 +1619,4 @@
 | `P-EVIDENCIA-METADADO-EM-MEMORIA` | 18315 | — | sim | P-EVIDENCIA-METADADO-EM-MEMORIA (2026-11-27) — o metadado aceito da evidência e a trilha |
 | `P-TESTE-T40-NOME-23-ENDPOINTS` | 18662 | BAIXA | sim | P-TESTE-T40-NOME-23-ENDPOINTS (2026-11-28) — o nome do T40 dizia 23 endpoints, e a asser |
 | `P-TESTE-FIXTURE-COM-NOME-DE-PESSOA` | 18669 | BAIXA | sim | P-TESTE-FIXTURE-COM-NOME-DE-PESSOA (2026-11-28) — a fixture do teste do detalhe da organ |
+| `P-IMP-F2B-RODAPE-CORPO` | 18876 | BAIXA | sim | P-IMP-F2B-RODAPE-CORPO (2026-12-06) — corpo da nota de rodapé do termo: 10 pt no acervo, |
