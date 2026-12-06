@@ -1,0 +1,26 @@
+[
+  {
+    "reason": "yard-checklist.provisioning.ts: acessa checklist_templates, checklist_template_components e checklist_applicability_rules via tx recebido de transação com contexto RLS definido (assertTenantContext no passo 1)",
+    "file": "src/modules/checklists/yard-checklist.provisioning.ts",
+    "table": "checklist_templates",
+    "operation": "write"
+  },
+  {
+    "reason": "yard-checklist.provisioning.ts: acessa checklist_templates, checklist_template_components e checklist_applicability_rules via tx recebido de transação com contexto RLS definido (assertTenantContext no passo 1)",
+    "file": "src/modules/checklists/yard-checklist.provisioning.ts",
+    "table": "checklist_template_components",
+    "operation": "write"
+  },
+  {
+    "reason": "yard-checklist.provisioning.ts: acessa checklist_templates, checklist_template_components e checklist_applicability_rules via tx recebido de transação com contexto RLS definido (assertTenantContext no passo 1)",
+    "file": "src/modules/checklists/yard-checklist.provisioning.ts",
+    "table": "checklist_applicability_rules",
+    "operation": "write"
+  },
+  {
+    "reason": "tenant-modules.prisma.ts: writeModules agora abre transação com setTenantRlsContext como primeira instrução",
+    "file": "src/modules/subscription-billing/plans/tenant-modules.prisma.ts",
+    "table": "tenants",
+    "operation": "write"
+  }
+]
