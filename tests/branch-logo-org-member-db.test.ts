@@ -87,8 +87,11 @@ if (!url) {
     const actorB = { tenantId: ORGS[1], userId: ids.users[1], roles: ["legacy_release_operator"], permissions: [] } as never;
     const own = await service.getLogoDownload(actorA, ids.branches[0]!);
     assert.deepEqual(await bodyBytes(own.body), ids.bytes[0]);
-    await assert.rejects(() => service.getLogoDownload(actorB, ids.branches[0]!), (error: unknown) =>
-      typeof error === "object" && error !== null && "statusCode" in error && error.statusCode === 404);
+    const cross = await service.getLogoDownload(actorB, ids.branches[0]!)
+      .then(async (download) => ({ status: 200, bytes: await bodyBytes(download.body) }),
+        (error: { statusCode: number }) => ({ status: error.statusCode, bytes: Buffer.alloc(0) }));
+    assert.equal(cross.bytes.includes(ids.bytes[0]!), false, "bytes do logo A no ator B");
+    assert.equal(cross.status, 404);
   });
 
   test("T-db-07: logo por pátio mantém tenant do ator no leitor e valida UUID", async () => {
