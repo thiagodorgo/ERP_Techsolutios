@@ -4,6 +4,8 @@ import { useNavigate } from "react-router-dom";
 import { useAuth } from "../../providers/AuthProvider";
 import { useTenantContext } from "../../providers/TenantProvider";
 import { listAvailableContexts, switchTenantContext } from "../context/repository";
+import { SecondFactorChallengeError } from "../auth/auth.adapter";
+import { holdSecondFactorChallenge } from "../auth/auth.service";
 import { getGroupPanelScope, getGroupPanelSummary } from "./group-panel.service";
 import { groupPanelStateFrom, type GroupPanelGood, type GroupPanelState } from "./group-panel.state";
 
@@ -80,7 +82,12 @@ export function useGroupPanelShortcut() {
         if (!nextSession) throw new Error("Sessão não encontrada. Faça login novamente.");
         setActiveContext({ ...target, permissions: nextSession.user.permissions });
         navigate(SHORTCUT_PATHS[destination]);
-      } catch {
+      } catch (error) {
+        if (error instanceof SecondFactorChallengeError) {
+          holdSecondFactorChallenge(error.challenge);
+          navigate("/login", { state: { segundoFator: true } });
+          return;
+        }
         setMessage({ organizationId, text: "Não foi possível abrir este pátio agora. Tente de novo." });
       } finally {
         setBusyId(null);

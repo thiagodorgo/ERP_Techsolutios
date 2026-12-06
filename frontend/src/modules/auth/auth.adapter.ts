@@ -1,5 +1,5 @@
 import { readFrontendEnv } from "../../config/env";
-import type { AuthSession, AuthTenant, AuthTokenUpdate, AuthUser, LoginCredentials, UserRole } from "./types";
+import type { AuthSession, AuthTenant, AuthTokenUpdate, AuthUser, LoginCredentials, SecondFactorChallenge, SecondFactorEnrollment, UserRole } from "./types";
 
 type LoginApiResponse = {
   readonly data: {
@@ -76,13 +76,17 @@ export async function loginWithJwt(credentials: LoginCredentials): Promise<AuthS
     // 400 TENANT_ID_REQUIRED, 429 RATE_LIMITED); o corpo de erro carrega o código que distingue
     // os dois 400. Falha na leitura do corpo → mapeamento só por status.
     let errorCode: string | undefined;
+    let errorBody: SecondFactorErrorBody | undefined;
 
     try {
-      errorCode = ((await response.json()) as { error?: { code?: string } }).error?.code;
+      errorBody = ((await response.json()) as { error?: SecondFactorErrorBody }).error;
+      errorCode = errorBody?.code;
     } catch {
       errorCode = undefined;
     }
 
+    const challenge = readSecondFactorChallenge(errorBody);
+    if (response.status === 401 && challenge) throw new SecondFactorChallengeError(challenge);
     throw new Error(readLoginErrorMessage(response.status, errorCode));
   }
 
@@ -93,6 +97,86 @@ export async function loginWithJwt(credentials: LoginCredentials): Promise<AuthS
   }
 
   return mapLoginResponse(payload);
+}
+
+type SecondFactorErrorBody = {
+  readonly code?: string;
+  readonly reason?: string;
+  readonly challenge_token?: string;
+  readonly challenge_expires_in?: number;
+  readonly methods?: readonly ("totp" | "recovery_code")[];
+};
+
+export class SecondFactorChallengeError extends Error {
+  constructor(readonly challenge: SecondFactorChallenge) {
+    super(challenge.purpose === "verify" ? "Confirme o segundo fator para continuar." : "Proteja sua conta para continuar.");
+    this.name = "SecondFactorChallengeError";
+  }
+}
+
+export class SecondFactorVerificationError extends Error {
+  constructor(readonly failure: "invalid_code" | "expired" | "locked" | "rate_limited" | "unavailable") {
+    super(secondFactorMessage(failure));
+    this.name = "SecondFactorVerificationError";
+  }
+}
+
+export function readSecondFactorChallenge(error?: SecondFactorErrorBody): SecondFactorChallenge | null {
+  if ((error?.code !== "MFA_REQUIRED" && error?.code !== "MFA_ENROLLMENT_REQUIRED") ||
+      !error.challenge_token || typeof error.challenge_expires_in !== "number") return null;
+  return {
+    challengeToken: error.challenge_token,
+    purpose: error.code === "MFA_REQUIRED" ? "verify" : "enroll",
+    expiresIn: error.challenge_expires_in,
+    methods: error.methods ?? [],
+  };
+}
+
+function secondFactorMessage(failure: SecondFactorVerificationError["failure"]): string {
+  if (failure === "invalid_code") return "O código informado não confere.";
+  if (failure === "expired") return "O tempo para confirmar acabou. Entre de novo.";
+  if (failure === "locked") return "Muitas tentativas. Tente de novo em 15 minutos.";
+  if (failure === "rate_limited") return "Muitas tentativas. Aguarde alguns minutos e tente novamente.";
+  return "Não foi possível confirmar agora. Tente de novo.";
+}
+
+async function secondFactorRequest(path: string, body: Record<string, string>): Promise<Response> {
+  return fetch(`${apiBaseUrl()}${path}`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(body),
+  });
+}
+
+async function readSecondFactorFailure(response: Response): Promise<never> {
+  const body = await response.json().catch(() => null) as { error?: SecondFactorErrorBody } | null;
+  const code = body?.error?.code;
+  const reason = body?.error?.reason;
+  if (response.status === 423) throw new SecondFactorVerificationError("locked");
+  if (response.status === 429) throw new SecondFactorVerificationError("rate_limited");
+  if (code === "invalid_or_expired_challenge") throw new SecondFactorVerificationError("expired");
+  if (code === "invalid_mfa_code" || reason === "invalid_mfa_code") throw new SecondFactorVerificationError("invalid_code");
+  throw new SecondFactorVerificationError("unavailable");
+}
+
+export async function verifySecondFactorWithJwt(challengeToken: string, code: string): Promise<AuthSession> {
+  const response = await secondFactorRequest("/auth/mfa/verify", { challengeToken, code });
+  if (!response.ok) return readSecondFactorFailure(response);
+  return mapLoginResponse((await response.json()) as LoginApiResponse);
+}
+
+export async function startForcedEnrollment(challengeToken: string): Promise<SecondFactorEnrollment> {
+  const response = await secondFactorRequest("/auth/mfa/challenge/enroll", { challengeToken });
+  if (!response.ok) return readSecondFactorFailure(response);
+  const body = await response.json() as { data: { secret: string; otpauth_uri: string } };
+  return { secret: body.data.secret, otpauthUri: body.data.otpauth_uri };
+}
+
+export async function confirmForcedEnrollment(challengeToken: string, code: string): Promise<{ session: AuthSession; recoveryCodes: string[] }> {
+  const response = await secondFactorRequest("/auth/mfa/challenge/confirm", { challengeToken, code });
+  if (!response.ok) return readSecondFactorFailure(response);
+  const body = await response.json() as LoginApiResponse & { data: { recovery_codes?: string[] } };
+  return { session: mapLoginResponse(body), recoveryCodes: body.data.recovery_codes ?? [] };
 }
 
 export async function refreshWithJwt(refreshToken: string): Promise<AuthTokenUpdate> {

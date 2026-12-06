@@ -212,6 +212,11 @@ Fontes: `src/modules/auth/routes/auth.routes.ts`, `identity-links.routes.ts`, `m
 | POST | `/auth/password-recovery/complete` | Pública, posse do token | Corpo `{token,password}`. Consome o desafio atomicamente, troca a senha e revoga todas as sessões. Expiração, replay e corrida perdedora → `400 invalid_or_expired_token`. |
 | POST | `/auth/mfa/enroll` | Bearer válido | Cria enrollment TOTP pendente e devolve segredo/URI uma vez, com `Cache-Control: no-store`; segredo persistido cifrado com AES-256-GCM. |
 | POST | `/auth/mfa/confirm` | Bearer válido | Confirma TOTP e devolve dez códigos de recuperação uma vez. Banco conserva somente hashes. |
+| POST | `/auth/mfa/verify` | Passe efêmero do login | Corpo `{challengeToken,code}`. TOTP ou recuperação válidos consomem o passe e só então emitem a sessão marcada. Passe vence em 5 min e é de uso único. |
+| POST | `/auth/mfa/challenge/enroll` | Passe efêmero `enroll` | Inicia/substitui o cadastro exigido e devolve segredo/URI com `Cache-Control: no-store`; nenhuma sessão é emitida. |
+| POST | `/auth/mfa/challenge/confirm` | Passe efêmero `enroll` | Confirma o primeiro código, consome o passe e devolve a sessão e dez códigos de recuperação uma única vez. |
+
+`POST /auth/login` e `POST /auth/active-tenant` respondem `401 MFA_REQUIRED` para cadastro ativo ou `401 MFA_ENROLLMENT_REQUIRED` para pessoa obrigada sem cadastro, com `challenge_token` e `challenge_expires_in`; nunca incluem token de sessão nesse 401. O segundo fator é obrigatório para `platform_admin`/`super_admin`, `tenant_admin`, `manager`, `finance` e para concessões individuais `users.manage`, `charging:settle`, `charging:reverse_settlement`, `commissions:approve` ou `financial_period:close`. Cadastro ativo sempre exige confirmação. Cinco erros bloqueiam por 15 min (`423 ACCOUNT_LOCKED`, `reason=second_factor_locked`). O passe, código, segredo, URI e códigos de recuperação não entram em log ou auditoria.
 
 > **Sessão da senha provisória (B-USERS-ACESSO-SEG, P-SEG-2; conserto do #527, P-SESSAO-RESTRITA).** A senha
 > provisória (criação de usuário, `POST /users`, e reset por administrador) **dá login**, mas a sessão sai RESTRITA:
@@ -1150,6 +1155,72 @@ Erros saem no envelope de sempre `{ error: { code, reason, message } }`; os que 
   (`financial_titles:create`), contas a pagar por origem de frota (`financial_titles:read|create|update`,
   inclusive o "retirar", que usa `deleteUnchecked`) e liquidação (`financial-entries`).
 
+**Lançamento em parcelas (`financial_title_installments@2026-12-04.b-leg-m04-02b`):**
+
+- `POST /api/v1/financial-titles/installments` — permissão de CRIAR do lado declarado no corpo (regra por
+  lado da 02a). Corpo: `{ direction, party_type, party_id? | party? (cadastro rápido), party_name?,
+  document?, description?, category?, issue_date?, status? ("open"|"scheduled"), currency?, account_id?,
+  cost_center_id?, financial_category_id?, origin_category_id?, document_type_id?, total_amount,
+  installments, client_action_id }`. `client_action_id` é OBRIGATÓRIO: sem ele → `400 client_action_id_required`.
+  `tenant_id` no corpo é ignorado (o tenant vem dos claims).
+- `installments` aceita DUAS formas: grade GERADA `{ count, first_due_date, interval_months? }`
+  (`count` inteiro de 1 a 99; `interval_months` inteiro de 1 a 12, padrão 1) ou grade INFORMADA
+  `[{ due_date, amount }, …]` (cada parcela exige `due_date` em `AAAA-MM-DD`; não há regra de ordem).
+  Quantidade fora do intervalo → `400 invalid_installments`; vencimento em outro formato →
+  `400 invalid_due_date` (ou `400 due_date_required` na grade informada).
+- **Regra do centavo (uma função só, `financial-title.installments.ts`).** `total_amount` e cada `amount`
+  aceitam número ou texto que case `^\d{1,10}(\.\d{1,2})?$` DEPOIS de `String(valor)`; a regex é a primeira
+  validação, então `-1`, `1e3`, `0.1 + 0.2` e terceira casa → `400 invalid_amount_precision` (nada é
+  arredondado calado). Zero → `400 invalid_amount`. Acima do `numeric(12,2)` → a mesma regex recusa a parte
+  inteira de 11 dígitos; o `422 amount_overflow` fica como rede de defesa. Grade gerada:
+  `base = totalCentavos div count` nas parcelas 1…count−1 e **a última = `total − base × (count − 1)`**;
+  `base = 0` → `422 installment_amount_too_small`. Grade informada: `Σ centavos == totalCentavos`, senão
+  `422 installment_sum_mismatch` e **nada** é gravado. Vencimento da parcela *k* =
+  `first_due_date + (k−1) × interval_months` meses de calendário, SEMPRE a partir do dia da PRIMEIRA
+  parcela, com fim de mês fechado no último dia do mês alvo (31/01 → 28/02 → **31/03**).
+- `201 { data: { launch: { id, direction, totalAmount, installmentsCount, document }, titles: [ <DTO do
+  título>, … em ordem de parcela ] }, party?: <como no cadastro rápido>, replayed: false }`.
+  `200 { …mesmo data…, replayed: true }` na repetição da mesma chave com o mesmo pedido — `party` NÃO
+  volta (o vínculo está no `partyId` de cada título).
+- **Chave contra duplicidade:** `UNIQUE (tenant_id, created_by, client_action_id)` em
+  `financial_title_launches`. Mesma chave com pedido DIFERENTE → `409 FINANCIAL_TITLE_CONFLICT`
+  `client_action_conflict`, e nada de novo é gravado. A impressão digital (`request_fingerprint`) é o
+  sha-256 do JSON canônico do pedido NORMALIZADO (padrões resolvidos antes do hash; `issue_date` só entra se
+  informado), então um reenvio semanticamente igual devolve o MESMO lançamento, nunca 409.
+- **Ordem das operações:** (1) valida a entrada inteira e as referências sem escrever; (2) regra de lado;
+  (3) leitura RÁPIDA da chave FORA de transação (repetição não toma trava nem depende do mês estar
+  aberto); (4) pré-checagem de período; (5) unidade de trabalho na ordem de travas
+  **período → lançamento → pessoa → títulos**, com `claim` = `INSERT … ON CONFLICT DO NOTHING RETURNING`
+  (o perdedor espera o vencedor decidir e relê). Qualquer falha em (5) desfaz TUDO: 0 títulos, 0
+  lançamento, 0 pessoa nova.
+- `POST /financial-titles` **com** `client_action_id` passa pelo mesmo mecanismo: cria um lançamento de
+  `installments_count = 1` na mesma unidade e liga o título como parcela `1/1`. Repetição com o mesmo
+  pedido → `200` com o MESMO título e o corpo igual ao do `201` (sem campo novo); pedido diferente → `409`.
+  **Sem** a chave, nada muda (o título nasce sem lançamento e sem parcela); faturamento de OS e origem de
+  frota não passam por aqui. Janela legada: um título criado ANTES deste contrato com a mesma
+  `client_action_id` na organização é devolvido como replay (nenhum título novo).
+- `POST /api/v1/financial-titles/installments/preview` — mesma entrada sem `client_action_id`, permissão de
+  CRIAR, **não escreve nada** e **não valida período**. `200 { data: { totalAmount, installments:
+  [ { number, label, dueDate, amount } ] } }` pela MESMA função do lançamento: é a única fonte da grade
+  para a tela (a tela não soma nem divide).
+- `GET /api/v1/financial-titles/next-document?direction=receivable|payable` — permissão de CRIAR do lado.
+  `200 { data: { suggestion: "1235" } }`: o maior `document` PURAMENTE NUMÉRICO (`^[0-9]{1,9}$`) entre os
+  títulos NÃO EXCLUÍDOS da organização e da direção, mais 1; sem nenhum → `"1"`. É só sugestão: não reserva
+  e não é único.
+- **Origem e forma no título.** `origin_category_id` (aceito no `POST /financial-titles`, no `…/installments`
+  e no `PATCH`) tem de ser categoria ATIVA, VISÍVEL à organização e de `kind = ORIGEM` → senão
+  `400 invalid_origin_category_reference`. `document_type_id` (forma de pagamento PREVISTA; não muda o meio
+  da baixa) tem de ser DocumentType ATIVO da organização → senão `400 invalid_document_type_reference`.
+  `financial_category_id` NÃO muda de regra (histórico continua aceitando qualquer tipo); a origem
+  automática do ERP (`source_type`/`source_id`) continua separada. No `PATCH`, ausente = não muda (não há
+  "limpar").
+- **DTO aditivo** (lista e detalhe): `originCategoryId`, `documentTypeId` e
+  `installment: { launchId, number, total, label } | null` (o rótulo `NN/NN` é derivado no servidor). Nada
+  sai, nada muda de nome, e `tenant_id` continua de fora. Filtros novos em `GET /financial-titles`:
+  `launch_id`, `origin_category_id`, `document_type_id`.
+- Erros herdados do `POST /financial-titles`: `invalid_direction`, `party_name_required`,
+  `invalid_account_reference`, `invalid_cost_center_reference`, `invalid_financial_category_reference`,
+  `invalid_party_reference`, `party_conflict`, `ambiguous_party`, `422 period_closed`.
 **Invariantes de mutação de título (`financial_title_mutation@2026-10-21.b-san3-20`, apenso a `@2026-08-20.b-o6r-02-f6`):**
 
 - `PATCH /financial-titles/:id` é CAS tenant-scoped. Se `amount < paidAmount`, retorna `422`
@@ -1274,7 +1345,7 @@ o estado atual não permite o salto.
 | GET/POST/GET:id/PATCH:id | `/yards` (+ `/:id/occupancy`, `/:id/areas`) | `yard:read`/`create`/`update` | Pátios físicos, áreas hierárquicas e ocupação (I1). |
 | GET/POST/GET/PATCH | `/yard-areas/:areaId` (+ `/spots`) · `/yard-spots/:spotId` | `yard:read`/`create`/`update` | Áreas e vagas do pátio. |
 | GET | `/jurisdiction-defaults` | `jurisdiction:read` | Defaults federais (prazos legais/diária/teto/checklist). |
-| GET/POST/GET:id/PATCH:id | `/jurisdiction-profiles` | `jurisdiction:read`/`create`/`update` | Perfis normativos (parametrização nacional). |
+| GET/POST/GET:id/PATCH:id | `/jurisdiction-profiles` | `jurisdiction:read`/`create`/`update` | Perfis normativos (parametrização nacional). **B-LEG-M03-03a:** `dailyModel` aceita `DATE_BASED` (diária por data, rótulo `Por data`) e o perfil ganha `dailyDateMidnightRule`/`dailyDateOvernightRule` (aceitas também como `daily_date_midnight_rule`/`daily_date_overnight_rule` no corpo). As duas regras só podem ser ligadas com `DATE_BASED` e nunca juntas: `422 JURISDICTION_INVALID` com razão `daily_date_rules_require_date_model` ou `daily_date_rules_combination_not_supported`. O `PATCH` valida a combinação RESULTANTE (valor do corpo ?? valor atual), então trocar o modelo sem desligar a regra também é recusado. As regras e os termos de diária do serviço apontado pelo perfil (`free_allowance`/`quantity_cap`) são congelados no retrato do processo na abertura; processo aberto antes da migração fica com as regras em `false` e os termos em `null` e conta como antes. |
 | GET/POST/GET:id/PATCH:id | `/tariffs` | `tariffs:read`/`create`/`update` | Tabelas de tarifa (remoção/diária/adicionais). `billingMode`/`billing_mode` é opcional e normalizado para `DAILY`, `UNIT`, `DISTANCE`, `HOURLY` ou `AMOUNT`. |
 | GET/POST/GET:id/PATCH:id | `/impound-processes` | `impound:read`/`create`/`update` | Processo de custódia (núcleo). B-LEG-M01-03: criação/detalhe/correção incluem tipo, documento de remoção, motorista, proprietário e endereço em partes; a lista aceita `vehicle_type_id` e a busca inclui o documento. Placa, chassi e RENAVAM usam chave canônica. Corrigir `entered_at` exige `impound:correct_entry_date`, motivo e, fora do dia atual, concessão diária válida. `PATCH` não altera o estado e grava `ADJUSTMENT` na cadeia na mesma transação. |
 | POST | `/impound-late-entry-grants` | `late_entry:grant` | Concede a outro usuário, nunca ao próprio aprovador, autorização `impound_entry` válida somente no dia de negócio atual; motivo obrigatório e isolamento por organização. |
@@ -1298,8 +1369,10 @@ o estado atual não permite o salto.
 | GET | `/portal/v1/authority/presentations/:processId/:presentationId/repair-photos/:opaqueRef` | sessão JWE da autoridade | Baixa a foto vinculada. O cliente nunca recebe `attachmentId`, URL, caminho ou chave de storage; a referência HMAC é recomposta contra o conjunto completo da reapresentação. |
 | POST/DELETE | `/impound-processes/:id/spot` (+ `/spot/move`) | `impound:allocate` | Aloca/desaloca/move vaga. |
 | GET/POST | `/impound-processes/:id/notifications` (+ `/:notificationId/issue`, `/waive`) | `impound:read` / `impound:notify` | Notificações legais do processo. |
-| GET | `/impound-processes/:id/charges` (+ `/charges/statement`) | `charging:read` | Ledger de encargos / memória de cálculo (diária I4). |
-| POST | `/impound-processes/:id/charges` | `charging:create` | Encargo manual (remoção/adicional/ajuste). |
+| GET | `/impound-processes/:id/charges` (+ `/charges/statement`) | `charging:read` | Ledger de encargos / memória de cálculo (diária I4). **B-LEG-M03-03b (contrato `m03_access@2026-12-05.b-leg-m03-03b`, fluxo 012 ativo):** a memória (`/charges/statement`) traz `paidTotal` e `balance` prontos do servidor (R-8: pago = líquido das linhas exigíveis quitadas, com os ajustes que as apontam; `balance` é o MESMO número do resumo público) e, em cada `subtotals[]`, `paid` e `balance` (o subtotal de `ADJUSTMENT` traz 0/0: o ajuste já entrou no líquido da linha que aponta). Sempre `asOf` e `asOfSource` (`now`, `frozen` ou `requested`). Com `?asOf=YYYY-MM-DD` simula a retirada naquela data (R-9) e exige TAMBÉM `charging:project` (e `screen:impound_charges`); sem ela → 403 `permission_required`, inclusive com `asOf` vazio. A data é comparada com hoje NA DATA LOCAL DO PÁTIO: anterior → 422 `as_of_in_past`; formato inválido, vazio ou repetido → 400 `invalid_date`; processo congelado usa min(pedido, congelamento) com `asOfSource: "frozen"`. A resposta ganha `projection: { lines, total, balance, blocked? }`: as diárias ainda não lançadas até a data, sem id e com `projected: true`, ao valor da tarifa vigente na entrada; sem serviço de diária ou sem tarifa → `blocked: "no_current_tariff"` e nenhuma linha. A simulação não grava nada (nem encargo nem evento de custódia). Auditoria `charging.statement.projected` só com `{asOfDate}`. |
+| POST | `/impound-processes/:id/charges` | `charging:create` | Encargo manual (remoção/adicional/ajuste). **B-LEG-M03-03b:** com `serviceCatalogId` (item do catálogo), corpo `{ kind: "REMOVAL" | "ADDITIONAL", serviceCatalogId, informedQuantity?, unitAmount? (só na modalidade AMOUNT), description?, refDate? }`: o servidor resolve a tarifa vigente na ENTRADA do processo e aplica os termos do item — franquia (`free_allowance`) só em DAILY, DISTANCE e HOURLY, nunca recusa (dentro da franquia cobra 0); teto por item (`quantity_cap`) sobre o já lançado do mesmo item no processo, pago ou não, lido sob a trava do processo (linha totalmente estornada fora); total = quantidade × unitário, meio centavo para cima, em aritmética inteira. UNIT sem quantidade = 1; AMOUNT = 1 × o valor do corpo. O encargo no DTO ganha `serviceCatalogId`, `billingMode`, `informedQuantity`, `franchiseApplied`, `capApplied`, `capReached` (nulos no lançamento manual sem item). Recusas: 400 `invalid_kind` (ADJUSTMENT com item); 422 `no_current_tariff` (item sem termos ou sem tarifa vigente), `billing_mode_unset`, `daily_is_engine_only`, `unit_amount_not_allowed`; 409 `removal_already_charged`. Auditoria `charging.charge.created` só com `{kind, hasCatalogItem}`: nunca valor nem texto livre. |
+| GET | `/impound-processes/:id/charge-comments[?chargeId=uuid]` | `charging:read` + `screen:impound_charges` | Observações do processo, com filtro opcional por encargo. Resposta `{data:[{id,processId,chargeId,authorName,body,alert,createdAt}]}`; 400 `invalid_uuid`, 404 `process_not_found`. |
+| POST | `/impound-processes/:id/charge-comments` | `charging:create` + `screen:impound_charges` | Cria observação imutável `{body,chargeId?,alert?}`; 201 com o mesmo DTO; 400 `required_field`/`field_too_long`, 422 `comment_charge_mismatch`, 404 `process_not_found`. `tenant_id` do corpo é ignorado. Auditoria `charging.comment.created` contém somente `hasChargeId` e `alert`. |
 | POST | `/impound-processes/:id/charges/settle` | `charging:settle` | Quitação dos encargos. |
 | GET/POST | `/impound-processes/:id/release` (+ `/start`, `/consume`, `/recipient`, `/checks`, `/approve`, `/for-repair/start`, `/for-repair/return`) | `impound:read`/`transition`, `release:process`/`approve` | Liberação do veículo (I5). |
 | GET/POST | `/impound-processes/:id/auction` (+ `/eligibility`, `/attempts`, `/edicts`, `/appraisal`, `/lot`, `/sale`, `/settlement`, …) | `impound:read`/`transition`, `auction:appraise` | Funil de leilão / elegibilidade (2-strikes, I8) e liquidação em cascata. |
@@ -1379,6 +1452,23 @@ por organização resolvidos no controller/serviço; DTO respeita **§2.8** (sem
 | GET/POST | `/attachments` | Autenticado (controller) | Lista/cria anexos (metadados). |
 | GET | `/attachments/:attachmentId/download` | Autenticado (controller) | Baixa o anexo. |
 | DELETE | `/attachments/:attachmentId` | Autenticado (controller) | Remove o anexo. |
+
+### 3.17 Fiscal — NFS-e por encargo do pátio (B-LEG-M07-02a)
+
+Fonte: `src/modules/fiscal/{fiscal.routes.ts,fiscal-document.controller.ts,fiscal-document.service.ts,fiscal-document.repository.ts,fiscal-document-prisma.repository.ts,fiscal-document.validators.ts,nfse-issuer.port.ts,nfse-dispatch.jobs.ts}`. Montado no router fiscal sob `/api/v1`, depois de `tenantContextMiddleware` e do RBAC persistente. Tabela nova `fiscal_documents` (migração `20261205173000_fiscal_documents_nfse`), aditiva, RLS `ENABLE`+`FORCE` por organização.
+
+| Método | Caminho | Permissão RBAC | Descrição |
+|---|---|---|---|
+| POST | `/impound-processes/:processId/charges/:chargeId/nfse` | `fiscal_documents:issue` + escopo de pátio | Reserva a NFS-e do encargo. Body `{ recipientRole: OWNER\|ATTORNEY\|DRIVER, client_action_id }`; **qualquer outro campo é ignorado** — o valor vem somente de `process_charges.total_amount` persistido. Responde `202` com a nota em `DRAFT` (a emissão real está fechada nesta entrega). |
+| GET | `/impound-processes/:processId/charges/:chargeId/nfse` | `fiscal_documents:read` + escopo de pátio | Estado da nota do encargo. `200` com a allowlist `{ id, status, totalAmount, currency, recipientRole }`. |
+
+**Status e reasons.** `400 invalid_enum` (papel de tomador fora de OWNER/ATTORNEY/DRIVER) · `400 client_action_id_required` (ausente ou fora de 8..128) · `403 permission_required` · `403 screen_permission_required` (quando a operação tiver chave de tela classificada; a tela do modal entra com M11/02c) · `404 process_not_found` / `charge_not_found` / `document_not_found` — **404 uniforme**: outra organização, pátio fora do escopo e objeto inexistente respondem igual, sem confirmar existência · `409 idempotency_conflict` (mesmo `tenant + ator + client_action_id` com payload diferente) · `409 document_exists` (já existe NFSE para o encargo) · `409 ambiguous_service_classification` / `ambiguous_tax_rule` · `422 process_not_released` · `422 charge_not_settled` · `422 non_positive_amount` · `422 yard_required` / `yard_municipality_required` · `422 recipient_missing` / `recipient_fields_missing` (nomeia os campos, **sem eco de PII**) · `422 foreign_recipient_fiscal_review` (P1 sem resposta: tomador estrangeiro para em revisão fiscal e não emite) · `422 service_classification_pending` / `approved_rule_required` / `issuer_setting_not_active` (configuração DRAFT, não aprovada ou não vigente — nada é gravado) · `422 cte_document_not_supported` · `422 ledger_amount_invalid`.
+
+**Idempotência e despacho.** Chave `tenant_id + actor_id + client_action_id` com digest privado do payload (`processId`, `chargeId`, papel e `partyId` do tomador, ids de classificação, regra e emissor). Replay devolve o mesmo `id` e o mesmo estado. A exclusividade `(tenant_id, charge_id, document_type)` garante **uma** NFSE por encargo. A reserva ocorre numa transação só (documento + intenção durável de despacho); a chamada externa é **fora** dela, pela porta `NfseIssuerPort`, com lease, chave estável `nfse-<documentId>` e **consulta ao provedor antes de qualquer reenvio**. Timeout depois do envio mantém `UNKNOWN` — nunca erro definitivo com nota já despachada. Em produção a porta é `ClosedNfseIssuer`: a intenção volta a `PENDING` e nenhum byte sai.
+
+**Vínculo encargo → serviço (P3 sem resposta).** A classificação usada é a **única** `FiscalServiceClassification` ACTIVE e vigente da organização; nenhuma (422) ou mais de uma (409) para a emissão. Nada é inferido por descrição do encargo. A regra de imposto é a municipal ACTIVE aprovada e vigente do pátio do processo; sem ela, a do grupo econômico quando houver vínculo.
+
+**Auditoria.** `fiscal.document.issue_requested` e `fiscal.document.read`, `resourceType: fiscal_document`, `resourceId` opaco e metadados allowlisted (`status`, `replayed`). Nome, documento e endereço do tomador nunca entram em log, trilha de auditoria ou resposta.
 
 ---
 
@@ -1483,6 +1573,10 @@ contratado, a permissão do ato e a permissão `screen:*`; ausência de qualquer
 - O portal público não recebe papel ou token do ERP; permanece em BFF/sessão opaca e allowlist próprios.
 
 ## 6. Nota de manutenção
+
+### Documentos fiscais — catálogo de acesso (B-LEG-M07-07p)
+
+A chave de tela `screen:finance.fiscalDocuments` identifica `/finance/documentos-fiscais` e depende de `fiscal_documents:read`. Esta fatia provisiona a chave e suas concessões, sem publicar rota fiscal. A fatia 07a deverá vincular, ao montar as rotas, `GET /api/v1/fiscal/documents`, `GET /api/v1/fiscal/documents/:id/print` e `GET /api/v1/fiscal/documents/report` à chave de tela. A organização será resolvida pelo ator autenticado.
 
 ### 4.1 Relatórios — base comum (B-LEG-M13-01)
 

@@ -4,6 +4,10 @@
 // autentica é a sessão JWE do authority-portal (audience própria). Tabela MUTÁVEL (rotação de senha + lockout);
 // as ESCRITAS de provisionamento passam pela auditoria global do ERP (Ω4C). §2.8: o password_hash NUNCA sai em
 // resposta/log/auditoria; contadores/locked_until NUNCA vão para a resposta pública do login.
+// B-LEG-M09-02 (aditivo) — campos do AGENTE e vínculo de UNIDADE (colunas já criadas pela migração
+// 20261203120000 do B-LEG-M09-01): registration_number (matrícula), functional_card (cartão funcional),
+// agent_name (nome do agente) e authority_unit_id (FK composta tenant-first → authority_units). O vínculo
+// de unidade é o que ESCOPEIA o portal (P-M09-05=C); sem unidade a credencial vê fila VAZIA (fail-closed).
 
 export const AUTHORITY_CREDENTIAL_STATUSES = ["ACTIVE", "SUSPENDED", "REVOKED"] as const;
 export type AuthorityCredentialStatus = (typeof AUTHORITY_CREDENTIAL_STATUSES)[number];
@@ -18,6 +22,11 @@ export type AuthorityCredential = {
   readonly failedLoginCount: number; // lockout persistente (sobrevive a restart — vive na linha sob RLS)
   readonly lockedUntil: Date | null;
   readonly lastLoginAt: Date | null;
+  // B-LEG-M09-02 — dados do agente (opcionais; superfície do CONSOLE) e unidade da autoridade (escopo do portal).
+  readonly registrationNumber: string | null;
+  readonly functionalCard: string | null;
+  readonly agentName: string | null;
+  readonly authorityUnitId: string | null;
   readonly createdBy: string | null; // userId do admin do ERP que provisionou (metadata; sem FK dura)
   readonly createdAt: Date;
   readonly updatedAt: Date;

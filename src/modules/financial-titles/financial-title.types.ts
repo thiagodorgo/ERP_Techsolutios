@@ -68,6 +68,13 @@ export type FinancialTitle = {
   // e direção (delta de itens lançados depois do 1º faturamento). Só o caminho de faturamento popula.
   readonly parentTitleId?: string;
   readonly clientActionId?: string;
+  // B-LEG-M04-02b (§3.2) — vínculo de parcela: os três juntos ou nenhum (CHECK financial_titles_installment_chk).
+  readonly launchId?: string;
+  readonly installmentNumber?: number;
+  readonly installmentTotal?: number;
+  // B-LEG-M04-02b (§3.6) — origem da conta (categoria kind=ORIGEM) e forma de pagamento prevista (DocumentType).
+  readonly originCategoryId?: string;
+  readonly documentTypeId?: string;
   readonly createdBy?: string;
   readonly updatedBy?: string;
   readonly createdAt: Date;
@@ -103,6 +110,12 @@ export type CreateFinancialTitleInput = {
   // B-SAN3-02 — só o faturamento (createForWorkOrderInUnit) popula; o create público NUNCA.
   readonly parentTitleId?: string;
   readonly clientActionId?: string;
+  // B-LEG-M04-02b — só os caminhos de lançamento em parcelas (installments / create com chave) populam.
+  readonly launchId?: string;
+  readonly installmentNumber?: number;
+  readonly installmentTotal?: number;
+  readonly originCategoryId?: string;
+  readonly documentTypeId?: string;
   readonly createdBy?: string;
   readonly updatedBy?: string;
 };
@@ -156,6 +169,9 @@ export type UpdateFinancialTitleInput = {
   readonly amount?: number;
   readonly dueDate?: Date;
   readonly accountId?: string;
+  // B-LEG-M04-02b (§3.6) — PATCH: ausente = não muda (não há "limpar").
+  readonly originCategoryId?: string;
+  readonly documentTypeId?: string;
   readonly updatedBy?: string;
 };
 
@@ -206,6 +222,10 @@ export type ListFinancialTitleInput = {
   readonly financialCategoryId?: string;
   // B-LEG-M04-01 — filtro por CAIXA/conta de liquidação prevista (financeiro-001 "Caixa"; T-12).
   readonly accountId?: string;
+  // B-LEG-M04-02b (§3.6) — filtros novos da lista.
+  readonly launchId?: string;
+  readonly originCategoryId?: string;
+  readonly documentTypeId?: string;
   readonly overdue?: boolean;
   readonly dueFrom?: Date;
   readonly dueTo?: Date;

@@ -77,6 +77,12 @@ export type ProcessRegime = {
   readonly dailyCap: DailyCap;
   readonly releaseRequirements: readonly ReleaseRequirement[];
   readonly dailyServiceCatalogId?: string;
+  // B-LEG-M03-03a (R-6) — regras de data e termos da diária congelados na abertura (retrato). Processo
+  // anterior à migração ⇒ regras false e termos ausentes (conta como hoje). Decimais como string canônica.
+  readonly dailyDateMidnightRule?: boolean;
+  readonly dailyDateOvernightRule?: boolean;
+  readonly dailyFreeAllowance?: string;
+  readonly dailyQuantityCap?: string;
 };
 
 export type ImpoundProcess = {
@@ -121,6 +127,9 @@ export type ImpoundProcess = {
   readonly uopName?: string;
   readonly status: ImpoundStatus;
   readonly enteredAt?: Date;
+  // B-LEG-M12-12C — data de entrada INFORMADA na criação (t4-07). NÃO é o t0 do motor de diárias nem do de
+  // notificações (esses leem enteredAt): vira enteredAt na recepção (IN_REMOVAL → RECEPTION).
+  readonly declaredEnteredAt?: Date;
   readonly frozenAt?: Date;
   readonly originAuthority: string;
   readonly originAgentName?: string;
@@ -211,8 +220,44 @@ export type CreateImpoundProcessInput = {
   readonly financialInstitutionName?: string;
   readonly createdBy?: string;
   readonly updatedBy?: string;
+  // B-LEG-M12-12C — data de entrada declarada na criação (coluna declared_entered_at; nunca entered_at aqui).
+  readonly declaredEnteredAt?: Date;
   // Evento de abertura (STATUS_CHANGE null→IN_REMOVAL) computado na MESMA tx do INSERT do processo.
   readonly openingEvent: CustodyEventDraft;
+  // B-LEG-M12-12C — itens de cobrança da entrada (t4-13), gravados na MESMA tx/unidade do processo, na ordem
+  // recebida, cada um com o seu evento CHARGE_ACCRUAL encadeado depois da abertura. O preço é o da tarifa,
+  // resolvido pelo serviço e reconferido sob a tx pelo repositório (nunca um valor vindo do cliente).
+  readonly charges?: readonly EntryChargeDraft[];
+};
+
+// B-LEG-M12-12C — encargo da entrada já resolvido pelo serviço. `unitAmount`/`currency` são os da tarifa NO
+// momento da resolução; o repositório relê a tarifa dentro da transação e recusa (422 entry_charge_preview_stale)
+// se ela mudou entre a resolução e a gravação. Dinheiro em string canônica "0.00".
+export type EntryChargeDraft = {
+  readonly kind: "REMOVAL" | "ADDITIONAL";
+  readonly tariffId: string;
+  readonly serviceCatalogId: string;
+  readonly description?: string;
+  readonly quantity: string;
+  readonly unitAmount: string;
+  readonly totalAmount: string;
+  readonly currency: string;
+};
+
+// B-LEG-M12-12C — o que a prévia e a criação precisam saber para resolver a tarifa com as MESMAS entradas do motor
+// de diárias (loadAccrualContext): escopo do perfil, catálogo da diária do perfil e a filial do PÁTIO.
+export type EntryPricingContext = {
+  readonly profileScope?: "PUBLIC_AGREEMENT" | "PRIVATE_CONTRACT";
+  readonly dailyServiceCatalogId?: string;
+  readonly dailyServiceCatalogName?: string;
+  readonly yardBranchId?: string;
+};
+
+// B-LEG-M12-12C — catálogo de serviço ATIVO ligado ao perfil por custody_profile_id ("sugerido pelo perfil").
+export type EntryCatalogRef = {
+  readonly id: string;
+  readonly name: string;
+  readonly createdAt: Date;
 };
 
 export type UpdateImpoundProcessInput = {

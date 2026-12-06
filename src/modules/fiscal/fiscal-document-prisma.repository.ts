@@ -1,0 +1,310 @@
+// B-LEG-M07-02a — repositório Prisma do documento fiscal. Toda operação roda sob withTenantRls (GUC de
+// tenant; RLS FORCE na tabela). A reserva valida o ledger E grava o documento + a intenção de despacho numa
+// ÚNICA transação; a corrida entre requisições concorrentes termina no índice único e é reconciliada pelo
+// digest (replay) ou 409 (payload diferente). O worker usa FOR UPDATE SKIP LOCKED para o lease.
+import { Prisma, type PrismaClient } from "@prisma/client";
+
+import { withTenantRls } from "../../database/rls.js";
+import {
+  FISCAL_DOCUMENT_TYPE,
+  FiscalDocumentError,
+  type FiscalDocument,
+  type FiscalDocumentDispatchState,
+  type FiscalDocumentProcessContext,
+  type FiscalDocumentRecipient,
+  type FiscalDocumentServiceSnapshot,
+  type FiscalDocumentStatus,
+} from "./fiscal-document.types.js";
+import {
+  assertLedgerEligibility,
+  buildFiscalDocumentRecord,
+  canonicalLedgerAmount,
+  computePayloadDigest,
+  type FiscalDocumentRepository,
+  type ReserveFiscalDocumentInput,
+  type ReserveFiscalDocumentResult,
+} from "./fiscal-document.repository.js";
+
+type DocumentRow = {
+  id: string;
+  tenant_id: string;
+  process_id: string;
+  charge_id: string;
+  yard_id: string;
+  document_type: string;
+  status: string;
+  total_amount: { toFixed(scale: number): string };
+  currency: string;
+  recipient_role: string;
+  recipient_snapshot: unknown;
+  classification_id: string;
+  tax_rule_id: string;
+  issuer_setting_id: string;
+  service_snapshot: unknown;
+  actor_id: string;
+  client_action_id: string;
+  payload_digest: string;
+  dispatch_state: string;
+  dispatch_lease_until: Date | null;
+  external_id: string | null;
+  issued_at: Date | null;
+  failure_code: string | null;
+  created_at: Date;
+  updated_at: Date;
+};
+
+function mapDocumentRow(row: DocumentRow): FiscalDocument {
+  return {
+    id: row.id,
+    tenantId: row.tenant_id,
+    processId: row.process_id,
+    chargeId: row.charge_id,
+    yardId: row.yard_id,
+    documentType: row.document_type as FiscalDocument["documentType"],
+    status: row.status as FiscalDocumentStatus,
+    totalAmount: canonicalLedgerAmount(row.total_amount),
+    currency: row.currency,
+    recipientRole: row.recipient_role as FiscalDocument["recipientRole"],
+    recipientSnapshot: row.recipient_snapshot as FiscalDocumentRecipient,
+    classificationId: row.classification_id,
+    taxRuleId: row.tax_rule_id,
+    issuerSettingId: row.issuer_setting_id,
+    serviceSnapshot: row.service_snapshot as FiscalDocumentServiceSnapshot,
+    actorId: row.actor_id,
+    clientActionId: row.client_action_id,
+    payloadDigest: row.payload_digest,
+    dispatchState: row.dispatch_state as FiscalDocumentDispatchState,
+    dispatchLeaseUntil: row.dispatch_lease_until,
+    externalId: row.external_id,
+    issuedAt: row.issued_at,
+    failureCode: row.failure_code,
+    createdAt: row.created_at,
+    updatedAt: row.updated_at,
+  };
+}
+
+function isUniqueViolation(error: unknown): boolean {
+  return error instanceof Prisma.PrismaClientKnownRequestError && error.code === "P2002";
+}
+
+export class PrismaFiscalDocumentRepository implements FiscalDocumentRepository {
+  constructor(private readonly prisma: PrismaClient) {}
+
+  async loadProcessContext(tenantId: string, processId: string): Promise<FiscalDocumentProcessContext | undefined> {
+    return withTenantRls(this.prisma, tenantId, async (tx) => {
+      const process = await tx.impoundProcess.findFirst({
+        where: { tenant_id: tenantId, id: processId },
+        select: { status: true, yard_id: true, removal_document_number: true },
+      });
+      if (!process) return undefined;
+      return {
+        status: process.status,
+        yardId: process.yard_id,
+        removalDocumentNumber: process.removal_document_number,
+      };
+    });
+  }
+
+  async reserve(input: ReserveFiscalDocumentInput): Promise<ReserveFiscalDocumentResult> {
+    const digest = computePayloadDigest(input);
+    try {
+      return await withTenantRls(this.prisma, input.tenantId, async (tx) => {
+        const existingByKey = await tx.fiscalDocument.findFirst({
+          where: { tenant_id: input.tenantId, actor_id: input.actorId, client_action_id: input.clientActionId },
+        });
+        if (existingByKey) {
+          if (existingByKey.payload_digest === digest) return { document: mapDocumentRow(existingByKey), replayed: true };
+          throw new FiscalDocumentError(409, "FISCAL_DOCUMENT_CONFLICT", "idempotency_conflict", "The client action id was already used with a different payload.");
+        }
+        const process = await tx.impoundProcess.findFirst({
+          where: { tenant_id: input.tenantId, id: input.processId },
+          select: { status: true, yard_id: true, removal_document_number: true },
+        });
+        if (!process) {
+          throw new FiscalDocumentError(404, "NOT_FOUND", "process_not_found", "Impound process was not found.");
+        }
+        const charge = await tx.processCharge.findFirst({
+          where: { tenant_id: input.tenantId, process_id: input.processId, id: input.chargeId },
+          select: { id: true, kind: true, total_amount: true, currency: true, description: true, ref_date: true, settled_at: true },
+        });
+        if (!charge) {
+          throw new FiscalDocumentError(404, "NOT_FOUND", "charge_not_found", "Process charge was not found.");
+        }
+        const yard = process.yard_id
+          ? await tx.yard.findFirst({ where: { tenant_id: input.tenantId, id: process.yard_id }, select: { city_ibge_code: true } })
+          : null;
+        assertLedgerEligibility({
+          process: { status: process.status, yardId: process.yard_id, removalDocumentNumber: process.removal_document_number },
+          yardCityIbgeCode: yard?.city_ibge_code ?? null,
+          charge: {
+            id: charge.id,
+            kind: charge.kind,
+            totalAmount: canonicalLedgerAmount(charge.total_amount),
+            currency: charge.currency,
+            description: charge.description ?? null,
+            refDate: charge.ref_date ? new Date(charge.ref_date).toISOString().slice(0, 10) : null,
+            settledAt: charge.settled_at ?? null,
+          },
+        });
+        const existingDocument = await tx.fiscalDocument.findFirst({
+          where: { tenant_id: input.tenantId, charge_id: input.chargeId, document_type: FISCAL_DOCUMENT_TYPE },
+          select: { id: true },
+        });
+        if (existingDocument) {
+          throw new FiscalDocumentError(409, "FISCAL_DOCUMENT_CONFLICT", "document_exists", "An NFS-e document already exists for this charge.");
+        }
+        const record = buildFiscalDocumentRecord(input, {
+          process: { status: process.status, yardId: process.yard_id, removalDocumentNumber: process.removal_document_number },
+          yardCityIbgeCode: yard!.city_ibge_code!,
+          charge: {
+            id: charge.id,
+            kind: charge.kind,
+            totalAmount: canonicalLedgerAmount(charge.total_amount),
+            currency: charge.currency,
+            description: charge.description ?? null,
+            refDate: charge.ref_date ? new Date(charge.ref_date).toISOString().slice(0, 10) : null,
+            settledAt: charge.settled_at ?? null,
+          },
+        });
+        await tx.fiscalDocument.create({
+          data: {
+            id: record.id,
+            tenant_id: record.tenantId,
+            process_id: record.processId,
+            charge_id: record.chargeId,
+            yard_id: record.yardId,
+            document_type: record.documentType,
+            status: record.status,
+            total_amount: new Prisma.Decimal(record.totalAmount),
+            currency: record.currency,
+            recipient_role: record.recipientRole,
+            recipient_snapshot: record.recipientSnapshot as unknown as Prisma.InputJsonValue,
+            classification_id: record.classificationId,
+            tax_rule_id: record.taxRuleId,
+            issuer_setting_id: record.issuerSettingId,
+            service_snapshot: record.serviceSnapshot as unknown as Prisma.InputJsonValue,
+            actor_id: record.actorId,
+            client_action_id: record.clientActionId,
+            payload_digest: record.payloadDigest,
+            dispatch_state: record.dispatchState,
+            created_by: record.actorId,
+            updated_by: record.actorId,
+          },
+        });
+        return { document: record, replayed: false };
+      });
+    } catch (error) {
+      if (!isUniqueViolation(error)) throw error;
+      return this.reconcileUniqueViolation(input, digest);
+    }
+  }
+
+  private async reconcileUniqueViolation(input: ReserveFiscalDocumentInput, digest: string): Promise<ReserveFiscalDocumentResult> {
+    return withTenantRls(this.prisma, input.tenantId, async (tx) => {
+      const existingByKey = await tx.fiscalDocument.findFirst({
+        where: { tenant_id: input.tenantId, actor_id: input.actorId, client_action_id: input.clientActionId },
+      });
+      if (existingByKey && existingByKey.payload_digest === digest) return { document: mapDocumentRow(existingByKey), replayed: true };
+      const existingByCharge = await tx.fiscalDocument.findFirst({
+        where: { tenant_id: input.tenantId, charge_id: input.chargeId, document_type: FISCAL_DOCUMENT_TYPE },
+        select: { id: true },
+      });
+      if (existingByCharge) {
+        throw new FiscalDocumentError(409, "FISCAL_DOCUMENT_CONFLICT", "document_exists", "An NFS-e document already exists for this charge.");
+      }
+      throw new FiscalDocumentError(409, "FISCAL_DOCUMENT_CONFLICT", "idempotency_conflict", "The client action id was already used with a different payload.");
+    });
+  }
+
+  async findByCharge(tenantId: string, processId: string, chargeId: string): Promise<FiscalDocument | undefined> {
+    return withTenantRls(this.prisma, tenantId, async (tx) => {
+      const row = await tx.fiscalDocument.findFirst({
+        where: { tenant_id: tenantId, process_id: processId, charge_id: chargeId, document_type: FISCAL_DOCUMENT_TYPE },
+      });
+      return row ? mapDocumentRow(row) : undefined;
+    });
+  }
+
+  async leaseNextPending(tenantId: string, now: Date, leaseMs: number): Promise<FiscalDocument | undefined> {
+    return this.lease(tenantId, now, leaseMs, "PENDING");
+  }
+
+  async leaseForResolution(tenantId: string, now: Date, leaseMs: number): Promise<FiscalDocument | undefined> {
+    return this.lease(tenantId, now, leaseMs, "SENT", "UNKNOWN");
+  }
+
+  private async lease(tenantId: string, now: Date, leaseMs: number, ...states: string[]): Promise<FiscalDocument | undefined> {
+    const until = new Date(now.getTime() + leaseMs);
+    const rows = await withTenantRls(this.prisma, tenantId, (tx) =>
+      tx.$queryRaw<DocumentRow[]>`
+        UPDATE fiscal_documents
+           SET dispatch_state = 'LEASED', dispatch_lease_until = ${until}, updated_at = now()
+         WHERE id = (
+           SELECT id FROM fiscal_documents
+            WHERE tenant_id = ${tenantId}::uuid
+              AND dispatch_state IN (${Prisma.join(states)})
+              AND (dispatch_lease_until IS NULL OR dispatch_lease_until <= ${now})
+            ORDER BY created_at ASC
+            LIMIT 1
+            FOR UPDATE SKIP LOCKED
+         )
+        RETURNING *`,
+    );
+    return rows[0] ? mapDocumentRow(rows[0]) : undefined;
+  }
+
+  async markSent(tenantId: string, documentId: string, now: Date, leaseMs: number): Promise<void> {
+    const until = new Date(now.getTime() + leaseMs);
+    await withTenantRls(this.prisma, tenantId, (tx) =>
+      tx.$executeRaw`
+        UPDATE fiscal_documents
+           SET dispatch_state = 'SENT', dispatch_lease_until = ${until}, updated_at = now()
+         WHERE tenant_id = ${tenantId}::uuid AND id = ${documentId}::uuid`,
+    );
+  }
+
+  async markProcessing(tenantId: string, documentId: string, externalId: string, at: Date): Promise<FiscalDocument | undefined> {
+    const rows = await withTenantRls(this.prisma, tenantId, (tx) =>
+      tx.$queryRaw<DocumentRow[]>`
+        UPDATE fiscal_documents
+           SET status = 'PROCESSING', dispatch_state = 'DONE', dispatch_lease_until = NULL,
+               external_id = ${externalId}, issued_at = ${at}, failure_code = NULL, updated_at = ${at}
+         WHERE tenant_id = ${tenantId}::uuid AND id = ${documentId}::uuid
+        RETURNING *`,
+    );
+    return rows[0] ? mapDocumentRow(rows[0]) : undefined;
+  }
+
+  async markRejected(tenantId: string, documentId: string, code: string, at: Date): Promise<FiscalDocument | undefined> {
+    const rows = await withTenantRls(this.prisma, tenantId, (tx) =>
+      tx.$queryRaw<DocumentRow[]>`
+        UPDATE fiscal_documents
+           SET status = 'REJECTED', dispatch_state = 'REJECTED', dispatch_lease_until = NULL,
+               failure_code = ${code}, updated_at = ${at}
+         WHERE tenant_id = ${tenantId}::uuid AND id = ${documentId}::uuid
+        RETURNING *`,
+    );
+    return rows[0] ? mapDocumentRow(rows[0]) : undefined;
+  }
+
+  async markUnknown(tenantId: string, documentId: string, at: Date): Promise<FiscalDocument | undefined> {
+    const rows = await withTenantRls(this.prisma, tenantId, (tx) =>
+      tx.$queryRaw<DocumentRow[]>`
+        UPDATE fiscal_documents
+           SET status = 'UNKNOWN', dispatch_state = 'UNKNOWN', dispatch_lease_until = NULL, updated_at = ${at}
+         WHERE tenant_id = ${tenantId}::uuid AND id = ${documentId}::uuid
+        RETURNING *`,
+    );
+    return rows[0] ? mapDocumentRow(rows[0]) : undefined;
+  }
+
+  async releaseLease(tenantId: string, documentId: string): Promise<void> {
+    await withTenantRls(this.prisma, tenantId, (tx) =>
+      tx.$executeRaw`
+        UPDATE fiscal_documents
+           SET dispatch_state = 'PENDING', dispatch_lease_until = NULL, updated_at = now()
+         WHERE tenant_id = ${tenantId}::uuid AND id = ${documentId}::uuid
+           AND dispatch_state IN ('LEASED','SENT')`,
+    );
+  }
+}
