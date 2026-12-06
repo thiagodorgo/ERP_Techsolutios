@@ -1,7 +1,8 @@
 import type { Readable } from "node:stream";
 
-import { Router, type Response } from "express";
+import { Router, type NextFunction, type Request, type Response } from "express";
 
+import { recordRequestAuditBestEffort } from "../core-saas/audit/audit-request-context.js";
 import { createPersistentRbacContextMiddleware } from "../core-saas/middleware/persistent-rbac-context.middleware.js";
 import { requirePermission } from "../core-saas/middleware/rbac.middleware.js";
 import { tenantContextMiddleware } from "../core-saas/middleware/tenant-context.middleware.js";
@@ -72,7 +73,7 @@ export function createBranchRouter(
   );
 
   // B-LEG-M12-11b — logo da filial: upload/substituição (PNG/JPG/SVG seguro até 1 MB), prévia autenticada e
-  // remoção. Escrita exige branches:update; leitura do binário, branches:read. O binário vive no
+  // remoção. Escrita exige branches:update; leitura do binário, membro da organização. O binário vive no
   // storage único de anexos (entity_type 'branch'); a filial guarda só o id do anexo.
   router.post(
     "/branches/:branchId/logo",
@@ -84,11 +85,21 @@ export function createBranchRouter(
 
   router.get(
     "/branches/:branchId/logo",
-    requirePermission(BRANCH_PERMISSIONS.read),
+    requireOrganizationMember,
     handleAsyncRoute(async (request, response) => {
       // Egresso próprio do logo: o SVG seguro sai como image/svg+xml com CSP sem script (emenda item 3');
       // os demais tipos seguem o egresso endurecido de sempre.
       const { file } = await controller.downloadLogo(request);
+      response.status(200);
+      void sendVerifiedLogoFile(response, file, LOGO_MAX_BYTES);
+    }),
+  );
+
+  router.get(
+    "/branches/logo-by-yard/:yardId",
+    requireOrganizationMember,
+    handleAsyncRoute(async (request, response) => {
+      const { file } = await controller.downloadLogoByYard(request);
       response.status(200);
       void sendVerifiedLogoFile(response, file, LOGO_MAX_BYTES);
     }),
@@ -103,6 +114,21 @@ export function createBranchRouter(
   );
 
   return router;
+}
+
+async function requireOrganizationMember(request: Request, response: Response, next: NextFunction): Promise<void> {
+  const context = request.tenantContext;
+  const reason = !context?.tenantId ? "tenant_required" : context.roles.length === 0 ? "role_required" : null;
+  if (reason) {
+    await recordRequestAuditBestEffort(request, {
+      action: "permission.denied", resourceType: "http_route", resourceId: `${request.method} ${request.path}`,
+      outcome: "denied", severity: "warning",
+      metadata: { reason, requiredPermissions: [], roles: context?.roles ?? [], permissions: context?.permissions ?? [] },
+    });
+    response.status(403).json({ error: { code: "FORBIDDEN", reason, message: reason === "role_required" ? "Role is required." : "Tenant context is required." } });
+    return;
+  }
+  next();
 }
 
 function sendResult(response: Response, result: ControllerResult): void {

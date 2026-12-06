@@ -27,15 +27,15 @@
 
 | | qtde |
 |---|---:|
-| Cabecalhos `## P-` | **1523** |
-| IDs distintos | 1508 |
-| **ABERTAS** | **1178** |
+| Cabecalhos `## P-` | **1540** |
+| IDs distintos | 1525 |
+| **ABERTAS** | **1194** |
 | — das quais **diferidas** (balde C) | 61 |
-| — das quais **ativas nesta rodada** | **1117** |
+| — das quais **ativas nesta rodada** | **1133** |
 | **CONTRADITORIAS** (exigem decisao) | **0** |
-| FECHADAS | 341 |
+| FECHADAS | 342 |
 
-> O placar conta **cabecalhos**, nao pendencias distintas: **1523 cabecalhos para 1508 IDs**, porque
+> O placar conta **cabecalhos**, nao pendencias distintas: **1540 cabecalhos para 1525 IDs**, porque
 > **10 IDs aparecem mais de uma vez** (emendas apensadas, §A2). Quem citar "N pendencias abertas"
 > deve dizer qual das duas reguas esta usando.
 
@@ -70,7 +70,7 @@
 | ID | linha | severidade | dono | titulo |
 |---|--:|---|---|---|
 
-## ABERTAS · balde A — material — 456
+## ABERTAS · balde A — material — 463
 
 | ID | linha | severidade | dono | titulo |
 |---|--:|---|---|---|
@@ -530,8 +530,15 @@
 | `P-M10-01-ESTADO-SEM-CONSTANTE` | 18781 | MÉDIA | sim | P-M10-01-ESTADO-SEM-CONSTANTE (2026-12-05) — ação de escrita cujo serviço não exporta a  |
 | `P-M10-01-APP-CONTEXTO-PLATAFORMA` | 18787 | MÉDIA | sim | P-M10-01-APP-CONTEXTO-PLATAFORMA (2026-12-05) — ator com contexto de plataforma no app d |
 | `P-M10-01-FILA-TROCA-DE-ORG` | 18793 | MÉDIA | sim | P-M10-01-FILA-TROCA-DE-ORG (2026-12-05) — troca de organização com fila pendente nos doi |
+| `P-LEG-M11-06B-DICIONARIO-PERMISSOES` | 18799 | MÉDIA | sim | P-LEG-M11-06B-DICIONARIO-PERMISSOES (2026-12-05) — a tela Perfis de acesso não tem nome  |
+| `P-LEG-M11-06B-CONTAGEM-POR-PERFIL` | 18806 | MÉDIA | sim | P-LEG-M11-06B-CONTAGEM-POR-PERFIL (2026-12-05) — o servidor não diz quantas pessoas têm  |
+| `P-RBAC-PLATFORM-ADMIN-SEM-CONCESSAO-GLOBAL` | 18841 | MÉDIA | sim | P-RBAC-PLATFORM-ADMIN-SEM-CONCESSAO-GLOBAL (2026-12-05) — no banco semeado, o papel de p |
+| `P-REL-TELA-LEGADO-ACAO-403` | 18869 | MÉDIA | sim | P-REL-TELA-LEGADO-ACAO-403 (2026-12-06) — ação de liberação e regra de tela do legado |
+| `P-IMP-F2-JUDICIAL-LIGACAO-01B` | 18875 | MÉDIA | sim | P-IMP-F2-JUDICIAL-LIGACAO-01B (2026-12-06) — ligação do termo judicial à fonte 01b |
+| `P-IMP-F2-REIMPRESSAO-APOS-SAIDA` | 18881 | MÉDIA | sim | P-IMP-F2-REIMPRESSAO-APOS-SAIDA (2026-12-06) — termo após conclusão da liberação |
+| `P-IMP-F2C-ITENS-COBRADOS` | 18888 | MÉDIA | sim | P-IMP-F2C-ITENS-COBRADOS (2026-12-06) — itens cobrados e observação no termo de liberaçã |
 
-## ABERTAS · balde B — processo/registro — 661
+## ABERTAS · balde B — processo/registro — 670
 
 | ID | linha | severidade | dono | titulo |
 |---|--:|---|---|---|
@@ -1196,6 +1203,15 @@
 | `P-TESTE-EN3B-CORRIDA-INTERMITENTE` | 18726 | BAIXA | sim | P-TESTE-EN3B-CORRIDA-INTERMITENTE (2026-11-28) — a corrida EN3b falhou uma vez na main e |
 | `P-WEB-PROFISSIONAIS-ROTULO-ACEITE` | 18733 | BAIXA | sim | P-WEB-PROFISSIONAIS-ROTULO-ACEITE (2026-12-04) — tela web mantém o rótulo antigo — BAIXA |
 | `P-LOC-NOMES-TECNICOS-CONSENT` | 18739 | BAIXA | sim | P-LOC-NOMES-TECNICOS-CONSENT (2026-12-04) — rota e coluna preservam nome técnico antigo  |
+| `P-LEG-M11-06B-AJUSTE-INDIVIDUAL-E-LEGADO-SEM-PAR` | 18813 | BAIXA | sim | P-LEG-M11-06B-AJUSTE-INDIVIDUAL-E-LEGADO-SEM-PAR (2026-12-05) — dois indicadores da tela |
+| `P-LEG-M11-06B-ROTULO-OPERADOR-DUPLICADO` | 18820 | BAIXA | sim | P-LEG-M11-06B-ROTULO-OPERADOR-DUPLICADO (2026-12-05) — dois perfis aparecem com o mesmo  |
+| `P-LEG-M11-06B-INVENTARIO-DE-FLUXOS-DEFASADO` | 18827 | BAIXA | sim | P-LEG-M11-06B-INVENTARIO-DE-FLUXOS-DEFASADO (2026-12-05) — o inventário de fluxos não ci |
+| `P-RBAC-GRAFIA-NAO-CANONICA-PASSA-INERTE` | 18834 | BAIXA | sim | P-RBAC-GRAFIA-NAO-CANONICA-PASSA-INERTE (2026-12-05) — chave gravada no banco em outra g |
+| `P-RBAC-TELAS-PLATAFORMA-FORA-DO-CATALOGO` | 18848 | BAIXA | sim | P-RBAC-TELAS-PLATAFORMA-FORA-DO-CATALOGO (2026-12-05) — 12 telas de plataforma classific |
+| `P-RBAC-CHAVE-FORA-DO-ASCII-NO-BANCO` | 18855 | BAIXA | sim | P-RBAC-CHAVE-FORA-DO-ASCII-NO-BANCO (2026-12-05) — contar em produção chaves de permissã |
+| `P-RBAC-PAPEL-FORA-DO-ASCII` | 18862 | BAIXA | sim | P-RBAC-PAPEL-FORA-DO-ASCII (2026-12-05) — a chave de papel usa a mesma normalização e ac |
+| `P-IMP-F2B-DATA-NO-FUSO-DO-PATIO` | 18894 | BAIXA | sim | P-IMP-F2B-DATA-NO-FUSO-DO-PATIO (2026-12-06) — data e hora do termo no fuso do pátio |
+| `P-IMP-F2B-ENDERECO-DO-EMITENTE` | 18900 | BAIXA | sim | P-IMP-F2B-ENDERECO-DO-EMITENTE (2026-12-06) — separadores do endereço no timbre do termo |
 
 ## ABERTAS · balde C — DIFERIDO-LEVE (lista nominal, vetavel) — 61
 
@@ -1263,7 +1279,7 @@
 | `P-O6R-B05-REDIS-HOST-DNS-DIFERIDO` | 3754 | — | **a atribuir** | P-O6R-B05-REDIS-HOST-DNS-DIFERIDO (2026-08-15 — bloco B-O6R-05) |
 | `P-REDIS-DEV-LIXO-DE-FILA` | 3798 | — | **a atribuir** | P-REDIS-DEV-LIXO-DE-FILA (2026-08-15 — achado lateral da junta do PR #353) |
 
-## FECHADAS — 341
+## FECHADAS — 342
 
 | ID | linha | severidade | dono | titulo |
 |---|--:|---|---|---|
@@ -1608,3 +1624,4 @@
 | `P-EVIDENCIA-METADADO-EM-MEMORIA` | 18315 | — | sim | P-EVIDENCIA-METADADO-EM-MEMORIA (2026-11-27) — o metadado aceito da evidência e a trilha |
 | `P-TESTE-T40-NOME-23-ENDPOINTS` | 18662 | BAIXA | sim | P-TESTE-T40-NOME-23-ENDPOINTS (2026-11-28) — o nome do T40 dizia 23 endpoints, e a asser |
 | `P-TESTE-FIXTURE-COM-NOME-DE-PESSOA` | 18669 | BAIXA | sim | P-TESTE-FIXTURE-COM-NOME-DE-PESSOA (2026-11-28) — a fixture do teste do detalhe da organ |
+| `P-IMP-F2B-RODAPE-CORPO` | 18906 | BAIXA | sim | P-IMP-F2B-RODAPE-CORPO (2026-12-06) — corpo da nota de rodapé do termo: 10 pt no acervo, |

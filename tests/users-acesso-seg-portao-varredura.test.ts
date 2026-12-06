@@ -36,6 +36,9 @@ const NAO_LEEM_ACCESS_TOKEN = new Set([
   "POST /api/v1/auth/password-recovery/request",
   "POST /api/v1/auth/password-recovery/complete",
   "POST /api/v1/auth/invitations/accept",
+  "POST /api/v1/auth/mfa/verify",
+  "POST /api/v1/auth/mfa/challenge/enroll",
+  "POST /api/v1/auth/mfa/challenge/confirm",
 ]);
 const ROTA_ACEITA = "POST /api/v1/auth/password";
 

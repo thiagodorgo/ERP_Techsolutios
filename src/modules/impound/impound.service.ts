@@ -9,6 +9,13 @@ import {
 } from "../attachments/attachment.storage.js";
 import type { BranchRepository } from "../branches/branch.repository.js";
 import type { Branch } from "../branches/branch.types.js";
+import {
+  multiplyMoney,
+  parseCurrency,
+  parseManualChargeKind,
+  parseMoney,
+  toMoneyString,
+} from "../charging/charge.validators.js";
 import { readChecklistStorageConfig } from "../checklists/storage/checklist-storage.factory.js";
 import {
   canAccessScopedResource,
@@ -19,6 +26,10 @@ import {
 import { UploadGateError, uploadGateStatus, verifyUploadContent } from "../evidence/upload-gate.js";
 import { normalizePlateKey } from "../portal-shared/index.js";
 import { parseOptionalVehicleCategory } from "../price-tables/price-table.validators.js";
+import type { TariffResolver } from "../tariffs/tariff-resolution.js";
+import type { TariffRepository } from "../tariffs/tariff.repository.js";
+import type { Tariff } from "../tariffs/tariff.types.js";
+import type { VehicleTypeRepository } from "../vehicle-types/vehicle-types.repository.js";
 import type { OccupancyService } from "../yard/yard.service.js";
 import { getMemoryYardRepositoryForTests } from "../yard/yard.service.js";
 import { verifyChain, type VerifyChainResult } from "./impound.hashchain.js";
@@ -43,22 +54,36 @@ import {
   type InspectionReviewResult,
 } from "./impound.inspection-review.js";
 import { runEntryCorrection } from "./impound-entry-correction.js";
+import {
+  parseLegalRestrictionCreate,
+  parseLegalRestrictionUpdate,
+} from "./impound.legal-restrictions.validators.js";
+import { parseOperationalProfileBody } from "./impound.operational-profile.validators.js";
 import { InMemoryImpoundRepository, type ImpoundRepository } from "./impound.repository.js";
 import { resolveTransition } from "./impound.transitions.js";
 import type {
   CustodyEvent,
   CustodyEventDraft,
+  EntryChargeDraft,
+  EntryPricingContext,
   ImpoundActorContext,
   ImpoundProcess,
+  ImpoundProcessDetail,
+  ImpoundProcessListRow,
   ImpoundQueue,
   ImpoundStatus,
+  LegalRestrictionAlert,
+  LegalRestrictionType,
   ListImpoundProcessResult,
   LateEntryGrant,
+  ProcessLegalRestriction,
+  ProcessOperationalProfile,
 } from "./impound.types.js";
-import { ImpoundError } from "./impound.types.js";
+import { ImpoundError, LEGAL_RESTRICTION_TYPES } from "./impound.types.js";
 import {
   assertIdentity,
   assertManualEntryMinimum,
+  assertNoSealWrite,
   assertNonEmptyString,
   nullableString,
   nullableYear,
@@ -138,6 +163,16 @@ type FinancialInstitutionResolver = (tenantId: string, financialInstitutionId: s
 
 // B-LEG-M01-02 — expansão de fila → conjunto de estados. "em pátio" = custódia ativa + recepção + bloqueio +
 // leilão (espelha o modo A do velho). "liberados" = liberado (definitivo ou para reparo).
+// B-LEG-M01-04a (E7/A17) — filtro da lista por tipo de restrição ATIVA. Valor fora da allowlist é 400; vazio
+// é "sem filtro" (nunca "sem restrição": a ausência de consulta não vira sinal verde — T-03).
+function parseOptionalRestrictionType(value: unknown): LegalRestrictionType | undefined {
+  if (value === undefined || value === null || value === "") return undefined;
+  if (typeof value !== "string" || !(LEGAL_RESTRICTION_TYPES as readonly string[]).includes(value)) {
+    throw new ImpoundError(400, "IMPOUND_INVALID", "invalid_restriction_type", "Tipo de restrição inválido.");
+  }
+  return value as LegalRestrictionType;
+}
+
 function statusesForQueue(queue: ImpoundQueue): readonly ImpoundStatus[] {
   switch (queue) {
     case "in_yard":
@@ -157,6 +192,165 @@ export function releasedWindowStart(now: Date): Date {
   return parseBusinessDate(civil);
 }
 
+// B-LEG-M12-12C §3.2.4 — "não aceita data futura" na granularidade que o campo da tela oferece (minuto): o minuto
+// corrente é aceito, qualquer minuto depois dele é recusado. Sem constante de tolerância arbitrária.
+export const ENTRY_DATE_MINUTE_MS = 60_000;
+export function isAfterCurrentMinute(declared: Date, now: Date): boolean {
+  return Math.floor(declared.getTime() / ENTRY_DATE_MINUTE_MS) > Math.floor(now.getTime() / ENTRY_DATE_MINUTE_MS);
+}
+
+// B-LEG-M12-12C §3.3.1 — teto de itens de cobrança por criação.
+export const ENTRY_CHARGE_ITEMS_MAX = 12;
+
+// A MESMA frase de ChargeService.getEntryTariffWarning (charge.service.ts) — a tela não diz duas coisas diferentes.
+export const NO_CURRENT_TARIFF_MESSAGE = "Não há tarifa vigente para a filial e a categoria do veículo.";
+
+const ENTRY_CHARGE_KIND_LABELS = { REMOVAL: "Remoção", ADDITIONAL: "Adicional" } as const;
+
+// Vocabulário de itens_planilha_setor.its_tipo_cobranca; sem modo = "Por valor".
+const BILLING_MODE_LABELS: Record<string, string> = {
+  DAILY: "Por dia",
+  UNIT: "Unitária",
+  DISTANCE: "Por KM rodado",
+  HOURLY: "Por hora",
+  AMOUNT: "Por valor",
+};
+
+function billingModeLabel(mode: string | undefined): string {
+  return (mode && BILLING_MODE_LABELS[mode]) || "Por valor";
+}
+
+export type EntryChargePreviewItem = {
+  readonly source: "PROFILE_REMOVAL";
+  readonly serviceCatalogId: string;
+  readonly serviceCatalogName: string;
+  readonly kind: "REMOVAL";
+  readonly kindLabel: string;
+  readonly billingMode: string | null;
+  readonly billingModeLabel: string;
+  readonly quantity: string;
+  readonly unitAmount: string;
+  readonly totalAmount: string;
+  readonly currency: string;
+  readonly tariffId: string;
+  readonly editable: true;
+};
+
+export type EntryChargePreviewDaily = {
+  readonly serviceCatalogId: string;
+  readonly serviceCatalogName: string;
+  readonly billingMode: string | null;
+  readonly billingModeLabel: string;
+  readonly quantity: string;
+  readonly unitAmount: string;
+  readonly currency: string;
+  readonly tariffId: string;
+  readonly previewOnly: true;
+};
+
+export type EntryChargePreview = {
+  readonly entryDate: Date;
+  readonly currency: string;
+  readonly items: readonly EntryChargePreviewItem[];
+  readonly daily: EntryChargePreviewDaily | null;
+  readonly warnings: readonly { readonly code: "NO_REMOVAL_SERVICE" | "NO_CURRENT_TARIFF"; readonly message: string }[];
+};
+
+type ParsedEntryChargeItem = {
+  readonly kind: "REMOVAL" | "ADDITIONAL";
+  readonly tariffId: string;
+  readonly serviceCatalogId: string;
+  readonly quantity: string;
+  readonly echoUnitAmount?: string;
+  readonly echoCurrency?: string;
+  readonly description?: string;
+};
+
+// §3.2.3 — data ilegível ⇒ 400 invalid_date com field (o modal volta ao passo do campo).
+function parseDeclaredEntryDate(value: unknown): Date | undefined {
+  try {
+    return parseOptionalDate(value, "enteredAt");
+  } catch {
+    throw new ImpoundError(400, "IMPOUND_INVALID", "invalid_date", "enteredAt must be a valid date.", "enteredAt");
+  }
+}
+
+function assertEntryDateNotFuture(declared: Date, now: Date): void {
+  if (isAfterCurrentMinute(declared, now)) {
+    throw new ImpoundError(422, "IMPOUND_INVALID", "entry_date_in_future", "A data de entrada não pode ser futura.", "enteredAt");
+  }
+}
+
+// As MESMAS entradas do motor (loadAccrualContext): escopo do perfil, filial do PÁTIO, categoria, data. A filial que
+// dá a tabela é SÓ a do pátio (yards.branch_id), como no motor: pátio sem filial ⇒ tabela geral. O setor da entrada
+// NÃO entra na resolução (Emenda VOLTA-J762) — prévia, criação e motor leem a mesma fonte, por esta função única.
+function entryTariffInput(
+  tenantId: string,
+  serviceCatalogId: string,
+  context: EntryPricingContext,
+  entry: { readonly vehicleCategory: string | undefined; readonly date: Date },
+) {
+  return {
+    tenantId,
+    serviceCatalogId,
+    scope: context.profileScope,
+    branchId: context.yardBranchId,
+    vehicleCategory: entry.vehicleCategory,
+    date: entry.date,
+  };
+}
+
+function chargeItemRequired(): ImpoundError {
+  return new ImpoundError(422, "IMPOUND_INVALID", "required_field", "Cada item de cobrança precisa da tarifa e do serviço.", "chargeItems");
+}
+
+// §3.3.1 — forma e regras de conjunto dos itens; nenhuma consulta aqui (a tarifa é recarregada depois).
+function parseEntryChargeItems(value: unknown): ParsedEntryChargeItem[] {
+  if (value === undefined || value === null) return [];
+  if (!Array.isArray(value)) {
+    throw new ImpoundError(400, "IMPOUND_INVALID", "invalid_charge_items", "chargeItems must be a list.", "chargeItems");
+  }
+  if (value.length > ENTRY_CHARGE_ITEMS_MAX) {
+    throw new ImpoundError(422, "CHARGE_INVALID", "too_many_charge_items", `No máximo ${ENTRY_CHARGE_ITEMS_MAX} itens de cobrança por processo.`);
+  }
+  const items: ParsedEntryChargeItem[] = [];
+  for (const raw of value) {
+    if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
+      throw new ImpoundError(400, "IMPOUND_INVALID", "invalid_charge_items", "chargeItems must be a list of objects.", "chargeItems");
+    }
+    const record = raw as RawRecord;
+    const kind = parseManualChargeKind(record.kind);
+    if (kind === "ADJUSTMENT") {
+      throw new ImpoundError(422, "CHARGE_INVALID", "adjustment_not_allowed_on_create", "Ajuste não é item de cobrança da entrada.");
+    }
+    const rawTariffId = record.tariff_id ?? record.tariffId;
+    const rawServiceCatalogId = record.service_catalog_id ?? record.serviceCatalogId;
+    if (optionalString(rawTariffId) === undefined || optionalString(rawServiceCatalogId) === undefined) throw chargeItemRequired();
+    const echoUnit = record.unit_amount ?? record.unitAmount;
+    const echoCurrency = record.currency;
+    items.push({
+      kind,
+      tariffId: parseRequiredUuid(rawTariffId, "tariffId"),
+      serviceCatalogId: parseRequiredUuid(rawServiceCatalogId, "serviceCatalogId"),
+      quantity: parseMoney(record.quantity ?? "1", "quantity"),
+      echoUnitAmount: echoUnit === undefined || echoUnit === null || echoUnit === "" ? undefined : toMoneyString(Number(parseMoney(echoUnit, "unitAmount"))),
+      echoCurrency: echoCurrency === undefined || echoCurrency === null || echoCurrency === "" ? undefined : parseCurrency(echoCurrency),
+      description: optionalString(record.description, 280),
+    });
+  }
+  const tariffIds = new Set<string>();
+  for (const item of items) {
+    if (tariffIds.has(item.tariffId)) {
+      throw new ImpoundError(422, "CHARGE_INVALID", "charge_item_duplicated", "O mesmo item de cobrança foi enviado duas vezes.");
+    }
+    tariffIds.add(item.tariffId);
+  }
+  if (items.filter((item) => item.kind === "REMOVAL").length > 1) {
+    throw new ImpoundError(422, "CHARGE_INVALID", "removal_duplicated", "Só pode haver um item de remoção por processo.");
+  }
+  return items;
+}
+
 export class ImpoundService {
   // occupancy é OPCIONAL: em PR-05 assignSpot é exercitado por teste com o OccupancyService de memória; o wire
   // HTTP (autoridade/impound dirige a alocação) é PR-06.
@@ -173,6 +367,10 @@ export class ImpoundService {
       } | undefined>;
     },
     private readonly entryBranches?: Pick<BranchRepository, "findById" | "findYardBranchId" | "list">,
+    // B-LEG-M12-12C — DI opcional (testes); o padrão segue a persistência do processo, como entryBranchReader().
+    private readonly vehicleTypes?: Pick<VehicleTypeRepository, "findById">,
+    private readonly tariffResolver?: TariffResolver,
+    private readonly tariffs?: Pick<TariffRepository, "findById">,
   ) {}
 
   // B-LEG-M12-07 — resolve a financeira (id → nome) dentro do tenant. A FK composta é o backstop DB; esta
@@ -227,6 +425,7 @@ export class ImpoundService {
       "financialInstitutionId",
     );
     const financed = readOptionalBoolean(query.financed);
+    const restrictionType = parseOptionalRestrictionType(query.restriction_type ?? query.restrictionType);
     const result = await this.repository.listProcesses({
       tenantId: actor.tenantId,
       statuses,
@@ -237,6 +436,7 @@ export class ImpoundService {
       ...(vehicleTypeId === undefined ? {} : { vehicleTypeId }),
       ...(financialInstitutionId === undefined ? {} : { financialInstitutionId }),
       ...(financed === undefined ? {} : { financed }),
+      ...(restrictionType === undefined ? {} : { restrictionType }),
       ...(scope.organizationWide
         ? {}
         : {
@@ -259,7 +459,29 @@ export class ImpoundService {
       limit: parseLimit(query.limit),
       offset: parseOffset(query.offset),
     });
-    return { ...result, items: await this.withEntryBranchNamesMany(actor.tenantId, result.items) };
+    const named = await this.withEntryBranchNamesMany(actor.tenantId, result.items);
+    return { ...result, items: await this.withRestrictionAlerts(actor.tenantId, named) };
+  }
+
+  // A4 — motivos EM TEXTO das restrições ATIVAS de cada linha da página. Duas restrições simultâneas não se
+  // fundem (uma entrada por restrição); processo sem restrição devolve vetor VAZIO, nunca "sem restrição"
+  // (T-03). case_number não desce para a lista (A9/M9/M19).
+  private async withRestrictionAlerts(
+    tenantId: string,
+    items: readonly ImpoundProcessListRow[],
+  ): Promise<ImpoundProcessListRow[]> {
+    if (items.length === 0) return [];
+    const active = await this.repository.listActiveLegalRestrictions(
+      tenantId,
+      items.map((item) => item.id),
+    );
+    const byProcess = new Map<string, LegalRestrictionAlert[]>();
+    for (const restriction of active) {
+      const alerts = byProcess.get(restriction.processId) ?? [];
+      alerts.push({ type: restriction.type, reason: restriction.reason });
+      byProcess.set(restriction.processId, alerts);
+    }
+    return items.map((item) => ({ ...item, restrictionAlerts: byProcess.get(item.id) ?? [] }));
   }
 
   // B-LEG-M12-12b — setores e UOPs do modal de entrada manual e do filtro da lista, lidos sob `impound:read`: o
@@ -354,7 +576,23 @@ export class ImpoundService {
     // RN-PP-016 — o conjunto mínimo do velho é exigido AQUI (servidor), não só no formulário.
     assertManualEntryMinimum({ vehicleBrand, vehicleModel, vehicleColor, removalDocumentNumber, yardId });
 
+    // B-LEG-M12-12C — UM relógio por chamada: a data declarada, a autorização diária, a tarifa e o evento de
+    // abertura usam o mesmo `now` (sem duas leituras que possam discordar).
     const now = new Date();
+    const entryDate = await this.resolveDeclaredEntryDate(actor, body, now);
+    // §3.3.3 — categoria do veículo derivada do tipo quando não informada (a diária e a prévia dependem dela).
+    const vehicleTypeId = parseOptionalUuid(body.vehicle_type_id ?? body.vehicleTypeId, "vehicleTypeId");
+    const vehicleCategory = await this.resolveEntryVehicleCategory(
+      actor.tenantId,
+      parseOptionalVehicleCategory(body.vehicle_category ?? body.vehicleCategory),
+      vehicleTypeId,
+    );
+    const charges = await this.resolveEntryCharges(actor, body, {
+      profileId,
+      yardId,
+      vehicleCategory,
+      date: entryDate.declaredAt ?? now,
+    });
     const financeira = await this.resolveOptionalFinancialInstitution(actor.tenantId, body.financial_institution_id ?? body.financialInstitutionId);
     const created = await this.repository.createProcess({
       tenantId: actor.tenantId,
@@ -365,8 +603,8 @@ export class ImpoundService {
       vehicleModel,
       vehicleColor,
       vehicleYear: nullableYear(body.vehicle_year ?? body.vehicleYear) ?? undefined,
-      vehicleCategory: parseOptionalVehicleCategory(body.vehicle_category ?? body.vehicleCategory),
-      vehicleTypeId: parseOptionalUuid(body.vehicle_type_id ?? body.vehicleTypeId, "vehicleTypeId"),
+      vehicleCategory,
+      vehicleTypeId,
       removalDocumentNumber,
       sealNumber: optionalString(body.seal_number ?? body.sealNumber, 80),
       engineNumber: optionalString(body.engine_number ?? body.engineNumber, 120),
@@ -401,15 +639,289 @@ export class ImpoundService {
       financialInstitutionName: financeira?.name,
       createdBy: actor.userId,
       updatedBy: actor.userId,
-      // Evento de abertura da cadeia (I2): STATUS_CHANGE null→IN_REMOVAL.
+      declaredEnteredAt: entryDate.declaredAt,
+      charges: charges.length > 0 ? charges : undefined,
+      // Evento de abertura da cadeia (I2): STATUS_CHANGE null→IN_REMOVAL. A chave `entryDate` só existe quando há
+      // data declarada (§3.2.7): o hash dos processos sem declaração não muda.
       openingEvent: {
         type: "STATUS_CHANGE",
-        payload: { from: null, to: "IN_REMOVAL", reason: "process_opened" },
+        payload: {
+          from: null,
+          to: "IN_REMOVAL",
+          reason: "process_opened",
+          ...(entryDate.declaredAt
+            ? {
+                entryDate: {
+                  declaredAt: entryDate.declaredAt.toISOString(),
+                  reason: entryDate.reason ?? null,
+                  lateEntryGrantId: entryDate.lateEntryGrantId ?? null,
+                },
+              }
+            : {}),
+        },
         occurredAt: now,
         actorId: actor.userId,
       },
     });
     return this.withEntryBranchNames(actor.tenantId, created);
+  }
+
+  // B-LEG-M12-12C §3.2 — data de entrada declarada na criação. Ordem obrigatória: parse → futura → dia de negócio
+  // (assim "amanhã" devolve entry_date_in_future, nunca late_entry_grant_required). Declarar a data na criação NÃO é
+  // uma correção (§3.2.6): não exige impound:correct_entry_date; fora do dia de negócio exige motivo + autorização
+  // diária concedida por outra pessoa (a trava real de retroatividade).
+  private async resolveDeclaredEntryDate(
+    actor: ImpoundActorContext,
+    body: RawRecord,
+    now: Date,
+  ): Promise<{ readonly declaredAt?: Date; readonly reason?: string; readonly lateEntryGrantId?: string }> {
+    const declaredAt = parseDeclaredEntryDate(body.entered_at ?? body.enteredAt);
+    if (!declaredAt) return {};
+    assertEntryDateNotFuture(declaredAt, now);
+    if (deriveBusinessDate(declaredAt) !== deriveBusinessDate(now)) {
+      const reason = assertNonEmptyString(body.entry_date_reason ?? body.entryDateReason, "entryDateReason", 500);
+      const grant = await this.repository.findLateEntryGrant(actor.tenantId, actor.userId, "impound_entry", deriveBusinessDate(now));
+      if (!grant) {
+        throw new ImpoundError(
+          403,
+          "IMPOUND_LATE_ENTRY_FORBIDDEN",
+          "late_entry_grant_required",
+          "Lançamento fora do prazo exige autorização diária válida.",
+          "enteredAt",
+        );
+      }
+      return { declaredAt, reason, lateEntryGrantId: grant.id };
+    }
+    return { declaredAt, reason: optionalString(body.entry_date_reason ?? body.entryDateReason, 500) };
+  }
+
+  // B-LEG-M12-12C §3.3.3 — o tipo informado tem de existir NA organização (404, nunca um tipo de outra); sem
+  // categoria explícita, a do tipo vale. A categoria explícita (já validada contra VEHICLE_CATEGORIES) vence.
+  private async resolveEntryVehicleCategory(
+    tenantId: string,
+    explicit: string | undefined,
+    vehicleTypeId: string | undefined,
+  ): Promise<string | undefined> {
+    if (!vehicleTypeId) return explicit;
+    const vehicleType = await (await this.vehicleTypeReader()).findById(tenantId, vehicleTypeId);
+    if (!vehicleType) {
+      throw new ImpoundError(404, "IMPOUND_NOT_FOUND", "not_found", "Custody process was not found.");
+    }
+    return explicit ?? vehicleType.category;
+  }
+
+  private async vehicleTypeReader(): Promise<Pick<VehicleTypeRepository, "findById">> {
+    if (this.vehicleTypes) return this.vehicleTypes;
+    if (env.CORE_SAAS_PERSISTENCE !== "prisma") {
+      const { getMemoryVehicleTypeRepositoryForTests } = await import("../vehicle-types/vehicle-types.service.js");
+      return getMemoryVehicleTypeRepositoryForTests();
+    }
+    const { createPrismaVehicleTypeRepository } = await import("../vehicle-types/vehicle-types-prisma.repository.js");
+    return createPrismaVehicleTypeRepository();
+  }
+
+  private async resolveTariffFn(): Promise<TariffResolver> {
+    if (this.tariffResolver) return this.tariffResolver;
+    const { createResolveTariff } = await import("../tariffs/tariff-resolution.js");
+    return createResolveTariff();
+  }
+
+  private async tariffReader(): Promise<Pick<TariffRepository, "findById">> {
+    if (this.tariffs) return this.tariffs;
+    if (env.CORE_SAAS_PERSISTENCE !== "prisma") {
+      const { getMemoryTariffRepositoryForTests } = await import("../tariffs/tariff.service.js");
+      return getMemoryTariffRepositoryForTests();
+    }
+    const { createPrismaTariffRepository } = await import("../tariffs/tariff-prisma.repository.js");
+    return createPrismaTariffRepository();
+  }
+
+  // B-LEG-M12-12C §3.3.1 — itens de cobrança da entrada. O cliente devolve a tarifa que viu; o servidor RECARREGA
+  // a tarifa e grava SEMPRE o preço dela (nenhuma quantia do body é gravada). O eco divergente (a tarifa mudou entre
+  // a prévia e o salvamento) recusa: não se grava preço que o operador não viu. A tarifa tem de ser a que o motor
+  // escolheria para este contexto (guarda de aplicabilidade). Q8 = A (A25): sem itens, com sugestão de remoção na
+  // prévia ⇒ 422 entry_charge_items_required; prévia vazia (ou indisponível) mantém o salvamento sem itens.
+  private async resolveEntryCharges(
+    actor: ImpoundActorContext,
+    body: RawRecord,
+    entry: {
+      readonly profileId: string;
+      readonly yardId: string;
+      readonly vehicleCategory: string | undefined;
+      readonly date: Date;
+    },
+  ): Promise<EntryChargeDraft[]> {
+    const rawItems = body.charge_items ?? body.chargeItems;
+    if (Array.isArray(rawItems) && rawItems.length > 0 && !actor.permissions.includes("charging:create")) {
+      throw new ImpoundError(403, "IMPOUND_FORBIDDEN", "charge_items_forbidden", "O registro de itens de cobrança exige permissão específica.");
+    }
+    const items = parseEntryChargeItems(rawItems);
+    if (items.length === 0) {
+      await this.assertEntryChargeItemsOptional(actor.tenantId, entry);
+      return [];
+    }
+    const context = await this.repository.loadEntryPricingContext(actor.tenantId, entry.profileId, entry.yardId);
+    if (!context) {
+      throw new ImpoundError(404, "IMPOUND_NOT_FOUND", "not_found", "Custody process was not found.");
+    }
+    const tariffs = await this.tariffReader();
+    const resolve = await this.resolveTariffFn();
+    const drafts: EntryChargeDraft[] = [];
+    for (const item of items) {
+      const tariff = await tariffs.findById(actor.tenantId, item.tariffId);
+      if (!tariff) {
+        throw new ImpoundError(404, "IMPOUND_NOT_FOUND", "not_found", "Custody process was not found.");
+      }
+      if (tariff.serviceCatalogId !== item.serviceCatalogId) {
+        throw new ImpoundError(422, "CHARGE_INVALID", "charge_item_source_mismatch", "O item de cobrança não corresponde ao serviço da tarifa.");
+      }
+      const unitAmount = toMoneyString(tariff.unitPrice);
+      const currency = tariff.currency || "BRL";
+      if ((item.echoUnitAmount !== undefined && item.echoUnitAmount !== unitAmount) || (item.echoCurrency !== undefined && item.echoCurrency !== currency)) {
+        throw new ImpoundError(422, "CHARGE_INVALID", "entry_charge_preview_stale", "O valor do item mudou desde a prévia. Confira os itens e salve de novo.");
+      }
+      const applicable = await resolve(entryTariffInput(actor.tenantId, item.serviceCatalogId, context, entry));
+      if (!applicable || applicable.id !== tariff.id) {
+        throw new ImpoundError(422, "CHARGE_INVALID", "entry_charge_tariff_not_applicable", "A tarifa do item não vale para este processo.");
+      }
+      drafts.push({
+        kind: item.kind,
+        tariffId: tariff.id,
+        serviceCatalogId: item.serviceCatalogId,
+        description: item.description ?? tariff.name ?? ENTRY_CHARGE_KIND_LABELS[item.kind],
+        quantity: item.quantity,
+        unitAmount,
+        totalAmount: multiplyMoney(item.quantity, unitAmount),
+        currency,
+      });
+    }
+    return drafts;
+  }
+
+  // Q8 = A — a prévia é auxílio, nunca portão: se ela não resolve (erro do resolvedor, perfil sem catálogo,
+  // sem tarifa vigente), o salvamento sem itens segue permitido (A17).
+  private async assertEntryChargeItemsOptional(
+    tenantId: string,
+    entry: { readonly profileId: string; readonly yardId: string; readonly vehicleCategory: string | undefined; readonly date: Date },
+  ): Promise<void> {
+    let suggested: unknown;
+    try {
+      const context = await this.repository.loadEntryPricingContext(tenantId, entry.profileId, entry.yardId);
+      if (!context) return;
+      suggested = await this.findSuggestedRemoval(tenantId, entry.profileId, context, entry, await this.resolveTariffFn());
+    } catch {
+      return;
+    }
+    if (suggested) {
+      throw new ImpoundError(
+        422,
+        "CHARGE_INVALID",
+        "entry_charge_items_required",
+        "Confirme os itens de cobrança sugeridos para salvar o processo.",
+        "chargeItems",
+      );
+    }
+  }
+
+  // §3.3.4 item 6 — entre os catálogos ATIVOS ligados ao perfil (created_at ASC, id ASC), o primeiro com tarifa
+  // vigente no contexto.
+  private async findSuggestedRemoval(
+    tenantId: string,
+    profileId: string,
+    context: EntryPricingContext,
+    entry: { readonly vehicleCategory: string | undefined; readonly date: Date },
+    resolve: TariffResolver,
+  ): Promise<{ readonly catalogId: string; readonly catalogName: string; readonly tariff: Tariff } | undefined> {
+    // A ordem determinística é do serviço (não depende de o repositório ordenar): created_at ASC, id ASC.
+    const catalogs = [...(await this.repository.listProfileRemovalCatalogs(tenantId, profileId))].sort(
+      (left, right) => left.createdAt.getTime() - right.createdAt.getTime() || (left.id < right.id ? -1 : left.id > right.id ? 1 : 0),
+    );
+    for (const catalog of catalogs) {
+      const tariff = await resolve(entryTariffInput(tenantId, catalog.id, context, entry));
+      if (tariff) return { catalogId: catalog.id, catalogName: catalog.name, tariff };
+    }
+    return undefined;
+  }
+
+  // B-LEG-M12-12C §3.3.4 — prévia dos itens de cobrança da entrada (leitura; nada é lançado). Mesmo recorte do
+  // create: fora dele, 404 (nunca 403, não vaza existência).
+  async previewEntryCharges(actor: ImpoundActorContext, query: RawRecord): Promise<EntryChargePreview> {
+    const profileId = parseOptionalUuid(query.profile_id ?? query.profileId, "profileId");
+    if (!profileId) throw new ImpoundError(400, "IMPOUND_INVALID", "invalid_uuid", "profileId must be a valid UUID.", "profileId");
+    const yardId = parseOptionalUuid(query.yard_id ?? query.yardId, "yardId");
+    if (!yardId) throw new ImpoundError(400, "IMPOUND_INVALID", "invalid_uuid", "yardId must be a valid UUID.", "yardId");
+    // Aceito por compatibilidade e só validado: a filial da tabela é a do pátio (entryTariffInput).
+    parseOptionalUuid(query.branch_id ?? query.branchId, "branchId");
+    const vehicleTypeId = parseOptionalUuid(query.vehicle_type_id ?? query.vehicleTypeId, "vehicleTypeId");
+    const explicitCategory = parseOptionalVehicleCategory(query.vehicle_category ?? query.vehicleCategory);
+    const now = new Date();
+    const declaredAt = parseDeclaredEntryDate(query.entered_at ?? query.enteredAt);
+    if (declaredAt) assertEntryDateNotFuture(declaredAt, now);
+
+    const scope = await this.resolveScope(actor);
+    if (!canAccessScopedResource(scope, { yardId, authorityId: profileId })) {
+      throw new ImpoundError(404, "IMPOUND_NOT_FOUND", "not_found", "Custody process was not found.");
+    }
+    const context = await this.repository.loadEntryPricingContext(actor.tenantId, profileId, yardId);
+    if (!context) {
+      throw new ImpoundError(404, "IMPOUND_NOT_FOUND", "not_found", "Custody process was not found.");
+    }
+    const vehicleCategory = await this.resolveEntryVehicleCategory(actor.tenantId, explicitCategory, vehicleTypeId);
+    const date = declaredAt ?? now;
+    const entry = { vehicleCategory, date };
+    const resolve = await this.resolveTariffFn();
+    const warnings: { code: "NO_REMOVAL_SERVICE" | "NO_CURRENT_TARIFF"; message: string }[] = [];
+
+    const removal = await this.findSuggestedRemoval(actor.tenantId, profileId, context, entry, resolve);
+    const items: EntryChargePreviewItem[] = [];
+    if (removal) {
+      const unitAmount = toMoneyString(removal.tariff.unitPrice);
+      items.push({
+        source: "PROFILE_REMOVAL",
+        serviceCatalogId: removal.catalogId,
+        serviceCatalogName: removal.catalogName,
+        kind: "REMOVAL",
+        kindLabel: ENTRY_CHARGE_KIND_LABELS.REMOVAL,
+        billingMode: removal.tariff.billingMode ?? null,
+        billingModeLabel: billingModeLabel(removal.tariff.billingMode),
+        quantity: "1",
+        unitAmount,
+        totalAmount: multiplyMoney("1", unitAmount),
+        currency: removal.tariff.currency || "BRL",
+        tariffId: removal.tariff.id,
+        editable: true,
+      });
+    } else {
+      warnings.push({ code: "NO_REMOVAL_SERVICE", message: "Nenhum item de remoção sugerido para este perfil e tipo de veículo." });
+    }
+
+    let daily: EntryChargePreviewDaily | null = null;
+    if (context.dailyServiceCatalogId) {
+      const tariff = await resolve(entryTariffInput(actor.tenantId, context.dailyServiceCatalogId, context, entry));
+      if (tariff) {
+        daily = {
+          serviceCatalogId: context.dailyServiceCatalogId,
+          serviceCatalogName: context.dailyServiceCatalogName ?? tariff.name ?? "Diária",
+          billingMode: tariff.billingMode ?? null,
+          billingModeLabel: billingModeLabel(tariff.billingMode),
+          quantity: "1",
+          unitAmount: toMoneyString(tariff.unitPrice),
+          currency: tariff.currency || "BRL",
+          tariffId: tariff.id,
+          previewOnly: true,
+        };
+      }
+    }
+    // A MESMA frase de ChargeService.getEntryTariffWarning (a tela não diz duas coisas diferentes).
+    if (!daily) warnings.push({ code: "NO_CURRENT_TARIFF", message: NO_CURRENT_TARIFF_MESSAGE });
+
+    return {
+      entryDate: date,
+      currency: items[0]?.currency ?? daily?.currency ?? "BRL",
+      items,
+      daily,
+      warnings,
+    };
   }
 
   // Ω5P PR-16 — READ-PORT do owner-portal (BFF público, ator de SISTEMA escopado ao tenant vinculado; SEM RBAC
@@ -649,6 +1161,7 @@ export class ImpoundService {
 
   async update(actor: ImpoundActorContext, processId: string, body: RawRecord): Promise<ImpoundProcess> {
     const current = await this.get(actor, processId);
+    assertNoSealWrite(body);
     if (current.status === "IN_REMOVAL") {
       throw new ImpoundError(409, "IMPOUND_CONFLICT", "process_not_confirmed", "Only a confirmed custody process can be corrected.");
     }
@@ -778,6 +1291,11 @@ export class ImpoundService {
     const process = await this.get(actor, processId);
     const to = parseStatus(body.to);
     const reason = parseOptionalReason(body.reason);
+    const sealInput = body.sealNumber ?? body.seal_number;
+    if (sealInput !== undefined && !(process.status === "IN_REMOVAL" && to === "RECEPTION")) {
+      throw new ImpoundError(400, "IMPOUND_INVALID", "seal_only_on_reception", "Lacre só pode ser confirmado na chegada.");
+    }
+    const sealNumber = sealInput === undefined ? undefined : optionalString(sealInput, 80);
 
     // F2 (I3 REAL) — a guarda RECEPTION→ACTIVE_CUSTODY lê a VISTORIA de recepção REAL do processo, NÃO um flag do
     // cliente. `body.inspection_complete` foi REMOVIDO/ignorado: forjá-lo NÃO burla a guarda. Para as demais
@@ -793,6 +1311,7 @@ export class ImpoundService {
       to: decision.to,
       setEnteredAt: decision.setEnteredAt,
       setFrozenAt: decision.setFrozenAt,
+      sealNumber,
       event: {
         type: "STATUS_CHANGE",
         payload: { from: decision.from, to: decision.to, reason: decision.reason ?? null },
@@ -800,6 +1319,90 @@ export class ImpoundService {
         actorId: actor.userId,
       },
     });
+  }
+
+  // ── B-LEG-M01-04a: restrições legais e perfil operacional ─────────────────────────────────────────────────
+  // A7/§1.7 — a permissão é conferida AQUI (autoridade final), não só no middleware: chamada de serviço sem
+  // HTTP passa pelo mesmo portão. O recorte (pátio/autoridade) e o tenant vêm das claims em getWithScope;
+  // processo de outra organização devolve 404, nunca 403 (não vaza existência).
+
+  // A5 — dossiê: processo + restrições + perfil operacional. caseNumber só aparece nesta superfície (A9/E6).
+  async getDetail(actor: ImpoundActorContext, processId: string): Promise<ImpoundProcessDetail> {
+    this.assertPermission(actor, "impound:read", "legal_read_forbidden", "A leitura do dossiê exige permissão.");
+    const { process } = await this.getWithScope(actor, processId);
+    const [named, legalRestrictions, operationalProfile] = await Promise.all([
+      this.withEntryBranchNames(actor.tenantId, process),
+      this.repository.listLegalRestrictions(actor.tenantId, process.id),
+      this.repository.getOperationalProfile(actor.tenantId, process.id),
+    ]);
+    return { process: named, legalRestrictions, operationalProfile };
+  }
+
+  async listLegalRestrictions(actor: ImpoundActorContext, processId: string): Promise<readonly ProcessLegalRestriction[]> {
+    this.assertPermission(actor, "impound:read", "legal_read_forbidden", "A leitura das restrições exige permissão.");
+    const { process } = await this.getWithScope(actor, processId);
+    return this.repository.listLegalRestrictions(actor.tenantId, process.id);
+  }
+
+  // A10/T-23 — registrar ou encerrar restrição NÃO toca status, arestas da FSM nem liberação (P-D6 = A:
+  // restrição legal é só ALERTA; JUDICIAL_HOLD continua sendo a única trava existente).
+  async createLegalRestriction(actor: ImpoundActorContext, processId: string, body: RawRecord): Promise<ProcessLegalRestriction> {
+    this.assertPermission(actor, "impound:update", "legal_write_forbidden", "O registro de restrição legal exige permissão.");
+    const { process } = await this.getWithScope(actor, processId);
+    // E4/A16 — origin=EXTERNAL_LOOKUP é recusado aqui, com ou sem HTTP: só o adaptador interno do bloco 13 a cria.
+    const draft = parseLegalRestrictionCreate(body);
+    return this.repository.createLegalRestriction({
+      tenantId: actor.tenantId,
+      processId: process.id,
+      ...draft,
+      createdBy: actor.userId,
+    });
+  }
+
+  async updateLegalRestriction(
+    actor: ImpoundActorContext,
+    processId: string,
+    restrictionId: string,
+    body: RawRecord,
+  ): Promise<ProcessLegalRestriction> {
+    this.assertPermission(actor, "impound:update", "legal_write_forbidden", "A baixa de restrição legal exige permissão.");
+    const { process } = await this.getWithScope(actor, processId);
+    const draft = parseLegalRestrictionUpdate(body);
+    const updated = await this.repository.updateLegalRestriction({
+      tenantId: actor.tenantId,
+      processId: process.id,
+      restrictionId: parseRequiredUuid(restrictionId, "restrictionId"),
+      ...draft,
+      updatedBy: actor.userId,
+    });
+    if (!updated) {
+      throw new ImpoundError(404, "IMPOUND_NOT_FOUND", "restriction_not_found", "A restrição não foi encontrada.");
+    }
+    return updated;
+  }
+
+  // §1.1 — perfil operacional: km CALCULADO da remoção e tipo de plataforma do guincho. `declared_vehicle_value`
+  // é somente leitura nesta superfície (a coluna existe para a carga do M14) e não toca cobrança.
+  async updateOperationalProfile(
+    actor: ImpoundActorContext,
+    processId: string,
+    body: RawRecord,
+  ): Promise<ProcessOperationalProfile> {
+    this.assertPermission(actor, "impound:update", "profile_write_forbidden", "A atualização do perfil operacional exige permissão.");
+    const { process } = await this.getWithScope(actor, processId);
+    const draft = parseOperationalProfileBody(body);
+    return this.repository.upsertOperationalProfile({
+      tenantId: actor.tenantId,
+      processId: process.id,
+      ...draft,
+      updatedBy: actor.userId,
+    });
+  }
+
+  private assertPermission(actor: ImpoundActorContext, permission: string, reason: string, message: string): void {
+    if (!actor.permissions.includes(permission as ImpoundActorContext["permissions"][number])) {
+      throw new ImpoundError(403, "IMPOUND_FORBIDDEN", reason, message);
+    }
   }
 
   // ── PR-06: vistoria de recepção (I3 / art. 9º I / art. 14) ────────────────────────────────────────────────
@@ -835,6 +1438,7 @@ export class ImpoundService {
   // digitada errada casando o plate_key de OUTRO veículo). Metadado do agregado, fora da FSM/hash-chain.
   async saveInspection(actor: ImpoundActorContext, processId: string, body: RawRecord): Promise<IntakeInspection> {
     const process = await this.get(actor, processId);
+    assertNoSealWrite(body);
     const inspectedAtRaw = body.inspected_at ?? body.inspectedAt;
     const inspectedAt =
       inspectedAtRaw === undefined || inspectedAtRaw === null || inspectedAtRaw === "" ? undefined : parseInspectedAt(inspectedAtRaw);

@@ -1,7 +1,7 @@
 import type { CSSProperties, FormEvent, ReactNode } from "react";
 import { useEffect, useMemo, useRef, useState } from "react";
 
-import { Alert, Badge, Button, Checkbox, EmptyState, ErrorState, Input, Modal, Select, StepList } from "../../../../components/ui";
+import { Alert, Badge, Button, Checkbox, EmptyState, ErrorState, Input, Modal, Select, Skeleton, StepList } from "../../../../components/ui";
 import { AddressFields, type AddressValue } from "../../../../components/patterns/AddressFields";
 import { ApiError } from "../../../../services/api/client";
 import { listProfilesFromApi } from "../../profiles/profiles.service";
@@ -10,12 +10,17 @@ import { listYardsFromApi } from "../../yards/yards.service";
 import type { YardItem } from "../../yards/yards.types";
 import { listVehicleTypesFromApi } from "../../../registry/vehicle-types/vehicle-types.service";
 import type { VehicleTypeItem } from "../../../registry/vehicle-types/vehicle-types.types";
+import { formatMoney } from "../../charges/charges.adapter";
 import {
+  chargeItemFromPreview,
+  describeProcessCreateFailure,
+  entryDateInputValue,
+  entryDateIsAnotherDay,
+  entryDateToIso,
   firstStepWithError,
   processCreateFieldStep,
-  processCreateServerField,
-  processCreateServerMessage,
   removalTimesWarning,
+  selectEntryChargeItems,
   validateProcessCreate,
 } from "../processes.adapter";
 import {
@@ -26,8 +31,9 @@ import {
   writeProcessDraft,
   type ProcessDraft,
 } from "../processes.draft";
-import { createProcess, listProcessBranchOptions } from "../processes.service";
+import { createProcess, listEntryChargePreview, listProcessBranchOptions } from "../processes.service";
 import type {
+  EntryChargePreviewState,
   ProcessBranchOptions,
   ProcessCreateField,
   ProcessCreatePayload,
@@ -40,9 +46,10 @@ import type {
 // passos — Veículo e proprietário · Origem e remoção · Conferir e salvar —, rascunho guardado no navegador, pátio
 // obrigatório (pré-escolhido quando o acesso tem um só), setor e UOP do recorte com os padrões do servidor, lacre,
 // nº do motor e os dados da remoção. A UI só molda e confere antes de enviar; o servidor exige o mínimo (B-LEG-M12-12)
-// e, se recusar, a tela volta ao passo do campo apontado. Ficam fora deste bloco: data de entrada e itens de cobrança
-// (B-LEG-M12-12C), auto socorro (PR #709), CPF/CNPJ do proprietário (PRs #708/#712) e a financeira com inclusão
-// rápida (componente do B-LEG-M12-07b).
+// e, se recusar, a tela volta ao passo do campo apontado. B-LEG-M12-12C: "Entrada (data e hora)" no passo 2 (padrão:
+// agora; nunca futura; de outro dia pede motivo) e, no passo 3, os "Itens de cobrança da entrada" que o servidor
+// sugere (a diária só como prévia). Ficam fora: auto socorro (PR #709), CPF/CNPJ do proprietário (PRs #708/#712) e a
+// financeira com inclusão rápida (componente do B-LEG-M12-07b).
 const gridStyle: CSSProperties = { display: "grid", gridTemplateColumns: "repeat(2, minmax(0, 1fr))", gap: "var(--space-12)" };
 const fullWidth: CSSProperties = { gridColumn: "1 / -1" };
 const sectionTitle: CSSProperties = { gridColumn: "1 / -1", margin: "var(--space-8) 0 0", fontSize: "var(--text-sm)", fontWeight: 700, color: "var(--text-secondary)" };
@@ -52,6 +59,8 @@ const summaryGrid: CSSProperties = { display: "grid", gridTemplateColumns: "minm
 const summaryLabel: CSSProperties = { color: "var(--text-secondary)", fontSize: "var(--text-sm)" };
 const warningStyle: CSSProperties = { display: "block", margin: "var(--space-4) 0 0", fontSize: "var(--text-sm)", color: "var(--color-status-warning)" };
 const tagRow: CSSProperties = { display: "flex", gap: "var(--space-8)", alignItems: "center", marginTop: "var(--space-4)" };
+const chargesBlock: CSSProperties = { marginTop: "var(--space-16)" };
+const moneyCell: CSSProperties = { textAlign: "right", fontVariantNumeric: "tabular-nums" };
 
 const STEP_NAMES = ["Veículo e proprietário", "Origem e remoção", "Conferir e salvar"] as const;
 
@@ -67,7 +76,11 @@ export function NovoProcessoModal({
   readonly onCreated: (created: ProcessDetail | null, warnings: readonly ProcessCreateWarning[]) => void;
 }) {
   const draftKey = processDraftKey(context.tenantId);
-  const [form, setForm] = useState<ProcessDraft>(() => readProcessDraft(draftKey) ?? EMPTY_PROCESS_DRAFT);
+  // Sem data no rascunho, a entrada começa em "agora" (o minuto corrente, neste navegador).
+  const [form, setForm] = useState<ProcessDraft>(() => {
+    const draft = readProcessDraft(draftKey) ?? EMPTY_PROCESS_DRAFT;
+    return draft.enteredAt ? draft : { ...draft, enteredAt: entryDateInputValue(new Date()) };
+  });
   const [profiles, setProfiles] = useState<ProfileItem[]>([]);
   const [yards, setYards] = useState<YardItem[]>([]);
   const [yardState, setYardState] = useState<LoadState>("loading");
@@ -77,6 +90,8 @@ export function NovoProcessoModal({
   const [fieldErrors, setFieldErrors] = useState<Partial<Record<ProcessCreateField, string>>>({});
   const [serverError, setServerError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
+  const [preview, setPreview] = useState<EntryChargePreviewState>({ status: "idle" });
+  const [previewNonce, setPreviewNonce] = useState(0);
   const saved = useRef(false);
   const step = Math.min(Math.max(form.step, 0), 2);
 
@@ -139,6 +154,38 @@ export function NovoProcessoModal({
     };
   }, [context, yardId]);
 
+  // Prévia dos itens de cobrança: refeita quando perfil, pátio, setor, tipo ou data mudam (e no "Tentar de novo").
+  // Resposta velha não sobrescreve a nova; 403 esconde a seção (o servidor segue sendo a autoridade).
+  const enteredIso = entryDateToIso(form.enteredAt);
+  const { profileId, branchId, vehicleTypeId } = form;
+  useEffect(() => {
+    if (!profileId || !yardId) {
+      setPreview({ status: "idle" });
+      return;
+    }
+    let active = true;
+    setPreview({ status: "loading" });
+    listEntryChargePreview(context, { profileId, yardId, branchId: branchId || undefined, vehicleTypeId: vehicleTypeId || undefined, enteredAt: enteredIso })
+      .then((data) => {
+        if (!active) return;
+        setPreview({ status: "ready", preview: data });
+        setForm((current) => ({ ...current, chargeItems: selectEntryChargeItems(data, current.chargeItems, current.chargeItemsTouched) }));
+      })
+      .catch((error: unknown) => {
+        if (!active) return;
+        if (error instanceof ApiError && error.status === 403) {
+          setPreview({ status: "forbidden" });
+          setForm((current) => ({ ...current, chargeItems: [] }));
+        } else {
+          setPreview({ status: "error" });
+        }
+      });
+    return () => {
+      active = false;
+    };
+  }, [context, profileId, yardId, branchId, vehicleTypeId, enteredIso, previewNonce]);
+
+  const anotherDay = entryDateIsAnotherDay(form.enteredAt);
   const payload = useMemo<ProcessCreatePayload>(
     () => ({
       profileId: form.profileId,
@@ -169,9 +216,23 @@ export function NovoProcessoModal({
       ownerAddress: form.ownerAddress,
       legalBasis: form.legalBasis.trim() || undefined,
       authorityCaseNumber: form.caseNumber.trim() || undefined,
+      enteredAt: entryDateToIso(form.enteredAt),
+      entryDateReason: anotherDay ? form.entryDateReason.trim() || undefined : undefined,
+      chargeItems: preview.status === "ready" ? form.chargeItems : undefined,
     }),
-    [form],
+    [form, anotherDay, preview.status],
   );
+
+  function toggleChargeItem(tariffId: string, checked: boolean) {
+    if (preview.status !== "ready") return;
+    const { preview: data } = preview;
+    setForm((current) => {
+      // Marcar devolve o item com o valor da prévia; desmarcar o tira. A ordem segue a da prévia.
+      const kept = current.chargeItems.filter((item) => item.tariffId !== tariffId);
+      const added = checked ? data.items.filter((item) => item.tariffId === tariffId).map((item) => chargeItemFromPreview(item, data.currency)) : [];
+      return { ...current, chargeItems: selectEntryChargeItems(data, [...kept, ...added], true), chargeItemsTouched: true };
+    });
+  }
 
   function goTo(next: number) {
     setServerError(null);
@@ -215,18 +276,14 @@ export function NovoProcessoModal({
       clearProcessDraft(draftKey);
       onCreated(result.process, result.warnings);
     } catch (error) {
-      const field = error instanceof ApiError ? processCreateServerField(error.field) : null;
-      if (field) {
-        // O servidor recusou um campo: volta ao passo dele, com o campo marcado. Nada foi gravado.
-        setFieldErrors({ [field]: processCreateServerMessage(field) });
-        setServerError(`${processCreateServerMessage(field)} Volte ao passo ${processCreateFieldStep(field) + 1}: o campo com problema fica marcado. Nada foi gravado.`);
-        set("step", processCreateFieldStep(field));
-      } else if (error instanceof ApiError && error.status === 409) {
-        setServerError("Já existe um processo com estes dados nesta organização.");
-      } else if (error instanceof ApiError && (error.status === 400 || error.status === 422)) {
-        setServerError("Dados do processo inválidos. Revise os campos e tente novamente.");
-      } else if (error instanceof ApiError && error.status === 404) {
-        setServerError("O pátio, o setor ou a UOP escolhidos não estão no seu acesso. Revise o passo 2.");
+      if (error instanceof ApiError && error.status !== 401 && error.status < 500) {
+        // O servidor recusou: a criação é atômica, nada foi gravado. Com campo, volta ao passo dele com o campo
+        // marcado; preço ou tarifa mudados pedem uma prévia nova.
+        const failure = describeProcessCreateFailure({ status: error.status, reason: error.reason, field: error.field });
+        if (failure.field) setFieldErrors({ [failure.field]: failure.message });
+        setServerError(failure.message);
+        if (failure.step !== null) set("step", failure.step);
+        if (failure.refreshPreview) setPreviewNonce((value) => value + 1);
       } else {
         setServerError(error instanceof Error ? error.message : "Não foi possível registrar o processo.");
       }
@@ -413,6 +470,31 @@ export function NovoProcessoModal({
       </p>
 
       <h3 style={sectionTitle}>Remoção</h3>
+      <Field error={fieldError("enteredAt")}>
+        <Input
+          label="Entrada (data e hora)"
+          type="datetime-local"
+          value={form.enteredAt}
+          max={entryDateInputValue(new Date())}
+          onChange={(event) => set("enteredAt", event.target.value)}
+          aria-invalid={invalid("enteredAt")}
+          helper="Padrão: agora. Não aceita data futura."
+        />
+      </Field>
+      {anotherDay ? (
+        <Field error={fieldError("entryDateReason")}>
+          <Input
+            label="Motivo do lançamento de outro dia *"
+            value={form.entryDateReason}
+            maxLength={500}
+            onChange={(event) => set("entryDateReason", event.target.value)}
+            aria-invalid={invalid("entryDateReason")}
+            helper="Data de outro dia exige a autorização diária de lançamento fora do prazo."
+          />
+        </Field>
+      ) : (
+        <div />
+      )}
       <div style={fullWidth}>
         <Input label="Motorista" value={form.driverName} maxLength={160} onChange={(event) => set("driverName", event.target.value)} />
       </div>
@@ -433,6 +515,7 @@ export function NovoProcessoModal({
 
   const vehicleSummary = [[form.brand, form.model].filter(Boolean).join(" "), form.color, form.year].filter((part) => part && String(part).trim()).join(" · ");
   const reviewStep = (
+    <>
     <dl style={summaryGrid}>
       <Summary label="Placa" value={form.unidentified ? "Bem não identificado" : form.plate || form.chassis || form.renavam} />
       <Summary label="Veículo" value={vehicleSummary} />
@@ -448,13 +531,22 @@ export function NovoProcessoModal({
         form.removalDistanceKm ? `${form.removalDistanceKm} km` : "",
         [form.removalOriginCity, form.removalDestinationCity].filter(Boolean).join(" → "),
       ].filter(Boolean).join(" · ")} />
+      <Summary label="Entrada" value={formatEntryDate(form.enteredAt)} />
     </dl>
+    <EntryChargeItemsSection
+      state={preview}
+      selected={form.chargeItems.map((item) => item.tariffId)}
+      error={fieldErrors.chargeItems}
+      onToggle={toggleChargeItem}
+      onRetry={() => setPreviewNonce((value) => value + 1)}
+    />
+    </>
   );
 
   const bodies = [vehicleStep, originStep, reviewStep];
   const summaries = [
     [form.unidentified ? "Bem não identificado" : form.plate || form.chassis || form.renavam, vehicleSummary].filter(Boolean).join(" · "),
-    [form.removalDocumentNumber, yardName, sectorName, uopName].filter(Boolean).join(" · "),
+    [form.removalDocumentNumber, yardName, sectorName, uopName, formatEntryDate(form.enteredAt)].filter(Boolean).join(" · "),
     "",
   ];
 
@@ -483,22 +575,147 @@ export function NovoProcessoModal({
             children: index < step ? <p className="ui-steps__resumo">{summaries[index] || "—"}</p> : bodies[index],
           }))}
         />
-        <footer style={footerStyle}>
-          <Button type="button" variant="ghost" onClick={cancel} disabled={saving}>
-            Cancelar
-          </Button>
-          {step > 0 ? (
-            <Button type="button" variant="secondary" onClick={() => goTo(step - 1)} disabled={saving}>
-              Voltar
-            </Button>
-          ) : null}
-          <Button type="submit" disabled={saving}>
-            {step < 2 ? "Próximo" : saving ? "Salvando…" : "Salvar processo"}
-          </Button>
-        </footer>
+        <NovoProcessoFooter step={step} saving={saving} previewStatus={preview.status} onCancel={cancel} onBack={() => goTo(step - 1)} />
       </form>
     </Modal>
   );
+}
+
+/**
+ * Rodapé do modal. A prévia dos itens é ajuda, não trava: com ela em erro, "Salvar processo" segue habilitado (o
+ * processo pode nascer sem os itens, que se lançam depois na aba de cobrança).
+ */
+export function NovoProcessoFooter({
+  step,
+  saving,
+  previewStatus,
+  onCancel,
+  onBack,
+}: {
+  readonly step: number;
+  readonly saving: boolean;
+  readonly previewStatus: EntryChargePreviewState["status"];
+  readonly onCancel: () => void;
+  readonly onBack: () => void;
+}) {
+  return (
+    <footer style={footerStyle}>
+      {step === 2 && previewStatus === "error" ? (
+        <p style={{ ...noteStyle, margin: "0 auto 0 0", alignSelf: "center" }}>Sem a prévia, o processo pode ser salvo e os itens lançados depois.</p>
+      ) : null}
+      <Button type="button" variant="ghost" onClick={onCancel} disabled={saving}>
+        Cancelar
+      </Button>
+      {step > 0 ? (
+        <Button type="button" variant="secondary" onClick={onBack} disabled={saving}>
+          Voltar
+        </Button>
+      ) : null}
+      <Button type="submit" disabled={saving}>
+        {step < 2 ? "Próximo" : saving ? "Salvando…" : "Salvar processo"}
+      </Button>
+    </footer>
+  );
+}
+
+/**
+ * B-LEG-M12-12C — "Itens de cobrança da entrada" (passo 3): o que o servidor sugere para o perfil, o pátio, o tipo e
+ * a data. Remoção marcável (vai na criação com a tarifa e o valor mostrados); a diária é só prévia (o motor a lança
+ * dia a dia depois da recepção). Nenhum identificador técnico na tela.
+ */
+export function EntryChargeItemsSection({
+  state,
+  selected,
+  error,
+  onToggle,
+  onRetry,
+}: {
+  readonly state: EntryChargePreviewState;
+  readonly selected: readonly string[];
+  readonly error?: string;
+  readonly onToggle: (tariffId: string, checked: boolean) => void;
+  readonly onRetry: () => void;
+}) {
+  if (state.status === "forbidden") return null;
+  let body: ReactNode;
+  if (state.status === "idle") {
+    body = <p style={noteStyle}>Escolha o perfil e o pátio no passo 2 para ver os itens sugeridos.</p>;
+  } else if (state.status === "loading") {
+    body = <Skeleton lines={2} />;
+  } else if (state.status === "error") {
+    body = (
+      <Alert title="Não foi possível calcular a prévia" tone="warning">
+        <span>O processo pode ser salvo sem os itens. </span>
+        <Button type="button" variant="secondary" onClick={onRetry}>
+          Tentar de novo
+        </Button>
+      </Alert>
+    );
+  } else {
+    const { preview } = state;
+    const warnings = preview.warnings.map((warning) => warning.message);
+    if (preview.items.length === 0 && !preview.daily) {
+      body = <EmptyState title="Nenhum item sugerido para este perfil e tipo de veículo" detail={warnings.join(" ") || "Os itens podem ser lançados depois, na aba de cobrança."} />;
+    } else {
+      body = (
+        <>
+          <div className="ui-table-wrap">
+            <table className="ui-table">
+              <thead>
+                <tr>
+                  <th>Item</th>
+                  <th>Cobrança</th>
+                  <th style={moneyCell}>Qtd.</th>
+                  <th style={moneyCell}>Valor</th>
+                </tr>
+              </thead>
+              <tbody>
+                {preview.items.map((item) => (
+                  <tr key={item.tariffId}>
+                    <td>
+                      <Checkbox
+                        label={`${item.serviceCatalogName} — sugerido pelo perfil`}
+                        checked={selected.includes(item.tariffId)}
+                        onChange={(event) => onToggle(item.tariffId, event.target.checked)}
+                      />
+                    </td>
+                    <td>{item.billingModeLabel}</td>
+                    <td style={moneyCell}>{item.quantity.replace(".", ",")}</td>
+                    <td style={moneyCell}>{formatMoney(item.totalAmount, preview.currency)}</td>
+                  </tr>
+                ))}
+                {preview.daily ? (
+                  <tr>
+                    <td>
+                      {preview.daily.serviceCatalogName} — sugerido pelo tipo de veículo <Badge tone="info">prévia</Badge>
+                    </td>
+                    <td>{preview.daily.billingModeLabel}</td>
+                    <td style={moneyCell}>{preview.daily.quantity.replace(".", ",")}</td>
+                    <td style={moneyCell}>{formatMoney(preview.daily.unitAmount, preview.daily.currency)}</td>
+                  </tr>
+                ) : null}
+              </tbody>
+            </table>
+          </div>
+          <p style={noteStyle}>A diária é só prévia: ela é lançada dia a dia depois da recepção, com a tarifa da data de entrada.</p>
+          {warnings.length > 0 ? <p style={warningStyle} role="status">{warnings.join(" ")}</p> : null}
+        </>
+      );
+    }
+  }
+  return (
+    <section style={chargesBlock} aria-label="Itens de cobrança da entrada">
+      <h3 style={{ ...sectionTitle, margin: "0 0 var(--space-8)" }}>Itens de cobrança da entrada</h3>
+      {body}
+      {error ? <small className="form-error">{error}</small> : null}
+    </section>
+  );
+}
+
+function formatEntryDate(value: string): string {
+  const parsed = new Date(value);
+  if (!value || Number.isNaN(parsed.getTime())) return "";
+  return parsed.toLocaleString("pt-BR", { day: "2-digit", month: "2-digit", year: "numeric", hour: "2-digit", minute: "2-digit" });
 }
 
 function Field({ children, error, tag }: { readonly children: ReactNode; readonly error?: ReactNode; readonly tag?: ReactNode }) {

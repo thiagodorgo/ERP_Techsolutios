@@ -297,3 +297,22 @@ export function parseSortDir(value: unknown): ImpoundSortDir | undefined {
   }
   return dir;
 }
+
+// B-LEG-M01-04a (E1 / Emenda 1d item 2) — o lacre nasce SOMENTE de duas portas: a declaração do cadastro
+// (POST /impound-processes, coluna `seal_number`) e a confirmação de chegada (transição IN_REMOVAL→RECEPTION,
+// evento SEAL). PATCH de processo, vistoria e perfil operacional NÃO são porta alternativa: a presença do
+// campo é recusada com 400, em vez de ser ignorada em silêncio.
+export function assertNoSealWrite(body: Record<string, unknown>): void {
+  const hasSnake = Object.prototype.hasOwnProperty.call(body, "seal_number");
+  const hasCamel = Object.prototype.hasOwnProperty.call(body, "sealNumber");
+  if (!hasSnake && !hasCamel) return;
+  const snake = body.seal_number;
+  const camel = body.sealNumber;
+  if ((!hasSnake || snake === undefined || snake === null) && (!hasCamel || camel === undefined || camel === null)) return;
+  throw new ImpoundError(
+    400,
+    "IMPOUND_INVALID",
+    "seal_not_writable_here",
+    "O lacre só é escrito no cadastro ou confirmado na chegada.",
+  );
+}

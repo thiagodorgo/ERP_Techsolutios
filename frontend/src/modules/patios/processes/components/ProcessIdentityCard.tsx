@@ -45,6 +45,10 @@ export function ProcessIdentityCard({
           <Info label="Nº do procedimento" value={process.authorityCaseNumber ?? "—"} />
           <Info label="Nº do auto/BO" value={process.incidentReportNumber ?? "—"} />
           <Info label="Entrada no pátio" value={formatDateTime(process.enteredAt)} />
+          {/* B-LEG-M12-12C: antes da recepção, a data que a entrada informou (vale só quando a recepção confirma). */}
+          {!process.enteredAt && process.declaredEnteredAt ? (
+            <Info label="Entrada informada" value={`${formatDateTime(process.declaredEnteredAt)} — confirma na recepção`} />
+          ) : null}
           {process.frozenAt ? <Info label="Congelamento" value={formatDateTime(process.frozenAt)} /> : null}
           {process.vehicleUnidentified && process.unidentifiedReason ? <Info label="Justificativa (não identificado)" value={process.unidentifiedReason} /> : null}
           {process.removalCalledTime ? <Info label="Hora do chamado" value={process.removalCalledTime} /> : null}

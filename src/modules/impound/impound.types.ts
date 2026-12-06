@@ -43,6 +43,7 @@ export const CUSTODY_EVENT_TYPES = [
   "NOTIFICATION",
   "PRESENTATION",
   "STATUS_CHANGE",
+  "SEAL",
   "RELEASE",
   // Ω5P PR-10a — SETTLEMENT: registro do ATO DE QUITAÇÃO (settled_*) na cadeia hash (I2). type é TEXT livre no
   // banco; a union é a allowlist da APP. RELEASE já existia (consumação da liberação).
@@ -77,6 +78,12 @@ export type ProcessRegime = {
   readonly dailyCap: DailyCap;
   readonly releaseRequirements: readonly ReleaseRequirement[];
   readonly dailyServiceCatalogId?: string;
+  // B-LEG-M03-03a (R-6) — regras de data e termos da diária congelados na abertura (retrato). Processo
+  // anterior à migração ⇒ regras false e termos ausentes (conta como hoje). Decimais como string canônica.
+  readonly dailyDateMidnightRule?: boolean;
+  readonly dailyDateOvernightRule?: boolean;
+  readonly dailyFreeAllowance?: string;
+  readonly dailyQuantityCap?: string;
 };
 
 export type ImpoundProcess = {
@@ -121,6 +128,9 @@ export type ImpoundProcess = {
   readonly uopName?: string;
   readonly status: ImpoundStatus;
   readonly enteredAt?: Date;
+  // B-LEG-M12-12C — data de entrada INFORMADA na criação (t4-07). NÃO é o t0 do motor de diárias nem do de
+  // notificações (esses leem enteredAt): vira enteredAt na recepção (IN_REMOVAL → RECEPTION).
+  readonly declaredEnteredAt?: Date;
   readonly frozenAt?: Date;
   readonly originAuthority: string;
   readonly originAgentName?: string;
@@ -211,8 +221,44 @@ export type CreateImpoundProcessInput = {
   readonly financialInstitutionName?: string;
   readonly createdBy?: string;
   readonly updatedBy?: string;
+  // B-LEG-M12-12C — data de entrada declarada na criação (coluna declared_entered_at; nunca entered_at aqui).
+  readonly declaredEnteredAt?: Date;
   // Evento de abertura (STATUS_CHANGE null→IN_REMOVAL) computado na MESMA tx do INSERT do processo.
   readonly openingEvent: CustodyEventDraft;
+  // B-LEG-M12-12C — itens de cobrança da entrada (t4-13), gravados na MESMA tx/unidade do processo, na ordem
+  // recebida, cada um com o seu evento CHARGE_ACCRUAL encadeado depois da abertura. O preço é o da tarifa,
+  // resolvido pelo serviço e reconferido sob a tx pelo repositório (nunca um valor vindo do cliente).
+  readonly charges?: readonly EntryChargeDraft[];
+};
+
+// B-LEG-M12-12C — encargo da entrada já resolvido pelo serviço. `unitAmount`/`currency` são os da tarifa NO
+// momento da resolução; o repositório relê a tarifa dentro da transação e recusa (422 entry_charge_preview_stale)
+// se ela mudou entre a resolução e a gravação. Dinheiro em string canônica "0.00".
+export type EntryChargeDraft = {
+  readonly kind: "REMOVAL" | "ADDITIONAL";
+  readonly tariffId: string;
+  readonly serviceCatalogId: string;
+  readonly description?: string;
+  readonly quantity: string;
+  readonly unitAmount: string;
+  readonly totalAmount: string;
+  readonly currency: string;
+};
+
+// B-LEG-M12-12C — o que a prévia e a criação precisam saber para resolver a tarifa com as MESMAS entradas do motor
+// de diárias (loadAccrualContext): escopo do perfil, catálogo da diária do perfil e a filial do PÁTIO.
+export type EntryPricingContext = {
+  readonly profileScope?: "PUBLIC_AGREEMENT" | "PRIVATE_CONTRACT";
+  readonly dailyServiceCatalogId?: string;
+  readonly dailyServiceCatalogName?: string;
+  readonly yardBranchId?: string;
+};
+
+// B-LEG-M12-12C — catálogo de serviço ATIVO ligado ao perfil por custody_profile_id ("sugerido pelo perfil").
+export type EntryCatalogRef = {
+  readonly id: string;
+  readonly name: string;
+  readonly createdAt: Date;
 };
 
 export type UpdateImpoundProcessInput = {
@@ -289,6 +335,7 @@ export type ListImpoundProcessInput = {
   readonly vehicleTypeId?: string;
   readonly financialInstitutionId?: string;
   readonly financed?: boolean;
+  readonly restrictionType?: LegalRestrictionType;
   readonly allowedBranchIds?: readonly string[];
   readonly allowedYardIds?: readonly string[];
   readonly allowedProfileIds?: readonly string[];
@@ -319,6 +366,79 @@ export type ListImpoundProcessInput = {
 export type ImpoundProcessListRow = ImpoundProcess & {
   readonly releasedAt?: Date;
   readonly entryCount?: number;
+  // B-LEG-M01-04a (A4) — motivos EM TEXTO das restrições ATIVAS do processo. Vetor vazio = nenhuma restrição
+  // registrada; nunca significa "consultado e sem restrição" (T-03). case_number NUNCA entra aqui (A9).
+  readonly restrictionAlerts?: readonly LegalRestrictionAlert[];
+};
+
+// Alerta textual da lista: tipo + motivo. Sem número de processo judicial, sem tenant, sem autor.
+export type LegalRestrictionAlert = {
+  readonly type: LegalRestrictionType;
+  readonly reason: string;
+};
+
+// Dossiê (GET /impound-processes/:processId): processo + restrições + perfil operacional (A5).
+export type ImpoundProcessDetail = {
+  readonly process: ImpoundProcess;
+  readonly legalRestrictions: readonly ProcessLegalRestriction[];
+  readonly operationalProfile?: ProcessOperationalProfile;
+};
+
+export const LEGAL_RESTRICTION_TYPES = ["RENAJUD", "FINANCING", "THEFT", "BLOCK", "JUDICIAL_CASE"] as const;
+export type LegalRestrictionType = (typeof LEGAL_RESTRICTION_TYPES)[number];
+export const LEGAL_RESTRICTION_ORIGINS = ["MANUAL", "OFFICIAL_DOCUMENT", "EXTERNAL_LOOKUP"] as const;
+export type LegalRestrictionOrigin = (typeof LEGAL_RESTRICTION_ORIGINS)[number];
+
+export type ProcessLegalRestriction = {
+  readonly id: string;
+  readonly tenantId: string;
+  readonly processId: string;
+  readonly type: LegalRestrictionType;
+  readonly reason: string;
+  readonly origin: LegalRestrictionOrigin;
+  readonly validFrom: Date;
+  readonly validTo?: Date;
+  readonly caseNumber?: string;
+  readonly legacyBlockCode?: string;
+  readonly closureReason?: string;
+  readonly createdBy?: string;
+  readonly updatedBy?: string;
+  readonly createdAt: Date;
+  readonly updatedAt: Date;
+};
+
+export type ProcessOperationalProfile = {
+  readonly id: string;
+  readonly tenantId: string;
+  readonly processId: string;
+  readonly removalKm?: string;
+  readonly removalPlatformType?: string;
+  readonly declaredVehicleValue?: string;
+  readonly createdBy?: string;
+  readonly updatedBy?: string;
+  readonly createdAt: Date;
+  readonly updatedAt: Date;
+};
+
+export type CreateLegalRestrictionInput = Pick<ProcessLegalRestriction,
+  "tenantId" | "processId" | "type" | "reason" | "origin" | "validFrom" | "caseNumber" | "legacyBlockCode" | "createdBy">;
+// PATCH de restrição (§1.2): encerramento (validTo + closureReason) e/ou correção de motivo. Nunca delete
+// físico; `origin` é imutável pela API pública (E4 — EXTERNAL_LOOKUP só pelo adaptador interno do bloco 13).
+export type UpdateLegalRestrictionInput = {
+  readonly tenantId: string;
+  readonly processId: string;
+  readonly restrictionId: string;
+  readonly reason?: string;
+  readonly validTo?: Date;
+  readonly closureReason?: string;
+  readonly updatedBy: string;
+};
+export type UpsertOperationalProfileInput = {
+  readonly tenantId: string;
+  readonly processId: string;
+  readonly removalKm?: string;
+  readonly removalPlatformType?: string;
+  readonly updatedBy: string;
 };
 
 export type ListImpoundProcessResult = {
@@ -338,6 +458,7 @@ export type ApplyTransitionInput = {
   readonly setEnteredAt: boolean;
   readonly setFrozenAt: boolean;
   readonly event: CustodyEventDraft;
+  readonly sealNumber?: string;
 };
 
 export type AppendEventInput = {

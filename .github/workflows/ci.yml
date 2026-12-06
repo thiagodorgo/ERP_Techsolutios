@@ -109,12 +109,20 @@ jobs:
         run: npx prisma migrate deploy
 
       - name: TypeScript check
+        # Q-CI-HEAP (06/12, 2ª ocorrência): depois do conserto do Build (#773), o tsc do check passou a
+        # estourar o heap padrão de 2 GiB (SIGABRT, exit 134) na própria main (run 47695611413) e nos
+        # #775/#776. Mesmo teto do Build e dos Tests; nenhum tipo deixa de ser checado.
+        env:
+          NODE_OPTIONS: --max-old-space-size=4096
         run: npm run check
 
       - name: Build
         # B-ARNES-RBAC-TIMEOUT: compila dist/ antes dos testes. persistent-rbac-middleware roda o filho
         # contra dist/ (sem tsx), eliminando o estouro do prazo do filho sob carga; o check acima
         # segue gateando os tipos.
+        # Q-CI-HEAP (06/12): o tsc do build estourou o heap padrão do runner (OOM antes de qualquer teste, #765 e #755).
+        env:
+          NODE_OPTIONS: --max-old-space-size=4096
         run: npm run build
 
       - name: Tests
@@ -210,6 +218,8 @@ jobs:
           timeout 3600 node scripts/run-postgres-tests.mjs --destination postgres 2>&1 | tee postgres-subset.tap
 
       - name: Route HC1b latency suite alone
+        env:
+          HC1B_RELOGIO: gate
         run: |
           set -o pipefail
           timeout 900 node scripts/run-postgres-tests.mjs --destination postgres-serial 2>&1 | tee bapporg2s-latencia.tap

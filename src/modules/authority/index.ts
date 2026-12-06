@@ -142,3 +142,60 @@ export { getMemoryAuthorityRemovalRepositoryForTests } from "./authority-removal
 export { AuthorityRepairPhotoService, type AuthorityRepairPhotoDeps, type AuthorityRepairPhotoResult } from "./authority-repair-photo.service.js";
 export { createDefaultAuthorityRepairPhotoService, resetAuthorityRepairPhotoRuntimeForTests } from "./authority-repair-photo.runtime.js";
 export { AuthorityRepairPhotoController, type AuthorityRepairPhotoServiceResolver } from "./authority-repair-photo.controller.js";
+// B-LEG-M09-02 — unidades da autoridade (CRUD + desativação lógica + resolução recursiva do escopo) e as
+// filas só-leitura do portal (5 filas + dashboard + metadados /queues), escopadas pela unidade da credencial.
+export {
+  AuthorityUnitService,
+  createDefaultAuthorityUnitService,
+  createMemoryAuthorityUnitService,
+  resetAuthorityUnitRuntimeForTests,
+} from "./authority-unit.service.js";
+export { createAuthorityUnitRouter, AUTHORITY_UNIT_PERMISSIONS } from "./authority-unit.routes.js";
+export { AuthorityUnitController, type AuthorityUnitServiceResolver } from "./authority-unit.controller.js";
+export {
+  InMemoryAuthorityUnitRepository,
+  PrismaAuthorityUnitRepository,
+  createPrismaAuthorityUnitRepository,
+  getMemoryAuthorityUnitRepository,
+  type AuthorityUnitListFilter,
+  type AuthorityUnitRepository,
+  type CreateAuthorityUnitInput,
+  type UpdateAuthorityUnitPatch,
+} from "./authority-unit.repository.js";
+export {
+  AUTHORITY_UNIT_KINDS,
+  AUTHORITY_UNIT_MAX_DEPTH,
+  AuthorityUnitError,
+  type AuthorityUnit,
+  type AuthorityUnitActorContext,
+  type AuthorityUnitKind,
+} from "./authority-unit.types.js";
+export { toAuthorityUnitDto, toAuthorityUnitListDto, type AuthorityUnitDto } from "./authority-unit.dto.js";
+export {
+  AuthorityPortalQueueService,
+  PORTAL_QUEUE_IDS,
+  PORTAL_QUEUE_METADATA,
+  PORTAL_QUEUE_STATUSES,
+  createDefaultAuthorityPortalQueueService,
+  getMemoryAuthorityPortalQueueRepositoryForTests,
+  isPortalQueueId,
+  resetAuthorityPortalQueueRuntimeForTests,
+  type AuthorityPortalQueueDeps,
+  type PortalDashboardEntry,
+  type PortalQueueId,
+  type PortalQueuePagination,
+  type PortalQueueRequestContext,
+  type PortalQueueResult,
+} from "./authority-portal-queue.service.js";
+export {
+  InMemoryAuthorityPortalQueueRepository,
+  PrismaAuthorityPortalQueueRepository,
+  createPrismaAuthorityPortalQueueRepository,
+  type AuthorityPortalQueueCredentialReader,
+  type AuthorityPortalQueueRepository,
+  type PortalQueueListInput,
+  type PortalQueuePage,
+  type PortalQueuePresentationRow,
+  type PortalQueueProcessRow,
+} from "./authority-portal-queue.repository.js";
+export { AuthorityPortalQueueController, type AuthorityPortalQueueServiceResolver } from "./authority-portal.controller.js";

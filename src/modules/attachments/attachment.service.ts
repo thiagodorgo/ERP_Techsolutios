@@ -147,6 +147,21 @@ export class AttachmentService {
     return resolveAttachmentDownload(attachment);
   }
 
+  /** Narrow binary read for the branch logo. Authorization to use this path belongs to BranchService. */
+  async getBranchLogoDownload(tenantId: string, branchId: string, attachmentId: string): Promise<AttachmentDownload> {
+    const attachment = await this.repository.findById(tenantId, attachmentId);
+    if (!attachment) {
+      throw new AttachmentError(404, "ATTACHMENT_NOT_FOUND", "attachment_not_found", "Attachment was not found.");
+    }
+    if (attachment.entityType !== "branch" || attachment.entityId !== branchId) {
+      throw new AttachmentError(404, "ATTACHMENT_NOT_FOUND", "attachment_not_found", "Attachment was not found.");
+    }
+    if (attachment.status !== "stored") {
+      throw new AttachmentError(409, "ATTACHMENT_NOT_READY", "attachment_not_ready", "Attachment is not ready for download.");
+    }
+    return resolveAttachmentDownload(attachment);
+  }
+
   async deleteAttachment(actor: AttachmentActorContext, attachmentIdRaw: string): Promise<Attachment> {
     const attachment = await this.loadOwnedAttachment(actor, attachmentIdRaw, (a, descriptor) => this.requirePermission(a, descriptor.permUpdate));
     const descriptor = this.resolver.descriptorFor(attachment.entityType);

@@ -1494,7 +1494,27 @@ export const DELIBERATE_REVOCATIONS = [
   },
 ] as const satisfies readonly { role: Role; permission: Permission; decision: string }[];
 
-const permissionCatalog = new Set<string>(PERMISSION_CATALOG);
+export function buildPermissionIndex<T extends string>(keys: readonly T[]): ReadonlyMap<string, T> {
+  const index = new Map<string, T>();
+
+  for (const key of keys) {
+    const normalizedKey = normalizePermission(key);
+    const existingKey = index.get(normalizedKey);
+
+    if (existingKey !== undefined) {
+      throw new Error(`Permission keys collide after normalization: ${existingKey} / ${key}`);
+    }
+
+    index.set(normalizedKey, key);
+  }
+
+  return index;
+}
+
+const permissionCatalog = buildPermissionIndex(PERMISSION_CATALOG);
+// Só entrada ASCII é comparada com o catálogo. `toLowerCase` dobra o sinal Kelvin (U+212A) em "k" e `trim`
+// remove espaços fora do ASCII: grafia assim não é do catálogo e não passa a valer por normalização.
+const nonAsciiPattern = /[\u0080-\uffff]/;
 const roleCatalog = new Set<string>(DEFAULT_ROLES);
 
 export function listRoleDefinitions(): RoleDefinition[] {
@@ -1526,18 +1546,26 @@ export function validateRole(role: string): Role {
   return normalizedRole as Role;
 }
 
+export function canonicalizePermission(permission: string): Permission | undefined {
+  if (nonAsciiPattern.test(permission)) {
+    return undefined;
+  }
+
+  return permissionCatalog.get(normalizePermission(permission));
+}
+
 export function isValidPermission(permission: string): permission is Permission {
-  return permissionCatalog.has(normalizePermission(permission));
+  return canonicalizePermission(permission) !== undefined;
 }
 
 export function validatePermission(permission: string): Permission {
-  const normalizedPermission = normalizePermission(permission);
+  const canonicalPermission = canonicalizePermission(permission);
 
-  if (!permissionCatalog.has(normalizedPermission)) {
+  if (canonicalPermission === undefined) {
     throw new Error(`Invalid permission: ${permission}`);
   }
 
-  return normalizedPermission as Permission;
+  return canonicalPermission;
 }
 
 export function getRolePermissions(role: Role): readonly Permission[] {

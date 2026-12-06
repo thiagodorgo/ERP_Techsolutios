@@ -6,11 +6,14 @@ import { Navigate, useLocation, useNavigate } from "react-router-dom";
 import { PATIOSUL_LOGO_ALT, PATIOSUL_LOGO_LOGIN, PATIOSUL_LOGO_LOGIN_ESCURO, PATIOSUL_NOME, PATIOSUL_SLOGAN } from "../brand/patiosul";
 import { PasswordInput } from "../components/ui";
 import { isMockMode, readFrontendEnv } from "../config/env";
-import { PASSWORD_CHANGE_MESSAGES, PASSWORD_CHANGED_NOTICE } from "../modules/auth/auth.adapter";
-import type { AuthSession } from "../modules/auth/types";
+import { PASSWORD_CHANGE_MESSAGES, PASSWORD_CHANGED_NOTICE, SecondFactorChallengeError } from "../modules/auth/auth.adapter";
+import { confirmForcedEnrollment, startForcedEnrollment, storeCompletedSecondFactorSession, takeSecondFactorChallenge, verifySecondFactor } from "../modules/auth/auth.service";
+import type { AuthSession, SecondFactorChallenge, SecondFactorEnrollment } from "../modules/auth/types";
 import { isPlatformAdmin } from "../navigation/types";
 import { useAuth } from "../providers/AuthProvider";
 import type { LoginNotice } from "./ChangePasswordPage";
+import { SecondFactorEnrollmentStep } from "./login/SecondFactorEnrollmentStep";
+import { SecondFactorStep } from "./login/SecondFactorStep";
 
 // Login web · alvo: docs/claude-code-handoff/Login.dc.html (card único centrado).
 
@@ -40,6 +43,10 @@ export function LoginPage() {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState<LoginNotice | null>(() => readLoginNotice(location.state));
+  const [challenge, setChallenge] = useState<SecondFactorChallenge | null>(() => takeSecondFactorChallenge());
+  const [enrollment, setEnrollment] = useState<SecondFactorEnrollment | null>(null);
+  const [recoveryCodes, setRecoveryCodes] = useState<string[]>([]);
+  const [completedSession, setCompletedSession] = useState<AuthSession | null>(null);
 
   async function authenticate() {
     setLoading(true);
@@ -53,6 +60,18 @@ export function LoginPage() {
       }
       navigate(isPlatformAdmin(session.user) ? "/platform/tenants" : "/select-context");
     } catch (currentError) {
+      if (currentError instanceof SecondFactorChallengeError) {
+        setChallenge(currentError.challenge);
+        if (currentError.challenge.purpose === "enroll") {
+          try {
+            setEnrollment(await startForcedEnrollment(currentError.challenge.challengeToken));
+          } catch (enrollmentError) {
+            setChallenge(null);
+            setError(enrollmentError instanceof Error ? enrollmentError.message : "Não foi possível iniciar a confirmação.");
+          }
+        }
+        return;
+      }
       setError(currentError instanceof Error ? currentError.message : "Falha de autenticação. Verifique os dados e tente novamente.");
     } finally {
       setLoading(false);
@@ -65,6 +84,43 @@ export function LoginPage() {
   }
 
   if (isPasswordChangeSession(currentSession)) return <Navigate to="/change-password" replace />;
+
+  async function confirmSecondFactor(code: string) {
+    if (!challenge) return;
+    setLoading(true);
+    setError("");
+    try {
+      const session = await verifySecondFactor(challenge.challengeToken, code);
+      window.location.assign(isPlatformAdmin(session.user) ? "/platform/tenants" : "/select-context");
+    } catch (currentError) {
+      setError(currentError instanceof Error ? currentError.message : "Não foi possível confirmar agora. Tente de novo.");
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  async function confirmEnrollment(code: string) {
+    if (!challenge) return;
+    setLoading(true);
+    setError("");
+    try {
+      const result = await confirmForcedEnrollment(challenge.challengeToken, code);
+      setCompletedSession(result.session);
+      setRecoveryCodes(result.recoveryCodes);
+    } catch (currentError) {
+      setError(currentError instanceof Error ? currentError.message : "Não foi possível confirmar agora. Tente de novo.");
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  function resetSecondFactor() {
+    setChallenge(null);
+    setEnrollment(null);
+    setRecoveryCodes([]);
+    setCompletedSession(null);
+    setError("");
+  }
 
   return (
     <main className="ps-login">
@@ -83,6 +139,24 @@ export function LoginPage() {
 
       <div className="ps-login__entrada">
         <div className="ps-login__cartao">
+          {challenge?.purpose === "verify" ? (
+            <SecondFactorStep busy={loading} error={error} onConfirm={confirmSecondFactor} onBack={resetSecondFactor} />
+          ) : challenge?.purpose === "enroll" && enrollment ? (
+            <SecondFactorEnrollmentStep
+              enrollment={enrollment}
+              busy={loading}
+              error={error}
+              recoveryCodes={recoveryCodes}
+              onConfirm={confirmEnrollment}
+              onBack={resetSecondFactor}
+              onFinish={() => {
+                if (!completedSession) return;
+                storeCompletedSecondFactorSession(completedSession);
+                window.location.assign(isPlatformAdmin(completedSession.user) ? "/platform/tenants" : "/select-context");
+              }}
+            />
+          ) : (
+          <>
           <h1 className="ps-login__titulo">Entrar</h1>
           <p className="ps-login__sub">Acesse sua organização</p>
 
@@ -146,6 +220,8 @@ export function LoginPage() {
               <span>{loading ? "Entrando…" : "Entrar"}</span>
             </button>
           </form>
+          </>
+          )}
 
           <p className="ps-login__rodape">© {PATIOSUL_NOME}</p>
         </div>
