@@ -18800,3 +18800,38 @@ Origem de todas: o diário do orquestrador fora do repositório (`REGISTRO-PENDE
 - **origem:** `B-LEG-M11-06b` (PR #750), nota da revisão da Emenda 4.
 - **fato:** o arquivo gerado diz que nenhuma tela chama a leitura de perfis; a tela Perfis de acesso passou a chamá-la. O arquivo está fora do escopo permitido do bloco e nenhum teste o confere.
 - **critério de encerramento:** o inventário é regenerado e cita a tela Perfis de acesso.
+
+## P-RBAC-GRAFIA-NAO-CANONICA-PASSA-INERTE (2026-12-05) — chave gravada no banco em outra grafia passa o filtro e aparece sem abrir porta — BAIXA
+
+- **status:** ABERTA · **gravidade:** BAIXA (leitura do dev, declarada) · **dono:** bloco de endurecimento do resolvedor de permissões do banco (trilha de permissões) · **bloqueia:** não.
+- **origem:** `B-RBAC-CHAVE-CAIXA`, plano §11 e §2.2 item 2.
+- **fato:** o resolvedor do banco filtra a chave gravada com `isValidPermission`, que normaliza caixa e espaço ASCII; uma chave gravada como `SCREEN:OPERATIONS.WORKORDERS` passa o filtro e entra em `actor.permissions` na grafia gravada, mas não abre porta nenhuma, porque as portas comparam por igualdade exata. Já era assim para as chaves minúsculas antes do bloco.
+- **critério de encerramento:** o resolvedor do banco aceita só a grafia exata do catálogo, com teste que fique vermelho quando uma grafia diferente aparecer em `actor.permissions`.
+
+## P-RBAC-PLATFORM-ADMIN-SEM-CONCESSAO-GLOBAL (2026-12-05) — no banco semeado, o papel de plataforma não tem as concessões do catálogo em linha global — MÉDIA
+
+- **status:** ABERTA · **gravidade:** MÉDIA (leitura do dev, declarada) · **dono:** trilha de permissões de plataforma · **bloqueia:** não.
+- **origem:** `B-RBAC-CHAVE-CAIXA`, plano §3 (medido na ref `732a37308`; a Emenda 1 não refez a medida).
+- **fato:** no banco semeado, `platform_admin` tem 0 ou 1 concessão em linha global, antes e depois do bloco. Não se mediu o que resolve esse papel em produção.
+- **critério de encerramento:** medido, só leitura, o que resolve `platform_admin` em produção, e o resultado bate com `ROLE_PERMISSIONS.platform_admin` ou tem decisão registrada.
+
+## P-RBAC-TELAS-PLATAFORMA-FORA-DO-CATALOGO (2026-12-05) — 12 telas de plataforma classificadas e fora do catálogo de permissões — BAIXA
+
+- **status:** ABERTA · **gravidade:** BAIXA (leitura do dev, declarada) · **dono:** trilha de permissões de plataforma · **bloqueia:** não.
+- **origem:** `B-RBAC-CHAVE-CAIXA`, plano §3 (medido em `f27d10a73` com a sonda de alcance).
+- **fato:** 12 chaves de tela `screen:platform.*` estão classificadas no registro de acesso às telas e não estão em `PERMISSION_CATALOG`; seguem inválidas, antes e depois do bloco.
+- **critério de encerramento:** cada uma das 12 entra no catálogo com concessão decidida, ou sai do registro de telas, com teste que confira as duas listas.
+
+## P-RBAC-CHAVE-FORA-DO-ASCII-NO-BANCO (2026-12-05) — contar em produção chaves de permissão gravadas com caractere fora do ASCII — BAIXA
+
+- **status:** ABERTA · **gravidade:** BAIXA (leitura do dev, declarada; o esperado é zero) · **dono:** operação, consulta só leitura · **bloqueia:** não.
+- **origem:** `B-RBAC-CHAVE-CAIXA`, Emenda 1 do plano (§2.2 item 6 e §12).
+- **fato:** o bloco passa a recusar toda entrada de chave com caractere fora do ASCII. Uma chave assim gravada na tabela `permissions` de produção deixaria de aparecer em `actor.permissions` (onde hoje aparece sem abrir porta). O banco semeado tem 0 (401 chaves, todas ASCII). Produção não foi medida.
+- **critério de encerramento:** consulta só leitura em produção conta as linhas de `permissions` cuja chave tem caractere fora do ASCII ou espaço nas pontas; resultado registrado aqui (zero fecha; diferente de zero vira decisão).
+
+## P-RBAC-PAPEL-FORA-DO-ASCII (2026-12-05) — a chave de papel usa a mesma normalização e aceita espaço fora do ASCII nas pontas — BAIXA
+
+- **status:** ABERTA · **gravidade:** BAIXA (leitura do dev, declarada) · **dono:** bloco próprio de papéis (fora da decisão do dono sobre chaves de permissão) · **bloqueia:** não.
+- **origem:** `B-RBAC-CHAVE-CAIXA`, Emenda 1 do plano (§11).
+- **fato:** `normalizeRole` e `isValidRole` usam `trim` + `toLowerCase`. Nenhuma das chaves de papel tem `k`, então o sinal Kelvin não alcança papel hoje; os 19 espaços fora do ASCII nas pontas são aceitos (`isValidRole` de `<U+00A0>tenant_admin` devolve `true`).
+- **critério de encerramento:** a comparação de papel recusa entrada fora do ASCII como a de permissão, com teste derivado do motor, ou decisão registrada de manter.

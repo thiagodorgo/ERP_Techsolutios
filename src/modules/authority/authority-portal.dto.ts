@@ -11,3 +11,109 @@ export type AuthorityLoginResponse = {
 export function toAuthorityLoginResponse(session: string, authorityName: string): AuthorityLoginResponse {
   return { session, authorityName };
 }
+
+// ── B-LEG-M09-02 (aditivo) — DTOs das FILAS do portal (A-6..A-9, E1) ───────────────────────────────────────────
+// Allowlist ESTRITA (T-015): placa/marca/modelo/entrada/pátio/status + ids de recurso do próprio portal.
+// NUNCA: tenant_id, ownerName/CPF ou qualquer PII do proprietário, base64, storage key, bucket,
+// reference/note. O mapeamento é o único lugar onde a linha do repositório vira resposta pública.
+import type {
+  PortalDashboardEntry,
+} from "./authority-portal-queue.service.js";
+import type {
+  PortalQueuePresentationRow,
+  PortalQueueProcessRow,
+} from "./authority-portal-queue.repository.js";
+
+export type PortalQueueItemDto = {
+  readonly processId: string;
+  readonly vehiclePlate: string | null;
+  readonly vehicleBrand: string | null;
+  readonly vehicleModel: string | null;
+  readonly enteredAt: string | null;
+  readonly yardId: string | null;
+  readonly yardName: string | null;
+  readonly status: string;
+};
+
+export function toPortalQueueItemDto(row: PortalQueueProcessRow): PortalQueueItemDto {
+  return {
+    processId: row.processId,
+    vehiclePlate: row.vehiclePlate,
+    vehicleBrand: row.vehicleBrand,
+    vehicleModel: row.vehicleModel,
+    enteredAt: row.enteredAt ? row.enteredAt.toISOString() : null,
+    yardId: row.yardId,
+    yardName: row.yardName,
+    status: row.status,
+  };
+}
+
+export type PortalQueuePageDto = {
+  readonly items: readonly PortalQueueItemDto[];
+  readonly total: number;
+  readonly limit: number;
+  readonly offset: number;
+};
+
+export function toPortalQueuePageDto(page: {
+  readonly items: readonly PortalQueueProcessRow[];
+  readonly total: number;
+  readonly limit: number;
+  readonly offset: number;
+}): PortalQueuePageDto {
+  return { items: page.items.map(toPortalQueueItemDto), total: page.total, limit: page.limit, offset: page.offset };
+}
+
+export type PortalPresentationItemDto = {
+  readonly presentationId: string;
+  readonly processId: string;
+  readonly vehiclePlate: string | null;
+  readonly dueAt: string;
+  readonly state: "OPEN" | "OVERDUE";
+};
+
+export type PortalPresentationPageDto = {
+  readonly items: readonly PortalPresentationItemDto[];
+  readonly total: number;
+  readonly limit: number;
+  readonly offset: number;
+};
+
+export function toPortalPresentationPageDto(page: {
+  readonly items: readonly PortalQueuePresentationRow[];
+  readonly total: number;
+  readonly limit: number;
+  readonly offset: number;
+}): PortalPresentationPageDto {
+  return {
+    items: page.items.map((row) => ({
+      presentationId: row.presentationId,
+      processId: row.processId,
+      vehiclePlate: row.vehiclePlate,
+      dueAt: row.dueAt.toISOString(),
+      state: row.state,
+    })),
+    total: page.total,
+    limit: page.limit,
+    offset: page.offset,
+  };
+}
+
+// E1/A-6a — metadados das filas (o portal DESCOBRE as filas aqui; nunca hardcode).
+export type PortalQueueMetadataDto = {
+  readonly id: string;
+  readonly label: string;
+  readonly endpoint: string;
+};
+
+export function toPortalQueuesMetadataDto(queues: readonly PortalQueueMetadataDto[]): {
+  readonly queues: readonly PortalQueueMetadataDto[];
+} {
+  return { queues };
+}
+
+export function toPortalDashboardDto(entries: readonly PortalDashboardEntry[]): {
+  readonly queues: readonly PortalDashboardEntry[];
+} {
+  return { queues: entries };
+}
