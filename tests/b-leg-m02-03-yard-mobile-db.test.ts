@@ -492,4 +492,82 @@ if (!connectionString) {
     )) as Array<{ n: number }>;
     assert.equal(links.n, 1, "UM vínculo AUTO (o upsert não duplica sob corrida)");
   });
+
+  // Emenda 03a-escopo-3 §4 (T-06-DET), com os ajustes 4 e 5 da crítica crit-em755-fb-576. O teste
+  // concorrente acima depende da carga para abrir a janela; este a FORÇA, sem sleep, retry nem skip:
+  //   (i)   os DOIS passo-1 (`findRunByClientKey`) consultam o banco REAL antes de qualquer commit;
+  //   (ii)  o continuador do perdedor só devolve a leitura DEPOIS de o vencedor commitar — o sinal é a
+  //         RESPOSTA HTTP do vencedor (a transação da run + vínculo já commitou quando ela chega);
+  //   (iii) nada é fabricado: o `null` do perdedor é a resposta real, lida antes do commit.
+  // A custódia é PRÓPRIA do subteste (INSERT pelo cliente admin, como a semente faz): as quatro da
+  // semente já têm run quando este caso roda, e uma custódia usada daria conflito de OUTRA chave.
+  test("T-06 · replay CONCORRENTE com JANELA FORÇADA (passo 1 pré-commit, passo 2 pós-commit)", async () => {
+    const checklists = await import("../src/modules/checklists/index.js");
+    const servico = await checklists.createDefaultChecklistService();
+    const prototipo = Object.getPrototypeOf(servico) as any;
+    const original = prototipo.findRunByClientKey;
+
+    const [modelo] = (await admin.$queryRaw`
+      SELECT profile_id::text AS profile_id, vehicle_type_id::text AS vehicle_type_id
+      FROM impound_processes WHERE tenant_id = ${seed.tenantA}::uuid AND id = ${seed.processos.TRUCK}::uuid
+    `) as Array<{ profile_id: string; vehicle_type_id: string }>;
+    const [propria] = (await admin.$queryRaw`
+      INSERT INTO impound_processes (tenant_id, profile_id, vehicle_type_id, vehicle_plate, origin_authority, status, entered_at)
+      VALUES (${seed.tenantA}::uuid, ${modelo!.profile_id}::uuid, ${modelo!.vehicle_type_id}::uuid, ${`DET${randomUUID().slice(0, 4)}`}, 'Orgao de transito', 'ACTIVE_CUSTODY', now() - interval '2 days')
+      RETURNING id::text AS id
+    `) as Array<{ id: string }>;
+    const processId = propria!.id;
+
+    const guincheiroHeaders = cabecalhos(seed.tenantA, seed.guincheiroA, "field_technician");
+    const clientActionId = `yard-${randomUUID()}`;
+
+    let chegadas = 0;
+    let avisaVencedorChegou!: () => void;
+    const vencedorChegou = new Promise<void>((resolve) => { avisaVencedorChegou = resolve; });
+    let avisaPerdedorLeu!: () => void;
+    const perdedorLeu = new Promise<void>((resolve) => { avisaPerdedorLeu = resolve; });
+    let avisaVencedorRespondeu!: () => void;
+    const vencedorRespondeu = new Promise<void>((resolve) => { avisaVencedorRespondeu = resolve; });
+
+    let um: Awaited<ReturnType<typeof syncUma>>;
+    let dois: Awaited<ReturnType<typeof syncUma>>;
+    try {
+      prototipo.findRunByClientKey = async function (this: unknown, ...args: unknown[]) {
+        const ordem = chegadas++;
+        if (ordem === 0) avisaVencedorChegou();
+        const lido = await original.apply(this, args); // leitura REAL no banco
+        if (ordem === 0) await perdedorLeu; // o vencedor só segue depois de o perdedor ler pré-commit
+        if (ordem === 1) {
+          avisaPerdedorLeu();
+          await vencedorRespondeu; // o perdedor só segue depois da resposta (commit) do vencedor
+        }
+        return lido;
+      };
+      const vencedor = syncUma(guincheiroHeaders, acaoYard(clientActionId, processId));
+      vencedor.then(avisaVencedorRespondeu, avisaVencedorRespondeu);
+      await vencedorChegou;
+      const perdedor = syncUma(guincheiroHeaders, acaoYard(clientActionId, processId));
+      [um, dois] = await Promise.all([vencedor, perdedor]);
+    } finally {
+      prototipo.findRunByClientKey = original; // restaura no MESMO passo
+    }
+    assert.equal(prototipo.findRunByClientKey, original, "protótipo restaurado");
+    assert.ok(chegadas >= 2, `os dois passo-1 passaram pela barreira (chegadas=${chegadas})`);
+
+    for (const recibo of [um!, dois!]) {
+      assert.ok(["accepted", "already_applied"].includes(recibo.onde), `cada lado resolve sem erro: ${recibo.onde} ${JSON.stringify(recibo.recibo)}`);
+    }
+    assert.equal(um!.recibo.server_run_id, dois!.recibo.server_run_id, "os dois lados convergem para o MESMO run id");
+    const runId = um!.recibo.server_run_id as string;
+
+    const chave = `yard-sync:${seed.guincheiroA}:${clientActionId}`;
+    const [runs] = (await sobRls(seed.tenantA, (tx: any) =>
+      tx.$queryRaw`SELECT count(*)::int AS n FROM checklist_runs WHERE tenant_id = ${seed.tenantA}::uuid AND client_run_key = ${chave}`,
+    )) as Array<{ n: number }>;
+    assert.equal(runs.n, 1, "UMA run para a chave");
+    const [links] = (await sobRls(seed.tenantA, (tx: any) =>
+      tx.$queryRaw`SELECT count(*)::int AS n FROM impound_process_checklist_links WHERE tenant_id = ${seed.tenantA}::uuid AND process_id = ${processId}::uuid AND checklist_run_id = ${runId}::uuid`,
+    )) as Array<{ n: number }>;
+    assert.equal(links.n, 1, "UM vínculo AUTO");
+  });
 }
