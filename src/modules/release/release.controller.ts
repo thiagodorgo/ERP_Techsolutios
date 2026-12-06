@@ -7,6 +7,7 @@ import {
   toImpoundReleaseDto,
   toReleaseRequirementCheckDto,
   toReleaseViewDto,
+  toReleaseTermDto,
 } from "./release.dto.js";
 import type { ReleaseService } from "./release.service.js";
 
@@ -19,6 +20,12 @@ export class ReleaseController {
     const [service, actor] = await this.resolveServiceWithActor(request);
     const view = await service.get(actor, readRouteParam(request.params.processId));
     return { body: toReleaseViewDto(view) };
+  }
+
+  async getTerm(request: Request) {
+    const [service, actor] = await this.resolveServiceWithActor(request);
+    const term = await service.getTerm(actor, readRouteParam(request.params.processId));
+    return { body: { data: toReleaseTermDto(term) } };
   }
 
   async start(request: Request) {
