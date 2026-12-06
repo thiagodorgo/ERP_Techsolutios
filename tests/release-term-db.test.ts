@@ -88,14 +88,24 @@ if (!url) {
   });
 
   test("T-db-01: outra organização não revela sentinelas sob RLS", async () => {
-    await assert.rejects(() => term(rows[2]!), is404);
+    // Sub da B no contexto A: o portão tenant do serviço continua obrigatório mesmo com alçada B existente.
+    const cross = await service.getTerm({ ...actor(), userId: rows[2]!.userId }, rows[2]!.processId)
+      .then((data) => ({ status: 200, data }), (error: { statusCode: number }) => ({ status: error.statusCode, data: null }));
+    for (const sentinel of ["B-P1", "CHASSIS_b_P1", "OWNER_b_P1", "RECIPIENT_b_P1"]) {
+      assert.equal(JSON.stringify(cross.data).includes(sentinel), false, sentinel);
+    }
+    assert.equal(cross.status, 404);
     const ownB = await service.getTerm({ ...actor(), tenantId: B, userId: rows[2]!.userId }, rows[2]!.processId);
     assert.equal(ownB.vehicle.plate, "B-P1");
   });
 
   test("T-db-02: alçada real de P1 veda P2 e grant de P2 libera", async () => {
     assert.equal((await term(rows[0]!)).vehicle.plate, "A-P1");
-    await assert.rejects(() => term(rows[1]!), is404);
+    const denied = await term(rows[1]!).then((data) => ({ status: 200, data }), (error: { statusCode: number }) => ({ status: error.statusCode, data: null }));
+    for (const sentinel of ["A-P2", "CHASSIS_a_P2", "OWNER_a_P2", "RECIPIENT_a_P2"]) {
+      assert.equal(JSON.stringify(denied.data).includes(sentinel), false, sentinel);
+    }
+    assert.equal(denied.status, 404);
     await admin.userAccessScope.create({ data: { tenant_id: A, user_id: rows[0]!.userId, scope_type: "YARD", yard_id: rows[1]!.yardId, created_by: rows[0]!.userId, updated_by: rows[0]!.userId } });
     assert.equal((await term(rows[1]!)).vehicle.plate, "A-P2");
   });
