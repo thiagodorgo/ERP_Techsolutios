@@ -198,6 +198,9 @@ test("P1-legado (R-A3, R2-06) — NODE_ENV=production: a credencial legada não 
     "POST /api/v1/auth/password-recovery/complete",
     "POST /api/v1/auth/invitations/accept",
     "POST /api/v1/webhooks/billing/:provider",
+    "POST /api/v1/auth/mfa/verify",
+    "POST /api/v1/auth/mfa/challenge/enroll",
+    "POST /api/v1/auth/mfa/challenge/confirm",
   ]);
   const anterior = process.env.NODE_ENV;
   process.env.NODE_ENV = "production";

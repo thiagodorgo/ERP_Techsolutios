@@ -31,7 +31,7 @@ As 26 chaves em `contrato.json` também estão `planned_not_active`. O campo `ow
 
 ## Telas e rotas
 
-Cada uma das 21 telas antigas possui um destino explícito. `existing` significa que a rota existe no objeto medido, não que toda paridade esteja pronta. `dependency` aponta uma função que depende de outro bloco ou integração. `archive` preserva a tela no acervo do M14 sem criar produto de varejo. A única rota proposta pelo M11 é `/controle/usuarios/perfis`, bloqueada pela decisão sobre o modelo de perfis.
+Cada uma das 21 telas antigas possui um destino explícito. `existing` significa que a rota existe no objeto medido, não que toda paridade esteja pronta. `dependency` aponta uma função que depende de outro bloco ou integração. `archive` preserva a tela no acervo do M14 sem criar produto de varejo. O M11 não tem mais rota proposta: `/controle/usuarios/perfis` passou a existir com a tela Perfis de acesso (B-LEG-M11-06b), depois da decisão sobre o modelo de perfis (`D-MIG-M11-PERFIS-E-STATUS-NA-RECOMENDACAO`, opção A — catálogo fixo ampliado).
 
 Este bloco não implementa tela. Quando os blocos visuais começarem, devem partir de `frontend/src/modules/users/pages/UsersPage.tsx`, `frontend/src/modules/work-orders/pages/WorkOrdersPage.tsx`, `LoginPage.tsx` ou `ChangePasswordPage.tsx`, conforme a tela, e usar as skills `ts-frontend-full` e `ui-ux-pro-max`.
 

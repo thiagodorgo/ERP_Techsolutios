@@ -1,7 +1,8 @@
 import { expect, test, type Locator, type Page } from "@playwright/test";
 import { Prisma, type PrismaClient } from "@prisma/client";
 
-import { createE2ePrisma } from "./apoio/banco.js";
+import { createE2ePrisma, resetSecondFactorEnrollment } from "./apoio/banco.js";
+import { generateTotp } from "../../src/modules/auth/services/account-security.crypto.js";
 import {
   DEMO_EMAIL,
   DEMO_ORGANIZATION,
@@ -10,7 +11,10 @@ import {
   PLATFORM_PASSWORD,
   SESSAO_ADMIN,
   entrarPelaTela,
+  entrarPelaTelaComSegundoFator,
   escolherOrganizacaoDemo,
+  esquecerSegredoTotp,
+  guardarSegredoTotp,
 } from "./apoio/sessao.js";
 
 const emptyStorageState = { cookies: [], origins: [] };
@@ -102,7 +106,7 @@ test.describe("entrada pela tela", () => {
   await expect(page.getByText(/e-mail ou senha inválidos/i)).toBeVisible();
 
   await resetDemoAuthState();
-  const valid = await entrarPelaTela(page, DEMO_EMAIL, DEMO_PASSWORD);
+  const valid = await entrarPelaTelaComSegundoFator(page, DEMO_EMAIL, DEMO_PASSWORD);
   expect(valid.status()).toBe(200);
   await expect(page).toHaveURL(/\/select-context$/);
 
@@ -110,6 +114,38 @@ test.describe("entrada pela tela", () => {
   expect(session).toContain(DEMO_EMAIL);
   expect(session).toContain("accessToken");
   expect(session).toContain("refreshToken");
+  });
+
+  // B-LEG-M11-05F (E3-2b) — o percurso do 2º fator PELA INTERFACE: cadastro do autenticador, código e
+  // "Guardei meus códigos". Parte do estado sem cadastro (o reset zera o cadastro do usuário demo).
+  test("segundo fator: cadastro do autenticador pela tela, codigo e guarda dos codigos de recuperacao", async ({ page }) => {
+  await resetDemoAuthState();
+
+  const login = await entrarPelaTela(page, DEMO_EMAIL, DEMO_PASSWORD);
+  expect(login.status()).toBe(401);
+  await expect(page.getByText("Proteja sua conta", { exact: true })).toBeVisible();
+
+  const secret = (await page.locator(".ps-login__form code").first().innerText()).replace(/\s+/g, "");
+  expect(secret.length).toBeGreaterThan(0);
+  await page.locator(".ps-login__input").fill(generateTotp(secret).code);
+
+  const confirmacao = page.waitForResponse(
+    (response) => response.url().endsWith("/api/v1/auth/mfa/challenge/confirm") && response.request().method() === "POST",
+  );
+  await page.getByRole("button", { name: "Confirmar", exact: true }).click();
+  expect((await confirmacao).status()).toBe(200);
+
+  await expect(page.getByText("Guarde seus códigos", { exact: true })).toBeVisible();
+  expect(await page.locator("ul li code").count()).toBe(10);
+
+  const entrar = page.getByRole("button", { name: "Entrar", exact: true });
+  await expect(entrar).toBeDisabled();
+  await page.getByLabel("Guardei meus códigos").check();
+  await expect(entrar).toBeEnabled();
+  await entrar.click();
+
+  await expect(page).toHaveURL(/\/select-context$/);
+  guardarSegredoTotp(DEMO_EMAIL, secret);
   });
 });
 
@@ -373,7 +409,7 @@ test.describe("administrador da plataforma pela tela", () => {
   const overviewResponse = page.waitForResponse(
     (response) => /\/api\/v1\/platform\/overview(\?|$)/.test(response.url()) && response.request().method() === "GET",
   );
-  const login = await entrarPelaTela(page, PLATFORM_EMAIL, PLATFORM_PASSWORD);
+  const login = await entrarPelaTelaComSegundoFator(page, PLATFORM_EMAIL, PLATFORM_PASSWORD);
   expect(login.status()).toBe(200);
 
   await expect(page).toHaveURL(/\/platform\/tenants$/);
@@ -493,7 +529,7 @@ test.describe("logout com sessão própria", () => {
   test.use({ storageState: emptyStorageState });
 
   test("logout real revoga sessao local e volta ao login", async ({ page }) => {
-  const login = await entrarPelaTela(page, DEMO_EMAIL, DEMO_PASSWORD);
+  const login = await entrarPelaTelaComSegundoFator(page, DEMO_EMAIL, DEMO_PASSWORD);
   expect(login.status()).toBe(200);
   await escolherOrganizacaoDemo(page);
   const refreshToken = await page.evaluate(() => {
@@ -535,6 +571,9 @@ async function resetDemoAuthState(): Promise<void> {
         locked_until: null,
       },
     });
+    // B-LEG-M11-05F (E3-2b): o cadastro de 2º fator do usuário demo também volta ao estado inicial.
+    await resetSecondFactorEnrollment(demoTenantId, DEMO_EMAIL);
+    esquecerSegredoTotp(DEMO_EMAIL);
   } finally {
     await prisma.$disconnect();
   }

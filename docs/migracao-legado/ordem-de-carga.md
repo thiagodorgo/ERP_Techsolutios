@@ -13,6 +13,18 @@ Estado: executor preparado somente para snapshot sintético. A carga real contin
 5. posição financeira e transporte: `conta_corrente`, `itens_planilha`, `itens_planilha_setor_antiga` e `imobilizado_veiculos`;
 6. arquivo técnico: `fotos`, `webhook`, `feriados_municipais`, `marcas_fipe`, `modelos_fipe`, `config` e `token`.
 
+### B-LEG-M08-08 F1 — posição da carga de pessoas
+
+Depois do de-para aprovado de organização/filial e do registro de processo que fornece a chave
+para os papéis, o M08 percorre suas 19 tabelas em ordem determinística: `atendimento`,
+`atendimento_seguradora`, `autoridades`, `conta_corrente`, `itens_planilha_setor_split`,
+`motoristas`, `patio_split`, `patios`, `pessoas`, `plataforma_pessoa`, `veiculos`,
+`veiculos_adicional`, `veiculos_apresentar`, `veiculos_autorizados`, `veiculos_documentos`,
+`veiculos_emails`, `veiculos_enderecos`, `veiculos_fones` e `veiculos_pessoas`.
+As 14 tabelas ainda sem dono de acervo são registradas por inteiro pelo M08; nas outras cinco,
+o M08 apenas projeta suas colunas, pois o registro do acervo pertence ao módulo existente.
+A carga real do banco antigo continua proibida até a virada (`D-MIG-BANCO-SO-NA-VIRADA`).
+
 Dentro de cada tabela, a ordem é a do arquivo extraído e a chave de origem é explícita. O checkpoint avança somente na mesma transação que grava toda a tabela. Repetir o mesmo lote preserva cardinalidade e hashes.
 
 ## Travas antes da carga real

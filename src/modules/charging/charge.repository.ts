@@ -19,7 +19,7 @@ import {
   type SettleResult,
 } from "./charge.types.js";
 import { assertSettlementBeforeAuctionList } from "./charge.settlement-cutoff.js";
-import { computeDuePeriods, summarizeAccrual, type DuePeriod } from "./charge.accrual.js";
+import { buildAccrualParams, computeDuePeriods, summarizeAccrual, type DuePeriod } from "./charge.accrual.js";
 import { centsToMoney, moneyToCents, toMoneyString } from "./charge.validators.js";
 
 export type StartRunInput = {
@@ -164,6 +164,12 @@ type StoredProfile = {
   readonly model: DailyModel;
   readonly cap: DailyCap;
   readonly dailyServiceCatalogId?: string;
+  // B-LEG-M03-03a (R-6) — a memória imita o gatilho do banco: guarda aqui os termos que o retrato congela
+  // (no Postgres, as regras vêm do perfil e F/C do serviço-catálogo apontado por daily_service_catalog_id).
+  readonly dailyDateMidnightRule?: boolean;
+  readonly dailyDateOvernightRule?: boolean;
+  readonly dailyFreeAllowance?: number | null;
+  readonly dailyItemCap?: number | null;
 };
 
 // InMemory (espelha a lógica do Prisma repo 1:1; a corrida/idempotência REAL roda no teste DB-gated). Compõe o
@@ -372,14 +378,7 @@ export class InMemoryChargeRepository implements ChargeRepository {
     const memoryCtx = await this.loadAccrualContext(tenantId, processId);
     if (memoryCtx?.enteredAt) {
       const memoryAsOf = memoryCtx.frozenAt ? new Date(Math.min(occurredAt.getTime(), memoryCtx.frozenAt.getTime())) : occurredAt;
-      const memoryDueCount = summarizeAccrual({
-        t0: memoryCtx.enteredAt,
-        asOf: memoryAsOf,
-        timezone: memoryCtx.timezone,
-        model: memoryCtx.model,
-        cap: memoryCtx.cap,
-        suspensions: memoryCtx.suspensions,
-      }).nAccrue;
+      const memoryDueCount = summarizeAccrual(buildAccrualParams(memoryCtx, memoryAsOf)).nAccrue;
       if (periodSeq > memoryDueCount) {
         throw new ChargeError(409, "CHARGE_CONFLICT", "daily_not_due_under_lock", "The daily charge is not due under the process lock (auction period open).");
       }
@@ -403,14 +402,7 @@ export class InMemoryChargeRepository implements ChargeRepository {
       throw new ChargeError(409, "CHARGE_CONFLICT", "daily_not_due_under_lock", "The daily charge is not due under the process lock (auction period open).");
     }
     const memoryAsOf = memoryCtx.frozenAt ? new Date(Math.min(occurredAt.getTime(), memoryCtx.frozenAt.getTime())) : occurredAt;
-    const periods = computeDuePeriods({
-      t0: memoryCtx.enteredAt,
-      asOf: memoryAsOf,
-      timezone: memoryCtx.timezone,
-      model: memoryCtx.model,
-      cap: memoryCtx.cap,
-      suspensions: memoryCtx.suspensions,
-    });
+    const periods = computeDuePeriods(buildAccrualParams(memoryCtx, memoryAsOf));
     const due = periods[duePeriodSeq - 1];
     const occurrenceUnderLock = periods.slice(0, duePeriodSeq).filter((period) => period.refDate === refDate).length;
     if (!due || due.refDate !== refDate || occurrenceUnderLock !== refDateOccurrence) {
@@ -443,6 +435,10 @@ export class InMemoryChargeRepository implements ChargeRepository {
       model: regime.model,
       cap: regime.cap,
       dailyServiceCatalogId: regime.dailyServiceCatalogId,
+      dailyDateMidnightRule: regime.dailyDateMidnightRule ?? false,
+      dailyDateOvernightRule: regime.dailyDateOvernightRule ?? false,
+      dailyFreeAllowance: regime.dailyFreeAllowance ?? null,
+      dailyItemCap: regime.dailyItemCap ?? null,
       branchId: branchId || undefined,
       vehicleCategory: process.vehicleCategory,
       suspensions: await this.impound.listDailySuspensions(tenantId, processId),

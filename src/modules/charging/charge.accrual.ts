@@ -35,6 +35,16 @@ export type AccrualParams = {
   readonly model: DailyModel;
   readonly cap: DailyCap;
   readonly suspensions: readonly AccrualSuspension[];
+  // B-LEG-M03-03a (R-6) — termos da diária POR DATA, congelados no retrato do processo na abertura.
+  readonly dateRules?: DailyDateRules; // regras de meia-noite/pernoite (só DATE_BASED)
+  readonly dailyFreeAllowance?: number | null; // F — franquia da diária (parte inteira); null/0 = sem
+  readonly dailyItemCap?: number | null; // C — teto do item diária (parte inteira); null/0 = sem
+};
+
+// As duas regras de data da R-6 (mutuamente exclusivas — a combinação é recusada no validador do perfil).
+export type DailyDateRules = {
+  readonly midnight: boolean; // meia-noite: nDue = D + 1
+  readonly overnight: boolean; // pernoite: nDue = D (mesmo dia = 0)
 };
 
 // Um intervalo em que a diária NÃO corre (leilão / legado congelado). `to` ausente = aberto até agora.
@@ -54,7 +64,9 @@ export type DuePeriod = {
 export type AccrualSummary = {
   readonly nDue: number; // devidas pelo tempo decorrido (sem teto)
   readonly capCount: number | null; // teto em diárias (null = ilimitado)
-  readonly nAccrue: number; // min(nDue, cap) — o que efetivamente acumula
+  readonly nCharged: number; // max(0, nDue − F) — depois da franquia da diária (R-6)
+  readonly freeAllowanceCount: number; // períodos consumidos pela franquia (nDue − nCharged)
+  readonly nAccrue: number; // min(nCharged, C, cap do motor) — o que efetivamente acumula
   readonly capReached: boolean;
 };
 
@@ -189,9 +201,23 @@ function calendarCount(params: AccrualParams): number {
 }
 
 function countDue(params: AccrualParams): number {
-  return params.model === "ROLLING_24H"
-    ? rollingCount(params)
-    : calendarCount(params);
+  if (params.model === "ROLLING_24H") return rollingCount(params);
+  if (params.model === "DATE_BASED") return dateBasedCount(params);
+  return calendarCount(params);
+}
+
+// B-LEG-M03-03a (R-6) — DATE_BASED: D = diferença em dias entre a data LOCAL de entrada e a data local de
+// asOf, menos as datas inteiramente suspensas (mesma conta de suspensão do CALENDAR). asOf <= t0 → 0.
+// Contrato (tabela do plano): padrão max(1, D) · meia-noite D + 1 · pernoite D (mesmo dia = 0). A
+// combinação das duas regras não chega aqui (o validador do perfil recusa com 422).
+function dateBasedCount(params: AccrualParams): number {
+  if (params.asOf.getTime() <= params.t0.getTime()) return 0;
+  const start = localDateStr(params.t0, params.timezone);
+  const end = localDateStr(params.asOf, params.timezone);
+  const dayDiff = daysBetweenDateStr(start, end) - fullySuspendedDates(params);
+  if (params.dateRules?.midnight) return dayDiff + 1;
+  if (params.dateRules?.overnight) return dayDiff;
+  return Math.max(1, dayDiff);
 }
 
 // Teto em diárias pela DATA DE ENTRADA. 180 para tudo, exceto o legado de 30 (D-DONO-2311-DIARIA-AUDIO, P13 "para tudo").
@@ -223,14 +249,16 @@ function periodFor(n: number, params: AccrualParams): DuePeriod {
     return { periodSeq: n, refDate: localDateStr(refInstant, params.timezone), refInstant };
   }
   // CALENDAR: N-ésima data local COBRADA (pula as datas inteiramente suspensas); instante = meio-dia local.
+  // DATE_BASED (R-6): a legenda do período k é a (k + F)-ésima data local não suspensa a partir da entrada.
   const suspended = suspendedLocalDates(params);
   const startStr = localDateStr(params.t0, params.timezone);
+  const target = n + (params.model === "DATE_BASED" ? integerTerm(params.dailyFreeAllowance) : 0);
   let refDate = startStr;
   let charged = 0;
   for (let cursor = startStr; ; cursor = addDaysToDateStr(cursor, 1)) {
     if (!suspended.has(cursor)) {
       charged += 1;
-      if (charged === n) {
+      if (charged === target) {
         refDate = cursor;
         break;
       }
@@ -245,8 +273,20 @@ function periodFor(n: number, params: AccrualParams): DuePeriod {
 export function summarizeAccrual(params: AccrualParams): AccrualSummary {
   const nDue = countDue(params);
   const capCount = capCountFor(params);
-  const nAccrue = capCount === null ? nDue : Math.min(nDue, capCount);
-  return { nDue, capCount, nAccrue, capReached: capCount !== null && nDue >= capCount };
+  // R-6: franquia da diária (F) primeiro; depois o teto do ITEM (C); o teto do motor (180/30) por último e
+  // nunca afrouxado pelo teto do item. F e C são a parte inteira dos valores congelados no retrato.
+  const nCharged = Math.max(0, nDue - integerTerm(params.dailyFreeAllowance));
+  const itemCap = integerTerm(params.dailyItemCap);
+  const afterItemCap = itemCap > 0 ? Math.min(nCharged, itemCap) : nCharged;
+  const nAccrue = capCount === null ? afterItemCap : Math.min(afterItemCap, capCount);
+  return {
+    nDue,
+    capCount,
+    nCharged,
+    freeAllowanceCount: nDue - nCharged,
+    nAccrue,
+    capReached: capCount !== null && nCharged >= capCount,
+  };
 }
 
 // Lista ORDENADA dos períodos devidos [1..nAccrue] com legenda de data + instante de resolução de tarifa.
@@ -258,6 +298,46 @@ export function computeDuePeriods(params: AccrualParams): readonly DuePeriod[] {
     periods.push(periodFor(n, params));
   }
   return periods;
+}
+
+// "Parte inteira" dos termos congelados (R-6): DECIMAL(20,6) → nº inteiro de diárias. NULL/0/ausente = sem termo.
+function integerTerm(value: number | null | undefined): number {
+  if (value === null || value === undefined) return 0;
+  const asInteger = Math.trunc(Number(value));
+  return Number.isFinite(asInteger) && asInteger > 0 ? asInteger : 0;
+}
+
+// Contexto mínimo para montar os parâmetros do motor (compatível estruturalmente com o AccrualContext do
+// charging — que carrega as quatro colunas do retrato do processo).
+export type AccrualParamsSource = {
+  readonly enteredAt?: Date; // t0 (entered_at); ausente ⇒ nada acumula
+  readonly timezone: string;
+  readonly model: DailyModel;
+  readonly cap: DailyCap;
+  readonly suspensions: readonly AccrualSuspension[];
+  readonly dailyDateMidnightRule?: boolean;
+  readonly dailyDateOvernightRule?: boolean;
+  readonly dailyFreeAllowance?: number | null;
+  readonly dailyItemCap?: number | null;
+};
+
+// B-LEG-M03-03a (R-6/A-06) — CONSTRUTOR ÚNICO dos parâmetros do motor: todo ponto que chama o motor monta
+// AccrualParams por aqui (guarda de fonte: tests/charging-accrual-params-guard.test.ts).
+export function buildAccrualParams(ctx: AccrualParamsSource, asOf: Date): AccrualParams {
+  if (!ctx.enteredAt) {
+    throw new Error("buildAccrualParams: context without enteredAt (t0)");
+  }
+  return {
+    t0: ctx.enteredAt,
+    asOf,
+    timezone: ctx.timezone,
+    model: ctx.model,
+    cap: ctx.cap,
+    suspensions: ctx.suspensions,
+    dateRules: { midnight: ctx.dailyDateMidnightRule === true, overnight: ctx.dailyDateOvernightRule === true },
+    dailyFreeAllowance: integerTerm(ctx.dailyFreeAllowance),
+    dailyItemCap: integerTerm(ctx.dailyItemCap),
+  };
 }
 
 function pad2(value: number): string {

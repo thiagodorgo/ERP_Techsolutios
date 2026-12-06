@@ -98,7 +98,7 @@ Baseline authorization matrix for the ERP Techsolutions multi-tenant SaaS ERP. T
 
 ### Configuração fiscal (B-LEG-M07-01)
 
-- `fiscal_documents:read`: tenant_admin, manager, finance e auditor consultam a configuração fiscal da própria organização.
+- `fiscal_documents:read`: tenant_admin, manager, finance e auditor consultam a configuração fiscal e, a partir de B-LEG-M07-07, os documentos fiscais da própria organização.
 - `fiscal_config:manage`: tenant_admin e manager cadastram somente novas versões em rascunho; registros não são apagados nem alterados em lugar.
 - Configuração no escopo do grupo exige, além da permissão, a marca ativa de gestor do grupo para a identidade autenticada. Impostos estaduais e federais só aceitam esse escopo. Imposto municipal aceita grupo ou pátio.
 - Nenhuma versão nasce ativa. A ativação depende de decisão posterior do dono e do contador. A API nunca devolve a referência da credencial mantida no cofre.

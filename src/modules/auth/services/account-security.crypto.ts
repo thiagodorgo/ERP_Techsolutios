@@ -30,6 +30,37 @@ export function sealActionToken(tenantId: string, email: string, rootSecret: str
   return [iv, cipher.getAuthTag(), encrypted].map((part) => part.toString("base64url")).join(".");
 }
 
+export function sealLoginChallenge(tenantId: string, rootSecret: string): string {
+  const iv = randomBytes(12);
+  const cipher = createCipheriv("aes-256-gcm", deriveLoginChallengeKey(rootSecret), iv);
+  const payload = JSON.stringify({ tenantId, nonce: createOpaqueToken(24) });
+  const encrypted = Buffer.concat([cipher.update(payload, "utf8"), cipher.final()]);
+  return [iv, cipher.getAuthTag(), encrypted].map((part) => part.toString("base64url")).join(".");
+}
+
+export function openLoginChallenge(token: string, rootSecret: string): { readonly tenantId: string } | null {
+  try {
+    const [iv, authTag, encrypted, extra] = token.split(".");
+    if (!iv || !authTag || !encrypted || extra) return null;
+    const decipher = createDecipheriv(
+      "aes-256-gcm",
+      deriveLoginChallengeKey(rootSecret),
+      Buffer.from(iv, "base64url"),
+    );
+    decipher.setAuthTag(Buffer.from(authTag, "base64url"));
+    const parsed: unknown = JSON.parse(Buffer.concat([
+      decipher.update(Buffer.from(encrypted, "base64url")),
+      decipher.final(),
+    ]).toString("utf8"));
+    const tenantId = parsed && typeof parsed === "object" && "tenantId" in parsed
+      ? (parsed as { tenantId?: unknown }).tenantId
+      : undefined;
+    return typeof tenantId === "string" && /^[0-9a-f-]{36}$/i.test(tenantId) ? { tenantId } : null;
+  } catch {
+    return null;
+  }
+}
+
 export function openActionToken(
   token: string,
   rootSecret: string,
@@ -141,6 +172,11 @@ function deriveEncryptionKey(rootSecret: string): Buffer {
 function deriveActionTokenKey(rootSecret: string): Buffer {
   if (rootSecret.length < 32) throw new Error("The account-security root secret must contain at least 32 characters.");
   return Buffer.from(hkdfSync("sha256", rootSecret, "erp-account-security", "action-token-v1", 32));
+}
+
+function deriveLoginChallengeKey(rootSecret: string): Buffer {
+  if (rootSecret.length < 32) throw new Error("The account-security root secret must contain at least 32 characters.");
+  return Buffer.from(hkdfSync("sha256", rootSecret, "erp-account-security", "login-challenge-v1", 32));
 }
 
 function encodeBase32(input: Buffer): string {

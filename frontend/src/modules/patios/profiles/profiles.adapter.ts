@@ -14,7 +14,7 @@ import type {
 const NAME_MAX = 160;
 
 const SCOPES: readonly ProfileScope[] = ["PUBLIC_AGREEMENT", "PRIVATE_CONTRACT"];
-const DAILY_MODELS: readonly DailyModel[] = ["ROLLING_24H", "CALENDAR"];
+const DAILY_MODELS: readonly DailyModel[] = ["ROLLING_24H", "CALENDAR", "DATE_BASED"];
 const DAILY_CAPS: readonly DailyCap[] = ["SIX_MONTHS", "THIRTY_DAYS_LEGACY", "UNLIMITED"];
 
 // Rótulos PT-BR de fallback (o backend já devolve *Label; reusa quando presente). Neutralidade white-label.
@@ -25,6 +25,7 @@ const SCOPE_LABELS: Record<ProfileScope, string> = {
 const DAILY_MODEL_LABELS: Record<DailyModel, string> = {
   ROLLING_24H: "24 horas corridas",
   CALENDAR: "Dia-calendário",
+  DATE_BASED: "Por data",
 };
 const DAILY_CAP_LABELS: Record<DailyCap, string> = {
   SIX_MONTHS: "180 diárias (art. 271 §10)",

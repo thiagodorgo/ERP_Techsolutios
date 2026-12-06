@@ -4,7 +4,8 @@
 // NUNCA termo técnico ("tenant") nem público-alvo. §allowlist: tenant_id NUNCA é dado renderizado.
 
 export type ProfileScope = "PUBLIC_AGREEMENT" | "PRIVATE_CONTRACT";
-export type DailyModel = "ROLLING_24H" | "CALENDAR";
+// B-LEG-M03-03a (R-6) — DATE_BASED: diária por data (as regras de data ficam no backend; a UI só rotula).
+export type DailyModel = "ROLLING_24H" | "CALENDAR" | "DATE_BASED";
 export type DailyCap = "SIX_MONTHS" | "THIRTY_DAYS_LEGACY" | "UNLIMITED";
 
 // Checklist de liberação (CTB 271 §1º / Res. 1025 arts. 23-24). Coluna nasce vazia (D-Ω5P-JUR-04).
