@@ -440,6 +440,15 @@ export function classificar(c3: any, s3: any, snap: Instantaneo | null): Classif
     "ROTA POST /api/v1/auth/password-recovery/request",
     "ROTA POST /api/v1/auth/password-recovery/complete",
   ]) N.add(chave);
+  // B-LEG-M11-05F (E4-4) — as três rotas de DESAFIO do 2º fator entram em N pela MESMA regra: nascem sem
+  // `attachAuthenticatedActor`, o passe vai no corpo (nunca em Authorization) e a resposta é igual com e sem
+  // access token (prova em tests/b-leg-m11-05f-rotas-anonimas-mfa.test.ts). `/mfa/enroll` e `/mfa/confirm`
+  // exigem ator autenticado e por isso NÃO entram.
+  for (const chave of [
+    "ROTA POST /api/v1/auth/mfa/verify",
+    "ROTA POST /api/v1/auth/mfa/challenge/enroll",
+    "ROTA POST /api/v1/auth/mfa/challenge/confirm",
+  ]) N.add(chave);
   const lotes = new Set(s3.lotes);
   const vivas = new Map<string, any>();
   for (const [k, n] of Object.entries(c3.contagem)) vivas.set(k, { k, n, tipo: k.split(" ")[0] });

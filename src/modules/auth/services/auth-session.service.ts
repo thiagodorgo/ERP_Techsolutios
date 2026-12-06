@@ -14,6 +14,7 @@ import {
 } from "./jwt.service.js";
 import { resolveAccessTokenScope } from "./access-token-scope.js";
 import { grantEndedByGroupExit } from "../../core-saas/services/grant-group-guard.js";
+import type { SecondFactorMethod, SecondFactorRequirement } from "./second-factor-policy.js";
 
 type PrismaTenantContextRunner = <T>(
   tenantId: string,
@@ -27,6 +28,7 @@ type CreateSessionInput = {
   readonly user_id: string;
   readonly user_agent?: string;
   readonly ip_address?: string;
+  readonly second_factor_method?: SecondFactorMethod;
 };
 
 type AuthSessionTokenResult = {
@@ -48,7 +50,7 @@ type RefreshSessionResult =
     }
   | {
       readonly ok: false;
-      readonly reason: "invalid" | "expired" | "revoked";
+      readonly reason: "invalid" | "expired" | "revoked" | "second_factor_required";
     };
 
 type RoleAssignmentRecord = {
@@ -62,7 +64,14 @@ type RoleAssignmentRecord = {
 export const REFRESH_REPLAY_WINDOW_SECONDS = 60; // o reenvio com prova de posse: a resposta que se perdeu
 export const REFRESH_RACE_WINDOW_SECONDS = 10; // o reenvio sem prova: só a corrida de renovações em voo
 
-type AuthSessionServiceOptions = { readonly replayWindowSeconds?: number; readonly raceWindowSeconds?: number };
+type AuthSessionServiceOptions = {
+  readonly replayWindowSeconds?: number;
+  readonly raceWindowSeconds?: number;
+  readonly resolveSecondFactorRequirement?: (
+    tx: Prisma.TransactionClient,
+    input: { readonly tenantId: string; readonly userId: string; readonly roleKeys: readonly string[] },
+  ) => Promise<SecondFactorRequirement>;
+};
 
 // O vínculo do 1º envio (`renewalCommit`, o SHA-256 de um segredo do aparelho) e a prova dos reenvios
 // (`renewalProof`, o próprio segredo). Nenhum dos dois é guardado: o sucessor é refeito a partir deles.
@@ -95,6 +104,9 @@ export class AuthSessionService {
         user_agent: trimOptional(input.user_agent, 512),
         ip_address: trimOptional(input.ip_address, 128),
         expires_at: refreshTokenExpiresAt,
+        ...(input.second_factor_method
+          ? { second_factor_at: new Date(), second_factor_method: input.second_factor_method }
+          : {}),
       });
       await this.recordAudit(tx, {
         tenantId: input.tenant_id,
@@ -108,6 +120,7 @@ export class AuthSessionService {
         userAgent: input.user_agent,
         metadata: {
           expiresAt: refreshTokenExpiresAt,
+          secondFactor: input.second_factor_method ?? "not_required",
         },
       });
     });
@@ -267,6 +280,38 @@ export class AuthSessionService {
         },
       });
       const roleKeys = mapRoleKeys(roles);
+      const resolveSecondFactor = this.options.resolveSecondFactorRequirement;
+      if (env.CORE_SAAS_PERSISTENCE === "prisma") {
+        let requirement: SecondFactorRequirement;
+        // SAVEPOINT obrigatório: a avaliação lê mfa_enrollments e, sob falha de banco
+        // (ex.: privilégio revogado), abortaria a transação inteira (25P02) e mataria a
+        // revogação fail-closed do mesmo trecho. O molde é identity-resolver.ts:49-77 e
+        // password-family.ts:93-108.
+        await tx.$executeRaw`SAVEPOINT refresh_second_factor`;
+        try {
+          requirement = resolveSecondFactor
+            ? await resolveSecondFactor(tx, { tenantId: payload.tenant_id, userId: payload.user_id, roleKeys })
+            : "verify";
+          await tx.$executeRaw`RELEASE SAVEPOINT refresh_second_factor`;
+        } catch {
+          await tx.$executeRaw`ROLLBACK TO SAVEPOINT refresh_second_factor`;
+          requirement = "verify";
+        }
+        if (requirement !== "none" && !session.second_factor_at) {
+          await repository.revokeByIdForTenant(session.id, payload.tenant_id);
+          await this.recordAudit(tx, {
+            tenantId: payload.tenant_id,
+            actorId: payload.user_id,
+            action: "auth.refresh.failed",
+            resourceType: "auth_session",
+            resourceId: payload.session_id,
+            outcome: "failure",
+            severity: "warning",
+            metadata: { reason: "second_factor_required" },
+          });
+          return { ok: false, reason: "second_factor_required" };
+        }
+      }
       // B-USERS-ACESSO-SEG (P-SESSAO-RESTRITA) — o refresh é assinador: relê a marca do PAR na mesma
       // transação, sob o GUC do par. Par sem linha de credencial conta como NÃO marcado (RQ-3).
       const credential = await tx.localAuthCredential.findFirst({
@@ -428,6 +473,15 @@ export class AuthSessionService {
         });
       }
     });
+  }
+
+  async markSecondFactor(
+    tenantId: string,
+    sessionId: string,
+    method: SecondFactorMethod,
+  ): Promise<boolean> {
+    return this.runWithTenantContext(tenantId, async (tx) =>
+      (await new AuthSessionRepository(tx).markSecondFactor(sessionId, tenantId, method)).count === 1);
   }
 
   private async recordAudit(

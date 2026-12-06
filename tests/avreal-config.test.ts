@@ -56,7 +56,7 @@ test("timeout total precisa ser maior que timeout de conexão", () => {
 test("produção com clamav recusa idade zero e aceita default seguro", () => {
   const base = {
     NODE_ENV: "production",
-    JWT_SECRET: "secret",
+    JWT_SECRET: "a-real-production-secret-with-32-plus-chars",
     JWT_REFRESH_SECRET: "refresh",
     CORS_ORIGIN: "https://app.example.com",
     PORTAL_SESSION_SECRET: "portal-secret",
@@ -97,7 +97,7 @@ test("factory resolve ClamAvEvidenceScanner em processo isolado", () => {
 test("produção com clamav e sem CLAMAV_MAX_DB_AGE_HOURS resolve 72; test resolve 0", () => {
   const prodOk = {
     NODE_ENV: "production",
-    JWT_SECRET: "a-real-production-secret",
+    JWT_SECRET: "a-real-production-secret-with-32-plus-chars",
     JWT_REFRESH_SECRET: "a-real-production-refresh-secret",
     CORS_ORIGIN: "https://app.exemplo.com",
     PORTAL_SESSION_SECRET: "a-real-production-portal-session-secret",
