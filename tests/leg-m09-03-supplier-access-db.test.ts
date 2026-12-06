@@ -151,7 +151,7 @@ if (!connectionString) {
     await assert.rejects(() => w.svc.update(motorista, own, { accessScopes: [] }), isErr(403));
   });
 
-  test("T-05-escrita-* (-db): POST restrito 422; preserva fora; reativa mesmo ID; alvo de outro tenant 404; invisível 404", async () => {
+  test("T-05-escrita-* (-db): POST restrito 422; preserva fora; reativa mesmo ID; alvo de outro tenant 404; invisível 404; sem inferência na escrita", async () => {
     const w = await world(); const wOther = await world();
     const b1 = await w.branch("b1"); const b2 = await w.branch("b2"); const bOther = await wOther.branch("bo");
     const restrito = await w.user([{ type: "BRANCH", resourceId: b1 }]);
@@ -176,6 +176,13 @@ if (!connectionString) {
     await assert.rejects(() => w.svc.update(restrito, inv, { name: "Capturado", accessScopes: [{ type: "BRANCH", resourceId: b1 }] }), isErr(404));
     await assert.rejects(() => w.svc.update(restrito, inv, { is_active: false }), isErr(404));
     assert.equal(await w.snapshot(inv), before);
+    // T-05-escrita-sem-inferencia (-db): a alçada de ESCRITA é só explícita — BRANCH b1 não gere o pátio
+    // derivado de b1, embora o leitor canônico o mostre na leitura (Q-VOLTA-01 = A).
+    const yDerived = await w.yard(b1, "yd");
+    const sv = await w.supplier("Visível b1", [{ type: "BRANCH", resourceId: b1 }]);
+    const beforeSv = await w.snapshot(sv);
+    await assert.rejects(() => w.svc.update(restrito, sv, { accessScopes: [{ type: "BRANCH", resourceId: b1 }, { type: "YARD", resourceId: yDerived }] }), isErr(403));
+    assert.equal(await w.snapshot(sv), beforeSv);
     const audit = await admin.auditLog.count({ where: { tenant_id: w.tenantId, action: "supplier.access_scopes_reconciled", entity_id: s } });
     assert.ok(audit >= 2, "toda reconciliação deixa trilha de auditoria");
   });

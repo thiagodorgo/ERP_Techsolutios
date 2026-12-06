@@ -117,7 +117,7 @@ test("T-05-recorte-filial-patio-perfil-sem-inferencia: vínculo B × ator só Y 
   assert.deepEqual(await listIds(t.svc, t.actor([{ type: "BRANCH", resourceId: b }])), { ids: [sB, sY].sort(), total: 2 });
 });
 
-test("T-05-recorte-filial-patio-perfil-outro-tenant: prestador/ator de outro tenant não aparece; tenant forjado não muda sessão", async () => {
+test("T-05-recorte-filial-patio-perfil-outro-tenant e T-05-recorte-filial-patio-perfil-tenant-query: prestador/ator de outro tenant não aparece; tenant forjado não muda sessão", async () => {
   const t = setup();
   const other = randomUUID();
   const b = t.target("BRANCH");
@@ -127,6 +127,10 @@ test("T-05-recorte-filial-patio-perfil-outro-tenant: prestador/ator de outro ten
   const ctx = t.actor([{ type: "BRANCH", resourceId: b }, { type: "BRANCH", resourceId: bOther }]);
   assert.deepEqual(await listIds(t.svc, ctx, { tenant_id: other }), { ids: [mine], total: 1 });
   await assert.rejects(() => t.svc.get(ctx, theirs), isErr(404));
+  // tenant-query: a consulta do Supplier carrega o tenant do ATOR também no ramo ORGANIZATION.
+  assert.deepEqual(await listIds(t.svc, t.org, { tenant_id: other }), { ids: [mine], total: 1 });
+  await assert.rejects(() => t.svc.get(t.org, theirs), isErr(404));
+  await assert.rejects(() => t.svc.update(t.org, theirs, { name: "Capturado" }), isErr(404));
 });
 
 test("T-05-recorte-filial-patio-perfil-inativo: vínculo inativo não concede; reativar mesmo ID concede", async () => {
