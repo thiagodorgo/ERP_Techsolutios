@@ -103,6 +103,85 @@ test("T-logo-01: os 31 papéis leem somente o binário do logo da própria organ
   });
 });
 
+test("T-logo-02: outra organização recebe a mesma resposta da filial inexistente", async () => {
+  await withFixture(async (f) => {
+    for (const role of ["tenant_admin", "legacy_release_operator"] as const) {
+      const h = headers(f, 1, role);
+      const missing = await image(f, `/branches/${randomUUID()}/logo`, h);
+      const got = await image(f, `/branches/${f.branches[0]}/logo`, h);
+      assert.equal(got.bytes.includes(f.logoBytes[0]!), false, role);
+      assert.equal(got.type.startsWith("image/"), false, role);
+      assert.deepEqual(got.bytes, missing.bytes, role);
+      assert.equal(got.status, 404, role);
+    }
+  });
+});
+
+test("T-logo-03: abrir a imagem não abre o cadastro nem os anexos genéricos", async () => {
+  await withFixture(async (f) => {
+    const h = headers(f, 0, "legacy_release_operator");
+    for (const path of ["/branches", `/branches/${f.branches[0]}`, `/attachments?entity_type=branch&entity_id=${f.branches[0]}`]) {
+      const got = await image(f, path, h);
+      assert.equal(got.status, 403, path);
+      assert.equal(got.bytes.includes(f.logoBytes[0]!), false, path);
+    }
+    for (const method of ["POST", "DELETE"]) {
+      const response = await fetch(`${f.baseUrl}/api/v1/branches/${f.branches[0]}/logo`, { method, headers: h });
+      assert.equal(response.status, 403, method);
+    }
+  });
+});
+
+test("T-logo-04: sem autenticação, sem papel e filial sem logo", async () => {
+  await withFixture(async (f) => {
+    const unauthenticated = await image(f, `/branches/${f.branches[0]}/logo`);
+    const control = await image(f, "/branches");
+    assert.equal(unauthenticated.status, control.status);
+    const { createMemoryBranchService } = await import("../src/modules/branches/branch.service.js");
+    const service = createMemoryBranchService();
+    const actor = { tenantId: ORG_A, userId: f.users.get(`${ORG_A}:manager`)!.id, roles: ["manager"], permissions: ROLE_PERMISSIONS.manager } as never;
+    const branch = await service.create(actor, { name: "Sem imagem", code: "SEM" });
+    const noLogo = await image(f, `/branches/${branch.id}/logo`, headers(f, 0, "manager"));
+    assert.equal(noLogo.status, 404);
+    assert.equal(JSON.parse(noLogo.bytes.toString("utf8")).error.reason, "logo_not_found");
+    await assert.rejects(() => service.getLogoDownload({ ...actor, roles: [] }, branch.id), (error: unknown) =>
+      typeof error === "object" && error !== null && "reason" in error && error.reason === "role_required");
+  });
+});
+
+test("T-logo-05: só o anexo marcado como logo daquela filial entrega bytes", async () => {
+  await withFixture(async (f) => {
+    const branches = await import("../src/modules/branches/branch.service.js");
+    const attachments = await import("../src/modules/attachments/attachment.service.js");
+    const actor = { tenantId: ORG_A, userId: f.users.get(`${ORG_A}:manager`)!.id, roles: ["manager"], permissions: ROLE_PERMISSIONS.manager } as never;
+    const service = branches.createMemoryBranchService();
+    const otherBranch = await service.create(actor, { name: "Outra filial", code: "OUT" });
+    const otherBytes = Buffer.concat([PNG_BYTES, Buffer.from([99])]);
+    const uploaded = await service.uploadLogo(actor, otherBranch.id, {
+      entityType: "", entityId: "", file: uploadFile(otherBytes, "outro.png", "image/png"),
+    } as never);
+    const repo = branches.getMemoryBranchRepositoryForTests();
+    await repo.update({ tenantId: ORG_A, branchId: f.branches[0]!, logoAttachmentId: uploaded.attachment.id });
+    const foreignBranchLogo = await image(f, `/branches/${f.branches[0]}/logo`, headers(f, 0, "manager"));
+    assert.equal(foreignBranchLogo.bytes.includes(otherBytes), false);
+    assert.equal(foreignBranchLogo.status, 404);
+
+    const attachmentRepo = attachments.getMemoryAttachmentRepositoryForTests();
+    const wrongType = await attachmentRepo.createAttachment({
+      tenantId: ORG_A, entityType: "other", entityId: f.branches[0]!, fileUrl: uploaded.attachment.fileUrl,
+      fileName: uploaded.attachment.fileName, extension: uploaded.attachment.extension,
+      contentType: uploaded.attachment.contentType, sizeBytes: uploaded.attachment.sizeBytes,
+      checksumSha256: uploaded.attachment.checksumSha256, storageProvider: uploaded.attachment.storageProvider,
+      storageKey: uploaded.attachment.storageKey, status: "stored", uploadedBy: actor.userId, createdBy: actor.userId,
+    });
+    assert.ok(wrongType);
+    await repo.update({ tenantId: ORG_A, branchId: f.branches[0]!, logoAttachmentId: wrongType.id });
+    const wrongEntity = await image(f, `/branches/${f.branches[0]}/logo`, headers(f, 0, "manager"));
+    assert.equal(wrongEntity.bytes.includes(otherBytes), false);
+    assert.equal(wrongEntity.status, 404);
+  });
+});
+
 test("T-logo-06: logo pelo pátio da organização para todos os papéis sem permissão cadastral", async () => {
   await withFixture(async (f) => {
     for (const role of Object.keys(ROLE_PERMISSIONS) as Role[]) {
@@ -133,5 +212,10 @@ test("T-logo-08: yardId inválido é 400 antes do leitor, sem papel é 403", asy
     const body = JSON.parse(malformed.bytes.toString("utf8"));
     assert.equal(body.error.code, "BRANCH_INVALID");
     assert.equal(body.error.reason, "invalid_uuid");
+    const { createMemoryBranchService } = await import("../src/modules/branches/branch.service.js");
+    const service = createMemoryBranchService();
+    const actor = { tenantId: ORG_A, userId: f.users.get(`${ORG_A}:manager`)!.id, roles: [], permissions: ROLE_PERMISSIONS.manager } as never;
+    await assert.rejects(() => service.getLogoDownloadByYard(actor, "abc"), (error: unknown) =>
+      typeof error === "object" && error !== null && "reason" in error && error.reason === "role_required");
   });
 });
