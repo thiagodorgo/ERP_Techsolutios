@@ -1,5 +1,7 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
+import type { Server } from "node:http";
+import type { AddressInfo } from "node:net";
 import test from "node:test";
 
 process.env.CORE_SAAS_PERSISTENCE = "memory";
@@ -13,6 +15,15 @@ import {
 } from "../src/modules/impound/impound.service.js";
 import { ImpoundError, type ImpoundActorContext, type ImpoundProcess } from "../src/modules/impound/impound.types.js";
 import type { ImpoundService } from "../src/modules/impound/impound.service.js";
+import { getMemoryChargeRepositoryForTests, resetChargeRuntimeForTests } from "../src/modules/charging/charge.service.js";
+import { resetPriceTableRuntimeForTests } from "../src/modules/price-tables/price-table.service.js";
+import {
+  createMemoryReleaseService,
+  getMemoryReleaseRepositoryForTests,
+  resetReleaseRuntimeForTests,
+} from "../src/modules/release/release.service.js";
+import { resetTariffRuntimeForTests } from "../src/modules/tariffs/tariff.service.js";
+import type { Tenant, User } from "../src/modules/core-saas/types/core-saas.types.js";
 
 // -------------------------------------------------------------------------------------------------------------
 // B-LEG-M01-04a — restrições legais e perfil operacional: domínio, serviço e DTO em memória. A contraprova de
@@ -399,4 +410,332 @@ test("T-24: caseNumber aparece na ficha para quem lê e nunca na lista", async (
   assert.equal(list.includes("0001111"), false);
 
   await assert.rejects(() => service.getDetail(actor(manager.tenantId, []), process.id), isImpoundError(403, "legal_read_forbidden"));
+});
+// ── Rotas reais (app em memória): portão de permissão, isolamento e superfície de dado ──────────────────────
+type SeedData = {
+  readonly tenantA: Tenant;
+  readonly tenantB: Tenant;
+  readonly adminA: User;
+  readonly readOnlyA: User;
+  readonly adminB: User;
+};
+
+async function withApi(run: (context: { baseUrl: string; seed: SeedData }) => Promise<void>): Promise<void> {
+  process.env.LOG_LEVEL = "silent";
+  process.env.CORE_SAAS_PERSISTENCE = "memory";
+  const [{ createApp }, { CoreSaasRegistry }, { MemoryCoreSaasAdapter }, { InMemoryCoreSaasStore }] = await Promise.all([
+    import("../src/app.js"),
+    import("../src/modules/core-saas/services/core-saas.service.js"),
+    import("../src/modules/core-saas/services/memory-core-saas.adapter.js"),
+    import("../src/modules/core-saas/store/core-saas.store.js"),
+  ]);
+  resetImpoundRuntimeForTests();
+  const core = new CoreSaasRegistry(new InMemoryCoreSaasStore());
+  const tenantA = core.createTenant({ name: "Organização A" });
+  const tenantB = core.createTenant({ name: "Organização B" });
+  const seed: SeedData = {
+    tenantA,
+    tenantB,
+    adminA: core.createUser({ tenantId: tenantA.id, name: "Gestor A", email: "gestor-a@example.com", roles: ["manager"] }),
+    readOnlyA: core.createUser({ tenantId: tenantA.id, name: "Auditor A", email: "auditor-a@example.com", roles: ["auditor"] }),
+    adminB: core.createUser({ tenantId: tenantB.id, name: "Gestor B", email: "gestor-b@example.com", roles: ["manager"] }),
+  };
+  const app = createApp(new MemoryCoreSaasAdapter(core));
+  const server = app.listen(0);
+  const baseUrl = await baseUrlOf(server);
+  try {
+    await run({ baseUrl, seed });
+  } finally {
+    await closeServer(server);
+    resetImpoundRuntimeForTests();
+  }
+}
+
+function authHeaders(tenant: Tenant, user: User, role: string, permissions: readonly string[]): Record<string, string> {
+  return { "x-tenant-id": tenant.id, "x-user-id": user.id, "x-role": role, "x-permissions": permissions.join(",") };
+}
+
+async function requestJson(
+  baseUrl: string,
+  path: string,
+  options: { method?: string; headers?: Record<string, string>; body?: unknown } = {},
+) {
+  const response = await fetch(`${baseUrl}${path}`, {
+    method: options.method ?? "GET",
+    headers: { "content-type": "application/json", ...options.headers },
+    body: options.body === undefined ? undefined : JSON.stringify(options.body),
+  });
+  const text = await response.text();
+  return { status: response.status, body: text ? (JSON.parse(text) as Record<string, any>) : null, text };
+}
+
+function baseUrlOf(server: Server): Promise<string> {
+  return new Promise((resolve) => {
+    server.once("listening", () => {
+      const address = server.address() as AddressInfo;
+      resolve(`http://127.0.0.1:${address.port}`);
+    });
+  });
+}
+
+function closeServer(server: Server): Promise<void> {
+  return new Promise((resolve, reject) => server.close((error) => (error ? reject(error) : resolve())));
+}
+
+const WRITE = ["impound:read", "impound:create", "impound:update", "impound:transition"];
+
+async function createProcess(baseUrl: string, headers: Record<string, string>, plate = "ABC1D23"): Promise<string> {
+  const response = await requestJson(baseUrl, "/api/v1/impound-processes", {
+    method: "POST",
+    headers,
+    body: {
+      profile_id: randomUUID(),
+      origin_authority: "Autoridade Municipal",
+      vehicle_plate: plate,
+      vehicle_brand: "Fiat",
+      vehicle_model: "Uno",
+      vehicle_color: "Prata",
+      removal_document_number: "REM-2026-0001",
+      yard_id: randomUUID(),
+    },
+  });
+  assert.equal(response.status, 201, JSON.stringify(response.body));
+  return response.body.data.id as string;
+}
+
+test("T-01 (rota): as quatro rotas novas têm o portão certo e o fluxo feliz responde no envelope existente", async () => {
+  await withApi(async ({ baseUrl, seed }) => {
+    const write = authHeaders(seed.tenantA, seed.adminA, "manager", WRITE);
+    const processId = await createProcess(baseUrl, write);
+
+    // Sem impound:read, nem a leitura passa; sem impound:update, nenhuma escrita passa (403 permission_required).
+    const noRead = authHeaders(seed.tenantA, seed.adminA, "manager", ["release:process"]);
+    const readOnly = authHeaders(seed.tenantA, seed.readOnlyA, "auditor", ["impound:read"]);
+    assert.equal((await requestJson(baseUrl, `/api/v1/impound-processes/${processId}/legal-restrictions`, { headers: noRead })).status, 403);
+    assert.equal((await requestJson(baseUrl, `/api/v1/impound-processes/${processId}/operational-profile`, { method: "PATCH", headers: noRead, body: { removal_km: "1.000" } })).status, 403);
+    const postSemUpdate = await requestJson(baseUrl, `/api/v1/impound-processes/${processId}/legal-restrictions`, {
+      method: "POST", headers: readOnly, body: restrictionBody(),
+    });
+    assert.equal(postSemUpdate.status, 403);
+    assert.equal(postSemUpdate.body.error.reason, "permission_required");
+    assert.equal((await requestJson(baseUrl, `/api/v1/impound-processes/${processId}/legal-restrictions/${randomUUID()}`, { method: "PATCH", headers: readOnly, body: { reason: "Novo motivo" } })).status, 403);
+
+    // Fluxo feliz.
+    const created = await requestJson(baseUrl, `/api/v1/impound-processes/${processId}/legal-restrictions`, {
+      method: "POST", headers: write, body: restrictionBody({ case_number: "0001111-22.2026.8.26.0100" }),
+    });
+    assert.equal(created.status, 201);
+    assert.equal(created.body.data.type, "RENAJUD");
+    assert.equal(created.body.data.caseNumber, "0001111-22.2026.8.26.0100");
+    assert.equal(created.body.data.tenantId, undefined, "tenant nunca é exposto (§2.8)");
+
+    const listed = await requestJson(baseUrl, `/api/v1/impound-processes/${processId}/legal-restrictions`, { headers: readOnly });
+    assert.equal(listed.status, 200);
+    assert.equal(listed.body.items.length, 1);
+
+    const closed = await requestJson(baseUrl, `/api/v1/impound-processes/${processId}/legal-restrictions/${created.body.data.id}`, {
+      method: "PATCH", headers: write, body: { valid_to: "2026-12-20T00:00:00.000Z", closure_reason: "Baixa do órgão" },
+    });
+    assert.equal(closed.status, 200);
+    assert.equal(closed.body.data.validTo, "2026-12-20T00:00:00.000Z");
+
+    const again = await requestJson(baseUrl, `/api/v1/impound-processes/${processId}/legal-restrictions/${created.body.data.id}`, {
+      method: "PATCH", headers: write, body: { valid_to: "2026-12-21T00:00:00.000Z", closure_reason: "Segunda baixa" },
+    });
+    assert.equal(again.status, 409);
+    assert.equal(again.body.error.reason, "restriction_closed");
+
+    const profile = await requestJson(baseUrl, `/api/v1/impound-processes/${processId}/operational-profile`, {
+      method: "PATCH", headers: write, body: { removal_km: "18.400", removal_platform_type: "Plataforma" },
+    });
+    assert.equal(profile.status, 200);
+    assert.equal(profile.body.data.removalKm, "18.400");
+
+    const dossier = await requestJson(baseUrl, `/api/v1/impound-processes/${processId}`, { headers: readOnly });
+    assert.equal(dossier.status, 200);
+    assert.equal(dossier.body.data.legalRestrictions.length, 1);
+    assert.equal(dossier.body.data.operationalProfile.removalPlatformType, "Plataforma");
+    assert.equal(dossier.body.data.removalDocumentNumber, "REM-2026-0001", "documento de remoção do M01-03 preservado");
+  });
+});
+
+test("T-06 (rota): organização B não lê nem escreve o processo da A e o tenant do body é ignorado", async () => {
+  await withApi(async ({ baseUrl, seed }) => {
+    const headersA = authHeaders(seed.tenantA, seed.adminA, "manager", WRITE);
+    const headersB = authHeaders(seed.tenantB, seed.adminB, "manager", WRITE);
+    const processId = await createProcess(baseUrl, headersA);
+
+    const restriction = await requestJson(baseUrl, `/api/v1/impound-processes/${processId}/legal-restrictions`, {
+      method: "POST", headers: headersA, body: restrictionBody(),
+    });
+    assert.equal(restriction.status, 201);
+
+    const getB = await requestJson(baseUrl, `/api/v1/impound-processes/${processId}/legal-restrictions`, { headers: headersB });
+    assert.equal(getB.status, 404, "leitura cross-tenant não vaza existência");
+    assert.equal((await requestJson(baseUrl, `/api/v1/impound-processes/${processId}`, { headers: headersB })).status, 404);
+    const postB = await requestJson(baseUrl, `/api/v1/impound-processes/${processId}/legal-restrictions`, {
+      method: "POST", headers: headersB, body: restrictionBody({ type: "THEFT" }),
+    });
+    assert.equal(postB.status, 404);
+    assert.equal((await requestJson(baseUrl, `/api/v1/impound-processes/${processId}/operational-profile`, { method: "PATCH", headers: headersB, body: { removal_km: "9.000" } })).status, 404);
+    assert.equal((await requestJson(baseUrl, `/api/v1/impound-processes/${processId}/legal-restrictions/${restriction.body.data.id}`, { method: "PATCH", headers: headersB, body: { reason: "Escrita cruzada" } })).status, 404);
+
+    // tenant forjado no body: vale a claim do ator autenticado.
+    const forged = await requestJson(baseUrl, `/api/v1/impound-processes/${processId}/legal-restrictions`, {
+      method: "POST", headers: headersA, body: restrictionBody({ type: "BLOCK", tenant_id: seed.tenantB.id }),
+    });
+    assert.equal(forged.status, 201);
+    assert.equal(forged.body.data.tenantId, undefined);
+    const listB = await requestJson(baseUrl, "/api/v1/impound-processes", { headers: headersB });
+    assert.equal(listB.status, 200);
+    assert.equal(listB.body.pagination.total, 0, "nada foi gravado na organização B");
+    const listA = await requestJson(baseUrl, "/api/v1/impound-processes", { headers: headersA });
+    assert.equal(listA.body.pagination.total, 1);
+    assert.equal(listA.body.items[0].restrictionAlerts.length, 2);
+  });
+});
+
+test("T-11/T-24 (rota): caseNumber só no dossiê; lista, log e erro não ecoam número nem motivo livre", async () => {
+  await withApi(async ({ baseUrl, seed }) => {
+    const write = authHeaders(seed.tenantA, seed.adminA, "manager", WRITE);
+    const readOnly = authHeaders(seed.tenantA, seed.readOnlyA, "auditor", ["impound:read"]);
+    const processId = await createProcess(baseUrl, write);
+    const caseNumber = "9999999-88.2026.9.99.9999";
+    const reason = "Motivo livre e sensível da restrição judicial";
+    await requestJson(baseUrl, `/api/v1/impound-processes/${processId}/legal-restrictions`, {
+      method: "POST", headers: write, body: restrictionBody({ type: "JUDICIAL_CASE", case_number: caseNumber, reason }),
+    });
+
+    const dossier = await requestJson(baseUrl, `/api/v1/impound-processes/${processId}`, { headers: readOnly });
+    assert.equal(dossier.body.data.legalRestrictions[0].caseNumber, caseNumber, "ficha autorizada lê o número");
+
+    const list = await requestJson(baseUrl, "/api/v1/impound-processes", { headers: readOnly });
+    assert.equal(list.text.includes(caseNumber), false, "a lista nunca carrega o número do processo");
+    assert.equal(list.text.includes("9999999"), false);
+    assert.deepEqual(list.body.items[0].restrictionAlerts.map((alert: any) => alert.type), ["JUDICIAL_CASE"]);
+    assert.equal(list.body.items[0].restrictionAlerts[0].reason, reason, "o motivo em texto é o dado público da lista");
+    assert.equal("caseNumber" in list.body.items[0], false);
+
+    // Erro de validação não ecoa o número nem o motivo enviados.
+    const invalid = await requestJson(baseUrl, `/api/v1/impound-processes/${processId}/legal-restrictions`, {
+      method: "POST", headers: write, body: restrictionBody({ type: "INEXISTENTE", case_number: caseNumber, reason }),
+    });
+    assert.equal(invalid.status, 400);
+    assert.equal(invalid.text.includes(caseNumber), false);
+    assert.equal(invalid.text.includes(reason), false);
+
+    // Erro cross-tenant também não ecoa nada do processo.
+    const headersB = authHeaders(seed.tenantB, seed.adminB, "manager", WRITE);
+    const cross = await requestJson(baseUrl, `/api/v1/impound-processes/${processId}`, { headers: headersB });
+    assert.equal(cross.status, 404);
+    assert.equal(cross.text.includes(caseNumber), false);
+    assert.equal(cross.text.includes(reason), false);
+    assert.equal(cross.text.includes(seed.tenantA.id), false, "tenant externo nunca aparece em resposta");
+  });
+});
+
+test("T-25 (rota): filtro por restrição ativa pela rota real, com total coerente", async () => {
+  await withApi(async ({ baseUrl, seed }) => {
+    const write = authHeaders(seed.tenantA, seed.adminA, "manager", WRITE);
+    const first = await createProcess(baseUrl, write, "AAA0001");
+    const second = await createProcess(baseUrl, write, "AAA0002");
+    await requestJson(baseUrl, `/api/v1/impound-processes/${first}/legal-restrictions`, { method: "POST", headers: write, body: restrictionBody({ type: "RENAJUD" }) });
+    const theft = await requestJson(baseUrl, `/api/v1/impound-processes/${second}/legal-restrictions`, { method: "POST", headers: write, body: restrictionBody({ type: "THEFT" }) });
+
+    const renajud = await requestJson(baseUrl, "/api/v1/impound-processes?restriction_type=RENAJUD", { headers: write });
+    assert.equal(renajud.status, 200);
+    assert.equal(renajud.body.pagination.total, 1);
+    assert.deepEqual(renajud.body.items.map((item: any) => item.id), [first]);
+
+    const invalid = await requestJson(baseUrl, "/api/v1/impound-processes?restriction_type=FORA", { headers: write });
+    assert.equal(invalid.status, 400);
+    assert.equal(invalid.body.error.reason, "invalid_restriction_type");
+
+    await requestJson(baseUrl, `/api/v1/impound-processes/${second}/legal-restrictions/${theft.body.data.id}`, {
+      method: "PATCH", headers: write, body: { valid_to: "2026-12-10T00:00:00.000Z", closure_reason: "Baixa" },
+    });
+    const afterClosure = await requestJson(baseUrl, "/api/v1/impound-processes?restriction_type=THEFT", { headers: write });
+    assert.equal(afterClosure.body.pagination.total, 0, "restrição encerrada não qualifica");
+  });
+});
+// ── T-26-A · P-D6 = A (D-DONO-0512-P-D6-RESTRICAO-SO-ALERTA): restrição é ALERTA, não trava ─────────────────
+async function makeReleasable(tenantId: string): Promise<string> {
+  const impound = getMemoryImpoundRepositoryForTests();
+  const profileId = randomUUID();
+  const now = new Date();
+  const process = await impound.openFromRemovalAtomic({
+    tenantId,
+    serviceOrderId: randomUUID(),
+    profileId,
+    originAuthority: "Autoridade solicitante",
+    unidentifiedReason: "Aguardando vistoria de recepção",
+    completedAt: now,
+    actorId: undefined,
+  });
+  await impound.applyTransition({
+    tenantId,
+    processId: process.id,
+    expectedFrom: "IN_REMOVAL",
+    to: "RECEPTION",
+    setEnteredAt: true,
+    setFrozenAt: false,
+    event: { type: "STATUS_CHANGE", payload: { from: "IN_REMOVAL", to: "RECEPTION", reason: null }, occurredAt: now, actorId: undefined },
+  });
+  await impound.applyTransition({
+    tenantId,
+    processId: process.id,
+    expectedFrom: "RECEPTION",
+    to: "ACTIVE_CUSTODY",
+    setEnteredAt: false,
+    setFrozenAt: false,
+    event: { type: "STATUS_CHANGE", payload: { from: "RECEPTION", to: "ACTIVE_CUSTODY", reason: null }, occurredAt: new Date(), actorId: undefined },
+  });
+  getMemoryChargeRepositoryForTests().setProfileForTests(tenantId, profileId, {
+    scope: "PUBLIC_AGREEMENT",
+    model: "ROLLING_24H",
+    cap: "SIX_MONTHS",
+    dailyServiceCatalogId: randomUUID(),
+  });
+  getMemoryReleaseRepositoryForTests().setProfileRequirementsForTests(tenantId, profileId, []);
+  return process.id;
+}
+
+test("T-26-A: restrição ativa não muda o caminho de liberação e JUDICIAL_HOLD continua bloqueado", async () => {
+  resetImpoundRuntimeForTests();
+  resetChargeRuntimeForTests();
+  resetReleaseRuntimeForTests();
+  resetTariffRuntimeForTests();
+  resetPriceTableRuntimeForTests();
+  const service = createMemoryImpoundService();
+  const release = createMemoryReleaseService();
+  const tenantId = randomUUID();
+  const releaseActor = { tenantId, userId: randomUUID() };
+  const a = actor(tenantId, [...MANAGER, "release:process", "release:approve"]);
+
+  const restricted = await makeReleasable(tenantId);
+  const control = await makeReleasable(tenantId);
+  for (const type of ["RENAJUD", "THEFT", "BLOCK"] as const) {
+    await service.createLegalRestriction(a, restricted, restrictionBody({ type }));
+  }
+  const row = toImpoundProcessListDto(await service.list(a, {})).items.find((item) => item.id === restricted);
+  assert.equal(row?.restrictionAlerts?.length, 3, "as três restrições ativas aparecem como alerta em texto");
+
+  // Mesma aresta autorizada de antes: start funciona com restrição ativa (M22-A mata este teste).
+  const started = await release.start(releaseActor, restricted, {});
+  assert.equal(started.release.processId, restricted);
+  assert.equal((await service.get(a, restricted)).status, "RELEASE_IN_PROGRESS");
+
+  const controlStarted = await release.start(releaseActor, control, {});
+  assert.equal(controlStarted.release.status, started.release.status, "comportamento idêntico ao processo sem restrição");
+  assert.equal((await service.get(a, control)).status, "RELEASE_IN_PROGRESS");
+
+  // JUDICIAL_HOLD permanece sem aresta de liberação — a restrição não cria nem remove trava.
+  const held = seededProcess(tenantId, { status: "JUDICIAL_HOLD" });
+  getMemoryImpoundRepositoryForTests().seedProcessForTests(held);
+  await service.createLegalRestriction(a, held.id, restrictionBody({ type: "JUDICIAL_CASE" }));
+  await assert.rejects(
+    () => release.start(releaseActor, held.id, {}),
+    (error: unknown) => error instanceof Error && /transition|guard/i.test(error.message + JSON.stringify(error)),
+  );
+  assert.equal((await service.get(a, held.id)).status, "JUDICIAL_HOLD");
 });
