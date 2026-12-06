@@ -12,6 +12,8 @@
 // (cada leitura no GUC da própria organização); PAR-2 (Prisma); AUD-5 (uma linha de trilha em cada organização lida).
 // Os testes ISO-14, ISO-15 e ISO-17 provam o corte por par no `/scope`, os leitores Prisma no contexto de cada pátio e,
 // depois da integração F4, os blocos `operations` e `staff` do `/summary`.
+// Os casos de vigência (GM-5, ISO-5, ISO-6) usam relógio FIXO nas duas bordas da virada do dia de São Paulo e nunca
+// leem o relógio real, nem no teste nem no produto (B-ARNES-ISO6).
 import "dotenv/config";
 
 import assert from "node:assert/strict";
@@ -45,10 +47,16 @@ async function settle<T>(work: Promise<T>): Promise<T | { readonly error: string
   }
 }
 
-function addDays(day: string, days: number): string {
-  const [y, m, d] = day.split("-").map(Number) as [number, number, number];
-  return new Date(Date.UTC(y, m - 1, d + days)).toISOString().slice(0, 10);
-}
+/**
+ * A virada do dia de negócio (São Paulo), em instantes FIXOS: os casos de vigência nunca leem o relógio real, nem no
+ * teste nem no produto. Nos dois instantes o dia em UTC já é 23/11; só o dia de São Paulo muda entre eles.
+ */
+const VIRADA = {
+  vespera: "2026-11-22",
+  dia: "2026-11-23",
+  ultimoInstanteDaVespera: new Date("2026-11-23T02:59:59.999Z"),
+  primeiroInstanteDoDia: new Date("2026-11-23T03:00:00.000Z"),
+} as const;
 
 /** Todo caso tem prazo: um pedido que não volta vira vermelho, e o `after` (que apaga a base própria) ainda roda. */
 const CASE_TIMEOUT_MS = 120_000;
@@ -161,15 +169,18 @@ if (!connectionString) {
     assert.ok(!JSON.stringify(response.body).includes(a3.id), "A3 (sem conta) não sai na resposta");
   });
 
-  test("GM-5: a organização ativa saiu do grupo — 403", { timeout: CASE_TIMEOUT_MS }, async () => {
+  test("GM-5: a organização ativa sai do grupo em 23/11 (valid_to = 23/11) — 200 até 23:59:59 de 22/11 e 403 a partir de 00:00 de 23/11, em São Paulo", { timeout: CASE_TIMEOUT_MS }, async () => {
     const c = await ctx.cenario();
     const fora = await c.org("Pátio Saiu", c.gA);
     const p = await c.pessoa([{ tenantId: fora.id, role: "manager" }]);
     await c.marcar(p, c.gA, fora.id);
-    await c.fecharVinculo(fora.id, ctx.today);
-    const response = await ctx.call(SUMMARY, { token: await p.token(fora.id) });
-    assert.equal(response.status, 403);
-    assert.equal(response.body?.error?.reason, "not_group_manager");
+    await c.fecharVinculo(fora.id, VIRADA.dia);
+    const token = await p.token(fora.id);
+    const antes = await ctx.noInstante(VIRADA.ultimoInstanteDaVespera, (call) => call(SUMMARY, { token }));
+    assert.equal(antes.status, 200, "controle: no último instante de 22/11 (SP) o vínculo ainda vale");
+    const depois = await ctx.noInstante(VIRADA.primeiroInstanteDoDia, (call) => call(SUMMARY, { token }));
+    assert.equal(depois.status, 403);
+    assert.equal(depois.body?.error?.reason, "not_group_manager");
   });
 
   test("GM-8: grupo apagado não abre scope nem summary e não grava trilha", { timeout: CASE_TIMEOUT_MS }, async () => {
@@ -248,26 +259,36 @@ if (!connectionString) {
     assert.equal(data.consolidated.finance.receivableOpen, 200, "só A1 (2 × 100) no total");
   });
 
-  test("ISO-5: A2 saiu do grupo ontem (valid_to = hoje) — A2 não aparece", { timeout: CASE_TIMEOUT_MS }, async () => {
+  test("ISO-5: A2 sai do grupo em 23/11 (valid_to = 23/11) — aparece até 23:59:59 de 22/11 e some a partir de 00:00 de 23/11, em São Paulo", { timeout: CASE_TIMEOUT_MS }, async () => {
     const c = await ctx.cenario();
     const { a1, a2, p } = await c.gestorDeTres();
-    await c.fecharVinculo(a2.id, ctx.today);
-    const response = await ctx.call(SUMMARY, { token: await p.token(a1.id) });
-    assert.equal(response.status, 200);
-    assert.deepEqual(response.body.data.organizations.map((org: any) => org.id), [a1.id]);
-    assert.ok(!JSON.stringify(response.body).includes(a2.id), "A2 (fora do grupo hoje) não sai na resposta");
+    await c.fecharVinculo(a2.id, VIRADA.dia);
+    const token = await p.token(a1.id);
+    const antes = await ctx.noInstante(VIRADA.ultimoInstanteDaVespera, (call) => call(SUMMARY, { token }));
+    assert.equal(antes.status, 200);
+    assert.deepEqual(antes.body.data.organizations.map((org: any) => org.id).sort(), [a1.id, a2.id].sort(), "22/11 23:59:59.999 (SP): A2 ainda está no grupo");
+    const depois = await ctx.noInstante(VIRADA.primeiroInstanteDoDia, (call) => call(SUMMARY, { token }));
+    assert.equal(depois.status, 200);
+    assert.deepEqual(depois.body.data.organizations.map((org: any) => org.id), [a1.id]);
+    assert.ok(!JSON.stringify(depois.body).includes(a2.id), "A2 (fora do grupo a partir de 23/11) não sai na resposta");
   });
 
-  test("ISO-6: A2 entra no grupo amanhã (valid_from = amanhã) — A2 não aparece", { timeout: CASE_TIMEOUT_MS }, async () => {
+  test("ISO-6: A2 entra no grupo em 23/11 (valid_from = 23/11) — não aparece até 23:59:59 de 22/11 e aparece a partir de 00:00 de 23/11, em São Paulo", { timeout: CASE_TIMEOUT_MS }, async () => {
     const c = await ctx.cenario();
     const a1 = await c.org("Pátio A1", c.gA);
-    const a2 = await c.org("Pátio A2", c.gA, { validFrom: addDays(ctx.today, 1) });
+    const a2 = await c.org("Pátio A2", c.gA, { validFrom: VIRADA.dia });
     const p = await c.pessoa([{ tenantId: a1.id, role: "manager" }, { tenantId: a2.id, role: "manager" }]);
     await c.marcar(p, c.gA, a1.id);
-    const response = await ctx.call(SUMMARY, { token: await p.token(a1.id) });
-    assert.equal(response.status, 200);
-    assert.deepEqual(response.body.data.organizations.map((org: any) => org.id), [a1.id]);
-    assert.ok(!JSON.stringify(response.body).includes(a2.id), "A2 (entra amanhã) não sai na resposta");
+    const token = await p.token(a1.id);
+    for (const route of [SUMMARY, SCOPE]) {
+      const antes = await ctx.noInstante(VIRADA.ultimoInstanteDaVespera, (call) => call(route, { token }));
+      assert.equal(antes.status, 200, route);
+      assert.deepEqual(antes.body.data.organizations.map((org: any) => org.id), [a1.id], `${route}: 22/11 23:59:59.999 (SP), dia 23 em UTC — A2 ainda não entrou`);
+      assert.ok(!JSON.stringify(antes.body).includes(a2.id), `${route}: A2 (entra em 23/11) não sai na resposta`);
+      const depois = await ctx.noInstante(VIRADA.primeiroInstanteDoDia, (call) => call(route, { token }));
+      assert.equal(depois.status, 200, route);
+      assert.deepEqual(depois.body.data.organizations.map((org: any) => org.id).sort(), [a1.id, a2.id].sort(), `${route}: 23/11 00:00:00.000 (SP) — A2 entrou`);
+    }
   });
 
   test("ISO-7: conta da pessoa em A2 desativada, ou A2 suspensa — A2 não aparece", { timeout: CASE_TIMEOUT_MS }, async () => {
@@ -688,12 +709,36 @@ async function bootstrap(connection: string) {
     return key!;
   }
 
-  async function call(route: string, options: { readonly token?: string; readonly headers?: Record<string, string> } = {}): Promise<{ status: number; body: Json }> {
+  async function callAt(origin: string, route: string, options: { readonly token?: string; readonly headers?: Record<string, string> } = {}): Promise<{ status: number; body: Json }> {
     const headers: Record<string, string> = { ...(options.headers ?? {}) };
     if (options.token) headers.authorization = `Bearer ${options.token}`;
-    const response = await fetch(baseUrl + route, { headers, signal: AbortSignal.timeout(60_000) });
+    const response = await fetch(origin + route, { headers, signal: AbortSignal.timeout(60_000) });
     const text = await response.text();
     return { status: response.status, body: text ? (JSON.parse(text) as Json) : {} };
+  }
+
+  function call(route: string, options: { readonly token?: string; readonly headers?: Record<string, string> } = {}): Promise<{ status: number; body: Json }> {
+    return callAt(baseUrl, route, options);
+  }
+
+  /**
+   * As rotas do Painel com o relógio do serviço FIXO em `now`: o mesmo roteador, a mesma autenticação e os mesmos
+   * leitores Prisma sob o papel do app. É por aqui que os casos de vigência passam, para não ler o relógio real.
+   */
+  async function noInstante<T>(now: Date, work: (callFixed: typeof call) => Promise<T>): Promise<T> {
+    const express = (await import("express")).default;
+    const { attachAuthenticatedActor } = await import("../src/modules/auth/index.js");
+    const service = new gp.GroupPanelService(prismaMod.createPrismaGroupPanelReaders(role.client, core), () => now);
+    const fixedApp = express();
+    fixedApp.use("/api/v1", attachAuthenticatedActor(), gp.createGroupPanelRouter(core, async () => service));
+    const fixedServer = fixedApp.listen(0, "127.0.0.1");
+    await new Promise<void>((resolve) => fixedServer.once("listening", () => resolve()));
+    try {
+      const origin = `http://127.0.0.1:${(fixedServer.address() as AddressInfo).port}`;
+      return await work((route, options) => callAt(origin, route, options));
+    } finally {
+      await new Promise<void>((resolve) => fixedServer.close(() => resolve()));
+    }
   }
 
   function getComCorpo(route: string, headers: Record<string, string>, body: string): Promise<{ status: number; body: any }> {
@@ -821,9 +866,9 @@ async function bootstrap(connection: string) {
     queryEvents,
     core,
     platform,
-    today,
     marks,
     call,
+    noInstante,
     getComCorpo,
     viewsIn,
     roleWith,

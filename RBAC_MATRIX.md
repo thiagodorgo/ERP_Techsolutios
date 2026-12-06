@@ -103,6 +103,15 @@ Baseline authorization matrix for the ERP Techsolutions multi-tenant SaaS ERP. T
 - Configuração no escopo do grupo exige, além da permissão, a marca ativa de gestor do grupo para a identidade autenticada. Impostos estaduais e federais só aceitam esse escopo. Imposto municipal aceita grupo ou pátio.
 - Nenhuma versão nasce ativa. A ativação depende de decisão posterior do dono e do contador. A API nunca devolve a referência da credencial mantida no cofre.
 
+### Emissão de NFS-e por encargo do pátio (B-LEG-M07-02a)
+
+- `fiscal_documents:issue`: emitir a NFS-e de um encargo do pátio (`POST /api/v1/impound-processes/:processId/charges/:chargeId/nfse`). Este bloco **não cria concessão nova** — a pergunta P2 do plano B-LEG-M07-02 (quem recebe a chave) segue sem resposta do dono, então nada foi acrescentado a papel canônico, ao catálogo ou ao seed.
+- Medido na `main`: `tenant_admin` **já** carrega `fiscal_documents:issue` no catálogo de papéis, e o complemento legado individual `legacy_complement_issue_fiscal_document` ("Emitir nota do veículo") também. `manager`, `finance`, `auditor`, `operator`, `viewer`, `support` e `inventory` **não** carregam: para esses a rota é fail-closed e responde `403 permission_required`. A matriz não expressava essa distribuição; a divergência medida entre matriz e catálogo fica registrada para a resposta de P2, e até lá vale o catálogo existente, sem ampliação.
+- Emitir e ler são chaves distintas: a leitura do documento (`GET` no mesmo caminho) usa `fiscal_documents:read`, já distribuída na seção anterior. O complemento que emite não lê.
+- Além da permissão, emitir exige o escopo de pátio do ator (`UserAccessScope`). Processo de outra organização, ou de pátio fora do escopo, responde **404 uniforme** — sem confirmar existência.
+- Resposta pública em allowlist estrita: `id`, `status`, `totalAmount`, `currency`, `recipientRole`. Nunca CPF/CNPJ, endereço do tomador, referência da credencial, digest do payload, identificador externo bruto ou `tenant_id`.
+- A emissão real permanece **fechada**: o emissor de produção é `ClosedNfseIssuer` e a configuração fiscal da `main` é toda DRAFT. A nota reservada fica `DRAFT` com intenção de despacho `PENDING`, e nenhuma chamada externa acontece.
+
 ### Pessoas jurídicas e remessa (B-LEG-M08-07)
 
 - `organization_legal:manage` e `parties:bank_account_manage`: somente `tenant_admin`, além dos administradores de plataforma que recebem o catálogo integral. A conta nasce pendente e só outro administrador da mesma organização pode confirmá-la.
