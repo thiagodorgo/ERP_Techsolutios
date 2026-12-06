@@ -5,6 +5,8 @@ import type { Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import test from "node:test";
 
+import express from "express";
+
 import { createApp } from "../src/app.js";
 import {
   DEFAULT_ROLES,
@@ -17,13 +19,19 @@ import {
 import { CoreSaasRegistry } from "../src/modules/core-saas/services/core-saas.service.js";
 import { MemoryCoreSaasAdapter } from "../src/modules/core-saas/services/memory-core-saas.adapter.js";
 import { InMemoryCoreSaasStore } from "../src/modules/core-saas/store/core-saas.store.js";
+import {
+  getMemoryNotificationRepositoryForTests,
+  resetNotificationRuntimeForTests,
+} from "../src/modules/impound/impound.notifications.service.js";
+import type { ProcessNotification } from "../src/modules/impound/impound.notifications.types.js";
+import { createImpoundRouter } from "../src/modules/impound/impound.routes.js";
 import { getMemoryImpoundRepositoryForTests, resetImpoundRuntimeForTests } from "../src/modules/impound/impound.service.js";
 import { getMenuForCurrentUser } from "../src/modules/navigation/navigation.service.js";
 import type { NavigationItem } from "../src/modules/navigation/navigation.types.js";
 import { withPersonalReadLog } from "../src/modules/parties/party-personal-read-log.js";
 import { InMemoryPartyRepository, type PartyRepository } from "../src/modules/parties/party.repository.js";
 import { PartyService } from "../src/modules/parties/party.service.js";
-import { createMemoryProcessPartyService, resetProcessPartyRuntimeForTests } from "../src/modules/parties/process-party.service.js";
+import { createMemoryProcessPartyService, getMemoryProcessPartyRoleRepositoryForTests, resetProcessPartyRuntimeForTests } from "../src/modules/parties/process-party.service.js";
 import { getMemoryPartyRepositoryForTests, resetPartyRuntimeForTests } from "../src/modules/parties/party.service.js";
 import { PartyError, type PartyActor } from "../src/modules/parties/party.types.js";
 
@@ -51,11 +59,11 @@ const RELEVANT = (permissions: readonly Permission[]) => permissions.filter(
 );
 
 const EXPECTED_PARTY_ACCESS: Readonly<Record<Role, readonly string[]>> = {
-  super_admin: ["parties:read", "parties:read_personal", "parties:create", "parties:update", "parties:merge", "parties:external_lookup", "parties:update_address", "screen:registry.parties"],
-  tenant_admin: ["parties:read", "parties:read_personal", "parties:create", "parties:update", "parties:merge", "parties:external_lookup", "parties:update_address", "screen:registry.parties"],
+  super_admin: ["parties:read", "parties:read_personal", "parties:create", "parties:update", "parties:merge", "parties:external_lookup", "parties:update_address", "parties:bank_account_manage", "parties:screen_authorized_transporters", "screen:registry.parties"],
+  tenant_admin: ["parties:read", "parties:read_personal", "parties:create", "parties:update", "parties:merge", "parties:external_lookup", "parties:update_address", "parties:bank_account_manage", "parties:screen_authorized_transporters", "screen:registry.parties"],
   manager: ["parties:read", "parties:read_personal", "screen:registry.parties"],
   field_dispatcher: [], technician: [], viewer: [],
-  platform_admin: ["parties:read", "parties:read_personal", "parties:create", "parties:update", "parties:merge", "parties:external_lookup", "parties:update_address", "screen:registry.parties"],
+  platform_admin: ["parties:read", "parties:read_personal", "parties:create", "parties:update", "parties:merge", "parties:external_lookup", "parties:update_address", "parties:bank_account_manage", "parties:screen_authorized_transporters", "screen:registry.parties"],
   operator: ["parties:external_lookup"], finance: [], inventory: [], field_technician: [], auditor: [], support: [],
   legacy_consultation: ["screen:registry.parties", "parties:read"],
   legacy_management_consultation: ["screen:registry.parties", "parties:read"],
@@ -70,7 +78,7 @@ const EXPECTED_PARTY_ACCESS: Readonly<Record<Role, readonly string[]>> = {
   legacy_complement_read_fiscal_documents: [], legacy_complement_manage_financial_titles: [],
   legacy_complement_manage_users: [],
   legacy_complement_notify_presentations: ["parties:read", "parties:read_personal", "parties:update_address"],
-  legacy_complement_transport_authorizations: [], legacy_complement_management_reports: [],
+  legacy_complement_transport_authorizations: ["parties:screen_authorized_transporters"], legacy_complement_management_reports: [],
 };
 
 function rolesWith(permission: Permission): string[] {
@@ -183,6 +191,277 @@ test("T-C8: dado pessoal exige purpose, registra o Gestor e permanece fechado ao
   }
 });
 
+// ── T-C9 (E5.5) — a carta completa do Gestor. Arnês e funções de cena COPIADOS do molde
+// `tests/b-leg-m08-05-notification-dispatch-routes.test.ts` (elas não são exportadas lá); o corpo é o do molde e os
+// nomes levam o prefixo `carta` onde este arquivo já usava o identificador. Sentinelas próprias do 05P (sintéticas).
+const CARTA_MS_PER_DAY = 86_400_000;
+type CartaHeaders = Record<string, string>;
+type CartaReply = { status: number; json: any; reason: string; text: string };
+let cartaServer: Server | undefined;
+let cartaListening: Promise<void> = Promise.resolve();
+
+function abrirCartaApp(): void {
+  process.env.CORE_SAAS_PERSISTENCE = "memory";
+  process.env.LOG_LEVEL = "silent";
+  const cartaApp = express();
+  cartaApp.use(express.json());
+  cartaApp.use("/api/v1", createImpoundRouter());
+  cartaServer = cartaApp.listen(0, "127.0.0.1");
+  cartaListening = new Promise<void>((resolve) => cartaServer!.once("listening", () => resolve()));
+}
+
+async function fecharCartaApp(): Promise<void> {
+  const server = cartaServer;
+  cartaServer = undefined;
+  if (!server) return;
+  await new Promise<void>((resolve, reject) => server.close((error) => (error ? reject(error) : resolve())));
+}
+
+async function cartaCall(method: string, urlPath: string, headers: CartaHeaders, body?: unknown): Promise<CartaReply> {
+  await cartaListening;
+  const { port } = cartaServer!.address() as AddressInfo;
+  const response = await fetch(`http://127.0.0.1:${port}/api/v1${urlPath}`, {
+    method,
+    headers,
+    body: body === undefined ? undefined : JSON.stringify(body),
+  });
+  const text = await response.text();
+  let json: any;
+  try {
+    json = text ? JSON.parse(text) : undefined;
+  } catch {
+    json = undefined;
+  }
+  return { status: response.status, json, reason: json?.error?.reason ?? json?.reason ?? "", text };
+}
+
+// Ator do modo memória (cabeçalhos do contrato local). `permissions` troca o conjunto do papel por uma lista exata.
+function cartaHeadersFor(tenantId: string, userId: string, options: { role?: string; permissions?: readonly string[] } = {}): CartaHeaders {
+  const headers: CartaHeaders = {
+    "content-type": "application/json",
+    "x-tenant-id": tenantId,
+    "x-user-id": userId,
+    "x-role": options.role ?? "tenant_admin",
+  };
+  if (options.permissions) headers["x-permissions"] = options.permissions.join(",");
+  return headers;
+}
+
+// Processo em RECEPÇÃO (cadeia válida) no repositório de memória do impound.
+async function makeCartaProcess(tenantId: string, plate?: string): Promise<string> {
+  const impound = getMemoryImpoundRepositoryForTests();
+  const t0 = new Date(Date.now() - 40 * CARTA_MS_PER_DAY);
+  const process = await impound.openFromRemovalAtomic({
+    tenantId,
+    serviceOrderId: randomUUID(),
+    profileId: randomUUID(),
+    originAuthority: "Autoridade Sintética",
+    unidentifiedReason: "Aguardando vistoria de recepção",
+    completedAt: t0,
+    actorId: undefined,
+    ...(plate ? { vehiclePlate: plate } : {}),
+  } as Parameters<typeof impound.openFromRemovalAtomic>[0]);
+  await impound.applyTransition({
+    tenantId,
+    processId: process.id,
+    expectedFrom: "IN_REMOVAL",
+    to: "RECEPTION",
+    setEnteredAt: true,
+    setFrozenAt: false,
+    event: { type: "STATUS_CHANGE", payload: { from: "IN_REMOVAL", to: "RECEPTION", reason: null }, occurredAt: t0, actorId: undefined },
+  });
+  return process.id;
+}
+
+async function dueCartaNotification(
+  tenantId: string,
+  processId: string,
+  kind: ProcessNotification["kind"] = "OWNER_INITIAL",
+): Promise<ProcessNotification> {
+  const result = await getMemoryNotificationRepositoryForTests().markDue({
+    tenantId,
+    processId,
+    kind,
+    dueAt: new Date(Date.now() - 3 * CARTA_MS_PER_DAY),
+    occurredAt: new Date(Date.now() - 3 * CARTA_MS_PER_DAY),
+  });
+  assert.ok(result.created && result.notification);
+  return result.notification;
+}
+
+function cartaReset(): void {
+  resetImpoundRuntimeForTests();
+  resetNotificationRuntimeForTests();
+}
+
+const cartaBase = (processId: string, notificationId: string) => `/impound-processes/${processId}/notifications/${notificationId}`;
+const cartaItemsOf = (reply: CartaReply): any[] => reply.json?.items ?? reply.json?.data?.items ?? reply.json?.data ?? [];
+const cartaHoursAgo = (hours: number) => new Date(Date.now() - hours * 3_600_000).toISOString();
+
+const CARTA_SENTINELS = {
+  name: "Sentinela Nominal Carta05P",
+  street: "Rua Sentinela Carta05P",
+  number: "5015",
+  neighborhood: "Bairro Sentinela Carta05P",
+  city: "Cidade Sentinela Carta05P",
+  postalCode: "98765-050",
+  email: "sentinela.carta05p@exemplo.test",
+} as const;
+const cartaSentinelHits = (value: unknown, keys: readonly (keyof typeof CARTA_SENTINELS)[] = Object.keys(CARTA_SENTINELS) as (keyof typeof CARTA_SENTINELS)[]) =>
+  keys.filter((key) => JSON.stringify(value ?? null).includes(CARTA_SENTINELS[key]));
+
+// Pessoa com TODAS as sentinelas no cadastro (endereço completo e e-mail) e papel ativo no processo.
+async function makeCartaSentinelPerson(
+  tenantId: string,
+  processId: string,
+  userId: string,
+  role: "OWNER" | "BUYER" = "OWNER",
+  identity: { name: string; street: string } = CARTA_SENTINELS,
+) {
+  const party = await getMemoryPartyRepositoryForTests().create({
+    tenantId,
+    kind: "PERSON",
+    displayName: identity.name,
+    documentType: "NONE",
+    identityConfidence: "CONFIRMED",
+    isActive: true,
+    documents: [],
+    contacts: [
+      {
+        kind: "ADDRESS",
+        source: "test",
+        street: identity.street,
+        number: CARTA_SENTINELS.number,
+        neighborhood: CARTA_SENTINELS.neighborhood,
+        city: CARTA_SENTINELS.city,
+        state: "SP",
+        postalCode: CARTA_SENTINELS.postalCode,
+      },
+      { kind: "EMAIL", source: "test", email: CARTA_SENTINELS.email },
+    ],
+    kinds: [],
+    createdBy: userId,
+    updatedBy: userId,
+  });
+  const created = await getMemoryProcessPartyRoleRepositoryForTests().create({
+    tenantId,
+    processId,
+    partyId: party.id,
+    role,
+    snapshot: { displayName: "x", documentType: "NONE", documents: [], contacts: [], recordedAt: new Date().toISOString() },
+    source: "test",
+  });
+  return { roleId: created.id, partyId: party.id, contactId: party.contacts.find((c) => c.kind === "ADDRESS")!.id };
+}
+
+// Processo com notificação OWNER_INITIAL emitida pela rota à pessoa das sentinelas; devolve os ids e o envio nº 1.
+async function seedCartaScene(tenantId: string, userId: string, options: { identity?: { name: string; street: string } } = {}) {
+  const admin = cartaHeadersFor(tenantId, userId);
+  const processId = await makeCartaProcess(tenantId);
+  const person = await makeCartaSentinelPerson(tenantId, processId, userId, "OWNER", options.identity ?? CARTA_SENTINELS);
+  const notification = await dueCartaNotification(tenantId, processId);
+  const root = cartaBase(processId, notification.id);
+  const issued = await cartaCall("POST", `${root}/issue`, admin, {
+    channel: "POSTAL",
+    recipient_role_id: person.roleId,
+    issued_at: cartaHoursAgo(72),
+  });
+  assert.equal(issued.status, 200, issued.text);
+  const [dispatch] = cartaItemsOf(await cartaCall("GET", `${root}/dispatches`, admin));
+  assert.ok(dispatch?.id);
+  return { admin, processId, notificationId: notification.id, root, person, dispatchId: dispatch.id as string };
+}
+
+const cartaAccessLogs = (tenantId: string) => getMemoryPartyRepositoryForTests().accesses.filter((row) => row.tenantId === tenantId);
+
+test("T-C9: Gestor recebe a carta completa, igual à do supervisor, e a abertura fica registrada", async () => {
+  abrirCartaApp();
+  try {
+    cartaReset();
+    getMemoryPartyRepositoryForTests().reset();
+    const tenantId = randomUUID();
+    const scene = await seedCartaScene(tenantId, randomUUID());
+
+    // 1 — pré-condição escrita no caso: o papel do Gestor no catálogo tem as duas chaves.
+    for (const permission of ["impound:notify", "parties:read_personal"] as const) {
+      assert.ok(ROLE_PERMISSIONS.manager.includes(permission), `o Gestor do catálogo tem ${permission}`);
+    }
+
+    // 6 — herança da fixture do molde (§3.4): as linhas da 21A alimentadas pela pessoa, na ordem.
+    const { CARTA_LEGADO_LINHAS_21A } = await import("../frontend/tests/fixtures/notificacao-proprietario-legado.ts");
+    assert.deepEqual(
+      CARTA_LEGADO_LINHAS_21A.filter((linha) => (linha.campo ?? "").startsWith("pessoa.")).map((linha) => linha.bloco),
+      ["destinatario-valor", "endereco-valor"],
+      "as linhas do molde que vêm da pessoa",
+    );
+
+    const gestorId = randomUUID();
+    const supervisorId = randomUUID();
+    for (const body of [{ dispatch_id: scene.dispatchId }, { recipient_role_id: scene.person.roleId }]) {
+      // 2 — pela rota real, a carta do Gestor é a completa, com as sentinelas e sem o e-mail.
+      const antes = cartaAccessLogs(tenantId).length;
+      const doGestor = await cartaCall("POST", `${scene.root}/letter`, cartaHeadersFor(tenantId, gestorId, { role: "manager" }), body);
+      assert.equal(doGestor.status, 200, doGestor.text);
+      const data = doGestor.json.data;
+      assert.equal(data.restricted, false, "a carta do Gestor não é restrita");
+      assert.equal(data.restrictedReason, undefined);
+      assert.equal(data.recipient.name, CARTA_SENTINELS.name);
+      assert.deepEqual(
+        {
+          street: data.recipient.address.street,
+          number: data.recipient.address.number,
+          neighborhood: data.recipient.address.neighborhood,
+          city: data.recipient.address.city,
+          postalCode: data.recipient.address.postalCode,
+        },
+        {
+          street: CARTA_SENTINELS.street,
+          number: CARTA_SENTINELS.number,
+          neighborhood: CARTA_SENTINELS.neighborhood,
+          city: CARTA_SENTINELS.city,
+          postalCode: CARTA_SENTINELS.postalCode,
+        },
+        "o endereço é o semeado",
+      );
+      assert.deepEqual(cartaSentinelHits(doGestor.json, ["email"]), [], "a carta não traz e-mail");
+
+      // 3 — exatamente uma linha de acesso na chamada, com a classe e o propósito vigentes e sem valor pessoal.
+      const linhas = cartaAccessLogs(tenantId).slice(antes);
+      assert.equal(linhas.length, 1, "uma linha de acesso por chamada");
+      assert.deepEqual(
+        { partyId: linhas[0]!.partyId, actorId: linhas[0]!.actorId, fieldClass: linhas[0]!.fieldClass, purpose: linhas[0]!.purpose },
+        { partyId: scene.person.partyId, actorId: gestorId, fieldClass: "NOTIFICATION_LETTER_PERSONAL", purpose: "print_notification_letter" },
+      );
+      assert.deepEqual(cartaSentinelHits(linhas), [], "o registro de acesso não guarda valor pessoal");
+
+      // 4 — o mesmo DTO, campo a campo, do papel que já recebia a carta completa.
+      const doSupervisor = await cartaCall("POST", `${scene.root}/letter`, cartaHeadersFor(tenantId, supervisorId, { role: "legacy_yard_supervisor" }), body);
+      assert.equal(doSupervisor.status, 200, doSupervisor.text);
+      assert.deepEqual(doSupervisor.json.data, data, "o Gestor recebe a mesma carta do supervisor de pátio");
+
+      // 5 — contrato com o molde: as chaves que o documento consome (NotificationLetter).
+      assert.deepEqual(Object.keys(data.recipient).sort(), ["address", "documentNumber", "documentType", "hasAddress", "label", "name", "phone", "roleLabel"]);
+      assert.deepEqual(Object.keys(data.recipient.address).sort(), ["city", "complement", "neighborhood", "number", "postalCode", "state", "street"]);
+
+      // 6 (continuação) — para o Gestor, o dado que alimenta cada linha da pessoa está preenchido.
+      assert.ok((data.recipient.name ?? "").trim().length > 0, "destinatario-valor tem o dado que o alimenta");
+      assert.ok((data.recipient.address?.street ?? "").trim().length > 0, "endereco-valor tem o dado que o alimenta");
+    }
+
+    // 7 — controle negativo no mesmo caso: só impound:notify recebe a carta restrita e não abre registro.
+    const antesNegativo = cartaAccessLogs(tenantId).length;
+    const restrita = await cartaCall("POST", `${scene.root}/letter`, cartaHeadersFor(tenantId, randomUUID(), { permissions: ["impound:notify"] }), { dispatch_id: scene.dispatchId });
+    assert.equal(restrita.status, 200, restrita.text);
+    assert.equal(restrita.json.data.restricted, true, "sem parties:read_personal a carta é restrita");
+    assert.equal(restrita.json.data.recipient.name, null);
+    assert.equal(restrita.json.data.recipient.address, null);
+    assert.equal(cartaAccessLogs(tenantId).length, antesNegativo, "a carta restrita não registra acesso a dado pessoal");
+  } finally {
+    await fecharCartaApp();
+    cartaReset();
+    getMemoryPartyRepositoryForTests().reset();
+  }
+});
 test("T-C11: tabela fixa dos 31 papéis impede qualquer delta lateral", () => {
   assert.equal(DEFAULT_ROLES.length, 31);
   assert.deepEqual(Object.keys(EXPECTED_PARTY_ACCESS), [...DEFAULT_ROLES]);
