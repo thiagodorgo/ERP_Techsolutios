@@ -14,6 +14,8 @@ import { getMemoryReleaseRepositoryForTests } from "../release/release.service.j
 import type { ReleaseChargeBasis } from "../release/release.types.js";
 import { isAuctionDeadlineReached, isOwnerInitialSatisfied } from "./auction.eligibility.js";
 import { evaluateScrapEdictGate, findActiveSoldRound, isEdictComplete, isResalePending, isRoundNotNew, InMemoryAuctionRepository, type AuctionRepository } from "./auction.repository.js";
+import { InMemoryAuctionEventRepository, type AuctionEventRepository } from "./auction.repository.js";
+import type { AuctionActorContext, AuctionEventFields } from "./auction.types.js";
 import { custodyDocumentationGap as resolveCustodyDocumentationGap } from "./auction.custody-documentation.js";
 import {
   AuctionError,
@@ -152,6 +154,7 @@ export class AuctionService {
     return this.repository.registerEdictAtomic({
       tenantId: actor.tenantId,
       processId: normalizedId,
+      eventId: body.event_id === undefined || body.event_id === null ? undefined : parseRequiredUuid(body.event_id, "event_id"),
       roundNumber: parseRoundNumber(body.round_number ?? body.roundNumber),
       classification: parseClassification(body.classification),
       // MÉDIO-A: edict_reference OBRIGATÓRIA (piso mínimo de designação REAL — barra o edital vazio/round nu).
@@ -767,4 +770,112 @@ async function createPrismaAuctionService(): Promise<AuctionService> {
     ports.inspectionComplete,
     ports.removalPosted,
   );
+}
+
+function readEventFields(body: RawRecord): AuctionEventFields {
+  const name = typeof body.name === "string" ? body.name.trim() : "";
+  if (name.length < 1 || name.length > 50) throw new AuctionError(422, "AUCTION_INVALID", "name_invalid", "Name must have 1 to 50 characters.");
+  const date = (value: unknown, required: boolean, field: string): Date | null => {
+    if ((value === undefined || value === null || value === "") && !required) return null;
+    if (typeof value !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(value)) throw new AuctionError(422, "AUCTION_INVALID", `${field}_invalid`, "Date must be YYYY-MM-DD.");
+    const parsed = new Date(`${value}T00:00:00.000Z`);
+    if (Number.isNaN(parsed.getTime()) || parsed.toISOString().slice(0, 10) !== value) throw new AuctionError(422, "AUCTION_INVALID", `${field}_invalid`, "Date is invalid.");
+    return parsed;
+  };
+  const legacyClassificationLabel = typeof body.legacy_classification_label === "string" && body.legacy_classification_label.length > 0
+    ? body.legacy_classification_label : null;
+  if (legacyClassificationLabel && legacyClassificationLabel.length > 200) throw new AuctionError(422, "AUCTION_INVALID", "legacy_label_invalid", "Legacy label is too long.");
+  return {
+    branchId: body.branch_id === undefined || body.branch_id === null ? null : parseRequiredUuid(body.branch_id, "branch_id"),
+    name, auctionOn: date(body.auction_on, true, "auction_on")!, edictOn: date(body.edict_on, false, "edict_on"),
+    classification: parseClassification(body.classification) ?? null,
+    legacyClassificationLabel,
+  };
+}
+
+function expectedVersion(body: RawRecord): number {
+  const value = body.expectedVersion;
+  if (!Number.isInteger(value) || (value as number) < 1) throw new AuctionError(422, "AUCTION_INVALID", "expected_version_invalid", "expectedVersion must be a positive integer.");
+  return value as number;
+}
+
+function requiredReason(body: RawRecord): string {
+  const value = typeof body.reason === "string" ? body.reason.trim() : "";
+  if (!value || value.length > 500) throw new AuctionError(422, "AUCTION_INVALID", "reason_invalid", "Reason must have 1 to 500 characters.");
+  return value;
+}
+
+function page(query: RawRecord) {
+  const pageValue = query.page === undefined ? 1 : Number(query.page);
+  const limit = query.limit === undefined ? 25 : Number(query.limit);
+  if (!Number.isInteger(pageValue) || pageValue < 1 || !Number.isInteger(limit) || limit < 1 || limit > 100)
+    throw new AuctionError(422, "AUCTION_INVALID", "page_invalid", "Pagination is invalid.");
+  return { offset: (pageValue - 1) * limit, limit, page: pageValue };
+}
+
+export class AuctionEventService {
+  constructor(private readonly repository: AuctionEventRepository) {}
+
+  create(actor: AuctionActorContext, body: RawRecord) {
+    return this.repository.create(actor.tenantId, actor.userId, parseRequiredUuid(body.client_action_id, "client_action_id"), readEventFields(body));
+  }
+  list(actor: AuctionActorContext, query: RawRecord) {
+    const { offset, limit } = page(query);
+    const search = typeof query.search === "string" ? query.search.trim().slice(0, 100) : "";
+    const order = query.order === "asc" ? "asc" : "desc";
+    const includeCancelled = query.includeCancelled === "true";
+    return this.repository.list(actor.tenantId, search, order, offset, limit, includeCancelled);
+  }
+  async get(actor: AuctionActorContext, eventId: string) {
+    const id = parseRequiredUuid(eventId, "eventId");
+    const event = await this.repository.get(actor.tenantId, id);
+    if (!event) throw new AuctionError(404, "AUCTION_EVENT_NOT_FOUND", "event_not_found", "Auction event was not found.");
+    return { event, changes: await this.repository.changes(actor.tenantId, id) };
+  }
+  async update(actor: AuctionActorContext, eventId: string, body: RawRecord) {
+    const id = parseRequiredUuid(eventId, "eventId");
+    const current = await this.repository.get(actor.tenantId, id);
+    if (!current) throw new AuctionError(404, "AUCTION_EVENT_NOT_FOUND", "event_not_found", "Auction event was not found.");
+    const merged = {
+      branch_id: Object.hasOwn(body, "branch_id") ? body.branch_id : current.branchId,
+      name: Object.hasOwn(body, "name") ? body.name : current.name,
+      auction_on: Object.hasOwn(body, "auction_on") ? body.auction_on : current.auctionOn.toISOString().slice(0, 10),
+      edict_on: Object.hasOwn(body, "edict_on") ? body.edict_on : current.edictOn?.toISOString().slice(0, 10) ?? null,
+      classification: Object.hasOwn(body, "classification") ? body.classification : current.classification,
+      legacy_classification_label: Object.hasOwn(body, "legacy_classification_label") ? body.legacy_classification_label : current.legacyClassificationLabel,
+    };
+    return this.repository.update(actor.tenantId, id, actor.userId, expectedVersion(body), readEventFields(merged),
+      typeof body.reason === "string" ? body.reason.trim().slice(0, 500) || null : null);
+  }
+  cancel(actor: AuctionActorContext, eventId: string, body: RawRecord) {
+    return this.repository.cancel(actor.tenantId, parseRequiredUuid(eventId, "eventId"), actor.userId, expectedVersion(body), requiredReason(body));
+  }
+  addLot(actor: AuctionActorContext, eventId: string, body: RawRecord) {
+    const legacyLabel = typeof body.legacy_classification_label === "string" && body.legacy_classification_label.length > 0
+      ? body.legacy_classification_label : null;
+    return this.repository.addLot(actor.tenantId, parseRequiredUuid(eventId, "eventId"), parseRequiredUuid(body.process_id, "process_id"),
+      actor.userId, parseClassification(body.classification) ?? null, legacyLabel);
+  }
+  async listLots(actor: AuctionActorContext, eventId: string, query: RawRecord) {
+    const id = parseRequiredUuid(eventId, "eventId");
+    if (!await this.repository.get(actor.tenantId, id)) throw new AuctionError(404, "AUCTION_EVENT_NOT_FOUND", "event_not_found", "Auction event was not found.");
+    const { offset, limit } = page(query);
+    return this.repository.listLots(actor.tenantId, id, offset, limit);
+  }
+}
+
+const memoryEventRepository = new InMemoryAuctionEventRepository(
+  async (tenantId, processId) => Boolean(await getMemoryImpoundRepositoryForTests().findProcessById(tenantId, processId)),
+  async (tenantId, processId) => findActiveSoldRound((await memoryAuctionRepository.getState(tenantId, processId))?.attempts ?? []) !== undefined,
+);
+memoryAuctionRepository.setEventRepository(memoryEventRepository);
+let prismaEventService: Promise<AuctionEventService> | undefined;
+
+export function getMemoryAuctionEventRepositoryForTests(): InMemoryAuctionEventRepository { return memoryEventRepository; }
+
+export async function createDefaultAuctionEventService(): Promise<AuctionEventService> {
+  if (env.CORE_SAAS_PERSISTENCE !== "prisma") return new AuctionEventService(memoryEventRepository);
+  prismaEventService ??= import("./auction-prisma.repository.js")
+    .then(async ({ createPrismaAuctionEventRepository }) => new AuctionEventService(await createPrismaAuctionEventRepository()));
+  return prismaEventService;
 }

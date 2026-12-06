@@ -4,7 +4,9 @@ import { createPersistentRbacContextMiddleware } from "../core-saas/middleware/p
 import { requirePermission } from "../core-saas/middleware/rbac.middleware.js";
 import { tenantContextMiddleware } from "../core-saas/middleware/tenant-context.middleware.js";
 import { handleAsyncRoute } from "../core-saas/routes/http.js";
-import { AuctionController, type AuctionServiceResolver } from "./auction.controller.js";
+import { AuctionController, AuctionEventController, type AuctionServiceResolver } from "./auction.controller.js";
+import type { AuctionEventService } from "./auction.service.js";
+import { createDefaultAuctionEventService } from "./auction.service.js";
 import { AuctionSettlementController, type AuctionSettlementServiceResolver } from "./auction.settlement.controller.js";
 import { createDefaultAuctionService } from "./auction.service.js";
 import { createDefaultAuctionSettlementService } from "./auction.settlement.service.js";
@@ -33,13 +35,34 @@ export const AUCTION_PERMISSIONS = {
 export function createAuctionRouter(
   resolveService: AuctionServiceResolver = createDefaultAuctionService,
   resolveSettlementService: AuctionSettlementServiceResolver = createDefaultAuctionSettlementService,
+  resolveEventService: () => Promise<AuctionEventService> = createDefaultAuctionEventService,
 ): Router {
   const router = Router();
   const controller = new AuctionController(resolveService);
+  const eventController = new AuctionEventController(resolveEventService);
   const settlementController = new AuctionSettlementController(resolveSettlementService);
 
   router.use(tenantContextMiddleware);
   router.use(createPersistentRbacContextMiddleware());
+
+  const eventScreen = requirePermission("screen:patios.auctions");
+  const eventRead = requirePermission(AUCTION_PERMISSIONS.read);
+  const eventManage = requirePermission(AUCTION_PERMISSIONS.manage);
+  router.post("/auction-events", eventScreen, eventManage, handleAsyncRoute(async (request, response) =>
+    sendResult(response, await eventController.create(request))));
+  router.get("/auction-events", eventScreen, eventRead, handleAsyncRoute(async (request, response) =>
+    sendResult(response, await eventController.list(request))));
+  router.get("/auction-events/:eventId", eventScreen, eventRead, handleAsyncRoute(async (request, response) =>
+    sendResult(response, await eventController.get(request))));
+  router.patch("/auction-events/:eventId", eventScreen, eventManage, handleAsyncRoute(async (request, response) =>
+    sendResult(response, await eventController.update(request))));
+  router.post("/auction-events/:eventId/cancel", eventScreen, eventManage, handleAsyncRoute(async (request, response) =>
+    sendResult(response, await eventController.cancel(request))));
+  router.post("/auction-events/:eventId/lots", eventScreen, eventManage,
+    requirePermission(AUCTION_PERMISSIONS.transition), handleAsyncRoute(async (request, response) =>
+      sendResult(response, await eventController.addLot(request))));
+  router.get("/auction-events/:eventId/lots", eventScreen, eventRead, handleAsyncRoute(async (request, response) =>
+    sendResult(response, await eventController.listLots(request))));
 
   // Leitura das tentativas + strikeCount derivado (impound:read). Paths de 3/4 segmentos — sem colisão com o router de
   // impound (.../events, .../verify, .../inspection, .../spot, .../notifications), de charging (.../charges*) nem de

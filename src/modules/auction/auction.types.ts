@@ -10,6 +10,31 @@ export type AuctionActorContext = {
   readonly permissions: readonly Permission[];
 };
 
+export type AuctionEventRecord = {
+  id: string; tenantId: string; branchId: string | null; name: string;
+  auctionOn: Date; edictOn: Date | null; classification: AuctionClassification | null;
+  legacyClassificationLabel: string | null; status: "DRAFT" | "PUBLISHED" | "CANCELLED";
+  version: number; publishedAt: Date | null; cancelledAt: Date | null;
+  cancelledBy: string | null; cancelledReason: string | null;
+  createdBy: string; updatedBy: string; clientActionId: string;
+  createdAt: Date; updatedAt: Date;
+};
+
+export type AuctionEventChangeRecord = {
+  id: string; tenantId: string; eventId: string; version: number; actorId: string;
+  reason: string | null; before: Record<string, unknown> | null;
+  after: Record<string, unknown> | null; createdAt: Date;
+};
+
+export type AuctionLotRecord = {
+  id: string; tenantId: string; eventId: string; processId: string;
+  classification: AuctionClassification | null; legacyClassificationLabel: string | null;
+  status: "PLANNED" | "CANCELLED"; createdBy: string; updatedBy: string;
+  createdAt: Date; updatedAt: Date;
+};
+
+export type AuctionEventFields = Pick<AuctionEventRecord, "branchId" | "name" | "auctionOn" | "edictOn" | "classification" | "legacyClassificationLabel">;
+
 // Ω5P PR-12 — enums em INGLÊS validados na APP (SEM CHECK de enum no banco). Labels PT-BR ficam no DTO.
 // DESERTED   = rodada de leilão SEM arremate (deserta) — o único outcome que PR-12 GRAVA (regra dos 2-strikes I8).
 // SOLD       = arrematado (rodada com venda) — DECLARADO p/ o PR-13 USÁ-LO; PR-12 NÃO produz.
@@ -38,6 +63,7 @@ export type AuctionEdict = {
   readonly id: string;
   readonly tenantId: string;
   readonly processId: string;
+  readonly eventId?: string;
   readonly roundNumber: number;
   readonly classification?: AuctionClassification;
   readonly appraisalAmount?: string;
@@ -147,6 +173,7 @@ export type RecordAttemptInput = {
 export type RegisterEdictInput = {
   readonly tenantId: string;
   readonly processId: string;
+  readonly eventId?: string;
   readonly roundNumber: number;
   readonly classification?: AuctionClassification;
   readonly edictReference?: string;
