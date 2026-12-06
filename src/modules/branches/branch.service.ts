@@ -211,12 +211,32 @@ export class BranchService {
 
   /** Binário do logo para a prévia (UI): stream autenticado, sem URL assinada nem storage key no payload. */
   async getLogoDownload(actor: BranchActorContext, branchId: string): Promise<AttachmentDownload> {
-    const branch = await this.get(actor, branchId);
+    if (actor.roles.length === 0) {
+      throw new BranchError(403, "FORBIDDEN", "role_required", "Role is required.");
+    }
+    const logoTenantId = actor.tenantId;
+    const branch = await this.repository.findById(logoTenantId, parseRequiredUuid(branchId, "branchId"));
+    if (!branch) {
+      throw new BranchError(404, "BRANCH_NOT_FOUND", "not_found", "Branch was not found.");
+    }
     if (!branch.logoAttachmentId) {
       throw new BranchError(404, "BRANCH_LOGO_NOT_FOUND", "logo_not_found", "Branch has no logo.");
     }
     const attachments = await this.resolveAttachments();
-    return attachments.getAttachmentDownload(actor, branch.logoAttachmentId);
+    return attachments.getBranchLogoDownload(logoTenantId, branch.id, branch.logoAttachmentId);
+  }
+
+  async getLogoDownloadByYard(actor: BranchActorContext, rawYardId: string): Promise<AttachmentDownload> {
+    if (actor.roles.length === 0) {
+      throw new BranchError(403, "FORBIDDEN", "role_required", "Role is required.");
+    }
+    const yardId = parseRequiredUuid(rawYardId, "yardId");
+    const yardLogoTenantId = actor.tenantId;
+    const branchId = await this.repository.findYardBranchId(yardLogoTenantId, yardId);
+    if (!branchId) {
+      throw new BranchError(404, "BRANCH_LOGO_NOT_FOUND", "logo_not_found", "Branch has no logo.");
+    }
+    return this.getLogoDownload(actor, branchId);
   }
 
   async removeLogo(actor: BranchActorContext, branchId: string): Promise<Branch> {
