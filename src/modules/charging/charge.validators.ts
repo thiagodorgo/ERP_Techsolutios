@@ -1,4 +1,5 @@
 import { CHARGE_KINDS, ChargeError, type ChargeKind } from "./charge.types.js";
+import { formatHundredths, multiplyQuantityMoney, toHundredths } from "./charge.item-terms.js";
 
 const uuidPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 // Dinheiro com sinal (o ADJUSTMENT carrega delta negativo). Até 10 inteiros + 2 decimais (Decimal(12,2)).
@@ -79,8 +80,10 @@ export function centsToMoney(cents: number): string {
 }
 
 // quantity × unitAmount em aritmética de centavos (evita float). Ambos canônicos "0.00".
+// R-3 (B-LEG-M03-03b): a implementação ÚNICA é multiplyQuantityMoney (charge.item-terms.ts) — meio centavo para cima,
+// em aritmética inteira; aqui só se convertem as strings canônicas para centésimos/centavos.
 export function multiplyMoney(quantity: string, unitAmount: string): string {
-  return multiplyQuantityMoneyStr(quantity, unitAmount);
+  return multiplyQuantityMoney(toHundredths(quantity), toHundredths(unitAmount));
 }
 
 export function parseOptionalDateOnly(value: unknown, field: string): string | undefined {
@@ -114,55 +117,15 @@ export function parseCurrency(value: unknown): string {
   return normalized;
 }
 
-// ── B-LEG-M03-03b — validação de item do catálogo ─────────────────────────────────────────────────────
+// ── B-LEG-M03-03b — lançamento com item do catálogo ───────────────────────────────────────────────────
 
-const BILLING_MODES = ["DAILY", "DISTANCE", "HOURLY", "UNIT", "AMOUNT"] as const;
-
-export function parseBillingMode(value: unknown): string {
-  const normalized = typeof value === "string" ? value.trim().toUpperCase() : "";
-  if (!(BILLING_MODES as readonly string[]).includes(normalized)) {
-    throw new ChargeError(422, "CHARGE_INVALID", "billing_mode_unset", `billingMode must be one of: ${BILLING_MODES.join(", ")}.`);
-  }
-  return normalized;
-}
-
-// Quantidade informada: Decimal positivo com até 2 casas, até 10 inteiros.
+// Quantidade informada pelo operador: decimal não negativo com até 2 casas e até 10 inteiros (DECIMAL(12,2)).
 const informedQuantityPattern = /^\d{1,10}(\.\d{1,2})?$/;
 
 export function parseInformedQuantity(value: unknown, field: string): string {
-  const raw = typeof value === "number" ? String(value) : typeof value === "string" ? value.trim() : "";
+  const raw = typeof value === "number" && Number.isFinite(value) ? String(value) : typeof value === "string" ? value.trim() : "";
   if (!raw || !informedQuantityPattern.test(raw)) {
-    throw new ChargeError(400, "CHARGE_INVALID", "invalid_quantity", `${field} must be a positive decimal with up to 2 places.`);
+    throw new ChargeError(400, "CHARGE_INVALID", "invalid_quantity", `${field} must be a non-negative decimal with up to 2 places.`);
   }
-  const numeric = Number(raw);
-  if (!Number.isFinite(numeric) || numeric < 0) {
-    throw new ChargeError(400, "CHARGE_INVALID", "invalid_quantity", `${field} must be a non-negative decimal.`);
-  }
-  return toMoneyString(numeric);
-}
-
-// Valida quantidade informada para a ENTRADA (R-4): aceita 0? Depende da modalidade.
-export function parseEntryQuantity(value: unknown, field: string): string {
-  const raw = typeof value === "number" ? String(value) : typeof value === "string" ? value.trim() : "";
-  if (!raw || !informedQuantityPattern.test(raw)) {
-    throw new ChargeError(400, "CHARGE_INVALID", "invalid_quantity", `${field} must be a positive decimal with up to 2 places.`);
-  }
-  const numeric = Number(raw);
-  if (!Number.isFinite(numeric) || numeric < 0) {
-    throw new ChargeError(400, "CHARGE_INVALID", "invalid_quantity", `${field} must be a non-negative decimal.`);
-  }
-  return toMoneyString(numeric);
-}
-
-// Multiplicação corrigida (R-3): meio centavo para cima via aritmética inteira.
-// Substitui multiplyMoney; multiplyMoney passa a chamar esta.
-export function multiplyQuantityMoneyStr(quantity: string, unitAmount: string): string {
-  const q = Math.round(Number(quantity) * 100); // centésimos
-  const u = Math.round(Number(unitAmount) * 100); // centavos
-  const product = q * u;
-  // divisão por 100: arredonda meio centavo para cima (positivo) ou para baixo (negativo)
-  const resultCents = product > 0
-    ? Math.floor((product + 50) / 100) // +50 para arredondar 0.5 para cima
-    : Math.ceil((product - 50) / 100);
-  return toMoneyString(resultCents / 100);
+  return formatHundredths(toHundredths(raw));
 }

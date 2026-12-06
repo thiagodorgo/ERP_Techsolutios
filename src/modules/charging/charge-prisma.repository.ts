@@ -7,6 +7,7 @@ import type { DailyCap, DailyModel, ProfileScope } from "../jurisdiction/jurisdi
 import { assertSettlementBeforeAuctionList } from "./charge.settlement-cutoff.js";
 import { buildAccrualParams, computeDuePeriods, summarizeAccrual, type AccrualSuspension } from "./charge.accrual.js";
 import { centsToMoney, moneyToCents, toMoneyString } from "./charge.validators.js";
+import { applyItemTerms, capBaseFor } from "./charge.item-terms.js";
 import {
   buildChargeEventPayload,
   buildSettlementEventPayload,
@@ -116,38 +117,44 @@ export class PrismaChargeRepository implements ChargeRepository {
   }
 
 
-  // B-LEG-M03-03b — createChargeWithItem: lançamento COM item do catalogo. A tarifa e os descontos
-  // (R-1 a R-3) ja foram resolvidos pelo servico; aqui so grava.
+  // B-LEG-M03-03b — createChargeWithItem: lançamento COM item do catálogo. A ORDEM é a prova de R-2 sob corrida:
+  // (1) trava o processo (FOR UPDATE); (2) SÓ ENTÃO lê o ledger do processo e calcula a base do teto (capBaseFor);
+  // (3) aplica R-1 a R-3 (applyItemTerms) e grava a linha + o CustodyEvent — tudo na MESMA transação (withTenantRls).
+  // Dois lançamentos simultâneos do mesmo item serializam na trava: o segundo lê a base JÁ com a linha do primeiro.
   async createChargeWithItem(input: CreateChargeWithItemInput): Promise<ProcessCharge> {
     const locked = await this.lockProcess(input.tenantId, input.processId);
     if (!locked) {
       throw new ChargeError(404, "CHARGE_PROCESS_NOT_FOUND", "process_not_found", "Custody process was not found.");
     }
-    if (input.kind === "REMOVAL") {
-      const clash = await this.client.$queryRaw<Array<{ one: number }>>`
-        SELECT 1 AS one FROM process_charges
-        WHERE tenant_id = ${input.tenantId}::uuid AND process_id = ${input.processId}::uuid AND kind = 'REMOVAL'
-        LIMIT 1
-      `;
-      if (clash.length > 0) {
-        throw new ChargeError(409, "CHARGE_CONFLICT", "removal_already_charged", "A removal charge already exists for this process.");
-      }
+    const processLines = await this.listCharges({ tenantId: input.tenantId, processId: input.processId });
+    if (input.kind === "REMOVAL" && processLines.some((line) => line.kind === "REMOVAL")) {
+      throw new ChargeError(409, "CHARGE_CONFLICT", "removal_already_charged", "A removal charge already exists for this process.");
     }
+    const terms = applyItemTerms({
+      billingMode: input.billingMode,
+      informedQuantity: input.informedQuantity,
+      franchise: input.franchise,
+      itemCap: input.itemCap,
+      unitAmount: input.unitAmount,
+      capBase: capBaseFor(processLines, input.serviceCatalogId),
+    });
     const chargeRow = await this.client.processCharge.create({
       data: {
         tenant_id: input.tenantId,
         process_id: input.processId,
         kind: input.kind,
         ref_date: refDateToDb(input.refDate),
-        quantity: input.chargedQuantity,
+        description: input.description ?? null,
+        quantity: terms.chargedQuantity,
         unit_amount: input.unitAmount,
-        total_amount: input.totalAmount,
+        total_amount: terms.totalAmount,
         currency: input.currency,
+        tariff_id: input.tariffId ?? null,
         service_catalog_id: input.serviceCatalogId,
         billing_mode: input.billingMode,
         informed_quantity: input.informedQuantity,
-        franchise_applied: input.franchiseApplied,
-        cap_applied: input.capApplied,
+        franchise_applied: terms.franchiseApplied,
+        cap_applied: terms.capApplied,
         created_by: input.actorId ?? null,
         updated_by: input.actorId ?? null,
       },
@@ -159,7 +166,7 @@ export class PrismaChargeRepository implements ChargeRepository {
       occurredAt: input.occurredAt,
       actorId: input.actorId,
     });
-    return charge;
+    return { ...charge, capReached: terms.capReached };
   }
 
   // Ω5P PR-10a (charging:settle) — QUITAÇÃO + reconciliação ATÔMICA sob FOR UPDATE (fecha TOCTOU do invariante
@@ -617,7 +624,6 @@ function mapCharge(record: ChargeRecord): ProcessCharge {
     informedQuantity: record.informed_quantity !== null ? toMoneyString(Number(record.informed_quantity)) : undefined,
     franchiseApplied: record.franchise_applied !== null ? toMoneyString(Number(record.franchise_applied)) : undefined,
     capApplied: record.cap_applied !== null ? toMoneyString(Number(record.cap_applied)) : undefined,
-    capReached: undefined,
     adjustmentOfChargeId: record.adjustment_of_charge_id ?? undefined,
     settledAt: record.settled_at ?? undefined,
     settlementNote: record.settlement_note ?? undefined,

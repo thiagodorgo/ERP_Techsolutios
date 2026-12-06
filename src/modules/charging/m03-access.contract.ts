@@ -29,6 +29,12 @@ type M03FlowContract = {
 };
 
 export const M03_FLOW_CONTRACTS = {
+  // B-LEG-M03-03b — memória de cálculo com pago/saldo do servidor e a simulação por data (R-8, R-9).
+  "012": {
+    implementation: "active",
+    errorCodes: ["process_not_found", "as_of_in_past"],
+    idempotency: "resource_state",
+  },
   "013": {
     implementation: "planned",
     errorCodes: ["active_restriction", "release_not_allowed"],
@@ -78,16 +84,6 @@ export const M03_FLOW_CONTRACTS = {
     implementation: "active",
     errorCodes: ["charges_not_settled", "release_not_allowed"],
     idempotency: "resource_state",
-  },
-  "012": {
-    implementation: "active",
-    errorCodes: ["process_not_found", "as_of_in_past"],
-    idempotency: "resource_state",
-  },
-  "006": {
-    implementation: "planned",
-    errorCodes: ["no_charge_items", "exemption_with_items", "zero_quantity", "quantity_below_allowance", "invalid_unit_amount", "invalid_quantity", "daily_item_is_engine_only", "no_current_tariff", "billing_mode_unset", "removal_already_charged", "idempotency_key_reused", "entry_composition_already_registered", "entry_composition_missing", "process_not_found"],
-    idempotency: "tenant_actor_client_action",
   },
   "034": {
     implementation: "planned",

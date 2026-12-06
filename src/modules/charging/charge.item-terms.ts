@@ -1,159 +1,155 @@
-// B-LEG-M03-03b — TERMOS DO ITEM DE ENCARGO: implementação ÚNICA de R-1 (franquia), R-2 (teto por item) e
-// R-3 (unitário e total). PURA (zero I/O): testável por tabela de casos. O serviço e os repositórios
-// chamam estas funções; ninguém refaz a conta.
-import { ChargeError } from "./charge.types.js";
+// B-LEG-M03-03b — TERMOS DO ITEM DE ENCARGO: a implementação ÚNICA de R-1 (franquia), R-2 (teto por item) e
+// R-3 (quantidade × unitário) do plano v3 do B-LEG-M03-03. PURA (zero I/O, zero import de módulo do domínio):
+// o serviço e os DOIS repositórios (memória e Prisma) chamam estas funções; ninguém refaz a conta.
+//
+// Unidades internas, todas INTEIRAS (nunca ponto flutuante na conta):
+//   quantidade → centésimos (10,50 km = 1050) · dinheiro → centavos (R$ 10,50 = 1050).
+// Franquia e teto vêm do catálogo (service_catalog.free_allowance / quantity_cap, DECIMAL(20,6)); entram aqui
+// arredondados a centésimos (a quantidade do ledger é DECIMAL(12,2)). NULL, 0 ou negativo = sem franquia/sem teto.
 
-// ── Constante de política ─────────────────────────────────────────────────────────────────────────────
-// P5: na ENTRADA, informada abaixo da franquia — recusar (A, legado) ou aceitar cobrando 0 (B).
-// Trocar a variante é emendar esta constante; os testes T-26 e T-28 cobrem as duas.
-export const ENTRY_BELOW_ALLOWANCE_POLICY: "A" | "B" = "A";
+export type ItemBillingMode = "DAILY" | "DISTANCE" | "HOURLY" | "UNIT" | "AMOUNT";
 
-// ── Tipos ──────────────────────────────────────────────────────────────────────────────────────────────
-export type BillingMode = "DAILY" | "DISTANCE" | "HOURLY" | "UNIT" | "AMOUNT";
+// R-1: a franquia só vale nestas três modalidades. Em UNIT e AMOUNT a franquia cadastrada é ignorada.
+export const FRANCHISE_BILLING_MODES: ReadonlySet<ItemBillingMode> = new Set<ItemBillingMode>(["DAILY", "DISTANCE", "HOURLY"]);
 
-export type ItemTermsInput = {
-  readonly billingMode: BillingMode;
-  readonly informedQuantity: number; // quantidade digitada pelo operador (centésimos)
-  readonly franchise: number | null; // franquia do catálogo (parte inteira); null/0 = sem franquia
-  readonly itemCap: number | null; // teto do catálogo (parte inteira); null/0 = sem teto
-};
-
-export type ItemTermsResult = {
-  readonly chargedQuantity: number; // cobrada = depois da franquia e do teto (centésimos)
-  readonly franchiseApplied: number; // desconto da franquia (>= 0)
-  readonly capApplied: number; // desconto do teto (>= 0)
-  readonly capReached: boolean;
-};
-
-// ── R-1 — Franquia ────────────────────────────────────────────────────────────────────────────────────
-// Vale só para DAILY, DISTANCE e HOURLY. Em UNIT e AMOUNT a franquia cadastrada é ignorada.
-// cobrada_1 = max(0, informada − franquia). Franquia NULL ou 0 = sem franquia. Nunca recusa.
-export function applyFranchise(informedQuantity: number, franchise: number | null, billingMode: BillingMode): {
-  readonly afterFranchise: number;
-  readonly franchiseApplied: number;
-} {
-  if (billingMode === "UNIT" || billingMode === "AMOUNT") {
-    return { afterFranchise: informedQuantity, franchiseApplied: 0 };
+// ── Conversões exatas ─────────────────────────────────────────────────────────────────────────────────────
+// Decimal (string canônica ou número) → centésimos inteiros. Arredonda o 3º decimal em diante (meio para cima).
+export function toHundredths(value: string | number): number {
+  const raw = typeof value === "number" ? value.toFixed(6) : value.trim();
+  const match = /^(-?)(\d+)(?:\.(\d+))?$/.exec(raw);
+  if (!match) {
+    throw new RangeError(`not a decimal: ${String(value)}`);
   }
-  const f = integerTerm(franchise) * 100; // franquia em centésimos (unidades × 100)
-  if (f <= 0) {
-    return { afterFranchise: informedQuantity, franchiseApplied: 0 };
-  }
-  const after = Math.max(0, informedQuantity - f);
-  const applied = informedQuantity - after;
-  return { afterFranchise: after, franchiseApplied: applied };
+  const sign = match[1] === "-" ? -1 : 1;
+  const integer = Number(match[2]);
+  const fraction = (match[3] ?? "").padEnd(3, "0");
+  const firstTwo = Number(fraction.slice(0, 2));
+  const roundUp = Number(fraction[2]) >= 5 ? 1 : 0;
+  return sign * (integer * 100 + firstTwo + roundUp);
 }
 
-// ── R-2 — Teto por item ───────────────────────────────────────────────────────────────────────────────
-// Vale para toda modalidade. Teto NULL ou 0 = sem teto.
-// Base = soma de quantity (cobrada) das linhas LANÇADAS do mesmo processo e service_catalog_id,
-// com kind <> 'ADJUSTMENT', pagas ou não. A linha totalmente estornada (líquido zero) não conta.
-// cobrada = min(cobrada_1, max(0, teto − base)).
-// Ordem fixa: R-1, depois R-2.
+// Termo do catálogo (franquia ou teto) → centésimos; NULL/ausente/não finito/≤0 → 0 (= não configurado).
+export function termHundredths(value: string | number | null | undefined): number {
+  if (value === null || value === undefined || value === "") return 0;
+  const numeric = typeof value === "number" ? value : Number(value);
+  if (!Number.isFinite(numeric) || numeric <= 0) return 0;
+  return toHundredths(value);
+}
+
+// Centésimos (ou centavos) inteiros → string canônica "0.00".
+export function formatHundredths(units: number): string {
+  if (!Number.isInteger(units)) {
+    throw new RangeError(`not an integer amount: ${units}`);
+  }
+  const sign = units < 0 ? "-" : "";
+  const absolute = Math.abs(units);
+  const integer = Math.trunc(absolute / 100);
+  const fraction = absolute % 100;
+  return `${sign}${integer}.${String(fraction).padStart(2, "0")}`;
+}
+
+// ── R-1 — Franquia ────────────────────────────────────────────────────────────────────────────────────────
+// cobrada_1 = max(0, informada − franquia). A franquia NUNCA recusa: o resultado zero vira linha lançada.
+export function applyFranchise(
+  informedHundredths: number,
+  franchiseHundredths: number,
+  billingMode: ItemBillingMode,
+): { readonly afterFranchise: number; readonly franchiseApplied: number } {
+  if (!FRANCHISE_BILLING_MODES.has(billingMode) || franchiseHundredths <= 0) {
+    return { afterFranchise: informedHundredths, franchiseApplied: 0 };
+  }
+  const afterFranchise = Math.max(0, informedHundredths - franchiseHundredths);
+  return { afterFranchise, franchiseApplied: informedHundredths - afterFranchise };
+}
+
+// ── R-2 — Teto por item ───────────────────────────────────────────────────────────────────────────────────
+// cobrada = min(cobrada_1, max(0, teto − base)); capReached = teto > 0 e base + cobrada_1 >= teto. Teto 0 = sem teto.
 export function applyItemCap(
   afterFranchise: number,
-  itemCap: number | null,
-  base: number,
+  capHundredths: number,
+  capBase: number,
 ): { readonly chargedQuantity: number; readonly capApplied: number; readonly capReached: boolean } {
-  const c = integerTerm(itemCap) * 100; // teto em centésimos (unidades × 100)
-  if (c <= 0) {
+  if (capHundredths <= 0) {
     return { chargedQuantity: afterFranchise, capApplied: 0, capReached: false };
   }
-  const remaining = Math.max(0, c - base);
-  const charged = Math.min(afterFranchise, remaining);
-  const capApplied = afterFranchise - charged;
-  const capReached = base + afterFranchise >= c;
-  return { chargedQuantity: charged, capApplied, capReached };
-}
-
-// ── R-3 — Unitário e total ────────────────────────────────────────────────────────────────────────────
-// Multiplicação de quantidade × unitário em aritmética de centavos, MEIO CENTAVO PARA CIMA.
-// Substitui multiplyMoney (charge.validators.ts) para o caso com item do catálogo.
-// quantidade em centésimos (ex.: 10.50 = 1050 centésimos), unitAmount em centavos ("10.50" = 1050 centavos).
-// Retorna string canônica "0.00".
-export function multiplyQuantityMoney(quantityHundredths: number, unitAmountCents: number): string {
-  // (q_centesimos × u_centavos) / 100, arredondado para cima no meio centavo
-  const product = Math.round(quantityHundredths * unitAmountCents / 100);
-  const cents = product < 0 ? Math.ceil(product - 0.5) : Math.floor(product + 0.5);
-  // Math.round já faz o arredondamento para o inteiro mais próximo; meio centavo vai para cima
-  // porque o arredondamento de .5 em Math.round vai para cima (banker's não, mas Math.round é simétrico)
-  // Na verdade Math.round(-0.5) = -0, Math.round(0.5) = 1, então meio centavo para cima está correto
-  // para valores positivos. Para valores negativos (ajuste), Math.round já faz o certo.
-  return `${(Math.round(product) / 100).toFixed(2)}`;
-}
-
-// ── applyItemTerms — orquestração completa de R-1 + R-2 ────────────────────────────────────────────────
-export function applyItemTerms(input: ItemTermsInput, capBase: number): ItemTermsResult {
-  const { afterFranchise, franchiseApplied } = applyFranchise(
-    input.informedQuantity,
-    input.franchise,
-    input.billingMode,
-  );
-  const { chargedQuantity, capApplied, capReached } = applyItemCap(
-    afterFranchise,
-    input.itemCap,
-    capBase,
-  );
+  const remaining = Math.max(0, capHundredths - capBase);
+  const chargedQuantity = Math.min(afterFranchise, remaining);
   return {
     chargedQuantity,
-    franchiseApplied,
-    capApplied,
-    capReached,
+    capApplied: afterFranchise - chargedQuantity,
+    capReached: capBase + afterFranchise >= capHundredths,
   };
 }
 
-// ── Base do teto (R-2) ─────────────────────────────────────────────────────────────────────────────────
-// Soma da quantidade cobrada das linhas já lançadas do mesmo processo e service_catalog_id.
+// Base do teto ("já lançado", R-2): soma da quantidade COBRADA das linhas LANÇADAS do mesmo item no processo,
+// pagas ou não, com kind <> ADJUSTMENT. Fica de fora só a linha TOTALMENTE ESTORNADA: tem ao menos um ajuste
+// apontando para ela e o líquido (total da linha + Σ ajustes que a apontam) é zero. Devolve centésimos.
 export type CapBaseLine = {
+  readonly id: string;
   readonly kind: string;
-  readonly quantity: string; // "0.00"
-  readonly netQuantity: string; // líquido (quantity + ajustes); "0.00" = totalmente estornada
+  readonly quantity: string;
+  readonly totalAmount: string;
+  readonly serviceCatalogId?: string;
+  readonly adjustmentOfChargeId?: string;
 };
 
 export function capBaseFor(lines: readonly CapBaseLine[], serviceCatalogId: string): number {
-  // Linha com líquido zero (totalmente estornada) não conta.
-  // kind ADJUSTMENT nunca conta.
-  return lines
-    .filter((line) => line.kind !== "ADJUSTMENT" && Math.round(Number(line.netQuantity) * 100) !== 0)
-    .reduce((sum, line) => sum + Math.round(Number(line.quantity) * 100), 0);
+  let base = 0;
+  for (const line of lines) {
+    if (line.kind === "ADJUSTMENT" || line.serviceCatalogId !== serviceCatalogId) continue;
+    const adjustments = lines.filter((other) => other.kind === "ADJUSTMENT" && other.adjustmentOfChargeId === line.id);
+    const netCents = adjustments.reduce((sum, adjustment) => sum + toHundredths(adjustment.totalAmount), toHundredths(line.totalAmount));
+    if (adjustments.length > 0 && netCents === 0) continue; // totalmente estornada: o estorno destrava e zera
+    base += toHundredths(line.quantity);
+  }
+  return base;
 }
 
-// ── Helpers ────────────────────────────────────────────────────────────────────────────────────────────
-function integerTerm(value: number | null | undefined): number {
-  if (value === null || value === undefined) return 0;
-  const asInteger = Math.trunc(Number(value));
-  return Number.isFinite(asInteger) && asInteger > 0 ? asInteger : 0;
+// ── R-3 — quantidade × unitário, meio centavo para cima ───────────────────────────────────────────────────
+// total_centavos = arredonda((q_centésimos × u_centavos) / 100), meio centavo para cima, em aritmética INTEIRA.
+// É a implementação única: multiplyMoney (charge.validators.ts) passa a chamar esta.
+export function multiplyQuantityMoney(quantityHundredths: number, unitCents: number): string {
+  if (!Number.isSafeInteger(quantityHundredths) || !Number.isSafeInteger(unitCents)) {
+    throw new RangeError("quantity and unit amount must be integer hundredths/cents");
+  }
+  const product = quantityHundredths * unitCents;
+  if (!Number.isSafeInteger(product)) {
+    throw new RangeError("amount out of range");
+  }
+  const magnitude = Math.abs(product);
+  const shifted = magnitude + 50;
+  const cents = (shifted - (shifted % 100)) / 100;
+  return formatHundredths(product < 0 ? -cents : cents);
 }
 
-// Validação de entrada (R-4, 03c) — exportada daqui para a 03c usar.
-export function validateEntryQuantity(
-  informedQuantity: number,
-  billingMode: BillingMode,
-): string | undefined {
-  if (billingMode === "DISTANCE" || billingMode === "HOURLY") {
-    if (informedQuantity === 0) return "zero_quantity";
-  }
-  if (billingMode === "AMOUNT") {
-    if (informedQuantity === 0) return "invalid_unit_amount";
-  }
-  if (billingMode === "UNIT") {
-    if (!Number.isInteger(informedQuantity) || informedQuantity < 1) return "invalid_quantity";
-  }
-  return undefined;
-}
+// ── R-1 + R-2 + R-3 de uma vez (o que os repositórios gravam) ─────────────────────────────────────────────
+export type ItemChargeTermsInput = {
+  readonly billingMode: ItemBillingMode;
+  readonly informedQuantity: string; // "0.00" — a quantidade digitada (AMOUNT: "1.00")
+  readonly franchise: string | number | null | undefined; // service_catalog.free_allowance
+  readonly itemCap: string | number | null | undefined; // service_catalog.quantity_cap
+  readonly unitAmount: string; // "0.00" — tarifa resolvida no servidor (AMOUNT: o valor digitado)
+  readonly capBase: number; // centésimos — capBaseFor(...) lido SOB a trava do processo
+};
 
-export function validateEntryFranchise(
-  informedQuantity: number,
-  franchise: number | null,
-  billingMode: BillingMode,
-): string | undefined {
-  if (billingMode === "UNIT" || billingMode === "AMOUNT") return undefined;
-  const f = integerTerm(franchise) * 100; // franquia em centésimos
-  if (f <= 0) return undefined;
-  if (ENTRY_BELOW_ALLOWANCE_POLICY === "A") {
-    // Variante A (legado): recusa informada abaixo da franquia; igual passa.
-    if (informedQuantity < f) return "quantity_below_allowance";
-  }
-  // Variante B: aceita e cobra 0 (R-1 cuida).
-  return undefined;
+export type ItemChargeTerms = {
+  readonly chargedQuantity: string;
+  readonly franchiseApplied: string;
+  readonly capApplied: string;
+  readonly totalAmount: string;
+  readonly capReached: boolean;
+};
+
+// Ordem fixa: R-1, depois R-2, depois R-3.
+export function applyItemTerms(input: ItemChargeTermsInput): ItemChargeTerms {
+  const informed = toHundredths(input.informedQuantity);
+  const { afterFranchise, franchiseApplied } = applyFranchise(informed, termHundredths(input.franchise), input.billingMode);
+  const { chargedQuantity, capApplied, capReached } = applyItemCap(afterFranchise, termHundredths(input.itemCap), input.capBase);
+  return {
+    chargedQuantity: formatHundredths(chargedQuantity),
+    franchiseApplied: formatHundredths(franchiseApplied),
+    capApplied: formatHundredths(capApplied),
+    totalAmount: multiplyQuantityMoney(chargedQuantity, toHundredths(input.unitAmount)),
+    capReached,
+  };
 }

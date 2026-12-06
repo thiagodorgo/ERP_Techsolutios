@@ -19,16 +19,32 @@ export class ChargeController {
 
   async statement(request: Request) {
     const [service, actor] = await this.resolveServiceWithActor(request);
-    const asOf = typeof request.query?.asOf === "string" ? request.query.asOf : undefined;
-    const statement = await service.getStatement(actor, readRouteParam(request.params.processId), new Date(), asOf);
+    // B-LEG-M03-03b (R-9): ?asOf=YYYY-MM-DD simula a retirada (o portão charging:project já foi aplicado na rota).
+    // Valor repetido ou não textual vira "" e cai no 400 invalid_date do serviço.
+    const rawAsOf = request.query?.asOf;
+    const asOf = rawAsOf === undefined ? undefined : typeof rawAsOf === "string" ? rawAsOf : "";
+    const processId = readRouteParam(request.params.processId);
+    const statement = await service.getStatement(actor, processId, new Date(), asOf);
+    if (asOf !== undefined) {
+      // Auditoria §6: só a data simulada (nunca valor, quantidade nem dado pessoal).
+      await recordRequestAuditBestEffort(request, {
+        action: "charging.statement.projected",
+        resourceType: "process_charge_statement",
+        resourceId: processId,
+        outcome: "success",
+        severity: "info",
+        metadata: { asOfDate: asOf },
+      });
+    }
     return { body: toChargeStatementDto(statement) };
   }
 
   async create(request: Request) {
     const [service, actor] = await this.resolveServiceWithActor(request);
     const body = request.body ?? {};
-    // B-LEG-M03-03b: com serviceCatalogId → rota de item (R-1 a R-3); sem → manual.
-    const hasItem = !!(body.serviceCatalogId ?? body.service_catalog_id);
+    // B-LEG-M03-03b: com serviceCatalogId → lançamento com item do catálogo (R-1 a R-3); sem → manual, como hoje.
+    const catalogField = body.serviceCatalogId ?? body.service_catalog_id;
+    const hasItem = catalogField !== undefined && catalogField !== null;
     const charge = hasItem
       ? await service.createWithItem(actor, readRouteParam(request.params.processId), body)
       : await service.createManual(actor, readRouteParam(request.params.processId), body);
@@ -38,7 +54,8 @@ export class ChargeController {
       resourceId: charge.id,
       outcome: "success",
       severity: "info",
-      metadata: { kind: charge.kind, hasCatalogItem: hasItem || undefined },
+      // Auditoria §2.8/§6: só kind e a presença do item (nunca valor, quantidade, tarifa, placa nem origem).
+      metadata: { kind: charge.kind, hasCatalogItem: hasItem },
     });
     return { status: 201, data: toProcessChargeDto(charge) };
   }

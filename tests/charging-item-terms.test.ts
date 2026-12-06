@@ -1,289 +1,185 @@
-// B-LEG-M03-03b — testes dos termos do item (R-1, R-2, R-3): funções PURAS de charge.item-terms.ts.
-// Cobertura: franquia (R-1), teto por item (R-2), multiplicação (R-3), entrada (R-4 parcial).
-import { describe, it } from "node:test";
+// B-LEG-M03-03b — T-10, T-11 e T-12 do plano v3 (§9): as funções PURAS de charge.item-terms.ts, a implementação
+// única de R-1 (franquia), R-2 (teto por item, base "já lançado") e R-3 (quantidade × unitário, meio centavo para
+// cima). Os critérios citam a regra do §2 do plano; não a reescrevem.
 import assert from "node:assert/strict";
+import test from "node:test";
+
 import {
   applyFranchise,
   applyItemCap,
   applyItemTerms,
   capBaseFor,
+  formatHundredths,
   multiplyQuantityMoney,
-  validateEntryQuantity,
-  validateEntryFranchise,
-  type BillingMode,
+  toHundredths,
+  type CapBaseLine,
+  type ItemBillingMode,
 } from "../src/modules/charging/charge.item-terms.js";
+import { multiplyMoney } from "../src/modules/charging/charge.validators.js";
 
-// ── R-1 — Franquia ────────────────────────────────────────────────────────────────────────────────────────
-describe("R-1 Franquia", () => {
-  it("T-10: DISTANCE com franquia 10 — 9.9 → after 0", () => {
-    const result = applyFranchise(990, 10, "DISTANCE"); // 9.90 em centésimos
-    assert.strictEqual(result.afterFranchise, 0);
-    assert.strictEqual(result.franchiseApplied, 990);
-  });
+const ITEM = "11111111-1111-4111-8111-111111111111";
+const OTHER_ITEM = "22222222-2222-4222-8222-222222222222";
 
-  it("T-10: DISTANCE com franquia 10 — 10 → after 0 (igual à franquia)", () => {
-    const result = applyFranchise(1000, 10, "DISTANCE"); // 10.00
-    assert.strictEqual(result.afterFranchise, 0);
-    assert.strictEqual(result.franchiseApplied, 1000);
-  });
+function terms(billingMode: ItemBillingMode, informedQuantity: string, franchise: number | null, itemCap: number | null, capBase = 0, unitAmount = "1.00") {
+  return applyItemTerms({ billingMode, informedQuantity, franchise, itemCap, unitAmount, capBase });
+}
 
-  it("T-10: DISTANCE com franquia 10 — 10.1 → after 0.1", () => {
-    const result = applyFranchise(1010, 10, "DISTANCE"); // 10.10
-    assert.strictEqual(result.afterFranchise, 10);
-    assert.strictEqual(result.franchiseApplied, 1000);
-  });
-
-  it("T-10: HOURLY com franquia 2 — 5 → after 3", () => {
-    const result = applyFranchise(500, 2, "HOURLY"); // 5.00
-    assert.strictEqual(result.afterFranchise, 300);
-    assert.strictEqual(result.franchiseApplied, 200);
-  });
-
-  it("T-10: DAILY com franquia 5 — 10 → after 5", () => {
-    const result = applyFranchise(1000, 5, "DAILY"); // 10.00
-    assert.strictEqual(result.afterFranchise, 500);
-    assert.strictEqual(result.franchiseApplied, 500);
-  });
-
-  it("T-10: UNIT ignora franquia", () => {
-    const result = applyFranchise(500, 10, "UNIT"); // 5 unidades
-    assert.strictEqual(result.afterFranchise, 500);
-    assert.strictEqual(result.franchiseApplied, 0);
-  });
-
-  it("T-10: AMOUNT ignora franquia", () => {
-    const result = applyFranchise(15000, 10, "AMOUNT"); // R$ 150.00
-    assert.strictEqual(result.afterFranchise, 15000);
-    assert.strictEqual(result.franchiseApplied, 0);
-  });
-
-  it("T-10: franquia NULL → sem franquia", () => {
-    const result = applyFranchise(1000, null, "DISTANCE");
-    assert.strictEqual(result.afterFranchise, 1000);
-    assert.strictEqual(result.franchiseApplied, 0);
-  });
-
-  it("T-10: franquia 0 → sem franquia", () => {
-    const result = applyFranchise(1000, 0, "DISTANCE");
-    assert.strictEqual(result.afterFranchise, 1000);
-    assert.strictEqual(result.franchiseApplied, 0);
-  });
-
-  it("T-10: nunca recusa — informada abaixo da franquia devolve 0", () => {
-    const result = applyFranchise(100, 10, "DISTANCE"); // 1.00 < 10
-    assert.strictEqual(result.afterFranchise, 0);
-    assert.strictEqual(result.franchiseApplied, 100);
-  });
+// ── T-10 — R-1 franquia ──────────────────────────────────────────────────────────────────────────────────
+test("T-10/A-10 (R-1): km 9,9, 10 e 10,1 com franquia 10 → cobrada 0, 0 e 0,1; a franquia aplicada é o que descontou", () => {
+  assert.deepEqual(
+    ["9.90", "10.00", "10.10"].map((km) => {
+      const result = terms("DISTANCE", km, 10, null);
+      return [result.chargedQuantity, result.franchiseApplied];
+    }),
+    [
+      ["0.00", "9.90"],
+      ["0.00", "10.00"],
+      ["0.10", "10.00"],
+    ],
+  );
 });
 
-// ── R-2 — Teto por item ───────────────────────────────────────────────────────────────────────────────────
-describe("R-2 Teto por item", () => {
-  it("T-11: teto NULL → sem teto", () => {
-    const result = applyItemCap(1000, null, 0);
-    assert.strictEqual(result.chargedQuantity, 1000);
-    assert.strictEqual(result.capApplied, 0);
-    assert.strictEqual(result.capReached, false);
-  });
-
-  it("T-11: teto 0 → sem teto", () => {
-    const result = applyItemCap(1000, 0, 500);
-    assert.strictEqual(result.chargedQuantity, 1000);
-    assert.strictEqual(result.capApplied, 0);
-    assert.strictEqual(result.capReached, false);
-  });
-
-  it("T-11: teto 30, base 0 → cobra 30", () => {
-    const result = applyItemCap(5000, 30, 0); // afterFranchise 50, teto 30
-    assert.strictEqual(result.chargedQuantity, 3000);
-    assert.strictEqual(result.capApplied, 2000);
-    assert.strictEqual(result.capReached, true);
-  });
-
-  it("T-11: teto 30, base 20 → cobra 10 (restante)", () => {
-    const result = applyItemCap(5000, 30, 2000); // after 50, teto 30, já tem 20
-    assert.strictEqual(result.chargedQuantity, 1000);
-    assert.strictEqual(result.capApplied, 4000);
-    assert.strictEqual(result.capReached, true);
-  });
-
-  it("T-11: teto 30, base 30 → cobra 0 (teto atingido)", () => {
-    const result = applyItemCap(1000, 30, 3000); // after 10, teto 30, já tem 30
-    assert.strictEqual(result.chargedQuantity, 0);
-    assert.strictEqual(result.capApplied, 1000);
-    assert.strictEqual(result.capReached, true);
-  });
-
-  it("T-11: teto 30, base 10, after 5 → cobra 5 (dentro do teto)", () => {
-    const result = applyItemCap(500, 30, 1000); // after 5, teto 30, já tem 10
-    assert.strictEqual(result.chargedQuantity, 500);
-    assert.strictEqual(result.capApplied, 0);
-    assert.strictEqual(result.capReached, false);
-  });
-
-  it("T-11: after 0 → cobra 0", () => {
-    const result = applyItemCap(0, 30, 1000); // já consumiu da franquia
-    assert.strictEqual(result.chargedQuantity, 0);
-    assert.strictEqual(result.capApplied, 0);
-    assert.strictEqual(result.capReached, false);
-  });
+test("T-10 (R-1): hora — 3 h com franquia de 1 h cobra 2; dentro da franquia cobra 0, nunca recusa", () => {
+  assert.equal(terms("HOURLY", "3.00", 1, null).chargedQuantity, "2.00");
+  assert.equal(terms("HOURLY", "0.50", 1, null).chargedQuantity, "0.00");
 });
 
-// ── R-3 — Unitário e total ─────────────────────────────────────────────────────────────────────────────────
-describe("R-3 Unitário e total", () => {
-  it("T-12: 10.50 × R$ 50.00 = R$ 525.00", () => {
-    const result = multiplyQuantityMoney(1050, 5000); // 10.50 × 50.00
-    assert.strictEqual(result, "525.00");
-  });
-
-  it("T-12: 1.00 × R$ 150.75 = R$ 150.75", () => {
-    const result = multiplyQuantityMoney(100, 15075);
-    assert.strictEqual(result, "150.75");
-  });
-
-  it("T-12: 0.5 × R$ 1.00 = R$ 0.50 (meio centavo arredonda para cima: 0.5 → 1)", () => {
-    // 0.50 centésimos × 100 centavos = 50 / 100 = 0.5 → Math.round = 0? Let me recalculate
-    // quantityHundredths=50, unitAmountCents=100
-    // product = Math.round(50 * 100 / 100) = Math.round(50) = 50
-    // toFixed(2) = "0.50"
-    const result = multiplyQuantityMoney(50, 100);
-    assert.strictEqual(result, "0.50");
-  });
-
-  it("T-12: 0.25 × R$ 1.00 = R$ 0.25", () => {
-    const result = multiplyQuantityMoney(25, 100);
-    assert.strictEqual(result, "0.25");
-  });
-
-  it("T-12: 3.33 × R$ 1.00 = R$ 3.33", () => {
-    const result = multiplyQuantityMoney(333, 100);
-    assert.strictEqual(result, "3.33");
-  });
-
-  it("T-12: 0 × R$ 100.00 = R$ 0.00 (quantidade zero cobra zero)", () => {
-    const result = multiplyQuantityMoney(0, 10000);
-    assert.strictEqual(result, "0.00");
-  });
-
-  it("T-12: meio centavo para cima: 0.005 × R$ 1.00 = R$ 0.01", () => {
-    // 0.005 em centésimos = 0.5 (truncado para 0, o que não é meio centavo)
-    // Na verdade isso é 0.005 = metade de 1 centésimo. Vamos tentar: 0.5 centésimos * 100 centavos
-    // product = Math.round(0.5 * 100 / 100) = Math.round(0.5) = 0 (ou 1?)
-    // Math.round(0.5) = 1 no JavaScript! Então o resultado é 1 centavo = 0.01
-    const result = multiplyQuantityMoney(0.5, 100); // Isso não é inteiro! O input deve ser inteiro
-    // Vamos usar valores inteiros: 1 centésimo × 50 centavos = 0.5 centavos → arredonda para 1
-    const result2 = multiplyQuantityMoney(1, 50); // 0.01 × 0.50 = 0.005 → 0.01
-    assert.strictEqual(result2, "0.01");
-  });
+test("T-10 (R-1): a franquia vale também para DAILY (a diária do motor usa os mesmos termos)", () => {
+  assert.equal(terms("DAILY", "5.00", 2, null).chargedQuantity, "3.00");
 });
 
-
-  it("T-12: 0.07 x R$ 0.30 = R$ 0.02 (precisao inteira vs float)", () => {
-    // 7 centesimos * 30 centavos / 100 = Math.round(2.1) = 2 -> 0.02
-    const result = multiplyQuantityMoney(7, 30);
-    assert.strictEqual(result, "0.02");
-  });
-
-  it("T-12: 0.01 x R$ 0.01 = R$ 0.00 (zero com precisao)", () => {
-    // 1 centesimo * 1 centavo / 100 = Math.round(0.01) = 0 -> 0.00
-    const result = multiplyQuantityMoney(1, 1);
-    assert.strictEqual(result, "0.00");
-  });
-
-  it("T-12: 3.33 x R$ 100.00 = R$ 333.00", () => {
-    const result = multiplyQuantityMoney(333, 10000);
-    assert.strictEqual(result, "333.00");
-  });
-
-// ── applyItemTerms (orquestração completa) ──────────────────────────────────────────────────────────────────
-describe("applyItemTerms (R-1 + R-2 combinados)", () => {
-  it("T-10+T-11: DISTANCE 10.1 com franquia 10, teto 5, base 0", () => {
-    const result = applyItemTerms(
-      { billingMode: "DISTANCE", informedQuantity: 1010, franchise: 10, itemCap: 5 },
-      0,
-    );
-    // afterFranchise: 1010 − 1000 = 10 centésimos (0.10)
-    // cap: 5 × 100 = 500 centésimos, base 0 → min(10, 500) = 10
-    assert.strictEqual(result.chargedQuantity, 10);
-    assert.strictEqual(result.franchiseApplied, 1000);
-    assert.strictEqual(result.capApplied, 0);
-    assert.strictEqual(result.capReached, false);
-  });
-
-  it("T-10+T-11: UNIT ignora franquia, teto 10, base 3 → cobra 7", () => {
-    const result = applyItemTerms(
-      { billingMode: "UNIT", informedQuantity: 1000, franchise: 5, itemCap: 10 },
-      300,
-    );
-    // Franquia ignorada em UNIT: afterFranchise = 1000
-    // cap: min(1000, 10 − 3) = 7
-    assert.strictEqual(result.chargedQuantity, 700);
-    assert.strictEqual(result.franchiseApplied, 0);
-    assert.strictEqual(result.capApplied, 300);
-    assert.strictEqual(result.capReached, true);
-  });
+test("T-10 (R-1): UNIT e AMOUNT ignoram a franquia cadastrada", () => {
+  for (const mode of ["UNIT", "AMOUNT"] as const) {
+    const result = terms(mode, "1.00", 10, null);
+    assert.equal(result.chargedQuantity, "1.00", mode);
+    assert.equal(result.franchiseApplied, "0.00", mode);
+  }
 });
 
-// ── capBaseFor ─────────────────────────────────────────────────────────────────────────────────────────────
-describe("capBaseFor (R-2 base)", () => {
-  it("T-11: base soma quantity de linhas não ajustadas e não estornadas", () => {
-    const lines = [
-      { kind: "REMOVAL", quantity: "2.00", netQuantity: "2.00" },
-      { kind: "DAILY", quantity: "5.00", netQuantity: "5.00" },
-      { kind: "ADJUSTMENT", quantity: "-1.00", netQuantity: "-1.00" },
-    ];
-    const base = capBaseFor(lines, "svc-1");
-    assert.strictEqual(base, 700); // 200 + 500 = 700 centésimos
-  });
-
-  it("T-11: linha estornada (netQuantity=0) não conta", () => {
-    const lines = [
-      { kind: "REMOVAL", quantity: "3.00", netQuantity: "0.00" },
-      { kind: "REMOVAL", quantity: "2.00", netQuantity: "2.00" },
-    ];
-    const base = capBaseFor(lines, "svc-1");
-    assert.strictEqual(base, 200); // só a de 2.00, net positivo
-  });
+test("T-10 (R-1): franquia NULL, 0 ou negativa = sem franquia", () => {
+  for (const franchise of [null, 0, -3]) {
+    assert.equal(terms("DISTANCE", "7.50", franchise, null).chargedQuantity, "7.50", String(franchise));
+  }
 });
 
-// ── R-4 — Validação de entrada (parcial, 03c completa) ──────────────────────────────────────────────────────
-describe("R-4 Validação de entrada", () => {
-  it("DISTANCE 0 → zero_quantity", () => {
-    assert.strictEqual(validateEntryQuantity(0, "DISTANCE"), "zero_quantity");
-  });
+test("T-10 (R-1): nunca lança erro e nunca devolve negativo, em toda a grade de quantidade × franquia", () => {
+  for (let informed = 0; informed <= 3000; informed += 37) {
+    for (const franchise of [null, 0, 1, 10, 25, 60]) {
+      const result = applyFranchise(informed, franchise === null ? 0 : franchise * 100, "DISTANCE");
+      assert.ok(result.afterFranchise >= 0, `${informed}/${franchise}`);
+      assert.equal(result.afterFranchise + result.franchiseApplied, informed);
+    }
+  }
+});
 
-  it("HOURLY 0 → zero_quantity", () => {
-    assert.strictEqual(validateEntryQuantity(0, "HOURLY"), "zero_quantity");
-  });
+// ── T-11 — R-2 teto por item ─────────────────────────────────────────────────────────────────────────────
+function line(partial: Partial<CapBaseLine> & { id: string }): CapBaseLine {
+  return { kind: "ADDITIONAL", quantity: "1.00", totalAmount: "10.00", serviceCatalogId: ITEM, ...partial };
+}
 
-  it("AMOUNT 0 → invalid_unit_amount", () => {
-    assert.strictEqual(validateEntryQuantity(0, "AMOUNT"), "invalid_unit_amount");
-  });
+test("T-11/A-11 (R-2): linha lançada e NÃO paga conta na base (a base não olha settled_at)", () => {
+  const unpaid = { ...line({ id: "a", quantity: "2.00" }), settledAt: undefined };
+  const paid = { ...line({ id: "b", quantity: "1.00" }), settledAt: new Date("2026-12-01T12:00:00Z") };
+  assert.equal(capBaseFor([unpaid, paid], ITEM), 300);
+});
 
-  it("UNIT 0 → invalid_quantity", () => {
-    assert.strictEqual(validateEntryQuantity(0, "UNIT"), "invalid_quantity");
-  });
+test("T-11 (R-2): a base soma a COBRADA, não a informada — 60 km com franquia 25 conta 35", () => {
+  const first = terms("DISTANCE", "60.00", 25, null);
+  assert.equal(first.chargedQuantity, "35.00");
+  const ledger = [{ ...line({ id: "a", quantity: first.chargedQuantity, totalAmount: "35.00" }), informedQuantity: "60.00" }];
+  assert.equal(capBaseFor(ledger, ITEM), 3500);
+});
 
-  it("DISTANCE 10 → undefined (ok)", () => {
-    assert.strictEqual(validateEntryQuantity(1000, "DISTANCE"), undefined);
-  });
+test("T-11 (R-2): linha totalmente estornada não conta; estorno parcial e linha de valor zero sem ajuste contam", () => {
+  const ledger: CapBaseLine[] = [
+    line({ id: "estornada", quantity: "3.00", totalAmount: "30.00" }),
+    line({ id: "ajuste-total", kind: "ADJUSTMENT", quantity: "1.00", totalAmount: "-30.00", serviceCatalogId: undefined, adjustmentOfChargeId: "estornada" }),
+    line({ id: "parcial", quantity: "2.00", totalAmount: "20.00" }),
+    line({ id: "ajuste-parcial", kind: "ADJUSTMENT", quantity: "1.00", totalAmount: "-5.00", serviceCatalogId: undefined, adjustmentOfChargeId: "parcial" }),
+    line({ id: "zero-franquia", quantity: "0.00", totalAmount: "0.00" }),
+  ];
+  assert.equal(capBaseFor(ledger, ITEM), 200);
+});
 
-  it("UNIT 5 → undefined (ok)", () => {
-    assert.strictEqual(validateEntryQuantity(500, "UNIT"), undefined);
-  });
+test("T-11 (R-2): só o mesmo item conta; ADJUSTMENT nunca conta por si", () => {
+  const ledger: CapBaseLine[] = [
+    line({ id: "a", quantity: "1.00" }),
+    line({ id: "b", quantity: "4.00", serviceCatalogId: OTHER_ITEM }),
+    line({ id: "c", kind: "ADJUSTMENT", quantity: "9.00", totalAmount: "9.00", serviceCatalogId: ITEM }),
+  ];
+  assert.equal(capBaseFor(ledger, ITEM), 100);
+});
 
-  it("DISTANCE 5 com franquia 10 → quantity_below_allowance (variante A)", () => {
-    assert.strictEqual(validateEntryFranchise(500, 10, "DISTANCE"), "quantity_below_allowance");
-  });
+test("T-11 (R-2): teto 5 com 3 lançadas cobra 2 e marca o teto atingido", () => {
+  const result = terms("UNIT", "4.00", null, 5, 300);
+  assert.equal(result.chargedQuantity, "2.00");
+  assert.equal(result.capApplied, "2.00");
+  assert.equal(result.capReached, true);
+});
 
-  it("DISTANCE 10 com franquia 10 → undefined (igual passa)", () => {
-    assert.strictEqual(validateEntryFranchise(1000, 10, "DISTANCE"), undefined);
-  });
+test("T-11 (R-2): teto já consumido cobra 0 e não recusa; abaixo do teto não marca", () => {
+  assert.equal(terms("UNIT", "1.00", null, 5, 500).chargedQuantity, "0.00");
+  const below = terms("UNIT", "1.00", null, 5, 300);
+  assert.equal(below.chargedQuantity, "1.00");
+  assert.equal(below.capReached, false);
+});
 
-  it("DISTANCE 15 com franquia 10 → undefined (acima passa)", () => {
-    assert.strictEqual(validateEntryFranchise(1500, 10, "DISTANCE"), undefined);
-  });
+test("T-11 (R-2): teto 0 ou NULL não limita", () => {
+  for (const cap of [0, null]) {
+    const result = terms("UNIT", "9.00", null, cap, 99_900);
+    assert.equal(result.chargedQuantity, "9.00", String(cap));
+    assert.equal(result.capReached, false, String(cap));
+  }
+});
 
-  it("UNIT ignora franquia na entrada", () => {
-    assert.strictEqual(validateEntryFranchise(500, 10, "UNIT"), undefined);
-  });
+test("T-11 (R-2): ordem fixa, franquia antes do teto — 30 km, franquia 10, teto 15 com 0 lançado cobra 15", () => {
+  const result = terms("DISTANCE", "30.00", 10, 15);
+  assert.equal(result.franchiseApplied, "10.00");
+  assert.equal(result.capApplied, "5.00");
+  assert.equal(result.chargedQuantity, "15.00");
+});
+
+test("T-11 (R-2): propriedade — a cobrada nunca passa do que resta do teto nem do que sobrou da franquia", () => {
+  for (let after = 0; after <= 2000; after += 53) {
+    for (const cap of [0, 100, 500, 1000]) {
+      for (const base of [0, 50, 400, 1200]) {
+        const result = applyItemCap(after, cap, base);
+        assert.ok(result.chargedQuantity <= after);
+        if (cap > 0) assert.ok(result.chargedQuantity <= Math.max(0, cap - base));
+        assert.equal(result.chargedQuantity + result.capApplied, after);
+      }
+    }
+  }
+});
+
+// ── T-12 — R-3 quantidade × unitário ─────────────────────────────────────────────────────────────────────
+test("T-12/A-13 (R-3): 0,15 × 0,30 = 0,05 (meio centavo para cima); 10,1 × 1,00 = 10,10", () => {
+  assert.equal(multiplyQuantityMoney(15, 30), "0.05");
+  assert.equal(multiplyQuantityMoney(1010, 100), "10.10");
+  assert.equal(terms("DISTANCE", "0.15", null, null, 0, "0.30").totalAmount, "0.05");
+});
+
+test("T-12 (R-3): multiplyMoney (lançamento manual) usa a MESMA implementação — 0,15 × 0,30 = 0,05", () => {
+  assert.equal(multiplyMoney("0.15", "0.30"), "0.05");
+  assert.equal(multiplyMoney("1.00", "150.00"), "150.00");
+});
+
+test("T-12 (R-3): propriedade — o total é sempre inteiro de centavos e igual à conta exata em BigInt", () => {
+  for (let quantity = 0; quantity <= 4000; quantity += 13) {
+    for (let unit = 0; unit <= 50_000; unit += 977) {
+      const total = multiplyQuantityMoney(quantity, unit);
+      assert.match(total, /^\d+\.\d{2}$/);
+      const product = BigInt(quantity) * BigInt(unit);
+      const expected = (product + 50n) / 100n;
+      assert.equal(toHundredths(total), Number(expected), `${quantity} × ${unit}`);
+    }
+  }
+});
+
+test("T-12 (R-3): conversões exatas — string canônica ida e volta, terceiro decimal arredonda para cima", () => {
+  assert.equal(toHundredths("10.1"), 1010);
+  assert.equal(toHundredths("2.500000"), 250);
+  assert.equal(toHundredths("0.005"), 1);
+  assert.equal(formatHundredths(5), "0.05");
+  assert.equal(formatHundredths(-1234), "-12.34");
 });
