@@ -35,12 +35,12 @@ test("T-39/T-40: rota cria, lista, filtra, isola organização, valida encargo, 
   const server = createApp(new MemoryCoreSaasAdapter(core)).listen(0);
   await new Promise<void>((resolve) => server.once("listening", resolve));
   const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
-  const headers = (tenantId: string, permissions: string[], userId = author) => ({
+  const headers = (tenantId: string, permissions: string[], userId = author, role = "tenant_admin") => ({
     "content-type": "application/json", "x-tenant-id": tenantId, "x-user-id": userId,
-    "x-role": "tenant_admin", "x-permissions": permissions.join(","),
+    "x-role": role, "x-permissions": permissions.join(","),
   });
-  async function call(method: string, uri: string, tenantId: string, permissions: string[], body?: unknown) {
-    const response = await fetch(`${base}${uri}`, { method, headers: headers(tenantId, permissions), body: body === undefined ? undefined : JSON.stringify(body) });
+  async function call(method: string, uri: string, tenantId: string, permissions: string[], body?: unknown, role = "tenant_admin") {
+    const response = await fetch(`${base}${uri}`, { method, headers: headers(tenantId, permissions, author, role), body: body === undefined ? undefined : JSON.stringify(body) });
     return { status: response.status, body: await response.json() as any };
   }
   try {
@@ -78,6 +78,20 @@ test("T-39/T-40: rota cria, lista, filtra, isola organização, valida encargo, 
     assert.equal(list.status, 200); assert.deepEqual(list.body.data.map((item: any) => item.id), [created.body.data.id]);
     const invalid = await call("GET", `${path(processA.id)}?chargeId=bad`, a!, read);
     assert.equal(invalid.status, 400); assert.equal(invalid.body.error.reason, "invalid_uuid");
+    for (const role of ["tenant_admin", "manager"]) {
+      assert.equal((await call("GET", path(processA.id), a!, read, undefined, role)).status, 200, `${role} can read`);
+    }
+    for (const role of ["tenant_admin", "manager"]) {
+      assert.equal((await call("POST", path(processA.id), a!, create, { body: `nota ${role}` }, role)).status, 201, `${role} can create`);
+    }
+    for (const role of ["operator", "auditor", "field_technician", "finance", "inventory", "support"]) {
+      const permissions = ["operator", "auditor", "field_technician"].includes(role) ? read : [];
+      assert.equal((await call("POST", path(processA.id), a!, permissions, { body: "não grava" }, role)).status, 403, `${role} cannot create`);
+    }
+    for (const role of ["operator", "auditor", "field_technician", "finance", "inventory", "support"]) {
+      const permissions = ["operator", "auditor", "field_technician"].includes(role) ? read : [];
+      assert.equal((await call("GET", path(processA.id), a!, permissions, undefined, role)).status, 403, `${role} cannot read`);
+    }
     assert.equal((await impound.findProcessById(a!, processB.id)), undefined);
   } finally {
     await new Promise<void>((resolve, reject) => server.close((error) => error ? reject(error) : resolve()));
