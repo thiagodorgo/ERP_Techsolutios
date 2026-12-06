@@ -168,6 +168,10 @@ export const INVOICE_REASONS_OUT_OF_SCOPE: Readonly<Record<string, string>> = Ob
   "422 title_cancelled": "Baixa ou edição de título cancelado.",
   "422 title_has_payments": "Apagar ou cancelar título com pagamento.",
   "422 title_has_pending_cheque": "Mexer em título com cheque pendente vinculado.",
+  "409 client_action_conflict": "Mesmo id de ação com pedido diferente no lançamento de título à mão (simples com o id ou em parcelas); o faturamento não usa lançamento nem esse id.",
+  "400 client_action_id_required": "Id de ação exigido no lançamento de título à mão (simples com o id ou em parcelas); o faturamento não usa lançamento.",
+  "400 invalid_origin_category_reference": "Origem inexistente, inativa ou de outro tipo na criação ou edição de título à mão; o faturamento grava o título sem origem.",
+  "400 invalid_document_type_reference": "Forma de pagamento prevista inexistente ou inativa na criação ou edição de título à mão; o faturamento grava o título sem forma prevista.",
   // --- a casa: o gate e o RBAC antes do router, e o tratador genérico de erro
   "403 legacy_headers_disabled": "Cabeçalhos legados de contexto; a web só os manda no modo demonstração (client.ts buildAuthHeaders).",
   "403 platform_actor_on_tenant_route": "Ator de plataforma numa rota de organização; quem fatura é usuário da organização.",

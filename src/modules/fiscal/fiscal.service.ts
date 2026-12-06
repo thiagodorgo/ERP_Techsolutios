@@ -6,7 +6,7 @@ import { RlsUserAccessScopeRepository } from "../core-saas/repositories/user-acc
 import { PrismaGroupManagerMarksReader } from "../group-panel/group-panel.prisma.js";
 import { FiscalError, type FiscalActor, type FiscalTaxRule, type TenantFiscalSetting } from "./fiscal.types.js";
 import { InMemoryFiscalRepository, type FiscalRepository } from "./fiscal.repository.js";
-import { RlsPrismaFiscalRepository } from "./fiscal-prisma.repository.js";
+import { fiscalMembershipDay, RlsPrismaFiscalRepository, systemFiscalClock, type FiscalClock } from "./fiscal-prisma.repository.js";
 import { isIsoCalendarDate, parseIssuerSetting, parseServiceClassification, parseTaxRule } from "./fiscal.validators.js";
 
 type Raw = Record<string, unknown>;
@@ -36,6 +36,7 @@ export class PrismaFiscalYardAuthorizer implements FiscalYardAuthorizer {
     private readonly prisma: PrismaClient,
     private readonly scopes = new RlsUserAccessScopeRepository(prisma),
     private readonly marks = new PrismaGroupManagerMarksReader(prisma),
+    private readonly clock: FiscalClock = systemFiscalClock,
   ) {}
 
   async assertAccess(actor: FiscalActor, yardId: string): Promise<void> {
@@ -47,7 +48,7 @@ export class PrismaFiscalYardAuthorizer implements FiscalYardAuthorizer {
     const managerMarks = await this.marks.listMarksForActor(actor as import("../auth/types/auth.types.js").AuthenticatedActor);
     const managedGroupIds = managerMarks.filter((mark) => mark.revokedAt === null).map((mark) => mark.groupId);
     if (managedGroupIds.length === 0) return new DenyFiscalYardAuthorizer().assertAccess();
-    const now = new Date();
+    const managerDay = fiscalMembershipDay(this.clock());
     const allowed = await withTenantRls(this.prisma, actor.tenantId, async (tx) => {
       const [yard, membership] = await Promise.all([
         tx.yard.findFirst({ where: { tenant_id: actor.tenantId, id: yardId }, select: { id: true } }),
@@ -55,8 +56,8 @@ export class PrismaFiscalYardAuthorizer implements FiscalYardAuthorizer {
           where: {
             tenant_id: actor.tenantId,
             group_id: { in: managedGroupIds },
-            valid_from: { lte: now },
-            OR: [{ valid_to: null }, { valid_to: { gt: now } }],
+            valid_from: { lte: managerDay },
+            OR: [{ valid_to: null }, { valid_to: { gt: managerDay } }],
           },
           select: { id: true },
         }),

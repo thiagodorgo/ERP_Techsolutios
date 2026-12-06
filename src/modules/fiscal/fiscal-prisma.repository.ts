@@ -1,6 +1,7 @@
 import { Prisma, type PrismaClient } from "@prisma/client";
 
 import { withTenantRls } from "../../database/rls.js";
+import { todayBusinessDate } from "../subscription-billing/economic-groups/membership.rules.js";
 import type {
   CreateIssuerSettingInput,
   CreateServiceClassificationInput,
@@ -15,8 +16,18 @@ type ServiceRow = Prisma.FiscalServiceClassificationGetPayload<Record<string, ne
 type TaxRuleRow = Prisma.FiscalTaxRuleGetPayload<Record<string, never>>;
 type SettingRow = Prisma.TenantFiscalSettingGetPayload<Record<string, never>>;
 
+export type FiscalClock = () => Date;
+export const systemFiscalClock: FiscalClock = () => new Date();
+
+// O vínculo de grupo vale por DIA de negócio de São Paulo, `[valid_from, valid_to)`, em coluna `date`. O dia de hoje
+// vira a meia-noite UTC daquele dia civil, o mesmo valor que a coluna guarda; comparar com o instante faria o dia
+// virar às 21:00 de São Paulo.
+export function fiscalMembershipDay(now: Date): Date {
+  return new Date(`${todayBusinessDate(now)}T00:00:00.000Z`);
+}
+
 export class PrismaFiscalRepository implements FiscalRepository {
-  constructor(private readonly tx: Tx) {}
+  constructor(private readonly tx: Tx, private readonly clock: FiscalClock = systemFiscalClock) {}
 
   async list(tenantId: string): Promise<FiscalConfiguration> {
     const [services, taxRules, issuerSettings] = await Promise.all([
@@ -147,8 +158,9 @@ export class PrismaFiscalRepository implements FiscalRepository {
 
   private async assertGroupMembership(tenantId: string, groupId?: string): Promise<void> {
     if (!groupId) return;
+    const membershipDay = fiscalMembershipDay(this.clock());
     const membership = await this.tx.economicGroupMember.findFirst({
-      where: { tenant_id: tenantId, group_id: groupId, valid_from: { lte: new Date() }, OR: [{ valid_to: null }, { valid_to: { gt: new Date() } }] },
+      where: { tenant_id: tenantId, group_id: groupId, valid_from: { lte: membershipDay }, OR: [{ valid_to: null }, { valid_to: { gt: membershipDay } }] },
       select: { id: true },
     });
     if (!membership) throw new FiscalError(404, "FISCAL_GROUP_NOT_FOUND", "not_found", "Economic group was not found.");
@@ -156,10 +168,10 @@ export class PrismaFiscalRepository implements FiscalRepository {
 }
 
 export class RlsPrismaFiscalRepository implements FiscalRepository {
-  constructor(private readonly prisma: PrismaClient) {}
+  constructor(private readonly prisma: PrismaClient, private readonly clock: FiscalClock = systemFiscalClock) {}
 
   async list(tenantId: string): Promise<FiscalConfiguration> {
-    const local = await withTenantRls(this.prisma, tenantId, (tx) => new PrismaFiscalRepository(tx).list(tenantId));
+    const local = await withTenantRls(this.prisma, tenantId, (tx) => new PrismaFiscalRepository(tx, this.clock).list(tenantId));
     const groupId = await this.activeGroupId(tenantId);
     const localOnly: FiscalConfiguration = {
       serviceClassifications: local.serviceClassifications,
@@ -177,7 +189,7 @@ export class RlsPrismaFiscalRepository implements FiscalRepository {
     }
     await this.assertActiveMembership(source.source_tenant_id, groupId);
     const inherited = await withTenantRls(this.prisma, source.source_tenant_id, (tx) =>
-      new PrismaFiscalRepository(tx).listGroup(source.source_tenant_id, groupId));
+      new PrismaFiscalRepository(tx, this.clock).listGroup(source.source_tenant_id, groupId));
     return {
       serviceClassifications: localOnly.serviceClassifications,
       taxRules: uniqueById([...localOnly.taxRules, ...inherited.taxRules]),
@@ -185,26 +197,26 @@ export class RlsPrismaFiscalRepository implements FiscalRepository {
     };
   }
 
-  createServiceClassification(input: CreateServiceClassificationInput) { return withTenantRls(this.prisma, input.tenantId, (tx) => new PrismaFiscalRepository(tx).createServiceClassification(input)); }
+  createServiceClassification(input: CreateServiceClassificationInput) { return withTenantRls(this.prisma, input.tenantId, (tx) => new PrismaFiscalRepository(tx, this.clock).createServiceClassification(input)); }
 
   async createTaxRule(input: CreateTaxRuleInput): Promise<FiscalTaxRule> {
     const tenantId = input.scopeType === "GROUP"
       ? await this.resolveOrCreateGroupSource(input.tenantId, input.economicGroupId!, input.createdBy)
       : input.tenantId;
-    return withTenantRls(this.prisma, tenantId, (tx) => new PrismaFiscalRepository(tx).createTaxRule({ ...input, tenantId }));
+    return withTenantRls(this.prisma, tenantId, (tx) => new PrismaFiscalRepository(tx, this.clock).createTaxRule({ ...input, tenantId }));
   }
 
   async createIssuerSetting(input: CreateIssuerSettingInput): Promise<TenantFiscalSetting> {
     const tenantId = input.scopeType === "GROUP"
       ? await this.resolveOrCreateGroupSource(input.tenantId, input.economicGroupId!, input.createdBy)
       : input.tenantId;
-    return withTenantRls(this.prisma, tenantId, (tx) => new PrismaFiscalRepository(tx).createIssuerSetting({ ...input, tenantId }));
+    return withTenantRls(this.prisma, tenantId, (tx) => new PrismaFiscalRepository(tx, this.clock).createIssuerSetting({ ...input, tenantId }));
   }
 
   private async activeGroupId(tenantId: string): Promise<string | undefined> {
-    const now = new Date();
+    const activeDay = fiscalMembershipDay(this.clock());
     const memberships = await withTenantRls(this.prisma, tenantId, (tx) => tx.economicGroupMember.findMany({
-      where: { tenant_id: tenantId, valid_from: { lte: now }, OR: [{ valid_to: null }, { valid_to: { gt: now } }] },
+      where: { tenant_id: tenantId, valid_from: { lte: activeDay }, OR: [{ valid_to: null }, { valid_to: { gt: activeDay } }] },
       select: { group_id: true },
       take: 2,
     }));

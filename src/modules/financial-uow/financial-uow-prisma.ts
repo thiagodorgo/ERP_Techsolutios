@@ -8,6 +8,7 @@ import {
   PrismaFinancialTitleRepository,
   assertPeriodOpenSharedInTx,
 } from "../financial-titles/financial-title-prisma.repository.js";
+import { PrismaFinancialTitleLaunchRepository } from "../financial-titles/financial-title-launch-prisma.repository.js";
 import { PrismaWorkOrderFinancialItemRepository } from "../work-order-financials/work-order-financial-prisma.repository.js";
 import { PrismaSupplierRepository } from "../suppliers/supplier-prisma.repository.js";
 import type { FinancialUnitOfWork, FinancialUowContext } from "./financial-uow.js";
@@ -25,6 +26,9 @@ export class PrismaFinancialUnitOfWork implements FinancialUnitOfWork {
     return withTenantRls(this.prisma, tenantId, async (tx) => {
       const ctx: FinancialUowContext = {
         titles: new PrismaFinancialTitleRepository(tx),
+        // B-LEG-M04-02b (§3.4) — a reivindicação da chave roda NA transação da unidade: o ON CONFLICT
+        // DO NOTHING espera o vencedor e o rollback desfaz lançamento e parcelas juntos.
+        launches: new PrismaFinancialTitleLaunchRepository(tx),
         entries: new PrismaFinancialEntryRepository(tx),
         cheques: new PrismaChequeRepository(tx),
         // B-SAN3-02 (D4) — itens de OS no MESMO tx: FOR UPDATE + carimbo commitam ou morrem com o título.
