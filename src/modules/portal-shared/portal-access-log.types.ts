@@ -37,6 +37,12 @@ export const PORTAL_ACTIONS = [
   "REPAIR_PHOTO_LISTED",
   "REPAIR_PHOTO_UPLOADED",
   "REPAIR_PHOTO_DOWNLOADED",
+  // B-LEG-M09-02 (aditivo): filas só-leitura do portal da autoridade — QUEUE_LISTED cobre as 5 filas E os
+  // metadados de /queues; DASHBOARD_VIEWED cobre os contadores do painel. A migração 20261205000000 reescreve
+  // o CHECK de action com a lista COMPLETA (14 valores vigentes + 2). MESMA allowlist §2.8: o log NUNCA
+  // carrega placa, unitId, PII, tenant_id externo, storage key ou opaque ref — só credKey (HMAC)/ipHash/outcome.
+  "QUEUE_LISTED",
+  "DASHBOARD_VIEWED",
 ] as const;
 export type PortalAction = (typeof PORTAL_ACTIONS)[number];
 
