@@ -7690,6 +7690,13 @@ $ git show <head>:agent-orchestration/controle/decisoes.md | grep -A15 "D-INDICE
 - **Decisão do dono aplicada:** todo membro autenticado da organização pode ler somente o binário do logotipo da própria organização, por filial ou pátio, mesmo sem `branches:read` e fora da alçada operacional. Cadastro, anexo genérico e escrita do logo mantêm os portões anteriores. A organização vem do ator autenticado.
 - **Fonte e alcance:** plano B-LEG-IMPRESSOS-F2, §3.2, §3.3-bis, §3.5 e Emenda 5. F2a implementa apenas servidor e provas; as folhas visuais pertencem às fatias seguintes.
 
+## D-B-LEG-IMPRESSOS-F2B-LEITURAS (2026-12-06) — leituras declaradas da F2b (folha do termo de liberação)
+
+- **Leitura do dev, declarada (§A6):** o "dublê de fetch ganha a resposta do termo" do smoke da liberação foi feito chamando o leitor real do termo contra um `fetch` dublado, e a resposta passa por propriedade ao SSR, porque o smoke usa `renderToString` e não tem dublê de rede.
+- **Leitura do dev, declarada (§A6):** o logo da folha é a `<image>` do timbre da F1 dentro do SVG (mesma caixa de 70 × 70 pt), e não uma `<img>`, porque o plano manda reusar o timbre da F1; o rótulo acessível é `Logo de <razão social>`.
+- **Leitura do dev, declarada (§A6):** valor recebido vazio conta como `0,00` e como total zero (data da saída, sem rodapé de recibo), como o `number_format('')` do acervo.
+- **Fonte e alcance:** plano B-LEG-IMPRESSOS-F2, §6, §14.3, §14.6, §14.7, E4.1, E4.7 e E5.3. A F2b entra depois do #772 (F2a). As divergências que pedem decisão ficaram como pendência: `P-IMP-F2B-DATA-NO-FUSO-DO-PATIO`, `P-IMP-F2B-ENDERECO-DO-EMITENTE`, `P-IMP-F2B-RODAPE-CORPO` e `P-IMP-F2C-ITENS-COBRADOS`.
+
 ## D-B-LEG-IMPRESSOS-F2C-SRV-ITENS (2026-12-06) — itens cobrados no termo: respostas do dono e leituras do dev
 
 - **Respostas do dono aplicadas** (rodada de 06/12, ~15:40 SP; palavras do dono: *"o operador de pátio vê os itens cobrados no termo que eu imprimo? Sim, só o termo. Terceira pergunta. Outra recomendação."*):

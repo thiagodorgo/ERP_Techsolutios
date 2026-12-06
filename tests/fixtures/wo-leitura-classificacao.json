@@ -342,6 +342,9 @@
   "GET /api/v1/impound-processes/:processId/inspection/photos/history": {
     "classe": "SEM-DADO-DE-OS"
   },
+  "GET /api/v1/impound-processes/:processId/legal-restrictions": {
+    "classe": "SEM-DADO-DE-OS"
+  },
   "GET /api/v1/impound-processes/:processId/notifications": {
     "classe": "SEM-DADO-DE-OS"
   },
@@ -367,7 +370,7 @@
     "classe": "SEM-DADO-DE-OS"
   },
   "GET /api/v1/impound-processes/:processId/release/term": {
-    "classe": "SEM-DADO-DE-OS"
+    "classe": "NAO-ALCANCADA"
   },
   "GET /api/v1/impound-processes/:processId/verify": {
     "classe": "SEM-DADO-DE-OS"

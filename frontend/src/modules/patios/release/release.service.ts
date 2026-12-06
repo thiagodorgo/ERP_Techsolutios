@@ -3,6 +3,7 @@ import { ApiError, apiRequest } from "../../../services/api/client";
 import {
   adaptReleaseCheckResponse,
   adaptReleaseData,
+  adaptReleaseTerm,
   adaptReleaseView,
   adaptSettleResult,
   releaseActionErrorMessage,
@@ -14,6 +15,7 @@ import type {
   ReleaseApiContext,
   ReleaseCheckDto,
   ReleaseDto,
+  ReleaseTerm,
   ReleaseView,
   SettleResult,
 } from "./release.types";
@@ -55,6 +57,22 @@ export async function getRelease(context: ReleaseApiContext, processId: string):
   } catch (error) {
     if (error instanceof ApiError && error.status === 404) return null;
     throw error;
+  }
+}
+
+// B-LEG-IMPRESSOS-F2b — GET do termo de liberação (F2a): impound:read na rota, release:process e a alçada do pátio
+// no servidor. Lança o erro tipado (403 → acesso não permitido; 404/5xx → erro com "tentar de novo"); resposta sem o
+// contrato → erro, nunca termo fabricado. D-007: modo mock → null (a tela mostra que o termo não está disponível).
+export async function getReleaseTerm(context: ReleaseApiContext, processId: string): Promise<ReleaseTerm | null> {
+  if (isMockMode()) return null;
+  try {
+    const response = await apiRequest<unknown>(`/impound-processes/${encodeURIComponent(processId)}/release/term`, context);
+    const term = adaptReleaseTerm(response);
+    if (!term) throw new ReleaseActionError(502, "term_contract_invalid");
+    return term;
+  } catch (error) {
+    if (error instanceof ReleaseActionError) throw error;
+    rethrow(error);
   }
 }
 

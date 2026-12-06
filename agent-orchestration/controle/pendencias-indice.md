@@ -27,16 +27,16 @@
 
 | | qtde |
 |---|---:|
-| Cabecalhos `## P-` | **1536** |
-| IDs distintos | 1521 |
-| **ABERTAS** | **1191** |
+| Cabecalhos `## P-` | **1540** |
+| IDs distintos | 1524 |
+| **ABERTAS** | **1194** |
 | — das quais **diferidas** (balde C) | 61 |
-| — das quais **ativas nesta rodada** | **1130** |
+| — das quais **ativas nesta rodada** | **1133** |
 | **CONTRADITORIAS** (exigem decisao) | **0** |
-| FECHADAS | 341 |
+| FECHADAS | 342 |
 
-> O placar conta **cabecalhos**, nao pendencias distintas: **1536 cabecalhos para 1521 IDs**, porque
-> **10 IDs aparecem mais de uma vez** (emendas apensadas, §A2). Quem citar "N pendencias abertas"
+> O placar conta **cabecalhos**, nao pendencias distintas: **1540 cabecalhos para 1524 IDs**, porque
+> **11 IDs aparecem mais de uma vez** (emendas apensadas, §A2). Quem citar "N pendencias abertas"
 > deve dizer qual das duas reguas esta usando.
 
 ## Diferidas com severidade MATERIAL — 12 (o dono deve olhar)
@@ -70,7 +70,7 @@
 | ID | linha | severidade | dono | titulo |
 |---|--:|---|---|---|
 
-## ABERTAS · balde A — material — 461
+## ABERTAS · balde A — material — 462
 
 | ID | linha | severidade | dono | titulo |
 |---|--:|---|---|---|
@@ -531,12 +531,13 @@
 | `P-REL-TELA-LEGADO-ACAO-403` | 18839 | MÉDIA | sim | P-REL-TELA-LEGADO-ACAO-403 (2026-12-06) — ação de liberação e regra de tela do legado |
 | `P-IMP-F2-JUDICIAL-LIGACAO-01B` | 18845 | MÉDIA | sim | P-IMP-F2-JUDICIAL-LIGACAO-01B (2026-12-06) — ligação do termo judicial à fonte 01b |
 | `P-IMP-F2-REIMPRESSAO-APOS-SAIDA` | 18851 | MÉDIA | sim | P-IMP-F2-REIMPRESSAO-APOS-SAIDA (2026-12-06) — termo após conclusão da liberação |
-| `P-IMP-F2C-ITENS-COBRADOS` | 18858 | MÉDIA | sim | P-IMP-F2C-ITENS-COBRADOS (2026-12-06) — itens cobrados no termo de liberação |
-| `P-IMP-F2C-NAO-CABE-NO-MOLDE` | 18864 | MÉDIA | sim | P-IMP-F2C-NAO-CABE-NO-MOLDE (2026-12-06) — itens ou observação que não cabem no molde |
-| `P-IMP-F2C-OPERADOR-DE-PATIO-ITENS` | 18870 | MÉDIA | sim | P-IMP-F2C-OPERADOR-DE-PATIO-ITENS (2026-12-06) — o operador de pátio vê os itens no term |
-| `P-IMP-F2C-JUDICIAL-ITENS` | 18876 | MÉDIA | sim | P-IMP-F2C-JUDICIAL-ITENS (2026-12-06) — itens e saldo no termo judicial |
+| `P-IMP-F2C-ITENS-COBRADOS` | 18858 | MÉDIA | sim | P-IMP-F2C-ITENS-COBRADOS (2026-12-06) — itens cobrados e observação no termo de liberaçã |
+| `P-IMP-F2C-ITENS-COBRADOS` | 18882 | MÉDIA | sim | P-IMP-F2C-ITENS-COBRADOS (2026-12-06) — itens cobrados no termo de liberação |
+| `P-IMP-F2C-NAO-CABE-NO-MOLDE` | 18888 | MÉDIA | sim | P-IMP-F2C-NAO-CABE-NO-MOLDE (2026-12-06) — itens ou observação que não cabem no molde |
+| `P-IMP-F2C-OPERADOR-DE-PATIO-ITENS` | 18894 | MÉDIA | sim | P-IMP-F2C-OPERADOR-DE-PATIO-ITENS (2026-12-06) — o operador de pátio vê os itens no term |
+| `P-IMP-F2C-JUDICIAL-ITENS` | 18900 | MÉDIA | sim | P-IMP-F2C-JUDICIAL-ITENS (2026-12-06) — itens e saldo no termo judicial |
 
-## ABERTAS · balde B — processo/registro — 669
+## ABERTAS · balde B — processo/registro — 671
 
 | ID | linha | severidade | dono | titulo |
 |---|--:|---|---|---|
@@ -1208,7 +1209,9 @@
 | `P-RBAC-TELAS-PLATAFORMA-FORA-DO-CATALOGO` | 18818 | BAIXA | sim | P-RBAC-TELAS-PLATAFORMA-FORA-DO-CATALOGO (2026-12-05) — 12 telas de plataforma classific |
 | `P-RBAC-CHAVE-FORA-DO-ASCII-NO-BANCO` | 18825 | BAIXA | sim | P-RBAC-CHAVE-FORA-DO-ASCII-NO-BANCO (2026-12-05) — contar em produção chaves de permissã |
 | `P-RBAC-PAPEL-FORA-DO-ASCII` | 18832 | BAIXA | sim | P-RBAC-PAPEL-FORA-DO-ASCII (2026-12-05) — a chave de papel usa a mesma normalização e ac |
-| `P-IMP-F2C-EMENDA-RESPOSTA` | 18882 | BAIXA | sim | P-IMP-F2C-EMENDA-RESPOSTA (2026-12-06) — emenda de resposta às P-F2c-2 e P-F2c-3 não esc |
+| `P-IMP-F2B-DATA-NO-FUSO-DO-PATIO` | 18864 | BAIXA | sim | P-IMP-F2B-DATA-NO-FUSO-DO-PATIO (2026-12-06) — data e hora do termo no fuso do pátio |
+| `P-IMP-F2B-ENDERECO-DO-EMITENTE` | 18870 | BAIXA | sim | P-IMP-F2B-ENDERECO-DO-EMITENTE (2026-12-06) — separadores do endereço no timbre do termo |
+| `P-IMP-F2C-EMENDA-RESPOSTA` | 18906 | BAIXA | sim | P-IMP-F2C-EMENDA-RESPOSTA (2026-12-06) — emenda de resposta às P-F2c-2 e P-F2c-3 não esc |
 
 ## ABERTAS · balde C — DIFERIDO-LEVE (lista nominal, vetavel) — 61
 
@@ -1276,7 +1279,7 @@
 | `P-O6R-B05-REDIS-HOST-DNS-DIFERIDO` | 3754 | — | **a atribuir** | P-O6R-B05-REDIS-HOST-DNS-DIFERIDO (2026-08-15 — bloco B-O6R-05) |
 | `P-REDIS-DEV-LIXO-DE-FILA` | 3798 | — | **a atribuir** | P-REDIS-DEV-LIXO-DE-FILA (2026-08-15 — achado lateral da junta do PR #353) |
 
-## FECHADAS — 341
+## FECHADAS — 342
 
 | ID | linha | severidade | dono | titulo |
 |---|--:|---|---|---|
@@ -1621,3 +1624,4 @@
 | `P-EVIDENCIA-METADADO-EM-MEMORIA` | 18315 | — | sim | P-EVIDENCIA-METADADO-EM-MEMORIA (2026-11-27) — o metadado aceito da evidência e a trilha |
 | `P-TESTE-T40-NOME-23-ENDPOINTS` | 18662 | BAIXA | sim | P-TESTE-T40-NOME-23-ENDPOINTS (2026-11-28) — o nome do T40 dizia 23 endpoints, e a asser |
 | `P-TESTE-FIXTURE-COM-NOME-DE-PESSOA` | 18669 | BAIXA | sim | P-TESTE-FIXTURE-COM-NOME-DE-PESSOA (2026-11-28) — a fixture do teste do detalhe da organ |
+| `P-IMP-F2B-RODAPE-CORPO` | 18876 | BAIXA | sim | P-IMP-F2B-RODAPE-CORPO (2026-12-06) — corpo da nota de rodapé do termo: 10 pt no acervo, |

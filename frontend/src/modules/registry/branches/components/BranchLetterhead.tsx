@@ -2,7 +2,7 @@ import type { CSSProperties } from "react";
 
 import { formatBranchAddress, formatCnpj } from "../branches.adapter";
 import type { BranchItem } from "../branches.types";
-import type { IssuingBranchState } from "../useIssuingBranch";
+import type { IssuingBranchState, IssuingLogoState } from "../useIssuingBranch";
 
 // B-LEG-M12-11b (emenda E-M12-11b-A2-A3, item 1) — cabeçalho de documento impresso com a MARCA DA FILIAL emissora
 // (padrão do BranchLogoPreview: o binário já chegou autenticado como object URL). Com logo → a imagem; sem logo →
@@ -82,14 +82,49 @@ export function termoLetterheadValues(
   };
 }
 
-function TermoLetterhead({ state, issuer }: { readonly state: IssuingBranchState; readonly issuer?: LetterheadIssuer | null }) {
-  const values = termoLetterheadValues(state, issuer);
-  const logoUrl = state.status === "ready" ? state.logoUrl : null;
-  const status = state.status === "ready" ? "filial" : "indisponivel";
+/**
+ * B-LEG-IMPRESSOS-F2b — as cinco linhas do timbre JÁ RESOLVIDAS pelo servidor (rota do termo: razão social e CNPJ do
+ * emitente; endereço, telefone e e-mail da filial ou do pátio sem filial) e o logo já decodificado. Presentes,
+ * substituem a resolução pelo cadastro da filial; a geometria é a mesma.
+ */
+export type TermoResolvedLetterhead = {
+  readonly legalName: string;
+  readonly document: string;
+  readonly address: string;
+  readonly phone: string;
+  readonly email: string;
+  readonly logoUrl: string | null;
+};
+
+function resolvedTermoValues(resolved: TermoResolvedLetterhead): Record<TermoLetterheadField, string> {
+  const document = formatCnpj(resolved.document);
+  return {
+    razao_social: resolved.legalName.trim(),
+    cnpj: document ? `CNPJ: ${document}` : "",
+    endereco: resolved.address.trim(),
+    telefone: resolved.phone.trim(),
+    email: resolved.email.trim(),
+  };
+}
+
+function TermoLetterhead({
+  state,
+  issuer,
+  resolved,
+}: {
+  readonly state: IssuingBranchState;
+  readonly issuer?: LetterheadIssuer | null;
+  readonly resolved?: TermoResolvedLetterhead | null;
+}) {
+  const values = resolved ? resolvedTermoValues(resolved) : termoLetterheadValues(state, issuer);
+  const logoUrl = resolved ? resolved.logoUrl : state.status === "ready" ? state.logoUrl : null;
+  const status = resolved ? "emitente" : state.status === "ready" ? "filial" : "indisponivel";
+  // Dentro da folha do termo (SVG da página inteira), a faixa ocupa o topo da página, 1:1 em pt.
+  const placement = resolved ? { x: 0, y: 0, width: TERMO_PAGE_WIDTH_PT, height: TERMO_BAND_HEIGHT_PT } : { width: "100%" };
   return (
     <svg
       viewBox={`0 0 ${TERMO_PAGE_WIDTH_PT} ${TERMO_BAND_HEIGHT_PT}`}
-      width="100%"
+      {...placement}
       style={{ display: "block" }}
       fontFamily="Helvetica, Arial, sans-serif"
       data-doc-letterhead="termo"
@@ -130,6 +165,8 @@ export function BranchLetterhead({
   fallbackName,
   variant = "padrao",
   issuer,
+  resolved,
+  printLogo,
 }: {
   readonly state: IssuingBranchState;
   /** Nome da organização, usado só quando a filial emissora não pôde ser resolvida (variante "padrao"). */
@@ -138,9 +175,25 @@ export function BranchLetterhead({
   readonly variant?: "padrao" | "termo";
   /** Razão social e CNPJ do emitente — só na variante "termo". */
   readonly issuer?: LetterheadIssuer | null;
+  /** Linhas do timbre já resolvidas pelo servidor (termo da F2b) — só na variante "termo". */
+  readonly resolved?: TermoResolvedLetterhead | null;
+  /**
+   * Logo carregado à parte do cadastro (variante "padrao"). Fornecido, é a ÚNICA fonte da imagem, inclusive enquanto
+   * não está pronto (nunca volta para o logo do cadastro). Omitido, vale o logo do cadastro.
+   */
+  readonly printLogo?: IssuingLogoState;
 }) {
-  if (variant === "termo") return <TermoLetterhead state={state} issuer={issuer} />;
+  if (variant === "termo") return <TermoLetterhead state={state} issuer={issuer} resolved={resolved} />;
+  const printedLogoUrl = printLogo?.status === "ready" ? printLogo.logoUrl : null;
   if (state.status !== "ready") {
+    if (printedLogoUrl) {
+      return (
+        <div style={wrap} data-doc-letterhead="organizacao">
+          <img src={printedLogoUrl} alt="Logo do emitente" width={120} height={48} style={{ objectFit: "contain", maxHeight: 48 }} data-branch-logo="" />
+          {fallbackName ? <p style={nameStyle}>{fallbackName}</p> : null}
+        </div>
+      );
+    }
     if (!fallbackName) return null;
     return (
       <div style={wrap} data-doc-letterhead="organizacao">
@@ -148,7 +201,8 @@ export function BranchLetterhead({
       </div>
     );
   }
-  const { branch, logoUrl } = state;
+  const { branch } = state;
+  const logoUrl = printLogo ? printedLogoUrl : state.logoUrl;
   const name = branchDisplayName(branch);
   const cnpj = formatCnpj(branch.cnpj);
   const address = formatBranchAddress(branch);
