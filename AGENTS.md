@@ -1135,6 +1135,38 @@ Norma permanente (não só de uma rodada). Substitui, onde aplicável, a aprova�
    - **(g) Lotes de tela aprovados pelo Claude, com "fez, mostra"** (`D-DONO-0312-CLAUDE-APROVA-LOTES-DE-TELA`). O Claude aprova cada lote de tela num artefato, com a decisão e o porquê item a item, e manda o link ao dono sem perguntar; o dono revisa na fase de correção. O shell das telas é o de produção (PR #663). Design continua **só no Claude** (`D-DESIGN-SO-CLAUDE`); decisão de negócio nova, dinheiro, permissão e serviço externo pago continuam com o dono e a junta.
    - **O que continua inteiro:** as paradas irredutíveis (§C7.5); quem acha não conserta (§C7.4-bis); **P1 a P8**; "um faz, o outro verifica" (item 11); a trava automática do nível (item 10(2)); e o **KPI congelado** (item 8(5)).
 
+14. **PLANO E CRÍTICA DO PLANO NO TOPO JÁ NA 1ª PASSADA; DEV E VERIFICAÇÃO NO NORMAL (decisão do dono, 2026-12-05 ~23:28 SP — `D-DONO-0512-TOPO-NO-PLANO-E-NA-CRITICA`).** Nas palavras do dono (literais, ditadas por voz):
+   *"Vamos mudar agora, já documente tudo, já faça PR disso com mais alta prioridade. Agora, o plano do bloco, na primeira passada quem faz é o modelo de topo. A crítica do plano é o modelo de topo também. Aí vem o dev normal, a conferência de verificação normal. Beleza?"*
+
+   **Por quê, medido em 05/12** (contagem do orquestrador em `painel/conclusoes.txt`, fora do repositório, dia de São Paulo): com a 1ª passada inteira no normal, das 27 voltas do dia 22 foram na crítica ou na revisão de emenda do plano, e o topo precisou entrar 24 vezes, quase sempre para refazer plano; as voltas depois do código caíram para 0,08 por tarefa de dev (eram 0,54 em 03/12 e 0,21 em 04/12), mas a vazão caiu para 18 PRs e +149 h do plano no dia (21 PRs e +467 h em 03/12; 29 PRs e +295 h em 04/12).
+
+   **PREVALÊNCIA DESTE ITEM.** Onde este item divergir do **item 13(c)** ("Todo bloco novo passa a 1ª vez inteira no normal: plano, crítica, dev, integração, verificação e julgamento"), **vale este item**, só no plano e na crítica do plano. **Nenhum texto antigo foi apagado** (§A2): o item 13 continua escrito e volta a valer inteiro se o dono desfizer esta decisão.
+
+   | Etapa | 1ª passada | Na VOLTA (item 13(c), sem mudança) |
+   |---|---|---|
+   | Plano do bloco | **TOPO** | TOPO (plano do conserto) |
+   | Crítica do plano | **TOPO**, de outra casa que a do plano | — |
+   | Dev | normal | TOPO (dev do conserto) |
+   | Integração e conferência / verificação | normal, de outra casa que a do dev | normal |
+   | Estudo da falha | — | 2 normais de casas diferentes |
+   | Junta completa | 2 julgadores normais (item 13(b)) | idem |
+
+   Os modelos de cada nível são os da tabela do item 13(a): topo = Fable 5.2 (Claude; escolha do dono em 2026-12-05 ~23:50 SP, a versão mais recente disponível), GPT-6 Astra (Codex), Qwen 4 Max ou DeepSeek V4 Pro 0813 (Alibaba); normal = Opus 5.5, GPT-6 Sol, Qwen 3.8 Max ou DeepSeek V4 Pro.
+
+   **O plano do topo instrui o dev até o fim (complemento do dono, 2026-12-05 ~23:45 SP).** Nas palavras do dono (literais, ditadas por voz): *"O modelo de topo que vai fazer o plano, ele tem que passar a lista de testes necessários e o checklist para aprovação do que o deve fazer. Tá entendendo? Ele deve instruir bem o dev para fazer o código de acordo com o que ele está pedindo, fazer os testes, certificar que está fazendo isso, aquilo, deixar o código bem redondinho para a tarefa do dev ser considerada concluída. Tá me entendendo?"* Todo plano escrito pelo topo traz, além do desenho:
+   - **(a) A lista de testes necessários**, cada um com o nome do arquivo, o caso, o que afirma e o comando que o roda, inclusive o que tem de ficar vermelho sem o código novo (o vermelho-controle) e as mutações, escritas de forma literal.
+   - **(b) O checklist de aprovação da tarefa do dev**: os itens que o dev confere e marca, um a um e com o comando e a saída, antes de dizer que terminou. Exemplos: cada critério de aceite, os testes da lista verdes, a suíte e o CI inteiros verdes, o escopo PERMITIDO e PROIBIDO respeitado, a cópia da tela e a limpeza. **A tarefa do dev só conta como concluída com o checklist inteiro marcado.** Item não marcado = entrega PARCIAL, com o motivo.
+   - **(c) Instruções para o dev**, claras o bastante para o código sair "redondinho" de primeira: onde mexer, o que não mexer, a ordem dos passos e o que certificar em cada um.
+
+   **Leitura do orquestrador, declarada (§A6):** a crítica do plano (topo, outra casa) confere também a lista de testes e o checklist, e a conferência e a verificação (normal) usam o mesmo checklist como roteiro. Plano sem a lista ou sem o checklist volta na crítica.
+
+   **Leituras do orquestrador, declaradas (§A6), que o dono desfaz numa linha:**
+   - **"Crítica do plano" inclui a revisão de emenda de plano** feita antes do código: é crítica de plano com outro nome. Fica no topo.
+   - **A crítica é de outra casa que a do plano** (item 11, "um faz, o outro verifica"): plano no Fable → crítica no Astra ou no topo da Alibaba, e o inverso. Sem limite de topo em outra casa, vale a `D-DONO-0512-MESMA-CASA-SEM-LIMITE` (mesma casa, identidade, mandato, diário e worktree próprios, declarado).
+   - **Sem cota de topo**, o plano e a crítica caem para o normal da mesma casa, **declarado no diário** (escada do §C7.6-bis); esgotado o normal, **PARA**.
+   - **Vigência:** vale para todo plano e toda crítica de plano lançados a partir de 05/12 ~23:28 SP. Planos já escritos e já criticados não são refeitos por causa deste item; emenda nova de plano em voo segue este item.
+   - **O que não muda:** a VOLTA do item 13(c) (estudo por 2 normais; plano e dev do conserto no topo; conferência no normal), a junta de 2 julgadores normais (13(b)), a triagem rígida (13(e)), a trava automática do nível (item 10(2)), quem acha não conserta (§C7.4-bis), P1 a P8, as paradas irredutíveis (§C7.5) e o KPI congelado (item 8(5)). Gemini segue só como segundo revisor, e design segue só no Claude.
+
 ## 8. GitHub Flow & governança de commits
 
 O repositório oficial vive no **GitHub**. **GitHub Flow**, um **bloco por PR**:
