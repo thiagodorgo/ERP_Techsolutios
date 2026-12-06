@@ -21,15 +21,27 @@ const MODULES = ["financial-entries", "financial-titles", "financial-accounts", 
 /**
  * Medido na base `8a7885f4` (comando no relatório do dev, E5): 37 `reason` lançados sem contrato escrito. Este bloco
  * escreveu 11 deles no contrato (a lista fechada do que a tela traduz, §4.1), e o B-SAN3-25 escreveu mais 2
- * (`invalid_currency` e `invalid_due_date`, na lista fechada do faturamento da OS); o B-ASS-08c1b documentou `due_date_required` no §3.11; o B-LEG-M03-03b documentou `invalid_kind` (POST /charges com item); o B-LEG-M03-03d documentou `field_too_long` e `required_field` (observações de encargos) — ficam os 20 abaixo.
+ * (`invalid_currency` e `invalid_due_date`, na lista fechada do faturamento da OS); o B-ASS-08c1b documentou `due_date_required` no §3.11; o B-LEG-M03-03b documentou `invalid_kind`; o B-LEG-M03-03d documentou `field_too_long` e `required_field`; a fatia 02b documentou `invalid_direction` e `party_name_required` — ficam os 18 abaixo.
  */
 const PRE_EXISTENTES_SEM_CONTRATO = new Set([
-  "account_not_found", "financial_write_forbidden", "invalid_boolean",
-  "invalid_client_action_id", "invalid_direction", "invalid_issue_date",
-  "invalid_limit", "invalid_occurred_at", "invalid_offset", "invalid_opening_balance",
-  "invalid_parent_title_reference", "invalid_party_name", "invalid_party_type", "invalid_source_type",
-  "invalid_tenant_reference", "invalid_work_order_reference", "opening_balance_overflow", "party_name_required",
-  "source_already_launched", "work_order_already_invoiced",
+  "account_not_found",
+  "financial_write_forbidden",
+  "invalid_boolean",
+  "invalid_client_action_id",
+  "invalid_issue_date",
+  "invalid_limit",
+  "invalid_occurred_at",
+  "invalid_offset",
+  "invalid_opening_balance",
+  "invalid_parent_title_reference",
+  "invalid_party_name",
+  "invalid_party_type",
+  "invalid_source_type",
+  "invalid_tenant_reference",
+  "invalid_work_order_reference",
+  "opening_balance_overflow",
+  "source_already_launched",
+  "work_order_already_invoiced",
 ]);
 
 /** O que este bloco cria (plano v3 §4.1, novos 12 + os 4 fora da lista da tela). */

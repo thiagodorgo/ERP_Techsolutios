@@ -1,6 +1,7 @@
 export {
   CHEQUE_REPO_KIND,
   ENTRY_REPO_KIND,
+  LAUNCH_REPO_KIND,
   MemoryFinancialUnitOfWork,
   TITLE_REPO_KIND,
   WORK_ORDER_ITEM_REPO_KIND,

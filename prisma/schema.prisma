@@ -102,6 +102,7 @@ model Tenant {
   suppliers                                 Supplier[]
   financial_accounts                        FinancialAccount[]
   financial_titles                          FinancialTitle[]
+  financial_title_launches                  FinancialTitleLaunch[]
   financial_period_closes                   FinancialPeriodClose[]
   financial_entries                         FinancialEntry[]
   cheques                                   Cheque[]
@@ -2484,6 +2485,15 @@ model FinancialTitle {
   // CHECK "complementar só com OS e nunca o próprio pai" vivem só na migration 20260878000000 (precedente WorkOrderComment).
   parent_title_id   String?                  @db.Uuid
   client_action_id  String?
+  // B-LEG-M04-02b (§3.2) — vínculo de parcela: launch_id + installment_number + installment_total nascem e
+  // morrem juntos (CHECK financial_titles_installment_chk, SQL-only); os três nulos = título sem lançamento.
+  launch_id          String?                 @db.Uuid
+  installment_number Int?
+  installment_total  Int?
+  // B-LEG-M04-02b (§3.6) — origem da conta (categoria kind=ORIGEM; FK simples como financial_category_id: o
+  // alvo pode ser global) e forma de pagamento prevista (DocumentType, #697; FK composta tenant-scoped).
+  origin_category_id String?                 @db.Uuid
+  document_type_id   String?                 @db.Uuid
   created_by        String?                  @db.Uuid
   updated_by        String?                  @db.Uuid
   created_at        DateTime                 @default(now()) @db.Timestamptz(6)
@@ -2498,7 +2508,12 @@ model FinancialTitle {
   financial_entries FinancialEntry[]
   cheques           Cheque[]
   cost_center         CostCenter?            @relation(fields: [tenant_id, cost_center_id], references: [tenant_id, id], onDelete: Restrict)
-  financial_category  FinancialCategory?     @relation(fields: [financial_category_id], references: [id], onDelete: Restrict)
+  financial_category  FinancialCategory?     @relation("FinancialTitleHistoryCategory", fields: [financial_category_id], references: [id], onDelete: Restrict)
+  // B-LEG-M04-02b — ato de lançar (1..N parcelas), origem e forma. A FK composta do lançamento e o CHECK de
+  // três colunas vivem na migration 20261205150000 (precedente parent_title_id: integridade SQL-only).
+  launch              FinancialTitleLaunch?  @relation(fields: [tenant_id, launch_id], references: [tenant_id, id], onDelete: Restrict)
+  origin_category     FinancialCategory?     @relation("FinancialTitleOriginCategory", fields: [origin_category_id], references: [id], onDelete: Restrict)
+  document_type       DocumentType?          @relation(fields: [tenant_id, document_type_id], references: [tenant_id, id], onDelete: Restrict)
 
   // Ω4-3 (D-Ω4-C2) → B-SAN3-02 (D-SAN3-02-TITULO-COMPLEMENTAR) — a idempotência anti-refaturamento passou a ter
   // DUAS âncoras: cada item é faturado uma vez (carimbo invoiced_at/title_id) e no MÁX. 1 título ORIGINAL ativo por
@@ -2512,12 +2527,40 @@ model FinancialTitle {
   @@unique([tenant_id, id])
   // B-SAN3-02 (Q4) — chave AUXILIAR, alvo da FK de 4 colunas do parent_title_id (id já é PK → sempre satisfeita).
   @@unique([tenant_id, work_order_id, direction, id], map: "financial_titles_tenant_wo_direction_id_key")
+  // B-LEG-M04-02b — uma parcela por número dentro do lançamento (launch_id NULL não colide: título sem lançamento fica fora).
+  @@unique([tenant_id, launch_id, installment_number], map: "financial_titles_tenant_launch_installment_key")
   @@index([tenant_id, direction, status])
   @@index([tenant_id, cost_center_id])
   @@index([tenant_id, financial_category_id])
   @@index([tenant_id, due_date])
   @@index([tenant_id, deleted_at])
+  @@index([tenant_id, launch_id])
+  @@index([tenant_id, origin_category_id])
+  @@index([tenant_id, document_type_id])
   @@map("financial_titles")
+}
+
+// B-LEG-M04-02b (§3.2) — um registro por ATO DE LANÇAR (1 ou N parcelas). Guarda a chave contra
+// duplicidade (organização + ator + client_action_id, índice único SQL) e o total lançado; NUNCA
+// muda depois de gravado (gatilho só-inserção) e tem RLS ligado e forçado — os três vivem só no SQL
+// da migration 20261205150000 (precedente declarado: comentário do parent_title_id neste arquivo).
+model FinancialTitleLaunch {
+  id                  String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenant_id           String   @db.Uuid
+  direction           String // receivable|payable (CHECK no SQL)
+  installments_count  Int // CHECK 1..999 no SQL (o teto do produto é 99, na aplicação)
+  total_amount        Decimal  @db.Decimal(12, 2) // > 0 (CHECK no SQL)
+  currency            String   @default("BRL")
+  client_action_id    String // 1 a 120 caracteres (CHECK no SQL)
+  request_fingerprint String // sha-256 (hex) do pedido normalizado (§3.4)
+  created_by          String   @db.Uuid // o ator (sem FK nativa, como financial_titles.created_by)
+  created_at          DateTime @default(now()) @db.Timestamptz(6)
+  tenant              Tenant   @relation(fields: [tenant_id], references: [id], onDelete: Restrict)
+  titles              FinancialTitle[]
+
+  @@unique([tenant_id, id])
+  @@unique([tenant_id, created_by, client_action_id], map: "financial_title_launches_actor_action_key")
+  @@map("financial_title_launches")
 }
 
 // Ω4-2a — Fechamento de período financeiro (MÍNIMO). Só habilita o CHOKEPOINT assertPeriodOpen: toda
@@ -2702,6 +2745,8 @@ model DocumentType {
   created_at     DateTime @default(now()) @db.Timestamptz(6)
   updated_at     DateTime @default(now()) @updatedAt @db.Timestamptz(6)
   tenant         Tenant   @relation(fields: [tenant_id], references: [id], onDelete: Restrict)
+  // B-LEG-M04-02b (§3.6) — títulos que preveem esta forma de pagamento.
+  titles         FinancialTitle[]
 
   @@unique([tenant_id, id])
   @@unique([tenant_id, short_name])
@@ -2757,7 +2802,9 @@ model FinancialCategory {
   created_at  DateTime @default(now()) @db.Timestamptz(6)
   updated_at  DateTime @default(now()) @updatedAt @db.Timestamptz(6)
   tenant      Tenant?  @relation(fields: [tenant_id], references: [id], onDelete: Restrict)
-  titles      FinancialTitle[]
+  titles      FinancialTitle[] @relation("FinancialTitleHistoryCategory")
+  // B-LEG-M04-02b (§3.6) — segunda relação com o título: a categoria como ORIGEM da conta.
+  origin_titles FinancialTitle[] @relation("FinancialTitleOriginCategory")
 
   @@index([tenant_id, kind, is_active])
   @@index([tenant_id, created_at])

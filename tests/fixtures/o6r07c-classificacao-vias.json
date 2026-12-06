@@ -479,6 +479,10 @@
   "classe": "LEITURA",
   "n": 1
  },
+ "ROTA GET /api/v1/financial-titles/next-document": {
+  "classe": "LEITURA",
+  "n": 1
+ },
  "ROTA GET /api/v1/fines": {
   "classe": "LEITURA",
   "n": 1
@@ -1868,6 +1872,14 @@
   "n": 1
  },
  "ROTA POST /api/v1/financial-titles/:financialTitleId/pay": {
+  "classe": "SEM-ALCANCE-CAMPO",
+  "n": 1
+ },
+ "ROTA POST /api/v1/financial-titles/installments": {
+  "classe": "SEM-ALCANCE-CAMPO",
+  "n": 1
+ },
+ "ROTA POST /api/v1/financial-titles/installments/preview": {
   "classe": "SEM-ALCANCE-CAMPO",
   "n": 1
  },
