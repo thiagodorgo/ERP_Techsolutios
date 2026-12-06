@@ -5,6 +5,7 @@ import type {
   ProcessNotification,
 } from "./impound.notifications.types.js";
 import type { QueueVehicleSummary, ToNotifyItem, ToNotifyResult, TrailResult } from "./impound.notification-queue.js";
+import { toDeliverySummaryDto } from "./impound.notification-dispatch.dto.js";
 
 // Labels PT-BR (neutralidade white-label: "proprietário/autoridade/órgão", NUNCA termo de público-alvo/"polícia").
 const KIND_LABELS: Record<NotificationKind, string> = {
@@ -45,6 +46,8 @@ export function toProcessNotificationDto(notification: ProcessNotification) {
     channelLabel: notification.channel ? CHANNEL_LABELS[notification.channel] : null,
     recipientRef: notification.recipientRef ?? null,
     reason: notification.reason ?? null,
+    issueNote: notification.issueNote ?? null,
+    delivery: notification.delivery ? toDeliverySummaryDto(notification.delivery) : { dispatchCount: 0, openDispatches: 0, firstSentAt: null, lastSentAt: null, lastReturnedAt: null, lastResult: null, lastResultLabel: null, returnedUndelivered: false, detailed: false },
     financialInstitutionName: notification.financialInstitutionName ?? null,
     createdBy: notification.createdBy ?? null,
     updatedBy: notification.updatedBy ?? null,
@@ -106,5 +109,6 @@ export function toTrailResultDto(result: TrailResult) {
     page: result.page,
     pageSize: result.pageSize,
     counts: result.counts,
+    deliveryCounts: result.deliveryCounts,
   };
 }

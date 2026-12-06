@@ -1,0 +1,28 @@
+{
+  "schemaVersion": 1,
+  "id": "b-leg-m08-05-notification-chain-tx",
+  "reason": "Registra no ratchet T13 as 4 chaves do helper da cadeia de notificação (impound.notification-chain-tx.ts) extraído pela E4.3 do B-LEG-M08-05, com o motivo por chave já registrado em NOVAS do guard.",
+  "decisionRef": "B-LEG-M08-05-E4.23",
+  "operations": [
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/impound/impound.notification-chain-tx.ts\t-.appendNotificationEventTx\tclient.auditLog\tauditLog.create\taudit_logs\tPARAMETRO(client)\t×1",
+      "reason": "B-LEG-M08-05 (E4.3): helper da cadeia de notificação extraído de PrismaNotificationRepository sem mudar o comportamento; recebe o cliente da transação de quem chama (RlsPrismaNotificationDispatchRepository / RlsPrismaNotificationRepository), sempre dentro de withTenantRls com o tenant do ator. O create grava tenant_id = tenantId; audit_logs tem FORCE ROW LEVEL SECURITY. PARAMETRO(client) é a classificação do gerador para o cliente recebido por parâmetro, não acesso sem contexto."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/impound/impound.notification-chain-tx.ts\t-.appendNotificationEventTx\tclient.custodyEvent\tcustodyEvent.create\tcustody_events\tPARAMETRO(client)\t×1",
+      "reason": "B-LEG-M08-05 (E4.3): mesmo helper, mesmo cliente de transação sob withTenantRls do tenant do ator. O create grava tenant_id = tenantId e process_id; custody_events tem FORCE ROW LEVEL SECURITY. Réplica fiel do appendChargeEventTx já congelado; PARAMETRO(client) é a forma do cliente por parâmetro, sem acesso novo sem contexto."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/impound/impound.notification-chain-tx.ts\t-.appendNotificationEventTx\tclient.impoundProcess\timpoundProcess.update\timpound_processes\tPARAMETRO(client)\t×1",
+      "reason": "B-LEG-M08-05 (E4.3): mesmo helper, mesmo cliente de transação sob withTenantRls do tenant do ator. O update usa where { id: processId } SEM tenant_id no where; o isolamento vem do FORCE ROW LEVEL SECURITY de impound_processes, que restringe a linha ao tenant do GUC, e de processId já resolvido por lockProcessTx (WHERE tenant_id = ... AND id = ...). Predicado idêntico ao de origin/main (impound.notifications-prisma.repository.ts, appendNotificationEventTx): a extração não mudou o comportamento. PARAMETRO(client) é a forma do cliente por parâmetro."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/impound/impound.notification-chain-tx.ts\t-.lockProcessTx\tclient\tRAW-SQL($queryRaw)\timpound_processes\tPARAMETRO(client)\t×1",
+      "reason": "B-LEG-M08-05 (E4.3): trava SELECT ... FOR UPDATE do processo, extraída sem mudar o comportamento; recebe o cliente da transação sob withTenantRls do tenant do ator. O SQL cru filtra explicitamente WHERE tenant_id = ${tenantId}::uuid AND id = ${processId}::uuid; impound_processes tem FORCE ROW LEVEL SECURITY. PARAMETRO(client) é a forma do cliente por parâmetro; RAW-SQL($queryRaw) com tabela literal impound_processes."
+    }
+  ]
+}

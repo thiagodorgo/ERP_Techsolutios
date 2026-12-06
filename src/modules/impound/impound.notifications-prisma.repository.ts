@@ -1,10 +1,11 @@
-import type { Prisma, PrismaClient } from "@prisma/client";
+import { Prisma, type PrismaClient } from "@prisma/client";
 
 import { withTenantRls } from "../../database/rls.js";
 import type { ProfileScope } from "../jurisdiction/jurisdiction.types.js";
-import { computeEventHash, genesisHash } from "./impound.hashchain.js";
+import { appendNotificationEventTx, isUniqueViolation, lockProcessTx, type LockedProcessRow } from "./impound.notification-chain-tx.js";
+import { buildDispatchEventPayload, type DeliveryCounts } from "./impound.notification-dispatch.js";
+import { PrismaNotificationDispatchRepository } from "./impound.notification-dispatch-prisma.repository.js";
 import { appendOutboxEventTx, buildOutboxPayloadFromCustodyEvent } from "./impound.outbox.repository.js";
-import type { CanonicalValue, CustodyEventType } from "./impound.types.js";
 import {
   emptyTrailCounts,
   normalizePlateQuery,
@@ -35,10 +36,23 @@ import {
 
 type PrismaExecutor = PrismaClient | Prisma.TransactionClient;
 
-type LockedProcessRow = {
-  readonly custody_seq_head: number;
-  readonly custody_hash_head: string | null;
-};
+// B-LEG-M08-05 (E4.5) — situação de entrega da notificação `pn`, no SQL. As MESMAS regras da função pura
+// `summarizeDelivery` (a paridade é provada no T-D6):
+//   aguardando retorno      = existe envio não anulado e sem retorno;
+//   devolvida sem entrega   = o ÚLTIMO envio não anulado (maior sent_at; no empate, maior sequence) tem resultado
+//                             diferente de DELIVERED. Sem envio, ou com o último ainda em aberto, não conta.
+const AWAITING_RETURN_SQL = Prisma.sql`EXISTS (
+        SELECT 1 FROM process_notification_dispatches open_dispatch
+        WHERE open_dispatch.tenant_id = pn.tenant_id AND open_dispatch.notification_id = pn.id
+          AND open_dispatch.voided_at IS NULL AND open_dispatch.returned_at IS NULL
+      )`;
+const RETURNED_UNDELIVERED_SQL = Prisma.sql`COALESCE((
+        SELECT last_dispatch.result FROM process_notification_dispatches last_dispatch
+        WHERE last_dispatch.tenant_id = pn.tenant_id AND last_dispatch.notification_id = pn.id
+          AND voided_at IS NULL
+        ORDER BY sent_at DESC, sequence DESC
+        LIMIT 1
+      ), 'DELIVERED') <> 'DELIVERED'`;
 
 // Repositório de baixo nível sobre um executor de tx. markDue/issue/waive rodam FOR UPDATE do processo + INSERT/
 // UPDATE da projeção + append do CustodyEvent NOTIFICATION (RÉPLICA FIEL de charge-prisma:appendChargeEventTx
@@ -68,7 +82,7 @@ export class PrismaNotificationRepository implements NotificationRepository {
   }
 
   async markDue(input: MarkDueInput): Promise<MarkDueResult> {
-    const locked = await this.lockProcess(input.tenantId, input.processId);
+    const locked = await lockProcessTx(this.client, input.tenantId, input.processId);
     if (!locked) {
       throw new NotificationError(404, "NOTIFICATION_PROCESS_NOT_FOUND", "process_not_found", "Custody process was not found.");
     }
@@ -100,12 +114,12 @@ export class PrismaNotificationRepository implements NotificationRepository {
       throw error;
     }
     const notification = mapNotification(row);
-    await this.appendNotificationEventTx(input.tenantId, input.processId, locked, notification, "due", input.occurredAt, input.actorId);
+    await appendNotificationEventTx(this.client, input.tenantId, input.processId, locked, buildNotificationEventPayload(notification, "due"), input.occurredAt, input.actorId);
     return { created: true, notification };
   }
 
   async issue(input: IssueNotificationInput): Promise<ProcessNotification> {
-    const locked = await this.lockProcess(input.tenantId, input.processId);
+    const locked = await lockProcessTx(this.client, input.tenantId, input.processId);
     if (!locked) {
       throw new NotificationError(404, "NOTIFICATION_PROCESS_NOT_FOUND", "process_not_found", "Custody process was not found.");
     }
@@ -118,6 +132,7 @@ export class PrismaNotificationRepository implements NotificationRepository {
         issued_at: input.issuedAt,
         channel: input.channel,
         recipient_ref: input.recipientRef ?? null,
+        issue_note: input.issueNote ?? null,
         updated_by: input.actorId ?? null,
       },
     });
@@ -148,7 +163,7 @@ export class PrismaNotificationRepository implements NotificationRepository {
         },
       });
     }
-    const appended = await this.appendNotificationEventTx(input.tenantId, input.processId, locked, notification, "issued", input.occurredAt, input.actorId);
+    const appended = await appendNotificationEventTx(this.client, input.tenantId, input.processId, locked, buildNotificationEventPayload(notification, "issued"), input.occurredAt, input.actorId);
     // Ω5P PR-20 — captura de interop na MESMA tx da EMISSÃO efetiva (I6 marco de origem). SÓ ISSUED alimenta a fila
     // (DUE/WAIVED não são "emissão" no sentido do art.9º III-IV) — nunca chama Sivec real.
     await appendOutboxEventTx(this.client, {
@@ -158,11 +173,35 @@ export class PrismaNotificationRepository implements NotificationRepository {
       payload: buildOutboxPayloadFromCustodyEvent(appended),
       occurredAt: input.occurredAt,
     });
+    // B-LEG-M08-05 (E1.5) — envio nº 1 com o MESMO executor (this.client): se o banco recusar o envio, a emissão,
+    // o evento da cadeia e a linha da fila caem juntos e a notificação continua DUE.
+    // E4.3 — `insertFirst` não grava evento: o `dispatched` do envio nº 1 é encadeado AQUI, logo depois do `issued`
+    // (n+1 e n+2), com a cabeça que o `issued` devolveu. A fila de interoperabilidade segue com a linha da emissão só.
+    if (input.firstDispatch) {
+      const first = await new PrismaNotificationDispatchRepository(this.client).insertFirst({
+        ...input.firstDispatch,
+        tenantId: input.tenantId,
+        processId: input.processId,
+        notificationId: input.notificationId,
+        notificationKind: notification.kind,
+        channel: input.channel,
+        sentAt: input.issuedAt,
+      });
+      await appendNotificationEventTx(
+        this.client,
+        input.tenantId,
+        input.processId,
+        { custody_seq_head: appended.seq, custody_hash_head: appended.hash },
+        buildDispatchEventPayload(notification.kind, first, "dispatched"),
+        input.occurredAt,
+        input.actorId,
+      );
+    }
     return notification;
   }
 
   async waive(input: WaiveNotificationInput): Promise<ProcessNotification> {
-    const locked = await this.lockProcess(input.tenantId, input.processId);
+    const locked = await lockProcessTx(this.client, input.tenantId, input.processId);
     if (!locked) {
       throw new NotificationError(404, "NOTIFICATION_PROCESS_NOT_FOUND", "process_not_found", "Custody process was not found.");
     }
@@ -175,7 +214,7 @@ export class PrismaNotificationRepository implements NotificationRepository {
       throw new NotificationError(409, "NOTIFICATION_CONFLICT", "not_due", "Only a DUE notification can be waived.");
     }
     const notification = mapNotification(updated[0]);
-    await this.appendNotificationEventTx(input.tenantId, input.processId, locked, notification, "waived", input.occurredAt, input.actorId);
+    await appendNotificationEventTx(this.client, input.tenantId, input.processId, locked, buildNotificationEventPayload(notification, "waived"), input.occurredAt, input.actorId);
     return notification;
   }
 
@@ -269,9 +308,11 @@ export class PrismaNotificationRepository implements NotificationRepository {
     const plate = normalizePlateQuery(query.plate) ?? null;
     const status = query.status ?? null;
     const kind = query.kind ?? null;
+    const delivery = query.delivery ?? null;
     const offset = (query.page - 1) * query.pageSize;
     const rows = await this.client.$queryRaw<TrailRow[]>`
       SELECT pn.id, pn.tenant_id, pn.process_id, pn.kind, pn.status, pn.due_at, pn.issued_at, pn.channel, pn.recipient_ref,
+             pn.issue_note,
              pn.reason, pn.created_by, pn.updated_by, pn.created_at, pn.updated_at,
              ip.vehicle_plate, ip.vehicle_brand, ip.vehicle_model, ip.vehicle_color, ip.entered_at, ip.status AS process_status
       FROM process_notifications pn
@@ -280,6 +321,8 @@ export class PrismaNotificationRepository implements NotificationRepository {
         AND (${status}::text IS NULL OR pn.status = ${status}::text)
         AND (${kind}::text IS NULL OR pn.kind = ${kind}::text)
         AND (${plate}::text IS NULL OR regexp_replace(upper(coalesce(ip.vehicle_plate, '')), '[^0-9A-Z]', '', 'g') LIKE '%' || ${plate}::text || '%')
+        AND (${delivery}::text IS DISTINCT FROM 'awaiting_return' OR ${AWAITING_RETURN_SQL})
+        AND (${delivery}::text IS DISTINCT FROM 'returned_undelivered' OR ${RETURNED_UNDELIVERED_SQL})
       ORDER BY pn.due_at DESC, pn.id ASC
       LIMIT ${query.pageSize} OFFSET ${offset}
     `;
@@ -291,6 +334,8 @@ export class PrismaNotificationRepository implements NotificationRepository {
         AND (${status}::text IS NULL OR pn.status = ${status}::text)
         AND (${kind}::text IS NULL OR pn.kind = ${kind}::text)
         AND (${plate}::text IS NULL OR regexp_replace(upper(coalesce(ip.vehicle_plate, '')), '[^0-9A-Z]', '', 'g') LIKE '%' || ${plate}::text || '%')
+        AND (${delivery}::text IS DISTINCT FROM 'awaiting_return' OR ${AWAITING_RETURN_SQL})
+        AND (${delivery}::text IS DISTINCT FROM 'returned_undelivered' OR ${RETURNED_UNDELIVERED_SQL})
     `;
     return {
       items: rows.map((row) => ({
@@ -320,6 +365,24 @@ export class PrismaNotificationRepository implements NotificationRepository {
     return counts;
   }
 
+  async countTrailByDelivery(tenantId: string, filter: Pick<TrailQuery, "kind" | "plate">): Promise<DeliveryCounts> {
+    const plate = normalizePlateQuery(filter.plate) ?? null;
+    const kind = filter.kind ?? null;
+    const rows = await this.client.$queryRaw<Array<{ awaiting_return: number; returned_undelivered: number }>>`
+      SELECT count(*) FILTER (WHERE ${AWAITING_RETURN_SQL})::int AS awaiting_return,
+             count(*) FILTER (WHERE ${RETURNED_UNDELIVERED_SQL})::int AS returned_undelivered
+      FROM process_notifications pn
+      JOIN impound_processes ip ON ip.tenant_id = pn.tenant_id AND ip.id = pn.process_id
+      WHERE pn.tenant_id = ${tenantId}::uuid
+        AND (${kind}::text IS NULL OR pn.kind = ${kind}::text)
+        AND (${plate}::text IS NULL OR regexp_replace(upper(coalesce(ip.vehicle_plate, '')), '[^0-9A-Z]', '', 'g') LIKE '%' || ${plate}::text || '%')
+    `;
+    return {
+      awaitingReturn: Number(rows[0]?.awaiting_return ?? 0),
+      returnedUndelivered: Number(rows[0]?.returned_undelivered ?? 0),
+    };
+  }
+
   async preferredChannel(tenantId: string): Promise<NotificationChannel | undefined> {
     const rows = await this.client.$queryRaw<Array<{ channel: string; total: number }>>`
       SELECT channel, count(*)::int AS total
@@ -332,17 +395,6 @@ export class PrismaNotificationRepository implements NotificationRepository {
     return rows[0]?.channel as NotificationChannel | undefined;
   }
 
-  // SELECT ... FOR UPDATE do processo — serializa appends concorrentes no MESMO processo (anti-corrida da cadeia).
-  private async lockProcess(tenantId: string, processId: string): Promise<LockedProcessRow | undefined> {
-    const rows = await this.client.$queryRaw<LockedProcessRow[]>`
-      SELECT custody_seq_head, custody_hash_head
-      FROM impound_processes
-      WHERE tenant_id = ${tenantId}::uuid AND id = ${processId}::uuid
-      FOR UPDATE
-    `;
-    return rows[0];
-  }
-
   // Distingue 404 (inexistente) de 409 (já ISSUED/WAIVED) quando o updateMany guardado por status=DUE afeta 0 linhas.
   private async assertIssuableConflict(tenantId: string, notificationId: string, processId: string): Promise<never> {
     const existing = await this.client.processNotification.findFirst({
@@ -353,74 +405,6 @@ export class PrismaNotificationRepository implements NotificationRepository {
       throw new NotificationError(404, "NOTIFICATION_NOT_FOUND", "notification_not_found", "The notification was not found for this process.");
     }
     throw new NotificationError(409, "NOTIFICATION_CONFLICT", "not_due", "Only a DUE notification can be issued or waived.");
-  }
-
-  // RÉPLICA FIEL de charge-prisma.repository.ts:appendChargeEventTx (reusando as PURAS): computa seq/prev/hash,
-  // INSERE o custody_event NOTIFICATION (P2002 no seq → 409), atualiza a âncora custody_seq_head/custody_hash_head
-  // e grava o cross-anchor em audit_logs (MESMA action/entity/metadata do impound → o verifyChain reconcilia e
-  // continua `valid` após NOTIFICATION intercalado). §2.8: payload/audit SEM recipient_ref/PII/tenant_id.
-  private async appendNotificationEventTx(
-    tenantId: string,
-    processId: string,
-    head: LockedProcessRow,
-    notification: ProcessNotification,
-    action: NotificationEventAction,
-    occurredAt: Date,
-    actorId?: string,
-  ): Promise<{ readonly id: string; readonly seq: number; readonly hash: string; readonly payload: CanonicalValue }> {
-    const draft: { readonly type: CustodyEventType; readonly payload: CanonicalValue; readonly occurredAt: Date; readonly actorId?: string } = {
-      type: "NOTIFICATION",
-      payload: buildNotificationEventPayload(notification, action),
-      occurredAt,
-      actorId,
-    };
-    const seq = head.custody_seq_head + 1;
-    const prevHash = head.custody_hash_head ?? genesisHash(tenantId, processId);
-    const hash = computeEventHash({
-      prevHash,
-      seq,
-      type: draft.type,
-      payload: draft.payload,
-      occurredAt: draft.occurredAt,
-      actorId: draft.actorId ?? null,
-    });
-    let eventRow;
-    try {
-      eventRow = await this.client.custodyEvent.create({
-        data: {
-          tenant_id: tenantId,
-          process_id: processId,
-          seq,
-          type: draft.type,
-          payload: draft.payload as Prisma.InputJsonValue,
-          occurred_at: draft.occurredAt,
-          actor_id: draft.actorId ?? null,
-          prev_hash: prevHash,
-          hash,
-        },
-      });
-    } catch (error) {
-      if (isUniqueViolation(error)) {
-        throw new NotificationError(409, "NOTIFICATION_CONFLICT", "concurrent_custody_append", "A concurrent custody append raced this one; retry.");
-      }
-      throw error;
-    }
-    // Mantém a âncora do agregado sincronizada com a cadeia (denuncia DELETE da ponta).
-    await this.client.impoundProcess.update({
-      where: { id: processId },
-      data: { custody_seq_head: seq, custody_hash_head: hash },
-    });
-    await this.client.auditLog.create({
-      data: {
-        tenant_id: tenantId,
-        actor_user_id: draft.actorId ?? null,
-        action: "impound.custody_event.appended",
-        entity: "custody_event",
-        entity_id: eventRow.id,
-        metadata: { processId, seq, hash },
-      },
-    });
-    return { id: eventRow.id, seq, hash, payload: draft.payload };
   }
 }
 
@@ -469,6 +453,10 @@ export class RlsPrismaNotificationRepository implements NotificationRepository {
     return withTenantRls(this.prismaClient, tenantId, (tx) => new PrismaNotificationRepository(tx).countTrailByStatus(tenantId, filter));
   }
 
+  countTrailByDelivery(tenantId: string, filter: Pick<TrailQuery, "kind" | "plate">): Promise<DeliveryCounts> {
+    return withTenantRls(this.prismaClient, tenantId, (tx) => new PrismaNotificationRepository(tx).countTrailByDelivery(tenantId, filter));
+  }
+
   preferredChannel(tenantId: string): Promise<NotificationChannel | undefined> {
     return withTenantRls(this.prismaClient, tenantId, (tx) => new PrismaNotificationRepository(tx).preferredChannel(tenantId));
   }
@@ -491,6 +479,7 @@ type NotificationRecord = {
   readonly channel: string | null;
   readonly recipient_ref: string | null;
   readonly reason: string | null;
+  readonly issue_note: string | null;
   readonly created_by: string | null;
   readonly updated_by: string | null;
   readonly created_at: Date;
@@ -509,6 +498,7 @@ function mapNotification(record: NotificationRecord): ProcessNotification {
     channel: (record.channel ?? undefined) as NotificationChannel | undefined,
     recipientRef: record.recipient_ref ?? undefined,
     reason: record.reason ?? undefined,
+    issueNote: record.issue_note ?? undefined,
     createdBy: record.created_by ?? undefined,
     updatedBy: record.updated_by ?? undefined,
     createdAt: record.created_at,
@@ -558,12 +548,4 @@ function toVehicleSummary(row: {
     enteredAt: row.entered_at ?? undefined,
     processStatus: row.status,
   };
-}
-
-function isUniqueViolation(error: unknown): boolean {
-  if (typeof error !== "object" || error === null) return false;
-  const record = error as { readonly code?: unknown; readonly meta?: Record<string, unknown>; readonly message?: unknown };
-  if (record.code === "P2002") return true;
-  const haystack = `${String(record.code ?? "")} ${String(record.meta?.code ?? "")} ${String(record.meta?.message ?? "")} ${String(record.message ?? "")}`.toLowerCase();
-  return haystack.includes("23505") || haystack.includes("process_notifications_kind_idem_key") || haystack.includes("custody_events_tenant_id_process_id_seq_key");
 }
