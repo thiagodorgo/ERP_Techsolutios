@@ -54,6 +54,11 @@ import {
   type InspectionReviewResult,
 } from "./impound.inspection-review.js";
 import { runEntryCorrection } from "./impound-entry-correction.js";
+import {
+  parseLegalRestrictionCreate,
+  parseLegalRestrictionUpdate,
+} from "./impound.legal-restrictions.validators.js";
+import { parseOperationalProfileBody } from "./impound.operational-profile.validators.js";
 import { InMemoryImpoundRepository, type ImpoundRepository } from "./impound.repository.js";
 import { resolveTransition } from "./impound.transitions.js";
 import type {
@@ -63,15 +68,22 @@ import type {
   EntryPricingContext,
   ImpoundActorContext,
   ImpoundProcess,
+  ImpoundProcessDetail,
+  ImpoundProcessListRow,
   ImpoundQueue,
   ImpoundStatus,
+  LegalRestrictionAlert,
+  LegalRestrictionType,
   ListImpoundProcessResult,
   LateEntryGrant,
+  ProcessLegalRestriction,
+  ProcessOperationalProfile,
 } from "./impound.types.js";
-import { ImpoundError } from "./impound.types.js";
+import { ImpoundError, LEGAL_RESTRICTION_TYPES } from "./impound.types.js";
 import {
   assertIdentity,
   assertManualEntryMinimum,
+  assertNoSealWrite,
   assertNonEmptyString,
   nullableString,
   nullableYear,
@@ -151,6 +163,16 @@ type FinancialInstitutionResolver = (tenantId: string, financialInstitutionId: s
 
 // B-LEG-M01-02 — expansão de fila → conjunto de estados. "em pátio" = custódia ativa + recepção + bloqueio +
 // leilão (espelha o modo A do velho). "liberados" = liberado (definitivo ou para reparo).
+// B-LEG-M01-04a (E7/A17) — filtro da lista por tipo de restrição ATIVA. Valor fora da allowlist é 400; vazio
+// é "sem filtro" (nunca "sem restrição": a ausência de consulta não vira sinal verde — T-03).
+function parseOptionalRestrictionType(value: unknown): LegalRestrictionType | undefined {
+  if (value === undefined || value === null || value === "") return undefined;
+  if (typeof value !== "string" || !(LEGAL_RESTRICTION_TYPES as readonly string[]).includes(value)) {
+    throw new ImpoundError(400, "IMPOUND_INVALID", "invalid_restriction_type", "Tipo de restrição inválido.");
+  }
+  return value as LegalRestrictionType;
+}
+
 function statusesForQueue(queue: ImpoundQueue): readonly ImpoundStatus[] {
   switch (queue) {
     case "in_yard":
@@ -403,6 +425,7 @@ export class ImpoundService {
       "financialInstitutionId",
     );
     const financed = readOptionalBoolean(query.financed);
+    const restrictionType = parseOptionalRestrictionType(query.restriction_type ?? query.restrictionType);
     const result = await this.repository.listProcesses({
       tenantId: actor.tenantId,
       statuses,
@@ -413,6 +436,7 @@ export class ImpoundService {
       ...(vehicleTypeId === undefined ? {} : { vehicleTypeId }),
       ...(financialInstitutionId === undefined ? {} : { financialInstitutionId }),
       ...(financed === undefined ? {} : { financed }),
+      ...(restrictionType === undefined ? {} : { restrictionType }),
       ...(scope.organizationWide
         ? {}
         : {
@@ -435,7 +459,29 @@ export class ImpoundService {
       limit: parseLimit(query.limit),
       offset: parseOffset(query.offset),
     });
-    return { ...result, items: await this.withEntryBranchNamesMany(actor.tenantId, result.items) };
+    const named = await this.withEntryBranchNamesMany(actor.tenantId, result.items);
+    return { ...result, items: await this.withRestrictionAlerts(actor.tenantId, named) };
+  }
+
+  // A4 — motivos EM TEXTO das restrições ATIVAS de cada linha da página. Duas restrições simultâneas não se
+  // fundem (uma entrada por restrição); processo sem restrição devolve vetor VAZIO, nunca "sem restrição"
+  // (T-03). case_number não desce para a lista (A9/M9/M19).
+  private async withRestrictionAlerts(
+    tenantId: string,
+    items: readonly ImpoundProcessListRow[],
+  ): Promise<ImpoundProcessListRow[]> {
+    if (items.length === 0) return [];
+    const active = await this.repository.listActiveLegalRestrictions(
+      tenantId,
+      items.map((item) => item.id),
+    );
+    const byProcess = new Map<string, LegalRestrictionAlert[]>();
+    for (const restriction of active) {
+      const alerts = byProcess.get(restriction.processId) ?? [];
+      alerts.push({ type: restriction.type, reason: restriction.reason });
+      byProcess.set(restriction.processId, alerts);
+    }
+    return items.map((item) => ({ ...item, restrictionAlerts: byProcess.get(item.id) ?? [] }));
   }
 
   // B-LEG-M12-12b — setores e UOPs do modal de entrada manual e do filtro da lista, lidos sob `impound:read`: o
@@ -1115,6 +1161,7 @@ export class ImpoundService {
 
   async update(actor: ImpoundActorContext, processId: string, body: RawRecord): Promise<ImpoundProcess> {
     const current = await this.get(actor, processId);
+    assertNoSealWrite(body);
     if (current.status === "IN_REMOVAL") {
       throw new ImpoundError(409, "IMPOUND_CONFLICT", "process_not_confirmed", "Only a confirmed custody process can be corrected.");
     }
@@ -1241,9 +1288,17 @@ export class ImpoundService {
   // Serviço ÚNICO da FSM (RN-CUS-03). resolveTransition = portão 1 (legalidade) + portão 2 (guarda); o repo
   // aplica a decisão sob lock na MESMA tx do append do STATUS_CHANGE.
   async transition(actor: ImpoundActorContext, processId: string, body: RawRecord): Promise<ImpoundProcess> {
+    if (!actor.permissions.includes("impound:transition")) {
+      throw new ImpoundError(403, "IMPOUND_FORBIDDEN", "transition_forbidden", "A transição exige permissão.");
+    }
     const process = await this.get(actor, processId);
     const to = parseStatus(body.to);
     const reason = parseOptionalReason(body.reason);
+    const sealInput = body.sealNumber ?? body.seal_number;
+    if (sealInput !== undefined && !(process.status === "IN_REMOVAL" && to === "RECEPTION")) {
+      throw new ImpoundError(400, "IMPOUND_INVALID", "seal_only_on_reception", "Lacre só pode ser confirmado na chegada.");
+    }
+    const sealNumber = sealInput === undefined ? undefined : optionalString(sealInput, 80);
 
     // F2 (I3 REAL) — a guarda RECEPTION→ACTIVE_CUSTODY lê a VISTORIA de recepção REAL do processo, NÃO um flag do
     // cliente. `body.inspection_complete` foi REMOVIDO/ignorado: forjá-lo NÃO burla a guarda. Para as demais
@@ -1259,6 +1314,7 @@ export class ImpoundService {
       to: decision.to,
       setEnteredAt: decision.setEnteredAt,
       setFrozenAt: decision.setFrozenAt,
+      sealNumber,
       event: {
         type: "STATUS_CHANGE",
         payload: { from: decision.from, to: decision.to, reason: decision.reason ?? null },
@@ -1266,6 +1322,90 @@ export class ImpoundService {
         actorId: actor.userId,
       },
     });
+  }
+
+  // ── B-LEG-M01-04a: restrições legais e perfil operacional ─────────────────────────────────────────────────
+  // A7/§1.7 — a permissão é conferida AQUI (autoridade final), não só no middleware: chamada de serviço sem
+  // HTTP passa pelo mesmo portão. O recorte (pátio/autoridade) e o tenant vêm das claims em getWithScope;
+  // processo de outra organização devolve 404, nunca 403 (não vaza existência).
+
+  // A5 — dossiê: processo + restrições + perfil operacional. caseNumber só aparece nesta superfície (A9/E6).
+  async getDetail(actor: ImpoundActorContext, processId: string): Promise<ImpoundProcessDetail> {
+    this.assertPermission(actor, "impound:read", "legal_read_forbidden", "A leitura do dossiê exige permissão.");
+    const { process } = await this.getWithScope(actor, processId);
+    const [named, legalRestrictions, operationalProfile] = await Promise.all([
+      this.withEntryBranchNames(actor.tenantId, process),
+      this.repository.listLegalRestrictions(actor.tenantId, process.id),
+      this.repository.getOperationalProfile(actor.tenantId, process.id),
+    ]);
+    return { process: named, legalRestrictions, operationalProfile };
+  }
+
+  async listLegalRestrictions(actor: ImpoundActorContext, processId: string): Promise<readonly ProcessLegalRestriction[]> {
+    this.assertPermission(actor, "impound:read", "legal_read_forbidden", "A leitura das restrições exige permissão.");
+    const { process } = await this.getWithScope(actor, processId);
+    return this.repository.listLegalRestrictions(actor.tenantId, process.id);
+  }
+
+  // A10/T-23 — registrar ou encerrar restrição NÃO toca status, arestas da FSM nem liberação (P-D6 = A:
+  // restrição legal é só ALERTA; JUDICIAL_HOLD continua sendo a única trava existente).
+  async createLegalRestriction(actor: ImpoundActorContext, processId: string, body: RawRecord): Promise<ProcessLegalRestriction> {
+    this.assertPermission(actor, "impound:update", "legal_write_forbidden", "O registro de restrição legal exige permissão.");
+    const { process } = await this.getWithScope(actor, processId);
+    // E4/A16 — origin=EXTERNAL_LOOKUP é recusado aqui, com ou sem HTTP: só o adaptador interno do bloco 13 a cria.
+    const draft = parseLegalRestrictionCreate(body);
+    return this.repository.createLegalRestriction({
+      tenantId: actor.tenantId,
+      processId: process.id,
+      ...draft,
+      createdBy: actor.userId,
+    });
+  }
+
+  async updateLegalRestriction(
+    actor: ImpoundActorContext,
+    processId: string,
+    restrictionId: string,
+    body: RawRecord,
+  ): Promise<ProcessLegalRestriction> {
+    this.assertPermission(actor, "impound:update", "legal_write_forbidden", "A baixa de restrição legal exige permissão.");
+    const { process } = await this.getWithScope(actor, processId);
+    const draft = parseLegalRestrictionUpdate(body);
+    const updated = await this.repository.updateLegalRestriction({
+      tenantId: actor.tenantId,
+      processId: process.id,
+      restrictionId: parseRequiredUuid(restrictionId, "restrictionId"),
+      ...draft,
+      updatedBy: actor.userId,
+    });
+    if (!updated) {
+      throw new ImpoundError(404, "IMPOUND_NOT_FOUND", "restriction_not_found", "A restrição não foi encontrada.");
+    }
+    return updated;
+  }
+
+  // §1.1 — perfil operacional: km CALCULADO da remoção e tipo de plataforma do guincho. `declared_vehicle_value`
+  // é somente leitura nesta superfície (a coluna existe para a carga do M14) e não toca cobrança.
+  async updateOperationalProfile(
+    actor: ImpoundActorContext,
+    processId: string,
+    body: RawRecord,
+  ): Promise<ProcessOperationalProfile> {
+    this.assertPermission(actor, "impound:update", "profile_write_forbidden", "A atualização do perfil operacional exige permissão.");
+    const { process } = await this.getWithScope(actor, processId);
+    const draft = parseOperationalProfileBody(body);
+    return this.repository.upsertOperationalProfile({
+      tenantId: actor.tenantId,
+      processId: process.id,
+      ...draft,
+      updatedBy: actor.userId,
+    });
+  }
+
+  private assertPermission(actor: ImpoundActorContext, permission: string, reason: string, message: string): void {
+    if (!actor.permissions.includes(permission as ImpoundActorContext["permissions"][number])) {
+      throw new ImpoundError(403, "IMPOUND_FORBIDDEN", reason, message);
+    }
   }
 
   // ── PR-06: vistoria de recepção (I3 / art. 9º I / art. 14) ────────────────────────────────────────────────
@@ -1301,6 +1441,7 @@ export class ImpoundService {
   // digitada errada casando o plate_key de OUTRO veículo). Metadado do agregado, fora da FSM/hash-chain.
   async saveInspection(actor: ImpoundActorContext, processId: string, body: RawRecord): Promise<IntakeInspection> {
     const process = await this.get(actor, processId);
+    assertNoSealWrite(body);
     const inspectedAtRaw = body.inspected_at ?? body.inspectedAt;
     const inspectedAt =
       inspectedAtRaw === undefined || inspectedAtRaw === null || inspectedAtRaw === "" ? undefined : parseInspectedAt(inspectedAtRaw);

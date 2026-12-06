@@ -43,6 +43,7 @@ export const CUSTODY_EVENT_TYPES = [
   "NOTIFICATION",
   "PRESENTATION",
   "STATUS_CHANGE",
+  "SEAL",
   "RELEASE",
   // Ω5P PR-10a — SETTLEMENT: registro do ATO DE QUITAÇÃO (settled_*) na cadeia hash (I2). type é TEXT livre no
   // banco; a union é a allowlist da APP. RELEASE já existia (consumação da liberação).
@@ -334,6 +335,7 @@ export type ListImpoundProcessInput = {
   readonly vehicleTypeId?: string;
   readonly financialInstitutionId?: string;
   readonly financed?: boolean;
+  readonly restrictionType?: LegalRestrictionType;
   readonly allowedBranchIds?: readonly string[];
   readonly allowedYardIds?: readonly string[];
   readonly allowedProfileIds?: readonly string[];
@@ -364,6 +366,79 @@ export type ListImpoundProcessInput = {
 export type ImpoundProcessListRow = ImpoundProcess & {
   readonly releasedAt?: Date;
   readonly entryCount?: number;
+  // B-LEG-M01-04a (A4) — motivos EM TEXTO das restrições ATIVAS do processo. Vetor vazio = nenhuma restrição
+  // registrada; nunca significa "consultado e sem restrição" (T-03). case_number NUNCA entra aqui (A9).
+  readonly restrictionAlerts?: readonly LegalRestrictionAlert[];
+};
+
+// Alerta textual da lista: tipo + motivo. Sem número de processo judicial, sem tenant, sem autor.
+export type LegalRestrictionAlert = {
+  readonly type: LegalRestrictionType;
+  readonly reason: string;
+};
+
+// Dossiê (GET /impound-processes/:processId): processo + restrições + perfil operacional (A5).
+export type ImpoundProcessDetail = {
+  readonly process: ImpoundProcess;
+  readonly legalRestrictions: readonly ProcessLegalRestriction[];
+  readonly operationalProfile?: ProcessOperationalProfile;
+};
+
+export const LEGAL_RESTRICTION_TYPES = ["RENAJUD", "FINANCING", "THEFT", "BLOCK", "JUDICIAL_CASE"] as const;
+export type LegalRestrictionType = (typeof LEGAL_RESTRICTION_TYPES)[number];
+export const LEGAL_RESTRICTION_ORIGINS = ["MANUAL", "OFFICIAL_DOCUMENT", "EXTERNAL_LOOKUP"] as const;
+export type LegalRestrictionOrigin = (typeof LEGAL_RESTRICTION_ORIGINS)[number];
+
+export type ProcessLegalRestriction = {
+  readonly id: string;
+  readonly tenantId: string;
+  readonly processId: string;
+  readonly type: LegalRestrictionType;
+  readonly reason: string;
+  readonly origin: LegalRestrictionOrigin;
+  readonly validFrom: Date;
+  readonly validTo?: Date;
+  readonly caseNumber?: string;
+  readonly legacyBlockCode?: string;
+  readonly closureReason?: string;
+  readonly createdBy?: string;
+  readonly updatedBy?: string;
+  readonly createdAt: Date;
+  readonly updatedAt: Date;
+};
+
+export type ProcessOperationalProfile = {
+  readonly id: string;
+  readonly tenantId: string;
+  readonly processId: string;
+  readonly removalKm?: string;
+  readonly removalPlatformType?: string;
+  readonly declaredVehicleValue?: string;
+  readonly createdBy?: string;
+  readonly updatedBy?: string;
+  readonly createdAt: Date;
+  readonly updatedAt: Date;
+};
+
+export type CreateLegalRestrictionInput = Pick<ProcessLegalRestriction,
+  "tenantId" | "processId" | "type" | "reason" | "origin" | "validFrom" | "caseNumber" | "legacyBlockCode" | "createdBy">;
+// PATCH de restrição (§1.2): encerramento (validTo + closureReason) e/ou correção de motivo. Nunca delete
+// físico; `origin` é imutável pela API pública (E4 — EXTERNAL_LOOKUP só pelo adaptador interno do bloco 13).
+export type UpdateLegalRestrictionInput = {
+  readonly tenantId: string;
+  readonly processId: string;
+  readonly restrictionId: string;
+  readonly reason?: string;
+  readonly validTo?: Date;
+  readonly closureReason?: string;
+  readonly updatedBy: string;
+};
+export type UpsertOperationalProfileInput = {
+  readonly tenantId: string;
+  readonly processId: string;
+  readonly removalKm?: string;
+  readonly removalPlatformType?: string;
+  readonly updatedBy: string;
 };
 
 export type ListImpoundProcessResult = {
@@ -383,6 +458,7 @@ export type ApplyTransitionInput = {
   readonly setEnteredAt: boolean;
   readonly setFrozenAt: boolean;
   readonly event: CustodyEventDraft;
+  readonly sealNumber?: string;
 };
 
 export type AppendEventInput = {
