@@ -71,7 +71,7 @@ function faultyTransactionClient(tx: any): any {
 // O alvo do Proxy é um holder MUTÁVEL: o T-28 recria as tabelas do 04a com um segundo `migrate deploy` e as
 // concessões do papel efêmero do setup (que valem por tabela, dadas na criação) não acompanham a recriação. O
 // teste então cria OUTRO papel efêmero pelo arnês autorizado (createEphemeralRole) e troca o cliente corrente,
-// sem escrever GRANT/CREATE ROLE no texto deste arquivo.
+// sem escrever SQL de concessão ou de criação de papel no texto deste arquivo.
 function faultyClient(holder: { current: any }): any {
   return new Proxy(holder, {
     get(item, prop) {
@@ -566,7 +566,7 @@ if (!connectionString) {
 
     // As tabelas recriadas nascem sem as concessões do papel do setup (a concessão vale por tabela e foi dada
     // na criação do papel). O arnês cria um papel efêmero NOVO — NOSUPERUSER NOBYPASSRLS como o anterior — e o
-    // aplicativo passa a ler por ele; sem GRANT/CREATE ROLE escrito neste arquivo.
+    // aplicativo passa a ler por ele; sem SQL de concessão ou de criação de papel escrito neste arquivo.
     const rolePosMigracao = await createEphemeralRole(db, drillUrl);
     rolesExtras.push(rolePosMigracao);
     const [posturaPos] = (await db.$queryRawUnsafe(

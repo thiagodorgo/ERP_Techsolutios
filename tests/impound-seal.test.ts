@@ -57,16 +57,15 @@ test("T-17: chegada sem lacre conserva declaração e não cria SEAL", async () 
   assert.deepEqual((await service.listEvents(a, created.id)).map((event) => event.type), ["STATUS_CHANGE", "STATUS_CHANGE"]);
 });
 
-test("T-17: outra aresta recusa lacre; só inspect não autoriza a transição", async () => {
+// O portão de permissão da chegada (impound:transition) mora na ROTA, como na main; o 403 de "só inspect" é
+// provado por HTTP em impound-seal-db.test.ts (T-17 -db rota).
+test("T-17: outra aresta recusa lacre na chegada", async () => {
   resetImpoundRuntimeForTests();
   const service = createMemoryImpoundService();
   const a = actor();
   const created = await service.create(a, body());
   await assert.rejects(() => service.transition(a, created.id, { to: "JUDICIAL_HOLD", sealNumber: "L-1" }),
     (error: unknown) => error instanceof ImpoundError && error.statusCode === 400);
-  const inspectOnly = { ...a, permissions: ["impound:read", "impound:inspect"] as ImpoundActorContext["permissions"] };
-  await assert.rejects(() => service.transition(inspectOnly, created.id, { to: "RECEPTION", sealNumber: "L-1" }),
-    (error: unknown) => error instanceof ImpoundError && error.statusCode === 403);
   assert.deepEqual((await service.listEvents(a, created.id)).map((event) => event.type), ["STATUS_CHANGE"]);
 });
 
