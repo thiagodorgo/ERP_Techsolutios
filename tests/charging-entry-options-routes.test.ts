@@ -21,17 +21,23 @@ test("T-E04 isolamento: processo B e inexistente respondem igual; catálogo B/C 
   await withApi(async (api) => {
     const processA = await api.openProcess(api.a);
     const processB = await api.openProcess(api.b);
-    await api.addItem(api.a, "Item A", "UNIT");
+    const itemA = await api.addItem(api.a, "Item A", "UNIT");
     await api.addItem(api.b, "Item B", "UNIT");
     await api.addItem(api.c, "Item C", "UNIT");
-    const own = await api.options(api.a, processA);
-    assert.equal(own.status, 200, JSON.stringify(own.body));
-    assert.deepEqual(own.body.data.items.map((item: { serviceCatalogName: string }) => item.serviceCatalogName), ["Item A"]);
-    const cross = await api.options(api.a, processB);
-    const absent = await api.options(api.a, randomUUID());
-    assert.equal(cross.status, 404, JSON.stringify(cross.body));
-    assert.equal(absent.status, 404, JSON.stringify(absent.body));
-    assert.equal(cross.body.error.reason, absent.body.error.reason);
+    const lookups = api.trackCatalogLookups();
+    try {
+      const own = await api.options(api.a, processA);
+      assert.equal(own.status, 200, JSON.stringify(own.body));
+      assert.deepEqual(own.body.data.items.map((item: { serviceCatalogName: string }) => item.serviceCatalogName), ["Item A"]);
+      const cross = await api.options(api.a, processB);
+      const absent = await api.options(api.a, randomUUID());
+      assert.equal(cross.status, 404, JSON.stringify(cross.body));
+      assert.equal(absent.status, 404, JSON.stringify(absent.body));
+      assert.equal(cross.body.error.reason, absent.body.error.reason);
+      assert.deepEqual(lookups.ids, [itemA], "não consultar metadados de itens B/C ao listar A");
+    } finally {
+      lookups.stop();
+    }
   });
 });
 
@@ -87,6 +93,7 @@ type Api = {
   addItem(tenant: Tenant, name: string, mode?: "UNIT" | "DAILY", freeAllowance?: number, quantityCap?: number): Promise<string>;
   addCatalogOnly(tenant: Tenant, name: string): Promise<string>;
   options(tenant: Tenant, processId: string, permissions?: readonly string[], role?: string): Promise<Reply>;
+  trackCatalogLookups(): { ids: string[]; stop(): void };
 };
 
 async function withApi(callback: (api: Api) => Promise<void>): Promise<void> {
@@ -148,6 +155,13 @@ async function withApi(callback: (api: Api) => Promise<void>): Promise<void> {
       async addCatalogOnly(tenant, name) {
         const item = await catalog.getMemoryServiceCatalogRepositoryForTests().create({ tenantId: tenant.id, name, requiresDestination: false, status: "active" });
         return item.id;
+      },
+      trackCatalogLookups() {
+        const repository = catalog.getMemoryServiceCatalogRepositoryForTests();
+        const original = repository.findById.bind(repository);
+        const ids: string[] = [];
+        repository.findById = async (tenantId, id) => { ids.push(id); return original(tenantId, id); };
+        return { ids, stop() { repository.findById = original; } };
       },
       async options(tenant, processId, permissions = ["charging:create", "screen:impound_charges"], role = "tenant_admin") {
         const response = await fetch(`${base}/api/v1/impound-processes/${processId}/entry-charge-options`, { headers: { "x-tenant-id": tenant.id, "x-user-id": randomUUID(), "x-role": role, "x-permissions": permissions.join(",") } });

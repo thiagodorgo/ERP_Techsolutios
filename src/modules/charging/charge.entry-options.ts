@@ -42,7 +42,12 @@ export async function listEntryChargeOptions(
   }
   const ctx = await ports.repository.loadAccrualContext(actor.tenantId, id);
   if (!ctx) {
-    throw new ChargeError(404, "CHARGE_PROCESS_NOT_FOUND", "process_not_found", "Custody process was not found.");
+    throw new ChargeError(
+      404,
+      "CHARGE_PROCESS_NOT_FOUND",
+      "process_not_found",
+      "Custody process was not found.",
+    );
   }
   const now = new Date();
   const items: EntryChargeOption[] = [];
