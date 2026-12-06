@@ -450,6 +450,12 @@
   "GET /api/v1/mobile/technician/stock": {
     "classe": "SEM-DADO-DE-OS"
   },
+  "GET /api/v1/mobile/yard-checklists/:processId/available": {
+    "classe": "SEM-DADO-DE-OS"
+  },
+  "GET /api/v1/mobile/yard-processes": {
+    "classe": "SEM-DADO-DE-OS"
+  },
   "GET /api/v1/navigation/menu": {
     "classe": "SEM-DADO-DE-OS"
   },

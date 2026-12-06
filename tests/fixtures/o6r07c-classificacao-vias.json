@@ -783,6 +783,14 @@
   "classe": "LEITURA",
   "n": 1
  },
+ "ROTA GET /api/v1/mobile/yard-checklists/:processId/available": {
+  "classe": "LEITURA",
+  "n": 1
+ },
+ "ROTA GET /api/v1/mobile/yard-processes": {
+  "classe": "LEITURA",
+  "n": 1
+ },
  "ROTA GET /api/v1/navigation/menu": {
   "classe": "LEITURA",
   "n": 1
@@ -1647,16 +1655,16 @@
   "classe": "N",
   "n": 1
  },
- "ROTA POST /api/v1/auth/mfa/confirm": {
-  "classe": "SEM-ALCANCE-CAMPO",
-  "n": 1
- },
  "ROTA POST /api/v1/auth/mfa/challenge/confirm": {
   "classe": "N",
   "n": 1
  },
  "ROTA POST /api/v1/auth/mfa/challenge/enroll": {
   "classe": "N",
+  "n": 1
+ },
+ "ROTA POST /api/v1/auth/mfa/confirm": {
+  "classe": "SEM-ALCANCE-CAMPO",
   "n": 1
  },
  "ROTA POST /api/v1/auth/mfa/enroll": {
@@ -2701,6 +2709,10 @@
  },
  "PAR /api/v1/mobile/sync/checklist-actions · checklist.run_create": {
   "classe": "OS·SEM-ALCANCE",
+  "n": 1
+ },
+ "PAR /api/v1/mobile/sync/checklist-actions · checklist.yard_run_create": {
+  "classe": "VISTORIA·ESCOPO",
   "n": 1
  },
  "PAR /api/v1/mobile/sync/checklist-actions · checklist_acknowledgement.create": {

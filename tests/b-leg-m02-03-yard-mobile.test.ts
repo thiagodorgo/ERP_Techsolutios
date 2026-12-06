@@ -1,5 +1,6 @@
 // B-LEG-M02-03a — vistoria de pátio feita no app: CONTRATO DO SERVIDOR e replay idempotente.
-// T-01, T-02, T-03, T-04 e T-11 (Emenda 1 · E1) do plano B-LEG-M02-03, em memória + HTTP real.
+// T-01, T-02, T-03, T-04, T-11 (Emenda 1 · E1) e T-12/T-13 (Emenda 03a-escopo-2, coluna A aprovada pelo dono
+// em D-DONO-0512-Q03A-MODULOS-A) do plano B-LEG-M02-03, em memória + HTTP real.
 //
 // O que cada T prova (produto de verdade, sem `assert.fail` fixo):
 //   T-01 · a lista estreita e a disponibilidade resolvem o modelo PUBLICADO pelo tipo cadastrado do processo
@@ -13,12 +14,21 @@
 //          autoridade, e quem só lê (auditor) não escreve. Filial/UOP fora do recorte do ator também não.
 //   T-11 · allowlist: nenhuma resposta dos três endpoints novos, nem o metadado de auditoria, carrega tenant
 //          externo, token, path, bucket, storage key, base64, binário, placa, nome ou documento.
+//   T-12 · a CLASSE de módulo das duas leituras móveis (`{patios}`, opção A) medida pela ROTA real sob o JWT
+//          aceito em produção, com UMA organização por conjunto de módulos: só Pátios lê (200 útil), só
+//          Checklists não lê (403 `module_not_enabled`), os dois leem, nenhum lê.
+//   T-13 · o POST de sync permanece `{tenant_checklist}`: com só Pátios a organização LÊ mas NÃO sincroniza
+//          (403, e nenhuma run nem vínculo nasce); com só Checklists e com os dois, sincroniza (200 com a ação
+//          aceita, run e vínculo AUTO conferidos no repositório).
 //
-// FRONTES DE PROVA (declarado, §A6): a ação de sync é provada pela ROTA real. As duas rotas GET novas dependem
-// de classificação de módulo em `src/modules/navigation/route-modules.ts` — arquivo FORA do PERMITIDO 03a; sem
-// ela o portão de módulos (B-SAN3-18) responde 403 `route_module_unclassified` para QUALQUER ator. O contrato
-// delas é provado aqui na fronteira do controller REAL (controller → serviço → repositório, todos produto), que
-// é exatamente o que a rota chama. A pendência está registrada no diário do bloco e no corpo do PR.
+// FRONTES DE PROVA (declarado, §A6): as duas rotas GET novas ESTÃO classificadas em
+// `src/modules/navigation/route-modules.ts` (`{patios}`, opção A aprovada pelo dono), então T-12 as prova pela
+// ROTA real e pelo portão de módulos (B-SAN3-18) com o JWT aceito em produção — nunca por cabeçalho legado,
+// que o portão não decide. T-01 a T-04 e T-11 seguem na fronteira do controller REAL (controller → serviço →
+// repositório, todos produto) porque o que provam é DOMÍNIO — modelo publicado por tipo, idempotência do
+// replay, isolamento entre organizações e allowlist — e não a classe de módulo; a rota que chama essa
+// fronteira é a mesma. O motivo que esta nota declarava antes (a ausência de classificação, que fazia o portão
+// responder 403 `route_module_unclassified` para qualquer ator) NÃO existe mais.
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import type { Server } from "node:http";
@@ -800,5 +810,258 @@ test("T-11 · respostas dos três endpoints novos e metadado de auditoria não v
     const caminhao = lista.body.data.items.find((item: Json) => item.process_id === seed.processos.TRUCK);
     assert.equal(caminhao.vehicle_plate, PLACA_SECRETA);
     assert.equal(caminhao.vehicle_inspection_type, "TRUCK");
+  });
+});
+
+// -----------------------------------------------------------------------------------------------------------
+// T-12 / T-13 — a CLASSE de módulo das duas leituras móveis e do POST de sync, medida pela ROTA real sob o JWT
+// aceito em produção (arnês `abrirArnesDoGate`, `createApp` real, sem cabeçalho legado), com UMA organização
+// por conjunto de módulos. É a coluna A da matriz da Emenda 03a-escopo-2, aprovada pelo dono
+// (D-DONO-0512-Q03A-MODULOS-A): os dois GETs são `{patios}` e o POST de sync permanece `{tenant_checklist}`.
+//
+// Regras de leitura da matriz (a expectativa é FIXA, nunca parametrizada pelo classificador do produto):
+//   · 200 significa resposta ÚTIL da rota (contrato e dado conferidos), não apenas o `next()` do portão;
+//   · 403 afirma `error.reason === "module_not_enabled"` — nunca `route_module_unclassified`, que seria sinal
+//     de rota sem classe;
+//   · o ator é `field_technician` (não plataforma) com exatamente a RBAC que as rotas cobram: `impound:read` e
+//     `impound:yard_checklist_create`, SEM a criação genérica `checklist_runs:create`;
+//   · o 200 da disponibilidade exige processo VÁLIDO e `phase=entry`: sem a fase a rota responde 422
+//     `yard_checklist_phase_invalid` já dentro do serviço, o que passaria pelo portão sem provar a resposta;
+//   · o 200 do sync NÃO é confundido com sucesso da ação — recibo, run e vínculo AUTO são conferidos, e a
+//     recusa é conferida também pela AUSÊNCIA de run.
+// -----------------------------------------------------------------------------------------------------------
+
+type Celula = { readonly id: string; readonly rotulo: string; readonly modulos: readonly string[] };
+
+const CELULA_P: Celula = { id: "P", rotulo: "só patios", modulos: ["patios"] };
+const CELULA_C: Celula = { id: "C", rotulo: "só tenant_checklist", modulos: ["tenant_checklist"] };
+const CELULA_PC: Celula = { id: "PC", rotulo: "os dois", modulos: ["patios", "tenant_checklist"] };
+const CELULA_0: Celula = { id: "0", rotulo: "sem módulos", modulos: [] };
+
+type CelulaArmada = {
+  readonly celula: Celula;
+  readonly gate: any;
+  readonly orgId: string;
+  readonly token: string;
+  readonly processId: string;
+  readonly templateId: string;
+  readonly repo: any;
+};
+
+type RespostaRota = { readonly status: number; readonly reason: string; readonly body: any };
+
+/**
+ * Arma UMA organização com EXATAMENTE o conjunto de módulos da célula e a retorna pronta para as três rotas.
+ * Cada teste arma a sua (o mesmo isolamento de `withYardApi`): os singletons em memória são resetados antes de
+ * semear, para que um teste não leia custódia nem modelo de outro.
+ */
+async function comCelulaDoGate(celula: Celula, callback: (ctx: CelulaArmada) => Promise<void>): Promise<void> {
+  const m = await carregar();
+  const { abrirArnesDoGate } = await import("./helpers/san3-18-gate.js");
+
+  m.checklists.resetChecklistRuntimeForTests();
+  m.sync.resetMobileChecklistSyncRuntimeForTests();
+  m.linkService.resetImpoundChecklistLinkRuntimeForTests();
+
+  const gate = await abrirArnesDoGate();
+  try {
+    const org = gate.criarOrganizacao(celula.modulos, `Patio celula ${celula.id}`);
+    const guincheiro = gate.criarUsuario(org.id, ["field_technician"]);
+    const token = await gate.token({
+      tenantId: org.id,
+      userId: guincheiro.id,
+      email: guincheiro.email,
+      roles: ["field_technician"],
+    });
+
+    // Pré-condição da matriz: o ator não é de plataforma e tem a RBAC que as duas leituras cobram.
+    const permissoes = ROLE_PERMISSIONS.field_technician as readonly string[];
+    assert.equal(permissoes.includes("impound:read"), true, "pré-condição: o campo lê a custódia");
+    assert.equal(permissoes.includes("impound:yard_checklist_create"), true, "pré-condição: o campo cria a vistoria");
+    assert.equal(permissoes.includes("checklist_runs:create"), false, "pré-condição: sem a criação genérica");
+
+    // Modelo PUBLICADO de TRUCK para a fase de entrada. Nasce pelo SERVIÇO real — o mesmo singleton em memória
+    // que o app do arnês resolve — e NÃO pela rota `/tenant/checklists`: aquela rota é `{tenant_checklist}`, e
+    // semeá-la por HTTP daria 403 justamente nas células cuja classe está sob prova (P e 0).
+    const gestor = ator(org.id, guincheiro.id, "tenant_admin");
+    const checklists = m.checklists.createMemoryChecklistService();
+    const criado = await checklists.createTemplate(
+      gestor,
+      m.checklists.parseCreateChecklistTemplateDto({
+        name: `Vistoria de patio TRUCK ${celula.id}`,
+        type: "custom",
+        schema: { vehicleInspectionType: "TRUCK" },
+        components: COMPONENTES,
+      }),
+    );
+    await checklists.publishTemplate(gestor, criado.id, criado.updatedAt);
+
+    // Custódia VÁLIDA e SEM ordem de serviço (o caminhão de terceiro, caso do dono) + a regra de aplicabilidade
+    // TRUCK → `custody_yard` que a disponibilidade resolve.
+    const repo = m.linkService.getMemoryImpoundChecklistLinkRepositoryForTests();
+    const processId = randomUUID();
+    repo.registerYardProcessForTests(org.id, processId, "TRUCK", {
+      status: "ACTIVE_CUSTODY",
+      hasServiceOrder: false,
+    });
+    repo.registerYardTemplateForTests(org.id, "TRUCK", "custody_yard", criado.id);
+
+    await callback({ celula, gate, orgId: org.id, token, processId, templateId: criado.id, repo });
+  } finally {
+    await gate.fechar();
+  }
+}
+
+const chamarLista = (ctx: CelulaArmada): Promise<RespostaRota> =>
+  ctx.gate.chamar("GET", "/api/v1/mobile/yard-processes", { token: ctx.token });
+
+const chamarDisponibilidade = (ctx: CelulaArmada): Promise<RespostaRota> =>
+  ctx.gate.chamar("GET", `/api/v1/mobile/yard-checklists/${ctx.processId}/available?phase=entry`, { token: ctx.token });
+
+const chamarSync = (ctx: CelulaArmada, clientActionId: string): Promise<RespostaRota> =>
+  ctx.gate.chamar("POST", "/api/v1/mobile/sync/checklist-actions", {
+    token: ctx.token,
+    body: {
+      client_batch_id: randomUUID(),
+      actions: [{ ...acaoYard(clientActionId, ctx.processId), local_created_at: "2026-12-01T10:00:00.000Z" }],
+    },
+  });
+
+/** 403 do portão de módulos: o motivo é a contratação, a rota ESTÁ classificada e a recusa não ecoa o tenant. */
+function afirmarRecusadoPorModulo(resposta: RespostaRota, ctx: CelulaArmada, rota: string): void {
+  const onde = `${rota} · célula ${ctx.celula.id} (${ctx.celula.rotulo})`;
+  assert.equal(resposta.status, 403, `${onde}: ${JSON.stringify(resposta.body)}`);
+  assert.equal(resposta.reason, "module_not_enabled", `${onde}: a organização não contratou o módulo`);
+  assert.notEqual(resposta.reason, "route_module_unclassified", `${onde}: a rota está classificada (opção A)`);
+  assert.equal(JSON.stringify(resposta.body).includes(ctx.orgId), false, `${onde}: a recusa não ecoa o tenant_id`);
+}
+
+/** 200 ÚTIL da lista estreita: o contrato mobile e a custódia semeada, não só a passagem pelo portão. */
+function afirmarListaUtil(resposta: RespostaRota, ctx: CelulaArmada): void {
+  const onde = `GET lista · célula ${ctx.celula.id} (${ctx.celula.rotulo})`;
+  assert.equal(resposta.status, 200, `${onde}: ${JSON.stringify(resposta.body)}`);
+  assert.equal(resposta.body.data.contract.name, "mobile_yard_processes", onde);
+  assert.deepEqual(
+    resposta.body.data.items.map((item: Json) => item.process_id),
+    [ctx.processId],
+    `${onde}: a custódia SEM OS da organização aparece na lista estreita`,
+  );
+  assert.equal(resposta.body.data.pagination.total, 1, onde);
+}
+
+/** 200 ÚTIL da disponibilidade: o modelo PUBLICADO do tipo cadastrado e o estado da vistoria de entrada. */
+function afirmarDisponibilidadeUtil(resposta: RespostaRota, ctx: CelulaArmada): void {
+  const onde = `GET disponibilidade · célula ${ctx.celula.id} (${ctx.celula.rotulo})`;
+  assert.equal(resposta.status, 200, `${onde}: ${JSON.stringify(resposta.body)}`);
+  const corpo = resposta.body.data;
+  assert.equal(corpo.contract.name, "mobile_yard_checklist_availability", onde);
+  assert.equal(corpo.process_id, ctx.processId, onde);
+  assert.equal(corpo.phase, "entry", onde);
+  assert.equal(corpo.vehicle_inspection_type, "TRUCK", `${onde}: o tipo cadastrado do processo decide o formulário`);
+  assert.equal(corpo.template.id, ctx.templateId, `${onde}: o modelo publicado, não o de outro tipo`);
+  assert.equal(corpo.template.status, "active", onde);
+  assert.equal(corpo.state.role, "custody_yard", onde);
+  assert.equal(corpo.state.status, "not_started", onde);
+}
+
+test("T-12-P-L · GET lista com só patios", async () => {
+  await comCelulaDoGate(CELULA_P, async (ctx) => {
+    afirmarListaUtil(await chamarLista(ctx), ctx);
+  });
+});
+
+test("T-12-P-A · GET disponibilidade com só patios", async () => {
+  await comCelulaDoGate(CELULA_P, async (ctx) => {
+    afirmarDisponibilidadeUtil(await chamarDisponibilidade(ctx), ctx);
+  });
+});
+
+test("T-12-C-L · GET lista com só tenant_checklist", async () => {
+  await comCelulaDoGate(CELULA_C, async (ctx) => {
+    afirmarRecusadoPorModulo(await chamarLista(ctx), ctx, "GET lista");
+  });
+});
+
+test("T-12-C-A · GET disponibilidade com só tenant_checklist", async () => {
+  await comCelulaDoGate(CELULA_C, async (ctx) => {
+    afirmarRecusadoPorModulo(await chamarDisponibilidade(ctx), ctx, "GET disponibilidade");
+  });
+});
+
+test("T-12-PC-L · GET lista com ambos", async () => {
+  await comCelulaDoGate(CELULA_PC, async (ctx) => {
+    afirmarListaUtil(await chamarLista(ctx), ctx);
+  });
+});
+
+test("T-12-PC-A · GET disponibilidade com ambos", async () => {
+  await comCelulaDoGate(CELULA_PC, async (ctx) => {
+    afirmarDisponibilidadeUtil(await chamarDisponibilidade(ctx), ctx);
+  });
+});
+
+test("T-12-0-L · GET lista sem módulos", async () => {
+  await comCelulaDoGate(CELULA_0, async (ctx) => {
+    afirmarRecusadoPorModulo(await chamarLista(ctx), ctx, "GET lista");
+  });
+});
+
+test("T-12-0-A · GET disponibilidade sem módulos", async () => {
+  await comCelulaDoGate(CELULA_0, async (ctx) => {
+    afirmarRecusadoPorModulo(await chamarDisponibilidade(ctx), ctx, "GET disponibilidade");
+  });
+});
+
+/** A ação VÁLIDA de criação aceita pelo sync, com run e vínculo AUTO conferidos no repositório. */
+async function afirmarSyncAceito(ctx: CelulaArmada): Promise<void> {
+  const onde = `POST sync · célula ${ctx.celula.id} (${ctx.celula.rotulo})`;
+  const clientActionId = `yard-${randomUUID()}`;
+  const resposta = await chamarSync(ctx, clientActionId);
+  assert.equal(resposta.status, 200, `${onde}: ${JSON.stringify(resposta.body)}`);
+  const lote = resposta.body?.data ?? {};
+  const recibo = (lote.accepted ?? []).find((item: Json) => item.client_action_id === clientActionId);
+  assert.ok(recibo, `${onde}: 200 do lote não é sucesso da ação — a ação válida tem de ser aceita: ${JSON.stringify(lote)}`);
+  assert.equal(recibo.status, "accepted", onde);
+  assert.ok(recibo.server_run_id, `${onde}: o recibo traz o id de servidor`);
+  assert.equal(recibo.server_state.run.status, "in_progress", onde);
+  assert.equal(recibo.server_state.run.relatedEntityType, "impound_process", `${onde}: a run nasceu ligada à custódia`);
+  assert.equal(recibo.server_state.run.relatedEntityId, ctx.processId, onde);
+
+  const runs = await ctx.repo.listChecklistRunsForProcess(ctx.orgId, ctx.processId);
+  assert.deepEqual(
+    runs.map((run: Json) => [run.id, run.role, run.relatedEntityType, run.relatedEntityId]),
+    [[recibo.server_run_id, "custody_yard", "impound_process", ctx.processId]],
+    `${onde}: vínculo AUTO gravado na custódia, sem link manual e sem OS`,
+  );
+}
+
+/** A recusa do portão não deixa rastro: nenhuma run nem vínculo nasce na custódia. */
+async function afirmarSyncRecusadoSemRastro(ctx: CelulaArmada): Promise<void> {
+  afirmarRecusadoPorModulo(await chamarSync(ctx, `yard-${randomUUID()}`), ctx, "POST sync");
+  const runs = await ctx.repo.listChecklistRunsForProcess(ctx.orgId, ctx.processId);
+  assert.deepEqual(runs, [], `POST sync · célula ${ctx.celula.id}: a recusa não cria run nem vínculo`);
+}
+
+test("T-13-P · sync com só patios", async () => {
+  await comCelulaDoGate(CELULA_P, async (ctx) => {
+    await afirmarSyncRecusadoSemRastro(ctx);
+  });
+});
+
+test("T-13-C · sync com só tenant_checklist", async () => {
+  await comCelulaDoGate(CELULA_C, async (ctx) => {
+    await afirmarSyncAceito(ctx);
+  });
+});
+
+test("T-13-PC · sync com ambos", async () => {
+  await comCelulaDoGate(CELULA_PC, async (ctx) => {
+    await afirmarSyncAceito(ctx);
+  });
+});
+
+test("T-13-0 · sync sem módulos", async () => {
+  await comCelulaDoGate(CELULA_0, async (ctx) => {
+    await afirmarSyncRecusadoSemRastro(ctx);
   });
 });
