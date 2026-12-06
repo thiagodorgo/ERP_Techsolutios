@@ -75,7 +75,7 @@ before(async () => {
   const partyRoles = processParties.getMemoryProcessPartyRoleRepositoryForTests();
   const makeRow = async (tenantId: string, tag: string, withBranch = true, withOwner = true): Promise<Row> => {
     const profileId = randomUUID();
-    const branch = withBranch ? await branchRepo.create({ tenantId, name: `Filial ${tag}`, code: `BR-${tag}`, kind: "FILIAL", status: "active", cnpj: "11222333000181", tradeName: null, stateRegistration: null, phone: `119999900${tag === "B" ? "02" : "01"}`, companyEmail: null, postalCode: null, street: `Rua ${tag}`, number: "10", complement: null, district: `Bairro ${tag}`, city: "Cidade", cityIbge: null, state: "SP", contactName: null, contactEmail: null, contactPhone: null, accountantName: null, accountantEmail: null, accountantPhone: null, logoAttachmentId: null } as never) : undefined;
+    const branch = withBranch ? await branchRepo.create({ tenantId, name: `Filial ${tag}`, code: `BR-${tag}`, kind: "FILIAL", status: "active", cnpj: "99888777000166", tradeName: null, stateRegistration: null, phone: `119999900${tag === "B" ? "02" : "01"}`, companyEmail: null, postalCode: null, street: `Rua ${tag}`, number: "10", complement: null, district: `Bairro ${tag}`, city: "Cidade", cityIbge: null, state: "SP", contactName: null, contactEmail: null, contactPhone: null, accountantName: null, accountantEmail: null, accountantPhone: null, logoAttachmentId: null } as never) : undefined;
     const yard = await yardRepo.createYard({ tenantId, branchId: branch?.id, name: `Pátio ${tag}`, address: tag === "B" ? "ADDRESS_B_ONLY" : tag === "P2" ? "ADDRESS_P2_ONLY" : `Rua ${tag}, 10`, timezone: "America/Sao_Paulo", street: `Rua ${tag}`, addressNumber: "10", addressNeighborhood: `Bairro ${tag}`, addressCity: "Cidade", addressState: "SP", phone: tag === "B" ? "11999990002" : tag === "P2" ? "11999990022" : "11999990001" });
     const plate = tag === "B" ? "BBB9001" : tag === "P2" ? "P2A9001" : `AAA${tag}001`;
     const process = await impoundRepo.createProcess({ tenantId, profileId, yardId: yard.id, vehicleUnidentified: false, vehiclePlate: plate, vehicleChassis: tag === "B" ? "CHASSIS_B_ONLY" : tag === "P2" ? "CHASSIS_P2_ONLY" : "CHASSIS_A_ONLY", ownerName: tag === "B" ? "OWNER_B_ONLY" : tag === "P2" ? "OWNER_P2_ONLY" : "OWNER_A_ONLY", originAuthority: `Autoridade ${tag}`, openingEvent: { type: "STATUS_CHANGE", payload: { from: null, to: "IN_REMOVAL", reason: null }, occurredAt: new Date("2026-01-02T02:00:00.000Z") } });
@@ -160,6 +160,7 @@ test("T-F2a-05: emitente usa pessoa jurídica da organização, não CNPJ da fil
   assert.equal(a.status, 200);
   assert.equal(a.body.data.issuer.legalName, "LEGAL_A_ONLY");
   assert.equal(a.body.data.issuer.document, "11222333000181");
+  assert.notEqual(a.body.data.issuer.document, "99888777000166");
   const c = await getTerm(f.empty);
   assert.equal(c.status, 200);
   assert.deepEqual(c.body.data.issuer, { legalName: "", document: "", configured: false });
