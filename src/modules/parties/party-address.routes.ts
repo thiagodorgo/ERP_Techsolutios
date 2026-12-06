@@ -16,7 +16,7 @@ export function createPartyAddressRouter(resolve: PartyAddressServiceResolver = 
     const result = await controller.update(request);
     response.status(200).json({ data: result.data });
   }));
-  router.use(domainErrorHandler);
+  router.use("/parties", domainErrorHandler);
   return router;
 }
 

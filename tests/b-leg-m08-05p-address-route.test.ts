@@ -135,6 +135,36 @@ test("T-A4: três organizações retornam 404 sem alterar as duas organizações
   assert.equal((await service.update(actor(tenantA), partyA.id, address)).unchanged, false);
 });
 
+test("T-A4h: pela rota, pessoa de outra organização responde 404 e nada muda", async () => {
+  resetPartyRuntimeForTests();
+  const core = new CoreSaasRegistry(new InMemoryCoreSaasStore());
+  const tenantA = core.createTenant({ name: "Organização A Sintética", modules: ["customers"] });
+  const tenantB = core.createTenant({ name: "Organização B Sintética", modules: ["customers"] });
+  const userA = core.createUser({ tenantId: tenantA.id, name: "Complemento A Sintético", email: "complemento-a@example.invalid", roles: ["legacy_complement_notify_presentations"] });
+  core.createUser({ tenantId: tenantB.id, name: "Operador B Sintético", email: "operador-b@example.invalid", roles: ["tenant_admin"] });
+  const repository = getMemoryPartyRepositoryForTests();
+  const partyA = await seed(repository, tenantA.id, "Pessoa A Sintética");
+  const partyB = await seed(repository, tenantB.id, "Pessoa B Sentinela 05P");
+  const beforeB = snapshot(await repository.findById(tenantB.id, partyB.id));
+  const server: Server = createApp(new MemoryCoreSaasAdapter(core)).listen(0, "127.0.0.1");
+  await new Promise<void>((resolve) => server.once("listening", resolve));
+  try {
+    const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}/api/v1/parties`;
+    const headers = { "content-type": "application/json", "x-tenant-id": tenantA.id, "x-user-id": userA.id, "x-role": "legacy_complement_notify_presentations" };
+    const alien = await fetch(`${base}/${partyB.id}/address`, { method: "PATCH", headers, body: JSON.stringify(address) });
+    assert.equal(alien.status, 404);
+    const envelope = await alien.json() as { error: { code: string } };
+    assert.equal(envelope.error.code, "PARTY_NOT_FOUND");
+    const serialized = JSON.stringify(envelope);
+    for (const sentinel of [partyB.displayName, partyB.documentKey!]) assert.equal(serialized.includes(sentinel), false, `sentinela da pessoa de B vazou na resposta: ${sentinel}`);
+    assert.deepEqual(snapshot(await repository.findById(tenantB.id, partyB.id)), beforeB, "os contatos da pessoa de B mudaram");
+    const own = await fetch(`${base}/${partyA.id}/address`, { method: "PATCH", headers, body: JSON.stringify(address) });
+    assert.equal(own.status, 200, "controle: o mesmo ator corrige o endereço da pessoa da própria organização");
+  } finally {
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+    resetPartyRuntimeForTests();
+  }
+});
 test("T-A4b: serviço não tenta update quando a pessoa é de outra organização", async () => {
   const repository = new InMemoryPartyRepository();
   const tenantA = randomUUID(); const tenantB = randomUUID();
