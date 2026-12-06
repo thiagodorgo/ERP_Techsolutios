@@ -34,6 +34,7 @@ import type {
   ImpoundProcessListRow,
   ListImpoundProcessInput,
   ListImpoundProcessResult,
+  LegalRestrictionType,
   ProcessLegalRestriction,
   ProcessOperationalProfile,
   LateEntryGrant,
@@ -267,8 +268,15 @@ export class InMemoryImpoundRepository implements ImpoundRepository {
       updatedAt: now,
     };
     this.processes.set(base.id, base);
-    // Evento de abertura (seq=1) na MESMA operação.
-    const { process } = this.appendInternal(base, input.openingEvent);
+    // Evento de abertura (seq=1) na MESMA operação. T-27: se a abertura falha, o processo recém-inserido NÃO
+    // sobrevive — paridade com a transação única do PostgreSQL (registro + abertura + âncora).
+    let process: ImpoundProcess;
+    try {
+      process = this.appendInternal(base, input.openingEvent).process;
+    } catch (error) {
+      this.removeProcessForRollback(input.tenantId, base.id);
+      throw error;
+    }
     if (!input.charges || input.charges.length === 0) return process;
     // B-LEG-M12-12C — itens de cobrança da entrada na MESMA unidade: processo, abertura, encargos e os eventos
     // CHARGE_ACCRUAL mudam juntos ou nada muda. A atomicidade real é a do PostgreSQL (T-D4); este dublê repõe o
@@ -410,6 +418,11 @@ export class InMemoryImpoundRepository implements ImpoundRepository {
   async listProcesses(input: ListImpoundProcessInput): Promise<ListImpoundProcessResult> {
     const search = input.search?.trim().toLowerCase();
     const authority = input.authority?.trim().toLowerCase();
+    // A4/T-25 — o filtro por restrição ATIVA é resolvido ANTES da paginação e do total, num único percurso,
+    // sempre com o tenant do chamador no predicado (M20). Índice por tipo: `Map.get`, sem despacho por `type`.
+    const restrictionProcessIds = input.restrictionType === undefined
+      ? undefined
+      : this.activeRestrictionProcessIdsByType(input.tenantId, new Date()).get(input.restrictionType) ?? new Set<string>();
     const filtered = [...this.processes.values()]
       .filter((process) => process.tenantId === input.tenantId)
       .filter((process) => input.statuses === undefined || (input.statuses as readonly string[]).includes(process.status))
@@ -420,9 +433,7 @@ export class InMemoryImpoundRepository implements ImpoundRepository {
       .filter((process) => input.vehicleTypeId === undefined || process.vehicleTypeId === input.vehicleTypeId)
       .filter((process) => input.financialInstitutionId === undefined || process.financialInstitutionId === input.financialInstitutionId)
       .filter((process) => input.financed === undefined || (process.financialInstitutionId !== undefined) === input.financed)
-      .filter((process) => input.restrictionType === undefined || [...this.legalRestrictions.values()].some((restriction) =>
-        restriction.tenantId === input.tenantId && restriction.processId === process.id
-        && restriction.type === input.restrictionType && restriction.validFrom <= new Date() && !restriction.validTo))
+      .filter((process) => restrictionProcessIds === undefined || restrictionProcessIds.has(process.id))
       .filter(
         (process) =>
           input.allowedYardIds === undefined ||
@@ -443,6 +454,19 @@ export class InMemoryImpoundRepository implements ImpoundRepository {
       limit: input.limit,
       offset: input.offset,
     };
+  }
+
+  // B-LEG-M01-04a (A4/T-25) — processos da organização com restrição ATIVA (valid_from já vigente e sem
+  // valid_to), indexados por tipo. O tipo é CHAVE de Map: não há comparação nem despacho por `type`.
+  private activeRestrictionProcessIdsByType(tenantId: string, now: Date): Map<LegalRestrictionType, Set<string>> {
+    const byType = new Map<LegalRestrictionType, Set<string>>();
+    for (const restriction of this.legalRestrictions.values()) {
+      if (restriction.tenantId !== tenantId || restriction.validTo || restriction.validFrom > now) continue;
+      const bucket = byType.get(restriction.type) ?? new Set<string>();
+      bucket.add(restriction.processId);
+      byType.set(restriction.type, bucket);
+    }
+    return byType;
   }
 
   private hasMissingRequiredEntryPhotos(process: ImpoundProcess): boolean {

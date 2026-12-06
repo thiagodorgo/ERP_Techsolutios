@@ -49,7 +49,7 @@ CREATE TABLE "process_legal_restrictions" (
   CONSTRAINT "process_legal_restrictions_origin_ck" CHECK ("origin" IN ('MANUAL', 'OFFICIAL_DOCUMENT', 'EXTERNAL_LOOKUP')),
   CONSTRAINT "process_legal_restrictions_reason_ck" CHECK (char_length("reason") BETWEEN 1 AND 1000),
   CONSTRAINT "process_legal_restrictions_validity_ck" CHECK ("valid_to" IS NULL OR "valid_to" >= "valid_from"),
-  CONSTRAINT "process_legal_restrictions_closure_reason_ck" CHECK (("valid_to" IS NULL AND "closure_reason" IS NULL) OR ("valid_to" IS NOT NULL AND char_length("closure_reason") BETWEEN 1 AND 500)),
+  CONSTRAINT "process_legal_restrictions_closure_reason_ck" CHECK (("valid_to" IS NULL AND "closure_reason" IS NULL) OR ("valid_to" IS NOT NULL AND "closure_reason" IS NOT NULL AND char_length("closure_reason") BETWEEN 1 AND 500)),
   CONSTRAINT "process_legal_restrictions_case_number_ck" CHECK ("case_number" IS NULL OR char_length("case_number") BETWEEN 1 AND 120),
   CONSTRAINT "process_legal_restrictions_tenant_id_fkey" FOREIGN KEY ("tenant_id") REFERENCES "tenants"("id") ON DELETE RESTRICT ON UPDATE CASCADE,
   CONSTRAINT "process_legal_restrictions_process_fkey" FOREIGN KEY ("tenant_id", "process_id") REFERENCES "impound_processes"("tenant_id", "id") ON DELETE RESTRICT ON UPDATE CASCADE
