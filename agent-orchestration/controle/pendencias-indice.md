@@ -27,15 +27,15 @@
 
 | | qtde |
 |---|---:|
-| Cabecalhos `## P-` | **1530** |
-| IDs distintos | 1515 |
-| **ABERTAS** | **1185** |
+| Cabecalhos `## P-` | **1531** |
+| IDs distintos | 1516 |
+| **ABERTAS** | **1186** |
 | — das quais **diferidas** (balde C) | 61 |
-| — das quais **ativas nesta rodada** | **1124** |
+| — das quais **ativas nesta rodada** | **1125** |
 | **CONTRADITORIAS** (exigem decisao) | **0** |
 | FECHADAS | 341 |
 
-> O placar conta **cabecalhos**, nao pendencias distintas: **1530 cabecalhos para 1515 IDs**, porque
+> O placar conta **cabecalhos**, nao pendencias distintas: **1531 cabecalhos para 1516 IDs**, porque
 > **10 IDs aparecem mais de uma vez** (emendas apensadas, §A2). Quem citar "N pendencias abertas"
 > deve dizer qual das duas reguas esta usando.
 
@@ -70,7 +70,7 @@
 | ID | linha | severidade | dono | titulo |
 |---|--:|---|---|---|
 
-## ABERTAS · balde A — material — 456
+## ABERTAS · balde A — material — 457
 
 | ID | linha | severidade | dono | titulo |
 |---|--:|---|---|---|
@@ -530,6 +530,7 @@
 | `P-RBAC-PLATFORM-ADMIN-SEM-CONCESSAO-GLOBAL` | 18811 | MÉDIA | sim | P-RBAC-PLATFORM-ADMIN-SEM-CONCESSAO-GLOBAL (2026-12-05) — no banco semeado, o papel de p |
 | `P-REL-TELA-LEGADO-ACAO-403` | 18839 | MÉDIA | sim | P-REL-TELA-LEGADO-ACAO-403 (2026-12-06) — ação de liberação e regra de tela do legado |
 | `P-IMP-F2-JUDICIAL-LIGACAO-01B` | 18845 | MÉDIA | sim | P-IMP-F2-JUDICIAL-LIGACAO-01B (2026-12-06) — ligação do termo judicial à fonte 01b |
+| `P-IMP-F2-REIMPRESSAO-APOS-SAIDA` | 18851 | MÉDIA | sim | P-IMP-F2-REIMPRESSAO-APOS-SAIDA (2026-12-06) — termo após conclusão da liberação |
 
 ## ABERTAS · balde B — processo/registro — 668
 

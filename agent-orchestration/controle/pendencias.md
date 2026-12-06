@@ -18847,3 +18847,10 @@ Origem de todas: o diário do orquestrador fora do repositório (`REGISTRO-PENDE
 - **status:** ABERTA · **gravidade:** MÉDIA (leitura do bloco, declarada) · **dono:** bloco do termo judicial · **bloqueia:** não a F2a.
 - **fato:** o plano F2 (§4.4 e §E1.2) registra que a 01b ainda não entrega à F2 o dado necessário para escolher o título judicial. A F2a devolve `titleVariant=DEFAULT` e não cria um estado judicial provisório.
 - **critério de encerramento:** emenda do plano dono da 01b definindo a origem e a passagem do dado até o DTO do termo, seguida de implementação e testes no bloco correspondente.
+
+## P-IMP-F2-REIMPRESSAO-APOS-SAIDA (2026-12-06) — termo após conclusão da liberação
+
+- **status:** ABERTA · **gravidade:** MÉDIA (leitura do bloco, declarada) · **dono:** decisão de produto e bloco próprio · **bloqueia:** não a F2a.
+- **fato:** `getActiveReleaseView` em memória e Prisma filtra apenas `IN_PROGRESS` e `AUTHORIZED`. A F2a usa esse leitor, portanto não recupera uma liberação `COMPLETED` para reimpressão depois da saída. O botão existente abre o comprovante enquanto o painel tem a liberação em curso.
+- **pergunta ao dono:** a reimpressão depois da saída deve existir no ERP como no sistema legado? A F2a não adicionou essa função.
+- **critério de encerramento:** resposta de produto; se aprovada, plano de leitura por liberação concluída com autorização, alçada, máscara e testes de reimpressão.
