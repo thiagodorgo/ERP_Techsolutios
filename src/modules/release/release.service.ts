@@ -5,9 +5,23 @@ import type { ImpoundRepository } from "../impound/impound.repository.js";
 import { getMemoryImpoundRepositoryForTests } from "../impound/impound.service.js";
 import { resolveTransition } from "../impound/impound.transitions.js";
 import type { CanonicalValue } from "../impound/impound.types.js";
+import type { PrismaClient } from "@prisma/client";
+import { canAccessScopedResource, resolveActorAccessScope, type UserAccessScopeReader } from "../core-saas/access-scope/user-access-scope.js";
+import { RlsUserAccessScopeRepository } from "../core-saas/repositories/user-access-scope.repository.js";
+import { getMemoryBranchRepositoryForTests } from "../branches/branch.service.js";
+import { RlsPrismaBranchRepository } from "../branches/branch-prisma.repository.js";
+import { RlsPrismaYardRepository } from "../yard/yard-prisma.repository.js";
+import { getMemoryVehicleTypeRepositoryForTests } from "../vehicle-types/vehicle-types.service.js";
+import { RlsPrismaVehicleTypeRepository } from "../vehicle-types/vehicle-types-prisma.repository.js";
+import { getMemoryProcessPartyRoleRepositoryForTests } from "../parties/process-party.service.js";
+import { RlsPrismaProcessPartyRoleRepository } from "../parties/process-party-prisma.repository.js";
+import { getMemoryPartyRepositoryForTests } from "../parties/party.service.js";
+import { RlsPrismaPartyRepository } from "../parties/party-prisma.repository.js";
+import { RlsPrismaImpoundRepository } from "../impound/impound-prisma.repository.js";
 import { getMemoryYardRepositoryForTests } from "../yard/yard.service.js";
 import { buildPartySnapshot, createMemoryProcessPartyService } from "../parties/process-party.service.js";
 import { InMemoryReleaseRepository, type ReleaseRepository } from "./release.repository.js";
+import { RELEASE_PERMISSIONS } from "./release.routes.js";
 import { isAutomaticallyManagedReleaseRequirement } from "./release-document-requirements.js";
 import {
   ReleaseError,
@@ -17,6 +31,8 @@ import {
   type ReleasePartiesPort,
   type ReleaseRequirementCheck,
   type ReleaseView,
+  type ReleaseTerm,
+  type ReleaseTermReaders,
 } from "./release.types.js";
 import {
   maskAuthorityReference,
@@ -59,7 +75,76 @@ export class ReleaseService {
     private readonly closeDailies: ReleaseCloseDailiesPort,
     // B-LEG-M08-03 — pessoas do processo (opcional p/ composições existentes; o caminho por pessoa exige o port).
     private readonly parties?: ReleasePartiesPort,
+    private readonly termReaders?: ReleaseTermReaders,
   ) {}
+
+  async getTerm(actor: { tenantId: string; userId: string; permissions: readonly string[] }, processId: string): Promise<ReleaseTerm> {
+    const termReaders = this.termReaders;
+    if (!termReaders) {
+      throw new ReleaseError(503, "RELEASE_TERM_UNAVAILABLE", "term_unavailable", "Release term is unavailable.");
+    }
+    if (!actor.permissions.includes(RELEASE_PERMISSIONS.process)) {
+      throw new ReleaseError(403, "FORBIDDEN", "permission_required", "Release processing permission is required.");
+    }
+    const termTenantId = actor.tenantId;
+    const normalizedId = parseRequiredUuid(processId, "processId");
+    const process = await this.impound.findProcessById(termTenantId, normalizedId);
+    if (!process) {
+      throw new ReleaseError(404, "RELEASE_PROCESS_NOT_FOUND", "process_not_found", "Custody process was not found.");
+    }
+    const scope = await resolveActorAccessScope(termReaders.accessScopes, { tenantId: termTenantId, userId: actor.userId });
+    if (!canAccessScopedResource(scope, { yardId: process.yardId, authorityId: process.profileId })) {
+      throw new ReleaseError(404, "RELEASE_PROCESS_NOT_FOUND", "process_not_found", "Custody process was not found.");
+    }
+    const view = await this.repository.getActiveReleaseView(termTenantId, normalizedId);
+    if (!view) {
+      throw new ReleaseError(404, "RELEASE_NOT_FOUND", "release_not_found", "No release in progress for this process.");
+    }
+    const yard = process.yardId ? await termReaders.yards.findYardById(termTenantId, process.yardId) : undefined;
+    if (!yard) {
+      throw new ReleaseError(404, "RELEASE_PROCESS_NOT_FOUND", "process_not_found", "Custody process was not found.");
+    }
+    const branch = yard.branchId ? await termReaders.branches.findById(termTenantId, yard.branchId) : undefined;
+    if (yard.branchId && !branch) {
+      throw new ReleaseError(404, "RELEASE_PROCESS_NOT_FOUND", "process_not_found", "Custody process was not found.");
+    }
+    const [vehicleType, roles, legalParty, events, recipientParty] = await Promise.all([
+      process.vehicleTypeId ? termReaders.vehicleTypes.findById(termTenantId, process.vehicleTypeId) : undefined,
+      termReaders.processParties.listByProcess(termTenantId, normalizedId),
+      termReaders.parties.findLegalParty(termTenantId, { type: "ORGANIZATION" }),
+      termReaders.events.listEvents(termTenantId, normalizedId),
+      view.release.recipientPartyId ? termReaders.parties.findById(termTenantId, view.release.recipientPartyId) : undefined,
+    ]);
+    const owner = roles.find((row) => row.role === "OWNER" && !row.endedAt);
+    const ownerDocument = owner?.snapshot.documentKey ?? "";
+    const personalDataRead = actor.permissions.includes("parties:read_personal");
+    if (personalDataRead) { // release-term-log-access
+      const partyId = owner?.partyId ?? view.release.recipientPartyId;
+      if (partyId) {
+        await termReaders.parties.logAccess({ tenantId: termTenantId, partyId, actorId: actor.userId, fieldClass: "PERSONAL_DATA", purpose: "termo de liberação" });
+      }
+    }
+    const issuerDocument = legalParty?.documentKey ?? "";
+    const source = branch ?? yard;
+    const address = branch
+      ? joinAddress(branch.street, branch.number, branch.district, branch.city, branch.state)
+      : joinAddress(yard.street, yard.addressNumber, yard.addressNeighborhood, yard.addressCity, yard.addressState);
+    const city = yard.addressCity ?? "";
+    const state = yard.addressState ?? "";
+    const settlement = [...events].filter((event) => event.type === "SETTLEMENT").sort((a, b) => b.occurredAt.getTime() - a.occurredAt.getTime())[0];
+    const entered = process.enteredAt;
+    const zone = yard.timezone;
+    return {
+      kind: view.release.kind,
+      issuer: { legalName: legalParty?.displayName ?? "", document: issuerDocument, configured: Boolean(legalParty) },
+      letterhead: { source: branch ? "BRANCH" : "YARD", branchId: branch?.id ?? null, hasLogo: Boolean(branch?.logoAttachmentId), address, phone: source.phone ?? "", email: branch ? branch.companyEmail ?? "" : yard.email ?? "" },
+      vehicle: { enteredDate: entered ? new Intl.DateTimeFormat("pt-BR", { timeZone: zone, day: "2-digit", month: "2-digit", year: "numeric" }).format(entered) : "", enteredTime: entered ? new Intl.DateTimeFormat("pt-BR", { timeZone: zone, hour: "2-digit", minute: "2-digit", hour12: false }).format(entered) : "", origin: process.originAuthority, removalDocumentNumber: process.removalDocumentNumber ?? "", typeName: vehicleType?.name ?? "", plate: process.vehiclePlate ?? "", brand: process.vehicleBrand ?? "", model: process.vehicleModel ?? "", color: process.vehicleColor ?? "", chassis: process.vehicleChassis ?? "", renavam: process.vehicleRenavam ?? "", ownerName: process.ownerName ?? "", ownerDocument },
+      recipient: { name: view.release.recipientName ?? "", document: view.release.recipientDocument ?? "", documentKind: recipientParty?.documentType === "FOREIGN" ? "FOREIGN" : "CPF_CNPJ", phone: recipientParty?.contacts.find((contact) => contact.kind === "PHONE" && contact.isCurrent)?.phone ?? "" },
+      yard: { addressLine: yard.address, neighborhood: yard.addressNeighborhood ?? "", cityState: city && state ? `${city} - ${state}` : city || state, city },
+      amount: { receivedTotal: view.release.settledTotal ?? "", paidAt: settlement?.occurredAt.toISOString() ?? null, releasedAt: view.release.releasedAt?.toISOString() ?? null },
+      personalDataRead,
+    };
+  }
 
   // B-LEG-M08-03 — quem retira: pessoa do processo (papel ativo deriva a relação; ATTORNEY exige procuração no
   // retrato) ou terceiro com autorização explícita (vira papel RECIPIENT com a autorização no retrato). Os campos
@@ -414,6 +499,36 @@ const memoryReleaseRepository = new InMemoryReleaseRepository(
 );
 const memoryChargeService = createMemoryChargeService();
 let defaultReleaseServicePromise: Promise<ReleaseService> | undefined;
+let memoryTermAccessScopes: UserAccessScopeReader | undefined;
+
+export function setMemoryReleaseTermAccessScopesForTests(reader: UserAccessScopeReader): void {
+  memoryTermAccessScopes = reader;
+}
+
+function memoryReleaseTermReaders(): ReleaseTermReaders {
+  const impound = getMemoryImpoundRepositoryForTests();
+  return {
+    accessScopes: memoryTermAccessScopes ?? { listByUserForTenant: async () => [{ scope_type: "ORGANIZATION" }] },
+    yards: getMemoryYardRepositoryForTests(),
+    branches: getMemoryBranchRepositoryForTests(),
+    vehicleTypes: getMemoryVehicleTypeRepositoryForTests(),
+    processParties: getMemoryProcessPartyRoleRepositoryForTests(),
+    parties: getMemoryPartyRepositoryForTests(),
+    events: impound,
+  };
+}
+
+export function buildPrismaReleaseTermReaders(client: PrismaClient): ReleaseTermReaders {
+  return {
+    accessScopes: new RlsUserAccessScopeRepository(client),
+    yards: new RlsPrismaYardRepository(client),
+    branches: new RlsPrismaBranchRepository(client),
+    vehicleTypes: new RlsPrismaVehicleTypeRepository(client),
+    processParties: new RlsPrismaProcessPartyRoleRepository(client),
+    parties: new RlsPrismaPartyRepository(client),
+    events: new RlsPrismaImpoundRepository(client),
+  };
+}
 
 export function createMemoryReleaseService(): ReleaseService {
   return new ReleaseService(
@@ -422,6 +537,7 @@ export function createMemoryReleaseService(): ReleaseService {
     (tenantId, processId, now) => memoryChargeService.getReleaseChargeState(tenantId, processId, now),
     (tenantId, processId, now, actorId) => memoryChargeService.accrueProcess(tenantId, processId, now, actorId),
     createMemoryProcessPartyService(),
+    memoryReleaseTermReaders(),
   );
 }
 
@@ -439,10 +555,12 @@ export async function createDefaultReleaseService(): Promise<ReleaseService> {
 
 export function resetReleaseRuntimeForTests(): void {
   memoryReleaseRepository.reset();
+  memoryTermAccessScopes = undefined;
   defaultReleaseServicePromise = undefined;
 }
 
 async function createPrismaReleaseService(): Promise<ReleaseService> {
+  const { prisma } = await import("../../database/prisma.js");
   const { createPrismaReleaseRepository } = await import("./release-prisma.repository.js");
   const { createPrismaImpoundRepository } = await import("../impound/impound-prisma.repository.js");
   const { createDefaultChargeService } = await import("../charging/charge.service.js");
@@ -459,5 +577,16 @@ async function createPrismaReleaseService(): Promise<ReleaseService> {
     (tenantId, processId, now) => chargeService.getReleaseChargeState(tenantId, processId, now),
     (tenantId, processId, now, actorId) => chargeService.accrueProcess(tenantId, processId, now, actorId),
     parties,
+    buildPrismaReleaseTermReaders(prisma),
   );
+}
+
+function joinAddress(
+  street: string | null | undefined,
+  number: string | null | undefined,
+  district: string | null | undefined,
+  city: string | null | undefined,
+  state: string | null | undefined,
+): string {
+  return [street, number, district, city, state].filter(Boolean).join(", ");
 }

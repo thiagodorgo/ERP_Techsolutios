@@ -5,7 +5,9 @@ import type {
   ReleaseRequirementCheck,
   ReleaseStatus,
   ReleaseView,
+  ReleaseTerm,
 } from "./release.types.js";
+import { maskDocument } from "../parties/party.dto.js";
 
 // Labels PT-BR (neutralidade white-label: "autoridade/órgão/proprietário/quem retira", NUNCA "polícia").
 const KIND_LABELS: Record<ReleaseKind, string> = {
@@ -90,5 +92,40 @@ export function toReleaseViewDto(view: ReleaseView) {
   return {
     data: toImpoundReleaseDto(view.release),
     checks: view.checks.map(toReleaseRequirementCheckDto),
+  };
+}
+
+export function toReleaseTermDto(term: ReleaseTerm) {
+  const ownerDocument = term.vehicle.ownerDocument;
+  const personalDataMasked = !term.personalDataRead;
+  return {
+    kind: term.kind,
+    titleVariant: "DEFAULT" as const,
+    issuer: term.issuer,
+    letterhead: term.letterhead,
+    vehicle: {
+      enteredDate: term.vehicle.enteredDate,
+      enteredTime: term.vehicle.enteredTime,
+      origin: term.vehicle.origin,
+      removalDocumentNumber: term.vehicle.removalDocumentNumber,
+      typeName: term.vehicle.typeName,
+      plate: term.vehicle.plate,
+      brand: term.vehicle.brand,
+      model: term.vehicle.model,
+      color: term.vehicle.color,
+      chassis: term.vehicle.chassis,
+      renavam: term.vehicle.renavam,
+      ownerName: term.vehicle.ownerName,
+      ownerDocument: term.personalDataRead ? ownerDocument : (maskDocument(ownerDocument) ?? ""),
+    },
+    recipient: {
+      name: term.recipient.name,
+      document: term.recipient.document,
+      documentKind: term.recipient.documentKind,
+      phone: term.personalDataRead ? term.recipient.phone : (maskDocument(term.recipient.phone) ?? ""),
+    },
+    yard: term.yard,
+    amount: term.amount,
+    personalDataMasked, // release-term-allowlist
   };
 }
