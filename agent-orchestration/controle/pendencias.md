@@ -18854,3 +18854,27 @@ Origem de todas: o diário do orquestrador fora do repositório (`REGISTRO-PENDE
 - **fato:** `getActiveReleaseView` em memória e Prisma filtra apenas `IN_PROGRESS` e `AUTHORIZED`. A F2a usa esse leitor, portanto não recupera uma liberação `COMPLETED` para reimpressão depois da saída. O botão existente abre o comprovante enquanto o painel tem a liberação em curso.
 - **pergunta ao dono:** a reimpressão depois da saída deve existir no ERP como no sistema legado? A F2a não adicionou essa função.
 - **critério de encerramento:** resposta de produto; se aprovada, plano de leitura por liberação concluída com autorização, alçada, máscara e testes de reimpressão.
+
+## P-IMP-F2C-ITENS-COBRADOS (2026-12-06) — itens cobrados e observação no termo de liberação
+
+- **status:** ABERTA · **gravidade:** MÉDIA (leitura do bloco, declarada) · **dono:** F2c-srv e F2c-web (plano B-LEG-IMPRESSOS-F2, Emenda 3) · **bloqueia:** não a F2b.
+- **fato:** a folha do termo da F2b sai sem os elementos #34–#35 do molde ("Itens Cobrados" e a tabela) e sem dado para o #36 (`Obs:`); a regra do `Obs:` já está na folha, por propriedade e sem chamador. Medido no raster 150 DPI da F2b: a faixa de 340 a 360 pt só tem tinta no velho.
+- **critério de encerramento:** F2c-srv e F2c-web na `main`, com o bloco de itens e a observação ligados ao termo e conferidos no raster contra a referência do acervo.
+
+## P-IMP-F2B-DATA-NO-FUSO-DO-PATIO (2026-12-06) — data e hora do termo no fuso do pátio
+
+- **status:** ABERTA · **gravidade:** BAIXA (leitura do bloco, declarada) · **dono:** bloco do termo no servidor (sucessor da F2a) · **bloqueia:** não a F2b.
+- **fato:** o plano F2 (§2) quer `paidAt` e `releasedAt` "no fuso do pátio"; o DTO da F2a manda os dois como instantes ISO, sem o fuso, e a folha da F2b formata no fuso do navegador (padrão do sistema). Para quem imprime em outro fuso, a data pode trocar de dia.
+- **critério de encerramento:** o servidor formata as duas datas no fuso do pátio (como já faz com `enteredDate`), com teste de virada de dia.
+
+## P-IMP-F2B-ENDERECO-DO-EMITENTE (2026-12-06) — separadores do endereço no timbre do termo
+
+- **status:** ABERTA · **gravidade:** BAIXA (leitura do bloco, declarada) · **dono:** bloco do termo no servidor (sucessor da F2a) · **bloqueia:** não a F2b.
+- **fato:** o §1.1 #4 do plano F2 quer `rua, número - bairro - cidade - UF`; o `joinAddress` da F2a junta todas as partes com `, `. A folha da F2b imprime o que o servidor manda, sem reformatar.
+- **critério de encerramento:** o servidor monta o endereço no formato do molde, com teste da string exata.
+
+## P-IMP-F2B-RODAPE-CORPO (2026-12-06) — corpo da nota de rodapé do termo: 10 pt no acervo, 8 pt no plano
+
+- **status:** FECHADA (2026-12-06, PR #774, Emenda 6 do plano: vale o velho, 10 pt com a mesma fonte e cor da declaração, pelo limite do dono `D-DONO-0512-IMPRESSOS-IGUAL-LEGADO`; folha ajustada, teste "T-imp-02 rodapé do recibo" vermelho com 8 pt no head 4ec50fff6 e verde com 10 pt; raster das 4 variantes refeito, faixa 790–810 pt com 0 px de diferença > 64). Valor anterior: ABERTA · **gravidade:** BAIXA (leitura do bloco, declarada) · **dono:** emenda do plano B-LEG-IMPRESSOS-F2 · **bloqueia:** não a F2b.
+- **fato:** no raster da F2b, a nota de rodapé do velho sai em 10 pt: o tamanho 10 definido antes da declaração continua valendo até o rodapé no molde do acervo. O §1.1 #43 do plano diz 8 pt, e a F2b seguiu o plano. O dev não decidiu a divergência.
+- **critério de encerramento:** emenda do plano fixando o corpo (8 ou 10 pt) e, se mudar, o ajuste da folha com o raster refeito.

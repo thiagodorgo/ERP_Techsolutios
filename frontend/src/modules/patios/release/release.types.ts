@@ -113,3 +113,54 @@ export type ReleaseApiContext = {
   readonly role?: string;
   readonly permissions?: string[];
 };
+
+// B-LEG-IMPRESSOS-F2b — GET /impound-processes/:id/release/term (F2a): o termo de liberação no molde do sistema velho.
+// Espelha `toReleaseTermDto` (src/modules/release/release.dto.ts) — allowlist fechada, sem id de anexo, caminho,
+// chave de armazenamento nem tenant_id. Os dados pessoais (documento do proprietário, telefone de quem retira) já vêm
+// mascarados do servidor quando o perfil não tem permissão; a UI nunca desmascara.
+export type ReleaseTermIssuer = { readonly legalName: string; readonly document: string; readonly configured: boolean };
+export type ReleaseTermLetterhead = {
+  readonly source: "BRANCH" | "YARD";
+  readonly branchId: string | null;
+  readonly hasLogo: boolean;
+  readonly address: string;
+  readonly phone: string;
+  readonly email: string;
+};
+export type ReleaseTermVehicle = {
+  readonly enteredDate: string;
+  readonly enteredTime: string;
+  readonly origin: string;
+  readonly removalDocumentNumber: string;
+  readonly typeName: string;
+  readonly plate: string;
+  readonly brand: string;
+  readonly model: string;
+  readonly color: string;
+  readonly chassis: string;
+  readonly renavam: string;
+  readonly ownerName: string;
+  readonly ownerDocument: string;
+};
+export type ReleaseTermRecipient = {
+  readonly name: string;
+  readonly document: string;
+  readonly documentKind: "CPF_CNPJ" | "FOREIGN";
+  readonly phone: string;
+};
+export type ReleaseTermYard = { readonly addressLine: string; readonly neighborhood: string; readonly cityState: string; readonly city: string };
+/** receivedTotal = string canônica "0.00" ("" sem quitação); paidAt/releasedAt = instantes ISO ou null. */
+export type ReleaseTermAmount = { readonly receivedTotal: string; readonly paidAt: string | null; readonly releasedAt: string | null };
+
+export type ReleaseTerm = {
+  readonly kind: ReleaseKind;
+  /** "DEFAULT" | "PRF" no contrato; valor desconhecido é preservado e a folha cai no título comum. */
+  readonly titleVariant: string;
+  readonly issuer: ReleaseTermIssuer;
+  readonly letterhead: ReleaseTermLetterhead;
+  readonly vehicle: ReleaseTermVehicle;
+  readonly recipient: ReleaseTermRecipient;
+  readonly yard: ReleaseTermYard;
+  readonly amount: ReleaseTermAmount;
+  readonly personalDataMasked: boolean;
+};

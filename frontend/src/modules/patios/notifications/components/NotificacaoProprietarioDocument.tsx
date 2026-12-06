@@ -6,7 +6,14 @@ import { Alert, Button, Skeleton } from "../../../../components/ui";
 import { ApiError } from "../../../../services/api/client";
 import { BranchLetterhead, branchDisplayName } from "../../../registry/branches/components/BranchLetterhead";
 import { formatBranchAddress, formatCnpj } from "../../../registry/branches/branches.adapter";
-import { isIssuingBranchSettled, useIssuingBranch, type IssuingBranchState } from "../../../registry/branches/useIssuingBranch";
+import {
+  isIssuingBranchSettled,
+  isIssuingLogoSettled,
+  useIssuingBranch,
+  useIssuingLogo,
+  type IssuingBranchState,
+  type IssuingLogoState,
+} from "../../../registry/branches/useIssuingBranch";
 import { formatDateTime } from "../../processes/processes.adapter";
 import { getProcess } from "../../processes/processes.service";
 import type { ProcessDetail } from "../../processes/processes.types";
@@ -96,9 +103,12 @@ export function NotificacaoProprietarioDocument({
   issuedAt,
   recipientLabel,
   fallbackName,
+  printLogo,
 }: {
   readonly process: ProcessDetail;
   readonly issuingBranch: IssuingBranchState;
+  /** B-LEG-IMPRESSOS-F2b (E4.1/E5.3) — logo do pátio carregado à parte do cadastro. */
+  readonly printLogo?: IssuingLogoState;
   readonly issuedAt: string;
   readonly recipientLabel?: string | null;
   readonly fallbackName?: string | null;
@@ -116,7 +126,7 @@ export function NotificacaoProprietarioDocument({
   const cnpj = issuingBranch.status === "ready" ? formatCnpj(issuingBranch.branch.cnpj) : null;
   return (
     <article className="notificacao-proprietario__doc">
-      <BranchLetterhead state={issuingBranch} fallbackName={fallbackName} />
+      <BranchLetterhead state={issuingBranch} fallbackName={fallbackName} printLogo={printLogo} />
       <h1 style={titleStyle}>{`Notificação de retirada de veículo ${monthYear(issuedAt)}`.trim()}</h1>
       <p style={textStyle}>{notificacaoBodyText(process, issuingBranch)}</p>
       <table style={table}>
@@ -317,8 +327,11 @@ export function NotificacaoProprietarioPrint({
   }, [context, processId, attempt]);
 
   const yardId = load.status === "ready" ? load.process.yardId : null;
-  const issuingBranch = useIssuingBranch(load.status === "ready" ? context : undefined, yardId);
-  const printReady = load.status === "ready" && isIssuingBranchSettled(issuingBranch);
+  // B-LEG-IMPRESSOS-F2b (E4.1/E5.3) — o logo vem à parte do cadastro; o cadastro não baixa imagem (modo external) e
+  // Imprimir espera as DUAS decisões. Carregar logo ou imprimir não envia nem grava notificação.
+  const issuingBranch = useIssuingBranch(load.status === "ready" ? context : undefined, yardId, undefined, { logoMode: "external" });
+  const printLogo = useIssuingLogo(load.status === "ready" ? context : undefined, yardId);
+  const printReady = load.status === "ready" && isIssuingBranchSettled(issuingBranch) && isIssuingLogoSettled(printLogo);
 
   return (
     <div style={overlay} role="presentation">
@@ -357,6 +370,7 @@ export function NotificacaoProprietarioPrint({
             <NotificacaoProprietarioDocument
               process={load.process}
               issuingBranch={issuingBranch}
+              printLogo={printLogo}
               issuedAt={issuedAt}
               recipientLabel={recipientLabel}
               fallbackName={fallbackName}

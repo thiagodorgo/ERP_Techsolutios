@@ -1,0 +1,697 @@
+// B-LEG-IMPRESSOS-F2b — T-imp-02: a folha do termo de liberação no MOLDE do sistema velho (D-DONO-0512-IMPRESSOS-IGUAL-
+// LEGADO). Oráculo: `tests/fixtures/impressos/release.json`, montado a partir do fonte do velho (imprLiberacao, jsPDF A4
+// em pt), independente do componente. Prende a SEQUÊNCIA (grupos na ordem de desenho do velho), a GEOMETRIA (x/y da
+// linha de base, corpo e peso de cada texto, as 4 réguas), o TEXTO fixo byte a byte e as variantes; e, no modal, o
+// logo pela rota da filial do próprio termo (sem ler cadastro de pátio nem de filial), os estados e quem abre.
+// A borda de rede (fetch) é o único dublê. Todos os dados são fictícios (repositório público).
+
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import test from "node:test";
+
+import { elements, installMiniDom, propsOf, text, type MiniDomElement, type MiniDomNode } from "./helpers/mini-dom";
+
+process.env.VITE_USE_MOCKS = "false";
+const dom = installMiniDom();
+
+// Object URLs rastreados: quem criou e quem revogou.
+let objectUrlSeq = 0;
+const createdUrls: string[] = [];
+const revokedUrls: string[] = [];
+const urlStatics = URL as unknown as { createObjectURL: (blob: Blob) => string; revokeObjectURL: (url: string) => void };
+urlStatics.createObjectURL = () => {
+  objectUrlSeq += 1;
+  const url = `blob:logo-${objectUrlSeq}`;
+  createdUrls.push(url);
+  return url;
+};
+urlStatics.revokeObjectURL = (url: string) => {
+  revokedUrls.push(url);
+};
+
+// Decodificação da imagem sob controle do teste (sem relógio): enquanto o portão está fechado, `decode()` espera.
+type Gate = { promise: Promise<void>; open: () => void; fail: () => void };
+let decodeGate: Gate | null = null;
+function holdDecode(): Gate {
+  let open!: () => void;
+  let fail!: () => void;
+  const promise = new Promise<void>((resolve, reject) => {
+    open = resolve;
+    fail = () => reject(new Error("imagem ilegível"));
+  });
+  decodeGate = { promise, open, fail };
+  return decodeGate;
+}
+class ControlledImage {
+  src = "";
+  decode(): Promise<void> {
+    return decodeGate ? decodeGate.promise : Promise.resolve();
+  }
+}
+(globalThis as unknown as { Image: unknown }).Image = ControlledImage;
+
+let printCalls = 0;
+(dom.win as unknown as { print: () => void }).print = () => {
+  printCalls += 1;
+};
+
+const React = await import("react");
+const { createRoot } = await import("react-dom/client");
+const { MemoryRouter } = await import("react-router-dom");
+const { setStoredAuthSession } = await import("../src/modules/auth/auth.storage");
+const { mockSession } = await import("../src/mocks/auth/context");
+const { AuthProvider } = await import("../src/providers/AuthProvider");
+const { TenantProvider } = await import("../src/providers/TenantProvider");
+const { PermissionProvider } = await import("../src/providers/PermissionProvider");
+const { TermoLiberacaoFolha } = await import("../src/modules/patios/release/components/TermoLiberacaoFolha");
+const { ComprovanteLiberacao } = await import("../src/modules/patios/release/components/ComprovanteLiberacao");
+const { LiberacaoPanel } = await import("../src/modules/patios/release/components/LiberacaoPanel");
+const { getReleaseTerm } = await import("../src/modules/patios/release/release.service");
+
+const act = (React as unknown as { act: (callback: () => Promise<void> | void) => Promise<void> }).act;
+(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+const h = React.createElement;
+
+const settle = async () => {
+  for (let step = 0; step < 10; step += 1) {
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+  }
+};
+
+// ================================================ Oráculo (fixture) ================================================
+
+type Label = { key: string; text: string; x: number; y: number; valueX: number; foreign?: { text: string; x: number } };
+type Element = { key: string; group: string; x: number; y: number; size: number; bold: boolean | null; text: string | null };
+type Case = {
+  term: Record<string, unknown> & { titleVariant: string; letterhead: { hasLogo: boolean; branchId: string | null } };
+  props: { judicialBalance?: string; observation?: string; today?: string };
+  expected: Record<string, string>;
+  absent: string[];
+};
+type Fixture = {
+  page: { widthPt: number; heightPt: number };
+  textFillGray: number;
+  order: string[];
+  logo: { x: number; y: number; width: number; height: number };
+  labels: Label[];
+  labelFont: { size: number; bold: boolean };
+  valueFont: { size: number; bold: boolean };
+  elements: Element[];
+  prfTitle: { key: string; x: number; y: number; text: string }[];
+  rules: number[];
+  ruleX: [number, number];
+  declaration: string[];
+  obs: { label: string; x: number; y: number; textY: number };
+  amountWeight: { withoutObservation: "bold" | "normal"; withObservation: "bold" | "normal" };
+  absentUntilF2c: string[];
+  oldLabelsOutsideMold: string[];
+  termKeys: Record<string, string[]>;
+  cases: Record<string, Case>;
+};
+
+const FIX = JSON.parse(readFileSync(new URL("./fixtures/impressos/release.json", import.meta.url), "utf8")) as Fixture;
+const GRAY = `#${FIX.textFillGray.toString(16).padStart(2, "0").repeat(3)}`;
+const LETTERHEAD_KEYS = ["razao_social", "cnpj", "endereco", "telefone", "email"] as const;
+
+// Lista fechada do DTO da F2a, copiada do T-F2a-01 (`tests/release-term.test.ts`).
+const T_F2A_01_KEYS = {
+  root: ["kind", "titleVariant", "issuer", "letterhead", "vehicle", "recipient", "yard", "amount", "personalDataMasked"],
+  issuer: ["legalName", "document", "configured"],
+  letterhead: ["source", "branchId", "hasLogo", "address", "phone", "email"],
+  vehicle: ["enteredDate", "enteredTime", "origin", "removalDocumentNumber", "typeName", "plate", "brand", "model", "color", "chassis", "renavam", "ownerName", "ownerDocument"],
+  recipient: ["name", "document", "documentKind", "phone"],
+  yard: ["addressLine", "neighborhood", "cityState", "city"],
+  amount: ["receivedTotal", "paidAt", "releasedAt"],
+};
+
+// ================================================ Arnês ================================================
+
+const all = (root: MiniDomNode, match: (el: MiniDomElement) => boolean) => elements(root, match);
+const byTermo = (root: MiniDomNode, key: string) => all(root, (el) => el.getAttribute("data-termo") === key);
+const byAria = (root: MiniDomNode, label: string) => all(root, (el) => el.getAttribute("aria-label") === label)[0];
+const num = (el: MiniDomElement, attr: string) => Number(el.getAttribute(attr));
+const isDisabled = (el: MiniDomElement) => Boolean(propsOf(el).disabled);
+const termLogos = (root: MiniDomNode) => all(root, (el) => el.localName === "image" && el.getAttribute("data-branch-logo") !== null);
+const printSheet = (root: MiniDomNode) => all(root, (el) => el.getAttribute("data-release-print-sheet") !== null)[0];
+
+async function mount(node: React.ReactElement) {
+  const container = dom.doc.body.appendChild(dom.doc.createElement("div"));
+  const root = createRoot(container as unknown as Element);
+  await act(async () => {
+    root.render(node);
+  });
+  return {
+    container,
+    unmount: async () => {
+      await act(async () => root.unmount());
+      dom.doc.body.removeChild(container);
+    },
+  };
+}
+
+async function press(el: MiniDomElement | undefined, what: string) {
+  assert.ok(el, `elemento para clicar não encontrado: ${what}`);
+  const onClick = propsOf(el).onClick as ((event: unknown) => void) | undefined;
+  assert.equal(typeof onClick, "function", `onClick ausente em ${what}`);
+  await act(async () => {
+    onClick!({ preventDefault() {}, stopPropagation() {} });
+  });
+  await settle();
+}
+
+function folhaProps(name: string) {
+  const c = FIX.cases[name];
+  return {
+    term: c.term as never,
+    judicialBalance: c.props.judicialBalance,
+    observation: c.props.observation,
+    today: c.props.today ? new Date(c.props.today) : undefined,
+  };
+}
+
+async function renderFolha(name: string, extra: Record<string, unknown> = {}) {
+  return mount(h(TermoLiberacaoFolha, { ...folhaProps(name), ...extra }));
+}
+
+/** Um único nó com a chave; o seu texto, posição, corpo e peso. */
+function single(root: MiniDomNode, key: string, caso: string): MiniDomElement {
+  const found = byTermo(root, key);
+  assert.equal(found.length, 1, `${caso}/${key}: exatamente um nó`);
+  return found[0];
+}
+
+function assertText(el: MiniDomElement, spec: { x: number; y: number; size: number; bold: boolean; text: string }, where: string) {
+  assert.equal(text(el), spec.text, `${where}: texto literal`);
+  assert.equal(num(el, "x"), spec.x, `${where}: x`);
+  assert.equal(num(el, "y"), spec.y, `${where}: linha de base`);
+  assert.equal(num(el, "font-size"), spec.size, `${where}: corpo da fonte`);
+  assert.equal(el.getAttribute("font-weight"), spec.bold ? "bold" : "normal", `${where}: peso`);
+  assert.equal(el.getAttribute("fill")?.toLowerCase(), GRAY, `${where}: cinza ${FIX.textFillGray}`);
+}
+
+function expectedGroups(c: Case): string[] {
+  return FIX.order.filter((group) => {
+    if (group === "charges") return false; // #34–#35 só na F2c
+    if (group === "obs") return !c.absent.includes("obsLabel");
+    if (group === "date") return !c.absent.includes("date");
+    if (group === "footnote") return !c.absent.includes("footnote");
+    return true;
+  });
+}
+
+/** Todo elemento do molde do caso, na coordenada e no texto do oráculo; ausentes ausentes. */
+function assertMolde(root: MiniDomNode, name: string) {
+  const c = FIX.cases[name];
+  const caso = name;
+  const [svg] = all(root, (el) => el.getAttribute("data-termo-folha") !== null);
+  assert.ok(svg, `${caso}: a folha existe`);
+  assert.equal(svg.getAttribute("viewBox"), `0 0 ${FIX.page.widthPt} ${FIX.page.heightPt}`, `${caso}: página A4 em pt`);
+  assert.equal((propsOf(svg).style as { fontKerning?: string }).fontKerning, "none", `${caso}: font-kerning none`);
+  assert.match(svg.getAttribute("font-family") ?? "", /^Helvetica/, `${caso}: Helvetica`);
+
+  // Ordem de desenho do velho: grupos na ordem do oráculo.
+  const groups = all(svg, (el) => el.getAttribute("data-termo-grupo") !== null).map((el) => el.getAttribute("data-termo-grupo"));
+  assert.deepEqual(groups, expectedGroups(c), `${caso}: ordem dos grupos`);
+
+  // Timbre: as 5 linhas do emitente, faixa 1:1 no topo da página.
+  const [band] = all(svg, (el) => el.getAttribute("data-doc-letterhead") === "termo");
+  assert.ok(band, `${caso}: timbre do termo`);
+  assert.deepEqual([num(band, "x"), num(band, "y"), num(band, "width")], [0, 0, FIX.page.widthPt], `${caso}: faixa do timbre 1:1`);
+  for (const key of LETTERHEAD_KEYS) {
+    const [line] = all(band, (el) => el.getAttribute("data-campo") === key);
+    assert.ok(line, `${caso}/${key}: linha do timbre`);
+    assert.equal(text(line), c.expected[key], `${caso}/${key}: valor do timbre`);
+  }
+
+  // Rótulos e valores.
+  for (const label of FIX.labels) {
+    const labelEl = single(svg, `label:${label.key}`, caso);
+    const foreign = label.foreign && c.expected[`label:${label.key}`] === label.foreign.text;
+    assertText(
+      labelEl,
+      { x: foreign ? label.foreign!.x : label.x, y: label.y, size: FIX.labelFont.size, bold: FIX.labelFont.bold, text: c.expected[`label:${label.key}`] },
+      `${caso}/rótulo ${label.key}`,
+    );
+    const valueEl = single(svg, `value:${label.key}`, caso);
+    assertText(valueEl, { x: label.valueX, y: label.y, size: FIX.valueFont.size, bold: FIX.valueFont.bold, text: c.expected[`value:${label.key}`] }, `${caso}/valor ${label.key}`);
+  }
+
+  // Elementos fixos e variáveis.
+  const isPrf = c.term.titleVariant === "PRF";
+  const weight = c.absent.includes("obsLabel") ? FIX.amountWeight.withoutObservation : FIX.amountWeight.withObservation;
+  for (const element of FIX.elements) {
+    if (c.absent.includes(element.key)) {
+      assert.equal(byTermo(svg, element.key).length, 0, `${caso}/${element.key}: ausente`);
+      continue;
+    }
+    const prf = isPrf ? FIX.prfTitle.find((entry) => entry.key === element.key) : undefined;
+    const bold = element.bold ?? weight === "bold";
+    assertText(
+      single(svg, element.key, caso),
+      { x: prf?.x ?? element.x, y: prf?.y ?? element.y, size: element.size, bold, text: c.expected[element.key] },
+      `${caso}/${element.key}`,
+    );
+  }
+  for (const entry of FIX.prfTitle.filter((item) => item.key === "title2")) {
+    if (c.absent.includes("title2")) {
+      assert.equal(byTermo(svg, "title2").length, 0, `${caso}/title2: ausente`);
+    } else {
+      assertText(single(svg, "title2", caso), { x: entry.x, y: entry.y, size: 16, bold: true, text: c.expected.title2 }, `${caso}/title2`);
+    }
+  }
+
+  // As 4 réguas, de x=20 a x=580.
+  const rules = all(svg, (el) => el.getAttribute("data-termo-regua") !== null);
+  assert.deepEqual(
+    rules.map((el) => [num(el, "x1"), num(el, "y1"), num(el, "x2"), num(el, "y2")]),
+    FIX.rules.map((y) => [FIX.ruleX[0], y, FIX.ruleX[1], y]),
+    `${caso}: réguas`,
+  );
+
+  // Nada fora do oráculo: toda chave impressa está no esperado do caso.
+  const printedKeys = all(svg, (el) => el.getAttribute("data-termo") !== null).map((el) => el.getAttribute("data-termo")!);
+  for (const key of printedKeys) assert.ok(key in c.expected, `${caso}: ${key} não está no molde do caso`);
+}
+
+// Rede: só o dublê de fetch. `calls` registra "MÉTODO caminho".
+let calls: string[] = [];
+let networkGate: Promise<void> | null = null;
+function holdNetwork(): () => void {
+  let open!: () => void;
+  networkGate = new Promise<void>((resolve) => {
+    open = resolve;
+  });
+  return () => {
+    networkGate = null;
+    open();
+  };
+}
+
+const PID = "550e8400-e29b-41d4-a716-446655440000";
+const PNG_BYTES = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+const json = (status: number, body: unknown) => new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
+const apiError = (status: number, reason: string) => json(status, { error: { code: "ERR", reason, message: reason } });
+
+type Server = { term: unknown; termStatus: number; logoStatus: number; release?: unknown };
+
+function installFetch(server: Server) {
+  calls = [];
+  networkGate = null;
+  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    const method = init?.method ?? "GET";
+    const raw = String(input).replace(/^.*\/api\/v1/, "");
+    const path = new URL(`http://x${raw}`).pathname;
+    calls.push(`${method} ${path}`);
+    if (networkGate) await networkGate;
+    if (method !== "GET") return apiError(405, "metodo_nao_previsto");
+    if (path === `/impound-processes/${PID}/release/term`) {
+      return server.termStatus === 200 ? json(200, { data: server.term }) : apiError(server.termStatus, "term_error");
+    }
+    if (path === `/impound-processes/${PID}/release` && server.release) return json(200, { data: server.release, checks: [] });
+    if (/^\/branches\/[^/]+\/logo$/.test(path)) {
+      if (server.logoStatus !== 200) return apiError(server.logoStatus, "logo_error");
+      return new Response(PNG_BYTES.slice() as BodyInit, { status: 200, headers: { "content-type": "image/png" } });
+    }
+    // Perfil sem leitura de cadastro: pátio e filial responderiam 403 — e não devem ser chamados.
+    if (path.startsWith("/yards/") || /^\/branches\/[^/]+$/.test(path)) return apiError(403, "forbidden");
+    return apiError(404, "rota_nao_prevista_no_teste");
+  }) as typeof fetch;
+}
+
+const PROCESS = {
+  id: PID,
+  vehiclePlate: "ABC1D23",
+  vehicleUnidentified: false,
+  yardId: "yard-1",
+  profileId: "prof-1",
+  status: "RELEASED",
+  statusLabel: "Liberado",
+  enteredAt: "2026-07-20T10:00:00.000Z",
+  frozenAt: null,
+  originAuthority: "Autoridade Exemplo",
+  custodySeqHead: 3,
+  createdAt: "2026-07-20T10:00:00.000Z",
+  vehicleChassis: "9BWZZZ000XX000000",
+  vehicleRenavam: null,
+  vehicleBrand: "Marca X",
+  vehicleModel: "Modelo Y",
+  vehicleColor: "Prata",
+  vehicleYear: null,
+  unidentifiedReason: null,
+  originAgentName: null,
+  authorityCaseNumber: null,
+  incidentReportNumber: "RO-0001",
+  legalBasis: "Art. 271 CTB",
+  serviceOrderId: null,
+  custodyHashHead: "seal-head-01",
+  updatedAt: "2026-07-25T15:00:00.000Z",
+} as never;
+
+const RELEASE = {
+  id: "rel-1",
+  processId: PID,
+  kind: "STANDARD",
+  kindLabel: "Restituição definitiva",
+  status: "COMPLETED",
+  statusLabel: "Concluída",
+  authorityApprovedBy: null,
+  authorityApprovedAt: "2026-07-25T13:30:00.000Z",
+  authorityReference: "Ofício 0001/2026",
+  authorityNote: null,
+  recipientName: "Pessoa Exemplo",
+  recipientDocument: "000.111.222-33",
+  recipientRelationship: "OWNER",
+  recipientRelationshipLabel: "Proprietário",
+  releasedAt: "2026-07-25T15:00:00.000Z",
+  repairDeadline: null,
+  repairOverdue: false,
+  settledTotal: "150.00",
+  createdBy: "user-1",
+  updatedBy: "user-1",
+  createdAt: "2026-07-25T13:00:00.000Z",
+  updatedAt: "2026-07-25T15:00:00.000Z",
+};
+
+function comprovante(extra: Record<string, unknown> = {}) {
+  return h(ComprovanteLiberacao, { release: RELEASE as never, process: PROCESS, onClose: () => undefined, context: {}, ...extra });
+}
+
+function seed(permissions: readonly string[]) {
+  dom.storage.clear();
+  setStoredAuthSession({ ...mockSession, user: { ...mockSession.user, roles: ["manager" as never], permissions: [...permissions] as never } });
+  dom.storage.set(
+    "erp-techsolutions.active-context",
+    JSON.stringify({
+      tenantId: "ten-org-termo",
+      tenantName: "Organização de Teste",
+      tenantStatus: "active",
+      role: "manager",
+      permissions,
+      enabledModules: ["dashboard", "work-orders"],
+      scope: "tenant",
+    }),
+  );
+}
+
+// ================================================ A folha ================================================
+
+test("T-imp-02 campos e ordem: todo elemento do molde, na coordenada e na ordem do velho, em todos os casos da fixture", async () => {
+  for (const name of Object.keys(FIX.cases)) {
+    const view = await renderFolha(name);
+    assertMolde(view.container, name);
+    await view.unmount();
+  }
+});
+
+test("T-imp-02 ausências legítimas: valor vazio deixa o rótulo; sem CNPJ não sai 'CNPJ: '; judicial sem saída não tem data", async () => {
+  const empty = await renderFolha("emptyValues");
+  for (const key of ["removalDocumentNumber", "typeName", "renavam", "recipientPhone"]) {
+    assert.equal(byTermo(empty.container, `label:${key}`).length, 1, `${key}: rótulo presente`);
+    assert.equal(text(byTermo(empty.container, `value:${key}`)[0]), "", `${key}: valor vazio`);
+  }
+  await empty.unmount();
+
+  const semEmitente = await renderFolha("issuerNotConfigured");
+  const [cnpj] = all(semEmitente.container, (el) => el.getAttribute("data-campo") === "cnpj");
+  assert.equal(text(cnpj), "", "linha do CNPJ vazia no lugar dela");
+  const [band] = all(semEmitente.container, (el) => el.getAttribute("data-doc-letterhead") === "termo");
+  assert.doesNotMatch(text(band), /CNPJ:/, "o timbre não imprime 'CNPJ: ' sem CNPJ");
+  await semEmitente.unmount();
+
+  const semSaida = await renderFolha("judicialNoExit");
+  assert.equal(byTermo(semSaida.container, "date").length, 0, "judicial sem saída: linha de data ausente");
+  assert.equal(text(byTermo(semSaida.container, "placeDate")[0]), FIX.cases.judicialNoExit.expected.placeDate, "sem saída: local e data de hoje");
+  await semSaida.unmount();
+});
+
+test("T-imp-02 Obs: (#36): sai só com observação não vazia, em (30,490) e (30,500), e não depende dos itens", async () => {
+  const sem = await renderFolha("withoutObservation");
+  assert.equal(byTermo(sem.container, "obsLabel").length, 0, "sem observação: nem o rótulo");
+  assert.equal(byTermo(sem.container, "obsText").length, 0, "sem observação: nem o texto");
+  await sem.unmount();
+
+  for (const name of ["withObservation", "observationWithoutItems"]) {
+    const view = await renderFolha(name);
+    const label = byTermo(view.container, "obsLabel")[0];
+    const body = byTermo(view.container, "obsText")[0];
+    assert.ok(label && body, `${name}: Obs: presente`);
+    assert.deepEqual([num(label, "x"), num(label, "y"), text(label)], [FIX.obs.x, FIX.obs.y, FIX.obs.label], `${name}: rótulo`);
+    assert.deepEqual([num(body, "x"), num(body, "y"), text(body)], [FIX.obs.x, FIX.obs.textY, FIX.cases[name].props.observation], `${name}: texto`);
+    // Com observação, o valor e a data saem no peso normal (o velho herda o estilo do último texto).
+    assert.equal(byTermo(view.container, "amount")[0].getAttribute("font-weight"), FIX.amountWeight.withObservation, `${name}: peso do valor`);
+    await view.unmount();
+  }
+});
+
+test("T-imp-02 variantes: regular, regularZero, judicial, judicialNoExit, repair, issuerPrf, issuerPrfJudicial, foreignRecipient, yardWithoutBranch, issuerNotConfigured", async () => {
+  const variants = ["regular", "regularZero", "judicial", "judicialNoExit", "repair", "issuerPrf", "issuerPrfJudicial", "foreignRecipient", "yardWithoutBranch", "issuerNotConfigured"];
+  for (const name of variants) {
+    const c = FIX.cases[name];
+    const view = await renderFolha(name);
+    const root = view.container;
+    assert.equal(text(byTermo(root, "amount")[0]), c.expected.amount, `${name}: valor`);
+    if (c.absent.includes("date")) assert.equal(byTermo(root, "date").length, 0, `${name}: sem data`);
+    else assert.equal(text(byTermo(root, "date")[0]), c.expected.date, `${name}: data`);
+    assert.equal(byTermo(root, "footnote").length, c.absent.includes("footnote") ? 0 : 1, `${name}: rodapé do recibo`);
+    assert.equal(byTermo(root, "subtitle").length, c.absent.includes("subtitle") ? 0 : 1, `${name}: subtítulo judicial`);
+    assert.equal(text(byTermo(root, "label:recipientDocument")[0]), c.expected["label:recipientDocument"], `${name}: rótulo do documento de quem retira`);
+    for (const key of LETTERHEAD_KEYS) {
+      assert.equal(text(all(root, (el) => el.getAttribute("data-campo") === key)[0]), c.expected[key], `${name}/${key}`);
+    }
+    await view.unmount();
+  }
+});
+
+test("T-imp-02 título pelo DTO: PRF → as duas linhas da PRF; DEFAULT e valor desconhecido → título comum; PRF judicial sem subtítulo", async () => {
+  const [prf1, prf2] = FIX.prfTitle;
+  for (const name of ["issuerPrf", "issuerPrfJudicial"]) {
+    const view = await renderFolha(name);
+    const t1 = byTermo(view.container, "title1")[0];
+    const t2 = byTermo(view.container, "title2")[0];
+    assert.deepEqual([num(t1, "x"), num(t1, "y"), text(t1)], [prf1.x, prf1.y, prf1.text], `${name}: linha 1 da PRF`);
+    assert.deepEqual([num(t2, "x"), num(t2, "y"), text(t2)], [prf2.x, prf2.y, prf2.text], `${name}: linha 2 da PRF`);
+    assert.doesNotMatch(text(view.container), /REMOVIDO AO PÁTIO/, `${name}: nenhum título comum`);
+    assert.equal(byTermo(view.container, "subtitle").length, 0, `${name}: sem subtítulo judicial`);
+    await view.unmount();
+  }
+  const common = FIX.elements.find((element) => element.key === "title1")!;
+  for (const name of ["regular", "unknownTitleVariant"]) {
+    const view = await renderFolha(name);
+    const t1 = byTermo(view.container, "title1");
+    assert.equal(t1.length, 1, `${name}: nunca folha sem título`);
+    assert.deepEqual([num(t1[0], "x"), num(t1[0], "y"), text(t1[0])], [common.x, common.y, common.text], `${name}: título comum`);
+    assert.equal(byTermo(view.container, "title2").length, 0, `${name}: sem a 2ª linha da PRF`);
+    await view.unmount();
+  }
+});
+
+test("T-imp-02 declaração: as 6 linhas, byte a byte, nas 6 coordenadas", async () => {
+  const view = await renderFolha("regular");
+  FIX.declaration.forEach((line, index) => {
+    const el = byTermo(view.container, `declaration${index + 1}`)[0];
+    assert.ok(el, `linha ${index + 1} presente`);
+    assert.equal(text(el), line, `linha ${index + 1} byte a byte`);
+    assert.deepEqual([num(el, "x"), num(el, "y"), num(el, "font-size"), el.getAttribute("font-weight")], [30, 615 + 12 * index, 10, "normal"], `linha ${index + 1}: posição`);
+  });
+  await view.unmount();
+});
+
+// Emenda 6 (D-6): no velho, o tamanho 10 da declaração continua valendo até o rodapé do recibo.
+test("T-imp-02 rodapé do recibo: 10 pt, mesma fonte e cor da declaração (Emenda 6)", async () => {
+  const view = await renderFolha("regular");
+  const footnote = byTermo(view.container, "footnote")[0];
+  const declaration = byTermo(view.container, "declaration1")[0];
+  assert.ok(footnote, "rodapé presente");
+  assert.ok(declaration, "declaração presente");
+  assert.equal(num(footnote, "font-size"), 10, "rodapé: corpo 10 pt");
+  assert.deepEqual(
+    [footnote.getAttribute("font-size"), footnote.getAttribute("font-weight"), footnote.getAttribute("fill"), footnote.getAttribute("font-family")],
+    [declaration.getAttribute("font-size"), declaration.getAttribute("font-weight"), declaration.getAttribute("fill"), declaration.getAttribute("font-family")],
+    "rodapé: mesmo corpo, peso, cor e família da declaração",
+  );
+  assert.deepEqual([num(footnote, "x"), num(footnote, "y")], [30, 800], "rodapé: posição sem mudança");
+  await view.unmount();
+});
+
+// ================================================ O modal ================================================
+
+test("T-imp-02 rota real: GET /impound-processes/<id>/release/term, e a fixture tem exatamente as chaves do DTO da F2a", async () => {
+  assert.deepEqual(FIX.termKeys, T_F2A_01_KEYS, "termKeys da fixture = lista fechada do T-F2a-01");
+  for (const [name, c] of Object.entries(FIX.cases)) {
+    const term = c.term as Record<string, Record<string, unknown>>;
+    assert.deepEqual(Object.keys(term), T_F2A_01_KEYS.root, `${name}: chaves da raiz`);
+    for (const block of ["issuer", "letterhead", "vehicle", "recipient", "yard", "amount"] as const) {
+      assert.deepEqual(Object.keys(term[block]), T_F2A_01_KEYS[block], `${name}: chaves de ${block}`);
+    }
+  }
+  installFetch({ term: FIX.cases.regular.term, termStatus: 200, logoStatus: 200 });
+  const term = await getReleaseTerm({}, PID);
+  assert.deepEqual(calls, [`GET /impound-processes/${PID}/release/term`]);
+  assert.deepEqual(term, FIX.cases.regular.term, "o termo chega como o servidor mandou");
+
+  // 404 (processo de outra organização ou inexistente) vira estado de erro, sem dado.
+  installFetch({ term: null, termStatus: 404, logoStatus: 200 });
+  const view = await mount(comprovante());
+  await settle();
+  assert.match(text(view.container), /Não foi possível carregar o termo de liberação/);
+  assert.equal(printSheet(view.container), undefined, "sem dado, sem folha");
+  await view.unmount();
+});
+
+test("T-imp-02 logo: uma chamada à imagem da filial do termo, nenhuma ao cadastro; Imprimir só depois de decodificar; sem logo ou falha → caixa vazia", async () => {
+  installFetch({ term: FIX.cases.regular.term, termStatus: 200, logoStatus: 200 });
+  printCalls = 0;
+  const decode = holdDecode();
+  const view = await mount(comprovante());
+  await settle();
+  assert.deepEqual(calls, [`GET /impound-processes/${PID}/release/term`, "GET /branches/fil-a/logo"], "termo + imagem, nada de /yards nem /branches/<id>");
+  assert.equal(isDisabled(byAria(view.container, "Imprimir comprovante")), true, "imagem ainda decodificando: Imprimir bloqueado");
+  assert.equal(termLogos(view.container).length, 0, "nada de imagem antes de decodificar");
+  decode.open();
+  await settle();
+  decodeGate = null;
+  const printButton = byAria(view.container, "Imprimir comprovante");
+  assert.equal(isDisabled(printButton), false, "imagem decodificada: Imprimir liberado");
+  const [logo] = termLogos(view.container);
+  assert.ok(logo, "o logo está na folha");
+  assert.equal(logo.getAttribute("href"), createdUrls[createdUrls.length - 1]);
+  assert.deepEqual([num(logo, "x"), num(logo, "y"), num(logo, "width"), num(logo, "height")], [FIX.logo.x, FIX.logo.y, FIX.logo.width, FIX.logo.height], "caixa (20,15) 70×70");
+  assert.equal(logo.getAttribute("aria-label"), "Logo de Remoção Exemplo Ltda");
+  await press(printButton, "Imprimir comprovante");
+  assert.equal(printCalls, 1);
+  const shown = logo.getAttribute("href")!;
+  await view.unmount();
+  assert.ok(revokedUrls.includes(shown), "fechar revoga a URL do logo");
+
+  for (const name of ["withoutObservation", "yardWithoutBranch"]) {
+    const term = name === "yardWithoutBranch" ? FIX.cases.yardWithoutBranch.term : { ...FIX.cases.regular.term, letterhead: { ...(FIX.cases.regular.term.letterhead as object), hasLogo: false } };
+    installFetch({ term, termStatus: 200, logoStatus: 200 });
+    const semLogo = await mount(comprovante());
+    await settle();
+    assert.deepEqual(calls, [`GET /impound-processes/${PID}/release/term`], `${name}: nenhuma chamada de logo`);
+    assert.equal(termLogos(semLogo.container).length, 0, `${name}: caixa vazia`);
+    assert.equal(isDisabled(byAria(semLogo.container, "Imprimir comprovante")), false, `${name}: Imprimir liberado`);
+    await semLogo.unmount();
+  }
+
+  for (const status of [500, 404]) {
+    installFetch({ term: FIX.cases.regular.term, termStatus: 200, logoStatus: status });
+    const falha = await mount(comprovante());
+    await settle();
+    assert.ok(calls.includes("GET /branches/fil-a/logo"), `${status}: tentou a imagem`);
+    assert.equal(termLogos(falha.container).length, 0, `${status}: caixa vazia`);
+    assert.equal(isDisabled(byAria(falha.container, "Imprimir comprovante")), false, `${status}: Imprimir liberado`);
+    await falha.unmount();
+  }
+
+  installFetch({ term: FIX.cases.regular.term, termStatus: 200, logoStatus: 200 });
+  const ilegivel = holdDecode();
+  const decodeFalha = await mount(comprovante());
+  await settle();
+  ilegivel.fail();
+  await settle();
+  decodeGate = null;
+  assert.equal(termLogos(decodeFalha.container).length, 0, "imagem ilegível: caixa vazia");
+  assert.equal(isDisabled(byAria(decodeFalha.container, "Imprimir comprovante")), false, "imagem ilegível: Imprimir liberado");
+  assert.ok(revokedUrls.includes(createdUrls[createdUrls.length - 1]), "imagem ilegível: URL revogada");
+  await decodeFalha.unmount();
+});
+
+test("T-imp-02 máscara: a folha imprime o valor mascarado recebido e o aviso fica fora da folha", async () => {
+  const masked = FIX.cases.masked;
+  installFetch({ term: masked.term, termStatus: 200, logoStatus: 200 });
+  const view = await mount(comprovante());
+  await settle();
+  const sheet = printSheet(view.container);
+  assert.ok(sheet, "a folha está no modal");
+  for (const key of ["value:ownerDocument", "value:recipientPhone"]) {
+    assert.equal(text(byTermo(sheet, key)[0]), masked.expected[key], `${key}: o valor mascarado, como chegou`);
+  }
+  assert.match(text(view.container), /Alguns dados pessoais estão ocultos para o seu perfil/);
+  assert.doesNotMatch(text(sheet), /ocultos para o seu perfil/, "o aviso não é impresso");
+  await view.unmount();
+});
+
+test("T-imp-02 nada fora do molde: a folha impressa não tem os rótulos antigos, que seguem no modal fora da impressão", async () => {
+  const view = await mount(comprovante({ term: FIX.cases.regular.term }));
+  await settle();
+  const sheet = printSheet(view.container);
+  assert.ok(sheet, "a folha está no modal");
+  assert.equal(all(sheet, (el) => el.getAttribute("data-termo-folha") !== null).length, 1, "a folha real está dentro do recorte de impressão");
+  for (const old of FIX.oldLabelsOutsideMold) assert.ok(!text(sheet).includes(old), `fora do molde na folha: ${old}`);
+  const outside = text(view.container).replace(text(sheet), "");
+  for (const kept of ["Autoridade solicitante", "Relação com o veículo", "Referência do ato da autoridade", "Autorizada em", "Restituição definitiva"]) {
+    assert.ok(outside.includes(kept), `continua visível no modal: ${kept}`);
+  }
+  assert.doesNotMatch(text(view.container), /\btenant\b|titleVariant|DEFAULT/i, "sem termo técnico na tela");
+  await view.unmount();
+});
+
+test("T-imp-02 estados (B10): carregando, erro com 'Tentar de novo', acesso não permitido e emitente não cadastrado", async () => {
+  installFetch({ term: FIX.cases.regular.term, termStatus: 200, logoStatus: 200 });
+  const release = holdNetwork();
+  const loading = await mount(comprovante());
+  assert.ok(byAria(loading.container, "Carregando o termo de liberação"), "carregando");
+  assert.equal(isDisabled(byAria(loading.container, "Imprimir comprovante")), true, "carregando: Imprimir bloqueado");
+  release();
+  await settle();
+  assert.ok(printSheet(loading.container), "carregou: a folha aparece");
+  await loading.unmount();
+
+  const server: Server = { term: FIX.cases.regular.term, termStatus: 500, logoStatus: 200 };
+  installFetch(server);
+  const error = await mount(comprovante());
+  await settle();
+  assert.match(text(error.container), /Não foi possível carregar o termo de liberação/);
+  assert.equal(printSheet(error.container), undefined);
+  server.termStatus = 200;
+  const retry = all(error.container, (el) => el.localName === "button" && text(el).includes("Tentar de novo"))[0];
+  await press(retry, "Tentar de novo");
+  assert.ok(printSheet(error.container), "tentar de novo relê o termo");
+  await error.unmount();
+
+  installFetch({ term: null, termStatus: 403, logoStatus: 200 });
+  const forbidden = await mount(comprovante());
+  await settle();
+  assert.match(text(forbidden.container), /Acesso não permitido/);
+  assert.equal(printSheet(forbidden.container), undefined);
+  assert.equal(isDisabled(byAria(forbidden.container, "Imprimir comprovante")), true);
+  await forbidden.unmount();
+
+  const semEmitente = await mount(comprovante({ term: FIX.cases.issuerNotConfigured.term }));
+  await settle();
+  assert.match(text(semEmitente.container), /Dados da empresa não cadastrados/);
+  assert.doesNotMatch(text(printSheet(semEmitente.container)), /não cadastrados/, "o aviso não é impresso");
+  await semEmitente.unmount();
+});
+
+test("T-imp-02 quem abre: sem release:process o botão do comprovante não existe; com ela, existe e abre o termo", async () => {
+  const mountPanel = () =>
+    mount(
+      h(
+        MemoryRouter,
+        null,
+        h(AuthProvider, null, h(TenantProvider, null, h(PermissionProvider, null, h(LiberacaoPanel, { process: PROCESS, statement: null, context: {}, onDone: () => undefined })))),
+      ),
+    );
+  seed(["impound:read"]);
+  installFetch({ term: FIX.cases.regular.term, termStatus: 200, logoStatus: 200, release: RELEASE });
+  const without = await mountPanel();
+  await settle();
+  assert.ok(calls.includes(`GET /impound-processes/${PID}/release`), "o painel carregou a liberação");
+  assert.equal(byAria(without.container, "Abrir comprovante de liberação"), undefined, "sem release:process: sem botão");
+  await without.unmount();
+
+  seed(["impound:read", "release:process"]);
+  installFetch({ term: FIX.cases.regular.term, termStatus: 200, logoStatus: 200, release: RELEASE });
+  const withIt = await mountPanel();
+  await settle();
+  const open = byAria(withIt.container, "Abrir comprovante de liberação");
+  assert.ok(open, "com release:process: o botão existe");
+  await press(open, "Abrir comprovante de liberação");
+  assert.ok(calls.includes(`GET /impound-processes/${PID}/release/term`), "abriu o termo");
+  assert.ok(printSheet(withIt.container), "a folha do termo está no modal");
+  await withIt.unmount();
+});
