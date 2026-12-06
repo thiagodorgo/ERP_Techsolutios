@@ -57,6 +57,8 @@ model Tenant {
   yard_price_sheet_items        YardPriceSheetItem[]
   jurisdiction_profiles         JurisdictionProfile[]
   impound_processes             ImpoundProcess[]
+  process_operational_profiles   ProcessOperationalProfile[]
+  process_legal_restrictions     ProcessLegalRestriction[]
   parties                       Party[]
   party_documents               PartyDocument[]
   party_contacts                PartyContact[]
@@ -4561,6 +4563,8 @@ model ImpoundProcess {
   branch                 Branch?              @relation("ImpoundProcessSector", fields: [tenant_id, branch_id], references: [tenant_id, id], onDelete: Restrict)
   uop                    Branch?              @relation("ImpoundProcessUop", fields: [tenant_id, uop_id], references: [tenant_id, id], onDelete: Restrict)
   events                 CustodyEvent[]
+  operational_profile    ProcessOperationalProfile?
+  legal_restrictions     ProcessLegalRestriction[]
   intake_inspection      IntakeInspection?   // Ω5P PR-06 — 1 vistoria de recepção por processo (I3)
   parked_spots           YardSpot[]          @relation("YardSpotCurrentProcess") // Ω5P PR-06 — FK dura da ocupação (I1)
   charges                ProcessCharge[]     // Ω5P PR-07 — ledger de encargos (diárias I4 + remoção/adicional/ajuste)
@@ -4596,6 +4600,52 @@ model ImpoundProcess {
     fiscal_documents       FiscalDocument[]
 @@map("impound_processes")
 }
+
+model ProcessOperationalProfile {
+  id                    String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenant_id             String   @db.Uuid
+  process_id            String   @db.Uuid
+  removal_km            Decimal? @db.Decimal(12, 3)
+  removal_platform_type String?
+  declared_vehicle_value Decimal? @db.Decimal(18, 2)
+  created_by            String?  @db.Uuid
+  updated_by            String?  @db.Uuid
+  created_at            DateTime @default(now()) @db.Timestamptz(6)
+  updated_at            DateTime @default(now()) @updatedAt @db.Timestamptz(6)
+
+  tenant                Tenant         @relation(fields: [tenant_id], references: [id], onDelete: Restrict)
+  process               ImpoundProcess @relation(fields: [tenant_id, process_id], references: [tenant_id, id], onDelete: Restrict)
+
+  @@unique([tenant_id, process_id], map: "process_operational_profiles_tenant_process_uq")
+  @@index([tenant_id, created_at], map: "process_operational_profiles_tenant_created_idx")
+  @@map("process_operational_profiles")
+}
+
+model ProcessLegalRestriction {
+  id                String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenant_id         String    @db.Uuid
+  process_id        String    @db.Uuid
+  type              String
+  reason            String
+  origin            String
+  valid_from        DateTime  @db.Timestamptz(6)
+  valid_to          DateTime? @db.Timestamptz(6)
+  case_number       String?
+  legacy_block_code String?
+  closure_reason    String?
+  created_by        String?   @db.Uuid
+  updated_by        String?   @db.Uuid
+  created_at        DateTime  @default(now()) @db.Timestamptz(6)
+  updated_at        DateTime  @default(now()) @updatedAt @db.Timestamptz(6)
+
+  tenant            Tenant         @relation(fields: [tenant_id], references: [id], onDelete: Restrict)
+  process           ImpoundProcess @relation(fields: [tenant_id, process_id], references: [tenant_id, id], onDelete: Restrict)
+
+  @@index([tenant_id, process_id, valid_to], map: "process_legal_restrictions_tenant_process_valid_to_idx")
+  @@index([tenant_id, type, valid_to], map: "process_legal_restrictions_tenant_type_valid_to_idx")
+  @@map("process_legal_restrictions")
+}
+
 
 model ImpoundLateEntryGrant {
   id                String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
