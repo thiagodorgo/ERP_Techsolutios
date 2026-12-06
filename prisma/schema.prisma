@@ -83,6 +83,7 @@ model Tenant {
   impound_payment_refs          ImpoundPaymentRef[]    // B-PATIO-REC-01 — referência GLOBAL (só ids e datas)
   daily_accrual_runs            DailyAccrualRun[]
   process_notifications         ProcessNotification[]
+  process_notification_dispatches ProcessNotificationDispatch[]
   impound_releases              ImpoundRelease[]
   release_requirement_checks    ReleaseRequirementCheck[]
   auction_attempts              AuctionAttempt[]
@@ -4099,6 +4100,7 @@ model Party {
   legal_yards         Yard[]               @relation("YardLegalParty")
   release_recipients  ImpoundRelease[]     @relation("ReleaseRecipientParty")
   external_lookup_calls ExternalLookupCall[]
+  notification_dispatches ProcessNotificationDispatch[]
 
   @@unique([tenant_id, id])
   @@unique([tenant_id, document_type, document_key])
@@ -4205,8 +4207,10 @@ model PartyContact {
 
   tenant Tenant @relation(fields: [tenant_id], references: [id], onDelete: Restrict)
   party  Party  @relation(fields: [tenant_id, party_id], references: [tenant_id, id], onDelete: Restrict)
+  notification_dispatches ProcessNotificationDispatch[]
 
   @@unique([tenant_id, id])
+  @@unique([tenant_id, party_id, id], map: "party_contacts_tenant_party_id_key")
   @@index([tenant_id, party_id, kind, is_current])
   @@map("party_contacts")
 }
@@ -4466,6 +4470,7 @@ model ImpoundProcess {
   charges                ProcessCharge[]     // Ω5P PR-07 — ledger de encargos (diárias I4 + remoção/adicional/ajuste)
   charge_comments        ProcessChargeComment[]
   notifications          ProcessNotification[] // Ω5P PR-09 — trilha de notificações legais (I6)
+  notification_dispatches ProcessNotificationDispatch[]
   releases               ImpoundRelease[]    // Ω5P PR-10a — liberações do veículo (I5)
   auction_attempts       AuctionAttempt[]    // Ω5P PR-12 — contador append-only de rodadas de leilão desertas (I8)
   auction_edicts         AuctionEdict[]      // Ω5P PR-13a — designação de leilão por rodada (projeção mutável; a prova vive na cadeia)
@@ -4976,18 +4981,63 @@ model ProcessNotification {
   channel       String? // POSTAL|SNE|EDICT|IN_PERSON (app-validado) — só em ISSUED
   recipient_ref String? // destinatário MINIMIZADO (allowlist §2.8: rótulo/máscara, NUNCA PII/endereço)
   reason        String? // WAIVED/FAILED: fundamento (texto livre, sem PII)
+  issue_note    String? // observação operacional curta; nunca entra em evento/auditoria
   created_by    String?        @db.Uuid
   updated_by    String?        @db.Uuid
   created_at    DateTime       @default(now()) @db.Timestamptz(6)
   updated_at    DateTime       @default(now()) @updatedAt @db.Timestamptz(6)
   tenant        Tenant         @relation(fields: [tenant_id], references: [id], onDelete: Restrict)
   process       ImpoundProcess @relation(fields: [tenant_id, process_id], references: [tenant_id, id], onDelete: Restrict)
+  dispatches    ProcessNotificationDispatch[]
 
   @@unique([tenant_id, id])
+  @@unique([tenant_id, process_id, id], map: "process_notifications_tenant_process_id_key")
   @@index([tenant_id, process_id])
   @@index([tenant_id, process_id, kind])
   @@index([tenant_id, status])
   @@map("process_notifications")
+}
+
+// B-LEG-M08-05 — tentativas registradas pelo operador para uma notificação já emitida. O sistema não envia
+// correspondência: guarda somente o ato postado, sua devolução/anulação e as referências de destinatário.
+// Nome, endereço, AR e motivos são dados de domínio protegidos e nunca entram em evento/auditoria pública.
+model ProcessNotificationDispatch {
+  id                   String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenant_id            String    @db.Uuid
+  process_id           String    @db.Uuid
+  notification_id      String    @db.Uuid
+  sequence             Int
+  channel              String
+  recipient_party_id   String?   @db.Uuid
+  recipient_role       String?
+  recipient_contact_id String?   @db.Uuid
+  recipient_label      String?
+  ar_number            String?
+  sent_at              DateTime  @db.Timestamptz(6)
+  returned_at          DateTime? @db.Timestamptz(6)
+  result               String?
+  result_note          String?
+  returned_by          String?   @db.Uuid
+  voided_at            DateTime? @db.Timestamptz(6)
+  voided_by            String?   @db.Uuid
+  void_reason          String?
+  client_action_id     String?
+  created_by           String?   @db.Uuid
+  created_at           DateTime  @default(now()) @db.Timestamptz(6)
+  updated_at           DateTime  @default(now()) @updatedAt @db.Timestamptz(6)
+
+  tenant            Tenant              @relation(fields: [tenant_id], references: [id], onDelete: Restrict, onUpdate: Cascade, map: "process_notification_dispatches_tenant_fkey")
+  process           ImpoundProcess      @relation(fields: [tenant_id, process_id], references: [tenant_id, id], onDelete: Restrict, onUpdate: Cascade, map: "process_notification_dispatches_process_fkey")
+  notification      ProcessNotification @relation(fields: [tenant_id, process_id, notification_id], references: [tenant_id, process_id, id], onDelete: Restrict, onUpdate: Cascade, map: "process_notification_dispatches_notification_fkey")
+  recipient_party   Party?              @relation(fields: [tenant_id, recipient_party_id], references: [tenant_id, id], onDelete: Restrict, map: "process_notification_dispatches_party_fkey")
+  recipient_contact PartyContact?       @relation(fields: [tenant_id, recipient_party_id, recipient_contact_id], references: [tenant_id, party_id, id], onDelete: Restrict, map: "process_notification_dispatches_contact_fkey")
+
+  @@unique([tenant_id, id], map: "process_notification_dispatches_tenant_id_key")
+  @@unique([tenant_id, notification_id, sequence], map: "process_notification_dispatches_sequence_key")
+  @@index([tenant_id, process_id], map: "process_notification_dispatches_process_idx")
+  @@index([tenant_id, notification_id], map: "process_notification_dispatches_notification_idx")
+  @@index([tenant_id, recipient_party_id], map: "process_notification_dispatches_recipient_idx")
+  @@map("process_notification_dispatches")
 }
 
 // Ω5P PR-10a — Liberação do veículo (CTB art. 271 §1º / Res. 1025 arts. 21 §2º/24; ESTUDO §4.3 I5): dossiê da
