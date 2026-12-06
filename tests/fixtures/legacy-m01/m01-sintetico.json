@@ -1,0 +1,1361 @@
+{
+ "_aviso": "Fixture 100% ficticia do B-LEG-M01-12a: nenhuma chave, placa, documento, pessoa, patio ou organizacao reais. Os codigos de situacao sao os do dominio legado (ve_status@1).",
+ "batchId": "0b8f2a52-6c1d-4e8a-9a3b-1f2e3d4c5b6a",
+ "actorTenantId": "11111111-1111-4111-8111-111111111111",
+ "ceiling": "2026-11-18",
+ "yards": {
+  "P-FIC-1": "yard-ref-ficticio-1",
+  "P-FIC-2": "yard-ref-ficticio-2"
+ },
+ "testYards": [
+  "P-FIC-TESTE"
+ ],
+ "branches": {
+  "E-FIC-1": "branch-ref-ficticia-1"
+ },
+ "vehicles": [
+  {
+   "sourceKey": "V-01-S",
+   "status": "1",
+   "confirmed": "S",
+   "entryDate": "2026-03-10",
+   "entryTime": "14:05",
+   "exitDate": "2026-04-02",
+   "yardKey": "P-FIC-1",
+   "companyKey": "E-FIC-1",
+   "expect": {
+    "kind": "work",
+    "impoundStatus": "ACTIVE_CUSTODY",
+    "dependency": null,
+    "materialization": "awaiting_m14_projection"
+   }
+  },
+  {
+   "sourceKey": "V-01-N",
+   "status": "1",
+   "confirmed": "S",
+   "entryDate": "2026-03-10",
+   "entryTime": "14:05",
+   "exitDate": null,
+   "yardKey": "P-FIC-1",
+   "companyKey": "E-FIC-1",
+   "expect": {
+    "kind": "work",
+    "impoundStatus": "ACTIVE_CUSTODY",
+    "dependency": null,
+    "materialization": "awaiting_m14_projection"
+   }
+  },
+  {
+   "sourceKey": "V-02-S",
+   "status": "2",
+   "confirmed": "S",
+   "entryDate": "2026-03-10",
+   "entryTime": "14:05",
+   "exitDate": "2026-04-02",
+   "yardKey": "P-FIC-1",
+   "companyKey": "E-FIC-1",
+   "expect": {
+    "kind": "hold",
+    "reason": "codigo_sem_ocorrencia",
+    "issueCode": "AMBIGUOUS_OPEN_STATE"
+   }
+  },
+  {
+   "sourceKey": "V-02-N",
+   "status": "2",
+   "confirmed": "S",
+   "entryDate": "2026-03-10",
+   "entryTime": "14:05",
+   "exitDate": null,
+   "yardKey": "P-FIC-1",
+   "companyKey": "E-FIC-1",
+   "expect": {
+    "kind": "hold",
+    "reason": "codigo_sem_ocorrencia",
+    "issueCode": "AMBIGUOUS_OPEN_STATE"
+   }
+  },
+  {
+   "sourceKey": "V-03-S",
+   "status": "3",
+   "confirmed": "S",
+   "entryDate": "2026-03-10",
+   "entryTime": "14:05",
+   "exitDate": "2026-04-02",
+   "yardKey": "P-FIC-1",
+   "companyKey": "E-FIC-1",
+   "expect": {
+    "kind": "hold",
+    "reason": "codigo_sem_ocorrencia",
+    "issueCode": "AMBIGUOUS_OPEN_STATE"
+   }
+  },
+  {
+   "sourceKey": "V-03-N",
+   "status": "3",
+   "confirmed": "S",
+   "entryDate": "2026-03-10",
+   "entryTime": "14:05",
+   "exitDate": null,
+   "yardKey": "P-FIC-1",
+   "companyKey": "E-FIC-1",
+   "expect": {
+    "kind": "hold",
+    "reason": "codigo_sem_ocorrencia",
+    "issueCode": "AMBIGUOUS_OPEN_STATE"
+   }
+  },
+  {
+   "sourceKey": "V-04-S",
+   "status": "4",
+   "confirmed": "S",
+   "entryDate": "2026-03-10",
+   "entryTime": "14:05",
+   "exitDate": "2026-04-02",
+   "yardKey": "P-FIC-1",
+   "companyKey": "E-FIC-1",
+   "expect": {
+    "kind": "hold",
+    "reason": "codigo_sem_ocorrencia",
+    "issueCode": "AMBIGUOUS_OPEN_STATE"
+   }
+  },
+  {
+   "sourceKey": "V-04-N",
+   "status": "4",
+   "confirmed": "S",
+   "entryDate": "2026-03-10",
+   "entryTime": "14:05",
+   "exitDate": null,
+   "yardKey": "P-FIC-1",
+   "companyKey": "E-FIC-1",
+   "expect": {
+    "kind": "hold",
+    "reason": "codigo_sem_ocorrencia",
+    "issueCode": "AMBIGUOUS_OPEN_STATE"
+   }
+  },
+  {
+   "sourceKey": "V-05-S",
+   "status": "5",
+   "confirmed": "S",
+   "entryDate": "2026-03-10",
+   "entryTime": "14:05",
+   "exitDate": "2026-04-02",
+   "yardKey": "P-FIC-1",
+   "companyKey": "E-FIC-1",
+   "expect": {
+    "kind": "work",
+    "impoundStatus": "ACTIVE_CUSTODY",
+    "dependency": null,
+    "materialization": "awaiting_m14_projection"
+   }
+  },
+  {
+   "sourceKey": "V-05-N",
+   "status": "5",
+   "confirmed": "S",
+   "entryDate": "2026-03-10",
+   "entryTime": "14:05",
+   "exitDate": null,
+   "yardKey": "P-FIC-1",
+   "companyKey": "E-FIC-1",
+   "expect": {
+    "kind": "work",
+    "impoundStatus": "ACTIVE_CUSTODY",
+    "dependency": null,
+    "materialization": "awaiting_m14_projection"
+   }
+  },
+  {
+   "sourceKey": "V-06-S",
+   "status": "6",
+   "confirmed": "S",
+   "entryDate": "2026-03-10",
+   "entryTime": "14:05",
+   "exitDate": "2026-04-02",
+   "yardKey": "P-FIC-1",
+   "companyKey": "E-FIC-1",
+   "expect": {
+    "kind": "history",
+    "periodState": "historical"
+   }
+  },
+  {
+   "sourceKey": "V-06-N",
+   "status": "6",
+   "confirmed": "S",
+   "entryDate": "2026-03-10",
+   "entryTime": "14:05",
+   "exitDate": null,
+   "yardKey": "P-FIC-1",
+   "companyKey": "E-FIC-1",
+   "expect": {
+    "kind": "hold",
+    "reason": "sem_data_saida_fisica",
+    "issueCode": "NO_EXIT_DATE"
+   }
+  },
+  {
+   "sourceKey": "V-07-S",
+   "status": "7",
+   "confirmed": "S",
+   "entryDate": "2026-03-10",
+   "entryTime": "14:05",
+   "exitDate": "2026-04-02",
+   "yardKey": "P-FIC-1",
+   "companyKey": "E-FIC-1",
+   "expect": {
+    "kind": "work",
+    "impoundStatus": null,
+    "dependency": "M06",
+    "materialization": "blocked_dependency"
+   }
+  },
+  {
+   "sourceKey": "V-07-N",
+   "status": "7",
+   "confirmed": "S",
+   "entryDate": "2026-03-10",
+   "entryTime": "14:05",
+   "exitDate": null,
+   "yardKey": "P-FIC-1",
+   "companyKey": "E-FIC-1",
+   "expect": {
+    "kind": "work",
+    "impoundStatus": null,
+    "dependency": "M06",
+    "materialization": "blocked_dependency"
+   }
+  },
+  {
+   "sourceKey": "V-08-S",
+   "status": "8",
+   "confirmed": "S",
+   "entryDate": "2026-03-10",
+   "entryTime": "14:05",
+   "exitDate": "2026-04-02",
+   "yardKey": "P-FIC-1",
+   "companyKey": "E-FIC-1",
+   "expect": {
+    "kind": "work",
+    "impoundStatus": null,
+    "dependency": "M06",
+    "materialization": "blocked_dependency"
+   }
+  },
+  {
+   "sourceKey": "V-08-N",
+   "status": "8",
+   "confirmed": "S",
+   "entryDate": "2026-03-10",
+   "entryTime": "14:05",
+   "exitDate": null,
+   "yardKey": "P-FIC-1",
+   "companyKey": "E-FIC-1",
+   "expect": {
+    "kind": "work",
+    "impoundStatus": null,
+    "dependency": "M06",
+    "materialization": "blocked_dependency"
+   }
+  },
+  {
+   "sourceKey": "V-09-S",
+   "status": "9",
+   "confirmed": "S",
+   "entryDate": "2026-03-10",
+   "entryTime": "14:05",
+   "exitDate": "2026-04-02",
+   "yardKey": "P-FIC-1",
+   "companyKey": "E-FIC-1",
+   "expect": {
+    "kind": "work",
+    "impoundStatus": null,
+    "dependency": "M01-01",
+    "materialization": "blocked_dependency"
+   }
+  },
+  {
+   "sourceKey": "V-09-N",
+   "status": "9",
+   "confirmed": "S",
+   "entryDate": "2026-03-10",
+   "entryTime": "14:05",
+   "exitDate": null,
+   "yardKey": "P-FIC-1",
+   "companyKey": "E-FIC-1",
+   "expect": {
+    "kind": "work",
+    "impoundStatus": null,
+    "dependency": "M01-01",
+    "materialization": "blocked_dependency"
+   }
+  },
+  {
+   "sourceKey": "V-10-S",
+   "status": "10",
+   "confirmed": "S",
+   "entryDate": "2026-03-10",
+   "entryTime": "14:05",
+   "exitDate": "2026-04-02",
+   "yardKey": "P-FIC-1",
+   "companyKey": "E-FIC-1",
+   "expect": {
+    "kind": "history",
+    "periodState": "historical"
+   }
+  },
+  {
+   "sourceKey": "V-10-N",
+   "status": "10",
+   "confirmed": "S",
+   "entryDate": "2026-03-10",
+   "entryTime": "14:05",
+   "exitDate": null,
+   "yardKey": "P-FIC-1",
+   "companyKey": "E-FIC-1",
+   "expect": {
+    "kind": "hold",
+    "reason": "sem_data_saida_fisica",
+    "issueCode": "NO_EXIT_DATE"
+   }
+  },
+  {
+   "sourceKey": "V-11-S",
+   "status": "11",
+   "confirmed": "S",
+   "entryDate": "2026-03-10",
+   "entryTime": "14:05",
+   "exitDate": "2026-04-02",
+   "yardKey": "P-FIC-1",
+   "companyKey": "E-FIC-1",
+   "expect": {
+    "kind": "history",
+    "periodState": "historical"
+   }
+  },
+  {
+   "sourceKey": "V-11-N",
+   "status": "11",
+   "confirmed": "S",
+   "entryDate": "2026-03-10",
+   "entryTime": "14:05",
+   "exitDate": null,
+   "yardKey": "P-FIC-1",
+   "companyKey": "E-FIC-1",
+   "expect": {
+    "kind": "hold",
+    "reason": "sem_data_saida_fisica",
+    "issueCode": "NO_EXIT_DATE"
+   }
+  },
+  {
+   "sourceKey": "V-12-S",
+   "status": "12",
+   "confirmed": "S",
+   "entryDate": "2026-03-10",
+   "entryTime": "14:05",
+   "exitDate": "2026-04-02",
+   "yardKey": "P-FIC-1",
+   "companyKey": "E-FIC-1",
+   "expect": {
+    "kind": "work",
+    "impoundStatus": null,
+    "dependency": "M01-01",
+    "materialization": "blocked_dependency"
+   }
+  },
+  {
+   "sourceKey": "V-12-N",
+   "status": "12",
+   "confirmed": "S",
+   "entryDate": "2026-03-10",
+   "entryTime": "14:05",
+   "exitDate": null,
+   "yardKey": "P-FIC-1",
+   "companyKey": "E-FIC-1",
+   "expect": {
+    "kind": "work",
+    "impoundStatus": null,
+    "dependency": "M01-01",
+    "materialization": "blocked_dependency"
+   }
+  },
+  {
+   "sourceKey": "V-13-S",
+   "status": "13",
+   "confirmed": "S",
+   "entryDate": "2026-03-10",
+   "entryTime": "14:05",
+   "exitDate": "2026-04-02",
+   "yardKey": "P-FIC-1",
+   "companyKey": "E-FIC-1",
+   "expect": {
+    "kind": "work",
+    "impoundStatus": "IN_REMOVAL",
+    "dependency": null,
+    "materialization": "awaiting_m14_projection"
+   }
+  },
+  {
+   "sourceKey": "V-13-N",
+   "status": "13",
+   "confirmed": "S",
+   "entryDate": "2026-03-10",
+   "entryTime": "14:05",
+   "exitDate": null,
+   "yardKey": "P-FIC-1",
+   "companyKey": "E-FIC-1",
+   "expect": {
+    "kind": "work",
+    "impoundStatus": "IN_REMOVAL",
+    "dependency": null,
+    "materialization": "awaiting_m14_projection"
+   }
+  },
+  {
+   "sourceKey": "V-14-S",
+   "status": "14",
+   "confirmed": "S",
+   "entryDate": "2026-03-10",
+   "entryTime": "14:05",
+   "exitDate": "2026-04-02",
+   "yardKey": "P-FIC-1",
+   "companyKey": "E-FIC-1",
+   "expect": {
+    "kind": "hold",
+    "reason": "codigo_sem_ocorrencia",
+    "issueCode": "AMBIGUOUS_OPEN_STATE"
+   }
+  },
+  {
+   "sourceKey": "V-14-N",
+   "status": "14",
+   "confirmed": "S",
+   "entryDate": "2026-03-10",
+   "entryTime": "14:05",
+   "exitDate": null,
+   "yardKey": "P-FIC-1",
+   "companyKey": "E-FIC-1",
+   "expect": {
+    "kind": "hold",
+    "reason": "codigo_sem_ocorrencia",
+    "issueCode": "AMBIGUOUS_OPEN_STATE"
+   }
+  },
+  {
+   "sourceKey": "V-15-S",
+   "status": "15",
+   "confirmed": "S",
+   "entryDate": "2026-03-10",
+   "entryTime": "14:05",
+   "exitDate": "2026-04-02",
+   "yardKey": "P-FIC-1",
+   "companyKey": "E-FIC-1",
+   "expect": {
+    "kind": "work",
+    "impoundStatus": "ACTIVE_CUSTODY",
+    "dependency": "M01-04",
+    "materialization": "blocked_dependency"
+   }
+  },
+  {
+   "sourceKey": "V-15-N",
+   "status": "15",
+   "confirmed": "S",
+   "entryDate": "2026-03-10",
+   "entryTime": "14:05",
+   "exitDate": null,
+   "yardKey": "P-FIC-1",
+   "companyKey": "E-FIC-1",
+   "expect": {
+    "kind": "work",
+    "impoundStatus": "ACTIVE_CUSTODY",
+    "dependency": "M01-04",
+    "materialization": "blocked_dependency"
+   }
+  },
+  {
+   "sourceKey": "V-16-S",
+   "status": "16",
+   "confirmed": "S",
+   "entryDate": "2026-03-10",
+   "entryTime": "14:05",
+   "exitDate": "2026-04-02",
+   "yardKey": "P-FIC-1",
+   "companyKey": "E-FIC-1",
+   "expect": {
+    "kind": "work",
+    "impoundStatus": "ACTIVE_CUSTODY",
+    "dependency": "M01-04",
+    "materialization": "blocked_dependency"
+   }
+  },
+  {
+   "sourceKey": "V-16-N",
+   "status": "16",
+   "confirmed": "S",
+   "entryDate": "2026-03-10",
+   "entryTime": "14:05",
+   "exitDate": null,
+   "yardKey": "P-FIC-1",
+   "companyKey": "E-FIC-1",
+   "expect": {
+    "kind": "work",
+    "impoundStatus": "ACTIVE_CUSTODY",
+    "dependency": "M01-04",
+    "materialization": "blocked_dependency"
+   }
+  },
+  {
+   "sourceKey": "V-17-S",
+   "status": "17",
+   "confirmed": "S",
+   "entryDate": "2026-03-10",
+   "entryTime": "14:05",
+   "exitDate": "2026-04-02",
+   "yardKey": "P-FIC-1",
+   "companyKey": "E-FIC-1",
+   "expect": {
+    "kind": "history",
+    "periodState": "historical"
+   }
+  },
+  {
+   "sourceKey": "V-17-N",
+   "status": "17",
+   "confirmed": "S",
+   "entryDate": "2026-03-10",
+   "entryTime": "14:05",
+   "exitDate": null,
+   "yardKey": "P-FIC-1",
+   "companyKey": "E-FIC-1",
+   "expect": {
+    "kind": "hold",
+    "reason": "sem_data_saida_fisica",
+    "issueCode": "NO_EXIT_DATE"
+   }
+  },
+  {
+   "sourceKey": "V-18-S",
+   "status": "18",
+   "confirmed": "S",
+   "entryDate": "2026-03-10",
+   "entryTime": "14:05",
+   "exitDate": "2026-04-02",
+   "yardKey": "P-FIC-1",
+   "companyKey": "E-FIC-1",
+   "expect": {
+    "kind": "history",
+    "periodState": "historical"
+   }
+  },
+  {
+   "sourceKey": "V-18-N",
+   "status": "18",
+   "confirmed": "S",
+   "entryDate": "2026-03-10",
+   "entryTime": "14:05",
+   "exitDate": null,
+   "yardKey": "P-FIC-1",
+   "companyKey": "E-FIC-1",
+   "expect": {
+    "kind": "hold",
+    "reason": "sem_data_saida_fisica",
+    "issueCode": "NO_EXIT_DATE"
+   }
+  },
+  {
+   "sourceKey": "V-19-S",
+   "status": "19",
+   "confirmed": "S",
+   "entryDate": "2026-03-10",
+   "entryTime": "14:05",
+   "exitDate": "2026-04-02",
+   "yardKey": "P-FIC-1",
+   "companyKey": "E-FIC-1",
+   "expect": {
+    "kind": "hold",
+    "reason": "codigo_sem_ocorrencia",
+    "issueCode": "AMBIGUOUS_OPEN_STATE"
+   }
+  },
+  {
+   "sourceKey": "V-19-N",
+   "status": "19",
+   "confirmed": "S",
+   "entryDate": "2026-03-10",
+   "entryTime": "14:05",
+   "exitDate": null,
+   "yardKey": "P-FIC-1",
+   "companyKey": "E-FIC-1",
+   "expect": {
+    "kind": "hold",
+    "reason": "codigo_sem_ocorrencia",
+    "issueCode": "AMBIGUOUS_OPEN_STATE"
+   }
+  },
+  {
+   "sourceKey": "V-20-S",
+   "status": "20",
+   "confirmed": "S",
+   "entryDate": "2026-03-10",
+   "entryTime": "14:05",
+   "exitDate": "2026-04-02",
+   "yardKey": "P-FIC-1",
+   "companyKey": "E-FIC-1",
+   "expect": {
+    "kind": "history",
+    "periodState": "historical"
+   }
+  },
+  {
+   "sourceKey": "V-20-N",
+   "status": "20",
+   "confirmed": "S",
+   "entryDate": "2026-03-10",
+   "entryTime": "14:05",
+   "exitDate": null,
+   "yardKey": "P-FIC-1",
+   "companyKey": "E-FIC-1",
+   "expect": {
+    "kind": "hold",
+    "reason": "sem_data_saida_fisica",
+    "issueCode": "NO_EXIT_DATE"
+   }
+  },
+  {
+   "sourceKey": "V-21-S",
+   "status": "21",
+   "confirmed": "S",
+   "entryDate": "2026-03-10",
+   "entryTime": "14:05",
+   "exitDate": "2026-04-02",
+   "yardKey": "P-FIC-1",
+   "companyKey": "E-FIC-1",
+   "expect": {
+    "kind": "history",
+    "periodState": "historical"
+   }
+  },
+  {
+   "sourceKey": "V-21-N",
+   "status": "21",
+   "confirmed": "S",
+   "entryDate": "2026-03-10",
+   "entryTime": "14:05",
+   "exitDate": null,
+   "yardKey": "P-FIC-1",
+   "companyKey": "E-FIC-1",
+   "expect": {
+    "kind": "hold",
+    "reason": "sem_data_saida_fisica",
+    "issueCode": "NO_EXIT_DATE"
+   }
+  },
+  {
+   "sourceKey": "V-22-S",
+   "status": "22",
+   "confirmed": "S",
+   "entryDate": "2026-03-10",
+   "entryTime": "14:05",
+   "exitDate": "2026-04-02",
+   "yardKey": "P-FIC-1",
+   "companyKey": "E-FIC-1",
+   "expect": {
+    "kind": "hold",
+    "reason": "codigo_sem_ocorrencia",
+    "issueCode": "AMBIGUOUS_OPEN_STATE"
+   }
+  },
+  {
+   "sourceKey": "V-22-N",
+   "status": "22",
+   "confirmed": "S",
+   "entryDate": "2026-03-10",
+   "entryTime": "14:05",
+   "exitDate": null,
+   "yardKey": "P-FIC-1",
+   "companyKey": "E-FIC-1",
+   "expect": {
+    "kind": "hold",
+    "reason": "codigo_sem_ocorrencia",
+    "issueCode": "AMBIGUOUS_OPEN_STATE"
+   }
+  },
+  {
+   "sourceKey": "V-23-S",
+   "status": "23",
+   "confirmed": "S",
+   "entryDate": "2026-03-10",
+   "entryTime": "14:05",
+   "exitDate": "2026-04-02",
+   "yardKey": "P-FIC-1",
+   "companyKey": "E-FIC-1",
+   "expect": {
+    "kind": "history",
+    "periodState": "historical"
+   }
+  },
+  {
+   "sourceKey": "V-23-N",
+   "status": "23",
+   "confirmed": "S",
+   "entryDate": "2026-03-10",
+   "entryTime": "14:05",
+   "exitDate": null,
+   "yardKey": "P-FIC-1",
+   "companyKey": "E-FIC-1",
+   "expect": {
+    "kind": "hold",
+    "reason": "sem_data_saida_fisica",
+    "issueCode": "NO_EXIT_DATE"
+   }
+  },
+  {
+   "sourceKey": "V-NULO",
+   "status": null,
+   "confirmed": "S",
+   "entryDate": "2026-03-10",
+   "entryTime": "14:05",
+   "exitDate": null,
+   "yardKey": "P-FIC-1",
+   "companyKey": "E-FIC-1",
+   "expect": {
+    "kind": "hold",
+    "reason": "status_desconhecido",
+    "issueCode": "UNKNOWN_CODE",
+    "recordClass": "historical"
+   }
+  },
+  {
+   "sourceKey": "V-VAZIO",
+   "status": "",
+   "confirmed": "S",
+   "entryDate": "2026-03-10",
+   "entryTime": "14:05",
+   "exitDate": null,
+   "yardKey": "P-FIC-1",
+   "companyKey": "E-FIC-1",
+   "expect": {
+    "kind": "hold",
+    "reason": "status_desconhecido",
+    "issueCode": "UNKNOWN_CODE",
+    "recordClass": "historical"
+   }
+  },
+  {
+   "sourceKey": "V-99",
+   "status": "99",
+   "confirmed": "S",
+   "entryDate": "2026-03-10",
+   "entryTime": "14:05",
+   "exitDate": null,
+   "yardKey": "P-FIC-1",
+   "companyKey": "E-FIC-1",
+   "expect": {
+    "kind": "hold",
+    "reason": "status_desconhecido",
+    "issueCode": "UNKNOWN_CODE",
+    "recordClass": "historical"
+   }
+  },
+  {
+   "sourceKey": "V-TEXTO",
+   "status": "abc",
+   "confirmed": "S",
+   "entryDate": "2026-03-10",
+   "entryTime": "14:05",
+   "exitDate": null,
+   "yardKey": "P-FIC-1",
+   "companyKey": "E-FIC-1",
+   "expect": {
+    "kind": "hold",
+    "reason": "status_desconhecido",
+    "issueCode": "UNKNOWN_CODE",
+    "recordClass": "historical"
+   }
+  },
+  {
+   "sourceKey": "V-ZERO-A-ESQUERDA",
+   "status": "05",
+   "confirmed": "S",
+   "entryDate": "2026-03-10",
+   "entryTime": "14:05",
+   "exitDate": null,
+   "yardKey": "P-FIC-1",
+   "companyKey": "E-FIC-1",
+   "expect": {
+    "kind": "work",
+    "impoundStatus": "ACTIVE_CUSTODY",
+    "dependency": null,
+    "materialization": "awaiting_m14_projection"
+   }
+  },
+  {
+   "sourceKey": "V-PATIO-TESTE",
+   "status": "5",
+   "confirmed": "S",
+   "entryDate": "2026-03-10",
+   "entryTime": "14:05",
+   "exitDate": null,
+   "yardKey": "P-FIC-TESTE",
+   "companyKey": "E-FIC-1",
+   "expect": {
+    "kind": "hold",
+    "reason": "registro_de_teste",
+    "issueCode": "TEST_ROW",
+    "recordClass": "test"
+   }
+  },
+  {
+   "sourceKey": "V-PATIO-TESTE-HIST",
+   "status": "6",
+   "confirmed": "S",
+   "entryDate": "2026-03-10",
+   "entryTime": "14:05",
+   "exitDate": "2026-04-02",
+   "yardKey": "P-FIC-TESTE",
+   "companyKey": "E-FIC-1",
+   "expect": {
+    "kind": "hold",
+    "reason": "registro_de_teste",
+    "issueCode": "TEST_ROW",
+    "recordClass": "test"
+   }
+  },
+  {
+   "sourceKey": "V-ENTRADA-0000",
+   "status": "5",
+   "confirmed": "S",
+   "entryDate": "0000-00-00",
+   "entryTime": "14:05",
+   "exitDate": null,
+   "yardKey": "P-FIC-1",
+   "companyKey": "E-FIC-1",
+   "expect": {
+    "kind": "hold",
+    "reason": "data_entrada_invalida",
+    "issueCode": "DATE_IMPOSSIBLE",
+    "recordClass": "historical"
+   }
+  },
+  {
+   "sourceKey": "V-ENTRADA-1899",
+   "status": "5",
+   "confirmed": "S",
+   "entryDate": "1899-12-30",
+   "entryTime": "14:05",
+   "exitDate": null,
+   "yardKey": "P-FIC-1",
+   "companyKey": "E-FIC-1",
+   "expect": {
+    "kind": "hold",
+    "reason": "data_entrada_invalida",
+    "issueCode": "DATE_IMPOSSIBLE",
+    "recordClass": "historical"
+   }
+  },
+  {
+   "sourceKey": "V-ENTRADA-1970",
+   "status": "5",
+   "confirmed": "S",
+   "entryDate": "1970-01-01",
+   "entryTime": "14:05",
+   "exitDate": null,
+   "yardKey": "P-FIC-1",
+   "companyKey": "E-FIC-1",
+   "expect": {
+    "kind": "hold",
+    "reason": "data_entrada_invalida",
+    "issueCode": "DATE_IMPOSSIBLE",
+    "recordClass": "historical"
+   }
+  },
+  {
+   "sourceKey": "V-ENTRADA-VAZIA",
+   "status": "5",
+   "confirmed": "S",
+   "entryDate": "",
+   "entryTime": "14:05",
+   "exitDate": null,
+   "yardKey": "P-FIC-1",
+   "companyKey": "E-FIC-1",
+   "expect": {
+    "kind": "hold",
+    "reason": "data_entrada_invalida",
+    "issueCode": "DATE_IMPOSSIBLE",
+    "recordClass": "historical"
+   }
+  },
+  {
+   "sourceKey": "V-ENTRADA-30FEV",
+   "status": "5",
+   "confirmed": "S",
+   "entryDate": "2026-02-30",
+   "entryTime": "14:05",
+   "exitDate": null,
+   "yardKey": "P-FIC-1",
+   "companyKey": "E-FIC-1",
+   "expect": {
+    "kind": "hold",
+    "reason": "data_entrada_invalida",
+    "issueCode": "DATE_IMPOSSIBLE",
+    "recordClass": "historical"
+   }
+  },
+  {
+   "sourceKey": "V-ENTRADA-1434",
+   "status": "5",
+   "confirmed": "S",
+   "entryDate": "1434-05-01",
+   "entryTime": "14:05",
+   "exitDate": null,
+   "yardKey": "P-FIC-1",
+   "companyKey": "E-FIC-1",
+   "expect": {
+    "kind": "hold",
+    "reason": "data_entrada_invalida",
+    "issueCode": "DATE_IMPOSSIBLE",
+    "recordClass": "historical"
+   }
+  },
+  {
+   "sourceKey": "V-ENTRADA-9930",
+   "status": "5",
+   "confirmed": "S",
+   "entryDate": "9930-01-01",
+   "entryTime": "14:05",
+   "exitDate": null,
+   "yardKey": "P-FIC-1",
+   "companyKey": "E-FIC-1",
+   "expect": {
+    "kind": "hold",
+    "reason": "data_entrada_invalida",
+    "issueCode": "DATE_IMPOSSIBLE",
+    "recordClass": "historical"
+   }
+  },
+  {
+   "sourceKey": "V-ENTRADA-TEXTO",
+   "status": "5",
+   "confirmed": "S",
+   "entryDate": "10/03/2026",
+   "entryTime": "14:05",
+   "exitDate": null,
+   "yardKey": "P-FIC-1",
+   "companyKey": "E-FIC-1",
+   "expect": {
+    "kind": "hold",
+    "reason": "data_entrada_invalida",
+    "issueCode": "DATE_IMPOSSIBLE",
+    "recordClass": "historical"
+   }
+  },
+  {
+   "sourceKey": "V-ENTRADA-NULA",
+   "status": "5",
+   "confirmed": "S",
+   "entryDate": null,
+   "entryTime": "14:05",
+   "exitDate": null,
+   "yardKey": "P-FIC-1",
+   "companyKey": "E-FIC-1",
+   "expect": {
+    "kind": "hold",
+    "reason": "data_entrada_invalida",
+    "issueCode": "DATE_IMPOSSIBLE",
+    "recordClass": "historical"
+   }
+  },
+  {
+   "sourceKey": "V-SAIDA-0000",
+   "status": "6",
+   "confirmed": "S",
+   "entryDate": "2026-03-10",
+   "entryTime": "14:05",
+   "exitDate": "0000-00-00",
+   "yardKey": "P-FIC-1",
+   "companyKey": "E-FIC-1",
+   "expect": {
+    "kind": "hold",
+    "reason": "data_saida_invalida",
+    "issueCode": "DATE_IMPOSSIBLE",
+    "recordClass": "historical"
+   }
+  },
+  {
+   "sourceKey": "V-SAIDA-VAZIA",
+   "status": "10",
+   "confirmed": "S",
+   "entryDate": "2026-03-10",
+   "entryTime": "14:05",
+   "exitDate": "",
+   "yardKey": "P-FIC-1",
+   "companyKey": "E-FIC-1",
+   "expect": {
+    "kind": "hold",
+    "reason": "sem_data_saida_fisica",
+    "issueCode": "NO_EXIT_DATE",
+    "recordClass": "historical"
+   }
+  },
+  {
+   "sourceKey": "V-HIST-ENTRADA-1970",
+   "status": "6",
+   "confirmed": "S",
+   "entryDate": "1970-01-01",
+   "entryTime": "14:05",
+   "exitDate": "2026-04-02",
+   "yardKey": "P-FIC-1",
+   "companyKey": "E-FIC-1",
+   "expect": {
+    "kind": "history",
+    "periodState": "undetermined"
+   }
+  },
+  {
+   "sourceKey": "V-NAO-CONFIRMADO",
+   "status": "5",
+   "confirmed": "N",
+   "entryDate": "2026-03-10",
+   "entryTime": "14:05",
+   "exitDate": null,
+   "yardKey": "P-FIC-1",
+   "companyKey": "E-FIC-1",
+   "expect": {
+    "kind": "hold",
+    "reason": "entrada_nao_confirmada",
+    "issueCode": "AMBIGUOUS_OPEN_STATE",
+    "recordClass": "historical"
+   }
+  },
+  {
+   "sourceKey": "V-NAO-CONFIRMADO-TRANSITO",
+   "status": "13",
+   "confirmed": "N",
+   "entryDate": "2026-03-10",
+   "entryTime": "14:05",
+   "exitDate": null,
+   "yardKey": "P-FIC-1",
+   "companyKey": "E-FIC-1",
+   "expect": {
+    "kind": "work",
+    "impoundStatus": "IN_REMOVAL",
+    "dependency": null,
+    "materialization": "awaiting_m14_projection"
+   }
+  },
+  {
+   "sourceKey": "V-PATIO-SEM-MAPA",
+   "status": "5",
+   "confirmed": "S",
+   "entryDate": "2026-03-10",
+   "entryTime": "14:05",
+   "exitDate": null,
+   "yardKey": "P-FIC-9",
+   "companyKey": "E-FIC-1",
+   "expect": {
+    "kind": "hold",
+    "reason": "patio_nao_mapeado",
+    "issueCode": "ORPHAN_PARENT",
+    "recordClass": "historical"
+   }
+  },
+  {
+   "sourceKey": "V-PATIO-NULO",
+   "status": "5",
+   "confirmed": "S",
+   "entryDate": "2026-03-10",
+   "entryTime": "14:05",
+   "exitDate": null,
+   "yardKey": null,
+   "companyKey": "E-FIC-1",
+   "expect": {
+    "kind": "hold",
+    "reason": "patio_nao_mapeado",
+    "issueCode": "ORPHAN_PARENT",
+    "recordClass": "historical"
+   }
+  },
+  {
+   "sourceKey": "V-FILIAL-SEM-MAPA",
+   "status": "5",
+   "confirmed": "S",
+   "entryDate": "2026-03-10",
+   "entryTime": "14:05",
+   "exitDate": null,
+   "yardKey": "P-FIC-1",
+   "companyKey": "E-FIC-9",
+   "expect": {
+    "kind": "hold",
+    "reason": "filial_nao_mapeada",
+    "issueCode": "ORPHAN_PARENT",
+    "recordClass": "historical"
+   }
+  },
+  {
+   "sourceKey": "V-MODO-A-COM-SAIDA-INVALIDA",
+   "status": "5",
+   "confirmed": "S",
+   "entryDate": "2026-03-10",
+   "entryTime": "14:05",
+   "exitDate": "0000-00-00",
+   "yardKey": "P-FIC-1",
+   "companyKey": "E-FIC-1",
+   "expect": {
+    "kind": "work",
+    "impoundStatus": "ACTIVE_CUSTODY",
+    "dependency": null,
+    "materialization": "awaiting_m14_projection"
+   }
+  },
+  {
+   "sourceKey": "V-PATIO-2",
+   "status": "1",
+   "confirmed": "S",
+   "entryDate": "2026-03-10",
+   "entryTime": "14:05",
+   "exitDate": null,
+   "yardKey": "P-FIC-2",
+   "companyKey": "E-FIC-1",
+   "expect": {
+    "kind": "work",
+    "impoundStatus": "ACTIVE_CUSTODY",
+    "dependency": null,
+    "materialization": "awaiting_m14_projection"
+   }
+  }
+ ],
+ "tables": {
+  "atendimento": {
+   "sourceKeys": [
+    "AT-1",
+    "AT-2"
+   ],
+   "preservedKeys": [
+    "AT-1",
+    "AT-2"
+   ],
+   "heldKeys": [],
+   "structureOnlyKeys": []
+  },
+  "atendimento_seguradora": {
+   "sourceKeys": [
+    "ATS-1"
+   ],
+   "preservedKeys": [],
+   "heldKeys": [],
+   "structureOnlyKeys": [
+    "ATS-1"
+   ]
+  },
+  "conta_corrente": {
+   "sourceKeys": [
+    "CC-1",
+    "CC-2"
+   ],
+   "preservedKeys": [
+    "CC-1",
+    "CC-2"
+   ],
+   "heldKeys": [],
+   "structureOnlyKeys": []
+  },
+  "delegacias": {
+   "sourceKeys": [
+    "DE-1",
+    "DE-2"
+   ],
+   "preservedKeys": [
+    "DE-1",
+    "DE-2"
+   ],
+   "heldKeys": [],
+   "structureOnlyKeys": []
+  },
+  "documentos_fiscais": {
+   "sourceKeys": [
+    "DF-1",
+    "DF-2"
+   ],
+   "preservedKeys": [
+    "DF-1",
+    "DF-2"
+   ],
+   "heldKeys": [],
+   "structureOnlyKeys": []
+  },
+  "notificacao_recebida": {
+   "sourceKeys": [
+    "NR-1",
+    "NR-2"
+   ],
+   "preservedKeys": [
+    "NR-1"
+   ],
+   "heldKeys": [
+    "NR-2"
+   ],
+   "structureOnlyKeys": []
+  },
+  "origem_veiculos": {
+   "sourceKeys": [
+    "OV-1",
+    "OV-2"
+   ],
+   "preservedKeys": [
+    "OV-1",
+    "OV-2"
+   ],
+   "heldKeys": [],
+   "structureOnlyKeys": []
+  },
+  "patios": {
+   "sourceKeys": [
+    "PA-1",
+    "PA-2",
+    "PA-TESTE"
+   ],
+   "preservedKeys": [
+    "PA-1",
+    "PA-2"
+   ],
+   "heldKeys": [
+    "PA-TESTE"
+   ],
+   "structureOnlyKeys": []
+  },
+  "pessoas": {
+   "sourceKeys": [
+    "PE-1"
+   ],
+   "preservedKeys": [
+    "PE-1"
+   ],
+   "heldKeys": [],
+   "structureOnlyKeys": []
+  },
+  "setores": {
+   "sourceKeys": [
+    "ST-1"
+   ],
+   "preservedKeys": [
+    "ST-1"
+   ],
+   "heldKeys": [],
+   "structureOnlyKeys": []
+  },
+  "uop": {
+   "sourceKeys": [
+    "UOP-1"
+   ],
+   "preservedKeys": [
+    "UOP-1"
+   ],
+   "heldKeys": [],
+   "structureOnlyKeys": []
+  },
+  "veiculos_adicional": {
+   "sourceKeys": [
+    "VEA-1",
+    "VEA-2"
+   ],
+   "preservedKeys": [
+    "VEA-1",
+    "VEA-2"
+   ],
+   "heldKeys": [],
+   "structureOnlyKeys": []
+  },
+  "veiculos_apresentar": {
+   "sourceKeys": [
+    "VAP-1"
+   ],
+   "preservedKeys": [
+    "VAP-1"
+   ],
+   "heldKeys": [],
+   "structureOnlyKeys": []
+  },
+  "veiculos_autorizados": {
+   "sourceKeys": [
+    "VAU-1"
+   ],
+   "preservedKeys": [
+    "VAU-1"
+   ],
+   "heldKeys": [],
+   "structureOnlyKeys": []
+  },
+  "veiculos_documentos": {
+   "sourceKeys": [
+    "VD-1",
+    "VD-2"
+   ],
+   "preservedKeys": [
+    "VD-1",
+    "VD-2"
+   ],
+   "heldKeys": [],
+   "structureOnlyKeys": []
+  },
+  "vistoria": {
+   "sourceKeys": [
+    "VEV-1",
+    "VEV-2",
+    "VEV-3",
+    "VEV-4",
+    "VEV-5"
+   ],
+   "preservedKeys": [
+    "VEV-1",
+    "VEV-2",
+    "VEV-3",
+    "VEV-4",
+    "VEV-5"
+   ],
+   "heldKeys": [],
+   "structureOnlyKeys": []
+  },
+  "vistoria1": {
+   "sourceKeys": [
+    "VI-1"
+   ],
+   "preservedKeys": [
+    "VI-1"
+   ],
+   "heldKeys": [],
+   "structureOnlyKeys": []
+  }
+ },
+ "declaredValues": [
+  {
+   "sourceKey": "VEV-1",
+   "vehicleKey": "V-05-N",
+   "value": "15000.50"
+  },
+  {
+   "sourceKey": "VEV-2",
+   "vehicleKey": "V-05-S",
+   "value": "0.01"
+  },
+  {
+   "sourceKey": "VEV-3",
+   "vehicleKey": "V-06-S",
+   "value": null
+  },
+  {
+   "sourceKey": "VEV-4",
+   "vehicleKey": "V-01-N",
+   "value": "quinze mil"
+  },
+  {
+   "sourceKey": "VEV-5",
+   "vehicleKey": "V-NULO",
+   "value": "100.00"
+  }
+ ]
+}

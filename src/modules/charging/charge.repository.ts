@@ -10,6 +10,7 @@ import {
   type AccrueDailyChargeInput,
   type AccrueDailyChargeResult,
   type AccrualRunStatus,
+  type CreateChargeWithItemInput,
   type CreateManualChargeInput,
   type DailyAccrualRun,
   type ListChargesInput,
@@ -19,7 +20,8 @@ import {
   type SettleResult,
 } from "./charge.types.js";
 import { assertSettlementBeforeAuctionList } from "./charge.settlement-cutoff.js";
-import { computeDuePeriods, summarizeAccrual, type DuePeriod } from "./charge.accrual.js";
+import { buildAccrualParams, computeDuePeriods, summarizeAccrual, type DuePeriod } from "./charge.accrual.js";
+import { applyItemTerms, capBaseFor } from "./charge.item-terms.js";
 import { centsToMoney, moneyToCents, toMoneyString } from "./charge.validators.js";
 
 export type StartRunInput = {
@@ -40,8 +42,11 @@ export interface ChargeRepository {
   listCharges(input: ListChargesInput): Promise<readonly ProcessCharge[]>;
   // Maior period_seq de DAILY já acumulado (0 se nenhum) — as diárias são contíguas 1..k (catch-up a partir de k+1).
   maxDailyPeriodSeq(tenantId: string, processId: string): Promise<number>;
-  // Manual (charging:create): REMOVAL/ADDITIONAL/ADJUSTMENT + append do CustodyEvent na MESMA tx.
+  // Manual (charging:create): REMOVAL/ADDITIONAL/ADJUSTMENT sem item do catálogo (comportamento de hoje).
   createManualCharge(input: CreateManualChargeInput): Promise<ProcessCharge>;
+  // B-LEG-M03-03b: lançamento COM item do catálogo — sob a trava do processo, lê a base do teto e aplica R-1 a R-3
+  // (applyItemTerms) na MESMA transação em que grava a linha e o CustodyEvent.
+  createChargeWithItem(input: CreateChargeWithItemInput): Promise<ProcessCharge>;
   // Ω5P PR-10a (charging:settle) — QUITAÇÃO + reconciliação por ESTORNO numa ÚNICA operação (FOR UPDATE no repo):
   // estorna as DAILYs sobre-acumuladas (ADJUSTMENT negativo append-only) + carimba settled_* nas exigíveis
   // (NUNCA amount) + emite 1 CustodyEvent SETTLEMENT. Idempotente (não estorna 2×; re-run sem exigível pendente
@@ -164,6 +169,12 @@ type StoredProfile = {
   readonly model: DailyModel;
   readonly cap: DailyCap;
   readonly dailyServiceCatalogId?: string;
+  // B-LEG-M03-03a (R-6) — a memória imita o gatilho do banco: guarda aqui os termos que o retrato congela
+  // (no Postgres, as regras vêm do perfil e F/C do serviço-catálogo apontado por daily_service_catalog_id).
+  readonly dailyDateMidnightRule?: boolean;
+  readonly dailyDateOvernightRule?: boolean;
+  readonly dailyFreeAllowance?: number | null;
+  readonly dailyItemCap?: number | null;
 };
 
 // InMemory (espelha a lógica do Prisma repo 1:1; a corrida/idempotência REAL roda no teste DB-gated). Compõe o
@@ -229,6 +240,59 @@ export class InMemoryChargeRepository implements ChargeRepository {
       event: { type: chargeEventType(charge.kind), payload: buildChargeEventPayload(charge), occurredAt: input.occurredAt, actorId: input.actorId },
     });
     return charge;
+  }
+
+
+  // B-LEG-M03-03b — createChargeWithItem (InMemory): espelha o Prisma — confere o processo, a remoção única, LÊ a
+  // base do teto (R-2) e aplica R-1 a R-3 por applyItemTerms, tudo no mesmo passo síncrono (o laço de eventos não
+  // intercala entre a leitura da base e o push, como a trava FOR UPDATE do Postgres).
+  async createChargeWithItem(input: CreateChargeWithItemInput): Promise<ProcessCharge> {
+    const process = await this.impound.findProcessById(input.tenantId, input.processId);
+    if (!process) {
+      throw new ChargeError(404, "CHARGE_PROCESS_NOT_FOUND", "process_not_found", "Custody process was not found.");
+    }
+    const processLines = this.charges.filter((c) => c.tenantId === input.tenantId && c.processId === input.processId);
+    if (input.kind === "REMOVAL" && processLines.some((c) => c.kind === "REMOVAL")) {
+      throw new ChargeError(409, "CHARGE_CONFLICT", "removal_already_charged", "A removal charge already exists for this process.");
+    }
+    const terms = applyItemTerms({
+      billingMode: input.billingMode,
+      informedQuantity: input.informedQuantity,
+      franchise: input.franchise,
+      itemCap: input.itemCap,
+      unitAmount: input.unitAmount,
+      capBase: capBaseFor(processLines, input.serviceCatalogId),
+    });
+    const now = new Date();
+    const charge: ProcessCharge = {
+      id: randomUUID(),
+      tenantId: input.tenantId,
+      processId: input.processId,
+      kind: input.kind,
+      refDate: input.refDate,
+      description: input.description,
+      quantity: terms.chargedQuantity,
+      unitAmount: input.unitAmount,
+      totalAmount: terms.totalAmount,
+      currency: input.currency,
+      tariffId: input.tariffId,
+      serviceCatalogId: input.serviceCatalogId,
+      billingMode: input.billingMode,
+      informedQuantity: input.informedQuantity,
+      franchiseApplied: terms.franchiseApplied,
+      capApplied: terms.capApplied,
+      createdBy: input.actorId,
+      updatedBy: input.actorId,
+      createdAt: now,
+      updatedAt: now,
+    };
+    this.charges.push(charge);
+    await this.impound.appendEvent({
+      tenantId: input.tenantId,
+      processId: input.processId,
+      event: { type: chargeEventType(charge.kind), payload: buildChargeEventPayload(charge), occurredAt: input.occurredAt, actorId: input.actorId },
+    });
+    return { ...charge, capReached: terms.capReached };
   }
 
   async settleProcess(input: SettleProcessInput): Promise<SettleResult> {
@@ -348,6 +412,9 @@ export class InMemoryChargeRepository implements ChargeRepository {
       totalAmount: input.unitAmount, // quantity=1 ⇒ total = unit
       currency: input.currency,
       tariffId: input.tariffId,
+      // B-LEG-M03-03b (A-15): a diária nova grava o item do catálogo e a modalidade; a quantidade segue 1.
+      serviceCatalogId: input.serviceCatalogId,
+      billingMode: "DAILY",
       createdBy: input.actorId,
       updatedBy: input.actorId,
       createdAt: now,
@@ -372,14 +439,7 @@ export class InMemoryChargeRepository implements ChargeRepository {
     const memoryCtx = await this.loadAccrualContext(tenantId, processId);
     if (memoryCtx?.enteredAt) {
       const memoryAsOf = memoryCtx.frozenAt ? new Date(Math.min(occurredAt.getTime(), memoryCtx.frozenAt.getTime())) : occurredAt;
-      const memoryDueCount = summarizeAccrual({
-        t0: memoryCtx.enteredAt,
-        asOf: memoryAsOf,
-        timezone: memoryCtx.timezone,
-        model: memoryCtx.model,
-        cap: memoryCtx.cap,
-        suspensions: memoryCtx.suspensions,
-      }).nAccrue;
+      const memoryDueCount = summarizeAccrual(buildAccrualParams(memoryCtx, memoryAsOf)).nAccrue;
       if (periodSeq > memoryDueCount) {
         throw new ChargeError(409, "CHARGE_CONFLICT", "daily_not_due_under_lock", "The daily charge is not due under the process lock (auction period open).");
       }
@@ -403,14 +463,7 @@ export class InMemoryChargeRepository implements ChargeRepository {
       throw new ChargeError(409, "CHARGE_CONFLICT", "daily_not_due_under_lock", "The daily charge is not due under the process lock (auction period open).");
     }
     const memoryAsOf = memoryCtx.frozenAt ? new Date(Math.min(occurredAt.getTime(), memoryCtx.frozenAt.getTime())) : occurredAt;
-    const periods = computeDuePeriods({
-      t0: memoryCtx.enteredAt,
-      asOf: memoryAsOf,
-      timezone: memoryCtx.timezone,
-      model: memoryCtx.model,
-      cap: memoryCtx.cap,
-      suspensions: memoryCtx.suspensions,
-    });
+    const periods = computeDuePeriods(buildAccrualParams(memoryCtx, memoryAsOf));
     const due = periods[duePeriodSeq - 1];
     const occurrenceUnderLock = periods.slice(0, duePeriodSeq).filter((period) => period.refDate === refDate).length;
     if (!due || due.refDate !== refDate || occurrenceUnderLock !== refDateOccurrence) {
@@ -443,6 +496,10 @@ export class InMemoryChargeRepository implements ChargeRepository {
       model: regime.model,
       cap: regime.cap,
       dailyServiceCatalogId: regime.dailyServiceCatalogId,
+      dailyDateMidnightRule: regime.dailyDateMidnightRule ?? false,
+      dailyDateOvernightRule: regime.dailyDateOvernightRule ?? false,
+      dailyFreeAllowance: regime.dailyFreeAllowance ?? null,
+      dailyItemCap: regime.dailyItemCap ?? null,
       branchId: branchId || undefined,
       vehicleCategory: process.vehicleCategory,
       suspensions: await this.impound.listDailySuspensions(tenantId, processId),
