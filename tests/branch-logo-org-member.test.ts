@@ -22,6 +22,7 @@ type Fixture = {
   readonly branches: readonly string[];
   readonly yards: readonly string[];
   readonly logoBytes: readonly Buffer[];
+  readonly logoAttachmentIds: readonly string[];
 };
 
 async function withFixture(run: (fixture: Fixture) => Promise<void>): Promise<void> {
@@ -55,21 +56,23 @@ async function withFixture(run: (fixture: Fixture) => Promise<void>): Promise<vo
   const branchIds: string[] = [];
   const yardIds: string[] = [];
   const logoBytes: Buffer[] = [];
+  const logoAttachmentIds: string[] = [];
   for (let index = 0; index < tenants.length; index += 1) {
     const tenant = tenants[index]!;
     const actor = { tenantId: tenant.id, userId: users.get(`${tenant.id}:manager`)!.id, roles: ["manager"], permissions: ROLE_PERMISSIONS.manager } as never;
     const branch = await service.create(actor, { name: `Filial ${index}`, code: `F${index}` });
     const bytes = Buffer.concat([PNG_BYTES, Buffer.from([index])]);
-    await service.uploadLogo(actor, branch.id, { entityType: "", entityId: "", file: uploadFile(bytes, `logo-${index}.png`, "image/png") } as never);
+    const uploaded = await service.uploadLogo(actor, branch.id, { entityType: "", entityId: "", file: uploadFile(bytes, `logo-${index}.png`, "image/png") } as never);
     const yardId = randomUUID();
     branches.getMemoryBranchRepositoryForTests().registerYardForTests(tenant.id, yardId, branch.id);
     branchIds.push(branch.id);
     yardIds.push(yardId);
     logoBytes.push(bytes);
+    logoAttachmentIds.push(uploaded.attachment.id);
   }
   const server = createApp(new MemoryCoreSaasAdapter(core)).listen(0);
   const address = server.address() as AddressInfo;
-  const fixture: Fixture = { baseUrl: `http://127.0.0.1:${address.port}`, tenants, users, branches: branchIds, yards: yardIds, logoBytes };
+  const fixture: Fixture = { baseUrl: `http://127.0.0.1:${address.port}`, tenants, users, branches: branchIds, yards: yardIds, logoBytes, logoAttachmentIds };
   try { await run(fixture); } finally {
     await close(server);
     branches.resetBranchRuntimeForTests();
@@ -120,10 +123,11 @@ test("T-logo-02: outra organização recebe a mesma resposta da filial inexisten
 test("T-logo-03: abrir a imagem não abre o cadastro nem os anexos genéricos", async () => {
   await withFixture(async (f) => {
     const h = headers(f, 0, "legacy_release_operator");
-    for (const path of ["/branches", `/branches/${f.branches[0]}`, `/attachments?entity_type=branch&entity_id=${f.branches[0]}`]) {
+    for (const path of ["/branches", `/branches/${f.branches[0]}`, `/attachments?entity_type=branch&entity_id=${f.branches[0]}`, `/attachments/${f.logoAttachmentIds[0]}/download`]) {
       const got = await image(f, path, h);
       assert.equal(got.status, 403, path);
       assert.equal(got.bytes.includes(f.logoBytes[0]!), false, path);
+      assert.equal(got.bytes.toString("utf8").includes(f.logoAttachmentIds[0]!), false, path);
     }
     for (const method of ["POST", "DELETE"]) {
       const response = await fetch(`${f.baseUrl}/api/v1/branches/${f.branches[0]}/logo`, { method, headers: h });
@@ -144,6 +148,9 @@ test("T-logo-04: sem autenticação, sem papel e filial sem logo", async () => {
     const noLogo = await image(f, `/branches/${branch.id}/logo`, headers(f, 0, "manager"));
     assert.equal(noLogo.status, 404);
     assert.equal(JSON.parse(noLogo.bytes.toString("utf8")).error.reason, "logo_not_found");
+    const noRole = await image(f, `/branches/${f.branches[0]}/logo`, { "x-tenant-id": ORG_A, "x-user-id": f.users.get(`${ORG_A}:manager`)!.id });
+    assert.equal(noRole.status, 403);
+    assert.equal(JSON.parse(noRole.bytes.toString("utf8")).error.reason, "role_required");
     await assert.rejects(() => service.getLogoDownload({ ...actor, roles: [] }, branch.id), (error: unknown) =>
       typeof error === "object" && error !== null && "reason" in error && error.reason === "role_required");
   });
@@ -184,38 +191,62 @@ test("T-logo-05: só o anexo marcado como logo daquela filial entrega bytes", as
 
 test("T-logo-06: logo pelo pátio da organização para todos os papéis sem permissão cadastral", async () => {
   await withFixture(async (f) => {
+    const { getMemoryBranchRepositoryForTests } = await import("../src/modules/branches/branch.service.js");
+    const secondYard = randomUUID();
+    getMemoryBranchRepositoryForTests().registerYardForTests(ORG_A, secondYard, f.branches[0]);
     for (const role of Object.keys(ROLE_PERMISSIONS) as Role[]) {
       const got = await image(f, `/branches/logo-by-yard/${f.yards[0]}`, headers(f, 0, role));
       assert.equal(got.status, 200, role);
       assert.deepEqual(got.bytes, f.logoBytes[0], role);
     }
+    const otherYardSameOrg = await image(f, `/branches/logo-by-yard/${secondYard}`, headers(f, 0, "legacy_yard_operator"));
+    assert.equal(otherYardSameOrg.status, 200);
+    assert.deepEqual(otherYardSameOrg.bytes, f.logoBytes[0]);
   });
 });
 
 test("T-logo-07: pátio de outra organização não entrega imagem nem metadados", async () => {
   await withFixture(async (f) => {
+    const { getMemoryBranchRepositoryForTests } = await import("../src/modules/branches/branch.service.js");
+    const repo = getMemoryBranchRepositoryForTests();
+    const original = repo.findYardBranchId.bind(repo);
+    const calls: Array<[string, string]> = [];
+    repo.findYardBranchId = async (tenantId, yardId) => { calls.push([tenantId, yardId]); return original(tenantId, yardId); };
     const h = headers(f, 0, "manager");
-    const missing = await image(f, `/branches/logo-by-yard/${randomUUID()}`, h);
-    for (const index of [1, 2]) {
-      const got = await image(f, `/branches/logo-by-yard/${f.yards[index]}`, h);
-      assert.equal(got.bytes.includes(f.logoBytes[index]!), false);
-      assert.deepEqual(got.bytes, missing.bytes);
-      assert.equal(got.status, 404);
-    }
+    try {
+      const missing = await image(f, `/branches/logo-by-yard/${randomUUID()}`, h);
+      for (const index of [1, 2]) {
+        const before = calls.length;
+        const got = await image(f, `/branches/logo-by-yard/${f.yards[index]}`, h);
+        assert.deepEqual(calls[before], [ORG_A, f.yards[index]], `tenant do leitor ${index}`);
+        assert.equal(got.bytes.includes(f.logoBytes[index]!), false);
+        assert.deepEqual(got.bytes, missing.bytes);
+        assert.equal(got.status, 404);
+      }
+    } finally { repo.findYardBranchId = original; }
   });
 });
 
 test("T-logo-08: yardId inválido é 400 antes do leitor, sem papel é 403", async () => {
   await withFixture(async (f) => {
-    const malformed = await image(f, "/branches/logo-by-yard/abc", headers(f, 0, "manager"));
-    assert.equal(malformed.status, 400);
-    const body = JSON.parse(malformed.bytes.toString("utf8"));
-    assert.equal(body.error.code, "BRANCH_INVALID");
-    assert.equal(body.error.reason, "invalid_uuid");
     const { createMemoryBranchService } = await import("../src/modules/branches/branch.service.js");
+    const { getMemoryBranchRepositoryForTests } = await import("../src/modules/branches/branch.service.js");
+    const repo = getMemoryBranchRepositoryForTests();
+    const original = repo.findYardBranchId.bind(repo);
+    let reads = 0;
+    repo.findYardBranchId = async (tenantId, yardId) => { reads += 1; return original(tenantId, yardId); };
     const service = createMemoryBranchService();
     const actor = { tenantId: ORG_A, userId: f.users.get(`${ORG_A}:manager`)!.id, roles: [], permissions: ROLE_PERMISSIONS.manager } as never;
-    await assert.rejects(() => service.getLogoDownloadByYard(actor, "abc"), (error: unknown) =>
-      typeof error === "object" && error !== null && "reason" in error && error.reason === "role_required");
+    try {
+      const malformed = await image(f, "/branches/logo-by-yard/abc", headers(f, 0, "manager"));
+      assert.equal(malformed.status, 400);
+      const body = JSON.parse(malformed.bytes.toString("utf8"));
+      assert.equal(body.error.code, "BRANCH_INVALID");
+      assert.equal(body.error.reason, "invalid_uuid");
+      assert.equal(reads, 0);
+      await assert.rejects(() => service.getLogoDownloadByYard(actor, "abc"), (error: unknown) =>
+        typeof error === "object" && error !== null && "reason" in error && error.reason === "role_required");
+      assert.equal(reads, 0);
+    } finally { repo.findYardBranchId = original; }
   });
 });
