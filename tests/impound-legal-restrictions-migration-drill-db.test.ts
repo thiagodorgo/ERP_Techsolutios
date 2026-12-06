@@ -80,7 +80,7 @@ const CHEIO: Catalogo = {
       "process_legal_restrictions_type_ck",
       "process_legal_restrictions_validity_ck",
     ],
-    fks: ["process_legal_restrictions_process_fkey", "process_legal_restrictions_tenant_id_fkey"],
+    fks: ["process_legal_restrictions_tenant_id_fkey", "process_legal_restrictions_tenant_id_process_id_fkey"],
     rls: true,
     force: true,
     policy: 1,
@@ -97,7 +97,7 @@ const CHEIO: Catalogo = {
       "process_operational_profiles_removal_km_nonnegative_ck",
       "process_operational_profiles_value_nonnegative_ck",
     ],
-    fks: ["process_operational_profiles_process_fkey", "process_operational_profiles_tenant_id_fkey"],
+    fks: ["process_operational_profiles_tenant_id_fkey", "process_operational_profiles_tenant_id_process_id_fkey"],
     rls: true,
     force: true,
     policy: 1,
@@ -127,7 +127,7 @@ const DEFINICOES_CONSTRAINTS: Record<string, string> = {
     "CHECK ((((valid_to IS NULL) AND (closure_reason IS NULL)) OR ((valid_to IS NOT NULL) AND (closure_reason IS NOT NULL) AND ((char_length(closure_reason) >= 1) AND (char_length(closure_reason) <= 500)))))",
   process_legal_restrictions_origin_ck:
     "CHECK ((origin = ANY (ARRAY['MANUAL'::text, 'OFFICIAL_DOCUMENT'::text, 'EXTERNAL_LOOKUP'::text])))",
-  process_legal_restrictions_process_fkey:
+  process_legal_restrictions_tenant_id_process_id_fkey:
     "FOREIGN KEY (tenant_id, process_id) REFERENCES impound_processes(tenant_id, id) ON UPDATE CASCADE ON DELETE RESTRICT",
   process_legal_restrictions_reason_ck: "CHECK (((char_length(reason) >= 1) AND (char_length(reason) <= 1000)))",
   process_legal_restrictions_tenant_id_fkey:
@@ -137,7 +137,7 @@ const DEFINICOES_CONSTRAINTS: Record<string, string> = {
   process_legal_restrictions_validity_ck: "CHECK (((valid_to IS NULL) OR (valid_to >= valid_from)))",
   process_operational_profiles_platform_length_ck:
     "CHECK (((removal_platform_type IS NULL) OR ((char_length(removal_platform_type) >= 1) AND (char_length(removal_platform_type) <= 120))))",
-  process_operational_profiles_process_fkey:
+  process_operational_profiles_tenant_id_process_id_fkey:
     "FOREIGN KEY (tenant_id, process_id) REFERENCES impound_processes(tenant_id, id) ON UPDATE CASCADE ON DELETE RESTRICT",
   process_operational_profiles_removal_km_nonnegative_ck:
     "CHECK (((removal_km IS NULL) OR (removal_km >= (0)::numeric)))",
@@ -380,7 +380,7 @@ if (!connectionString) {
         semente.tenantId,
         outra.processId,
       ),
-      /process_legal_restrictions_process_fkey/,
+      /process_legal_restrictions_tenant_id_process_id_fkey/,
       "processo de outro tenant tem de ser recusado pelo FK composto",
     );
 

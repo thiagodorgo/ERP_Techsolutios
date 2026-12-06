@@ -16,7 +16,7 @@ CREATE TABLE "process_operational_profiles" (
   CONSTRAINT "process_operational_profiles_value_nonnegative_ck" CHECK ("declared_vehicle_value" IS NULL OR "declared_vehicle_value" >= 0),
   CONSTRAINT "process_operational_profiles_platform_length_ck" CHECK ("removal_platform_type" IS NULL OR char_length("removal_platform_type") BETWEEN 1 AND 120),
   CONSTRAINT "process_operational_profiles_tenant_id_fkey" FOREIGN KEY ("tenant_id") REFERENCES "tenants"("id") ON DELETE RESTRICT ON UPDATE CASCADE,
-  CONSTRAINT "process_operational_profiles_process_fkey" FOREIGN KEY ("tenant_id", "process_id") REFERENCES "impound_processes"("tenant_id", "id") ON DELETE RESTRICT ON UPDATE CASCADE
+  CONSTRAINT "process_operational_profiles_tenant_id_process_id_fkey" FOREIGN KEY ("tenant_id", "process_id") REFERENCES "impound_processes"("tenant_id", "id") ON DELETE RESTRICT ON UPDATE CASCADE
 );
 
 CREATE UNIQUE INDEX "process_operational_profiles_tenant_process_uq" ON "process_operational_profiles"("tenant_id", "process_id");
@@ -52,7 +52,7 @@ CREATE TABLE "process_legal_restrictions" (
   CONSTRAINT "process_legal_restrictions_closure_reason_ck" CHECK (("valid_to" IS NULL AND "closure_reason" IS NULL) OR ("valid_to" IS NOT NULL AND "closure_reason" IS NOT NULL AND char_length("closure_reason") BETWEEN 1 AND 500)),
   CONSTRAINT "process_legal_restrictions_case_number_ck" CHECK ("case_number" IS NULL OR char_length("case_number") BETWEEN 1 AND 120),
   CONSTRAINT "process_legal_restrictions_tenant_id_fkey" FOREIGN KEY ("tenant_id") REFERENCES "tenants"("id") ON DELETE RESTRICT ON UPDATE CASCADE,
-  CONSTRAINT "process_legal_restrictions_process_fkey" FOREIGN KEY ("tenant_id", "process_id") REFERENCES "impound_processes"("tenant_id", "id") ON DELETE RESTRICT ON UPDATE CASCADE
+  CONSTRAINT "process_legal_restrictions_tenant_id_process_id_fkey" FOREIGN KEY ("tenant_id", "process_id") REFERENCES "impound_processes"("tenant_id", "id") ON DELETE RESTRICT ON UPDATE CASCADE
 );
 
 CREATE INDEX "process_legal_restrictions_tenant_process_valid_to_idx" ON "process_legal_restrictions"("tenant_id", "process_id", "valid_to");
