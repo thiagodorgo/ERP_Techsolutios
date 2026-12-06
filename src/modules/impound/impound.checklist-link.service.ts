@@ -284,6 +284,12 @@ export class ImpoundChecklistLinkService {
     //    deve remapear a fila — não é sucesso falso nem reabertura (M-07).
     const current = await this.findCurrentYardRun(actor, validProcessId, role, checklistId);
     if (current) {
+      // Replay CONCORRENTE da mesma ação (Emenda 03a-escopo-3 §2): o passo 1 leu antes do commit do
+      // outro lado e o passo 2 já enxerga a run dele. Chave igual = mesmo (tenant, usuário, ação) no mesmo
+      // alvo, recortado acima por processo, fase e modelo → é o mesmo replay, não outra vistoria.
+      if (current.clientRunKey === clientRunKey) {
+        return { kind: "replayed", run: current };
+      }
       return { kind: "conflict", reason: yardConflictReasonForStatus(current.status), runId: current.id };
     }
 
