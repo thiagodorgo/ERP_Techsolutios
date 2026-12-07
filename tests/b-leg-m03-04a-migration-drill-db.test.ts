@@ -410,7 +410,7 @@ if (!connectionString) {
     }
     await admin?.$disconnect();
   });
-  test("T-09 (a): `migrate deploy` real em base própria — catálogo completo das duas tabelas novas", async () => {
+  test("T-08/T-09 (a): `migrate deploy` real em base própria — catálogo completo das duas tabelas novas", async () => {
     const { createPrismaClient } = await import("../src/database/pg-connection.js");
     admin = createPrismaClient(connectionString!);
     const source = new URL(connectionString!);
