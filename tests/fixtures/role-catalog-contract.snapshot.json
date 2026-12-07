@@ -388,6 +388,10 @@
       "organization_legal:manage",
       "parties:bank_account_manage",
       "parties:screen_authorized_transporters",
+      "mobile:tow:access",
+      "screen:mobile.workOrders",
+      "screen:mobile.towExecution",
+      "screen:mobile.towInspection",
       "parties:update_address",
       "auction:integration_manage",
       "auction:manage",
@@ -767,6 +771,10 @@
       "organization_legal:manage",
       "parties:bank_account_manage",
       "parties:screen_authorized_transporters",
+      "mobile:tow:access",
+      "screen:mobile.workOrders",
+      "screen:mobile.towExecution",
+      "screen:mobile.towInspection",
       "parties:update_address",
       "auction:integration_manage",
       "auction:manage",
@@ -1145,7 +1153,11 @@
       "checklist_runs:read",
       "checklist_runs:update",
       "checklist_runs:complete",
-      "checklist_runs:acknowledge"
+      "checklist_runs:acknowledge",
+      "mobile:tow:access",
+      "screen:mobile.workOrders",
+      "screen:mobile.towExecution",
+      "screen:mobile.towInspection"
     ],
     "field_dispatcher": [
       "faq:read",
@@ -1523,6 +1535,10 @@
       "organization_legal:manage",
       "parties:bank_account_manage",
       "parties:screen_authorized_transporters",
+      "mobile:tow:access",
+      "screen:mobile.workOrders",
+      "screen:mobile.towExecution",
+      "screen:mobile.towInspection",
       "parties:update_address",
       "auction:integration_manage",
       "auction:manage",
@@ -1915,7 +1931,11 @@
       "checklist_runs:read",
       "checklist_runs:update",
       "checklist_runs:complete",
-      "checklist_runs:acknowledge"
+      "checklist_runs:acknowledge",
+      "mobile:tow:access",
+      "screen:mobile.workOrders",
+      "screen:mobile.towExecution",
+      "screen:mobile.towInspection"
     ],
     "auditor": [
       "faq:read",
