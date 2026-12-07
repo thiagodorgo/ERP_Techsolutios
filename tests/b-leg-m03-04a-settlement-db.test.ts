@@ -123,6 +123,54 @@ if (!connectionString) {
     }
   });
 
+  test("T-05/T-06 (M-01): o predicado `settled_at IS NULL` do carimbo vale no banco — chamada SEM onlyChargeIds não re-baixa linha já quitada", async () => {
+    const h = await bootstrap(connection);
+    try {
+      const s = await seedCustody(h, "t05-predicado", new Date(Date.now() - 3_600_000));
+      const first = await h.charge.createManual(s.actor, s.processId, { kind: "REMOVAL", quantity: "1", unit_amount: "150.00" });
+      const second = await h.charge.createManual(s.actor, s.processId, { kind: "ADDITIONAL", quantity: "1", unit_amount: "40.00" });
+      const { createPrismaChargeRepository } = await import("../src/modules/charging/charge-prisma.repository.js");
+      const repository = await createPrismaChargeRepository();
+
+      const primeiraBaixa = new Date(Date.now() - 1_800_000);
+      const parcial = await repository.settleProcess({
+        tenantId: s.tenantId,
+        processId: s.processId,
+        estornos: [],
+        occurredAt: primeiraBaixa,
+        actorId: s.userId,
+        onlyChargeIds: [first.id],
+      });
+      assert.deepEqual(parcial.chargeIds, [first.id], "a baixa explícita carimba só a linha selecionada");
+
+      // O contrato do repositório mantém `onlyChargeIds` OPCIONAL (charge.types.ts:236 — undefined = quitação
+      // total). Nesse caminho o predicado `settled_at IS NULL` do UPDATE é a ÚNICA trava contra re-carimbar
+      // linha já baixada: sem ele o carimbo da primeira linha seria sobrescrito e a contagem traria uma baixa
+      // a mais (é exatamente isto que M-01 mede). O serviço do ato sempre congela a seleção, então a rota não
+      // alcança o predicado — o contrato do repositório alcança, e é produto.
+      const segundaBaixa = new Date();
+      const total = await repository.settleProcess({
+        tenantId: s.tenantId,
+        processId: s.processId,
+        estornos: [],
+        occurredAt: segundaBaixa,
+        actorId: s.userId,
+      });
+      assert.deepEqual(total.chargeIds, [second.id], "a quitação sem seleção carimba APENAS a linha ainda em aberto");
+      assert.equal(total.settledCount, 1, "linha já baixada não entra na contagem");
+
+      const carimbos = await h.client.$queryRaw<Array<{ id: string; settled_at: Date | null }>>`
+        SELECT id, settled_at FROM process_charges
+        WHERE tenant_id = ${s.tenantId}::uuid AND process_id = ${s.processId}::uuid AND kind <> 'ADJUSTMENT'
+        ORDER BY unit_amount DESC`;
+      assert.deepEqual(carimbos.map((row) => row.id), [first.id, second.id], "as duas linhas do ledger");
+      assert.equal(carimbos[0]!.settled_at?.getTime(), primeiraBaixa.getTime(), "o carimbo da linha já quitada é PRESERVADO");
+      assert.equal(carimbos[1]!.settled_at?.getTime(), segundaBaixa.getTime(), "a linha em aberto recebe o carimbo deste ato");
+    } finally {
+      await teardown(h);
+    }
+  });
+
   test("T-06/A-03: dois cliques com a mesma chave de ação ⇒ UM título, UM recebimento, UM ato e o MESMO recibo", async () => {
     const h = await bootstrap(connection);
     try {
