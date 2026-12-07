@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import type { AuctionEventChangeRecord, AuctionEventFields, AuctionEventListQuery, AuctionEventRecord, AuctionLotRecord } from "./auction.types.js";
 
 import type { ImpoundRepository, MemoryImpoundAuctionDep } from "../impound/impound.repository.js";
 import { FEDERAL_DEFAULTS } from "../jurisdiction/jurisdiction.defaults.js";
@@ -58,6 +59,159 @@ export function findActiveSoldRound(attempts: readonly AuctionAttempt[]): number
     .filter((attempt) => attempt.outcome === "SOLD" && !defaulted.has(attempt.roundNumber))
     .sort((left, right) => left.roundNumber - right.roundNumber);
   return active.length > 0 ? active[active.length - 1].roundNumber : undefined;
+}
+
+export interface AuctionEventRepository {
+  create(tenantId: string, actorId: string, actionId: string, fields: AuctionEventFields): Promise<{ event: AuctionEventRecord; created: boolean }>;
+  list(tenantId: string, query: AuctionEventListQuery): Promise<{ items: Array<{ event: AuctionEventRecord; lotCount: number }>; total: number }>;
+  get(tenantId: string, eventId: string): Promise<AuctionEventRecord | undefined>;
+  changes(tenantId: string, eventId: string): Promise<AuctionEventChangeRecord[]>;
+  update(tenantId: string, eventId: string, actorId: string, expectedVersion: number, fields: AuctionEventFields, reason: string | null): Promise<AuctionEventRecord>;
+  cancel(tenantId: string, eventId: string, actorId: string, expectedVersion: number, reason: string): Promise<AuctionEventRecord>;
+  addLot(tenantId: string, eventId: string, processId: string, actorId: string, classification: AuctionLotRecord["classification"], legacyLabel: string | null): Promise<{ lot: AuctionLotRecord; created: boolean }>;
+  listLots(tenantId: string, eventId: string, offset: number, limit: number): Promise<{ items: AuctionLotRecord[]; total: number }>;
+  publish(tenantId: string, eventId: string, actorId: string, publishedAt: Date): Promise<void>;
+}
+
+export class InMemoryAuctionEventRepository implements AuctionEventRepository {
+  private readonly events: AuctionEventRecord[] = [];
+  private readonly changesRows: AuctionEventChangeRecord[] = [];
+  private readonly lots: AuctionLotRecord[] = [];
+  constructor(private readonly processExists: (tenantId: string, processId: string) => Promise<boolean>,
+    private readonly hasSale: (tenantId: string, processId: string) => Promise<boolean>,
+    private readonly branchExists: (tenantId: string, branchId: string) => Promise<boolean> = async () => false) {}
+
+  private async assertBranch(tenantId: string, branchId: string | null): Promise<void> {
+    if (branchId && !await this.branchExists(tenantId, branchId))
+      throw new AuctionError(404, "AUCTION_BRANCH_NOT_FOUND", "branch_not_found", "Branch was not found.");
+  }
+
+  async create(tenantId: string, actorId: string, actionId: string, fields: AuctionEventFields) {
+    const existing = this.events.find((row) => row.tenantId === tenantId && row.createdBy === actorId && row.clientActionId === actionId);
+    if (existing) return { event: existing, created: false };
+    await this.assertBranch(tenantId, fields.branchId);
+    const now = new Date();
+    const event: AuctionEventRecord = { id: randomUUID(), tenantId, ...fields, status: "DRAFT", version: 1,
+      publishedAt: null, cancelledAt: null, cancelledBy: null, cancelledReason: null,
+      createdBy: actorId, updatedBy: actorId, clientActionId: actionId, createdAt: now, updatedAt: now };
+    this.events.push(event);
+    this.changesRows.push({ id: randomUUID(), tenantId, eventId: event.id, version: 1, actorId, reason: null,
+      before: null, after: publicEventFields(event), createdAt: now });
+    return { event, created: true };
+  }
+
+  async list(tenantId: string, query: AuctionEventListQuery) {
+    const rows = this.events.filter((row) => row.tenantId === tenantId && (query.includeCancelled || row.status !== "CANCELLED")
+      && matchesAuctionEventSearch(row, query.search));
+    const direction = query.order === "asc" ? 1 : -1;
+    rows.sort((a, b) => {
+      if (query.sort === "id") return direction * compareText(a.id, b.id);
+      const left = auctionEventSortValue(a, query.sort);
+      const right = auctionEventSortValue(b, query.sort);
+      if (left === null || right === null) return left === right ? compareText(a.id, b.id) : left === null ? 1 : -1;
+      return direction * compareText(left, right) || compareText(a.id, b.id);
+    });
+    return { items: rows.slice(query.offset, query.offset + query.limit).map((event) => ({ event, lotCount: this.lots.filter((lot) => lot.tenantId === tenantId && lot.eventId === event.id && lot.status === "PLANNED").length })), total: rows.length };
+  }
+
+  async get(tenantId: string, eventId: string) { return this.events.find((row) => row.tenantId === tenantId && row.id === eventId); }
+  async changes(tenantId: string, eventId: string) { return this.changesRows.filter((row) => row.tenantId === tenantId && row.eventId === eventId); }
+
+  async update(tenantId: string, eventId: string, actorId: string, expectedVersion: number, fields: AuctionEventFields, reason: string | null) {
+    const index = this.events.findIndex((row) => row.tenantId === tenantId && row.id === eventId);
+    if (index < 0) throw new AuctionError(404, "AUCTION_EVENT_NOT_FOUND", "event_not_found", "Auction event was not found.");
+    const before = this.events[index];
+    if (before.version !== expectedVersion || before.status === "CANCELLED") throw new AuctionError(409, "AUCTION_CONFLICT", "version_conflict", "Auction event version changed.");
+    if (before.status === "PUBLISHED" && !reason) throw new AuctionError(422, "AUCTION_INVALID", "reason_required", "A reason is required after publication.");
+    if (fields.branchId !== before.branchId) await this.assertBranch(tenantId, fields.branchId);
+    const event = { ...before, ...fields, version: before.version + 1, updatedBy: actorId, updatedAt: new Date() };
+    this.events[index] = event;
+    this.changesRows.push({ id: randomUUID(), tenantId, eventId, version: event.version, actorId, reason,
+      before: publicEventFields(before), after: publicEventFields(event), createdAt: event.updatedAt });
+    return event;
+  }
+
+  async cancel(tenantId: string, eventId: string, actorId: string, expectedVersion: number, reason: string) {
+    const index = this.events.findIndex((row) => row.tenantId === tenantId && row.id === eventId);
+    if (index < 0) throw new AuctionError(404, "AUCTION_EVENT_NOT_FOUND", "event_not_found", "Auction event was not found.");
+    const before = this.events[index];
+    if (before.version !== expectedVersion || before.status === "CANCELLED") throw new AuctionError(409, "AUCTION_CONFLICT", "version_conflict", "Auction event version changed.");
+    for (const lot of this.lots.filter((row) => row.tenantId === tenantId && row.eventId === eventId)) {
+      if (await this.hasSale(tenantId, lot.processId)) throw new AuctionError(409, "AUCTION_CONFLICT", "effective_sale", "An effective sale prevents cancellation.");
+    }
+    const now = new Date();
+    const event: AuctionEventRecord = { ...before, status: "CANCELLED", version: before.version + 1, cancelledAt: now,
+      cancelledBy: actorId, cancelledReason: reason, updatedBy: actorId, updatedAt: now };
+    this.events[index] = event;
+    for (const lot of this.lots) if (lot.tenantId === tenantId && lot.eventId === eventId) lot.status = "CANCELLED";
+    this.changesRows.push({ id: randomUUID(), tenantId, eventId, version: event.version, actorId, reason,
+      before: publicEventFields(before), after: publicEventFields(event), createdAt: now });
+    return event;
+  }
+
+  async addLot(tenantId: string, eventId: string, processId: string, actorId: string, classification: AuctionLotRecord["classification"], legacyLabel: string | null) {
+    const event = await this.get(tenantId, eventId);
+    if (!event) throw new AuctionError(404, "AUCTION_EVENT_NOT_FOUND", "event_not_found", "Auction event was not found.");
+    if (event.status === "CANCELLED") throw new AuctionError(409, "AUCTION_CONFLICT", "event_cancelled", "Cancelled event cannot receive lots.");
+    if (!await this.processExists(tenantId, processId)) throw new AuctionError(404, "AUCTION_PROCESS_NOT_FOUND", "process_not_found", "Custody process was not found.");
+    const existing = this.lots.find((row) => row.tenantId === tenantId && row.eventId === eventId && row.processId === processId && row.status === "PLANNED");
+    if (existing) return { lot: existing, created: false };
+    if (this.lots.some((row) => row.tenantId === tenantId && row.processId === processId && row.status === "PLANNED")) throw new AuctionError(409, "AUCTION_CONFLICT", "process_already_lotted", "Process already has an active lot.");
+    const now = new Date();
+    const lot: AuctionLotRecord = { id: randomUUID(), tenantId, eventId, processId, classification, legacyClassificationLabel: legacyLabel,
+      status: "PLANNED", createdBy: actorId, updatedBy: actorId, createdAt: now, updatedAt: now };
+    this.lots.push(lot);
+    return { lot, created: true };
+  }
+
+  async listLots(tenantId: string, eventId: string, offset: number, limit: number) {
+    const items = this.lots.filter((row) => row.tenantId === tenantId && row.eventId === eventId);
+    return { items: items.slice(offset, offset + limit), total: items.length };
+  }
+
+  async publish(tenantId: string, eventId: string, actorId: string, publishedAt: Date) {
+    const event = await this.get(tenantId, eventId);
+    if (!event) throw new AuctionError(404, "AUCTION_EVENT_NOT_FOUND", "event_not_found", "Auction event was not found.");
+    if (event.status === "CANCELLED") throw new AuctionError(409, "AUCTION_CONFLICT", "event_cancelled", "Cancelled event cannot be published.");
+    if (event.status === "PUBLISHED") return;
+    const index = this.events.indexOf(event);
+    const next: AuctionEventRecord = { ...event, status: "PUBLISHED", publishedAt, version: event.version + 1, updatedBy: actorId, updatedAt: new Date() };
+    this.events[index] = next;
+    this.changesRows.push({ id: randomUUID(), tenantId, eventId, version: next.version, actorId, reason: null,
+      before: publicEventFields(event), after: publicEventFields(next), createdAt: next.updatedAt });
+  }
+}
+
+// Busca da lista (A3), com a MESMA semântica no Prisma: id exato (UUID), data exata (AAAA-MM-DD) do leilão ou do edital,
+// e trecho sem caixa de nome, status ou classe.
+export const AUCTION_EVENT_SEARCH_UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+export const AUCTION_EVENT_SEARCH_DATE = /^\d{4}-\d{2}-\d{2}$/;
+
+function matchesAuctionEventSearch(row: AuctionEventRecord, search: string): boolean {
+  if (!search) return true;
+  const query = search.toLowerCase();
+  if (AUCTION_EVENT_SEARCH_UUID.test(search) && row.id.toLowerCase() === query) return true;
+  if (AUCTION_EVENT_SEARCH_DATE.test(search)
+    && (row.auctionOn.toISOString().slice(0, 10) === search || row.edictOn?.toISOString().slice(0, 10) === search)) return true;
+  return [row.name, row.status, row.classification].some((value) => value?.toLowerCase().includes(query));
+}
+
+function auctionEventSortValue(row: AuctionEventRecord, sort: Exclude<AuctionEventListQuery["sort"], "id">): string | null {
+  if (sort === "auction_on") return row.auctionOn.toISOString().slice(0, 10);
+  if (sort === "edict_on") return row.edictOn?.toISOString().slice(0, 10) ?? null;
+  if (sort === "name") return row.name;
+  if (sort === "classification") return row.classification;
+  return row.status;
+}
+
+function compareText(left: string, right: string): number {
+  return left < right ? -1 : left > right ? 1 : 0;
+}
+
+export function publicEventFields(event: AuctionEventRecord): Record<string, unknown> {
+  return { name: event.name, auctionOn: event.auctionOn.toISOString().slice(0, 10),
+    edictOn: event.edictOn?.toISOString().slice(0, 10) ?? null, classification: event.classification,
+    status: event.status };
 }
 
 // B-LEILAO-REVENDA (E2.1.5): revenda pendente = processo em LOTTED, sem venda efetiva, e com uma venda na rodada do
@@ -229,6 +383,8 @@ export function buildAuctionSaleClosedEventPayload(roundNumber: number): { reado
 // repo de MEMÓRIA (ler o processo + transicionar/encadear a cadeia) + a checagem de liberação em curso. Perfis são
 // injetados por teste (auction.service os lê via port, não por aqui).
 export class InMemoryAuctionRepository implements AuctionRepository {
+  private eventRepository?: AuctionEventRepository;
+  setEventRepository(repository: AuctionEventRepository): void { this.eventRepository = repository; }
   private readonly attempts: AuctionAttempt[] = [];
   private readonly edicts: AuctionEdict[] = [];
   private readonly profiles = new Map<string, AuctionProfile>();
@@ -320,6 +476,11 @@ export class InMemoryAuctionRepository implements AuctionRepository {
   // NÃO transiciona o processo (o edital pode ser registrado com o processo em AUCTION_ELIGIBLE). Idempotente por
   // round_number (espelha o partial-unique; 2º registro da MESMA rodada = no-op, sem novo AUCTION_LOTTED).
   async registerEdictAtomic(input: RegisterEdictInput): Promise<RegisterEdictResult> {
+    const linkedEvent = input.eventId ? await this.eventRepository?.get(input.tenantId, input.eventId) : undefined;
+    if (input.eventId && !linkedEvent)
+      throw new AuctionError(404, "AUCTION_EVENT_NOT_FOUND", "event_not_found", "Auction event was not found.");
+    if (linkedEvent?.status === "CANCELLED")
+      throw new AuctionError(409, "AUCTION_CONFLICT", "event_cancelled", "Cancelled event cannot be published.");
     const process = await this.impound.findProcessById(input.tenantId, input.processId);
     if (!process) {
       throw new AuctionError(404, "AUCTION_PROCESS_NOT_FOUND", "process_not_found", "Custody process was not found.");
@@ -346,6 +507,7 @@ export class InMemoryAuctionRepository implements AuctionRepository {
       id: randomUUID(),
       tenantId: input.tenantId,
       processId: input.processId,
+      eventId: input.eventId,
       roundNumber: input.roundNumber,
       classification: input.classification,
       edictReference: input.edictReference,
@@ -369,6 +531,7 @@ export class InMemoryAuctionRepository implements AuctionRepository {
       processId: input.processId,
       event: { type: "AUCTION_LOTTED", payload: buildAuctionLottedEventPayload(edict), occurredAt: input.occurredAt, actorId: input.actorId },
     });
+    if (linkedEvent && input.publishedAt) await this.eventRepository?.publish(input.tenantId, linkedEvent.id, input.actorId ?? linkedEvent.updatedBy, input.publishedAt);
     return { edict, created: true };
   }
 

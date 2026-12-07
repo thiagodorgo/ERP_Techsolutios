@@ -27,6 +27,12 @@ import {
 //       ou (201 e 404); nunca 2 identidades;
 //   ao fim, 0 linha `em_curso` e nenhum 5xx. O K14 (503 por prazo vencido) é da fatia S1 e não está
 //   aqui (declarado no diário da S2a).
+// "Nenhum 5xx" só vale sem detentor de trava ALHEIO: o orçamento da criação (USER_CREATION_BUDGET, lock 2 s)
+// vira 503 K14 quando outro arquivo do mesmo banco segura, por mais de 2 s, trava que a criação precisa (o papel
+// global `field_technician` FOR UPDATE, `LOCK TABLE user_creation_log`/`auth_identity_links`, DDL em
+// `local_auth_credentials`). Por isso este arquivo e os que seguram essas travas (bapporg2s_senha-corrida,
+// bapporg2s_senha, bapporg2s_concessao) rodam no destino `postgres-serial` (tests/fixtures/ci-routing/), um de
+// cada vez no banco.
 // -----------------------------------------------------------------------------------------------
 
 const connectionString = process.env.DATABASE_URL;
@@ -212,7 +218,9 @@ if (!connectionString) {
       });
 
       await t.test("fim: 0 linha em_curso e nenhum 5xx", async () => {
-        assert.equal(await admin.userCreationLog.count({ where: { state: "em_curso" } }), 0);
+        // Conta só as linhas dos pátios DESTE arquivo: uma criação em voo de outro arquivo no mesmo banco não é
+        // achado deste caso (dado próprio por caso).
+        assert.equal(await admin.userCreationLog.count({ where: { state: "em_curso", tenant_id: { in: group } } }), 0);
         assert.deepEqual(statuses.filter((status) => status >= 500), []);
       });
     } finally {
