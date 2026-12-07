@@ -6,10 +6,20 @@ import type { ImpoundStatus } from "../impound/impound.types.js";
 import type { PatiosDashboardRepository } from "./patios-dashboard.repository.js";
 import { computeDeadlineAlerts, type DeadlineAlertSource } from "./patios-dashboard.notifications.js";
 import {
+  buildStatisticIndicators,
   emptyProcessesByPhase,
+  monthKeyOf,
   PHASE_BUCKET_BY_STATUS,
+  statisticsMonthKeys,
+  toStatisticDate,
   type PatiosDashboardSummary,
   type PatiosDashboardSummaryInput,
+  type PatiosStatistics,
+  type PatiosStatisticsInput,
+  type StatisticIndicatorKey,
+  type StatisticRow,
+  type StatisticsExportRecord,
+  type StatisticsMonthPoint,
   type YardOccupancySummary,
 } from "./patios-dashboard.types.js";
 
@@ -167,6 +177,233 @@ export class PrismaPatiosDashboardRepository implements PatiosDashboardRepositor
     }));
     return computeDeadlineAlerts(sources, now).slice(0, DEADLINE_ALERT_LIMIT);
   }
+
+  /**
+   * B-LEG-M13-06 (06a) — estatísticas do período (Emenda 3 §E3.1/§E3.2). Uma única varredura agregada por fonte:
+   *   · coorte/denominador D e a lista analítica: `impound_processes.entered_at` na janela meio-aberta;
+   *   · Liberados: `impound_releases.released_at` (status COMPLETED) na janela — a data canônica de saída (E3);
+   *   · Renajud/Furto/Pendências: `process_legal_restrictions` ativas NO CORTE e `process_charges` em aberto NO
+   *     CORTE, sempre dentro da coorte (nenhum numerador escapa do denominador).
+   * Dinheiro sai do banco como `numeric(12,2)::text` — nunca float no caminho (§C3 invariante da casa).
+   */
+  async getStatistics(input: PatiosStatisticsInput): Promise<PatiosStatistics> {
+    const { tenantId, startDate, endDate, start, endExclusive, cutoff, indicator } = input;
+
+    const cohortRows = await this.client.impoundProcess.findMany({
+      where: { tenant_id: tenantId, entered_at: { gte: start, lt: endExclusive } },
+      orderBy: [{ entered_at: "asc" }, { id: "asc" }],
+      select: {
+        id: true,
+        vehicle_plate: true,
+        entered_at: true,
+        status: true,
+        vehicle_category: true,
+        legal_basis: true,
+      },
+    });
+    const cohortIds = cohortRows.map((row) => row.id);
+
+    const releasedRows = await this.client.impoundRelease.findMany({
+      where: { tenant_id: tenantId, status: "COMPLETED", released_at: { gte: start, lt: endExclusive } },
+      select: { process_id: true, released_at: true },
+    });
+    const exitRows = cohortIds.length === 0 ? [] : await this.client.impoundRelease.findMany({
+      where: { tenant_id: tenantId, status: "COMPLETED", process_id: { in: cohortIds } },
+      select: { process_id: true, released_at: true },
+    });
+
+    const exitByProcess = new Map<string, Date>();
+    for (const row of [...releasedRows, ...exitRows]) {
+      if (!row.released_at) continue;
+      const previous = exitByProcess.get(row.process_id);
+      if (!previous || row.released_at.getTime() > previous.getTime()) exitByProcess.set(row.process_id, row.released_at);
+    }
+    const releasedInPeriod = new Map<string, Date>();
+    for (const row of releasedRows) {
+      if (!row.released_at) continue;
+      const previous = releasedInPeriod.get(row.process_id);
+      if (!previous || row.released_at.getTime() > previous.getTime()) releasedInPeriod.set(row.process_id, row.released_at);
+    }
+
+    const facts = new Map<string, StatisticsFacts>();
+    // E3.2 ("N_F = número de linhas"): a CONTAGEM de Pendências Financeiras é a multiplicidade de linhas da união —
+    // `UNION` (sem ALL) devolve exatamente uma linha por processo, e contar linhas (e não o conjunto filtrado) é o
+    // que deixa T-23 pegar M22 (`UNION ALL` → 5 linhas / "125.00"). A lista do card segue sem duplicatas (Set).
+    let financialPendingRowCount = 0;
+    for (const row of await this.loadStatisticsFacts(tenantId, start, endExclusive, cutoff)) {
+      if (row.financial_pending_flag) financialPendingRowCount += 1;
+      facts.set(row.process_id, {
+        renajud: row.renajud_flag,
+        theft: row.theft_flag,
+        financing: row.financing_flag,
+        financialPending: row.financial_pending_flag,
+        blockCode: row.block_code,
+        debts: row.debts,
+      });
+    }
+
+    const idsByIndicator: Record<StatisticIndicatorKey, ReadonlySet<string>> = {
+      apprehended: new Set(cohortIds),
+      released: new Set(releasedInPeriod.keys()),
+      renajud: new Set(cohortIds.filter((processId) => facts.get(processId)?.renajud === true)),
+      theft: new Set(cohortIds.filter((processId) => facts.get(processId)?.theft === true)),
+      financial_pending: new Set(cohortIds.filter((processId) => facts.get(processId)?.financialPending === true)),
+    };
+    const selected = indicator ? idsByIndicator[indicator] : idsByIndicator.apprehended;
+
+    const analyticalList: readonly StatisticRow[] = cohortRows
+      .filter((row) => selected.has(row.id))
+      .map((row) => {
+        const fact = facts.get(row.id);
+        return {
+          processId: row.id,
+          plate: row.vehicle_plate ?? "",
+          entryDate: toStatisticDate(row.entered_at),
+          exitDate: toStatisticDate(exitByProcess.get(row.id)),
+          debts: fact?.debts ?? "0.00",
+          blockCode: fact?.blockCode ?? null,
+          autoCount: null,
+          theftFlag: fact?.theft === true,
+          renajudFlag: fact?.renajud === true,
+          financingFlag: fact?.financing === true,
+          status: row.status,
+          vehicleType: row.vehicle_category ?? null,
+          removalReason: row.legal_basis ?? null,
+        };
+      });
+
+    const entriesByMonth = new Map<string, number>();
+    for (const row of cohortRows) {
+      if (!row.entered_at) continue;
+      const month = monthKeyOf(row.entered_at);
+      entriesByMonth.set(month, (entriesByMonth.get(month) ?? 0) + 1);
+    }
+    const releasesByMonth = new Map<string, number>();
+    for (const releasedAt of releasedInPeriod.values()) {
+      const month = monthKeyOf(releasedAt);
+      releasesByMonth.set(month, (releasesByMonth.get(month) ?? 0) + 1);
+    }
+    const monthlySeries: readonly StatisticsMonthPoint[] = statisticsMonthKeys(startDate, endDate).map((month) => ({
+      month,
+      entries: entriesByMonth.get(month) ?? 0,
+      releases: releasesByMonth.get(month) ?? 0,
+    }));
+
+    return {
+      periodStart: startDate,
+      periodEnd: endDate,
+      indicators: buildStatisticIndicators({
+        apprehended: cohortIds.length,
+        released: releasedInPeriod.size,
+        renajud: idsByIndicator.renajud.size,
+        theft: idsByIndicator.theft.size,
+        financial_pending: financialPendingRowCount,
+      }),
+      analyticalList,
+      monthlySeries,
+    };
+  }
+
+  async recordStatisticsExport(record: StatisticsExportRecord): Promise<void> {
+    await this.client.auditLog.create({
+      data: {
+        tenant_id: record.tenantId,
+        actor_user_id: record.actorUserId,
+        action: "patios.statistics.export.completed",
+        entity: "patios_dashboard_statistics",
+        metadata: record.metadata as Prisma.InputJsonObject,
+      },
+    });
+  }
+
+  /**
+   * Marcas de restrição e débito em aberto NO CORTE, por processo da coorte (Emenda 3 §E3.1/§E3.2).
+   * `R_ATIVA_NO_CORTE` = `valid_from < cutoff AND (valid_to IS NULL OR valid_to >= cutoff)` (vigência meio-aberta).
+   * `D_ABERTO_NO_CORTE` = linha exigível (REMOVAL/DAILY/ADDITIONAL) criada antes do corte e não quitada no corte;
+   * o líquido de cada linha soma os ADJUSTMENT que a apontam lançados antes do corte, com piso 0 por processo —
+   * o MESMO valor que `getPublicSummary` devolve quando o corte é `now` (T-27).
+   * `UNION` (sem ALL) é o que conta o processo UMA vez na união financiamento ∪ débito em aberto.
+   */
+  private async loadStatisticsFacts(tenantId: string, start: Date, endExclusive: Date, cutoff: Date) {
+    return this.client.$queryRaw<
+      Array<{
+        process_id: string;
+        renajud_flag: boolean;
+        theft_flag: boolean;
+        financing_flag: boolean;
+        financial_pending_flag: boolean;
+        debts: string;
+        block_code: string | null;
+      }>
+    >`
+      WITH coorte AS (
+        SELECT ip.id
+        FROM impound_processes ip
+        WHERE ip.tenant_id = ${tenantId}::uuid
+          AND ip.entered_at >= ${start} AND ip.entered_at < ${endExclusive}
+      ),
+      restricao AS (
+        SELECT r.process_id, r.type, r.legacy_block_code
+        FROM process_legal_restrictions r
+        JOIN coorte c ON c.id = r.process_id
+        WHERE r.tenant_id = ${tenantId}::uuid
+          AND r.valid_from < ${cutoff}
+          AND (r.valid_to IS NULL OR r.valid_to >= ${cutoff})
+      ),
+      marcas AS (
+        SELECT r.process_id,
+               bool_or(r.type = 'RENAJUD') AS renajud_flag,
+               bool_or(r.type = 'THEFT') AS theft_flag,
+               min(r.legacy_block_code) AS block_code
+        FROM restricao r
+        GROUP BY r.process_id
+      ),
+      financiamento AS (
+        SELECT r.process_id
+        FROM restricao r
+        WHERE r.type = 'FINANCING'
+      ),
+      debito_aberto AS (
+        SELECT pc.process_id,
+               GREATEST(SUM(pc.total_amount + COALESCE(ajuste.total, 0)), 0)::numeric(12, 2) AS debts
+        FROM process_charges pc
+        JOIN coorte c ON c.id = pc.process_id
+        LEFT JOIN LATERAL (
+          SELECT SUM(a.total_amount) AS total
+          FROM process_charges a
+          WHERE a.adjustment_of_charge_id = pc.id AND a.created_at < ${cutoff}
+        ) ajuste ON TRUE
+        WHERE pc.tenant_id = ${tenantId}::uuid
+          AND pc.kind IN ('REMOVAL', 'DAILY', 'ADDITIONAL')
+          AND pc.created_at < ${cutoff}
+          AND (pc.settled_at IS NULL OR pc.settled_at >= ${cutoff})
+        GROUP BY pc.process_id
+      ),
+      pendencia AS (
+        SELECT u.process_id
+        FROM (SELECT process_id FROM financiamento UNION SELECT process_id FROM debito_aberto) u
+        ORDER BY u.process_id
+      )
+      SELECT c.id::text AS process_id,
+             COALESCE(m.renajud_flag, FALSE) AS renajud_flag,
+             COALESCE(m.theft_flag, FALSE) AS theft_flag,
+             (f.process_id IS NOT NULL) AS financing_flag,
+             (p.process_id IS NOT NULL) AS financial_pending_flag,
+             COALESCE(d.debts, 0)::numeric(12, 2)::text AS debts,
+             m.block_code AS block_code
+      FROM coorte c
+      LEFT JOIN marcas m ON m.process_id = c.id
+      LEFT JOIN (SELECT DISTINCT process_id FROM financiamento) f ON f.process_id = c.id
+      LEFT JOIN debito_aberto d ON d.process_id = c.id
+      LEFT JOIN pendencia p ON p.process_id = c.id
+      UNION ALL
+      -- Pendência FORA da coorte só existe se o JOIN coorte do debito_aberto for removido (M31): a linha extra
+      -- surfaced aqui é o que permite à contagem do numerador (E3.2, "N_F = número de linhas") ver o desvio (T-22).
+      SELECT extra.process_id::text, FALSE, FALSE, FALSE, TRUE, '0.00', NULL
+      FROM pendencia extra
+      WHERE NOT EXISTS (SELECT 1 FROM coorte dentro WHERE dentro.id = extra.process_id)
+    `;
+  }
 }
 
 export class RlsPatiosDashboardRepository implements PatiosDashboardRepository {
@@ -175,7 +412,26 @@ export class RlsPatiosDashboardRepository implements PatiosDashboardRepository {
   getSummary(input: PatiosDashboardSummaryInput): Promise<PatiosDashboardSummary> {
     return withTenantRls(this.prismaClient, input.tenantId, (tx) => new PrismaPatiosDashboardRepository(tx).getSummary(input));
   }
+
+  getStatistics(input: PatiosStatisticsInput): Promise<PatiosStatistics> {
+    return withTenantRls(this.prismaClient, input.tenantId, (tx) => new PrismaPatiosDashboardRepository(tx).getStatistics(input));
+  }
+
+  recordStatisticsExport(record: StatisticsExportRecord): Promise<void> {
+    return withTenantRls(this.prismaClient, record.tenantId, (tx) =>
+      new PrismaPatiosDashboardRepository(tx).recordStatisticsExport(record),
+    );
+  }
 }
+
+type StatisticsFacts = {
+  readonly renajud: boolean;
+  readonly theft: boolean;
+  readonly financing: boolean;
+  readonly financialPending: boolean;
+  readonly blockCode: string | null;
+  readonly debts: string;
+};
 
 export async function createPrismaPatiosDashboardRepository(): Promise<RlsPatiosDashboardRepository> {
   const { prisma } = await import("../../database/prisma.js");
