@@ -4,7 +4,7 @@ import type { ExternalLookupActor } from "./external-lookup.types.js";
 import { ExternalLookupError, ExternalLookupReservationSettledError } from "./external-lookup.types.js";
 import type { ExtendedExternalLookupRepository } from "./external-vehicle-lookup.types.js";
 import type { VehicleRegistryProvider, VehicleRegistryLookupResult } from "./external-lookup.types.js";
-import type { VehicleRegistryVehicleResult, VehicleLookupOutput, VehicleLookupCallPage } from "./external-vehicle-lookup.types.js";
+import type { VehicleRegistryVehicleResult, VehicleLookupOutput, VehicleLookupCallPage, VehicleContext } from "./external-vehicle-lookup.types.js";
 
 const logger = createLogger();
 
@@ -20,13 +20,7 @@ export class ExternalVehicleLookupService {
     const processId = parseUuid(processIdValue, "processId");
     const clientActionId = parseUuid(clientActionIdValue, "client_action_id");
 
-    const context = await this.repository.getVehicleContext(actor.tenantId, processId);
-    if (!context) throw new ExternalLookupError(404, "IMPOUND_PROCESS_NOT_FOUND", "not_found", "Process was not found.");
-
-    const scope = await resolveActorAccessScope(this.accessScopes, actor);
-    if (!canAccessScopedResource(scope, { yardId: context.yardId, authorityId: context.authorityId })) {
-      throw new ExternalLookupError(403, "EXTERNAL_LOOKUP_SCOPE_FORBIDDEN", "scope_forbidden", "The process is outside the actor access scope.");
-    }
+    const context = await this.authorizedContext(actor, processId);
 
     if (context.status === "IN_REMOVAL") {
       throw new ExternalLookupError(409, "IMPOUND_PROCESS_NOT_CONFIRMED", "process_not_confirmed", "The process is not confirmed.");
@@ -51,16 +45,14 @@ export class ExternalVehicleLookupService {
       currency: this.provider.currency,
       reservation,
       clientActionId,
+      lookupKind: "VEHICLE" as const,
     };
 
     let result: VehicleRegistryVehicleResult;
     try {
       result = await this.provider.lookupVehicleByPlate(context.plate);
     } catch (error) {
-      await this.repository.recordFailure(
-        { ...common, lookupKind: "VEHICLE" },
-        safeFailureReason(error),
-      );
+      await this.repository.recordFailure(common, vehicleFailureReason(error));
       throw new ExternalLookupError(503, "EXTERNAL_LOOKUP_UNAVAILABLE", "provider_unavailable", "External lookup is temporarily unavailable.");
     }
 
@@ -109,6 +101,12 @@ export class ExternalVehicleLookupService {
     const processId = parseUuid(processIdValue, "processId");
     const page = parsePage(limitValue, cursorValue, 20, 100);
 
+    const context = await this.authorizedContext(actor, processId);
+
+    return this.repository.listVehicleCallsByProcess(actor.tenantId, context.processId, page);
+  }
+
+  private async authorizedContext(actor: ExternalLookupActor, processId: string): Promise<VehicleContext> {
     const context = await this.repository.getVehicleContext(actor.tenantId, processId);
     if (!context) throw new ExternalLookupError(404, "IMPOUND_PROCESS_NOT_FOUND", "not_found", "Process was not found.");
 
@@ -117,7 +115,7 @@ export class ExternalVehicleLookupService {
       throw new ExternalLookupError(403, "EXTERNAL_LOOKUP_SCOPE_FORBIDDEN", "scope_forbidden", "The process is outside the actor access scope.");
     }
 
-    return this.repository.listVehicleCallsByProcess(actor.tenantId, context.processId, page);
+    return context;
   }
 }
 
@@ -135,7 +133,7 @@ function parsePage(limitValue: unknown, cursorValue: unknown, fallback: number, 
   return { limit, ...(typeof cursorValue === "string" ? { cursor: cursorValue } : {}) };
 }
 
-function safeFailureReason(error: unknown): string {
+function vehicleFailureReason(error: unknown): string {
   if (error instanceof Error && /timeout/i.test(error.name)) return "timeout";
   return "provider_unavailable";
 }

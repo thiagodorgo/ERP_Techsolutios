@@ -49,9 +49,7 @@ export class ExternalLookupController {
     const result = await svc.lookupVehicle(requireTenantContext(request), readRouteParam(request.params.processId), clientActionId);
     return {
       status: 201,
-      data: {
-        id: result.id,
-        lookupKind: result.lookupKind,
+      data: { id: result.id, lookupKind: "VEHICLE",
         status: result.status,
         source: result.source,
         occurredAt: result.occurredAt.toISOString(),

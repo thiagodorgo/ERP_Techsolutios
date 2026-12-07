@@ -10,6 +10,8 @@ import { planVehicleFill, buildVehicleResultJson } from "./external-vehicle-look
 import { randomUUID } from "node:crypto";
 import { PrismaImpoundRepository } from "../../impound/impound-prisma.repository.js";
 
+const VEHICLE_CONTEXT_SELECT = { id: true, vehicle_plate: true, yard_id: true, profile_id: true, status: true } as const;
+
 export class PrismaExternalLookupRepository implements ExternalLookupRepository, ExternalVehicleLookupRepository {
   constructor(private readonly client: PrismaClient) {}
 
@@ -294,8 +296,7 @@ export class PrismaExternalLookupRepository implements ExternalLookupRepository,
   getVehicleContext(tenantId: string, processId: string) {
     return withTenantRls(this.client, tenantId, async (tx) => {
       const row = await tx.impoundProcess.findFirst({
-        where: { tenant_id: tenantId, id: processId },
-        select: { id: true, vehicle_plate: true, yard_id: true, profile_id: true, status: true },
+        where: { tenant_id: tenantId, id: processId }, select: VEHICLE_CONTEXT_SELECT
       });
       if (!row) return undefined;
       return { processId: row.id, plate: normalizePlate(row.vehicle_plate) ?? "", yardId: row.yard_id, authorityId: row.profile_id, status: row.status };
@@ -312,11 +313,11 @@ export class PrismaExternalLookupRepository implements ExternalLookupRepository,
       `;
       if (!processes.length) throw new ExternalLookupError(404, "IMPOUND_PROCESS_NOT_FOUND", "not_found", "Process was not found.");
 
-      const changed = await tx.$executeRaw`
+      const consumed = await tx.$executeRaw`
         UPDATE external_lookup_reservations SET status = 'CONSUMED', updated_at = now()
         WHERE tenant_id = ${input.tenantId}::uuid AND id = ${input.reservation.id}::uuid AND status = 'RESERVED'
       `;
-      if (changed !== 1) throw await settledReservation(tx, input.tenantId, input.reservation.id);
+      if (consumed !== 1) throw await settledReservation(tx, input.tenantId, input.reservation.id);
 
       const callId = randomUUID();
       let vehicleApplication: "FILLED" | "NO_EMPTY_FIELD" | null = null;
@@ -368,11 +369,9 @@ export class PrismaExternalLookupRepository implements ExternalLookupRepository,
           tenant_id: input.tenantId,
           user_id: input.userId,
           process_id: input.processId,
-          lookup_kind: "VEHICLE",
           source: input.source,
           status: input.result.status,
-          unit_cost: input.unitCost,
-          currency: input.currency,
+          unit_cost: input.unitCost, currency: input.currency, lookup_kind: "VEHICLE",
           reservation_id: input.reservation.id,
           vehicle_application: vehicleApplication,
           vehicle_result: vehicleJson === null ? Prisma.DbNull : vehicleJson as Prisma.InputJsonValue,

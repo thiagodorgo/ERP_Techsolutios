@@ -14,7 +14,7 @@ test("[P1] preenche só campo vazio e preserva o que o operador escreveu", () =>
 });
 
 test("[P2] normaliza chassi e renavam; rejeição do validador não preenche", () => {
-  const accepted = planVehicleFill(empty, vehicle);
+  const accepted = planVehicleFill(empty, { ...vehicle, chassis: "9bw-zzz377vt004251", renavam: "123.456.789-01" });
   assert.equal(accepted.vehicleChassis, vehicle.chassis);
   assert.equal(accepted.vehicleRenavam, vehicle.renavam);
   const rejected = planVehicleFill(empty, { ...vehicle, chassis: "!!!", renavam: "!!!" });

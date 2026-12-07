@@ -1,9 +1,9 @@
 import { parseChassis, parseRenavam, nullableString, nullableYear } from "../../impound/impound.validators.js";
 import type { VehicleFillPlan, VehicleProcessSnapshot, VehicleRegistryVehicle, VehicleRegistryVehicleResult } from "./external-vehicle-lookup.types.js";
 
-// ---- Keys allowed in vehicle_result (allowlist) ----
-
-const ALLOWED_VEHICLE_KEYS = new Set(["brand", "model", "color", "year", "chassis", "renavam"]);
+const FICHA_FIELDS = ["vehicleBrand", "vehicleModel", "vehicleColor", "vehicleYear", "vehicleChassis", "vehicleRenavam"] as const;
+const IDENTIFIER_FIELDS = new Set<string>(["vehicleChassis", "vehicleRenavam"]);
+type FichaField = typeof FICHA_FIELDS[number];
 
 export function pickVehicleFields(raw: VehicleRegistryVehicle): VehicleRegistryVehicle {
   return {
@@ -23,18 +23,11 @@ export function buildVehicleResultJson(
   if (result.status !== "FOUND") {
     return {};
   }
-  const picked = pickVehicleFields(result.vehicle);
-  const allowed: Record<string, unknown> = {};
-  for (const key of ALLOWED_VEHICLE_KEYS) {
-    if (key in picked) {
-      allowed[key] = (picked as Record<string, unknown>)[key];
-    }
-  }
   const restrictions = (result.restrictions ?? []).slice(0, 50).map((r) => ({
     code: r.code,
   }));
   return {
-    vehicle: allowed,
+    vehicle: pickVehicleFields(result.vehicle),
     restrictions,
     observedAt: result.observedAt?.toISOString() ?? null,
     filledFields,
@@ -47,68 +40,47 @@ export function planVehicleFill(
 ): VehicleFillPlan {
   const normalized = normalizeProviderVehicle(vehicle);
   const fields: string[] = [];
-
-  // Only fill empty fields (null or whitespace)
-  const vehicleBrand = fillIfBlank(current.vehicleBrand, normalized.brand, "vehicleBrand", fields);
-  const vehicleModel = fillIfBlank(current.vehicleModel, normalized.model, "vehicleModel", fields);
-  const vehicleColor = fillIfBlank(current.vehicleColor, normalized.color, "vehicleColor", fields);
-  const vehicleYear = isBlank(current.vehicleYear) && normalized.year !== null ? (fields.push("vehicleYear"), normalized.year) : (current.vehicleYear ?? null);
-
-  // Chassis and renavam only when vehicle is identified
-  let vehicleChassis: string | null = null;
-  let vehicleRenavam: string | null = null;
-  if (!current.vehicleUnidentified) {
-    vehicleChassis = fillIfBlank(current.vehicleChassis, normalized.chassis, "vehicleChassis", fields);
-    vehicleRenavam = fillIfBlank(current.vehicleRenavam, normalized.renavam, "vehicleRenavam", fields);
+  const result: Record<FichaField, string | number | null> = {
+    vehicleBrand: current.vehicleBrand, vehicleModel: current.vehicleModel,
+    vehicleColor: current.vehicleColor, vehicleYear: current.vehicleYear,
+    vehicleChassis: current.vehicleChassis, vehicleRenavam: current.vehicleRenavam,
+  };
+  for (const field of FICHA_FIELDS) {
+    if (current.vehicleUnidentified && IDENTIFIER_FIELDS.has(field)) continue;
+    if (!isBlankFichaValue(current[field])) continue;
+    const value = normalized[field];
+    if (value === null) continue;
+    result[field] = value;
+    fields.push(field);
   }
+  return { ...result, fields } as VehicleFillPlan;
+}
 
+function normalizeProviderVehicle(vehicle: VehicleRegistryVehicle): Record<FichaField, string | number | null> {
   return {
-    vehicleBrand,
-    vehicleModel,
-    vehicleColor,
-    vehicleYear,
-    vehicleChassis,
-    vehicleRenavam,
-    fields,
+    vehicleBrand: safeNormalize(() => nullableString(vehicle.brand, 80)),
+    vehicleModel: safeNormalize(() => nullableString(vehicle.model, 80)),
+    vehicleColor: safeNormalize(() => nullableString(vehicle.color, 40)),
+    vehicleYear: safeNormalize(() => nullableYear(vehicle.year)),
+    vehicleChassis: safeNormalize(() => parseChassis(vehicle.chassis)),
+    vehicleRenavam: parseRenavamSafely(vehicle),
   };
 }
 
-function normalizeProviderVehicle(vehicle: VehicleRegistryVehicle): {
-  brand: string | null;
-  model: string | null;
-  color: string | null;
-  year: number | null;
-  chassis: string | null;
-  renavam: string | null;
-} {
-  return {
-    brand: safeNormalize(() => nullableString(vehicle.brand, 80)),
-    model: safeNormalize(() => nullableString(vehicle.model, 80)),
-    color: safeNormalize(() => nullableString(vehicle.color, 40)),
-    year: safeNormalize(() => nullableYear(vehicle.year)),
-    chassis: safeNormalize(() => parseChassis(vehicle.chassis)),
-    renavam: safeNormalize(() => parseRenavam(vehicle.renavam)),
-  };
+function parseRenavamSafely(vehicle: VehicleRegistryVehicle): string | null {
+  try {
+    const normalized = {
+      renavam: parseRenavam(vehicle.renavam),
+    };
+    return normalized.renavam ?? null;
+  } catch { return null; }
 }
 
 function safeNormalize<T>(parse: () => T | null | undefined): T | null {
   try { return parse() ?? null; } catch { return null; }
 }
 
-function fillIfBlank(
-  currentValue: unknown,
-  newValue: string | number | null,
-  fieldName: string,
-  fields: string[],
-): string | null {
-  if (isBlank(currentValue) && newValue !== null && newValue !== undefined) {
-    fields.push(fieldName);
-    return String(newValue);
-  }
-  return typeof currentValue === "string" ? currentValue : null;
-}
-
-function isBlank(value: unknown): boolean {
+function isBlankFichaValue(value: unknown): boolean {
   if (value === null || value === undefined) return true;
   if (typeof value === "string") return value.trim() === "";
   return false;
