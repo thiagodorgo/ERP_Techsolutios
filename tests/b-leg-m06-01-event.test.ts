@@ -301,6 +301,57 @@ test("T-10 evento: papel a papel, tela e ação separadas e 403 na rota direta s
   });
 });
 
+// Emenda E3: o mesmo T-10 pelo caminho de produção — JWT assinado, app real com o gate de módulo, papéis do catálogo.
+test("T-10 evento (JWT real): gate de módulo classifica as rotas; 403 por permissão, 200/201 com permissão", async () => {
+  const { abrirArnesDoGate } = await import("./helpers/san3-18-gate.js");
+  const gate = await abrirArnesDoGate();
+  try {
+    const comPatios = gate.criarOrganizacao(["patios"]);
+    const semPatios = gate.criarOrganizacao(["work_orders"]);
+    const ator = async (tenantId: string, roles: string[]) => {
+      const user = gate.criarUsuario(tenantId, roles);
+      const token = await gate.token({ tenantId, userId: user.id, email: user.email, roles });
+      return (method: string, path: string, body?: unknown) => gate.chamar(method, `/api/v1/auction-events${path}`,
+        { token, headers: { "x-screen-path": "/patios/leiloes" }, ...(body === undefined ? {} : { body }) });
+    };
+    const admin = await ator(comPatios.id, ["tenant_admin"]);
+    const created = await admin("POST", "", { name: "Leilão JWT", auction_on: "2026-06-30", client_action_id: randomUUID() });
+    assert.equal(created.status, 201, JSON.stringify(created.body));
+    const eventId = String(created.body.id);
+    const processId = await openProcess(comPatios.id);
+    assert.equal((await admin("GET", "")).status, 200);
+    assert.equal((await admin("GET", `/${eventId}`)).status, 200);
+    assert.equal((await admin("GET", `/${eventId}/lots`)).status, 200);
+    assert.equal((await admin("PATCH", `/${eventId}`, { expectedVersion: 1, name: "Leilão JWT editado" })).status, 200);
+    assert.equal((await admin("POST", `/${eventId}/lots`, { process_id: processId })).status, 201);
+
+    const consulta = await ator(comPatios.id, ["legacy_consultation"]);
+    assert.equal((await consulta("GET", `/${eventId}`)).status, 200);
+    const negadas = [
+      await consulta("POST", "", { name: "Negado", auction_on: "2026-06-30", client_action_id: randomUUID() }),
+      await consulta("PATCH", `/${eventId}`, { expectedVersion: 2, name: "Negado" }),
+      await consulta("POST", `/${eventId}/cancel`, { expectedVersion: 2, reason: "Negado" }),
+    ];
+    const gerente = await ator(comPatios.id, ["manager"]);
+    negadas.push(await gerente("GET", ""), await gerente("GET", `/${eventId}`));
+    for (const row of negadas) {
+      assert.equal(row.status, 403, JSON.stringify(row.body));
+      assert.notEqual(row.reason, "route_module_unclassified");
+      assert.notEqual(row.reason, "module_not_enabled");
+    }
+    const depois = await admin("GET", `/${eventId}`);
+    assert.equal(depois.body.version, 2, "403 por permissão não escreve");
+    assert.equal(depois.body.status, created.body.status);
+
+    const semModulo = await ator(semPatios.id, ["tenant_admin"]);
+    const recusa = await semModulo("GET", "");
+    assert.equal(recusa.status, 403);
+    assert.equal(recusa.reason, "module_not_enabled");
+  } finally {
+    await gate.fechar();
+  }
+});
+
 test("T-11 evento: DTO de evento, lista, trilha, lote e erro só expõem campos públicos", async () => {
   await withApp(async (base) => {
     const tenantId = randomUUID();
