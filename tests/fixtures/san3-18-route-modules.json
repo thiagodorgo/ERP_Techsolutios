@@ -131,6 +131,7 @@
  "GET /api/v1/impound-processes/:processId/documents": "{patios}",
  "GET /api/v1/impound-processes/:processId/documents/:documentId": "{patios}",
  "GET /api/v1/impound-processes/:processId/documents/:documentId/versions": "{patios}",
+ "GET /api/v1/impound-processes/:processId/entry-charge-options": "{patios}",
  "GET /api/v1/impound-processes/:processId/events": "{patios}",
  "GET /api/v1/impound-processes/:processId/external-owner-lookups": "{patios}",
  "GET /api/v1/impound-processes/:processId/inspection": "{patios}",
