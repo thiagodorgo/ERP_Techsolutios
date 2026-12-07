@@ -31,7 +31,7 @@ import { ROLE_PERMISSIONS } from "../src/modules/core-saas/permissions/catalog.j
 // -----------------------------------------------------------------------------------------------
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
-const MIGRATION_NAME = "20261206130100_m10_01a_mobile_tow_access";
+const MIGRATION_NAME = "20261206230100_m10_01a_mobile_tow_access";
 const MIGRATION = path.join(ROOT, "prisma", "migrations", MIGRATION_NAME, "migration.sql");
 
 const CHAVE_CANAL = "mobile:tow:access";
