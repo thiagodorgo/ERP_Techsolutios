@@ -18938,3 +18938,37 @@ Origem de todas: o diário do orquestrador fora do repositório (`REGISTRO-PENDE
 - **status:** ABERTA · **gravidade:** BAIXA (leitura do dev, declarada) · **dono:** planejador do plano F2 · **bloqueia:** não.
 - **fato:** o plano F2 (E4.2/E4.3) pedia uma emenda de resposta antes do código das opções A (matriz, guarda e mutações M-F2c-06 e M-F2c-10). As respostas chegaram sem a emenda. O dev da F2c-srv aplicou a opção A como o plano a descreve e executou duas mutações extras declaradas no lugar das que não têm âncora sob A (diário do dev e corpo do PR).
 - **critério de encerramento:** a junta da F2c-srv aceita as leituras, ou a emenda é escrita e a diferença vira conserto.
+
+## P-INSTAVEL-APROVDUR-T3-5S (2026-12-07) — `tests/b-aprov-duraveis-atomic-db.test.ts` T3(i)/T3(j) estouram o limite de 5 s da transação interativa sob carga
+
+- **status:** ABERTA · **gravidade:** MÉDIA (teste instável; leitura do redator) · **escopo:** `pre-existente` (o arquivo não foi tocado pelo bloco que o viu cair) · **dono:** bloco de arnês `B-ARNES-APROVDUR-5S`, aberto em 2026-12-07 (diagnóstico e plano: `arnes-aprovdur-cl-713`) · **bloqueia:** não; pela `D-DONO-0312-TESTE-INSTAVEL-MORRE` (§C7 item 13(f)) morre no bloco de arnês, e rerun não fecha o assunto.
+- **N e forma:** medido em 06/12 pelo dev do arnês 40P01 (rodadas locais na forma do job `backend-postgres`): na rodada 21, 3 vermelhos do mesmo arquivo; na rodada 30, T3(i) e T3(j) — `Transaction API error: A query cannot be executed on an expired transaction. The timeout for this transaction was 5000 ms, however 5117 ms / 5050 ms passed`. Paralelos 89/90 (laço limpo) e 87/90 (laço com carga extra). Na CI ainda não apareceu.
+- **causa (hipótese, a medir pelo bloco):** o relógio padrão de 5 s da transação interativa do Prisma, sob carga; falta classificar se é defeito do arnês ou do produto.
+- **critério de encerramento:** o bloco de arnês mergeado com a causa medida e o conserto determinístico (sem `sleep`, timeout maior, retry, skip ou asserção removida), com o vermelho-controle registrado; se a causa for do produto e grave, o bloco para e a pendência sobe.
+
+## P-M14-LOTE2-PERGUNTAS-ABERTAS (2026-12-07) — importador do legado: 14 das 26 perguntas do M14 seguem abertas
+
+- **status:** ABERTA · **gravidade:** MÉDIA · **dono:** o dono (lote de perguntas M8) · **bloqueia:** os blocos do importador que dependem de cada resposta; o lote 1 já respondido segue (`D-DONO-0612-M14-LOTE1`).
+- **fato:** as 12 do lote 1 foram respondidas em 06/12 ~22:31 SP. Continuam abertas, cada uma com recomendação no lote de decisões do M14 (fora do repositório):
+  - §12 como um registro antigo volta a virar trabalho (promoção);
+  - §13 política de retenção do acervo;
+  - §15 o proprietário vê o arquivo antigo no portal público;
+  - §16 o primeiro ensaio pode começar com decisões de dados abertas;
+  - §17 quem assina os números do go/no-go;
+  - §18 quem bloqueia a escrita no sistema velho no corte;
+  - §19 onde ficam os ensaios e o espaço mínimo;
+  - §20 a autorização da abertura no PR ou no dia da virada;
+  - §21 a alçada que autoriza o rollback de uma organização;
+  - §22 o rollback automático limitado antes da abertura;
+  - §23 quem reabre o sistema velho durante um rollback;
+  - §24 quem arquiva a credencial antiga do gateway fora das tabelas do M14;
+  - §25 a área temporária depois da migração;
+  - §26 início e encerramento da primeira semana de acompanhamento.
+  Também segue aberta a data-limite da mídia antes do ensaio 2 (§10 do lote 1).
+- **critério de encerramento:** as 14 respondidas pelo dono e registradas em `decisoes.md`. Pergunta aberta continua parada; nenhuma recomendação vira padrão sem resposta.
+
+## P-FERR-PROVA-INTEGRACAO-MAIN-ERRADA (2026-12-07) — a prova de integração (M4) decide contra a `main` do momento, não contra a que o merge integrou
+
+- **status:** ABERTA · **gravidade:** BAIXA (ferramenta de processo, conhecida; leitura do redator) · **dono:** o orquestrador (a ferramenta vive fora do repositório) · **bloqueia:** não; com prova VERMELHA vale o caminho de antes (conferente de outra casa e revalidação, §C7 item 15(b) M4).
+- **fato:** a ferramenta de prova de integração da M4 decide VERDE/VERMELHA comparando o head novo com a `origin/main` do momento da execução. Quando a `main` anda depois do merge que o PR recebeu, os caminhos que entraram depois contam como "perdidos" e a prova sai VERMELHA sem defeito; a comparação com a `main` que o head novo de fato integrou só aparece como DIAGNÓSTICO, que não decide. Medido no cabeçalho da própria ferramenta, em 06/12: no caso-controle (#743) a decisão deu 42 perdidos contra a `main` do momento e 0 perdidos contra a `main` integrada; no #755, 21 perdidos com a `main` à frente.
+- **critério de encerramento:** a ferramenta decide contra a `main` que o head novo integrou (e manda refazer a junção quando ela está velha), com os casos-controle re-medidos e registrados no cabeçalho.

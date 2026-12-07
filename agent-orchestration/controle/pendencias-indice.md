@@ -27,15 +27,15 @@
 
 | | qtde |
 |---|---:|
-| Cabecalhos `## P-` | **1545** |
-| IDs distintos | 1529 |
-| **ABERTAS** | **1198** |
+| Cabecalhos `## P-` | **1548** |
+| IDs distintos | 1532 |
+| **ABERTAS** | **1201** |
 | — das quais **diferidas** (balde C) | 61 |
-| — das quais **ativas nesta rodada** | **1137** |
+| — das quais **ativas nesta rodada** | **1140** |
 | **CONTRADITORIAS** (exigem decisao) | **0** |
 | FECHADAS | 343 |
 
-> O placar conta **cabecalhos**, nao pendencias distintas: **1545 cabecalhos para 1529 IDs**, porque
+> O placar conta **cabecalhos**, nao pendencias distintas: **1548 cabecalhos para 1532 IDs**, porque
 > **11 IDs aparecem mais de uma vez** (emendas apensadas, §A2). Quem citar "N pendencias abertas"
 > deve dizer qual das duas reguas esta usando.
 
@@ -70,7 +70,7 @@
 | ID | linha | severidade | dono | titulo |
 |---|--:|---|---|---|
 
-## ABERTAS · balde A — material — 466
+## ABERTAS · balde A — material — 468
 
 | ID | linha | severidade | dono | titulo |
 |---|--:|---|---|---|
@@ -540,8 +540,10 @@
 | `P-IMP-F2C-NAO-CABE-NO-MOLDE` | 18918 | MÉDIA | sim | P-IMP-F2C-NAO-CABE-NO-MOLDE (2026-12-06) — itens ou observação que não cabem no molde |
 | `P-IMP-F2C-OPERADOR-DE-PATIO-ITENS` | 18924 | MÉDIA | sim | P-IMP-F2C-OPERADOR-DE-PATIO-ITENS (2026-12-06) — o operador de pátio vê os itens no term |
 | `P-IMP-F2C-JUDICIAL-ITENS` | 18930 | MÉDIA | sim | P-IMP-F2C-JUDICIAL-ITENS (2026-12-06) — itens e saldo no termo judicial |
+| `P-INSTAVEL-APROVDUR-T3-5S` | 18942 | MÉDIA | sim | P-INSTAVEL-APROVDUR-T3-5S (2026-12-07) — `tests/b-aprov-duraveis-atomic-db.test.ts` T3(i |
+| `P-M14-LOTE2-PERGUNTAS-ABERTAS` | 18949 | MÉDIA | sim | P-M14-LOTE2-PERGUNTAS-ABERTAS (2026-12-07) — importador do legado: 14 das 26 perguntas d |
 
-## ABERTAS · balde B — processo/registro — 671
+## ABERTAS · balde B — processo/registro — 672
 
 | ID | linha | severidade | dono | titulo |
 |---|--:|---|---|---|
@@ -1216,6 +1218,7 @@
 | `P-IMP-F2B-DATA-NO-FUSO-DO-PATIO` | 18894 | BAIXA | sim | P-IMP-F2B-DATA-NO-FUSO-DO-PATIO (2026-12-06) — data e hora do termo no fuso do pátio |
 | `P-IMP-F2B-ENDERECO-DO-EMITENTE` | 18900 | BAIXA | sim | P-IMP-F2B-ENDERECO-DO-EMITENTE (2026-12-06) — separadores do endereço no timbre do termo |
 | `P-IMP-F2C-EMENDA-RESPOSTA` | 18936 | BAIXA | sim | P-IMP-F2C-EMENDA-RESPOSTA (2026-12-06) — emenda de resposta às P-F2c-2 e P-F2c-3 não esc |
+| `P-FERR-PROVA-INTEGRACAO-MAIN-ERRADA` | 18970 | BAIXA | sim | P-FERR-PROVA-INTEGRACAO-MAIN-ERRADA (2026-12-07) — a prova de integração (M4) decide con |
 
 ## ABERTAS · balde C — DIFERIDO-LEVE (lista nominal, vetavel) — 61
 
