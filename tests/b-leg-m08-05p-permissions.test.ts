@@ -59,11 +59,11 @@ const RELEVANT = (permissions: readonly Permission[]) => permissions.filter(
 );
 
 const EXPECTED_PARTY_ACCESS: Readonly<Record<Role, readonly string[]>> = {
-  super_admin: ["parties:read", "parties:read_personal", "parties:create", "parties:update", "parties:merge", "parties:external_lookup", "parties:update_address", "parties:bank_account_manage", "parties:screen_authorized_transporters", "screen:registry.parties"],
-  tenant_admin: ["parties:read", "parties:read_personal", "parties:create", "parties:update", "parties:merge", "parties:external_lookup", "parties:update_address", "parties:bank_account_manage", "parties:screen_authorized_transporters", "screen:registry.parties"],
+  super_admin: ["parties:read", "parties:read_personal", "parties:create", "parties:update", "parties:merge", "parties:external_lookup", "parties:bank_account_manage", "parties:screen_authorized_transporters", "parties:update_address", "screen:registry.parties"],
+  tenant_admin: ["parties:read", "parties:read_personal", "parties:create", "parties:update", "parties:merge", "parties:external_lookup", "parties:bank_account_manage", "parties:screen_authorized_transporters", "parties:update_address", "screen:registry.parties"],
   manager: ["parties:read", "parties:read_personal", "screen:registry.parties"],
   field_dispatcher: [], technician: [], viewer: [],
-  platform_admin: ["parties:read", "parties:read_personal", "parties:create", "parties:update", "parties:merge", "parties:external_lookup", "parties:update_address", "parties:bank_account_manage", "parties:screen_authorized_transporters", "screen:registry.parties"],
+  platform_admin: ["parties:read", "parties:read_personal", "parties:create", "parties:update", "parties:merge", "parties:external_lookup", "parties:bank_account_manage", "parties:screen_authorized_transporters", "parties:update_address", "screen:registry.parties"],
   operator: ["parties:external_lookup"], finance: [], inventory: [], field_technician: [], auditor: [], support: [],
   legacy_consultation: ["screen:registry.parties", "parties:read"],
   legacy_management_consultation: ["screen:registry.parties", "parties:read"],
