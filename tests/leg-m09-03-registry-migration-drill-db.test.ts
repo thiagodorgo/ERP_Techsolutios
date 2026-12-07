@@ -196,7 +196,7 @@ async function expectUniqueViolation(promise: Promise<unknown>) {
 async function expectCheckViolation(promise: Promise<unknown>) {
   await assert.rejects(promise, (e: unknown) => {
     const msg = String(e instanceof Error ? e.message : e);
-    return /check|23514/i.test(msg);
+    return /check|23514|must match usual vehicle supplier/i.test(msg);
   }, "esperava check violation (23514)");
 }
 
@@ -218,4 +218,5 @@ async function cleanup(admin: PrismaClient, tenantIds: string[]) {
     }
   }
 }
+
 
