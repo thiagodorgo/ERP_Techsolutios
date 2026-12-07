@@ -1,5 +1,5 @@
 // B-LEG-M13-06 (fatia 06a) — estatísticas por período do painel de pátios: caminho PostgreSQL
-// (CORE_SAAS_PERSISTENCE=prisma). Cobre T-09, T-21, T-23, T-24, T-25, T-26, T-28 e o lado -db de T-06
+// (CORE_SAAS_PERSISTENCE=prisma). Cobre T-09, T-21, T-22, T-23, T-24, T-25, T-26, T-28 e o lado -db de T-06
 // (rótulos/ordem/zero honesto com dados reais) do plano (Emendas 2/3; D-DONO-0612-M13-06).
 //
 // Contrato testado (Emenda 3 §E3.1/§E3.2):
@@ -78,11 +78,11 @@ async function insertRestriction(
 // Helper: insere encargo (process_charge)
 async function insertCharge(
   tx: any, tenantId: string, processId: string,
-  kind: string, totalAmount: string, settledAt?: Date, adjustmentOf?: string,
+  kind: string, totalAmount: string, settledAt?: Date, adjustmentOf?: string, createdAt?: Date,
 ): Promise<string> {
   const [charge] = await tx.$queryRawUnsafe<Array<{ id: string }>>(
     `INSERT INTO process_charges (tenant_id, process_id, kind, quantity, unit_amount, total_amount, settled_at, adjustment_of_charge_id, created_at)
-     VALUES ('${tenantId}'::uuid, '${processId}'::uuid, '${kind}', 1, CASE WHEN '${totalAmount}'::numeric >= 0 THEN '${totalAmount}'::numeric ELSE '0'::numeric END, '${totalAmount}'::numeric, ${settledAt ? `'${settledAt.toISOString()}'::timestamptz` : "NULL"}, ${adjustmentOf ? `'${adjustmentOf}'::uuid` : "NULL"}, now())
+     VALUES ('${tenantId}'::uuid, '${processId}'::uuid, '${kind}', 1, CASE WHEN '${totalAmount}'::numeric >= 0 THEN '${totalAmount}'::numeric ELSE '0'::numeric END, '${totalAmount}'::numeric, ${settledAt ? `'${settledAt.toISOString()}'::timestamptz` : "NULL"}, ${adjustmentOf ? `'${adjustmentOf}'::uuid` : "NULL"}, ${createdAt ? `'${createdAt.toISOString()}'::timestamptz` : "now()"})
      RETURNING id`,
   );
   return charge.id;
@@ -322,7 +322,8 @@ if (!connectionString) {
       const p8 = await insertProcess(tx, tid, pid, enteredAt);
       const p8charge = await insertCharge(tx, tid, p8, "REMOVAL", "100.00");
       await insertCharge(tx, tid, p8, "ADJUSTMENT", "-30.00", undefined, p8charge);
-      // ajuste -20 com created_at = agora (antes do corte) — o teste é do líquido, não do timing do ajuste
+      // ajuste -20 COM created_at DEPOIS do corte → NÃO entra no líquido do corte; com M29 entra e P8 vira 50.00
+      await insertCharge(tx, tid, p8, "ADJUSTMENT", "-20.00", undefined, p8charge, new Date(Date.now() + 60_000));
       return { processIds: [p7, p8] };
     });
 
@@ -432,6 +433,46 @@ if (!connectionString) {
     } finally {
       await teardown(client, ctxA.tenantId);
       await teardown(client, ctxB.tenantId);
+    }
+  });
+
+  // T-22 · Coorte: restrição ativa + débito em aberto com entered_at FORA do período
+  test("T-22 · coorte: restrição ativa + débito em aberto com entered_at FORA do período não entram no numerador nem em D", async () => {
+    const { client, repo } = await bootstrap(connectionString!);
+    const suffix = uniq();
+    const cutoff = new Date(Date.now() + 10_000);
+
+    const ctx = await seedStatisticsScenario(client, `t22-${suffix}`, async (tx, tid, pid) => {
+      // Processo que entrou ONTEM (fora do período de hoje)
+      const yesterday = new Date(Date.now() - 24 * 3_600_000);
+      const pOut = await insertProcess(tx, tid, pid, yesterday);
+      // FINANCING ativa
+      await insertRestriction(tx, tid, pOut, "FINANCING", new Date(Date.now() - 2 * 3_600_000));
+      // Débito REMOVAL em aberto
+      await insertCharge(tx, tid, pOut, "REMOVAL", "80.00");
+      return { processIds: [pOut] };
+    });
+
+    try {
+      const today = yyyymmdd(new Date());
+      const tomorrow = yyyymmdd(new Date(Date.now() + 86_400_000));
+      const stats = await repo.getStatistics({
+        tenantId: ctx.tenantId,
+        startDate: today,
+        endDate: today,
+        start: new Date(`${today}T00:00:00.000Z`),
+        endExclusive: new Date(`${tomorrow}T00:00:00.000Z`),
+        cutoff,
+      });
+
+      assert.equal(stats.indicators.find(i => i.key === "apprehended")!.count, 0, "D = 0 (entrada fora do período)");
+      assert.equal(stats.indicators.find(i => i.key === "financial_pending")!.count, 0, "financiamento ∪ débito só vale DENTRO da coorte");
+      assert.deepEqual(stats.analyticalList, [], "lista analítica vazia");
+      for (const indicator of stats.indicators) {
+        assert.equal(indicator.percent, null, `D = 0 → ${indicator.key} null`);
+      }
+    } finally {
+      await teardown(client, ctx.tenantId);
     }
   });
 }
