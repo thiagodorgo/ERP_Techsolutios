@@ -144,17 +144,33 @@ export function parseInformedQuantity(value: unknown, field: string): string {
 export const SETTLEMENT_PAYMENT_METHODS = ["cash", "pix", "boleto", "card", "transfer"] as const;
 export type SettlementPaymentMethod = (typeof SETTLEMENT_PAYMENT_METHODS)[number];
 
-export type SettlementBody = {
-  readonly accountId: string;
-  readonly paymentMethod: SettlementPaymentMethod;
+type SettlementBodyCommon = {
   readonly amount: string; // canônico "0.00" (confirmação do cliente)
   readonly amountCents: number;
   readonly clientActionId: string;
-  readonly chargeIds?: readonly string[]; // alocação parcial explícita (uuids válidos, sem duplicata)
   readonly occurredAt: Date;
   readonly occurredAtRaw?: string; // como veio no corpo (entra no fingerprint)
   readonly note?: string;
 };
+
+/** ATO DE QUITAÇÃO (`amount` > 0): move dinheiro — conta e meio obrigatórios; alocação parcial é explícita. */
+export type SettlementMoneyBody = SettlementBodyCommon & {
+  readonly kind: "settlement";
+  readonly accountId: string;
+  readonly paymentMethod: SettlementPaymentMethod;
+  readonly chargeIds?: readonly string[]; // alocação parcial explícita (uuids válidos, sem duplicata)
+};
+
+/**
+ * ATO DE RECONCILIAÇÃO (`amount` "0.00"): nenhum dinheiro muda de mão — sem conta, sem meio, sem seleção de
+ * linhas e sem título/recebimento/recibo. O ato faz só o que o legado fazia (estorno residual das DAILYs
+ * sobre-acumuladas + carimbo `settled_*` + 1 evento SETTLEMENT); ver `ManualSettlementReconciliationResult`.
+ */
+export type SettlementReconciliationBody = SettlementBodyCommon & {
+  readonly kind: "reconciliation";
+};
+
+export type SettlementBody = SettlementMoneyBody | SettlementReconciliationBody;
 
 export function parseClientActionId(value: unknown): string {
   const raw = typeof value === "string" ? value.trim() : "";
@@ -180,6 +196,37 @@ function parseOptionalChargeIds(value: unknown): readonly string[] | undefined {
 }
 
 export function parseSettlementBody(body: Record<string, unknown>): SettlementBody {
+  // Ordem de precedência dos 400 de corpo (mantida a do ato de dinheiro): a chave de ação vem primeiro, para
+  // o corpo vazio/antigo responder `required_field` — não o código do campo monetário.
+  const clientActionId = parseClientActionId(body.client_action_id ?? body.clientActionId);
+  const amount = parseMoney(body.amount, "amount");
+  const amountCents = moneyToCents(amount);
+  const rawOccurredAt = body.occurred_at ?? body.occurredAt;
+  let occurredAt = new Date();
+  if (rawOccurredAt !== undefined && rawOccurredAt !== null && rawOccurredAt !== "") {
+    occurredAt = parseBusinessDate(rawOccurredAt);
+    if (Number.isNaN(occurredAt.getTime())) {
+      throw new ChargeError(400, "CHARGE_INVALID", "invalid_date", "occurred_at must be a valid date.");
+    }
+  }
+  const occurredAtRaw =
+    typeof rawOccurredAt === "string" && rawOccurredAt.trim() !== "" ? rawOccurredAt.trim() : undefined;
+  const note = optionalString(body.note ?? body.settlement_note ?? body.settlementNote);
+  // B-LEG-M03-04a — RECONCILIAÇÃO de devido zero: `amount: "0.00"` não move dinheiro (nenhum título,
+  // recebimento, conta ou recibo), então conta/meio ficam dispensados e o corpo não seleciona linhas. O
+  // servidor segue autoridade: havendo valor pagável, "0.00" diverge do devido → 409 amount_mismatch.
+  if (amountCents === 0) {
+    const rawChargeIds = body.charge_ids ?? body.chargeIds;
+    if (rawChargeIds !== undefined && rawChargeIds !== null) {
+      throw new ChargeError(
+        400,
+        "CHARGE_INVALID",
+        "invalid_charge_ids",
+        "A zero-amount reconciliation does not accept charge_ids.",
+      );
+    }
+    return { kind: "reconciliation", amount, amountCents, clientActionId, occurredAt, occurredAtRaw, note };
+  }
   const accountId = parseRequiredUuid(body.account_id ?? body.accountId, "account_id");
   const rawMethodValue = body.payment_method ?? body.paymentMethod;
   const rawMethod = typeof rawMethodValue === "string" ? rawMethodValue.trim().toLowerCase() : "";
@@ -199,23 +246,9 @@ export function parseSettlementBody(body: Record<string, unknown>): SettlementBo
       `payment_method must be one of: ${SETTLEMENT_PAYMENT_METHODS.join(", ")}.`,
     );
   }
-  const amount = parseMoney(body.amount, "amount");
-  const amountCents = moneyToCents(amount);
-  if (amountCents <= 0) {
-    throw new ChargeError(400, "CHARGE_INVALID", "invalid_amount", "amount must be greater than zero.");
-  }
-  const clientActionId = parseClientActionId(body.client_action_id ?? body.clientActionId);
   const chargeIds = parseOptionalChargeIds(body.charge_ids ?? body.chargeIds);
-  const rawOccurredAt = body.occurred_at ?? body.occurredAt;
-  let occurredAt = new Date();
-  if (rawOccurredAt !== undefined && rawOccurredAt !== null && rawOccurredAt !== "") {
-    occurredAt = parseBusinessDate(rawOccurredAt);
-    if (Number.isNaN(occurredAt.getTime())) {
-      throw new ChargeError(400, "CHARGE_INVALID", "invalid_date", "occurred_at must be a valid date.");
-    }
-  }
-  const note = optionalString(body.note ?? body.settlement_note ?? body.settlementNote);
   return {
+    kind: "settlement",
     accountId,
     paymentMethod: rawMethod as SettlementPaymentMethod,
     amount,
@@ -223,15 +256,16 @@ export function parseSettlementBody(body: Record<string, unknown>): SettlementBo
     clientActionId,
     chargeIds,
     occurredAt,
-    occurredAtRaw: typeof rawOccurredAt === "string" && rawOccurredAt.trim() !== "" ? rawOccurredAt.trim() : undefined,
+    occurredAtRaw,
     note,
   };
 }
 
 export type SettlementFingerprintInput = {
   readonly processId: string;
-  readonly accountId: string;
-  readonly paymentMethod: string;
+  // Ausentes no ato de RECONCILIAÇÃO (não há conta nem meio) — entram como `null` no JSON canônico.
+  readonly accountId?: string;
+  readonly paymentMethod?: string;
   readonly amountCents: number;
   readonly chargeIds?: readonly string[];
   readonly occurredAtRaw?: string;
@@ -244,8 +278,8 @@ export function buildSettlementFingerprint(input: SettlementFingerprintInput): s
   const canonical = canonicalJson({
     v: 1,
     processId: input.processId,
-    accountId: input.accountId,
-    paymentMethod: input.paymentMethod,
+    accountId: input.accountId ?? null,
+    paymentMethod: input.paymentMethod ?? null,
     amountCents: input.amountCents,
     chargeIds: input.chargeIds === undefined ? null : [...input.chargeIds].sort(),
     occurredAt: input.occurredAtRaw ?? null,

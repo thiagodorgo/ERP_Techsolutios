@@ -770,9 +770,9 @@ export class PrismaManualSettlementStore implements ManualSettlementStore {
           paid_at: input.paidAt,
           receipt_snapshot: input.receipt as unknown as Prisma.InputJsonValue,
           created_by: input.createdBy,
+          // tenant_id/settlement_id da linha vêm da relação composta (não são setáveis no create aninhado).
           lines: {
             create: input.lines.map((line) => ({
-              tenant_id: input.tenantId,
               charge_id: line.chargeId,
               amount: line.amount,
             })),

@@ -357,10 +357,33 @@ export type ManualSettlementReceipt = {
 };
 
 /** Resultado do ato: recibo + se ele é REPLAY (mesmo tenant/ator/client_action_id + mesmo fingerprint). */
-export type ManualSettlementResult = {
+export type ManualSettlementActResult = {
+  readonly kind: "settlement";
   readonly replayed: boolean;
   readonly receipt: ManualSettlementReceipt;
 };
+
+/**
+ * Ato de RECONCILIAÇÃO (devido ZERO) — B-LEG-M03-04a. Não resta linha pagável, mas há exigível NÃO quitada
+ * (DAILY sobre-acumulada com líquido ≠ 0, ou linha zerada por ADJUSTMENT). Nenhum dinheiro muda de mão:
+ * sem título, sem recebimento, sem conta e sem recibo gravado (`impound_manual_settlements` exige
+ * title_id/entry_id NOT NULL e CHECK amount > 0). O ato faz só o que o legado fazia — estorno residual
+ * (ADJUSTMENT append-only), carimbo settled_* e 1 evento SETTLEMENT na cadeia — e é a ÚNICA rota que
+ * alcança o gate de liberação nesse estado (reconciliationConsistent + debtsSettled): sem ela o processo
+ * cuja única pendência é sobre-acumulada nunca sairia do pátio (impound-payments L16: "a baixa manual
+ * reconcilia como hoje").
+ */
+export type ManualSettlementReconciliationResult = {
+  readonly kind: "reconciliation";
+  readonly processId: string;
+  readonly settledTotal: string;
+  readonly settledCount: number;
+  readonly estornoCount: number;
+  readonly chargeIds: readonly string[];
+  readonly note?: string;
+};
+
+export type ManualSettlementResult = ManualSettlementActResult | ManualSettlementReconciliationResult;
 
 export type StoredManualSettlementLine = {
   readonly chargeId: string;

@@ -379,15 +379,21 @@ export class ChargeService {
   // append-only com snapshot do recibo. Valor/saldo/linhas são do SERVIDOR: `amount` é apenas confirmação
   // (divergência → 409, sem escrita). Idempotência (tenant, ator, client_action_id) + fingerprint do pedido:
   // replay com o mesmo corpo devolve o recibo original; corpo diverso com a mesma chave → 409.
+  // DEVIDO ZERO (`amount` "0.00") ⇒ ATO DE RECONCILIAÇÃO: nenhum dinheiro muda de mão (sem conta, sem
+  // título, sem recebimento, sem recibo gravado) — só o estorno residual + o carimbo `settled_*` + o evento
+  // SETTLEMENT que o legado fazia. É o que destrava o gate de liberação do processo cuja única pendência é
+  // DAILY sobre-acumulada (paridade `D-MIG-PARIDADE-MINIMA`: mesmo gatilho, mesmo resultado).
   async settle(actor: ChargeActorContext, processId: string, body: RawRecord): Promise<ManualSettlementResult> {
     const normalizedId = parseRequiredUuid(processId, "processId");
     const parsed = parseSettlementBody(body);
+    // Só o ATO DE DINHEIRO tem conta/meio/seleção de linhas; o de reconciliação não move dinheiro.
+    const money = parsed.kind === "settlement" ? parsed : undefined;
     const fingerprint = buildSettlementFingerprint({
       processId: normalizedId,
-      accountId: parsed.accountId,
-      paymentMethod: parsed.paymentMethod,
+      accountId: money?.accountId,
+      paymentMethod: money?.paymentMethod,
       amountCents: parsed.amountCents,
-      chargeIds: parsed.chargeIds,
+      chargeIds: money?.chargeIds,
       occurredAtRaw: parsed.occurredAtRaw,
       note: parsed.note,
     });
@@ -398,14 +404,19 @@ export class ChargeService {
       throw processNotFoundError();
     }
     // FAST-FAIL de pool (mesma precedência do payTitle): conta existente e ATIVA — nenhuma transação abre
-    // antes disso (400 invalid_account_reference / 422 account_inactive).
-    const accountReader = await this.resolveAccountReader();
-    const account = await accountReader.findAccount(actor.tenantId, parsed.accountId);
-    if (!account) {
-      throw invalidAccountReferenceError();
-    }
-    if (!account.isActive) {
-      throw accountInactiveError();
+    // antes disso (400 invalid_account_reference / 422 account_inactive). No ato de RECONCILIAÇÃO não há
+    // conta a validar: nenhuma escrituração financeira acontece.
+    let account: FinancialAccountRef | undefined;
+    if (money) {
+      const accountReader = await this.resolveAccountReader();
+      const found = await accountReader.findAccount(actor.tenantId, money.accountId);
+      if (!found) {
+        throw invalidAccountReferenceError();
+      }
+      if (!found.isActive) {
+        throw accountInactiveError();
+      }
+      account = found;
     }
     const competencia = deriveCompetencia(parsed.occurredAt);
     const runner = await this.resolveSettlementUnit();
@@ -427,7 +438,7 @@ export class ChargeService {
         // replay do recibo original (200); sem vencedor ou corpo diverso ⇒ 409 duplicate_action.
         const winner = await runner.peekSettlement(actor.tenantId, actor.userId, parsed.clientActionId);
         if (winner && winner.requestFingerprint === fingerprint) {
-          return { replayed: true, receipt: winner.receipt };
+          return { kind: "settlement", replayed: true, receipt: winner.receipt };
         }
         throw duplicateSettlementActionError();
       }
@@ -849,19 +860,31 @@ type ManualSettlementUnitInput = {
   readonly processId: string;
   readonly parsed: SettlementBody;
   readonly fingerprint: string;
-  readonly account: FinancialAccountRef;
+  // Conta do ATO DE DINHEIRO. `undefined` no ato de RECONCILIAÇÃO (devido zero): nenhum dinheiro entra,
+  // nenhuma conta é usada. Validada no fast-fail de pool ANTES de abrir a unidade; dentro da unidade o ato
+  // de dinheiro re-exige a conta (fail-closed) antes de qualquer escrita financeira.
+  readonly account: FinancialAccountRef | undefined;
   readonly competencia: string;
 };
 
-type SettlementSelection = {
-  readonly currency: string;
-  readonly totalDueCents: number;
-  readonly lines: readonly { readonly charge: ProcessCharge; readonly amountCents: number }[];
-  // B-LEG-M03-04a — carimbo da quitação TOTAL: além das linhas pagáveis, as DAILYs sobre-acumuladas que o
-  // estorno zera. O gate de liberação exige settledAt em TODA linha exigível (debtsSettled) — mesmo efeito
-  // do ato legado. Na parcial explícita o carimbo é só a seleção.
-  readonly stampChargeIds: readonly string[];
-};
+type SettlementSelection =
+  | {
+      readonly kind: "settlement";
+      readonly currency: string;
+      readonly totalDueCents: number;
+      readonly lines: readonly { readonly charge: ProcessCharge; readonly amountCents: number }[];
+      // B-LEG-M03-04a — carimbo da quitação TOTAL: além das linhas pagáveis, as DAILYs sobre-acumuladas que o
+      // estorno zera. O gate de liberação exige settledAt em TODA linha exigível (debtsSettled) — mesmo efeito
+      // do ato legado. Na parcial explícita o carimbo é só a seleção.
+      readonly stampChargeIds: readonly string[];
+    }
+  | {
+      // ATO DE RECONCILIAÇÃO — devido ZERO com exigível ainda NÃO quitada (DAILY sobre-acumulada com líquido
+      // ≠ 0, ou linha cujo líquido foi zerado por ADJUSTMENT). Nenhuma linha de pagamento: o carimbo cobre
+      // toda exigível pendente e o estorno residual zera as sobre-acumuladas, como fazia o ato legado.
+      readonly kind: "reconciliation";
+      readonly stampChargeIds: readonly string[];
+    };
 
 function processNotFoundError(): ChargeError {
   return new ChargeError(404, "CHARGE_PROCESS_NOT_FOUND", "process_not_found", "Custody process was not found.");
@@ -901,7 +924,9 @@ function duplicateSettlementActionError(): ChargeError {
 // Seleção PURA das linhas do ato: o universo pagável são as exigíveis pendentes FORA das sobre-acumuladas
 // (essas o estorno reconcilia). Parcial é SUBSET explícito desse universo; total é o conjunto inteiro. Nos
 // dois casos o `amount` confirmado tem de bater com o líquido do servidor em centavos — divergência é 409
-// ANTES de qualquer escrita. due == 0 ⇒ no_pending_charges (código já catalogado no contrato 015).
+// ANTES de qualquer escrita. due == 0 SEM exigível pendente ⇒ no_pending_charges (código já catalogado no
+// contrato 015); due == 0 COM exigível pendente ⇒ ato de RECONCILIAÇÃO (só quando `amount` é "0.00";
+// `amount` > 0 diverge do devido do servidor ⇒ 409 amount_mismatch, sem escrita).
 function selectSettlementLines(
   state: ReleaseChargeState,
   lines: readonly ProcessCharge[],
@@ -910,11 +935,18 @@ function selectSettlementLines(
 ): SettlementSelection {
   const currency = lines.find((line) => line.kind !== "ADJUSTMENT")?.currency ?? lines[0]?.currency ?? "BRL";
   const overAccrued = new Set(state.overAccruedDailyIds);
-  const settleable = lines.filter((line) => line.kind !== "ADJUSTMENT" && line.settledAt === undefined && !overAccrued.has(line.id));
+  const pendingExigible = lines.filter((line) => line.kind !== "ADJUSTMENT" && line.settledAt === undefined);
+  const settleable = pendingExigible.filter((line) => !overAccrued.has(line.id));
   const netById = new Map(settleable.map((line) => [line.id, dailyNetCents(line.id, lines)]));
   const totalDueCents = Math.max(0, settleable.reduce((acc, line) => acc + (netById.get(line.id) ?? 0), 0));
   if (totalDueCents === 0) {
-    throw noPendingChargesError();
+    if (pendingExigible.length === 0) {
+      throw noPendingChargesError();
+    }
+    if (amountCents !== 0) {
+      throw amountMismatchError(0);
+    }
+    return { kind: "reconciliation", stampChargeIds: pendingExigible.map((line) => line.id) };
   }
   const settleableById = new Map(settleable.map((line) => [line.id, line]));
   const selected =
@@ -933,6 +965,7 @@ function selectSettlementLines(
     throw amountMismatchError(Math.max(0, serverCents));
   }
   return {
+    kind: "settlement",
     currency,
     totalDueCents,
     lines: selected.map((charge) => ({ charge, amountCents: netById.get(charge.id) ?? 0 })),
@@ -941,9 +974,23 @@ function selectSettlementLines(
     // exigível) ficaria inalcançável quando o ato com due==0 é recusado (409 no_pending_charges).
     stampChargeIds:
       requestedIds === undefined || selected.length === settleable.length
-        ? lines.filter((line) => line.kind !== "ADJUSTMENT" && line.settledAt === undefined).map((line) => line.id)
+        ? pendingExigible.map((line) => line.id)
         : selected.map((charge) => charge.id),
   };
+}
+
+// Instruções PURAS de estorno das DAILYs sobre-acumuladas. O resíduo de cada uma é calculado pelo repositório
+// SOB o lock do processo (idempotente por valor: líquido já zero ⇒ não posta). Os DOIS atos — quitação e
+// reconciliação — estornam exatamente o mesmo conjunto, com a mesma semântica do settle legado.
+function buildEstornoInstructions(
+  state: ReleaseChargeState,
+  ledger: readonly ProcessCharge[],
+): EstornoInstruction[] {
+  const ledgerById = new Map(ledger.map((line) => [line.id, line]));
+  return state.overAccruedDailyIds
+    .map((id) => ledgerById.get(id))
+    .filter((charge): charge is ProcessCharge => charge !== undefined)
+    .map((charge) => ({ dailyChargeId: charge.id, currency: charge.currency }));
 }
 
 async function runManualSettlementInUnit(unit: SettlementUnitContext, input: ManualSettlementUnitInput): Promise<ManualSettlementResult> {
@@ -961,7 +1008,7 @@ async function runManualSettlementInUnit(unit: SettlementUnitContext, input: Man
   const existing = await unit.settlements.findByAction(tenantId, actorUserId, parsed.clientActionId);
   if (existing) {
     if (existing.requestFingerprint === fingerprint) {
-      return { replayed: true, receipt: existing.receipt };
+      return { kind: "settlement", replayed: true, receipt: existing.receipt };
     }
     throw duplicateSettlementActionError();
   }
@@ -976,16 +1023,44 @@ async function runManualSettlementInUnit(unit: SettlementUnitContext, input: Man
   }
   const ledger = await unit.charges.listCharges({ tenantId, processId });
   const state = computeReleaseChargeState(accrual, ledger, parsed.occurredAt);
-  const selection = selectSettlementLines(state, ledger, parsed.chargeIds, parsed.amountCents);
+  const requestedIds = parsed.kind === "settlement" ? parsed.chargeIds : undefined;
+  const selection = selectSettlementLines(state, ledger, requestedIds, parsed.amountCents);
+  const estornos = buildEstornoInstructions(state, ledger);
+  // (4b) ATO DE RECONCILIAÇÃO — devido ZERO: nenhum dinheiro muda de mão, então NÃO há conta, título,
+  // recebimento, recibo nem linha em impound_manual_settlements (a tabela exige title_id/entry_id NOT NULL e
+  // CHECK amount > 0 — nenhum predicado é afrouxado). O ato faz só o que o legado fazia: estorno residual das
+  // sobre-acumuladas + carimbo `settled_*` + 1 evento SETTLEMENT, tudo na MESMA transação. Sem ele o processo
+  // cuja única pendência é sobre-acumulada nunca alcançaria o gate de liberação (debtsSettled +
+  // reconciliationConsistent) — regressão de paridade contra o settle legado.
+  if (selection.kind === "reconciliation") {
+    const reconciled = await unit.charges.settleProcess({
+      tenantId,
+      processId,
+      estornos,
+      note: parsed.note,
+      actorId: actorUserId,
+      occurredAt: parsed.occurredAt,
+      onlyChargeIds: selection.stampChargeIds,
+    });
+    return {
+      kind: "reconciliation",
+      processId,
+      settledTotal: reconciled.settledTotal,
+      settledCount: reconciled.settledCount,
+      estornoCount: reconciled.estornoCount,
+      chargeIds: reconciled.chargeIds,
+      note: parsed.note,
+    };
+  }
+  // (4c) ATO DE DINHEIRO — invariante fail-closed: a conta foi validada no fast-fail de pool ANTES de abrir a
+  // unidade (settle). Se um chamador futuro entrar aqui sem conta, NADA é escrito (nunca dinheiro sem conta).
+  if (parsed.kind !== "settlement" || account === undefined) {
+    throw invalidAccountReferenceError();
+  }
   // Moeda da conta = moeda do ledger (single-currency por conta/título no v1 — mesma regra do payTitle).
   if (account.currency !== selection.currency) {
     throw currencyMismatchError();
   }
-  const ledgerById = new Map(ledger.map((line) => [line.id, line]));
-  const estornos: EstornoInstruction[] = state.overAccruedDailyIds
-    .map((id) => ledgerById.get(id))
-    .filter((charge): charge is ProcessCharge => charge !== undefined)
-    .map((charge) => ({ dailyChargeId: charge.id, currency: charge.currency }));
   // (5) UM título da origem (receivable × impound_process) — reusa o índice de origem SEM alargar predicado.
   // Valor = dívida TOTAL na criação (imutável; a guarda de overpayment é o limite documentado do título).
   // Sob o lock do processo não há corrida de criação: todo criador deste título passa pelo MESMO lock antes.
@@ -1084,7 +1159,7 @@ async function runManualSettlementInUnit(unit: SettlementUnitContext, input: Man
     lines: receiptLines.map((line) => ({ chargeId: line.chargeId, amount: line.amount })),
     createdBy: actorUserId,
   });
-  return { replayed: false, receipt };
+  return { kind: "settlement", replayed: false, receipt };
 }
 
 // ── runtime (env-gate memory×prisma), espelha impound/jurisdiction ──────────────────────────────────────────

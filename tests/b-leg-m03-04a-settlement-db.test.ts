@@ -1,0 +1,638 @@
+// B-LEG-M03-04a · T-05, T-06 e T-07 — o ATO de quitação manual no balcão sob PostgreSQL 16 REAL.
+// A suíte de memória (b-leg-m03-04a-settlement.test.ts) prova o CONTRATO do ato; aqui a autoridade é o
+// banco, que é onde o plano (§4) cobra:
+//   T-05 atomicidade PELA ROTA — resposta de erro ⇒ banco IDÊNTICO (nenhum título, recebimento, carimbo,
+//        evento ou ato órfão), inclusive quando a falha explode DEPOIS das escritas financeiras;
+//   T-06 clique duplo (mesma chave de ação ⇒ UM título, UM recebimento, UM ato e o MESMO recibo) e a
+//        corrida reajuste × baixa (o ato recalcula SOB o FOR UPDATE do processo; o `amount` do cliente
+//        nunca é autoridade);
+//   T-07 competência fechada bloqueia ANTES de qualquer carimbo (guard compartilhado com o payTitle) e o
+//        saldo restante impede a saída: parcial não libera, o restante libera (A-02/A-04/A-05);
+//   R-0  o ATO DE RECONCILIAÇÃO (devido zero) no banco: estorno + carimbo + evento, sem dinheiro nenhum.
+// Disciplina do lar: tenant descartável por teste, asserções ESCOPADAS aos ids do próprio teste, teardown
+// escopado em ordem de FK, barreira DETERMINÍSTICA pela fila de lock em pg_stat_activity (nunca sleep) e
+// nenhum `assert.fail` fixo — todo caso exercita o produto de verdade (o vencedor emulado usa conexão crua
+// só para SEGURAR a trava que o produto toma, como em financial-pay-title-atomic-db G1).
+import "dotenv/config";
+
+import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
+import test from "node:test";
+
+import type { ManualSettlementReceipt, ManualSettlementResult } from "../src/modules/charging/charge.types.js";
+
+import {
+  assertApplicationNamePropagated,
+  buildApplicationName,
+  captureSettled,
+  expectAllFulfilled,
+  expectRejected,
+  waitForOwnBlockedStatement,
+  withApplicationName,
+} from "./helpers/pg-barrier.js";
+
+const connectionString = process.env.DATABASE_URL;
+// Nome único desta suíte (um processo por arquivo no `node --test`) — escopo da barreira.
+const applicationName = buildApplicationName("m0304a-settlement");
+const MS_PER_DAY = 86_400_000;
+
+if (!connectionString) {
+  test("quitação manual sob PostgreSQL exige DATABASE_URL", { skip: "Defina DATABASE_URL para executar a suíte -db." });
+} else {
+  // ANTES de qualquer import da aplicação: o modo fica fixo e o bootstrap o ASSERTA (lição do #357).
+  process.env.CORE_SAAS_PERSISTENCE = "prisma";
+  process.env.LOG_LEVEL = "silent";
+  const connection = withApplicationName(connectionString, applicationName);
+  process.env.DATABASE_URL = connection;
+
+  test("T-05/A-04: valor forjado e corte de leilão recusam ANTES de qualquer escrita — banco idêntico", async () => {
+    const h = await bootstrap(connection);
+    try {
+      const s = await seedCustody(h, "t05-pre", new Date(Date.now() - 3_600_000));
+      await h.charge.createManual(s.actor, s.processId, { kind: "REMOVAL", quantity: "1", unit_amount: "150.00" });
+      const accountId = await seedAccount(h, s.tenantId);
+      const antes = await snapshot(h, s.tenantId, s.processId);
+
+      // (a) VALOR FORJADO: o devido do servidor é 150.00; 149.99 diverge ⇒ 409 amount_mismatch sem escrita.
+      await assert.rejects(
+        h.charge.settle(s.actor, s.processId, {
+          account_id: accountId,
+          payment_method: "cash",
+          amount: "149.99",
+          client_action_id: randomUUID(),
+        }),
+        (error: unknown) => isDomainError(error, 409, "amount_mismatch"),
+      );
+      assert.deepEqual(await snapshot(h, s.tenantId, s.processId), antes, "valor forjado não escreve nada");
+
+      // (b) CORTE DE LEILÃO: processo listado ⇒ 409 settle_after_auction_list ANTES das escritas financeiras.
+      await h.client.$executeRawUnsafe(
+        "UPDATE impound_processes SET status = 'LOTTED' WHERE tenant_id = $1::uuid AND id = $2::uuid",
+        s.tenantId,
+        s.processId,
+      );
+      await assert.rejects(
+        h.charge.settle(s.actor, s.processId, {
+          account_id: accountId,
+          payment_method: "cash",
+          amount: "150.00",
+          client_action_id: randomUUID(),
+        }),
+        (error: unknown) => isDomainError(error, 409, "settle_after_auction_list"),
+      );
+      assert.deepEqual(await snapshot(h, s.tenantId, s.processId), antes, "o corte de leilão não escreve nada");
+    } finally {
+      await teardown(h);
+    }
+  });
+
+  test("T-05/A-04: falha DEPOIS das escritas financeiras (linha já baixada) ⇒ 409 e rollback de TUDO", async () => {
+    const h = await bootstrap(connection);
+    try {
+      const s = await seedCustody(h, "t05-pos", new Date(Date.now() - 3_600_000));
+      const removal = await h.charge.createManual(s.actor, s.processId, { kind: "REMOVAL", quantity: "1", unit_amount: "150.00" });
+      const accountId = await seedAccount(h, s.tenantId);
+      // FANTASMA: um ato anterior (OUTRA chave de ação) já baixou esta linha — título quitado, recebimento e
+      // linha de recibo gravados — enquanto o ledger segue com ela em aberto. É exatamente o estado que o
+      // UNIQUE (tenant_id, charge_id) de impound_manual_settlement_lines existe para não deixar pagar 2×.
+      await seedPhantomAct(h, s, accountId, removal.id);
+      const antes = await snapshot(h, s.tenantId, s.processId);
+      assert.equal(antes.acts, 1, "pré-condição: o ato fantasma está gravado");
+      assert.equal(antes.lines, 1, "pré-condição: a linha do fantasma baixa o encargo");
+
+      // O ato real cria o título e o recebimento e SÓ ENTÃO esbarra no UNIQUE da linha (última escrita da
+      // unidade): o P2002 aborta a transação inteira e o serviço responde 409 duplicate_action.
+      await assert.rejects(
+        h.charge.settle(s.actor, s.processId, {
+          account_id: accountId,
+          payment_method: "cash",
+          amount: "150.00",
+          client_action_id: randomUUID(),
+        }),
+        (error: unknown) => isDomainError(error, 409, "duplicate_action"),
+      );
+      const depois = await snapshot(h, s.tenantId, s.processId);
+      assert.deepEqual(depois, antes, "P2002 na última escrita desfaz TUDO — nenhum título, recebimento, carimbo, evento ou ato órfão");
+      assert.equal(depois.settled, 0, "nenhuma linha carimbada");
+      assert.equal(depois.settlementEvents, 0, "nenhum evento SETTLEMENT");
+    } finally {
+      await teardown(h);
+    }
+  });
+
+  test("T-06/A-03: dois cliques com a mesma chave de ação ⇒ UM título, UM recebimento, UM ato e o MESMO recibo", async () => {
+    const h = await bootstrap(connection);
+    try {
+      const s = await seedCustody(h, "t06-clique", new Date(Date.now() - 3_600_000));
+      await h.charge.createManual(s.actor, s.processId, { kind: "REMOVAL", quantity: "1", unit_amount: "150.00" });
+      const accountId = await seedAccount(h, s.tenantId);
+      const body = { account_id: accountId, payment_method: "cash", amount: "150.00", client_action_id: randomUUID() };
+
+      // Os dois cliques saem juntos: quem perde espera no FOR UPDATE do processo e, quando acorda, lê o ato
+      // commitado e devolve o MESMO recibo (replay) — nunca um segundo dinheiro.
+      const outcomes = await Promise.all([
+        captureSettled(h.charge.settle(s.actor, s.processId, body)),
+        captureSettled(h.charge.settle(s.actor, s.processId, body)),
+      ]);
+      expectAllFulfilled(outcomes, "os dois cliques respondem 200 (o perdedor em replay)");
+      const receipts = outcomes.map((outcome) => receiptOf(outcome.status === "fulfilled" ? outcome.value : undefined, "clique"));
+      const originals = receipts.filter((receipt) => !receipt.replayed);
+      const replays = receipts.filter((receipt) => receipt.replayed);
+      assert.equal(originals.length, 1, "exatamente UM ato original");
+      assert.equal(replays.length, 1, "exatamente UM replay");
+      assert.equal(replays[0]!.receipt.settlementId, originals[0]!.receipt.settlementId, "o replay devolve o recibo original");
+      assert.equal(replays[0]!.receipt.entryId, originals[0]!.receipt.entryId, "o replay aponta o MESMO recebimento");
+
+      const estado = await snapshot(h, s.tenantId, s.processId);
+      assert.deepEqual(
+        { titles: estado.titles, entries: estado.entries, acts: estado.acts, lines: estado.lines, settled: estado.settled, settlementEvents: estado.settlementEvents, paid: estado.paid },
+        { titles: 1, entries: 1, acts: 1, lines: 1, settled: 1, settlementEvents: 1, paid: "150.00" },
+        "dois cliques ⇒ UM título, UM recebimento, UM ato, UMA baixa",
+      );
+    } finally {
+      await teardown(h);
+    }
+  });
+
+  test("T-06/A-04: corrida reajuste × baixa — o ato bloqueia no FOR UPDATE, RECALCULA e recusa 409 sem escrever", async () => {
+    const h = await bootstrap(connection);
+    try {
+      const s = await seedCustody(h, "t06-corrida", new Date(Date.now() - 3_600_000));
+      await h.charge.createManual(s.actor, s.processId, { kind: "REMOVAL", quantity: "1", unit_amount: "150.00" });
+      const accountId = await seedAccount(h, s.tenantId);
+      const antes = await snapshot(h, s.tenantId, s.processId);
+      const body = { account_id: accountId, payment_method: "cash", amount: "150.00", client_action_id: randomUUID() };
+
+      // REAJUSTE EMULADO: segura o FOR UPDATE do processo (a MESMA trava que o motor toma) e lança um
+      // encargo novo dentro da transação aberta. O ato real bloqueia exatamente aí — barreira observada em
+      // pg_stat_activity, nunca sleep.
+      let releaseHolder!: () => void;
+      const holderMayCommit = new Promise<void>((resolve) => {
+        releaseHolder = resolve;
+      });
+      let signalHolderReady!: () => void;
+      const holderReady = new Promise<void>((resolve) => {
+        signalHolderReady = resolve;
+      });
+      const holderTx = h.client.$transaction(
+        async (tx) => {
+          await tx.$queryRaw`
+            SELECT id FROM impound_processes
+            WHERE tenant_id = ${s.tenantId}::uuid AND id = ${s.processId}::uuid FOR UPDATE`;
+          await tx.$queryRaw`
+            INSERT INTO process_charges (tenant_id, process_id, kind, quantity, unit_amount, total_amount)
+            VALUES (${s.tenantId}::uuid, ${s.processId}::uuid, 'ADDITIONAL', 1, 40.00, 40.00)`;
+          signalHolderReady();
+          await holderMayCommit;
+        },
+        { timeout: 30_000, maxWait: 10_000 },
+      );
+      const holderOutcome = captureSettled(holderTx);
+      await holderReady;
+
+      const loser = captureSettled(h.charge.settle(s.actor, s.processId, body));
+      await waitForOwnBlockedStatement(h.client, {
+        applicationName,
+        fragment: "impound_processes",
+        label: "ato de quitação bloqueado no FOR UPDATE do processo",
+      });
+      releaseHolder();
+      expectAllFulfilled([await holderOutcome], "transação do reajuste emulado");
+
+      // Acordou, recalculou SOB o lock: o devido passou a 190.00 e o `amount` confirmado (150.00) não é
+      // autoridade ⇒ 409 amount_mismatch e NENHUMA escrita (o reajuste do vencedor é o único rastro).
+      const error = expectRejected(await loser, "ato perdedor da corrida reajuste × baixa");
+      assert.equal(isDomainError(error, 409, "amount_mismatch"), true, `esperado 409 amount_mismatch, veio ${describe(error)}`);
+      const depois = await snapshot(h, s.tenantId, s.processId);
+      assert.deepEqual(
+        { titles: depois.titles, entries: depois.entries, acts: depois.acts, lines: depois.lines, settled: depois.settled, settlementEvents: depois.settlementEvents },
+        { titles: 0, entries: 0, acts: 0, lines: 0, settled: 0, settlementEvents: 0 },
+        "a corrida não escreve dinheiro nenhum",
+      );
+      assert.equal((await h.charge.getSettleableDueCents(s.tenantId, s.processId))?.dueCents, 19_000, "o devido recalculado é 190.00");
+      assert.equal(depois.settled, antes.settled, "nenhuma linha carimbada");
+    } finally {
+      await teardown(h);
+    }
+  });
+
+  test("T-07/A-04: competência fechada ⇒ 422 period_closed ANTES de qualquer carimbo ou lançamento", async () => {
+    const h = await bootstrap(connection);
+    try {
+      const s = await seedCustody(h, "t07-periodo", new Date(Date.now() - 3_600_000));
+      await h.charge.createManual(s.actor, s.processId, { kind: "REMOVAL", quantity: "1", unit_amount: "150.00" });
+      const accountId = await seedAccount(h, s.tenantId);
+      const antes = await snapshot(h, s.tenantId, s.processId);
+      await h.withTenantRls(h.client, s.tenantId, (tx) =>
+        tx.financialPeriodClose.create({
+          data: { tenant_id: s.tenantId, period: h.deriveCompetencia(new Date()), status: "closed" },
+        }),
+      );
+
+      await assert.rejects(
+        h.charge.settle(s.actor, s.processId, {
+          account_id: accountId,
+          payment_method: "cash",
+          amount: "150.00",
+          client_action_id: randomUUID(),
+        }),
+        (error: unknown) => isDomainError(error, 422, "period_closed"),
+      );
+      assert.deepEqual(await snapshot(h, s.tenantId, s.processId), antes, "período fechado não carimba nem lança");
+    } finally {
+      await teardown(h);
+    }
+  });
+
+  test("T-07/A-02/A-05: parcial registra só o recebido e NÃO libera a saída; o restante quita e o consume completa", async () => {
+    const h = await bootstrap(connection);
+    try {
+      const s = await seedCustody(h, "t07-saida", new Date(Date.now() - (3 * MS_PER_DAY + 2 * 3_600_000)));
+      await seedDailyPricing(h, s.tenantId, s.profileId, "40.00");
+      await h.release.start(s.actor, s.processId, { recipient_name: "Quem Retira" });
+      await h.release.approve(s.actor, s.processId, { authority_reference: "AUT" });
+      await assert.rejects(
+        () => h.release.consume(s.actor, s.processId),
+        (error: unknown) => reasonOf(error) === "release_debts_unsettled",
+      );
+      const lines = await h.charge.list(s.actor, s.processId);
+      const dailies = lines.filter((line) => line.kind === "DAILY");
+      assert.equal(dailies.length, 3, "pré-condição: 3 diárias de 40.00 lançadas pelo start");
+      const accountId = await seedAccount(h, s.tenantId);
+
+      // PARCIAL EXPLÍCITO: uma linha só (40.00). O título nasce com a dívida TOTAL e fica parcialmente pago.
+      const partial = receiptOf(await h.charge.settle(s.actor, s.processId, {
+        account_id: accountId,
+        payment_method: "cash",
+        amount: "40.00",
+        client_action_id: randomUUID(),
+        charge_ids: [dailies[0]!.id],
+      }), "ato parcial");
+      assert.equal(partial.receipt.settledCount, 1, "parcial carimba só a linha selecionada");
+      assert.equal(partial.receipt.settledTotal, "40.00", "parcial registra só o recebido");
+      const meio = await snapshot(h, s.tenantId, s.processId);
+      assert.equal(meio.settled, 1, "uma linha quitada");
+      assert.equal(meio.paid, "40.00", "o título reflete o valor realmente recebido");
+      await assert.rejects(
+        () => h.release.consume(s.actor, s.processId),
+        (error: unknown) => reasonOf(error) === "release_debts_unsettled",
+        "o saldo restante impede a saída",
+      );
+
+      // O RESTANTE (80.00, sem seleção ⇒ todas as linhas em aberto) fecha o título e habilita a saída.
+      const rest = receiptOf(await h.charge.settle(s.actor, s.processId, {
+        account_id: accountId,
+        payment_method: "cash",
+        amount: "80.00",
+        client_action_id: randomUUID(),
+      }), "ato do saldo");
+      assert.equal(rest.receipt.settledCount, 2, "o saldo quita as duas linhas restantes");
+      assert.equal(rest.receipt.titleId, partial.receipt.titleId, "UM título bruto para os dois atos");
+      const view = await h.release.consume(s.actor, s.processId);
+      assert.equal(view.release.status, "COMPLETED", "quita, autoriza e retira são atos distintos: só agora a saída passa");
+      assert.equal(view.release.settledTotal, "120.00");
+      const fim = await snapshot(h, s.tenantId, s.processId);
+      assert.deepEqual(
+        { titles: fim.titles, entries: fim.entries, acts: fim.acts, lines: fim.lines, settled: fim.settled, paid: fim.paid },
+        { titles: 1, entries: 2, acts: 2, lines: 3, settled: 3, paid: "120.00" },
+        "UM título, UM recebimento por ato, UMA baixa por linha, saldo zero",
+      );
+    } finally {
+      await teardown(h);
+    }
+  });
+
+  test("R-0/T-05: ato de reconciliação (devido zero) estorna e carimba SEM dinheiro; repetir não duplica nada", async () => {
+    const h = await bootstrap(connection);
+    try {
+      const s = await seedCustody(h, "r0", new Date(Date.now() - (MS_PER_DAY + 2 * 3_600_000)));
+      await seedDailyPricing(h, s.tenantId, s.profileId, "40.00");
+      // Cenário do legado (patio-livro-vazio-db F2): a ÚNICA pendência é a diária sobre-acumulada (seq 2),
+      // com um ADJUSTMENT parcial do insider — o devido pagável é ZERO e só a reconciliação destrava a saída.
+      await h.withTenantRls(h.client, s.tenantId, async (tx) => {
+        const dailies = await tx.$queryRaw<Array<{ id: string; period_seq: number }>>`
+          INSERT INTO process_charges (tenant_id, process_id, kind, period_seq, ref_date, quantity, unit_amount, total_amount, settled_at)
+          VALUES
+            (${s.tenantId}::uuid, ${s.processId}::uuid, 'DAILY', 1, CURRENT_DATE, 1, 40.00, 40.00, now()),
+            (${s.tenantId}::uuid, ${s.processId}::uuid, 'DAILY', 2, CURRENT_DATE, 1, 40.00, 40.00, NULL)
+          RETURNING id, period_seq`;
+        const overAccrued = dailies.find((daily) => daily.period_seq === 2);
+        assert.ok(overAccrued, "pré-condição: a diária sobre-acumulada é a seq 2");
+        await tx.$queryRaw`
+          INSERT INTO process_charges (tenant_id, process_id, kind, quantity, unit_amount, total_amount, adjustment_of_charge_id)
+          VALUES (${s.tenantId}::uuid, ${s.processId}::uuid, 'ADJUSTMENT', 1, 20.00, -20.00, ${overAccrued.id}::uuid)`;
+      });
+      assert.equal((await h.charge.getSettleableDueCents(s.tenantId, s.processId))?.dueCents, 0, "pré-condição: devido pagável zero");
+      const antes = await snapshot(h, s.tenantId, s.processId);
+
+      // O servidor segue autoridade: com devido zero, `amount` > 0 diverge ⇒ 409 e nada escrito.
+      const accountId = await seedAccount(h, s.tenantId);
+      await assert.rejects(
+        h.charge.settle(s.actor, s.processId, {
+          account_id: accountId,
+          payment_method: "cash",
+          amount: "20.00",
+          client_action_id: randomUUID(),
+        }),
+        (error: unknown) => isDomainError(error, 409, "amount_mismatch"),
+      );
+      assert.deepEqual(await snapshot(h, s.tenantId, s.processId), antes, "amount > 0 com devido zero não escreve nada");
+
+      // ATO DE RECONCILIAÇÃO: amount "0.00", SEM conta e SEM meio — nenhum dinheiro muda de mão.
+      const clientId = randomUUID();
+      const result = await h.charge.settle(s.actor, s.processId, { amount: "0.00", client_action_id: clientId });
+      assert.equal(result.kind, "reconciliation", "devido zero ⇒ ato de reconciliação");
+      assert.equal(result.kind === "reconciliation" && result.estornoCount, 1, "UM estorno residual da sobre-acumulada");
+      assert.equal(result.kind === "reconciliation" && result.settledCount, 1, "a linha pendente é carimbada");
+      assert.equal(result.kind === "reconciliation" && result.settledTotal, "40.00", "o total quitado é o líquido do ledger");
+      const depois = await snapshot(h, s.tenantId, s.processId);
+      assert.deepEqual(
+        { titles: depois.titles, entries: depois.entries, acts: depois.acts, lines: depois.lines, paid: depois.paid },
+        { titles: 0, entries: 0, acts: 0, lines: 0, paid: "0" },
+        "reconciliação não cria título, recebimento, ato nem recibo",
+      );
+      assert.equal(depois.adjustments, antes.adjustments + 1, "o estorno residual é UM ADJUSTMENT append-only");
+      assert.equal(depois.settled, 2, "as duas diárias ficam quitadas (a seq 1 já estava)");
+      assert.equal(depois.settlementEvents, 1, "UM evento SETTLEMENT na cadeia");
+
+      // Repetir o ato (mesma chave ou outra) não duplica estorno, carimbo nem evento: não resta exigível.
+      await assert.rejects(
+        h.charge.settle(s.actor, s.processId, { amount: "0.00", client_action_id: clientId }),
+        (error: unknown) => isDomainError(error, 409, "no_pending_charges"),
+      );
+      assert.deepEqual(await snapshot(h, s.tenantId, s.processId), depois, "reconciliação repetida não duplica nada");
+    } finally {
+      await teardown(h);
+    }
+  });
+}
+
+// ---------- harness ----------
+
+type Harness = Awaited<ReturnType<typeof bootstrap>>;
+type Actor = { tenantId: string; userId: string; roles: readonly string[]; permissions: readonly string[] };
+type Seed = { tenantId: string; processId: string; profileId: string; userId: string; actor: Actor };
+type Snapshot = {
+  titles: number;
+  entries: number;
+  acts: number;
+  lines: number;
+  settled: number;
+  adjustments: number;
+  settlementEvents: number;
+  paid: string;
+};
+
+async function bootstrap(connection: string) {
+  const [{ createPrismaClient }, { withTenantRls }, { deriveCompetencia }, { env }, chargeModule, releaseModule] = await Promise.all([
+    import("../src/database/pg-connection.js"),
+    import("../src/database/rls.js"),
+    import("../src/config/business-time.js"),
+    import("../src/config/env.js"),
+    import("../src/modules/charging/charge.service.js"),
+    import("../src/modules/release/release.service.js"),
+  ]);
+
+  // ASSERT DO MODO (lição do #357): esta suíte só é prova no caminho prisma. Rodar em memory é verde-cego.
+  assert.equal(env.CORE_SAAS_PERSISTENCE, "prisma", "a suíte fixa CORE_SAAS_PERSISTENCE=prisma ela mesma");
+
+  const client = createPrismaClient(connection);
+  // A tag TEM de ter chegado ao backend: barreira escopada que nunca casa nada é cegueira nova.
+  await assertApplicationNamePropagated(client, applicationName);
+  return {
+    client,
+    withTenantRls,
+    deriveCompetencia,
+    charge: await chargeModule.createDefaultChargeService(),
+    release: await releaseModule.createDefaultReleaseService(),
+    tenantIds: [] as string[],
+  };
+}
+
+// Processo de custódia descartável no molde de patio-livro-vazio-db (cadeia de custódia semeada no seq 1).
+async function seedCustody(h: Harness, tag: string, enteredAt: Date): Promise<Seed> {
+  const marca = `${tag}-${Date.now()}-${Math.random().toString(16).slice(2, 8)}`;
+  const tenant = await h.client.tenant.create({ data: { name: `Quitacao ${marca}`, slug: `quitacao-${marca}` } });
+  h.tenantIds.push(tenant.id);
+  const custodyHash = "a".repeat(64);
+  const custodyPrev = "b".repeat(64);
+  const seeded = await h.withTenantRls(h.client, tenant.id, async (tx) => {
+    const [profile] = await tx.$queryRaw<Array<{ id: string }>>`
+      INSERT INTO jurisdiction_profiles (tenant_id, name, scope, daily_model, daily_cap)
+      VALUES (${tenant.id}::uuid, 'Perfil', 'PUBLIC_AGREEMENT', 'ROLLING_24H', 'SIX_MONTHS')
+      RETURNING id`;
+    const [process] = await tx.$queryRaw<Array<{ id: string }>>`
+      INSERT INTO impound_processes (tenant_id, profile_id, origin_authority, vehicle_unidentified, unidentified_reason, status, entered_at, frozen_at, custody_seq_head, custody_hash_head)
+      VALUES (${tenant.id}::uuid, ${profile.id}::uuid, 'Autoridade', true, 'Placa adulterada', 'ACTIVE_CUSTODY', ${enteredAt}, NULL, 1, ${custodyHash})
+      RETURNING id`;
+    await tx.$queryRaw`
+      INSERT INTO custody_events (tenant_id, process_id, seq, type, payload, occurred_at, prev_hash, hash)
+      VALUES (${tenant.id}::uuid, ${process.id}::uuid, 1, 'STATUS_CHANGE', ${'{"from":null,"to":"IN_REMOVAL"}'}::jsonb, now(), ${custodyPrev}, ${custodyHash})`;
+    const [user] = await tx.$queryRaw<Array<{ id: string }>>`
+      INSERT INTO users (tenant_id, name, email, status)
+      VALUES (${tenant.id}::uuid, 'Operador do balcao', ${`balcao-${marca}@example.com`}, 'active')
+      RETURNING id`;
+    return { profileId: profile!.id, processId: process!.id, userId: user!.id };
+  });
+  const actor: Actor = {
+    tenantId: tenant.id,
+    userId: seeded.userId,
+    roles: ["manager"],
+    permissions: ["impound:read", "impound:transition", "release:process", "release:approve", "charging:read", "charging:create", "charging:settle"],
+  };
+  return { tenantId: tenant.id, processId: seeded.processId, profileId: seeded.profileId, userId: seeded.userId, actor };
+}
+
+async function seedAccount(h: Harness, tenantId: string): Promise<string> {
+  const account = await h.withTenantRls(h.client, tenantId, (tx) =>
+    tx.financialAccount.create({
+      data: {
+        tenant_id: tenantId,
+        name: `Caixa do balcao ${randomUUID()}`,
+        kind: "cash",
+        currency: "BRL",
+        opening_balance: 0,
+        status: "active",
+        is_active: true,
+      },
+    }),
+  );
+  return account.id;
+}
+
+// Tarifa de diária publicada (mesmo desenho de patio-livro-vazio-db) para o start lançar as DAILYs.
+async function seedDailyPricing(h: Harness, tenantId: string, profileId: string, unitPrice: string): Promise<void> {
+  const service = await h.client.serviceCatalog.create({ data: { tenant_id: tenantId, name: `Diaria ${randomUUID().slice(0, 6)}` } });
+  await h.client.$executeRawUnsafe(
+    "UPDATE jurisdiction_profiles SET daily_service_catalog_id = $1::uuid WHERE tenant_id = $2::uuid AND id = $3::uuid",
+    service.id,
+    tenantId,
+    profileId,
+  );
+  const table = await h.client.priceTable.create({
+    data: { tenant_id: tenantId, name: `Tabela ${randomUUID().slice(0, 6)}`, currency: "BRL", status: "published", is_active: true },
+  });
+  await h.client.tariff.create({
+    data: {
+      tenant_id: tenantId,
+      price_table_id: table.id,
+      service_catalog_id: service.id,
+      name: "Diaria",
+      unit_price: unitPrice,
+      currency: "BRL",
+      origin: "test",
+      status: "active",
+      is_active: true,
+    },
+  });
+}
+
+// Ato QUITADO gravado à mão (título + recebimento + ato + linha) sobre uma linha que o ledger mantém em
+// aberto: é o estado que o UNIQUE (tenant_id, charge_id) impede de pagar duas vezes. Serve para forçar a
+// falha DEPOIS das escritas financeiras do ato real (T-05).
+async function seedPhantomAct(h: Harness, s: Seed, accountId: string, chargeId: string): Promise<void> {
+  const competencia = h.deriveCompetencia(new Date());
+  const occurredAt = new Date();
+  await h.withTenantRls(h.client, s.tenantId, async (tx) => {
+    const title = await tx.financialTitle.create({
+      data: {
+        tenant_id: s.tenantId,
+        direction: "receivable",
+        party_type: "other",
+        party_name: "Responsavel nao identificado",
+        amount: 150,
+        currency: "BRL",
+        issue_date: occurredAt,
+        due_date: occurredAt,
+        paid_amount: 150,
+        status: "paid",
+        competencia,
+        source_type: "impound_process",
+        source_id: s.processId,
+        created_by: s.userId,
+        updated_by: s.userId,
+      },
+    });
+    const entry = await tx.financialEntry.create({
+      data: {
+        tenant_id: s.tenantId,
+        account_id: accountId,
+        title_id: title.id,
+        direction: "in",
+        amount: 150,
+        currency: "BRL",
+        payment_method: "cash",
+        occurred_at: occurredAt,
+        competencia,
+        client_action_id: `phantom-${randomUUID()}`,
+        created_by: s.userId,
+        updated_by: s.userId,
+      },
+    });
+    const act = await tx.impoundManualSettlement.create({
+      data: {
+        tenant_id: s.tenantId,
+        process_id: s.processId,
+        actor_user_id: s.userId,
+        client_action_id: `phantom-${randomUUID()}`,
+        request_fingerprint: "0".repeat(64),
+        title_id: title.id,
+        entry_id: entry.id,
+        account_id: accountId,
+        payment_method: "cash",
+        amount: 150,
+        paid_at: occurredAt,
+        receipt_snapshot: { version: 1, phantom: true },
+        created_by: s.userId,
+      },
+    });
+    await tx.impoundManualSettlementLine.create({
+      data: { tenant_id: s.tenantId, settlement_id: act.id, charge_id: chargeId, amount: 150 },
+    });
+  });
+}
+
+// Retrato do dinheiro do teste (ESCOPADO ao tenant/processo descartável): o que a atomicidade tem de
+// preservar. `paid` é a soma de paid_amount dos títulos da origem (string, como o banco devolve).
+async function snapshot(h: Harness, tenantId: string, processId: string): Promise<Snapshot> {
+  const rows = await h.client.$queryRaw<Array<Snapshot>>`
+    SELECT
+      (SELECT count(*)::int FROM financial_titles
+        WHERE tenant_id = ${tenantId}::uuid AND source_type = 'impound_process' AND source_id = ${processId}::uuid) AS titles,
+      (SELECT count(*)::int FROM financial_entries WHERE tenant_id = ${tenantId}::uuid) AS entries,
+      (SELECT count(*)::int FROM impound_manual_settlements WHERE tenant_id = ${tenantId}::uuid) AS acts,
+      (SELECT count(*)::int FROM impound_manual_settlement_lines WHERE tenant_id = ${tenantId}::uuid) AS lines,
+      (SELECT count(*)::int FROM process_charges
+        WHERE tenant_id = ${tenantId}::uuid AND process_id = ${processId}::uuid AND settled_at IS NOT NULL) AS settled,
+      (SELECT count(*)::int FROM process_charges
+        WHERE tenant_id = ${tenantId}::uuid AND process_id = ${processId}::uuid AND kind = 'ADJUSTMENT') AS adjustments,
+      (SELECT count(*)::int FROM custody_events
+        WHERE tenant_id = ${tenantId}::uuid AND process_id = ${processId}::uuid AND type = 'SETTLEMENT') AS "settlementEvents",
+      (SELECT COALESCE(SUM(paid_amount), 0)::text FROM financial_titles
+        WHERE tenant_id = ${tenantId}::uuid AND source_type = 'impound_process' AND source_id = ${processId}::uuid) AS paid`;
+  const row = rows[0];
+  assert.ok(row, "o retrato do dinheiro tem de voltar");
+  return row;
+}
+
+function receiptOf(result: ManualSettlementResult | undefined, label: string): { replayed: boolean; receipt: ManualSettlementReceipt } {
+  assert.ok(result, `${label}: o ato tem de responder`);
+  assert.equal(result!.kind, "settlement", `${label}: esperado um ato de quitação (com recibo)`);
+  if (result!.kind !== "settlement") {
+    throw new Error(`invariante do arnês: ${label} não devolveu recibo`);
+  }
+  return { replayed: result.replayed, receipt: result.receipt };
+}
+
+function isDomainError(error: unknown, statusCode: number, reason: string): boolean {
+  return (
+    typeof error === "object" &&
+    error !== null &&
+    (error as { statusCode?: unknown }).statusCode === statusCode &&
+    (error as { reason?: unknown }).reason === reason
+  );
+}
+
+function reasonOf(error: unknown): string | undefined {
+  return typeof error === "object" && error !== null ? (error as { reason?: string }).reason : undefined;
+}
+
+function describe(error: unknown): string {
+  return typeof error === "object" && error !== null
+    ? `${(error as { statusCode?: unknown }).statusCode ?? "?"}/${(error as { reason?: unknown }).reason ?? "?"}`
+    : String(error);
+}
+
+// Teardown ESCOPADO aos tenants descartáveis desta execução, em ordem de FK — nunca sentença sobre a base
+// inteira (P-JUNTA-LIMPEZA-BASE-VIVA). `session_replication_role = replica` desliga os triggers append-only.
+async function teardown(h: Harness): Promise<void> {
+  const { client } = h;
+  try {
+    for (const tenantId of h.tenantIds) {
+      await client.$transaction(async (tx) => {
+        await tx.$executeRawUnsafe("SET LOCAL session_replication_role = 'replica'");
+        await tx.$executeRawUnsafe("DELETE FROM impound_manual_settlement_lines WHERE tenant_id = $1::uuid", tenantId);
+        await tx.$executeRawUnsafe("DELETE FROM impound_manual_settlements WHERE tenant_id = $1::uuid", tenantId);
+        await tx.$executeRawUnsafe("DELETE FROM financial_entries WHERE tenant_id = $1::uuid", tenantId);
+        await tx.$executeRawUnsafe("DELETE FROM financial_titles WHERE tenant_id = $1::uuid", tenantId);
+        await tx.$executeRawUnsafe("DELETE FROM financial_period_closes WHERE tenant_id = $1::uuid", tenantId);
+        await tx.$executeRawUnsafe("DELETE FROM financial_accounts WHERE tenant_id = $1::uuid", tenantId);
+        await tx.$executeRawUnsafe("DELETE FROM release_requirement_checks WHERE tenant_id = $1::uuid", tenantId);
+        await tx.$executeRawUnsafe("DELETE FROM impound_releases WHERE tenant_id = $1::uuid", tenantId);
+        await tx.$executeRawUnsafe("DELETE FROM process_charges WHERE tenant_id = $1::uuid", tenantId);
+        await tx.$executeRawUnsafe("DELETE FROM impound_outbox_events WHERE tenant_id = $1::uuid", tenantId);
+        await tx.$executeRawUnsafe("DELETE FROM custody_events WHERE tenant_id = $1::uuid", tenantId);
+        await tx.$executeRawUnsafe("DELETE FROM impound_processes WHERE tenant_id = $1::uuid", tenantId);
+        await tx.$executeRawUnsafe("DELETE FROM jurisdiction_profiles WHERE tenant_id = $1::uuid", tenantId);
+        await tx.$executeRawUnsafe("DELETE FROM tariffs WHERE tenant_id = $1::uuid", tenantId);
+        await tx.$executeRawUnsafe("DELETE FROM price_tables WHERE tenant_id = $1::uuid", tenantId);
+        await tx.$executeRawUnsafe("DELETE FROM service_catalog WHERE tenant_id = $1::uuid", tenantId);
+        await tx.$executeRawUnsafe("DELETE FROM users WHERE tenant_id = $1::uuid", tenantId);
+        await tx.$executeRawUnsafe("DELETE FROM audit_logs WHERE tenant_id = $1::uuid", tenantId);
+      });
+      await client.tenant.deleteMany({ where: { id: tenantId } });
+    }
+  } finally {
+    await client.$disconnect();
+  }
+}

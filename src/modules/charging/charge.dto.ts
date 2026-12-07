@@ -103,6 +103,19 @@ export function toSettleResultDto(result: SettleResult) {
 // do ato (título/recebimento/conta) e o flag de replay. §allowlist: sem tenant_id, sem PII além do que o ato
 // já expõe ao operador autorizado, valores em string canônica.
 export function toManualSettlementDto(result: ManualSettlementResult) {
+  // ATO DE RECONCILIAÇÃO (devido zero): nenhum dinheiro mudou de mão — `settlement: null` diz à tela que não
+  // há título, recebimento, conta nem recibo a reimprimir. Os campos legados do settle seguem presentes, para
+  // a resposta ter FORMA estável nos dois atos (nenhum campo novo, nenhum código de erro novo).
+  if (result.kind === "reconciliation") {
+    return {
+      settledTotal: result.settledTotal,
+      settledCount: result.settledCount,
+      estornoCount: result.estornoCount,
+      chargeIds: [...result.chargeIds],
+      replayed: false,
+      settlement: null,
+    };
+  }
   const receipt = result.receipt;
   return {
     settledTotal: receipt.settledTotal,

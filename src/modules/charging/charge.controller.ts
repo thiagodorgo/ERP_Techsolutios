@@ -94,7 +94,21 @@ export class ChargeController {
       resourceId: readRouteParam(request.params.processId),
       outcome: "success",
       severity: "info",
-      metadata: { settledCount: result.receipt.settledCount, estornoCount: result.receipt.estornoCount, replayed: result.replayed },
+      // §2.8 allowlist: só contagens e flags de estado. `reconciliation: true` marca o ato de devido zero
+      // (nenhum dinheiro), para a auditoria distingui-lo de um pagamento.
+      metadata:
+        result.kind === "reconciliation"
+          ? {
+              settledCount: result.settledCount,
+              estornoCount: result.estornoCount,
+              replayed: false,
+              reconciliation: true,
+            }
+          : {
+              settledCount: result.receipt.settledCount,
+              estornoCount: result.receipt.estornoCount,
+              replayed: result.replayed,
+            },
     });
     return { body: { data: toManualSettlementDto(result) } };
   }
