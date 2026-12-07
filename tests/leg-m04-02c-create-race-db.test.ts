@@ -15,6 +15,7 @@ import {
   withApplicationName,
 } from "./helpers/pg-barrier.js";
 import { TODOS_OS_MODULOS } from "./helpers/san3-18-modulos.js";
+import { createPgAdapter } from "../src/database/pg-connection.js";
 
 const connectionString = process.env.DATABASE_URL;
 // Nome unico desta suite (um processo por arquivo no `node --test`) - escopo da barreira (B-5).
@@ -129,7 +130,6 @@ type Harness = Awaited<ReturnType<typeof bootstrap>>;
 
 async function bootstrap(connection: string) {
   const [
-    { PrismaPg },
     { PrismaClient },
     { env },
     { setTenantRlsContext, withTenantRls },
@@ -140,7 +140,6 @@ async function bootstrap(connection: string) {
     { computeMaterialSnapshot },
     { PrismaFinancialTitleRepository },
   ] = await Promise.all([
-    import("@prisma/adapter-pg"),
     import("@prisma/client"),
     import("../src/config/env.js"),
     import("../src/database/rls.js"),
@@ -165,7 +164,7 @@ async function bootstrap(connection: string) {
   // somente do cliente descartável de teste: impede que contenção legítima entre arquivos transforme
   // a espera deliberada da barreira em expiração de 5 s da interactive transaction.
   const client = new PrismaClient({
-    adapter: new (PrismaPg)({ connectionString: connection }),
+    adapter: createPgAdapter(connection),
     transactionOptions: { maxWait: 10000, timeout: 30000 },
   });
   // A tag TEM de ter chegado ao backend: barreira escopada que nunca casa nada é cegueira nova.
