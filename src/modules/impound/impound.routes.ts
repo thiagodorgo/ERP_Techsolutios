@@ -266,6 +266,37 @@ export function createImpoundRouter(
   );
 
   // ── Vistoria de recepção (I3) — impound:inspect ─────────────────────────────────────────────────────────
+  // ── B-LEG-M01-04a: restrições legais (leitura ampla; escrita/encerramento sob impound:update) e perfil
+  // operacional do processo. Caminhos de 3-4 segmentos — sem colisão com "/impound-processes/:processId".
+  router.get(
+    "/impound-processes/:processId/legal-restrictions",
+    requirePermission(IMPOUND_PERMISSIONS.read),
+    handleAsyncRoute(async (request, response) => {
+      sendResult(response, await controller.listLegalRestrictions(request));
+    }),
+  );
+  router.post(
+    "/impound-processes/:processId/legal-restrictions",
+    requirePermission(IMPOUND_PERMISSIONS.update),
+    handleAsyncRoute(async (request, response) => {
+      sendResult(response, await controller.createLegalRestriction(request));
+    }),
+  );
+  router.patch(
+    "/impound-processes/:processId/legal-restrictions/:restrictionId",
+    requirePermission(IMPOUND_PERMISSIONS.update),
+    handleAsyncRoute(async (request, response) => {
+      sendResult(response, await controller.updateLegalRestriction(request));
+    }),
+  );
+  router.patch(
+    "/impound-processes/:processId/operational-profile",
+    requirePermission(IMPOUND_PERMISSIONS.update),
+    handleAsyncRoute(async (request, response) => {
+      sendResult(response, await controller.updateOperationalProfile(request));
+    }),
+  );
+
   router.get(
     "/impound-processes/:processId/inspection",
     requirePermission(IMPOUND_PERMISSIONS.read),

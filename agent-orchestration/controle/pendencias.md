@@ -18854,3 +18854,57 @@ Origem de todas: o diário do orquestrador fora do repositório (`REGISTRO-PENDE
 - **fato:** `getActiveReleaseView` em memória e Prisma filtra apenas `IN_PROGRESS` e `AUTHORIZED`. A F2a usa esse leitor, portanto não recupera uma liberação `COMPLETED` para reimpressão depois da saída. O botão existente abre o comprovante enquanto o painel tem a liberação em curso.
 - **pergunta ao dono:** a reimpressão depois da saída deve existir no ERP como no sistema legado? A F2a não adicionou essa função.
 - **critério de encerramento:** resposta de produto; se aprovada, plano de leitura por liberação concluída com autorização, alçada, máscara e testes de reimpressão.
+
+## P-IMP-F2C-ITENS-COBRADOS (2026-12-06) — itens cobrados e observação no termo de liberação
+
+- **status:** ABERTA · **gravidade:** MÉDIA (leitura do bloco, declarada) · **dono:** F2c-srv e F2c-web (plano B-LEG-IMPRESSOS-F2, Emenda 3) · **bloqueia:** não a F2b.
+- **fato:** a folha do termo da F2b sai sem os elementos #34–#35 do molde ("Itens Cobrados" e a tabela) e sem dado para o #36 (`Obs:`); a regra do `Obs:` já está na folha, por propriedade e sem chamador. Medido no raster 150 DPI da F2b: a faixa de 340 a 360 pt só tem tinta no velho.
+- **critério de encerramento:** F2c-srv e F2c-web na `main`, com o bloco de itens e a observação ligados ao termo e conferidos no raster contra a referência do acervo.
+
+## P-IMP-F2B-DATA-NO-FUSO-DO-PATIO (2026-12-06) — data e hora do termo no fuso do pátio
+
+- **status:** ABERTA · **gravidade:** BAIXA (leitura do bloco, declarada) · **dono:** bloco do termo no servidor (sucessor da F2a) · **bloqueia:** não a F2b.
+- **fato:** o plano F2 (§2) quer `paidAt` e `releasedAt` "no fuso do pátio"; o DTO da F2a manda os dois como instantes ISO, sem o fuso, e a folha da F2b formata no fuso do navegador (padrão do sistema). Para quem imprime em outro fuso, a data pode trocar de dia.
+- **critério de encerramento:** o servidor formata as duas datas no fuso do pátio (como já faz com `enteredDate`), com teste de virada de dia.
+
+## P-IMP-F2B-ENDERECO-DO-EMITENTE (2026-12-06) — separadores do endereço no timbre do termo
+
+- **status:** ABERTA · **gravidade:** BAIXA (leitura do bloco, declarada) · **dono:** bloco do termo no servidor (sucessor da F2a) · **bloqueia:** não a F2b.
+- **fato:** o §1.1 #4 do plano F2 quer `rua, número - bairro - cidade - UF`; o `joinAddress` da F2a junta todas as partes com `, `. A folha da F2b imprime o que o servidor manda, sem reformatar.
+- **critério de encerramento:** o servidor monta o endereço no formato do molde, com teste da string exata.
+
+## P-IMP-F2B-RODAPE-CORPO (2026-12-06) — corpo da nota de rodapé do termo: 10 pt no acervo, 8 pt no plano
+
+- **status:** FECHADA (2026-12-06, PR #774, Emenda 6 do plano: vale o velho, 10 pt com a mesma fonte e cor da declaração, pelo limite do dono `D-DONO-0512-IMPRESSOS-IGUAL-LEGADO`; folha ajustada, teste "T-imp-02 rodapé do recibo" vermelho com 8 pt no head 4ec50fff6 e verde com 10 pt; raster das 4 variantes refeito, faixa 790–810 pt com 0 px de diferença > 64). Valor anterior: ABERTA · **gravidade:** BAIXA (leitura do bloco, declarada) · **dono:** emenda do plano B-LEG-IMPRESSOS-F2 · **bloqueia:** não a F2b.
+- **fato:** no raster da F2b, a nota de rodapé do velho sai em 10 pt: o tamanho 10 definido antes da declaração continua valendo até o rodapé no molde do acervo. O §1.1 #43 do plano diz 8 pt, e a F2b seguiu o plano. O dev não decidiu a divergência.
+- **critério de encerramento:** emenda do plano fixando o corpo (8 ou 10 pt) e, se mudar, o ajuste da folha com o raster refeito.
+
+## P-IMP-F2C-ITENS-COBRADOS (2026-12-06) — itens cobrados no termo de liberação
+
+- **status:** ABERTA · **gravidade:** MÉDIA · **dono:** F2c-srv (este PR) e F2c-web · **bloqueia:** a F2c-web.
+- **fato:** a entrega tem duas fatias. A F2c-srv põe `charges` no DTO do termo (B-LEG-IMPRESSOS-F2c-srv); a F2c-web desenha a tabela na folha.
+- **critério de encerramento:** F2c-srv e F2c-web mergeadas.
+
+## P-IMP-F2C-NAO-CABE-NO-MOLDE (2026-12-06) — itens ou observação que não cabem no molde
+
+- **status:** ABERTA · **gravidade:** MÉDIA · **dono:** F2c-web · **bloqueia:** o PR final da F2c-web.
+- **fato:** o dono respondeu P-F2c-1 = B (igual ao antigo enquanto cabe; quando não cabe, o resto da folha desce, todos os itens saem e a observação quebra em linhas). A F2c-srv não muda por isso.
+- **critério de encerramento:** F2c-web mergeada com a opção B e os testes de excesso.
+
+## P-IMP-F2C-OPERADOR-DE-PATIO-ITENS (2026-12-06) — o operador de pátio vê os itens no termo
+
+- **status:** ABERTA · **gravidade:** MÉDIA · **dono:** F2c-srv (este PR) · **bloqueia:** não.
+- **fato:** o dono respondeu P-F2c-2 = A. A F2c-srv liga os itens no termo para os 9 perfis que o leem, sem guarda `charging:read`; T-F2c-09 trava a lista e T-F2c-12 prova que as rotas de cobrança seguem fechadas ao operador de pátio.
+- **critério de encerramento:** merge da F2c-srv.
+
+## P-IMP-F2C-JUDICIAL-ITENS (2026-12-06) — itens e saldo no termo judicial
+
+- **status:** ABERTA · **gravidade:** MÉDIA · **dono:** `B-LEG-M01-01` 01b · **bloqueia:** não a F2c.
+- **fato:** no termo judicial a tabela de itens e o saldo devedor vêm da 01b; a F2c não os liga.
+- **critério de encerramento:** a 01b entrega o dado e o bloco dela o liga ao termo judicial.
+
+## P-IMP-F2C-EMENDA-RESPOSTA (2026-12-06) — emenda de resposta às P-F2c-2 e P-F2c-3 não escrita
+
+- **status:** ABERTA · **gravidade:** BAIXA (leitura do dev, declarada) · **dono:** planejador do plano F2 · **bloqueia:** não.
+- **fato:** o plano F2 (E4.2/E4.3) pedia uma emenda de resposta antes do código das opções A (matriz, guarda e mutações M-F2c-06 e M-F2c-10). As respostas chegaram sem a emenda. O dev da F2c-srv aplicou a opção A como o plano a descreve e executou duas mutações extras declaradas no lugar das que não têm âncora sob A (diário do dev e corpo do PR).
+- **critério de encerramento:** a junta da F2c-srv aceita as leituras, ou a emenda é escrita e a diferença vira conserto.

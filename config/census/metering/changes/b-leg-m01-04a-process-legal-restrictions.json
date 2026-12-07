@@ -1,0 +1,9 @@
+{
+  "schemaVersion": 1,
+  "id": "B-LEG-M01-04a-process_legal_restrictions",
+  "reason": "B-LEG-M01-04a cria a tabela tenant-scoped de restricoes legais do processo, com RLS forcado.",
+  "decisionRef": "prisma/migrations/20261205195900_impound_legal_restrictions_profile",
+  "operations": [
+    { "kind": "include", "table": "process_legal_restrictions" }
+  ]
+}

@@ -913,6 +913,12 @@ const NOVAS: ReadonlyMap<string, string> = new Map([
     k("L1", "src/modules/parties/external-lookup/external-lookup-prisma.repository.ts", "-.settledReservation", "tx", "RAW-SQL($queryRaw)", "external_lookup_reservations", "PARAMETRO(tx)", "×1"),
     "B-LEG-M08-10C: settledReservation só é chamada dentro do callback de withTenantRls de recordResult e recordUnappliedResult (o tx recebido já tem app.current_tenant_id); lê o status de UMA reserva filtrando tenant_id e id, depois de o UPDATE da transição única não achar a reserva RESERVED, para responder 409 reservation_already_settled. Não escreve nada.",
   ],
+  // B-LEG-M02-03a (Emenda 03a-escopo-2, chave e motivo conferidos contra a saída do gerador na CI do head):
+  // a alça que grava o vínculo AUTO da vistoria de pátio.
+  [
+    k("L2", "src/modules/impound/impound.checklist-link-prisma.repository.ts", "new PrismaImpoundChecklistLinkRepository(handleasPrisma.TransactionClient)", "OUTRO(transaction.checklistTransaction)", "×1"),
+    "B-LEG-M02-03a: `handle` vem de `transaction.checklistTransaction` (l.335), passado como `this.client` pelo callback `afterRunInserted` dentro da transação da run aberta por `withTenantRls`, que define `app.current_tenant_id` antes do callback (src/database/rls.ts l.29-36). O vínculo reutiliza essa mesma transação — é o que faz run + vínculo AUTO uma unidade (A-03). A analogia com B-O6R-07c-b1 limita-se ao GUC da organização estabelecido antes do acesso; o b1 descreve `$transaction` interno, portanto não se afirma identidade de estrutura transacional.",
+  ],
   // B-LEG-M08-05 (E4.23): as 4 chaves do helper da cadeia de notificação (impound.notification-chain-tx.ts), coladas da saída do gerador no head do bloco.
   [
     k("L1", "src/modules/impound/impound.notification-chain-tx.ts", "-.appendNotificationEventTx", "client.auditLog", "auditLog.create", "audit_logs", "PARAMETRO(client)", "×1"),

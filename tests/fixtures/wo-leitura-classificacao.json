@@ -327,6 +327,9 @@
   "GET /api/v1/impound-processes/:processId/documents/:documentId/versions": {
     "classe": "SEM-DADO-DE-OS"
   },
+  "GET /api/v1/impound-processes/:processId/entry-charge-options": {
+    "classe": "NAO-ALCANCADA"
+  },
   "GET /api/v1/impound-processes/:processId/events": {
     "classe": "SEM-DADO-DE-OS"
   },
@@ -340,6 +343,9 @@
     "classe": "SEM-DADO-DE-OS"
   },
   "GET /api/v1/impound-processes/:processId/inspection/photos/history": {
+    "classe": "SEM-DADO-DE-OS"
+  },
+  "GET /api/v1/impound-processes/:processId/legal-restrictions": {
     "classe": "SEM-DADO-DE-OS"
   },
   "GET /api/v1/impound-processes/:processId/notifications": {
@@ -367,7 +373,7 @@
     "classe": "SEM-DADO-DE-OS"
   },
   "GET /api/v1/impound-processes/:processId/release/term": {
-    "classe": "SEM-DADO-DE-OS"
+    "classe": "NAO-ALCANCADA"
   },
   "GET /api/v1/impound-processes/:processId/verify": {
     "classe": "SEM-DADO-DE-OS"
@@ -472,6 +478,12 @@
     "classe": "SEM-DADO-DE-OS"
   },
   "GET /api/v1/mobile/technician/stock": {
+    "classe": "SEM-DADO-DE-OS"
+  },
+  "GET /api/v1/mobile/yard-checklists/:processId/available": {
+    "classe": "SEM-DADO-DE-OS"
+  },
+  "GET /api/v1/mobile/yard-processes": {
     "classe": "SEM-DADO-DE-OS"
   },
   "GET /api/v1/navigation/menu": {

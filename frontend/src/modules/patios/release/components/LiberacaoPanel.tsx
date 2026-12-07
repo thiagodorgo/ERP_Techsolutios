@@ -240,7 +240,7 @@ export function LiberacaoPanel({
           <EmptyState title="Liberação indisponível" detail="Não há ato de liberação disponível a partir do estado atual do processo." />
         ) : null}
 
-        {comprovanteAvailable ? (
+        {comprovanteAvailable && canProcess ? (
           <div style={{ marginTop: 12 }}>
             <Button type="button" variant="secondary" size="sm" onClick={() => setComprovanteOpen(true)} aria-label="Abrir comprovante de liberação">
               <FileText size={14} aria-hidden /> Comprovante de liberação

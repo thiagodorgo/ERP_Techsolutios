@@ -11,8 +11,12 @@ import {
   toCustodyEventListDto,
   toEntryBranchOptionsDto,
   toEntryChargePreviewDto,
+  toImpoundProcessDetailDto,
   toImpoundProcessDto,
   toImpoundProcessListDto,
+  toLegalRestrictionDto,
+  toLegalRestrictionListDto,
+  toOperationalProfileDto,
   toVerifyDto,
 } from "./impound.dto.js";
 import {
@@ -76,10 +80,76 @@ export class ImpoundController {
     return { data: toEntryBranchOptionsDto(options) };
   }
 
+  // B-LEG-M01-04a (A5) — dossiê: processo + restrições legais + perfil operacional. ADITIVO sobre a resposta
+  // anterior; caseNumber só aparece aqui, para ator com impound:read (A9/E6).
   async get(request: Request) {
     const [service, actor] = await this.resolveServiceWithActor(request);
-    const process = await service.get(actor, readRouteParam(request.params.processId));
-    return { data: toImpoundProcessDto(process) };
+    const detail = await service.getDetail(actor, readRouteParam(request.params.processId));
+    return { data: toImpoundProcessDetailDto(detail) };
+  }
+
+  // ── B-LEG-M01-04a: restrições legais e perfil operacional ───────────────────────────────────────────────
+  // Auditoria best-effort SEM dado sensível (§2.8/A9/T-11): só ID opaco, ação, tipo e origem. Motivo livre e
+  // número de processo judicial NUNCA entram em metadata, log ou resposta de erro.
+  async listLegalRestrictions(request: Request) {
+    const [service, actor] = await this.resolveServiceWithActor(request);
+    const restrictions = await service.listLegalRestrictions(actor, readRouteParam(request.params.processId));
+    return { body: toLegalRestrictionListDto(restrictions) };
+  }
+
+  async createLegalRestriction(request: Request) {
+    const [service, actor] = await this.resolveServiceWithActor(request);
+    const restriction = await service.createLegalRestriction(
+      actor,
+      readRouteParam(request.params.processId),
+      request.body ?? {},
+    );
+    await recordRequestAuditBestEffort(request, {
+      action: "impound.legal_restriction.created",
+      resourceType: "process_legal_restriction",
+      resourceId: restriction.id,
+      outcome: "success",
+      severity: "info",
+      metadata: { type: restriction.type, origin: restriction.origin },
+    });
+    return { status: 201, data: toLegalRestrictionDto(restriction) };
+  }
+
+  async updateLegalRestriction(request: Request) {
+    const [service, actor] = await this.resolveServiceWithActor(request);
+    const restriction = await service.updateLegalRestriction(
+      actor,
+      readRouteParam(request.params.processId),
+      readRouteParam(request.params.restrictionId),
+      request.body ?? {},
+    );
+    await recordRequestAuditBestEffort(request, {
+      action: restriction.validTo ? "impound.legal_restriction.closed" : "impound.legal_restriction.updated",
+      resourceType: "process_legal_restriction",
+      resourceId: restriction.id,
+      outcome: "success",
+      severity: "info",
+      metadata: { type: restriction.type, origin: restriction.origin, closed: restriction.validTo !== undefined },
+    });
+    return { data: toLegalRestrictionDto(restriction) };
+  }
+
+  async updateOperationalProfile(request: Request) {
+    const [service, actor] = await this.resolveServiceWithActor(request);
+    const profile = await service.updateOperationalProfile(
+      actor,
+      readRouteParam(request.params.processId),
+      request.body ?? {},
+    );
+    await recordRequestAuditBestEffort(request, {
+      action: "impound.operational_profile.updated",
+      resourceType: "process_operational_profile",
+      resourceId: profile.id,
+      outcome: "success",
+      severity: "info",
+      metadata: {},
+    });
+    return { data: toOperationalProfileDto(profile) };
   }
 
   async update(request: Request) {

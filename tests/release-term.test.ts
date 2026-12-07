@@ -112,7 +112,7 @@ test("T-F2a-01: resposta tem só a allowlist do termo", async () => {
   const got = await getTerm(f.x1);
   assert.equal(got.status, 200);
   const data = got.body.data;
-  assert.deepEqual(Object.keys(data), ["kind", "titleVariant", "issuer", "letterhead", "vehicle", "recipient", "yard", "amount", "personalDataMasked"]);
+  assert.deepEqual(Object.keys(data), ["kind", "titleVariant", "issuer", "letterhead", "vehicle", "recipient", "yard", "amount", "charges", "personalDataMasked"]);
   assert.deepEqual(Object.keys(data.issuer), ["legalName", "document", "configured"]);
   assert.deepEqual(Object.keys(data.letterhead), ["source", "branchId", "hasLogo", "address", "phone", "email"]);
   assert.deepEqual(Object.keys(data.vehicle), ["enteredDate", "enteredTime", "origin", "removalDocumentNumber", "typeName", "plate", "brand", "model", "color", "chassis", "renavam", "ownerName", "ownerDocument"]);
