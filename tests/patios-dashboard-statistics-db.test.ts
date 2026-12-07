@@ -66,11 +66,12 @@ async function insertProcess(tx: any, tenantId: string, profileId: string, enter
 // Helper: insere restrição legal
 async function insertRestriction(
   tx: any, tenantId: string, processId: string, type: string,
-  validFrom: Date, validTo?: Date, legacyBlockCode?: string,
+  validFrom: Date, validTo?: Date, legacyBlockCode?: string, reason = "Test reason",
+  closureReason?: string,
 ): Promise<void> {
   await tx.$executeRawUnsafe(
-    `INSERT INTO process_legal_restrictions (tenant_id, process_id, type, origin, valid_from, valid_to, legacy_block_code)
-     VALUES ('${tenantId}'::uuid, '${processId}'::uuid, '${type}', 'JUDICIAL_ORDER', '${validFrom.toISOString()}'::timestamptz, ${validTo ? `'${validTo.toISOString()}'::timestamptz` : "NULL"}, ${legacyBlockCode ? `'${legacyBlockCode}'` : "NULL"})`,
+    `INSERT INTO process_legal_restrictions (tenant_id, process_id, type, origin, valid_from, valid_to, legacy_block_code, reason, closure_reason)
+     VALUES ('${tenantId}'::uuid, '${processId}'::uuid, '${type}', 'MANUAL', '${validFrom.toISOString()}'::timestamptz, ${validTo ? `'${validTo.toISOString()}'::timestamptz` : "NULL"}, ${legacyBlockCode ? `'${legacyBlockCode}'` : "NULL"}, '${reason}', ${validTo ? (closureReason ? `'${closureReason}'` : "'Test closure'") : "NULL"})`,
   );
 }
 
@@ -81,7 +82,7 @@ async function insertCharge(
 ): Promise<string> {
   const [charge] = await tx.$queryRawUnsafe<Array<{ id: string }>>(
     `INSERT INTO process_charges (tenant_id, process_id, kind, quantity, unit_amount, total_amount, settled_at, adjustment_of_charge_id, created_at)
-     VALUES ('${tenantId}'::uuid, '${processId}'::uuid, '${kind}', 1, '${totalAmount}'::numeric, '${totalAmount}'::numeric, ${settledAt ? `'${settledAt.toISOString()}'::timestamptz` : "NULL"}, ${adjustmentOf ? `'${adjustmentOf}'::uuid` : "NULL"}, now())
+     VALUES ('${tenantId}'::uuid, '${processId}'::uuid, '${kind}', 1, CASE WHEN '${totalAmount}'::numeric >= 0 THEN '${totalAmount}'::numeric ELSE '0'::numeric END, '${totalAmount}'::numeric, ${settledAt ? `'${settledAt.toISOString()}'::timestamptz` : "NULL"}, ${adjustmentOf ? `'${adjustmentOf}'::uuid` : "NULL"}, now())
      RETURNING id`,
   );
   return charge.id;
@@ -229,7 +230,7 @@ if (!connectionString) {
     const cutoff = new Date(Date.now() + 10_000); // AGORA + 10s para englobar tudo
 
     const ctx = await seedStatisticsScenario(client, `t23-${suffix}`, async (tx, tid, pid) => {
-      const enteredAt = new Date(Date.now() - 86_400_000);
+      const enteredAt = new Date(new Date().toISOString().slice(0, 10) + "T12:00:00.000Z"); // hoje, dentro do periodo
       // P1: FINANCING ativa
       const p1 = await insertProcess(tx, tid, pid, enteredAt);
       await insertRestriction(tx, tid, p1, "FINANCING", new Date(Date.now() - 2 * 86_400_000));
@@ -273,7 +274,7 @@ if (!connectionString) {
     const cutoff = new Date(Date.now() + 10_000);
 
     const ctx = await seedStatisticsScenario(client, `t24-${suffix}`, async (tx, tid, pid) => {
-      const enteredAt = new Date(Date.now() - 86_400_000);
+      const enteredAt = new Date(new Date().toISOString().slice(0, 10) + "T12:00:00.000Z"); // hoje, dentro do periodo
       // P5: REMOVAL quitada antes do corte → NÃO conta
       const p5 = await insertProcess(tx, tid, pid, enteredAt);
       await insertCharge(tx, tid, p5, "REMOVAL", "80.00", new Date(Date.now() - 2 * 86_400_000)); // quitada ontem
@@ -312,7 +313,7 @@ if (!connectionString) {
     const cutoff = new Date(Date.now() + 10_000);
 
     const ctx = await seedStatisticsScenario(client, `t25-${suffix}`, async (tx, tid, pid) => {
-      const enteredAt = new Date(Date.now() - 86_400_000);
+      const enteredAt = new Date(new Date().toISOString().slice(0, 10) + "T12:00:00.000Z"); // hoje, dentro do periodo
       // P7: REMOVAL quitada + ADJUSTMENT posterior → NÃO conta (a REMOVAL foi quitada, ajuste não é débito)
       const p7 = await insertProcess(tx, tid, pid, enteredAt);
       const p7charge = await insertCharge(tx, tid, p7, "REMOVAL", "200.00", new Date(Date.now() - 2 * 86_400_000));
@@ -391,13 +392,13 @@ if (!connectionString) {
 
     // Org A: 1 processo sem pendências
     const ctxA = await seedStatisticsScenario(client, `a-${suffix}`, async (tx, tid, pid) => {
-      const pA = await insertProcess(tx, tid, pid, new Date(Date.now() - 86_400_000));
+      const pA = await insertProcess(tx, tid, pid, new Date(new Date().toISOString().slice(0, 10) + "T12:00:00.000Z"));
       return { processIds: [pA] };
     });
 
     // Org B: 1 processo com FINANCING + débito
     const ctxB = await seedStatisticsScenario(client, `b-${suffix}`, async (tx, tid, pid) => {
-      const pB = await insertProcess(tx, tid, pid, new Date(Date.now() - 86_400_000));
+      const pB = await insertProcess(tx, tid, pid, new Date(new Date().toISOString().slice(0, 10) + "T12:00:00.000Z"));
       await insertRestriction(tx, tid, pB, "FINANCING", new Date(Date.now() - 2 * 86_400_000));
       await insertCharge(tx, tid, pB, "REMOVAL", "200.00");
       return { processIds: [pB] };
