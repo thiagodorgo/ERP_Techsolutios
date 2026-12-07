@@ -19,6 +19,15 @@ export class PrismaProviderVehicleRepository implements ProviderVehicleRepositor
 
   async create(input: CreateProviderVehicleInput): Promise<ProviderVehicle> {
     try {
+      // B-LEG-M09-03a (D345.3): pré-checagem de placa ATIVA duplicada do mesmo prestador.
+      if (input.supplierId) {
+        const duplicates = await this.findByPlate(input.tenantId, input.supplierId, input.plate);
+        const activeDuplicate = duplicates.find((v) => v.isActive);
+        if (activeDuplicate) {
+          throw new ProviderVehicleError(409, "PROVIDER_VEHICLE_CONFLICT", "duplicate_plate", "An active vehicle with this plate already exists for this supplier.");
+        }
+      }
+
       const vehicle = await this.client.providerVehicle.create({
         data: {
           tenant_id: input.tenantId,
@@ -75,6 +84,22 @@ export class PrismaProviderVehicleRepository implements ProviderVehicleRepositor
 
   async update(input: UpdateProviderVehicleInput): Promise<ProviderVehicle | undefined> {
     try {
+      // B-LEG-M09-03a (D345.3): pré-checagem de placa ATIVA duplicada do mesmo prestador
+      // (quando a placa muda ou is_active vai para true).
+      if (input.plate !== undefined || input.isActive === true) {
+        const current = await this.findById(input.tenantId, input.vehicleId);
+        if (!current) return undefined;
+        const targetPlate = input.plate ?? current.plate;
+        const targetSupplierId = input.supplierId !== undefined ? (input.supplierId ?? undefined) : current.supplierId;
+        if (targetSupplierId) {
+          const duplicates = await this.findByPlate(input.tenantId, targetSupplierId, targetPlate);
+          const activeDuplicate = duplicates.find((v) => v.isActive && v.id !== input.vehicleId);
+          if (activeDuplicate) {
+            throw new ProviderVehicleError(409, "PROVIDER_VEHICLE_CONFLICT", "duplicate_plate", "An active vehicle with this plate already exists for this supplier.");
+          }
+        }
+      }
+
       const updated = await this.client.providerVehicle.updateManyAndReturn({
         where: { tenant_id: input.tenantId, id: input.vehicleId },
         data: compactRecord({
