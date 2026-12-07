@@ -29,7 +29,7 @@ export async function createDefaultExternalLookupService(): Promise<ExternalLook
 }
 let defaultVehiclePromise: Promise<ExternalVehicleLookupService> | undefined;
 export async function createDefaultExternalVehicleLookupService(): Promise<ExternalVehicleLookupService> {
-  if (env.CORE_SAAS_PERSISTENCE !== "prisma") throw new ExternalLookupError(503, "EXTERNAL_LOOKUP_UNAVAILABLE", "persistence_unavailable", "External lookup requires persistent storage.");
+  if (env.CORE_SAAS_PERSISTENCE !== "prisma") throw new ExternalLookupError(503, "EXTERNAL_LOOKUP_UNAVAILABLE", "provider_unavailable", "External lookup is temporarily unavailable.");
   defaultVehiclePromise ??= sharedRuntime().then(({ repository, provider, scopes }) => new ExternalVehicleLookupService(repository, provider, scopes));
   return defaultVehiclePromise;
 }

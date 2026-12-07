@@ -1,3 +1,9 @@
+-- Rollback manual (somente em banco descartável): DROP INDEX external_lookup_reservations_client_action_key;
+-- ALTER TABLE external_lookup_reservations DROP COLUMN client_action_id;
+-- ALTER TABLE external_lookup_calls DROP CONSTRAINT external_lookup_calls_vehicle_result_chk,
+-- DROP CONSTRAINT external_lookup_calls_vehicle_application_chk,
+-- DROP CONSTRAINT external_lookup_calls_lookup_kind_chk,
+-- DROP COLUMN vehicle_result, DROP COLUMN vehicle_application, DROP COLUMN lookup_kind.
 BEGIN;
 ALTER TABLE "external_lookup_calls"
   ADD COLUMN "lookup_kind" TEXT NOT NULL DEFAULT 'OWNER',

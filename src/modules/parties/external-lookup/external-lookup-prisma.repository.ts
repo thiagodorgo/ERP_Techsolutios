@@ -1,4 +1,4 @@
-import type { Prisma, PrismaClient } from "@prisma/client";
+import { Prisma, type PrismaClient } from "@prisma/client";
 import { deriveBusinessDate, endOfBusinessDay } from "../../../config/business-time.js";
 import { withTenantRls } from "../../../database/rls.js";
 import type { ExternalLookupApplication, ExternalLookupCallPage, ExternalLookupOutcome, ExternalLookupOwnerSuggestion, ExternalLookupPage, ExternalLookupRepository, RecordLookupInput } from "./external-lookup.types.js";
@@ -39,10 +39,10 @@ export class PrismaExternalLookupRepository implements ExternalLookupRepository,
     });
   }
 
-  reserve(tenantId: string, userId: string, now: Date, processId: string, clientActionId?: string) {
+  async reserve(tenantId: string, userId: string, now: Date, processId: string, clientActionId?: string) {
     // t1-08 (E-M08-10-achados-do-designer): dia de negócio America/Sao_Paulo; o DATE guarda a data civil derivada.
     const usageDate = deriveBusinessDate(now);
-    return withTenantRls(this.client, tenantId, async (tx) => {
+    try { return await withTenantRls(this.client, tenantId, async (tx) => {
       const limits = await tx.$queryRaw<Array<{ daily_limit: number }>>`
         SELECT daily_limit FROM external_lookup_limits
         WHERE tenant_id = ${tenantId}::uuid AND user_id = ${userId}::uuid
@@ -61,6 +61,14 @@ export class PrismaExternalLookupRepository implements ExternalLookupRepository,
         FOR UPDATE
       `;
       const used = usages[0]?.used_count ?? 0;
+      if (clientActionId) {
+        const existing = await tx.$queryRaw<Array<{ id: string }>>`
+          SELECT id::text FROM external_lookup_reservations
+          WHERE tenant_id = ${tenantId}::uuid AND user_id = ${userId}::uuid
+            AND client_action_id = ${clientActionId}::uuid LIMIT 1
+        `;
+        if (existing.length) throw new ExternalLookupError(409, "EXTERNAL_LOOKUP_DUPLICATE_ACTION", "duplicate_client_action_id", "The action was already used.");
+      }
       if (used >= dailyLimit) throw new ExternalLookupError(429, "EXTERNAL_LOOKUP_DAILY_LIMIT", "daily_limit_reached", "The daily external lookup limit was reached.");
       await tx.externalLookupDailyUsage.update({
         where: { tenant_id_user_id_usage_date: { tenant_id: tenantId, user_id: userId, usage_date: new Date(`${usageDate}T00:00:00.000Z`) } },
@@ -73,7 +81,12 @@ export class PrismaExternalLookupRepository implements ExternalLookupRepository,
         RETURNING id::text
       `;
       return { id: reservation!.id, remaining: dailyLimit - used - 1, usageDate };
-    });
+    }); } catch (error) {
+      if (clientActionId && error instanceof Error && error.message.includes("external_lookup_reservations_client_action_key")) {
+        throw new ExternalLookupError(409, "EXTERNAL_LOOKUP_DUPLICATE_ACTION", "duplicate_client_action_id", "The action was already used.");
+      }
+      throw error;
+    }
   }
 
   getQuotaState(tenantId: string, userId: string, now: Date) {
@@ -115,7 +128,7 @@ export class PrismaExternalLookupRepository implements ExternalLookupRepository,
           c.status, c.source, c.failure_reason, c.application, c.contacts_added, c.party_id::text, c.user_id::text, u.name AS user_name
         FROM external_lookup_calls c
         LEFT JOIN users u ON u.tenant_id = ${tenantId}::uuid AND u.id = c.user_id
-        WHERE c.tenant_id = ${tenantId}::uuid AND c.process_id = ${processId}::uuid
+        WHERE c.tenant_id = ${tenantId}::uuid AND c.process_id = ${processId}::uuid AND c.lookup_kind = 'OWNER'
           AND (${after?.occurredKey ?? null}::timestamptz IS NULL OR (c.occurred_at, c.id) < (${after?.occurredKey ?? null}::timestamptz, ${after?.id ?? null}::uuid))
         ORDER BY c.occurred_at DESC, c.id DESC
         LIMIT ${page.limit + 1}`;
@@ -362,8 +375,7 @@ export class PrismaExternalLookupRepository implements ExternalLookupRepository,
           currency: input.currency,
           reservation_id: input.reservation.id,
           vehicle_application: vehicleApplication,
-          vehicle_result: vehicleJson as Prisma.InputJsonValue,
-          
+          vehicle_result: vehicleJson === null ? Prisma.DbNull : vehicleJson as Prisma.InputJsonValue,
           application: null,
           party_id: null,
           contacts_added: null,
@@ -389,7 +401,7 @@ export class PrismaExternalLookupRepository implements ExternalLookupRepository,
           chassis: vehicle.chassis ?? null,
           renavam: vehicle.renavam ?? null,
         } : null,
-        restrictions,
+        restrictions: restrictions?.slice(0, 50).map(({ code }) => ({ code })) ?? null,
         observedAt,
         performedBy: { userId: input.userId, name: "" },
       };
@@ -417,8 +429,7 @@ export class PrismaExternalLookupRepository implements ExternalLookupRepository,
           currency: input.currency,
           reservation_id: input.reservation.id,
           vehicle_application: vehicleApplication,
-          vehicle_result: vehicleJson as Prisma.InputJsonValue,
-          
+          vehicle_result: vehicleJson === null ? Prisma.DbNull : vehicleJson as Prisma.InputJsonValue,
           application: null,
           party_id: null,
           contacts_added: null,
@@ -444,7 +455,7 @@ export class PrismaExternalLookupRepository implements ExternalLookupRepository,
           chassis: vehicle.chassis ?? null,
           renavam: vehicle.renavam ?? null,
         } : null,
-        restrictions,
+        restrictions: restrictions?.slice(0, 50).map(({ code }) => ({ code })) ?? null,
         observedAt,
         performedBy: { userId: input.userId, name: "" },
       };
@@ -491,11 +502,7 @@ export class PrismaExternalLookupRepository implements ExternalLookupRepository,
               chassis: (v.chassis as string) ?? null,
               renavam: (v.renavam as string) ?? null,
             } : null,
-            restrictions: restr?.map((r2) => ({
-              code: r2.code as string,
-              ...(r2.description ? { description: r2.description as string } : {}),
-              ...(r2.observedAt ? { observedAt: new Date(r2.observedAt as string) } : {}),
-            })) ?? null,
+            restrictions: restr?.slice(0, 50).map((r2) => ({ code: r2.code as string })) ?? null,
             observedAt: obsAt,
             performedBy: { userId: r.user_id, name: r.user_name ?? "" },
           };

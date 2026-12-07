@@ -56,14 +56,14 @@ export class InMemoryExternalLookupRepository implements ExternalLookupRepositor
     const usageDate = deriveBusinessDate(now);
     const key = `${tenantId}:${userId}:${usageDate}`;
     const used = this.usage.get(key) ?? 0;
-    if (used >= limit) throw new ExternalLookupError(429, "EXTERNAL_LOOKUP_DAILY_LIMIT", "daily_limit_reached", "The daily external lookup limit was reached.");
     const actionKey = `${tenantId}:${userId}:${clientActionId}`;
     if (clientActionId) {
       if (this.claimedActions.has(actionKey)) {
         throw new ExternalLookupError(409, "EXTERNAL_LOOKUP_DUPLICATE_ACTION", "duplicate_client_action_id", "The action was already used.");
       }
-      this.claimedActions.add(actionKey);
     }
+    if (used >= limit) throw new ExternalLookupError(429, "EXTERNAL_LOOKUP_DAILY_LIMIT", "daily_limit_reached", "The daily external lookup limit was reached.");
+    if (clientActionId) this.claimedActions.add(actionKey);
     this.usage.set(key, used + 1);
     const reservation: MemoryReservation = { id: randomUUID(), tenantId, userId, processId, usageDate, status: "RESERVED" };
     this.reservations.set(reservation.id, reservation);
