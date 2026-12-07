@@ -623,6 +623,10 @@
   "classe": "LEITURA",
   "n": 1
  },
+ "ROTA GET /api/v1/impound-processes/:processId/entry-charge-options": {
+  "classe": "LEITURA",
+  "n": 1
+ },
  "ROTA GET /api/v1/impound-processes/:processId/events": {
   "classe": "LEITURA",
   "n": 1
@@ -816,6 +820,14 @@
   "n": 1
  },
  "ROTA GET /api/v1/mobile/technician/stock": {
+  "classe": "LEITURA",
+  "n": 1
+ },
+ "ROTA GET /api/v1/mobile/yard-checklists/:processId/available": {
+  "classe": "LEITURA",
+  "n": 1
+ },
+ "ROTA GET /api/v1/mobile/yard-processes": {
   "classe": "LEITURA",
   "n": 1
  },
@@ -2805,6 +2817,10 @@
  },
  "PAR /api/v1/mobile/sync/checklist-actions · checklist.run_create": {
   "classe": "OS·SEM-ALCANCE",
+  "n": 1
+ },
+ "PAR /api/v1/mobile/sync/checklist-actions · checklist.yard_run_create": {
+  "classe": "VISTORIA·ESCOPO",
   "n": 1
  },
  "PAR /api/v1/mobile/sync/checklist-actions · checklist_acknowledgement.create": {

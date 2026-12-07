@@ -35,6 +35,7 @@ export type ProcessCharge = {
   readonly currency: string;
   readonly tariffId?: string;
   readonly serviceCatalogId?: string;
+  readonly serviceCatalogName?: string | null;
   readonly billingMode?: string;
   readonly informedQuantity?: string;
   readonly franchiseApplied?: string;

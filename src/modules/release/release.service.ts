@@ -1,5 +1,6 @@
 import { env } from "../../config/env.js";
 import { createMemoryChargeService } from "../charging/charge.service.js";
+import { buildPrismaChargeTermItemsReader, createMemoryChargeTermItemsReader } from "../charging/charge.term-items.js";
 import type { AccrueProcessResult, ReleaseChargeState } from "../charging/charge.types.js";
 import type { ImpoundRepository } from "../impound/impound.repository.js";
 import { getMemoryImpoundRepositoryForTests } from "../impound/impound.service.js";
@@ -115,6 +116,13 @@ export class ReleaseService {
       termReaders.events.listEvents(termTenantId, normalizedId),
       view.release.recipientPartyId ? termReaders.parties.findById(termTenantId, view.release.recipientPartyId) : undefined,
     ]);
+    // B-LEG-IMPRESSOS-F2c-srv (P-F2c-2 = A) — os itens cobrados: depois dos três portões e das leituras acima, pela
+    // organização do ator (termTenantId), e antes do registro de acesso a dado pessoal (o 409 de livro que não fecha
+    // não registra acesso nem devolve dado).
+    const charges = await termReaders.chargeTermItems(termTenantId, normalizedId, new Date());
+    if (!charges) {
+      throw new ReleaseError(404, "RELEASE_PROCESS_NOT_FOUND", "process_not_found", "Custody process was not found.");
+    }
     const owner = roles.find((row) => row.role === "OWNER" && !row.endedAt);
     const ownerDocument = owner?.snapshot.documentKey ?? "";
     const personalDataRead = actor.permissions.includes("parties:read_personal");
@@ -142,6 +150,7 @@ export class ReleaseService {
       recipient: { name: view.release.recipientName ?? "", document: view.release.recipientDocument ?? "", documentKind: recipientParty?.documentType === "FOREIGN" ? "FOREIGN" : "CPF_CNPJ", phone: recipientParty?.contacts.find((contact) => contact.kind === "PHONE" && contact.isCurrent)?.phone ?? "" },
       yard: { addressLine: yard.address, neighborhood: yard.addressNeighborhood ?? "", cityState: city && state ? `${city} - ${state}` : city || state, city },
       amount: { receivedTotal: view.release.settledTotal ?? "", paidAt: settlement?.occurredAt.toISOString() ?? null, releasedAt: view.release.releasedAt?.toISOString() ?? null },
+      charges,
       personalDataRead,
     };
   }
@@ -515,6 +524,7 @@ function memoryReleaseTermReaders(): ReleaseTermReaders {
     processParties: getMemoryProcessPartyRoleRepositoryForTests(),
     parties: getMemoryPartyRepositoryForTests(),
     events: impound,
+    chargeTermItems: createMemoryChargeTermItemsReader(),
   };
 }
 
@@ -527,6 +537,7 @@ export function buildPrismaReleaseTermReaders(client: PrismaClient): ReleaseTerm
     processParties: new RlsPrismaProcessPartyRoleRepository(client),
     parties: new RlsPrismaPartyRepository(client),
     events: new RlsPrismaImpoundRepository(client),
+    chargeTermItems: buildPrismaChargeTermItemsReader(client),
   };
 }
 
