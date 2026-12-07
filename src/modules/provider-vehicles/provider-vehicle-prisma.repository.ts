@@ -86,7 +86,7 @@ export class PrismaProviderVehicleRepository implements ProviderVehicleRepositor
     try {
       // B-LEG-M09-03a (D345.3): pré-checagem de placa ATIVA duplicada do mesmo prestador
       // (quando a placa muda ou is_active vai para true).
-      if (input.plate !== undefined || input.isActive === true) {
+      if (input.plate !== undefined || input.isActive === true || input.supplierId !== undefined) {
         const current = await this.findById(input.tenantId, input.vehicleId);
         if (!current) return undefined;
         const targetPlate = input.plate ?? current.plate;

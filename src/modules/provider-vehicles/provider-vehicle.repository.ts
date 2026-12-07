@@ -97,10 +97,14 @@ export class InMemoryProviderVehicleRepository implements ProviderVehicleReposit
     const current = await this.findById(input.tenantId, input.vehicleId);
     if (!current) return undefined;
 
-    if (input.plate !== undefined && input.supplierId !== undefined) {
-      const supplierId = input.supplierId ?? current.supplierId;
-      if (supplierId) {
-        const duplicates = await this.findByPlate(input.tenantId, supplierId, input.plate);
+    // B-LEG-M09-03a (D345.3/D345.4): pré-checagem de placa ATIVA duplicada do mesmo prestador
+    // (quando a placa, is_active ou supplier_id mudam e o resultado fica ativo).
+    if (input.plate !== undefined || input.isActive === true || input.supplierId !== undefined) {
+      const targetPlate = input.plate ?? current.plate;
+      const targetSupplierId = input.supplierId !== undefined ? (input.supplierId ?? undefined) : current.supplierId;
+      const targetIsActive = input.isActive ?? current.isActive;
+      if (targetSupplierId && targetIsActive) {
+        const duplicates = await this.findByPlate(input.tenantId, targetSupplierId, targetPlate);
         const activeDuplicate = duplicates.find((v) => v.isActive && v.id !== input.vehicleId);
         if (activeDuplicate) {
           throw new ProviderVehicleError(409, "PROVIDER_VEHICLE_CONFLICT", "duplicate_plate", "An active vehicle with this plate already exists for this supplier.");
