@@ -393,12 +393,12 @@ export const PERMISSION_CATALOG = [
   "tow_drivers:create",
   "tow_drivers:update",
   "parties:external_lookup",
-  "parties:update_address",
   // B-LEG-M08-07 — dados do emitente e conta de remessa sao administracao da organizacao;
   // o cadastro de transportadores autorizados tambem atende o complemento legado especifico.
   "organization_legal:manage",
   "parties:bank_account_manage",
   "parties:screen_authorized_transporters",
+  "parties:update_address",
   ...LEGACY_ACCESS_PERMISSION_KEYS,
 ] as const;
 
