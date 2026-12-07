@@ -128,6 +128,13 @@ export const LEITORES_VIVOS: readonly Leitor[] = [
     motivo: "porta em memória do mesmo leitor (anotação de tipo)",
     pendencia: null,
   },
+  {
+    arquivo: "src/modules/suppliers/supplier-access-scope.repository.ts",
+    regra: "R2",
+    texto: "profiles.length ? this.tx.jurisdictionProfile.count({ where: { tenant_id: tenantId, id: { in: profiles } } }) : 0,",
+    motivo: "B-LEG-M09-03a: listagem de prestadores confere existência dos perfis normativos informados no escopo",
+    pendencia: null,
+  },
 ];
 
 // O fuso e a filial do pátio são insumos vivos DECLARADOS; o ponteiro é a exceção do A1.

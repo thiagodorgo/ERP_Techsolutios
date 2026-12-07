@@ -7,24 +7,30 @@ import { ProviderVehicleError, type ProviderVehicleActorContext, PROVIDER_VEHICL
 import { createMemoryTowDriverService, resetDefaultTowDriverService } from "../src/modules/tow-drivers/tow-driver.service.js";
 import { TowDriverError, type TowDriverActorContext } from "../src/modules/tow-drivers/tow-driver.types.js";
 
+import { getMemorySupplierRepositoryForTests } from "../src/modules/suppliers/supplier.service.js";
+
 // ---------------------------------------------------------------------------
 // B-LEG-M09-03a — Testes de registro: ProviderVehicle + TowDriver + from-user + /me
 // Cobre T-01, T-02, T-03, T-04, T-06, T-07 (parcial), T-16 (parcial)
 // ---------------------------------------------------------------------------
 
 function pvActor(tenantId = randomUUID()): ProviderVehicleActorContext {
+  const userId = randomUUID();
+  getMemorySupplierRepositoryForTests().accessDirectory.grant(tenantId, userId, { type: "ORGANIZATION", resourceId: null });
   return {
     tenantId,
-    userId: randomUUID(),
+    userId,
     roles: ["manager"],
     permissions: ["provider_vehicles:read", "provider_vehicles:create", "provider_vehicles:update"],
   };
 }
 
 function tdActor(tenantId = randomUUID()): TowDriverActorContext {
+  const userId = randomUUID();
+  getMemorySupplierRepositoryForTests().accessDirectory.grant(tenantId, userId, { type: "ORGANIZATION", resourceId: null });
   return {
     tenantId,
-    userId: randomUUID(),
+    userId,
     roles: ["manager"],
     permissions: ["tow_drivers:read", "tow_drivers:create", "tow_drivers:update"],
   };
@@ -110,6 +116,57 @@ test("T-01g: placa inativa + nova ativa mesmo prestador → OK (histórico prese
   assert.equal(v2.isActive, true);
   assert.notEqual(v2.id, v1.id);
 });
+
+// B-LEG-M09-03a (D345.4): PEND-4 — casos de update com pré-checagem em memória (espelho do T-01-db).
+
+test("T-01g2: reativar (isActive=true) viatura inativa cuja placa já está ATIVA no mesmo prestador → 409 (memória)", async () => {
+  const svc = pvService();
+  const ctx = pvActor();
+  const supplierId = randomUUID();
+  const vInactive = await svc.create(ctx, { plate: "RX00101", kind: "RAMPA", supplierId });
+  await svc.update(ctx, vInactive.id, { isActive: false });
+  await svc.create(ctx, { plate: "RX00101", kind: "LANCA", supplierId });
+  await assert.rejects(
+    () => svc.update(ctx, vInactive.id, { isActive: true }),
+    (e: unknown) => e instanceof ProviderVehicleError && (e as ProviderVehicleError).statusCode === 409,
+  );
+  // Estado gravado não muda.
+  const after = await svc.get(ctx, vInactive.id);
+  assert.equal(after.isActive, false);
+  assert.equal(after.plate, "RX00101");
+});
+
+test("T-01g3: trocar placa para uma placa ATIVA do mesmo prestador → 409 (memória)", async () => {
+  const svc = pvService();
+  const ctx = pvActor();
+  const supplierId = randomUUID();
+  const vSwap = await svc.create(ctx, { plate: "SW00101", kind: "RAMPA", supplierId });
+  await svc.create(ctx, { plate: "TG00101", kind: "MUNK", supplierId });
+  await assert.rejects(
+    () => svc.update(ctx, vSwap.id, { plate: "TG00101" }),
+    (e: unknown) => e instanceof ProviderVehicleError && (e as ProviderVehicleError).statusCode === 409,
+  );
+  // Estado gravado não muda.
+  const after = await svc.get(ctx, vSwap.id);
+  assert.equal(after.plate, "SW00101");
+});
+
+test("T-01g4: trocar prestador para um prestador que já tem a mesma placa ATIVA → 409 (memória)", async () => {
+  const svc = pvService();
+  const ctx = pvActor();
+  const s1 = randomUUID();
+  const s2 = randomUUID();
+  const vSP1 = await svc.create(ctx, { plate: "SP00101", kind: "RAMPA", supplierId: s1 });
+  await svc.create(ctx, { plate: "SP00101", kind: "LANCA", supplierId: s2 });
+  await assert.rejects(
+    () => svc.update(ctx, vSP1.id, { supplierId: s2 }),
+    (e: unknown) => e instanceof ProviderVehicleError && (e as ProviderVehicleError).statusCode === 409,
+  );
+  // Estado gravado não muda.
+  const after = await svc.get(ctx, vSP1.id);
+  assert.equal(after.supplierId, s1);
+});
+
 
 test("T-01h: list com filtros (supplierId, kind, isActive)", async () => {
   const svc = pvService();
@@ -280,7 +337,9 @@ test("T-07a: ator sem permissão falha", async () => {
   const svc = pvService();
   const ctx = pvActor();
   // Create with a different context that has no permissions
-  const noPermCtx: ProviderVehicleActorContext = { tenantId: ctx.tenantId, userId: randomUUID(), roles: [], permissions: [] };
+  const noPermUserId = randomUUID();
+  getMemorySupplierRepositoryForTests().accessDirectory.grant(ctx.tenantId, noPermUserId, { type: "ORGANIZATION", resourceId: null });
+  const noPermCtx: ProviderVehicleActorContext = { tenantId: ctx.tenantId, userId: noPermUserId, roles: [], permissions: [] };
   // Note: permission enforcement is at the route level via requirePermission middleware;
   // the service layer does not check permissions. The route layer blocks.
   // This test exercises that the service layer is tenant-scoped regardless.

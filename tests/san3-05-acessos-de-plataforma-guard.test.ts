@@ -936,6 +936,26 @@ const NOVAS: ReadonlyMap<string, string> = new Map([
     k("L1", "src/modules/impound/impound.notification-chain-tx.ts", "-.lockProcessTx", "client", "RAW-SQL($queryRaw)", "impound_processes", "PARAMETRO(client)", "×1"),
     "B-LEG-M08-05 (E4.3): trava SELECT ... FOR UPDATE do processo, extraída sem mudar o comportamento; recebe o cliente da transação sob withTenantRls do tenant do ator. O SQL cru filtra explicitamente WHERE tenant_id = ${tenantId}::uuid AND id = ${processId}::uuid; impound_processes tem FORCE ROW LEVEL SECURITY. PARAMETRO(client) é a forma do cliente por parâmetro; RAW-SQL($queryRaw) com tabela literal impound_processes.",
   ],
+  [
+    k("L1", "src/modules/core-saas/repositories/user-access-scope.repository.ts", "-.resolveCanonicalUserAccessScopes", "tx.user", "user.findFirst", "users", "PARAMETRO(tx)", "×1"),
+    "B-LEG-M09-03a: resolveCanonicalUserAccessScopes consulta usuário para compor escopo canônico — mesma família L1 de user-access-scope já congelada.",
+  ],
+  [
+    k("L1", "src/modules/core-saas/repositories/user-access-scope.repository.ts", "-.resolveCanonicalUserAccessScopes", "tx.yard", "yard.findMany", "yards", "PARAMETRO(tx)", "×1"),
+    "B-LEG-M09-03a: resolveCanonicalUserAccessScopes consulta pátios derivados de filiais no escopo — mesma família L1 de user-access-scope.",
+  ],
+  [
+    k("L1", "src/modules/suppliers/supplier-access-scope.repository.ts", "-.lockSupplierForAccessScopeWrite", "tx", "RAW-SQL($queryRaw)", "suppliers", "PARAMETRO(tx)", "×1"),
+    "B-LEG-M09-03a: lockSupplierForAccessScopeWrite usa SELECT FOR UPDATE via queryRaw para travar supplier durante escrita de escopo.",
+  ],
+  [
+    k("L1", "src/modules/suppliers/supplier-access-scope.repository.ts", "-.resolveSupplierActorAccessInTx", "tx.towDriver", "towDriver.findFirst", "tow_drivers", "PARAMETRO(tx)", "×1"),
+    "B-LEG-M09-03a: resolveSupplierActorAccessInTx consulta tow_drivers para resolver vínculo de motorista no escopo de acesso a prestadores.",
+  ],
+  [
+    k("L2", "src/modules/core-saas/repositories/user-access-scope.repository.ts", "new UserAccessScopeRepository(tx)", "PARAMETRO(tx)", "×1"),
+    "B-LEG-M09-03a: nova instanciação L2 de UserAccessScopeRepository no supplier-access-scope.repository.ts — mesma família de PARAMETRO(tx) já congelada.",
+  ],
 ]);
 
 type GeneratorRun = { readonly status: number | null; readonly stdout: string; readonly stderr: string; readonly keys: string[] };
