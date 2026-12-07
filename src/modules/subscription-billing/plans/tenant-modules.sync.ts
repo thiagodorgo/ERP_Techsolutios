@@ -3,8 +3,10 @@
 // `prisma.tenant.update` (o TenantRepository só expõe `create`; PREMISSA FALSA registrada no relatório).
 // Organização sem assinatura → `tenants.modules` NÃO é tocado (o serviço simplesmente não chama).
 
+import type { Prisma } from '@prisma/client';
+
 export interface TenantModulesWriter {
-  writeModules(tenantId: string, modules: readonly string[]): Promise<void>;
+  writeModules(tenantId: string, modules: readonly string[], tx?: Prisma.TransactionClient): Promise<void>;
 }
 
 export interface PlanVersionModulesSynchronizer {

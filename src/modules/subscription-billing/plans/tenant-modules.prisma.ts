@@ -7,6 +7,7 @@
 // os modelos de pátio quando a lista de módulos os inclui.
 
 import type { PrismaClient } from "@prisma/client";
+import type { Prisma } from "@prisma/client";
 
 import { setTenantRlsContext } from "../../../database/rls.js";
 import {
@@ -23,14 +24,19 @@ export class PrismaTenantModulesWriter implements TenantModulesWriter {
     private readonly provisionYardChecklists: YardProvisioner = provisionYardChecklistTemplates,
   ) {}
 
-  async writeModules(tenantId: string, modules: readonly string[]): Promise<void> {
-    await this.client.$transaction(async (tx) => {
-      await setTenantRlsContext(tx, tenantId); // PROV-CONTEXTO-ASSINATURA
-      await tx.tenant.update({
+  async writeModules(tenantId: string, modules: readonly string[], tx?: Prisma.TransactionClient): Promise<void> {
+    const work = async (t: Prisma.TransactionClient) => {
+      await setTenantRlsContext(t, tenantId); // PROV-CONTEXTO-ASSINATURA
+      await t.tenant.update({
         where: { id: tenantId },
         data: { modules: [...new Set(modules)] },
       });
-      if (hasYardModule(modules)) await this.provisionYardChecklists(tx, { tenantId, actorUserId: null, trigger: "module_enabled" }); // PROV-GANCHO-ASSINATURA
-    });
+      if (hasYardModule(modules)) await this.provisionYardChecklists(t, { tenantId, actorUserId: null, trigger: "module_enabled" }); // PROV-GANCHO-ASSINATURA
+    };
+    if (tx) {
+      await work(tx);
+      return;
+    }
+    await this.client.$transaction(work);
   }
 }

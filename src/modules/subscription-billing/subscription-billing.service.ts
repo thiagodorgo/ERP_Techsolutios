@@ -2,6 +2,7 @@
 // Prisma quando CORE_SAAS_PERSISTENCE=prisma (chega na F4).
 
 import { env } from "../../config/env.js";
+import { withTenantRls } from "../../database/rls.js";
 import { InMemoryPlansRepository, type PlansRepository } from "./plans/plans.repository.js";
 import { PlansService } from "./plans/plans.service.js";
 import {
@@ -138,5 +139,7 @@ async function createPrismaSubscriptionsService(): Promise<SubscriptionsService>
     new plansModule.PrismaPlansRepository(prisma),
     new tenantModule.PrismaTenantLookup(prisma),
     new modulesWriterModule.PrismaTenantModulesWriter(prisma),
+    undefined,
+    (tenantId, work) => withTenantRls(prisma, tenantId, work),
   );
 }
