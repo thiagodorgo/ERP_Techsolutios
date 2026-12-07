@@ -96,6 +96,7 @@
  "GET /api/v1/financial-summary": "{finance}",
  "GET /api/v1/financial-titles": "{finance}",
  "GET /api/v1/financial-titles/:financialTitleId": "{finance}",
+ "GET /api/v1/financial-titles/:financialTitleId/history": "{finance}",
  "GET /api/v1/financial-titles/next-document": "{finance}",
  "GET /api/v1/fines": "{vehicles}",
  "GET /api/v1/fines/:fineId": "{vehicles}",

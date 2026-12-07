@@ -219,6 +219,9 @@
   "GET /api/v1/financial-titles/:financialTitleId": {
     "classe": "NAO-ALCANCADA"
   },
+  "GET /api/v1/financial-titles/:financialTitleId/history": {
+    "classe": "NAO-ALCANCADA"
+  },
   "GET /api/v1/financial-titles/next-document": {
     "classe": "NAO-ALCANCADA"
   },
