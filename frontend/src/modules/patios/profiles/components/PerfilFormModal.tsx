@@ -25,6 +25,7 @@ const SCOPE_OPTIONS: readonly { value: ProfileScope; label: string }[] = [
 const DAILY_MODEL_OPTIONS: readonly { value: DailyModel; label: string }[] = [
   { value: "ROLLING_24H", label: "24 horas corridas" },
   { value: "CALENDAR", label: "Dia-calendário" },
+  { value: "DATE_BASED", label: "Por data" },
 ];
 
 const DAILY_CAP_OPTIONS: readonly { value: DailyCap; label: string }[] = [
@@ -61,6 +62,9 @@ export function PerfilFormModal({
   const [auctionEligibleDay, setAuctionEligibleDay] = useState(String(profile?.auctionEligibleDay ?? initialDefaults.auctionEligibleDay));
   const [auctionEdictBusinessDays, setAuctionEdictBusinessDays] = useState(String(profile?.auctionEdictBusinessDays ?? initialDefaults.auctionEdictBusinessDays));
   const [dailyModel, setDailyModel] = useState<DailyModel>(profile?.dailyModel ?? initialDefaults.dailyModel);
+  const [dailyDateRule, setDailyDateRule] = useState<"none" | "midnight" | "overnight">(
+    profile?.dailyDateMidnightRule ? "midnight" : profile?.dailyDateOvernightRule ? "overnight" : "none",
+  );
   const [dailyCap, setDailyCap] = useState<DailyCap>(profile?.dailyCap ?? initialDefaults.dailyCap);
   const [requirements, setRequirements] = useState<ReleaseRequirement[]>(profile?.releaseRequirements ?? []);
   const [notes, setNotes] = useState(profile?.notes ?? "");
@@ -79,6 +83,7 @@ export function PerfilFormModal({
     setAuctionEligibleDay(String(defaults.auctionEligibleDay));
     setAuctionEdictBusinessDays(String(defaults.auctionEdictBusinessDays));
     setDailyModel(defaults.dailyModel);
+    setDailyDateRule("none");
     setDailyCap(defaults.dailyCap);
   }
 
@@ -117,6 +122,8 @@ export function PerfilFormModal({
         auctionEligibleDay: toInt(auctionEligibleDay),
         auctionEdictBusinessDays: toInt(auctionEdictBusinessDays),
         dailyModel,
+        dailyDateMidnightRule: dailyModel === "DATE_BASED" && dailyDateRule === "midnight",
+        dailyDateOvernightRule: dailyModel === "DATE_BASED" && dailyDateRule === "overnight",
         dailyCap,
         releaseRequirements: cleanRequirements(),
         notes: notes.trim() || undefined,
@@ -175,13 +182,19 @@ export function PerfilFormModal({
             ))}
           </Select>
 
-          <Select id="perfil-field-daily-model" label="Modelo de diária" value={dailyModel} onChange={(event) => setDailyModel(event.target.value as DailyModel)}>
+          <Select id="perfil-field-daily-model" label="Modelo de diária" value={dailyModel} onChange={(event) => { setDailyModel(event.target.value as DailyModel); if (event.target.value !== "DATE_BASED") setDailyDateRule("none"); }}>
             {DAILY_MODEL_OPTIONS.map((option) => (
               <option key={option.value} value={option.value}>
                 {option.label}
               </option>
             ))}
           </Select>
+
+          {dailyModel === "DATE_BASED" ? <Select id="perfil-field-daily-date-rule" label="Regra da diária por data" value={dailyDateRule} onChange={(event) => setDailyDateRule(event.target.value as "none" | "midnight" | "overnight")}>
+            <option value="none">Sem regra adicional</option>
+            <option value="midnight">Virada da meia-noite</option>
+            <option value="overnight">Pernoite</option>
+          </Select> : null}
 
           <Select id="perfil-field-daily-cap" label="Teto de estada" value={dailyCap} onChange={(event) => setDailyCap(event.target.value as DailyCap)}>
             {DAILY_CAP_OPTIONS.map((option) => (

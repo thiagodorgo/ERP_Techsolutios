@@ -1,0 +1,328 @@
+import assert from "node:assert/strict";
+import test, { after } from "node:test";
+
+import { elements, installMiniDom, propsOf, text, type MiniDomElement } from "./helpers/mini-dom";
+
+// B-LEG-M03-03e-a — T-E17 (parte 03e-a, FE): o perfil "Por data" com as duas regras (exclusivas) e as observações da
+// cobrança pelo serviço (GET/POST), com autor, data e alerta vindos do servidor. A opção "exigir composição" e o POST da
+// composição da entrada (T-E13/T-E14) são da 03e-b e NÃO entram aqui. DOM mínimo antes de qualquer import de React.
+process.env.VITE_USE_MOCKS = "false";
+
+const dom = installMiniDom();
+
+const consoleErrors: string[] = [];
+const originalConsoleError = console.error;
+console.error = (...args: unknown[]) => {
+  consoleErrors.push(args.map((arg) => (arg instanceof Error ? (arg.stack ?? arg.message) : String(arg))).join(" "));
+};
+after(() => {
+  console.error = originalConsoleError;
+  assert.deepEqual(consoleErrors, [], "nenhum console.error em todo o arquivo");
+});
+
+const React = await import("react");
+const { createRoot } = await import("react-dom/client");
+const { PerfilFormModal } = await import("../src/modules/patios/profiles/components/PerfilFormModal");
+const { GuiaDebitos } = await import("../src/modules/patios/charges/components/GuiaDebitos");
+const { ChargeCommentsPanel } = await import("../src/modules/patios/charges/components/ChargeCommentsPanel");
+const { adaptStatement } = await import("../src/modules/patios/charges/charges.adapter");
+const { useChargeComments } = await import("../src/modules/patios/charges/useChargeComments");
+const { AuthProvider } = await import("../src/providers/AuthProvider");
+const { TenantProvider } = await import("../src/providers/TenantProvider");
+const { PermissionProvider } = await import("../src/providers/PermissionProvider");
+const { setStoredAuthSession } = await import("../src/modules/auth/auth.storage");
+const { mockSession } = await import("../src/mocks/auth/context");
+
+const h = React.createElement;
+type ActFn = (callback: () => Promise<void> | void) => Promise<void>;
+const reactAct = (React as unknown as { act?: ActFn }).act;
+const act: ActFn = (callback) => {
+  if (typeof reactAct !== "function") throw new Error("React.act ausente");
+  return reactAct(callback);
+};
+const settle = async () => {
+  for (let i = 0; i < 8; i++) {
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+  }
+};
+const noop = () => {};
+
+async function mount(node: ReturnType<typeof h>) {
+  const container = dom.doc.createElement("div");
+  dom.doc.body.appendChild(container);
+  const root = createRoot(container as unknown as Element);
+  await act(async () => root.render(node));
+  await settle();
+  return {
+    container: container as MiniDomElement,
+    unmount: async () => {
+      await act(async () => root.unmount());
+      container.parentNode?.removeChild(container);
+    },
+  };
+}
+
+type Call = { url: string; method: string; body: unknown };
+let calls: Call[] = [];
+let route: (call: Call) => Response = () => json(599, {});
+const json = (status: number, body: unknown) => new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
+
+function installFetch(handler: (call: Call) => Response) {
+  calls = [];
+  route = handler;
+  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    const call: Call = { url: String(input), method: (init?.method ?? "GET").toUpperCase(), body: typeof init?.body === "string" ? JSON.parse(init.body) : undefined };
+    calls.push(call);
+    return route(call);
+  }) as typeof fetch;
+}
+
+const byId = (root: MiniDomElement, id: string) => elements(root, (el) => el.getAttribute("id") === id)[0];
+async function change(el: MiniDomElement | undefined, value: string | boolean) {
+  assert.ok(el, "campo ausente");
+  const target = typeof value === "boolean" ? { checked: value, value: "" } : { value };
+  await act(async () => {
+    (propsOf(el).onChange as (event: unknown) => void)({ target, currentTarget: target });
+  });
+  await settle();
+}
+async function submit(root: MiniDomElement) {
+  const form = elements(root, (el) => el.localName === "form")[0];
+  assert.ok(form, "formulário ausente");
+  await act(async () => {
+    await (propsOf(form).onSubmit as (event: unknown) => unknown)({ preventDefault: noop });
+  });
+  await settle();
+}
+async function click(el: MiniDomElement | undefined) {
+  assert.ok(el, "elemento para clicar ausente");
+  await act(async () => {
+    (propsOf(el).onClick as (event?: unknown) => void)({ preventDefault: noop, stopPropagation: noop });
+  });
+  await settle();
+}
+
+// ------------------------------------------------------------------------------------------------------------------
+// Perfil "Por data" e as duas regras
+// ------------------------------------------------------------------------------------------------------------------
+
+const profileCreated = (call: Call) =>
+  call.url.includes("/jurisdiction-defaults") ? json(200, { data: {} }) : json(201, { data: { id: "perfil-1", name: "Perfil", scope: "PUBLIC_AGREEMENT" } });
+
+async function createWith(model: string, rule: string | null) {
+  installFetch(profileCreated);
+  const view = await mount(h(PerfilFormModal, { profile: null, context: {}, onClose: noop, onSaved: noop }));
+  try {
+    await change(byId(view.container, "perfil-field-name"), "Convênio por data");
+    await change(byId(view.container, "perfil-field-daily-model"), model);
+    if (rule !== null) {
+      assert.ok(byId(view.container, "perfil-field-daily-date-rule"), "a regra só aparece no modelo por data");
+      await change(byId(view.container, "perfil-field-daily-date-rule"), rule);
+    } else {
+      assert.equal(byId(view.container, "perfil-field-daily-date-rule"), undefined, "fora do modelo por data não há regra");
+    }
+    await submit(view.container);
+    const posts = calls.filter((call) => call.method === "POST" && call.url.endsWith("/jurisdiction-profiles"));
+    assert.equal(posts.length, 1, "um POST por envio");
+    return posts[0]!.body as Record<string, unknown>;
+  } finally {
+    await view.unmount();
+  }
+}
+
+test("T-E17 perfil: o modelo 'Por data' aparece e envia DATE_BASED com uma regra de cada vez", async () => {
+  installFetch(profileCreated);
+  const view = await mount(h(PerfilFormModal, { profile: null, context: {}, onClose: noop, onSaved: noop }));
+  try {
+    const options = elements(byId(view.container, "perfil-field-daily-model")!, (el) => el.localName === "option").map(text);
+    assert.deepEqual(options, ["24 horas corridas", "Dia-calendário", "Por data"]);
+    assert.doesNotMatch(text(view.container), /DATE_BASED|composição/i, "nem enum cru nem a opção da 03e-b");
+  } finally {
+    await view.unmount();
+  }
+
+  const midnight = await createWith("DATE_BASED", "midnight");
+  assert.equal(midnight.dailyModel, "DATE_BASED");
+  assert.equal(midnight.dailyDateMidnightRule, true);
+  assert.equal(midnight.dailyDateOvernightRule, false, "as duas regras são exclusivas");
+
+  const overnight = await createWith("DATE_BASED", "overnight");
+  assert.equal(overnight.dailyDateMidnightRule, false);
+  assert.equal(overnight.dailyDateOvernightRule, true);
+
+  const none = await createWith("DATE_BASED", "none");
+  assert.equal(none.dailyDateMidnightRule, false);
+  assert.equal(none.dailyDateOvernightRule, false);
+
+  const rolling = await createWith("ROLLING_24H", null);
+  assert.equal(rolling.dailyModel, "ROLLING_24H");
+  assert.equal(rolling.dailyDateMidnightRule, false, "fora do modelo por data nenhuma regra vai ligada");
+  assert.equal(rolling.dailyDateOvernightRule, false);
+});
+
+test("T-E17 perfil: trocar o modelo para fora de 'Por data' desliga a regra escolhida", async () => {
+  installFetch(profileCreated);
+  const view = await mount(h(PerfilFormModal, { profile: null, context: {}, onClose: noop, onSaved: noop }));
+  try {
+    await change(byId(view.container, "perfil-field-name"), "Convênio");
+    await change(byId(view.container, "perfil-field-daily-model"), "DATE_BASED");
+    await change(byId(view.container, "perfil-field-daily-date-rule"), "overnight");
+    await change(byId(view.container, "perfil-field-daily-model"), "CALENDAR");
+    await change(byId(view.container, "perfil-field-daily-model"), "DATE_BASED");
+    assert.equal(propsOf(byId(view.container, "perfil-field-daily-date-rule")!).value, "none", "a regra não sobrevive à troca de modelo");
+    await submit(view.container);
+    const body = calls.find((call) => call.method === "POST")!.body as Record<string, unknown>;
+    assert.equal(body.dailyDateOvernightRule, false);
+  } finally {
+    await view.unmount();
+  }
+});
+
+test("T-E17 perfil: edição lê a regra gravada e envia a troca no PATCH", async () => {
+  installFetch(() => json(200, { data: {} }));
+  const profile = {
+    id: "perfil-9", name: "Contrato Norte", scope: "PUBLIC_AGREEMENT", active: true, ownerNotifDays: 30, noticeEdictDay: 45,
+    auctionEligibleDay: 60, auctionEdictBusinessDays: 15, dailyModel: "DATE_BASED", dailyModelLabel: "Por data",
+    dailyDateMidnightRule: true, dailyDateOvernightRule: false, dailyCap: "SIX_MONTHS", releaseRequirements: [], notes: null,
+  } as unknown as Parameters<typeof PerfilFormModal>[0]["profile"];
+  const view = await mount(h(PerfilFormModal, { profile, context: {}, onClose: noop, onSaved: noop }));
+  try {
+    assert.equal(propsOf(byId(view.container, "perfil-field-daily-date-rule")!).value, "midnight");
+    await change(byId(view.container, "perfil-field-daily-date-rule"), "overnight");
+    await submit(view.container);
+    const patch = calls.find((call) => call.method === "PATCH")!;
+    assert.match(patch.url, /\/jurisdiction-profiles\/perfil-9$/);
+    assert.equal((patch.body as Record<string, unknown>).dailyDateMidnightRule, false);
+    assert.equal((patch.body as Record<string, unknown>).dailyDateOvernightRule, true);
+  } finally {
+    await view.unmount();
+  }
+});
+
+// ------------------------------------------------------------------------------------------------------------------
+// Observações da cobrança (processo e encargo)
+// ------------------------------------------------------------------------------------------------------------------
+
+const processId = "11111111-1111-4111-8111-111111111111";
+const CHARGE_ID = "22222222-2222-4222-8222-222222222222";
+const TENANT_CONTEXT = {
+  tenantId: "org-alfa", tenantName: "Pátio Alfa", tenantStatus: "active", branchId: "fil-1", branchName: "Matriz",
+  role: "Administrador", permissions: [] as string[], scope: "tenant",
+};
+const STATEMENT = adaptStatement({
+  processId, currency: "BRL",
+  lines: [{ id: CHARGE_ID, kind: "ADDITIONAL", serviceCatalogName: "Guincho leve", quantity: "1.00", unitAmount: "40.00", totalAmount: "40.00", currency: "BRL" }],
+  subtotals: [{ kind: "ADDITIONAL", total: "40.00", paid: "0.00", balance: "40.00" }],
+  total: "40.00", paidTotal: "0.00", balance: "40.00", asOfSource: "now", projectedLines: null,
+  projectedTotal: null, projectedBalance: null, projectionBlocked: null, cap: null, asOf: "2026-12-06T12:00:00.000Z",
+  reconciliationPending: false, overAccruedDailies: 0,
+});
+
+let serverComments: Array<Record<string, unknown>> = [];
+let failPost = false;
+const commentsRoute = (call: Call) => {
+  if (!call.url.includes(`/impound-processes/${processId}/charge-comments`)) return json(599, {});
+  if (call.method === "GET") return json(200, { data: serverComments });
+  if (failPost) return json(500, { error: { code: "INTERNAL", message: "falha" } });
+  const body = call.body as { body: string; alert: boolean; chargeId?: string };
+  serverComments = [...serverComments, { id: `c-${serverComments.length + 1}`, chargeId: body.chargeId ?? null, authorName: "Joana Prado", body: body.body, alert: body.alert, createdAt: "2026-12-06T13:45:00.000Z" }];
+  return json(201, { data: serverComments.at(-1) });
+};
+
+function CommentsHarness() {
+  const comments = useChargeComments(processId);
+  return h("div", null,
+    h(GuiaDebitos, {
+      statement: STATEMENT, loading: false, error: null, denied: false, canCreate: false, onRetry: noop, onLaunch: noop,
+      comments: comments.comments, canComment: comments.canCreate, commentSaving: comments.saving,
+      onComment: (body: string, alert: boolean, chargeId: string) => comments.create(body, alert, chargeId),
+    }),
+    h(ChargeCommentsPanel, {
+      comments: comments.comments, loading: comments.loading, error: comments.error, saving: comments.saving,
+      canRead: comments.canRead, canCreate: comments.canCreate, onRetry: () => void comments.reload(), onCreate: comments.create,
+    }));
+}
+
+async function mountComments(permissions: readonly string[]) {
+  setStoredAuthSession({ ...mockSession, user: { ...mockSession.user, roles: ["Administrador"], permissions: [...permissions] } });
+  dom.storage.set("erp-techsolutions.active-context", JSON.stringify({ ...TENANT_CONTEXT, permissions: [...permissions] }));
+  installFetch(commentsRoute);
+  return mount(h(AuthProvider, null, h(TenantProvider, null, h(PermissionProvider, null, h(CommentsHarness)))));
+}
+
+const READ = ["charging:read", "screen:impound_charges"];
+const WRITE = [...READ, "charging:create"];
+const openCharge = (root: MiniDomElement) => click(elements(root, (el) => el.localName === "tr" && el.getAttribute("data-row-key") === CHARGE_ID)[0]);
+const chargeField = (root: MiniDomElement) => byId(root, `m03-obs-${CHARGE_ID}`);
+const chargeForm = (root: MiniDomElement) => chargeField(root) ? elements(root, (el) => el.localName === "form" && elements(el, (child) => child === chargeField(root)).length > 0)[0] : undefined;
+
+test("T-E17 observações: GET e POST pelo serviço, ligadas ao encargo; autor, data e alerta vêm do servidor", async () => {
+  serverComments = [{ id: "c-0", chargeId: null, authorName: "Rui Matos", body: "Proprietário avisado", alert: false, createdAt: "2026-12-05T10:00:00.000Z" }];
+  failPost = false;
+  const view = await mountComments(WRITE);
+  try {
+    assert.ok(calls.some((call) => call.method === "GET" && call.url.includes("/charge-comments")), "as observações vêm do serviço");
+    assert.match(text(view.container), /Rui Matos/);
+    assert.match(text(view.container), /Proprietário avisado/);
+
+    await openCharge(view.container);
+    assert.match(text(view.container), /Nenhuma observação neste encargo/, "a observação do processo não vira do encargo");
+    await change(chargeField(view.container), "Cobrar a remoção extra");
+    const checkbox = elements(chargeForm(view.container)!, (el) => el.localName === "input" && propsOf(el).type === "checkbox")[0];
+    await change(checkbox, true);
+    const form = chargeForm(view.container)!;
+    await act(async () => {
+      (propsOf(form).onSubmit as (event: unknown) => void)({ preventDefault: noop });
+    });
+    await settle();
+
+    const posts = calls.filter((call) => call.method === "POST");
+    assert.equal(posts.length, 1);
+    assert.deepEqual(posts[0]!.body, { body: "Cobrar a remoção extra", alert: true, chargeId: CHARGE_ID });
+    const screen = text(view.container);
+    assert.match(screen, /Joana Prado/, "o autor é o que o servidor gravou");
+    assert.match(screen, /06\/12\/2026/, "a data é a do servidor");
+    assert.match(screen, /Alerta/);
+    assert.ok(elements(view.container, (el) => el.getAttribute("aria-label") === "Observação em alerta").length > 0, "o sino aparece na linha do encargo");
+    assert.equal(propsOf(chargeField(view.container)!).value, "", "sucesso limpa o campo");
+  } finally {
+    await view.unmount();
+  }
+});
+
+test("T-E17 observações: sem charging:create não há formulário e nada é escrito", async () => {
+  serverComments = [{ id: "c-0", chargeId: CHARGE_ID, authorName: "Rui Matos", body: "Conferir o km", alert: true, createdAt: "2026-12-05T10:00:00.000Z" }];
+  failPost = false;
+  const view = await mountComments(READ);
+  try {
+    await openCharge(view.container);
+    assert.match(text(view.container), /Conferir o km/);
+    assert.equal(chargeField(view.container), undefined, "sem lançar não há campo no encargo");
+    assert.equal(elements(view.container, (el) => el.localName === "form").length, 0, "nem no painel do processo");
+    assert.equal(calls.filter((call) => call.method !== "GET").length, 0);
+  } finally {
+    await view.unmount();
+  }
+});
+
+test("T-E17 observações: erro ao gravar preserva o texto digitado", async () => {
+  serverComments = [];
+  failPost = true;
+  const view = await mountComments(WRITE);
+  try {
+    await openCharge(view.container);
+    await change(chargeField(view.container), "Texto que não pode sumir");
+    const form = chargeForm(view.container)!;
+    await act(async () => {
+      (propsOf(form).onSubmit as (event: unknown) => void)({ preventDefault: noop });
+    });
+    await settle();
+    assert.equal(calls.filter((call) => call.method === "POST").length, 1);
+    assert.equal(propsOf(chargeField(view.container)!).value, "Texto que não pode sumir");
+    assert.match(text(view.container), /Não foi possível registrar a observação/);
+  } finally {
+    await view.unmount();
+  }
+});

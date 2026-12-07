@@ -461,7 +461,17 @@ export class PrismaChecklistRepository implements ChecklistRepository {
     return this.listPublishedTemplates(tenantId);
   }
 
+  // B-LEG-M02-03a — o efeito atômico (`afterRunInserted`) corre AQUI, dentro da transação interativa que o
+  // `RlsPrismaChecklistRepository.withTenant` abriu: `this.client` já é o `tx`, então a alça que viaja no token
+  // é exatamente ela. Se o efeito falhar, o `$transaction` desfaz a run, a medição de uso e o que o efeito
+  // tiver escrito — nada persiste (A-03 do plano; T-06 mede pela rota com falha injetada).
   async createRun(data: CreateRunData, template: ChecklistTemplate): Promise<CreateRunResult> {
+    const result = await this.insertRunRecord(data, template);
+    await data.afterRunInserted?.(result.run, result.created, { checklistTransaction: this.client });
+    return result;
+  }
+
+  private async insertRunRecord(data: CreateRunData, template: ChecklistTemplate): Promise<CreateRunResult> {
     const lockedTemplate = await this.lockTemplateForRun(data.tenantId, template.id);
     if (!lockedTemplate || lockedTemplate.status !== "published") {
       throw new ChecklistError(409, "CHECKLIST_NOT_PUBLISHED", "checklist_not_published", "Checklist must be published before execution.");

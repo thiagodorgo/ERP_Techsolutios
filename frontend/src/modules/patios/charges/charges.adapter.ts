@@ -6,6 +6,7 @@ import type {
   ChargeSubtotal,
   DailyCap,
   DailyModel,
+  ProjectedDailyLine,
 } from "./charges.types";
 
 const CHARGE_KINDS: readonly ChargeKind[] = ["REMOVAL", "DAILY", "ADDITIONAL", "ADJUSTMENT"];
@@ -76,10 +77,34 @@ export function formatDateTime(value: string | null | undefined): string {
   return new Intl.DateTimeFormat("pt-BR", { day: "2-digit", month: "2-digit", year: "numeric", hour: "2-digit", minute: "2-digit" }).format(date);
 }
 
+// B-LEG-M03-03e-a — data do lançamento (só a data, no fuso do navegador); a da diária segue `formatRefDate`.
+export function formatDate(value: string | null | undefined): string {
+  if (!value) return "—";
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return "—";
+  return new Intl.DateTimeFormat("pt-BR", { day: "2-digit", month: "2-digit", year: "numeric" }).format(date);
+}
+
+// B-LEG-M03-03e-a — rótulo PT-BR da modalidade de cobrança que o servidor gravou na linha (o "Tipo de Cobrança" do
+// sistema anterior). Modalidade desconhecida ou ausente cai no rótulo do tipo do encargo; nunca o código cru.
+const BILLING_MODE_LABELS: Record<string, string> = {
+  UNIT: "Unitária",
+  DISTANCE: "Por km rodado",
+  HOURLY: "Por hora",
+  AMOUNT: "Por valor",
+  DAILY: "Diária",
+};
+
+export function getBillingModeLabel(line: Pick<ChargeLine, "kind" | "kindLabel" | "billingMode">): string {
+  if (line.kind === "DAILY") return "Diária";
+  return (line.billingMode ? BILLING_MODE_LABELS[line.billingMode] : undefined) ?? (line.kindLabel || getKindLabel(line.kind));
+}
+
 // F4 (herdado do PR-07) — o TÍTULO PRIMÁRIO de uma linha. Em DAILY o identificador é o `periodSeq`
 // ("Diária #N"), NUNCA a `refDate` (não-injetiva no DST em ROLLING_24H). Nas demais, description → kindLabel.
 export function getLinePrimaryLabel(line: ChargeLine): string {
   if (line.kind === "DAILY" && line.periodSeq != null) return `Diária #${line.periodSeq}`;
+  if (line.serviceCatalogName?.trim()) return line.serviceCatalogName.trim();
   if (line.description && line.description.trim()) return line.description.trim();
   return line.kindLabel || getKindLabel(line.kind);
 }
@@ -99,12 +124,32 @@ export function adaptStatement(response: unknown): ChargeStatementView | null {
   const processId = readString(record, ["processId", "process_id"]);
   if (!processId) return null;
   const currency = readString(record, ["currency"]) ?? "BRL";
+  const total = readMoney(record, ["total"]);
+  const paidTotal = readMoney(record, ["paidTotal"]);
+  const balance = readMoney(record, ["balance"]);
+  if (total === undefined || paidTotal === undefined || balance === undefined) return null;
+  const lines = (readArray(record.lines) ?? []).map((item) => adaptLine(item, currency));
+  if (lines.some((line) => line === null)) return null;
+  const subtotals = (readArray(record.subtotals) ?? []).map((item) => adaptSubtotal(item));
+  if (subtotals.some((entry) => entry === null)) return null;
+  const projected = record.projectedLines == null ? null : (readArray(record.projectedLines) ?? []).map((item) => adaptProjectedLine(item, currency));
+  if (projected?.some((line) => line === null)) return null;
+  const projectedTotal = readMoney(record, ["projectedTotal"]);
+  const projectedBalance = readMoney(record, ["projectedBalance"]);
+  if (projected && (projectedTotal === undefined || projectedBalance === undefined)) return null;
   return {
     processId,
     currency,
-    lines: (readArray(record.lines) ?? []).map((item) => adaptLine(item, currency)).filter((line): line is ChargeLine => Boolean(line)),
-    subtotals: (readArray(record.subtotals) ?? []).map((item) => adaptSubtotal(item)).filter((entry): entry is ChargeSubtotal => Boolean(entry)),
-    total: readMoney(record, ["total"]) ?? "0.00",
+    lines: lines as ChargeLine[],
+    subtotals: subtotals as ChargeSubtotal[],
+    total: readMoney(record, ["total"]) ?? null,
+    paidTotal,
+    balance: readMoney(record, ["balance"]) ?? null,
+    asOfSource: readString(record, ["asOfSource"]) === "frozen" ? "frozen" : readString(record, ["asOfSource"]) === "requested" ? "requested" : "now",
+    projectedLines: projected as ProjectedDailyLine[] | null,
+    projectedTotal: projectedTotal ?? null,
+    projectedBalance: projectedBalance ?? null,
+    projectionBlocked: readString(record, ["projectionBlocked"]) ?? null,
     cap: adaptCap(readRecord(record.cap)),
     asOf: readString(record, ["asOf", "as_of"]) ?? new Date().toISOString(),
     reconciliationPending: readBoolean(record, ["reconciliationPending", "reconciliation_pending"]) ?? false,
@@ -118,6 +163,10 @@ function adaptLine(input: unknown, fallbackCurrency: string): ChargeLine | null 
   const id = readString(item, ["id"]);
   if (!id) return null;
   const kind = coerceKind(readString(item, ["kind"]));
+  const quantity = readMoney(item, ["quantity"]);
+  const unitAmount = readMoney(item, ["unitAmount", "unit_amount"]);
+  const totalAmount = readMoney(item, ["totalAmount", "total_amount"]);
+  if (quantity === undefined || unitAmount === undefined || totalAmount === undefined) return null;
   return {
     id,
     kind,
@@ -125,13 +174,20 @@ function adaptLine(input: unknown, fallbackCurrency: string): ChargeLine | null 
     periodSeq: readNumber(item, ["periodSeq", "period_seq"]) ?? null,
     refDate: readString(item, ["refDate", "ref_date"]) ?? null,
     description: readString(item, ["description"]) ?? null,
-    quantity: readMoney(item, ["quantity"]) ?? "0.00",
-    unitAmount: readMoney(item, ["unitAmount", "unit_amount"]) ?? "0.00",
-    totalAmount: readMoney(item, ["totalAmount", "total_amount"]) ?? "0.00",
+    serviceCatalogName: readString(item, ["serviceCatalogName"]) ?? null,
+    billingMode: readString(item, ["billingMode"]) ?? null,
+    informedQuantity: readMoney(item, ["informedQuantity"]) ?? null,
+    franchiseApplied: readMoney(item, ["franchiseApplied"]) ?? null,
+    capApplied: readMoney(item, ["capApplied"]) ?? null,
+    capReached: readBoolean(item, ["capReached"]) ?? null,
+    quantity,
+    unitAmount,
+    totalAmount,
     currency: readString(item, ["currency"]) ?? fallbackCurrency,
     tariffId: readString(item, ["tariffId", "tariff_id"]) ?? null,
     adjustmentOfChargeId: readString(item, ["adjustmentOfChargeId", "adjustment_of_charge_id"]) ?? null,
     settledAt: readString(item, ["settledAt", "settled_at"]) ?? null,
+    createdAt: readString(item, ["createdAt", "created_at"]) ?? null,
   };
 }
 
@@ -139,7 +195,23 @@ function adaptSubtotal(input: unknown): ChargeSubtotal | null {
   const item = readRecord(input);
   if (!item) return null;
   const kind = coerceKind(readString(item, ["kind"]));
-  return { kind, kindLabel: readString(item, ["kindLabel"]) ?? getKindLabel(kind), total: readMoney(item, ["total"]) ?? "0.00" };
+  const total = readMoney(item, ["total"]);
+  const paid = readMoney(item, ["paid"]);
+  const balance = readMoney(item, ["balance"]);
+  if (total === undefined || paid === undefined || balance === undefined) return null;
+  return { kind, kindLabel: readString(item, ["kindLabel"]) ?? getKindLabel(kind), total, paid, balance };
+}
+
+function adaptProjectedLine(input: unknown, fallbackCurrency: string): ProjectedDailyLine | null {
+  const item = readRecord(input);
+  if (!item) return null;
+  const periodSeq = readNumber(item, ["periodSeq"]);
+  const refDate = readString(item, ["refDate"]);
+  const quantity = readMoney(item, ["quantity"]);
+  const unitAmount = readMoney(item, ["unitAmount"]);
+  const totalAmount = readMoney(item, ["totalAmount"]);
+  if (periodSeq === undefined || !refDate || !quantity || !unitAmount || !totalAmount) return null;
+  return { kind: "DAILY", periodSeq, refDate, quantity, unitAmount, totalAmount, currency: readString(item, ["currency"]) ?? fallbackCurrency, projected: true };
 }
 
 function adaptCap(item: Record<string, unknown> | undefined): ChargeCap | null {
@@ -151,8 +223,11 @@ function adaptCap(item: Record<string, unknown> | undefined): ChargeCap | null {
     cap,
     capCount: readNumber(item, ["capCount", "cap_count"]) ?? null,
     nDue: readNumber(item, ["nDue", "n_due"]) ?? 0,
+    nCharged: readNumber(item, ["nCharged"]) ?? 0,
     nAccrue: readNumber(item, ["nAccrue", "n_accrue"]) ?? 0,
     capReached: readBoolean(item, ["capReached", "cap_reached"]) ?? false,
+    dailyFreeAllowance: readNumber(item, ["dailyFreeAllowance"]) ?? null,
+    dailyItemCap: readNumber(item, ["dailyItemCap"]) ?? null,
   };
 }
 
@@ -205,13 +280,12 @@ function readString(input: Record<string, unknown> | undefined, keys: readonly s
   return undefined;
 }
 
-// Money vem como string canônica do backend; aceitamos number defensivamente e mantemos "0.00".
+// Money vem como string canônica do backend. Um número é erro de contrato, sem arredondamento no cliente.
 function readMoney(input: Record<string, unknown> | undefined, keys: readonly string[]): string | undefined {
   if (!input) return undefined;
   for (const key of keys) {
     const value = input[key];
-    if (typeof value === "string" && value.trim()) return value.trim();
-    if (typeof value === "number" && Number.isFinite(value)) return value.toFixed(2);
+    if (typeof value === "string" && /^-?\d+\.\d{2}$/.test(value.trim())) return value.trim();
   }
   return undefined;
 }
