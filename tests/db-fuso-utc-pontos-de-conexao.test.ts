@@ -290,7 +290,7 @@ test("G3 · catraca: ocorrências de `new PrismaPg(` fora de tests/helpers/ e fo
     occurrences += content.match(/new PrismaPg\(/g)?.length ?? 0;
   }
 
-  assert.ok(occurrences <= 218, `catraca cresceu: ${occurrences} ocorrências (máximo 218)`);
+  assert.ok(occurrences <= 217, `catraca cresceu: ${occurrences} ocorrências (máximo 217)`);
 });
 
 test("G4 · o arnês (P12) constrói pela fábrica", () => {

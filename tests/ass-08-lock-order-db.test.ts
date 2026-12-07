@@ -148,6 +148,8 @@ const FROZEN: Readonly<Record<string, string>> = {
   "src/modules/subscription-billing/plans/subscriptions-prisma.repository.ts#PrismaSubscriptionsRepository.listActiveSubscriptions#forEachTenantRls": "sem-tabela-do-mapa",
   "src/modules/subscription-billing/plans/subscriptions-prisma.repository.ts#PrismaSubscriptionsRepository.listAddons#withTenantRls": "sem-tabela-do-mapa",
   "src/modules/subscription-billing/plans/subscriptions-prisma.repository.ts#PrismaSubscriptionsRepository.listSubscriptions#withTenantRls": "sem-tabela-do-mapa",
+  // B-PROV-MODELOS-PATIO (Emenda EM-711): a transação nova de writeModules grava `tenants.modules` e provisiona os modelos de
+  // vistoria de pátio (checklist_*, audit_logs); nenhuma tabela do mapa financeiro.
   "src/modules/subscription-billing/plans/tenant-modules.prisma.ts#PrismaTenantModulesWriter.writeModules#.$transaction": "sem-tabela-do-mapa",
   "src/modules/subscription-billing/statements/statement-settlement.service.ts#StatementSettlementService.applyReversal#.transaction": "cenario:settlement.applyReversal",
   "src/modules/subscription-billing/statements/statement-settlement.service.ts#StatementSettlementService.markChargebackDisputed#.transaction": "cenario:settlement.markChargebackDisputed",

@@ -930,6 +930,40 @@ const NOVAS: ReadonlyMap<string, string> = new Map([
     k("L1", "src/modules/impound/impound.notification-chain-tx.ts", "-.lockProcessTx", "client", "RAW-SQL($queryRaw)", "impound_processes", "PARAMETRO(client)", "×1"),
     "B-LEG-M08-05 (E4.3): trava SELECT ... FOR UPDATE do processo, extraída sem mudar o comportamento; recebe o cliente da transação sob withTenantRls do tenant do ator. O SQL cru filtra explicitamente WHERE tenant_id = ${tenantId}::uuid AND id = ${processId}::uuid; impound_processes tem FORCE ROW LEVEL SECURITY. PARAMETRO(client) é a forma do cliente por parâmetro; RAW-SQL($queryRaw) com tabela literal impound_processes.",
   ],
+  // B-PROV-MODELOS-PATIO (Emenda EM-711): as 8 chaves de yard-checklist.provisioning.ts, geradas da saída de
+  // `node scripts/san3-05-acessos-de-plataforma.mjs .` no head do bloco; o mesmo conjunto do change-file b-prov-modelos-patio-t13.json.
+  [
+    k("L1", "src/modules/checklists/yard-checklist.provisioning.ts", "-.assertTenantContext", "tx", "RAW-SQL($queryRawUnsafe) OPACO", "?", "PARAMETRO(tx)", "×1"),
+    "B-PROV-MODELOS-PATIO: assertTenantContext lê o GUC para conferir que o contexto de tenant bate com o tenantId informado; tx recebido de transação com setTenantRlsContext como 1ª instrução.",
+  ],
+  [
+    k("L1", "src/modules/checklists/yard-checklist.provisioning.ts", "-.lockTenantRow", "tx", "RAW-SQL($queryRaw) OPACO", "?", "PARAMETRO(tx)", "×1"),
+    "B-PROV-MODELOS-PATIO: lockTenantRow trava a linha da organização com FOR UPDATE antes de provisionar; tenants é tabela GLOBAL sem RLS; tx recebido de transação com contexto RLS.",
+  ],
+  [
+    k("L1", "src/modules/checklists/yard-checklist.provisioning.ts", "-.organizationRuleExists", "tx", "RAW-SQL($queryRawUnsafe)", "checklist_applicability_rules", "PARAMETRO(tx)", "×1"),
+    "B-PROV-MODELOS-PATIO: organizationRuleExists verifica se já existe regra da organização para o tipo+role antes de criar; tx recebido de transação com contexto RLS.",
+  ],
+  [
+    k("L1", "src/modules/checklists/yard-checklist.provisioning.ts", "-.provisionYardChecklistTemplates", "tx.checklistApplicabilityRule", "checklistApplicabilityRule.create", "checklist_applicability_rules", "PARAMETRO(tx)", "×1"),
+    "B-PROV-MODELOS-PATIO: Cria regra de aplicabilidade do modelo sob o tx da transação com contexto RLS definido.",
+  ],
+  [
+    k("L1", "src/modules/checklists/yard-checklist.provisioning.ts", "-.provisionYardChecklistTemplates", "tx.checklistTemplate", "checklistTemplate.create", "checklist_templates", "PARAMETRO(tx)", "×1"),
+    "B-PROV-MODELOS-PATIO: Cria modelo de checklist sob o tx da transação com contexto RLS definido.",
+  ],
+  [
+    k("L1", "src/modules/checklists/yard-checklist.provisioning.ts", "-.provisionYardChecklistTemplates", "tx.checklistTemplateComponent", "checklistTemplateComponent.createMany", "checklist_template_components", "PARAMETRO(tx)", "×1"),
+    "B-PROV-MODELOS-PATIO: Cria componentes do modelo sob o tx da transação com contexto RLS definido.",
+  ],
+  [
+    k("L1", "src/modules/checklists/yard-checklist.provisioning.ts", "-.templateExists", "tx", "RAW-SQL($queryRawUnsafe)", "checklist_templates", "PARAMETRO(tx)", "×1"),
+    "B-PROV-MODELOS-PATIO: templateExists verifica se já existe modelo do tipo antes de criar; tx recebido de transação com contexto RLS.",
+  ],
+  [
+    k("L2", "src/modules/checklists/yard-checklist.provisioning.ts", "new AuditLogRepository(tx)", "PARAMETRO(tx)", "×1"),
+    "B-PROV-MODELOS-PATIO: recordProvisioningTrail cria AuditLogRepository com o tx da transação; a trilha de auditoria fica sob o mesmo contexto RLS.",
+  ],
 ]);
 
 type GeneratorRun = { readonly status: number | null; readonly stdout: string; readonly stderr: string; readonly keys: string[] };

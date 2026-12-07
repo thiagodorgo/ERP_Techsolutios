@@ -123,4 +123,3 @@ node --test --import tsx tests/audit-security.test.ts
 ```
 
 `tests/audit-security.test.ts` requer `DATABASE_URL`, PostgreSQL ativo e migrations aplicadas.
-

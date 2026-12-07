@@ -34,8 +34,9 @@ if (!connectionString) {
   const harness = (): Promise<Harness> => (harnessPromise ??= bootstrap());
 
   async function bootstrap() {
-    const [{ PrismaPg }, { PrismaClient: Client }] = await Promise.all([import("@prisma/adapter-pg"), import("@prisma/client")]);
-    const admin = new Client({ adapter: new PrismaPg({ connectionString: connectionString! }) });
+    // Cliente administrador só para montar, LER o estado real (ignora RLS) e limpar; pela fábrica do repositório (#554).
+    const { createPrismaClient } = await import("../src/database/pg-connection.js");
+    const admin = createPrismaClient(connectionString!);
     const role: EphemeralRole = await createEphemeralRole(admin, connectionString!);
     return { admin, role, tenantIds: [] as string[] };
   }
@@ -86,6 +87,21 @@ if (!connectionString) {
     );
   }
 
+  // Estado real de uma organização nas 3 tabelas e na trilha, lido pelo ADMINISTRADOR (que ignora RLS): é a leitura que
+  // enxerga um vazamento — uma linha gravada com o tenant_id de B aparece aqui mesmo que o contexto de B nunca a peça.
+  async function estadoPeloAdmin(h: Harness, tenantId: string) {
+    const rows = await h.admin.$queryRawUnsafe<Array<{ modelos: number; componentes: number; regras: number; trilhas: number }>>(
+      `SELECT (SELECT count(*)::int FROM checklist_templates WHERE tenant_id = $1::uuid) AS modelos,
+              (SELECT count(*)::int FROM checklist_template_components WHERE tenant_id = $1::uuid) AS componentes,
+              (SELECT count(*)::int FROM checklist_applicability_rules WHERE tenant_id = $1::uuid) AS regras,
+              (SELECT count(*)::int FROM audit_logs WHERE tenant_id = $1::uuid AND action = 'checklist_template.yard_defaults_provisioned') AS trilhas`,
+      tenantId,
+    );
+    return rows[0]!;
+  }
+
+  const COMPONENTES_POR_TIPO: Readonly<Record<string, number>> = { CAR: 205, MOTORCYCLE: 32, TRUCK: 55, TRAILER: 19 };
+
   // D1 — criação de organização com pátio
   test("D1 · createTenant com patios provisiona os 4 modelos", async () => {
     const h = await harness();
@@ -104,10 +120,30 @@ if (!connectionString) {
       }
 
       const regras = await tx.$queryRawUnsafe<Array<{ role: string; type: string }>>(
-        `SELECT r.role, r.vehicle_inspection_type AS type FROM checklist_applicability_rules r WHERE r.tenant_id = $1::uuid AND r.is_active = true AND r.deleted_at IS NULL ORDER BY r.type, r.role`,
+        `SELECT r.role, r.vehicle_inspection_type AS type, t.schema->>'vehicleInspectionType' AS template_type
+           FROM checklist_applicability_rules r
+           JOIN checklist_templates t ON t.id = r.template_id AND t.tenant_id = r.tenant_id
+          WHERE r.tenant_id = $1::uuid AND r.is_active = true AND r.deleted_at IS NULL
+          ORDER BY r.vehicle_inspection_type, r.role`,
         tenant.id,
       );
       assert.equal(regras.length, 8);
+      for (const regra of regras as Array<{ role: string; type: string; template_type: string }>) {
+        assert.equal(regra.template_type, regra.type, `regra ${regra.type}/${regra.role} aponta para o modelo do seu tipo`);
+      }
+
+      const modelos = await tx.$queryRawUnsafe<Array<{ type: string; version: number; created_by: string | null; componentes: number }>>(
+        `SELECT t.schema->>'vehicleInspectionType' AS type, t.version, t.created_by::text AS created_by,
+                (SELECT count(*)::int FROM checklist_template_components c WHERE c.template_id = t.id AND c.tenant_id = t.tenant_id) AS componentes
+           FROM checklist_templates t
+          WHERE t.tenant_id = $1::uuid AND t.schema->>'kind' = 'yard_inspection'`,
+        tenant.id,
+      );
+      for (const modelo of modelos) {
+        assert.equal(modelo.version, 1);
+        assert.equal(modelo.created_by, null);
+        assert.equal(modelo.componentes, COMPONENTES_POR_TIPO[modelo.type], `componentes de ${modelo.type}`);
+      }
 
       const logs = await tx.$queryRawUnsafe<Array<{ action: string; metadata: unknown }>>(
         `SELECT action, metadata FROM audit_logs WHERE tenant_id = $1::uuid AND action = 'checklist_template.yard_defaults_provisioned'`,
@@ -132,6 +168,7 @@ if (!connectionString) {
       const m1 = await contarMarcadores(tx, t1.id);
       assert.equal(m1.length, 0);
     });
+    assert.deepEqual(await estadoPeloAdmin(h, t1.id), { modelos: 0, componentes: 0, regras: 0, trilhas: 0 });
 
     const t2 = await store.createTenant({ name: `D2b-${randomUUID().slice(0, 8)}` });
     h.tenantIds.push(t2.id);
@@ -139,6 +176,7 @@ if (!connectionString) {
       const m2 = await contarMarcadores(tx, t2.id);
       assert.equal(m2.length, 0);
     });
+    assert.deepEqual(await estadoPeloAdmin(h, t2.id), { modelos: 0, componentes: 0, regras: 0, trilhas: 0 });
   });
 
   // D3 — idempotência
@@ -259,7 +297,7 @@ if (!connectionString) {
       const modelos = await tx.$queryRawUnsafe<Array<{ id: string }>>(
         `INSERT INTO checklist_templates (tenant_id, name, description, type, status, version, schema, created_by, updated_by, published_at)
          VALUES ($1::uuid, 'Modelo Próprio', 'desc', 'custom', 'published', 1,
-                 '{"kind":"yard_inspection","vehicleInspectionType":"TRUCK"}'::jsonb,
+                 '{"fields":[]}'::jsonb,
                  NULL, NULL, NOW()) RETURNING id`,
         tid,
       );
@@ -287,6 +325,14 @@ if (!connectionString) {
       const yardRegras = regras.filter((r) => r.role === "custody_yard");
       assert.equal(yardRegras.length, 1);
       assert.equal(yardRegras[0]!.template_id, modeloId);
+      const exitRegras = regras.filter((r) => r.role === "custody_exit");
+      assert.equal(exitRegras.length, 1);
+      const marcadorTruck = await tx.$queryRawUnsafe<Array<{ id: string }>>(
+        `SELECT id::text AS id FROM checklist_templates WHERE tenant_id = $1::uuid AND schema->>'kind' = 'yard_inspection' AND schema->>'vehicleInspectionType' = 'TRUCK'`,
+        tid,
+      );
+      assert.equal(exitRegras[0]!.template_id, marcadorTruck[0]!.id, "custody_exit aponta para o modelo novo");
+      assert.notEqual(marcadorTruck[0]!.id, modeloId);
 
       assert.equal(result.rulesKept, 1);
       assert.equal(result.rulesCreated, 7);
@@ -305,6 +351,11 @@ if (!connectionString) {
       const mBantes = await contarMarcadores(tx, tB);
       assert.equal(mBantes.length, 0);
     });
+    // (i) lido pelo administrador: B tem 0 linha nas 3 tabelas e 0 registro da Ação.
+    const estadoA = await estadoPeloAdmin(h, tA);
+    const estadoB = await estadoPeloAdmin(h, tB);
+    assert.deepEqual(estadoB, { modelos: 0, componentes: 0, regras: 0, trilhas: 0 });
+    assert.deepEqual(estadoA, { modelos: 4, componentes: 311, regras: 8, trilhas: 1 });
 
     await assert.rejects(
       async () => withTenantRls(h.role.client, tB, async (tx) => {
@@ -315,6 +366,9 @@ if (!connectionString) {
         return e.code === "yard_provisioning_context_mismatch";
       },
     );
+    // (ii) contagens de A e de B iguais às de antes.
+    assert.deepEqual(await estadoPeloAdmin(h, tA), estadoA);
+    assert.deepEqual(await estadoPeloAdmin(h, tB), estadoB);
   });
 
   // D8 — replaceModules (plataforma)
