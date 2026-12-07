@@ -398,6 +398,15 @@ export const PERMISSION_CATALOG = [
   "organization_legal:manage",
   "parties:bank_account_manage",
   "parties:screen_authorized_transporters",
+  // B-LEG-M10-01a — canal do app do guincho e as três telas do app (D-MIG-PERMISSAO-POR-TELA;
+  // D-DONO-1611-APP-SO-GUINCHO). Distribuição: super_admin/platform_admin (catálogo inteiro) e
+  // tenant_admin (filtro não-platform:) herdam por construção; field_technician e technician recebem
+  // explicitamente. NENHUM perfil legacy_* recebe: o app é só do guincheiro, vistoriador e pátio usam a
+  // web responsiva. Nesta fatia o canal é informativo (a recusa dura é do B-LEG-M10-07).
+  "mobile:tow:access",
+  "screen:mobile.workOrders",
+  "screen:mobile.towExecution",
+  "screen:mobile.towInspection",
   "parties:update_address",
   ...LEGACY_ACCESS_PERMISSION_KEYS,
 ] as const;
@@ -943,6 +952,11 @@ export const ROLE_PERMISSIONS = {
     "checklist_runs:update",
     "checklist_runs:complete",
     "checklist_runs:acknowledge",
+    // B-LEG-M10-01a — o app do guincho e as suas três telas (D-DONO-1611-APP-SO-GUINCHO).
+    "mobile:tow:access",
+    "screen:mobile.workOrders",
+    "screen:mobile.towExecution",
+    "screen:mobile.towInspection",
   ],
   field_dispatcher: [
     "faq:read",
@@ -1364,6 +1378,11 @@ export const ROLE_PERMISSIONS = {
     "checklist_runs:update",
     "checklist_runs:complete",
     "checklist_runs:acknowledge",
+    // B-LEG-M10-01a — o app do guincho e as suas três telas (D-DONO-1611-APP-SO-GUINCHO).
+    "mobile:tow:access",
+    "screen:mobile.workOrders",
+    "screen:mobile.towExecution",
+    "screen:mobile.towInspection",
   ],
   auditor: [
     "faq:read",
