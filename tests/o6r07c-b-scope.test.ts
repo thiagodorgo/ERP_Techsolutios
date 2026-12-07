@@ -59,8 +59,8 @@ const ENTRADAS_G = Object.entries(INSTANTANEO)
   .map(([chave, v]) => ({ chave, classe: v.classe }))
   .sort((a, b) => a.chave.localeCompare(b.chave));
 
-test("laço G — o instantâneo tem as 23 vias do 07c-b1 nas três classes (nunca vazio, nunca a menos)", () => {
-  assert.equal(ENTRADAS_G.length, 23, ENTRADAS_G.map((e) => e.chave).join("\n"));
+test("laço G — o instantâneo tem as 24 vias do 07c-b1 nas três classes (nunca vazio, nunca a menos)", () => {
+  assert.equal(ENTRADAS_G.length, 24, ENTRADAS_G.map((e) => e.chave).join("\n"));
   for (const classe of CLASSES_07CB1) {
     assert.ok(ENTRADAS_G.some((e) => e.classe === classe), `nenhuma entrada ${classe}`);
   }
@@ -74,6 +74,32 @@ for (const entrada of ENTRADAS_G) {
   test(`laço G [${entrada.classe}] ${entrada.chave} — G-NEG, G-EX, G-POS e G-WIDE`, async () => {
     await withApi(async (ctx) => {
       const { seed } = ctx;
+
+      // Ramo declarado (Emenda 03a-escopo-3 §3(b) edição 4, ajuste 6 da crítica 576): a vistoria de PÁTIO
+      // (B-LEG-M02-03a) nasce de custódia SEM OS — não há `assigned_user_id` nem despacho a trocar, então o
+      // escopo dela NÃO é o de OS e G-NEG/G-EX com `not_assigned_to_actor` não são o modelo do produto. O
+      // escopo desta via é o recorte de acesso à custódia; a prova estreita dele (filial, UOP e pátio fora do
+      // recorte → 404 `process_not_found`) é o teste "T-04 · filial, UOP e pátio fora do recorte do ator
+      // ficam de fora da lista e respondem 404 no alvo" em tests/b-leg-m02-03-yard-mobile.test.ts (memória,
+      // direto no serviço), e a de outra organização é o T-05·T-04 do arquivo -db. Aqui, só o que o arnês de
+      // memória permite: a via tem receita, é alcançada e não é recusada por escopo de OS.
+      if (entrada.chave === "PAR /api/v1/mobile/sync/checklist-actions · checklist.yard_run_create") {
+        const pos = await executar(ctx, entrada.chave, seed.tecnicoA, "field_technician", await ctx.semente(seed.tecnicoA));
+        assert.equal(pos.lote, true, `G-POS ${entrada.chave}: a via é um lote`);
+        assert.equal(pos.acao, "accepted", `G-POS ${entrada.chave}: ação ${pos.acao} ${pos.reason}`);
+        assert.notEqual(pos.reason, "not_assigned_to_actor", `G-POS ${entrada.chave}: o guincheiro foi recusado por escopo de OS`);
+        let alcancada = false;
+        for (const papel of SONDA_WIDE) {
+          const wide = await executar(ctx, entrada.chave, seed.gestorA, papel, await ctx.semente(seed.tecnicoA));
+          if (wide.reason === "permission_required") continue;
+          assert.notEqual(wide.reason, "not_assigned_to_actor", `G-WIDE ${entrada.chave} (${papel}): caiu no escopo de OS`);
+          assert.equal(wide.acao, "accepted", `G-WIDE ${entrada.chave} (${papel}): ação ${wide.acao} ${wide.reason}`);
+          alcancada = true;
+          break;
+        }
+        assert.ok(alcancada, `G-WIDE vazio em ${entrada.chave} — nenhum papel tenant_wide alcança a via`);
+        return;
+      }
 
       // G-NEG: o técnico B NUNCA foi técnico desta OS → 403 (REST) ou `rejected` por ação (lote 200).
       // Exceção declarada: o upload binário só existe depois de um recibo de metadado, e só quem passou pelo
@@ -938,7 +964,7 @@ test("T-EVID-EXISTE [field_technician não atribuído] — rejected not_assigned
 // Receitas e arnês
 // ------------------------------------------------------------------------------------------------
 
-type Semente = { workOrderId: string; dispatchId: string; runId: string; componentId: string };
+type Semente = { workOrderId: string; dispatchId: string; runId: string; componentId: string; processId: string };
 type Execucao = { lote: boolean; status: number; acao?: string; reason?: string; conflictType?: string };
 
 const CANONICO: Record<string, string> = {
@@ -1034,6 +1060,7 @@ async function withApi(callback: (ctx: Ctx) => Promise<void>): Promise<void> {
     { CoreSaasRegistry },
     { MemoryCoreSaasAdapter },
     { InMemoryCoreSaasStore },
+    impoundChecklistLink,
   ] = await Promise.all([
     import("../src/app.js"),
     import("../src/modules/work-orders/index.js"),
@@ -1046,6 +1073,7 @@ async function withApi(callback: (ctx: Ctx) => Promise<void>): Promise<void> {
     import("../src/modules/core-saas/services/core-saas.service.js"),
     import("../src/modules/core-saas/services/memory-core-saas.adapter.js"),
     import("../src/modules/core-saas/store/core-saas.store.js"),
+    import("../src/modules/impound/impound.checklist-link.service.js"),
   ]);
   const resetAll = async () => {
     workOrders.resetWorkOrderRuntimeForTests();
@@ -1183,6 +1211,8 @@ async function withApi(callback: (ctx: Ctx) => Promise<void>): Promise<void> {
           return { ...base, local_att_id: `att-${randomUUID()}`, field_id: s.componentId, file_name: "avaria.jpg", mime_type: "image/jpeg", size_bytes: 1000, checksum: "abc" };
         case "checklist.complete":
           return { ...base, has_divergence: false };
+        case "checklist.yard_run_create":
+          return { processId: s.processId, phase: "entry" };
         default:
           throw new Error(`receita de vistoria ausente para ${tipo} — o laço nunca pula uma entrada`);
       }
@@ -1219,7 +1249,13 @@ async function withApi(callback: (ctx: Ctx) => Promise<void>): Promise<void> {
       const runs = await req(`/api/v1/mobile/checklist-runs?workOrderId=${workOrderId}`, { headers: hAdmin });
       assert.equal(runs.status, 200, JSON.stringify(runs.body));
       assert.equal(runs.body.data.length, 1, "o despacho não provisionou a vistoria");
-      return { workOrderId, dispatchId: d.body.data.id as string, runId: runs.body.data[0].id as string, componentId: componentId as string };
+      // B-LEG-M02-03a: cada chamada registra uma custódia NOVA (sem OS) com modelo publicado de pátio — a via
+      // `checklist.yard_run_create` cria UMA vistoria por custódia e fase; custódia repetida seria conflito.
+      const processId = randomUUID();
+      const vinculos = impoundChecklistLink.getMemoryImpoundChecklistLinkRepositoryForTests();
+      vinculos.registerYardProcessForTests(tenantA.id, processId, "TRUCK", { hasServiceOrder: false });
+      vinculos.registerYardTemplateForTests(tenantA.id, "TRUCK", "custody_yard", await modelo());
+      return { workOrderId, dispatchId: d.body.data.id as string, runId: runs.body.data[0].id as string, componentId: componentId as string, processId };
     },
     async os(workOrderId) {
       const r = await req(`/api/v1/work-orders/${workOrderId}`, { headers: hGestor });

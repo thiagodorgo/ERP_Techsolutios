@@ -823,6 +823,14 @@
   "classe": "LEITURA",
   "n": 1
  },
+ "ROTA GET /api/v1/mobile/yard-checklists/:processId/available": {
+  "classe": "LEITURA",
+  "n": 1
+ },
+ "ROTA GET /api/v1/mobile/yard-processes": {
+  "classe": "LEITURA",
+  "n": 1
+ },
  "ROTA GET /api/v1/navigation/menu": {
   "classe": "LEITURA",
   "n": 1
@@ -2805,6 +2813,10 @@
  },
  "PAR /api/v1/mobile/sync/checklist-actions · checklist.run_create": {
   "classe": "OS·SEM-ALCANCE",
+  "n": 1
+ },
+ "PAR /api/v1/mobile/sync/checklist-actions · checklist.yard_run_create": {
+  "classe": "VISTORIA·ESCOPO",
   "n": 1
  },
  "PAR /api/v1/mobile/sync/checklist-actions · checklist_acknowledgement.create": {
