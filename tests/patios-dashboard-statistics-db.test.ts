@@ -52,8 +52,8 @@ async function seedStatisticsScenario(
 // Helper: insere processo com entered_at
 async function insertProcess(tx: any, tenantId: string, profileId: string, enteredAt: Date, status = "ACTIVE_CUSTODY"): Promise<string> {
   const [proc] = await tx.$queryRawUnsafe<Array<{ id: string }>>(
-    `INSERT INTO impound_processes (tenant_id, profile_id, origin_authority, vehicle_unidentified, status, entered_at, custody_seq_head, custody_hash_head)
-     VALUES ('${tenantId}'::uuid, '${profileId}'::uuid, 'Autoridade', false, '${status}', '${enteredAt.toISOString()}'::timestamptz, 1, '${"a".repeat(64)}')
+    `INSERT INTO impound_processes (tenant_id, profile_id, origin_authority, vehicle_unidentified, unidentified_reason, status, entered_at, custody_seq_head, custody_hash_head)
+     VALUES ('${tenantId}'::uuid, '${profileId}'::uuid, 'Autoridade', true, 'Placa adulterada', '${status}', '${enteredAt.toISOString()}'::timestamptz, 1, '${"a".repeat(64)}')
      RETURNING id`,
   );
   await tx.$executeRawUnsafe(
@@ -80,8 +80,8 @@ async function insertCharge(
   kind: string, totalAmount: string, settledAt?: Date, adjustmentOf?: string,
 ): Promise<string> {
   const [charge] = await tx.$queryRawUnsafe<Array<{ id: string }>>(
-    `INSERT INTO process_charges (tenant_id, process_id, kind, total_amount, settled_at, adjustment_of_charge_id, created_at)
-     VALUES ('${tenantId}'::uuid, '${processId}'::uuid, '${kind}', '${totalAmount}'::numeric, ${settledAt ? `'${settledAt.toISOString()}'::timestamptz` : "NULL"}, ${adjustmentOf ? `'${adjustmentOf}'::uuid` : "NULL"}, now())
+    `INSERT INTO process_charges (tenant_id, process_id, kind, quantity, unit_amount, total_amount, settled_at, adjustment_of_charge_id, created_at)
+     VALUES ('${tenantId}'::uuid, '${processId}'::uuid, '${kind}', 1, '${totalAmount}'::numeric, '${totalAmount}'::numeric, ${settledAt ? `'${settledAt.toISOString()}'::timestamptz` : "NULL"}, ${adjustmentOf ? `'${adjustmentOf}'::uuid` : "NULL"}, now())
      RETURNING id`,
   );
   return charge.id;
