@@ -964,6 +964,22 @@ const NOVAS: ReadonlyMap<string, string> = new Map([
     k("L2", "src/modules/checklists/yard-checklist.provisioning.ts", "new AuditLogRepository(tx)", "PARAMETRO(tx)", "×1"),
     "B-PROV-MODELOS-PATIO: recordProvisioningTrail cria AuditLogRepository com o tx da transação; a trilha de auditoria fica sob o mesmo contexto RLS.",
   ],
+  [
+    k("L1", "src/modules/subscription-billing/plans/subscriptions-prisma.repository.ts", "PrismaSubscriptionsRepository.work", "t.tenantSubscription", "tenantSubscription.create", "tenant_subscriptions", "PARAMETRO(t)", "×1"),
+    "B-PROV-MODELOS-PATIO J01: work closure do createSubscription; o t recebido vem de setTenantRlsContext(tx, tenantId) quando ha tx externo, ou de withTenantRls(this.client, tenantId, work). O GUC ja foi setado antes de work(t).",
+  ],
+  [
+    k("L1", "src/modules/subscription-billing/plans/subscriptions-prisma.repository.ts", "PrismaSubscriptionsRepository.work", "t.tenantSubscription", "tenantSubscription.updateMany", "tenant_subscriptions", "PARAMETRO(t)", "×1"),
+    "B-PROV-MODELOS-PATIO J01: work closure do closeSubscription; mesmo padrao de contexto que createSubscription.",
+  ],
+  [
+    k("L1", "src/modules/subscription-billing/plans/subscriptions-prisma.repository.ts", "PrismaSubscriptionsRepository.work", "t.tenantSubscriptionAddon", "tenantSubscriptionAddon.create", "tenant_subscription_addons", "PARAMETRO(t)", "×1"),
+    "B-PROV-MODELOS-PATIO J01: work closure do createAddon; mesmo padrao de contexto.",
+  ],
+  [
+    k("L1", "src/modules/subscription-billing/plans/subscriptions-prisma.repository.ts", "PrismaSubscriptionsRepository.work", "t.tenantSubscriptionAddon", "tenantSubscriptionAddon.updateMany", "tenant_subscription_addons", "PARAMETRO(t)", "×1"),
+    "B-PROV-MODELOS-PATIO J01: work closure do closeAddon; mesmo padrao de contexto.",
+  ],
 ]);
 
 type GeneratorRun = { readonly status: number | null; readonly stdout: string; readonly stderr: string; readonly keys: string[] };
