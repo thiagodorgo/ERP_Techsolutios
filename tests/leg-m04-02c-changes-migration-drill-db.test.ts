@@ -21,7 +21,7 @@ import { createEphemeralRole } from "./helpers/auth-identity-fixture.js";
 // descida do runbook devolve o estado anterior e o re-apply converge.
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
-const MIGRATION_NAME = "20261206200000_m04_02c_financial_title_changes";
+const MIGRATION_NAME = "20261207191500_m04_02c_financial_title_changes";
 const MIGRATION = path.join(ROOT, "prisma", "migrations", MIGRATION_NAME, "migration.sql");
 const TABLE = "financial_title_changes";
 const LIST_INDEX = "financial_title_changes_tenant_id_title_id_occurred_at_idx";

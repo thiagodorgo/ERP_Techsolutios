@@ -205,6 +205,7 @@ export class FinancialTitleService {
       // MESMA transação do título (A20): por isso este caminho passa a correr na unidade de trabalho.
       const uow = await this.resolveUow();
       const title = await uow.run(actor.tenantId, async (ctx) => {
+        await ctx.assertPeriodOpenShared(input.competencia, periodClosedError);
         const created = await ctx.titles.create(input);
         await this.recordLaunched(ctx, actor, created);
         return created;

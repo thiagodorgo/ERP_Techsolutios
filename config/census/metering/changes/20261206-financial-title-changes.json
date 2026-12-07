@@ -2,7 +2,7 @@
   "schemaVersion": 1,
   "id": "B-LEG-M04-02c-financial-title-changes",
   "reason": "Inclui no rateio de uso a tabela tenant-scoped com FORCE RLS criada pelo B-LEG-M04-02c (histórico de negócio das alterações do título).",
-  "decisionRef": "prisma/migrations/20261206200000_m04_02c_financial_title_changes/migration.sql",
+  "decisionRef": "prisma/migrations/20261207191500_m04_02c_financial_title_changes/migration.sql",
   "operations": [
     {
       "kind": "include",

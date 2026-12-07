@@ -2574,7 +2574,7 @@ model FinancialTitleLaunch {
 // situação, excluir), gravada NA MESMA transação da alteração. `kind` é lista fechada (CHECK no SQL)
 // e `changes` carrega só os campos do contrato — nome de pessoa e texto livre entram, no máximo, como
 // { changed: true }. SÓ INSERÇÃO (gatilho) e RLS ligado e forçado: os dois vivem só no SQL da
-// migration 20261206200000 (precedente declarado: FinancialTitleLaunch acima).
+// migration 20261207191500 (precedente declarado: FinancialTitleLaunch acima).
 model FinancialTitleChange {
   id            String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
   tenant_id     String   @db.Uuid
