@@ -4442,6 +4442,7 @@ model ExternalLookupReservation {
   process_id String?  @db.Uuid // B-LEG-M08-10C: obrigatório só para linha nova (CHECK NOT VALID na migração)
   usage_date DateTime @db.Date
   status     String   @default("RESERVED")
+  client_action_id String? @db.Uuid
   created_at DateTime @default(now()) @db.Timestamptz(6)
   updated_at DateTime @default(now()) @updatedAt @db.Timestamptz(6)
   tenant     Tenant   @relation(fields: [tenant_id], references: [id], onDelete: Restrict)
@@ -4459,8 +4460,11 @@ model ExternalLookupCall {
   user_id        String    @db.Uuid
   process_id     String    @db.Uuid
   party_id       String?   @db.Uuid
+  lookup_kind    String    @default("OWNER")
   source         String
   status         String
+  vehicle_application String?
+  vehicle_result Json?
   unit_cost      Decimal   @db.Decimal(20, 6)
   currency       String
   result_opaque  Json?
