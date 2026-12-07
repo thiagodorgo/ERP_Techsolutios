@@ -6,6 +6,7 @@ process.env.CORE_SAAS_PERSISTENCE = "memory";
 process.env.LOG_LEVEL = "silent";
 
 import { createMemoryChargeService, getMemoryChargeRepositoryForTests, resetChargeRuntimeForTests } from "../../src/modules/charging/charge.service.js";
+import { getMemoryFinancialAccountRepositoryForTests } from "../../src/modules/financial-accounts/financial-account.service.js";
 import { getMemoryImpoundRepositoryForTests, resetImpoundRuntimeForTests } from "../../src/modules/impound/impound.service.js";
 import { createMemoryPartyService, resetPartyRuntimeForTests } from "../../src/modules/parties/party.service.js";
 import { createMemoryProcessPartyService, getMemoryProcessPartyRoleRepositoryForTests, resetProcessPartyRuntimeForTests } from "../../src/modules/parties/process-party.service.js";
@@ -26,6 +27,30 @@ function actor(tenantId: string): ReleaseActorContext {
   };
 }
 
+// B-LEG-M03-04a: o ato de quitação passou a exigir corpo completo (conta + meio + valor + client_action_id).
+// Helper de reparo: quita INTEGRALMENTE o devido do processo com conta caixa criada na hora (memória).
+async function quitFull(
+  charge: ReturnType<typeof createMemoryChargeService>,
+  tenantId: string,
+  processId: string,
+  who: ReleaseActorContext,
+) {
+  const due = await charge.getSettleableDueCents(tenantId, processId);
+  const account = await getMemoryFinancialAccountRepositoryForTests().create({
+    tenantId,
+    name: `Caixa do balcão ${randomUUID()}`,
+    kind: "cash",
+    currency: "BRL",
+    openingBalance: 0,
+    status: "active",
+  });
+  return charge.settle(who, processId, {
+    account_id: account.id,
+    payment_method: "cash",
+    amount: ((due?.dueCents ?? 0) / 100).toFixed(2),
+    client_action_id: randomUUID(),
+  });
+}
 function partyActor(tenantId: string) {
   return { tenantId, userId: randomUUID(), roles: ["tenant_admin"], permissions: ["parties:read", "parties:create", "parties:update", "parties:read_personal", "impound:read", "impound:update"] } as never;
 }
@@ -193,7 +218,7 @@ test("consumação com quem retira por pessoa: comprovante persiste e a cadeia N
     const release = createMemoryReleaseService();
     const charge = createMemoryChargeService();
     await release.start(who, processId, { recipient_party_id: owner.party.id, invoice_recipient: "OWNER" });
-    await charge.settle(who, processId, {});
+    await quitFull(charge, tenantId, processId, who);
     await release.approve(who, processId, { authority_reference: "OFICIO-2026-0042" });
     const consumed = await release.consume(who, processId);
     assert.equal(consumed.release.status, "COMPLETED");

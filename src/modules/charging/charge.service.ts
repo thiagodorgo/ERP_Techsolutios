@@ -17,6 +17,7 @@ import type { ServiceCatalogRepository } from "../service-catalog/service-catalo
 import { getMemoryServiceCatalogRepositoryForTests } from "../service-catalog/service-catalog.service.js";
 import { createMemoryResolveTariff, type TariffResolver } from "../tariffs/tariff-resolution.js";
 import { buildAccrualParams, computeDuePeriods, localWallClock, summarizeAccrual, type DuePeriod } from "./charge.accrual.js";
+import { assertSettlementBeforeAuctionList } from "./charge.settlement-cutoff.js";
 import {
   createMemorySettlementUnitRunner,
   dailyNetCents,
@@ -935,8 +936,11 @@ function selectSettlementLines(
     currency,
     totalDueCents,
     lines: selected.map((charge) => ({ charge, amountCents: netById.get(charge.id) ?? 0 })),
+    // Parcial explícita que COBRE TODAS as linhas pagáveis equivale à quitação total: carimba também as
+    // sobre-acumuladas (que o estorno deste ato zero) — sem isso o gate debtsSettled (settledAt em toda
+    // exigível) ficaria inalcançável quando o ato com due==0 é recusado (409 no_pending_charges).
     stampChargeIds:
-      requestedIds === undefined
+      requestedIds === undefined || selected.length === settleable.length
         ? lines.filter((line) => line.kind !== "ADJUSTMENT" && line.settledAt === undefined).map((line) => line.id)
         : selected.map((charge) => charge.id),
   };
@@ -961,6 +965,10 @@ async function runManualSettlementInUnit(unit: SettlementUnitContext, input: Man
     }
     throw duplicateSettlementActionError();
   }
+  // (3b) Corte de leilão ANTES de qualquer escrita financeira (defesa em profundidade: no banco o rollback
+  // da unidade já garantia; na unidade de memória evita título/recebimento órfãos de ato recusado). O replay
+  // acima devolve o recibo original SEM escrever — por isso o corte vem depois dele.
+  assertSettlementBeforeAuctionList(process.status);
   // (4) Recálculo/congelamento do M03-03 SOB o lock (Q5=A): due, sobre-acumuladas e seleção validados aqui.
   const accrual = await unit.charges.loadAccrualContext(tenantId, processId);
   if (!accrual) {

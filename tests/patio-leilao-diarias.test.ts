@@ -24,6 +24,7 @@ import { getMemoryPriceTableRepositoryForTests, resetPriceTableRuntimeForTests }
 import { createMemoryReleaseService, getMemoryReleaseRepositoryForTests, resetReleaseRuntimeForTests } from "../src/modules/release/release.service.js";
 import { getMemoryTariffRepositoryForTests, resetTariffRuntimeForTests } from "../src/modules/tariffs/tariff.service.js";
 import { getMemoryYardRepositoryForTests, resetYardRuntimeForTests } from "../src/modules/yard/yard.service.js";
+import { getMemoryFinancialAccountRepositoryForTests } from "../src/modules/financial-accounts/financial-account.service.js";
 
 // B-PATIO-LEILAO-DIARIAS, fatias F1 e F1b (suíte em memória, plano §5.3 e Emendas 1 a 10). Cada caso chama o SERVIÇO de leilão,
 // da liquidação, da cobrança ou o repositório em memória de verdade e afirma o comportamento que o plano pede. Escrita
@@ -36,6 +37,35 @@ import { getMemoryYardRepositoryForTests, resetYardRuntimeForTests } from "../sr
 // 150,00 não paga, lance de 8.000,00, vistoria de recepção completa com fotos, pátio atribuído. D = 90; devido = 3.750,00.
 
 const MS_PER_DAY = 86_400_000;
+// B-LEG-M03-04a: o ato de quitação passou a exigir corpo completo (conta + meio + valor + client_action_id).
+// Helper de reparo: quita INTEGRALMENTE o devido do processo com conta caixa criada na hora (memória).
+async function quitFull<A, R>(
+  charge: {
+    getSettleableDueCents(tenantId: string, processId: string, now?: Date): Promise<{ dueCents: number } | undefined>;
+    settle(actor: A, processId: string, body: Record<string, unknown>): Promise<R>;
+  },
+  tenantId: string,
+  processId: string,
+  who: A,
+  note?: string,
+): Promise<R> {
+  const due = await charge.getSettleableDueCents(tenantId, processId);
+  const account = await getMemoryFinancialAccountRepositoryForTests().create({
+    tenantId,
+    name: `Caixa do balcão ${randomUUID()}`,
+    kind: "cash",
+    currency: "BRL",
+    openingBalance: 0,
+    status: "active",
+  });
+  return charge.settle(who, processId, {
+    account_id: account.id,
+    payment_method: "cash",
+    amount: ((due?.dueCents ?? 0) / 100).toFixed(2),
+    client_action_id: randomUUID(),
+    ...(note === undefined ? {} : { note }),
+  });
+}
 const HOUR = 3_600_000;
 const TARIFF = 40;
 
@@ -330,7 +360,7 @@ const NO_OP_CLOSING: ClosingPort = async () => ({ examined: true, accrued: 0, er
 async function quitAll(ctx: Ctx): Promise<void> {
   const charge = createMemoryChargeService();
   await charge.accrueProcess(ctx.tenantId, ctx.processId, new Date(), ctx.userId);
-  await charge.settle(who(ctx), ctx.processId, { note: "quitado no balcão" });
+  await quitFull(charge, ctx.tenantId, ctx.processId, who(ctx), "quitado no balcão");
 }
 
 async function twoDesertedRounds(ctx: Ctx): Promise<void> {
@@ -704,7 +734,7 @@ test("Q1 · em preparação e quitado: o lote recusa 409 auction_debts_settled; 
 test("Q2 · em lote: a quitação recusa 409 settle_after_auction_list; nenhuma linha quitada; nenhum SETTLEMENT na cadeia", async () => {
   const ctx = await scenario({ status: "AUCTION_ELIGIBLE" });
   await driveViaRepository(ctx, "LOTTED");
-  const result = await outcome(createMemoryChargeService().settle(who(ctx), ctx.processId, { note: "tentativa depois da lista" }));
+  const result = await outcome(quitFull(createMemoryChargeService(), ctx.tenantId, ctx.processId, who(ctx), "tentativa depois da lista"));
   assert.deepEqual(
     { resultado: result, quitadas: (await lines(ctx)).filter((line) => line.settledAt).length, eventosSettlement: (await eventTypes(ctx)).filter((type) => type === "SETTLEMENT").length },
     { resultado: "409 settle_after_auction_list", quitadas: 0, eventosSettlement: 0 },
@@ -716,7 +746,7 @@ test("Q2b · em AUCTIONED e em AUCTION_CLOSED: a quitação recusa 409 settle_af
   for (const to of ["AUCTIONED", "AUCTION_CLOSED"] as const) {
     const ctx = await scenario({ status: "AUCTION_ELIGIBLE" });
     await driveViaRepository(ctx, to);
-    results[to] = await outcome(createMemoryChargeService().settle(who(ctx), ctx.processId, {}));
+    results[to] = await outcome(quitFull(createMemoryChargeService(), ctx.tenantId, ctx.processId, who(ctx)));
   }
   assert.deepEqual(results, { AUCTIONED: "409 settle_after_auction_list", AUCTION_CLOSED: "409 settle_after_auction_list" });
 });
@@ -750,12 +780,12 @@ test("Q3 · controle: elegível e em preparação, a quitação é aceita", asyn
   const results: Record<string, string> = {};
   {
     const ctx = await scenario({ status: "AUCTION_ELIGIBLE" });
-    results.elegivel = await outcome(createMemoryChargeService().settle(who(ctx), ctx.processId, {}));
+    results.elegivel = await outcome(quitFull(createMemoryChargeService(), ctx.tenantId, ctx.processId, who(ctx)));
   }
   {
     const ctx = await scenario({ status: "AUCTION_ELIGIBLE" });
     await driveViaRepository(ctx, "AUCTION_PREP");
-    results.preparacao = await outcome(createMemoryChargeService().settle(who(ctx), ctx.processId, {}));
+    results.preparacao = await outcome(quitFull(createMemoryChargeService(), ctx.tenantId, ctx.processId, who(ctx)));
   }
   assert.deepEqual(results, { elegivel: "aceito", preparacao: "aceito" });
 });
@@ -782,7 +812,7 @@ test("Q6 · pagou parte antes da lista e não quitou: vai a leilão; o crédito 
   const ctx = await scenario({ status: "AUCTION_ELIGIBLE" });
   const charge = createMemoryChargeService();
   await charge.accrueProcess(ctx.tenantId, ctx.processId, new Date(Date.now() - 40 * MS_PER_DAY), ctx.userId);
-  await charge.settle(who(ctx), ctx.processId, { note: "pagou a remoção e 50 diárias" });
+  await quitFull(charge, ctx.tenantId, ctx.processId, who(ctx), "pagou a remoção e 50 diárias");
   const auction = createMemoryAuctionService();
   await lotViaService(ctx, auction);
   await auction.recordSale(who(ctx), ctx.processId, saleBody());
@@ -1001,7 +1031,7 @@ test("S8 · (E11.1-E) retirada do quitado a partir da preparação fecha o perí
   const charge = createMemoryChargeService();
   const withdrawAt = new Date(Date.now() - 2 * MS_PER_DAY);
   await charge.accrueProcess(ctx.tenantId, ctx.processId, withdrawAt, ctx.userId);
-  await charge.settle(who(ctx), ctx.processId, { note: "quitado no balcão" });
+  await quitFull(charge, ctx.tenantId, ctx.processId, who(ctx), "quitado no balcão");
   await getMemoryAuctionRepositoryForTests().withdrawSettledAtomic({ tenantId: ctx.tenantId, processId: ctx.processId, expectedFrom: "AUCTION_PREP", actorId: ctx.userId, occurredAt: withdrawAt });
   await charge.accrueProcess(ctx.tenantId, ctx.processId, new Date(), ctx.userId);
   const periodos = (await suspensionsOf(ctx)).map((suspensao) => ({ from: suspensao.from.getTime(), to: suspensao.to?.getTime() }));
@@ -1016,7 +1046,7 @@ test("S8b · (E11.1-E) controle: retirada do quitado a partir de AUCTION_ELIGIBL
   const charge = createMemoryChargeService();
   const withdrawAt = new Date(Date.now() - 2 * MS_PER_DAY);
   await charge.accrueProcess(ctx.tenantId, ctx.processId, withdrawAt, ctx.userId);
-  await charge.settle(who(ctx), ctx.processId, { note: "quitado no balcão" });
+  await quitFull(charge, ctx.tenantId, ctx.processId, who(ctx), "quitado no balcão");
   await getMemoryAuctionRepositoryForTests().withdrawSettledAtomic({ tenantId: ctx.tenantId, processId: ctx.processId, expectedFrom: "AUCTION_ELIGIBLE", actorId: ctx.userId, occurredAt: withdrawAt });
   await charge.accrueProcess(ctx.tenantId, ctx.processId, new Date(), ctx.userId);
   assert.deepEqual(
@@ -1125,10 +1155,10 @@ test("S9 · (E11.1-E) 184 diárias com 182 pagas: motor dá 180; estorno só das
   const sweep = await charge.accrueProcess(ctx.tenantId, ctx.processId, new Date(), ctx.userId);
   const state = await charge.getReleaseChargeState(ctx.tenantId, ctx.processId, new Date());
   const statement = await charge.getStatement(who(ctx), ctx.processId);
-  const settle = await charge.settle(who(ctx), ctx.processId, { note: "quitado" });
+  const settle = await quitFull(charge, ctx.tenantId, ctx.processId, who(ctx), "quitado");
   const ajustes = (await lines(ctx)).filter((line) => line.kind === "ADJUSTMENT").length;
   assert.deepEqual(
-    { lancadas: sweep.accrued, sobreAcumuladas: statement.overAccruedDailies, estornadas: state?.overAccruedDailyIds.length, estornoCount: settle.estornoCount, ajustes },
+    { lancadas: sweep.accrued, sobreAcumuladas: statement.overAccruedDailies, estornadas: state?.overAccruedDailyIds.length, estornoCount: settle.receipt.estornoCount, ajustes },
     { lancadas: 0, sobreAcumuladas: 4, estornadas: 2, estornoCount: 2, ajustes: 2 },
   );
 });
@@ -1141,9 +1171,9 @@ test("S9b · (E11.2/A2) contrato particular com 200 diárias: 180 devidas e 20 s
   const state = await charge.getReleaseChargeState(ctx.tenantId, ctx.processId, new Date());
   const statement = await charge.getStatement(who(ctx), ctx.processId);
   const cascade = await charge.getCascadeExpenseClaim(ctx.tenantId, ctx.processId, new Date());
-  const settle = await charge.settle(who(ctx), ctx.processId, { note: "quitado" });
+  const settle = await quitFull(charge, ctx.tenantId, ctx.processId, who(ctx), "quitado");
   assert.deepEqual(
-    { lancadas: sweep.accrued, sobreAcumuladas: statement.overAccruedDailies, estornadas: state?.overAccruedDailyIds.length, estornoCount: settle.estornoCount, cascadeClaim: cascade?.claimCents },
+    { lancadas: sweep.accrued, sobreAcumuladas: statement.overAccruedDailies, estornadas: state?.overAccruedDailyIds.length, estornoCount: settle.receipt.estornoCount, cascadeClaim: cascade?.claimCents },
     { lancadas: 0, sobreAcumuladas: 20, estornadas: 20, estornoCount: 20, cascadeClaim: 735_000 },
   );
 });
