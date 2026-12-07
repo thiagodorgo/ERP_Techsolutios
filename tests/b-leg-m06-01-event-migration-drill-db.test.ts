@@ -44,15 +44,13 @@ const ddl = statements(sql);
 
 test("T-07 migration drill: every failed DDL prefix rolls back and deploy converges", async () => {
   assert.ok(connectionString, "DATABASE_URL is required for the DB drill");
-  const [{ PrismaPg }, { PrismaClient }] = await Promise.all([
-    import("@prisma/adapter-pg"), import("@prisma/client"),
-  ]);
+  const { createPrismaClient } = await import("../src/database/pg-connection.js");
   const source = new URL(connectionString);
   const databaseName = `m0601a_${randomUUID().replaceAll("-", "").slice(0, 12)}`;
   const target = new URL(connectionString);
   target.pathname = `/${databaseName}`;
-  const admin = new PrismaClient({ adapter: new PrismaPg({ connectionString }) });
-  let db: InstanceType<typeof PrismaClient> | undefined;
+  const admin = createPrismaClient(connectionString);
+  let db: ReturnType<typeof createPrismaClient> | undefined;
   try {
     await admin.$executeRawUnsafe(`CREATE DATABASE "${databaseName}" TEMPLATE template0`);
     const cli = createRequire(path.join(root, "package.json")).resolve("prisma/build/index.js");
@@ -60,7 +58,7 @@ test("T-07 migration drill: every failed DDL prefix rolls back and deploy conver
       cwd: root, env: { ...process.env, DATABASE_URL: target.toString() }, stdio: "pipe", timeout: 900_000,
     });
     deploy();
-    db = new PrismaClient({ adapter: new PrismaPg({ connectionString: target.toString() }) });
+    db = createPrismaClient(target.toString());
     // Assinatura do que a migração cria: as 3 tabelas, mais a coluna do edital, a função append-only e as 3 policies.
     // Prefixo que falha não pode deixar NENHUM desses objetos para trás.
     const count = async () => {

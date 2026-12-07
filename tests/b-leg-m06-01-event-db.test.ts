@@ -15,8 +15,8 @@ process.env.LOG_LEVEL ??= "silent";
 const connectionString = process.env.DATABASE_URL;
 if (!connectionString) throw new Error("T-01/T-03/T-05/T-06 require DATABASE_URL");
 
-const [{ PrismaPg }, { PrismaClient }] = await Promise.all([import("@prisma/adapter-pg"), import("@prisma/client")]);
-const admin = new PrismaClient({ adapter: new PrismaPg({ connectionString }) });
+const { createPrismaClient } = await import("../src/database/pg-connection.js");
+const admin = createPrismaClient(connectionString);
 let role: EphemeralRole | undefined;
 const tenants: string[] = [];
 

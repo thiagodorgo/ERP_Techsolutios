@@ -1105,10 +1105,7 @@ function lotFromDb(row: NonNullable<LotDbRow>): AuctionLotRecord {
 }
 
 // Filial de outra organização (ou inexistente) responde 404 indistinguível, antes da FK composta virar erro 500.
-async function assertBranchInTenant(tx: Prisma.TransactionClient, tenantId: string, branchId: string | null): Promise<void> {
-  if (!branchId) return;
-  const rows = await tx.$queryRaw<Array<{ id: string }>>`
-    SELECT id FROM branches WHERE tenant_id = ${tenantId}::uuid AND id = ${branchId}::uuid`;
+function assertBranchFound(rows: readonly unknown[]): void {
   if (!rows.length) throw new AuctionError(404, "AUCTION_BRANCH_NOT_FOUND", "branch_not_found", "Branch was not found.");
 }
 
@@ -1119,7 +1116,10 @@ export class RlsPrismaAuctionEventRepository implements AuctionEventRepository {
     return withTenantRls(this.prismaClient, tenantId, async (tx) => {
       const replay = await tx.auctionEvent.findFirst({ where: { tenant_id: tenantId, created_by: actorId, client_action_id: actionId } });
       if (replay) return { event: eventFromDb(replay), created: false };
-      await assertBranchInTenant(tx, tenantId, fields.branchId);
+      if (fields.branchId) {
+        assertBranchFound(await tx.$queryRaw<Array<{ id: string }>>`
+          SELECT id FROM branches WHERE tenant_id = ${tenantId}::uuid AND id = ${fields.branchId}::uuid`);
+      }
       const inserted = await tx.$queryRaw<Array<{ id: string }>>`
         INSERT INTO auction_events (tenant_id, branch_id, name, auction_on, edict_on, classification,
           legacy_classification_label, created_by, updated_by, client_action_id)
@@ -1187,7 +1187,10 @@ export class RlsPrismaAuctionEventRepository implements AuctionEventRepository {
       if (!current) throw new AuctionError(404, "AUCTION_EVENT_NOT_FOUND", "event_not_found", "Auction event was not found.");
       if (current.status === "CANCELLED" || current.version !== expectedVersion) throw new AuctionError(409, "AUCTION_CONFLICT", "version_conflict", "Auction event version changed.");
       if (current.status === "PUBLISHED" && !reason) throw new AuctionError(422, "AUCTION_INVALID", "reason_required", "A reason is required after publication.");
-      if (fields.branchId !== current.branch_id) await assertBranchInTenant(tx, tenantId, fields.branchId);
+      if (fields.branchId && fields.branchId !== current.branch_id) {
+        assertBranchFound(await tx.$queryRaw<Array<{ id: string }>>`
+          SELECT id FROM branches WHERE tenant_id = ${tenantId}::uuid AND id = ${fields.branchId}::uuid`);
+      }
       const result = await tx.auctionEvent.updateMany({ where: { tenant_id: tenantId, id: eventId, version: expectedVersion, status: { not: "CANCELLED" } },
         data: { branch_id: fields.branchId, name: fields.name, auction_on: fields.auctionOn, edict_on: fields.edictOn,
           classification: fields.classification, legacy_classification_label: fields.legacyClassificationLabel,
