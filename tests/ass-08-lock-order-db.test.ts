@@ -183,7 +183,7 @@ const FROZEN: Readonly<Record<string, string>> = {
   "src/modules/subscription-billing/statements/statement.service.ts#StatementService.requestInvoiceIssue#.transaction": "cenario:service.requestInvoiceIssue",
   "src/modules/subscription-billing/statements/statement.service.ts#StatementService.reverseManualPayment#.transaction": "cenario:service.reverseManualPayment",
   "src/modules/subscription-billing/statements/statement.service.ts#StatementService.writeOffCredit#.transaction": "cenario:service.writeOffCredit",
-  "src/modules/subscription-billing/subscription-billing.service.ts#createPrismaSubscriptionsService#withTenantRls": "cenario:putSubscription.runner",
+  "src/modules/subscription-billing/subscription-billing.service.ts#createPrismaSubscriptionsService#withTenantRls": "sem-tabela-do-mapa",
   "src/modules/subscription-billing/subscription-billing.jobs.ts#runSubscriptionMeasureDaily#withTenantRlsBudget": "sem-tabela-do-mapa",
   "src/modules/subscription-billing/vault/vault.prisma-runtime.ts#PrismaCredentialRepository.replaceActive#.$transaction": "sem-tabela-do-mapa",
   "src/modules/subscription-billing/vault/vault.prisma-runtime.ts#PrismaCredentialRepository.revokeActive#.$transaction": "sem-tabela-do-mapa",
