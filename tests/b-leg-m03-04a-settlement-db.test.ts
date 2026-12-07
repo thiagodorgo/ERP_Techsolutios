@@ -92,9 +92,12 @@ if (!connectionString) {
       const s = await seedCustody(h, "t05-pos", new Date(Date.now() - 3_600_000));
       const removal = await h.charge.createManual(s.actor, s.processId, { kind: "REMOVAL", quantity: "1", unit_amount: "150.00" });
       const accountId = await seedAccount(h, s.tenantId);
-      // FANTASMA: um ato anterior (OUTRA chave de ação) já baixou esta linha — título quitado, recebimento e
-      // linha de recibo gravados — enquanto o ledger segue com ela em aberto. É exatamente o estado que o
-      // UNIQUE (tenant_id, charge_id) de impound_manual_settlement_lines existe para não deixar pagar 2×.
+      // FANTASMA: um ato anterior (OUTRA chave de ação) já baixou esta linha — título, recebimento e linha
+      // de recibo gravados — enquanto o ledger segue com ela em aberto. É exatamente o estado que o UNIQUE
+      // (tenant_id, charge_id) de impound_manual_settlement_lines existe para não deixar pagar 2×. O título
+      // fantasma nasce COM SALDO (300.00, dos quais 150.00 já recebidos) de propósito: o que este caso mede
+      // é a falha na ÚLTIMA escrita da unidade (o UNIQUE da linha), não o CAS do título — sem saldo o ato
+      // morreria antes, no CAS, e a atomicidade pós-escrita ficaria sem prova.
       await seedPhantomAct(h, s, accountId, removal.id);
       const antes = await snapshot(h, s.tenantId, s.processId);
       assert.equal(antes.acts, 1, "pré-condição: o ato fantasma está gravado");
@@ -269,7 +272,8 @@ if (!connectionString) {
         charge_ids: [dailies[0]!.id],
       }), "ato parcial");
       assert.equal(partial.receipt.settledCount, 1, "parcial carimba só a linha selecionada");
-      assert.equal(partial.receipt.settledTotal, "40.00", "parcial registra só o recebido");
+      assert.equal(partial.receipt.amount, "40.00", "parcial registra só o valor realmente recebido");
+      assert.equal(partial.receipt.settledTotal, "120.00", "settledTotal é o campo legado: Σ do ledger após o ato");
       const meio = await snapshot(h, s.tenantId, s.processId);
       assert.equal(meio.settled, 1, "uma linha quitada");
       assert.equal(meio.paid, "40.00", "o título reflete o valor realmente recebido");
@@ -500,12 +504,12 @@ async function seedPhantomAct(h: Harness, s: Seed, accountId: string, chargeId: 
         direction: "receivable",
         party_type: "other",
         party_name: "Responsavel nao identificado",
-        amount: 150,
+        amount: 300,
         currency: "BRL",
         issue_date: occurredAt,
         due_date: occurredAt,
         paid_amount: 150,
-        status: "paid",
+        status: "partially_paid",
         competencia,
         source_type: "impound_process",
         source_id: s.processId,
