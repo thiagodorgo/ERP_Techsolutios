@@ -5,7 +5,7 @@ import "dotenv/config";
 import type { PrismaClient } from "@prisma/client";
 
 import { createPrismaClient } from "../src/database/pg-connection.js";
-import { setTenantRlsContext } from "../src/database/rls.js";
+import { withTenantRls } from "../src/database/rls.js";
 import {
   hasYardModule,
   provisionYardChecklistTemplates,
@@ -81,13 +81,12 @@ export async function provisionarModelosDePatio(
   let falhas = 0;
   const falhaIds: string[] = [];
 
-  // Transação única: cada organização recebe setTenantRlsContext + provisionar
-  try {
-    await client.$transaction(async (tx) => {
-      for (const org of alvos) {
-        try {
-          await setTenantRlsContext(tx , org.id);
-          const resultado = await provisionar(tx , {
+  if (opcoes.aplicar) {
+    // --aplicar: uma transação por organização. Falha em uma não para as outras.
+    for (const org of alvos) {
+      try {
+        await withTenantRls(client, org.id, async (tx) => {
+          const resultado = await provisionar(tx, {
             tenantId: org.id,
             actorUserId: null,
             trigger: "backfill",
@@ -96,30 +95,69 @@ export async function provisionarModelosDePatio(
           modelosCriados += resultado.created.length;
           regrasCriadas += resultado.rulesCreated;
           if (resultado.created.length > 0) provisionadas += 1;
-        } catch (erro) {
-          falhas += 1;
-          falhaIds.push(org.id);
-        }
+        });
+      } catch (erro) {
+        falhas += 1;
+        falhaIds.push(org.id);
       }
+    }
+  } else {
+    // Simulação: transação única, conta tudo, desfaz no final.
+    try {
+      await client.$transaction(async (tx) => {
+        for (const org of alvos) {
+          try {
+            await withTenantRls(
+              { $transaction: async <T>(fn: (tx2: Parameters<typeof provisionar>[0]) => Promise<T>) => fn(tx) } as unknown as PrismaClient,
+              org.id,
+              async (tx2) => {
+                const resultado = await provisionar(tx2, {
+                  tenantId: org.id,
+                  actorUserId: null,
+                  trigger: "backfill",
+                  publishAuditEvent: false,
+                });
+                modelosCriados += resultado.created.length;
+                regrasCriadas += resultado.rulesCreated;
+                if (resultado.created.length > 0) provisionadas += 1;
+              },
+            );
+          } catch (erro) {
+            falhas += 1;
+            falhaIds.push(org.id);
+          }
+        }
 
-      if (!opcoes.aplicar) throw new SimulacaoDesfeita({ ...baseRelatorio() }); // PROV-SIMULA
-    });
-  } catch (erro) {
-    if (erro instanceof SimulacaoDesfeita) {
-      // Simulação: resultado acima já contém a contagem real
-    } else {
+        throw new SimulacaoDesfeita({
+          organizacoes: orgs.length,
+          com_patio: alvos.length,
+          a_provisionar: provisionadas,
+          provisionadas: 0,
+          modelos_criados: modelosCriados,
+          regras_criadas: regrasCriadas,
+          falhas,
+          incompletas_depois: 0,
+        }); // PROV-SIMULA
+      });
+    } catch (erro) {
+      if (erro instanceof SimulacaoDesfeita) {
+        return {
+          linhas: [],
+          codigoDeSaida: 0,
+          ...erro.resultado,
+        };
+      }
       throw erro;
     }
   }
 
-  // Conferência final (com --aplicar)
+  // Conferência final (com --aplicar): uma organização por vez, sob RLS.
   let incompletasDepois = 0;
   if (opcoes.aplicar && falhas === 0) {
     for (const org of alvos) {
       try {
-        await client.$transaction(async (tx) => {
-          await setTenantRlsContext(tx , org.id);
-          const temModelo = await (tx ).$queryRawUnsafe<Array<{ type: string }>>(
+        await withTenantRls(client, org.id, async (tx) => {
+          const temModelo = await tx.$queryRawUnsafe<Array<{ type: string }>>(
             `SELECT DISTINCT schema->>'vehicleInspectionType' AS type FROM checklist_templates WHERE tenant_id = $1::uuid AND schema->>'kind' = 'yard_inspection'`,
             org.id,
           );
@@ -139,7 +177,7 @@ export async function provisionarModelosDePatio(
     `organizacoes=${orgs.length}`,
     `com_patio=${alvos.length}`,
     `a_provisionar=${provisionadas}`,
-    `provisionadas=${provisionadas}`,
+    `provisionadas=${opcoes.aplicar ? provisionadas : 0}`,
     `modelos_criados=${modelosCriados}`,
     `regras_criadas=${regrasCriadas}`,
     `falhas=${falhas}`,
@@ -156,16 +194,12 @@ export async function provisionarModelosDePatio(
     organizacoes: orgs.length,
     com_patio: alvos.length,
     a_provisionar: provisionadas,
-    provisionadas,
+    provisionadas: opcoes.aplicar ? provisionadas : 0,
     modelos_criados: modelosCriados,
     regras_criadas: regrasCriadas,
     falhas,
     incompletas_depois: incompletasDepois,
   };
-}
-
-function baseRelatorio(): { modelos_criados: number; regras_criadas: number; provisionadas: number } {
-  return { modelos_criados: 0, regras_criadas: 0, provisionadas: 0 };
 }
 
 async function main(): Promise<void> {

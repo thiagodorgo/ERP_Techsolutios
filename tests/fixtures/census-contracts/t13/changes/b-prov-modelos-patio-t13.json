@@ -1,26 +1,48 @@
-[
-  {
-    "reason": "yard-checklist.provisioning.ts: acessa checklist_templates, checklist_template_components e checklist_applicability_rules via tx recebido de transação com contexto RLS definido (assertTenantContext no passo 1)",
-    "file": "src/modules/checklists/yard-checklist.provisioning.ts",
-    "table": "checklist_templates",
-    "operation": "write"
-  },
-  {
-    "reason": "yard-checklist.provisioning.ts: acessa checklist_templates, checklist_template_components e checklist_applicability_rules via tx recebido de transação com contexto RLS definido (assertTenantContext no passo 1)",
-    "file": "src/modules/checklists/yard-checklist.provisioning.ts",
-    "table": "checklist_template_components",
-    "operation": "write"
-  },
-  {
-    "reason": "yard-checklist.provisioning.ts: acessa checklist_templates, checklist_template_components e checklist_applicability_rules via tx recebido de transação com contexto RLS definido (assertTenantContext no passo 1)",
-    "file": "src/modules/checklists/yard-checklist.provisioning.ts",
-    "table": "checklist_applicability_rules",
-    "operation": "write"
-  },
-  {
-    "reason": "tenant-modules.prisma.ts: writeModules agora abre transação com setTenantRlsContext como primeira instrução",
-    "file": "src/modules/subscription-billing/plans/tenant-modules.prisma.ts",
-    "table": "tenants",
-    "operation": "write"
-  }
-]
+{
+  "schemaVersion": 1,
+  "id": "b-prov-modelos-patio-t13",
+  "reason": "B-PROV-MODELOS-PATIO: yard-checklist.provisioning.ts acessa checklist_templates, checklist_template_components e checklist_applicability_rules via tx recebido de transação com contexto RLS definido (assertTenantContext no passo 1); tenant-modules.prisma.ts abre $transaction com setTenantRlsContext como primeira instrução.",
+  "decisionRef": "B-PROV-MODELOS-PATIO-PR-778",
+  "operations": [
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/checklists/yard-checklist.provisioning.ts\t-.assertTenantContext\ttx\tRAW-SQL($queryRawUnsafe) OPACO\t?\tPARAMETRO(tx)\t×1",
+      "reason": "assertTenantContext lê o GUC para conferir que o contexto de tenant bate com o tenantId informado; tx recebido de transação com setTenantRlsContext como 1ª instrução."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/checklists/yard-checklist.provisioning.ts\t-.lockTenantRow\ttx\tRAW-SQL($queryRaw) OPACO\t?\tPARAMETRO(tx)\t×1",
+      "reason": "lockTenantRow trava a linha da organização com FOR UPDATE antes de provisionar; tenants é tabela GLOBAL sem RLS; tx recebido de transação com contexto RLS."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/checklists/yard-checklist.provisioning.ts\t-.organizationRuleExists\ttx\tRAW-SQL($queryRawUnsafe)\tchecklist_applicability_rules\tPARAMETRO(tx)\t×1",
+      "reason": "organizationRuleExists verifica se já existe regra da organização para o tipo+role antes de criar; tx recebido de transação com contexto RLS."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/checklists/yard-checklist.provisioning.ts\t-.provisionYardChecklistTemplates\ttx.checklistApplicabilityRule\tchecklistApplicabilityRule.create\tchecklist_applicability_rules\tPARAMETRO(tx)\t×1",
+      "reason": "Cria regra de aplicabilidade do modelo sob o tx da transação com contexto RLS definido."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/checklists/yard-checklist.provisioning.ts\t-.provisionYardChecklistTemplates\ttx.checklistTemplate\tchecklistTemplate.create\tchecklist_templates\tPARAMETRO(tx)\t×1",
+      "reason": "Cria modelo de checklist sob o tx da transação com contexto RLS definido."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/checklists/yard-checklist.provisioning.ts\t-.provisionYardChecklistTemplates\ttx.checklistTemplateComponent\tchecklistTemplateComponent.createMany\tchecklist_template_components\tPARAMETRO(tx)\t×1",
+      "reason": "Cria componentes do modelo sob o tx da transação com contexto RLS definido."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/checklists/yard-checklist.provisioning.ts\t-.templateExists\ttx\tRAW-SQL($queryRawUnsafe)\tchecklist_templates\tPARAMETRO(tx)\t×1",
+      "reason": "templateExists verifica se já existe modelo do tipo antes de criar; tx recebido de transação com contexto RLS."
+    },
+    {
+      "kind": "add",
+      "key": "L2\tsrc/modules/checklists/yard-checklist.provisioning.ts\tnew AuditLogRepository(tx)\tPARAMETRO(tx)\t×1",
+      "reason": "recordProvisioningTrail cria AuditLogRepository com o tx da transação; a trilha de auditoria fica sob o mesmo contexto RLS."
+    }
+  ]
+}

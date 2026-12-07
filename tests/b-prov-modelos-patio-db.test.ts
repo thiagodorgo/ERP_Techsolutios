@@ -445,6 +445,10 @@ if (!connectionString) {
       provisionar: provisionYardChecklistTemplates,
     });
     assert.equal(relSim.codigoDeSaida, 0);
+    assert.equal(relSim.a_provisionar, 1, 'sim: só X precisa provisionar');
+    assert.equal(relSim.provisionadas, 0, 'sim: nada foi gravado');
+    assert.equal(relSim.modelos_criados, 4);
+    assert.equal(relSim.regras_criadas, 8);
 
     // (ii) aplicar provisiona X, não Y (já tem) nem Z (sem pátio)
     const relApl = await provisionarModelosDePatio(h.role.client, {
@@ -454,6 +458,8 @@ if (!connectionString) {
     });
     assert.equal(relApl.codigoDeSaida, 0);
     assert.equal(relApl.falhas, 0);
+    assert.equal(relApl.incompletas_depois, 0, 'conferência pós-aplicação OK');
+    assert.equal(relApl.provisionadas, 1);
 
     await comContexto(h, tX, async (tx) => {
       const mX = await contarMarcadores(tx, tX);
@@ -481,6 +487,17 @@ if (!connectionString) {
     });
     assert.equal(rel2.codigoDeSaida, 0);
     assert.equal(rel2.modelos_criados, 0);
+
+    // (iv) cliente administrador recusado com código 2
+    const relAdmin = await provisionarModelosDePatio(h.admin, {
+      aplicar: true,
+      somenteOrganizacoes: [tX, tY, tZ],
+      provisionar: provisionYardChecklistTemplates,
+    });
+    assert.equal(relAdmin.codigoDeSaida, 2);
+    assert.ok(relAdmin.linhas.includes('recusado=papel_com_bypass'));
+    assert.equal(relAdmin.organizacoes, 0);
+    assert.equal(relAdmin.modelos_criados, 0);
 
     // (v) falha em uma não para as outras
     const failingProv: YardProvisioner = async (tx, input) => {

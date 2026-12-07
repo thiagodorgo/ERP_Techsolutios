@@ -70,7 +70,7 @@ Eventos cobertos nesta rodada:
 - `checklist_template.created`
 - `checklist_template.updated`
 - `checklist_template.published`
-- checklist_template.deleted`r
+- `checklist_template.deleted`
 - `checklist_template.yard_defaults_provisioned`
 - `checklist_run.created`
 - `checklist_run.updated`
@@ -123,3 +123,4 @@ node --test --import tsx tests/audit-security.test.ts
 ```
 
 `tests/audit-security.test.ts` requer `DATABASE_URL`, PostgreSQL ativo e migrations aplicadas.
+

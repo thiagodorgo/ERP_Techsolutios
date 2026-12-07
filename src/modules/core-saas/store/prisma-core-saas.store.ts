@@ -1,4 +1,4 @@
-import type { Prisma, PrismaClient } from "@prisma/client";
+﻿import type { Prisma, PrismaClient } from "@prisma/client";
 
 import { prisma } from "../../../database/prisma.js";
 import { setTenantRlsContext, withTenantRls, withTenantRlsBudget } from "../../../database/rls.js";
