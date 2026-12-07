@@ -34,6 +34,7 @@ import {
   ChecklistTemplateInUseError,
   ChecklistTemplateStaleError,
   InMemoryChecklistRepository,
+  type AfterRunInserted,
   type ChecklistRepository,
   type RepositoryRunDetails,
 } from "./checklist.repository.js";
@@ -319,7 +320,12 @@ export class ChecklistService {
   // fase a vistoria nasceu.
   async createRun(
     actor: ActorContext,
-    input: CreateChecklistRunInput & { readonly role?: ChecklistRunRole },
+    input: CreateChecklistRunInput & {
+      readonly role?: ChecklistRunRole;
+      // B-LEG-M02-03a — repassado ao repositório, que o executa DENTRO da transação da inserção: é como a
+      // vistoria de pátio grava o vínculo AUTO ao processo na mesma unidade atômica da run (§2.3 do plano).
+      readonly afterRunInserted?: AfterRunInserted;
+    },
   ): Promise<ChecklistRun> {
     // B-O6R-07c-b1 (plano 07c-b.4: `createRun` também passa pelo escopo) — hoje o papel de campo não tem
     // `checklist_runs:create` (a entrada do lote é `OS·SEM-ALCANCE`); se vier a ter, a vistoria que ele abre numa OS

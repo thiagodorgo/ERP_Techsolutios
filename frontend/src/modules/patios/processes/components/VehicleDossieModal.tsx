@@ -6,7 +6,7 @@ import { createPortal } from "react-dom";
 import { Alert, Button, Card, EmptyState, Modal, Skeleton, Tabs } from "../../../../components/ui";
 import { usePermissions } from "../../../../providers/PermissionProvider";
 import { useTenantContext } from "../../../../providers/TenantProvider";
-import { isIssuingBranchSettled, useIssuingBranch } from "../../../registry/branches/useIssuingBranch";
+import { isIssuingBranchSettled, isIssuingLogoSettled, useIssuingBranch, useIssuingLogo } from "../../../registry/branches/useIssuingBranch";
 import { AuctionPanel } from "../../auction/components/AuctionPanel";
 import { GuiaDebitos } from "../../charges/components/GuiaDebitos";
 import { LancamentoChargeModal } from "../../charges/components/LancamentoChargeModal";
@@ -342,14 +342,18 @@ export function VehicleDossieModal({ processId, onClose }: { readonly processId:
   const canReadCharging = can("charging:read") && can("screen:impound_charges");
   // B-LEG-M12-11b (emenda E-M12-11b-A2-A3, item 1) — a marca da filial do pátio entra no dossiê impresso; o botão
   // só libera depois de ela estar decidida (logo decodificado, ou sem logo/sem filial), senão sairia sem a imagem.
-  const issuingBranch = useIssuingBranch(canRead && process ? context : undefined, process?.yardId);
+  // B-LEG-IMPRESSOS-F2b (E4.1/E5.3) — o logo vem à parte do cadastro (todo membro da organização vê a imagem); o
+  // cadastro não baixa imagem (modo external) e o botão espera as DUAS decisões.
+  const issuingBranch = useIssuingBranch(canRead && process ? context : undefined, process?.yardId, undefined, { logoMode: "external" });
+  const printLogo = useIssuingLogo(canRead && process ? context : undefined, process?.yardId);
   const printReady = Boolean(
     process &&
       !loading &&
       historyLoaded &&
       (!canReadCharging || statementLoaded) &&
       (!canReadChecklist || checklistLoaded) &&
-      isIssuingBranchSettled(issuingBranch),
+      isIssuingBranchSettled(issuingBranch) &&
+      isIssuingLogoSettled(printLogo),
   );
 
   // O carimbo "Emitido em" reflete a HORA do clique. Escopa a supressão do app à classe body.dossie-printing (só
@@ -448,6 +452,7 @@ export function VehicleDossieModal({ processId, onClose }: { readonly processId:
                 issuedAt={issuedAt}
                 orgName={orgName}
                 issuingBranch={issuingBranch}
+                printLogo={printLogo}
                 yardName={yardName}
                 currentSpot={currentSpot}
                 inspection={inspection}

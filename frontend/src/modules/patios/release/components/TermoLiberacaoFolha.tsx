@@ -1,0 +1,299 @@
+import type { ReactNode } from "react";
+
+import { BranchLetterhead, TERMO_PAGE_WIDTH_PT, TERMO_TEXT_FILL } from "../../../registry/branches/components/BranchLetterhead";
+import type { ReleaseTerm } from "../release.types";
+
+// B-LEG-IMPRESSOS-F2b — a folha do termo de liberação no MOLDE do sistema velho (D-DONO-0512-IMPRESSOS-IGUAL-LEGADO):
+// mesma página A4 em pt, mesma ordem de desenho, mesmo texto fixo e mesma geometria do `imprLiberacao` do velho
+// (jsPDF A4, y = linha de base, texto cinza 40). Componente PURO: tudo chega por propriedade (o termo vem da rota
+// GET /impound-processes/:id/release/term; o logo, já autenticado, como object URL). Sem dado → valor vazio no lugar
+// do valor, como o velho. Itens cobrados (#34–#35) e o dado da observação (#36) ficam para a F2c; o título segue
+// `term.titleVariant`, que hoje é sempre o comum (F2d).
+
+export const TERMO_PAGE_HEIGHT_PT = 841.89;
+
+const FONT_FAMILY = "Helvetica, Arial, sans-serif";
+const RULE_X1 = 20;
+const RULE_X2 = 580;
+const MONTHS = ["Janeiro", "Fevereiro", "Março", "Abril", "Maio", "Junho", "Julho", "Agosto", "Setembro", "Outubro", "Novembro", "Dezembro"] as const;
+
+const DECLARATION_LINES = [
+  "Para os devidos fins, DECLARO ter recebido o veículo mencionado nas mesmas condições no momento de seu ",
+  "recolhimento, e ainda, declaro ter vistoriado o veículo e constatado não haver qualquer outra situação que",
+  "desabone a empresa responsável pela guarda e segurança do veículo.",
+  "Em caso de anomalias ou avarias de qualquer espécie no bem, o mesmo deve ser imediatamente relatado para",
+  "a empresa responsável pela guarda no momento de sua retirada, sendo que, não feito no momento da retirada,",
+  "compreende-se a fidelidade de condições, como no momento de seu recolhimento.",
+] as const;
+const DECLARATION_FIRST_Y = 615;
+const DECLARATION_STEP = 12;
+const SIGNATURE_LINE = "______________________________________";
+
+export type TermoLiberacaoFolhaProps = {
+  readonly term: ReleaseTerm;
+  /** Object URL do logo já decodificado; ausente → a caixa do logo fica vazia. */
+  readonly logoUrl?: string | null;
+  /** Saldo devedor da liberação judicial ("0.00"). Presente → variante judicial (sem chamador até a liberação judicial existir). */
+  readonly judicialBalance?: string | null;
+  /** Observação dos itens cobrados (sem chamador até a F2c). Vazia → nem rótulo nem texto. */
+  readonly observation?: string;
+  /** "Hoje" para o local e data quando não há data de saída (injetável no teste). */
+  readonly today?: Date;
+};
+
+/** "1234.5" → 123450 centavos; texto que não é número → 0 (o velho imprime 0,00). */
+function toCents(raw: string): number {
+  const match = /^(-?)(\d+)(?:\.(\d{1,2}))?$/.exec(raw.trim());
+  if (!match) return 0;
+  const cents = Number(match[2]) * 100 + Number((match[3] ?? "").padEnd(2, "0"));
+  return match[1] ? -cents : cents;
+}
+
+/** Centavos → "1.234,56" (o `number_format(v, 2, ',', '.')` do velho, sem símbolo). */
+function formatAmount(cents: number): string {
+  const negative = cents < 0;
+  const abs = Math.abs(cents);
+  const integer = String(Math.floor(abs / 100)).replace(/\B(?=(\d{3})+(?!\d))/g, ".");
+  return `${negative ? "-" : ""}${integer},${String(abs % 100).padStart(2, "0")}`;
+}
+
+function toDate(value: string | Date | null | undefined): Date | null {
+  if (!value) return null;
+  const date = value instanceof Date ? value : new Date(value);
+  return Number.isNaN(date.getTime()) ? null : date;
+}
+
+/** dd/mm/aaaa no fuso do navegador (o termo não traz o fuso do pátio). */
+function formatShortDate(value: string | null): string {
+  const date = toDate(value);
+  if (!date) return "";
+  return `${String(date.getDate()).padStart(2, "0")}/${String(date.getMonth() + 1).padStart(2, "0")}/${date.getFullYear()}`;
+}
+
+/** "<cidade>, dd de Mês de aaaa" (mês por extenso, inicial maiúscula). */
+function formatPlaceDate(city: string, date: Date): string {
+  return `${city}, ${String(date.getDate()).padStart(2, "0")} de ${MONTHS[date.getMonth()]} de ${date.getFullYear()}`;
+}
+
+function Text({
+  k,
+  x,
+  y,
+  size,
+  bold = false,
+  children,
+}: {
+  readonly k: string;
+  readonly x: number;
+  readonly y: number;
+  readonly size: number;
+  readonly bold?: boolean;
+  readonly children: ReactNode;
+}) {
+  return (
+    <text x={x} y={y} fontSize={size} fontWeight={bold ? "bold" : "normal"} fill={TERMO_TEXT_FILL} data-termo={k} xmlSpace="preserve">
+      {children}
+    </text>
+  );
+}
+
+function Rule({ y }: { readonly y: number }) {
+  return <line x1={RULE_X1} y1={y} x2={RULE_X2} y2={y} stroke="#000000" strokeWidth={0.2} data-termo-regua="" />;
+}
+
+type FieldRow = { readonly key: string; readonly label: string; readonly x: number; readonly y: number; readonly valueX: number; readonly value: string };
+
+function Field({ row }: { readonly row: FieldRow }) {
+  return (
+    <>
+      <Text k={`label:${row.key}`} x={row.x} y={row.y} size={8}>
+        {row.label}
+      </Text>
+      <Text k={`value:${row.key}`} x={row.valueX} y={row.y} size={8} bold>
+        {row.value}
+      </Text>
+    </>
+  );
+}
+
+export function TermoLiberacaoFolha({ term, logoUrl = null, judicialBalance = null, observation = "", today }: TermoLiberacaoFolhaProps) {
+  const isJudicial = judicialBalance != null;
+  const isPrfTitle = term.titleVariant === "PRF";
+  const amountCents = toCents(isJudicial ? judicialBalance : term.amount.receivedTotal);
+  const showObservation = observation.trim().length > 0;
+  const showReceiptFooter = !isJudicial && amountCents !== 0;
+  // No velho o valor e a data herdam o peso do último texto desenhado: negrito (seção de itens) sem observação,
+  // normal depois do texto da observação.
+  const amountBold = !showObservation;
+  const plateLabelX = 43;
+  const isForeign = term.recipient.documentKind === "FOREIGN";
+
+  const releasedAt = term.amount.releasedAt;
+  let dateLine: string | null;
+  if (isJudicial) dateLine = releasedAt ? `Data da Saída: ${formatShortDate(releasedAt)}` : null;
+  else if (amountCents === 0) dateLine = `Data da Saída: ${formatShortDate(releasedAt)}`;
+  else dateLine = `Data do Recebimento: ${formatShortDate(term.amount.paidAt)}`;
+  const placeDate = formatPlaceDate(term.yard.city, toDate(releasedAt) ?? today ?? new Date());
+
+  const vehicle: readonly FieldRow[] = [
+    { key: "enteredDate", label: "Entrada:", x: 36, y: 180, valueX: 70, value: term.vehicle.enteredDate },
+    { key: "enteredTime", label: "Hora:", x: 190, y: 180, valueX: 215, value: term.vehicle.enteredTime },
+    { key: "origin", label: "Origem:", x: 37, y: 190, valueX: 70, value: term.vehicle.origin },
+    { key: "removalDocumentNumber", label: "DRV:", x: 190, y: 190, valueX: 215, value: term.vehicle.removalDocumentNumber },
+    { key: "typeName", label: "Tipo:", x: 345, y: 190, valueX: 370, value: term.vehicle.typeName },
+    { key: "plate", label: "Placa:", x: plateLabelX, y: 200, valueX: 70, value: term.vehicle.plate },
+    { key: "brand", label: "Marca:", x: 185, y: 200, valueX: 215, value: term.vehicle.brand },
+    { key: "model", label: "Modelo:", x: 335, y: 200, valueX: 370, value: term.vehicle.model },
+    { key: "color", label: "Cor:", x: 50, y: 210, valueX: 70, value: term.vehicle.color },
+    { key: "chassis", label: "Chassi:", x: 183, y: 210, valueX: 215, value: term.vehicle.chassis },
+    { key: "renavam", label: "Renavan:", x: 329, y: 210, valueX: 370, value: term.vehicle.renavam },
+    { key: "ownerName", label: "Proprietário:", x: 21, y: 220, valueX: 70, value: term.vehicle.ownerName },
+    { key: "ownerDocument", label: "CPF/CNPJ:", x: 322, y: 220, valueX: 370, value: term.vehicle.ownerDocument },
+  ];
+  const recipient: readonly FieldRow[] = [
+    { key: "recipientName", label: "Nome:", x: 40, y: 260, valueX: 70, value: term.recipient.name },
+    isForeign
+      ? { key: "recipientDocument", label: "Identificação:", x: 285, y: 260, valueX: 370, value: term.recipient.document }
+      : { key: "recipientDocument", label: "CPF/CNPJ:", x: 322, y: 260, valueX: 370, value: term.recipient.document },
+    { key: "recipientPhone", label: "Fone:", x: 43, y: 270, valueX: 70, value: term.recipient.phone },
+  ];
+  const yard: readonly FieldRow[] = [
+    { key: "yardAddress", label: "Endereço:", x: 30, y: 310, valueX: 70, value: term.yard.addressLine },
+    { key: "yardNeighborhood", label: "Bairro:", x: 43, y: 320, valueX: 70, value: term.yard.neighborhood },
+    { key: "yardCity", label: "Cidade:", x: 39, y: 330, valueX: 70, value: term.yard.cityState },
+  ];
+
+  return (
+    <svg
+      viewBox={`0 0 ${TERMO_PAGE_WIDTH_PT} ${TERMO_PAGE_HEIGHT_PT}`}
+      width="100%"
+      fontFamily={FONT_FAMILY}
+      style={{ display: "block", background: "#FFFFFF", fontKerning: "none" }}
+      data-termo-folha=""
+    >
+      <g data-termo-grupo="letterhead">
+        <BranchLetterhead
+          state={{ status: "idle" }}
+          variant="termo"
+          resolved={{
+            legalName: term.issuer.legalName,
+            document: term.issuer.document,
+            address: term.letterhead.address,
+            phone: term.letterhead.phone,
+            email: term.letterhead.email,
+            logoUrl,
+          }}
+        />
+      </g>
+      <g data-termo-grupo="title">
+        {isPrfTitle ? (
+          <>
+            <Text k="title1" x={80} y={110} size={16} bold>
+              TERMO DE LIBERAÇÃO DE VEÍCULO APREENDIDO PELA
+            </Text>
+            <Text k="title2" x={170} y={130} size={16} bold>
+              POLÍCIA RODOVIÁRIA FEDERAL
+            </Text>
+          </>
+        ) : (
+          <>
+            <Text k="title1" x={70} y={120} size={16} bold>
+              TERMO DE LIBERAÇÃO DE VEÍCULO REMOVIDO AO PÁTIO
+            </Text>
+            {isJudicial ? (
+              <Text k="subtitle" x={220} y={135} size={10}>
+                (Liberado por Ordem Judicial)
+              </Text>
+            ) : null}
+          </>
+        )}
+      </g>
+      <g data-termo-grupo="vehicle">
+        <Rule y={150} />
+        <Text k="sectionVehicle" x={30} y={165} size={12} bold>
+          Dados do Veículo
+        </Text>
+        {vehicle.map((row) => (
+          <Field key={row.key} row={row} />
+        ))}
+      </g>
+      <g data-termo-grupo="recipient">
+        <Rule y={230} />
+        <Text k="sectionRecipient" x={30} y={245} size={12} bold>
+          Responsável pela Retirada do Veículo
+        </Text>
+        {recipient.map((row) => (
+          <Field key={row.key} row={row} />
+        ))}
+      </g>
+      <g data-termo-grupo="yard">
+        <Rule y={280} />
+        <Text k="sectionYard" x={30} y={295} size={12} bold>
+          Dados do Pátio
+        </Text>
+        {yard.map((row) => (
+          <Field key={row.key} row={row} />
+        ))}
+        <Rule y={340} />
+      </g>
+      {showObservation ? (
+        <g data-termo-grupo="obs">
+          <Text k="obsLabel" x={30} y={490} size={8}>
+            Obs:
+          </Text>
+          <Text k="obsText" x={30} y={500} size={8}>
+            {observation}
+          </Text>
+        </g>
+      ) : null}
+      <g data-termo-grupo="amount">
+        <Text k="amount" x={30} y={575} size={12} bold={amountBold}>
+          {isJudicial ? "Saldo Devedor: R$ " : "Valor Recebido: R$ "}
+          {formatAmount(amountCents)}
+        </Text>
+      </g>
+      {dateLine != null ? (
+        <g data-termo-grupo="date">
+          <Text k="date" x={30} y={590} size={10} bold={amountBold}>
+            {dateLine}
+          </Text>
+        </g>
+      ) : null}
+      <g data-termo-grupo="declaration">
+        {DECLARATION_LINES.map((line, index) => (
+          <Text key={line} k={`declaration${index + 1}`} x={30} y={DECLARATION_FIRST_Y + DECLARATION_STEP * index} size={10}>
+            {line}
+          </Text>
+        ))}
+      </g>
+      <g data-termo-grupo="placeDate">
+        <Text k="placeDate" x={350} y={700} size={10}>
+          {placeDate}
+        </Text>
+      </g>
+      <g data-termo-grupo="signatures">
+        <Text k="signatureLineLeft" x={30} y={750} size={10}>
+          {SIGNATURE_LINE}
+        </Text>
+        <Text k="signatureLineRight" x={350} y={750} size={10}>
+          {SIGNATURE_LINE}
+        </Text>
+        <Text k="signatureLeft" x={70} y={762} size={10}>
+          Responsável pela Retirada
+        </Text>
+        <Text k="signatureRight" x={390} y={762} size={10}>
+          Responsável pela Entrega
+        </Text>
+      </g>
+      {showReceiptFooter ? (
+        <g data-termo-grupo="footnote">
+          <Text k="footnote" x={30} y={800} size={10}>
+            *Documento válido como RECIBO de quitação de débitos.
+          </Text>
+        </g>
+      ) : null}
+    </svg>
+  );
+}
+
+export default TermoLiberacaoFolha;

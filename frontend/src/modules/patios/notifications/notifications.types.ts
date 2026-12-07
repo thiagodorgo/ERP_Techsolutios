@@ -105,3 +105,47 @@ export type LoadStatus = "loading" | "ready" | "error" | "forbidden";
 
 // Bloco clicável que filtra a lista (D-PADRAO-BLOCOS-CLICAVEIS). "a-notificar:*" age na fila; "situacao:*" na trilha.
 export type NotificationsTarget = "vencidas" | "vencem-7-dias" | "vencem-8-14" | "vencem-15-21" | "vencem-depois-21" | "a-notificar" | "registradas" | "devidas" | "emitidas" | "dispensadas" | "falharam";
+
+// B-LEG-M08-05 (fatia 21A) — a carta ao proprietário (POST /impound-processes/:id/notifications/:nid/letter), na
+// allowlist do backend (`toNotificationLetterDto`). Vive só em memória, na ação de imprimir; nunca em storage.
+export type NotificationLetterAddress = {
+  readonly street: string;
+  readonly number: string | null;
+  readonly complement: string | null;
+  readonly neighborhood: string | null;
+  readonly city: string | null;
+  readonly state: string | null;
+  readonly postalCode: string | null;
+};
+
+export type NotificationLetterPerson = {
+  readonly roleLabel: string | null;
+  readonly name: string | null;
+  readonly address: NotificationLetterAddress | null;
+  readonly documentType: "CPF" | "CNPJ" | null;
+  readonly documentNumber: string | null;
+};
+
+export type NotificationLetter = {
+  readonly source: "dispatch" | "preview";
+  readonly restricted: boolean;
+  readonly restrictedReason?: "personal_data_permission_required";
+  /** Página 1: sempre o proprietário. Telefone só aqui (o molde não imprime Fone do comprador). */
+  readonly recipient: NotificationLetterPerson & {
+    readonly label: string;
+    readonly hasAddress: boolean;
+    readonly phone: string | null;
+  };
+  /** Página 2, quando há comprador ativo. */
+  readonly buyer: NotificationLetterPerson | null;
+  readonly issuer: {
+    readonly organizationName: string | null;
+    readonly branchCity: string | null;
+    readonly branchAddress: string | null;
+    readonly branchPhone: string | null;
+    readonly branchEmail: string | null;
+    /** Rodapé de sede: endereço, telefone e e-mail da pessoa jurídica da organização ("" quando falta). */
+    readonly footer: { readonly address: string; readonly phone: string; readonly email: string };
+  };
+  readonly marks: { readonly primaryLogoAvailable: boolean };
+};

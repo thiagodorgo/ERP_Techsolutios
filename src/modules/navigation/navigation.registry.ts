@@ -689,6 +689,7 @@ export const NAVIGATION_REGISTRY: readonly NavigationItem[] = [
     relatedEndpoints: [
       "GET /api/v1/impound-processes",
       "GET /api/v1/impound-processes/:processId/release",
+      "GET /api/v1/impound-processes/:processId/release/term",
       "POST /api/v1/impound-processes/:processId/release/start",
       "POST /api/v1/impound-processes/:processId/release/recipient",
       "POST /api/v1/impound-processes/:processId/release/checks",

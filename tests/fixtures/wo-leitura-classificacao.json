@@ -15,6 +15,15 @@
     "classe": "SEM-DADO-DE-OS",
     "nota": "permissão no serviço; work_order não registrado em attachment-entity-resolver"
   },
+  "GET /api/v1/auction-events": {
+    "classe": "NAO-ALCANCADA"
+  },
+  "GET /api/v1/auction-events/:eventId": {
+    "classe": "NAO-ALCANCADA"
+  },
+  "GET /api/v1/auction-events/:eventId/lots": {
+    "classe": "NAO-ALCANCADA"
+  },
   "GET /api/v1/audit-events": {
     "classe": "NAO-ALCANCADA"
   },
@@ -40,6 +49,9 @@
     "classe": "SEM-DADO-DE-OS"
   },
   "GET /api/v1/branches/:branchId/logo": {
+    "classe": "SEM-DADO-DE-OS"
+  },
+  "GET /api/v1/branches/logo-by-yard/:yardId": {
     "classe": "SEM-DADO-DE-OS"
   },
   "GET /api/v1/cheques": {
@@ -324,6 +336,9 @@
   "GET /api/v1/impound-processes/:processId/documents/:documentId/versions": {
     "classe": "SEM-DADO-DE-OS"
   },
+  "GET /api/v1/impound-processes/:processId/entry-charge-options": {
+    "classe": "NAO-ALCANCADA"
+  },
   "GET /api/v1/impound-processes/:processId/events": {
     "classe": "SEM-DADO-DE-OS"
   },
@@ -339,7 +354,13 @@
   "GET /api/v1/impound-processes/:processId/inspection/photos/history": {
     "classe": "SEM-DADO-DE-OS"
   },
+  "GET /api/v1/impound-processes/:processId/legal-restrictions": {
+    "classe": "SEM-DADO-DE-OS"
+  },
   "GET /api/v1/impound-processes/:processId/notifications": {
+    "classe": "SEM-DADO-DE-OS"
+  },
+  "GET /api/v1/impound-processes/:processId/notifications/:notificationId/dispatches": {
     "classe": "SEM-DADO-DE-OS"
   },
   "GET /api/v1/impound-processes/:processId/online-payment": {
@@ -359,6 +380,9 @@
   },
   "GET /api/v1/impound-processes/:processId/release": {
     "classe": "SEM-DADO-DE-OS"
+  },
+  "GET /api/v1/impound-processes/:processId/release/term": {
+    "classe": "NAO-ALCANCADA"
   },
   "GET /api/v1/impound-processes/:processId/verify": {
     "classe": "SEM-DADO-DE-OS"
@@ -463,6 +487,12 @@
     "classe": "SEM-DADO-DE-OS"
   },
   "GET /api/v1/mobile/technician/stock": {
+    "classe": "SEM-DADO-DE-OS"
+  },
+  "GET /api/v1/mobile/yard-checklists/:processId/available": {
+    "classe": "SEM-DADO-DE-OS"
+  },
+  "GET /api/v1/mobile/yard-processes": {
     "classe": "SEM-DADO-DE-OS"
   },
   "GET /api/v1/navigation/menu": {

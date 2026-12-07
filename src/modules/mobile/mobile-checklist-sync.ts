@@ -14,6 +14,10 @@ import {
   type ChecklistService,
 } from "../checklists/checklist.service.js";
 import {
+  createDefaultImpoundChecklistLinkService,
+  type ImpoundChecklistLinkService,
+} from "../impound/impound.checklist-link.service.js";
+import {
   ASSIGNMENT_CHANGED_CONFLICT_TYPE,
   ASSIGNMENT_CHANGED_NEXT_ACTION,
   isPreviouslyAssignedRefusal,
@@ -35,8 +39,15 @@ type MobileChecklistActionOutcome = "accepted" | "rejected" | "conflict" | "alre
 // que NÃO tem `create` e apenas RESPONDE/CONCLUI/ASSINA (answer/note/marker/divergence/ack/attachment/complete)
 // uma run já criada. No fluxo normal de campo a run nasce do despacho (efeito de domínio de
 // `field_dispatch:create`); este `run.create` cobre a criação manual/direta pelo operador.
+//
+// B-LEG-M02-03a — `checklist.yard_run_create` é a porta do GUINCHEIRO para a vistoria de pátio (custódia sem
+// OS). Ela NÃO é o `checklist.run_create` genérico: aquele exige `checklist_runs:create`, que o campo não tem
+// (D-CHK-DISPATCH-CREATE), e aceita `checklist_id`/`related_entity_*` do aparelho — autoridade que o cliente
+// não pode declarar. Aqui o servidor aceita só o alvo e a fase, resolve o modelo publicado pelo tipo
+// cadastrado do processo e grava a run com o vínculo AUTO ao dossiê numa transação só.
 type CanonicalChecklistActionType =
   | "checklist.run_create"
+  | "checklist.yard_run_create"
   | "checklist.item_answer"
   | "checklist.item_note"
   | "checklist.marker_create"
@@ -49,13 +60,17 @@ type ChecklistRunPermission =
   | "checklist_runs:create"
   | "checklist_runs:update"
   | "checklist_runs:complete"
-  | "checklist_runs:acknowledge";
+  | "checklist_runs:acknowledge"
+  // B-LEG-M02-03a — chave ESTREITA do B-LEG-M02-01 para criar a vistoria de pátio. Nenhuma permissão nova:
+  // o `field_technician` já a recebe no catálogo, e não recebe `checklist_runs:create` nem `impound:inspect`.
+  | "impound:yard_checklist_create";
 
 // Aliases crus do mobile atual → tipo canônico. Aceitar AMBOS é a decisão de design (opção "a" do comando):
 // zero quebra do app em produção enquanto a P0b não migra o codec.
 const ACTION_TYPE_ALIASES: Readonly<Record<string, CanonicalChecklistActionType>> = {
   "checklist.run_create": "checklist.run_create",
   "checklist_run.create": "checklist.run_create",
+  "checklist.yard_run_create": "checklist.yard_run_create",
   "checklist.item_answer": "checklist.item_answer",
   "checklist.item_note": "checklist.item_note",
   "checklist.marker_create": "checklist.marker_create",
@@ -74,6 +89,7 @@ const ACTION_TYPE_ALIASES: Readonly<Record<string, CanonicalChecklistActionType>
 // divergence/attachment→update, complete→complete, acknowledgement→acknowledge.
 const ACTION_PERMISSIONS: Readonly<Record<CanonicalChecklistActionType, ChecklistRunPermission>> = {
   "checklist.run_create": "checklist_runs:create",
+  "checklist.yard_run_create": "impound:yard_checklist_create",
   "checklist.item_answer": "checklist_runs:update",
   "checklist.item_note": "checklist_runs:update",
   "checklist.marker_create": "checklist_runs:update",
@@ -193,6 +209,10 @@ const TERMINAL_CONFLICT_NEXT_ACTIONS: Readonly<Record<string, string>> = {
   checklist_run_locked: "stop_retrying_and_request_run_reopen",
   // Vistoria cancelada não se reabre (não é prova de nada): o caminho é abrir outra pela ordem de serviço.
   checklist_run_cancelled: "stop_retrying_and_start_new_run",
+  // B-LEG-M02-03a — outra ação (ou outro aparelho) já abriu a vistoria desta custódia e fase: NÃO é sucesso
+  // falso nem reabertura. O `server_id` do conflito aponta a run que existe e o app a ADOTA (remapeamento
+  // local→servidor) para seguir respondendo nela; repetir a criação devolve o mesmo conflito para sempre.
+  yard_checklist_already_active: "adopt_existing_run_and_continue",
 };
 
 // Conflito de estado que o servidor AINDA pode resolver (ex.: a run vira `pending_acknowledgement` quando a
@@ -203,10 +223,14 @@ const RETRIABLE_CONFLICT_NEXT_ACTION = "refresh_checklist_run_and_retry";
 // foto em base64 seria trafegar binário numa resposta pública (§2.8). A omissão é DECLARADA (D-007).
 const REJECTED_VALUE_MAX_LENGTH = 240;
 
+/** B-LEG-M02-03a — resolvedor do serviço de pátio (DI: os testes injetam o double em memória). */
+export type YardChecklistServiceResolver = () => Promise<ImpoundChecklistLinkService>;
+
 export async function syncMobileChecklistActions(
   actor: AuthenticatedActor | undefined,
   body: unknown,
   resolveService: () => Promise<ChecklistService> = createDefaultChecklistService,
+  resolveYardService: YardChecklistServiceResolver = createDefaultImpoundChecklistLinkService,
 ): Promise<MobileChecklistSyncResponse> {
   assertSyncActor(actor);
   const request = parseSyncRequest(body);
@@ -234,7 +258,7 @@ export async function syncMobileChecklistActions(
       continue;
     }
 
-    const result = await processAction(service, actor, action);
+    const result = await processAction(service, resolveYardService, actor, action);
 
     if (result.status === "accepted") {
       syncReceipts.set(receiptKey, { fingerprint, result });
@@ -354,6 +378,7 @@ function parseAction(value: unknown): MobileChecklistAction {
 
 async function processAction(
   service: ChecklistService,
+  resolveYardService: YardChecklistServiceResolver,
   actor: AuthenticatedActor,
   action: MobileChecklistAction,
 ): Promise<MobileChecklistActionResult> {
@@ -369,6 +394,8 @@ async function processAction(
     switch (canonicalType) {
       case "checklist.run_create":
         return await handleRunCreate(service, actor, action);
+      case "checklist.yard_run_create":
+        return await handleYardRunCreate(await resolveYardService(), service, actor, action);
       case "checklist.item_answer":
       case "checklist.item_note":
         return await handleAnswer(service, actor, action, canonicalType);
@@ -424,6 +451,98 @@ async function handleRunCreate(
 
   const details = await service.getRun(actor, run.id);
   return acceptedResult(action, details);
+}
+
+// B-LEG-M02-03a — porta do GUINCHEIRO: vistoria de ENTRADA de uma custódia, com ou sem ordem de serviço.
+//
+// O aparelho declara SOMENTE o alvo e a fase. `tenant_id`, `checklist_id`/`template_id`, `role` e
+// `related_entity_*` NÃO são aceitos aqui: o servidor resolve modelo, papel e vínculo a partir do processo e
+// da regra de aplicabilidade publicada da organização. Chave extra é RECUSADA, não ignorada — payload que o
+// cliente manda "por via das dúvidas" viraria autoridade silenciosa sobre dado de outra organização (§2.1).
+const YARD_RUN_CREATE_PAYLOAD_KEYS: readonly string[] = ["processId", "process_id", "phase"];
+
+// A SAÍDA (`custody_exit`) segue no contrato que o B-LEG-M02-01 entregou, para o B-LEG-M02-04: gate de
+// liberação e comparação entrada × saída não são antecipados nesta fatia (§0 do plano).
+const YARD_RUN_CREATE_PHASE = "entry";
+
+async function handleYardRunCreate(
+  yard: ImpoundChecklistLinkService,
+  service: ChecklistService,
+  actor: AuthenticatedActor,
+  action: MobileChecklistAction,
+): Promise<MobileChecklistActionResult> {
+  const unexpected = Object.keys(action.payload).filter((key) => !YARD_RUN_CREATE_PAYLOAD_KEYS.includes(key));
+
+  if (unexpected.length > 0) {
+    throw routeError(
+      400,
+      "BAD_REQUEST",
+      "yard_run_create_payload_not_allowed",
+      `payload accepts only processId and phase (unexpected: ${unexpected.sort().join(", ")}).`,
+    );
+  }
+
+  const processId = parseRequiredString(
+    (action.payload.processId ?? action.payload.process_id) as unknown,
+    "processId",
+  );
+  const phase = parseRequiredString(action.payload.phase, "phase");
+
+  if (phase !== YARD_RUN_CREATE_PHASE) {
+    throw routeError(
+      422,
+      "YARD_CHECKLIST_PHASE_NOT_AVAILABLE",
+      "yard_checklist_phase_not_available",
+      "Somente a vistoria de entrada é criada pelo app nesta etapa.",
+    );
+  }
+
+  const outcome = await yard.createYardChecklistRunFromSync(actor, {
+    processId,
+    phase,
+    clientActionId: action.client_action_id,
+  });
+
+  if (outcome.kind === "conflict") {
+    return yardConflictResult(action, outcome.reason, outcome.runId);
+  }
+
+  const details = await service.getRun(actor, outcome.run.id);
+
+  // Mesmo `client_action_id` com alvo diferente: conflito de idempotência, NADA é mutado e a ação/blobs
+  // continuam na fila do aparelho (A-03).
+  if (outcome.kind === "payload_mismatch") {
+    return buildIdempotencyConflict(action, alreadyAppliedResult(action, details));
+  }
+
+  return outcome.kind === "replayed" ? alreadyAppliedResult(action, details) : acceptedResult(action, details);
+}
+
+function yardConflictResult(
+  action: MobileChecklistAction,
+  reason: string,
+  serverRunId: string,
+): MobileChecklistActionResult {
+  const terminalNextAction = TERMINAL_CONFLICT_NEXT_ACTIONS[reason];
+
+  return {
+    client_action_id: action.client_action_id,
+    type: action.type,
+    status: "conflict",
+    checklist_run_id: serverRunId,
+    conflict: {
+      conflict_type: reason,
+      server_id: serverRunId,
+      local: sanitizeActionForConflict(action),
+      next_action: terminalNextAction ?? RETRIABLE_CONFLICT_NEXT_ACTION,
+      retriable: terminalNextAction === undefined,
+    },
+    error: {
+      code: "MOBILE_SYNC_CONFLICT",
+      reason,
+      message: "A vistoria desta custódia e etapa já tem estado no servidor.",
+    },
+  };
 }
 
 async function handleAnswer(
