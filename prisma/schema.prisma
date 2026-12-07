@@ -2446,6 +2446,7 @@ model FinancialAccount {
   financial_titles  FinancialTitle[]
   financial_entries FinancialEntry[]
   cheques           Cheque[]
+  manual_settlements ImpoundManualSettlement[] // B-LEG-M03-04a — quitação manual no balcão
 
   @@unique([tenant_id, id])
   @@index([tenant_id, is_active])
@@ -2517,6 +2518,7 @@ model FinancialTitle {
   // Ω4-4 — lançamentos de caixa que LIQUIDAM este título (title_id preenchido pela liquidação).
   financial_entries FinancialEntry[]
   cheques           Cheque[]
+  manual_settlements ImpoundManualSettlement[] // B-LEG-M03-04a — quitação manual no balcão
   cost_center         CostCenter?            @relation(fields: [tenant_id, cost_center_id], references: [tenant_id, id], onDelete: Restrict)
   financial_category  FinancialCategory?     @relation("FinancialTitleHistoryCategory", fields: [financial_category_id], references: [id], onDelete: Restrict)
   // B-LEG-M04-02b — ato de lançar (1..N parcelas), origem e forma. A FK composta do lançamento e o CHECK de
@@ -2636,6 +2638,7 @@ model FinancialEntry {
   tenant             Tenant           @relation(fields: [tenant_id], references: [id], onDelete: Restrict)
   account            FinancialAccount @relation(fields: [tenant_id, account_id], references: [tenant_id, id], onDelete: Restrict)
   title              FinancialTitle?  @relation(fields: [tenant_id, title_id], references: [tenant_id, id], onDelete: Restrict)
+  manual_settlements   ImpoundManualSettlement[] // B-LEG-M03-04a — quitação manual no balcão
 
   // Idempotência da liquidação (unique PARCIAL (tenant_id, title_id, client_action_id) WHERE
   // client_action_id IS NOT NULL AND deleted_at IS NULL) vive SÓ na migration 20260812000000 — o
@@ -5039,9 +5042,9 @@ model ImpoundManualSettlement {
   actor_user_id       String   @db.Uuid // quem recebeu (sem FK nativa, como financial_titles.created_by)
   client_action_id    String // 1..120 (CHECK no SQL) — chave do cliente contra duplo clique
   request_fingerprint String // sha-256 (hex) do pedido canônico (CHECK no SQL)
-  title_id            String   @db.Uuid // FinancialTitle (FK composta tenant-first RESTRICT, SQL-only)
-  entry_id            String   @db.Uuid // FinancialEntry do recebimento (FK composta, SQL-only; UNIQUE por recebimento)
-  account_id          String   @db.Uuid // FinancialAccount que recebeu (FK composta, SQL-only)
+  title_id            String   @db.Uuid // FinancialTitle (FK composta tenant-first RESTRICT)
+  entry_id            String   @db.Uuid // FinancialEntry do recebimento (FK composta tenant-first RESTRICT; UNIQUE por recebimento)
+  account_id          String   @db.Uuid // FinancialAccount que recebeu (FK composta tenant-first RESTRICT)
   payment_method      String // cash|pix|boleto|card|transfer (allowlist da aplicação; check nunca — fluxo cheque)
   amount              Decimal  @db.Decimal(12, 2) // > 0 (CHECK no SQL) — valor REALMENTE recebido (BRL)
   paid_at             DateTime @db.Timestamptz(6)
@@ -5051,6 +5054,9 @@ model ImpoundManualSettlement {
   updated_at          DateTime @default(now()) @db.Timestamptz(6) // append-only: nunca muda (trigger no SQL)
   tenant              Tenant   @relation(fields: [tenant_id], references: [id], onDelete: Restrict)
   process             ImpoundProcess @relation(fields: [tenant_id, process_id], references: [tenant_id, id], onDelete: Restrict)
+  title               FinancialTitle   @relation(fields: [tenant_id, title_id], references: [tenant_id, id], onDelete: Restrict)
+  entry               FinancialEntry   @relation(fields: [tenant_id, entry_id], references: [tenant_id, id], onDelete: Restrict)
+  account             FinancialAccount @relation(fields: [tenant_id, account_id], references: [tenant_id, id], onDelete: Restrict)
   lines               ImpoundManualSettlementLine[]
 
   @@unique([tenant_id, id])
