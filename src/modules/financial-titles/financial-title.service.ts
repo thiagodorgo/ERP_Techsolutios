@@ -1164,6 +1164,12 @@ function amountToCentavos(amount: number): number {
   return Math.round(amount * 100);
 }
 
+/** Vencimento como ISO para o histórico. Títulos criados por `createForSource` podem não trazer o
+ * campo em runtime, então a serialização tolera ausência/null em vez de quebrar o PATCH inteiro. */
+function dueDateToIso(dueDate: Date | null | undefined): string | null {
+  return dueDate instanceof Date ? dueDate.toISOString() : null;
+}
+
 // -----------------------------------------------------------------------------------------------
 // B-LEG-M04-02c (§3.8) — montagem do `changes` do histórico. Lista FECHADA de campos: só o que o
 // contrato enumera, e nunca texto livre. O que entrou aqui é o que a junta confere (A19).
@@ -1176,7 +1182,7 @@ function launchedChanges(title: FinancialTitle): Record<string, unknown> {
     ...(title.installmentNumber === undefined ? {} : { installmentNumber: title.installmentNumber }),
     ...(title.installmentTotal === undefined ? {} : { installmentTotal: title.installmentTotal }),
     amount: title.amount,
-    dueDate: title.dueDate.toISOString(),
+    dueDate: dueDateToIso(title.dueDate),
   };
 }
 
@@ -1192,7 +1198,7 @@ function updatedChanges(before: FinancialTitle, after: FinancialTitle): Record<s
     changes[field] = { from: from ?? null, to: to ?? null };
   };
   pair("amount", before.amount, after.amount);
-  pair("dueDate", before.dueDate.toISOString(), after.dueDate.toISOString());
+  pair("dueDate", dueDateToIso(before.dueDate), dueDateToIso(after.dueDate));
   pair("document", before.document, after.document);
   pair("accountId", before.accountId, after.accountId);
   pair("costCenterId", before.costCenterId, after.costCenterId);
