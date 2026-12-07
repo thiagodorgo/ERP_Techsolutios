@@ -358,6 +358,7 @@
  "PATCH /api/v1/operations/dispatches/:dispatchId/status": "{field_operations}",
  "PATCH /api/v1/operator-profiles/:profileId": "{master_data}",
  "PATCH /api/v1/parties/:partyId": "{customers,suppliers,patios,finance}",
+ "PATCH /api/v1/parties/:partyId/address": "{customers,suppliers,patios,finance}",
  "PATCH /api/v1/platform/billing/economic-groups/:groupId": "PLATAFORMA",
  "PATCH /api/v1/platform/billing/plans/:planId": "PLATAFORMA",
  "PATCH /api/v1/platform/billing/statements/:statementId/adjustment": "PLATAFORMA",
