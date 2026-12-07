@@ -85,6 +85,12 @@ export type PatiosDashboardSummary = {
   readonly openLots: number;
   readonly auctionRevenue: AuctionRevenueSummary;
   readonly deadlineAlerts: readonly DeadlineAlert[];
+  /**
+   * B-LEG-M13-06 (fatia 06a) — bloco presente SOMENTE quando a chamada traz o período (`startDate`+`endDate`).
+   * Sem período o painel devolve exatamente o JSON de hoje (estado ATUAL), sem esta chave — nunca `undefined`
+   * serializado, para não mudar o contrato vigente (T-11).
+   */
+  readonly statistics?: PatiosStatistics;
 };
 
 export type PatiosDashboardSummaryInput = {
@@ -103,4 +109,150 @@ export class PatiosDashboardError extends Error {
     super(message);
     this.name = "PatiosDashboardError";
   }
+}
+
+// ── B-LEG-M13-06 (fatia 06a) — estatísticas por período (paridade mínima com relatorioEstatisticas.php) ──────
+// D-MIG-PARIDADE-MINIMA: os 5 indicadores do velho (Apreendidos, Liberados, Renajud, Furto/Roubo, Pendências)
+// com quantidade e percentual sobre o total de apreendidos, mais a lista analítica e a série mensal do gráfico.
+// Nenhum card nasce desativado: `process_legal_restrictions` está na main desde o #771 (B-LEG-M01-04a), então os
+// três indicadores de restrição contam dado real e devolvem zero honesto (Emenda 2/3; D-007: nunca inventa número).
+export const STATISTIC_INDICATOR_KEYS = ["apprehended", "released", "renajud", "theft", "financial_pending"] as const;
+export type StatisticIndicatorKey = (typeof STATISTIC_INDICATOR_KEYS)[number];
+
+// Rótulos de negócio (§B3: a tela nunca mostra termo técnico). M33 mede o literal de `financial_pending`.
+export const STATISTIC_INDICATOR_LABELS: Readonly<Record<StatisticIndicatorKey, string>> = {
+  apprehended: "Apreendidos",
+  released: "Liberados",
+  renajud: "Renajud",
+  theft: "Furto/Roubo",
+  financial_pending: "Pendências Financeiras",
+};
+
+export type StatisticIndicator = {
+  readonly key: StatisticIndicatorKey;
+  readonly label: string;
+  readonly count: number;
+  /** "12.50" (2 casas) ou `null` quando a base (apreendidos do período) é zero — a UI mostra "—". */
+  readonly percent: string | null;
+  readonly enabled: boolean;
+};
+
+// As 10 colunas analíticas do velho (Placa, Entrada, Saída, Débitos, Bloqueio, Qnt.Autos, Furto/Roubo, Situação,
+// Tipo Veículo, Motivo da Remoção) + as três marcas de restrição usadas pelo filtro dos cards (Emenda 3 §E3.2).
+export type StatisticRow = {
+  readonly processId: string;
+  readonly plate: string;
+  /** "YYYY-MM-DD" em UTC (a mesma janela meio-aberta UTC do período); `null` quando o processo não tem entrada. */
+  readonly entryDate: string | null;
+  readonly exitDate: string | null;
+  /** Decimal em string com 2 casas — dinheiro nunca float (invariante da casa). */
+  readonly debts: string;
+  readonly blockCode: string | null;
+  readonly autoCount: number | null;
+  readonly theftFlag: boolean;
+  readonly renajudFlag: boolean;
+  readonly financingFlag: boolean;
+  readonly status: string;
+  readonly vehicleType: string | null;
+  readonly removalReason: string | null;
+};
+
+/** Série do gráfico de entradas × liberações por mês (T-19; decisão do dono = opção (a), Emenda 1 §E5). */
+export type StatisticsMonthPoint = {
+  readonly month: string; // "YYYY-MM"
+  readonly entries: number;
+  readonly releases: number;
+};
+
+export type PatiosStatistics = {
+  readonly periodStart: string; // "YYYY-MM-DD"
+  readonly periodEnd: string;
+  readonly indicators: readonly StatisticIndicator[];
+  readonly analyticalList: readonly StatisticRow[];
+  readonly monthlySeries: readonly StatisticsMonthPoint[];
+};
+
+/** Período pedido pelo cliente (datas "YYYY-MM-DD", já validadas na fronteira HTTP). */
+export type PatiosDashboardPeriodInput = {
+  readonly startDate: string;
+  readonly endDate: string;
+};
+
+/**
+ * Janela do período resolvida UMA vez no serviço: `start` = startDate 00:00 UTC, `endExclusive` = (endDate + 1 dia)
+ * 00:00 UTC (janela meio-aberta) e `cutoff` = min(endExclusive, now) — o "fim do período" da Q-M13-06-1 (Emenda 3
+ * §E3.1). Leitura declarada (§A6): o plano não fixa fuso; UTC é o fuso em que o período é interpretado.
+ */
+export type PatiosStatisticsInput = PatiosDashboardPeriodInput & {
+  readonly tenantId: string;
+  readonly start: Date;
+  readonly endExclusive: Date;
+  readonly cutoff: Date;
+  /** Card clicado: a lista analítica devolve só os processos daquele indicador (§A3). Ausente = coorte do período. */
+  readonly indicator?: StatisticIndicatorKey;
+};
+
+/** Metadado de auditoria da exportação (§2.8 allowlist: sem processId, sem placa, sem dado pessoal). */
+export type StatisticsExportRecord = {
+  readonly tenantId: string;
+  readonly actorUserId: string;
+  readonly metadata: {
+    readonly format: string;
+    readonly record_count: number;
+    readonly period_start: string;
+    readonly period_end: string;
+    readonly indicator: string | null;
+  };
+};
+
+/**
+ * Percentual do indicador = quantidade × 100 / total de apreendidos, com 2 casas (A2). Base zero ⇒ `null` (a UI
+ * mostra "—"), NUNCA "0.00" — o velho mostrava 100% com zero apreendidos; o ERP corrige. Aritmética em pontos
+ * básicos inteiros (sem float): o resultado é montado por inteiro/centésimos.
+ */
+export function formatIndicatorPercent(numerator: number, denominator: number): string | null {
+  const basisPoints = denominator === 0 ? null : Math.round((numerator * 10000) / denominator);
+  if (basisPoints === null) return null;
+  const whole = Math.trunc(basisPoints / 100);
+  const cents = String(Math.abs(basisPoints % 100)).padStart(2, "0");
+  return `${whole}.${cents}`;
+}
+
+/** "YYYY-MM-DD" (UTC) de um instante; `null` passa adiante. */
+export function toStatisticDate(value: Date | null | undefined): string | null {
+  return value ? value.toISOString().slice(0, 10) : null;
+}
+
+/** "YYYY-MM" (UTC) de um instante — chave da série mensal do gráfico. */
+export function monthKeyOf(value: Date): string {
+  return value.toISOString().slice(0, 7);
+}
+
+/** Meses do período, inclusivos, na ordem (a série do gráfico não inventa mês sem dado: o mês existe e vale 0). */
+export function statisticsMonthKeys(startDate: string, endDate: string): string[] {
+  const keys: string[] = [];
+  const cursor = new Date(`${startDate.slice(0, 7)}-01T00:00:00.000Z`);
+  const last = new Date(`${endDate.slice(0, 7)}-01T00:00:00.000Z`);
+  while (cursor.getTime() <= last.getTime()) {
+    keys.push(cursor.toISOString().slice(0, 7));
+    cursor.setUTCMonth(cursor.getUTCMonth() + 1);
+  }
+  return keys;
+}
+
+/**
+ * Os 5 indicadores na ordem canônica, com rótulo de negócio, percentual sobre o total de apreendidos (A2) e
+ * `enabled: true` — desde o #771 (`ProcessLegalRestriction` na main) nenhum card nasce desativado (Emenda 2/3).
+ */
+export function buildStatisticIndicators(
+  counts: Readonly<Record<StatisticIndicatorKey, number>>,
+): readonly StatisticIndicator[] {
+  const denominator = counts.apprehended;
+  return STATISTIC_INDICATOR_KEYS.map((key) => ({
+    key,
+    label: STATISTIC_INDICATOR_LABELS[key],
+    count: counts[key],
+    percent: formatIndicatorPercent(counts[key], denominator),
+    enabled: true,
+  }));
 }

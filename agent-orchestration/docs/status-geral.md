@@ -1,5 +1,9 @@
 # Status Geral
 
+## Atualização 2026-12-07 — B-REG-0612: as decisões do dono de 05/12 à noite e de 06/12 no repositório
+
+Registro diário `B-REG-0612` (M3 da esteira; redator `reg-0612-cl-714`, Claude Opus 5.5, nível normal, declarado): 13 decisões `D-DONO-0612-*` entram em `controle/decisoes.md` (a "regra nova" do pátio com filial obrigatória marcada SUPERADA, sem apagar), o item 15 do §C7 entra em `CLAUDE.md` e no espelho `AGENTS.md` (topo só com risco, esteira com pré-voo M1 a M8 com o placar, espera do CI) e 3 pendências abrem (teste instável `b-aprov-duraveis-atomic-db` T3(i)/(j), M14 lote 2 com 14 perguntas, prova de integração contra a `main` errada); `Kpis/**` congelado e intocado.
+
 ## Atualização 2026-12-05 — B-REG-0412: as decisões do dono de 03 a 05/12 no repositório
 
 Registro `B-REG-0412` (redator `reg-0512-cl-215`, Claude Opus 5.5, nível normal, declarado): 20 decisões do dono de 03 a 05/12 entram em `controle/decisoes.md` (as superadas marcadas, sem apagar), o item 13 do §C7 entra em `CLAUDE.md` e no espelho `AGENTS.md` (1ª passada no normal, topo só na VOLTA, junta completa de 2 julgadores Opus 5.5 e GPT-6 Sol, triagem rígida, teste instável morre no mesmo dia com a exceção nominal do HC1b, lotes de tela aprovados pelo Claude), e a linha "respostas P1–P6" da `D-DONO-0412-LOCALIZACAO-PRE-REQUISITO` ganha a correção `P-742-DECISOES-TRANSCRICAO`; `Kpis/**` congelado e intocado.
