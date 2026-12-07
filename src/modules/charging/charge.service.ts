@@ -1084,31 +1084,32 @@ async function runManualSettlementInUnit(unit: SettlementUnitContext, input: Man
   if (account.currency !== selection.currency) {
     throw currencyMismatchError();
   }
-  // (5) UM título da origem (receivable × impound_process) — reusa o índice de origem SEM alargar predicado.
-  // Valor = dívida TOTAL na criação (imutável; a guarda de overpayment é o limite documentado do título).
-  // Sob o lock do processo não há corrida de criação: todo criador deste título passa pelo MESMO lock antes.
+  // (5) UM título POR ATO de quitação (Emenda P5b) — source_id = id do ato (gerado aqui e gravado em
+  // impound_manual_settlements no passo (8)); valor = o recebido NESTE ato. O título nasce e é pago na
+  // MESMA transação, pelo recebimento do passo (6). O vínculo processo ↔ título continua em
+  // impound_manual_settlements.title_id — o serviço NÃO procura título por processId. Paridade mínima
+  // com o legado (gravaConta.php): um processo pago em duas idas ao balcão tem duas contas. O índice de
+  // origem segue valendo sem predicado alterado: um source_id (ato) por título.
   // Pagador: proprietário ?? condutor ?? placa ?? "Responsável não identificado" (M08-06 NÃO presumido).
   const partyName = process.ownerName ?? process.driverName ?? process.vehiclePlate ?? UNIDENTIFIED_PAYER;
-  let title = await unit.fin.titles.findActiveBySource(tenantId, IMPOUND_SETTLEMENT_SOURCE_TYPE, processId, "receivable");
-  if (!title) {
-    title = await unit.fin.titles.create({
-      tenantId,
-      direction: "receivable",
-      partyType: "other",
-      partyName,
-      amount: selection.totalDueCents / 100,
-      currency: selection.currency,
-      issueDate: parsed.occurredAt,
-      dueDate: parsed.occurredAt,
-      status: "open",
-      competencia,
-      sourceType: IMPOUND_SETTLEMENT_SOURCE_TYPE,
-      sourceId: processId,
-      description: "Débitos de custódia — quitação manual",
-      createdBy: actorUserId,
-      updatedBy: actorUserId,
-    });
-  }
+  const settlementId = randomUUID();
+  const title = await unit.fin.titles.create({
+    tenantId,
+    direction: "receivable",
+    partyType: "other",
+    partyName,
+    amount: parsed.amountCents / 100,
+    currency: selection.currency,
+    issueDate: parsed.occurredAt,
+    dueDate: parsed.occurredAt,
+    status: "open",
+    competencia,
+    sourceType: IMPOUND_SETTLEMENT_SOURCE_TYPE,
+    sourceId: settlementId,
+    description: "Débitos de custódia — quitação manual",
+    createdBy: actorUserId,
+    updatedBy: actorUserId,
+  });
   // (6) UM recebimento pelo miolo existente da unidade financeira (o MESMO do payTitle): lançamento com o
   // client_action_id do ato (reusa a guarda financial_entries_title_client_action_active_key) + CAS do título.
   const entry = await applyTitlePaymentInUnit(unit.fin, {
@@ -1148,7 +1149,7 @@ async function runManualSettlementInUnit(unit: SettlementUnitContext, input: Man
   }));
   const receipt: ManualSettlementReceipt = {
     version: 1,
-    settlementId: randomUUID(),
+    settlementId,
     processId,
     titleId: title.id,
     entryId: entry.id,

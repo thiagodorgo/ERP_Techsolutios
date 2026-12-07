@@ -130,13 +130,14 @@ test("T-01: quitação total grava UM título, UM recebimento, saldo zero e cari
   assert.equal(result.receipt.chargeIds.length, 2);
   assert.equal(result.receipt.lines.length, 2);
 
-  // UM título bruto da origem (direction receivable, source impound_process), quitado.
-  const title = await getMemoryFinancialTitleRepositoryForTests().findActiveBySource(tenantId, "impound_process", processId, "receivable");
-  assert.ok(title, "o título bruto da origem existe");
+  // UM título do ATO (direction receivable, source_type impound_process, source_id = id do ato), quitado.
+  const title = await getMemoryFinancialTitleRepositoryForTests().findById(tenantId, result.receipt.titleId);
+  assert.ok(title, "o título do ato existe");
   assert.equal(title.amount, 190);
   assert.equal(title.paidAmount, 190);
   assert.equal(title.status, "paid");
   assert.equal(title.partyType, "other");
+  assert.equal(title.sourceId, result.receipt.settlementId, "source_id = id do ato de quitação (Emenda P5b)");
   assert.equal(result.receipt.titleId, title.id);
 
   // UM recebimento ligado ao título, à conta e à chave do cliente.
@@ -181,7 +182,7 @@ test("T-02: replay devolve o recibo original; mesma chave com corpo diverso dá 
   assert.equal(replay.replayed, true);
   assert.deepEqual(replay.receipt, first.receipt, "o replay devolve o MESMO recibo, sem segundo ato");
   assert.equal((await listEntries(tenantId)).length, 1, "replay não cria segundo recebimento");
-  const title = await getMemoryFinancialTitleRepositoryForTests().findActiveBySource(tenantId, "impound_process", processId, "receivable");
+  const title = await getMemoryFinancialTitleRepositoryForTests().findById(tenantId, first.receipt.titleId);
   assert.equal(title?.paidAmount, 150, "replay não paga duas vezes");
 
   // Mesma chave com corpo diverso → 409 duplicate_action (e nada de escrita nova).
@@ -198,7 +199,7 @@ test("T-02: replay devolve o recibo original; mesma chave com corpo diverso dá 
   assert.notEqual(second.receipt.settlementId, first.receipt.settlementId);
 });
 
-test("T-03: parcial explícito quita só as linhas selecionadas e o total fecha o título", async () => {
+test("T-03: parcial explícito quita só as linhas selecionadas e cada ato tem o seu título (Emenda P5b)", async () => {
   resetAll();
   const tenantId = randomUUID();
   const processId = await openProcess(tenantId);
@@ -216,17 +217,20 @@ test("T-03: parcial explícito quita só as linhas selecionadas e o total fecha 
   assert.ok(lines.find((line) => line.id === removal.id)?.settledAt, "a linha selecionada foi quitada");
   assert.equal(lines.find((line) => line.id === additional.id)?.settledAt, undefined, "a linha fora da seleção continua aberta");
 
-  const title = await getMemoryFinancialTitleRepositoryForTests().findActiveBySource(tenantId, "impound_process", processId, "receivable");
-  assert.equal(title?.amount, 190, "o título nasce com a dívida TOTAL do ato (imutável)");
+  const title = await getMemoryFinancialTitleRepositoryForTests().findById(tenantId, partial.receipt.titleId);
+  assert.equal(title?.amount, 150, "o título do ato tem o valor recebido no ato (Emenda P5b)");
   assert.equal(title?.paidAmount, 150);
-  assert.equal(title?.status, "partially_paid");
+  assert.equal(title?.status, "paid");
+  assert.equal(title?.sourceId, partial.receipt.settlementId, "source_id = id do ato de quitação");
   assert.equal((await service.getSettleableDueCents(tenantId, processId))?.dueCents, 4000, "o saldo segue aberto");
 
   const rest = await service.settle(who, processId, settleBody(accountId, "40.00", { charge_ids: [additional.id] }));
   assert.equal(rest.receipt.settledCount, 1);
-  const paidTitle = await getMemoryFinancialTitleRepositoryForTests().findActiveBySource(tenantId, "impound_process", processId, "receivable");
-  assert.equal(paidTitle?.paidAmount, 190);
-  assert.equal(paidTitle?.status, "paid");
+  assert.notEqual(rest.receipt.titleId, partial.receipt.titleId, "UM título por ato de quitação (Emenda P5b)");
+  const restTitle = await getMemoryFinancialTitleRepositoryForTests().findById(tenantId, rest.receipt.titleId);
+  assert.equal(restTitle?.amount, 40);
+  assert.equal(restTitle?.paidAmount, 40);
+  assert.equal(restTitle?.status, "paid");
   assert.equal((await service.getSettleableDueCents(tenantId, processId))?.dueCents, 0);
   assert.equal((await listEntries(tenantId)).length, 2, "um recebimento por ato, dois atos");
 });
@@ -243,11 +247,8 @@ test("T-03/A-05: valor forjado não altera total — 409 sem NENHUMA escrita", a
   assert.equal(await reasonOf(() => service.settle(who, processId, settleBody(accountId, "10.00"))), "amount_mismatch");
   assert.equal(await reasonOf(() => service.settle(who, processId, settleBody(accountId, "999.00"))), "amount_mismatch");
   assert.equal((await listEntries(tenantId)).length, 0, "nenhum recebimento gravado");
-  assert.equal(
-    await getMemoryFinancialTitleRepositoryForTests().findActiveBySource(tenantId, "impound_process", processId, "receivable"),
-    undefined,
-    "nenhum título criado",
-  );
+  const titlesAfterForged = await getMemoryFinancialTitleRepositoryForTests().list({ tenantId, includeDeleted: false, limit: 100, offset: 0 });
+  assert.equal(titlesAfterForged.total, 0, "nenhum título criado");
   const lines = await service.list(who, processId);
   assert.ok(lines.every((line) => line.settledAt === undefined), "nenhuma linha carimbada");
   assert.equal((await service.getSettleableDueCents(tenantId, processId))?.dueCents, 15000, "o devido não mudou");

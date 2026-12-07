@@ -8,6 +8,8 @@
 //        nunca é autoridade);
 //   T-07 competência fechada bloqueia ANTES de qualquer carimbo (guard compartilhado com o payTitle) e o
 //        saldo restante impede a saída: parcial não libera, o restante libera (A-02/A-04/A-05);
+//   T-P5b-1 (Emenda P5b) cobrança nova depois da quitação total: o 2º ato recebe 200 com UM título POR
+//        ATO (source_id = id do ato, valor = recebido no ato) — no head e53daee09 morria 422 title_already_paid;
 //   R-0  o ATO DE RECONCILIAÇÃO (devido zero) no banco: estorno + carimbo + evento, sem dinheiro nenhum.
 // Disciplina do lar: tenant descartável por teste, asserções ESCOPADAS aos ids do próprio teste, teardown
 // escopado em ordem de FK, barreira DETERMINÍSTICA pela fila de lock em pg_stat_activity (nunca sleep) e
@@ -94,10 +96,10 @@ if (!connectionString) {
       const accountId = await seedAccount(h, s.tenantId);
       // FANTASMA: um ato anterior (OUTRA chave de ação) já baixou esta linha — título, recebimento e linha
       // de recibo gravados — enquanto o ledger segue com ela em aberto. É exatamente o estado que o UNIQUE
-      // (tenant_id, charge_id) de impound_manual_settlement_lines existe para não deixar pagar 2×. O título
-      // fantasma nasce COM SALDO (300.00, dos quais 150.00 já recebidos) de propósito: o que este caso mede
-      // é a falha na ÚLTIMA escrita da unidade (o UNIQUE da linha), não o CAS do título — sem saldo o ato
-      // morreria antes, no CAS, e a atomicidade pós-escrita ficaria sem prova.
+      // (tenant_id, charge_id) de impound_manual_settlement_lines existe para não deixar pagar 2×. Sob a
+      // Emenda P5b o ato real cria o SEU título (source_id = id do próprio ato) e o paga integral — o que
+      // este caso mede é a falha na ÚLTIMA escrita da unidade (o UNIQUE da linha): o P2002 desfaz o título
+      // e o recebimento recém-criados, e a atomicidade pós-escrita fica provada PELA ROTA.
       await seedPhantomAct(h, s, accountId, removal.id);
       const antes = await snapshot(h, s.tenantId, s.processId);
       assert.equal(antes.acts, 1, "pré-condição: o ato fantasma está gravado");
@@ -311,7 +313,8 @@ if (!connectionString) {
       assert.equal(dailies.length, 3, "pré-condição: 3 diárias de 40.00 lançadas pelo start");
       const accountId = await seedAccount(h, s.tenantId);
 
-      // PARCIAL EXPLÍCITO: uma linha só (40.00). O título nasce com a dívida TOTAL e fica parcialmente pago.
+      // PARCIAL EXPLÍCITO: uma linha só (40.00). O título do ato nasce com o valor recebido e fica pago
+      // (Emenda P5b); o saldo continua nas linhas não marcadas e o portão da saída segue fechado.
       const partial = receiptOf(await h.charge.settle(s.actor, s.processId, {
         account_id: accountId,
         payment_method: "cash",
@@ -331,7 +334,8 @@ if (!connectionString) {
         "o saldo restante impede a saída",
       );
 
-      // O RESTANTE (80.00, sem seleção ⇒ todas as linhas em aberto) fecha o título e habilita a saída.
+      // O RESTANTE (80.00, sem seleção ⇒ todas as linhas em aberto) quita num SEGUNDO título (um por ato)
+      // e habilita a saída.
       const rest = receiptOf(await h.charge.settle(s.actor, s.processId, {
         account_id: accountId,
         payment_method: "cash",
@@ -339,16 +343,82 @@ if (!connectionString) {
         client_action_id: randomUUID(),
       }), "ato do saldo");
       assert.equal(rest.receipt.settledCount, 2, "o saldo quita as duas linhas restantes");
-      assert.equal(rest.receipt.titleId, partial.receipt.titleId, "UM título bruto para os dois atos");
+      assert.notEqual(rest.receipt.titleId, partial.receipt.titleId, "UM título por ato de quitação (Emenda P5b)");
       const view = await h.release.consume(s.actor, s.processId);
       assert.equal(view.release.status, "COMPLETED", "quita, autoriza e retira são atos distintos: só agora a saída passa");
       assert.equal(view.release.settledTotal, "120.00");
       const fim = await snapshot(h, s.tenantId, s.processId);
       assert.deepEqual(
         { titles: fim.titles, entries: fim.entries, acts: fim.acts, lines: fim.lines, settled: fim.settled, paid: fim.paid },
-        { titles: 1, entries: 2, acts: 2, lines: 3, settled: 3, paid: "120.00" },
-        "UM título, UM recebimento por ato, UMA baixa por linha, saldo zero",
+        { titles: 2, entries: 2, acts: 2, lines: 3, settled: 3, paid: "120.00" },
+        "UM título por ato, UM recebimento por ato, UMA baixa por linha, saldo zero",
       );
+      const titulos = await h.client.$queryRaw<Array<{ amount: string; paid_amount: string; status: string }>>`
+        SELECT amount::text, paid_amount::text, status FROM financial_titles
+        WHERE tenant_id = ${s.tenantId}::uuid AND source_type = 'impound_process' ORDER BY financial_titles.amount`;
+      assert.deepEqual(
+        titulos.map((row) => [row.amount, row.paid_amount, row.status]),
+        [["40.00", "40.00", "paid"], ["80.00", "80.00", "paid"]],
+        "2 títulos distintos (40.00 e 80.00), os dois pagos; nenhum aberto ou parcialmente pago (P5b.2.2)",
+      );
+    } finally {
+      await teardown(h);
+    }
+  });
+
+  test("T-P5b-1: quitar tudo, cobrar de novo e quitar ⇒ os DOIS atos recebem 200, UM título por ato (Emenda P5b)", async () => {
+    const h = await bootstrap(connection);
+    try {
+      const s = await seedCustody(h, "tp5b1", new Date(Date.now() - 3_600_000));
+      await h.charge.createManual(s.actor, s.processId, { kind: "REMOVAL", quantity: "1", unit_amount: "150.00" });
+      const accountId = await seedAccount(h, s.tenantId);
+
+      // 1º ato: quitação TOTAL (150.00) ⇒ 200.
+      const primeiro = receiptOf(await h.charge.settle(s.actor, s.processId, {
+        account_id: accountId,
+        payment_method: "cash",
+        amount: "150.00",
+        client_action_id: randomUUID(),
+      }), "1º ato (total)");
+      assert.equal(primeiro.replayed, false);
+
+      // Cobrança nova DEPOIS da quitação (o balcão cobra mais 40.00 no mesmo processo).
+      await h.charge.createManual(s.actor, s.processId, { kind: "ADDITIONAL", quantity: "1", unit_amount: "40.00" });
+      assert.equal((await h.charge.getSettleableDueCents(s.tenantId, s.processId))?.dueCents, 4_000, "pré-condição: 40.00 pendentes");
+
+      // 2º ato: chave nova, valor do servidor ⇒ 200. Vermelho-controle no head e53daee09: este settle
+      // morria 422 title_already_paid (o título do 1º ato, source_id = processId, já estava pago).
+      const segundo = receiptOf(await h.charge.settle(s.actor, s.processId, {
+        account_id: accountId,
+        payment_method: "cash",
+        amount: "40.00",
+        client_action_id: randomUUID(),
+      }), "2º ato (cobrança nova)");
+      assert.equal(segundo.replayed, false);
+      assert.notEqual(segundo.receipt.titleId, primeiro.receipt.titleId, "UM título por ato de quitação");
+
+      // Banco: 2 títulos (150.00 e 40.00, os dois pagos, source_id = id do próprio ato), 2 atos,
+      // 2 recebimentos, todas as linhas quitadas e o portão de débitos fechado.
+      const titulos = await h.client.$queryRaw<Array<{ amount: string; paid_amount: string; status: string; source_id: string }>>`
+        SELECT amount::text, paid_amount::text, status, source_id::text FROM financial_titles
+        WHERE tenant_id = ${s.tenantId}::uuid AND source_type = 'impound_process' ORDER BY financial_titles.amount`;
+      assert.deepEqual(
+        titulos.map((row) => [row.amount, row.paid_amount, row.status]),
+        [["40.00", "40.00", "paid"], ["150.00", "150.00", "paid"]],
+        "2 títulos pagos, cada um com o valor recebido no seu ato",
+      );
+      const porAto = new Map(titulos.map((row) => [row.source_id, row.amount]));
+      assert.equal(porAto.get(primeiro.receipt.settlementId), "150.00", "source_id do 1º título = id do 1º ato");
+      assert.equal(porAto.get(segundo.receipt.settlementId), "40.00", "source_id do 2º título = id do 2º ato");
+
+      const fim = await snapshot(h, s.tenantId, s.processId);
+      assert.deepEqual(
+        { titles: fim.titles, entries: fim.entries, acts: fim.acts, lines: fim.lines, settled: fim.settled, paid: fim.paid },
+        { titles: 2, entries: 2, acts: 2, lines: 2, settled: 2, paid: "190.00" },
+        "2 atos, 2 recebimentos, 2 baixas de linha, recebido 190.00 no total",
+      );
+      assert.equal((await h.charge.getSettleableDueCents(s.tenantId, s.processId))?.dueCents, 0, "nada pendente depois do 2º ato");
+      assert.equal((await h.charge.getReleaseChargeState(s.tenantId, s.processId))?.debtsSettled, true, "portão de débitos fechado");
     } finally {
       await teardown(h);
     }
@@ -545,6 +615,8 @@ async function seedDailyPricing(h: Harness, tenantId: string, profileId: string,
 async function seedPhantomAct(h: Harness, s: Seed, accountId: string, chargeId: string): Promise<void> {
   const competencia = h.deriveCompetencia(new Date());
   const occurredAt = new Date();
+  // Emenda P5b: o título de um ato tem source_id = id do ATO — o fantasma imita o produto.
+  const actId = randomUUID();
   await h.withTenantRls(h.client, s.tenantId, async (tx) => {
     const title = await tx.financialTitle.create({
       data: {
@@ -560,7 +632,7 @@ async function seedPhantomAct(h: Harness, s: Seed, accountId: string, chargeId: 
         status: "partially_paid",
         competencia,
         source_type: "impound_process",
-        source_id: s.processId,
+        source_id: actId,
         created_by: s.userId,
         updated_by: s.userId,
       },
@@ -583,6 +655,7 @@ async function seedPhantomAct(h: Harness, s: Seed, accountId: string, chargeId: 
     });
     const act = await tx.impoundManualSettlement.create({
       data: {
+        id: actId,
         tenant_id: s.tenantId,
         process_id: s.processId,
         actor_user_id: s.userId,
@@ -605,12 +678,16 @@ async function seedPhantomAct(h: Harness, s: Seed, accountId: string, chargeId: 
 }
 
 // Retrato do dinheiro do teste (ESCOPADO ao tenant/processo descartável): o que a atomicidade tem de
-// preservar. `paid` é a soma de paid_amount dos títulos da origem (string, como o banco devolve).
+// preservar. Os títulos do processo são os dos atos de quitação (source_id = id do ato, Emenda P5b —
+// o vínculo viaja por impound_manual_settlements); `paid` é a soma de paid_amount deles (string, como
+// o banco devolve).
 async function snapshot(h: Harness, tenantId: string, processId: string): Promise<Snapshot> {
   const rows = await h.client.$queryRaw<Array<Snapshot>>`
     SELECT
       (SELECT count(*)::int FROM financial_titles
-        WHERE tenant_id = ${tenantId}::uuid AND source_type = 'impound_process' AND source_id = ${processId}::uuid) AS titles,
+        WHERE tenant_id = ${tenantId}::uuid AND source_type = 'impound_process'
+          AND source_id IN (SELECT id FROM impound_manual_settlements
+            WHERE tenant_id = ${tenantId}::uuid AND process_id = ${processId}::uuid)) AS titles,
       (SELECT count(*)::int FROM financial_entries WHERE tenant_id = ${tenantId}::uuid) AS entries,
       (SELECT count(*)::int FROM impound_manual_settlements WHERE tenant_id = ${tenantId}::uuid) AS acts,
       (SELECT count(*)::int FROM impound_manual_settlement_lines WHERE tenant_id = ${tenantId}::uuid) AS lines,
@@ -621,7 +698,9 @@ async function snapshot(h: Harness, tenantId: string, processId: string): Promis
       (SELECT count(*)::int FROM custody_events
         WHERE tenant_id = ${tenantId}::uuid AND process_id = ${processId}::uuid AND type = 'SETTLEMENT') AS "settlementEvents",
       (SELECT COALESCE(SUM(paid_amount), 0)::text FROM financial_titles
-        WHERE tenant_id = ${tenantId}::uuid AND source_type = 'impound_process' AND source_id = ${processId}::uuid) AS paid`;
+        WHERE tenant_id = ${tenantId}::uuid AND source_type = 'impound_process'
+          AND source_id IN (SELECT id FROM impound_manual_settlements
+            WHERE tenant_id = ${tenantId}::uuid AND process_id = ${processId}::uuid)) AS paid`;
   const row = rows[0];
   assert.ok(row, "o retrato do dinheiro tem de voltar");
   return row;
