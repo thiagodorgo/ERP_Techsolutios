@@ -19,7 +19,7 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import test from "node:test";
 
-import type { ManualSettlementReceipt, ManualSettlementResult } from "../src/modules/charging/charge.types.js";
+import type { ChargeActorContext, ManualSettlementReceipt, ManualSettlementResult } from "../src/modules/charging/charge.types.js";
 
 import {
   assertApplicationNamePropagated,
@@ -374,7 +374,7 @@ if (!connectionString) {
 // ---------- harness ----------
 
 type Harness = Awaited<ReturnType<typeof bootstrap>>;
-type Actor = { tenantId: string; userId: string; roles: readonly string[]; permissions: readonly string[] };
+type Actor = ChargeActorContext;
 type Seed = { tenantId: string; processId: string; profileId: string; userId: string; actor: Actor };
 type Snapshot = {
   titles: number;
