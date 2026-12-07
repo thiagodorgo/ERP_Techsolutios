@@ -4,7 +4,7 @@ import test, { after } from "node:test";
 
 import pg from "pg";
 
-import { captureSettled } from "./helpers/pg-barrier.js";
+import { captureSettled, snapshotRoleLockWaiters } from "./helpers/pg-barrier.js";
 import { administradorDe, papelGlobal } from "./helpers/users-seg-desativado-sessao.js";
 import { call, desmontarArnes, login, montarArnes, novaFamilia, type Arnes } from "./bapporg2s_familia-helper.js";
 
@@ -59,26 +59,81 @@ async function origemGravada(h: Arnes, tenantId: string): Promise<string | null>
 // roda sob `USER_CREATION_BUDGET` (lock_timeout de 2 s; estourar vira 503 `creation_unavailable`, K14), e a soltura
 // passava pelo Node (sondagem + pool + COMMIT) — sob CPU cheia, "parou → soltou" passou de 2 s e veio 503 (medido).
 //
-// Agora a dona é UMA conexão própria que manda, numa só mensagem ao servidor: BEGIN; trava; sinal; laço; COMMIT.
+// B-ARNES-GK11DET — o laço acima tirou o Node da soltura, mas deixou a dona DECIDINDO SOZINHA, e por relógio, quando
+// COMMITar: ela tinha de enxergar a concessão bloqueada DENTRO da própria janela de 20 s, e a concessão só entra nela
+// depois de atravessar HTTP + pool (`USER_CREATION_BUDGET.maxWait` = 5 s, durante os quais a concessão não tem
+// transação aberta e a dona não a vê). Medido por arnes-gk11-a5d-726 (rodada 11 de 12, sob exaustão de recursos): a
+// dona esgotou a janela, soltou, e a concessão liquidou sem esperar — `# SONDA GK11-DET: concluiu sem esperar a
+// criação · concessão rejeitada`. A janela de 20 s DECIDIA o desfecho, ao contrário do que o comentário afirmava.
+//
+// Agora a dona NÃO decide nada. Ela é UMA conexão própria que manda, numa só mensagem ao servidor:
+// BEGIN; trava; sinal; espera o sinal de soltura; COMMIT.
 //   · sinal: depois de travar, a dona troca o próprio `application_name` (o teste só dispara a concessão quando o vê);
-//   · laço (no Postgres): sai quando uma sessão do PAPEL do arnês tem `pg_blocking_pids` ⊇ {pid da dona} com trava de
-//     LINHA não concedida (transactionid/tuple — nunca relation: DDL alheio na tabela não conta), e avisa (NOTICE) quem
-//     parou, com que trava e em que statement;
-//   · o COMMIT vem na mesma mensagem, logo depois do laço: entre a concessão parar e a trava cair não há Node, pool nem
-//     relógio de teste — só o próprio servidor.
+//   · espera: `pg_advisory_xact_lock` na chave do sinal — a dona PARA aí, sem laço, sem `pg_sleep`, sem prazo, e só
+//     anda quando o teste devolve a trava;
+//   · devolução: o teste só devolve depois de CONFIRMAR no servidor, pela conexão do administrador, que uma sessão do
+//     PAPEL do arnês está com `pg_blocking_pids` ⊇ {pid da dona} e trava de LINHA não concedida
+//     (transactionid/tuple — nunca relation: DDL alheio na tabela não conta). A parada é LIDA do banco, com o pid, a
+//     trava e o statement de quem parou; nunca é suposta por um relógio.
+// Entre "a concessão parou" e "a trava caiu" há uma devolução de advisory lock e o COMMIT, na mesma mensagem que a
+// dona já tinha enviado — sem laço no servidor, sem sondagem dentro da transação e sem janela que possa estourar.
 // "Concluiu sem esperar" = a concessão liquidou com a transação da dona ainda aberta (lido no banco): o defeito de
-// produto, que reprova pela asserção do caso. O prazo do laço (20 s) só converte coreografia travada em erro com nome;
-// ele nunca decide o desfecho.
+// produto, que reprova pela asserção do caso.
 const literal = (value: string) => `'${value.replace(/'/g, "''")}'`;
+
+// Chave do sinal de soltura, em duas partes. O CLASSID é o namespace constante do caso; o OBJID é o pid deste
+// processo. Advisory lock vale por BANCO, não por processo: sem o objid, duas rodadas concorrentes do mesmo arquivo
+// (o runner da CI dá um processo por arquivo, e a bateria local roda ondas em paralelo contra o mesmo cluster)
+// disputariam a mesma chave e a fila da devolução entregaria a trava ao processo ERRADO — a dona de um soltando no
+// lugar da do outro. É o mesmo precedente do `sinal = go-dona-travada-${pid}` abaixo.
+const classeDonaSolta = "hashtext('dona-gk11-det')";
+const objidDonaSolta = process.pid;
+// Trava de LINHA não concedida — é o que a concessão faz no índice parcial único de `user_creation_log` (GK11-DET) ou
+// na linha de `local_auth_credentials` (GO3).
+const travasDeLinha = ["transactionid", "tuple"] as const;
+// Prazo da CONFIRMAÇÃO, não da soltura: só converte "a concessão nem parou nem liquidou" em erro de coreografia com
+// nome e retrato. Não decide desfecho nenhum — quem decide é o que foi lido do banco.
+const prazoConfirmacaoMs = 10_000;
+const intervaloConfirmacaoMs = 10;
 
 type Espera =
   | { readonly status: "parada"; readonly aviso: string }
   | { readonly status: "concluiu-sem-esperar" };
 
+const umLinha = (texto: string, max: number) => texto.replace(/\s+/g, " ").trim().slice(0, max);
+
+// Confirma NO SERVIDOR que uma sessão do PAPEL do arnês está bloqueada pelo pid da dona, com trava de linha não
+// concedida, e devolve o retrato de quem parou no mesmo formato do NOTICE antigo (a SONDA continua legível). Se a
+// concessão liquidar antes de qualquer parada ser vista, devolve `concluiu-sem-esperar` — o defeito de produto, que
+// reprova pela asserção do caso. Se nem uma coisa nem outra acontecer no prazo, falha como COREOGRAFIA, com o retrato
+// inteiro: nunca como asserção de produto.
+async function confirmarBloqueio(h: Arnes, pid: number, timeoutMs: number, liquidou: () => boolean): Promise<Espera> {
+  const prazo = Date.now() + timeoutMs;
+  for (;;) {
+    const sessoes = await snapshotRoleLockWaiters(h.admin, h.role.roleName);
+    const parada = sessoes.find((sessao) => sessao.blockedBy.includes(pid) && travasDeLinha.some((tipo) => sessao.locktypes.includes(tipo)));
+    if (parada) return { status: "parada", aviso: `parada: pid ${parada.pid} · trava ${parada.locktypes.join("/")} · ${umLinha(parada.query, 90)}` };
+    if (liquidou()) return { status: "concluiu-sem-esperar" };
+    if (Date.now() > prazo) {
+      assert.fail(
+        `coreografia: nem parada nem liquidação em ${timeoutMs} ms — nenhuma sessão do papel ${h.role.roleName} bloqueada pelo pid ${pid} ` +
+          `com trava ${travasDeLinha.join("/")}. retrato: ${JSON.stringify(sessoes)}`,
+      );
+    }
+    await new Promise((resolve) => setTimeout(resolve, intervaloConfirmacaoMs));
+  }
+}
+
 async function donaNoServidor(h: Arnes, rotulo: string, travarSql: string) {
+  // O SINALEIRO: conexão própria que TOMA a trava do sinal antes de a dona pedir a dela. Trava de sessão exige sessão
+  // FIXA — o pool do Prisma pode trocar de conexão entre duas chamadas, e um `pg_advisory_unlock` enviado por outra
+  // conexão devolveria `false` sem soltar nada (a dona ficaria presa até o caso estourar o próprio timeout).
+  const sinaleiro = new pg.Client({ connectionString });
+  await sinaleiro.connect();
+  const tomada = await sinaleiro.query<{ tomada: boolean }>(`SELECT pg_try_advisory_lock(${classeDonaSolta}, ${objidDonaSolta}) AS tomada`);
+  assert.equal(tomada.rows[0]!.tomada, true, `coreografia: ${rotulo} — a trava do sinal (objid ${objidDonaSolta}) já estava tomada`);
+
   const cliente = new pg.Client({ connectionString });
-  const avisos: string[] = [];
-  cliente.on("notice", (aviso) => avisos.push(String(aviso.message)));
   await cliente.connect();
   const pid = Number((await cliente.query<{ pid: number }>("SELECT pg_backend_pid() AS pid")).rows[0]!.pid);
   const sinal = `go-dona-travada-${pid}`;
@@ -86,33 +141,7 @@ async function donaNoServidor(h: Arnes, rotulo: string, travarSql: string) {
     BEGIN;
     ${travarSql};
     SELECT set_config('application_name', ${literal(sinal)}, false);
-    DO $dona$
-    DECLARE
-      dona int := pg_backend_pid();
-      prazo timestamptz := clock_timestamp() + interval '20 seconds';
-      achado record;
-    BEGIN
-      LOOP
-        PERFORM pg_stat_clear_snapshot();
-        SELECT a.pid, left(regexp_replace(a.query, '[[:space:]]+', ' ', 'g'), 90) AS query,
-               (SELECT string_agg(l.locktype, '/' ORDER BY l.locktype) FROM pg_locks l WHERE l.pid = a.pid AND NOT l.granted) AS travas
-          INTO achado
-          FROM pg_stat_activity a
-         WHERE a.usename = ${literal(h.role.roleName)}
-           AND dona = ANY(pg_blocking_pids(a.pid))
-           AND EXISTS (SELECT 1 FROM pg_locks l WHERE l.pid = a.pid AND NOT l.granted AND l.locktype IN ('transactionid', 'tuple'))
-         LIMIT 1;
-        IF FOUND THEN
-          RAISE NOTICE 'parada: pid % · trava % · %', achado.pid, achado.travas, achado.query;
-          EXIT;
-        END IF;
-        IF clock_timestamp() > prazo THEN
-          RAISE EXCEPTION 'coreografia: % — ninguém do papel parou atrás do pid %', ${literal(rotulo)}, dona;
-        END IF;
-        PERFORM pg_sleep(0.005);
-      END LOOP;
-    END
-    $dona$;
+    SELECT pg_advisory_xact_lock(${classeDonaSolta}, ${objidDonaSolta});
     COMMIT;
   `;
   const fim = captureSettled(cliente.query(roteiro));
@@ -126,28 +155,29 @@ async function donaNoServidor(h: Arnes, rotulo: string, travarSql: string) {
   }
 
   return {
-    /** Espera a dona soltar (parada vista no servidor) OU a concessão liquidar com a dona ainda aberta. */
+    /** Confirma no servidor que a concessão parou atrás da dona e SÓ ENTÃO devolve a trava do sinal. */
     async esperar(concessao: Promise<unknown>): Promise<Espera> {
-      const primeiro = await Promise.race([fim.then(() => "dona" as const), concessao.then(() => "concessao" as const, () => "concessao" as const)]);
-      if (primeiro === "concessao") {
-        const aberta = await h.admin.$queryRaw<Array<{ n: number }>>`SELECT count(*)::int AS n FROM pg_stat_activity WHERE pid = ${pid}::int AND backend_xid IS NOT NULL`;
-        if (aberta[0]!.n > 0) {
-          // A concessão liquidou com a dona ainda aberta. Se a dona já avisou a parada, a concessão esperou e desistiu
-          // (o orçamento de trava do produto); sem aviso, ela passou sem esperar X.
-          await h.admin.$queryRaw`SELECT pg_cancel_backend(${pid}::int)`;
-          await fim;
-          const avisada = avisos.find((texto) => texto.startsWith("parada:"));
-          return avisada ? { status: "parada", aviso: avisada } : { status: "concluiu-sem-esperar" };
-        }
+      let liquidada = false;
+      const marcar = () => {
+        liquidada = true;
+      };
+      void concessao.then(marcar, marcar);
+      const espera = await confirmarBloqueio(h, pid, prazoConfirmacaoMs, () => liquidada);
+      if (espera.status === "concluiu-sem-esperar") {
+        // A concessão liquidou com a dona ainda travada: passou sem esperar. Cancela a dona — o abort devolve o
+        // advisory xact lock — para o `fechar()` não esperar por um COMMIT que ninguém vai pedir.
+        await h.admin.$queryRaw`SELECT pg_cancel_backend(${pid}::int)`;
+        await fim;
+        return espera;
       }
+      await sinaleiro.query(`SELECT pg_advisory_unlock(${classeDonaSolta}, ${objidDonaSolta})`);
       const desfecho = await fim;
       if (desfecho.status === "rejected") throw desfecho.reason;
-      const aviso = avisos.find((texto) => texto.startsWith("parada:"));
-      assert.ok(aviso, `coreografia: ${rotulo} — a dona soltou sem aviso de parada (avisos: ${JSON.stringify(avisos)})`);
-      return { status: "parada", aviso };
+      return espera;
     },
     async fechar(): Promise<void> {
       await cliente.end();
+      await sinaleiro.end();
     },
   };
 }
