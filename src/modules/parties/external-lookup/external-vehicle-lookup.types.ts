@@ -118,5 +118,3 @@ export interface ExternalVehicleLookupRepository {
 }
 
 export type ExtendedExternalLookupRepository = ExternalLookupRepository & ExternalVehicleLookupRepository;
-
-
