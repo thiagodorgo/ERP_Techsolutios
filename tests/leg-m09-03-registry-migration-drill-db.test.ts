@@ -99,14 +99,14 @@ if (!connectionString) {
 
     const vehicleA = await admin.providerVehicle.create({
       data: {
-        tenant_id: tenant.id, supplier_id: supplier.id, plate: "ABC" + suffix.slice(0, 4),
+        tenant_id: tenant.id, supplier_id: supplier.id, plate: ("ABC" + suffix.slice(0, 4)).toUpperCase(),
         kind: "MUNK", created_by: user.id, updated_by: user.id,
       },
     });
 
     const vehicleB = await admin.providerVehicle.create({
       data: {
-        tenant_id: tenant.id, supplier_id: supplierB.id, plate: "XYZ" + suffix.slice(0, 4),
+        tenant_id: tenant.id, supplier_id: supplierB.id, plate: ("XYZ" + suffix.slice(0, 4)).toUpperCase(),
         kind: "MUNK", created_by: user.id, updated_by: user.id,
       },
     });
@@ -218,3 +218,4 @@ async function cleanup(admin: PrismaClient, tenantIds: string[]) {
     }
   }
 }
+
