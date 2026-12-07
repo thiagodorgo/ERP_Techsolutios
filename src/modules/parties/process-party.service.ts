@@ -87,6 +87,9 @@ export class ProcessPartyService {
       throw new PartyError(409, "PARTY_ROLE_CONFLICT", "role_already_active", "This person already has that active role in this process.");
     }
     const row = await this.roles.create({ tenantId: actor.tenantId, processId: normalizedId, partyId: party.id, role, snapshot, source, actorId: actor.userId });
+    if (actor.permissions.includes("parties:read_personal")) {
+      await this.parties.logAccess({ tenantId: actor.tenantId, partyId: party.id, actorId: actor.userId, fieldClass: "PERSONAL_DATA", purpose: "process_party_register" });
+    }
     return { role: row, party };
   }
 
