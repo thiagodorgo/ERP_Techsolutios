@@ -69,13 +69,7 @@ export type VehicleLookupOutput = {
   readonly remainingToday: number;
 };
 
-export type VehicleLookupCallItem = ExternalLookupCallItem & {
-  readonly vehicleApplication: "FILLED" | "NO_EMPTY_FIELD" | "NOT_APPLIED" | null;
-  readonly filledFields: readonly string[] | null;
-  readonly vehicle: VehicleRegistryVehicle | null;
-  readonly restrictions: readonly VehicleRegistryRestriction[] | null;
-  readonly observedAt: Date | null;
-};
+export type VehicleLookupCallItem = AccountedVehicleCall & { readonly failureReason: "timeout" | "provider_unavailable" | null };
 
 export type VehicleLookupCallPage = {
   readonly items: readonly VehicleLookupCallItem[];
@@ -84,7 +78,7 @@ export type VehicleLookupCallPage = {
 
 // ---- Repository extension ----
 
-export type VehicleContext = ExternalLookupContext;
+export type VehicleContext = ExternalLookupContext & { readonly status: string };
 
 export type RecordVehicleLookupInput = {
   readonly tenantId: string;
@@ -112,7 +106,7 @@ export type AccountedVehicleCall = {
 };
 
 export type AccountedVehicleCallPage = {
-  readonly items: readonly AccountedVehicleCall[];
+  readonly items: readonly VehicleLookupCallItem[];
   readonly nextCursor: string | null;
 };
 
@@ -122,5 +116,7 @@ export interface ExternalVehicleLookupRepository {
   recordUnappliedVehicleResult(input: RecordVehicleLookupInput): Promise<AccountedVehicleCall>;
   listVehicleCallsByProcess(tenantId: string, processId: string, page: ExternalLookupPage): Promise<AccountedVehicleCallPage>;
 }
+
+export type ExtendedExternalLookupRepository = ExternalLookupRepository & ExternalVehicleLookupRepository;
 
 

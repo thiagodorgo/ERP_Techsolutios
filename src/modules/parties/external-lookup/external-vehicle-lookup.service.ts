@@ -28,10 +28,12 @@ export class ExternalVehicleLookupService {
       throw new ExternalLookupError(403, "EXTERNAL_LOOKUP_SCOPE_FORBIDDEN", "scope_forbidden", "The process is outside the actor access scope.");
     }
 
-    // Check process status (IN_REMOVAL -> 409)
-    // For now skip this check since getVehicleContext doesn't return status
-    // The plan says: status = 'IN_REMOVAL' -> 409 process_not_confirmed
-    // We'll add this when we have the status in the context
+    if (context.status === "IN_REMOVAL") {
+      throw new ExternalLookupError(409, "IMPOUND_PROCESS_NOT_CONFIRMED", "process_not_confirmed", "The process is not confirmed.");
+    }
+    if (!context.plate) {
+      throw new ExternalLookupError(422, "EXTERNAL_LOOKUP_PLATE_REQUIRED", "plate_required", "The process has no valid plate for external lookup.");
+    }
 
     // Check provider ready
     if (!this.provider.ready) {

@@ -5,19 +5,23 @@ import type { ExternalLookupCallItem, ExternalLookupCallPage, ExternalLookupCont
 import { ExternalLookupError, ExternalLookupReservationSettledError, publicFailureReason } from "./external-lookup.types.js";
 import { buildOwnerSuggestion, compareOwnerIdentity } from "./external-lookup.identity.js";
 import { buildOwnerSnapshot } from "./external-lookup.normalize.js";
+import type { ExternalVehicleLookupRepository, RecordVehicleLookupInput, AccountedVehicleCall, VehicleLookupCallItem } from "./external-vehicle-lookup.types.js";
+import { planVehicleFill, buildVehicleResultJson, pickVehicleFields } from "./external-vehicle-lookup.apply.js";
 
 type MemoryParty = { id: string; tenantId: string; displayName: string; documentType?: "CPF" | "CNPJ" | "FOREIGN" | "NONE"; documentKey?: string; documentCountry?: string; contacts: Array<Record<string, unknown>> };
-type MemoryProcess = Omit<ExternalLookupContext, "yardId" | "authorityId"> & { tenantId: string; yardId?: string | null; authorityId?: string | null; ownerPartyId?: string };
+type MemoryProcess = Omit<ExternalLookupContext, "yardId" | "authorityId"> & { tenantId: string; yardId?: string | null; authorityId?: string | null; ownerPartyId?: string; status?: string; vehicleBrand?: string | null; vehicleModel?: string | null; vehicleColor?: string | null; vehicleYear?: number | null; vehicleChassis?: string | null; vehicleRenavam?: string | null; vehicleUnidentified?: boolean };
 type MemoryReservation = { id: string; tenantId: string; userId: string; processId: string; usageDate: string; status: "RESERVED" | "CONSUMED" | "RELEASED" };
 /** Espelho em memória de uma linha de `external_lookup_calls` (para L2 e para a conferência A13′). */
-export type MemoryCall = ExternalLookupOutcome & { tenantId: string; userId: string; processId: string; reservationId: string; failureReason: string | null; resultOpaque?: Readonly<Record<string, unknown>> };
+export type MemoryCall = ExternalLookupOutcome & { tenantId: string; userId: string; processId: string; reservationId: string; failureReason: string | null; lookupKind?: "OWNER" | "VEHICLE"; resultOpaque?: Readonly<Record<string, unknown>> };
 
-export class InMemoryExternalLookupRepository implements ExternalLookupRepository {
+export class InMemoryExternalLookupRepository implements ExternalLookupRepository, ExternalVehicleLookupRepository {
   readonly outcomes: ExternalLookupOutcome[] = [];
   readonly privateResults: Readonly<Record<string, unknown>>[] = [];
   readonly parties = new Map<string, MemoryParty>();
   readonly reservations = new Map<string, MemoryReservation>();
   readonly calls: MemoryCall[] = [];
+  readonly vehicleCalls: VehicleLookupCallItem[] = [];
+  readonly claimedActions = new Set<string>();
   /** Retrato gravado no papel OWNER (mesma forma do repositório Prisma; N-1). */
   readonly ownerSnapshots = new Map<string, PartyRoleSnapshot>();
   private readonly processes = new Map<string, MemoryProcess>();
@@ -26,6 +30,7 @@ export class InMemoryExternalLookupRepository implements ExternalLookupRepositor
   private readonly users = new Map<string, string>();
 
   seedProcess(input: MemoryProcess): void { this.processes.set(input.processId, input); }
+  getSeededProcess(processId: string): MemoryProcess | undefined { return this.processes.get(processId); }
   seedParty(input: MemoryParty): void { this.parties.set(input.id, input); }
   seedUser(tenantId: string, userId: string, name: string): void { this.users.set(`${tenantId}:${userId}`, name); }
 
@@ -34,12 +39,17 @@ export class InMemoryExternalLookupRepository implements ExternalLookupRepositor
     return process?.tenantId === tenantId ? { processId: process.processId, plate: process.plate, yardId: process.yardId ?? null, authorityId: process.authorityId ?? null } : undefined;
   }
 
+  async getVehicleContext(tenantId: string, processId: string) {
+    const process = this.processes.get(processId);
+    return process?.tenantId === tenantId ? { processId, plate: process.plate, yardId: process.yardId ?? null, authorityId: process.authorityId ?? null, status: process.status ?? "CONFIRMED" } : undefined;
+  }
+
   async setDailyLimit(tenantId: string, userId: string, dailyLimit: number | null, _actorId: string) {
     const key = `${tenantId}:${userId}`;
     if (dailyLimit === null) this.limits.delete(key); else this.limits.set(key, dailyLimit);
   }
 
-  async reserve(tenantId: string, userId: string, now: Date, processId: string) {
+  async reserve(tenantId: string, userId: string, now: Date, processId: string, clientActionId?: string) {
     const limit = this.limits.get(`${tenantId}:${userId}`);
     if (limit === undefined) throw new ExternalLookupError(403, "EXTERNAL_LOOKUP_DISABLED", "daily_limit_not_configured", "External lookup is not enabled for this user.");
     // t1-08 (E-M08-10-achados-do-designer): o dia da cota é o dia de NEGÓCIO (America/Sao_Paulo), nunca UTC.
@@ -47,6 +57,13 @@ export class InMemoryExternalLookupRepository implements ExternalLookupRepositor
     const key = `${tenantId}:${userId}:${usageDate}`;
     const used = this.usage.get(key) ?? 0;
     if (used >= limit) throw new ExternalLookupError(429, "EXTERNAL_LOOKUP_DAILY_LIMIT", "daily_limit_reached", "The daily external lookup limit was reached.");
+    const actionKey = `${tenantId}:${userId}:${clientActionId}`;
+    if (clientActionId) {
+      if (this.claimedActions.has(actionKey)) {
+        throw new ExternalLookupError(409, "EXTERNAL_LOOKUP_DUPLICATE_ACTION", "duplicate_client_action_id", "The action was already used.");
+      }
+      this.claimedActions.add(actionKey);
+    }
     this.usage.set(key, used + 1);
     const reservation: MemoryReservation = { id: randomUUID(), tenantId, userId, processId, usageDate, status: "RESERVED" };
     this.reservations.set(reservation.id, reservation);
@@ -72,7 +89,7 @@ export class InMemoryExternalLookupRepository implements ExternalLookupRepositor
 
   async listCallsByProcess(tenantId: string, processId: string, page: ExternalLookupPage): Promise<ExternalLookupCallPage> {
     const ordered = this.calls
-      .filter((call) => call.tenantId === tenantId && call.processId === processId)
+      .filter((call) => call.tenantId === tenantId && call.processId === processId && call.lookupKind !== "VEHICLE")
       .sort((a, b) => b.occurredAt.getTime() - a.occurredAt.getTime() || (a.id < b.id ? 1 : a.id > b.id ? -1 : 0));
     let start = 0;
     if (page.cursor) {
@@ -171,8 +188,76 @@ export class InMemoryExternalLookupRepository implements ExternalLookupRepositor
     }
     const outcome: ExternalLookupOutcome = { id: randomUUID(), status: "FAILED", source: input.source, occurredAt: new Date(), partyCreated: false, contactsAdded: null, application: null };
     this.outcomes.push(outcome);
-    this.calls.push({ ...outcome, tenantId: input.tenantId, userId: input.userId, processId: input.processId, reservationId: input.reservation.id, failureReason: reason });
+    this.calls.push({ ...outcome, tenantId: input.tenantId, userId: input.userId, processId: input.processId, reservationId: input.reservation.id, failureReason: reason, lookupKind: input.lookupKind ?? "OWNER" });
+    if (input.lookupKind === "VEHICLE") this.vehicleCalls.push({ id: outcome.id, occurredAt: outcome.occurredAt, status: "FAILED", source: input.source, failureReason: publicFailureReason(reason), vehicleApplication: null, filledFields: null, vehicle: null, restrictions: null, observedAt: null, performedBy: { userId: input.userId, name: this.users.get(`${input.tenantId}:${input.userId}`) ?? "" } });
     return outcome;
+  }
+
+  async recordVehicleResult(input: RecordVehicleLookupInput): Promise<AccountedVehicleCall> {
+    const process = this.processes.get(input.processId);
+    if (!process || process.tenantId !== input.tenantId) throw new ExternalLookupError(404, "IMPOUND_PROCESS_NOT_FOUND", "not_found", "Process was not found.");
+    if (!this.transitionReservation(input.reservation, "CONSUMED")) throw this.settled(input.reservation);
+    const plan = input.result.status === "FOUND" ? planVehicleFill({
+      vehicleBrand: process.vehicleBrand ?? null, vehicleModel: process.vehicleModel ?? null,
+      vehicleColor: process.vehicleColor ?? null, vehicleYear: process.vehicleYear ?? null,
+      vehicleChassis: process.vehicleChassis ?? null, vehicleRenavam: process.vehicleRenavam ?? null,
+      vehicleUnidentified: process.vehicleUnidentified ?? false,
+    }, input.result.vehicle) : null;
+    if (plan?.fields.length) {
+      process.vehicleBrand = plan.vehicleBrand;
+      process.vehicleModel = plan.vehicleModel;
+      process.vehicleColor = plan.vehicleColor;
+      process.vehicleYear = plan.vehicleYear;
+      process.vehicleChassis = plan.vehicleChassis;
+      process.vehicleRenavam = plan.vehicleRenavam;
+    }
+    const id = randomUUID();
+    const occurredAt = new Date();
+    const vehicleApplication = plan ? (plan.fields.length ? "FILLED" : "NO_EMPTY_FIELD") : null;
+    const filledFields = plan?.fields.length ? [...plan.fields].sort() : null;
+    const vehicle = input.result.status === "FOUND" ? pickVehicleFields(input.result.vehicle) : null;
+    const restrictions = input.result.status === "FOUND" ? input.result.restrictions.slice(0, 50).map(({ code }) => ({ code })) : null;
+    const observedAt = input.result.status === "FOUND" ? input.result.observedAt : null;
+    const call: VehicleLookupCallItem = { id, occurredAt, status: input.result.status, source: input.source,
+      failureReason: null, vehicleApplication, filledFields, vehicle, restrictions, observedAt,
+      performedBy: { userId: input.userId, name: this.users.get(`${input.tenantId}:${input.userId}`) ?? "" } };
+    this.vehicleCalls.push(call);
+    this.calls.push({ id, occurredAt, status: input.result.status, source: input.source, partyCreated: false, contactsAdded: null, application: null,
+      tenantId: input.tenantId, userId: input.userId, processId: input.processId, reservationId: input.reservation.id, failureReason: null,
+      lookupKind: "VEHICLE", resultOpaque: input.result.status === "FOUND" ? buildVehicleResultJson(input.result, filledFields ?? []) : undefined });
+    return call;
+  }
+
+  async recordUnappliedVehicleResult(input: RecordVehicleLookupInput): Promise<AccountedVehicleCall> {
+    if (!this.transitionReservation(input.reservation, "CONSUMED")) throw this.settled(input.reservation);
+    const id = randomUUID(); const occurredAt = new Date();
+    const vehicle = input.result.status === "FOUND" ? pickVehicleFields(input.result.vehicle) : null;
+    const call: VehicleLookupCallItem = { id, occurredAt, status: input.result.status, source: input.source, failureReason: null,
+      vehicleApplication: input.result.status === "FOUND" ? "NOT_APPLIED" : null, filledFields: null,
+      vehicle, restrictions: input.result.status === "FOUND" ? input.result.restrictions.slice(0, 50).map(({ code }) => ({ code })) : null,
+      observedAt: input.result.status === "FOUND" ? input.result.observedAt : null,
+      performedBy: { userId: input.userId, name: this.users.get(`${input.tenantId}:${input.userId}`) ?? "" } };
+    this.vehicleCalls.push(call);
+    this.calls.push({ id, occurredAt, status: input.result.status, source: input.source, partyCreated: false, contactsAdded: null, application: null,
+      tenantId: input.tenantId, userId: input.userId, processId: input.processId, reservationId: input.reservation.id, failureReason: null,
+      lookupKind: "VEHICLE", resultOpaque: input.result.status === "FOUND" ? buildVehicleResultJson(input.result, []) : undefined });
+    return call;
+  }
+
+  async listVehicleCallsByProcess(tenantId: string, processId: string, page: ExternalLookupPage) {
+    const ids = new Set(this.calls.filter((call) => call.tenantId === tenantId && call.processId === processId && call.lookupKind === "VEHICLE").map((call) => call.id));
+    const ordered = this.vehicleCalls.filter((call) => ids.has(call.id)).sort((a, b) => b.occurredAt.getTime() - a.occurredAt.getTime() || b.id.localeCompare(a.id));
+    let start = 0;
+    if (page.cursor) {
+      const [time, id] = Buffer.from(page.cursor, "base64url").toString("utf8").split("|");
+      const at = Number(time);
+      if (!id || !Number.isSafeInteger(at)) throw new ExternalLookupError(422, "VALIDATION_ERROR", "invalid_cursor", "cursor is invalid.");
+      start = ordered.findIndex((call) => call.occurredAt.getTime() < at || (call.occurredAt.getTime() === at && call.id < id));
+      if (start < 0) start = ordered.length;
+    }
+    const items = ordered.slice(start, start + page.limit);
+    const last = items.at(-1);
+    return { items, nextCursor: start + page.limit < ordered.length && last ? Buffer.from(`${last.occurredAt.getTime()}|${last.id}`).toString("base64url") : null };
   }
 
   private settled(reservation: ExternalLookupReservation): ExternalLookupReservationSettledError {

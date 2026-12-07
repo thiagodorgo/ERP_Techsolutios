@@ -1,5 +1,5 @@
 import { parseChassis, parseRenavam, nullableString, nullableYear } from "../../impound/impound.validators.js";
-import type { VehicleFillPlan, VehicleProcessSnapshot, VehicleRegistryVehicle, VehicleRegistryVehicleResult, VehicleRegistryRestriction } from "./external-vehicle-lookup.types.js";
+import type { VehicleFillPlan, VehicleProcessSnapshot, VehicleRegistryVehicle, VehicleRegistryVehicleResult } from "./external-vehicle-lookup.types.js";
 
 // ---- Keys allowed in vehicle_result (allowlist) ----
 
@@ -32,8 +32,6 @@ export function buildVehicleResultJson(
   }
   const restrictions = (result.restrictions ?? []).slice(0, 50).map((r) => ({
     code: r.code,
-    ...(r.description ? { description: r.description } : {}),
-    ...(r.observedAt ? { observedAt: r.observedAt.toISOString() } : {}),
   }));
   return {
     vehicle: allowed,
@@ -84,13 +82,17 @@ function normalizeProviderVehicle(vehicle: VehicleRegistryVehicle): {
   renavam: string | null;
 } {
   return {
-    brand: nullableString(vehicle.brand, 80) ?? null,
-    model: nullableString(vehicle.model, 80) ?? null,
-    color: nullableString(vehicle.color, 40) ?? null,
-    year: typeof vehicle.year === "number" ? vehicle.year : null,
-    chassis: parseChassis(vehicle.chassis) ?? null,
-    renavam: parseRenavam(vehicle.renavam) ?? null,
+    brand: safeNormalize(() => nullableString(vehicle.brand, 80)),
+    model: safeNormalize(() => nullableString(vehicle.model, 80)),
+    color: safeNormalize(() => nullableString(vehicle.color, 40)),
+    year: safeNormalize(() => nullableYear(vehicle.year)),
+    chassis: safeNormalize(() => parseChassis(vehicle.chassis)),
+    renavam: safeNormalize(() => parseRenavam(vehicle.renavam)),
   };
+}
+
+function safeNormalize<T>(parse: () => T | null | undefined): T | null {
+  try { return parse() ?? null; } catch { return null; }
 }
 
 function fillIfBlank(

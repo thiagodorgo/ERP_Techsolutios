@@ -3,6 +3,7 @@ import { requireTenantContext } from "../../core-saas/middleware/rbac.middleware
 import { readRouteParam } from "../../core-saas/routes/http.js";
 import type { ExternalLookupService } from "./external-lookup.service.js";
 import type { ExternalVehicleLookupService } from "./external-vehicle-lookup.service.js";
+import { ExternalLookupError } from "./external-lookup.types.js";
 
 export type ExternalLookupServiceResolver = () => Promise<ExternalLookupService>;
 export type ExternalVehicleLookupServiceResolver = () => Promise<ExternalVehicleLookupService>;
@@ -41,7 +42,7 @@ export class ExternalLookupController {
   // ---- Vehicle lookup ----
 
   async lookupVehicle(request: Request) {
-    if (!this.resolveVehicle) throw new Error("Vehicle lookup not configured");
+    if (!this.resolveVehicle) throw new ExternalLookupError(503, "EXTERNAL_LOOKUP_UNAVAILABLE", "provider_unavailable", "External lookup is temporarily unavailable.");
     const svc = await this.resolveVehicle();
     const body = request.body as Record<string, unknown> | undefined;
     const clientActionId = typeof body?.client_action_id === "string" ? body.client_action_id : "";
@@ -65,7 +66,7 @@ export class ExternalLookupController {
   }
 
   async listVehicleCalls(request: Request) {
-    if (!this.resolveVehicle) throw new Error("Vehicle lookup not configured");
+    if (!this.resolveVehicle) throw new ExternalLookupError(503, "EXTERNAL_LOOKUP_UNAVAILABLE", "provider_unavailable", "External lookup is temporarily unavailable.");
     const svc = await this.resolveVehicle();
     const result = await svc.listVehicleCalls(requireTenantContext(request), readRouteParam(request.params.processId), request.query.limit, request.query.cursor);
     return {

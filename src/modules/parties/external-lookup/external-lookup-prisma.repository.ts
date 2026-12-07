@@ -279,7 +279,14 @@ export class PrismaExternalLookupRepository implements ExternalLookupRepository,
   // ---- ExternalVehicleLookupRepository ----
 
   getVehicleContext(tenantId: string, processId: string) {
-    return this.getContext(tenantId, processId);
+    return withTenantRls(this.client, tenantId, async (tx) => {
+      const row = await tx.impoundProcess.findFirst({
+        where: { tenant_id: tenantId, id: processId },
+        select: { id: true, vehicle_plate: true, yard_id: true, profile_id: true, status: true },
+      });
+      if (!row) return undefined;
+      return { processId: row.id, plate: normalizePlate(row.vehicle_plate) ?? "", yardId: row.yard_id, authorityId: row.profile_id, status: row.status };
+    });
   }
 
   recordVehicleResult(input: RecordVehicleLookupInput): Promise<AccountedVehicleCall> {
@@ -287,14 +294,14 @@ export class PrismaExternalLookupRepository implements ExternalLookupRepository,
       const processes = await tx.$queryRaw<Array<{ id: string; vehicle_brand: string | null; vehicle_model: string | null; vehicle_color: string | null; vehicle_year: number | null; vehicle_chassis: string | null; vehicle_renavam: string | null; vehicle_unidentified: boolean }>>`
         SELECT id::text, vehicle_brand, vehicle_model, vehicle_color, vehicle_year, vehicle_chassis, vehicle_renavam, vehicle_unidentified
         FROM impound_processes
-        WHERE tenant_id = ${"${"}input.tenantId}::uuid AND id = ${"${"}input.processId}::uuid
+        WHERE tenant_id = ${input.tenantId}::uuid AND id = ${input.processId}::uuid
         FOR UPDATE
       `;
       if (!processes.length) throw new ExternalLookupError(404, "IMPOUND_PROCESS_NOT_FOUND", "not_found", "Process was not found.");
 
       const changed = await tx.$executeRaw`
         UPDATE external_lookup_reservations SET status = 'CONSUMED', updated_at = now()
-        WHERE tenant_id = ${"${"}input.tenantId}::uuid AND id = ${"${"}input.reservation.id}::uuid AND status = 'RESERVED'
+        WHERE tenant_id = ${input.tenantId}::uuid AND id = ${input.reservation.id}::uuid AND status = 'RESERVED'
       `;
       if (changed !== 1) throw await settledReservation(tx, input.tenantId, input.reservation.id);
 
@@ -391,8 +398,8 @@ export class PrismaExternalLookupRepository implements ExternalLookupRepository,
 
   recordUnappliedVehicleResult(input: RecordVehicleLookupInput): Promise<AccountedVehicleCall> {
     return withTenantRls(this.client, input.tenantId, async (tx) => {
-      await tx.$queryRaw`SELECT 1 FROM impound_processes WHERE tenant_id=${"${"}input.tenantId}::uuid AND id=${"${"}input.processId}::uuid FOR KEY SHARE`;
-      const changed = await tx.$executeRaw`UPDATE external_lookup_reservations SET status='CONSUMED', updated_at=now() WHERE tenant_id=${"${"}input.tenantId}::uuid AND id=${"${"}input.reservation.id}::uuid AND status='RESERVED'`;
+      await tx.$queryRaw`SELECT 1 FROM impound_processes WHERE tenant_id=${input.tenantId}::uuid AND id=${input.processId}::uuid FOR KEY SHARE`;
+      const changed = await tx.$executeRaw`UPDATE external_lookup_reservations SET status='CONSUMED', updated_at=now() WHERE tenant_id=${input.tenantId}::uuid AND id=${input.reservation.id}::uuid AND status='RESERVED'`;
       if (changed !== 1) throw await settledReservation(tx, input.tenantId, input.reservation.id);
 
       const vehicleApplication: "NOT_APPLIED" | null = input.result.status === "FOUND" ? "NOT_APPLIED" : null;
@@ -456,11 +463,11 @@ export class PrismaExternalLookupRepository implements ExternalLookupRepository,
           c.status, c.source, c.failure_reason, c.vehicle_application, c.vehicle_result,
           c.user_id::text, u.name AS user_name
         FROM external_lookup_calls c
-        LEFT JOIN users u ON u.tenant_id = ${"${"}tenantId}::uuid AND u.id = c.user_id
-        WHERE c.tenant_id = ${"${"}tenantId}::uuid AND c.process_id = ${"${"}processId}::uuid AND c.lookup_kind = 'VEHICLE'
-          AND (${"${"}after?.occurredKey ?? null}::timestamptz IS NULL OR (c.occurred_at, c.id) < (${"${"}after?.occurredKey ?? null}::timestamptz, ${"${"}after?.id ?? null}::uuid))
+        LEFT JOIN users u ON u.tenant_id = ${tenantId}::uuid AND u.id = c.user_id
+        WHERE c.tenant_id = ${tenantId}::uuid AND c.process_id = ${processId}::uuid AND c.lookup_kind = 'VEHICLE'
+          AND (${after?.occurredKey ?? null}::timestamptz IS NULL OR (c.occurred_at, c.id) < (${after?.occurredKey ?? null}::timestamptz, ${after?.id ?? null}::uuid))
         ORDER BY c.occurred_at DESC, c.id DESC
-        LIMIT ${"${"}page.limit + 1}`;
+        LIMIT ${page.limit + 1}`;
       const more = rows.length > page.limit; rows.splice(page.limit);
       const last = rows.at(-1);
       return {
@@ -493,7 +500,7 @@ export class PrismaExternalLookupRepository implements ExternalLookupRepository,
             performedBy: { userId: r.user_id, name: r.user_name ?? "" },
           };
         }),
-        nextCursor: more && last ? Buffer.from(`${"${"}last.occurred_key}|${"${"}last.id}`).toString("base64url") : null,
+        nextCursor: more && last ? Buffer.from(`${last.occurred_key}|${last.id}`).toString("base64url") : null,
       };
     });
   }
