@@ -150,3 +150,8 @@ export async function createDefaultChargeCommentsService(): Promise<ChargeCommen
   return prismaService;
 }
 export function resetChargeCommentsForTests() { memoryRepository.reset(); prismaService = undefined; }
+// B-LEG-IMPRESSOS-F2c-srv — a porta de leitura dos comentários em memória para a tabela de itens do termo
+// (charge.term-items.ts): o `list` do repositório acima, sem ator (quem chama já passou pelos portões do termo).
+export function getMemoryChargeCommentListForTerm(): (tenantId: string, processId: string) => Promise<readonly ChargeComment[]> {
+  return (tenantId, processId) => memoryRepository.list(tenantId, processId);
+}

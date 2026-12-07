@@ -7708,6 +7708,18 @@ Fonte: `PLANO/M10.md`, `PLANO/M10-rastreabilidade.csv` e o plano `plano-B-LEG-M1
 - **Leitura do dev, declarada (§A6):** valor recebido vazio conta como `0,00` e como total zero (data da saída, sem rodapé de recibo), como o `number_format('')` do acervo.
 - **Fonte e alcance:** plano B-LEG-IMPRESSOS-F2, §6, §14.3, §14.6, §14.7, E4.1, E4.7 e E5.3. A F2b entra depois do #772 (F2a). As divergências que pedem decisão ficaram como pendência: `P-IMP-F2B-DATA-NO-FUSO-DO-PATIO`, `P-IMP-F2B-ENDERECO-DO-EMITENTE`, `P-IMP-F2B-RODAPE-CORPO` e `P-IMP-F2C-ITENS-COBRADOS`.
 
+## D-B-LEG-IMPRESSOS-F2C-SRV-ITENS (2026-12-06) — itens cobrados no termo: respostas do dono e leituras do dev
+
+- **Respostas do dono aplicadas** (rodada de 06/12, ~15:40 SP; palavras do dono: *"o operador de pátio vê os itens cobrados no termo que eu imprimo? Sim, só o termo. Terceira pergunta. Outra recomendação."*):
+  - **P-F2c-2 = A:** todo perfil que lê o termo (os 9 com `impound:read` e `release:process`) recebe `charges`, inclusive o operador de pátio; nenhuma guarda `charging:read` no termo; as rotas de cobrança (`…/charges`, `…/charges/statement`, `…/charge-comments`) seguem fechadas para ele. `charges` nunca é `null`.
+  - **P-F2c-3 = A:** `showMaxQuantity` segue a sequência executada pelo termo antigo: a quantidade já reduzida pelo teto e só depois a comparação teto < quantidade, nas partes inteiras. No ERP a quantidade gravada no livro já é a reduzida (com o já lançado do mesmo item absorvido em `capBaseFor`), então a coluna quase nunca aparece, como no antigo. Nada de cobrança, total, franquia ou teto muda.
+- **Leituras do dev, declaradas (§A6):**
+  - O plano (E4.2/E4.3) pedia uma emenda de resposta antes do código para as opções A; ela não foi escrita. O dev aplicou a opção A como o plano a descreve (E3.8 e E4.3) e registrou a pendência `P-IMP-F2C-EMENDA-RESPOSTA`. A mutação M-F2c-06 (guarda do cenário B) e a M-F2c-10 (sem literal) não têm âncora sob A; no lugar delas o PR executa duas mutações extras declaradas, que deixam T-F2c-09 e T-F2c-14 vermelhos.
+  - `getTermLedger` devolve `{ lines, dailyItemCap }`; o `dailyCapCut` do plano só servia à opção B e não foi criado.
+  - O leitor de itens roda em `getTerm` depois dos três portões e das leituras da F2a e antes do registro de acesso a dado pessoal: o 409 `term_items_unbalanced` não registra acesso.
+  - Consequência para a F2c-web: sob A o servidor nunca manda `charges: null`; a fixture de itens retidos fica só defensiva.
+- **Fonte e alcance:** plano B-LEG-IMPRESSOS-F2, Emenda 3 (E3.2, E3.5, E3.6), E4.2/E4.3, E5.1/E5.2/E5.4. Só servidor; a folha é da F2c-web.
+
 ## D-LEG-M10-01a-D6-RESOLVIDA (2026-12-06) — o D-6 da 01a (chave com maiúscula) foi resolvido fora da fatia; dois "D-6" no mesmo plano
 
 - **Fato:** o D-6 de `D-LEG-M10-01a-DIVERGENCIAS` (chave de permissão com maiúscula invisível ao resolvedor do banco) teve a saída escolhida pelo dono em `D-DONO-0512-CHAVE-CAIXA-A` (bloco próprio para todas as chaves) e o conserto entrou na main pelo #767 (`B-RBAC-CHAVE-CAIXA`). A fatia 01a segue o plano como está escrito (chaves `screen:mobile.*` em camelCase, D-3); nenhuma emenda da 01a foi necessária. A pendência `P-M10-01-CHAVE-TELA-MAIUSCULA` fecha no PR da 01a.

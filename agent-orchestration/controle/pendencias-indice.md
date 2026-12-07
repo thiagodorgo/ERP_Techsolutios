@@ -27,16 +27,16 @@
 
 | | qtde |
 |---|---:|
-| Cabecalhos `## P-` | **1540** |
-| IDs distintos | 1525 |
-| **ABERTAS** | **1193** |
+| Cabecalhos `## P-` | **1545** |
+| IDs distintos | 1529 |
+| **ABERTAS** | **1198** |
 | — das quais **diferidas** (balde C) | 61 |
-| — das quais **ativas nesta rodada** | **1132** |
+| — das quais **ativas nesta rodada** | **1137** |
 | **CONTRADITORIAS** (exigem decisao) | **0** |
 | FECHADAS | 343 |
 
-> O placar conta **cabecalhos**, nao pendencias distintas: **1540 cabecalhos para 1525 IDs**, porque
-> **10 IDs aparecem mais de uma vez** (emendas apensadas, §A2). Quem citar "N pendencias abertas"
+> O placar conta **cabecalhos**, nao pendencias distintas: **1545 cabecalhos para 1529 IDs**, porque
+> **11 IDs aparecem mais de uma vez** (emendas apensadas, §A2). Quem citar "N pendencias abertas"
 > deve dizer qual das duas reguas esta usando.
 
 ## Diferidas com severidade MATERIAL — 12 (o dono deve olhar)
@@ -70,7 +70,7 @@
 | ID | linha | severidade | dono | titulo |
 |---|--:|---|---|---|
 
-## ABERTAS · balde A — material — 462
+## ABERTAS · balde A — material — 466
 
 | ID | linha | severidade | dono | titulo |
 |---|--:|---|---|---|
@@ -536,8 +536,12 @@
 | `P-IMP-F2-JUDICIAL-LIGACAO-01B` | 18875 | MÉDIA | sim | P-IMP-F2-JUDICIAL-LIGACAO-01B (2026-12-06) — ligação do termo judicial à fonte 01b |
 | `P-IMP-F2-REIMPRESSAO-APOS-SAIDA` | 18881 | MÉDIA | sim | P-IMP-F2-REIMPRESSAO-APOS-SAIDA (2026-12-06) — termo após conclusão da liberação |
 | `P-IMP-F2C-ITENS-COBRADOS` | 18888 | MÉDIA | sim | P-IMP-F2C-ITENS-COBRADOS (2026-12-06) — itens cobrados e observação no termo de liberaçã |
+| `P-IMP-F2C-ITENS-COBRADOS` | 18912 | MÉDIA | sim | P-IMP-F2C-ITENS-COBRADOS (2026-12-06) — itens cobrados no termo de liberação |
+| `P-IMP-F2C-NAO-CABE-NO-MOLDE` | 18918 | MÉDIA | sim | P-IMP-F2C-NAO-CABE-NO-MOLDE (2026-12-06) — itens ou observação que não cabem no molde |
+| `P-IMP-F2C-OPERADOR-DE-PATIO-ITENS` | 18924 | MÉDIA | sim | P-IMP-F2C-OPERADOR-DE-PATIO-ITENS (2026-12-06) — o operador de pátio vê os itens no term |
+| `P-IMP-F2C-JUDICIAL-ITENS` | 18930 | MÉDIA | sim | P-IMP-F2C-JUDICIAL-ITENS (2026-12-06) — itens e saldo no termo judicial |
 
-## ABERTAS · balde B — processo/registro — 670
+## ABERTAS · balde B — processo/registro — 671
 
 | ID | linha | severidade | dono | titulo |
 |---|--:|---|---|---|
@@ -1211,6 +1215,7 @@
 | `P-RBAC-PAPEL-FORA-DO-ASCII` | 18862 | BAIXA | sim | P-RBAC-PAPEL-FORA-DO-ASCII (2026-12-05) — a chave de papel usa a mesma normalização e ac |
 | `P-IMP-F2B-DATA-NO-FUSO-DO-PATIO` | 18894 | BAIXA | sim | P-IMP-F2B-DATA-NO-FUSO-DO-PATIO (2026-12-06) — data e hora do termo no fuso do pátio |
 | `P-IMP-F2B-ENDERECO-DO-EMITENTE` | 18900 | BAIXA | sim | P-IMP-F2B-ENDERECO-DO-EMITENTE (2026-12-06) — separadores do endereço no timbre do termo |
+| `P-IMP-F2C-EMENDA-RESPOSTA` | 18936 | BAIXA | sim | P-IMP-F2C-EMENDA-RESPOSTA (2026-12-06) — emenda de resposta às P-F2c-2 e P-F2c-3 não esc |
 
 ## ABERTAS · balde C — DIFERIDO-LEVE (lista nominal, vetavel) — 61
 

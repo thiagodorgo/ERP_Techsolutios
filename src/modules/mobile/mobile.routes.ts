@@ -1,11 +1,14 @@
 import { Router, type Response } from "express";
 
 import { handleAsyncRoute } from "../core-saas/routes/http.js";
+import { requireAnyPermission, requirePermission } from "../core-saas/middleware/rbac.middleware.js";
 import type { ICoreSaasService } from "../core-saas/services/core-saas-service.interface.js";
 import type { AuthenticatedActor } from "../core-saas/types/core-saas.types.js";
 import { createPersistentRbacContextMiddleware } from "../core-saas/middleware/persistent-rbac-context.middleware.js";
 import { tenantContextMiddleware } from "../core-saas/middleware/tenant-context.middleware.js";
 import { createDefaultExpenseManagementService } from "../expense-management/expense-management.service.js";
+import { ImpoundChecklistLinkController } from "../impound/impound.checklist-link.controller.js";
+import { createDefaultImpoundChecklistLinkService } from "../impound/impound.checklist-link.service.js";
 import { createDefaultInventoryService } from "../inventory/inventory.service.js";
 import { createDefaultWorkOrderService } from "../work-orders/work-order.service.js";
 import { buildMobileAccess } from "./mobile-access.js";
@@ -45,9 +48,14 @@ export function createMobileRouter(service: ICoreSaasService): Router {
   const router = Router();
   let inventoryServicePromise: ReturnType<typeof createDefaultInventoryService> | undefined;
   let workOrderServicePromise: ReturnType<typeof createDefaultWorkOrderService> | undefined;
+  let yardChecklistServicePromise: ReturnType<typeof createDefaultImpoundChecklistLinkService> | undefined;
 
   const resolveInventoryService = () => inventoryServicePromise ??= createDefaultInventoryService(service);
   const resolveWorkOrderService = () => workOrderServicePromise ??= createDefaultWorkOrderService();
+  const resolveYardChecklistService = () =>
+    yardChecklistServicePromise ??= createDefaultImpoundChecklistLinkService();
+
+  const yardChecklistController = new ImpoundChecklistLinkController(resolveYardChecklistService);
 
   router.use(tenantContextMiddleware);
   // B-LEG-M10-01a (L-3, item 046 da paridade) — o app passa a ler o perfil DO BANCO, como os outros 70
@@ -160,6 +168,29 @@ export function createMobileRouter(service: ICoreSaasService): Router {
       response.json({
         data: await syncMobileWorkOrderActions(request.tenantContext, request.body ?? {}),
       });
+    }),
+  );
+
+  // ── B-LEG-M02-03a · vistoria de pátio feita no app (contrato do servidor, sem UI nesta fatia) ────────────
+  // Lista ESTREITA das custódias do recorte do ator. A OS não é obrigatória: o caminhão de terceiro chega sem
+  // ordem de serviço e é justamente ele que o guincheiro precisa achar aqui. Guarda `impound:read` (Emenda 1 ·
+  // E2); o recorte de filial/UOP/pátio vem do ator autenticado no serviço, nunca de parâmetro do cliente.
+  router.get(
+    "/mobile/yard-processes",
+    requirePermission("impound:read"),
+    handleAsyncRoute(async (request, response) => {
+      response.json((await yardChecklistController.listYardProcesses(request)).body);
+    }),
+  );
+
+  // O modelo PUBLICADO que o tipo cadastrado do processo escolhe, mais o estado da vistoria daquela fase —
+  // pré-requisito da criação, daí a guarda `impound:yard_checklist_create` OU `impound:read` (Emenda 1 · E2).
+  // Resposta allowlisted: ids opacos, tipo, fase, modelo/versão/componentes e estado; sem binário nem base64.
+  router.get(
+    "/mobile/yard-checklists/:processId/available",
+    requireAnyPermission(["impound:yard_checklist_create", "impound:read"]),
+    handleAsyncRoute(async (request, response) => {
+      response.json((await yardChecklistController.yardChecklistAvailability(request)).body);
     }),
   );
 
