@@ -1,0 +1,6 @@
+{
+  "schemaVersion": 1,
+  "suite": "tests/bapporg2s_trava-rotas-db.test.ts",
+  "destination": "postgres-serial",
+  "reason": "HK1 afirma 201/409 e nenhum 5xx sob o orçamento de trava de 2 s da criação; arquivos vizinhos no mesmo banco seguram trava global (FOR UPDATE no papel field_technician, LOCK TABLE em user_creation_log e auth_identity_links, DDL em local_auth_credentials) e viravam 503 K14. Processo isolado com concorrência 1."
+}
