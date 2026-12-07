@@ -4,6 +4,7 @@ import { createPersistentRbacContextMiddleware } from "../core-saas/middleware/p
 import { requirePermission } from "../core-saas/middleware/rbac.middleware.js";
 import { tenantContextMiddleware } from "../core-saas/middleware/tenant-context.middleware.js";
 import { handleAsyncRoute } from "../core-saas/routes/http.js";
+import type { ReportExportFile } from "../reports/report.types.js";
 import { PatiosDashboardController, type PatiosDashboardServiceResolver } from "./patios-dashboard.controller.js";
 import { createDefaultPatiosDashboardService } from "./patios-dashboard.service.js";
 
@@ -11,6 +12,7 @@ type ControllerResult = {
   readonly status?: number;
   readonly body?: unknown;
   readonly data?: unknown;
+  readonly file?: ReportExportFile;
 };
 
 // impound:read REUSADA (D-Ω5P-DASH-01, plano PR-20 §d) — sem permissão nova; mesma distribuição de papéis do
@@ -39,6 +41,19 @@ export function createPatiosDashboardRouter(
   return router;
 }
 
+// B-LEG-M13-06 (06a) — a MESMA rota devolve o JSON do painel ou o arquivo de estatísticas, conforme o query param
+// `format` (o plano §3 autoriza conferir `reports:export` no handler em vez de criar rota separada; a conferência é
+// do serviço). Criar rota nova obrigaria a reclassificar os três censos de rota da suíte, fora do escopo deste bloco.
 function sendResult(response: Response, result: ControllerResult): void {
+  if (result.file) {
+    response
+      .status(result.status ?? 200)
+      .setHeader("Content-Type", result.file.contentType)
+      .setHeader("Content-Disposition", `attachment; filename="${result.file.fileName}"`)
+      .setHeader("Cache-Control", "private, no-store")
+      .setHeader("X-Content-Type-Options", "nosniff")
+      .send(result.file.body);
+    return;
+  }
   response.status(result.status ?? 200).json(result.body ?? { data: result.data });
 }
