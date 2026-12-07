@@ -1,3 +1,7 @@
+import { createHash } from "node:crypto";
+
+import { parseBusinessDate } from "../../config/business-time.js";
+import { canonicalJson } from "../impound/impound.hashchain.js";
 import { CHARGE_KINDS, ChargeError, type ChargeKind } from "./charge.types.js";
 import { formatHundredths, multiplyQuantityMoney, toHundredths } from "./charge.item-terms.js";
 
@@ -128,4 +132,124 @@ export function parseInformedQuantity(value: unknown, field: string): string {
     throw new ChargeError(400, "CHARGE_INVALID", "invalid_quantity", `${field} must be a non-negative decimal with up to 2 places.`);
   }
   return formatHundredths(toHundredths(raw));
+}
+
+// ── B-LEG-M03-04a — corpo do ATO de quitação manual no balcão (dinheiro) ─────────────────────────────────
+// account_id/payment_method/amount/client_action_id são OBRIGATÓRIOS (o ato registra meio, conta, valor e
+// autor — paridade 015). `amount` é CONFIRMAÇÃO: a autoridade do valor é o servidor (divergência → 409, sem
+// escrita). `charge_ids` é a alocação parcial EXPLÍCITA (ausente = quitação total). `check` nunca: o cheque
+// tem fluxo próprio (422 cheque_required, mesma razão do financeiro).
+
+// Allowlist do ato = FINANCIAL_ENTRY_PAYMENT_METHODS menos "check" (espelhado no CHECK da migration).
+export const SETTLEMENT_PAYMENT_METHODS = ["cash", "pix", "boleto", "card", "transfer"] as const;
+export type SettlementPaymentMethod = (typeof SETTLEMENT_PAYMENT_METHODS)[number];
+
+export type SettlementBody = {
+  readonly accountId: string;
+  readonly paymentMethod: SettlementPaymentMethod;
+  readonly amount: string; // canônico "0.00" (confirmação do cliente)
+  readonly amountCents: number;
+  readonly clientActionId: string;
+  readonly chargeIds?: readonly string[]; // alocação parcial explícita (uuids válidos, sem duplicata)
+  readonly occurredAt: Date;
+  readonly occurredAtRaw?: string; // como veio no corpo (entra no fingerprint)
+  readonly note?: string;
+};
+
+export function parseClientActionId(value: unknown): string {
+  const raw = typeof value === "string" ? value.trim() : "";
+  if (!raw) {
+    throw new ChargeError(400, "CHARGE_INVALID", "required_field", "client_action_id is required.");
+  }
+  if (raw.length > 120) {
+    throw new ChargeError(400, "CHARGE_INVALID", "field_too_long", "client_action_id must be at most 120 characters.");
+  }
+  return raw;
+}
+
+function parseOptionalChargeIds(value: unknown): readonly string[] | undefined {
+  if (value === undefined || value === null) return undefined;
+  if (!Array.isArray(value) || value.length === 0) {
+    throw new ChargeError(400, "CHARGE_INVALID", "invalid_charge_ids", "charge_ids must be a non-empty array of charge UUIDs.");
+  }
+  const ids = value.map((item, index) => parseRequiredUuid(item, `charge_ids[${index}]`));
+  if (new Set(ids).size !== ids.length) {
+    throw new ChargeError(400, "CHARGE_INVALID", "invalid_charge_ids", "charge_ids must not contain duplicates.");
+  }
+  return ids;
+}
+
+export function parseSettlementBody(body: Record<string, unknown>): SettlementBody {
+  const accountId = parseRequiredUuid(body.account_id ?? body.accountId, "account_id");
+  const rawMethodValue = body.payment_method ?? body.paymentMethod;
+  const rawMethod = typeof rawMethodValue === "string" ? rawMethodValue.trim().toLowerCase() : "";
+  if (rawMethod === "check") {
+    throw new ChargeError(
+      422,
+      "CHARGE_INVALID",
+      "cheque_required",
+      "Register the cheque linked to the financial title and clear it through the cheque flow.",
+    );
+  }
+  if (!(SETTLEMENT_PAYMENT_METHODS as readonly string[]).includes(rawMethod)) {
+    throw new ChargeError(
+      400,
+      "CHARGE_INVALID",
+      "invalid_payment_method",
+      `payment_method must be one of: ${SETTLEMENT_PAYMENT_METHODS.join(", ")}.`,
+    );
+  }
+  const amount = parseMoney(body.amount, "amount");
+  const amountCents = moneyToCents(amount);
+  if (amountCents <= 0) {
+    throw new ChargeError(400, "CHARGE_INVALID", "invalid_amount", "amount must be greater than zero.");
+  }
+  const clientActionId = parseClientActionId(body.client_action_id ?? body.clientActionId);
+  const chargeIds = parseOptionalChargeIds(body.charge_ids ?? body.chargeIds);
+  const rawOccurredAt = body.occurred_at ?? body.occurredAt;
+  let occurredAt = new Date();
+  if (rawOccurredAt !== undefined && rawOccurredAt !== null && rawOccurredAt !== "") {
+    occurredAt = parseBusinessDate(rawOccurredAt);
+    if (Number.isNaN(occurredAt.getTime())) {
+      throw new ChargeError(400, "CHARGE_INVALID", "invalid_date", "occurred_at must be a valid date.");
+    }
+  }
+  const note = optionalString(body.note ?? body.settlement_note ?? body.settlementNote);
+  return {
+    accountId,
+    paymentMethod: rawMethod as SettlementPaymentMethod,
+    amount,
+    amountCents,
+    clientActionId,
+    chargeIds,
+    occurredAt,
+    occurredAtRaw: typeof rawOccurredAt === "string" && rawOccurredAt.trim() !== "" ? rawOccurredAt.trim() : undefined,
+    note,
+  };
+}
+
+export type SettlementFingerprintInput = {
+  readonly processId: string;
+  readonly accountId: string;
+  readonly paymentMethod: string;
+  readonly amountCents: number;
+  readonly chargeIds?: readonly string[];
+  readonly occurredAtRaw?: string;
+  readonly note?: string;
+};
+
+// Fingerprint sha-256 do pedido CANÔNICO (canonicalJson da cadeia de custódia — determinístico por construção).
+// Mesma chave de ação + mesmo fingerprint ⇒ replay do recibo original; chave igual com corpo diverso ⇒ 409.
+export function buildSettlementFingerprint(input: SettlementFingerprintInput): string {
+  const canonical = canonicalJson({
+    v: 1,
+    processId: input.processId,
+    accountId: input.accountId,
+    paymentMethod: input.paymentMethod,
+    amountCents: input.amountCents,
+    chargeIds: input.chargeIds === undefined ? null : [...input.chargeIds].sort(),
+    occurredAt: input.occurredAtRaw ?? null,
+    note: input.note ?? null,
+  });
+  return createHash("sha256").update(canonical).digest("hex");
 }

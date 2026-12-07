@@ -1,4 +1,4 @@
-import type { ChargeKind, ChargeStatement, DailyAccrualRun, ProcessCharge, SettleResult } from "./charge.types.js";
+import type { ChargeKind, ChargeStatement, DailyAccrualRun, ManualSettlementResult, ProcessCharge, SettleResult } from "./charge.types.js";
 
 // Labels PT-BR (neutralidade white-label: "pátio/autoridade/órgão", NUNCA termo de público-alvo/"polícia").
 const KIND_LABELS: Record<ChargeKind, string> = {
@@ -95,6 +95,31 @@ export function toSettleResultDto(result: SettleResult) {
     settledCount: result.settledCount,
     estornoCount: result.estornoCount,
     chargeIds: [...result.chargeIds],
+  };
+}
+
+// B-LEG-M03-04a — resposta do ATO de quitação manual: os campos legados do settle (settledTotal/settledCount/
+// estornoCount/chargeIds, agora lidos do recibo — replay devolve corpo IDÊNTICO ao original) + as referências
+// do ato (título/recebimento/conta) e o flag de replay. §allowlist: sem tenant_id, sem PII além do que o ato
+// já expõe ao operador autorizado, valores em string canônica.
+export function toManualSettlementDto(result: ManualSettlementResult) {
+  const receipt = result.receipt;
+  return {
+    settledTotal: receipt.settledTotal,
+    settledCount: receipt.settledCount,
+    estornoCount: receipt.estornoCount,
+    chargeIds: [...receipt.chargeIds],
+    replayed: result.replayed,
+    settlement: {
+      id: receipt.settlementId,
+      titleId: receipt.titleId,
+      entryId: receipt.entryId,
+      accountId: receipt.accountId,
+      paymentMethod: receipt.paymentMethod,
+      amount: receipt.amount,
+      currency: receipt.currency,
+      paidAt: receipt.paidAt,
+    },
   };
 }
 

@@ -1,6 +1,7 @@
 import type { Prisma, PrismaClient } from "@prisma/client";
 
 import { withTenantRls } from "../../database/rls.js";
+import { createFinancialUowContextForTx } from "../financial-uow/financial-uow-prisma.js";
 import { computeEventHash, genesisHash } from "../impound/impound.hashchain.js";
 import type { CanonicalValue, CustodyEventType } from "../impound/impound.types.js";
 import type { DailyCap, DailyModel, ProfileScope } from "../jurisdiction/jurisdiction.types.js";
@@ -19,17 +20,26 @@ import {
 } from "./charge.repository.js";
 import {
   ChargeError,
+  ManualSettlementDuplicateActionError,
   type AccrualContext,
   type AccrueDailyChargeInput,
   type AccrueDailyChargeResult,
   type CreateChargeWithItemInput,
   type CreateManualChargeInput,
   type DailyAccrualRun,
+  type InsertManualSettlementInput,
   type ListChargesInput,
+  type ManualSettlementReceipt,
+  type ManualSettlementStore,
   type ProcessCharge,
   type ReverseDailyChargesInput,
+  type SettlementProcessRef,
+  type SettlementUnitContext,
+  type SettlementUnitRunner,
   type SettleProcessInput,
   type SettleResult,
+  type StoredManualSettlement,
+  type StoredManualSettlementLine,
 } from "./charge.types.js";
 
 type PrismaExecutor = PrismaClient | Prisma.TransactionClient;
@@ -218,11 +228,16 @@ export class PrismaChargeRepository implements ChargeRepository {
       estornoCount += 1;
     }
     // QUITAÇÃO: settled_* nas EXIGÍVEIS não quitadas — UPDATE restrito a settled_*/updated_* (NUNCA amount).
+    // B-LEG-M03-04a — onlyChargeIds (alocação parcial EXPLÍCITA) entra como linha ADICIONAL do WHERE:
+    // NULL ⇒ quitação total (comportamento de hoje); lista ⇒ carimba SOMENTE as linhas que o serviço
+    // validou sob o lock. A linha do predicado exigível acima permanece intocada.
+    const onlyIdsLiteral = input.onlyChargeIds ? `{${input.onlyChargeIds.join(",")}}` : null;
     const settled = await this.client.$queryRaw<Array<{ id: string }>>`
       UPDATE process_charges
       SET settled_at = ${input.occurredAt}, settlement_note = ${input.note ?? null}, updated_by = ${input.actorId ?? null}::uuid, updated_at = now()
       WHERE tenant_id = ${input.tenantId}::uuid AND process_id = ${input.processId}::uuid
         AND kind <> 'ADJUSTMENT' AND settled_at IS NULL
+        AND (${onlyIdsLiteral}::uuid[] IS NULL OR id = ANY(${onlyIdsLiteral}::uuid[]))
       RETURNING id
     `;
     const chargeIds = settled.map((row) => row.id);
@@ -463,6 +478,28 @@ export class PrismaChargeRepository implements ChargeRepository {
   }
 
   // SELECT ... FOR UPDATE do processo — serializa appends concorrentes no MESMO processo (anti-corrida da cadeia).
+  // B-LEG-M03-04a — variante PÚBLICA para o ato de quitação: além de travar, devolve o recorte que o ato
+  // precisa (status do corte de leilão + identificação do pagador para o recibo). A ordem global de locks é
+  // advisory de período → processo (aqui) → título (na unidade financeira).
+  async findProcessForUpdate(tenantId: string, processId: string): Promise<SettlementProcessRef | undefined> {
+    const rows = await this.client.$queryRaw<
+      Array<{ status: string; owner_name: string | null; driver_name: string | null; vehicle_plate: string | null }>
+    >`
+      SELECT status, owner_name, driver_name, vehicle_plate
+      FROM impound_processes
+      WHERE tenant_id = ${tenantId}::uuid AND id = ${processId}::uuid
+      FOR UPDATE
+    `;
+    const row = rows[0];
+    if (!row) return undefined;
+    return {
+      status: row.status,
+      ownerName: row.owner_name ?? undefined,
+      driverName: row.driver_name ?? undefined,
+      vehiclePlate: row.vehicle_plate ?? undefined,
+    };
+  }
+
   private async lockProcess(tenantId: string, processId: string): Promise<LockedProcessRow | undefined> {
     const rows = await this.client.$queryRaw<LockedProcessRow[]>`
       SELECT status, custody_seq_head, custody_hash_head
@@ -669,4 +706,128 @@ function refDateToDb(refDate: string | undefined): Date | null {
 
 function dbDateToStr(value: Date): string {
   return value.toISOString().slice(0, 10);
+}
+
+// ── B-LEG-M03-04a — ATO de quitação manual no balcão (Prisma, ligado à transação do ato) ──────────────────
+
+type SettlementRecord = {
+  readonly id: string;
+  readonly tenant_id: string;
+  readonly process_id: string;
+  readonly actor_user_id: string;
+  readonly client_action_id: string;
+  readonly request_fingerprint: string;
+  readonly title_id: string;
+  readonly entry_id: string;
+  readonly account_id: string;
+  readonly payment_method: string;
+  readonly amount: Prisma.Decimal;
+  readonly paid_at: Date;
+  readonly receipt_snapshot: Prisma.JsonValue;
+  readonly created_at: Date;
+};
+
+function mapStoredSettlement(record: SettlementRecord, lines: readonly StoredManualSettlementLine[]): StoredManualSettlement {
+  return {
+    id: record.id,
+    tenantId: record.tenant_id,
+    processId: record.process_id,
+    actorUserId: record.actor_user_id,
+    clientActionId: record.client_action_id,
+    requestFingerprint: record.request_fingerprint,
+    titleId: record.title_id,
+    entryId: record.entry_id,
+    accountId: record.account_id,
+    paymentMethod: record.payment_method,
+    amount: toMoneyString(Number(record.amount)),
+    paidAt: record.paid_at,
+    receipt: record.receipt_snapshot as unknown as ManualSettlementReceipt,
+    lines,
+    createdAt: record.created_at,
+  };
+}
+
+/** Depósito do ato ligado à tx corrente. P2002 (ação/recebimento/linha) vira o erro-marcador: a tx já foi
+ * abortada pelo próprio Postgres e o serviço decide replay × 409 relendo o vencedor FORA dela. */
+export class PrismaManualSettlementStore implements ManualSettlementStore {
+  constructor(private readonly tx: Prisma.TransactionClient) {}
+
+  async insert(input: InsertManualSettlementInput): Promise<StoredManualSettlement> {
+    try {
+      const record = await this.tx.impoundManualSettlement.create({
+        data: {
+          id: input.id,
+          tenant_id: input.tenantId,
+          process_id: input.processId,
+          actor_user_id: input.actorUserId,
+          client_action_id: input.clientActionId,
+          request_fingerprint: input.requestFingerprint,
+          title_id: input.titleId,
+          entry_id: input.entryId,
+          account_id: input.accountId,
+          payment_method: input.paymentMethod,
+          amount: input.amount,
+          paid_at: input.paidAt,
+          receipt_snapshot: input.receipt as unknown as Prisma.InputJsonValue,
+          created_by: input.createdBy,
+          lines: {
+            create: input.lines.map((line) => ({
+              tenant_id: input.tenantId,
+              charge_id: line.chargeId,
+              amount: line.amount,
+            })),
+          },
+        },
+      });
+      return mapStoredSettlement(record as unknown as SettlementRecord, input.lines);
+    } catch (error) {
+      if (typeof error === "object" && error !== null && (error as { code?: unknown }).code === "P2002") {
+        const target = (error as { meta?: { target?: unknown } }).meta?.target;
+        throw new ManualSettlementDuplicateActionError(typeof target === "string" ? target : "impound_manual_settlements");
+      }
+      throw error;
+    }
+  }
+
+  async findByAction(tenantId: string, actorUserId: string, clientActionId: string): Promise<StoredManualSettlement | undefined> {
+    const record = await this.tx.impoundManualSettlement.findFirst({
+      where: { tenant_id: tenantId, actor_user_id: actorUserId, client_action_id: clientActionId },
+      include: { lines: true },
+    });
+    if (!record) return undefined;
+    const lines = (record as unknown as { lines: Array<{ charge_id: string; amount: Prisma.Decimal }> }).lines.map((line) => ({
+      chargeId: line.charge_id,
+      amount: toMoneyString(Number(line.amount)),
+    }));
+    return mapStoredSettlement(record as unknown as SettlementRecord, lines);
+  }
+}
+
+/** Unidade do ato: UMA withTenantRls por quitação — contexto financeiro tx-bound (createFinancialUowContextForTx),
+ * ledger tx-bound e depósito do ato tx-bound. Nada aqui abre segunda transação. */
+export class PrismaSettlementUnitRunner implements SettlementUnitRunner {
+  constructor(private readonly prismaClient: PrismaClient) {}
+
+  run<T>(tenantId: string, work: (ctx: SettlementUnitContext) => Promise<T>): Promise<T> {
+    return withTenantRls(this.prismaClient, tenantId, async (tx) => {
+      const charges = new PrismaChargeRepository(tx);
+      return work({
+        fin: createFinancialUowContextForTx(tx, tenantId),
+        charges,
+        settlements: new PrismaManualSettlementStore(tx),
+        findProcessForUpdate: (tenant, processId) => charges.findProcessForUpdate(tenant, processId),
+      });
+    });
+  }
+
+  peekSettlement(tenantId: string, actorUserId: string, clientActionId: string): Promise<StoredManualSettlement | undefined> {
+    return withTenantRls(this.prismaClient, tenantId, (tx) =>
+      new PrismaManualSettlementStore(tx).findByAction(tenantId, actorUserId, clientActionId),
+    );
+  }
+}
+
+export async function createPrismaSettlementUnitRunner(): Promise<SettlementUnitRunner> {
+  const { prisma } = await import("../../database/prisma.js");
+  return new PrismaSettlementUnitRunner(prisma);
 }
