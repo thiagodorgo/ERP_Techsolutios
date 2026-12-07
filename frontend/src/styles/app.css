@@ -9316,3 +9316,75 @@ button.financeiro-bc__group-head:focus-visible { outline: 2px solid #2563eb; out
 @media(max-width:760px){.platform-organizations__detail-grid{grid-template-columns:1fr}}
 .platform-organizations__temporary-password{padding:var(--space-12);border:1px solid var(--border-subtle);border-radius:var(--radius-8);background:var(--surface-panel-muted)}
 .platform-organizations__temporary-password code{display:block;margin:var(--space-8) 0;color:var(--text-primary);font:700 var(--text-lg) var(--font-mono);word-break:break-all}
+/* B-LEG-M03-03e guia de debitos */
+.m03-guia-debitos {
+  color: var(--ps-texto);
+  background: var(--ps-superficie);
+}
+.m03-guia-debitos :is(button, a, [tabindex]):focus-visible {
+  outline: 2px solid var(--ps-foco); /* M03-03e focus */
+  outline-offset: 2px;
+}
+.m03-guia-debitos .ui-table tbody tr {
+  max-height: 44px;
+  border-bottom: 1px solid var(--ps-fio);
+}
+.m03-guia-debitos .pat-ab-table td {
+  max-height: 44px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.m03-guia-debitos .m03-guia-debitos__nome {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.m03-guia-debitos .m03-guia-debitos__simular {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin: 8px 0 12px;
+  color: var(--ps-texto-mudo);
+  font-size: 12px;
+}
+.m03-guia-debitos .m03-guia-debitos__simular input {
+  min-height: 32px;
+  padding: 4px 8px;
+  border: 1px solid var(--ps-fio);
+  border-radius: 6px;
+  background: var(--ps-superficie);
+  color: var(--ps-texto);
+}
+.m03-guia-debitos .m03-guia-debitos__simulacao {
+  margin-top: 14px;
+  padding: 12px;
+  border: 1px dashed var(--ps-fio);
+  border-radius: 8px;
+  background: var(--ps-superficie-2);
+}
+.m03-guia-debitos .m03-guia-debitos__total td {
+  font-weight: 700;
+  border-top: 2px solid var(--ps-fio);
+}
+.m03-guia-debitos .m03-guia-debitos__obs {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 8px;
+}
+.m03-guia-debitos .m03-guia-debitos__obs p {
+  margin: 2px 0 0;
+  color: var(--ps-texto);
+}
+.m03-guia-debitos .pat-ab-detail-content textarea {
+  width: 100%;
+  min-height: 64px;
+  border: 1px solid var(--ps-fio);
+  border-radius: 6px;
+  background: var(--ps-superficie);
+  color: var(--ps-texto);
+}
+/* fim B-LEG-M03-03e */

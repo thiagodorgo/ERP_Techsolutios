@@ -74,6 +74,27 @@ export class ChecklistTemplateInUseError extends Error {
   }
 }
 
+/**
+ * B-LEG-M02-03a — alça OPACA da transação que inseriu a run.
+ *
+ * Só o repositório que a produziu sabe interpretá-la (o Prisma entrega o próprio `TransactionClient` da
+ * transação interativa aberta pelo `withTenantRls`; o double em memória entrega `null`). Quem a recebe não a
+ * inspeciona: apenas a devolve intacta ao repositório que precisa escrever na MESMA transação. O tipo existe
+ * para que a criação da vistoria de pátio e o vínculo AUTO ao processo de custódia committem juntos — com dois
+ * commits, uma falha entre eles deixaria no banco uma prova jurídica do estado do veículo sem o dossiê que a
+ * aponta, e o replay do `client_action_id` cairia em `created:false` sem nunca refazer o vínculo.
+ */
+export type ChecklistTransactionToken = {
+  readonly checklistTransaction: unknown;
+};
+
+/** Trabalho executado DENTRO da transação que insere a run (ver `ChecklistTransactionToken`). */
+export type AfterRunInserted = (
+  run: ChecklistRun,
+  created: boolean,
+  transaction: ChecklistTransactionToken,
+) => Promise<void>;
+
 export type CreateRunData = CreateChecklistRunInput & {
   readonly tenantId: string;
   readonly actorUserId: string;
@@ -81,6 +102,9 @@ export type CreateRunData = CreateChecklistRunInput & {
   // (`parseCreateChecklistRunDto`) não a lê, então nenhum cliente consegue declarar a própria fase; só o
   // despacho a carimba, a partir do conjunto de vistorias da ordem.
   readonly role?: ChecklistRunRole;
+  // B-LEG-M02-03a — efeito que commita JUNTO com a run (mesma transação, mesmo contexto RLS). A vistoria de
+  // pátio o usa para gravar o vínculo AUTO ao processo na mesma unidade atômica (§2.3 do plano).
+  readonly afterRunInserted?: AfterRunInserted;
 };
 
 export type UpdateRunData = {
@@ -213,6 +237,10 @@ export interface ChecklistRepository {
   createAuditEvent(event: ChecklistAuditEvent): Promise<void>;
   reset?(): void;
 }
+
+// B-LEG-M02-03a — o double em memória não tem transação: a alça viaja vazia e quem a recebe (o repositório de
+// vínculos em memória) a ignora. A garantia de atomicidade é do PostgreSQL e é medida lá (T-06).
+const MEMORY_CHECKLIST_TRANSACTION: ChecklistTransactionToken = { checklistTransaction: null };
 
 export class InMemoryChecklistRepository implements ChecklistRepository {
   private readonly templates = new Map<string, ChecklistTemplate>();
@@ -402,6 +430,7 @@ export class InMemoryChecklistRepository implements ChecklistRepository {
       );
 
       if (existing) {
+        await data.afterRunInserted?.(existing, false, MEMORY_CHECKLIST_TRANSACTION);
         return { run: existing, created: false };
       }
     }
@@ -423,6 +452,10 @@ export class InMemoryChecklistRepository implements ChecklistRepository {
       createdAt: now,
       updatedAt: now,
     };
+
+    // B-LEG-M02-03a — o efeito atômico roda ANTES de a run ficar visível no double: se ele falhar, nada foi
+    // gravado aqui — a mesma garantia que o rollback da transação dá no PostgreSQL.
+    await data.afterRunInserted?.(run, true, MEMORY_CHECKLIST_TRANSACTION);
 
     this.runs.set(run.id, run);
     this.upsertAnswers(data.tenantId, run.id, data.answers, now);

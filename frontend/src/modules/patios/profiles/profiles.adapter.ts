@@ -85,6 +85,8 @@ export function adaptProfileDetailResponse(response: unknown): ProfileDetail | n
     auctionEligibleDay: readNumber(item, ["auctionEligibleDay", "auction_eligible_day"]) ?? 60,
     auctionEdictBusinessDays: readNumber(item, ["auctionEdictBusinessDays", "auction_edict_business_days"]) ?? 15,
     dailyModelLabel: readString(item, ["dailyModelLabel"]) ?? getDailyModelLabel(dailyModel),
+    dailyDateMidnightRule: readBoolean(item, ["dailyDateMidnightRule", "daily_date_midnight_rule"]) ?? false,
+    dailyDateOvernightRule: readBoolean(item, ["dailyDateOvernightRule", "daily_date_overnight_rule"]) ?? false,
     releaseRequirements: adaptReleaseRequirements(item.releaseRequirements ?? item.release_requirements),
     notes: readString(item, ["notes"]) ?? null,
   };
@@ -111,6 +113,8 @@ export function adaptProfileDefaultsResponse(response: unknown): ProfileDefaults
     auctionEdictBusinessDays: readNumber(item, ["auctionEdictBusinessDays", "auction_edict_business_days"]) ?? 15,
     dailyModel,
     dailyModelLabel: readString(item, ["dailyModelLabel"]) ?? getDailyModelLabel(dailyModel),
+    dailyDateMidnightRule: readBoolean(item, ["dailyDateMidnightRule", "daily_date_midnight_rule"]) ?? false,
+    dailyDateOvernightRule: readBoolean(item, ["dailyDateOvernightRule", "daily_date_overnight_rule"]) ?? false,
     dailyCap,
     dailyCapLabel: readString(item, ["dailyCapLabel"]) ?? getDailyCapLabel(dailyCap),
   };

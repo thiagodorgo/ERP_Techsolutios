@@ -35,6 +35,8 @@ export type ProfileDetail = ProfileItem & {
   readonly auctionEligibleDay: number;
   readonly auctionEdictBusinessDays: number;
   readonly dailyModelLabel: string;
+  readonly dailyDateMidnightRule: boolean;
+  readonly dailyDateOvernightRule: boolean;
   readonly releaseRequirements: ReleaseRequirement[];
   readonly notes: string | null;
 };
@@ -51,6 +53,8 @@ export type ProfileDefaults = {
   readonly dailyModelLabel: string;
   readonly dailyCap: DailyCap;
   readonly dailyCapLabel: string;
+  readonly dailyDateMidnightRule: boolean;
+  readonly dailyDateOvernightRule: boolean;
 };
 
 export type ProfilesPagination = {
@@ -95,6 +99,8 @@ export type ProfileCreatePayload = {
   readonly auctionEligibleDay?: number;
   readonly auctionEdictBusinessDays?: number;
   readonly dailyModel?: DailyModel;
+  readonly dailyDateMidnightRule?: boolean;
+  readonly dailyDateOvernightRule?: boolean;
   readonly dailyCap?: DailyCap;
   readonly releaseRequirements?: ReleaseRequirement[];
   readonly notes?: string;
@@ -108,6 +114,8 @@ export type ProfileUpdatePayload = {
   readonly auctionEligibleDay?: number;
   readonly auctionEdictBusinessDays?: number;
   readonly dailyModel?: DailyModel;
+  readonly dailyDateMidnightRule?: boolean;
+  readonly dailyDateOvernightRule?: boolean;
   readonly dailyCap?: DailyCap;
   readonly releaseRequirements?: ReleaseRequirement[];
   readonly notes?: string;

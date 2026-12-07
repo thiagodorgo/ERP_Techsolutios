@@ -223,6 +223,18 @@
   "classe": "LEITURA",
   "n": 1
  },
+ "ROTA GET /api/v1/auction-events": {
+  "classe": "LEITURA",
+  "n": 1
+ },
+ "ROTA GET /api/v1/auction-events/:eventId": {
+  "classe": "LEITURA",
+  "n": 1
+ },
+ "ROTA GET /api/v1/auction-events/:eventId/lots": {
+  "classe": "LEITURA",
+  "n": 1
+ },
  "ROTA GET /api/v1/audit-events": {
   "classe": "LEITURA",
   "n": 1
@@ -623,6 +635,10 @@
   "classe": "LEITURA",
   "n": 1
  },
+ "ROTA GET /api/v1/impound-processes/:processId/entry-charge-options": {
+  "classe": "LEITURA",
+  "n": 1
+ },
  "ROTA GET /api/v1/impound-processes/:processId/events": {
   "classe": "LEITURA",
   "n": 1
@@ -816,6 +832,14 @@
   "n": 1
  },
  "ROTA GET /api/v1/mobile/technician/stock": {
+  "classe": "LEITURA",
+  "n": 1
+ },
+ "ROTA GET /api/v1/mobile/yard-checklists/:processId/available": {
+  "classe": "LEITURA",
+  "n": 1
+ },
+ "ROTA GET /api/v1/mobile/yard-processes": {
   "classe": "LEITURA",
   "n": 1
  },
@@ -1395,6 +1419,10 @@
   "classe": "LEITURA",
   "n": 1
  },
+ "ROTA PATCH /api/v1/auction-events/:eventId": {
+  "classe": "SEM-ALCANCE-CAMPO",
+  "n": 1
+ },
  "ROTA PATCH /api/v1/authority-units/:unitId": {
   "classe": "SEM-ALCANCE-CAMPO",
   "n": 1
@@ -1677,6 +1705,18 @@
  },
  "ROTA POST /api/v1/attachments": {
   "classe": "N",
+  "n": 1
+ },
+ "ROTA POST /api/v1/auction-events": {
+  "classe": "SEM-ALCANCE-CAMPO",
+  "n": 1
+ },
+ "ROTA POST /api/v1/auction-events/:eventId/cancel": {
+  "classe": "SEM-ALCANCE-CAMPO",
+  "n": 1
+ },
+ "ROTA POST /api/v1/auction-events/:eventId/lots": {
+  "classe": "SEM-ALCANCE-CAMPO",
   "n": 1
  },
  "ROTA POST /api/v1/auth/active-tenant": {
@@ -2801,6 +2841,10 @@
  },
  "PAR /api/v1/mobile/sync/checklist-actions · checklist.run_create": {
   "classe": "OS·SEM-ALCANCE",
+  "n": 1
+ },
+ "PAR /api/v1/mobile/sync/checklist-actions · checklist.yard_run_create": {
+  "classe": "VISTORIA·ESCOPO",
   "n": 1
  },
  "PAR /api/v1/mobile/sync/checklist-actions · checklist_acknowledgement.create": {

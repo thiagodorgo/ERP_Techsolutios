@@ -17,12 +17,19 @@ export function useStatement(processId: string | undefined) {
   const { can } = usePermissions();
 
   const canRead = can("charging:read") && can("screen:impound_charges");
+  const canProject = can("charging:project") && canRead;
 
   const [statement, setStatement] = useState<ChargeStatementView | null>(null);
+  const statementIdentity = `${activeContext?.tenantId ?? ""}/${processId ?? ""}`;
+  const loadedIdentity = useRef<string | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [denied, setDenied] = useState(false);
   const [loaded, setLoaded] = useState(false);
+  const [stale, setStale] = useState(false);
+  const [lastUpdatedAt, setLastUpdatedAt] = useState<string | null>(null);
+  const lastUpdatedAtRef = useRef<string | null>(null);
+  const [asOfDate, setAsOfDate] = useState<string | undefined>();
   // Só a leitura mais nova vale: o auto-refresh que saiu ANTES do "Registrar encargo" e volta DEPOIS não pode
   // pintar a guia sem o encargo recém-lançado (demo 02/11).
   const gate = useRef(createLatestRequestGate()).current;
@@ -45,23 +52,31 @@ export function useStatement(processId: string | undefined) {
       if (!background) setLoading(true);
       setError(null);
       try {
-        const next = await getStatement(context, processId);
+        const next = await getStatement(context, processId, canProject ? asOfDate : undefined);
         if (!gate.isLatest(ticket)) return;
         setStatement(next);
+        loadedIdentity.current = statementIdentity;
         setDenied(false);
+        setStale(false);
+        lastUpdatedAtRef.current = new Date().toISOString();
+        setLastUpdatedAt(lastUpdatedAtRef.current);
       } catch (err) {
         if (!gate.isLatest(ticket)) return;
         if (err instanceof ApiError && (err.status === 403 || err.status === 401)) {
           setDenied(true);
+        } else if (background && lastUpdatedAtRef.current) {
+          setStale(true);
         } else {
           setError("Não foi possível carregar a guia de débitos.");
         }
       } finally {
-        setLoading(false);
-        setLoaded(true);
+        if (gate.isLatest(ticket)) {
+          setLoading(false);
+          setLoaded(true);
+        }
       }
     },
-    [processId, activeContext, canRead, context, gate],
+    [processId, activeContext, canRead, canProject, asOfDate, context, gate, statementIdentity],
   );
 
   useEffect(() => {
@@ -70,5 +85,5 @@ export function useStatement(processId: string | undefined) {
 
   useAutoRefresh(reload, { enabled: Boolean(processId && activeContext && canRead) });
 
-  return { statement, loading, error, denied: denied || !canRead, loaded, reload };
+  return { statement: loadedIdentity.current === statementIdentity ? statement : null, loading, error, denied: denied || !canRead, loaded, reload, stale, lastUpdatedAt, canProject, asOfDate, setAsOfDate };
 }

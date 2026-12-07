@@ -13,9 +13,12 @@ import {
 } from "../financial-entries/financial-entry.repository.js";
 import { applyTitlePaymentInUnit, assertTitlePaymentPeriodInUnit } from "../financial-entries/financial-entry.service.js";
 import { getMemoryImpoundRepositoryForTests } from "../impound/impound.service.js";
+import { createDefaultImpoundService } from "../impound/impound.service.js";
 import type { ServiceCatalogRepository } from "../service-catalog/service-catalog.repository.js";
+import { withChargeCatalogNames } from "./charge.names.js";
 import { getMemoryServiceCatalogRepositoryForTests } from "../service-catalog/service-catalog.service.js";
 import { createMemoryResolveTariff, type TariffResolver } from "../tariffs/tariff-resolution.js";
+import type { EntryChargeOptionPorts } from "./charge.entry-options.js";
 import { buildAccrualParams, computeDuePeriods, localWallClock, summarizeAccrual, type DuePeriod } from "./charge.accrual.js";
 import { assertSettlementBeforeAuctionList } from "./charge.settlement-cutoff.js";
 import {
@@ -82,8 +85,10 @@ export class ChargeService {
     // B-LEG-M03-03b: termos do catálogo (franquia e teto) por porta de LEITURA do service-catalog. Sem composição,
     // falha FECHADO (o lançamento com item responde no_current_tariff; nunca aplica "sem franquia/sem teto" em silêncio).
     private readonly resolveCatalogMeta: ServiceCatalogMetaResolver = NO_CATALOG_TERMS,
+    private readonly catalogForNames?: Pick<ServiceCatalogRepository, "findById">,
     // B-LEG-M03-04a — unidade do ato de quitação (UMA transação por ato) e leitor de contas do fast-fail de
     // pool; injetáveis para teste, default pelo env-gate memory×prisma (createDefaultSettlement* abaixo).
+    // Ficam DEPOIS de catalogForNames (posição vinda da main) para não deslocar nenhum chamador posicional.
     private readonly resolveSettlementUnit: () => Promise<SettlementUnitRunner> = createDefaultSettlementUnitRunner,
     private readonly resolveAccountReader: () => Promise<AccountReader> = createDefaultSettlementAccountReader,
   ) {}
@@ -113,7 +118,8 @@ export class ChargeService {
   // GET /impound-processes/:id/charges — o ledger (charging:read).
   async list(actor: ChargeActorContext, processId: string): Promise<readonly ProcessCharge[]> {
     const normalizedId = parseRequiredUuid(processId, "processId");
-    return this.repository.listCharges({ tenantId: actor.tenantId, processId: normalizedId });
+    const charges = await this.repository.listCharges({ tenantId: actor.tenantId, processId: normalizedId });
+    return this.catalogForNames ? withChargeCatalogNames(actor.tenantId, charges, this.catalogForNames) : charges;
   }
 
   // POST /impound-processes/:id/charges — REMOVAL/ADDITIONAL/ADJUSTMENT manual (charging:create). DAILY é privativa
@@ -312,7 +318,7 @@ export class ChargeService {
     return {
       processId: normalizedId,
       currency,
-      lines,
+      lines: this.catalogForNames ? await withChargeCatalogNames(actor.tenantId, lines, this.catalogForNames) : lines,
       subtotals,
       total,
       paidTotal: centsToMoneyString(paidCents),
@@ -509,6 +515,23 @@ export class ChargeService {
       capReached = summarizeAccrual(buildAccrualParams(ctx, asOf)).capReached;
     }
     return { currency, items, capReached, totalDueCents };
+  }
+
+  // B-LEG-IMPRESSOS-F2c-srv — o livro do processo e o teto do item diária para a tabela de itens do termo de liberação
+  // (charge.term-items.ts). Só leitura, sem ator: quem chama já passou pelos portões do termo. Fica AQUI porque o elenco de
+  // arquivos que montam os parâmetros do motor é fechado (tests/charging-accrual-params-guard.test.ts). O teto é o do
+  // retrato do processo (parte inteira), lido como getPublicItemizedSummary lê: asOf congelado quando frozen.
+  // undefined = o processo não existe nesta organização.
+  async getTermLedger(tenantId: string, processId: string, now: Date): Promise<{ readonly lines: readonly ProcessCharge[]; readonly dailyItemCap: number } | undefined> {
+    const ctx = await this.repository.loadAccrualContext(tenantId, processId);
+    if (!ctx) return undefined;
+    const lines = await this.repository.listCharges({ tenantId, processId });
+    let dailyItemCap = 0;
+    if (ctx.enteredAt) {
+      const asOf = ctx.frozenAt ? new Date(Math.min(now.getTime(), ctx.frozenAt.getTime())) : now;
+      dailyItemCap = buildAccrualParams(ctx, asOf).dailyItemCap ?? 0;
+    }
+    return { lines, dailyItemCap };
   }
 
   // Ω5P PR-14a — CLAIM item I (REMOVAL_STORAGE) da liquidação em cascata §6º, CAPADO ao teto I4/CTB §10. READ-ONLY:
@@ -1167,12 +1190,14 @@ const memoryRepository = new InMemoryChargeRepository(getMemoryImpoundRepository
 let defaultChargeServicePromise: Promise<ChargeService> | undefined;
 
 export function createMemoryChargeService(): ChargeService {
-  return new ChargeService(memoryRepository, createMemoryResolveTariff(), catalogTermsResolver(getMemoryServiceCatalogRepositoryForTests()));
+  const catalog = getMemoryServiceCatalogRepositoryForTests();
+  return new ChargeService(memoryRepository, createMemoryResolveTariff(), catalogTermsResolver(catalog), catalog);
 }
 
 // Testes InMemory injetam um resolveTariff STUB (determinismo + fail-closed) sobre o MESMO repo de memória.
 export function createChargeServiceWithResolver(resolveTariff: TariffResolver): ChargeService {
-  return new ChargeService(memoryRepository, resolveTariff, catalogTermsResolver(getMemoryServiceCatalogRepositoryForTests()));
+  const catalog = getMemoryServiceCatalogRepositoryForTests();
+  return new ChargeService(memoryRepository, resolveTariff, catalogTermsResolver(catalog), catalog);
 }
 
 // B-LEG-M03-03b — franquia e teto do item, lidos pela porta que JÁ EXISTE (ServiceCatalogRepository.findById,
@@ -1205,14 +1230,40 @@ export function resetChargeRuntimeForTests(): void {
   defaultChargeServicePromise = undefined;
 }
 
+export async function createDefaultEntryChargeOptionPorts(): Promise<EntryChargeOptionPorts> {
+  const impound = await createDefaultImpoundService();
+  if (env.CORE_SAAS_PERSISTENCE !== "prisma") {
+    return {
+      getProcess: (actor, id) => impound.get(actor, id),
+      repository: memoryRepository,
+      catalog: getMemoryServiceCatalogRepositoryForTests(),
+      resolveCatalogMeta: catalogTermsResolver(getMemoryServiceCatalogRepositoryForTests()),
+      resolveTariff: createMemoryResolveTariff(),
+    };
+  }
+  const { createPrismaChargeRepository } = await import("./charge-prisma.repository.js");
+  const { createPrismaServiceCatalogRepository } = await import("../service-catalog/service-catalog-prisma.repository.js");
+  const { createResolveTariff } = await import("../tariffs/tariff-resolution.js");
+  const catalog = await createPrismaServiceCatalogRepository();
+  return {
+    getProcess: (actor, id) => impound.get(actor, id),
+    repository: await createPrismaChargeRepository(),
+    catalog,
+    resolveCatalogMeta: catalogTermsResolver(catalog),
+    resolveTariff: await createResolveTariff(),
+  };
+}
+
 async function createPrismaChargeService(): Promise<ChargeService> {
   const { createPrismaChargeRepository } = await import("./charge-prisma.repository.js");
   const { createResolveTariff } = await import("../tariffs/tariff-resolution.js");
   const { createPrismaServiceCatalogRepository } = await import("../service-catalog/service-catalog-prisma.repository.js");
+  const catalog = await createPrismaServiceCatalogRepository();
   return new ChargeService(
     await createPrismaChargeRepository(),
     await createResolveTariff(),
-    catalogTermsResolver(await createPrismaServiceCatalogRepository()),
+    catalogTermsResolver(catalog),
+    catalog,
   );
 }
 

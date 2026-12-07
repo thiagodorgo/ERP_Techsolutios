@@ -26,6 +26,7 @@ export function toProcessChargeDto(charge: ProcessCharge) {
     currency: charge.currency,
     tariffId: charge.tariffId ?? null,
     serviceCatalogId: charge.serviceCatalogId ?? null,
+    serviceCatalogName: charge.serviceCatalogName ?? null,
     billingMode: charge.billingMode ?? null,
     informedQuantity: charge.informedQuantity ?? null,
     franchiseApplied: charge.franchiseApplied ?? null,

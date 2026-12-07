@@ -126,6 +126,23 @@ export function toReleaseTermDto(term: ReleaseTerm) {
     },
     yard: term.yard,
     amount: term.amount,
+    // B-LEG-IMPRESSOS-F2c-srv — lista fechada de chaves, sem id nenhum (§2.8).
+    charges: {
+      items: term.charges.items.map((item) => ({
+        name: item.name,
+        billingModeLabel: item.billingModeLabel,
+        quantity: item.quantity,
+        maxQuantity: item.maxQuantity,
+        unitAmount: item.unitAmount,
+        total: item.total,
+        periodText: item.periodText,
+      })),
+      showMaxQuantity: term.charges.showMaxQuantity,
+      showPeriod: term.charges.showPeriod,
+      total: term.charges.total,
+      currency: term.charges.currency,
+      observation: term.charges.observation,
+    },
     personalDataMasked, // release-term-allowlist
   };
 }

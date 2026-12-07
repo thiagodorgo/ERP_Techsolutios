@@ -4,6 +4,8 @@ import { recordRequestAuditBestEffort } from "../core-saas/audit/audit-request-c
 import { requireTenantContext } from "../core-saas/middleware/rbac.middleware.js";
 import { readRouteParam } from "../core-saas/routes/http.js";
 import { createDefaultChargeCommentsService } from "./charge.comments.js";
+import { listEntryChargeOptions } from "./charge.entry-options.js";
+import { createDefaultEntryChargeOptionPorts } from "./charge.service.js";
 import { toChargeStatementDto, toManualSettlementDto, toProcessChargeDto, toProcessChargeListDto } from "./charge.dto.js";
 import type { ChargeService } from "./charge.service.js";
 
@@ -11,6 +13,12 @@ export type ChargeServiceResolver = () => Promise<ChargeService>;
 
 export class ChargeController {
   constructor(private readonly resolveService: ChargeServiceResolver) {}
+
+  async entryOptions(request: Request) {
+    const actor = requireTenantContext(request);
+    const options = await listEntryChargeOptions(actor, readRouteParam(request.params.processId), await createDefaultEntryChargeOptionPorts());
+    return { body: { data: options } };
+  }
 
   async listComments(request: Request) {
     const actor = requireTenantContext(request);
