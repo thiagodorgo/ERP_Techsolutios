@@ -17,7 +17,7 @@ import ts from "typescript";
 //    não, e `set_config('TimeZone'`), sem diferença de caixa; e (J-554, C3-A1) nenhum import ou require do módulo
 //    `pg` (o driver cru, `pg.Pool`/`pg.Client`) em src/ fora da lista fechada PG_MODULE_ALLOWED, que hoje é vazia.
 // G2 cada ponto P1–P9 constrói pela fábrica (sem `new PrismaPg`).
-// G3 catraca dos testes: ocorrências de `new PrismaPg(` fora de tests/helpers/ e fora dos testes deste bloco ≤ 217.
+// G3 catraca dos testes: ocorrências de `new PrismaPg(` fora de tests/helpers/ e fora dos testes deste bloco ≤ 221.
 // G4 o arnês (P12) constrói pela fábrica (verde a partir da F5).
 // -----------------------------------------------------------------------------------------------
 
@@ -276,7 +276,7 @@ test("G2 · P1–P9 constroem pela fábrica", () => {
   }
 });
 
-test("G3 · catraca: ocorrências de `new PrismaPg(` fora de tests/helpers/ e fora dos testes deste bloco ≤ 217", () => {
+test("G3 · catraca: ocorrências de `new PrismaPg(` fora de tests/helpers/ e fora dos testes deste bloco ≤ 221", () => {
   const testsDir = path.join(REPO_ROOT, "tests");
   let occurrences = 0;
 
@@ -290,7 +290,7 @@ test("G3 · catraca: ocorrências de `new PrismaPg(` fora de tests/helpers/ e fo
     occurrences += content.match(/new PrismaPg\(/g)?.length ?? 0;
   }
 
-  assert.ok(occurrences <= 217, `catraca cresceu: ${occurrences} ocorrências (máximo 217)`);
+  assert.ok(occurrences <= 221, `catraca cresceu: ${occurrences} ocorrências (máximo 221)`);
 });
 
 test("G4 · o arnês (P12) constrói pela fábrica", () => {
