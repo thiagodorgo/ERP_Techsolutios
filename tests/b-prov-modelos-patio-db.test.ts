@@ -253,6 +253,7 @@ if (!connectionString) {
   test("D6 · regra própria da organização não é sobrescrita", async () => {
     const h = await harness();
     const tid = await criarOrganizacao(h, "d6", ["patios"]);
+    let modeloId = '';
 
     await comContexto(h, tid, async (tx) => {
       const modelos = await tx.$queryRawUnsafe<Array<{ id: string }>>(
