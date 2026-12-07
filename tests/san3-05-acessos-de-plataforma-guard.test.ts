@@ -126,6 +126,37 @@ const SUMIDAS: ReadonlyMap<string, string> = new Map([
 
 // O que este bloco ACRESCENTOU ao inventário, com o motivo (nenhuma é acesso a tabela FORCE sem contexto).
 const NOVAS: ReadonlyMap<string, string> = new Map([
+  // B-LEG-M03-04a — as 7 pontas do construtor do contexto da unidade financeira extraído do
+  // `run` (código movido 1:1) para o ato de quitação manual rodar na MESMA transação. Coladas
+  // da saída do gerador no head do bloco; gerador e WRAPPERS intocados.
+  [
+    k("L2", "src/modules/financial-uow/financial-uow-prisma.ts", "new PrismaChequeRepository(tx)", "PARAMETRO(tx)", "×1"),
+    "B-LEG-M03-04a: `createFinancialUowContextForTx` extrai 1:1 o construtor do contexto de `PrismaFinancialUnitOfWork.run` (mesmos repositórios, mesmo guard in-tx) para o ato atômico de quitação manual reutilizar as MESMAS peças financeiras dentro da SUA transação (charge-prisma.repository.ts, uma `withTenantRls` por quitação). Os dois únicos chamadores passam o `tx` do callback de `withTenantRls`, cujo setter do GUC da organização é a primeira instrução; a extração não cria acesso novo sem contexto. Chave registrada também em tests/fixtures/census-contracts/t13/changes/b-leg-m03-04a-uow-context-tx-t13.json.",
+  ],
+  [
+    k("L2", "src/modules/financial-uow/financial-uow-prisma.ts", "new PrismaCustomerRepository(tx)", "PARAMETRO(tx)", "×1"),
+    "B-LEG-M03-04a: `createFinancialUowContextForTx` extrai 1:1 o construtor do contexto de `PrismaFinancialUnitOfWork.run` (mesmos repositórios, mesmo guard in-tx) para o ato atômico de quitação manual reutilizar as MESMAS peças financeiras dentro da SUA transação (charge-prisma.repository.ts, uma `withTenantRls` por quitação). Os dois únicos chamadores passam o `tx` do callback de `withTenantRls`, cujo setter do GUC da organização é a primeira instrução; a extração não cria acesso novo sem contexto. Chave registrada também em tests/fixtures/census-contracts/t13/changes/b-leg-m03-04a-uow-context-tx-t13.json.",
+  ],
+  [
+    k("L2", "src/modules/financial-uow/financial-uow-prisma.ts", "new PrismaFinancialEntryRepository(tx)", "PARAMETRO(tx)", "×1"),
+    "B-LEG-M03-04a: `createFinancialUowContextForTx` extrai 1:1 o construtor do contexto de `PrismaFinancialUnitOfWork.run` (mesmos repositórios, mesmo guard in-tx) para o ato atômico de quitação manual reutilizar as MESMAS peças financeiras dentro da SUA transação (charge-prisma.repository.ts, uma `withTenantRls` por quitação). Os dois únicos chamadores passam o `tx` do callback de `withTenantRls`, cujo setter do GUC da organização é a primeira instrução; a extração não cria acesso novo sem contexto. Chave registrada também em tests/fixtures/census-contracts/t13/changes/b-leg-m03-04a-uow-context-tx-t13.json.",
+  ],
+  [
+    k("L2", "src/modules/financial-uow/financial-uow-prisma.ts", "new PrismaFinancialTitleLaunchRepository(tx)", "PARAMETRO(tx)", "×1"),
+    "B-LEG-M03-04a: `createFinancialUowContextForTx` extrai 1:1 o construtor do contexto de `PrismaFinancialUnitOfWork.run` (mesmos repositórios, mesmo guard in-tx) para o ato atômico de quitação manual reutilizar as MESMAS peças financeiras dentro da SUA transação (charge-prisma.repository.ts, uma `withTenantRls` por quitação). Os dois únicos chamadores passam o `tx` do callback de `withTenantRls`, cujo setter do GUC da organização é a primeira instrução; a extração não cria acesso novo sem contexto. Chave registrada também em tests/fixtures/census-contracts/t13/changes/b-leg-m03-04a-uow-context-tx-t13.json.",
+  ],
+  [
+    k("L2", "src/modules/financial-uow/financial-uow-prisma.ts", "new PrismaFinancialTitleRepository(tx)", "PARAMETRO(tx)", "×1"),
+    "B-LEG-M03-04a: `createFinancialUowContextForTx` extrai 1:1 o construtor do contexto de `PrismaFinancialUnitOfWork.run` (mesmos repositórios, mesmo guard in-tx) para o ato atômico de quitação manual reutilizar as MESMAS peças financeiras dentro da SUA transação (charge-prisma.repository.ts, uma `withTenantRls` por quitação). Os dois únicos chamadores passam o `tx` do callback de `withTenantRls`, cujo setter do GUC da organização é a primeira instrução; a extração não cria acesso novo sem contexto. Chave registrada também em tests/fixtures/census-contracts/t13/changes/b-leg-m03-04a-uow-context-tx-t13.json.",
+  ],
+  [
+    k("L2", "src/modules/financial-uow/financial-uow-prisma.ts", "new PrismaSupplierRepository(tx)", "PARAMETRO(tx)", "×1"),
+    "B-LEG-M03-04a: `createFinancialUowContextForTx` extrai 1:1 o construtor do contexto de `PrismaFinancialUnitOfWork.run` (mesmos repositórios, mesmo guard in-tx) para o ato atômico de quitação manual reutilizar as MESMAS peças financeiras dentro da SUA transação (charge-prisma.repository.ts, uma `withTenantRls` por quitação). Os dois únicos chamadores passam o `tx` do callback de `withTenantRls`, cujo setter do GUC da organização é a primeira instrução; a extração não cria acesso novo sem contexto. Chave registrada também em tests/fixtures/census-contracts/t13/changes/b-leg-m03-04a-uow-context-tx-t13.json.",
+  ],
+  [
+    k("L2", "src/modules/financial-uow/financial-uow-prisma.ts", "new PrismaWorkOrderFinancialItemRepository(tx)", "PARAMETRO(tx)", "×1"),
+    "B-LEG-M03-04a: `createFinancialUowContextForTx` extrai 1:1 o construtor do contexto de `PrismaFinancialUnitOfWork.run` (mesmos repositórios, mesmo guard in-tx) para o ato atômico de quitação manual reutilizar as MESMAS peças financeiras dentro da SUA transação (charge-prisma.repository.ts, uma `withTenantRls` por quitação). Os dois únicos chamadores passam o `tx` do callback de `withTenantRls`, cujo setter do GUC da organização é a primeira instrução; a extração não cria acesso novo sem contexto. Chave registrada também em tests/fixtures/census-contracts/t13/changes/b-leg-m03-04a-uow-context-tx-t13.json.",
+  ],
   [
     k("L1", "src/modules/auth/auth-runtime.ts", "-.createAuthSessionService", "tx.mfaEnrollment", "mfaEnrollment.findUnique", "mfa_enrollments", "PARAMETRO(tx)", "×1"),
     "B-LEG-M11-05F (E4-4): a porta do 2º fator da RENOVAÇÃO lê o status do cadastro no `tx` do callback de withTenantRls aberto em createAuthSessionService; o GUC da organização é setado antes e a consulta repete tenant_id + user_id na chave única.",
