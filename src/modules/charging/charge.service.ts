@@ -856,6 +856,10 @@ type SettlementSelection = {
   readonly currency: string;
   readonly totalDueCents: number;
   readonly lines: readonly { readonly charge: ProcessCharge; readonly amountCents: number }[];
+  // B-LEG-M03-04a — carimbo da quitação TOTAL: além das linhas pagáveis, as DAILYs sobre-acumuladas que o
+  // estorno zera. O gate de liberação exige settledAt em TODA linha exigível (debtsSettled) — mesmo efeito
+  // do ato legado. Na parcial explícita o carimbo é só a seleção.
+  readonly stampChargeIds: readonly string[];
 };
 
 function processNotFoundError(): ChargeError {
@@ -931,6 +935,10 @@ function selectSettlementLines(
     currency,
     totalDueCents,
     lines: selected.map((charge) => ({ charge, amountCents: netById.get(charge.id) ?? 0 })),
+    stampChargeIds:
+      requestedIds === undefined
+        ? lines.filter((line) => line.kind !== "ADJUSTMENT" && line.settledAt === undefined).map((line) => line.id)
+        : selected.map((charge) => charge.id),
   };
 }
 
@@ -1019,7 +1027,7 @@ async function runManualSettlementInUnit(unit: SettlementUnitContext, input: Man
     note: parsed.note,
     actorId: actorUserId,
     occurredAt: parsed.occurredAt,
-    onlyChargeIds: selection.lines.map((line) => line.charge.id),
+    onlyChargeIds: selection.stampChargeIds,
   });
   // (8) Ato append-only com o snapshot IMUTÁVEL do recibo — ÚLTIMA escrita da unidade: o P2002 de qualquer
   // unicidade aborta TUDO no Postgres (o serviço decide replay × 409 fora da tx). Linha com líquido negativo
