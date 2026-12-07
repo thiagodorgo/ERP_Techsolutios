@@ -165,7 +165,7 @@ async function bootstrap(connection: string) {
   // somente do cliente descartável de teste: impede que contenção legítima entre arquivos transforme
   // a espera deliberada da barreira em expiração de 5 s da interactive transaction.
   const client = new PrismaClient({
-    adapter: new PrismaPg({ connectionString: connection }),
+    adapter: new (PrismaPg)({ connectionString: connection }),
     transactionOptions: { maxWait: 10000, timeout: 30000 },
   });
   // A tag TEM de ter chegado ao backend: barreira escopada que nunca casa nada é cegueira nova.
