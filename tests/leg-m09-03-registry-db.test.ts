@@ -1,25 +1,320 @@
 import "dotenv/config";
 
 import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
-import test from "node:test";
+import test, { after } from "node:test";
 import { fileURLToPath } from "node:url";
 
+import type { PrismaClient } from "@prisma/client";
+
+import { createPrismaClient } from "../src/database/pg-connection.js";
+import { withTenantRls } from "../src/database/rls.js";
+import { RlsPrismaProviderVehicleRepository } from "../src/modules/provider-vehicles/provider-vehicle-prisma.repository.js";
+import { ProviderVehicleService } from "../src/modules/provider-vehicles/provider-vehicle.service.js";
+import {
+  PROVIDER_VEHICLE_KINDS,
+  ProviderVehicleError,
+  type ProviderVehicleActorContext,
+} from "../src/modules/provider-vehicles/provider-vehicle.types.js";
+import {
+  PrismaTowDriverRepository,
+  RlsPrismaTowDriverRepository,
+} from "../src/modules/tow-drivers/tow-driver-prisma.repository.js";
+import type { TowDriverRepository } from "../src/modules/tow-drivers/tow-driver.repository.js";
+import { TowDriverService, type UserResolver } from "../src/modules/tow-drivers/tow-driver.service.js";
+import {
+  TowDriverError,
+  type LinkUserToTowDriverInput,
+  type TowDriver,
+  type TowDriverActorContext,
+} from "../src/modules/tow-drivers/tow-driver.types.js";
+
+import { createEphemeralRole, type EphemeralRole } from "./helpers/auth-identity-fixture.js";
+
 // ---------------------------------------------------------------------------
-// B-LEG-M09-03a — Testes de persistência PostgreSQL
+// B-LEG-M09-03a — Testes de persistência PostgreSQL (D4b reais)
 // Executado no job backend-postgres do CI via fixtures/ci-routing
+// Serviço + repositório Prisma REAIS sob papel NOSUPERUSER NOBYPASSRLS
+// (createEphemeralRole) e RLS FORCE; acesso semeado no arranjo por grant
+// ORGANIZATION (nunca INSERT de concessão como prova de provisionamento).
 // ---------------------------------------------------------------------------
 
 const MIGRATION = "20261205140000_m09_03_provider_registry";
 
+function isPvErr(statusCode: number, reason?: string) {
+  return (e: unknown) =>
+    e instanceof ProviderVehicleError &&
+    e.statusCode === statusCode &&
+    (reason === undefined || e.reason === reason);
+}
+
+function isTdErr(statusCode: number, reason?: string) {
+  return (e: unknown) =>
+    e instanceof TowDriverError &&
+    e.statusCode === statusCode &&
+    (reason === undefined || e.reason === reason);
+}
+
+// Unidade transacional do PRODUTO (withTenantRls + PrismaTowDriverRepository — a mesma
+// composição de RlsPrismaTowDriverRepository.linkUserToDriver) com ponto de injeção DEPOIS
+// da criação do driver: prova "uma transação só" — erro posterior desfaz o vínculo inteiro.
+function repoComFalhaPosCreate(client: PrismaClient, base: RlsPrismaTowDriverRepository): TowDriverRepository {
+  return {
+    create: (input) => base.create(input),
+    list: (input) => base.list(input),
+    findById: (tenantId, driverId) => base.findById(tenantId, driverId),
+    findVisibleById: (actor, driverId) => base.findVisibleById(actor, driverId),
+    findByUserId: (tenantId, userId) => base.findByUserId(tenantId, userId),
+    update: (input) => base.update(input),
+    linkUserToDriver: (input: LinkUserToTowDriverInput): Promise<TowDriver> =>
+      withTenantRls(client, input.tenantId, async (tx) => {
+        const driver = await new PrismaTowDriverRepository(tx).linkUserToDriver(input);
+        assert.ok(driver.id, "driver criado dentro da transação antes da injeção");
+        throw new Error("falha-injetada-pos-create");
+      }),
+  };
+}
+
 if (!process.env.DATABASE_URL) {
   test("B-LEG-M09-03a · testes -db exigem DATABASE_URL", { skip: "Executado no backend-postgres do CI." });
 } else {
-  test("T-01-db: ProviderVehicle CRUD via Prisma (placeholder)", { skip: "Requer PG migrado — CI executa" });
-  test("T-02-db: TowDriver CRUD via Prisma (placeholder)", { skip: "Requer PG migrado — CI executa" });
-  test("T-03-db: from-user transacional (placeholder)", { skip: "Requer PG migrado — CI executa" });
+  const connectionString = process.env.DATABASE_URL;
+  const admin = createPrismaClient(connectionString);
+  let role: EphemeralRole | undefined;
+  const tenantIds: string[] = [];
+
+  after(async () => {
+    try {
+      if (role) await role.drop();
+      if (tenantIds.length > 0) await cleanup(admin, tenantIds);
+    } finally {
+      await admin.$disconnect();
+    }
+  });
+
+  async function world() {
+    role ??= await createEphemeralRole(admin, connectionString);
+    const suffix = randomUUID().replaceAll("-", "").slice(0, 12).toUpperCase();
+    const tenant = await admin.tenant.create({ data: { name: `Registro sintético ${suffix}`, slug: `reg-db-${suffix.toLowerCase()}` } });
+    tenantIds.push(tenant.id);
+    const foreignTenant = await admin.tenant.create({ data: { name: `Registro externo ${suffix}`, slug: `reg-db-ext-${suffix.toLowerCase()}` } });
+    tenantIds.push(foreignTenant.id);
+
+    const userRow = async (tenantId = tenant.id, status = "active") =>
+      admin.user.create({ data: { tenant_id: tenantId, name: "Usuário sintético", email: `reg-${randomUUID()}@example.invalid`, status } });
+
+    const orgUser = await userRow();
+    await admin.userAccessScope.create({
+      data: { tenant_id: tenant.id, user_id: orgUser.id, scope_type: "ORGANIZATION", created_by: orgUser.id, updated_by: orgUser.id },
+    });
+    const restrictedUser = await userRow(); // sem concessão e sem vínculo: recorte do pai exclui tudo
+    const inactiveUser = await userRow(tenant.id, "inactive");
+    const foreignUser = await userRow(foreignTenant.id);
+
+    const supplier = await admin.supplier.create({ data: { tenant_id: tenant.id, name: `Prestador ${suffix}`, created_by: orgUser.id, updated_by: orgUser.id } });
+    const supplierB = await admin.supplier.create({ data: { tenant_id: tenant.id, name: `Prestador B ${suffix}`, created_by: orgUser.id, updated_by: orgUser.id } });
+
+    const pvPermissions = ["provider_vehicles:read", "provider_vehicles:create", "provider_vehicles:update"] as const;
+    const tdPermissions = ["tow_drivers:read", "tow_drivers:create", "tow_drivers:update"] as const;
+    const org: ProviderVehicleActorContext = { tenantId: tenant.id, userId: orgUser.id, roles: ["manager"], permissions: pvPermissions };
+    const restricted: ProviderVehicleActorContext = { tenantId: tenant.id, userId: restrictedUser.id, roles: ["manager"], permissions: pvPermissions };
+    const orgTd: TowDriverActorContext = { tenantId: tenant.id, userId: orgUser.id, roles: ["manager"], permissions: tdPermissions };
+    const restrictedTd: TowDriverActorContext = { tenantId: tenant.id, userId: restrictedUser.id, roles: ["manager"], permissions: tdPermissions };
+
+    // Costura de composição do produto (UserResolver): leitura REAL do banco.
+    const resolveUser: UserResolver = async (tenantId, userId) => {
+      const row = await admin.user.findFirst({ where: { id: userId, tenant_id: tenantId }, select: { id: true, name: true, status: true } });
+      return row ? { id: row.id, name: row.name, status: row.status } : undefined;
+    };
+
+    const pvSvc = new ProviderVehicleService(new RlsPrismaProviderVehicleRepository(role.client));
+    const tdBase = new RlsPrismaTowDriverRepository(role.client);
+    const tdSvc = new TowDriverService(tdBase, resolveUser);
+    const tdSvcFalhaPosCreate = new TowDriverService(repoComFalhaPosCreate(role.client, tdBase), resolveUser);
+
+    return {
+      tenantId: tenant.id,
+      foreignTenantId: foreignTenant.id,
+      supplierId: supplier.id,
+      supplierBId: supplierB.id,
+      orgUser,
+      restrictedUser,
+      inactiveUser,
+      foreignUser,
+      org,
+      restricted,
+      orgTd,
+      restrictedTd,
+      pvSvc,
+      tdSvc,
+      tdSvcFalhaPosCreate,
+      userRow,
+      plate: (tag: string) => `R${suffix.slice(0, 4)}${tag}`.toUpperCase(),
+    };
+  }
+
+  test("T-01-db: ProviderVehicle CRUD via Prisma — POST/GET/PATCH reais, 8 tipos fechados, placa normalizada, duplicada ativa 409, histórico preservado, recorte do pai", async () => {
+    const w = await world();
+
+    // POST real: placa normalizada no banco ("abc-1d23" → "ABC1D23").
+    const v = await w.pvSvc.create(w.org, { plate: "abc-1d23", kind: "LANCA", supplier_id: w.supplierId });
+    assert.equal(v.plate, "ABC1D23");
+    assert.equal(v.kind, "LANCA");
+    assert.equal(v.isActive, true);
+    const rawVehicle = await admin.providerVehicle.findFirst({ where: { tenant_id: w.tenantId, id: v.id } });
+    assert.equal(rawVehicle?.plate, "ABC1D23");
+
+    // GET real + PATCH real (persistido).
+    assert.equal((await w.pvSvc.get(w.org, v.id)).id, v.id);
+    const patched = await w.pvSvc.update(w.org, v.id, { kind: "MUNK" });
+    assert.equal(patched.kind, "MUNK");
+    assert.equal((await admin.providerVehicle.findFirst({ where: { tenant_id: w.tenantId, id: v.id } }))?.kind, "MUNK");
+
+    // 8 tipos fechados: todos aceitos e persistidos; tipo fora do elenco → 400.
+    assert.equal(PROVIDER_VEHICLE_KINDS.length, 8);
+    for (let i = 0; i < PROVIDER_VEHICLE_KINDS.length; i += 1) {
+      const kind = PROVIDER_VEHICLE_KINDS[i]!;
+      const created = await w.pvSvc.create(w.org, { plate: w.plate(`K${i}`), kind, supplier_id: w.supplierBId });
+      assert.equal(created.kind, kind);
+      assert.equal((await admin.providerVehicle.findFirst({ where: { tenant_id: w.tenantId, id: created.id } }))?.kind, kind);
+    }
+    await assert.rejects(() => w.pvSvc.create(w.org, { plate: w.plate("X1"), kind: "JET_SKI" }), isPvErr(400));
+    await assert.rejects(() => w.pvSvc.create(w.org, { plate: "AB-12", kind: "RAMPA" }), isPvErr(400));
+
+    // Placa ATIVA duplicada do MESMO prestador → 409; prestador DIFERENTE → OK (escopo por prestador).
+    await w.pvSvc.create(w.org, { plate: w.plate("DU"), kind: "RAMPA", supplier_id: w.supplierId });
+    await assert.rejects(
+      () => w.pvSvc.create(w.org, { plate: w.plate("DU").toLowerCase(), kind: "LANCA", supplier_id: w.supplierId }),
+      isPvErr(409, "duplicate_plate"),
+    );
+    assert.equal(await admin.providerVehicle.count({ where: { tenant_id: w.tenantId, plate: w.plate("DU") } }), 1);
+    const outroPrestador = await w.pvSvc.create(w.org, { plate: w.plate("DU"), kind: "LANCA", supplier_id: w.supplierBId });
+    assert.ok(outroPrestador.id);
+
+    // Duplicata histórica preservada: inativa + nova ativa com a mesma placa → OK, as duas linhas ficam.
+    const old = await w.pvSvc.create(w.org, { plate: w.plate("OL"), kind: "RAMPA", supplier_id: w.supplierId });
+    await w.pvSvc.update(w.org, old.id, { is_active: false });
+    const nova = await w.pvSvc.create(w.org, { plate: w.plate("OL"), kind: "LANCA", supplier_id: w.supplierId });
+    assert.equal(nova.isActive, true);
+    assert.notEqual(nova.id, old.id);
+    assert.equal(await admin.providerVehicle.count({ where: { tenant_id: w.tenantId, plate: w.plate("OL") } }), 2);
+
+    // Recorte do pai: ator ORGANIZATION vê tudo; restrito sem vínculo não vê nada (lista vazia, detalhe 404).
+    const orgList = await w.pvSvc.list(w.org, {});
+    assert.equal(orgList.total, 13);
+    assert.ok(orgList.items.every((item) => item.tenantId === w.tenantId));
+    const restrictedList = await w.pvSvc.list(w.restricted, {});
+    assert.equal(restrictedList.total, 0);
+    await assert.rejects(() => w.pvSvc.get(w.restricted, v.id), isPvErr(404));
+  });
+
+  test("T-02-db: TowDriver CRUD via Prisma — cria sem user_id, inativo não selecionado e sem login, histórico permanece, recorte do pai", async () => {
+    const w = await world();
+
+    // POST real SEM user_id (motorista terceirizado sem conta).
+    const d = await w.tdSvc.create(w.orgTd, { full_name: "Motorista sintético", supplier_id: w.supplierId });
+    assert.equal(d.userId, undefined);
+    assert.equal((await admin.towDriver.findFirst({ where: { tenant_id: w.tenantId, id: d.id } }))?.user_id, null);
+
+    // GET real + PATCH real.
+    assert.equal((await w.tdSvc.get(w.orgTd, d.id)).fullName, "Motorista sintético");
+    const patched = await w.tdSvc.update(w.orgTd, d.id, { full_name: "Motorista renomeado" });
+    assert.equal(patched.fullName, "Motorista renomeado");
+
+    // Inativo: não selecionado como vínculo (getMeInfo vazio = sem login) e histórico permanece.
+    const linkedUser = await w.userRow();
+    const linked = await w.tdSvc.linkUserToDriver(w.orgTd, { user_id: linkedUser.id, supplier_id: w.supplierId });
+    assert.equal((await w.tdSvc.getMeInfo(w.tenantId, linkedUser.id))?.id, linked.id);
+    await w.tdSvc.update(w.orgTd, linked.id, { is_active: false });
+    assert.equal(await w.tdSvc.getMeInfo(w.tenantId, linkedUser.id), undefined);
+    const inativos = await w.tdSvc.list(w.orgTd, { is_active: false });
+    assert.ok(inativos.items.some((item) => item.id === linked.id));
+    const historico = await admin.towDriver.findFirst({ where: { tenant_id: w.tenantId, id: linked.id } });
+    assert.equal(historico?.is_active, false);
+
+    // Recorte do pai: ORGANIZATION vê; restrito sem vínculo não vê.
+    const orgList = await w.tdSvc.list(w.orgTd, {});
+    assert.equal(orgList.total, 2);
+    const restrictedList = await w.tdSvc.list(w.restrictedTd, {});
+    assert.equal(restrictedList.total, 0);
+    await assert.rejects(() => w.tdSvc.get(w.restrictedTd, d.id), isTdErr(404));
+  });
+
+  test("T-03-db: from-user transacional — replay idempotente, recusas de usuário, injeção pós-create com snapshot idêntico, unique parcial", async () => {
+    const w = await world();
+    const targetUser = await w.userRow();
+
+    // Cria vínculo e replay retorna o MESMO (resource_state: mesmo id, nenhuma linha nova).
+    const d1 = await w.tdSvc.linkUserToDriver(w.orgTd, { user_id: targetUser.id, supplier_id: w.supplierId });
+    assert.equal(d1.userId, targetUser.id);
+    assert.equal(d1.isActive, true);
+    const d2 = await w.tdSvc.linkUserToDriver(w.orgTd, { user_id: targetUser.id, supplier_id: w.supplierId });
+    assert.equal(d2.id, d1.id);
+    // Segundo from-user do MESMO usuário não duplica (unique parcial tow_drivers_user_active_key).
+    assert.equal(await admin.towDriver.count({ where: { tenant_id: w.tenantId, user_id: targetUser.id, is_active: true } }), 1);
+    // Mesmo usuário com prestador DIFERENTE → 409 (nunca um segundo vínculo ativo).
+    await assert.rejects(
+      () => w.tdSvc.linkUserToDriver(w.orgTd, { user_id: targetUser.id, supplier_id: w.supplierBId }),
+      isTdErr(409, "user_already_linked"),
+    );
+
+    // Usuário de OUTRO tenant recusado: 404 no serviço e a FK (tenant_id, user_id) recusa INSERT direto.
+    await assert.rejects(
+      () => w.tdSvc.linkUserToDriver(w.orgTd, { user_id: w.foreignUser.id, supplier_id: w.supplierId }),
+      isTdErr(404, "user_not_found"),
+    );
+    await assert.rejects(
+      withTenantRls(role!.client, w.tenantId, (tx) =>
+        tx.towDriver.create({
+          data: { tenant_id: w.tenantId, user_id: w.foreignUser.id, supplier_id: w.supplierId, created_by: w.orgTd.userId, updated_by: w.orgTd.userId },
+        }),
+      ),
+      (e: unknown) => /P2003|foreign key/i.test(String((e as Error)?.message ?? e)),
+    );
+    assert.equal(await admin.towDriver.count({ where: { tenant_id: w.tenantId, user_id: w.foreignUser.id } }), 0);
+
+    // Usuário INATIVO recusado (400) sem persistir nada.
+    await assert.rejects(
+      () => w.tdSvc.linkUserToDriver(w.orgTd, { user_id: w.inactiveUser.id, supplier_id: w.supplierId }),
+      isTdErr(400, "user_inactive"),
+    );
+    assert.equal(await admin.towDriver.count({ where: { tenant_id: w.tenantId, user_id: w.inactiveUser.id } }), 0);
+
+    // Injeção após criar o driver → erro e snapshot IDÊNTICO (uma transação só: rollback completo).
+    const injectUser = await w.userRow();
+    const snapshot = async () =>
+      JSON.stringify(await admin.towDriver.findMany({ where: { tenant_id: w.tenantId }, orderBy: [{ created_at: "asc" }, { id: "asc" }] }));
+    const antes = await snapshot();
+    await assert.rejects(
+      () => w.tdSvcFalhaPosCreate.linkUserToDriver(w.orgTd, { user_id: injectUser.id, supplier_id: w.supplierId }),
+      /falha-injetada-pos-create/,
+    );
+    assert.equal(await snapshot(), antes);
+    assert.equal(await admin.towDriver.count({ where: { tenant_id: w.tenantId, user_id: injectUser.id } }), 0);
+  });
+
   test("T-13-db: drill — nome da migração cita este arquivo", () => {
     const thisFile = readFileSync(fileURLToPath(import.meta.url), "utf8");
     assert.ok(thisFile.includes(MIGRATION), `Este arquivo deve citar "${MIGRATION}"`);
   });
+}
+
+async function cleanup(admin: PrismaClient, tenantIds: string[]) {
+  for (const tenantId of tenantIds) {
+    try {
+      await admin.towDriver.deleteMany({ where: { tenant_id: tenantId } });
+      await admin.providerVehicle.deleteMany({ where: { tenant_id: tenantId } });
+      await admin.supplierAccessScope.deleteMany({ where: { tenant_id: tenantId } });
+      await admin.supplier.deleteMany({ where: { tenant_id: tenantId } });
+      await admin.userAccessScope.deleteMany({ where: { tenant_id: tenantId } });
+      await admin.user.deleteMany({ where: { tenant_id: tenantId } });
+      await admin.branch.deleteMany({ where: { tenant_id: tenantId } });
+      await admin.yard.deleteMany({ where: { tenant_id: tenantId } });
+      await admin.jurisdictionProfile.deleteMany({ where: { tenant_id: tenantId } });
+      await admin.tenant.delete({ where: { id: tenantId } });
+    } catch {
+      // best-effort cleanup
+    }
+  }
 }
