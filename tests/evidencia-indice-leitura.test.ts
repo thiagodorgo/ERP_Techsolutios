@@ -616,9 +616,16 @@ test("L9 — position: presente para quem tem field_location:read, campo AUSENTE
     const autor = randomUUID();
     const perfil = await pedirJson(api.baseUrl, "/api/v1/operator-profiles", cabecalhos(api.seed.tenantA, api.seed.adminA), {
       method: "POST",
-      body: { user_id: autor, tracking_consent: true },
+      body: { user_id: autor },
     });
     assert.equal(perfil.status, 201, JSON.stringify(perfil.body));
+    const grant = await M.operatorProfiles.getMemoryOperatorProfileRepositoryForTests().applyHolderConsentGrant({
+      tenantId: api.seed.tenantA.id,
+      profileId: perfil.body.data.id as string,
+      decidedAt: new Date(Date.now() + 1_000),
+      updatedBy: autor,
+    });
+    assert.equal(grant?.status, "applied", JSON.stringify(grant));
     const gps = { lat: -23.55052, lng: -46.633308, accuracy_m: 12 };
     const lote = await syncar(api, api.seed.tenantA, autor, "tenant_admin", [acaoObservacaoOs("l9-gps", workOrderId, "Com posição.", { gps })]);
     assert.equal(lote.body?.data?.summary?.accepted, 1, JSON.stringify(lote.body));
