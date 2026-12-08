@@ -1,6 +1,6 @@
 // B-GRAVE-ASS-ADDON-ATOMICO — assinatura, add-on e `tenants.modules` gravados num ATO SÓ (dinheiro).
-// T-ASS-ATOM-1..5. Molde de montagem: `tests/ass-02-plans-modules-db.test.ts` (PrismaPg + limpeza
-// escopada por tenantIds/planIds).
+// T-ASS-ATOM-1..5. Molde de montagem: `tests/ass-02-plans-modules-db.test.ts` (limpeza escopada por
+// tenantIds/planIds), com o cliente construído pela fábrica única de conexão (B-DB-FUSO-UTC).
 //
 // Como a propriedade é provada: a falha é injetada no MÉTODO DO PRODUTO (repositório/escritor
 // Prisma) DENTRO da transação do ato — delega primeiro, lança depois. É a ROTA que prova o
@@ -103,11 +103,11 @@ if (!connectionString) {
   const harness = (): Promise<Harness> => (harnessPromise ??= bootstrap());
 
   async function bootstrap() {
-    const [{ PrismaPg }, { PrismaClient: Client }] = await Promise.all([
-      import("@prisma/adapter-pg"),
-      import("@prisma/client"),
-    ]);
-    const admin = new Client({ adapter: new PrismaPg({ connectionString: connectionString! }) });
+    // A fábrica única (`src/database/pg-connection.ts`) fixa `TimeZone=UTC` na sessão e é o único
+    // caminho autorizado para construir o adapter: instanciar o adapter à mão aqui faria a catraca
+    // G3 de `tests/db-fuso-utc-pontos-de-conexao.test.ts` crescer.
+    const { createPrismaClient } = await import("../src/database/pg-connection.js");
+    const admin = createPrismaClient(connectionString!);
     const role: EphemeralRole = await createEphemeralRole(admin, connectionString!);
     const posture = (await admin.$queryRawUnsafe(
       `SELECT rolsuper, rolbypassrls FROM pg_roles WHERE rolname = $1`,
