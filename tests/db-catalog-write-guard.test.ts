@@ -203,6 +203,14 @@ const FROZEN_ALLOWLIST: ReadonlyMap<string, { readonly count: number; readonly r
           "B-DB-FUSO-UTC, Emenda 2 E2.1: o único ALTER ROLE fixa timezone America/Sao_Paulo no papel efêmero do §2 para reproduzir a sessão fora de UTC; o papel é criado e descartado pelo arnês",
       },
     ],
+    [
+      "b-leg-m11-05f-login-second-factor-db.test.ts",
+      {
+        count: 2,
+        reason:
+          "B-LEG-M11-05F (E7-escopo/E7-R1): o T-D7 tira SELECT, UPDATE de mfa_enrollments do papel efêmero (REVOKE) para simular a avaliação do 2o fator quebrada no refresh e devolve no finally (GRANT); cada escrita roda dentro de withRoleCatalogLock, numa transação própria, porque a ACL de mfa_enrollments é a mesma tupla que createEphemeralRole escreve; o papel é criado e descartado pelo arnês",
+      },
+    ],
   ]);
 
 // Este próprio arquivo carrega os padrões como literais — é o detector, não um escritor. É o

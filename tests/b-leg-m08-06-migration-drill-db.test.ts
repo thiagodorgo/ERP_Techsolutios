@@ -1,4 +1,4 @@
-// B-LEG-M08-06 (T-D8) — drill POR PREFIXO da migração `20261205120000_add_process_document_prints` em
+// B-LEG-M08-06 (T-D8) — drill POR PREFIXO da migração `20261207120000_add_process_document_prints` em
 // BASE PRÓPRIA. Molde: tests/ass-08-channel-migration-drill-db.test.ts e
 // tests/leg-m04-02a-permission-keys-migration-drill-db.test.ts — deriva `<base>_drill_<aleatório>`, roda
 // `prisma migrate deploy` REAL num processo filho, aplica o corpo etapa por etapa e derruba a base no
@@ -17,7 +17,7 @@ import test, { after } from "node:test";
 import { fileURLToPath } from "node:url";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
-const MIGRATION_NAME = "20261205120000_add_process_document_prints";
+const MIGRATION_NAME = "20261207120000_add_process_document_prints";
 const MIGRATION_FILE = path.join(ROOT, "prisma", "migrations", MIGRATION_NAME, "migration.sql");
 const TABLE = "process_document_prints";
 

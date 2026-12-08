@@ -44,6 +44,8 @@ const { NOTIFICACAO_COLUMNS, NotificacaoProprietarioDocument, NotificacaoProprie
 );
 const { adaptBranchResponse } = await import("../src/modules/registry/branches/branches.adapter");
 const { loadIssuingBranch } = await import("../src/modules/registry/branches/useIssuingBranch");
+const { BranchLetterhead } = await import("../src/modules/registry/branches/components/BranchLetterhead");
+const { readFileSync } = await import("node:fs");
 
 const act = (React as unknown as { act: (callback: () => Promise<void> | void) => Promise<void> }).act;
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -160,6 +162,26 @@ function holdNetwork(): () => void {
   };
 }
 
+// B-LEG-IMPRESSOS-F2b — o termo como a rota da F2a o devolve: emitente = pessoa jurídica da organização (razão social e
+// CNPJ da matriz, nunca os da filial); timbre da filial do pátio (ou do próprio pátio, sem filial).
+const TERM_ISSUER = { legalName: "Remoção Exemplo Ltda", document: "99888777000199", configured: true } as const;
+function termFor(state: ServerState) {
+  const branch = state.branches.find((item) => item.id === state.yardBranchId);
+  return {
+    kind: "STANDARD",
+    titleVariant: "DEFAULT",
+    issuer: TERM_ISSUER,
+    letterhead: branch
+      ? { source: "BRANCH", branchId: branch.id, hasLogo: Boolean(branch.logoAttachmentId), address: "Rua Exemplo, 100 - Centro - Cidade Exemplo - SP", phone: branch.phone ?? "", email: branch.companyEmail ?? "" }
+      : { source: "YARD", branchId: null, hasLogo: false, address: "Avenida do Depósito, 200 - Distrito Exemplo - Cidade Exemplo - SP", phone: "", email: "" },
+    vehicle: { enteredDate: "20/07/2026", enteredTime: "07:00", origin: "Autoridade Exemplo", removalDocumentNumber: "", typeName: "", plate: "ABC1D23", brand: "Marca X", model: "Modelo Y", color: "Prata", chassis: "9BWZZZ000XX000000", renavam: "", ownerName: "", ownerDocument: "" },
+    recipient: { name: "Pessoa Exemplo", document: "", documentKind: "CPF_CNPJ", phone: "" },
+    yard: { addressLine: "Avenida do Depósito, 200", neighborhood: "Distrito Exemplo", cityState: "Cidade Exemplo - SP", city: "Cidade Exemplo" },
+    amount: { receivedTotal: "150.00", paidAt: "2026-07-25T13:00:00.000Z", releasedAt: "2026-07-25T14:00:00.000Z" },
+    personalDataMasked: false,
+  };
+}
+
 function installFetch(state: ServerState) {
   calls = [];
   gate = null; // um teste que falhou com o portão fechado não contamina o seguinte
@@ -172,6 +194,14 @@ function installFetch(state: ServerState) {
     if (method !== "GET") return apiError(405, "metodo_nao_previsto");
     if (path === `/impound-processes/${PROCESS_ID}`) {
       return state.processStatus === 200 ? json(200, { data: PROCESS_DATA }) : apiError(state.processStatus, "forbidden");
+    }
+    // B-LEG-IMPRESSOS-F2b — o termo de liberação (rota da F2a) e o logo por pátio (E4.1), derivados do mesmo estado.
+    if (path === `/impound-processes/${PROCESS_ID}/release/term`) return json(200, { data: termFor(state) });
+    if (path === "/branches/logo-by-yard/yard-1") {
+      const branch = state.branches.find((item) => item.id === state.yardBranchId);
+      if (!branch?.logoAttachmentId) return apiError(404, "logo_not_found");
+      if (state.logoStatus !== 200) return apiError(state.logoStatus, "logo_forbidden");
+      return new Response(PNG_BYTES.slice() as BodyInit, { status: 200, headers: { "content-type": "image/png" } });
     }
     if (path === "/yards/yard-1") {
       return json(200, { data: { id: "yard-1", name: "Pátio Exemplo 1", branchId: state.yardBranchId } });
@@ -214,6 +244,8 @@ function seed(permissions: readonly string[]) {
 const h = React.createElement;
 const all = (root: MiniDomNode, match: (el: MiniDomElement) => boolean) => elements(root, match);
 const logos = (root: MiniDomNode) => all(root, (el) => el.localName === "img" && el.getAttribute("data-branch-logo") !== null);
+// B-LEG-IMPRESSOS-F2b — no comprovante o logo é a imagem do timbre do termo (SVG da folha, <image> na caixa 20,15 70×70).
+const termLogos = (root: MiniDomNode) => all(root, (el) => el.localName === "image" && el.getAttribute("data-branch-logo") !== null);
 const byAria = (root: MiniDomNode, label: string) => all(root, (el) => el.getAttribute("aria-label") === label)[0];
 const isDisabled = (el: MiniDomElement) => Boolean(propsOf(el).disabled);
 
@@ -340,14 +372,17 @@ test("B-LEG-M12-11b item 1: comprovante de liberação — logo da filial no doc
   await settle();
   const printButton = byAria(view.container, "Imprimir comprovante");
   assert.equal(isDisabled(printButton), false, "com a marca decidida, Imprimir libera");
-  const [logo] = logos(view.container);
+  const [logo] = termLogos(view.container);
   assert.ok(logo, "o comprovante traz o logo da filial");
-  assert.equal(logo.getAttribute("src"), "blob:logo-mock");
-  assert.equal(logo.getAttribute("alt"), "Logo de Pátio Exemplo");
+  assert.equal(logo.getAttribute("href"), "blob:logo-mock");
+  assert.equal(logo.getAttribute("aria-label"), "Logo de Remoção Exemplo Ltda");
   const body = text(view.container);
-  assert.match(body, /Pátio Exemplo/);
-  assert.match(body, /CNPJ 11\.222\.333\/0001-81/);
+  assert.match(body, /Remoção Exemplo Ltda/);
+  assert.match(body, /CNPJ: 99\.888\.777\/0001-99/);
   assert.doesNotMatch(body, /Pátio Outro/);
+  assert.ok(!calls.includes("GET /yards/yard-1"), "o comprovante não lê o cadastro do pátio");
+  assert.ok(!calls.includes("GET /branches/fil-a"), "o comprovante não lê o cadastro da filial");
+  assert.ok(calls.includes("GET /branches/fil-a/logo"), "a imagem vem pela filial indicada no termo");
 
   await press(printButton, "Imprimir comprovante");
   assert.equal(printCalls, 1, "Imprimir chama window.print");
@@ -358,16 +393,17 @@ test("B-LEG-M12-11b item 1: comprovante — filial sem logo sai com o NOME; sem 
   installFetch(freshServer({ branches: [{ ...FILIAL_PATIO, logoAttachmentId: null }, FILIAL_OUTRA] }));
   const view = await mount(h(ComprovanteLiberacao, { release: RELEASE, process: PROCESS, onClose: () => undefined, context: {} }));
   await settle();
-  assert.equal(logos(view.container).length, 0, "sem logo não há <img>");
-  assert.match(text(view.container), /Pátio Exemplo/);
+  assert.equal(termLogos(view.container).length, 0, "sem logo não há imagem");
+  assert.match(text(view.container), /Remoção Exemplo Ltda/);
   assert.ok(!calls.includes("GET /branches/fil-a/logo"), "sem logo cadastrado, não busca o binário");
   await view.unmount();
 
   installFetch(freshServer({ yardBranchId: null }));
   const semFilial = await mount(h(ComprovanteLiberacao, { release: RELEASE, process: PROCESS, onClose: () => undefined, context: {} }));
   await settle();
-  assert.equal(logos(semFilial.container).length, 0);
+  assert.equal(termLogos(semFilial.container).length, 0);
   assert.doesNotMatch(text(semFilial.container), /Pátio Outro|Pátio Exemplo/);
+  assert.ok(!calls.some((call) => call.endsWith("/logo")), "pátio sem filial: nenhuma busca de logo");
   assert.equal(isDisabled(byAria(semFilial.container, "Imprimir comprovante")), false, "sem filial a marca está decidida: imprime");
   await semFilial.unmount();
 });
@@ -416,7 +452,7 @@ test("B-LEG-M12-11b item 1: dossiê pelo VehicleDossieModal — o documento impr
   const [logo] = logos(printDocs[0]);
   assert.ok(logo, "o dossiê impresso traz o logo da filial do pátio");
   assert.equal(logo.getAttribute("src"), "blob:logo-mock");
-  assert.ok(calls.includes("GET /branches/fil-a/logo"));
+  assert.ok(calls.includes("GET /branches/logo-by-yard/yard-1"), "a imagem vem pela rota do pátio (E4.1)");
   assert.ok(!calls.some((call) => call.includes("fil-b")));
   await view.unmount();
 });
@@ -483,4 +519,143 @@ test("B-LEG-M12-11b item 2': a fila de notificações oferece 'Imprimir notifica
   assert.ok(byAria(view.container, "Notificação ao proprietário"), "o documento abriu");
   assert.equal(logos(view.container).length, 1);
   await view.unmount();
+});
+
+// ================== B-LEG-IMPRESSOS-CONF F1 — T-imp-01: timbre do termo no MOLDE do sistema velho ==================
+// Oráculo: `tests/fixtures/impressos/letterhead.json`, transcrito do fonte do velho (imprLiberacao, jsPDF A4 em pt).
+// Prende a SEQUÊNCIA (campo → rótulo → valor, na ordem) e a GEOMETRIA (logo 70×70 em 20/15; texto em x 130 nas linhas
+// de base 42/53/61/69/77; 16 pt negrito no nome, 8 pt no resto; cinza 40) nos estados com logo, sem logo,
+// indisponível e sem CNPJ. Razão social e CNPJ vêm do emitente (Q1 = A), nunca do nome/CNPJ da filial.
+
+type LetterheadFixture = {
+  readonly pagina_largura_pt: number;
+  readonly cor_texto_cinza: number;
+  readonly logo: { readonly x: number; readonly y: number; readonly largura: number; readonly altura: number };
+  readonly linhas: readonly {
+    readonly ordem: number;
+    readonly campo: string;
+    readonly rotulo: string;
+    readonly x: number;
+    readonly y: number;
+    readonly fonte_pt: number;
+    readonly negrito: boolean;
+  }[];
+  readonly separadores_endereco: { readonly rua_numero: string; readonly entre_partes: string };
+};
+
+const MOLDE = JSON.parse(readFileSync(new URL("./fixtures/impressos/letterhead.json", import.meta.url), "utf8")) as LetterheadFixture;
+const EMITENTE = { legalName: "Remoção Exemplo Ltda", document: "99888777000199" } as const;
+const EMITENTE_CNPJ_FORMATADO = "99.888.777/0001-99";
+
+const decodeHtml = (value: string) =>
+  value.replace(/&amp;/g, "&").replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&quot;/g, '"').replace(/&#x27;/g, "'");
+
+function attrsOf(raw: string): Record<string, string> {
+  const out: Record<string, string> = {};
+  for (const match of raw.matchAll(/([\w:-]+)="([^"]*)"/g)) out[match[1]] = decodeHtml(match[2]);
+  return out;
+}
+
+/** Linhas de texto do timbre do termo, na ordem do DOM renderizado. */
+function termoLines(html: string) {
+  return [...html.matchAll(/<text([^>]*)>([^<]*)<\/text>/g)].map((match) => ({ attrs: attrsOf(match[1]), value: decodeHtml(match[2]) }));
+}
+
+function termoLogo(html: string) {
+  const match = html.match(/<image([^>]*)\/?>/);
+  return match ? attrsOf(match[1]) : null;
+}
+
+function renderTermo(state: unknown, issuer: unknown = EMITENTE) {
+  return renderToString(h(BranchLetterhead as never, { state, variant: "termo", issuer }));
+}
+
+/** Valores esperados, montados pelo rótulo e pelos separadores do molde (não pelo componente). */
+function expectedValues(opts: { branch: boolean; cnpj: boolean }) {
+  const sep = MOLDE.separadores_endereco;
+  const rotulo = (campo: string) => MOLDE.linhas.find((linha) => linha.campo === campo)!.rotulo;
+  return {
+    razao_social: `${rotulo("razao_social")}${EMITENTE.legalName}`,
+    cnpj: opts.cnpj ? `${rotulo("cnpj")}${EMITENTE_CNPJ_FORMATADO}` : "",
+    endereco: opts.branch
+      ? `Rua Exemplo${sep.rua_numero}100${sep.entre_partes}Centro${sep.entre_partes}Cidade Exemplo${sep.entre_partes}SP`
+      : "",
+    telefone: opts.branch ? `${rotulo("telefone")}(11) 0000-0000` : "",
+    email: opts.branch ? `${rotulo("email")}contato@patio.example` : "",
+  } as Record<string, string>;
+}
+
+function assertSequenceAndGeometry(html: string, expected: Record<string, string>, caso: string) {
+  const svg = html.match(/<svg([^>]*)>/);
+  assert.ok(svg, `${caso}: o timbre do termo é desenhado no sistema de coordenadas da página`);
+  const svgAttrs = attrsOf(svg[1]);
+  assert.equal(svgAttrs["data-doc-letterhead"], "termo", `${caso}: variante do termo`);
+  assert.equal(Number(svgAttrs.viewBox.split(" ")[2]), MOLDE.pagina_largura_pt, `${caso}: largura A4 em pt`);
+  const lines = termoLines(html);
+  const molde = [...MOLDE.linhas].sort((a, b) => a.ordem - b.ordem);
+  assert.deepEqual(
+    lines.map((line) => line.attrs["data-campo"]),
+    molde.map((linha) => linha.campo),
+    `${caso}: sequência do molde (razão social → CNPJ → endereço → telefone → e-mail)`,
+  );
+  const cinza = MOLDE.cor_texto_cinza.toString(16).padStart(2, "0");
+  molde.forEach((linha, index) => {
+    const line = lines[index];
+    assert.equal(Number(line.attrs.x), linha.x, `${caso}/${linha.campo}: x`);
+    assert.equal(Number(line.attrs.y), linha.y, `${caso}/${linha.campo}: linha de base`);
+    assert.equal(Number(line.attrs["font-size"]), linha.fonte_pt, `${caso}/${linha.campo}: corpo da fonte`);
+    assert.equal(line.attrs["font-weight"], linha.negrito ? "bold" : "normal", `${caso}/${linha.campo}: peso`);
+    assert.equal(line.attrs.fill.toLowerCase(), `#${cinza}${cinza}${cinza}`, `${caso}/${linha.campo}: cinza ${MOLDE.cor_texto_cinza}`);
+    assert.equal(line.value, expected[linha.campo], `${caso}/${linha.campo}: valor e rótulo literal`);
+  });
+}
+
+test("T-imp-01: timbre do termo COM logo — sequência, rótulo e geometria do molde do velho", () => {
+  const html = renderTermo(READY_WITH_LOGO);
+  assertSequenceAndGeometry(html, expectedValues({ branch: true, cnpj: true }), "com logo");
+  const logo = termoLogo(html);
+  assert.ok(logo, "com logo: a imagem está no lugar do logo antigo");
+  assert.equal(logo.href, "blob:logo-mock");
+  assert.deepEqual(
+    [Number(logo.x), Number(logo.y), Number(logo.width), Number(logo.height)],
+    [MOLDE.logo.x, MOLDE.logo.y, MOLDE.logo.largura, MOLDE.logo.altura],
+    "com logo: 70×70 em (20, 15)",
+  );
+  // Fonte semântica (Q1 = A): razão social e CNPJ do emitente, nunca o nome de exibição nem o CNPJ da filial.
+  assert.doesNotMatch(html, /Pátio Exemplo|Matriz Exemplo|11\.222\.333/);
+});
+
+test("T-imp-01: timbre do termo SEM logo — mesmas linhas e posições, lugar do logo vazio (sem a marca antiga)", () => {
+  const html = renderTermo(READY_NO_LOGO);
+  assertSequenceAndGeometry(html, expectedValues({ branch: true, cnpj: true }), "sem logo");
+  assert.equal(termoLogo(html), null, "sem logo: nenhuma imagem");
+  assert.match(html, /data-letterhead-status="filial"/);
+});
+
+test("T-imp-01: timbre do termo com a filial INDISPONÍVEL — sem marca nem dado de filial, mesmas posições", () => {
+  for (const state of [{ status: "unavailable" }, { status: "idle" }, { status: "loading" }]) {
+    const html = renderTermo(state);
+    assertSequenceAndGeometry(html, expectedValues({ branch: false, cnpj: true }), `indisponível/${state.status}`);
+    assert.equal(termoLogo(html), null, `indisponível/${state.status}: nunca a marca de outra filial`);
+    assert.match(html, /data-letterhead-status="indisponivel"/);
+    assert.doesNotMatch(html, /Pátio Outro|Pátio Exemplo|Rua Exemplo/);
+  }
+});
+
+test("T-imp-01: timbre do termo SEM CNPJ — a linha do CNPJ fica vazia no lugar dela, como no velho", () => {
+  const html = renderTermo(READY_WITH_LOGO, { ...EMITENTE, document: null });
+  assertSequenceAndGeometry(html, expectedValues({ branch: true, cnpj: false }), "sem CNPJ");
+  assert.doesNotMatch(html, /CNPJ/);
+  // Sem emitente algum: razão social também vazia, sem trocar pelo nome da filial nem da organização.
+  const semEmitente = termoLines(renderToString(h(BranchLetterhead as never, { state: READY_WITH_LOGO, variant: "termo", fallbackName: "Organização de Teste" })));
+  assert.equal(semEmitente[0].value, "");
+  assert.equal(semEmitente[1].value, "");
+});
+
+test("T-imp-01: a variante padrão (carta, dossiê, comprovante de hoje) não muda", () => {
+  const html = renderToString(h(BranchLetterhead as never, { state: READY_WITH_LOGO }));
+  assert.match(html, /data-doc-letterhead="filial"/);
+  assert.doesNotMatch(html, /<svg|data-doc-letterhead="termo"/);
+  assert.match(html, /<img[^>]*src="blob:logo-mock"[^>]*width="120"[^>]*height="48"/);
+  assert.match(html, /CNPJ (?:<!-- -->)?11\.222\.333\/0001-81/);
 });

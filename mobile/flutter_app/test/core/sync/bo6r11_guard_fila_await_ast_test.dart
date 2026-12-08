@@ -77,6 +77,7 @@ const _uiPorHerancaDeclarada = <String>{
   'lib/core/diagnostics/diagnostics_screen.dart',
   'lib/features/auth/change_password_screen.dart',
   'lib/features/auth/login_screen.dart',
+  'lib/features/auth/second_factor_screen.dart',
   'lib/features/auth/splash_screen.dart',
 };
 

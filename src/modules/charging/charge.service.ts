@@ -2,8 +2,13 @@ import { createLogger } from "../../infra/logging/logger.js";
 
 import { env } from "../../config/env.js";
 import { getMemoryImpoundRepositoryForTests } from "../impound/impound.service.js";
+import { createDefaultImpoundService } from "../impound/impound.service.js";
+import type { ServiceCatalogRepository } from "../service-catalog/service-catalog.repository.js";
+import { withChargeCatalogNames } from "./charge.names.js";
+import { getMemoryServiceCatalogRepositoryForTests } from "../service-catalog/service-catalog.service.js";
 import { createMemoryResolveTariff, type TariffResolver } from "../tariffs/tariff-resolution.js";
-import { computeDuePeriods, localWallClock, summarizeAccrual, type AccrualParams, type DuePeriod } from "./charge.accrual.js";
+import type { EntryChargeOptionPorts } from "./charge.entry-options.js";
+import { buildAccrualParams, computeDuePeriods, localWallClock, summarizeAccrual, type DuePeriod } from "./charge.accrual.js";
 import { dailyNetCents, dailyUncoveredPeriodSeqs, InMemoryChargeRepository, type ChargeRepository } from "./charge.repository.js";
 import {
   ChargeError,
@@ -16,6 +21,7 @@ import {
   type EstornoInstruction,
   type ProcessCharge,
   type ReleaseChargeState,
+  type ServiceCatalogMetaResolver,
   type SettleResult,
 } from "./charge.types.js";
 import {
@@ -23,6 +29,7 @@ import {
   multiplyMoney,
   optionalString,
   parseCurrency,
+  parseInformedQuantity,
   parseManualChargeKind,
   parseMoney,
   parseOptionalDateOnly,
@@ -49,6 +56,10 @@ export class ChargeService {
   constructor(
     private readonly repository: ChargeRepository,
     private readonly resolveTariff: TariffResolver,
+    // B-LEG-M03-03b: termos do catálogo (franquia e teto) por porta de LEITURA do service-catalog. Sem composição,
+    // falha FECHADO (o lançamento com item responde no_current_tariff; nunca aplica "sem franquia/sem teto" em silêncio).
+    private readonly resolveCatalogMeta: ServiceCatalogMetaResolver = NO_CATALOG_TERMS,
+    private readonly catalogForNames?: Pick<ServiceCatalogRepository, "findById">,
   ) {}
 
   async getEntryTariffWarning(
@@ -76,7 +87,8 @@ export class ChargeService {
   // GET /impound-processes/:id/charges — o ledger (charging:read).
   async list(actor: ChargeActorContext, processId: string): Promise<readonly ProcessCharge[]> {
     const normalizedId = parseRequiredUuid(processId, "processId");
-    return this.repository.listCharges({ tenantId: actor.tenantId, processId: normalizedId });
+    const charges = await this.repository.listCharges({ tenantId: actor.tenantId, processId: normalizedId });
+    return this.catalogForNames ? withChargeCatalogNames(actor.tenantId, charges, this.catalogForNames) : charges;
   }
 
   // POST /impound-processes/:id/charges — REMOVAL/ADDITIONAL/ADJUSTMENT manual (charging:create). DAILY é privativa
@@ -127,45 +139,211 @@ export class ChargeService {
     });
   }
 
+  // B-LEG-M03-03b — POST …/charges COM serviceCatalogId: o servidor resolve a tarifa vigente na ENTRADA do processo
+  // (R-3), a modalidade e os termos do catálogo (franquia e teto); o repositório lê a base do teto SOB a trava e
+  // aplica R-1 a R-3 (applyItemTerms). Nunca cobra zero em silêncio: sem tarifa → 422 no_current_tariff; tarifa sem
+  // modalidade → 422 billing_mode_unset. A diária é privativa do motor (422 daily_is_engine_only). O unitário só vem
+  // do corpo na modalidade AMOUNT (Por Valor, quantidade 1); fora dela → 422 unit_amount_not_allowed.
+  async createWithItem(actor: ChargeActorContext, processId: string, body: RawRecord): Promise<ProcessCharge> {
+    const normalizedId = parseRequiredUuid(processId, "processId");
+    const serviceCatalogId = parseRequiredUuid(body.serviceCatalogId ?? body.service_catalog_id, "serviceCatalogId");
+    const kind = parseManualChargeKind(body.kind);
+    if (kind === "ADJUSTMENT") {
+      // O ajuste com sinal continua sendo o lançamento manual sem item (A-18): item do catálogo é REMOVAL ou ADDITIONAL.
+      throw new ChargeError(400, "CHARGE_INVALID", "invalid_kind", "A charge with a catalog item must be REMOVAL or ADDITIONAL.");
+    }
+    const ctx = await this.repository.loadAccrualContext(actor.tenantId, normalizedId);
+    if (!ctx) {
+      throw new ChargeError(404, "CHARGE_PROCESS_NOT_FOUND", "process_not_found", "Custody process was not found.");
+    }
+    // Serviço inexistente (ou de outra organização) não tem tarifa vigente: mesma recusa, nunca um zero silencioso.
+    const catalogTerms = await this.resolveCatalogMeta({ tenantId: actor.tenantId, serviceCatalogId });
+    if (!catalogTerms) {
+      throw new ChargeError(422, "CHARGE_INVALID", "no_current_tariff", "There is no current tariff for this service.");
+    }
+    const tariff = await this.resolveTariff({
+      tenantId: actor.tenantId,
+      serviceCatalogId,
+      scope: ctx.scope,
+      branchId: ctx.branchId,
+      vehicleCategory: ctx.vehicleCategory,
+      // Regra do dono já aplicada no motor: o processo conserva a tarifa vigente na entrada (sem entrada, agora).
+      date: ctx.enteredAt ?? new Date(),
+    });
+    if (!tariff) {
+      throw new ChargeError(422, "CHARGE_INVALID", "no_current_tariff", "There is no current tariff for this service.");
+    }
+    const billingMode = tariff.billingMode;
+    if (!billingMode) {
+      throw new ChargeError(422, "CHARGE_INVALID", "billing_mode_unset", "The tariff of this service has no billing mode.");
+    }
+    if (billingMode === "DAILY") {
+      throw new ChargeError(422, "CHARGE_INVALID", "daily_is_engine_only", "Daily charges are produced by the accrual engine only.");
+    }
+    const bodyUnitAmount = body.unitAmount ?? body.unit_amount;
+    const hasBodyUnitAmount = bodyUnitAmount !== undefined && bodyUnitAmount !== null && bodyUnitAmount !== "";
+    if (hasBodyUnitAmount && billingMode !== "AMOUNT") {
+      throw new ChargeError(422, "CHARGE_INVALID", "unit_amount_not_allowed", "unitAmount is only accepted for the AMOUNT billing mode.");
+    }
+    const rawInformed = body.informedQuantity ?? body.informed_quantity;
+    let informedQuantity: string;
+    let unitAmount: string;
+    if (billingMode === "AMOUNT") {
+      informedQuantity = "1.00"; // Por Valor: 1 × o valor digitado (legado F2/regras.md 3.11)
+      unitAmount = parseMoney(bodyUnitAmount, "unitAmount");
+    } else {
+      informedQuantity =
+        billingMode === "UNIT" && (rawInformed === undefined || rawInformed === null || rawInformed === "")
+          ? "1.00"
+          : parseInformedQuantity(rawInformed, "informedQuantity");
+      unitAmount = toMoneyString(tariff.unitPrice);
+    }
+    return this.repository.createChargeWithItem({
+      tenantId: actor.tenantId,
+      processId: normalizedId,
+      kind,
+      serviceCatalogId,
+      tariffId: tariff.id,
+      billingMode,
+      informedQuantity,
+      franchise: catalogTerms.freeAllowance,
+      itemCap: catalogTerms.quantityCap,
+      unitAmount,
+      currency: tariff.currency ?? "BRL",
+      description: optionalString(body.description),
+      refDate: parseOptionalDateOnly(body.ref_date ?? body.refDate, "refDate"),
+      actorId: actor.userId,
+      occurredAt: new Date(),
+    });
+  }
+
   // GET /impound-processes/:id/charges/statement — a MEMÓRIA DE CÁLCULO (RN-DIA-06): linhas discriminadas +
   // subtotais por kind + status do teto + projeção até asOf. A guia PDF (client-side) é PR-08; aqui só a base fiel.
-  async getStatement(actor: ChargeActorContext, processId: string, now: Date = new Date()): Promise<ChargeStatement> {
+  // B-LEG-M03-03b: R-8 (pago e saldo do servidor) sempre; R-9 (simulação) só com asOfDate ("YYYY-MM-DD", já
+  // validado no formato pelo controller): recusa data anterior a hoje NA DATA LOCAL DO PÁTIO; o instante simulado é
+  // a data pedida na HORA LOCAL atual; processo congelado usa min(pedido, frozen_at). A simulação não grava nada.
+  async getStatement(actor: ChargeActorContext, processId: string, now: Date = new Date(), asOfDate?: string): Promise<ChargeStatement> {
     const normalizedId = parseRequiredUuid(processId, "processId");
     const ctx = await this.repository.loadAccrualContext(actor.tenantId, normalizedId);
     if (!ctx) {
       throw new ChargeError(404, "CHARGE_PROCESS_NOT_FOUND", "process_not_found", "Custody process was not found.");
     }
+    // R-9 — instante simulado: a data pedida na hora local atual do pátio. Data anterior a hoje (local) → 422.
+    let requested: Date | undefined;
+    if (asOfDate !== undefined) {
+      if (!isValidDateOnly(asOfDate)) {
+        throw new ChargeError(400, "CHARGE_INVALID", "invalid_date", "asOf must be a valid date (YYYY-MM-DD).");
+      }
+      const wall = localWallClock(now, ctx.timezone);
+      const today = `${String(wall.year).padStart(4, "0")}-${String(wall.month).padStart(2, "0")}-${String(wall.day).padStart(2, "0")}`;
+      if (asOfDate < today) {
+        throw new ChargeError(422, "CHARGE_INVALID", "as_of_in_past", "The simulation date cannot be before today.");
+      }
+      requested = asOfDate === today ? now : zonedDateAtWallTime(asOfDate, wall, ctx.timezone);
+    }
     const lines = await this.repository.listCharges({ tenantId: actor.tenantId, processId: normalizedId });
     const currency = lines[0]?.currency ?? "BRL";
 
+    // R-8 — pago e saldo no servidor. O ADJUSTMENT dobra no líquido da linha que aponta (dailyNetCents); a linha
+    // de subtotal do tipo ADJUSTMENT traz paid/balance zero para o ajuste não contar duas vezes.
     const subtotals = (["REMOVAL", "DAILY", "ADDITIONAL", "ADJUSTMENT"] as const)
-      .map((kind) => ({ kind, total: sumMoney(lines.filter((line) => line.kind === kind).map((line) => line.totalAmount)) }))
-      .filter((entry) => lines.some((line) => line.kind === entry.kind));
+      .filter((kind) => lines.some((line) => line.kind === kind))
+      .map((kind) => {
+        const ofKind = lines.filter((line) => line.kind === kind);
+        const exigible = kind === "ADJUSTMENT" ? [] : ofKind;
+        const paidCents = exigible.filter((line) => line.settledAt).reduce((acc, line) => acc + dailyNetCents(line.id, lines), 0);
+        const balanceCents = exigible.filter((line) => !line.settledAt).reduce((acc, line) => acc + dailyNetCents(line.id, lines), 0);
+        return { kind, total: sumMoney(ofKind.map((line) => line.totalAmount)), paid: centsToMoneyString(paidCents), balance: centsToMoneyString(balanceCents) };
+      });
     const total = sumMoney(lines.map((line) => line.totalAmount));
+    const paidCents = lines
+      .filter((line) => line.kind !== "ADJUSTMENT" && line.settledAt)
+      .reduce((acc, line) => acc + dailyNetCents(line.id, lines), 0);
+    const balanceCents = publicDueCents(lines);
 
     let cap: ChargeStatementCap | undefined;
-    let asOf = now;
+    const reference = requested ?? now;
+    const frozenWins = ctx.frozenAt !== undefined && ctx.frozenAt.getTime() < reference.getTime();
+    const asOfSource: ChargeStatement["asOfSource"] = frozenWins ? "frozen" : requested ? "requested" : "now";
+    let asOf = reference;
     let overAccruedDailies = 0;
+    let projection: ChargeStatement["projection"];
     if (ctx.enteredAt) {
-      asOf = ctx.frozenAt ? new Date(Math.min(now.getTime(), ctx.frozenAt.getTime())) : now;
-      const params: AccrualParams = { t0: ctx.enteredAt, asOf, timezone: ctx.timezone, model: ctx.model, cap: ctx.cap, suspensions: ctx.suspensions };
+      asOf = frozenWins && ctx.frozenAt ? ctx.frozenAt : reference;
+      const params = buildAccrualParams(ctx, asOf);
       const summary = summarizeAccrual(params);
-      cap = { model: ctx.model, cap: ctx.cap, capCount: summary.capCount, nDue: summary.nDue, nAccrue: summary.nAccrue, capReached: summary.capReached };
+      cap = { model: ctx.model, cap: ctx.cap, capCount: summary.capCount, nDue: summary.nDue, nCharged: summary.nCharged, nAccrue: summary.nAccrue, capReached: summary.capReached, dailyFreeAllowance: params.dailyFreeAllowance ?? null, dailyItemCap: params.dailyItemCap ?? null };
       // C3 — pendência de reconciliação: mais DAILY persistidas do que o motor projeta AGORA (congelamento
       // retroativo / queda de teto). O ledger é append-only → NÃO estorna aqui; só sinaliza (reconciliação = PR-10).
       const persistedDailies = lines.filter((line) => line.kind === "DAILY").length;
       overAccruedDailies = Math.max(0, persistedDailies - summary.nAccrue);
+      if (requested) {
+        projection = await this.projectDailies(actor.tenantId, ctx, lines, params, balanceCents);
+      }
+    } else if (requested) {
+      // Processo que ainda não entrou no pátio não acumula diária: a simulação é vazia (nada bloqueado).
+      projection = { lines: [], total: "0.00", balance: centsToMoneyString(balanceCents) };
     }
     return {
       processId: normalizedId,
       currency,
-      lines,
+      lines: this.catalogForNames ? await withChargeCatalogNames(actor.tenantId, lines, this.catalogForNames) : lines,
       subtotals,
       total,
+      paidTotal: centsToMoneyString(paidCents),
+      balance: centsToMoneyString(balanceCents),
+      asOfSource,
+      projection,
       cap,
       asOf: asOf.toISOString(),
       reconciliationPending: overAccruedDailies > 0,
       overAccruedDailies,
+    };
+  }
+
+  // R-9 — diárias ainda NÃO lançadas até o instante simulado: o mesmo horizonte e a mesma cobertura que o motor usa
+  // (computeDuePeriods + dailyUncoveredPeriodSeqs), com o unitário da tarifa vigente na ENTRADA. Sem serviço-diária
+  // ou sem tarifa: projeção bloqueada, nenhuma linha simulada (nunca cobra zero em silêncio). LEITURA pura.
+  private async projectDailies(
+    tenantId: string,
+    ctx: AccrualContext,
+    lines: readonly ProcessCharge[],
+    params: ReturnType<typeof buildAccrualParams>,
+    balanceCents: number,
+  ): Promise<NonNullable<ChargeStatement["projection"]>> {
+    const blocked = { lines: [], total: "0.00", balance: centsToMoneyString(balanceCents), blocked: "no_current_tariff" as const };
+    const periods = computeDuePeriods(params);
+    const uncovered = dailyUncoveredPeriodSeqs(lines, periods);
+    const pending = periods.filter((period) => uncovered.has(period.periodSeq));
+    if (pending.length === 0) {
+      return { lines: [], total: "0.00", balance: centsToMoneyString(balanceCents) };
+    }
+    if (!ctx.dailyServiceCatalogId || !ctx.enteredAt) return blocked;
+    const tariff = await this.resolveTariff({
+      tenantId,
+      serviceCatalogId: ctx.dailyServiceCatalogId,
+      scope: ctx.scope,
+      branchId: ctx.branchId,
+      vehicleCategory: ctx.vehicleCategory,
+      date: ctx.enteredAt,
+    });
+    if (!tariff) return blocked;
+    const unitAmount = toMoneyString(tariff.unitPrice);
+    const projected = pending.map((period) => ({
+      kind: "DAILY" as const,
+      periodSeq: period.periodSeq,
+      refDate: period.refDate,
+      quantity: "1.00",
+      unitAmount,
+      totalAmount: multiplyMoney("1.00", unitAmount),
+      currency: tariff.currency ?? "BRL",
+      projected: true as const,
+    }));
+    const projectedCents = projected.reduce((acc, line) => acc + moneyToCents(line.totalAmount), 0);
+    return {
+      lines: projected,
+      total: centsToMoneyString(projectedCents),
+      balance: centsToMoneyString(balanceCents + projectedCents),
     };
   }
 
@@ -215,10 +393,10 @@ export class ChargeService {
     if (ctx.enteredAt) {
       // freeze-retroactive (salto A): nDue (uncapped, time-based) AT now. Se < persistedDailyCount, congelar em now
       // estranharia DAILYs já acumuladas (period termina depois de now) — MODEL-CORRECT p/ ROLLING e CALENDAR.
-      nDueNow = summarizeAccrual({ t0: ctx.enteredAt, asOf: now, timezone: ctx.timezone, model: ctx.model, cap: ctx.cap, suspensions: ctx.suspensions }).nDue;
+      nDueNow = summarizeAccrual(buildAccrualParams(ctx, now)).nDue;
       // over-accrual (reconciliação): DAILYs além do teto AT asOf=min(now, frozen_at). frozen ⇒ estável.
       const freezeAsOf = ctx.frozenAt ? new Date(Math.min(now.getTime(), ctx.frozenAt.getTime())) : now;
-      const freezeSummary = summarizeAccrual({ t0: ctx.enteredAt, asOf: freezeAsOf, timezone: ctx.timezone, model: ctx.model, cap: ctx.cap, suspensions: ctx.suspensions });
+      const freezeSummary = summarizeAccrual(buildAccrualParams(ctx, freezeAsOf));
       const nAccrueAtFreeze = freezeSummary.nAccrue;
       const overAccruedUnpaid = dailies.slice(nAccrueAtFreeze).filter((daily) => daily.settledAt === undefined);
       overAccruedDailyIds = overAccruedUnpaid.map((daily) => daily.id);
@@ -254,13 +432,7 @@ export class ChargeService {
   async getPublicSummary(tenantId: string, processId: string): Promise<{ totalDueCents: number; currency: string }> {
     const lines = await this.repository.listCharges({ tenantId, processId });
     const currency = lines.find((line) => line.kind !== "ADJUSTMENT")?.currency ?? lines[0]?.currency ?? "BRL";
-    let cents = 0;
-    for (const line of lines) {
-      if (line.kind === "ADJUSTMENT") continue; // ajustes entram via dailyNetCents da linha que apontam
-      if (line.settledAt) continue; // já quitada → não é devida
-      cents += dailyNetCents(line.id, lines);
-    }
-    return { totalDueCents: Math.max(0, cents), currency };
+    return { totalDueCents: publicDueCents(lines), currency };
   }
 
   // Ω5P PR-17 — READ-PORT do owner-portal (dossiê, débitos ITEMIZADOS §2.8 / RN-POR-02). A "memória de cálculo
@@ -304,9 +476,26 @@ export class ChargeService {
     const ctx = await this.repository.loadAccrualContext(tenantId, processId);
     if (ctx?.enteredAt) {
       const asOf = ctx.frozenAt ? new Date(Math.min(now.getTime(), ctx.frozenAt.getTime())) : now;
-      capReached = summarizeAccrual({ t0: ctx.enteredAt, asOf, timezone: ctx.timezone, model: ctx.model, cap: ctx.cap, suspensions: ctx.suspensions }).capReached;
+      capReached = summarizeAccrual(buildAccrualParams(ctx, asOf)).capReached;
     }
     return { currency, items, capReached, totalDueCents };
+  }
+
+  // B-LEG-IMPRESSOS-F2c-srv — o livro do processo e o teto do item diária para a tabela de itens do termo de liberação
+  // (charge.term-items.ts). Só leitura, sem ator: quem chama já passou pelos portões do termo. Fica AQUI porque o elenco de
+  // arquivos que montam os parâmetros do motor é fechado (tests/charging-accrual-params-guard.test.ts). O teto é o do
+  // retrato do processo (parte inteira), lido como getPublicItemizedSummary lê: asOf congelado quando frozen.
+  // undefined = o processo não existe nesta organização.
+  async getTermLedger(tenantId: string, processId: string, now: Date): Promise<{ readonly lines: readonly ProcessCharge[]; readonly dailyItemCap: number } | undefined> {
+    const ctx = await this.repository.loadAccrualContext(tenantId, processId);
+    if (!ctx) return undefined;
+    const lines = await this.repository.listCharges({ tenantId, processId });
+    let dailyItemCap = 0;
+    if (ctx.enteredAt) {
+      const asOf = ctx.frozenAt ? new Date(Math.min(now.getTime(), ctx.frozenAt.getTime())) : now;
+      dailyItemCap = buildAccrualParams(ctx, asOf).dailyItemCap ?? 0;
+    }
+    return { lines, dailyItemCap };
   }
 
   // Ω5P PR-14a — CLAIM item I (REMOVAL_STORAGE) da liquidação em cascata §6º, CAPADO ao teto I4/CTB §10. READ-ONLY:
@@ -398,7 +587,7 @@ export class ChargeService {
     now: Date,
   ): Promise<number> {
     const asOf = ctx.frozenAt ? new Date(Math.min(now.getTime(), ctx.frozenAt.getTime())) : now;
-    const params: AccrualParams = { t0: ctx.enteredAt!, asOf, timezone: ctx.timezone, model: ctx.model, cap: ctx.cap, suspensions: ctx.suspensions };
+    const params = buildAccrualParams(ctx, asOf);
     const newPeriods = computeDuePeriods(params);
     const pad = (n: number): string => String(n).padStart(2, "0");
     const previousWall = localWallClock(previousEnteredAt, ctx.timezone);
@@ -435,6 +624,7 @@ export class ChargeService {
         refDate: period.refDate,
         unitAmount: toMoneyString(tariff.unitPrice),
         tariffId: tariff.id,
+        serviceCatalogId: ctx.dailyServiceCatalogId, // A-15: a diária nova grava o item (e a modalidade DAILY)
         currency: tariff.currency ?? "BRL",
         actorId,
         occurredAt: now,
@@ -451,7 +641,7 @@ export class ChargeService {
     if (!ctx || !ctx.enteredAt) return { examined: false, accrued: 0, errors: 0 };
 
     const asOf = ctx.frozenAt ? new Date(Math.min(now.getTime(), ctx.frozenAt.getTime())) : now; // congelamento RN-DIA-04
-    const params: AccrualParams = { t0: ctx.enteredAt, asOf, timezone: ctx.timezone, model: ctx.model, cap: ctx.cap, suspensions: ctx.suspensions };
+    const params = buildAccrualParams(ctx, asOf);
     const periods = computeDuePeriods(params);
     const maxExisting = await this.repository.maxDailyPeriodSeq(tenantId, processId);
     // A-01 — a cobertura é o LÍQUIDO POSITIVO por refDate do horizonte vigente, não o maior period_seq histórico:
@@ -496,6 +686,7 @@ export class ChargeService {
           refDate: period.refDate,
           unitAmount: toMoneyString(tariff.unitPrice),
           tariffId: tariff.id,
+          serviceCatalogId: ctx.dailyServiceCatalogId,
           currency: tariff.currency ?? "BRL",
           actorId,
           occurredAt: now,
@@ -541,6 +732,42 @@ export class ChargeService {
   }
 }
 
+// TOTAL DEVIDO público (getPublicSummary) e o `balance` da memória (R-8): o MESMO cálculo, um só valor de débito.
+// Σ do líquido das exigíveis ainda não quitadas (cada uma com os ADJUSTMENTs que a apontam), clamp global em 0.
+function publicDueCents(lines: readonly ProcessCharge[]): number {
+  let cents = 0;
+  for (const line of lines) {
+    if (line.kind === "ADJUSTMENT") continue; // ajustes entram via dailyNetCents da linha que apontam
+    if (line.settledAt) continue; // já quitada → não é devida
+    cents += dailyNetCents(line.id, lines);
+  }
+  return Math.max(0, cents);
+}
+
+function centsToMoneyString(cents: number): string {
+  return toMoneyString(cents / 100);
+}
+
+function isValidDateOnly(value: string): boolean {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
+  const parsed = new Date(`${value}T00:00:00.000Z`);
+  return !Number.isNaN(parsed.getTime()) && parsed.toISOString().slice(0, 10) === value;
+}
+
+// Instante da data local `dateOnly` na hora de parede `wall` do fuso (R-9). Converte por duas passadas de offset
+// (DST-safe): parede-como-UTC − offset do fuso naquele instante.
+function zonedDateAtWallTime(dateOnly: string, wall: { readonly hour: number; readonly minute: number; readonly second: number }, timeZone: string): Date {
+  const [year, month, day] = dateOnly.split("-").map(Number) as [number, number, number];
+  const wallAsUtc = Date.UTC(year, month - 1, day, wall.hour, wall.minute, wall.second);
+  let guess = wallAsUtc;
+  for (let pass = 0; pass < 2; pass += 1) {
+    const seen = localWallClock(new Date(guess), timeZone);
+    const seenAsUtc = Date.UTC(seen.year, seen.month - 1, seen.day, seen.hour, seen.minute, seen.second);
+    guess = wallAsUtc - (seenAsUtc - guess);
+  }
+  return new Date(guess);
+}
+
 // Σ money (centavos, evita float). ADJUSTMENT pode ser negativo ⇒ soma assinada.
 function sumMoney(values: readonly string[]): string {
   const cents = values.reduce((acc, value) => acc + Math.round(Number(value) * 100), 0);
@@ -563,13 +790,27 @@ const memoryRepository = new InMemoryChargeRepository(getMemoryImpoundRepository
 let defaultChargeServicePromise: Promise<ChargeService> | undefined;
 
 export function createMemoryChargeService(): ChargeService {
-  return new ChargeService(memoryRepository, createMemoryResolveTariff());
+  const catalog = getMemoryServiceCatalogRepositoryForTests();
+  return new ChargeService(memoryRepository, createMemoryResolveTariff(), catalogTermsResolver(catalog), catalog);
 }
 
 // Testes InMemory injetam um resolveTariff STUB (determinismo + fail-closed) sobre o MESMO repo de memória.
 export function createChargeServiceWithResolver(resolveTariff: TariffResolver): ChargeService {
-  return new ChargeService(memoryRepository, resolveTariff);
+  const catalog = getMemoryServiceCatalogRepositoryForTests();
+  return new ChargeService(memoryRepository, resolveTariff, catalogTermsResolver(catalog), catalog);
 }
+
+// B-LEG-M03-03b — franquia e teto do item, lidos pela porta que JÁ EXISTE (ServiceCatalogRepository.findById,
+// escopada pela organização do ator). Serviço inexistente/de outra organização → undefined (o chamador falha fechado).
+function catalogTermsResolver(repository: Pick<ServiceCatalogRepository, "findById">): ServiceCatalogMetaResolver {
+  return async ({ tenantId, serviceCatalogId }) => {
+    const service = await repository.findById(tenantId, serviceCatalogId);
+    if (!service) return undefined;
+    return { freeAllowance: service.freeAllowance ?? null, quantityCap: service.quantityCap ?? null };
+  };
+}
+
+const NO_CATALOG_TERMS: ServiceCatalogMetaResolver = async () => undefined;
 
 export function getMemoryChargeRepositoryForTests(): InMemoryChargeRepository {
   return memoryRepository;
@@ -588,8 +829,39 @@ export function resetChargeRuntimeForTests(): void {
   defaultChargeServicePromise = undefined;
 }
 
+export async function createDefaultEntryChargeOptionPorts(): Promise<EntryChargeOptionPorts> {
+  const impound = await createDefaultImpoundService();
+  if (env.CORE_SAAS_PERSISTENCE !== "prisma") {
+    return {
+      getProcess: (actor, id) => impound.get(actor, id),
+      repository: memoryRepository,
+      catalog: getMemoryServiceCatalogRepositoryForTests(),
+      resolveCatalogMeta: catalogTermsResolver(getMemoryServiceCatalogRepositoryForTests()),
+      resolveTariff: createMemoryResolveTariff(),
+    };
+  }
+  const { createPrismaChargeRepository } = await import("./charge-prisma.repository.js");
+  const { createPrismaServiceCatalogRepository } = await import("../service-catalog/service-catalog-prisma.repository.js");
+  const { createResolveTariff } = await import("../tariffs/tariff-resolution.js");
+  const catalog = await createPrismaServiceCatalogRepository();
+  return {
+    getProcess: (actor, id) => impound.get(actor, id),
+    repository: await createPrismaChargeRepository(),
+    catalog,
+    resolveCatalogMeta: catalogTermsResolver(catalog),
+    resolveTariff: await createResolveTariff(),
+  };
+}
+
 async function createPrismaChargeService(): Promise<ChargeService> {
   const { createPrismaChargeRepository } = await import("./charge-prisma.repository.js");
   const { createResolveTariff } = await import("../tariffs/tariff-resolution.js");
-  return new ChargeService(await createPrismaChargeRepository(), await createResolveTariff());
+  const { createPrismaServiceCatalogRepository } = await import("../service-catalog/service-catalog-prisma.repository.js");
+  const catalog = await createPrismaServiceCatalogRepository();
+  return new ChargeService(
+    await createPrismaChargeRepository(),
+    await createResolveTariff(),
+    catalogTermsResolver(catalog),
+    catalog,
+  );
 }

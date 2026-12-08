@@ -46,6 +46,9 @@ const FROZEN_WRITERS: ReadonlyArray<Writer & { readonly why: string }> = [
   // alvo mantém o `external_id` (o UPDATE dela não toca a coluna).
   { file: "src/modules/subscription-billing/outbox/outbox.prisma.ts", form: "sql", value: "$3", why: "confirmCancelledByOperator: a cobrança cancelada conferida pelo operador (F-B4, Emenda 1)" },
   { file: DUBLE, form: "duble", value: "input.chargeId", why: "confirmCancelledByOperator do dublê (F-B4, Emenda 1)" },
+  // B-LEG-M07-02a: escritor de fiscal_documents (outra tabela — nunca billing_outbox): o markProcessing da NFS-e grava o
+  // identificador externo opaco devolvido pelo emissor; externalId é argumento obrigatório dessa chamada, nunca nulo.
+  { file: "src/modules/fiscal/fiscal-document-prisma.repository.ts", form: "sql", value: "${externalId}", why: "markProcessing NFS-e: identificador externo do emissor em fiscal_documents (B-LEG-M07-02a; tabela distinta de billing_outbox)" },
 ];
 
 function sources(dir: string): string[] {

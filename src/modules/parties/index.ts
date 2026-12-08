@@ -17,6 +17,7 @@ export * from "./process-document.js";
 export * from "./process-document.repository.js";
 export * from "./process-document.service.js";
 export * from "./process-document.routes.js";
+export * from "./notification-recipient.adapter.js";
 export * from "./external-lookup/external-lookup.service.js";
 export type { ExternalLookupRepository, VehicleRegistryProvider } from "./external-lookup/external-lookup.types.js";
 export { InMemoryExternalLookupRepository } from "./external-lookup/external-lookup.repository.js";

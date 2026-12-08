@@ -103,6 +103,8 @@ const INVOICE_IMPORTS_SEM_MOTIVO: Record<string, string> = {
   "src/modules/service-quotes/service-quote.service.ts": "Resolvedor de tarifa do lançamento de item por tabela; o faturamento não resolve tarifa.",
   "src/modules/work-orders/work-order.service.ts": "get() da OS: o 404 é traduzido para 404 work_order_not_found (work-order-financial.service.ts:502-503); o 400 de id só nasce com id inválido na URL, e a tela usa o id da OS carregada.",
   "src/modules/work-orders/work-order.types.ts": "A classe WorkOrderError, usada só para reconhecer o 404 do get(); as fábricas de lá são do cancelamento e do app de campo.",
+  "src/modules/document-types/document-types.service.ts": "Leitura de forma de pagamento prevista para validar o título à mão; o faturamento não passa forma de pagamento prevista.",
+  "src/modules/document-types/document-types-prisma.repository.ts": "Porta de forma de pagamento prevista; o faturamento não referencia forma de pagamento."
 };
 
 // (c) Os sítios NÃO literais conhecidos, chave `P<n> <arquivo> | <texto normalizado da linha>`, comparados como
@@ -176,6 +178,14 @@ const INVOICE_SITIOS_NAO_LITERAIS: ReadonlyArray<{ readonly sitio: string; reado
     sitio: "P5 src/modules/navigation/module-gate.middleware.ts | response.status(status).json({",
     produz: "o corpo do deny, com status e motivo recebidos por parâmetro: os pares da linha acima.",
   },
+  {
+    sitio: "P1 src/modules/financial-titles/financial-title.installments.ts | return new FinancialTitleError(400, \"FINANCIAL_TITLE_INVALID\", reason, message);",
+    produz: "fábrica 400 de parcelas: invalid_amount, invalid_amount_precision, invalid_due_date, due_date_required, missingReason (invalid_due_date | due_date_required), invalid_installments, invalid_installment_structure; nasce nas rotas de parcelas e na prévia.",
+  },
+  {
+    sitio: "P1 src/modules/financial-titles/financial-title.installments.ts | return new FinancialTitleError(422, \"FINANCIAL_TITLE_UNPROCESSABLE\", reason, message);",
+    produz: "fábrica 422 de parcelas: amount_overflow, installment_amount_too_small, installment_sum_mismatch; nasce nas rotas de parcelas e na prévia.",
+  }
 ];
 
 // (iii) Controles positivos: o par e o arquivo de onde ele TEM de vir (v2 + Emenda 1 §E1.3 (d)).

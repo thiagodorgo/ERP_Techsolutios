@@ -9,6 +9,7 @@ import type {
   ReleaseGatePrecondition,
   ReleaseKind,
   ReleaseStatus,
+  ReleaseTerm,
   ReleaseView,
   SettleResult,
 } from "./release.types";
@@ -384,4 +385,57 @@ function readBoolean(input: Record<string, unknown> | undefined, keys: readonly 
     if (value === "false") return false;
   }
   return undefined;
+}
+
+// B-LEG-IMPRESSOS-F2b — termo de liberação (GET …/release/term). Lê SÓ as chaves do contrato da F2a (allowlist); o
+// texto vai para a folha como o servidor o mandou (sem trim, sem desmascarar). Envelope sem os blocos → null (a tela
+// mostra o erro; nunca fabrica um termo).
+export function adaptReleaseTerm(response: unknown): ReleaseTerm | null {
+  const data = readRecord(readRecord(response)?.data);
+  const issuer = readRecord(data?.issuer);
+  const letterhead = readRecord(data?.letterhead);
+  const vehicle = readRecord(data?.vehicle);
+  const recipient = readRecord(data?.recipient);
+  const yard = readRecord(data?.yard);
+  const amount = readRecord(data?.amount);
+  if (!data || !issuer || !letterhead || !vehicle || !recipient || !yard || !amount) return null;
+  const text = (input: Record<string, unknown>, key: string): string => (typeof input[key] === "string" ? (input[key] as string) : "");
+  const instant = (input: Record<string, unknown>, key: string): string | null => (typeof input[key] === "string" && (input[key] as string) ? (input[key] as string) : null);
+  return {
+    kind: coerceKind(readString(data, ["kind"])),
+    titleVariant: text(data, "titleVariant"),
+    issuer: { legalName: text(issuer, "legalName"), document: text(issuer, "document"), configured: issuer.configured === true },
+    letterhead: {
+      source: letterhead.source === "YARD" ? "YARD" : "BRANCH",
+      branchId: instant(letterhead, "branchId"),
+      hasLogo: letterhead.hasLogo === true,
+      address: text(letterhead, "address"),
+      phone: text(letterhead, "phone"),
+      email: text(letterhead, "email"),
+    },
+    vehicle: {
+      enteredDate: text(vehicle, "enteredDate"),
+      enteredTime: text(vehicle, "enteredTime"),
+      origin: text(vehicle, "origin"),
+      removalDocumentNumber: text(vehicle, "removalDocumentNumber"),
+      typeName: text(vehicle, "typeName"),
+      plate: text(vehicle, "plate"),
+      brand: text(vehicle, "brand"),
+      model: text(vehicle, "model"),
+      color: text(vehicle, "color"),
+      chassis: text(vehicle, "chassis"),
+      renavam: text(vehicle, "renavam"),
+      ownerName: text(vehicle, "ownerName"),
+      ownerDocument: text(vehicle, "ownerDocument"),
+    },
+    recipient: {
+      name: text(recipient, "name"),
+      document: text(recipient, "document"),
+      documentKind: recipient.documentKind === "FOREIGN" ? "FOREIGN" : "CPF_CNPJ",
+      phone: text(recipient, "phone"),
+    },
+    yard: { addressLine: text(yard, "addressLine"), neighborhood: text(yard, "neighborhood"), cityState: text(yard, "cityState"), city: text(yard, "city") },
+    amount: { receivedTotal: text(amount, "receivedTotal"), paidAt: instant(amount, "paidAt"), releasedAt: instant(amount, "releasedAt") },
+    personalDataMasked: data.personalDataMasked === true,
+  };
 }

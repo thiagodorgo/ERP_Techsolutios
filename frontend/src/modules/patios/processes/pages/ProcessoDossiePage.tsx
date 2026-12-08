@@ -8,8 +8,10 @@ import { Alert, Button, Card, EmptyState, Skeleton } from "../../../../component
 import { usePermissions } from "../../../../providers/PermissionProvider";
 import { AuctionPanel } from "../../auction/components/AuctionPanel";
 import { GuiaDebitos } from "../../charges/components/GuiaDebitos";
+import { ChargeCommentsPanel } from "../../charges/components/ChargeCommentsPanel";
 import { LancamentoChargeModal } from "../../charges/components/LancamentoChargeModal";
 import { useStatement } from "../../charges/useStatement";
+import { useChargeComments } from "../../charges/useChargeComments";
 import { LiberacaoPanel } from "../../release/components/LiberacaoPanel";
 import { LiquidacaoPanel } from "../../settlement/components/LiquidacaoPanel";
 import { ReceivedDocumentsSection } from "../../notifications/components/ReceivedDocumentsSection";
@@ -75,7 +77,13 @@ export function ProcessoDossiePage() {
     error: statementError,
     denied: statementDenied,
     reload: reloadStatement,
+    canProject: canProjectCharge,
+    asOfDate: chargeAsOfDate,
+    setAsOfDate: setChargeAsOfDate,
+    stale: statementStale,
+    lastUpdatedAt: statementLastUpdatedAt,
   } = useStatement(processId);
+  const chargeComments = useChargeComments(processId);
 
   // P-DOSSIE-PAGE-TABS — a página fallback passa a refletir as mesmas seções do modal (PR-08/09): Checklist do Guincho
   // (gate duplo impound:read + checklist_runs:read) e Histórico de Custódias. Reusa os MESMOS painéis puros e hooks.
@@ -201,6 +209,26 @@ export function ProcessoDossiePage() {
             canCreate={canCreateCharge}
             onRetry={() => void reloadStatement()}
             onLaunch={() => setChargeModalOpen(true)}
+            canProject={canProjectCharge}
+            asOfDate={chargeAsOfDate}
+            onAsOfDateChange={setChargeAsOfDate}
+            stale={statementStale}
+            lastUpdatedAt={statementLastUpdatedAt}
+            comments={chargeComments.comments}
+            canComment={chargeComments.canCreate}
+            commentSaving={chargeComments.saving}
+            onComment={(body, alert, chargeId) => chargeComments.create(body, alert, chargeId)}
+          />
+
+          <ChargeCommentsPanel
+            comments={chargeComments.comments}
+            loading={chargeComments.loading}
+            error={chargeComments.error}
+            saving={chargeComments.saving}
+            canRead={chargeComments.canRead}
+            canCreate={chargeComments.canCreate}
+            onRetry={() => void chargeComments.reload()}
+            onCreate={chargeComments.create}
           />
 
           {/* Ω5P PR-11 — Liberação I5 (aditivo/merge-safe: os painéis acima ficam intactos). O painel orquestra por

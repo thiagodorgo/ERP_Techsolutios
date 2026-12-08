@@ -50,7 +50,7 @@ import { createTariffRouter } from "./modules/tariffs/index.js";
 import { createYardRouter } from "./modules/yard/index.js";
 import { createJurisdictionRouter } from "./modules/jurisdiction/index.js";
 import { createImpoundRouter } from "./modules/impound/index.js";
-import { createAuthorityCredentialRouter } from "./modules/authority/index.js";
+import { createAuthorityCredentialRouter, createAuthorityUnitRouter } from "./modules/authority/index.js";
 import { createChargeRouter } from "./modules/charging/index.js";
 import { createReleaseRouter } from "./modules/release/index.js";
 import { createImpoundPaymentRouter } from "./modules/impound-payments/index.js";
@@ -267,6 +267,9 @@ export function createApp(service: ICoreSaasService, options: CreateAppOptions =
   // admins; SoD: NÃO manager/operator). A credencial é PRÓPRIA (≠ User do ERP); a AUTENTICAÇÃO da autoridade é o
   // BFF isolado (portal-app, /portal/v1/authority), NUNCA aqui. Paths /authority-credentials não colidem.
   app.use("/api/v1", attachAuthenticatedActor(), createAuthorityCredentialRouter());
+  // B-LEG-M09-02 — unidades da autoridade (órgão/delegacia/UOP/setor): router PRÓPRIO, montado aqui e não dentro do router de
+  // credenciais, para que os censos de pilha o percorram no nível 2. Permissões authority_units:* (já existentes).
+  app.use("/api/v1", attachAuthenticatedActor(), createAuthorityUnitRouter());
   app.use("/api/v1", attachAuthenticatedActor(), createServiceQuoteRouter());
   // Ω3F-4a — Itens do Orçamento (/service-quotes/:id/items) em router próprio: o path não colide
   // com nenhuma rota do service-quotes router (que segue intocado neste bloco).

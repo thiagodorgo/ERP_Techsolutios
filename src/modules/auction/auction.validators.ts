@@ -85,6 +85,25 @@ export function parseClassification(value: unknown): AuctionClassification | und
   return normalized as AuctionClassification;
 }
 
+// B-LEG-M06-01 (E6; D5 na recomendação): mapa dos 5 rótulos de classe do sistema antigo para as 3 classes canônicas.
+// VAZIO até o mapa nome a nome ser aprovado (exige leitura autorizada do dump). Rótulo sem correspondência fica em
+// espera: classe null e rótulo preservado verbatim. Nunca adivinhar classe.
+const APPROVED_LEGACY_AUCTION_CLASSIFICATIONS: ReadonlyMap<string, AuctionClassification> = new Map();
+
+export function mapLegacyAuctionClassification(label: string | null): AuctionClassification | null {
+  if (!label) return null;
+  return APPROVED_LEGACY_AUCTION_CLASSIFICATIONS.get(label.trim().toUpperCase()) ?? null;
+}
+
+// Rótulo de classe do sistema antigo: preservado verbatim (sem trim), opcional, com teto defensivo.
+export function parseLegacyClassificationLabel(value: unknown): string | null {
+  if (value === undefined || value === null || value === "") return null;
+  if (typeof value !== "string" || value.length > 200) {
+    throw new AuctionError(422, "AUCTION_INVALID", "legacy_label_invalid", "legacy_classification_label must be text up to 200 characters.");
+  }
+  return value;
+}
+
 // business_days = prazo do edital em dias úteis. OPCIONAL; inteiro >= 1 quando presente (o PISO >=15 da venda é 13b).
 export function parseBusinessDays(value: unknown): number | undefined {
   if (value === undefined || value === null || value === "") return undefined;

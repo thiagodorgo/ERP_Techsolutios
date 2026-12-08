@@ -115,6 +115,7 @@ export const ROUTE_MODULE_PREFIXES: Readonly<Record<string, readonly string[]>> 
   "jurisdiction-profiles": ["patios"],
   "jurisdiction-defaults": ["patios"],
   "impound-processes": ["patios"],
+  "auction-events": ["patios"],
   "impound-presentations": ["patios"],
   "impound-late-entry-grants": ["patios"],
   "impound-qr": ["patios"],
@@ -123,6 +124,7 @@ export const ROUTE_MODULE_PREFIXES: Readonly<Record<string, readonly string[]>> 
   "patios": ["patios"],
   "vehicle-identities": ["patios"],
   "authority-credentials": ["patios"],
+  "authority-units": ["patios"],
   "price-tables": ["master_data", "patios"],
   "telemetry": ["telemetry"],
   "branches": ["master_data"],
@@ -180,6 +182,14 @@ export const ROUTE_MODULE_OVERRIDES: readonly RouteOverride[] = [
   { pattern: "/mobile/checklists", modules: ["tenant_checklist"] },
   { pattern: "/mobile/checklist-runs", modules: ["tenant_checklist"] },
   { pattern: "/mobile/sync/checklist-actions", modules: ["tenant_checklist"] },
+  // B-LEG-M02-03a — as duas LEITURAS móveis da vistoria de pátio têm o processo de custódia como autoridade
+  // (a lista é de custódias do recorte do ator; a disponibilidade cruza custódia e modelo publicado), como as
+  // rotas web `yards`/`impound-processes` acima: classe `{patios}`, aprovada pelo dono na opção A de
+  // Q-03a-modulos (D-DONO-0512-Q03A-MODULOS-A). O POST de sync acima permanece `{tenant_checklist}`; com Pátios
+  // isolado a organização LÊ, mas não sincroniza. `method: "GET"` + padrão COMPLETO porque o casamento é por
+  // prefixo de segmentos: um padrão curto alargaria rotas futuras.
+  { method: "GET", pattern: "/mobile/yard-processes", modules: ["patios"] },
+  { method: "GET", pattern: "/mobile/yard-checklists/:processId/available", modules: ["patios"] },
   { pattern: "/mobile/sync/work-order-actions", modules: ["work_orders"] },
   // R-A5 — o mesmo qualquer-de do `generic_evidence_upload` do bootstrap (mobile.routes.ts).
   { pattern: "/mobile/evidence-uploads", modules: ["work_orders", "field_operations"] },

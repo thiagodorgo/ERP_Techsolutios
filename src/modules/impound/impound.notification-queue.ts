@@ -1,3 +1,4 @@
+import { DELIVERY_FILTERS, type DeliveryCounts, type DeliveryFilter } from "./impound.notification-dispatch.js";
 import { computeNotificationSchedule } from "./impound.notifications.js";
 import {
   NOTIFICATION_KINDS,
@@ -102,6 +103,8 @@ export type TrailQuery = {
   readonly status?: NotificationStatus;
   readonly kind?: NotificationKind;
   readonly plate?: string;
+  // B-LEG-M08-05 (E4.5) — situação de entrega; soma-se aos outros filtros ANTES da paginação.
+  readonly delivery?: DeliveryFilter;
   readonly page: number;
   readonly pageSize: number;
 };
@@ -117,6 +120,8 @@ export type TrailResult = TrailPage & {
   readonly page: number;
   readonly pageSize: number;
   readonly counts: TrailCounts;
+  // B-LEG-M08-05 (E4.5) — respeita tipo e placa (como `counts`); ignora `status` e `delivery`.
+  readonly deliveryCounts: DeliveryCounts;
 };
 
 // Placa comparada sem hífen, espaço nem caixa — a mesma placa digitada de dois jeitos acha o mesmo veículo.
@@ -284,10 +289,16 @@ export function parseTrailQuery(query: RawQuery): TrailQuery {
   if (statusRaw !== undefined && !(NOTIFICATION_STATUSES as readonly string[]).includes(statusRaw)) {
     throw new NotificationError(400, "NOTIFICATION_INVALID", "invalid_status", `status must be one of: ${NOTIFICATION_STATUSES.join(", ")}.`);
   }
+  const deliveryRaw = firstString(query.delivery)?.toLowerCase();
+  if (deliveryRaw !== undefined && !(DELIVERY_FILTERS as readonly string[]).includes(deliveryRaw)) {
+    throw new NotificationError(400, "NOTIFICATION_INVALID", "invalid_delivery_filter", `delivery must be one of: ${DELIVERY_FILTERS.join(", ")}.`);
+  }
   return {
     status: statusRaw as NotificationStatus | undefined,
     kind: parseKind(query.kind),
     plate: parsePlate(query.plate),
+    // A chave só existe quando o filtro veio (quem compara a consulta inteira não vê campo novo sem filtro).
+    ...(deliveryRaw === undefined ? {} : { delivery: deliveryRaw as DeliveryFilter }),
     page: parsePositiveInt(query.page, "page", 1, QUEUE_MAX_PAGE),
     pageSize: parsePositiveInt(query.pageSize ?? query.page_size, "pageSize", QUEUE_DEFAULT_PAGE_SIZE, QUEUE_MAX_PAGE_SIZE),
   };

@@ -1,6 +1,6 @@
 // B-LEG-M08-06 (§7.2) — documentos de saída contra o Postgres 16 real (job `backend-postgres`).
 //
-// O que este arquivo prova: os objetos de banco da migração 20261205120000 nascem com o NOME e o TEXTO
+// O que este arquivo prova: os objetos de banco da migração 20261207120000 nascem com o NOME e o TEXTO
 // INTEIRO esperados (constraintdef, indexdef, triggerdef, functiondef e o qual/with_check da policy),
 // a RLS é ENABLE+FORCE e isola de fato sob papel NOSUPERUSER NOBYPASSRLS, as FKs de três colunas
 // recusam id de outra organização, os CHECKs recusam tipo/papel fora do conjunto e o par papel×id,
@@ -19,7 +19,7 @@ import { fileURLToPath } from "node:url";
 
 const connectionString = process.env.DATABASE_URL;
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
-const MIGRATION_NAME = "20261205120000_add_process_document_prints";
+const MIGRATION_NAME = "20261207120000_add_process_document_prints";
 const MIGRATION_FILE = path.join(ROOT, "prisma", "migrations", MIGRATION_NAME, "migration.sql");
 const TABLE = "process_document_prints";
 

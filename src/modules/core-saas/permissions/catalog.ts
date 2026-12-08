@@ -398,6 +398,15 @@ export const PERMISSION_CATALOG = [
   "organization_legal:manage",
   "parties:bank_account_manage",
   "parties:screen_authorized_transporters",
+  // B-LEG-M10-01a — canal do app do guincho e as três telas do app (D-MIG-PERMISSAO-POR-TELA;
+  // D-DONO-1611-APP-SO-GUINCHO). Distribuição: super_admin/platform_admin (catálogo inteiro) e
+  // tenant_admin (filtro não-platform:) herdam por construção; field_technician e technician recebem
+  // explicitamente. NENHUM perfil legacy_* recebe: o app é só do guincheiro, vistoriador e pátio usam a
+  // web responsiva. Nesta fatia o canal é informativo (a recusa dura é do B-LEG-M10-07).
+  "mobile:tow:access",
+  "screen:mobile.workOrders",
+  "screen:mobile.towExecution",
+  "screen:mobile.towInspection",
   ...LEGACY_ACCESS_PERMISSION_KEYS,
 ] as const;
 
@@ -937,6 +946,11 @@ export const ROLE_PERMISSIONS = {
     "checklist_runs:update",
     "checklist_runs:complete",
     "checklist_runs:acknowledge",
+    // B-LEG-M10-01a — o app do guincho e as suas três telas (D-DONO-1611-APP-SO-GUINCHO).
+    "mobile:tow:access",
+    "screen:mobile.workOrders",
+    "screen:mobile.towExecution",
+    "screen:mobile.towInspection",
   ],
   field_dispatcher: [
     "faq:read",
@@ -1358,6 +1372,11 @@ export const ROLE_PERMISSIONS = {
     "checklist_runs:update",
     "checklist_runs:complete",
     "checklist_runs:acknowledge",
+    // B-LEG-M10-01a — o app do guincho e as suas três telas (D-DONO-1611-APP-SO-GUINCHO).
+    "mobile:tow:access",
+    "screen:mobile.workOrders",
+    "screen:mobile.towExecution",
+    "screen:mobile.towInspection",
   ],
   auditor: [
     "faq:read",
@@ -1475,7 +1494,27 @@ export const DELIBERATE_REVOCATIONS = [
   },
 ] as const satisfies readonly { role: Role; permission: Permission; decision: string }[];
 
-const permissionCatalog = new Set<string>(PERMISSION_CATALOG);
+export function buildPermissionIndex<T extends string>(keys: readonly T[]): ReadonlyMap<string, T> {
+  const index = new Map<string, T>();
+
+  for (const key of keys) {
+    const normalizedKey = normalizePermission(key);
+    const existingKey = index.get(normalizedKey);
+
+    if (existingKey !== undefined) {
+      throw new Error(`Permission keys collide after normalization: ${existingKey} / ${key}`);
+    }
+
+    index.set(normalizedKey, key);
+  }
+
+  return index;
+}
+
+const permissionCatalog = buildPermissionIndex(PERMISSION_CATALOG);
+// Só entrada ASCII é comparada com o catálogo. `toLowerCase` dobra o sinal Kelvin (U+212A) em "k" e `trim`
+// remove espaços fora do ASCII: grafia assim não é do catálogo e não passa a valer por normalização.
+const nonAsciiPattern = /[\u0080-\uffff]/;
 const roleCatalog = new Set<string>(DEFAULT_ROLES);
 
 export function listRoleDefinitions(): RoleDefinition[] {
@@ -1507,18 +1546,26 @@ export function validateRole(role: string): Role {
   return normalizedRole as Role;
 }
 
+export function canonicalizePermission(permission: string): Permission | undefined {
+  if (nonAsciiPattern.test(permission)) {
+    return undefined;
+  }
+
+  return permissionCatalog.get(normalizePermission(permission));
+}
+
 export function isValidPermission(permission: string): permission is Permission {
-  return permissionCatalog.has(normalizePermission(permission));
+  return canonicalizePermission(permission) !== undefined;
 }
 
 export function validatePermission(permission: string): Permission {
-  const normalizedPermission = normalizePermission(permission);
+  const canonicalPermission = canonicalizePermission(permission);
 
-  if (!permissionCatalog.has(normalizedPermission)) {
+  if (canonicalPermission === undefined) {
     throw new Error(`Invalid permission: ${permission}`);
   }
 
-  return normalizedPermission as Permission;
+  return canonicalPermission;
 }
 
 export function getRolePermissions(role: Role): readonly Permission[] {

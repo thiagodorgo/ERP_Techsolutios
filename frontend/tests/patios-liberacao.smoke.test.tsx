@@ -17,7 +17,7 @@ import {
   releaseActionErrorMessage,
   resolveReleaseStage,
 } from "../src/modules/patios/release/release.adapter";
-import { ReleaseActionError } from "../src/modules/patios/release/release.service";
+import { ReleaseActionError, getReleaseTerm } from "../src/modules/patios/release/release.service";
 import { saveRequirementAndReload } from "../src/modules/patios/release/components/LiberacaoPanel";
 import type { ReleaseCheckDto, ReleaseDto } from "../src/modules/patios/release/release.types";
 import type { ChargeStatementView } from "../src/modules/patios/charges/charges.types";
@@ -302,7 +302,7 @@ test("selo da autoridade mostra SÓ o instante do ato (nunca o id interno do apr
   assert.doesNotMatch(html, /\btenant\b/i);
 });
 
-test("Comprovante art. 24: exibe entrada/saída/quem retira/kindLabel/settledTotal e documento+referência (única superfície §2.8); sem tenant_id cru", () => {
+test("Comprovante art. 24: exibe entrada/saída/quem retira/kindLabel/settledTotal e documento+referência (única superfície §2.8); sem tenant_id cru", async () => {
   const process: ProcessDetail = {
     id: "proc-1",
     vehiclePlate: "ABC1D23",
@@ -332,17 +332,48 @@ test("Comprovante art. 24: exibe entrada/saída/quem retira/kindLabel/settledTot
     updatedAt: "2026-07-27T12:00:00.000Z",
   };
   const release = buildRelease({ ...readyRelease(), status: "COMPLETED", statusLabel: "Concluída", releasedAt: "2026-07-27T12:00:00.000Z", settledTotal: "150.00" });
-  const html = renderToString(<ComprovanteLiberacao release={release} process={process} onClose={() => {}} />);
+  // B-LEG-IMPRESSOS-F2b — o comprovante imprime a folha do termo (rota do termo, F2a). O dublê de fetch responde a
+  // rota do termo; o termo lido pelo serviço REAL entra por propriedade no documento renderizado no servidor.
+  const termDto = {
+    kind: "STANDARD",
+    titleVariant: "DEFAULT",
+    issuer: { legalName: "Remoção Exemplo Ltda", document: "99888777000199", configured: true },
+    letterhead: { source: "YARD", branchId: null, hasLogo: false, address: "Rua Exemplo, 100 - Centro - Cidade Exemplo - SP", phone: "", email: "" },
+    vehicle: { enteredDate: "20/07/2026", enteredTime: "05:00", origin: "Autoridade solicitante municipal", removalDocumentNumber: "", typeName: "", plate: "ABC1D23", brand: "Fiat", model: "Uno", color: "", chassis: "", renavam: "", ownerName: "", ownerDocument: "" },
+    recipient: { name: "João da Silva", document: "123.456.789-00", documentKind: "CPF_CNPJ", phone: "" },
+    yard: { addressLine: "Rua Exemplo, 100", neighborhood: "Centro", cityState: "Cidade Exemplo - SP", city: "Cidade Exemplo" },
+    amount: { receivedTotal: "150.00", paidAt: "2026-07-27T11:30:00.000Z", releasedAt: "2026-07-27T12:00:00.000Z" },
+    personalDataMasked: false,
+  };
+  const termCalls: string[] = [];
+  const previousFetch = globalThis.fetch;
+  // O cliente da API lê a sessão do armazenamento do navegador: um window mínimo só durante a leitura do termo.
+  const g = globalThis as unknown as { window?: unknown };
+  const previousWindow = g.window;
+  g.window = { localStorage: { getItem: () => null, setItem: () => undefined, removeItem: () => undefined }, dispatchEvent: () => true };
+  globalThis.fetch = (async (input: RequestInfo | URL) => {
+    termCalls.push(String(input).replace(/^.*\/api\/v1/, ""));
+    return new Response(JSON.stringify({ data: termDto }), { status: 200, headers: { "content-type": "application/json" } });
+  }) as typeof fetch;
+  const term = await getReleaseTerm({}, "proc-1").finally(() => {
+    globalThis.fetch = previousFetch;
+    if (previousWindow === undefined) delete g.window;
+    else g.window = previousWindow;
+  });
+  assert.deepEqual(termCalls, ["/impound-processes/proc-1/release/term"]);
+  assert.ok(term);
+  const html = renderToString(<ComprovanteLiberacao release={release} process={process} onClose={() => {}} term={term} />);
 
   assert.match(html, /Comprovante de liberação/);
   assert.match(html, /Restituição definitiva/); // kindLabel
   assert.match(html, /ABC1D23/);
-  assert.match(html, /Entrada no pátio/);
+  assert.match(html, /Entrada:/); // rótulo do molde (#10)
   assert.match(html, /João da Silva/);
   // §2.8 — documento e referência do ato SÓ AQUI.
   assert.match(html, /123\.456\.789-00/);
   assert.match(html, /Ofício 4521\/2026/);
   assert.match(html, /150,00/); // settledTotal em BRL
+  assert.match(html, /Valor Recebido: R\$ (?:<!-- -->)?150,00/); // #37 do molde
   // Nunca vaza tenant_id/UUID interno; nunca "tenant"/"polícia".
   assert.doesNotMatch(html, new RegExp(INTERNAL_UUID));
   assert.doesNotMatch(html, UUID_RE);

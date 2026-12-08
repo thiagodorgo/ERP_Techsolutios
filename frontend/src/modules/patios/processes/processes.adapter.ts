@@ -12,8 +12,12 @@ import type {
   InspectionPhotoStageDescriptor,
   InspectionPhotoPositionDescriptor,
   InspectionView,
+  EntryChargePreview,
+  EntryChargePreviewDaily,
+  EntryChargePreviewItem,
   ProcessBranchOption,
   ProcessBranchOptions,
+  ProcessChargeItemInput,
   ProcessCreateField,
   ProcessCreateFieldError,
   ProcessCreateResult,
@@ -354,7 +358,7 @@ export function filterProcesses(items: readonly ProcessListItem[], filters: { pl
   });
 }
 
-export function validateProcessCreate(input: ProcessCreatePayload): ProcessCreateFieldError[] {
+export function validateProcessCreate(input: ProcessCreatePayload, now: Date = new Date()): ProcessCreateFieldError[] {
   const errors: ProcessCreateFieldError[] = [];
 
   if (!input.profileId?.trim()) errors.push({ field: "profileId", message: "Perfil normativo é obrigatório." });
@@ -391,7 +395,49 @@ export function validateProcessCreate(input: ProcessCreatePayload): ProcessCreat
     errors.push({ field: "removalDistanceKm", message: "Informe só números, sem sinal (ex.: 18,5)." });
   }
 
+  // B-LEG-M12-12C — a data de entrada: válida, nunca no futuro (o minuto corrente vale) e, de outro dia, com motivo.
+  // O servidor confere de novo (e exige a autorização diária para outro dia); aqui só se evita a ida e volta.
+  if (input.enteredAt !== undefined) {
+    const entered = new Date(input.enteredAt);
+    if (Number.isNaN(entered.getTime())) {
+      errors.push({ field: "enteredAt", message: "Informe a data e a hora da entrada." });
+    } else if (Math.floor(entered.getTime() / MINUTE_MS) > Math.floor(now.getTime() / MINUTE_MS)) {
+      errors.push({ field: "enteredAt", message: "A data de entrada não pode ser no futuro." });
+    } else if (!sameLocalDay(entered, now) && !(input.entryDateReason ?? "").trim()) {
+      errors.push({ field: "entryDateReason", message: "Informe o motivo do lançamento com data de outro dia." });
+    }
+  }
+
   return errors;
+}
+
+const MINUTE_MS = 60_000;
+
+function sameLocalDay(a: Date, b: Date): boolean {
+  return a.getFullYear() === b.getFullYear() && a.getMonth() === b.getMonth() && a.getDate() === b.getDate();
+}
+
+function pad2(value: number): string {
+  return String(value).padStart(2, "0");
+}
+
+/** Valor do campo "Entrada (data e hora)" (datetime-local, hora deste navegador), truncado no minuto. */
+export function entryDateInputValue(date: Date): string {
+  return `${date.getFullYear()}-${pad2(date.getMonth() + 1)}-${pad2(date.getDate())}T${pad2(date.getHours())}:${pad2(date.getMinutes())}`;
+}
+
+/** O valor do campo vira o instante ISO enviado ao servidor; vazio ou inválido = não informado. */
+export function entryDateToIso(value: string): string | undefined {
+  const trimmed = value.trim();
+  if (!trimmed) return undefined;
+  const parsed = new Date(trimmed);
+  return Number.isNaN(parsed.getTime()) ? trimmed : parsed.toISOString();
+}
+
+/** A data informada é de outro dia (pede o motivo e, no servidor, a autorização diária). */
+export function entryDateIsAnotherDay(value: string, now: Date = new Date()): boolean {
+  const parsed = new Date(value.trim());
+  return !Number.isNaN(parsed.getTime()) && !sameLocalDay(parsed, now);
 }
 
 const CLOCK_PATTERN = /^(?:[01]\d|2[0-3]):[0-5]\d$/;
@@ -421,7 +467,55 @@ const SERVER_FIELD_MESSAGES: Readonly<Record<ProcessCreateField, string>> = {
   removalCalledTime: "A hora do chamado está em formato inválido.",
   removalArrivalTime: "A hora da chegada está em formato inválido.",
   removalDistanceKm: "O km percorrido está inválido.",
+  enteredAt: "A data de entrada não foi aceita.",
+  entryDateReason: "Falta o motivo do lançamento com data de outro dia.",
+  chargeItems: "Confirme o item de remoção sugerido pelo perfil.",
 };
+
+// B-LEG-M12-12C — recusas do servidor com mensagem própria (o motivo vence a mensagem genérica do campo).
+const SERVER_REASON_MESSAGES: Readonly<Record<string, string>> = {
+  entry_date_in_future: "A data de entrada não pode ser no futuro.",
+  invalid_date: "A data de entrada está em formato inválido.",
+  late_entry_grant_required:
+    "Lançar com data de outro dia exige a autorização diária de lançamento fora do prazo. Peça a autorização ao gestor e tente de novo.",
+  entry_charge_items_required: "Confirme o item de remoção sugerido pelo perfil.",
+  entry_charge_preview_stale: "O valor de um item mudou desde a prévia. A prévia foi atualizada: confira os itens e salve de novo.",
+  entry_charge_tariff_not_applicable: "Um item não vale mais para este perfil, pátio e tipo de veículo. A prévia foi atualizada: confira os itens.",
+  charge_item_source_mismatch: "Um item não corresponde à tarifa que a prévia mostrou. A prévia foi atualizada: confira os itens.",
+  charge_item_duplicated: "Há item de cobrança repetido. Confira os itens.",
+  removal_duplicated: "Só pode haver um item de remoção por processo. Confira os itens.",
+  charge_items_forbidden: "Seu acesso não lança itens de cobrança. Desmarque os itens ou peça a um gestor.",
+};
+
+// Recusas que pedem uma prévia nova (o preço ou a tarifa mudaram).
+const PREVIEW_REFRESH_REASONS = new Set(["entry_charge_preview_stale", "entry_charge_tariff_not_applicable", "charge_item_source_mismatch"]);
+
+export type ProcessCreateFailure = {
+  readonly field: ProcessCreateField | null;
+  readonly step: 0 | 1 | 2 | null;
+  readonly message: string;
+  readonly refreshPreview: boolean;
+};
+
+/**
+ * O que a tela faz com a recusa do servidor: o campo a marcar, o passo a voltar e a mensagem. Sempre diz que nada foi
+ * gravado (a criação é atômica). Erro sem campo nem motivo conhecido cai na mensagem por situação.
+ */
+export function describeProcessCreateFailure(error: { readonly status: number; readonly reason?: string; readonly field?: string }): ProcessCreateFailure {
+  const field = processCreateServerField(error.field);
+  const reasonMessage = error.reason ? SERVER_REASON_MESSAGES[error.reason] : undefined;
+  const refreshPreview = Boolean(error.reason && PREVIEW_REFRESH_REASONS.has(error.reason));
+  if (field) {
+    const step = processCreateFieldStep(field);
+    const message = reasonMessage ?? processCreateServerMessage(field);
+    return { field, step, message: `${message} Volte ao passo ${step + 1}: o campo com problema fica marcado. Nada foi gravado.`, refreshPreview };
+  }
+  if (reasonMessage) return { field: null, step: null, message: `${reasonMessage} Nada foi gravado.`, refreshPreview };
+  if (error.status === 409) return { field: null, step: null, message: "Já existe um processo com estes dados nesta organização.", refreshPreview };
+  if (error.status === 404) return { field: null, step: null, message: "O pátio, o setor ou a UOP escolhidos não estão no seu acesso. Revise o passo 2.", refreshPreview };
+  if (error.status === 403) return { field: null, step: null, message: "Seu perfil não pode registrar este processo. Nada foi gravado.", refreshPreview };
+  return { field: null, step: null, message: "Dados do processo inválidos. Revise os campos e tente novamente.", refreshPreview };
+}
 
 /** Campo do formulário que o servidor apontou no erro; campo desconhecido = nenhum (a tela mostra a mensagem geral). */
 export function processCreateServerField(field: string | undefined): ProcessCreateField | null {
@@ -432,8 +526,8 @@ export function processCreateServerMessage(field: ProcessCreateField): string {
   return SERVER_FIELD_MESSAGES[field];
 }
 
-// Passo do modal onde cada campo mora: 0 = Veículo e proprietário, 1 = Origem e remoção.
-const STEP_BY_FIELD: Readonly<Record<ProcessCreateField, 0 | 1>> = {
+// Passo do modal onde cada campo mora: 0 = Veículo e proprietário, 1 = Origem e remoção, 2 = Conferir e salvar.
+const STEP_BY_FIELD: Readonly<Record<ProcessCreateField, 0 | 1 | 2>> = {
   vehiclePlate: 0,
   unidentifiedReason: 0,
   vehicleBrand: 0,
@@ -448,16 +542,105 @@ const STEP_BY_FIELD: Readonly<Record<ProcessCreateField, 0 | 1>> = {
   removalCalledTime: 1,
   removalArrivalTime: 1,
   removalDistanceKm: 1,
+  enteredAt: 1,
+  entryDateReason: 1,
+  chargeItems: 2,
 };
 
-export function processCreateFieldStep(field: ProcessCreateField): 0 | 1 {
+export function processCreateFieldStep(field: ProcessCreateField): 0 | 1 | 2 {
   return STEP_BY_FIELD[field];
 }
 
 /** O primeiro passo com erro (para a tela voltar a ele); sem erro, null. */
-export function firstStepWithError(errors: readonly ProcessCreateFieldError[]): 0 | 1 | null {
+export function firstStepWithError(errors: readonly ProcessCreateFieldError[]): 0 | 1 | 2 | null {
   if (errors.length === 0) return null;
-  return errors.some((error) => STEP_BY_FIELD[error.field] === 0) ? 0 : 1;
+  return errors.reduce<0 | 1 | 2>((first, error) => (STEP_BY_FIELD[error.field] < first ? STEP_BY_FIELD[error.field] : first), 2);
+}
+
+// ─────────────────────── B-LEG-M12-12C — prévia dos itens de cobrança da entrada ───────────────────────
+const MONEY_PATTERN = /^-?\d+(?:\.\d{1,2})?$/;
+
+function readMoney(record: Record<string, unknown> | undefined, keys: readonly string[]): string | undefined {
+  const value = readString(record, keys);
+  return value && MONEY_PATTERN.test(value) ? value : undefined;
+}
+
+function adaptPreviewItem(input: unknown): EntryChargePreviewItem | null {
+  const record = readRecord(input);
+  const tariffId = readString(record, ["tariffId"]);
+  const serviceCatalogId = readString(record, ["serviceCatalogId"]);
+  const unitAmount = readMoney(record, ["unitAmount"]);
+  const totalAmount = readMoney(record, ["totalAmount"]);
+  const quantity = readString(record, ["quantity"]);
+  if (readString(record, ["kind"]) !== "REMOVAL" || !tariffId || !serviceCatalogId || !unitAmount || !totalAmount || !quantity) return null;
+  return {
+    source: "PROFILE_REMOVAL",
+    kind: "REMOVAL",
+    tariffId,
+    serviceCatalogId,
+    serviceCatalogName: readString(record, ["serviceCatalogName"]) ?? "Remoção",
+    kindLabel: readString(record, ["kindLabel"]) ?? "Remoção",
+    billingModeLabel: readString(record, ["billingModeLabel"]) ?? "Por valor",
+    quantity,
+    unitAmount,
+    totalAmount,
+  };
+}
+
+function adaptPreviewDaily(input: unknown, currency: string): EntryChargePreviewDaily | null {
+  const record = readRecord(input);
+  const unitAmount = readMoney(record, ["unitAmount"]);
+  if (!record || !unitAmount) return null;
+  return {
+    serviceCatalogName: readString(record, ["serviceCatalogName"]) ?? "Diária",
+    billingModeLabel: readString(record, ["billingModeLabel"]) ?? "Por dia",
+    quantity: readString(record, ["quantity"]) ?? "1",
+    unitAmount,
+    currency: readString(record, ["currency"]) ?? currency,
+  };
+}
+
+/** Resposta da prévia → só o que a tela mostra (nada de id de organização; ids de tarifa ficam para o envio). */
+export function adaptEntryChargePreviewResponse(response: unknown): EntryChargePreview {
+  const payload = readRecord(response);
+  const data = readRecord(payload?.data) ?? payload;
+  const currency = readString(data, ["currency"]) ?? "BRL";
+  const warnings = (readArray(data?.warnings) ?? [])
+    .map((item) => readRecord(item))
+    .map((item) => ({ code: readString(item, ["code"]) ?? "", message: readString(item, ["message"]) ?? "" }))
+    .filter((item): item is ProcessCreateWarning => Boolean(item.code && item.message));
+  return {
+    currency,
+    items: (readArray(data?.items) ?? []).map(adaptPreviewItem).filter((item): item is EntryChargePreviewItem => item !== null),
+    daily: adaptPreviewDaily(data?.daily, currency),
+    warnings,
+  };
+}
+
+/** O item da prévia como a criação o recebe: a mesma tarifa, o mesmo serviço e o mesmo valor que a tela mostrou. */
+export function chargeItemFromPreview(item: EntryChargePreviewItem, currency: string): ProcessChargeItemInput {
+  return {
+    source: item.source,
+    kind: item.kind,
+    tariffId: item.tariffId,
+    serviceCatalogId: item.serviceCatalogId,
+    quantity: item.quantity,
+    unitAmount: item.unitAmount,
+    currency,
+  };
+}
+
+/**
+ * Itens confirmados depois de uma prévia nova: sem a pessoa ter mexido, todos os sugeridos; depois de mexer, só os
+ * que ela manteve e que a prévia ainda sugere (com o valor da prévia nova, nunca o guardado).
+ */
+export function selectEntryChargeItems(
+  preview: EntryChargePreview,
+  current: readonly ProcessChargeItemInput[],
+  touched: boolean,
+): ProcessChargeItemInput[] {
+  const kept = new Set(current.map((item) => item.tariffId));
+  return preview.items.filter((item) => !touched || kept.has(item.tariffId)).map((item) => chargeItemFromPreview(item, preview.currency));
 }
 
 /** Aviso (não bloqueia): a chegada ao local antes do chamado, no mesmo dia. A remoção pode atravessar a meia-noite. */
@@ -546,6 +729,7 @@ function adaptDetail(input: unknown): ProcessDetail | null {
     removalDistanceKm: readString(item, ["removalDistanceKm", "removal_distance_km"]) ?? null,
     removalOriginCity: readString(item, ["removalOriginCity", "removal_origin_city"]) ?? null,
     removalDestinationCity: readString(item, ["removalDestinationCity", "removal_destination_city"]) ?? null,
+    declaredEnteredAt: readString(item, ["declaredEnteredAt", "declared_entered_at"]) ?? null,
     ownerName: readString(readRecord(item["owner"]), ["name"]) ?? null,
     ownerAddress: adaptOwnerAddress(readRecord(readRecord(item["owner"])?.["address"])),
   };

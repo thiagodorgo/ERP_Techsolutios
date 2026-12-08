@@ -14,7 +14,8 @@ export type ChargeKind = "REMOVAL" | "DAILY" | "ADDITIONAL" | "ADJUSTMENT";
 export type ManualChargeKind = "ADDITIONAL" | "ADJUSTMENT";
 
 // Modelo/teto de diária (perfil normativo, PR-02) — o statement já traz o resolvido; a UI só rotula em PT-BR.
-export type DailyModel = "ROLLING_24H" | "CALENDAR";
+// B-LEG-M03-03a (R-6) — DATE_BASED: diária por data (regras de meia-noite/pernoite resolvidas no backend).
+export type DailyModel = "ROLLING_24H" | "CALENDAR" | "DATE_BASED";
 export type DailyCap = "SIX_MONTHS" | "THIRTY_DAYS_LEGACY" | "UNLIMITED";
 
 // Linha discriminada do statement (subconjunto de charge.dto.ts toProcessChargeDto). Money = string canônica.
@@ -27,6 +28,12 @@ export type ChargeLine = {
   readonly periodSeq: number | null;
   readonly refDate: string | null; // "YYYY-MM-DD" — legenda local secundária
   readonly description: string | null;
+  readonly serviceCatalogName: string | null;
+  readonly billingMode: string | null;
+  readonly informedQuantity: string | null;
+  readonly franchiseApplied: string | null;
+  readonly capApplied: string | null;
+  readonly capReached: boolean | null;
   readonly quantity: string;
   readonly unitAmount: string;
   readonly totalAmount: string; // assinado só p/ ADJUSTMENT (delta de correção)
@@ -34,12 +41,26 @@ export type ChargeLine = {
   readonly tariffId: string | null; // ref. interna — NÃO renderizar cru
   readonly adjustmentOfChargeId: string | null; // ref. interna — NÃO renderizar cru
   readonly settledAt: string | null; // carimbo da liberação (PR-10) — null nesta fatia
+  readonly createdAt?: string | null; // B-LEG-M03-03e-a — data do lançamento (coluna DATA das linhas que não são diária)
 };
 
 export type ChargeSubtotal = {
   readonly kind: ChargeKind;
   readonly kindLabel: string;
   readonly total: string;
+  readonly paid: string;
+  readonly balance: string;
+};
+
+export type ProjectedDailyLine = {
+  readonly kind: "DAILY";
+  readonly periodSeq: number;
+  readonly refDate: string;
+  readonly quantity: string;
+  readonly unitAmount: string;
+  readonly totalAmount: string;
+  readonly currency: string;
+  readonly projected: true;
 };
 
 // Status do teto (I4) — capCount null = ilimitado; capReached → selo âmbar "Teto atingido".
@@ -48,8 +69,11 @@ export type ChargeCap = {
   readonly cap: DailyCap;
   readonly capCount: number | null;
   readonly nDue: number; // devidas pelo tempo decorrido
+  readonly nCharged: number;
   readonly nAccrue: number; // efetivamente devidas (min(nDue,cap))
   readonly capReached: boolean;
+  readonly dailyFreeAllowance: number | null;
+  readonly dailyItemCap: number | null;
 };
 
 // Memória de cálculo (RN-DIA-06). cap ausente (null) quando o processo não tem t0 (ainda não entrou).
@@ -58,7 +82,14 @@ export type ChargeStatementView = {
   readonly currency: string;
   readonly lines: ChargeLine[];
   readonly subtotals: ChargeSubtotal[];
-  readonly total: string;
+  readonly total: string | null;
+  readonly paidTotal: string;
+  readonly balance: string | null;
+  readonly asOfSource: "now" | "frozen" | "requested";
+  readonly projectedLines: ProjectedDailyLine[] | null;
+  readonly projectedTotal: string | null;
+  readonly projectedBalance: string | null;
+  readonly projectionBlocked: string | null;
   readonly cap: ChargeCap | null;
   readonly asOf: string; // ISO — instante da projeção (min(now, frozen_at))
   // C3 (PR-07): #DAILY persistidas > nAccrue projetado (congelamento/queda de teto retroativos). O ledger é
@@ -88,3 +119,12 @@ export type ChargeCreateInput = {
 };
 
 export type ChargeStatementSource = "api" | "mock" | "fallback";
+
+export type ChargeCommentView = {
+  readonly id: string;
+  readonly chargeId: string | null;
+  readonly authorName: string;
+  readonly body: string;
+  readonly alert: boolean;
+  readonly createdAt: string;
+};

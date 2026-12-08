@@ -11,7 +11,9 @@ export type JurisdictionActorContext = {
 export const PROFILE_SCOPES = ["PUBLIC_AGREEMENT", "PRIVATE_CONTRACT"] as const;
 export type ProfileScope = (typeof PROFILE_SCOPES)[number];
 
-export const DAILY_MODELS = ["ROLLING_24H", "CALENDAR"] as const;
+// B-LEG-M03-03a (R-6) — DATE_BASED: diária por data (a conta do legado: diferença de DATAS locais entre a
+// entrada e a observação, com as regras opcionais de meia-noite/pernoite congeladas no retrato do processo).
+export const DAILY_MODELS = ["ROLLING_24H", "CALENDAR", "DATE_BASED"] as const;
 export type DailyModel = (typeof DAILY_MODELS)[number];
 
 export const DAILY_CAPS = ["SIX_MONTHS", "THIRTY_DAYS_LEGACY", "UNLIMITED"] as const;
@@ -36,6 +38,9 @@ export type JurisdictionProfile = {
   readonly auctionEdictBusinessDays: number;
   readonly dailyModel: DailyModel;
   readonly dailyCap: DailyCap;
+  // B-LEG-M03-03a (R-6) — regras de data do modelo DATE_BASED (a combinação das duas é recusada, 422).
+  readonly dailyDateMidnightRule: boolean;
+  readonly dailyDateOvernightRule: boolean;
   readonly releaseRequirements: readonly ReleaseRequirement[];
   readonly notes?: string;
   readonly active: boolean;
@@ -55,6 +60,8 @@ export type CreateJurisdictionProfileInput = {
   readonly auctionEdictBusinessDays: number;
   readonly dailyModel: DailyModel;
   readonly dailyCap: DailyCap;
+  readonly dailyDateMidnightRule?: boolean;
+  readonly dailyDateOvernightRule?: boolean;
   readonly releaseRequirements: readonly ReleaseRequirement[];
   readonly notes?: string;
   readonly active?: boolean;
@@ -73,6 +80,8 @@ export type UpdateJurisdictionProfileInput = {
   readonly auctionEdictBusinessDays?: number;
   readonly dailyModel?: DailyModel;
   readonly dailyCap?: DailyCap;
+  readonly dailyDateMidnightRule?: boolean;
+  readonly dailyDateOvernightRule?: boolean;
   readonly releaseRequirements?: readonly ReleaseRequirement[];
   readonly notes?: string | null;
   readonly active?: boolean;

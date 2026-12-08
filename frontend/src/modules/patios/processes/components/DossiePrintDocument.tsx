@@ -2,7 +2,7 @@ import type { CSSProperties } from "react";
 
 import { Card } from "../../../../components/ui";
 import { BranchLetterhead } from "../../../registry/branches/components/BranchLetterhead";
-import type { IssuingBranchState } from "../../../registry/branches/useIssuingBranch";
+import type { IssuingBranchState, IssuingLogoState } from "../../../registry/branches/useIssuingBranch";
 import type { ChargeStatementView } from "../../charges/charges.types";
 import { GuiaDebitos } from "../../charges/components/GuiaDebitos";
 import { formatDateTime, getVehicleLabel } from "../processes.adapter";
@@ -36,6 +36,9 @@ export type DossiePrintDocumentProps = {
   // B-LEG-M12-11b (emenda E-M12-11b-A2-A3, item 1) — marca da filial do pátio (logo; sem logo, o nome), resolvida
   // pela casca com `useIssuingBranch`. Ausente/indisponível → o nome da organização, como antes.
   readonly issuingBranch?: IssuingBranchState;
+  // B-LEG-IMPRESSOS-F2b (E4.1/E5.3) — logo do pátio carregado à parte do cadastro (todo membro da organização vê a
+  // imagem). Pronto, entra no cabeçalho mesmo sem o cadastro da filial.
+  readonly printLogo?: IssuingLogoState;
   readonly yardName: string | null;
   readonly currentSpot: { readonly code: string } | null;
   readonly inspection: InspectionView;
@@ -55,6 +58,7 @@ export function DossiePrintDocument({
   issuedAt,
   orgName,
   issuingBranch,
+  printLogo,
   yardName,
   currentSpot,
   inspection,
@@ -68,8 +72,8 @@ export function DossiePrintDocument({
   return (
     <article className="dossie-print__doc">
       <header className="dossie-print__head">
-        {issuingBranch?.status === "ready" ? (
-          <BranchLetterhead state={issuingBranch} />
+        {issuingBranch?.status === "ready" || printLogo?.status === "ready" ? (
+          <BranchLetterhead state={issuingBranch ?? { status: "unavailable" }} printLogo={printLogo} fallbackName={orgName} />
         ) : orgName ? (
           <p style={{ ...metaLine, fontWeight: 700, color: "#0F172A" }}>{orgName}</p>
         ) : null}

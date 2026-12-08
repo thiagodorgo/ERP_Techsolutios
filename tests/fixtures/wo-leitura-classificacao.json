@@ -15,6 +15,15 @@
     "classe": "SEM-DADO-DE-OS",
     "nota": "permissão no serviço; work_order não registrado em attachment-entity-resolver"
   },
+  "GET /api/v1/auction-events": {
+    "classe": "NAO-ALCANCADA"
+  },
+  "GET /api/v1/auction-events/:eventId": {
+    "classe": "NAO-ALCANCADA"
+  },
+  "GET /api/v1/auction-events/:eventId/lots": {
+    "classe": "NAO-ALCANCADA"
+  },
   "GET /api/v1/audit-events": {
     "classe": "NAO-ALCANCADA"
   },
@@ -22,6 +31,12 @@
     "classe": "NAO-ALCANCADA"
   },
   "GET /api/v1/authority-credentials": {
+    "classe": "NAO-ALCANCADA"
+  },
+  "GET /api/v1/authority-units": {
+    "classe": "NAO-ALCANCADA"
+  },
+  "GET /api/v1/authority-units/:unitId": {
     "classe": "NAO-ALCANCADA"
   },
   "GET /api/v1/billing/subscription": {
@@ -34,6 +49,9 @@
     "classe": "SEM-DADO-DE-OS"
   },
   "GET /api/v1/branches/:branchId/logo": {
+    "classe": "SEM-DADO-DE-OS"
+  },
+  "GET /api/v1/branches/logo-by-yard/:yardId": {
     "classe": "SEM-DADO-DE-OS"
   },
   "GET /api/v1/cheques": {
@@ -210,6 +228,9 @@
   "GET /api/v1/financial-titles/:financialTitleId": {
     "classe": "NAO-ALCANCADA"
   },
+  "GET /api/v1/financial-titles/next-document": {
+    "classe": "NAO-ALCANCADA"
+  },
   "GET /api/v1/fines": {
     "classe": "SEM-DADO-DE-OS"
   },
@@ -288,7 +309,13 @@
   "GET /api/v1/impound-processes/:processId/auction/settlement": {
     "classe": "SEM-DADO-DE-OS"
   },
+  "GET /api/v1/impound-processes/:processId/charge-comments": {
+    "classe": "NAO-ALCANCADA"
+  },
   "GET /api/v1/impound-processes/:processId/charges": {
+    "classe": "NAO-ALCANCADA"
+  },
+  "GET /api/v1/impound-processes/:processId/charges/:chargeId/nfse": {
     "classe": "NAO-ALCANCADA"
   },
   "GET /api/v1/impound-processes/:processId/charges/statement": {
@@ -308,6 +335,9 @@
   },
   "GET /api/v1/impound-processes/:processId/documents/:documentId/versions": {
     "classe": "SEM-DADO-DE-OS"
+  },
+  "GET /api/v1/impound-processes/:processId/entry-charge-options": {
+    "classe": "NAO-ALCANCADA"
   },
   "GET /api/v1/impound-processes/:processId/events": {
     "classe": "SEM-DADO-DE-OS"
@@ -330,7 +360,13 @@
   "GET /api/v1/impound-processes/:processId/inspection/photos/history": {
     "classe": "SEM-DADO-DE-OS"
   },
+  "GET /api/v1/impound-processes/:processId/legal-restrictions": {
+    "classe": "SEM-DADO-DE-OS"
+  },
   "GET /api/v1/impound-processes/:processId/notifications": {
+    "classe": "SEM-DADO-DE-OS"
+  },
+  "GET /api/v1/impound-processes/:processId/notifications/:notificationId/dispatches": {
     "classe": "SEM-DADO-DE-OS"
   },
   "GET /api/v1/impound-processes/:processId/online-payment": {
@@ -351,10 +387,16 @@
   "GET /api/v1/impound-processes/:processId/release": {
     "classe": "SEM-DADO-DE-OS"
   },
+  "GET /api/v1/impound-processes/:processId/release/term": {
+    "classe": "NAO-ALCANCADA"
+  },
   "GET /api/v1/impound-processes/:processId/verify": {
     "classe": "SEM-DADO-DE-OS"
   },
   "GET /api/v1/impound-processes/branch-options": {
+    "classe": "SEM-DADO-DE-OS"
+  },
+  "GET /api/v1/impound-processes/entry-charge-preview": {
     "classe": "SEM-DADO-DE-OS"
   },
   "GET /api/v1/impound-qr/:code": {
@@ -451,6 +493,12 @@
     "classe": "SEM-DADO-DE-OS"
   },
   "GET /api/v1/mobile/technician/stock": {
+    "classe": "SEM-DADO-DE-OS"
+  },
+  "GET /api/v1/mobile/yard-checklists/:processId/available": {
+    "classe": "SEM-DADO-DE-OS"
+  },
+  "GET /api/v1/mobile/yard-processes": {
     "classe": "SEM-DADO-DE-OS"
   },
   "GET /api/v1/navigation/menu": {
@@ -814,6 +862,9 @@
   "GET /api/v1/users/:userId": {
     "classe": "NAO-ALCANCADA"
   },
+  "GET /api/v1/users/:userId/access-scope": {
+    "classe": "NAO-ALCANCADA"
+  },
   "GET /api/v1/users/:userId/permission-grants": {
     "classe": "NAO-ALCANCADA"
   },
@@ -933,6 +984,10 @@
     "nota": "camada sem rota própria; a resposta vem da rota de mesmo caminho ou do 404"
   },
   "MIDDLEWARE /api/v1/me · tenantContextMiddleware": {
+    "classe": "CAMADA-COM-CAMINHO",
+    "nota": "camada sem rota própria; a resposta vem da rota de mesmo caminho ou do 404"
+  },
+  "MIDDLEWARE /api/v1/mobile · (anônima)": {
     "classe": "CAMADA-COM-CAMINHO",
     "nota": "camada sem rota própria; a resposta vem da rota de mesmo caminho ou do 404"
   },
