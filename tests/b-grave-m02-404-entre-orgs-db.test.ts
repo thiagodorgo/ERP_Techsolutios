@@ -22,11 +22,12 @@ if (!connectionString) {
   });
 } else {
   test(TEST_NAME, async () => {
-    const [{ PrismaPg }, { PrismaClient }, resolverMod, typesMod] = await Promise.all([
+    const [{ PrismaPg }, { PrismaClient }, resolverMod, typesMod, rlsMod] = await Promise.all([
       import("@prisma/adapter-pg"),
       import("@prisma/client"),
       import("../src/modules/attachments/attachment-entity-resolver.js"),
       import("../src/modules/attachments/attachment.types.js"),
+      import("../src/database/rls.js"),
     ]);
 
     const client = new PrismaClient({ adapter: new PrismaPg({ connectionString }) });
@@ -42,28 +43,18 @@ if (!connectionString) {
       });
       tenantIds.push(tenantA.id, tenantB.id);
 
-      const branchA = await client.branch.create({
-        data: { tenant_id: tenantA.id, name: "Filial A", code: `A404-${suffix}` },
-      });
-      const branchB = await client.branch.create({
-        data: { tenant_id: tenantB.id, name: "Filial B", code: `B404-${suffix}` },
-      });
-      const userA = await client.user.create({
-        data: {
-          tenant_id: tenantA.id,
-          branch_id: branchA.id,
-          name: "Agente A",
-          email: `agente-a-404-${suffix}@example.com`,
-        },
-      });
-      const userB = await client.user.create({
-        data: {
-          tenant_id: tenantB.id,
-          branch_id: branchB.id,
-          name: "Agente B",
-          email: `agente-b-404-${suffix}@example.com`,
-        },
-      });
+      // `branches` e `users` têm FORCE ROW LEVEL SECURITY: a fixture escreve DENTRO do contexto da
+      // organização (`withTenantRls`), como o produto faz. Assim o teste vale sob papel NOSUPERUSER
+      // NOBYPASSRLS — com superusuário a política seria mascarada e a paridade não provaria nada.
+      const seedOrgUser = (tenantId: string, label: string, code: string, email: string) =>
+        rlsMod.withTenantRls(client, tenantId, async (tx) => {
+          const branch = await tx.branch.create({ data: { tenant_id: tenantId, name: label, code } });
+          return tx.user.create({
+            data: { tenant_id: tenantId, branch_id: branch.id, name: label, email },
+          });
+        });
+      const userA = await seedOrgUser(tenantA.id, "Filial A", `A404-${suffix}`, `agente-a-404-${suffix}@example.com`);
+      const userB = await seedOrgUser(tenantB.id, "Filial B", `B404-${suffix}`, `agente-b-404-${suffix}@example.com`);
 
       resolverMod.resetAttachmentEntityResolverForTests();
       const descriptor = resolverMod
@@ -85,8 +76,12 @@ if (!connectionString) {
       // Caminho positivo intacto: o usuário da própria organização continua resolvendo.
       assert.deepEqual(await descriptor.get(actorA, userA.id), { id: userA.id });
     } finally {
-      await client.user.deleteMany({ where: { tenant_id: { in: tenantIds } } });
-      await client.branch.deleteMany({ where: { tenant_id: { in: tenantIds } } });
+      for (const tenantId of tenantIds) {
+        await rlsMod.withTenantRls(client, tenantId, async (tx) => {
+          await tx.user.deleteMany({ where: { tenant_id: tenantId } });
+          await tx.branch.deleteMany({ where: { tenant_id: tenantId } });
+        });
+      }
       await client.tenant.deleteMany({ where: { id: { in: tenantIds } } });
       await client.$disconnect();
     }
