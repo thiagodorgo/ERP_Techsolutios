@@ -3,6 +3,7 @@
 // (D-DONO-0712-LOTE-18H): o estoque com saldo segue a RBAC_MATRIX — tenant_admin/manager/finance/auditor;
 // operator/inventory e demais 403. Só dado fictício.
 import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
 import type { Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import test from "node:test";
@@ -24,6 +25,7 @@ import { ROLE_PERMISSIONS } from "../src/modules/core-saas/permissions/catalog.j
 import { CoreSaasRegistry } from "../src/modules/core-saas/services/core-saas.service.js";
 import { MemoryCoreSaasAdapter } from "../src/modules/core-saas/services/memory-core-saas.adapter.js";
 import { InMemoryCoreSaasStore } from "../src/modules/core-saas/store/core-saas.store.js";
+import { getMemoryFinancialAccountRepositoryForTests } from "../src/modules/financial-accounts/financial-account.service.js";
 import { getMemoryImpoundRepositoryForTests, resetImpoundRuntimeForTests } from "../src/modules/impound/impound.service.js";
 import type { ChargeActorContext } from "../src/modules/charging/charge.types.js";
 import type { DailyCap, DailyModel } from "../src/modules/jurisdiction/jurisdiction.types.js";
@@ -58,6 +60,32 @@ const actorA: ReportActor = {
 
 const filtersEstoque = { recorte: "estoque" } as const;
 const filtersFora = { recorte: "fora_do_estoque" } as const;
+
+// B-LEG-M03-04a (#787, na main): o ato de quitação no balcão passou a exigir corpo completo (conta + meio +
+// valor + client_action_id). Mesmo helper de tests/charging-statement-balance.test.ts: quita INTEGRALMENTE o
+// devido do processo com uma conta caixa criada na hora (memória).
+async function quitFull(
+  service: ReturnType<typeof createMemoryChargeService>,
+  tenantId: string,
+  processId: string,
+  who: ChargeActorContext,
+) {
+  const due = await service.getSettleableDueCents(tenantId, processId);
+  const account = await getMemoryFinancialAccountRepositoryForTests().create({
+    tenantId,
+    name: `Caixa do balcão ${randomUUID()}`,
+    kind: "cash",
+    currency: "BRL",
+    openingBalance: 0,
+    status: "active",
+  });
+  return service.settle(who, processId, {
+    account_id: account.id,
+    payment_method: "cash",
+    amount: ((due?.dueCents ?? 0) / 100).toFixed(2),
+    client_action_id: randomUUID(),
+  });
+}
 const page50 = { limit: 50, offset: 0 };
 
 function stockProcess(processId: string, over: Partial<StockProcessSeed> = {}): StockProcessSeed {
@@ -253,7 +281,7 @@ test("T-cruzado — integralDue == balance do getStatement no mesmo instante", a
   // Cenário do charging-statement-balance: pago 151,00; saldo 30,00 (40,00 em aberto − 10,00 de ajuste).
   const removal = await chargeService.createManual(who, process.id, { kind: "REMOVAL", quantity: "1", unit_amount: "150.00" });
   await chargeService.createManual(who, process.id, { kind: "ADDITIONAL", quantity: "2", unit_amount: "10.50" });
-  await chargeService.settle(who, process.id, {});
+  await quitFull(chargeService, tenantId, process.id, who);
   await chargeService.createManual(who, process.id, { kind: "ADJUSTMENT", quantity: "1", unit_amount: "20.00", total_amount: "-20.00", adjustment_of_charge_id: removal.id });
   const open = await chargeService.createManual(who, process.id, { kind: "ADDITIONAL", quantity: "1", unit_amount: "40.00" });
   await chargeService.createManual(who, process.id, { kind: "ADJUSTMENT", quantity: "1", unit_amount: "10.00", total_amount: "-10.00", adjustment_of_charge_id: open.id });
