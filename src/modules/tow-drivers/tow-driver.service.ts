@@ -172,8 +172,33 @@ export function resetDefaultTowDriverService(): void {
   defaultServicePromise = undefined;
 }
 
+async function createPrismaUserResolver(): Promise<UserResolver> {
+  const { prisma } = await import("../../database/prisma.js");
+  const { withTenantRls } = await import("../../database/rls.js");
+  return async (tenantId, userId) => {
+    const row = await withTenantRls(prisma, tenantId, (tx) =>
+      tx.user.findFirst({
+        where: { id: userId, tenant_id: tenantId },
+        select: { id: true, name: true, status: true },
+      }),
+    );
+    return row ? { id: row.id, name: row.name, status: row.status } : undefined;
+  };
+}
+
+async function createPrismaVehicleSupplierResolver(): Promise<VehicleSupplierResolver> {
+  const { createPrismaProviderVehicleRepository } = await import("../provider-vehicles/provider-vehicle-prisma.repository.js");
+  const vehicles = await createPrismaProviderVehicleRepository();
+  return async (tenantId, vehicleId) =>
+    (await vehicles.findById(tenantId, vehicleId))?.supplierId;
+}
+
 async function createPrismaTowDriverService(): Promise<TowDriverService> {
   const { createPrismaTowDriverRepository } = await import("./tow-driver-prisma.repository.js");
-  const repository = await createPrismaTowDriverRepository();
-  return new TowDriverService(repository);
+  const [repository, resolveUser, resolveVehicleSupplier] = await Promise.all([
+    createPrismaTowDriverRepository(),
+    createPrismaUserResolver(),
+    createPrismaVehicleSupplierResolver(),
+  ]);
+  return new TowDriverService(repository, resolveUser, resolveVehicleSupplier);
 }

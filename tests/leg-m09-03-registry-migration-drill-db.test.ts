@@ -201,6 +201,29 @@ async function expectCheckViolation(promise: Promise<unknown>) {
     const meta = String((err.meta as Record<string, unknown>)?.code ?? "");
     return /check|23514|must match usual/i.test(msg) || /23514|P2003/.test(code) || /23514/.test(meta);
   }, "esperava check violation (23514)");
+
+  // --- T-13-indice-predicado-integral ---
+  test("T-13-indice-predicado-integral: indice tow_drivers_user_active_key com WHERE user_id IS NOT NULL AND is_active = TRUE", async () => {
+    const rows = await admin.(
+      "SELECT pg_get_indexdef(i.indexrelid) AS indexdef FROM pg_index i JOIN pg_class c ON c.oid = i.indexrelid WHERE c.relname = 'tow_drivers_user_active_key'"
+    );
+    assert.equal(rows.length, 1, "indice tow_drivers_user_active_key existe");
+    const defNorm = rows[0].indexdef.replace(/\s+/g, " ").trim();
+    assert.ok(defNorm.includes("WHERE user_id IS NOT NULL AND is_active = TRUE"), "predicado integral: " + defNorm);
+    assert.ok(defNorm.includes("UNIQUE"), "indice UNIQUE");
+  });
+
+  // --- T-13-funcao-trigger-integral ---
+  test("T-13-funcao-trigger-integral: funcao check_tow_driver_vehicle_supplier com predicado pv.supplier_id = NEW.supplier_id", async () => {
+    const rows = await admin.(
+      "SELECT prosrc FROM pg_proc WHERE proname = 'check_tow_driver_vehicle_supplier'"
+    );
+    assert.equal(rows.length, 1, "funcao check_tow_driver_vehicle_supplier existe");
+    const srcNorm = rows[0].prosrc.replace(/\s+/g, " ").trim();
+    assert.ok(srcNorm.includes("pv.supplier_id = NEW.supplier_id"), "predicado integral da funcao: " + srcNorm);
+    assert.ok(srcNorm.includes("supplier_id IS NOT NULL"), "guarda supplier_id IS NOT NULL");
+  });
+
 }
 
 async function cleanup(admin: PrismaClient, tenantIds: string[]) {

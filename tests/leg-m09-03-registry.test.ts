@@ -369,3 +369,59 @@ test("T-07c: cross-tenant: tow-driver de tenant A invisível em B", async () => 
     (e: unknown) => e instanceof TowDriverError && (e as TowDriverError).statusCode === 404,
   );
 });
+
+
+// --- T-05-tenant-predicado-repositorio-mem-pv: repositorio de memoria filtra por tenant ---
+test("T-05-tenant-predicado-repositorio-mem-pv: repositorio de memoria de viatura filtra por tenant", async () => {
+  const { InMemoryProviderVehicleRepository } = await import("../src/modules/provider-vehicles/provider-vehicle.repository.js");
+  const repo = new InMemoryProviderVehicleRepository();
+  const tenantA = randomUUID();
+  const tenantB = randomUUID();
+  const uA = randomUUID();
+  const uB = randomUUID();
+  const sA = randomUUID();
+  const sB = randomUUID();
+
+  const vA1 = await repo.create({ tenantId: tenantA, plate: "TMA0001", kind: "RAMPA", supplierId: sA, createdBy: uA, updatedBy: uA });
+  const vA2 = await repo.create({ tenantId: tenantA, plate: "TMA0002", kind: "MUNK", supplierId: sA, createdBy: uA, updatedBy: uA });
+  const vB1 = await repo.create({ tenantId: tenantB, plate: "TMB0001", kind: "RAMPA", supplierId: sB, createdBy: uB, updatedBy: uB });
+
+  const listA = await repo.list({ tenantId: tenantA, actorUserId: uA, limit: 50, offset: 0 });
+  const idsA = listA.data.map((v) => v.id);
+  assert.ok(idsA.includes(vA1.id), "vA1 visivel no tenant A");
+  assert.ok(idsA.includes(vA2.id), "vA2 visivel no tenant A");
+  assert.equal(idsA.includes(vB1.id), false, "vB1 NAO visivel no tenant A");
+
+  const listB = await repo.list({ tenantId: tenantB, actorUserId: uB, limit: 50, offset: 0 });
+  const idsB = listB.data.map((v) => v.id);
+  assert.ok(idsB.includes(vB1.id), "vB1 visivel no tenant B");
+  assert.equal(idsB.includes(vA1.id), false, "vA1 NAO visivel no tenant B");
+});
+
+// --- T-05-tenant-predicado-repositorio-mem-td: repositorio de memoria filtra por tenant ---
+test("T-05-tenant-predicado-repositorio-mem-td: repositorio de memoria de motorista filtra por tenant", async () => {
+  const { InMemoryTowDriverRepository } = await import("../src/modules/tow-drivers/tow-driver.repository.js");
+  const repo = new InMemoryTowDriverRepository();
+  const tenantA = randomUUID();
+  const tenantB = randomUUID();
+  const uA = randomUUID();
+  const uB = randomUUID();
+  const sA = randomUUID();
+  const sB = randomUUID();
+
+  const dA1 = await repo.create({ tenantId: tenantA, fullName: "Mem D A1", supplierId: sA, createdBy: uA, updatedBy: uA });
+  const dA2 = await repo.create({ tenantId: tenantA, fullName: "Mem D A2", supplierId: sA, createdBy: uA, updatedBy: uA });
+  const dB1 = await repo.create({ tenantId: tenantB, fullName: "Mem D B1", supplierId: sB, createdBy: uB, updatedBy: uB });
+
+  const listA = await repo.list({ tenantId: tenantA, actorUserId: uA, limit: 50, offset: 0 });
+  const idsA = listA.data.map((d) => d.id);
+  assert.ok(idsA.includes(dA1.id), "dA1 visivel no tenant A");
+  assert.ok(idsA.includes(dA2.id), "dA2 visivel no tenant A");
+  assert.equal(idsA.includes(dB1.id), false, "dB1 NAO visivel no tenant A");
+
+  const listB = await repo.list({ tenantId: tenantB, actorUserId: uB, limit: 50, offset: 0 });
+  const idsB = listB.data.map((d) => d.id);
+  assert.ok(idsB.includes(dB1.id), "dB1 visivel no tenant B");
+  assert.equal(idsB.includes(dA1.id), false, "dA1 NAO visivel no tenant B");
+});
+

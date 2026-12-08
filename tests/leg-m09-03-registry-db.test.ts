@@ -335,6 +335,185 @@ if (!process.env.DATABASE_URL) {
     const thisFile = readFileSync(fileURLToPath(import.meta.url), "utf8");
     assert.ok(thisFile.includes(MIGRATION), `Este arquivo deve citar "${MIGRATION}"`);
   });
+
+  // --- T-03-rota: from-user via rota HTTP real, composicao PADRAO ---
+  test("T-03-rota: from-user producao — composicao padrao (createDefaultTowDriverService), tenant_admin", { skip: !process.env.DATABASE_URL ? "sem banco" : undefined }, async () => {
+    const { randomUUID: ruuid } = await import("node:crypto");
+    const [{ createApp }, { MemoryCoreSaasAdapter }, { CoreSaasRegistry }, { InMemoryCoreSaasStore }] = await Promise.all([
+      import("../src/app.js"),
+      import("../src/modules/core-saas/services/memory-core-saas.adapter.js"),
+      import("../src/modules/core-saas/services/core-saas.service.js"),
+      import("../src/modules/core-saas/store/core-saas.store.js"),
+    ]);
+    const { resetDefaultTowDriverService } = await import("../src/modules/tow-drivers/tow-driver.service.js");
+
+    const tag = ruuid().replaceAll("-", "").slice(0, 10).toLowerCase();
+    const tenantA = await admin.tenant.create({ data: { name: "Rota A " + tag, slug: "rota-a-" + tag, modules: ["patios", "suppliers"] } });
+    const tenantB = await admin.tenant.create({ data: { name: "Rota B " + tag, slug: "rota-b-" + tag, modules: ["patios", "suppliers"] } });
+    tenantIds.push(tenantA.id, tenantB.id);
+
+    const mkUser = (tenantId, status = "active") =>
+      admin.user.create({ data: { tenant_id: tenantId, name: "Usuario Rota", email: "rota-" + ruuid() + "@example.invalid", status } });
+    const adminA = await mkUser(tenantA.id);
+    const activeUser = await mkUser(tenantA.id);
+    const inactiveUser = await mkUser(tenantA.id, "inactive");
+    const foreignUser = await mkUser(tenantB.id);
+    await admin.userAccessScope.create({ data: { tenant_id: tenantA.id, user_id: adminA.id, scope_type: "ORGANIZATION", created_by: adminA.id, updated_by: adminA.id } });
+    await admin.userAccessScope.create({ data: { tenant_id: tenantB.id, user_id: foreignUser.id, scope_type: "ORGANIZATION", created_by: foreignUser.id, updated_by: foreignUser.id } });
+
+    const s1 = await admin.supplier.create({ data: { tenant_id: tenantA.id, name: "S1 " + tag, created_by: adminA.id, updated_by: adminA.id } });
+    const s2 = await admin.supplier.create({ data: { tenant_id: tenantA.id, name: "S2 " + tag, created_by: adminA.id, updated_by: adminA.id } });
+
+    const v1 = await admin.providerVehicle.create({ data: { tenant_id: tenantA.id, plate: "RT" + tag.toUpperCase().slice(0,4) + "1", kind: "RAMPA", supplier_id: s1.id, created_by: adminA.id, updated_by: adminA.id } });
+    const v2 = await admin.providerVehicle.create({ data: { tenant_id: tenantA.id, plate: "RT" + tag.toUpperCase().slice(0,4) + "2", kind: "RAMPA", supplier_id: s2.id, created_by: adminA.id, updated_by: adminA.id } });
+
+    globalThis.prisma = role.client;
+    process.env.CORE_SAAS_PERSISTENCE = "prisma";
+    process.env.LOG_LEVEL = "silent";
+    process.env.JWT_SECRET = "dev-only-change-me";
+    process.env.JWT_EXPIRES_IN = "15m";
+    resetDefaultTowDriverService();
+
+    const store = new InMemoryCoreSaasStore();
+    store.saveTenant({ id: tenantA.id, name: tenantA.name, status: "active", modules: [...tenantA.modules], createdAt: tenantA.created_at });
+    store.saveTenant({ id: tenantB.id, name: tenantB.name, status: "active", modules: [...tenantB.modules], createdAt: tenantB.created_at });
+    const app = createApp(new MemoryCoreSaasAdapter(new CoreSaasRegistry(store)));
+    const server = app.listen(0, "127.0.0.1");
+    await new Promise((resolve) => server.once("listening", resolve));
+    const baseUrl = "http://127.0.0.1:" + server.address().port;
+    const responses = [];
+
+    const hdrs = (tenantId, userId, role = "tenant_admin") => ({
+      "content-type": "application/json",
+      "x-tenant-id": tenantId,
+      "x-user-id": userId,
+      "x-role": role,
+    });
+
+    async function post(path, tid, uid, body) {
+      const res = await fetch(baseUrl + path, { method: "POST", headers: hdrs(tid, uid), body: JSON.stringify(body) });
+      const text = await res.text();
+      responses.push(text);
+      let json = undefined;
+      try { json = JSON.parse(text); } catch { /* not json */ }
+      return { status: res.status, text, json };
+    }
+
+    try {
+      const cid1 = ruuid();
+      const r1 = await post("/api/v1/tow-drivers/from-user", tenantA.id, adminA.id, { user_id: activeUser.id, supplier_id: s1.id, client_action_id: cid1 });
+      assert.equal(r1.status, 201, "ativo -> 201; obtido " + r1.status + ": " + r1.text.slice(0, 200));
+
+      const r1b = await post("/api/v1/tow-drivers/from-user", tenantA.id, adminA.id, { user_id: activeUser.id, supplier_id: s1.id, client_action_id: cid1 });
+      assert.equal(r1b.status, 201, "replay -> 201");
+      assert.equal(r1b.json.data.id, r1.json.data.id, "replay mesmo id");
+
+      assert.equal(await admin.towDriver.count({ where: { tenant_id: tenantA.id, user_id: inactiveUser.id } }), 0);
+      const r2 = await post("/api/v1/tow-drivers/from-user", tenantA.id, adminA.id, { user_id: inactiveUser.id, supplier_id: s1.id, client_action_id: ruuid() });
+      assert.equal(r2.status, 400, "inativo -> 400");
+      assert.ok(r2.text.includes("user_inactive"), "body contem user_inactive");
+      assert.equal(await admin.towDriver.count({ where: { tenant_id: tenantA.id, user_id: inactiveUser.id } }), 0);
+
+      assert.equal(await admin.towDriver.count({ where: { tenant_id: tenantA.id, user_id: foreignUser.id } }), 0);
+      const r3 = await post("/api/v1/tow-drivers/from-user", tenantA.id, adminA.id, { user_id: foreignUser.id, supplier_id: s1.id, client_action_id: ruuid() });
+      assert.equal(r3.status, 404, "cross-tenant -> 404");
+      assert.ok(r3.text.includes("user_not_found"), "body contem user_not_found");
+      assert.equal(await admin.towDriver.count({ where: { tenant_id: tenantA.id, user_id: foreignUser.id } }), 0);
+
+      const fakeId = ruuid();
+      const r4 = await post("/api/v1/tow-drivers/from-user", tenantA.id, adminA.id, { user_id: fakeId, supplier_id: s1.id, client_action_id: ruuid() });
+      assert.equal(r4.status, 404, "inexistente -> 404");
+      assert.ok(r4.text.includes("user_not_found"));
+
+      const activeUser2 = await mkUser(tenantA.id);
+      const r5 = await post("/api/v1/tow-drivers/from-user", tenantA.id, adminA.id, { user_id: activeUser2.id, supplier_id: s1.id, usual_vehicle_id: v2.id, client_action_id: ruuid() });
+      assert.equal(r5.status, 400, "supplier_mismatch -> 400");
+      assert.ok(r5.text.includes("supplier_mismatch"));
+      assert.equal(await admin.towDriver.count({ where: { tenant_id: tenantA.id, user_id: activeUser2.id } }), 0);
+
+      for (const entry of responses) {
+        const forbidden = /"(token|access_token|refresh_token|path|bucket|storage_key|storageKey|base64|password|tenant_id|tenantId)"\s*:/i;
+        assert.equal(forbidden.test(entry), false, "campo proibido: " + entry.slice(0, 200));
+      }
+    } finally {
+      await new Promise((resolve) => server.close(() => resolve()));
+    }
+  });
+
+
+  // --- T-05-tenant-predicado-repositorio-pv ---
+  test("T-05-tenant-predicado-repositorio-pv: repositorio Prisma de viatura SEM predicado de tenant", async () => {
+    const w = await world();
+    const vA1 = await admin.providerVehicle.create({ data: { tenant_id: w.tenantId, plate: "TPVA1" + randomUUID().replaceAll("-","").slice(0,6).toUpperCase(), kind: "RAMPA", supplier_id: w.supplierId, created_by: w.org.userId, updated_by: w.org.userId } });
+    const vA2 = await admin.providerVehicle.create({ data: { tenant_id: w.tenantId, plate: "TPVA2" + randomUUID().replaceAll("-","").slice(0,6).toUpperCase(), kind: "MUNK", supplier_id: w.supplierId, created_by: w.org.userId, updated_by: w.org.userId } });
+    const vB1 = await admin.providerVehicle.create({ data: { tenant_id: w.foreignTenantId, plate: "TPVB1" + randomUUID().replaceAll("-","").slice(0,6).toUpperCase(), kind: "RAMPA", supplier_id: w.supplierId, created_by: w.org.userId, updated_by: w.org.userId } });
+
+    const { RlsPrismaProviderVehicleRepository: RlsRepo } = await import("../src/modules/provider-vehicles/provider-vehicle-prisma.repository.js");
+    const seen = [];
+    const observed = role.client.({
+      query: {
+        providerVehicle: {
+          findMany({ args, query }) { seen.push(args); return query(args); },
+          count({ args, query }) { seen.push(args); return query(args); },
+        },
+      },
+    });
+
+    const repo = new RlsRepo(observed);
+    const listA = await repo.list({ tenantId: w.tenantId, actorUserId: w.org.userId, limit: 50, offset: 0 });
+    const idsA = listA.data.map((v) => v.id);
+    assert.ok(idsA.includes(vA1.id), "vA1 visivel no tenant A");
+    assert.ok(idsA.includes(vA2.id), "vA2 visivel no tenant A");
+    assert.equal(idsA.includes(vB1.id), false, "vB1 NAO visivel no tenant A");
+
+    const listB = await repo.list({ tenantId: w.foreignTenantId, actorUserId: w.org.userId, limit: 50, offset: 0 });
+    const idsB = listB.data.map((v) => v.id);
+    assert.ok(idsB.includes(vB1.id), "vB1 visivel no tenant B");
+    assert.equal(idsB.includes(vA1.id), false, "vA1 NAO visivel no tenant B");
+
+    for (const args of seen) {
+      const wa = args;
+      assert.ok(wa.where && wa.where.tenant_id !== undefined, "where sem tenant_id: " + JSON.stringify(wa.where));
+    }
+  });
+
+
+  // --- T-05-tenant-predicado-repositorio-td ---
+  test("T-05-tenant-predicado-repositorio-td: repositorio Prisma de motorista SEM predicado de tenant", async () => {
+    const w = await world();
+    const tdA1 = await admin.towDriver.create({ data: { tenant_id: w.tenantId, full_name: "TD Pred A1", supplier_id: w.supplierId, created_by: w.orgTd.userId, updated_by: w.orgTd.userId } });
+    const tdA2 = await admin.towDriver.create({ data: { tenant_id: w.tenantId, full_name: "TD Pred A2", supplier_id: w.supplierId, created_by: w.orgTd.userId, updated_by: w.orgTd.userId } });
+    const tdB1 = await admin.towDriver.create({ data: { tenant_id: w.foreignTenantId, full_name: "TD Pred B1", supplier_id: w.supplierId, created_by: w.orgTd.userId, updated_by: w.orgTd.userId } });
+
+    const { RlsPrismaTowDriverRepository: RlsRepo } = await import("../src/modules/tow-drivers/tow-driver-prisma.repository.js");
+    const seen = [];
+    const observed = role.client.({
+      query: {
+        towDriver: {
+          findMany({ args, query }) { seen.push(args); return query(args); },
+          count({ args, query }) { seen.push(args); return query(args); },
+        },
+      },
+    });
+
+    const repo = new RlsRepo(observed);
+    const listA = await repo.list({ tenantId: w.tenantId, actorUserId: w.orgTd.userId, limit: 50, offset: 0 });
+    const idsA = listA.data.map((d) => d.id);
+    assert.ok(idsA.includes(tdA1.id), "tdA1 visivel no tenant A");
+    assert.ok(idsA.includes(tdA2.id), "tdA2 visivel no tenant A");
+    assert.equal(idsA.includes(tdB1.id), false, "tdB1 NAO visivel no tenant A");
+
+    const listB = await repo.list({ tenantId: w.foreignTenantId, actorUserId: w.orgTd.userId, limit: 50, offset: 0 });
+    const idsB = listB.data.map((d) => d.id);
+    assert.ok(idsB.includes(tdB1.id), "tdB1 visivel no tenant B");
+    assert.equal(idsB.includes(tdA1.id), false, "tdA1 NAO visivel no tenant B");
+
+    for (const args of seen) {
+      const wa = args;
+      assert.ok(wa.where && wa.where.tenant_id !== undefined, "where sem tenant_id: " + JSON.stringify(wa.where));
+    }
+  });
+
 }
 
 async function cleanup(admin: PrismaClient, tenantIds: string[]) {
