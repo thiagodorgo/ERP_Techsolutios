@@ -388,7 +388,7 @@ const TITLE_CALLS: Record<string, Invoke> = {
   // B-LEG-M04-02b — as três leituras novas do contrato de título (replay, janela legada E1-3 e
   // next-document). Todas leem o estado semeado em `seed()`.
   listByLaunch: (ctx, s) => ctx.titles.listByLaunch(TENANT, s.launchId),
-  findFirstByClientActionId: (ctx, s) => ctx.titles.findFirstByClientActionId(TENANT, s.legacyClientActionId),
+  findFirstByClientActionId: (ctx, s) => ctx.titles.findFirstByClientActionId(TENANT, ATOR, s.legacyClientActionId),
   findMaxNumericDocument: (ctx) => ctx.titles.findMaxNumericDocument(TENANT, "receivable"),
 };
 
