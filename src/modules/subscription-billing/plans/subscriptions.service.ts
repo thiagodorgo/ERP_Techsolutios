@@ -216,7 +216,8 @@ export class SubscriptionsService {
               perVehiclePriceOverrideCents: addon.perVehiclePriceOverrideCents,
             })),
           );
-    // B-ASS-12 — ANTES de qualquer escrita (o PUT não é uma transação só): add-on sem preço na data não entra.
+    // B-ASS-12 — ANTES de qualquer escrita (o PUT é uma transação só — B-GRAVE-ASS-ADDON-ATOMICO):
+    // add-on sem preço na data não entra.
     await this.assertAddonsPriced(assignments, input.validFrom);
 
     const run = this.transactionRunner ?? sequentialRunner;
@@ -319,16 +320,24 @@ export class SubscriptionsService {
       );
     }
 
-    await this.subscriptions.closeSubscription(
-      active.tenantId,
-      active.id,
-      effectiveValidTo,
-      input.reason ?? null,
-      null,
-    );
-    for (const addon of await this.subscriptions.listActiveAddons(active.tenantId, active.id)) {
-      await this.subscriptions.closeAddon(active.tenantId, addon.id, effectiveValidTo);
-    }
+    // B-GRAVE-ASS-ADDON-ATOMICO — cancelar também é tudo-ou-nada: a leitura dos add-ons vigentes
+    // fica FORA do ato (abre transação própria) e os dois fechamentos entram na transação única.
+    // Sem ela, falha no 1º closeAddon deixaria assinatura `ended` com add-on vivo.
+    const activeAddons = await this.subscriptions.listActiveAddons(active.tenantId, active.id);
+    const run = this.transactionRunner ?? sequentialRunner;
+    await run(tenantId, async (tx) => {
+      await this.subscriptions.closeSubscription(
+        active.tenantId,
+        active.id,
+        effectiveValidTo,
+        input.reason ?? null,
+        null,
+        tx,
+      );
+      for (const addon of activeAddons) {
+        await this.subscriptions.closeAddon(active.tenantId, addon.id, effectiveValidTo, tx);
+      }
+    });
 
     // R-PLAN-3: DELETE não apaga `tenants.modules` — a organização continua com o que tinha.
   }

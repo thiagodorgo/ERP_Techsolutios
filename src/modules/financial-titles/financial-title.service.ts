@@ -479,9 +479,10 @@ export class FinancialTitleService {
       const [title] = await replayLaunchTitles(this.repository, actor.tenantId, existing, requestFingerprint);
       if (title) return { title, replayed: true };
     }
-    // E1-3 — janela da chave LEGADA: título criado ANTES do merge com a mesma chave na organização
-    // (a coluna client_action_id do título). Devolve o existente como replay; nenhum título novo.
-    const legacy = await this.repository.findFirstByClientActionId(actor.tenantId, clientActionId);
+    // E1-3 — janela da chave LEGADA: título criado ANTES do merge com a mesma chave pelo MESMO ator.
+    // A consulta filtra por tenant + ator + client_action_id. Devolve o título do ator como replay;
+    // título de outro ator não é replay e o ator cria o próprio.
+    const legacy = await this.repository.findFirstByClientActionId(actor.tenantId, actor.userId, clientActionId);
     if (legacy) return { title: legacy, replayed: true };
 
     // (4) pré-checagem de período (erro rápido).

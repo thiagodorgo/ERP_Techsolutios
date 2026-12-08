@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
 import type { Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import test from "node:test";
@@ -726,8 +727,34 @@ test("bloqueia acesso cruzado entre tenants", async () => {
       },
     );
 
-    assert.equal(response.status, 403);
-    assert.equal(response.body.error.reason, "tenant_access_denied");
+    assert.equal(response.status, 404);
+    assert.equal(response.body.error.reason, "user_not_found");
+  });
+});
+
+test("B-GRAVE-M02-404: GET /users/:id devolve a mesma resposta para id sem cadastro e usuario de outra organizacao", async () => {
+  await withApi(async ({ baseUrl, seed }) => {
+    const headers = authHeaders(seed.tenantA, seed.adminA, "tenant_admin");
+    const unknownUserId = randomUUID();
+
+    const crossTenant = await requestJson(baseUrl, `/api/v1/users/${seed.userB.id}`, { headers });
+    const missing = await requestJson(baseUrl, `/api/v1/users/${unknownUserId}`, { headers });
+
+    // A resposta inteira tem de ser indistinguível, salvo o id que o próprio chamador forneceu:
+    // qualquer bit a mais (status, reason ou mensagem diversos) é oráculo de existência entre
+    // organizações. O id sem cadastro é o grupo de controle do usuário de outra organização.
+    assert.equal(crossTenant.status, 404);
+    assert.equal(missing.status, 404);
+    assert.deepEqual(crossTenant.body.error, {
+      code: "NOT_FOUND",
+      reason: "user_not_found",
+      message: `User not found: ${seed.userB.id}`,
+    });
+    assert.deepEqual(missing.body.error, {
+      code: "NOT_FOUND",
+      reason: "user_not_found",
+      message: `User not found: ${unknownUserId}`,
+    });
   });
 });
 
@@ -1148,7 +1175,8 @@ test("permission grants: só tenant_admin concede, allow expira, usa tenant do a
       `/api/v1/users/${seed.userB.id}/permission-grants`,
       { headers: authHeaders(seed.tenantA, seed.adminA, "tenant_admin") },
     );
-    assert.equal(crossTenant.status, 403);
+    assert.equal(crossTenant.status, 404);
+    assert.equal(crossTenant.body.error.reason, "user_not_found");
 
     const revoked = await requestJson(baseUrl, `${path}/${created.body.data.id}`, {
       method: "DELETE",

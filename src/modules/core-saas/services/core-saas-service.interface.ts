@@ -34,6 +34,10 @@ export type ICoreSaasService = {
   updateUser(input: UpdateUserInput, actor?: AuthenticatedActor): Promise<User>;
   listUsersForTenant(tenantId: string): Promise<User[]>;
   listLegacyUserSummariesForTenant(tenantId: string): Promise<LegacyUserSummary[]>;
+  // B-GRAVE-M02-404-ENTRE-ORGS — contrato de resolução do usuário-alvo: 404 UNIFORME. Um id sem
+  // cadastro e um usuário de OUTRA organização produzem o MESMO erro (404 NOT_FOUND `user_not_found`,
+  // mesma forma de mensagem), nos DOIS modos (memória e Prisma), na forma do `updateUser`. Responder
+  // 403 `tenant_access_denied` para o alvo alheio é oráculo de existência entre organizações.
   getUserForTenant(userId: string, tenantId: string): Promise<User>;
   listUserPermissionGrants(userId: string, tenantId: string): Promise<UserPermissionGrant[]>;
   upsertUserPermissionGrant(
