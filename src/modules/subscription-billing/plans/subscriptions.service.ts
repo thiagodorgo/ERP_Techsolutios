@@ -15,6 +15,8 @@ import type { PlansRepository } from "./plans.repository.js";
 import type { SubscriptionsRepository } from "./subscriptions.repository.js";
 import type { TenantModulesWriter } from "./tenant-modules.sync.js";
 
+import type { Prisma } from "@prisma/client";
+
 export type TenantRef = { readonly id: string; readonly slug: string };
 
 export interface TenantLookup {
@@ -64,6 +66,10 @@ export type PlanSummaryRow = {
   readonly nextVersion: SubscriptionPlanVersion | null;
 };
 
+export type SubscriptionTransactionRunner = <T>(tenantId: string, work: (tx: Prisma.TransactionClient | undefined) => Promise<T>) => Promise<T>;
+
+const sequentialRunner: SubscriptionTransactionRunner = async (_tenantId, work) => work(undefined);
+
 export class SubscriptionsService {
   constructor(
     private readonly subscriptions: SubscriptionsRepository,
@@ -71,6 +77,7 @@ export class SubscriptionsService {
     private readonly tenants: TenantLookup,
     private readonly modulesWriter: TenantModulesWriter,
     private readonly clock: () => Date = () => new Date(),
+    private readonly transactionRunner?: SubscriptionTransactionRunner,
   ) {}
 
   async getSubscription(tenantId: string): Promise<SubscriptionView | null> {
@@ -212,6 +219,8 @@ export class SubscriptionsService {
     // B-ASS-12 — ANTES de qualquer escrita (o PUT não é uma transação só): add-on sem preço na data não entra.
     await this.assertAddonsPriced(assignments, input.validFrom);
 
+    const run = this.transactionRunner ?? sequentialRunner;
+    const { subscription, createdAddons } = await run(tenantId, async (tx) => {
     // Fecha a vigente e os add-ons vigentes (a nova assinatura começa em validFrom).
     if (active) {
       await this.subscriptions.closeSubscription(
@@ -220,9 +229,10 @@ export class SubscriptionsService {
         input.validFrom,
         null,
         null,
+        tx,
       );
       for (const addon of previousAddons) {
-        await this.subscriptions.closeAddon(active.tenantId, addon.id, input.validFrom);
+        await this.subscriptions.closeAddon(active.tenantId, addon.id, input.validFrom, tx);
       }
     }
 
@@ -241,7 +251,7 @@ export class SubscriptionsService {
       dueDays,
       status: "active",
       notes: input.notes ?? null,
-    });
+    }, tx);
 
     const createdAddons: (TenantSubscriptionAddon & { plan: SubscriptionPlan })[] = [];
     for (const assignment of assignments) {
@@ -261,13 +271,16 @@ export class SubscriptionsService {
         validFrom: input.validFrom,
         validTo: null,
         perVehiclePriceOverrideCents: assignment.perVehiclePriceOverrideCents ?? null,
-      });
+      }, tx);
       createdAddons.push({ ...addon, plan: addonPlan });
     }
 
     // R-PLAN-3 (G16): tenants.modules = modules[] da versão vigente ∪ módulos dos add-ons vigentes.
     const addonModules = await this.collectAddonModules(assignments, input.validFrom);
-    await this.modulesWriter.writeModules(tenantId, this.unionModules(version.modules, addonModules));
+    await this.modulesWriter.writeModules(tenantId, this.unionModules(version.modules, addonModules), tx);
+
+      return { subscription, createdAddons };
+    });
 
     return {
       subscription,

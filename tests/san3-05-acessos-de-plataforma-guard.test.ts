@@ -984,6 +984,56 @@ const NOVAS: ReadonlyMap<string, string> = new Map([
     k("L1", "src/modules/legacy-import/importers/m02.import.ts", "-.archiveRow", "tx.historicalRecord", "historicalRecord.upsert", "historical_records", "PARAMETRO(tx)", "×1"),
     "B-LEG-M02-15a: archiveRow recebe tx de withTenantRls(client, tenantId, ...) via applySlice; historicalRecord.upsert inclui tenant_id no where (índice único composto) e nos dados. O bloco não publica rota nem instancia o repositório com o cliente global.",
   ],
+  // B-PROV-MODELOS-PATIO (Emenda EM-711): as 8 chaves de yard-checklist.provisioning.ts, geradas da saída de
+  // `node scripts/san3-05-acessos-de-plataforma.mjs .` no head do bloco; o mesmo conjunto do change-file b-prov-modelos-patio-t13.json.
+  [
+    k("L1", "src/modules/checklists/yard-checklist.provisioning.ts", "-.assertTenantContext", "tx", "RAW-SQL($queryRawUnsafe) OPACO", "?", "PARAMETRO(tx)", "×1"),
+    "B-PROV-MODELOS-PATIO: assertTenantContext lê o GUC para conferir que o contexto de tenant bate com o tenantId informado; tx recebido de transação com setTenantRlsContext como 1ª instrução.",
+  ],
+  [
+    k("L1", "src/modules/checklists/yard-checklist.provisioning.ts", "-.lockTenantRow", "tx", "RAW-SQL($queryRaw) OPACO", "?", "PARAMETRO(tx)", "×1"),
+    "B-PROV-MODELOS-PATIO: lockTenantRow trava a linha da organização com FOR UPDATE antes de provisionar; tenants é tabela GLOBAL sem RLS; tx recebido de transação com contexto RLS.",
+  ],
+  [
+    k("L1", "src/modules/checklists/yard-checklist.provisioning.ts", "-.organizationRuleExists", "tx", "RAW-SQL($queryRawUnsafe)", "checklist_applicability_rules", "PARAMETRO(tx)", "×1"),
+    "B-PROV-MODELOS-PATIO: organizationRuleExists verifica se já existe regra da organização para o tipo+role antes de criar; tx recebido de transação com contexto RLS.",
+  ],
+  [
+    k("L1", "src/modules/checklists/yard-checklist.provisioning.ts", "-.provisionYardChecklistTemplates", "tx.checklistApplicabilityRule", "checklistApplicabilityRule.create", "checklist_applicability_rules", "PARAMETRO(tx)", "×1"),
+    "B-PROV-MODELOS-PATIO: Cria regra de aplicabilidade do modelo sob o tx da transação com contexto RLS definido.",
+  ],
+  [
+    k("L1", "src/modules/checklists/yard-checklist.provisioning.ts", "-.provisionYardChecklistTemplates", "tx.checklistTemplate", "checklistTemplate.create", "checklist_templates", "PARAMETRO(tx)", "×1"),
+    "B-PROV-MODELOS-PATIO: Cria modelo de checklist sob o tx da transação com contexto RLS definido.",
+  ],
+  [
+    k("L1", "src/modules/checklists/yard-checklist.provisioning.ts", "-.provisionYardChecklistTemplates", "tx.checklistTemplateComponent", "checklistTemplateComponent.createMany", "checklist_template_components", "PARAMETRO(tx)", "×1"),
+    "B-PROV-MODELOS-PATIO: Cria componentes do modelo sob o tx da transação com contexto RLS definido.",
+  ],
+  [
+    k("L1", "src/modules/checklists/yard-checklist.provisioning.ts", "-.templateExists", "tx", "RAW-SQL($queryRawUnsafe)", "checklist_templates", "PARAMETRO(tx)", "×1"),
+    "B-PROV-MODELOS-PATIO: templateExists verifica se já existe modelo do tipo antes de criar; tx recebido de transação com contexto RLS.",
+  ],
+  [
+    k("L2", "src/modules/checklists/yard-checklist.provisioning.ts", "new AuditLogRepository(tx)", "PARAMETRO(tx)", "×1"),
+    "B-PROV-MODELOS-PATIO: recordProvisioningTrail cria AuditLogRepository com o tx da transação; a trilha de auditoria fica sob o mesmo contexto RLS.",
+  ],
+  [
+    k("L1", "src/modules/subscription-billing/plans/subscriptions-prisma.repository.ts", "PrismaSubscriptionsRepository.work", "t.tenantSubscription", "tenantSubscription.create", "tenant_subscriptions", "PARAMETRO(t)", "×1"),
+    "B-PROV-MODELOS-PATIO J01: work closure do createSubscription; o t recebido vem de setTenantRlsContext(tx, tenantId) quando ha tx externo, ou de withTenantRls(this.client, tenantId, work). O GUC ja foi setado antes de work(t).",
+  ],
+  [
+    k("L1", "src/modules/subscription-billing/plans/subscriptions-prisma.repository.ts", "PrismaSubscriptionsRepository.work", "t.tenantSubscription", "tenantSubscription.updateMany", "tenant_subscriptions", "PARAMETRO(t)", "×1"),
+    "B-PROV-MODELOS-PATIO J01: work closure do closeSubscription; mesmo padrao de contexto que createSubscription.",
+  ],
+  [
+    k("L1", "src/modules/subscription-billing/plans/subscriptions-prisma.repository.ts", "PrismaSubscriptionsRepository.work", "t.tenantSubscriptionAddon", "tenantSubscriptionAddon.create", "tenant_subscription_addons", "PARAMETRO(t)", "×1"),
+    "B-PROV-MODELOS-PATIO J01: work closure do createAddon; mesmo padrao de contexto.",
+  ],
+  [
+    k("L1", "src/modules/subscription-billing/plans/subscriptions-prisma.repository.ts", "PrismaSubscriptionsRepository.work", "t.tenantSubscriptionAddon", "tenantSubscriptionAddon.updateMany", "tenant_subscription_addons", "PARAMETRO(t)", "×1"),
+    "B-PROV-MODELOS-PATIO J01: work closure do closeAddon; mesmo padrao de contexto.",
+  ],
 ]);
 
 type GeneratorRun = { readonly status: number | null; readonly stdout: string; readonly stderr: string; readonly keys: string[] };
