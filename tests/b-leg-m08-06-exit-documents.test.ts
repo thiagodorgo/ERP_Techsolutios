@@ -4,6 +4,7 @@ import type { Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import test from "node:test";
 
+import { ROLE_PERMISSIONS } from "../src/modules/core-saas/permissions/catalog.js";
 import type { Tenant, User } from "../src/modules/core-saas/types/core-saas.types.js";
 import type { ImpoundProcess, ImpoundStatus } from "../src/modules/impound/impound.types.js";
 import type { ReleaseActorContext } from "../src/modules/release/release.types.js";
@@ -109,10 +110,10 @@ const DOCUMENTOS = ["transport-authorization", "driver-term", "repair-shop-term"
 
 type Seed = { tenantA: Tenant; tenantB: Tenant; adminA: User; managerA: User; auditorA: User; adminB: User };
 type Api = { baseUrl: string; seed: Seed };
-type Who = { tenant: Tenant; user: User; role: string };
+type Who = { tenant: Tenant; user: User; role: string; extra?: Record<string, string> };
 type Json = any;
 
-const headers = (who: Who) => ({ "x-tenant-id": who.tenant.id, "x-user-id": who.user.id, "x-role": who.role });
+const headers = (who: Who) => ({ "x-tenant-id": who.tenant.id, "x-user-id": who.user.id, "x-role": who.role, ...who.extra });
 
 async function requestJson(
   baseUrl: string,
@@ -176,6 +177,13 @@ const admin = (api: Api): Who => ({ tenant: api.seed.tenantA, user: api.seed.adm
 const manager = (api: Api): Who => ({ tenant: api.seed.tenantA, user: api.seed.managerA, role: "manager" });
 const auditor = (api: Api): Who => ({ tenant: api.seed.tenantA, user: api.seed.auditorA, role: "auditor" });
 const adminB = (api: Api): Who => ({ tenant: api.seed.tenantB, user: api.seed.adminB, role: "tenant_admin" });
+// #743 (E5.11) pôs parties:read_personal no papel manager do catálogo; o ator do caso mascarado
+// preserva a intenção do plano (T-U2/T-U13) pela interseção de x-permissions, mesma costura de
+// tests/release-term.test.ts.
+const SEM_PESSOAL: Record<string, string> = {
+  "x-permissions": ROLE_PERMISSIONS.manager.filter((permission) => permission !== "parties:read_personal").join(","),
+};
+const maskedManager = (api: Api): Who => ({ ...manager(api), extra: SEM_PESSOAL });
 
 const VEHICLE = {
   vehiclePlate: "SYN0A01",
@@ -386,8 +394,9 @@ test("T-U2 — sem parties:read_personal a resposta já sai mascarada do servido
     const process = seedProcess(api.seed.tenantA.id, { status: "ACTIVE_CUSTODY" });
     const transporter = await createTransporter(api, admin(api), "Transportador Sintético Um", "52998224725");
     const route = `${documentRoute(process.id, "transport-authorization")}?party_id=${transporter.id}`;
-    // manager tem release:process e impound:read, mas NENHUMA parties:* → recebe mascarado.
-    const response = await requestJson(api.baseUrl, route, { who: manager(api) });
+    // manager SEM parties:read_personal via x-permissions (interseção com o catálogo — costura do
+    // #743/E5.11, mesma de tests/release-term.test.ts): tem release:process e impound:read → mascarado.
+    const response = await requestJson(api.baseUrl, route, { who: maskedManager(api) });
     assert.equal(response.status, 200, JSON.stringify(response.body));
     const data = response.body.data;
     assert.equal(data.personalData, false);
@@ -424,7 +433,7 @@ test("T-U13 — dado completo grava 1 acesso por pessoa (purpose exit_document) 
     // Emitir de novo completa mais um acesso; a leitura mascarada não acrescenta nenhum.
     await requestJson(api.baseUrl, route, { who: admin(api) });
     assert.equal(accessesOf(transporter.id).length, 2);
-    await requestJson(api.baseUrl, route, { who: manager(api) });
+    await requestJson(api.baseUrl, route, { who: maskedManager(api) });
     assert.equal(accessesOf(transporter.id).length, 2);
   });
 });
