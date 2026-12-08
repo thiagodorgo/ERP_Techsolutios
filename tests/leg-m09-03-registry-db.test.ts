@@ -444,9 +444,9 @@ if (!process.env.DATABASE_URL) {
   // --- T-05-tenant-predicado-repositorio-pv ---
   test("T-05-tenant-predicado-repositorio-pv: repositorio Prisma de viatura SEM predicado de tenant", async () => {
     const w = await world();
-    const vA1 = await admin.providerVehicle.create({ data: { tenant_id: w.tenantId, plate: "ABC1D" + randomUUID().replaceAll("-","").slice(0,6).toUpperCase(), kind: "RAMPA", supplier_id: w.supplierId, created_by: w.org.userId, updated_by: w.org.userId } });
-    const vA2 = await admin.providerVehicle.create({ data: { tenant_id: w.tenantId, plate: "DEF2E" + randomUUID().replaceAll("-","").slice(0,6).toUpperCase(), kind: "MUNK", supplier_id: w.supplierId, created_by: w.org.userId, updated_by: w.org.userId } });
-    const vB1 = await admin.providerVehicle.create({ data: { tenant_id: w.foreignTenantId, plate: "GHI3F" + randomUUID().replaceAll("-","").slice(0,6).toUpperCase(), kind: "RAMPA", supplier_id: w.supplierId, created_by: w.org.userId, updated_by: w.org.userId } });
+    const vA1 = await admin.providerVehicle.create({ data: { tenant_id: w.tenantId, plate: "ABC1D23", kind: "RAMPA", supplier_id: w.supplierId, created_by: w.org.userId, updated_by: w.org.userId } });
+    const vA2 = await admin.providerVehicle.create({ data: { tenant_id: w.tenantId, plate: "DEF2E45", kind: "MUNK", supplier_id: w.supplierId, created_by: w.org.userId, updated_by: w.org.userId } });
+    const vB1 = await admin.providerVehicle.create({ data: { tenant_id: w.foreignTenantId, plate: "GHI3F67", kind: "RAMPA", supplier_id: w.supplierId, created_by: w.org.userId, updated_by: w.org.userId } });
 
     const { RlsPrismaProviderVehicleRepository: RlsRepo } = await import("../src/modules/provider-vehicles/provider-vehicle-prisma.repository.js");
     const seen = [];
@@ -483,8 +483,8 @@ if (!process.env.DATABASE_URL) {
     const w = await world();
     const tdA1 = await admin.towDriver.create({ data: { tenant_id: w.tenantId, full_name: "TD Pred A1", supplier_id: w.supplierId, created_by: w.orgTd.userId, updated_by: w.orgTd.userId } });
     const tdA2 = await admin.towDriver.create({ data: { tenant_id: w.tenantId, full_name: "TD Pred A2", supplier_id: w.supplierId, created_by: w.orgTd.userId, updated_by: w.orgTd.userId } });
-        const supplierForeign = await admin.supplier.create({ data: { tenant_id: w.foreignTenantId, name: "Supplier Foreign Pred", created_by: w.orgTd.userId, updated_by: w.orgTd.userId } });
-    const tdB1 = await admin.towDriver.create({ data: { tenant_id: w.foreignTenantId, full_name: "TD Pred B1", supplier_id: supplierForeign.id, created_by: w.orgTd.userId, updated_by: w.orgTd.userId } });
+            const supplierForeign = await admin.supplier.create({ data: { tenant_id: w.foreignTenantId, name: "Supplier Foreign Pred", created_by: w.foreignUser.id, updated_by: w.foreignUser.id } });
+        const tdB1 = await admin.towDriver.create({ data: { tenant_id: w.foreignTenantId, full_name: "TD Pred B1", supplier_id: supplierForeign.id, created_by: w.foreignUser.id, updated_by: w.foreignUser.id } });
 
     const { RlsPrismaTowDriverRepository: RlsRepo } = await import("../src/modules/tow-drivers/tow-driver-prisma.repository.js");
     const seen = [];

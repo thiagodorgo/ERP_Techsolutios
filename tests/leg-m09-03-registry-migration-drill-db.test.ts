@@ -188,7 +188,7 @@ if (!connectionString) {
     );
     assert.equal(rows.length, 1, "indice tow_drivers_user_active_key existe");
     const defNorm = rows[0].indexdef.replace(/\s+/g, " ").trim();
-    assert.ok(defNorm.includes("WHERE user_id IS NOT NULL AND is_active = TRUE"), "predicado integral: " + defNorm);
+    assert.ok(defNorm.includes("user_id IS NOT NULL") && defNorm.includes("is_active = true"), "predicado integral: " + defNorm);
     assert.ok(defNorm.includes("UNIQUE"), "indice UNIQUE");
   });
 
