@@ -1,8 +1,8 @@
 {
   "schemaVersion": 1,
   "id": "b-grave-m11-2fa-reset-t13",
-  "reason": "B-GRAVE-M11-2FA-RESET: o metodo resetSecondFactorByAdmin e o helper revokePairSecondFactor, em identity-link.service.ts, acessam users, user_role_assignments (+roles pelo select aninhado), mfa_enrollments, mfa_recovery_codes e mfa_login_challenges via tx do callback de withTenantRlsBudget, com setTenantRlsContext como 1a instrucao da transacao e antes de cada par; a revogacao de sessoes acrescenta um 2o sitio de new AuthSessionRepository(tx) no mesmo arquivo. REGISTRO INCOMPLETO POR LIMITE DO MECANISMO (medido em 08/12): a chave L2 ...new AuthSessionRepository(tx)...withTenantRlsBudget)x1 some do head (passa a x2) e NAO pode ser removida aqui — ela foi acrescentada no history.json (imutavel, hash-pinned em IMMUTABLE_BASELINES) e scripts/census-contracts.mjs:146 recusa qualquer operacao posterior sobre chave ja tocada ('alteracoes incompativeis da chave'). Ver diario-dev-grave-2fa-a5-859.md, secao PARADA C9.",
-  "decisionRef": "tests/b-grave-m11-2fa-reset-db.test.ts",
+  "reason": "B-GRAVE-M11-2FA-RESET: o metodo resetSecondFactorByAdmin e o helper revokePairSecondFactor, em identity-link.service.ts, acessam users, user_role_assignments (+roles pelo select aninhado), mfa_enrollments, mfa_recovery_codes e mfa_login_challenges via tx do callback de withTenantRlsBudget, com setTenantRlsContext como 1a instrucao da transacao e antes de cada par da familia de identidade. A revogacao das sessoes do alvo mora no arquivo NOVO src/modules/auth/services/identity-session-revocation.ts (emenda de topo em-2fa-a5dt-871, saida 2), que gera UMA chave L2 propria e registravel; a chave L2 congelada de identity-link.service.ts (new AuthSessionRepository(tx), PARAMETRO(tx de callback de withTenantRlsBudget)) continua ×1, identica ao origin/main, e NAO e tocada por este registro. Provado em tests/b-grave-m11-2fa-reset-db.test.ts (T-03: sessoes do alvo caem; T-06: sessoes dos pares da familia caem) sob papel NOSUPERUSER NOBYPASSRLS.",
+  "decisionRef": "B-GRAVE-M11-2FA-RESET",
   "operations": [
     {
       "kind": "add",
@@ -36,8 +36,8 @@
     },
     {
       "kind": "add",
-      "key": "L2\tsrc/modules/auth/services/identity-link.service.ts\tnew AuthSessionRepository(tx)\tPARAMETRO(tx de callback de withTenantRlsBudget)\t×2",
-      "reason": "B-GRAVE-M11-2FA-RESET: resetSecondFactorByAdmin revoga as sessoes ativas de CADA par da familia com o repositorio construido sobre o tx do callback de withTenantRlsBudget, logo depois de setTenantRlsContext(tx, pair.tenantId); o repositorio filtra session_id + tenant_id. A contagem do arquivo passa de ×1 a ×2 — e a chave ×1 NAO pode ser removida deste registro (history.json imutavel + scripts/census-contracts.mjs:146), o que deixa o ratchet T13 vermelho por limite do mecanismo, nao por falta de motivo."
+      "key": "L2\tsrc/modules/auth/services/identity-session-revocation.ts\tnew AuthSessionRepository(tx)\tPARAMETRO(tx)\t×1",
+      "reason": "B-GRAVE-M11-2FA-RESET (emenda de topo em-2fa-a5dt-871, saida 2): revokeIdentitySessionsForPairs revoga as sessoes ativas de CADA par da familia de identidade do alvo, construindo o repositorio de sessoes sobre o tx recebido POR PARAMETRO e chamando setTenantRlsContext(tx, pair.tenantId) ANTES de cada updateMany - sem o GUC na organizacao do par, auth_sessions (RLS de tenant) atualiza ZERO linhas SEM ERRO. O where repete tenant_id + user_id do par. Mesmos pares, mesma ordem e mesma semantica do resetPasswordByAdmin aprovado; o arquivo proprio existe para manter a contagem L2 congelada de identity-link.service.ts em ×1. Provado em tests/b-grave-m11-2fa-reset-db.test.ts (T-03 e T-06) sob papel NOSUPERUSER NOBYPASSRLS."
     }
   ]
 }

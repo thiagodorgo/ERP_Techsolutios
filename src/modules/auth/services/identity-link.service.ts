@@ -21,6 +21,7 @@ import {
 } from "../repositories/identity-link.repository.js";
 import { IdentityLinkEventRepository } from "../repositories/identity-link-event.repository.js";
 import { normalizePairIdentity } from "./identity-resolver.js";
+import { revokeIdentitySessionsForPairs } from "./identity-session-revocation.js";
 import { readActorPasswordFamily } from "./password-family.js";
 import { validateLocalPassword } from "./local-auth-credential.service.js";
 import { isTemporaryPasswordExpired } from "../temporary-password.rules.js";
@@ -992,13 +993,7 @@ export class IdentityLinkService {
 
           const family = writtenPairs.filter((pair) => pair !== ownPair);
 
-          let revokedSessions = 0;
-
-          for (const pair of [ownPair, ...family]) {
-            await setTenantRlsContext(tx, pair.tenantId);
-            const sessionsRevoked = await new AuthSessionRepository(tx).revokeAllActiveByUserForTenant(pair.userId, pair.tenantId);
-            revokedSessions += sessionsRevoked.count;
-          }
+          const revokedSessions = await revokeIdentitySessionsForPairs(tx, [ownPair, ...family]);
 
           for (const pair of family) await this.recordPeerSecondFactorResetAudit(tx, pair, actorTenantName);
 
