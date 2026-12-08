@@ -1,0 +1,6 @@
+{
+  "schemaVersion": 1,
+  "suite": "tests/b-leg-m02-15a-attachment-vocab-migration-drill-db.test.ts",
+  "destination": "postgres",
+  "reason": "Drill de migração exige PostgreSQL para validar os CHECK de vocabulário, a atomicidade do deploy e a volta manual."
+}

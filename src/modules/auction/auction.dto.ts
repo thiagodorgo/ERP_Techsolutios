@@ -12,6 +12,29 @@ import type {
   RecordSaleResult,
   RegisterEdictResult,
 } from "./auction.types.js";
+import type { AuctionEventChangeRecord, AuctionEventRecord, AuctionLotRecord } from "./auction.types.js";
+
+export function toAuctionEventDto(event: AuctionEventRecord) {
+  return { id: event.id, branch_id: event.branchId, name: event.name,
+    auction_on: event.auctionOn.toISOString().slice(0, 10), edict_on: event.edictOn?.toISOString().slice(0, 10) ?? null,
+    classification: event.classification, legacy_classification_label: event.legacyClassificationLabel,
+    classification_pending: Boolean(event.legacyClassificationLabel && !event.classification),
+    status: event.status, version: event.version, published_at: event.publishedAt?.toISOString() ?? null,
+    cancelled_at: event.cancelledAt?.toISOString() ?? null, cancelled_reason: event.cancelledReason,
+    created_at: event.createdAt.toISOString(), updated_at: event.updatedAt.toISOString() };
+}
+
+export function toAuctionEventChangeDto(change: AuctionEventChangeRecord) {
+  return { id: change.id, version: change.version, actor_id: change.actorId, reason: change.reason,
+    before: change.before, after: change.after, created_at: change.createdAt.toISOString() };
+}
+
+export function toAuctionLotDto(lot: AuctionLotRecord) {
+  return { id: lot.id, event_id: lot.eventId, process_id: lot.processId, classification: lot.classification,
+    legacy_classification_label: lot.legacyClassificationLabel,
+    classification_pending: Boolean(lot.legacyClassificationLabel && !lot.classification), status: lot.status,
+    created_at: lot.createdAt.toISOString(), updated_at: lot.updatedAt.toISOString() };
+}
 
 // Labels PT-BR (neutralidade white-label: "leilão/arrematação/reciclagem/sucata/autoridade", NUNCA "polícia").
 const OUTCOME_LABELS: Record<AuctionOutcome, string> = {

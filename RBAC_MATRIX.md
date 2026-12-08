@@ -94,11 +94,23 @@ Baseline authorization matrix for the ERP Techsolutions multi-tenant SaaS ERP. T
 - `reports:money:read`: tenant_admin, manager, finance e auditor; protege qualquer relatório que revele valores.
 - `reports:export`: tenant_admin, manager e finance; toda exportação registra usuário, filtros allowlisted, formato e quantidade.
 - Os filtros de filial, pátio e autoridade são reduzidos no servidor ao `UserAccessScope` do ator. Recurso fora do escopo recebe 403 sem consulta cross-tenant.
-- `parties:external_lookup`: consulta paga de proprietário pela placa, leitura do próprio estado/cota e histórico de consultas do processo (L2). Concedida a administradores da organização, `operator`, Operador de pátio e Supervisor de pátio; cada usuário precisa ainda de teto diário configurado por administrador (`tenant_settings:update`). Sem teto, a chamada falha fechada. O backend registra fonte, data, custo e resultado privado, sem sobrescrever dado informado pelo operador. `tenant_settings:update` também lê a lista paginada de tetos e uso da organização, sem dados do proprietário nem custo.
+- `parties:external_lookup`: consulta paga de proprietário e de veículo pela placa, leitura do próprio estado/cota e histórico separado das consultas do processo. A consulta de veículo preenche somente os campos vazios da ficha. Concedida a administradores da organização, `operator`, Operador de pátio e Supervisor de pátio; cada usuário precisa ainda de teto diário configurado por administrador (`tenant_settings:update`). Sem teto, a chamada falha fechada. O backend registra fonte, data, custo e resultado privado, sem sobrescrever dado informado pelo operador. `tenant_settings:update` também lê a lista paginada de tetos e uso da organização, sem dados do proprietário nem custo.
 
 ### Configuração fiscal (B-LEG-M07-01)
 
 - `fiscal_documents:read`: tenant_admin, manager, finance e auditor consultam a configuração fiscal e, a partir de B-LEG-M07-07, os documentos fiscais da própria organização.
+
+### Pessoas e dado pessoal (B-LEG-M08-05P)
+
+- `parties:read` — papéis: `super_admin`, `tenant_admin`, `manager`, `platform_admin`, `legacy_consultation`, `legacy_management_consultation`, `legacy_yard_operator`, `legacy_release_operator`, `legacy_yard_supervisor`, `legacy_unit_manager`, `legacy_unit_authority_manager`, `legacy_finance`, `legacy_complement_notify_presentations`.
+- `parties:read_personal` — papéis: `super_admin`, `tenant_admin`, `manager`, `platform_admin`, `legacy_yard_operator`, `legacy_release_operator`, `legacy_yard_supervisor`, `legacy_unit_manager`, `legacy_unit_authority_manager`, `legacy_finance`, `legacy_complement_notify_presentations`.
+- `parties:create` — papéis: `super_admin`, `tenant_admin`, `platform_admin`, `legacy_yard_operator`, `legacy_release_operator`, `legacy_yard_supervisor`, `legacy_unit_manager`, `legacy_unit_authority_manager`, `legacy_finance`.
+- `parties:update` — papéis: `super_admin`, `tenant_admin`, `platform_admin`, `legacy_yard_supervisor`, `legacy_unit_manager`, `legacy_unit_authority_manager`.
+- `parties:merge` — papéis: `super_admin`, `tenant_admin`, `platform_admin`, `legacy_unit_manager`, `legacy_unit_authority_manager`.
+- `parties:external_lookup` — papéis: `super_admin`, `tenant_admin`, `platform_admin`, `operator`, `legacy_yard_operator`, `legacy_yard_supervisor`. A regra operacional anterior permanece na seção de consulta externa.
+- `parties:update_address` — papéis: `super_admin`, `tenant_admin`, `platform_admin`, `legacy_yard_supervisor`, `legacy_unit_manager`, `legacy_unit_authority_manager`, `legacy_complement_notify_presentations`.
+
+O Gestor vê dado pessoal completo por `D-DONO-0412-GESTOR-CARTA-ENDERECO`; `parties:read_personal` isolada não abre a tela Pessoas. O complemento só corrige endereço. A máscara é aplicada pelo servidor, e as aberturas completas por lista, detalhe, pessoas do processo, cadastro no processo e carta são registradas antes da resposta.
 - `fiscal_config:manage`: tenant_admin e manager cadastram somente novas versões em rascunho; registros não são apagados nem alterados em lugar.
 - Configuração no escopo do grupo exige, além da permissão, a marca ativa de gestor do grupo para a identidade autenticada. Impostos estaduais e federais só aceitam esse escopo. Imposto municipal aceita grupo ou pátio.
 - Nenhuma versão nasce ativa. A ativação depende de decisão posterior do dono e do contador. A API nunca devolve a referência da credencial mantida no cofre.
@@ -251,3 +263,9 @@ A autorização efetiva é a união das categorias, complementos e concessões i
 **B-LEG-M03-03e-a — opções de lançamento do processo:** `GET /api/v1/impound-processes/:id/entry-charge-options` exige `charging:create` e `screen:impound_charges`, com o recorte do processo aplicado pelo servidor. Não concede permissão nova nem acesso ao cadastro do catálogo. A interseção vigente é super_admin, tenant_admin, manager, platform_admin, legacy_yard_supervisor, legacy_unit_manager e legacy_unit_authority_manager; `legacy_release_operator` recebe 403.
 
 - Exceção de leitura de imagem (B-LEG-IMPRESSOS-F2a): qualquer membro autenticado da organização, com papel, pode ler o binário do logotipo por filial ou por pátio, inclusive fora de sua alçada operacional. Isso não concede branches:read, yard:read nem acesso a anexos genéricos; outra organização recebe 404. POST/DELETE do logo continuam com branches:update; nenhuma permissão ou papel novo.
+
+## App do guincho — canal e telas (B-LEG-M10-01a)
+
+O app de campo (Flutter) é só do guincheiro (`D-DONO-1611-APP-SO-GUINCHO`). Usá-lo exige `mobile:tow:access`, e cada tela do app tem chave própria (`D-MIG-PERMISSAO-POR-TELA`): `screen:mobile.workOrders` (Minhas OS, a tela inicial), `screen:mobile.towExecution` (execução do serviço de guincho) e `screen:mobile.towInspection` (vistoria do guincho). Recebem as quatro chaves `field_technician` e `technician`; `super_admin`, `platform_admin` e `tenant_admin` as herdam por construção do catálogo. Nenhum outro papel as recebe, nem categoria ou complemento `legacy_*`: vistoriador e pátio usam a web responsiva, e o agente do órgão usa o portal próprio, sem papel ERP. As telas do app não entram no catálogo de telas da web.
+
+O app passa a ler o perfil do banco, como a web: o ajuste de perfil da organização e a negação individual `deny` vigente valem no app (inclusive nas ações, como `field_location:send` na telemetria). Nesta fatia o canal é informativo: o bootstrap diz `access.channel.tow_app.allowed` e as telas liberadas, mas perfil sem canal ainda recebe 200; a recusa dura é do `B-LEG-M10-07`. O backend continua sendo a autoridade: toda rota do app exige a própria permissão.

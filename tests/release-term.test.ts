@@ -28,6 +28,7 @@ function headers(tenantId: string, role: Role): Record<string, string> {
   };
 }
 
+const SEM_PESSOAL = { "x-permissions": ROLE_PERMISSIONS.manager.filter((p) => p !== "parties:read_personal").join(",") };
 async function getTerm(row: Row, tenantId = row.tenantId, role: Role = "manager", extra: Record<string, string> = {}) {
   const response = await fetch(`${f.baseUrl}/api/v1/impound-processes/${row.processId}/release/term`, {
     headers: { ...headers(tenantId, role), ...extra },
@@ -125,7 +126,7 @@ test("T-F2a-02: dado pessoal novo é mascarado sem permissão e auditado em clar
   const { getMemoryPartyRepositoryForTests } = await import("../src/modules/parties/party.service.js");
   const accesses = getMemoryPartyRepositoryForTests().accesses;
   accesses.length = 0;
-  const masked = await getTerm(f.x1, ORG_A, "manager");
+  const masked = await getTerm(f.x1, ORG_A, "manager", SEM_PESSOAL);
   assert.equal(masked.status, 200);
   assert.equal(masked.body.data.vehicle.ownerDocument, "********901");
   assert.equal(masked.body.data.recipient.phone, "********011");
@@ -287,7 +288,7 @@ test("T-F2a-14: matriz fechada dos 31 papéis deriva do catálogo", async () => 
 });
 
 test("T-F2a-15: serviço sem leitores fecha pela rota antes de qualquer leitura", async () => {
-  const positive = await getTerm(f.x1);
+  const positive = await getTerm(f.x1, ORG_A, "manager", SEM_PESSOAL);
   assert.equal(positive.status, 200);
   assert.equal(positive.body.data.vehicle.plate, "AAAA001");
   assert.equal(positive.body.data.vehicle.ownerDocument, "********901");

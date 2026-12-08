@@ -162,6 +162,25 @@ export type LegacyM09FoundationCounters = {
   readonly seguradoraArchived: number;
 };
 
+export type ProjectLegacyM02InspectionsInput = {
+  readonly sourceSystem: string;
+  readonly importBatchId: string;
+  readonly actorUserId?: string | null;
+  /** Data do original da virada (aaaa-mm-dd): teto de plausibilidade da régua do M01, nunca o relógio da máquina. */
+  readonly snapshotDate: string;
+  /** Entrada por tabela (E2.3-D2): só as 6 tabelas reais do catálogo; nenhuma coluna é adivinhada. */
+  readonly tables: readonly {
+    readonly name: string;
+    readonly rows: readonly Readonly<Record<string, unknown>>[];
+  }[];
+};
+
+export type LegacyM02InspectionCounters = {
+  readonly total: number;
+  readonly projected: number;
+  readonly held: number;
+};
+
 export interface LegacyImportRepository {
   createBatch(tenantId: string, input: CreateLegacyImportBatchInput): Promise<LegacyImportBatch>;
   findBatch(tenantId: string, batchId: string): Promise<LegacyImportBatch | null>;
@@ -189,6 +208,8 @@ export interface LegacyImportRepository {
   projectBranches?(tenantId: string, input: ProjectLegacyBranchesInput): Promise<void>;
   /** B-LEG-M09-01 — fundação de remoção: unidades, reboques, motoristas, credenciais e chamados. */
   projectM09Foundation?(tenantId: string, input: ProjectLegacyM09FoundationInput): Promise<LegacyM09FoundationCounters>;
+  /** B-LEG-M02-15a — projetor de vistorias históricas: planeja e grava ChecklistRun + LegacyInspectionMap em transação única. */
+  projectM02Inspections?(tenantId: string, input: ProjectLegacyM02InspectionsInput): Promise<LegacyM02InspectionCounters>;
   /** Devolve, dentre `branchIds`, só os que são filiais da organização `tenantId` (RLS + filtro explícito). */
   listTenantBranchIds(tenantId: string, branchIds: readonly string[]): Promise<readonly string[]>;
   listRecordMapsByNormalizedSource(

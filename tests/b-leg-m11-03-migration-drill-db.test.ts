@@ -40,7 +40,9 @@ const migratedLegacyRolePermissions = (): Map<string, Set<string>> => {
   );
   const knownScreenPermissions = new Set<string>();
 
-  for (const statement of permissionMigrations.flatMap((source) => source.split(";"))) {
+  for (const statement of permissionMigrations.flatMap((source) =>
+    source.split("\n").filter((line) => !line.trimStart().startsWith("--")).join("\n").split(";"),
+  )) {
     const arrayTargets = statement.match(/r\.key IN \(([^)]+)\)/)?.[1];
     if (/INSERT INTO permissions/.test(statement)) {
       sqlStringList(statement)

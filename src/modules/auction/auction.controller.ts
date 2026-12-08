@@ -4,9 +4,52 @@ import { recordRequestAuditBestEffort } from "../core-saas/audit/audit-request-c
 import { requireTenantContext } from "../core-saas/middleware/rbac.middleware.js";
 import { readRouteParam } from "../core-saas/routes/http.js";
 import { toAuctionViewDto, toRecordAttemptDto, toRecordSaleDto, toRegisterEdictDto, toSetAppraisalDto } from "./auction.dto.js";
+import { toAuctionEventChangeDto, toAuctionEventDto, toAuctionLotDto } from "./auction.dto.js";
+import { createDefaultAuctionEventService, type AuctionEventService } from "./auction.service.js";
 import type { AuctionService } from "./auction.service.js";
 
 export type AuctionServiceResolver = () => Promise<AuctionService>;
+
+export class AuctionEventController {
+  constructor(private readonly resolveService: () => Promise<AuctionEventService> = createDefaultAuctionEventService) {}
+
+  async create(request: Request) {
+    const result = await (await this.resolveService()).create(requireTenantContext(request), request.body ?? {});
+    if (result.created) await recordRequestAuditBestEffort(request, { action: "auction.event.created", resourceType: "auction_event",
+      resourceId: result.event.id, outcome: "success", severity: "info", metadata: { version: 1 } });
+    return { status: result.created ? 201 : 200, body: toAuctionEventDto(result.event) };
+  }
+  async list(request: Request) {
+    const result = await (await this.resolveService()).list(requireTenantContext(request), request.query);
+    return { body: { items: result.items.map(({ event, lotCount }) => ({ ...toAuctionEventDto(event), lot_count: lotCount })), total: result.total } };
+  }
+  async get(request: Request) {
+    const result = await (await this.resolveService()).get(requireTenantContext(request), readRouteParam(request.params.eventId));
+    return { body: { ...toAuctionEventDto(result.event), changes: result.changes.map(toAuctionEventChangeDto) } };
+  }
+  async update(request: Request) {
+    const event = await (await this.resolveService()).update(requireTenantContext(request), readRouteParam(request.params.eventId), request.body ?? {});
+    await recordRequestAuditBestEffort(request, { action: "auction.event.updated", resourceType: "auction_event",
+      resourceId: event.id, outcome: "success", severity: "info", metadata: { version: event.version } });
+    return { body: toAuctionEventDto(event) };
+  }
+  async cancel(request: Request) {
+    const event = await (await this.resolveService()).cancel(requireTenantContext(request), readRouteParam(request.params.eventId), request.body ?? {});
+    await recordRequestAuditBestEffort(request, { action: "auction.event.cancelled", resourceType: "auction_event",
+      resourceId: event.id, outcome: "success", severity: "warning", metadata: { version: event.version } });
+    return { body: toAuctionEventDto(event) };
+  }
+  async addLot(request: Request) {
+    const result = await (await this.resolveService()).addLot(requireTenantContext(request), readRouteParam(request.params.eventId), request.body ?? {});
+    if (result.created) await recordRequestAuditBestEffort(request, { action: "auction.event.lot_added", resourceType: "auction_lot",
+      resourceId: result.lot.id, outcome: "success", severity: "info", metadata: { eventId: result.lot.eventId } });
+    return { status: result.created ? 201 : 200, body: toAuctionLotDto(result.lot) };
+  }
+  async listLots(request: Request) {
+    const result = await (await this.resolveService()).listLots(requireTenantContext(request), readRouteParam(request.params.eventId), request.query);
+    return { body: { items: result.items.map(toAuctionLotDto), total: result.total } };
+  }
+}
 
 export class AuctionController {
   constructor(private readonly resolveService: AuctionServiceResolver) {}

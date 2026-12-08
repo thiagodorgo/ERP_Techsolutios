@@ -64,15 +64,11 @@
     "tests/b-o6r-12-regime-snapshot-db.test.ts",
     "tests/bapporg2s_2s-migration-drill-db.test.ts",
     "tests/bapporg2s_centavos-db.test.ts",
-    "tests/bapporg2s_concessao-db.test.ts",
     "tests/bapporg2s_concessao-origem-db.test.ts",
     "tests/bapporg2s_k_tests-db.test.ts",
     "tests/bapporg2s_login-conexao-db.test.ts",
     "tests/bapporg2s_login-pares-db.test.ts",
     "tests/bapporg2s_senha-concessao-db.test.ts",
-    "tests/bapporg2s_senha-corrida-db.test.ts",
-    "tests/bapporg2s_senha-db.test.ts",
-    "tests/bapporg2s_trava-rotas-db.test.ts",
     "tests/bapporg2s_trava-rotas-s1-db.test.ts",
     "tests/bapporg2sc_grant-guard-db.test.ts",
     "tests/bgui02-ordem-por-etapa-db.test.ts",
@@ -171,6 +167,10 @@
     "tests/work-order-invoicing-migration-drill-db.test.ts"
   ],
   "postgresSerial": [
-    "tests/bapporg2s_latencia-db.test.ts"
+    "tests/bapporg2s_concessao-db.test.ts",
+    "tests/bapporg2s_latencia-db.test.ts",
+    "tests/bapporg2s_senha-corrida-db.test.ts",
+    "tests/bapporg2s_senha-db.test.ts",
+    "tests/bapporg2s_trava-rotas-db.test.ts"
   ]
 }
