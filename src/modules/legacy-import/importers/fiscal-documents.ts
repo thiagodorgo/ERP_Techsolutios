@@ -171,7 +171,7 @@ export function legacyFiscalTypeCode(value: unknown): string {
 }
 
 const FISCAL_CREDENTIAL_KEY =
-  /^(?:token|access[_-]?token|refresh[_-]?token|authorization|bearer|password|senha|secret|api[_-]?key|apikey|key|credential|credencial|bucket|storage[_-]?key|file[_-]?url|absolute[_-]?path|local[_-]?path|path|base64|file[_-]?data|binary|tenant[_-]?id)$/i;
+  /^(?:token|access[_-]?token|refresh[_-]?token|authorization|bearer|password|senha[_-]?certificado|senha|client[_-]?secret|secret|x[_-]?api[_-]?key|api[_-]?key|apikey|chave[_-]?privada|key|credential|credencial|bucket|storage[_-]?key|file[_-]?url|absolute[_-]?path|local[_-]?path|path|base64|file[_-]?data|binary|tenant[_-]?id)$/i;
 const FISCAL_BASE64_DATA_URI = /^data:[^;,]+;base64,/i;
 const FISCAL_RAW_BASE64 = /^(?:[A-Za-z0-9+/]{4}){16,}(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/;
 

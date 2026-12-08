@@ -187,11 +187,11 @@ export class PrismaFinancialTitleRepository implements FinancialTitleRepository,
     return records.map(mapRecord);
   }
 
-  // E1-3 — janela da chave legada: o título MAIS ANTIGO com a mesma client_action_id na organização
-  // (criado antes do merge, quando a chave não tinha índice único). Determinístico: created_at, id.
-  async findFirstByClientActionId(tenantId: string, clientActionId: string): Promise<FinancialTitle | undefined> {
+  // E1-3 — janela da chave legada: o título MAIS ANTIGO DAQUELE ator com a mesma client_action_id
+  // (criado antes do merge, quando a chave não tinha índice único). Determinístico por ator: created_at, id.
+  async findFirstByClientActionId(tenantId: string, actorUserId: string, clientActionId: string): Promise<FinancialTitle | undefined> {
     const record = await this.client.financialTitle.findFirst({
-      where: { tenant_id: tenantId, client_action_id: clientActionId },
+      where: { tenant_id: tenantId, created_by: actorUserId, client_action_id: clientActionId },
       orderBy: [{ created_at: "asc" }, { id: "asc" }],
     });
     return record ? mapRecord(record) : undefined;
@@ -417,8 +417,8 @@ export class RlsPrismaFinancialTitleRepository implements FinancialTitleReposito
   listByLaunch(tenantId: string, launchId: string): Promise<FinancialTitle[]> {
     return withTenantRls(this.prismaClient, tenantId, (tx) => new PrismaFinancialTitleRepository(tx).listByLaunch(tenantId, launchId));
   }
-  findFirstByClientActionId(tenantId: string, clientActionId: string): Promise<FinancialTitle | undefined> {
-    return withTenantRls(this.prismaClient, tenantId, (tx) => new PrismaFinancialTitleRepository(tx).findFirstByClientActionId(tenantId, clientActionId));
+  findFirstByClientActionId(tenantId: string, actorUserId: string, clientActionId: string): Promise<FinancialTitle | undefined> {
+    return withTenantRls(this.prismaClient, tenantId, (tx) => new PrismaFinancialTitleRepository(tx).findFirstByClientActionId(tenantId, actorUserId, clientActionId));
   }
   findMaxNumericDocument(tenantId: string, direction: string): Promise<string | undefined> {
     return withTenantRls(this.prismaClient, tenantId, (tx) => new PrismaFinancialTitleRepository(tx).findMaxNumericDocument(tenantId, direction));

@@ -53,7 +53,7 @@ export interface FinancialTitleRepository {
   // (janela E1-3: criados antes do merge) e o maior `document` PURAMENTE NUMÉRICO (^[0-9]{1,9}$) entre
   // os títulos não excluídos da organização e da direção (next-document; sem nenhum -> undefined).
   listByLaunch(tenantId: string, launchId: string): Promise<FinancialTitle[]>;
-  findFirstByClientActionId(tenantId: string, clientActionId: string): Promise<FinancialTitle | undefined>;
+  findFirstByClientActionId(tenantId: string, actorUserId: string, clientActionId: string): Promise<FinancialTitle | undefined>;
   findMaxNumericDocument(tenantId: string, direction: string): Promise<string | undefined>;
   reset?(): void;
 }
@@ -329,11 +329,11 @@ export class InMemoryFinancialTitleRepository implements FinancialTitleRepositor
       .sort((left, right) => (left.installmentNumber ?? 0) - (right.installmentNumber ?? 0) || (left.id < right.id ? -1 : left.id > right.id ? 1 : 0));
   }
 
-  // E1-3 — janela da chave legada: o título MAIS ANTIGO com a mesma client_action_id na organização
-  // (criado antes do merge; N-1 podia ter duplicado — devolve o primeiro, determinístico).
-  async findFirstByClientActionId(tenantId: string, clientActionId: string): Promise<FinancialTitle | undefined> {
+  // E1-3 — janela da chave legada: o título MAIS ANTIGO DAQUELE ator com a mesma client_action_id
+  // (criado antes do merge; N-1 podia ter duplicado — devolve o primeiro do ator, determinístico).
+  async findFirstByClientActionId(tenantId: string, actorUserId: string, clientActionId: string): Promise<FinancialTitle | undefined> {
     return [...this.titles.values()]
-      .filter((title) => title.tenantId === tenantId && title.clientActionId === clientActionId)
+      .filter((title) => title.tenantId === tenantId && title.createdBy === actorUserId && title.clientActionId === clientActionId)
       .sort((left, right) => left.createdAt.getTime() - right.createdAt.getTime() || (left.id < right.id ? -1 : left.id > right.id ? 1 : 0))[0];
   }
 
