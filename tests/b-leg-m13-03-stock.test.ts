@@ -394,7 +394,8 @@ test("T-guard — rota exige reports:read + reports:money:read; option A do dono
     assert.ok(ROLE_PERMISSIONS[role].includes("reports:money:read"), `${role} vê estoque com saldo`);
   }
   for (const role of ["operator", "inventory", "technician", "field_dispatcher", "support"] as const) {
-    assert.ok(!ROLE_PERMISSIONS[role].includes("reports:money:read"), `${role} segue sem reports:money:read`);
+    const granted: readonly string[] = ROLE_PERMISSIONS[role];
+    assert.ok(!granted.includes("reports:money:read"), `${role} segue sem reports:money:read`);
   }
 
   resetReportRuntimeForTests();
