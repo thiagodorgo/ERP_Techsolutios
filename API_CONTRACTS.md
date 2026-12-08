@@ -1007,6 +1007,7 @@ Fontes: `financial-accounts/`, `financial-titles/` (+ `payable-source.routes.ts`
 | PATCH | `/financial-entries/:id/reconcile` | `financial_entries:update` (+ `financial_entries:unreconcile` ou a política da organização para `reconciled:false`) | Concilia/desconcilia lançamento. B-SAN3-12a: CAS OBRIGATÓRIO por estado lógico (`expected_reconciled` + `expected_reconciled_at`). |
 | GET | `/financial-entries/reconciliation-policy` | `financial_entries:read` | B-SAN3-12a: `{ canUnreconcile, delegatedToFinance }` calculado para o ator. |
 | GET | `/financial-entries/aggregate` | `financial_entries:read` | B-SAN3-12a: contagem e somas do extrato no servidor, buckets no fuso do negócio. |
+| GET | `/financial-settlements` | `financial_entries:read` + lado do título (`canActOnTitle`) | B-LEG-M04-03a (`financial_lists@2026-12-09.b-leg-m04-03a`, abaixo): listas de liquidações `?view=received\|paid` (Recebidos/Pagos), uma linha por lançamento de título, `aggregate: { count, amountCents }` do recorte inteiro, período pela data do pagamento (R9). Só leitura; classe de módulo `{finance}`. |
 | GET | `/financial-accounts/:id/balance` | `financial_entries:read` | Saldo/extrato da conta. |
 | GET | `/financial-periods` (+ `/:period`) | `financial_period:read` | Competências / fechamento de período. |
 | POST | `/financial-periods/:period/close` · `/reopen` | `financial_period:close` / `:reopen` | Fecha/reabre competência (trava retroativa + snapshot). |
@@ -1282,6 +1283,49 @@ Erros saem no envelope de sempre `{ error: { code, reason, message } }`; os que 
   `amount_below_paid`, `title_has_payments`, `title_has_pending_cheque`, `installment_sum_mismatch`,
   `installment_amount_too_small`, `invalid_amount_precision`, `client_action_conflict`,
   `direction_forbidden`.
+**Listas do Financeiro — títulos em aberto e liquidações (`financial_lists@2026-12-09.b-leg-m04-03a`):**
+
+- `GET /api/v1/financial-titles?view=receivable_open|payable_open` — permissão de LEITURA
+  (`financial_titles:read` OU a chave do lado; regra por lado da 02a). A vista seleciona o predicado de
+  ABERTO: `status ∈ {open, scheduled, partially_paid, in_dispute}` e `deleted_at IS NULL` (quitada e
+  cancelada ficam fora; a parcial aparece em aberto ENQUANTO houver saldo e, ao mesmo tempo, nas
+  liquidações). Filtros: `party_id`, `party_name` (busca normalizada — sem acento, sem maiúsculas),
+  `document_type_id` (forma PREVISTA, do título), `financial_category_id`, `cost_center_id`,
+  `origin_category_id`, `account_id`, `search` (nome OU documento, normalizado), `from`/`to` (período do
+  VENCIMENTO, R9), `direction`, `status`, `overdue`, `limit` (1–100, padrão 20), `offset`.
+- **Datas CIVIS (R9).** Com `view`, `from`/`to` são `YYYY-MM-DD` inclusivos interpretados no fuso do
+  negócio; a data civil do vencimento ancorado em meia-noite UTC EXATA ("só data" do legado) é a data UTC,
+  e a de qualquer outro instante é a data no fuso do negócio. Formato ou dia inválido → `400
+  FINANCIAL_TITLE_FILTER_INVALID` (`invalid_from`/`invalid_to`). SEM `view`, a rota responde EXATAMENTE
+  como antes (filtros lenientes, envelope sem `aggregate`).
+- **Resposta com `view`:** o envelope de hoje (`items[]` com os campos atuais, `pagination: { limit,
+  offset, total }`) ganha `aggregate: { count, amountCents, paidCents, balanceCents }` — os totais do
+  RECORTE INTEIRO (R8), somados no servidor ANTES de `limit`/`offset` e em CENTAVOS (R1);
+  `balanceCents = amountCents - paidCents` (o abatimento entra na fatia 03d). Ordem da vista: vencimento
+  CIVIL asc, `id` desc. O recorte de lado do ator vale nas linhas E no `aggregate`.
+- `GET /api/v1/financial-settlements?view=received|paid` — `view` OBRIGATÓRIA e estrita
+  (`received` = baixas de títulos a receber, financeiro-008; `paid` = a pagar, financeiro-012). Portão:
+  `financial_entries:read` + regra por lado do título da vista (sem o lado → `403
+  FINANCIAL_SETTLEMENT_FORBIDDEN` `direction_forbidden`). Classe de módulo `{finance}`
+  (organização sem Financeiro → `403 module_not_enabled`).
+- **Liquidação** = UMA linha por LANÇAMENTO: lançamento com `title_id`, não apagado, que NÃO é
+  contra-lançamento (`reversal_of` nulo) e NÃO tem estorno ativo (nenhum contra-lançamento vivo apontando
+  para ele). Estornado e contra-lançamento ficam FORA das duas listas (o dinheiro voltou); lançamento
+  avulso (sem título) não é liquidação. O mesmo título aparece nas duas listas enquanto houver saldo.
+- Filtros: os mesmos do título (`party_id`, `party_name`, `search`, `cost_center_id`,
+  `financial_category_id`, `origin_category_id`, `document_type_id` — do TÍTULO) MAIS `payment_method`
+  (forma REALIZADA, do lançamento — campo DIFERENTE da forma prevista) e `account_id` (a conta onde o
+  dinheiro ANDOU, do lançamento — não a conta prevista do título); `from`/`to` são datas civis (R9) pela
+  DATA DO PAGAMENTO (`occurred_at`), nunca pelo vencimento. `limit`/`offset` como na lista de títulos.
+- **Resposta:** `{ items: [ { entryId, titleId, occurredAt (ISO), amountCents, paymentMethod, accountId,
+  partyName, document } ], aggregate: { count, amountCents }, limit, offset }`. `aggregate` é o total do
+  recorte inteiro (R8) e soma SÓ o dinheiro dos lançamentos (R2 — o valor nominal do título nunca entra;
+  o abatimento entra na fatia 03d). Ordem: `occurred_at` desc, `id` desc.
+- Erros de parâmetro nas duas rotas: `view` fora da lista fechada (ou ausente em `settlements`) → `400
+  invalid_view`; data inválida → `400 invalid_from`/`invalid_to`; `limit` fora de 1–100 → `400
+  invalid_limit`; `offset` negativo → `400 invalid_offset`. Nenhuma resposta traz `tenant_id` (§2.8).
+  Nenhuma escrita de dinheiro passa por estas rotas (a baixa segue em `POST /financial-titles/:id/pay`).
+
 **Invariantes de mutação de título (`financial_title_mutation@2026-10-21.b-san3-20`, apenso a `@2026-08-20.b-o6r-02-f6`):**
 
 - `PATCH /financial-titles/:id` é CAS tenant-scoped. Se `amount < paidAmount`, retorna `422`
