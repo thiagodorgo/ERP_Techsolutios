@@ -9,6 +9,7 @@ import type { VehicleTypeRepository } from "../vehicle-types/vehicle-types.repos
 import type { ProcessPartyRoleRepository } from "../parties/process-party.repository.js";
 import type { PartyRepository } from "../parties/party.repository.js";
 import type { ImpoundRepository } from "../impound/impound.repository.js";
+import type { ChargeTermItems, ChargeTermItemsReader } from "../charging/charge.term-items.js";
 
 export type ReleaseActorContext = {
   readonly tenantId: string;
@@ -96,6 +97,8 @@ export type ReleaseTermReaders = {
   readonly processParties: Pick<ProcessPartyRoleRepository, "listByProcess">;
   readonly parties: Pick<PartyRepository, "findLegalParty" | "findById" | "logAccess">;
   readonly events: Pick<ImpoundRepository, "listEvents">;
+  // B-LEG-IMPRESSOS-F2c-srv — os itens cobrados do termo (charge.term-items.ts). undefined = processo inexistente.
+  readonly chargeTermItems: ChargeTermItemsReader;
 };
 
 export type ReleaseTerm = {
@@ -106,6 +109,8 @@ export type ReleaseTerm = {
   readonly recipient: { readonly name: string; readonly document: string; readonly documentKind: "CPF_CNPJ" | "FOREIGN"; readonly phone: string };
   readonly yard: { readonly addressLine: string; readonly neighborhood: string; readonly cityState: string; readonly city: string };
   readonly amount: { readonly receivedTotal: string; readonly paidAt: string | null; readonly releasedAt: string | null };
+  // B-LEG-IMPRESSOS-F2c-srv, P-F2c-2 = A — todo papel que lê o termo recebe os itens cobrados.
+  readonly charges: ChargeTermItems;
   readonly personalDataRead: boolean;
 };
 

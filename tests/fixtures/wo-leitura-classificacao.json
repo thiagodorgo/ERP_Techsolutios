@@ -15,6 +15,15 @@
     "classe": "SEM-DADO-DE-OS",
     "nota": "permissão no serviço; work_order não registrado em attachment-entity-resolver"
   },
+  "GET /api/v1/auction-events": {
+    "classe": "NAO-ALCANCADA"
+  },
+  "GET /api/v1/auction-events/:eventId": {
+    "classe": "NAO-ALCANCADA"
+  },
+  "GET /api/v1/auction-events/:eventId/lots": {
+    "classe": "NAO-ALCANCADA"
+  },
   "GET /api/v1/audit-events": {
     "classe": "NAO-ALCANCADA"
   },
@@ -327,10 +336,16 @@
   "GET /api/v1/impound-processes/:processId/documents/:documentId/versions": {
     "classe": "SEM-DADO-DE-OS"
   },
+  "GET /api/v1/impound-processes/:processId/entry-charge-options": {
+    "classe": "NAO-ALCANCADA"
+  },
   "GET /api/v1/impound-processes/:processId/events": {
     "classe": "SEM-DADO-DE-OS"
   },
   "GET /api/v1/impound-processes/:processId/external-owner-lookups": {
+    "classe": "NAO-ALCANCADA"
+  },
+  "GET /api/v1/impound-processes/:processId/external-vehicle-lookups": {
     "classe": "NAO-ALCANCADA"
   },
   "GET /api/v1/impound-processes/:processId/inspection": {
@@ -475,6 +490,12 @@
     "classe": "SEM-DADO-DE-OS"
   },
   "GET /api/v1/mobile/technician/stock": {
+    "classe": "SEM-DADO-DE-OS"
+  },
+  "GET /api/v1/mobile/yard-checklists/:processId/available": {
+    "classe": "SEM-DADO-DE-OS"
+  },
+  "GET /api/v1/mobile/yard-processes": {
     "classe": "SEM-DADO-DE-OS"
   },
   "GET /api/v1/navigation/menu": {
@@ -960,6 +981,10 @@
     "nota": "camada sem rota própria; a resposta vem da rota de mesmo caminho ou do 404"
   },
   "MIDDLEWARE /api/v1/me · tenantContextMiddleware": {
+    "classe": "CAMADA-COM-CAMINHO",
+    "nota": "camada sem rota própria; a resposta vem da rota de mesmo caminho ou do 404"
+  },
+  "MIDDLEWARE /api/v1/mobile · (anônima)": {
     "classe": "CAMADA-COM-CAMINHO",
     "nota": "camada sem rota própria; a resposta vem da rota de mesmo caminho ou do 404"
   },

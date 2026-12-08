@@ -18766,6 +18766,36 @@ Origem de todas: o diário do orquestrador fora do repositório (`REGISTRO-PENDE
 - **fato:** com o aceite do texto antigo (`2026-11.b-san3-17.v1`), o portão fecha pedindo o aviso novo, mas o envio de posição (`field_location_service.dart`: `positionsStillAllowed` = aceito e registrado) e o envio da telemetria (só `settleDecision`) ainda mandam as posições colhidas sob o aceite antigo. A P1 (a) diz que nenhuma posição sai com o portão fechado. As posições foram colhidas com aceite válido e o servidor ainda guarda esse aceite; o conserto exige `field_location_service.dart` e `lib/core/telemetry/**`, proibidos no B-LOC-GATE-APP.
 - **critério de encerramento:** com o aviso mudado e ainda não aceito, o passe não envia posição nem telemetria com coordenada (teste no molde do F5 do `b129_location_gate_fila_test.dart`, com mutação), sem apagar o que foi colhido antes.
 
+## P-M10-01-CHAVE-TELA-MAIUSCULA (2026-12-05) — chave de permissão com maiúscula some do perfil resolvido no banco — ALTA
+
+- **status:** FECHADA no PR do B-LEG-M10-01a (2026-12-06; vale no merge) — a saída foi escolhida pelo dono (`D-DONO-0512-CHAVE-CAIXA-A`: bloco próprio para TODAS as chaves) e entrou na main pelo #767 (`B-RBAC-CHAVE-CAIXA`, `canonicalizePermission`), que provou as chaves de tela da web no banco (`tests/b-rbac-chave-caixa-db.test.ts`). No ramo da 01a com a main integrada, sem mudar o código da 01a, T-A6a–d ficaram verdes (`tests/b-leg-m10-01a-mobile-access-db.test.ts`, 7/7 sob papel sem bypass) e vermelhos com o código da 01a fora · **gravidade:** ALTA de permissão · **dono:** dono do produto (decisão) + orquestrador (emenda) · **bloqueia:** o critério A6 da fatia 01a do `B-LEG-M10-01` e, na main, as 29 chaves de tela da web herdadas do M11-03/M14-08.
+- **fato:** `isValidPermission` normaliza a chave para minúsculas e a compara com um conjunto case-sensitive montado a partir de `PERMISSION_CATALOG`; toda chave não-minúscula é descartada pelo `.filter(isValidPermission)` do resolvedor de RBAC persistente. Medido: 403 chaves no catálogo, 32 não-minúsculas; 2999 grants, 334 invisíveis, em 13 papéis. Na 01a isso esvazia `access.screens` e `access.home` no modo banco, que é o modo de produção. Registro completo e as três saídas possíveis: `decisoes.md`, `D-LEG-M10-01a-DIVERGENCIAS`, item D-6. Nenhuma saída foi escolhida pelo dev.
+- **critério de encerramento:** emenda escrita ao plano escolhendo uma das saídas (ou outra), com o alcance medido; depois, `access.screens` do guincheiro real no modo banco traz as três telas na ordem do registro (T-A6a–d verdes) e nenhuma chave de tela da web some do perfil resolvido.
+
+## P-M10-01-CANAL-DURO (2026-12-05) — recusa dura de canal no bootstrap do app — MÉDIA
+
+- **status:** ABERTA · **gravidade:** MÉDIA · **dono:** `B-LEG-M10-07` · **bloqueia:** não (na 01a o canal é informativo, leitura L-1).
+- **fato:** a 01a devolve `access.channel.tow_app = { allowed: false, reason: "profile_without_tow_app" }` com **200**; quem não é guincheiro continua baixando o bootstrap como hoje, sem dado novo.
+- **critério de encerramento:** ligar o 403 `channel_not_allowed` no bootstrap para perfil sem canal, junto da tela do app que o trata.
+
+## P-M10-01-ESTADO-SEM-CONSTANTE (2026-12-05) — ação de escrita cujo serviço não exporta a constante de estado — MÉDIA
+
+- **status:** ABERTA · **gravidade:** MÉDIA · **dono:** `B-LEG-M10-05` · **bloqueia:** não a 01a (é da fatia 01c).
+- **fato:** o registro de ações do menu ⋮ (01c) importa a constante de estado do serviço; onde o serviço não exporta constante, a entrada fica `"any"` e o estado é garantido pelo 409 do servidor, sem inventar regra.
+- **critério de encerramento:** o serviço exporta a constante de estado e a entrada do registro passa a apontar para ela por referência (identidade, não cópia).
+
+## P-M10-01-APP-CONTEXTO-PLATAFORMA (2026-12-05) — ator com contexto de plataforma no app do guincho — MÉDIA
+
+- **status:** ABERTA · **gravidade:** MÉDIA · **dono:** `B-LEG-M10-07` · **bloqueia:** não.
+- **fato:** o ator com `tenantId = "platform"` no app passa pelo resolvedor do banco como nos outros 70 roteadores; a 01a não mediu se esse caminho responde 500 (`AUTHORIZATION_CONTEXT_ERROR`).
+- **critério de encerramento:** medir o contexto de plataforma no app e, se responder 500, decidir com o M10-07 o comportamento (recusa explícita ou opt-in), com teste.
+
+## P-M10-01-FILA-TROCA-DE-ORG (2026-12-05) — troca de organização com fila pendente nos dois lados — MÉDIA
+
+- **status:** ABERTA · **gravidade:** MÉDIA · **dono:** `B-LEG-M10-07` · **bloqueia:** não a 01a (a fatia não altera a fila nem `mobile/flutter_app/lib/**`).
+- **fato:** o teste exigido em `PLANO/M10.md` §6 para o `B-LEG-M10-01` (troca de organização com fila pendente, l.327) fica com o M10-07; o §6 daquele bloco já lista "fila pendente" (l.375), mas o caso COMBINADO precisa ser nomeado e provado. Registrado pela Emenda 1, E-3.
+- **critério de encerramento (obrigatório no M10-07):** teste Flutter de ponta a ponta `T-M10-07-FILA-TROCA-DE-ORG` em `mobile/flutter_app/test/features/`, no plano reemitido, executado com o Dart/Flutter do CI: item pendente de A e item pendente de B, troca A→B com sessão válida, prova de que só a fila de B é enviada na sessão B, item de A permanece intacto e sai ao voltar a A; falha ou timeout de troca mantém a sessão e ambas as filas; nenhum envio usa a organização errada. Mutação literal de controle já ancorada na main: em `mobile/flutter_app/lib/core/auth/tenant_switch_orchestrator.dart`, trocar a ocorrência única de `port.releaseAfterSessionChange(switchedTo: switched ? tenantId : null);` por `port.releaseAfterSessionChange(switchedTo: null);`.
+
 ## P-LEG-M11-06B-DICIONARIO-PERMISSOES (2026-12-05) — a tela Perfis de acesso não tem nome em português para toda ação — MÉDIA
 
 - **status:** ABERTA · **gravidade:** MÉDIA · **dono:** bloco de catálogo de rótulos de permissão (trilha de Usuários e perfis) · **bloqueia:** não.
@@ -18878,3 +18908,67 @@ Origem de todas: o diário do orquestrador fora do repositório (`REGISTRO-PENDE
 - **status:** FECHADA (2026-12-06, PR #774, Emenda 6 do plano: vale o velho, 10 pt com a mesma fonte e cor da declaração, pelo limite do dono `D-DONO-0512-IMPRESSOS-IGUAL-LEGADO`; folha ajustada, teste "T-imp-02 rodapé do recibo" vermelho com 8 pt no head 4ec50fff6 e verde com 10 pt; raster das 4 variantes refeito, faixa 790–810 pt com 0 px de diferença > 64). Valor anterior: ABERTA · **gravidade:** BAIXA (leitura do bloco, declarada) · **dono:** emenda do plano B-LEG-IMPRESSOS-F2 · **bloqueia:** não a F2b.
 - **fato:** no raster da F2b, a nota de rodapé do velho sai em 10 pt: o tamanho 10 definido antes da declaração continua valendo até o rodapé no molde do acervo. O §1.1 #43 do plano diz 8 pt, e a F2b seguiu o plano. O dev não decidiu a divergência.
 - **critério de encerramento:** emenda do plano fixando o corpo (8 ou 10 pt) e, se mudar, o ajuste da folha com o raster refeito.
+
+## P-IMP-F2C-ITENS-COBRADOS (2026-12-06) — itens cobrados no termo de liberação
+
+- **status:** ABERTA · **gravidade:** MÉDIA · **dono:** F2c-srv (este PR) e F2c-web · **bloqueia:** a F2c-web.
+- **fato:** a entrega tem duas fatias. A F2c-srv põe `charges` no DTO do termo (B-LEG-IMPRESSOS-F2c-srv); a F2c-web desenha a tabela na folha.
+- **critério de encerramento:** F2c-srv e F2c-web mergeadas.
+
+## P-IMP-F2C-NAO-CABE-NO-MOLDE (2026-12-06) — itens ou observação que não cabem no molde
+
+- **status:** ABERTA · **gravidade:** MÉDIA · **dono:** F2c-web · **bloqueia:** o PR final da F2c-web.
+- **fato:** o dono respondeu P-F2c-1 = B (igual ao antigo enquanto cabe; quando não cabe, o resto da folha desce, todos os itens saem e a observação quebra em linhas). A F2c-srv não muda por isso.
+- **critério de encerramento:** F2c-web mergeada com a opção B e os testes de excesso.
+
+## P-IMP-F2C-OPERADOR-DE-PATIO-ITENS (2026-12-06) — o operador de pátio vê os itens no termo
+
+- **status:** ABERTA · **gravidade:** MÉDIA · **dono:** F2c-srv (este PR) · **bloqueia:** não.
+- **fato:** o dono respondeu P-F2c-2 = A. A F2c-srv liga os itens no termo para os 9 perfis que o leem, sem guarda `charging:read`; T-F2c-09 trava a lista e T-F2c-12 prova que as rotas de cobrança seguem fechadas ao operador de pátio.
+- **critério de encerramento:** merge da F2c-srv.
+
+## P-IMP-F2C-JUDICIAL-ITENS (2026-12-06) — itens e saldo no termo judicial
+
+- **status:** ABERTA · **gravidade:** MÉDIA · **dono:** `B-LEG-M01-01` 01b · **bloqueia:** não a F2c.
+- **fato:** no termo judicial a tabela de itens e o saldo devedor vêm da 01b; a F2c não os liga.
+- **critério de encerramento:** a 01b entrega o dado e o bloco dela o liga ao termo judicial.
+
+## P-IMP-F2C-EMENDA-RESPOSTA (2026-12-06) — emenda de resposta às P-F2c-2 e P-F2c-3 não escrita
+
+- **status:** ABERTA · **gravidade:** BAIXA (leitura do dev, declarada) · **dono:** planejador do plano F2 · **bloqueia:** não.
+- **fato:** o plano F2 (E4.2/E4.3) pedia uma emenda de resposta antes do código das opções A (matriz, guarda e mutações M-F2c-06 e M-F2c-10). As respostas chegaram sem a emenda. O dev da F2c-srv aplicou a opção A como o plano a descreve e executou duas mutações extras declaradas no lugar das que não têm âncora sob A (diário do dev e corpo do PR).
+- **critério de encerramento:** a junta da F2c-srv aceita as leituras, ou a emenda é escrita e a diferença vira conserto.
+
+## P-INSTAVEL-APROVDUR-T3-5S (2026-12-07) — `tests/b-aprov-duraveis-atomic-db.test.ts` T3(i)/T3(j) estouram o limite de 5 s da transação interativa sob carga
+
+- **status:** ABERTA · **gravidade:** MÉDIA (teste instável; leitura do redator) · **escopo:** `pre-existente` (o arquivo não foi tocado pelo bloco que o viu cair) · **dono:** bloco de arnês `B-ARNES-APROVDUR-5S`, aberto em 2026-12-07 (diagnóstico e plano: `arnes-aprovdur-cl-713`) · **bloqueia:** não; pela `D-DONO-0312-TESTE-INSTAVEL-MORRE` (§C7 item 13(f)) morre no bloco de arnês, e rerun não fecha o assunto.
+- **N e forma:** medido em 06/12 pelo dev do arnês 40P01 (rodadas locais na forma do job `backend-postgres`): na rodada 21, 3 vermelhos do mesmo arquivo; na rodada 30, T3(i) e T3(j) — `Transaction API error: A query cannot be executed on an expired transaction. The timeout for this transaction was 5000 ms, however 5117 ms / 5050 ms passed`. Paralelos 89/90 (laço limpo) e 87/90 (laço com carga extra). Na CI ainda não apareceu.
+- **causa (hipótese, a medir pelo bloco):** o relógio padrão de 5 s da transação interativa do Prisma, sob carga; falta classificar se é defeito do arnês ou do produto.
+- **critério de encerramento:** o bloco de arnês mergeado com a causa medida e o conserto determinístico (sem `sleep`, timeout maior, retry, skip ou asserção removida), com o vermelho-controle registrado; se a causa for do produto e grave, o bloco para e a pendência sobe.
+
+## P-M14-LOTE2-PERGUNTAS-ABERTAS (2026-12-07) — importador do legado: 14 das 26 perguntas do M14 seguem abertas
+
+- **status:** ABERTA · **gravidade:** MÉDIA · **dono:** o dono (lote de perguntas M8) · **bloqueia:** os blocos do importador que dependem de cada resposta; o lote 1 já respondido segue (`D-DONO-0612-M14-LOTE1`).
+- **fato:** as 12 do lote 1 foram respondidas em 06/12 ~22:31 SP. Continuam abertas, cada uma com recomendação no lote de decisões do M14 (fora do repositório):
+  - §12 como um registro antigo volta a virar trabalho (promoção);
+  - §13 política de retenção do acervo;
+  - §15 o proprietário vê o arquivo antigo no portal público;
+  - §16 o primeiro ensaio pode começar com decisões de dados abertas;
+  - §17 quem assina os números do go/no-go;
+  - §18 quem bloqueia a escrita no sistema velho no corte;
+  - §19 onde ficam os ensaios e o espaço mínimo;
+  - §20 a autorização da abertura no PR ou no dia da virada;
+  - §21 a alçada que autoriza o rollback de uma organização;
+  - §22 o rollback automático limitado antes da abertura;
+  - §23 quem reabre o sistema velho durante um rollback;
+  - §24 quem arquiva a credencial antiga do gateway fora das tabelas do M14;
+  - §25 a área temporária depois da migração;
+  - §26 início e encerramento da primeira semana de acompanhamento.
+  Também segue aberta a data-limite da mídia antes do ensaio 2 (§10 do lote 1).
+- **critério de encerramento:** as 14 respondidas pelo dono e registradas em `decisoes.md`. Pergunta aberta continua parada; nenhuma recomendação vira padrão sem resposta.
+
+## P-FERR-PROVA-INTEGRACAO-MAIN-ERRADA (2026-12-07) — a prova de integração (M4) decide contra a `main` do momento, não contra a que o merge integrou
+
+- **status:** ABERTA · **gravidade:** BAIXA (ferramenta de processo, conhecida; leitura do redator) · **dono:** o orquestrador (a ferramenta vive fora do repositório) · **bloqueia:** não; com prova VERMELHA vale o caminho de antes (conferente de outra casa e revalidação, §C7 item 15(b) M4).
+- **fato:** a ferramenta de prova de integração da M4 decide VERDE/VERMELHA comparando o head novo com a `origin/main` do momento da execução. Quando a `main` anda depois do merge que o PR recebeu, os caminhos que entraram depois contam como "perdidos" e a prova sai VERMELHA sem defeito; a comparação com a `main` que o head novo de fato integrou só aparece como DIAGNÓSTICO, que não decide. Medido no cabeçalho da própria ferramenta, em 06/12: no caso-controle (#743) a decisão deu 42 perdidos contra a `main` do momento e 0 perdidos contra a `main` integrada; no #755, 21 perdidos com a `main` à frente.
+- **critério de encerramento:** a ferramenta decide contra a `main` que o head novo integrou (e manda refazer a junção quando ela está velha), com os casos-controle re-medidos e registrados no cabeçalho.

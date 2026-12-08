@@ -913,6 +913,12 @@ const NOVAS: ReadonlyMap<string, string> = new Map([
     k("L1", "src/modules/parties/external-lookup/external-lookup-prisma.repository.ts", "-.settledReservation", "tx", "RAW-SQL($queryRaw)", "external_lookup_reservations", "PARAMETRO(tx)", "×1"),
     "B-LEG-M08-10C: settledReservation só é chamada dentro do callback de withTenantRls de recordResult e recordUnappliedResult (o tx recebido já tem app.current_tenant_id); lê o status de UMA reserva filtrando tenant_id e id, depois de o UPDATE da transição única não achar a reserva RESERVED, para responder 409 reservation_already_settled. Não escreve nada.",
   ],
+  // B-LEG-M02-03a (Emenda 03a-escopo-2, chave e motivo conferidos contra a saída do gerador na CI do head):
+  // a alça que grava o vínculo AUTO da vistoria de pátio.
+  [
+    k("L2", "src/modules/impound/impound.checklist-link-prisma.repository.ts", "new PrismaImpoundChecklistLinkRepository(handleasPrisma.TransactionClient)", "OUTRO(transaction.checklistTransaction)", "×1"),
+    "B-LEG-M02-03a: `handle` vem de `transaction.checklistTransaction` (l.335), passado como `this.client` pelo callback `afterRunInserted` dentro da transação da run aberta por `withTenantRls`, que define `app.current_tenant_id` antes do callback (src/database/rls.ts l.29-36). O vínculo reutiliza essa mesma transação — é o que faz run + vínculo AUTO uma unidade (A-03). A analogia com B-O6R-07c-b1 limita-se ao GUC da organização estabelecido antes do acesso; o b1 descreve `$transaction` interno, portanto não se afirma identidade de estrutura transacional.",
+  ],
   // B-LEG-M08-05 (E4.23): as 4 chaves do helper da cadeia de notificação (impound.notification-chain-tx.ts), coladas da saída do gerador no head do bloco.
   [
     k("L1", "src/modules/impound/impound.notification-chain-tx.ts", "-.appendNotificationEventTx", "client.auditLog", "auditLog.create", "audit_logs", "PARAMETRO(client)", "×1"),
@@ -929,6 +935,54 @@ const NOVAS: ReadonlyMap<string, string> = new Map([
   [
     k("L1", "src/modules/impound/impound.notification-chain-tx.ts", "-.lockProcessTx", "client", "RAW-SQL($queryRaw)", "impound_processes", "PARAMETRO(client)", "×1"),
     "B-LEG-M08-05 (E4.3): trava SELECT ... FOR UPDATE do processo, extraída sem mudar o comportamento; recebe o cliente da transação sob withTenantRls do tenant do ator. O SQL cru filtra explicitamente WHERE tenant_id = ${tenantId}::uuid AND id = ${processId}::uuid; impound_processes tem FORCE ROW LEVEL SECURITY. PARAMETRO(client) é a forma do cliente por parâmetro; RAW-SQL($queryRaw) com tabela literal impound_processes.",
+  ],
+  [
+    k("L1", "src/modules/legacy-import/importers/m02.import.ts", "-.applySlice", "tx.checklistRun", "checklistRun.create", "checklist_runs", "PARAMETRO(tx)", "×1"),
+    "B-LEG-M02-15a: applySlice recebe tx de withTenantRls(client, tenantId, ...); a criação do checklist run inclui tenant_id nos dados. O bloco não publica rota nem instancia o repositório com o cliente global.",
+  ],
+  [
+    k("L1", "src/modules/legacy-import/importers/m02.import.ts", "-.applySlice", "tx.checklistRunAnswer", "checklistRunAnswer.createMany", "checklist_run_answers", "PARAMETRO(tx)", "×1"),
+    "B-LEG-M02-15a: applySlice recebe tx de withTenantRls(client, tenantId, ...); createMany inclui tenant_id em cada registro. O bloco não publica rota nem instancia o repositório com o cliente global.",
+  ],
+  [
+    k("L1", "src/modules/legacy-import/importers/m02.import.ts", "-.applySlice", "tx.historicalAttachment", "historicalAttachment.create", "historical_attachments", "PARAMETRO(tx)", "×1"),
+    "B-LEG-M02-15a: applySlice recebe tx de withTenantRls(client, tenantId, ...); historicalAttachment.create inclui tenant_id nos dados (tabela nova da migração do bloco). O bloco não publica rota nem instancia o repositório com o cliente global.",
+  ],
+  [
+    k("L1", "src/modules/legacy-import/importers/m02.import.ts", "-.applySlice", "tx.historicalAttachment", "historicalAttachment.findFirst", "historical_attachments", "PARAMETRO(tx)", "×1"),
+    "B-LEG-M02-15a: applySlice recebe tx de withTenantRls(client, tenantId, ...); historicalAttachment.findFirst filtra por tenant_id no where (tabela nova da migração do bloco). O bloco não publica rota nem instancia o repositório com o cliente global.",
+  ],
+  [
+    k("L1", "src/modules/legacy-import/importers/m02.import.ts", "-.applySlice", "tx.impoundProcess", "impoundProcess.findFirst", "impound_processes", "PARAMETRO(tx)", "×1"),
+    "B-LEG-M02-15a: applySlice recebe tx de withTenantRls(client, tenantId, ...); impoundProcess.findFirst filtra por tenant_id no where. O bloco não publica rota nem instancia o repositório com o cliente global.",
+  ],
+  [
+    k("L1", "src/modules/legacy-import/importers/m02.import.ts", "-.applySlice", "tx.impoundProcessChecklistLink", "impoundProcessChecklistLink.create", "impound_process_checklist_links", "PARAMETRO(tx)", "×1"),
+    "B-LEG-M02-15a: applySlice recebe tx de withTenantRls(client, tenantId, ...); a criação do link de checklist inclui tenant_id nos dados. O bloco não publica rota nem instancia o repositório com o cliente global.",
+  ],
+  [
+    k("L1", "src/modules/legacy-import/importers/m02.import.ts", "-.applySlice", "tx.legacyImportIssue", "legacyImportIssue.upsert", "legacy_import_issues", "PARAMETRO(tx)", "×1"),
+    "B-LEG-M02-15a: applySlice recebe tx de withTenantRls(client, tenantId, ...); o upsert de issue inclui tenant_id no where (índice único composto) e nos dados. O bloco não publica rota nem instancia o repositório com o cliente global.",
+  ],
+  [
+    k("L1", "src/modules/legacy-import/importers/m02.import.ts", "-.applySlice", "tx.legacyInspectionMap", "legacyInspectionMap.create", "legacy_inspection_maps", "PARAMETRO(tx)", "×1"),
+    "B-LEG-M02-15a: applySlice recebe tx de withTenantRls(client, tenantId, ...); legacyInspectionMap.create inclui tenant_id nos dados. O bloco não publica rota nem instancia o repositório com o cliente global.",
+  ],
+  [
+    k("L1", "src/modules/legacy-import/importers/m02.import.ts", "-.applySlice", "tx.legacyInspectionMap", "legacyInspectionMap.findMany", "legacy_inspection_maps", "PARAMETRO(tx)", "×1"),
+    "B-LEG-M02-15a: applySlice recebe tx de withTenantRls(client, tenantId, ...); legacyInspectionMap.findMany filtra por tenant_id no where. O bloco não publica rota nem instancia o repositório com o cliente global.",
+  ],
+  [
+    k("L1", "src/modules/legacy-import/importers/m02.import.ts", "-.applySlice", "tx.legacyInspectionMap", "legacyInspectionMap.update", "legacy_inspection_maps", "PARAMETRO(tx)", "×1"),
+    "B-LEG-M02-15a: applySlice recebe tx de withTenantRls(client, tenantId, ...); legacyInspectionMap.update filtra por tenant_id no where. O bloco não publica rota nem instancia o repositório com o cliente global.",
+  ],
+  [
+    k("L1", "src/modules/legacy-import/importers/m02.import.ts", "-.applySlice", "tx.legacyRecordMap", "legacyRecordMap.findMany", "legacy_record_maps", "PARAMETRO(tx)", "×1"),
+    "B-LEG-M02-15a: applySlice recebe tx de withTenantRls(client, tenantId, ...); legacyRecordMap.findMany filtra por tenant_id no where. O bloco não publica rota nem instancia o repositório com o cliente global.",
+  ],
+  [
+    k("L1", "src/modules/legacy-import/importers/m02.import.ts", "-.archiveRow", "tx.historicalRecord", "historicalRecord.upsert", "historical_records", "PARAMETRO(tx)", "×1"),
+    "B-LEG-M02-15a: archiveRow recebe tx de withTenantRls(client, tenantId, ...) via applySlice; historicalRecord.upsert inclui tenant_id no where (índice único composto) e nos dados. O bloco não publica rota nem instancia o repositório com o cliente global.",
   ],
   // B-PROV-MODELOS-PATIO (Emenda EM-711): as 8 chaves de yard-checklist.provisioning.ts, geradas da saída de
   // `node scripts/san3-05-acessos-de-plataforma.mjs .` no head do bloco; o mesmo conjunto do change-file b-prov-modelos-patio-t13.json.

@@ -2,19 +2,38 @@ import type { ImpoundRepository } from "../impound/impound.repository.js";
 import type { NotificationRepository } from "../impound/impound.notifications.repository.js";
 import type { ImpoundStatus } from "../impound/impound.types.js";
 import type { AuctionSettlementRepository } from "../auction/auction.settlement.repository.js";
+import type { ChargeRepository } from "../charging/charge.repository.js";
+import { dailyNetCents } from "../charging/charge.repository.js";
+// `centsToMoney` do charging (centavos inteiros → "0.00" canônico, sem float acumulado). O alias evita colidir com o
+// helper local histórico deste arquivo (usado pelo getSummary), que não é tocado por este bloco.
+import { centsToMoney as centsToCanonicalMoney } from "../charging/charge.validators.js";
 import type { ReleaseRepository } from "../release/release.repository.js";
 import type { YardRepository } from "../yard/yard.repository.js";
 import { computeDeadlineAlerts, type DeadlineAlertSource } from "./patios-dashboard.notifications.js";
 import {
+  buildStatisticIndicators,
   emptyProcessesByPhase,
+  monthKeyOf,
   PHASE_BUCKET_BY_STATUS,
+  statisticsMonthKeys,
+  toStatisticDate,
   type PatiosDashboardSummary,
   type PatiosDashboardSummaryInput,
+  type PatiosStatistics,
+  type PatiosStatisticsInput,
+  type StatisticIndicatorKey,
+  type StatisticRow,
+  type StatisticsExportRecord,
+  type StatisticsMonthPoint,
   type YardOccupancySummary,
 } from "./patios-dashboard.types.js";
 
 export interface PatiosDashboardRepository {
   getSummary(input: PatiosDashboardSummaryInput): Promise<PatiosDashboardSummary>;
+  /** B-LEG-M13-06 (06a) — 5 indicadores + lista analítica + série mensal do período pedido. */
+  getStatistics(input: PatiosStatisticsInput): Promise<PatiosStatistics>;
+  /** Auditoria da exportação de estatísticas (§2.8: metadado mínimo, sem processId/placa/dado pessoal). */
+  recordStatisticsExport(record: StatisticsExportRecord): Promise<void>;
 }
 
 const RELEASE_IN_PROGRESS_STATUSES: readonly ImpoundStatus[] = ["RELEASE_IN_PROGRESS", "RELEASED_FOR_REPAIR"];
@@ -30,12 +49,16 @@ const SCAN_LIMIT = 5000;
  * ganham uma 2ª fonte de verdade aqui). Pensado para o mesmo escopo pequeno dos testes InMemory dos módulos donos.
  */
 export class InMemoryPatiosDashboardRepository implements PatiosDashboardRepository {
+  /** Registros de exportação de estatísticas (T-10 lê daqui; espelho de `InMemoryReportRepository.audits`). */
+  readonly statisticsExports: StatisticsExportRecord[] = [];
+
   constructor(
     private readonly impound: ImpoundRepository,
     private readonly yard: YardRepository,
     private readonly notifications: NotificationRepository,
     private readonly release?: ReleaseRepository,
     private readonly settlement?: AuctionSettlementRepository,
+    private readonly charge?: ChargeRepository,
   ) {}
 
   async getSummary(input: PatiosDashboardSummaryInput): Promise<PatiosDashboardSummary> {
@@ -124,8 +147,167 @@ export class InMemoryPatiosDashboardRepository implements PatiosDashboardReposit
     }
     return summaries;
   }
+
+  /**
+   * B-LEG-M13-06 (06a) — espelho em TS das regras do repositório Prisma (Emenda 3 §E3.1/§E3.2):
+   *   · coorte (denominador D) = processos com `enteredAt` em [start, endExclusive);
+   *   · Liberados = processos com SAÍDA no período. A data canônica de saída é `impound_releases.released_at`
+   *     (E3); em memória a fonte é o `CustodyEvent` type=RELEASE, cujo `occurredAt` é o MESMO instante gravado em
+   *     `released_at` na consumação (release.repository.ts:257,262 · release-prisma.repository.ts:308,325);
+   *   · restrição ativa no corte = `validFrom < cutoff && (validTo == undefined || validTo >= cutoff)`;
+   *   · débito em aberto no corte = linha exigível (kind ≠ ADJUSTMENT) criada antes do corte e não quitada no corte;
+   *   · Pendências Financeiras = FINANCIAMENTO ativo no corte ∪ débito em aberto no corte, o processo contado UMA vez.
+   */
+  async getStatistics(input: PatiosStatisticsInput): Promise<PatiosStatistics> {
+    const { tenantId, startDate, endDate, start, endExclusive, cutoff, indicator } = input;
+    const { items: processes } = await this.impound.listProcesses({ tenantId, limit: SCAN_LIMIT, offset: 0 });
+
+    const cohort = processes
+      .filter((process) => process.enteredAt !== undefined && inWindow(process.enteredAt, start, endExclusive))
+      .sort(
+        (left, right) =>
+          left.enteredAt!.getTime() - right.enteredAt!.getTime() || (left.id < right.id ? -1 : left.id > right.id ? 1 : 0),
+      );
+
+    const exitByProcess = new Map<string, Date>();
+    const releasedInPeriod = new Map<string, Date>();
+    for (const process of processes) {
+      const events = await this.impound.listEvents(tenantId, process.id);
+      for (const event of events) {
+        if (event.type !== "RELEASE") continue;
+        const previousExit = exitByProcess.get(process.id);
+        if (!previousExit || event.occurredAt.getTime() > previousExit.getTime()) exitByProcess.set(process.id, event.occurredAt);
+        if (!inWindow(event.occurredAt, start, endExclusive)) continue;
+        const previousRelease = releasedInPeriod.get(process.id);
+        if (!previousRelease || event.occurredAt.getTime() > previousRelease.getTime()) {
+          releasedInPeriod.set(process.id, event.occurredAt);
+        }
+      }
+    }
+
+    const facts = new Map<string, StatisticFacts>();
+    for (const process of cohort) {
+      const restrictions = await this.impound.listLegalRestrictions(tenantId, process.id);
+      const active = restrictions.filter(
+        (restriction) =>
+          restriction.validFrom.getTime() < cutoff.getTime() &&
+          (restriction.validTo === undefined || restriction.validTo.getTime() >= cutoff.getTime()),
+      );
+      const blockCodes = active
+        .map((restriction) => restriction.legacyBlockCode)
+        .filter((code): code is string => typeof code === "string" && code !== "")
+        .sort();
+      const lines = this.charge ? await this.charge.listCharges({ tenantId, processId: process.id }) : [];
+      const openLines = lines.filter(
+        (line) =>
+          line.kind !== "ADJUSTMENT" &&
+          line.createdAt.getTime() < cutoff.getTime() &&
+          (line.settledAt === undefined || line.settledAt.getTime() >= cutoff.getTime()),
+      );
+      // Ajustes só entram no líquido se lançados ANTES do corte (M29); o líquido de cada linha vem do MESMO
+      // `dailyNetCents` do charging — nunca um segundo cálculo de dinheiro (T-27).
+      const adjustmentWindow = lines.filter((line) => line.kind !== "ADJUSTMENT" || line.createdAt.getTime() < cutoff.getTime());
+      const cents = openLines.reduce((total, line) => total + dailyNetCents(line.id, adjustmentWindow), 0);
+      const financing = active.some((restriction) => restriction.type === "FINANCING");
+      facts.set(process.id, {
+        renajud: active.some((restriction) => restriction.type === "RENAJUD"),
+        theft: active.some((restriction) => restriction.type === "THEFT"),
+        financing,
+        blockCode: blockCodes[0] ?? null,
+        debts: centsToCanonicalMoney(Math.max(0, cents)),
+        financialPending: financing || openLines.length > 0,
+      });
+    }
+
+    const idsByIndicator: Record<StatisticIndicatorKey, ReadonlySet<string>> = {
+      apprehended: new Set(cohort.map((process) => process.id)),
+      released: new Set(releasedInPeriod.keys()),
+      renajud: new Set(cohort.filter((process) => facts.get(process.id)?.renajud === true).map((process) => process.id)),
+      theft: new Set(cohort.filter((process) => facts.get(process.id)?.theft === true).map((process) => process.id)),
+      financial_pending: new Set(
+        cohort.filter((process) => facts.get(process.id)?.financialPending === true).map((process) => process.id),
+      ),
+    };
+    const selected = indicator ? idsByIndicator[indicator] : idsByIndicator.apprehended;
+
+    const analyticalList: readonly StatisticRow[] = cohort
+      .filter((process) => selected.has(process.id))
+      .map((process) => {
+        const fact = facts.get(process.id);
+        return {
+          processId: process.id,
+          plate: process.vehiclePlate ?? "",
+          entryDate: toStatisticDate(process.enteredAt),
+          exitDate: toStatisticDate(exitByProcess.get(process.id)),
+          debts: fact?.debts ?? centsToCanonicalMoney(0),
+          blockCode: fact?.blockCode ?? null,
+          autoCount: null,
+          theftFlag: fact?.theft === true,
+          renajudFlag: fact?.renajud === true,
+          financingFlag: fact?.financing === true,
+          status: process.status,
+          vehicleType: process.vehicleCategory ?? null,
+          removalReason: process.legalBasis ?? null,
+        };
+      });
+
+    return {
+      periodStart: startDate,
+      periodEnd: endDate,
+      indicators: buildStatisticIndicators({
+        apprehended: cohort.length,
+        released: releasedInPeriod.size,
+        renajud: idsByIndicator.renajud.size,
+        theft: idsByIndicator.theft.size,
+        financial_pending: idsByIndicator.financial_pending.size,
+      }),
+      analyticalList,
+      monthlySeries: monthlySeries(startDate, endDate, cohort.map((process) => process.enteredAt), [...releasedInPeriod.values()]),
+    };
+  }
+
+  async recordStatisticsExport(record: StatisticsExportRecord): Promise<void> {
+    this.statisticsExports.push(record);
+  }
 }
 
 function centsToMoney(cents: number): string {
   return (cents / 100).toFixed(2);
+}
+
+type StatisticFacts = {
+  readonly renajud: boolean;
+  readonly theft: boolean;
+  readonly financing: boolean;
+  readonly blockCode: string | null;
+  readonly debts: string;
+  readonly financialPending: boolean;
+};
+
+function inWindow(value: Date, start: Date, endExclusive: Date): boolean {
+  return value.getTime() >= start.getTime() && value.getTime() < endExclusive.getTime();
+}
+
+function monthlySeries(
+  startDate: string,
+  endDate: string,
+  entries: readonly (Date | undefined)[],
+  releases: readonly Date[],
+): readonly StatisticsMonthPoint[] {
+  const entryCount = new Map<string, number>();
+  for (const entry of entries) {
+    if (!entry) continue;
+    const key = monthKeyOf(entry);
+    entryCount.set(key, (entryCount.get(key) ?? 0) + 1);
+  }
+  const releaseCount = new Map<string, number>();
+  for (const release of releases) {
+    const key = monthKeyOf(release);
+    releaseCount.set(key, (releaseCount.get(key) ?? 0) + 1);
+  }
+  return statisticsMonthKeys(startDate, endDate).map((month) => ({
+    month,
+    entries: entryCount.get(month) ?? 0,
+    releases: releaseCount.get(month) ?? 0,
+  }));
 }

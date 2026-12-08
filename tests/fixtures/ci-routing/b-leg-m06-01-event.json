@@ -1,0 +1,6 @@
+{
+  "schemaVersion": 1,
+  "suite": "tests/b-leg-m06-01-event-db.test.ts",
+  "destination": "postgres",
+  "reason": "B-LEG-M06-01 valida rota de cancelamento, transações, RLS e índices de evento/lote no Postgres provisionado."
+}

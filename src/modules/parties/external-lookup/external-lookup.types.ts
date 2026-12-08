@@ -1,4 +1,5 @@
 import type { PartyActor } from "../party.types.js";
+import type { VehicleRegistryVehicleResult } from "./external-vehicle-lookup.types.js";
 
 export type ExternalLookupActor = PartyActor;
 
@@ -32,6 +33,8 @@ export interface VehicleRegistryProvider {
   readonly unitCost: string;
   readonly currency: string;
   lookupOwnerByPlate(plate: string): Promise<VehicleRegistryLookupResult>;
+  readonly vehicleUnitCost: string;
+  lookupVehicleByPlate(plate: string): Promise<VehicleRegistryVehicleResult>;
 }
 
 export type ExternalLookupContext = {
@@ -117,12 +120,13 @@ export type RecordLookupInput = {
   readonly currency: string;
   readonly reservation: ExternalLookupReservation;
   readonly result: VehicleRegistryLookupResult;
+  readonly lookupKind?: "OWNER" | "VEHICLE";
 };
 
 export interface ExternalLookupRepository {
   getContext(tenantId: string, processId: string): Promise<ExternalLookupContext | undefined>;
   setDailyLimit(tenantId: string, userId: string, dailyLimit: number | null, actorId: string): Promise<void>;
-  reserve(tenantId: string, userId: string, now: Date, processId: string): Promise<ExternalLookupReservation>;
+  reserve(tenantId: string, userId: string, now: Date, processId: string, clientActionId?: string): Promise<ExternalLookupReservation>;
   getQuotaState(tenantId: string, userId: string, now: Date): Promise<ExternalLookupQuotaState>;
   listLimits(tenantId: string, now: Date, page: ExternalLookupPage): Promise<ExternalLookupLimitPage>;
   listCallsByProcess(tenantId: string, processId: string, page: ExternalLookupPage): Promise<ExternalLookupCallPage>;

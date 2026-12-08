@@ -602,6 +602,56 @@ export const LEGACY_ARCHIVE_PAYLOAD_SCHEMAS = {
     structureFields: [],
     structureOnly: false,
   },
+  // B-LEG-M02-15a (E2.3-D3) — as seis tabelas de vistoria do pátio: o projetor grava o original
+  // inteiro no acervo; as colunas de assinatura viram anexo pendente (attachmentFields).
+  "vistoria": {
+    version: "vistoria@1",
+    payloadFields: ["vev_id", "vev_id_veiculo", "vev_auto_socorro", "vev_localidade", "vev_marca", "vev_modelo", "vev_quant_portas", "vev_ano_veiculo", "vev_placa_veiculo", "vev_cor_veiculo", "vev_tipo_combustivel", "vev_quant_combustivel", "vev_km", "vev_chave", "vev_data_vistoria", "vev_estado_pneu", "vev_vd_blindado", "vev_direcao", "vev_motor_partida", "vev_triangulo", "vev_vidro_frente", "vev_vidro_traseiro", "vev_banco", "vev_macaco", "vev_prob_motor", "vev_chave_roda", "vev_rodas", "vev_crlv", "vev_sensor_re", "vev_cambio", "vev_estepe", "vev_som", "vev_lataria", "vev_grade", "vev_chave_reserva", "vev_tapecaria", "vev_manual", "vev_airbag", "vev_abs", "vev_pmotor", "vev_teto_solar", "vev_ar", "vev_delaminado", "vev_chassi_ox", "vev_capo", "vev_parabrisa", "vev_limp_parabrisa", "vev_tem_chave", "vev_chassi_remarcado", "vev_parachoque_d", "vev_farol_e", "vev_farol_milha_e", "vev_farol_milha_d", "vev_lanterna_dianteiro_e", "vev_farol_d", "vev_lanterna_dianteiro_d", "vev_paralama_dianteiro_d", "vev_retrovisor_direito", "vev_porta_dianteiro_d", "vev_porta_traseira_d", "vev_lateral_traseiro_d", "vev_vidro_lateral_d", "vev_roda_dianteira_d", "vev_roda_traseira_d", "vev_pneu_dianteiro_d", "vev_pneu_traseiro_d", "vev_lanterna_traseiro_d", "vev_lanterna_traseiro_e", "vev_capo_traseiro", "vev_parachoque_t", "vev_lateral_traseiro_e", "vev_vidro_lateral_e", "vev_porta_traseira_e", "vev_porta_dianteira_e", "vev_retrovisor_e", "vev_paralama_dianteiro_e", "vev_pneu_dianteiro_e", "vev_pneu_traseiro_e", "vev_roda_dianteira_e", "vev_roda_traseira_e", "vev_teto", "vev_banco_dianteiro_d", "vev_banco_traseiro", "vev_banco_dianteiro_e", "vev_painel_instrumentos", "vev_forracao_porta_d_d", "vev_forracao_porta_d_e", "vev_forracao_porta_t_d", "vev_forracao_porta_t_e", "vev_pintura", "vev_bateria", "vev_valor_veiculo", "vev_obs", "vev_es", "vev_frisos_laterais"],
+    attachmentFields: [],
+    redactedFields: [],
+    structureFields: [],
+    structureOnly: false,
+  },
+  "vistoria1": {
+    version: "vistoria1@1",
+    payloadFields: ["vi_id", "vi_id_veiculo", "vi_es", "vi_data", "vi_hora", "vi_pneus_dianteiros", "vi_pneus_traseiros", "vi_retrovisor_eletrico", "vi_retrovisor_comum", "vi_frisos_laterais", "vi_farol_milha", "vi_farol_neblina", "vi_rodas_liga", "vi_rodas_aco", "vi_calotas", "vi_chaves", "vi_chave_codificada", "vi_bateria", "vi_radio", "vi_radio_cd_player", "vi_radio_transmissor", "vi_caixa_selada", "vi_painel_digital", "vi_painel_analogico", "vi_geladeira", "vi_cozinha", "vi_acendedor_cigarro", "vi_alto_falantes", "vi_amplificador", "vi_antena_eletrica", "vi_antena_comum", "vi_antena_interna", "vi_console", "vi_tapetes", "vi_tampao_traseiro", "vi_buzina_ar_eletrica", "vi_banco_dianteiro_d", "vi_banco_dianteiro_e", "vi_banco_traseiro", "vi_alarme", "vi_extintor", "vi_estepe", "vi_triangulo", "vi_macaco", "vi_protecao_carter", "vi_suspensao", "vi_interclima", "vi_ar_condicionado", "vi_tacografo", "vi_rodoar", "vi_localizador_gps", "vi_documentos", "vi_compart_motor", "vi_etiq_batente_porta", "vi_etiq_assoalho", "vi_gravacao_vis_vidro_d", "vi_gravacao_vis_vidro_t", "vi_gravacao_vis_vidro_dd", "vi_gravacao_vis_vidro_de", "vi_gravacao_vis_vidro_td", "vi_gravacao_vis_vidro_te", "vi_placa_lacre", "vi_motor", "vi_cambio", "vi_chave_roda", "vi_km", "vi_nchassi", "vi_nmotor", "vi_quantcombustivel", "vi_obs"],
+    attachmentFields: [],
+    redactedFields: [],
+    structureFields: [],
+    structureOnly: false,
+  },
+  "vistoriacarro": {
+    version: "vistoriacarro@1",
+    payloadFields: ["vi_id", "vi_id_veic", "tipo", "vi_placa", "vi_chave_ignicao", "vi_painel", "vi_tacografo", "vi_radio", "vi_auto_falante", "vi_banco_d", "vi_banco_t", "vi_retrovisor_d", "vi_retrovisor_e", "vi_farol_d", "vi_farol_t", "vi_lanterna_d", "vi_lanterna_e", "vi_paralama_d", "vi_paralama_t", "vi_parabrisa", "vi_limp_parabrisa", "vi_buzina", "vi_vidros_ld_let", "vi_vidros_td_tet", "vi_vidros_t", "vi_retrovisor_c", "vi_pneus_t_d", "vi_pneus_t_e", "vi_roda_liga", "vi_roda_aco", "vi_antena", "vi_estepe", "vi_triangulo", "vi_macaco", "vi_chave_rodas", "vi_obs", "vi_data", "vi_hora", "vi_es", "vi_usuario", "vi_km", "vi_qntcombustivel", "vi_vidros_d", "vi_grav_vidros_d", "vi_grav_vidros_t", "vi_placa_tras", "vi_amplificador", "vi_caixa_selada", "vi_vidros_e", "vi_grav_vidros_e", "vi_banco_e", "vi_painel_dig", "vi_bateria", "vi_motor"],
+    attachmentFields: ["vi_assinatura", "vi_assinatura_responsavel"],
+    redactedFields: [],
+    structureFields: [],
+    structureOnly: false,
+  },
+  "vistoriamoto": {
+    version: "vistoriamoto@1",
+    payloadFields: ["vi_id", "vi_id_veic", "tipo", "vi_km", "vi_qntcombustivel", "vi_painel", "vi_chave_ignicao", "vi_suporte_celular", "vi_espelho_retrovisor", "vi_retrovisor_esq", "vi_manete", "vi_manete_esq", "vi_antena", "vi_farol_d", "vi_seta_diant", "vi_seta_diant_esq", "vi_paralama_d", "vi_pneu_d", "vi_roda_liga", "vi_roda_ferro", "vi_buzina", "vi_motor_ld", "vi_transmissao", "vi_escapamento", "vi_banco", "vi_bau", "vi_pneu_t", "vi_farol_tras", "vi_seta_tras", "vi_seta_tras_esq", "vi_paralama_t", "vi_placa", "vi_obs", "vi_data", "vi_hora", "vi_es", "vi_usuario"],
+    attachmentFields: ["vi_assinatura", "vi_assinatura_responsavel"],
+    redactedFields: [],
+    structureFields: [],
+    structureOnly: false,
+  },
+  "vistoriacaminhao": {
+    version: "vistoriacaminhao@1",
+    payloadFields: ["vi_id", "vi_id_veic", "tipo", "vi_placa", "vi_chave_ignicao", "vi_painel", "vi_tacografo", "vi_radio", "vi_banco_d", "vi_banco_t", "vi_retrovisor_d", "vi_retrovisor_e", "vi_farol_d", "vi_farol_e", "vi_calotas", "vi_alerta_d", "vi_alerta_e", "vi_lanterna_d", "vi_lanterna_e", "vi_paralama_d", "vi_paralama_e", "vi_parabrisa", "vi_limp_parabrisa", "vi_buzina", "vi_vidros_ld_let", "vi_vidros_td_tet", "vi_retrovisor_c", "vi_vidros_t", "vi_pneus_t_d", "vi_pneus_t_e", "vi_roda_liga", "vi_roda_aco", "vi_antena", "vi_estepe", "vi_chave_rodas", "vi_triangulo", "vi_macaco", "vi_climatizador", "vi_modulo", "vi_extintor", "vi_obs", "vi_data", "vi_hora", "vi_es", "vi_usuario", "vi_km", "vi_qntcombustivel", "vi_vidros_d", "vi_vidros_e", "vi_grav_vidros_d", "vi_grav_vidros_e", "vi_grav_vidros_t", "vi_placa_tras", "vi_amplificador", "vi_caixa_selada", "vi_tanque", "vi_banco_e", "vi_bateria", "vi_motor"],
+    attachmentFields: ["vi_assinatura", "vi_ass_cliente", "vi_assinatura_responsavel"],
+    redactedFields: [],
+    structureFields: [],
+    structureOnly: false,
+  },
+  "vistoriareboque": {
+    version: "vistoriareboque@1",
+    payloadFields: ["vi_id", "vi_id_veic", "tipo", "vi_placa", "vi_lateral_d", "vi_lateral_e", "vi_alerta_d_e", "vi_alerta_t_e", "vi_lanterna_d", "vi_lanterna_e", "vi_pneus_l_e", "vi_pneus_l_d", "vi_pneus_t_d", "vi_pneus_t_e", "vi_cozinha", "vi_geladeira", "vi_caixaferramentas", "vi_gas", "vi_obs", "vi_data", "vi_hora", "vi_es", "vi_usuario", "vi_estepe"],
+    attachmentFields: ["vi_assinatura", "vi_assinatura_responsavel"],
+    redactedFields: [],
+    structureFields: [],
+    structureOnly: false,
+  },
 } as const;
 
 export type LegacyArchiveSourceTable = keyof typeof LEGACY_ARCHIVE_PAYLOAD_SCHEMAS;
@@ -628,10 +678,11 @@ export const HISTORICAL_ATTACHMENT_KINDS = [
   "dfe_link",
   "message_body",
   "webhook_body",
+  "legacy_base64",
 ] as const;
 export type HistoricalAttachmentKind = (typeof HISTORICAL_ATTACHMENT_KINDS)[number];
 
-export const HISTORICAL_ATTACHMENT_STATUSES = ["stored", "missing", "quarantine", "scan_failed"] as const;
+export const HISTORICAL_ATTACHMENT_STATUSES = ["stored", "missing", "quarantine", "scan_failed", "pending_ingestion"] as const;
 export type HistoricalAttachmentStatus = (typeof HISTORICAL_ATTACHMENT_STATUSES)[number];
 
 export const HISTORICAL_LINK_CONFIDENCES = ["exact", "by_rule", "pending"] as const;

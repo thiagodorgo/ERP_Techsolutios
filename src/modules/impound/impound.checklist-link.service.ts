@@ -1,19 +1,97 @@
 import { env } from "../../config/env.js";
+import {
+  resolveActorAccessScope,
+  type EffectiveUserAccessScope,
+  type UserAccessScopeReader,
+} from "../core-saas/access-scope/user-access-scope.js";
 import { createDefaultChecklistService, type ChecklistService } from "../checklists/checklist.service.js";
-import type { ChecklistRun } from "../checklists/checklist.types.js";
-import type { YardChecklistRole } from "../checklists/yard-checklist.types.js";
+import type { ChecklistRun, ChecklistTemplate } from "../checklists/checklist.types.js";
+import type { YardChecklistRole, YardVehicleInspectionType } from "../checklists/yard-checklist.types.js";
 import type { ImpoundActorContext } from "./impound.types.js";
-import { InMemoryImpoundChecklistLinkRepository, type ImpoundChecklistLinkRepository } from "./impound.checklist-link.repository.js";
+import {
+  InMemoryImpoundChecklistLinkRepository,
+  yardProcessInScope,
+  type ImpoundChecklistLinkRepository,
+  type YardProcessScopeFilter,
+  type YardProcessSummary,
+} from "./impound.checklist-link.repository.js";
 import type { ChecklistRunSummary, ImpoundProcessChecklistLink } from "./impound.checklist-link.types.js";
 import { ImpoundChecklistLinkError } from "./impound.checklist-link.types.js";
-import { parseRequiredUuid } from "./impound.validators.js";
+import {
+  parseLimit,
+  parseOffset,
+  parseOptionalStatus,
+  parseOptionalUuid,
+  parseRequiredUuid,
+  parseSearch,
+} from "./impound.validators.js";
 
 type RawRecord = Record<string, unknown>;
+
+// ── B-LEG-M02-03a · contrato do servidor para a vistoria de pátio feita no app ─────────────────────────────
+
+/**
+ * Fase da vistoria de pátio. A SAÍDA (`custody_exit`) continua no contrato que o B-LEG-M02-01 entregou, para
+ * o B-LEG-M02-04: o gate de liberação e a comparação entrada × saída não são antecipados aqui (§0 do plano).
+ */
+export type YardChecklistPhase = "entry" | "exit";
+
+/** O que `GET /mobile/yard-checklists/:processId/available` resolve, antes da allowlist do controller. */
+export type YardChecklistAvailability = {
+  readonly processId: string;
+  readonly phase: YardChecklistPhase;
+  readonly role: YardChecklistRole;
+  readonly vehicleInspectionType: YardVehicleInspectionType;
+  readonly template: ChecklistTemplate;
+  readonly currentRun?: { readonly id: string; readonly status: string };
+};
+
+/**
+ * Desfecho da criação pelo sync. `conflict` e `payload_mismatch` NÃO mutam nada: o app preserva a ação e os
+ * blobs na fila (offline-first, CLAUDE.md §6) e o servidor não inventa uma segunda vistoria.
+ */
+export type YardSyncCreation =
+  | { readonly kind: "created"; readonly run: ChecklistRun }
+  | { readonly kind: "replayed"; readonly run: ChecklistRun }
+  | { readonly kind: "payload_mismatch"; readonly run: ChecklistRun }
+  | { readonly kind: "conflict"; readonly reason: string; readonly runId: string };
+
+export type YardProcessListResult = {
+  readonly items: readonly YardProcessSummary[];
+  readonly total: number;
+  readonly limit: number;
+  readonly offset: number;
+};
+
+/**
+ * Chave DURÁVEL de idempotência do replay: tenant (coluna do unique) + USUÁRIO + ação.
+ *
+ * O usuário entra na chave porque `ChecklistRun.client_run_key` é unique em `(tenant_id, client_run_key)`:
+ * sem ele, dois guincheiros da mesma organização que gerassem o mesmo `client_action_id` colidiriam, e o
+ * segundo receberia a vistoria do PRIMEIRO como `already_applied` — perda de prova dos dois lados. O
+ * `userId` vem da claim e é um UUID sem `:`, então a divisão nos dois primeiros `:` é unívoca (M-05).
+ */
+export function yardSyncClientRunKey(userId: string, clientActionId: string): string {
+  return `yard-sync:${userId}:${clientActionId}`;
+}
+
+const YARD_RELATED_ENTITY_TYPE = "impound_process";
+const YARD_CLIENT_ACTION_ID_MAX_LENGTH = 128;
+// Sem leitor de escopo injetado (double em memória, construção direta em teste) vale a organização inteira —
+// mesmo default do `ImpoundService`. Com leitor, a ausência de grant é falha FECHADA.
+const ORGANIZATION_WIDE_SCOPE: EffectiveUserAccessScope = {
+  organizationWide: true,
+  branchIds: new Set(),
+  yardIds: new Set(),
+  teamIds: new Set(),
+  authorityIds: new Set(),
+};
 
 export class ImpoundChecklistLinkService {
   constructor(
     private readonly repository: ImpoundChecklistLinkRepository,
     private readonly resolveChecklistService: () => Promise<ChecklistService> = createDefaultChecklistService,
+    private readonly accessScopes?: UserAccessScopeReader,
   ) {}
 
   async createYardChecklistRun(
@@ -22,54 +100,12 @@ export class ImpoundChecklistLinkService {
     body: RawRecord,
   ): Promise<ChecklistRun> {
     const validProcessId = parseRequiredUuid(processId, "processId");
-    const phase = typeof body.phase === "string" ? body.phase.trim() : "";
-    const role: YardChecklistRole =
-      phase === "entry"
-        ? "custody_yard"
-        : phase === "exit"
-          ? "custody_exit"
-          : (() => {
-              throw new ImpoundChecklistLinkError(
-                422,
-                "YARD_CHECKLIST_PHASE_INVALID",
-                "yard_checklist_phase_invalid",
-                "Informe a etapa da vistoria como entrada ou saída.",
-              );
-            })();
+    const role = yardRoleForPhase(typeof body.phase === "string" ? body.phase.trim() : "");
 
-    if (!(await this.repository.processExists(actor.tenantId, validProcessId))) {
-      throw new ImpoundChecklistLinkError(404, "IMPOUND_NOT_FOUND", "process_not_found", "Custody process was not found.");
-    }
-
-    const context = await this.repository.getYardChecklistProcessContext(actor.tenantId, validProcessId);
-    if (!context) {
-      throw new ImpoundChecklistLinkError(
-        422,
-        "YARD_CHECKLIST_VEHICLE_TYPE_REQUIRED",
-        "yard_checklist_vehicle_type_required",
-        "O processo precisa de um tipo de veículo compatível antes da vistoria.",
-      );
-    }
-
-    const checklistId = await this.repository.findYardChecklistTemplate(
-      actor.tenantId,
-      context.vehicleInspectionType,
-      role,
-    );
-    if (!checklistId) {
-      throw new ImpoundChecklistLinkError(
-        422,
-        "YARD_CHECKLIST_TEMPLATE_NOT_CONFIGURED",
-        "yard_checklist_template_not_configured",
-        "Não há modelo publicado configurado para este tipo de veículo e etapa.",
-      );
-    }
-
-    const linked = await this.repository.listChecklistRunsForProcess(actor.tenantId, validProcessId);
-    const root = linked.find((run) => run.role === role && run.templateId === checklistId);
-    const currentId = root?.currentRunId ?? root?.id;
+    await this.assertYardProcessIsReachable(actor, validProcessId);
+    const { checklistId } = await this.resolveYardTemplate(actor, validProcessId, role);
     const checklists = await this.resolveChecklistService();
-    const current = currentId ? (await checklists.getRun(actor, currentId)).run : undefined;
+    const current = await this.findCurrentYardRun(actor, validProcessId, role, checklistId);
 
     let run: ChecklistRun;
     if (current) {
@@ -117,6 +153,257 @@ export class ImpoundChecklistLinkService {
       completedAt: run.completedAt,
     });
     return run;
+  }
+
+  // ── B-LEG-M02-03a · contrato do servidor para a vistoria de pátio feita no app ───────────────────────────
+
+  /**
+   * `GET /mobile/yard-processes` — lista ESTREITA das custódias do recorte do ator, paginada e filtrável.
+   * A OS não é obrigatória: o caminhão de terceiro chega sem ordem de serviço e é justamente ele que o
+   * guincheiro precisa achar aqui. O recorte vem do ator autenticado, nunca de parâmetro do cliente
+   * (`tenant_id`/`branch` forjados no body não são autoridade — §2.1).
+   */
+  async listYardProcesses(actor: ImpoundActorContext, query: RawRecord = {}): Promise<YardProcessListResult> {
+    const limit = parseLimit(query.limit);
+    const offset = parseOffset(query.offset);
+    const status = parseOptionalStatus(query.status ?? query.statuses);
+    const scope = await this.resolveScope(actor);
+    const page = await this.repository.listYardProcesses(actor.tenantId, {
+      ...(status ? { statuses: [status] } : {}),
+      ...(optionalQueryUuid(query.branch_id ?? query.branchId, "branchId") ?? {}),
+      ...(optionalQueryUuid(query.uop_id ?? query.uopId, "uopId") ?? {}),
+      ...(optionalQueryUuid(query.yard_id ?? query.yardId, "yardId") ?? {}),
+      ...(parseSearch(query.search ?? query.q) === undefined ? {} : { search: parseSearch(query.search ?? query.q) }),
+      ...(scope.organizationWide ? {} : { scope: toYardScopeFilter(scope) }),
+      limit,
+      offset,
+    });
+
+    return { items: page.items, total: page.total, limit, offset };
+  }
+
+  /**
+   * `GET /mobile/yard-checklists/:processId/available?phase=entry` — o modelo PUBLICADO que o tipo cadastrado
+   * escolhe, mais o estado da vistoria daquela fase. O cliente não escolhe modelo, papel, tipo nem tenant:
+   * tudo aqui é resolvido do processo e da regra de aplicabilidade da organização (§2.1). Sem modelo
+   * publicado, erro explícito — nunca formulário vazio.
+   */
+  async getYardChecklistAvailability(
+    actor: ImpoundActorContext,
+    processId: string,
+    phase: string,
+  ): Promise<YardChecklistAvailability> {
+    const validProcessId = parseRequiredUuid(processId, "processId");
+    const requestedPhase = yardPhase(phase);
+    const role = yardRoleForPhase(requestedPhase);
+
+    await this.assertYardProcessIsReachable(actor, validProcessId);
+    const { vehicleInspectionType, checklistId } = await this.resolveYardTemplate(actor, validProcessId, role);
+
+    const checklists = await this.resolveChecklistService();
+    const template = await checklists.getTemplate(actor, checklistId);
+    // O repositório já filtra modelo publicado; revalidar aqui é o que impede uma regra de aplicabilidade
+    // apontando para modelo arquivado/rascunho de virar formulário no app (A-01, "modelo ausente falha").
+    if (template.status !== "published") {
+      throw new ImpoundChecklistLinkError(
+        422,
+        "YARD_CHECKLIST_TEMPLATE_NOT_CONFIGURED",
+        "yard_checklist_template_not_configured",
+        "Não há modelo publicado configurado para este tipo de veículo e etapa.",
+      );
+    }
+
+    const current = await this.findCurrentYardRun(actor, validProcessId, role, checklistId);
+
+    return {
+      processId: validProcessId,
+      phase: requestedPhase,
+      role,
+      vehicleInspectionType,
+      template,
+      ...(current ? { currentRun: { id: current.id, status: current.status } } : {}),
+    };
+  }
+
+  /**
+   * `POST /mobile/sync/checklist-actions` · `checklist.yard_run_create` — criação idempotente pelo replay.
+   *
+   * Três chaves, três papéis, e elas NÃO se substituem (§2.3):
+   *   · `(tenant, usuário, client_action_id)` em `client_run_key` — idempotência do replay offline;
+   *   · `(processo, fase)` — uma vistoria de entrada ativa por custódia (conflito, nunca segunda run);
+   *   · reabertura — só por `checklist_runs:reopen` com motivo, na rota existente. O replay NUNCA reabre.
+   *
+   * Run + vínculo AUTO commitam numa transação só (`afterRunInserted`): falha depois de criar a run não
+   * deixa vistoria órfã no banco.
+   */
+  async createYardChecklistRunFromSync(
+    actor: ImpoundActorContext,
+    input: { readonly processId: string; readonly phase: string; readonly clientActionId: string },
+  ): Promise<YardSyncCreation> {
+    const validProcessId = parseRequiredUuid(input.processId, "processId");
+    const clientActionId = input.clientActionId.trim();
+
+    if (!clientActionId) {
+      throw new ImpoundChecklistLinkError(
+        400,
+        "BAD_REQUEST",
+        "client_action_id_required",
+        "client_action_id is required.",
+      );
+    }
+    if (clientActionId.length > YARD_CLIENT_ACTION_ID_MAX_LENGTH) {
+      throw new ImpoundChecklistLinkError(
+        400,
+        "BAD_REQUEST",
+        "client_action_id_too_long",
+        `client_action_id must have at most ${YARD_CLIENT_ACTION_ID_MAX_LENGTH} characters.`,
+      );
+    }
+
+    const role = yardRoleForPhase(input.phase);
+    await this.assertYardProcessIsReachable(actor, validProcessId);
+    const { checklistId } = await this.resolveYardTemplate(actor, validProcessId, role);
+
+    const checklists = await this.resolveChecklistService();
+    const clientRunKey = yardSyncClientRunKey(actor.userId, clientActionId);
+
+    // 1) Replay da MESMA ação: devolve o mesmo run id, sem versão nova e sem reabrir (A-03, T-03). O
+    //    fingerprint canônico é o que ficou gravado na run — processo, fase e tipo de entidade —, nunca o
+    //    que o cliente declara agora.
+    const replayed = await checklists.findRunByClientKey(actor, clientRunKey);
+    if (replayed) {
+      const sameTarget =
+        replayed.relatedEntityType === YARD_RELATED_ENTITY_TYPE &&
+        replayed.relatedEntityId === validProcessId &&
+        replayed.role === role;
+
+      return sameTarget ? { kind: "replayed", run: replayed } : { kind: "payload_mismatch", run: replayed };
+    }
+
+    // 2) Outra ação já abriu a vistoria desta fase? Conflito, e o `server_id` diz ao app para qual run ele
+    //    deve remapear a fila — não é sucesso falso nem reabertura (M-07).
+    const current = await this.findCurrentYardRun(actor, validProcessId, role, checklistId);
+    if (current) {
+      // Replay CONCORRENTE da mesma ação (Emenda 03a-escopo-3 §2): o passo 1 leu antes do commit do
+      // outro lado e o passo 2 já enxerga a run dele. Chave igual = mesmo (tenant, usuário, ação) no mesmo
+      // alvo, recortado acima por processo, fase e modelo → é o mesmo replay, não outra vistoria.
+      if (current.clientRunKey === clientRunKey) {
+        return { kind: "replayed", run: current };
+      }
+      return { kind: "conflict", reason: yardConflictReasonForStatus(current.status), runId: current.id };
+    }
+
+    // 3) Criação atômica. Se dois replays da mesma chave chegam juntos, o unique `(tenant_id,
+    //    client_run_key)` arbitra: o perdedor recebe `created:false` e o upsert do vínculo não duplica.
+    let inserted = false;
+    const run = await checklists.createRun(actor, {
+      checklistId,
+      relatedEntityType: YARD_RELATED_ENTITY_TYPE,
+      relatedEntityId: validProcessId,
+      clientRunKey,
+      answers: [],
+      role,
+      afterRunInserted: async (createdRun, created, transaction) => {
+        inserted = created;
+        await this.repository.createLinkInTransaction(transaction, {
+          tenantId: actor.tenantId,
+          processId: validProcessId,
+          checklistRunId: createdRun.id,
+          linkSource: "AUTO",
+          createdBy: actor.userId,
+        });
+      },
+    });
+
+    this.repository.rememberChecklistRun?.({
+      id: run.id,
+      tenantId: run.tenantId,
+      templateId: run.templateId,
+      templateVersion: run.templateVersion,
+      role: run.role,
+      status: run.status,
+      relatedEntityType: run.relatedEntityType,
+      relatedEntityId: run.relatedEntityId,
+      reopenedFromRunId: run.reopenedFromRunId,
+      startedAt: run.startedAt,
+      completedAt: run.completedAt,
+    });
+
+    return { kind: inserted ? "created" : "replayed", run };
+  }
+
+  /**
+   * 404 uniforme: processo inexistente, de outra organização, ou de filial/UOP/pátio fora do recorte do ator
+   * respondem IGUAL — a resposta não revela existência (§2.7, A-04).
+   */
+  private async assertYardProcessIsReachable(actor: ImpoundActorContext, processId: string): Promise<void> {
+    if (!(await this.repository.processExists(actor.tenantId, processId))) {
+      throw new ImpoundChecklistLinkError(404, "IMPOUND_NOT_FOUND", "process_not_found", "Custody process was not found.");
+    }
+
+    const scope = await this.resolveScope(actor);
+    if (scope.organizationWide) return;
+
+    const location = await this.repository.getYardProcessLocation(actor.tenantId, processId);
+    if (!location || !yardProcessInScope(location, toYardScopeFilter(scope))) {
+      throw new ImpoundChecklistLinkError(404, "IMPOUND_NOT_FOUND", "process_not_found", "Custody process was not found.");
+    }
+  }
+
+  private async resolveYardTemplate(
+    actor: ImpoundActorContext,
+    processId: string,
+    role: YardChecklistRole,
+  ): Promise<{ readonly vehicleInspectionType: YardVehicleInspectionType; readonly checklistId: string }> {
+    const context = await this.repository.getYardChecklistProcessContext(actor.tenantId, processId);
+    if (!context) {
+      throw new ImpoundChecklistLinkError(
+        422,
+        "YARD_CHECKLIST_VEHICLE_TYPE_REQUIRED",
+        "yard_checklist_vehicle_type_required",
+        "O processo precisa de um tipo de veículo compatível antes da vistoria.",
+      );
+    }
+
+    const checklistId = await this.repository.findYardChecklistTemplate(
+      actor.tenantId,
+      context.vehicleInspectionType,
+      role,
+    );
+    if (!checklistId) {
+      throw new ImpoundChecklistLinkError(
+        422,
+        "YARD_CHECKLIST_TEMPLATE_NOT_CONFIGURED",
+        "yard_checklist_template_not_configured",
+        "Não há modelo publicado configurado para este tipo de veículo e etapa.",
+      );
+    }
+
+    return { vehicleInspectionType: context.vehicleInspectionType, checklistId };
+  }
+
+  /**
+   * A versão que VALE hoje para (processo, fase): o vínculo aponta para a vistoria ORIGINAL e a cadeia de
+   * reaberturas é resolvida pelo repositório (`currentRunId`). `undefined` quando ainda não existe nenhuma.
+   */
+  private async findCurrentYardRun(
+    actor: ImpoundActorContext,
+    processId: string,
+    role: YardChecklistRole,
+    checklistId: string,
+  ): Promise<ChecklistRun | undefined> {
+    const linked = await this.repository.listChecklistRunsForProcess(actor.tenantId, processId);
+    const root = linked.find((run) => run.role === role && run.templateId === checklistId);
+    const currentId = root?.currentRunId ?? root?.id;
+    if (!currentId) return undefined;
+
+    const checklists = await this.resolveChecklistService();
+    return (await checklists.getRun(actor, currentId)).run;
+  }
+
+  private async resolveScope(actor: ImpoundActorContext): Promise<EffectiveUserAccessScope> {
+    if (!this.accessScopes) return ORGANIZATION_WIDE_SCOPE;
+    return resolveActorAccessScope(this.accessScopes, actor);
   }
 
   // Ω-VID PR-04 (§Parte D) — vínculo MANUAL. impound:update REUSADA (gate na rota) — a junta de arquitetura
@@ -184,6 +471,69 @@ export function resetImpoundChecklistLinkRuntimeForTests(): void {
 }
 
 async function createPrismaImpoundChecklistLinkService(): Promise<ImpoundChecklistLinkService> {
-  const { createPrismaImpoundChecklistLinkRepository } = await import("./impound.checklist-link-prisma.repository.js");
-  return new ImpoundChecklistLinkService(await createPrismaImpoundChecklistLinkRepository());
+  const [{ createPrismaImpoundChecklistLinkRepository }, { prisma }, { RlsUserAccessScopeRepository }] =
+    await Promise.all([
+      import("./impound.checklist-link-prisma.repository.js"),
+      import("../../database/prisma.js"),
+      import("../core-saas/repositories/user-access-scope.repository.js"),
+    ]);
+
+  // B-LEG-M02-03a — o MESMO leitor de escopo que o `ImpoundService` usa: a lista de pátio e a criação da
+  // vistoria respeitam a filial/UOP/pátio/órgão concedidos ao ator, e a ausência de grant falha fechada.
+  return new ImpoundChecklistLinkService(
+    await createPrismaImpoundChecklistLinkRepository(),
+    createDefaultChecklistService,
+    new RlsUserAccessScopeRepository(prisma),
+  );
+}
+
+/**
+ * Fase pedida pelo app. Só `entry`/`exit` passam; qualquer outra coisa é 422 explícito, nunca default
+ * silencioso — adivinhar a fase criaria uma vistoria de entrada onde o guincheiro pediu outra coisa.
+ */
+export function yardPhase(value: unknown): YardChecklistPhase {
+  const phase = typeof value === "string" ? value.trim() : "";
+  if (phase === "entry" || phase === "exit") return phase;
+
+  throw new ImpoundChecklistLinkError(
+    422,
+    "YARD_CHECKLIST_PHASE_INVALID",
+    "yard_checklist_phase_invalid",
+    "Informe a etapa da vistoria como entrada ou saída.",
+  );
+}
+
+function yardRoleForPhase(phase: string): YardChecklistRole {
+  return yardPhase(phase) === "exit" ? "custody_exit" : "custody_yard";
+}
+
+/**
+ * Motivo do conflito quando já existe vistoria daquela fase. As três razões já têm orientação no contrato do
+ * sync (`TERMINAL_CONFLICT_NEXT_ACTIONS` de `mobile-checklist-sync.ts`): concluída NÃO se reabre pelo replay
+ * (reabertura exige `checklist_runs:reopen` da gestão, com motivo), cancelada não é prova de nada, e a ativa
+ * manda o app ADOTAR a run que já existe em vez de criar uma segunda.
+ */
+function yardConflictReasonForStatus(status: string): string {
+  if (status === "in_progress") return "yard_checklist_already_active";
+  if (status === "cancelled") return "checklist_run_cancelled";
+  return "checklist_run_locked";
+}
+
+function toYardScopeFilter(scope: EffectiveUserAccessScope): YardProcessScopeFilter {
+  return {
+    branchIds: [...scope.branchIds],
+    yardIds: [...scope.yardIds],
+    authorityIds: [...scope.authorityIds],
+  };
+}
+
+type YardProcessFilterKey = "branchId" | "uopId" | "yardId";
+
+/** Filtro opcional de UUID da query: inválido é 400 explícito, nunca filtro ignorado em silêncio. */
+function optionalQueryUuid(
+  value: unknown,
+  field: YardProcessFilterKey,
+): { readonly [key in YardProcessFilterKey]?: string } | undefined {
+  const parsed = parseOptionalUuid(value, field);
+  return parsed === undefined ? undefined : { [field]: parsed };
 }
