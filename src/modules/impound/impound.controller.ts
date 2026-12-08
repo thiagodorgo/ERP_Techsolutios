@@ -17,6 +17,7 @@ import {
   toLegalRestrictionDto,
   toLegalRestrictionListDto,
   toOperationalProfileDto,
+  toProcessExitDto,
   toVerifyDto,
 } from "./impound.dto.js";
 import {
@@ -219,6 +220,27 @@ export class ImpoundController {
     return { data: toImpoundProcessDto(process) };
   }
 
+  async exitToOtherDestination(request: Request) {
+    const [service, actor] = await this.resolveServiceWithActor(request);
+    const result = await service.exitToOtherDestination(actor, readRouteParam(request.params.processId), request.body ?? {});
+    // ?4/allowlist: o metadata NAO carrega reason/destinationRef/placa ? so o minimo do ato.
+    await recordRequestAuditBestEffort(request, {
+      action: "impound.exit_to_other_destination",
+      resourceType: "process_exit",
+      resourceId: result.exit.id,
+      outcome: "success",
+      severity: "warning",
+      metadata: {
+        processId: result.exit.processId,
+        exitId: result.exit.id,
+        kind: result.exit.kind,
+        destinationType: result.exit.destinationType,
+        actorId: actor.userId,
+        occurredAt: result.exit.exitAt.toISOString(),
+      },
+    });
+    return { status: 201, data: toProcessExitDto(result.exit) };
+  }
   // ── PR-06: vistoria de recepção (I3) ──────────────────────────────────────────────────────────────────────
   async getInspection(request: Request) {
     const [service, actor] = await this.resolveServiceWithActor(request);

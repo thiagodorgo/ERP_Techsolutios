@@ -31,7 +31,9 @@ import type {
   EntryChargeDraft,
   EntryPricingContext,
   ImpoundProcess,
+  ImpoundProcessExitResult,
   ImpoundProcessListRow,
+  ProcessExit,
   ListImpoundProcessInput,
   ListImpoundProcessResult,
   LegalRestrictionType,
@@ -40,12 +42,13 @@ import type {
   LateEntryGrant,
   MoveSpotAtomicInput,
   OpenFromRemovalInput,
+  OtherDestinationExitInput,
   UpdateImpoundProcessInput,
   UpdateLegalRestrictionInput,
   UpsertOperationalProfileInput,
   VacateSpotAtomicInput,
 } from "./impound.types.js";
-import { ImpoundError } from "./impound.types.js";
+import { assertOtherDestinationExitOrigin, IMPOUND_EXIT_DESTINATION_LABELS, ImpoundError } from "./impound.types.js";
 
 // Snapshot íntegro da cadeia (I2) lido num ÚNICO ponto consistente (Prisma: REPEATABLE READ) → o verifyChain
 // nunca vê head/events/anchors de instantes diferentes sob append concorrente (verify-snapshot, D-Ω5P-REC-07).
@@ -110,6 +113,8 @@ export interface ImpoundRepository {
   applyTransition(input: ApplyTransitionInput): Promise<ImpoundProcess>;
   // Append de evento não-transição (ex. SPOT_ASSIGNED), atômico com o head e o cross-anchor.
   appendEvent(input: AppendEventInput): Promise<AppendEventResult>;
+  // B-LEG-M01-01a — saída para outro destino: ProcessExit + status + evento + vaga + freeze numa única tx.
+  performOtherDestinationExit(input: OtherDestinationExitInput): Promise<ImpoundProcessExitResult>;
   // PR-06 (F-1) — abertura do SWEEP em UMA tx: create + abertura + RECEPTION (entered_at=completedAt). Sem half-open.
   openFromRemovalAtomic(input: OpenFromRemovalInput): Promise<ImpoundProcess>;
 
@@ -189,6 +194,7 @@ export class InMemoryImpoundRepository implements ImpoundRepository {
   // em produção a data nasce em impound_releases.released_at (consumação da liberação, bloco 06).
   private readonly releaseDates = new Map<string, Date>();
   private readonly lateEntryGrants: LateEntryGrant[] = [];
+  private readonly processExits = new Map<string, ProcessExit>();
   private readonly entryCorrectionQueue = new Map<string, Promise<void>>();
   // B-LEG-M12-12C — test-only: o retrato de cobrança do perfil (escopo + catálogo da diária) e o vínculo
   // catálogo→perfil (custody_profile_id). Em produção os dois vivem só no PostgreSQL (jurisdiction_profiles e
@@ -681,6 +687,77 @@ export class InMemoryImpoundRepository implements ImpoundRepository {
     }
   }
 
+  // B-LEG-M01-01a ? dubl? em mem?ria do ato de sa?da para outro destino: ato append-only, STATUS_CHANGE,
+  // status TRANSFERRED_OUT e (SAME_TENANT_YARD) nova passagem ligada. A atomicidade REAL ? a do PostgreSQL;
+  // aqui o single-thread prova a l?gica (T-04/roteiro sem banco).
+  async performOtherDestinationExit(input: OtherDestinationExitInput): Promise<ImpoundProcessExitResult> {
+    const process = await this.findProcessById(input.tenantId, input.processId);
+    if (!process) {
+      throw new ImpoundError(404, "IMPOUND_NOT_FOUND", "not_found", "Custody process was not found.");
+    }
+    assertOtherDestinationExitOrigin(process.status);
+    if (input.destinationType === "SAME_TENANT_YARD" && (!input.destinationYardId || !input.destinationSpotId)) {
+      throw new ImpoundError(400, "IMPOUND_INVALID", "required_field", "destinationYardId and destinationSpotId are required.");
+    }
+    const exit: ProcessExit = {
+      id: randomUUID(),
+      tenantId: input.tenantId,
+      processId: input.processId,
+      kind: "OTHER_DESTINATION",
+      destinationType: input.destinationType,
+      destinationRef: input.destinationRef,
+      destinationLabel: IMPOUND_EXIT_DESTINATION_LABELS[input.destinationType],
+      destinationYardId: input.destinationYardId,
+      exitAt: input.exitAt,
+      recordedAt: input.recordedAt,
+      reason: input.reason,
+      createdBy: input.actorId,
+      createdAt: input.recordedAt,
+    };
+    this.processExits.set(exit.id, exit);
+
+    const patched: ImpoundProcess = { ...process, status: "TRANSFERRED_OUT", frozenAt: process.frozenAt ?? input.exitAt };
+    const appended = this.appendInternal(patched, {
+      type: "STATUS_CHANGE",
+      payload: { from: process.status, to: "TRANSFERRED_OUT", reason: input.reason },
+      occurredAt: input.recordedAt,
+      actorId: input.actorId,
+    });
+
+    let linkedProcess: ImpoundProcess | undefined;
+    if (input.destinationType === "SAME_TENANT_YARD") {
+      linkedProcess = this.createLinkedProcessInMemory(input, process);
+    }
+    return { process: appended.process, exit, ...(linkedProcess ? { linkedProcess } : {}) };
+  }
+
+  private createLinkedProcessInMemory(input: OtherDestinationExitInput, source: ImpoundProcess): ImpoundProcess {
+    const linked: ImpoundProcess = {
+      ...source,
+      id: randomUUID(),
+      tenantId: input.tenantId,
+      yardId: input.destinationYardId,
+      status: "IN_REMOVAL",
+      enteredAt: undefined,
+      declaredEnteredAt: undefined,
+      frozenAt: undefined,
+      custodySeqHead: 0,
+      custodyHashHead: undefined,
+      originProcessId: source.id,
+      serviceOrderId: undefined,
+      createdBy: input.actorId,
+      updatedBy: input.actorId,
+      createdAt: input.recordedAt,
+      updatedAt: input.recordedAt,
+    };
+    const opened = this.appendInternal(linked, {
+      type: "STATUS_CHANGE",
+      payload: { from: null, to: "IN_REMOVAL", reason: null },
+      occurredAt: input.recordedAt,
+      actorId: input.actorId,
+    });
+    return opened.process;
+  }
   async appendEvent(input: AppendEventInput): Promise<AppendEventResult> {
     const process = await this.findProcessById(input.tenantId, input.processId);
     if (!process) {
@@ -1223,6 +1300,7 @@ export class InMemoryImpoundRepository implements ImpoundRepository {
     this.profileRequiredSets.clear();
     this.dailySuspensions.length = 0;
     this.releaseDates.clear();
+    this.processExits.clear();
     this.lateEntryGrants.length = 0;
     this.entryPricingProfiles.clear();
     this.removalCatalogLinks.length = 0;

@@ -31,6 +31,7 @@ export const IMPOUND_TRANSITIONS: Readonly<Record<ImpoundStatus, readonly Impoun
   AUCTION_CLOSED: [], // sink
   DIRECT_RECYCLING: ["CLOSED"],
   JUDICIAL_HOLD: ["ACTIVE_CUSTODY"], // §§14-15 ⇄
+  TRANSFERRED_OUT: [], // sink (saída para outro destino — ato imutável ProcessExit)
   CLOSED: [], // sink
 };
 

@@ -24,6 +24,7 @@ export const IMPOUND_STATUSES = [
   "AUCTION_CLOSED",
   "DIRECT_RECYCLING",
   "JUDICIAL_HOLD",
+  "TRANSFERRED_OUT",
   "CLOSED",
 ] as const;
 export type ImpoundStatus = (typeof IMPOUND_STATUSES)[number];
@@ -144,6 +145,8 @@ export type ImpoundProcess = {
   // Identidade do veículo (third_party_vehicle_identities) — interna: agrupa as passagens ("Ent." e o Histórico de
   // Custódias do dossiê). NUNCA sai em DTO (§allowlist).
   readonly identityId?: string;
+  // B-LEG-M01-01a — passagem anterior (saída para pátio do MESMO tenant reabre custódia ligada).
+  readonly originProcessId?: string;
   readonly custodySeqHead: number;
   readonly custodyHashHead?: string;
   readonly createdBy?: string;
@@ -174,6 +177,91 @@ export type CustodyEventDraft = {
   readonly actorId?: string;
 };
 
+// ── B-LEG-M01-01a — saída para outro destino (ato imutável ProcessExit) ─────────────────────────────────
+export const IMPOUND_EXIT_KINDS = ["OTHER_DESTINATION", "JUDICIAL"] as const;
+export type ImpoundExitKind = (typeof IMPOUND_EXIT_KINDS)[number];
+
+export const IMPOUND_EXIT_DESTINATION_TYPES = [
+  "AUTHORITY",
+  "SAME_TENANT_YARD",
+  "REPAIR",
+  "THEFT_REPORT",
+  "OTHER",
+] as const;
+export type ImpoundExitDestinationType = (typeof IMPOUND_EXIT_DESTINATION_TYPES)[number];
+
+// Origens permitidas para a saída para outro destino (01a). Leilão ativo (AUCTION_ELIGIBLE/PREP/LOTTED/
+// AUCTIONED) e liberação em curso ficam de fora por guardas próprias (A-12/A-13).
+export const OTHER_DESTINATION_EXIT_ORIGINS = [
+  "ACTIVE_CUSTODY",
+  "JUDICIAL_HOLD",
+  "RELEASED_FOR_REPAIR",
+  "AUCTION_CLOSED",
+  "DIRECT_RECYCLING",
+] as const;
+export type OtherDestinationExitOrigin = (typeof OTHER_DESTINATION_EXIT_ORIGINS)[number];
+
+export const IMPOUND_EXIT_DESTINATION_LABELS: Readonly<Record<ImpoundExitDestinationType, string>> = {
+  AUTHORITY: "Órgão público",
+  SAME_TENANT_YARD: "Pátio da mesma organização",
+  REPAIR: "Reparo",
+  THEFT_REPORT: "Comunicação de furto",
+  OTHER: "Outro destino",
+};
+
+export function assertOtherDestinationExitOrigin(status: ImpoundStatus): void {
+  if (status === "AUCTION_ELIGIBLE" || status === "AUCTION_PREP" || status === "LOTTED" || status === "AUCTIONED") {
+    throw new ImpoundError(409, "IMPOUND_CONFLICT", "exit_blocked_by_active_auction", "Saída bloqueada: processo em leilão ativo.");
+  }
+  if (status === "RELEASE_IN_PROGRESS") {
+    throw new ImpoundError(409, "IMPOUND_CONFLICT", "exit_blocked_by_active_release", "Saída bloqueada: liberação em curso.");
+  }
+  if (!(OTHER_DESTINATION_EXIT_ORIGINS as readonly string[]).includes(status)) {
+    throw new ImpoundError(409, "IMPOUND_CONFLICT", "exit_origin_not_allowed", "Origem não permite saída para outro destino.");
+  }
+}
+
+
+export type ProcessExit = {
+  readonly id: string;
+  readonly tenantId: string;
+  readonly processId: string;
+  readonly kind: ImpoundExitKind;
+  readonly destinationType: ImpoundExitDestinationType;
+  readonly destinationRef?: string;
+  readonly destinationLabel: string;
+  readonly destinationYardId?: string;
+  readonly exitAt: Date;
+  readonly recordedAt: Date;
+  readonly reason?: string;
+  readonly courtCaseNumber?: string;
+  readonly courtName?: string;
+  readonly officerName?: string;
+  readonly orderReference?: string;
+  readonly debtOpenAmount?: string;
+  readonly debtSnapshot?: CanonicalValue | null;
+  readonly createdBy?: string;
+  readonly createdAt: Date;
+};
+
+export type OtherDestinationExitInput = {
+  readonly tenantId: string;
+  readonly processId: string;
+  readonly destinationType: ImpoundExitDestinationType;
+  readonly destinationRef?: string;
+  readonly destinationYardId?: string;
+  readonly destinationSpotId?: string;
+  readonly exitAt: Date;
+  readonly reason: string;
+  readonly actorId: string;
+  readonly recordedAt: Date;
+};
+
+export type ImpoundProcessExitResult = {
+  readonly process: ImpoundProcess;
+  readonly exit: ProcessExit;
+  readonly linkedProcess?: ImpoundProcess;
+};
 export type CreateImpoundProcessInput = {
   readonly tenantId: string;
   readonly vehiclePlate?: string;

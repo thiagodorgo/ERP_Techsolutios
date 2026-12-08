@@ -49,6 +49,7 @@ import type {
   EntryChargeDraft,
   EntryPricingContext,
   ImpoundProcess,
+  ImpoundProcessExitResult,
   ImpoundProcessListRow,
   ImpoundStatus,
   ListImpoundProcessInput,
@@ -58,12 +59,14 @@ import type {
   LateEntryGrant,
   MoveSpotAtomicInput,
   OpenFromRemovalInput,
+  OtherDestinationExitInput,
+  ProcessExit,
   UpdateImpoundProcessInput,
   UpdateLegalRestrictionInput,
   UpsertOperationalProfileInput,
   VacateSpotAtomicInput,
 } from "./impound.types.js";
-import { ImpoundError } from "./impound.types.js";
+import { IMPOUND_EXIT_DESTINATION_LABELS, ImpoundError, assertOtherDestinationExitOrigin } from "./impound.types.js";
 
 type PrismaExecutor = PrismaClient | Prisma.TransactionClient;
 
@@ -1357,6 +1360,184 @@ export class PrismaImpoundRepository implements ImpoundRepository {
     return process;
   }
 
+  // B-LEG-M01-01a ? sa?da para outro destino numa ?NICA tx (garantida pelo wrapper RLS): lock no processo,
+  // revalida a origem, grava o ProcessExit (append-only), encadeia STATUS_CHANGE, muda o status, congela as
+  // di?rias e libera a vaga ocupada. P?tio da MESMA organiza??o tamb?m cria a passagem ligada
+  // (origin_process_id) e ocupa a vaga de destino ? tudo na mesma tx (A2/A4).
+  async performOtherDestinationExit(input: OtherDestinationExitInput): Promise<ImpoundProcessExitResult> {
+    const locked = await this.lockProcess(input.tenantId, input.processId);
+    if (!locked) {
+      throw new ImpoundError(404, "IMPOUND_NOT_FOUND", "not_found", "Custody process was not found.");
+    }
+    assertOtherDestinationExitOrigin(locked.status as ImpoundStatus);
+
+    let destinationYardId: string | undefined;
+    let destinationSpotId: string | undefined;
+    if (input.destinationType === "SAME_TENANT_YARD") {
+      if (!input.destinationYardId || !input.destinationSpotId) {
+        throw new ImpoundError(400, "IMPOUND_INVALID", "required_field", "destinationYardId and destinationSpotId are required.");
+      }
+      const yards = await this.client.$queryRaw<Array<{ id: string }>>`
+        SELECT id FROM yards WHERE tenant_id = ${input.tenantId}::uuid AND id = ${input.destinationYardId}::uuid
+      `;
+      if (!yards[0]) {
+        throw new ImpoundError(404, "IMPOUND_NOT_FOUND", "destination_yard_not_found", "O patio de destino nao foi encontrado.");
+      }
+      destinationYardId = input.destinationYardId;
+      destinationSpotId = input.destinationSpotId;
+    }
+
+    const exitRow = await this.client.processExit.create({
+      data: {
+        tenant_id: input.tenantId,
+        process_id: input.processId,
+        kind: "OTHER_DESTINATION",
+        destination_type: input.destinationType,
+        destination_ref: input.destinationRef ?? null,
+        destination_label: IMPOUND_EXIT_DESTINATION_LABELS[input.destinationType],
+        destination_yard_id: destinationYardId ?? null,
+        exit_at: input.exitAt,
+        recorded_at: input.recordedAt,
+        reason: input.reason,
+        created_by: input.actorId ?? null,
+      },
+    });
+
+    await this.client.impoundProcess.update({
+      where: { id: input.processId },
+      data: { status: "TRANSFERRED_OUT", frozen_at: input.exitAt },
+    });
+
+    const appended = await this.insertEventTx(input.tenantId, input.processId, locked.custody_seq_head, locked.custody_hash_head, {
+      type: "STATUS_CHANGE",
+      payload: { from: locked.status, to: "TRANSFERRED_OUT", reason: input.reason },
+      occurredAt: input.recordedAt,
+      actorId: input.actorId,
+    });
+
+    const spots = await this.client.$queryRaw<Array<{ id: string }>>`
+      SELECT id FROM yard_spots WHERE tenant_id = ${input.tenantId}::uuid AND current_process_id = ${input.processId}::uuid
+    `;
+    const yard = await this.yardRepository();
+    for (const spot of spots) {
+      await yard.vacate({ tenantId: input.tenantId, spotId: spot.id, actorId: input.actorId });
+    }
+
+    let linkedProcess: ImpoundProcess | undefined;
+    if (input.destinationType === "SAME_TENANT_YARD") {
+      linkedProcess = await this.createLinkedProcess(input);
+    }
+
+    const exit: ProcessExit = {
+      id: exitRow.id,
+      tenantId: exitRow.tenant_id,
+      processId: exitRow.process_id,
+      kind: exitRow.kind as ProcessExit["kind"],
+      destinationType: exitRow.destination_type as ProcessExit["destinationType"],
+      destinationRef: exitRow.destination_ref ?? undefined,
+      destinationLabel: exitRow.destination_label,
+      destinationYardId: exitRow.destination_yard_id ?? undefined,
+      exitAt: exitRow.exit_at,
+      recordedAt: exitRow.recorded_at,
+      reason: exitRow.reason ?? undefined,
+      courtCaseNumber: exitRow.court_case_number ?? undefined,
+      courtName: exitRow.court_name ?? undefined,
+      officerName: exitRow.officer_name ?? undefined,
+      orderReference: exitRow.order_reference ?? undefined,
+      debtOpenAmount: exitRow.debt_open_amount?.toString(),
+      debtSnapshot: (exitRow.debt_snapshot ?? null) as ProcessExit["debtSnapshot"],
+      createdBy: exitRow.created_by ?? undefined,
+      createdAt: exitRow.created_at,
+    };
+
+    return { process: appended.process, exit, ...(linkedProcess ? { linkedProcess } : {}) };
+  }
+
+  // Cria a passagem ligada (SAME_TENANT_YARD) copiando o perfil/regime/ve?culo da origem, com status IN_REMOVAL,
+  // vinculo origin_process_id e abertura + ocupacao da vaga destino na MESMA tx.
+  private async createLinkedProcess(input: OtherDestinationExitInput): Promise<ImpoundProcess> {
+    const row = await this.client.impoundProcess.findUnique({ where: { id: input.processId } });
+    if (!row) {
+      throw new ImpoundError(404, "IMPOUND_NOT_FOUND", "not_found", "Custody process was not found.");
+    }
+    let created;
+    try {
+      created = await this.client.impoundProcess.create({
+        data: {
+          tenant_id: input.tenantId,
+          vehicle_plate: row.vehicle_plate,
+          vehicle_chassis: row.vehicle_chassis,
+          vehicle_renavam: row.vehicle_renavam,
+          vehicle_brand: row.vehicle_brand,
+          vehicle_model: row.vehicle_model,
+          vehicle_color: row.vehicle_color,
+          vehicle_year: row.vehicle_year,
+          vehicle_category: row.vehicle_category,
+          vehicle_type_id: row.vehicle_type_id,
+          removal_document_number: row.removal_document_number,
+          seal_number: row.seal_number,
+          engine_number: row.engine_number,
+          removal_called_time: row.removal_called_time,
+          removal_arrival_time: row.removal_arrival_time,
+          removal_distance_km: row.removal_distance_km,
+          removal_origin_city: row.removal_origin_city,
+          removal_destination_city: row.removal_destination_city,
+          driver_name: row.driver_name,
+          owner_name: row.owner_name,
+          owner_postal_code: row.owner_postal_code,
+          owner_street: row.owner_street,
+          owner_number: row.owner_number,
+          owner_complement: row.owner_complement,
+          owner_neighborhood: row.owner_neighborhood,
+          owner_city: row.owner_city,
+          owner_state: row.owner_state,
+          owner_ibge: row.owner_ibge,
+          vehicle_unidentified: row.vehicle_unidentified,
+          unidentified_reason: row.unidentified_reason,
+          yard_id: input.destinationYardId,
+          profile_id: row.profile_id,
+          branch_id: row.branch_id,
+          uop_id: row.uop_id,
+          regime_scope: row.regime_scope,
+          regime_owner_notif_days: row.regime_owner_notif_days,
+          regime_notice_edict_day: row.regime_notice_edict_day,
+          regime_auction_eligible_day: row.regime_auction_eligible_day,
+          regime_auction_edict_business_days: row.regime_auction_edict_business_days,
+          regime_daily_model: row.regime_daily_model,
+          regime_daily_cap: row.regime_daily_cap,
+          regime_release_requirements: row.regime_release_requirements as Prisma.InputJsonValue,
+          regime_daily_service_catalog_id: row.regime_daily_service_catalog_id,
+          regime_daily_date_midnight_rule: row.regime_daily_date_midnight_rule,
+          regime_daily_date_overnight_rule: row.regime_daily_date_overnight_rule,
+          regime_daily_free_allowance: row.regime_daily_free_allowance,
+          regime_daily_quantity_cap: row.regime_daily_quantity_cap,
+          status: "IN_REMOVAL",
+          origin_authority: row.origin_authority,
+          origin_agent_name: row.origin_agent_name,
+          authority_case_number: row.authority_case_number,
+          incident_report_number: row.incident_report_number,
+          legal_basis: row.legal_basis,
+          service_order_id: null,
+          identity_id: row.identity_id,
+          financial_institution_id: row.financial_institution_id,
+          origin_process_id: row.id,
+          created_by: input.actorId ?? null,
+          updated_by: input.actorId ?? null,
+        },
+      });
+    } catch (error) {
+      throw translateImpoundError(error);
+    }
+    const opening = await this.insertEventTx(input.tenantId, created.id, 0, null, {
+      type: "STATUS_CHANGE",
+      payload: { from: null, to: "IN_REMOVAL", reason: null },
+      occurredAt: input.recordedAt,
+      actorId: input.actorId,
+    });
+    const yard = await this.yardRepository();
+    await yard.allocate({ tenantId: input.tenantId, spotId: input.destinationSpotId!, processId: created.id, actorId: input.actorId });
+    return opening.process;
+  }
   async readChainSnapshot(tenantId: string, processId: string): Promise<ChainSnapshot | undefined> {
     const process = await this.findProcessById(tenantId, processId);
     if (!process) return undefined;
@@ -1522,6 +1703,10 @@ export class RlsPrismaImpoundRepository implements ImpoundRepository {
 
   vacateSpotAtomic(input: VacateSpotAtomicInput): Promise<ImpoundProcess> {
     return withTenantRls(this.prismaClient, input.tenantId, (tx) => new PrismaImpoundRepository(tx).vacateSpotAtomic(input));
+  }
+
+  performOtherDestinationExit(input: OtherDestinationExitInput): Promise<ImpoundProcessExitResult> {
+    return withTenantRls(this.prismaClient, input.tenantId, (tx) => new PrismaImpoundRepository(tx).performOtherDestinationExit(input));
   }
 
   moveSpotAtomic(input: MoveSpotAtomicInput): Promise<ImpoundProcess> {
@@ -1766,6 +1951,7 @@ type ProcessRecord = {
   readonly incident_report_number: string | null;
   readonly legal_basis: string | null;
   readonly service_order_id: string | null;
+  readonly origin_process_id?: string | null;
   readonly identity_id?: string | null;
   readonly financial_institution_id: string | null;
   readonly financial_institution?: { readonly id: string; readonly name: string } | null;
@@ -1861,6 +2047,7 @@ function mapProcess(record: ProcessRecord): ImpoundProcess {
     incidentReportNumber: record.incident_report_number ?? undefined,
     legalBasis: record.legal_basis ?? undefined,
     serviceOrderId: record.service_order_id ?? undefined,
+    ...(record.origin_process_id ? { originProcessId: record.origin_process_id } : {}),
     ...(record.identity_id ? { identityId: record.identity_id } : {}),
     financialInstitutionId: record.financial_institution_id ?? undefined,
     financialInstitutionName: record.financial_institution?.name,
