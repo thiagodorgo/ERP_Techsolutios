@@ -164,6 +164,7 @@ model Tenant {
   legacy_import_issues                      LegacyImportIssue[]
   legacy_reconciliation_results             LegacyReconciliationResult[]
   legacy_record_maps                        LegacyRecordMap[]
+  legacy_inspection_maps                    LegacyInspectionMap[]
   financial_institutions                    FinancialInstitution[]
   holiday_dates                             HolidayDate[]
   tenant_cloud_charges                      TenantCloudCharge[]
@@ -1337,6 +1338,7 @@ model ChecklistRun {
   // ligado a no máximo 1 processo por desenho de produto hoje, mas a junção fica aberta a N:N (unique composto
   // evita duplicidade do MESMO par; nada impede duas linhas para runs/processos diferentes).
   impound_process_links ImpoundProcessChecklistLink[]
+  legacy_inspection_maps LegacyInspectionMap[]
 
   @@unique([tenant_id, id])
   // P0a — idempotência durável do replay de `checklist.run_create` (mobile). NULLs distintos: runs sem
@@ -4447,6 +4449,7 @@ model ExternalLookupReservation {
   process_id String?  @db.Uuid // B-LEG-M08-10C: obrigatório só para linha nova (CHECK NOT VALID na migração)
   usage_date DateTime @db.Date
   status     String   @default("RESERVED")
+  client_action_id String? @db.Uuid
   created_at DateTime @default(now()) @db.Timestamptz(6)
   updated_at DateTime @default(now()) @updatedAt @db.Timestamptz(6)
   tenant     Tenant   @relation(fields: [tenant_id], references: [id], onDelete: Restrict)
@@ -4464,8 +4467,11 @@ model ExternalLookupCall {
   user_id        String    @db.Uuid
   process_id     String    @db.Uuid
   party_id       String?   @db.Uuid
+  lookup_kind    String    @default("OWNER")
   source         String
   status         String
+  vehicle_application String?
+  vehicle_result Json?
   unit_cost      Decimal   @db.Decimal(20, 6)
   currency       String
   result_opaque  Json?
@@ -6305,6 +6311,7 @@ model HistoricalRecord {
   attachments                 HistoricalAttachment[]
   links                       HistoricalLink[]
   legacy_user_reconciliations LegacyUserReconciliation[]
+  legacy_inspection_maps      LegacyInspectionMap[]
 
   @@unique([tenant_id, id])
   @@unique([tenant_id, source_table, source_key], map: "historical_records_origin_key")
@@ -6441,6 +6448,7 @@ model LegacyImportBatch {
   historical_attachments      HistoricalAttachment[]
   historical_links            HistoricalLink[]
   legacy_user_reconciliations LegacyUserReconciliation[]
+  legacy_inspection_maps      LegacyInspectionMap[]
   issues                 LegacyImportIssue[]
   reconciliation_results LegacyReconciliationResult[]
 
@@ -6535,6 +6543,42 @@ model LegacyRecordMap {
   @@index([tenant_id, target_model, target_id])
   @@map("legacy_record_maps")
 }
+
+// B-LEG-M02-15a — projetor de vistorias históricas. Cada linha liga uma vistoria antiga
+// (source_table + source_key) a um ChecklistRun gerado pelo importador M02 (nullable enquanto
+// a linha aguarda resolução). Época, tipo de veículo e sentido (E/S) ficam no mapa para que
+// a consulta histórica não precise remontar o payload do HistoricalRecord.
+model LegacyInspectionMap {
+  id                   String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenant_id            String   @db.Uuid
+  source_system        String
+  source_table         String
+  source_key           String
+  historical_record_id String?  @db.Uuid
+  run_id               String?  @db.Uuid
+  epoch                String
+  vehicle_kind         String
+  direction            String?
+  import_batch_id      String   @db.Uuid
+  created_by           String?  @db.Uuid
+  updated_by           String?  @db.Uuid
+  created_at           DateTime @default(now()) @db.Timestamptz(6)
+  updated_at           DateTime @default(now()) @updatedAt @db.Timestamptz(6)
+
+  tenant            Tenant            @relation(fields: [tenant_id], references: [id], onDelete: Restrict)
+  historical_record HistoricalRecord? @relation(fields: [tenant_id, historical_record_id], references: [tenant_id, id], onDelete: Restrict)
+  run               ChecklistRun?     @relation(fields: [tenant_id, run_id], references: [tenant_id, id], onDelete: Restrict)
+  import_batch      LegacyImportBatch @relation(fields: [tenant_id, import_batch_id], references: [tenant_id, id], onDelete: Restrict)
+
+  @@unique([tenant_id, id])
+  @@unique([tenant_id, source_system, source_table, source_key], map: "legacy_inspection_maps_origin_key")
+  @@index([tenant_id, import_batch_id])
+  @@index([tenant_id, run_id])
+  @@index([tenant_id, historical_record_id])
+  @@index([tenant_id, epoch, vehicle_kind, direction])
+  @@map("legacy_inspection_maps")
+}
+
 // B-LEG-M12-07 — financeira/credor do veículo financiado. Cadastro tenant-scoped (catálogo global
 // futuro usa tenant_id NULL; leitura ampla, escrita por organização). `aliases` guarda os nomes
 // fundidos quando o importador consolidar duplicados confirmados pelo cliente (só após lista).

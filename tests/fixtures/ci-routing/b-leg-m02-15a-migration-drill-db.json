@@ -1,0 +1,6 @@
+{
+  "schemaVersion": 1,
+  "suite": "tests/b-leg-m02-15a-migration-drill-db.test.ts",
+  "destination": "postgres",
+  "reason": "Drill de migração exige PostgreSQL para validar objetos DDL, RLS e índices."
+}

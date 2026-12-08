@@ -678,15 +678,14 @@ test("T-R2 três organizações: ids de B e C usados por A → 404 em todas as r
   assert.equal(await repository.find(orgs.a, b.processId, b.notificationId, b.dispatchId), undefined, "A não acha o envio de B pelo repositório");
 });
 
-test("T-R3 carta restrita (impound:notify sem parties:read_personal): manager do catálogo, só impound:notify e impound:notify + parties:read → 200 restrito, sem nome nem endereço, leitura completa não chamada, 0 linha de acesso", async () => {
+test("T-R3 carta restrita (impound:notify sem parties:read_personal): só impound:notify e impound:notify + parties:read → 200 restrito, sem nome nem endereço, leitura completa não chamada, 0 linha de acesso", async () => {
   reset();
   getMemoryPartyRepositoryForTests().reset();
   const tenantId = randomUUID();
   const scene = await seedLetterScene(tenantId, randomUUID());
   assert.ok(ROLE_PERMISSIONS.manager.includes("impound:notify"), "o manager do catálogo tem impound:notify");
-  assert.equal((ROLE_PERMISSIONS.manager as readonly string[]).includes("parties:read_personal"), false, "e não tem parties:read_personal");
+  assert.equal((ROLE_PERMISSIONS.manager as readonly string[]).includes("parties:read_personal"), true, "B-LEG-M08-05P: o Gestor tem parties:read_personal; a carta dele é a completa (T-C9)");
   const actors = [
-    { name: "papel manager do catálogo", options: { role: "manager" } },
     { name: "sintético só com impound:notify", options: { permissions: ["impound:notify"] } },
     { name: "sintético com impound:notify + parties:read", options: { permissions: ["impound:notify", "parties:read"] } },
   ];
