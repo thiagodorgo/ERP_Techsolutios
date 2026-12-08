@@ -371,9 +371,10 @@ test("T-07c: cross-tenant: tow-driver de tenant A invisível em B", async () => 
 });
 
 
-// --- T-05-tenant-predicado-repositorio-mem-pv: repositorio de memoria filtra por tenant ---
+﻿// --- T-05-tenant-predicado-repositorio-mem-pv: repositorio de memoria filtra por tenant ---
 test("T-05-tenant-predicado-repositorio-mem-pv: repositorio de memoria de viatura filtra por tenant", async () => {
   const { InMemoryProviderVehicleRepository } = await import("../src/modules/provider-vehicles/provider-vehicle.repository.js");
+  const { getMemorySupplierRepositoryForTests } = await import("../src/modules/suppliers/supplier.service.js");
   const repo = new InMemoryProviderVehicleRepository();
   const tenantA = randomUUID();
   const tenantB = randomUUID();
@@ -381,6 +382,9 @@ test("T-05-tenant-predicado-repositorio-mem-pv: repositorio de memoria de viatur
   const uB = randomUUID();
   const sA = randomUUID();
   const sB = randomUUID();
+
+  getMemorySupplierRepositoryForTests().accessDirectory.grant(tenantA, uA, { type: "ORGANIZATION", resourceId: null });
+  getMemorySupplierRepositoryForTests().accessDirectory.grant(tenantB, uB, { type: "ORGANIZATION", resourceId: null });
 
   const vA1 = await repo.create({ tenantId: tenantA, plate: "TMA0001", kind: "RAMPA", supplierId: sA, createdBy: uA, updatedBy: uA });
   const vA2 = await repo.create({ tenantId: tenantA, plate: "TMA0002", kind: "MUNK", supplierId: sA, createdBy: uA, updatedBy: uA });
@@ -401,6 +405,7 @@ test("T-05-tenant-predicado-repositorio-mem-pv: repositorio de memoria de viatur
 // --- T-05-tenant-predicado-repositorio-mem-td: repositorio de memoria filtra por tenant ---
 test("T-05-tenant-predicado-repositorio-mem-td: repositorio de memoria de motorista filtra por tenant", async () => {
   const { InMemoryTowDriverRepository } = await import("../src/modules/tow-drivers/tow-driver.repository.js");
+  const { getMemorySupplierRepositoryForTests } = await import("../src/modules/suppliers/supplier.service.js");
   const repo = new InMemoryTowDriverRepository();
   const tenantA = randomUUID();
   const tenantB = randomUUID();
@@ -408,6 +413,9 @@ test("T-05-tenant-predicado-repositorio-mem-td: repositorio de memoria de motori
   const uB = randomUUID();
   const sA = randomUUID();
   const sB = randomUUID();
+
+  getMemorySupplierRepositoryForTests().accessDirectory.grant(tenantA, uA, { type: "ORGANIZATION", resourceId: null });
+  getMemorySupplierRepositoryForTests().accessDirectory.grant(tenantB, uB, { type: "ORGANIZATION", resourceId: null });
 
   const dA1 = await repo.create({ tenantId: tenantA, fullName: "Mem D A1", supplierId: sA, createdBy: uA, updatedBy: uA });
   const dA2 = await repo.create({ tenantId: tenantA, fullName: "Mem D A2", supplierId: sA, createdBy: uA, updatedBy: uA });
@@ -424,4 +432,3 @@ test("T-05-tenant-predicado-repositorio-mem-td: repositorio de memoria de motori
   assert.ok(idsB.includes(dB1.id), "dB1 visivel no tenant B");
   assert.equal(idsB.includes(dA1.id), false, "dA1 NAO visivel no tenant B");
 });
-
