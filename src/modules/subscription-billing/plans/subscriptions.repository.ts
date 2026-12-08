@@ -5,6 +5,8 @@
 
 import { randomUUID } from "node:crypto";
 
+import type { Prisma } from "@prisma/client";
+
 import type {
   SubscriptionStatus,
   TenantSubscription,
@@ -39,18 +41,30 @@ export interface SubscriptionsRepository {
   getActiveSubscription(tenantId: string): Promise<TenantSubscription | null>;
   listSubscriptions(tenantId: string): Promise<TenantSubscription[]>;
   listActiveSubscriptions(): Promise<TenantSubscription[]>;
-  createSubscription(input: CreateSubscriptionRecord): Promise<TenantSubscription>;
+  createSubscription(
+    input: CreateSubscriptionRecord,
+    tx?: Prisma.TransactionClient,
+  ): Promise<TenantSubscription>;
   closeSubscription(
     tenantId: string,
     subscriptionId: string,
     validTo: Date,
     reason: string | null,
     endedBy: string | null,
+    tx?: Prisma.TransactionClient,
   ): Promise<void>;
   listAddons(tenantId: string, subscriptionId: string): Promise<TenantSubscriptionAddon[]>;
   listActiveAddons(tenantId: string, subscriptionId: string): Promise<TenantSubscriptionAddon[]>;
-  createAddon(input: CreateAddonRecord): Promise<TenantSubscriptionAddon>;
-  closeAddon(tenantId: string, addonId: string, validTo: Date): Promise<void>;
+  createAddon(
+    input: CreateAddonRecord,
+    tx?: Prisma.TransactionClient,
+  ): Promise<TenantSubscriptionAddon>;
+  closeAddon(
+    tenantId: string,
+    addonId: string,
+    validTo: Date,
+    tx?: Prisma.TransactionClient,
+  ): Promise<void>;
 }
 
 export class InMemorySubscriptionsRepository implements SubscriptionsRepository {

@@ -3,15 +3,20 @@
 // (sem RLS): a escrita é de plataforma e não precisa de GUC. Organização sem assinatura não chega aqui
 // (o serviço simplesmente não chama).
 
-import type { PrismaClient } from "@prisma/client";
+import type { Prisma, PrismaClient } from "@prisma/client";
 
 import type { TenantModulesWriter } from "./tenant-modules.sync.js";
 
 export class PrismaTenantModulesWriter implements TenantModulesWriter {
   constructor(private readonly client: PrismaClient) {}
 
-  async writeModules(tenantId: string, modules: readonly string[]): Promise<void> {
-    await this.client.tenant.update({
+  async writeModules(
+    tenantId: string,
+    modules: readonly string[],
+    tx?: Prisma.TransactionClient,
+  ): Promise<void> {
+    const executor = tx ?? this.client;
+    await executor.tenant.update({
       where: { id: tenantId },
       data: { modules: [...new Set(modules)] },
     });

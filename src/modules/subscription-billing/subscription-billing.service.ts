@@ -1,7 +1,10 @@
 // B-ASS-02 — factories persistence-aware (padrão cloud-cost-allocation). Em memória (dev/teste);
 // Prisma quando CORE_SAAS_PERSISTENCE=prisma (chega na F4).
 
+import type { PrismaClient } from "@prisma/client";
+
 import { env } from "../../config/env.js";
+import { withTenantRls } from "../../database/rls.js";
 import { InMemoryPlansRepository, type PlansRepository } from "./plans/plans.repository.js";
 import { PlansService } from "./plans/plans.service.js";
 import {
@@ -10,10 +13,12 @@ import {
 } from "./plans/subscriptions.repository.js";
 import {
   SubscriptionsService,
+  type SubscriptionTransactionRunner,
   type TenantLookup,
   type TenantRef,
 } from "./plans/subscriptions.service.js";
 import {
+  type ModulesSyncTransactionRunner,
   RecordingTenantModulesWriter,
   type TenantModulesWriter,
 } from "./plans/tenant-modules.sync.js";
@@ -102,6 +107,22 @@ export function resetSubscriptionBillingRuntimeForTests(): void {
   defaultSubscriptionsServicePromise = undefined;
 }
 
+// B-GRAVE-ASS-ADDON-ATOMICO — as duas costuras de transação única do caminho Prisma. Ficam em
+// funções próprias (e exportadas) para que o cenário de ordem de travas (T-LOCK-2) grave a abertura
+// com o cliente do papel efêmero: a fábrica abaixo usa o `prisma` do singleton, que o gravador não vê.
+
+/** Ato de assinatura (PUT/DELETE): uma transação por organização, sob o GUC de RLS dela. */
+export function createSubscriptionTransactionRunner(
+  prisma: PrismaClient,
+): SubscriptionTransactionRunner {
+  return (tenantId, work) => withTenantRls(prisma, tenantId, work);
+}
+
+/** Ressincronização de módulos de uma versão que entra hoje: N organizações, UM ato. */
+export function createModulesSyncTransactionRunner(prisma: PrismaClient): ModulesSyncTransactionRunner {
+  return (work) => prisma.$transaction(work);
+}
+
 async function createPrismaPlansService(): Promise<PlansService> {
   const [plansModule, subscriptionsModule, modulesWriterModule, synchronizerModule, trailModule] =
     await Promise.all([
@@ -118,7 +139,12 @@ async function createPrismaPlansService(): Promise<PlansService> {
   return new PlansService(
     plans,
     undefined,
-    new synchronizerModule.TenantModulesSynchronizer(subscriptions, plans, writer),
+    new synchronizerModule.TenantModulesSynchronizer(
+      subscriptions,
+      plans,
+      writer,
+      createModulesSyncTransactionRunner(prisma),
+    ),
     // B-ASS-05b: a trilha vai para platform_audit_logs, com o bootstrap gravado uma vez só no banco.
     new trailModule.BootstrapTrailOnceWriter(prisma),
   );
@@ -138,5 +164,8 @@ async function createPrismaSubscriptionsService(): Promise<SubscriptionsService>
     new plansModule.PrismaPlansRepository(prisma),
     new tenantModule.PrismaTenantLookup(prisma),
     new modulesWriterModule.PrismaTenantModulesWriter(prisma),
+    // o 5º parâmetro (`clock`) mantém o default; a costura entra como 6º argumento.
+    undefined,
+    createSubscriptionTransactionRunner(prisma),
   );
 }
