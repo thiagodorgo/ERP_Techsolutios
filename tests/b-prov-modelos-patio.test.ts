@@ -31,6 +31,10 @@ test("U2 · fonte única de YARD_CHECKLIST_TEMPLATE_DEFINITIONS", () => {
   const allowed = new Set([
     "src/modules/checklists/yard-checklist.catalog.ts",
     "src/modules/checklists/yard-checklist.provisioning.ts",
+    // O importador legado m02.ts lê o catálogo YARD_CHECKLIST_TEMPLATE_DEFINITIONS
+    // para construir as vistorias de pátio na virada do sistema antigo: consumo da
+    // mesma fonte única, sem acesso direto a banco via Prisma.
+    "src/modules/legacy-import/importers/m02.ts",
   ]);
   const found: string[] = [];
 
