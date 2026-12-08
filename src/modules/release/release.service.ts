@@ -79,16 +79,8 @@ export class ReleaseService {
     private readonly termReaders?: ReleaseTermReaders,
   ) {}
 
-  private async resolveScope(actor: { tenantId: string; userId?: string }): Promise<EffectiveUserAccessScope> {
-    if (!this.termReaders?.accessScopes) {
-      return {
-        organizationWide: true,
-        branchIds: new Set(),
-        yardIds: new Set(),
-        teamIds: new Set(),
-        authorityIds: new Set(),
-      };
-    }
+  private async resolveScope(actor: { tenantId: string; userId?: string }): Promise<EffectiveUserAccessScope | null> {
+    if (!this.termReaders?.accessScopes) return null;
     return resolveActorAccessScope(this.termReaders.accessScopes, { tenantId: actor.tenantId, userId: actor.userId ?? "anonymous" });
   }
 
@@ -97,7 +89,7 @@ export class ReleaseService {
     process: { yardId?: string | null; profileId?: string | null },
   ): Promise<void> {
     const scope = await this.resolveScope(actor);
-    if (scope.organizationWide) return;
+    if (!scope) return;
     if (!canAccessScopedResource(scope, { yardId: process.yardId, authorityId: process.profileId })) {
       throw new ReleaseError(404, "RELEASE_PROCESS_NOT_FOUND", "process_not_found", "Custody process was not found.");
     }
@@ -105,7 +97,7 @@ export class ReleaseService {
 
   private async assertWriteScope(actor: { tenantId: string; userId?: string }, processId: string): Promise<void> {
     const scope = await this.resolveScope(actor);
-    if (scope.organizationWide) return;
+    if (!scope) return;
     const normalizedId = parseRequiredUuid(processId, "processId");
     const process = await this.impound.findProcessById(actor.tenantId, normalizedId);
     if (!process) {
