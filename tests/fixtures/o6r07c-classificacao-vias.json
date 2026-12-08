@@ -1191,6 +1191,10 @@
   "classe": "LEITURA",
   "n": 1
  },
+ "ROTA GET /api/v1/reports/stock": {
+  "classe": "LEITURA",
+  "n": 1
+ },
  "ROTA GET /api/v1/roles": {
   "classe": "LEITURA",
   "n": 1

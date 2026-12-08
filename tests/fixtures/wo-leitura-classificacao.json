@@ -757,6 +757,9 @@
   "GET /api/v1/reports/scopes": {
     "classe": "SEM-DADO-DE-OS"
   },
+  "GET /api/v1/reports/stock": {
+    "classe": "NAO-ALCANCADA"
+  },
   "GET /api/v1/roles": {
     "classe": "NAO-ALCANCADA"
   },
