@@ -461,13 +461,13 @@ if (!process.env.DATABASE_URL) {
 
     const repo = new RlsRepo(observed);
     const listA = await repo.list({ tenantId: w.tenantId, actorUserId: w.org.userId, limit: 50, offset: 0 });
-    const idsA = listA.data.map((v) => v.id);
+    const idsA = listA.items.map((v) => v.id);
     assert.ok(idsA.includes(vA1.id), "vA1 visivel no tenant A");
     assert.ok(idsA.includes(vA2.id), "vA2 visivel no tenant A");
     assert.equal(idsA.includes(vB1.id), false, "vB1 NAO visivel no tenant A");
 
     const listB = await repo.list({ tenantId: w.foreignTenantId, actorUserId: w.org.userId, limit: 50, offset: 0 });
-    const idsB = listB.data.map((v) => v.id);
+    const idsB = listB.items.map((v) => v.id);
     assert.ok(idsB.includes(vB1.id), "vB1 visivel no tenant B");
     assert.equal(idsB.includes(vA1.id), false, "vA1 NAO visivel no tenant B");
 
@@ -498,13 +498,13 @@ if (!process.env.DATABASE_URL) {
 
     const repo = new RlsRepo(observed);
     const listA = await repo.list({ tenantId: w.tenantId, actorUserId: w.orgTd.userId, limit: 50, offset: 0 });
-    const idsA = listA.data.map((d) => d.id);
+    const idsA = listA.items.map((d) => d.id);
     assert.ok(idsA.includes(tdA1.id), "tdA1 visivel no tenant A");
     assert.ok(idsA.includes(tdA2.id), "tdA2 visivel no tenant A");
     assert.equal(idsA.includes(tdB1.id), false, "tdB1 NAO visivel no tenant A");
 
     const listB = await repo.list({ tenantId: w.foreignTenantId, actorUserId: w.orgTd.userId, limit: 50, offset: 0 });
-    const idsB = listB.data.map((d) => d.id);
+    const idsB = listB.items.map((d) => d.id);
     assert.ok(idsB.includes(tdB1.id), "tdB1 visivel no tenant B");
     assert.equal(idsB.includes(tdA1.id), false, "tdA1 NAO visivel no tenant B");
 
