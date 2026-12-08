@@ -124,9 +124,9 @@ async function catalog(db: any): Promise<Catalogo> {
       (SELECT count(*)::int FROM pg_policies WHERE tablename = '${TABLE}' AND policyname = '${POLICY}') AS policy,
       (SELECT count(*)::int FROM pg_trigger WHERE tgrelid = (SELECT oid FROM pg_class WHERE relname = '${TABLE}' AND relkind = 'r')
          AND tgname = '${TRIGGER}') AS trigger,
-      (SELECT count(*)::int FROM information_schema.columns WHERE table_schema = 'public' AND table_name = 'impound_processes' AND column_name = 'origin_process_id') AS originColumn,
-      (SELECT count(*)::int FROM pg_constraint WHERE conname = '${IMPOUND_ORIGIN_FK}' AND contype = 'f') AS originFk,
-      (SELECT count(*)::int FROM pg_index i JOIN pg_class c ON c.oid = i.indexrelid WHERE c.relname = '${IMPOUND_ORIGIN_IDX}') AS originIdx`,
+      (SELECT count(*)::int FROM information_schema.columns WHERE table_schema = 'public' AND table_name = 'impound_processes' AND column_name = 'origin_process_id') AS "originColumn",
+      (SELECT count(*)::int FROM pg_constraint WHERE conname = '${IMPOUND_ORIGIN_FK}' AND contype = 'f') AS "originFk",
+      (SELECT count(*)::int FROM pg_index i JOIN pg_class c ON c.oid = i.indexrelid WHERE c.relname = '${IMPOUND_ORIGIN_IDX}') AS "originIdx"`,
   )) as Catalogo[];
   return {
     ...row!,

@@ -151,3 +151,49 @@ test("T-04: sem permissao de transicao a saida e recusada com 403", async () => 
     isImpoundError(403, "exit_forbidden"),
   );
 });
+
+test("T-05: saida SAME_TENANT_YARD cria passagem ligada com origin_process_id", async () => {
+  const ctx = seeded();
+  const destYardId = randomUUID();
+  const destSpotId = randomUUID();
+  const exitAt = new Date();
+  const result = await ctx.service.exitToOtherDestination(ctx.actor, ctx.processId, body({
+    destination_type: "SAME_TENANT_YARD",
+    destination_yard_id: destYardId,
+    destination_spot_id: destSpotId,
+    exit_at: exitAt.toISOString(),
+  }));
+
+  assert.equal(result.exit.destinationType, "SAME_TENANT_YARD");
+  assert.ok(result.linkedProcess, "linkedProcess deve existir para SAME_TENANT_YARD");
+  assert.equal(result.linkedProcess!.originProcessId, ctx.processId, "linkedProcess.originProcessId referencia o processo de origem");
+  assert.equal(result.linkedProcess!.status, "IN_REMOVAL", "passagem ligada nasce em IN_REMOVAL");
+  assert.equal(result.linkedProcess!.yardId, destYardId, "linkedProcess herda o patio de destino");
+});
+
+test("T-05: saida para destino externo NAO cria passagem ligada", async () => {
+  const ctx = seeded();
+  const result = await ctx.service.exitToOtherDestination(ctx.actor, ctx.processId, body({
+    destination_type: "OTHER",
+  }));
+
+  assert.equal(result.exit.destinationType, "OTHER");
+  assert.equal(result.linkedProcess, undefined, "destino externo nao gera linkedProcess");
+});
+
+test("T-08: saida para outro destino com falha de permissao nao altera o processo", async () => {
+  const ctx = seeded();
+  const repo = getMemoryImpoundRepositoryForTests();
+  const original = repo.processes.get(ctx.processId);
+  assert.ok(original);
+
+  const readOnly = actor(ctx.tenantId, ["impound:read"]);
+  await assert.rejects(
+    () => ctx.service.exitToOtherDestination(readOnly, ctx.processId, body()),
+    isImpoundError(403, "exit_forbidden"),
+  );
+
+  const after = repo.processes.get(ctx.processId);
+  assert.ok(after);
+  assert.equal(after!.status, original!.status, "status nao mudou apos falha de permissao");
+});
