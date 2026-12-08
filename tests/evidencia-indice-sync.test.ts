@@ -58,7 +58,7 @@ type Seed = {
   techB1: User;
 };
 
-type Api = { baseUrl: string; seed: Seed };
+type Api = { baseUrl: string; seed: Seed; grantOperatorConsent: (tenantId: string, profileId: string, userId: string) => Promise<void> };
 
 const SYNC_ROUTE = "/api/v1/mobile/sync/evidence-actions";
 
@@ -107,7 +107,7 @@ async function withApi(callback: (api: Api) => Promise<void>): Promise<void> {
   const { resetMobileWorkOrderSyncRuntimeForTests } = await import("../src/modules/mobile/mobile-work-order-sync.js");
   const { resetFieldLocationRuntimeForTests } = await import("../src/modules/field-location/index.js");
   const { resetWorkOrderRuntimeForTests } = await import("../src/modules/work-orders/index.js");
-  const { resetOperatorProfileRuntimeForTests } = await import("../src/modules/operator-profiles/operator-profile.service.js");
+  const { getMemoryOperatorProfileRepositoryForTests, resetOperatorProfileRuntimeForTests } = await import("../src/modules/operator-profiles/operator-profile.service.js");
   const { configureMobileEvidenceUploadStorageForTests, resetMobileEvidenceUploadRuntimeForTests } = await import("../src/modules/mobile/mobile-evidence-upload.js");
 
   const registry = new CoreSaasRegistry(new InMemoryCoreSaasStore());
@@ -128,7 +128,19 @@ async function withApi(callback: (api: Api) => Promise<void>): Promise<void> {
   await resetMobileEvidenceUploadRuntimeForTests();
 
   try {
-    await callback({ baseUrl, seed });
+    await callback({
+      baseUrl,
+      seed,
+      grantOperatorConsent: async (tenantId, profileId, userId) => {
+        const granted = await getMemoryOperatorProfileRepositoryForTests().applyHolderConsentGrant({
+          tenantId,
+          profileId,
+          decidedAt: new Date(Date.now() + 1_000),
+          updatedBy: userId,
+        });
+        assert.equal(granted?.status, "applied", JSON.stringify(granted));
+      },
+    });
   } finally {
     await new Promise<void>((resolve) => server.close(() => resolve()));
     syncModule.resetMobileEvidenceSyncRuntimeForTests();
@@ -416,9 +428,10 @@ test("S10 — posição sem consentimento não grava gps; com consentimento grav
     const profile = await requestJson(api.baseUrl, "/api/v1/operator-profiles", {
       method: "POST",
       headers: authHeaders(api.seed.tenantA, api.seed.adminA, "tenant_admin"),
-      body: { user_id: techId, tracking_consent: true },
+      body: { user_id: techId },
     });
     assert.equal(profile.status, 201, JSON.stringify(profile.body));
+    await api.grantOperatorConsent(api.seed.tenantA.id, profile.body.data.id as string, techId);
 
     const withConsent = await syncAsTech([observationAction("s10-yes", "Com consentimento.", { gps })]);
     assert.equal(withConsent.body.data.summary.accepted, 1);

@@ -46,16 +46,33 @@ export class OperatorProfileService {
   async create(actor: OperatorProfileActorContext, body: RawRecord): Promise<OperatorProfile> {
     // Tenant vem SEMPRE do ator autenticado; tenant_id no body é ignorado.
     const trackingConsent = readOptionalBoolean(body.tracking_consent ?? body.trackingConsent, "tracking_consent") ?? false;
+    const userId = parseRequiredUuid(body.user_id ?? body.userId, "user_id");
+    // B-GRAVE-LOC-CONSENTIMENTO (D-ORQ-568-CONSENTIMENTO-SO-PELO-APP): o cadastro NUNCA nasce com
+    // consentimento; ligar é só pelo aceite do titular no app. A recusa espelha a guarda da edição.
+    if (trackingConsent === true) {
+      throw userId !== actor.userId
+        ? new OperatorProfileError(
+            422,
+            "OPERATOR_PROFILE_CONSENT_HOLDER_ONLY",
+            "tracking_consent_holder_only",
+            "Only the profile holder can grant tracking consent.",
+          )
+        : new OperatorProfileError(
+            422,
+            "OPERATOR_PROFILE_CONSENT_APP_ONLY",
+            "tracking_consent_app_only",
+            "Tracking consent is granted only by the holder, in the field app.",
+          );
+    }
     return this.repository.create({
       tenantId: actor.tenantId,
-      userId: parseRequiredUuid(body.user_id ?? body.userId, "user_id"),
+      userId,
       fullName: parseOptionalFullName(body.full_name ?? body.fullName),
       cnhNumber: parseOptionalCnhNumber(body.cnh_number ?? body.cnhNumber),
       cnhCategory: parseOptionalCnhCategory(body.cnh_category ?? body.cnhCategory),
       cnhExpiresAt: parseOptionalDate(body.cnh_expires_at ?? body.cnhExpiresAt, "cnhExpiresAt"),
-      trackingConsent,
-      // LGPD — consentimento datado: carimba o instante quando concedido; null (undefined) quando não há.
-      trackingConsentAt: trackingConsent ? new Date() : undefined,
+      trackingConsent: false,
+      trackingConsentAt: undefined,
       phone: parseOptionalPhone(body.phone),
       notes: parseOptionalNotes(body.notes),
       isActive: readOptionalBoolean(body.is_active ?? body.isActive, "is_active") ?? true,
