@@ -22,15 +22,17 @@ if (!connectionString) {
   });
 } else {
   test(TEST_NAME, async () => {
-    const [{ PrismaPg }, { PrismaClient }, resolverMod, typesMod, rlsMod] = await Promise.all([
-      import("@prisma/adapter-pg"),
-      import("@prisma/client"),
+    const [pgConnMod, resolverMod, typesMod, rlsMod] = await Promise.all([
+      import("../src/database/pg-connection.js"),
       import("../src/modules/attachments/attachment-entity-resolver.js"),
       import("../src/modules/attachments/attachment.types.js"),
       import("../src/database/rls.js"),
     ]);
 
-    const client = new PrismaClient({ adapter: new PrismaPg({ connectionString }) });
+    // Cliente pela FÁBRICA do repositório (pg-connection.ts, #554), nunca pelo construtor do adapter
+    // diretamente: a fábrica impõe a sessão em UTC e é o que a catraca G3 de
+    // `tests/db-fuso-utc-pontos-de-conexao.test.ts` exige de todo ponto de conexão.
+    const client = pgConnMod.createPrismaClient(connectionString);
     const suffix = `${Date.now()}-${Math.random().toString(16).slice(2)}`;
     const tenantIds: string[] = [];
 
