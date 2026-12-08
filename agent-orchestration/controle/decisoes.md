@@ -7962,3 +7962,20 @@ Fonte: `PLANO/M10.md`, `PLANO/M10-rastreabilidade.csv` e o plano `plano-B-LEG-M1
 
 - **Palavras do dono:** *"vamos pausar todos os braços exceto o que os que estão mexendo nos PRs 790, 787, 778. Vamos colocar mais alta prioridade para fechar eles. Fechando eles, proceder o desligamento do computador, salvando tudo, fazendo seu checklist e desligando o computador, ok?"*
 - **Efeito:** os demais braços pausados com nota no diário; o computador desliga, com a autorização do dono, depois que os 3 PRs fecharem e o checklist da parada estiver feito.
+
+## D-DONO-0812-PLANO-E-CRITICA-SEMPRE-NO-TOPO (2026-12-08 ~02:20 SP) — plano e crítica sempre no topo
+
+- **Palavras do dono:** *"Plano e crítica, modelo de topo com checklists e recomendações de função e tudo mais para ajudar o dev, beleza?"*
+- **Regra:** vale da retomada de 08/12. Todo plano de bloco e toda crítica de plano rodam no topo, com ou sem gatilho (supera o item 15(a) só nisso). O plano traz o `## Checklist do dev` (C1 a C9) e `## Recomendações ao dev`. Dev, verificação e junta seguem no nível normal. Contrato: §C7 item 16(a).
+
+## D-DONO-0812-KIMI-VERIFICA-PLANO (2026-12-08 ~15:10 e ~16:25 SP) — verificação do plano pelo Kimi, antes do dev
+
+- **Palavras do dono (15:10):** *"usar esses dois modelos para fazer uma verificação depois do plano, antes de entrar o dev. Somente o melhor em codificação. Se os dois forem bons, os dois entram."*
+- **Resultado da tarefa-teste #497:** Kimi K3.1 (Bedrock) achou 6 dos 8 problemas do gabarito, sem afirmação falsa, e foi aprovado. Devstral 2 achou 0 de 8, com afirmações falsas, e foi reprovado.
+- **Palavras do dono (16:25), depois do resultado:** *"Então vamos usar só o kimi para verificar o plano antes do dev, ele pode dar dicas ao planejador e sugerir melhorias"*
+- **Regra:** só o Kimi verifica o plano, e só lendo. O parecer tem achados (com comando e saída, reexecutados pelo orquestrador antes de valer) e sugestões ao planejador (não seguram o bloco). Achado GRAVE conferido devolve o plano; MÉDIA e BAIXA viram ajuste ou pendência. Verificador sem parecer em 40 min: segue-se sem ele e registra-se (P6). Contrato: §C7 item 16(c).
+
+## D-DONO-0812-FLUXO-DO-PLANO (2026-12-08 ~16:30 SP) — a ordem do plano até o dev
+
+- **Palavras do dono:** *"Vamos fazer assim, o planejador planeja, passa para o Kimi, ele avalia, volta de novo para o planejador faz o planejamento novamente e passa pelo crítico e depois passa pelo Kimi, beleza?"* E, em seguida, *"Quero que já entre em produção essa jogada aí."*
+- **Regra:** plano no topo → Kimi (1ª passada) → o mesmo planejador refaz, aceitando ou recusando cada achado e sugestão com motivo → crítica de topo de outra casa → Kimi (2ª passada, sobre a versão final) → dev. Crítica que devolve volta ao planejador e o fluxo retoma na crítica. Contrato: §C7 item 16(b), espelhado no `AGENTS.md`.
