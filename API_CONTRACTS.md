@@ -1325,6 +1325,12 @@ Erros saem no envelope de sempre `{ error: { code, reason, message } }`; os que 
   invalid_view`; data inválida → `400 invalid_from`/`invalid_to`; `limit` fora de 1–100 → `400
   invalid_limit`; `offset` negativo → `400 invalid_offset`. Nenhuma resposta traz `tenant_id` (§2.8).
   Nenhuma escrita de dinheiro passa por estas rotas (a baixa segue em `POST /financial-titles/:id/pay`).
+- **Totais indisponíveis (defesa fail-closed, R8):** com `view`, a lista de títulos só responde quando o
+  repositório calcula o recorte inteiro; se não calcula, responde `500 FINANCIAL_TITLE_INVALID`
+  `aggregate_unavailable` e NENHUMA linha sai — lista de dinheiro sem total é pior que erro. É defesa do
+  contrato do servidor, não erro de parâmetro: nenhum valor de filtro o provoca, e os repositórios da casa
+  (memória e Prisma, com e sem RLS) implementam a agregação. Na lista de liquidações o total é membro
+  obrigatório do contrato do repositório, então o mesmo caso não nasce.
 
 **Invariantes de mutação de título (`financial_title_mutation@2026-10-21.b-san3-20`, apenso a `@2026-08-20.b-o6r-02-f6`):**
 
