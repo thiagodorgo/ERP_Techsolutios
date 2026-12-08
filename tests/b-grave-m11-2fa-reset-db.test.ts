@@ -982,35 +982,49 @@ if (!connectionString) {
 
       for (const platformRole of PLATFORM_ROLES) {
         const target = await targetOf(h, org, "field_technician");
+        const existingPlatformRole = await h.admin.role.findFirst({ where: { tenant_id: null, key: platformRole } });
         const platform =
-          (await h.admin.role.findFirst({ where: { tenant_id: null, key: platformRole } })) ??
+          existingPlatformRole ??
           (await h.admin.role.create({
             data: { tenant_id: null, key: platformRole, name: `Papel ${platformRole}`, scope: "platform" },
           }));
 
-        await h.admin.userRoleAssignment.create({
-          data: { tenant_id: org.tenantId, user_id: target.userId, role_id: platform.id },
-        });
+        try {
+          await h.admin.userRoleAssignment.create({
+            data: { tenant_id: org.tenantId, user_id: target.userId, role_id: platform.id },
+          });
 
-        const { enrollmentId } = await seedEnrollment(h, org.tenantId, target.userId, "active");
-        await seedSession(h, org.tenantId, target.userId);
-        const before = await snapshot(h, org.tenantId, target.userId);
+          const { enrollmentId } = await seedEnrollment(h, org.tenantId, target.userId, "active");
+          await seedSession(h, org.tenantId, target.userId);
+          const before = await snapshot(h, org.tenantId, target.userId);
 
-        const response = await call(h, routeOf(target.userId), { headers: admin.headers, body: {} });
+          const response = await call(h, routeOf(target.userId), { headers: admin.headers, body: {} });
 
-        assert.equal(response.status, 403, `${platformRole} deve dar 403, veio ${response.status}: ${response.text}`);
-        assert.equal(response.body.error.reason, "target_not_manageable", platformRole);
-        assert.equal(
-          response.body.error.message,
-          "This account cannot be managed by an organization administrator.",
-          platformRole,
-        );
-        assert.equal(
-          `${response.text}\n${response.headers}`.includes(platform.id),
-          false,
-          `a recusa nao carrega o id do papel ${platformRole}`,
-        );
-        assertSameSnapshot(await snapshot(h, org.tenantId, target.userId), before, `plataforma ${platformRole}`);
+          assert.equal(response.status, 403, `${platformRole} deve dar 403, veio ${response.status}: ${response.text}`);
+          assert.equal(response.body.error.reason, "target_not_manageable", platformRole);
+          assert.equal(
+            response.body.error.message,
+            "This account cannot be managed by an organization administrator.",
+            platformRole,
+          );
+          assert.equal(
+            `${response.text}\n${response.headers}`.includes(platform.id),
+            false,
+            `a recusa nao carrega o id do papel ${platformRole}`,
+          );
+          assertSameSnapshot(await snapshot(h, org.tenantId, target.userId), before, `plataforma ${platformRole}`);
+        } finally {
+          // Não deixar estado GLOBAL para trás: o job backend-postgres roda todas as suítes -db contra o
+          // MESMO banco (scripts/run-postgres-tests.mjs), e uma linha global de `platform_admin`
+          // sobrevivente quebra as suítes de paridade/grants — ele é pseudo-papel (só claims do JWT) e
+          // o seed o exclui de propósito.
+          await h.admin.userRoleAssignment.deleteMany({
+            where: { tenant_id: org.tenantId, user_id: target.userId, role_id: platform.id },
+          });
+          if (existingPlatformRole === null) {
+            await h.admin.role.delete({ where: { id: platform.id } });
+          }
+        }
       }
     }
 
