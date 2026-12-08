@@ -4,6 +4,7 @@ import test from "node:test";
 
 import {
   createMemoryOperatorProfileService,
+  getMemoryOperatorProfileRepositoryForTests,
   resetOperatorProfileRuntimeForTests,
 } from "../src/modules/operator-profiles/operator-profile.service.js";
 import { OperatorProfileError, type OperatorProfileActorContext } from "../src/modules/operator-profiles/operator-profile.types.js";
@@ -34,11 +35,18 @@ test("cria Profissional com defaults (consent false, sem carimbo, isActive true)
   assert.equal(profile.isActive, true);
 });
 
-test("consent true na criação grava tracking_consent_at", async () => {
+test("tracking_consent true na criação recusa 422 tracking_consent_holder_only", async () => {
   const svc = service();
-  const profile = await svc.create(actor(), { user_id: randomUUID(), tracking_consent: true });
-  assert.equal(profile.trackingConsent, true);
-  assert.ok(profile.trackingConsentAt instanceof Date);
+  const ctx = actor();
+  const profileUserId = randomUUID();
+  await assert.rejects(
+    () => svc.create(ctx, { user_id: profileUserId, tracking_consent: true }),
+    (e: unknown) =>
+      e instanceof OperatorProfileError &&
+      e.statusCode === 422 &&
+      e.reason === "tracking_consent_holder_only",
+  );
+  assert.equal(await svc.findByUserId(ctx.tenantId, profileUserId), undefined);
 });
 
 test("o cadastro não liga o consentimento, nem para o titular (false→true → 422 tracking_consent_app_only)", async () => {
@@ -55,8 +63,17 @@ test("o cadastro não liga o consentimento, nem para o titular (false→true →
 test("revogar consentimento (→false) limpa tracking_consent_at", async () => {
   const svc = service();
   const ctx = actor();
-  const created = await svc.create(ctx, { user_id: randomUUID(), tracking_consent: true });
-  assert.ok(created.trackingConsentAt instanceof Date);
+  const holderUserId = randomUUID();
+  const created = await svc.create(ctx, { user_id: holderUserId });
+  const grant = await getMemoryOperatorProfileRepositoryForTests().applyHolderConsentGrant({
+    tenantId: ctx.tenantId,
+    profileId: created.id,
+    decidedAt: new Date(Date.now() + 1_000),
+    updatedBy: holderUserId,
+  });
+  assert.equal(grant?.status, "applied");
+  const consented = await svc.get(ctx, created.id);
+  assert.ok(consented.trackingConsentAt instanceof Date);
   const revoked = await svc.update(ctx, created.id, { tracking_consent: false });
   assert.equal(revoked.trackingConsent, false);
   assert.equal(revoked.trackingConsentAt, undefined);
@@ -65,8 +82,17 @@ test("revogar consentimento (→false) limpa tracking_consent_at", async () => {
 test("update sem tracking_consent preserva flag e carimbo", async () => {
   const svc = service();
   const ctx = actor();
-  const created = await svc.create(ctx, { user_id: randomUUID(), tracking_consent: true });
-  const stamp = created.trackingConsentAt;
+  const holderUserId = randomUUID();
+  const created = await svc.create(ctx, { user_id: holderUserId });
+  const grant = await getMemoryOperatorProfileRepositoryForTests().applyHolderConsentGrant({
+    tenantId: ctx.tenantId,
+    profileId: created.id,
+    decidedAt: new Date(Date.now() + 1_000),
+    updatedBy: holderUserId,
+  });
+  assert.equal(grant?.status, "applied");
+  const consented = await svc.get(ctx, created.id);
+  const stamp = consented.trackingConsentAt;
   const updated = await svc.update(ctx, created.id, { phone: "11999998888" });
   assert.equal(updated.trackingConsent, true);
   assert.deepEqual(updated.trackingConsentAt, stamp);
@@ -146,7 +172,15 @@ test("isolamento: update de outro tenant → 404", async () => {
 test("list filtra por has_consent", async () => {
   const svc = service();
   const ctx = actor();
-  await svc.create(ctx, { user_id: randomUUID(), tracking_consent: true });
+  const consentingUserId = randomUUID();
+  const consentingProfile = await svc.create(ctx, { user_id: consentingUserId });
+  const grant = await getMemoryOperatorProfileRepositoryForTests().applyHolderConsentGrant({
+    tenantId: ctx.tenantId,
+    profileId: consentingProfile.id,
+    decidedAt: new Date(Date.now() + 1_000),
+    updatedBy: consentingUserId,
+  });
+  assert.equal(grant?.status, "applied");
   await svc.create(ctx, { user_id: randomUUID(), tracking_consent: false });
   const consenting = await svc.list(ctx, { has_consent: true });
   assert.equal(consenting.items.length, 1);
@@ -196,7 +230,15 @@ test("list DTO: hasCnh + trackingConsentAt presentes; cnhNumber AUSENTE (LGPD)",
   const { toOperatorProfileListDto, toOperatorProfileDto } = await import("../src/modules/operator-profiles/operator-profile.dto.js");
   const svc = service();
   const ctx = actor();
-  const created = await svc.create(ctx, { userId: randomUUID(), cnhNumber: "99887766554", cnhCategory: "E", cnhExpiresAt: "2030-05-01", trackingConsent: true });
+  const holderUserId = randomUUID();
+  const created = await svc.create(ctx, { userId: holderUserId, cnhNumber: "99887766554", cnhCategory: "E", cnhExpiresAt: "2030-05-01" });
+  const grant = await getMemoryOperatorProfileRepositoryForTests().applyHolderConsentGrant({
+    tenantId: ctx.tenantId,
+    profileId: created.id,
+    decidedAt: new Date(Date.now() + 1_000),
+    updatedBy: holderUserId,
+  });
+  assert.equal(grant?.status, "applied");
   const listDto = toOperatorProfileListDto(await svc.list(ctx, {}));
   const item = listDto.items[0] as Record<string, unknown>;
   assert.equal(item.hasCnh, true);

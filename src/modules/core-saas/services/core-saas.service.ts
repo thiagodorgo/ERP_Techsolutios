@@ -547,12 +547,8 @@ export class CoreSaasRegistry {
 
     const user = this.store.findUserById(userId);
 
-    if (!user) {
+    if (!user || user.tenantId !== tenantId) {
       throw notFound("user_not_found", `User not found: ${userId}`);
-    }
-
-    if (user.tenantId !== tenantId) {
-      throw accessDeniedAcrossTenants();
     }
 
     return user;

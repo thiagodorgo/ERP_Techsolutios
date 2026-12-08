@@ -401,7 +401,7 @@ function journaledTitles(base: InMemoryFinancialTitleRepository, journal: Tenant
     findByIdForUpdate: (tenantId, financialTitleId) => base.findByIdForUpdate(tenantId, financialTitleId),
     // B-LEG-M04-02b — leituras novas: delegação pura (nenhuma escreve, nada a journalar).
     listByLaunch: (tenantId, launchId) => base.listByLaunch(tenantId, launchId),
-    findFirstByClientActionId: (tenantId, clientActionId) => base.findFirstByClientActionId(tenantId, clientActionId),
+    findFirstByClientActionId: (tenantId, actorUserId, clientActionId) => base.findFirstByClientActionId(tenantId, actorUserId, clientActionId),
     findMaxNumericDocument: (tenantId, direction) => base.findMaxNumericDocument(tenantId, direction),
   };
 }

@@ -12,7 +12,7 @@ import {
 import { PERMISSION_CATALOG } from "../src/modules/core-saas/permissions/catalog.js";
 
 test("T-42/A-34: versão do contrato é a da fatia 03b", () => {
-  assert.equal(M03_CONTRACT_VERSION, "m03_access@2026-12-05.b-leg-m03-03b");
+  assert.equal(M03_CONTRACT_VERSION, "m03_access@2026-12-07.b-leg-m03-04a");
 });
 
 test("T-42/A-34: fluxo 012 ativo, com os códigos do §4.2 e idempotência resource_state", () => {
