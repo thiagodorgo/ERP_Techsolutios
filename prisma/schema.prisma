@@ -28,6 +28,7 @@ model Tenant {
   checklist_acknowledgements    ChecklistAcknowledgement[]
   checklist_attachments         ChecklistAttachment[]
   checklist_markers             ChecklistMarker[]
+  checklist_reopen_actions      ChecklistReopenAction[]
   checklist_run_answers         ChecklistRunAnswer[]
   checklist_runs                ChecklistRun[]
   checklist_template_components ChecklistTemplateComponent[]
@@ -1332,6 +1333,10 @@ model ChecklistRun {
   // e o vínculo NÃO atravessa organização (a FK carrega o tenant_id).
   reopened_from         ChecklistRun?                 @relation("ChecklistRunReopen", fields: [tenant_id, reopened_from_run_id], references: [tenant_id, id], onDelete: Restrict)
   reopened_into         ChecklistRun[]                @relation("ChecklistRunReopen")
+  // B-LEG-M02-10a — recibos do ATO de reabrir: esta run como versão ANTERIOR (source) e como a versão que
+  // NASCEU dela (successor). Só-inserção; a cadeia de versões em si continua em reopened_from_run_id.
+  reopen_as_source      ChecklistReopenAction[]       @relation("ChecklistReopenSource")
+  reopen_as_successor   ChecklistReopenAction[]       @relation("ChecklistReopenSuccessor")
   // Ω-VID PR-04 — vínculo (N:N via junção) a ImpoundProcess (dossiê do veículo). Um ChecklistRun pode estar
   // ligado a no máximo 1 processo por desenho de produto hoje, mas a junção fica aberta a N:N (unique composto
   // evita duplicidade do MESMO par; nada impede duas linhas para runs/processos diferentes).
@@ -1430,6 +1435,40 @@ model ChecklistAcknowledgement {
   @@index([tenant_id])
   @@index([tenant_id, run_id])
   @@map("checklist_acknowledgements")
+}
+
+// B-LEG-M02-10a — recibo durável do ATO de reabrir uma vistoria (A-04 do plano; migração
+// 20261208011500_add_checklist_reopen_actions). A reabertura em si já era append-only: a run concluída nunca
+// é editada e nasce uma versão nova apontando para ela por `reopened_from_run_id`. O que faltava era a chave
+// de idempotência do ATO, para um timeout seguido de reenvio — ou um restart do servidor no meio da chamada —
+// devolver a versão já gravada em vez de cair no 409 de dupla reabertura, que significa "outra pessoa já
+// reabriu", não "você já reabriu esta mesma intenção".
+//
+// `client_action_id` vem do cliente (mesmo teto de 128 do client_action_id da vistoria de pátio, CHECK no
+// SQL); `fingerprint` é o sha-256 canônico do pedido normalizado — mesma chave com o mesmo fingerprint é
+// replay (devolve a sucessora já gravada), mesma chave com fingerprint diferente é 409 SEM mutação.
+// Só-inserção (trigger no SQL): o recibo é a prova do ato e nunca muda. Nunca sai no DTO público.
+model ChecklistReopenAction {
+  id               String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenant_id        String   @db.Uuid
+  actor_id         String   @db.Uuid // quem reabriu (sem FK nativa, como financial_title_launches.created_by)
+  client_action_id String // 1 a 128 caracteres (CHECK no SQL)
+  source_run_id    String   @db.Uuid
+  successor_run_id String   @db.Uuid
+  fingerprint      String // sha-256 (hex) do pedido normalizado de reabertura (CHECK no SQL)
+  created_at       DateTime @default(now()) @db.Timestamptz(6)
+
+  tenant Tenant @relation(fields: [tenant_id], references: [id], onDelete: Restrict)
+  // Auto-relação tenant-first com ChecklistRun nas duas pontas: o recibo não atravessa organização e nenhuma
+  // das duas versões some por baixo dele (Restrict).
+  source    ChecklistRun @relation("ChecklistReopenSource", fields: [tenant_id, source_run_id], references: [tenant_id, id], onDelete: Restrict)
+  successor ChecklistRun @relation("ChecklistReopenSuccessor", fields: [tenant_id, successor_run_id], references: [tenant_id, id], onDelete: Restrict)
+
+  @@unique([tenant_id, id])
+  // Idempotência do ato de reabrir: organização + ator + chave do cliente.
+  @@unique([tenant_id, actor_id, client_action_id], map: "checklist_reopen_actions_actor_action_key")
+  @@index([tenant_id, source_run_id])
+  @@map("checklist_reopen_actions")
 }
 
 model FieldOperatorLocation {
