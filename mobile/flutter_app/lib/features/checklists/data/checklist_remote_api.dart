@@ -5,6 +5,18 @@ import '../../../core/network/api_error.dart';
 import '../../../core/network/http_client.dart';
 import '../domain/checklist_models.dart';
 
+class YardChecklistAvailability {
+  const YardChecklistAvailability({
+    required this.processId,
+    required this.template,
+    required this.schema,
+  });
+
+  final String processId;
+  final MobileChecklistTemplate template;
+  final MobileChecklistSchema schema;
+}
+
 /// Run pré-criada pelo despacho (D-CHK-DISPATCH-CREATE) baixada pelo guincheiro.
 /// Só o essencial para vincular a run local ao server_run_id e desambiguar por
 /// checklist vigente. NÃO expõe client_run_key (o backend não o devolve).
@@ -31,6 +43,16 @@ class RemoteChecklistRun {
   /// [MobileChecklistRunKind.fromServerRole]). Servidor que não a manda
   /// (anterior ao bloco) deixa tudo como coleta legada.
   final MobileChecklistRunKind kind;
+}
+
+abstract class YardChecklistRemoteApi {
+  Future<YardChecklistAvailability> fetchYardAvailability(String processId) =>
+      Future.error(const ApiNetworkError());
+
+  Future<String> createYardRun({
+    required String processId,
+    required String clientActionId,
+  }) => Future.error(const ApiNetworkError());
 }
 
 abstract class ChecklistRemoteApi {
@@ -157,10 +179,87 @@ class PendingBackendChecklistRemoteApi implements ChecklistRemoteApi {
 }
 
 // Real Dio implementation — requires an authenticated Dio client.
-class DioChecklistRemoteApi implements ChecklistRemoteApi {
+class DioChecklistRemoteApi
+    implements ChecklistRemoteApi, YardChecklistRemoteApi {
   DioChecklistRemoteApi(this._client);
 
   final Dio _client;
+
+  @override
+  Future<YardChecklistAvailability> fetchYardAvailability(
+    String processId,
+  ) async {
+    try {
+      final response = await _client.get(
+        '/api/v1/mobile/yard-checklists/${Uri.encodeComponent(processId)}/available',
+        queryParameters: const {'phase': 'entry'},
+      );
+      final body = response.data as Map<String, dynamic>;
+      final data = (body['data'] as Map<String, dynamic>?) ?? body;
+      final template = data['template'] as Map<String, dynamic>;
+      final id = template['id'] as String;
+      final version = '${template['version']}';
+      final items = (template['items'] as List<dynamic>? ?? const [])
+          .cast<Map<String, dynamic>>();
+      return YardChecklistAvailability(
+        processId: data['process_id'] as String,
+        template: MobileChecklistTemplate(
+          id: id,
+          tenantId: '',
+          title: template['name'] as String? ?? '',
+          isRequired: false,
+          schemaVersion: version,
+          status: template['status'] as String? ?? '',
+        ),
+        schema: MobileChecklistSchema(
+          id: id,
+          checklistId: id,
+          version: version,
+          title: template['name'] as String? ?? '',
+          fields: items.map(_fieldFromJson).toList(growable: false),
+        ),
+      );
+    } on DioException catch (e) {
+      throw mapDioError(e);
+    }
+  }
+
+  @override
+  Future<String> createYardRun({
+    required String processId,
+    required String clientActionId,
+  }) async {
+    try {
+      final response = await _client.post(
+        '/api/v1/mobile/sync/checklist-actions',
+        data: {
+          'client_batch_id': 'yard-$clientActionId',
+          'actions': [
+            {
+              'client_action_id': clientActionId,
+              'type': 'checklist.yard_run_create',
+              'local_created_at': DateTime.now().toUtc().toIso8601String(),
+              'payload': {'process_id': processId, 'phase': 'entry'},
+            },
+          ],
+        },
+      );
+      final body = response.data as Map<String, dynamic>;
+      final data = (body['data'] as Map<String, dynamic>?) ?? body;
+      for (final key in ['accepted', 'already_applied']) {
+        final entries = data[key] as List<dynamic>? ?? const [];
+        if (entries.isEmpty) continue;
+        final receipt = entries.first as Map<String, dynamic>;
+        final id = receipt['server_run_id'];
+        if (id is String && id.isNotEmpty) return id;
+      }
+      final conflicts = data['conflicts'] as List<dynamic>? ?? const [];
+      if (conflicts.isNotEmpty) throw const ApiConflictError();
+      throw const ApiServerError(statusCode: 502);
+    } on DioException catch (e) {
+      throw mapDioError(e);
+    }
+  }
 
   // ── 5 priority endpoints ────────────────────────────────────────────────────
 

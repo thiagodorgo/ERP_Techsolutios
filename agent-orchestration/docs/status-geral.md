@@ -1,5 +1,9 @@
 # Status Geral
 
+## Atualização 2026-12-08 — B-REG-0712: as decisões do dono de 07/12 no repositório
+
+Registro diário `B-REG-0712` (redator: o orquestrador, Claude Opus 5.5, nível normal, declarado): 16 decisões (`D-DONO-0712-*`, `D-DONO-0812-FECHA-3-E-DESLIGA` e três de 05/12 que faltavam, achadas na revisão do #782) entram em `controle/decisoes.md`; `P-M14-LOTE2-PERGUNTAS-ABERTAS` fecha e `P-TERMO-MASCARADO-SEM-PAPEL-REAL` entra em `controle/pendencias.md` (índice regenerado). O contrato não muda neste PR: as regras de orquestração de 07/12 (checklist do dev, topo no 1º retorno) entram no §C7 num bloco de governança seguinte. Dia 07/12: 10 PRs na main.
+
 ## Atualização 2026-12-07 — B-REG-0612: as decisões do dono de 05/12 à noite e de 06/12 no repositório
 
 Registro diário `B-REG-0612` (M3 da esteira; redator `reg-0612-cl-714`, Claude Opus 5.5, nível normal, declarado): 13 decisões `D-DONO-0612-*` entram em `controle/decisoes.md` (a "regra nova" do pátio com filial obrigatória marcada SUPERADA, sem apagar), o item 15 do §C7 entra em `CLAUDE.md` e no espelho `AGENTS.md` (topo só com risco, esteira com pré-voo M1 a M8 com o placar, espera do CI) e 3 pendências abrem (teste instável `b-aprov-duraveis-atomic-db` T3(i)/(j), M14 lote 2 com 14 perguntas, prova de integração contra a `main` errada); `Kpis/**` congelado e intocado.

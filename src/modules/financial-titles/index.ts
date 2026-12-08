@@ -2,6 +2,7 @@ export * from "./financial-title.access.js";
 export * from "./financial-title.controller.js";
 export * from "./financial-title.installments.js";
 export * from "./financial-title-launch.repository.js";
+export * from "./financial-title-change.repository.js";
 export * from "./financial-title.dto.js";
 export * from "./financial-title-party-bridge.js";
 export * from "./financial-title.repository.js";

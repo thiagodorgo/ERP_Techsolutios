@@ -1222,6 +1222,66 @@ Erros saem no envelope de sempre `{ error: { code, reason, message } }`; os que 
 - Erros herdados do `POST /financial-titles`: `invalid_direction`, `party_name_required`,
   `invalid_account_reference`, `invalid_cost_center_reference`, `invalid_financial_category_reference`,
   `invalid_party_reference`, `party_conflict`, `ambiguous_party`, `422 period_closed`.
+
+**Histórico de alterações do título (`financial_title_history@2026-12-04.b-leg-m04-02c`):**
+
+- `GET /api/v1/financial-titles/:financialTitleId/history?limit=` — permissão de LEITURA do lado do título
+  (regra por lado da 02a). `200 { items: [ { id, kind, occurredAt, changes, actor: { userId, name } } ] }`,
+  do mais novo para o mais antigo. `limit` inteiro de 1 a 100 (padrão 50); fora do intervalo, ou valor que
+  não seja só dígitos → `400 FINANCIAL_TITLE_FILTER_INVALID` `invalid_limit`. Outra organização →
+  `404 title_not_found`, que vem SEMPRE antes do `403 direction_forbidden`. Vale para título EXCLUÍDO: o
+  excluído some da lista padrão e continua consultável aqui (e em `include_deleted=true`).
+- `kind` é lista fechada (`CHECK` no banco): `launched` · `updated` · `status_changed` · `deleted`.
+- `changes` por `kind` — lista FECHADA, nada além disto é gravado:
+  - `launched` (título criado por `POST /financial-titles` ou por `…/installments`):
+    `{ launchId?, installmentNumber?, installmentTotal?, amount, dueDate }`. O vínculo de parcela aparece só
+    quando o título nasceu de um lançamento; lançamento em N parcelas grava N linhas, uma por parcela.
+  - `updated` (`PATCH` que mudou algo): um par `{ from, to }` por campo QUE MUDOU entre `amount`, `dueDate`,
+    `document`, `accountId`, `costCenterId`, `financialCategoryId`, `originCategoryId`, `documentTypeId`,
+    `partyId`, `category` e `status` (quando o `PATCH` de valor recalcula a situação). `partyName` e
+    `description` entram SÓ como `{ changed: true }` — nome de pessoa e texto livre nunca vão para o
+    histórico. `PATCH` que não muda nada não grava linha.
+  - `status_changed` (`PATCH …/status` que mudou a situação): `{ status: { from, to } }`. Pedir a situação
+    que já está → `200` e nenhuma linha.
+  - `deleted` (`DELETE`, inclusive o "retirar" de frota, que reusa a exclusão): `{ status, amount }` do
+    momento.
+- **Mesma transação (A20).** A linha é gravada DENTRO da unidade de trabalho da alteração: se o histórico
+  falhar, a alteração NÃO acontece (título, lançamento e pessoa nova voltam juntos). `PATCH …/status` passa
+  a correr na unidade (período → linha do título travada → transição → CAS → histórico); o comportamento
+  externo é o de antes, inclusive o `409 title_status_conflict` da retentativa única.
+- Liquidação e estorno NÃO gravam aqui (têm o lançamento de caixa; M04-03). A auditoria de segurança
+  (`audit_logs`, de melhor esforço) continua como está: são dois registros com fins diferentes, e o
+  histórico não a substitui nem a duplica.
+- `financial_title_changes` é só-inserção (gatilho recusa `UPDATE` e `DELETE`), com RLS ligado E forçado,
+  `UNIQUE (tenant_id, id)`, índice `(tenant_id, title_id, occurred_at)` e FK composta
+  `(tenant_id, title_id)` → `financial_titles(tenant_id, id)` `RESTRICT`: o histórico nunca cruza
+  organização e um título com histórico não se apaga por baixo dele.
+
+**Contrato da tela "Nova conta a pagar / a receber" (`financial_title_screen@2026-12-04.b-leg-m04-02c`; a tela é do M04-07 — aqui fica o que ela pode esperar do servidor):**
+
+- **Tela-modelo e regras (para o plano do M04-07 citar):** `frontend/src/modules/finance/pages/FinanceiroPage.tsx`
+  e `frontend/src/modules/finance/accounts/components/NovaContaModal.tsx` (formulário existente do
+  Financeiro); skills `ts-frontend-full` e `ui-ux-pro-max`; **uma** aparência por tela e lote aprovado pelo
+  dono (`EM-GLOBAL-padrao-telas-respostas-0412.md`, P2 e P9: modal curto, página longa, confirmação com
+  motivo); cor só por token.
+- **Campos e de onde vêm:** direção (aba); pessoa (`GET /customers` / `GET /suppliers`, ou cadastro no ato
+  por `party`); documento (`next-document` preenche a sugestão, editável); emissão; total; parcelas
+  (quantidade + primeiro vencimento + intervalo, ou grade editada); forma (`GET /document-types`);
+  histórico e origem (`GET /financial-categories?kind=HISTORICO|ORIGEM`); centro de custo
+  (`GET /cost-centers`); caixa (`GET /financial-accounts`); descrição.
+- **Prévia:** a cada mudança de total, quantidade, primeiro vencimento ou linha da grade, a tela chama
+  `…/installments/preview` e mostra `number`, `label`, `dueDate`, `amount` e o total; **a tela não soma nem
+  divide**. Com grade editada, o erro `installment_sum_mismatch` é exibido na própria grade.
+- **Salvar:** a tela gera um `client_action_id` (UUID) ao abrir o formulário e o reenvia em toda repetição;
+  `201` e `200 replayed` são o mesmo sucesso.
+- **Editar / cancelar / excluir** (no detalhe da linha, `frontend/src/modules/finance/entries/components/TitleDetail.tsx`):
+  `PATCH`, `PATCH …/status` (`cancelled`), `DELETE` (só com a chave de excluir); histórico por `…/history`.
+- **Estados obrigatórios (§7 do contrato):** carregando, vazio, erro, acesso não permitido (403
+  `permission_required` e `direction_forbidden`), dado desatualizado.
+- **Mensagens por código** (o texto é da tela; o código é este contrato): `period_closed`,
+  `amount_below_paid`, `title_has_payments`, `title_has_pending_cheque`, `installment_sum_mismatch`,
+  `installment_amount_too_small`, `invalid_amount_precision`, `client_action_conflict`,
+  `direction_forbidden`.
 **Invariantes de mutação de título (`financial_title_mutation@2026-10-21.b-san3-20`, apenso a `@2026-08-20.b-o6r-02-f6`):**
 
 - `PATCH /financial-titles/:id` é CAS tenant-scoped. Se `amount < paidAmount`, retorna `422`

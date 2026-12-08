@@ -18,6 +18,34 @@ import { getMemoryYardRepositoryForTests } from "../src/modules/yard/yard.servic
 import { getMemoryProcessPartyRoleRepositoryForTests, resetProcessPartyRuntimeForTests } from "../src/modules/parties/process-party.service.js";
 import type { PartyRoleSnapshot } from "../src/modules/parties/process-party.types.js";
 import { getMemoryFiscalRepositoryForTests, createMemoryFiscalService, resetFiscalRuntimeForTests } from "../src/modules/fiscal/fiscal.service.js";
+import { getMemoryFinancialAccountRepositoryForTests } from "../src/modules/financial-accounts/financial-account.service.js";
+// B-LEG-M03-04a: o ato de quitação passou a exigir corpo completo (conta + meio + valor + client_action_id).
+// Helper de reparo: quita INTEGRALMENTE o devido do processo com conta caixa criada na hora (memória).
+async function quitFull<A>(
+  charge: {
+    getSettleableDueCents(tenantId: string, processId: string, now?: Date): Promise<{ dueCents: number } | undefined>;
+    settle(actor: A, processId: string, body: Record<string, unknown>): Promise<unknown>;
+  },
+  tenantId: string,
+  processId: string,
+  who: A,
+): Promise<unknown> {
+  const due = await charge.getSettleableDueCents(tenantId, processId);
+  const account = await getMemoryFinancialAccountRepositoryForTests().create({
+    tenantId,
+    name: `Caixa do balcão ${randomUUID()}`,
+    kind: "cash",
+    currency: "BRL",
+    openingBalance: 0,
+    status: "active",
+  });
+  return charge.settle(who, processId, {
+    account_id: account.id,
+    payment_method: "cash",
+    amount: ((due?.dueCents ?? 0) / 100).toFixed(2),
+    client_action_id: randomUUID(),
+  });
+}
 import {
   AllowMemoryFiscalYardAuthorizer,
   FiscalDocumentService,
@@ -143,7 +171,7 @@ async function makeReleasedProcess(tenantId: string, amounts: readonly string[] 
   const charging = createMemoryChargeService();
   const who = releaseActor(tenantId);
   await release.start(who, process.id, { recipient_name: "Retirante Diferente" });
-  await charging.settle(who, process.id, {});
+  await quitFull(charging, tenantId, process.id, who);
   await release.approve(who, process.id, { authority_reference: "OFICIO-2026-0001" });
   await release.consume(who, process.id);
   return { processId: process.id, yardId: yard.id, chargeIds };
