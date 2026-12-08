@@ -1,4 +1,4 @@
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 
 import {
   appendCloudUsageInMemory,
@@ -119,11 +119,23 @@ export type UpdateRunData = {
 // o gestor/técnico corrigir sem redigitar. Anexos NÃO são copiados de propósito: duas linhas apontando para a
 // MESMA chave de armazenamento tornariam a exclusão de uma capaz de cegar a outra (o binário original segue
 // preservado e legível na versão anterior).
+//
+// B-LEG-M02-10a — `clientActionId` é a chave de idempotência DURÁVEL do ATO de reabrir (tabela
+// `checklist_reopen_actions`, A-04 do plano). É opcional de propósito: a rota já existe e quem ainda não
+// manda a chave continua funcionando SEM replay — o unique `(tenant_id, reopened_from_run_id)` segue
+// barrando a dupla reabertura. Quando vem, o recibo é gravado na MESMA transação da sucessora: repetir a
+// chave com o mesmo pedido devolve a versão já gravada (`replayed: true`), e a mesma chave com pedido
+// diferente é recusada SEM mutação (`checklistReopenActionConflictError`).
+// `afterRunInserted` tem aqui o MESMO papel que tem em `CreateRunData`: efeito que commita junto com a run
+// nova. A reabertura o usa para gravar o vínculo AUTO da sucessora ao processo de custódia — sem ele a
+// versão corrigida nascia órfã, e o dossiê (que lista só runs COM vínculo) não a mostrava.
 export type ReopenRunData = {
   readonly tenantId: string;
   readonly runId: string;
   readonly actorUserId: string;
   readonly reason: string;
+  readonly clientActionId?: string;
+  readonly afterRunInserted?: AfterRunInserted;
 };
 
 export type ReopenRunResult = {
@@ -131,7 +143,67 @@ export type ReopenRunResult = {
   readonly previous: ChecklistRun;
   readonly copiedAnswers: number;
   readonly copiedMarkers: number;
+  // B-LEG-M02-10a — true quando o recibo de `clientActionId` já existia com o MESMO fingerprint: a sucessora
+  // devolvida é a que aquele ato já tinha gravado, e o serviço não emite auditoria nem evento de novo.
+  readonly replayed: boolean;
 };
+
+/**
+ * B-LEG-M02-10a — fingerprint CANÔNICO do pedido de reabertura: sha-256 (hex) dos campos que definem o ato.
+ *
+ * É ele que separa REPLAY de CONFLITO sob a mesma `(tenant_id, actor_id, client_action_id)`. "Canônico" quer
+ * dizer ordem de chaves fixa — a do literal abaixo, nunca a do body que o cliente mandou — e só o que o ato
+ * declara: o motivo e a versão reaberta. O `sourceRunId` entra porque a MESMA chave do cliente apontada para
+ * outra vistoria é OUTRO ato, não replay. Tenant e ator NÃO entram porque já são a chave do recibo (e
+ * `tenant_id` nunca vem de campo declarado por cliente — §2.8).
+ */
+export function checklistReopenFingerprint(input: {
+  readonly reason: string;
+  readonly sourceRunId: string;
+}): string {
+  const canonical = JSON.stringify({ reason: input.reason, sourceRunId: input.sourceRunId });
+
+  return createHash("sha256").update(canonical, "utf8").digest("hex");
+}
+
+/**
+ * B-LEG-M02-10a — a MESMA chave de idempotência chegou com um pedido DIFERENTE do que já foi gravado.
+ *
+ * Não é o `checklistRunAlreadyReopenedError`: ali o ato é OUTRO (ninguém declarou chave, ou declarou outra) e
+ * a versão seguinte já existe. Aqui o cliente repetiu um `client_action_id` que já produziu uma sucessora,
+ * mas trocou o motivo ou a vistoria. Reenviar isso em silêncio criaria uma segunda versão para uma intenção
+ * só — ou devolveria ao gestor uma versão que não é a que ele pediu. Recusa SEM mutação: o recibo é
+ * só-inserção e a transação não grava nada.
+ */
+export function checklistReopenActionConflictError(): ChecklistError {
+  return new ChecklistError(
+    409,
+    "CHECKLIST_RUN_REOPEN_ACTION_CONFLICT",
+    "checklist_run_reopen_action_conflict",
+    "Esta solicitação de reabertura já foi registrada com outro conteúdo. Confira a versão vigente da vistoria antes de enviar de novo.",
+  );
+}
+
+/** Recibo do ato de reabrir, como o repositório em memória o guarda (paridade de caminho com o Postgres). */
+export type ChecklistReopenActionRecord = {
+  readonly id: string;
+  readonly tenantId: string;
+  readonly actorId: string;
+  readonly clientActionId: string;
+  readonly sourceRunId: string;
+  readonly successorRunId: string;
+  readonly fingerprint: string;
+  readonly createdAt: Date;
+};
+
+/**
+ * Chave do recibo no repositório em memória: organização + ator + chave do cliente, que é exatamente o unique
+ * `checklist_reopen_actions_actor_action_key` do Postgres. Separador NUL porque `client_action_id` é texto
+ * livre do cliente — com um separador imprimível, `"a|b" + "c"` e `"a" + "b|c"` colidiriam na mesma chave.
+ */
+export function checklistReopenActionKey(tenantId: string, actorId: string, clientActionId: string): string {
+  return `${tenantId}\u0000${actorId}\u0000${clientActionId}`;
+}
 
 export type RepositoryRunDetails = {
   readonly run: ChecklistRun;
@@ -249,6 +321,10 @@ export class InMemoryChecklistRepository implements ChecklistRepository {
   private readonly attachments = new Map<string, ChecklistAttachment>();
   private readonly markers = new Map<string, ChecklistMarker>();
   private readonly acknowledgements = new Map<string, ChecklistAcknowledgement>();
+  // B-LEG-M02-10a — recibos do ato de reabrir, chaveados por organização+ator+client_action_id. Paridade de
+  // CAMINHO com a tabela `checklist_reopen_actions`; a prova DURÁVEL do replay (pós-restart, sob concorrência)
+  // é a suíte -db, não este Map.
+  private readonly reopenActions = new Map<string, ChecklistReopenActionRecord>();
   private readonly auditEvents: ChecklistAuditEvent[] = [];
 
   async listTemplates(tenantId: string): Promise<readonly ChecklistTemplate[]> {
@@ -592,6 +668,42 @@ export class InMemoryChecklistRepository implements ChecklistRepository {
       return null;
     }
 
+    // B-LEG-M02-10a — replay/conflito do recibo ANTES de qualquer assert de estado: se o ato já foi gravado,
+    // a resposta depende do recibo, não de a versão anterior ainda estar reabrível. (O Postgres faz a mesma
+    // leitura, só que sob a trava FOR UPDATE; aqui é o caminho em memória das rotas não-db.)
+    const reopenFingerprint = data.clientActionId
+      ? checklistReopenFingerprint({ reason: data.reason, sourceRunId: previous.id })
+      : undefined;
+
+    if (data.clientActionId && reopenFingerprint) {
+      const receipt = this.reopenActions.get(
+        checklistReopenActionKey(data.tenantId, data.actorUserId, data.clientActionId),
+      );
+
+      if (receipt) {
+        // Mesma chave, pedido diferente: recusa SEM mutação (A-04). O recibo é só-inserção.
+        if (receipt.fingerprint !== reopenFingerprint) {
+          throw checklistReopenActionConflictError();
+        }
+
+        const replayed = this.runs.get(receipt.successorRunId);
+
+        if (replayed) {
+          return {
+            run: replayed,
+            previous,
+            copiedAnswers: [...this.answers.values()].filter(
+              (answer) => answer.tenantId === data.tenantId && answer.runId === replayed.id,
+            ).length,
+            copiedMarkers: [...this.markers.values()].filter(
+              (marker) => marker.tenantId === data.tenantId && marker.runId === replayed.id,
+            ).length,
+            replayed: true,
+          };
+        }
+      }
+    }
+
     assertChecklistRunReopenable(previous);
 
     // Junta PR-03 (MÉDIA): paridade com o repositório Prisma — modelo arquivado não aceita novo
@@ -662,11 +774,31 @@ export class InMemoryChecklistRepository implements ChecklistRepository {
       this.markers.set(record.id, record);
     }
 
+    // B-LEG-M02-10a — o recibo commita JUNTO com a sucessora (A-04): sem ele, um timeout seguido de reenvio
+    // não tem como devolver a versão já gravada e cai no 409 de dupla reabertura, que é OUTRA recusa.
+    if (data.clientActionId && reopenFingerprint) {
+      this.reopenActions.set(checklistReopenActionKey(data.tenantId, data.actorUserId, data.clientActionId), {
+        id: randomUUID(),
+        tenantId: data.tenantId,
+        actorId: data.actorUserId,
+        clientActionId: data.clientActionId,
+        sourceRunId: previous.id,
+        successorRunId: run.id,
+        fingerprint: reopenFingerprint,
+        createdAt: now,
+      });
+    }
+
+    // Mesmo papel do `afterRunInserted` da criação: o vínculo AUTO da sucessora ao processo de custódia
+    // commita nesta mesma unidade. Sem ele a versão corrigida nascia órfã e o dossiê não a mostrava.
+    await data.afterRunInserted?.(run, true, MEMORY_CHECKLIST_TRANSACTION);
+
     return {
       run,
       previous,
       copiedAnswers: copiedAnswers.length,
       copiedMarkers: copiedMarkers.length,
+      replayed: false,
     };
   }
 
@@ -808,6 +940,7 @@ export class InMemoryChecklistRepository implements ChecklistRepository {
     this.attachments.clear();
     this.markers.clear();
     this.acknowledgements.clear();
+    this.reopenActions.clear();
     this.auditEvents.length = 0;
   }
 

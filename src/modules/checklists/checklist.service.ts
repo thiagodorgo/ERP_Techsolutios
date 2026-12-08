@@ -840,11 +840,22 @@ export class ChecklistService {
    * FATURAMENTO: publica `checklist_run.reopened`, NUNCA `checklist_run.created` — este último alimenta a
    * métrica FATURADA `checklist_runs_count` (cloud-usage.events), e cobrar de novo pela correção de uma
    * vistoria seria cobrar duas vezes o mesmo trabalho de campo.
+   *
+   * B-LEG-M02-10a — IDEMPOTÊNCIA DURÁVEL do ato de reabrir (A-04). Quando o cliente manda `client_action_id`,
+   * o repositório grava um recibo na MESMA transação da versão nova (tabela `checklist_reopen_actions`):
+   * repetir a chave com o mesmo pedido devolve a versão já gravada (`replayed`), e a mesma chave com pedido
+   * diferente é recusada em 409 sem gravar nada. O replay NÃO re-audita nem re-publica o evento — o ato foi
+   * registrado uma única vez — mas a resposta HTTP é idêntica (201 com o mesmo corpo), que é o que o cliente
+   * precisa para sair do retry depois de um timeout ou de um restart do servidor. O gate continua
+   * `checklist_runs:reopen` e o RBAC não muda (P-2 respondida: gestão reabre, guincheiro nunca).
+   * `afterRunInserted` é o efeito que commita junto com a versão nova — o caminho do pátio o usa para gravar o
+   * vínculo AUTO da sucessora ao processo, sem o qual a versão corrigida nascia órfã no dossiê.
    */
   async reopenRun(
     actor: ActorContext,
     runId: string,
     input: ReopenChecklistRunInput,
+    afterRunInserted?: AfterRunInserted,
   ): Promise<{
     readonly run: RepositoryRunDetails;
     readonly previousRunId: string;
@@ -856,10 +867,19 @@ export class ChecklistService {
       runId,
       actorUserId: actor.userId,
       reason: input.reason,
+      ...(input.clientActionId ? { clientActionId: input.clientActionId } : {}),
+      ...(afterRunInserted ? { afterRunInserted } : {}),
     });
 
     if (!result) {
       throw new ChecklistError(404, "CHECKLIST_RUN_NOT_FOUND", "checklist_run_not_found", "Checklist run not found.");
+    }
+
+    if (result.replayed) {
+      return {
+        run: await this.getRun(actor, result.run.id),
+        previousRunId: result.previous.id,
+      };
     }
 
     await this.audit(actor, CHECKLIST_AUDIT_ACTIONS.runReopened, "checklist_run", result.run.id, {

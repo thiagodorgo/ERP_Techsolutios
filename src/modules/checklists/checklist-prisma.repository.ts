@@ -53,6 +53,8 @@ import type {
   UpdateTemplateData,
 } from "./checklist.repository.js";
 import {
+  checklistReopenActionConflictError,
+  checklistReopenFingerprint,
   ChecklistTemplateInUseError,
   ChecklistTemplateStaleError,
 } from "./checklist.repository.js";
@@ -856,6 +858,29 @@ export class PrismaChecklistRepository implements ChecklistRepository {
       return null;
     }
 
+    // B-LEG-M02-10a — REPLAY/CONFLITO do recibo, lido DEPOIS da trava `FOR UPDATE` e ANTES de qualquer assert
+    // de estado. Depois da trava porque é ela que serializa as reaberturas da MESMA vistoria: dois atos
+    // concorrentes com a mesma chave não chegam a colidir no unique do recibo — o segundo espera na trava, vê
+    // o recibo que o primeiro commitou e devolve a versão já gravada. Antes dos asserts porque o replay não
+    // pode depender de a versão anterior ainda estar reabrível nem de o modelo ainda estar publicado: o ato
+    // JÁ aconteceu, e A-04 exige que o mesmo `client_action_id` devolva o mesmo resultado depois de um
+    // timeout ou de um restart do servidor.
+    const reopenFingerprint = data.clientActionId
+      ? checklistReopenFingerprint({ reason: data.reason, sourceRunId: previous.run.id })
+      : undefined;
+
+    if (data.clientActionId && reopenFingerprint) {
+      const recorded = await this.findReopenReceipt(data.tenantId, data.actorUserId, data.clientActionId);
+
+      if (recorded) {
+        const replay = await this.replayFromReceipt(data.tenantId, reopenFingerprint, recorded);
+
+        if (replay) {
+          return replay;
+        }
+      }
+    }
+
     // A situação que vale é a lida SOB TRAVA (a de `getRun` foi lida na mesma transação, mas o assert
     // precisa apontar para a linha que está efetivamente segurada).
     assertChecklistRunReopenable({ status: locked[0]!.status as ChecklistRunStatus });
@@ -917,11 +942,130 @@ export class PrismaChecklistRepository implements ChecklistRepository {
       });
     }
 
+    // B-LEG-M02-10a (A-03) — o vínculo ao processo de custódia ACOMPANHA a sucessora, na mesma transação.
+    // Sem esta cópia a versão corrigida nascia órfã: `listChecklistRunsForProcess` lista só runs COM vínculo,
+    // então o dossiê mostrava a original e escondia justamente a versão que o gestor acabou de pedir. É
+    // INSERT..SELECT com ON CONFLICT DO NOTHING porque (a) a origem pode ter mais de um vínculo e todos devem
+    // acompanhar a nova versão, e (b) o unique (tenant_id, process_id, checklist_run_id) torna a cópia
+    // idempotente — o `afterRunInserted` do caminho do pátio reinsere o mesmo par sem duplicar.
+    await this.client.$executeRaw`
+      INSERT INTO impound_process_checklist_links (tenant_id, process_id, checklist_run_id, link_source, created_by)
+      SELECT link.tenant_id, link.process_id, ${run.id}::uuid, link.link_source, link.created_by
+        FROM impound_process_checklist_links link
+       WHERE link.tenant_id = ${data.tenantId}::uuid
+         AND link.checklist_run_id = ${previous.run.id}::uuid
+      ON CONFLICT (tenant_id, process_id, checklist_run_id) DO NOTHING
+    `;
+
+    // B-LEG-M02-10a — o recibo do ato commita JUNTO com a sucessora (A-04). ON CONFLICT DO NOTHING RETURNING
+    // pelo MESMO motivo do P0a em `createRunWithClientKey`: um `create` faria o perdedor de uma corrida pela
+    // mesma chave sofrer 23505, a transação entraria em ABORTED e a re-leitura do vencedor morreria com
+    // 25P02. O DO NOTHING não erra, então a transação continua válida.
+    if (data.clientActionId && reopenFingerprint) {
+      const inserted = await this.client.$queryRaw<Array<{ id: string }>>`
+        INSERT INTO checklist_reopen_actions (
+          tenant_id,
+          actor_id,
+          client_action_id,
+          source_run_id,
+          successor_run_id,
+          fingerprint
+        )
+        VALUES (
+          ${data.tenantId}::uuid,
+          ${data.actorUserId}::uuid,
+          ${data.clientActionId},
+          ${previous.run.id}::uuid,
+          ${run.id}::uuid,
+          ${reopenFingerprint}
+        )
+        ON CONFLICT (tenant_id, actor_id, client_action_id) DO NOTHING
+        RETURNING id
+      `;
+
+      // 0 linhas ⇒ a chave já pertence a OUTRO ato, e a nossa sucessora NÃO pode commitar (seria uma segunda
+      // versão para uma intenção só). Este caminho portanto SEMPRE desfaz a transação: fingerprint diferente é
+      // o caso real (mesma chave do cliente apontada para outra vistoria, ou com outro motivo) e vira 409 sem
+      // mutação; fingerprint igual não é alcançável — a trava FOR UPDATE serializa duas reaberturas da mesma
+      // vistoria e a leitura do recibo no topo já teria devolvido o replay — mas, se acontecer, recusar é o
+      // lado seguro: nunca deixa sucessora órfã gravada.
+      if (inserted.length === 0) {
+        throw checklistReopenActionConflictError();
+      }
+    }
+
+    // Mesmo papel do `afterRunInserted` da criação (`CreateRunData`): efeito que commita NESTA transação. O
+    // caminho do pátio o usa para gravar o vínculo AUTO da sucessora e registrá-la no cache do repositório de
+    // vínculos; se o efeito falhar, a sucessora, a cópia das respostas e o recibo voltam juntos.
+    await data.afterRunInserted?.(run, true, { checklistTransaction: this.client });
+
     return {
       run,
       previous: previous.run,
       copiedAnswers: previous.answers.length,
       copiedMarkers: previous.markers.length,
+      replayed: false,
+    };
+  }
+
+  /**
+   * B-LEG-M02-10a — lê o recibo do ato de reabrir pela chave `(organização, ator, client_action_id)`, que é o
+   * unique `checklist_reopen_actions_actor_action_key`. SQL cru de propósito: é a mesma forma do recibo de
+   * lançamento de título (`financial-title-launch-prisma.repository.ts`) e evita o `create` do Prisma v7,
+   * que quebra quando `tenant_id` é relation-scalar compartilhado (P-CHK-TEMPLATE-PRISMA-V7).
+   */
+  private async findReopenReceipt(
+    tenantId: string,
+    actorId: string,
+    clientActionId: string,
+  ): Promise<{ source_run_id: string; successor_run_id: string; fingerprint: string } | null> {
+    const rows = await this.client.$queryRaw<
+      Array<{ source_run_id: string; successor_run_id: string; fingerprint: string }>
+    >`
+      SELECT source_run_id, successor_run_id, fingerprint
+        FROM checklist_reopen_actions
+       WHERE tenant_id = ${tenantId}::uuid
+         AND actor_id = ${actorId}::uuid
+         AND client_action_id = ${clientActionId}
+       LIMIT 1
+    `;
+
+    return rows[0] ?? null;
+  }
+
+  /**
+   * B-LEG-M02-10a — monta a resposta de REPLAY a partir de um recibo já gravado.
+   *
+   * Fingerprint igual ⇒ devolve a sucessora daquele ato com `replayed: true`, e o serviço então NÃO emite
+   * auditoria nem evento de novo (o ato foi registrado uma única vez; repetir a cobrança de auditoria
+   * mostraria duas reaberturas onde houve uma). Fingerprint diferente ⇒ a mesma chave chegou com outro
+   * pedido: 409 SEM mutação. `null` só se uma das duas pontas sumiu — a FK é RESTRICT, então isso não
+   * acontece em estado íntegro; quem chama segue o caminho normal.
+   */
+  private async replayFromReceipt(
+    tenantId: string,
+    fingerprint: string,
+    receipt: { source_run_id: string; successor_run_id: string; fingerprint: string },
+  ): Promise<ReopenRunResult | null> {
+    if (receipt.fingerprint !== fingerprint) {
+      throw checklistReopenActionConflictError();
+    }
+
+    // Sequencial, não `Promise.all`: a transação interativa do Prisma não aceita consultas concorrentes no
+    // mesmo `tx`.
+    const source = await this.getRun(tenantId, receipt.source_run_id);
+    const successor = await this.getRun(tenantId, receipt.successor_run_id);
+
+    if (!source || !successor) {
+      return null;
+    }
+
+    return {
+      run: successor.run,
+      previous: source.run,
+      copiedAnswers: successor.answers.length,
+      copiedMarkers: successor.markers.length,
+      replayed: true,
     };
   }
 
