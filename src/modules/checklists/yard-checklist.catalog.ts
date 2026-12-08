@@ -35,6 +35,27 @@ const OLD_CAR_SOURCES: readonly YardChecklistSource[] = [
   },
 ];
 
+// B-LEG-M02-15a (E2.3-D1) — lista somente leitura das fontes legadas: tabela, tipo de veículo e colunas.
+// Exportação do que já existe acima; nenhum componente, chave ou rótulo muda. O projetor M02 e os
+// testes da 15a leem as fontes daqui — nunca de lista própria.
+export type YardChecklistSourceTable = {
+  readonly table: string;
+  readonly vehicleInspectionType: YardVehicleInspectionType;
+  readonly columns: readonly string[];
+};
+
+export const YARD_CHECKLIST_SOURCE_TABLES: readonly YardChecklistSourceTable[] = [
+  ...OLD_CAR_SOURCES.map((source) => ({
+    table: source.table,
+    vehicleInspectionType: "CAR" as const,
+    columns: source.columns,
+  })),
+  { table: CURRENT_SOURCES.CAR.table, vehicleInspectionType: "CAR", columns: CURRENT_SOURCES.CAR.columns },
+  { table: CURRENT_SOURCES.MOTORCYCLE.table, vehicleInspectionType: "MOTORCYCLE", columns: CURRENT_SOURCES.MOTORCYCLE.columns },
+  { table: CURRENT_SOURCES.TRUCK.table, vehicleInspectionType: "TRUCK", columns: CURRENT_SOURCES.TRUCK.columns },
+  { table: CURRENT_SOURCES.TRAILER.table, vehicleInspectionType: "TRAILER", columns: CURRENT_SOURCES.TRAILER.columns },
+];
+
 const TECHNICAL_COLUMNS = new Set([
   "vi_id", "vi_id_veic", "vi_id_veiculo", "vev_id", "vev_id_veiculo", "tipo", "vi_data", "vi_hora",
   "vi_es", "vi_usuario", "vev_data_vistoria", "vev_es",

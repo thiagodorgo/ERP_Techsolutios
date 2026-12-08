@@ -20,6 +20,7 @@ import { applyLegacyDepartmentTeams } from "./importers/departments.import.js";
 import type { LegacyDepartmentRow, LegacyDepartmentUserRow } from "./importers/departments.js";
 import { planLegacyBranches, type LegacySectorRow, type LegacyUopRow } from "./importers/branches.js";
 import { applyLegacyM09Foundation, type M09ProjectionTarget } from "./importers/m09.import.js";
+import { applyLegacyM02Inspections } from "./importers/m02.import.js";
 
 export class PrismaLegacyImportRepository implements LegacyImportRepository {
   constructor(private readonly client: PrismaClient) {}
@@ -912,6 +913,13 @@ export class PrismaLegacyImportRepository implements LegacyImportRepository {
 
       return applyLegacyM09Foundation({ ...input, target });
     });
+  }
+
+  projectM02Inspections(
+    tenantId: string,
+    input: import("./legacy-import.types.js").ProjectLegacyM02InspectionsInput,
+  ): Promise<import("./legacy-import.types.js").LegacyM02InspectionCounters> {
+    return applyLegacyM02Inspections(this.client as PrismaClient, tenantId, input);
   }
 
   listRecordMapsByNormalizedSource(

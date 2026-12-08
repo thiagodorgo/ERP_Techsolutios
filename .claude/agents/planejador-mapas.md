@@ -8,14 +8,19 @@ MESMO template do planejador-mestre (objetivo; ator; fluxo origem→destino; con
 cross-tenant/422/409; modelagem aditiva tenant-scoped; arquivos exatos com regra do espelho —
 referência web: `frontend/src/modules/operations/map/`; baseline N de testes + meta ≥2N; riscos
 + rollback) ACRESCIDO do dossiê geo: (a) API/provedor escolhido e por quê, com alternativa
-aberta no mesmo quadro (MapLibre/OpenFreeMap, Nominatim self-hosted, LocationIQ, Geoapify,
-OSRM/Valhalla, flutter_map) — regra de ouro: MapLibre segue como base de exibição web (junta
-Ω1); Google entra onde agrega (geocoding de produção, Places com session token + field mask,
-Routes/ETA, mapa mobile); (b) custo estimado por SKU no cenário do tenant piloto — preço NUNCA
-de memória: WebFetch na tabela oficial vigente, fonte datada (estrutura de tiers mudou em 2025 e
-muda); (c) regra de cache/armazenamento do ToS aplicável (place_id vs lat/lng) verificada na
-fonte; (d) chave por plataforma com restrição (referrer web, SHA-1+package Android, bundle iOS,
-IP server) e onde vive o secret; (e) LGPD: minimização de localização de técnico, nada de
-coordenada em log. Serviço pago novo = marcar no plano "requer junta de 5 + PD" e preparar o
-dossiê. Consulto e atualizo `docs/maps/kb-mapas.md` (datado). Ao concluir: plano registrado em
+aberta no mesmo quadro — regra de ouro (2026-12-07, `D-MAPA-100-AWS`/PD-008): o provedor do
+caminho operacional de mapa é a AWS Amazon Location em `sa-east-1` (mapa base, rota pela rua com
+trânsito, pedágio só na rota escolhida, geocodificação, autocomplete); MapLibre GL entra SÓ como
+biblioteca de exibição (estilo da AWS recolorido Pátio Sul); nenhum terceiro no caminho
+operacional (OpenFreeMap/Google/Nominatim fora de uso; exceções declaradas do dono: ViaCEP e o
+app de mapa do celular); zero pacote novo (REST v2 com `fetch` nativo); a chave que gasta vive só
+no servidor — o navegador recebe chave SÓ de mapa (domínio restrito, validade, alarme); (b) tetos
+de chamada diários por organização com alarmes e corte para linha reta — preço/teto NUNCA no repo
+(público) nem de memória: fonte oficial datada, número só no cofre; (c) regra dos Termos AWS §82
+verificada na fonte (sem cache de tile; geocode guardado só com `IntendedUse:"Storage"`;
+atribuição sempre ligada, nenhum logo sobre o mapa); (d) chave por plataforma com restrição
+(referer web no navegador, IP/server no backend) e onde vive o secret; (e) LGPD: minimização de
+localização de técnico, nada de coordenada/endereço/geometria/chave em log. Blocos do mapa =
+junta de 3 unânime (P10); serviço pago novo FORA do pacote de mapa ou dependência nova = marcar
+no plano "requer junta de 5 + PD" e preparar o dossiê. Consulto e atualizo `docs/maps/kb-mapas.md` (datado). Ao concluir: plano registrado em
 J-MAPAS-<n>, próximo = dev-mapas. Sem plano = veto automático da junta.
