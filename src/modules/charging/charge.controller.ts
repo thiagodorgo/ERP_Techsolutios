@@ -6,7 +6,7 @@ import { readRouteParam } from "../core-saas/routes/http.js";
 import { createDefaultChargeCommentsService } from "./charge.comments.js";
 import { listEntryChargeOptions } from "./charge.entry-options.js";
 import { createDefaultEntryChargeOptionPorts } from "./charge.service.js";
-import { toChargeStatementDto, toProcessChargeDto, toProcessChargeListDto, toSettleResultDto } from "./charge.dto.js";
+import { toChargeStatementDto, toManualSettlementDto, toProcessChargeDto, toProcessChargeListDto } from "./charge.dto.js";
 import type { ChargeService } from "./charge.service.js";
 
 export type ChargeServiceResolver = () => Promise<ChargeService>;
@@ -91,8 +91,8 @@ export class ChargeController {
     return { status: 201, data: toProcessChargeDto(charge) };
   }
 
-  // POST /impound-processes/:id/charges/settle — QUITAÇÃO manual (charging:settle). Auditoria §2.8: só contagens/
-  // total agregado (nunca placa/origem/PII).
+  // POST /impound-processes/:id/charges/settle — QUITAÇÃO manual (charging:settle; B-LEG-M03-04a). Auditoria
+  // §2.8: só contagens/flag de replay (nunca valor, placa/origem/PII, tenant_id de body).
   async settle(request: Request) {
     const [service, actor] = await this.resolveServiceWithActor(request);
     const result = await service.settle(actor, readRouteParam(request.params.processId), request.body ?? {});
@@ -102,9 +102,23 @@ export class ChargeController {
       resourceId: readRouteParam(request.params.processId),
       outcome: "success",
       severity: "info",
-      metadata: { settledCount: result.settledCount, estornoCount: result.estornoCount },
+      // §2.8 allowlist: só contagens e flags de estado. `reconciliation: true` marca o ato de devido zero
+      // (nenhum dinheiro), para a auditoria distingui-lo de um pagamento.
+      metadata:
+        result.kind === "reconciliation"
+          ? {
+              settledCount: result.settledCount,
+              estornoCount: result.estornoCount,
+              replayed: false,
+              reconciliation: true,
+            }
+          : {
+              settledCount: result.receipt.settledCount,
+              estornoCount: result.receipt.estornoCount,
+              replayed: result.replayed,
+            },
     });
-    return { body: { data: toSettleResultDto(result) } };
+    return { body: { data: toManualSettlementDto(result) } };
   }
 
   private async resolveServiceWithActor(request: Request) {
