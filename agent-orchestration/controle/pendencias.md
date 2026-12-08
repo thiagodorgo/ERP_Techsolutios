@@ -18948,7 +18948,7 @@ Origem de todas: o diário do orquestrador fora do repositório (`REGISTRO-PENDE
 
 ## P-M14-LOTE2-PERGUNTAS-ABERTAS (2026-12-07) — importador do legado: 14 das 26 perguntas do M14 seguem abertas
 
-- **status:** ABERTA · **gravidade:** MÉDIA · **dono:** o dono (lote de perguntas M8) · **bloqueia:** os blocos do importador que dependem de cada resposta; o lote 1 já respondido segue (`D-DONO-0612-M14-LOTE1`).
+- **status:** FECHADA (2026-12-08, B-REG-0712: D-DONO-0712-M14-LOTE2 e D-DONO-0712-M14-MIDIA-PRAZO) · **gravidade:** MÉDIA · **dono:** o dono (lote de perguntas M8) · **bloqueia:** os blocos do importador que dependem de cada resposta; o lote 1 já respondido segue (`D-DONO-0612-M14-LOTE1`).
 - **fato:** as 12 do lote 1 foram respondidas em 06/12 ~22:31 SP. Continuam abertas, cada uma com recomendação no lote de decisões do M14 (fora do repositório):
   - §12 como um registro antigo volta a virar trabalho (promoção);
   - §13 política de retenção do acervo;
@@ -18978,6 +18978,16 @@ Origem de todas: o diário do orquestrador fora do repositório (`REGISTRO-PENDE
 - **status:** FECHADA (2026-12-07) · **gravidade:** — · **dono:** o dono (respondidas) · **bloqueia:** não.
 - **fato:** as quatro perguntas novas do §15 do plano `plano-B-MAPA-AWS.md` — P-MAPA-1 (em quais rotas calcular pedágio), P-MAPA-2 (o aviso novo exige reaceite?), P-MAPA-3 (teto mensal conta por organização ou por pátio?) e P-MAPA-4 (navegador pode receber chave só de mapa?) — foram respondidas pelo dono em 2026-12-07 (~19:10 SP), **todas na opção A**. Texto completo em `decisoes.md` (`D-DONO-0712-GRAVES-E-MAPA`, parte mapa). Decisão respondida é limite: os trechos `ESPERA P-MAPA-n` do plano estão liberados; nada do pacote de mapa segue aberto como pergunta ao dono.
 - **critério de encerramento:** atendido — respostas registradas em `decisoes.md` na mesma data. A Fatia 0 (teste real na AWS com teto + conferência R-0 dos termos para recolorir o estilo) segue como TAREFA da trilha do orquestrador (fora do repo), não como pergunta aberta; F4 espera só o R-0.
+
+## P-TERMO-MASCARADO-SEM-PAPEL-REAL (2026-12-07) — nenhum papel real do catálogo lê o termo de liberação mascarado
+
+- **status:** ABERTA · **gravidade:** MÉDIA (produto que ninguém usa; não é vazamento) · **escopo:** `pre-existente` · **dono:** o dono (fato para decidir) + Emenda E5.11 do plano do B-LEG-M08-05P · **bloqueia:** não.
+- **fato:** medido na conferência do #743: o ramo mascarado do termo só é alcançado por sessão de gestor sem a permissão de ler dado pessoal; os papéis reais que leem o termo leem em claro, por autorização. Falta decidir se algum papel deve ver só o mascarado.
+- **critério de encerramento:** o dono diz qual papel (ou nenhum) lê o termo mascarado, e o bloco que aplica a resposta mergeia.
+
+## Atualização 2026-12-08 — B-REG-0712
+
+- `P-M14-LOTE2-PERGUNTAS-ABERTAS`: **FECHADA** por `D-DONO-0712-M14-LOTE2` e `D-DONO-0712-M14-MIDIA-PRAZO` (as 26 perguntas do M14 respondidas; data-limite da mídia antiga 22/12/2026).
 
 ## P-M02-02-404-ENTRE-ORGS (2026-12-08) — usuário de outra organização respondia 403 em vez de 404 no resolvedor real de `user_term_identity`
 
