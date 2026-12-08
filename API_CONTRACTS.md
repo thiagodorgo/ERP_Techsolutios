@@ -1644,3 +1644,8 @@ Contratos versionados por **data/bloco** quando relevante
 índice navegável, não a fonte canônica — a fonte é o código.** Ao adicionar/alterar rotas, atualize
 a subseção correspondente aqui; itens ainda não inspecionados linha a linha ficam marcados **(a
 mapear)** e itens que seguem o padrão da subseção, **(+ CRUD padrão)**.
+### PATCH `/api/v1/parties/:partyId/address`
+
+Exige `parties:update_address`. Aceita somente `street`, `number`, `complement`, `neighborhood`, `city`, `state`, `postal_code`, `ibge_code` e `source`; organização vem do ator autenticado. Responde apenas `partyId`, `contactId`, `unchanged`, `address` e `validFrom`. Pessoa ausente ou de outra organização retorna 404 `PARTY_NOT_FOUND`.
+
+Leituras sem máscara de pessoas exigem `parties:read_personal` e registram a abertura antes de expor o dado. A listagem de registro permanece mascarada.

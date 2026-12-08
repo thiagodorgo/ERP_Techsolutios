@@ -24,6 +24,32 @@ import {
   type TenantModel,
 } from "./helpers/census-db.js";
 
+function createRbacSupersedesFixture(events: unknown[]) {
+  const root = mkdtempSync(path.join(tmpdir(), "census-rbac-supersedes-"));
+  const baseFile = path.join(root, "base.json");
+  const changesDirectory = path.join(root, "changes");
+  mkdirSync(changesDirectory);
+  writeFileSync(
+    baseFile,
+    JSON.stringify({
+      DEFAULT_ROLES: ["manager"],
+      PLATFORM_ROLES: [],
+      TENANT_ASSIGNABLE_ROLES: ["manager"],
+      ROLE_PERMISSIONS_KEY_ORDER: ["manager"],
+      ROLE_PERMISSIONS: { manager: [] },
+    }),
+    "utf8",
+  );
+  events.forEach((event, index) => {
+    writeFileSync(path.join(changesDirectory, `${index}.json`), JSON.stringify(event), "utf8");
+  });
+  return { baseFile, changesDirectory };
+}
+
+function rbacEvent(id: string, operations: unknown[]) {
+  return { schemaVersion: 1, id, reason: "controle supersedes", decisionRef: "B-LEG-M08-05P", operations };
+}
+
 test("RBAC: catálogo igual ao contrato aprovado, por identidade, ordem e grants", () => {
   const expected = buildRbacContract(contractPaths.rbacBase, contractPaths.rbacChanges);
   assert.deepEqual(
@@ -59,6 +85,47 @@ test("RBAC: papel removido ou catálogo integral expandido sem evento são difer
   const expanded = structuredClone(approved);
   expanded.ROLE_PERMISSIONS.super_admin.push("unregistered:catalog-permission");
   assert.deepEqual(rbacCatalogDifferences(expanded, approved), ["ROLE_PERMISSIONS"]);
+});
+
+test("T-SUP-1: segundo evento no mesmo par sem supersedes continua incompatível", () => {
+  const fixture = createRbacSupersedesFixture([
+    rbacEvent("evento-a", [{ kind: "grant", role: "manager", permission: "parties:read" }]),
+    rbacEvent("evento-b", [{ kind: "revoke", role: "manager", permission: "parties:read" }]),
+  ]);
+  assert.throws(() => buildRbacContract(fixture.baseFile, fixture.changesDirectory), /operação incompatível/);
+});
+
+test("T-SUP-2: revoke que supersede o grant anterior remove o par", () => {
+  const fixture = createRbacSupersedesFixture([
+    rbacEvent("evento-a", [{ kind: "grant", role: "manager", permission: "parties:read" }]),
+    rbacEvent("evento-b", [
+      { kind: "revoke", role: "manager", permission: "parties:read", supersedes: "evento-a" },
+    ]),
+  ]);
+  const contract = buildRbacContract(fixture.baseFile, fixture.changesDirectory);
+  assert.deepEqual(contract.ROLE_PERMISSIONS.manager, []);
+});
+
+test("T-SUP-3: supersedes com id diferente do último evento falha", () => {
+  const fixture = createRbacSupersedesFixture([
+    rbacEvent("evento-a", [{ kind: "grant", role: "manager", permission: "parties:read" }]),
+    rbacEvent("evento-b", [
+      { kind: "revoke", role: "manager", permission: "parties:read", supersedes: "evento-errado" },
+    ]),
+  ]);
+  assert.throws(
+    () => buildRbacContract(fixture.baseFile, fixture.changesDirectory),
+    /supersedes evento-errado não corresponde a evento-a/,
+  );
+});
+
+test("T-SUP-4: supersedes em par ainda não tocado falha", () => {
+  const fixture = createRbacSupersedesFixture([
+    rbacEvent("evento-a", [
+      { kind: "grant", role: "manager", permission: "parties:read", supersedes: "evento-anterior" },
+    ]),
+  ]);
+  assert.throws(() => buildRbacContract(fixture.baseFile, fixture.changesDirectory), /supersedes sem evento anterior/);
 });
 
 test("T13: histórico produz conjunto nominal não vazio e determinístico", () => {
