@@ -6,18 +6,79 @@
 > cota e ToS mudam: nunca cite de memória — reabra a fonte oficial e atualize a data antes de
 > decidir. Fonte sem data em tema volátil = a própria Junta se veta.
 >
-> **Regra de ouro (arquitetura, não-volátil):** MapLibre GL + OpenFreeMap seguem como **base de
-> exibição web** (decisão de junta Ω1, custo zero). Google Maps Platform entra **onde agrega**
-> (geocoding de produção, Places Autocomplete de endereço, Routes/ETA/matriz para despacho, mapa
-> mobile). Ativar qualquer SKU pago do Google **ou** trocar de provedor geo = **serviço externo**:
-> exige PD-xxx (≥3 fontes) + **junta de 5 unânime** antes de configurar billing. Este documento é
-> o dossiê técnico/custo que instrui essa decisão — ele **não** ativa nada.
+> **Regra de ouro (arquitetura, não-volátil — REESCRITA em 2026-12-07 pela decisão do dono
+> `D-MAPA-100-AWS`; a regra anterior Ω1 "MapLibre + OpenFreeMap, Google onde agrega" está SUPERADA,
+> registrada em PD-008 e em `agent-orchestration/controle/decisoes.md`):** o provedor do caminho
+> operacional de mapa é a **AWS Amazon Location** na região **`sa-east-1`** (São Paulo) — mapa
+> base, rota pela rua com trânsito, pedágio, geocodificação e autocomplete. **MapLibre GL segue
+> como BIBLIOTECA de exibição** (renderiza o estilo da AWS recolorido nas cores Pátio Sul).
+> **Nenhum terceiro no caminho operacional de mapa** — OpenFreeMap, Google e Nominatim estão FORA
+> DE USO (seções históricas abaixo preservadas e marcadas). **Exceções declaradas do dono (P5):**
+> ViaCEP (preencher endereço pelo CEP no cadastro) e o botão "Ir para a coleta" (abre o app de mapa
+> do celular — não é serviço contratado pelo ERP). A chave que GASTA (rota, pedágio, endereço,
+> autocomplete) vive **só no servidor**; o navegador recebe apenas uma chave **SÓ de mapa**
+> (restrita ao domínio, com validade e alarme — P-MAPA-4). Tetos de chamada diários por organização
+> com alarmes e corte automático para "linha reta" (valores SÓ fora do repo público). Junta dos
+> blocos do mapa = **3 unânime** (P10); dependência NOVA segue **junta de 5 + PD**. Preço/cota/ToS:
+> nunca de memória, nunca em arquivo rastreado — fonte oficial datada, número só no cofre. Este
+> documento instrui a decisão — ele **não** ativa nada.
 
-**Última revisão geral:** 2026-08-06 · **Responsável:** Junta de Mapas (J-MAPAS-10 · planejador-mapas — plano da recriação pixel-a-pixel do Mapa Operacional, PLANO-MAPA-PIXEL)
+**Última revisão geral:** 2026-12-07 · **Responsável:** B-MAPA-AWS-00 (governança do caminho de mapa AWS — `D-MAPA-100-AWS`, PD-008) · anterior: 2026-08-06, Junta de Mapas (J-MAPAS-10 · planejador-mapas — PLANO-MAPA-PIXEL)
+
+---
+
+## Amazon Location (AWS) — provedor do caminho operacional de mapa (2026-12-07)
+
+**Decisão:** do dono — `D-MAPA-100-AWS` (A–D em 2026-12-03; P1–P10 em 2026-12-04) +
+`D-DONO-0712-GRAVES-E-MAPA` (P-MAPA-1..4 = A em 2026-12-07), em
+`agent-orchestration/controle/decisoes.md` · **registro público:** PD-008 em `docs/omega-pd.md`
+(fontes datadas lá) · **Última verificação:** 2026-12-04 (pesquisa em fontes oficiais da AWS;
+estudo completo e roteiro de teste real FORA do repo).
+
+- **O que é:** serviço da AWS para mapa — **Maps** (estilo v2 `Standard` + tiles), **Routes**
+  (`CalculateRoutes`: rota pela rua, tempo com trânsito ao vivo via `DepartNow:true`, pedágio via
+  `LegAdditionalFeatures:["Tolls"]` **só na rota escolhida** — P-MAPA-1) e **Places** (`Geocode`
+  com `IntendedUse:"Storage"` para gravar na OS; autocomplete com balde `Label`, só rótulo, sem
+  coordenada).
+- **Região:** `sa-east-1` (São Paulo) — `maps.geo.sa-east-1.amazonaws.com`,
+  `places.geo.sa-east-1.amazonaws.com`, `routes.geo.sa-east-1.amazonaws.com`. No Brasil **não há
+  rota de caminhão** ("Unsupported"): guincho roteia **como carro**, com o rótulo "tempo estimado
+  para carro, com trânsito" (P3); sem rota, o rótulo honesto é "linha reta (rota indisponível)"
+  com o motivo.
+- **Exibição:** MapLibre GL (biblioteca já instalada; **zero pacote novo**) consome o estilo da
+  AWS **recolorido nas cores Pátio Sul** (uma aparência só — P2; os termos permitem recolorir?
+  conferir ANTES — R-0 da Fatia 0; se não permitirem, PARA e volta ao dono). Atribuição da AWS
+  sempre visível, sem remoção (Termos §82.10), e **nenhum logo do ERP sobre o mapa** (§82.4.f).
+  **Sem cache de tile** (§82.4.a); geocodificação só grava com `IntendedUse:"Storage"`
+  (§82.4.a(ii)).
+- **O que fica desligado por configuração (até a fatia que liga):** rota pela rua no front
+  (`VITE_AWS_LOCATION_ROUTES_ENABLED`, padrão `false` — nada liga sozinho), geocodificação
+  (`GEOCODING_ENABLED`), autocomplete. Produção **recusa subir** com serviço ligado e teto
+  ausente/zero. Tetos diários por organização (P-MAPA-3) e global em contadores Redis
+  (organização na chave); teto batido → **zero chamada à AWS** e plano B honesto
+  (`mode:"straight-line"` + `reason`).
+- **Onde vivem as chaves:** navegador = chave **SÓ de mapa** (`VITE_AWS_LOCATION_MAP_KEY`,
+  restrita ao domínio do ERP, com validade e alarme — P-MAPA-4); servidor = chave que chama
+  Routes/Places em variável de ambiente (`AWS_LOCATION_*`), valor no cofre, sanitizada em log
+  (`src/infra/logging/log-sanitizer.ts`). **Nunca** logar URL, corpo, chave, coordenada,
+  endereço, geometria ou texto digitado (LGPD); erro da AWS vira erro próprio **sem** a mensagem
+  original. O pedido de rota pode ser processado fora do Brasil pelo fornecedor de dados do mapa
+  — aceito pelo dono (P7) com o aviso de privacidade do app atualizado e reaceite (P-MAPA-2).
+- **Preço/cota:** valores, estimativas e tetos vivem **só fora do repo público** (estudo + cofre);
+  a página oficial traz franquia mensal e desconto por volume (fontes datadas em PD-008). A
+  guarda G-SEM-PRECO (`tests/b-mapa-aws-terceiros-guard.test.ts`) reprova PR que trouxer preço a
+  esta seção ou ao PD-008.
+- **Exceções declaradas do dono (P5):** ViaCEP (CEP do cadastro) e o botão "Ir para a coleta" (app
+  de mapa do celular) continuam; o teste real mede o CEP pela AWS e, se for bom, o ViaCEP sai em
+  bloco próprio.
+- **Juntas:** blocos do mapa = **3 unânime** (P10); pacote/dependência nova = junta de 5 + PD.
+  Nenhum terceiro volta ao caminho operacional de mapa sem decisão do dono.
 
 ---
 
 ## (a) Preços, tiers e cotas grátis por SKU — Google Maps Platform
+
+> **Histórico — fora de uso (2026-12-07, `D-MAPA-100-AWS`):** o Google saiu do caminho operacional de mapa (provedor = Amazon Location, seção acima). Valores e cotas abaixo ficam como registro histórico; nada aqui ativa SKU.
 
 **Última verificação:** 2026-07-19 (re-checada para J-MAPAS-6; sem mudança de valores desde 2026-07-13; página oficial ainda marcada "Last updated 2026-07-15 UTC": Dynamic Maps US$ 7,00/1.000, Geocoding US$ 5,00/1.000, Routes Compute Routes Essentials US$ 5,00/1.000, cota grátis 10.000/mês por SKU — inalterados) · **Fonte primária:** [developers.google.com/maps/billing-and-pricing/pricing](https://developers.google.com/maps/billing-and-pricing/pricing) (página marcada "Last updated 2026-07-15 UTC"). Confirmado 2026-07-17: **Routes — Compute Routes (Essentials) US$ 5,00/1.000** e **Geocoding US$ 5,00/1.000**, **cota grátis 10.000/mês por SKU** (Essentials) — inalterados.
 
@@ -76,6 +137,8 @@ técnico mais próximo entre 15 candidatos para 1 OS = 15 elementos por despacho
 
 ## (b) Regras de cache/armazenamento do ToS (Geocoding & Places)
 
+> **Histórico — fora de uso (2026-12-07, `D-MAPA-100-AWS`):** o ToS que rege o caminho de mapa é o da AWS (Service Terms §82 — ver a seção "Amazon Location" e PD-008). As regras Google abaixo ficam preservadas como histórico.
+
 **Última verificação:** 2026-07-13 · **Fontes:**
 [Google Maps Platform Service Specific Terms — 2025-05-01](https://cloud.google.com/archive/maps-platform/terms/maps-service-terms-20250501),
 [EEA Service Specific Terms — 2025-10-01](https://cloud.google.com/archive/terms/maps-platform/eea/maps-service-terms-20251001),
@@ -107,6 +170,8 @@ expira, sem novo geocoding de texto.
 
 ## (c) Matriz caso-de-uso do ERP → API → custo no piloto → alternativa aberta
 
+> **Histórico — fora de uso (2026-12-07, `D-MAPA-100-AWS`):** a matriz Google abaixo está superada pelo caminho AWS (seção "Amazon Location" + PD-008). Preservada como histórico.
+
 **Cenário piloto:** 1 tenant · **~500 OS/mês** · **~15 técnicos**. Verificação de preços: 2026-07-13.
 
 | Caso de uso (ERP) | API Google | Volume estimado/mês | Custo Google no piloto | Alternativa aberta |
@@ -137,6 +202,8 @@ fura o piloto. Item de auditoria do avaliador antes de qualquer go-live com SKU 
 ---
 
 ## (d) Estado do ecossistema Flutter (mobile)
+
+> **Histórico — fora de uso (2026-12-07, `D-MAPA-100-AWS`) no que é Google:** `google_maps_flutter` está fora do caminho operacional; o app segue o plano do pacote de mapa (B-MAPA-AWS). Registro preservado como histórico.
 
 **Última verificação:** 2026-07-13.
 
@@ -171,6 +238,8 @@ de sync **Drift** (dado geo offline entra na fila como os demais domínios).
 
 ## (e) MapLibre GL + OpenFreeMap — status dos tiles (base web, custo zero)
 
+> **Nota (2026-12-07, `D-MAPA-100-AWS`):** a base de tiles OpenFreeMap sai do caminho operacional (substituída pelo estilo da AWS na fatia B-MAPA-AWS-03); MapLibre GL segue como biblioteca de exibição. Seção preservada como histórico da base anterior.
+
 **Última verificação:** 2026-07-13 · **Fontes:**
 [OpenFreeMap Quick Start](https://openfreemap.org/quick_start/),
 [GitHub hyperknot/openfreemap](https://github.com/hyperknot/openfreemap),
@@ -188,6 +257,7 @@ de sync **Drift** (dado geo offline entra na fila como os demais domínios).
 ---
 
 ## Fontes canônicas (consultar sempre; citar com data)
+- **Caminho operacional (desde 2026-12-07):** `docs.aws.amazon.com/location` (developerguide + APIReference) · `aws.amazon.com/location/pricing/` · `aws.amazon.com/service-terms/` (§82) · lista pública de preços da AWS (`pricing.us-east-1.amazonaws.com`, oferta AmazonLocationService). As entradas Google/OpenFreeMap abaixo são histórico.
 - `developers.google.com/maps` — docs + release notes + **billing-and-pricing** (tabela viva).
 - `developers.google.com/maps/documentation/{geocoding,places,routes}/policies|usage-and-billing`.
 - `cloud.google.com/.../maps-platform/terms` — Service Specific Terms (ToS de cache).
@@ -411,6 +481,8 @@ PR-1 (MapLibre default completo) → PR-2 (espelho Google + faxina focus-city). 
 
 ### (j.1) Espelho Google — receituário do PR-2 (durável; verificado 2026-08-06 na doc oficial)
 
+> **Histórico — fora de uso (2026-12-07, `D-MAPA-100-AWS`):** o espelho Google sai na fatia B-MAPA-AWS-03; o receituário abaixo fica preservado como histórico.
+
 Recriar no Google Maps JS os mesmos deltas do canvas MapLibre exigiu quatro padrões que valem para
 QUALQUER tela de mapa nossa que precise de um espelho Google:
 
@@ -445,6 +517,7 @@ após 10.000/mês) enquanto OpenFreeMap é US$ 0/keyless — trocar de provedor 
 chave no ambiente ligaria serviço pago sem decisão de junta (§C7.1).
 
 ## Historico de revisoes
+- **2026-12-07 (B-MAPA-AWS-00 · governança)** — **Regra de ouro REESCRITA: o provedor do caminho operacional de mapa passa a ser a AWS Amazon Location (`sa-east-1`)**, por decisão do dono (`D-MAPA-100-AWS`: A–D 03/12, P1–P10 04/12; `D-DONO-0712-GRAVES-E-MAPA`: P-MAPA-1..4 = A em 07/12). MapLibre GL vira só biblioteca de exibição; OpenFreeMap, Google e Nominatim fora de uso (seções históricas preservadas e marcadas). Nova seção datada "Amazon Location". ViaCEP e o app de mapa do celular = exceções declaradas (P5). Preço/teto só fora do repo (guarda G-SEM-PRECO). Registro público: PD-008. Próximo: dev-mapas (F2, B-MAPA-AWS-01).
 - **2026-08-06 (J-MAPAS-10 · dev-mapas · PR-2)** — **Espelho Google fechado + faxina.** `GoogleMapsCanvas` passou a consumir rotas/memória-da-visão/pan/popup/hover das mesmas fontes únicas do MapLibre; **todo** movimento automático de câmera removido (focus-city, `fitBounds`, pan por seleção) e helpers `clusterByProximity`/`pickFocusCluster`/`westFirstTieBreak`/`centroidOf` **deletados** com o teste (`haversineKm` fica: base do ~km honesto). Receituário Google (dashed polyline por símbolo repetido · `idle` no lugar de `moveend` · `panBy` no lugar de `setPadding` · `InfoWindow` ancorada no AdvancedMarker · `translateY(50%)` na âncora do conteúdo · `mapId` ignora `styles`) em §(j.1), verificado na doc oficial (páginas "Last updated 2026-07-31 UTC"). Opt-in `VITE_MAPS_PROVIDER=google` **mantido por custo** (SKU tarifado × OpenFreeMap US$ 0) e por cartografia. Ata: `agent-orchestration/omega/mapas/J-MAPAS-10-pixel-ata.md` §8. Próximo: avaliador-mapas.
 - **2026-08-06 (J-MAPAS-10 · planejador-mapas)** — Plano da **recriação "pixel a pixel" do Mapa Operacional** a partir do protótipo do dono (`Mapa Operacional.html`). CARTO Voyager raster **REJEITADO** (uso comercial exige Enterprise license — carto.com/basemaps, verificado 2026-08-06); base segue **MapLibre + OpenFreeMap** com token-set CLARO próprio "voyager-like". **US$ 0**, sem SKU/chave/dep nova → junta-5+PD não disparam. Focus-city (J-MAPAS-4) SUPERSEDED pela memória-da-visão (localStorage por tenant + default Brasil z4). Preços Google re-verificados 2026-08-06 (página "Last updated 2026-07-31 UTC"): inalterados. Ver §(j) e `agent-orchestration/omega/planos/PLANO-MAPA-PIXEL.md`. Próximo: dev-mapas.
 - **2026-07-25 (J-MAPAS-9 · planejador-mapas)** — Plano do **Rastreamento da Telemetria web (Ω4C PR-15)**: trajeto/polyline dos pontos de `GET /telemetry/track` (único endpoint com coordenada crua). **Reusa MapLibre+OpenFreeMap US$ 0** (style + padrão de montagem do mapa operacional; polyline = camada `line` nativa), **sem SKU/chave/billing/dep nova**. OpenFreeMap re-confirmado keyless/gratuito em 2026-07-25 na fonte. §2.8: coordenada crua exibida SÓ aqui, gated telemetry:read + consent na origem; allowlist {capturedAt,lat,lng,accuracyM}; sem coordenada em log; sem CSV de coordenada. Cor por velocidade DIFERIDA (TrackView não projeta speedKmh). Não dispara junta-5+PD -> junta normal. Ver §(i). Próximo: dev-mapas.
