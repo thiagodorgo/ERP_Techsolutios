@@ -74,7 +74,7 @@ test("B-GRAVE-M07-SANITIZA-SEGREDO T1: os quatro nomes compostos de segredo saem
   assert.equal(text.includes(SECRET), false, "nenhum valor sintetico de segredo no resultado");
 });
 
-test("B-GRAVE-M07-SANITIZA-SEGREDO T2: chave de acesso da nota e campos de negocio ficam intactos, sem falso positivo", () => {
+test("B-GRAVE-M07-SANITIZA-SEGREDO T2: chave de acesso da nota e campos de negócio ficam intactos, sem falso positivo", () => {
   const chaveAcesso = "33250400000000000000000000000000000000000001";
   const json = JSON.stringify({
     chave_acesso: chaveAcesso,
@@ -121,7 +121,7 @@ test("B-GRAVE-M07-SANITIZA-SEGREDO T3: pela carga real, segredo composto nunca c
   assert.doesNotThrow(() => assertLegacyArchiveProjection("documentos_fiscais", saved.payload));
 });
 
-test("B-GRAVE-M07-SANITIZA-SEGREDO T4: segredo composto dentro de JSON embutido em texto tambem sai", () => {
+test("B-GRAVE-M07-SANITIZA-SEGREDO T4: segredo composto dentro de JSON embutido em texto também sai", () => {
   const innerJson = JSON.stringify({ client_secret: SECRET, numero: "100" });
   const outer = JSON.stringify({ payload: innerJson, situacao: "CONCLUIDO" });
   const result = sanitizeLegacyFiscalJson(outer);
