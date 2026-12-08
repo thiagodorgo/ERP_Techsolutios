@@ -372,6 +372,9 @@ if (!process.env.DATABASE_URL) {
     process.env.LOG_LEVEL = "silent";
     process.env.JWT_SECRET = "dev-only-change-me";
     process.env.JWT_EXPIRES_IN = "15m";
+    const { env: mutableEnv } = await import("../src/config/env.js");
+    const prevCorePersistence = mutableEnv.CORE_SAAS_PERSISTENCE;
+    mutableEnv.CORE_SAAS_PERSISTENCE = "prisma";
     resetDefaultTowDriverService();
 
     const store = new InMemoryCoreSaasStore();
@@ -436,6 +439,8 @@ if (!process.env.DATABASE_URL) {
         assert.equal(forbidden.test(entry), false, "campo proibido: " + entry.slice(0, 200));
       }
     } finally {
+      mutableEnv.CORE_SAAS_PERSISTENCE = prevCorePersistence;
+      resetDefaultTowDriverService();
       await new Promise((resolve) => server.close(() => resolve()));
     }
   });
@@ -444,9 +449,11 @@ if (!process.env.DATABASE_URL) {
   // --- T-05-tenant-predicado-repositorio-pv ---
   test("T-05-tenant-predicado-repositorio-pv: repositorio Prisma de viatura SEM predicado de tenant", async () => {
     const w = await world();
-    const vA1 = await admin.providerVehicle.create({ data: { tenant_id: w.tenantId, plate: "ABC1D23", kind: "RAMPA", supplier_id: w.supplierId, created_by: w.org.userId, updated_by: w.org.userId } });
-    const vA2 = await admin.providerVehicle.create({ data: { tenant_id: w.tenantId, plate: "DEF2E45", kind: "MUNK", supplier_id: w.supplierId, created_by: w.org.userId, updated_by: w.org.userId } });
-    const vB1 = await admin.providerVehicle.create({ data: { tenant_id: w.foreignTenantId, plate: "GHI3F67", kind: "RAMPA", supplier_id: w.supplierId, created_by: w.org.userId, updated_by: w.org.userId } });
+    const supplierForeignPv = await admin.supplier.create({ data: { tenant_id: w.foreignTenantId, name: "Supplier Foreign Pv", created_by: w.foreignUser.id, updated_by: w.foreignUser.id } });
+    await admin.userAccessScope.create({ data: { tenant_id: w.foreignTenantId, user_id: w.foreignUser.id, scope_type: "ORGANIZATION", created_by: w.foreignUser.id, updated_by: w.foreignUser.id } });
+    const vA1 = await admin.providerVehicle.create({ data: { tenant_id: w.tenantId, plate: w.plate("P1"), kind: "RAMPA", supplier_id: w.supplierId, created_by: w.org.userId, updated_by: w.org.userId } });
+    const vA2 = await admin.providerVehicle.create({ data: { tenant_id: w.tenantId, plate: w.plate("P2"), kind: "MUNK", supplier_id: w.supplierId, created_by: w.org.userId, updated_by: w.org.userId } });
+    const vB1 = await admin.providerVehicle.create({ data: { tenant_id: w.foreignTenantId, plate: w.plate("P3"), kind: "RAMPA", supplier_id: supplierForeignPv.id, created_by: w.foreignUser.id, updated_by: w.foreignUser.id } });
 
     const { RlsPrismaProviderVehicleRepository: RlsRepo } = await import("../src/modules/provider-vehicles/provider-vehicle-prisma.repository.js");
     const seen = [];
@@ -466,25 +473,38 @@ if (!process.env.DATABASE_URL) {
     assert.ok(idsA.includes(vA2.id), "vA2 visivel no tenant A");
     assert.equal(idsA.includes(vB1.id), false, "vB1 NAO visivel no tenant A");
 
-    const listB = await repo.list({ tenantId: w.foreignTenantId, actorUserId: w.org.userId, limit: 50, offset: 0 });
+    const assertPhase = (expectedTenantId: string) => {
+      assert.ok(seen.length > 0, "seen vazio: a observação não alcançou a consulta real");
+      for (const args of seen) {
+        const wa = args;
+        assert.ok(Array.isArray(wa.where?.AND), "where sem AND: " + JSON.stringify(wa.where));
+        assert.ok(
+          wa.where.AND.some((clause: { tenant_id?: unknown }) => clause && clause.tenant_id === expectedTenantId),
+          "where sem tenant_id: " + JSON.stringify(wa.where),
+        );
+      }
+    };
+
+    assertPhase(w.tenantId);
+    seen.length = 0;
+
+    const listB = await repo.list({ tenantId: w.foreignTenantId, actorUserId: w.foreignUser.id, limit: 50, offset: 0 });
     const idsB = listB.items.map((v) => v.id);
     assert.ok(idsB.includes(vB1.id), "vB1 visivel no tenant B");
     assert.equal(idsB.includes(vA1.id), false, "vA1 NAO visivel no tenant B");
 
-    for (const args of seen) {
-      const wa = args;
-      assert.ok(wa.where && wa.where.tenant_id !== undefined, "where sem tenant_id: " + JSON.stringify(wa.where));
-    }
+    assertPhase(w.foreignTenantId);
   });
 
 
   // --- T-05-tenant-predicado-repositorio-td ---
   test("T-05-tenant-predicado-repositorio-td: repositorio Prisma de motorista SEM predicado de tenant", async () => {
     const w = await world();
+    await admin.userAccessScope.create({ data: { tenant_id: w.foreignTenantId, user_id: w.foreignUser.id, scope_type: "ORGANIZATION", created_by: w.foreignUser.id, updated_by: w.foreignUser.id } });
     const tdA1 = await admin.towDriver.create({ data: { tenant_id: w.tenantId, full_name: "TD Pred A1", supplier_id: w.supplierId, created_by: w.orgTd.userId, updated_by: w.orgTd.userId } });
     const tdA2 = await admin.towDriver.create({ data: { tenant_id: w.tenantId, full_name: "TD Pred A2", supplier_id: w.supplierId, created_by: w.orgTd.userId, updated_by: w.orgTd.userId } });
-            const supplierForeign = await admin.supplier.create({ data: { tenant_id: w.foreignTenantId, name: "Supplier Foreign Pred", created_by: w.foreignUser.id, updated_by: w.foreignUser.id } });
-        const tdB1 = await admin.towDriver.create({ data: { tenant_id: w.foreignTenantId, full_name: "TD Pred B1", supplier_id: supplierForeign.id, created_by: w.foreignUser.id, updated_by: w.foreignUser.id } });
+    const supplierForeign = await admin.supplier.create({ data: { tenant_id: w.foreignTenantId, name: "Supplier Foreign Pred", created_by: w.foreignUser.id, updated_by: w.foreignUser.id } });
+    const tdB1 = await admin.towDriver.create({ data: { tenant_id: w.foreignTenantId, full_name: "TD Pred B1", supplier_id: supplierForeign.id, created_by: w.foreignUser.id, updated_by: w.foreignUser.id } });
 
     const { RlsPrismaTowDriverRepository: RlsRepo } = await import("../src/modules/tow-drivers/tow-driver-prisma.repository.js");
     const seen = [];
@@ -504,15 +524,27 @@ if (!process.env.DATABASE_URL) {
     assert.ok(idsA.includes(tdA2.id), "tdA2 visivel no tenant A");
     assert.equal(idsA.includes(tdB1.id), false, "tdB1 NAO visivel no tenant A");
 
-    const listB = await repo.list({ tenantId: w.foreignTenantId, actorUserId: w.orgTd.userId, limit: 50, offset: 0 });
+    const assertPhase = (expectedTenantId: string) => {
+      assert.ok(seen.length > 0, "seen vazio: a observação não alcançou a consulta real");
+      for (const args of seen) {
+        const wa = args;
+        assert.ok(Array.isArray(wa.where?.AND), "where sem AND: " + JSON.stringify(wa.where));
+        assert.ok(
+          wa.where.AND.some((clause: { tenant_id?: unknown }) => clause && clause.tenant_id === expectedTenantId),
+          "where sem tenant_id: " + JSON.stringify(wa.where),
+        );
+      }
+    };
+
+    assertPhase(w.tenantId);
+    seen.length = 0;
+
+    const listB = await repo.list({ tenantId: w.foreignTenantId, actorUserId: w.foreignUser.id, limit: 50, offset: 0 });
     const idsB = listB.items.map((d) => d.id);
     assert.ok(idsB.includes(tdB1.id), "tdB1 visivel no tenant B");
     assert.equal(idsB.includes(tdA1.id), false, "tdA1 NAO visivel no tenant B");
 
-    for (const args of seen) {
-      const wa = args;
-      assert.ok(wa.where && wa.where.tenant_id !== undefined, "where sem tenant_id: " + JSON.stringify(wa.where));
-    }
+    assertPhase(w.foreignTenantId);
   });
 
 }
