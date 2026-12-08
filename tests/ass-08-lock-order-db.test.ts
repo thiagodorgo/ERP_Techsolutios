@@ -183,6 +183,10 @@ const FROZEN: Readonly<Record<string, string>> = {
   "src/modules/subscription-billing/statements/statement.service.ts#StatementService.requestInvoiceIssue#.transaction": "cenario:service.requestInvoiceIssue",
   "src/modules/subscription-billing/statements/statement.service.ts#StatementService.reverseManualPayment#.transaction": "cenario:service.reverseManualPayment",
   "src/modules/subscription-billing/statements/statement.service.ts#StatementService.writeOffCredit#.transaction": "cenario:service.writeOffCredit",
+  // B-GRAVE-ASS-ADDON-ATOMICO: costura da RESSINCRONIZAÇÃO de módulos da versão que entra hoje —
+  // N organizações num ato só; escreve `tenants.modules` (e os modelos de pátio, via writeModules),
+  // nenhuma tabela do mapa financeiro 08b. Mesma classe da abertura irmã do mesmo arquivo.
+  "src/modules/subscription-billing/subscription-billing.service.ts#createPrismaPlansService#.$transaction": "sem-tabela-do-mapa",
   "src/modules/subscription-billing/subscription-billing.service.ts#createPrismaSubscriptionsService#withTenantRls": "sem-tabela-do-mapa",
   "src/modules/subscription-billing/subscription-billing.jobs.ts#runSubscriptionMeasureDaily#withTenantRlsBudget": "sem-tabela-do-mapa",
   "src/modules/subscription-billing/vault/vault.prisma-runtime.ts#PrismaCredentialRepository.replaceActive#.$transaction": "sem-tabela-do-mapa",
