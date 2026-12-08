@@ -19,7 +19,7 @@ export class ReleaseController {
   async get(request: Request) {
     const [service, actor] = await this.resolveServiceWithActor(request);
     const view = await service.get(actor, readRouteParam(request.params.processId));
-    return { body: toReleaseViewDto(view) };
+    return { body: toReleaseViewDto(view, this.actorHasPersonalDataRead(actor)) };
   }
 
   async getTerm(request: Request) {
@@ -40,7 +40,7 @@ export class ReleaseController {
       severity: "info",
       metadata: { kind: view.release.kind, status: view.release.status },
     });
-    return { status: 201, body: toReleaseViewDto(view) };
+    return { status: 201, body: toReleaseViewDto(view, this.actorHasPersonalDataRead(actor)) };
   }
 
   async setRecipient(request: Request) {
@@ -54,7 +54,7 @@ export class ReleaseController {
       severity: "info",
       metadata: { status: release.status },
     });
-    return { body: { data: toImpoundReleaseDto(release) } };
+    return { body: { data: toImpoundReleaseDto(release, this.actorHasPersonalDataRead(actor)) } };
   }
 
   async setRequirement(request: Request) {
@@ -83,7 +83,7 @@ export class ReleaseController {
       severity: "info",
       metadata: { status: release.status },
     });
-    return { body: { data: toImpoundReleaseDto(release) } };
+    return { body: { data: toImpoundReleaseDto(release, this.actorHasPersonalDataRead(actor)) } };
   }
 
   async consume(request: Request) {
@@ -97,7 +97,7 @@ export class ReleaseController {
       severity: "info",
       metadata: { status: view.release.status },
     });
-    return { body: toReleaseViewDto(view) };
+    return { body: toReleaseViewDto(view, this.actorHasPersonalDataRead(actor)) };
   }
 
   // Ω5P PR-10b — SAÍDA p/ reparo (art. 271 §2º). 1ª chamada (sem dossiê ativo) MONTA (201); 2ª (dossiê pronto)
@@ -113,7 +113,7 @@ export class ReleaseController {
       severity: "info",
       metadata: { kind: result.view.release.kind, status: result.view.release.status, transitioned: result.transitioned },
     });
-    return { status: result.transitioned ? 200 : 201, body: toReleaseViewDto(result.view) };
+    return { status: result.transitioned ? 200 : 201, body: toReleaseViewDto(result.view, this.actorHasPersonalDataRead(actor)) };
   }
 
   // Ω5P PR-10b — RETORNO do reparo (RELEASED_FOR_REPAIR→ACTIVE_CUSTODY). §2.8: só id/kind/status.
@@ -128,7 +128,11 @@ export class ReleaseController {
       severity: "info",
       metadata: { kind: view.release.kind, status: view.release.status },
     });
-    return { body: toReleaseViewDto(view) };
+    return { body: toReleaseViewDto(view, this.actorHasPersonalDataRead(actor)) };
+  }
+
+  private actorHasPersonalDataRead(actor: { permissions: readonly string[] }): boolean {
+    return actor.permissions.includes("parties:read_personal");
   }
 
   private async resolveServiceWithActor(request: Request) {

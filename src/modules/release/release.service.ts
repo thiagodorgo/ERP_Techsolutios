@@ -7,7 +7,7 @@ import { getMemoryImpoundRepositoryForTests } from "../impound/impound.service.j
 import { resolveTransition } from "../impound/impound.transitions.js";
 import type { CanonicalValue } from "../impound/impound.types.js";
 import type { PrismaClient } from "@prisma/client";
-import { canAccessScopedResource, resolveActorAccessScope, type UserAccessScopeReader } from "../core-saas/access-scope/user-access-scope.js";
+import { canAccessScopedResource, resolveActorAccessScope, type EffectiveUserAccessScope, type UserAccessScopeReader } from "../core-saas/access-scope/user-access-scope.js";
 import { RlsUserAccessScopeRepository } from "../core-saas/repositories/user-access-scope.repository.js";
 import { getMemoryBranchRepositoryForTests } from "../branches/branch.service.js";
 import { RlsPrismaBranchRepository } from "../branches/branch-prisma.repository.js";
@@ -78,6 +78,41 @@ export class ReleaseService {
     private readonly parties?: ReleasePartiesPort,
     private readonly termReaders?: ReleaseTermReaders,
   ) {}
+
+  private async resolveScope(actor: { tenantId: string; userId?: string }): Promise<EffectiveUserAccessScope> {
+    if (!this.termReaders?.accessScopes) {
+      return {
+        organizationWide: true,
+        branchIds: new Set(),
+        yardIds: new Set(),
+        teamIds: new Set(),
+        authorityIds: new Set(),
+      };
+    }
+    return resolveActorAccessScope(this.termReaders.accessScopes, { tenantId: actor.tenantId, userId: actor.userId ?? "anonymous" });
+  }
+
+  private async assertScopedToProcess(
+    actor: { tenantId: string; userId?: string },
+    process: { yardId?: string | null; profileId?: string | null },
+  ): Promise<void> {
+    const scope = await this.resolveScope(actor);
+    if (scope.organizationWide) return;
+    if (!canAccessScopedResource(scope, { yardId: process.yardId, authorityId: process.profileId })) {
+      throw new ReleaseError(404, "RELEASE_PROCESS_NOT_FOUND", "process_not_found", "Custody process was not found.");
+    }
+  }
+
+  private async assertWriteScope(actor: { tenantId: string; userId?: string }, processId: string): Promise<void> {
+    const scope = await this.resolveScope(actor);
+    if (scope.organizationWide) return;
+    const normalizedId = parseRequiredUuid(processId, "processId");
+    const process = await this.impound.findProcessById(actor.tenantId, normalizedId);
+    if (!process) {
+      throw new ReleaseError(404, "RELEASE_PROCESS_NOT_FOUND", "process_not_found", "Custody process was not found.");
+    }
+    await this.assertScopedToProcess(actor, process);
+  }
 
   async getTerm(actor: { tenantId: string; userId: string; permissions: readonly string[] }, processId: string): Promise<ReleaseTerm> {
     const termReaders = this.termReaders;
@@ -222,8 +257,13 @@ export class ReleaseService {
   }
 
   // GET /impound-processes/:id/release — a liberação EM CURSO + checklist (impound:read).
-  async get(actor: { tenantId: string }, processId: string): Promise<ReleaseView> {
+  async get(actor: { tenantId: string; userId?: string }, processId: string): Promise<ReleaseView> {
     const normalizedId = parseRequiredUuid(processId, "processId");
+    const process = await this.impound.findProcessById(actor.tenantId, normalizedId);
+    if (!process) {
+      throw new ReleaseError(404, "RELEASE_PROCESS_NOT_FOUND", "process_not_found", "Custody process was not found.");
+    }
+    await this.assertScopedToProcess(actor, process);
     const view = await this.repository.getActiveReleaseView(actor.tenantId, normalizedId);
     if (!view) {
       throw new ReleaseError(404, "RELEASE_NOT_FOUND", "release_not_found", "No release in progress for this process.");
@@ -240,6 +280,7 @@ export class ReleaseService {
     if (!process) {
       throw new ReleaseError(404, "RELEASE_PROCESS_NOT_FOUND", "process_not_found", "Custody process was not found.");
     }
+    await this.assertScopedToProcess(actor, process);
     // Checagem app do anti-dupla-liberação ANTES da FSM (o partial-unique é o backstop de DB sob corrida). Fica
     // aqui — e não só na guarda — porque, aberta uma liberação, o processo já é RELEASE_IN_PROGRESS e o portão 1
     // (legalidade) barraria com invalid_transition antes da guarda ver o alreadyInProgress. Reason correto p/ a UI.
@@ -290,6 +331,7 @@ export class ReleaseService {
 
   // POST /impound-processes/:id/release/recipient — quem retira (release:process).
   async setRecipient(actor: { tenantId: string; userId?: string }, processId: string, body: RawRecord): Promise<ImpoundRelease> {
+    await this.assertWriteScope(actor, processId);
     const view = await this.get(actor, processId);
     return this.repository.setRecipient({
       tenantId: actor.tenantId,
@@ -301,6 +343,7 @@ export class ReleaseService {
 
   // POST /impound-processes/:id/release/checks — marca UM requisito do checklist (release:process).
   async setRequirement(actor: { tenantId: string; userId?: string }, processId: string, body: RawRecord): Promise<ReleaseRequirementCheck> {
+    await this.assertWriteScope(actor, processId);
     const view = await this.get(actor, processId);
     const code = parseRequirementCode(body.code);
     if (isAutomaticallyManagedReleaseRequirement(code)) {
@@ -325,6 +368,7 @@ export class ReleaseService {
 
   // POST /impound-processes/:id/release/approve — ATO DA AUTORIDADE (release:approve, D-Ω5P-12). Idempotente.
   async approve(actor: { tenantId: string; userId?: string }, processId: string, body: RawRecord): Promise<ImpoundRelease> {
+    await this.assertWriteScope(actor, processId);
     const view = await this.get(actor, processId);
     return this.repository.approve({
       tenantId: actor.tenantId,
@@ -345,6 +389,7 @@ export class ReleaseService {
     if (!process) {
       throw new ReleaseError(404, "RELEASE_PROCESS_NOT_FOUND", "process_not_found", "Custody process was not found.");
     }
+    await this.assertScopedToProcess(actor, process);
     const view = await this.repository.getActiveReleaseView(actor.tenantId, normalizedId);
     if (!view) {
       throw new ReleaseError(404, "RELEASE_NOT_FOUND", "release_not_found", "No release in progress for this process.");
@@ -423,6 +468,7 @@ export class ReleaseService {
     if (!process) {
       throw new ReleaseError(404, "RELEASE_PROCESS_NOT_FOUND", "process_not_found", "Custody process was not found.");
     }
+    await this.assertScopedToProcess(actor, process);
     const existing = await this.repository.getActiveReleaseView(actor.tenantId, normalizedId);
 
     // (1) MONTAR: sem liberação em curso ⇒ cria o dossiê FOR_REPAIR (deadline validado ≤60d) SEM transicionar.
@@ -476,6 +522,7 @@ export class ReleaseService {
     if (!process) {
       throw new ReleaseError(404, "RELEASE_PROCESS_NOT_FOUND", "process_not_found", "Custody process was not found.");
     }
+    await this.assertScopedToProcess(actor, process);
     const existing = await this.repository.getActiveReleaseView(actor.tenantId, normalizedId);
     const forRepairActive = existing !== undefined && existing.release.kind === "FOR_REPAIR";
     // resolveTransition: portão 1 (RELEASED_FOR_REPAIR→ACTIVE_CUSTODY) + guardReleaseForRepairReturn (forRepairActive).
