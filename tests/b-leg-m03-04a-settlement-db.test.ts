@@ -554,6 +554,10 @@ async function seedCustody(h: Harness, tag: string, enteredAt: Date): Promise<Se
       INSERT INTO users (tenant_id, name, email, status)
       VALUES (${tenant.id}::uuid, 'Operador do balcao', ${`balcao-${marca}@example.com`}, 'active')
       RETURNING id`;
+    await tx.$queryRaw`
+      INSERT INTO user_access_scopes (tenant_id, user_id, scope_type, created_by, updated_by)
+      VALUES (${tenant.id}::uuid, ${user.id}::uuid, 'ORGANIZATION', ${user.id}::uuid, ${user.id}::uuid)
+    `;
     return { profileId: profile!.id, processId: process!.id, userId: user!.id };
   });
   const actor: Actor = {
@@ -758,6 +762,7 @@ async function teardown(h: Harness): Promise<void> {
         await tx.$executeRawUnsafe("DELETE FROM tariffs WHERE tenant_id = $1::uuid", tenantId);
         await tx.$executeRawUnsafe("DELETE FROM price_tables WHERE tenant_id = $1::uuid", tenantId);
         await tx.$executeRawUnsafe("DELETE FROM service_catalog WHERE tenant_id = $1::uuid", tenantId);
+        await tx.$executeRawUnsafe("DELETE FROM user_access_scopes WHERE tenant_id = $1::uuid", tenantId);
         await tx.$executeRawUnsafe("DELETE FROM users WHERE tenant_id = $1::uuid", tenantId);
         await tx.$executeRawUnsafe("DELETE FROM audit_logs WHERE tenant_id = $1::uuid", tenantId);
       });

@@ -39,7 +39,7 @@ const INVOICE_RECIPIENT_LABELS: Record<string, string> = {
 // §allowlist: tenant_id NUNCA é exposto (resolvido pelo ator autenticado). Superfície do CONSOLE AUTENTICADO
 // (release:process / impound:read) — recipient_* são dados de domínio visíveis ao operador autorizado (RLS +
 // permissão), mas JAMAIS entram no payload da cadeia nem no audit. O portal público (Fase 5) usará DTO minimizado.
-export function toImpoundReleaseDto(release: ImpoundRelease) {
+export function toImpoundReleaseDto(release: ImpoundRelease, personalDataRead = false) {
   return {
     id: release.id,
     processId: release.processId,
@@ -52,7 +52,7 @@ export function toImpoundReleaseDto(release: ImpoundRelease) {
     authorityReference: release.authorityReference ?? null,
     authorityNote: release.authorityNote ?? null,
     recipientName: release.recipientName ?? null,
-    recipientDocument: release.recipientDocument ?? null,
+    recipientDocument: personalDataRead ? release.recipientDocument ?? null : maskDocument(release.recipientDocument),
     recipientRelationship: release.recipientRelationship ?? null,
     recipientRelationshipLabel: release.recipientRelationship ? RELATIONSHIP_LABELS[release.recipientRelationship] : null,
     recipientPartyId: release.recipientPartyId ?? null,
@@ -88,9 +88,9 @@ export function toReleaseRequirementCheckDto(check: ReleaseRequirementCheck) {
   };
 }
 
-export function toReleaseViewDto(view: ReleaseView) {
+export function toReleaseViewDto(view: ReleaseView, personalDataRead = false) {
   return {
-    data: toImpoundReleaseDto(view.release),
+    data: toImpoundReleaseDto(view.release, personalDataRead),
     checks: view.checks.map(toReleaseRequirementCheckDto),
   };
 }
