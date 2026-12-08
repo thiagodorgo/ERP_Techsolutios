@@ -1528,6 +1528,10 @@ class ChecklistSyncCodec {
 
   Map<String, Object?> _backendPayload(SyncAction action) {
     return switch (action.type) {
+      'checklist.yard_run_create' => {
+        'process_id': action.payload['process_id'],
+        'phase': 'entry',
+      },
       ChecklistSyncActionTypes.answerUpsert => _answerPayload(
         action.payload,
         noteOnly: _noteOnly(action.payload),
@@ -1788,6 +1792,8 @@ class ChecklistSyncCodec {
     final run = _asStringMap(serverState['run']);
     return _readNonEmptyString(item['result_ref']) ??
         _readNonEmptyString(item['resultRef']) ??
+        _readNonEmptyString(item['server_run_id']) ??
+        _readNonEmptyString(item['checklist_run_id']) ??
         _readNonEmptyString(serverState['id']) ??
         _readNonEmptyString(run['id']);
   }
