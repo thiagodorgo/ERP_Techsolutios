@@ -262,6 +262,15 @@ export class ReleaseService {
     }
     return view;
   }
+  private async resolveActiveReleaseView(actor: { tenantId: string }, processId: string): Promise<ReleaseView> {
+    const normalizedId = parseRequiredUuid(processId, "processId");
+    const view = await this.repository.getActiveReleaseView(actor.tenantId, normalizedId);
+    if (!view) {
+      throw new ReleaseError(404, "RELEASE_NOT_FOUND", "release_not_found", "No release in progress for this process.");
+    }
+    return view;
+  }
+
 
   // POST /impound-processes/:id/release/start — SALTO A (release:process): abre a liberação + freeze T_stop.
   // Snapshot dos requisitos do perfil (I9). Gate-start: sem liberação em curso + freeze NÃO-retroativo.
@@ -324,7 +333,7 @@ export class ReleaseService {
   // POST /impound-processes/:id/release/recipient — quem retira (release:process).
   async setRecipient(actor: { tenantId: string; userId?: string }, processId: string, body: RawRecord): Promise<ImpoundRelease> {
     await this.assertWriteScope(actor, processId);
-    const view = await this.get(actor, processId);
+    const view = await this.resolveActiveReleaseView(actor, processId);
     return this.repository.setRecipient({
       tenantId: actor.tenantId,
       releaseId: view.release.id,
@@ -336,7 +345,6 @@ export class ReleaseService {
   // POST /impound-processes/:id/release/checks — marca UM requisito do checklist (release:process).
   async setRequirement(actor: { tenantId: string; userId?: string }, processId: string, body: RawRecord): Promise<ReleaseRequirementCheck> {
     await this.assertWriteScope(actor, processId);
-    const view = await this.get(actor, processId);
     const code = parseRequirementCode(body.code);
     if (isAutomaticallyManagedReleaseRequirement(code)) {
       throw new ReleaseError(
@@ -346,6 +354,7 @@ export class ReleaseService {
         "This release requirement is derived from custody documents and cannot be changed by the client.",
       );
     }
+    const view = await this.resolveActiveReleaseView(actor, processId);
     return this.repository.setRequirementCheck({
       tenantId: actor.tenantId,
       releaseId: view.release.id,
@@ -361,7 +370,7 @@ export class ReleaseService {
   // POST /impound-processes/:id/release/approve — ATO DA AUTORIDADE (release:approve, D-Ω5P-12). Idempotente.
   async approve(actor: { tenantId: string; userId?: string }, processId: string, body: RawRecord): Promise<ImpoundRelease> {
     await this.assertWriteScope(actor, processId);
-    const view = await this.get(actor, processId);
+    const view = await this.resolveActiveReleaseView(actor, processId);
     return this.repository.approve({
       tenantId: actor.tenantId,
       releaseId: view.release.id,
