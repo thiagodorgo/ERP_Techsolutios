@@ -109,6 +109,7 @@ model Tenant {
   financial_accounts                        FinancialAccount[]
   financial_titles                          FinancialTitle[]
   financial_title_launches                  FinancialTitleLaunch[]
+  financial_title_changes                   FinancialTitleChange[]
   financial_period_closes                   FinancialPeriodClose[]
   financial_entries                         FinancialEntry[]
   cheques                                   Cheque[]
@@ -2517,6 +2518,8 @@ model FinancialTitle {
   // Ω4-4 — lançamentos de caixa que LIQUIDAM este título (title_id preenchido pela liquidação).
   financial_entries FinancialEntry[]
   cheques           Cheque[]
+  // B-LEG-M04-02c (§3.8) — histórico de negócio do título: só-inserção, FK composta RESTRICT.
+  changes           FinancialTitleChange[]
   cost_center         CostCenter?            @relation(fields: [tenant_id, cost_center_id], references: [tenant_id, id], onDelete: Restrict)
   financial_category  FinancialCategory?     @relation("FinancialTitleHistoryCategory", fields: [financial_category_id], references: [id], onDelete: Restrict)
   // B-LEG-M04-02b — ato de lançar (1..N parcelas), origem e forma. A FK composta do lançamento e o CHECK de
@@ -2571,6 +2574,27 @@ model FinancialTitleLaunch {
   @@unique([tenant_id, id])
   @@unique([tenant_id, created_by, client_action_id], map: "financial_title_launches_actor_action_key")
   @@map("financial_title_launches")
+}
+
+// B-LEG-M04-02c (§3.8) — uma linha por alteração de negócio do título (lançar, editar, mudar a
+// situação, excluir), gravada NA MESMA transação da alteração. `kind` é lista fechada (CHECK no SQL)
+// e `changes` carrega só os campos do contrato — nome de pessoa e texto livre entram, no máximo, como
+// { changed: true }. SÓ INSERÇÃO (gatilho) e RLS ligado e forçado: os dois vivem só no SQL da
+// migration 20261207191500 (precedente declarado: FinancialTitleLaunch acima).
+model FinancialTitleChange {
+  id            String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenant_id     String   @db.Uuid
+  title_id      String   @db.Uuid
+  kind          String // launched|updated|status_changed|deleted (CHECK no SQL)
+  changes       Json     @db.JsonB
+  actor_user_id String?  @db.Uuid // o ator (sem FK nativa, como financial_titles.created_by)
+  occurred_at   DateTime @default(now()) @db.Timestamptz(6)
+  tenant        Tenant   @relation(fields: [tenant_id], references: [id], onDelete: Restrict)
+  title         FinancialTitle @relation(fields: [tenant_id, title_id], references: [tenant_id, id], onDelete: Restrict)
+
+  @@unique([tenant_id, id])
+  @@index([tenant_id, title_id, occurred_at])
+  @@map("financial_title_changes")
 }
 
 // Ω4-2a — Fechamento de período financeiro (MÍNIMO). Só habilita o CHOKEPOINT assertPeriodOpen: toda
