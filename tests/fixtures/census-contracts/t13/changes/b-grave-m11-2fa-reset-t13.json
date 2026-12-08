@@ -1,0 +1,43 @@
+{
+  "schemaVersion": 1,
+  "id": "b-grave-m11-2fa-reset-t13",
+  "reason": "B-GRAVE-M11-2FA-RESET: o metodo resetSecondFactorByAdmin e o helper revokePairSecondFactor, em identity-link.service.ts, acessam users, user_role_assignments (+roles pelo select aninhado), mfa_enrollments, mfa_recovery_codes e mfa_login_challenges via tx do callback de withTenantRlsBudget, com setTenantRlsContext como 1a instrucao da transacao e antes de cada par; a revogacao de sessoes acrescenta um 2o sitio de new AuthSessionRepository(tx) no mesmo arquivo. REGISTRO INCOMPLETO POR LIMITE DO MECANISMO (medido em 08/12): a chave L2 ...new AuthSessionRepository(tx)...withTenantRlsBudget)x1 some do head (passa a x2) e NAO pode ser removida aqui — ela foi acrescentada no history.json (imutavel, hash-pinned em IMMUTABLE_BASELINES) e scripts/census-contracts.mjs:146 recusa qualquer operacao posterior sobre chave ja tocada ('alteracoes incompativeis da chave'). Ver diario-dev-grave-2fa-a5-859.md, secao PARADA C9.",
+  "decisionRef": "tests/b-grave-m11-2fa-reset-db.test.ts",
+  "operations": [
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/auth/services/identity-link.service.ts\tIdentityLinkService.resetSecondFactorByAdmin\ttx.user\tuser.findFirst\tusers\tPARAMETRO(tx de callback de withTenantRlsBudget)\t×1",
+      "reason": "B-GRAVE-M11-2FA-RESET: o alvo e lido por id + tenant_id no tx do callback de withTenantRlsBudget, cujo GUC da organizacao do ator e a 1a instrucao; sem a linha, 404 user_not_found, sem vazar existencia de outra organizacao. Em seguida, status diferente de active da 409 user_inactive."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/auth/services/identity-link.service.ts\tIdentityLinkService.resetSecondFactorByAdmin\ttx.userRoleAssignment\tuserRoleAssignment.findMany\tuser_role_assignments\tPARAMETRO(tx de callback de withTenantRlsBudget)\t×1",
+      "reason": "B-GRAVE-M11-2FA-RESET (E-850, D-DONO-0712-2FA-HIERARQUIA-A): os papeis do alvo sao lidos na MESMA transacao tenant-scoped (where tenant_id + user_id) para as duas guardas de autoridade: papel de plataforma do alvo (403 target_not_manageable) e a regua de hierarquia ator x alvo, que recusa alvo com papel MAIOR OU IGUAL ao do ator (fail-closed)."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/auth/services/identity-link.service.ts\tIdentityLinkService.resetSecondFactorByAdmin\ttx.userRoleAssignment\tuserRoleAssignment.findMany.select.role\troles\tPARAMETRO(tx de callback de withTenantRlsBudget)\t×1",
+      "reason": "B-GRAVE-M11-2FA-RESET: a key do papel vem da tabela roles pelo select aninhado da mesma consulta de user_role_assignments, no mesmo tx e sob o GUC da organizacao ativa; e a mesma leitura que ja existe em resetPasswordByAdmin (reutilizada, nao duplicada)."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/auth/services/identity-link.service.ts\tIdentityLinkService.revokePairSecondFactor\ttx.mfaEnrollment\tmfaEnrollment.updateMany\tmfa_enrollments\tPARAMETRO(tx)\t×1",
+      "reason": "B-GRAVE-M11-2FA-RESET: o helper revoga o enrollment pending/active do par (status revoked, revoked_at, failed_attempts 0, locked_until null) depois de setTenantRlsContext(tx, pair.tenantId) e das travas nomeadas account_security:<tenant>:<user>:mfa e :mfa-login, na ordem fixa; o where repete tenant_id + user_id."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/auth/services/identity-link.service.ts\tIdentityLinkService.revokePairSecondFactor\ttx.mfaRecoveryCode\tmfaRecoveryCode.updateMany\tmfa_recovery_codes\tPARAMETRO(tx)\t×1",
+      "reason": "B-GRAVE-M11-2FA-RESET: invalida os codigos de recuperacao nao usados do par (where used_at: null -> used_at = now), no mesmo tx e sob o GUC do par; os ja usados permanecem como historico e o re-enroll os apaga."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/auth/services/identity-link.service.ts\tIdentityLinkService.revokePairSecondFactor\ttx.mfaLoginChallenge\tmfaLoginChallenge.updateMany\tmfa_login_challenges\tPARAMETRO(tx)\t×1",
+      "reason": "B-GRAVE-M11-2FA-RESET: fecha a janela de desafio de login emitido ANTES do reset (where consumed_at: null e revoked_at: null -> revoked_at = now), sem marca-lo como consumido; mesmo tx e GUC do par."
+    },
+    {
+      "kind": "add",
+      "key": "L2\tsrc/modules/auth/services/identity-link.service.ts\tnew AuthSessionRepository(tx)\tPARAMETRO(tx de callback de withTenantRlsBudget)\t×2",
+      "reason": "B-GRAVE-M11-2FA-RESET: resetSecondFactorByAdmin revoga as sessoes ativas de CADA par da familia com o repositorio construido sobre o tx do callback de withTenantRlsBudget, logo depois de setTenantRlsContext(tx, pair.tenantId); o repositorio filtra session_id + tenant_id. A contagem do arquivo passa de ×1 a ×2 — e a chave ×1 NAO pode ser removida deste registro (history.json imutavel + scripts/census-contracts.mjs:146), o que deixa o ratchet T13 vermelho por limite do mecanismo, nao por falta de motivo."
+    }
+  ]
+}

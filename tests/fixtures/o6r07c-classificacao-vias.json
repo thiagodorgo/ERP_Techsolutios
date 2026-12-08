@@ -1799,6 +1799,10 @@
   "classe": "SEM-ALCANCE-CAMPO",
   "n": 1
  },
+ "ROTA POST /api/v1/auth/users/:userId/reset-second-factor": {
+  "classe": "SEM-ALCANCE-CAMPO",
+  "n": 1
+ },
  "ROTA POST /api/v1/authority-credentials": {
   "classe": "SEM-ALCANCE-CAMPO",
   "n": 1
