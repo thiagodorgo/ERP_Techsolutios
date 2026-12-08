@@ -43,6 +43,11 @@ import {
   type FinancialTitleLaunch,
   type FinancialTitleLaunchRepository,
 } from "./financial-title-launch.repository.js";
+import {
+  InMemoryFinancialTitleChangeRepository,
+  type FinancialTitleChangeRepository,
+  type FinancialTitleHistoryItem,
+} from "./financial-title-change.repository.js";
 import { allowedTitleDirections, assertTitleDirection, directionForbiddenError } from "./financial-title.access.js";
 import {
   createDefaultPartyBridge,
@@ -74,6 +79,7 @@ import {
   parseDirection,
   parseDueDate,
   parseFilterToken,
+  parseHistoryLimit,
   parseInitialStatus,
   parseIssueDate,
   parseLimit,
@@ -137,6 +143,9 @@ export class FinancialTitleService {
     // B-LEG-M04-02b (§3.4, passo 3) — repositório de lançamentos da LEITURA RÁPIDA da chave (fora da
     // unidade; a reivindicação é sempre ctx.launches DENTRO dela).
     private readonly resolveLaunchRepository: () => Promise<FinancialTitleLaunchRepository> = createDefaultFinancialTitleLaunchRepository,
+    // B-LEG-M04-02c (§3.8) — repositório do histórico na LEITURA (GET …/history, fora da unidade; a
+    // gravação é sempre ctx.titleChanges DENTRO dela, na mesma transação da alteração).
+    private readonly resolveChangeRepository: () => Promise<FinancialTitleChangeRepository> = createDefaultFinancialTitleChangeRepository,
   ) {}
 
   async list(actor: FinancialTitleActorContext, query: RawRecord): Promise<ListFinancialTitleResult> {
@@ -192,7 +201,16 @@ export class FinancialTitleService {
       // Tenant vem SEMPRE do ator autenticado; tenant_id no body é ignorado.
       const input = await this.buildCreateInput(actor, body);
       await this.assertPartyReference(actor, input);
-      return { title: await this.repository.create(input), replayed: false };
+      // B-LEG-M04-02c (§3.8) — o POST simples também grava a linha `launched` do histórico, e grava NA
+      // MESMA transação do título (A20): por isso este caminho passa a correr na unidade de trabalho.
+      const uow = await this.resolveUow();
+      const title = await uow.run(actor.tenantId, async (ctx) => {
+        await ctx.assertPeriodOpenShared(input.competencia, periodClosedError);
+        const created = await ctx.titles.create(input);
+        await this.recordLaunched(ctx, actor, created);
+        return created;
+      });
+      return { title, replayed: false };
     }
     return this.createWithClientAction(actor, body, clientActionId);
   }
@@ -246,6 +264,7 @@ export class FinancialTitleService {
       const bridge = new RepoPartyBridge(ctx.customers, ctx.suppliers);
       const party = await bridge.resolveOrCreate(actor.tenantId, partyType, payload, actor.userId);
       const title = await ctx.titles.create({ ...input, partyId: party.id, partyName: party.name });
+      await this.recordLaunched(ctx, actor, title);
       return { title, party };
     });
   }
@@ -386,18 +405,20 @@ export class FinancialTitleService {
         // §3.4 (5d) — o MESMO document, pessoa, emissão, competência e situação inicial em todas as
         // parcelas; só o valor, o vencimento e o número mudam. A chave mora no LANÇAMENTO: o
         // client_action_id do título fica nulo.
-        titles.push(
-          await ctx.titles.create({
-            ...prepared.baseInput,
-            ...(party ? { partyId: party.id, partyName: party.name } : {}),
-            amount: centavosToAmount(grade.amountCentavos),
-            dueDate: grade.dueDate,
-            launchId: claimed.id,
-            installmentNumber: grade.number,
-            installmentTotal: prepared.grades.length,
-            clientActionId: undefined,
-          }),
-        );
+        const title = await ctx.titles.create({
+          ...prepared.baseInput,
+          ...(party ? { partyId: party.id, partyName: party.name } : {}),
+          amount: centavosToAmount(grade.amountCentavos),
+          dueDate: grade.dueDate,
+          launchId: claimed.id,
+          installmentNumber: grade.number,
+          installmentTotal: prepared.grades.length,
+          clientActionId: undefined,
+        });
+        titles.push(title);
+        // B-LEG-M04-02c (§3.8, T-C8) — UMA linha `launched` por parcela, na mesma transação: falha no
+        // histórico desfaz o lançamento inteiro (títulos, lançamento e pessoa nova).
+        await this.recordLaunched(ctx, actor, title);
       }
       return { launch: claimed, titles, ...(party ? { party } : {}), replayed: false };
     });
@@ -500,6 +521,8 @@ export class FinancialTitleService {
         const title = await ctx.titles.create(
           party ? { ...titleInput, partyId: party.id, partyName: party.name } : titleInput,
         );
+        // B-LEG-M04-02c (§3.8) — o lançamento simples (1/1) também grava `launched`, com o vínculo.
+        await this.recordLaunched(ctx, actor, title);
         return { title, ...(party ? { party } : {}), replayed: false };
       },
     );
@@ -695,6 +718,26 @@ export class FinancialTitleService {
     return title;
   }
 
+  /**
+   * B-LEG-M04-02c (§3.8) — `GET /financial-titles/:id/history?limit=`: o histórico de negócio do
+   * título, do mais novo para o mais antigo. Permissão de LEITURA do lado do título; vale para título
+   * EXCLUÍDO (é como "o excluído continua consultável"); 404 de outra organização antes do 403 de lado.
+   */
+  async listHistory(
+    actor: FinancialTitleActorContext,
+    financialTitleId: string,
+    query: RawRecord,
+  ): Promise<{ items: readonly FinancialTitleHistoryItem[] }> {
+    const title = await this.repository.findById(actor.tenantId, parseRequiredUuid(financialTitleId, "financialTitleId"));
+    if (!title) {
+      throw titleNotFoundError();
+    }
+    assertTitleDirection(actor, "read", title.direction);
+    const limit = parseHistoryLimit(query.limit);
+    const changes = await this.resolveChangeRepository();
+    return { items: await changes.listByTitle(actor.tenantId, title.id, limit) };
+  }
+
   async update(actor: FinancialTitleActorContext, financialTitleId: string, body: RawRecord): Promise<FinancialTitle> {
     return (await this.updateInternal(actor, financialTitleId, body)).title;
   }
@@ -832,6 +875,19 @@ export class FinancialTitleService {
       });
       if (result.outcome === "not_found") throw titleNotFoundError();
       if (result.outcome === "amount_below_paid") throw amountBelowPaidError();
+      // B-LEG-M04-02c (§3.8, A19) — o histórico na MESMA transação da correção: o "antes" vem da linha
+      // TRAVADA (findByIdForUpdate), nunca da leitura anterior à unidade; PATCH que não mudou nada não
+      // grava linha. Recusa (404/422) sai acima, antes de qualquer gravação.
+      const changes = updatedChanges(locked, result.title);
+      if (Object.keys(changes).length > 0) {
+        await ctx.titleChanges.record({
+          tenantId: actor.tenantId,
+          titleId: result.title.id,
+          kind: "updated",
+          changes,
+          actorUserId: actor.userId,
+        });
+      }
       return { title: result.title, ...(party ? { party } : {}) };
     });
   }
@@ -848,28 +904,59 @@ export class FinancialTitleService {
     // tabela (inclui cancelar depois de pago) → 422 invalid_status_transition.
     assertStatusTransition(current.status as never, target);
 
-    const updated = await this.repository.changeStatus({
-      tenantId: actor.tenantId,
-      financialTitleId: current.id,
-      fromStatus: current.status,
-      status: target,
-      updatedBy: actor.userId,
-    });
-    if (updated) return updated;
+    // B-LEG-M04-02c (§3.8, A20) — a mudança de situação corre na unidade financeira: trava SHARED do
+    // período → CAS na linha do título → histórico, tudo na MESMA transação (se o histórico falha, a
+    // situação não muda). A trava da linha é adquirida pelo próprio UPDATE do CAS — é nela que o perdedor
+    // de uma corrida bloqueia (R6: período primeiro, linha depois). A corrida tem DUAS unidades curtas e a
+    // relêitura fresca do CAS-miss corre no POOL, ENTRE as unidades (fora de qualquer transação): é essa
+    // relêitura que a coreografia determinística do T-K11h porta num gate, e mantê-la dentro de uma
+    // transação aberta faz o timeout do Prisma matar o perdedor no meio do gate (medido: P2028, a
+    // retentativa do T-K11h(2) nunca bloqueia). O molde literal do §3.8 (unidade única + pré-leitura FOR
+    // UPDATE) é incompatível com a relêitura fresca portada que B-LEG-M12-03V introduziu: findByIdForUpdate
+    // não dispara o gate (que conta findById) e a transação única estoura o timeout. "Verde sem tocar
+    // asserção" (A23/T-C9) é o aceite e prevalece sobre o molde. Comportamento externo idêntico ao da main:
+    // 404, 422 invalid_status_transition, 422 period_closed e o 409 title_status_conflict da retentativa
+    // única quando o estado mudou duas vezes debaixo do chamador.
+    const uow = await this.resolveUow();
 
+    // Tentativa 1: CAS contra o estado lido na entrada (getWritable). Se casar, o histórico commita na
+    // mesma transação (A20); se não, a unidade fecha sem tocar nada (não segura trava de linha).
+    const first = await uow.run(actor.tenantId, async (ctx) => {
+      await ctx.assertPeriodOpenShared(current.competencia, periodClosedError);
+      const updated = await ctx.titles.changeStatus({
+        tenantId: actor.tenantId,
+        financialTitleId: current.id,
+        fromStatus: current.status,
+        status: target,
+        updatedBy: actor.userId,
+      });
+      if (!updated) return null;
+      await this.recordStatusChange(ctx, actor, current.status, updated);
+      return updated;
+    });
+    if (first) return first;
+
+    // O CAS não casou: o estado mudou debaixo do chamador. Relêitura fresca no POOL (READ COMMITTED, fora
+    // da unidade — é exatamente aqui que o gate do T-K11h espera), depois valida a transição sobre o fresco.
     const fresh = await this.repository.findById(actor.tenantId, current.id);
     if (!fresh || fresh.deletedAt != null) throw titleNotFoundError();
     assertStatusTransition(fresh.status as never, target);
 
-    const retried = await this.repository.changeStatus({
-      tenantId: actor.tenantId,
-      financialTitleId: fresh.id,
-      fromStatus: fresh.status,
-      status: target,
-      updatedBy: actor.userId,
+    // Tentativa 2 (retentativa única): CAS contra o estado fresco, com o histórico na mesma unidade. Se não
+    // casar de novo (o estado mudou duas vezes) → 409 title_status_conflict, nunca uma terceira tentativa.
+    return uow.run(actor.tenantId, async (ctx) => {
+      await ctx.assertPeriodOpenShared(current.competencia, periodClosedError);
+      const retried = await ctx.titles.changeStatus({
+        tenantId: actor.tenantId,
+        financialTitleId: fresh.id,
+        fromStatus: fresh.status,
+        status: target,
+        updatedBy: actor.userId,
+      });
+      if (!retried) throw titleStatusConflictError();
+      await this.recordStatusChange(ctx, actor, fresh.status, retried);
+      return retried;
     });
-    if (!retried) throw titleStatusConflictError();
-    return retried;
   }
 
   // Ω4-4 — guard-only read usado pela LIQUIDAÇÃO (módulo financial-entries) ANTES de gravar o lançamento
@@ -954,6 +1041,15 @@ export class FinancialTitleService {
       const result = await ctx.titles.softDelete(actor.tenantId, locked.id, actor.userId);
       if (result.outcome === "not_found") throw titleNotFoundError();
       if (result.outcome === "title_has_payments") throw titleHasPaymentsError();
+      // B-LEG-M04-02c (§3.8, A19) — `deleted` com o estado do momento, na MESMA transação do
+      // soft-delete. Vale também para o "retirar" de frota, que reusa esta exclusão.
+      await ctx.titleChanges.record({
+        tenantId: actor.tenantId,
+        titleId: locked.id,
+        kind: "deleted",
+        changes: { status: locked.status, amount: locked.amount },
+        actorUserId: actor.userId,
+      });
       return result.title;
     });
   }
@@ -975,6 +1071,41 @@ export class FinancialTitleService {
     if (await this.periodCloseRepository.isPeriodClosed(tenantId, competencia)) {
       throw periodClosedError(competencia);
     }
+  }
+
+  /**
+   * B-LEG-M04-02c (§3.8) — a linha `launched` do ato de lançar: só os campos do contrato (vínculo de
+   * parcela quando existe, valor e vencimento). Sempre DENTRO da unidade da criação.
+   */
+  private async recordLaunched(
+    ctx: FinancialUowContext,
+    actor: FinancialTitleActorContext,
+    title: FinancialTitle,
+  ): Promise<void> {
+    await ctx.titleChanges.record({
+      tenantId: actor.tenantId,
+      titleId: title.id,
+      kind: "launched",
+      changes: launchedChanges(title),
+      actorUserId: actor.userId,
+    });
+  }
+
+  /** §3.8 — `status_changed` só quando a situação mudou de fato: pedir a que já está não grava linha. */
+  private async recordStatusChange(
+    ctx: FinancialUowContext,
+    actor: FinancialTitleActorContext,
+    fromStatus: string,
+    title: FinancialTitle,
+  ): Promise<void> {
+    if (fromStatus === title.status) return;
+    await ctx.titleChanges.record({
+      tenantId: actor.tenantId,
+      titleId: title.id,
+      kind: "status_changed",
+      changes: { status: { from: fromStatus, to: title.status } },
+      actorUserId: actor.userId,
+    });
   }
 }
 
@@ -1032,6 +1163,56 @@ function readQuickPartyRequest(actor: FinancialTitleActorContext, body: RawRecor
 /** Dinheiro do título (numeric(12,2), já arredondado a 2 casas) -> centavos inteiros. */
 function amountToCentavos(amount: number): number {
   return Math.round(amount * 100);
+}
+
+/** Vencimento como ISO para o histórico. Títulos criados por `createForSource` podem não trazer o
+ * campo em runtime, então a serialização tolera ausência/null em vez de quebrar o PATCH inteiro. */
+function dueDateToIso(dueDate: Date | null | undefined): string | null {
+  return dueDate instanceof Date ? dueDate.toISOString() : null;
+}
+
+// -----------------------------------------------------------------------------------------------
+// B-LEG-M04-02c (§3.8) — montagem do `changes` do histórico. Lista FECHADA de campos: só o que o
+// contrato enumera, e nunca texto livre. O que entrou aqui é o que a junta confere (A19).
+// -----------------------------------------------------------------------------------------------
+
+/** `launched`: o vínculo de parcela quando o título nasceu de um lançamento, mais valor e vencimento. */
+function launchedChanges(title: FinancialTitle): Record<string, unknown> {
+  return {
+    ...(title.launchId === undefined ? {} : { launchId: title.launchId }),
+    ...(title.installmentNumber === undefined ? {} : { installmentNumber: title.installmentNumber }),
+    ...(title.installmentTotal === undefined ? {} : { installmentTotal: title.installmentTotal }),
+    amount: title.amount,
+    dueDate: dueDateToIso(title.dueDate),
+  };
+}
+
+/**
+ * `updated`: um par { from, to } por campo QUE MUDOU entre a linha travada e a linha gravada.
+ * `partyName` e `description` entram só como { changed: true } — nome de pessoa e texto livre nunca
+ * vão para o histórico (M22). Campo que não mudou não aparece; se nada mudou, o chamador não grava.
+ */
+function updatedChanges(before: FinancialTitle, after: FinancialTitle): Record<string, unknown> {
+  const changes: Record<string, unknown> = {};
+  const pair = (field: string, from: unknown, to: unknown): void => {
+    if (from === to) return;
+    changes[field] = { from: from ?? null, to: to ?? null };
+  };
+  pair("amount", before.amount, after.amount);
+  pair("dueDate", dueDateToIso(before.dueDate), dueDateToIso(after.dueDate));
+  pair("document", before.document, after.document);
+  pair("accountId", before.accountId, after.accountId);
+  pair("costCenterId", before.costCenterId, after.costCenterId);
+  pair("financialCategoryId", before.financialCategoryId, after.financialCategoryId);
+  pair("originCategoryId", before.originCategoryId, after.originCategoryId);
+  pair("documentTypeId", before.documentTypeId, after.documentTypeId);
+  pair("partyId", before.partyId, after.partyId);
+  pair("category", before.category, after.category);
+  // O PATCH de valor pode recalcular a situação (paid/partially_paid/open): entra como os demais.
+  pair("status", before.status, after.status);
+  if (before.partyName !== after.partyName) changes.partyName = { changed: true };
+  if ((before.description ?? undefined) !== (after.description ?? undefined)) changes.description = { changed: true };
+  return changes;
 }
 
 /**
@@ -1095,8 +1276,13 @@ const memoryPeriodCloseRepository = new InMemoryFinancialPeriodCloseRepository()
 // unidade de trabalho de memória journala (createFinancialUnitOfWork), senão a leitura rápida da
 // chave não enxergaria o que a unidade gravou.
 const memoryLaunchRepository = new InMemoryFinancialTitleLaunchRepository();
+// B-LEG-M04-02c (§3.8) — singleton de memória do histórico: é o MESMO objeto que a unidade de
+// trabalho de memória journala (createFinancialUnitOfWork), senão a leitura do …/history não
+// enxergaria o que a unidade gravou.
+const memoryChangeRepository = new InMemoryFinancialTitleChangeRepository();
 let defaultServicePromise: Promise<FinancialTitleService> | undefined;
 let defaultLaunchRepositoryPromise: Promise<FinancialTitleLaunchRepository> | undefined;
+let defaultChangeRepositoryPromise: Promise<FinancialTitleChangeRepository> | undefined;
 
 // Default PERMISSIVO: os caminhos diretos (tests -db) que montam o serviço manualmente não validam
 // classificação; o FK (Prisma) é a autoridade de existência e a lista fechada ativa é do produto.
@@ -1175,12 +1361,30 @@ export function getMemoryFinancialTitleLaunchRepositoryForTests(): InMemoryFinan
   return memoryLaunchRepository;
 }
 
+/** B-LEG-M04-02c — o repositório do histórico na LEITURA (GET …/history, fora da unidade). */
+export async function createDefaultFinancialTitleChangeRepository(): Promise<FinancialTitleChangeRepository> {
+  if (env.CORE_SAAS_PERSISTENCE !== "prisma") {
+    return memoryChangeRepository;
+  }
+  defaultChangeRepositoryPromise ??= (async () => {
+    const { createPrismaFinancialTitleChangeRepository } = await import("./financial-title-change-prisma.repository.js");
+    return createPrismaFinancialTitleChangeRepository();
+  })();
+  return defaultChangeRepositoryPromise;
+}
+
+export function getMemoryFinancialTitleChangeRepositoryForTests(): InMemoryFinancialTitleChangeRepository {
+  return memoryChangeRepository;
+}
+
 export function resetFinancialTitleRuntimeForTests(): void {
   memoryTitleRepository.reset();
   memoryPeriodCloseRepository.reset();
   memoryLaunchRepository.reset();
+  memoryChangeRepository.reset();
   defaultServicePromise = undefined;
   defaultLaunchRepositoryPromise = undefined;
+  defaultChangeRepositoryPromise = undefined;
 }
 
 async function createPrismaFinancialTitleService(): Promise<FinancialTitleService> {

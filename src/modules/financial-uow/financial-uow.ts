@@ -19,6 +19,11 @@ import type {
   FinancialTitleLaunchRepository,
   InMemoryFinancialTitleLaunchRepository,
 } from "../financial-titles/financial-title-launch.repository.js";
+import type {
+  FinancialTitleChange,
+  FinancialTitleChangeRepository,
+  InMemoryFinancialTitleChangeRepository,
+} from "../financial-titles/financial-title-change.repository.js";
 import type { FinancialTitle } from "../financial-titles/financial-title.types.js";
 import type {
   CustomerRepository,
@@ -76,6 +81,9 @@ export interface FinancialUowContext {
   // B-LEG-M04-02b (§3.4) — o ato de lançar NA MESMA unidade dos títulos: a reivindicação da chave
   // (claim, INSERT ... ON CONFLICT DO NOTHING) e as N parcelas commitam ou morrem juntas.
   readonly launches: FinancialTitleLaunchRepository;
+  // B-LEG-M04-02c (§3.8) — o histórico de negócio NA MESMA unidade da alteração: se a linha de
+  // histórico falha, a alteração não acontece (A20); se a alteração falha, o histórico some junto.
+  readonly titleChanges: FinancialTitleChangeRepository;
   readonly entries: FinancialEntryRepository;
   // B-O6R-02 F5 (Ω6R-DIN-003) — cheques na MESMA unidade: clear/bounce fazem transição (CAS) +
   // lançamento + vínculo juntos; falha → o cheque volta ao estado anterior PELO BANCO (rollback).
@@ -106,6 +114,9 @@ export type MemoryFinancialUowDeps = {
   // B-LEG-M04-02b — OPCIONAL para não quebrar os chamadores anteriores do dublê; ausente, o
   // contexto expõe um fail-closed (qualquer uso lança). A produção (memória) sempre fornece.
   readonly launches?: InMemoryFinancialTitleLaunchRepository;
+  // B-LEG-M04-02c — mesmo idioma do `launches`: opcional para não quebrar os chamadores anteriores
+  // do dublê; ausente, o contexto expõe um fail-closed (qualquer uso lança).
+  readonly titleChanges?: InMemoryFinancialTitleChangeRepository;
   readonly entries: InMemoryFinancialEntryRepository;
   readonly cheques: InMemoryChequeRepository;
   readonly workOrderItems: InMemoryWorkOrderFinancialItemRepository;
@@ -124,6 +135,7 @@ export class MemoryFinancialUnitOfWork implements FinancialUnitOfWork {
       // UNDO-LOG por JOURNAL: um por repositório, escopado ao tenant desta unidade.
       const titleJournal = new TenantRowJournal(this.deps.titles, tenantId);
       const launchJournal = this.deps.launches ? new TenantRowJournal(this.deps.launches, tenantId) : undefined;
+      const titleChangeJournal = this.deps.titleChanges ? new TenantRowJournal(this.deps.titleChanges, tenantId) : undefined;
       const entryJournal = new TenantRowJournal(this.deps.entries, tenantId);
       const chequeJournal = new TenantRowJournal(this.deps.cheques, tenantId);
       const workOrderItemJournal = new TenantRowJournal(this.deps.workOrderItems, tenantId);
@@ -133,6 +145,10 @@ export class MemoryFinancialUnitOfWork implements FinancialUnitOfWork {
       const ctx: FinancialUowContext = {
         titles: journaledTitles(this.deps.titles, titleJournal),
         launches: this.deps.launches && launchJournal ? journaledLaunches(this.deps.launches, launchJournal) : missingLaunchesRepository(),
+        titleChanges:
+          this.deps.titleChanges && titleChangeJournal
+            ? journaledTitleChanges(this.deps.titleChanges, titleChangeJournal)
+            : missingTitleChangeRepository(),
         entries: journaledEntries(this.deps.entries, entryJournal),
         cheques: journaledCheques(this.deps.cheques, chequeJournal),
         workOrderItems: journaledWorkOrderItems(this.deps.workOrderItems, workOrderItemJournal, tenantId),
@@ -152,6 +168,7 @@ export class MemoryFinancialUnitOfWork implements FinancialUnitOfWork {
         return await work(ctx);
       } catch (error) {
         // Ordem inversa da escrita, como antes; cada journal só mexe nos ids que a unidade tocou.
+        titleChangeJournal?.rollback();
         workOrderItemJournal.rollback();
         chequeJournal.rollback();
         entryJournal.rollback();
@@ -253,6 +270,13 @@ export const LAUNCH_REPO_KIND = {
   findById: "read",
   reset: "test_reset",
 } as const satisfies Record<keyof FinancialTitleLaunchRepository, UowMemberKind>;
+
+// B-LEG-M04-02c — histórico do título: só-inserção. `record` é a ÚNICA escrita; `listByTitle` lê.
+export const TITLE_CHANGE_REPO_KIND = {
+  record: "write",
+  listByTitle: "read",
+  reset: "test_reset",
+} as const satisfies Record<keyof FinancialTitleChangeRepository, UowMemberKind>;
 
 export const ENTRY_REPO_KIND = {
   create: "write",
@@ -406,6 +430,31 @@ function missingLaunchesRepository(): FinancialTitleLaunchRepository {
     throw new Error("financial uow: the launches repository was not provided by the caller");
   };
   return { claim: fail, findByKey: fail, findById: fail };
+}
+
+// B-LEG-M04-02c — histórico: só-inserção, então o `record` que criou a linha journala a before-image
+// (undefined = não existia) e o rollback da unidade apaga exatamente o que ela gravou.
+function journaledTitleChanges(
+  base: InMemoryFinancialTitleChangeRepository,
+  journal: TenantRowJournal<FinancialTitleChange>,
+): FinancialTitleChangeRepository {
+  return {
+    record: async (input) => {
+      const created = await base.record(input);
+      journal.remember(created.id, undefined); // não existia
+      return created;
+    },
+    listByTitle: (tenantId, titleId, limit) => base.listByTitle(tenantId, titleId, limit),
+  };
+}
+
+// Fail-closed para deps sem `titleChanges` (chamadores antigos do dublê): qualquer uso lança em vez
+// de gravar histórico fora do journal (o ataque que o ciclo 2 do B-O6R-02 mediu).
+function missingTitleChangeRepository(): FinancialTitleChangeRepository {
+  const fail = async (): Promise<never> => {
+    throw new Error("financial uow: the titleChanges repository was not provided by the caller");
+  };
+  return { record: fail, listByTitle: fail };
 }
 
 function journaledCustomers(base: InMemoryCustomerRepository, journal: TenantRowJournal<Customer>): CustomerRepository {
@@ -584,6 +633,7 @@ async function createFinancialUnitOfWork(): Promise<FinancialUnitOfWork> {
     return createMemoryFinancialUnitOfWork({
       titles: titleModule.getMemoryFinancialTitleRepositoryForTests(),
       launches: titleModule.getMemoryFinancialTitleLaunchRepositoryForTests(),
+      titleChanges: titleModule.getMemoryFinancialTitleChangeRepositoryForTests(),
       entries: entryModule.getMemoryFinancialEntryRepositoryForTests(),
       cheques: chequeModule.getMemoryChequeRepositoryForTests(),
       workOrderItems: workOrderItemModule.getMemoryWorkOrderFinancialRepositoryForTests(),

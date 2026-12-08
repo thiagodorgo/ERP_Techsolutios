@@ -54,11 +54,8 @@ export class PrismaSubscriptionsRepository implements SubscriptionsRepository {
     });
   }
 
-  async createSubscription(
-    input: CreateSubscriptionRecord,
-    tx?: Prisma.TransactionClient,
-  ): Promise<TenantSubscription> {
-    const work = async (t: Prisma.TransactionClient): Promise<TenantSubscription> => {
+  async createSubscription(input: CreateSubscriptionRecord, tx?: Prisma.TransactionClient): Promise<TenantSubscription> {
+    const work = async (t: Prisma.TransactionClient) => {
       const record = await t.tenantSubscription.create({
         data: {
           tenant_id: input.tenantId,
@@ -104,7 +101,7 @@ export class PrismaSubscriptionsRepository implements SubscriptionsRepository {
     endedBy: string | null,
     tx?: Prisma.TransactionClient,
   ): Promise<void> {
-    const work = async (t: Prisma.TransactionClient): Promise<void> => {
+    const work = async (t: Prisma.TransactionClient) => {
       await t.tenantSubscription.updateMany({
         where: { tenant_id: tenantId, id: subscriptionId },
         data: { valid_to: validTo, status: "ended", ended_reason: reason, ended_by: endedBy },
@@ -112,7 +109,8 @@ export class PrismaSubscriptionsRepository implements SubscriptionsRepository {
     };
     if (tx) {
       await setTenantRlsContext(tx, tenantId);
-      return work(tx);
+      await work(tx);
+      return;
     }
     await withTenantRls(this.client, tenantId, work);
   }
@@ -137,11 +135,8 @@ export class PrismaSubscriptionsRepository implements SubscriptionsRepository {
     });
   }
 
-  async createAddon(
-    input: CreateAddonRecord,
-    tx?: Prisma.TransactionClient,
-  ): Promise<TenantSubscriptionAddon> {
-    const work = async (t: Prisma.TransactionClient): Promise<TenantSubscriptionAddon> => {
+  async createAddon(input: CreateAddonRecord, tx?: Prisma.TransactionClient): Promise<TenantSubscriptionAddon> {
+    const work = async (t: Prisma.TransactionClient) => {
       const record = await t.tenantSubscriptionAddon.create({
         data: {
           tenant_id: input.tenantId,
@@ -164,13 +159,8 @@ export class PrismaSubscriptionsRepository implements SubscriptionsRepository {
     return withTenantRls(this.client, input.tenantId, work);
   }
 
-  async closeAddon(
-    tenantId: string,
-    addonId: string,
-    validTo: Date,
-    tx?: Prisma.TransactionClient,
-  ): Promise<void> {
-    const work = async (t: Prisma.TransactionClient): Promise<void> => {
+  async closeAddon(tenantId: string, addonId: string, validTo: Date, tx?: Prisma.TransactionClient): Promise<void> {
+    const work = async (t: Prisma.TransactionClient) => {
       await t.tenantSubscriptionAddon.updateMany({
         where: { tenant_id: tenantId, id: addonId },
         data: { valid_to: validTo },
@@ -178,7 +168,8 @@ export class PrismaSubscriptionsRepository implements SubscriptionsRepository {
     };
     if (tx) {
       await setTenantRlsContext(tx, tenantId);
-      return work(tx);
+      await work(tx);
+      return;
     }
     await withTenantRls(this.client, tenantId, work);
   }

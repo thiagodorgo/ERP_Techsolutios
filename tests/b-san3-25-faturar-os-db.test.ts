@@ -336,6 +336,13 @@ if (!connectionString) {
       for (const tenantId of tenantIds) {
         // Complementares antes dos originais (a FK do pai é RESTRICT); o resto, a limpeza escopada da casa.
         await client.$executeRawUnsafe("DELETE FROM work_order_financial_items WHERE tenant_id = $1::uuid", tenantId);
+        // B-LEG-M04-02c: o histórico (financial_title_changes) é só-inserção (gatilho) e tem FK
+        // RESTRICT composta para financial_titles: apagar as linhas da organização ANTES dos títulos.
+        await client.$transaction([
+          client.$executeRawUnsafe("ALTER TABLE financial_title_changes DISABLE TRIGGER financial_title_changes_block_mutation"),
+          client.$executeRawUnsafe("DELETE FROM financial_title_changes WHERE tenant_id = $1::uuid", tenantId),
+          client.$executeRawUnsafe("ALTER TABLE financial_title_changes ENABLE TRIGGER financial_title_changes_block_mutation"),
+        ]);
         await client.$executeRawUnsafe("DELETE FROM financial_titles WHERE tenant_id = $1::uuid AND parent_title_id IS NOT NULL", tenantId);
         await sweepTenant(client, tenantId, createdRoleIds);
       }

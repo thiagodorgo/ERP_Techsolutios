@@ -9,6 +9,7 @@ import {
   titleCancelledError,
   titleNotFoundError,
   type FinancialPeriodCloseRepository,
+  type FinancialTitle,
   type FinancialTitleService,
 } from "../financial-titles/index.js";
 import {
@@ -683,71 +684,24 @@ export class FinancialEntryService {
 
     const uow = await this.resolveUow();
     return uow.run(actor.tenantId, async (ctx) => {
-      // Ordem global de locks: advisory de período ANTES de qualquer row lock (regra do lar único).
-      await ctx.assertPeriodOpenShared(competencia, periodClosedError);
-
-      // B-SAN3-12a (§4.2, R2-02) — trava a linha do TÍTULO antes de reler o conjunto pendente: o vínculo de cheque
-      // (create/update com title_id) trava a MESMA linha. Vínculo que commitou depois do fast-fail e antes deste lock
-      // é visto aqui → 422; vínculo que chega depois espera este lock e relê o título pago → title_already_paid.
-      await ctx.titles.findByIdForUpdate(actor.tenantId, title.id);
-      await this.assertNoPendingCheque(await ctx.cheques.findPendingByTitle(actor.tenantId, title.id));
-
-      // Lançamento PRIMEIRO: o replay do client_action_id estoura P2002 → 409 AQUI, com o título
-      // ainda intocado (e a transação inteira desfeita).
-      const entry = await ctx.entries.create({
+      // B-LEG-M03-04a — a sequência in-tx foi EXTRAÍDA sem mudança de comportamento para
+      // assertTitlePaymentPeriodInUnit + applyTitlePaymentInUnit (reuso pela quitação manual do
+      // charging, que roda na MESMA transação RLS do ato). Ordem preservada: período → título →
+      // lançamento → CAS (+ classificação/retry).
+      await assertTitlePaymentPeriodInUnit(ctx, competencia);
+      return applyTitlePaymentInUnit(ctx, {
         tenantId: actor.tenantId,
-        accountId: account.id,
-        titleId: title.id,
-        direction,
+        userId: actor.userId,
+        title,
+        account,
         amount,
-        currency: account.currency,
+        direction,
         paymentMethod,
         occurredAt,
         competencia,
         description,
         clientActionId,
-        createdBy: actor.userId,
-        updatedBy: actor.userId,
       });
-
-      // O CAS que decide a corrida. 0 linhas → classifica com leitura ESTÁVEL (FOR UPDATE) e aborta —
-      // o lançamento acima morre no rollback (zero órfão, saldo da conta íntegro).
-      const paid = await ctx.titles.applyPaymentGuarded({
-        tenantId: actor.tenantId,
-        financialTitleId: title.id,
-        amount,
-        updatedBy: actor.userId,
-      });
-      if (paid) {
-        return entry;
-      }
-
-      const locked = await ctx.titles.findByIdForUpdate(actor.tenantId, title.id);
-      if (!locked || locked.deletedAt != null) {
-        throw titleNotFoundError();
-      }
-      if (locked.status === "cancelled") {
-        throw titleCancelledError();
-      }
-      if (locked.status === "paid") {
-        throw titleAlreadyPaidError();
-      }
-      if (roundMoney(locked.paidAmount + amount) > locked.amount) {
-        throw overpaymentError();
-      }
-      // Janela raríssima: entre o CAS 0-linhas e o FOR UPDATE alguém abriu espaço (ex.: estorno
-      // reabriu o título). Com o row lock seguro, o retry é determinístico — e se ainda assim falhar,
-      // fail-closed em overpayment (nunca commita lançamento sem o título mutado junto).
-      const retried = await ctx.titles.applyPaymentGuarded({
-        tenantId: actor.tenantId,
-        financialTitleId: title.id,
-        amount,
-        updatedBy: actor.userId,
-      });
-      if (!retried) {
-        throw overpaymentError();
-      }
-      return entry;
     });
   }
 
@@ -890,6 +844,112 @@ export class FinancialEntryService {
   private toTitleActor(actor: FinancialEntryActorContext) {
     return { tenantId: actor.tenantId, userId: actor.userId, roles: actor.roles, permissions: actor.permissions };
   }
+}
+
+// -------------------------------------------------------------------------------------------------
+// B-LEG-M03-04a — MIOLO da liquidação de título DENTRO da unidade (extração do payTitle, sem mudança
+// de comportamento). Exportado para o ato de quitação manual do charging reutilizar as MESMAS peças
+// na SUA transação RLS (plano B-LEG-M03-04 §3: "adaptar a unidade existente ao mesmo tx e RLS";
+// nunca abrir transação própria no meio de outra).
+// -------------------------------------------------------------------------------------------------
+
+/**
+ * ÚNICA tomada de período do caminho de pagamento de título (payTitle e quitação manual do charging).
+ * O advisory SHARED é reentrante na mesma transação; fora dela, cada ato chama UMA vez, ANTES de
+ * qualquer row lock (ordem global de locks — "regra do lar único", DIN-008).
+ */
+export async function assertTitlePaymentPeriodInUnit(ctx: FinancialUowContext, competencia: string): Promise<void> {
+  // Ordem global de locks: advisory de período ANTES de qualquer row lock (regra do lar único).
+  await ctx.assertPeriodOpenShared(competencia, periodClosedError);
+}
+
+export type TitlePaymentInUnitInput = {
+  readonly tenantId: string;
+  readonly userId: string;
+  readonly title: FinancialTitle;
+  readonly account: FinancialAccountRef;
+  readonly amount: number;
+  readonly direction: string; // in|out (derivado da direção do título pelo chamador)
+  readonly paymentMethod: string;
+  readonly occurredAt: Date;
+  readonly competencia: string;
+  readonly description?: string;
+  readonly clientActionId?: string;
+};
+
+/**
+ * Sequência in-tx da liquidação (exatamente a do payTitle antes da extração): trava a linha do título,
+ * re-checa cheque pendente SOB o lock, lança PRIMEIRO (replay do client_action_id estoura P2002 → 409
+ * com o título intocado) e decide no CAS do título; 0 linhas → classificação estável (FOR UPDATE) +
+// retry determinístico, fail-closed em overpayment. O chamador garante que
+ * assertTitlePaymentPeriodInUnit já rodou na mesma transação.
+ */
+export async function applyTitlePaymentInUnit(ctx: FinancialUowContext, input: TitlePaymentInUnitInput): Promise<FinancialEntry> {
+  // B-SAN3-12a (§4.2, R2-02) — trava a linha do TÍTULO antes de reler o conjunto pendente: o vínculo de cheque
+  // (create/update com title_id) trava a MESMA linha. Vínculo que commitou depois do fast-fail e antes deste lock
+  // é visto aqui → 422; vínculo que chega depois espera este lock e relê o título pago → title_already_paid.
+  await ctx.titles.findByIdForUpdate(input.tenantId, input.title.id);
+  const pendingCheques = await ctx.cheques.findPendingByTitle(input.tenantId, input.title.id);
+  if (pendingCheques.length > 0) {
+    throw titleHasPendingChequeError(pendingCheques);
+  }
+
+  // Lançamento PRIMEIRO: o replay do client_action_id estoura P2002 → 409 AQUI, com o título
+  // ainda intocado (e a transação inteira desfeita).
+  const entry = await ctx.entries.create({
+    tenantId: input.tenantId,
+    accountId: input.account.id,
+    titleId: input.title.id,
+    direction: input.direction,
+    amount: input.amount,
+    currency: input.account.currency,
+    paymentMethod: input.paymentMethod,
+    occurredAt: input.occurredAt,
+    competencia: input.competencia,
+    description: input.description,
+    clientActionId: input.clientActionId,
+    createdBy: input.userId,
+    updatedBy: input.userId,
+  });
+
+  // O CAS que decide a corrida. 0 linhas → classifica com leitura ESTÁVEL (FOR UPDATE) e aborta —
+  // o lançamento acima morre no rollback (zero órfão, saldo da conta íntegro).
+  const paid = await ctx.titles.applyPaymentGuarded({
+    tenantId: input.tenantId,
+    financialTitleId: input.title.id,
+    amount: input.amount,
+    updatedBy: input.userId,
+  });
+  if (paid) {
+    return entry;
+  }
+
+  const locked = await ctx.titles.findByIdForUpdate(input.tenantId, input.title.id);
+  if (!locked || locked.deletedAt != null) {
+    throw titleNotFoundError();
+  }
+  if (locked.status === "cancelled") {
+    throw titleCancelledError();
+  }
+  if (locked.status === "paid") {
+    throw titleAlreadyPaidError();
+  }
+  if (roundMoney(locked.paidAmount + input.amount) > locked.amount) {
+    throw overpaymentError();
+  }
+  // Janela raríssima: entre o CAS 0-linhas e o FOR UPDATE alguém abriu espaço (ex.: estorno
+  // reabriu o título). Com o row lock seguro, o retry é determinístico — e se ainda assim falhar,
+  // fail-closed em overpayment (nunca commita lançamento sem o título mutado junto).
+  const retried = await ctx.titles.applyPaymentGuarded({
+    tenantId: input.tenantId,
+    financialTitleId: input.title.id,
+    amount: input.amount,
+    updatedBy: input.userId,
+  });
+  if (!retried) {
+    throw overpaymentError();
+  }
+  return entry;
 }
 
 const memoryEntryRepository = new InMemoryFinancialEntryRepository();

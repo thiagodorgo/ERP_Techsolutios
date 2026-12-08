@@ -4,7 +4,13 @@ import { recordRequestAuditBestEffort } from "../core-saas/audit/audit-request-c
 import { readDeniedPermissions } from "../core-saas/middleware/persistent-rbac-context.middleware.js";
 import { requireTenantContext } from "../core-saas/middleware/rbac.middleware.js";
 import { readRouteParam } from "../core-saas/routes/http.js";
-import { toFinancialTitleDto, toFinancialTitleLaunchDto, toFinancialTitleListDto, toPartyBridgeDto } from "./financial-title.dto.js";
+import {
+  toFinancialTitleDto,
+  toFinancialTitleHistoryDto,
+  toFinancialTitleLaunchDto,
+  toFinancialTitleListDto,
+  toPartyBridgeDto,
+} from "./financial-title.dto.js";
 import type { FinancialTitle } from "./financial-title.types.js";
 import type { FinancialTitleService } from "./financial-title.service.js";
 import { parseOptionalClientActionId } from "./financial-title.validators.js";
@@ -111,6 +117,17 @@ export class FinancialTitleController {
     const [service, actor] = await this.resolveServiceWithActor(request);
     const item = await service.get(actor, readRouteParam(request.params.financialTitleId));
     return { data: toFinancialTitleDto(item) };
+  }
+
+  /** B-LEG-M04-02c (§3.8) — histórico do título (leitura; vale também para o título excluído). */
+  async history(request: Request) {
+    const [service, actor] = await this.resolveServiceWithActor(request);
+    const result = await service.listHistory(
+      actor,
+      readRouteParam(request.params.financialTitleId),
+      request.query as Record<string, unknown>,
+    );
+    return { body: toFinancialTitleHistoryDto(result) };
   }
 
   async update(request: Request) {

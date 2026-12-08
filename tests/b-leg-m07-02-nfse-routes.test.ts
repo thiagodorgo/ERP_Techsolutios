@@ -13,6 +13,34 @@ import test from "node:test";
 
 import type { Tenant, User } from "../src/modules/core-saas/types/core-saas.types.js";
 import type { PartyRoleSnapshot } from "../src/modules/parties/process-party.types.js";
+import { getMemoryFinancialAccountRepositoryForTests } from "../src/modules/financial-accounts/financial-account.service.js";
+// B-LEG-M03-04a: o ato de quitação passou a exigir corpo completo (conta + meio + valor + client_action_id).
+// Helper de reparo: quita INTEGRALMENTE o devido do processo com conta caixa criada na hora (memória).
+async function quitFull<A>(
+  charge: {
+    getSettleableDueCents(tenantId: string, processId: string, now?: Date): Promise<{ dueCents: number } | undefined>;
+    settle(actor: A, processId: string, body: Record<string, unknown>): Promise<unknown>;
+  },
+  tenantId: string,
+  processId: string,
+  who: A,
+): Promise<unknown> {
+  const due = await charge.getSettleableDueCents(tenantId, processId);
+  const account = await getMemoryFinancialAccountRepositoryForTests().create({
+    tenantId,
+    name: `Caixa do balcão ${randomUUID()}`,
+    kind: "cash",
+    currency: "BRL",
+    openingBalance: 0,
+    status: "active",
+  });
+  return charge.settle(who, processId, {
+    account_id: account.id,
+    payment_method: "cash",
+    amount: ((due?.dueCents ?? 0) / 100).toFixed(2),
+    client_action_id: randomUUID(),
+  });
+}
 
 const ISSUE_ROLE = "legacy_complement_issue_fiscal_document";
 const VALID_CPF = "39053344705";
@@ -338,7 +366,7 @@ async function seedReleasedProcess(deps: Deps, tenantId: string, amounts: readon
     permissions: ["impound:read", "impound:transition", "release:process", "release:approve", "charging:settle"],
   };
   await deps.releaseService.start(who, process.id, { recipient_name: "Retirante Diferente" });
-  await deps.chargeService.settle(who, process.id, {});
+  await quitFull(deps.chargeService, tenantId, process.id, who);
   await deps.releaseService.approve(who, process.id, { authority_reference: "OFICIO-2026-0001" });
   await deps.releaseService.consume(who, process.id);
 

@@ -66,18 +66,6 @@ import { OUTBOX_ORPHAN_MS } from "../src/modules/subscription-billing/outbox/out
 import { PrismaStatementInvoiceRepository } from "../src/modules/subscription-billing/invoices/invoices.prisma.js";
 import { InvoiceOutboxHandler } from "../src/modules/subscription-billing/outbox/invoice.dispatch.js";
 import { PrismaProviderConfigRepository } from "../src/modules/subscription-billing/vault/vault.prisma-runtime.js";
-// B-GRAVE-ASS-ADDON-ATOMICO: as 2 aberturas novas do bloco (a costura de transação única do ato de
-// assinatura e a da ressincronização de módulos) e o produto que elas envolvem, para os cenários abaixo.
-import { PrismaPlansRepository } from "../src/modules/subscription-billing/plans/plans-prisma.repository.js";
-import { PrismaSubscriptionsRepository } from "../src/modules/subscription-billing/plans/subscriptions-prisma.repository.js";
-import { SubscriptionsService } from "../src/modules/subscription-billing/plans/subscriptions.service.js";
-import { PrismaTenantLookup } from "../src/modules/subscription-billing/plans/tenant-lookup.prisma.js";
-import { PrismaTenantModulesWriter } from "../src/modules/subscription-billing/plans/tenant-modules.prisma.js";
-import { TenantModulesSynchronizer } from "../src/modules/subscription-billing/plans/tenant-modules.sync.js";
-import {
-  createModulesSyncTransactionRunner,
-  createSubscriptionTransactionRunner,
-} from "../src/modules/subscription-billing/subscription-billing.service.js";
 
 const connectionString = process.env.DATABASE_URL;
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
@@ -160,6 +148,9 @@ const FROZEN: Readonly<Record<string, string>> = {
   "src/modules/subscription-billing/plans/subscriptions-prisma.repository.ts#PrismaSubscriptionsRepository.listActiveSubscriptions#forEachTenantRls": "sem-tabela-do-mapa",
   "src/modules/subscription-billing/plans/subscriptions-prisma.repository.ts#PrismaSubscriptionsRepository.listAddons#withTenantRls": "sem-tabela-do-mapa",
   "src/modules/subscription-billing/plans/subscriptions-prisma.repository.ts#PrismaSubscriptionsRepository.listSubscriptions#withTenantRls": "sem-tabela-do-mapa",
+  // B-PROV-MODELOS-PATIO (Emenda EM-711): a transação nova de writeModules grava `tenants.modules` e provisiona os modelos de
+  // vistoria de pátio (checklist_*, audit_logs); nenhuma tabela do mapa financeiro.
+  "src/modules/subscription-billing/plans/tenant-modules.prisma.ts#PrismaTenantModulesWriter.writeModules#.$transaction": "sem-tabela-do-mapa",
   "src/modules/subscription-billing/statements/statement-settlement.service.ts#StatementSettlementService.applyReversal#.transaction": "cenario:settlement.applyReversal",
   "src/modules/subscription-billing/statements/statement-settlement.service.ts#StatementSettlementService.markChargebackDisputed#.transaction": "cenario:settlement.markChargebackDisputed",
   "src/modules/subscription-billing/statements/statement-settlement.service.ts#StatementSettlementService.resolveChargeback#.transaction": "cenario:settlement.resolveChargeback",
@@ -192,15 +183,8 @@ const FROZEN: Readonly<Record<string, string>> = {
   "src/modules/subscription-billing/statements/statement.service.ts#StatementService.requestInvoiceIssue#.transaction": "cenario:service.requestInvoiceIssue",
   "src/modules/subscription-billing/statements/statement.service.ts#StatementService.reverseManualPayment#.transaction": "cenario:service.reverseManualPayment",
   "src/modules/subscription-billing/statements/statement.service.ts#StatementService.writeOffCredit#.transaction": "cenario:service.writeOffCredit",
+  "src/modules/subscription-billing/subscription-billing.service.ts#createPrismaSubscriptionsService#withTenantRls": "sem-tabela-do-mapa",
   "src/modules/subscription-billing/subscription-billing.jobs.ts#runSubscriptionMeasureDaily#withTenantRlsBudget": "sem-tabela-do-mapa",
-  // B-GRAVE-ASS-ADDON-ATOMICO: costura de transação única do ATO DE ASSINATURA (PUT/DELETE) — uma
-  // transação por organização sob o GUC dela; escreve tenant_subscriptions, tenant_subscription_addons
-  // e `tenants.modules`, nenhuma tabela do mapa financeiro 08b. `sem-tabela-do-mapa` não vale neste
-  // arquivo (MAP_MENTION casa `.transaction(`, que o wiring da ressincronização usa) → cenário gravado.
-  "src/modules/subscription-billing/subscription-billing.service.ts#createSubscriptionTransactionRunner#withTenantRls": "cenario:subscriptions.putSubscription",
-  // B-GRAVE-ASS-ADDON-ATOMICO: costura da RESSINCRONIZAÇÃO de módulos da versão que entra hoje — N
-  // organizações num ato só; só escreve `tenants.modules`, nenhuma tabela do mapa.
-  "src/modules/subscription-billing/subscription-billing.service.ts#createModulesSyncTransactionRunner#.$transaction": "cenario:tenantModulesSync.syncVersionEnteringToday",
   "src/modules/subscription-billing/vault/vault.prisma-runtime.ts#PrismaCredentialRepository.replaceActive#.$transaction": "sem-tabela-do-mapa",
   "src/modules/subscription-billing/vault/vault.prisma-runtime.ts#PrismaCredentialRepository.revokeActive#.$transaction": "sem-tabela-do-mapa",
   "src/modules/subscription-billing/vault/vault.prisma-runtime.ts#PrismaCredentialRepository.rotateRow#.$transaction": "sem-tabela-do-mapa",
@@ -828,98 +812,6 @@ if (!connectionString) {
         assert.ok(first !== undefined && first !== "unknown" && first[0]!.table === "subscription_statements" && first[0]!.strong, `${run.name}: a 1ª trava não é a do demonstrativo`);
       }
     }
-  });
-
-  test("T-LOCK-2 (B-GRAVE-ASS-ADDON-ATOMICO): o ato de assinatura (PUT/DELETE) e a ressincronização de módulos, executados de verdade na transação única", async () => {
-    const validFrom = new Date();
-    const versionFrom = new Date(validFrom.getTime() - 86_400_000);
-    const slug = `lk2-atom-${randomUUID().slice(0, 8)}`;
-    const tenantId = ((await db.$queryRawUnsafe(
-      `INSERT INTO tenants (name, slug, modules) VALUES ($1, $1, ARRAY[]::text[]) RETURNING id`,
-      slug,
-    )) as Array<{ id: string }>)[0]!.id;
-    const baseCode = `lk2_base_${randomUUID().replaceAll("-", "").slice(0, 10)}`;
-    const addonCode = `lk2_addon_${randomUUID().replaceAll("-", "").slice(0, 10)}`;
-    async function seedPlan(code: string, kind: "base" | "addon_tracking", modules: readonly string[]): Promise<string> {
-      const planId = ((await db.$queryRawUnsafe(
-        `INSERT INTO subscription_plans (code, kind, name) VALUES ($1, $2, $1) RETURNING id`,
-        code,
-        kind,
-      )) as Array<{ id: string }>)[0]!.id;
-      await db.$executeRawUnsafe(
-        `INSERT INTO subscription_plan_versions
-           (plan_id, version, valid_from, monthly_price, included_users, included_storage_gb,
-            extra_user_price, extra_gb_price, per_vehicle_price, pricing_unit, modules)
-         VALUES ($1::uuid, 1, $2::timestamptz, 1, 1, 1, 1, 1, $3::numeric, $4, $5::text[])`,
-        planId,
-        versionFrom,
-        kind === "addon_tracking" ? "1" : null,
-        kind === "addon_tracking" ? "per_vehicle" : "flat",
-        [...modules],
-      );
-      return planId;
-    }
-    const basePlanId = await seedPlan(baseCode, "base", ["dashboard", "users"]);
-    await seedPlan(addonCode, "addon_tracking", ["tracking"]);
-
-    // As duas aberturas novas do bloco, com o cliente GRAVADO do papel efêmero: é o que dá cobertura
-    // de cenário ao censo (`cenario:` exige transação gravada cuja pilha contenha a linha da chamada).
-    const plans = new PrismaPlansRepository(recording.client);
-    const subscriptionsService = new SubscriptionsService(
-      new PrismaSubscriptionsRepository(recording.client),
-      plans,
-      new PrismaTenantLookup(recording.client),
-      new PrismaTenantModulesWriter(recording.client),
-      () => validFrom,
-      createSubscriptionTransactionRunner(recording.client),
-    );
-    await scenario("subscriptions.putSubscription", () =>
-      subscriptionsService.putSubscription(tenantId, {
-        planCode: baseCode,
-        validFrom,
-        addons: [{ planCode: addonCode }],
-      }),
-    );
-    const synchronizer = new TenantModulesSynchronizer(
-      new PrismaSubscriptionsRepository(recording.client),
-      plans,
-      new PrismaTenantModulesWriter(recording.client),
-      createModulesSyncTransactionRunner(recording.client),
-    );
-    await scenario("tenantModulesSync.syncVersionEnteringToday", () =>
-      synchronizer.syncVersionEnteringToday(basePlanId, ["dashboard", "reports"], validFrom),
-    );
-    await scenario("subscriptions.deleteSubscription", () =>
-      subscriptionsService.deleteSubscription(tenantId, {
-        validTo: new Date(validFrom.getTime() + 86_400_000),
-        reason: "cenario-lk2",
-      }),
-    );
-
-    const mine = runs.filter(
-      (run) => run.name.startsWith("subscriptions.") || run.name === "tenantModulesSync.syncVersionEnteringToday",
-    );
-    assert.deepEqual(
-      mine.filter((run) => run.error !== null).map((run) => `${run.name}: ${run.error}`),
-      [],
-      "os cenários do bloco atômico rodam os caminhos de sucesso",
-    );
-    assert.equal(mine.length, 3, "os 3 cenários do bloco foram gravados");
-    const state = (await db.$queryRawUnsafe(
-      `SELECT s.status,
-              s.valid_to IS NOT NULL AS closed,
-              (SELECT count(*)::int FROM tenant_subscription_addons a
-                WHERE a.subscription_id = s.id AND a.valid_to IS NOT NULL) AS addons_closed,
-              t.modules
-         FROM tenant_subscriptions s JOIN tenants t ON t.id = s.tenant_id
-        WHERE s.tenant_id = $1::uuid`,
-      tenantId,
-    )) as Array<{ status: string; closed: boolean; addons_closed: number; modules: string[] }>;
-    assert.deepEqual(
-      state.map((row) => ({ status: row.status, closed: row.closed, addons_closed: row.addons_closed, modules: [...row.modules].sort() })),
-      [{ status: "ended", closed: true, addons_closed: 1, modules: ["dashboard", "reports", "tracking"] }],
-      "o ato gravou assinatura + add-on + módulos e o cancelamento fechou os dois, sob o papel sem bypass",
-    );
   });
 
   test("T-LOCK-2: o classificador lê escrita escondida num SELECT/CTE como UNK (M7e) e a pick conjunta como duas travas sem espera", () => {

@@ -41,10 +41,7 @@ export interface SubscriptionsRepository {
   getActiveSubscription(tenantId: string): Promise<TenantSubscription | null>;
   listSubscriptions(tenantId: string): Promise<TenantSubscription[]>;
   listActiveSubscriptions(): Promise<TenantSubscription[]>;
-  createSubscription(
-    input: CreateSubscriptionRecord,
-    tx?: Prisma.TransactionClient,
-  ): Promise<TenantSubscription>;
+  createSubscription(input: CreateSubscriptionRecord, tx?: Prisma.TransactionClient): Promise<TenantSubscription>;
   closeSubscription(
     tenantId: string,
     subscriptionId: string,
@@ -55,16 +52,8 @@ export interface SubscriptionsRepository {
   ): Promise<void>;
   listAddons(tenantId: string, subscriptionId: string): Promise<TenantSubscriptionAddon[]>;
   listActiveAddons(tenantId: string, subscriptionId: string): Promise<TenantSubscriptionAddon[]>;
-  createAddon(
-    input: CreateAddonRecord,
-    tx?: Prisma.TransactionClient,
-  ): Promise<TenantSubscriptionAddon>;
-  closeAddon(
-    tenantId: string,
-    addonId: string,
-    validTo: Date,
-    tx?: Prisma.TransactionClient,
-  ): Promise<void>;
+  createAddon(input: CreateAddonRecord, tx?: Prisma.TransactionClient): Promise<TenantSubscriptionAddon>;
+  closeAddon(tenantId: string, addonId: string, validTo: Date, tx?: Prisma.TransactionClient): Promise<void>;
 }
 
 export class InMemorySubscriptionsRepository implements SubscriptionsRepository {
