@@ -157,6 +157,13 @@ const NOVAS: ReadonlyMap<string, string> = new Map([
     k("L2", "src/modules/financial-uow/financial-uow-prisma.ts", "new PrismaWorkOrderFinancialItemRepository(tx)", "PARAMETRO(tx)", "×1"),
     "B-LEG-M03-04a: `createFinancialUowContextForTx` extrai 1:1 o construtor do contexto de `PrismaFinancialUnitOfWork.run` (mesmos repositórios, mesmo guard in-tx) para o ato atômico de quitação manual reutilizar as MESMAS peças financeiras dentro da SUA transação (charge-prisma.repository.ts, uma `withTenantRls` por quitação). Os dois únicos chamadores passam o `tx` do callback de `withTenantRls`, cujo setter do GUC da organização é a primeira instrução; a extração não cria acesso novo sem contexto. Chave registrada também em tests/fixtures/census-contracts/t13/changes/b-leg-m03-04a-uow-context-tx-t13.json.",
   ],
+  // Merge da main 0636a21f3 (#784 B-LEG-M04-02c) × fábrica extraída pelo bloco: o campo `titleChanges`
+  // passa a ser construído dentro de `createFinancialUowContextForTx`. Chave colada da saída do guarda
+  // no resultado do merge (novasSemMotivo); gerador e WRAPPERS intocados.
+  [
+    k("L2", "src/modules/financial-uow/financial-uow-prisma.ts", "new PrismaFinancialTitleChangeRepository(tx)", "PARAMETRO(tx)", "×1"),
+    "Merge da main 0636a21f3 (#784 B-LEG-M04-02c) com o B-LEG-M03-04a (PR #787): o #784 acrescentou `titleChanges: new PrismaFinancialTitleChangeRepository(tx)` ao contexto da unidade financeira, inline no callback de `withTenantRls` (tx provado, sem chave no inventário da main); a fábrica `createFinancialUowContextForTx` do #787 extraiu 1:1 o construtor do contexto de `PrismaFinancialUnitOfWork.run` (mesma fábrica de repositórios da UoW, mesmos chamadores sob `withTenantRls`), e o merge fiel compõe os dois: o campo do #784 passa a ser construído dentro da fábrica, onde o `tx` é parâmetro (PARAMETRO(tx)). Os únicos chamadores passam o `tx` do callback de `withTenantRls`, cujo setter do GUC da organização é a primeira instrução; a composição não cria acesso novo sem contexto. Chave registrada também em tests/fixtures/census-contracts/t13/changes/b-leg-m03-04a-uow-title-changes-t13.json.",
+  ],
   [
     k("L1", "src/modules/auth/auth-runtime.ts", "-.createAuthSessionService", "tx.mfaEnrollment", "mfaEnrollment.findUnique", "mfa_enrollments", "PARAMETRO(tx)", "×1"),
     "B-LEG-M11-05F (E4-4): a porta do 2º fator da RENOVAÇÃO lê o status do cadastro no `tx` do callback de withTenantRls aberto em createAuthSessionService; o GUC da organização é setado antes e a consulta repete tenant_id + user_id na chave única.",
