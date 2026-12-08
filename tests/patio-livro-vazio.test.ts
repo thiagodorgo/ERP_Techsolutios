@@ -14,6 +14,34 @@ import { createMemoryReleaseService, getMemoryReleaseRepositoryForTests, resetRe
 import type { ReleaseActorContext } from "../src/modules/release/release.types.js";
 import { getMemoryTariffRepositoryForTests, resetTariffRuntimeForTests } from "../src/modules/tariffs/tariff.service.js";
 import type { DailyCap } from "../src/modules/jurisdiction/jurisdiction.types.js";
+import { getMemoryFinancialAccountRepositoryForTests } from "../src/modules/financial-accounts/financial-account.service.js";
+// B-LEG-M03-04a: o ato de quitação passou a exigir corpo completo (conta + meio + valor + client_action_id).
+// Helper de reparo: quita INTEGRALMENTE o devido do processo com conta caixa criada na hora (memória).
+async function quitFull<A>(
+  charge: {
+    getSettleableDueCents(tenantId: string, processId: string, now?: Date): Promise<{ dueCents: number } | undefined>;
+    settle(actor: A, processId: string, body: Record<string, unknown>): Promise<unknown>;
+  },
+  tenantId: string,
+  processId: string,
+  who: A,
+): Promise<unknown> {
+  const due = await charge.getSettleableDueCents(tenantId, processId);
+  const account = await getMemoryFinancialAccountRepositoryForTests().create({
+    tenantId,
+    name: `Caixa do balcão ${randomUUID()}`,
+    kind: "cash",
+    currency: "BRL",
+    openingBalance: 0,
+    status: "active",
+  });
+  return charge.settle(who, processId, {
+    account_id: account.id,
+    payment_method: "cash",
+    amount: ((due?.dueCents ?? 0) / 100).toFixed(2),
+    client_action_id: randomUUID(),
+  });
+}
 
 const MS_PER_DAY = 86_400_000;
 
@@ -209,7 +237,7 @@ test("C: REMOVAL quitada antes do start -> consume bloqueia até quitar diárias
   const charge = createMemoryChargeService();
   await seedMemoryTariff(tenantId, ctx.dailyServiceCatalogId, 40);
   await addRemoval(tenantId, ctx.processId, "150.00");
-  await charge.settle(actor(tenantId), ctx.processId, {});
+  await quitFull(charge, tenantId, ctx.processId, actor(tenantId));
   await release.start(actor(tenantId), ctx.processId, { recipient_name: "R" });
   await expectReason(release.consume(actor(tenantId), ctx.processId), "release_debts_unsettled");
 });
@@ -245,7 +273,7 @@ test("E2: no teto de 30 diárias, consume libera sem shortfall residual", async 
   await seedMemoryTariff(tenantId, ctx.dailyServiceCatalogId, 40);
   await addRemoval(tenantId, ctx.processId, "150.00");
   await release.start(who, ctx.processId, { recipient_name: "R" });
-  await charge.settle(who, ctx.processId, {});
+  await quitFull(charge, tenantId, ctx.processId, who);
   await release.approve(who, ctx.processId, { authority_reference: "AUT-E2" });
 
   const consumed = await release.consume(who, ctx.processId);
@@ -276,7 +304,7 @@ test("G: congelado há 2 dias com livro completo e quitado -> consume libera", a
     occurredAt: frozenAt,
   } as never);
   await charge.accrueProcess(tenantId, ctx.processId, new Date(), who.userId);
-  await charge.settle(who, ctx.processId, {});
+  await quitFull(charge, tenantId, ctx.processId, who);
   await release.approve(who, ctx.processId, { authority_reference: "AUT-1" });
 
   const consumed = await release.consume(who, ctx.processId);

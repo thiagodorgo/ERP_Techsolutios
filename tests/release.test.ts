@@ -6,6 +6,7 @@ process.env.CORE_SAAS_PERSISTENCE = "memory";
 process.env.LOG_LEVEL = "silent";
 
 import { createMemoryChargeService, getMemoryChargeRepositoryForTests, resetChargeRuntimeForTests } from "../src/modules/charging/charge.service.js";
+import { getMemoryFinancialAccountRepositoryForTests } from "../src/modules/financial-accounts/financial-account.service.js";
 import { verifyChain } from "../src/modules/impound/impound.hashchain.js";
 import { getMemoryImpoundRepositoryForTests, resetImpoundRuntimeForTests } from "../src/modules/impound/impound.service.js";
 import {
@@ -188,6 +189,59 @@ async function expectReason(promise: Promise<unknown>, reason: string): Promise<
   await assert.rejects(promise, (error: unknown) => (error as { reason?: string }).reason === reason, `expected reason ${reason}`);
 }
 
+// B-LEG-M03-04a: o ato de quitação no balcão passou a exigir corpo completo (conta + meio + valor +
+// client_action_id). Helper de reparo: quita INTEGRALMENTE o devido do processo com conta caixa criada
+// na hora (memória).
+async function quitFull(
+  charge: ReturnType<typeof createMemoryChargeService>,
+  tenantId: string,
+  processId: string,
+  who: ReleaseActorContext,
+) {
+  const due = await charge.getSettleableDueCents(tenantId, processId);
+  const account = await getMemoryFinancialAccountRepositoryForTests().create({
+    tenantId,
+    name: `Caixa do balcão ${randomUUID()}`,
+    kind: "cash",
+    currency: "BRL",
+    openingBalance: 0,
+    status: "active",
+  });
+  return charge.settle(who, processId, {
+    account_id: account.id,
+    payment_method: "cash",
+    amount: ((due?.dueCents ?? 0) / 100).toFixed(2),
+    client_action_id: randomUUID(),
+  });
+}
+
+// B-LEG-M03-04a: re-execução do ato sem pendência — corpo válido, ledger quitado ⇒ 409 no_pending_charges.
+// O ato recusa ANTES de qualquer escrita: o estorno nunca roda 2× (a propriedade "nunca estorna 2×" segue
+// provada, agora pela recusa + contagem de ADJUSTMENTs que cada teste já faz).
+async function rerunSettleExpectsNoPending(
+  charge: ReturnType<typeof createMemoryChargeService>,
+  tenantId: string,
+  processId: string,
+  who: ReleaseActorContext,
+): Promise<void> {
+  const account = await getMemoryFinancialAccountRepositoryForTests().create({
+    tenantId,
+    name: `Caixa do balcão ${randomUUID()}`,
+    kind: "cash",
+    currency: "BRL",
+    openingBalance: 0,
+    status: "active",
+  });
+  await expectReason(
+    charge.settle(who, processId, {
+      account_id: account.id,
+      payment_method: "cash",
+      amount: "10.00",
+      client_action_id: randomUUID(),
+    }),
+    "no_pending_charges",
+  );
+}
 // ── (i) libera só com TUDO cumprido → RELEASED + RELEASE na cadeia + vaga liberada ────────────────────────────
 test("(i) happy path: start→settle→approve→consume ⇒ RELEASED + RELEASE na cadeia + vaga liberada", async () => {
   const tenantId = await reset();
@@ -210,9 +264,9 @@ test("(i) happy path: start→settle→approve→consume ⇒ RELEASED + RELEASE 
   assert.ok(frozen?.frozenAt, "frozen_at set no salto A");
 
   await release.setRequirement(who, ctx.processId, { code: "MANUAL_RELEASE_CHECK", satisfied: true });
-  const settle = await charge.settle(who, ctx.processId, {});
-  assert.equal(settle.settledCount, 1);
-  assert.equal(settle.settledTotal, "150.00");
+  const settle = await quitFull(charge, tenantId, ctx.processId, who);
+  assert.equal(settle.receipt.settledCount, 1);
+  assert.equal(settle.receipt.settledTotal, "150.00");
   await release.approve(who, ctx.processId, { authority_reference: "OFICIO-2026-0042" });
 
   const consumed = await release.consume(who, ctx.processId);
@@ -278,7 +332,7 @@ test("(ii) salto B: 5 reasons DISTINTOS (reconciliation, debts, requirement, aut
   await seedMemoryTariff(tenantId, req.dailyServiceCatalogId, 40);
   await addRemoval(tenantId, req.processId);
   await release.start(who, req.processId, { recipient_name: "R" });
-  await charge.settle(who, req.processId, {});
+  await quitFull(charge, tenantId, req.processId, who);
   await release.approve(who, req.processId, {});
   await expectReason(release.consume(who, req.processId), "release_requirement_unmet");
 
@@ -287,7 +341,7 @@ test("(ii) salto B: 5 reasons DISTINTOS (reconciliation, debts, requirement, aut
   await seedMemoryTariff(tenantId, auth.dailyServiceCatalogId, 40);
   await addRemoval(tenantId, auth.processId);
   await release.start(who, auth.processId, { recipient_name: "R" });
-  await charge.settle(who, auth.processId, {});
+  await quitFull(charge, tenantId, auth.processId, who);
   await expectReason(release.consume(who, auth.processId), "release_authority_missing");
 
   // release_recipient_missing: quitado + aprovado, mas sem quem-retira.
@@ -295,7 +349,7 @@ test("(ii) salto B: 5 reasons DISTINTOS (reconciliation, debts, requirement, aut
   await seedMemoryTariff(tenantId, recip.dailyServiceCatalogId, 40);
   await addRemoval(tenantId, recip.processId);
   await release.start(who, recip.processId, {});
-  await charge.settle(who, recip.processId, {});
+  await quitFull(charge, tenantId, recip.processId, who);
   await release.approve(who, recip.processId, {});
   await expectReason(release.consume(who, recip.processId), "release_recipient_missing");
 });
@@ -310,18 +364,17 @@ test("(iii) estorno: over-accrual → ADJUSTMENT negativo → Σledger=teto → 
   const who = actor(tenantId);
 
   await release.start(who, ctx.processId, { recipient_name: "R" });
-  const settle1 = await charge.settle(who, ctx.processId, {});
-  assert.equal(settle1.estornoCount, 5, "5 diárias sobre-acumuladas estornadas");
-  assert.equal(settle1.settledTotal, "300.00", "Σ ledger bate no teto (30 diárias)");
+  const settle1 = await quitFull(charge, tenantId, ctx.processId, who);
+  assert.equal(settle1.receipt.estornoCount, 5, "5 diárias sobre-acumuladas estornadas");
+  assert.equal(settle1.receipt.settledTotal, "300.00", "Σ ledger bate no teto (30 diárias)");
 
   // reconciliação agora consistente:
   const state = await charge.getReleaseChargeState(tenantId, ctx.processId);
   assert.equal(state?.reconciliationConsistent, true);
   assert.equal(state?.debtsSettled, true);
 
-  // nunca estorna 2×:
-  const settle2 = await charge.settle(who, ctx.processId, {});
-  assert.equal(settle2.estornoCount, 0, "re-run não estorna de novo");
+  // nunca estorna 2×: sem pendência o ato RECUSA (409 no_pending_charges) antes de qualquer escrita.
+  await rerunSettleExpectsNoPending(charge, tenantId, ctx.processId, who);
 
   const lines = await getMemoryChargeRepositoryForTests().listCharges({ tenantId, processId: ctx.processId });
   assert.equal(lines.filter((line) => line.kind === "ADJUSTMENT" && Number(line.totalAmount) < 0).length, 5, "exatamente 5 estornos");
@@ -363,9 +416,9 @@ test("(iii-M1) insider posta ADJUSTMENT parcial (−0,01) na DAILY sobre-acumula
   await expectReason(release.consume(who, ctx.processId), "release_reconciliation_pending");
 
   // settle posta o RESÍDUO que zera o líquido (−29,99), não a magnitude cheia da DAILY.
-  const settle = await charge.settle(who, ctx.processId, {});
-  assert.equal(settle.estornoCount, 1, "1 resíduo postado (a DAILY sobre-acumulada)");
-  assert.equal(settle.settledTotal, "900.00", "Σ ledger = teto (30 diárias × 30) — líquido-zero, não existência");
+  const settle = await quitFull(charge, tenantId, ctx.processId, who);
+  assert.equal(settle.receipt.estornoCount, 1, "1 resíduo postado (a DAILY sobre-acumulada)");
+  assert.equal(settle.receipt.settledTotal, "900.00", "Σ ledger = teto (30 diárias × 30) — líquido-zero, não existência");
 
   const stateAfter = await charge.getReleaseChargeState(tenantId, ctx.processId);
   assert.equal(stateAfter?.reconciliationConsistent, true);
@@ -375,9 +428,8 @@ test("(iii-M1) insider posta ADJUSTMENT parcial (−0,01) na DAILY sobre-acumula
   assert.equal(adjustments.length, 2);
   assert.equal(adjustments.reduce((acc, adj) => acc + Math.round(Number(adj.totalAmount) * 100), Math.round(Number(overAccrued.totalAmount) * 100)), 0, "líquido da DAILY = 0 (centavo exato)");
 
-  // nunca estorna 2× (idempotente POR VALOR): re-run não posta nada.
-  const settle2 = await charge.settle(who, ctx.processId, {});
-  assert.equal(settle2.estornoCount, 0);
+  // nunca estorna 2× (idempotente POR VALOR): sem pendência o ato recusa (409) e nada posta.
+  await rerunSettleExpectsNoPending(charge, tenantId, ctx.processId, who);
 
   await release.approve(who, ctx.processId, {});
   const consumed = await release.consume(who, ctx.processId);
@@ -398,7 +450,7 @@ test("(iv) recipiente + comprovante entrada/saída persistidos", async () => {
 
   await release.start(who, ctx.processId, {});
   await release.setRecipient(who, ctx.processId, { recipient_name: "Maria Silva", recipient_document: "***", recipient_relationship: "OWNER" });
-  await charge.settle(who, ctx.processId, {});
+  await quitFull(charge, tenantId, ctx.processId, who);
   await release.approve(who, ctx.processId, {});
   const consumed = await release.consume(who, ctx.processId);
 
@@ -419,7 +471,7 @@ test("(vi) verify: cadeia permanece valid após SETTLEMENT + estorno + RELEASE",
   const who = actor(tenantId);
 
   await release.start(who, ctx.processId, { recipient_name: "R" });
-  await charge.settle(who, ctx.processId, {});
+  await quitFull(charge, tenantId, ctx.processId, who);
   await release.approve(who, ctx.processId, {});
   await release.consume(who, ctx.processId);
 
