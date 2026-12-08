@@ -34,6 +34,7 @@ type SeedData = {
 type ApiContext = {
   readonly baseUrl: string;
   readonly seed: SeedData;
+  readonly grantOperatorConsent: (tenantId: string, profileId: string, userId: string) => Promise<void>;
 };
 
 test("mobile bootstrap returns tenant-scoped contract and ignores requested tenant override", async () => {
@@ -245,18 +246,20 @@ test("mobile backend exposes ready checklist, expense, work order, inventory, ev
 });
 
 test("mobile field location contract validates actor tenant, payload and history permissions", async () => {
-  await withMobileContractApi(async ({ baseUrl, seed: registrySeed }) => {
+  await withMobileContractApi(async ({ baseUrl, seed: registrySeed, grantOperatorConsent }) => {
     // B-SAN3-17 (CR17-04, item 52): o perfil de operador exige UUID, e a posição só é gravada com o consentimento
-    // registrado. O ator de campo deste teste vira um UUID só de cabeçalho, e o gestor o cadastra consentido.
+    // registrado. O ator de campo deste teste vira um UUID só de cabeçalho, e o aceite entra pelo repositório.
     const seed = { ...registrySeed, adminA: { ...registrySeed.adminA, id: randomUUID() } };
-    await requestJson(baseUrl, "/api/v1/operator-profiles", {
+    const createdProfile = await requestJson(baseUrl, "/api/v1/operator-profiles", {
       method: "POST",
       headers: {
         ...authHeaders(registrySeed.tenantA, registrySeed.adminA, "manager"),
         "x-permissions": "operator_profiles:create",
       },
-      body: { user_id: seed.adminA.id, tracking_consent: true },
+      body: { user_id: seed.adminA.id },
     });
+    assert.equal(createdProfile.status, 201, JSON.stringify(createdProfile.body));
+    await grantOperatorConsent(registrySeed.tenantA.id, createdProfile.body.data.id as string, seed.adminA.id);
     const sendHeaders = {
       ...authHeaders(seed.tenantA, seed.adminA, "technician"),
       "x-permissions": "field_location:send",
@@ -2140,6 +2143,7 @@ async function withMobileContractApi(
   const { resetMobileWorkOrderSyncRuntimeForTests } = await import("../src/modules/mobile/mobile-work-order-sync.js");
   const { resetFieldLocationRuntimeForTests } = await import("../src/modules/field-location/index.js");
   const { resetWorkOrderRuntimeForTests } = await import("../src/modules/work-orders/index.js");
+  const { getMemoryOperatorProfileRepositoryForTests, resetOperatorProfileRuntimeForTests } = await import("../src/modules/operator-profiles/operator-profile.service.js");
   const registry = new CoreSaasRegistry(new InMemoryCoreSaasStore());
   const seed = seedCoreSaas(registry);
   const app = createApp(new MemoryCoreSaasAdapter(registry));
@@ -2155,13 +2159,27 @@ async function withMobileContractApi(
   resetMobileWorkOrderSyncRuntimeForTests();
   resetFieldLocationRuntimeForTests();
   resetWorkOrderRuntimeForTests();
+  resetOperatorProfileRuntimeForTests();
 
   try {
-    await callback({ baseUrl, seed });
+    await callback({
+      baseUrl,
+      seed,
+      grantOperatorConsent: async (tenantId, profileId, userId) => {
+        const granted = await getMemoryOperatorProfileRepositoryForTests().applyHolderConsentGrant({
+          tenantId,
+          profileId,
+          decidedAt: new Date(Date.now() + 1_000),
+          updatedBy: userId,
+        });
+        assert.equal(granted?.status, "applied", JSON.stringify(granted));
+      },
+    });
   } finally {
     await closeServer(server);
     await resetMobileEvidenceUploadRuntimeForTests();
     resetFieldLocationRuntimeForTests();
+    resetOperatorProfileRuntimeForTests();
   }
 }
 

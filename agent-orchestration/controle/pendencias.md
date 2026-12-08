@@ -16115,13 +16115,14 @@ Designação do orquestrador (17/11/2026, na pré-revisão do #582): o bloco don
 - **fato:** numa organização sem `field_operations`, o aceite dá 403 `module_not_enabled` (B16), e o app mostra o texto de permissão de perfil.
 - **critério de encerramento:** o 403 por módulo mostra um texto que fala do plano da organização.
 
-## P-LOCALIZACAO-GESTOR-MARCA-CONSENTIMENTO (2026-11-14) — o gestor ainda cria o cadastro de Profissional já com o consentimento marcado — MÉDIA
+## P-LOCALIZACAO-GESTOR-MARCA-CONSENTIMENTO (2026-11-14) — o gestor ainda cria o cadastro de Profissional já com o consentimento marcado — GRAVE
 
-- **status:** ABERTA · **gravidade:** MÉDIA · **dono:** `B-LOC-DECISAO-COM-HORA` (bloco proposto na F7 do `B-SAN3-17`, sem plano ainda; Emenda 1.1 da abertura, CR17R2E-02).
+- **status:** ABERTA · **gravidade:** GRAVE · **dono:** `B-GRAVE-LOC-CONSENTIMENTO` (este bloco; fechada no merge — `merge_commit`/`approved_head` pós-merge). O `B-LOC-DECISAO-COM-HORA` mantém os demais resíduos de localização desta trilha.
 - **origem:** plano v2 §4; reduzida pela Emenda 1 da abertura, 2.6, e pela Emenda 1.1 (CR17R2E-01) (registro da F7 do `B-SAN3-17`, `dev-17-cl`, PR #568).
 - **o que já fecha no bloco:** o gestor não religa um consentimento desligado (422 `tracking_consent_holder_only`, B23) e o não-titular nunca grava `true` (B23b).
 - **o que sobra:** `POST /operator-profiles` com `tracking_consent: true` ainda nasce marcado.
 - **critério de encerramento:** o cadastro nasce sempre sem consentimento, e o gestor só grava "desligado".
+- **consolidação adicional (B-GRAVE-LOC-CONSENTIMENTO, 2026-12-08):** a `P-LOC-PERFIL-LIGADO-PELO-GESTOR` (EXEC, mesma falha na criação de perfil com consentimento) vira alias desta canônica; o dono sai de `B-LOC-DECISAO-COM-HORA` e passa a ser este bloco. `RBAC_MATRIX.md` e `docs/field-operator-location-map.md` passam a descrever a regra fechada da criação.
 - **consolidação (registro de 16/11, `reg-1611-cl`, pela J-568, C3-02):** a `P-568-CRIACAO-COM-CONSENTIMENTO`, que o orquestrador abriu em 15/11 07:00 para o bloco próprio `B-SAN3-17-W` (a CRIAÇÃO de perfil com consentimento também "só pelo app", `D-ORQ-568-CONSENTIMENTO-SO-PELO-APP`), duplica esta e não ganha entrada própria; o dono fica o desta. O `RBAC_MATRIX.md:146` cita o ID que não existe: `P-RBAC-146-ID-INEXISTENTE`.
 
 ## P-WEB-PROFISSIONAIS-CAIXA-DE-CONSENTIMENTO (2026-11-14) — na tela Profissionais, a caixa de consentimento dá erro ao salvar — MÉDIA

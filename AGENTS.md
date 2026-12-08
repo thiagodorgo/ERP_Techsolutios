@@ -1211,6 +1211,37 @@ Norma permanente (não só de uma rodada). Substitui, onde aplicável, a aprova�
    - **(c) Espera do CI** (`D-DONO-0612-ESPERA-CI`). Quem empurra commit só grava a conclusão depois que **todos os jobs do CI do último push concluírem** e o **TAP de cada um for lido**. PARCIAL só por limite, PAUSA, divergência do plano ou pergunta do dono; **nunca** por "CI em andamento". Vale para todo mandato que empurra commit (dev, conserto, integração, registro), inclusive o escrito à mão. Soma-se ao item 11(3) e 11(5). **Por quê, medido pelo orquestrador:** 6 de 14 conclusões PARCIAL entre 20:00 e 22:00 de 06/12, quase todas "CI pendente".
    - **O que continua inteiro:** a junta completa de 2 julgadores normais (13(b)); a triagem rígida (13(e)); o teste instável que morre no mesmo dia (13(f)); "um faz, o outro verifica" (item 11); quem acha não conserta (§C7.4-bis); **P1 a P8**; as paradas irredutíveis (§C7.5); a trava automática do nível de revisão (item 10(2)); e o **KPI congelado** (item 8(5)). Gemini segue só como segundo revisor, e design segue só no Claude.
 
+16. **PLANO E CRÍTICA SEMPRE NO TOPO, E O KIMI VERIFICA O PLANO ANTES E DEPOIS DA CRÍTICA (decisões do dono, 2026-12-08 — `D-DONO-0812-PLANO-E-CRITICA-SEMPRE-NO-TOPO`, `D-DONO-0812-KIMI-VERIFICA-PLANO` e `D-DONO-0812-FLUXO-DO-PLANO`).** Nas palavras do dono (literais, ditadas por voz):
+   *"Plano e crítica, modelo de topo com checklists e recomendações de função e tudo mais para ajudar o dev, beleza?"* (~02:20 SP, valendo da retomada de 08/12);
+   *"usar esses dois modelos para fazer uma verificação depois do plano, antes de entrar o dev. Somente o melhor em codificação. Se os dois forem bons, os dois entram."* (~15:10 SP);
+   *"Então vamos usar só o kimi para verificar o plano antes do dev, ele pode dar dicas ao planejador e sugerir melhorias"* (~16:25 SP, depois da tarefa-teste);
+   *"o planejador planeja, passa para o Kimi, ele avalia, volta de novo para o planejador faz o planejamento novamente e passa pelo crítico e depois passa pelo Kimi"* (~16:30 SP);
+   e, sobre isso, *"Quero que já entre em produção essa jogada aí."* (~16:40 SP).
+   O registro completo está em `agent-orchestration/controle/decisoes.md`. As horas são de São Paulo.
+
+   **PREVALÊNCIA DESTE ITEM.** Onde este item divergir dos trechos abaixo, **vale este item**. **Nenhum texto antigo foi apagado** (§A2): todos continuam escritos e voltam a valer inteiros se o dono desfizer estas decisões.
+   - **Item 15(a)** (topo só com risco), na parte de plano e crítica: **todo** plano de bloco e **toda** crítica de plano rodam no topo, com ou sem gatilho. Dev, integração, verificação e junta continuam no normal, como no 15(a).
+   - **Item 14**, na ordem dos passos do plano: entre o plano e o dev entram as duas passadas do verificador de plano ((b) abaixo).
+
+   - **(a) Plano e crítica no topo** (`D-DONO-0812-PLANO-E-CRITICA-SEMPRE-NO-TOPO`). Plano e crítica rodam em modelos de topo de **casas diferentes** entre si. O plano traz o `## Checklist do dev` (C1 a C9) e uma seção `## Recomendações ao dev`. **Leitura do orquestrador, declarada (§A6):** essa seção traz funções, tipos e arquivos a reusar (com `arquivo:linha`), as funções novas com assinatura sugerida, a tela-modelo quando houver tela, as armadilhas conhecidas (censos, catracas, guardas) e a ordem dos passos. A crítica confere também essa seção.
+   - **(b) O fluxo do plano** (`D-DONO-0812-FLUXO-DO-PLANO`). A ordem é fixa:
+     1. o **planejador de topo** escreve o plano;
+     2. o **verificador de plano** avalia (1ª passada);
+     3. o **mesmo planejador** refaz o plano, aceitando ou recusando, com uma linha de motivo, cada achado e cada sugestão;
+     4. o **crítico de topo**, de outra casa, ataca o plano refeito;
+     5. o **verificador de plano** avalia de novo a versão final (2ª passada), conferindo também se a crítica entrou;
+     6. o **dev**.
+
+     Se a crítica devolver o plano, o planejador refaz e o fluxo volta ao passo 4. A **emenda mecânica** do item 15(b) M2 continua sem ciclo de crítica. **Leitura do orquestrador, declarada (§A6):** a revisão independente dela passa a ser uma passada do verificador.
+   - **(c) Quem verifica** (`D-DONO-0812-KIMI-VERIFICA-PLANO`). O verificador de plano é o **Kimi K3.1**, pelo Amazon Bedrock (braço BK). Só entra braço aprovado numa tarefa-teste com gabarito. Em 08/12, na tarefa-teste #497, o Kimi achou 6 dos 8 problemas do gabarito, sem afirmação falsa, e foi **aprovado**. O Devstral 2 achou 0 de 8, com afirmações falsas, e foi **reprovado**.
+     - O verificador **só lê**: não edita o repositório, não faz commit nem push.
+     - O parecer tem duas partes. **Achados:** cada um com ID, gravidade, o comando executado e a saída real. **Sugestões ao planejador:** dicas e melhorias, como reuso com `arquivo:linha`, teste melhor, ordem melhor e armadilha prevista. Sugestão não segura o bloco.
+     - Todo achado só vale **depois que o orquestrador reexecuta o comando** e compara a saída. Achado que não se reproduz é descartado e anotado como afirmação falsa no histórico do braço.
+     - Achado **GRAVE conferido** devolve o plano ao planejador. MÉDIA e BAIXA viram ajuste ou pendência com dono (triagem rígida, 13(e)).
+     - O verificador **não substitui** a crítica de topo nem o verificador cruzado do dev (item 11).
+     - Verificador que trava, cai ou não grava o parecer em 40 minutos: o fluxo segue sem ele, e a queda vai para o registro (P6).
+   - **O que continua inteiro:** o item 15(b) e (c) (esteira com pré-voo e espera do CI); a junta de 2 julgadores e a triagem rígida (13(b) e 13(e)); "um faz, o outro verifica" (item 11); quem acha não conserta (§C7.4-bis); **P1 a P8**; as paradas irredutíveis (§C7.5); e o **KPI congelado** (item 8(5)). O Gemini segue só como segundo revisor, e o design segue só no Claude.
+
 ## 8. GitHub Flow & governança de commits
 
 O repositório oficial vive no **GitHub**. **GitHub Flow**, um **bloco por PR**:
