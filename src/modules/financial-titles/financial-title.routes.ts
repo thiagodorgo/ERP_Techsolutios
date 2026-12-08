@@ -83,6 +83,16 @@ export function createFinancialTitleRouter(
     }),
   );
 
+  // B-LEG-M04-02c (§3.8) — histórico de negócio do título: leitura do lado (regra por lado no serviço,
+  // 404 de outra organização antes do 403), vale também para o título excluído.
+  router.get(
+    "/financial-titles/:financialTitleId/history",
+    requireAnyPermission(titleRoutePermissions("read")),
+    handleAsyncRoute(async (request, response) => {
+      sendResult(response, await controller.history(request));
+    }),
+  );
+
   // Transição de status (máquina de estado). Usa a permissão de update (é uma mutação de estado).
   router.patch(
     "/financial-titles/:financialTitleId/status",

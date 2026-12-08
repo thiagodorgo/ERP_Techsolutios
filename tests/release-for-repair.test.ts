@@ -11,6 +11,7 @@ import {
   getMemoryChargeRepositoryForTests,
   resetChargeRuntimeForTests,
 } from "../src/modules/charging/charge.service.js";
+import { getMemoryFinancialAccountRepositoryForTests } from "../src/modules/financial-accounts/financial-account.service.js";
 import { verifyChain } from "../src/modules/impound/impound.hashchain.js";
 import { getMemoryImpoundRepositoryForTests, resetImpoundRuntimeForTests } from "../src/modules/impound/impound.service.js";
 import { getMemoryPriceTableRepositoryForTests, resetPriceTableRuntimeForTests } from "../src/modules/price-tables/price-table.service.js";
@@ -26,6 +27,30 @@ import type { Tariff } from "../src/modules/tariffs/tariff.types.js";
 import { getMemoryYardRepositoryForTests } from "../src/modules/yard/yard.service.js";
 import type { DailyCap, DailyModel, ProfileScope } from "../src/modules/jurisdiction/jurisdiction.types.js";
 
+// B-LEG-M03-04a: o ato de quitação passou a exigir corpo completo (conta + meio + valor + client_action_id).
+// Helper de reparo: quita INTEGRALMENTE o devido do processo com conta caixa criada na hora (memória).
+async function quitFull(
+  charge: ReturnType<typeof createMemoryChargeService>,
+  tenantId: string,
+  processId: string,
+  who: ReleaseActorContext,
+) {
+  const due = await charge.getSettleableDueCents(tenantId, processId);
+  const account = await getMemoryFinancialAccountRepositoryForTests().create({
+    tenantId,
+    name: `Caixa do balcão ${randomUUID()}`,
+    kind: "cash",
+    currency: "BRL",
+    openingBalance: 0,
+    status: "active",
+  });
+  return charge.settle(who, processId, {
+    account_id: account.id,
+    payment_method: "cash",
+    amount: ((due?.dueCents ?? 0) / 100).toFixed(2),
+    client_action_id: randomUUID(),
+  });
+}
 const MS_PER_DAY = 86_400_000;
 
 type Ctx = { tenantId: string; processId: string; profileId: string; dailyServiceCatalogId: string; spotId?: string };
@@ -336,7 +361,7 @@ test("(iv) débitos diferidos: saída p/ reparo SUCEDE com débito EM ABERTO (�
   await expectReason(release.consume(who, ctx.processId), "release_debts_unsettled");
 
   // quitando, a restituição definitiva passa:
-  await charge.settle(who, ctx.processId, {});
+  await quitFull(charge, tenantId, ctx.processId, who);
   const consumed = await release.consume(who, ctx.processId);
   assert.equal(consumed.release.status, "COMPLETED");
   assert.equal(consumed.release.settledTotal, "150.00");
@@ -382,7 +407,7 @@ test("(vi) restituição definitiva aplica o gate COMPLETO: consumar sem aprova�
   // caminho padrão (I5): abre a liberação; o checklist do perfil é snapshot no start.
   const started = await release.start(who, ctx.processId, { recipient_name: "R" });
   assert.equal(started.checks.length, 1, "checklist do perfil snapshot na abertura (I9)");
-  await charge.settle(who, ctx.processId, {});
+  await quitFull(charge, tenantId, ctx.processId, who);
   await release.setRequirement(who, ctx.processId, { code: "MANUAL_RELEASE_CHECK", satisfied: true });
 
   // sem aprovação da autoridade → 409 (gate completo aplicado):
@@ -408,7 +433,7 @@ test("(vii) verify: cadeia permanece valid após saída p/ reparo + retorno + re
   await exitForRepair(release, who, ctx.processId, { recipientName: "T", deadlineDays: 30 });
   await release.returnFromRepair(who, ctx.processId);
   await release.start(who, ctx.processId, { recipient_name: "R" });
-  await charge.settle(who, ctx.processId, {});
+  await quitFull(charge, tenantId, ctx.processId, who);
   await release.approve(who, ctx.processId, { authority_reference: "OFICIO-FINAL" });
   await release.consume(who, ctx.processId);
 

@@ -1,11 +1,13 @@
 import { randomUUID } from "node:crypto";
 
 import { getMemoryBranchRepositoryForTests } from "../branches/branch.service.js";
+import { createDefaultFinancialUnitOfWork } from "../financial-uow/index.js";
 import type { CanonicalValue, CustodyEventType } from "../impound/impound.types.js";
 import type { ImpoundRepository, MemoryImpoundAuctionDep } from "../impound/impound.repository.js";
 import type { DailyCap, DailyModel, ProfileScope } from "../jurisdiction/jurisdiction.types.js";
 import {
   ChargeError,
+  ManualSettlementDuplicateActionError,
   type AccrualContext,
   type AccrueDailyChargeInput,
   type AccrueDailyChargeResult,
@@ -13,11 +15,17 @@ import {
   type CreateChargeWithItemInput,
   type CreateManualChargeInput,
   type DailyAccrualRun,
+  type InsertManualSettlementInput,
   type ListChargesInput,
+  type ManualSettlementStore,
   type ProcessCharge,
   type ReverseDailyChargesInput,
+  type SettlementChargePort,
+  type SettlementProcessRef,
+  type SettlementUnitRunner,
   type SettleProcessInput,
   type SettleResult,
+  type StoredManualSettlement,
 } from "./charge.types.js";
 import { assertSettlementBeforeAuctionList } from "./charge.settlement-cutoff.js";
 import { buildAccrualParams, computeDuePeriods, summarizeAccrual, type DuePeriod } from "./charge.accrual.js";
@@ -330,6 +338,8 @@ export class InMemoryChargeRepository implements ChargeRepository {
       const charge = this.charges[index];
       if (charge.tenantId !== input.tenantId || charge.processId !== input.processId) continue;
       if (charge.kind === "ADJUSTMENT" || charge.settledAt !== undefined) continue;
+      // B-LEG-M03-04a — alocação parcial EXPLÍCITA: fora da seleção, a linha NÃO é carimbada.
+      if (input.onlyChargeIds !== undefined && !input.onlyChargeIds.includes(charge.id)) continue;
       this.charges[index] = {
         ...charge,
         settledAt: input.occurredAt,
@@ -591,4 +601,99 @@ function sortCharge(left: ProcessCharge, right: ProcessCharge): number {
   if (KIND_ORDER[left.kind] !== KIND_ORDER[right.kind]) return KIND_ORDER[left.kind] - KIND_ORDER[right.kind];
   if (left.kind === "DAILY" && right.kind === "DAILY") return (left.periodSeq ?? 0) - (right.periodSeq ?? 0);
   return left.createdAt.getTime() - right.createdAt.getTime();
+}
+
+// ── B-LEG-M03-04a — depósito e unidade do ATO de quitação manual, versão MEMÓRIA ────────────────────────────
+// Dublê honesto (mesmo contrato do Prisma): a prova REAL de atomicidade/RLS é a suíte -db; aqui as três
+// unicidades da migration são simuladas para o replay/409 do serviço ser exercitável em memória.
+
+export class InMemoryManualSettlementStore implements ManualSettlementStore {
+  private readonly rows: StoredManualSettlement[] = [];
+
+  async insert(input: InsertManualSettlementInput): Promise<StoredManualSettlement> {
+    if (
+      this.rows.some(
+        (row) => row.tenantId === input.tenantId && row.actorUserId === input.actorUserId && row.clientActionId === input.clientActionId,
+      )
+    ) {
+      throw new ManualSettlementDuplicateActionError("impound_manual_settlements_actor_action_key");
+    }
+    if (this.rows.some((row) => row.tenantId === input.tenantId && row.entryId === input.entryId)) {
+      throw new ManualSettlementDuplicateActionError("impound_manual_settlements_entry_key");
+    }
+    const settledLines = new Set(
+      this.rows.filter((row) => row.tenantId === input.tenantId).flatMap((row) => row.lines.map((line) => line.chargeId)),
+    );
+    if (input.lines.some((line) => settledLines.has(line.chargeId))) {
+      throw new ManualSettlementDuplicateActionError("impound_manual_settlement_lines_charge_key");
+    }
+    const stored: StoredManualSettlement = {
+      id: input.id,
+      tenantId: input.tenantId,
+      processId: input.processId,
+      actorUserId: input.actorUserId,
+      clientActionId: input.clientActionId,
+      requestFingerprint: input.requestFingerprint,
+      titleId: input.titleId,
+      entryId: input.entryId,
+      accountId: input.accountId,
+      paymentMethod: input.paymentMethod,
+      amount: input.amount,
+      paidAt: input.paidAt,
+      receipt: input.receipt,
+      lines: input.lines,
+      createdAt: new Date(),
+    };
+    this.rows.push(stored);
+    return stored;
+  }
+
+  async findByAction(tenantId: string, actorUserId: string, clientActionId: string): Promise<StoredManualSettlement | undefined> {
+    return this.rows.find(
+      (row) => row.tenantId === tenantId && row.actorUserId === actorUserId && row.clientActionId === clientActionId,
+    );
+  }
+
+  reset(): void {
+    this.rows.length = 0;
+  }
+}
+
+const memoryManualSettlementStore = new InMemoryManualSettlementStore();
+
+export function getMemoryManualSettlementStoreForTests(): InMemoryManualSettlementStore {
+  return memoryManualSettlementStore;
+}
+
+// Unidade de memória: a unidade financeira é a MemoryFinancialUnitOfWork (mutex por tenant + undo-log), o
+// ledger é o repositório singleton recebido e a "trava" do processo é o findProcessById (memória é
+// single-thread; corrida real só no Postgres).
+export function createMemorySettlementUnitRunner(
+  charges: SettlementChargePort,
+  impound: Pick<ImpoundRepository, "findProcessById">,
+  settlements: ManualSettlementStore = memoryManualSettlementStore,
+): SettlementUnitRunner {
+  return {
+    async run(tenantId, work) {
+      const uow = await createDefaultFinancialUnitOfWork();
+      return uow.run(tenantId, async (fin) =>
+        work({
+          fin,
+          charges,
+          settlements,
+          async findProcessForUpdate(tenant, processId): Promise<SettlementProcessRef | undefined> {
+            const process = await impound.findProcessById(tenant, processId);
+            if (!process) return undefined;
+            return {
+              status: process.status,
+              ownerName: process.ownerName,
+              driverName: process.driverName,
+              vehiclePlate: process.vehiclePlate,
+            };
+          },
+        }),
+      );
+    },
+    peekSettlement: (tenantId, actorUserId, clientActionId) => settlements.findByAction(tenantId, actorUserId, clientActionId),
+  };
 }

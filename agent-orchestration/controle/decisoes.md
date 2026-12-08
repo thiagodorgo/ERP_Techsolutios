@@ -7869,3 +7869,113 @@ Fonte: `PLANO/M10.md`, `PLANO/M10-rastreabilidade.csv` e o plano `plano-B-LEG-M1
 - **P-MAPA-3 = A:** teto **por organização**, com valor = teto por pátio × número de pátios ativos (o orquestrador ajusta no cofre quando um pátio entra ou sai).
 - **P-MAPA-4 = A:** o navegador recebe uma chave **SÓ de mapa** (só desenhar o mapa), restrita ao domínio do ERP, com validade e alarme; a chave que gasta (rota, pedágio, endereço, autocomplete) fica **só no servidor**.
 - **Efeito:** os trechos `ESPERA P-MAPA-n` do plano `plano-B-MAPA-AWS.md` estão **liberados**. Decisão respondida é limite: não reabrir pergunta respondida nem tratar trecho liberado como em espera. Registrado também em `pendencias.md` (fechamento das 4).
+
+## Registro de 07/12 — B-REG-0712: as decisões do dono de 07/12 e três de 05/12 que faltavam (redator: o orquestrador, Claude Opus 5.5, nível normal, declarado)
+
+> Fonte das palavras do dono: o registro de decisões do estudo da migração, fora do repositório (`decisoes-dono.md`, pasta do estudo). As palavras vão literais, entre aspas, com os erros de ditado por voz. O que é leitura do orquestrador está marcado como "leitura declarada" (§A6). Este PR NÃO mexe no contrato (`CLAUDE.md`/`AGENTS.md`): as regras de orquestração de 07/12 entram no §C7 num bloco de governança seguinte, e até lá valem por estas entradas. **Repositório público:** ficam fora daqui chaves e nomes de variável de chave, valores em dinheiro de conta, endereços de página e nomes de pessoa.
+
+## D-DONO-0512-F2-PERGUNTAS-NA-RECOMENDACAO (2026-12-05 ~22:43 SP) — as 3 perguntas do plano da F2 dos impressos, na recomendação
+
+- **Palavras do dono:** *"nais recomendações."* (= "nas recomendações").
+- **P-F2-1 = A:** o título "…APREENDIDO PELA POLÍCIA RODOVIÁRIA FEDERAL" vem de um campo "modelo do termo" no cadastro da filial (e do pátio sem filial), preenchido na migração a partir da empresa do velho; bloco próprio com migração aditiva.
+- **P-F2-2:** substituída dois minutos depois pela entrada abaixo.
+- Registrada agora porque a revisão do #782 (A1-01) achou as três decisões de 05/12 à noite sem registro no repositório.
+
+## D-DONO-0512-LOGO-TODOS-VEEM (2026-12-05 ~22:45 SP) — o logotipo, todo mundo da organização vê
+
+- **Palavras do dono:** *"Logotipo para quem não vê filiais: Claude, deixa de arrudeio, é só um cliente e vários patos do mesmo cliente, o logotipo todo mundo vai poder ver"*.
+- **Efeito:** sem bloco próprio de permissão para o logo; todo usuário da organização vê o logotipo nos impressos, mesmo sem ler filiais. O recorte por organização continua (já citada em `frontend/src/modules/registry/branches/useIssuingBranch.ts:13`).
+
+## D-DONO-0512-ESTUDO-752-POR-2-NORMAIS (2026-12-05 ~23:27 SP) — o estudo da falha do #752 revisto por 2 normais de casas diferentes antes do conserto
+
+- **Palavras do dono:** *"Sim, pode fazer."* (sobre a proposta do orquestrador).
+- **Efeito:** na retomada, antes do dev do conserto do #752, dois revisores de nível normal, de casas diferentes, revisam o estudo e a tabela de achados da Emenda 2 do plano B-LEG-M02-15; o plano do conserto segue do topo. O #752 foi mergeado em 07/12.
+
+## D-DONO-0712-M14-LOTE2 (2026-12-07 ~10:50 SP) — importador do legado: as 14 perguntas restantes do M14
+
+- **Pedido do dono:** *"Pode mandar as perguntas do seletor, da migração, do importador."* Respondidas pelo seletor.
+- §12 registro antigo volta a trabalho = **B** (outro administrador da organização aprova, sem autoaprovação; processo novo ligado ao histórico; efeitos na data aprovada, sem retroativo automático) · §13 retenção = **B** (prazo por classe, com fonte legal ou contratual, ordem registrada e manifesto de eliminação) · §15 portal público = **A** (não mostrar o arquivo antigo na virada) · §16 ensaio 1 = **B** (roda com cenários provisórios; ensaio 2 só com tudo decidido) · §17 go/no-go = **B** (um responsável por área; o administrador do grupo consolida; aceite escrito, datado e auditado) · §18 bloqueio de escrita no velho = **A** · §19 ambiente dos ensaios = **A** (descartável dedicado; capacidade do piloto + 50% acima do pico) · §20 autorização da abertura = **A** (o PR valida o mecanismo; a junta de virada decide abrir) · §21 alçada do rollback = **A** · §22 rollback pós-abertura sem ensaio = **B** (não abrir até o ensaio pós-abertura passar) · §23 reabrir o velho = **A** · §24 credencial antiga do gateway = **A** · §26 primeira semana = **A**.
+- §25 área temporária pós-migração = **B — guardar indefinidamente** (o dono NÃO seguiu a recomendação A). **Leitura declarada:** as cópias de preparação e de mídia não são eliminadas; o bloco que tratava a eliminação (M14-12/13) passa a guardar e proteger.
+- Com isto as 26 perguntas do M14 estão respondidas; fecha a `P-M14-LOTE2-PERGUNTAS-ABERTAS`.
+
+## D-DONO-0712-M14-MIDIA-PRAZO (2026-12-07 ~11:00 SP) — data-limite da mídia antiga
+
+- **Palavras do dono:** *"A data limite para a mídia antiga chegar vai ser daqui a 15 dias."*
+- **Data-limite: 22/12/2026.** **Leitura declarada:** dias corridos; a mídia que não chegar segue o §10 = B (referência preservada como "indisponível", com pedido formal); o ensaio 2 não começa antes dessa data.
+
+## D-DONO-0712-TOKEN-PLAN-6-FABLE-ULTIMO-CASO (2026-12-07 ~15:10 SP) — mais 6 tarefas simultâneas na segunda chave do provedor de IA; o orquestrador só orquestra; topo da casa Claude só em último caso
+
+- **Palavras do dono:** *"Mais 6 tarefas simultâneas com essa chave. Você fica só na orquestração e no máximo fazer um plano com o Fable quando a demanda que a gente ficar fazendo, ficar indo e voltando, aí você já entra, já faz um plano e já manda todo mundo trabalhar, beleza? [...] O plano é em último caso, é porque eu não quero que os planos sejam derrubados."*
+- **Efeito:** a segunda chave ganha 6 vagas (Qwen 3.8 Max, DeepSeek V4 Pro 0813 e Qwen 4 Max só no extremo); o Claude fica só na orquestração; o Fable entra só para o plano de bloco que vai e volta de correção.
+
+## D-DONO-0712-ALI6-8-CADEIRAS (2026-12-07 ~16:58 SP) — a segunda chave sobe para 8 vagas
+
+- **Palavras do dono:** *"Pode aumentar mais 2 cadeiras no ali API 6. Ficar com 8 cadeiras trabalhando igual o ali API 5. Aumenta."*
+
+## D-DONO-0712-CLAUDE-2-CADEIRAS-1H (2026-12-07 ~17:28 SP) — até 2 agentes Claude por uma hora
+
+- **Palavras do dono:** *"Coloque até 2 cadeiras na próxima hora suas. Claude, rodando exclusivamente no Opus .5.5 alto."*
+- **Uso, leitura declarada:** maquetes (design só no Claude) que travavam devs: a do estoque em custódia (M13-03 F2) saiu às ~17:10 SP; e o plano do mapa na AWS.
+
+## D-DONO-0712-CHECKLIST-DO-DEV (2026-12-07 ~17:30 SP) — todo plano traz o checklist do dev; sem checklist feito, a entrega não está concluída
+
+- **Palavras do dono:** *"está sendo feito um checklist do planejador para o dev com tudo que deve conter, umas dicas de como fazer função, a tabela de testes obrigatório, o trabalho só está concluído com o checklist feito"*; *"No plano original já tem que constar o checklist. E o checklist também tem dicas de função, o que deve ser feito, como deve ser feito e como o planejador pensou em fazer isso ou aquilo. Tem que ser bem detalhado para fazer com que o dev não fuja do script."*; *"Pode fazer o que você propôs."*
+- **Regra:** o plano original traz a seção "Checklist do dev" com C1 premissas, C2 arquivo-modelo e funções a reusar, C3 como o planejador pensou (o quê, como, por quê, armadilhas), C4 tabela de testes obrigatórios (ID, nome, arquivo, o que prova, vermelho-controle, job), C5 mutações, C6 censos, C7 bateria e leitura do CI, C8 tabela de entrega, C9 quando parar. Plano antigo que volta a andar ganha o checklist por emenda antes do dev.
+- **Travas do orquestrador (fora do repositório):** o pré-voo do plano recusa plano sem a seção; a trava de conclusão confere a tabela de entrega do dev contra C4/C5 e o CI do PR; sem trava verde a entrega é PARCIAL e não vai a conferência nem a junta.
+
+## D-DONO-0712-GRAVES-E-MAPA (2026-12-07 ~19:10 SP) — as pendências GRAVES logo depois de fechar os PRs; as 4 perguntas do mapa
+
+- **Graves:** *"Já, após fechar os PRs"* — cada braço livre pega uma das pendências graves da lista pós-migração, com plano no molde novo; médias e leves ficam para depois da migração.
+- **Mapa, P-MAPA-1 a 4 = A:** pedágio só na rota escolhida (candidatos e recálculos sem pedágio); novo aceite (o app mostra o aviso uma vez); teto por organização = teto por pátio × pátios ativos; o navegador recebe chave só de mapa, restrita ao domínio, com validade e alarme, e a chave que gasta fica só no servidor.
+
+## D-DONO-0712-LOTE-18H (2026-12-07 ~19:55 SP) — 13 perguntas na recomendação (A)
+
+- **Pedido do dono:** *"Faça todas as perguntas para mim agora, as perguntas de 18 horas e o plano da AWS agora para me responder"*. Respostas pelo seletor, todas A:
+- P-EM749 (M06-02): saldo projetado só para quem pode projetar encargos; para os demais o campo some, sem travar lista nem inclusão · P-C747-01 (M13-03): estoque com saldo só para administrador, gestor, financeiro e auditor · Q-M13-02-1 a 5: filtro "Transferido de Convênio Anterior" depois, com o importador; máscara de dado pessoal na tela e no arquivo; sem valor; conjunto da fila "Em pátio"; o financeiro não recebe as chaves de tela · P-06-1/2: trava do transportador terceiro também na saída para reparo; data informada passada e hoje, recusa futura · Q-M09-04-01 a 03: o despachante atribui nos dois modos; 1 a 20 veículos, uma OS e um reboque; só o pátio/console cancela.
+
+## D-DONO-0712-PODE-TESTE-AWS-MAPA (2026-12-07 ~20:25 SP) — teste do mapa na conta AWS
+
+- **Palavras do dono:** *"Pode testar na AWS."*
+- **Efeito:** autoriza só a Fatia 0 do B-MAPA-AWS (teste com orçamento e alarmes, chaves de validade curta, teto duro de chamadas, limpeza no fim e conferência de custo no dia seguinte). Produção continua dependendo de junta de 3, unânime.
+
+## D-DONO-0712-TOPO-NO-1o-RETORNO (2026-12-07 ~20:26 SP) — retornou, o topo estuda já no primeiro retorno
+
+- **Palavras do dono:** *"pode adotar a regra de topo para entrar no segundo retorno. No segundo retorno não. Retornou, já entra o topo para fazer um plano e ver o que aconteceu. Beleza? A gente não pode deixar isso ficar acontecendo não."*
+- **Regra:** todo PR que retorna (VOLTA de junta, verificação ou conferência; dev PARCIAL; CI vermelho depois de "pronto") passa, antes do conserto, por estudo e plano do topo de outra casa: o que aconteceu, causa, gravidade, conserto com teste vermelho, como evitar. Quem estuda não conserta. Conflito com a main por a main ter andado não é retorno.
+
+## D-DONO-0712-FORCA-TOTAL-1H (2026-12-07 ~22:20 SP) — uma hora de força total nas duas chaves
+
+- **Palavras do dono:** *"Claude, força total na API agora, nas duas. 1 hora de força total. Enquanto tiver espaço no computador, pode lançar agente com demandas."*
+- **Leitura declarada:** até ~23:20 SP o teto de 8 por chave cedeu ao limite da máquina; depois voltou a 8, com recarga só abaixo de 8.
+
+## D-DONO-0712-PADRAO00-Q123-A (2026-12-07 ~23:27 SP) — B-PADRAO-00 na recomendação
+
+- **Palavras do dono:** *"Claude pode ir na recomendação das 3 perguntas do dev."*
+- Q1 = A (os tokens antigos de layout ficam; remoção em bloco próprio de tokens e shell) · Q2 = A (login, troca de senha, seleção de contexto e dashboard ficam na lista congelada, com as exceções documentadas) · Q3 = A (agora só o documento do padrão e a catraca; a citação no contrato e nas skills vai num bloco de governança seguinte).
+
+## D-DONO-0712-2FA-HIERARQUIA-A (2026-12-07 ~23:30 SP) — régua de hierarquia na redefinição do 2º fator
+
+- **Palavras do dono:** *"Recomendação também."*
+- **Regra (B-GRAVE-M11-2FA-RESET, Q1 = A):** quem tem `users.manage` por concessão individual só redefine o 2º fator de alvo com papel MENOR que o seu (403 `target_not_manageable` quando o papel mais alto do alvo é maior ou igual ao do ator); exceção: `tenant_admin` e papel de plataforma.
+
+## D-DONO-0812-FECHA-3-E-DESLIGA (2026-12-08 ~00:07 SP) — pausa de fim de dia
+
+- **Palavras do dono:** *"vamos pausar todos os braços exceto o que os que estão mexendo nos PRs 790, 787, 778. Vamos colocar mais alta prioridade para fechar eles. Fechando eles, proceder o desligamento do computador, salvando tudo, fazendo seu checklist e desligando o computador, ok?"*
+- **Efeito:** os demais braços pausados com nota no diário; o computador desliga, com a autorização do dono, depois que os 3 PRs fecharem e o checklist da parada estiver feito.
+
+## D-DONO-0812-PLANO-E-CRITICA-SEMPRE-NO-TOPO (2026-12-08 ~02:20 SP) — plano e crítica sempre no topo
+
+- **Palavras do dono:** *"Plano e crítica, modelo de topo com checklists e recomendações de função e tudo mais para ajudar o dev, beleza?"*
+- **Regra:** vale da retomada de 08/12. Todo plano de bloco e toda crítica de plano rodam no topo, com ou sem gatilho (supera o item 15(a) só nisso). O plano traz o `## Checklist do dev` (C1 a C9) e `## Recomendações ao dev`. Dev, verificação e junta seguem no nível normal. Contrato: §C7 item 16(a).
+
+## D-DONO-0812-KIMI-VERIFICA-PLANO (2026-12-08 ~15:10 e ~16:25 SP) — verificação do plano pelo Kimi, antes do dev
+
+- **Palavras do dono (15:10):** *"usar esses dois modelos para fazer uma verificação depois do plano, antes de entrar o dev. Somente o melhor em codificação. Se os dois forem bons, os dois entram."*
+- **Resultado da tarefa-teste #497:** Kimi K3.1 (Bedrock) achou 6 dos 8 problemas do gabarito, sem afirmação falsa, e foi aprovado. Devstral 2 achou 0 de 8, com afirmações falsas, e foi reprovado.
+- **Palavras do dono (16:25), depois do resultado:** *"Então vamos usar só o kimi para verificar o plano antes do dev, ele pode dar dicas ao planejador e sugerir melhorias"*
+- **Regra:** só o Kimi verifica o plano, e só lendo. O parecer tem achados (com comando e saída, reexecutados pelo orquestrador antes de valer) e sugestões ao planejador (não seguram o bloco). Achado GRAVE conferido devolve o plano; MÉDIA e BAIXA viram ajuste ou pendência. Verificador sem parecer em 40 min: segue-se sem ele e registra-se (P6). Contrato: §C7 item 16(c).
+
+## D-DONO-0812-FLUXO-DO-PLANO (2026-12-08 ~16:30 SP) — a ordem do plano até o dev
+
+- **Palavras do dono:** *"Vamos fazer assim, o planejador planeja, passa para o Kimi, ele avalia, volta de novo para o planejador faz o planejamento novamente e passa pelo crítico e depois passa pelo Kimi, beleza?"* E, em seguida, *"Quero que já entre em produção essa jogada aí."*
+- **Regra:** plano no topo → Kimi (1ª passada) → o mesmo planejador refaz, aceitando ou recusando cada achado e sugestão com motivo → crítica de topo de outra casa → Kimi (2ª passada, sobre a versão final) → dev. Crítica que devolve volta ao planejador e o fluxo retoma na crítica. Contrato: §C7 item 16(b), espelhado no `AGENTS.md`.
