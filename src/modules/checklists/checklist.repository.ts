@@ -126,16 +126,12 @@ export type UpdateRunData = {
 // barrando a dupla reabertura. Quando vem, o recibo é gravado na MESMA transação da sucessora: repetir a
 // chave com o mesmo pedido devolve a versão já gravada (`replayed: true`), e a mesma chave com pedido
 // diferente é recusada SEM mutação (`checklistReopenActionConflictError`).
-// `afterRunInserted` tem aqui o MESMO papel que tem em `CreateRunData`: efeito que commita junto com a run
-// nova. A reabertura o usa para gravar o vínculo AUTO da sucessora ao processo de custódia — sem ele a
-// versão corrigida nascia órfã, e o dossiê (que lista só runs COM vínculo) não a mostrava.
 export type ReopenRunData = {
   readonly tenantId: string;
   readonly runId: string;
   readonly actorUserId: string;
   readonly reason: string;
   readonly clientActionId?: string;
-  readonly afterRunInserted?: AfterRunInserted;
 };
 
 export type ReopenRunResult = {
@@ -788,10 +784,6 @@ export class InMemoryChecklistRepository implements ChecklistRepository {
         createdAt: now,
       });
     }
-
-    // Mesmo papel do `afterRunInserted` da criação: o vínculo AUTO da sucessora ao processo de custódia
-    // commita nesta mesma unidade. Sem ele a versão corrigida nascia órfã e o dossiê não a mostrava.
-    await data.afterRunInserted?.(run, true, MEMORY_CHECKLIST_TRANSACTION);
 
     return {
       run,

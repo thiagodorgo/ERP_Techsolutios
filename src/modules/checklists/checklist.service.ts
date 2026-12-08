@@ -848,14 +848,11 @@ export class ChecklistService {
    * registrado uma única vez — mas a resposta HTTP é idêntica (201 com o mesmo corpo), que é o que o cliente
    * precisa para sair do retry depois de um timeout ou de um restart do servidor. O gate continua
    * `checklist_runs:reopen` e o RBAC não muda (P-2 respondida: gestão reabre, guincheiro nunca).
-   * `afterRunInserted` é o efeito que commita junto com a versão nova — o caminho do pátio o usa para gravar o
-   * vínculo AUTO da sucessora ao processo, sem o qual a versão corrigida nascia órfã no dossiê.
    */
   async reopenRun(
     actor: ActorContext,
     runId: string,
     input: ReopenChecklistRunInput,
-    afterRunInserted?: AfterRunInserted,
   ): Promise<{
     readonly run: RepositoryRunDetails;
     readonly previousRunId: string;
@@ -868,7 +865,6 @@ export class ChecklistService {
       actorUserId: actor.userId,
       reason: input.reason,
       ...(input.clientActionId ? { clientActionId: input.clientActionId } : {}),
-      ...(afterRunInserted ? { afterRunInserted } : {}),
     });
 
     if (!result) {

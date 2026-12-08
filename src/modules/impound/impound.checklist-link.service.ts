@@ -117,27 +117,9 @@ export class ImpoundChecklistLinkService {
           "Já existe uma vistoria em andamento para esta custódia, tipo e etapa.",
         );
       }
-      // B-LEG-M02-10a (A-03) — o reenvio reabria a vistoria mas NÃO vinculava a sucessora ao processo, e o
-      // dossiê (`listChecklistRunsForProcess`) lista só runs COM vínculo: a versão corrigida nascia órfã e
-      // sumia da tela, exatamente a que o gestor acabou de pedir. O `afterRunInserted` grava o vínculo AUTO
-      // na MESMA transação da sucessora — a mesma unidade atômica que o caminho do sync já usa para a
-      // criação (`createYardChecklistRunFromSync`). É idempotente (unique
-      // `(tenant_id, process_id, checklist_run_id)`), então não duplica com a cópia que o repositório de
-      // vistoria faz dos vínculos da origem no caminho Postgres.
-      const reopened = await checklists.reopenRun(
-        actor,
-        current.id,
-        { reason: "Reenvio da vistoria de pátio." },
-        async (createdRun, _created, transaction) => {
-          await this.repository.createLinkInTransaction(transaction, {
-            tenantId: actor.tenantId,
-            processId: validProcessId,
-            checklistRunId: createdRun.id,
-            linkSource: "AUTO",
-            createdBy: actor.userId,
-          });
-        },
-      );
+      const reopened = await checklists.reopenRun(actor, current.id, {
+        reason: "Reenvio da vistoria de pátio.",
+      });
       run = reopened.run.run;
     } else {
       run = await checklists.createRun(actor, {

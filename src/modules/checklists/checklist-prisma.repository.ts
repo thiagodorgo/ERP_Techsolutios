@@ -942,21 +942,6 @@ export class PrismaChecklistRepository implements ChecklistRepository {
       });
     }
 
-    // B-LEG-M02-10a (A-03) — o vínculo ao processo de custódia ACOMPANHA a sucessora, na mesma transação.
-    // Sem esta cópia a versão corrigida nascia órfã: `listChecklistRunsForProcess` lista só runs COM vínculo,
-    // então o dossiê mostrava a original e escondia justamente a versão que o gestor acabou de pedir. É
-    // INSERT..SELECT com ON CONFLICT DO NOTHING porque (a) a origem pode ter mais de um vínculo e todos devem
-    // acompanhar a nova versão, e (b) o unique (tenant_id, process_id, checklist_run_id) torna a cópia
-    // idempotente — o `afterRunInserted` do caminho do pátio reinsere o mesmo par sem duplicar.
-    await this.client.$executeRaw`
-      INSERT INTO impound_process_checklist_links (tenant_id, process_id, checklist_run_id, link_source, created_by)
-      SELECT link.tenant_id, link.process_id, ${run.id}::uuid, link.link_source, link.created_by
-        FROM impound_process_checklist_links link
-       WHERE link.tenant_id = ${data.tenantId}::uuid
-         AND link.checklist_run_id = ${previous.run.id}::uuid
-      ON CONFLICT (tenant_id, process_id, checklist_run_id) DO NOTHING
-    `;
-
     // B-LEG-M02-10a — o recibo do ato commita JUNTO com a sucessora (A-04). ON CONFLICT DO NOTHING RETURNING
     // pelo MESMO motivo do P0a em `createRunWithClientKey`: um `create` faria o perdedor de uma corrida pela
     // mesma chave sofrer 23505, a transação entraria em ABORTED e a re-leitura do vencedor morreria com
@@ -993,11 +978,6 @@ export class PrismaChecklistRepository implements ChecklistRepository {
         throw checklistReopenActionConflictError();
       }
     }
-
-    // Mesmo papel do `afterRunInserted` da criação (`CreateRunData`): efeito que commita NESTA transação. O
-    // caminho do pátio o usa para gravar o vínculo AUTO da sucessora e registrá-la no cache do repositório de
-    // vínculos; se o efeito falhar, a sucessora, a cópia das respostas e o recibo voltam juntos.
-    await data.afterRunInserted?.(run, true, { checklistTransaction: this.client });
 
     return {
       run,
