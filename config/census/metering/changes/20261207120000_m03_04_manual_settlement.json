@@ -1,0 +1,10 @@
+{
+  "schemaVersion": 1,
+  "id": "b-leg-m03-04a-manual-settlement",
+  "reason": "B-LEG-M03-04a cria as tabelas tenant-scoped do ato de quitacao manual (vinculo e linhas quitadas) com RLS forcado.",
+  "decisionRef": "prisma/migrations/20261207120000_m03_04_manual_settlement",
+  "operations": [
+    { "kind": "include", "table": "impound_manual_settlements" },
+    { "kind": "include", "table": "impound_manual_settlement_lines" }
+  ]
+}

@@ -43,6 +43,12 @@ const STRUCTURAL_BACK_RELATIONS = new Set([
   "Tenant.financial_entries",
   "FinancialAccount.financial_entries",
   "FinancialTitle.financial_entries",
+  // B-LEG-M03-04a — vínculo estrutural do ato de quitação manual: o plano exige guardar o
+  // vínculo processo–título–lançamento–recibo com FK composta tenant-first RESTRICT. A FK já
+  // nasce no banco pela migration 20261207120000_m03_04_manual_settlement; a relação no
+  // schema só a reflete, para o diff do Prisma não ganhar sentença nova (drill K12). O ato é
+  // append-only (recibo imutável, sem desfazer do lançamento) — não é dono-de-desfazer.
+  "ImpoundManualSettlement.entry",
 ]);
 
 type ParsedModel = { readonly name: string; readonly fields: readonly ParsedField[] };

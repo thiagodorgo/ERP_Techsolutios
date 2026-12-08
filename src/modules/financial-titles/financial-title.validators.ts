@@ -275,6 +275,19 @@ export function parseOffset(value: unknown): number {
   return parsed;
 }
 
+// B-LEG-M04-02c (§3.8) — o `limit` do histórico é ESTRITO: só dígitos, 1 a 100, padrão 50. Não herda o
+// parseInt leniente da lista (que aceitaria "1.5" como 1): recorte de histórico fora do intervalo é
+// erro de contrato → 400 invalid_limit.
+export function parseHistoryLimit(value: unknown): number {
+  if (value === undefined || value === null || value === "") return 50;
+  const raw = String(value).trim();
+  const parsed = /^[0-9]+$/.test(raw) ? Number.parseInt(raw, 10) : Number.NaN;
+  if (!Number.isInteger(parsed) || parsed < 1 || parsed > 100) {
+    throw new FinancialTitleError(400, "FINANCIAL_TITLE_FILTER_INVALID", "invalid_limit", "limit must be between 1 and 100.");
+  }
+  return parsed;
+}
+
 // Filtros são LENIENTES (não são entrada de escrita): valor desconhecido simplesmente não casa (lista vazia).
 export function parseFilterToken(value: unknown): string | undefined {
   return optionalString(value)?.toLowerCase();

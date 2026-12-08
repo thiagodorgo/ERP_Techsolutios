@@ -9,6 +9,7 @@ import {
 } from "../src/modules/financial-entries/index.js";
 import {
   getMemoryFinancialPeriodCloseRepositoryForTests,
+  getMemoryFinancialTitleChangeRepositoryForTests,
   getMemoryFinancialTitleLaunchRepositoryForTests,
   getMemoryFinancialTitleRepositoryForTests,
   resetFinancialTitleRuntimeForTests,
@@ -21,6 +22,7 @@ import {
   CHEQUE_REPO_KIND,
   ENTRY_REPO_KIND,
   LAUNCH_REPO_KIND,
+  TITLE_CHANGE_REPO_KIND,
   TITLE_REPO_KIND,
   WORK_ORDER_ITEM_REPO_KIND,
   createMemoryFinancialUnitOfWork,
@@ -91,6 +93,7 @@ function repos() {
     workOrderItems: getMemoryWorkOrderFinancialRepositoryForTests(),
     periodCloses: getMemoryFinancialPeriodCloseRepositoryForTests(),
     launches: getMemoryFinancialTitleLaunchRepositoryForTests(),
+    titleChanges: getMemoryFinancialTitleChangeRepositoryForTests(),
   };
 }
 
@@ -104,7 +107,7 @@ function resetAll(): void {
 
 /** O estado observável do tenant nos repositórios da unidade — a grandeza que o aborto tem de preservar. */
 function snapshotAll(tenantId: string): string {
-  const { titles, entries, cheques, workOrderItems, launches } = repos();
+  const { titles, entries, cheques, workOrderItems, launches, titleChanges } = repos();
   const stable = (rows: readonly { id: string }[]) =>
     [...rows].sort((a, b) => a.id.localeCompare(b.id)).map((row) => JSON.parse(JSON.stringify(row)));
   return JSON.stringify({
@@ -113,6 +116,7 @@ function snapshotAll(tenantId: string): string {
     cheques: stable(cheques.snapshotTenantForUow(tenantId)),
     workOrderItems: stable(workOrderItems.snapshotTenantForUow(tenantId)),
     launches: stable(launches.snapshotTenantForUow(tenantId)),
+    titleChanges: stable(titleChanges.snapshotTenantForUow(tenantId)),
   });
 }
 
@@ -239,6 +243,17 @@ type Invoke = (ctx: FinancialUowContext, s: Seed) => Promise<unknown>;
 const PREPARES: Record<string, (s: Seed) => Promise<void>> = {
   "titles.restorePaymentGuarded": async (s) => {
     await repos().titles.applyPaymentGuarded({ tenantId: TENANT, financialTitleId: s.titleId, amount: 100 });
+  },
+  // B-LEG-M04-02c (§3.8) — PROVA DE VIDA da leitura do histórico: uma linha de `launched` semeada
+  // FORA da unidade (base repo, antes do snapshot), para `listByTitle` devolver algo real.
+  "titleChanges.listByTitle": async (s) => {
+    await repos().titleChanges.record({
+      tenantId: TENANT,
+      titleId: s.titleId,
+      kind: "launched",
+      changes: { amount: 500, dueDate: "2026-09-01T12:00:00.000Z" },
+      actorUserId: ATOR,
+    });
   },
   "cheques.attachClearingEntry": async (s) => {
     const { cheques } = repos();
@@ -395,6 +410,20 @@ const LAUNCH_CALLS: Record<string, Invoke> = {
   findById: (ctx, s) => ctx.launches.findById(TENANT, s.launchId),
 };
 
+// B-LEG-M04-02c — histórico do título: só-inserção. `record` é a ÚNICA escrita (o journal guarda a
+// before-image "não existia"); `listByTitle` é a leitura do histórico de um título.
+const CHANGE_CALLS: Record<string, Invoke> = {
+  record: (ctx, s) =>
+    ctx.titleChanges.record({
+      tenantId: TENANT,
+      titleId: s.titleId,
+      kind: "updated",
+      changes: { amount: { from: 500, to: 501 } },
+      actorUserId: ATOR,
+    }),
+  listByTitle: (ctx, s) => ctx.titleChanges.listByTitle(TENANT, s.titleId, 50),
+};
+
 const ENTRY_CALLS: Record<string, Invoke> = {
   create: (ctx, s) =>
     ctx.entries.create({
@@ -510,6 +539,7 @@ const READ_RETURN_NONEMPTY: Record<string, (result: unknown) => boolean> = {
   "titles.findMaxNumericDocument": isFound,
   "launches.findByKey": isFound,
   "launches.findById": isFound,
+  "titleChanges.listByTitle": hasRows,
   "entries.list": hasItems,
   "entries.findById": isFound,
   "entries.findActiveReversalOf": isFound,
@@ -534,6 +564,7 @@ const REPOSITORIES = [
   { nome: "cheques", kinds: CHEQUE_REPO_KIND as Record<string, UowMemberKind>, calls: CHEQUE_CALLS },
   { nome: "workOrderItems", kinds: WORK_ORDER_ITEM_REPO_KIND as Record<string, UowMemberKind>, calls: WORK_ORDER_ITEM_CALLS },
   { nome: "launches", kinds: LAUNCH_REPO_KIND as Record<string, UowMemberKind>, calls: LAUNCH_CALLS },
+  { nome: "titleChanges", kinds: TITLE_CHANGE_REPO_KIND as Record<string, UowMemberKind>, calls: CHANGE_CALLS },
 ] as const;
 
 let exercidos = 0;
@@ -631,13 +662,15 @@ for (const repositorio of REPOSITORIES) {
   }
 }
 
-test("[P7] a cobertura do harness é a contagem MEDIDA dos contratos: 46 fixtures com PROVA DE VIDA (write: estado mudou durante a unidade; read: retorno asserido) + 5 test_reset", () => {
+test("[P7] a cobertura do harness é a contagem MEDIDA dos contratos: 48 fixtures com PROVA DE VIDA (write: estado mudou durante a unidade; read: retorno asserido) + 6 test_reset", () => {
   // B-SAN3-02 (D4) — o 4º repositório (itens de OS) somou 10 membros write/read + 1 test_reset.
   // B-SAN3-12a (E1.F2) — o `findPendingByTitle` (read) somou 1 ao contrato dos cheques: 11+9+10+10 = 40.
   // B-LEG-M04-02b — as 3 leituras novas de título somam 3 (14) e o 5º repositório (lançamentos: 1 write
   // `claim` + 2 reads) soma 3: 14+9+10+10+3 = 46, e o `reset` dos lançamentos é o 5º test_reset.
-  assert.equal(exercidos, 46, `o harness exerceu ${exercidos} membros write/read (medido nos contratos: 14+9+10+10+3 = 46)`);
-  assert.equal(testReset, 5, `o harness asseverou ${testReset} membros test_reset ausentes do contexto (esperado 5)`);
+  // B-LEG-M04-02c — o 6º repositório (histórico do título: 1 write `record` + 1 read `listByTitle`)
+  // soma 2: 14+9+10+10+3+2 = 48, e o `reset` do histórico é o 6º test_reset.
+  assert.equal(exercidos, 48, `o harness exerceu ${exercidos} membros write/read (medido nos contratos: 14+9+10+10+3+2 = 48)`);
+  assert.equal(testReset, 6, `o harness asseverou ${testReset} membros test_reset ausentes do contexto (esperado 6)`);
 });
 
 test("[P7] o rollback é ESCOPADO: escrita de OUTRO tenant durante a unidade sobrevive ao aborto", () => {

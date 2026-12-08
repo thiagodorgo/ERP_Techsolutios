@@ -351,6 +351,13 @@ async function bootstrap(connection: string) {
      * organização e religa — precedente: teardown de tests/leg-m04-02b-installments-db.test.ts.
      */
     async wipe(tenantId: string): Promise<void> {
+      // B-LEG-M04-02c: o histórico (financial_title_changes) é só-inserção (gatilho) e tem FK
+      // RESTRICT composta para financial_titles: apagar as linhas da organização ANTES dos títulos.
+      await client.$transaction([
+        client.$executeRawUnsafe("alter table financial_title_changes disable trigger financial_title_changes_block_mutation"),
+        client.$executeRawUnsafe("delete from financial_title_changes where tenant_id=$1::uuid", tenantId),
+        client.$executeRawUnsafe("alter table financial_title_changes enable trigger financial_title_changes_block_mutation"),
+      ]);
       await client.$executeRawUnsafe("delete from financial_titles where tenant_id=$1::uuid", tenantId);
       await client.$transaction([
         client.$executeRawUnsafe("alter table financial_title_launches disable trigger financial_title_launches_block_mutation"),
@@ -390,6 +397,13 @@ async function seedTenant(h: Harness, tag: string) {
 async function teardown(h: Harness) {
   try {
     for (const tenantId of h.tenantIds) {
+      // B-LEG-M04-02c: o histórico (financial_title_changes) é só-inserção (gatilho) e tem FK
+      // RESTRICT composta para financial_titles: apagar as linhas da organização ANTES dos títulos.
+      await h.client.$transaction([
+        h.client.$executeRawUnsafe("alter table financial_title_changes disable trigger financial_title_changes_block_mutation"),
+        h.client.$executeRawUnsafe("delete from financial_title_changes where tenant_id=$1::uuid", tenantId),
+        h.client.$executeRawUnsafe("alter table financial_title_changes enable trigger financial_title_changes_block_mutation"),
+      ]);
       await h.client.$executeRawUnsafe("delete from financial_titles where tenant_id=$1::uuid", tenantId);
       await h.client.$transaction([
         h.client.$executeRawUnsafe("alter table financial_title_launches disable trigger financial_title_launches_block_mutation"),

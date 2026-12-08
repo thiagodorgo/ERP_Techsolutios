@@ -8,6 +8,7 @@ import { GROUP_MEMBERS_MAX } from "../subscription-billing/economic-groups/econo
 import { todayBusinessDate } from "../subscription-billing/economic-groups/membership.rules.js";
 import { membershipAuditBuilder } from "../subscription-billing/overview/overview.trail.js";
 import { pickBillingAuditMetadata } from "../subscription-billing/platform-audit/audit-metadata.js";
+import { hasYardModule, provisionYardChecklistTemplates, type YardProvisioner } from "../checklists/yard-checklist.provisioning.js";
 import { CANONICAL_MODULE_KEYS } from "./platform-modules.service.js";
 import {
   normalizedOrganizationName,
@@ -37,7 +38,7 @@ type GroupRow = {
 };
 
 export class PrismaPlatformOrganizationsRepository implements PlatformOrganizationsRepository {
-  constructor(private readonly prisma: PrismaClient) {}
+  constructor(private readonly prisma: PrismaClient, private readonly provisionYardChecklists: YardProvisioner = provisionYardChecklistTemplates) {}
 
   async list(): Promise<readonly PlatformOrganizationRecord[]> {
     return (await this.prisma.tenant.findMany({ orderBy: [{ name: "asc" }, { id: "asc" }] })).map(mapRow);
@@ -229,6 +230,8 @@ export class PrismaPlatformOrganizationsRepository implements PlatformOrganizati
         severity: "warning",
         metadata: { modules_added: trail.modules_added, modules_removed: trail.modules_removed },
       });
+      if (hasYardModule(change.next)) await this.provisionYardChecklists(tx, { tenantId: organizationId, actorUserId: null, trigger: "module_enabled" }); // PROV-GANCHO-PORTA
+
       return { kind: "changed", organization: mapRow(row) };
     }, { maxWait: 30_000, timeout: 30_000 });
     return outcome;

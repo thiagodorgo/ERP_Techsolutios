@@ -1,6 +1,17 @@
+import { randomUUID } from "node:crypto";
+
 import { createLogger } from "../../infra/logging/logger.js";
 
+import { deriveCompetencia } from "../../config/business-time.js";
 import { env } from "../../config/env.js";
+import {
+  accountInactiveError,
+  currencyMismatchError,
+  invalidAccountReferenceError,
+  type AccountReader,
+  type FinancialAccountRef,
+} from "../financial-entries/financial-entry.repository.js";
+import { applyTitlePaymentInUnit, assertTitlePaymentPeriodInUnit } from "../financial-entries/financial-entry.service.js";
 import { getMemoryImpoundRepositoryForTests } from "../impound/impound.service.js";
 import { createDefaultImpoundService } from "../impound/impound.service.js";
 import type { ServiceCatalogRepository } from "../service-catalog/service-catalog.repository.js";
@@ -9,9 +20,18 @@ import { getMemoryServiceCatalogRepositoryForTests } from "../service-catalog/se
 import { createMemoryResolveTariff, type TariffResolver } from "../tariffs/tariff-resolution.js";
 import type { EntryChargeOptionPorts } from "./charge.entry-options.js";
 import { buildAccrualParams, computeDuePeriods, localWallClock, summarizeAccrual, type DuePeriod } from "./charge.accrual.js";
-import { dailyNetCents, dailyUncoveredPeriodSeqs, InMemoryChargeRepository, type ChargeRepository } from "./charge.repository.js";
+import { assertSettlementBeforeAuctionList } from "./charge.settlement-cutoff.js";
+import {
+  createMemorySettlementUnitRunner,
+  dailyNetCents,
+  dailyUncoveredPeriodSeqs,
+  getMemoryManualSettlementStoreForTests,
+  InMemoryChargeRepository,
+  type ChargeRepository,
+} from "./charge.repository.js";
 import {
   ChargeError,
+  ManualSettlementDuplicateActionError,
   type AccrualContext,
   type AccrueProcessResult,
   type ChargeActorContext,
@@ -19,12 +39,16 @@ import {
   type ChargeStatement,
   type ChargeStatementCap,
   type EstornoInstruction,
+  type ManualSettlementReceipt,
+  type ManualSettlementResult,
   type ProcessCharge,
   type ReleaseChargeState,
   type ServiceCatalogMetaResolver,
-  type SettleResult,
+  type SettlementUnitContext,
+  type SettlementUnitRunner,
 } from "./charge.types.js";
 import {
+  buildSettlementFingerprint,
   moneyToCents,
   multiplyMoney,
   optionalString,
@@ -35,7 +59,9 @@ import {
   parseOptionalDateOnly,
   parseOptionalUuid,
   parseRequiredUuid,
+  parseSettlementBody,
   toMoneyString,
+  type SettlementBody,
 } from "./charge.validators.js";
 
 type RawRecord = Record<string, unknown>;
@@ -60,6 +86,11 @@ export class ChargeService {
     // falha FECHADO (o lançamento com item responde no_current_tariff; nunca aplica "sem franquia/sem teto" em silêncio).
     private readonly resolveCatalogMeta: ServiceCatalogMetaResolver = NO_CATALOG_TERMS,
     private readonly catalogForNames?: Pick<ServiceCatalogRepository, "findById">,
+    // B-LEG-M03-04a — unidade do ato de quitação (UMA transação por ato) e leitor de contas do fast-fail de
+    // pool; injetáveis para teste, default pelo env-gate memory×prisma (createDefaultSettlement* abaixo).
+    // Ficam DEPOIS de catalogForNames (posição vinda da main) para não deslocar nenhum chamador posicional.
+    private readonly resolveSettlementUnit: () => Promise<SettlementUnitRunner> = createDefaultSettlementUnitRunner,
+    private readonly resolveAccountReader: () => Promise<AccountReader> = createDefaultSettlementAccountReader,
   ) {}
 
   async getEntryTariffWarning(
@@ -347,33 +378,78 @@ export class ChargeService {
     };
   }
 
-  // POST /impound-processes/:id/charges/settle — QUITAÇÃO manual (charging:settle, D-Ω5P-07). Registra o
-  // pagamento SEM PSP: reconcilia (estorna as DAILYs sobre-acumuladas — F1), carimba settled_* nas exigíveis
-  // (NUNCA amount) e emite 1 SETTLEMENT na cadeia. Idempotente (re-run sem pendência = no-op).
-  async settle(actor: ChargeActorContext, processId: string, body: RawRecord): Promise<SettleResult> {
+  // POST /impound-processes/:id/charges/settle — QUITAÇÃO manual no balcão (charging:settle; fluxo 015,
+  // B-LEG-M03-04a). ATO DE DINHEIRO numa ÚNICA transação RLS: período (advisory SHARED) → FOR UPDATE do
+  // processo → recálculo/congelamento do M03-03 → UM título/UM recebimento (miolo compartilhado com o
+  // payTitle) → carimbo só nas linhas realmente pagas + estorno das sobre-acumuladas + SETTLEMENT → ato
+  // append-only com snapshot do recibo. Valor/saldo/linhas são do SERVIDOR: `amount` é apenas confirmação
+  // (divergência → 409, sem escrita). Idempotência (tenant, ator, client_action_id) + fingerprint do pedido:
+  // replay com o mesmo corpo devolve o recibo original; corpo diverso com a mesma chave → 409.
+  // DEVIDO ZERO (`amount` "0.00") ⇒ ATO DE RECONCILIAÇÃO: nenhum dinheiro muda de mão (sem conta, sem
+  // título, sem recebimento, sem recibo gravado) — só o estorno residual + o carimbo `settled_*` + o evento
+  // SETTLEMENT que o legado fazia. É o que destrava o gate de liberação do processo cuja única pendência é
+  // DAILY sobre-acumulada (paridade `D-MIG-PARIDADE-MINIMA`: mesmo gatilho, mesmo resultado).
+  async settle(actor: ChargeActorContext, processId: string, body: RawRecord): Promise<ManualSettlementResult> {
     const normalizedId = parseRequiredUuid(processId, "processId");
-    const note = optionalString(body.note ?? body.settlement_note ?? body.settlementNote);
-    const state = await this.getReleaseChargeState(actor.tenantId, normalizedId);
-    if (!state) {
-      throw new ChargeError(404, "CHARGE_PROCESS_NOT_FOUND", "process_not_found", "Custody process was not found.");
-    }
-    const lines = await this.repository.listCharges({ tenantId: actor.tenantId, processId: normalizedId });
-    const byId = new Map(lines.map((line) => [line.id, line]));
-    // Reconcilia EXATAMENTE as DAILYs sobre-acumuladas (M1: o repo posta o RESÍDUO que zera o líquido, computado
-    // sob lock; aqui só indicamos QUAIS DAILY + a moeda). Σ ledger = teto é garantido pelo líquido-zero, não pela
-    // magnitude da DAILY.
-    const estornos: EstornoInstruction[] = state.overAccruedDailyIds
-      .map((id) => byId.get(id))
-      .filter((charge): charge is ProcessCharge => charge !== undefined)
-      .map((charge) => ({ dailyChargeId: charge.id, currency: charge.currency }));
-    return this.repository.settleProcess({
-      tenantId: actor.tenantId,
+    const parsed = parseSettlementBody(body);
+    // Só o ATO DE DINHEIRO tem conta/meio/seleção de linhas; o de reconciliação não move dinheiro.
+    const money = parsed.kind === "settlement" ? parsed : undefined;
+    const fingerprint = buildSettlementFingerprint({
       processId: normalizedId,
-      estornos,
-      note,
-      actorId: actor.userId,
-      occurredAt: new Date(),
+      accountId: money?.accountId,
+      paymentMethod: money?.paymentMethod,
+      amountCents: parsed.amountCents,
+      chargeIds: money?.chargeIds,
+      occurredAtRaw: parsed.occurredAtRaw,
+      note: parsed.note,
     });
+    // 404 ANTES do pool: processo inexistente ou de OUTRO tenant é indistinguível — a validade da conta
+    // nunca vaza para quem não é dono do processo (T-04). A verificação authoritative repete sob lock.
+    const accrualCtx = await this.repository.loadAccrualContext(actor.tenantId, normalizedId);
+    if (!accrualCtx) {
+      throw processNotFoundError();
+    }
+    // FAST-FAIL de pool (mesma precedência do payTitle): conta existente e ATIVA — nenhuma transação abre
+    // antes disso (400 invalid_account_reference / 422 account_inactive). No ato de RECONCILIAÇÃO não há
+    // conta a validar: nenhuma escrituração financeira acontece.
+    let account: FinancialAccountRef | undefined;
+    if (money) {
+      const accountReader = await this.resolveAccountReader();
+      const found = await accountReader.findAccount(actor.tenantId, money.accountId);
+      if (!found) {
+        throw invalidAccountReferenceError();
+      }
+      if (!found.isActive) {
+        throw accountInactiveError();
+      }
+      account = found;
+    }
+    const competencia = deriveCompetencia(parsed.occurredAt);
+    const runner = await this.resolveSettlementUnit();
+    try {
+      return await runner.run(actor.tenantId, (unit) =>
+        runManualSettlementInUnit(unit, {
+          tenantId: actor.tenantId,
+          actorUserId: actor.userId,
+          processId: normalizedId,
+          parsed,
+          fingerprint,
+          account,
+          competencia,
+        }),
+      );
+    } catch (error) {
+      if (error instanceof ManualSettlementDuplicateActionError) {
+        // P2002 abortou a transação (NADA foi gravado): relê o vencedor FORA da tx — mesmo fingerprint ⇒
+        // replay do recibo original (200); sem vencedor ou corpo diverso ⇒ 409 duplicate_action.
+        const winner = await runner.peekSettlement(actor.tenantId, actor.userId, parsed.clientActionId);
+        if (winner && winner.requestFingerprint === fingerprint) {
+          return { kind: "settlement", replayed: true, receipt: winner.receipt };
+        }
+        throw duplicateSettlementActionError();
+      }
+      throw error;
+    }
   }
 
   // Estado do ledger para o GATE DE LIBERAÇÃO (I5) — consumido pelo release.service. Computa débitos quitados,
@@ -382,47 +458,7 @@ export class ChargeService {
     const ctx = await this.repository.loadAccrualContext(tenantId, processId);
     if (!ctx) return undefined;
     const lines = await this.repository.listCharges({ tenantId, processId });
-    const exigible = lines.filter((line) => line.kind !== "ADJUSTMENT");
-    const debtsSettled = exigible.every((line) => line.settledAt !== undefined);
-    const exigibleCount = exigible.length;
-    const dailies = lines.filter((line) => line.kind === "DAILY").sort((left, right) => (left.periodSeq ?? 0) - (right.periodSeq ?? 0));
-    const persistedDailyCount = dailies.length;
-    let overAccruedDailyIds: string[] = [];
-    let nDueNow = 0;
-    let nAccrueAtFreezeValue = 0;
-    if (ctx.enteredAt) {
-      // freeze-retroactive (salto A): nDue (uncapped, time-based) AT now. Se < persistedDailyCount, congelar em now
-      // estranharia DAILYs já acumuladas (period termina depois de now) — MODEL-CORRECT p/ ROLLING e CALENDAR.
-      nDueNow = summarizeAccrual(buildAccrualParams(ctx, now)).nDue;
-      // over-accrual (reconciliação): DAILYs além do teto AT asOf=min(now, frozen_at). frozen ⇒ estável.
-      const freezeAsOf = ctx.frozenAt ? new Date(Math.min(now.getTime(), ctx.frozenAt.getTime())) : now;
-      const freezeSummary = summarizeAccrual(buildAccrualParams(ctx, freezeAsOf));
-      const nAccrueAtFreeze = freezeSummary.nAccrue;
-      const overAccruedUnpaid = dailies.slice(nAccrueAtFreeze).filter((daily) => daily.settledAt === undefined);
-      overAccruedDailyIds = overAccruedUnpaid.map((daily) => daily.id);
-      nAccrueAtFreezeValue = nAccrueAtFreeze;
-    }
-    const nAccrueAtFreeze = nAccrueAtFreezeValue;
-    const dailyShortfall = Math.max(0, nAccrueAtFreeze - persistedDailyCount);
-    // M1 (invariante financeiro) — consistente ⟺ o LÍQUIDO de TODA DAILY sobre-acumulada é 0 (centavo EXATO):
-    // total_da_DAILY + Σ(ADJUSTMENTs que a apontam) == 0. Um ADJUSTMENT PARCIAL pré-existente (ex. −0,01 postado por
-    // um insider com charging:create) deixa líquido≠0 → NÃO consistente → 409 na consumação. Fecha o furo do gate
-    // por-existência (que liberaria o cidadão cobrado acima do teto CTB §10, imutável na cadeia).
-    const reconciliationConsistent = overAccruedDailyIds.every((id) => dailyNetCents(id, lines) === 0);
-    const settledTotal = sumMoney(lines.map((line) => line.totalAmount));
-    return {
-      debtsSettled,
-      reconciliationConsistent,
-      settledTotal,
-      overAccruedDailyIds,
-      persistedDailyCount,
-      nDueNow,
-      nAccrueAtFreeze,
-      dailyShortfall,
-      exigibleCount,
-      enteredAt: ctx.enteredAt,
-      frozenAt: ctx.frozenAt,
-    };
+    return computeReleaseChargeState(ctx, lines, now);
   }
 
   // Ω5P PR-16 — READ-PORT do owner-portal (BFF público). RESUMO MINIMIZADO §2.8: só o TOTAL DEVIDO (memória
@@ -785,6 +821,371 @@ function withRefDateOccurrence(periods: readonly DuePeriod[]): Array<{ period: D
   });
 }
 
+// ── B-LEG-M03-04a — estado de liberação (extração PURA, sem mudança de comportamento) ────────────────────────
+// O ato de quitação recalcula o M03-03 SOB o lock do processo usando o ledger ligado ao tx: o MESMO contrato
+// do gate de liberação, agora como função pura (o getReleaseChargeState apenas carrega ctx/linhas e delega).
+export function computeReleaseChargeState(ctx: AccrualContext, lines: readonly ProcessCharge[], now: Date): ReleaseChargeState {
+  const exigible = lines.filter((line) => line.kind !== "ADJUSTMENT");
+  const debtsSettled = exigible.every((line) => line.settledAt !== undefined);
+  const exigibleCount = exigible.length;
+  const dailies = lines.filter((line) => line.kind === "DAILY").sort((left, right) => (left.periodSeq ?? 0) - (right.periodSeq ?? 0));
+  const persistedDailyCount = dailies.length;
+  let overAccruedDailyIds: string[] = [];
+  let nDueNow = 0;
+  let nAccrueAtFreezeValue = 0;
+  if (ctx.enteredAt) {
+    // freeze-retroactive (salto A): nDue (uncapped, time-based) AT now. Se < persistedDailyCount, congelar em now
+    // estranharia DAILYs já acumuladas (period termina depois de now) — MODEL-CORRECT p/ ROLLING e CALENDAR.
+    nDueNow = summarizeAccrual(buildAccrualParams(ctx, now)).nDue;
+    // over-accrual (reconciliação): DAILYs além do teto AT asOf=min(now, frozen_at). frozen ⇒ estável.
+    const freezeAsOf = ctx.frozenAt ? new Date(Math.min(now.getTime(), ctx.frozenAt.getTime())) : now;
+    const freezeSummary = summarizeAccrual(buildAccrualParams(ctx, freezeAsOf));
+    const nAccrueAtFreeze = freezeSummary.nAccrue;
+    const overAccruedUnpaid = dailies.slice(nAccrueAtFreeze).filter((daily) => daily.settledAt === undefined);
+    overAccruedDailyIds = overAccruedUnpaid.map((daily) => daily.id);
+    nAccrueAtFreezeValue = nAccrueAtFreeze;
+  }
+  const nAccrueAtFreeze = nAccrueAtFreezeValue;
+  const dailyShortfall = Math.max(0, nAccrueAtFreeze - persistedDailyCount);
+  // M1 (invariante financeiro) — consistente ⟺ o LÍQUIDO de TODA DAILY sobre-acumulada é 0 (centavo EXATO):
+  // total_da_DAILY + Σ(ADJUSTMENTs que a apontam) == 0. Um ADJUSTMENT PARCIAL pré-existente (ex. −0,01 postado por
+  // um insider com charging:create) deixa líquido≠0 → NÃO consistente → 409 na consumação. Fecha o furo do gate
+  // por-existência (que liberaria o cidadão cobrado acima do teto CTB §10, imutável na cadeia).
+  const reconciliationConsistent = overAccruedDailyIds.every((id) => dailyNetCents(id, lines) === 0);
+  const settledTotal = sumMoney(lines.map((line) => line.totalAmount));
+  return {
+    debtsSettled,
+    reconciliationConsistent,
+    settledTotal,
+    overAccruedDailyIds,
+    persistedDailyCount,
+    nDueNow,
+    nAccrueAtFreeze,
+    dailyShortfall,
+    exigibleCount,
+    enteredAt: ctx.enteredAt,
+    frozenAt: ctx.frozenAt,
+  };
+}
+
+// ── B-LEG-M03-04a — ATO de quitação manual no balcão (dinheiro; plano B-LEG-M03-04 §3) ──────────────────────
+// UMA transação RLS por ato. Ordem global de locks: advisory de período (SHARED) → FOR UPDATE do processo →
+// FOR UPDATE do título (dentro do miolo financeiro). Falhou qualquer passo ⇒ rollback TOTAL (nada de linha
+// quitada, título, recebimento, evento ou recibo). O valor é SEMPRE do servidor: o `amount` do corpo é só
+// confirmação comparada em centavos (A-05: valor forjado não altera total).
+
+const IMPOUND_SETTLEMENT_SOURCE_TYPE = "impound_process";
+const UNIDENTIFIED_PAYER = "Responsável não identificado";
+
+type ManualSettlementUnitInput = {
+  readonly tenantId: string;
+  readonly actorUserId: string;
+  readonly processId: string;
+  readonly parsed: SettlementBody;
+  readonly fingerprint: string;
+  // Conta do ATO DE DINHEIRO. `undefined` no ato de RECONCILIAÇÃO (devido zero): nenhum dinheiro entra,
+  // nenhuma conta é usada. Validada no fast-fail de pool ANTES de abrir a unidade; dentro da unidade o ato
+  // de dinheiro re-exige a conta (fail-closed) antes de qualquer escrita financeira.
+  readonly account: FinancialAccountRef | undefined;
+  readonly competencia: string;
+};
+
+type SettlementSelection =
+  | {
+      readonly kind: "settlement";
+      readonly currency: string;
+      readonly totalDueCents: number;
+      readonly lines: readonly { readonly charge: ProcessCharge; readonly amountCents: number }[];
+      // B-LEG-M03-04a — carimbo da quitação TOTAL: além das linhas pagáveis, as DAILYs sobre-acumuladas que o
+      // estorno zera. O gate de liberação exige settledAt em TODA linha exigível (debtsSettled) — mesmo efeito
+      // do ato legado. Na parcial explícita o carimbo é só a seleção.
+      readonly stampChargeIds: readonly string[];
+    }
+  | {
+      // ATO DE RECONCILIAÇÃO — devido ZERO com exigível ainda NÃO quitada (DAILY sobre-acumulada com líquido
+      // ≠ 0, ou linha cujo líquido foi zerado por ADJUSTMENT). Nenhuma linha de pagamento: o carimbo cobre
+      // toda exigível pendente e o estorno residual zera as sobre-acumuladas, como fazia o ato legado.
+      readonly kind: "reconciliation";
+      readonly stampChargeIds: readonly string[];
+    };
+
+function processNotFoundError(): ChargeError {
+  return new ChargeError(404, "CHARGE_PROCESS_NOT_FOUND", "process_not_found", "Custody process was not found.");
+}
+
+function noPendingChargesError(): ChargeError {
+  return new ChargeError(409, "CHARGE_CONFLICT", "no_pending_charges", "There are no pending charges to settle for this process.");
+}
+
+function amountMismatchError(serverAmountCents: number): ChargeError {
+  return new ChargeError(
+    409,
+    "CHARGE_CONFLICT",
+    "amount_mismatch",
+    `The informed amount does not match the amount due computed by the server (${centsToMoneyString(serverAmountCents)}).`,
+  );
+}
+
+function invalidChargeSelectionError(): ChargeError {
+  return new ChargeError(
+    409,
+    "CHARGE_CONFLICT",
+    "invalid_charge_selection",
+    "charge_ids must reference unsettled charge lines of this process.",
+  );
+}
+
+function duplicateSettlementActionError(): ChargeError {
+  return new ChargeError(
+    409,
+    "CHARGE_CONFLICT",
+    "duplicate_action",
+    "A settlement with this client_action_id already exists for a different request.",
+  );
+}
+
+// Seleção PURA das linhas do ato: o universo pagável são as exigíveis pendentes FORA das sobre-acumuladas
+// (essas o estorno reconcilia). Parcial é SUBSET explícito desse universo; total é o conjunto inteiro. Nos
+// dois casos o `amount` confirmado tem de bater com o líquido do servidor em centavos — divergência é 409
+// ANTES de qualquer escrita. due == 0 SEM exigível pendente ⇒ no_pending_charges (código já catalogado no
+// contrato 015); due == 0 COM exigível pendente ⇒ ato de RECONCILIAÇÃO (só quando `amount` é "0.00";
+// `amount` > 0 diverge do devido do servidor ⇒ 409 amount_mismatch, sem escrita).
+function selectSettlementLines(
+  state: ReleaseChargeState,
+  lines: readonly ProcessCharge[],
+  requestedIds: readonly string[] | undefined,
+  amountCents: number,
+): SettlementSelection {
+  const currency = lines.find((line) => line.kind !== "ADJUSTMENT")?.currency ?? lines[0]?.currency ?? "BRL";
+  const overAccrued = new Set(state.overAccruedDailyIds);
+  const pendingExigible = lines.filter((line) => line.kind !== "ADJUSTMENT" && line.settledAt === undefined);
+  const settleable = pendingExigible.filter((line) => !overAccrued.has(line.id));
+  const netById = new Map(settleable.map((line) => [line.id, dailyNetCents(line.id, lines)]));
+  const totalDueCents = Math.max(0, settleable.reduce((acc, line) => acc + (netById.get(line.id) ?? 0), 0));
+  if (totalDueCents === 0) {
+    if (pendingExigible.length === 0) {
+      throw noPendingChargesError();
+    }
+    if (amountCents !== 0) {
+      throw amountMismatchError(0);
+    }
+    return { kind: "reconciliation", stampChargeIds: pendingExigible.map((line) => line.id) };
+  }
+  const settleableById = new Map(settleable.map((line) => [line.id, line]));
+  const selected =
+    requestedIds === undefined
+      ? settleable
+      : requestedIds.map((id) => {
+          const charge = settleableById.get(id);
+          if (!charge) {
+            throw invalidChargeSelectionError();
+          }
+          return charge;
+        });
+  const selectedCents = selected.reduce((acc, line) => acc + (netById.get(line.id) ?? 0), 0);
+  const serverCents = requestedIds === undefined ? totalDueCents : selectedCents;
+  if (serverCents <= 0 || amountCents !== serverCents) {
+    throw amountMismatchError(Math.max(0, serverCents));
+  }
+  return {
+    kind: "settlement",
+    currency,
+    totalDueCents,
+    lines: selected.map((charge) => ({ charge, amountCents: netById.get(charge.id) ?? 0 })),
+    // Parcial explícita que COBRE TODAS as linhas pagáveis equivale à quitação total: carimba também as
+    // sobre-acumuladas (que o estorno deste ato zero) — sem isso o gate debtsSettled (settledAt em toda
+    // exigível) ficaria inalcançável quando o ato com due==0 é recusado (409 no_pending_charges).
+    stampChargeIds:
+      requestedIds === undefined || selected.length === settleable.length
+        ? pendingExigible.map((line) => line.id)
+        : selected.map((charge) => charge.id),
+  };
+}
+
+// Instruções PURAS de estorno das DAILYs sobre-acumuladas. O resíduo de cada uma é calculado pelo repositório
+// SOB o lock do processo (idempotente por valor: líquido já zero ⇒ não posta). Os DOIS atos — quitação e
+// reconciliação — estornam exatamente o mesmo conjunto, com a mesma semântica do settle legado.
+function buildEstornoInstructions(
+  state: ReleaseChargeState,
+  ledger: readonly ProcessCharge[],
+): EstornoInstruction[] {
+  const ledgerById = new Map(ledger.map((line) => [line.id, line]));
+  return state.overAccruedDailyIds
+    .map((id) => ledgerById.get(id))
+    .filter((charge): charge is ProcessCharge => charge !== undefined)
+    .map((charge) => ({ dailyChargeId: charge.id, currency: charge.currency }));
+}
+
+async function runManualSettlementInUnit(unit: SettlementUnitContext, input: ManualSettlementUnitInput): Promise<ManualSettlementResult> {
+  const { tenantId, actorUserId, processId, parsed, fingerprint, account, competencia } = input;
+  // (1) Período PRIMEIRO: advisory SHARED antes de qualquer row lock (regra do lar único, DIN-008). O settle
+  // não tem fast-fail próprio de período — a autoridade é o guard compartilhado com o payTitle.
+  await assertTitlePaymentPeriodInUnit(unit.fin, competencia);
+  // (2) FOR UPDATE do processo: serializa quitação × reajuste × leilão no mesmo processo; cross-tenant ⇒ 404.
+  const process = await unit.findProcessForUpdate(tenantId, processId);
+  if (!process) {
+    throw processNotFoundError();
+  }
+  // (3) Idempotência SOB o lock: ato commitado com o mesmo triplo — fingerprint igual ⇒ replay do recibo
+  // original (nada é escrito de novo); corpo diverso ⇒ 409 (a chave do cliente não pode ser reaproveitada).
+  const existing = await unit.settlements.findByAction(tenantId, actorUserId, parsed.clientActionId);
+  if (existing) {
+    if (existing.requestFingerprint === fingerprint) {
+      return { kind: "settlement", replayed: true, receipt: existing.receipt };
+    }
+    throw duplicateSettlementActionError();
+  }
+  // (3b) Corte de leilão ANTES de qualquer escrita financeira (defesa em profundidade: no banco o rollback
+  // da unidade já garantia; na unidade de memória evita título/recebimento órfãos de ato recusado). O replay
+  // acima devolve o recibo original SEM escrever — por isso o corte vem depois dele.
+  assertSettlementBeforeAuctionList(process.status);
+  // (4) Recálculo/congelamento do M03-03 SOB o lock (Q5=A): due, sobre-acumuladas e seleção validados aqui.
+  const accrual = await unit.charges.loadAccrualContext(tenantId, processId);
+  if (!accrual) {
+    throw processNotFoundError();
+  }
+  const ledger = await unit.charges.listCharges({ tenantId, processId });
+  const state = computeReleaseChargeState(accrual, ledger, parsed.occurredAt);
+  const requestedIds = parsed.kind === "settlement" ? parsed.chargeIds : undefined;
+  const selection = selectSettlementLines(state, ledger, requestedIds, parsed.amountCents);
+  const estornos = buildEstornoInstructions(state, ledger);
+  // (4b) ATO DE RECONCILIAÇÃO — devido ZERO: nenhum dinheiro muda de mão, então NÃO há conta, título,
+  // recebimento, recibo nem linha em impound_manual_settlements (a tabela exige title_id/entry_id NOT NULL e
+  // CHECK amount > 0 — nenhum predicado é afrouxado). O ato faz só o que o legado fazia: estorno residual das
+  // sobre-acumuladas + carimbo `settled_*` + 1 evento SETTLEMENT, tudo na MESMA transação. Sem ele o processo
+  // cuja única pendência é sobre-acumulada nunca alcançaria o gate de liberação (debtsSettled +
+  // reconciliationConsistent) — regressão de paridade contra o settle legado.
+  if (selection.kind === "reconciliation") {
+    const reconciled = await unit.charges.settleProcess({
+      tenantId,
+      processId,
+      estornos,
+      note: parsed.note,
+      actorId: actorUserId,
+      occurredAt: parsed.occurredAt,
+      onlyChargeIds: selection.stampChargeIds,
+    });
+    return {
+      kind: "reconciliation",
+      processId,
+      settledTotal: reconciled.settledTotal,
+      settledCount: reconciled.settledCount,
+      estornoCount: reconciled.estornoCount,
+      chargeIds: reconciled.chargeIds,
+      note: parsed.note,
+    };
+  }
+  // (4c) ATO DE DINHEIRO — invariante fail-closed: a conta foi validada no fast-fail de pool ANTES de abrir a
+  // unidade (settle). Se um chamador futuro entrar aqui sem conta, NADA é escrito (nunca dinheiro sem conta).
+  if (parsed.kind !== "settlement" || account === undefined) {
+    throw invalidAccountReferenceError();
+  }
+  // Moeda da conta = moeda do ledger (single-currency por conta/título no v1 — mesma regra do payTitle).
+  if (account.currency !== selection.currency) {
+    throw currencyMismatchError();
+  }
+  // (5) UM título POR ATO de quitação (Emenda P5b) — source_id = id do ato (gerado aqui e gravado em
+  // impound_manual_settlements no passo (8)); valor = o recebido NESTE ato. O título nasce e é pago na
+  // MESMA transação, pelo recebimento do passo (6). O vínculo processo ↔ título continua em
+  // impound_manual_settlements.title_id — o serviço NÃO procura título por processId. Paridade mínima
+  // com o legado (gravaConta.php): um processo pago em duas idas ao balcão tem duas contas. O índice de
+  // origem segue valendo sem predicado alterado: um source_id (ato) por título.
+  // Pagador: proprietário ?? condutor ?? placa ?? "Responsável não identificado" (M08-06 NÃO presumido).
+  const partyName = process.ownerName ?? process.driverName ?? process.vehiclePlate ?? UNIDENTIFIED_PAYER;
+  const settlementId = randomUUID();
+  const title = await unit.fin.titles.create({
+    tenantId,
+    direction: "receivable",
+    partyType: "other",
+    partyName,
+    amount: parsed.amountCents / 100,
+    currency: selection.currency,
+    issueDate: parsed.occurredAt,
+    dueDate: parsed.occurredAt,
+    status: "open",
+    competencia,
+    sourceType: IMPOUND_SETTLEMENT_SOURCE_TYPE,
+    sourceId: settlementId,
+    description: "Débitos de custódia — quitação manual",
+    createdBy: actorUserId,
+    updatedBy: actorUserId,
+  });
+  // (6) UM recebimento pelo miolo existente da unidade financeira (o MESMO do payTitle): lançamento com o
+  // client_action_id do ato (reusa a guarda financial_entries_title_client_action_active_key) + CAS do título.
+  const entry = await applyTitlePaymentInUnit(unit.fin, {
+    tenantId,
+    userId: actorUserId,
+    title,
+    account,
+    amount: parsed.amountCents / 100,
+    direction: "in",
+    paymentMethod: parsed.paymentMethod,
+    occurredAt: parsed.occurredAt,
+    competencia,
+    description: "Quitação de débitos de custódia no balcão",
+    clientActionId: parsed.clientActionId,
+  });
+  // (7) Carimbo SOMENTE nas linhas realmente pagas (alocação parcial explícita) + estorno das DAILYs
+  // sobre-acumuladas + 1 evento SETTLEMENT na cadeia (settleProcess, sob o MESMO lock reentrante).
+  const settleResult = await unit.charges.settleProcess({
+    tenantId,
+    processId,
+    estornos,
+    note: parsed.note,
+    actorId: actorUserId,
+    occurredAt: parsed.occurredAt,
+    onlyChargeIds: selection.stampChargeIds,
+  });
+  // (8) Ato append-only com o snapshot IMUTÁVEL do recibo — ÚLTIMA escrita da unidade: o P2002 de qualquer
+  // unicidade aborta TUDO no Postgres (o serviço decide replay × 409 fora da tx). Linha com líquido negativo
+  // (só por ADJUSTMENT de insider) é gravada como 0.00 — o CHECK amount >= 0 da migration não é afrouxado e o
+  // total recebido do recibo permanece o valor real do ato.
+  const receiptLines = selection.lines.map((line) => ({
+    chargeId: line.charge.id,
+    kind: line.charge.kind,
+    refDate: line.charge.refDate,
+    description: line.charge.description,
+    amount: centsToMoneyString(Math.max(0, line.amountCents)),
+  }));
+  const receipt: ManualSettlementReceipt = {
+    version: 1,
+    settlementId,
+    processId,
+    titleId: title.id,
+    entryId: entry.id,
+    accountId: account.id,
+    paymentMethod: parsed.paymentMethod,
+    amount: parsed.amount,
+    currency: selection.currency,
+    partyName,
+    paidAt: parsed.occurredAt.toISOString(),
+    lines: receiptLines,
+    settledTotal: settleResult.settledTotal,
+    settledCount: settleResult.settledCount,
+    estornoCount: settleResult.estornoCount,
+    chargeIds: settleResult.chargeIds,
+    note: parsed.note,
+  };
+  await unit.settlements.insert({
+    id: receipt.settlementId,
+    tenantId,
+    processId,
+    actorUserId,
+    clientActionId: parsed.clientActionId,
+    requestFingerprint: fingerprint,
+    titleId: title.id,
+    entryId: entry.id,
+    accountId: account.id,
+    paymentMethod: parsed.paymentMethod,
+    amount: parsed.amount,
+    paidAt: parsed.occurredAt,
+    receipt,
+    lines: receiptLines.map((line) => ({ chargeId: line.chargeId, amount: line.amount })),
+    createdBy: actorUserId,
+  });
+  return { kind: "settlement", replayed: false, receipt };
+}
+
 // ── runtime (env-gate memory×prisma), espelha impound/jurisdiction ──────────────────────────────────────────
 const memoryRepository = new InMemoryChargeRepository(getMemoryImpoundRepositoryForTests());
 let defaultChargeServicePromise: Promise<ChargeService> | undefined;
@@ -826,6 +1227,7 @@ export async function createDefaultChargeService(): Promise<ChargeService> {
 
 export function resetChargeRuntimeForTests(): void {
   memoryRepository.reset();
+  getMemoryManualSettlementStoreForTests().reset();
   defaultChargeServicePromise = undefined;
 }
 
@@ -864,4 +1266,33 @@ async function createPrismaChargeService(): Promise<ChargeService> {
     catalogTermsResolver(catalog),
     catalog,
   );
+}
+
+// B-LEG-M03-04a — defaults do ato de quitação (env-gate memory×prisma, mesmo idioma dos resolvers acima).
+// Memória: unidade financeira dublê + ledger singleton + depósito de memória. Prisma: TUDO ligado à mesma
+// transação RLS (charge-prisma.repository.ts). Function declaration (hoisted) — o default do construtor refere-a.
+async function createDefaultSettlementUnitRunner(): Promise<SettlementUnitRunner> {
+  if (env.CORE_SAAS_PERSISTENCE !== "prisma") {
+    return createMemorySettlementUnitRunner(memoryRepository, getMemoryImpoundRepositoryForTests(), getMemoryManualSettlementStoreForTests());
+  }
+  const { createPrismaSettlementUnitRunner } = await import("./charge-prisma.repository.js");
+  return createPrismaSettlementUnitRunner();
+}
+
+// Leitor de contas do FAST-FAIL de pool — os MESMOS singletons/leitores do módulo financeiro nos dois modos
+// (invalid_account_reference / account_inactive com a mesma precedência pública do payTitle).
+async function createDefaultSettlementAccountReader(): Promise<AccountReader> {
+  if (env.CORE_SAAS_PERSISTENCE !== "prisma") {
+    const { getMemoryFinancialAccountRepositoryForTests } = await import("../financial-accounts/financial-account.service.js");
+    const repository = getMemoryFinancialAccountRepositoryForTests();
+    return {
+      async findAccount(tenantId, accountId) {
+        const account = await repository.findById(tenantId, accountId);
+        if (!account) return undefined;
+        return { id: account.id, currency: account.currency, isActive: account.isActive, openingBalance: account.openingBalance };
+      },
+    };
+  }
+  const { createPrismaAccountReader } = await import("../financial-entries/financial-entry-prisma.repository.js");
+  return createPrismaAccountReader();
 }
