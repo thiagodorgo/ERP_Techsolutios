@@ -1,4 +1,4 @@
-import type { FinancialReportFilters, FinancialReportView, ReportDateType, ReportExportFormat } from "./report.types.js";
+import type { FinancialReportFilters, FinancialReportView, ReportDateType, ReportExportFormat, StockRecorte, StockReportFilters } from "./report.types.js";
 import { ReportError } from "./report.types.js";
 
 const VIEWS = new Set<FinancialReportView>(["receivable_open", "receivable_paid", "payable_open", "payable_paid"]);
@@ -26,6 +26,17 @@ export function parseFinancialReportFilters(query: Record<string, unknown>): Fin
     ...branch,
     ...yard,
   };
+}
+
+// B-LEG-M13-03 F1 — filtros do estoque em custódia (Emenda C747 F3): recorte visível
+// estoque|fora_do_estoque (padrão estoque; desconhecido ⇒ 400) + veículo por tipo (UUID opcional).
+const RECORTES = new Set<StockRecorte>(["estoque", "fora_do_estoque"]);
+
+export function parseStockReportFilters(query: Record<string, unknown>): StockReportFilters {
+  const recorte = query.recorte ?? "estoque";
+  if (typeof recorte !== "string" || !RECORTES.has(recorte as StockRecorte)) invalid("recorte_invalid");
+  const vehicleType = optionalUuid(query.vehicle_type_id ?? query.vehicleTypeId, "vehicle_type_id_invalid", "vehicleTypeId");
+  return { recorte: recorte as StockRecorte, ...vehicleType };
 }
 
 export function parsePagination(query: Record<string, unknown>): { limit: number; offset: number } {
@@ -56,7 +67,7 @@ function parseDate(value: unknown, reason: string): Date | undefined {
   return parsed;
 }
 
-function optionalUuid(value: unknown, reason: string, key: "branchId" | "yardId"): Partial<Record<"branchId" | "yardId", string>> {
+function optionalUuid(value: unknown, reason: string, key: "branchId" | "yardId" | "vehicleTypeId"): Partial<Record<"branchId" | "yardId" | "vehicleTypeId", string>> {
   if (value === undefined) return {};
   if (typeof value !== "string" || !UUID.test(value)) invalid(reason);
   return { [key]: value } as Record<typeof key, string>;

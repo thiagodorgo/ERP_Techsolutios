@@ -1636,6 +1636,14 @@ Rotas tenant-scoped; a organização e o usuário vêm somente do ator autentica
 
 Filtros: `view`, `date_type=issue|due|payment`, `from`, `to`, `branch_id`, `yard_id`, `limit`, `offset`. Lista e arquivo usam a mesma consulta; o arquivo inclui a linha `TOTAL`. A auditoria não grava `tenant_id`, nome de pessoa, conteúdo de célula ou caminho de armazenamento.
 
+### 4.2 Estoque em custódia (B-LEG-M13-03)
+
+| Método | Caminho | Permissões | Descrição |
+|---|---|---|---|
+| GET | `/api/v1/reports/stock` | `reports:read` + `reports:money:read` | Veículos em custódia com dias (motor de diárias, `asOf = min(now, frozen_at)`) e saldos lado a lado: `integralDue` (o mesmo `balance` da guia de débitos) e `cappedDue` (diárias até o teto `reports.stock_valuation_daily_cap_days`, padrão 180). Totais do conjunto inteiro, independentes de `limit`/`offset`. |
+
+Filtros: `recorte=estoque|fora_do_estoque` (padrão `estoque`), `vehicle_type_id` (UUID), `limit` (1–200, padrão 50), `offset` (0–1.000.000). `recorte=fora_do_estoque` lista os excluídos da valorização (restrição THEFT/RENAJUD ativa ou status de leilão) com `hasActiveExclusion=true` e `days`, sem saldos; `total`, `totalIntegral` e `totalCapped` são sempre do conjunto `estoque` (na visão `fora_do_estoque` vêm zerados). A organização vem só do ator autenticado (`tenant_id` na query é ignorado) e o escopo do ator (filiais/pátios concedidos) é aplicado no servidor; a resposta nunca traz `tenant_id`, tarifa, valor unitário, tipo da restrição ou caso judicial.
+
 ## 5. Nota de manutenção
 
 Contratos versionados por **data/bloco** quando relevante
