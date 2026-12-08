@@ -210,6 +210,7 @@ US$5, Enterprise US$15); ToS PROÍBE cachear ETA (só lat/lng 30 dias) → não 
 mas infra ~US$1-3k/mês AWS + drill de restore. ORS hospedado grátis 2500/dia mas exporta coordenada (art.33 LGPD). **Decisão:**
 Fase 1 = haversine "~X km (linha reta)" + tempo "~Y min (estimado, sem trânsito)" (dist÷~28km/h + disclaimer) — honesto,
 completo, US$0, sem dep. ETA por rota real = **junta-5 + PD** (Fase 2, só se o dono quiser). Revalidar preço por WebFetch no dia do PR de Fase 2.
+Superado em 2026-12-07 por `D-MAPA-100-AWS`/`D-DONO-0712-GRAVES-E-MAPA`: rota real passa a Amazon Location (sa-east-1) com junta de 3 unânime (P10).
 
 ---
 
@@ -2475,3 +2476,85 @@ público) · **11 correções aplicadas** (2 fatos derrubados e reescritos — F
 fontes trocadas ou completadas — F19, F26, F30 e F41; 4 ressalvas registradas — F8, F33, F34 e F42).
 
 ENTREGA-CONCLUIDA
+
+---
+
+## PD-008 — Amazon Location (AWS): mapa, rota, pedágio e endereço em sa-east-1 (2026-12-07)
+
+Contexto/pergunta: o caminho operacional de mapa depende hoje de terceiros — tiles OpenFreeMap na
+base web (`mapStyle.ts`), espelho Google opcional (`VITE_MAPS_PROVIDER=google`), Nominatim na
+geocodificação de desenvolvimento — e não tem rota pela rua: distância = haversine "linha reta" e
+tempo = distância ÷ velocidade média "sem trânsito" (PD-006, Fase 1). Pergunta do dono (03/12/2026):
+o caminho de mapa pode rodar 100% na AWS (Amazon Location), na região São Paulo — mapa base nas
+cores Pátio Sul, rota pela rua com trânsito, pedágio, geocodificação e autocomplete — sem terceiro
+no meio? Pesquisa em 2026-12-04 (00:00–00:20 UTC), só em fontes oficiais da AWS; estudo completo,
+com roteiro de teste real e premissas de custo, fora do repo (`EXEC/estudos/estudo-mapa-aws-0312.md`,
+2026-12-03/04).
+
+Achado (fontes datadas no fim):
+- `sa-east-1` (São Paulo) tem Maps, Places e Routes — endpoints `maps.geo`, `places.geo` e
+  `routes.geo` (F3) —, com menor latência para o Brasil.
+- Autenticação por API key permite REST **sem pacote novo** (`fetch` nativo); o MapLibre GL — já
+  instalado no front — consome o estilo v2 da AWS com uma chave **só de mapa** (F4/F15). Pacote
+  novo, se algum dia for preciso, segue junta de 5 + PD.
+- Rota: `CalculateRoutes` com `TravelMode:"Car"` e `DepartNow:true` traz trânsito ao vivo (F9/F10);
+  no Brasil **não há rota de caminhão** ("Unsupported" — F6): guincho roteia como carro. Pedágio
+  via `LegAdditionalFeatures:["Tolls"]`, que move a chamada para uma faixa de preço mais cara da
+  Routes (F11 — números só fora do repo).
+- Endereço: `Geocode` com `IntendedUse:"Storage"` permite **gravar** o resultado na OS (F12);
+  autocomplete com balde `Label` devolve só o rótulo, sem coordenada (F13).
+- Termos (F7/F8, §82): atribuição obrigatória, não remover/esconder (§82.10) e nenhum logo do ERP
+  sobre o mapa (§82.4.f); proibido cachear tile (§82.4.a); geocodificação guardada exige
+  `IntendedUse:"Storage"` (§82.4.a(ii)); o pedido de rota pode ser processado fora do Brasil pelo
+  fornecedor de dados do mapa — aceite do dono com aviso de privacidade atualizado (P7).
+- Cobertura/qualidade no Brasil e modos de viagem documentados (F6); franquia mensal e desconto por
+  volume nas páginas oficiais (F1/F2/F5/F11/F13). Valores, estimativas e tetos ficam **FORA** do
+  repo público (estudo + cofre); a guarda G-SEM-PRECO
+  (`tests/b-mapa-aws-terceiros-guard.test.ts`) derruba PR que trouxer preço a esta seção ou à
+  seção nova da KB.
+
+Decisão do dono (registros em `agent-orchestration/controle/decisoes.md`): 03/12 A–D e 04/12 P1–P10
+(`D-MAPA-100-AWS`) — caminho de mapa 100% AWS em `sa-east-1`; recolorir o estilo da AWS nas cores
+Pátio Sul (uma aparência só; conferir os termos ANTES — se não puder, PARA e volta ao dono);
+guincho roteia como carro com rótulo "tempo estimado para carro, com trânsito"; Nominatim
+removido; ViaCEP e o botão "Ir para a coleta" ficam como exceções declaradas; chave de servidor
+agora, sem pacote (papel IAM quando o servidor estiver na AWS, com junta de dependência);
+privacidade aceita com aviso atualizado citando a AWS e fornecedores; tetos de gasto aprovados com
+alarmes e corte automático para linha reta no teto diário (números só fora do repo); TUDO JUNTO no
+primeiro pacote (mapa base, rota de rua, tempo com trânsito, geocodificação, pedágio e
+autocomplete); junta de **3 unânime** em todos os blocos do mapa (dependência nova segue 5).
+07/12 (`D-DONO-0712-GRAVES-E-MAPA`): P-MAPA-1 = pedágio só na rota escolhida; P-MAPA-2 = o aviso
+novo exige reaceite do guincheiro; P-MAPA-3 = teto por organização; P-MAPA-4 = o navegador recebe
+chave só de mapa, restrita ao domínio, com validade e alarme.
+
+O que muda no sistema (fatias B-MAPA-AWS-00..08 do plano `plano-B-MAPA-AWS.md`): governança e
+registro (este PR); serviço de rota pela rua no backend com cache Redis, tetos diários por
+organização, plano B honesto (`mode:"straight-line"` + `reason`) e as rotas
+`POST /api/v1/operations/map/routes` + `GET /api/v1/work-orders/:workOrderId/route` (contrato
+`operations_map_routes@2026-12.b-mapa-aws`); geocodificação AWS com o `nominatim-geocoder.ts`
+apagado; mapa base = estilo AWS recolorido Pátio Sul no lugar de OpenFreeMap/Google (saem o canvas
+Google e o loader); Mapa Operacional e aba Mapa da OS com rota pela rua e cartão "X km · Y min —
+tempo estimado para carro, com trânsito"; autocompletar de endereço em
+`GET /api/v1/geo/address-suggestions`; aviso de privacidade do app atualizado com reaceite. O
+cliente manda IDs, nunca coordenadas; nenhum log com coordenada, endereço, geometria ou chave.
+Nada liga sem o teste real na AWS com teto, apagando tudo no fim (Fatia 0, item B do dono).
+
+Fontes (todas acessadas em 2026-12-04, 00:00–00:20 UTC; oficiais AWS):
+F1 https://aws.amazon.com/location/pricing/ · F2 lista pública de preços da AWS, Amazon Location
+`sa-east-1`, https://pricing.us-east-1.amazonaws.com/offers/v1.0/aws/AmazonLocationService/current/sa-east-1/index.json
+(publicação 2026-09-11) · F3 https://docs.aws.amazon.com/general/latest/gr/location.html ·
+F4/F14 https://docs.aws.amazon.com/location/latest/developerguide/using-apikeys.html ·
+F5 https://docs.aws.amazon.com/location/latest/developerguide/maps-pricing.html ·
+F6 https://docs.aws.amazon.com/location/latest/developerguide/data-quality.html ·
+F7 https://docs.aws.amazon.com/location/latest/developerguide/data-attribution.html ·
+F8 https://aws.amazon.com/service-terms/ (§82 Amazon Location Service) ·
+F9 https://docs.aws.amazon.com/location/latest/APIReference/API_CalculateRoutes.html e
+https://docs.aws.amazon.com/location/latest/developerguide/calculate-routes.html ·
+F10 https://docs.aws.amazon.com/location/latest/APIReference/API_RouteTrafficOptions.html ·
+F11 https://docs.aws.amazon.com/location/latest/developerguide/routes-pricing.html ·
+F12 https://docs.aws.amazon.com/location/latest/APIReference/API_geoplaces_Geocode.html ·
+F13 https://docs.aws.amazon.com/location/latest/developerguide/places-pricing.html ·
+F15 https://docs.aws.amazon.com/location/latest/developerguide/auth-best-practices.html ·
+F16 https://docs.aws.amazon.com/location/latest/APIReference/API_geoapikeys_ApiKeyRestrictions.html ·
+F17 https://docs.aws.amazon.com/location/latest/APIReference/API_geoapikeys_DeleteKey.html ·
+F18 https://registry.npmjs.org/ (versões de pacotes — nenhum adotado; o caminho é sem pacote novo).
