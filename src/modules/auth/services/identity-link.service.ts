@@ -3,7 +3,14 @@ import { randomUUID } from "node:crypto";
 import type { Prisma, PrismaClient } from "@prisma/client";
 
 import { EnterpriseAuditLogService, type AuditLogWriter } from "../../core-saas/audit/audit-log.service.js";
-import { isPlatformRole } from "../../core-saas/permissions/catalog.js";
+import {
+  canonicalizePermission,
+  getRolePermissions,
+  isPlatformRole,
+  type Permission,
+  type TenantAssignableRole,
+} from "../../core-saas/permissions/catalog.js";
+import { LEGACY_ACCESS_ROLE_KEYS } from "../../core-saas/permissions/legacy-access.catalog.js";
 import { generateInitialPassword } from "../../authority/authority-password.js";
 import {
   assertRowsBelongToTenant,
@@ -12,6 +19,7 @@ import {
   withTenantRlsBudget,
   type TenantRlsBudget,
 } from "../../../database/rls.js";
+import { acquireNamedLockExclusive } from "../../../database/financial-period-lock.js";
 import { AuthSessionRepository } from "../repositories/auth-session.repository.js";
 import { LocalAuthCredentialRepository } from "../repositories/local-auth-credential.repository.js";
 import {
@@ -20,6 +28,7 @@ import {
 } from "../repositories/identity-link.repository.js";
 import { IdentityLinkEventRepository } from "../repositories/identity-link-event.repository.js";
 import { normalizePairIdentity } from "./identity-resolver.js";
+import { revokeIdentitySessionsForPairs } from "./identity-session-revocation.js";
 import { readActorPasswordFamily } from "./password-family.js";
 import { validateLocalPassword } from "./local-auth-credential.service.js";
 import { isTemporaryPasswordExpired } from "../temporary-password.rules.js";
@@ -106,6 +115,17 @@ export type AdminPasswordResetResult = {
   readonly affectedPatios: number;
 };
 
+
+// B-GRAVE-M11-2FA-RESET — o resultado da redefinição do 2º fator por administrador. Nenhuma linha
+// daqui carrega segredo: só o id do alvo e contagens.
+export type AdminSecondFactorResetResult = {
+  readonly userId: string;
+  readonly revokedEnrollments: number;
+  readonly revokedSessions: number;
+  // Quantos pátios tiveram o 2º fator revogado (o do ator incluído). Só o número: nenhum
+  // identificador de outro pátio sai (§2.8, paridade com a senha).
+  readonly affectedPatios: number;
+};
 // B-APP-ORG-2S (1.8.3 §2.3, P1 (a) do dono) — um par que recebe a provisória da redefinição.
 export type ResetPair = {
   readonly tenantId: string;
@@ -132,6 +152,142 @@ type ResetLinkRow = {
   readonly attachedVia: string;
   readonly userActive: boolean;
 };
+
+// B-GRAVE-M11-2FA-RESET (E-850, §3.6 do plano; D-DONO-0712-2FA-HIERARQUIA-A, Q1 = A) — régua de
+// hierarquia dos papéis DE TENANT: número MENOR = papel MAIS ALTO. `tenant_admin` e os papéis de
+// plataforma estão FORA da comparação (§3.2 passo 4b).
+// VOLTA A-952-01 (em-2fa-952-fb-954, §2 item 3): os `legacy_*` PRINCIPAIS deixam de ficar todos no
+// degrau mais baixo e ocupam o degrau do perfil canônico equivalente (inclusão de permissões medida no
+// catálogo); os 10 `legacy_complement_*` seguem em `UNRANKED_TENANT_ROLE_RANK`, porque complemento não
+// é perfil — soma a um principal. A tabela é o degrau do NOME; o PODER do par vem de `resetTargetRank`.
+// A cobertura é exaustiva POR TIPO: papel novo em `TenantAssignableRole` sem entrada aqui
+// quebra o `npm run check` (`satisfies`) — a omissão nunca vira permissão.
+const TENANT_ROLE_RANK = {
+  tenant_admin: 0,
+  manager: 1,
+  operator: 2,
+  finance: 3,
+  field_dispatcher: 4,
+  inventory: 5,
+  field_technician: 6,
+  technician: 7,
+  auditor: 8,
+  viewer: 9,
+  support: 10,
+  legacy_consultation: 9,
+  legacy_management_consultation: 8,
+  legacy_yard_operator: 5,
+  legacy_release_operator: 4,
+  legacy_yard_supervisor: 2,
+  legacy_unit_manager: 1,
+  legacy_unit_authority_manager: 1,
+  legacy_finance: 3,
+  legacy_complement_void_impound: 11,
+  legacy_complement_revert_release: 11,
+  legacy_complement_issue_fiscal_document: 11,
+  legacy_complement_manage_fiscal_documents: 11,
+  legacy_complement_read_fiscal_documents: 11,
+  legacy_complement_manage_financial_titles: 11,
+  legacy_complement_manage_users: 11,
+  legacy_complement_notify_presentations: 11,
+  legacy_complement_transport_authorizations: 11,
+  legacy_complement_management_reports: 11,
+} as const satisfies Record<TenantAssignableRole, number>;
+
+// Papel fora da régua — ou conjunto vazio — fica no degrau mais BAIXO: falha fechada para o ATOR, que
+// assim não alcança ninguém. VOLTA A-952-01 (R1): "fora da régua" é a chave que NÃO é, letra por letra,
+// uma chave de `TENANT_ROLE_RANK` — maiúscula, espaço, papel de plataforma ou papel inventado contam
+// como DESCONHECIDOS e não são normalizados. No ATOR o desconhecido vale este degrau; no ALVO vale
+// `ACCESS_MANAGER_RANK`. Os papéis do alvo chegam aqui já filtrados pelo passo 4 (`isPlatformRole`) e
+// vêm da tabela `roles`, provisionada a partir deste mesmo catálogo.
+const UNRANKED_TENANT_ROLE_RANK = 11;
+
+// Chave canônica = a que é, letra por letra, uma chave da régua. `isTenantAssignableRole` normaliza
+// (`trim` + minúsculas) e por isso deixava passar "Manager": `TENANT_ROLE_RANK["Manager"]` é
+// `undefined`, `Math.min(11, undefined)` é `NaN` e toda comparação com `NaN` é falsa — no head, alvo
+// com a chave fora da forma exata nunca era recusado pela régua (R1, medido por execução).
+function isCanonicalTenantRoleKey(role: string): role is TenantAssignableRole {
+  return Object.hasOwn(TENANT_ROLE_RANK, role);
+}
+
+function tenantRoleRankOf(role: string): number {
+  return isCanonicalTenantRoleKey(role) ? TENANT_ROLE_RANK[role] : UNRANKED_TENANT_ROLE_RANK;
+}
+
+// O papel MAIS ALTO do conjunto = o MENOR número da régua (§3.6). Depois da VOLTA A-952-01 é usada só
+// dentro de `resetTargetRank`; o degrau do ATOR vem de `minActorRoleRank`.
+function minTenantRoleRank(roles: readonly string[]): number {
+  return roles.reduce((lowest, role) => Math.min(lowest, tenantRoleRankOf(role)), UNRANKED_TENANT_ROLE_RANK);
+}
+
+// VOLTA A-952-01 (§2 item 1 da emenda) — lista FECHADA das permissões que dão PODER DE GESTÃO DE
+// ACESSO: o par que carrega uma delas fica no degrau do `tenant_admin`, porque ele muda quem tem
+// acesso. Tratá-lo como degrau mais baixo era o buraco do A-952-01 (o Gestor de unidade carrega
+// users.manage e roles.manage pelo perfil e ainda assim era lido como o último degrau, então qualquer
+// ator menor lhe redefinia o 2º fator). Leitura do planejador, declarada (§A6): quem administra acesso
+// vale como `tenant_admin`. O censo do T-32 segura permissão nova sem classificação.
+export const ACCESS_MANAGEMENT_PERMISSIONS = [
+  "users.manage",
+  "roles.manage",
+  "tenant.manage",
+  "sessions:revoke",
+  "authority_credentials:manage",
+  "platform:users:create_admin",
+] as const satisfies readonly Permission[];
+
+const ACCESS_MANAGER_RANK = 0;
+
+const accessManagementPermissionKeys = new Set<string>(ACCESS_MANAGEMENT_PERMISSIONS);
+
+// Compara a chave CRUA e a CANÔNICA: a permissão persistida em `role_permissions` e em
+// `user_permission_grants` pode vir fora da forma do catálogo, e a mesma chave com caixa ou espaço
+// diferentes continua sendo reconhecida — não é por um espaço a mais que um administrador de acesso
+// deixa de ser alcançado.
+function isAccessManagementPermission(key: string): boolean {
+  return accessManagementPermissionKeys.has(key) || accessManagementPermissionKeys.has(canonicalizePermission(key) ?? key);
+}
+
+// Poder pelo CATÁLOGO. Recebe só chave canônica — a linha 2 de `resetTargetRank` já recusou as demais
+// — porque `getRolePermissions` indexa a chave crua (`catalog.ts`).
+function catalogRoleManagesAccess(role: TenantAssignableRole): boolean {
+  return getRolePermissions(role).some(isAccessManagementPermission);
+}
+
+// VOLTA A-952-01 (§4 item 3 da emenda, com a ORDEM do R1) — degrau do ALVO (o par da organização do
+// ator e cada par da família). Mede o PODER, não só o NOME. As quatro linhas de decisão são ÂNCORAS de
+// mutação (M18..M21): ordem e literais não mudam sem emenda.
+export function resetTargetRank(roleKeys: readonly string[], heldPermissionKeys: readonly string[]): number {
+  if (heldPermissionKeys.some(isAccessManagementPermission)) return ACCESS_MANAGER_RANK;
+  if (roleKeys.some((role) => !isCanonicalTenantRoleKey(role))) return ACCESS_MANAGER_RANK;
+  if (roleKeys.filter(isCanonicalTenantRoleKey).some(catalogRoleManagesAccess)) return ACCESS_MANAGER_RANK;
+  return minTenantRoleRank(roleKeys);
+}
+
+// D-DONO-0912-HIERARQUIA-3-SIM (D1/D2) — o Gestor de unidade redefine o 2º fator de quem está ABAIXO
+// dele: `legacy_unit_manager` e `legacy_unit_authority_manager` entram na régua com o degrau da tabela
+// (1). Todo OUTRO papel legado — os outros 6 principais e os 10 complementos, inclusive o "Gestão de
+// usuários" — segue sem alcance nenhum, e chave fora da forma exata também (R1). O poder do ATOR nunca
+// sobe o degrau dele além do que a tabela diz: é exatamente o buraco que a Q1 fechou.
+const LEGACY_ACTOR_ROLES_WITH_REACH = new Set<string>([
+  "legacy_unit_manager",
+  "legacy_unit_authority_manager",
+]);
+
+const legacyActorRoles = new Set<string>(LEGACY_ACCESS_ROLE_KEYS);
+
+// Degrau do ATOR: o MENOR número entre os papéis do claim, ou o degrau mais baixo assim que aparece
+// uma chave desconhecida ou um legado sem alcance. Falha fechada — nunca `NaN`.
+export function minActorRoleRank(roles: readonly string[]): number {
+  let lowest = UNRANKED_TENANT_ROLE_RANK;
+
+  for (const role of roles) {
+    if (!isCanonicalTenantRoleKey(role)) return UNRANKED_TENANT_ROLE_RANK;
+    if (legacyActorRoles.has(role) && !LEGACY_ACTOR_ROLES_WITH_REACH.has(role)) return UNRANKED_TENANT_ROLE_RANK;
+    lowest = Math.min(lowest, TENANT_ROLE_RANK[role]);
+  }
+
+  return lowest;
+}
 
 // Orçamento da transação do reset (S1): espera por conexão, duração da transação e os timeouts LOCAIS
 // de trava e de statement (src/database/rls.ts, withTenantRlsBudget). Estourar qualquer um vira 503
@@ -803,6 +959,325 @@ export class IdentityLinkService {
 
       throw resetUnavailableError();
     }
+  }
+
+  // POST /auth/users/:userId/reset-second-factor (B-GRAVE-M11-2FA-RESET, N-1/N-2/N-3) — o
+  // administrador da organização ATIVA redefine o 2º fator de um usuário DELA que perdeu o aparelho.
+  // É a MESMA máquina do reset de senha (guards fixos, família de pares, orçamento, RLS, auditoria
+  // allowlist); muda só a escrita: em vez da provisória, REVOGA o enrollment pendente/ativo, invalida
+  // os códigos de recuperação vivos, fecha os desafios abertos e derruba as sessões. O cadastro
+  // forçado do 05F reemite o autenticador no próximo acesso. Regras:
+  //   1. o alvo existe NA organização ativa (senão 404 `user_not_found`, também para o de outra
+  //      organização) e está ativo (senão 409 `user_inactive`);
+  //   2. alvo com papel de PLATAFORMA → 403 `target_not_manageable` (paridade com a senha);
+  //   3. E-850 (D-DONO-0712-2FA-HIERARQUIA-A, Q1 = A): `users.manage` também é concedível
+  //      INDIVIDUALMENTE, então ator sem `tenant_admin` e sem papel de plataforma NÃO redefine o 2º
+  //      fator de alvo com papel MAIOR OU IGUAL ao seu → 403 `target_not_manageable`. VOLTA
+  //      A-952-01: o degrau do ALVO é `resetTargetRank` — mede o PODER do par (catálogo,
+  //      `role_permissions` do pátio e concessão individual `allow` não revogada), não só o NOME do
+  //      papel — e o do ATOR é `minActorRoleRank` (D-DONO-0912-HIERARQUIA-3-SIM: o Gestor de unidade
+  //      alcança quem está abaixo dele; todo outro papel legado não alcança ninguém);
+  //   4. vínculo do par travado FOR UPDATE e família de pares do grupo vigente (religação, ou vínculo
+  //      ativo fora do grupo → 409 `identity_linked_elsewhere`);
+  //   5. qualquer erro fora dos seis reasons fixos → 503 `reset_unavailable`, nada muda (UEM-03).
+  async resetSecondFactorByAdmin(
+    actor: AuthenticatedActor,
+    targetUserId: string,
+  ): Promise<AdminSecondFactorResetResult> {
+    if (targetUserId === actor.userId) throw identityLinkError(409, "CONFLICT", "cannot_reset_self", "Another administrator must reset your own second factor.");
+
+    const budget = this.options.resetBudget ?? ADMIN_RESET_BUDGET;
+    // Prazo contado ANTES de abrir a transação: o Prisma não cancela a instrução bloqueada quando o
+    // `timeout` vence, então quem decide é este relógio (sonda da S1·f).
+    const resetDeadline = Date.now() + budget.timeout;
+    // A mesma hora em todos os pares da família (B-APP-ORG-2S).
+    const now = new Date();
+
+    try {
+      return await withTenantRlsBudget(
+        this.prisma,
+        actor.tenantId,
+        budget,
+        async (tx) => {
+          const target = await tx.user.findFirst({
+            where: { id: targetUserId, tenant_id: actor.tenantId },
+            select: { id: true, email: true, status: true },
+          });
+
+          if (!target) {
+            throw identityLinkError(404, "NOT_FOUND", "user_not_found", "User not found.");
+          }
+
+          if (target.status !== "active") {
+            throw identityLinkError(
+              409,
+              "CONFLICT",
+              "user_inactive",
+              "The user is inactive. Reactivate the user before resetting the second factor.",
+            );
+          }
+
+          // P-RESET-AUTORIDADE — os papéis do alvo são lidos NESTA organização, sob o GUC da organização
+          // ativa, na mesma transação, depois do 404 e do 409 `user_inactive`; recusa fixa, nada muda.
+          const targetAssignments = await tx.userRoleAssignment.findMany({
+            where: { tenant_id: actor.tenantId, user_id: target.id },
+            select: { role: { select: { key: true } } },
+          });
+
+          if (targetAssignments.some((assignment) => isPlatformRole(assignment.role.key))) throw targetNotManageableError();
+
+          // E-850 (Q1 = A) — régua de hierarquia ator × alvo, fail-closed: `tenant_admin` e papel de
+          // plataforma estão FORA da comparação. A leitura dos papéis do alvo é a MESMA do passo 4; o
+          // PODER do par (catálogo, `role_permissions` deste pátio e concessão individual `allow` não
+          // revogada) vem de `readPairHeldPermissionKeys`, sob o GUC que já está na organização do
+          // ator — a recusa continua dentro de `withTenantRlsBudget`, antes de qualquer escrita.
+          const actorHasOrgAdmin = actor.roles.includes("tenant_admin");
+          const actorHasPlatform = actor.roles.some((role) => isPlatformRole(role));
+
+          if (!actorHasOrgAdmin && !actorHasPlatform) {
+            const actorRank = minActorRoleRank(actor.roles);
+            const targetRank = resetTargetRank(targetAssignments.map((assignment) => assignment.role.key), await this.readPairHeldPermissionKeys(tx, actor.tenantId, target.id, resetDeadline));
+
+            if (targetRank <= actorRank) throw targetNotManageableError();
+          }
+
+          // T1 (UEM-02) + GR5 — a identidade lida como pista ordena as travas; a identidade definitiva
+          // vem da linha do próprio par sob FOR UPDATE.
+          const hintedIdentityId = await this.identityOfPair(tx, actor.tenantId, target.id);
+          if (hintedIdentityId !== null) await this.lockEarlierLinksOfIdentity(tx, actor.tenantId, hintedIdentityId, resetDeadline);
+          let pairLink = await this.selectLinkOfPairForUpdate(tx, actor.tenantId, target.id);
+
+          if (!pairLink) {
+            // Par sem vínculo ainda (fora do backfill): normaliza e trava.
+            await normalizePairIdentity(tx, actor.tenantId, target.id);
+            pairLink = await this.selectLinkOfPairForUpdate(tx, actor.tenantId, target.id);
+          }
+
+          if (!pairLink) {
+            throw resetUnavailableError();
+          }
+
+          // Pista divergiu da linha travada: classifica a identidade confirmada e não grava nada.
+          if (hintedIdentityId !== null && pairLink.identity_id !== hintedIdentityId) {
+            await this.resolveResetFamily(tx, actor.tenantId, pairLink, resetDeadline);
+            throw resetUnavailableError();
+          }
+
+          const actorTenant = await tx.tenant.findUnique({ where: { id: actor.tenantId }, select: { name: true } });
+          const actorTenantName = actorTenant?.name ?? "";
+
+          const ownPair: ResetPair = { tenantId: actor.tenantId, userId: target.id };
+          const writtenPairs: ResetPair[] = [];
+          let pendingPairs: ResetPair[];
+          let revokedEnrollments = 0;
+          let invalidatedCodes = 0;
+
+          do {
+            const found = await this.resolveResetFamily(tx, actor.tenantId, pairLink, resetDeadline);
+            pendingPairs = [ownPair, ...found].filter((pair) => !writtenPairs.some((done) => sameResetPair(done, pair))).sort(byResetPair);
+            // VOLTA A-01 — a régua do passo 4b vale em CADA pátio da família, com o papel do par lido
+            // no pátio do par e ANTES de qualquer escrita desta volta. O par da organização do ator já
+            // passou pelo passo 4b e fica de fora; se um par falha, o reset inteiro é recusado.
+            await this.assertFamilyPairsManageable(tx, actor, pendingPairs.filter((pair) => !sameResetPair(pair, ownPair)), resetDeadline);
+            for (const pair of pendingPairs) {
+              // `updated_by` é o ator só no par da organização dele; nos pares peer a ação é de sistema.
+              const revoked = await this.revokePairSecondFactor(
+                tx,
+                pair,
+                sameResetPair(pair, ownPair) ? actor.userId : null,
+                now,
+              );
+
+              if (revoked.revokedEnrollment) revokedEnrollments += 1;
+              invalidatedCodes += revoked.invalidatedCodes;
+            }
+            writtenPairs.push(...pendingPairs);
+          } while (pendingPairs.length > 0);
+
+          const family = writtenPairs.filter((pair) => pair !== ownPair);
+
+          const revokedSessions = await revokeIdentitySessionsForPairs(tx, [ownPair, ...family]);
+
+          for (const pair of family) await this.recordPeerSecondFactorResetAudit(tx, pair, actorTenantName);
+
+          // O GUC fica na última organização sondada pela família: repor o da organização do ator.
+          await setTenantRlsContext(tx, actor.tenantId);
+          await this.recordAudit(tx, {
+            tenantId: actor.tenantId,
+            actorId: actor.userId,
+            actorType: "user",
+            action: "user.second_factor_reset",
+            resourceType: "user",
+            resourceId: target.id,
+            outcome: "success",
+            severity: "warning",
+            // Allowlist: só contagens — sem segredo, sem hash, sem id ou nome de outra organização.
+            metadata: {
+              revoked_enrollments: revokedEnrollments,
+              revoked_sessions: revokedSessions,
+              affected_patios: family.length + 1,
+              invalidated_recovery_codes: invalidatedCodes,
+            },
+          });
+
+          return {
+            userId: target.id,
+            revokedEnrollments,
+            revokedSessions,
+            affectedPatios: family.length + 1,
+          };
+        },
+      );
+    } catch (error) {
+      if (isIdentityLinkError(error)) {
+        throw error;
+      }
+
+      throw resetUnavailableError();
+    }
+  }
+
+  // VOLTA A-01 (em-2fa-volta-cl-0912; D-DONO-0712-2FA-HIERARQUIA-A, Q1 = A) — a régua de hierarquia do
+  // passo 4b passa a valer em CADA pátio da família, com o papel do par lido NO pátio do par, sob o GUC
+  // dele, na mesma transação e ANTES de qualquer escrita. Um par que falha recusa o reset INTEIRO com
+  // 403 `target_not_manageable`, e como a recusa é um `identityLinkError` lançado dentro de
+  // `withTenantRlsBudget`, a transação desfaz o que as voltas anteriores já tinham gravado. Regras, na
+  // ordem do plano:
+  //   1. par com papel de plataforma → 403 (paridade com o passo 4);
+  //   2. ator com papel de plataforma → passa (paridade com o passo 4b);
+  //   3. senão, `pairRank <= familyActorRank` → 403.
+  // Leitura declarada do planejador (§A6), que o dono pode desfazer: no pátio do próprio ator o
+  // `tenant_admin` está fora da régua (Q1 = A); nos pátios irmãos ele NÃO tem essa exceção — a
+  // autoridade dele vem do pátio dele, não do irmão —, então compara como degrau 0 (fail-closed).
+  // Par da família INATIVO também passa pela régua: conta inativa pode ser reativada, e o reset revoga
+  // o 2º fator dela. `actorHasOrgAdmin`/`actorHasPlatform` são as MESMAS expressões do passo 4b (função
+  // pura de `actor.roles`), nunca uma régua paralela; o GUC é reposto pelo próprio fluxo (cada
+  // `revokePairSecondFactor` e a reposição antes da auditoria final já o fazem).
+  private async assertFamilyPairsManageable(
+    tx: Prisma.TransactionClient,
+    actor: AuthenticatedActor,
+    pairs: readonly ResetPair[],
+    deadline: number,
+  ): Promise<void> {
+    const actorHasOrgAdmin = actor.roles.includes("tenant_admin");
+    const actorHasPlatform = actor.roles.some((role) => isPlatformRole(role));
+    const familyActorRank = actorHasOrgAdmin ? 0 : minActorRoleRank(actor.roles);
+
+    for (const pair of pairs) {
+      await setTenantRlsContext(tx, pair.tenantId);
+
+      const assignments = await tx.userRoleAssignment.findMany({
+        where: { tenant_id: pair.tenantId, user_id: pair.userId },
+        select: { tenant_id: true, role: { select: { key: true } } },
+      });
+
+      assertDeadline(deadline);
+      // Canário: linha de outro pátio sob o contexto da volta derruba o reset (vira 503 pelo `catch`),
+      // nunca vira resultado.
+      assertRowsBelongToTenant(assignments.map(({ tenant_id }) => ({ tenantId: tenant_id })), pair.tenantId, "user_role_assignments");
+
+      if (assignments.some((assignment) => isPlatformRole(assignment.role.key))) {
+        throw targetNotManageableError();
+      }
+      if (actorHasPlatform) continue;
+
+      const pairRank = resetTargetRank(assignments.map((assignment) => assignment.role.key), await this.readPairHeldPermissionKeys(tx, pair.tenantId, pair.userId, deadline));
+
+      if (pairRank <= familyActorRank) throw targetNotManageableError();
+    }
+  }
+
+  // VOLTA A-952-01 (§4 item 5 da emenda em-2fa-952-fb-954) — o PODER que o par carrega NAQUELE pátio,
+  // lido sob o GUC que o chamador JÁ pôs (no passo 4b é o da organização do ator; na família é o do
+  // par, posto pelo `setTenantRlsContext` do laço). Duas fontes, as MESMAS que a autorização de fato
+  // usa: as permissões dos papéis atribuídos ao par (`role_permissions`, pelo select aninhado) e as
+  // concessões INDIVIDUAIS `effect = "allow"` não revogadas. Não se olha data nem negação — concessão
+  // vencida, agendada ou anulada por um `deny` ainda conta: a régua é fechada e sem relógio, e quem a
+  // quer fora revoga (leitura do planejador, declarada no §3 da emenda). Método NOVO de propósito: as
+  // chaves de censo nascem com nome novo e nenhuma chave existente muda de contagem.
+  private async readPairHeldPermissionKeys(
+    tx: Prisma.TransactionClient,
+    tenantId: string,
+    userId: string,
+    deadline: number,
+  ): Promise<string[]> {
+    const roleRows = await tx.userRoleAssignment.findMany({
+      where: { tenant_id: tenantId, user_id: userId },
+      select: { tenant_id: true, role: { select: { role_permissions: { select: { permission: { select: { key: true } } } } } } },
+    });
+
+    assertDeadline(deadline);
+    // Canário: linha de outro pátio sob o contexto da volta derruba o reset (vira 503 pelo `catch`),
+    // nunca vira poder do par.
+    assertRowsBelongToTenant(roleRows.map(({ tenant_id }) => ({ tenantId: tenant_id })), tenantId, "user_role_assignments");
+
+    const grantRows = await tx.userPermissionGrant.findMany({
+      where: { tenant_id: tenantId, user_id: userId, effect: "allow", revoked_at: null },
+      select: { tenant_id: true, permission: { select: { key: true } } },
+    });
+
+    assertDeadline(deadline);
+    assertRowsBelongToTenant(grantRows.map(({ tenant_id }) => ({ tenantId: tenant_id })), tenantId, "user_permission_grants");
+
+    return [
+      ...roleRows.flatMap((row) => row.role.role_permissions.map((rp) => rp.permission.key)),
+      ...grantRows.map((row) => row.permission.key),
+    ];
+  }
+
+  // B-GRAVE-M11-2FA-RESET (N-2) — revoga o 2º fator de UM par. Trava os dois fluxos de conta na ordem
+  // fixa (`mfa` depois `mfa-login` — as MESMAS chaves de `lockUserSecurityFlow`, o que serializa com o
+  // enroll e com o desafio em voo; cada fluxo alheio toma uma só trava, logo não há ciclo), revoga o
+  // enrollment pendente/ativo, invalida os códigos de recuperação vivos e fecha os desafios abertos.
+  // Os códigos já usados ficam como histórico; o re-enroll apaga todos (§2.3).
+  private async revokePairSecondFactor(
+    tx: Prisma.TransactionClient,
+    pair: ResetPair,
+    actorUserId: string | null,
+    now: Date,
+  ): Promise<{ revokedEnrollment: boolean; invalidatedCodes: number }> {
+    await setTenantRlsContext(tx, pair.tenantId);
+    await acquireNamedLockExclusive(tx, `account_security:${pair.tenantId}:${pair.userId}:mfa`);
+    await acquireNamedLockExclusive(tx, `account_security:${pair.tenantId}:${pair.userId}:mfa-login`);
+
+    const updatedBy = actorUserId;
+    const enrollment = await tx.mfaEnrollment.updateMany({
+      where: { tenant_id: pair.tenantId, user_id: pair.userId, status: { in: ["pending", "active"] } },
+      data: { status: "revoked", revoked_at: now, failed_attempts: 0, locked_until: null, updated_by: updatedBy },
+    });
+    const invalidatedCodes = await tx.mfaRecoveryCode.updateMany({
+      where: { tenant_id: pair.tenantId, user_id: pair.userId, used_at: null },
+      data: { used_at: now, updated_by: updatedBy },
+    });
+
+    // Fecha a janela de um desafio emitido ANTES do reset (não o marca como consumido).
+    await tx.mfaLoginChallenge.updateMany({
+      where: { tenant_id: pair.tenantId, user_id: pair.userId, consumed_at: null, revoked_at: null },
+      data: { revoked_at: now },
+    });
+
+    return { revokedEnrollment: enrollment.count === 1, invalidatedCodes: invalidatedCodes.count };
+  }
+
+  // B-GRAVE-M11-2FA-RESET (N-3) — no outro pátio atingido: o técnico DAQUELE pátio e o NOME do pátio
+  // que gerou. Sem identificador de outro pátio, sem o ator de fora, sem segredo nem código.
+  private async recordPeerSecondFactorResetAudit(
+    tx: Prisma.TransactionClient,
+    pair: ResetPair,
+    originPatioName: string,
+  ): Promise<void> {
+    await setTenantRlsContext(tx, pair.tenantId);
+    await this.recordAudit(tx, {
+      tenantId: pair.tenantId,
+      actorId: null,
+      actorType: "system",
+      action: "user.second_factor_reset_by_group_patio",
+      resourceType: "user",
+      resourceId: pair.userId,
+      outcome: "success",
+      severity: "warning",
+      metadata: { origin_patio_name: originPatioName },
+    });
   }
 
   // Gancho da troca de senha (§5.5) — armado; desde o B-USERS-ACESSO-SEG (S7) é chamado pela troca

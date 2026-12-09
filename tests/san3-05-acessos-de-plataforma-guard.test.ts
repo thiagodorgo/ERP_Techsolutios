@@ -1072,6 +1072,65 @@ const NOVAS: ReadonlyMap<string, string> = new Map([
     k("L1", "src/modules/subscription-billing/plans/subscriptions-prisma.repository.ts", "PrismaSubscriptionsRepository.work", "t.tenantSubscriptionAddon", "tenantSubscriptionAddon.updateMany", "tenant_subscription_addons", "PARAMETRO(t)", "×1"),
     "B-PROV-MODELOS-PATIO J01: work closure do closeAddon; mesmo padrao de contexto.",
   ],
+  // B-GRAVE-M11-2FA-RESET — as 7 chaves do reset do 2º fator por administrador (emenda de topo
+  // em-2fa-a5dt-871, saída 2): 6 L1 de `resetSecondFactorByAdmin`/`revokePairSecondFactor` e 1 L2 do
+  // arquivo NOVO identity-session-revocation.ts. Coladas da saída do gerador; gerador e WRAPPERS intocados.
+  [
+    k("L1", "src/modules/auth/services/identity-link.service.ts", "IdentityLinkService.resetSecondFactorByAdmin", "tx.user", "user.findFirst", "users", "PARAMETRO(tx de callback de withTenantRlsBudget)", "×1"),
+    "B-GRAVE-M11-2FA-RESET: o alvo e lido por id + tenant_id no tx do callback de `withTenantRlsBudget`, cujo setter do GUC da organizacao do ator e a 1a instrucao da transacao; sem a linha, 404 `user_not_found` (alvo de outra organizacao cai no MESMO 404, sem vazar existencia), e `status` diferente de `active` da 409 `user_inactive`. Espelha 1:1 a leitura de `resetPasswordByAdmin`. Provado em tests/b-grave-m11-2fa-reset-db.test.ts (T-03, T-05). Chave registrada tambem em tests/fixtures/census-contracts/t13/changes/b-grave-m11-2fa-reset-t13.json.",
+  ],
+  [
+    k("L1", "src/modules/auth/services/identity-link.service.ts", "IdentityLinkService.resetSecondFactorByAdmin", "tx.userRoleAssignment", "userRoleAssignment.findMany", "user_role_assignments", "PARAMETRO(tx de callback de withTenantRlsBudget)", "×1"),
+    "B-GRAVE-M11-2FA-RESET (E-850, D-DONO-0712-2FA-HIERARQUIA-A): os papeis do alvo sao lidos na MESMA transacao tenant-scoped (`where` tenant_id + user_id) para as duas guardas de autoridade - papel de plataforma do alvo (403 `target_not_manageable`) e a regua de hierarquia ator x alvo, que recusa alvo com papel MAIOR OU IGUAL ao do ator (Q1 = A, fail-closed). A leitura e REUTILIZADA pela regua, nao duplicada. Provado em tests/b-grave-m11-2fa-reset-db.test.ts (T-05, T-12, T-13, T-14, T-15). Chave registrada tambem em tests/fixtures/census-contracts/t13/changes/b-grave-m11-2fa-reset-t13.json.",
+  ],
+  [
+    k("L1", "src/modules/auth/services/identity-link.service.ts", "IdentityLinkService.resetSecondFactorByAdmin", "tx.userRoleAssignment", "userRoleAssignment.findMany.select.role", "roles", "PARAMETRO(tx de callback de withTenantRlsBudget)", "×1"),
+    "B-GRAVE-M11-2FA-RESET: a `key` do papel vem da tabela `roles` pelo select aninhado da MESMA consulta de user_role_assignments, no mesmo tx e sob o GUC da organizacao ativa; e a mesma leitura que ja existe em `resetPasswordByAdmin` (reutilizada, nao duplicada). Provado em tests/b-grave-m11-2fa-reset-db.test.ts (T-12, T-13, T-14, T-15). Chave registrada tambem em tests/fixtures/census-contracts/t13/changes/b-grave-m11-2fa-reset-t13.json.",
+  ],
+  [
+    k("L1", "src/modules/auth/services/identity-link.service.ts", "IdentityLinkService.revokePairSecondFactor", "tx.mfaEnrollment", "mfaEnrollment.updateMany", "mfa_enrollments", "PARAMETRO(tx)", "×1"),
+    "B-GRAVE-M11-2FA-RESET: o helper revoga o enrollment `pending`/`active` do par (`status` = revoked, `revoked_at`, `failed_attempts` 0, `locked_until` null) DEPOIS de `setTenantRlsContext(tx, pair.tenantId)` e das travas nomeadas account_security:<tenant>:<user>:mfa e :mfa-login, na ordem fixa; o `where` repete tenant_id + user_id do par. Provado em tests/b-grave-m11-2fa-reset-db.test.ts (T-03, T-04, T-06, T-07). Chave registrada tambem em tests/fixtures/census-contracts/t13/changes/b-grave-m11-2fa-reset-t13.json.",
+  ],
+  [
+    k("L1", "src/modules/auth/services/identity-link.service.ts", "IdentityLinkService.revokePairSecondFactor", "tx.mfaRecoveryCode", "mfaRecoveryCode.updateMany", "mfa_recovery_codes", "PARAMETRO(tx)", "×1"),
+    "B-GRAVE-M11-2FA-RESET: invalida os codigos de recuperacao NAO usados do par (`where` used_at: null -> used_at = now), no mesmo tx e sob o GUC do par; os ja usados permanecem como historico e o re-enroll os apaga. Provado em tests/b-grave-m11-2fa-reset-db.test.ts (T-03, T-04, T-06). Chave registrada tambem em tests/fixtures/census-contracts/t13/changes/b-grave-m11-2fa-reset-t13.json.",
+  ],
+  [
+    k("L1", "src/modules/auth/services/identity-link.service.ts", "IdentityLinkService.revokePairSecondFactor", "tx.mfaLoginChallenge", "mfaLoginChallenge.updateMany", "mfa_login_challenges", "PARAMETRO(tx)", "×1"),
+    "B-GRAVE-M11-2FA-RESET: fecha a janela de desafio de login emitido ANTES do reset (`where` consumed_at: null e revoked_at: null -> revoked_at = now), sem marca-lo como consumido; mesmo tx e GUC do par. Provado em tests/b-grave-m11-2fa-reset-db.test.ts (T-03, T-06, T-07). Chave registrada tambem em tests/fixtures/census-contracts/t13/changes/b-grave-m11-2fa-reset-t13.json.",
+  ],
+  [
+    k("L2", "src/modules/auth/services/identity-session-revocation.ts", "new AuthSessionRepository(tx)", "PARAMETRO(tx)", "×1"),
+    "B-GRAVE-M11-2FA-RESET (emenda de topo em-2fa-a5dt-871, saida 2): `revokeIdentitySessionsForPairs` revoga as sessoes ativas de CADA par da familia de identidade do alvo, construindo o repositorio de sessoes sobre o tx recebido POR PARAMETRO e chamando `setTenantRlsContext(tx, pair.tenantId)` ANTES de cada updateMany - sem o GUC na organizacao do par, auth_sessions (RLS de tenant) atualiza ZERO linhas SEM ERRO. O `where` repete tenant_id + user_id do par. Mesmos pares, mesma ordem e mesma semantica do `resetPasswordByAdmin` aprovado; o arquivo proprio existe para manter a contagem L2 congelada de identity-link.service.ts em ×1 (invariante medida: 4 ocorrencias de `new AuthSessionRepository(` naquele arquivo, como no origin/main). Provado em tests/b-grave-m11-2fa-reset-db.test.ts (T-03, T-06) sob papel NOSUPERUSER NOBYPASSRLS. Chave registrada tambem em tests/fixtures/census-contracts/t13/changes/b-grave-m11-2fa-reset-t13.json.",
+  ],
+  // B-GRAVE-M11-2FA-RESET VOLTA A-01 (em-2fa-volta-cl-0912) — as 2 chaves L1 do método novo
+  // `assertFamilyPairsManageable`, que estende a régua de hierarquia a CADA pátio da família.
+  // Coladas da saída do gerador; gerador e WRAPPERS intocados.
+  [
+    k("L1", "src/modules/auth/services/identity-link.service.ts", "IdentityLinkService.assertFamilyPairsManageable", "tx.userRoleAssignment", "userRoleAssignment.findMany", "user_role_assignments", "PARAMETRO(tx)", "×1"),
+    "B-GRAVE-M11-2FA-RESET VOLTA A-01 (em-2fa-volta-cl-0912; D-DONO-0712-2FA-HIERARQUIA-A, Q1 = A): o metodo novo `assertFamilyPairsManageable` le os papeis de CADA par da familia de identidade NO patio do par (`where` tenant_id + user_id), DEPOIS de `setTenantRlsContext(tx, pair.tenantId)` e ANTES de qualquer escrita da volta, na mesma transacao de `withTenantRlsBudget`; sem o setter do GUC a RLS devolve zero linhas e o par conta como sem papel. Par com papel de plataforma, ou com papel MAIOR OU IGUAL ao do ator, recusa o reset INTEIRO com 403 `target_not_manageable`, e a transacao desfaz o que as voltas anteriores ja tinham gravado. O canario `assertRowsBelongToTenant` vira 503 `reset_unavailable` pelo `catch`. Provado em tests/b-grave-m11-2fa-reset-db.test.ts (T-16, T-17, T-18, T-19, T-21, T-22; controle T-20). Chave registrada tambem em tests/fixtures/census-contracts/t13/changes/b-grave-m11-2fa-reset-t13.json.",
+  ],
+  [
+    k("L1", "src/modules/auth/services/identity-link.service.ts", "IdentityLinkService.assertFamilyPairsManageable", "tx.userRoleAssignment", "userRoleAssignment.findMany.select.role", "roles", "PARAMETRO(tx)", "×1"),
+    "B-GRAVE-M11-2FA-RESET VOLTA A-01: a `key` do papel do par vem da tabela `roles` pelo select aninhado da MESMA consulta de user_role_assignments, no mesmo tx e sob o GUC do patio do par; alimenta `isPlatformRole` e `minTenantRoleRank` (a regua do §3.6), sem criar regua paralela. Provado em tests/b-grave-m11-2fa-reset-db.test.ts (T-18, T-19, T-20, T-21, T-22). Chave registrada tambem em tests/fixtures/census-contracts/t13/changes/b-grave-m11-2fa-reset-t13.json.",
+  ],
+  // B-GRAVE-M11-2FA-RESET VOLTA A-952-01 (em-2fa-952-fb-954 + replano verif-volta952-2fa-bk +
+  // D-DONO-0912-HIERARQUIA-3-SIM) — as 3 chaves L1 do método novo `readPairHeldPermissionKeys`, que lê o
+  // PODER do par (role_permissions dos papéis atribuídos + concessões individuais allow não revogadas) sob
+  // o GUC que o chamador já pôs, para `resetTargetRank`. Método NOVO de propósito: nenhuma chave existente
+  // muda de contagem. Coladas da saída do gerador; gerador e WRAPPERS intocados.
+  [
+    k("L1", "src/modules/auth/services/identity-link.service.ts", "IdentityLinkService.readPairHeldPermissionKeys", "tx.userRoleAssignment", "userRoleAssignment.findMany", "user_role_assignments", "PARAMETRO(tx)", "×1"),
+    "B-GRAVE-M11-2FA-RESET VOLTA A-952-01 (em-2fa-952-fb-954 + replano verif-volta952-2fa-bk + D-DONO-0912-HIERARQUIA-3-SIM): o metodo novo readPairHeldPermissionKeys le as atribuicoes de papel do par (where tenant_id + user_id) na transacao de withTenantRlsBudget, sob o GUC que o chamador JA pos, para medir o PODER que o par carrega NAQUELE patio - a regua deixa de olhar so o NOME do papel (achado A-952-01: o Gestor de unidade carrega users.manage/roles.manage pelo perfil e era lido como ultimo degrau). Metodo NOVO de proposito: nenhuma chave existente muda de contagem. Provado em tests/b-grave-m11-2fa-reset-db.test.ts (T-23, T-24, T-27, T-28) sob papel NOSUPERUSER NOBYPASSRLS. Chave registrada tambem em tests/fixtures/census-contracts/t13/changes/b-grave-m11-2fa-reset-t13.json.",
+  ],
+  [
+    k("L1", "src/modules/auth/services/identity-link.service.ts", "IdentityLinkService.readPairHeldPermissionKeys", "tx.userRoleAssignment", "userRoleAssignment.findMany.select.role", "roles", "PARAMETRO(tx)", "×1"),
+    "B-GRAVE-M11-2FA-RESET VOLTA A-952-01: as permissoes dos papeis do par vem da tabela roles pelo select aninhado role -> role_permissions -> permission.key da MESMA consulta de user_role_assignments, no mesmo tx e sob o GUC do contexto; alimenta resetTargetRank (o poder pelo perfil NAQUELE patio), sem criar regua paralela nem ler o servico de autorizacao. Provado em tests/b-grave-m11-2fa-reset-db.test.ts (T-23, T-28(a)(b)(d), T-34(c)(h)) sob papel NOSUPERUSER NOBYPASSRLS. Chave registrada tambem em tests/fixtures/census-contracts/t13/changes/b-grave-m11-2fa-reset-t13.json.",
+  ],
+  [
+    k("L1", "src/modules/auth/services/identity-link.service.ts", "IdentityLinkService.readPairHeldPermissionKeys", "tx.userPermissionGrant", "userPermissionGrant.findMany", "user_permission_grants", "PARAMETRO(tx)", "×1"),
+    "B-GRAVE-M11-2FA-RESET VOLTA A-952-01 (em-2fa-952-fb-954): o metodo novo readPairHeldPermissionKeys le as CONCESSOES INDIVIDUAIS do par (where tenant_id + user_id, effect = allow, revoked_at nulo) sob o GUC que o chamador JA pos - no passo 4b o da organizacao do ator, na familia o do par posto pelo setTenantRlsContext do laco; a chave da permissao vem pelo select aninhado de permission. Concessao deny ou revogada NAO da poder (T-27(c)(d)); assertDeadline e o canario assertRowsBelongToTenant (divergencia vira 503 reset_unavailable pelo catch) depois da leitura. Alimenta resetTargetRank: par com permissao da lista fechada de gestao de acesso vale degrau 0 e nao e alcancavel. Provado em tests/b-grave-m11-2fa-reset-db.test.ts (T-23, T-25, T-27, T-34(d)) sob papel NOSUPERUSER NOBYPASSRLS. Chave registrada tambem em tests/fixtures/census-contracts/t13/changes/b-grave-m11-2fa-reset-t13.json.",
+  ],
 ]);
 
 type GeneratorRun = { readonly status: number | null; readonly stdout: string; readonly stderr: string; readonly keys: string[] };
