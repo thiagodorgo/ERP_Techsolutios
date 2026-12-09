@@ -10,11 +10,26 @@ import type {
 } from "./supplier.types.js";
 import { SupplierError } from "./supplier.types.js";
 import type { SupplierRepository } from "./supplier.repository.js";
+import {
+  PrismaSupplierAccessUnit,
+  type SupplierAccessUnit,
+  type SupplierUnitActor,
+} from "./supplier-access-scope.repository.js";
 
 type PrismaExecutor = PrismaClient | Prisma.TransactionClient;
 
 export class PrismaSupplierRepository implements SupplierRepository {
-  constructor(private readonly client: PrismaExecutor) {}
+  // rootClient: o PrismaClient de onde a transação `client` nasceu (composição da unidade financeira).
+  constructor(
+    private readonly client: PrismaExecutor,
+    private readonly rootClient?: PrismaClient,
+  ) {}
+
+  // Dentro de uma transação já aberta (unidade financeira): NÃO abre outra.
+  async withAccessUnit<T>(actor: SupplierUnitActor, fn: (unit: SupplierAccessUnit) => Promise<T>): Promise<T> {
+    if (!this.rootClient) throw new Error("supplier_access_unit_requires_root_client");
+    return fn(new PrismaSupplierAccessUnit(this.client as Prisma.TransactionClient, this.rootClient, actor));
+  }
 
   async create(input: CreateSupplierInput): Promise<Supplier> {
     try {
@@ -94,6 +109,12 @@ export class PrismaSupplierRepository implements SupplierRepository {
 
 export class RlsPrismaSupplierRepository implements SupplierRepository {
   constructor(private readonly prismaClient: PrismaClient) {}
+
+  withAccessUnit<T>(actor: SupplierUnitActor, fn: (unit: SupplierAccessUnit) => Promise<T>): Promise<T> {
+    return withTenantRls(this.prismaClient, actor.tenantId, (tx) =>
+      fn(new PrismaSupplierAccessUnit(tx, this.prismaClient, actor)),
+    );
+  }
 
   create(input: CreateSupplierInput): Promise<Supplier> {
     return withTenantRls(this.prismaClient, input.tenantId, (tx) => new PrismaSupplierRepository(tx).create(input));

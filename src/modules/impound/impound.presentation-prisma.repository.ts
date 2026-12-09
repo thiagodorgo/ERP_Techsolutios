@@ -1,4 +1,4 @@
-import type { Prisma, PrismaClient } from "@prisma/client";
+import { Prisma, type PrismaClient } from "@prisma/client";
 
 import { withTenantRls } from "../../database/rls.js";
 import { PrismaImpoundRepository } from "./impound-prisma.repository.js";
@@ -12,32 +12,126 @@ import {
   type CompletePresentationInput,
   type CreatePresentationInput,
   type ImpoundPresentation,
+  type PresentationListItem,
   type PresentationListResult,
   type VoidPresentationInput,
 } from "./impound.presentation.types.js";
 
+import type {
+  NotificationChannel,
+  NotificationStatus,
+} from "./impound.notifications.types.js";
+
 type PrismaExecutor = PrismaClient | Prisma.TransactionClient;
+
+type PresentationListRow = {
+  id: string;
+  tenant_id: string;
+  process_id: string;
+  release_id: string;
+  due_at: Date;
+  presented_at: Date | null;
+  presented_by: string | null;
+  voided_at: Date | null;
+  voided_by: string | null;
+  void_reason: string | null;
+  created_by: string | null;
+  updated_by: string | null;
+  created_at: Date;
+  updated_at: Date;
+  plate: string | null;
+  brand: string | null;
+  model: string | null;
+  color: string | null;
+  notif_id: string | null;
+  notif_status: string | null;
+  notif_issued_at: Date | null;
+  notif_channel: string | null;
+  notif_issue_note: string | null;
+};
 
 export class PrismaPresentationRepository implements PresentationRepository {
   constructor(private readonly client: PrismaExecutor) {}
 
   async list(input: PresentationListQuery): Promise<PresentationListResult> {
-    const rows = await this.client.impoundPresentation.findMany({
-      where: { tenant_id: input.tenantId },
-      include: { process: { select: { vehicle_plate: true, vehicle_brand: true, vehicle_model: true, vehicle_color: true } } },
-      orderBy: { due_at: "asc" },
+    const [rows, counts] = await Promise.all([
+      this.client.$queryRaw<PresentationListRow[]>`
+        ${this.presentationMatchCte(input)}
+        SELECT matched.*
+          FROM matched
+         ORDER BY matched.due_at ASC, matched.id ASC
+         LIMIT (SELECT lim FROM params) OFFSET (SELECT off FROM params)
+      `,
+      this.client.$queryRaw<Array<{ total_count: bigint }>>`
+        ${this.presentationMatchCte(input)}
+        SELECT COUNT(*) AS total_count FROM matched
+      `,
+    ]);
+    const total = Number(counts[0]?.total_count ?? 0);
+    const items: PresentationListItem[] = rows.map((row) => {
+      const presentation = mapPresentation(row);
+      return {
+        presentation,
+        state: derivePresentationState(presentation, input.now),
+        plate: row.plate ?? undefined,
+        brand: row.brand ?? undefined,
+        model: row.model ?? undefined,
+        color: row.color ?? undefined,
+        notification: row.notif_id
+          ? {
+              id: row.notif_id,
+              status: row.notif_status as NotificationStatus,
+              issuedAt: row.notif_issued_at ?? undefined,
+              channel: (row.notif_channel as NotificationChannel) ?? undefined,
+              note: row.notif_issue_note ?? undefined,
+            }
+          : undefined,
+      };
     });
-    const filtered = rows
-      .map((row) => ({
-        presentation: mapPresentation(row),
-        state: derivePresentationState(mapPresentation(row), input.now),
-        plate: row.process.vehicle_plate ?? undefined,
-        brand: row.process.vehicle_brand ?? undefined,
-        model: row.process.vehicle_model ?? undefined,
-        color: row.process.vehicle_color ?? undefined,
-      }))
-      .filter((item) => input.state === undefined || item.state === input.state);
-    return { items: filtered.slice(input.offset, input.offset + input.limit), total: filtered.length };
+    return { items, total };
+  }
+
+  private presentationMatchCte(input: PresentationListQuery): Prisma.Sql {
+    return Prisma.sql`
+      WITH params AS (
+        SELECT ${input.tenantId}::uuid AS tenant_id,
+               ${input.state ?? null}::text AS state,
+               ${input.notified ?? null}::boolean AS notified,
+               ${input.now}::timestamptz AS now,
+               ${input.limit}::int AS lim,
+               ${input.offset}::int AS off
+      ),
+      matched AS (
+        SELECT p.*,
+               pr.vehicle_plate AS plate,
+               pr.vehicle_brand AS brand,
+               pr.vehicle_model AS model,
+               pr.vehicle_color AS color,
+               pn.id AS notif_id,
+               pn.status AS notif_status,
+               pn.issued_at AS notif_issued_at,
+               pn.channel AS notif_channel,
+               pn.issue_note AS notif_issue_note
+          FROM impound_presentations p
+          JOIN impound_processes pr
+            ON pr.tenant_id = p.tenant_id AND pr.id = p.process_id
+          LEFT JOIN process_notifications pn
+            ON pn.tenant_id = p.tenant_id AND pn.process_id = p.process_id
+           AND pn.kind = 'REPAIR_PRESENTATION_OVERDUE'
+           AND date_trunc('milliseconds', pn.due_at) = date_trunc('milliseconds', p.due_at)
+         CROSS JOIN params
+         WHERE p.tenant_id = params.tenant_id
+           AND (params.state IS NULL OR
+             (params.state = 'OPEN'      AND p.voided_at IS NULL AND p.presented_at IS NULL AND p.due_at >= params.now) OR
+             (params.state = 'OVERDUE'   AND p.voided_at IS NULL AND p.presented_at IS NULL AND p.due_at <  params.now) OR
+             (params.state = 'PRESENTED' AND p.voided_at IS NULL AND p.presented_at IS NOT NULL) OR
+             (params.state = 'VOIDED'    AND p.voided_at IS NOT NULL))
+           AND (params.notified IS NULL OR
+             (params.notified = true  AND pn.status = 'ISSUED') OR
+             (params.notified = false AND (pn.id IS NULL OR pn.status <> 'ISSUED')))
+         ORDER BY p.due_at ASC, p.id ASC
+      )
+    `;
   }
 
   async findById(tenantId: string, processId: string, presentationId: string): Promise<ImpoundPresentation | undefined> {

@@ -1,0 +1,18 @@
+{
+  "schemaVersion": 1,
+  "id": "b-leg-m09-03a-merge-uow-supplier-t13",
+  "reason": "Registra no ratchet T13 derivado as 2 chaves L2 que o merge fiel da main (fábrica `createFinancialUowContextForTx` do #787) com o B-LEG-M09-03a (recorte de acesso do prestador na transação da unidade financeira) compõe, com o motivo por chave já registrado em NOVAS do guarda.",
+  "decisionRef": "B-LEG-M09-03a-PR-759",
+  "operations": [
+    {
+      "kind": "add",
+      "key": "L2\tsrc/modules/suppliers/supplier-access-scope.repository.ts\tnew UserAccessScopeRepository(tx)\tINJETADO-TRANSITIVO:SUSPEITO-ACIMA(src/modules/financial-uow/financial-uow-prisma.ts:new PrismaSupplierRepository(tx) PARAMETRO(tx))\t×1",
+      "reason": "B-LEG-M09-03a × main (merge): `PrismaSupplierAccessUnit` instancia `UserAccessScopeRepository(tx)` com o `tx` recebido. Merge da main b5bf424db com o B-LEG-M09-03a (PR #759): a main (#787, B-LEG-M03-04a) extraiu 1:1 o construtor do contexto da unidade financeira para `createFinancialUowContextForTx(tx, tenantId)`, cuja chave `new PrismaSupplierRepository(tx)` PARAMETRO(tx) já está congelada com motivo; o bloco fez o `PrismaSupplierRepository` aceitar o PrismaClient raiz e abrir o recorte de acesso do prestador (`withAccessUnit`) NA MESMA transação. O merge porta a edição do bloco para a fábrica (3º parâmetro opcional `rootClient`, passado por `PrismaFinancialUnitOfWork.run`), e o gerador passa a seguir, transitivamente a partir da chave suspeita da fábrica, a instanciação desta chave. Os únicos chamadores da fábrica passam o `tx` do callback de `withTenantRls` (setter do GUC da organização como primeira instrução); a composição não cria acesso novo sem contexto. Chave colada da saída do guarda no resultado do merge (novasSemMotivo); gerador e WRAPPERS intocados. Registrada também em tests/fixtures/census-contracts/t13/changes/b-leg-m09-03a-merge-uow-supplier-t13.json."
+    },
+    {
+      "kind": "add",
+      "key": "L2\tsrc/modules/suppliers/supplier-prisma.repository.ts\tnew PrismaSupplierAccessUnit(this.clientasPrisma.TransactionClient)\tINJETADO-TRANSITIVO:SUSPEITO-ACIMA(src/modules/financial-uow/financial-uow-prisma.ts:new PrismaSupplierRepository(tx) PARAMETRO(tx))\t×1",
+      "reason": "B-LEG-M09-03a × main (merge): `PrismaSupplierRepository.withAccessUnit` instancia `PrismaSupplierAccessUnit` com o próprio `client` (o `tx` da unidade). Merge da main b5bf424db com o B-LEG-M09-03a (PR #759): a main (#787, B-LEG-M03-04a) extraiu 1:1 o construtor do contexto da unidade financeira para `createFinancialUowContextForTx(tx, tenantId)`, cuja chave `new PrismaSupplierRepository(tx)` PARAMETRO(tx) já está congelada com motivo; o bloco fez o `PrismaSupplierRepository` aceitar o PrismaClient raiz e abrir o recorte de acesso do prestador (`withAccessUnit`) NA MESMA transação. O merge porta a edição do bloco para a fábrica (3º parâmetro opcional `rootClient`, passado por `PrismaFinancialUnitOfWork.run`), e o gerador passa a seguir, transitivamente a partir da chave suspeita da fábrica, a instanciação desta chave. Os únicos chamadores da fábrica passam o `tx` do callback de `withTenantRls` (setter do GUC da organização como primeira instrução); a composição não cria acesso novo sem contexto. Chave colada da saída do guarda no resultado do merge (novasSemMotivo); gerador e WRAPPERS intocados. Registrada também em tests/fixtures/census-contracts/t13/changes/b-leg-m09-03a-merge-uow-supplier-t13.json."
+    }
+  ]
+}

@@ -6,6 +6,7 @@ import { GRANT_ACCESS_ACTION_LABEL, USER_ROLE_OPTIONS, interpretUserSubmitError,
 import { createUser, updateUser } from "../users.service";
 import type { User, UserField, UsersApiContext, UserWritableStatus } from "../users.types";
 import { ResetPasswordFlow } from "./ResetPasswordFlow";
+import { ResetSecondFactorFlow } from "./ResetSecondFactorFlow";
 
 const FIELD_ID: Record<string, string> = {
   name: "user-field-name",
@@ -16,10 +17,19 @@ const FIELD_ID: Record<string, string> = {
 
 const gridStyle: CSSProperties = { display: "grid", gridTemplateColumns: "repeat(2, minmax(0, 1fr))", gap: "var(--space-12)" };
 const fullWidth: CSSProperties = { gridColumn: "1 / -1" };
-const footerStyle: CSSProperties = { display: "flex", justifyContent: "flex-end", gap: "var(--space-8)", marginTop: "var(--space-16)" };
+// B-GRAVE-M11-2FA-RESET — o rodapé do modo de edição passa a ter 4 botões e eles NÃO cabem numa linha.
+// Medido no CSS do repositório: `.ui-modal` tem `width: min(420px, 92vw)` e `padding: var(--space-16)`
+// (app.css:700-705) => 388 px úteis; `.ui-button` tem `white-space: nowrap` e
+// `padding: 0 var(--space-14, 0.875rem)` (28 px), e os 4 rótulos somam bem mais que isso. A quebra
+// autorizada pelo plano (§3.5, "permitir quebra se necessário, sem token novo") vem do `flexWrap`: o
+// grupo da esquerda fica na 1ª linha e "Cancelar"/"Salvar alterações" na 2ª, ainda à direita.
+const footerStyle: CSSProperties = { display: "flex", justifyContent: "flex-end", gap: "var(--space-8)", marginTop: "var(--space-16)", flexWrap: "wrap" };
 // B-APP-ORG-2S (S3, Emenda 1.8.3.4 + D-DONO-2111-BOTAO-38):
 // "Redefinir senha" no modo de edição, à esquerda do rodapé, com 38 px (altura padrão de `.ui-button`).
-const resetPasswordStyle: CSSProperties = { marginRight: "auto", minHeight: 38 };
+const resetPasswordStyle: CSSProperties = { minHeight: 38 };
+// B-GRAVE-M11-2FA-RESET — "Redefinir 2º fator" ao lado do "Redefinir senha", fechando o grupo da
+// esquerda: o `marginRight: "auto"` vai no ÚLTIMO botão do grupo (antes ia no primeiro, que era único).
+const resetSecondFactorStyle: CSSProperties = { marginRight: "auto", minHeight: 38 };
 const grantOfferStyle: CSSProperties = { display: "flex", justifyContent: "flex-start", margin: "var(--space-8) 0 var(--space-12)" };
 const hintStyle: CSSProperties = { fontSize: "var(--text-sm)", color: "var(--text-secondary)" };
 const fieldsetStyle: CSSProperties = { border: "1px solid var(--border-subtle)", borderRadius: "var(--radius-6)", padding: "var(--space-10)", margin: 0 };
@@ -55,6 +65,8 @@ export function UserFormModal({
   const [emailInGroup, setEmailInGroup] = useState<string | null>(null);
   // B-APP-ORG-2S (S3, Emenda 1.8.3.4) — o fluxo de redefinição abre NO LUGAR do formulário e, ao fechar, volta a ele.
   const [resetOpen, setResetOpen] = useState(false);
+  // B-GRAVE-M11-2FA-RESET — idem para o 2º fator: abre NO LUGAR do formulário e, ao fechar, volta a ele.
+  const [secondFactorResetOpen, setSecondFactorResetOpen] = useState(false);
 
   // Opções = papéis canônicos + eventuais papéis já atribuídos ao usuário fora da lista padrão
   // (para não descartá-los silenciosamente ao editar).
@@ -109,6 +121,10 @@ export function UserFormModal({
 
   if (resetOpen && user) {
     return <ResetPasswordFlow user={user} context={context} onClose={() => setResetOpen(false)} />;
+  }
+
+  if (secondFactorResetOpen && user) {
+    return <ResetSecondFactorFlow user={user} context={context} onClose={() => setSecondFactorResetOpen(false)} />;
   }
 
   return (
@@ -191,16 +207,28 @@ export function UserFormModal({
 
         <footer style={footerStyle}>
           {isEdit && user ? (
-            <Button
-              type="button"
-              variant="secondary"
-              style={resetPasswordStyle}
-              onClick={() => setResetOpen(true)}
-              disabled={saving}
-              aria-label={`Redefinir a senha de ${user.name}`}
-            >
-              Redefinir senha
-            </Button>
+            <>
+              <Button
+                type="button"
+                variant="secondary"
+                style={resetPasswordStyle}
+                onClick={() => setResetOpen(true)}
+                disabled={saving}
+                aria-label={`Redefinir a senha de ${user.name}`}
+              >
+                Redefinir senha
+              </Button>
+              <Button
+                type="button"
+                variant="secondary"
+                style={resetSecondFactorStyle}
+                onClick={() => setSecondFactorResetOpen(true)}
+                disabled={saving}
+                aria-label={`Redefinir o 2º fator de ${user.name}`}
+              >
+                Redefinir 2º fator
+              </Button>
+            </>
           ) : null}
           <Button type="button" variant="ghost" onClick={onClose} disabled={saving}>
             Cancelar

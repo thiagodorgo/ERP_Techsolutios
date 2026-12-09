@@ -94,6 +94,16 @@ export type PasswordResetResult = {
   readonly affectedPatios: number;
 };
 
+// B-GRAVE-M11-2FA-RESET — `POST /auth/users/:userId/reset-second-factor`: a resposta carrega só
+// contagens, nenhum segredo. O autenticador novo é cadastrado pela própria pessoa no próximo acesso
+// (o cadastro forçado do 05F) — nunca revelado a quem redefiniu.
+export type SecondFactorResetResult = {
+  readonly userId: string;
+  readonly revokedEnrollments: number;
+  readonly revokedSessions: number;
+  readonly affectedPatios: number;
+};
+
 // B-LEG-M11-06 — definição de perfil devolvida por GET /roles (perfil + permissões do catálogo).
 export type RoleDefinition = {
   readonly role: string;

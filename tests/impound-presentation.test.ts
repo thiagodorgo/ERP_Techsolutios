@@ -226,3 +226,114 @@ test("T-P4 notified=talvez → 400 invalid_notified; true e false (texto ou bool
     );
   for (const value of ["true", "false", true, false, "", undefined]) assert.ok((await scene.service.list(scene.user, { notified: value })).total >= 0);
 });
+// ── B-FIX-M08-05-TETO-10000 — T-01 a T-05 (regressões de comportamento em memória) ────────────────
+type Scene = Awaited<ReturnType<typeof presentationScene>>;
+
+async function markDueOnly(scene: Scene, processId: string, dueAt: Date, markNow = new Date("2026-12-02T00:00:00.000Z")): Promise<void> {
+  assert.ok(await scene.notification.markRepairPresentationOverdue(scene.user.tenantId, processId, dueAt, markNow));
+}
+
+async function issueNotification(scene: Scene, processId: string, dueAt: Date, markNow = new Date("2026-12-02T00:00:00.000Z")): Promise<void> {
+  await markDueOnly(scene, processId, dueAt, markNow);
+  const notification = (await scene.notificationOf(processId))!;
+  assert.equal(notification.status, "DUE");
+  await scene.notification.issue(scene.notifier, processId, notification.id, { channel: "IN_PERSON", issued_at: "2026-12-03T12:00:00.000Z" });
+}
+
+test("T-01 notified=true com mais de uma página de resultados: páginas disjuntas e total sem arredondamento", async () => {
+  const dueAt = new Date("2026-12-01T00:00:00.000Z");
+  const now = new Date("2026-12-10T00:00:00.000Z");
+  const scene = await presentationScene(dueAt);
+  const issued: string[] = [];
+  for (let index = 0; index < 3; index += 1) {
+    const entry = await scene.add(new Date(dueAt.getTime() + index));
+    await issueNotification(scene, entry.row.id, new Date(dueAt.getTime() + index));
+    issued.push(entry.presentation.id);
+  }
+  const first = await scene.service.list(scene.user, { notified: "true", page: 1, page_size: 2 }, now);
+  const second = await scene.service.list(scene.user, { notified: "true", page: 2, page_size: 2 }, now);
+  assert.deepEqual(first.items.map((item) => item.presentation.id), [issued[0], issued[1]]);
+  assert.deepEqual(second.items.map((item) => item.presentation.id), [issued[2]]);
+  assert.equal(first.total, 3);
+  assert.equal(second.total, 3);
+});
+
+test("T-02 notified=false devolve apenas as não emitidas (DUE e sem notificação)", async () => {
+  const dueAt = new Date("2026-12-01T00:00:00.000Z");
+  const now = new Date("2026-12-10T00:00:00.000Z");
+  const scene = await presentationScene(dueAt);
+  const issuedItem = await scene.add(dueAt);
+  const dueItem = await scene.add(dueAt);
+  const quietItem = await scene.add(dueAt);
+  await issueNotification(scene, issuedItem.row.id, dueAt);
+  await markDueOnly(scene, dueItem.row.id, dueAt);
+
+  const no = await scene.service.list(scene.user, { notified: "false" }, now);
+  assert.deepEqual(scene.idsOf(no), [dueItem.presentation.id, quietItem.presentation.id].sort());
+  assert.equal(no.total, 2);
+  const yes = await scene.service.list(scene.user, { notified: "true" }, now);
+  assert.deepEqual(scene.idsOf(yes), [issuedItem.presentation.id]);
+  assert.equal(yes.total, 1);
+});
+
+test("T-03 total com notified reflete o count real das filtradas, não o total geral", async () => {
+  const dueAt = new Date("2026-12-01T00:00:00.000Z");
+  const now = new Date("2026-12-10T00:00:00.000Z");
+  const scene = await presentationScene(dueAt);
+  const firstIssued = await scene.add(dueAt);
+  const secondIssued = await scene.add(dueAt);
+  const dueItem = await scene.add(dueAt);
+  const quietItem = await scene.add(dueAt);
+  await issueNotification(scene, firstIssued.row.id, dueAt);
+  await issueNotification(scene, secondIssued.row.id, dueAt);
+  await markDueOnly(scene, dueItem.row.id, dueAt);
+
+  const all = await scene.service.list(scene.user, {}, now);
+  assert.equal(all.total, 4);
+  const yes = await scene.service.list(scene.user, { notified: "true" }, now);
+  assert.equal(yes.total, 2);
+  assert.deepEqual(scene.idsOf(yes), [firstIssued.presentation.id, secondIssued.presentation.id].sort());
+  const no = await scene.service.list(scene.user, { notified: "false" }, now);
+  assert.equal(no.total, 2);
+  assert.deepEqual(scene.idsOf(no), [dueItem.presentation.id, quietItem.presentation.id].sort());
+});
+
+test("T-04 notified + state combina os dois filtros e o total é o da interseção", async () => {
+  const past = new Date("2026-12-01T00:00:00.000Z");
+  const future = new Date("2026-12-20T00:00:00.000Z");
+  const now = new Date("2026-12-10T00:00:00.000Z");
+  const scene = await presentationScene(past);
+  const pastIssued = await scene.add(past);
+  const pastDue = await scene.add(past);
+  const futureIssued = await scene.add(future);
+  await issueNotification(scene, pastIssued.row.id, past);
+  await markDueOnly(scene, pastDue.row.id, past);
+  // A futura é marcada devida e emitida num relógio posterior ao vencimento; em `now` ela ainda é OPEN.
+  await issueNotification(scene, futureIssued.row.id, future, new Date("2026-12-21T00:00:00.000Z"));
+
+  const overdueNotified = await scene.service.list(scene.user, { state: "OVERDUE", notified: "true" }, now);
+  assert.deepEqual(scene.idsOf(overdueNotified), [pastIssued.presentation.id]);
+  assert.equal(overdueNotified.total, 1);
+  const overdueNotNotified = await scene.service.list(scene.user, { state: "OVERDUE", notified: "false" }, now);
+  assert.deepEqual(scene.idsOf(overdueNotNotified), [pastDue.presentation.id]);
+  assert.equal(overdueNotNotified.total, 1);
+  const openNotified = await scene.service.list(scene.user, { state: "OPEN", notified: "true" }, now);
+  assert.deepEqual(scene.idsOf(openNotified), [futureIssued.presentation.id]);
+});
+
+test("T-05 sem notified a paginação continua igual (página 2 devolve os itens seguintes)", async () => {
+  const dueAt = new Date("2026-12-01T00:00:00.000Z");
+  const now = new Date("2026-12-10T00:00:00.000Z");
+  const scene = await presentationScene(dueAt);
+  const added = [];
+  for (let index = 0; index < 4; index += 1) {
+    const entry = await scene.add(new Date(dueAt.getTime() + index));
+    added.push(entry.presentation.id);
+  }
+  const first = await scene.service.list(scene.user, { page: 1, page_size: 2 }, now);
+  const second = await scene.service.list(scene.user, { page: 2, page_size: 2 }, now);
+  assert.deepEqual(first.items.map((item) => item.presentation.id), [added[0], added[1]]);
+  assert.deepEqual(second.items.map((item) => item.presentation.id), [added[2], added[3]]);
+  assert.equal(first.total, 4);
+  assert.equal(second.total, 4);
+});

@@ -4,12 +4,16 @@ import test from "node:test";
 
 import {
   createMemorySupplierService,
+  getMemorySupplierRepositoryForTests,
   resetSupplierRuntimeForTests,
 } from "../src/modules/suppliers/supplier.service.js";
 import { SupplierError, type SupplierActorContext } from "../src/modules/suppliers/supplier.types.js";
 
 function actor(tenantId = randomUUID()): SupplierActorContext {
-  return { tenantId, userId: randomUUID(), roles: ["manager"], permissions: ["suppliers:read", "suppliers:create", "suppliers:update"] };
+  const ctx = { tenantId, userId: randomUUID(), roles: ["manager"], permissions: ["suppliers:read", "suppliers:create", "suppliers:update"] };
+  // B-LEG-M09-03a-v (R3): concessão ORGANIZATION explícita semeada no arranjo (memória é fail-closed, R4).
+  getMemorySupplierRepositoryForTests().accessDirectory.grant(tenantId, ctx.userId, { type: "ORGANIZATION", resourceId: null });
+  return ctx;
 }
 
 function service() {
@@ -139,6 +143,7 @@ test("update altera campos e registra updatedBy do ator", async () => {
   const ctx = actor();
   const supplier = await svc.create(ctx, { name: "Antigo" });
   const editor: SupplierActorContext = { ...ctx, userId: randomUUID() };
+  getMemorySupplierRepositoryForTests().accessDirectory.grant(ctx.tenantId, editor.userId, { type: "ORGANIZATION", resourceId: null });
   const updated = await svc.update(editor, supplier.id, { name: "Novo", email: "novo@fornecedor.com", category: "logistica" });
   assert.equal(updated.name, "Novo");
   assert.equal(updated.email, "novo@fornecedor.com");
