@@ -104,7 +104,7 @@ if (!connectionString) {
         dueAt,
         issuedAt,
       );
-    });
+    }, { timeout: 120_000, maxWait: 15_000 });
     await db.$executeRawUnsafe("ANALYZE impound_processes, impound_presentations, process_notifications");
   }
 
@@ -177,7 +177,7 @@ if (!connectionString) {
             await tx.$executeRawUnsafe(`DELETE FROM ${table} WHERE tenant_id = $1::uuid`, tenantId);
           }
           await tx.$executeRaw`DELETE FROM tenants WHERE id = ${tenantId}::uuid`;
-        });
+        }, { timeout: 120_000, maxWait: 15_000 });
       }
     }
     await role?.drop();
