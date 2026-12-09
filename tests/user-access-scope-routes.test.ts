@@ -199,3 +199,52 @@ test("T-020 escopo vazio fail-closed: SEM linhas ⇒ Sets vazios (não organizat
   const linhas = await store.listByUserForTenant(userId, tenantId);
   assert.deepEqual(linhas, []);
 });
+
+// ── T-033 — B-FIX-761: PUT de access-scope ENTRE organizações (rota, memória) ─────────────────────────────────
+// P-761-TESTES-CROSS-TENANT-PUT-PATCH: o T-018 cobre o cross-tenant SÓ no GET. Sem este caso, apagar o
+// `requireUserInTenant` do handler PUT (M5) mantém toda a suíte verde — o PUT devolveria 200 e gravaria
+// uma linha de escopo, no tenant do ator, apontando para um usuário de outra organização.
+test("B-FIX-761 (T-033): PUT access-scope de outra organizacao da 404 e preserva o escopo gravado do alvo (rota, memoria)", async () => {
+  resetUserAccessScopeRuntimeForTests();
+  const registry = new CoreSaasRegistry(new InMemoryCoreSaasStore());
+  const tenant = registry.createTenant({ name: "Organização Alvo" });
+  const tenantId = tenant.id;
+  const ator = registry.createUser({ tenantId, name: "Admin Alvo", email: "admin-alvo@example.invalid", roles: ["tenant_admin"] });
+  const usuario = registry.createUser({ tenantId, name: "Usuário Alvo", email: "usuario-alvo@example.invalid", roles: ["operator"] });
+  const outroTenant = registry.createTenant({ name: "Outra Organização" });
+  const atorOutro = registry.createUser({ tenantId: outroTenant.id, name: "Admin Alheio", email: "admin-alheio@example.invalid", roles: ["tenant_admin"] });
+  const appInstance = createApp(new MemoryCoreSaasAdapter(registry));
+
+  await withServerApp(appInstance, async (baseUrl) => {
+    const admin = headers("tenant_admin", tenantId, ator.id);
+    const url = `${baseUrl}/api/v1/users/${usuario.id}/access-scope`;
+    const yardId = randomUUID();
+
+    // O admin da organização DONA define 1 linha YARD no escopo do próprio usuário.
+    const put = await fetch(url, {
+      method: "PUT",
+      headers: admin,
+      body: JSON.stringify({ scopes: [{ scope_type: "YARD", resource_id: yardId }] }),
+    });
+    assert.equal(put.status, 200);
+
+    // Admin de OUTRA organização tenta reescrever o mesmo escopo → 404 uniforme (o mesmo status do
+    // GET cross-tenant do T-018; nunca oráculo de existência).
+    const adminOutro = headers("tenant_admin", outroTenant.id, atorOutro.id);
+    const putAlheio = await fetch(url, {
+      method: "PUT",
+      headers: adminOutro,
+      body: JSON.stringify({ scopes: [{ scope_type: "ORGANIZATION" }] }),
+    });
+    assert.equal(putAlheio.status, 404, "PUT de outra organização → 404 uniforme");
+
+    // Estado gravado ÍNTEGRO (régua de perda de dado, dono 04/12): exatamente 1 linha, a YARD original,
+    // em camelCase como o DTO HTTP (E-5). A tentativa alheia não substituiu nem acrescentou nada.
+    const get = await fetch(url, { headers: admin });
+    assert.equal(get.status, 200);
+    assert.deepStrictEqual(((await get.json()) as { data: unknown }).data, {
+      userId: usuario.id,
+      scopes: [{ scopeType: "YARD", resourceId: yardId }],
+    });
+  });
+});
