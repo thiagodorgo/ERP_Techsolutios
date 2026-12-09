@@ -96,6 +96,7 @@
  "GET /api/v1/financial-institutions/:financialInstitutionId": "{finance,patios}",
  "GET /api/v1/financial-periods": "{finance}",
  "GET /api/v1/financial-periods/:period": "{finance}",
+ "GET /api/v1/financial-settlements": "{finance}",
  "GET /api/v1/financial-summary": "{finance}",
  "GET /api/v1/financial-titles": "{finance}",
  "GET /api/v1/financial-titles/:financialTitleId": "{finance}",

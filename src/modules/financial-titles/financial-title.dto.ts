@@ -96,6 +96,18 @@ export function toFinancialTitleListDto(result: ListFinancialTitleResult) {
       offset: result.offset,
       total: result.total,
     },
+    // B-LEG-M04-03a (§5.1, R8) — com `view`, o envelope ganha os totais do RECORTE INTEIRO em centavos
+    // (R1); sem `view`, a resposta é exatamente a de hoje (o aggregate só existe pedido com vista).
+    ...(result.aggregate !== undefined
+      ? {
+          aggregate: {
+            count: result.aggregate.count,
+            amountCents: result.aggregate.amountCents,
+            paidCents: result.aggregate.paidCents,
+            balanceCents: result.aggregate.balanceCents,
+          },
+        }
+      : {}),
   };
 }
 

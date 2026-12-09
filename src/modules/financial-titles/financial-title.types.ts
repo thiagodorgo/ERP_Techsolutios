@@ -24,6 +24,26 @@ export const FINANCIAL_TITLE_STATUSES = [
 // montam a route-factory.
 export const FINANCIAL_TITLE_SOURCE_TYPES = ["fuel_log", "maintenance_order", "fine", "insurance_policy"] as const;
 
+// B-LEG-M04-03a (§5.1, R8/R9) — as VISTAS de lista do Financeiro: o lado em aberto. A vista decide o
+// predicado de situação (FINANCIAL_TITLE_OPEN_STATUSES), o período (vencimento, R9), a ordem e a
+// presença do aggregate no envelope. SEM `view`, a lista responde exatamente como antes.
+export const FINANCIAL_TITLE_LIST_VIEWS = ["receivable_open", "payable_open"] as const;
+
+// Aberto = situação que ainda circula (paridade financeiro-001/010). paid e cancelled ficam fora;
+// parcialmente pago continua em aberto enquanto houver saldo.
+export const FINANCIAL_TITLE_OPEN_STATUSES = ["open", "scheduled", "partially_paid", "in_dispute"] as const;
+
+export type FinancialTitleListView = (typeof FINANCIAL_TITLE_LIST_VIEWS)[number];
+
+// B-LEG-M04-03a (R8) — totais do RECORTE INTEIRO, somados no servidor antes de limit/offset e em
+// centavos (R1). balanceCents = amountCents - paidCents (o abatimento só entra na fatia 03d).
+export type FinancialTitleListAggregate = {
+  readonly count: number;
+  readonly amountCents: number;
+  readonly paidCents: number;
+  readonly balanceCents: number;
+};
+
 export type FinancialTitleDirection = (typeof FINANCIAL_TITLE_DIRECTIONS)[number];
 export type FinancialTitlePartyType = (typeof FINANCIAL_TITLE_PARTY_TYPES)[number];
 export type FinancialTitleStatus = (typeof FINANCIAL_TITLE_STATUSES)[number];
@@ -212,6 +232,11 @@ export type GuardedTitlePaymentInput = {
 export type ListFinancialTitleInput = {
   readonly tenantId: string;
   readonly includeDeleted: boolean;
+  // B-LEG-M04-03a (§5.1) — vista da lista. Ausente = o comportamento de sempre (sem aggregate, datas
+  // lenientes). Presente = predicado de aberto, ordem por vencimento e aggregate do recorte inteiro.
+  readonly view?: FinancialTitleListView;
+  // B-LEG-M04-03a (§5.1) — situações da vista (o predicado de aberto, R8). Vem do serviço, nunca do corpo.
+  readonly statuses?: readonly string[];
   readonly direction?: string;
   // B-LEG-M04-02a (§3.1) — recorte por lados permitidos: quem só tem um lado vê só aquele lado,
   // nos itens E no total. Ausente = os dois lados (quem tem a chave geral).
@@ -229,6 +254,14 @@ export type ListFinancialTitleInput = {
   readonly overdue?: boolean;
   readonly dueFrom?: Date;
   readonly dueTo?: Date;
+  // B-LEG-M04-03a (§5.1, R9) — filtros novos da lista: pessoa (id e busca normalizada por nome), busca
+  // livre (nome OU documento, normalizada) e o período CIVIL do vencimento — datas 'YYYY-MM-DD'
+  // inclusivas, no fuso do negócio, com a regra da meia-noite UTC (R9). Só valem com `view`.
+  readonly partyId?: string;
+  readonly partyName?: string;
+  readonly search?: string;
+  readonly dueCivilFrom?: string;
+  readonly dueCivilTo?: string;
   readonly limit: number;
   readonly offset: number;
 };
@@ -238,6 +271,8 @@ export type ListFinancialTitleResult = {
   readonly total: number;
   readonly limit: number;
   readonly offset: number;
+  // B-LEG-M04-03a (R8) — existe só quando a lista foi pedida com `view`.
+  readonly aggregate?: FinancialTitleListAggregate;
 };
 
 export class FinancialTitleError extends Error {
