@@ -350,6 +350,11 @@ export const USER_REASON_FEEDBACK: Record<string, UserSubmitFeedback> = {
     field: "roles",
     message: "Perfil de acesso inválido para esta organização. Revise os perfis selecionados.",
   },
+  role_not_assignable: {
+    reason: "role_not_assignable",
+    field: "roles",
+    message: "Só o administrador da organização pode dar este perfil.",
+  },
   user_role_required: {
     reason: "user_role_required",
     field: "roles",
