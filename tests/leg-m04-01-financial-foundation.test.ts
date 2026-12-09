@@ -63,7 +63,10 @@ function classifActor(tenantId = randomUUID()): FinancialClassificationActorCont
 // Ator de título com a ponte habilitada: financial_titles:create + read/create do módulo da pessoa
 // (o cadastro rápido LÊ por documento ao reusar, então read é exigido junto com create).
 function titleActor(tenantId: string, extra: string[] = ["customers:read", "customers:create", "suppliers:read", "suppliers:create"]): FinancialTitleActorContext {
-  return { tenantId, userId: randomUUID(), roles: ["tenant_admin"], permissions: ["financial_titles:create", "financial_titles:read", "financial_titles:update", ...extra] };
+  const ctx = { tenantId, userId: randomUUID(), roles: ["tenant_admin"], permissions: ["financial_titles:create", "financial_titles:read", "financial_titles:update", ...extra] };
+  // B-LEG-M09-03a-v (R3): concessão ORGANIZATION explícita semeada no arranjo (memória é fail-closed, R4).
+  getMemorySupplierRepositoryForTests().accessDirectory.grant(tenantId, ctx.userId, { type: "ORGANIZATION", resourceId: null });
+  return ctx;
 }
 
 function accountActor(tenantId = randomUUID()): FinancialAccountActorContext {

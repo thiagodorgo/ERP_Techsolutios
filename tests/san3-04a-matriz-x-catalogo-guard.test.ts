@@ -684,12 +684,6 @@ const ORFAS_ESPERADAS = [
   // entram nos blocos 02/03/06 (precedente parties:* do M08-01).
   // B-LEG-M09-02: `authority_units:read|create|update` SAÍRAM das órfãs — ganharam as rotas de unidades
   // (authority-unit.routes.ts).
-  "provider_vehicles:read",
-  "provider_vehicles:create",
-  "provider_vehicles:update",
-  "tow_drivers:read",
-  "tow_drivers:create",
-  "tow_drivers:update",
   "finance.manage",
   "finance.read",
   "finance:read",
@@ -705,7 +699,7 @@ function walkTs(dir: string, acc: string[] = []): string[] {
   return acc;
 }
 
-test("[órfãs] as 33 chaves que nenhuma rota compara são exatamente as nomeadas — órfã nova ou órfã que ganhou rota move o número COM nome", () => {
+test("[órfãs] as 27 chaves que nenhuma rota compara são exatamente as nomeadas — órfã nova ou órfã que ganhou rota move o número COM nome", () => {
   const files = walkTs(SRC_DIR)
     .map((f) => f.split("\\").join("/"))
     .filter((f) =>

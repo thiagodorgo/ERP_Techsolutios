@@ -527,7 +527,7 @@ async function withFuelLogApi(callback: (context: FuelLogApiContext) => Promise<
     { createApp },
     { resetFuelLogRuntimeForTests },
     { resetVehicleRuntimeForTests },
-    { resetSupplierRuntimeForTests },
+    { resetSupplierRuntimeForTests, getMemorySupplierRepositoryForTests },
     { CoreSaasRegistry },
     { MemoryCoreSaasAdapter },
     { InMemoryCoreSaasStore },
@@ -547,6 +547,10 @@ async function withFuelLogApi(callback: (context: FuelLogApiContext) => Promise<
 
   const core = new CoreSaasRegistry(new InMemoryCoreSaasStore());
   const seed = seedCoreSaas(core);
+  // B-LEG-M09-03a-v (R3): concessão ORGANIZATION explícita semeada no arranjo (memória é fail-closed, R4).
+  for (const user of [seed.managerA, seed.managerB, seed.managerC, seed.operatorA, seed.viewerA]) {
+    getMemorySupplierRepositoryForTests().accessDirectory.grant(user.tenantId, user.id, { type: "ORGANIZATION", resourceId: null });
+  }
   const app = createApp(new MemoryCoreSaasAdapter(core));
   const server = app.listen(0);
   const baseUrl = await getBaseUrl(server);

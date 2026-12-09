@@ -66,6 +66,10 @@ if (!connectionString) {
         VALUES (${tenant.id}::uuid, 'Operador Pátio', ${`patio-${suffix.toLowerCase()}@example.com`}, 'active')
         RETURNING id
       `;
+      await tx.$queryRaw`
+        INSERT INTO user_access_scopes (tenant_id, user_id, scope_type, created_by, updated_by)
+        VALUES (${tenant.id}::uuid, ${user.id}::uuid, 'ORGANIZATION', ${user.id}::uuid, ${user.id}::uuid)
+      `;
       return { profileId: profile.id, processId: process.id, userId: user.id };
     });
     return { tenantId: tenant.id, profileId: seeded.profileId, processId: seeded.processId, userId: seeded.userId, enteredAt, frozenAt: null };
@@ -94,6 +98,10 @@ if (!connectionString) {
         INSERT INTO users (tenant_id, name, email, status)
         VALUES (${tenant.id}::uuid, 'Operador Legado', ${`legacy-${suffix.toLowerCase()}@example.com`}, 'active')
         RETURNING id
+      `;
+      await tx.$queryRaw`
+        INSERT INTO user_access_scopes (tenant_id, user_id, scope_type, created_by, updated_by)
+        VALUES (${tenant.id}::uuid, ${user.id}::uuid, 'ORGANIZATION', ${user.id}::uuid, ${user.id}::uuid)
       `;
       const [release] = await tx.$queryRaw<Array<{ id: string }>>`
         INSERT INTO impound_releases (tenant_id, process_id, kind, status, recipient_name, authority_approved_by, authority_approved_at)
@@ -325,6 +333,7 @@ if (!connectionString) {
       await tx.$executeRawUnsafe(`DELETE FROM tariffs WHERE tenant_id = '${tenantId}'::uuid`);
       await tx.$executeRawUnsafe(`DELETE FROM price_tables WHERE tenant_id = '${tenantId}'::uuid`);
       await tx.$executeRawUnsafe(`DELETE FROM service_catalog WHERE tenant_id = '${tenantId}'::uuid`);
+      await tx.$executeRawUnsafe(`DELETE FROM user_access_scopes WHERE tenant_id = '${tenantId}'::uuid`);
       await tx.$executeRawUnsafe(`DELETE FROM users WHERE tenant_id = '${tenantId}'::uuid`);
       await tx.$executeRawUnsafe(`DELETE FROM audit_logs WHERE tenant_id = '${tenantId}'::uuid`);
     });

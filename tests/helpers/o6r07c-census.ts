@@ -406,6 +406,11 @@ export function classificar(c3: any, s3: any, snap: Instantaneo | null): Classif
     "src/config/business-time.ts: part.type === type",
     "src/modules/telemetry/telemetry.dto.ts: part.type === type",
     "src/modules/charging/charge.accrual.ts: p.type === type",
+    "src/modules/suppliers/supplier-access-scope.ts: link.type === expectedType",
+    "src/modules/suppliers/supplier-access-scope.ts: actual === expected",
+    "src/modules/suppliers/supplier-access-scope.ts: ((expected as { readonly in: readonly string[] }).in).includes(actual)",
+    "src/modules/suppliers/supplier-access-scope.ts: actual === (expected as { readonly equals: string }).equals",
+    "src/modules/suppliers/supplier-access-scope.repository.ts: item.type === type",
   ]);
   const CURINGAS_ACEITOS = new Set([
     "src/modules/mobile/mobile-evidence-sync.ts: type.includes(QQ.work_order_QQ)",

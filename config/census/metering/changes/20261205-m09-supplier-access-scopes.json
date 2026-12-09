@@ -1,0 +1,12 @@
+{
+  "schemaVersion": 1,
+  "id": "B-LEG-M09-03a-v-supplier-access-scopes",
+  "reason": "Inclui a tabela tenant-scoped com FORCE RLS acrescentada pelo B-LEG-M09-03a-v.",
+  "decisionRef": "prisma/migrations/20261205180000_m09_03_supplier_access_scopes/migration.sql",
+  "operations": [
+    {
+      "kind": "include",
+      "table": "supplier_access_scopes"
+    }
+  ]
+}

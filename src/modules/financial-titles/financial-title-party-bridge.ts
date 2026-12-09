@@ -2,6 +2,11 @@ import { env } from "../../config/env.js";
 import type { CustomerRepository } from "../customers/customer.repository.js";
 import type { SupplierRepository } from "../suppliers/supplier.repository.js";
 import {
+  createSupplierInUnit,
+  findVisibleSupplierById,
+  findVisibleSuppliersByDocument,
+} from "../suppliers/supplier.service.js";
+import {
   FinancialTitleError,
   type PartyBridgeResult,
   type QuickPartyPayload,
@@ -66,9 +71,16 @@ export function partyConflictError(): FinancialTitleError {
   );
 }
 
+// B-LEG-M09-03a-v — o ator entra na ponte: fornecedor só se resolve pela visibilidade do cadastro
+// (mesmo builder da rota /suppliers) e a criação rápida usa a MESMA regra de criação, no tx do chamador.
+export type PartyBridgeActor = {
+  readonly tenantId: string;
+  readonly userId: string;
+};
+
 export interface PartyBridge {
-  exists(tenantId: string, type: QuickPartyType, partyId: string): Promise<boolean>;
-  resolveOrCreate(tenantId: string, type: QuickPartyType, payload: QuickPartyPayload, actorUserId: string): Promise<PartyBridgeResult>;
+  exists(actor: PartyBridgeActor, type: QuickPartyType, partyId: string): Promise<boolean>;
+  resolveOrCreate(actor: PartyBridgeActor, type: QuickPartyType, payload: QuickPartyPayload): Promise<PartyBridgeResult>;
 }
 
 // Uma implementação serve memória E Prisma: opera sobre os contratos de repositório (que já expõem
@@ -79,18 +91,21 @@ export class RepoPartyBridge implements PartyBridge {
     private readonly suppliers: SupplierRepository,
   ) {}
 
-  async exists(tenantId: string, type: QuickPartyType, partyId: string): Promise<boolean> {
+  async exists(actor: PartyBridgeActor, type: QuickPartyType, partyId: string): Promise<boolean> {
     const found = type === "customer"
-      ? await this.customers.findById(tenantId, partyId)
-      : await this.suppliers.findById(tenantId, partyId);
+      ? await this.customers.findById(actor.tenantId, partyId)
+      : await this.suppliers.withAccessUnit(actor, (unit) => findVisibleSupplierById(unit, actor, partyId));
     return found !== undefined;
   }
 
-  async resolveOrCreate(tenantId: string, type: QuickPartyType, payload: QuickPartyPayload, actorUserId: string): Promise<PartyBridgeResult> {
+  async resolveOrCreate(actor: PartyBridgeActor, type: QuickPartyType, payload: QuickPartyPayload): Promise<PartyBridgeResult> {
+    const tenantId = actor.tenantId;
+    const actorUserId = actor.userId;
     if (payload.document !== undefined) {
+      const document = payload.document;
       const matches = type === "customer"
-        ? await this.customers.findByDocument(tenantId, payload.document)
-        : await this.suppliers.findByDocument(tenantId, payload.document);
+        ? await this.customers.findByDocument(tenantId, document)
+        : await this.suppliers.withAccessUnit(actor, (unit) => findVisibleSuppliersByDocument(unit, actor, document));
       if (matches.length > 1) throw ambiguousPartyError();
       if (matches.length === 1) {
         const match = matches[0]!;
@@ -117,20 +132,22 @@ export class RepoPartyBridge implements PartyBridge {
       return { type, id: created.id, name: created.name, document: created.document, created: true };
     }
 
-    const created = await this.suppliers.create({
-      tenantId,
-      name: payload.name,
-      document: payload.document,
-      email: payload.email,
-      phone: payload.phone,
-      address: payload.address,
-      category: payload.category,
-      notes: payload.notes,
-      status: "active",
-      isActive: true,
-      createdBy: actorUserId,
-      updatedBy: actorUserId,
-    });
+    const created = await this.suppliers.withAccessUnit(actor, (unit) =>
+      createSupplierInUnit(unit, actor, {
+        tenantId,
+        name: payload.name,
+        document: payload.document,
+        email: payload.email,
+        phone: payload.phone,
+        address: payload.address,
+        category: payload.category,
+        notes: payload.notes,
+        status: "active",
+        isActive: true,
+        createdBy: actorUserId,
+        updatedBy: actorUserId,
+      }, []),
+    );
     return { type, id: created.id, name: created.name, document: created.document, created: true };
   }
 }
