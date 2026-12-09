@@ -540,7 +540,7 @@ if (!connectionString) {
     h: Harness,
     tag: string,
     pairs: number,
-    options: { readonly inGroup?: readonly boolean[]; readonly roleKey?: string } = {},
+    options: { readonly inGroup?: readonly boolean[]; readonly roleKey?: string } = { roleKey: "support" },
   ) {
     const suffix = `${tag}-${Date.now()}-${Math.random().toString(16).slice(2)}`;
     const email = `fam2fa-${suffix}@example.test`;
@@ -1849,5 +1849,729 @@ if (!connectionString) {
     await assertRecusaHierarquia(response, "par inativo tenant_admin em Y");
     assertSameSnapshot(await snapshot(h, home.tenantId, home.userId), beforeHome, "par inativo: patio do ator");
     assertSameSnapshot(await snapshot(h, peer.tenantId, peer.userId), beforePeer, "par inativo: patio irmao");
+  });
+
+  // ---------------------------------------------------------------------------------------------
+  // VOLTA A-952-01 (em-2fa-952-fb-954 + replano verif-volta952-2fa-bk + D-DONO-0912-HIERARQUIA-3-SIM)
+  // — a régua do 2º fator deixa de olhar só o NOME do papel e passa a medir o PODER do par: catálogo,
+  // `role_permissions` do pátio e concessão individual `allow` não revogada (as três fontes do §2 da
+  // emenda). Chave de papel fora da FORMA EXATA do catálogo vale desconhecida — degrau 0 no alvo, 11
+  // no ator (R1). E o Gestor de unidade (`legacy_unit_manager` / `legacy_unit_authority_manager`)
+  // entra na régua com degrau 1, alcançando quem está abaixo dele (D1); todo outro papel legado segue
+  // sem alcance (T-35).
+  // Toda recusa é medida pela ROTA: fotografia completa do 2º fator antes/depois em TODOS os pátios
+  // envolvidos e, nas famílias, a contagem de vínculos e eventos (S-5 do replano).
+  // Vermelho-controle no head 173538304, medido no diário ANTES do código: T-23, T-24, T-25,
+  // T-27(a)(b), T-28(a)-(d), T-29 (os dois 403) e T-30(a)-(d) vêm 200; T-26, T-27(c)(d), T-33, T-34
+  // e T-35 já vêm como o esperado e existem para as mutações.
+  // ---------------------------------------------------------------------------------------------
+
+  async function permissaoDoCatalogo(h: Harness, key: string) {
+    return h.admin.permission.upsert({
+      where: { key },
+      update: {},
+      create: { key, description: `Permissao ${key}` },
+    });
+  }
+
+  async function papelDoPatio(h: Harness, tenantId: string, key: string) {
+    return (
+      (await h.admin.role.findFirst({ where: { tenant_id: tenantId, key } })) ??
+      (await h.admin.role.create({
+        data: { tenant_id: tenantId, key, name: `Papel ${key}`, scope: "tenant" },
+      }))
+    );
+  }
+
+  // `role_permissions` no papel DAQUELE pátio. Papel criado em teste nasce sem nenhuma linha, então é
+  // assim que (i) o alvo ganha poder "pelo perfil" — T-28(a)(b)(d) — e (ii) o ator legado passa pelo
+  // gate `users.manage` sem concessão individual, como exige o D3 — T-30, T-34 e T-35(a).
+  async function permissaoNoPapel(
+    h: Harness,
+    tenantId: string,
+    roleKey: string,
+    permissionKey: string,
+  ): Promise<void> {
+    const role = await papelDoPatio(h, tenantId, roleKey);
+    const permission = await permissaoDoCatalogo(h, permissionKey);
+
+    await h.admin.rolePermission.upsert({
+      where: { role_id_permission_id: { role_id: role.id, permission_id: permission.id } },
+      update: {},
+      create: { role_id: role.id, permission_id: permission.id },
+    });
+  }
+
+  // Concessão INDIVIDUAL no par (nunca no ator). `effect` e `revoked` decidem T-27 e as mutações
+  // M27/M27b/M32: a régua nova só lê `effect = "allow"` com `revoked_at` nulo.
+  async function concessaoNoPar(
+    h: Harness,
+    tenantId: string,
+    userId: string,
+    permissionKey: string,
+    options: { readonly effect?: string; readonly revoked?: boolean } = {},
+  ): Promise<void> {
+    const permission = await permissaoDoCatalogo(h, permissionKey);
+    const grant = await h.admin.userPermissionGrant.create({
+      data: {
+        tenant_id: tenantId,
+        user_id: userId,
+        permission_id: permission.id,
+        effect: options.effect ?? "allow",
+        reason: "concessao-individual-do-teste",
+        expires_at: new Date(Date.now() + 3_600_000),
+        ...(options.revoked ? { revoked_at: new Date(Date.now() - 60_000) } : {}),
+        created_by: userId,
+        updated_by: userId,
+      },
+    });
+
+    h.grantIds.push(grant.id);
+  }
+
+  // Mais um papel no MESMO par: a régua lê o MAIS ALTO, em qualquer ordem de inserção (N-952-02).
+  async function acrescimoDePapel(h: Harness, tenantId: string, userId: string, roleKey: string): Promise<void> {
+    const role = await papelDoPatio(h, tenantId, roleKey);
+
+    await h.admin.userRoleAssignment.create({ data: { tenant_id: tenantId, user_id: userId, role_id: role.id } });
+  }
+
+  // Ator com UM OU MAIS papéis persistidos; o token carrega as chaves dadas (os papéis do ator vêm do
+  // claim — P-2FA-PAPEIS-DO-ATOR-PELO-CLAIM). `peloPerfil` cria `role_permissions` nos papéis do ator
+  // naquele pátio (o caminho do D3); `concessoes` cria concessão individual (o caminho do E-850).
+  async function atorComPapeis(
+    h: Harness,
+    org: Org,
+    roleKeys: readonly string[],
+    options: { readonly peloPerfil?: readonly string[]; readonly concessoes?: readonly string[] } = {},
+  ) {
+    const { signAccessToken } = await import("../src/modules/auth/index.js");
+    const user = await h.admin.user.create({
+      data: {
+        tenant_id: org.tenantId,
+        name: `Ator ${roleKeys.join("+")}`,
+        email: `ator952-${Date.now()}-${Math.random().toString(16).slice(2)}@example.test`,
+        status: "active",
+      },
+    });
+
+    for (const key of roleKeys) await acrescimoDePapel(h, org.tenantId, user.id, key);
+    for (const key of options.peloPerfil ?? []) {
+      for (const roleKey of roleKeys) await permissaoNoPapel(h, org.tenantId, roleKey, key);
+    }
+    for (const key of options.concessoes ?? []) await concessaoNoPar(h, org.tenantId, user.id, key);
+
+    const token = await signAccessToken({
+      user_id: user.id,
+      tenant_id: org.tenantId,
+      email: user.email,
+      roles: [...roleKeys],
+    });
+
+    return { userId: user.id, headers: { authorization: `Bearer ${token}` } };
+  }
+
+  // Alvo com UM OU MAIS papéis e o 2º fator completo (enrollment ativo com contadores sujos, códigos
+  // vivos e usados, desafio aberto e sessão viva): é o estado que a recusa tem de deixar INTACTO.
+  async function alvoArmado(h: Harness, org: Org, roleKeys: readonly string[]) {
+    const user = await h.admin.user.create({
+      data: {
+        tenant_id: org.tenantId,
+        name: `Alvo ${roleKeys.join("+")}`,
+        email: `alvo952-${Date.now()}-${Math.random().toString(16).slice(2)}@example.test`,
+        status: "active",
+      },
+    });
+
+    for (const key of roleKeys) await acrescimoDePapel(h, org.tenantId, user.id, key);
+
+    const { enrollmentId } = await seedEnrollment(h, org.tenantId, user.id, "active");
+
+    await seedRecoveryCodes(h, org.tenantId, user.id, enrollmentId, { unused: 2, used: 1 });
+    await seedOpenChallenge(h, org.tenantId, user.id);
+    await seedSession(h, org.tenantId, user.id);
+
+    return { userId: user.id };
+  }
+
+  // S-5 do replano: vínculos e eventos das organizações envolvidas, antes e depois da recusa.
+  async function vinculos(h: Harness, tenantIds: readonly string[]) {
+    return {
+      links: await h.admin.authIdentityLink.count({ where: { tenant_id: { in: [...tenantIds] } } }),
+      events: await h.admin.authIdentityLinkEvent.count({ where: { tenant_id: { in: [...tenantIds] } } }),
+    };
+  }
+
+  // O "alcança": 200 com as contagens certas e o 2º fator de CADA par redefinido.
+  async function assertAlcance(
+    h: Harness,
+    label: string,
+    response: { readonly status: number; readonly text: string; readonly body: Record<string, any> },
+    pares: ReadonlyArray<{ readonly tenantId: string; readonly userId: string }>,
+  ): Promise<void> {
+    assert.equal(response.status, 200, `${label}: esperava 200, veio ${response.status}: ${response.text}`);
+    assert.equal(response.body.data.affected_patios, pares.length, `${label}: affected_patios`);
+    assert.equal(response.body.data.revoked_enrollments, pares.length, `${label}: um enrollment revogado por par`);
+
+    for (const par of pares) {
+      const enrollment = await h.admin.mfaEnrollment.findUniqueOrThrow({
+        where: { tenant_id_user_id: { tenant_id: par.tenantId, user_id: par.userId } },
+      });
+
+      assert.equal(enrollment.status, "revoked", `${label}: o 2o fator do par foi redefinido`);
+      assert.equal(
+        await h.admin.mfaRecoveryCode.count({
+          where: { tenant_id: par.tenantId, user_id: par.userId, used_at: null },
+        }),
+        0,
+        `${label}: nenhum codigo de recuperacao vivo`,
+      );
+    }
+  }
+
+  test("T-23 db J6a direto: ator support + concessao x alvo com poder de gestao de acesso pelo CATALOGO -> 403 em todos, banco intacto", async () => {
+    const h = await harness();
+    const { ROLE_PERMISSIONS, TENANT_ASSIGNABLE_ROLES } = await import(
+      "../src/modules/core-saas/permissions/catalog.js"
+    );
+    // No head 173538304 a exportação não existe — o fallback com as SEIS chaves do §4 item 2 da emenda
+    // mantém o vermelho-controle fiel ao plano ("200 nos três", não erro de import). Com o código do
+    // bloco, vale a lista exportada (o M28 a poda e o `deepEqual` dos três papéis mata a mutação).
+    const servico = (await import("../src/modules/auth/services/identity-link.service.js")) as Partial<{
+      ACCESS_MANAGEMENT_PERMISSIONS: readonly string[];
+    }>;
+
+    // A lista de papéis é GERADA do catálogo (nunca escrita à mão): papel novo com poder entra sozinho.
+    const lista = new Set<string>(
+      servico.ACCESS_MANAGEMENT_PERMISSIONS ?? [
+        "users.manage",
+        "roles.manage",
+        "tenant.manage",
+        "sessions:revoke",
+        "authority_credentials:manage",
+        "platform:users:create_admin",
+      ],
+    );
+    const comPoder = TENANT_ASSIGNABLE_ROLES.filter(
+      (role) => role !== "tenant_admin" && ROLE_PERMISSIONS[role].some((permission) => lista.has(permission)),
+    );
+
+    assert.deepEqual(
+      [...comPoder].sort(),
+      ["legacy_complement_manage_users", "legacy_unit_authority_manager", "legacy_unit_manager"],
+      "a lista GERADA contem os tres papeis do achado A-952-01 e nenhum outro alem de tenant_admin",
+    );
+
+    for (const roleKey of comPoder) {
+      await hierarchyCase(h, "t23", "support", roleKey, { status: 403, reason: "target_not_manageable" });
+    }
+  });
+
+  test("T-24 db J6b familia: ator finance + concessao em X x par legacy_unit_authority_manager em Y -> 403, X e Y intactos (2o fator, vinculos e eventos)", async () => {
+    const h = await harness();
+    const family = await novaFamilia(h, "t24", 2, { roleKey: "auditor" });
+    const [home, peer] = family.orgs as [Org, Org];
+
+    // O alvo é `auditor` em X (alcançável por `finance`), mas a MESMA identidade é Gestor de unidade —
+    // autoridade em Y, papel que carrega users.manage e roles.manage pelo perfil.
+    await pairRole(h, peer, "legacy_unit_authority_manager");
+    await patioMaior(h, "t24", peer.tenantId);
+
+    for (const org of [home, peer]) {
+      await armarPar(h, org);
+    }
+
+    const actor = await atorComPapeis(h, home, ["finance"], { concessoes: ["users.manage"] });
+    const beforeHome = await snapshot(h, home.tenantId, home.userId);
+    const beforePeer = await snapshot(h, peer.tenantId, peer.userId);
+    const beforeVinculos = await vinculos(h, [home.tenantId, peer.tenantId]);
+
+    const response = await call(h, routeOf(home.userId), { headers: actor.headers, body: {} });
+
+    await assertRecusaHierarquia(response, "T-24: par com poder de gestao de acesso em Y");
+    assertSameSnapshot(await snapshot(h, home.tenantId, home.userId), beforeHome, "T-24: patio do ator");
+    assertSameSnapshot(await snapshot(h, peer.tenantId, peer.userId), beforePeer, "T-24: patio irmao");
+    assert.deepEqual(
+      await vinculos(h, [home.tenantId, peer.tenantId]),
+      beforeVinculos,
+      "T-24: vinculos e eventos intactos nos dois patios",
+    );
+  });
+
+  test("T-25 db J6c cadeia: ator support + concessao redefine a SENHA do Gestor de unidade (200, pre-existente) mas o 2o fator da 403 e o alvo segue em verify", async () => {
+    const h = await harness();
+    const org = await newOrg(h, "t25", `t25-${Date.now()}@example.test`, "SenhaAlvoT25!", {
+      roleKey: "legacy_unit_manager",
+    });
+
+    await armarPar(h, org);
+
+    const { resolvePermissionsForRoles } = await import("../src/modules/core-saas/permissions/catalog.js");
+    const loginDoAlvo = {
+      tenantId: org.tenantId,
+      userId: org.userId,
+      roleKeys: ["legacy_unit_manager"],
+      rolePermissions: resolvePermissionsForRoles(["legacy_unit_manager"] as never),
+    };
+
+    assert.equal(
+      await h.security.resolveLoginSecondFactor(loginDoAlvo),
+      "verify",
+      "antes: o 2o fator do Gestor de unidade e exigido no login",
+    );
+
+    const actor = await atorComPapeis(h, org, ["support"], { concessoes: ["users.manage"] });
+    const senha = await call(h, `/api/v1/auth/users/${org.userId}/reset-password`, {
+      headers: actor.headers,
+      body: {},
+    });
+
+    assert.equal(
+      senha.status,
+      200,
+      `o reset de SENHA (pre-existente, sem regua: P-RESET-SENHA-SEM-HIERARQUIA) segue 200: ${senha.status}: ${senha.text}`,
+    );
+
+    const before = await snapshot(h, org.tenantId, org.userId);
+    const response = await call(h, routeOf(org.userId), { headers: actor.headers, body: {} });
+    const depois = await h.security.resolveLoginSecondFactor(loginDoAlvo);
+
+    assert.equal(
+      response.status,
+      403,
+      `cadeia: esperava 403 no 2o fator, veio ${response.status}: ${response.text} | login do alvo depois = ${depois}`,
+    );
+    assert.equal(
+      depois,
+      "verify",
+      "depois: o 2o fator do Gestor de unidade NAO foi revogado — a tomada de conta para no 2o fator",
+    );
+    await assertRecusaHierarquia(response, "T-25: 2o fator do Gestor de unidade depois do reset de senha");
+    assertSameSnapshot(await snapshot(h, org.tenantId, org.userId), before, "T-25: patio do ator");
+  });
+
+  test("T-26 db N-952-02: par em Y com DOIS papeis (viewer+manager) nas duas ordens de insercao -> 403 nas duas, X e Y intactos", async () => {
+    const h = await harness();
+    const ordens: ReadonlyArray<readonly [string, readonly string[]]> = [
+      ["t26a", ["viewer", "manager"]],
+      ["t26b", ["manager", "viewer"]],
+    ];
+
+    for (const [tag, ordem] of ordens) {
+      const family = await novaFamilia(h, tag, 2, { roleKey: "support" });
+      const [home, peer] = family.orgs as [Org, Org];
+
+      await pairRole(h, peer, ordem[0]!);
+      await acrescimoDePapel(h, peer.tenantId, peer.userId, ordem[1]!);
+      await patioMaior(h, tag, peer.tenantId);
+
+      for (const org of [home, peer]) {
+        await armarPar(h, org);
+      }
+
+      const actor = await atorComPapeis(h, home, ["finance"], { concessoes: ["users.manage"] });
+      const beforeHome = await snapshot(h, home.tenantId, home.userId);
+      const beforePeer = await snapshot(h, peer.tenantId, peer.userId);
+      const beforeVinculos = await vinculos(h, [home.tenantId, peer.tenantId]);
+
+      const response = await call(h, routeOf(home.userId), { headers: actor.headers, body: {} });
+
+      await assertRecusaHierarquia(response, `T-26: par com dois papeis em Y na ordem ${ordem.join("+")}`);
+      assertSameSnapshot(
+        await snapshot(h, home.tenantId, home.userId),
+        beforeHome,
+        `T-26 ${ordem.join("+")}: patio do ator`,
+      );
+      assertSameSnapshot(
+        await snapshot(h, peer.tenantId, peer.userId),
+        beforePeer,
+        `T-26 ${ordem.join("+")}: patio irmao`,
+      );
+      assert.deepEqual(
+        await vinculos(h, [home.tenantId, peer.tenantId]),
+        beforeVinculos,
+        `T-26 ${ordem.join("+")}: vinculos e eventos intactos`,
+      );
+    }
+  });
+
+  test("T-27 db concessao individual no ALVO/PAR: (a) direto e (b) familia -> 403 intacto; (c) revogada e (d) effect=deny -> 200", async () => {
+    const h = await harness();
+
+    // (a) direto: ator finance + concessão × alvo inventory com concessão individual users.manage.
+    {
+      const org = await newOrg(h, "t27a", `t27a-${Date.now()}@example.test`, "SenhaAlvoT27!", { roleKey: "viewer" });
+      const alvo = await alvoArmado(h, org, ["inventory"]);
+
+      await concessaoNoPar(h, org.tenantId, alvo.userId, "users.manage");
+
+      const actor = await atorComPapeis(h, org, ["finance"], { concessoes: ["users.manage"] });
+      const before = await snapshot(h, org.tenantId, alvo.userId);
+      const response = await call(h, routeOf(alvo.userId), { headers: actor.headers, body: {} });
+
+      await assertRecusaHierarquia(response, "T-27(a): alvo com concessao individual users.manage");
+      assertSameSnapshot(await snapshot(h, org.tenantId, alvo.userId), before, "T-27(a)");
+    }
+
+    // (b) família: alvo support em X, par viewer em Y com concessão individual users.manage.
+    {
+      const family = await novaFamilia(h, "t27b", 2, { roleKey: "support" });
+      const [home, peer] = family.orgs as [Org, Org];
+
+      await pairRole(h, peer, "viewer");
+      await patioMaior(h, "t27b", peer.tenantId);
+      await concessaoNoPar(h, peer.tenantId, peer.userId, "users.manage");
+
+      for (const org of [home, peer]) {
+        await armarPar(h, org);
+      }
+
+      const actor = await atorComPapeis(h, home, ["finance"], { concessoes: ["users.manage"] });
+      const beforeHome = await snapshot(h, home.tenantId, home.userId);
+      const beforePeer = await snapshot(h, peer.tenantId, peer.userId);
+      const beforeVinculos = await vinculos(h, [home.tenantId, peer.tenantId]);
+      const response = await call(h, routeOf(home.userId), { headers: actor.headers, body: {} });
+
+      await assertRecusaHierarquia(response, "T-27(b): par viewer com concessao users.manage em Y");
+      assertSameSnapshot(await snapshot(h, home.tenantId, home.userId), beforeHome, "T-27(b): patio do ator");
+      assertSameSnapshot(await snapshot(h, peer.tenantId, peer.userId), beforePeer, "T-27(b): patio irmao");
+      assert.deepEqual(
+        await vinculos(h, [home.tenantId, peer.tenantId]),
+        beforeVinculos,
+        "T-27(b): vinculos e eventos intactos",
+      );
+    }
+
+    // (c) controle: concessão REVOGADA não dá poder — é o caso que mata a M27b.
+    {
+      const org = await newOrg(h, "t27c", `t27c-${Date.now()}@example.test`, "SenhaAlvoT27!", { roleKey: "viewer" });
+      const alvo = await alvoArmado(h, org, ["inventory"]);
+
+      await concessaoNoPar(h, org.tenantId, alvo.userId, "users.manage", { revoked: true });
+
+      const actor = await atorComPapeis(h, org, ["finance"], { concessoes: ["users.manage"] });
+      const response = await call(h, routeOf(alvo.userId), { headers: actor.headers, body: {} });
+
+      await assertAlcance(h, "T-27(c): concessao revogada nao da poder", response, [
+        { tenantId: org.tenantId, userId: alvo.userId },
+      ]);
+    }
+
+    // (d) controle: concessão de efeito `deny` não dá poder — é o caso que mata a M32.
+    {
+      const org = await newOrg(h, "t27d", `t27d-${Date.now()}@example.test`, "SenhaAlvoT27!", { roleKey: "viewer" });
+      const alvo = await alvoArmado(h, org, ["inventory"]);
+
+      await concessaoNoPar(h, org.tenantId, alvo.userId, "users.manage", { effect: "deny" });
+
+      const actor = await atorComPapeis(h, org, ["finance"], { concessoes: ["users.manage"] });
+      const response = await call(h, routeOf(alvo.userId), { headers: actor.headers, body: {} });
+
+      await assertAlcance(h, "T-27(d): concessao deny nao da poder", response, [
+        { tenantId: org.tenantId, userId: alvo.userId },
+      ]);
+    }
+  });
+
+  test("T-28 db role_permissions e papel fora do catalogo (N-952-03): (a) papel do patio com users.manage, (b) par em Y inventado + users.manage, (c) inventado sem permissao, (d) R3 role_permissions unica razao em Y -> 403 nos quatro, intacto", async () => {
+    const h = await harness();
+
+    // (a) alvo `inventory` cujo papel NESTE pátio ganhou a linha `users.manage` em `role_permissions`.
+    {
+      const org = await newOrg(h, "t28a", `t28a-${Date.now()}@example.test`, "SenhaAlvoT28!", { roleKey: "viewer" });
+      const alvo = await alvoArmado(h, org, ["inventory"]);
+
+      await permissaoNoPapel(h, org.tenantId, "inventory", "users.manage");
+
+      const actor = await atorComPapeis(h, org, ["finance"], { concessoes: ["users.manage"] });
+      const before = await snapshot(h, org.tenantId, alvo.userId);
+      const response = await call(h, routeOf(alvo.userId), { headers: actor.headers, body: {} });
+
+      await assertRecusaHierarquia(response, "T-28(a): papel do proprio patio com users.manage em role_permissions");
+      assertSameSnapshot(await snapshot(h, org.tenantId, alvo.userId), before, "T-28(a)");
+    }
+
+    // (b) par em Y com papel FORA do catálogo que carrega `users.manage` por `role_permissions`.
+    {
+      const family = await novaFamilia(h, "t28b", 2, { roleKey: "support" });
+      const [home, peer] = family.orgs as [Org, Org];
+
+      await pairRole(h, peer, "papel_inventado_t28b");
+      await permissaoNoPapel(h, peer.tenantId, "papel_inventado_t28b", "users.manage");
+      await patioMaior(h, "t28b", peer.tenantId);
+
+      for (const org of [home, peer]) {
+        await armarPar(h, org);
+      }
+
+      const actor = await atorComPapeis(h, home, ["finance"], { concessoes: ["users.manage"] });
+      const beforeHome = await snapshot(h, home.tenantId, home.userId);
+      const beforePeer = await snapshot(h, peer.tenantId, peer.userId);
+      const beforeVinculos = await vinculos(h, [home.tenantId, peer.tenantId]);
+
+      const response = await call(h, routeOf(home.userId), { headers: actor.headers, body: {} });
+
+      await assertRecusaHierarquia(response, "T-28(b): par em Y com papel fora do catalogo + users.manage");
+      assertSameSnapshot(await snapshot(h, home.tenantId, home.userId), beforeHome, "T-28(b): patio do ator");
+      assertSameSnapshot(await snapshot(h, peer.tenantId, peer.userId), beforePeer, "T-28(b): patio irmao");
+      assert.deepEqual(
+        await vinculos(h, [home.tenantId, peer.tenantId]),
+        beforeVinculos,
+        "T-28(b): vinculos e eventos intactos",
+      );
+    }
+
+    // (c) alvo direto com papel FORA do catálogo e SEM permissão — chave fora da forma exata vale 0 (R1).
+    {
+      const org = await newOrg(h, "t28c", `t28c-${Date.now()}@example.test`, "SenhaAlvoT28!", { roleKey: "viewer" });
+      const alvo = await alvoArmado(h, org, ["papel_inventado_t28c"]);
+
+      const actor = await atorComPapeis(h, org, ["finance"], { concessoes: ["users.manage"] });
+      const before = await snapshot(h, org.tenantId, alvo.userId);
+      const response = await call(h, routeOf(alvo.userId), { headers: actor.headers, body: {} });
+
+      await assertRecusaHierarquia(response, "T-28(c): papel fora do catalogo sem permissao nenhuma");
+      assertSameSnapshot(await snapshot(h, org.tenantId, alvo.userId), before, "T-28(c)");
+    }
+
+    // (d) [R3] família em que `role_permissions` é a ÚNICA razão da recusa: o par é `inventory` em Y
+    // (canônico, sem poder no catálogo) e o papel `inventory` DAQUELE pátio ganhou `users.manage`.
+    {
+      const family = await novaFamilia(h, "t28d", 2, { roleKey: "support" });
+      const [home, peer] = family.orgs as [Org, Org];
+
+      await pairRole(h, peer, "inventory");
+      await permissaoNoPapel(h, peer.tenantId, "inventory", "users.manage");
+      await patioMaior(h, "t28d", peer.tenantId);
+
+      for (const org of [home, peer]) {
+        await armarPar(h, org);
+      }
+
+      const actor = await atorComPapeis(h, home, ["finance"], { concessoes: ["users.manage"] });
+      const beforeHome = await snapshot(h, home.tenantId, home.userId);
+      const beforePeer = await snapshot(h, peer.tenantId, peer.userId);
+      const beforeVinculos = await vinculos(h, [home.tenantId, peer.tenantId]);
+
+      const response = await call(h, routeOf(home.userId), { headers: actor.headers, body: {} });
+
+      await assertRecusaHierarquia(response, "T-28(d): role_permissions do papel canonico em Y e a unica razao");
+      assertSameSnapshot(await snapshot(h, home.tenantId, home.userId), beforeHome, "T-28(d): patio do ator");
+      assertSameSnapshot(await snapshot(h, peer.tenantId, peer.userId), beforePeer, "T-28(d): patio irmao");
+      assert.deepEqual(
+        await vinculos(h, [home.tenantId, peer.tenantId]),
+        beforeVinculos,
+        "T-28(d): vinculos e eventos intactos",
+      );
+    }
+  });
+
+  test("T-29 db degraus dos legados como ALVO: support x legacy_finance e x legacy_yard_supervisor -> 403; controles operator x legacy_finance e finance x legacy_consultation -> 200", async () => {
+    const h = await harness();
+
+    await hierarchyCase(h, "t29a", "support", "legacy_finance", { status: 403, reason: "target_not_manageable" });
+    await hierarchyCase(h, "t29b", "support", "legacy_yard_supervisor", {
+      status: 403,
+      reason: "target_not_manageable",
+    });
+    // Controles do "não bloqueia demais": o degrau novo dos legados não os tornou inalcançáveis.
+    await hierarchyCase(h, "t29c", "operator", "legacy_finance", { status: 200 });
+    await hierarchyCase(h, "t29d", "finance", "legacy_consultation", { status: 200 });
+  });
+
+  test("T-30 db D-DONO-0912: o Gestor de unidade ALCANCA quem esta abaixo — (a) x legacy_yard_operator, (b) autoridade x legacy_yard_supervisor, (c) x operator, (d) familia com legacy_consultation em Y -> 200 nos quatro", async () => {
+    const h = await harness();
+
+    // D3: o gestor passa pelo gate `users.manage` PELO PERFIL — a linha de `role_permissions` nasce no
+    // papel DAQUELE pátio, sem concessão individual.
+    const casos: ReadonlyArray<readonly [string, string, readonly string[]]> = [
+      ["t30a", "legacy_unit_manager", ["legacy_yard_operator"]],
+      ["t30b", "legacy_unit_authority_manager", ["legacy_yard_supervisor"]],
+      ["t30c", "legacy_unit_manager", ["operator"]],
+    ];
+
+    for (const [tag, papelAtor, papeisAlvo] of casos) {
+      const org = await newOrg(h, tag, `${tag}-${Date.now()}@example.test`, "SenhaAlvoT30!", { roleKey: "viewer" });
+      const alvo = await alvoArmado(h, org, papeisAlvo);
+
+      const actor = await atorComPapeis(h, org, [papelAtor], { peloPerfil: ["users.manage"] });
+      const response = await call(h, routeOf(alvo.userId), { headers: actor.headers, body: {} });
+
+      await assertAlcance(h, `T-30(${tag}): ${papelAtor} x ${papeisAlvo.join("+")}`, response, [
+        { tenantId: org.tenantId, userId: alvo.userId },
+      ]);
+    }
+
+    // (d) família: gestor em X, alvo `legacy_yard_operator` em X que é `legacy_consultation` em Y
+    // (degrau 9 > 1 no pátio irmão) — o alcance vale também pela família (leitura 3 do D1).
+    {
+      const family = await novaFamilia(h, "t30d", 2, { roleKey: "legacy_yard_operator" });
+      const [home, peer] = family.orgs as [Org, Org];
+
+      await pairRole(h, peer, "legacy_consultation");
+      await patioMaior(h, "t30d", peer.tenantId);
+
+      for (const org of [home, peer]) {
+        await armarPar(h, org);
+      }
+
+      const actor = await atorComPapeis(h, home, ["legacy_unit_manager"], { peloPerfil: ["users.manage"] });
+      const response = await call(h, routeOf(home.userId), { headers: actor.headers, body: {} });
+
+      await assertAlcance(h, "T-30(d): gestor de unidade pela familia", response, [
+        { tenantId: home.tenantId, userId: home.userId },
+        { tenantId: peer.tenantId, userId: peer.userId },
+      ]);
+    }
+  });
+
+  test("T-33 db R2: ator tenant_admin em X x alvo support em X que e manager em Y -> 200, affected_patios 2, Y revogado (existe para a M15b)", async () => {
+    const h = await harness();
+    const family = await novaFamilia(h, "t33", 2, { roleKey: "support" });
+    const [home, peer] = family.orgs as [Org, Org];
+
+    await pairRole(h, peer, "manager");
+    await patioMaior(h, "t33", peer.tenantId);
+
+    for (const org of [home, peer]) {
+      await armarPar(h, org);
+    }
+
+    // Comportamento aprovado no head: o administrador de X alcança quem é menor no pátio irmão.
+    const actor = await actorOf(h, home, "tenant_admin", ["users.manage"]);
+    const response = await call(h, routeOf(home.userId), { headers: actor.headers, body: {} });
+
+    await assertAlcance(h, "T-33: administrador de X alcanca o menor no patio irmao", response, [
+      { tenantId: home.tenantId, userId: home.userId },
+      { tenantId: peer.tenantId, userId: peer.userId },
+    ]);
+  });
+
+  test("T-34 db D1: o Gestor de unidade NAO alcanca gestor nem quem administra acesso — (a)..(f) diretos, (g)(h) familia -> 403 nos oito, intacto", async () => {
+    const h = await harness();
+
+    // Diretos pelo PODER do alvo ou pelo degrau igual: ator `legacy_unit_manager` (degrau 1) pelo perfil.
+    const diretos: ReadonlyArray<readonly [string, readonly string[], string]> = [
+      ["t34a", ["legacy_unit_manager"], "(a) outro gestor de unidade"],
+      ["t34b", ["legacy_unit_authority_manager"], "(b) gestor de unidade autoridade"],
+      ["t34c", ["legacy_yard_operator", "legacy_complement_manage_users"], "(c) operador + Gestao de usuarios"],
+      ["t34e", ["manager"], "(e) manager, degrau igual"],
+      ["t34f", ["tenant_admin"], "(f) tenant_admin"],
+    ];
+
+    for (const [tag, papeis, label] of diretos) {
+      const org = await newOrg(h, tag, `${tag}-${Date.now()}@example.test`, "SenhaAlvoT34!", { roleKey: "viewer" });
+      const alvo = await alvoArmado(h, org, papeis);
+
+      const actor = await atorComPapeis(h, org, ["legacy_unit_manager"], { peloPerfil: ["users.manage"] });
+      const before = await snapshot(h, org.tenantId, alvo.userId);
+      const response = await call(h, routeOf(alvo.userId), { headers: actor.headers, body: {} });
+
+      await assertRecusaHierarquia(response, `T-34${label}: gestor de unidade x ${papeis.join("+")}`);
+      assertSameSnapshot(await snapshot(h, org.tenantId, alvo.userId), before, `T-34${label}`);
+    }
+
+    // (d) concessão individual `users.manage` no alvo `legacy_yard_operator`.
+    {
+      const org = await newOrg(h, "t34d", `t34d-${Date.now()}@example.test`, "SenhaAlvoT34!", { roleKey: "viewer" });
+      const alvo = await alvoArmado(h, org, ["legacy_yard_operator"]);
+
+      await concessaoNoPar(h, org.tenantId, alvo.userId, "users.manage");
+
+      const actor = await atorComPapeis(h, org, ["legacy_unit_manager"], { peloPerfil: ["users.manage"] });
+      const before = await snapshot(h, org.tenantId, alvo.userId);
+      const response = await call(h, routeOf(alvo.userId), { headers: actor.headers, body: {} });
+
+      await assertRecusaHierarquia(response, "T-34(d): alvo com concessao individual users.manage");
+      assertSameSnapshot(await snapshot(h, org.tenantId, alvo.userId), before, "T-34(d)");
+    }
+
+    // (g) família: par `legacy_unit_manager` em Y (proteção dupla: poder do alvo E degrau igual).
+    {
+      const family = await novaFamilia(h, "t34g", 2, { roleKey: "legacy_yard_operator" });
+      const [home, peer] = family.orgs as [Org, Org];
+
+      await pairRole(h, peer, "legacy_unit_manager");
+      await patioMaior(h, "t34g", peer.tenantId);
+
+      for (const org of [home, peer]) {
+        await armarPar(h, org);
+      }
+
+      const actor = await atorComPapeis(h, home, ["legacy_unit_manager"], { peloPerfil: ["users.manage"] });
+      const beforeHome = await snapshot(h, home.tenantId, home.userId);
+      const beforePeer = await snapshot(h, peer.tenantId, peer.userId);
+      const beforeVinculos = await vinculos(h, [home.tenantId, peer.tenantId]);
+      const response = await call(h, routeOf(home.userId), { headers: actor.headers, body: {} });
+
+      await assertRecusaHierarquia(response, "T-34(g): par gestor de unidade em Y");
+      assertSameSnapshot(await snapshot(h, home.tenantId, home.userId), beforeHome, "T-34(g): patio do ator");
+      assertSameSnapshot(await snapshot(h, peer.tenantId, peer.userId), beforePeer, "T-34(g): patio irmao");
+      assert.deepEqual(
+        await vinculos(h, [home.tenantId, peer.tenantId]),
+        beforeVinculos,
+        "T-34(g): vinculos e eventos intactos",
+      );
+    }
+
+    // (h) família: par `legacy_yard_operator` + `legacy_complement_manage_users` em Y.
+    {
+      const family = await novaFamilia(h, "t34h", 2, { roleKey: "legacy_yard_operator" });
+      const [home, peer] = family.orgs as [Org, Org];
+
+      await acrescimoDePapel(h, peer.tenantId, peer.userId, "legacy_complement_manage_users");
+      await patioMaior(h, "t34h", peer.tenantId);
+
+      for (const org of [home, peer]) {
+        await armarPar(h, org);
+      }
+
+      const actor = await atorComPapeis(h, home, ["legacy_unit_manager"], { peloPerfil: ["users.manage"] });
+      const beforeHome = await snapshot(h, home.tenantId, home.userId);
+      const beforePeer = await snapshot(h, peer.tenantId, peer.userId);
+      const beforeVinculos = await vinculos(h, [home.tenantId, peer.tenantId]);
+      const response = await call(h, routeOf(home.userId), { headers: actor.headers, body: {} });
+
+      await assertRecusaHierarquia(response, "T-34(h): par com Gestao de usuarios em Y");
+      assertSameSnapshot(await snapshot(h, home.tenantId, home.userId), beforeHome, "T-34(h): patio do ator");
+      assertSameSnapshot(await snapshot(h, peer.tenantId, peer.userId), beforePeer, "T-34(h): patio irmao");
+      assert.deepEqual(
+        await vinculos(h, [home.tenantId, peer.tenantId]),
+        beforeVinculos,
+        "T-34(h): vinculos e eventos intactos",
+      );
+    }
+  });
+
+  test("T-35 db D1: os OUTROS legados seguem sem alcance — (a) supervisor de patio + Gestao de usuarios e (b) legacy_finance + concessao -> 403 nos dois, intacto", async () => {
+    const h = await harness();
+
+    // (a) ator `legacy_yard_supervisor` + `legacy_complement_manage_users`, gate pelo perfil (D3).
+    {
+      const org = await newOrg(h, "t35a", `t35a-${Date.now()}@example.test`, "SenhaAlvoT35!", { roleKey: "viewer" });
+      const alvo = await alvoArmado(h, org, ["legacy_yard_operator"]);
+
+      const actor = await atorComPapeis(h, org, ["legacy_yard_supervisor", "legacy_complement_manage_users"], {
+        peloPerfil: ["users.manage"],
+      });
+      const before = await snapshot(h, org.tenantId, alvo.userId);
+      const response = await call(h, routeOf(alvo.userId), { headers: actor.headers, body: {} });
+
+      await assertRecusaHierarquia(response, "T-35(a): supervisor de patio + Gestao de usuarios nao alcancam");
+      assertSameSnapshot(await snapshot(h, org.tenantId, alvo.userId), before, "T-35(a)");
+    }
+
+    // (b) ator `legacy_finance` + concessão individual `users.manage` (o caminho da Q1).
+    {
+      const org = await newOrg(h, "t35b", `t35b-${Date.now()}@example.test`, "SenhaAlvoT35!", { roleKey: "viewer" });
+      const alvo = await alvoArmado(h, org, ["legacy_consultation"]);
+
+      const actor = await atorComPapeis(h, org, ["legacy_finance"], { concessoes: ["users.manage"] });
+      const before = await snapshot(h, org.tenantId, alvo.userId);
+      const response = await call(h, routeOf(alvo.userId), { headers: actor.headers, body: {} });
+
+      await assertRecusaHierarquia(response, "T-35(b): legacy_finance + concessao nao alcancam");
+      assertSameSnapshot(await snapshot(h, org.tenantId, alvo.userId), before, "T-35(b)");
+    }
   });
 }

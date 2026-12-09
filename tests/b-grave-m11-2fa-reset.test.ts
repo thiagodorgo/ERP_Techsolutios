@@ -277,3 +277,166 @@ test("T-02 rota reset-second-factor: 401 sem token, 403 sem users.manage, mapa d
     await closeServer(unknown.server);
   }
 });
+// ---------------------------------------------------------------------------------------------------
+// VOLTA A-952-01 (em-2fa-952-fb-954 + replano verif-volta952-2fa-bk + D-DONO-0912-HIERARQUIA-3-SIM)
+// — funções puras da régua nova e o censo da lista fechada de permissões de gestão de acesso.
+// ---------------------------------------------------------------------------------------------------
+
+test("T-31 mem funcoes puras da regua: resetTargetRank mede o PODER (catalogo, role_permissions nao — chave fora da forma exata vale 0) e minActorRoleRank da degrau 1 ao Gestor de unidade e 11 a todo outro legado", async () => {
+  const servico = (await import("../src/modules/auth/services/identity-link.service.js")) as Partial<{
+    resetTargetRank(roleKeys: readonly string[], heldPermissionKeys: readonly string[]): number;
+    minActorRoleRank(roles: readonly string[]): number;
+    ACCESS_MANAGEMENT_PERMISSIONS: readonly string[];
+  }>;
+  // Vermelho-controle no head 173538304: as funções não existem (import falha).
+  assert.ok(servico.resetTargetRank, "resetTargetRank exportada");
+  assert.ok(servico.minActorRoleRank, "minActorRoleRank exportada");
+  assert.ok(servico.ACCESS_MANAGEMENT_PERMISSIONS, "ACCESS_MANAGEMENT_PERMISSIONS exportada");
+
+  const { resetTargetRank, minActorRoleRank, ACCESS_MANAGEMENT_PERMISSIONS } = servico;
+
+  const { ROLE_PERMISSIONS, TENANT_ASSIGNABLE_ROLES } = await import("../src/modules/core-saas/permissions/catalog.js");
+  const { LEGACY_ACCESS_ROLE_KEYS } = await import("../src/modules/core-saas/permissions/legacy-access.catalog.js");
+
+  const lista = new Set<string>(ACCESS_MANAGEMENT_PERMISSIONS);
+
+  // (1) GERADO do catálogo: TODO papel de tenant com permissão da lista fecha vale 0.
+  const comPoder = TENANT_ASSIGNABLE_ROLES.filter((role) =>
+    ROLE_PERMISSIONS[role].some((permission) => lista.has(permission)),
+  );
+  for (const esperado of ["tenant_admin", "legacy_unit_manager", "legacy_unit_authority_manager", "legacy_complement_manage_users"]) {
+    assert.ok(comPoder.includes(esperado as never), `a lista GERADA contém ${esperado}`);
+  }
+  for (const role of comPoder) {
+    assert.equal(resetTargetRank([role], []), 0, `resetTargetRank(["${role}"], []) pelo catálogo`);
+  }
+
+  // (2) o MAIS ALTO do conjunto decide, nas duas ordens de inserção (N-952-02).
+  assert.equal(resetTargetRank(["viewer", "manager"], []), 1);
+  assert.equal(resetTargetRank(["manager", "viewer"], []), 1);
+
+  // (3) R1 — chave fora da FORMA EXATA vale desconhecida: no ALVO, degrau 0, sem lançar.
+  for (const roleKeys of [["Manager"], [" PLATFORM_ADMIN "], ["viewer", " tenant_admin "], ["papel_inventado"]]) {
+    const rank = resetTargetRank(roleKeys, []);
+    assert.equal(rank, 0, `resetTargetRank(${JSON.stringify(roleKeys)}, []) → 0`);
+    assert.ok(Number.isInteger(rank), `resetTargetRank(${JSON.stringify(roleKeys)}) nunca é NaN`);
+  }
+
+  // (4) conjunto vazio: fail-closed no degrau mais baixo.
+  assert.equal(resetTargetRank([], []), 11);
+
+  // (5) cada uma das SEIS chaves da lista em heldPermissionKeys vale 0.
+  assert.equal(ACCESS_MANAGEMENT_PERMISSIONS.length, 6, "a lista é fechada com seis chaves");
+  for (const key of ACCESS_MANAGEMENT_PERMISSIONS) {
+    assert.equal(resetTargetRank(["viewer"], [key]), 0, `heldPermissionKeys com "${key}" → 0`);
+  }
+
+  // (6) os 6 legados principais SEM poder nos degraus da tabela do §2 da emenda; os 2 gestores de
+  // unidade valem 0 (poder no catálogo, cobertos no (1)); os 9 complementos sem poder em 11.
+  const legadosSemPoder: ReadonlyArray<readonly [string, number]> = [
+    ["legacy_yard_supervisor", 2],
+    ["legacy_finance", 3],
+    ["legacy_release_operator", 4],
+    ["legacy_yard_operator", 5],
+    ["legacy_management_consultation", 8],
+    ["legacy_consultation", 9],
+  ];
+  for (const [role, rank] of legadosSemPoder) {
+    assert.equal(resetTargetRank([role], []), rank, `resetTargetRank(["${role}"], [])`);
+  }
+  const complementos = TENANT_ASSIGNABLE_ROLES.filter(
+    (role) => role.startsWith("legacy_complement_") && role !== "legacy_complement_manage_users",
+  );
+  assert.equal(complementos.length, 9, "nove complementos sem poder de gestão de acesso");
+  for (const role of complementos) {
+    assert.equal(resetTargetRank([role], []), 11, `resetTargetRank(["${role}"], [])`);
+  }
+
+  // (7) minActorRoleRank — D1/D2: os dois gestores de unidade entram na régua com degrau 1.
+  assert.equal(minActorRoleRank(["legacy_unit_manager"]), 1);
+  assert.equal(minActorRoleRank(["legacy_unit_authority_manager"]), 1);
+  assert.equal(minActorRoleRank(["legacy_unit_manager", "operator"]), 1, "o mais alto do conjunto (D3; era 2 na emenda)");
+
+  // (8) TODO outro legado segue sem alcance (11) — gerado do catálogo, nunca escrito à mão.
+  const alcance = new Set<string>(["legacy_unit_manager", "legacy_unit_authority_manager"]);
+  const outros = LEGACY_ACCESS_ROLE_KEYS.filter((role) => !alcance.has(role));
+  assert.equal(outros.length, 16, "dezesseis chaves legadas fora da lista de alcance");
+  for (const role of outros) {
+    assert.equal(minActorRoleRank([role]), 11, `minActorRoleRank(["${role}"])`);
+  }
+
+  // (9) R1 — chave fora da forma exata no ATOR vale 11, nunca NaN. DIVERGÊNCIA DECLARADA (§A6): o R1
+  // listou minActorRoleRank(["MANAGER", "viewer"]) → 9, mas o desenho do R1 (return imediato na 1ª
+  // linha do laço) e a tabela do D1 ("chave fora da forma exata | 11 | ninguém") dão 11 — fail-closed
+  // prevalece; registrado no diário.
+  assert.equal(minActorRoleRank(["Legacy_Unit_Manager"]), 11);
+  assert.equal(minActorRoleRank(["Manager"]), 11);
+  assert.equal(minActorRoleRank(["MANAGER", "viewer"]), 11);
+  assert.equal(minActorRoleRank([]), 11);
+  for (const roles of [["legacy_unit_manager"], ["viewer"], ["Manager"], ["MANAGER", "viewer"], []]) {
+    assert.ok(Number.isInteger(minActorRoleRank(roles)), `minActorRoleRank(${JSON.stringify(roles)}) é inteiro`);
+  }
+
+  // (10) canônicos sem poder mantêm o degrau da tabela como ator e como alvo (controle do R1).
+  assert.equal(minActorRoleRank(["finance"]), 3);
+  assert.equal(minActorRoleRank(["viewer"]), 9);
+  assert.equal(minActorRoleRank(["tenant_admin"]), 0);
+  assert.equal(resetTargetRank(["viewer"], []), 9, "controle: viewer sem poder vale o degrau da tabela");
+});
+
+test("T-32 mem censo da lista fechada: toda chave do catalogo que casa a rede de gestao de acesso esta na lista OU no mapa 'nao concede acesso', com motivo por chave", async () => {
+  const servico = (await import("../src/modules/auth/services/identity-link.service.js")) as Partial<{
+    ACCESS_MANAGEMENT_PERMISSIONS: readonly string[];
+  }>;
+  const { PERMISSION_CATALOG } = await import("../src/modules/core-saas/permissions/catalog.js");
+
+  const lista = servico.ACCESS_MANAGEMENT_PERMISSIONS;
+
+  // Vermelho-controle no head 173538304: a lista não existe (import falha).
+  assert.ok(lista, "ACCESS_MANAGEMENT_PERMISSIONS exportada");
+
+  // S-6 do replano: cada `screen:*` que a rede pega entra com o motivo "tela, não ação". DIVERGÊNCIA
+  // declarada (§A6): a S-6 dava `platform:vehicle-identity-unmerge:manage` como fora da rede, mas ela
+  // CASA (contém "identity") — medida no catálogo; entra no mapa com o motivo próprio.
+  // `platform:tenants:suspend` não casa a rede e fica fora do mapa.
+  const NAO_CONCEDE_ACESSO: ReadonlyMap<string, string> = new Map([
+    ["legacy_archive:read_access_log", "leitura de log arquivado; não concede nem administra acesso"],
+    ["users.read", "leitura de usuários; não administra acesso"],
+    ["users:read", "leitura de usuários (forma legada); não administra acesso"],
+    ["vehicle_identity:merge", "vínculo de identidade de VEÍCULO; não é acesso de conta"],
+    ["sessions:read", "leitura de sessões; não as revoga nem administra acesso"],
+    ["platform:vehicle-identity-unmerge:manage", "desvinculação de veículo na plataforma; não concede acesso a contas do pátio"],
+    ["mobile:tow:access", "acesso à operação de guincho no app; não é gestão de acesso"],
+    ["late_entry:grant", "concessão de entrada tardia (negócio de pátio); não é permissão de conta"],
+    ["screen:tenant.users", "tela, não ação"],
+    ["screen:tenant.usersWeb", "tela, não ação"],
+    ["screen:tenant.userAccess", "tela, não ação"],
+    ["screen:tenant.userSessions", "tela, não ação"],
+    ["screen:tenant.userLogs", "tela, não ação"],
+    ["screen:tenant.legacyArchiveAccessLog", "tela, não ação"],
+    ["screen:tenant.accessProfiles", "tela, não ação"],
+  ]);
+
+  const rede = /user|role|session|credential|grant|password|mfa|identity|access|tenant\.manage/i;
+
+  // Chave NOVA do catálogo sem classificação deixa o teste vermelho (ratchet da lista fechada).
+  const semClassificacao = PERMISSION_CATALOG.filter(
+    (key) => rede.test(key) && !lista.includes(key) && !NAO_CONCEDE_ACESSO.has(key),
+  );
+  assert.deepEqual(semClassificacao, [], "toda chave que casa a rede está na lista ou classificada");
+
+  // Integridade do próprio censo: nada classificado como "não concede" que esteja na lista, e nenhuma
+  // entrada do mapa fora do catálogo (chave removida não pode ficar classificada para sempre).
+  for (const key of NAO_CONCEDE_ACESSO.keys()) {
+    assert.equal(lista.includes(key), false, `"${key}" não pode estar na lista e no mapa ao mesmo tempo`);
+    assert.ok(
+      (PERMISSION_CATALOG as readonly string[]).includes(key),
+      `"${key}" pertence ao catálogo (senão a classificação morreu com a chave)`,
+    );
+  }
+
+  // Toda chave da lista casa a rede — a lista inteira é alcançável pelo censo.
+  for (const key of lista) {
+    assert.ok(rede.test(key), `"${key}" casa a rede de gestão de acesso`);
+  }
+});

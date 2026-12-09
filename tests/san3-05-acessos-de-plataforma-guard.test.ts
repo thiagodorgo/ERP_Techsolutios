@@ -1114,6 +1114,23 @@ const NOVAS: ReadonlyMap<string, string> = new Map([
     k("L1", "src/modules/auth/services/identity-link.service.ts", "IdentityLinkService.assertFamilyPairsManageable", "tx.userRoleAssignment", "userRoleAssignment.findMany.select.role", "roles", "PARAMETRO(tx)", "×1"),
     "B-GRAVE-M11-2FA-RESET VOLTA A-01: a `key` do papel do par vem da tabela `roles` pelo select aninhado da MESMA consulta de user_role_assignments, no mesmo tx e sob o GUC do patio do par; alimenta `isPlatformRole` e `minTenantRoleRank` (a regua do §3.6), sem criar regua paralela. Provado em tests/b-grave-m11-2fa-reset-db.test.ts (T-18, T-19, T-20, T-21, T-22). Chave registrada tambem em tests/fixtures/census-contracts/t13/changes/b-grave-m11-2fa-reset-t13.json.",
   ],
+  // B-GRAVE-M11-2FA-RESET VOLTA A-952-01 (em-2fa-952-fb-954 + replano verif-volta952-2fa-bk +
+  // D-DONO-0912-HIERARQUIA-3-SIM) — as 3 chaves L1 do método novo `readPairHeldPermissionKeys`, que lê o
+  // PODER do par (role_permissions dos papéis atribuídos + concessões individuais allow não revogadas) sob
+  // o GUC que o chamador já pôs, para `resetTargetRank`. Método NOVO de propósito: nenhuma chave existente
+  // muda de contagem. Coladas da saída do gerador; gerador e WRAPPERS intocados.
+  [
+    k("L1", "src/modules/auth/services/identity-link.service.ts", "IdentityLinkService.readPairHeldPermissionKeys", "tx.userRoleAssignment", "userRoleAssignment.findMany", "user_role_assignments", "PARAMETRO(tx)", "×1"),
+    "B-GRAVE-M11-2FA-RESET VOLTA A-952-01 (em-2fa-952-fb-954 + replano verif-volta952-2fa-bk + D-DONO-0912-HIERARQUIA-3-SIM): o metodo novo readPairHeldPermissionKeys le as atribuicoes de papel do par (where tenant_id + user_id) na transacao de withTenantRlsBudget, sob o GUC que o chamador JA pos, para medir o PODER que o par carrega NAQUELE patio - a regua deixa de olhar so o NOME do papel (achado A-952-01: o Gestor de unidade carrega users.manage/roles.manage pelo perfil e era lido como ultimo degrau). Metodo NOVO de proposito: nenhuma chave existente muda de contagem. Provado em tests/b-grave-m11-2fa-reset-db.test.ts (T-23, T-24, T-27, T-28) sob papel NOSUPERUSER NOBYPASSRLS. Chave registrada tambem em tests/fixtures/census-contracts/t13/changes/b-grave-m11-2fa-reset-t13.json.",
+  ],
+  [
+    k("L1", "src/modules/auth/services/identity-link.service.ts", "IdentityLinkService.readPairHeldPermissionKeys", "tx.userRoleAssignment", "userRoleAssignment.findMany.select.role", "roles", "PARAMETRO(tx)", "×1"),
+    "B-GRAVE-M11-2FA-RESET VOLTA A-952-01: as permissoes dos papeis do par vem da tabela roles pelo select aninhado role -> role_permissions -> permission.key da MESMA consulta de user_role_assignments, no mesmo tx e sob o GUC do contexto; alimenta resetTargetRank (o poder pelo perfil NAQUELE patio), sem criar regua paralela nem ler o servico de autorizacao. Provado em tests/b-grave-m11-2fa-reset-db.test.ts (T-23, T-28(a)(b)(d), T-34(c)(h)) sob papel NOSUPERUSER NOBYPASSRLS. Chave registrada tambem em tests/fixtures/census-contracts/t13/changes/b-grave-m11-2fa-reset-t13.json.",
+  ],
+  [
+    k("L1", "src/modules/auth/services/identity-link.service.ts", "IdentityLinkService.readPairHeldPermissionKeys", "tx.userPermissionGrant", "userPermissionGrant.findMany", "user_permission_grants", "PARAMETRO(tx)", "×1"),
+    "B-GRAVE-M11-2FA-RESET VOLTA A-952-01 (em-2fa-952-fb-954): o metodo novo readPairHeldPermissionKeys le as CONCESSOES INDIVIDUAIS do par (where tenant_id + user_id, effect = allow, revoked_at nulo) sob o GUC que o chamador JA pos - no passo 4b o da organizacao do ator, na familia o do par posto pelo setTenantRlsContext do laco; a chave da permissao vem pelo select aninhado de permission. Concessao deny ou revogada NAO da poder (T-27(c)(d)); assertDeadline e o canario assertRowsBelongToTenant (divergencia vira 503 reset_unavailable pelo catch) depois da leitura. Alimenta resetTargetRank: par com permissao da lista fechada de gestao de acesso vale degrau 0 e nao e alcancavel. Provado em tests/b-grave-m11-2fa-reset-db.test.ts (T-23, T-25, T-27, T-34(d)) sob papel NOSUPERUSER NOBYPASSRLS. Chave registrada tambem em tests/fixtures/census-contracts/t13/changes/b-grave-m11-2fa-reset-t13.json.",
+  ],
 ]);
 
 type GeneratorRun = { readonly status: number | null; readonly stdout: string; readonly stderr: string; readonly keys: string[] };
