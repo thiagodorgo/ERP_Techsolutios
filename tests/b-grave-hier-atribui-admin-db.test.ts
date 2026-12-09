@@ -25,8 +25,7 @@ if (!connectionString) {
     process.env.JWT_EXPIRES_IN = "15m";
 
     const [
-      { PrismaPg },
-      { PrismaClient },
+      { createPrismaClient },
       { createApp },
       { PrismaCoreSaasService },
       { PrismaCoreSaasStore },
@@ -34,8 +33,7 @@ if (!connectionString) {
       { signAccessToken },
       { createDefaultPlatformOrganizationsService },
     ] = await Promise.all([
-      import("@prisma/adapter-pg"),
-      import("@prisma/client"),
+      import("../src/database/pg-connection.js"),
       import("../src/app.js"),
       import("../src/modules/core-saas/services/prisma-core-saas.service.js"),
       import("../src/modules/core-saas/store/prisma-core-saas.store.js"),
@@ -44,7 +42,7 @@ if (!connectionString) {
       import("../src/modules/platform/platform-organizations.service.js"),
     ]);
 
-    const client = new PrismaClient({ adapter: new PrismaPg({ connectionString }) });
+    const client = createPrismaClient(connectionString);
     (globalThis as { prisma?: unknown }).prisma = client;
 
     const suffix = `${Date.now()}-${Math.random().toString(16).slice(2)}`;
