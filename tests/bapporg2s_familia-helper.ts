@@ -176,6 +176,12 @@ export async function novaFamilia(
     const name = `S2P ${String.fromCharCode(88 + (i % 3))}${i >= 3 ? i : ""} ${suffix}`;
     const org = await createOrgWithUser(h.admin, { name, slug: `s2p-${i}-${suffix}`, email, password });
 
+    // B-GRAVE-HIERARQUIA-ACESSO Fatia A (§4.7, opção 1): o papel de fixture `role_<8 hex>` está FORA do
+    // catálogo e, pela régua do reset, chave desconhecida no alvo vale degrau 0 — o `tenant_admin` (degrau
+    // 0) passaria a ser recusado até no próprio pátio. O par fica SEM papel (degrau 11, o mais baixo), que
+    // é o que um técnico sem perfil é em produção. Só a MONTAGEM muda; nenhuma asserção destas suítes.
+    await h.admin.userRoleAssignment.deleteMany({ where: { tenant_id: org.tenantId, user_id: org.userId } });
+
     h.tenantIds.push(org.tenantId);
     orgs.push(org);
     names.push(name);

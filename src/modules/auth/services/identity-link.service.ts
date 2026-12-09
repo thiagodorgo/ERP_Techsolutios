@@ -806,6 +806,12 @@ export class IdentityLinkService {
   // (a rota exige users.manage antes de chegar aqui). Numa transação só, com orçamento de tempo:
   //   1. o alvo existe NA organização ativa (senão 404 user_not_found, também para o de outra
   //      organização) e está ativo (senão 409 user_inactive);
+  //   1b. B-GRAVE-HIERARQUIA-ACESSO (Fatia A; D-DONO-0712-2FA-HIERARQUIA-A, Q1 = A +
+  //      D-DONO-0912-HIERARQUIA-3-SIM item 2) — a MESMA régua de hierarquia do reset do 2º fator, no
+  //      MESMO código: ator sem `tenant_admin` e sem papel de plataforma só redefine alvo de degrau
+  //      MENOR no pátio do ator (`assertOwnPairManageable`), e a régua vale para CADA par da família,
+  //      lido no pátio do par e antes de qualquer escrita da volta (`assertFamilyPairsManageable`).
+  //      Um par que falha recusa o reset INTEIRO com 403 `target_not_manageable`, sem gravar nada;
   //   2. a identidade do par do alvo, lida da linha do vínculo TRAVADA com FOR UPDATE (T1 — a
   //      serialização com a religação, UEM-02);
   //   3. P-SEG-1 (D-USERS-1): a identidade tem vínculo em OUTRA organização? → 409
@@ -873,6 +879,11 @@ export class IdentityLinkService {
             throw targetNotManageableError();
           }
 
+          // B-GRAVE-HIERARQUIA-ACESSO (Fatia A) — a régua do passo 4b do 2º fator, DIRETO no pátio do
+          // ator: é o MESMO método, não uma cópia (CA-A7). Depois do teste de plataforma e antes de
+          // qualquer trava ou escrita, dentro de `withTenantRlsBudget`.
+          await this.assertOwnPairManageable(tx, actor, target.id, targetAssignments.map((assignment) => assignment.role.key), deadline);
+
           // T1 (UEM-02, reset × religação) — trava FOR UPDATE do vínculo do PAR do alvo ANTES de ler a
           // identidade dele: a religação que move esse vínculo (o alvo como conta provada) trava a mesma linha
           // com FOR UPDATE, e a do próprio alvo (o alvo como ator) com FOR SHARE (T2). Quem chega depois espera
@@ -916,6 +927,11 @@ export class IdentityLinkService {
           do {
             const found = await this.resolveResetFamily(tx, actor.tenantId, pairLink, deadline);
             pending = [ownPair, ...found].filter((pair) => !written.some((done) => sameResetPair(done, pair))).sort(byResetPair);
+            // B-GRAVE-HIERARQUIA-ACESSO (Fatia A) — a régua vale em CADA pátio da família, com o papel
+            // do par lido no pátio do par e ANTES de qualquer escrita desta volta. O par da organização
+            // do ator já passou por `assertOwnPairManageable` e fica de fora; se um par falha, o reset
+            // inteiro é recusado e a transação desfaz o que as voltas anteriores gravaram.
+            await this.assertFamilyPairsManageable(tx, actor, pending.filter((pair) => !sameResetPair(pair, ownPair)), deadline);
             for (const pair of pending) await this.writeTemporaryPassword(tx, pair, target.email, password);
             written.push(...pending);
           } while (pending.length > 0);
@@ -1031,15 +1047,7 @@ export class IdentityLinkService {
           // PODER do par (catálogo, `role_permissions` deste pátio e concessão individual `allow` não
           // revogada) vem de `readPairHeldPermissionKeys`, sob o GUC que já está na organização do
           // ator — a recusa continua dentro de `withTenantRlsBudget`, antes de qualquer escrita.
-          const actorHasOrgAdmin = actor.roles.includes("tenant_admin");
-          const actorHasPlatform = actor.roles.some((role) => isPlatformRole(role));
-
-          if (!actorHasOrgAdmin && !actorHasPlatform) {
-            const actorRank = minActorRoleRank(actor.roles);
-            const targetRank = resetTargetRank(targetAssignments.map((assignment) => assignment.role.key), await this.readPairHeldPermissionKeys(tx, actor.tenantId, target.id, resetDeadline));
-
-            if (targetRank <= actorRank) throw targetNotManageableError();
-          }
+          await this.assertOwnPairManageable(tx, actor, target.id, targetAssignments.map((assignment) => assignment.role.key), resetDeadline);
 
           // T1 (UEM-02) + GR5 — a identidade lida como pista ordena as travas; a identidade definitiva
           // vem da linha do próprio par sob FOR UPDATE.
@@ -1134,6 +1142,31 @@ export class IdentityLinkService {
       }
 
       throw resetUnavailableError();
+    }
+  }
+
+  // B-GRAVE-HIERARQUIA-ACESSO (Fatia A) — a régua de hierarquia ator × alvo NO PÁTIO DO ATOR, extraída
+  // do passo 4b do 2º fator para que os DOIS resets (senha e 2º fator) chamem o MESMO código, nunca uma
+  // cópia (CA-A7: uma mutação aqui tem de derrubar teste da senha E teste do 2º fator). Fail-closed:
+  // `tenant_admin` e papel de plataforma estão FORA da comparação; o degrau do ALVO é `resetTargetRank`
+  // (PODER: catálogo, `role_permissions` do pátio e concessão individual `allow` não revogada) e o do
+  // ATOR é `minActorRoleRank` (papéis do claim). `targetRank <= actorRank` → 403 `target_not_manageable`
+  // lançado dentro da transação, antes de qualquer escrita.
+  private async assertOwnPairManageable(
+    tx: Prisma.TransactionClient,
+    actor: AuthenticatedActor,
+    targetUserId: string,
+    targetRoleKeys: readonly string[],
+    deadline: number,
+  ): Promise<void> {
+    const actorHasOrgAdmin = actor.roles.includes("tenant_admin");
+    const actorHasPlatform = actor.roles.some((role) => isPlatformRole(role));
+
+    if (!actorHasOrgAdmin && !actorHasPlatform) {
+      const actorRank = minActorRoleRank(actor.roles);
+      const targetRank = resetTargetRank(targetRoleKeys, await this.readPairHeldPermissionKeys(tx, actor.tenantId, targetUserId, deadline));
+
+      if (targetRank <= actorRank) throw targetNotManageableError();
     }
   }
 
