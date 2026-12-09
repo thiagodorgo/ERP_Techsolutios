@@ -1,7 +1,7 @@
 {
   "geradoPor": "scripts/padrao-telas-census.mjs",
   "versao": 2,
-  "arquivosTotal": 881,
+  "arquivosTotal": 883,
   "cores": {
     "frontend/src/components/TablePage.tsx": {
       "#ecfdf5": 1,
