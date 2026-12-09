@@ -20,7 +20,8 @@ export type ImpoundStatus =
   | "AUCTION_CLOSED"
   | "DIRECT_RECYCLING"
   | "JUDICIAL_HOLD"
-  | "CLOSED";
+  | "CLOSED"
+  | "TRANSFERRED_OUT";
 
 export type CustodyEventType =
   | "RECEPTION"
