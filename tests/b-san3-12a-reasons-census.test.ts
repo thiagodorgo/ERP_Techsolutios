@@ -21,7 +21,7 @@ const MODULES = ["financial-entries", "financial-titles", "financial-accounts", 
 /**
  * Medido na base `8a7885f4` (comando no relatório do dev, E5): 37 `reason` lançados sem contrato escrito. Este bloco
  * escreveu 11 deles no contrato (a lista fechada do que a tela traduz, §4.1), e o B-SAN3-25 escreveu mais 2
- * (`invalid_currency` e `invalid_due_date`, na lista fechada do faturamento da OS); o B-ASS-08c1b documentou `due_date_required` no §3.11; o B-LEG-M03-03b documentou `invalid_kind`; o B-LEG-M03-03d documentou `field_too_long` e `required_field`; a fatia 02b documentou `invalid_direction` e `party_name_required`; a fatia 02c documentou `invalid_limit`; o B-LEG-M01-13a1 documentou `invalid_client_action_id` — ficam os 16 abaixo.
+ * (`invalid_currency` e `invalid_due_date`, na lista fechada do faturamento da OS); o B-ASS-08c1b documentou `due_date_required` no §3.11; o B-LEG-M03-03b documentou `invalid_kind`; o B-LEG-M03-03d documentou `field_too_long` e `required_field`; a fatia 02b documentou `invalid_direction` e `party_name_required`; a fatia 02c documentou `invalid_limit`; o B-LEG-M01-13a1 documentou `invalid_client_action_id`; a fatia 03a do B-LEG-M04-03 documentou `invalid_offset` — ficam os 15 abaixo.
  */
 const PRE_EXISTENTES_SEM_CONTRATO = new Set([
   "account_not_found",
@@ -29,7 +29,6 @@ const PRE_EXISTENTES_SEM_CONTRATO = new Set([
   "invalid_boolean",
   "invalid_issue_date",
   "invalid_occurred_at",
-  "invalid_offset",
   "invalid_opening_balance",
   "invalid_parent_title_reference",
   "invalid_party_name",

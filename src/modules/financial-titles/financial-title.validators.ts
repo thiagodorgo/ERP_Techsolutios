@@ -1,4 +1,4 @@
-import { BUSINESS_TIMEZONE, deriveCompetencia, parseBusinessDate } from "../../config/business-time.js";
+import { BUSINESS_TIMEZONE, deriveBusinessDate, deriveCompetencia, parseBusinessDate } from "../../config/business-time.js";
 import { createFinancialItemParsers, roundMoney } from "../tariffs/financial-item.shape.js";
 import { CustomerError } from "../customers/customer.types.js";
 import {
@@ -22,10 +22,12 @@ import {
 } from "../suppliers/supplier.validators.js";
 import {
   FINANCIAL_TITLE_DIRECTIONS,
+  FINANCIAL_TITLE_LIST_VIEWS,
   FINANCIAL_TITLE_PARTY_TYPES,
   FINANCIAL_TITLE_SOURCE_TYPES,
   FINANCIAL_TITLE_STATUSES,
   FinancialTitleError,
+  type FinancialTitleListView,
   type FinancialTitleStatus,
   type QuickPartyPayload,
   type QuickPartyType,
@@ -81,10 +83,29 @@ export function optionalString(value: unknown): string | undefined {
   return normalized || undefined;
 }
 
-// overdue é DERIVADO (não é coluna): vencido (due_date < agora) E status não-final ({paid,cancelled}).
-// Predicado ÚNICO compartilhado entre o DTO (expõe pronto para a UI) e o filtro ?overdue= do list.
+// B-LEG-M04-03a (R9) — a DATA CIVIL do vencimento, na função ÚNICA que fecha a pendência P-3: se o
+// instante gravado é meia-noite UTC exata, a data civil é a data UTC (é assim que o legado ancora um
+// vencimento "só data"); senão, é a data no fuso do negócio. O espelho SQL desta função vive em
+// financial-title-prisma.repository.ts (DUE_CIVIL_DATE) — paridade conferida por teste (T3).
+export function isUtcMidnight(instant: Date): boolean {
+  return (
+    instant.getUTCHours() === 0 &&
+    instant.getUTCMinutes() === 0 &&
+    instant.getUTCSeconds() === 0 &&
+    instant.getUTCMilliseconds() === 0
+  );
+}
+
+export function civilDueDate(dueDate: Date): string {
+  return isUtcMidnight(dueDate) ? dueDate.toISOString().slice(0, 10) : deriveBusinessDate(dueDate);
+}
+
+// overdue é DERIVADO (não é coluna): vencido = a data CIVIL do vencimento (R9) anterior a hoje no fuso do
+// negócio, com status não-final ({paid,cancelled}). Predicado ÚNICO compartilhado entre o DTO (expõe pronto
+// para a UI) e o filtro ?overdue= do list. Título com vencimento só-data NÃO aparece vencido na véspera.
 export function isTitleOverdue(status: string, dueDate: Date, now: Date = new Date()): boolean {
-  return dueDate.getTime() < now.getTime() && status !== "paid" && status !== "cancelled";
+  if (status === "paid" || status === "cancelled") return false;
+  return civilDueDate(dueDate) < deriveBusinessDate(now);
 }
 
 function parseOptionalBounded(value: unknown, field: string, maxLength: number): string | undefined {
@@ -298,6 +319,61 @@ export function parseOptionalFilterDate(value: unknown): Date | undefined {
   if (value === undefined || value === null || value === "") return undefined;
   const date = new Date(String(value));
   return Number.isNaN(date.getTime()) ? undefined : date;
+}
+
+// B-LEG-M04-03a (§5.1) — `view` é ESTRITO: fora da lista fechada é erro de contrato (400), não filtro
+// que simplesmente não casa. Ausente/vazio = undefined (a lista responde como hoje).
+export function parseListView(value: unknown): FinancialTitleListView | undefined {
+  const normalized = optionalString(value);
+  if (normalized === undefined) return undefined;
+  if (!(FINANCIAL_TITLE_LIST_VIEWS as readonly string[]).includes(normalized)) {
+    throw new FinancialTitleError(
+      400,
+      "FINANCIAL_TITLE_FILTER_INVALID",
+      "invalid_view",
+      `view must be one of: ${FINANCIAL_TITLE_LIST_VIEWS.join(", ")}.`,
+    );
+  }
+  return normalized as FinancialTitleListView;
+}
+
+// B-LEG-M04-03a (R9) — `from`/`to` da lista com vista são DATAS CIVIS inclusivas ('YYYY-MM-DD').
+// ESTRITO: formato ou dia fora de range (2026-02-30) é 400, não filtro ignorado. Devolve a própria
+// data civil — a conversão para instante/SQL acontece no repositório, pela regra de R9.
+export function parseCivilFilterDate(value: unknown, field: string): string | undefined {
+  const normalized = optionalString(value);
+  if (normalized === undefined) return undefined;
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(normalized) || Number.isNaN(parseBusinessDate(normalized).getTime())) {
+    throw new FinancialTitleError(
+      400,
+      "FINANCIAL_TITLE_FILTER_INVALID",
+      `invalid_${field}`,
+      `${field} must be a civil date in the YYYY-MM-DD format.`,
+    );
+  }
+  return normalized;
+}
+
+// B-LEG-M04-03a (§5.1) — busca NORMALIZADA (sem acento, sem diferença de maiúsculas) em party_name e
+// no documento. O banco não tem a extensão `unaccent` e a fatia não cria migração, então a normalização
+// é um `translate` com o MESMO mapa nos dois lados (TS e SQL) — as duas constantes abaixo são o mapa, e
+// têm de ter o mesmo tamanho.
+export const SEARCH_ACCENTED_CHARACTERS = "áàâãäéèêëíìîïóòôõöúùûüç";
+export const SEARCH_PLAIN_CHARACTERS = "aaaaaeeeeiiiiooooouuuuc";
+
+export function normalizeSearchText(value: string): string {
+  const lowered = value.trim().toLowerCase();
+  let normalized = "";
+  for (const character of lowered) {
+    const index = SEARCH_ACCENTED_CHARACTERS.indexOf(character);
+    normalized += index >= 0 ? SEARCH_PLAIN_CHARACTERS.charAt(index) : character;
+  }
+  return normalized;
+}
+
+// A agulha do LIKE: os curingas do texto procurado não podem virar curinga de SQL.
+export function escapeLikeNeedle(value: string): string {
+  return value.replace(/[\\%_]/g, (character) => `\\${character}`);
 }
 
 export function readOptionalBoolean(value: unknown, field: string): boolean | undefined {

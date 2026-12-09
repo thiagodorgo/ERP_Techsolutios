@@ -1,3 +1,4 @@
+import { findVisibleSupplierById } from "../suppliers/supplier.service.js";
 import { env } from "../../config/env.js";
 import { getMemoryFinancialAccountRepositoryForTests } from "../financial-accounts/financial-account.service.js";
 import { getMemoryCostCenterRepositoryForTests, getMemoryFinancialCategoryRepositoryForTests } from "../registry/financial-classifications/index.js";
@@ -10,6 +11,7 @@ import {
   InMemoryFinancialPeriodCloseRepository,
   InMemoryFinancialTitleRepository,
   amountBelowPaidError,
+  isFinancialTitleListAggregator,
   invalidAccountReferenceError,
   invalidCostCenterReferenceError,
   invalidDocumentTypeReferenceError,
@@ -48,7 +50,7 @@ import {
   type FinancialTitleChangeRepository,
   type FinancialTitleHistoryItem,
 } from "./financial-title-change.repository.js";
-import { allowedTitleDirections, assertTitleDirection, directionForbiddenError } from "./financial-title.access.js";
+import { allowedTitleDirections, assertTitleDirection, canActOnTitle, directionForbiddenError } from "./financial-title.access.js";
 import {
   createDefaultPartyBridge,
   invalidPartyReferenceError,
@@ -58,13 +60,14 @@ import {
   RepoPartyBridge,
   type PartyBridge,
 } from "./financial-title-party-bridge.js";
-import { FinancialTitleError } from "./financial-title.types.js";
+import { FINANCIAL_TITLE_OPEN_STATUSES, FinancialTitleError } from "./financial-title.types.js";
 import type {
   CreateFinancialTitleForSourceInput,
   CreateFinancialTitleForWorkOrderInput,
   CreateFinancialTitleInput,
   FinancialTitle,
   FinancialTitleActorContext,
+  FinancialTitleListAggregate,
   ListFinancialTitleInput,
   QuickPartyPayload,
   QuickPartyType,
@@ -74,7 +77,9 @@ import type {
 import {
   assertStatusTransition,
   deriveCompetencia,
+  optionalString,
   parseAmount,
+  parseCivilFilterDate,
   parseCurrency,
   parseDirection,
   parseDueDate,
@@ -83,6 +88,7 @@ import {
   parseInitialStatus,
   parseIssueDate,
   parseLimit,
+  parseListView,
   parseOffset,
   parseOptionalCategory,
   parseOptionalClientActionId,
@@ -129,6 +135,73 @@ export type InstallmentLaunchResult = {
   readonly replayed: boolean;
 };
 
+// B-LEG-M04-03a (§5.1, R8, R9) — a entrada da lista, resolvida do ATOR e da query (pura: sem repositório).
+// SEM `view`, é exatamente o comportamento de hoje: filtros lenientes e o recorte de lado só quando o ator
+// não tem os dois. COM `view`: a vista é validada (fora da lista fechada -> 400 invalid_view), o lado da
+// vista que o ator não pode -> 403 direction_forbidden ANTES de qualquer consulta, o recorte de lado fica
+// limitado ao lado da vista (vale nas linhas E no total), as situações são as de aberto e `from`/`to` são
+// datas CIVIS estritas no fuso do negócio (R9). `view` x `direction` conflitantes -> recorte vazio (zeros),
+// sem erro novo.
+export function buildFinancialTitleListInput(actor: FinancialTitleActorContext, query: RawRecord): ListFinancialTitleInput {
+  // B-LEG-M04-02a (§3.1) — o lado pedido e não permitido é 403; sem lado pedido, a lista vem só dos
+  // lados que o ator pode (itens E total). Quem tem a chave geral continua vendo os dois.
+  const directions = allowedTitleDirections(actor, "read");
+  const requestedDirection = parseFilterToken(query.direction);
+  if (requestedDirection !== undefined && !(directions as readonly string[]).includes(requestedDirection)) {
+    throw directionForbiddenError();
+  }
+  const includeDeleted = readOptionalBoolean(query.include_deleted ?? query.includeDeleted, "includeDeleted") ?? false;
+  const shared = {
+    tenantId: actor.tenantId,
+    direction: requestedDirection,
+    status: parseFilterToken(query.status),
+    partyType: parseFilterToken(query.party_type ?? query.partyType),
+    costCenterId: parseFilterToken(query.cost_center_id ?? query.costCenterId),
+    financialCategoryId: parseFilterToken(query.financial_category_id ?? query.financialCategoryId),
+    accountId: parseFilterToken(query.account_id ?? query.accountId),
+    // B-LEG-M04-02b (§3.6) — filtros novos (lenientes, como os demais).
+    launchId: parseFilterToken(query.launch_id ?? query.launchId),
+    originCategoryId: parseFilterToken(query.origin_category_id ?? query.originCategoryId),
+    documentTypeId: parseFilterToken(query.document_type_id ?? query.documentTypeId),
+    overdue: readOptionalBoolean(query.overdue, "overdue"),
+    limit: parseLimit(query.limit),
+    offset: parseOffset(query.offset),
+  };
+
+  const view = parseListView(query.view ?? query.listView);
+  if (view === undefined) {
+    return {
+      ...shared,
+      includeDeleted,
+      ...(directions.length < 2 ? { directions } : {}),
+      dueFrom: parseOptionalFilterDate(query.from ?? query.dueFrom),
+      dueTo: parseOptionalFilterDate(query.to ?? query.dueTo),
+    };
+  }
+
+  const viewDirection = view === "receivable_open" ? "receivable" : "payable";
+  if (!canActOnTitle(actor, "read", viewDirection)) {
+    throw directionForbiddenError();
+  }
+  // O recorte de lado da vista: o lado da vista, se o ator o tem (e se o `direction` pedido não o exclui).
+  const scopedDirections = directions.filter(
+    (direction) => direction === viewDirection && (requestedDirection === undefined || requestedDirection === direction),
+  );
+  return {
+    ...shared,
+    // Aberto nunca inclui o excluído (§5.1), ainda que a query peça.
+    includeDeleted: false,
+    view,
+    statuses: FINANCIAL_TITLE_OPEN_STATUSES,
+    directions: scopedDirections,
+    partyId: optionalString(query.party_id ?? query.partyId),
+    partyName: optionalString(query.party_name ?? query.partyName),
+    search: optionalString(query.search),
+    dueCivilFrom: parseCivilFilterDate(query.from ?? query.dueFrom, "from"),
+    dueCivilTo: parseCivilFilterDate(query.to ?? query.dueTo, "to"),
+  };
+}
+
 export class FinancialTitleService {
   constructor(
     private readonly repository: FinancialTitleRepository,
@@ -149,34 +222,29 @@ export class FinancialTitleService {
   ) {}
 
   async list(actor: FinancialTitleActorContext, query: RawRecord): Promise<ListFinancialTitleResult> {
-    // B-LEG-M04-02a (§3.1) — o lado pedido e não permitido é 403; sem lado pedido, a lista vem só dos
-    // lados que o ator pode (itens E total). Quem tem a chave geral continua vendo os dois.
-    const directions = allowedTitleDirections(actor, "read");
-    const requestedDirection = parseFilterToken(query.direction);
-    if (requestedDirection !== undefined && !(directions as readonly string[]).includes(requestedDirection)) {
-      throw directionForbiddenError();
+    const input = buildFinancialTitleListInput(actor, query);
+    // SEM vista, a lista responde exatamente como antes (B-LEG-M04-03a, §5.1).
+    if (input.view === undefined) {
+      return this.repository.list(input);
     }
-    const input: ListFinancialTitleInput = {
-      tenantId: actor.tenantId,
-      includeDeleted: readOptionalBoolean(query.include_deleted ?? query.includeDeleted, "includeDeleted") ?? false,
-      direction: requestedDirection,
-      ...(directions.length < 2 ? { directions } : {}),
-      status: parseFilterToken(query.status),
-      partyType: parseFilterToken(query.party_type ?? query.partyType),
-      costCenterId: parseFilterToken(query.cost_center_id ?? query.costCenterId),
-      financialCategoryId: parseFilterToken(query.financial_category_id ?? query.financialCategoryId),
-      accountId: parseFilterToken(query.account_id ?? query.accountId),
-      // B-LEG-M04-02b (§3.6) — filtros novos (lenientes, como os demais).
-      launchId: parseFilterToken(query.launch_id ?? query.launchId),
-      originCategoryId: parseFilterToken(query.origin_category_id ?? query.originCategoryId),
-      documentTypeId: parseFilterToken(query.document_type_id ?? query.documentTypeId),
-      overdue: readOptionalBoolean(query.overdue, "overdue"),
-      dueFrom: parseOptionalFilterDate(query.from ?? query.dueFrom),
-      dueTo: parseOptionalFilterDate(query.to ?? query.dueTo),
-      limit: parseLimit(query.limit),
-      offset: parseOffset(query.offset),
-    };
-    return this.repository.list(input);
+    // B-LEG-M04-03a (R8) — linhas e totais saem do MESMO predicado: o aggregate recebe a entrada INTEIRA,
+    // com o recorte de lado. Aplicar o recorte só nas linhas mudaria o total (M9).
+    const [page, aggregate] = await Promise.all([this.repository.list(input), this.aggregateOf(input)]);
+    return { ...page, aggregate };
+  }
+
+  // B-LEG-M04-03a (R8) — os totais do recorte. Falha FECHADO se o repositório não os calcula: uma lista
+  // de dinheiro sem total é pior do que um erro (o embrulho de journal da unidade nunca lista).
+  private async aggregateOf(input: ListFinancialTitleInput): Promise<FinancialTitleListAggregate> {
+    if (!isFinancialTitleListAggregator(this.repository)) {
+      throw new FinancialTitleError(
+        500,
+        "FINANCIAL_TITLE_INVALID",
+        "aggregate_unavailable",
+        "The financial title repository cannot total the list slice.",
+      );
+    }
+    return this.repository.aggregate(input);
   }
 
   async create(actor: FinancialTitleActorContext, body: RawRecord): Promise<FinancialTitle> {
@@ -221,7 +289,7 @@ export class FinancialTitleService {
   private async assertPartyReference(actor: FinancialTitleActorContext, input: CreateFinancialTitleInput): Promise<void> {
     if (input.partyId !== undefined && (input.partyType === "customer" || input.partyType === "supplier")) {
       const bridge = await this.partyBridgeResolver();
-      if (!(await bridge.exists(actor.tenantId, input.partyType, input.partyId))) {
+      if (!(await bridge.exists(actor, input.partyType, input.partyId))) {
         throw invalidPartyReferenceError();
       }
     }
@@ -262,7 +330,7 @@ export class FinancialTitleService {
     return uow.run(actor.tenantId, async (ctx) => {
       await ctx.assertPeriodOpenShared(input.competencia, periodClosedError);
       const bridge = new RepoPartyBridge(ctx.customers, ctx.suppliers);
-      const party = await bridge.resolveOrCreate(actor.tenantId, partyType, payload, actor.userId);
+      const party = await bridge.resolveOrCreate(actor, partyType, payload);
       const title = await ctx.titles.create({ ...input, partyId: party.id, partyName: party.name });
       await this.recordLaunched(ctx, actor, title);
       return { title, party };
@@ -568,14 +636,14 @@ export class FinancialTitleService {
   ): Promise<PartyBridgeResult | undefined> {
     if (prepared.quickParty) {
       const bridge = new RepoPartyBridge(ctx.customers, ctx.suppliers);
-      return bridge.resolveOrCreate(actor.tenantId, prepared.quickParty.partyType, prepared.quickParty.payload, actor.userId);
+      return bridge.resolveOrCreate(actor, prepared.quickParty.partyType, prepared.quickParty.payload);
     }
     const { partyId, partyType } = prepared.baseInput;
     if (partyId !== undefined && (partyType === "customer" || partyType === "supplier")) {
       const entity =
         partyType === "customer"
           ? await ctx.customers.findById(actor.tenantId, partyId)
-          : await ctx.suppliers.findById(actor.tenantId, partyId);
+          : await ctx.suppliers.withAccessUnit(actor, (unit) => findVisibleSupplierById(unit, actor, partyId));
       if (!entity) throw invalidPartyReferenceError();
     }
     return undefined;
@@ -852,15 +920,14 @@ export class FinancialTitleService {
       let party: PartyBridgeResult | undefined;
       if (quickPartyPayload) {
         party = await bridge.resolveOrCreate(
-          actor.tenantId,
+          actor,
           locked.partyType as "customer" | "supplier",
           quickPartyPayload,
-          actor.userId,
         );
       } else if (explicitPartyId !== undefined) {
         const entity = locked.partyType === "customer"
           ? await ctx.customers.findById(actor.tenantId, explicitPartyId)
-          : await ctx.suppliers.findById(actor.tenantId, explicitPartyId);
+          : await ctx.suppliers.withAccessUnit(actor, (unit) => findVisibleSupplierById(unit, actor, explicitPartyId));
         if (!entity) throw invalidPartyReferenceError();
         party = {
           type: locked.partyType as "customer" | "supplier",

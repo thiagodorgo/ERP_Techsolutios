@@ -146,6 +146,8 @@ export const INVOICE_REASONS_OUT_OF_SCOPE: Readonly<Record<string, string>> = Ob
   "400 invalid_issue_date": "Data de emissão do título à mão; o faturamento usa a hora do servidor.",
   "400 invalid_limit": "Paginação da lista de títulos.",
   "400 invalid_offset": "Paginação da lista de títulos.",
+  "400 invalid_view": "Vista das listas do Financeiro (títulos em aberto e liquidações); a rota de faturamento da OS não tem parâmetro de vista.",
+  "500 aggregate_unavailable": "Defesa fail-closed da lista de títulos com vista, quando o repositório não calcula o recorte inteiro; a rota de faturamento não lista títulos.",
   "400 invalid_parent_title_reference": "O título pai do complementar é escolhido pelo próprio servidor ([T-A7] de tests/work-order-invoicing.test.ts).",
   "400 invalid_party_name": "Nome da parte acima de 160 caracteres. No faturamento a parte é o nome do cliente da OS; só aconteceria com um nome de cliente acima de 160 caracteres, e recebe a frase genérica.",
   "400 invalid_party_type": "Tipo da parte do título à mão; o faturamento fixa cliente.",

@@ -106,3 +106,41 @@ export function parseOptionalSearch(value: unknown): string | undefined {
   if (!search) return undefined;
   return search.slice(0, 120);
 }
+
+// B-LEG-M09-03a-v — campo aditivo `accessScopes` de POST/PATCH /suppliers. Propriedade ausente é
+// omissão; presente tem de ser array válido (null, objeto, string → 400). Cada item tem SOMENTE
+// `type` (BRANCH|YARD|AUTHORITY) e `resourceId` UUID; duplicata por (tipo, UUID normalizado) → 400.
+const ACCESS_SCOPE_ITEM_KEYS = new Set(["type", "resourceId"]);
+const ACCESS_SCOPE_TYPES = new Set(["BRANCH", "YARD", "AUTHORITY"]);
+
+export function readAccessScopesField(body: Record<string, unknown>): {
+  readonly hasAccessScopes: boolean;
+  readonly desired: readonly { readonly type: "BRANCH" | "YARD" | "AUTHORITY"; readonly resourceId: string }[];
+} {
+  const hasAccessScopes = Object.hasOwn(body, "accessScopes");
+  if (!hasAccessScopes) return { hasAccessScopes, desired: [] };
+  return { hasAccessScopes, desired: parseAccessScopes(body.accessScopes) };
+}
+
+export function parseAccessScopes(value: unknown) {
+  if (!Array.isArray(value)) throw invalidAccessScopes();
+  const seen = new Set<string>();
+  return value.map((raw) => {
+    if (!raw || typeof raw !== "object" || Array.isArray(raw)) throw invalidAccessScopes();
+    const item = raw as Record<string, unknown>;
+    if (Object.keys(item).some((key) => !ACCESS_SCOPE_ITEM_KEYS.has(key))) throw invalidAccessScopes();
+    if (typeof item.type !== "string" || !ACCESS_SCOPE_TYPES.has(item.type)) throw invalidAccessScopes();
+    if (typeof item.resourceId !== "string" || !UUID_PATTERN.test(item.resourceId)) throw invalidAccessScopes();
+    const resourceId = item.resourceId.toLowerCase();
+    const key = `${item.type}:${resourceId}`;
+    if (seen.has(key)) throw invalidAccessScopes();
+    seen.add(key);
+    return { type: item.type as "BRANCH" | "YARD" | "AUTHORITY", resourceId };
+  });
+}
+
+const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+function invalidAccessScopes(): SupplierError {
+  return new SupplierError(400, "SUPPLIER_INVALID", "invalid_access_scopes", "accessScopes must be a list of {type, resourceId}.");
+}

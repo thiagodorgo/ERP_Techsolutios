@@ -904,6 +904,7 @@ Fontes: `field-dispatch/`, `field-location/`, `field-ops-realtime/`, `technician
 | GET | `/mobile/checklist-runs?workOrderId=…[&checklistId=…][&roleAware=1]` | `checklist_runs:read` | Execuções da OS para o app (pré-criadas pelo despacho). Contrato **`checklist_run_role@2026-11.b-san3-14`**: com `roleAware=1`, a lista inclui a vistoria de entrega e cada item traz `role` (`collection`/`delivery`/`generic`; `null` = vistoria anterior à fase); sem o parâmetro (ou com outro valor), a resposta é a de antes do bloco: sem a entrega e sem a chave `role` (o app antigo casa só por modelo). **B-WO-LEITURA (item 71):** escopo de leitura do técnico de campo (§3.5, "Escopo de leitura"): a lista é das vistorias da OS DELE; para a OS alheia, inexistente ou malformada, a mesma lista vazia (200 `[]`, nunca 404: o app trata 404 como sem sinal); o 422 `work_order_id_required` vem antes, igual para todo papel. |
 | GET | `/mobile/checklist-runs/:runId/comparison` · `/mobile/checklist-runs/:runId/attachments/:attachmentId/download` | `checklist_runs:read` | Comparação da vistoria (modelo, respostas, marcações, anexos) e download do anexo dela. **B-WO-LEITURA (item 71):** escopo de leitura do técnico de campo (§3.5, "Escopo de leitura"): vistoria cuja OS não é dele, sumida ou sem OS → `404 CHECKLIST_RUN_NOT_FOUND:checklist_run_not_found`, o do inexistente. |
 | POST | `/impound-processes/:processId/checklist-runs` | `impound:yard_checklist_create` | Cria a vistoria do pátio ligada automaticamente à custódia, sem conceder as portas genéricas de vistoria de recepção ou criação mobile/sync. Corpo `{ "phase": "entry"\|"exit" }`; o servidor deriva o modelo publicado do tipo cadastrado do veículo e grava a fase `custody_yard`/`custody_exit`. Processo sem tipo compatível ou sem regra publicada → 422 explícito; outra organização → 404; segunda execução ainda ativa da mesma fase/tipo → 409. Reenvio de execução concluída cria nova versão e preserva a original. Contrato `yard_checklist_run@2026-12-01.b-leg-m02-01`. |
+| POST | `/mobile/checklist-runs/:runId/reopen` | `checklist_runs:reopen` | Reabre a vistoria CONCLUÍDA criando uma NOVA versão vinculada (`reopened_from_run_id`); a original nunca é editada. Corpo `{ "reason": 5–500, "client_action_id"?: 1–128 }`. Contrato **`checklist_run_reopen@2026-12-08.b-leg-m02-10a`** (§3.6.3): com `client_action_id` o ato é idempotente de forma DURÁVEL — `201` com a MESMA sucessora no replay; `409 checklist_run_reopen_action_conflict` quando a chave já foi consumida por outro pedido; sem a chave, segue `409 checklist_run_already_reopened`. Gestão e admins reabrem; o campo nunca (Q6=A). |
 
 #### 3.6.2 Modelos de checklist — trava otimista, estrutura em uso e portas únicas
 
@@ -922,6 +923,21 @@ Contrato `checklist_template_patch@2026-10-25.b-san3-22`.
 - O 404 de modelo é sempre 404 `CHECKLIST_NOT_FOUND` / `checklist_not_found`, seja o modelo inexistente, de outra organização ou arquivado.
 - Ordem de avaliação do PATCH: 400 (entrada) → 409 de porta única (`status: published|archived` no corpo, avaliado antes de resolver o modelo; por isso responde 409 também para id inexistente ou de outra organização, sem revelar existência) → trava do modelo → 404 ou 409 stale → classificação da mudança → 409 in-use.
 
+#### 3.6.3 Reabertura de vistoria — recibo durável do ato de reabrir
+
+Contrato `checklist_run_reopen@2026-12-08.b-leg-m02-10a` (B-LEG-M02-10a). `POST /api/v1/mobile/checklist-runs/:runId/reopen`, gate `checklist_runs:reopen` — RBAC inalterado nesta fatia (P-2 respondida: gestão reabre, guincheiro recebe a tarefa e nunca reabre).
+
+- **Corpo**: `{ "reason": string (5–500, obrigatório), "client_action_id": string (1–128, opcional) }`. `client_action_id` presente mas vazio ou só espaço é `400 BAD_REQUEST` / `invalid_request` — quem não tem chave omite o campo. O teto de 128 é o mesmo do `client_action_id` da vistoria de pátio (`checklist_yard_run_create@2026-12-05.b-leg-m02-03a`) e do CHECK `checklist_reopen_actions_action_chk`.
+- **Sem `client_action_id`**: comportamento anterior, protegido pelo unique `(tenant_id, reopened_from_run_id)` de `checklist_runs`; a segunda reabertura da mesma vistoria é `409 CHECKLIST_RUN_ALREADY_REOPENED` / `checklist_run_already_reopened`.
+- **Com `client_action_id`**: o servidor grava um recibo em `checklist_reopen_actions` na MESMA transação da sucessora — chave `(tenant_id, actor_id, client_action_id)` (unique `checklist_reopen_actions_actor_action_key`) mais `fingerprint`, o sha-256 canônico de `{ reason, sourceRunId }`. Tabela só-inserção (gatilho `checklist_reopen_actions_block_mutation`), FKs compostas tenant-first `RESTRICT` para as duas vistorias e RLS `ENABLE + FORCE`.
+  - `201` **replay**: mesma chave com o mesmo fingerprint devolve a sucessora já gravada, com corpo idêntico (`data.run`, `data.previousRunId`) — é o que o app precisa para sair do retry depois de timeout ou de restart do servidor. O replay NÃO re-audita nem re-publica o evento: o ato foi registrado uma única vez.
+  - `409 CHECKLIST_RUN_REOPEN_ACTION_CONFLICT` / `checklist_run_reopen_action_conflict`: mesma chave com fingerprint diferente (outro motivo, ou a mesma chave apontada para outra vistoria). Nada é mutado — a transação aborta e a sucessora já inserida não sobrevive.
+  - **Concorrência**: duas chamadas simultâneas com a mesma chave convergem para UMA sucessora (trava `FOR UPDATE` na vistoria + unique do recibo).
+- **Autoridade**: `tenant_id` vem da claim do ator autenticado; campo homônimo no corpo não tem autoridade. Vistoria de outra organização, de outra filial fora do alcance, ou inexistente → `404 CHECKLIST_RUN_NOT_FOUND` / `checklist_run_not_found` uniforme (não vaza existência).
+- **Faturamento**: o ato publica `checklist_run.reopened`, NUNCA `checklist_run.created` — a correção de uma vistoria não fatura nova unidade de `checklist_runs_count`.
+- **Allowlist**: resposta e auditoria carregam ids opacos, status, versão e motivo; nunca token, path, bucket, storage key, base64, bytes, assinatura ou `tenant_id` externo.
+- **Dossiê**: o elo do processo continua apontando a vistoria ORIGINAL (a reabertura não move o elo); a versão vigente é resolvida pela cadeia `supersededByRunId`/`currentRunId` em `GET /api/v1/impound-processes/:processId/checklist-runs`, sem nenhuma ação manual de vínculo.
+
 ### 3.7 Dashboard
 
 Fonte: `src/modules/dashboard/dashboard.routes.ts`.
@@ -939,7 +955,7 @@ Fontes: `customers/`, `vehicles/`, `suppliers/`, `service-catalog/`, `price-tabl
 |---|---|---|---|
 | GET/POST/GET:id/PATCH:id | `/customers` | `customers:read`/`create`/`update` | Clientes (+ CRUD padrão). |
 | GET/POST/GET:id/PATCH:id | `/vehicles` | `vehicles:read`/`create`/`update` | Veículos (+ CRUD padrão). |
-| GET/POST/GET:id/PATCH:id | `/suppliers` | `suppliers:read`/`create`/`update` | Fornecedores (+ CRUD padrão). |
+| GET/POST/GET:id/PATCH:id | `/suppliers` | `suppliers:read`/`create`/`update` | Fornecedores (+ CRUD padrão). Recorte por vínculo explícito (B-LEG-M09-03a-v): lista, total, detalhe e PATCH só alcançam o prestador visível ao ator; invisível = 404 indistinguível. Campo aditivo `accessScopes` (`[{type: BRANCH\|YARD\|AUTHORITY, resourceId}]`): omitido preserva, presente é o conjunto desejado do subconjunto que o ator gere por concessão explícita (fora do alcance é preservado); `[]` revoga logicamente. POST de quem não tem ORGANIZATION exige ≥ 1 vínculo (422 `access_scope_required`); alvo fora do alcance → 403 `access_scope_forbidden`; alvo inexistente ou de outra organização → 404 `access_scope_target_not_found`; formato inválido → 400 `invalid_access_scopes`. Motorista vinculado vê só o próprio prestador, não cria (403) nem envia `accessScopes` (403). Sem permissão nova. |
 | GET/POST/GET:id/PATCH:id | `/service-catalog` | `service_catalog:read`/`create`/`update` | Catálogo de serviços (+ CRUD padrão). `freeAllowance`/`free_allowance` e `quantityCap`/`quantity_cap` são quantidades opcionais não negativas, com até 6 casas; a resposta usa camelCase. Zero em `quantityCap` significa sem limite. |
 | GET/POST/GET:id/PATCH:id | `/price-tables` | `price_tables:read`/`create`/`update` | Tabelas de preço (+ CRUD padrão). |
 | GET/POST/GET:id/PATCH:id | `/service-quotes` | `service_quotes:read`/`create`/`update` | Orçamentos. |
@@ -1007,6 +1023,7 @@ Fontes: `financial-accounts/`, `financial-titles/` (+ `payable-source.routes.ts`
 | PATCH | `/financial-entries/:id/reconcile` | `financial_entries:update` (+ `financial_entries:unreconcile` ou a política da organização para `reconciled:false`) | Concilia/desconcilia lançamento. B-SAN3-12a: CAS OBRIGATÓRIO por estado lógico (`expected_reconciled` + `expected_reconciled_at`). |
 | GET | `/financial-entries/reconciliation-policy` | `financial_entries:read` | B-SAN3-12a: `{ canUnreconcile, delegatedToFinance }` calculado para o ator. |
 | GET | `/financial-entries/aggregate` | `financial_entries:read` | B-SAN3-12a: contagem e somas do extrato no servidor, buckets no fuso do negócio. |
+| GET | `/financial-settlements` | `financial_entries:read` + lado do título (`canActOnTitle`) | B-LEG-M04-03a (`financial_lists@2026-12-09.b-leg-m04-03a`, abaixo): listas de liquidações `?view=received\|paid` (Recebidos/Pagos), uma linha por lançamento de título, `aggregate: { count, amountCents }` do recorte inteiro, período pela data do pagamento (R9). Só leitura; classe de módulo `{finance}`. |
 | GET | `/financial-accounts/:id/balance` | `financial_entries:read` | Saldo/extrato da conta. |
 | GET | `/financial-periods` (+ `/:period`) | `financial_period:read` | Competências / fechamento de período. |
 | POST | `/financial-periods/:period/close` · `/reopen` | `financial_period:close` / `:reopen` | Fecha/reabre competência (trava retroativa + snapshot). |
@@ -1282,6 +1299,55 @@ Erros saem no envelope de sempre `{ error: { code, reason, message } }`; os que 
   `amount_below_paid`, `title_has_payments`, `title_has_pending_cheque`, `installment_sum_mismatch`,
   `installment_amount_too_small`, `invalid_amount_precision`, `client_action_conflict`,
   `direction_forbidden`.
+**Listas do Financeiro — títulos em aberto e liquidações (`financial_lists@2026-12-09.b-leg-m04-03a`):**
+
+- `GET /api/v1/financial-titles?view=receivable_open|payable_open` — permissão de LEITURA
+  (`financial_titles:read` OU a chave do lado; regra por lado da 02a). A vista seleciona o predicado de
+  ABERTO: `status ∈ {open, scheduled, partially_paid, in_dispute}` e `deleted_at IS NULL` (quitada e
+  cancelada ficam fora; a parcial aparece em aberto ENQUANTO houver saldo e, ao mesmo tempo, nas
+  liquidações). Filtros: `party_id`, `party_name` (busca normalizada — sem acento, sem maiúsculas),
+  `document_type_id` (forma PREVISTA, do título), `financial_category_id`, `cost_center_id`,
+  `origin_category_id`, `account_id`, `search` (nome OU documento, normalizado), `from`/`to` (período do
+  VENCIMENTO, R9), `direction`, `status`, `overdue`, `limit` (1–100, padrão 20), `offset`.
+- **Datas CIVIS (R9).** Com `view`, `from`/`to` são `YYYY-MM-DD` inclusivos interpretados no fuso do
+  negócio; a data civil do vencimento ancorado em meia-noite UTC EXATA ("só data" do legado) é a data UTC,
+  e a de qualquer outro instante é a data no fuso do negócio. Formato ou dia inválido → `400
+  FINANCIAL_TITLE_FILTER_INVALID` (`invalid_from`/`invalid_to`). SEM `view`, a rota responde EXATAMENTE
+  como antes (filtros lenientes, envelope sem `aggregate`).
+- **Resposta com `view`:** o envelope de hoje (`items[]` com os campos atuais, `pagination: { limit,
+  offset, total }`) ganha `aggregate: { count, amountCents, paidCents, balanceCents }` — os totais do
+  RECORTE INTEIRO (R8), somados no servidor ANTES de `limit`/`offset` e em CENTAVOS (R1);
+  `balanceCents = amountCents - paidCents` (o abatimento entra na fatia 03d). Ordem da vista: vencimento
+  CIVIL asc, `id` desc. O recorte de lado do ator vale nas linhas E no `aggregate`.
+- `GET /api/v1/financial-settlements?view=received|paid` — `view` OBRIGATÓRIA e estrita
+  (`received` = baixas de títulos a receber, financeiro-008; `paid` = a pagar, financeiro-012). Portão:
+  `financial_entries:read` + regra por lado do título da vista (sem o lado → `403
+  FINANCIAL_SETTLEMENT_FORBIDDEN` `direction_forbidden`). Classe de módulo `{finance}`
+  (organização sem Financeiro → `403 module_not_enabled`).
+- **Liquidação** = UMA linha por LANÇAMENTO: lançamento com `title_id`, não apagado, que NÃO é
+  contra-lançamento (`reversal_of` nulo) e NÃO tem estorno ativo (nenhum contra-lançamento vivo apontando
+  para ele). Estornado e contra-lançamento ficam FORA das duas listas (o dinheiro voltou); lançamento
+  avulso (sem título) não é liquidação. O mesmo título aparece nas duas listas enquanto houver saldo.
+- Filtros: os mesmos do título (`party_id`, `party_name`, `search`, `cost_center_id`,
+  `financial_category_id`, `origin_category_id`, `document_type_id` — do TÍTULO) MAIS `payment_method`
+  (forma REALIZADA, do lançamento — campo DIFERENTE da forma prevista) e `account_id` (a conta onde o
+  dinheiro ANDOU, do lançamento — não a conta prevista do título); `from`/`to` são datas civis (R9) pela
+  DATA DO PAGAMENTO (`occurred_at`), nunca pelo vencimento. `limit`/`offset` como na lista de títulos.
+- **Resposta:** `{ items: [ { entryId, titleId, occurredAt (ISO), amountCents, paymentMethod, accountId,
+  partyName, document } ], aggregate: { count, amountCents }, limit, offset }`. `aggregate` é o total do
+  recorte inteiro (R8) e soma SÓ o dinheiro dos lançamentos (R2 — o valor nominal do título nunca entra;
+  o abatimento entra na fatia 03d). Ordem: `occurred_at` desc, `id` desc.
+- Erros de parâmetro nas duas rotas: `view` fora da lista fechada (ou ausente em `settlements`) → `400
+  invalid_view`; data inválida → `400 invalid_from`/`invalid_to`; `limit` fora de 1–100 → `400
+  invalid_limit`; `offset` negativo → `400 invalid_offset`. Nenhuma resposta traz `tenant_id` (§2.8).
+  Nenhuma escrita de dinheiro passa por estas rotas (a baixa segue em `POST /financial-titles/:id/pay`).
+- **Totais indisponíveis (defesa fail-closed, R8):** com `view`, a lista de títulos só responde quando o
+  repositório calcula o recorte inteiro; se não calcula, responde `500 FINANCIAL_TITLE_INVALID`
+  `aggregate_unavailable` e NENHUMA linha sai — lista de dinheiro sem total é pior que erro. É defesa do
+  contrato do servidor, não erro de parâmetro: nenhum valor de filtro o provoca, e os repositórios da casa
+  (memória e Prisma, com e sem RLS) implementam a agregação. Na lista de liquidações o total é membro
+  obrigatório do contrato do repositório, então o mesmo caso não nasce.
+
 **Invariantes de mutação de título (`financial_title_mutation@2026-10-21.b-san3-20`, apenso a `@2026-08-20.b-o6r-02-f6`):**
 
 - `PATCH /financial-titles/:id` é CAS tenant-scoped. Se `amount < paidAmount`, retorna `422`
