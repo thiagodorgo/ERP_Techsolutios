@@ -82,6 +82,8 @@ model Tenant {
   impound_presentations         ImpoundPresentation[] // B-LEG-M01-09 — obrigação após liberação para reparo
   process_charges               ProcessCharge[]
   process_charge_comments       ProcessChargeComment[]
+  impound_manual_settlements    ImpoundManualSettlement[] // B-LEG-M03-04a — atos de quitação manual no balcão
+  impound_manual_settlement_lines ImpoundManualSettlementLine[] // B-LEG-M03-04a — linhas quitadas por ato
   impound_payment_intents       ImpoundPaymentIntent[] // B-PATIO-REC-01 — cobranças on-line da taxa de pátio
   impound_payment_refs          ImpoundPaymentRef[]    // B-PATIO-REC-01 — referência GLOBAL (só ids e datas)
   daily_accrual_runs            DailyAccrualRun[]
@@ -110,6 +112,7 @@ model Tenant {
   financial_accounts                        FinancialAccount[]
   financial_titles                          FinancialTitle[]
   financial_title_launches                  FinancialTitleLaunch[]
+  financial_title_changes                   FinancialTitleChange[]
   financial_period_closes                   FinancialPeriodClose[]
   financial_entries                         FinancialEntry[]
   cheques                                   Cheque[]
@@ -163,6 +166,7 @@ model Tenant {
   legacy_import_issues                      LegacyImportIssue[]
   legacy_reconciliation_results             LegacyReconciliationResult[]
   legacy_record_maps                        LegacyRecordMap[]
+  legacy_inspection_maps                    LegacyInspectionMap[]
   financial_institutions                    FinancialInstitution[]
   holiday_dates                             HolidayDate[]
   tenant_cloud_charges                      TenantCloudCharge[]
@@ -1339,6 +1343,7 @@ model ChecklistRun {
   // ligado a no máximo 1 processo por desenho de produto hoje, mas a junção fica aberta a N:N (unique composto
   // evita duplicidade do MESMO par; nada impede duas linhas para runs/processos diferentes).
   impound_process_links ImpoundProcessChecklistLink[]
+  legacy_inspection_maps LegacyInspectionMap[]
 
   @@unique([tenant_id, id])
   // P0a — idempotência durável do replay de `checklist.run_create` (mobile). NULLs distintos: runs sem
@@ -2482,6 +2487,7 @@ model FinancialAccount {
   financial_titles  FinancialTitle[]
   financial_entries FinancialEntry[]
   cheques           Cheque[]
+  manual_settlements ImpoundManualSettlement[] // B-LEG-M03-04a — quitação manual no balcão
 
   @@unique([tenant_id, id])
   @@index([tenant_id, is_active])
@@ -2553,6 +2559,9 @@ model FinancialTitle {
   // Ω4-4 — lançamentos de caixa que LIQUIDAM este título (title_id preenchido pela liquidação).
   financial_entries FinancialEntry[]
   cheques           Cheque[]
+  manual_settlements ImpoundManualSettlement[] // B-LEG-M03-04a — quitação manual no balcão
+  // B-LEG-M04-02c (§3.8) — histórico de negócio do título: só-inserção, FK composta RESTRICT.
+  changes           FinancialTitleChange[]
   cost_center         CostCenter?            @relation(fields: [tenant_id, cost_center_id], references: [tenant_id, id], onDelete: Restrict)
   financial_category  FinancialCategory?     @relation("FinancialTitleHistoryCategory", fields: [financial_category_id], references: [id], onDelete: Restrict)
   // B-LEG-M04-02b — ato de lançar (1..N parcelas), origem e forma. A FK composta do lançamento e o CHECK de
@@ -2607,6 +2616,27 @@ model FinancialTitleLaunch {
   @@unique([tenant_id, id])
   @@unique([tenant_id, created_by, client_action_id], map: "financial_title_launches_actor_action_key")
   @@map("financial_title_launches")
+}
+
+// B-LEG-M04-02c (§3.8) — uma linha por alteração de negócio do título (lançar, editar, mudar a
+// situação, excluir), gravada NA MESMA transação da alteração. `kind` é lista fechada (CHECK no SQL)
+// e `changes` carrega só os campos do contrato — nome de pessoa e texto livre entram, no máximo, como
+// { changed: true }. SÓ INSERÇÃO (gatilho) e RLS ligado e forçado: os dois vivem só no SQL da
+// migration 20261207191500 (precedente declarado: FinancialTitleLaunch acima).
+model FinancialTitleChange {
+  id            String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenant_id     String   @db.Uuid
+  title_id      String   @db.Uuid
+  kind          String // launched|updated|status_changed|deleted (CHECK no SQL)
+  changes       Json     @db.JsonB
+  actor_user_id String?  @db.Uuid // o ator (sem FK nativa, como financial_titles.created_by)
+  occurred_at   DateTime @default(now()) @db.Timestamptz(6)
+  tenant        Tenant   @relation(fields: [tenant_id], references: [id], onDelete: Restrict)
+  title         FinancialTitle @relation(fields: [tenant_id, title_id], references: [tenant_id, id], onDelete: Restrict)
+
+  @@unique([tenant_id, id])
+  @@index([tenant_id, title_id, occurred_at])
+  @@map("financial_title_changes")
 }
 
 // Ω4-2a — Fechamento de período financeiro (MÍNIMO). Só habilita o CHOKEPOINT assertPeriodOpen: toda
@@ -2672,6 +2702,7 @@ model FinancialEntry {
   tenant             Tenant           @relation(fields: [tenant_id], references: [id], onDelete: Restrict)
   account            FinancialAccount @relation(fields: [tenant_id, account_id], references: [tenant_id, id], onDelete: Restrict)
   title              FinancialTitle?  @relation(fields: [tenant_id, title_id], references: [tenant_id, id], onDelete: Restrict)
+  manual_settlements   ImpoundManualSettlement[] // B-LEG-M03-04a — quitação manual no balcão
 
   // Idempotência da liquidação (unique PARCIAL (tenant_id, title_id, client_action_id) WHERE
   // client_action_id IS NOT NULL AND deleted_at IS NULL) vive SÓ na migration 20260812000000 — o
@@ -4482,6 +4513,7 @@ model ExternalLookupReservation {
   process_id String?  @db.Uuid // B-LEG-M08-10C: obrigatório só para linha nova (CHECK NOT VALID na migração)
   usage_date DateTime @db.Date
   status     String   @default("RESERVED")
+  client_action_id String? @db.Uuid
   created_at DateTime @default(now()) @db.Timestamptz(6)
   updated_at DateTime @default(now()) @updatedAt @db.Timestamptz(6)
   tenant     Tenant   @relation(fields: [tenant_id], references: [id], onDelete: Restrict)
@@ -4499,8 +4531,11 @@ model ExternalLookupCall {
   user_id        String    @db.Uuid
   process_id     String    @db.Uuid
   party_id       String?   @db.Uuid
+  lookup_kind    String    @default("OWNER")
   source         String
   status         String
+  vehicle_application String?
+  vehicle_result Json?
   unit_cost      Decimal   @db.Decimal(20, 6)
   currency       String
   result_opaque  Json?
@@ -4627,6 +4662,7 @@ model ImpoundProcess {
   outbox_events          ImpoundOutboxEvent[] // Ω5P PR-20 — fila de interop Sivec-ready (captura, nunca envio real)
   checklist_links        ImpoundProcessChecklistLink[] // Ω-VID PR-04 — vínculo dossiê↔checklist do guincho (AUTO/MANUAL)
   payment_intents        ImpoundPaymentIntent[] // B-PATIO-REC-01 — cobranças on-line da taxa de pátio
+  manual_settlements     ImpoundManualSettlement[] // B-LEG-M03-04a — quitação manual (vínculo processo–título–lançamento–recibo)
   received_documents     ImpoundReceivedDocument[] // B-LEG-M01-08 — ofícios recebidos (data, descrição, prazo de resposta; arquivo pelo módulo de anexos)
   documents              ImpoundProcessDocument[] // B-LEG-M01-07 — atos versionados (termo de liberação/termo do arrematante) com versão imutável
   presentations          ImpoundPresentation[] // B-LEG-M01-09 — baixa não reabre custódia
@@ -5030,6 +5066,7 @@ model ProcessCharge {
   tenant                  Tenant         @relation(fields: [tenant_id], references: [id], onDelete: Restrict)
   process                 ImpoundProcess @relation(fields: [tenant_id, process_id], references: [tenant_id, id], onDelete: Restrict)
   comments                ProcessChargeComment[]
+  manual_settlement_lines ImpoundManualSettlementLine[] // B-LEG-M03-04a — uma baixa por linha (UNIQUE tenant_id+charge_id)
 
   @@unique([tenant_id, id])
   @@index([tenant_id, process_id])
@@ -5058,6 +5095,64 @@ model ProcessChargeComment {
   @@index([tenant_id, process_id, created_at])
   @@index([tenant_id, charge_id])
   @@map("process_charge_comments")
+}
+
+// B-LEG-M03-04a — ATO de quitação manual no balcão (D-MIG-PARIDADE-MINIMA, fluxo 015/025): UMA linha por
+// pagamento, com a chave de idempotência (tenant_id, actor_user_id, client_action_id), o fingerprint do
+// pedido (corpo diverso com a mesma chave → 409) e o vínculo processo–título–lançamento–conta. O
+// receipt_snapshot é o recibo IMUTÁVEL e versionado (reimpressão lê o snapshot, nunca recalcula — A-07).
+// Tabela só-inserção (trigger no SQL): estorno será contra-lançamento auditado (M03-08), nunca delete.
+// RLS ENABLE+FORCE, CHECKs, trigger e as FKs compostas de title/entry/account vivem só na migration
+// 20261207120000_m03_04_manual_settlement (precedente declarado: FinancialTitleLaunch / parent_title_id).
+// Snapshot NUNCA guarda token, bucket, path, base64 ou segredo; tenant_id não sai em resposta pública.
+model ImpoundManualSettlement {
+  id                  String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenant_id           String   @db.Uuid
+  process_id          String   @db.Uuid
+  actor_user_id       String   @db.Uuid // quem recebeu (sem FK nativa, como financial_titles.created_by)
+  client_action_id    String // 1..120 (CHECK no SQL) — chave do cliente contra duplo clique
+  request_fingerprint String // sha-256 (hex) do pedido canônico (CHECK no SQL)
+  title_id            String   @db.Uuid // FinancialTitle (FK composta tenant-first RESTRICT)
+  entry_id            String   @db.Uuid // FinancialEntry do recebimento (FK composta tenant-first RESTRICT; UNIQUE por recebimento)
+  account_id          String   @db.Uuid // FinancialAccount que recebeu (FK composta tenant-first RESTRICT)
+  payment_method      String // cash|pix|boleto|card|transfer (allowlist da aplicação; check nunca — fluxo cheque)
+  amount              Decimal  @db.Decimal(12, 2) // > 0 (CHECK no SQL) — valor REALMENTE recebido (BRL)
+  paid_at             DateTime @db.Timestamptz(6)
+  receipt_snapshot    Json     @db.JsonB // recibo estruturado e versionado (A-07)
+  created_by          String   @db.Uuid
+  created_at          DateTime @default(now()) @db.Timestamptz(6)
+  updated_at          DateTime @default(now()) @db.Timestamptz(6) // append-only: nunca muda (trigger no SQL)
+  tenant              Tenant   @relation(fields: [tenant_id], references: [id], onDelete: Restrict)
+  process             ImpoundProcess @relation(fields: [tenant_id, process_id], references: [tenant_id, id], onDelete: Restrict)
+  title               FinancialTitle   @relation(fields: [tenant_id, title_id], references: [tenant_id, id], onDelete: Restrict)
+  entry               FinancialEntry   @relation(fields: [tenant_id, entry_id], references: [tenant_id, id], onDelete: Restrict)
+  account             FinancialAccount @relation(fields: [tenant_id, account_id], references: [tenant_id, id], onDelete: Restrict)
+  lines               ImpoundManualSettlementLine[]
+
+  @@unique([tenant_id, id])
+  @@unique([tenant_id, actor_user_id, client_action_id], map: "impound_manual_settlements_actor_action_key")
+  @@unique([tenant_id, entry_id], map: "impound_manual_settlements_entry_key")
+  @@index([tenant_id, process_id, paid_at])
+  @@map("impound_manual_settlements")
+}
+
+// B-LEG-M03-04a — linhas do ledger REALMENTE quitadas por cada ato (alocação explícita; nunca "baixa
+// integral" inventada para pagamento parcial). UNIQUE (tenant_id, charge_id) = UMA baixa por linha.
+model ImpoundManualSettlementLine {
+  id            String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenant_id     String   @db.Uuid
+  settlement_id String   @db.Uuid
+  charge_id     String   @db.Uuid
+  amount        Decimal  @db.Decimal(12, 2) // líquido da linha pago neste ato (>= 0, CHECK no SQL)
+  created_at    DateTime @default(now()) @db.Timestamptz(6)
+  tenant        Tenant   @relation(fields: [tenant_id], references: [id], onDelete: Restrict)
+  settlement    ImpoundManualSettlement @relation(fields: [tenant_id, settlement_id], references: [tenant_id, id], onDelete: Restrict)
+  charge        ProcessCharge @relation(fields: [tenant_id, charge_id], references: [tenant_id, id], onDelete: Restrict)
+
+  @@unique([tenant_id, id])
+  @@unique([tenant_id, charge_id], map: "impound_manual_settlement_lines_charge_key")
+  @@index([tenant_id, settlement_id])
+  @@map("impound_manual_settlement_lines")
 }
 
 // Ω5P PR-07 — bookkeeping do SWEEP de diárias (durabilidade/observabilidade, NÃO a fonte de idempotência — essa
@@ -6280,6 +6375,7 @@ model HistoricalRecord {
   attachments                 HistoricalAttachment[]
   links                       HistoricalLink[]
   legacy_user_reconciliations LegacyUserReconciliation[]
+  legacy_inspection_maps      LegacyInspectionMap[]
 
   @@unique([tenant_id, id])
   @@unique([tenant_id, source_table, source_key], map: "historical_records_origin_key")
@@ -6416,6 +6512,7 @@ model LegacyImportBatch {
   historical_attachments      HistoricalAttachment[]
   historical_links            HistoricalLink[]
   legacy_user_reconciliations LegacyUserReconciliation[]
+  legacy_inspection_maps      LegacyInspectionMap[]
   issues                 LegacyImportIssue[]
   reconciliation_results LegacyReconciliationResult[]
 
@@ -6510,6 +6607,42 @@ model LegacyRecordMap {
   @@index([tenant_id, target_model, target_id])
   @@map("legacy_record_maps")
 }
+
+// B-LEG-M02-15a — projetor de vistorias históricas. Cada linha liga uma vistoria antiga
+// (source_table + source_key) a um ChecklistRun gerado pelo importador M02 (nullable enquanto
+// a linha aguarda resolução). Época, tipo de veículo e sentido (E/S) ficam no mapa para que
+// a consulta histórica não precise remontar o payload do HistoricalRecord.
+model LegacyInspectionMap {
+  id                   String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenant_id            String   @db.Uuid
+  source_system        String
+  source_table         String
+  source_key           String
+  historical_record_id String?  @db.Uuid
+  run_id               String?  @db.Uuid
+  epoch                String
+  vehicle_kind         String
+  direction            String?
+  import_batch_id      String   @db.Uuid
+  created_by           String?  @db.Uuid
+  updated_by           String?  @db.Uuid
+  created_at           DateTime @default(now()) @db.Timestamptz(6)
+  updated_at           DateTime @default(now()) @updatedAt @db.Timestamptz(6)
+
+  tenant            Tenant            @relation(fields: [tenant_id], references: [id], onDelete: Restrict)
+  historical_record HistoricalRecord? @relation(fields: [tenant_id, historical_record_id], references: [tenant_id, id], onDelete: Restrict)
+  run               ChecklistRun?     @relation(fields: [tenant_id, run_id], references: [tenant_id, id], onDelete: Restrict)
+  import_batch      LegacyImportBatch @relation(fields: [tenant_id, import_batch_id], references: [tenant_id, id], onDelete: Restrict)
+
+  @@unique([tenant_id, id])
+  @@unique([tenant_id, source_system, source_table, source_key], map: "legacy_inspection_maps_origin_key")
+  @@index([tenant_id, import_batch_id])
+  @@index([tenant_id, run_id])
+  @@index([tenant_id, historical_record_id])
+  @@index([tenant_id, epoch, vehicle_kind, direction])
+  @@map("legacy_inspection_maps")
+}
+
 // B-LEG-M12-07 — financeira/credor do veículo financiado. Cadastro tenant-scoped (catálogo global
 // futuro usa tenant_id NULL; leitura ampla, escrita por organização). `aliases` guarda os nomes
 // fundidos quando o importador consolidar duplicados confirmados pelo cliente (só após lista).

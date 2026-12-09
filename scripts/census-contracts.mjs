@@ -61,14 +61,25 @@ function insertAfter(list, value, after, label) {
 export function buildRbacContract(baseFile, changesDirectory) {
   const base = structuredClone(readJson(baseFile));
   const seen = new Set();
-  const touched = new Set();
+  const touched = new Map();
   const orderSlots = new Set();
   for (const { file, value: event } of readChanges(changesDirectory)) {
     assertEvent(event, file, seen);
     for (const operation of event.operations ?? []) {
       const key = operation.kind === "add-role" ? `role:${operation.role}` : `grant:${operation.role}/${operation.permission}`;
-      if (touched.has(key)) throw new Error(`${file}: operação incompatível ${key}`);
-      touched.add(key);
+      const previousEventId = touched.get(key);
+      const hasSupersedes = Object.hasOwn(operation, "supersedes");
+      if (previousEventId === undefined && hasSupersedes) {
+        throw new Error(`${file}: supersedes sem evento anterior ${key}`);
+      }
+      if (previousEventId !== undefined) {
+        if (!hasSupersedes) throw new Error(`${file}: operação incompatível ${key}`);
+        assertText(operation.supersedes, `${file}: supersedes`);
+        if (operation.supersedes !== previousEventId) {
+          throw new Error(`${file}: supersedes ${operation.supersedes} não corresponde a ${previousEventId} em ${key}`);
+        }
+      }
+      touched.set(key, event.id);
       const role = operation.role;
       if (operation.kind === "grant") {
         if (!base.ROLE_PERMISSIONS[role]) throw new Error(`${file}: papel desconhecido ${role}`);

@@ -12,13 +12,21 @@ import {
   type VoidPresentationInput,
 } from "./impound.presentation.types.js";
 
+import type { ProcessNotification } from "./impound.notifications.types.js";
+
 export type PresentationListQuery = {
   readonly tenantId: string;
   readonly state?: PresentationState;
+  readonly notified?: boolean;
   readonly limit: number;
   readonly offset: number;
   readonly now: Date;
 };
+
+export type PresentationNotificationProvider = (
+  tenantId: string,
+  processId: string,
+) => Promise<readonly ProcessNotification[]>;
 
 export interface PresentationRepository {
   list(input: PresentationListQuery): Promise<PresentationListResult>;
@@ -45,6 +53,12 @@ export class InMemoryPresentationRepository implements PresentationRepository {
 
   constructor(private readonly impound: Pick<ImpoundRepository, "findProcessById" | "appendEvent">) {}
 
+  private notificationProvider?: PresentationNotificationProvider;
+
+  setNotificationProvider(provider: PresentationNotificationProvider | undefined): void {
+    this.notificationProvider = provider;
+  }
+
   async list(input: PresentationListQuery): Promise<PresentationListResult> {
     const items: PresentationListItem[] = [];
     for (const row of this.rows) {
@@ -53,6 +67,9 @@ export class InMemoryPresentationRepository implements PresentationRepository {
       if (input.state && state !== input.state) continue;
       const process = await this.impound.findProcessById(input.tenantId, row.processId);
       if (!process) continue;
+      const notification = await this.matchNotification(input.tenantId, row);
+      if (input.notified === true && notification?.status !== "ISSUED") continue;
+      if (input.notified === false && notification?.status === "ISSUED") continue;
       items.push({
         presentation: row,
         state,
@@ -60,10 +77,23 @@ export class InMemoryPresentationRepository implements PresentationRepository {
         brand: process.vehicleBrand,
         model: process.vehicleModel,
         color: process.vehicleColor,
+        notification,
       });
     }
-    items.sort((left, right) => left.presentation.dueAt.getTime() - right.presentation.dueAt.getTime());
+    items.sort((left, right) => {
+      const byDueAt = left.presentation.dueAt.getTime() - right.presentation.dueAt.getTime();
+      return byDueAt !== 0 ? byDueAt : compareUuid(left.presentation.id, right.presentation.id);
+    });
     return { items: items.slice(input.offset, input.offset + input.limit), total: items.length };
+  }
+
+  private async matchNotification(tenantId: string, row: ImpoundPresentation): Promise<PresentationListItem["notification"]> {
+    if (!this.notificationProvider) return undefined;
+    const match = (await this.notificationProvider(tenantId, row.processId)).find(
+      (candidate) => candidate.kind === "REPAIR_PRESENTATION_OVERDUE" && candidate.dueAt.getTime() === row.dueAt.getTime(),
+    );
+    if (!match) return undefined;
+    return { id: match.id, status: match.status, issuedAt: match.issuedAt, channel: match.channel, note: match.issueNote };
   }
 
   async findById(tenantId: string, processId: string, presentationId: string): Promise<ImpoundPresentation | undefined> {
@@ -174,6 +204,12 @@ export function derivePresentationState(row: ImpoundPresentation, now: Date): Pr
   if (row.voidedAt) return "VOIDED";
   if (row.presentedAt) return "PRESENTED";
   return row.dueAt.getTime() < now.getTime() ? "OVERDUE" : "OPEN";
+}
+
+function compareUuid(left: string, right: string): number {
+  if (left < right) return -1;
+  if (left > right) return 1;
+  return 0;
 }
 
 function notFound(): PresentationError {

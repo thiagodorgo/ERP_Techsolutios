@@ -1,0 +1,6 @@
+{
+  "schemaVersion": 1,
+  "suite": "tests/bapporg2s_senha-db.test.ts",
+  "destination": "postgres-serial",
+  "reason": "Cria e derruba gatilho em local_auth_credentials (DDL, trava de tabela) no meio da suíte; em paralelo no mesmo banco atrasa a criação de usuário dos arquivos vizinhos além do orçamento de 2 s (503 K14). Processo isolado com concorrência 1."
+}

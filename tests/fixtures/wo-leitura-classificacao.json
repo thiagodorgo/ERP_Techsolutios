@@ -228,6 +228,9 @@
   "GET /api/v1/financial-titles/:financialTitleId": {
     "classe": "NAO-ALCANCADA"
   },
+  "GET /api/v1/financial-titles/:financialTitleId/history": {
+    "classe": "NAO-ALCANCADA"
+  },
   "GET /api/v1/financial-titles/next-document": {
     "classe": "NAO-ALCANCADA"
   },
@@ -343,6 +346,9 @@
     "classe": "SEM-DADO-DE-OS"
   },
   "GET /api/v1/impound-processes/:processId/external-owner-lookups": {
+    "classe": "NAO-ALCANCADA"
+  },
+  "GET /api/v1/impound-processes/:processId/external-vehicle-lookups": {
     "classe": "NAO-ALCANCADA"
   },
   "GET /api/v1/impound-processes/:processId/inspection": {
@@ -990,6 +996,10 @@
     "nota": "camada sem rota própria; a resposta vem da rota de mesmo caminho ou do 404"
   },
   "MIDDLEWARE /api/v1/me · tenantContextMiddleware": {
+    "classe": "CAMADA-COM-CAMINHO",
+    "nota": "camada sem rota própria; a resposta vem da rota de mesmo caminho ou do 404"
+  },
+  "MIDDLEWARE /api/v1/mobile · (anônima)": {
     "classe": "CAMADA-COM-CAMINHO",
     "nota": "camada sem rota própria; a resposta vem da rota de mesmo caminho ou do 404"
   },

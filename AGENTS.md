@@ -1167,6 +1167,81 @@ Norma permanente (não só de uma rodada). Substitui, onde aplicável, a aprova�
    - **Vigência:** vale para todo plano e toda crítica de plano lançados a partir de 05/12 ~23:28 SP. Planos já escritos e já criticados não são refeitos por causa deste item; emenda nova de plano em voo segue este item.
    - **O que não muda:** a VOLTA do item 13(c) (estudo por 2 normais; plano e dev do conserto no topo; conferência no normal), a junta de 2 julgadores normais (13(b)), a triagem rígida (13(e)), a trava automática do nível (item 10(2)), quem acha não conserta (§C7.4-bis), P1 a P8, as paradas irredutíveis (§C7.5) e o KPI congelado (item 8(5)). Gemini segue só como segundo revisor, e design segue só no Claude.
 
+15. **TOPO SÓ COM RISCO, ESTEIRA COM PRÉ-VOO (M1 A M8) E ESPERA DO CI (decisões do dono, 2026-12-06 — `D-DONO-0612-TOPO-SO-COM-RISCO`, `D-DONO-0612-ESTEIRA-PREVOO` e `D-DONO-0612-ESPERA-CI`).** Nas palavras do dono (literais, ditadas por voz):
+   *"Modelos de topo só se mexer com dinheiro, com permissão, com coisas além do normal. Normalmente vamos usar os modelos normais."* (~15h SP, aprovado com *"Q1 A e Q2 A"*);
+   *"Sim, aprovo. Eu quero que você pause o que está fazendo e coloque isso em prática agora. Faça todas as modificações e retome o desenvolvimento."* (19:53 SP, as quatro perguntas Q-ORQ-1 a Q-ORQ-4 da proposta de orquestração de 06/12);
+   e, perguntado se o dev passa a só encerrar depois de ler o CI, *"aplicar a correção do mandato"* (~22:05 SP).
+   O registro completo, com as leituras declaradas, está em `agent-orchestration/controle/decisoes.md` (registro de 06/12, `B-REG-0612`). As horas são de São Paulo.
+
+   **PREVALÊNCIA DESTE ITEM.** Onde este item divergir dos trechos abaixo, **vale este item**. **Nenhum texto antigo foi apagado** (§A2): todos continuam escritos e voltam a valer inteiros, sem outra mudança, se o dono desfizer estas decisões.
+   - **Item 14** (plano e crítica do plano no topo em todo bloco, já na 1ª passada): o topo entra **só com o gatilho** ((a) abaixo). A lista de testes, o checklist de aprovação do dev e as instruções ao dev continuam obrigatórios em **todo** plano, de topo ou normal.
+   - **Item 13(c)**, a tabela da VOLTA (plano e dev do conserto no topo): o plano do conserto vai ao topo só se o defeito grave cair no gatilho; o dev do conserto fica no normal ((a) abaixo).
+   - **§C2 item 2** (`D-EMENDA-ANTES-DO-CODIGO`, a emenda passa pela revisão do plano) e a leitura do item 14 de que a revisão de emenda é crítica de plano: a **emenda mecânica** da M2 não tem ciclo de crítica ((b) abaixo).
+   - **§C2 item 7** e **item 8(3)** ("Registro em um PR semanal (ou no próprio PR do bloco)"): o registro vai num **PR de registro diário**, e o PR de bloco não toca o registro (M3).
+   - **Item 9(0) a 9(2)** (o voto `**` nunca carrega; voto carregado só com interseção vazia): quando um PR já julgado recebe a `main`, a **prova de integração VERDE com CI verde** no head novo mantém os votos, inclusive o `**` (M4).
+
+   - **(a) Topo só com risco** (`D-DONO-0612-TOPO-SO-COM-RISCO`).
+     - **Padrão:** modelo **normal** em todo papel — os da tabela do item 13(a).
+     - **Gatilho do topo (Q1 = A):** a fatia mexe com (1) **dinheiro**; (2) **permissão**, autenticação ou isolamento entre organizações; ou (3) "além do normal": **perda de dado no banco**, **integração ou porta externa nova**, ou **decisão de desenho nova**.
+     - **Com o gatilho (Q2 = A):** o topo faz **só o plano e a crítica do plano** (a crítica de outra casa, item 14). Dev, integração, verificação e junta ficam no normal.
+     - **Quem decide o gatilho:** o orquestrador, com 1 linha de motivo no mandato e no diário. **Trava por caminho, fail-closed:** o PERMITIDO do plano em `prisma/**`, autenticação, RBAC/permissões ou nos módulos financeiros (financeiro, cobrança, faturamento, caixa) sobe a fatia sozinha. **Na dúvida, sobe.** Esta trava decide o **nível do modelo**; a trava do item 10(2), que decide o **nível da revisão**, não muda.
+     - **Leitura do orquestrador, declarada (§A6), sobre a VOLTA:** o estudo da falha continua com 2 normais de casas diferentes; o **plano do conserto** vai ao topo só se o defeito grave cair no gatilho; o **dev do conserto** fica no normal (a Q2 = A aplicada também ao conserto). Como a triagem rígida (13(e)) só devolve PR por defeito grave, na prática quase todo plano de conserto continua no topo.
+     - **Por quê, medido pelo orquestrador** (fora do repositório): em 06/12 saíram 7 PRs até as 15h, cerca da metade dos outros dias.
+   - **(b) A esteira com pré-voo** (`D-DONO-0612-ESTEIRA-PREVOO`; em produção desde 2026-12-06 ~20:10 SP). As ferramentas citadas vivem fora do repositório, com o orquestrador.
+     - **M1 — pré-voo do plano.** Nenhum dev é lançado sem o pré-voo do plano **VERDE** contra a `origin/main` daquele momento (§A7). O mandato do dev cita a linha do pré-voo (hora e veredito). Falta que cabe na lista da M2 vira emenda mecânica; a que não cabe, emenda normal. O dev continua obrigado a parar na divergência que o pré-voo não pegar.
+     - **M2 — emenda mecânica, sem ciclo de crítica.** A lista é **fechada**: (i) aplica regra já escrita no contrato ou guarda do repositório; (ii) corrige número, caminho, nome de job ou de arquivo; (iii) acrescenta ao PERMITIDO um arquivo que uma guarda do repositório exige. O orquestrador transcreve, guarda cópia de antes, declara em qual item cai, e a verificação pós-código confere. Regra de negócio, contrato, permissão ou dinheiro vão ao ciclo normal. **Na dúvida, ciclo normal.**
+     - **M3 — registro fora do PR de produto.** O PR de bloco **não toca** `agent-orchestration/controle/**`, `agent-orchestration/docs/status-geral.md` nem `docs/revisoes/**`. Fica no PR o censo gerado que o bloco muda (regenerado pelo gerador) e o `API_CONTRACTS.md` quando o bloco muda contrato. O registro do dia (decisões, pendências, status) vai em **1 PR de registro diário**, aberto antes da parada, com revisão simples.
+     - **M4 — prova de integração.** Quando um PR já julgado recebe a `main`, roda-se a ferramenta de prova de integração (o PR e o head julgado). **VERDE + CI verde no head novo:** os votos da junta valem para o head novo, inclusive voto `**` (Q-ORQ-2). **VERMELHO:** conferente de outra casa e revalidação, como antes. A ferramenta só vale depois de passar nos casos-controle registrados no cabeçalho dela.
+     - **M5 — radar de merge e CI,** a cada 15 min. PRONTO = CI verde e mergeável: o orquestrador confere votos e ata e faz o merge na hora. CI velho: o radar fecha e reabre o PR (refaz a junção) uma vez por head. O radar não faz merge nem escreve em ramo.
+     - **M6 — proporção e prateleira.** Pelo menos metade das vagas vivas em dev; prateleira de 6 planos com pré-voo VERDE; plano e crítica de topo nas vagas de topo e à noite; revisões e conferências nas vagas restantes, com prioridade para o mais perto do merge.
+     - **M7 — mapa de capacidade.** Vagas, crédito e substituto por casa e por papel. Na queda de uma casa, relança do mesmo mandato no substituto (retomada P3) em até 15 min; atualizado a cada queda ou renovação.
+     - **M8 — perguntas ao dono em lote,** às 10:00, 14:00, 18:00 e 21:00 SP, ou quando o dono pedir. Cada pergunta leva a recomendação, o bloco que ela segura e o que segue sem ela. O bloco preso cede a vaga a outro da prateleira na hora. Pergunta aberta continua parada; nenhuma recomendação vira padrão sem resposta.
+     - **Placar, a julgar 2 dias depois:**
+
+       | Critério | Meta |
+       |---|---|
+       | Horas do plano por dia | ≥ 250 |
+       | Merges por dia | ≥ 20 |
+       | Devs parados por plano velho | ≤ 1 |
+       | Dev entre as conclusões | ≥ 40% |
+       | Tarefas de agente por merge | ~3 |
+       | Voltas pós-código por dev | ≤ 0,15 (se estourar, desfaz M2 e M4 e fica com as ferramentas) |
+
+     - **Leitura do orquestrador, declarada (§A6):** "pause" foi lido como parar os lançamentos novos enquanto se implantava; os agentes vivos seguiram, para não perder trabalho em voo.
+   - **(c) Espera do CI** (`D-DONO-0612-ESPERA-CI`). Quem empurra commit só grava a conclusão depois que **todos os jobs do CI do último push concluírem** e o **TAP de cada um for lido**. PARCIAL só por limite, PAUSA, divergência do plano ou pergunta do dono; **nunca** por "CI em andamento". Vale para todo mandato que empurra commit (dev, conserto, integração, registro), inclusive o escrito à mão. Soma-se ao item 11(3) e 11(5). **Por quê, medido pelo orquestrador:** 6 de 14 conclusões PARCIAL entre 20:00 e 22:00 de 06/12, quase todas "CI pendente".
+   - **O que continua inteiro:** a junta completa de 2 julgadores normais (13(b)); a triagem rígida (13(e)); o teste instável que morre no mesmo dia (13(f)); "um faz, o outro verifica" (item 11); quem acha não conserta (§C7.4-bis); **P1 a P8**; as paradas irredutíveis (§C7.5); a trava automática do nível de revisão (item 10(2)); e o **KPI congelado** (item 8(5)). Gemini segue só como segundo revisor, e design segue só no Claude.
+
+16. **PLANO E CRÍTICA SEMPRE NO TOPO, E O KIMI VERIFICA O PLANO ANTES E DEPOIS DA CRÍTICA (decisões do dono, 2026-12-08 — `D-DONO-0812-PLANO-E-CRITICA-SEMPRE-NO-TOPO`, `D-DONO-0812-KIMI-VERIFICA-PLANO` e `D-DONO-0812-FLUXO-DO-PLANO`).** Nas palavras do dono (literais, ditadas por voz):
+   *"Plano e crítica, modelo de topo com checklists e recomendações de função e tudo mais para ajudar o dev, beleza?"* (~02:20 SP, valendo da retomada de 08/12);
+   *"usar esses dois modelos para fazer uma verificação depois do plano, antes de entrar o dev. Somente o melhor em codificação. Se os dois forem bons, os dois entram."* (~15:10 SP);
+   *"Então vamos usar só o kimi para verificar o plano antes do dev, ele pode dar dicas ao planejador e sugerir melhorias"* (~16:25 SP, depois da tarefa-teste);
+   *"o planejador planeja, passa para o Kimi, ele avalia, volta de novo para o planejador faz o planejamento novamente e passa pelo crítico e depois passa pelo Kimi"* (~16:30 SP);
+   e, sobre isso, *"Quero que já entre em produção essa jogada aí."* (~16:40 SP).
+   O registro completo está em `agent-orchestration/controle/decisoes.md`. As horas são de São Paulo.
+
+   **PREVALÊNCIA DESTE ITEM.** Onde este item divergir dos trechos abaixo, **vale este item**. **Nenhum texto antigo foi apagado** (§A2): todos continuam escritos e voltam a valer inteiros se o dono desfizer estas decisões.
+   - **Item 15(a)** (topo só com risco), na parte de plano e crítica: **todo** plano de bloco e **toda** crítica de plano rodam no topo, com ou sem gatilho. Dev, integração, verificação e junta continuam no normal, como no 15(a).
+   - **Item 14**, na ordem dos passos do plano: entre o plano e o dev entram as duas passadas do verificador de plano ((b) abaixo).
+
+   - **(a) Plano e crítica no topo** (`D-DONO-0812-PLANO-E-CRITICA-SEMPRE-NO-TOPO`). Plano e crítica rodam em modelos de topo de **casas diferentes** entre si. O plano traz o `## Checklist do dev` (C1 a C9) e uma seção `## Recomendações ao dev`. **Leitura do orquestrador, declarada (§A6):** essa seção traz funções, tipos e arquivos a reusar (com `arquivo:linha`), as funções novas com assinatura sugerida, a tela-modelo quando houver tela, as armadilhas conhecidas (censos, catracas, guardas) e a ordem dos passos. A crítica confere também essa seção.
+   - **(b) O fluxo do plano** (`D-DONO-0812-FLUXO-DO-PLANO`). A ordem é fixa:
+     1. o **planejador de topo** escreve o plano;
+     2. o **verificador de plano** avalia (1ª passada);
+     3. o **mesmo planejador** refaz o plano, aceitando ou recusando, com uma linha de motivo, cada achado e cada sugestão;
+     4. o **crítico de topo**, de outra casa, ataca o plano refeito;
+     5. o **verificador de plano** avalia de novo a versão final (2ª passada), conferindo também se a crítica entrou;
+     6. o **dev**.
+
+     Se a crítica devolver o plano, o planejador refaz e o fluxo volta ao passo 4. A **emenda mecânica** do item 15(b) M2 continua sem ciclo de crítica. **Leitura do orquestrador, declarada (§A6):** a revisão independente dela passa a ser uma passada do verificador.
+   - **(c) Quem verifica** (`D-DONO-0812-KIMI-VERIFICA-PLANO`). O verificador de plano é o **Kimi K3.1**, pelo Amazon Bedrock (braço BK). Só entra braço aprovado numa tarefa-teste com gabarito. Em 08/12, na tarefa-teste #497, o Kimi achou 6 dos 8 problemas do gabarito, sem afirmação falsa, e foi **aprovado**. O Devstral 2 achou 0 de 8, com afirmações falsas, e foi **reprovado**.
+     - O verificador **só lê**: não edita o repositório, não faz commit nem push.
+     - O parecer tem duas partes. **Achados:** cada um com ID, gravidade, o comando executado e a saída real. **Sugestões ao planejador:** dicas e melhorias, como reuso com `arquivo:linha`, teste melhor, ordem melhor e armadilha prevista. Sugestão não segura o bloco.
+     - Todo achado só vale **depois que o orquestrador reexecuta o comando** e compara a saída. Achado que não se reproduz é descartado e anotado como afirmação falsa no histórico do braço.
+     - Achado **GRAVE conferido** devolve o plano ao planejador. MÉDIA e BAIXA viram ajuste ou pendência com dono (triagem rígida, 13(e)).
+     - O verificador **não substitui** a crítica de topo nem o verificador cruzado do dev (item 11).
+     - Verificador que trava, cai ou não grava o parecer em 40 minutos: o fluxo segue sem ele, e a queda vai para o registro (P6).
+   - **O que continua inteiro:** o item 15(b) e (c) (esteira com pré-voo e espera do CI); a junta de 2 julgadores e a triagem rígida (13(b) e 13(e)); "um faz, o outro verifica" (item 11); quem acha não conserta (§C7.4-bis); **P1 a P8**; as paradas irredutíveis (§C7.5); e o **KPI congelado** (item 8(5)). O Gemini segue só como segundo revisor, e o design segue só no Claude.
+
 ## 8. GitHub Flow & governança de commits
 
 O repositório oficial vive no **GitHub**. **GitHub Flow**, um **bloco por PR**:

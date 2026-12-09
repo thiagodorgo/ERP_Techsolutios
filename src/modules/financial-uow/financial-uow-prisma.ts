@@ -1,4 +1,4 @@
-import type { PrismaClient } from "@prisma/client";
+import type { Prisma, PrismaClient } from "@prisma/client";
 
 import { withTenantRls } from "../../database/rls.js";
 import { PrismaChequeRepository } from "../cheques/cheque-prisma.repository.js";
@@ -9,6 +9,7 @@ import {
   assertPeriodOpenSharedInTx,
 } from "../financial-titles/financial-title-prisma.repository.js";
 import { PrismaFinancialTitleLaunchRepository } from "../financial-titles/financial-title-launch-prisma.repository.js";
+import { PrismaFinancialTitleChangeRepository } from "../financial-titles/financial-title-change-prisma.repository.js";
 import { PrismaWorkOrderFinancialItemRepository } from "../work-order-financials/work-order-financial-prisma.repository.js";
 import { PrismaSupplierRepository } from "../suppliers/supplier-prisma.repository.js";
 import type { FinancialUnitOfWork, FinancialUowContext } from "./financial-uow.js";
@@ -19,27 +20,40 @@ import type { FinancialUnitOfWork, FinancialUowContext } from "./financial-uow.j
 // inclusive do lançamento do perdedor numa corrida (DIN-001, F3). `assertPeriodOpenShared` delega ao
 // guard in-tx único (trava SHARED + re-check, DIN-008) — a mesma chave/expressão do close
 // (src/database/financial-period-lock.ts).
+// B-LEG-M03-04a — construtor do CONTEXTO da unidade ligado a uma transação JÁ ABERTA. Exportado para
+// que o ato atômico de outros módulos (quitação manual do charging) reuse as MESMAS peças financeiras
+// (repositórios ligados ao tx + guard de período in-tx) dentro da SUA transação RLS, sem abrir uma
+// segunda transação no meio ("adaptar a unidade existente ao mesmo tx e RLS" — plano B-LEG-M03-04 §3).
+export function createFinancialUowContextForTx(
+  tx: Prisma.TransactionClient,
+  tenantId: string,
+  // B-LEG-M09-03a — o PrismaClient de onde `tx` nasceu; o recorte de acesso do prestador (withAccessUnit) o exige.
+  rootClient?: PrismaClient,
+): FinancialUowContext {
+  return {
+    titles: new PrismaFinancialTitleRepository(tx),
+    // B-LEG-M04-02b (§3.4) — a reivindicação da chave roda NA transação da unidade: o ON CONFLICT
+    // DO NOTHING espera o vencedor e o rollback desfaz lançamento e parcelas juntos.
+    launches: new PrismaFinancialTitleLaunchRepository(tx),
+    // B-LEG-M04-02c (§3.8) — o histórico do título roda NA transação da unidade: a linha commita
+    // junto com a alteração e o rollback desfaz as duas (A20).
+    titleChanges: new PrismaFinancialTitleChangeRepository(tx),
+    entries: new PrismaFinancialEntryRepository(tx),
+    cheques: new PrismaChequeRepository(tx),
+    // B-SAN3-02 (D4) — itens de OS no MESMO tx: FOR UPDATE + carimbo commitam ou morrem com o título.
+    workOrderItems: new PrismaWorkOrderFinancialItemRepository(tx),
+    // B-LEG-M04-01 (A-02) — pessoa no MESMO tx do título (cadastro rápido atômico).
+    customers: new PrismaCustomerRepository(tx),
+    suppliers: new PrismaSupplierRepository(tx, rootClient),
+    assertPeriodOpenShared: (period, onClosed) => assertPeriodOpenSharedInTx(tx, tenantId, period, onClosed),
+  };
+}
+
 export class PrismaFinancialUnitOfWork implements FinancialUnitOfWork {
   constructor(private readonly prisma: PrismaClient) {}
 
   run<T>(tenantId: string, work: (ctx: FinancialUowContext) => Promise<T>): Promise<T> {
-    return withTenantRls(this.prisma, tenantId, async (tx) => {
-      const ctx: FinancialUowContext = {
-        titles: new PrismaFinancialTitleRepository(tx),
-        // B-LEG-M04-02b (§3.4) — a reivindicação da chave roda NA transação da unidade: o ON CONFLICT
-        // DO NOTHING espera o vencedor e o rollback desfaz lançamento e parcelas juntos.
-        launches: new PrismaFinancialTitleLaunchRepository(tx),
-        entries: new PrismaFinancialEntryRepository(tx),
-        cheques: new PrismaChequeRepository(tx),
-        // B-SAN3-02 (D4) — itens de OS no MESMO tx: FOR UPDATE + carimbo commitam ou morrem com o título.
-        workOrderItems: new PrismaWorkOrderFinancialItemRepository(tx),
-        // B-LEG-M04-01 (A-02) — pessoa no MESMO tx do título (cadastro rápido atômico).
-        customers: new PrismaCustomerRepository(tx),
-        suppliers: new PrismaSupplierRepository(tx, this.prisma),
-        assertPeriodOpenShared: (period, onClosed) => assertPeriodOpenSharedInTx(tx, tenantId, period, onClosed),
-      };
-      return work(ctx);
-    });
+    return withTenantRls(this.prisma, tenantId, async (tx) => work(createFinancialUowContextForTx(tx, tenantId, this.prisma)));
   }
 }
 

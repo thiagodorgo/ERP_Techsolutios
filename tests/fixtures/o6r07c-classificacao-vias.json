@@ -25,7 +25,7 @@
  },
  "MIDDLEWARE /api/v1 · (anônima)": {
   "classe": "MIDDLEWARE",
-  "n": 156
+  "n": 158
  },
  "MIDDLEWARE /api/v1 · moduleGate": {
   "classe": "MIDDLEWARE",
@@ -33,7 +33,7 @@
  },
  "MIDDLEWARE /api/v1 · tenantContextMiddleware": {
   "classe": "MIDDLEWARE",
-  "n": 75
+  "n": 76
  },
  "MIDDLEWARE /api/v1/auth/identity-links · (anônima)": {
   "classe": "MIDDLEWARE",
@@ -71,6 +71,10 @@
   "classe": "MIDDLEWARE",
   "n": 1
  },
+ "MIDDLEWARE /api/v1/mobile · (anônima)": {
+  "classe": "MIDDLEWARE",
+  "n": 1
+ },
  "MIDDLEWARE /api/v1/navigation · (anônima)": {
   "classe": "MIDDLEWARE",
   "n": 2
@@ -81,7 +85,7 @@
  },
  "MIDDLEWARE /api/v1/parties · domainErrorHandler": {
   "classe": "MIDDLEWARE",
-  "n": 1
+  "n": 2
  },
  "MIDDLEWARE /api/v1/platform · (anônima)": {
   "classe": "MIDDLEWARE",
@@ -495,6 +499,10 @@
   "classe": "LEITURA",
   "n": 1
  },
+ "ROTA GET /api/v1/financial-titles/:financialTitleId/history": {
+  "classe": "LEITURA",
+  "n": 1
+ },
  "ROTA GET /api/v1/financial-titles/next-document": {
   "classe": "LEITURA",
   "n": 1
@@ -644,6 +652,10 @@
   "n": 1
  },
  "ROTA GET /api/v1/impound-processes/:processId/external-owner-lookups": {
+  "classe": "LEITURA",
+  "n": 1
+ },
+ "ROTA GET /api/v1/impound-processes/:processId/external-vehicle-lookups": {
   "classe": "LEITURA",
   "n": 1
  },
@@ -1575,6 +1587,10 @@
   "classe": "SEM-ALCANCE-CAMPO",
   "n": 1
  },
+ "ROTA PATCH /api/v1/parties/:partyId/address": {
+  "classe": "SEM-ALCANCE-CAMPO",
+  "n": 1
+ },
  "ROTA PATCH /api/v1/platform/billing/economic-groups/:groupId": {
   "classe": "SEM-ALCANCE-CAMPO",
   "n": 1
@@ -2120,6 +2136,10 @@
   "n": 1
  },
  "ROTA POST /api/v1/impound-processes/:processId/external-owner-lookup": {
+  "classe": "SEM-ALCANCE-CAMPO",
+  "n": 1
+ },
+ "ROTA POST /api/v1/impound-processes/:processId/external-vehicle-lookup": {
   "classe": "SEM-ALCANCE-CAMPO",
   "n": 1
  },
@@ -2757,7 +2777,7 @@
  },
  "ROTEADOR /api/v1": {
   "classe": "ROTEADOR",
-  "n": 81
+  "n": 82
  },
  "ROTEADOR /api/v1/audit-events": {
   "classe": "ROTEADOR",

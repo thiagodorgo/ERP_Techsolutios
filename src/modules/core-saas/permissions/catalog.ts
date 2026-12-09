@@ -398,6 +398,16 @@ export const PERMISSION_CATALOG = [
   "organization_legal:manage",
   "parties:bank_account_manage",
   "parties:screen_authorized_transporters",
+  // B-LEG-M10-01a — canal do app do guincho e as três telas do app (D-MIG-PERMISSAO-POR-TELA;
+  // D-DONO-1611-APP-SO-GUINCHO). Distribuição: super_admin/platform_admin (catálogo inteiro) e
+  // tenant_admin (filtro não-platform:) herdam por construção; field_technician e technician recebem
+  // explicitamente. NENHUM perfil legacy_* recebe: o app é só do guincheiro, vistoriador e pátio usam a
+  // web responsiva. Nesta fatia o canal é informativo (a recusa dura é do B-LEG-M10-07).
+  "mobile:tow:access",
+  "screen:mobile.workOrders",
+  "screen:mobile.towExecution",
+  "screen:mobile.towInspection",
+  "parties:update_address",
   ...LEGACY_ACCESS_PERMISSION_KEYS,
 ] as const;
 
@@ -571,6 +581,7 @@ const PARTY_PERMISSIONS_BY_LEGACY_ROLE = {
     "parties:read_personal",
     "parties:create",
     "parties:update",
+    "parties:update_address",
     "parties:merge",
   ],
   legacy_unit_authority_manager: [
@@ -578,13 +589,14 @@ const PARTY_PERMISSIONS_BY_LEGACY_ROLE = {
     "parties:read_personal",
     "parties:create",
     "parties:update",
+    "parties:update_address",
     "parties:merge",
   ],
   legacy_finance: ["parties:read", "parties:read_personal", "parties:create"],
   legacy_complement_notify_presentations: [
     "parties:read",
     "parties:read_personal",
-    "parties:update",
+    "parties:update_address",
   ],
   legacy_complement_transport_authorizations: [
     "parties:screen_authorized_transporters",
@@ -593,7 +605,7 @@ const PARTY_PERMISSIONS_BY_LEGACY_ROLE = {
 
 const EXTERNAL_LOOKUP_PERMISSIONS_BY_LEGACY_ROLE = {
   legacy_yard_operator: ["parties:external_lookup"],
-  legacy_yard_supervisor: ["parties:external_lookup"],
+  legacy_yard_supervisor: ["parties:external_lookup", "parties:update_address"],
 } as const satisfies Partial<Record<LegacyAccessRole, readonly Permission[]>>;
 
 // B-LEG-M09-01 — fundação de remoção: leitura para consulta/operação; gestão de reboque e motorista
@@ -805,6 +817,9 @@ export const ROLE_PERMISSIONS = {
     "screen:patios:processo:fotos:invalidar",
     "impound:allocate",
     "impound:notify",
+    "parties:read",
+    "parties:read_personal",
+    "screen:registry.parties",
     "service_quotes:update",
     "service_quotes:approve",
     "work_order_financials:update",
@@ -937,6 +952,11 @@ export const ROLE_PERMISSIONS = {
     "checklist_runs:update",
     "checklist_runs:complete",
     "checklist_runs:acknowledge",
+    // B-LEG-M10-01a — o app do guincho e as suas três telas (D-DONO-1611-APP-SO-GUINCHO).
+    "mobile:tow:access",
+    "screen:mobile.workOrders",
+    "screen:mobile.towExecution",
+    "screen:mobile.towInspection",
   ],
   field_dispatcher: [
     "faq:read",
@@ -1358,6 +1378,11 @@ export const ROLE_PERMISSIONS = {
     "checklist_runs:update",
     "checklist_runs:complete",
     "checklist_runs:acknowledge",
+    // B-LEG-M10-01a — o app do guincho e as suas três telas (D-DONO-1611-APP-SO-GUINCHO).
+    "mobile:tow:access",
+    "screen:mobile.workOrders",
+    "screen:mobile.towExecution",
+    "screen:mobile.towInspection",
   ],
   auditor: [
     "faq:read",
@@ -1472,6 +1497,11 @@ export const DELIBERATE_REVOCATIONS = [
     role: "manager",
     permission: "checklist_runs:acknowledge",
     decision: "B-SAN3-04a/item 15 — RBAC_MATRIX.md:44 \"read/complete-by-scope\" não nomeia acknowledge",
+  },
+  {
+    role: "legacy_complement_notify_presentations",
+    permission: "parties:update",
+    decision: "B-LEG-M08-05P — P3 do dono (04/12): o complemento só corrige endereço",
   },
 ] as const satisfies readonly { role: Role; permission: Permission; decision: string }[];
 

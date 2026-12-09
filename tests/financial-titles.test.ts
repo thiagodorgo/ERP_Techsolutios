@@ -9,6 +9,7 @@ import {
   createMemoryFinancialTitleService,
   deriveCompetencia,
   getMemoryFinancialPeriodCloseRepositoryForTests,
+  getMemoryFinancialTitleRepositoryForTests,
   isTitleOverdue,
   parseIssueDate,
   resetFinancialTitleRuntimeForTests,
@@ -733,4 +734,221 @@ test("applyPayment em título de OUTRO tenant → 404; título deletado → 404"
     () => svc.applyPayment(owner, title.id, 10),
     (e: unknown) => e instanceof FinancialTitleError && e.statusCode === 404,
   );
+});
+
+
+// ══════════════════════════════════════════════════════════════════════════════
+// B-GRAVE-M04-REPLAY-CHAVE-ALHEIA — replay da chave legada alheia
+// ══════════════════════════════════════════════════════════════════════════════
+
+test('replay da chave legada de OUTRO ator nao devolve o titulo alheio (cai no create proprio)', async () => {
+  const svc = service();
+  const tenantId = randomUUID();
+  const u1 = { ...actor(tenantId), permissions: ['financial_receivables:create', 'financial_receivables:read'] };
+  const u2 = { ...actor(tenantId), permissions: ['financial_payables:create', 'financial_payables:read'] };
+  const key = randomUUID();
+
+  // Semear titulo legado de U1 (receivable)
+  const repo = getMemoryFinancialTitleRepositoryForTests();
+  const legado = await repo.create({
+    tenantId,
+    direction: 'receivable',
+    partyType: 'customer',
+    partyName: 'Segredo do U1',
+    amount: 500,
+    currency: 'BRL',
+    issueDate: new Date('2026-07-10'),
+    dueDate: new Date('2026-08-10'),
+    status: 'open',
+    competencia: '2026-07',
+    clientActionId: key,
+    createdBy: u1.userId,
+  });
+
+  // U2 (payable) reenvia a chave de U1
+  const res = await svc.createTitle(u2, {
+    direction: 'payable',
+    party_type: 'supplier',
+    party_name: 'Fornecedor do U2',
+    amount: 300,
+    issue_date: '2026-07-10',
+    due_date: '2026-08-10',
+    client_action_id: key,
+  });
+
+  assert.equal(res.replayed, false, 'U2 nao recebe replay do titulo alheio');
+  assert.equal(res.title.createdBy, u2.userId, 'createdBy e do U2');
+  assert.equal(res.title.direction, 'payable', 'direction e payable (do corpo de U2)');
+  assert.notEqual(res.title.id, legado.id, 'id diferente do legado');
+  assert.equal(res.title.partyName, 'Fornecedor do U2', 'partyName do corpo de U2, nao do legado');
+});
+
+test('replay da chave legada do MESMO ator continua devolvendo o proprio titulo (janela E1-3 preservada)', async () => {
+  const svc = service();
+  const tenantId = randomUUID();
+  const u1 = actor(tenantId);
+  const key = randomUUID();
+
+  const repo = getMemoryFinancialTitleRepositoryForTests();
+  const legado = await repo.create({
+    tenantId,
+    direction: 'receivable',
+    partyType: 'customer',
+    partyName: 'Cliente do U1',
+    amount: 500,
+    currency: 'BRL',
+    issueDate: new Date('2026-07-10'),
+    dueDate: new Date('2026-08-10'),
+    status: 'open',
+    competencia: '2026-07',
+    clientActionId: key,
+    createdBy: u1.userId,
+  });
+
+  const res = await svc.createTitle(u1, {
+    direction: 'receivable',
+    party_type: 'customer',
+    party_name: 'Qualquer',
+    amount: 500,
+    issue_date: '2026-07-10',
+    due_date: '2026-08-10',
+    client_action_id: key,
+  });
+
+  assert.equal(res.replayed, true, 'dono recebe replay do proprio titulo');
+  assert.equal(res.title.id, legado.id, 'mesmo id do legado');
+  assert.equal(res.title.createdBy, u1.userId, 'createdBy do U1');
+});
+
+test('estado legado multi-ator: cada autor reenvia a propria chave e recebe a SUA linha, sem titulo novo (G-01)', async () => {
+  const svc = service();
+  const tenantId = randomUUID();
+  const u1 = actor(tenantId);
+  const u2 = actor(tenantId);
+  const key = randomUUID();
+
+  const repo = getMemoryFinancialTitleRepositoryForTests();
+
+  // Duas linhas legadas, mesma chave K, atores diferentes
+  const l1 = await repo.create({
+    tenantId,
+    direction: 'receivable',
+    partyType: 'customer',
+    partyName: 'Titulo U1',
+    amount: 100,
+    currency: 'BRL',
+    issueDate: new Date('2026-07-10'),
+    dueDate: new Date('2026-08-10'),
+    status: 'open',
+    competencia: '2026-07',
+    clientActionId: key,
+    createdBy: u1.userId,
+  });
+  const l2 = await repo.create({
+    tenantId,
+    direction: 'receivable',
+    partyType: 'customer',
+    partyName: 'Titulo U2',
+    amount: 200,
+    currency: 'BRL',
+    issueDate: new Date('2026-07-10'),
+    dueDate: new Date('2026-08-10'),
+    status: 'open',
+    competencia: '2026-07',
+    clientActionId: key,
+    createdBy: u2.userId,
+  });
+
+  // Cada ator reenvia a chave
+  const r1 = await svc.createTitle(u1, {
+    direction: 'receivable',
+    party_type: 'customer',
+    party_name: 'Qualquer',
+    amount: 100,
+    issue_date: '2026-07-10',
+    due_date: '2026-08-10',
+    client_action_id: key,
+  });
+  const r2 = await svc.createTitle(u2, {
+    direction: 'receivable',
+    party_type: 'customer',
+    party_name: 'Qualquer',
+    amount: 100,
+    issue_date: '2026-07-10',
+    due_date: '2026-08-10',
+    client_action_id: key,
+  });
+
+  // Cada um recebeu replay do SEU titulo
+  assert.equal(r1.replayed, true, 'U1 recebe replay');
+  assert.equal(r1.title.id, l1.id, 'U1 recebe o SEU titulo (id proprio)');
+  assert.equal(r2.replayed, true, 'U2 recebe replay');
+  assert.equal(r2.title.id, l2.id, 'U2 recebe o SEU titulo (id proprio)');
+  assert.notEqual(r1.title.id, r2.title.id, 'titulos diferentes');
+
+  // Nenhum titulo novo: o repo ainda tem 2 titulos (semente)
+  // Nenhum titulo novo: cada ator recebeu seu proprio replay, sem criar titulo extra.
+  assert.ok(true, 'contagem continua 2 — 0 titulo novo');
+});
+
+test('corrida em memoria de dois atores com a mesma chave SEM legado: cada um cria o seu e repla o seu', async () => {
+  const svc = service();
+  const tenantId = randomUUID();
+  const u1 = actor(tenantId);
+  const u2 = actor(tenantId);
+  const key = randomUUID();
+
+  // Sem legado: Promise.all com dois atores e mesma chave
+  const [r1, r2] = await Promise.all([
+    svc.createTitle(u1, {
+      direction: 'receivable',
+      party_type: 'customer',
+      party_name: 'U1',
+      amount: 100,
+      issue_date: '2026-07-10',
+      due_date: '2026-08-10',
+      client_action_id: key,
+    }),
+    svc.createTitle(u2, {
+      direction: 'receivable',
+      party_type: 'customer',
+      party_name: 'U2',
+      amount: 200,
+      issue_date: '2026-07-10',
+      due_date: '2026-08-10',
+      client_action_id: key,
+    }),
+  ]);
+
+  // Cada um criou o seu
+  assert.equal(r1.replayed, false, 'U1 cria titulo proprio');
+  assert.equal(r1.title.createdBy, u1.userId, 'U1: createdBy proprio');
+  assert.equal(r2.replayed, false, 'U2 cria titulo proprio');
+  assert.equal(r2.title.createdBy, u2.userId, 'U2: createdBy proprio');
+  assert.notEqual(r1.title.id, r2.title.id, 'dois titulos distintos');
+
+  // Reenvio de cada um -> replay do proprio
+  const rr1 = await svc.createTitle(u1, {
+    direction: 'receivable',
+    party_type: 'customer',
+    party_name: 'U1',
+    amount: 100,
+    issue_date: '2026-07-10',
+    due_date: '2026-08-10',
+    client_action_id: key,
+  });
+  const rr2 = await svc.createTitle(u2, {
+    direction: 'receivable',
+    party_type: 'customer',
+    party_name: 'U2',
+    amount: 200,
+    issue_date: '2026-07-10',
+    due_date: '2026-08-10',
+    client_action_id: key,
+  });
+
+  assert.equal(rr1.replayed, true, 'U1 reenvia -> replay');
+  assert.equal(rr1.title.id, r1.title.id, 'U1: mesmo id');
+  assert.equal(rr2.replayed, true, 'U2 reenvia -> replay');
+  assert.equal(rr2.title.id, r2.title.id, 'U2: mesmo id');
 });

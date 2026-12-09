@@ -68,11 +68,42 @@ export class PrismaFiscalYardAuthorizer implements FiscalYardAuthorizer {
   }
 }
 
+export interface FiscalOrgAuthorizer {
+  assertOrganizationWide(actor: FiscalActor): Promise<void>;
+}
+
+export class AllowMemoryFiscalOrgAuthorizer implements FiscalOrgAuthorizer {
+  async assertOrganizationWide(): Promise<void> {}
+}
+
+export class DenyFiscalOrgAuthorizer implements FiscalOrgAuthorizer {
+  async assertOrganizationWide(): Promise<void> {
+    throw new FiscalError(403, "FORBIDDEN", "org_scope_forbidden", "Only an organization-wide actor may change tenant fiscal configuration.");
+  }
+}
+
+// Emissor TENANT vale para a organização inteira: recurso sem dimensão só passa com grant
+// ORGANIZATION (canAccessScopedResource é fail-closed). A produção liga este autorizador em
+// createDefaultFiscalService; o default inerte segue a convenção AllowMemoryFiscalYardAuthorizer
+// (memória/dev não tem escopo persistido em user_access_scopes).
+export class PrismaFiscalOrgAuthorizer implements FiscalOrgAuthorizer {
+  constructor(
+    private readonly prisma: PrismaClient,
+    private readonly scopes = new RlsUserAccessScopeRepository(prisma),
+  ) {}
+
+  async assertOrganizationWide(actor: FiscalActor): Promise<void> {
+    const scope = await resolveActorAccessScope(this.scopes, actor);
+    if (!canAccessScopedResource(scope, {})) return new DenyFiscalOrgAuthorizer().assertOrganizationWide();
+  }
+}
+
 export class FiscalService {
   constructor(
     private readonly repository: FiscalRepository,
     private readonly groupAuthorizer: FiscalGroupAuthorizer = new DenyFiscalGroupAuthorizer(),
     private readonly yardAuthorizer: FiscalYardAuthorizer = new DenyFiscalYardAuthorizer(),
+    private readonly orgAuthorizer: FiscalOrgAuthorizer = new AllowMemoryFiscalOrgAuthorizer(),
   ) {}
 
   list(actor: FiscalActor) {
@@ -97,6 +128,7 @@ export class FiscalService {
   async createIssuerSetting(actor: FiscalActor, body: Raw) {
     const parsed = parseIssuerSetting(body);
     if (parsed.scopeType === "GROUP") await this.groupAuthorizer.assertManager(actor, parsed.economicGroupId!);
+    if (parsed.scopeType === "TENANT") await this.orgAuthorizer.assertOrganizationWide(actor);
     return this.repository.createIssuerSetting({ tenantId: actor.tenantId, createdBy: actor.userId, ...parsed });
   }
 
@@ -129,13 +161,18 @@ export function calculateIssCents(
   return (baseAmountCents * rateMillionths + denominator / 2n) / denominator;
 }
 
+// Só versão ACTIVE substitui outra e, entre as não substituídas, ACTIVE tem preferência: DRAFT é
+// versão futura e não derruba o emissor vigente (nenhuma versão nasce ativa — RBAC_MATRIX). DRAFT
+// única segue resolvida (resolver estrutural, A03 mergeado). ACTIVE+ACTIVE sem supersedes segue 409.
 function singleCurrentIssuerSetting(settings: readonly TenantFiscalSetting[]): TenantFiscalSetting {
-  const supersededIds = new Set(settings.flatMap((setting) => setting.supersedesSettingId ? [setting.supersedesSettingId] : []));
+  const supersededIds = new Set(settings.filter((setting) => setting.status === "ACTIVE").flatMap((setting) => setting.supersedesSettingId ? [setting.supersedesSettingId] : []));
   const current = settings.filter((setting) => !supersededIds.has(setting.id));
-  if (current.length !== 1) {
+  const active = current.filter((setting) => setting.status === "ACTIVE");
+  const pool = active.length > 0 ? active : current;
+  if (pool.length !== 1) {
     throw new FiscalError(409, "FISCAL_CONFIGURATION_AMBIGUOUS", "ambiguous_issuer_setting", "Issuer configuration is ambiguous.");
   }
-  return current[0]!;
+  return pool[0]!;
 }
 
 function decimalToMillionths(value: string): bigint {
@@ -169,7 +206,7 @@ export async function createDefaultFiscalService(): Promise<FiscalService> {
         }
       },
     };
-    return new FiscalService(new RlsPrismaFiscalRepository(prisma), authorizer, new PrismaFiscalYardAuthorizer(prisma));
+    return new FiscalService(new RlsPrismaFiscalRepository(prisma), authorizer, new PrismaFiscalYardAuthorizer(prisma), new PrismaFiscalOrgAuthorizer(prisma));
   });
   return prismaService;
 }

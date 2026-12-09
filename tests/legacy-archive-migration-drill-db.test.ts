@@ -96,7 +96,7 @@ if (!connectionString) {
     // A base é exclusiva do drill: removemos explicitamente os dependentes conhecidos para isolar
     // o prefixo M14-02 sem usar CASCADE (que esconderia dependência nova).
     await db.$executeRawUnsafe(
-      'DROP TABLE "legacy_reconciliation_results", "legacy_import_issues", "legacy_user_reconciliations", "legacy_record_maps", "legacy_import_batches", "historical_links", "historical_attachments", "historical_records"',
+      'DROP TABLE "legacy_inspection_maps", "legacy_reconciliation_results", "legacy_import_issues", "legacy_user_reconciliations", "legacy_record_maps", "legacy_import_batches", "historical_links", "historical_attachments", "historical_records"',
     );
     assert.deepEqual(await catalog(db), []);
 

@@ -1,0 +1,19 @@
+{
+  "schemaVersion": 1,
+  "id": "b-leg-m08-05p-gestor-personal-narrow-address-rbac",
+  "reason": "Gestor lê dados pessoais e o complemento fica limitado à correção de endereço.",
+  "decisionRef": "D-DONO-0412-GESTOR-CARTA-ENDERECO",
+  "operations": [
+    { "kind": "grant", "role": "manager", "permission": "parties:read", "after": "impound:notify" },
+    { "kind": "grant", "role": "manager", "permission": "parties:read_personal", "after": "parties:read" },
+    { "kind": "grant", "role": "manager", "permission": "screen:registry.parties", "after": "parties:read_personal" },
+    { "kind": "grant", "role": "super_admin", "permission": "parties:update_address", "after": "parties:merge" },
+    { "kind": "grant", "role": "tenant_admin", "permission": "parties:update_address", "after": "parties:merge" },
+    { "kind": "grant", "role": "platform_admin", "permission": "parties:update_address", "after": "parties:merge" },
+    { "kind": "grant", "role": "legacy_yard_supervisor", "permission": "parties:update_address", "after": "parties:update" },
+    { "kind": "grant", "role": "legacy_unit_manager", "permission": "parties:update_address", "after": "parties:update" },
+    { "kind": "grant", "role": "legacy_unit_authority_manager", "permission": "parties:update_address", "after": "parties:update" },
+    { "kind": "grant", "role": "legacy_complement_notify_presentations", "permission": "parties:update_address", "after": "parties:read_personal" },
+    { "kind": "revoke", "role": "legacy_complement_notify_presentations", "permission": "parties:update", "supersedes": "b-leg-m08-01-parties-rbac" }
+  ]
+}

@@ -139,6 +139,7 @@ class ChecklistRepository extends ChangeNotifier {
   final Uuid _uuid = const Uuid();
 
   static const Set<String> _checklistActionTypes = {
+    'checklist.yard_run_create',
     ChecklistSyncActionTypes.runCreate,
     ChecklistSyncActionTypes.answerUpsert,
     ChecklistSyncActionTypes.runComplete,
@@ -258,6 +259,91 @@ class ChecklistRepository extends ChangeNotifier {
   Future<List<MobileChecklistRun>> getRunsForWorkOrder(
     String workOrderId,
   ) async => _localStore.loadRunsForWorkOrder(workOrderId);
+
+  /// Caches a server-selected yard form for one process and the current user.
+  /// A cached shell has no create action until the field worker starts it.
+  Future<MobileChecklistRun> cacheYardAvailability(String processId) async {
+    final api = _remoteApi;
+    if (api is! YardChecklistRemoteApi) throw const ApiNetworkError();
+    final availability = await (api as YardChecklistRemoteApi)
+        .fetchYardAvailability(processId);
+    if (availability.processId != processId ||
+        availability.template.status != 'active') {
+      throw const ApiConflictError();
+    }
+    final tenantId = _session.activeTenant.tenantId;
+    final userId = _session.user.userId;
+    await _localStore.saveTemplate(
+      MobileChecklistTemplate(
+        id: availability.template.id,
+        tenantId: tenantId,
+        title: availability.template.title,
+        description: availability.template.description,
+        isRequired: availability.template.isRequired,
+        schemaVersion: availability.template.schemaVersion,
+        status: availability.template.status,
+      ),
+    );
+    await _localStore.saveSchema(availability.schema);
+    final existing = (await _localStore.loadRunsForWorkOrder(processId))
+        .where(
+          (r) =>
+              r.kind == MobileChecklistRunKind.yardEntry &&
+              r.tenantId == tenantId &&
+              r.executedByUserId == userId,
+        )
+        .firstOrNull;
+    if (existing != null) return existing;
+    final run = _buildLocalRun(
+      checklistId: availability.template.id,
+      workOrderId: processId,
+      schemaVersion: availability.schema.version,
+      kind: MobileChecklistRunKind.yardEntry,
+    );
+    await _localStore.saveRun(run);
+    notifyListeners();
+    return run;
+  }
+
+  /// Starts an already cached yard form, including without network access.
+  /// The server resolves the template again from the process; the local ID is
+  /// kept only for queue dependencies and never sent as authority.
+  Future<MobileChecklistRun> startYardRun(String processId) async {
+    final tenantId = _session.activeTenant.tenantId;
+    final userId = _session.user.userId;
+    final run = (await _localStore.loadRunsForWorkOrder(processId))
+        .where(
+          (r) =>
+              r.kind == MobileChecklistRunKind.yardEntry &&
+              r.tenantId == tenantId &&
+              r.executedByUserId == userId &&
+              r.status == MobileChecklistRunStatus.inProgress,
+        )
+        .firstOrNull;
+    if (run == null) throw const ApiNetworkError();
+    final alreadyQueued = (await _syncQueue.actionsForTenant(tenantId)).any(
+      (a) =>
+          a.type == 'checklist.yard_run_create' &&
+          a.payload['local_run_id'] == run.localId &&
+          a.userId == userId,
+    );
+    if (!alreadyQueued && run.serverId == null) {
+      await _syncQueue.enqueue(
+        _actionFactory.create(
+          tenantId: tenantId,
+          userId: userId,
+          type: 'checklist.yard_run_create',
+          payload: {
+            'process_id': processId,
+            'phase': 'entry',
+            'local_run_id': run.localId,
+          },
+        ),
+      );
+    }
+    notifyListeners();
+    return run;
+  }
 
   /// B-SAN3-14 (J-546, C3-F1) — o modelo em cache no aparelho, sem rede. A
   /// tela de execução abre com ele (nome e campos obrigatórios); a pré-carga
@@ -379,6 +465,48 @@ class ChecklistRepository extends ChangeNotifier {
   Future<void> downloadPendingRuns() async {
     final tenantId = _session.activeTenant.tenantId;
 
+    // Creation is a separate first step: dependent answers and attachment
+    // metadata are not eligible for replay until the server ID is durable.
+    final api = _remoteApi;
+    if (api is YardChecklistRemoteApi) {
+      for (final action in await _syncQueue.pendingForTenant(tenantId)) {
+        if (action.type != 'checklist.yard_run_create' ||
+            action.status == SyncStatus.conflict ||
+            action.userId != _session.user.userId) {
+          continue;
+        }
+        final localRunId = action.payload['local_run_id'];
+        final processId = action.payload['process_id'];
+        if (localRunId is! String || processId is! String) continue;
+        final run = await _localStore.loadRun(localRunId);
+        if (run == null ||
+            run.tenantId != tenantId ||
+            run.executedByUserId != action.userId ||
+            run.kind != MobileChecklistRunKind.yardEntry ||
+            run.workOrderId != processId) {
+          continue;
+        }
+        try {
+          final serverId = await (api as YardChecklistRemoteApi).createYardRun(
+            processId: processId,
+            clientActionId: action.clientActionId,
+          );
+          await _localStore.saveRun(run.copyWith(serverId: serverId));
+          await _stampServerRunIdOnQueue(localRunId, serverId);
+          await _syncQueue.update(
+            action.copyWith(
+              status: SyncStatus.synced,
+              processedAt: DateTime.now().toUtc(),
+            ),
+          );
+        } on ApiConflictError {
+          await _syncQueue.update(action.copyWith(status: SyncStatus.conflict));
+        } on ApiError {
+          // Timeout and rejection leave the action and every local blob intact.
+        }
+      }
+    }
+
     // Runs locais referenciadas por ações de checklist pendentes...
     final localRunIds = <String>{};
     for (final action in await _syncQueue.pendingForTenant(tenantId)) {
@@ -396,6 +524,7 @@ class ChecklistRepository extends ChangeNotifier {
     for (final localRunId in localRunIds) {
       final run = await _localStore.loadRun(localRunId);
       if (run == null || run.tenantId != tenantId) continue;
+      if (run.kind == MobileChecklistRunKind.yardEntry) continue;
       final serverId = run.serverId?.trim();
       if (serverId != null && serverId.isNotEmpty) continue; // já baixada
 

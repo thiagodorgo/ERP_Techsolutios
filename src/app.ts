@@ -26,6 +26,9 @@ import { BILLING_WEBHOOK_MOUNT_PATH, WEBHOOK_SECRET_HEADERS } from "./modules/su
 import { createCommissionRouter } from "./modules/commissions/index.js";
 import { createCustomerRouter } from "./modules/customers/index.js";
 import { createPartyRouter, createProcessPartyRouter } from "./modules/parties/index.js";
+import { createPartyAddressRouter } from "./modules/parties/party-address.routes.js";
+import { withPersonalReadLog } from "./modules/parties/party-personal-read-log.js";
+import { createDefaultPartyService } from "./modules/parties/party.service.js";
 import { createDashboardRouter } from "./modules/dashboard/index.js";
 import { createExpenseManagementRouter } from "./modules/expense-management/index.js";
 import { createFieldDispatchRouter } from "./modules/field-dispatch/index.js";
@@ -204,9 +207,10 @@ export function createApp(service: ICoreSaasService, options: CreateAppOptions =
   app.use("/api/v1", attachAuthenticatedActor(), createLegacyReconciliationRouter(options.resolveLegacyReconciliationService));
   app.use("/api/v1", attachAuthenticatedActor(), createDashboardRouter());
   app.use("/api/v1", attachAuthenticatedActor(), createCustomerRouter());
-  app.use("/api/v1", attachAuthenticatedActor(), createPartyRouter());
+  app.use("/api/v1", attachAuthenticatedActor(), createPartyRouter(withPersonalReadLog(createDefaultPartyService)));
   // B-LEG-M08-03 — pessoas do processo (papéis com retrato imutável) no dossiê de custódia.
   app.use("/api/v1", attachAuthenticatedActor(), createProcessPartyRouter());
+  app.use("/api/v1", attachAuthenticatedActor(), createPartyAddressRouter());
   // B-ASS-04 · F9 — a organização vê a própria assinatura (núcleo, sem módulo; sem nenhum valor em dinheiro).
   app.use("/api/v1", attachAuthenticatedActor(), createSubscriptionBillingTenantRouter());
   app.use("/api/v1", attachAuthenticatedActor(), createVehicleRouter());
