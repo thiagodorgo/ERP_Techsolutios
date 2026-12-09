@@ -1442,4 +1442,412 @@ if (!connectionString) {
     assert.equal(response.body.data.revoked_enrollments, 1, "papel menor e alcancavel por quem tem users.manage");
     assert.equal(response.body.data.revoked_sessions, 1, "a sessao do alvo cai");
   });
+
+  // ---------------------------------------------------------------------------------------------
+  // VOLTA A-01 (em-2fa-volta-cl-0912 + replano verif-volta-2fa-bk) — a régua de hierarquia do passo
+  // 4b passa a valer em CADA pátio da família, com o papel do par lido NO pátio do par. Um par que
+  // falha recusa o reset INTEIRO com 403 `target_not_manageable` e a transação desfaz o que a volta
+  // anterior já tinha gravado. T-16..T-19 e T-21..T-22 provam a atomicidade pela ROTA (fotografia
+  // completa antes/depois em TODOS os pátios envolvidos, S-06); T-20 é o controle do "não bloqueia
+  // demais". Vermelho-controle no head 796080d83: T-16..T-19, T-21 e T-22 dão 200.
+  // ---------------------------------------------------------------------------------------------
+
+  // Troca o papel do par de UM pátio da família: a régua da VOLTA A-01 lê o papel MAIS ALTO do par
+  // no pátio DELE, e `novaFamilia` dá o mesmo papel a todos os pátios (um `roleKey` só).
+  async function pairRole(h: Harness, org: Org, roleKey: string): Promise<void> {
+    const role =
+      (await h.admin.role.findFirst({ where: { tenant_id: org.tenantId, key: roleKey } })) ??
+      (await h.admin.role.create({
+        data: { tenant_id: org.tenantId, key: roleKey, name: `Papel ${roleKey}`, scope: "tenant" },
+      }));
+    const assignment = await h.admin.userRoleAssignment.findFirstOrThrow({
+      where: { tenant_id: org.tenantId, user_id: org.userId },
+    });
+
+    await h.admin.userRoleAssignment.update({ where: { id: assignment.id }, data: { role_id: role.id } });
+  }
+
+  // S-01 do replano — pátio Z sem usuário nem vínculo, com id ESCOLHIDO maior que o de referência.
+  // `resolveResetFamily` percorre os pátios em ordem CRESCENTE de id e deixa o GUC no ÚLTIMO sondado;
+  // com Z no fim, o GUC residual nunca é o pátio do par, e a M17 (remover o `setTenantRlsContext` do
+  // método novo) mata o teste por CONSTRUÇÃO — a leitura no pátio do par volta vazia — em vez de
+  // depender de o id do par ser ou não o maior do banco naquele instante.
+  async function patioMaior(h: Harness, tag: string, referencia: string): Promise<string> {
+    const suffix = `${Date.now()}-${Math.random().toString(16).slice(2)}`;
+    const id = `ffffffff-ffff-ffff-ffff-${randomUUID().replace(/-/g, "").slice(0, 12)}`;
+
+    assert.ok(id > referencia, `o patio Z de ${tag} precisa ter id MAIOR que a referencia (${id} > ${referencia})`);
+
+    const criado = await h.admin.tenant.create({
+      data: { id, name: `Patio Z 2FA ${tag} ${suffix}`, slug: `z2fa-${tag}-${suffix}`.toLowerCase() },
+    });
+
+    assert.equal(criado.id, id, "o id escolhido foi gravado");
+    h.tenantIds.push(criado.id);
+
+    return criado.id;
+  }
+
+  // Os dois pares armados: enrollment ativo com contadores sujos, códigos vivos e usados, desafio
+  // aberto e sessão viva. É o estado que a recusa tem de deixar INTACTO nos dois pátios.
+  async function armarPar(h: Harness, org: Org): Promise<void> {
+    const { enrollmentId } = await seedEnrollment(h, org.tenantId, org.userId, "active");
+
+    await seedRecoveryCodes(h, org.tenantId, org.userId, enrollmentId, { unused: 2, used: 1 });
+    await seedOpenChallenge(h, org.tenantId, org.userId);
+    await seedSession(h, org.tenantId, org.userId);
+  }
+
+  async function assertRecusaHierarquia(
+    response: { readonly status: number; readonly text: string; readonly body: Record<string, any> },
+    label: string,
+  ): Promise<void> {
+    assert.equal(response.status, 403, `${label}: esperava 403, veio ${response.status}: ${response.text}`);
+    assert.equal(response.body.error.reason, "target_not_manageable", label);
+    assert.equal(response.body.error.code, "FORBIDDEN", label);
+    assert.equal(
+      response.body.error.message,
+      "This account cannot be managed by an organization administrator.",
+      `${label}: a recusa reusa a mensagem fixa do reason`,
+    );
+  }
+  test("T-16 db hierarquia na familia: ator finance + users.manage em X x par tenant_admin em Y -> 403 target_not_manageable, nada muda em X nem em Y", async () => {
+    const h = await harness();
+    const family = await novaFamilia(h, "t16", 2, { roleKey: "support" });
+    const [home, peer] = family.orgs as [Org, Org];
+
+    // O alvo é `support` em X (alcançável por `finance`), mas a MESMA identidade é `tenant_admin` em Y.
+    await pairRole(h, peer, "tenant_admin");
+    const patioZ = await patioMaior(h, "t16", peer.tenantId);
+
+    for (const org of [home, peer]) {
+      await armarPar(h, org);
+    }
+
+    const actor = await actorOf(h, home, "finance", ["users.manage"]);
+    const beforeHome = await snapshot(h, home.tenantId, home.userId);
+    const beforePeer = await snapshot(h, peer.tenantId, peer.userId);
+
+    const response = await call(h, routeOf(home.userId), { headers: actor.headers, body: {} });
+    const enrollmentY = await h.admin.mfaEnrollment.findUniqueOrThrow({
+      where: { tenant_id_user_id: { tenant_id: peer.tenantId, user_id: peer.userId } },
+    });
+
+    assert.equal(
+      response.status,
+      403,
+      `familia: esperava 403, veio ${response.status}: ${response.text} | enrollment de Y = ${enrollmentY.status}`,
+    );
+    await assertRecusaHierarquia(response, "familia: par tenant_admin em Y");
+    assert.equal(response.text.includes(peer.tenantId), false, "a recusa nao carrega o id do patio irmao");
+    assert.equal(response.text.includes(peer.name), false, "a recusa nao carrega o nome do patio irmao");
+    assert.equal(response.text.includes(patioZ), false, "a recusa nao carrega o id do patio Z");
+
+    // Atomicidade pela rota: a resposta de erro não deixou NADA gravado em nenhum dos dois pátios.
+    assertSameSnapshot(await snapshot(h, home.tenantId, home.userId), beforeHome, "familia: patio do ator");
+    assertSameSnapshot(await snapshot(h, peer.tenantId, peer.userId), beforePeer, "familia: patio irmao");
+
+    assert.equal(enrollmentY.status, "active", "o 2o fator do tenant_admin de Y segue ATIVO");
+    assert.equal(
+      await h.admin.authSession.count({
+        where: { tenant_id: peer.tenantId, user_id: peer.userId, revoked_at: null },
+      }),
+      1,
+      "a sessao de Y segue viva",
+    );
+    assert.equal(
+      await h.admin.mfaRecoveryCode.count({
+        where: { tenant_id: peer.tenantId, user_id: peer.userId, used_at: null },
+      }),
+      2,
+      "os codigos vivos de Y seguem vivos",
+    );
+    assert.equal(
+      await h.admin.auditLog.count({
+        where: { tenant_id: peer.tenantId, action: { startsWith: "user.second_factor_reset" } },
+      }),
+      0,
+      "nenhuma auditoria de reset no patio irmao",
+    );
+    assert.equal(
+      await h.admin.auditLog.count({
+        where: { tenant_id: home.tenantId, action: { startsWith: "user.second_factor_reset" } },
+      }),
+      0,
+      "nenhuma auditoria de reset no patio do ator",
+    );
+  });
+
+  test("T-17 db cadeia senha + 2o fator: o reset do 2o fator da 403 e o tenant_admin de Y continua em verify", async () => {
+    const h = await harness();
+    const family = await novaFamilia(h, "t17", 2, { roleKey: "support" });
+    const [home, peer] = family.orgs as [Org, Org];
+
+    await pairRole(h, peer, "tenant_admin");
+    await patioMaior(h, "t17", peer.tenantId);
+    await armarPar(h, peer);
+
+    const { resolvePermissionsForRoles } = await import("../src/modules/core-saas/permissions/catalog.js");
+    const loginDoPar = {
+      tenantId: peer.tenantId,
+      userId: peer.userId,
+      roleKeys: ["tenant_admin"],
+      rolePermissions: resolvePermissionsForRoles(["tenant_admin"] as never),
+    };
+
+    assert.equal(
+      await h.security.resolveLoginSecondFactor(loginDoPar),
+      "verify",
+      "antes: o 2o fator do tenant_admin de Y e exigido no login",
+    );
+
+    const actor = await actorOf(h, home, "finance", ["users.manage"]);
+    const senha = await call(h, `/api/v1/auth/users/${home.userId}/reset-password`, {
+      headers: actor.headers,
+      body: {},
+    });
+
+    assert.equal(
+      senha.status,
+      200,
+      `o reset de SENHA (pre-existente, sem regua) segue 200: ${senha.status}: ${senha.text}`,
+    );
+
+    const beforeHome = await snapshot(h, home.tenantId, home.userId);
+    const beforePeer = await snapshot(h, peer.tenantId, peer.userId);
+    const response = await call(h, routeOf(home.userId), { headers: actor.headers, body: {} });
+    const segundoFatorDepois = await h.security.resolveLoginSecondFactor(loginDoPar);
+
+    assert.equal(
+      response.status,
+      403,
+      `cadeia: esperava 403, veio ${response.status}: ${response.text} | 2o fator do tenant_admin de Y depois = ${segundoFatorDepois}`,
+    );
+    assert.equal(
+      segundoFatorDepois,
+      "verify",
+      "depois: o 2o fator do tenant_admin de Y NAO foi revogado (nao caiu para enroll)",
+    );
+    await assertRecusaHierarquia(response, "cadeia: reset do 2o fator depois do de senha");
+    assertSameSnapshot(await snapshot(h, home.tenantId, home.userId), beforeHome, "cadeia: patio do ator");
+    assertSameSnapshot(await snapshot(h, peer.tenantId, peer.userId), beforePeer, "cadeia: patio irmao");
+  });
+
+  test("T-18 db hierarquia na familia SEM excecao: ator tenant_admin em X x par tenant_admin em Y -> 403, nada muda nos dois patios", async () => {
+    const h = await harness();
+    const family = await novaFamilia(h, "t18", 2, { roleKey: "support" });
+    const [home, peer] = family.orgs as [Org, Org];
+
+    await pairRole(h, peer, "tenant_admin");
+    await patioMaior(h, "t18", peer.tenantId);
+
+    for (const org of [home, peer]) {
+      await armarPar(h, org);
+    }
+
+    // Leitura declarada do planejador (§A6): no pátio do ator o `tenant_admin` está fora da régua
+    // (Q1 = A); nos pátios irmãos ele compara como degrau 0, porque a autoridade dele vem de X.
+    const actor = await actorOf(h, home, "tenant_admin", ["users.manage"]);
+    const beforeHome = await snapshot(h, home.tenantId, home.userId);
+    const beforePeer = await snapshot(h, peer.tenantId, peer.userId);
+
+    const response = await call(h, routeOf(home.userId), { headers: actor.headers, body: {} });
+
+    await assertRecusaHierarquia(response, "familia: tenant_admin de X x tenant_admin de Y");
+    assertSameSnapshot(await snapshot(h, home.tenantId, home.userId), beforeHome, "sem excecao: patio do ator");
+    assertSameSnapshot(await snapshot(h, peer.tenantId, peer.userId), beforePeer, "sem excecao: patio irmao");
+  });
+  test("T-19 db par com papel de PLATAFORMA em Y: ator tenant_admin em X -> 403, nada muda nos dois patios", async () => {
+    const h = await harness();
+    const family = await novaFamilia(h, "t19", 2, { roleKey: "support" });
+    const [home, peer] = family.orgs as [Org, Org];
+
+    await patioMaior(h, "t19", peer.tenantId);
+
+    const { PLATFORM_ROLES } = await import("../src/modules/core-saas/permissions/catalog.js");
+    const platformKey = PLATFORM_ROLES[0]!;
+    const existingPlatformRole = await h.admin.role.findFirst({ where: { tenant_id: null, key: platformKey } });
+    const platform =
+      existingPlatformRole ??
+      (await h.admin.role.create({
+        data: { tenant_id: null, key: platformKey, name: `Papel ${platformKey}`, scope: "platform" },
+      }));
+
+    try {
+      // O par de Y acumula `support` (do próprio pátio) e o papel de PLATAFORMA: a recusa vem do papel
+      // de plataforma, não da régua (o ator é `tenant_admin`, exceção no pátio dele).
+      await h.admin.userRoleAssignment.create({
+        data: { tenant_id: peer.tenantId, user_id: peer.userId, role_id: platform.id },
+      });
+
+      for (const org of [home, peer]) {
+        await armarPar(h, org);
+      }
+
+      const actor = await actorOf(h, home, "tenant_admin", ["users.manage"]);
+      const beforeHome = await snapshot(h, home.tenantId, home.userId);
+      const beforePeer = await snapshot(h, peer.tenantId, peer.userId);
+
+      const response = await call(h, routeOf(home.userId), { headers: actor.headers, body: {} });
+
+      await assertRecusaHierarquia(response, "par de plataforma em Y");
+      assert.equal(response.text.includes(platform.id), false, "a recusa nao carrega o id do papel de plataforma");
+      assertSameSnapshot(await snapshot(h, home.tenantId, home.userId), beforeHome, "plataforma em Y: patio do ator");
+      assertSameSnapshot(await snapshot(h, peer.tenantId, peer.userId), beforePeer, "plataforma em Y: patio irmao");
+    } finally {
+      // Não deixar estado GLOBAL para trás: o job backend-postgres roda todas as suítes -db contra o
+      // MESMO banco, e uma linha global de papel de plataforma sobrevivente quebra as outras suítes.
+      await h.admin.userRoleAssignment.deleteMany({
+        where: { tenant_id: peer.tenantId, user_id: peer.userId, role_id: platform.id },
+      });
+      if (existingPlatformRole === null) {
+        await h.admin.role.delete({ where: { id: platform.id } });
+      }
+    }
+  });
+
+  test("T-20 db controle nao bloqueia demais: ator finance + users.manage em X x par viewer em Y -> 200, affected_patios 2, Y revogado", async () => {
+    const h = await harness();
+    const family = await novaFamilia(h, "t20", 2, { roleKey: "support" });
+    const [home, peer] = family.orgs as [Org, Org];
+
+    await pairRole(h, peer, "viewer");
+    await patioMaior(h, "t20", peer.tenantId);
+
+    for (const org of [home, peer]) {
+      await armarPar(h, org);
+    }
+
+    const actor = await actorOf(h, home, "finance", ["users.manage"]);
+    const response = await call(h, routeOf(home.userId), { headers: actor.headers, body: {} });
+
+    assert.equal(response.status, 200, `esperava 200, veio ${response.status}: ${response.text}`);
+    assert.equal(response.body.data.affected_patios, 2, "os dois patios do grupo foram alcancados");
+    assert.equal(response.body.data.revoked_enrollments, 2, "um enrollment revogado por par");
+    assert.equal(response.body.data.revoked_sessions, 2, "as sessoes caem nos dois pares");
+
+    for (const org of [home, peer]) {
+      const enrollment = await h.admin.mfaEnrollment.findUniqueOrThrow({
+        where: { tenant_id_user_id: { tenant_id: org.tenantId, user_id: org.userId } },
+      });
+
+      assert.equal(enrollment.status, "revoked", `o par ${org.name} teve o enrollment revogado`);
+      assert.equal(
+        await h.admin.mfaRecoveryCode.count({
+          where: { tenant_id: org.tenantId, user_id: org.userId, used_at: null },
+        }),
+        0,
+        `nenhum codigo vivo no par ${org.name}`,
+      );
+    }
+  });
+  test("T-21 db descoberta tardia: par tenant_admin em W entra entre as voltas -> 403 e a transacao desfaz X e Y", async () => {
+    const h = await harness();
+    const family = await novaFamilia(h, "t21", 2, { roleKey: "support" });
+    const [home, peer] = family.orgs as [Org, Org];
+
+    // A família COMEÇA só com pares permitidos: `viewer` em Y passa pela régua do ator `finance`.
+    await pairRole(h, peer, "viewer");
+    await patioMaior(h, "t21", peer.tenantId);
+
+    for (const org of [home, peer]) {
+      await armarPar(h, org);
+    }
+
+    // Orçamento folgado: quem decide aqui é a barreira, não o prazo (molde do T-07).
+    const service = await h.makeService({
+      maxWait: 5_000,
+      timeout: 30_000,
+      lockTimeoutMs: 25_000,
+      statementTimeoutMs: 25_000,
+    });
+    const app = await h.startApp(service);
+    const unlock = await holdMfaFlowLock(h, peer.tenantId, peer.userId);
+    let released = false;
+    const release = async () => {
+      if (released) {
+        return;
+      }
+
+      released = true;
+      await unlock();
+    };
+
+    try {
+      const actor = await actorOf(h, home, "finance", ["users.manage"]);
+      const beforeHome = await snapshot(h, home.tenantId, home.userId);
+      const beforePeer = await snapshot(h, peer.tenantId, peer.userId);
+      const resetando = call(h, routeOf(home.userId), { headers: actor.headers, body: {}, baseUrl: app.baseUrl });
+
+      await waitForBlocked(h, "pg_advisory_xact_lock");
+
+      // ENTRE a primeira e a segunda volta entra um vínculo do MESMO grupo em W, com papel MAIOR, para
+      // a mesma identidade: é a descoberta tardia que a régua por par tem de pegar na volta seguinte.
+      const tarde = await newOrg(h, "t21-tardia", family.email, family.password, { roleKey: "tenant_admin" });
+
+      await h.admin.$executeRaw`
+        INSERT INTO auth_identity_links (identity_id, tenant_id, user_id, attached_via)
+        VALUES (${family.identityId}::uuid, ${tarde.tenantId}::uuid, ${tarde.userId}::uuid, 'concessao')
+      `;
+      await h.admin.economicGroupMember.create({
+        data: {
+          tenant_id: tarde.tenantId,
+          group_id: family.groupId,
+          valid_from: new Date("2026-01-01T00:00:00Z"),
+          valid_to: null,
+        },
+      });
+      await armarPar(h, tarde);
+
+      const beforeTarde = await snapshot(h, tarde.tenantId, tarde.userId);
+
+      await release();
+
+      const response = await resetando;
+
+      await assertRecusaHierarquia(response, "descoberta tardia: par tenant_admin em W");
+      // A primeira volta JÁ tinha revogado X e Y; a recusa da segunda volta desfaz tudo (atomicidade).
+      assertSameSnapshot(
+        await snapshot(h, home.tenantId, home.userId),
+        beforeHome,
+        "descoberta tardia: patio do ator desfeito",
+      );
+      assertSameSnapshot(
+        await snapshot(h, peer.tenantId, peer.userId),
+        beforePeer,
+        "descoberta tardia: par permitido da 1a volta desfeito",
+      );
+      assertSameSnapshot(
+        await snapshot(h, tarde.tenantId, tarde.userId),
+        beforeTarde,
+        "descoberta tardia: par maior descoberto na 2a volta",
+      );
+    } finally {
+      await release();
+      await closeServer(app.server);
+    }
+  });  test("T-22 db par INATIVO com papel maior em Y: ator finance + users.manage em X -> 403, nada muda nos dois patios", async () => {
+    const h = await harness();
+    const family = await novaFamilia(h, "t22", 2, { roleKey: "support" });
+    const [home, peer] = family.orgs as [Org, Org];
+
+    await pairRole(h, peer, "tenant_admin");
+    await patioMaior(h, "t22", peer.tenantId);
+    // Conta INATIVA também passa pela régua: pode ser reativada, e o reset revoga o 2º fator dela.
+    await h.admin.user.update({ where: { id: peer.userId }, data: { status: "inactive" } });
+
+    for (const org of [home, peer]) {
+      await armarPar(h, org);
+    }
+
+    const actor = await actorOf(h, home, "finance", ["users.manage"]);
+    const beforeHome = await snapshot(h, home.tenantId, home.userId);
+    const beforePeer = await snapshot(h, peer.tenantId, peer.userId);
+
+    const response = await call(h, routeOf(home.userId), { headers: actor.headers, body: {} });
+
+    await assertRecusaHierarquia(response, "par inativo tenant_admin em Y");
+    assertSameSnapshot(await snapshot(h, home.tenantId, home.userId), beforeHome, "par inativo: patio do ator");
+    assertSameSnapshot(await snapshot(h, peer.tenantId, peer.userId), beforePeer, "par inativo: patio irmao");
+  });
 }

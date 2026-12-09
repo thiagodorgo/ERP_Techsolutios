@@ -1103,6 +1103,17 @@ const NOVAS: ReadonlyMap<string, string> = new Map([
     k("L2", "src/modules/auth/services/identity-session-revocation.ts", "new AuthSessionRepository(tx)", "PARAMETRO(tx)", "×1"),
     "B-GRAVE-M11-2FA-RESET (emenda de topo em-2fa-a5dt-871, saida 2): `revokeIdentitySessionsForPairs` revoga as sessoes ativas de CADA par da familia de identidade do alvo, construindo o repositorio de sessoes sobre o tx recebido POR PARAMETRO e chamando `setTenantRlsContext(tx, pair.tenantId)` ANTES de cada updateMany - sem o GUC na organizacao do par, auth_sessions (RLS de tenant) atualiza ZERO linhas SEM ERRO. O `where` repete tenant_id + user_id do par. Mesmos pares, mesma ordem e mesma semantica do `resetPasswordByAdmin` aprovado; o arquivo proprio existe para manter a contagem L2 congelada de identity-link.service.ts em ×1 (invariante medida: 4 ocorrencias de `new AuthSessionRepository(` naquele arquivo, como no origin/main). Provado em tests/b-grave-m11-2fa-reset-db.test.ts (T-03, T-06) sob papel NOSUPERUSER NOBYPASSRLS. Chave registrada tambem em tests/fixtures/census-contracts/t13/changes/b-grave-m11-2fa-reset-t13.json.",
   ],
+  // B-GRAVE-M11-2FA-RESET VOLTA A-01 (em-2fa-volta-cl-0912) — as 2 chaves L1 do método novo
+  // `assertFamilyPairsManageable`, que estende a régua de hierarquia a CADA pátio da família.
+  // Coladas da saída do gerador; gerador e WRAPPERS intocados.
+  [
+    k("L1", "src/modules/auth/services/identity-link.service.ts", "IdentityLinkService.assertFamilyPairsManageable", "tx.userRoleAssignment", "userRoleAssignment.findMany", "user_role_assignments", "PARAMETRO(tx)", "×1"),
+    "B-GRAVE-M11-2FA-RESET VOLTA A-01 (em-2fa-volta-cl-0912; D-DONO-0712-2FA-HIERARQUIA-A, Q1 = A): o metodo novo `assertFamilyPairsManageable` le os papeis de CADA par da familia de identidade NO patio do par (`where` tenant_id + user_id), DEPOIS de `setTenantRlsContext(tx, pair.tenantId)` e ANTES de qualquer escrita da volta, na mesma transacao de `withTenantRlsBudget`; sem o setter do GUC a RLS devolve zero linhas e o par conta como sem papel. Par com papel de plataforma, ou com papel MAIOR OU IGUAL ao do ator, recusa o reset INTEIRO com 403 `target_not_manageable`, e a transacao desfaz o que as voltas anteriores ja tinham gravado. O canario `assertRowsBelongToTenant` vira 503 `reset_unavailable` pelo `catch`. Provado em tests/b-grave-m11-2fa-reset-db.test.ts (T-16, T-17, T-18, T-19, T-21, T-22; controle T-20). Chave registrada tambem em tests/fixtures/census-contracts/t13/changes/b-grave-m11-2fa-reset-t13.json.",
+  ],
+  [
+    k("L1", "src/modules/auth/services/identity-link.service.ts", "IdentityLinkService.assertFamilyPairsManageable", "tx.userRoleAssignment", "userRoleAssignment.findMany.select.role", "roles", "PARAMETRO(tx)", "×1"),
+    "B-GRAVE-M11-2FA-RESET VOLTA A-01: a `key` do papel do par vem da tabela `roles` pelo select aninhado da MESMA consulta de user_role_assignments, no mesmo tx e sob o GUC do patio do par; alimenta `isPlatformRole` e `minTenantRoleRank` (a regua do §3.6), sem criar regua paralela. Provado em tests/b-grave-m11-2fa-reset-db.test.ts (T-18, T-19, T-20, T-21, T-22). Chave registrada tambem em tests/fixtures/census-contracts/t13/changes/b-grave-m11-2fa-reset-t13.json.",
+  ],
 ]);
 
 type GeneratorRun = { readonly status: number | null; readonly stdout: string; readonly stderr: string; readonly keys: string[] };

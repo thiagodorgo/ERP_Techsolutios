@@ -976,6 +976,10 @@ export class IdentityLinkService {
           do {
             const found = await this.resolveResetFamily(tx, actor.tenantId, pairLink, resetDeadline);
             pendingPairs = [ownPair, ...found].filter((pair) => !writtenPairs.some((done) => sameResetPair(done, pair))).sort(byResetPair);
+            // VOLTA A-01 — a régua do passo 4b vale em CADA pátio da família, com o papel do par lido
+            // no pátio do par e ANTES de qualquer escrita desta volta. O par da organização do ator já
+            // passou pelo passo 4b e fica de fora; se um par falha, o reset inteiro é recusado.
+            await this.assertFamilyPairsManageable(tx, actor, pendingPairs.filter((pair) => !sameResetPair(pair, ownPair)), resetDeadline);
             for (const pair of pendingPairs) {
               // `updated_by` é o ator só no par da organização dele; nos pares peer a ação é de sistema.
               const revoked = await this.revokePairSecondFactor(
@@ -1031,6 +1035,56 @@ export class IdentityLinkService {
       }
 
       throw resetUnavailableError();
+    }
+  }
+
+  // VOLTA A-01 (em-2fa-volta-cl-0912; D-DONO-0712-2FA-HIERARQUIA-A, Q1 = A) — a régua de hierarquia do
+  // passo 4b passa a valer em CADA pátio da família, com o papel do par lido NO pátio do par, sob o GUC
+  // dele, na mesma transação e ANTES de qualquer escrita. Um par que falha recusa o reset INTEIRO com
+  // 403 `target_not_manageable`, e como a recusa é um `identityLinkError` lançado dentro de
+  // `withTenantRlsBudget`, a transação desfaz o que as voltas anteriores já tinham gravado. Regras, na
+  // ordem do plano:
+  //   1. par com papel de plataforma → 403 (paridade com o passo 4);
+  //   2. ator com papel de plataforma → passa (paridade com o passo 4b);
+  //   3. senão, `pairRank <= familyActorRank` → 403.
+  // Leitura declarada do planejador (§A6), que o dono pode desfazer: no pátio do próprio ator o
+  // `tenant_admin` está fora da régua (Q1 = A); nos pátios irmãos ele NÃO tem essa exceção — a
+  // autoridade dele vem do pátio dele, não do irmão —, então compara como degrau 0 (fail-closed).
+  // Par da família INATIVO também passa pela régua: conta inativa pode ser reativada, e o reset revoga
+  // o 2º fator dela. `actorHasOrgAdmin`/`actorHasPlatform` são as MESMAS expressões do passo 4b (função
+  // pura de `actor.roles`), nunca uma régua paralela; o GUC é reposto pelo próprio fluxo (cada
+  // `revokePairSecondFactor` e a reposição antes da auditoria final já o fazem).
+  private async assertFamilyPairsManageable(
+    tx: Prisma.TransactionClient,
+    actor: AuthenticatedActor,
+    pairs: readonly ResetPair[],
+    deadline: number,
+  ): Promise<void> {
+    const actorHasOrgAdmin = actor.roles.includes("tenant_admin");
+    const actorHasPlatform = actor.roles.some((role) => isPlatformRole(role));
+    const familyActorRank = actorHasOrgAdmin ? 0 : minTenantRoleRank(actor.roles);
+
+    for (const pair of pairs) {
+      await setTenantRlsContext(tx, pair.tenantId);
+
+      const assignments = await tx.userRoleAssignment.findMany({
+        where: { tenant_id: pair.tenantId, user_id: pair.userId },
+        select: { tenant_id: true, role: { select: { key: true } } },
+      });
+
+      assertDeadline(deadline);
+      // Canário: linha de outro pátio sob o contexto da volta derruba o reset (vira 503 pelo `catch`),
+      // nunca vira resultado.
+      assertRowsBelongToTenant(assignments.map(({ tenant_id }) => ({ tenantId: tenant_id })), pair.tenantId, "user_role_assignments");
+
+      if (assignments.some((assignment) => isPlatformRole(assignment.role.key))) {
+        throw targetNotManageableError();
+      }
+      if (actorHasPlatform) continue;
+
+      const pairRank = minTenantRoleRank(assignments.map((assignment) => assignment.role.key));
+
+      if (pairRank <= familyActorRank) throw targetNotManageableError();
     }
   }
 
