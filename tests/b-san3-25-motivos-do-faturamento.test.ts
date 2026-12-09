@@ -135,6 +135,10 @@ const INVOICE_SITIOS_NAO_LITERAIS: ReadonlyArray<{ readonly sitio: string; reado
     produz: "400 com o reason do parser canônico de cliente/fornecedor no cadastro rápido (A-SEG-01): invalid_document, invalid_phone, invalid_email, invalid_address, invalid_city, invalid_state, invalid_zip_code, invalid_notes, invalid_category; o faturamento não faz cadastro rápido.",
   },
   {
+    sitio: "P1 src/modules/financial-titles/financial-title.validators.ts | throw new FinancialTitleError(",
+    produz: "400 invalid_from e invalid_to (parseCivilFilterDate, datas civis de from/to das listas da fatia 03a); o faturamento não filtra por período.",
+  },
+  {
     sitio: "P2 src/modules/tariffs/financial-item.shape.ts | throw errors.invalid(`invalid_${field}`, `${field} must be a number greater than or equal to zero.`);",
     produz: "400 invalid_quantity, invalid_unitAmount, invalid_totalAmount (lançar e editar item) e invalid_amount (título); no faturamento a soma ≤ 0 vira 422 nothing_to_invoice antes.",
   },

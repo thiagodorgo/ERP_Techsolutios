@@ -72,7 +72,7 @@ import { createDefaultTowDriverService } from "./modules/tow-drivers/tow-driver.
 import { createSupplierRouter } from "./modules/suppliers/index.js";
 import { createFinancialAccountRouter } from "./modules/financial-accounts/index.js";
 import { createFinancialTitleRouter } from "./modules/financial-titles/index.js";
-import { createFinancialEntryRouter } from "./modules/financial-entries/index.js";
+import { createFinancialEntryRouter, createFinancialSettlementRouter } from "./modules/financial-entries/index.js";
 import { createFinancialPeriodCloseRouter } from "./modules/financial-period-closes/index.js";
 import { createChequeRouter } from "./modules/cheques/index.js";
 import { createFinancialSummaryRouter } from "./modules/financial-summary/index.js";
@@ -296,6 +296,7 @@ export function createApp(service: ICoreSaasService, options: CreateAppOptions =
   // Ω4-4 — Caixa/Extrato + liquidação. Rotas próprias /financial-titles/:id/pay e
   // /financial-accounts/:id/balance não colidem com os routers de título/conta (3 segmentos). Vem DEPOIS.
   app.use("/api/v1", attachAuthenticatedActor(), createFinancialEntryRouter());
+  app.use("/api/v1", attachAuthenticatedActor(), createFinancialSettlementRouter());
   // Ω4-6 — Fechamento de período (/financial-periods/*). Rotas próprias (não colidem com título/lançamento);
   // trava retroativa: fechar/reabrir a competência + snapshot congelado. Vem DEPOIS do financeiro.
   app.use("/api/v1", attachAuthenticatedActor(), createFinancialPeriodCloseRouter());

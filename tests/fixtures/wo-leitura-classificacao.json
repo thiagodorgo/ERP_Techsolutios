@@ -219,6 +219,9 @@
   "GET /api/v1/financial-periods/:period": {
     "classe": "NAO-ALCANCADA"
   },
+  "GET /api/v1/financial-settlements": {
+    "classe": "NAO-ALCANCADA"
+  },
   "GET /api/v1/financial-summary": {
     "classe": "NAO-ALCANCADA"
   },

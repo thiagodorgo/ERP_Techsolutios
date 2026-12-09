@@ -91,6 +91,7 @@ export const ROUTE_MODULE_PREFIXES: Readonly<Record<string, readonly string[]>> 
   "financial-categories": ["finance"],
   "financial-titles": ["finance"],
   "financial-entries": ["finance"],
+  "financial-settlements": ["finance"],
   "financial-periods": ["finance"],
   "financial-summary": ["finance"],
   "financial-institutions": ["finance", "patios"],
