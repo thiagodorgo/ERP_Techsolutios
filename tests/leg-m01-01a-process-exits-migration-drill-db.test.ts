@@ -14,14 +14,14 @@ import { withTenantRls } from "../src/database/rls.js";
 import { createEphemeralRole } from "./helpers/auth-identity-fixture.js";
 
 // -----------------------------------------------------------------------------------------------
-// B-LEG-M01-01a (T-11) - drill da migracao `20261208000000_process_exits` em BASE PROPRIA.
+// B-LEG-M01-01a (T-11) - drill da migracao `20261209000000_process_exits` em BASE PROPRIA.
 // Molde: tests/impound-document-migration-drill-db.test.ts (CREATE DATABASE + `prisma migrate deploy`
 // em processo filho, catalogo pos-deploy, falha por prefixo e papel efemero NOSUPERUSER NOBYPASSRLS).
 // -----------------------------------------------------------------------------------------------
 
 const connectionString = process.env.DATABASE_URL;
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
-const MIGRATION = "20261208000000_process_exits";
+const MIGRATION = "20261209000000_process_exits";
 const TABLE = "process_exits";
 const POLICY = "process_exits_tenant_isolation";
 const TRIGGER = "process_exits_block_mutation";
@@ -173,7 +173,7 @@ async function seed(db: any): Promise<{ tenantId: string; processA: string; proc
 
 if (!connectionString) {
   test("B-LEG-M01-01a (T-11) exige DATABASE_URL e CREATE DATABASE", {
-    skip: "Defina DATABASE_URL para executar o drill da migracao 20261208000000_process_exits.",
+    skip: "Defina DATABASE_URL para executar o drill da migracao 20261209000000_process_exits.",
   });
 } else {
   let admin: any;
@@ -189,7 +189,7 @@ if (!connectionString) {
     await admin?.$disconnect();
   });
 
-  test("[M1] o texto da migracao: BEGIN; ... COMMIT;, sem GRANT, corpo aditivo de 16 sentencas", () => {
+  test("[M1] o texto da migracao: BEGIN; ... COMMIT;, sem concessao de privilegio, corpo aditivo de 16 sentencas", () => {
     const sql = migrationSql();
     const sentencas = bodyStatements();
     assert.equal(sentencas.length, SENTENCAS_DO_CORPO, `o corpo tem ${SENTENCAS_DO_CORPO} sentencas`);

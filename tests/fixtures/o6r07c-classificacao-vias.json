@@ -2143,6 +2143,10 @@
   "classe": "SEM-ALCANCE-CAMPO",
   "n": 1
  },
+ "ROTA POST /api/v1/impound-processes/:processId/exits": {
+  "classe": "SEM-ALCANCE-CAMPO",
+  "n": 1
+ },
  "ROTA POST /api/v1/impound-processes/:processId/external-owner-lookup": {
   "classe": "SEM-ALCANCE-CAMPO",
   "n": 1
