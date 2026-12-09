@@ -127,8 +127,7 @@ if (!connectionString) {
   const harness = (): Promise<Harness> =>
     (harnessPromise ??= (async () => {
       const [
-        { PrismaPg },
-        { PrismaClient: Client },
+        { createPrismaClient },
         { default: express },
         { createAuthRouter, IdentityLinkService, getLocalAuthLoginService, verifyPassword },
         { PrismaCoreSaasService },
@@ -140,8 +139,7 @@ if (!connectionString) {
         { getAccountSecurityRootSecret },
         cryptoModule,
       ] = await Promise.all([
-        import("@prisma/adapter-pg"),
-        import("@prisma/client"),
+        import("../src/database/pg-connection.js"),
         import("express"),
         import("../src/modules/auth/index.js"),
         import("../src/modules/core-saas/services/prisma-core-saas.service.js"),
@@ -154,7 +152,7 @@ if (!connectionString) {
         import("../src/modules/auth/services/account-security.crypto.js"),
       ]);
 
-      const admin = new Client({ adapter: new PrismaPg({ connectionString }) });
+      const admin = createPrismaClient(connectionString);
       const role = await createEphemeralRole(admin, connectionString);
       const client = role.client;
 
