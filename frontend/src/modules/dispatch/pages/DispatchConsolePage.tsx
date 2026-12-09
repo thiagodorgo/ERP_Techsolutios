@@ -8,8 +8,8 @@ import { usePermissions } from "../../../providers/PermissionProvider";
 import type { DashboardSummaryModel } from "../../dashboard/dashboard.adapter";
 import type { IncomingCallSlaTone } from "../../operations/map/operations-map.adapter";
 import type { FieldLocationItem } from "../../operations/map/operations-map.types";
-import { formatClockTime, StaleDataBanner } from "../../work-orders/components/StaleDataBanner";
-import { StatePanel, StatePanelAction } from "../../work-orders/components/StatePanel";
+import { formatClockTime, StaleDataBanner } from "../../../components/patterns/StaleDataBanner";
+import { StatePanel, StatePanelAction } from "../../../components/patterns/StatePanel";
 import { WORK_ORDER_PRIORITY_LABEL, WORK_ORDER_STATUS_LABEL } from "../../work-orders/work-orders-row.logic";
 import type { WorkOrderPriority, WorkOrderStatus } from "../../work-orders/work-orders.types";
 import {

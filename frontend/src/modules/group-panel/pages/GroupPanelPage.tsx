@@ -4,8 +4,8 @@ import { useState, type CSSProperties } from "react";
 import { DenseTable } from "../../../components/dense-list";
 import type { DenseColumn } from "../../../components/dense-list/types";
 import { KpiStatCard, PageHeader } from "../../../components/patterns";
-import { StaleDataBanner } from "../../work-orders/components/StaleDataBanner";
-import { StatePanel, StatePanelAction } from "../../work-orders/components/StatePanel";
+import { StaleDataBanner } from "../../../components/patterns/StaleDataBanner";
+import { StatePanel, StatePanelAction } from "../../../components/patterns/StatePanel";
 import { CashFlowChart, ComparisonChart } from "../components/GroupPanelCharts";
 import { GroupPanelOrganizationDetail } from "../components/GroupPanelOrganizationDetail";
 import {

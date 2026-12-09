@@ -5,8 +5,8 @@ import { DenseTable } from "../../../../components/dense-list";
 import type { DenseColumn } from "../../../../components/dense-list/types";
 import { KpiStatCard, StatusPill, TablePager } from "../../../../components/patterns";
 import { Alert, Badge, Button, Card, Skeleton } from "../../../../components/ui";
-import { StaleDataBanner } from "../../../work-orders/components/StaleDataBanner";
-import { StatePanel, StatePanelAction } from "../../../work-orders/components/StatePanel";
+import { StaleDataBanner } from "../../../../components/patterns/StaleDataBanner";
+import { StatePanel, StatePanelAction } from "../../../../components/patterns/StatePanel";
 import {
   formatDate,
   formatDateTime,
