@@ -595,7 +595,7 @@ async function withApi(callback: (context: ApiContext) => Promise<void>): Promis
     { resetFinancialAccountRuntimeForTests },
     { resetFinancialClassificationRuntimeForTests },
     { resetCustomerRuntimeForTests },
-    { resetSupplierRuntimeForTests },
+    { resetSupplierRuntimeForTests, getMemorySupplierRepositoryForTests },
     { resetPartyBridgeRuntimeForTests },
     { resetFinancialUowRuntimeForTests },
     { CoreSaasRegistry },
@@ -628,6 +628,10 @@ async function withApi(callback: (context: ApiContext) => Promise<void>): Promis
 
   const core = new CoreSaasRegistry(new InMemoryCoreSaasStore());
   const seed = seedCoreSaas(core);
+  // B-LEG-M09-03a-v (R3): concessão ORGANIZATION explícita semeada no arranjo (memória é fail-closed, R4).
+  for (const user of [seed.adminA, seed.adminB, seed.financeA]) {
+    getMemorySupplierRepositoryForTests().accessDirectory.grant(user.tenantId, user.id, { type: "ORGANIZATION", resourceId: null });
+  }
   const app = createApp(new MemoryCoreSaasAdapter(core));
   const server = app.listen(0);
   const baseUrl = await getBaseUrl(server);

@@ -13,6 +13,14 @@ import {
 // já existe com RLS ENABLE+FORCE+POLICY (migração 20261203120000) — toda operação Prisma passa por
 // withTenantRls(tenant do ator). SEM delete físico: a "exclusão" é o update is_active=false (a FK RESTRICT de
 // credenciais/WorkOrders proíbe remover uma unidade em uso; e o histórico não se apaga).
+//
+// B-FIX-761 — CONTRATO DE ISOLAMENTO EM DUAS CAMADAS INDEPENDENTES (defesa em profundidade). As 4
+// operações de leitura/escrita da classe Prisma (findById, list, update e a âncora da CTE de
+// descendantUnitIds) carregam o predicado de organização EXPLÍCITO no WHERE, tenant-first, no padrão do
+// repositório irmão authority-credential.repository.ts. As duas camadas valem juntas e nenhuma substitui
+// a outra: o predicado no SQL filtra mesmo numa conexão que bypassa a política (superuser bypassa RLS
+// ainda com FORCE), e a RLS filtra mesmo que uma consulta nova nasça sem o predicado. `create` segue como
+// estava — o INSERT já grava a coluna tenant_id explícita e o WITH CHECK da política cobre a escrita.
 
 export type CreateAuthorityUnitInput = {
   readonly tenantId: string;
@@ -214,7 +222,7 @@ export class PrismaAuthorityUnitRepository implements AuthorityUnitRepository {
   async findById(tenantId: string, id: string): Promise<AuthorityUnit | undefined> {
     return withTenantRls(this.prismaClient, tenantId, async (tx) => {
       const rows = await tx.$queryRaw<PrismaRow[]>`
-        SELECT * FROM authority_units WHERE id = ${id}::uuid
+        SELECT * FROM authority_units WHERE tenant_id = ${tenantId}::uuid AND id = ${id}::uuid LIMIT 1
       `;
       return rows[0] ? fromPrisma(rows[0]) : undefined;
     });
@@ -227,7 +235,7 @@ export class PrismaAuthorityUnitRepository implements AuthorityUnitRepository {
       const parentUnitId = filter?.parentUnitId ?? null;
       const rows = await tx.$queryRaw<PrismaRow[]>`
         SELECT * FROM authority_units
-        WHERE (${kind}::text IS NULL OR kind = ${kind}::text)
+        WHERE tenant_id = ${tenantId}::uuid AND (${kind}::text IS NULL OR kind = ${kind}::text)
           AND (${isActive}::boolean IS NULL OR is_active = ${isActive}::boolean)
           AND (${parentUnitId}::uuid IS NULL OR parent_unit_id = ${parentUnitId}::uuid)
         ORDER BY created_at ASC, id ASC
@@ -252,7 +260,7 @@ export class PrismaAuthorityUnitRepository implements AuthorityUnitRepository {
           is_active = COALESCE(${patch.isActive ?? null}::boolean, is_active),
           updated_by = COALESCE(${patch.updatedBy ?? null}::uuid, updated_by),
           updated_at = now()
-        WHERE id = ${id}::uuid
+        WHERE id = ${id}::uuid AND tenant_id = ${tenantId}::uuid
         RETURNING *
       `;
       return rows[0] ? fromPrisma(rows[0]) : undefined;
@@ -269,7 +277,7 @@ export class PrismaAuthorityUnitRepository implements AuthorityUnitRepository {
         WITH RECURSIVE scope AS (
           SELECT id, 0 AS depth
           FROM authority_units
-          WHERE id = ${rootId}::uuid
+          WHERE tenant_id = ${tenantId}::uuid AND id = ${rootId}::uuid
           UNION
           SELECT child.id, scope.depth + 1
           FROM authority_units child

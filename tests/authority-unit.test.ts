@@ -199,3 +199,68 @@ test("T-017 matriz 403 das unidades: manager bloqueado em GET/POST/PATCH; legacy
     assert.equal(postLeitor.status, 403, "legacy_yard_operator não tem authority_units:create");
   });
 });
+
+// ── T-032 — B-FIX-761: 404 uniforme ENTRE organizações no detalhe da unidade (rota, memória) ──────────────────
+// P-761-TESTES-CROSS-TENANT-PUT-PATCH: sem este caso, retirar o filtro de tenant do `update` da memória
+// (M6) ou diferenciar a mensagem do 404 de leitura (M8) mantém toda a suíte verde.
+test("B-FIX-761 (T-032): PATCH e GET de unidade de outra organizacao dao 404 uniforme e alvo intacto (rota, memoria)", async () => {
+  resetAuthorityUnitRuntimeForTests();
+  const tenantA = randomUUID();
+  const tenantB = randomUUID();
+  const uuidAleatorio = randomUUID();
+
+  // (a) repositório de memória DIRETO: o serviço faz findById ANTES do update, então o caminho de rota
+  // mascararia a M6 — aqui o update é chamado sem a proteção prévia do findById.
+  const repository = new InMemoryAuthorityUnitRepository();
+  const criada = await repository.create({
+    tenantId: tenantA, kind: "ORGAO", name: "Unidade de A", parentUnitId: null, defaultYardId: null, createdBy: null,
+  });
+  assert.equal(
+    await repository.update(tenantB, criada.id, { name: "Invasao" }),
+    undefined,
+    "update de memória com tenant alheio → undefined",
+  );
+  assert.equal((await repository.findById(tenantA, criada.id))?.name, "Unidade de A", "a linha de A permanece intacta");
+
+  // (b) rota real: os QUATRO 404 (PATCH/GET × id alheio/uuid aleatório) têm o corpo byte a byte igual.
+  await withServer(async (baseUrl) => {
+    const url = `${baseUrl}/api/v1/authority-units`;
+    const adminA = headers("legacy_unit_manager", tenantA, randomUUID());
+    const post = await fetch(url, {
+      method: "POST",
+      headers: adminA,
+      body: JSON.stringify({ kind: "ORGAO", name: "Unidade de A" }),
+    });
+    assert.equal(post.status, 201);
+    const unidadeA = ((await post.json()) as { data: { id: string } }).data;
+
+    const adminB = headers("legacy_unit_manager", tenantB, randomUUID());
+    const corpo = JSON.stringify({ name: "Invasao" });
+    const patchAlheio = await fetch(`${url}/${unidadeA.id}`, { method: "PATCH", headers: adminB, body: corpo });
+    const textoPatchAlheio = await patchAlheio.text();
+    const patchAleatorio = await fetch(`${url}/${uuidAleatorio}`, { method: "PATCH", headers: adminB, body: corpo });
+    const textoPatchAleatorio = await patchAleatorio.text();
+    const getAlheio = await fetch(`${url}/${unidadeA.id}`, { headers: adminB });
+    const textoGetAlheio = await getAlheio.text();
+    const getAleatorio = await fetch(`${url}/${uuidAleatorio}`, { headers: adminB });
+    const textoGetAleatorio = await getAleatorio.text();
+
+    assert.equal(patchAlheio.status, 404, "PATCH de unidade de outra organização → 404");
+    assert.equal(getAlheio.status, 404, "GET de unidade de outra organização → 404");
+    assert.equal(patchAleatorio.status, 404, "PATCH de uuid inexistente → 404");
+    assert.equal(getAleatorio.status, 404, "GET de uuid inexistente → 404");
+
+    // Base = PATCH do uuid aleatório (E-2): os quatro corpos são comparados como TEXTO CRU, nunca como
+    // objeto re-serializado. A igualdade GET × PATCH é o que mata a M8 e fecha o oráculo nas duas ops.
+    assert.equal(textoPatchAlheio, textoPatchAleatorio, "404 uniforme: PATCH alheio ≡ PATCH inexistente");
+    assert.equal(textoGetAlheio, textoPatchAleatorio, "404 uniforme: GET alheio ≡ PATCH inexistente");
+    assert.equal(textoGetAleatorio, textoPatchAleatorio, "404 uniforme: GET inexistente ≡ PATCH inexistente");
+
+    // Alvo intacto: A relê a própria unidade (a tentativa de B não renomeou nem desativou).
+    const getA = await fetch(`${url}/${unidadeA.id}`, { headers: adminA });
+    assert.equal(getA.status, 200);
+    const intacta = ((await getA.json()) as { data: { name: string; isActive: boolean } }).data;
+    assert.equal(intacta.name, "Unidade de A", "a tentativa alheia não renomeou a unidade");
+    assert.equal(intacta.isActive, true, "a tentativa alheia não desativou a unidade");
+  });
+});

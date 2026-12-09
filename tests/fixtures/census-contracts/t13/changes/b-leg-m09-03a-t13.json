@@ -1,0 +1,33 @@
+{
+  "schemaVersion": 1,
+  "id": "b-leg-m09-03a-t13",
+  "reason": "Registra no ratchet T13 as 5 chaves do supplier-access-scope e user-access-scope extraídas pelo B-LEG-M09-03a (D5.3), com o motivo por chave já registrado em NOVAS do guard.",
+  "decisionRef": "B-LEG-M09-03a-D345.5",
+  "operations": [
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/core-saas/repositories/user-access-scope.repository.ts\t-.resolveCanonicalUserAccessScopes\ttx.user\tuser.findFirst\tusers\tPARAMETRO(tx)\t×1",
+      "reason": "B-LEG-M09-03a: resolveCanonicalUserAccessScopes consulta usuário para compor escopo canônico — mesma família L1 de user-access-scope já congelada."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/core-saas/repositories/user-access-scope.repository.ts\t-.resolveCanonicalUserAccessScopes\ttx.yard\tyard.findMany\tyards\tPARAMETRO(tx)\t×1",
+      "reason": "B-LEG-M09-03a: resolveCanonicalUserAccessScopes consulta pátios derivados de filiais no escopo — mesma família L1 de user-access-scope."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/suppliers/supplier-access-scope.repository.ts\t-.lockSupplierForAccessScopeWrite\ttx\tRAW-SQL($queryRaw)\tsuppliers\tPARAMETRO(tx)\t×1",
+      "reason": "B-LEG-M09-03a: lockSupplierForAccessScopeWrite usa SELECT FOR UPDATE via queryRaw para travar supplier durante escrita de escopo."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/suppliers/supplier-access-scope.repository.ts\t-.resolveSupplierActorAccessInTx\ttx.towDriver\ttowDriver.findFirst\ttow_drivers\tPARAMETRO(tx)\t×1",
+      "reason": "B-LEG-M09-03a: resolveSupplierActorAccessInTx consulta tow_drivers para resolver vínculo de motorista no escopo de acesso a prestadores."
+    },
+    {
+      "kind": "add",
+      "key": "L2\tsrc/modules/core-saas/repositories/user-access-scope.repository.ts\tnew UserAccessScopeRepository(tx)\tPARAMETRO(tx)\t×1",
+      "reason": "B-LEG-M09-03a: nova instanciação L2 de UserAccessScopeRepository no supplier-access-scope.repository.ts — mesma família de PARAMETRO(tx) já congelada."
+    }
+  ]
+}
