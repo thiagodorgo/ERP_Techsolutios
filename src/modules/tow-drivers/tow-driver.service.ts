@@ -1,0 +1,204 @@
+import { env } from "../../config/env.js";
+import {
+  InMemoryTowDriverRepository,
+  type TowDriverRepository,
+} from "./tow-driver.repository.js";
+import type {
+  TowDriver,
+  TowDriverActorContext,
+  ListTowDriverInput,
+  ListTowDriverResult,
+  UpdateTowDriverInput,
+  TowDriverMeInfo,
+} from "./tow-driver.types.js";
+import { TowDriverError } from "./tow-driver.types.js";
+import {
+  parseLimit,
+  parseOffset,
+  parseOptionalFullName,
+  parseOptionalSearch,
+  parseOptionalUuid,
+  parseRequiredUuid,
+  readOptionalBoolean,
+} from "./tow-driver.validators.js";
+
+type RawRecord = Record<string, unknown>;
+
+export type UserLookup = {
+  readonly id: string;
+  readonly name: string;
+  readonly status: string;
+};
+
+export type UserResolver = (tenantId: string, userId: string) => Promise<UserLookup | undefined>;
+export type VehicleSupplierResolver = (tenantId: string, vehicleId: string) => Promise<string | undefined>;
+
+export class TowDriverService {
+  constructor(
+    private readonly repository: TowDriverRepository,
+    private readonly resolveUser?: UserResolver,
+    private readonly resolveVehicleSupplier?: VehicleSupplierResolver,
+  ) {}
+
+  async list(actor: TowDriverActorContext, query: RawRecord): Promise<ListTowDriverResult> {
+    const input: ListTowDriverInput = {
+      tenantId: actor.tenantId,
+      actorUserId: actor.userId,
+      supplierId: parseOptionalUuid(query.supplier_id ?? query.supplierId, "supplierId"),
+      isActive: readOptionalBoolean(query.is_active ?? query.isActive),
+      search: parseOptionalSearch(query.search),
+      limit: parseLimit(query.limit),
+      offset: parseOffset(query.offset),
+    };
+    return this.repository.list(input);
+  }
+
+  async create(actor: TowDriverActorContext, body: RawRecord): Promise<TowDriver> {
+    return this.repository.create({
+      tenantId: actor.tenantId,
+      fullName: parseOptionalFullName(body.full_name ?? body.fullName),
+      supplierId: parseOptionalUuid(body.supplier_id ?? body.supplierId, "supplierId"),
+      branchId: parseOptionalUuid(body.branch_id ?? body.branchId, "branchId"),
+      usualVehicleId: parseOptionalUuid(body.usual_vehicle_id ?? body.usualVehicleId, "usualVehicleId"),
+      isActive: readOptionalBoolean(body.is_active ?? body.isActive) ?? true,
+      createdBy: actor.userId,
+      updatedBy: actor.userId,
+    });
+  }
+
+  async get(actor: TowDriverActorContext, driverId: string): Promise<TowDriver> {
+    const driver = await this.repository.findVisibleById({ tenantId: actor.tenantId, userId: actor.userId }, parseRequiredUuid(driverId, "driverId"));
+    if (!driver) {
+      throw new TowDriverError(404, "TOW_DRIVER_NOT_FOUND", "not_found", "Tow driver was not found.");
+    }
+    return driver;
+  }
+
+  async update(actor: TowDriverActorContext, driverId: string, body: RawRecord): Promise<TowDriver> {
+    const existing = await this.get(actor, parseRequiredUuid(driverId, "driverId"));
+
+    const input: UpdateTowDriverInput = {
+      tenantId: actor.tenantId,
+      driverId: existing.id,
+      fullName: body.full_name !== undefined || body.fullName !== undefined
+        ? parseOptionalFullName(body.full_name ?? body.fullName)
+        : undefined,
+      supplierId: body.supplier_id !== undefined || body.supplierId !== undefined
+        ? parseOptionalUuid(body.supplier_id ?? body.supplierId, "supplierId")
+        : undefined,
+      branchId: body.branch_id !== undefined || body.branchId !== undefined
+        ? parseOptionalUuid(body.branch_id ?? body.branchId, "branchId")
+        : undefined,
+      usualVehicleId: body.usual_vehicle_id !== undefined || body.usualVehicleId !== undefined
+        ? parseOptionalUuid(body.usual_vehicle_id ?? body.usualVehicleId, "usualVehicleId")
+        : undefined,
+      isActive: readOptionalBoolean(body.is_active ?? body.isActive),
+      updatedBy: actor.userId,
+    };
+
+    const updated = await this.repository.update(input);
+    if (!updated) {
+      throw new TowDriverError(404, "TOW_DRIVER_NOT_FOUND", "not_found", "Tow driver was not found.");
+    }
+    return updated;
+  }
+
+  async linkUserToDriver(actor: TowDriverActorContext, body: RawRecord): Promise<TowDriver> {
+    const targetUserId = parseRequiredUuid(body.user_id ?? body.userId, "userId");
+    const supplierId = parseRequiredUuid(body.supplier_id ?? body.supplierId, "supplierId");
+    const usualVehicleId = parseOptionalUuid(body.usual_vehicle_id ?? body.usualVehicleId, "usualVehicleId");
+
+    // Validate user exists, is active, and is in the same tenant
+    if (this.resolveUser) {
+      const user = await this.resolveUser(actor.tenantId, targetUserId);
+      if (!user) {
+        throw new TowDriverError(404, "TOW_DRIVER_USER_NOT_FOUND", "user_not_found", "User was not found in this tenant.");
+      }
+      if (user.status !== "active") {
+        throw new TowDriverError(400, "TOW_DRIVER_USER_INACTIVE", "user_inactive", "Cannot link an inactive user to a tow driver.");
+      }
+    }
+
+    // If usual_vehicle_id provided, validate it belongs to the same supplier
+    if (usualVehicleId && this.resolveVehicleSupplier) {
+      const vehicleSupplierId = await this.resolveVehicleSupplier(actor.tenantId, usualVehicleId);
+      if (!vehicleSupplierId) {
+        throw new TowDriverError(404, "TOW_DRIVER_VEHICLE_NOT_FOUND", "vehicle_not_found", "Provider vehicle was not found.");
+      }
+      if (vehicleSupplierId !== supplierId) {
+        throw new TowDriverError(400, "TOW_DRIVER_SUPPLIER_MISMATCH", "supplier_mismatch", "The usual vehicle must belong to the same supplier as the tow driver.");
+      }
+    }
+
+    return this.repository.linkUserToDriver({
+      tenantId: actor.tenantId,
+      userId: targetUserId,
+      supplierId,
+      usualVehicleId,
+      createdBy: actor.userId,
+    });
+  }
+
+  async getMeInfo(tenantId: string, userId: string): Promise<TowDriverMeInfo | undefined> {
+    const driver = await this.repository.findByUserId(tenantId, userId);
+    if (!driver) return undefined;
+    return {
+      id: driver.id,
+      supplierId: driver.supplierId,
+      fullName: driver.fullName,
+      usualVehicleId: driver.usualVehicleId,
+    };
+  }
+}
+
+
+export function createMemoryTowDriverService(): TowDriverService {
+  return new TowDriverService(new InMemoryTowDriverRepository());
+}
+let defaultServicePromise: Promise<TowDriverService> | undefined = undefined;
+
+export function createDefaultTowDriverService(): Promise<TowDriverService> {
+  if (!defaultServicePromise) {
+    if (env.CORE_SAAS_PERSISTENCE === "prisma") {
+      defaultServicePromise = createPrismaTowDriverService();
+    } else {
+      defaultServicePromise = Promise.resolve(new TowDriverService(new InMemoryTowDriverRepository()));
+    }
+  }
+  return defaultServicePromise;
+}
+
+export function resetDefaultTowDriverService(): void {
+  defaultServicePromise = undefined;
+}
+
+async function createPrismaUserResolver(): Promise<UserResolver> {
+  const { prisma } = await import("../../database/prisma.js");
+  const { withTenantRls } = await import("../../database/rls.js");
+  return async (tenantId, userId) => {
+    const row = await withTenantRls(prisma, tenantId, (tx) =>
+      tx.user.findFirst({
+        where: { id: userId, tenant_id: tenantId },
+        select: { id: true, name: true, status: true },
+      }),
+    );
+    return row ? { id: row.id, name: row.name, status: row.status } : undefined;
+  };
+}
+
+async function createPrismaVehicleSupplierResolver(): Promise<VehicleSupplierResolver> {
+  const { createPrismaProviderVehicleRepository } = await import("../provider-vehicles/provider-vehicle-prisma.repository.js");
+  const vehicles = await createPrismaProviderVehicleRepository();
+  return async (tenantId, vehicleId) =>
+    (await vehicles.findById(tenantId, vehicleId))?.supplierId;
+}
+
+async function createPrismaTowDriverService(): Promise<TowDriverService> {
+  const { createPrismaTowDriverRepository } = await import("./tow-driver-prisma.repository.js");
+  const [repository, resolveUser, resolveVehicleSupplier] = await Promise.all([
+    createPrismaTowDriverRepository(),
+    createPrismaUserResolver(),
+    createPrismaVehicleSupplierResolver(),
+  ]);
+  return new TowDriverService(repository, resolveUser, resolveVehicleSupplier);
+}

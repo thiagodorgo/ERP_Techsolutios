@@ -16,6 +16,7 @@ export function toSupplierDto(supplier: Supplier) {
     updatedBy: supplier.updatedBy ?? null,
     createdAt: supplier.createdAt.toISOString(),
     updatedAt: supplier.updatedAt.toISOString(),
+    accessScopes: (supplier.accessScopes ?? []).map((item) => ({ type: item.type, resourceId: item.resourceId })),
   };
 }
 
