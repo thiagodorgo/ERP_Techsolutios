@@ -146,8 +146,15 @@ export type RegisterDivergenceInput = {
 
 // CHECKLIST P1 PR-03 — reabrir vistoria concluída EXIGE motivo declarado. É o que a auditoria mostra depois
 // ("por que a prova foi reaberta"); sem ele a reabertura vira ato anônimo sobre documento assinado.
+//
+// B-LEG-M02-10a — `clientActionId` é a chave de idempotência DURÁVEL do ato de reabrir (A-04). É OPCIONAL:
+// a rota é anterior a ela, e quem não a manda continua reabrindo normalmente, protegido pelo unique
+// `(tenant_id, reopened_from_run_id)`. Quando vem, repetir a mesma chave com o mesmo pedido devolve a mesma
+// versão, em vez de cair no 409 de dupla reabertura — que significa "outra pessoa já reabriu", não "você já
+// reabriu esta mesma intenção".
 export type ReopenChecklistRunInput = {
   readonly reason: string;
+  readonly clientActionId?: string;
 };
 
 export type CreateChecklistAcknowledgementInput = {
@@ -275,11 +282,27 @@ export function parseRegisterDivergenceDto(body: Record<string, unknown>): Regis
   }).parse(body);
 }
 
+// B-LEG-M02-10a — teto do `client_action_id` da reabertura. É o MESMO teto do `client_action_id` da vistoria
+// de pátio (`YARD_CLIENT_ACTION_ID_MAX_LENGTH`, em impound.checklist-link.service.ts) e do CHECK
+// `checklist_reopen_actions_action_chk` da migração 20261208011500: REST, sync do pátio e banco recusam no
+// mesmo comprimento, para a chave não ser válida numa porta e inválida na outra.
+const REOPEN_CLIENT_ACTION_ID_MAX_LENGTH = 128;
+
 export function parseReopenChecklistRunDto(body: Record<string, unknown>): ReopenChecklistRunInput {
-  // Mínimo de 5 caracteres: "ok"/"x" não é justificativa. Teto de 500 evita despejo de texto na auditoria.
-  return z.object({
+  const parsed = z.object({
+    // Mínimo de 5 caracteres: "ok"/"x" não é justificativa. Teto de 500 evita despejo de texto na auditoria.
     reason: z.string().trim().min(5).max(500),
+    // B-LEG-M02-10a — chave de idempotência do ato. O campo é opcional, mas, SE vier, tem de ser uma chave de
+    // verdade: vazia ou só espaço é 400, não "ausente". O cliente que não tem chave omite o campo, que é
+    // exatamente o que o reenvio da vistoria de pátio exige (`client_action_id_required`). Snake_case na
+    // porta e camelCase para dentro: a mesma convenção dos outros parsers deste arquivo.
+    client_action_id: z.string().trim().min(1).max(REOPEN_CLIENT_ACTION_ID_MAX_LENGTH).optional(),
   }).parse(body);
+
+  return {
+    reason: parsed.reason,
+    ...(parsed.client_action_id ? { clientActionId: parsed.client_action_id } : {}),
+  };
 }
 
 export function parseCreateChecklistAcknowledgementDto(body: Record<string, unknown>): CreateChecklistAcknowledgementInput {
