@@ -1,0 +1,158 @@
+{
+  "documento": "impresso da multa de trânsito (ERP novo, PR #268) — EXCEÇÃO EXPRESSA aprovada: não há contraparte no sistema velho",
+  "decisao": "Q5 = A (D-DONO-0512-24-NA-RECOMENDACAO e D-DONO-0512-IMPRESSOS-18-19-A): OS, manutenção, multa, dano e remuneração permanecem como estão. Esta fixture transcreve o impresso ATUAL como alvo aprovado e NÃO alega paridade com o legado — o estudo do sistema velho não tem documento equivalente à multa do ERP.",
+  "fonte": "frontend/src/modules/fleet/fines/components/PrintFineModal.tsx na main 589b33c2; impressão 100% client-side (window.print + @media print), sem rota nem PDF no servidor. Todos os dados são fictícios (repositório público).",
+  "relogioFixo": "2026-07-25T14:30:00.000Z",
+  "modal": { "titulo": "Imprimir multa", "papel": "dialog" },
+  "classes": {
+    "areaImprimivel": "fine-print-root",
+    "areaOcultaNaImpressao": "fine-print-hide",
+    "secao": "fine-print-section"
+  },
+  "css": {
+    "regras": [
+      ".fine-print-root { display: none; }",
+      "@media print {",
+      "body * { visibility: hidden !important; }",
+      ".fine-print-hide { display: none !important; }",
+      ".fine-print-root, .fine-print-root * { visibility: visible !important; }",
+      ".fine-print-root { display: block !important; position: absolute !important; left: 0; top: 0; width: 100%; color: #000; }",
+      ".ui-overlay { position: static !important; background: none !important; display: block !important; padding: 0 !important; }",
+      ".ui-modal { position: static !important; overflow: visible !important; max-height: none !important; width: auto !important; border: none !important; box-shadow: none !important; background: none !important; }",
+      ".fine-print-section { page-break-inside: avoid; }"
+    ]
+  },
+  "tipografia": {
+    "nota": "geometria da folha medida no impresso atual (valores de CSS em linha, em px): corpo, espaço e a coluna do rótulo. Prender aqui é o que impede mudar formatação sem decisão do dono",
+    "titulo": { "fontSize": "16px", "margin": "0 0 2px" },
+    "carimbo": { "fontSize": "11px", "marginBottom": "12px" },
+    "secao": { "marginBottom": "14px" },
+    "tituloDeSecao": { "fontSize": "12.5px", "margin": "0 0 6px" },
+    "linha": { "fontSize": "11px", "display": "flex", "gap": "6px", "padding": "1px 0" },
+    "rotulo": { "fontWeight": "700", "minWidth": "128px" },
+    "valor": {}
+  },
+  "caso": {    "fine": {
+      "id": "3f2b9c1e-0000-4000-8000-000000000268",
+      "vehicleId": "veh-0268",
+      "driverId": "usr-0268",
+      "responsibleOperatorProfileId": "opf-0268",
+      "disposition": "statement",
+      "numeroAuto": "AUTO-2026-000123",
+      "dataInfracao": "2026-07-20T18:40:00.000Z",
+      "orgao": "DETRAN-SP",
+      "descricao": "Estacionar em desacordo com a regulamentação",
+      "valor": 195.23,
+      "pontos": 5,
+      "prazoRecurso": "2026-08-19T00:00:00.000Z",
+      "prazoPagamento": "2026-09-03T00:00:00.000Z",
+      "status": "em_recurso",
+      "isActive": true,
+      "createdAt": "2026-07-21T12:00:00.000Z",
+      "updatedAt": "2026-07-22T09:15:00.000Z"
+    },
+    "vehicleLabel": "Saveiro Robust · ABC1D23",
+    "responsibleName": "Profissional Fictício Um"
+  },
+  "sequencia": [
+    { "tipo": "titulo", "texto": "Multa de trânsito · Auto AUTO-2026-000123" },
+    { "tipo": "carimbo", "texto": "Impressa em 25/07/2026" },
+    {
+      "tipo": "secao",
+      "titulo": "Identificação",
+      "linhas": [
+        { "rotulo": "Nº do auto", "valor": "AUTO-2026-000123" },
+        { "rotulo": "Viatura", "valor": "Saveiro Robust · ABC1D23" },
+        { "rotulo": "Órgão autuador", "valor": "DETRAN-SP" },
+        { "rotulo": "Situação", "valor": "Em recurso" }
+      ]
+    },
+    {
+      "tipo": "secao",
+      "titulo": "Infração",
+      "linhas": [
+        { "rotulo": "Data da infração", "valor": "20/07/2026" },
+        { "rotulo": "Descrição", "valor": "Estacionar em desacordo com a regulamentação" },
+        { "rotulo": "Pontos", "valor": "5" }
+      ]
+    },
+    {
+      "tipo": "secao",
+      "titulo": "Valor e prazos",
+      "linhas": [
+        { "rotulo": "Valor", "valor": "R$\u00a0195,23" },
+        { "rotulo": "Prazo de recurso", "valor": "19/08/2026" },
+        { "rotulo": "Prazo de pagamento", "valor": "03/09/2026" }
+      ]
+    },
+    {
+      "tipo": "secao",
+      "titulo": "Condutor responsável",
+      "linhas": [
+        { "rotulo": "Responsável", "valor": "Profissional Fictício Um" },
+        { "rotulo": "Disposição", "valor": "Lançada no extrato do condutor responsável (Profissional Fictício Um)" }
+      ]
+    }
+  ],
+  "totalDeSecoes": 4,
+  "totalDeLinhas": 12,
+  "formatacao": {
+    "fonteUnica": "fines.adapter.ts (formatFineDate, formatValor/formatBRL, formatPontos, getFineStatusLabel) — o impresso não formata por conta própria",
+    "campos": [
+      { "rotulo": "Data da infração", "funcao": "formatFineDate", "entrada": "2026-07-20T18:40:00.000Z", "saida": "20/07/2026" },
+      { "rotulo": "Prazo de recurso", "funcao": "formatFineDate", "entrada": "2026-08-19T00:00:00.000Z", "saida": "19/08/2026" },
+      { "rotulo": "Prazo de pagamento", "funcao": "formatFineDate", "entrada": "2026-09-03T00:00:00.000Z", "saida": "03/09/2026" },
+      { "rotulo": "Valor", "funcao": "formatValor", "entrada": 195.23, "saida": "R$\u00a0195,23", "nota": "moeda pt-BR: o espaço entre R$ e o número é U+00A0 (não separável)" },
+      { "rotulo": "Pontos", "funcao": "formatPontos", "entrada": 5, "saida": "5" },
+      { "rotulo": "Situação", "funcao": "getFineStatusLabel", "entrada": "em_recurso", "saida": "Em recurso" },
+      { "rotulo": "carimbo de impressão", "funcao": "formatFineDate", "entrada": "2026-07-25T14:30:00.000Z", "saida": "25/07/2026", "prefixo": "Impressa em" }
+    ]
+  },
+  "variantes": [
+    {
+      "nome": "sem condutor responsável (empresa paga)",
+      "fine": { "disposition": "none", "responsibleOperatorProfileId": null },
+      "responsibleName": null,
+      "linhas": {
+        "Responsável": "—",
+        "Disposição": "Sem condutor responsável (empresa paga)"
+      }
+    },
+    {
+      "nome": "extrato do condutor sem nome resolvido (não fabrica parêntese vazio)",
+      "fine": { "disposition": "statement" },
+      "responsibleName": null,
+      "linhas": {
+        "Responsável": "—",
+        "Disposição": "Lançada no extrato do condutor responsável"
+      }
+    },
+    {
+      "nome": "campos ausentes saem com travessão, nunca em branco",
+      "fine": { "orgao": "", "descricao": null, "prazoRecurso": null, "prazoPagamento": null },
+      "responsibleName": "Profissional Fictício Um",
+      "linhas": {
+        "Órgão autuador": "—",
+        "Descrição": "—",
+        "Prazo de recurso": "—",
+        "Prazo de pagamento": "—"
+      }
+    }
+  ],
+  "areaOculta": {
+    "descricao": "o que só aparece na tela (fora da folha impressa)",
+    "intro": "Confira os dados antes de imprimir a multa.",
+    "botoes": ["Voltar", "Imprimir"]
+  },
+  "allowlist": {
+    "regra": "§2.8 do PR #268: o condutor responsável sai no papel só como NOME/rótulo — nunca CNH nem id técnico; nenhum identificador interno ou tenant aparece no impresso",
+    "nuncaNoImpresso": [
+      "3f2b9c1e-0000-4000-8000-000000000268",
+      "veh-0268",
+      "usr-0268",
+      "opf-0268",
+      "tenant",
+      "CNH"
+    ]
+  }
+}

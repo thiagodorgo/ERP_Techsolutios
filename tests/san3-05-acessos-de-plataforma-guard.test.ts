@@ -1177,6 +1177,10 @@ const NOVAS: ReadonlyMap<string, string> = new Map([
     k("L1", "src/modules/letter-cadastros/letter-cadastros-prisma.repository.ts", "PrismaLetterCadastrosRepository.resolveIssuerContextTx", "tx.yard", "yard.findFirst", "yards", "PARAMETRO(tx)", "×1"),
     "B-LEG-M08-05C: resolveIssuerContextTx lê o pátio no mesmo tx do withTenantRls e repete where tenant_id do ator + yard_id obtido do processo tenant-scoped.",
   ],
+  [
+    k("L1", "src/modules/parties/external-lookup/external-lookup-prisma.repository.ts", "-.lockPartyTx", "tx", "RAW-SQL($queryRaw) OPACO", "?", "PARAMETRO(tx)", "×1"),
+    "B-FIX-M08-CONTATO-VIGENTE-UNICO: lockPartyTx é a trava da pessoa exigida pelo §3.2 — um SELECT p.id FROM parties p ... FOR UPDATE via $queryRaw, chamado como PRIMEIRA instrução de addMissingContacts (antes do findMany dos vigentes), para serializar por pessoa toda escrita de party_contacts na consulta externa. O tx vem do callback de withTenantRls (recordResult), com o GUC da organização já setado; o SQL é estático com bind tenant_id/id e não lê nem escreve outra tabela — a forma é a do precedente lockTenantRow (B-PROV-MODELOS-PATIO). Não muda ordem, resultado ordenado nem regra de negócio da escrita (P2 segue na fatia 2, PARADA).",
+  ],
 ]);
 
 type GeneratorRun = { readonly status: number | null; readonly stdout: string; readonly stderr: string; readonly keys: string[] };
