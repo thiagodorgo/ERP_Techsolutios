@@ -78,6 +78,7 @@ const LISTA_07C_B: readonly string[] = [];
 // custódia na organização do ator). Não é dado de OS.
 // B-LEG-M02-02: + "user_term_identity" (assinatura e carteira funcional privadas do agente responsável; leitura sob
 // release:process, cadastro/remoção sob users.manage; posse = usuário na organização do ator). Não é dado de OS.
+// B-LEG-M08-05C: + "official_authority_seal" (ler sob impound:notify, cadastrar/remover sob impound:update) e + "official_signatory_signature" (ler sob impound:notify, cadastrar/remover sob authority_credentials:manage); posse = registro na organização do ator.
 const ENTIDADES_ATTACHMENTS = [
   "branch",
   "custody_document",
@@ -86,6 +87,8 @@ const ENTIDADES_ATTACHMENTS = [
   "impound_received_document",
   "insurance_policy",
   "maintenance_order",
+  "official_authority_seal",
+  "official_signatory_signature",
   "user_term_identity",
 ];
 
@@ -310,7 +313,7 @@ test("T12 — as formas das duas críticas, injetadas no app real, são achadas 
   });
 });
 
-test("T13 — a rota polimórfica /attachments resolve exatamente as 8 entidades de hoje", async () => {
+test("T13 — a rota polimórfica /attachments resolve exatamente as 10 entidades de hoje", async () => {
   const { createDefaultAttachmentEntityResolver } = await import(
     "../src/modules/attachments/attachment-entity-resolver.js"
   );

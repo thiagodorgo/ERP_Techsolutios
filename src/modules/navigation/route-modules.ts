@@ -121,6 +121,7 @@ export const ROUTE_MODULE_PREFIXES: Readonly<Record<string, readonly string[]>> 
   "impound-late-entry-grants": ["patios"],
   "impound-qr": ["patios"],
   "impound-notifications": ["patios"],
+  "letter-cadastros": ["patios"],
   "impound-inspection-review": ["patios"],
   "patios": ["patios"],
   "provider-vehicles": ["patios"],

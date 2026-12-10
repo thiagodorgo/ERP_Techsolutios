@@ -1764,6 +1764,20 @@ Filtros: `view`, `date_type=issue|due|payment`, `from`, `to`, `branch_id`, `yard
 
 ## 5. Nota de manutenção
 
+### Cadastros oficiais da carta (B-LEG-M08-05C)
+
+Base: `/api/v1/letter-cadastros`. A organização vem exclusivamente do ator autenticado; recurso de outra organização responde 404 indistinguível.
+
+- `GET|POST /auctioneers`, `PATCH|DELETE /auctioneers/:id` e `PUT /auctioneers/assignments/by-edict`: leitura exige `impound:read`; escrita exige `impound:update`.
+- `GET|POST /signatories` e `PATCH|DELETE /signatories/:id`: exigem `authority_credentials:manage`.
+- `GET|POST /authority-seals` e `PATCH|DELETE /authority-seals/:id`: leitura exige `impound:read`; escrita exige `impound:update`.
+
+As respostas são allowlists: nunca incluem `tenant_id`, chave/caminho de storage, base64 ou binário. Nome completo e carteira funcional de signatário só aparecem sob `authority_credentials:manage`. Assinaturas e selos usam anexos vinculados ao cadastro; upload aceita apenas `image/png` e `image/jpeg` e download exige `impound:notify`.
+
+`Branch.letterheadGeometry` aceita `letterhead_70x70_120x70` (default) ou `letterhead_270x99`.
+
+## 5. Nota de manutenção
+
 Contratos versionados por **data/bloco** quando relevante
 (ex.: `mobile_evidence_file_upload@2026-06-18.b108`). Em divergência, **vale o código** em
 `src/modules/**/*.routes.ts` (e a montagem em `src/app.ts`) e o `CLAUDE.md`. **Este documento é um

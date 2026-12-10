@@ -240,6 +240,7 @@ model Branch {
   complement           String?
   district             String?
   city                 String?
+  letterhead_geometry  String?
   city_ibge            String?
   state                String?
   contact_name         String?
@@ -285,6 +286,87 @@ model Branch {
   @@index([tenant_id, yard_id])
   @@index([tenant_id, party_id])
   @@map("branches")
+}
+
+// B-LEG-M08-05C — fontes oficiais usadas pela carta. Todos os vínculos são tenant-first;
+// o artefato continua no Attachment e estas tabelas guardam apenas o id opaco.
+model OfficialAuctioneer {
+  id                  String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenant_id           String   @db.Uuid
+  branch_id           String?  @db.Uuid
+  name                String
+  registration_number String?
+  status              String   @default("ACTIVE")
+  created_by          String   @db.Uuid
+  updated_by          String   @db.Uuid
+  created_at          DateTime @default(now()) @db.Timestamptz(6)
+  updated_at          DateTime @default(now()) @updatedAt @db.Timestamptz(6)
+
+  @@unique([tenant_id, id])
+  @@index([tenant_id, name])
+  @@index([tenant_id, status])
+  @@map("official_auctioneers")
+}
+
+model AuctionEdictOfficialAuctioneer {
+  id                       String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenant_id                String   @db.Uuid
+  auction_edict_id         String   @db.Uuid
+  official_auctioneer_id   String   @db.Uuid
+  created_by               String   @db.Uuid
+  created_at               DateTime @default(now()) @db.Timestamptz(6)
+
+  @@unique([tenant_id, id])
+  @@unique([tenant_id, auction_edict_id])
+  @@index([tenant_id, official_auctioneer_id])
+  @@map("auction_edict_official_auctioneers")
+}
+
+model OfficialSignatory {
+  id                  String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenant_id           String   @db.Uuid
+  branch_id           String   @db.Uuid
+  authority_unit_id   String?  @db.Uuid
+  signatory_role      String
+  document_type       String
+  full_name           String
+  position            String
+  registration_number String?
+  functional_card     String?
+  attachment_id       String?  @db.Uuid
+  status              String   @default("ACTIVE")
+  valid_from          DateTime @db.Timestamptz(6)
+  valid_until         DateTime @db.Timestamptz(6)
+  created_by          String   @db.Uuid
+  updated_by          String   @db.Uuid
+  created_at          DateTime @default(now()) @db.Timestamptz(6)
+  updated_at          DateTime @default(now()) @updatedAt @db.Timestamptz(6)
+
+  @@unique([tenant_id, id])
+  @@unique([tenant_id, branch_id, document_type, signatory_role])
+  @@index([tenant_id, authority_unit_id])
+  @@index([tenant_id, status])
+  @@map("official_signatories")
+}
+
+model OfficialAuthoritySeal {
+  id                  String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenant_id           String    @db.Uuid
+  branch_id           String    @db.Uuid
+  authority_unit_id   String    @db.Uuid
+  attachment_id       String?   @db.Uuid
+  status              String    @default("ACTIVE")
+  authorized_from     DateTime  @db.Timestamptz(6)
+  authorized_until    DateTime? @db.Timestamptz(6)
+  created_by          String    @db.Uuid
+  updated_by          String    @db.Uuid
+  created_at          DateTime  @default(now()) @db.Timestamptz(6)
+  updated_at          DateTime  @default(now()) @updatedAt @db.Timestamptz(6)
+
+  @@unique([tenant_id, id])
+  @@unique([tenant_id, branch_id, authority_unit_id])
+  @@index([tenant_id, authority_unit_id])
+  @@map("official_authority_seals")
 }
 // B-LEG-M12-01 — catalogo geografico. Linha global (tenant_id NULL) = catalogo IBGE (municipios/UF,
 // escrita so platform_admin); linha com tenant_id = cidade atendida da organizacao (is_attended=true).
