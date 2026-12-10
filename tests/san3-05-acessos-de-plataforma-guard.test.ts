@@ -1159,6 +1159,24 @@ const NOVAS: ReadonlyMap<string, string> = new Map([
     k("L1", "src/modules/auth/services/identity-link.service.ts", "IdentityLinkService.readPairHeldPermissionKeys", "tx.userPermissionGrant", "userPermissionGrant.findMany", "user_permission_grants", "PARAMETRO(tx)", "×1"),
     "B-GRAVE-M11-2FA-RESET VOLTA A-952-01 (em-2fa-952-fb-954): o metodo novo readPairHeldPermissionKeys le as CONCESSOES INDIVIDUAIS do par (where tenant_id + user_id, effect = allow, revoked_at nulo) sob o GUC que o chamador JA pos - no passo 4b o da organizacao do ator, na familia o do par posto pelo setTenantRlsContext do laco; a chave da permissao vem pelo select aninhado de permission. Concessao deny ou revogada NAO da poder (T-27(c)(d)); assertDeadline e o canario assertRowsBelongToTenant (divergencia vira 503 reset_unavailable pelo catch) depois da leitura. Alimenta resetTargetRank: par com permissao da lista fechada de gestao de acesso vale degrau 0 e nao e alcancavel. Provado em tests/b-grave-m11-2fa-reset-db.test.ts (T-23, T-25, T-27, T-34(d)) sob papel NOSUPERUSER NOBYPASSRLS. Chave registrada tambem em tests/fixtures/census-contracts/t13/changes/b-grave-m11-2fa-reset-t13.json.",
   ],
+  // B-LEG-M08-05C — acessos do cadastro oficial da carta. As quatro chaves usam o `tx` do callback
+  // de `withTenantRls` com o tenant do ator e repetem `tenant_id` no dado ou no predicado.
+  [
+    k("L1", "src/modules/letter-cadastros/letter-cadastros-prisma.repository.ts", "PrismaLetterCadastrosRepository.appendAudit", "tx.auditLog", "auditLog.create", "audit_logs", "PARAMETRO(tx)", "×1"),
+    "B-LEG-M08-05C: appendAudit recebe o tx do callback de withTenantRls usado por cada escrita; a entrada de auditoria leva tenant_id do ator e é criada na mesma transação tenant-scoped.",
+  ],
+  [
+    k("L1", "src/modules/letter-cadastros/letter-cadastros-prisma.repository.ts", "PrismaLetterCadastrosRepository.resolveIssuerContextTx", "tx.impoundProcess", "impoundProcess.findFirst", "impound_processes", "PARAMETRO(tx)", "×1"),
+    "B-LEG-M08-05C: resolveIssuerContextTx recebe o tx do callback de withTenantRls de loadValidSignatories/loadAuthoritySeal e busca o processo com where tenant_id do ator + id.",
+  ],
+  [
+    k("L1", "src/modules/letter-cadastros/letter-cadastros-prisma.repository.ts", "PrismaLetterCadastrosRepository.resolveIssuerContextTx", "tx.impoundProcess", "impoundProcess.findFirst.select.service_order", "work_orders", "PARAMETRO(tx)", "×1"),
+    "B-LEG-M08-05C: o select aninhado da OS ocorre na mesma consulta tenant_id+id ao processo e no mesmo tx do withTenantRls do tenant do ator; não abre acesso raiz paralelo.",
+  ],
+  [
+    k("L1", "src/modules/letter-cadastros/letter-cadastros-prisma.repository.ts", "PrismaLetterCadastrosRepository.resolveIssuerContextTx", "tx.yard", "yard.findFirst", "yards", "PARAMETRO(tx)", "×1"),
+    "B-LEG-M08-05C: resolveIssuerContextTx lê o pátio no mesmo tx do withTenantRls e repete where tenant_id do ator + yard_id obtido do processo tenant-scoped.",
+  ],
 ]);
 
 type GeneratorRun = { readonly status: number | null; readonly stdout: string; readonly stderr: string; readonly keys: string[] };
