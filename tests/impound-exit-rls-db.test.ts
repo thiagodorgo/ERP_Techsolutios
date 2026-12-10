@@ -2,6 +2,7 @@ import "dotenv/config";
 
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
+import { readFileSync } from "node:fs";
 import test from "node:test";
 
 import { createPrismaClient } from "../src/database/pg-connection.js";
@@ -12,6 +13,19 @@ const connectionString = process.env.DATABASE_URL;
 assert.ok(connectionString, "T-12 exige DATABASE_URL apontando para o PostgreSQL proprio da tarefa.");
 
 type Seed = { readonly tenantId: string; readonly processId: string };
+
+test("T-12/M10: a migracao preserva USING e WITH CHECK completos pelo tenant da sessao", () => {
+  const sql = readFileSync(
+    new URL("../prisma/migrations/20261209000000_process_exits/migration.sql", import.meta.url),
+    "utf8",
+  ).replace(/\s+/g, " ");
+  const tenantPredicate = `"tenant_id" = NULLIF(current_setting('app.current_tenant_id', true), '')::uuid`;
+  assert.equal(
+    sql.includes(`USING (${tenantPredicate}) WITH CHECK (${tenantPredicate})`),
+    true,
+    "a policy versionada precisa usar o predicado tenant-scoped integral nos dois lados",
+  );
+});
 
 async function seedProcess(admin: ReturnType<typeof createPrismaClient>, tag: string): Promise<Seed> {
   const tenant = await admin.tenant.create({

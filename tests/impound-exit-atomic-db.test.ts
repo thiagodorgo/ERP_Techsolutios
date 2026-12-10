@@ -2,6 +2,7 @@ import "dotenv/config";
 
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
+import { readFileSync } from "node:fs";
 import type { Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import test from "node:test";
@@ -21,6 +22,20 @@ type Snapshot = {
   readonly events: number;
   readonly linked: number;
 };
+
+test("T-08/M6: o wrapper RLS delega toda a saida a uma unica transacao", () => {
+  const source = readFileSync(new URL("../src/modules/impound/impound-prisma.repository.ts", import.meta.url), "utf8");
+  assert.match(
+    source,
+    /performOtherDestinationExit\(input: OtherDestinationExitInput\): Promise<ImpoundProcessExitResult> \{\s+return withTenantRls\(this\.prismaClient, input\.tenantId, \(tx\) => new PrismaImpoundRepository\(tx\)\.performOtherDestinationExit\(input\)\);\s+\}/,
+    "o wrapper nao pode abrir uma segunda transacao para liberar a vaga",
+  );
+  const transactionBody = source.slice(
+    source.indexOf("async performOtherDestinationExit(input: OtherDestinationExitInput)"),
+    source.indexOf("private async createLinkedProcess(input: OtherDestinationExitInput)"),
+  );
+  assert.match(transactionBody, /await yard\.vacate\(/, "a liberacao da vaga precisa permanecer dentro do corpo transacional");
+});
 
 test("T-08: falhas depois do ato e da vaga revertem tudo; replay concorrente grava um unico ato", async () => {
   const admin = createPrismaClient(connectionString);
