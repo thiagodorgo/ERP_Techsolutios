@@ -3,8 +3,8 @@ import { useEffect, useRef, useState } from "react";
 
 import { ColumnBars, DayBars, type ColumnBarTone, type DayBar } from "../../../../components/charts";
 import { KpiStatCard, PageHeader } from "../../../../components/patterns";
-import { StaleDataBanner } from "../../../work-orders/components/StaleDataBanner";
-import { StatePanel, StatePanelAction } from "../../../work-orders/components/StatePanel";
+import { StaleDataBanner } from "../../../../components/patterns/StaleDataBanner";
+import { StatePanel, StatePanelAction } from "../../../../components/patterns/StatePanel";
 import { TitleDetail } from "../../entries/components/TitleDetail";
 import type { FinancialEntry } from "../../entries/financial-entries.types";
 import { formatBRL, formatCompactBRL, formatDueDate } from "../../titles/financial-titles.adapter";

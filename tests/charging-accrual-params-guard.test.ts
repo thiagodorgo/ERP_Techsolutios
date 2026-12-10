@@ -32,6 +32,9 @@ const MOTOR_CALLERS: readonly string[] = [
   "src/modules/charging/charge-prisma.repository.ts",
   "src/modules/charging/charge.repository.ts",
   "src/modules/charging/charge.service.ts",
+  // B-LEG-M13-03 F1: o leitor READ-ONLY do estoque em custódia é o 4º chamador — `stockDays` monta os
+  // parâmetros por buildAccrualParams e chama summarizeAccrual, como o plano §3.1/Emenda C747 F2 exigem.
+  "src/modules/charging/charge.stock.ts",
 ];
 
 function relative(file: string): string {

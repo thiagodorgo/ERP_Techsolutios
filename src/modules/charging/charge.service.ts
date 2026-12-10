@@ -770,7 +770,7 @@ export class ChargeService {
 
 // TOTAL DEVIDO público (getPublicSummary) e o `balance` da memória (R-8): o MESMO cálculo, um só valor de débito.
 // Σ do líquido das exigíveis ainda não quitadas (cada uma com os ADJUSTMENTs que a apontam), clamp global em 0.
-function publicDueCents(lines: readonly ProcessCharge[]): number {
+export function publicDueCents(lines: readonly ProcessCharge[]): number {
   let cents = 0;
   for (const line of lines) {
     if (line.kind === "ADJUSTMENT") continue; // ajustes entram via dailyNetCents da linha que apontam

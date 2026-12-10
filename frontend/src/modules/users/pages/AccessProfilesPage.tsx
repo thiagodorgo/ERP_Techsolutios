@@ -6,8 +6,8 @@ import { KpiStatCard, PageHeader, StatusPill } from "../../../components/pattern
 import { useAutoRefresh } from "../../../hooks/useAutoRefresh";
 import { usePermissions } from "../../../providers/PermissionProvider";
 import { useTenantContext } from "../../../providers/TenantProvider";
-import { StaleDataBanner } from "../../work-orders/components/StaleDataBanner";
-import { StatePanel, StatePanelAction } from "../../work-orders/components/StatePanel";
+import { StaleDataBanner } from "../../../components/patterns/StaleDataBanner";
+import { StatePanel, StatePanelAction } from "../../../components/patterns/StatePanel";
 import type {
   EnrichedRole,
   PermissionArea,

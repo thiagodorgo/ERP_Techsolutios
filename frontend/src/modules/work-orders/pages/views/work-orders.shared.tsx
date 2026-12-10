@@ -3,8 +3,8 @@ import { useState, type ReactNode } from "react";
 
 import { DenseExpandableRow } from "../../../../components/dense-list";
 import { KpiStatCard, StatusPill, TablePager, type KpiStatTag } from "../../../../components/patterns";
-import { StaleDataBanner } from "../../components/StaleDataBanner";
-import { StatePanel, StatePanelAction } from "../../components/StatePanel";
+import { StaleDataBanner } from "../../../../components/patterns/StaleDataBanner";
+import { StatePanel, StatePanelAction } from "../../../../components/patterns/StatePanel";
 import { WorkOrderDelayBadge } from "../../components/WorkOrderDelayBadge";
 import {
   advanceLabel,
