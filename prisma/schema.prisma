@@ -25,6 +25,7 @@ model Tenant {
   mfa_recovery_codes            MfaRecoveryCode[]
   branches                      Branch[]
   user_access_scopes            UserAccessScope[]
+  supplier_access_scopes        SupplierAccessScope[]
   checklist_acknowledgements    ChecklistAcknowledgement[]
   checklist_attachments         ChecklistAttachment[]
   checklist_markers             ChecklistMarker[]
@@ -262,6 +263,7 @@ model Branch {
   party                 Party?               @relation("BranchLegalParty", fields: [tenant_id, party_id], references: [tenant_id, id], onDelete: Restrict)
   user_role_assignments UserRoleAssignment[]
   user_access_scopes    UserAccessScope[]
+  supplier_access_scopes SupplierAccessScope[]
   users                 User[]
   price_tables          PriceTable[]
   yards                 Yard[]
@@ -372,6 +374,8 @@ model User {
   access_scopes                    UserAccessScope[]           @relation("UserAccessScopeSubject")
   access_scopes_created            UserAccessScope[]           @relation("UserAccessScopeCreatedBy")
   access_scopes_updated            UserAccessScope[]           @relation("UserAccessScopeUpdatedBy")
+  supplier_access_scopes_created   SupplierAccessScope[]       @relation("SupplierAccessScopeCreatedBy")
+  supplier_access_scopes_updated   SupplierAccessScope[]       @relation("SupplierAccessScopeUpdatedBy")
   led_teams                        Team[]                     @relation("TeamLeader")
   team_memberships                 TeamMember[]               @relation("TeamMemberUser")
   operator_profile                 OperatorProfile?
@@ -2452,12 +2456,46 @@ model Supplier {
   // B-LEG-M09-01 — reboques/equipamentos e motoristas do prestador terceirizado (FK composta nos filhos).
   provider_vehicles ProviderVehicle[]
   tow_drivers       TowDriver[]
+  // B-LEG-M09-03a-v — vínculos cadastrais explícitos do prestador (filial/pátio/perfil de jurisdição).
+  access_scopes     SupplierAccessScope[]
 
   @@unique([tenant_id, id])
   @@unique([tenant_id, name])
   @@index([tenant_id, is_active])
   @@index([tenant_id, created_at])
   @@map("suppliers")
+}
+
+// B-LEG-M09-03a-v (D-DONO-0512-Q-M09-03-VINCULO-B) — vínculo cadastral explícito do prestador com
+// filial/pátio/perfil de jurisdição. Uma dimensão por linha (CHECK exato no SQL); revogação lógica
+// por is_active (nunca exclusão física). Únicos parciais por dimensão vivem só no SQL da migração.
+model SupplierAccessScope {
+  id                      String               @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenant_id               String               @db.Uuid
+  supplier_id             String               @db.Uuid
+  scope_type              String
+  branch_id               String?              @db.Uuid
+  yard_id                 String?              @db.Uuid
+  jurisdiction_profile_id String?              @db.Uuid
+  is_active               Boolean              @default(true)
+  created_by              String               @db.Uuid
+  updated_by              String               @db.Uuid
+  created_at              DateTime             @default(now()) @db.Timestamptz(6)
+  updated_at              DateTime             @default(now()) @updatedAt @db.Timestamptz(6)
+  tenant                  Tenant               @relation(fields: [tenant_id], references: [id], onDelete: Restrict, map: "supplier_access_scopes_tenant_fkey")
+  supplier                Supplier             @relation(fields: [tenant_id, supplier_id], references: [tenant_id, id], onDelete: Restrict, map: "supplier_access_scopes_supplier_fkey")
+  creator                 User                 @relation("SupplierAccessScopeCreatedBy", fields: [tenant_id, created_by], references: [tenant_id, id], onDelete: Restrict, map: "supplier_access_scopes_created_by_fkey")
+  updater                 User                 @relation("SupplierAccessScopeUpdatedBy", fields: [tenant_id, updated_by], references: [tenant_id, id], onDelete: Restrict, map: "supplier_access_scopes_updated_by_fkey")
+  branch                  Branch?              @relation(fields: [tenant_id, branch_id], references: [tenant_id, id], onDelete: Restrict, map: "supplier_access_scopes_branch_fkey")
+  yard                    Yard?                @relation(fields: [tenant_id, yard_id], references: [tenant_id, id], onDelete: Restrict, map: "supplier_access_scopes_yard_fkey")
+  jurisdiction_profile    JurisdictionProfile? @relation(fields: [tenant_id, jurisdiction_profile_id], references: [tenant_id, id], onDelete: Restrict, map: "supplier_access_scopes_authority_fkey")
+
+  @@unique([tenant_id, id], map: "supplier_access_scopes_tenant_id_id_key")
+  @@index([tenant_id, supplier_id, is_active], map: "supplier_access_scopes_tenant_supplier_active_idx")
+  @@index([tenant_id, branch_id, is_active, supplier_id], map: "supplier_access_scopes_tenant_branch_idx")
+  @@index([tenant_id, yard_id, is_active, supplier_id], map: "supplier_access_scopes_tenant_yard_idx")
+  @@index([tenant_id, jurisdiction_profile_id, is_active, supplier_id], map: "supplier_access_scopes_tenant_authority_idx")
+  @@map("supplier_access_scopes")
 }
 
 // Ω4-1 — Conta financeira (cadastro puro). kind ∈ {cash,bank,wallet} e currency ∈ {BRL} validados na
@@ -3997,6 +4035,7 @@ model Yard {
   areas                YardArea[]
   impound_processes    ImpoundProcess[]
   user_access_scopes UserAccessScope[]
+  supplier_access_scopes SupplierAccessScope[]
   // B-LEG-M09-01 — pátio padrão de uma unidade da autoridade (FK composta no filho).
   authority_units    AuthorityUnit[]
   fiscal_tax_rules     FiscalTaxRule[]
@@ -4159,6 +4198,7 @@ model JurisdictionProfile {
   service_catalogs            ServiceCatalog[] @relation("ServiceCatalogCustodyProfile")
   daily_service_catalog       ServiceCatalog?  @relation("JurisdictionProfileDailyService", fields: [tenant_id, daily_service_catalog_id], references: [tenant_id, id], onDelete: Restrict)
   user_access_scopes          UserAccessScope[]
+  supplier_access_scopes      SupplierAccessScope[]
 
   @@unique([tenant_id, id])
   @@unique([tenant_id, name])

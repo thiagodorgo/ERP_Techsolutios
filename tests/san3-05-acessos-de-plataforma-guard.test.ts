@@ -975,6 +975,34 @@ const NOVAS: ReadonlyMap<string, string> = new Map([
     "B-LEG-M08-05 (E4.3): trava SELECT ... FOR UPDATE do processo, extraída sem mudar o comportamento; recebe o cliente da transação sob withTenantRls do tenant do ator. O SQL cru filtra explicitamente WHERE tenant_id = ${tenantId}::uuid AND id = ${processId}::uuid; impound_processes tem FORCE ROW LEVEL SECURITY. PARAMETRO(client) é a forma do cliente por parâmetro; RAW-SQL($queryRaw) com tabela literal impound_processes.",
   ],
   [
+    k("L1", "src/modules/core-saas/repositories/user-access-scope.repository.ts", "-.resolveCanonicalUserAccessScopes", "tx.user", "user.findFirst", "users", "PARAMETRO(tx)", "×1"),
+    "B-LEG-M09-03a: resolveCanonicalUserAccessScopes consulta usuário para compor escopo canônico — mesma família L1 de user-access-scope já congelada.",
+  ],
+  [
+    k("L1", "src/modules/core-saas/repositories/user-access-scope.repository.ts", "-.resolveCanonicalUserAccessScopes", "tx.yard", "yard.findMany", "yards", "PARAMETRO(tx)", "×1"),
+    "B-LEG-M09-03a: resolveCanonicalUserAccessScopes consulta pátios derivados de filiais no escopo — mesma família L1 de user-access-scope.",
+  ],
+  [
+    k("L1", "src/modules/suppliers/supplier-access-scope.repository.ts", "-.lockSupplierForAccessScopeWrite", "tx", "RAW-SQL($queryRaw)", "suppliers", "PARAMETRO(tx)", "×1"),
+    "B-LEG-M09-03a: lockSupplierForAccessScopeWrite usa SELECT FOR UPDATE via queryRaw para travar supplier durante escrita de escopo.",
+  ],
+  [
+    k("L1", "src/modules/suppliers/supplier-access-scope.repository.ts", "-.resolveSupplierActorAccessInTx", "tx.towDriver", "towDriver.findFirst", "tow_drivers", "PARAMETRO(tx)", "×1"),
+    "B-LEG-M09-03a: resolveSupplierActorAccessInTx consulta tow_drivers para resolver vínculo de motorista no escopo de acesso a prestadores.",
+  ],
+  [
+    k("L2", "src/modules/core-saas/repositories/user-access-scope.repository.ts", "new UserAccessScopeRepository(tx)", "PARAMETRO(tx)", "×1"),
+    "B-LEG-M09-03a: nova instanciação L2 de UserAccessScopeRepository no supplier-access-scope.repository.ts — mesma família de PARAMETRO(tx) já congelada.",
+  ],
+  [
+    k("L2", "src/modules/suppliers/supplier-access-scope.repository.ts", "new UserAccessScopeRepository(tx)", "INJETADO-TRANSITIVO:SUSPEITO-ACIMA(src/modules/financial-uow/financial-uow-prisma.ts:new PrismaSupplierRepository(tx) PARAMETRO(tx))", "×1"),
+    "B-LEG-M09-03a × main (merge): `PrismaSupplierAccessUnit` instancia `UserAccessScopeRepository(tx)` com o `tx` recebido. Merge da main b5bf424db com o B-LEG-M09-03a (PR #759): a main (#787, B-LEG-M03-04a) extraiu 1:1 o construtor do contexto da unidade financeira para `createFinancialUowContextForTx(tx, tenantId)`, cuja chave `new PrismaSupplierRepository(tx)` PARAMETRO(tx) já está congelada com motivo; o bloco fez o `PrismaSupplierRepository` aceitar o PrismaClient raiz e abrir o recorte de acesso do prestador (`withAccessUnit`) NA MESMA transação. O merge porta a edição do bloco para a fábrica (3º parâmetro opcional `rootClient`, passado por `PrismaFinancialUnitOfWork.run`), e o gerador passa a seguir, transitivamente a partir da chave suspeita da fábrica, a instanciação desta chave. Os únicos chamadores da fábrica passam o `tx` do callback de `withTenantRls` (setter do GUC da organização como primeira instrução); a composição não cria acesso novo sem contexto. Chave colada da saída do guarda no resultado do merge (novasSemMotivo); gerador e WRAPPERS intocados. Registrada também em tests/fixtures/census-contracts/t13/changes/b-leg-m09-03a-merge-uow-supplier-t13.json.",
+  ],
+  [
+    k("L2", "src/modules/suppliers/supplier-prisma.repository.ts", "new PrismaSupplierAccessUnit(this.clientasPrisma.TransactionClient)", "INJETADO-TRANSITIVO:SUSPEITO-ACIMA(src/modules/financial-uow/financial-uow-prisma.ts:new PrismaSupplierRepository(tx) PARAMETRO(tx))", "×1"),
+    "B-LEG-M09-03a × main (merge): `PrismaSupplierRepository.withAccessUnit` instancia `PrismaSupplierAccessUnit` com o próprio `client` (o `tx` da unidade). Merge da main b5bf424db com o B-LEG-M09-03a (PR #759): a main (#787, B-LEG-M03-04a) extraiu 1:1 o construtor do contexto da unidade financeira para `createFinancialUowContextForTx(tx, tenantId)`, cuja chave `new PrismaSupplierRepository(tx)` PARAMETRO(tx) já está congelada com motivo; o bloco fez o `PrismaSupplierRepository` aceitar o PrismaClient raiz e abrir o recorte de acesso do prestador (`withAccessUnit`) NA MESMA transação. O merge porta a edição do bloco para a fábrica (3º parâmetro opcional `rootClient`, passado por `PrismaFinancialUnitOfWork.run`), e o gerador passa a seguir, transitivamente a partir da chave suspeita da fábrica, a instanciação desta chave. Os únicos chamadores da fábrica passam o `tx` do callback de `withTenantRls` (setter do GUC da organização como primeira instrução); a composição não cria acesso novo sem contexto. Chave colada da saída do guarda no resultado do merge (novasSemMotivo); gerador e WRAPPERS intocados. Registrada também em tests/fixtures/census-contracts/t13/changes/b-leg-m09-03a-merge-uow-supplier-t13.json.",
+  ],
+  [
     k("L1", "src/modules/legacy-import/importers/m02.import.ts", "-.applySlice", "tx.checklistRun", "checklistRun.create", "checklist_runs", "PARAMETRO(tx)", "×1"),
     "B-LEG-M02-15a: applySlice recebe tx de withTenantRls(client, tenantId, ...); a criação do checklist run inclui tenant_id nos dados. O bloco não publica rota nem instancia o repositório com o cliente global.",
   ],

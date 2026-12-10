@@ -66,6 +66,9 @@ import { createWorkOrderFinancialRouter } from "./modules/work-order-financials/
 import { createWorkOrderCommentRouter } from "./modules/work-order-comments/index.js";
 import { createWorkOrderAuditLogRouter } from "./modules/work-order-audit-logs/index.js";
 import { createBranchRouter } from "./modules/branches/index.js";
+import { createProviderVehicleRouter } from "./modules/provider-vehicles/index.js";
+import { createTowDriverRouter } from "./modules/tow-drivers/index.js";
+import { createDefaultTowDriverService } from "./modules/tow-drivers/tow-driver.service.js";
 import { createSupplierRouter } from "./modules/suppliers/index.js";
 import { createFinancialAccountRouter } from "./modules/financial-accounts/index.js";
 import { createFinancialTitleRouter } from "./modules/financial-titles/index.js";
@@ -182,7 +185,10 @@ export function createApp(service: ICoreSaasService, options: CreateAppOptions =
   // /api/v1/platform/* com o motivo genérico "legacy_headers_disabled" antes do guard de
   // plataforma emitir "platform_legacy_headers_disabled". Plataforma primeiro preserva o motivo.
   app.use("/api/v1/platform", attachAuthenticatedActor(), createPlatformRouter(service));
-  app.use("/api/v1", attachAuthenticatedActor(), createMeRouter(service));
+  app.use("/api/v1", attachAuthenticatedActor(), createMeRouter(service, async (tenantId, userId) => {
+    const tdService = await createDefaultTowDriverService();
+    return tdService.getMeInfo(tenantId, userId);
+  }));
   // Ω4C PR-11 — Sessões administrativas (listar ativas / revogar / histórico de acessos). Router NOVO
   // sob /api/v1 (git add src/app.ts, senão CI route_not_found). O serviço resolve o Prisma lazy.
   app.use("/api/v1", attachAuthenticatedActor(), createSessionAdminRouter());
@@ -283,6 +289,8 @@ export function createApp(service: ICoreSaasService, options: CreateAppOptions =
   app.use("/api/v1", attachAuthenticatedActor(), createWorkOrderAuditLogRouter(undefined, resolveUserName));
   app.use("/api/v1", attachAuthenticatedActor(), createBranchRouter());
   app.use("/api/v1", attachAuthenticatedActor(), createSupplierRouter());
+  app.use("/api/v1", attachAuthenticatedActor(), createProviderVehicleRouter());
+  app.use("/api/v1", attachAuthenticatedActor(), createTowDriverRouter());
   app.use("/api/v1", attachAuthenticatedActor(), createFinancialAccountRouter());
   app.use("/api/v1", attachAuthenticatedActor(), createFinancialTitleRouter());
   // Ω4-4 — Caixa/Extrato + liquidação. Rotas próprias /financial-titles/:id/pay e

@@ -488,6 +488,9 @@ function journaledSuppliers(base: InMemorySupplierRepository, journal: TenantRow
     list: (input) => base.list(input),
     findById: (tenantId, supplierId) => base.findById(tenantId, supplierId),
     findByDocument: (tenantId, document) => base.findByDocument(tenantId, document),
+    // B-LEG-M09-03a-v — a criação rápida passa pela regra única do cadastro; a linha criada entra no
+    // journal para o rollback da unidade financeira desfazê-la.
+    withAccessUnit: (actor, fn) => base.withAccessUnit(actor, fn, { onCreated: (id) => journal.remember(id, undefined) }),
   };
 }
 
