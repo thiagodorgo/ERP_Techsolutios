@@ -2,6 +2,14 @@ import type { ReactNode } from "react";
 
 import { BranchLetterhead, TERMO_PAGE_WIDTH_PT, TERMO_TEXT_FILL } from "../../../registry/branches/components/BranchLetterhead";
 import type { ReleaseTerm } from "../release.types";
+import {
+  computeTermChargesMoldGeometry,
+  formatTermMoney,
+  termChargeCellText,
+  termChargeColumns,
+  termChargesFitMold,
+  type TermChargesGeometry,
+} from "./termoItensTabela";
 
 // B-LEG-IMPRESSOS-F2b — a folha do termo de liberação no MOLDE do sistema velho (D-DONO-0512-IMPRESSOS-IGUAL-LEGADO):
 // mesma página A4 em pt, mesma ordem de desenho, mesmo texto fixo e mesma geometria do `imprLiberacao` do velho
@@ -13,6 +21,8 @@ import type { ReleaseTerm } from "../release.types";
 export const TERMO_PAGE_HEIGHT_PT = 841.89;
 
 const FONT_FAMILY = "Helvetica, Arial, sans-serif";
+const SHEET_WHITE = "#FFFFFF";
+const LEGACY_EVEN_ROW_FILL = "rgb(245,245,245)";
 const RULE_X1 = 20;
 const RULE_X2 = 580;
 const MONTHS = ["Janeiro", "Fevereiro", "Março", "Abril", "Maio", "Junho", "Julho", "Agosto", "Setembro", "Outubro", "Novembro", "Dezembro"] as const;
@@ -35,7 +45,7 @@ export type TermoLiberacaoFolhaProps = {
   readonly logoUrl?: string | null;
   /** Saldo devedor da liberação judicial ("0.00"). Presente → variante judicial (sem chamador até a liberação judicial existir). */
   readonly judicialBalance?: string | null;
-  /** Observação dos itens cobrados (sem chamador até a F2c). Vazia → nem rótulo nem texto. */
+  /** Observação dos itens cobrados. Vazia → nem rótulo nem texto. */
   readonly observation?: string;
   /** "Hoje" para o local e data quando não há data de saída (injetável no teste). */
   readonly today?: Date;
@@ -116,11 +126,89 @@ function Field({ row }: { readonly row: FieldRow }) {
   );
 }
 
+function ChargesTable({ term, layout }: { readonly term: ReleaseTerm; readonly layout: TermChargesGeometry }) {
+  const charges = term.charges;
+  if (!charges) return null;
+  const columns = termChargeColumns(charges);
+  let x = 30;
+  return (
+    <g data-termo-grupo="charges">
+      <Text k="chargesTitle" x={30} y={355} size={12} bold>
+        Itens Cobrados
+      </Text>
+      {columns.map((column, columnIndex) => {
+        const width = layout.columnWidths[columnIndex];
+        const currentX = x;
+        x += width;
+        return (
+          <g key={`header:${column.key}`}>
+            <rect x={currentX} y={layout.headerY} width={width} height={18.05} fill="rgb(41,128,185)" stroke="rgb(44,62,80)" strokeWidth={0.55} />
+            <text
+              x={currentX + 5}
+              y={layout.headerY + 12}
+              fontSize={7}
+              fontWeight="bold"
+              fill={SHEET_WHITE}
+              textAnchor="start"
+              data-charge-section="header"
+              data-charge-column={column.key}
+            >
+              {column.label}
+            </text>
+          </g>
+        );
+      })}
+      {charges.items.map((item, rowIndex) => {
+        const row = layout.rows[rowIndex];
+        let cellX = 30;
+        const totalText = formatTermMoney(item.total);
+        return (
+          <g key={`row:${rowIndex}`}>
+            <rect x={30} y={row.y} width={535.28} height={row.height} fill={rowIndex % 2 === 0 ? LEGACY_EVEN_ROW_FILL : SHEET_WHITE} data-charge-row={rowIndex + 1} />
+            {columns.map((column, columnIndex) => {
+              const width = layout.columnWidths[columnIndex];
+              const align = layout.alignments[columnIndex];
+              const currentX = cellX;
+              cellX += width;
+              const value = column.key === "total" ? totalText : termChargeCellText(item, column.key);
+              const lines = row.cellLines[columnIndex];
+              return (
+                <g key={`cell:${rowIndex}:${column.key}`}>
+                  <rect x={currentX} y={row.y} width={width} height={row.height} fill="none" stroke="rgb(44,62,80)" strokeWidth={0.55} />
+                  {lines.map((line, lineIndex) => (
+                    <text
+                      key={`${lineIndex}:${line}`}
+                      x={align === "right" ? currentX + width - 5 : currentX + 5}
+                      y={row.y + 12 + lineIndex * 8.05}
+                      fontSize={7}
+                      fontWeight="normal"
+                      fill="rgb(80,80,80)"
+                      textAnchor={align === "right" ? "end" : "start"}
+                      data-charge-section="body"
+                      data-charge-column={column.key}
+                    >
+                      {lineIndex === 0 && lines.length === 1 ? value : line}
+                    </text>
+                  ))}
+                </g>
+              );
+            })}
+          </g>
+        );
+      })}
+    </g>
+  );
+}
+
 export function TermoLiberacaoFolha({ term, logoUrl = null, judicialBalance = null, observation = "", today }: TermoLiberacaoFolhaProps) {
   const isJudicial = judicialBalance != null;
   const isPrfTitle = term.titleVariant === "PRF";
   const amountCents = toCents(isJudicial ? judicialBalance : term.amount.receivedTotal);
+  const charges = term.charges;
+  const chargesLayout = charges ? computeTermChargesMoldGeometry(charges) : null;
+  const chargesFitMold = charges && chargesLayout ? termChargesFitMold(charges, chargesLayout) : true;
   const showObservation = observation.trim().length > 0;
+  const followersDelta = chargesLayout && !chargesFitMold ? chargesLayout.followersDelta : 0;
   const showReceiptFooter = !isJudicial && amountCents !== 0;
   // No velho o valor e a data herdam o peso do último texto desenhado: negrito (seção de itens) sem observação,
   // normal depois do texto da observação.
@@ -163,13 +251,45 @@ export function TermoLiberacaoFolha({ term, logoUrl = null, judicialBalance = nu
     { key: "yardCity", label: "Cidade:", x: 39, y: 330, valueX: 70, value: term.yard.cityState },
   ];
 
+  const observationLayout = chargesLayout && !chargesFitMold ? chargesLayout.observation : null;
+  const amountY = 575 + followersDelta;
+  const dateY = 590 + followersDelta;
+  const declarationY = DECLARATION_FIRST_Y + followersDelta;
+  const placeDateY = 700 + followersDelta;
+  const signatureLineY = 750 + followersDelta;
+  const signatureLabelY = 762 + followersDelta;
+  const footnoteY = 800 + followersDelta;
+  const movedFollowers: readonly { readonly key: string; readonly y: number }[] = [
+    { key: "amount", y: amountY },
+    ...(dateLine != null ? [{ key: "date", y: dateY }] : []),
+    { key: "declaration", y: declarationY },
+    { key: "placeDate", y: placeDateY },
+    { key: "signatureLines", y: signatureLineY },
+    { key: "signatureLabels", y: signatureLabelY },
+    ...(showReceiptFooter ? [{ key: "footnote", y: footnoteY }] : []),
+  ];
+  const firstOverflowIndex = chargesLayout && !chargesFitMold ? movedFollowers.findIndex((entry) => entry.y > 810) : -1;
+  let tailFollowers: typeof movedFollowers = [];
+  if (firstOverflowIndex >= 0) {
+    const tail = movedFollowers.slice(firstOverflowIndex);
+    tailFollowers = tail;
+  }
+  const tailKeys = new Set(tailFollowers.map((entry) => entry.key));
+  const secondPageY = (key: string): number => {
+    const firstY = tailFollowers[0]?.y ?? 50;
+    const entry = tailFollowers.find((candidate) => candidate.key === key);
+    return 50 + (entry?.y ?? firstY) - firstY;
+  };
+
   return (
+    <>
     <svg
       viewBox={`0 0 ${TERMO_PAGE_WIDTH_PT} ${TERMO_PAGE_HEIGHT_PT}`}
       width="100%"
       fontFamily={FONT_FAMILY}
-      style={{ display: "block", background: "#FFFFFF", fontKerning: "none" }}
+      style={{ display: "block", background: SHEET_WHITE, fontKerning: "none" }}
       data-termo-folha=""
+      data-termo-page="1"
     >
       <g data-termo-grupo="letterhead">
         <BranchLetterhead
@@ -236,63 +356,107 @@ export function TermoLiberacaoFolha({ term, logoUrl = null, judicialBalance = nu
         ))}
         <Rule y={340} />
       </g>
+      {charges && chargesLayout ? <ChargesTable term={term} layout={chargesLayout} /> : null}
       {showObservation ? (
         <g data-termo-grupo="obs">
-          <Text k="obsLabel" x={30} y={490} size={8}>
+          <Text k="obsLabel" x={30} y={observationLayout?.labelY ?? 490} size={8}>
             Obs:
           </Text>
-          <Text k="obsText" x={30} y={500} size={8}>
-            {observation}
-          </Text>
+          {(observationLayout?.lines ?? [observation]).map((line, index) => (
+            <Text key={`${index}:${line}`} k="obsText" x={30} y={observationLayout?.lineYs[index] ?? 500} size={8}>
+              {line}
+            </Text>
+          ))}
         </g>
       ) : null}
-      <g data-termo-grupo="amount">
-        <Text k="amount" x={30} y={575} size={12} bold={amountBold}>
+      {!tailKeys.has("amount") ? <g data-termo-grupo="amount">
+        <Text k="amount" x={30} y={amountY} size={12} bold={amountBold}>
           {isJudicial ? "Saldo Devedor: R$ " : "Valor Recebido: R$ "}
           {formatAmount(amountCents)}
         </Text>
-      </g>
-      {dateLine != null ? (
+      </g> : null}
+      {dateLine != null && !tailKeys.has("date") ? (
         <g data-termo-grupo="date">
-          <Text k="date" x={30} y={590} size={10} bold={amountBold}>
+          <Text k="date" x={30} y={dateY} size={10} bold={amountBold}>
             {dateLine}
           </Text>
         </g>
       ) : null}
-      <g data-termo-grupo="declaration">
+      {!tailKeys.has("declaration") ? <g data-termo-grupo="declaration">
         {DECLARATION_LINES.map((line, index) => (
-          <Text key={line} k={`declaration${index + 1}`} x={30} y={DECLARATION_FIRST_Y + DECLARATION_STEP * index} size={10}>
+          <Text key={line} k={`declaration${index + 1}`} x={30} y={declarationY + DECLARATION_STEP * index} size={10}>
             {line}
           </Text>
         ))}
-      </g>
-      <g data-termo-grupo="placeDate">
-        <Text k="placeDate" x={350} y={700} size={10}>
+      </g> : null}
+      {!tailKeys.has("placeDate") ? <g data-termo-grupo="placeDate">
+        <Text k="placeDate" x={350} y={placeDateY} size={10}>
           {placeDate}
         </Text>
-      </g>
-      <g data-termo-grupo="signatures">
-        <Text k="signatureLineLeft" x={30} y={750} size={10}>
+      </g> : null}
+      {!tailKeys.has("signatureLines") || !tailKeys.has("signatureLabels") ? <g data-termo-grupo="signatures">
+        {!tailKeys.has("signatureLines") ? <><Text k="signatureLineLeft" x={30} y={signatureLineY} size={10}>
           {SIGNATURE_LINE}
         </Text>
-        <Text k="signatureLineRight" x={350} y={750} size={10}>
+        <Text k="signatureLineRight" x={350} y={signatureLineY} size={10}>
           {SIGNATURE_LINE}
-        </Text>
-        <Text k="signatureLeft" x={70} y={762} size={10}>
+        </Text></> : null}
+        {!tailKeys.has("signatureLabels") ? <><Text k="signatureLeft" x={70} y={signatureLabelY} size={10}>
           Responsável pela Retirada
         </Text>
-        <Text k="signatureRight" x={390} y={762} size={10}>
+        <Text k="signatureRight" x={390} y={signatureLabelY} size={10}>
           Responsável pela Entrega
-        </Text>
-      </g>
-      {showReceiptFooter ? (
+        </Text></> : null}
+      </g> : null}
+      {showReceiptFooter && !tailKeys.has("footnote") ? (
         <g data-termo-grupo="footnote">
-          <Text k="footnote" x={30} y={800} size={10}>
+          <Text k="footnote" x={30} y={footnoteY} size={10}>
             *Documento válido como RECIBO de quitação de débitos.
           </Text>
         </g>
       ) : null}
     </svg>
+    {tailFollowers.length > 0 ? (
+      <svg
+        viewBox={`0 0 ${TERMO_PAGE_WIDTH_PT} ${TERMO_PAGE_HEIGHT_PT}`}
+        width="100%"
+        fontFamily={FONT_FAMILY}
+        style={{ display: "block", background: SHEET_WHITE, fontKerning: "none" }}
+        data-termo-folha=""
+        data-termo-page="2"
+      >
+        {tailKeys.has("amount") ? <g data-termo-grupo="amount">
+          <Text k="amount" x={30} y={secondPageY("amount")} size={12} bold={amountBold}>
+            {isJudicial ? "Saldo Devedor: R$ " : "Valor Recebido: R$ "}{formatAmount(amountCents)}
+          </Text>
+        </g> : null}
+        {dateLine != null && tailKeys.has("date") ? <g data-termo-grupo="date">
+          <Text k="date" x={30} y={secondPageY("date")} size={10} bold={amountBold}>{dateLine}</Text>
+        </g> : null}
+        {tailKeys.has("declaration") ? <g data-termo-grupo="declaration">
+          {DECLARATION_LINES.map((line, index) => (
+            <Text key={line} k={`declaration${index + 1}`} x={30} y={secondPageY("declaration") + DECLARATION_STEP * index} size={10}>{line}</Text>
+          ))}
+        </g> : null}
+        {tailKeys.has("placeDate") ? <g data-termo-grupo="placeDate">
+          <Text k="placeDate" x={350} y={secondPageY("placeDate")} size={10}>{placeDate}</Text>
+        </g> : null}
+        {tailKeys.has("signatureLines") || tailKeys.has("signatureLabels") ? <g data-termo-grupo="signatures">
+          {tailKeys.has("signatureLines") ? <>
+            <Text k="signatureLineLeft" x={30} y={secondPageY("signatureLines")} size={10}>{SIGNATURE_LINE}</Text>
+            <Text k="signatureLineRight" x={350} y={secondPageY("signatureLines")} size={10}>{SIGNATURE_LINE}</Text>
+          </> : null}
+          {tailKeys.has("signatureLabels") ? <>
+            <Text k="signatureLeft" x={70} y={secondPageY("signatureLabels")} size={10}>Responsável pela Retirada</Text>
+            <Text k="signatureRight" x={390} y={secondPageY("signatureLabels")} size={10}>Responsável pela Entrega</Text>
+          </> : null}
+        </g> : null}
+        {showReceiptFooter && tailKeys.has("footnote") ? <g data-termo-grupo="footnote">
+          <Text k="footnote" x={30} y={secondPageY("footnote")} size={10}>*Documento válido como RECIBO de quitação de débitos.</Text>
+        </g> : null}
+      </svg>
+    ) : null}
+    </>
   );
 }
 

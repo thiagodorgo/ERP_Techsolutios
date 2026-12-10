@@ -10,6 +10,7 @@ import type { ProcessDetail, ProcessesApiContext } from "../../processes/process
 import { ReleaseActionError, getReleaseTerm } from "../release.service";
 import type { ReleaseDto, ReleaseTerm } from "../release.types";
 import { TermoLiberacaoFolha } from "./TermoLiberacaoFolha";
+import { computeTermChargesMoldGeometry, termChargesFitMold } from "./termoItensTabela";
 
 // Comprovante de liberação (art. 24) — impressão CLIENT-SIDE (window.print, SEM PSP). §2.8: este é o ÚNICO lugar
 // do console onde o documento de quem retira e a referência do ato da autoridade renderizam (comprovante
@@ -35,10 +36,14 @@ const PRINT_STYLE = `@media screen {
 @page { size: A4; margin: 0; }
 @media print {
   html, body { margin: 0 !important; padding: 0 !important; height: 297mm !important; overflow: hidden !important; }
+  html:has([data-release-print-sheet="multi"]), body:has([data-release-print-sheet="multi"]) { height: auto !important; overflow: visible !important; }
   body * { visibility: hidden !important; }
   [data-release-print-sheet], [data-release-print-sheet] * { visibility: visible !important; }
   [data-release-print-sheet] { position: fixed; left: 0; top: 0; width: 210mm; height: 297mm; margin: 0; padding: 0; border: 0; background: #FFFFFF; }
   [data-release-print-sheet] > svg { width: 210mm; height: 297mm; }
+  [data-release-print-sheet="multi"] { position: static; height: auto; overflow: visible; }
+  [data-release-print-sheet="multi"] > svg { display: block; break-after: page; page-break-after: always; }
+  [data-release-print-sheet="multi"] > svg:last-child { break-after: auto; page-break-after: auto; }
   .comprovante-liberacao-noprint { display: none !important; }
 }`;
 
@@ -122,6 +127,8 @@ export function ComprovanteLiberacao({
   const term = load.status === "ready" ? load.term : null;
   const logo = useDecodedLogo(context, term ? termLogoBranchId(term) : null, loadTermLogo);
   const printReady = term !== null && logo.status !== "loading";
+  const chargesLayout = term?.charges ? computeTermChargesMoldGeometry(term.charges) : null;
+  const chargesOverflow = Boolean(term?.charges && chargesLayout && !termChargesFitMold(term.charges, chargesLayout));
   const isForRepair = release.kind === "FOR_REPAIR";
 
   return (
@@ -182,10 +189,19 @@ export function ComprovanteLiberacao({
                   ) : null}
                 </div>
               ) : null}
-              <div data-release-print-sheet="">
-                <TermoLiberacaoFolha term={term} logoUrl={logo.status === "ready" ? logo.logoUrl : null} />
+              <div data-release-print-sheet={chargesOverflow ? "multi" : "single"}>
+                <TermoLiberacaoFolha
+                  term={term}
+                  logoUrl={logo.status === "ready" ? logo.logoUrl : null}
+                  observation={term.charges?.observation ?? ""}
+                />
               </div>
               <div className="comprovante-liberacao-noprint" style={{ display: "flex", flexDirection: "column", gap: 10 }}>
+                {term.charges == null ? (
+                  <Alert title="Itens cobrados não disponíveis" tone="info">
+                    Os itens cobrados não aparecem para o seu perfil.
+                  </Alert>
+                ) : null}
                 <p style={blockTitle}>Dados da liberação que não saem no termo</p>
                 <div style={grid}>
                   <Field label="Tipo de liberação" text={release.kindLabel} />
