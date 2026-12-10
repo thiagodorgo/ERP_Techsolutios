@@ -23,6 +23,7 @@ export type UpdateUserPersistenceInput = {
   readonly roles?: readonly Role[];
   readonly status?: UserStatus;
   readonly actorUserId?: string;
+  readonly actorRoles?: readonly string[];
 };
 
 export type AsyncCoreSaasStore = {

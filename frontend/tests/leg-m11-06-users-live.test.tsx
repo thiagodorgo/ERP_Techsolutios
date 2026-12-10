@@ -32,7 +32,7 @@ const { TenantProvider } = await import("../src/providers/TenantProvider");
 const { PermissionProvider } = await import("../src/providers/PermissionProvider");
 const { setStoredAuthSession } = await import("../src/modules/auth/auth.storage");
 const { mockSession } = await import("../src/mocks/auth/context");
-const { formatClockTime } = await import("../src/modules/work-orders/components/StaleDataBanner");
+const { formatClockTime } = await import("../src/components/patterns/StaleDataBanner");
 const { listRoleDefinitions } = await import("../../src/modules/core-saas/permissions/catalog");
 
 const h = React.createElement;

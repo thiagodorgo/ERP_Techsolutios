@@ -9,7 +9,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 
 import { PERMISSION_CATALOG, ROLE_PERMISSIONS } from "../../src/modules/core-saas/permissions/catalog";
 import { KpiStatCard } from "../src/components/patterns";
-import { StatePanel, StatePanelAction } from "../src/modules/work-orders/components/StatePanel";
+import { StatePanel, StatePanelAction } from "../src/components/patterns/StatePanel";
 import type { EnrichedRole, ProfileFilter, ProfilesTab, ProfilesView } from "../src/modules/users/access-profiles.types";
 import { UsersFilterChips } from "../src/modules/users/components/UsersAccessPanels";
 import {
@@ -249,7 +249,7 @@ test("T-18 (A-9): o módulo de Usuários tem UM carregamento de GET /roles, e a 
 });
 
 test("T-19 (A-10): dados desatualizados com o StaleDataBanner, sem trocar a lista", () => {
-  assert.match(readFileSync(PAGE_FILE, "utf8"), /import \{ StaleDataBanner \} from "\.\.\/\.\.\/work-orders\/components\/StaleDataBanner"/);
+  assert.match(readFileSync(PAGE_FILE, "utf8"), /import \{ StaleDataBanner \} from "\.\.\/\.\.\/\.\.\/components\/patterns\/StaleDataBanner"/);
   const stale = render({ state: { kind: "data", roles: ROLES, stale: true, lastUpdatedAt: "2026-12-05T15:00:00.000Z" } });
   assert.match(stale, /data-state="stale"/);
   assert.match(stale, /Dados desatualizados/);

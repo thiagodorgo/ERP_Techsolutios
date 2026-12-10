@@ -35,6 +35,7 @@ import {
 import {
   TENANT_ADMIN_ROLE,
   assertSelfChangeAllowed,
+  assertTenantAdminAssignmentAllowed,
   lastTenantAdminError,
   removesActiveTenantAdmin,
 } from "./tenant-admin-guard.js";
@@ -212,6 +213,8 @@ export class CoreSaasRegistry {
       input.roles.map((role) => assertAssignableRole(this.validateRole(role))),
     );
 
+    assertTenantAdminAssignmentAllowed({ actorRoles: actor?.roles, currentRoles: [], nextRoles: roles });
+
     // B-USERS-ACESSO-SEG (S6, ajuste 9 da crítica) — espelho do índice único (tenant_id, email) do
     // caminho Prisma: e-mail repetido na MESMA organização → 409, nada é gravado. Outra organização
     // aceita o mesmo e-mail (o e-mail nunca decide entre organizações).
@@ -349,6 +352,8 @@ export class CoreSaasRegistry {
       current,
       next,
     });
+
+    assertTenantAdminAssignmentAllowed({ actorRoles: actor?.roles, currentRoles: user.roles, nextRoles: hasRoles ? roles : undefined });
 
     if (removesActiveTenantAdmin(current, next)) {
       const otherActiveAdmins = this.store
