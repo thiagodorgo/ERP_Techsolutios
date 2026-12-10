@@ -511,6 +511,7 @@
  "POST /api/v1/impound-processes/:processId/checklist-runs": "{patios}",
  "POST /api/v1/impound-processes/:processId/documents": "{patios}",
  "POST /api/v1/impound-processes/:processId/documents/:documentId/versions": "{patios}",
+ "POST /api/v1/impound-processes/:processId/exits": "{patios}",
  "POST /api/v1/impound-processes/:processId/external-owner-lookup": "{patios}",
  "POST /api/v1/impound-processes/:processId/external-vehicle-lookup": "{patios}",
  "POST /api/v1/impound-processes/:processId/inspection/complete": "{patios}",

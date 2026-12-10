@@ -23,6 +23,7 @@ import {
 } from "../src/modules/portal-shared/index.js";
 import {
   createMemoryImpoundService,
+  getMemoryImpoundRepositoryForTests,
   resetImpoundRuntimeForTests,
 } from "../src/modules/impound/impound.service.js";
 import {
@@ -38,7 +39,7 @@ import {
   resetJurisdictionRuntimeForTests,
 } from "../src/modules/jurisdiction/jurisdiction.service.js";
 import { InMemoryPortalReleaseRequestRepository } from "../src/modules/owner-portal/index.js";
-import type { ImpoundActorContext } from "../src/modules/impound/impound.types.js";
+import type { ImpoundActorContext, ImpoundProcess } from "../src/modules/impound/impound.types.js";
 
 const TENANT = randomUUID();
 const LOG_SECRET = "test-portal-log-secret";
@@ -125,9 +126,9 @@ function buildHarness(overrides: { antiAbuse?: Partial<AntiAbuseConfig>; minLate
   return { accessLog, antiAbuse, service, challengeStore };
 }
 
-async function seedProcess(input: { plate: string; renavam: string; yardId?: string; originAuthority?: string }): Promise<void> {
+async function seedProcess(input: { plate: string; renavam: string; yardId?: string; originAuthority?: string }): Promise<ImpoundProcess> {
   const impound = createMemoryImpoundService();
-  await impound.create(actor(), {
+  return impound.create(actor(), {
     profile_id: randomUUID(),
     origin_authority: input.originAuthority ?? "Órgão Autuante XPTO",
     vehicle_plate: input.plate,
@@ -367,6 +368,47 @@ test("§2.8: resposta FOUND minimizada — allowlist de 6 campos, SEM UUID/orige
     assert.equal(res.text.includes("44444444444"), false);
     assert.equal(publicText.toLowerCase().includes("tenant"), false);
     assert.equal(res.text.includes(TENANT), false);
+  });
+});
+
+test("T-13: lookup e dossie publicos rotulam TRANSFERRED_OUT sem expor o ato privado", async () => {
+  const { service } = buildHarness();
+  const privateRef = "DESTINO-PRIVADO-NAO-PODE-VAZAR";
+  const privateReason = "Motivo privado da transferencia";
+  const process = await seedProcess({ plate: "TRF1A23", renavam: "12345678901" });
+  getMemoryImpoundRepositoryForTests().seedProcessForTests({ ...process, status: "TRANSFERRED_OUT" });
+
+  await withApp(service, async (baseUrl) => {
+    const lookup = await lookupFlow(baseUrl, { plate: "TRF1A23", renavam: "12345678901" });
+    assert.equal(lookup.status, 200, lookup.text);
+    const found = JSON.parse(lookup.text) as {
+      data: { found: boolean; process: Record<string, unknown>; session: string };
+    };
+    assert.equal(found.data.found, true);
+    assert.equal(found.data.process.status, "TRANSFERRED_OUT");
+    assert.equal(found.data.process.statusLabel, "Transferido");
+    assert.deepEqual(
+      Object.keys(found.data.process).sort(),
+      ["enteredAt", "statusLabel", "status", "totalDueLabel", "yardPublicAddress", "yardPublicName"].sort(),
+    );
+
+    const dossierResponse = await fetch(`${baseUrl}/portal/v1/owner/dossier`, {
+      headers: { authorization: `Bearer ${found.data.session}` },
+    });
+    const dossierText = await dossierResponse.text();
+    assert.equal(dossierResponse.status, 200, dossierText);
+    const dossier = JSON.parse(dossierText) as { data: Record<string, unknown> };
+    assert.equal(dossier.data.status, "TRANSFERRED_OUT");
+    assert.equal(dossier.data.statusLabel, "Transferido");
+
+    const publicText = JSON.stringify({ lookup: found.data.process, dossier: dossier.data });
+    assert.equal(UUID_RE.test(publicText), false, "lookup/dossie nao podem expor UUID interno");
+    assert.equal(publicText.includes(TENANT), false);
+    assert.equal(publicText.includes(privateRef), false);
+    assert.equal(publicText.includes(privateReason), false);
+    assert.equal(publicText.toLowerCase().includes("tenant_id"), false);
+    assert.equal(publicText.toLowerCase().includes("destination_ref"), false);
+    assert.equal(publicText.toLowerCase().includes("reason"), false);
   });
 });
 
