@@ -11,6 +11,7 @@ import {
   resetImpoundRuntimeForTests,
 } from "../src/modules/impound/impound.service.js";
 import { ImpoundError, type ImpoundActorContext, type ImpoundProcess } from "../src/modules/impound/impound.types.js";
+import { getMemoryYardRepositoryForTests } from "../src/modules/yard/yard.service.js";
 
 // B-LEG-M01-01a (T-04) - dominio da saida para outro destino em memoria (sem banco): origem permitida/negada,
 // data informada dentro dos limites, subtipo de furto e congelamento da data de saida. A contraprova de banco
@@ -154,6 +155,19 @@ test("T-04: sem permissao de transicao a saida e recusada com 403", async () => 
 
 test("T-05: saida SAME_TENANT_YARD cria passagem ligada com origin_process_id", async () => {
   const ctx = seeded();
+  const yardRepository = getMemoryYardRepositoryForTests();
+  const sourceYard = await yardRepository.createYard({
+    tenantId: ctx.tenantId,
+    name: "Patio de origem",
+    address: "Endereco de teste",
+    timezone: "America/Sao_Paulo",
+  });
+  const sourceArea = await yardRepository.createArea({ tenantId: ctx.tenantId, yardId: sourceYard.id, kind: "BLOCK", name: "Q1" });
+  const sourceSpot = await yardRepository.createSpot({ tenantId: ctx.tenantId, areaId: sourceArea.id, code: "A-01" });
+  await yardRepository.allocate({ tenantId: ctx.tenantId, spotId: sourceSpot.id, processId: ctx.processId, actorId: ctx.actor.userId });
+  getMemoryImpoundRepositoryForTests().seedProcessForTests(
+    buildProcess({ tenantId: ctx.tenantId, id: ctx.processId, yardId: sourceYard.id }),
+  );
   const destYardId = randomUUID();
   const destSpotId = randomUUID();
   const exitAt = new Date();
@@ -169,6 +183,9 @@ test("T-05: saida SAME_TENANT_YARD cria passagem ligada com origin_process_id", 
   assert.equal(result.linkedProcess!.originProcessId, ctx.processId, "linkedProcess.originProcessId referencia o processo de origem");
   assert.equal(result.linkedProcess!.status, "IN_REMOVAL", "passagem ligada nasce em IN_REMOVAL");
   assert.equal(result.linkedProcess!.yardId, destYardId, "linkedProcess herda o patio de destino");
+  const vacatedSpot = await yardRepository.findSpotById(ctx.tenantId, sourceSpot.id);
+  assert.equal(vacatedSpot?.status, "FREE", "a vaga de origem fica livre");
+  assert.equal(vacatedSpot?.currentProcessId, undefined, "a vaga de origem perde o vinculo com o processo transferido");
 });
 
 test("T-05: saida para destino externo NAO cria passagem ligada", async () => {

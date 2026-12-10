@@ -716,6 +716,15 @@ export class InMemoryImpoundRepository implements ImpoundRepository {
     };
     this.processExits.set(exit.id, exit);
 
+    if (this.yardRepository && process.yardId) {
+      const occupiedSpot = (await this.yardRepository.listSpotsByYard({ tenantId: input.tenantId, yardId: process.yardId })).find(
+        (spot) => spot.currentProcessId === process.id,
+      );
+      if (occupiedSpot) {
+        await this.yardRepository.vacate({ tenantId: input.tenantId, spotId: occupiedSpot.id, actorId: input.actorId });
+      }
+    }
+
     const patched: ImpoundProcess = { ...process, status: "TRANSFERRED_OUT", frozenAt: process.frozenAt ?? input.exitAt };
     const appended = this.appendInternal(patched, {
       type: "STATUS_CHANGE",

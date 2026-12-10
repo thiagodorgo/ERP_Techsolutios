@@ -189,7 +189,7 @@ if (!connectionString) {
     await admin?.$disconnect();
   });
 
-  test("[M1] o texto da migracao: BEGIN; ... COMMIT;, sem concessao de privilegio, corpo aditivo de 16 sentencas", () => {
+  test("[M1] o texto da migracao: BEGIN; ... COMMIT;, sem GRANT, corpo aditivo de 16 sentencas", () => {
     const sql = migrationSql();
     const sentencas = bodyStatements();
     assert.equal(sentencas.length, SENTENCAS_DO_CORPO, `o corpo tem ${SENTENCAS_DO_CORPO} sentencas`);

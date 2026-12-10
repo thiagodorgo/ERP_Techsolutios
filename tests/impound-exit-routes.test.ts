@@ -28,7 +28,7 @@ function seededProcess(tenantId: string, id: string, overrides: Partial<ImpoundP
   };
 }
 
-test("T-03: a rota de saida para outro destino exige contexto/permissao e devolve o ato pelo DTO allowlist", async () => {
+test("T-03/T-13: a rota de saida para outro destino exige contexto/permissao e devolve o ato pelo DTO allowlist", async () => {
   await withImpoundExitApi(async ({ baseUrl, seed }) => {
     const processId = randomUUID();
     getMemoryImpoundRepositoryForTests().seedProcessForTests(seededProcess(seed.tenantA.id, processId));
