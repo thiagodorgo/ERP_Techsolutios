@@ -69,6 +69,7 @@ export async function registerEdict(context: AuctionApiContext, processId: strin
       round_number: input.roundNumber,
       edict_reference: input.edictReference.trim(),
     };
+    body.classification = input.classification;
     if (input.edictPlatform?.trim()) body.edict_platform = input.edictPlatform.trim();
     if (input.publishedAt?.trim()) body.published_at = input.publishedAt.trim();
     if (input.auctioneerRef?.trim()) body.auctioneer_ref = input.auctioneerRef.trim();
