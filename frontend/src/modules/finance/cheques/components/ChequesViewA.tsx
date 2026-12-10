@@ -3,8 +3,8 @@ import { useState } from "react";
 import { Link } from "react-router-dom";
 
 import { KpiStatCard, PageHeader } from "../../../../components/patterns";
-import { StaleDataBanner } from "../../../work-orders/components/StaleDataBanner";
-import { StatePanel, StatePanelAction } from "../../../work-orders/components/StatePanel";
+import { StaleDataBanner } from "../../../../components/patterns/StaleDataBanner";
+import { StatePanel, StatePanelAction } from "../../../../components/patterns/StatePanel";
 import { CHEQUE_STATUS_LABELS } from "../cheque-actions";
 import { formatMoney } from "../cheque-cash-impact";
 import { CHEQUE_STATUSES, type Cheque, type ChequeDirection, type ChequeStatus } from "../cheques.types";
