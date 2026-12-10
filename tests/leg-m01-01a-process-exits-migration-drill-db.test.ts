@@ -79,6 +79,42 @@ type Catalogo = {
   originColumn: number;
   originFk: number;
   originIdx: number;
+  indexDefs: Record<string, string>;
+  constraintDefs: Record<string, string>;
+  policyDefs: Record<string, { qual: string; withCheck: string }>;
+};
+
+function normalizeDefinition(value: string): string {
+  return value.replace(/\s+/g, " ").replaceAll('"', "").trim().toLowerCase();
+}
+
+const INDEX_DEFS = Object.fromEntries([
+  ["impound_processes_tenant_id_origin_process_id_idx", "CREATE INDEX impound_processes_tenant_id_origin_process_id_idx ON public.impound_processes USING btree (tenant_id, origin_process_id)"],
+  ["process_exits_pkey", "CREATE UNIQUE INDEX process_exits_pkey ON public.process_exits USING btree (id)"],
+  ["process_exits_tenant_id_destination_type_idx", "CREATE INDEX process_exits_tenant_id_destination_type_idx ON public.process_exits USING btree (tenant_id, destination_type)"],
+  ["process_exits_tenant_id_destination_yard_id_idx", "CREATE INDEX process_exits_tenant_id_destination_yard_id_idx ON public.process_exits USING btree (tenant_id, destination_yard_id)"],
+  ["process_exits_tenant_id_exit_at_idx", "CREATE INDEX process_exits_tenant_id_exit_at_idx ON public.process_exits USING btree (tenant_id, exit_at)"],
+  ["process_exits_tenant_id_id_key", "CREATE UNIQUE INDEX process_exits_tenant_id_id_key ON public.process_exits USING btree (tenant_id, id)"],
+  ["process_exits_tenant_id_kind_idx", "CREATE INDEX process_exits_tenant_id_kind_idx ON public.process_exits USING btree (tenant_id, kind)"],
+  ["process_exits_tenant_id_process_id_key", "CREATE UNIQUE INDEX process_exits_tenant_id_process_id_key ON public.process_exits USING btree (tenant_id, process_id)"],
+].map(([name, definition]) => [name, normalizeDefinition(definition)]));
+
+const CONSTRAINT_DEFS = Object.fromEntries([
+  ["impound_processes_tenant_id_origin_process_id_fkey", "FOREIGN KEY (tenant_id, origin_process_id) REFERENCES impound_processes(tenant_id, id) ON UPDATE CASCADE ON DELETE RESTRICT"],
+  ["process_exits_debt_open_amount_nonnegative_ck", "CHECK (((debt_open_amount IS NULL) OR (debt_open_amount >= (0)::numeric)))"],
+  ["process_exits_destination_type_ck", "CHECK ((destination_type = ANY (ARRAY['AUTHORITY'::text, 'SAME_TENANT_YARD'::text, 'REPAIR'::text, 'THEFT_REPORT'::text, 'OTHER'::text])))"],
+  ["process_exits_judicial_form_ck", "CHECK (((kind <> 'JUDICIAL'::text) OR ((court_case_number IS NOT NULL) AND (court_name IS NOT NULL) AND (officer_name IS NOT NULL) AND (order_reference IS NOT NULL))))"],
+  ["process_exits_kind_ck", "CHECK ((kind = ANY (ARRAY['OTHER_DESTINATION'::text, 'JUDICIAL'::text])))"],
+  ["process_exits_tenant_id_destination_yard_id_fkey", "FOREIGN KEY (tenant_id, destination_yard_id) REFERENCES yards(tenant_id, id) ON UPDATE CASCADE ON DELETE RESTRICT"],
+  ["process_exits_tenant_id_fkey", "FOREIGN KEY (tenant_id) REFERENCES tenants(id) ON UPDATE CASCADE ON DELETE RESTRICT"],
+  ["process_exits_tenant_id_process_id_fkey", "FOREIGN KEY (tenant_id, process_id) REFERENCES impound_processes(tenant_id, id) ON UPDATE CASCADE ON DELETE RESTRICT"],
+].map(([name, definition]) => [name, normalizeDefinition(definition)]));
+
+const POLICY_DEFS = {
+  [POLICY]: {
+    qual: normalizeDefinition("(tenant_id = (NULLIF(current_setting('app.current_tenant_id'::text, true), ''::text))::uuid)"),
+    withCheck: normalizeDefinition("(tenant_id = (NULLIF(current_setting('app.current_tenant_id'::text, true), ''::text))::uuid)"),
+  },
 };
 
 const VAZIO: Catalogo = {
@@ -93,6 +129,9 @@ const VAZIO: Catalogo = {
   originColumn: 0,
   originFk: 0,
   originIdx: 0,
+  indexDefs: {},
+  constraintDefs: {},
+  policyDefs: {},
 };
 
 const CHEIO: Catalogo = {
@@ -107,6 +146,9 @@ const CHEIO: Catalogo = {
   originColumn: 1,
   originFk: 1,
   originIdx: 1,
+  indexDefs: INDEX_DEFS,
+  constraintDefs: CONSTRAINT_DEFS,
+  policyDefs: POLICY_DEFS,
 };
 
 async function catalog(db: any): Promise<Catalogo> {
@@ -128,11 +170,33 @@ async function catalog(db: any): Promise<Catalogo> {
       (SELECT count(*)::int FROM pg_constraint WHERE conname = '${IMPOUND_ORIGIN_FK}' AND contype = 'f') AS "originFk",
       (SELECT count(*)::int FROM pg_index i JOIN pg_class c ON c.oid = i.indexrelid WHERE c.relname = '${IMPOUND_ORIGIN_IDX}') AS "originIdx"`,
   )) as Catalogo[];
+  const indexRows = (await db.$queryRawUnsafe(
+    `SELECT c.relname::text AS name, pg_get_indexdef(c.oid) AS definition
+       FROM pg_class c WHERE c.relname = ANY($1::text[]) ORDER BY c.relname`,
+    [...INDEXES, IMPOUND_ORIGIN_IDX],
+  )) as Array<{ name: string; definition: string }>;
+  const constraintRows = (await db.$queryRawUnsafe(
+    `SELECT conname::text AS name, pg_get_constraintdef(oid) AS definition
+       FROM pg_constraint WHERE conname = ANY($1::text[]) ORDER BY conname`,
+    [...CHECKS, ...FKS, IMPOUND_ORIGIN_FK],
+  )) as Array<{ name: string; definition: string }>;
+  const policyRows = (await db.$queryRawUnsafe(
+    `SELECT policyname::text AS name, qual::text, with_check::text AS "withCheck"
+       FROM pg_policies WHERE tablename = $1 AND policyname = $2 ORDER BY policyname`,
+    TABLE,
+    POLICY,
+  )) as Array<{ name: string; qual: string; withCheck: string }>;
   return {
     ...row!,
     indexes: [...row!.indexes].sort(),
     checks: [...row!.checks].sort(),
     fks: [...row!.fks].sort(),
+    indexDefs: Object.fromEntries(indexRows.map(({ name, definition }) => [name, normalizeDefinition(definition)])),
+    constraintDefs: Object.fromEntries(constraintRows.map(({ name, definition }) => [name, normalizeDefinition(definition)])),
+    policyDefs: Object.fromEntries(policyRows.map(({ name, qual, withCheck }) => [name, {
+      qual: normalizeDefinition(qual),
+      withCheck: normalizeDefinition(withCheck),
+    }])),
   };
 }
 

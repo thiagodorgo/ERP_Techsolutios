@@ -168,8 +168,16 @@ test("T-05: saida SAME_TENANT_YARD cria passagem ligada com origin_process_id", 
   getMemoryImpoundRepositoryForTests().seedProcessForTests(
     buildProcess({ tenantId: ctx.tenantId, id: ctx.processId, yardId: sourceYard.id }),
   );
-  const destYardId = randomUUID();
-  const destSpotId = randomUUID();
+  const destYard = await yardRepository.createYard({
+    tenantId: ctx.tenantId,
+    name: "Patio de destino",
+    address: "Endereco de destino",
+    timezone: "America/Sao_Paulo",
+  });
+  const destArea = await yardRepository.createArea({ tenantId: ctx.tenantId, yardId: destYard.id, kind: "BLOCK", name: "Q2" });
+  const destSpot = await yardRepository.createSpot({ tenantId: ctx.tenantId, areaId: destArea.id, code: "B-01" });
+  const destYardId = destYard.id;
+  const destSpotId = destSpot.id;
   const exitAt = new Date();
   const result = await ctx.service.exitToOtherDestination(ctx.actor, ctx.processId, body({
     destination_type: "SAME_TENANT_YARD",
@@ -186,6 +194,58 @@ test("T-05: saida SAME_TENANT_YARD cria passagem ligada com origin_process_id", 
   const vacatedSpot = await yardRepository.findSpotById(ctx.tenantId, sourceSpot.id);
   assert.equal(vacatedSpot?.status, "FREE", "a vaga de origem fica livre");
   assert.equal(vacatedSpot?.currentProcessId, undefined, "a vaga de origem perde o vinculo com o processo transferido");
+});
+
+test("T-27: saida preserva frozenAt anterior e congela processo ainda aberto", async () => {
+  const ctx = seeded();
+  const repo = getMemoryImpoundRepositoryForTests();
+  const frozenAt = new Date(Date.now() - 30_000);
+  const exitAt = new Date();
+  repo.seedProcessForTests(buildProcess({ tenantId: ctx.tenantId, id: ctx.processId, status: "AUCTION_CLOSED", frozenAt }));
+
+  const frozenResult = await ctx.service.exitToOtherDestination(
+    ctx.actor,
+    ctx.processId,
+    body({ exit_at: exitAt.toISOString() }),
+  );
+  assert.equal(frozenResult.process.frozenAt?.getTime(), frozenAt.getTime(), "o congelamento anterior e preservado byte a byte");
+
+  const open = seeded();
+  const openExitAt = new Date();
+  const openResult = await open.service.exitToOtherDestination(
+    open.actor,
+    open.processId,
+    body({ exit_at: openExitAt.toISOString() }),
+  );
+  assert.equal(openResult.process.frozenAt?.getTime(), openExitAt.getTime(), "processo sem congelamento congela na saida");
+});
+
+test("T-28: memoria recusa vaga de outro patio da mesma organizacao sem gravar o ato", async () => {
+  const ctx = seeded();
+  const repo = getMemoryImpoundRepositoryForTests();
+  const yardRepository = getMemoryYardRepositoryForTests();
+  const sourceYard = await yardRepository.createYard({ tenantId: ctx.tenantId, name: "Origem", address: "Origem", timezone: "UTC" });
+  const destinationYard = await yardRepository.createYard({ tenantId: ctx.tenantId, name: "Destino", address: "Destino", timezone: "UTC" });
+  const otherYard = await yardRepository.createYard({ tenantId: ctx.tenantId, name: "Outro", address: "Outro", timezone: "UTC" });
+  const otherArea = await yardRepository.createArea({ tenantId: ctx.tenantId, yardId: otherYard.id, kind: "BLOCK", name: "Outro" });
+  const wrongSpot = await yardRepository.createSpot({ tenantId: ctx.tenantId, areaId: otherArea.id, code: "ERR-01" });
+  repo.seedProcessForTests(buildProcess({ tenantId: ctx.tenantId, id: ctx.processId, yardId: sourceYard.id }));
+  const before = repo.processes.get(ctx.processId);
+  assert.ok(before);
+
+  await assert.rejects(
+    () => ctx.service.exitToOtherDestination(ctx.actor, ctx.processId, body({
+      destination_type: "SAME_TENANT_YARD",
+      destination_yard_id: destinationYard.id,
+      destination_spot_id: wrongSpot.id,
+    })),
+    isImpoundError(400, "destination_spot_yard_mismatch"),
+  );
+
+  const after = repo.processes.get(ctx.processId);
+  assert.equal(after?.status, before!.status);
+  assert.equal(after?.frozenAt, before!.frozenAt);
+  assert.equal((await yardRepository.findSpotById(ctx.tenantId, wrongSpot.id))?.status, "FREE");
 });
 
 test("T-05: saida para destino externo NAO cria passagem ligada", async () => {

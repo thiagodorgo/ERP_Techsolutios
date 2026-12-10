@@ -69,11 +69,17 @@ test("T-05: rota real transfere entre patios numa unica passagem ligada e destin
     const destinationYard = await admin.yard.create({
       data: { tenant_id: tenant.id, name: "Patio destino T-05", address: "Endereco destino" },
     });
+    const otherYard = await admin.yard.create({
+      data: { tenant_id: tenant.id, name: "Outro patio T-28", address: "Endereco outro" },
+    });
     const sourceArea = await admin.yardArea.create({
       data: { tenant_id: tenant.id, yard_id: sourceYard.id, kind: "BLOCK", name: "Origem" },
     });
     const destinationArea = await admin.yardArea.create({
       data: { tenant_id: tenant.id, yard_id: destinationYard.id, kind: "BLOCK", name: "Destino" },
+    });
+    const otherArea = await admin.yardArea.create({
+      data: { tenant_id: tenant.id, yard_id: otherYard.id, kind: "BLOCK", name: "Outro" },
     });
 
     const seedProcess = async (tag: string) => {
@@ -115,8 +121,12 @@ test("T-05: rota real transfere entre patios numa unica passagem ligada e destin
 
     const local = await seedProcess("A");
     const external = await seedProcess("B");
+    const mismatch = await seedProcess("C");
     const destinationSpot = await admin.yardSpot.create({
       data: { tenant_id: tenant.id, area_id: destinationArea.id, code: "DEST-1", status: "FREE" },
+    });
+    const wrongYardSpot = await admin.yardSpot.create({
+      data: { tenant_id: tenant.id, area_id: otherArea.id, code: "WRONG-1", status: "FREE" },
     });
 
     const app = createApp(new MemoryCoreSaasAdapter(core));
@@ -172,6 +182,43 @@ test("T-05: rota real transfere entre patios numa unica passagem ligada e destin
       where: { tenant_id: tenant.id, status: "OCCUPIED", current_process_id: { in: [local.process.id, linked[0]!.id] } },
     });
     assert.equal(occupiedForPair, 1, "origem e passagem ligada nunca ficam em duas vagas simultaneamente");
+
+    const beforeMismatch = await admin.impoundProcess.findUniqueOrThrow({ where: { id: mismatch.process.id } });
+    const mismatchResponse = await fetch(`${baseUrl}/api/v1/impound-processes/${mismatch.process.id}/exits`, {
+      method: "POST",
+      headers,
+      body: JSON.stringify({
+        destination_type: "SAME_TENANT_YARD",
+        destination_yard_id: destinationYard.id,
+        destination_spot_id: wrongYardSpot.id,
+        exit_at: new Date().toISOString(),
+        reason: "T-28 vaga de outro patio",
+      }),
+    });
+    const mismatchBody = (await mismatchResponse.json()) as Json;
+    assert.equal(mismatchResponse.status, 400, JSON.stringify(mismatchBody));
+    assert.equal(mismatchBody.error?.reason, "destination_spot_yard_mismatch");
+
+    const observer = createPrismaClient(connectionString);
+    try {
+      const [processAfter, sourceAfterMismatch, wrongAfter, exitCount, linkedCount] = await Promise.all([
+        observer.impoundProcess.findUniqueOrThrow({ where: { id: mismatch.process.id } }),
+        observer.yardSpot.findUniqueOrThrow({ where: { id: mismatch.spot.id } }),
+        observer.yardSpot.findUniqueOrThrow({ where: { id: wrongYardSpot.id } }),
+        observer.processExit.count({ where: { tenant_id: tenant.id, process_id: mismatch.process.id } }),
+        observer.impoundProcess.count({ where: { tenant_id: tenant.id, origin_process_id: mismatch.process.id } }),
+      ]);
+      assert.equal(processAfter.status, beforeMismatch.status);
+      assert.equal(processAfter.frozen_at?.getTime(), beforeMismatch.frozen_at?.getTime());
+      assert.equal(sourceAfterMismatch.status, "OCCUPIED");
+      assert.equal(sourceAfterMismatch.current_process_id, mismatch.process.id);
+      assert.equal(wrongAfter.status, "FREE");
+      assert.equal(wrongAfter.current_process_id, null);
+      assert.equal(exitCount, 0);
+      assert.equal(linkedCount, 0);
+    } finally {
+      await observer.$disconnect();
+    }
 
     const externalResponse = await fetch(`${baseUrl}/api/v1/impound-processes/${external.process.id}/exits`, {
       method: "POST",

@@ -699,6 +699,28 @@ export class InMemoryImpoundRepository implements ImpoundRepository {
     if (input.destinationType === "SAME_TENANT_YARD" && (!input.destinationYardId || !input.destinationSpotId)) {
       throw new ImpoundError(400, "IMPOUND_INVALID", "required_field", "destinationYardId and destinationSpotId are required.");
     }
+    if (input.destinationType === "SAME_TENANT_YARD") {
+      const destinationYard = await this.yardRepository?.findYardById(input.tenantId, input.destinationYardId!);
+      if (!destinationYard) {
+        throw new ImpoundError(404, "IMPOUND_NOT_FOUND", "destination_yard_not_found", "O patio de destino nao foi encontrado.");
+      }
+      const destinationSpot = await this.yardRepository?.findSpotById(input.tenantId, input.destinationSpotId!);
+      if (!destinationSpot) {
+        throw new ImpoundError(404, "IMPOUND_NOT_FOUND", "destination_spot_not_found", "A vaga de destino nao foi encontrada.");
+      }
+      const belongsToDestination = (await this.yardRepository!.listSpotsByYard({
+        tenantId: input.tenantId,
+        yardId: input.destinationYardId!,
+      })).some((spot) => spot.id === destinationSpot.id);
+      if (!belongsToDestination) {
+        throw new ImpoundError(
+          400,
+          "IMPOUND_INVALID",
+          "destination_spot_yard_mismatch",
+          "destinationSpotId must belong to destinationYardId.",
+        );
+      }
+    }
     const exit: ProcessExit = {
       id: randomUUID(),
       tenantId: input.tenantId,

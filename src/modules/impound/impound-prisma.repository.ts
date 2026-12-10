@@ -76,6 +76,7 @@ const ENTRY_CORRECTION_TX_TIMEOUT_MS = 60_000;
 type LockedProcessRow = {
   readonly status: string;
   readonly entered_at: Date | null;
+  readonly frozen_at: Date | null;
   // B-LEG-M12-12C — a data declarada na criação vira entered_at na recepção (lida sob a MESMA trava).
   readonly declared_entered_at: Date | null;
   readonly custody_seq_head: number;
@@ -801,7 +802,7 @@ export class PrismaImpoundRepository implements ImpoundRepository {
   // SELECT ... FOR UPDATE do processo — serializa appends concorrentes no MESMO processo (anti-corrida da FSM).
   private async lockProcess(tenantId: string, processId: string): Promise<LockedProcessRow | undefined> {
     const rows = await this.client.$queryRaw<LockedProcessRow[]>`
-      SELECT status, entered_at, declared_entered_at, custody_seq_head, custody_hash_head
+      SELECT status, entered_at, frozen_at, declared_entered_at, custody_seq_head, custody_hash_head
       FROM impound_processes
       WHERE tenant_id = ${tenantId}::uuid AND id = ${processId}::uuid
       FOR UPDATE
@@ -1383,6 +1384,18 @@ export class PrismaImpoundRepository implements ImpoundRepository {
       if (!yards[0]) {
         throw new ImpoundError(404, "IMPOUND_NOT_FOUND", "destination_yard_not_found", "O patio de destino nao foi encontrado.");
       }
+      const spotScope = await this.findSpotAccessScope(input.tenantId, input.destinationSpotId);
+      if (!spotScope) {
+        throw new ImpoundError(404, "IMPOUND_NOT_FOUND", "destination_spot_not_found", "A vaga de destino nao foi encontrada.");
+      }
+      if (spotScope.yardId !== input.destinationYardId) {
+        throw new ImpoundError(
+          400,
+          "IMPOUND_INVALID",
+          "destination_spot_yard_mismatch",
+          "destinationSpotId must belong to destinationYardId.",
+        );
+      }
       destinationYardId = input.destinationYardId;
       destinationSpotId = input.destinationSpotId;
     }
@@ -1405,7 +1418,7 @@ export class PrismaImpoundRepository implements ImpoundRepository {
 
     await this.client.impoundProcess.update({
       where: { id: input.processId },
-      data: { status: "TRANSFERRED_OUT", frozen_at: input.exitAt },
+      data: { status: "TRANSFERRED_OUT", ...(locked.frozen_at ? {} : { frozen_at: input.exitAt }) },
     });
 
     const appended = await this.insertEventTx(input.tenantId, input.processId, locked.custody_seq_head, locked.custody_hash_head, {
