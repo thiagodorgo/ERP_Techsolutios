@@ -152,6 +152,25 @@ export type ReleaseTermYard = { readonly addressLine: string; readonly neighborh
 /** receivedTotal = string canônica "0.00" ("" sem quitação); paidAt/releasedAt = instantes ISO ou null. */
 export type ReleaseTermAmount = { readonly receivedTotal: string; readonly paidAt: string | null; readonly releasedAt: string | null };
 
+export type TermChargeItem = {
+  readonly name: string;
+  readonly billingModeLabel: string;
+  readonly quantity: string;
+  readonly maxQuantity: string | null;
+  readonly unitAmount: string;
+  readonly total: string;
+  readonly periodText: string | null;
+};
+
+export type TermCharges = {
+  readonly items: readonly TermChargeItem[];
+  readonly showMaxQuantity: boolean;
+  readonly showPeriod: boolean;
+  readonly total: string;
+  readonly currency: string;
+  readonly observation: string;
+};
+
 export type ReleaseTerm = {
   readonly kind: ReleaseKind;
   /** "DEFAULT" | "PRF" no contrato; valor desconhecido é preservado e a folha cai no título comum. */
@@ -162,5 +181,7 @@ export type ReleaseTerm = {
   readonly recipient: ReleaseTermRecipient;
   readonly yard: ReleaseTermYard;
   readonly amount: ReleaseTermAmount;
+  /** Itens cobrados já projetados pelo servidor; null é aceito defensivamente para respostas antigas/retidas. */
+  readonly charges: TermCharges | null;
   readonly personalDataMasked: boolean;
 };

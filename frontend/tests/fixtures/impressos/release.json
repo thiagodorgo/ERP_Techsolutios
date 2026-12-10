@@ -438,6 +438,7 @@
       "recipient",
       "yard",
       "amount",
+      "charges",
       "personalDataMasked"
     ],
     "issuer": [
@@ -536,6 +537,7 @@
           "paidAt": "2026-07-24T15:00:00.000Z",
           "releasedAt": "2026-07-25T15:00:00.000Z"
         },
+        "charges": null,
         "personalDataMasked": false
       },
       "props": {},
@@ -658,6 +660,7 @@
           "paidAt": null,
           "releasedAt": "2026-07-25T15:00:00.000Z"
         },
+        "charges": null,
         "personalDataMasked": false
       },
       "props": {},
@@ -780,6 +783,7 @@
           "paidAt": "2026-07-24T15:00:00.000Z",
           "releasedAt": "2026-07-25T15:00:00.000Z"
         },
+        "charges": null,
         "personalDataMasked": false
       },
       "props": {
@@ -904,6 +908,7 @@
           "paidAt": "2026-07-24T15:00:00.000Z",
           "releasedAt": null
         },
+        "charges": null,
         "personalDataMasked": false
       },
       "props": {
@@ -1029,6 +1034,7 @@
           "paidAt": "2026-07-24T15:00:00.000Z",
           "releasedAt": "2026-07-25T15:00:00.000Z"
         },
+        "charges": null,
         "personalDataMasked": false
       },
       "props": {},
@@ -1151,6 +1157,7 @@
           "paidAt": "2026-07-24T15:00:00.000Z",
           "releasedAt": "2026-07-25T15:00:00.000Z"
         },
+        "charges": null,
         "personalDataMasked": false
       },
       "props": {},
@@ -1273,6 +1280,7 @@
           "paidAt": "2026-07-24T15:00:00.000Z",
           "releasedAt": "2026-07-25T15:00:00.000Z"
         },
+        "charges": null,
         "personalDataMasked": false
       },
       "props": {
@@ -1397,6 +1405,7 @@
           "paidAt": "2026-07-24T15:00:00.000Z",
           "releasedAt": "2026-07-25T15:00:00.000Z"
         },
+        "charges": null,
         "personalDataMasked": false
       },
       "props": {},
@@ -1519,6 +1528,7 @@
           "paidAt": "2026-07-24T15:00:00.000Z",
           "releasedAt": "2026-07-25T15:00:00.000Z"
         },
+        "charges": null,
         "personalDataMasked": false
       },
       "props": {},
@@ -1641,6 +1651,7 @@
           "paidAt": "2026-07-24T15:00:00.000Z",
           "releasedAt": "2026-07-25T15:00:00.000Z"
         },
+        "charges": null,
         "personalDataMasked": false
       },
       "props": {},
@@ -1763,6 +1774,7 @@
           "paidAt": "2026-07-24T15:00:00.000Z",
           "releasedAt": "2026-07-25T15:00:00.000Z"
         },
+        "charges": null,
         "personalDataMasked": false
       },
       "props": {},
@@ -1885,6 +1897,7 @@
           "paidAt": "2026-07-24T15:00:00.000Z",
           "releasedAt": "2026-07-25T15:00:00.000Z"
         },
+        "charges": null,
         "personalDataMasked": true
       },
       "props": {},
@@ -2007,6 +2020,7 @@
           "paidAt": "2026-07-24T15:00:00.000Z",
           "releasedAt": "2026-07-25T15:00:00.000Z"
         },
+        "charges": null,
         "personalDataMasked": false
       },
       "props": {},
@@ -2129,6 +2143,7 @@
           "paidAt": "2026-07-24T15:00:00.000Z",
           "releasedAt": "2026-07-25T15:00:00.000Z"
         },
+        "charges": null,
         "personalDataMasked": false
       },
       "props": {
@@ -2253,6 +2268,7 @@
           "paidAt": "2026-07-24T15:00:00.000Z",
           "releasedAt": "2026-07-25T15:00:00.000Z"
         },
+        "charges": null,
         "personalDataMasked": false
       },
       "props": {
@@ -2377,6 +2393,7 @@
           "paidAt": "2026-07-24T15:00:00.000Z",
           "releasedAt": "2026-07-25T15:00:00.000Z"
         },
+        "charges": null,
         "personalDataMasked": false
       },
       "props": {
@@ -2452,5 +2469,22 @@
         "footnote"
       ]
     }
+  },
+  "chargeCases": {
+    "items1": { "count": 1, "observation": "", "showMaxQuantity": false, "showPeriod": false, "tableBottom": 406.1, "fitMold": true },
+    "items5WithObservation": { "count": 5, "observation": "Estadia e remoção cobradas conforme o contrato administrativo.", "showMaxQuantity": false, "showPeriod": false, "tableBottom": 478.3, "fitMold": true },
+    "items9": { "count": 9, "observation": "", "showMaxQuantity": false, "showPeriod": false, "tableBottom": 550.5, "fitMold": true },
+    "itemsNone": { "count": 0, "observation": "", "showMaxQuantity": false, "showPeriod": false, "tableBottom": 388.05, "fitMold": true },
+    "itemsMax": { "count": 1, "observation": "", "showMaxQuantity": true, "showPeriod": false, "tableBottom": 406.1, "fitMold": true },
+    "itemsPeriod": { "count": 2, "observation": "", "showMaxQuantity": false, "showPeriod": true, "tableBottom": 424.15, "fitMold": true },
+    "itemsMaxAndPeriod": { "count": 1, "observation": "", "showMaxQuantity": true, "showPeriod": true, "tableBottom": 406.1, "fitMold": true },
+    "itemsNetAdjusted": { "count": 1, "observation": "", "showMaxQuantity": false, "showPeriod": false, "tableBottom": 406.1, "fitMold": true, "adjusted": true },
+    "chargesWithheld": { "withheld": true },
+    "items6WithObservation": { "count": 6, "observation": "Estadia e remoção cobradas conforme o contrato administrativo.", "showMaxQuantity": false, "showPeriod": false, "tableBottom": 496.35, "fitMold": false },
+    "items10": { "count": 10, "observation": "", "showMaxQuantity": false, "showPeriod": false, "tableBottom": 568.55, "fitMold": false },
+    "items12": { "count": 12, "observation": "", "showMaxQuantity": false, "showPeriod": false, "tableBottom": 604.65, "fitMold": false },
+    "items13": { "count": 13, "observation": "", "showMaxQuantity": false, "showPeriod": false, "tableBottom": 622.7, "fitMold": false },
+    "observationLong": { "count": 1, "observation": "A permanência do veículo no pátio, incluindo remoção, custódia, estadia e vigilância 24 horas, foi cobrada conforme o contrato administrativo vigente com a autoridade de trânsito competente e está integralmente quitada pelo responsável pela retirada do veículo no ato da liberação do pátio ao final d", "showMaxQuantity": false, "showPeriod": false, "tableBottom": 406.1, "fitMold": false },
+    "nameOverflow": { "count": 1, "observation": "", "showMaxQuantity": false, "showPeriod": false, "tableBottom": 470.5, "fitMold": false, "name": "Diária de permanência do veículo no pátio referente ao período contratado com a autoridade competente, acrescida de taxas administrativas e custos operacionais de guarda, conforme legislação municipal vigente e contrato de prestação de serviços públicos de remoção e custódia assinado pelas partes envolvidas no processo administrativo de recolhimento do automóvel apreendido em via pública por infração de trânsito" }
   }
 }
