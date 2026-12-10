@@ -10,7 +10,7 @@ import { useAuth } from "../../../providers/AuthProvider";
 import { usePermissions } from "../../../providers/PermissionProvider";
 import { useTenantContext } from "../../../providers/TenantProvider";
 import { useScreenAppearance } from "../../appearance/useScreenAppearance";
-import { StaleDataBanner } from "../../work-orders/components/StaleDataBanner";
+import { StaleDataBanner } from "../../../components/patterns/StaleDataBanner";
 import { useAccessHistory } from "../../sessions/useAccessHistory";
 import { useSessions } from "../../sessions/useSessions";
 import { AccessGrantDialog } from "../components/AccessGrantDialog";

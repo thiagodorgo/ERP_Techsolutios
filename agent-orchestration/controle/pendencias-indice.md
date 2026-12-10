@@ -27,15 +27,15 @@
 
 | | qtde |
 |---|---:|
-| Cabecalhos `## P-` | **1548** |
-| IDs distintos | 1532 |
+| Cabecalhos `## P-` | **1550** |
+| IDs distintos | 1534 |
 | **ABERTAS** | **1201** |
 | — das quais **diferidas** (balde C) | 61 |
 | — das quais **ativas nesta rodada** | **1140** |
 | **CONTRADITORIAS** (exigem decisao) | **0** |
-| FECHADAS | 343 |
+| FECHADAS | 345 |
 
-> O placar conta **cabecalhos**, nao pendencias distintas: **1548 cabecalhos para 1532 IDs**, porque
+> O placar conta **cabecalhos**, nao pendencias distintas: **1550 cabecalhos para 1534 IDs**, porque
 > **11 IDs aparecem mais de uma vez** (emendas apensadas, §A2). Quem citar "N pendencias abertas"
 > deve dizer qual das duas reguas esta usando.
 
@@ -541,7 +541,7 @@
 | `P-IMP-F2C-OPERADOR-DE-PATIO-ITENS` | 18924 | MÉDIA | sim | P-IMP-F2C-OPERADOR-DE-PATIO-ITENS (2026-12-06) — o operador de pátio vê os itens no term |
 | `P-IMP-F2C-JUDICIAL-ITENS` | 18930 | MÉDIA | sim | P-IMP-F2C-JUDICIAL-ITENS (2026-12-06) — itens e saldo no termo judicial |
 | `P-INSTAVEL-APROVDUR-T3-5S` | 18942 | MÉDIA | sim | P-INSTAVEL-APROVDUR-T3-5S (2026-12-07) — `tests/b-aprov-duraveis-atomic-db.test.ts` T3(i |
-| `P-M14-LOTE2-PERGUNTAS-ABERTAS` | 18949 | MÉDIA | sim | P-M14-LOTE2-PERGUNTAS-ABERTAS (2026-12-07) — importador do legado: 14 das 26 perguntas d |
+| `P-TERMO-MASCARADO-SEM-PAPEL-REAL` | 18982 | MÉDIA | sim | P-TERMO-MASCARADO-SEM-PAPEL-REAL (2026-12-07) — nenhum papel real do catálogo lê o termo |
 
 ## ABERTAS · balde B — processo/registro — 672
 
@@ -1286,7 +1286,7 @@
 | `P-O6R-B05-REDIS-HOST-DNS-DIFERIDO` | 3754 | — | **a atribuir** | P-O6R-B05-REDIS-HOST-DNS-DIFERIDO (2026-08-15 — bloco B-O6R-05) |
 | `P-REDIS-DEV-LIXO-DE-FILA` | 3798 | — | **a atribuir** | P-REDIS-DEV-LIXO-DE-FILA (2026-08-15 — achado lateral da junta do PR #353) |
 
-## FECHADAS — 343
+## FECHADAS — 345
 
 | ID | linha | severidade | dono | titulo |
 |---|--:|---|---|---|
@@ -1633,3 +1633,5 @@
 | `P-TESTE-FIXTURE-COM-NOME-DE-PESSOA` | 18669 | BAIXA | sim | P-TESTE-FIXTURE-COM-NOME-DE-PESSOA (2026-11-28) — a fixture do teste do detalhe da organ |
 | `P-M10-01-CHAVE-TELA-MAIUSCULA` | 18769 | ALTA | sim | P-M10-01-CHAVE-TELA-MAIUSCULA (2026-12-05) — chave de permissão com maiúscula some do pe |
 | `P-IMP-F2B-RODAPE-CORPO` | 18906 | BAIXA | sim | P-IMP-F2B-RODAPE-CORPO (2026-12-06) — corpo da nota de rodapé do termo: 10 pt no acervo, |
+| `P-M14-LOTE2-PERGUNTAS-ABERTAS` | 18949 | MÉDIA | sim | P-M14-LOTE2-PERGUNTAS-ABERTAS (2026-12-07) — importador do legado: 14 das 26 perguntas d |
+| `P-MAPA-1-4-RESPONDIDAS` | 18976 | — | sim | P-MAPA-1-4-RESPONDIDAS (2026-12-07) — perguntas P-MAPA-1..4 do pacote de mapa AWS respon |

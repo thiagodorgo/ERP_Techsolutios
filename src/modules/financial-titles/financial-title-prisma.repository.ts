@@ -1,5 +1,7 @@
-import type { Prisma, PrismaClient } from "@prisma/client";
+import { Prisma } from "@prisma/client";
+import type { PrismaClient } from "@prisma/client";
 
+import { BUSINESS_TIMEZONE, deriveBusinessDate, parseBusinessDate } from "../../config/business-time.js";
 import { acquirePeriodLockShared } from "../../database/financial-period-lock.js";
 import { withTenantRls } from "../../database/rls.js";
 import type {
@@ -7,12 +9,19 @@ import type {
   CreateFinancialTitleInput,
   DeleteFinancialTitleResult,
   FinancialTitle,
+  FinancialTitleListAggregate,
   GuardedTitlePaymentInput,
   ListFinancialTitleInput,
   ListFinancialTitleResult,
   UpdateFinancialTitleInput,
   UpdateFinancialTitleResult,
 } from "./financial-title.types.js";
+import {
+  SEARCH_ACCENTED_CHARACTERS,
+  SEARCH_PLAIN_CHARACTERS,
+  escapeLikeNeedle,
+  normalizeSearchText,
+} from "./financial-title.validators.js";
 import { FinancialTitleError } from "./financial-title.types.js";
 import {
   PERIOD_WRITE_BLOCKING_STATUSES,
@@ -24,6 +33,7 @@ import {
   sourceAlreadyLaunchedError,
   workOrderAlreadyInvoicedError,
   type FinancialPeriodCloseRepository,
+  type FinancialTitleListAggregator,
   type FinancialTitleRepository,
 } from "./financial-title.repository.js";
 
@@ -31,7 +41,7 @@ type PrismaExecutor = PrismaClient | Prisma.TransactionClient;
 
 const NON_FINAL_EXCLUDED = ["paid", "cancelled"];
 
-export class PrismaFinancialTitleRepository implements FinancialTitleRepository {
+export class PrismaFinancialTitleRepository implements FinancialTitleRepository, FinancialTitleListAggregator {
   constructor(private readonly client: PrismaExecutor) {}
 
   async create(input: CreateFinancialTitleInput): Promise<FinancialTitle> {
@@ -86,12 +96,58 @@ export class PrismaFinancialTitleRepository implements FinancialTitleRepository 
   }
 
   async list(input: ListFinancialTitleInput): Promise<ListFinancialTitleResult> {
+    // B-LEG-M04-03a (§5.1) — COM vista, a lista é SQL cru: a ordem é o vencimento CIVIL (R9) e o total
+    // sai do MESMO predicado, contado antes do LIMIT. SEM vista, o caminho de hoje fica intocado.
+    if (input.view !== undefined) {
+      return this.listView(input);
+    }
     const where = buildWhere(input);
     const [items, total] = await Promise.all([
       this.client.financialTitle.findMany({ where, orderBy: [{ created_at: "desc" }, { id: "desc" }], take: input.limit, skip: input.offset }),
       this.client.financialTitle.count({ where }),
     ]);
     return { items: items.map(mapRecord), total, limit: input.limit, offset: input.offset };
+  }
+
+  // B-LEG-M04-03a (§5.1, R8, R9) — a página da vista e o total do recorte, numa consulta só
+  // (COUNT(*) OVER () roda depois do WHERE e antes do LIMIT, então a paginação não muda o total).
+  private async listView(input: ListFinancialTitleInput): Promise<ListFinancialTitleResult> {
+    const filters = [Prisma.sql`tenant_id = ${input.tenantId}::uuid`, ...buildViewFilters(input)];
+    const rows = await this.client.$queryRaw<Array<TitleRecord & { row_total: number }>>`
+      SELECT financial_titles.*, COUNT(*) OVER ()::int AS row_total
+        FROM financial_titles
+       WHERE ${Prisma.join(filters, " AND ")}
+       ORDER BY ${DUE_CIVIL_DATE} ASC, id DESC
+       LIMIT ${input.limit} OFFSET ${input.offset}
+    `;
+    return {
+      items: rows.map((row) => mapRecord(row)),
+      total: rows[0]?.row_total ?? 0,
+      limit: input.limit,
+      offset: input.offset,
+    };
+  }
+
+  // B-LEG-M04-03a (R8) — contagem e somas do RECORTE INTEIRO, no SQL e em centavos (R1), pelo MESMO
+  // predicado da página (buildViewFilters) e ANTES de qualquer LIMIT. A linha de organização é própria
+  // (qualificada) para isolar a organização da soma — M6.
+  async aggregate(input: ListFinancialTitleInput): Promise<FinancialTitleListAggregate> {
+    const filters = [Prisma.sql`financial_titles.tenant_id = ${input.tenantId}::uuid`, ...buildViewFilters(input)];
+    const rows = await this.client.$queryRaw<Array<{ row_count: number; amount_cents: string; paid_cents: string }>>`
+      SELECT COUNT(*)::int AS row_count,
+             COALESCE(SUM(scope.amount_cents), 0)::bigint::text AS amount_cents,
+             COALESCE(SUM(scope.paid_cents), 0)::bigint::text AS paid_cents
+        FROM (
+          SELECT (amount * 100)::bigint AS amount_cents,
+                 (paid_amount * 100)::bigint AS paid_cents
+            FROM financial_titles
+           WHERE ${Prisma.join(filters, " AND ")}
+        ) AS scope
+    `;
+    const row = rows[0];
+    const amountCents = Number(row?.amount_cents ?? "0");
+    const paidCents = Number(row?.paid_cents ?? "0");
+    return { count: Number(row?.row_count ?? 0), amountCents, paidCents, balanceCents: amountCents - paidCents };
   }
 
   async findById(tenantId: string, financialTitleId: string): Promise<FinancialTitle | undefined> {
@@ -131,11 +187,11 @@ export class PrismaFinancialTitleRepository implements FinancialTitleRepository 
     return records.map(mapRecord);
   }
 
-  // E1-3 — janela da chave legada: o título MAIS ANTIGO com a mesma client_action_id na organização
-  // (criado antes do merge, quando a chave não tinha índice único). Determinístico: created_at, id.
-  async findFirstByClientActionId(tenantId: string, clientActionId: string): Promise<FinancialTitle | undefined> {
+  // E1-3 — janela da chave legada: o título MAIS ANTIGO DAQUELE ator com a mesma client_action_id
+  // (criado antes do merge, quando a chave não tinha índice único). Determinístico por ator: created_at, id.
+  async findFirstByClientActionId(tenantId: string, actorUserId: string, clientActionId: string): Promise<FinancialTitle | undefined> {
     const record = await this.client.financialTitle.findFirst({
-      where: { tenant_id: tenantId, client_action_id: clientActionId },
+      where: { tenant_id: tenantId, created_by: actorUserId, client_action_id: clientActionId },
       orderBy: [{ created_at: "asc" }, { id: "asc" }],
     });
     return record ? mapRecord(record) : undefined;
@@ -331,7 +387,7 @@ export async function assertPeriodOpenSharedInTx(
   }
 }
 
-export class RlsPrismaFinancialTitleRepository implements FinancialTitleRepository {
+export class RlsPrismaFinancialTitleRepository implements FinancialTitleRepository, FinancialTitleListAggregator {
   constructor(private readonly prismaClient: PrismaClient) {}
 
   create(input: CreateFinancialTitleInput): Promise<FinancialTitle> {
@@ -343,6 +399,10 @@ export class RlsPrismaFinancialTitleRepository implements FinancialTitleReposito
   }
   list(input: ListFinancialTitleInput): Promise<ListFinancialTitleResult> {
     return withTenantRls(this.prismaClient, input.tenantId, (tx) => new PrismaFinancialTitleRepository(tx).list(input));
+  }
+  // B-LEG-M04-03a (R8) — os totais do recorte, dentro do MESMO contexto de organização da página.
+  aggregate(input: ListFinancialTitleInput): Promise<FinancialTitleListAggregate> {
+    return withTenantRls(this.prismaClient, input.tenantId, (tx) => new PrismaFinancialTitleRepository(tx).aggregate(input));
   }
   findById(tenantId: string, financialTitleId: string): Promise<FinancialTitle | undefined> {
     return withTenantRls(this.prismaClient, tenantId, (tx) => new PrismaFinancialTitleRepository(tx).findById(tenantId, financialTitleId));
@@ -357,8 +417,8 @@ export class RlsPrismaFinancialTitleRepository implements FinancialTitleReposito
   listByLaunch(tenantId: string, launchId: string): Promise<FinancialTitle[]> {
     return withTenantRls(this.prismaClient, tenantId, (tx) => new PrismaFinancialTitleRepository(tx).listByLaunch(tenantId, launchId));
   }
-  findFirstByClientActionId(tenantId: string, clientActionId: string): Promise<FinancialTitle | undefined> {
-    return withTenantRls(this.prismaClient, tenantId, (tx) => new PrismaFinancialTitleRepository(tx).findFirstByClientActionId(tenantId, clientActionId));
+  findFirstByClientActionId(tenantId: string, actorUserId: string, clientActionId: string): Promise<FinancialTitle | undefined> {
+    return withTenantRls(this.prismaClient, tenantId, (tx) => new PrismaFinancialTitleRepository(tx).findFirstByClientActionId(tenantId, actorUserId, clientActionId));
   }
   findMaxNumericDocument(tenantId: string, direction: string): Promise<string | undefined> {
     return withTenantRls(this.prismaClient, tenantId, (tx) => new PrismaFinancialTitleRepository(tx).findMaxNumericDocument(tenantId, direction));
@@ -428,6 +488,69 @@ export async function createPrismaFinancialPeriodCloseRepository(): Promise<RlsP
   return new RlsPrismaFinancialPeriodCloseRepository(prisma);
 }
 
+// B-LEG-M04-03a (§5.1) — o registro cru da tabela, como o $queryRaw devolve (a forma que mapRecord lê).
+type TitleRecord = Parameters<typeof mapRecord>[0];
+
+// B-LEG-M04-03a (R9) — ESPELHO SQL de civilDueDate (financial-title.validators.ts), a função ÚNICA do
+// vencimento civil: meia-noite UTC exata -> data UTC (é assim que o legado ancora vencimento "so data");
+// senão, data no fuso do negócio. Paridade TS x SQL conferida por teste (T3); alvo da mutação M1.
+const DUE_CIVIL_DATE = Prisma.sql`(CASE WHEN (due_date AT TIME ZONE 'UTC')::time = '00:00:00' THEN to_char(due_date AT TIME ZONE 'UTC', 'YYYY-MM-DD') ELSE to_char(due_date AT TIME ZONE ${BUSINESS_TIMEZONE}, 'YYYY-MM-DD') END)`;
+
+// B-LEG-M04-03a (§5.1) — busca NORMALIZADA (sem acento, sem maiúsculas). O banco não tem a extensão
+// `unaccent` e a fatia não cria migração, então a normalização é um `translate` com o MESMO mapa de
+// acentos dos dois lados (as constantes vêm dos validadores — uma verdade só).
+function normalizedColumn(column: "party_name" | "document"): Prisma.Sql {
+  return Prisma.sql`translate(lower(btrim(coalesce(${Prisma.raw(column)}, ''))), ${SEARCH_ACCENTED_CHARACTERS}, ${SEARCH_PLAIN_CHARACTERS})`;
+}
+
+function likePattern(needle: string): string {
+  return `%${escapeLikeNeedle(normalizeSearchText(needle))}%`;
+}
+
+// B-LEG-M04-03a (R8) — os filtros da vista, SEM a linha da organização (cada consulta acrescenta a sua:
+// a da página e a da soma). Um predicado só, usado pelas duas consultas, é o que garante que o total é o
+// do recorte inteiro — cada filtro removido aqui some das linhas E do total (M3).
+function buildViewFilters(input: ListFinancialTitleInput): Prisma.Sql[] {
+  const filters: Prisma.Sql[] = [];
+  if (!input.includeDeleted) filters.push(Prisma.sql`deleted_at IS NULL`);
+  // A vista traz as situações de aberto (o serviço as resolve; nunca o corpo).
+  if (input.statuses !== undefined) filters.push(Prisma.sql`status = ANY(${[...input.statuses]}::text[])`);
+  if (input.direction !== undefined) filters.push(Prisma.sql`direction = ${input.direction}`);
+  // B-LEG-M04-02a (§3.1) — o recorte de lados permitidos vale nas linhas E no total (M9).
+  if (input.directions !== undefined) filters.push(Prisma.sql`direction = ANY(${[...input.directions]}::text[])`);
+  if (input.status !== undefined) filters.push(Prisma.sql`status = ${input.status}`);
+  if (input.partyType !== undefined) filters.push(Prisma.sql`party_type = ${input.partyType}`);
+  if (input.partyId !== undefined) filters.push(Prisma.sql`party_id = ${input.partyId}::uuid`);
+  if (input.costCenterId !== undefined) filters.push(Prisma.sql`cost_center_id = ${input.costCenterId}::uuid`);
+  if (input.financialCategoryId !== undefined) filters.push(Prisma.sql`financial_category_id = ${input.financialCategoryId}::uuid`);
+  if (input.originCategoryId !== undefined) filters.push(Prisma.sql`origin_category_id = ${input.originCategoryId}::uuid`);
+  if (input.documentTypeId !== undefined) filters.push(Prisma.sql`document_type_id = ${input.documentTypeId}::uuid`);
+  if (input.accountId !== undefined) filters.push(Prisma.sql`account_id = ${input.accountId}::uuid`);
+  if (input.launchId !== undefined) filters.push(Prisma.sql`launch_id = ${input.launchId}::uuid`);
+  if (input.partyName !== undefined) filters.push(Prisma.sql`${normalizedColumn("party_name")} LIKE ${likePattern(input.partyName)}`);
+  // `search` procura no nome OU no documento (o mesmo efeito do predicado em memória).
+  if (input.search !== undefined) {
+    filters.push(
+      Prisma.sql`(${normalizedColumn("party_name")} LIKE ${likePattern(input.search)} OR ${normalizedColumn("document")} LIKE ${likePattern(input.search)})`,
+    );
+  }
+  // B-LEG-M04-03a (R9) — o período da vista é a DATA CIVIL do vencimento, inclusivo nos dois limites.
+  if (input.dueCivilFrom !== undefined) filters.push(Prisma.sql`${DUE_CIVIL_DATE} >= ${input.dueCivilFrom}`);
+  if (input.dueCivilTo !== undefined) filters.push(Prisma.sql`${DUE_CIVIL_DATE} <= ${input.dueCivilTo}`);
+  if (input.dueFrom !== undefined) filters.push(Prisma.sql`due_date >= ${input.dueFrom}`);
+  if (input.dueTo !== undefined) filters.push(Prisma.sql`due_date <= ${input.dueTo}`);
+  if (input.overdue !== undefined) {
+    const today = deriveBusinessDate(new Date());
+    if (input.overdue === true) {
+      filters.push(Prisma.sql`${DUE_CIVIL_DATE} < ${today}`, Prisma.sql`status <> ALL(${[...NON_FINAL_EXCLUDED]}::text[])`);
+    } else {
+      filters.push(Prisma.sql`(${DUE_CIVIL_DATE} >= ${today} OR status = ANY(${[...NON_FINAL_EXCLUDED]}::text[]))`);
+    }
+  }
+  if (filters.length === 0) filters.push(Prisma.sql`TRUE`);
+  return filters;
+}
+
 function buildWhere(input: ListFinancialTitleInput): Prisma.FinancialTitleWhereInput {
   const now = new Date();
   const and: Prisma.FinancialTitleWhereInput[] = [];
@@ -446,9 +569,20 @@ function buildWhere(input: ListFinancialTitleInput): Prisma.FinancialTitleWhereI
   if (input.documentTypeId !== undefined) and.push({ document_type_id: input.documentTypeId });
   if (input.dueFrom !== undefined) and.push({ due_date: { gte: input.dueFrom } });
   if (input.dueTo !== undefined) and.push({ due_date: { lte: input.dueTo } });
-  // overdue DERIVADO: vencido (due_date < agora) E status não-final. Espelha isTitleOverdue (InMemory).
-  if (input.overdue === true) and.push({ due_date: { lt: now }, status: { notIn: NON_FINAL_EXCLUDED } });
-  if (input.overdue === false) and.push({ OR: [{ due_date: { gte: now } }, { status: { in: NON_FINAL_EXCLUDED } }] });
+  // B-LEG-M04-03a (R9) — overdue DERIVADO pela data CIVIL do vencimento: vencido = civil(due_date) antes
+  // de hoje no fuso do negócio, com status não-final. Espelha isTitleOverdue (InMemory). Em filtro de
+  // instante: `due < Y` (meia-noite BR de hoje) E `due <> X` (meia-noite UTC de hoje) — X é o único
+  // instante dentro de `due < Y` cuja data civil é hoje (ramo da meia-noite UTC, R9).
+  if (input.overdue !== undefined) {
+    const today = deriveBusinessDate(now);
+    const utcMidnight = new Date(`${today}T00:00:00.000Z`);
+    const businessMidnight = parseBusinessDate(today);
+    if (input.overdue === true) {
+      and.push({ due_date: { lt: businessMidnight, not: utcMidnight }, status: { notIn: NON_FINAL_EXCLUDED } });
+    } else {
+      and.push({ OR: [{ due_date: { gte: businessMidnight } }, { due_date: utcMidnight }, { status: { in: NON_FINAL_EXCLUDED } }] });
+    }
+  }
 
   return {
     tenant_id: input.tenantId,

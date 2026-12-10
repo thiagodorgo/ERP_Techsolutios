@@ -38,52 +38,14 @@ export class PresentationService {
       25,
       100,
     );
-    const raw = await this.repository.list({
+    return this.repository.list({
       tenantId: actor.tenantId,
       state,
-      limit: notified === undefined ? pageSize : 10_000,
-      offset: notified === undefined ? (page - 1) * pageSize : 0,
+      notified,
+      limit: pageSize,
+      offset: (page - 1) * pageSize,
       now,
     });
-    if (!this.notificationService) return raw;
-    const enriched = await Promise.all(
-      raw.items.map(async (item) => {
-        const match = (
-          await this.notificationService!.list(
-            actor,
-            item.presentation.processId,
-          )
-        ).find(
-          (row) =>
-            row.kind === "REPAIR_PRESENTATION_OVERDUE" &&
-            row.dueAt.getTime() === item.presentation.dueAt.getTime(),
-        );
-        return {
-          ...item,
-          notification: match
-            ? {
-                id: match.id,
-                status: match.status,
-                issuedAt: match.issuedAt,
-                channel: match.channel,
-                note: match.issueNote,
-              }
-            : undefined,
-        };
-      }),
-    );
-    const filtered =
-      notified === undefined
-        ? enriched
-        : enriched.filter(
-            (item) => (item.notification?.status === "ISSUED") === notified,
-          );
-    return notified === undefined
-      ? { items: filtered, total: raw.total }
-      : {
-          items: filtered.slice((page - 1) * pageSize, page * pageSize),
-          total: filtered.length,
-        };
   }
 
   async findById(
@@ -174,6 +136,20 @@ let defaultServicePromise: Promise<PresentationService> | undefined;
 export function createMemoryPresentationService(
   notificationService?: NotificationService,
 ) {
+  memoryRepository.setNotificationProvider(
+    notificationService
+      ? (tenantId, processId) =>
+          notificationService.list(
+            {
+              tenantId,
+              userId: "memory-presentation",
+              roles: [],
+              permissions: [],
+            },
+            processId,
+          )
+      : undefined,
+  );
   return new PresentationService(memoryRepository, notificationService);
 }
 export function getMemoryPresentationRepositoryForTests() {

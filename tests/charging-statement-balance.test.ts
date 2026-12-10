@@ -14,10 +14,31 @@ import {
   resetChargeRuntimeForTests,
 } from "../src/modules/charging/charge.service.js";
 import type { ChargeActorContext } from "../src/modules/charging/charge.types.js";
+import { getMemoryFinancialAccountRepositoryForTests } from "../src/modules/financial-accounts/financial-account.service.js";
 import { getMemoryImpoundRepositoryForTests, resetImpoundRuntimeForTests } from "../src/modules/impound/impound.service.js";
 
 function actor(tenantId: string): ChargeActorContext {
   return { tenantId, userId: randomUUID(), roles: ["manager"], permissions: ["charging:read", "charging:create", "charging:settle"] };
+}
+
+// B-LEG-M03-04a: o ato de quitação no balcão passou a exigir corpo completo (conta + meio + valor + client_action_id).
+// Helper: quita INTEGRALMENTE o devido do processo com uma conta caixa criada na hora (memória).
+async function quitFull(service: ReturnType<typeof createMemoryChargeService>, tenantId: string, processId: string) {
+  const due = await service.getSettleableDueCents(tenantId, processId);
+  const account = await getMemoryFinancialAccountRepositoryForTests().create({
+    tenantId,
+    name: `Caixa do balcão ${randomUUID()}`,
+    kind: "cash",
+    currency: "BRL",
+    openingBalance: 0,
+    status: "active",
+  });
+  return service.settle(actor(tenantId), processId, {
+    account_id: account.id,
+    payment_method: "cash",
+    amount: ((due?.dueCents ?? 0) / 100).toFixed(2),
+    client_action_id: randomUUID(),
+  });
 }
 
 async function openProcess(tenantId: string): Promise<string> {
@@ -57,8 +78,8 @@ async function scenario() {
   const who = actor(tenantId);
   const removal = await service.createManual(who, processId, { kind: "REMOVAL", quantity: "1", unit_amount: "150.00" });
   await service.createManual(who, processId, { kind: "ADDITIONAL", quantity: "2", unit_amount: "10.50" });
-  const settled = await service.settle(who, processId, {});
-  assert.equal(settled.settledCount, 2);
+  const settled = await quitFull(service, tenantId, processId);
+  assert.equal(settled.receipt.settledCount, 2);
   await service.createManual(who, processId, { kind: "ADJUSTMENT", quantity: "1", unit_amount: "20.00", total_amount: "-20.00", adjustment_of_charge_id: removal.id });
   const open = await service.createManual(who, processId, { kind: "ADDITIONAL", quantity: "1", unit_amount: "40.00" });
   await service.createManual(who, processId, { kind: "ADJUSTMENT", quantity: "1", unit_amount: "10.00", total_amount: "-10.00", adjustment_of_charge_id: open.id });
@@ -104,7 +125,7 @@ test("T-16 (R-8): tudo quitado → saldo 0,00; nada lançado → 0,00 nos três 
   const empty = await service.getStatement(who, processId);
   assert.deepEqual([empty.total, empty.paidTotal, empty.balance, empty.subtotals.length], ["0.00", "0.00", "0.00", 0]);
   await service.createManual(who, processId, { kind: "ADDITIONAL", quantity: "1", unit_amount: "33.33" });
-  await service.settle(who, processId, {});
+  await quitFull(service, tenantId, processId);
   const paid = await service.getStatement(who, processId);
   assert.deepEqual([paid.total, paid.paidTotal, paid.balance], ["33.33", "33.33", "0.00"]);
 });

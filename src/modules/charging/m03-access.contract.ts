@@ -2,7 +2,7 @@ import type { Permission } from "../core-saas/permissions/catalog.js";
 
 // B-LEG-M03-01 — contrato versionado das portas do M03. Os blocos seguintes implementam
 // os fluxos ainda planejados; este arquivo impede que erro, idempotência ou gate mudem em silêncio.
-export const M03_CONTRACT_VERSION = "m03_access@2026-12-05.b-leg-m03-03b" as const;
+export const M03_CONTRACT_VERSION = "m03_access@2026-12-07.b-leg-m03-04a" as const;
 
 export const M03_SCREEN_PERMISSIONS = {
   billingCatalog: "screen:billing_catalog",
@@ -40,10 +40,24 @@ export const M03_FLOW_CONTRACTS = {
     errorCodes: ["active_restriction", "release_not_allowed"],
     idempotency: "resource_state",
   },
+  // B-LEG-M03-04a — a quitação vira ATO de dinheiro com corpo obrigatório (conta/meio/valor/confirmação +
+  // client_action_id): idempotência passa a tenant_actor_client_action (replay devolve o recibo original;
+  // mesma chave com corpo diverso → duplicate_action) e o catálogo de erros cresce com os códigos do ato.
   "015": {
     implementation: "active",
-    errorCodes: ["no_pending_charges", "process_not_found"],
-    idempotency: "resource_state",
+    errorCodes: [
+      "account_inactive",
+      "amount_mismatch",
+      "cheque_required",
+      "currency_mismatch",
+      "duplicate_action",
+      "invalid_account_reference",
+      "invalid_charge_selection",
+      "no_pending_charges",
+      "period_closed",
+      "process_not_found",
+    ],
+    idempotency: "tenant_actor_client_action",
   },
   "017": {
     implementation: "planned",

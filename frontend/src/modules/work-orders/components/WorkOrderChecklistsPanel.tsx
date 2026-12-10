@@ -35,8 +35,8 @@ import {
 import { adjustWorkOrderChecklists } from "../work-orders.service";
 import { getWorkOrderChecklistRoleLabel, getWorkOrderChecklistSourceLabel } from "../work-orders.adapter";
 import type { WorkOrderChecklistLink, WorkOrderDetail, WorkOrderEvent, WorkOrdersApiContext } from "../work-orders.types";
-import { formatClockTime } from "./StaleDataBanner";
-import { StatePanel, StatePanelAction } from "./StatePanel";
+import { formatClockTime } from "../../../components/patterns/StaleDataBanner";
+import { StatePanel, StatePanelAction } from "../../../components/patterns/StatePanel";
 
 // B-GUI-02 — "Vistorias desta OS": o operador escolhe o modelo da COLETA e, se quiser, o da ENTREGA, antes do envio ao
 // guincheiro. Contêiner ÚNICO das 3 aparências aprovadas (`screen-refs/os-vistorias-3opcoes.reference.html`, a maquete que

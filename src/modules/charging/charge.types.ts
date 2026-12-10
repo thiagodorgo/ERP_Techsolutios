@@ -1,4 +1,5 @@
 import type { Permission, Role } from "../core-saas/permissions/catalog.js";
+import type { FinancialUowContext } from "../financial-uow/index.js";
 import type { DailyCap, DailyModel, ProfileScope } from "../jurisdiction/jurisdiction.types.js";
 import type { AccrualSuspension } from "./charge.accrual.js";
 
@@ -231,6 +232,9 @@ export type SettleProcessInput = {
   readonly note?: string;
   readonly actorId?: string;
   readonly occurredAt: Date;
+  // B-LEG-M03-04a — alocação parcial EXPLÍCITA: quando presente, a quitação carimba SOMENTE estas linhas
+  // exigíveis (sempre validadas pelo serviço contra as linhas pendentes do servidor); undefined = total.
+  readonly onlyChargeIds?: readonly string[];
 };
 
 export type ReverseDailyChargesInput = {
@@ -298,3 +302,166 @@ export type CreateChargeWithItemInput = {
   readonly actorId?: string;
   readonly occurredAt: Date;
 };
+
+// ── B-LEG-M03-04a — ATO de quitação manual no balcão (fluxo 015; plano B-LEG-M03-04 §3) ─────────────────
+// UMA transação RLS por ato: período (advisory SHARED) → FOR UPDATE do processo → recálculo/congelamento do
+// M03-03 → UM título/UM recebimento pela unidade financeira → carimbo só nas linhas realmente pagas →
+// ato append-only com snapshot IMUTÁVEL do recibo. Falhou qualquer passo ⇒ NADA fica gravado.
+
+/** Porta mínima do ledger que o ato usa DENTRO da unidade (repo ligado ao tx no Prisma; singleton em memória). */
+export interface SettlementChargePort {
+  loadAccrualContext(tenantId: string, processId: string): Promise<AccrualContext | undefined>;
+  listCharges(input: ListChargesInput): Promise<readonly ProcessCharge[]>;
+  settleProcess(input: SettleProcessInput): Promise<SettleResult>;
+}
+
+/** Recorte do processo travado (FOR UPDATE) que o ato precisa: status do corte de leilão + identificação do pagador. */
+export type SettlementProcessRef = {
+  readonly status: string;
+  readonly ownerName?: string;
+  readonly driverName?: string;
+  readonly vehiclePlate?: string;
+};
+
+/** Linha do recibo: o que foi pago por linha do ledger neste ato (allowlist — sem PII além do que o impresso exige). */
+export type ManualSettlementReceiptLine = {
+  readonly chargeId: string;
+  readonly kind: ChargeKind;
+  readonly refDate?: string;
+  readonly description?: string;
+  readonly amount: string; // líquido da linha cobrado neste ato (canônico "0.00")
+};
+
+/**
+ * Recibo ESTRUTURADO e VERSIONADO (receipt_snapshot). Reimpressão lê o snapshot e NUNCA recalcula (A-07).
+ * §allowlist: sem tenant_id, token, bucket, path, base64 ou segredo. settledTotal/settledCount/estornoCount/
+ * chargeIds espelham a resposta legada do settle para o replay devolver o MESMO corpo.
+ */
+export type ManualSettlementReceipt = {
+  readonly version: 1;
+  readonly settlementId: string;
+  readonly processId: string;
+  readonly titleId: string;
+  readonly entryId: string;
+  readonly accountId: string;
+  readonly paymentMethod: string;
+  readonly amount: string; // valor REALMENTE recebido (canônico "0.00")
+  readonly currency: string;
+  readonly partyName: string; // pagador: proprietário ?? condutor ?? placa ?? "Responsável não identificado"
+  readonly paidAt: string; // ISO
+  readonly lines: readonly ManualSettlementReceiptLine[];
+  readonly settledTotal: string; // Σ net do ledger APÓS o ato (campo legado)
+  readonly settledCount: number;
+  readonly estornoCount: number;
+  readonly chargeIds: readonly string[]; // ids carimbados neste ato (campo legado)
+  readonly note?: string;
+};
+
+/** Resultado do ato: recibo + se ele é REPLAY (mesmo tenant/ator/client_action_id + mesmo fingerprint). */
+export type ManualSettlementActResult = {
+  readonly kind: "settlement";
+  readonly replayed: boolean;
+  readonly receipt: ManualSettlementReceipt;
+};
+
+/**
+ * Ato de RECONCILIAÇÃO (devido ZERO) — B-LEG-M03-04a. Não resta linha pagável, mas há exigível NÃO quitada
+ * (DAILY sobre-acumulada com líquido ≠ 0, ou linha zerada por ADJUSTMENT). Nenhum dinheiro muda de mão:
+ * sem título, sem recebimento, sem conta e sem recibo gravado (`impound_manual_settlements` exige
+ * title_id/entry_id NOT NULL e CHECK amount > 0). O ato faz só o que o legado fazia — estorno residual
+ * (ADJUSTMENT append-only), carimbo settled_* e 1 evento SETTLEMENT na cadeia — e é a ÚNICA rota que
+ * alcança o gate de liberação nesse estado (reconciliationConsistent + debtsSettled): sem ela o processo
+ * cuja única pendência é sobre-acumulada nunca sairia do pátio (impound-payments L16: "a baixa manual
+ * reconcilia como hoje").
+ */
+export type ManualSettlementReconciliationResult = {
+  readonly kind: "reconciliation";
+  readonly processId: string;
+  readonly settledTotal: string;
+  readonly settledCount: number;
+  readonly estornoCount: number;
+  readonly chargeIds: readonly string[];
+  readonly note?: string;
+};
+
+export type ManualSettlementResult = ManualSettlementActResult | ManualSettlementReconciliationResult;
+
+export type StoredManualSettlementLine = {
+  readonly chargeId: string;
+  readonly amount: string;
+};
+
+/** O ato como está gravado (impound_manual_settlements + lines). */
+export type StoredManualSettlement = {
+  readonly id: string;
+  readonly tenantId: string;
+  readonly processId: string;
+  readonly actorUserId: string;
+  readonly clientActionId: string;
+  readonly requestFingerprint: string;
+  readonly titleId: string;
+  readonly entryId: string;
+  readonly accountId: string;
+  readonly paymentMethod: string;
+  readonly amount: string;
+  readonly paidAt: Date;
+  readonly receipt: ManualSettlementReceipt;
+  readonly lines: readonly StoredManualSettlementLine[];
+  readonly createdAt: Date;
+};
+
+export type InsertManualSettlementInput = {
+  readonly id: string;
+  readonly tenantId: string;
+  readonly processId: string;
+  readonly actorUserId: string;
+  readonly clientActionId: string;
+  readonly requestFingerprint: string;
+  readonly titleId: string;
+  readonly entryId: string;
+  readonly accountId: string;
+  readonly paymentMethod: string;
+  readonly amount: string;
+  readonly paidAt: Date;
+  readonly receipt: ManualSettlementReceipt;
+  readonly lines: readonly StoredManualSettlementLine[];
+  readonly createdBy: string;
+};
+
+/**
+ * Marcador de violação de unicidade do ato (ação/entrada/linha). Lançado DENTRO da tx — no Prisma o P2002
+ * aborta a transação inteira; o serviço relê o vencedor FORA da tx e decide replay (fingerprint igual) ou 409.
+ */
+export class ManualSettlementDuplicateActionError extends Error {
+  constructor(readonly constraint: string) {
+    super(`Manual settlement unique violation: ${constraint}`);
+    this.name = "ManualSettlementDuplicateActionError";
+  }
+}
+
+/** Depósito do ato, ligado à transação corrente (nunca abre tx própria). */
+export interface ManualSettlementStore {
+  insert(input: InsertManualSettlementInput): Promise<StoredManualSettlement>;
+  findByAction(tenantId: string, actorUserId: string, clientActionId: string): Promise<StoredManualSettlement | undefined>;
+}
+
+/**
+ * Contexto da unidade do ato: as peças financeiras compartilhadas (títulos/lançamentos/cheques + guard de
+ * período in-tx), o ledger ligado ao MESMO tx e o depósito do ato. `findProcessForUpdate` trava o processo
+ * ANTES de qualquer row lock financeiro (ordem global: advisory → processo → título).
+ */
+export type SettlementUnitContext = {
+  readonly fin: FinancialUowContext;
+  readonly charges: SettlementChargePort;
+  readonly settlements: ManualSettlementStore;
+  findProcessForUpdate(tenantId: string, processId: string): Promise<SettlementProcessRef | undefined>;
+};
+
+/** Porta da unidade atômica (Prisma: withTenantRls; memória: dublê honesto com journal/undo). */
+export interface SettlementUnitRunner {
+  run<T>(tenantId: string, work: (ctx: SettlementUnitContext) => Promise<T>): Promise<T>;
+  /** Leitura do vencedor FORA da tx abortada (replay × 409 depois do P2002). */
+  peekSettlement(tenantId: string, actorUserId: string, clientActionId: string): Promise<StoredManualSettlement | undefined>;
+}
+
+export type SettlementUnitResolver = () => Promise<SettlementUnitRunner>;

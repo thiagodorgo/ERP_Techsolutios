@@ -15,6 +15,8 @@ import type { PlansRepository } from "./plans.repository.js";
 import type { SubscriptionsRepository } from "./subscriptions.repository.js";
 import type { TenantModulesWriter } from "./tenant-modules.sync.js";
 
+import type { Prisma } from "@prisma/client";
+
 export type TenantRef = { readonly id: string; readonly slug: string };
 
 export interface TenantLookup {
@@ -64,6 +66,10 @@ export type PlanSummaryRow = {
   readonly nextVersion: SubscriptionPlanVersion | null;
 };
 
+export type SubscriptionTransactionRunner = <T>(tenantId: string, work: (tx: Prisma.TransactionClient | undefined) => Promise<T>) => Promise<T>;
+
+const sequentialRunner: SubscriptionTransactionRunner = async (_tenantId, work) => work(undefined);
+
 export class SubscriptionsService {
   constructor(
     private readonly subscriptions: SubscriptionsRepository,
@@ -71,6 +77,7 @@ export class SubscriptionsService {
     private readonly tenants: TenantLookup,
     private readonly modulesWriter: TenantModulesWriter,
     private readonly clock: () => Date = () => new Date(),
+    private readonly transactionRunner?: SubscriptionTransactionRunner,
   ) {}
 
   async getSubscription(tenantId: string): Promise<SubscriptionView | null> {
@@ -209,9 +216,12 @@ export class SubscriptionsService {
               perVehiclePriceOverrideCents: addon.perVehiclePriceOverrideCents,
             })),
           );
-    // B-ASS-12 — ANTES de qualquer escrita (o PUT não é uma transação só): add-on sem preço na data não entra.
+    // B-ASS-12 — ANTES de qualquer escrita (o PUT é uma transação só — B-GRAVE-ASS-ADDON-ATOMICO):
+    // add-on sem preço na data não entra.
     await this.assertAddonsPriced(assignments, input.validFrom);
 
+    const run = this.transactionRunner ?? sequentialRunner;
+    const { subscription, createdAddons } = await run(tenantId, async (tx) => {
     // Fecha a vigente e os add-ons vigentes (a nova assinatura começa em validFrom).
     if (active) {
       await this.subscriptions.closeSubscription(
@@ -220,9 +230,10 @@ export class SubscriptionsService {
         input.validFrom,
         null,
         null,
+        tx,
       );
       for (const addon of previousAddons) {
-        await this.subscriptions.closeAddon(active.tenantId, addon.id, input.validFrom);
+        await this.subscriptions.closeAddon(active.tenantId, addon.id, input.validFrom, tx);
       }
     }
 
@@ -241,7 +252,7 @@ export class SubscriptionsService {
       dueDays,
       status: "active",
       notes: input.notes ?? null,
-    });
+    }, tx);
 
     const createdAddons: (TenantSubscriptionAddon & { plan: SubscriptionPlan })[] = [];
     for (const assignment of assignments) {
@@ -261,13 +272,16 @@ export class SubscriptionsService {
         validFrom: input.validFrom,
         validTo: null,
         perVehiclePriceOverrideCents: assignment.perVehiclePriceOverrideCents ?? null,
-      });
+      }, tx);
       createdAddons.push({ ...addon, plan: addonPlan });
     }
 
     // R-PLAN-3 (G16): tenants.modules = modules[] da versão vigente ∪ módulos dos add-ons vigentes.
     const addonModules = await this.collectAddonModules(assignments, input.validFrom);
-    await this.modulesWriter.writeModules(tenantId, this.unionModules(version.modules, addonModules));
+    await this.modulesWriter.writeModules(tenantId, this.unionModules(version.modules, addonModules), tx);
+
+      return { subscription, createdAddons };
+    });
 
     return {
       subscription,
@@ -306,16 +320,24 @@ export class SubscriptionsService {
       );
     }
 
-    await this.subscriptions.closeSubscription(
-      active.tenantId,
-      active.id,
-      effectiveValidTo,
-      input.reason ?? null,
-      null,
-    );
-    for (const addon of await this.subscriptions.listActiveAddons(active.tenantId, active.id)) {
-      await this.subscriptions.closeAddon(active.tenantId, addon.id, effectiveValidTo);
-    }
+    // B-GRAVE-ASS-ADDON-ATOMICO — cancelar também é tudo-ou-nada: a leitura dos add-ons vigentes
+    // fica FORA do ato (abre transação própria) e os dois fechamentos entram na transação única.
+    // Sem ela, falha no 1º closeAddon deixaria assinatura `ended` com add-on vivo.
+    const activeAddons = await this.subscriptions.listActiveAddons(active.tenantId, active.id);
+    const run = this.transactionRunner ?? sequentialRunner;
+    await run(tenantId, async (tx) => {
+      await this.subscriptions.closeSubscription(
+        active.tenantId,
+        active.id,
+        effectiveValidTo,
+        input.reason ?? null,
+        null,
+        tx,
+      );
+      for (const addon of activeAddons) {
+        await this.subscriptions.closeAddon(active.tenantId, addon.id, effectiveValidTo, tx);
+      }
+    });
 
     // R-PLAN-3: DELETE não apaga `tenants.modules` — a organização continua com o que tinha.
   }

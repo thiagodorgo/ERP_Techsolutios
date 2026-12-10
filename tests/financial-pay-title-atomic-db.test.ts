@@ -388,6 +388,13 @@ async function teardown(h: Harness): Promise<void> {
   try {
     for (const tenantId of h.tenantIds) {
       await client.$executeRawUnsafe("delete from financial_entries where tenant_id = $1::uuid", tenantId);
+      // B-LEG-M04-02c: o histórico (financial_title_changes) é só-inserção (gatilho) e tem FK
+      // RESTRICT composta para financial_titles: apagar as linhas da organização ANTES dos títulos.
+      await client.$transaction([
+        client.$executeRawUnsafe("alter table financial_title_changes disable trigger financial_title_changes_block_mutation"),
+        client.$executeRawUnsafe("delete from financial_title_changes where tenant_id = $1::uuid", tenantId),
+        client.$executeRawUnsafe("alter table financial_title_changes enable trigger financial_title_changes_block_mutation"),
+      ]);
       await client.$executeRawUnsafe("delete from financial_titles where tenant_id = $1::uuid", tenantId);
       await client.$executeRawUnsafe("delete from financial_period_closes where tenant_id = $1::uuid", tenantId);
       await client.$executeRawUnsafe("delete from financial_accounts where tenant_id = $1::uuid", tenantId);

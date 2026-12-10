@@ -177,6 +177,13 @@ async function withDenialHarness(work: (h: DenialHarness) => Promise<void>): Pro
     for (const server of servers) await new Promise<void>((resolve) => server.close(() => resolve()));
     if (tenantId) {
       await client.$executeRawUnsafe("delete from user_permission_grants where tenant_id=$1::uuid", tenantId);
+      // B-LEG-M04-02c: o histórico (financial_title_changes) é só-inserção (gatilho) e tem FK
+      // RESTRICT composta para financial_titles: apagar as linhas da organização ANTES dos títulos.
+      await client.$transaction([
+        client.$executeRawUnsafe("alter table financial_title_changes disable trigger financial_title_changes_block_mutation"),
+        client.$executeRawUnsafe("delete from financial_title_changes where tenant_id=$1::uuid", tenantId),
+        client.$executeRawUnsafe("alter table financial_title_changes enable trigger financial_title_changes_block_mutation"),
+      ]);
       await client.$executeRawUnsafe("delete from financial_titles where tenant_id=$1::uuid", tenantId);
       await client.$executeRawUnsafe("delete from audit_logs where tenant_id=$1::uuid", tenantId);
       await client.$executeRawUnsafe("delete from cloud_usage_events where tenant_id=$1::uuid", tenantId);

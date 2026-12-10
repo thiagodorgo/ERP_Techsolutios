@@ -219,6 +219,9 @@
   "GET /api/v1/financial-periods/:period": {
     "classe": "NAO-ALCANCADA"
   },
+  "GET /api/v1/financial-settlements": {
+    "classe": "NAO-ALCANCADA"
+  },
   "GET /api/v1/financial-summary": {
     "classe": "NAO-ALCANCADA"
   },
@@ -226,6 +229,9 @@
     "classe": "NAO-ALCANCADA"
   },
   "GET /api/v1/financial-titles/:financialTitleId": {
+    "classe": "NAO-ALCANCADA"
+  },
+  "GET /api/v1/financial-titles/:financialTitleId/history": {
     "classe": "NAO-ALCANCADA"
   },
   "GET /api/v1/financial-titles/next-document": {
@@ -736,6 +742,12 @@
   "GET /api/v1/professional-statements/:groupId": {
     "classe": "NAO-ALCANCADA"
   },
+  "GET /api/v1/provider-vehicles": {
+    "classe": "NAO-ALCANCADA"
+  },
+  "GET /api/v1/provider-vehicles/:vehicleId": {
+    "classe": "NAO-ALCANCADA"
+  },
   "GET /api/v1/reference-documents": {
     "classe": "SEM-DADO-DE-OS"
   },
@@ -753,6 +765,9 @@
   },
   "GET /api/v1/reports/scopes": {
     "classe": "SEM-DADO-DE-OS"
+  },
+  "GET /api/v1/reports/stock": {
+    "classe": "NAO-ALCANCADA"
   },
   "GET /api/v1/roles": {
     "classe": "NAO-ALCANCADA"
@@ -851,6 +866,12 @@
     "classe": "NAO-ALCANCADA"
   },
   "GET /api/v1/tenants/:tenantId": {
+    "classe": "NAO-ALCANCADA"
+  },
+  "GET /api/v1/tow-drivers": {
+    "classe": "NAO-ALCANCADA"
+  },
+  "GET /api/v1/tow-drivers/:driverId": {
     "classe": "NAO-ALCANCADA"
   },
   "GET /api/v1/users": {

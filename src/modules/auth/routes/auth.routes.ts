@@ -1004,6 +1004,82 @@ export function createAuthRouter(options: AuthRouterOptions = {}): Router {
     },
   );
 
+
+  // B-GRAVE-M11-2FA-RESET (N-1) — POST /auth/users/:userId/reset-second-factor: o administrador da
+  // organização ativa redefine o 2º fator de um usuário DELA que perdeu o aparelho. MESMA cadeia de
+  // middleware do reset de senha acima e MESMA lista fechada de reasons (nenhum reason novo). A
+  // resposta carrega só contagens: nenhum segredo, nenhum código, nenhum id ou nome de outra
+  // organização (allowlist, §2 regra 8).
+  router.post(
+    "/users/:userId/reset-second-factor",
+    attachAuthenticatedActor(),
+    (request, response, next) => {
+      if (!getAuthenticatedActor(request)) {
+        response.status(401).json({
+          error: { code: "UNAUTHORIZED", reason: "jwt_required", message: "Bearer token required." },
+        });
+        return;
+      }
+
+      next();
+    },
+    tenantContextMiddleware,
+    createPersistentRbacContextMiddleware(
+      options.resolvePersistentAuthorization
+        ? { resolveAuthorization: options.resolvePersistentAuthorization }
+        : {},
+    ),
+    requirePermission("users.manage"),
+    async (request, response) => {
+      response.setHeader("Cache-Control", "no-store");
+
+      const actor = getAuthenticatedActor(request);
+
+      if (!actor) {
+        response.status(401).json({
+          error: { code: "UNAUTHORIZED", reason: "jwt_required", message: "Bearer token required." },
+        });
+        return;
+      }
+
+      const targetUserId = readRouteParam(request.params.userId);
+      const body: unknown = request.body ?? {};
+
+      if (!uuidPattern.test(targetUserId)) {
+        response.status(400).json({
+          error: { code: "BAD_REQUEST", reason: "invalid_request", message: "userId must be a valid UUID." },
+        });
+        return;
+      }
+
+      if (!isRecord(body) || Object.keys(body).length > 0) {
+        response.status(400).json({
+          error: { code: "BAD_REQUEST", reason: "invalid_request", message: "The request body must be empty." },
+        });
+        return;
+      }
+
+      try {
+        const service = await resolveIdentityLinkService();
+        const result = await service.resetSecondFactorByAdmin(actor, targetUserId);
+
+        response.status(200).json({
+          data: {
+            user_id: result.userId,
+            revoked_enrollments: result.revokedEnrollments,
+            revoked_sessions: result.revokedSessions,
+            affected_patios: result.affectedPatios,
+          },
+        });
+      } catch (error) {
+        const failure = isResetDomainError(error) ? error : resetUnavailableError();
+
+        response.status(failure.statusCode).json({
+          error: { code: failure.code, reason: failure.reason, message: failure.message },
+        });
+      }
+    },
+  );
   // B-APP-SESSAO-RENOVA (S1) — o "Sair" diz a verdade: 200 `{revoked:true}` só quando este token não renova mais
   // nenhuma sessão (revogado agora, já revogado, vencido ou inválido); sem token, 400; falha interna, 503.
   router.post("/logout", async (request, response) => {

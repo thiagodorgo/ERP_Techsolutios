@@ -2,7 +2,7 @@ import type { Request } from "express";
 
 import { requireTenantContext } from "../core-saas/middleware/rbac.middleware.js";
 import { createDefaultReportService, type ReportService } from "./report.service.js";
-import { parseExportFormat, parseFinancialReportFilters, parseJobId, parsePagination } from "./report.validators.js";
+import { parseExportFormat, parseFinancialReportFilters, parseJobId, parsePagination, parseStockReportFilters } from "./report.validators.js";
 
 export type ReportServiceResolver = () => Promise<ReportService>;
 
@@ -13,6 +13,11 @@ export class ReportController {
     return { data: await service.listFinancialTitles(actor, parseFinancialReportFilters(query), parsePagination(query)) };
   }
   async listScopes(request: Request) { return { data: await (await this.resolveService()).listScopes(requireTenantContext(request)) }; }
+  // B-LEG-M13-03 F1 — estoque em custódia (a rota exige reports:read + reports:money:read).
+  async listStock(request: Request) {
+    const service = await this.resolveService(); const actor = requireTenantContext(request); const query = request.query as Record<string, unknown>;
+    return { data: await service.listStock(actor, parseStockReportFilters(query), parsePagination(query)) };
+  }
   async export(request: Request) {
     const service = await this.resolveService(); const actor = requireTenantContext(request); const query = request.query as Record<string, unknown>;
     return service.requestExport(actor, parseFinancialReportFilters(query), parseExportFormat(query.format));

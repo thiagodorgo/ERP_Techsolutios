@@ -1,0 +1,696 @@
+{
+  "geradoPor": "scripts/padrao-telas-census.mjs",
+  "rotasTotal": 90,
+  "telas": {
+    "/login": [
+      "header-ausente",
+      "sem-acesso",
+      "desatualizado",
+      "vazio",
+      "erro",
+      "carregando"
+    ],
+    "/change-password": [
+      "header-ausente",
+      "sem-acesso",
+      "desatualizado",
+      "vazio",
+      "erro",
+      "carregando"
+    ],
+    "/select-context": [
+      "header-ausente",
+      "sem-acesso",
+      "desatualizado",
+      "vazio",
+      "erro",
+      "carregando"
+    ],
+    "/platform/overview": [
+      "header-ausente",
+      "sem-acesso",
+      "desatualizado",
+      "vazio",
+      "erro"
+    ],
+    "/platform/plans-modules": [
+      "header-ausente",
+      "sem-acesso",
+      "desatualizado",
+      "vazio",
+      "erro",
+      "carregando"
+    ],
+    "/platform/audit": [
+      "header-ausente",
+      "sem-acesso",
+      "desatualizado",
+      "vazio",
+      "erro",
+      "carregando"
+    ],
+    "/platform/health": [
+      "header-ausente",
+      "sem-acesso",
+      "desatualizado",
+      "vazio",
+      "erro"
+    ],
+    "/platform/apis": [
+      "header-ausente",
+      "sem-acesso",
+      "desatualizado",
+      "vazio",
+      "erro",
+      "carregando"
+    ],
+    "/platform/settings": [
+      "header-ausente",
+      "sem-acesso",
+      "desatualizado",
+      "vazio",
+      "erro",
+      "carregando"
+    ],
+    "/platform/tenants": [
+      "sem-acesso",
+      "desatualizado",
+      "vazio",
+      "erro"
+    ],
+    "/platform/tenants/:tenantId": [
+      "header-ausente",
+      "sem-acesso",
+      "desatualizado",
+      "vazio",
+      "erro"
+    ],
+    "/platform/tenants/:tenantId/modules": [
+      "header-ausente",
+      "header-proprio",
+      "sem-acesso",
+      "desatualizado",
+      "vazio",
+      "erro"
+    ],
+    "/platform/cloud-billing": [
+      "header-ausente",
+      "header-copiado",
+      "sem-acesso",
+      "desatualizado",
+      "vazio"
+    ],
+    "/platform/billing": [
+      "header-ausente",
+      "header-copiado",
+      "sem-acesso",
+      "desatualizado",
+      "vazio"
+    ],
+    "/dashboard": [
+      "sem-acesso",
+      "vazio",
+      "erro"
+    ],
+    "/approvals": [
+      "header-ausente",
+      "sem-acesso",
+      "desatualizado",
+      "vazio",
+      "erro"
+    ],
+    "/approvals/:approvalId": [
+      "header-ausente",
+      "sem-acesso",
+      "desatualizado",
+      "vazio",
+      "erro"
+    ],
+    "/cadastros/pessoas": [
+      "sem-acesso",
+      "desatualizado",
+      "vazio",
+      "erro"
+    ],
+    "/cadastros/clientes": [
+      "header-ausente",
+      "header-proprio",
+      "acoes-na-linha",
+      "sem-acesso",
+      "desatualizado",
+      "vazio",
+      "erro",
+      "lista-sem-detalhe"
+    ],
+    "/cadastros/viaturas": [
+      "header-ausente",
+      "header-proprio",
+      "acoes-na-linha",
+      "sem-acesso",
+      "desatualizado",
+      "vazio",
+      "erro",
+      "lista-sem-detalhe"
+    ],
+    "/cadastros/equipes": [
+      "header-ausente",
+      "header-proprio",
+      "acoes-na-linha",
+      "sem-acesso",
+      "desatualizado",
+      "vazio",
+      "erro"
+    ],
+    "/cadastros/servicos": [
+      "header-ausente",
+      "header-proprio",
+      "acoes-na-linha",
+      "sem-acesso",
+      "desatualizado",
+      "vazio",
+      "erro",
+      "lista-sem-detalhe"
+    ],
+    "/cadastros/tabelas-valores": [
+      "header-ausente",
+      "header-proprio",
+      "acoes-na-linha",
+      "sem-acesso",
+      "desatualizado",
+      "vazio",
+      "erro",
+      "lista-sem-detalhe"
+    ],
+    "/cadastros/tarifas": [
+      "header-ausente",
+      "header-proprio",
+      "acoes-na-linha",
+      "sem-acesso",
+      "desatualizado",
+      "vazio",
+      "erro",
+      "lista-sem-detalhe"
+    ],
+    "/cadastros/filiais": [
+      "header-ausente",
+      "header-proprio",
+      "sem-acesso",
+      "desatualizado",
+      "vazio",
+      "erro"
+    ],
+    "/cadastros/financeiras": [
+      "sem-acesso",
+      "desatualizado",
+      "vazio",
+      "erro"
+    ],
+    "/cadastros/fornecedores": [
+      "header-ausente",
+      "header-proprio",
+      "acoes-na-linha",
+      "sem-acesso",
+      "desatualizado",
+      "vazio",
+      "erro",
+      "lista-sem-detalhe"
+    ],
+    "/cadastros/tags": [
+      "header-ausente",
+      "header-proprio",
+      "acoes-na-linha",
+      "sem-acesso",
+      "desatualizado",
+      "vazio",
+      "erro",
+      "lista-sem-detalhe"
+    ],
+    "/cadastros/tipos-veiculo": [
+      "sem-acesso",
+      "desatualizado",
+      "vazio",
+      "erro"
+    ],
+    "/cadastros/cidades": [
+      "header-ausente",
+      "header-proprio",
+      "acoes-na-linha",
+      "sem-acesso",
+      "desatualizado",
+      "vazio",
+      "erro",
+      "lista-sem-detalhe"
+    ],
+    "/cadastros/pontos-interesse": [
+      "header-ausente",
+      "header-proprio",
+      "acoes-na-linha",
+      "sem-acesso",
+      "desatualizado",
+      "vazio",
+      "erro",
+      "lista-sem-detalhe"
+    ],
+    "/cadastros/profissionais": [
+      "header-ausente",
+      "header-proprio",
+      "acoes-na-linha",
+      "sem-acesso",
+      "desatualizado",
+      "vazio",
+      "erro",
+      "lista-sem-detalhe"
+    ],
+    "/patios/patios": [
+      "sem-acesso",
+      "desatualizado",
+      "vazio",
+      "erro",
+      "lista-sem-detalhe"
+    ],
+    "/patios/processos": [
+      "header-ausente",
+      "header-proprio",
+      "acoes-na-linha",
+      "sem-acesso",
+      "desatualizado",
+      "vazio",
+      "erro",
+      "lista-sem-detalhe"
+    ],
+    "/patios/processos/:processId": [
+      "header-ausente",
+      "header-proprio"
+    ],
+    "/patios/liberacoes": [
+      "header-ausente",
+      "header-proprio",
+      "acoes-na-linha",
+      "sem-acesso",
+      "desatualizado",
+      "vazio",
+      "erro",
+      "lista-sem-detalhe"
+    ],
+    "/patios/notificacoes": [
+      "sem-acesso",
+      "desatualizado",
+      "vazio",
+      "erro"
+    ],
+    "/patios/leiloes": [
+      "header-ausente",
+      "header-proprio",
+      "acoes-na-linha",
+      "sem-acesso",
+      "desatualizado",
+      "vazio",
+      "erro",
+      "lista-sem-detalhe"
+    ],
+    "/patios/perfis": [
+      "header-ausente",
+      "header-proprio",
+      "acoes-na-linha",
+      "sem-acesso",
+      "desatualizado",
+      "vazio",
+      "erro",
+      "lista-sem-detalhe"
+    ],
+    "/patios/tarifas": [
+      "header-ausente",
+      "header-proprio",
+      "acoes-na-linha",
+      "sem-acesso",
+      "desatualizado",
+      "vazio",
+      "erro",
+      "lista-sem-detalhe"
+    ],
+    "/patios/painel": [
+      "header-ausente",
+      "header-proprio",
+      "kpi-popup",
+      "sem-acesso",
+      "desatualizado",
+      "vazio",
+      "erro"
+    ],
+    "/fleet/fuel": [
+      "header-ausente",
+      "header-proprio",
+      "acoes-na-linha",
+      "kpi-popup",
+      "sem-acesso",
+      "desatualizado",
+      "vazio",
+      "erro",
+      "lista-sem-detalhe"
+    ],
+    "/fleet/maintenance": [
+      "header-ausente",
+      "header-proprio",
+      "acoes-na-linha",
+      "sem-acesso",
+      "desatualizado",
+      "vazio",
+      "erro",
+      "lista-sem-detalhe"
+    ],
+    "/fleet/fines": [
+      "header-ausente",
+      "header-proprio",
+      "acoes-na-linha",
+      "kpi-popup",
+      "sem-acesso",
+      "desatualizado",
+      "vazio",
+      "erro",
+      "lista-sem-detalhe"
+    ],
+    "/fleet/insurance": [
+      "header-ausente",
+      "header-proprio",
+      "acoes-na-linha",
+      "kpi-popup",
+      "sem-acesso",
+      "desatualizado",
+      "vazio",
+      "erro",
+      "lista-sem-detalhe"
+    ],
+    "/fleet/damages": [
+      "header-ausente",
+      "header-proprio",
+      "acoes-na-linha",
+      "kpi-popup",
+      "sem-acesso",
+      "desatualizado",
+      "vazio",
+      "erro",
+      "lista-sem-detalhe"
+    ],
+    "/fleet/statement": [
+      "header-ausente",
+      "header-proprio",
+      "acoes-na-linha",
+      "sem-acesso",
+      "desatualizado",
+      "vazio",
+      "erro",
+      "lista-sem-detalhe"
+    ],
+    "/fleet/statement/:operatorProfileId": [
+      "header-ausente",
+      "header-proprio",
+      "acoes-na-linha",
+      "sem-acesso",
+      "desatualizado",
+      "vazio",
+      "erro",
+      "lista-sem-detalhe"
+    ],
+    "/inventory": [
+      "header-ausente",
+      "acoes-na-linha",
+      "kpi-popup",
+      "sem-acesso",
+      "desatualizado",
+      "vazio",
+      "erro",
+      "lista-sem-detalhe"
+    ],
+    "/inventory/:id": [
+      "header-ausente",
+      "sem-acesso",
+      "desatualizado",
+      "vazio",
+      "erro"
+    ],
+    "/users": [
+      "sem-acesso",
+      "vazio",
+      "erro",
+      "lista-sem-detalhe"
+    ],
+    "/audit": [
+      "sem-acesso",
+      "desatualizado",
+      "vazio",
+      "erro"
+    ],
+    "/controle/usuarios/logs": [
+      "sem-acesso",
+      "desatualizado",
+      "vazio",
+      "erro"
+    ],
+    "/controle/usuarios/acessos": [
+      "header-ausente",
+      "header-proprio",
+      "sem-acesso",
+      "desatualizado",
+      "vazio",
+      "erro",
+      "lista-sem-detalhe"
+    ],
+    "/controle/usuarios/sessoes": [
+      "header-ausente",
+      "header-proprio",
+      "acoes-na-linha",
+      "sem-acesso",
+      "desatualizado",
+      "vazio",
+      "erro",
+      "lista-sem-detalhe"
+    ],
+    "/telemetria/quilometragem": [
+      "header-ausente",
+      "header-proprio",
+      "sem-acesso",
+      "desatualizado",
+      "vazio",
+      "erro",
+      "lista-sem-detalhe"
+    ],
+    "/telemetria/acessos": [
+      "header-ausente",
+      "header-proprio",
+      "sem-acesso",
+      "desatualizado",
+      "vazio",
+      "erro",
+      "lista-sem-detalhe"
+    ],
+    "/telemetria/recusas": [
+      "header-ausente",
+      "header-proprio",
+      "sem-acesso",
+      "desatualizado",
+      "vazio",
+      "erro",
+      "lista-sem-detalhe"
+    ],
+    "/telemetria/dispositivos": [
+      "header-ausente",
+      "header-proprio",
+      "sem-acesso",
+      "desatualizado",
+      "vazio",
+      "erro",
+      "lista-sem-detalhe"
+    ],
+    "/telemetria/rastreamento": [
+      "header-ausente",
+      "header-proprio",
+      "sem-acesso",
+      "desatualizado",
+      "vazio",
+      "erro"
+    ],
+    "/field-operators": [
+      "header-ausente",
+      "sem-acesso",
+      "desatualizado",
+      "vazio",
+      "erro"
+    ],
+    "/group": [
+      "kpi-popup"
+    ],
+    "/finance/invoices": [
+      "header-ausente",
+      "sem-acesso",
+      "desatualizado",
+      "vazio",
+      "erro",
+      "carregando"
+    ],
+    "/finance/cheques": [
+      "vazio"
+    ],
+    "/finance/fechamento": [
+      "vazio"
+    ],
+    "/finance/commissions": [
+      "header-ausente",
+      "header-proprio",
+      "acoes-na-linha",
+      "kpi-popup",
+      "sem-acesso",
+      "desatualizado",
+      "vazio",
+      "erro",
+      "lista-sem-detalhe"
+    ],
+    "/operations/checklists": [
+      "header-ausente",
+      "header-proprio",
+      "sem-acesso",
+      "desatualizado",
+      "vazio",
+      "erro"
+    ],
+    "/operations/checklists/:checklistId/run": [
+      "header-ausente",
+      "header-proprio",
+      "sem-acesso",
+      "desatualizado",
+      "vazio",
+      "erro"
+    ],
+    "/operations/map": [
+      "header-ausente",
+      "sem-acesso",
+      "desatualizado",
+      "vazio",
+      "erro"
+    ],
+    "/operations/dispatches": [
+      "header-ausente",
+      "header-proprio",
+      "acoes-na-linha",
+      "kpi-popup",
+      "sem-acesso",
+      "desatualizado",
+      "vazio",
+      "erro"
+    ],
+    "/operations/quotes": [
+      "header-ausente",
+      "header-proprio",
+      "acoes-na-linha",
+      "sem-acesso",
+      "desatualizado",
+      "vazio",
+      "erro",
+      "lista-sem-detalhe"
+    ],
+    "/administrator/checklists": [
+      "header-ausente",
+      "kpi-popup",
+      "sem-acesso",
+      "desatualizado",
+      "vazio",
+      "erro",
+      "carregando",
+      "lista-sem-detalhe"
+    ],
+    "/administrator/checklists/:checklistId": [
+      "header-ausente",
+      "kpi-popup",
+      "sem-acesso",
+      "desatualizado",
+      "vazio",
+      "erro",
+      "carregando",
+      "lista-sem-detalhe"
+    ],
+    "/administrator/settings": [
+      "header-ausente",
+      "header-proprio",
+      "sem-acesso",
+      "desatualizado",
+      "vazio",
+      "erro"
+    ],
+    "/administrator/subscription": [
+      "header-proprio",
+      "sem-acesso",
+      "desatualizado",
+      "vazio",
+      "erro"
+    ],
+    "/legacy-archive": [
+      "header-ausente",
+      "header-proprio",
+      "sem-acesso",
+      "desatualizado",
+      "vazio",
+      "erro"
+    ],
+    "/legacy-archive/access-log": [
+      "header-ausente",
+      "header-proprio",
+      "sem-acesso",
+      "desatualizado",
+      "vazio",
+      "erro"
+    ],
+    "/legacy-archive/media": [
+      "header-ausente",
+      "header-proprio",
+      "sem-acesso",
+      "desatualizado",
+      "vazio",
+      "erro"
+    ],
+    "/legacy-import/holds": [
+      "header-ausente",
+      "header-proprio",
+      "sem-acesso",
+      "desatualizado",
+      "vazio",
+      "erro"
+    ],
+    "/work-orders/new": [
+      "header-ausente",
+      "header-proprio",
+      "sem-acesso",
+      "desatualizado",
+      "vazio",
+      "erro",
+      "carregando"
+    ],
+    "/work-orders/:workOrderId": [
+      "header-ausente"
+    ],
+    "/logistics": [
+      "header-ausente",
+      "header-proprio",
+      "sem-acesso",
+      "desatualizado",
+      "vazio",
+      "erro"
+    ],
+    "/notifications": [
+      "header-ausente",
+      "header-proprio",
+      "sem-acesso",
+      "desatualizado",
+      "vazio",
+      "erro"
+    ],
+    "/controle/notificacoes": [
+      "header-ausente",
+      "header-proprio",
+      "acoes-na-linha",
+      "sem-acesso",
+      "desatualizado",
+      "vazio",
+      "erro",
+      "lista-sem-detalhe"
+    ]
+  }
+}

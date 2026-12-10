@@ -66,6 +66,10 @@ if (!connectionString) {
         VALUES (${tenant.id}::uuid, 'Operador Pátio', ${`patio-${suffix.toLowerCase()}@example.com`}, 'active')
         RETURNING id
       `;
+      await tx.$queryRaw`
+        INSERT INTO user_access_scopes (tenant_id, user_id, scope_type, created_by, updated_by)
+        VALUES (${tenant.id}::uuid, ${user.id}::uuid, 'ORGANIZATION', ${user.id}::uuid, ${user.id}::uuid)
+      `;
       return { profileId: profile.id, processId: process.id, userId: user.id };
     });
     return { tenantId: tenant.id, profileId: seeded.profileId, processId: seeded.processId, userId: seeded.userId, enteredAt, frozenAt: null };
@@ -94,6 +98,10 @@ if (!connectionString) {
         INSERT INTO users (tenant_id, name, email, status)
         VALUES (${tenant.id}::uuid, 'Operador Legado', ${`legacy-${suffix.toLowerCase()}@example.com`}, 'active')
         RETURNING id
+      `;
+      await tx.$queryRaw`
+        INSERT INTO user_access_scopes (tenant_id, user_id, scope_type, created_by, updated_by)
+        VALUES (${tenant.id}::uuid, ${user.id}::uuid, 'ORGANIZATION', ${user.id}::uuid, ${user.id}::uuid)
       `;
       const [release] = await tx.$queryRaw<Array<{ id: string }>>`
         INSERT INTO impound_releases (tenant_id, process_id, kind, status, recipient_name, authority_approved_by, authority_approved_at)
@@ -276,9 +284,45 @@ if (!connectionString) {
     assert.equal(eventTotal, releaseTotal, "evento RELEASE settledTotal deve igualar impound_releases.settled_total");
   }
 
+  // B-LEG-M03-04a: o ato de quitação passou a exigir corpo completo (conta + meio + valor + client_action_id).
+  // Helper de reparo: quita INTEGRALMENTE o devido do servidor com conta caixa criada sob RLS.
+  async function quitFullDb(
+    charge: Awaited<ReturnType<typeof createDefaultChargeService>>,
+    tenantId: string,
+    processId: string,
+    userId?: string,
+  ) {
+    const due = await charge.getSettleableDueCents(tenantId, processId);
+    const account = await withTenantRls(client, tenantId, (tx) =>
+      tx.financialAccount.create({
+        data: {
+          tenant_id: tenantId,
+          name: `Caixa do balcão ${randomUUID()}`,
+          kind: "cash",
+          currency: "BRL",
+          opening_balance: 0,
+          status: "active",
+          is_active: true,
+        },
+      }),
+    );
+    return charge.settle(actor(tenantId, userId), processId, {
+      account_id: account.id,
+      payment_method: "cash",
+      amount: ((due?.dueCents ?? 0) / 100).toFixed(2),
+      client_action_id: randomUUID(),
+    });
+  }
+
   async function teardownTenant(tenantId: string): Promise<void> {
     await client.$transaction(async (tx) => {
       await tx.$executeRawUnsafe("SET LOCAL session_replication_role = 'replica'");
+      // B-LEG-M03-04a: o ato de quitação escreve nas tabelas financeiras e de recibo — a limpeza escopada as cobre.
+      await tx.$executeRawUnsafe(`DELETE FROM impound_manual_settlement_lines WHERE tenant_id = '${tenantId}'::uuid`);
+      await tx.$executeRawUnsafe(`DELETE FROM impound_manual_settlements WHERE tenant_id = '${tenantId}'::uuid`);
+      await tx.$executeRawUnsafe(`DELETE FROM financial_entries WHERE tenant_id = '${tenantId}'::uuid`);
+      await tx.$executeRawUnsafe(`DELETE FROM financial_titles WHERE tenant_id = '${tenantId}'::uuid`);
+      await tx.$executeRawUnsafe(`DELETE FROM financial_accounts WHERE tenant_id = '${tenantId}'::uuid`);
       await tx.$executeRawUnsafe(`DELETE FROM release_requirement_checks WHERE tenant_id = '${tenantId}'::uuid`);
       await tx.$executeRawUnsafe(`DELETE FROM impound_releases WHERE tenant_id = '${tenantId}'::uuid`);
       await tx.$executeRawUnsafe(`DELETE FROM process_charges WHERE tenant_id = '${tenantId}'::uuid`);
@@ -289,6 +333,7 @@ if (!connectionString) {
       await tx.$executeRawUnsafe(`DELETE FROM tariffs WHERE tenant_id = '${tenantId}'::uuid`);
       await tx.$executeRawUnsafe(`DELETE FROM price_tables WHERE tenant_id = '${tenantId}'::uuid`);
       await tx.$executeRawUnsafe(`DELETE FROM service_catalog WHERE tenant_id = '${tenantId}'::uuid`);
+      await tx.$executeRawUnsafe(`DELETE FROM user_access_scopes WHERE tenant_id = '${tenantId}'::uuid`);
       await tx.$executeRawUnsafe(`DELETE FROM users WHERE tenant_id = '${tenantId}'::uuid`);
       await tx.$executeRawUnsafe(`DELETE FROM audit_logs WHERE tenant_id = '${tenantId}'::uuid`);
     });
@@ -335,7 +380,7 @@ if (!connectionString) {
         () => release.consume(actor(ctx.tenantId, ctx.userId), ctx.processId),
         (error: unknown) => (error as { reason?: string }).reason === "release_debts_unsettled",
       );
-      await charge.settle(actor(ctx.tenantId, ctx.userId), ctx.processId, {});
+      await quitFullDb(charge, ctx.tenantId, ctx.processId, ctx.userId);
       const view = await release.consume(actor(ctx.tenantId, ctx.userId), ctx.processId);
       assert.equal(view.release.status, "COMPLETED");
       assert.equal(view.release.settledTotal, "120.00");
@@ -422,7 +467,7 @@ if (!connectionString) {
         () => release.consume(actor(ctx.tenantId, ctx.userId), ctx.processId),
         (error: unknown) => (error as { reason?: string }).reason === "release_debts_unsettled",
       );
-      await charge.settle(actor(ctx.tenantId, ctx.userId), ctx.processId, {});
+      await quitFullDb(charge, ctx.tenantId, ctx.processId, ctx.userId);
       const view = await release.consume(actor(ctx.tenantId, ctx.userId), ctx.processId);
       assert.equal(view.release.status, "COMPLETED");
       assert.equal(view.release.settledTotal, "270.00");
@@ -464,7 +509,7 @@ if (!connectionString) {
       assert.equal(await countCharges(ctx.tenantId, ctx.processId, "DAILY"), 30);
       await addRemoval(ctx.tenantId, ctx.processId, true);
       await release.approve(actor(ctx.tenantId, ctx.userId), ctx.processId, { authority_reference: "AUT" });
-      await charge.settle(actor(ctx.tenantId, ctx.userId), ctx.processId, {});
+      await quitFullDb(charge, ctx.tenantId, ctx.processId, ctx.userId);
       const view = await release.consume(actor(ctx.tenantId, ctx.userId), ctx.processId);
       assert.equal(view.release.status, "COMPLETED");
       assert.equal(view.release.settledTotal, "1350.00");
@@ -485,7 +530,7 @@ if (!connectionString) {
       await seedDailyPricing(ctx.tenantId, ctx.profileId, "40.00");
       await addRemoval(ctx.tenantId, ctx.processId, true);
       await charge.accrueProcess(ctx.tenantId, ctx.processId, new Date(), undefined);
-      await charge.settle(actor(ctx.tenantId, ctx.userId), ctx.processId, {});
+      await quitFullDb(charge, ctx.tenantId, ctx.processId, ctx.userId);
       const view = await release.consume(actor(ctx.tenantId, ctx.userId), ctx.processId);
       assert.equal(view.release.status, "COMPLETED");
       assert.equal(await countCharges(ctx.tenantId, ctx.processId, "DAILY"), 3);
@@ -509,7 +554,7 @@ if (!connectionString) {
       );
       await charge.accrueProcess(ctx.tenantId, ctx.processId, new Date(), undefined);
       await addRemoval(ctx.tenantId, ctx.processId, true);
-      await charge.settle(actor(ctx.tenantId, ctx.userId), ctx.processId, {});
+      await quitFullDb(charge, ctx.tenantId, ctx.processId, ctx.userId);
       await release.start(actor(ctx.tenantId, ctx.userId), ctx.processId, { recipient_name: "R" });
       assert.equal((await latestFrozenAt(ctx.tenantId, ctx.processId))?.getTime(), frozenAt.getTime());
     } finally {
@@ -767,7 +812,7 @@ if (!connectionString) {
         () => release.consume(actor(ctx.tenantId, ctx.userId), ctx.processId),
         (error: unknown) => (error as { reason?: string }).reason === "release_reconciliation_pending",
       );
-      await charge.settle(actor(ctx.tenantId, ctx.userId), ctx.processId, {});
+      await quitFullDb(charge, ctx.tenantId, ctx.processId, ctx.userId);
       const view = await release.consume(actor(ctx.tenantId, ctx.userId), ctx.processId);
       assert.equal(view.release.status, "COMPLETED");
       assert.equal(view.release.settledTotal, "40.00");

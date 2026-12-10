@@ -16115,13 +16115,14 @@ Designação do orquestrador (17/11/2026, na pré-revisão do #582): o bloco don
 - **fato:** numa organização sem `field_operations`, o aceite dá 403 `module_not_enabled` (B16), e o app mostra o texto de permissão de perfil.
 - **critério de encerramento:** o 403 por módulo mostra um texto que fala do plano da organização.
 
-## P-LOCALIZACAO-GESTOR-MARCA-CONSENTIMENTO (2026-11-14) — o gestor ainda cria o cadastro de Profissional já com o consentimento marcado — MÉDIA
+## P-LOCALIZACAO-GESTOR-MARCA-CONSENTIMENTO (2026-11-14) — o gestor ainda cria o cadastro de Profissional já com o consentimento marcado — GRAVE
 
-- **status:** ABERTA · **gravidade:** MÉDIA · **dono:** `B-LOC-DECISAO-COM-HORA` (bloco proposto na F7 do `B-SAN3-17`, sem plano ainda; Emenda 1.1 da abertura, CR17R2E-02).
+- **status:** ABERTA · **gravidade:** GRAVE · **dono:** `B-GRAVE-LOC-CONSENTIMENTO` (este bloco; fechada no merge — `merge_commit`/`approved_head` pós-merge). O `B-LOC-DECISAO-COM-HORA` mantém os demais resíduos de localização desta trilha.
 - **origem:** plano v2 §4; reduzida pela Emenda 1 da abertura, 2.6, e pela Emenda 1.1 (CR17R2E-01) (registro da F7 do `B-SAN3-17`, `dev-17-cl`, PR #568).
 - **o que já fecha no bloco:** o gestor não religa um consentimento desligado (422 `tracking_consent_holder_only`, B23) e o não-titular nunca grava `true` (B23b).
 - **o que sobra:** `POST /operator-profiles` com `tracking_consent: true` ainda nasce marcado.
 - **critério de encerramento:** o cadastro nasce sempre sem consentimento, e o gestor só grava "desligado".
+- **consolidação adicional (B-GRAVE-LOC-CONSENTIMENTO, 2026-12-08):** a `P-LOC-PERFIL-LIGADO-PELO-GESTOR` (EXEC, mesma falha na criação de perfil com consentimento) vira alias desta canônica; o dono sai de `B-LOC-DECISAO-COM-HORA` e passa a ser este bloco. `RBAC_MATRIX.md` e `docs/field-operator-location-map.md` passam a descrever a regra fechada da criação.
 - **consolidação (registro de 16/11, `reg-1611-cl`, pela J-568, C3-02):** a `P-568-CRIACAO-COM-CONSENTIMENTO`, que o orquestrador abriu em 15/11 07:00 para o bloco próprio `B-SAN3-17-W` (a CRIAÇÃO de perfil com consentimento também "só pelo app", `D-ORQ-568-CONSENTIMENTO-SO-PELO-APP`), duplica esta e não ganha entrada própria; o dono fica o desta. O `RBAC_MATRIX.md:146` cita o ID que não existe: `P-RBAC-146-ID-INEXISTENTE`.
 
 ## P-WEB-PROFISSIONAIS-CAIXA-DE-CONSENTIMENTO (2026-11-14) — na tela Profissionais, a caixa de consentimento dá erro ao salvar — MÉDIA
@@ -18948,7 +18949,7 @@ Origem de todas: o diário do orquestrador fora do repositório (`REGISTRO-PENDE
 
 ## P-M14-LOTE2-PERGUNTAS-ABERTAS (2026-12-07) — importador do legado: 14 das 26 perguntas do M14 seguem abertas
 
-- **status:** ABERTA · **gravidade:** MÉDIA · **dono:** o dono (lote de perguntas M8) · **bloqueia:** os blocos do importador que dependem de cada resposta; o lote 1 já respondido segue (`D-DONO-0612-M14-LOTE1`).
+- **status:** FECHADA (2026-12-08, B-REG-0712: D-DONO-0712-M14-LOTE2 e D-DONO-0712-M14-MIDIA-PRAZO) · **gravidade:** MÉDIA · **dono:** o dono (lote de perguntas M8) · **bloqueia:** os blocos do importador que dependem de cada resposta; o lote 1 já respondido segue (`D-DONO-0612-M14-LOTE1`).
 - **fato:** as 12 do lote 1 foram respondidas em 06/12 ~22:31 SP. Continuam abertas, cada uma com recomendação no lote de decisões do M14 (fora do repositório):
   - §12 como um registro antigo volta a virar trabalho (promoção);
   - §13 política de retenção do acervo;
@@ -18978,3 +18979,22 @@ Origem de todas: o diário do orquestrador fora do repositório (`REGISTRO-PENDE
 - **status:** FECHADA (2026-12-07) · **gravidade:** — · **dono:** o dono (respondidas) · **bloqueia:** não.
 - **fato:** as quatro perguntas novas do §15 do plano `plano-B-MAPA-AWS.md` — P-MAPA-1 (em quais rotas calcular pedágio), P-MAPA-2 (o aviso novo exige reaceite?), P-MAPA-3 (teto mensal conta por organização ou por pátio?) e P-MAPA-4 (navegador pode receber chave só de mapa?) — foram respondidas pelo dono em 2026-12-07 (~19:10 SP), **todas na opção A**. Texto completo em `decisoes.md` (`D-DONO-0712-GRAVES-E-MAPA`, parte mapa). Decisão respondida é limite: os trechos `ESPERA P-MAPA-n` do plano estão liberados; nada do pacote de mapa segue aberto como pergunta ao dono.
 - **critério de encerramento:** atendido — respostas registradas em `decisoes.md` na mesma data. A Fatia 0 (teste real na AWS com teto + conferência R-0 dos termos para recolorir o estilo) segue como TAREFA da trilha do orquestrador (fora do repo), não como pergunta aberta; F4 espera só o R-0.
+
+## P-TERMO-MASCARADO-SEM-PAPEL-REAL (2026-12-07) — nenhum papel real do catálogo lê o termo de liberação mascarado
+
+- **status:** ABERTA · **gravidade:** MÉDIA (produto que ninguém usa; não é vazamento) · **escopo:** `pre-existente` · **dono:** o dono (fato para decidir) + Emenda E5.11 do plano do B-LEG-M08-05P · **bloqueia:** não.
+- **fato:** medido na conferência do #743: o ramo mascarado do termo só é alcançado por sessão de gestor sem a permissão de ler dado pessoal; os papéis reais que leem o termo leem em claro, por autorização. Falta decidir se algum papel deve ver só o mascarado.
+- **critério de encerramento:** o dono diz qual papel (ou nenhum) lê o termo mascarado, e o bloco que aplica a resposta mergeia.
+
+## Atualização 2026-12-08 — B-REG-0712
+
+- `P-M14-LOTE2-PERGUNTAS-ABERTAS`: **FECHADA** por `D-DONO-0712-M14-LOTE2` e `D-DONO-0712-M14-MIDIA-PRAZO` (as 26 perguntas do M14 respondidas; data-limite da mídia antiga 22/12/2026).
+
+## P-M02-02-404-ENTRE-ORGS (2026-12-08) — usuário de outra organização respondia 403 em vez de 404 no resolvedor real de `user_term_identity`
+
+- **status:** FECHADA (2026-12-08) · **gravidade:** GRAVE (oráculo de existência entre organizações) · **escopo:** `src/modules/core-saas/services/core-saas.service.ts` (corpo de `getUserForTenant`, modo memória) · **dono:** bloco `B-GRAVE-M02-404-ENTRE-ORGS` · **bloqueia:** não (fechada).
+- **origem:** junta do PR #735 (`B-LEG-M02-02`), cadeiras C1 e C3 — "usuário que existe em outra organização recebe 403 em vez de 404 pelo resolvedor real de `user_term_identity` (`getUserForTenant`), e o teste usa um resolvedor falso". A fonte declarou o achado como MÉDIO; o registro pós-migração (fora do repositório) o elevou a GRAVE com a divergência escrita — divergência registrada, não consolidada em silêncio (§A2). Este bloco tratou como GRAVE.
+- **fato (medido na ref `589b33c26`):** `getUserForTenant` do modo memória (`CoreSaasRegistry`) tinha DOIS ramos — id sem cadastro → 404 `user_not_found`; usuário com `tenantId` diverso → 403 `tenant_access_denied` (`accessDeniedAcrossTenants`). `resolveVia` (`src/modules/attachments/attachment-entity-resolver.ts`) só colapsa erro 404 em `undefined`, então o 403 atravessava `AttachmentService.assertOwnership` e chegava à resposta HTTP. O PAR de respostas distintas confirmava a existência do usuário em outra organização, alcançável por qualquer ator com `release:process` (leitura de assinatura/carteira na emissão de termos) ou `users.manage`. O modo Prisma (produção) JÁ respondia 404 uniforme (`findUserByIdForTenant`, `withTenantRls`): a divergência morava no dublê de memória, que não cumpria o contrato de produção. `tests/b-leg-m02-02-signatures.test.ts` não pegou o defeito porque monta à mão um descriptor cujo `get` devolve `undefined` para o alvo alheio — nunca chama a primitiva real.
+- **conserto (raiz, não paliativo):** UMA condição no corpo de `getUserForTenant`, na forma já usada por `updateUser` — `if (!user || user.tenantId !== tenantId) throw notFound("user_not_found", ...)` — de modo que id sem cadastro e usuário de outra organização produzem o MESMO erro (404 `NOT_FOUND` `user_not_found`, mesma forma de mensagem), nos DOIS modos. `accessDeniedAcrossTenants` permanece intacta para os demais call-sites (guarda ator × tenant). Contrato documentado acima de `getUserForTenant` em `core-saas-service.interface.ts`; o comentário do `B-LEG-M09-02` em `users.routes.ts` foi atualizado — o colapso local continua de pé como DEFESA EM PROFUNDIDADE, não como correção de um 403 que a primitiva não emite mais. Nenhuma lógica de rota mudou; `src/modules/attachments/**` intocado (o comentário do resolvedor passou a ser verdadeiro sozinho). Quem lê/escreve assinatura e carteira segue o mesmo (`release:process` / `users.manage`); o 403 de permissão insuficiente continua 403 — o oráculo fechado é o de EXISTÊNCIA do alvo, não o de permissão do ator.
+- **prova:** PR #795 · merge commit `(backfill pós-merge)` · head aprovado `(backfill pós-merge)` · testes que exercitam a cadeia REAL (sem dublê): `tests/b-grave-m02-404-entre-orgs.test.ts` (T-01 primitiva, T-02 descriptor real `user_term_identity`, T-03 `AttachmentService` real, T-04 caminho positivo), `tests/b-grave-m02-404-entre-orgs-db.test.ts` (T-08 paridade do descriptor real no modo Prisma) e `tests/core-saas.test.ts` (T-05 `GET /users/:id` e T-06 `permission-grants` com asserção cross-tenant atualizada para 404 + reason; T-07 comparando a resposta HTTP INTEIRA de alvo alheio × id sem cadastro). Mutações M1 (ramo 403 reintroduzido), M2 (comparação de `tenantId` invertida) e M3 (verificação de organização removida) morrem nos testes nomeados no plano.
+- **critério de encerramento:** ATENDIDO — resposta uniforme 404 nos dois modos, presa por teste que exercita a cadeia real (a lacuna que deixou o defeito passar), com `npm run check`/`lint` verdes, censos e guardas verdes sem edição e CI `backend` + `backend-postgres` com TAP lido. **Nenhuma pendência nova nasce deste bloco:** o conserto-raiz cobre todas as rotas alcançadas pela primitiva; `getTenantForActor` fica como está, consistente entre os dois modos.
