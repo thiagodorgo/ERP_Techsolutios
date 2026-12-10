@@ -171,6 +171,8 @@ export const ROUTE_MODULE_OVERRIDES: readonly RouteOverride[] = [
   { pattern: "/reports/scopes", nucleo: true },
   { pattern: "/reports/financial-titles", modules: ["finance"] },
   { pattern: "/reports/exports", modules: ["finance"] },
+  // B-LEG-M13-03 F1 (Emenda C747) — estoque em custódia com dias e saldo devedor é leitura financeira.
+  { pattern: "/reports/stock", modules: ["finance"] },
   // R2-01 (Emenda 1) — rotas que escrevem ou leem o razão financeiro ficam em {finance}, mesmo dentro de OS e Frota.
   { pattern: "/work-orders/:id/financial-items", modules: ["finance"] },
   { pattern: "/work-orders/:id/invoice", modules: ["finance"] },

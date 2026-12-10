@@ -15,6 +15,8 @@ export function createReportRouter(resolveService?: ReportServiceResolver): Rout
   router.use(tenantContextMiddleware); router.use(createPersistentRbacContextMiddleware());
   router.get("/reports/scopes", requirePermission(REPORT_PERMISSIONS.read), handleAsyncRoute(async (request, response) => sendJson(response, await controller.listScopes(request))));
   router.get("/reports/financial-titles", requirePermission(REPORT_PERMISSIONS.read), requirePermission(REPORT_PERMISSIONS.money), handleAsyncRoute(async (request, response) => sendJson(response, await controller.listFinancialTitles(request))));
+  // B-LEG-M13-03 F1 — estoque em custódia com dias e saldo devedor (dinheiro: read + money).
+  router.get("/reports/stock", requirePermission(REPORT_PERMISSIONS.read), requirePermission(REPORT_PERMISSIONS.money), handleAsyncRoute(async (request, response) => sendJson(response, await controller.listStock(request))));
   router.get("/reports/financial-titles/export", requirePermission(REPORT_PERMISSIONS.read), requirePermission(REPORT_PERMISSIONS.money), requirePermission(REPORT_PERMISSIONS.export), handleAsyncRoute(async (request, response) => sendExport(response, await controller.export(request))));
   router.get("/reports/exports/:exportJobId", requirePermission(REPORT_PERMISSIONS.read), requirePermission(REPORT_PERMISSIONS.money), requirePermission(REPORT_PERMISSIONS.export), handleAsyncRoute(async (request, response) => sendExport(response, await controller.getExport(request))));
   return router;

@@ -275,6 +275,7 @@
  "GET /api/v1/reports/financial-titles": "{finance}",
  "GET /api/v1/reports/financial-titles/export": "{finance}",
  "GET /api/v1/reports/scopes": "NUCLEO",
+ "GET /api/v1/reports/stock": "{finance}",
  "GET /api/v1/roles": "NUCLEO",
  "GET /api/v1/roles/:role": "NUCLEO",
  "GET /api/v1/service-catalog": "NUCLEO",

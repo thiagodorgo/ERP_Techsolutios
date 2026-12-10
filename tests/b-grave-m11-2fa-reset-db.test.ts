@@ -1607,11 +1607,14 @@ if (!connectionString) {
       body: {},
     });
 
+    // B-GRAVE-HIERARQUIA-ACESSO (Fatia A) — a régua de hierarquia passou a valer nos DOIS resets, então
+    // a cadeia PARA na senha: o ator menor já não redefine a senha do par `tenant_admin` de Y.
     assert.equal(
       senha.status,
-      200,
-      `o reset de SENHA (pre-existente, sem regua) segue 200: ${senha.status}: ${senha.text}`,
+      403,
+      `o reset de SENHA agora segue a mesma regua do 2o fator: esperava 403, veio ${senha.status}: ${senha.text}`,
     );
+    assert.equal(senha.body.error.reason, "target_not_manageable", "cadeia: a recusa da senha reusa o reason fixo");
 
     const beforeHome = await snapshot(h, home.tenantId, home.userId);
     const beforePeer = await snapshot(h, peer.tenantId, peer.userId);
@@ -2126,11 +2129,14 @@ if (!connectionString) {
       body: {},
     });
 
+    // B-GRAVE-HIERARQUIA-ACESSO (Fatia A) — P-RESET-SENHA-SEM-HIERARQUIA fechou: a régua vale nos DOIS
+    // resets, então o `support` + concessão já não redefine a senha do Gestor de unidade.
     assert.equal(
       senha.status,
-      200,
-      `o reset de SENHA (pre-existente, sem regua: P-RESET-SENHA-SEM-HIERARQUIA) segue 200: ${senha.status}: ${senha.text}`,
+      403,
+      `o reset de SENHA agora segue a mesma regua do 2o fator: esperava 403, veio ${senha.status}: ${senha.text}`,
     );
+    assert.equal(senha.body.error.reason, "target_not_manageable", "cadeia: a recusa da senha reusa o reason fixo");
 
     const before = await snapshot(h, org.tenantId, org.userId);
     const response = await call(h, routeOf(org.userId), { headers: actor.headers, body: {} });
