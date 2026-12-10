@@ -64,9 +64,13 @@ const { AuthProvider } = await import("../src/providers/AuthProvider");
 const { TenantProvider } = await import("../src/providers/TenantProvider");
 const { PermissionProvider } = await import("../src/providers/PermissionProvider");
 const { TermoLiberacaoFolha } = await import("../src/modules/patios/release/components/TermoLiberacaoFolha");
+const { computeTermChargesMoldGeometry, formatTermMoney, formatTermQuantity, termChargesFitMold } = await import(
+  "../src/modules/patios/release/components/termoItensTabela"
+);
 const { ComprovanteLiberacao } = await import("../src/modules/patios/release/components/ComprovanteLiberacao");
 const { LiberacaoPanel } = await import("../src/modules/patios/release/components/LiberacaoPanel");
 const { getReleaseTerm } = await import("../src/modules/patios/release/release.service");
+const { adaptReleaseTerm } = await import("../src/modules/patios/release/release.adapter");
 
 const act = (React as unknown as { act: (callback: () => Promise<void> | void) => Promise<void> }).act;
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -109,6 +113,20 @@ type Fixture = {
   oldLabelsOutsideMold: string[];
   termKeys: Record<string, string[]>;
   cases: Record<string, Case>;
+  chargeCases: Record<
+    string,
+    {
+      count?: number;
+      observation?: string;
+      showMaxQuantity?: boolean;
+      showPeriod?: boolean;
+      tableBottom?: number;
+      fitMold?: boolean;
+      adjusted?: boolean;
+      withheld?: boolean;
+      name?: string;
+    }
+  >;
 };
 
 const FIX = JSON.parse(readFileSync(new URL("./fixtures/impressos/release.json", import.meta.url), "utf8")) as Fixture;
@@ -117,7 +135,7 @@ const LETTERHEAD_KEYS = ["razao_social", "cnpj", "endereco", "telefone", "email"
 
 // Lista fechada do DTO da F2a, copiada do T-F2a-01 (`tests/release-term.test.ts`).
 const T_F2A_01_KEYS = {
-  root: ["kind", "titleVariant", "issuer", "letterhead", "vehicle", "recipient", "yard", "amount", "personalDataMasked"],
+  root: ["kind", "titleVariant", "issuer", "letterhead", "vehicle", "recipient", "yard", "amount", "charges", "personalDataMasked"],
   issuer: ["legalName", "document", "configured"],
   letterhead: ["source", "branchId", "hasLogo", "address", "phone", "email"],
   vehicle: ["enteredDate", "enteredTime", "origin", "removalDocumentNumber", "typeName", "plate", "brand", "model", "color", "chassis", "renavam", "ownerName", "ownerDocument"],
@@ -173,6 +191,43 @@ function folhaProps(name: string) {
 
 async function renderFolha(name: string, extra: Record<string, unknown> = {}) {
   return mount(h(TermoLiberacaoFolha, { ...folhaProps(name), ...extra }));
+}
+
+function chargesFor(name: string) {
+  const spec = FIX.chargeCases[name];
+  if (spec.withheld) return null;
+  const count = spec.count ?? 0;
+  return {
+    items: Array.from({ length: count }, (_, index) => ({
+      name: index === 0 && spec.name ? spec.name : `Item Exemplo ${index + 1}`,
+      billingModeLabel: index === 0 && spec.name ? "Tipo de Cobrança" : "Diária de Pátio",
+      quantity: spec.adjusted && index === 0 ? "2" : spec.name && index === 0 ? "3" : index === 0 ? "10.50" : String(index + 1),
+      maxQuantity: spec.showMaxQuantity ? "30" : null,
+      unitAmount: spec.adjusted && index === 0 ? "10.00" : spec.name && index === 0 ? "10.00" : "1234.56",
+      total: spec.adjusted && index === 0 ? "15.00" : spec.name && index === 0 ? "30.00" : "1234.56",
+      periodText: spec.showPeriod ? `01/07/2026 a ${String(index + 2).padStart(2, "0")}/07/2026` : null,
+    })),
+    showMaxQuantity: spec.showMaxQuantity ?? false,
+    showPeriod: spec.showPeriod ?? false,
+    total: "1234.56",
+    currency: "BRL",
+    observation: spec.observation ?? "",
+  };
+}
+
+function termForCharges(name: string) {
+  return { ...FIX.cases.regular.term, charges: chargesFor(name) };
+}
+
+async function renderChargeFolha(name: string) {
+  const term = termForCharges(name);
+  return mount(
+    h(TermoLiberacaoFolha, {
+      term: term as never,
+      observation: (term.charges as { observation?: string } | null)?.observation ?? "",
+      today: new Date("2026-07-25T12:00:00.000Z"),
+    }),
+  );
 }
 
 /** Um único nó com a chave; o seu texto, posição, corpo e peso. */
@@ -513,6 +568,141 @@ test("T-imp-02 rodapé do recibo: 10 pt, mesma fonte e cor da declaração (Emen
   );
   assert.deepEqual([num(footnote, "x"), num(footnote, "y")], [30, 800], "rodapé: posição sem mudança");
   await view.unmount();
+});
+
+test("T-F2cw-01 itens cobrados: título e cabeçalho seguem o molde", async () => {
+  const view = await renderChargeFolha("items1");
+  const title = single(view.container, "chargesTitle", "items1");
+  assert.deepEqual([num(title, "x"), num(title, "y"), num(title, "font-size"), title.getAttribute("font-weight"), text(title)], [30, 355, 12, "bold", "Itens Cobrados"]);
+  const headers = all(view.container, (el) => el.getAttribute("data-charge-section") === "header");
+  assert.deepEqual(headers.map(text), ["Item", "Tipo de Cobrança", "Quantidade", "Val.Unit.", "Val.Total"]);
+  assert.ok(headers.every((el) => el.getAttribute("text-anchor") === "start"), "cabeçalhos à esquerda");
+  await view.unmount();
+});
+
+test("T-F2cw-02 linhas: geometria, zebra e alinhamento vêm da referência", async () => {
+  for (const name of ["items1", "items5WithObservation", "items9"]) {
+    const charges = chargesFor(name)!;
+    const geometry = computeTermChargesMoldGeometry(charges);
+    assert.equal(geometry.tableBottom, FIX.chargeCases[name].tableBottom, `${name}: fim da tabela`);
+    geometry.rows.forEach((row: { y: number; height: number }, index: number) => {
+      assert.deepEqual([row.y, row.height], [Number((388.05 + 18.05 * index).toFixed(2)), 18.05], `${name}: linha ${index + 1}`);
+    });
+    const view = await renderChargeFolha(name);
+    const rows = all(view.container, (el) => el.getAttribute("data-charge-row") !== null);
+    assert.equal(rows.length, FIX.chargeCases[name].count);
+    assert.equal(rows[0]?.getAttribute("fill"), "#F5F5F5", `${name}: primeira linha cinza`);
+    await view.unmount();
+  }
+});
+
+test("T-F2cw-03 colunas condicionais: 5, 6 e 7 na ordem e alinhamento do velho", () => {
+  const expected = {
+    items1: ["Item", "Tipo de Cobrança", "Quantidade", "Val.Unit.", "Val.Total"],
+    itemsMax: ["Item", "Tipo de Cobrança", "Quantidade", "Quant.Max.", "Val.Unit.", "Val.Total"],
+    itemsPeriod: ["Item", "Tipo de Cobrança", "Quantidade", "Val.Unit.", "Val.Total", "Período de Cobrança"],
+    itemsMaxAndPeriod: ["Item", "Tipo de Cobrança", "Quantidade", "Quant.Max.", "Val.Unit.", "Val.Total", "Período de Cobrança"],
+  } as const;
+  for (const [name, columns] of Object.entries(expected)) {
+    const geometry = computeTermChargesMoldGeometry(chargesFor(name)!);
+    assert.deepEqual(geometry.columns, columns, `${name}: colunas`);
+    assert.deepEqual(geometry.alignments, columns.map((_, index) => (index >= 2 && index <= 4 ? "right" : "left")), `${name}: alinhamentos do corpo`);
+  }
+});
+
+test("T-F2cw-04 folha não calcula dinheiro nem reordena itens", async () => {
+  const view = await renderChargeFolha("itemsNetAdjusted");
+  const totals = all(view.container, (el) => el.getAttribute("data-charge-column") === "total");
+  assert.equal(totals.some((el) => text(el) === "R$ 15,00"), true, "imprime total líquido recebido");
+  assert.equal(text(view.container).includes("R$ 20,00"), false, "não multiplica quantidade por unitário");
+  await view.unmount();
+});
+
+test("T-F2cw-05 itens vazios: título e somente cabeçalho", async () => {
+  const view = await renderChargeFolha("itemsNone");
+  assert.equal(byTermo(view.container, "chargesTitle").length, 1);
+  assert.equal(all(view.container, (el) => el.getAttribute("data-charge-section") === "header").length, 5);
+  assert.equal(all(view.container, (el) => el.getAttribute("data-charge-row") !== null).length, 0);
+  await view.unmount();
+});
+
+test("T-F2cw-06 itens ocultos: sem bloco na folha e aviso fora dela", async () => {
+  const term = termForCharges("chargesWithheld");
+  const folha = await mount(h(TermoLiberacaoFolha, { term: term as never }));
+  assert.equal(byTermo(folha.container, "chargesTitle").length, 0);
+  assert.equal(byTermo(folha.container, "obsLabel").length, 0);
+  await folha.unmount();
+  const modal = await mount(comprovante({ term }));
+  assert.match(text(modal.container), /Os itens cobrados não aparecem para o seu perfil/);
+  await modal.unmount();
+
+  const withObservation = await mount(comprovante({ term: termForCharges("items5WithObservation") }));
+  assert.match(text(withObservation.container), /Estadia e remoção cobradas conforme o contrato administrativo\./);
+  await withObservation.unmount();
+});
+
+test("T-F2cw-07 adaptador, formatos, observação e predicado da faixa", () => {
+  assert.equal(formatTermMoney("1234.56"), "R$ 1.234,56");
+  assert.equal(formatTermQuantity("3"), "3");
+  assert.equal(formatTermQuantity("10.50"), "10,50");
+  for (const name of ["items1", "items5WithObservation", "items9", "itemsNone"]) assert.equal(termChargesFitMold(chargesFor(name)!), true, name);
+  for (const name of ["items6WithObservation", "items10", "items12", "items13", "observationLong", "nameOverflow"]) assert.equal(termChargesFitMold(chargesFor(name)!), false, name);
+  const adapted = adaptReleaseTerm({ data: termForCharges("items1") });
+  assert.deepEqual(adapted?.charges, chargesFor("items1"), "charges lido por allowlist");
+});
+
+test("T-F2cw-08 items6WithObservation: descida e rodapé na segunda folha", async () => {
+  const geometry = computeTermChargesMoldGeometry(chargesFor("items6WithObservation")!);
+  assert.deepEqual([geometry.tableBottom, geometry.observation?.labelY, geometry.observation?.lineYs, geometry.followersDelta], [496.35, 508.05, [518.05], 18.05]);
+  const view = await renderChargeFolha("items6WithObservation");
+  assert.equal(all(view.container, (el) => el.getAttribute("data-termo-folha") !== null).length, 2);
+  assert.equal(num(single(view.container, "amount", "items6WithObservation"), "y"), 593.05);
+  assert.equal(num(single(view.container, "footnote", "items6WithObservation"), "y"), 50);
+  await view.unmount();
+});
+
+test("T-F2cw-09 items10: sem Obs, rodapé na segunda folha", async () => {
+  const geometry = computeTermChargesMoldGeometry(chargesFor("items10")!);
+  assert.deepEqual([geometry.tableBottom, geometry.followersDelta], [568.55, 18.05]);
+  const view = await renderChargeFolha("items10");
+  assert.equal(num(single(view.container, "amount", "items10"), "y"), 593.05);
+  assert.equal(num(single(view.container, "footnote", "items10"), "y"), 50);
+  await view.unmount();
+});
+
+test("T-F2cw-10 items12: legendas e rodapé passam à segunda folha", async () => {
+  const view = await renderChargeFolha("items12");
+  assert.equal(num(single(view.container, "signatureLineLeft", "items12"), "y"), 804.15);
+  assert.equal(num(single(view.container, "signatureLeft", "items12"), "y"), 50);
+  assert.equal(num(single(view.container, "footnote", "items12"), "y"), 88);
+  await view.unmount();
+});
+
+test("T-F2cw-11 items13: todos os itens e rabo completo na segunda folha", async () => {
+  const view = await renderChargeFolha("items13");
+  assert.equal(all(view.container, (el) => el.getAttribute("data-charge-row") !== null).length, 13);
+  assert.equal(num(single(view.container, "placeDate", "items13"), "y"), 772.2);
+  assert.equal(num(single(view.container, "signatureLineLeft", "items13"), "y"), 50);
+  assert.equal(num(single(view.container, "signatureLeft", "items13"), "y"), 62);
+  assert.equal(num(single(view.container, "footnote", "items13"), "y"), 100);
+  await view.unmount();
+});
+
+test("T-F2cw-12 observationLong: duas linhas e seguidores deslocados", async () => {
+  const geometry = computeTermChargesMoldGeometry(chargesFor("observationLong")!);
+  assert.deepEqual(geometry.observation?.lineYs, [500, 509.2]);
+  assert.equal(geometry.followersDelta, 9.2);
+  const view = await renderChargeFolha("observationLong");
+  assert.equal(all(view.container, (el) => el.getAttribute("data-termo") === "obsText").length, 2);
+  assert.equal(num(single(view.container, "amount", "observationLong"), "y"), 584.2);
+  assert.equal(num(single(view.container, "footnote", "observationLong"), "y"), 809.2);
+  await view.unmount();
+});
+
+test("T-F2cw-13 nameOverflow: célula quebrada cresce sem mover o molde", () => {
+  const geometry = computeTermChargesMoldGeometry(chargesFor("nameOverflow")!);
+  assert.deepEqual(geometry.columnWidths.map((value: number) => Number(value.toFixed(2))), [466.7, 24.37, 17.1, 13.51, 13.61]);
+  assert.deepEqual([geometry.rows[0]?.height, geometry.tableBottom, geometry.followersDelta], [82.45, 470.5, 0]);
 });
 
 // ================================================ O modal ================================================

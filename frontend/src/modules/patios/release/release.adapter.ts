@@ -398,9 +398,22 @@ export function adaptReleaseTerm(response: unknown): ReleaseTerm | null {
   const recipient = readRecord(data?.recipient);
   const yard = readRecord(data?.yard);
   const amount = readRecord(data?.amount);
+  const charges = readRecord(data?.charges);
   if (!data || !issuer || !letterhead || !vehicle || !recipient || !yard || !amount) return null;
   const text = (input: Record<string, unknown>, key: string): string => (typeof input[key] === "string" ? (input[key] as string) : "");
   const instant = (input: Record<string, unknown>, key: string): string | null => (typeof input[key] === "string" && (input[key] as string) ? (input[key] as string) : null);
+  const chargeItems = (readArray(charges?.items) ?? [])
+    .map((item) => readRecord(item))
+    .filter((item): item is Record<string, unknown> => Boolean(item))
+    .map((item) => ({
+      name: text(item, "name"),
+      billingModeLabel: text(item, "billingModeLabel"),
+      quantity: text(item, "quantity"),
+      maxQuantity: instant(item, "maxQuantity"),
+      unitAmount: text(item, "unitAmount"),
+      total: text(item, "total"),
+      periodText: instant(item, "periodText"),
+    }));
   return {
     kind: coerceKind(readString(data, ["kind"])),
     titleVariant: text(data, "titleVariant"),
@@ -436,6 +449,16 @@ export function adaptReleaseTerm(response: unknown): ReleaseTerm | null {
     },
     yard: { addressLine: text(yard, "addressLine"), neighborhood: text(yard, "neighborhood"), cityState: text(yard, "cityState"), city: text(yard, "city") },
     amount: { receivedTotal: text(amount, "receivedTotal"), paidAt: instant(amount, "paidAt"), releasedAt: instant(amount, "releasedAt") },
+    charges: charges
+      ? {
+          items: chargeItems,
+          showMaxQuantity: charges.showMaxQuantity === true,
+          showPeriod: charges.showPeriod === true,
+          total: text(charges, "total"),
+          currency: text(charges, "currency"),
+          observation: text(charges, "observation"),
+        }
+      : null,
     personalDataMasked: data.personalDataMasked === true,
   };
 }
