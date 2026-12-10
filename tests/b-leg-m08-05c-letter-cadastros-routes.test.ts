@@ -8,7 +8,9 @@ process.env.CORE_SAAS_PERSISTENCE = "memory";
 process.env.LOG_LEVEL = "silent";
 import { app } from "../src/app.js";
 import { AttachmentService } from "../src/modules/attachments/attachment.service.js";
+import { resetAttachmentRuntimeForTests } from "../src/modules/attachments/attachment.service.js";
 import { InMemoryAttachmentRepository } from "../src/modules/attachments/attachment.repository.js";
+import { resetAttachmentScannerForTests } from "../src/modules/attachments/attachment.storage.js";
 import {
   createDefaultAttachmentEntityResolver,
   resetAttachmentEntityResolverForTests,
@@ -19,9 +21,14 @@ import {
   getMemoryLetterCadastrosRepositoryForTests,
   resetLetterCadastrosRuntimeForTests,
 } from "../src/modules/letter-cadastros/letter-cadastros.service.js";
+import { PNG_BYTES } from "./helpers/upload-fixtures.js";
 
 function headers(role: string): Record<string, string> {
   return { "content-type": "application/json", "x-tenant-id": randomUUID(), "x-user-id": randomUUID(), "x-roles": role };
+}
+
+function actorHeaders(role: string, tenantId: string, userId: string, json = true): Record<string, string> {
+  return { ...(json ? { "content-type": "application/json" } : {}), "x-tenant-id": tenantId, "x-user-id": userId, "x-roles": role };
 }
 
 async function withServer(run: (baseUrl: string) => Promise<void>): Promise<void> {
@@ -40,14 +47,86 @@ test("rotas de leiloeiro recusam outra organização com 404 indistinguível", a
     assert.equal(response.status, 404);
   });
 });
-test("matriz 403 das rotas 05C e dos anexos: papel sem a permissão → 403; autorizado passa", async () => {
+test("T-05C-15 matriz 403 das rotas 05C e dos anexos: papel sem a permissão → 403; autorizado passa", async () => {
+  resetLetterCadastrosRuntimeForTests();
+  resetAttachmentRuntimeForTests();
+  resetAttachmentEntityResolverForTests();
+  resetAttachmentScannerForTests();
   await withServer(async (baseUrl) => {
-    assert.equal((await fetch(`${baseUrl}/api/v1/letter-cadastros/auctioneers`, { headers: headers("support") })).status, 403);
-    assert.equal((await fetch(`${baseUrl}/api/v1/letter-cadastros/auctioneers`, { headers: headers("operator") })).status, 200);
-    assert.equal((await fetch(`${baseUrl}/api/v1/letter-cadastros/signatories`, { headers: headers("manager") })).status, 403);
-    assert.equal((await fetch(`${baseUrl}/api/v1/letter-cadastros/signatories`, { headers: headers("tenant_admin") })).status, 200);
-    assert.equal((await fetch(`${baseUrl}/api/v1/letter-cadastros/authority-seals`, { headers: headers("support") })).status, 403);
-    assert.equal((await fetch(`${baseUrl}/api/v1/letter-cadastros/authority-seals`, { headers: headers("operator") })).status, 200);
+    const tenantId = randomUUID();
+    const userId = randomUUID();
+    const operator = actorHeaders("operator", tenantId, userId);
+    const manager = actorHeaders("manager", tenantId, userId);
+    const tenantAdmin = actorHeaders("tenant_admin", tenantId, userId);
+    const support = actorHeaders("support", tenantId, userId);
+    const branchId = randomUUID();
+    const authorityUnitId = randomUUID();
+
+    assert.equal((await fetch(`${baseUrl}/api/v1/letter-cadastros/auctioneers`, { headers: support })).status, 403);
+    assert.equal((await fetch(`${baseUrl}/api/v1/letter-cadastros/auctioneers`, { headers: operator })).status, 200);
+    const auctioneerPayload = { name: "Leiloeiro da matriz", branch_id: branchId };
+    assert.equal((await fetch(`${baseUrl}/api/v1/letter-cadastros/auctioneers`, { method: "POST", headers: operator, body: JSON.stringify(auctioneerPayload) })).status, 403);
+    const auctioneerCreated = await fetch(`${baseUrl}/api/v1/letter-cadastros/auctioneers`, { method: "POST", headers: manager, body: JSON.stringify(auctioneerPayload) });
+    assert.equal(auctioneerCreated.status, 201);
+    const auctioneerId = (await auctioneerCreated.json() as { data: { id: string } }).data.id;
+    assert.equal((await fetch(`${baseUrl}/api/v1/letter-cadastros/auctioneers/${auctioneerId}`, { method: "PATCH", headers: operator, body: JSON.stringify({ name: "Negado" }) })).status, 403);
+    assert.equal((await fetch(`${baseUrl}/api/v1/letter-cadastros/auctioneers/${auctioneerId}`, { method: "PATCH", headers: manager, body: JSON.stringify({ name: "Atualizado" }) })).status, 200);
+    const assignment = { auction_edict_id: randomUUID(), official_auctioneer_id: auctioneerId };
+    assert.equal((await fetch(`${baseUrl}/api/v1/letter-cadastros/auctioneers/assignments/by-edict`, { method: "PUT", headers: operator, body: JSON.stringify(assignment) })).status, 403);
+    assert.notEqual((await fetch(`${baseUrl}/api/v1/letter-cadastros/auctioneers/assignments/by-edict`, { method: "PUT", headers: manager, body: JSON.stringify(assignment) })).status, 403);
+    assert.equal((await fetch(`${baseUrl}/api/v1/letter-cadastros/auctioneers/${auctioneerId}`, { method: "DELETE", headers: operator })).status, 403);
+    assert.equal((await fetch(`${baseUrl}/api/v1/letter-cadastros/auctioneers/${auctioneerId}`, { method: "DELETE", headers: manager })).status, 200);
+
+    assert.equal((await fetch(`${baseUrl}/api/v1/letter-cadastros/signatories`, { headers: manager })).status, 403);
+    assert.equal((await fetch(`${baseUrl}/api/v1/letter-cadastros/signatories`, { headers: tenantAdmin })).status, 200);
+    const signatoryPayload = { branch_id: branchId, authority_unit_id: authorityUnitId, signatory_role: "AUTHORITY", full_name: "Signatário da matriz", position: "Autoridade", valid_from: "2026-01-01T00:00:00.000Z", valid_until: "2027-12-31T23:59:59.999Z" };
+    assert.equal((await fetch(`${baseUrl}/api/v1/letter-cadastros/signatories`, { method: "POST", headers: manager, body: JSON.stringify(signatoryPayload) })).status, 403);
+    const signatoryCreated = await fetch(`${baseUrl}/api/v1/letter-cadastros/signatories`, { method: "POST", headers: tenantAdmin, body: JSON.stringify(signatoryPayload) });
+    assert.equal(signatoryCreated.status, 201);
+    const signatoryId = (await signatoryCreated.json() as { data: { id: string } }).data.id;
+    assert.equal((await fetch(`${baseUrl}/api/v1/letter-cadastros/signatories/${signatoryId}`, { method: "PATCH", headers: manager, body: JSON.stringify({ full_name: "Negado" }) })).status, 403);
+    assert.equal((await fetch(`${baseUrl}/api/v1/letter-cadastros/signatories/${signatoryId}`, { method: "PATCH", headers: tenantAdmin, body: JSON.stringify({ full_name: "Atualizado" }) })).status, 200);
+
+    const signatureForm = () => {
+      const form = new FormData();
+      form.set("entity_type", "official_signatory_signature");
+      form.set("entity_id", signatoryId);
+      form.set("file", new Blob([new Uint8Array(PNG_BYTES)], { type: "image/png" }), "assinatura.png");
+      return form;
+    };
+    assert.equal((await fetch(`${baseUrl}/api/v1/attachments`, { method: "POST", headers: actorHeaders("manager", tenantId, userId, false), body: signatureForm() })).status, 403);
+    const signatureUpload = await fetch(`${baseUrl}/api/v1/attachments`, { method: "POST", headers: actorHeaders("tenant_admin", tenantId, userId, false), body: signatureForm() });
+    assert.equal(signatureUpload.status, 201);
+    const signatureAttachmentId = (await signatureUpload.json() as { data: { id: string } }).data.id;
+    assert.equal((await fetch(`${baseUrl}/api/v1/attachments/${signatureAttachmentId}/download`, { headers: operator })).status, 403);
+    assert.equal((await fetch(`${baseUrl}/api/v1/attachments/${signatureAttachmentId}/download`, { headers: manager })).status, 200);
+    assert.equal((await fetch(`${baseUrl}/api/v1/letter-cadastros/signatories/${signatoryId}`, { method: "DELETE", headers: manager })).status, 403);
+    assert.equal((await fetch(`${baseUrl}/api/v1/letter-cadastros/signatories/${signatoryId}`, { method: "DELETE", headers: tenantAdmin })).status, 200);
+
+    assert.equal((await fetch(`${baseUrl}/api/v1/letter-cadastros/authority-seals`, { headers: support })).status, 403);
+    assert.equal((await fetch(`${baseUrl}/api/v1/letter-cadastros/authority-seals`, { headers: operator })).status, 200);
+    const sealPayload = { branch_id: branchId, authority_unit_id: authorityUnitId, authorized_from: "2026-01-01T00:00:00.000Z" };
+    assert.equal((await fetch(`${baseUrl}/api/v1/letter-cadastros/authority-seals`, { method: "POST", headers: operator, body: JSON.stringify(sealPayload) })).status, 403);
+    const sealCreated = await fetch(`${baseUrl}/api/v1/letter-cadastros/authority-seals`, { method: "POST", headers: manager, body: JSON.stringify(sealPayload) });
+    assert.equal(sealCreated.status, 201);
+    const sealId = (await sealCreated.json() as { data: { id: string } }).data.id;
+    assert.equal((await fetch(`${baseUrl}/api/v1/letter-cadastros/authority-seals/${sealId}`, { method: "PATCH", headers: operator, body: JSON.stringify({ status: "ACTIVE" }) })).status, 403);
+    assert.equal((await fetch(`${baseUrl}/api/v1/letter-cadastros/authority-seals/${sealId}`, { method: "PATCH", headers: manager, body: JSON.stringify({ status: "ACTIVE" }) })).status, 200);
+    const sealForm = () => {
+      const form = new FormData();
+      form.set("entity_type", "official_authority_seal");
+      form.set("entity_id", sealId);
+      form.set("file", new Blob([new Uint8Array(PNG_BYTES)], { type: "image/png" }), "selo.png");
+      return form;
+    };
+    assert.equal((await fetch(`${baseUrl}/api/v1/attachments`, { method: "POST", headers: actorHeaders("operator", tenantId, userId, false), body: sealForm() })).status, 403);
+    const sealUpload = await fetch(`${baseUrl}/api/v1/attachments`, { method: "POST", headers: actorHeaders("manager", tenantId, userId, false), body: sealForm() });
+    assert.equal(sealUpload.status, 201);
+    const sealAttachmentId = (await sealUpload.json() as { data: { id: string } }).data.id;
+    assert.equal((await fetch(`${baseUrl}/api/v1/attachments/${sealAttachmentId}/download`, { headers: operator })).status, 403);
+    assert.equal((await fetch(`${baseUrl}/api/v1/attachments/${sealAttachmentId}/download`, { headers: manager })).status, 200);
+    assert.equal((await fetch(`${baseUrl}/api/v1/letter-cadastros/authority-seals/${sealId}`, { method: "DELETE", headers: operator })).status, 403);
+    assert.equal((await fetch(`${baseUrl}/api/v1/letter-cadastros/authority-seals/${sealId}`, { method: "DELETE", headers: manager })).status, 200);
   });
 
   resetLetterCadastrosRuntimeForTests();

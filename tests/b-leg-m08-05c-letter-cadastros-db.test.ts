@@ -1,19 +1,62 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
+import type { Server } from "node:http";
+import type { AddressInfo } from "node:net";
 import test from "node:test";
 
 import type { PrismaClient } from "@prisma/client";
+import express, { type NextFunction, type Request, type Response } from "express";
 
 import { createPrismaClient } from "../src/database/pg-connection.js";
 import type { AttachmentRepository } from "../src/modules/attachments/attachment.repository.js";
+import { PrismaAttachmentRepository } from "../src/modules/attachments/attachment-prisma.repository.js";
+import { RlsPrismaBranchRepository } from "../src/modules/branches/branch-prisma.repository.js";
+import { createBranchRouter } from "../src/modules/branches/branch.routes.js";
+import { BranchService } from "../src/modules/branches/branch.service.js";
 import { InMemoryLetterCadastrosRepository } from "../src/modules/letter-cadastros/letter-cadastros.repository.js";
 import { PrismaLetterCadastrosRepository } from "../src/modules/letter-cadastros/letter-cadastros-prisma.repository.js";
+import { createLetterCadastrosRouter } from "../src/modules/letter-cadastros/letter-cadastros.routes.js";
 import { LetterCadastrosService } from "../src/modules/letter-cadastros/letter-cadastros.service.js";
 
 const actor = randomUUID();
 const branch = randomUUID();
 const authority = randomUUID();
 const now = new Date("2026-12-10T12:00:00Z");
+
+function routeHeaders(tenantId: string, userId: string, role: string): Record<string, string> {
+  return { "content-type": "application/json", "x-tenant-id": tenantId, "x-user-id": userId, "x-role": role };
+}
+
+async function withTestApp(testApp: express.Express, run: (baseUrl: string) => Promise<void>): Promise<void> {
+  const server: Server = testApp.listen(0);
+  await new Promise<void>((resolve) => server.once("listening", resolve));
+  const port = (server.address() as AddressInfo).port;
+  try { await run(`http://127.0.0.1:${port}`); }
+  finally { await new Promise<void>((resolve, reject) => server.close((error) => error ? reject(error) : resolve())); }
+}
+
+async function withLetterCadastrosServer(service: LetterCadastrosService, run: (baseUrl: string) => Promise<void>): Promise<void> {
+  const testApp = express();
+  testApp.use(express.json());
+  testApp.use("/api/v1", createLetterCadastrosRouter(async () => service));
+  testApp.use((_error: unknown, _request: Request, response: Response, _next: NextFunction) => {
+    response.status(500).json({ error: { code: "INTERNAL_ERROR", reason: "injected_audit_failure" } });
+  });
+  await withTestApp(testApp, run);
+}
+
+async function withBranchServer(service: BranchService, run: (baseUrl: string) => Promise<void>): Promise<void> {
+  const testApp = express();
+  testApp.use(express.json());
+  testApp.use("/api/v1", createBranchRouter(async () => service));
+  await withTestApp(testApp, run);
+}
+
+async function requestJson(baseUrl: string, route: string, headers: Record<string, string>, method = "GET", body?: unknown) {
+  const response = await fetch(`${baseUrl}${route}`, { method, headers, body: body === undefined ? undefined : JSON.stringify(body) });
+  const text = await response.text();
+  return { status: response.status, body: text ? JSON.parse(text) as unknown : undefined };
+}
 
 async function seedPrismaContext(db: PrismaClient) {
   const suffix = randomUUID().replaceAll("-", "").slice(0, 10);
@@ -107,11 +150,38 @@ test("loadAuthoritySeal casa authorityUnitId do processo + organização + statu
   assert.equal(await repo.loadAuthoritySeal(randomUUID(), process, now), undefined);
 });
 
-test("T-05C-11b geometria do timbre persiste no mapeamento Prisma", async () => {
-  const source = await import("../src/modules/branches/branch-prisma.repository.js");
-  assert.equal(typeof source.RlsPrismaBranchRepository, "function");
-  const text = (await import("node:fs/promises")).readFile(new URL("../src/modules/branches/branch-prisma.repository.ts", import.meta.url), "utf8");
-  assert.match(await text, /letterheadGeometry:\s*record\.letterhead_geometry/);
+test("T-05C-11b geometria do timbre persiste pela rota com Postgres: default, GET, lista e PATCH inválido atômico", async () => {
+  assert.ok(process.env.DATABASE_URL, "T-05C-11b exige PostgreSQL");
+  const db = createPrismaClient(process.env.DATABASE_URL);
+  try {
+    const seeded = await seedPrismaContext(db);
+    const h = routeHeaders(seeded.tenant.id, seeded.user.id, "tenant_admin");
+    const service = new BranchService(new RlsPrismaBranchRepository(db));
+    await withBranchServer(service, async (baseUrl) => {
+      const created = await requestJson(baseUrl, "/api/v1/branches", h, "POST", { name: "Filial timbre", code: `TIM-${randomUUID().slice(0, 8)}` });
+      assert.equal(created.status, 201);
+      const item = (created.body as { data: { id: string; letterheadGeometry: string } }).data;
+      assert.equal(item.letterheadGeometry, "letterhead_70x70_120x70");
+      assert.equal((await db.branch.findUniqueOrThrow({ where: { id: item.id } })).letterhead_geometry, "letterhead_70x70_120x70");
+
+      const valid = await requestJson(baseUrl, `/api/v1/branches/${item.id}`, h, "PATCH", { letterhead_geometry: "letterhead_270x99" });
+      assert.equal(valid.status, 200);
+      assert.equal((valid.body as { data: { letterheadGeometry: string } }).data.letterheadGeometry, "letterhead_270x99");
+      const detail = await requestJson(baseUrl, `/api/v1/branches/${item.id}`, h);
+      assert.equal(detail.status, 200);
+      assert.equal((detail.body as { data: { letterheadGeometry: string } }).data.letterheadGeometry, "letterhead_270x99");
+      const list = await requestJson(baseUrl, "/api/v1/branches", h);
+      assert.equal(list.status, 200);
+      const listed = (list.body as { items: Array<{ id: string; letterheadGeometry: string }> }).items.find((entry) => entry.id === item.id);
+      assert.equal(listed?.letterheadGeometry, "letterhead_270x99");
+
+      const invalid = await requestJson(baseUrl, `/api/v1/branches/${item.id}`, h, "PATCH", { letterhead_geometry: "livre" });
+      assert.equal(invalid.status, 422);
+      assert.equal((await db.branch.findUniqueOrThrow({ where: { id: item.id } })).letterhead_geometry, "letterhead_270x99");
+    });
+  } finally {
+    await db.$disconnect();
+  }
 });
 
 test("vínculo do artefato valida entidade, tenant e status antes do PATCH", async () => {
@@ -133,6 +203,56 @@ test("vínculo do artefato valida entidade, tenant e status antes do PATCH", asy
 });
 
 if (process.env.DATABASE_URL) {
+  test("T-05C-14 vínculo de artefato rejeita tenant/tipo/cadastro/status, POST direto e falha fechado na carta", async () => {
+    const db = createPrismaClient(process.env.DATABASE_URL!);
+    try {
+      const seeded = await seedPrismaContext(db);
+      const otherSeed = await seedPrismaContext(db);
+      const repo = new PrismaLetterCadastrosRepository(db);
+      const attachments = new PrismaAttachmentRepository(db);
+      const service = new LetterCadastrosService(repo, attachments);
+      const base = { tenantId: seeded.tenant.id, branchId: seeded.branchX.id, authorityUnitId: seeded.authorityX.id, signatoryRole: "AUTHORITY" as const, documentType: "NOTIFICATION_LETTER" as const, position: "Cargo", registrationNumber: null, functionalCard: null, attachmentId: null, status: "ACTIVE" as const, validFrom: new Date("2026-01-01Z"), validUntil: new Date("2027-12-31Z"), actorUserId: seeded.user.id };
+      const signatory = await repo.createSignatory({ ...base, fullName: "Signatário alvo" });
+      const h = routeHeaders(seeded.tenant.id, seeded.user.id, "tenant_admin");
+      const otherRecord = await attachStoredArtifact(db, seeded.tenant.id, "official_signatory_signature", randomUUID());
+      const otherType = await attachStoredArtifact(db, seeded.tenant.id, "branch", signatory.id);
+      const otherTenant = await attachStoredArtifact(db, otherSeed.tenant.id, "official_signatory_signature", signatory.id);
+      const pending = await db.attachment.create({ data: { tenant_id: seeded.tenant.id, entity_type: "official_signatory_signature", entity_id: signatory.id, file_url: `test://${randomUUID()}`, status: "pending_review", metadata: {} } });
+
+      await withLetterCadastrosServer(service, async (baseUrl) => {
+        for (const item of [
+          { attachmentId: otherRecord.id, status: 422 },
+          { attachmentId: otherType.id, status: 422 },
+          { attachmentId: otherTenant.id, status: 404 },
+          { attachmentId: pending.id, status: 409 },
+        ]) {
+          const response = await requestJson(baseUrl, `/api/v1/letter-cadastros/signatories/${signatory.id}`, h, "PATCH", { attachment_id: item.attachmentId });
+          assert.equal(response.status, item.status);
+          assert.equal((await db.officialSignatory.findUniqueOrThrow({ where: { id: signatory.id } })).attachment_id, null);
+        }
+
+        const beforePost = await db.officialSignatory.count({ where: { tenant_id: seeded.tenant.id } });
+        const invalidPost = await requestJson(baseUrl, "/api/v1/letter-cadastros/signatories", h, "POST", { branch_id: seeded.branchX.id, authority_unit_id: seeded.authorityX.id, signatory_role: "AUTHORITY", full_name: "POST com artefato", position: "Cargo", valid_from: "2026-01-01T00:00:00.000Z", valid_until: "2027-12-31T23:59:59.999Z", attachment_id: otherRecord.id });
+        assert.equal(invalidPost.status, 422);
+        assert.equal(await db.officialSignatory.count({ where: { tenant_id: seeded.tenant.id } }), beforePost);
+
+        const validDeleted = await attachStoredArtifact(db, seeded.tenant.id, "official_signatory_signature", signatory.id);
+        assert.equal((await requestJson(baseUrl, `/api/v1/letter-cadastros/signatories/${signatory.id}`, h, "PATCH", { attachment_id: validDeleted.id })).status, 200);
+        assert.equal((await service.loadValidSignatories(seeded.tenant.id, seeded.processX.id, "NOTIFICATION_LETTER", now)).authority?.id, signatory.id);
+        await db.attachment.update({ where: { id: validDeleted.id }, data: { deleted_at: new Date() } });
+        assert.deepEqual(await service.loadValidSignatories(seeded.tenant.id, seeded.processX.id, "NOTIFICATION_LETTER", now), {});
+
+        const swappedSignatory = await repo.createSignatory({ ...base, authorityUnitId: null, signatoryRole: "REPRESENTATIVE", fullName: "Signatário trocado" });
+        const swappedAttachment = await attachStoredArtifact(db, seeded.tenant.id, "official_signatory_signature", swappedSignatory.id);
+        assert.equal((await requestJson(baseUrl, `/api/v1/letter-cadastros/signatories/${swappedSignatory.id}`, h, "PATCH", { attachment_id: swappedAttachment.id })).status, 200);
+        await db.attachment.update({ where: { id: swappedAttachment.id }, data: { entity_id: randomUUID() } });
+        assert.deepEqual(await service.loadValidSignatories(seeded.tenant.id, seeded.processX.id, "NOTIFICATION_LETTER", now), {});
+      });
+    } finally {
+      await db.$disconnect();
+    }
+  });
+
   test("loadAuctioneerForEdict resolve o vínculo do tenant+edital e falha fechado sem vínculo (Prisma)", async () => {
     const db = createPrismaClient(process.env.DATABASE_URL!);
     try {
@@ -206,21 +326,58 @@ if (process.env.DATABASE_URL) {
     }
   });
 
-  test("falha da auditoria desfaz a escrita oficial na mesma transação", async () => {
-    const db = createPrismaClient(process.env.DATABASE_URL!); const suffix = randomUUID().replaceAll("-", "").slice(0, 10);
-    const tenant = await db.tenant.create({ data: { name: `05C atomic ${suffix}`, slug: `05c-atomic-${suffix}` } });
-    const user = await db.user.create({ data: { tenant_id: tenant.id, name: "Usuário sintético", email: `u-${suffix}@example.test` } });
-    const fn = `m0805c_fail_audit_${suffix}`; const trigger = `m0805c_fail_audit_trg_${suffix}`;
+  test("T-05C-12 falha da auditoria pela rota desfaz POST leiloeiro, POST signatário e PATCH signatário", async () => {
+    const db = createPrismaClient(process.env.DATABASE_URL!);
+    const suffix = randomUUID().replaceAll("-", "").slice(0, 10);
+    const fn = `m0805c_fail_audit_${suffix}`;
+    const trigger = `m0805c_fail_audit_trg_${suffix}`;
+    let armed = false;
     try {
-      await db.$executeRawUnsafe(`CREATE FUNCTION ${fn}() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN IF NEW.tenant_id = '${tenant.id}'::uuid AND NEW.entity = 'official_auctioneer' THEN RAISE EXCEPTION 'audit failure'; END IF; RETURN NEW; END $$`);
-      await db.$executeRawUnsafe(`CREATE TRIGGER ${trigger} BEFORE INSERT ON audit_logs FOR EACH ROW EXECUTE FUNCTION ${fn}()`);
+      const seeded = await seedPrismaContext(db);
       const repo = new PrismaLetterCadastrosRepository(db);
-      await assert.rejects(() => repo.createAuctioneer({ tenantId: tenant.id, branchId: null, name: "Leiloeiro sintético", registrationNumber: null, status: "ACTIVE", actorUserId: user.id }));
-      assert.equal(await db.officialAuctioneer.count({ where: { tenant_id: tenant.id } }), 0);
-      assert.equal(await db.auditLog.count({ where: { tenant_id: tenant.id, entity: "official_auctioneer" } }), 0);
+      const service = new LetterCadastrosService(repo, new PrismaAttachmentRepository(db));
+      const existing = await repo.createSignatory({ tenantId: seeded.tenant.id, branchId: seeded.branchX.id, authorityUnitId: seeded.authorityX.id, signatoryRole: "AUTHORITY", documentType: "NOTIFICATION_LETTER", fullName: "Antes da falha", position: "Cargo", registrationNumber: null, functionalCard: null, attachmentId: null, status: "ACTIVE", validFrom: new Date("2026-01-01Z"), validUntil: new Date("2027-12-31Z"), actorUserId: seeded.user.id });
+      const entities = ["official_auctioneer", "official_signatory", "official_authority_seal", "auction_edict_official_auctioneer"];
+      const snapshot = async () => ({
+        auctioneers: await db.officialAuctioneer.count({ where: { tenant_id: seeded.tenant.id } }),
+        signatories: await db.officialSignatory.count({ where: { tenant_id: seeded.tenant.id } }),
+        seals: await db.officialAuthoritySeal.count({ where: { tenant_id: seeded.tenant.id } }),
+        assignments: await db.auctionEdictOfficialAuctioneer.count({ where: { tenant_id: seeded.tenant.id } }),
+        audits: await db.auditLog.count({ where: { tenant_id: seeded.tenant.id, entity: { in: entities } } }),
+        existingName: (await db.officialSignatory.findUniqueOrThrow({ where: { id: existing.id } })).full_name,
+      });
+      const before = await snapshot();
+      await db.$executeRawUnsafe(`CREATE FUNCTION ${fn}() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'audit failure'; END $$`);
+      await db.$executeRawUnsafe(`CREATE TRIGGER ${trigger} BEFORE INSERT ON audit_logs FOR EACH ROW WHEN (NEW.tenant_id = '${seeded.tenant.id}'::uuid AND NEW.entity IN ('official_auctioneer','official_signatory','official_authority_seal','auction_edict_official_auctioneer')) EXECUTE FUNCTION ${fn}()`);
+      armed = true;
+      const h = routeHeaders(seeded.tenant.id, seeded.user.id, "tenant_admin");
+      const auctioneerBody = { branch_id: seeded.branchX.id, name: "Leiloeiro atômico" };
+      const signatoryBody = { branch_id: seeded.branchY.id, authority_unit_id: seeded.authorityY.id, signatory_role: "AUTHORITY", full_name: "Signatário atômico", position: "Cargo", valid_from: "2026-01-01T00:00:00.000Z", valid_until: "2027-12-31T23:59:59.999Z" };
+      await withLetterCadastrosServer(service, async (baseUrl) => {
+        const failedCalls = [
+          () => requestJson(baseUrl, "/api/v1/letter-cadastros/auctioneers", h, "POST", auctioneerBody),
+          () => requestJson(baseUrl, "/api/v1/letter-cadastros/signatories", h, "POST", signatoryBody),
+          () => requestJson(baseUrl, `/api/v1/letter-cadastros/signatories/${existing.id}`, h, "PATCH", { full_name: "Depois da falha" }),
+        ];
+        for (const call of failedCalls) {
+          const response = await call();
+          assert.equal(response.status, 400, `falha opaca de driver deve seguir o contrato público vigente: ${JSON.stringify(response.body)}`);
+          assert.deepEqual(response.body, { error: { code: "BAD_REQUEST", reason: "invalid_request", message: "Invalid request." } });
+          assert.deepEqual(await snapshot(), before);
+        }
+
+        await db.$executeRawUnsafe(`DROP TRIGGER ${trigger} ON audit_logs`);
+        await db.$executeRawUnsafe(`DROP FUNCTION ${fn}()`);
+        armed = false;
+        assert.equal((await requestJson(baseUrl, "/api/v1/letter-cadastros/auctioneers", h, "POST", auctioneerBody)).status, 201);
+        assert.equal((await requestJson(baseUrl, "/api/v1/letter-cadastros/signatories", h, "POST", signatoryBody)).status, 201);
+        assert.equal((await requestJson(baseUrl, `/api/v1/letter-cadastros/signatories/${existing.id}`, h, "PATCH", { full_name: "Depois sem falha" })).status, 200);
+      });
     } finally {
-      await db.$executeRawUnsafe(`DROP TRIGGER IF EXISTS ${trigger} ON audit_logs`);
-      await db.$executeRawUnsafe(`DROP FUNCTION IF EXISTS ${fn}()`);
+      if (armed) {
+        await db.$executeRawUnsafe(`DROP TRIGGER IF EXISTS ${trigger} ON audit_logs`);
+        await db.$executeRawUnsafe(`DROP FUNCTION IF EXISTS ${fn}()`);
+      }
       await db.$disconnect();
     }
   });
