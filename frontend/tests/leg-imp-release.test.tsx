@@ -591,7 +591,7 @@ test("T-F2cw-02 linhas: geometria, zebra e alinhamento vêm da referência", asy
     const view = await renderChargeFolha(name);
     const rows = all(view.container, (el) => el.getAttribute("data-charge-row") !== null);
     assert.equal(rows.length, FIX.chargeCases[name].count);
-    assert.equal(rows[0]?.getAttribute("fill"), "#F5F5F5", `${name}: primeira linha cinza`);
+    assert.equal(rows[0]?.getAttribute("fill"), "rgb(245,245,245)", `${name}: primeira linha cinza`);
     await view.unmount();
   }
 });

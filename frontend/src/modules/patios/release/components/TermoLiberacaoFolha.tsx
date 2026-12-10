@@ -21,6 +21,8 @@ import {
 export const TERMO_PAGE_HEIGHT_PT = 841.89;
 
 const FONT_FAMILY = "Helvetica, Arial, sans-serif";
+const SHEET_WHITE = "#FFFFFF";
+const LEGACY_EVEN_ROW_FILL = "rgb(245,245,245)";
 const RULE_X1 = 20;
 const RULE_X2 = 580;
 const MONTHS = ["Janeiro", "Fevereiro", "Março", "Abril", "Maio", "Junho", "Julho", "Agosto", "Setembro", "Outubro", "Novembro", "Dezembro"] as const;
@@ -146,7 +148,7 @@ function ChargesTable({ term, layout }: { readonly term: ReleaseTerm; readonly l
               y={layout.headerY + 12}
               fontSize={7}
               fontWeight="bold"
-              fill="#FFFFFF"
+              fill={SHEET_WHITE}
               textAnchor="start"
               data-charge-section="header"
               data-charge-column={column.key}
@@ -162,7 +164,7 @@ function ChargesTable({ term, layout }: { readonly term: ReleaseTerm; readonly l
         const totalText = formatTermMoney(item.total);
         return (
           <g key={`row:${rowIndex}`}>
-            <rect x={30} y={row.y} width={535.28} height={row.height} fill={rowIndex % 2 === 0 ? "#F5F5F5" : "#FFFFFF"} data-charge-row={rowIndex + 1} />
+            <rect x={30} y={row.y} width={535.28} height={row.height} fill={rowIndex % 2 === 0 ? LEGACY_EVEN_ROW_FILL : SHEET_WHITE} data-charge-row={rowIndex + 1} />
             {columns.map((column, columnIndex) => {
               const width = layout.columnWidths[columnIndex];
               const align = layout.alignments[columnIndex];
@@ -285,7 +287,7 @@ export function TermoLiberacaoFolha({ term, logoUrl = null, judicialBalance = nu
       viewBox={`0 0 ${TERMO_PAGE_WIDTH_PT} ${TERMO_PAGE_HEIGHT_PT}`}
       width="100%"
       fontFamily={FONT_FAMILY}
-      style={{ display: "block", background: "#FFFFFF", fontKerning: "none" }}
+      style={{ display: "block", background: SHEET_WHITE, fontKerning: "none" }}
       data-termo-folha=""
       data-termo-page="1"
     >
@@ -419,7 +421,7 @@ export function TermoLiberacaoFolha({ term, logoUrl = null, judicialBalance = nu
         viewBox={`0 0 ${TERMO_PAGE_WIDTH_PT} ${TERMO_PAGE_HEIGHT_PT}`}
         width="100%"
         fontFamily={FONT_FAMILY}
-        style={{ display: "block", background: "#FFFFFF", fontKerning: "none" }}
+        style={{ display: "block", background: SHEET_WHITE, fontKerning: "none" }}
         data-termo-folha=""
         data-termo-page="2"
       >
