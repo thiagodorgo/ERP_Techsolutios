@@ -1,4 +1,4 @@
-﻿import type { Prisma, PrismaClient } from "@prisma/client";
+import type { Prisma, PrismaClient } from "@prisma/client";
 
 import { prisma } from "../../../database/prisma.js";
 import { setTenantRlsContext, withTenantRls, withTenantRlsBudget } from "../../../database/rls.js";
@@ -23,6 +23,7 @@ import { assertAssignableRole, isValidRole, validateRole, type Role } from "../p
 import {
   TENANT_ADMIN_ROLE,
   assertSelfChangeAllowed,
+  assertTenantAdminAssignmentAllowed,
   lastTenantAdminError,
   removesActiveTenantAdmin,
 } from "../services/tenant-admin-guard.js";
@@ -433,6 +434,8 @@ export class PrismaCoreSaasStore implements AsyncCoreSaasStore {
         current: currentState,
         next: nextState,
       });
+
+      assertTenantAdminAssignmentAllowed({ actorRoles: input.actorRoles, currentRoles, nextRoles: input.roles });
 
       if (removesActiveTenantAdmin(currentState, nextState)) {
         // Os OUTROS administradores ATIVOS, contados num statement próprio DEPOIS da trava (nunca junto

@@ -9,6 +9,7 @@ import {
   validateRole,
   isValidPermission,
 } from "../permissions/catalog.js";
+import { assertTenantAdminAssignmentAllowed } from "./tenant-admin-guard.js";
 import { PrismaCoreSaasStore, mapTenantFromPrisma, mapUserFromPrisma } from "../store/prisma-core-saas.store.js";
 import {
   EmailInGroupError,
@@ -180,6 +181,8 @@ export class PrismaCoreSaasService {
       input.roles.map((role) => assertAssignableRole(this.validateRole(role))),
     );
 
+    assertTenantAdminAssignmentAllowed({ actorRoles: actor?.roles, currentRoles: [], nextRoles: roles });
+
     // B-USERS-ACESSO-SEG (S2, Achado 1 + UEM-01) — o usuário novo nasce com uma senha PROVISÓRIA: o store grava
     // só o hash, com a marca "trocar no próximo acesso" (P1), na MESMA transação da criação; a provisória em
     // claro volta UMA vez, no 201 (`temporaryPassword`), e não fica em lugar nenhum. O scrypt roda antes da
@@ -346,6 +349,7 @@ export class PrismaCoreSaasService {
       roles,
       status,
       actorUserId: actor?.userId,
+      actorRoles: actor?.roles,
     });
   }
 

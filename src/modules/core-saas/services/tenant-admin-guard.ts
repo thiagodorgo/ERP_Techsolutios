@@ -1,3 +1,4 @@
+import { isPlatformRole, RoleNotAssignableError } from "../permissions/catalog.js";
 import { CoreSaasError } from "../types/core-saas.types.js";
 
 // -----------------------------------------------------------------------------------------------
@@ -59,4 +60,20 @@ export function lastTenantAdminError(): CoreSaasError {
     "last_tenant_admin",
     "The organization must keep at least one active administrator.",
   );
+}
+
+export function actorAssignsTenantAdmin(actorRoles: readonly string[]): boolean {
+  return actorRoles.includes(TENANT_ADMIN_ROLE) || actorRoles.some((role) => isPlatformRole(role));
+}
+
+export function assertTenantAdminAssignmentAllowed(input: {
+  readonly actorRoles: readonly string[] | undefined;
+  readonly currentRoles: readonly string[];
+  readonly nextRoles: readonly string[] | undefined;
+}): void {
+  if (input.actorRoles === undefined) return;
+  if (input.nextRoles === undefined || !input.nextRoles.includes(TENANT_ADMIN_ROLE)) return;
+  if (input.currentRoles.includes(TENANT_ADMIN_ROLE)) return;
+  if (actorAssignsTenantAdmin(input.actorRoles)) return;
+  throw new RoleNotAssignableError(TENANT_ADMIN_ROLE);
 }
