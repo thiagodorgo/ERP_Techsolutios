@@ -76,6 +76,7 @@ export type AuctionView = {
 // Registro do edital da rodada (impound:transition). edictReference OBRIGATÓRIA (piso de designação REAL).
 export type EdictInput = {
   readonly roundNumber: number;
+  readonly classification: AuctionClassification;
   readonly edictReference: string;
   readonly edictPlatform?: string;
   readonly publishedAt?: string;

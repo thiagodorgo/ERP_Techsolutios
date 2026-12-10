@@ -1,8 +1,8 @@
 import type { FormEvent } from "react";
 import { useState } from "react";
 
-import { Alert, Button, Input, Modal } from "../../../../components/ui";
-import type { EdictInput } from "../auction.types";
+import { Alert, Button, Input, Modal, Select } from "../../../../components/ui";
+import type { AuctionClassification, EdictInput } from "../auction.types";
 
 // Registro do edital da rodada (impound:transition). edict_reference OBRIGATÓRIA (piso de designação REAL — barra
 // o "edital vazio"). §2.8: auctioneer_ref é minimizado (rótulo/máscara, nunca PII completa) — o backend mascara na
@@ -23,6 +23,7 @@ export function EditalModal({
   readonly onSubmit: (input: EdictInput) => void;
 }) {
   const [round, setRound] = useState(String(defaultRound > 0 ? defaultRound : 1));
+  const [classification, setClassification] = useState("");
   const [edictReference, setEdictReference] = useState("");
   const [edictPlatform, setEdictPlatform] = useState("");
   const [publishedAt, setPublishedAt] = useState("");
@@ -46,6 +47,10 @@ export function EditalModal({
       setLocalError("Informe a referência do edital (uma designação real, não uma rodada vazia).");
       return;
     }
+    if (!classification) {
+      setLocalError("Informe a classificação canônica do bem.");
+      return;
+    }
     const parsedDays = businessDays.trim() ? Number(businessDays) : undefined;
     if (parsedDays !== undefined && (!Number.isInteger(parsedDays) || parsedDays < 1)) {
       setLocalError("O prazo do edital deve ser um número inteiro de dias úteis (a venda exige ao menos 15).");
@@ -54,6 +59,7 @@ export function EditalModal({
 
     onSubmit({
       roundNumber,
+      classification: classification as AuctionClassification,
       edictReference: edictReference.trim(),
       edictPlatform: edictPlatform.trim() || undefined,
       publishedAt: publishedAt.trim() || undefined,
@@ -74,6 +80,12 @@ export function EditalModal({
         ) : null}
 
         <Input label="Rodada *" value={round} onChange={(event) => setRound(event.target.value)} inputMode="numeric" required />
+        <Select label="Classificação *" value={classification} onChange={(event) => setClassification(event.target.value)} required>
+          <option value="">Selecione</option>
+          <option value="CONSERVED">Conservado</option>
+          <option value="SCRAP">Sucata</option>
+          <option value="UNRECOVERABLE">Inservível</option>
+        </Select>
         <Input
           label="Referência do edital *"
           value={edictReference}
