@@ -1159,6 +1159,10 @@ const NOVAS: ReadonlyMap<string, string> = new Map([
     k("L1", "src/modules/auth/services/identity-link.service.ts", "IdentityLinkService.readPairHeldPermissionKeys", "tx.userPermissionGrant", "userPermissionGrant.findMany", "user_permission_grants", "PARAMETRO(tx)", "×1"),
     "B-GRAVE-M11-2FA-RESET VOLTA A-952-01 (em-2fa-952-fb-954): o metodo novo readPairHeldPermissionKeys le as CONCESSOES INDIVIDUAIS do par (where tenant_id + user_id, effect = allow, revoked_at nulo) sob o GUC que o chamador JA pos - no passo 4b o da organizacao do ator, na familia o do par posto pelo setTenantRlsContext do laco; a chave da permissao vem pelo select aninhado de permission. Concessao deny ou revogada NAO da poder (T-27(c)(d)); assertDeadline e o canario assertRowsBelongToTenant (divergencia vira 503 reset_unavailable pelo catch) depois da leitura. Alimenta resetTargetRank: par com permissao da lista fechada de gestao de acesso vale degrau 0 e nao e alcancavel. Provado em tests/b-grave-m11-2fa-reset-db.test.ts (T-23, T-25, T-27, T-34(d)) sob papel NOSUPERUSER NOBYPASSRLS. Chave registrada tambem em tests/fixtures/census-contracts/t13/changes/b-grave-m11-2fa-reset-t13.json.",
   ],
+  [
+    k("L1", "src/modules/parties/external-lookup/external-lookup-prisma.repository.ts", "-.lockPartyTx", "tx", "RAW-SQL($queryRaw) OPACO", "?", "PARAMETRO(tx)", "×1"),
+    "B-FIX-M08-CONTATO-VIGENTE-UNICO: lockPartyTx é a trava da pessoa exigida pelo §3.2 — um SELECT p.id FROM parties p ... FOR UPDATE via $queryRaw, chamado como PRIMEIRA instrução de addMissingContacts (antes do findMany dos vigentes), para serializar por pessoa toda escrita de party_contacts na consulta externa. O tx vem do callback de withTenantRls (recordResult), com o GUC da organização já setado; o SQL é estático com bind tenant_id/id e não lê nem escreve outra tabela — a forma é a do precedente lockTenantRow (B-PROV-MODELOS-PATIO). Não muda ordem, resultado ordenado nem regra de negócio da escrita (P2 segue na fatia 2, PARADA).",
+  ],
 ]);
 
 type GeneratorRun = { readonly status: number | null; readonly stdout: string; readonly stderr: string; readonly keys: string[] };
