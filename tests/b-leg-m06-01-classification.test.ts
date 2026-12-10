@@ -142,6 +142,18 @@ test("edital: classe canônica persistida, inválida recusada e preparo CONSERVE
     assert.equal(invalid.status, 422, JSON.stringify(invalid));
     assert.equal(reason(invalid), "classification_invalid");
 
+    const withoutClassification = await request(base, invalidProcessId, "edicts", tenantId, actorId, {
+      round_number: 1, edict_reference: "EDITAL-2026/014", published_at: new Date().toISOString(), business_days: 15,
+    });
+    assert.equal(withoutClassification.status, 201, JSON.stringify(withoutClassification));
+    const appraisalWithoutClassification = await request(base, invalidProcessId, "appraisal", tenantId, actorId, {
+      round_number: 1, appraisal_amount: "10000.00", min_bid_amount: "8000.00",
+    });
+    assert.equal(appraisalWithoutClassification.status, 200, JSON.stringify(appraisalWithoutClassification));
+    const blockedPrep = await request(base, invalidProcessId, "prep", tenantId, actorId, { round_number: 1 });
+    assert.equal(blockedPrep.status, 409, JSON.stringify(blockedPrep));
+    assert.equal(reason(blockedPrep), "prep_classification_not_conserved");
+
     const appraisal = await request(base, processId, "appraisal", tenantId, actorId, {
       round_number: 1, appraisal_amount: "10000.00", min_bid_amount: "8000.00",
     });
