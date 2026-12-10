@@ -1,23 +1,6 @@
 // B-GRAVE-HIERARQUIA-ACESSO · Fatia A — suíte PostgreSQL do reset de SENHA por administrador com a
 // MESMA régua de hierarquia do reset do 2º fator (D-DONO-0712-2FA-HIERARQUIA-A, Q1 = A;
 // D-DONO-0912-HIERARQUIA-3-SIM item 2: a régua vale no reset de senha, DIRETO e PELA FAMÍLIA).
-//
-// Arnês no molde de `tests/b-grave-m11-2fa-reset-db.test.ts` (C2 do plano): o serviço de identidade
-// roda ligado ao papel EFÊMERO NOSUPERUSER NOBYPASSRLS; o `DATABASE_URL` é o administrador do cluster
-// e só monta, mede e desmonta a fixture. Os helpers são COPIADOS para cá — o plano proíbe exportar da
-// suíte antiga — com a fotografia trocada do 2º fator para a CREDENCIAL (§7.1: hash, algoritmo, marca
-// de troca e data; sessões vivas; contagem de auditoria; vínculos e eventos de identidade).
-//
-// O que este arquivo prova: TA-01 ator `finance` com concessão individual `users.manage` não redefine
-// alvo de degrau maior ou igual; TA-02 controle, segue redefinindo quem está abaixo; TA-03 a regra do
-// PODER vale na senha (lista GERADA do catálogo); TA-04 poder pelo BANCO (concessão não revogada,
-// `role_permissions` do pátio, papel fora do catálogo); TA-05 a régua vale em CADA pátio da família;
-// TA-06 fecha o contorno A-953-02 (par plantado pelo "dar acesso"); TA-07 três pátios, um par nega
-// tudo e a recusa não traz provisória, id nem nome de outro pátio; TA-08 par INATIVO entra na régua;
-// TA-09 não bloqueia demais (`tenant_admin` é exceção no próprio pátio e degrau 0 nos irmãos); TA-10
-// plataforma passa e par de plataforma nega; TA-11 descoberta tardia desfaz a provisória já escrita;
-// TA-12 nenhuma auditoria de sucesso nasce de uma recusa; TA-13 o degrau do ATOR herdado do 2º fator
-// vale na senha — o Gestor de unidade alcança quem está abaixo e os outros legados ninguém (K3, CA-A9).
 // Vermelho-controle: medido no diário ANTES do código, na main `929363df2` (já com o #806). Cada caso
 // falha por exercitar o produto — o reset de senha devolve 200 onde a régua exige 403 —, nunca por
 // `assert.fail` fixo.
@@ -67,6 +50,7 @@ if (!connectionString) {
     readonly admin: PrismaClient;
     readonly role: EphemeralRole;
     readonly tenantIds: string[];
+    readonly createdGlobalRoleIds: string[];
     readonly groupIds: string[];
     readonly grantIds: string[];
     readonly baseUrl: string;
@@ -163,6 +147,7 @@ if (!connectionString) {
         admin,
         role,
         tenantIds: [],
+        createdGlobalRoleIds: [],
         groupIds: [],
         grantIds: [],
         baseUrl: main.baseUrl,
@@ -191,6 +176,10 @@ if (!connectionString) {
         await h.admin.economicGroup.deleteMany({ where: { id: { in: [...h.groupIds] } } });
       }
       await cleanupIdentityFixture(h.admin, h.tenantIds);
+      if (h.createdGlobalRoleIds.length > 0) {
+        await h.admin.$executeRaw`DELETE FROM roles r WHERE r.id = ANY(${h.createdGlobalRoleIds}::uuid[])
+          AND NOT EXISTS (SELECT 1 FROM user_role_assignments ura WHERE ura.role_id = r.id)`;
+      }
     } finally {
       await h.role.drop();
       await h.admin.$disconnect();
@@ -1003,6 +992,13 @@ if (!connectionString) {
     const y = await newOrg(h, "ta06y", emailVitima, "SenhaVitimaTA06!", { roleKey: "tenant_admin" });
     // X: o pátio do atacante (o par dele nasce do "dar acesso", com papel fixo `field_technician`).
     const x = await newOrg(h, "ta06x", `atacante-${suffix}@example.test`, "SenhaAtacanteTA06!", { roleKey: "viewer" });
+    const fieldTechnician = await h.admin.role.findFirst({ where: { tenant_id: null, key: "field_technician" } });
+    if (!fieldTechnician) {
+      const created = await h.admin.role.create({
+        data: { tenant_id: null, key: "field_technician", name: "Papel field_technician", scope: "tenant" },
+      });
+      h.createdGlobalRoleIds.push(created.id);
+    }
 
     const identity = await h.admin.$queryRaw<Array<{ id: string }>>`
       INSERT INTO auth_identities (id, created_at) VALUES (gen_random_uuid(), now()) RETURNING id::text AS id
