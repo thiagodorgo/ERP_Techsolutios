@@ -421,9 +421,9 @@ export class ReleaseService {
     // O livro é fechado e estes quatro portões são reavaliados dentro de consumeReleaseAtomic. Usar o
     // snapshot anterior aqui recriaria o TOCTOU e impediria que a própria transação lançasse a diária faltante.
     const chargesMissing = false;
-    const noChargesPosted = consumeChargeState.dailyShortfall > 0 ? false : consumeChargeState.exigibleCount === 0;
-    const debtsUnsettled = !consumeChargeState.debtsSettled;
-    const reconciliationPending = !consumeChargeState.reconciliationConsistent;
+    const noChargesPosted = false;
+    const debtsUnsettled = false;
+    const reconciliationPending = false;
     const requirementUnmet = view.checks.some((check) => check.required && !check.satisfied);
     const authorityMissing = view.release.authorityApprovedAt === undefined;
     const recipientMissing = !view.release.recipientName;
@@ -552,6 +552,7 @@ export class ReleaseService {
 }
 
 // ── runtime (env-gate memory×prisma), espelha charge.service.ts / impound.notifications.service.ts ──────────────
+const memoryChargeService = createMemoryChargeService();
 const memoryReleaseRepository = new InMemoryReleaseRepository(
   getMemoryImpoundRepositoryForTests(),
   getMemoryYardRepositoryForTests(),
@@ -563,8 +564,9 @@ const memoryReleaseRepository = new InMemoryReleaseRepository(
       processId,
     );
   },
+  (input) => memoryChargeService.accrueProcess(input.tenantId, input.processId, input.occurredAt, input.actorId),
+  (tenantId, processId) => memoryChargeService.getReleaseChargeState(tenantId, processId, new Date()),
 );
-const memoryChargeService = createMemoryChargeService();
 let defaultReleaseServicePromise: Promise<ReleaseService> | undefined;
 let memoryTermAccessScopes: UserAccessScopeReader | undefined;
 

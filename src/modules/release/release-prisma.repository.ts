@@ -305,6 +305,19 @@ export class PrismaReleaseRepository implements ReleaseRepository {
     if ((unmet[0]?.n ?? 0) > 0) {
       throw new ReleaseError(409, "RELEASE_GUARD_FAILED", "release_requirement_unmet", "All required release checklist items must be satisfied.");
     }
+    for (const dailyId of input.overAccruedDailyIds) {
+      // M1 (invariante financeiro, anti-TOCTOU): a reconciliação é por VALOR — o LÍQUIDO da DAILY (total + Σ dos
+      // ADJUSTMENTs que a apontam, somado em Decimal EXATO no Postgres) tem de ser 0. Um ADJUSTMENT PARCIAL
+      // pré-existente (−0,01) deixa líquido≠0 → NÃO libera (fecha o gate por-existência que soltaria acima do teto).
+      const netRows = await this.client.$queryRaw<Array<{ net: string }>>`
+        SELECT COALESCE(SUM(total_amount), 0)::text AS net FROM process_charges
+        WHERE tenant_id = ${input.tenantId}::uuid AND process_id = ${input.processId}::uuid
+          AND (id = ${dailyId}::uuid OR (kind = 'ADJUSTMENT' AND adjustment_of_charge_id = ${dailyId}::uuid))
+      `;
+      if (moneyToCents(netRows[0]?.net ?? "0") !== 0) {
+        throw new ReleaseError(409, "RELEASE_GUARD_FAILED", "release_reconciliation_pending", "Over-accrued daily charges must be reconciled before release.");
+      }
+    }
     const counters = await this.client.$queryRaw<Array<{ daily_n: number; exigible_n: number; unsettled_n: number }>>`
       SELECT
         count(*) FILTER (WHERE kind = 'DAILY')::int AS daily_n,
@@ -324,19 +337,6 @@ export class PrismaReleaseRepository implements ReleaseRepository {
     }
     if (unsettledCount > 0) {
       throw new ReleaseError(409, "RELEASE_GUARD_FAILED", "release_debts_unsettled", "All chargeable debts must be settled before release.");
-    }
-    for (const dailyId of input.overAccruedDailyIds) {
-      // M1 (invariante financeiro, anti-TOCTOU): a reconciliação é por VALOR — o LÍQUIDO da DAILY (total + Σ dos
-      // ADJUSTMENTs que a apontam, somado em Decimal EXATO no Postgres) tem de ser 0. Um ADJUSTMENT PARCIAL
-      // pré-existente (−0,01) deixa líquido≠0 → NÃO libera (fecha o gate por-existência que soltaria acima do teto).
-      const netRows = await this.client.$queryRaw<Array<{ net: string }>>`
-        SELECT COALESCE(SUM(total_amount), 0)::text AS net FROM process_charges
-        WHERE tenant_id = ${input.tenantId}::uuid AND process_id = ${input.processId}::uuid
-          AND (id = ${dailyId}::uuid OR (kind = 'ADJUSTMENT' AND adjustment_of_charge_id = ${dailyId}::uuid))
-      `;
-      if (moneyToCents(netRows[0]?.net ?? "0") !== 0) {
-        throw new ReleaseError(409, "RELEASE_GUARD_FAILED", "release_reconciliation_pending", "Over-accrued daily charges must be reconciled before release.");
-      }
     }
     // Efeito atômico: RELEASE na cadeia + status=RELEASED + release COMPLETED + vacate da vaga (MESMA tx).
     await this.client.impoundProcess.update({ where: { id: input.processId }, data: { status: "RELEASED" } });
