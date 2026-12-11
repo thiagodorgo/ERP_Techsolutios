@@ -53,6 +53,40 @@ if (!connectionString) {
     assert.deepEqual({ preparo: [...setupFailures], resultado: actual }, { preparo: [], resultado: expected });
   }
 
+  // B-LEG-M03-04a: o ato de quitação passou a exigir corpo completo (conta + meio + valor + client_action_id).
+  // Helper de reparo: quita INTEGRALMENTE o devido do servidor com conta caixa criada sob RLS.
+  async function quitFullDb<A, R>(
+    charge: {
+      getSettleableDueCents(tenantId: string, processId: string, now?: Date): Promise<{ dueCents: number } | undefined>;
+      settle(actor: A, processId: string, body: Record<string, unknown>): Promise<R>;
+    },
+    ctx: { tenantId: string; processId: string },
+    who: A,
+    note?: string,
+  ): Promise<R> {
+    const due = await charge.getSettleableDueCents(ctx.tenantId, ctx.processId);
+    const account = await withTenantRls(client, ctx.tenantId, (tx) =>
+      tx.financialAccount.create({
+        data: {
+          tenant_id: ctx.tenantId,
+          name: `Caixa do balcão ${randomUUID()}`,
+          kind: "cash",
+          currency: "BRL",
+          opening_balance: 0,
+          status: "active",
+          is_active: true,
+        },
+      }),
+    );
+    return charge.settle(who, ctx.processId, {
+      account_id: account.id,
+      payment_method: "cash",
+      amount: ((due?.dueCents ?? 0) / 100).toFixed(2),
+      client_action_id: randomUUID(),
+      ...(note === undefined ? {} : { note }),
+    });
+  }
+
   function actor(ctx: Ctx): Actor {
     return { tenantId: ctx.tenantId, userId: ctx.userId, roles: ["manager"], permissions: ["impound:read", "impound:transition", "auction:appraise", "auction:reclaim", "charging:settle", "release:process", "release:approve"] };
   }
@@ -1033,12 +1067,12 @@ if (!connectionString) {
     const charge = await createDefaultChargeService();
     const auction = await createDefaultAuctionService();
     const pendente = {
-      quitacao: await outcome(() => charge.settle(actor(ctx), ctx.processId, { note: "quitado no balcão" })),
+      quitacao: await outcome(() => quitFullDb(charge, ctx, actor(ctx), "quitado no balcão")),
       retirada: await outcome(() => auction.withdrawSettled(actor(ctx), ctx.processId, {})),
     };
     const relote = res(await relot(ctx, 3, await readSeq(ctx)));
     const depois = {
-      quitacao: await outcome(() => charge.settle(actor(ctx), ctx.processId, { note: "quitado no balcão" })),
+      quitacao: await outcome(() => quitFullDb(charge, ctx, actor(ctx), "quitado no balcão")),
       retirada: await outcome(() => auction.withdrawSettled(actor(ctx), ctx.processId, {})),
     };
     check(

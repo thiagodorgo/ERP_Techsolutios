@@ -188,3 +188,17 @@ test("users adapter: filtro por situação lógica e busca (nome/e-mail/papel)",
   // Busca pelo rótulo PT-BR do papel.
   assert.deepEqual(filterUsers(items, { search: "financeiro", isActive: "all" }).map((u) => u.id), ["2"]);
 });
+
+test("TB-15 frase fixa do perfil nao atribuivel", async () => {
+  const { interpretUserSubmitError } = await import("../src/modules/users/users.adapter");
+
+  const feedback = interpretUserSubmitError(
+    { status: 403, error: { reason: "role_not_assignable" } },
+    "update",
+  );
+
+  assert.equal(feedback.reason, "role_not_assignable");
+  assert.equal(feedback.field, "roles");
+  assert.equal(feedback.message, "Só o administrador da organização pode dar este perfil.");
+  assert.ok(!feedback.message.includes("Role is not assignable"), "não ecoa a mensagem crua do servidor");
+});

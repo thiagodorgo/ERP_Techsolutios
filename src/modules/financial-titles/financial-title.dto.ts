@@ -1,4 +1,5 @@
 import { installmentLabel } from "./financial-title.installments.js";
+import type { FinancialTitleHistoryItem } from "./financial-title-change.repository.js";
 import type { FinancialTitle, ListFinancialTitleResult, PartyBridgeResult } from "./financial-title.types.js";
 import { isTitleOverdue } from "./financial-title.validators.js";
 
@@ -95,6 +96,18 @@ export function toFinancialTitleListDto(result: ListFinancialTitleResult) {
       offset: result.offset,
       total: result.total,
     },
+    // B-LEG-M04-03a (§5.1, R8) — com `view`, o envelope ganha os totais do RECORTE INTEIRO em centavos
+    // (R1); sem `view`, a resposta é exatamente a de hoje (o aggregate só existe pedido com vista).
+    ...(result.aggregate !== undefined
+      ? {
+          aggregate: {
+            count: result.aggregate.count,
+            amountCents: result.aggregate.amountCents,
+            paidCents: result.aggregate.paidCents,
+            balanceCents: result.aggregate.balanceCents,
+          },
+        }
+      : {}),
   };
 }
 
@@ -128,5 +141,21 @@ export function toFinancialTitleLaunchDto(launch: {
     totalAmount: launch.totalAmount,
     installmentsCount: launch.installmentsCount,
     document,
+  };
+}
+
+// B-LEG-M04-02c (§3.8) — o histórico de negócio do título: uma linha por alteração, do mais novo para
+// o mais antigo. `changes` é o mapa da lista fechada do contrato (nunca tenant_id, nunca texto livre:
+// nome de pessoa e descrição entram, no máximo, como { changed: true }). `actor` traz o id e o nome de
+// quem fez, resolvidos no cadastro de usuários da PRÓPRIA organização.
+export function toFinancialTitleHistoryDto(result: { readonly items: readonly FinancialTitleHistoryItem[] }) {
+  return {
+    items: result.items.map((item) => ({
+      id: item.id,
+      kind: item.kind,
+      occurredAt: item.occurredAt.toISOString(),
+      changes: item.changes,
+      actor: { userId: item.actor.userId, name: item.actor.name },
+    })),
   };
 }

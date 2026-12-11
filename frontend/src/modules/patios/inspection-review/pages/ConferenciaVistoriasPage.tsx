@@ -11,8 +11,8 @@ import { Alert, Button, Card, SearchBar, Skeleton } from "../../../../components
 import { useAutoRefresh } from "../../../../hooks/useAutoRefresh";
 import { usePermissions } from "../../../../providers/PermissionProvider";
 import { ApiError } from "../../../../services/api/client";
-import { StaleDataBanner } from "../../../work-orders/components/StaleDataBanner";
-import { StatePanel } from "../../../work-orders/components/StatePanel";
+import { StaleDataBanner } from "../../../../components/patterns/StaleDataBanner";
+import { StatePanel } from "../../../../components/patterns/StatePanel";
 import {
   completionPercent,
   exportInspectionReviewCsv,

@@ -2,6 +2,7 @@ import { resolveFrontendRoles } from "../auth/auth.adapter";
 import type {
   CreatedUserResult,
   PasswordResetResult,
+  SecondFactorResetResult,
   User,
   UserField,
   UserFieldError,
@@ -334,6 +335,44 @@ export function interpretPasswordResetError(error: unknown): string {
   return "Não foi possível redefinir a senha agora. Nada foi alterado. Tente novamente.";
 }
 
+// B-GRAVE-M11-2FA-RESET — a resposta do reset do 2º fator: só contagens. `user_id` ausente → null
+// (falha fechada, como na senha). Nenhuma contagem negativa ou fracionária é aceita.
+export function adaptSecondFactorResetResponse(response: unknown): SecondFactorResetResult | null {
+  const data = readRecord(readRecord(response)?.data);
+  const userId = readString(data, ["user_id"]);
+  if (!userId) return null;
+  const count = (key: string): number => {
+    const value = readNumber(data, [key]);
+    return typeof value === "number" && Number.isInteger(value) && value >= 0 ? value : 0;
+  };
+  return {
+    userId,
+    revokedEnrollments: count("revoked_enrollments"),
+    revokedSessions: count("revoked_sessions"),
+    affectedPatios: Math.max(1, count("affected_patios")),
+  };
+}
+
+// Redefinir 2º fator (B-GRAVE-M11-2FA-RESET; códigos da ref em `identity-link.service.ts` e
+// `auth.routes.ts` — a MESMA lista fechada de reasons do reset de senha). Frases fixas, nenhuma ecoa
+// o servidor; nenhuma revela a outra organização.
+export const SECOND_FACTOR_RESET_REASON_MESSAGE: Record<string, string> = {
+  identity_linked_elsewhere: "Este técnico tem conta ligada a outra organização. Só ele pode trocar o 2º fator.",
+  user_inactive: "Este usuário está inativo neste pátio. Reative o acesso antes de redefinir o 2º fator.",
+  cannot_reset_self: "Para redefinir o seu próprio 2º fator, peça a outro administrador.",
+  target_not_manageable: "O 2º fator deste usuário não pode ser redefinido por este pátio.",
+  user_not_found: "Usuário não encontrado. Atualize a lista e tente novamente.",
+};
+
+export function interpretSecondFactorResetError(error: unknown): string {
+  const reason = readErrorReason(error);
+  if (reason && SECOND_FACTOR_RESET_REASON_MESSAGE[reason]) return SECOND_FACTOR_RESET_REASON_MESSAGE[reason];
+  const status = readErrorStatus(error);
+  if (status === 404) return SECOND_FACTOR_RESET_REASON_MESSAGE.user_not_found;
+  if (status === 403) return "Você não tem permissão para redefinir o 2º fator neste pátio.";
+  return "Não foi possível redefinir o 2º fator agora. Nada foi alterado. Tente novamente.";
+}
+
 // ── Interpretação dos erros de domínio ({error:{reason}}) ─────────────────────
 // A ApiError não expõe o corpo cru; motivos explícitos (testes/integração) mapeiam campo+mensagem.
 export type UserSubmitContext = "create" | "update";
@@ -349,6 +388,11 @@ export const USER_REASON_FEEDBACK: Record<string, UserSubmitFeedback> = {
     reason: "invalid_role",
     field: "roles",
     message: "Perfil de acesso inválido para esta organização. Revise os perfis selecionados.",
+  },
+  role_not_assignable: {
+    reason: "role_not_assignable",
+    field: "roles",
+    message: "Só o administrador da organização pode dar este perfil.",
   },
   user_role_required: {
     reason: "user_role_required",

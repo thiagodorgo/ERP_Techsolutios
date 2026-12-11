@@ -18,9 +18,10 @@ import {
 export function createUsersRouter(service: ICoreSaasService): Router {
   const router = Router();
 
-  // B-LEG-M09-02 — resolução do usuário-alvo com 404 UNIFORME (inexistente ≡ outro tenant): a primitiva
-  // getUserForTenant distingue 404 de 403 cross-tenant (oráculo de existência); o plano do bloco exige
-  // uniforme, então a distinção é colapsada aqui — só nesta rota nova (as rotas-irmãs seguem como estão).
+  // B-LEG-M09-02 / B-GRAVE-M02-404-ENTRE-ORGS — resolução do usuário-alvo com 404 UNIFORME
+  // (inexistente ≡ outro tenant). A primitiva `getUserForTenant` passa a responder 404 uniforme nos
+  // DOIS modos (memória e Prisma); o colapso local abaixo continua de pé como DEFESA EM PROFUNDIDADE,
+  // não como correção de um 403 cross-tenant que a primitiva não emite mais.
   const requireUserInTenant = async (coreService: ICoreSaasService, userId: string, tenantId: string): Promise<void> => {
     try {
       await coreService.getUserForTenant(userId, tenantId);

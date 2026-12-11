@@ -25,6 +25,8 @@ export type Supplier = {
   readonly updatedBy?: string;
   readonly createdAt: Date;
   readonly updatedAt: Date;
+  // B-LEG-M09-03a-v — vínculos ATIVOS projetados por alcance (só no detalhe e nas respostas de escrita).
+  readonly accessScopes?: readonly { readonly type: "BRANCH" | "YARD" | "AUTHORITY"; readonly resourceId: string }[];
 };
 
 export type ListSupplierInput = {

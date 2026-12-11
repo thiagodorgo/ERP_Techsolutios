@@ -1163,6 +1163,33 @@ test("T-U9 process_in_auction: nos três estados de leilão e só para NOVO envi
   }
 });
 
+test("T-738-REPLAY replay do mesmo client_action_id devolve o envio existente mesmo depois de o leilão abrir", async () => {
+  let status = "IN_YARD";
+  const { service, a, processId, notificationId } = stubbedDispatchService({ processStatus: () => status });
+  const clientActionId = randomUUID();
+  const body = {
+    channel: "POSTAL",
+    recipient_label: "Destinatario Antes Do Leilao",
+    sent_at: "2026-11-01T12:00:00Z",
+    client_action_id: clientActionId,
+  };
+
+  const first = await service.create(a, processId, notificationId, body);
+  assert.equal(first.replayed, false);
+  status = "LOTTED";
+
+  const replay = await service.create(a, processId, notificationId, body);
+  assert.equal(replay.replayed, true);
+  assert.equal(replay.dispatch.id, first.dispatch.id);
+  assert.equal((await service.list(a, processId, notificationId)).length, 1, "o replay não cria outra linha");
+
+  await assert.rejects(
+    () => service.create(a, processId, notificationId, { ...body, client_action_id: randomUUID() }),
+    (error: any) => error.statusCode === 409 && error.reason === "process_in_auction",
+    "um envio realmente novo continua bloqueado depois de o leilão abrir",
+  );
+});
+
 test("T-U11 summarizeDelivery: tabela de casos (sem envio; só anulados; um em aberto; dois envios; último devolvido; anulado não é o último; sent_at retroativo; empate de sent_at desempata pela sequência)", () => {
   let counter = 0;
   const at = (day: number, hour = 12) => new Date(Date.UTC(2026, 10, day, hour));

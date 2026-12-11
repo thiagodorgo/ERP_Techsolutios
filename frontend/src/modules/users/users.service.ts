@@ -1,11 +1,12 @@
 import { isMockMode } from "../../config/env";
 import { ApiError, apiRequest } from "../../services/api/client";
-import { adaptCreatedUserResponse, adaptPasswordResetResponse, adaptUserResponse, adaptUsersResponse } from "./users.adapter";
+import { adaptCreatedUserResponse, adaptPasswordResetResponse, adaptSecondFactorResetResponse, adaptUserResponse, adaptUsersResponse } from "./users.adapter";
 import type {
   CreatedUserResult,
   PasswordResetResult,
   RoleDefinition,
   RoleDefinitionsData,
+  SecondFactorResetResult,
   User,
   UserAccessGrantPayload,
   UserCreatePayload,
@@ -70,6 +71,19 @@ export async function resetUserPassword(context: UsersApiContext, userId: string
   });
   const result = adaptPasswordResetResponse(response);
   if (!result) throw new Error("reset_without_temporary_password");
+  return result;
+}
+
+// B-GRAVE-M11-2FA-RESET — POST /auth/users/:userId/reset-second-factor (perm users.manage). Corpo
+// VAZIO: o servidor revoga o autenticador, os códigos de recuperação não usados, os desafios abertos
+// e as sessões do alvo, e devolve só contagens. Resposta sem `user_id` → erro (falha fechada).
+export async function resetUserSecondFactor(context: UsersApiContext, userId: string): Promise<SecondFactorResetResult> {
+  const response = await apiRequest<unknown>(`/auth/users/${encodeURIComponent(userId)}/reset-second-factor`, {
+    ...context,
+    method: "POST",
+  });
+  const result = adaptSecondFactorResetResponse(response);
+  if (!result) throw new Error("second_factor_reset_without_user_id");
   return result;
 }
 

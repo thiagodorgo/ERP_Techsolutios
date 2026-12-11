@@ -4,6 +4,8 @@ import {
   AttachmentError,
   CUSTODY_DOCUMENT_ENTITY_TYPE,
   USER_TERM_IDENTITY_ENTITY_TYPE,
+  OFFICIAL_SIGNATORY_SIGNATURE_ENTITY_TYPE,
+  OFFICIAL_AUTHORITY_SEAL_ENTITY_TYPE,
   type AttachmentActorContext,
 } from "./attachment.types.js";
 
@@ -219,6 +221,25 @@ function buildDefaultResolver(): AttachmentEntityResolver {
         const coreService = await getCoreService();
         return coreService.getUserForTenant(entityId, actor.tenantId);
       }),
+  });
+
+  registry.set(OFFICIAL_SIGNATORY_SIGNATURE_ENTITY_TYPE, {
+    permRead: "impound:notify",
+    permCreate: "authority_credentials:manage",
+    permUpdate: "authority_credentials:manage",
+    get: (actor, entityId) => resolveVia(async () => {
+      const service = await (await import("../letter-cadastros/letter-cadastros.service.js")).createDefaultLetterCadastrosService();
+      return service.getSignatory(actor, entityId);
+    }),
+  });
+  registry.set(OFFICIAL_AUTHORITY_SEAL_ENTITY_TYPE, {
+    permRead: "impound:notify",
+    permCreate: "impound:update",
+    permUpdate: "impound:update",
+    get: (actor, entityId) => resolveVia(async () => {
+      const service = await (await import("../letter-cadastros/letter-cadastros.service.js")).createDefaultLetterCadastrosService();
+      return service.getSeal(actor, entityId);
+    }),
   });
 
   return new RegistryAttachmentEntityResolver(registry);

@@ -157,6 +157,14 @@ const FROZEN_ALLOWLIST: ReadonlyMap<string, { readonly count: number; readonly r
       },
     ],
     [
+      "leg-m01-01a-process-exits-migration-drill-db.test.ts",
+      {
+        count: 1,
+        reason:
+          "B-LEG-M01-01a: a unica ocorrencia e a assercao textual de que a migracao de process_exits nao concede privilegios; o drill cria o papel pelo arnes compartilhado e nao escreve catalogo diretamente",
+      },
+    ],
+    [
       "leg-m08-08-issue-codes-migration-drill-db.test.ts",
       {
         count: 4,

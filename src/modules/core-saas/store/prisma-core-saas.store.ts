@@ -1,4 +1,4 @@
-﻿import type { Prisma, PrismaClient } from "@prisma/client";
+import type { Prisma, PrismaClient } from "@prisma/client";
 
 import { prisma } from "../../../database/prisma.js";
 import { setTenantRlsContext, withTenantRls, withTenantRlsBudget } from "../../../database/rls.js";
@@ -18,10 +18,12 @@ import {
   UserRepository,
   UserRoleRepository,
 } from "../repositories/index.js";
+import { hasYardModule, provisionYardChecklistTemplates, type YardProvisioner } from "../../checklists/yard-checklist.provisioning.js";
 import { assertAssignableRole, isValidRole, validateRole, type Role } from "../permissions/catalog.js";
 import {
   TENANT_ADMIN_ROLE,
   assertSelfChangeAllowed,
+  assertTenantAdminAssignmentAllowed,
   lastTenantAdminError,
   removesActiveTenantAdmin,
 } from "../services/tenant-admin-guard.js";
@@ -82,6 +84,7 @@ export class PrismaCoreSaasStore implements AsyncCoreSaasStore {
     private readonly roles = new RoleRepository(),
     private readonly userRoles = new UserRoleRepository(),
     private readonly auditLogs = new AuditLogRepository(),
+    private readonly provisionYardChecklists: YardProvisioner = provisionYardChecklistTemplates,
   ) {}
 
   async createTenant(input: CreateTenantInput): Promise<Tenant> {
@@ -111,6 +114,8 @@ export class PrismaCoreSaasStore implements AsyncCoreSaasStore {
         outcome: "success",
         severity: "info",
       });
+
+      if (hasYardModule(input.modules)) await this.provisionYardChecklists(tx, { tenantId: tenant.id, actorUserId: null, trigger: "organization_created" }); // PROV-GANCHO-CRIACAO
 
       return mapTenantFromPrisma(tenant);
     });
@@ -429,6 +434,8 @@ export class PrismaCoreSaasStore implements AsyncCoreSaasStore {
         current: currentState,
         next: nextState,
       });
+
+      assertTenantAdminAssignmentAllowed({ actorRoles: input.actorRoles, currentRoles, nextRoles: input.roles });
 
       if (removesActiveTenantAdmin(currentState, nextState)) {
         // Os OUTROS administradores ATIVOS, contados num statement próprio DEPOIS da trava (nunca junto

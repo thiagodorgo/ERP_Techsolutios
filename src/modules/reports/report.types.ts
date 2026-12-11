@@ -1,4 +1,7 @@
+import type { AccrualSuspension } from "../charging/charge.accrual.js";
+import type { ProcessCharge } from "../charging/charge.types.js";
 import type { AuthenticatedActor } from "../core-saas/types/core-saas.types.js";
+import type { DailyCap, DailyModel } from "../jurisdiction/jurisdiction.types.js";
 
 export type ReportActor = AuthenticatedActor;
 export type ReportDateType = "issue" | "due" | "payment";
@@ -74,3 +77,95 @@ export class ReportError extends Error {
     this.name = "ReportError";
   }
 }
+// B-LEG-M13-03 F1 — estoque em custódia com dias e saldo devedor (plano §3.2–§3.4 + Emenda C747 F2/F3/F4).
+// Recorte VISÍVEL do velho (M13.md:198): `estoque` é o conjunto da valorização (custódia ativa sem
+// furto/roubo/Renajud); `fora_do_estoque` lista os excluídos pelo recorte, sem saldo.
+export type StockRecorte = "estoque" | "fora_do_estoque";
+
+export type StockReportFilters = {
+  readonly recorte: StockRecorte;
+  readonly vehicleTypeId?: string;
+};
+
+export type StockReportQuery = {
+  readonly tenantId: string;
+  readonly recorte: StockRecorte;
+  readonly vehicleTypeId?: string;
+  readonly now: Date;
+  // Escopo do ator (fail-closed): listas ausentes = organizationWide; presentes e vazias = conjunto vazio.
+  readonly allowedBranchIds?: readonly string[];
+  readonly allowedYardIds?: readonly string[];
+};
+
+// Linha do conjunto com o contexto COMPLETO do motor de diárias (Emenda C747 F2), resolvido pelo
+// repositório em UMA consulta (Q1). branchId = COALESCE(process.branch_id, yard.branch_id).
+export type StockProcessRow = {
+  readonly processId: string;
+  readonly plate: string | null;
+  readonly brand: string | null;
+  readonly model: string | null;
+  readonly vehicleTypeId: string | null;
+  readonly vehicleTypeName: string | null;
+  readonly yardId: string | null;
+  readonly yardName: string | null;
+  readonly branchId: string | null;
+  readonly branchName: string | null;
+  readonly enteredAt: Date;
+  readonly frozenAt: Date | null;
+  readonly timezone: string;
+  readonly dailyModel: DailyModel;
+  readonly dailyCap: DailyCap;
+  readonly dailyDateMidnightRule: boolean;
+  readonly dailyDateOvernightRule: boolean;
+  readonly dailyFreeAllowance: number | null;
+  readonly dailyItemCap: number | null;
+  readonly suspensions: readonly AccrualSuspension[];
+  // Marca do recorte já resolvida pelo repositório: false em `estoque`, true em `fora_do_estoque`.
+  // Só o booleano — nunca o tipo da restrição nem o caso judicial (A8).
+  readonly hasActiveExclusion: boolean;
+};
+
+// Semente do repositório em memória (testes): o predicado do recorte é espelhado em JS a partir de
+// `status` + `restricted` (restrição THEFT/RENAJUD ativa no `now` da consulta).
+export type StockProcessSeed = Omit<StockProcessRow, "hasActiveExclusion"> & {
+  readonly status: string;
+  readonly restricted?: boolean;
+};
+
+export type StockRepositoryResult = {
+  readonly processes: readonly StockProcessRow[]; // conjunto inteiro, entered_at ASC, id ASC
+  readonly chargesByProcess: ReadonlyMap<string, readonly ProcessCharge[]>; // linhas STORED (vazio em `fora`)
+  readonly capDaysSetting: string | null; // valor bruto de tenant_settings (parseStockCapDays no serviço)
+  readonly currency: string; // primeira linha de encargo achada no conjunto, senão "BRL" (padrão da guia)
+  readonly queryCount: number; // Emenda C747 F4(b): conjunto + totais em ≤ 2 consultas
+};
+
+// DTO allowlist (§3.3/A8): NUNCA tenant_id, tarifa, unit_amount, storage key, token, tipo de restrição
+// ou caso judicial.
+export type StockReportItem = {
+  readonly processId: string;
+  readonly plate: string | null;
+  readonly brand: string | null;
+  readonly model: string | null;
+  readonly vehicleTypeId: string | null;
+  readonly vehicleTypeName: string | null;
+  readonly yardId: string | null;
+  readonly yardName: string | null;
+  readonly branchId: string | null;
+  readonly branchName: string | null;
+  readonly enteredAt: Date;
+  readonly days: number;
+  readonly integralDue?: string; // OMITIDO em `fora_do_estoque` (fora da valorização — F3)
+  readonly cappedDue?: string; // OMITIDO em `fora_do_estoque` (fora da valorização — F3)
+  readonly hasActiveExclusion: boolean;
+};
+
+export type StockReportResult = {
+  readonly items: readonly StockReportItem[];
+  readonly total: number; // contagem do conjunto; 0 em `fora_do_estoque` (totais são do conjunto estoque — F3)
+  readonly totalIntegral: string;
+  readonly totalCapped: string;
+  readonly limit: number;
+  readonly offset: number;
+  readonly currency: string;
+};

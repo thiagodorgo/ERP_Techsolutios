@@ -9,6 +9,7 @@ import type {
   LegalRestrictionOrigin,
   LegalRestrictionType,
   ListImpoundProcessResult,
+  ProcessExit,
   ProcessLegalRestriction,
   ProcessOperationalProfile,
 } from "./impound.types.js";
@@ -28,6 +29,7 @@ const STATUS_LABELS: Record<ImpoundStatus, string> = {
   AUCTION_CLOSED: "Leilão encerrado",
   DIRECT_RECYCLING: "Reciclagem direta",
   JUDICIAL_HOLD: "Bloqueio judicial",
+  TRANSFERRED_OUT: "Transferido",
   CLOSED: "Encerrado",
 };
 
@@ -324,5 +326,25 @@ export function toImpoundProcessDetailDto(detail: ImpoundProcessDetail) {
     ...toImpoundProcessDto(detail.process),
     legalRestrictions: detail.legalRestrictions.map(toLegalRestrictionDto),
     operationalProfile: toOperationalProfileDto(detail.operationalProfile),
+  };
+}
+
+
+// B-LEG-M01-01a ? detalhe autorizado do ato de saida para outro destino. Sem numero de ordem/placa/endereco
+// (esses vivem nos DTOs do processo, permissionados); destination_ref e opaca por contrato.
+export function toProcessExitDto(exit: ProcessExit) {
+  return {
+    id: exit.id,
+    processId: exit.processId,
+    kind: exit.kind,
+    destinationType: exit.destinationType,
+    destinationRef: exit.destinationRef ?? null,
+    destinationLabel: exit.destinationLabel,
+    destinationYardId: exit.destinationYardId ?? null,
+    exitAt: exit.exitAt.toISOString(),
+    recordedAt: exit.recordedAt.toISOString(),
+    reason: exit.reason ?? null,
+    createdBy: exit.createdBy ?? null,
+    createdAt: exit.createdAt.toISOString(),
   };
 }

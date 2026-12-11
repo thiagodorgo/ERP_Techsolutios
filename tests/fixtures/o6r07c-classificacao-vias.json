@@ -25,7 +25,7 @@
  },
  "MIDDLEWARE /api/v1 · (anônima)": {
   "classe": "MIDDLEWARE",
-  "n": 155
+  "n": 162
  },
  "MIDDLEWARE /api/v1 · moduleGate": {
   "classe": "MIDDLEWARE",
@@ -33,7 +33,7 @@
  },
  "MIDDLEWARE /api/v1 · tenantContextMiddleware": {
   "classe": "MIDDLEWARE",
-  "n": 74
+  "n": 78
  },
  "MIDDLEWARE /api/v1/auth/identity-links · (anônima)": {
   "classe": "MIDDLEWARE",
@@ -144,6 +144,18 @@
   "n": 1
  },
  "ROTA DELETE /api/v1/insurance-policies/:id/payable": {
+  "classe": "SEM-ALCANCE-CAMPO",
+  "n": 1
+ },
+ "ROTA DELETE /api/v1/letter-cadastros/auctioneers/:id": {
+  "classe": "SEM-ALCANCE-CAMPO",
+  "n": 1
+ },
+ "ROTA DELETE /api/v1/letter-cadastros/authority-seals/:id": {
+  "classe": "SEM-ALCANCE-CAMPO",
+  "n": 1
+ },
+ "ROTA DELETE /api/v1/letter-cadastros/signatories/:id": {
   "classe": "SEM-ALCANCE-CAMPO",
   "n": 1
  },
@@ -487,6 +499,10 @@
   "classe": "LEITURA",
   "n": 1
  },
+ "ROTA GET /api/v1/financial-settlements": {
+  "classe": "LEITURA",
+  "n": 1
+ },
  "ROTA GET /api/v1/financial-summary": {
   "classe": "LEITURA",
   "n": 1
@@ -496,6 +512,10 @@
   "n": 1
  },
  "ROTA GET /api/v1/financial-titles/:financialTitleId": {
+  "classe": "LEITURA",
+  "n": 1
+ },
+ "ROTA GET /api/v1/financial-titles/:financialTitleId/history": {
   "classe": "LEITURA",
   "n": 1
  },
@@ -647,14 +667,6 @@
   "classe": "LEITURA",
   "n": 1
  },
- "ROTA GET /api/v1/impound-processes/:processId/exit-documents/:documentType": {
-  "classe": "LEITURA",
-  "n": 1
- },
- "ROTA GET /api/v1/impound-processes/:processId/exit-documents/prints": {
-  "classe": "LEITURA",
-  "n": 1
- },
  "ROTA GET /api/v1/impound-processes/:processId/external-owner-lookups": {
   "classe": "LEITURA",
   "n": 1
@@ -792,6 +804,18 @@
   "n": 1
  },
  "ROTA GET /api/v1/legacy-import/issues": {
+  "classe": "LEITURA",
+  "n": 1
+ },
+ "ROTA GET /api/v1/letter-cadastros/auctioneers": {
+  "classe": "LEITURA",
+  "n": 1
+ },
+ "ROTA GET /api/v1/letter-cadastros/authority-seals": {
+  "classe": "LEITURA",
+  "n": 1
+ },
+ "ROTA GET /api/v1/letter-cadastros/signatories": {
   "classe": "LEITURA",
   "n": 1
  },
@@ -1171,6 +1195,14 @@
   "classe": "LEITURA",
   "n": 1
  },
+ "ROTA GET /api/v1/provider-vehicles": {
+  "classe": "LEITURA",
+  "n": 1
+ },
+ "ROTA GET /api/v1/provider-vehicles/:vehicleId": {
+  "classe": "LEITURA",
+  "n": 1
+ },
  "ROTA GET /api/v1/reference-documents": {
   "classe": "LEITURA",
   "n": 1
@@ -1192,6 +1224,10 @@
   "n": 1
  },
  "ROTA GET /api/v1/reports/scopes": {
+  "classe": "LEITURA",
+  "n": 1
+ },
+ "ROTA GET /api/v1/reports/stock": {
   "classe": "LEITURA",
   "n": 1
  },
@@ -1320,6 +1356,14 @@
   "n": 1
  },
  "ROTA GET /api/v1/tenants/:tenantId": {
+  "classe": "LEITURA",
+  "n": 1
+ },
+ "ROTA GET /api/v1/tow-drivers": {
+  "classe": "LEITURA",
+  "n": 1
+ },
+ "ROTA GET /api/v1/tow-drivers/:driverId": {
   "classe": "LEITURA",
   "n": 1
  },
@@ -1547,6 +1591,18 @@
   "classe": "SEM-ALCANCE-CAMPO",
   "n": 1
  },
+ "ROTA PATCH /api/v1/letter-cadastros/auctioneers/:id": {
+  "classe": "SEM-ALCANCE-CAMPO",
+  "n": 1
+ },
+ "ROTA PATCH /api/v1/letter-cadastros/authority-seals/:id": {
+  "classe": "SEM-ALCANCE-CAMPO",
+  "n": 1
+ },
+ "ROTA PATCH /api/v1/letter-cadastros/signatories/:id": {
+  "classe": "SEM-ALCANCE-CAMPO",
+  "n": 1
+ },
  "ROTA PATCH /api/v1/maintenance-orders/:maintenanceOrderId": {
   "classe": "SEM-ALCANCE-CAMPO",
   "n": 1
@@ -1619,6 +1675,10 @@
   "classe": "SEM-ALCANCE-CAMPO",
   "n": 1
  },
+ "ROTA PATCH /api/v1/provider-vehicles/:vehicleId": {
+  "classe": "SEM-ALCANCE-CAMPO",
+  "n": 1
+ },
  "ROTA PATCH /api/v1/service-catalog/:serviceId": {
   "classe": "SEM-ALCANCE-CAMPO",
   "n": 1
@@ -1652,6 +1712,10 @@
   "n": 1
  },
  "ROTA PATCH /api/v1/tenant/checklists/:checklistId": {
+  "classe": "SEM-ALCANCE-CAMPO",
+  "n": 1
+ },
+ "ROTA PATCH /api/v1/tow-drivers/:driverId": {
   "classe": "SEM-ALCANCE-CAMPO",
   "n": 1
  },
@@ -1800,6 +1864,10 @@
   "n": 1
  },
  "ROTA POST /api/v1/auth/users/:userId/reset-password": {
+  "classe": "SEM-ALCANCE-CAMPO",
+  "n": 1
+ },
+ "ROTA POST /api/v1/auth/users/:userId/reset-second-factor": {
   "classe": "SEM-ALCANCE-CAMPO",
   "n": 1
  },
@@ -2115,7 +2183,7 @@
   "classe": "SEM-ALCANCE-CAMPO",
   "n": 1
  },
- "ROTA POST /api/v1/impound-processes/:processId/exit-documents/:documentType/prints": {
+ "ROTA POST /api/v1/impound-processes/:processId/exits": {
   "classe": "SEM-ALCANCE-CAMPO",
   "n": 1
  },
@@ -2268,6 +2336,18 @@
   "n": 1
  },
  "ROTA POST /api/v1/legacy-import/issues/:issueId/resolve": {
+  "classe": "SEM-ALCANCE-CAMPO",
+  "n": 1
+ },
+ "ROTA POST /api/v1/letter-cadastros/auctioneers": {
+  "classe": "SEM-ALCANCE-CAMPO",
+  "n": 1
+ },
+ "ROTA POST /api/v1/letter-cadastros/authority-seals": {
+  "classe": "SEM-ALCANCE-CAMPO",
+  "n": 1
+ },
+ "ROTA POST /api/v1/letter-cadastros/signatories": {
   "classe": "SEM-ALCANCE-CAMPO",
   "n": 1
  },
@@ -2535,6 +2615,10 @@
   "classe": "SEM-ALCANCE-CAMPO",
   "n": 1
  },
+ "ROTA POST /api/v1/provider-vehicles": {
+  "classe": "SEM-ALCANCE-CAMPO",
+  "n": 1
+ },
  "ROTA POST /api/v1/service-catalog": {
   "classe": "SEM-ALCANCE-CAMPO",
   "n": 1
@@ -2592,6 +2676,14 @@
   "n": 1
  },
  "ROTA POST /api/v1/tenant/checklists/:checklistId/publish": {
+  "classe": "SEM-ALCANCE-CAMPO",
+  "n": 1
+ },
+ "ROTA POST /api/v1/tow-drivers": {
+  "classe": "SEM-ALCANCE-CAMPO",
+  "n": 1
+ },
+ "ROTA POST /api/v1/tow-drivers/from-user": {
   "classe": "SEM-ALCANCE-CAMPO",
   "n": 1
  },
@@ -2695,6 +2787,10 @@
   "classe": "SEM-ALCANCE-CAMPO",
   "n": 1
  },
+ "ROTA PUT /api/v1/letter-cadastros/auctioneers/assignments/by-edict": {
+  "classe": "SEM-ALCANCE-CAMPO",
+  "n": 1
+ },
  "ROTA PUT /api/v1/parties/external-lookups/limits/:userId": {
   "classe": "SEM-ALCANCE-CAMPO",
   "n": 1
@@ -2749,7 +2845,7 @@
  },
  "ROTEADOR /api/v1": {
   "classe": "ROTEADOR",
-  "n": 81
+  "n": 84
  },
  "ROTEADOR /api/v1/audit-events": {
   "classe": "ROTEADOR",

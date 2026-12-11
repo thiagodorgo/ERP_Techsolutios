@@ -91,6 +91,7 @@ export const ROUTE_MODULE_PREFIXES: Readonly<Record<string, readonly string[]>> 
   "financial-categories": ["finance"],
   "financial-titles": ["finance"],
   "financial-entries": ["finance"],
+  "financial-settlements": ["finance"],
   "financial-periods": ["finance"],
   "financial-summary": ["finance"],
   "financial-institutions": ["finance", "patios"],
@@ -120,8 +121,11 @@ export const ROUTE_MODULE_PREFIXES: Readonly<Record<string, readonly string[]>> 
   "impound-late-entry-grants": ["patios"],
   "impound-qr": ["patios"],
   "impound-notifications": ["patios"],
+  "letter-cadastros": ["patios"],
   "impound-inspection-review": ["patios"],
   "patios": ["patios"],
+  "provider-vehicles": ["patios"],
+  "tow-drivers": ["patios"],
   "vehicle-identities": ["patios"],
   "authority-credentials": ["patios"],
   "authority-units": ["patios"],
@@ -168,6 +172,8 @@ export const ROUTE_MODULE_OVERRIDES: readonly RouteOverride[] = [
   { pattern: "/reports/scopes", nucleo: true },
   { pattern: "/reports/financial-titles", modules: ["finance"] },
   { pattern: "/reports/exports", modules: ["finance"] },
+  // B-LEG-M13-03 F1 (Emenda C747) — estoque em custódia com dias e saldo devedor é leitura financeira.
+  { pattern: "/reports/stock", modules: ["finance"] },
   // R2-01 (Emenda 1) — rotas que escrevem ou leem o razão financeiro ficam em {finance}, mesmo dentro de OS e Frota.
   { pattern: "/work-orders/:id/financial-items", modules: ["finance"] },
   { pattern: "/work-orders/:id/invoice", modules: ["finance"] },

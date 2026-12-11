@@ -154,6 +154,10 @@ if (!connectionString) {
         RETURNING id`;
       const [user] = await tx.$queryRaw<Array<{ id: string }>>`
         INSERT INTO users (tenant_id, name, email, status) VALUES (${tenant.id}::uuid, 'Operador Pátio', ${`op-${suffix}@leilao.invalid`}, 'active') RETURNING id`;
+      await tx.$queryRaw`
+        INSERT INTO user_access_scopes (tenant_id, user_id, scope_type, created_by, updated_by)
+        VALUES (${tenant.id}::uuid, ${user.id}::uuid, 'ORGANIZATION', ${user.id}::uuid, ${user.id}::uuid)
+      `;
       const [process] = await tx.$queryRaw<Array<{ id: string }>>`
         INSERT INTO impound_processes (tenant_id, profile_id, origin_authority, vehicle_unidentified, unidentified_reason, status, entered_at, frozen_at, custody_seq_head, custody_hash_head)
         VALUES (${tenant.id}::uuid, ${profile.id}::uuid, 'Autoridade', true, 'Placa adulterada', ${options.status ?? "ACTIVE_CUSTODY"}, ${enteredAt}, ${frozenAt}, 0, NULL)
@@ -456,10 +460,57 @@ if (!connectionString) {
     );
   }
 
+  // B-LEG-M03-04a: o ato de quitação passou a exigir corpo completo (conta + meio + valor + client_action_id).
+  // Helpers de reparo: conta caixa nova sob RLS e corpo que quita INTEGRALMENTE o devido calculado pelo servidor.
+  async function cashAccountIdDb(tenantId: string): Promise<string> {
+    const account = await withTenantRls(client, tenantId, (tx) =>
+      tx.financialAccount.create({
+        data: {
+          tenant_id: tenantId,
+          name: `Caixa do balcão ${randomUUID()}`,
+          kind: "cash",
+          currency: "BRL",
+          opening_balance: 0,
+          status: "active",
+          is_active: true,
+        },
+      }),
+    );
+    return account.id;
+  }
+
+  async function settleFullBodyDb(
+    charge: { getSettleableDueCents(tenantId: string, processId: string, now?: Date): Promise<{ dueCents: number } | undefined> },
+    tenantId: string,
+    processId: string,
+    note?: string,
+  ): Promise<Record<string, unknown>> {
+    const due = await charge.getSettleableDueCents(tenantId, processId);
+    return {
+      account_id: await cashAccountIdDb(tenantId),
+      payment_method: "cash",
+      amount: ((due?.dueCents ?? 0) / 100).toFixed(2),
+      client_action_id: randomUUID(),
+      ...(note === undefined ? {} : { note }),
+    };
+  }
+
+  async function quitFullDb<A, R>(
+    charge: {
+      getSettleableDueCents(tenantId: string, processId: string, now?: Date): Promise<{ dueCents: number } | undefined>;
+      settle(actor: A, processId: string, body: Record<string, unknown>): Promise<R>;
+    },
+    ctx: { tenantId: string; processId: string },
+    who: A,
+    note?: string,
+  ): Promise<R> {
+    return charge.settle(who, ctx.processId, await settleFullBodyDb(charge, ctx.tenantId, ctx.processId, note));
+  }
+
   async function quitAll(ctx: Ctx): Promise<void> {
     const charge = await createDefaultChargeService();
     await charge.accrueProcess(ctx.tenantId, ctx.processId, new Date(), ctx.userId);
-    await charge.settle(actor(ctx), ctx.processId, { note: "quitado no balcão" });
+    await quitFullDb(charge, ctx, actor(ctx), "quitado no balcão");
   }
 
   function deferred() {
@@ -596,7 +647,7 @@ if (!connectionString) {
 
   test("L5 · remoção paga antes do leilão e 90 diárias em aberto: crédito só o em aberto 3600.00, saldo 4400.00", async () => {
     const ctx = await seed("L5", { status: "AUCTION_ELIGIBLE" });
-    await (await createDefaultChargeService()).settle(actor(ctx), ctx.processId, { note: "remoção paga no balcão" });
+    await quitFullDb(await createDefaultChargeService(), ctx, actor(ctx), "remoção paga no balcão");
     assert.equal(await count(ctx, "SETTLED_LINES"), 1, "pré-condição: a remoção quitada");
     const auction = await createDefaultAuctionService();
     await lotViaService(ctx);
@@ -990,7 +1041,8 @@ if (!connectionString) {
       await auction.registerEdict(actor(ctx), ctx.processId, edictBody());
       await auction.setAppraisal(actor(ctx), ctx.processId, { round_number: 1, appraisal_amount: "10000.00", min_bid_amount: "5000.00" });
       await auction.prepareForAuction(actor(ctx), ctx.processId, { round_number: 1 });
-      await Promise.allSettled([charge.settle(actor(ctx), ctx.processId, {}), auction.lotForAuction(actor(ctx), ctx.processId, { round_number: 1 })]);
+      const corpoQuitacao = await settleFullBodyDb(charge, ctx.tenantId, ctx.processId);
+      await Promise.allSettled([charge.settle(actor(ctx), ctx.processId, corpoQuitacao), auction.lotForAuction(actor(ctx), ctx.processId, { round_number: 1 })]);
       const state = await charge.getReleaseChargeState(ctx.tenantId, ctx.processId);
       const chain = await events(ctx);
       const status = (await row(ctx)).status;
@@ -1283,7 +1335,7 @@ ${thaw.out}`;
   test("Q2 · em lote: a quitação recusa 409 settle_after_auction_list; nenhuma linha quitada; nenhum SETTLEMENT", async () => {
     const ctx = await seed("Q2", { status: "AUCTION_ELIGIBLE" });
     await prepViaRepository(ctx, "LOTTED");
-    const result = await outcome(async () => (await createDefaultChargeService()).settle(actor(ctx), ctx.processId, {}));
+    const result = await outcome(async () => quitFullDb(await createDefaultChargeService(), ctx, actor(ctx)));
     assert.deepEqual(
       { resultado: result, quitadas: await count(ctx, "SETTLED_LINES"), eventosSettlement: await eventCount(ctx, "SETTLEMENT") },
       { resultado: "409 settle_after_auction_list", quitadas: 0, eventosSettlement: 0 },
@@ -1294,7 +1346,7 @@ ${thaw.out}`;
     const results: Record<string, string> = {};
     for (const status of ["AUCTIONED", "AUCTION_CLOSED"] as const) {
       const ctx = await seed(`Q2b-${status}`, { status, frozenAt: status === "AUCTION_CLOSED" ? new Date() : null });
-      results[status] = await outcome(async () => (await createDefaultChargeService()).settle(actor(ctx), ctx.processId, {}));
+      results[status] = await outcome(async () => quitFullDb(await createDefaultChargeService(), ctx, actor(ctx)));
     }
     assert.deepEqual(results, { AUCTIONED: "409 settle_after_auction_list", AUCTION_CLOSED: "409 settle_after_auction_list" });
   });
@@ -1324,7 +1376,7 @@ ${thaw.out}`;
     await prepViaRepository(prep, "AUCTION_PREP");
     const charge = await createDefaultChargeService();
     assert.deepEqual(
-      { elegivel: await outcome(() => charge.settle(actor(eligible), eligible.processId, {})), preparacao: await outcome(() => charge.settle(actor(prep), prep.processId, {})) },
+      { elegivel: await outcome(() => quitFullDb(charge, eligible, actor(eligible))), preparacao: await outcome(() => quitFullDb(charge, prep, actor(prep))) },
       { elegivel: "aceito", preparacao: "aceito" },
     );
   });
@@ -1356,7 +1408,7 @@ ${thaw.out}`;
     const ctx = await seed("Q6", { status: "AUCTION_ELIGIBLE" });
     const charge = await createDefaultChargeService();
     await charge.accrueProcess(ctx.tenantId, ctx.processId, new Date(Date.now() - 40 * MS_PER_DAY), ctx.userId);
-    await charge.settle(actor(ctx), ctx.processId, { note: "pagou parte" });
+    await quitFullDb(charge, ctx, actor(ctx), "pagou parte");
     const auction = await createDefaultAuctionService();
     await lotViaService(ctx);
     await auction.recordSale(actor(ctx), ctx.processId, saleBody());
@@ -1662,7 +1714,7 @@ ${thaw.out}`;
     const withdrawAt = new Date(t0 + 94 * MS_PER_DAY);
     await prepBackdated(ctx, prepAt);
     await charge.accrueProcess(ctx.tenantId, ctx.processId, withdrawAt, ctx.userId);
-    await charge.settle(actor(ctx), ctx.processId, { note: "quitado no balcão" });
+    await quitFullDb(charge, ctx, actor(ctx), "quitado no balcão");
     await auctionRepo.withdrawSettledAtomic({ tenantId: ctx.tenantId, processId: ctx.processId, expectedFrom: "AUCTION_PREP", actorId: ctx.userId, occurredAt: withdrawAt });
     await charge.accrueProcess(ctx.tenantId, ctx.processId, new Date(), ctx.userId);
     assert.deepEqual(
@@ -1676,7 +1728,7 @@ ${thaw.out}`;
     const charge = await createDefaultChargeService();
     const withdrawAt = new Date(ctx.enteredAt.getTime() + 90 * MS_PER_DAY);
     await charge.accrueProcess(ctx.tenantId, ctx.processId, withdrawAt, ctx.userId);
-    await charge.settle(actor(ctx), ctx.processId, { note: "quitado no balcão" });
+    await quitFullDb(charge, ctx, actor(ctx), "quitado no balcão");
     await auctionRepo.withdrawSettledAtomic({ tenantId: ctx.tenantId, processId: ctx.processId, expectedFrom: "AUCTION_ELIGIBLE", actorId: ctx.userId, occurredAt: withdrawAt });
     await charge.accrueProcess(ctx.tenantId, ctx.processId, new Date(), ctx.userId);
     assert.deepEqual({ diarias: await count(ctx, "DAILY"), periodos: (await suspensionsOfDb(ctx)).length }, { diarias: 92, periodos: 0 });
@@ -1691,9 +1743,9 @@ ${thaw.out}`;
     const state = await charge.getReleaseChargeState(ctx.tenantId, ctx.processId, new Date());
     const statement = await charge.getStatement(actor(ctx), ctx.processId);
     const listar = spawnSync(process.execPath, ["--import", "tsx", "scripts/patio-fechar-diarias-congelados.ts", "--organizacao", ctx.tenantId, "--listar-pagas-acima-do-teto"], { env: process.env, encoding: "utf8", timeout: 300_000 });
-    const settle = await charge.settle(actor(ctx), ctx.processId, { note: "quitado" });
+    const settle = await quitFullDb(charge, ctx, actor(ctx), "quitado");
     assert.deepEqual(
-      { lancadas: sweep.accrued, sobreAcumuladas: statement.overAccruedDailies, estornadas: state?.overAccruedDailyIds.length, estornoCount: settle.estornoCount, lista1Processo: `${listar.stdout ?? ""}${listar.stderr ?? ""}`.includes("total de processos com pagas acima do teto: 1"), lista2Pagas80: `${listar.stdout ?? ""}${listar.stderr ?? ""}`.includes("2 pagas, 80.00") },
+      { lancadas: sweep.accrued, sobreAcumuladas: statement.overAccruedDailies, estornadas: state?.overAccruedDailyIds.length, estornoCount: settle.receipt.estornoCount, lista1Processo: `${listar.stdout ?? ""}${listar.stderr ?? ""}`.includes("total de processos com pagas acima do teto: 1"), lista2Pagas80: `${listar.stdout ?? ""}${listar.stderr ?? ""}`.includes("2 pagas, 80.00") },
       { lancadas: 0, sobreAcumuladas: 4, estornadas: 2, estornoCount: 2, lista1Processo: true, lista2Pagas80: true },
     );
   });
@@ -1706,9 +1758,9 @@ ${thaw.out}`;
     const state = await charge.getReleaseChargeState(ctx.tenantId, ctx.processId, new Date());
     const statement = await charge.getStatement(actor(ctx), ctx.processId);
     const cascade = await charge.getCascadeExpenseClaim(ctx.tenantId, ctx.processId, new Date());
-    const settle = await charge.settle(actor(ctx), ctx.processId, { note: "quitado" });
+    const settle = await quitFullDb(charge, ctx, actor(ctx), "quitado");
     assert.deepEqual(
-      { lancadas: sweep.accrued, sobreAcumuladas: statement.overAccruedDailies, estornadas: state?.overAccruedDailyIds.length, estornoCount: settle.estornoCount, cascadeClaim: cascade?.claimCents },
+      { lancadas: sweep.accrued, sobreAcumuladas: statement.overAccruedDailies, estornadas: state?.overAccruedDailyIds.length, estornoCount: settle.receipt.estornoCount, cascadeClaim: cascade?.claimCents },
       { lancadas: 0, sobreAcumuladas: 20, estornadas: 20, estornoCount: 20, cascadeClaim: 735_000 },
     );
   });

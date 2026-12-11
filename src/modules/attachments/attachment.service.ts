@@ -22,6 +22,8 @@ import {
   CUSTODY_DOCUMENT_TYPES,
   USER_TERM_IDENTITY_DOCUMENT_TYPES,
   USER_TERM_IDENTITY_ENTITY_TYPE,
+  OFFICIAL_SIGNATORY_SIGNATURE_ENTITY_TYPE,
+  OFFICIAL_AUTHORITY_SEAL_ENTITY_TYPE,
   isCustodyDocumentType,
   isUserTermIdentityDocumentType,
 } from "./attachment.types.js";
@@ -69,6 +71,9 @@ export class AttachmentService {
 
     if (entityType === USER_TERM_IDENTITY_ENTITY_TYPE && !upload.file.mimeType.toLowerCase().startsWith("image/")) {
       throw new AttachmentError(415, "ATTACHMENT_UNSUPPORTED_MEDIA_TYPE", "identity_image_required", "User term identity attachments must be images.");
+    }
+    if ((entityType === OFFICIAL_SIGNATORY_SIGNATURE_ENTITY_TYPE || entityType === OFFICIAL_AUTHORITY_SEAL_ENTITY_TYPE) && !isPngOrJpeg(upload.file.mimeType)) {
+      throw new AttachmentError(415, "ATTACHMENT_UNSUPPORTED_MEDIA_TYPE", "official_artifact_image_required", "Official letter artifacts must be PNG or JPG images.");
     }
     const publicMetadata = this.buildAttachmentMetadata(entityType, upload);
 
@@ -269,6 +274,10 @@ export class AttachmentService {
       await descriptor.assertWritable(actor, entityId);
     }
   }
+}
+
+function isPngOrJpeg(mimeType: string): boolean {
+  return mimeType.toLowerCase() === "image/png" || mimeType.toLowerCase() === "image/jpeg";
 }
 
 const memoryRepository = new InMemoryAttachmentRepository(async (mutation) => {

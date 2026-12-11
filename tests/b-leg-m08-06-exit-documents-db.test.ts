@@ -19,7 +19,7 @@ import { fileURLToPath } from "node:url";
 
 const connectionString = process.env.DATABASE_URL;
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
-const MIGRATION_NAME = "20261207120000_add_process_document_prints";
+const MIGRATION_NAME = "20261211120000_add_process_document_prints";
 const MIGRATION_FILE = path.join(ROOT, "prisma", "migrations", MIGRATION_NAME, "migration.sql");
 const TABLE = "process_document_prints";
 

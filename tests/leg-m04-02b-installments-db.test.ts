@@ -489,6 +489,13 @@ async function seedTenant(h: Harness, tag: string) {
 async function teardown(h: Harness) {
   try {
     for (const tenantId of h.tenantIds) {
+      // B-LEG-M04-02c: o histórico (financial_title_changes) é só-inserção (gatilho) e tem FK
+      // RESTRICT composta para financial_titles: apagar as linhas da organização ANTES dos títulos.
+      await h.client.$transaction([
+        h.client.$executeRawUnsafe("alter table financial_title_changes disable trigger financial_title_changes_block_mutation"),
+        h.client.$executeRawUnsafe("delete from financial_title_changes where tenant_id=$1::uuid", tenantId),
+        h.client.$executeRawUnsafe("alter table financial_title_changes enable trigger financial_title_changes_block_mutation"),
+      ]);
       await h.client.$executeRawUnsafe("delete from financial_titles where tenant_id=$1::uuid", tenantId);
       // A tabela de lançamentos é SÓ-INSERÇÃO (gatilho). A limpeza da suíte desliga o gatilho numa
       // transação única, apaga SÓ as linhas desta organização e religa — precedente:

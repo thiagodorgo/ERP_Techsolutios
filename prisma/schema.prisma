@@ -25,9 +25,11 @@ model Tenant {
   mfa_recovery_codes            MfaRecoveryCode[]
   branches                      Branch[]
   user_access_scopes            UserAccessScope[]
+  supplier_access_scopes        SupplierAccessScope[]
   checklist_acknowledgements    ChecklistAcknowledgement[]
   checklist_attachments         ChecklistAttachment[]
   checklist_markers             ChecklistMarker[]
+  checklist_reopen_actions      ChecklistReopenAction[]
   checklist_run_answers         ChecklistRunAnswer[]
   checklist_runs                ChecklistRun[]
   checklist_template_components ChecklistTemplateComponent[]
@@ -57,6 +59,7 @@ model Tenant {
   yard_price_sheet_items        YardPriceSheetItem[]
   jurisdiction_profiles         JurisdictionProfile[]
   impound_processes             ImpoundProcess[]
+  process_exits                 ProcessExit[]
   process_operational_profiles   ProcessOperationalProfile[]
   process_legal_restrictions     ProcessLegalRestriction[]
   parties                       Party[]
@@ -81,6 +84,8 @@ model Tenant {
   impound_presentations         ImpoundPresentation[] // B-LEG-M01-09 — obrigação após liberação para reparo
   process_charges               ProcessCharge[]
   process_charge_comments       ProcessChargeComment[]
+  impound_manual_settlements    ImpoundManualSettlement[] // B-LEG-M03-04a — atos de quitação manual no balcão
+  impound_manual_settlement_lines ImpoundManualSettlementLine[] // B-LEG-M03-04a — linhas quitadas por ato
   impound_payment_intents       ImpoundPaymentIntent[] // B-PATIO-REC-01 — cobranças on-line da taxa de pátio
   impound_payment_refs          ImpoundPaymentRef[]    // B-PATIO-REC-01 — referência GLOBAL (só ids e datas)
   daily_accrual_runs            DailyAccrualRun[]
@@ -109,6 +114,7 @@ model Tenant {
   financial_accounts                        FinancialAccount[]
   financial_titles                          FinancialTitle[]
   financial_title_launches                  FinancialTitleLaunch[]
+  financial_title_changes                   FinancialTitleChange[]
   financial_period_closes                   FinancialPeriodClose[]
   financial_entries                         FinancialEntry[]
   cheques                                   Cheque[]
@@ -207,6 +213,10 @@ model Tenant {
   geographic_codes                GeographicCode[]
   // B-LEG-M09-01 — relações reversas exigidas pelo Prisma para a fundação de remoção (sem coluna em tenants).
   authority_units                 AuthorityUnit[]
+  official_auctioneers            OfficialAuctioneer[]
+  auction_edict_official_auctioneers AuctionEdictOfficialAuctioneer[]
+  official_signatories            OfficialSignatory[]
+  official_authority_seals        OfficialAuthoritySeal[]
   provider_vehicles               ProviderVehicle[]
   tow_drivers                     TowDriver[]
   // B-LEG-M08-06 — relacao reversa do registro de impressao dos documentos de saida (sem coluna em tenants).
@@ -237,6 +247,7 @@ model Branch {
   complement           String?
   district             String?
   city                 String?
+  letterhead_geometry  String?
   city_ibge            String?
   state                String?
   contact_name         String?
@@ -260,6 +271,7 @@ model Branch {
   party                 Party?               @relation("BranchLegalParty", fields: [tenant_id, party_id], references: [tenant_id, id], onDelete: Restrict)
   user_role_assignments UserRoleAssignment[]
   user_access_scopes    UserAccessScope[]
+  supplier_access_scopes SupplierAccessScope[]
   users                 User[]
   price_tables          PriceTable[]
   yards                 Yard[]
@@ -270,6 +282,9 @@ model Branch {
   impound_sector_processes ImpoundProcess[] @relation("ImpoundProcessSector")
   impound_uop_processes    ImpoundProcess[] @relation("ImpoundProcessUop")
   auction_events           AuctionEvent[]
+  official_auctioneers     OfficialAuctioneer[]
+  official_signatories     OfficialSignatory[]
+  official_authority_seals OfficialAuthoritySeal[]
 
   // Ω5P PR-01 (D-Ω5P-YARD-01) — habilita a FK composta tenant-first Yard.branch → branches(tenant_id, id).
   // Índice ADITIVO puro (nenhuma coluna nova/DROP em branches); mesma razão do users.@@unique([tenant_id, id]).
@@ -281,6 +296,101 @@ model Branch {
   @@index([tenant_id, yard_id])
   @@index([tenant_id, party_id])
   @@map("branches")
+}
+
+// B-LEG-M08-05C — fontes oficiais usadas pela carta. Todos os vínculos são tenant-first;
+// o artefato continua no Attachment e estas tabelas guardam apenas o id opaco.
+model OfficialAuctioneer {
+  id                  String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenant_id           String   @db.Uuid
+  branch_id           String?  @db.Uuid
+  name                String
+  registration_number String?
+  status              String   @default("ACTIVE")
+  created_by          String   @db.Uuid
+  updated_by          String   @db.Uuid
+  created_at          DateTime @default(now()) @db.Timestamptz(6)
+  updated_at          DateTime @default(now()) @updatedAt @db.Timestamptz(6)
+  tenant              Tenant   @relation(fields: [tenant_id], references: [id], onDelete: Restrict, onUpdate: NoAction, map: "official_auctioneers_tenant_fk")
+  branch              Branch?  @relation(fields: [tenant_id, branch_id], references: [tenant_id, id], onDelete: Restrict, onUpdate: NoAction, map: "official_auctioneers_branch_fk")
+  edict_assignments   AuctionEdictOfficialAuctioneer[]
+
+  @@unique([tenant_id, id])
+  @@index([tenant_id, name], map: "official_auctioneers_tenant_name_idx")
+  @@index([tenant_id, status], map: "official_auctioneers_tenant_status_idx")
+  @@map("official_auctioneers")
+}
+
+model AuctionEdictOfficialAuctioneer {
+  id                       String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenant_id                String   @db.Uuid
+  auction_edict_id         String   @db.Uuid
+  official_auctioneer_id   String   @db.Uuid
+  created_by               String   @db.Uuid
+  created_at               DateTime @default(now()) @db.Timestamptz(6)
+  tenant                   Tenant   @relation(fields: [tenant_id], references: [id], onDelete: Restrict, onUpdate: NoAction, map: "auction_edict_official_auctioneers_tenant_fk")
+  auction_edict            AuctionEdict @relation(fields: [tenant_id, auction_edict_id], references: [tenant_id, id], onDelete: Restrict, onUpdate: NoAction, map: "auction_edict_official_auctioneers_edict_fk")
+  official_auctioneer      OfficialAuctioneer @relation(fields: [tenant_id, official_auctioneer_id], references: [tenant_id, id], onDelete: Restrict, onUpdate: NoAction, map: "auction_edict_official_auctioneers_auctioneer_fk")
+
+  @@unique([tenant_id, id])
+  @@unique([tenant_id, auction_edict_id], map: "auction_edict_official_auctioneers_tenant_edict_key")
+  @@index([tenant_id, official_auctioneer_id], map: "auction_edict_official_auctioneers_tenant_auctioneer_idx")
+  @@map("auction_edict_official_auctioneers")
+}
+
+model OfficialSignatory {
+  id                  String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenant_id           String   @db.Uuid
+  branch_id           String   @db.Uuid
+  authority_unit_id   String?  @db.Uuid
+  signatory_role      String
+  document_type       String
+  full_name           String
+  position            String
+  registration_number String?
+  functional_card     String?
+  attachment_id       String?  @db.Uuid
+  status              String   @default("ACTIVE")
+  valid_from          DateTime @db.Timestamptz(6)
+  valid_until         DateTime @db.Timestamptz(6)
+  created_by          String   @db.Uuid
+  updated_by          String   @db.Uuid
+  created_at          DateTime @default(now()) @db.Timestamptz(6)
+  updated_at          DateTime @default(now()) @updatedAt @db.Timestamptz(6)
+  tenant              Tenant   @relation(fields: [tenant_id], references: [id], onDelete: Restrict, onUpdate: NoAction, map: "official_signatories_tenant_fk")
+  branch              Branch   @relation(fields: [tenant_id, branch_id], references: [tenant_id, id], onDelete: Restrict, onUpdate: NoAction, map: "official_signatories_branch_fk")
+  authority_unit      AuthorityUnit? @relation(fields: [tenant_id, authority_unit_id], references: [tenant_id, id], onDelete: Restrict, onUpdate: NoAction, map: "official_signatories_authority_fk")
+  attachment          Attachment? @relation(fields: [tenant_id, attachment_id], references: [tenant_id, id], onDelete: Restrict, onUpdate: NoAction, map: "official_signatories_attachment_fk")
+
+  @@unique([tenant_id, id])
+  @@unique([tenant_id, branch_id, document_type, signatory_role], map: "official_signatories_tenant_branch_document_role_key")
+  @@index([tenant_id, authority_unit_id], map: "official_signatories_tenant_authority_idx")
+  @@index([tenant_id, status], map: "official_signatories_tenant_status_idx")
+  @@map("official_signatories")
+}
+
+model OfficialAuthoritySeal {
+  id                  String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenant_id           String    @db.Uuid
+  branch_id           String    @db.Uuid
+  authority_unit_id   String    @db.Uuid
+  attachment_id       String?   @db.Uuid
+  status              String    @default("ACTIVE")
+  authorized_from     DateTime  @db.Timestamptz(6)
+  authorized_until    DateTime? @db.Timestamptz(6)
+  created_by          String    @db.Uuid
+  updated_by          String    @db.Uuid
+  created_at          DateTime  @default(now()) @db.Timestamptz(6)
+  updated_at          DateTime  @default(now()) @updatedAt @db.Timestamptz(6)
+  tenant              Tenant    @relation(fields: [tenant_id], references: [id], onDelete: Restrict, onUpdate: NoAction, map: "official_authority_seals_tenant_fk")
+  branch              Branch    @relation(fields: [tenant_id, branch_id], references: [tenant_id, id], onDelete: Restrict, onUpdate: NoAction, map: "official_authority_seals_branch_fk")
+  authority_unit      AuthorityUnit @relation(fields: [tenant_id, authority_unit_id], references: [tenant_id, id], onDelete: Restrict, onUpdate: NoAction, map: "official_authority_seals_authority_fk")
+  attachment          Attachment? @relation(fields: [tenant_id, attachment_id], references: [tenant_id, id], onDelete: Restrict, onUpdate: NoAction, map: "official_authority_seals_attachment_fk")
+
+  @@unique([tenant_id, id])
+  @@unique([tenant_id, branch_id, authority_unit_id], map: "official_authority_seals_tenant_branch_authority_key")
+  @@index([tenant_id, authority_unit_id], map: "official_authority_seals_tenant_authority_idx")
+  @@map("official_authority_seals")
 }
 // B-LEG-M12-01 — catalogo geografico. Linha global (tenant_id NULL) = catalogo IBGE (municipios/UF,
 // escrita so platform_admin); linha com tenant_id = cidade atendida da organizacao (is_attended=true).
@@ -370,6 +480,8 @@ model User {
   access_scopes                    UserAccessScope[]           @relation("UserAccessScopeSubject")
   access_scopes_created            UserAccessScope[]           @relation("UserAccessScopeCreatedBy")
   access_scopes_updated            UserAccessScope[]           @relation("UserAccessScopeUpdatedBy")
+  supplier_access_scopes_created   SupplierAccessScope[]       @relation("SupplierAccessScopeCreatedBy")
+  supplier_access_scopes_updated   SupplierAccessScope[]       @relation("SupplierAccessScopeUpdatedBy")
   led_teams                        Team[]                     @relation("TeamLeader")
   team_memberships                 TeamMember[]               @relation("TeamMemberUser")
   operator_profile                 OperatorProfile?
@@ -1334,6 +1446,10 @@ model ChecklistRun {
   // e o vínculo NÃO atravessa organização (a FK carrega o tenant_id).
   reopened_from         ChecklistRun?                 @relation("ChecklistRunReopen", fields: [tenant_id, reopened_from_run_id], references: [tenant_id, id], onDelete: Restrict)
   reopened_into         ChecklistRun[]                @relation("ChecklistRunReopen")
+  // B-LEG-M02-10a — recibos do ATO de reabrir: esta run como versão ANTERIOR (source) e como a versão que
+  // NASCEU dela (successor). Só-inserção; a cadeia de versões em si continua em reopened_from_run_id.
+  reopen_as_source      ChecklistReopenAction[]       @relation("ChecklistReopenSource")
+  reopen_as_successor   ChecklistReopenAction[]       @relation("ChecklistReopenSuccessor")
   // Ω-VID PR-04 — vínculo (N:N via junção) a ImpoundProcess (dossiê do veículo). Um ChecklistRun pode estar
   // ligado a no máximo 1 processo por desenho de produto hoje, mas a junção fica aberta a N:N (unique composto
   // evita duplicidade do MESMO par; nada impede duas linhas para runs/processos diferentes).
@@ -1432,6 +1548,40 @@ model ChecklistAcknowledgement {
   @@index([tenant_id])
   @@index([tenant_id, run_id])
   @@map("checklist_acknowledgements")
+}
+
+// B-LEG-M02-10a — recibo durável do ATO de reabrir uma vistoria (A-04 do plano; migração
+// 20261208011500_add_checklist_reopen_actions). A reabertura em si já era append-only: a run concluída nunca
+// é editada e nasce uma versão nova apontando para ela por `reopened_from_run_id`. O que faltava era a chave
+// de idempotência do ATO, para um timeout seguido de reenvio — ou um restart do servidor no meio da chamada —
+// devolver a versão já gravada em vez de cair no 409 de dupla reabertura, que significa "outra pessoa já
+// reabriu", não "você já reabriu esta mesma intenção".
+//
+// `client_action_id` vem do cliente (mesmo teto de 128 do client_action_id da vistoria de pátio, CHECK no
+// SQL); `fingerprint` é o sha-256 canônico do pedido normalizado — mesma chave com o mesmo fingerprint é
+// replay (devolve a sucessora já gravada), mesma chave com fingerprint diferente é 409 SEM mutação.
+// Só-inserção (trigger no SQL): o recibo é a prova do ato e nunca muda. Nunca sai no DTO público.
+model ChecklistReopenAction {
+  id               String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenant_id        String   @db.Uuid
+  actor_id         String   @db.Uuid // quem reabriu (sem FK nativa, como financial_title_launches.created_by)
+  client_action_id String // 1 a 128 caracteres (CHECK no SQL)
+  source_run_id    String   @db.Uuid
+  successor_run_id String   @db.Uuid
+  fingerprint      String // sha-256 (hex) do pedido normalizado de reabertura (CHECK no SQL)
+  created_at       DateTime @default(now()) @db.Timestamptz(6)
+
+  tenant Tenant @relation(fields: [tenant_id], references: [id], onDelete: Restrict)
+  // Auto-relação tenant-first com ChecklistRun nas duas pontas: o recibo não atravessa organização e nenhuma
+  // das duas versões some por baixo dele (Restrict).
+  source    ChecklistRun @relation("ChecklistReopenSource", fields: [tenant_id, source_run_id], references: [tenant_id, id], onDelete: Restrict)
+  successor ChecklistRun @relation("ChecklistReopenSuccessor", fields: [tenant_id, successor_run_id], references: [tenant_id, id], onDelete: Restrict)
+
+  @@unique([tenant_id, id])
+  // Idempotência do ato de reabrir: organização + ator + chave do cliente.
+  @@unique([tenant_id, actor_id, client_action_id], map: "checklist_reopen_actions_actor_action_key")
+  @@index([tenant_id, source_run_id])
+  @@map("checklist_reopen_actions")
 }
 
 model FieldOperatorLocation {
@@ -1922,6 +2072,8 @@ model Attachment {
   created_at       DateTime  @default(now()) @db.Timestamptz(6)
   deleted_at       DateTime? @db.Timestamptz(6)
   tenant           Tenant    @relation(fields: [tenant_id], references: [id], onDelete: Restrict)
+  official_signatories OfficialSignatory[]
+  official_authority_seals OfficialAuthoritySeal[]
 
   @@unique([tenant_id, id])
   @@index([tenant_id, entity_type, entity_id])
@@ -2412,12 +2564,46 @@ model Supplier {
   // B-LEG-M09-01 — reboques/equipamentos e motoristas do prestador terceirizado (FK composta nos filhos).
   provider_vehicles ProviderVehicle[]
   tow_drivers       TowDriver[]
+  // B-LEG-M09-03a-v — vínculos cadastrais explícitos do prestador (filial/pátio/perfil de jurisdição).
+  access_scopes     SupplierAccessScope[]
 
   @@unique([tenant_id, id])
   @@unique([tenant_id, name])
   @@index([tenant_id, is_active])
   @@index([tenant_id, created_at])
   @@map("suppliers")
+}
+
+// B-LEG-M09-03a-v (D-DONO-0512-Q-M09-03-VINCULO-B) — vínculo cadastral explícito do prestador com
+// filial/pátio/perfil de jurisdição. Uma dimensão por linha (CHECK exato no SQL); revogação lógica
+// por is_active (nunca exclusão física). Únicos parciais por dimensão vivem só no SQL da migração.
+model SupplierAccessScope {
+  id                      String               @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenant_id               String               @db.Uuid
+  supplier_id             String               @db.Uuid
+  scope_type              String
+  branch_id               String?              @db.Uuid
+  yard_id                 String?              @db.Uuid
+  jurisdiction_profile_id String?              @db.Uuid
+  is_active               Boolean              @default(true)
+  created_by              String               @db.Uuid
+  updated_by              String               @db.Uuid
+  created_at              DateTime             @default(now()) @db.Timestamptz(6)
+  updated_at              DateTime             @default(now()) @updatedAt @db.Timestamptz(6)
+  tenant                  Tenant               @relation(fields: [tenant_id], references: [id], onDelete: Restrict, map: "supplier_access_scopes_tenant_fkey")
+  supplier                Supplier             @relation(fields: [tenant_id, supplier_id], references: [tenant_id, id], onDelete: Restrict, map: "supplier_access_scopes_supplier_fkey")
+  creator                 User                 @relation("SupplierAccessScopeCreatedBy", fields: [tenant_id, created_by], references: [tenant_id, id], onDelete: Restrict, map: "supplier_access_scopes_created_by_fkey")
+  updater                 User                 @relation("SupplierAccessScopeUpdatedBy", fields: [tenant_id, updated_by], references: [tenant_id, id], onDelete: Restrict, map: "supplier_access_scopes_updated_by_fkey")
+  branch                  Branch?              @relation(fields: [tenant_id, branch_id], references: [tenant_id, id], onDelete: Restrict, map: "supplier_access_scopes_branch_fkey")
+  yard                    Yard?                @relation(fields: [tenant_id, yard_id], references: [tenant_id, id], onDelete: Restrict, map: "supplier_access_scopes_yard_fkey")
+  jurisdiction_profile    JurisdictionProfile? @relation(fields: [tenant_id, jurisdiction_profile_id], references: [tenant_id, id], onDelete: Restrict, map: "supplier_access_scopes_authority_fkey")
+
+  @@unique([tenant_id, id], map: "supplier_access_scopes_tenant_id_id_key")
+  @@index([tenant_id, supplier_id, is_active], map: "supplier_access_scopes_tenant_supplier_active_idx")
+  @@index([tenant_id, branch_id, is_active, supplier_id], map: "supplier_access_scopes_tenant_branch_idx")
+  @@index([tenant_id, yard_id, is_active, supplier_id], map: "supplier_access_scopes_tenant_yard_idx")
+  @@index([tenant_id, jurisdiction_profile_id, is_active, supplier_id], map: "supplier_access_scopes_tenant_authority_idx")
+  @@map("supplier_access_scopes")
 }
 
 // Ω4-1 — Conta financeira (cadastro puro). kind ∈ {cash,bank,wallet} e currency ∈ {BRL} validados na
@@ -2448,6 +2634,7 @@ model FinancialAccount {
   financial_titles  FinancialTitle[]
   financial_entries FinancialEntry[]
   cheques           Cheque[]
+  manual_settlements ImpoundManualSettlement[] // B-LEG-M03-04a — quitação manual no balcão
 
   @@unique([tenant_id, id])
   @@index([tenant_id, is_active])
@@ -2519,6 +2706,9 @@ model FinancialTitle {
   // Ω4-4 — lançamentos de caixa que LIQUIDAM este título (title_id preenchido pela liquidação).
   financial_entries FinancialEntry[]
   cheques           Cheque[]
+  manual_settlements ImpoundManualSettlement[] // B-LEG-M03-04a — quitação manual no balcão
+  // B-LEG-M04-02c (§3.8) — histórico de negócio do título: só-inserção, FK composta RESTRICT.
+  changes           FinancialTitleChange[]
   cost_center         CostCenter?            @relation(fields: [tenant_id, cost_center_id], references: [tenant_id, id], onDelete: Restrict)
   financial_category  FinancialCategory?     @relation("FinancialTitleHistoryCategory", fields: [financial_category_id], references: [id], onDelete: Restrict)
   // B-LEG-M04-02b — ato de lançar (1..N parcelas), origem e forma. A FK composta do lançamento e o CHECK de
@@ -2573,6 +2763,27 @@ model FinancialTitleLaunch {
   @@unique([tenant_id, id])
   @@unique([tenant_id, created_by, client_action_id], map: "financial_title_launches_actor_action_key")
   @@map("financial_title_launches")
+}
+
+// B-LEG-M04-02c (§3.8) — uma linha por alteração de negócio do título (lançar, editar, mudar a
+// situação, excluir), gravada NA MESMA transação da alteração. `kind` é lista fechada (CHECK no SQL)
+// e `changes` carrega só os campos do contrato — nome de pessoa e texto livre entram, no máximo, como
+// { changed: true }. SÓ INSERÇÃO (gatilho) e RLS ligado e forçado: os dois vivem só no SQL da
+// migration 20261207191500 (precedente declarado: FinancialTitleLaunch acima).
+model FinancialTitleChange {
+  id            String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenant_id     String   @db.Uuid
+  title_id      String   @db.Uuid
+  kind          String // launched|updated|status_changed|deleted (CHECK no SQL)
+  changes       Json     @db.JsonB
+  actor_user_id String?  @db.Uuid // o ator (sem FK nativa, como financial_titles.created_by)
+  occurred_at   DateTime @default(now()) @db.Timestamptz(6)
+  tenant        Tenant   @relation(fields: [tenant_id], references: [id], onDelete: Restrict)
+  title         FinancialTitle @relation(fields: [tenant_id, title_id], references: [tenant_id, id], onDelete: Restrict)
+
+  @@unique([tenant_id, id])
+  @@index([tenant_id, title_id, occurred_at])
+  @@map("financial_title_changes")
 }
 
 // Ω4-2a — Fechamento de período financeiro (MÍNIMO). Só habilita o CHOKEPOINT assertPeriodOpen: toda
@@ -2638,6 +2849,7 @@ model FinancialEntry {
   tenant             Tenant           @relation(fields: [tenant_id], references: [id], onDelete: Restrict)
   account            FinancialAccount @relation(fields: [tenant_id, account_id], references: [tenant_id, id], onDelete: Restrict)
   title              FinancialTitle?  @relation(fields: [tenant_id, title_id], references: [tenant_id, id], onDelete: Restrict)
+  manual_settlements   ImpoundManualSettlement[] // B-LEG-M03-04a — quitação manual no balcão
 
   // Idempotência da liquidação (unique PARCIAL (tenant_id, title_id, client_action_id) WHERE
   // client_action_id IS NOT NULL AND deleted_at IS NULL) vive SÓ na migration 20260812000000 — o
@@ -3930,7 +4142,9 @@ model Yard {
   price_sheets         YardPriceSheet[]
   areas                YardArea[]
   impound_processes    ImpoundProcess[]
+  process_exits        ProcessExit[]    @relation("ProcessExitDestinationYard")
   user_access_scopes UserAccessScope[]
+  supplier_access_scopes SupplierAccessScope[]
   // B-LEG-M09-01 — pátio padrão de uma unidade da autoridade (FK composta no filho).
   authority_units    AuthorityUnit[]
   fiscal_tax_rules     FiscalTaxRule[]
@@ -4093,6 +4307,7 @@ model JurisdictionProfile {
   service_catalogs            ServiceCatalog[] @relation("ServiceCatalogCustodyProfile")
   daily_service_catalog       ServiceCatalog?  @relation("JurisdictionProfileDailyService", fields: [tenant_id, daily_service_catalog_id], references: [tenant_id, id], onDelete: Restrict)
   user_access_scopes          UserAccessScope[]
+  supplier_access_scopes      SupplierAccessScope[]
 
   @@unique([tenant_id, id])
   @@unique([tenant_id, name])
@@ -4584,6 +4799,8 @@ model ImpoundProcess {
   incident_report_number             String?
   legal_basis                        String?
   service_order_id                   String?                       @db.Uuid
+  // B-LEG-M01-01a - passagem anterior (saida para OUTRO patio da MESMA organizacao reabre custodia ligada).
+  origin_process_id                  String?                       @db.Uuid
   identity_id                        String?                       @db.Uuid
   // B-LEG-M12-07 — financeira do veículo financiado (FK composta tenant-first na migração).
   financial_institution_id String?   @db.Uuid
@@ -4598,6 +4815,8 @@ model ImpoundProcess {
   profile                JurisdictionProfile @relation(fields: [tenant_id, profile_id], references: [tenant_id, id], onDelete: Restrict)
   regime_daily_service_catalog ServiceCatalog? @relation("ImpoundProcessRegimeDailyService", fields: [tenant_id, regime_daily_service_catalog_id], references: [tenant_id, id], onDelete: Restrict)
   service_order          WorkOrder?          @relation(fields: [tenant_id, service_order_id], references: [tenant_id, id], onDelete: Restrict)
+  origin_process         ImpoundProcess?     @relation("ImpoundProcessOrigin", fields: [tenant_id, origin_process_id], references: [tenant_id, id], onDelete: Restrict)
+  derived_processes      ImpoundProcess[]    @relation("ImpoundProcessOrigin")
   identity               ThirdPartyVehicleIdentity? @relation(fields: [tenant_id, identity_id], references: [tenant_id, id], onDelete: Restrict)
   vehicle_type           VehicleType?         @relation(fields: [tenant_id, vehicle_type_id], references: [tenant_id, id], onDelete: Restrict)
   financial_institution  FinancialInstitution? @relation(fields: [tenant_id, financial_institution_id], references: [tenant_id, id], onDelete: Restrict)
@@ -4624,9 +4843,11 @@ model ImpoundProcess {
   outbox_events          ImpoundOutboxEvent[] // Ω5P PR-20 — fila de interop Sivec-ready (captura, nunca envio real)
   checklist_links        ImpoundProcessChecklistLink[] // Ω-VID PR-04 — vínculo dossiê↔checklist do guincho (AUTO/MANUAL)
   payment_intents        ImpoundPaymentIntent[] // B-PATIO-REC-01 — cobranças on-line da taxa de pátio
+  manual_settlements     ImpoundManualSettlement[] // B-LEG-M03-04a — quitação manual (vínculo processo–título–lançamento–recibo)
   received_documents     ImpoundReceivedDocument[] // B-LEG-M01-08 — ofícios recebidos (data, descrição, prazo de resposta; arquivo pelo módulo de anexos)
   documents              ImpoundProcessDocument[] // B-LEG-M01-07 — atos versionados (termo de liberação/termo do arrematante) com versão imutável
   presentations          ImpoundPresentation[] // B-LEG-M01-09 — baixa não reabre custódia
+  process_exits          ProcessExit[] // B-LEG-M01-01a - saida fisica imutavel (um ato final por processo)
   party_roles            ProcessPartyRole[]
   external_lookup_calls  ExternalLookupCall[]
   external_lookup_reservations ExternalLookupReservation[]
@@ -4640,8 +4861,48 @@ model ImpoundProcess {
   @@index([tenant_id, status])
   @@index([tenant_id, branch_id])
   @@index([tenant_id, uop_id])
+  @@index([tenant_id, origin_process_id])
     fiscal_documents       FiscalDocument[]
 @@map("impound_processes")
+}
+
+// B-LEG-M01-01a - ProcessExit: ato imutavel de saida fisica (outro destino; a saida judicial entra na 01b).
+// 1 ato final por processo (unique (tenant_id, process_id)); tenant-scoped. exit_at = instante efetivo INFORMADO
+// pelo operador; recorded_at = instante de SERVIDOR (nao falsifica o ato); created_at = relogio da linha. Colunas
+// judiciais nascem nullable (01b preenche). Enums app-validados; CHECKs estruturais na migracao (kind/destino,
+// forma judicial completa e saldo nao negativo). Append-only na migracao (trigger BEFORE UPDATE OR DELETE).
+model ProcessExit {
+  id                  String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenant_id           String   @db.Uuid
+  process_id          String   @db.Uuid
+  kind                String
+  destination_type    String
+  destination_ref     String?
+  destination_label   String
+  destination_yard_id String?  @db.Uuid
+  exit_at             DateTime @db.Timestamptz(6)
+  recorded_at         DateTime @db.Timestamptz(6)
+  reason              String?
+  court_case_number   String?
+  court_name          String?
+  officer_name        String?
+  order_reference     String?
+  debt_open_amount    Decimal? @db.Decimal(12, 2)
+  debt_snapshot       Json?
+  created_by          String?  @db.Uuid
+  created_at          DateTime @default(now()) @db.Timestamptz(6)
+
+  tenant           Tenant         @relation(fields: [tenant_id], references: [id], onDelete: Restrict)
+  process          ImpoundProcess @relation(fields: [tenant_id, process_id], references: [tenant_id, id], onDelete: Restrict)
+  destination_yard Yard?          @relation("ProcessExitDestinationYard", fields: [tenant_id, destination_yard_id], references: [tenant_id, id], onDelete: Restrict)
+
+  @@unique([tenant_id, id])
+  @@unique([tenant_id, process_id])
+  @@index([tenant_id, kind])
+  @@index([tenant_id, destination_type])
+  @@index([tenant_id, exit_at])
+  @@index([tenant_id, destination_yard_id])
+  @@map("process_exits")
 }
 
 model ProcessOperationalProfile {
@@ -5028,6 +5289,7 @@ model ProcessCharge {
   tenant                  Tenant         @relation(fields: [tenant_id], references: [id], onDelete: Restrict)
   process                 ImpoundProcess @relation(fields: [tenant_id, process_id], references: [tenant_id, id], onDelete: Restrict)
   comments                ProcessChargeComment[]
+  manual_settlement_lines ImpoundManualSettlementLine[] // B-LEG-M03-04a — uma baixa por linha (UNIQUE tenant_id+charge_id)
 
   @@unique([tenant_id, id])
   @@index([tenant_id, process_id])
@@ -5056,6 +5318,64 @@ model ProcessChargeComment {
   @@index([tenant_id, process_id, created_at])
   @@index([tenant_id, charge_id])
   @@map("process_charge_comments")
+}
+
+// B-LEG-M03-04a — ATO de quitação manual no balcão (D-MIG-PARIDADE-MINIMA, fluxo 015/025): UMA linha por
+// pagamento, com a chave de idempotência (tenant_id, actor_user_id, client_action_id), o fingerprint do
+// pedido (corpo diverso com a mesma chave → 409) e o vínculo processo–título–lançamento–conta. O
+// receipt_snapshot é o recibo IMUTÁVEL e versionado (reimpressão lê o snapshot, nunca recalcula — A-07).
+// Tabela só-inserção (trigger no SQL): estorno será contra-lançamento auditado (M03-08), nunca delete.
+// RLS ENABLE+FORCE, CHECKs, trigger e as FKs compostas de title/entry/account vivem só na migration
+// 20261207120000_m03_04_manual_settlement (precedente declarado: FinancialTitleLaunch / parent_title_id).
+// Snapshot NUNCA guarda token, bucket, path, base64 ou segredo; tenant_id não sai em resposta pública.
+model ImpoundManualSettlement {
+  id                  String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenant_id           String   @db.Uuid
+  process_id          String   @db.Uuid
+  actor_user_id       String   @db.Uuid // quem recebeu (sem FK nativa, como financial_titles.created_by)
+  client_action_id    String // 1..120 (CHECK no SQL) — chave do cliente contra duplo clique
+  request_fingerprint String // sha-256 (hex) do pedido canônico (CHECK no SQL)
+  title_id            String   @db.Uuid // FinancialTitle (FK composta tenant-first RESTRICT)
+  entry_id            String   @db.Uuid // FinancialEntry do recebimento (FK composta tenant-first RESTRICT; UNIQUE por recebimento)
+  account_id          String   @db.Uuid // FinancialAccount que recebeu (FK composta tenant-first RESTRICT)
+  payment_method      String // cash|pix|boleto|card|transfer (allowlist da aplicação; check nunca — fluxo cheque)
+  amount              Decimal  @db.Decimal(12, 2) // > 0 (CHECK no SQL) — valor REALMENTE recebido (BRL)
+  paid_at             DateTime @db.Timestamptz(6)
+  receipt_snapshot    Json     @db.JsonB // recibo estruturado e versionado (A-07)
+  created_by          String   @db.Uuid
+  created_at          DateTime @default(now()) @db.Timestamptz(6)
+  updated_at          DateTime @default(now()) @db.Timestamptz(6) // append-only: nunca muda (trigger no SQL)
+  tenant              Tenant   @relation(fields: [tenant_id], references: [id], onDelete: Restrict)
+  process             ImpoundProcess @relation(fields: [tenant_id, process_id], references: [tenant_id, id], onDelete: Restrict)
+  title               FinancialTitle   @relation(fields: [tenant_id, title_id], references: [tenant_id, id], onDelete: Restrict)
+  entry               FinancialEntry   @relation(fields: [tenant_id, entry_id], references: [tenant_id, id], onDelete: Restrict)
+  account             FinancialAccount @relation(fields: [tenant_id, account_id], references: [tenant_id, id], onDelete: Restrict)
+  lines               ImpoundManualSettlementLine[]
+
+  @@unique([tenant_id, id])
+  @@unique([tenant_id, actor_user_id, client_action_id], map: "impound_manual_settlements_actor_action_key")
+  @@unique([tenant_id, entry_id], map: "impound_manual_settlements_entry_key")
+  @@index([tenant_id, process_id, paid_at])
+  @@map("impound_manual_settlements")
+}
+
+// B-LEG-M03-04a — linhas do ledger REALMENTE quitadas por cada ato (alocação explícita; nunca "baixa
+// integral" inventada para pagamento parcial). UNIQUE (tenant_id, charge_id) = UMA baixa por linha.
+model ImpoundManualSettlementLine {
+  id            String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenant_id     String   @db.Uuid
+  settlement_id String   @db.Uuid
+  charge_id     String   @db.Uuid
+  amount        Decimal  @db.Decimal(12, 2) // líquido da linha pago neste ato (>= 0, CHECK no SQL)
+  created_at    DateTime @default(now()) @db.Timestamptz(6)
+  tenant        Tenant   @relation(fields: [tenant_id], references: [id], onDelete: Restrict)
+  settlement    ImpoundManualSettlement @relation(fields: [tenant_id, settlement_id], references: [tenant_id, id], onDelete: Restrict)
+  charge        ProcessCharge @relation(fields: [tenant_id, charge_id], references: [tenant_id, id], onDelete: Restrict)
+
+  @@unique([tenant_id, id])
+  @@unique([tenant_id, charge_id], map: "impound_manual_settlement_lines_charge_key")
+  @@index([tenant_id, settlement_id])
+  @@map("impound_manual_settlement_lines")
 }
 
 // Ω5P PR-07 — bookkeeping do SWEEP de diárias (durabilidade/observabilidade, NÃO a fonte de idempotência — essa
@@ -5441,6 +5761,7 @@ model AuctionEdict {
   tenant           Tenant         @relation(fields: [tenant_id], references: [id], onDelete: Restrict)
   process          ImpoundProcess @relation(fields: [tenant_id, process_id], references: [tenant_id, id], onDelete: Restrict)
   event            AuctionEvent?  @relation(fields: [tenant_id, event_id], references: [tenant_id, id], onDelete: Restrict)
+  official_auctioneer_assignments AuctionEdictOfficialAuctioneer[]
 
   @@unique([tenant_id, id])
   @@index([tenant_id, process_id])
@@ -6679,6 +7000,8 @@ model AuthorityUnit {
   default_yard Yard?                 @relation(fields: [tenant_id, default_yard_id], references: [tenant_id, id], onDelete: Restrict)
   credentials  AuthorityCredential[]
   work_orders  WorkOrder[]
+  official_signatories OfficialSignatory[]
+  official_authority_seals OfficialAuthoritySeal[]
 
   @@unique([tenant_id, id])
   @@index([tenant_id, kind, is_active])

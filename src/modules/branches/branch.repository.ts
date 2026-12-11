@@ -32,6 +32,7 @@ export class InMemoryBranchRepository implements BranchRepository {
       ...input,
       // O logo só entra pelas rotas dedicadas (POST /branches/:id/logo) — nunca na criação.
       logoAttachmentId: null,
+      letterheadGeometry: input.letterheadGeometry ?? "letterhead_70x70_120x70",
       id: randomUUID(),
       createdAt: now,
       updatedAt: now,
@@ -79,6 +80,7 @@ export class InMemoryBranchRepository implements BranchRepository {
       ...(input.status === undefined ? {} : { status: input.status }),
       ...(input.parentBranchId === undefined ? {} : { parentBranchId: input.parentBranchId ?? undefined }),
       ...(input.yardId === undefined ? {} : { yardId: input.yardId ?? undefined }),
+      ...(input.letterheadGeometry === undefined ? {} : { letterheadGeometry: input.letterheadGeometry }),
       // INTERNO (rotas de logo): o PATCH público não envia logoAttachmentId (o service não o lê do body).
       ...(input.logoAttachmentId === undefined ? {} : { logoAttachmentId: input.logoAttachmentId }),
       ...definedFields({

@@ -1,4 +1,4 @@
-import { BRANCH_KINDS, BranchError, type BranchCompanyInput, type BranchKind } from "./branch.types.js";
+import { BRANCH_KINDS, LETTERHEAD_GEOMETRIES, BranchError, type BranchCompanyInput, type BranchKind, type LetterheadGeometry } from "./branch.types.js";
 
 const uuidPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 
@@ -43,6 +43,15 @@ export function parseOptionalKind(value: unknown): BranchKind | undefined {
     throw new BranchError(400, "BRANCH_INVALID", "invalid_kind", "kind must be FILIAL, SETOR or UOP.");
   }
   return normalized as BranchKind;
+}
+
+export function parseLetterheadGeometry(value: unknown): LetterheadGeometry | undefined {
+  const normalized = optionalString(value);
+  if (normalized === undefined) return undefined;
+  if (!LETTERHEAD_GEOMETRIES.includes(normalized as LetterheadGeometry)) {
+    throw new BranchError(422, "BRANCH_INVALID", "invalid_letterhead_geometry", "letterhead_geometry is invalid.");
+  }
+  return normalized as LetterheadGeometry;
 }
 
 export function parseOptionalUuid(value: unknown, field: string): string | undefined {
