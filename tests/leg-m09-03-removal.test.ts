@@ -82,12 +82,18 @@ test("T-08: cobranca-pagamento-007 congela 1.00 x tarifa e rejeita preço do bod
   const row = await service.createRemoval(ACTOR, PROCESS_A, { client_action_id: ACTION_A });
   assert.equal(row.quantity, "1.00"); assert.equal(row.unitAmount, "125.50"); assert.equal(row.totalAmount, "125.50");
   assert.equal(row.tariffId, tariffs[0]?.id);
+  const repositorySource = await readFile(new URL("../src/modules/charging/charge.repository.ts", import.meta.url), "utf8");
+  assert.match(repositorySource, /kind: "REMOVAL",\s*quantity: "1\.00",\s*unitAmount: input\.unitAmount,\s*totalAmount: input\.unitAmount/);
 });
 
-test("T-08: createManual REMOVAL fecha; createWithItem REMOVAL continua aceito", () => {
+test("T-08: createManual REMOVAL fecha; createWithItem REMOVAL continua aceito", async () => {
   assert.throws(() => parseManualValueChargeKind("REMOVAL"),
     (error: unknown) => error instanceof ChargeError && error.statusCode === 422 && error.code === "CHARGE_INVALID" && error.reason === "removal_manual_closed");
   assert.equal(parseManualChargeKind("REMOVAL"), "REMOVAL");
+  const serviceSource = await readFile(new URL("../src/modules/charging/charge.service.ts", import.meta.url), "utf8");
+  const createWithItem = serviceSource.slice(serviceSource.indexOf("async createWithItem"), serviceSource.indexOf("async listComments"));
+  assert.match(createWithItem, /const kind = parseManualChargeKind\(body\.kind\)/);
+  assert.doesNotMatch(createWithItem, /parseManualValueChargeKind/);
 });
 
 test("T-09: tarifa ausente, vencida ou não publicada falha fechado sem estado", async () => {
