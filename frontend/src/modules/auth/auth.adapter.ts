@@ -601,6 +601,38 @@ const rolePermissions: Record<string, string[]> = {
   ],
 };
 
+// B-USERS-ACESSO-POR-MODULO (V4) — extrai os módulos concedidos dos backendRoles do login.
+// Cada papel `module_<m>_view` ou `module_<m>_edit` vira uma entrada {module, level}.
+// A sessão guarda a lista e a sidebar a consome (via buildSidebarNav grantedModules).
+export type ModuleAccess = { readonly module: string; readonly level: "view" | "edit" };
+
+export function extractModuleAccess(backendRoles: readonly string[]): ModuleAccess[] {
+  const result: ModuleAccess[] = [];
+  const PREFIX = "module_";
+  for (const role of backendRoles) {
+    if (!role.startsWith(PREFIX)) continue;
+    const rest = role.slice(PREFIX.length);
+    if (rest.endsWith("_view")) {
+      result.push({ module: rest.slice(0, -5), level: "view" });
+    } else if (rest.endsWith("_edit")) {
+      result.push({ module: rest.slice(0, -5), level: "edit" });
+    }
+  }
+  return result;
+}
+
+export function grantedModuleKeys(backendRoles: readonly string[]): string[] {
+  const modules = new Set<string>();
+  const PREFIX = "module_";
+  for (const role of backendRoles) {
+    if (!role.startsWith(PREFIX)) continue;
+    const rest = role.slice(PREFIX.length);
+    if (rest.endsWith("_view")) modules.add(rest.slice(0, -5));
+    else if (rest.endsWith("_edit")) modules.add(rest.slice(0, -5));
+  }
+  return [...modules];
+}
+
 const frontendPermissionAliases: Record<string, string[]> = {
   "tenant.manage": ["tenant:manage"],
   "users.manage": ["users:read"],

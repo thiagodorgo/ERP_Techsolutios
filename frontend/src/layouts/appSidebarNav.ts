@@ -195,6 +195,27 @@ const G_TELEMETRIA: NavGroup = {
 // Novo/Editar são gated por :create/:update na tela). finance/support não têm as permissões → o esconde-fino oculta.
 const G_PATIOS: NavGroup = { label: "PÁTIOS", items: [PAINEL_PATIOS, PATIOS, PROCESSOS_CUSTODIA, CONFERENCIA_VISTORIAS, LIBERACOES, NOTIFICACOES_PATIO, LEILOES, PERFIS_NORMATIVOS, TABELA_VALORES_PATIO] };
 
+// B-USERS-ACESSO-POR-MODULO (V4) — mapa módulo → itens do menu. Os módulos são os grupos do §2.1 do plano;
+// um módulo concedido a um usuário insere os itens correspondentes na sidebar (via buildSidebarNav).
+// A autoridade de acesso é sempre o backend (route guards + tenantNavigation RBAC).
+export const MODULE_NAV: Readonly<Record<string, readonly NavItem[]>> = {
+  painel: [DASHBOARD],
+  os: [OS, APROVACOES],
+  despacho: [DESPACHOS, MAPA],
+  orcamentos: [ORCAMENTOS],
+  vistorias: [CHECKLISTS, MODELOS_CHECKLIST],
+  frota: [VIATURAS, ABASTECIMENTO, MANUTENCAO, MULTAS, SEGUROS, DANOS],
+  cadastros: [CLIENTES, PESSOAS, FILIAIS, FORNECEDORES, EQUIPES, PROFISSIONAIS, SERVICOS, TABELAS_VALORES, TARIFAS, TAGS, TIPOS_VEICULO, PONTOS_INTERESSE, CIDADES],
+  estoque: [ESTOQUE],
+  financeiro: [FINANCEIRO, COBRANCAS, PAGAMENTOS, CHEQUES, FECHAMENTO],
+  remuneracoes: [REMUNERACOES, EXTRATO_PROFISSIONAL],
+  patios: [PAINEL_PATIOS, PATIOS, PROCESSOS_CUSTODIA, CONFERENCIA_VISTORIAS, LIBERACOES, NOTIFICACOES_PATIO, LEILOES, PERFIS_NORMATIVOS, TABELA_VALORES_PATIO],
+  telemetria: [TELE_QUILOMETRAGEM, TELE_ACESSOS, TELE_RECUSAS, TELE_DISPOSITIVOS, TELE_RASTREAMENTO],
+};
+
+// B-USERS-ACESSO-POR-MODULO — prefixo de papéis de módulo (para classificar backendRoles).
+export const ACCESS_MODULE_ROLE_PREFIX = "module_";
+
 // Navegação por papel (5 grupos da IA aprovada). Distribuição por RoleKind
 // segundo a tabela "Visibilidade por papel" (sidebar-ia.md) + navigation-matrix.md.
 // A autoridade final de acesso é o backend (route guards + tenantNavigation RBAC);
@@ -344,18 +365,44 @@ export function groupPanelNavVisible(organizationsInScope: number | null): boole
 // aplicando a allowlist MVP e escondendo itens marcados "planned" no menu backend.
 // `groupPanelOrganizations` é o número de pátios do `/group-panel/scope` (o AppShell guarda a leitura); ausente = escondido,
 // por isso a paleta de comandos, que não recebe o número, nunca mostra o Painel do grupo.
+// `grantedModules` (B-USERS-ACESSO-POR-MODULO V4) — chaves de módulos concedidos ao usuário (ex.: ["os", "frota"]);
+// os itens correspondentes do MODULE_NAV são adicionados ao menu, sem duplicar os que já existem pelo papel.
 export function buildSidebarNav(
   roles: readonly string[],
   plannedPaths: ReadonlySet<string> = new Set<string>(),
   groupPanelOrganizations: number | null = null,
+  grantedModules: readonly string[] = [],
 ): NavGroup[] {
   const hidden = groupPanelNavVisible(groupPanelOrganizations) ? plannedPaths : new Set([...plannedPaths, GROUP_PANEL_PATH]);
-  return NAV_BY_ROLE[roleKindFor(roles)]
+  const baseGroups = NAV_BY_ROLE[roleKindFor(roles)]
     .map((group) => ({
       ...group,
       items: group.items.filter((item) => MVP_NAV_PATHS.has(item.path) && !hidden.has(item.path)),
     }))
     .filter((group) => group.items.length > 0);
+
+  if (grantedModules.length === 0) return baseGroups;
+
+  const existingPaths = new Set<string>();
+  for (const group of baseGroups) {
+    for (const item of group.items) existingPaths.add(item.path);
+  }
+
+  const extraItems: NavItem[] = [];
+  for (const moduleKey of grantedModules) {
+    const items = MODULE_NAV[moduleKey];
+    if (!items) continue;
+    for (const item of items) {
+      if (!existingPaths.has(item.path) && MVP_NAV_PATHS.has(item.path) && !hidden.has(item.path)) {
+        extraItems.push(item);
+        existingPaths.add(item.path);
+      }
+    }
+  }
+
+  if (extraItems.length === 0) return baseGroups;
+
+  return [...baseGroups, { label: "ACESSOS EXTRAS", items: extraItems }];
 }
 
 /**
