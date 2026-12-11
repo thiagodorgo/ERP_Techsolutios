@@ -176,6 +176,7 @@
  "GET /api/v1/legacy-archive/records/:recordId": "NUCLEO",
  "GET /api/v1/legacy-archive/records/:recordId/attachments": "NUCLEO",
  "GET /api/v1/legacy-archive/records/:recordId/attachments/:attachmentId/file": "NUCLEO",
+ "GET /api/v1/legacy-archive/summary": "NUCLEO",
  "GET /api/v1/legacy-import/batches/:batchId/reconciliation": "NUCLEO",
  "GET /api/v1/legacy-import/issues": "NUCLEO",
  "GET /api/v1/letter-cadastros/auctioneers": "{patios}",

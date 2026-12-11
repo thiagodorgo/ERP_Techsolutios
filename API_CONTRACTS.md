@@ -1767,6 +1767,45 @@ contratado, a permissão do ato e a permissão `screen:*`; ausência de qualquer
   congelados no contrato. `implementation: planned` não publica rota nem antecipa os blocos financeiros seguintes.
 - O portal público não recebe papel ou token do ERP; permanece em BFF/sessão opaca e allowlist próprios.
 
+## 5-bis. Acervo do sistema velho — resumo e filtros de pessoas (B-LEG-M11-08b-0)
+
+Leitura só (GET). A organização vem só do ator autenticado; `tenant_id` em query, corpo ou cabeçalho não muda o
+recorte. Identidade de plataforma → 403 `platform_identity_forbidden`. Fonte financeira só entra para quem tem
+`legacy_archive:read_financial`, também na contagem por fonte. Respostas sem senha, chave, caminho, armazenamento,
+base64 nem id de organização.
+
+- `GET /api/v1/legacy-archive/summary?screen=<yard|people|access_log|media>` — portões: `legacy_archive:read` + a
+  chave da tela (`read_yard`, `read_people`, `read_access_log`, `read_media`); tela ausente ou inválida → 400
+  `screen_invalid`. Resposta `{ data: { screen, sources: [{ key, total }], people? } }`: `sources` traz só as
+  fontes que o ator pode ler, inclusive as de total 0, em ordem de total decrescente e nome crescente. `people`
+  (só em `screen=people`): `users { total, test, bySituation { ativo, inativo, apagado, oculto }, lastImportedAt }`,
+  `profiles { total }`, `byProfile [{ company, level, name, users }]` (nome do perfil pelo par empresa + nível;
+  perfil repetido no par = `name: null`), `destination` e `accessByMonth` (abaixo).
+- `GET /api/v1/legacy-archive/records` ganha `meta.total` (registros do mesmo filtro, sem o cursor) e, em
+  `source_table=usuarios`, `legacyContext` em cada linha: `{ situation, profileName, lotation { yard, sector, uop,
+  delegacia } }` (nomes pelo elo do importador dentro da organização; sem elo, mais de um elo ou outro modelo-alvo =
+  `null`), mais `migration` e `lastAccessOn` (abaixo).
+- Filtros de pessoas na lista: `situation` (`ativo`, `inativo`, `apagado`, `oculto`, `inativo_ou_apagado`; 400
+  `situation_invalid`), `profile_company` + `profile_level` juntos (400 `profile_invalid`), `q` de 2 a 80
+  caracteres em nome, e-mail ou código (usuários) e descrição ou código (perfis) (400 `q_invalid`), `destination`
+  e `access_month`. Situação, perfil, destino e mês só em `usuarios`; `q` em `usuarios` e `perfil`; noutra fonte →
+  400 `people_filter_not_supported_for_source`.
+- Situação no sistema velho: apagado (`us_apagado` marcado) > inativo (`us_status` não marcado) > oculto
+  (`us_oculto` marcado) > ativo; "marcado" = `true`, `1` ou texto `s`/`sim`/`1`/`true` sem caixa e sem espaço nas
+  pontas (o mesmo da reconciliação de usuários).
+- Destino na migração (Q-08B-1 = A): `people.destination` (contagem por status da reconciliação + `without_decision`,
+  soma = total), `legacyContext.migration` (`{ status, reason, nextAction }` ou `null`) e o filtro `destination`
+  (lista separada por vírgula desses valores; 400 `destination_invalid`) só para quem tem `legacy_archive:read` +
+  `legacy_archive:read_people` + `users.read` no conjunto efetivo (papel ou concessão individual). Sem isso, as
+  chaves não aparecem e o filtro responde 403 `destination_permission_required`.
+- Acesso ao sistema velho (Q-08B-2 = A): só as linhas de entrada no sistema; o usuário é o registro cujo (empresa,
+  código, nome normalizado) é igual ao da linha e é único na organização; acesso sem par único conta à parte.
+  `people.accessByMonth` = 12 meses até o último mês com entrada registrada, `[{ month, users, unidentifiedAccesses }]`;
+  `legacyContext.lastAccessOn` = data civil do último acesso identificado; filtro `access_month=AAAA-MM` (400
+  `access_month_invalid`). Só com `legacy_archive:read_access_log`; sem ela, as chaves não aparecem e o filtro
+  responde 403 `access_log_permission_required`.
+- O total do resumo e o `meta.total` da lista usam o mesmo filtro: todo número da tela sai de uma resposta do servidor.
+
 ## 6. Nota de manutenção
 
 ### Documentos fiscais — catálogo de acesso (B-LEG-M07-07p)
