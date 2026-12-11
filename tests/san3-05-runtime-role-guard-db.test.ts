@@ -1049,6 +1049,7 @@ test(
         // B-LEG-M12-01: 159 → 160 — exatamente geographic_codes.
         // B-LEG-M11-03: 160 → 161 — exatamente user_permission_grants.
         // B-LEG-M14-06: 161 → 162 — exatamente legacy_import_issues.
+        // B-LEG-M09-05: 162 → 163 — exatamente release_authority_reversals (migração 20261211120000_m09_05_release_authority_reversal), que recebe DML pelo DEFAULT PRIVILEGES do script.
         assert.match(
           first.stdout,
           new RegExp(`^${runtime}\\|f\\|f\\|f\\|f\\|0\\|0\\|${expectedDmlRelations.length}$`, "m"),
