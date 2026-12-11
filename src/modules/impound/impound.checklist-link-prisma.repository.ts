@@ -95,29 +95,183 @@ export class PrismaImpoundChecklistLinkRepository implements ImpoundChecklistLin
   // auto de infração e documento ficam FORA — o campo não ganha leitura ampla de dossiê (§2.7 do plano).
   async listYardProcesses(tenantId: string, query: YardProcessQuery): Promise<YardProcessPage> {
     const where = buildYardProcessWhere(tenantId, query);
-    const [rows, total] = await Promise.all([
-      this.client.impoundProcess.findMany({
-        where,
-        select: {
-          id: true,
-          status: true,
-          vehicle_plate: true,
-          entered_at: true,
-          branch_id: true,
-          uop_id: true,
-          yard_id: true,
-          profile_id: true,
-          service_order_id: true,
-          vehicle_type: { select: { name: true, category: true } },
-        },
-        orderBy: [{ created_at: "desc" }, { id: "asc" }],
-        take: query.limit,
-        skip: query.offset,
-      }),
-      this.client.impoundProcess.count({ where }),
-    ]);
 
-    return { items: rows.map(mapYardProcess), total };
+    // Sem filtro de situação: a página e o total saem do banco como antes; a situação e os nomes enriquecem
+    // SÓ a página. Com filtro: a situação é resolvida para os candidatos ANTES da página, o total conta o
+    // conjunto filtrado (mesmo predicado, dentro do recorte do ator) e a página corta esse conjunto.
+    if (!query.entryInspectionStatuses) {
+      const [rows, total] = await Promise.all([
+        this.client.impoundProcess.findMany({
+          where,
+          select: {
+            id: true,
+            status: true,
+            vehicle_plate: true,
+            entered_at: true,
+            branch_id: true,
+            uop_id: true,
+            yard_id: true,
+            profile_id: true,
+            service_order_id: true,
+            vehicle_type: { select: { name: true, category: true } },
+          },
+          orderBy: [{ created_at: "desc" }, { id: "asc" }],
+          take: query.limit,
+          skip: query.offset,
+        }),
+        this.client.impoundProcess.count({ where }),
+      ]);
+      const summaries = rows.map(mapYardProcess);
+      const situations = await this.loadYardEntrySituations(tenantId, summaries);
+      const items = await this.withYardLocationNames(
+        tenantId,
+        summaries.map((summary) => ({ ...summary, ...(situations.get(summary.id) ?? {}) })),
+      );
+      return { items, total };
+    }
+
+    const rows = await this.client.impoundProcess.findMany({
+      where,
+      select: {
+        id: true,
+        status: true,
+        vehicle_plate: true,
+        entered_at: true,
+        branch_id: true,
+        uop_id: true,
+        yard_id: true,
+        profile_id: true,
+        service_order_id: true,
+        vehicle_type: { select: { name: true, category: true } },
+      },
+      orderBy: [{ created_at: "desc" }, { id: "asc" }],
+    });
+    const summaries = rows.map(mapYardProcess);
+    const situations = await this.loadYardEntrySituations(tenantId, summaries);
+    const wanted = new Set(query.entryInspectionStatuses);
+    const filtradas = summaries
+      .map((summary) => ({ ...summary, ...(situations.get(summary.id) ?? {}) }))
+      .filter((summary) => wanted.has(summary.entryInspectionStatus ?? "none"));
+    const total = filtradas.length;
+    const pagina = filtradas.slice(query.offset, query.offset + query.limit);
+    const items = await this.withYardLocationNames(tenantId, pagina);
+    return { items, total };
+  }
+
+  /**
+   * B-LEG-M02-03c-0 — a situação da vistoria de ENTRADA por processo, com a MESMA regra de
+   * `findCurrentYardRun` do serviço: modelo publicado do tipo (`custody_yard`) → raiz vinculada por
+   * papel+modelo (ordem de `listChecklistRunsForProcess`: vínculo mais recente primeiro) → cadeia de
+   * reaberturas (`loadSupersessionChain` + `resolveCurrentRunId`) → status FRESCO de `checklist_runs`.
+   * Tudo por organização, em leituras de página; sem tipo/modelo/raiz/run o processo fica sem situação.
+   */
+  private async loadYardEntrySituations(
+    tenantId: string,
+    processes: readonly YardProcessSummary[],
+  ): Promise<Map<string, Pick<YardProcessSummary, "entryInspectionRunId" | "entryInspectionStatus">>> {
+    const situations = new Map<string, Pick<YardProcessSummary, "entryInspectionRunId" | "entryInspectionStatus">>();
+    const types = [
+      ...new Set(
+        processes
+          .map((process) => process.vehicleInspectionType)
+          .filter((type): type is YardVehicleInspectionType => type !== undefined),
+      ),
+    ];
+    if (processes.length === 0 || types.length === 0) return situations;
+
+    const rules = await this.client.checklistApplicabilityRule.findMany({
+      where: {
+        tenant_id: tenantId,
+        role: "custody_yard",
+        is_active: true,
+        deleted_at: null,
+        vehicle_inspection_type: { in: types },
+        template: { status: "published" },
+      },
+      orderBy: [{ created_at: "desc" }, { id: "asc" }],
+      select: { vehicle_inspection_type: true, template_id: true },
+    });
+    const templateByType = new Map<string, string>();
+    for (const rule of rules) {
+      if (rule.vehicle_inspection_type && !templateByType.has(rule.vehicle_inspection_type)) {
+        templateByType.set(rule.vehicle_inspection_type, rule.template_id);
+      }
+    }
+    if (templateByType.size === 0) return situations;
+
+    const processById = new Map(processes.map((process) => [process.id, process]));
+    const links = await this.client.impoundProcessChecklistLink.findMany({
+      where: { tenant_id: tenantId, process_id: { in: processes.map((process) => process.id) } },
+      orderBy: { created_at: "desc" },
+      select: { process_id: true, run: { select: { id: true, role: true, template_id: true } } },
+    });
+    const rootByProcess = new Map<string, string>();
+    for (const link of links) {
+      if (rootByProcess.has(link.process_id)) continue;
+      const process = processById.get(link.process_id);
+      const templateId = process?.vehicleInspectionType ? templateByType.get(process.vehicleInspectionType) : undefined;
+      if (templateId && link.run.role === "custody_yard" && link.run.template_id === templateId) {
+        rootByProcess.set(link.process_id, link.run.id);
+      }
+    }
+    if (rootByProcess.size === 0) return situations;
+
+    const supersededBy = await this.loadSupersessionChain(tenantId, [...rootByProcess.values()]);
+    const currentByProcess = new Map<string, string>();
+    for (const [processId, rootId] of rootByProcess) {
+      currentByProcess.set(processId, resolveCurrentRunId(supersededBy, rootId) ?? rootId);
+    }
+
+    const currentRuns = await this.client.checklistRun.findMany({
+      where: { tenant_id: tenantId, id: { in: [...new Set(currentByProcess.values())] } },
+      select: { id: true, status: true },
+    });
+    const statusById = new Map(currentRuns.map((run) => [run.id, run.status]));
+    for (const [processId, currentId] of currentByProcess) {
+      const status = statusById.get(currentId);
+      if (status !== undefined) {
+        situations.set(processId, { entryInspectionRunId: currentId, entryInspectionStatus: status });
+      }
+    }
+    return situations;
+  }
+
+  /**
+   * Nomes de setor/UOP (`Branch`) e pátio (`Yard`) em UMA leitura por página, com `tenant_id` e `id in (...)`
+   * — o molde de `withEntryBranchNamesMany`: nome de outra organização nunca aparece; sem cadastro, ausente.
+   */
+  private async withYardLocationNames(
+    tenantId: string,
+    items: readonly YardProcessSummary[],
+  ): Promise<YardProcessSummary[]> {
+    const branchIds = new Set<string>();
+    const yardIds = new Set<string>();
+    for (const item of items) {
+      if (item.branchId) branchIds.add(item.branchId);
+      if (item.uopId) branchIds.add(item.uopId);
+      if (item.yardId) yardIds.add(item.yardId);
+    }
+    const [branches, yards] = await Promise.all([
+      branchIds.size === 0
+        ? []
+        : this.client.branch.findMany({ where: { tenant_id: tenantId, id: { in: [...branchIds] } }, select: { id: true, name: true } }),
+      yardIds.size === 0
+        ? []
+        : this.client.yard.findMany({ where: { tenant_id: tenantId, id: { in: [...yardIds] } }, select: { id: true, name: true } }),
+    ]);
+    const branchNameById = new Map(branches.map((branch) => [branch.id, branch.name]));
+    const yardNameById = new Map(yards.map((yard) => [yard.id, yard.name]));
+    return items.map((item) => {
+      const branchName = item.branchId ? branchNameById.get(item.branchId) : undefined;
+      const uopName = item.uopId ? branchNameById.get(item.uopId) : undefined;
+      const yardName = item.yardId ? yardNameById.get(item.yardId) : undefined;
+      return {
+        ...item,
+        ...(branchName === undefined ? {} : { branchName }),
+        ...(uopName === undefined ? {} : { uopName }),
+        ...(yardName === undefined ? {} : { yardName }),
+      };
+    });
   }
 
   async getYardProcessLocation(tenantId: string, processId: string): Promise<YardProcessLocation | undefined> {

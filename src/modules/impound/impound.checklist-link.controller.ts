@@ -19,7 +19,7 @@ import type {
 
 const YARD_PROCESSES_CONTRACT = {
   name: "mobile_yard_processes",
-  version: "2026-12-05.leg-m02-03a",
+  version: "2026-12-11.leg-m02-03c0",
   status: "implemented",
 } as const;
 
@@ -79,6 +79,13 @@ export function toYardProcessDto(process: YardProcessSummary) {
     yard_id: process.yardId ?? null,
     has_service_order: process.hasServiceOrder,
     entered_at: process.enteredAt ? process.enteredAt.toISOString() : null,
+    // B-LEG-M02-03c-0 (EMENDA 03c-M) — nomes da organização do ator e situação da vistoria de entrada,
+    // iguais aos que o `available` devolve; null quando não há cadastro ou run. Nada de outra organização.
+    yard_name: process.yardName ?? null,
+    branch_name: process.branchName ?? null,
+    uop_name: process.uopName ?? null,
+    entry_inspection_run_id: process.entryInspectionRunId ?? null,
+    entry_inspection_status: process.entryInspectionStatus ?? null,
   };
 }
 
