@@ -578,7 +578,7 @@ function postgresCode(error: unknown): string | undefined {
           ).meta?.driverAdapterError?.cause?.originalCode ?? "",
         )
       : "";
-  return direct || metaCode || undefined;
+  return metaCode || direct || undefined;
 }
 
 function hasReason(error: unknown, reason: string): boolean {

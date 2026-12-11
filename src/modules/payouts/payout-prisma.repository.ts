@@ -1,6 +1,7 @@
 import type { Prisma, PrismaClient } from "@prisma/client";
 
 import { withTenantRls } from "../../database/rls.js";
+import { acquireNamedLockExclusive } from "../../database/financial-period-lock.js";
 import type {
   ActivatePayoutDraftRecord,
   CreatePayoutDraftRecord,
@@ -207,8 +208,7 @@ export class PrismaPayoutRepository {
       scope.yardPriceSheetId ?? "",
       scope.priceSheetItemId ?? "",
     ].join(":");
-    await this.client
-      .$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${key}))`;
+    await acquireNamedLockExclusive(this.client, key);
   }
 }
 

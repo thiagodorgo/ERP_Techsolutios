@@ -28,11 +28,11 @@ CREATE TABLE "payout_recipients" (
       "status" <> 'ACTIVE'
       OR ("payment_account_ref" IS NOT NULL AND "account_confirmed_at" IS NOT NULL)
     ),
-  CONSTRAINT "payout_recipients_tenant_fkey"
+  CONSTRAINT "payout_recipients_tenant_id_fkey"
     FOREIGN KEY ("tenant_id") REFERENCES "tenants"("id") ON DELETE RESTRICT ON UPDATE CASCADE,
   CONSTRAINT "payout_recipients_tenant_yard_fkey"
     FOREIGN KEY ("tenant_id", "yard_id") REFERENCES "yards"("tenant_id", "id") ON DELETE RESTRICT ON UPDATE CASCADE,
-  CONSTRAINT "payout_recipients_tenant_id_key" UNIQUE ("tenant_id", "id"),
+  CONSTRAINT "payout_recipients_tenant_id_id_key" UNIQUE ("tenant_id", "id"),
   CONSTRAINT "payout_recipients_tenant_yard_id_key" UNIQUE ("tenant_id", "yard_id", "id")
 );
 
@@ -77,7 +77,7 @@ CREATE TABLE "payout_rules" (
     "status" <> 'ACTIVE'
     OR ("version" > 0 AND "confirmed_by" IS NOT NULL AND "confirmed_at" IS NOT NULL AND "effective_from" IS NOT NULL)
   ),
-  CONSTRAINT "payout_rules_tenant_fkey"
+  CONSTRAINT "payout_rules_tenant_id_fkey"
     FOREIGN KEY ("tenant_id") REFERENCES "tenants"("id") ON DELETE RESTRICT ON UPDATE CASCADE,
   CONSTRAINT "payout_rules_tenant_yard_fkey"
     FOREIGN KEY ("tenant_id", "yard_id") REFERENCES "yards"("tenant_id", "id") ON DELETE RESTRICT ON UPDATE CASCADE,
@@ -93,7 +93,7 @@ CREATE TABLE "payout_rules" (
   CONSTRAINT "payout_rules_tenant_supersedes_fkey"
     FOREIGN KEY ("tenant_id", "supersedes_rule_id")
     REFERENCES "payout_rules"("tenant_id", "id") ON DELETE RESTRICT ON UPDATE CASCADE,
-  CONSTRAINT "payout_rules_tenant_id_key" UNIQUE ("tenant_id", "id")
+  CONSTRAINT "payout_rules_tenant_id_id_key" UNIQUE ("tenant_id", "id")
 );
 
 CREATE INDEX "payout_rules_tenant_yard_scope_status_idx"
