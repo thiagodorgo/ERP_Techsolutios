@@ -3,6 +3,7 @@ import "dotenv/config";
 import assert from "node:assert/strict";
 import test from "node:test";
 import { parseRemovalRequest } from "../src/modules/authority/authority-removal.validators.js";
+import { dropEphemeralRoleResilient, withRoleCatalogLock } from "./helpers/auth-identity-fixture.js";
 
 const connectionString = process.env.DATABASE_URL;
 
@@ -23,7 +24,8 @@ if (!connectionString) {
     const { client, buildService } = await bootstrap(connectionString);
     const suffix = uniq();
     const ctx = await seedTenant(client, suffix, { withCustodyCatalog: true });
-    const credId = await insertCredential(client, ctx.tenantId, `orgao-${suffix}`, null);
+    const unitId = await insertAuthorityUnit(client, ctx.tenantId, `Unidade ${suffix}`);
+    const credId = await insertCredential(client, ctx.tenantId, `orgao-${suffix}`, unitId);
     try {
       const { service, sessionFor } = buildService(ctx.tenantId);
       const result = await service.requestRemoval({
@@ -66,6 +68,14 @@ if (!connectionString) {
         vehicleNote: "Sem estepe",
         quantity: 2,
       });
+
+      const { PrismaWorkOrderRepository } = await import("../src/modules/work-orders/work-order-prisma.repository.js");
+      const mapped = await new PrismaWorkOrderRepository(client).findById(ctx.tenantId, request.work_order_id as string);
+      assert.ok(mapped, "a OS originada é lida pelo repositório Prisma");
+      assert.equal(mapped.removalTowType, "PLATAFORMA", "A-4: mapWorkOrderRecord preserva removalTowType");
+      assert.equal(mapped.occurrenceType, "ACIDENTE", "A-4: mapWorkOrderRecord preserva occurrenceType");
+      assert.equal(mapped.authorityUnitId, unitId, "A-4: mapWorkOrderRecord preserva authorityUnitId");
+      assert.ok(mapped.removalRequestedAt, "A-4: mapWorkOrderRecord preserva removalRequestedAt");
 
       assert.equal(request.address, "Rua do Pátio, 100");
       assert.equal(request.latitude_text, "-23.5505199");
@@ -192,6 +202,78 @@ if (!connectionString) {
     } finally {
       await teardown(client, ctx.tenantId);
       await client.$disconnect();
+    }
+  });
+
+  test("A-1/A-3 FK tenant-first e RLS recusam unidade e linha de outra organização sob papel sem bypass", async () => {
+    const { createPrismaClient } = await import("../src/database/pg-connection.js");
+    const { withTenantRls } = await import("../src/database/rls.js");
+    const admin = createPrismaClient(connectionString);
+    const suffix = uniq();
+    const tenantA = await seedTenant(admin, `${suffix}-a`, { withCustodyCatalog: false });
+    const tenantB = await seedTenant(admin, `${suffix}-b`, { withCustodyCatalog: false });
+    const unitA = await insertAuthorityUnit(admin, tenantA.tenantId, `Unidade A ${suffix}`);
+    const credentialA = await insertCredential(admin, tenantA.tenantId, `orgao-a-${suffix}`, unitA);
+    const credentialB = await insertCredential(admin, tenantB.tenantId, `orgao-b-${suffix}`, null);
+    const roleName = `m0904a_${Date.now()}_${Math.random().toString(16).slice(2)}`;
+    const rolePassword = `m0904a-${Date.now()}-${Math.random().toString(16).slice(2)}`;
+    let roleClient: ReturnType<typeof createPrismaClient> | undefined;
+    try {
+      await withTenantRls(admin, tenantA.tenantId, (tx) => tx.$executeRaw`
+        INSERT INTO authority_removal_requests (tenant_id, credential_id, plate, authority_unit_id)
+        VALUES (${tenantA.tenantId}::uuid, ${credentialA}::uuid, 'RLS1A23', ${unitA}::uuid)
+      `);
+
+      await withRoleCatalogLock(admin, async (tx) => {
+        await tx.$executeRawUnsafe(
+          `CREATE ROLE "${roleName}" LOGIN PASSWORD '${rolePassword}' NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT NOBYPASSRLS`,
+        );
+        await tx.$executeRawUnsafe(`GRANT USAGE ON SCHEMA public TO "${roleName}"`);
+        await tx.$executeRawUnsafe(`GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO "${roleName}"`);
+      });
+      const roleUrl = new URL(connectionString);
+      roleUrl.username = roleName;
+      roleUrl.password = rolePassword;
+      roleClient = createPrismaClient(roleUrl.toString());
+
+      const posture = await roleClient.$queryRaw<Array<{ rolsuper: boolean; rolbypassrls: boolean }>>`
+        SELECT rolsuper, rolbypassrls FROM pg_roles WHERE rolname = current_user
+      `;
+      assert.deepEqual(posture, [{ rolsuper: false, rolbypassrls: false }]);
+
+      const hidden = await withTenantRls(roleClient, tenantB.tenantId, (tx) => tx.$queryRaw<Array<{ n: number }>>`
+        SELECT count(*)::int AS n FROM authority_removal_requests WHERE tenant_id = ${tenantA.tenantId}::uuid
+      `);
+      assert.deepEqual(hidden, [{ n: 0 }], "tenant B não lê a solicitação do tenant A");
+
+      const updated = await withTenantRls(roleClient, tenantB.tenantId, (tx) => tx.$executeRaw`
+        UPDATE authority_removal_requests SET city = 'INVADED' WHERE tenant_id = ${tenantA.tenantId}::uuid
+      `);
+      assert.equal(updated, 0, "tenant B não altera a solicitação do tenant A");
+
+      await assert.rejects(
+        withTenantRls(roleClient, tenantB.tenantId, (tx) => tx.$executeRaw`
+          INSERT INTO authority_removal_requests (tenant_id, credential_id, plate, authority_unit_id)
+          VALUES (${tenantB.tenantId}::uuid, ${credentialB}::uuid, 'FKB1A23', ${unitA}::uuid)
+        `),
+        (error: unknown) => /23503|foreign key constraint/i.test(String((error as { message?: string }).message ?? error)),
+        "a FK composta recusa unidade do tenant A numa linha do tenant B",
+      );
+
+      await assert.rejects(
+        withTenantRls(roleClient, tenantB.tenantId, (tx) => tx.$executeRaw`
+          INSERT INTO authority_removal_requests (tenant_id, credential_id, plate, authority_unit_id)
+          VALUES (${tenantA.tenantId}::uuid, ${credentialA}::uuid, 'RLS2A23', ${unitA}::uuid)
+        `),
+        (error: unknown) => /42501|row-level security/i.test(String((error as { message?: string }).message ?? error)),
+        "WITH CHECK recusa linha do tenant A sob o contexto do tenant B",
+      );
+    } finally {
+      await roleClient?.$disconnect();
+      await dropEphemeralRoleResilient(admin, roleName);
+      await teardown(admin, tenantA.tenantId);
+      await teardown(admin, tenantB.tenantId);
+      await admin.$disconnect();
     }
   });
 }

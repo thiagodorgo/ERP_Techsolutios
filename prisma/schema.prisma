@@ -5158,6 +5158,7 @@ model AuthorityRemovalRequest {
   tenant        Tenant              @relation(fields: [tenant_id], references: [id], onDelete: Restrict)
   credential    AuthorityCredential @relation(fields: [tenant_id, credential_id], references: [tenant_id, id], onDelete: Restrict)
   work_order    WorkOrder?          @relation(fields: [tenant_id, work_order_id], references: [tenant_id, id], onDelete: Restrict)
+  authority_unit AuthorityUnit?     @relation(fields: [tenant_id, authority_unit_id], references: [tenant_id, id], onDelete: Restrict)
 
   @@unique([tenant_id, id])
   @@index([tenant_id, status])
@@ -7014,6 +7015,7 @@ model AuthorityUnit {
   child_units  AuthorityUnit[]       @relation("AuthorityUnitParent")
   default_yard Yard?                 @relation(fields: [tenant_id, default_yard_id], references: [tenant_id, id], onDelete: Restrict)
   credentials  AuthorityCredential[]
+  removal_requests AuthorityRemovalRequest[]
   work_orders  WorkOrder[]
   official_signatories OfficialSignatory[]
   official_authority_seals OfficialAuthoritySeal[]

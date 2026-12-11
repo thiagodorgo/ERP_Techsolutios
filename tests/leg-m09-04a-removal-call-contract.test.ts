@@ -141,6 +141,18 @@ test("T-01 validadores E-204: lat/lng fora da faixa, state e quantity inválidos
   assert.ok(parsed.locationNote?.includes("Rua do Pátio"), "location_note mantém o texto colapsado (retrocompat)");
 });
 
+test("A-5 endereço estruturado prevalece sobre freeText sem descartar a nota livre", () => {
+  const parsed = parseRemovalRequest({
+    plate: "ABC1D23",
+    location: { address: "Rua Estruturada, 10", lat: -23.5505199, lng: -46.6333094 },
+    freeText: "Referência livre ao lado do terminal",
+  });
+
+  assert.equal(parsed.address, "Rua Estruturada, 10", "freeText não sobrescreve location.address");
+  assert.ok(parsed.locationNote?.includes("Rua Estruturada, 10"));
+  assert.ok(parsed.locationNote?.includes("Referência livre ao lado do terminal"));
+});
+
 function normalizePlateKeyForTest(plate: string): string {
   // espelha normalizePlateKey para a asserção local (o validador é a fonte real).
   return plate.toUpperCase().replace(/[^A-Z0-9]/g, "");

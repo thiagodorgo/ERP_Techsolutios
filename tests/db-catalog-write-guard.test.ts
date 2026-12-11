@@ -219,6 +219,14 @@ const FROZEN_ALLOWLIST: ReadonlyMap<string, { readonly count: number; readonly r
           "B-LEG-M11-05F (E7-escopo/E7-R1): o T-D7 tira SELECT, UPDATE de mfa_enrollments do papel efêmero (REVOKE) para simular a avaliação do 2o fator quebrada no refresh e devolve no finally (GRANT); cada escrita roda dentro de withRoleCatalogLock, numa transação própria, porque a ACL de mfa_enrollments é a mesma tupla que createEphemeralRole escreve; o papel é criado e descartado pelo arnês",
       },
     ],
+    [
+      "leg-m09-04a-removal-call-contract-db.test.ts",
+      {
+        count: 3,
+        reason:
+          "B-LEG-M09-04a A-3: papel efêmero NOSUPERUSER NOBYPASSRLS criado e provisionado dentro de withRoleCatalogLock; limpeza reutiliza dropEphemeralRoleResilient do arnês",
+      },
+    ],
   ]);
 
 // Este próprio arquivo carrega os padrões como literais — é o detector, não um escritor. É o
