@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
+import { readFileSync } from "node:fs";
 import type { Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import test from "node:test";
@@ -83,6 +84,8 @@ test("charging-entry-routes — isenção", async () => withApi(async (api) => {
 }));
 
 test("charging-entry-routes — papéis, dois portões e tenant", async () => withApi(async (api) => {
+  const repositorySource = readFileSync(new URL("../src/modules/charging/charge.repository.ts", import.meta.url), "utf8");
+  assert.equal(repositorySource.split("where: { tenantId_processId: { tenantId, processId } }, // M03-03c receipt tenant filter").length - 1, 1);
   const processA = await api.open(api.a);
   const processB = await api.open(api.b);
   const item = await api.item(api.a, "UNIT", 10);
