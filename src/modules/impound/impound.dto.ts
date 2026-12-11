@@ -372,15 +372,20 @@ export function toProcessExitDto(exit: ProcessExit) {
     exitAt: exit.exitAt.toISOString(),
     recordedAt: exit.recordedAt.toISOString(),
     reason: exit.reason ?? null,
-    // B-LEG-M01-01b — detalhe AUTORIZADO do ato judicial preserva a referência da ordem, vara, oficial e o
-    // retrato do débito (T-03/T-13). Estes campos só existem no ato JUDICIAL; nos demais saem null. Nunca em
-    // lista pública/log/audit — só aqui, na resposta a quem tem release:process + impound:transition.
-    courtCaseNumber: exit.courtCaseNumber ?? null,
-    courtName: exit.courtName ?? null,
-    officerName: exit.officerName ?? null,
-    orderReference: exit.orderReference ?? null,
-    debtOpenAmount: exit.debtOpenAmount ?? null,
-    debtSnapshot: exit.debtSnapshot ?? null,
+    // B-LEG-M01-01b — detalhe AUTORIZADO do ato JUDICIAL preserva a referência da ordem, vara, oficial e o
+    // retrato do débito (T-03/T-13). Só o ato JUDICIAL carrega estes campos; os demais destinos não os têm
+    // (o DTO da 01a segue sem campo judicial). Nunca em lista pública/log/audit — só aqui, na resposta a quem
+    // tem release:process + impound:transition.
+    ...(exit.kind === "JUDICIAL"
+      ? {
+          courtCaseNumber: exit.courtCaseNumber ?? null,
+          courtName: exit.courtName ?? null,
+          officerName: exit.officerName ?? null,
+          orderReference: exit.orderReference ?? null,
+          debtOpenAmount: exit.debtOpenAmount ?? null,
+          debtSnapshot: exit.debtSnapshot ?? null,
+        }
+      : {}),
     createdBy: exit.createdBy ?? null,
     createdAt: exit.createdAt.toISOString(),
   };

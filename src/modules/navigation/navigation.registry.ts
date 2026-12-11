@@ -713,7 +713,7 @@ export const NAVIGATION_REGISTRY: readonly NavigationItem[] = [
     group: "tenant",
     order: 271,
     status: "planned",
-    requiredPermissions: ["impound:read_other_destinations"],
+    requiredPermissions: ["impound:read", "impound:read_other_destinations"],
     requiredModules: ["patios"],
     tenantOnly: true,
     relatedEndpoints: [
@@ -732,7 +732,7 @@ export const NAVIGATION_REGISTRY: readonly NavigationItem[] = [
     group: "tenant",
     order: 272,
     status: "planned",
-    requiredPermissions: ["impound:read_judicial_removals"],
+    requiredPermissions: ["impound:read", "impound:read_judicial_removals"],
     requiredModules: ["patios"],
     tenantOnly: true,
     relatedEndpoints: [

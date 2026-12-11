@@ -412,6 +412,52 @@ test("T-13: lookup e dossie publicos rotulam TRANSFERRED_OUT sem expor o ato pri
   });
 });
 
+// B-LEG-M01-01b (T-13/T-16) — o portal público rotula RELEASED_BY_COURT ("Ordem judicial") sem expor o ato
+// judicial privado (número da ordem, vara, oficial, referência, saldo). Mesma allowlist byte a byte do 01a.
+test("T-13: lookup e dossie publicos rotulam RELEASED_BY_COURT sem expor o ato judicial privado", async () => {
+  const { service } = buildHarness();
+  const privateCourt = "0009999-88.2026.8.26.0100";
+  const privateOfficer = "Oficial Sigiloso de Justica";
+  const privateOrder = "Oficio Sigiloso 999/2026";
+  const process = await seedProcess({ plate: "JUD1A23", renavam: "22345678901" });
+  getMemoryImpoundRepositoryForTests().seedProcessForTests({ ...process, status: "RELEASED_BY_COURT" });
+
+  await withApp(service, async (baseUrl) => {
+    const lookup = await lookupFlow(baseUrl, { plate: "JUD1A23", renavam: "22345678901" });
+    assert.equal(lookup.status, 200, lookup.text);
+    const found = JSON.parse(lookup.text) as {
+      data: { found: boolean; process: Record<string, unknown>; session: string };
+    };
+    assert.equal(found.data.found, true);
+    assert.equal(found.data.process.status, "RELEASED_BY_COURT");
+    assert.equal(found.data.process.statusLabel, "Ordem judicial");
+    assert.deepEqual(
+      Object.keys(found.data.process).sort(),
+      ["enteredAt", "statusLabel", "status", "totalDueLabel", "yardPublicAddress", "yardPublicName"].sort(),
+    );
+
+    const dossierResponse = await fetch(`${baseUrl}/portal/v1/owner/dossier`, {
+      headers: { authorization: `Bearer ${found.data.session}` },
+    });
+    const dossierText = await dossierResponse.text();
+    assert.equal(dossierResponse.status, 200, dossierText);
+    const dossier = JSON.parse(dossierText) as { data: Record<string, unknown> };
+    assert.equal(dossier.data.status, "RELEASED_BY_COURT");
+    assert.equal(dossier.data.statusLabel, "Ordem judicial");
+
+    const publicText = JSON.stringify({ lookup: found.data.process, dossier: dossier.data });
+    assert.equal(UUID_RE.test(publicText), false, "lookup/dossie nao podem expor UUID interno");
+    assert.equal(publicText.includes(TENANT), false);
+    assert.equal(publicText.includes(privateCourt), false);
+    assert.equal(publicText.includes(privateOfficer), false);
+    assert.equal(publicText.includes(privateOrder), false);
+    assert.equal(publicText.toLowerCase().includes("tenant_id"), false);
+    assert.equal(publicText.toLowerCase().includes("court_case_number"), false);
+    assert.equal(publicText.toLowerCase().includes("officer_name"), false);
+    assert.equal(publicText.toLowerCase().includes("order_reference"), false);
+  });
+});
+
 // ── (6) PortalAccessLog — 1 linha/tentativa, sem placa/Renavam/IP crus (só fingerprint/hash) ────────────────────
 test("PortalAccessLog: 1 linha por tentativa; NUNCA placa/Renavam/IP crus (só HMAC fingerprint/ip_hash)", async () => {
   const { service, accessLog } = buildHarness();
