@@ -1,10 +1,14 @@
 import type { Permission, Role } from "../../core-saas/permissions/catalog.js";
+import type { FinancialTitleDirection } from "../../financial-titles/financial-title.types.js";
 
 export type FinancialClassificationActorContext = {
   readonly tenantId: string;
   readonly userId: string;
   readonly roles: readonly Role[];
   readonly permissions: readonly Permission[];
+  // VOLTA-823 (02a) — negações individuais vigentes, lidas pelo resolvedor persistente; a regra por
+  // lado do Financeiro as usa para recortar itens E total. Ausente = lista vazia (modo memória).
+  readonly deniedPermissions?: readonly Permission[];
 };
 
 // B-LEG-M12-08 — enum-app das classificações financeiras: ORIGEM (origem das contas) e HISTORICO
@@ -119,6 +123,70 @@ export type UpdateFinancialCategoryInput = Partial<
 > & {
   readonly tenantId: string;
   readonly financialCategoryId: string;
+};
+
+// B-LEG-M12-08b-a (§3) — leitura agregada das classificações sobre os títulos EM ABERTO da organização do
+// ator (situações de FINANCIAL_TITLE_OPEN_STATUSES, sem excluídos). Valores sempre em centavos inteiros: a
+// tela só formata. `months` são as três competências da série ('YYYY-MM', da mais antiga para a atual), que
+// o serviço deriva do relógio injetado no fuso do negócio.
+export type ClassificationUsageQuery = {
+  readonly tenantId: string;
+  // VOLTA-823 — o conjunto de lados autorizados já resolvido pelo serviço; o repositório nunca decide
+  // autorização. Conjunto vazio falha fechado (nada entra na base).
+  readonly directions: readonly FinancialTitleDirection[];
+  readonly months: readonly [string, string, string];
+};
+
+// Uma linha por classificação visível (centros da organização; origens da organização e comuns), com ou sem
+// uso. lastUsedAt = criação do título em aberto mais recente que a usa.
+export type ClassificationUsageRow = {
+  readonly id: string;
+  readonly name: string;
+  readonly isActive: boolean;
+  readonly isGlobal: boolean;
+  readonly openTitleCount: number;
+  // VOLTA-823 — centavos como string canônica de inteiro decimal: a soma SQL pode passar de 2^53.
+  readonly openAmountCents: string;
+  readonly lastUsedAt?: Date;
+  readonly monthlyOpenAmountCents: readonly [string, string, string];
+};
+
+export type ClassificationUsage = {
+  readonly id: string;
+  readonly name: string;
+  readonly isActive: boolean;
+  readonly isGlobal: boolean;
+  readonly openTitleCount: number;
+  readonly openAmountCents: string;
+  readonly lastUsedAt?: Date;
+  readonly usedLast90Days: boolean;
+  readonly monthlySeries: readonly { readonly month: string; readonly openAmountCents: string }[];
+  readonly averageOpenAmountCents: string;
+};
+
+export type ClassificationUsageReport = {
+  readonly months: readonly string[];
+  readonly items: readonly ClassificationUsage[];
+};
+
+// B-LEG-M12-08b-a (§3, MF-08) — a sugestão olha o histórico da MESMA parte do título (party_type + party_id,
+// nunca o nome) dentro da organização. Só devolve classificação ATIVA (centro ativo; origem ativa e de tipo
+// ORIGEM) e nunca grava nada.
+export type ClassificationSuggestionQuery = {
+  readonly tenantId: string;
+  readonly partyType: string;
+  readonly partyId: string;
+  readonly directions: readonly FinancialTitleDirection[];
+};
+
+export type SuggestedClassification = {
+  readonly id: string;
+  readonly name: string;
+};
+
+export type ClassificationSuggestion = {
+  readonly costCenter?: SuggestedClassification;
+  readonly originCategory?: SuggestedClassification;
 };
 
 export class FinancialClassificationError extends Error {

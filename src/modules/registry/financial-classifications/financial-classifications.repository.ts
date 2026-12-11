@@ -1,6 +1,10 @@
 import { randomUUID } from "node:crypto";
 
+import { FINANCIAL_TITLE_OPEN_STATUSES, type FinancialTitle } from "../../financial-titles/financial-title.types.js";
 import type {
+  ClassificationSuggestionQuery,
+  ClassificationUsageQuery,
+  ClassificationUsageRow,
   CostCenter,
   CreateCostCenterInput,
   CreateFinancialCategoryInput,
@@ -10,6 +14,7 @@ import type {
   ListFinancialCategoryInput,
   ListFinancialCategoryResult,
   ProvisionCostCenterInput,
+  SuggestedClassification,
   UpdateCostCenterInput,
   UpdateFinancialCategoryInput,
 } from "./financial-classifications.types.js";
@@ -23,6 +28,10 @@ export interface CostCenterRepository {
   findByName(tenantId: string, name: string): Promise<CostCenter | undefined>;
   provision(input: ProvisionCostCenterInput): Promise<CostCenter>;
   update(input: UpdateCostCenterInput): Promise<CostCenter | undefined>;
+  // B-LEG-M12-08b-a — leitura agregada dos centros da organização sobre os títulos em aberto (§3).
+  aggregateUsage(query: ClassificationUsageQuery): Promise<readonly ClassificationUsageRow[]>;
+  // B-LEG-M12-08b-a — centro ativo mais usado com a mesma parte (party_type + party_id); só lê.
+  suggestForParty(query: ClassificationSuggestionQuery): Promise<SuggestedClassification | undefined>;
   reset?(): void;
 }
 
@@ -31,11 +40,95 @@ export interface FinancialCategoryRepository {
   list(input: ListFinancialCategoryInput): Promise<ListFinancialCategoryResult>;
   findVisibleById(tenantId: string, financialCategoryId: string): Promise<FinancialCategory | undefined>;
   update(input: UpdateFinancialCategoryInput): Promise<FinancialCategory | undefined>;
+  // B-LEG-M12-08b-a — leitura agregada das ORIGENS (kind ORIGEM, da organização e comuns) sobre os títulos em
+  // aberto DA organização do ator: a origem comum aparece para todos, mas a soma é só da organização.
+  aggregateOriginUsage(query: ClassificationUsageQuery): Promise<readonly ClassificationUsageRow[]>;
+  // B-LEG-M12-08b-a — origem ativa (kind ORIGEM) mais usada com a mesma parte; só lê.
+  suggestOriginForParty(query: ClassificationSuggestionQuery): Promise<SuggestedClassification | undefined>;
   reset?(): void;
+}
+
+// B-LEG-M12-08b-a — no modo memória os títulos moram no repositório em memória do módulo de títulos. O import
+// é tardio porque o módulo de títulos já importa este (o resolver de classificação em memória).
+export type ClassificationTitleSource = (tenantId: string) => Promise<readonly FinancialTitle[]>;
+
+async function memoryTitleSource(tenantId: string): Promise<readonly FinancialTitle[]> {
+  const { getMemoryFinancialTitleRepositoryForTests } = await import("../../financial-titles/financial-title.service.js");
+  const page = await getMemoryFinancialTitleRepositoryForTests().list({ tenantId, includeDeleted: false, limit: Number.MAX_SAFE_INTEGER, offset: 0 });
+  return page.items;
+}
+
+// O MESMO predicado da base do SQL (financial-classifications-prisma.repository.ts): organização do ator, sem
+// excluídos, situações de aberto e o conjunto de lados autorizados (VOLTA-823; vazio falha fechado).
+function isOpenUsageTitle(title: FinancialTitle, query: ClassificationUsageQuery): boolean {
+  return (
+    title.tenantId === query.tenantId &&
+    title.deletedAt == null &&
+    (FINANCIAL_TITLE_OPEN_STATUSES as readonly string[]).includes(title.status) &&
+    (query.directions as readonly string[]).includes(title.direction)
+  );
+}
+
+// VOLTA-823 — cada valor individual ainda cabe no inteiro seguro (Decimal(12,2)); a conversão para BigInt
+// é por título, e a SOMA acumula em bigint para não perder centavo no agregado.
+function openCents(title: FinancialTitle): bigint {
+  return BigInt(Math.round(title.amount * 100)) - BigInt(Math.round(title.paidAmount * 100));
+}
+
+function usageRow(
+  classification: { readonly id: string; readonly name: string; readonly isActive: boolean; readonly isGlobal: boolean },
+  titles: readonly FinancialTitle[],
+  months: ClassificationUsageQuery["months"],
+): ClassificationUsageRow {
+  let lastUsedAt: Date | undefined;
+  for (const title of titles) {
+    if (lastUsedAt === undefined || title.createdAt.getTime() > lastUsedAt.getTime()) lastUsedAt = title.createdAt;
+  }
+  const monthly = months.map((month) => titles.filter((title) => title.competencia === month).reduce((sum, title) => sum + openCents(title), 0n));
+  return {
+    ...classification,
+    openTitleCount: titles.length,
+    openAmountCents: titles.reduce((sum, title) => sum + openCents(title), 0n).toString(),
+    lastUsedAt,
+    monthlyOpenAmountCents: [(monthly[0] ?? 0n).toString(), (monthly[1] ?? 0n).toString(), (monthly[2] ?? 0n).toString()],
+  };
+}
+
+function compareUsageRows(left: ClassificationUsageRow, right: ClassificationUsageRow): number {
+  if (left.name !== right.name) return left.name < right.name ? -1 : 1;
+  return left.id < right.id ? -1 : left.id > right.id ? 1 : 0;
+}
+
+// Histórico da MESMA parte (party_type + party_id; nunca o nome), sem excluídos, em qualquer situação.
+function isSamePartyTitle(title: FinancialTitle, query: ClassificationSuggestionQuery): boolean {
+  return (
+    title.tenantId === query.tenantId &&
+    title.deletedAt == null &&
+    title.partyType === query.partyType &&
+    title.partyId === query.partyId &&
+    (query.directions as readonly string[]).includes(title.direction)
+  );
+}
+
+// Desempate do §3: frequência, depois uso mais recente, depois o menor id.
+export function pickMostUsedClassification(uses: readonly { readonly id: string; readonly usedAt: Date }[]): string | undefined {
+  const tally = new Map<string, { count: number; lastUsedAt: number }>();
+  for (const use of uses) {
+    const current = tally.get(use.id) ?? { count: 0, lastUsedAt: Number.NEGATIVE_INFINITY };
+    tally.set(use.id, { count: current.count + 1, lastUsedAt: Math.max(current.lastUsedAt, use.usedAt.getTime()) });
+  }
+  const ranked = [...tally.entries()].sort(([leftId, left], [rightId, right]) => {
+    if (left.count !== right.count) return right.count - left.count;
+    if (left.lastUsedAt !== right.lastUsedAt) return right.lastUsedAt - left.lastUsedAt;
+    return leftId < rightId ? -1 : leftId > rightId ? 1 : 0;
+  });
+  return ranked[0]?.[0];
 }
 
 export class InMemoryCostCenterRepository implements CostCenterRepository {
   private readonly costCenters = new Map<string, CostCenter>();
+
+  constructor(private readonly titleSource: ClassificationTitleSource = memoryTitleSource) {}
 
   async create(input: CreateCostCenterInput): Promise<CostCenter> {
     if (this.hasName(input.tenantId, input.name)) {
@@ -100,6 +193,31 @@ export class InMemoryCostCenterRepository implements CostCenterRepository {
     return updated;
   }
 
+  async aggregateUsage(query: ClassificationUsageQuery): Promise<readonly ClassificationUsageRow[]> {
+    const titles = (await this.titleSource(query.tenantId)).filter((title) => isOpenUsageTitle(title, query));
+    return [...this.costCenters.values()]
+      .filter((item) => item.tenantId === query.tenantId)
+      .map((item) =>
+        usageRow(
+          { id: item.id, name: item.name, isActive: item.isActive, isGlobal: false },
+          titles.filter((title) => title.costCenterId === item.id),
+          query.months,
+        ),
+      )
+      .sort(compareUsageRows);
+  }
+
+  async suggestForParty(query: ClassificationSuggestionQuery): Promise<SuggestedClassification | undefined> {
+    const titles = (await this.titleSource(query.tenantId)).filter((title) => isSamePartyTitle(title, query));
+    const uses = titles.flatMap((title) => {
+      const item = title.costCenterId === undefined ? undefined : this.costCenters.get(title.costCenterId);
+      return item !== undefined && item.tenantId === query.tenantId && item.isActive ? [{ id: item.id, usedAt: title.createdAt }] : [];
+    });
+    const id = pickMostUsedClassification(uses);
+    const item = id === undefined ? undefined : this.costCenters.get(id);
+    return item === undefined ? undefined : { id: item.id, name: item.name };
+  }
+
   reset(): void {
     this.costCenters.clear();
   }
@@ -127,6 +245,8 @@ export function duplicateCategoryError(): FinancialClassificationError {
 
 export class InMemoryFinancialCategoryRepository implements FinancialCategoryRepository {
   private readonly categories = new Map<string, FinancialCategory>();
+
+  constructor(private readonly titleSource: ClassificationTitleSource = memoryTitleSource) {}
 
   async create(input: CreateFinancialCategoryInput): Promise<FinancialCategory> {
     const isActive = input.isActive ?? true;
@@ -167,6 +287,32 @@ export class InMemoryFinancialCategoryRepository implements FinancialCategoryRep
     const updated: FinancialCategory = { ...current, ...definedFields(input), updatedAt: new Date() };
     this.categories.set(updated.id, updated);
     return updated;
+  }
+
+  async aggregateOriginUsage(query: ClassificationUsageQuery): Promise<readonly ClassificationUsageRow[]> {
+    const titles = (await this.titleSource(query.tenantId)).filter((title) => isOpenUsageTitle(title, query));
+    return [...this.categories.values()]
+      .filter((item) => item.kind === "ORIGEM" && (item.tenantId === undefined || item.tenantId === query.tenantId))
+      .map((item) =>
+        usageRow(
+          { id: item.id, name: item.name, isActive: item.isActive, isGlobal: item.tenantId === undefined },
+          titles.filter((title) => title.originCategoryId === item.id),
+          query.months,
+        ),
+      )
+      .sort(compareUsageRows);
+  }
+
+  async suggestOriginForParty(query: ClassificationSuggestionQuery): Promise<SuggestedClassification | undefined> {
+    const titles = (await this.titleSource(query.tenantId)).filter((title) => isSamePartyTitle(title, query));
+    const uses = titles.flatMap((title) => {
+      const item = title.originCategoryId === undefined ? undefined : this.categories.get(title.originCategoryId);
+      const visible = item !== undefined && (item.tenantId === undefined || item.tenantId === query.tenantId);
+      return visible && item.kind === "ORIGEM" && item.isActive ? [{ id: item.id, usedAt: title.createdAt }] : [];
+    });
+    const id = pickMostUsedClassification(uses);
+    const item = id === undefined ? undefined : this.categories.get(id);
+    return item === undefined ? undefined : { id: item.id, name: item.name };
   }
 
   reset(): void {

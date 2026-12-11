@@ -1,3 +1,4 @@
+import type { ReopenChecklistRunInput, ReopenedChecklistRunDetails } from "./checklist-runtime.adapter";
 import { listMockTenantChecklists } from "./checklist.mock";
 import type {
   ChecklistAcknowledgement,
@@ -107,6 +108,40 @@ export async function completeMockChecklistRun(runId: string): Promise<Checklist
   runs.set(runId, next);
 
   return next;
+}
+
+// B-LEG-M02-10 fatia 10d (EMENDA 10d-AP, item 3) — reabertura no runtime simulado, com a regra do servidor: só a
+// concluída reabre, a anterior fica intacta e a nova versão nasce em andamento; a mesma chave de ação devolve a mesma
+// sucessora (recibo por `clientActionId`).
+const mockReopenReceipts = new Map<string, ReopenedChecklistRunDetails>();
+
+export async function reopenMockChecklistRun(runId: string, input: ReopenChecklistRunInput): Promise<ReopenedChecklistRunDetails> {
+  await wait();
+  const receipt = mockReopenReceipts.get(input.clientActionId);
+  if (receipt) return receipt;
+  const details = findRun(runId);
+  if (!["completed", "completed_with_divergence", "pending_acknowledgement"].includes(details.run.status)) {
+    throw new Error("Só a vistoria concluída pode ser reaberta.");
+  }
+  const now = new Date().toISOString();
+  const successor: ChecklistRunDetails = {
+    ...details,
+    run: {
+      ...details.run,
+      id: `run_${Date.now()}`,
+      status: "in_progress",
+      reopenedFromRunId: runId,
+      reopenReason: input.reason.trim(),
+      startedAt: now,
+      completedAt: null,
+      createdAt: now,
+      updatedAt: now,
+    },
+  };
+  runs.set(successor.run.id, successor);
+  const result: ReopenedChecklistRunDetails = { ...successor, previousRunId: runId };
+  mockReopenReceipts.set(input.clientActionId, result);
+  return result;
 }
 
 export async function addMockChecklistMarker(runId: string, input: CreateChecklistMarkerInput): Promise<ChecklistMarker> {

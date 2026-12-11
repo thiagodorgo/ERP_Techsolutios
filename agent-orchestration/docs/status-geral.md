@@ -1,5 +1,29 @@
 # Status Geral
 
+## Atualização 2026-12-11 — B-REG-1112: o dia 11/12/2026
+
+Registro diário `B-REG-1112` (redator `reg-1112-cl`, Claude Opus 5.5, nível menor, declarado; revisão simples + CI, §C7 item 10(1)). KPI congelado (`D-GOV-PROPORCIONAL` 8(5)): nada em `Kpis/*`. Horas de São Paulo; merges medidos com `gh pr list --state merged --search "merged:>=2026-12-11T03:00:00Z"`.
+
+- **9 merges na `main` (squash):**
+
+  | PR | Bloco | Merge commit | Hora |
+  |---|---|---|---|
+  | #822 | conserto de teste: data fixa do R-FLX-1 virou passado | `2352cfe88` | 12:40 |
+  | #821 | `B-LEG-M09-02` fatia 3 (filas e painel do portal da autoridade) | `f5392764e` | 13:31 |
+  | #818 | `B-LEG-M02-04a` (saída de pátio, consumo atômico) | `1e7d1257b` | 13:37 |
+  | #819 | `B-USERS-ACESSO-POR-MODULO` (camada de dados V4) | `1007aa26a` | 14:12 |
+  | #827 | governança: §C7 itens 17 e 18 | `e4107a9b5` | 15:19 |
+  | #824 | `B-LEG-M02-10` fatia 10b (vistoria concluída vira versão com motivo) | `81b04a03f` | 15:24 |
+  | #825 | maquetes A/B/C de Processos, Ficha do processo e Vistoria de pátio sem OS | `4affd8119` | 15:32 |
+  | #832 | `B-LEG-M10-01c` (ações do menu do veículo por perfil e estado) | `e984cadf9` | 15:52 |
+  | #833 | 6 maquetes A/B/C (leilões, notificações e AR, acervo, correção de vistoria, outros destinos, NFS-e) | `cdadec538` | 15:54 |
+
+- **Junta do #824 (`P-REG-VOTOS-824`):** junta completa (banco, isolamento e permissão), fluxo rápido do §C7 item 10 com 2 julgadores. Objeto `fc66acd3f` = head aprovado = conteúdo do squash `81b04a03f` (o porteiro conferiu o md5 das linhas dos dois lados). Dev: Claude. Pré-revisão: Codex, GPT-5.6 Sol — APROVA, 0 grave, 0 não grave. Julgador 1: QwenTeam Qwen 4 Max, worktree e Postgres próprios — APROVA, 0/0 (migração aditiva com `BEGIN`/`COMMIT`, drill 4/4, bateria do bloco 5/5 e 6/6, sonda própria 16/16). Julgador 2: QwenTeam DeepSeek V4 Pro, worktree e Postgres próprios — APROVA, 0/0 (drill 4/4, isolamento e motivo por sonda própria). Porteiro (Claude Opus 5.5): LIBERADO COM RESSALVA — R-1 texto de permissão (respondido pelo dono e corrigido neste PR), R-2 suíte em memória da `main` a conferir (`P-MAIN-SUITE-MEMORIA`), R-3 este registro, R-4 resíduos locais (`P-PRINCIPAL-COPIA-TESTE-10B`). Os arquivos completos ficam no registro do orquestrador, fora do repositório, porque trazem caminhos da máquina.
+- **Decisões do dia** (em `controle/decisoes.md`): `D-CONSERTA-O-PONTO-E-SEGUE` e `D-FORCA-TOTAL-COM-GUARDA` (pelo #827, com o complemento de citação deste PR); e, neste PR, `D-DONO-1112-CORRIGE-VISTORIA-IGUAL-AO-VELHO`, `D-DONO-1112-M0101-BC1-RECOMENDACAO` e as 4 aprovações de maquete do Claude por delegação do dono (`D-CLAUDE-APROVA-MAQUETES-M0104B-M0203C`, `D-CLAUDE-03C-SITUACAO-E-ENTRADA`, `-LOTE1-1112`, `-LOTE2-1112`).
+- **Correções de texto deste PR:** o §C7 item 18 do `CLAUDE.md` e do `AGENTS.md` com a citação completa do dono; o §3.6.4 do `API_CONTRACTS.md` diz que corrige a vistoria concluída quem tem `impound:inspect`, como no sistema velho.
+- **Pendências do dia:** 20 entram em `controle/pendencias.md` (16 abertas, 4 fechadas: `P-GOV-827-CITACAO-TRUNCADA`, `P-M0210B-TEXTO-PERMISSAO`, `P-REG-VOTOS-824` e `P-M01-01-BC-1`); índice regenerado pelo gerador.
+- **O que ficou aberto (PRs no fim da tarde):** #835 `B-LEG-M04-03b` · #834 `B-LEG-M09-03b` · #831 `B-LEG-M09-04a` · #830 `B-LEG-M05-01` F1 (dinheiro, junta) · #829 `B-LEG-M05-05` F1 · #828 `B-LEG-M08-06` · #826 `B-LEG-M02-15b` · #823 `B-LEG-M12-08` 08b (VOLTA da junta às 15:14: 2 graves, A-01 permissão por lado e PX-823-01 dinheiro acima de 2^53; dev do conserto lançado às 15:51) · #820 `B-LEG-M13-06` 06b (VOLTA curta às 13:28: gráfico achatado no zero) · e os antigos #614, #419 e #393 (este congelado, `D-GOV-PROPORCIONAL` (3)).
+
 ## Atualização 2026-12-08 — B-REG-0712: as decisões do dono de 07/12 no repositório
 
 Registro diário `B-REG-0712` (redator: o orquestrador, Claude Opus 5.5, nível normal, declarado): 16 decisões (`D-DONO-0712-*`, `D-DONO-0812-FECHA-3-E-DESLIGA` e três de 05/12 que faltavam, achadas na revisão do #782) entram em `controle/decisoes.md`; `P-M14-LOTE2-PERGUNTAS-ABERTAS` fecha e `P-TERMO-MASCARADO-SEM-PAPEL-REAL` entra em `controle/pendencias.md` (índice regenerado). O contrato não muda neste PR: as regras de orquestração de 07/12 (checklist do dev, topo no 1º retorno) entram no §C7 num bloco de governança seguinte. Dia 07/12: 10 PRs na main.
