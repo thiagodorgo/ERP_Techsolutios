@@ -12,20 +12,33 @@ import { computeEventHash, genesisHash, type CrossAnchor } from "./impound.hashc
 import { resolveRequiredPhotoSets } from "./impound.intake.js";
 import type { InspectionReviewFacts } from "./impound.inspection-review.js";
 import { appendOutboxEventTx, buildOutboxPayloadFromCustodyEvent } from "./impound.outbox.repository.js";
-import type {
-  AddInspectionPhotoResult,
-  ChainSnapshot,
-  CompleteInspectionResult,
-  ImpoundRepository,
-  SpotAccessScope,
-  InvalidateInspectionPhotoResult,
+import {
+  applyInspectionCorrection,
+  assertCorrectedInspectionHasMinimumData,
+  assertExpectedInspectionVersion,
+  buildInspectionVersionSnapshot,
+  inspectionAlreadyCompletedError,
+  inspectionNotCompletedError,
+  inspectionVersionStaleError,
+  type AddInspectionPhotoResult,
+  type ChainSnapshot,
+  type CompleteInspectionResult,
+  type ImpoundRepository,
+  type SpotAccessScope,
+  type InvalidateInspectionPhotoResult,
 } from "./impound.repository.js";
+import { INSPECTION_VERSION_STATES } from "./impound.intake.types.js";
 import type {
   AddInspectionPhotoInput,
   CompleteInspectionInput,
+  CorrectInspectionVersionInput,
+  CorrectInspectionVersionResult,
   InspectionPhoto,
   InspectionPhotoAttachment,
+  InspectionVersionSnapshot,
+  InspectionVersionState,
   IntakeInspection,
+  IntakeInspectionVersion,
   IntakeState,
   InvalidateInspectionPhotoInput,
   PhotoPosition,
@@ -909,8 +922,12 @@ export class PrismaImpoundRepository implements ImpoundRepository {
         });
         inspection = mapInspection(created);
       } else {
-        const updated = await this.client.intakeInspection.update({
-          where: { id: current.id },
+        // B-LEG-M02-10b — a vistoria CONCLUÍDA não se sobrescreve pelo PUT: a correção é por versão nova. O
+        // serviço já recusa antes; aqui a gravação é condicional a `completed_at IS NULL`, o que fecha a corrida
+        // com uma conclusão concorrente (o UPDATE reavalia o WHERE depois de esperar a linha).
+        if (current.completed_at) throw inspectionAlreadyCompletedError();
+        const guarded = await this.client.intakeInspection.updateMany({
+          where: { id: current.id, completed_at: null },
           data: compact({
             inspected_at: input.inspectedAt,
             agent_name: input.agentName,
@@ -927,6 +944,8 @@ export class PrismaImpoundRepository implements ImpoundRepository {
             updated_by: input.actorId,
           }),
         });
+        if (guarded.count !== 1) throw inspectionAlreadyCompletedError();
+        const updated = await this.client.intakeInspection.findFirstOrThrow({ where: { id: current.id } });
         inspection = mapInspection(updated);
       }
     } catch (error) {
@@ -1222,6 +1241,137 @@ export class PrismaImpoundRepository implements ImpoundRepository {
       actorId: input.actorId,
     });
     return { inspection: mapInspection(updated), process };
+  }
+
+  // B-LEG-M02-10b — correção da vistoria CONCLUÍDA por versão nova. Tudo sobre o MESMO executor (a tx que o
+  // wrapper RLS abre), nesta ordem: trava o processo (FOR UPDATE, serializa correções e appends) → lê a
+  // projeção e as versões → confere a versão esperada → materializa a versão 1 se ainda não existir → grava a
+  // projeção corrigida → grava a versão nova → encadeia INSPECTION na cadeia hash. Exceção em qualquer passo =
+  // rollback de tudo (versão, projeção e evento). Nenhum wrapper Rls* é chamado aqui dentro.
+  async correctInspectionVersion(input: CorrectInspectionVersionInput): Promise<CorrectInspectionVersionResult> {
+    const locked = await this.lockProcess(input.tenantId, input.processId);
+    if (!locked) {
+      throw new ImpoundError(404, "IMPOUND_NOT_FOUND", "not_found", "Custody process was not found.");
+    }
+    const current = await this.client.intakeInspection.findFirst({ where: { tenant_id: input.tenantId, process_id: input.processId } });
+    if (!current) {
+      throw new ImpoundError(404, "IMPOUND_INSPECTION_NOT_FOUND", "inspection_not_found", "Intake inspection was not found for this process.");
+    }
+    if (!current.completed_at) {
+      throw inspectionNotCompletedError();
+    }
+    const versions = await this.loadInspectionVersionRows(input.tenantId, input.processId);
+    const latest = versions.at(-1);
+    assertExpectedInspectionVersion(latest?.version ?? 1, input.expectedVersion);
+
+    const before = mapInspection(current);
+    const corrected = applyInspectionCorrection(before, input.patch);
+    assertCorrectedInspectionHasMinimumData(corrected);
+    const photos = await this.listInspectionPhotos(input.tenantId, current.id);
+
+    let previous = latest ? mapInspectionVersion(latest) : undefined;
+    if (!previous) {
+      previous = mapInspectionVersion(
+        await this.insertInspectionVersionRow({
+          tenantId: input.tenantId,
+          processId: input.processId,
+          inspectionId: current.id,
+          version: 1,
+          state: "ORIGINAL",
+          snapshot: buildInspectionVersionSnapshot(before, photos),
+          authorId: current.completed_by ?? undefined,
+        }),
+      );
+    }
+
+    const p = input.patch;
+    const projection = await this.client.intakeInspection.update({
+      where: { id: current.id },
+      data: compact({
+        inspected_at: p.inspectedAt,
+        agent_name: p.agentName,
+        bodywork_state: p.bodyworkState,
+        paint_state: p.paintState,
+        tires_state: p.tiresState,
+        internal_objects: p.internalObjects,
+        missing_equipment: p.missingEquipment,
+        odometer_km: p.odometerKm,
+        observations: p.observations,
+        signer_name: p.signerName,
+        signature_status: p.signatureStatus,
+        signed_at: p.signedAt,
+        updated_by: input.actorId,
+      }),
+    });
+    const inspection = mapInspection(projection);
+
+    const version = mapInspectionVersion(
+      await this.insertInspectionVersionRow({
+        tenantId: input.tenantId,
+        processId: input.processId,
+        inspectionId: current.id,
+        version: previous.version + 1,
+        state: "CORRECTION",
+        snapshot: buildInspectionVersionSnapshot(inspection, photos),
+        reason: input.reason,
+        authorId: input.actorId,
+        previousVersionId: previous.id,
+      }),
+    );
+
+    await this.insertEventTx(input.tenantId, input.processId, locked.custody_seq_head, locked.custody_hash_head, {
+      type: "INSPECTION",
+      payload: { inspectionId: current.id, versionId: version.id, version: version.version },
+      occurredAt: input.occurredAt,
+      actorId: input.actorId,
+    });
+    return { inspection, version, previous };
+  }
+
+  async listInspectionVersions(tenantId: string, processId: string): Promise<readonly IntakeInspectionVersion[]> {
+    const rows = await this.loadInspectionVersionRows(tenantId, processId);
+    return rows.map(mapInspectionVersion);
+  }
+
+  // Leitura das versões do processo, em ordem. Ponto único (também é a costura da barreira do teste -db).
+  async loadInspectionVersionRows(tenantId: string, processId: string): Promise<readonly InspectionVersionRecord[]> {
+    return this.client.intakeInspectionVersion.findMany({
+      where: { tenant_id: tenantId, process_id: processId },
+      orderBy: [{ version: "asc" }],
+    });
+  }
+
+  private async insertInspectionVersionRow(row: {
+    readonly tenantId: string;
+    readonly processId: string;
+    readonly inspectionId: string;
+    readonly version: number;
+    readonly state: InspectionVersionState;
+    readonly snapshot: InspectionVersionSnapshot;
+    readonly reason?: string;
+    readonly authorId?: string;
+    readonly previousVersionId?: string;
+  }): Promise<InspectionVersionRecord> {
+    try {
+      return await this.client.intakeInspectionVersion.create({
+        data: {
+          tenant_id: row.tenantId,
+          process_id: row.processId,
+          inspection_id: row.inspectionId,
+          version: row.version,
+          state: row.state,
+          snapshot: row.snapshot as unknown as Prisma.InputJsonValue,
+          reason: row.reason ?? null,
+          author_id: row.authorId ?? null,
+          previous_version_id: row.previousVersionId ?? null,
+        },
+      });
+    } catch (error) {
+      if (isUniqueViolation(error)) {
+        throw inspectionVersionStaleError();
+      }
+      throw translateImpoundError(error);
+    }
   }
 
   // B-LEG-M02-09 — fatos da fila de conferência em LOTE (uma consulta por tabela, nunca uma por processo).
@@ -1696,6 +1846,15 @@ export class RlsPrismaImpoundRepository implements ImpoundRepository {
     return withTenantRls(this.prismaClient, input.tenantId, (tx) => new PrismaImpoundRepository(tx).completeInspection(input));
   }
 
+  // B-LEG-M02-10b — versão, projeção e evento numa ÚNICA tx (a que este wrapper abre).
+  correctInspectionVersion(input: CorrectInspectionVersionInput): Promise<CorrectInspectionVersionResult> {
+    return withTenantRls(this.prismaClient, input.tenantId, (tx) => new PrismaImpoundRepository(tx).correctInspectionVersion(input));
+  }
+
+  listInspectionVersions(tenantId: string, processId: string): Promise<readonly IntakeInspectionVersion[]> {
+    return withTenantRls(this.prismaClient, tenantId, (tx) => new PrismaImpoundRepository(tx).listInspectionVersions(tenantId, processId));
+  }
+
   getIntakeState(tenantId: string, processId: string): Promise<IntakeState | undefined> {
     return withTenantRls(this.prismaClient, tenantId, (tx) => new PrismaImpoundRepository(tx).getIntakeState(tenantId, processId));
   }
@@ -2151,6 +2310,42 @@ function mapInspection(record: InspectionRecord): IntakeInspection {
     updatedBy: record.updated_by ?? undefined,
     createdAt: record.created_at,
     updatedAt: record.updated_at,
+  };
+}
+
+// B-LEG-M02-10b — linha de versão da vistoria → domínio. `state` validado na APP.
+type InspectionVersionRecord = {
+  readonly id: string;
+  readonly tenant_id: string;
+  readonly process_id: string;
+  readonly inspection_id: string;
+  readonly version: number;
+  readonly state: string;
+  readonly snapshot: unknown;
+  readonly reason: string | null;
+  readonly author_id: string | null;
+  readonly previous_version_id: string | null;
+  readonly created_at: Date;
+};
+
+function parseInspectionVersionState(value: string): InspectionVersionState {
+  if ((INSPECTION_VERSION_STATES as readonly string[]).includes(value)) return value as InspectionVersionState;
+  throw new Error(`unknown intake inspection version state: ${value}`);
+}
+
+function mapInspectionVersion(record: InspectionVersionRecord): IntakeInspectionVersion {
+  return {
+    id: record.id,
+    tenantId: record.tenant_id,
+    processId: record.process_id,
+    inspectionId: record.inspection_id,
+    version: record.version,
+    state: parseInspectionVersionState(record.state),
+    snapshot: record.snapshot as InspectionVersionSnapshot,
+    reason: record.reason ?? undefined,
+    authorId: record.author_id ?? undefined,
+    previousVersionId: record.previous_version_id ?? undefined,
+    createdAt: record.created_at,
   };
 }
 
