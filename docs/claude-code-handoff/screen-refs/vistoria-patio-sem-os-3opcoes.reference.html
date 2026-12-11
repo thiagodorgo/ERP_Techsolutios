@@ -1,0 +1,719 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>App de campo · Vistoria de pátio sem OS · 3 opções (Claude)</title>
+<style>
+/* ─── KIT DO APP DE CAMPO (molde os-detalhe-app-3opcoes / execucao-guincho-3opcoes) ─── */
+/* ─── TOKENS (origin/main ec91b1f9) ─── */
+:root{
+  --font-sans:Inter,ui-sans-serif,system-ui,-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;
+  --font-mono:"JetBrains Mono","Roboto Mono","SFMono-Regular",Consolas,monospace;
+  /* mobile/flutter_app/lib/shared/theme/erp_mobile_theme.dart:7-30 */
+  --m-primary:#2563EB;--m-success:#059669;--m-warning:#D97706;--m-danger:#DC2626;--m-info:#2563EB;--m-purple:#7C3AED;
+  --m-page:#F1F5F9;--m-border:#E2E8F0;--m-ink:#0F172A;--m-muted:#64748B;--m-faint:#94A3B8;--m-navy:#0D1B2A;
+  --m-warning-ink:#92400E;--m-danger-ink:#B91C1C;
+  /* ícones de lista e de cartão do kit (mobile_kit.dart) */
+  --m-icon:#475569;
+  /* cores que o Material 3 gera da semente #2563EB e que não estão em código (aproximação declarada no quadro) */
+  --m3-outline:#74777F;--m3-errc:#FFDAD6;--m3-onerrc:#410002;--m3-snack:#313033;--m3-onsnack:#F4EFF4;
+  --m-font:Roboto,"Segoe UI",system-ui,sans-serif;
+}
+*{box-sizing:border-box;margin:0;padding:0}
+[hidden]{display:none!important}
+html,body{background:#090e17;font-family:var(--font-sans);color:#0f172a;-webkit-font-smoothing:antialiased}
+body{padding:24px 0 240px}
+button{font-family:inherit}
+.sr{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap;border:0}
+.nw{white-space:nowrap}
+
+/* ─── MOLDURA (do molde aprovado execucao-guincho-3opcoes.reference.html, versão "App de campo") ─── */
+.viewport-canvas{max-width:1440px;width:100%;margin:0 auto;border-radius:14px;overflow:clip;box-shadow:0 25px 60px -15px rgba(0,0,0,.6),0 0 0 1px rgba(255,255,255,.08)}
+.app-stage{position:relative;background:#0f172a;display:flex;justify-content:center;padding:20px 0}
+.app-stage__tag{position:absolute;left:24px;top:22px;display:flex;flex-direction:column;gap:6px;width:min(300px,calc((100vw - 410px) / 2 - 40px))}
+.app-stage__tag b{align-self:flex-start;font-size:11px;font-weight:700;color:#60a5fa;background:rgba(37,99,235,.18);padding:3px 9px;border-radius:6px}
+.app-stage__tag>span{font-size:11.5px;color:#94a3b8;line-height:1.5}
+.app-stage__entrega{color:#e2e8f0!important;font-weight:700}
+.app-stage__lado{position:absolute;right:24px;top:22px;width:min(300px,calc((100vw - 410px) / 2 - 40px));display:flex;flex-direction:column;gap:8px}
+.app-stage__lado h2{font-size:15px;font-weight:800;color:#f8fafc;line-height:1.3}
+.app-stage__lado p{font-size:12px;color:#94a3b8;line-height:1.55}
+.app-stage__lado ul{list-style:none;display:grid;gap:6px}
+.app-stage__lado li{font-size:12px;color:#cbd5e1;line-height:1.45;padding-left:12px;position:relative}
+.app-stage__lado li::before{content:"•";position:absolute;left:0;color:#38bdf8;font-weight:700}
+/* alternador de estados da maquete (fora da tela) */
+.estados{margin-top:8px;display:flex;flex-direction:column;gap:8px}
+.estados__grupo{display:flex;flex-direction:column;gap:3px}
+.estados__tit{font-size:10.5px;font-weight:800;color:#64748b;letter-spacing:.06em;text-transform:uppercase;padding:0 2px}
+.estados button{display:flex;align-items:center;gap:8px;text-align:left;border:1px solid #1e293b;background:#111b2e;color:#cbd5e1;border-radius:8px;padding:6px 10px;font-size:12px;font-weight:600;cursor:pointer;line-height:1.3}
+.estados button:hover{border-color:#334155}
+.estados button[aria-pressed="true"]{background:#2563eb;border-color:#2563eb;color:#fff}
+.estados button:focus-visible{outline:2px solid #60a5fa;outline-offset:2px}
+.estados button i{font-style:normal;font-size:10px;font-weight:800;color:#94a3b8;min-width:16px}
+.estados button[aria-pressed="true"] i{color:#dbeafe}
+
+.phone{width:410px;height:832px;border-radius:48px;background:#05080f;padding:10px;box-shadow:0 0 0 1px rgba(255,255,255,.07),0 30px 60px -20px rgba(0,0,0,.8);flex-shrink:0}
+.phone__screen{width:390px;height:812px;border-radius:38px;overflow:hidden;background:var(--m-page);display:flex;flex-direction:column;font-family:var(--m-font);color:var(--m-ink)}
+.phone__status{height:36px;flex-shrink:0;background:#fff;display:flex;align-items:center;justify-content:space-between;padding:0 24px 0 28px;font-size:13px;font-weight:600;color:#0F172A}
+.phone__status-ic{display:flex;align-items:center;gap:6px}
+.phone__app{flex:1;min-height:0;position:relative;display:flex;flex-direction:column}
+.phone__app>[data-view]{flex:1;min-height:0;display:flex;flex-direction:column}
+
+/* ─── APP DE CAMPO: componentes que já existem ─── */
+.scr{flex:1;min-height:0;display:flex;flex-direction:column;position:relative;background:var(--m-page)}
+.scr__body{flex:1;min-height:0;overflow-y:auto;scroll-behavior:auto}
+.scr__body::-webkit-scrollbar{width:0}
+.scr__pad{padding:4px 16px 20px}
+/* MobileScreenHeader (mobile_kit.dart:239-299) */
+.m-hdr{flex-shrink:0;background:#fff;padding:10px 14px 12px 12px;display:flex;align-items:center;gap:2px;border-bottom:1px solid #F1F5F9}
+.m-hdr__txt{flex:1;min-width:0;padding-left:2px}
+.m-hdr__tit{font-size:18px;font-weight:800;color:var(--m-ink);line-height:1.25;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.m-hdr__sub{font-size:12px;color:var(--m-muted);line-height:1.35;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.m-hdr__fim{display:flex;align-items:center;gap:2px;flex-shrink:0}
+.m-iconbtn{width:48px;height:48px;border-radius:50%;border:0;background:transparent;display:flex;align-items:center;justify-content:center;color:var(--m-ink);cursor:pointer;flex-shrink:0}
+.m-iconbtn:hover{background:rgba(15,23,42,.06)}
+.m-iconbtn:focus-visible,.m-obtn:focus-visible,.m-fbtn:focus-visible,.m-tbtn:focus-visible,.d-row:focus-visible,.c-tile:focus-visible,.d-call:focus-visible{outline:2px solid var(--m-primary);outline-offset:2px}
+/* MobilePill (mobile_kit.dart:21-61) */
+.m-pill{display:inline-flex;align-items:center;gap:4px;padding:3px 9px;border-radius:99px;font-size:11px;font-weight:700;line-height:1.2;white-space:nowrap}
+.t-info{background:#EFF6FF;color:var(--m-info)}.t-warning{background:#FFFBEB;color:var(--m-warning)}.t-success{background:#ECFDF5;color:var(--m-success)}
+.t-danger{background:#FEF2F2;color:var(--m-danger)}.t-purple{background:#F5F3FF;color:var(--m-purple)}.t-neutral{background:#F1F5F9;color:#475569}
+/* Card (erp_mobile_theme.dart:56-63): raio 14, borda #E2E8F0, sem sombra */
+.m-card{background:#fff;border:1px solid var(--m-border);border-radius:14px}
+/* botões do tema (erp_mobile_theme.dart:64-77): altura 44, raio 8 */
+.m-obtn,.m-fbtn{display:flex;align-items:center;justify-content:center;gap:8px;width:100%;height:44px;border-radius:8px;font-family:var(--m-font);font-size:14px;font-weight:600;letter-spacing:.1px;cursor:pointer;padding:0 16px;white-space:nowrap}
+.m-obtn{border:1px solid #BFDBFE;background:#fff;color:var(--m-primary)}
+.m-obtn:hover{background:#F5F8FF}
+.m-fbtn{border:0;background:var(--m-primary);color:#fff}
+.m-fbtn:disabled,.m-obtn:disabled{background:rgba(29,27,32,.12);color:rgba(29,27,32,.38);border-color:transparent;cursor:default}
+.m-tbtn{display:inline-flex;align-items:center;justify-content:center;gap:6px;height:44px;min-width:44px;padding:0 10px;border:0;border-radius:22px;background:transparent;color:var(--m-primary);font-family:var(--m-font);font-size:13.5px;font-weight:700;cursor:pointer;flex-shrink:0}
+.m-tbtn:hover{background:rgba(37,99,235,.08)}
+.m-tbtn--perigo{color:var(--m-danger-ink)}
+.m-tbtn:disabled{color:rgba(29,27,32,.38);cursor:default;background:transparent}
+/* SyncStatusBanner (erp_components.dart:31-61) */
+.m-banner{display:flex;align-items:flex-start;gap:8px;padding:10px 12px;border-radius:8px;font-size:13.5px;line-height:19px;color:var(--m-ink);margin-top:12px}
+.m-banner svg{flex-shrink:0}
+.b-pending{background:rgba(217,119,6,.10);border:1px solid rgba(217,119,6,.35)}.b-pending svg{color:var(--m-warning)}
+/* NetworkStatusBanner (erp_components.dart:244), com o texto da situação */
+.m-netwrap{flex-shrink:0;padding:8px 16px;background:#fff;border-bottom:1px solid var(--m-border)}
+.m-net{display:flex;align-items:flex-start;gap:8px;padding:8px 12px;border-radius:8px;background:rgba(220,38,38,.10);border:1px solid rgba(220,38,38,.30);font-size:13px;line-height:18px;color:var(--m-danger-ink)}
+.m-net svg{flex-shrink:0;color:var(--m-danger);margin-top:1px}
+/* faixa de dados desatualizados: o mesmo desenho, tom de atenção */
+.m-desat{display:flex;align-items:center;gap:8px;padding:4px 4px 4px 12px;border-radius:8px;background:rgba(217,119,6,.10);border:1px solid rgba(217,119,6,.35);font-size:13px;line-height:18px;color:var(--m-warning-ink);margin-top:12px}
+.m-desat svg{flex-shrink:0;color:var(--m-warning)}
+.m-desat span{flex:1}
+/* passos (o _WorkOrderStepper de hoje, work_order_detail_screen.dart:417-511, no desenho do work_order_stepper.dart) */
+.m-steps{display:flex;align-items:flex-start}
+.m-step{flex:1;display:flex;flex-direction:column;align-items:center;padding:2px 1px;min-width:0}
+.m-step__c{width:26px;height:26px;border-radius:50%;display:flex;align-items:center;justify-content:center;font-size:11px;font-weight:700;background:#E2E8F0;color:var(--m-muted)}
+.m-step__l{margin-top:4px;font-size:10px;font-weight:600;color:var(--m-muted);text-align:center;line-height:1.2}
+.m-step.is-done .m-step__c{background:var(--m-success);color:#fff}.m-step.is-done .m-step__l{color:var(--m-success)}
+.m-step.is-active .m-step__c{background:var(--m-primary);color:#fff}.m-step.is-active .m-step__l{color:var(--m-primary);font-weight:700}
+/* LinearProgressIndicator */
+.m-prog{height:4px;border-radius:2px;background:rgba(15,23,42,.08);overflow:hidden}
+.m-prog i{display:block;height:100%;border-radius:2px}
+/* esqueleto de carregamento */
+.sk{background:linear-gradient(90deg,#E2E8F0 0%,#F1F5F9 50%,#E2E8F0 100%);background-size:200% 100%;border-radius:8px;animation:sk 1.4s ease-in-out infinite}
+@keyframes sk{0%{background-position:200% 0}100%{background-position:-200% 0}}
+/* EmptyState / ErrorState / PermissionBlockedState (erp_components.dart:160-243) */
+.m-vazio{flex:1;display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center;padding:24px}
+.m-vazio>svg{color:var(--m-primary)}
+.m-vazio h3{font-size:16px;font-weight:700;color:var(--m-ink);margin-top:12px}
+.m-vazio p{font-size:14px;line-height:20px;color:var(--m-ink);margin-top:8px;max-width:300px}
+.m-vazio .m-obtn{width:auto;margin-top:16px}
+/* MobileStickyBar (mobile_kit.dart:661-715), com o texto de apoio (supportingText, :671-676) */
+.m-sticky{flex-shrink:0;background:#fff;border-top:1px solid var(--m-border);padding:12px 16px 14px;box-shadow:0 -6px 16px -10px rgba(15,23,42,.18)}
+.m-sticky__apoio{font-size:12px;line-height:16px;color:var(--m-muted);text-align:center;margin-bottom:8px}
+.m-sticky__apoio--alerta{color:var(--m-danger-ink)}
+.m-sticky__row{display:flex;gap:10px}
+.m-sticky__row .m-obtn{width:auto;flex-shrink:0;padding:0 18px}
+.m-sticky__row .m-fbtn{flex:1}
+/* SnackBar do Material 3 */
+.m-snack{position:absolute;left:12px;right:12px;bottom:84px;background:var(--m3-snack);color:var(--m3-onsnack);border-radius:4px;padding:14px 16px;font-size:14px;line-height:20px;box-shadow:0 3px 10px rgba(0,0,0,.25);z-index:9}
+
+/* ─── opção C: blocos clicáveis + linhas que abrem o detalhe (MobileStatTile :305, MobileExpandableRow :815) ─── */
+.c-tiles{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;margin-top:12px}
+.c-tile{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:4px;min-height:84px;padding:10px 6px;background:#fff;border:1px solid var(--m-border);border-radius:14px;text-align:center;cursor:pointer;font-family:var(--m-font)}
+.c-tile:hover{border-color:#BFDBFE}
+.c-tile[aria-pressed="true"]{border:1.5px solid var(--m-primary);padding:9.5px 5.5px}
+.c-tile__ic{width:30px;height:30px;border-radius:50%;display:flex;align-items:center;justify-content:center}
+.c-tile__ic.ok{background:#ECFDF5;color:var(--m-success)}.c-tile__ic.atencao{background:#FFFBEB;color:var(--m-warning)}.c-tile__ic.erro{background:#FEF2F2;color:var(--m-danger)}.c-tile__ic.neutro{background:#F1F5F9;color:#475569}.c-tile__ic.azul{background:#EFF6FF;color:var(--m-primary)}
+.c-tile b{font-size:13px;font-weight:800;line-height:16px;color:var(--m-ink);max-width:100%;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.c-tile small{font-size:11px;font-weight:600;line-height:14px;color:var(--m-muted)}
+.lista{overflow:hidden}
+.ln{display:flex;align-items:center;gap:12px;height:44px;padding:0 10px 0 14px;cursor:pointer;border-top:1px solid #F1F5F9;outline:none;font-size:14px;color:var(--m-ink)}
+.lista>.ln:first-child{border-top:0}
+.ln:hover{background:#F8FAFC}
+.ln:focus-visible{outline:2px solid var(--m-primary);outline-offset:-2px;border-radius:8px}
+.ln[aria-expanded="true"]{background:#EFF6FF}
+.ln__ic{color:var(--m-icon);display:flex;flex-shrink:0}
+.ln__k{flex-shrink:0;width:68px;font-size:12px;color:var(--m-muted)}
+.ln__t{flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.ln__fim{display:flex;align-items:center;gap:6px;flex-shrink:0}
+.ln__chev{display:flex;color:var(--m-faint);flex-shrink:0;transition:transform .15s}
+.ln[aria-expanded="true"] .ln__chev{transform:rotate(90deg);color:var(--m-primary)}
+.det{background:#F8FAFF;border-top:1px solid #DBEAFE;border-bottom:1px solid #DBEAFE;padding:10px 14px 6px}
+.det__txt{font-size:14px;line-height:20px;color:var(--m-ink)}
+.det__txt--m{font-size:13px;line-height:18px;color:#475569;margin-top:4px}
+.det__g{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px 12px;margin-bottom:4px}
+.det__acoes{display:flex;justify-content:flex-end;gap:4px;margin-top:2px}
+
+/* ─── seletor A/B/C (fora da tela; molde) ─── */
+.maquete-controles{position:fixed;right:20px;bottom:20px;z-index:80;display:flex;flex-direction:column;align-items:flex-end;gap:8px;max-width:min(470px,calc((100vw - 420px) / 2 - 30px))}
+.seletor-opcoes{display:flex;align-items:center;flex-wrap:wrap;justify-content:flex-end;gap:6px;background:#0f172a;border:1px solid #334155;border-radius:12px;padding:6px;box-shadow:0 12px 30px rgba(0,0,0,.45)}
+.seletor-opcoes .dock-rotulo{font-size:11px;font-weight:800;color:#94a3b8;letter-spacing:.03em;padding:0 4px 0 6px}
+.seletor-opcoes button{border:0;border-radius:8px;padding:9px 13px;font-size:12.5px;font-weight:800;cursor:pointer;background:transparent;color:#cbd5e1;font-family:var(--font-sans)}
+.seletor-opcoes button[aria-pressed="true"]{background:#2563eb;color:#fff}
+.seletor-opcoes button:focus-visible{outline:2px solid #60a5fa;outline-offset:2px}
+
+/* ─── quadro de notas (fora da tela; molde) ─── */
+.review-layer{max-width:1440px;margin:32px auto 0;background:#0f172a;border:1px solid #334155;border-radius:14px;padding:24px 30px;color:#e2e8f0;line-height:1.5}
+.review-layer__top{display:flex;align-items:flex-start;justify-content:space-between;gap:16px}
+.review-layer__badge{display:inline-flex;padding:4px 10px;border-radius:99px;background:#1e293b;color:#38bdf8;font-size:11px;font-weight:700;letter-spacing:.06em;text-transform:uppercase;margin-bottom:10px;border:1px solid #38bdf840}
+.review-layer h2{font-size:19px;font-weight:800;color:#fff;margin-bottom:6px;line-height:1.3}
+.review-layer p.desc{font-size:13px;color:#94a3b8;line-height:1.55;margin-bottom:16px}
+.review-layer code{font-family:var(--font-mono);font-size:11.5px;color:#7dd3fc;overflow-wrap:anywhere}
+.review-layer button.rv-btn{background:#1e293b;color:#e2e8f0;border:1px solid #334155;border-radius:8px;padding:7px 12px;font-size:12px;font-weight:700;cursor:pointer;white-space:nowrap}
+.review-layer button.rv-btn:focus-visible{outline:2px solid #60a5fa;outline-offset:2px}
+.review-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:16px;margin-bottom:16px}
+.review-grid--2{grid-template-columns:minmax(0,1fr) minmax(0,1fr)}
+.review-box{background:#1e293b;border:1px solid rgba(255,255,255,.08);border-radius:10px;padding:16px 18px;min-width:0}
+.review-box h3{font-size:13px;font-weight:800;color:#f8fafc;margin-bottom:10px}
+.review-box--pergunta{border-color:#2563eb;background:#172554}
+.review-list{list-style:none;font-size:12.5px;line-height:1.55;color:#cbd5e1}
+.review-list li{margin-bottom:8px;padding-left:14px;position:relative;overflow-wrap:anywhere}
+.review-list li::before{content:"•";position:absolute;left:0;color:#38bdf8;font-weight:bold}
+.review-list strong{color:#f1f5f9}
+.rv-tabela{width:100%;border-collapse:collapse;font-size:12px;color:#cbd5e1}
+.rv-tabela th,.rv-tabela td{padding:7px 8px;border-bottom:1px solid #334155;text-align:left;vertical-align:top;overflow-wrap:anywhere}
+.rv-tabela th{color:#f1f5f9;font-size:11.5px}
+/* ─── Vistoria de pátio sem OS: o que a tela soma ao kit (proposta; nasce no kit no bloco 03c) ─── */
+html,body{font-family:var(--font-sans)}
+body.captura .maquete-controles,body.captura .toast{display:none!important}
+.toast{position:fixed;left:50%;bottom:24px;transform:translateX(-50%);z-index:90;background:#0f172a;color:#f8fafc;border:1px solid #334155;border-radius:10px;padding:10px 16px;font-size:13px;font-weight:600;max-width:640px}
+.phone__screen,.phone__screen button,.phone__screen input{font-family:var(--m-font)}
+.scr--col{flex:1;min-height:0;display:flex;flex-direction:column}
+.d-sec{display:flex;align-items:center;gap:8px;font-size:14px;font-weight:700;color:var(--m-ink);margin:18px 2px 8px;line-height:20px}
+.sec-n{font-size:12px;font-weight:600;color:var(--m-muted);margin-left:auto}
+.d-kv small{display:block;font-size:10px;font-weight:700;letter-spacing:.5px;text-transform:uppercase;color:var(--m-faint);line-height:13px}
+.d-kv span{display:block;font-size:14px;font-weight:700;color:var(--m-ink);line-height:19px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.placa{font-family:var(--font-mono);font-weight:700;letter-spacing:.3px;color:var(--m-ink)}
+/* busca */
+.m-busca{display:flex;align-items:center;gap:10px;height:48px;margin-top:12px;padding:0 14px;background:#fff;border:1px solid var(--m-border);border-radius:12px;color:var(--m-muted)}
+.m-busca:focus-within{border-color:var(--m-primary);box-shadow:0 0 0 3px rgba(37,99,235,.15)}
+.m-busca input{flex:1;min-width:0;border:0;outline:0;background:transparent;font-size:15px;color:var(--m-ink)}
+.m-busca--g{height:56px;border-width:1.5px;border-color:#BFDBFE;margin-top:14px}
+.m-busca--g input{font-size:17px;font-family:var(--font-mono);letter-spacing:.5px}
+/* barra de baixo (ErpScaffold): Início · OS · Mapa · Finanças · Perfil */
+.m-nav{flex-shrink:0;display:flex;background:#fff;border-top:1px solid var(--m-border);padding:6px 4px 10px}
+.m-nav__i{flex:1;display:flex;flex-direction:column;align-items:center;gap:3px;min-height:52px;border:0;background:none;font-size:11.5px;font-weight:600;color:var(--m-muted);cursor:pointer}
+.m-nav__pill{display:flex;align-items:center;justify-content:center;width:56px;height:30px;border-radius:15px}
+.m-nav__i.is-on{color:var(--m-primary)}
+.m-nav__i.is-on .m-nav__pill{background:#DBEAFE}
+.m-nav__i:focus-visible{outline:2px solid var(--m-primary);outline-offset:-2px;border-radius:12px}
+/* A: cartões */
+.a-lista{display:flex;flex-direction:column;gap:10px}
+.a-card{display:flex;align-items:center;gap:12px;width:100%;min-height:84px;padding:12px 8px 12px 14px;text-align:left;cursor:pointer}
+.a-card:hover{border-color:#BFDBFE}
+.a-card:focus-visible{outline:2px solid var(--m-primary);outline-offset:2px}
+.a-card__ic{width:42px;height:42px;border-radius:10px;background:#F8FAFC;border:1px solid #EEF2F6;display:flex;align-items:center;justify-content:center;color:var(--m-ink);flex-shrink:0}
+.a-card__txt{flex:1;min-width:0;display:flex;flex-direction:column;gap:3px}
+.a-card__l1{display:flex;align-items:center;justify-content:space-between;gap:8px}
+.a-card__l1 .placa{font-size:15px}
+.a-card__l2{font-size:13px;color:var(--m-ink);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.a-card__l3{display:flex;align-items:center;gap:5px;font-size:12px;color:var(--m-muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.a-card__chev{color:var(--m-faint);display:flex;flex-shrink:0}
+/* B: placa em destaque e etapas */
+.b-hero{padding:14px 14px 16px;margin-top:12px}
+.b-hero__t{font-size:17px;font-weight:800;color:var(--m-ink);margin-top:14px;line-height:1.3}
+.b-hero__s{font-size:13px;color:var(--m-muted);margin-top:4px;line-height:18px}
+.b-lista{overflow:hidden}
+.b-ln{display:flex;align-items:center;gap:10px;width:100%;height:48px;padding:0 12px 0 14px;border:0;border-top:1px solid #F1F5F9;background:#fff;cursor:pointer;text-align:left;font-size:14px}
+.b-lista>.b-ln:first-child{border-top:0}
+.b-ln:hover{background:#F8FAFC}
+.b-ln:focus-visible{outline:2px solid var(--m-primary);outline-offset:-2px;border-radius:8px}
+.b-ln__t{flex:1;font-size:12.5px;color:var(--m-muted)}
+.b-etp{padding:10px 8px;margin-top:12px}
+/* C: chip de filtro e botão no detalhe */
+.c-chip{display:flex;align-items:center;justify-content:space-between;margin-top:10px;padding:0 4px 0 12px;background:#EFF6FF;border:1px solid #BFDBFE;border-radius:10px;font-size:13px;font-weight:600;color:#1D4ED8}
+.det__acoes .m-fbtn{width:100%}
+.det__acoes{margin:8px 0 6px}
+.ln__k{width:auto}
+/* passo 2: itens S/N/A */
+.v-form{padding:12px 14px;margin-top:12px}
+.v-form__l1{display:flex;align-items:center;gap:8px;font-size:14px;color:var(--m-ink)}
+.v-form__l1 svg{color:var(--m-icon)}
+.v-form__l1 .m-pill{margin-left:auto}
+.v-form__l2{font-size:12.5px;color:var(--m-muted);margin-top:4px;line-height:17px}
+.v-leg{display:flex;flex-wrap:wrap;gap:6px 12px;margin-top:10px;padding:8px 12px;border-radius:10px;background:#fff;border:1px dashed var(--m-border);font-size:12px;color:#475569}
+.v-leg b{display:inline-flex;align-items:center;justify-content:center;width:18px;height:18px;border-radius:5px;background:#F1F5F9;color:var(--m-ink);font-size:11px;margin-right:3px}
+.v-med{padding:4px 14px 12px}
+.v-campo{display:flex;align-items:center;gap:10px;min-height:52px;border-bottom:1px solid #F1F5F9;color:var(--m-icon)}
+.v-campo__l{display:flex;align-items:center;gap:10px;font-size:14px;color:var(--m-ink);flex:1}
+.v-campo input{width:120px;height:44px;border:1px solid var(--m-border);border-radius:8px;padding:0 10px;font-size:15px;text-align:right;color:var(--m-ink)}
+.v-campo input::placeholder{color:var(--m-faint);font-style:italic}
+.v-comb{padding-top:10px}
+.v-comb .v-campo__l{color:var(--m-ink)}
+.v-comb .v-campo__l svg{color:var(--m-icon)}
+.v-comb__op{display:flex;gap:6px;margin-top:8px}
+.v-comb__op button{flex:1;height:44px;border:1px solid var(--m-border);border-radius:8px;background:#fff;font-size:13px;font-weight:600;color:#475569;cursor:pointer}
+.v-comb small{display:block;font-size:11.5px;color:var(--m-muted);margin-top:6px}
+.v-itens{overflow:hidden}
+.it{padding:8px 10px 8px 14px;border-top:1px solid #F1F5F9}
+.v-itens>.it:first-child{border-top:0}
+.it__l{display:flex;align-items:center;gap:8px;min-height:44px}
+.it__n{flex:1;min-width:0;font-size:14px;color:var(--m-ink);line-height:18px}
+.obr{display:block;font-style:normal;font-size:11px;font-weight:600;color:var(--m-warning-ink)}
+.sna{display:flex;gap:4px;flex-shrink:0}
+.sna__b{width:44px;height:44px;border-radius:8px;border:1px solid var(--m-border);background:#fff;font-size:14px;font-weight:800;color:#475569;cursor:pointer}
+.sna__b:focus-visible{outline:2px solid var(--m-primary);outline-offset:2px}
+.sna__b--S.is-on{background:#ECFDF5;border-color:#6EE7B7;color:#047857}
+.sna__b--N.is-on{background:#FEF2F2;border-color:#FCA5A5;color:#B91C1C}
+.sna__b--A.is-on{background:#F1F5F9;border-color:#94A3B8;color:#334155}
+.it__obs{display:flex;align-items:center;gap:6px;margin:2px 0 4px;padding:6px 10px;border-radius:8px;background:#FEF2F2;font-size:12.5px;color:var(--m-danger-ink)}
+.it__obs span:first-of-type{flex:1}
+.it__foto{display:inline-flex;align-items:center;gap:4px;font-weight:700}
+.m-conf{display:flex;gap:10px;margin-top:12px;padding:10px 12px;border-radius:8px;background:rgba(220,38,38,.08);border:1px solid rgba(220,38,38,.30);font-size:13px;line-height:18px;color:var(--m-danger-ink)}
+.m-conf svg{flex-shrink:0;color:var(--m-danger)}
+/* passo 3: assinaturas */
+.v-ass{padding:12px 14px;margin-bottom:10px}
+.v-ass__l1{display:flex;align-items:center;gap:8px;font-size:14px;color:var(--m-ink)}
+.v-ass__l1 svg{color:var(--m-icon)}
+.v-ass__l1 .m-pill{margin-left:auto}
+.v-ass__box{display:flex;align-items:center;justify-content:center;height:64px;margin-top:10px;border:1.5px dashed var(--m-border);border-radius:10px;font-size:12.5px;color:var(--m-faint)}
+.v-ass__box--ok{border-style:solid;background:#F8FAFC}
+.v-ass__id{font-size:12px;color:var(--m-muted);margin-top:6px}
+.v-ass__acoes{display:flex;gap:8px;margin-top:10px}
+.v-ass__acoes .m-obtn{width:auto;flex:1}
+.v-obs{padding:12px 14px}
+.v-obs__t{font-size:14px;line-height:20px;color:var(--m-ink)}
+.v-obs__a{display:flex;flex-wrap:wrap;align-items:center;gap:6px;margin-top:10px}
+.anexo{display:inline-flex;align-items:center;gap:5px;height:32px;padding:0 10px;border-radius:16px;background:#F1F5F9;font-size:12px;color:#334155}
+/* estados */
+.m-vazio__c{display:flex}
+.m-vazio .m-tbtn{width:auto}
+.gira{animation:gira 1.2s linear infinite}
+@keyframes gira{to{transform:rotate(360deg)}}
+@media (prefers-reduced-motion:reduce){.gira{animation:none}}
+.m-desat .m-tbtn{height:36px}
+
+</style>
+</head>
+<body>
+<div class="viewport-canvas">
+  <div class="app-stage">
+    <div class="app-stage__tag" data-maquete>
+      <b id="banner-tag">App de campo · Vistoria de pátio · Opção A</b>
+      <span>Aparelho de 390 × 812, tema claro. A entrada do app para a vistoria de um veículo que está sob custódia no pátio, sem OS.</span>
+      <span class="app-stage__entrega">Bloco B-LEG-M02-03c.</span>
+      <div class="estados" role="group" aria-label="Estado da tela na maquete">
+        <div class="estados__grupo"><span class="estados__tit">Caminho</span>
+          <button type="button" data-estado="normal" aria-pressed="true"><i>1</i>Lista de custódias (entrada)</button>
+          <button type="button" data-estado="vistoria" aria-pressed="false"><i>2</i>Vistoria aberta (itens)</button>
+          <button type="button" data-estado="assinaturas" aria-pressed="false"><i>3</i>Assinaturas e envio</button>
+        </div>
+        <div class="estados__grupo"><span class="estados__tit">Sinal e envio</span>
+          <button type="button" data-estado="offline" aria-pressed="false"><i>4</i>Sem sinal</button>
+          <button type="button" data-estado="pendente" aria-pressed="false"><i>5</i>Aguardando envio, enviando</button>
+          <button type="button" data-estado="desatualizado" aria-pressed="false"><i>6</i>Dados desatualizados</button>
+          <button type="button" data-estado="conflito" aria-pressed="false"><i>7</i>Conflito ao enviar</button>
+        </div>
+        <div class="estados__grupo"><span class="estados__tit">Estados da tela</span>
+          <button type="button" data-estado="carregando" aria-pressed="false"><i>8</i>Carregando</button>
+          <button type="button" data-estado="vazio" aria-pressed="false"><i>9</i>Vazio</button>
+          <button type="button" data-estado="erro" aria-pressed="false"><i>10</i>Erro ao carregar</button>
+          <button type="button" data-estado="acesso" aria-pressed="false"><i>11</i>Acesso não permitido</button>
+          <button type="button" data-estado="semloc" aria-pressed="false"><i>12</i>Sem localização</button>
+          <button type="button" data-estado="semmodelo" aria-pressed="false"><i>13</i>Sem formulário publicado</button>
+        </div>
+      </div>
+    </div>
+
+    <div class="phone">
+      <div class="phone__screen">
+        <div class="phone__status" aria-hidden="true">
+          <span>10:12</span>
+          <span class="phone__status-ic" id="status-ic"></span>
+        </div>
+        <div class="phone__app">
+          <div data-view="a"></div>
+          <div data-view="b" hidden></div>
+          <div data-view="c" hidden></div>
+        </div>
+      </div>
+    </div>
+
+    <div class="app-stage__lado" data-maquete aria-live="polite">
+      <h2 id="lado-tit">Opção A</h2>
+      <p id="lado-desc"></p>
+      <ul id="lado-lista"></ul>
+    </div>
+  </div>
+</div>
+
+<section class="review-layer" aria-label="Quadro de notas da maquete">
+  <div class="review-layer__top">
+    <div>
+      <div class="review-layer__badge">Quadro de notas · para o dono aprovar</div>
+      <h2 id="rv-titulo">Opção A — Lista de cartões das custódias</h2>
+    </div>
+    <button type="button" class="rv-btn" id="rv-recolher" aria-expanded="true" aria-controls="rv-corpo">Recolher notas</button>
+  </div>
+  <div id="rv-corpo">
+    <p class="desc"><strong>Maquete do Claude (designer, subagente da sessão; <code>D-DESIGN-SO-CLAUDE</code>) para o bloco <code>B-LEG-M02-03c</code>: a entrada do app de campo para a vistoria de um veículo que está sob custódia no pátio, sem OS.</strong> Parte do kit do app (<code>mobile_kit.dart</code>, <code>erp_components.dart</code>, <code>erp_mobile_theme.dart</code>) e das telas de checklist que já existem (<code>checklist_available_screen.dart</code>, <code>checklist_run_screen.dart</code>). As três opções mudam só a ENTRADA (passo 1); os passos 2 (itens) e 3 (assinaturas) são os mesmos, com as etapas visíveis na B e os itens em linhas na A e na C. Alvos de toque de 44 px ou mais, foco visível, nome acessível nos botões de ícone. Dados de exemplo: placas fictícias, nenhuma pessoa. Os estados estão no alternador à esquerda do aparelho; tocar num veículo abre a vistoria (o reboque abre o caso "sem formulário publicado").</p>
+    <div class="review-grid review-grid--2">
+      <div class="review-box"><h3>O que vale para as três opções</h3><ul class="review-list">
+        <li><strong>Formulário pelo tipo do veículo</strong> (carro, moto, caminhão, reboque), com a legenda S/N/A visível; km e combustível sem resposta ficam "não informado", nunca zero.</li>
+        <li><strong>Duas assinaturas</strong> (guincheiro e responsável pelo pátio) ou a recusa registrada; observação e anexos.</li>
+        <li><strong>Offline primeiro:</strong> sem sinal, a vistoria fica no aparelho e vai pela fila; a faixa de envio pendente aparece em todas as opções; uma vistoria por <code>client_action_id</code>, e o reenvio que o servidor já tem volta como já aplicado, sem duplicar.</li>
+        <li><strong>Portão de localização</strong> (<code>location_gate.dart</code>) antes de começar; <strong>acesso negado</strong>, <strong>sem formulário publicado</strong> (o 422 do servidor), carregando, vazio, erro, desatualizado e conflito no alternador.</li>
+        <li><strong>Textos em PT-BR com acento.</strong> As telas de checklist de hoje têm textos sem acento ("Obrigatorio", "Concluido", "Nao foi possivel", "Adicione observacoes"); a 03c deve corrigir os que tocar.</li>
+      </ul></div>
+      <div class="review-box review-box--pergunta"><h3>Pontos para o dono decidir</h3><ul class="review-list">
+        <li><strong>Lacuna de escopo da 03c (para emenda, não resolvida aqui):</strong> o app ainda não chama <code>GET /mobile/yard-processes</code> (nenhuma ocorrência no app), e <code>checklist_remote_api.dart</code> não está no PERMITIDO do plano da 03c. Sem ele, a lista de custódias não existe. Precisa de emenda do plano (<code>D-EMENDA-ANTES-DO-CODIGO</code>).</li>
+        <li><strong>Onde fica a entrada:</strong> a maquete põe a "Vistoria de pátio" a partir do Início (barra de baixo de hoje: Início, OS, Mapa, Finanças, Perfil), porque não há OS. Alternativa: um item no Perfil ou no menu do pátio.</li>
+        <li><strong>Aparência inicial sugerida:</strong> A, a mais perto das listas do app; B e C como aparências pessoais. O mesmo conflito §A2 das telas web (uma aparência × três) vale aqui.</li>
+      </ul></div>
+    </div>
+
+    <div class="nota" data-nota="a">
+      <div class="review-grid">
+        <div class="review-box"><h3>(i) O que já tem dado no servidor</h3><ul class="review-list">
+          <li><strong>Lista:</strong> <code>GET /mobile/yard-processes</code> devolve <code>process_id</code>, <code>status</code>, <code>vehicle_plate</code>, <code>vehicle_inspection_type</code>, <code>yard_id</code>, <code>branch_id</code>, <code>uop_id</code>, <code>has_service_order</code> e <code>entered_at</code>, com busca e paginação.</li>
+          <li><strong>Formulário:</strong> <code>GET /mobile/yard-checklists/:processId/available?phase=entry</code> devolve o modelo (itens, versão) e o estado da vistoria (<code>state.run_id</code>, <code>state.status</code>); sem modelo publicado, 422.</li>
+          <li><strong>Envio:</strong> a ação de sync <code>checklist.yard_run_create</code>; no app, <code>cacheYardAvailability</code> e <code>createYardRun</code> (<code>checklist_repository.dart</code>, 03b #790).</li>
+        </ul></div>
+        <div class="review-box"><h3>(ii) O que falta</h3><ul class="review-list">
+          <li><strong>Situação da vistoria na lista</strong> ("A vistoriar", "Em andamento", "Concluída"): a lista não traz; hoje seria uma chamada de <code>available</code> por veículo. Falta um campo de estado da vistoria de entrada no DTO de <code>yard-processes</code>.</li>
+          <li><strong>Nome do pátio e do setor:</strong> a lista traz só os ids (<code>yard_id</code>, <code>uop_id</code>); falta o nome no DTO, ou o app resolver por cache.</li>
+          <li><strong>No app:</strong> chamar <code>yard-processes</code> (a lacuna de escopo acima) e a rota de pátio no <code>router.dart</code>.</li>
+        </ul></div>
+        <div class="review-box"><h3>(iii) Prós e contras</h3><ul class="review-list">
+          <li><strong>Pró:</strong> o jeito de lista que o guincheiro já conhece; o tipo do formulário aparece antes de abrir.</li>
+          <li><strong>Pró:</strong> cabem cinco veículos na tela sem rolar.</li>
+          <li><strong>Contra:</strong> com o pátio cheio, achar a placa depende da busca.</li>
+        </ul></div>
+      </div>
+    </div>
+
+    <div class="nota" data-nota="b" hidden>
+      <div class="review-grid">
+        <div class="review-box"><h3>(i) O que já tem dado no servidor</h3><ul class="review-list">
+          <li><strong>Busca pela placa:</strong> o filtro <code>search</code> de <code>GET /mobile/yard-processes</code>.</li>
+          <li><strong>Etapas:</strong> só apresentação; o desenho é o do <code>work_order_stepper.dart</code>.</li>
+        </ul></div>
+        <div class="review-box"><h3>(ii) O que falta</h3><ul class="review-list">
+          <li><strong>O mesmo da opção A</strong> (situação da vistoria e nomes na lista; a chamada no app).</li>
+          <li><strong>Busca offline:</strong> sem sinal, a busca só acha o que estiver no cache do aparelho; a tela precisa dizer isso.</li>
+        </ul></div>
+        <div class="review-box"><h3>(iii) Prós e contras</h3><ul class="review-list">
+          <li><strong>Pró:</strong> rápida para quem está na frente do veículo e digita a placa.</li>
+          <li><strong>Pró:</strong> as etapas mostram desde o início que tem assinatura no fim.</li>
+          <li><strong>Contra:</strong> o campo grande ocupa o topo; a lista começa mais abaixo.</li>
+        </ul></div>
+      </div>
+    </div>
+
+    <div class="nota" data-nota="c" hidden>
+      <div class="review-grid">
+        <div class="review-box"><h3>(i) O que já tem dado no servidor</h3><ul class="review-list">
+          <li><strong>Linhas e detalhe:</strong> placa, tipo, entrada e local da mesma lista; os blocos usam o <code>MobileStatTile</code> e as linhas o <code>MobileExpandableRow</code> do kit (um aberto por vez).</li>
+        </ul></div>
+        <div class="review-box"><h3>(ii) O que falta</h3><ul class="review-list">
+          <li><strong>Contagem dos blocos:</strong> depende da situação da vistoria na lista (o mesmo campo que falta na opção A). "Aguardando envio" sai da fila local do aparelho, sem servidor.</li>
+        </ul></div>
+        <div class="review-box"><h3>(iii) Prós e contras</h3><ul class="review-list">
+          <li><strong>Pró:</strong> o padrão de blocos clicáveis do sistema, também no app; o filtro sai com um toque.</li>
+          <li><strong>Pró:</strong> confere tipo e local antes de começar, sem trocar de tela.</li>
+          <li><strong>Contra:</strong> um toque a mais para começar (abrir a linha, depois "Começar vistoria").</li>
+        </ul></div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<div class="maquete-controles"><div class="seletor-opcoes" id="seletor-opcoes" role="group" aria-label="Trocar a opção da maquete">
+  <span class="dock-rotulo">Opção</span>
+  <button type="button" data-opcao="a" aria-pressed="true">A</button>
+  <button type="button" data-opcao="b" aria-pressed="false">B</button>
+  <button type="button" data-opcao="c" aria-pressed="false">C</button>
+</div></div>
+<div class="toast" id="toast" role="status" hidden></div>
+<script>
+/* ─── utilidades da maquete (fora do produto) ─── */
+const $ = (s, r = document) => r.querySelector(s);
+const $$ = (s, r = document) => Array.prototype.slice.call(r.querySelectorAll(s));
+const P = {
+  search: '<circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/>',
+  filter: '<polygon points="22 3 2 3 10 12.46 10 19 14 21 14 12.46 22 3"/>',
+  columns: '<rect width="18" height="18" x="3" y="3" rx="2"/><path d="M9 3v18"/><path d="M15 3v18"/>',
+  download: '<path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" x2="12" y1="15" y2="3"/>',
+  plus: '<path d="M5 12h14"/><path d="M12 5v14"/>',
+  alert: '<path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3"/><path d="M12 9v4"/><path d="M12 17h.01"/>',
+  chevD: '<path d="m6 9 6 6 6-6"/>',
+  chevR: '<path d="m9 18 6-6-6-6"/>',
+  chevL: '<path d="m15 18-6-6 6-6"/>',
+  arrowL: '<path d="m12 19-7-7 7-7"/><path d="M19 12H5"/>',
+  car: '<path d="M19 17h2c.6 0 1-.4 1-1v-3c0-.9-.7-1.7-1.5-1.9C18.7 10.6 16 10 16 10s-1.3-1.4-2.2-2.3c-.5-.4-1.1-.7-1.8-.7H5c-.6 0-1.1.4-1.4.9l-1.4 2.9A3.7 3.7 0 0 0 2 12v4c0 .6.4 1 1 1h2"/><circle cx="7" cy="17" r="2"/><path d="M9 17h6"/><circle cx="17" cy="17" r="2"/>',
+  truck: '<path d="M14 18V6a2 2 0 0 0-2-2H4a2 2 0 0 0-2 2v11a1 1 0 0 0 1 1h2"/><path d="M15 18H9"/><path d="M19 18h2a1 1 0 0 0 1-1v-3.65a1 1 0 0 0-.22-.624l-3.48-4.35A1 1 0 0 0 17.52 8H14"/><circle cx="17" cy="18" r="2"/><circle cx="7" cy="18" r="2"/>',
+  bike: '<circle cx="18.5" cy="17.5" r="3.5"/><circle cx="5.5" cy="17.5" r="3.5"/><circle cx="15" cy="5" r="1"/><path d="M12 17.5V14l-3-3 4-3 2 3h2"/>',
+  clock: '<circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/>',
+  shield: '<path d="M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.24-2.72a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1z"/>',
+  scale: '<path d="m16 16 3-8 3 8c-.87.65-1.92 1-3 1s-2.13-.35-3-1Z"/><path d="m2 16 3-8 3 8c-.87.65-1.92 1-3 1s-2.13-.35-3-1Z"/><path d="M7 21h10"/><path d="M12 3v18"/><path d="M3 7h2c2 0 5-1 7-2 2 1 5 2 7 2h2"/>',
+  inbox: '<polyline points="22 12 16 12 14 15 10 15 8 12 2 12"/><path d="M5.45 5.11 2 12v6a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-6l-3.45-6.89A2 2 0 0 0 16.76 4H7.24a2 2 0 0 0-1.79 1.11z"/>',
+  stack: '<path d="M21 7h-3a2 2 0 0 1-2-2V2"/><path d="M21 6v6.5c0 .8-.7 1.5-1.5 1.5h-7c-.8 0-1.5-.7-1.5-1.5v-9c0-.8.7-1.5 1.5-1.5H17Z"/><path d="M7 8v8.8c0 .3.2.6.4.8.2.2.5.4.8.4H15"/><path d="M3 12v8.8c0 .3.2.6.4.8.2.2.5.4.8.4H11"/>',
+  refresh: '<path d="M3 12a9 9 0 0 1 9-9 9.75 9.75 0 0 1 6.74 2.74L21 8"/><path d="M21 3v5h-5"/><path d="M21 12a9 9 0 0 1-9 9 9.75 9.75 0 0 1-6.74-2.74L3 16"/><path d="M8 16H3v5"/>',
+  x: '<path d="M18 6 6 18"/><path d="m6 6 12 12"/>',
+  check: '<path d="M20 6 9 17l-5-5"/>',
+  checkCircle: '<path d="M22 11.08V12a10 10 0 1 1-5.93-9.14"/><path d="m9 11 3 3L22 4"/>',
+  circle: '<circle cx="12" cy="12" r="10"/>',
+  mapPin: '<path d="M20 10c0 4.993-5.539 10.193-7.399 11.799a1 1 0 0 1-1.202 0C9.539 20.193 4 14.993 4 10a8 8 0 0 1 16 0"/><circle cx="12" cy="10" r="3"/>',
+  printer: '<path d="M6 18H4a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2"/><path d="M6 9V3a1 1 0 0 1 1-1h10a1 1 0 0 1 1 1v6"/><rect x="6" y="14" width="12" height="8" rx="1"/>',
+  pencil: '<path d="M21.174 6.812a1 1 0 0 0-3.986-3.987L3.842 16.174a2 2 0 0 0-.5.83l-1.321 4.352a.5.5 0 0 0 .623.622l4.353-1.32a2 2 0 0 0 .83-.497z"/>',
+  move: '<path d="m16 3 4 4-4 4"/><path d="M20 7H4"/><path d="m8 21-4-4 4-4"/><path d="M4 17h16"/>',
+  camera: '<path d="M14.5 4h-5L7 7H4a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V9a2 2 0 0 0-2-2h-3l-2.5-3z"/><circle cx="12" cy="13" r="3"/>',
+  file: '<path d="M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z"/><path d="M14 2v4a2 2 0 0 0 2 2h4"/>',
+  lock: '<rect width="18" height="11" x="3" y="11" rx="2" ry="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/>',
+  landmark: '<line x1="3" x2="21" y1="22" y2="22"/><line x1="6" x2="6" y1="18" y2="11"/><line x1="10" x2="10" y1="18" y2="11"/><line x1="14" x2="14" y1="18" y2="11"/><line x1="18" x2="18" y1="18" y2="11"/><polygon points="12 2 20 7 4 7"/>',
+  history: '<path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/><path d="M12 7v5l4 2"/>',
+  clipboard: '<rect width="8" height="4" x="8" y="2" rx="1" ry="1"/><path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2"/><path d="M12 11h4"/><path d="M12 16h4"/><path d="M8 11h.01"/><path d="M8 16h.01"/>',
+  wifiOff: '<path d="M12 20h.01"/><path d="M8.5 16.429a5 5 0 0 1 7 0"/><path d="M5 12.859a10 10 0 0 1 5.17-2.69"/><path d="M19 12.859a10 10 0 0 0-2.007-1.523"/><path d="M2 8.82a15 15 0 0 1 4.177-2.643"/><path d="M22 8.82a15 15 0 0 0-11.288-3.764"/><path d="m2 2 20 20"/>',
+  cloudUp: '<path d="M12 13v8"/><path d="M4 14.899A7 7 0 1 1 15.71 8h1.79a4.5 4.5 0 0 1 2.5 8.242"/><path d="m8 17 4-4 4 4"/>',
+  home: '<path d="M15 21v-8a1 1 0 0 0-1-1h-4a1 1 0 0 0-1 1v8"/><path d="M3 10a2 2 0 0 1 .709-1.528l7-5.999a2 2 0 0 1 2.582 0l7 5.999A2 2 0 0 1 21 10v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/>',
+  map: '<path d="M14.106 5.553a2 2 0 0 0 1.788 0l3.659-1.83A1 1 0 0 1 21 4.619v12.764a1 1 0 0 1-.553.894l-4.553 2.277a2 2 0 0 1-1.788 0l-4.212-2.106a2 2 0 0 0-1.788 0l-3.659 1.83A1 1 0 0 1 3 19.381V6.618a1 1 0 0 1 .553-.894l4.553-2.277a2 2 0 0 1 1.788 0z"/><path d="M15 5.764v15"/><path d="M9 3.236v15"/>',
+  wallet: '<path d="M19 7V4a1 1 0 0 0-1-1H5a2 2 0 0 0 0 4h15a1 1 0 0 1 1 1v4h-3a2 2 0 0 0 0 4h3a1 1 0 0 0 1-1v-2a1 1 0 0 0-1-1"/><path d="M3 5v14a2 2 0 0 0 2 2h15a1 1 0 0 0 1-1v-4"/>',
+  user: '<path d="M19 21v-2a4 4 0 0 0-4-4H9a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/>',
+  sign: '<path d="M12 20h9"/><path d="M16.376 3.622a1 1 0 0 1 3.002 3.002L7.368 18.635a2 2 0 0 1-.855.506l-2.872.838a.5.5 0 0 1-.62-.62l.838-2.872a2 2 0 0 1 .506-.854z"/>',
+  fuel: '<line x1="3" x2="15" y1="22" y2="22"/><line x1="4" x2="14" y1="9" y2="9"/><path d="M14 22V4a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v18"/><path d="M14 13h2a2 2 0 0 1 2 2v2a2 2 0 0 0 2 2a2 2 0 0 0 2-2V9.83a2 2 0 0 0-.59-1.42L18 5"/>',
+  gauge: '<path d="m12 14 4-4"/><path d="M3.34 19a10 10 0 1 1 17.32 0"/>',
+  clip: '<path d="m21.44 11.05-9.19 9.19a6 6 0 0 1-8.49-8.49l8.57-8.57A4 4 0 1 1 18 8.84l-8.59 8.57a2 2 0 0 1-2.83-2.83l8.49-8.48"/>',
+  scan: '<path d="M3 7V5a2 2 0 0 1 2-2h2"/><path d="M17 3h2a2 2 0 0 1 2 2v2"/><path d="M21 17v2a2 2 0 0 1-2 2h-2"/><path d="M7 21H5a2 2 0 0 1-2-2v-2"/><path d="M7 12h10"/>',
+  info: '<circle cx="12" cy="12" r="10"/><path d="M12 16v-4"/><path d="M12 8h.01"/>',
+  trend: '<polyline points="22 7 13.5 15.5 8.5 10.5 2 17"/><polyline points="16 7 22 7 22 13"/>',
+  link: '<path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/>',
+  more: '<circle cx="12" cy="12" r="1"/><circle cx="12" cy="5" r="1"/><circle cx="12" cy="19" r="1"/>',
+  warehouse: '<path d="M18 21V10a1 1 0 0 0-1-1H7a1 1 0 0 0-1 1v11"/><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V8a2 2 0 0 1 1.132-1.803l7.95-3.974a2 2 0 0 1 1.837 0l7.948 3.974A2 2 0 0 1 22 8z"/><path d="M6 13h12"/><path d="M6 17h12"/>',
+  key: '<path d="m15.5 7.5 2.3 2.3a1 1 0 0 0 1.4 0l2.1-2.1a1 1 0 0 0 0-1.4L19 4"/><path d="m21 2-9.6 9.6"/><circle cx="7.5" cy="15.5" r="5.5"/>',
+  gavel: '<path d="m14.5 12.5-8 8a2.119 2.119 0 1 1-3-3l8-8"/><path d="m16 16 6-6"/><path d="m8 8 6-6"/><path d="m9 7 8 8"/><path d="m21 11-8-8"/>',
+  tag: '<path d="M12.586 2.586A2 2 0 0 0 11.172 2H4a2 2 0 0 0-2 2v7.172a2 2 0 0 0 .586 1.414l8.704 8.704a2.426 2.426 0 0 0 3.42 0l6.58-6.58a2.426 2.426 0 0 0 0-3.42z"/><circle cx="7.5" cy="7.5" r=".5" fill="currentColor"/>',
+  sync: '<path d="M21 12a9 9 0 0 0-9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/><path d="M3 12a9 9 0 0 0 9 9 9.75 9.75 0 0 0 6.74-2.74L21 16"/><path d="M16 16h5v5"/>',
+  signal: '<path d="M2 20h.01"/><path d="M7 20v-4"/><path d="M12 20v-8"/><path d="M17 20V8"/>',
+  battery: '<rect width="16" height="10" x="2" y="7" rx="2" ry="2"/><line x1="22" x2="22" y1="11" y2="13"/><rect width="9" height="6" x="4" y="9" rx="1" fill="currentColor" stroke="none"/>'
+};
+function ic(n, s, extra) { s = s || 16; return '<svg width="' + s + '" height="' + s + '" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"' + (extra ? ' ' + extra : '') + '>' + (P[n] || '') + '</svg>'; }
+function esc(s) { return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]; }); }
+
+/* estado da maquete pela URL: #opcao=b&estado=vazio&captura=1 */
+const M = (function () {
+  const q = new URLSearchParams(location.hash.replace(/^#/, ''));
+  return { opcao: (q.get('opcao') || 'a').toLowerCase(), estado: q.get('estado') || 'normal', captura: q.get('captura') === '1' };
+})();
+function gravaHash() {
+  const q = new URLSearchParams();
+  q.set('opcao', M.opcao); if (M.estado !== 'normal') q.set('estado', M.estado); if (M.captura) q.set('captura', '1');
+  history.replaceState(null, '', '#' + q.toString());
+}
+function toast(msg) {
+  const t = $('#toast'); if (!t || M.captura) return;
+  t.textContent = msg; t.hidden = false; clearTimeout(toast._t); toast._t = setTimeout(function () { t.hidden = true; }, 2600);
+}
+
+/* StatePanel (frontend/src/components/patterns/StatePanel.tsx): card branco, círculo 60, título 16/800, detalhe 13 */
+function statePanel(tone, title, detail, action) {
+  const T = {
+    error: { b: '#FECACA', c: '#FEF2F2', i: '#DC2626', ic: 'alert' },
+    forbidden: { b: '#E2E8F0', c: '#F1F5F9', i: '#94A3B8', ic: 'shield' },
+    empty: { b: '#E2E8F0', c: '#F1F5F9', i: '#94A3B8', ic: 'clipboard' }
+  }[tone];
+  return '<div class="sp" data-state="' + tone + '"' + (tone === 'error' ? ' role="alert"' : '') + ' style="border-color:' + T.b + '">' +
+    '<span class="sp__c" style="background:' + T.c + ';color:' + T.i + '">' + ic(T.ic, 28) + '</span>' +
+    '<b class="sp__t">' + esc(title) + '</b><p class="sp__d">' + detail + '</p>' +
+    (action ? '<button type="button" class="pat-btn pat-btn--primary" data-acao-estado>' + action + '</button>' : '') + '</div>';
+}
+
+/* liga seletor A/B/C, seletor de estados e quadro de notas; a página define ROT e render() */
+function liga(ROT, render) {
+  const corpo = document.body;
+  if (M.captura) corpo.classList.add('captura');
+  const sel = $('#seletor-opcoes');
+  function aplicaOpcao() {
+    $$('[data-view]').forEach(function (v) { v.hidden = v.getAttribute('data-view') !== M.opcao; });
+    $$('#seletor-opcoes button').forEach(function (b) { b.setAttribute('aria-pressed', String(b.dataset.opcao === M.opcao)); });
+    $$('.nota').forEach(function (n) { n.hidden = n.getAttribute('data-nota') !== M.opcao; });
+    const tag = $('#banner-tag'); if (tag) tag.textContent = ROT.tag + ' · Opção ' + M.opcao.toUpperCase();
+    const tit = $('#rv-titulo'); if (tit) tit.textContent = 'Opção ' + M.opcao.toUpperCase() + ' — ' + ROT[M.opcao];
+    $$('[data-estado]').forEach(function (b) { b.setAttribute('aria-pressed', String(b.dataset.estado === M.estado)); });
+    render(); gravaHash();
+  }
+  sel.addEventListener('click', function (e) { const b = e.target.closest('button[data-opcao]'); if (!b) return; M.opcao = b.dataset.opcao; aplicaOpcao(); });
+  $$('[data-estado]').forEach(function (b) { b.addEventListener('click', function () { M.estado = b.dataset.estado; aplicaOpcao(); }); });
+  const rec = $('#rv-recolher');
+  if (rec) rec.addEventListener('click', function () { const c = $('#rv-corpo'); const ab = !c.hidden; c.hidden = ab; rec.setAttribute('aria-expanded', String(!ab)); rec.textContent = ab ? 'Abrir notas' : 'Recolher notas'; });
+  document.addEventListener('keydown', function (e) {
+    if (e.target.closest('input,textarea,select')) return;
+    if (/^[abc]$/i.test(e.key) && e.altKey) { M.opcao = e.key.toLowerCase(); aplicaOpcao(); }
+  });
+  aplicaOpcao();
+}
+
+/* ─── Vistoria de pátio sem OS · dados de exemplo (fictícios: placas EXM, nenhuma pessoa) ─── */
+const ROT = { tag: 'App de campo · Vistoria de pátio', a: 'Lista de cartões das custódias', b: 'Busca pela placa em destaque, com etapas', c: 'Blocos que filtram e linhas que abrem' };
+const VS = {
+  todo: { l: 'A vistoriar', t: 't-warning' }, doing: { l: 'Em andamento', t: 't-info' }, wait: { l: 'Aguardando envio', t: 't-purple' }, done: { l: 'Concluída', t: 't-success' }
+};
+const TIPO = { 'Automóvel': 'car', 'Motocicleta': 'bike', 'Caminhão': 'truck', 'Reboque': 'truck' };
+const L = [
+  { p: 'EXM3C67', tipo: 'Motocicleta', ent: 'Hoje, 08:42', setor: 'Setor M', s: 'todo' },
+  { p: 'EXM9J90', tipo: 'Automóvel', ent: 'Hoje, 07:15', setor: 'Setor A', s: 'doing', prog: '12 de 31 itens' },
+  { p: 'EXM6R21', tipo: 'Caminhão', ent: 'Hoje, 06:50', setor: 'Setor P', s: 'todo' },
+  { p: 'EXM2T08', tipo: 'Reboque', ent: 'Hoje, 06:20', setor: 'Setor P', s: 'todo' },
+  { p: 'EXM5V73', tipo: 'Automóvel', ent: 'Hoje, 05:58', setor: 'Setor B', s: 'todo' },
+  { p: 'EXM4P55', tipo: 'Automóvel', ent: 'Ontem, 10:40', setor: 'Setor A', s: 'wait' },
+  { p: 'EXM8W14', tipo: 'Motocicleta', ent: 'Ontem, 22:10', setor: 'Setor M', s: 'todo' },
+  { p: 'EXM1X96', tipo: 'Automóvel', ent: 'Ontem, 19:45', setor: 'Setor C', s: 'done' }
+];
+const LADO = {
+  a: ['Opção A · Lista de cartões', 'A entrada do jeito das listas do app: um cartão por veículo sob custódia, com a placa em destaque, o tipo (que escolhe o formulário), a entrada e a situação da vistoria.', ['Busca pela placa no topo.', 'Cartão inteiro tocável (44 px ou mais), sem botão dentro.', 'Faixa de envio pendente quando há vistoria no aparelho.']],
+  b: ['Opção B · Placa em destaque, com etapas', 'Começa pela pergunta "qual veículo?": o campo da placa ocupa o topo e as três etapas da vistoria ficam visíveis desde o início.', ['Etapas: veículo, itens, assinaturas.', 'Abaixo, as entradas de hoje em linhas de uma altura.', 'Bom para quem chega no veículo e digita a placa.']],
+  c: ['Opção C · Blocos e linhas que abrem', 'O padrão de blocos clicáveis do sistema no app: três blocos filtram a lista, e cada linha abre embaixo os dados do veículo e o botão de começar.', ['Blocos: a vistoriar, em andamento, aguardando envio.', 'Uma linha aberta por vez.', 'O botão "Começar vistoria" fica no detalhe aberto.']]
+};
+const F = { a: {}, b: {}, c: { aberto: 'EXM3C67' } };
+
+function statusIc() { return ic('signal', 15) + (M.estado === 'offline' ? ic('wifiOff', 15) : '') + ic('battery', 18); }
+function hdr(tit, sub, voltar, fim) {
+  return '<div class="m-hdr">' + (voltar ? '<button type="button" class="m-iconbtn" aria-label="Voltar">' + ic('arrowL', 22) + '</button>' : '') +
+    '<div class="m-hdr__txt"><div class="m-hdr__tit">' + tit + '</div><div class="m-hdr__sub">' + sub + '</div></div><div class="m-hdr__fim">' + (fim || '') + '</div></div>';
+}
+function nav() {
+  const it = [['home', 'Início', 1], ['clipboard', 'OS', 0], ['map', 'Mapa', 0], ['wallet', 'Finanças', 0], ['user', 'Perfil', 0]];
+  return '<nav class="m-nav" aria-label="Navegação principal">' + it.map(function (x) { return '<button type="button" class="m-nav__i' + (x[2] ? ' is-on' : '') + '"' + (x[2] ? ' aria-current="page"' : '') + '><span class="m-nav__pill">' + ic(x[0], 22) + '</span><span>' + x[1] + '</span></button>'; }).join('') + '</nav>';
+}
+function pill(s) { return '<span class="m-pill ' + VS[s].t + '">' + VS[s].l + '</span>'; }
+function netBanner() {
+  if (M.estado === 'offline') return '<div class="m-netwrap"><div class="m-net" role="status">' + ic('wifiOff', 16) + '<span><b>Sem conexão.</b> Pode vistoriar normalmente: tudo fica salvo no aparelho e é enviado quando o sinal voltar.</span></div></div>';
+  return '';
+}
+function avisos() {
+  let h = '';
+  if (M.estado === 'pendente') h += '<div class="m-banner b-pending" role="status">' + ic('sync', 18, 'class="gira"') + '<span><b>Enviando 1 vistoria…</b><br>Ela fica no aparelho até o servidor confirmar. Pode continuar trabalhando.</span></div>';
+  else if (M.estado !== 'offline' && M.estado !== 'desatualizado') h += '<div class="m-banner b-pending" role="status">' + ic('cloudUp', 18) + '<span>1 vistoria aguardando envio. Ela vai assim que houver sinal.</span></div>';
+  if (M.estado === 'offline') h += '<div class="m-desat">' + ic('clock', 16) + '<span>Lista salva neste aparelho às 09:58.</span></div>';
+  if (M.estado === 'desatualizado') h += '<div class="m-desat" role="status">' + ic('clock', 16) + '<span>Lista de 09:58. Não foi possível atualizar.</span><button type="button" class="m-tbtn">Atualizar</button></div>';
+  return h;
+}
+function busca(grande) {
+  return '<label class="m-busca' + (grande ? ' m-busca--g' : '') + '">' + ic('search', grande ? 20 : 18) + '<input type="search" placeholder="' + (grande ? 'Digite a placa do veículo' : 'Buscar placa') + '" aria-label="Buscar placa"></label>';
+}
+function lista() { const f = F[M.opcao]; return f.filtro ? L.filter(function (x) { return x.s === f.filtro; }) : L; }
+function tipoTxt(x) { return x.tipo + ' · formulário de ' + ({ 'Automóvel': 'carro', 'Motocicleta': 'moto', 'Caminhão': 'caminhão', 'Reboque': 'reboque' })[x.tipo]; }
+
+/* ─── entrada: as três opções ─── */
+function entradaA() {
+  const itens = lista().map(function (x) {
+    return '<button type="button" class="m-card a-card" data-abre="' + x.p + '"><span class="a-card__ic">' + ic(TIPO[x.tipo], 22) + '</span><span class="a-card__txt"><span class="a-card__l1"><b class="placa">' + x.p + '</b>' + pill(x.s) + '</span>' +
+      '<span class="a-card__l2">' + tipoTxt(x) + '</span><span class="a-card__l3">' + ic('clock', 13) + x.ent + ' · ' + x.setor + (x.prog ? ' · ' + x.prog : '') + '</span></span><span class="a-card__chev">' + ic('chevR', 18) + '</span></button>';
+  }).join('');
+  return netBanner() + '<div class="scr"><div class="scr__body"><div class="scr__pad">' + busca(false) + avisos() +
+    '<div class="d-sec">Custódias do Pátio Central <span class="sec-n">' + L.length + '</span></div><div class="a-lista">' + itens + '</div></div></div></div>';
+}
+function entradaB() {
+  const linhas = lista().map(function (x) {
+    return '<button type="button" class="b-ln" data-abre="' + x.p + '"><span class="ln__ic">' + ic(TIPO[x.tipo], 18) + '</span><b class="placa">' + x.p + '</b><span class="b-ln__t">' + x.ent.replace('Hoje, ', '') + '</span>' + pill(x.s) + '</button>';
+  }).join('');
+  return netBanner() + '<div class="scr"><div class="scr__body"><div class="scr__pad">' +
+    '<div class="m-card b-hero"><div class="m-steps">' + [['1', 'Veículo', 'is-active'], ['2', 'Itens', ''], ['3', 'Assinaturas', '']].map(function (s) { return '<div class="m-step ' + s[2] + '"><span class="m-step__c">' + s[0] + '</span><span class="m-step__l">' + s[1] + '</span></div>'; }).join('') + '</div>' +
+    '<h3 class="b-hero__t">Qual veículo você vai vistoriar?</h3><p class="b-hero__s">O tipo do veículo escolhe o formulário: carro, moto, caminhão ou reboque.</p>' + busca(true) + '</div>' + avisos() +
+    '<div class="d-sec">Entradas sem vistoria <span class="sec-n">' + L.length + '</span></div><div class="m-card b-lista">' + linhas + '</div></div></div></div>';
+}
+function entradaC() {
+  const f = F.c;
+  const cont = function (s) { return L.filter(function (x) { return x.s === s; }).length; };
+  const tiles = [['todo', 'circle', 'atencao', 'A vistoriar'], ['doing', 'clipboard', 'azul', 'Em andamento'], ['wait', 'cloudUp', 'neutro', 'Aguardando envio']].map(function (t) {
+    return '<button type="button" class="c-tile" data-filtro="' + t[0] + '" aria-pressed="' + (f.filtro === t[0]) + '"><span class="c-tile__ic ' + t[2] + '">' + ic(t[1], 16) + '</span><b>' + cont(t[0]) + '</b><small>' + t[3] + '</small></button>';
+  }).join('');
+  const linhas = lista().map(function (x) {
+    const ab = f.aberto === x.p;
+    return '<div class="ln" role="button" tabindex="0" data-linha="' + x.p + '" aria-expanded="' + ab + '"><span class="ln__ic">' + ic(TIPO[x.tipo], 18) + '</span><span class="ln__k placa">' + x.p + '</span><span class="ln__t">' + x.tipo + ' · ' + x.ent.replace('Hoje, ', '') + '</span><span class="ln__fim">' + pill(x.s) + '</span><span class="ln__chev">' + ic('chevR', 16) + '</span></div>' +
+      (ab ? '<div class="det"><div class="det__g"><div class="d-kv"><small>Formulário</small><span>' + ({ 'Automóvel': 'Carro', 'Motocicleta': 'Moto', 'Caminhão': 'Caminhão', 'Reboque': 'Reboque' })[x.tipo] + '</span></div><div class="d-kv"><small>Entrada</small><span>' + x.ent + '</span></div><div class="d-kv"><small>Local</small><span>' + x.setor + '</span></div><div class="d-kv"><small>Vistoria</small><span>' + VS[x.s].l + '</span></div></div>' +
+        '<div class="det__acoes"><button type="button" class="m-fbtn c-comecar" data-abre="' + x.p + '">' + ic('clipboard', 18) + (x.s === 'doing' ? 'Continuar vistoria' : 'Começar vistoria') + '</button></div></div>' : '');
+  }).join('');
+  const chip = f.filtro ? '<div class="c-chip"><span>Filtro: ' + VS[f.filtro].l + '</span><button type="button" class="m-tbtn" data-limpa>Limpar</button></div>' : '';
+  return netBanner() + '<div class="scr"><div class="scr__body"><div class="scr__pad">' + busca(false) + '<div class="c-tiles">' + tiles + '</div>' + avisos() + chip +
+    '<div class="d-sec">Custódias do Pátio Central <span class="sec-n">' + lista().length + '</span></div><div class="m-card lista">' + linhas + '</div></div></div></div>';
+}
+
+/* ─── passo 2 e 3, comuns às três (B mostra as etapas) ─── */
+function etapas(n) { return M.opcao !== 'b' ? '' : '<div class="m-card b-etp"><div class="m-steps">' + [['Veículo', 1], ['Itens', 2], ['Assinaturas', 3]].map(function (s) { const st = s[1] < n ? 'is-done' : s[1] === n ? 'is-active' : ''; return '<div class="m-step ' + st + '"><span class="m-step__c">' + (s[1] < n ? ic('check', 14) : s[1]) + '</span><span class="m-step__l">' + s[0] + '</span></div>'; }).join('') + '</div></div>'; }
+function sna(sel, obrig) {
+  return '<div class="sna" role="radiogroup" aria-label="Resposta' + (obrig ? ', obrigatória' : '') + '">' + [['S', 'Sim'], ['N', 'Não'], ['A', 'Não se aplica']].map(function (o) { return '<button type="button" role="radio" aria-checked="' + (sel === o[0]) + '" aria-label="' + o[1] + '" class="sna__b sna__b--' + o[0] + (sel === o[0] ? ' is-on' : '') + '">' + o[0] + '</button>'; }).join('') + '</div>';
+}
+function item(nome, sel, obrig, extra) { return '<div class="it"><div class="it__l"><span class="it__n">' + nome + (obrig ? ' <i class="obr">obrigatório</i>' : '') + '</span>' + sna(sel, obrig) + '</div>' + (extra || '') + '</div>'; }
+function passoItens() {
+  const conf = M.estado === 'conflito' ? '<div class="m-conf" role="alert">' + ic('alert', 18) + '<span><b>Esta vistoria já foi concluída por outro aparelho.</b> A sua ficou salva aqui e foi para revisão do responsável pelo pátio. Nada foi apagado.</span></div>' : '';
+  return hdr('Vistoria de pátio', 'EXM3C67 · Motocicleta · Pátio Central', true, '<button type="button" class="m-iconbtn" aria-label="Mais opções">' + ic('more', 20) + '</button>') + netBanner() +
+    '<div class="scr"><div class="scr__body"><div class="scr__pad">' + etapas(2) + conf +
+    '<div class="m-card v-form"><div class="v-form__l1">' + ic('clipboard', 16) + '<b>Formulário de moto</b><span class="m-pill t-neutral">versão 3</span></div><div class="v-form__l2">28 itens · 9 obrigatórios · sem OS: vistoria de entrada no pátio</div></div>' +
+    '<div class="v-leg"><span><b>S</b> sim, tem e está bom</span><span><b>N</b> não tem ou tem avaria</span><span><b>A</b> não se aplica</span></div>' +
+    '<div class="d-sec">Hodômetro e combustível</div><div class="m-card v-med">' +
+    '<label class="v-campo">' + ic('gauge', 18) + '<span class="v-campo__l">Km no hodômetro</span><input inputmode="numeric" placeholder="Não informado" aria-label="Km no hodômetro"></label>' +
+    '<div class="v-comb"><span class="v-campo__l">' + ic('fuel', 18) + 'Combustível</span><div class="v-comb__op" role="radiogroup" aria-label="Nível de combustível">' + ['Vazio', '1/4', '1/2', '3/4', 'Cheio'].map(function (o) { return '<button type="button" role="radio" aria-checked="false">' + o + '</button>'; }).join('') + '</div><small>Sem marcação, fica "não informado". Nunca vira zero.</small></div></div>' +
+    '<div class="d-sec">Externos <span class="sec-n">4 de 6 respondidos</span></div><div class="m-card v-itens">' +
+    item('Pneus', 'S', true) + item('Retrovisores', 'N', true, '<div class="it__obs">' + ic('pencil', 14) + '<span>Retrovisor esquerdo quebrado</span><span class="it__foto">' + ic('camera', 14) + '1 foto</span></div>') +
+    item('Farol', 'S', true) + item('Chave de ignição', '', true) + item('Baú ou bagageiro', 'A', false) + item('Placa traseira', '', true) + '</div></div></div>' +
+    '<div class="m-sticky"><div class="m-sticky__apoio' + (M.estado === 'offline' ? '' : '') + '">' + (M.estado === 'offline' ? 'Sem sinal: as respostas ficam salvas no aparelho.' : 'Obrigatórios: 6 de 9 · salvo no aparelho') + '</div><div class="m-sticky__row"><button type="button" class="m-obtn">Sair</button><button type="button" class="m-fbtn">Continuar</button></div></div></div>';
+}
+function passoAss() {
+  return hdr('Assinaturas e envio', 'EXM3C67 · Motocicleta', true) + netBanner() + '<div class="scr"><div class="scr__body"><div class="scr__pad">' + etapas(3) +
+    '<div class="d-sec">Quem assina</div>' +
+    '<div class="m-card v-ass"><div class="v-ass__l1">' + ic('truck', 18) + '<b>Guincheiro</b><span class="m-pill t-success">' + ic('check', 12) + 'Assinatura registrada</span></div><div class="v-ass__box v-ass__box--ok"><svg viewBox="0 0 220 50" width="200" height="44" aria-hidden="true"><path d="M8 34c14-22 22-24 26-10s10 14 18-2 14-16 18 0 8 10 16-4 12-8 20 6 16 2 24-8" fill="none" stroke="#0F172A" stroke-width="2.2" stroke-linecap="round"/></svg></div><div class="v-ass__id">Identificação conferida · 10:05</div></div>' +
+    '<div class="m-card v-ass"><div class="v-ass__l1">' + ic('warehouse', 18) + '<b>Responsável pelo pátio</b><span class="m-pill t-warning">Falta</span></div><div class="v-ass__box">Toque em Assinar para abrir o quadro</div><div class="v-ass__acoes"><button type="button" class="m-obtn">' + ic('sign', 18) + 'Assinar</button><button type="button" class="m-tbtn m-tbtn--perigo">Registrar recusa</button></div></div>' +
+    '<div class="d-sec">Observação e anexos</div><div class="m-card v-obs"><div class="v-obs__t">Veículo chegou com o retrovisor esquerdo quebrado. Sem chave no contato.</div><div class="v-obs__a"><span class="anexo">' + ic('camera', 14) + 'retrovisor.jpg</span><span class="anexo">' + ic('clip', 14) + 'documento-remocao.pdf</span><button type="button" class="m-tbtn">' + ic('plus', 16) + 'Anexar</button></div></div>' +
+    '</div></div><div class="m-sticky"><div class="m-sticky__apoio">' + (M.estado === 'offline' ? 'Sem sinal: a vistoria fica no aparelho e é enviada quando a conexão voltar.' : 'Falta a assinatura do responsável (ou a recusa registrada).') + '</div><div class="m-sticky__row"><button type="button" class="m-obtn">Voltar</button><button type="button" class="m-fbtn" disabled>Concluir vistoria</button></div></div></div>';
+}
+
+/* ─── estados ─── */
+function esqueleto() {
+  return '<div class="scr"><div class="scr__body"><div class="scr__pad"><span class="sk" style="display:block;height:44px;margin-top:12px"></span>' +
+    [1, 2, 3, 4, 5].map(function () { return '<div class="m-card" style="display:flex;gap:12px;padding:14px;margin-top:10px"><span class="sk" style="width:40px;height:40px;border-radius:10px"></span><span style="flex:1;display:flex;flex-direction:column;gap:8px"><span class="sk" style="width:60%;height:14px"></span><span class="sk" style="width:85%;height:11px"></span><span class="sk" style="width:45%;height:11px"></span></span></div>'; }).join('') +
+    '<span class="sr" role="status">Carregando as custódias…</span></div></div></div>';
+}
+function vazioEst(ico, cor, tit, txt, btn, btn2) {
+  return '<div class="scr"><div class="m-vazio">' + '<span class="m-vazio__c" style="color:' + cor + '">' + ic(ico, 44) + '</span><h3>' + tit + '</h3><p>' + txt + '</p>' + (btn ? '<button type="button" class="m-obtn">' + btn + '</button>' : '') + (btn2 ? '<button type="button" class="m-tbtn" style="margin-top:6px">' + btn2 + '</button>' : '') + '</div></div>';
+}
+function tela() {
+  const e = M.estado;
+  if (e === 'vistoria' || e === 'conflito') return '<div class="scr scr--col">' + passoItens() + '</div>';
+  if (e === 'assinaturas') return '<div class="scr scr--col">' + passoAss() + '</div>';
+  if (e === 'semmodelo') return hdr('Vistoria de pátio', 'EXM2T08 · Reboque', true) + vazioEst('file', '#D97706', 'Sem formulário para reboque', 'Ainda não há formulário de vistoria de entrada publicado para reboque. Peça ao responsável pelos modelos de checklist para publicar um.', 'Voltar à lista') + nav();
+  let corpo;
+  if (e === 'carregando') corpo = esqueleto();
+  else if (e === 'vazio') corpo = vazioEst('checkCircle', '#059669', 'Nenhum veículo para vistoriar', 'Todas as custódias do Pátio Central já têm vistoria de entrada.', ic('refresh', 18) + 'Atualizar');
+  else if (e === 'erro') corpo = vazioEst('alert', '#DC2626', 'Não foi possível carregar', 'Não conseguimos buscar as custódias do pátio. Verifique a conexão e tente de novo.', ic('refresh', 18) + 'Tentar de novo');
+  else if (e === 'acesso') corpo = vazioEst('lock', '#64748B', 'Acesso não permitido', 'O seu perfil não faz vistoria de pátio. Fale com o responsável pelo pátio.', null);
+  else if (e === 'semloc') corpo = vazioEst('mapPin', '#2563EB', 'Localização obrigatória', 'A vistoria de pátio registra onde foi feita. Ative a localização do aparelho para começar.', ic('mapPin', 18) + 'Ativar localização', 'Agora não');
+  else corpo = { a: entradaA, b: entradaB, c: entradaC }[M.opcao]();
+  return hdr('Vistoria de pátio', 'Pátio Central · veículos sem OS', true, e === 'acesso' || e === 'erro' ? '' : '<button type="button" class="m-iconbtn" aria-label="Atualizar">' + ic('refresh', 20) + '</button>') + corpo + nav();
+}
+function render() {
+  $('#status-ic').innerHTML = statusIc();
+  $('[data-view="' + M.opcao + '"]').innerHTML = '<div class="scr scr--col">' + tela() + '</div>';
+  const l = LADO[M.opcao];
+  $('#lado-tit').textContent = l[0]; $('#lado-desc').textContent = l[1]; $('#lado-lista').innerHTML = l[2].map(function (x) { return '<li>' + esc(x) + '</li>'; }).join('');
+}
+document.addEventListener('click', function (e) {
+  const t = e.target; const f = F[M.opcao];
+  const fi = t.closest('[data-filtro]'); if (fi) { f.filtro = f.filtro === fi.dataset.filtro ? null : fi.dataset.filtro; render(); return; }
+  if (t.closest('[data-limpa]')) { f.filtro = null; render(); return; }
+  const ab = t.closest('[data-abre]'); if (ab && !t.closest('.c-comecar') && M.opcao === 'c') { /* nada */ }
+  if (ab) { const x = L.find(function (y) { return y.p === ab.dataset.abre; }); M.estado = x && x.tipo === 'Reboque' ? 'semmodelo' : 'vistoria'; $$('[data-estado]').forEach(function (b) { b.setAttribute('aria-pressed', String(b.dataset.estado === M.estado)); }); render(); gravaHash(); return; }
+  const ln = t.closest('[data-linha]'); if (ln) { f.aberto = f.aberto === ln.dataset.linha ? null : ln.dataset.linha; render(); const n = $('[data-linha="' + ln.dataset.linha + '"]'); if (n) n.focus(); }
+});
+document.addEventListener('keydown', function (e) {
+  const ln = e.target.closest && e.target.closest('[data-linha]');
+  if (ln && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); ln.click(); }
+  if (e.key === 'Escape' && M.opcao === 'c' && F.c.aberto) { const p = F.c.aberto; F.c.aberto = null; render(); const n = $('[data-linha="' + p + '"]'); if (n) n.focus(); }
+});
+liga(ROT, render);
+
+</script>
+</body>
+</html>
