@@ -59,13 +59,18 @@ export type PainelPatiosViewProps = {
   exportError?: string | null;
 };
 
-// Ícone e cor de cada indicador (paleta das telas padronizadas, a mesma do `KpiStatCard` da Auditoria).
+// Ícone e cor de cada indicador, só por token de status (a catraca de cores do B-PADRAO-00 não aceita hex novo);
+// o fundo do ícone é o mesmo token clareado sobre o painel, como em `ChecklistEditorLockViews`.
+function statusLook(icon: LucideIcon, token: string): { readonly icon: LucideIcon; readonly color: string; readonly bg: string } {
+  return { icon, color: `var(${token})`, bg: `color-mix(in srgb, var(${token}) 10%, var(--surface-panel))` };
+}
+
 const INDICATOR_LOOK: Record<StatisticIndicatorKey, { readonly icon: LucideIcon; readonly color: string; readonly bg: string }> = {
-  apprehended: { icon: CarFront, color: "#2563EB", bg: "#EFF6FF" },
-  released: { icon: LogOut, color: "#15803D", bg: "#F0FDF4" },
-  renajud: { icon: ShieldAlert, color: "#B45309", bg: "#FFFBEB" },
-  theft: { icon: Siren, color: "#B91C1C", bg: "#FEF2F2" },
-  financial_pending: { icon: Wallet, color: "#7C3AED", bg: "#F5F3FF" },
+  apprehended: statusLook(CarFront, "--color-status-info"),
+  released: statusLook(LogOut, "--color-status-success"),
+  renajud: statusLook(ShieldAlert, "--color-status-warning"),
+  theft: statusLook(Siren, "--color-status-danger"),
+  financial_pending: statusLook(Wallet, "--color-status-pending"),
 };
 
 // E3.2 — a dica do card "Pendências Financeiras" (a união decidida pelo dono, D-DONO-0612-M13-06).
@@ -75,8 +80,9 @@ const statsStackStyle: CSSProperties = { display: "grid", gap: "var(--space-12, 
 const periodFormStyle: CSSProperties = { display: "flex", alignItems: "flex-end", gap: "var(--space-10, 10px)", flexWrap: "wrap" };
 const periodFieldStyle: CSSProperties = { minWidth: 150 };
 const statsNoteStyle: CSSProperties = { margin: 0, fontSize: 12, color: "var(--text-secondary)" };
-const COLOR_ENTRIES = "#2563eb";
-const COLOR_RELEASES = "#ef4444";
+// Legenda por token: as linhas do `MonthSeriesChart` têm cor própria, fixa no componente da biblioteca (fora do escopo).
+const COLOR_ENTRIES = "var(--color-status-info)";
+const COLOR_RELEASES = "var(--color-chart-outflow)";
 
 function indicatorHint(indicator: StatisticIndicator): string {
   return indicator.percent === null ? "—" : `${formatStatisticPercent(indicator.percent)} dos apreendidos`;
@@ -418,7 +424,7 @@ function StatisticsSection({
           </form>
         </div>
         {periodError ? (
-          <p role="alert" style={{ ...statsNoteStyle, color: "var(--color-danger, #DC2626)" }}>
+          <p role="alert" style={{ ...statsNoteStyle, color: "var(--color-status-danger)" }}>
             {periodError}
           </p>
         ) : null}

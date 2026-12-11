@@ -255,7 +255,7 @@ test("sem andaime de dev na UI (§11) — nenhum PLANNED/TODO/código de tela ou
 });
 
 // ── B-LEG-M13-06 (06b) — período, 5 indicadores que filtram, lista analítica, gráfico mensal e exportação ─────────
-// O contrato é o da 06a (#783): a UI não soma nem refiltra; contagem, percentual, filtro e ordem vêm do servidor.
+// O contrato é o da 06a (PR 783): a UI não soma nem refiltra; contagem, percentual, filtro e ordem vêm do servidor.
 
 function cardButton(html: string, label: string): string | null {
   const match = html.match(new RegExp(`<button[^>]*class="pat-kpi pat-kpi--clickable"[^>]*aria-label="${label}[^"]*"[^>]*>`));

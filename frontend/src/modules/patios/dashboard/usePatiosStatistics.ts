@@ -7,7 +7,7 @@ import { usePermissions } from "../../../providers/PermissionProvider";
 import { useTenantContext } from "../../../providers/TenantProvider";
 import { ApiError, apiBlobRequest, apiRequest } from "../../../services/api/client";
 
-// B-LEG-M13-06 (06b) — estatísticas por período do painel de pátios. Consome o contrato da 06a (#783):
+// B-LEG-M13-06 (06b) — estatísticas por período do painel de pátios. Consome o contrato da 06a (PR 783):
 // GET /patios/dashboard/summary?startDate&endDate[&indicator][&format], sob impound:read (a exportação exige
 // reports:export, conferida no servidor). A UI NÃO soma nem refiltra: contagem, percentual, filtro da lista e ordem das
 // linhas vêm do servidor (E4.6). O tenant vem do ator autenticado; nenhum parâmetro de organização vai na query.
