@@ -51,17 +51,17 @@
     },
     {
       "kind": "add",
-      "key": "L1\tsrc/modules/legacy-import/media/ingest.ts\t-.persistPendingSignatureOnTx\ttx.historicalAttachment\thistoricalAttachment.create\thistorical_attachments\tPARAMETRO(tx)\t×1",
+      "key": "L1\tsrc/modules/legacy-import/legacy-import-prisma.repository.ts\t-.persistPendingSignatureOnTx\ttx.historicalAttachment\thistoricalAttachment.create\thistorical_attachments\tPARAMETRO(tx)\t×1",
       "reason": "B-LEG-M02-15b: persistPendingSignatureOnTx recebe tx de withTenantRls(client, tenantId, ...) (PrismaLegacyMediaPersistence.storePendingSignature e o executor M02); historicalAttachment.create inclui tenant_id nos dados (tabela FORCE RLS). O bloco nao publica rota nem instancia o repositorio com o cliente global."
     },
     {
       "kind": "add",
-      "key": "L1\tsrc/modules/legacy-import/media/ingest.ts\t-.persistPendingSignatureOnTx\ttx.historicalAttachment\thistoricalAttachment.findFirst\thistorical_attachments\tPARAMETRO(tx)\t×1",
+      "key": "L1\tsrc/modules/legacy-import/legacy-import-prisma.repository.ts\t-.persistPendingSignatureOnTx\ttx.historicalAttachment\thistoricalAttachment.findFirst\thistorical_attachments\tPARAMETRO(tx)\t×1",
       "reason": "B-LEG-M02-15b: persistPendingSignatureOnTx recebe tx de withTenantRls(client, tenantId, ...) (PrismaLegacyMediaPersistence.storePendingSignature e o executor M02); historicalAttachment.findFirst filtra por tenant_id no where. O bloco nao publica rota nem instancia o repositorio com o cliente global."
     },
     {
       "kind": "add",
-      "key": "L1\tsrc/modules/legacy-import/media/ingest.ts\t-.persistPendingSignatureOnTx\ttx.historicalAttachment\thistoricalAttachment.update\thistorical_attachments\tPARAMETRO(tx)\t×1",
+      "key": "L1\tsrc/modules/legacy-import/legacy-import-prisma.repository.ts\t-.persistPendingSignatureOnTx\ttx.historicalAttachment\thistoricalAttachment.update\thistorical_attachments\tPARAMETRO(tx)\t×1",
       "reason": "B-LEG-M02-15b: persistPendingSignatureOnTx recebe tx de withTenantRls(client, tenantId, ...) (PrismaLegacyMediaPersistence.storePendingSignature e o executor M02); historicalAttachment.update filtra por tenant_id no where (tenant_id_id). O bloco nao publica rota nem instancia o repositorio com o cliente global."
     }
   ]

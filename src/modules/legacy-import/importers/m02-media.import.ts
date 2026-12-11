@@ -12,10 +12,8 @@ import type { Prisma, PrismaClient } from "@prisma/client";
 import { withTenantRls } from "../../../database/rls.js";
 import { legacyIssueKeyRef } from "../legacy-import-issues.service.js";
 import type { LegacyImportIssueDraft } from "../legacy-import-issues.types.js";
-import {
-  persistPendingSignatureOnTx,
-  type LegacyMediaObjectStore,
-} from "../media/ingest.js";
+import { persistPendingSignatureOnTx } from "../legacy-import-prisma.repository.js";
+import type { LegacyMediaObjectStore } from "../media/ingest.js";
 import { verifyLegacyMediaBuffer } from "../media/verify.js";
 import {
   planLegacyM02Media,

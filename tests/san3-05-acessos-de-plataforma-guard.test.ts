@@ -1218,15 +1218,15 @@ const NOVAS: ReadonlyMap<string, string> = new Map([
     "B-LEG-M02-15b: upsertManifestRow recebe tx de withTenantRls(client, tenantId, ...) via applyLegacyM02Media; historicalAttachment.update filtra por tenant_id no where (tenant_id_id). O bloco nao publica rota nem instancia o repositorio com o cliente global.",
   ],
   [
-    k("L1", "src/modules/legacy-import/media/ingest.ts", "-.persistPendingSignatureOnTx", "tx.historicalAttachment", "historicalAttachment.create", "historical_attachments", "PARAMETRO(tx)", "×1"),
+    k("L1", "src/modules/legacy-import/legacy-import-prisma.repository.ts", "-.persistPendingSignatureOnTx", "tx.historicalAttachment", "historicalAttachment.create", "historical_attachments", "PARAMETRO(tx)", "×1"),
     "B-LEG-M02-15b: persistPendingSignatureOnTx recebe tx de withTenantRls(client, tenantId, ...) (PrismaLegacyMediaPersistence.storePendingSignature e o executor M02); historicalAttachment.create inclui tenant_id nos dados (tabela FORCE RLS). O bloco nao publica rota nem instancia o repositorio com o cliente global.",
   ],
   [
-    k("L1", "src/modules/legacy-import/media/ingest.ts", "-.persistPendingSignatureOnTx", "tx.historicalAttachment", "historicalAttachment.findFirst", "historical_attachments", "PARAMETRO(tx)", "×1"),
+    k("L1", "src/modules/legacy-import/legacy-import-prisma.repository.ts", "-.persistPendingSignatureOnTx", "tx.historicalAttachment", "historicalAttachment.findFirst", "historical_attachments", "PARAMETRO(tx)", "×1"),
     "B-LEG-M02-15b: persistPendingSignatureOnTx recebe tx de withTenantRls(client, tenantId, ...) (PrismaLegacyMediaPersistence.storePendingSignature e o executor M02); historicalAttachment.findFirst filtra por tenant_id no where. O bloco nao publica rota nem instancia o repositorio com o cliente global.",
   ],
   [
-    k("L1", "src/modules/legacy-import/media/ingest.ts", "-.persistPendingSignatureOnTx", "tx.historicalAttachment", "historicalAttachment.update", "historical_attachments", "PARAMETRO(tx)", "×1"),
+    k("L1", "src/modules/legacy-import/legacy-import-prisma.repository.ts", "-.persistPendingSignatureOnTx", "tx.historicalAttachment", "historicalAttachment.update", "historical_attachments", "PARAMETRO(tx)", "×1"),
     "B-LEG-M02-15b: persistPendingSignatureOnTx recebe tx de withTenantRls(client, tenantId, ...) (PrismaLegacyMediaPersistence.storePendingSignature e o executor M02); historicalAttachment.update filtra por tenant_id no where (tenant_id_id). O bloco nao publica rota nem instancia o repositorio com o cliente global.",
   ],
 ]);

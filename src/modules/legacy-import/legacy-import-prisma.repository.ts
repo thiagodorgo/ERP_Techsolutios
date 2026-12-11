@@ -21,7 +21,7 @@ import type { LegacyDepartmentRow, LegacyDepartmentUserRow } from "./importers/d
 import { planLegacyBranches, type LegacySectorRow, type LegacyUopRow } from "./importers/branches.js";
 import { applyLegacyM09Foundation, type M09ProjectionTarget } from "./importers/m09.import.js";
 import { applyLegacyM02Inspections } from "./importers/m02.import.js";
-import { persistPendingSignatureOnTx, type LegacyMediaPersistence } from "./media/ingest.js";
+import type { LegacyMediaPersistence } from "./media/ingest.js";
 
 export class PrismaLegacyImportRepository implements LegacyImportRepository {
   constructor(private readonly client: PrismaClient) {}
@@ -979,6 +979,79 @@ export class PrismaLegacyMediaPersistence implements LegacyMediaPersistence {
   ): Promise<{ readonly id: string; readonly replayed: boolean }> {
     return withTenantRls(this.client, input.tenantId, (tx) => persistPendingSignatureOnTx(tx, input));
   }
+}
+
+export async function persistPendingSignatureOnTx(
+  tx: Prisma.TransactionClient,
+  input: {
+    readonly tenantId: string;
+    readonly historicalRecordId: string;
+    readonly sourceTable: string;
+    readonly sourceColumn: string;
+    readonly kind: "photo" | "signature";
+    readonly storageProvider: "local" | "s3";
+    readonly storageKey: string;
+    readonly checksumSha256: string;
+    readonly sizeBytes: bigint;
+    readonly manifestRef: string;
+    readonly importBatchId: string;
+    readonly integrityVerifiedAt: Date;
+    readonly contentCheckApprovedAt: Date;
+    readonly actorUserId?: string | null;
+  },
+): Promise<{ readonly id: string; readonly replayed: boolean }> {
+  const existing = await tx.historicalAttachment.findFirst({
+    where: {
+      tenant_id: input.tenantId,
+      historical_record_id: input.historicalRecordId,
+      source_table: input.sourceTable,
+      source_column: input.sourceColumn,
+    },
+  });
+  if (existing !== null) {
+    if (existing.status === "stored") {
+      if (existing.checksum_sha256 === input.checksumSha256) return { id: existing.id, replayed: true };
+      throw new Error("legacy_media_ingest_failed:source_record_changed");
+    }
+    const updated = await tx.historicalAttachment.update({
+      where: { tenant_id_id: { tenant_id: input.tenantId, id: existing.id } },
+      data: {
+        kind: input.kind,
+        status: "stored",
+        storage_provider: input.storageProvider,
+        storage_key: input.storageKey,
+        checksum_sha256: input.checksumSha256,
+        size_bytes: input.sizeBytes,
+        manifest_ref: input.manifestRef,
+        import_batch_id: input.importBatchId,
+        integrity_verified_at: input.integrityVerifiedAt,
+        content_check_approved_at: input.contentCheckApprovedAt,
+        updated_by: input.actorUserId ?? null,
+      },
+    });
+    return { id: updated.id, replayed: false };
+  }
+  const created = await tx.historicalAttachment.create({
+    data: {
+      tenant_id: input.tenantId,
+      historical_record_id: input.historicalRecordId,
+      source_table: input.sourceTable,
+      source_column: input.sourceColumn,
+      kind: input.kind,
+      status: "stored",
+      storage_provider: input.storageProvider,
+      storage_key: input.storageKey,
+      checksum_sha256: input.checksumSha256,
+      size_bytes: input.sizeBytes,
+      manifest_ref: input.manifestRef,
+      import_batch_id: input.importBatchId,
+      integrity_verified_at: input.integrityVerifiedAt,
+      content_check_approved_at: input.contentCheckApprovedAt,
+      created_by: input.actorUserId ?? null,
+      updated_by: input.actorUserId ?? null,
+    },
+  });
+  return { id: created.id, replayed: false };
 }
 
 function dispatchStatusForCall(status: string): string {
