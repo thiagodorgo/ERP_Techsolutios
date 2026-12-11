@@ -36,11 +36,11 @@ if (!connectionString) {
           SELECT '${roleId}',id FROM permissions WHERE key='financial_entries:update';
         INSERT INTO user_permission_grants
           (tenant_id,user_id,permission_id,effect,starts_at,expires_at,revoked_at,reason,created_by,updated_by)
-        SELECT '${tenantId}','${actorIds[0]}',id,'allow',now()-interval '1 day',now()+interval '1 day',NULL,'ativo allow','${actorIds[0]}','${actorIds[0]}' FROM permissions WHERE key='financial_entries:update'
-        UNION ALL SELECT '${tenantId}','${actorIds[1]}',id,'deny',now()-interval '1 day',now()+interval '1 day',NULL,'ativo deny','${actorIds[1]}','${actorIds[1]}' FROM permissions WHERE key='financial_entries:update'
+        SELECT '${tenantId}'::uuid,'${actorIds[0]}'::uuid,id,'allow',now()-interval '1 day',now()+interval '1 day',NULL::timestamptz,'ativo allow','${actorIds[0]}'::uuid,'${actorIds[0]}'::uuid FROM permissions WHERE key='financial_entries:update'
+        UNION ALL SELECT '${tenantId}','${actorIds[1]}',id,'deny',now()-interval '1 day',now()+interval '1 day',NULL::timestamptz,'ativo deny','${actorIds[1]}','${actorIds[1]}' FROM permissions WHERE key='financial_entries:update'
         UNION ALL SELECT '${tenantId}','${actorIds[2]}',id,'allow',now()-interval '2 day',now()+interval '1 day',now()-interval '1 day','revogado','${actorIds[2]}','${actorIds[2]}' FROM permissions WHERE key='financial_entries:update'
-        UNION ALL SELECT '${tenantId}','${actorIds[3]}',id,'allow',now()-interval '2 day',now()-interval '1 day',NULL,'expirado','${actorIds[3]}','${actorIds[3]}' FROM permissions WHERE key='financial_entries:update'
-        UNION ALL SELECT '${tenantId}','${actorIds[4]}',id,'allow',now()+interval '1 day',now()+interval '2 day',NULL,'futuro','${actorIds[4]}','${actorIds[4]}' FROM permissions WHERE key='financial_entries:update';
+        UNION ALL SELECT '${tenantId}','${actorIds[3]}',id,'allow',now()-interval '2 day',now()-interval '1 day',NULL::timestamptz,'expirado','${actorIds[3]}','${actorIds[3]}' FROM permissions WHERE key='financial_entries:update'
+        UNION ALL SELECT '${tenantId}','${actorIds[4]}',id,'allow',now()+interval '1 day',now()+interval '2 day',NULL::timestamptz,'futuro','${actorIds[4]}','${actorIds[4]}' FROM permissions WHERE key='financial_entries:update';
       `);
       const before = await db.$queryRawUnsafe<Array<{ indexname: string; indexdef: string }>>(
         "SELECT indexname,indexdef FROM pg_indexes WHERE schemaname='public' AND tablename='financial_entries' ORDER BY indexname",
