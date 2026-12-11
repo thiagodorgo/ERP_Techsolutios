@@ -91,6 +91,8 @@ test("charging-entry-routes — papéis, dois portões e tenant", async () => wi
   assert.equal((await api.post(api.a, processA, body, ["charging:create"])).status, 403);
   const foreign = await api.post(api.a, processB, body);
   assert.equal(foreign.status, 404); assert.equal(foreign.body.error.reason, "process_not_found");
+  const foreignRead = await api.get(api.a, processB);
+  assert.equal(foreignRead.status, 404); assert.equal(foreignRead.body.error.reason, "process_not_found");
   assert.equal((await api.get(api.a, processA, ["screen:impound_charges"])).status, 403);
 }));
 

@@ -253,6 +253,9 @@ export class ChargeService {
 
   async getEntryComposition(actor: ChargeActorContext, processId: string) {
     const normalizedId = parseRequiredUuid(processId, "processId");
+    if (!await this.repository.loadAccrualContext(actor.tenantId, normalizedId)) {
+      throw new ChargeError(404, "CHARGE_PROCESS_NOT_FOUND", "process_not_found", "Custody process was not found.");
+    }
     const receipt = await this.repository.getEntryComposition(actor.tenantId, normalizedId);
     return receipt
       ? { registered: true, exempt: receipt.exempt, exemptionReason: receipt.exemptionReason ?? null, itemCount: receipt.chargeIds.length, createdAt: receipt.createdAt }
