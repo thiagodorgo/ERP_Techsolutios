@@ -400,7 +400,7 @@ test("U-4: consume prioriza release_daily_charges_missing quando shortfall>0 e h
   const releaseRepo = getMemoryReleaseRepositoryForTests();
   releaseRepo.setConsumeGateForTests(
     async () => ({ errors: 0 }),
-    async () => ({ persistedDailyCount: 0, exigibleCount: 1, debtsSettled: true }),
+    async () => ({ persistedDailyCount: 0, exigibleCount: 1, debtsSettled: true, reconciliationConsistent: true }),
   );
   const release = createMemoryReleaseService() as unknown as {
     chargeState: (tenantId: string, processId: string, now: Date) => Promise<{

@@ -73,6 +73,7 @@ export class InMemoryReleaseRepository implements ReleaseRepository {
       readonly persistedDailyCount: number;
       readonly exigibleCount: number;
       readonly debtsSettled: boolean;
+      readonly reconciliationConsistent: boolean;
     } | undefined>,
   ) {}
 
@@ -259,6 +260,9 @@ export class InMemoryReleaseRepository implements ReleaseRepository {
       if (!chargeState) {
         throw new ReleaseError(409, "RELEASE_GUARD_FAILED", "release_gate_unresolved", "Release gate state could not be resolved.");
       }
+      if (!chargeState.reconciliationConsistent) {
+        throw new ReleaseError(409, "RELEASE_GUARD_FAILED", "release_reconciliation_pending", "Over-accrued daily charges must be reconciled before release.");
+      }
       if (chargeState.persistedDailyCount < input.chargeBasis.expectedDailyCount) {
         throw new ReleaseError(409, "RELEASE_GUARD_FAILED", "release_daily_charges_missing", "Required daily charges are still missing from the ledger.");
       }
@@ -435,6 +439,7 @@ export class InMemoryReleaseRepository implements ReleaseRepository {
       readonly persistedDailyCount: number;
       readonly exigibleCount: number;
       readonly debtsSettled: boolean;
+      readonly reconciliationConsistent: boolean;
     } | undefined>,
   ): void {
     this.closeDailiesForConsume = closeDailies;
