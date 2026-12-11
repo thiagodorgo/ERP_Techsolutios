@@ -522,6 +522,8 @@ function buildViewFilters(input: ListFinancialTitleInput): Prisma.Sql[] {
   if (input.partyType !== undefined) filters.push(Prisma.sql`party_type = ${input.partyType}`);
   if (input.partyId !== undefined) filters.push(Prisma.sql`party_id = ${input.partyId}::uuid`);
   if (input.costCenterId !== undefined) filters.push(Prisma.sql`cost_center_id = ${input.costCenterId}::uuid`);
+  // B-LEG-M12-08b-a (§3, t2-14) — "sem centro de custo" é IS NULL, nunca igualdade com texto ou UUID.
+  if (input.withoutCostCenter === true) filters.push(Prisma.sql`cost_center_id IS NULL`);
   if (input.financialCategoryId !== undefined) filters.push(Prisma.sql`financial_category_id = ${input.financialCategoryId}::uuid`);
   if (input.originCategoryId !== undefined) filters.push(Prisma.sql`origin_category_id = ${input.originCategoryId}::uuid`);
   if (input.documentTypeId !== undefined) filters.push(Prisma.sql`document_type_id = ${input.documentTypeId}::uuid`);
@@ -560,6 +562,7 @@ function buildWhere(input: ListFinancialTitleInput): Prisma.FinancialTitleWhereI
   if (input.status !== undefined) and.push({ status: input.status });
   if (input.partyType !== undefined) and.push({ party_type: input.partyType });
   if (input.costCenterId !== undefined) and.push({ cost_center_id: input.costCenterId });
+  if (input.withoutCostCenter === true) and.push({ cost_center_id: null });
   if (input.financialCategoryId !== undefined) and.push({ financial_category_id: input.financialCategoryId });
   // B-LEG-M04-01 — filtro por caixa/conta de liquidação prevista (financeiro-001 "Caixa"; T-12).
   if (input.accountId !== undefined) and.push({ account_id: input.accountId });

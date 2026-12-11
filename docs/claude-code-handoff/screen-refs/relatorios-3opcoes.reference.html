@@ -1,0 +1,1786 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Relatórios · Entradas e saídas · Remoções e guarda · 3 opções (Claude) · Pátio Sul</title>
+<style>
+/* ─── SIDEBAR E SHELL DE PRODUÇÃO (sidebar-patiosul.reference.html; Sidebar.tsx, AppShell.tsx) ─── */
+/* ==========================================================================================================
+   REFERÊNCIA RENDERIZADA da sidebar da marca Pátio Sul ERP no shell da organização (CLAUDE.md §11; bloco
+   B-MARCA-LOGIN-SIDEBAR, fatia S1, passo 2 da seção 6.3 do plano).
+   - O desenho é o modelo aprovado pelo dono em 27/11/2026 (D-DONO-2711-SIDEBAR-MODELO-VIDEO), na maquete da
+     plataforma, aplicado ao menu que JÁ existe no shell da organização: grupos, itens, ordem e ícones saem do
+     buildSidebarNav da origin/main 201c503892ecb734883af9d86fe97246bb0c8c62 para o perfil de administrador (7 grupos,
+     52 itens), sem itens escondidos e sem o Painel do grupo. O menu rola dentro da sidebar.
+   - Respostas do dono aplicadas (27/11): sb-03 amarelo · sb-04 sidebar (sem barra de cima) · sb-05 topo ·
+     sb-06 contadores reais · sb-07 flutua. A sb-01 vale para o console da plataforma; aqui ficam os 7 grupos.
+   - Dois estados: aberta (236 px) e recolhida (74 px). O botão redondo da borda alterna; com #recolhida no fim
+     do endereço, a página abre recolhida.
+   - Números de exemplo: 7 não lidas e 120 aprovações pendentes (aparece "99+"). No sistema, só número
+     real, das leituras que o AppShell já faz; zero não aparece.
+   - Cor só por variável: os tokens --ps-* do DESIGN_SYSTEM.md (seção "Marca Pátio Sul ERP") e os da sidebar
+     (plano 4.1 com a Emenda 2, E2.4). Os valores de apoio sem token no plano estão marcados como "apoio".
+   - Nomes fictícios: "Organização Exemplo" e "Usuário Exemplo".
+   - Os links não navegam (é uma referência); clicar num item só move o destaque.
+   - Montada por um Claude (D-DESIGN-SO-CLAUDE), fora do repositório, a partir da maquete aprovada, que não entra
+     no repositório. Abaixo da tela, a "camada de revisão" é nota para quem confere e não faz parte da tela.
+   ========================================================================================================== */
+*,*::before,*::after{box-sizing:border-box}
+html,body{margin:0}
+html{-webkit-text-size-adjust:100%}
+
+/* ---------- tokens ---------- */
+:root{
+  /* pilha de fontes do sistema (frontend/src/styles/tokens/tokens.css, l.70-71) */
+  --font-sans:Inter,ui-sans-serif,system-ui,-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;
+  --font-mono:"Roboto Mono","SFMono-Regular",Consolas,monospace;
+  /* marca, já na main (fatia L, tokens.css) */
+  --ps-grafite:#3A3E3E;
+  --ps-grafite-fundo:#2B2E2E;
+  --ps-painel:linear-gradient(155deg,#6F7373 0%,#4C5050 45%,#2B2E2E 100%);
+  --ps-amarelo:#FDC300;
+  --ps-sobre-amarelo:#1A1A1A;
+  --ps-superficie:#FFFFFF;
+  --ps-texto:#232626;
+  --ps-texto-mudo:#585C5C;
+  --ps-fio:#E4E4E0;
+  /* sidebar: plano, seção 4.1, com a Emenda 2 (E2.4) */
+  --ps-sb-vidro:linear-gradient(180deg,rgba(78,82,82,.66),rgba(36,39,39,.78));
+  --ps-sb-desfoque:blur(18px) saturate(140%);
+  --ps-sb-solido:#34383A;
+  --ps-sb-texto:#DCDCD8;
+  --ps-sb-texto-forte:#FFFFFF;
+  --ps-sb-rotulo:rgba(255,255,255,.80);
+  --ps-sb-contador:#BF0000;
+  --ps-sb-ok:#5BD66B;
+  --ps-sb-ativo-fundo:#FDC300;
+  --ps-sb-ativo-texto:#1A1A1A;
+  /* apoio: valores literais da maquete, SEM token no plano (o dev decide: classe .ps-sb… em marca.css ou --ps-sb-*, só acréscimo) */
+  --ps-sb-brasa:radial-gradient(42% 60% at 6% 100%,rgba(184,64,30,.45),rgba(184,64,30,0) 70%);
+  --ps-sb-borda:rgba(255,255,255,.11);
+  --ps-sb-sombra:inset 0 1px 0 rgba(255,255,255,.09),0 18px 40px rgba(0,0,0,.35);
+  --ps-sb-fio:rgba(255,255,255,.09);
+  --ps-sb-realce:rgba(255,255,255,.06);
+  --ps-sb-realce-hover:rgba(255,255,255,.08);
+  --ps-sb-btn-borda:rgba(255,255,255,.13);
+  --ps-sb-btn-hover:rgba(255,255,255,.13);
+  --ps-sb-btn-icone:#E9E9E6;
+  --ps-sb-marca-fundo:rgba(0,0,0,.28);
+  --ps-sb-marca-borda:rgba(255,255,255,.10);
+  --ps-sb-campo-fundo:rgba(0,0,0,.24);
+  --ps-sb-campo-texto:rgba(255,255,255,.60);
+  --ps-sb-campo-hover:rgba(255,255,255,.20);
+  --ps-sb-kbd-borda:rgba(255,255,255,.20);
+  --ps-sb-kbd-texto:rgba(255,255,255,.62);
+  --ps-sb-traco:rgba(255,255,255,.16);
+  --ps-sb-rolagem:rgba(255,255,255,.20);
+  --ps-sb-borda-botao:#F4F4F2;
+  --ps-sb-borda-botao-sombra:0 2px 8px rgba(0,0,0,.35);
+  --ps-conteudo-fundo:#F7F7F5;
+  --ps-conteudo-sombra:0 18px 40px rgba(0,0,0,.25);
+}
+
+body{background:var(--ps-grafite-fundo);color:var(--ps-texto);font-family:var(--font-sans);font-size:14px;line-height:1.5;-webkit-font-smoothing:antialiased}
+button{font:inherit}
+.ps-sr,
+[data-estado="recolhida"] .ps-sb__texto,
+[data-estado="recolhida"] .ps-sb__busca-texto,
+[data-estado="recolhida"] .ps-sb__nome,
+[data-estado="recolhida"] .ps-sb__info{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0 0 0 0);clip-path:inset(50%);white-space:nowrap;border:0}
+
+/* ---------- a tela: o shell solto (sb-07 = flutua) ---------- */
+.ps-palco{position:relative;height:100vh;min-height:600px;overflow:hidden}
+.ps-shell{position:absolute;inset:0;display:flex;background:var(--ps-painel)}
+.ps-shell::before{content:"";position:absolute;inset:0;background:var(--ps-sb-brasa);pointer-events:none}
+
+/* ---------- a sidebar: painel de vidro grafite, solto da borda ---------- */
+.ps-sb{position:relative;z-index:2;flex-shrink:0;width:236px;min-height:0;margin:12px 0 12px 12px;display:flex;flex-direction:column;
+  color:var(--ps-sb-texto);background:var(--ps-sb-vidro);border:1px solid var(--ps-sb-borda);border-radius:18px;box-shadow:var(--ps-sb-sombra);
+  -webkit-backdrop-filter:var(--ps-sb-desfoque);backdrop-filter:var(--ps-sb-desfoque);transition:width .18s ease}
+.ps-sb[data-estado="recolhida"]{width:74px}
+@supports not ((backdrop-filter:blur(1px)) or (-webkit-backdrop-filter:blur(1px))){.ps-sb{background:var(--ps-sb-solido)}}
+@media (prefers-reduced-motion:reduce){.ps-sb{transition:none}}
+.ps-sb :focus-visible{outline:2px solid var(--ps-amarelo);outline-offset:2px}
+
+/* botão de recolher/expandir, redondo, na borda (o ÚNICO botão com esse nome) */
+.ps-sb__borda{position:absolute;top:22px;right:-12px;z-index:3;width:24px;height:24px;padding:0;border:0;border-radius:50%;display:grid;place-items:center;
+  background:var(--ps-sb-borda-botao);color:var(--ps-texto);box-shadow:var(--ps-sb-borda-botao-sombra);cursor:pointer}
+.ps-sb__borda:hover{background:var(--ps-amarelo)}
+/* aberta: a área de 44 px da borda termina na borda do cartão (x 216..260); o sino fica 14 px à esquerda para caber (decisão do dono, 28/11) */
+.ps-sb__borda::before{content:"";position:absolute;left:50%;top:50%;width:44px;height:44px;transform:translate(calc(-50% - 9px),-50%)}
+/* recolhida: a área de 44 px da borda sobe 4 px e fica do lado de dentro do cartão (x 54..98), sem encostar na do sino */
+[data-estado="recolhida"] .ps-sb__borda::before{transform:translate(calc(-50% - 9px),calc(-50% - 4px))}
+/* foco da borda: filete escuro dos dois lados do anel amarelo, que cruza a sidebar e o cartão claro */
+.ps-sb__borda:focus-visible{box-shadow:0 0 0 6px var(--ps-sobre-amarelo),var(--ps-sb-borda-botao-sombra)}
+.ps-sb__chev-e,.ps-sb__chev-d{display:block;line-height:0}
+.ps-sb__chev-d,[data-estado="recolhida"] .ps-sb__chev-e{display:none}
+[data-estado="recolhida"] .ps-sb__chev-d{display:block}
+
+/* topo: marca + nome da organização + sino */
+.ps-sb__topo{display:flex;align-items:center;gap:10px;padding:14px 38px 10px 12px}
+[data-estado="recolhida"] .ps-sb__topo{flex-direction:column;gap:8px;padding:14px 0 6px}
+.ps-sb__marca{flex-shrink:0;width:38px;height:38px;display:grid;place-items:center;border-radius:11px;background:var(--ps-sb-marca-fundo);border:1px solid var(--ps-sb-marca-borda)}
+.ps-sb__marca img{display:block;width:32px;height:32px;object-fit:contain}
+.ps-sb__nome{flex:1;min-width:0;line-height:1.15}
+.ps-sb__nome b{display:block;font-size:15px;font-weight:800;letter-spacing:-.01em;color:var(--ps-sb-texto-forte)}
+.ps-sb__org{display:block;margin-top:2px;font-size:11px;font-weight:600;color:var(--ps-sb-rotulo);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+
+/* botões pequenos (sino, aparência): desenho de 32 px, área de clique de 44 px */
+.ps-sb__btn{position:relative;flex-shrink:0;width:32px;height:32px;padding:0;display:grid;place-items:center;border-radius:10px;
+  border:1px solid var(--ps-sb-btn-borda);background:var(--ps-sb-realce);color:var(--ps-sb-btn-icone);cursor:pointer;text-decoration:none}
+.ps-sb__btn:hover{background:var(--ps-sb-btn-hover)}
+.ps-alvo::before{content:"";position:absolute;left:50%;top:50%;width:max(44px,100%);height:max(44px,100%);transform:translate(-50%,-50%)}
+/* áreas que se tocam: a de cima fica por cima da de baixo (aparência > busca > itens do menu) */
+.ps-sb__usuario .ps-alvo::before{z-index:2}
+.ps-sb__busca::before{z-index:1}
+.ps-sb__bolha{position:absolute;top:-6px;right:-6px;min-width:18px;height:18px;padding:0 4px;border-radius:9px;display:grid;place-items:center;
+  background:var(--ps-sb-contador);color:var(--ps-sb-texto-forte);font-size:10px;font-weight:800;line-height:1;border:2px solid var(--ps-sb-solido)}
+
+/* quem entrou (sb-05 = topo): iniciais, nome, perfil e o gatilho de aparência; não é botão */
+.ps-sb__usuario{display:flex;align-items:center;gap:10px;min-width:0;margin:2px 10px 10px;padding:9px 10px;border-radius:13px;background:var(--ps-sb-realce);border:1px solid var(--ps-sb-fio)}
+[data-estado="recolhida"] .ps-sb__usuario{flex-direction:column;gap:12px;margin:2px auto 10px;padding:0;background:none;border:0}
+.ps-sb__avatar{position:relative;flex-shrink:0;width:34px;height:34px;border-radius:50%;display:grid;place-items:center;background:var(--ps-amarelo);color:var(--ps-sobre-amarelo);font-size:12.5px;font-weight:800}
+.ps-sb__avatar::after{content:"";position:absolute;right:-1px;bottom:-1px;width:10px;height:10px;border-radius:50%;background:var(--ps-sb-ok);border:2px solid var(--ps-grafite)}
+.ps-sb__info{flex:1;min-width:0;line-height:1.2}
+.ps-sb__info b{display:block;font-size:13px;color:var(--ps-sb-texto-forte);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.ps-sb__info small{display:block;font-size:11px;color:var(--ps-sb-rotulo);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+
+/* busca: abre a paleta de comandos (Ctrl+K continua) */
+.ps-sb__busca{position:relative;flex-shrink:0;display:flex;align-items:center;gap:8px;width:calc(100% - 20px);height:36px;margin:0 10px 6px;padding:0 10px;
+  border-radius:10px;border:1px solid var(--ps-sb-fio);background:var(--ps-sb-campo-fundo);color:var(--ps-sb-campo-texto);font-size:12.5px;text-align:left;cursor:pointer}
+.ps-sb__busca:hover{border-color:var(--ps-sb-campo-hover)}
+.ps-sb__busca svg{flex-shrink:0}
+.ps-sb__busca-texto{flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.ps-sb__kbd{flex-shrink:0;margin-left:auto;padding:2px 5px;border-radius:5px;border:1px solid var(--ps-sb-kbd-borda);color:var(--ps-sb-kbd-texto);font:600 10px/1.2 var(--font-mono)}
+[data-estado="recolhida"] .ps-sb__busca{width:44px;margin:0 auto 4px;padding:0;justify-content:center}
+[data-estado="recolhida"] .ps-sb__kbd{display:none}
+
+/* o menu: um único nav, "Menu principal"; rola por dentro */
+.ps-sb__menu{flex:1;min-height:0;overflow-y:auto;padding:0 10px 10px;scrollbar-width:thin;scrollbar-color:var(--ps-sb-rolagem) transparent}
+/* o Tab traz o item à vista com folga para o anel de foco inteiro (contorno de 2 px + afastamento de 2 px) */
+.ps-sb__menu{scroll-padding-block:4px}
+[data-estado="recolhida"] .ps-sb__menu{padding:0 0 10px}
+.ps-sb__grupo{margin-top:12px}
+.ps-sb__rotulo{margin:0;padding:2px 10px 6px;font-size:10px;font-weight:800;letter-spacing:.16em;text-transform:uppercase;white-space:nowrap;color:var(--ps-sb-rotulo)}
+[data-estado="recolhida"] .ps-sb__rotulo{width:30px;height:1px;margin:4px auto 8px;padding:0;font-size:0;letter-spacing:0;overflow:hidden;background:var(--ps-sb-traco)}
+.ps-sb__lista{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:2px}
+[data-estado="recolhida"] .ps-sb__lista{align-items:center}
+
+/* item: link de 44 px; ativo em faixa amarela cheia (sb-03) */
+.ps-sb__item{position:relative;display:flex;align-items:center;gap:11px;width:100%;height:44px;padding:0 10px;border:0;border-radius:10px;
+  background:transparent;color:var(--ps-sb-texto);font:500 13.5px/1.2 var(--font-sans);text-align:left;text-decoration:none;cursor:pointer}
+.ps-sb__item svg{flex-shrink:0}
+.ps-sb__item:hover{background:var(--ps-sb-realce-hover);color:var(--ps-sb-texto-forte)}
+.ps-sb__texto{flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.ps-sb__cont{flex-shrink:0;min-width:20px;height:20px;padding:0 6px;border-radius:10px;display:grid;place-items:center;
+  background:var(--ps-sb-contador);color:var(--ps-sb-texto-forte);font-size:11px;font-weight:800;line-height:1}
+.ps-sb__item[aria-current="page"],.ps-amostra .ps-sb__item[data-ativo]{background:var(--ps-sb-ativo-fundo);color:var(--ps-sb-ativo-texto);font-weight:700}
+.ps-sb__item[aria-current="page"] .ps-sb__cont,.ps-amostra .ps-sb__item[data-ativo] .ps-sb__cont{background:var(--ps-sb-ativo-texto);color:var(--ps-sb-ativo-fundo)}
+[data-estado="recolhida"] .ps-sb__item{width:44px;padding:0;justify-content:center}
+[data-estado="recolhida"] .ps-sb__cont{position:absolute;top:2px;right:0;min-width:17px;height:17px;padding:0 4px;font-size:9.5px;border:2px solid var(--ps-sb-solido)}
+
+/* Sair: por último, à parte, fora das listas e fora da área que rola */
+.ps-sb__fim{flex-shrink:0;padding:8px 10px 10px;border-top:1px solid var(--ps-sb-fio)}
+[data-estado="recolhida"] .ps-sb__fim{display:flex;justify-content:center;padding:8px 0 10px}
+
+/* ---------- o conteúdo: cartão claro, solto (ilustrativo; a S1 não muda as telas) ---------- */
+.ps-conteudo{position:relative;z-index:1;flex:1;min-width:0;margin:12px;border-radius:18px;background:var(--ps-conteudo-fundo);box-shadow:var(--ps-conteudo-sombra);overflow:hidden}
+.ps-ilustra{display:grid;gap:14px;padding:22px 26px}
+.ps-ilustra i{display:block;border-radius:7px;background:var(--ps-fio)}
+.ps-ilustra__cab{display:flex;align-items:center;gap:12px;min-height:52px}
+.ps-ilustra__tit{display:grid;gap:8px;flex:1}
+.ps-ilustra__tit i:first-child{width:220px;height:18px}
+.ps-ilustra__tit i:last-child{width:340px;height:10px}
+.ps-ilustra__acao{width:120px;height:36px;border-radius:10px;border:1px solid var(--ps-fio);background:var(--ps-superficie)}
+.ps-ilustra__kpis{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px}
+.ps-ilustra__grade{display:grid;grid-template-columns:minmax(0,1.5fr) minmax(0,1fr);gap:12px}
+.ps-ilustra__card{background:var(--ps-superficie);border:1px solid var(--ps-fio);border-radius:14px;padding:14px 16px;display:grid;gap:10px;align-content:start}
+.ps-ilustra__kpis .ps-ilustra__card{height:96px}
+.ps-ilustra__grade .ps-ilustra__card{height:300px}
+.ps-ilustra__card i{height:10px}
+.ps-ilustra__card i:nth-child(1){width:46%}
+.ps-ilustra__card i:nth-child(2){width:30%;height:22px}
+.ps-ilustra__card i:nth-child(3){width:64%}
+
+/* ---------- camada de revisão (fora da tela) ---------- */
+.ps-revisao{--rev-fundo:#ECEBE6;--rev-cartao:#FFFFFF;--rev-linha:#D6D4CD;--rev-codigo:#F4F3EF;--rev-fio:#EFEFEB;
+  background:var(--rev-fundo);color:var(--ps-texto);border-top:4px solid var(--ps-amarelo);padding:32px 16px 56px}
+.ps-revisao__wrap{max-width:1180px;margin:0 auto;display:grid;gap:16px}
+.ps-revisao h2{margin:0;font-size:20px;font-weight:800;letter-spacing:-.01em}
+.ps-revisao h3{margin:0 0 8px;font-size:15px;font-weight:800}
+.ps-revisao p{margin:0;max-width:92ch;font-size:13.5px}
+.ps-revisao__cartao{background:var(--rev-cartao);border:1px solid var(--rev-linha);border-radius:16px;padding:16px 18px;min-width:0}
+.ps-revisao ul,.ps-revisao ol{margin:0;padding-left:20px;display:grid;gap:6px;font-size:13.5px}
+.ps-revisao code{font:600 12px var(--font-mono);background:var(--rev-codigo);padding:1px 5px;border-radius:5px;overflow-wrap:anywhere}
+.ps-motivo{color:var(--ps-texto-mudo)}
+.ps-rolagem-x{overflow-x:auto}
+.ps-tabela{width:100%;min-width:640px;border-collapse:collapse;font-size:13px}
+.ps-tabela th,.ps-tabela td{text-align:left;padding:7px 10px;border-bottom:1px solid var(--rev-fio);vertical-align:top}
+.ps-tabela th{font-size:11px;letter-spacing:.08em;text-transform:uppercase;color:var(--ps-texto-mudo)}
+.ps-cor{display:inline-block;width:14px;height:14px;margin-right:6px;border-radius:4px;vertical-align:-2px;border:1px solid var(--rev-linha)}
+.ps-amostra{display:flex;flex-wrap:wrap;gap:18px;align-items:flex-start}
+.ps-amostra figure{margin:0}
+.ps-amostra figcaption{max-width:236px;margin-top:6px;font-size:12px;color:var(--ps-texto-mudo)}
+.ps-amostra__painel{display:flex;flex-direction:column;gap:2px;padding:10px;border-radius:18px;background:var(--ps-sb-solido);color:var(--ps-sb-texto)}
+.ps-amostra__painel[data-estado="aberta"]{width:236px}
+.ps-amostra__painel[data-estado="recolhida"]{width:74px;align-items:center}
+.ps-amostra__sinos{flex-direction:row;gap:18px;padding:16px 14px 12px}
+@media (max-width:720px){.ps-revisao{padding-inline:16px}}
+/* ─── TOKENS DO REPOSITÓRIO (frontend/src/styles/tokens/tokens.css) ─── */
+:root{
+  --color-core-primary:#12385c;--color-core-primary-strong:#0b263f;--color-core-accent:#0f8fbf;
+  --color-neutral-100:#dde6ee;--color-neutral-900:#121a22;
+  --color-status-success:#1f8a5b;--color-status-warning:#a96b00;--color-status-danger:#DC2626;
+  --color-status-info:#206bc4;--color-status-pending:#7652b7;--color-status-audit:#475569;
+  --surface-page:#e8edf2;--surface-panel:#ffffff;--surface-panel-muted:#f8fafc;
+  --border-subtle:#d8e1ea;--border-strong:#9fb0bf;--border-critical:#dc6a60;
+  --text-primary:#17212c;--text-secondary:#526273;--text-muted:#718196;--text-inverse:#f8fafc;
+  --space-4:.25rem;--space-6:.375rem;--space-8:.5rem;--space-10:.625rem;--space-12:.75rem;--space-16:1rem;--space-24:1.5rem;
+  --radius-4:4px;--radius-6:6px;--radius-8:8px;
+  --shadow-surface:0 1px 2px rgb(18 26 34 / 8%);--shadow-overlay:0 16px 40px rgb(18 26 34 / 22%);
+  --font-sans:Inter,ui-sans-serif,system-ui,-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;
+  --font-mono:"JetBrains Mono","Roboto Mono","SFMono-Regular",Consolas,monospace;
+  --text-xs:.75rem;--text-sm:.875rem;--text-lg:1.125rem;--text-title:1.5rem;
+}
+*{box-sizing:border-box;margin:0;padding:0}
+[hidden]{display:none!important}
+button{font-family:inherit}
+
+.browser-banner{background:#0f172a;padding:10px 20px;display:flex;align-items:center;justify-content:space-between;font-size:12px;color:#94a3b8;border-bottom:1px solid rgba(255,255,255,.08)}
+.browser-banner__dots{display:flex;gap:6px}.browser-banner__dot{width:10px;height:10px;border-radius:50%}
+.browser-banner__pill{background:rgba(255,255,255,.06);padding:4px 14px;border-radius:99px;color:#cbd5e1;font-size:11.5px}
+.browser-banner__tag{font-size:11px;font-weight:700;color:#60a5fa;background:rgba(37,99,235,.18);padding:3px 9px;border-radius:6px}
+
+/* ─── CLASSES REAIS DO PADRÃO (.pat-*) — app.css:3017-4140 ─── */
+.pat-mono{font-family:var(--font-mono);font-variant-numeric:tabular-nums}
+.pat-page-header{display:flex;align-items:flex-end;justify-content:space-between;gap:24px;flex-wrap:wrap;margin-bottom:18px;padding-bottom:16px;border-bottom:1px solid #e2e8f0}
+.pat-page-header__lead{min-width:320px;flex:1 1 320px}
+.pat-page-header__kicker{font-size:11px;font-weight:800;letter-spacing:.09em;color:#2563eb;margin-bottom:6px;text-transform:uppercase}
+.pat-page-header__title{font-size:22px;font-weight:800;letter-spacing:-.4px;line-height:1.1;color:#0f172a}
+.pat-page-header__subtitle{margin:5px 0 0;font-size:13px;color:#64748b;font-weight:500}
+.pat-page-header__actions{display:flex;align-items:center;gap:8px;flex-shrink:0;flex-wrap:wrap}
+.pat-btn{display:inline-flex;align-items:center;gap:7px;padding:9px 14px;background:#fff;border:1px solid #e2e8f0;border-radius:9px;font-size:12.5px;font-weight:700;color:#475569;cursor:pointer}
+.pat-btn:hover{border-color:#2563eb;color:#2563eb}
+.pat-btn--primary{padding:9px 16px;background:#2563eb;border-color:#2563eb;color:#fff}
+.pat-btn--primary:hover{background:#1d4ed8;border-color:#1d4ed8;color:#fff}
+.pat-link{padding:0;border:0;background:none;font-size:12px;font-weight:700;color:#2563eb;cursor:pointer;text-decoration:none}
+.pat-link:hover{color:#1d4ed8;text-decoration:underline}
+.pat-kpi{display:block;width:100%;background:#fff;border:1px solid #e2e8f0;border-radius:12px;padding:15px 16px;text-align:left;color:#0f172a}
+.pat-kpi--clickable{cursor:pointer}
+.pat-kpi--clickable:hover{border-color:#93c5fd}
+.pat-kpi--clickable[aria-pressed="true"]{border-color:#2563eb;box-shadow:0 0 0 3px #dbeafe}
+.pat-kpi__head{display:flex;align-items:center;justify-content:space-between;margin-bottom:9px}
+.pat-kpi__tile{width:30px;height:30px;border-radius:9px;display:flex;align-items:center;justify-content:center}
+.pat-kpi__tag{font-size:10.5px;font-weight:700;padding:3px 8px;border-radius:99px;white-space:nowrap}
+.pat-kpi__value{font-size:27px;font-weight:800;letter-spacing:-.8px;line-height:1;font-variant-numeric:tabular-nums}
+.pat-kpi__label{font-size:12.5px;font-weight:600;color:#334155;margin-top:6px}
+.pat-kpi__hint{font-size:11px;color:#94a3b8;margin-top:2px}
+.pat-pill{display:inline-flex;align-items:center;gap:6px;font-size:10.5px;font-weight:700;padding:3px 9px;border-radius:99px;white-space:nowrap;line-height:1.3}
+.pat-pill__dot{width:6px;height:6px;border-radius:50%}
+.pat-table{background:#fff;border:1px solid #e2e8f0;border-radius:14px;overflow:hidden}
+.pat-table__topbar{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:13px 18px;border-bottom:1px solid #f1f5f9;flex-wrap:wrap}
+.pat-table__count{font-size:11.5px;font-weight:600;color:#64748b;font-variant-numeric:tabular-nums}
+.pat-table__sort{border:none;background:none;padding:0;font:inherit;font-size:10.5px;font-weight:800;letter-spacing:.07em;color:#64748b;cursor:pointer}
+.pat-table__sort:hover{color:#2563eb}
+.pat-table__empty{padding:48px 18px;text-align:center}
+.pat-table__empty-title{font-size:14px;font-weight:700;color:#0f172a}
+.pat-table__empty-detail{font-size:12.5px;color:#64748b;margin-top:4px}
+.pat-os-tabs{display:flex;gap:4px;background:#f1f5f9;padding:3px;border-radius:9px;flex-wrap:wrap}
+.pat-os-tab{padding:6px 13px;border:none;border-radius:7px;font-size:12px;font-weight:700;cursor:pointer;background:transparent;color:#64748b}
+.pat-os-tab--active{background:#fff;color:#2563eb}
+.pat-header-search{display:flex;align-items:center;gap:8px;padding:9px 12px;background:#fff;border:1px solid #e2e8f0;border-radius:9px;width:250px;color:#94a3b8}
+.pat-header-search:focus-within{border-color:#2563eb}
+.pat-header-search input{border:none;outline:none;background:transparent;font-size:12.5px;color:#0f172a;width:100%;font-family:inherit}
+.pat-banner{display:flex;align-items:center;gap:10px;flex-wrap:wrap;padding:10px 14px;border-radius:10px;margin-bottom:12px;font-size:12.5px;font-weight:600}
+.pat-banner--warning{background:#fffbeb;border:1px solid #fde68a;color:#92400e}
+.pat-skel{background:#f1f5f9;border-radius:6px;display:inline-block}
+.pat-patio-tile{width:28px;height:28px;border-radius:8px;background:#eff6ff;color:#2563eb;display:inline-flex;align-items:center;justify-content:center;flex-shrink:0;vertical-align:middle}
+.pat-pager{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:13px 18px;flex-wrap:wrap;border-top:1px solid #f1f5f9}
+.pat-pager__size{display:flex;align-items:center;gap:9px;font-size:12px;color:#64748b;font-weight:600}
+.pat-pager__size select{padding:6px 10px;border:1px solid #e2e8f0;border-radius:8px;font-size:12px;font-weight:600;color:#334155;background:#fff;font-family:inherit}
+.pat-pager__nav{display:flex;align-items:center;gap:10px}
+.pat-pager__range{font-size:12px;color:#64748b;font-variant-numeric:tabular-nums}
+.pat-pager__btn{display:flex;align-items:center;gap:6px;padding:7px 12px;background:#fff;border:1px solid #e2e8f0;border-radius:8px;font-size:12px;font-weight:700;color:#475569;cursor:pointer}
+.pat-pager__btn:disabled{color:#cbd5e1;cursor:not-allowed}
+.pat-btn:focus-visible,.pat-link:focus-visible,.pat-kpi--clickable:focus-visible,.pat-os-tab:focus-visible,.pat-table__sort:focus-visible,.pat-pager__btn:focus-visible{outline:2px solid #2563eb;outline-offset:2px}
+
+/* ─── Padrão aprovado: linha de 1 linha + detalhe embaixo (financeiro-ab.reference.html) ─── */
+.pat-filtro-chip-bar{padding:10px 18px 4px;display:flex;align-items:center}
+.pat-filtro-chip{display:inline-flex;align-items:center;gap:8px;padding:4px 10px;border-radius:99px;background:#eff6ff;border:1px solid #bfdbfe;color:#1d4ed8;font-size:11.5px;font-weight:700}
+.pat-filtro-chip button{background:none;border:none;color:#1d4ed8;font-weight:800;cursor:pointer;padding:2px 5px;border-radius:50%;font-size:11px;line-height:1}
+.pat-filtro-chip button:hover{background:#dbeafe}
+.pat-ab-table{width:100%;border-collapse:collapse;table-layout:fixed;background:#fff}
+.pat-ab-table thead th{padding:8px 12px;background:#f8fafc;border-bottom:1px solid #e2e8f0;font-size:10.5px;font-weight:800;letter-spacing:.07em;color:#64748b;text-align:left;white-space:nowrap;overflow:hidden}
+.pat-ab-row{height:40px;cursor:pointer;border-bottom:1px solid #f1f5f9;outline:none}
+.pat-ab-row:hover{background:#f8fafc}
+.pat-ab-row:focus-visible{outline:2px solid #2563eb;outline-offset:-2px}
+.pat-ab-row[aria-expanded="true"]{background:#eff6ff;border-bottom-color:#bfdbfe}
+.pat-ab-row td{padding:0 12px;height:40px;max-height:40px;line-height:40px;font-size:12px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;vertical-align:middle;color:#475569}
+.pat-ab-row td:last-child{padding:0 8px;text-overflow:clip}
+.pat-chevron-icon{display:inline-flex;align-items:center;justify-content:center;width:20px;height:20px;color:#94a3b8;transition:transform .2s ease;vertical-align:middle}
+.pat-ab-row[aria-expanded="true"] .pat-chevron-icon{transform:rotate(180deg);color:#2563eb}
+.pat-ab-detail-row{background:#f8fafc;border-bottom:2px solid #e2e8f0}
+.pat-ab-detail-cell{padding:16px 20px;line-height:1.5}
+.pat-ab-detail-content{display:flex;flex-direction:column;gap:12px}
+.pat-ab-detail-grid{display:grid;grid-template-columns:1.4fr 1.1fr 1fr;gap:16px;background:#fff;border:1px solid #e2e8f0;border-radius:10px;padding:14px 16px}
+.pat-ab-detail-col{display:flex;flex-direction:column;gap:6px;min-width:0}
+.pat-ab-detail-field{font-size:12px;color:#334155;display:flex;align-items:baseline;gap:6px;line-height:1.4}
+.pat-ab-detail-label{font-weight:700;color:#64748b;font-size:11px;text-transform:uppercase;letter-spacing:.04em;flex-shrink:0}
+.pat-ab-detail-val{color:#0f172a}
+.pat-ab-detail-actions{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.nome-patio{font-size:13px;font-weight:700;color:#0f172a;text-decoration:none}
+.nome-patio:hover{color:#2563eb;text-decoration:underline}
+.nome-patio:focus-visible{outline:2px solid #2563eb;outline-offset:2px;border-radius:3px}
+.occ-inline{display:inline-flex;align-items:center;gap:8px;line-height:1.2;vertical-align:middle;width:100%}
+.occ-inline__txt{font-size:12px;font-weight:700;color:#334155;white-space:nowrap}
+.occ-inline__bar{flex:1;min-width:40px;height:6px;background:#f1f5f9;border-radius:99px;overflow:hidden}
+.occ-inline__bar i{display:block;height:100%;border-radius:99px}
+.occ-inline__pct{font-size:12px;font-weight:800;min-width:34px;text-align:right}
+
+/* ─── Componentes ui-* (app.css:390-805) ─── */
+.ui-button{display:inline-flex;align-items:center;justify-content:center;gap:var(--space-8);min-height:38px;border:1px solid transparent;border-radius:var(--radius-6);padding:0 .875rem;cursor:pointer;font-weight:800;white-space:nowrap;font-size:13px}
+.ui-button:disabled{cursor:not-allowed;opacity:.55}
+.ui-button--primary{background:var(--color-core-primary);color:var(--text-inverse)}
+.ui-button--secondary{background:var(--surface-panel);color:var(--color-core-primary);border-color:var(--border-strong)}
+.ui-button--ghost{background:transparent;color:var(--color-core-primary)}
+.ui-button--danger{background:var(--color-status-danger);color:var(--text-inverse)}
+.ui-button--sm{min-height:32px;padding:0 var(--space-10);font-size:var(--text-sm)}
+.ui-button:focus-visible{outline:2px solid #2563eb;outline-offset:2px}
+.ui-badge,.ui-chip{display:inline-flex;align-items:center;gap:4px;width:fit-content;min-height:24px;border:1px solid var(--border-subtle);border-radius:var(--radius-4);padding:0 var(--space-8);font-size:var(--text-xs);font-weight:900;text-transform:uppercase;background:var(--surface-panel-muted);color:var(--text-secondary);vertical-align:middle;white-space:nowrap}
+.ui-chip{border-radius:999px;text-transform:none}
+.ui-tone-success{background:#e8f7ef;color:var(--color-status-success);border-color:#b7e2ca}
+.ui-tone-warning{background:#fff3d8;color:var(--color-status-warning);border-color:#f4d38b}
+.ui-tone-danger{background:#fff0ef;color:var(--color-status-danger);border-color:#f0b6b0}
+.ui-tone-info{background:#e9f5fb;color:var(--color-status-info);border-color:#b6dcee}
+.ui-tone-pending{background:#f1ebff;color:var(--color-status-pending);border-color:#d8c6ff}
+.ui-card{background:var(--surface-panel);border:1px solid var(--border-subtle);border-radius:var(--radius-8);box-shadow:var(--shadow-surface);padding:var(--space-16);min-width:0}
+.ui-card__header{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:var(--space-12)}
+.ui-card__header h2{font-size:var(--text-lg)}
+.ui-alert{display:flex;gap:var(--space-10);padding:var(--space-12);border:1px solid #f4d38b;border-radius:var(--radius-6);background:#fff8e9;color:var(--color-status-warning)}
+.ui-state{border:1px dashed var(--border-strong);border-radius:var(--radius-8);padding:var(--space-24);background:var(--surface-panel);color:var(--text-secondary)}
+.ui-state strong{display:block;color:var(--text-primary);margin-bottom:4px}
+.ui-state p{font-size:var(--text-sm)}
+.ui-table-wrap{overflow-x:auto}
+.ui-table{width:100%;border-collapse:collapse;font-size:var(--text-sm)}
+.ui-table th,.ui-table td{padding:var(--space-10);border-bottom:1px solid var(--border-subtle);text-align:left;vertical-align:middle}
+.ui-table th{color:var(--text-secondary);font-size:var(--text-xs);text-transform:uppercase;background:var(--surface-panel-muted)}
+.ui-table tbody tr:hover{background:#f6fbfd}
+.ui-tabs{display:inline-flex;padding:var(--space-4);border:1px solid var(--border-subtle);border-radius:var(--radius-6);background:var(--surface-panel-muted)}
+.ui-tabs button{border:0;border-radius:var(--radius-4);padding:var(--space-8) var(--space-10);background:transparent;cursor:pointer;font-size:13.5px;color:var(--text-primary);white-space:nowrap}
+.ui-tabs button.is-active{background:var(--surface-panel);color:var(--color-core-primary);font-weight:900}
+.ui-tabs button:focus-visible{outline:2px solid #2563eb;outline-offset:1px}
+.ui-field{display:grid;gap:var(--space-6);font-size:13px;font-weight:700;color:#334155}
+.ui-input{border:1px solid var(--border-strong);border-radius:var(--radius-6);padding:8px 10px;font:inherit;font-weight:400;resize:vertical}
+.ui-overlay{position:fixed;inset:0;z-index:60;background:rgb(18 26 34 / 42%);display:flex}
+.ui-overlay--center{align-items:center;justify-content:center}
+.ui-modal{background:var(--surface-panel);box-shadow:var(--shadow-overlay);padding:var(--space-16);border-radius:var(--radius-8)}
+.ui-modal header{display:flex;align-items:center;justify-content:space-between}
+.ui-modal header h2{font-size:var(--text-lg)}
+.ui-modal--lg header button{width:44px;height:44px;border:0;background:transparent;border-radius:8px;cursor:pointer;color:#334155;display:inline-flex;align-items:center;justify-content:center}
+.ui-modal--lg header button:hover{background:#f1f5f9}
+.ui-modal--lg header button:focus-visible{outline:2px solid #7cc4e6;outline-offset:2px}
+
+/* ─── Opção A/B: grade de KPIs ─── */
+.kpi-grid{display:grid;gap:12px;margin-bottom:14px}
+.kpi-grid--4{grid-template-columns:repeat(4,minmax(0,1fr))}
+.kpi-grid--5{grid-template-columns:repeat(5,minmax(0,1fr))}
+
+/* ─── Opção B: faixa analítica ─── */
+.analitico{display:grid;grid-template-columns:1fr 1.35fr 1fr;gap:12px;margin-bottom:14px}
+.an-card{background:#fff;border:1px solid #e2e8f0;border-radius:14px;padding:14px 16px;min-width:0}
+.an-card__title{display:flex;align-items:center;justify-content:space-between;gap:8px;font-size:13px;font-weight:800;color:#0f172a;margin-bottom:10px}
+.an-card__title small{font-size:11px;font-weight:600;color:#94a3b8}
+.donut-wrap{display:flex;align-items:center;gap:14px}
+.lg-list{display:flex;flex-direction:column;gap:6px;font-size:12px;color:#475569}
+.lg-list div{display:flex;align-items:center;gap:7px}
+.lg-list b{color:#0f172a;margin-left:auto;font-variant-numeric:tabular-nums}
+.lg-sw{width:9px;height:9px;border-radius:3px;flex-shrink:0}
+.bars-svg g[role="button"]{cursor:pointer}
+.bars-svg g[role="button"]:hover rect.bar-bg{fill:#e2e8f0}
+.bars-svg g[role="button"]:focus{outline:none}
+.bars-svg g[role="button"]:focus-visible rect.bar-bg{stroke:#2563eb;stroke-width:1.5}
+.fase-bar{display:flex;height:12px;border-radius:99px;overflow:hidden;background:#f1f5f9;margin:4px 0 12px}
+.minimapa{display:flex;flex-direction:column;gap:6px;background:#fff;border:1px solid #e2e8f0;border-radius:10px;padding:12px 14px}
+.minimapa__titulo{display:flex;justify-content:space-between;align-items:center;font-size:12px;font-weight:800;color:#0f172a}
+.minimapa__linha{display:flex;align-items:center;gap:8px}
+.minimapa__area{width:84px;flex-shrink:0;font-size:11px;font-weight:700;color:#64748b;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.minimapa__quadros{display:flex;flex-wrap:wrap;gap:3px}
+.mini{width:13px;height:13px;border-radius:3px;border:1px solid}
+.mini--livre{background:#F0FDF4;border-color:#86efac}
+.mini--ocupada{background:#fde68a;border-color:#f59e0b;cursor:pointer}
+.mini--ocupada:hover{background:#f59e0b;transform:scale(1.25)}
+.mini--bloqueada{background:#fecaca;border-color:#f87171}
+.b-detalhe{display:grid;grid-template-columns:1.25fr 1fr;gap:14px}
+.b-props{display:flex;flex-direction:column;gap:6px;background:#fff;border:1px solid #e2e8f0;border-radius:10px;padding:14px 16px}
+
+/* ─── Opção C: mesa de pátio (lista + vagas lado a lado) ─── */
+.blocos-c{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px;margin-bottom:14px}
+.bloco-c{display:flex;align-items:center;gap:12px;background:#fff;border:1px solid #e2e8f0;border-radius:12px;padding:12px 14px;cursor:pointer;text-align:left}
+.bloco-c:hover{border-color:#93c5fd}
+.bloco-c[aria-pressed="true"]{border-color:#2563eb;box-shadow:0 0 0 3px #dbeafe}
+.bloco-c:focus-visible{outline:2px solid #2563eb;outline-offset:2px}
+.bloco-c b{font-size:22px;font-weight:800;font-variant-numeric:tabular-nums;line-height:1}
+.bloco-c span{font-size:12px;font-weight:600;color:#334155;line-height:1.3}
+.mesa{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.12fr);gap:14px;align-items:start}
+.board{position:sticky;top:12px;background:#fff;border:1px solid #e2e8f0;border-radius:14px;padding:14px 16px;min-width:0}
+.board__head{display:flex;align-items:flex-start;justify-content:space-between;gap:10px;margin-bottom:10px}
+.board__title{font-size:14.5px;font-weight:800;color:#0f172a}
+.board__sub{font-size:11.5px;color:#94a3b8;margin-top:2px}
+.board__tabs{margin-bottom:10px}
+.c-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(80px,1fr));gap:6px}
+.vaga-c{display:flex;flex-direction:column;align-items:flex-start;gap:2px;border:1px solid;border-radius:9px;padding:6px 8px;min-height:46px;cursor:pointer;text-align:left;font-size:11px}
+.vaga-c b{font-size:12px;color:#0f172a}
+.vaga-c span{font-family:var(--font-mono);font-size:11px;font-weight:700;white-space:nowrap}
+.vaga-c--livre{background:#F0FDF4;border-color:#BBF7D0;color:#15803d}
+.vaga-c--ocupada{background:#FFFBEB;border-color:#FDE68A;color:#2563eb}
+.vaga-c--ocupada:hover{border-color:#f59e0b}
+.vaga-c--bloqueada{background:#FEF2F2;border-color:#FECACA;color:#b91c1c}
+.vaga-c:focus-visible{outline:2px solid #2563eb;outline-offset:1px}
+.pat-ab-row[aria-current="true"] td:first-child{box-shadow:inset 3px 0 0 #2563eb}
+.board__hint{font-size:11.5px;color:#64748b;margin-top:10px}
+
+/* ─── seletor e quadro de notas (molde patios-3opcoes) ─── */
+.seletor-opcoes{position:fixed;right:20px;bottom:20px;z-index:80;display:flex;gap:6px;background:#0f172a;border:1px solid #334155;border-radius:12px;padding:6px;box-shadow:0 12px 30px rgba(0,0,0,.45)}
+.seletor-opcoes button{border:0;border-radius:8px;padding:9px 13px;font-size:12.5px;font-weight:800;cursor:pointer;background:transparent;color:#cbd5e1}
+.seletor-opcoes button[aria-pressed="true"]{background:#2563eb;color:#fff}
+.seletor-opcoes button:focus-visible{outline:2px solid #60a5fa;outline-offset:2px}
+.review-layer{max-width:1440px;margin:32px auto 0;background:#0f172a;border:1px solid #334155;border-radius:14px;padding:24px 30px;color:#e2e8f0}
+.review-layer__top{display:flex;align-items:flex-start;justify-content:space-between;gap:16px}
+.review-layer__badge{display:inline-flex;padding:4px 10px;border-radius:99px;background:#1e293b;color:#38bdf8;font-size:11px;font-weight:700;letter-spacing:.06em;text-transform:uppercase;margin-bottom:10px;border:1px solid #38bdf840}
+.review-layer h2{font-size:19px;font-weight:800;color:#fff;margin-bottom:6px}
+.review-layer p.desc{font-size:13px;color:#94a3b8;line-height:1.55;margin-bottom:18px}
+.review-layer button.rv-btn{background:#1e293b;color:#e2e8f0;border:1px solid #334155;border-radius:8px;padding:7px 12px;font-size:12px;font-weight:700;cursor:pointer}
+.review-layer button.rv-btn[aria-pressed="true"]{background:#2563eb;border-color:#2563eb;color:#fff}
+.review-grid{display:grid;grid-template-columns:repeat(3,1fr);gap:16px;margin-bottom:16px}
+.review-grid--2{grid-template-columns:1.2fr 1fr}
+.review-box{background:#1e293b;border:1px solid rgba(255,255,255,.08);border-radius:10px;padding:16px 18px}
+.review-box h3{font-size:13px;font-weight:800;color:#f8fafc;margin-bottom:10px}
+.review-list{list-style:none;font-size:12.5px;line-height:1.55;color:#cbd5e1}
+.review-list li{margin-bottom:8px;padding-left:14px;position:relative}
+.review-list li::before{content:"•";position:absolute;left:0;color:#38bdf8;font-weight:bold}
+.review-list strong{color:#f1f5f9}
+.review-list code{font-family:var(--font-mono);font-size:11.5px;color:#7dd3fc}
+.estados-bar{display:flex;align-items:center;gap:8px;flex-wrap:wrap;font-size:12.5px;color:#cbd5e1;margin-bottom:16px}
+.toast{position:fixed;left:50%;bottom:24px;transform:translateX(-50%);z-index:90;background:#0f172a;color:#f8fafc;border:1px solid #334155;border-radius:10px;padding:10px 16px;font-size:13px;font-weight:600;box-shadow:0 12px 30px rgba(0,0,0,.4);max-width:640px}
+/* ─── MOLDURA DA MAQUETE (fora do produto): faixa do navegador + shell do tamanho da janela + quadro abaixo ─── */
+html,body{background:#090e17}
+body{padding:0 0 110px;font-family:var(--font-sans);color:#0f172a}
+.moldura{max-width:1440px;margin:0 auto;overflow:clip;box-shadow:0 25px 60px -15px rgba(0,0,0,.6)}
+.browser-banner{height:37px;background:#0f172a;padding:0 20px;display:flex;align-items:center;justify-content:space-between;font-size:12px;color:#94a3b8;border-bottom:1px solid rgba(255,255,255,.08)}
+.browser-banner__dots{display:flex;gap:6px}.browser-banner__dot{width:10px;height:10px;border-radius:50%}
+.browser-banner__pill{background:rgba(255,255,255,.06);padding:4px 14px;border-radius:99px;color:#cbd5e1;font-size:11.5px}
+.browser-banner__tag{font-size:11px;font-weight:700;color:#60a5fa;background:rgba(37,99,235,.18);padding:3px 9px;border-radius:6px}
+.ps-palco{height:calc(100vh - 37px);min-height:760px}
+.ps-conteudo__rolagem{height:100%;overflow-y:auto;padding:22px 26px 28px;scrollbar-width:thin}
+body.captura .seletor-opcoes,body.captura .toast{display:none!important}
+.review-layer{margin-top:28px}
+.review-layer code{font-family:var(--font-mono);font-size:11.5px;color:#7dd3fc;overflow-wrap:anywhere}
+.review-box--pergunta{border-color:#2563eb;background:#172554}
+.estados-bar .rv-btn[aria-pressed="true"]{background:#2563eb;border-color:#2563eb;color:#fff}
+.rv-tabela{width:100%;border-collapse:collapse;font-size:12px;color:#cbd5e1}
+.rv-tabela th,.rv-tabela td{padding:7px 8px;border-bottom:1px solid #334155;text-align:left;vertical-align:top;overflow-wrap:anywhere}
+.rv-tabela th{color:#f1f5f9;font-size:11.5px}
+/* StatePanel (StatePanel.tsx) */
+.sp{background:#fff;border:1px solid #E2E8F0;border-radius:13px;padding:50px 32px;text-align:center;display:flex;flex-direction:column;align-items:center;gap:10px}
+.sp__c{width:60px;height:60px;border-radius:50%;display:flex;align-items:center;justify-content:center}
+.sp__t{font-size:16px;font-weight:800;color:#334155}
+.sp__d{font-size:13px;color:#94A3B8;max-width:340px;line-height:1.5}
+.sp .pat-btn{margin-top:4px}
+/* faixa de dados desatualizados (StaleDataBanner.tsx = .pat-banner--warning) */
+.pat-banner .pat-link{margin-left:auto}
+/* esqueleto */
+.sk{background:linear-gradient(90deg,#E2E8F0 0%,#F1F5F9 50%,#E2E8F0 100%);background-size:200% 100%;border-radius:6px;animation:sk 1.4s ease-in-out infinite;display:block}
+@keyframes sk{0%{background-position:200% 0}100%{background-position:-200% 0}}
+@media (prefers-reduced-motion:reduce){.sk{animation:none}}
+
+/* ─── Leilões: o que esta tela soma às classes .pat-* (proposta; nasce na biblioteca no bloco 01c) ─── */
+.pat-page-header{margin-bottom:16px}
+.pat-btn--sm{padding:6px 10px;font-size:12px}
+.kpi-grid{margin-bottom:14px}
+.pat-kpi__hint{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.tabn{display:inline-block;margin-left:4px;font-size:10.5px;font-weight:800;color:#94a3b8;font-variant-numeric:tabular-nums}
+.pat-os-tab--active .tabn{color:#2563eb}
+.tab-sep{width:1px;height:20px;background:#e2e8f0;margin:0 6px;align-self:center}
+.topo-dir{display:flex;align-items:center;gap:12px}
+.pat-ab-table td.num,.pat-ab-table th.num{text-align:right}
+.pat-ab-row td.c-al{padding:0 0 0 12px;text-overflow:clip}
+.alerta{display:inline-flex;vertical-align:middle;cursor:help}
+.nome-ev{font-weight:700;color:#0f172a}
+.placa{font-family:var(--font-mono);font-size:12.5px;font-weight:800;color:#0f172a;letter-spacing:.02em}
+.sub{color:#94a3b8}
+.nada{color:#94a3b8;font-style:italic}
+.rpill{display:inline-flex;align-items:center;flex-shrink:0;font-size:10.5px;font-weight:800;padding:2px 8px;border-radius:99px;white-space:nowrap;line-height:1.35}
+.rpill--tracejada{background:#fff!important;border:1px dashed #a78bfa;color:#6d28d9}
+.data-rel{font-size:11px;color:#94a3b8;margin-left:6px}
+.data-rel--perto{color:#B45309;font-weight:700}
+.vnum{font-variant-numeric:tabular-nums;font-weight:800;color:#0f172a}
+.vnum--zero{color:#94a3b8;font-weight:600}
+.dcol-tit{display:flex;align-items:center;gap:6px;font-size:11.5px;font-weight:800;color:#0f172a;margin-bottom:2px}
+.dcol-tit svg{color:#64748b}
+.rnota{font-size:11.5px;color:#64748b;line-height:1.45;margin-top:2px}
+.acao-dica{font-size:11.5px;color:#94a3b8;margin-left:4px}
+.legenda-al{display:flex;align-items:center;gap:5px;flex-wrap:wrap;padding:9px 18px;font-size:11.5px;color:#64748b;border-top:1px solid #f1f5f9}
+.aviso-fila{display:flex;align-items:center;gap:6px;margin-top:10px;font-size:12px;color:#64748b}
+.sk-linha{display:flex;align-items:center;gap:22px;height:40px;padding:0 18px;border-top:1px solid #f1f5f9}
+.sp--embutido{border:0!important;border-radius:0}
+.passo{display:flex;align-items:flex-start;gap:10px;padding:10px 14px;border-radius:10px;background:#EFF6FF;border:1px solid #BFDBFE;color:#1E3A8A}
+.passo svg{flex-shrink:0;margin-top:2px;color:#2563EB}
+.passo b{display:block;font-size:12.5px}
+.passo span{display:block;font-size:12px;color:#334155}
+.passo--roxo{background:#F5F3FF;border-color:#DDD6FE;color:#4C1D95}
+.passo--roxo svg{color:#7C3AED}
+/* histórico de alterações (trilha append-only do evento) */
+.hist{list-style:none;margin:2px 0 0;padding:0;display:flex;flex-direction:column;gap:7px}
+.hist li{display:grid;grid-template-columns:26px 1fr;gap:8px;font-size:12px;color:#334155;line-height:1.35}
+.hist .v{display:inline-flex;align-items:center;justify-content:center;height:20px;border-radius:6px;background:#EFF6FF;color:#1D4ED8;font-size:10.5px;font-weight:800}
+.hist small{display:block;color:#94a3b8;font-size:11px}
+/* veículos do lote, dentro do detalhe */
+.lote{margin-top:12px;border:1px solid #e2e8f0;border-radius:10px;overflow:hidden;background:#fff}
+.lote__top{display:flex;align-items:center;justify-content:space-between;padding:8px 12px;background:#f8fafc;border-bottom:1px solid #e2e8f0;font-size:12px;font-weight:800;color:#0f172a}
+.lote__top span{font-weight:600;color:#64748b}
+.lote table{width:100%;border-collapse:collapse;table-layout:fixed;font-size:12px}
+.lote th{font-size:10.5px;font-weight:800;color:#64748b;letter-spacing:.04em;text-align:left;padding:6px 12px;border-bottom:1px solid #f1f5f9}
+.lote td{padding:0 12px;height:34px;border-bottom:1px solid #f1f5f9;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;color:#334155}
+.lote tr:last-child td{border-bottom:0}
+.lote td.num,.lote th.num{text-align:right}
+.lote__mais{display:block;padding:8px 12px;font-size:12px;font-weight:700;color:#1D4ED8;background:none;border:0;border-top:1px solid #f1f5f9;width:100%;text-align:left;cursor:pointer}
+.restrito{display:inline-flex;align-items:center;gap:4px;color:#94a3b8;font-size:11.5px}
+.legado{display:flex;align-items:flex-start;gap:8px;padding:8px 10px;border-radius:9px;background:#F5F3FF;border:1px solid #DDD6FE;font-size:11.5px;color:#4C1D95;margin-top:6px;line-height:1.4}
+.legado svg{flex-shrink:0;margin-top:1px;color:#7C3AED}
+/* B: faixa analítica */
+.analitico{grid-template-columns:1.2fr .9fr 1.1fr}
+.an-card__title{white-space:nowrap}
+.an-card__title small{overflow:hidden;text-overflow:ellipsis}
+.lg-mini{display:flex;align-items:center;gap:12px;font-size:11px;color:#64748b;margin-top:2px;flex-wrap:wrap}
+.lg-mini i{display:inline-block;width:9px;height:9px;border-radius:2px;margin-right:4px;vertical-align:-1px}
+.lg-mini__t{display:inline-flex;align-items:center;gap:4px;margin-left:auto;color:#1D4ED8;font-weight:700}
+.bars-svg g[role="button"]{cursor:pointer}
+.bars-svg g[role="button"]:hover .bar-bg{fill:#f1f5f9}
+.bars-svg g[role="button"][aria-pressed="true"] .bar-bg{fill:#eff6ff;stroke:#2563eb}
+.bars-svg g[role="button"]:focus-visible{outline:none}
+.bars-svg g[role="button"]:focus-visible .bar-bg{stroke:#2563eb;stroke-width:2}
+.pbars{display:flex;flex-direction:column;gap:3px}
+.pbar{display:grid;grid-template-columns:104px 1fr 30px;align-items:center;gap:8px;min-height:27px;padding:1px 6px;border:1px solid transparent;border-radius:8px;background:none;cursor:pointer;text-align:left;font-size:12px;color:#334155}
+.pbar:hover{background:#f8fafc}
+.pbar[aria-pressed="true"]{border-color:#2563eb;background:#eff6ff}
+.pbar:focus-visible{outline:2px solid #2563eb;outline-offset:1px}
+.pbar__t{height:8px;background:#f1f5f9;border-radius:99px;overflow:hidden}
+.pbar__t i{display:block;height:100%;border-radius:99px}
+.pbar b{text-align:right;font-variant-numeric:tabular-nums;color:#0f172a}
+.lg-btn{display:flex;align-items:center;gap:7px;width:100%;min-height:28px;padding:2px 6px;border:1px solid transparent;border-radius:7px;background:none;cursor:pointer;font-size:12px;color:#475569}
+.lg-btn b{margin-left:auto;color:#0f172a;font-variant-numeric:tabular-nums}
+.lg-btn[aria-pressed="true"]{border-color:#2563eb;background:#eff6ff}
+.lg-btn:focus-visible{outline:2px solid #2563eb;outline-offset:1px}
+.donut-wrap .lg-list{flex:1;min-width:0}
+/* C: agenda */
+.blocos-c{grid-template-columns:repeat(4,minmax(0,1fr))}
+.bloco-c[aria-pressed="true"]{border-color:#2563eb;box-shadow:0 0 0 3px #dbeafe}
+.bloco-c:focus-visible{outline:2px solid #2563eb;outline-offset:2px}
+.bloco-c__t{display:flex;flex-direction:column;gap:2px;min-width:0}
+.bloco-c__t small{font-size:11px;color:#94a3b8;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.bloco-c--destaque{border-color:#DDD6FE;background:linear-gradient(180deg,#FAF5FF 0%,#fff 70%)}
+.mesa-c{display:grid;grid-template-columns:minmax(0,1fr) 300px;gap:14px;align-items:start}
+.lado-c{display:flex;flex-direction:column;gap:12px}
+.grp th{background:#f8fafc;text-align:left;padding:8px 14px;font-size:11.5px;font-weight:800;color:#0f172a;letter-spacing:0;border-bottom:1px solid #e2e8f0;border-top:1px solid #e2e8f0}
+.grp th span{font-weight:600;color:#94a3b8;margin-left:6px}
+.prox{display:flex;flex-direction:column;gap:8px}
+.prox__nome{font-size:13.5px;font-weight:800;color:#0f172a;line-height:1.3}
+.prox__data{display:flex;align-items:center;gap:8px;font-size:12px;color:#475569}
+.prox__conta{display:inline-flex;align-items:center;padding:2px 8px;border-radius:99px;background:#FFFBEB;color:#B45309;font-size:11px;font-weight:800}
+.chk{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:5px}
+.chk li{display:flex;align-items:center;gap:7px;font-size:12px;color:#334155}
+.chk li svg{flex-shrink:0}
+.aptos__n{display:flex;align-items:baseline;gap:8px}
+.aptos__n b{font-size:28px;font-weight:800;color:#6D28D9;letter-spacing:-.6px;line-height:1}
+.aptos__n span{font-size:12px;color:#475569;line-height:1.35}
+.cal{display:grid;grid-template-columns:repeat(7,1fr);gap:3px;text-align:center}
+.cal__h{font-size:10px;font-weight:800;color:#94a3b8;padding:2px 0}
+.cal__d{position:relative;height:30px;border:1px solid transparent;border-radius:7px;background:none;font-size:11.5px;color:#334155;font-variant-numeric:tabular-nums;cursor:default;font-family:inherit}
+.cal__d--fora{color:#cbd5e1}
+.cal__d--hoje{border-color:#0f172a;font-weight:800}
+.cal__d--ev{cursor:pointer;background:#EFF6FF;color:#1D4ED8;font-weight:800}
+.cal__d--ed{cursor:pointer;background:#F8FAFC;color:#475569;font-weight:700}
+.cal__d--ev:hover,.cal__d--ed:hover{border-color:#93c5fd}
+.cal__d[aria-pressed="true"]{border-color:#2563eb;box-shadow:0 0 0 2px #dbeafe}
+.cal__d:focus-visible{outline:2px solid #2563eb;outline-offset:1px}
+.cal__d i{position:absolute;left:50%;bottom:3px;width:4px;height:4px;margin-left:-2px;border-radius:50%}
+.cal__nav{display:flex;align-items:center;gap:2px}
+.cal__nav button{width:28px;height:28px;border:0;border-radius:7px;background:none;color:#475569;cursor:pointer;display:inline-flex;align-items:center;justify-content:center}
+.cal__nav button:hover{background:#f1f5f9}
+/* janelas (Modal da biblioteca: .ui-overlay + .ui-modal) */
+.ui-overlay{z-index:70}
+.mdl{width:560px;max-width:calc(100vw - 40px);max-height:calc(100vh - 60px);display:flex;flex-direction:column;border-radius:14px;padding:0;overflow:hidden}
+.mdl--lg{width:900px}
+.mdl header{padding:16px 20px;border-bottom:1px solid #e2e8f0}
+.mdl header h2{font-size:16px;font-weight:800;color:#0f172a;margin:0}
+.mdl header p{font-size:12px;color:#64748b;margin:2px 0 0}
+.mdl header button{width:44px;height:44px;border:0;background:transparent;border-radius:8px;cursor:pointer;color:#334155;display:inline-flex;align-items:center;justify-content:center;flex-shrink:0}
+.mdl header button:hover{background:#f1f5f9}
+.mdl__corpo{padding:16px 20px;overflow-y:auto;display:flex;flex-direction:column;gap:14px}
+.mdl footer{display:flex;align-items:center;justify-content:flex-end;gap:8px;padding:12px 20px;border-top:1px solid #e2e8f0;background:#f8fafc}
+.mdl footer .resumo{margin-right:auto;font-size:12.5px;color:#334155}
+.mdl footer .resumo b{font-variant-numeric:tabular-nums}
+.campos{display:grid;grid-template-columns:1fr 1fr;gap:12px}
+.campos .full{grid-column:1/-1}
+.ui-field small{font-weight:500;color:#94a3b8;font-size:11.5px}
+.ui-field .obr{color:#DC2626}
+.ui-input{font-size:13px;color:#0f172a;background:#fff;min-height:38px}
+.contador{display:flex;justify-content:space-between;font-weight:500;color:#94a3b8;font-size:11.5px}
+.regra{display:flex;align-items:flex-start;gap:8px;padding:10px 12px;border-radius:10px;background:#F8FAFC;border:1px solid #E2E8F0;font-size:12px;color:#334155;line-height:1.45}
+.regra svg{flex-shrink:0;margin-top:2px;color:#64748b}
+.filtros-mdl{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.filtros-mdl .pat-header-search{width:220px;padding:7px 10px}
+.filtros-mdl select{border:1px solid #e2e8f0;border-radius:9px;padding:7px 10px;font:inherit;font-size:12.5px;color:#0f172a;background:#fff;min-height:36px}
+.aptos-tab{width:100%;border-collapse:collapse;table-layout:fixed;font-size:12px}
+.aptos-tab th{font-size:10.5px;font-weight:800;color:#64748b;letter-spacing:.04em;text-align:left;padding:7px 10px;border-bottom:1px solid #e2e8f0;background:#f8fafc}
+.aptos-tab td{padding:0 10px;height:38px;border-bottom:1px solid #f1f5f9;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;color:#334155}
+.aptos-tab tr.sel td{background:#F8FBFF}
+.aptos-tab td.num,.aptos-tab th.num{text-align:right}
+.aptos-tab input[type=checkbox]{width:16px;height:16px;accent-color:#2563eb;cursor:pointer;vertical-align:middle}
+.aptos-wrap{border:1px solid #e2e8f0;border-radius:10px;overflow:auto;max-height:340px}
+.aptos-tab th{white-space:nowrap;position:sticky;top:0;z-index:1}
+/* ação destrutiva (usuarios-3opcoes.reference.html: .pat-btn--perigo) e botão desabilitado com motivo no title */
+.pat-btn--perigo{color:#b91c1c;border-color:#fecaca}
+.pat-btn--perigo:hover{border-color:#dc2626;color:#dc2626;background:#fef2f2}
+.pat-btn:disabled{opacity:.55;cursor:not-allowed}
+.pat-btn:disabled:hover{border-color:#e2e8f0;color:#475569;background:#fff}
+.pat-btn--engaged{border-color:#2563eb;color:#2563eb}
+/* cartão de filtros (app.css:4032-4067, WorkOrdersListFilterCard) */
+.pat-filter-card{background:#fff;border:1px solid #e2e8f0;border-radius:14px;padding:15px 18px;margin-bottom:14px}
+.pat-filter-grid{display:grid;grid-template-columns:1.2fr 1.2fr 1fr 1fr auto;gap:12px;align-items:end}
+.pat-filter-field label{display:block;font-size:11px;font-weight:700;color:#64748b;margin-bottom:6px}
+.pat-filter-field input,.pat-filter-field select{width:100%;padding:9px 11px;border:1px solid #e2e8f0;border-radius:9px;font-size:12.5px;font-weight:600;color:#334155;background:#fff;font-family:inherit}
+.pat-filter-field select{cursor:pointer}
+
+</style>
+<style>
+/* ─── Relatórios: o que esta tela soma às classes .pat-* (proposta; nasce na biblioteca no bloco 02b, com registro) ─── */
+.pat-header-select{display:flex;align-items:center;gap:7px;padding:0 8px 0 11px;height:38px;background:#fff;border:1px solid #e2e8f0;border-radius:9px;color:#64748b}
+.pat-header-select:focus-within{border-color:#2563eb}
+.pat-header-select select{border:0;outline:none;background:transparent;font:inherit;font-size:12.5px;font-weight:700;color:#0f172a;cursor:pointer;padding:0 2px;font-family:inherit}
+.pat-header-search{width:180px}
+.chips{gap:6px;flex-wrap:wrap;padding-bottom:8px}
+.chips .pat-link,.lnk{font-size:11.5px;font-weight:700;color:#2563eb;background:none;border:0;cursor:pointer;padding:4px 6px;border-radius:6px;font-family:inherit}
+.lnk:hover,.chips .pat-link:hover{background:#eff6ff}
+.lnk:focus-visible,.chips .pat-link:focus-visible{outline:2px solid #2563eb;outline-offset:1px}
+.lst-tit{display:flex;align-items:baseline;gap:10px;min-width:0;flex-wrap:wrap}
+.lst-tit b{font-size:13px;font-weight:800;color:#0f172a}
+.pat-ab-row td .conta{font-weight:800;color:#0f172a}
+.no-patio{color:#7C3AED;font-weight:700;font-size:11.5px}
+.pago{display:inline-flex;align-items:center;font-size:10.5px;font-weight:800;color:#047857;background:#ECFDF5;border-radius:99px;padding:1px 7px;line-height:1.6}
+.det4{grid-template-columns:1fr 1.15fr 1.05fr 1fr}
+.aviso-masc{display:flex;align-items:flex-start;gap:6px;font-size:11.5px;color:#64748b;line-height:1.4;margin-top:2px}
+.aviso-masc svg{flex-shrink:0;margin-top:1px}
+.kpi-warn{color:#B45309!important}
+/* faixa "Por tipo de veículo" dentro do cartão da lista (A): ProportionBar empilhada + legenda que filtra */
+.tipos-faixa{padding:11px 18px 12px;border-bottom:1px solid #f1f5f9}
+.tf-tit{display:flex;align-items:baseline;justify-content:space-between;gap:10px;font-size:12px;font-weight:800;color:#0f172a;margin-bottom:7px}
+.tf-tit small{font-size:11.5px;font-weight:600;color:#64748b}
+.tf-tit small b{color:#0f172a;font-variant-numeric:tabular-nums}
+.tf-bar{display:flex;height:10px;border-radius:99px;overflow:hidden;background:#f1f5f9;gap:2px}
+.tf-bar i{display:block;height:100%}
+.tf-leg{display:flex;flex-wrap:wrap;gap:5px 6px;margin-top:9px}
+.tf-item{display:inline-flex;align-items:center;gap:6px;min-height:30px;padding:2px 10px;border:1px solid #e2e8f0;border-radius:99px;background:#fff;font-size:12px;color:#334155;cursor:pointer;font-family:inherit}
+.tf-item b{color:#0f172a;font-variant-numeric:tabular-nums}
+.tf-item small{color:#94a3b8;font-size:11px;font-variant-numeric:tabular-nums}
+.tf-item:hover{border-color:#93c5fd}
+.tf-item[aria-pressed="true"]{border-color:#2563eb;background:#eff6ff}
+.tf-item:focus-visible{outline:2px solid #2563eb;outline-offset:1px}
+/* B: faixa analítica do relatório */
+.analitico--rel{grid-template-columns:1.55fr 1fr .95fr}
+.dias-leg{display:flex;align-items:center;gap:12px;font-size:11.5px;color:#64748b;margin-top:4px;flex-wrap:wrap}
+.dias-leg i{display:inline-block;width:9px;height:9px;border-radius:2px;margin-right:4px;vertical-align:-1px}
+.dias-leg b{color:#0f172a;font-variant-numeric:tabular-nums}
+.dias-leg .lg-mini__t{margin-left:auto}
+.pbar{grid-template-columns:118px 1fr 34px}
+.pbar__l{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+/* C: conferência (ponte do pátio e quadro no formato do impresso) */
+.blocos-c--5{grid-template-columns:repeat(5,minmax(0,1fr))}
+.ponte g[role="button"]{cursor:pointer}
+.ponte g[role="button"]:hover .bar-bg{fill:#f1f5f9}
+.ponte g[role="button"][aria-pressed="true"] .bar-bg{fill:#eff6ff;stroke:#2563eb}
+.ponte g[role="button"]:focus-visible{outline:none}
+.ponte g[role="button"]:focus-visible .bar-bg{stroke:#2563eb;stroke-width:2}
+.ponte__nota{font-size:11.5px;color:#64748b;line-height:1.45;margin-top:4px}
+.ponte__nota b{color:#0f172a;font-variant-numeric:tabular-nums}
+.indisp{font-size:12px;color:#64748b;background:#f8fafc;border:1px dashed #cbd5e1;border-radius:10px;padding:12px;line-height:1.45}
+.qt{display:flex;flex-direction:column}
+.qt__h,.qt__l,.qt__t{display:grid;grid-template-columns:minmax(0,1fr) 48px 54px;gap:8px;align-items:center;padding:0 8px}
+.qt__h{font-size:10.5px;font-weight:800;color:#64748b;letter-spacing:.05em;padding-bottom:6px;border-bottom:1px solid #e2e8f0}
+.qt__l{min-height:32px;border:1px solid transparent;border-bottom-color:#f1f5f9;background:none;font:inherit;font-size:12px;color:#334155;text-align:left;cursor:pointer;border-radius:6px;font-family:inherit}
+.qt__l:hover{background:#f8fafc}
+.qt__l[aria-pressed="true"]{border-color:#2563eb;background:#eff6ff}
+.qt__l:focus-visible{outline:2px solid #2563eb;outline-offset:1px}
+.qt__l>span:first-child{display:flex;align-items:center;gap:7px;min-width:0;overflow:hidden;white-space:nowrap}
+.qt__l>span:first-child em{font-style:normal;overflow:hidden;text-overflow:ellipsis}
+.qt .num{text-align:right;font-variant-numeric:tabular-nums}
+.qt__l b.num{color:#0f172a}
+.qt__t{padding-top:9px;font-size:12px;font-weight:800;color:#0f172a}
+.qt__vazio{font-size:12px;color:#94a3b8;padding:12px 8px}
+.lado-c .pat-btn--sm{align-self:flex-start}
+/* Exportar: menu com o formato; o número de linhas vai no botão */
+.exp-wrap{position:relative}
+.exp-n{font-weight:600;color:#94a3b8;font-variant-numeric:tabular-nums}
+.pat-btn:hover .exp-n{color:inherit}
+.exp-menu{position:absolute;right:0;top:calc(100% + 6px);z-index:30;width:310px;background:#fff;border:1px solid #e2e8f0;border-radius:12px;box-shadow:0 12px 30px rgba(15,23,42,.16);padding:6px}
+.exp-menu button{display:flex;align-items:center;gap:9px;width:100%;min-height:44px;padding:0 10px;border:0;border-radius:8px;background:none;font:inherit;font-size:12.5px;font-weight:700;color:#0f172a;cursor:pointer;text-align:left;font-family:inherit}
+.exp-menu button:hover,.exp-menu button:focus-visible{background:#eff6ff;outline:none}
+.exp-menu button small{margin-left:auto;font-weight:600;color:#94a3b8}
+.exp-menu p{font-size:11.5px;color:#64748b;line-height:1.45;padding:7px 10px 4px;border-top:1px solid #f1f5f9;margin:4px 0 0}
+/* Impressão no molde do sistema antigo (DossiePrintDocument como modelo de documento) */
+.imp-mdl{width:1000px}
+.imp-area{background:#e2e8f0;padding:18px;overflow:auto}
+.folha{background:#fff;max-width:920px;margin:0 auto;padding:26px 30px;box-shadow:0 2px 10px rgba(0,0,0,.12);font-family:Arial,Helvetica,sans-serif;color:#111;font-size:10.5px}
+.folha .org{text-align:center;font-size:11px;font-weight:700;margin-bottom:2px}
+.folha h1{font-size:14.5px;text-align:center;margin:0 0 2px;text-transform:uppercase;letter-spacing:.02em}
+.folha .meta{display:flex;justify-content:space-between;gap:12px;font-size:10px;border-top:1px solid #111;border-bottom:1px solid #111;padding:4px 0;margin:8px 0 10px}
+.folha table{width:100%;border-collapse:collapse;table-layout:fixed}
+.folha th{background:#e5e7eb;border:1px solid #555;padding:3px 4px;text-align:left;font-size:9.5px}
+.folha td{border:1px solid #999;padding:2px 4px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-size:9.5px}
+.folha .quebra{text-align:center;color:#555;font-style:italic;padding:9px 0;border-bottom:1px dashed #999;margin-bottom:12px}
+.folha .resumo{width:360px}
+.folha .resumo td:nth-child(n+2),.folha .resumo th:nth-child(n+2){text-align:right}
+.folha .tot{font-weight:700;margin-top:7px;font-size:11px}
+.folha .rodape{display:flex;justify-content:space-between;font-size:9px;color:#444;margin-top:14px;border-top:1px solid #999;padding-top:4px}
+</style>
+</head>
+<body>
+<div class="moldura">
+  <div class="browser-banner">
+    <div class="browser-banner__dots"><span class="browser-banner__dot" style="background:#ef4444"></span><span class="browser-banner__dot" style="background:#f59e0b"></span><span class="browser-banner__dot" style="background:#10b981"></span></div>
+    <div class="browser-banner__pill">Pátio Sul &nbsp;·&nbsp; Organização: <strong>Organização Exemplo</strong></div>
+    <div class="browser-banner__tag" id="banner-tag">Relatórios · Entradas e saídas · Opção A</div>
+  </div>
+  <div class="ps-palco">
+    <div class="ps-shell">
+    <aside class="ps-sb" id="ps-sb" data-estado="aberta">
+      <button type="button" class="ps-sb__borda" aria-controls="ps-sb" aria-expanded="true" aria-label="Recolher menu" title="Recolher menu"><span class="ps-sb__chev-e"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="m15 18-6-6 6-6"></path></svg></span><span class="ps-sb__chev-d"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="m9 18 6-6-6-6"></path></svg></span></button>
+      <div class="ps-sb__topo">
+        <span class="ps-sb__marca"><img src="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAMAAAADACAYAAABS3GwHAAAAGXRFWHRTb2Z0d2FyZQBBZG9iZSBJbWFnZVJlYWR5ccllPAAAA4RpVFh0WE1MOmNvbS5hZG9iZS54bXAAAAAAADw/eHBhY2tldCBiZWdpbj0i77u/IiBpZD0iVzVNME1wQ2VoaUh6cmVTek5UY3prYzlkIj8+IDx4OnhtcG1ldGEgeG1sbnM6eD0iYWRvYmU6bnM6bWV0YS8iIHg6eG1wdGs9IkFkb2JlIFhNUCBDb3JlIDUuNS1jMDIxIDc5LjE1NTc3MiwgMjAxNC8wMS8xMy0xOTo0NDowMCAgICAgICAgIj4gPHJkZjpSREYgeG1sbnM6cmRmPSJodHRwOi8vd3d3LnczLm9yZy8xOTk5LzAyLzIyLXJkZi1zeW50YXgtbnMjIj4gPHJkZjpEZXNjcmlwdGlvbiByZGY6YWJvdXQ9IiIgeG1sbnM6eG1wTU09Imh0dHA6Ly9ucy5hZG9iZS5jb20veGFwLzEuMC9tbS8iIHhtbG5zOnN0UmVmPSJodHRwOi8vbnMuYWRvYmUuY29tL3hhcC8xLjAvc1R5cGUvUmVzb3VyY2VSZWYjIiB4bWxuczp4bXA9Imh0dHA6Ly9ucy5hZG9iZS5jb20veGFwLzEuMC8iIHhtcE1NOk9yaWdpbmFsRG9jdW1lbnRJRD0ieG1wLmRpZDphNTlkNjRjMS0zNjAwLWEwNGQtYmVkMS0yOTE0Njg3ODk5YWMiIHhtcE1NOkRvY3VtZW50SUQ9InhtcC5kaWQ6RDlBODgxQkUxMThBMTFFQ0JCNjRCRjgwQkUwQjYyM0YiIHhtcE1NOkluc3RhbmNlSUQ9InhtcC5paWQ6RDlBODgxQkQxMThBMTFFQ0JCNjRCRjgwQkUwQjYyM0YiIHhtcDpDcmVhdG9yVG9vbD0iQWRvYmUgUGhvdG9zaG9wIENDIDIwMTQgKFdpbmRvd3MpIj4gPHhtcE1NOkRlcml2ZWRGcm9tIHN0UmVmOmluc3RhbmNlSUQ9InhtcC5paWQ6NzI1YTZiNGEtMDdkMS1iZjQ0LWJiZTgtMmRmMTFkMTc4YWI3IiBzdFJlZjpkb2N1bWVudElEPSJhZG9iZTpkb2NpZDpwaG90b3Nob3A6MzIyZTg5MWEtMTE4Ny0xMWVjLWI0MWMtZDhlMDM1MjA3MzBiIi8+IDwvcmRmOkRlc2NyaXB0aW9uPiA8L3JkZjpSREY+IDwveDp4bXBtZXRhPiA8P3hwYWNrZXQgZW5kPSJyIj8+T551zAAAEqJJREFUeNrsXQmUHEUZ/peEm4DDIY9LZBIEURCZKARwDTIrh4BybBB40YRjgy+IXLILXuFFcAcUHgJC9gGK8kR3gBgISsiIGG7Y4YaAIYMXl2iGoJwhjPXTNaTTO91dfXd1f997/0t2pqa6uur/qv6q+uuvrlarRQCQV6yBKgBAAAAAAQAABAAAEAAAQAAAAAEAAAQAABAAAEAAAAABAAAEAAAQAABAAAAAAQAABAAAEAAAQAAAAAEAAAQAABAAAEAAAEghxiZegkVdaAUDBSEly2e1zL91dyvjBFjUxY06qJi6KaQuRbXx+4T0uuQ5IKTRQeHmyH/9oCpkyCWfdhonpe+TUrRJUzfl01QkEtdHWebZiVQNU77mPJ3aakD+RqX+zO/tJc9MjgBlKaroNSluRYpTY89RyLMhK5ssjd0b8N2GFPIZcqiXYQUClqT0C+lxUZg+qWwFl/Zog+tuilRYt7YqW56t+t5e8sQcwKLcgy4KXvZAwjShpKj81vpY2KFHNyu/nxGtiElwutEnez87RVJVuEKK3mnYZ3kK8rd2nYUf1EGA9KM/hJ69nCJCB+l1izIPq9lYAAGyS4BCB3uz4GEEII9poyZA2Hn4fbem4sQ6s0h6GbRGq1Z7ii7KUQzYo5c7PHvAQ+88RKuvJPlZoiy6KOuAadLf72DWtE26poIdPyTzbVo6jhKNXhkDARIgQMXSI/UrEsBOkao2qxNWpSEavcJUdlCmKgVfly+5mCIVS9l6HX5TplWrN2513LTUcY3ysMegoQlUC2EEqDn0bEnPA5x66qriZ53yarjMnwpQdb3nAOTB/q87TOxKKX6npuJnndBwGXWWhjT3AAFSgrKLKVFP6QhQ9qjEDcW8qgodxhwQIf0E6FVUkJKLCVV3mTxmDQ1y3jE3m01MhIWU8w2wtEyCyxblVCVA2ScBvEwedUNFvltJsd5HyN21AiNADAQYlOLml1NTGAEaJtu5oeE8IOgcoscDud1cK0CAlA3xdQU7umaZC6RxHhA1CaZIaSiSYBAESD8GFHvwZUJaUnpTOA+ouyijymcqefEoMF7IDAUilPM8H9CBADMsw3oYPXhSo0DTZYKq8plKXm0MSSIMpLQ+QACXXmwijfanD6OxSikkQMljOb348Kicq3BD0QM5tUGafIHMk9daxD1VUj2ek9nSdnuom5S/V3G+w+iX9VftQI6C4js3XcrXdgdx89tS9TEq0qKusm1ddbeaeSBAxUP6sHruTn5BcRGg4dB7jpgU223TzLos3J7MzrH5nhQUtuEySiz0sGihgj4HIlXlZD7TBEiy5y5RMg5hQ+S88lJWzMOpYyh6NFHqpg6pGcIiQRj1GstCxRoZIsDGQrosUknhPED1cLuTmTIUoj1udfOuhKD82myurZER5W/YKFXDZ35RT4QHAvx+oMO7FkMsy1AABQ76biCAzx677mMoTnLpb8inoswg5zArXnvq8R3I1N5R9mrGNEhD14o4CNAIYbLktELRXvmwy7/mIb+6Q9qGx9GHXJSh4kHRajKtnfL3yAljRUEBq5JIPS512s6z6mKy1WR+E22e3fBp8sUyP+tqtZKNzIXIcB+YMKUOpkyDRp/o8pKn9dBMkCOQ1jMYQfMzkHBkuOQJAACYAwBAMohnHyBcM+cYIROEPCHkBjRhxhGxiaTbRtjnhBwtbdunhCwR8hi0BMgDAfbiscT0945CDhPyLSE/RVMCWZ4DrCnkZpvvLhZyIxk7wQCQSQJcT86+IYcKeVrIIWhSIGsEOE5RsTcTMk/IhWhWICsE2E7IlR5/c6qQB4XsjOYFdCfAJT5/x9vyvDp0MpoY0JUAawnZJ2AePEGeK+RDaGpAxxEgjB20r5CxZ3AQmhvQiQDvCLkrpLy2IGMZFRNkYPUeNhZnOP+uEB8T8kzIpeEJ8nQhT2redl8WsqGQFSGNlFGgZTJnG746tIhdIdJOAMZkIX+KoFQzhfxMx05LyHwhB2pY9iuEfCNNBNBhH+AOMg5nhI3LyHCm020HeYKmys84Uci+mAN4Bx8KOSCCfA+TE+QDNFKidTQ33U4CAfzhViEHC3k95Hw3F/J7IedrUg8rNScAt+E4EMAf5ksiRIFvC3lAyE4azAF0xhiKIeBVVgnAeDvCvD9DxurQzBS/fxbOsE5LS0HGalh5cZT5UjJ2oY8V8hplAzXZebQiJid77e7tko6/572ZF0GA9OJwIZMkCRZkoMe9JsbnnSHkApc0fLT1xzCB0o0t5ZzjR5q/xz0xP48V+1WXNMdjDqAPOIrbfRpMkO2wWQLPvMnl+x2EfAoECA+LI85/dyGPkxEFTTcksXKkErFjKggQHr5H0e+Qcn3xdv6vyfDDAeyxgNxX7I4GAcLDR4T8QchZMTzrKDJ2kHs0qZskRoC3yX3PhleCPg8ChIN2jzwoR4OosZWQ24Scp0HdJLV3cL1CmuNAgHBgdhH4oZBzYnruWXKCvAOsnlHgMxjvuaQ5QsjaIED4mCVkdkzP2l2aRCdC51fDclo9mFknrEvGqT0QIAJ8n4Jf+eOlLi8XMixkI+j+B6gqpJkOAkQHXsOP8yhkrxwN9oXuv4+5Cmn2E7IpCBAdTicjQkRc4B1k9r05F/r/vr/PfQrpjgEBosUp5D/OkF+cTcY52KQnyEm7UKusBk0DAaIHB8q6MuZn7iVNohNgBjliVyHbgwDRgxXx6gTqmS+4u1bIejmsc44IoeKq8nUQIB7w5stvEnjuMVIRenJY5ypm0FQQID57lt0ZqgmUn102bsvhBPkGxbqZBALEBz6bOj+hZ/ME+W4ybrrJAx4V8te0TYZxHsCIUnBrQs/ek4zL/o7LSV2rmEFTKMZVKxDAAMcFSurYI0dJ4JUpdrFeP6JnpOUgvYoZxJG8vwQCxI/9pW2eFNou1lneQeYNsZcV0h0PAiQD3pL/c4LP50lg1neQf6eQhkeADUCAZDBZyJ0Jl+FsRUXRESpmEEcr+WrWCcAbUrPIcB5LG7pJzX8lSnD48/4MEoAjfS9XSDc9ywTgSuCd0R+Q4T58VQobildoHki4DHzaLAzX6jRFk3tXcXTbU5qEmSPAydLMMIODT/WkrDH5OezH83CCysLtc2QGRwHVedaULBJgP5vPVVc/7I7YRbF2zL3VHpTsbTK7hZBH2gLqvuBhFM4cAVYGLMtGMb8L31XGRx6fTkhZxmRwBFAl5MezSAC7deCJir+3SxdlENvXJQmWpajD0HkEUNW7TbJIgKdsPt9HgfEcSMkuzN+jEZebCTaNgDQSRSsCOF14N9dhyP+okDk233EQprtiKDuH+XgCehkb3ssiAR4R8pzNd3x08DFa/Yb4NcnYK6iT/e7gLdJWjwNDGipS2u44+G9aCpLU/QCDDr05R2C+XcizZByoLpIRhc0JlRjLvkhDAnwY5UkXAbgX5e3+bR3STJDiBo4HGueG1StyaNbJjeSXQq4T8qYst9ukuEXRLStzIKypeScA41AhDwXM4w2KyWfEohwrNSMAB6E9DVOKdMwB2uAd1qBur+UE7FuVHhQAAZTAPkB+IgHwejw7rN2LJgR0JkDbPt1F2vIquFZOlO9E8wE6zwHM4KuH+HaXyWQ4QE2Sdus60s7nuDJ3CPmtTAsAmSJAG3dIIan8HDf+LYr2cmwABEgl3pKSd7RQBdmeA+iGuFeAxoAQIECa8M+YldC6zPsimkBfE4gvQdiaVjk56baezhtgW8bccWxHxqoXt9UKisFHHgSIBrwTOUvIOFS7JxwmBdCYABx06ieobiCvc4BTUdVAngmwHqoayDMBsJ4P5JoAAAACAEBeCQD/eQAjAADklQDwXwEwAgAA5gAAAAIAQL4I8B6qGsAcAABgAgEACAAAuSJA2vYB+Jjhq4T9CT/11szSnC5PBBgR8k0hO5NxLHMbMo4bHkHGTZVAZ/DFI6cLKVnqjU+p/Ur3l+tqtWLQzUVdC8mI45kEOCLxTHKP6/9ZMkK27wqd/wCnCLnYJQ2fUeYQl5MieP4r1N2KNJR6XCNAUqtNfLfXbqR2qQWHWP80Od9gkxdwr/gFBeVnLCbjNscbdHzRrJtAfPXq4z5+szTnBPiij46ATcmHQID0EOBcIff7LOvBOVb+K4TUfP72ABAgHeAVnu8G+P3inE6M+Z61MwL8/l9CLgMBRmOtmN/rqhDyuCiHBBiW86YguDDE8ozNCgHejbkhbwkhDzaf/pMzAswLIQ8OZf+XkMqTmWtSr4ixEdmGXxJSPg/ljACLQ8qnHlI+V2aFAFUywiLGcZcv2///Dimvl3Ok/CukDR8GwsiHb7UciPql44wNeo5k9LYdhjaVVSK+JKNHyPkKE7mwTC6VctUkucekWLF5F/cSBXMjTlOVd+ZPodGXDvLF6HwV7WNxFCLu6NDPSwmikG4E2ERIQVZiUGyskIYb6u6U9+5LFQiwtnzfZgjPKyikWZKGetNtGXQtRVIXQ3reLgpp3tGg3lRDU+4c0vNU3ElSES1QNwJwT7ZSId2BITyL3SK2UUj3nAb19rzivOigEJ61tWLH8RwI4B3LSM1N4YQQnnWSYjodVopWKNbbkRT87MYMnepNx53gBxTS8BWrJwd4Bt8Cc6xCuuVCHtGk3u5TSLMBGS4kfsGXn5ypmPZ+EMAfVP1U2JNxO5/PmK+Yjh3G3tWk3m5WTHcWGR60flBVnKeNUHhL1bkjwFwPSne3tEm9YFja/yq4XqN6u92D0jGxd/SY/6VC9lNMe11aKkVHArzmQfHYFOJlykMU0o4X8kchvYp5v0l6+cDzEvLPFdNuSMZJsK8pmovcHjM9lOVqECAYzvOQltek50kTgI/xbWr6bn0he0tz6RkyDoGoYpD0u/jDyz1tbMpcI0eDaUK2Mn23rpA9hFxAxnr+4R7y5TxfTUuFxHUkMopc5yn27Fa8IeQFMpZTN7EQQhWs+BuRHnsAVlwu5EQfv+OVpH/Id+c683tUcStZ/2roboEANthcyEsJKdF0Ib/QdPTkUe8V2YvHDXaHmeXpFxETQOcDMeyoNiOB596psfIz2N//qASe+5Rn5cccwBV82P3aGJ/HfjIHkf5g8zHOAz+8YNCTxorIwpHIqWQs8UUNtoE5+sFrlA2cJuTGmJ61rye7HwTwVcELIsz/f2SsejxN2QKv3kS9l8ERJu5NawVk6VD8/hTNgeyHhXySsns6jPc9zosg32fJ8ApdmOaXz1pUiJNkr/a3kPLjde7dQswvrfiO7ECeDCk/jrD3CTI20wgEiBds125Phk+L38M3vFnDvvFnUn6wQI50fErLb2CwudJU5H0GLfZIdN4HUME6ZEQsYx8Vjl3JB2U6FYZ9ZB6USnAT6eHjH6leyHrjUaFbyASbdMulicj1xm4hS0IvCTbCQiPCRDIcvJgEG8hG5pWdv5MRyoPdrF8iwIwxsuPYiYyz3OPkZ+yM+IK080ciNREzQQAASCnG5r4GnEcnHi3a3qEc66aWuffvzncHiEvynMEEGJRS8vA7PlPAy3/9qEKMADqAlbsdysPcy/P/e0wjgJUcRdN35nAi5jMFFRtiFeXco+FStoKUhunvInWOvmb3Hl7TYATIiflTkJO4Edljs7QsytL+vM/0Oa9zLzV9x4f12zfg9FkUvd+izMOm37b/NcfR6ZdlaMm07UAAw6ZnjdDq0atLps/NZeq1PNvpXTECeFQebui9Uv5+jwgb18npq9fFtCnY9N59LnlaTaiKiRzmOUVJEofTzHDJq9em7O3Rp9Ch7JxvVfFddW7nZ0U7z47bBJpMybjVegEfibxIUcEHbMyVTgRog5VriuX7umk0aFpMFbPyT5QK2k/296cNyDL22/zdLn9Dmmptk2ZEKnsx4Lvq0s5cn74IEMQE0sF8ciuj2QYelKZGWeE3TZNCL7OYOQOWhumxmCptEi00EaLo0LBNh7/Nyt0ry9+y6en9vGtW2jmSl3tbg4pxPrPb3arLHrxhUUy30Irm3rZtavR5KFdBKl9YIRz7pBRlz96wIdPod13UVcx8O0dEgM01qJgtFNKwIo+39NxukSHaJkePy28KFiWvm0wjDkTbJWXjgO9ZNr3LgMPKkp931aGdt/b7wyBzAI65My7lFXOPywSvTJ3ddd0iJC+zIYX59wVpiiylVf5HVVq1DDkif8N/D1GwWPgNExHs7mT2+646tPMT8RPAmHXPJr1hZytXHZSjZKOA5ruIK9IssqJimsQWFUygpuLfQyaTqiD/7rOkd3vXLLezLeALZOwFlEyK3FD8pd1Kj9n8KTlMXMsdJqdRY/S75twVAgQAcg34AgEgAACAAAAAAgAACAAAIAAAgAAAAAIAAAgAACAAAIAAAAACAAAIAAAgAADojP8LMAAuRt6gbqPEeQAAAABJRU5ErkJggg==" alt="" width="32" height="32"></span>
+        <div class="ps-sb__nome"><b>Pátio Sul</b><small class="ps-sb__org" title="Organização Exemplo">Organização Exemplo</small></div>
+        <a class="ps-sb__btn ps-sb__sino ps-alvo" href="/notifications" title="Notificações"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M10.268 21a2 2 0 0 0 3.464 0"></path><path d="M3.262 15.326A1 1 0 0 0 4 17h16a1 1 0 0 0 .74-1.673C19.41 13.956 18 12.499 18 8A6 6 0 0 0 6 8c0 4.499-1.411 5.956-2.738 7.326"></path></svg><span class="ps-sb__bolha" aria-hidden="true">7</span><span class="ps-sr">Notificações, 7 não lidas</span></a>
+      </div>
+      <div class="ps-sb__usuario">
+        <span class="ps-sb__avatar" aria-hidden="true">UE</span>
+        <div class="ps-sb__info"><b>Usuário Exemplo</b><small>Administrador</small></div>
+        <button type="button" class="ps-sb__btn ps-alvo" aria-label="Aparência das telas" title="Aparência das telas" aria-haspopup="menu" aria-expanded="false"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M12 22a1 1 0 0 1 0-20 10 9 0 0 1 10 9 5 5 0 0 1-5 5h-2.25a1.75 1.75 0 0 0-1.4 2.8l.3.4a1.75 1.75 0 0 1-1.4 2.8z"></path><circle cx="13.5" cy="6.5" r=".5" fill="currentColor"></circle><circle cx="17.5" cy="10.5" r=".5" fill="currentColor"></circle><circle cx="6.5" cy="12.5" r=".5" fill="currentColor"></circle><circle cx="8.5" cy="7.5" r=".5" fill="currentColor"></circle></svg></button>
+      </div>
+      <button type="button" class="ps-sb__busca ps-alvo" aria-keyshortcuts="Control+K"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="m21 21-4.34-4.34"></path><circle cx="11" cy="11" r="8"></circle></svg><span class="ps-sb__busca-texto">Buscar ou ir para…</span><kbd class="ps-sb__kbd" aria-hidden="true">Ctrl K</kbd></button>
+      <nav class="ps-sb__menu" aria-label="Menu principal">
+        <div class="ps-sb__grupo" role="group" aria-labelledby="ps-g1">
+          <p class="ps-sb__rotulo" id="ps-g1" aria-hidden="true">VISÃO GERAL</p>
+          <ul class="ps-sb__lista">
+            <li><a class="ps-sb__item" href="/dashboard" data-icone="LayoutDashboard"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><rect width="7" height="9" x="3" y="3" rx="1"></rect><rect width="7" height="5" x="14" y="3" rx="1"></rect><rect width="7" height="9" x="14" y="12" rx="1"></rect><rect width="7" height="5" x="3" y="16" rx="1"></rect></svg><span class="ps-sb__texto">Dashboard</span></a></li>
+          </ul>
+        </div>
+        <div class="ps-sb__grupo" role="group" aria-labelledby="ps-g2">
+          <p class="ps-sb__rotulo" id="ps-g2" aria-hidden="true">OPERAÇÃO</p>
+          <ul class="ps-sb__lista">
+            <li><a class="ps-sb__item" href="/work-orders" data-icone="ClipboardList"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><rect width="8" height="4" x="8" y="2" rx="1" ry="1"></rect><path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2"></path><path d="M12 11h4"></path><path d="M12 16h4"></path><path d="M8 11h.01"></path><path d="M8 16h.01"></path></svg><span class="ps-sb__texto">Ordens de Serviço</span></a></li>
+            <li><a class="ps-sb__item" href="/operations/dispatches" data-icone="Send"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M14.536 21.686a.5.5 0 0 0 .937-.024l6.5-19a.496.496 0 0 0-.635-.635l-19 6.5a.5.5 0 0 0-.024.937l7.93 3.18a2 2 0 0 1 1.112 1.11z"></path><path d="m21.854 2.147-10.94 10.939"></path></svg><span class="ps-sb__texto">Despachos</span></a></li>
+            <li><a class="ps-sb__item" href="/operations/map" data-icone="MapPin"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M20 10c0 4.993-5.539 10.193-7.399 11.799a1 1 0 0 1-1.202 0C9.539 20.193 4 14.993 4 10a8 8 0 0 1 16 0"></path><circle cx="12" cy="10" r="3"></circle></svg><span class="ps-sb__texto">Mapa Operacional</span></a></li>
+            <li><a class="ps-sb__item" href="/operations/quotes" data-icone="Calculator"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><rect width="16" height="20" x="4" y="2" rx="2"></rect><line x1="8" x2="16" y1="6" y2="6"></line><line x1="16" x2="16" y1="14" y2="18"></line><path d="M16 10h.01"></path><path d="M12 10h.01"></path><path d="M8 10h.01"></path><path d="M12 14h.01"></path><path d="M8 14h.01"></path><path d="M12 18h.01"></path><path d="M8 18h.01"></path></svg><span class="ps-sb__texto">Orçamentos</span></a></li>
+            <li><a class="ps-sb__item" href="/approvals" data-icone="CheckCircle" aria-label="Aprovações, 120 pendentes"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M21.801 10A10 10 0 1 1 17 3.335"></path><path d="m9 11 3 3L22 4"></path></svg><span class="ps-sb__texto">Aprovações</span><span class="ps-sb__cont" aria-hidden="true">99+</span></a></li>
+            <li><a class="ps-sb__item" href="/operations/checklists" data-icone="ListChecks"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="m3 17 2 2 4-4"></path><path d="m3 7 2 2 4-4"></path><path d="M13 6h8"></path><path d="M13 12h8"></path><path d="M13 18h8"></path></svg><span class="ps-sb__texto">Checklists</span></a></li>
+          </ul>
+        </div>
+        <div class="ps-sb__grupo" role="group" aria-labelledby="ps-g3">
+          <p class="ps-sb__rotulo" id="ps-g3" aria-hidden="true">FROTA</p>
+          <ul class="ps-sb__lista">
+            <li><a class="ps-sb__item" href="/cadastros/viaturas" data-icone="Truck"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M14 18V6a2 2 0 0 0-2-2H4a2 2 0 0 0-2 2v11a1 1 0 0 0 1 1h2"></path><path d="M15 18H9"></path><path d="M19 18h2a1 1 0 0 0 1-1v-3.65a1 1 0 0 0-.22-.624l-3.48-4.35A1 1 0 0 0 17.52 8H14"></path><circle cx="17" cy="18" r="2"></circle><circle cx="7" cy="18" r="2"></circle></svg><span class="ps-sb__texto">Viaturas</span></a></li>
+            <li><a class="ps-sb__item" href="/fleet/fuel" data-icone="Fuel"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><line x1="3" x2="15" y1="22" y2="22"></line><line x1="4" x2="14" y1="9" y2="9"></line><path d="M14 22V4a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v18"></path><path d="M14 13h2a2 2 0 0 1 2 2v2a2 2 0 0 0 2 2a2 2 0 0 0 2-2V9.83a2 2 0 0 0-.59-1.42L18 5"></path></svg><span class="ps-sb__texto">Abastecimento</span></a></li>
+            <li><a class="ps-sb__item" href="/fleet/maintenance" data-icone="Wrench"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.77-3.77a6 6 0 0 1-7.94 7.94l-6.91 6.91a2.12 2.12 0 0 1-3-3l6.91-6.91a6 6 0 0 1 7.94-7.94l-3.76 3.76z"></path></svg><span class="ps-sb__texto">Manutenção</span></a></li>
+            <li><a class="ps-sb__item" href="/fleet/fines" data-icone="Gavel"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="m14.5 12.5-8 8a2.119 2.119 0 1 1-3-3l8-8"></path><path d="m16 16 6-6"></path><path d="m8 8 6-6"></path><path d="m9 7 8 8"></path><path d="m21 11-8-8"></path></svg><span class="ps-sb__texto">Multas</span></a></li>
+            <li><a class="ps-sb__item" href="/fleet/insurance" data-icone="ShieldCheck"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.24-2.72a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1z"></path><path d="m9 12 2 2 4-4"></path></svg><span class="ps-sb__texto">Seguros</span></a></li>
+            <li><a class="ps-sb__item" href="/fleet/damages" data-icone="AlertTriangle"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3"></path><path d="M12 9v4"></path><path d="M12 17h.01"></path></svg><span class="ps-sb__texto">Danos</span></a></li>
+            <li><a class="ps-sb__item" href="/fleet/statement" data-icone="BookUser"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M15 13a3 3 0 1 0-6 0"></path><path d="M4 19.5v-15A2.5 2.5 0 0 1 6.5 2H19a1 1 0 0 1 1 1v18a1 1 0 0 1-1 1H6.5a1 1 0 0 1 0-5H20"></path><circle cx="12" cy="8" r="2"></circle></svg><span class="ps-sb__texto">Extrato do Profissional</span></a></li>
+          </ul>
+        </div>
+        <div class="ps-sb__grupo" role="group" aria-labelledby="ps-g4">
+          <p class="ps-sb__rotulo" id="ps-g4" aria-hidden="true">GESTÃO</p>
+          <ul class="ps-sb__lista">
+            <li><a class="ps-sb__item" href="/cadastros/clientes" data-icone="Contact"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M16 2v2"></path><path d="M7 22v-2a2 2 0 0 1 2-2h6a2 2 0 0 1 2 2v2"></path><path d="M8 2v2"></path><circle cx="12" cy="11" r="3"></circle><rect x="3" y="4" width="18" height="18" rx="2"></rect></svg><span class="ps-sb__texto">Clientes</span></a></li>
+            <li><a class="ps-sb__item" href="/cadastros/filiais" data-icone="Building2"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M6 22V4a2 2 0 0 1 2-2h8a2 2 0 0 1 2 2v18Z"></path><path d="M6 12H4a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"></path><path d="M18 9h2a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2h-2"></path><path d="M10 6h4"></path><path d="M10 10h4"></path><path d="M10 14h4"></path><path d="M10 18h4"></path></svg><span class="ps-sb__texto">Filiais</span></a></li>
+            <li><a class="ps-sb__item" href="/cadastros/fornecedores" data-icone="Factory"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M12 16h.01"></path><path d="M16 16h.01"></path><path d="M3 19a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V8.5a.5.5 0 0 0-.769-.422l-4.462 2.844A.5.5 0 0 1 15 10.5v-2a.5.5 0 0 0-.769-.422L9.77 10.922A.5.5 0 0 1 9 10.5V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2z"></path><path d="M8 16h.01"></path></svg><span class="ps-sb__texto">Fornecedores</span></a></li>
+            <li><a class="ps-sb__item" href="/cadastros/equipes" data-icone="UsersRound"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M18 21a8 8 0 0 0-16 0"></path><circle cx="10" cy="8" r="5"></circle><path d="M22 20c0-3.37-2-6.5-4-8a5 5 0 0 0-.45-8.3"></path></svg><span class="ps-sb__texto">Equipes</span></a></li>
+            <li><a class="ps-sb__item" href="/cadastros/profissionais" data-icone="IdCard"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M16 10h2"></path><path d="M16 14h2"></path><path d="M6.17 15a3 3 0 0 1 5.66 0"></path><circle cx="9" cy="11" r="2"></circle><rect x="2" y="5" width="20" height="14" rx="2"></rect></svg><span class="ps-sb__texto">Profissionais</span></a></li>
+            <li><a class="ps-sb__item" href="/cadastros/servicos" data-icone="ConciergeBell"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M3 20a1 1 0 0 1-1-1v-1a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v1a1 1 0 0 1-1 1Z"></path><path d="M20 16a8 8 0 1 0-16 0"></path><path d="M12 4v4"></path><path d="M10 4h4"></path></svg><span class="ps-sb__texto">Serviços</span></a></li>
+            <li><a class="ps-sb__item" href="/cadastros/tabelas-valores" data-icone="Coins"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><circle cx="8" cy="8" r="6"></circle><path d="M18.09 10.37A6 6 0 1 1 10.34 18"></path><path d="M7 6h1v4"></path><path d="m16.71 13.88.7.71-2.82 2.82"></path></svg><span class="ps-sb__texto">Tabela de Valores</span></a></li>
+            <li><a class="ps-sb__item" href="/cadastros/tarifas" data-icone="Tags"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="m15 5 6.3 6.3a2.4 2.4 0 0 1 0 3.4L17 19"></path><path d="M9.586 5.586A2 2 0 0 0 8.172 5H3a1 1 0 0 0-1 1v5.172a2 2 0 0 0 .586 1.414L8.29 18.29a2.426 2.426 0 0 0 3.42 0l3.58-3.58a2.426 2.426 0 0 0 0-3.42z"></path><circle cx="6.5" cy="9.5" r=".5" fill="currentColor"></circle></svg><span class="ps-sb__texto">Tarifas</span></a></li>
+            <li><a class="ps-sb__item" href="/cadastros/tags" data-icone="Tag"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M12.586 2.586A2 2 0 0 0 11.172 2H4a2 2 0 0 0-2 2v7.172a2 2 0 0 0 .586 1.414l8.704 8.704a2.426 2.426 0 0 0 3.42 0l6.58-6.58a2.426 2.426 0 0 0 0-3.42z"></path><circle cx="7.5" cy="7.5" r=".5" fill="currentColor"></circle></svg><span class="ps-sb__texto">Tags</span></a></li>
+            <li><a class="ps-sb__item" href="/cadastros/pontos-interesse" data-icone="MapPin"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M20 10c0 4.993-5.539 10.193-7.399 11.799a1 1 0 0 1-1.202 0C9.539 20.193 4 14.993 4 10a8 8 0 0 1 16 0"></path><circle cx="12" cy="10" r="3"></circle></svg><span class="ps-sb__texto">Pontos de Interesse</span></a></li>
+            <li><a class="ps-sb__item" href="/inventory" data-icone="Package"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M11 21.73a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73z"></path><path d="M12 22V12"></path><polyline points="3.29 7 12 12 20.71 7"></polyline><path d="m7.5 4.27 9 5.15"></path></svg><span class="ps-sb__texto">Estoque</span></a></li>
+            <li><a class="ps-sb__item" href="/finance/commissions" data-icone="Wallet"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M19 7V4a1 1 0 0 0-1-1H5a2 2 0 0 0 0 4h15a1 1 0 0 1 1 1v4h-3a2 2 0 0 0 0 4h3a1 1 0 0 0 1-1v-2a1 1 0 0 0-1-1"></path><path d="M3 5v14a2 2 0 0 0 2 2h15a1 1 0 0 0 1-1v-4"></path></svg><span class="ps-sb__texto">Remunerações</span></a></li>
+            <li><a class="ps-sb__item" href="/finance" data-icone="Receipt"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M4 2v20l2-1 2 1 2-1 2 1 2-1 2 1 2-1 2 1V2l-2 1-2-1-2 1-2-1-2 1-2-1-2 1Z"></path><path d="M16 8h-6a2 2 0 1 0 0 4h4a2 2 0 1 1 0 4H8"></path><path d="M12 17.5v-11"></path></svg><span class="ps-sb__texto">Financeiro</span></a></li>
+            <li><a class="ps-sb__item" href="/finance?aba=rec" data-icone="HandCoins"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M11 15h2a2 2 0 1 0 0-4h-3c-.6 0-1.1.2-1.4.6L3 17"></path><path d="m7 21 1.6-1.4c.3-.4.8-.6 1.4-.6h4c1.1 0 2.1-.4 2.8-1.2l4.6-4.4a2 2 0 0 0-2.75-2.91l-4.2 3.9"></path><path d="m2 16 6 6"></path><circle cx="16" cy="9" r="2.9"></circle><circle cx="6" cy="5" r="3"></circle></svg><span class="ps-sb__texto">Cobranças</span></a></li>
+            <li><a class="ps-sb__item" href="/finance?aba=pag" data-icone="CreditCard"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><rect width="20" height="14" x="2" y="5" rx="2"></rect><line x1="2" x2="22" y1="10" y2="10"></line></svg><span class="ps-sb__texto">Pagamentos</span></a></li>
+            <li><a class="ps-sb__item" href="/finance/cheques" data-icone="Banknote"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><rect width="20" height="12" x="2" y="6" rx="2"></rect><circle cx="12" cy="12" r="2"></circle><path d="M6 12h.01M18 12h.01"></path></svg><span class="ps-sb__texto">Cheques</span></a></li>
+            <li><a class="ps-sb__item" href="/finance/fechamento" data-icone="CalendarCheck"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M8 2v4"></path><path d="M16 2v4"></path><rect width="18" height="18" x="3" y="4" rx="2"></rect><path d="M3 10h18"></path><path d="m9 16 2 2 4-4"></path></svg><span class="ps-sb__texto">Fechamento do mês</span></a></li>
+          </ul>
+        </div>
+        <div class="ps-sb__grupo" role="group" aria-labelledby="ps-g5">
+          <p class="ps-sb__rotulo" id="ps-g5" aria-hidden="true">PÁTIOS</p>
+          <ul class="ps-sb__lista">
+            <li><a class="ps-sb__item" href="/patios/painel" data-icone="LayoutPanelTop"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><rect width="18" height="7" x="3" y="3" rx="1"></rect><rect width="7" height="7" x="3" y="14" rx="1"></rect><rect width="7" height="7" x="14" y="14" rx="1"></rect></svg><span class="ps-sb__texto">Painel</span></a></li>
+            <li><a class="ps-sb__item" href="/patios/patios" data-icone="Warehouse"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M18 21V10a1 1 0 0 0-1-1H7a1 1 0 0 0-1 1v11"></path><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V8a2 2 0 0 1 1.132-1.803l7.95-3.974a2 2 0 0 1 1.837 0l7.948 3.974A2 2 0 0 1 22 8z"></path><path d="M6 13h12"></path><path d="M6 17h12"></path></svg><span class="ps-sb__texto">Pátios</span></a></li>
+            <li><a class="ps-sb__item" href="/patios/processos" data-icone="FileStack"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M21 7h-3a2 2 0 0 1-2-2V2"></path><path d="M21 6v6.5c0 .8-.7 1.5-1.5 1.5h-7c-.8 0-1.5-.7-1.5-1.5v-9c0-.8.7-1.5 1.5-1.5H17Z"></path><path d="M7 8v8.8c0 .3.2.6.4.8.2.2.5.4.8.4H15"></path><path d="M3 12v8.8c0 .3.2.6.4.8.2.2.5.4.8.4H11"></path></svg><span class="ps-sb__texto">Processos</span></a></li>
+            <li><a class="ps-sb__item" href="/patios/liberacoes" data-icone="Unlock"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><rect width="18" height="11" x="3" y="11" rx="2" ry="2"></rect><path d="M7 11V7a5 5 0 0 1 9.9-1"></path></svg><span class="ps-sb__texto">Liberações</span></a></li>
+            <li><a class="ps-sb__item" href="/patios/leiloes" data-icone="Gavel"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="m14.5 12.5-8 8a2.119 2.119 0 1 1-3-3l8-8"></path><path d="m16 16 6-6"></path><path d="m8 8 6-6"></path><path d="m9 7 8 8"></path><path d="m21 11-8-8"></path></svg><span class="ps-sb__texto">Leilões</span></a></li>
+            <li><a class="ps-sb__item" href="/patios/perfis" data-icone="Scale"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="m16 16 3-8 3 8c-.87.65-1.92 1-3 1s-2.13-.35-3-1Z"></path><path d="m2 16 3-8 3 8c-.87.65-1.92 1-3 1s-2.13-.35-3-1Z"></path><path d="M7 21h10"></path><path d="M12 3v18"></path><path d="M3 7h2c2 0 5-1 7-2 2 1 5 2 7 2h2"></path></svg><span class="ps-sb__texto">Perfis Normativos</span></a></li>
+            <li><a class="ps-sb__item" href="/patios/tarifas" data-icone="Coins"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><circle cx="8" cy="8" r="6"></circle><path d="M18.09 10.37A6 6 0 1 1 10.34 18"></path><path d="M7 6h1v4"></path><path d="m16.71 13.88.7.71-2.82 2.82"></path></svg><span class="ps-sb__texto">Tabela de Valores</span></a></li>
+          </ul>
+        </div>
+        <div class="ps-sb__grupo" role="group" aria-labelledby="ps-g5r">
+          <p class="ps-sb__rotulo" id="ps-g5r" aria-hidden="true">RELATÓRIOS</p>
+          <ul class="ps-sb__lista">
+            <li><a class="ps-sb__item" aria-current="page" href="/relatorios/entradas-saidas" data-icone="ArrowRightLeft" data-rel="es"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="m16 3 4 4-4 4"></path><path d="M20 7H4"></path><path d="m8 21-4-4 4-4"></path><path d="M4 17h16"></path></svg><span class="ps-sb__texto">Entradas e saídas</span></a></li>
+            <li><a class="ps-sb__item" href="/relatorios/remocoes" data-icone="FileText" data-rel="rg"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z"></path><path d="M14 2v4a2 2 0 0 0 2 2h4"></path><path d="M10 9H8"></path><path d="M16 13H8"></path><path d="M16 17H8"></path></svg><span class="ps-sb__texto">Remoções e guarda</span></a></li>
+          </ul>
+        </div>
+        <div class="ps-sb__grupo" role="group" aria-labelledby="ps-g6">
+          <p class="ps-sb__rotulo" id="ps-g6" aria-hidden="true">TELEMETRIA</p>
+          <ul class="ps-sb__lista">
+            <li><a class="ps-sb__item" href="/telemetria/quilometragem" data-icone="Gauge"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="m12 14 4-4"></path><path d="M3.34 19a10 10 0 1 1 17.32 0"></path></svg><span class="ps-sb__texto">Quilometragem</span></a></li>
+            <li><a class="ps-sb__item" href="/telemetria/acessos" data-icone="Smartphone"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><rect width="14" height="20" x="5" y="2" rx="2" ry="2"></rect><path d="M12 18h.01"></path></svg><span class="ps-sb__texto">Acessos</span></a></li>
+            <li><a class="ps-sb__item" href="/telemetria/recusas" data-icone="Ban"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><circle cx="12" cy="12" r="10"></circle><path d="m4.9 4.9 14.2 14.2"></path></svg><span class="ps-sb__texto">Recusas</span></a></li>
+            <li><a class="ps-sb__item" href="/telemetria/dispositivos" data-icone="Tablet"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><rect width="16" height="20" x="4" y="2" rx="2" ry="2"></rect><line x1="12" x2="12.01" y1="18" y2="18"></line></svg><span class="ps-sb__texto">Dispositivos</span></a></li>
+            <li><a class="ps-sb__item" href="/telemetria/rastreamento" data-icone="Route"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><circle cx="6" cy="19" r="3"></circle><path d="M9 19h8.5a3.5 3.5 0 0 0 0-7h-11a3.5 3.5 0 0 1 0-7H15"></path><circle cx="18" cy="5" r="3"></circle></svg><span class="ps-sb__texto">Rastreamento</span></a></li>
+          </ul>
+        </div>
+        <div class="ps-sb__grupo" role="group" aria-labelledby="ps-g7">
+          <p class="ps-sb__rotulo" id="ps-g7" aria-hidden="true">ADMINISTRAÇÃO</p>
+          <ul class="ps-sb__lista">
+            <li><a class="ps-sb__item" href="/users" data-icone="Users"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"></path><path d="M16 3.128a4 4 0 0 1 0 7.744"></path><path d="M22 21v-2a4 4 0 0 0-3-3.87"></path><circle cx="9" cy="7" r="4"></circle></svg><span class="ps-sb__texto">Usuários</span></a></li>
+            <li><a class="ps-sb__item" href="/controle/usuarios/acessos" data-icone="LogIn"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="m10 17 5-5-5-5"></path><path d="M15 12H3"></path><path d="M15 3h4a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2h-4"></path></svg><span class="ps-sb__texto">Acessos</span></a></li>
+            <li><a class="ps-sb__item" href="/controle/usuarios/sessoes" data-icone="MonitorSmartphone"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M18 8V6a2 2 0 0 0-2-2H4a2 2 0 0 0-2 2v7a2 2 0 0 0 2 2h8"></path><path d="M10 19v-3.96 3.15"></path><path d="M7 19h5"></path><rect width="6" height="10" x="16" y="12" rx="2"></rect></svg><span class="ps-sb__texto">Sessões</span></a></li>
+            <li><a class="ps-sb__item" href="/notifications" data-icone="Bell" aria-label="Notificações, 7 não lidas"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M10.268 21a2 2 0 0 0 3.464 0"></path><path d="M3.262 15.326A1 1 0 0 0 4 17h16a1 1 0 0 0 .74-1.673C19.41 13.956 18 12.499 18 8A6 6 0 0 0 6 8c0 4.499-1.411 5.956-2.738 7.326"></path></svg><span class="ps-sb__texto">Notificações</span><span class="ps-sb__cont" aria-hidden="true">7</span></a></li>
+            <li><a class="ps-sb__item" href="/controle/notificacoes" data-icone="BellRing"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M10.268 21a2 2 0 0 0 3.464 0"></path><path d="M22 8c0-2.3-.8-4.3-2-6"></path><path d="M3.262 15.326A1 1 0 0 0 4 17h16a1 1 0 0 0 .74-1.673C19.41 13.956 18 12.499 18 8A6 6 0 0 0 6 8c0 4.499-1.411 5.956-2.738 7.326"></path><path d="M4 2C2.8 3.7 2 5.7 2 8"></path></svg><span class="ps-sb__texto">Central de Notificações</span></a></li>
+            <li><a class="ps-sb__item" href="/administrator/checklists" data-icone="ClipboardList"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><rect width="8" height="4" x="8" y="2" rx="1" ry="1"></rect><path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2"></path><path d="M12 11h4"></path><path d="M12 16h4"></path><path d="M8 11h.01"></path><path d="M8 16h.01"></path></svg><span class="ps-sb__texto">Modelos de Checklist</span></a></li>
+            <li><a class="ps-sb__item" href="/administrator/settings" data-icone="Settings"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z"></path><circle cx="12" cy="12" r="3"></circle></svg><span class="ps-sb__texto">Configurações</span></a></li>
+            <li><a class="ps-sb__item" href="/audit" data-icone="ScrollText"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M15 12h-5"></path><path d="M15 8h-5"></path><path d="M19 17V5a2 2 0 0 0-2-2H4"></path><path d="M8 21h12a2 2 0 0 0 2-2v-1a1 1 0 0 0-1-1H11a1 1 0 0 0-1 1v1a2 2 0 1 1-4 0V5a2 2 0 1 0-4 0v2a1 1 0 0 0 1 1h3"></path></svg><span class="ps-sb__texto">Auditoria</span></a></li>
+            <li><a class="ps-sb__item" href="/administrator/subscription" data-icone="CreditCard"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><rect width="20" height="14" x="2" y="5" rx="2"></rect><line x1="2" x2="22" y1="10" y2="10"></line></svg><span class="ps-sb__texto">Minha assinatura</span></a></li>
+          </ul>
+        </div>
+      </nav>
+      <div class="ps-sb__fim">
+        <button type="button" class="ps-sb__item ps-sb__sair"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="m16 17 5-5-5-5"></path><path d="M21 12H9"></path><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"></path></svg><span class="ps-sb__texto">Sair</span></button>
+      </div>
+    </aside>
+      <main class="ps-conteudo" aria-label="Conteúdo da página">
+        <div class="ps-conteudo__rolagem" id="rolagem">
+          <div data-view="a"></div>
+          <div data-view="b" hidden></div>
+          <div data-view="c" hidden></div>
+        </div>
+      </main>
+    </div>
+  </div>
+</div>
+
+<section class="review-layer" aria-label="Quadro de notas da maquete">
+  <div class="review-layer__top">
+    <div>
+      <div class="review-layer__badge">Quadro de notas · para o dono aprovar</div>
+      <h2 id="rv-titulo">Opção A — Lista com blocos</h2>
+    </div>
+    <button type="button" class="rv-btn" id="rv-recolher" aria-expanded="true" aria-controls="rv-corpo">Recolher notas</button>
+  </div>
+  <div id="rv-corpo">
+    <p class="desc"><strong>Maquete do Claude (designer, Opus; <code>D-DESIGN-SO-CLAUDE</code>) para o bloco <code>B-LEG-M13-02</code>, fatia 02b: as duas telas de relatório do sistema antigo mais usadas no pátio, Entradas e saídas (<code>/relatorios/entradas-saidas</code>, a "Relação de Entrada e Saída de Veículos") e Remoções e guarda (<code>/relatorios/remocoes</code>, a prestação de contas ao órgão).</strong> Parte da tela-modelo de lista que está no ar (<code>frontend/src/modules/patios/processes/pages/ProcessosPage.tsx</code> e <code>frontend/src/modules/work-orders/pages/WorkOrdersPage.tsx</code>), do padrão de blocos clicáveis com a linha que abre o detalhe (<code>financeiro-ab.reference.html</code>) e das referências de três opções já em <code>screen-refs/</code> (Leilões, Processos, Notificações). Componentes da biblioteca: <code>KpiStatCard</code>, <code>DenseTable</code>, <code>ColumnSelector</code>, <code>TablePager</code>, <code>StatePanel</code>, <code>StaleDataBanner</code>, <code>ProportionBar</code>, <code>CategoryDonut</code>, <code>ProportionBars</code>, <code>ColumnBars</code> e <code>BalanceBridge</code>; impressão no molde de <code>DossiePrintDocument.tsx</code>. Troque o relatório aqui ou pelo menu da esquerda; troque a opção no seletor do canto.</p>
+    <div class="estados-bar">Relatório:
+      <button type="button" class="rv-btn" data-rel-btn="es" aria-pressed="true">Entradas e saídas</button>
+      <button type="button" class="rv-btn" data-rel-btn="rg" aria-pressed="false">Remoções e guarda</button>
+    </div>
+    <div class="estados-bar">Estado da tela:
+      <button type="button" class="rv-btn" data-estado="normal" aria-pressed="true">Com dados</button>
+      <button type="button" class="rv-btn" data-estado="carregando" aria-pressed="false">Carregando</button>
+      <button type="button" class="rv-btn" data-estado="vazio" aria-pressed="false">Vazio</button>
+      <button type="button" class="rv-btn" data-estado="erro" aria-pressed="false">Erro</button>
+      <button type="button" class="rv-btn" data-estado="acesso" aria-pressed="false">Acesso não permitido</button>
+      <button type="button" class="rv-btn" data-estado="desatualizado" aria-pressed="false">Dados desatualizados</button>
+      <button type="button" class="rv-btn" data-estado="mascarado" aria-pressed="false">Sem permissão de dado pessoal</button>
+      <button type="button" class="rv-btn" data-estado="filtrar" aria-pressed="false">Filtrar aberto</button>
+      <button type="button" class="rv-btn" data-estado="exportar" aria-pressed="false">Exportar aberto</button>
+      <button type="button" class="rv-btn" data-estado="impressao" aria-pressed="false">Prévia da impressão</button>
+    </div>
+    <div class="review-grid review-grid--2">
+      <div class="review-box"><h3>O que vale para as três opções</h3><ul class="review-list">
+        <li><strong>Mesmos dados e mesmas ações nas três</strong>: os 4 blocos (Entraram, Saíram, Continuam no pátio e Saíram por leilão, que já está dentro de Saíram), o quadro por tipo de veículo com quantidade e percentual (com zero mostra "—", nunca 100%), a lista com as 9 colunas do sistema antigo na ordem dele, o detalhe embaixo da linha e "Abrir o dossiê do processo". O relatório só lê: nenhuma ação muda dado.</li>
+        <li><strong>Tudo o que mostra número filtra</strong>: bloco, dia, tipo, pátio, delegacia e UOP. O filtro aparece acima da lista e sai com um clique; clicar de novo no mesmo item também tira. A linha tem uma altura só (40 px), sem botão; clique, Enter ou Espaço abre o detalhe logo abaixo, um por vez; Escape fecha.</li>
+        <li><strong>A data que conta</strong> segue a regra do sistema antigo, "Automático pela situação": vale a entrada; se o veículo saiu, a saída; se pagou e ainda não saiu, o pagamento. Na linha, a data que conta fica em negrito e o caso do pagamento aparece como "pago dd/mm". No Filtrar dá para forçar Entrada, Saída ou Pagamento; com um bloco escolhido, vale a data do bloco (o servidor não aceita os dois juntos).</li>
+        <li><strong>Uma busca só</strong>, a da placa, no cabeçalho. Os outros filtros ficam no Filtrar: data considerada, setor, pátio, UOP, delegacia, origem, tipo e situação, com "Em pátio" igual à fila da tela de Processos (Q4 = A). O filtro "Transferido de convênio anterior" não entra (Q1 = A).</li>
+        <li><strong>Nomes</strong>: proprietário e condutor completos só para quem tem permissão de dado pessoal; os demais veem só as iniciais, na tela, na impressão e no arquivo (Q2 = A). Veja o estado "Sem permissão de dado pessoal". Nenhum valor em dinheiro (Q3 = A).</li>
+        <li><strong>Exportar</strong> mostra no botão quantas linhas vão no arquivo, em CSV ou XLSX, gerado pelo servidor com a mesma consulta da tela. <strong>Imprimir</strong> sai no molde do impresso antigo: a grade, o quadro "Tipo de Veículo | Quant. | %" e "Total de Veículos".</li>
+        <li><strong>Estados do §7</strong> no seletor acima. No erro e no acesso não permitido, os blocos ficam com "—", neutros e sem clique, e Exportar e Imprimir ficam desabilitados com o motivo.</li>
+        <li><strong>Números</strong>: todos contados nos processos de exemplo pelas regras do plano da 02a. O número do bloco, o contador da lista, a faixa do paginador, a soma do quadro por tipo e a soma das barras por dia fecham entre si, nas três opções e nos dois relatórios (conferido por script; ver <code>conferencia-propria.md</code>).</li>
+      </ul></div>
+      <div class="review-box review-box--pergunta"><h3>Pontos para o dono decidir</h3><ul class="review-list">
+        <li><strong>Lugar no menu:</strong> um grupo novo, RELATÓRIOS, logo abaixo de PÁTIOS, com "Entradas e saídas" e "Remoções e guarda". Os próximos relatórios (estoque, financeiro, mensal do órgão) entram no mesmo grupo. A alternativa é pôr os dois dentro de PÁTIOS.</li>
+        <li><strong>"Continuam no pátio" num período que já terminou</strong> (por exemplo, "Mês passado") usa a situação de hoje, porque o sistema ainda não guarda a situação de cada dia. O bloco avisa em âmbar e a opção C troca o balanço por um aviso. Sugestão: manter assim até existir a vista histórica.</li>
+        <li><strong>Data padrão das Remoções:</strong> a maquete usa "Data de entrada" (a prestação de contas conta o dia da remoção). Em Entradas e saídas o padrão é o automático do sistema antigo.</li>
+        <li><strong>"Situação" na tela, "Status" no impresso:</strong> a tela usa o rótulo do sistema novo; o impresso repete o molde do antigo (<code>D-DONO-0512-IMPRESSOS-IGUAL-LEGADO</code>).</li>
+        <li><strong>Aparência inicial sugerida:</strong> A, porque tudo nela tem dado na 02a. B e C entram como aparências pessoais pelo seletor que já existe, mas dependem de agregados novos (ver o quadro de cada uma).</li>
+      </ul></div>
+    </div>
+
+    <div class="nota" data-nota="a">
+      <div class="review-grid">
+        <div class="review-box"><h3>(i) O que já tem dado no servidor</h3><ul class="review-list">
+          <li><strong>Lista, blocos e quadro por tipo:</strong> <code>GET /api/v1/reports/process-movements</code> da fatia 02a (plano §3.1 a §3.6 e o checklist da 02a de 11/12): <code>items</code> com as 9 colunas, mais <code>id</code>, <code>vehicleTypeName</code>, <code>branchName</code>, <code>uopName</code>, <code>profileName</code> e <code>originAuthority</code>; <code>groups</code> (<code>entered</code>, <code>exited</code>, <code>still_in_yard</code>, <code>auction_exit</code>); <code>byVehicleType</code> com quantidade e percentual calculado no servidor; <code>totalVehicles</code>; <code>pagination</code>. Filtros: <code>from</code>/<code>to</code>, <code>date_type</code>, <code>group</code>, <code>branch_id</code>, <code>yard_id</code>, <code>uop_id</code>, <code>profile_id</code>, <code>origin</code>, <code>status</code> (com <code>IN_YARD</code>), <code>vehicle_type_id</code>, <code>plate</code>, ordem e página.</li>
+          <li><strong>Exportar:</strong> <code>GET .../process-movements/export?format=csv|xlsx</code> (arquivo até 10.000 linhas; acima, preparo e <code>.../exports/:exportJobId</code>), com auditoria e <code>reports:export</code>. O número de linhas do botão é o <code>totalVehicles</code> da lista.</li>
+          <li><strong>Remoções e guarda:</strong> <code>GET /api/v1/reports/removals</code> (02a): <code>items</code> com Condutor/Responsável e UOP, e <code>totalVehicles</code>; exportação igual.</li>
+          <li><strong>Listas dos filtros:</strong> <code>GET /api/v1/reports/scopes</code>, já na main (M13-01): setores, pátios e delegacias do escopo de quem usa.</li>
+          <li><strong>Nomes:</strong> a máscara é do servidor, sem <code>parties:read_personal</code>; a tela só mostra o que vem.</li>
+          <li><strong>Atenção:</strong> a 02a ainda não está na main (medido em <code>origin/main</code>: <code>src/modules/reports/</code> só tem o financeiro do M13-01 e o estoque do M13-03). A tela depende dela.</li>
+        </ul></div>
+        <div class="review-box"><h3>(ii) O que falta no backend</h3><ul class="review-list">
+          <li><strong>A 02a inteira</strong> (as 6 rotas e as 2 chaves de tela).</li>
+          <li><strong>Remoções por delegacia:</strong> o servidor só devolve o <code>totalVehicles</code>. Os 4 blocos por delegacia saem de 4 chamadas com <code>profile_id</code>, ou de um agregado novo por delegacia.</li>
+          <li><strong>O tipo escolhido no meio dos outros:</strong> com <code>vehicle_type_id</code>, o <code>byVehicleType</code> volta com um tipo só. Para a faixa mostrar todos com um marcado, a tela faz uma 2ª chamada sem esse filtro, ou o servidor devolve o quadro ignorando o filtro de tipo.</li>
+          <li><strong>UOP, tipo de veículo e origem nos filtros:</strong> o <code>/reports/scopes</code> não traz UOPs, tipos nem as origens que existem (R-7).</li>
+          <li><strong>Dois pontos para o dev da 02a conferir:</strong> um processo "Arrematado" que ainda não saiu fica fora do modo automático (o ramo de saída exige a liberação) e conta em "Continuam no pátio"; e o ramo de pagamento está escrito com um conjunto de situações, mas o sistema não tem a situação "débitos quitados" (a maquete usou "tem pagamento e não saiu").</li>
+        </ul></div>
+        <div class="review-box"><h3>(iii) Prós e contras</h3><ul class="review-list">
+          <li><strong>Pró:</strong> a mais perto das listas que estão no ar (Processos, Ordens de Serviço): blocos em cima, lista de uma linha com o detalhe embaixo. Menor custo e tudo com dado da 02a.</li>
+          <li><strong>Pró:</strong> o quadro por tipo do impresso vira a faixa colorida no topo da lista, e cada tipo filtra.</li>
+          <li><strong>Contra:</strong> o BI fica nos blocos e na faixa: não mostra o ritmo do período dia a dia nem o balanço do pátio.</li>
+        </ul></div>
+      </div>
+    </div>
+
+    <div class="nota" data-nota="b" hidden>
+      <div class="review-grid">
+        <div class="review-box"><h3>(i) O que já tem dado no servidor</h3><ul class="review-list">
+          <li><strong>Tudo da opção A</strong> (a 02a).</li>
+          <li><strong>Por tipo de veículo:</strong> o <code>byVehicleType</code>, numa rosca (<code>CategoryDonut</code>) que filtra.</li>
+          <li><strong>Tendência dos blocos</strong> ("+N vs 30 dias antes"): a mesma rota com o período anterior (<code>from</code>/<code>to</code> deslocados), uma chamada a mais. "Continuam no pátio" não tem tendência: é o estoque de hoje.</li>
+        </ul></div>
+        <div class="review-box"><h3>(ii) O que falta no backend</h3><ul class="review-list">
+          <li><strong>Série por dia</strong> (entradas e saídas de cada dia do período, com os mesmos filtros): não existe. O painel de pátios (M13-06a, #783) tem <code>monthlySeries</code>, mas por mês e sem os filtros do relatório. Falta um agregado por dia no relatório; a tela não soma página.</li>
+          <li><strong>Por pátio e por UOP:</strong> faltam os agregados por pátio e por UOP (o filtro já existe).</li>
+          <li><strong>Tudo o que falta na A.</strong></li>
+        </ul></div>
+        <div class="review-box"><h3>(iii) Prós e contras</h3><ul class="review-list">
+          <li><strong>Pró:</strong> a que mais entrega BI: o ritmo dia a dia (entradas × saídas e o que sobrou no pátio), o tipo e o pátio, tudo clicável e filtrando a lista; tendência em cada bloco.</li>
+          <li><strong>Contra:</strong> a lista começa mais abaixo; a 900 px de altura cabem poucas linhas sem rolar.</li>
+          <li><strong>Contra:</strong> depende de 2 ou 3 agregados novos. Com 30 dias, as colunas são finas: o número de cada dia fica no texto ao passar o mouse e no rótulo acessível.</li>
+        </ul></div>
+      </div>
+    </div>
+
+    <div class="nota" data-nota="c" hidden>
+      <div class="review-grid">
+        <div class="review-box"><h3>(i) O que já tem dado no servidor</h3><ul class="review-list">
+          <li><strong>Tudo da opção A.</strong></li>
+          <li><strong>Balanço do pátio:</strong> sai de três números da 02a. "No início" é contado na tela: continuam − entraram + saíram. A conta só vale quando o período termina hoje, e a tela mostra isso.</li>
+          <li><strong>Quadro "Tipo de Veículo | Quant. | %":</strong> o <code>byVehicleType</code>, no formato do impresso, sempre à vista e com Imprimir embaixo.</li>
+          <li><strong>Remoções e guarda:</strong> a prestação de contas por delegacia e por UOP no lado (os números da A).</li>
+        </ul></div>
+        <div class="review-box"><h3>(ii) O que falta no backend</h3><ul class="review-list">
+          <li><strong>Balanço de um período passado</strong> ("Mês passado"): falta guardar a situação de cada dia (R-1, vista histórica do M14). Até lá, a tela troca a ponte por um aviso.</li>
+          <li><strong>Por delegacia e por UOP</strong> (Remoções): os mesmos agregados da A e da B.</li>
+          <li><strong>Biblioteca:</strong> o <code>BalanceBridge</code> tem os rótulos fixos de saldo de conta ("Abertura", "Saldo"). Precisa aceitar rótulos por parâmetro, um acréscimo pequeno e com registro, sem componente novo.</li>
+        </ul></div>
+        <div class="review-box"><h3>(iii) Prós e contras</h3><ul class="review-list">
+          <li><strong>Pró:</strong> confere o pátio como se faz no fim do mês: havia tantos, entraram, saíram e ficaram tantos. O quadro igual ao impresso fica sempre à vista.</li>
+          <li><strong>Contra:</strong> o painel do lado aperta a lista: Marca e Modelo viram "Veículo", e DRV e Pátio vão para o detalhe (voltam pelo botão Colunas).</li>
+          <li><strong>Contra:</strong> o balanço só vale para período que termina hoje.</li>
+        </ul></div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<div class="seletor-opcoes" id="seletor-opcoes" role="group" aria-label="Trocar a opção da maquete">
+  <button type="button" data-opcao="a" aria-pressed="true">A · Lista com blocos</button>
+  <button type="button" data-opcao="b" aria-pressed="false">B · Painel analítico</button>
+  <button type="button" data-opcao="c" aria-pressed="false">C · Conferência do período</button>
+</div>
+<div class="toast" id="toast" role="status" hidden></div>
+
+<script>
+(function () {
+  var sb = document.getElementById('ps-sb');
+  var borda = sb.querySelector('.ps-sb__borda');
+  var comTitulo = sb.querySelectorAll('.ps-sb__menu .ps-sb__item, .ps-sb__sair, .ps-sb__busca');
+  function nome(el) { var t = el.querySelector('.ps-sb__texto, .ps-sb__busca-texto'); return t && t.firstChild ? t.firstChild.textContent.trim() : ''; }
+  function aplica(recolhida) {
+    var rotulo = recolhida ? 'Expandir menu' : 'Recolher menu';
+    sb.setAttribute('data-estado', recolhida ? 'recolhida' : 'aberta');
+    borda.setAttribute('aria-expanded', recolhida ? 'false' : 'true');
+    borda.setAttribute('aria-label', rotulo);
+    borda.setAttribute('title', rotulo);
+    Array.prototype.forEach.call(comTitulo, function (el) {
+      if (recolhida) el.setAttribute('title', nome(el)); else el.removeAttribute('title');
+    });
+  }
+  aplica(window.location.hash === '#recolhida');
+  borda.addEventListener('click', function () { aplica(sb.getAttribute('data-estado') !== 'recolhida'); });
+  window.addEventListener('hashchange', function () { aplica(window.location.hash === '#recolhida'); });
+  // Referência: os links não navegam; clicar num item do menu só move o destaque (aria-current).
+  sb.addEventListener('click', function (ev) {
+    var a = ev.target.closest('a');
+    if (!a) return;
+    ev.preventDefault();
+    if (!a.closest('.ps-sb__menu')) return;
+    var atual = sb.querySelector('.ps-sb__menu [aria-current="page"]');
+    if (atual) atual.removeAttribute('aria-current');
+    a.setAttribute('aria-current', 'page');
+  });
+})();
+(function () {
+  /* o menu rola por dentro: mostra o grupo RELATÓRIOS com o item ativo */
+  var menu = document.querySelector('.ps-sb__menu'), at = menu && menu.querySelector('[aria-current="page"]');
+  if (at) { var r = at.getBoundingClientRect(), mr = menu.getBoundingClientRect(); menu.scrollTop += (r.top - mr.top) - mr.height / 2 + r.height / 2; }
+})();
+/* ─── utilidades da maquete (fora do produto) ─── */
+const $ = (s, r = document) => r.querySelector(s);
+const $$ = (s, r = document) => Array.prototype.slice.call(r.querySelectorAll(s));
+const P = {
+  search: '<circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/>',
+  filter: '<polygon points="22 3 2 3 10 12.46 10 19 14 21 14 12.46 22 3"/>',
+  columns: '<rect width="18" height="18" x="3" y="3" rx="2"/><path d="M9 3v18"/><path d="M15 3v18"/>',
+  download: '<path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" x2="12" y1="15" y2="3"/>',
+  plus: '<path d="M5 12h14"/><path d="M12 5v14"/>',
+  alert: '<path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3"/><path d="M12 9v4"/><path d="M12 17h.01"/>',
+  chevD: '<path d="m6 9 6 6 6-6"/>',
+  chevR: '<path d="m9 18 6-6-6-6"/>',
+  chevL: '<path d="m15 18-6-6 6-6"/>',
+  arrowL: '<path d="m12 19-7-7 7-7"/><path d="M19 12H5"/>',
+  car: '<path d="M19 17h2c.6 0 1-.4 1-1v-3c0-.9-.7-1.7-1.5-1.9C18.7 10.6 16 10 16 10s-1.3-1.4-2.2-2.3c-.5-.4-1.1-.7-1.8-.7H5c-.6 0-1.1.4-1.4.9l-1.4 2.9A3.7 3.7 0 0 0 2 12v4c0 .6.4 1 1 1h2"/><circle cx="7" cy="17" r="2"/><path d="M9 17h6"/><circle cx="17" cy="17" r="2"/>',
+  truck: '<path d="M14 18V6a2 2 0 0 0-2-2H4a2 2 0 0 0-2 2v11a1 1 0 0 0 1 1h2"/><path d="M15 18H9"/><path d="M19 18h2a1 1 0 0 0 1-1v-3.65a1 1 0 0 0-.22-.624l-3.48-4.35A1 1 0 0 0 17.52 8H14"/><circle cx="17" cy="18" r="2"/><circle cx="7" cy="18" r="2"/>',
+  bike: '<circle cx="18.5" cy="17.5" r="3.5"/><circle cx="5.5" cy="17.5" r="3.5"/><circle cx="15" cy="5" r="1"/><path d="M12 17.5V14l-3-3 4-3 2 3h2"/>',
+  clock: '<circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/>',
+  shield: '<path d="M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.24-2.72a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1z"/>',
+  scale: '<path d="m16 16 3-8 3 8c-.87.65-1.92 1-3 1s-2.13-.35-3-1Z"/><path d="m2 16 3-8 3 8c-.87.65-1.92 1-3 1s-2.13-.35-3-1Z"/><path d="M7 21h10"/><path d="M12 3v18"/><path d="M3 7h2c2 0 5-1 7-2 2 1 5 2 7 2h2"/>',
+  inbox: '<polyline points="22 12 16 12 14 15 10 15 8 12 2 12"/><path d="M5.45 5.11 2 12v6a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-6l-3.45-6.89A2 2 0 0 0 16.76 4H7.24a2 2 0 0 0-1.79 1.11z"/>',
+  stack: '<path d="M21 7h-3a2 2 0 0 1-2-2V2"/><path d="M21 6v6.5c0 .8-.7 1.5-1.5 1.5h-7c-.8 0-1.5-.7-1.5-1.5v-9c0-.8.7-1.5 1.5-1.5H17Z"/><path d="M7 8v8.8c0 .3.2.6.4.8.2.2.5.4.8.4H15"/><path d="M3 12v8.8c0 .3.2.6.4.8.2.2.5.4.8.4H11"/>',
+  refresh: '<path d="M3 12a9 9 0 0 1 9-9 9.75 9.75 0 0 1 6.74 2.74L21 8"/><path d="M21 3v5h-5"/><path d="M21 12a9 9 0 0 1-9 9 9.75 9.75 0 0 1-6.74-2.74L3 16"/><path d="M8 16H3v5"/>',
+  x: '<path d="M18 6 6 18"/><path d="m6 6 12 12"/>',
+  check: '<path d="M20 6 9 17l-5-5"/>',
+  checkCircle: '<path d="M22 11.08V12a10 10 0 1 1-5.93-9.14"/><path d="m9 11 3 3L22 4"/>',
+  circle: '<circle cx="12" cy="12" r="10"/>',
+  mapPin: '<path d="M20 10c0 4.993-5.539 10.193-7.399 11.799a1 1 0 0 1-1.202 0C9.539 20.193 4 14.993 4 10a8 8 0 0 1 16 0"/><circle cx="12" cy="10" r="3"/>',
+  printer: '<path d="M6 18H4a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2"/><path d="M6 9V3a1 1 0 0 1 1-1h10a1 1 0 0 1 1 1v6"/><rect x="6" y="14" width="12" height="8" rx="1"/>',
+  pencil: '<path d="M21.174 6.812a1 1 0 0 0-3.986-3.987L3.842 16.174a2 2 0 0 0-.5.83l-1.321 4.352a.5.5 0 0 0 .623.622l4.353-1.32a2 2 0 0 0 .83-.497z"/>',
+  move: '<path d="m16 3 4 4-4 4"/><path d="M20 7H4"/><path d="m8 21-4-4 4-4"/><path d="M4 17h16"/>',
+  camera: '<path d="M14.5 4h-5L7 7H4a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V9a2 2 0 0 0-2-2h-3l-2.5-3z"/><circle cx="12" cy="13" r="3"/>',
+  file: '<path d="M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z"/><path d="M14 2v4a2 2 0 0 0 2 2h4"/>',
+  lock: '<rect width="18" height="11" x="3" y="11" rx="2" ry="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/>',
+  landmark: '<line x1="3" x2="21" y1="22" y2="22"/><line x1="6" x2="6" y1="18" y2="11"/><line x1="10" x2="10" y1="18" y2="11"/><line x1="14" x2="14" y1="18" y2="11"/><line x1="18" x2="18" y1="18" y2="11"/><polygon points="12 2 20 7 4 7"/>',
+  history: '<path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/><path d="M12 7v5l4 2"/>',
+  clipboard: '<rect width="8" height="4" x="8" y="2" rx="1" ry="1"/><path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2"/><path d="M12 11h4"/><path d="M12 16h4"/><path d="M8 11h.01"/><path d="M8 16h.01"/>',
+  wifiOff: '<path d="M12 20h.01"/><path d="M8.5 16.429a5 5 0 0 1 7 0"/><path d="M5 12.859a10 10 0 0 1 5.17-2.69"/><path d="M19 12.859a10 10 0 0 0-2.007-1.523"/><path d="M2 8.82a15 15 0 0 1 4.177-2.643"/><path d="M22 8.82a15 15 0 0 0-11.288-3.764"/><path d="m2 2 20 20"/>',
+  cloudUp: '<path d="M12 13v8"/><path d="M4 14.899A7 7 0 1 1 15.71 8h1.79a4.5 4.5 0 0 1 2.5 8.242"/><path d="m8 17 4-4 4 4"/>',
+  home: '<path d="M15 21v-8a1 1 0 0 0-1-1h-4a1 1 0 0 0-1 1v8"/><path d="M3 10a2 2 0 0 1 .709-1.528l7-5.999a2 2 0 0 1 2.582 0l7 5.999A2 2 0 0 1 21 10v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/>',
+  map: '<path d="M14.106 5.553a2 2 0 0 0 1.788 0l3.659-1.83A1 1 0 0 1 21 4.619v12.764a1 1 0 0 1-.553.894l-4.553 2.277a2 2 0 0 1-1.788 0l-4.212-2.106a2 2 0 0 0-1.788 0l-3.659 1.83A1 1 0 0 1 3 19.381V6.618a1 1 0 0 1 .553-.894l4.553-2.277a2 2 0 0 1 1.788 0z"/><path d="M15 5.764v15"/><path d="M9 3.236v15"/>',
+  wallet: '<path d="M19 7V4a1 1 0 0 0-1-1H5a2 2 0 0 0 0 4h15a1 1 0 0 1 1 1v4h-3a2 2 0 0 0 0 4h3a1 1 0 0 0 1-1v-2a1 1 0 0 0-1-1"/><path d="M3 5v14a2 2 0 0 0 2 2h15a1 1 0 0 0 1-1v-4"/>',
+  user: '<path d="M19 21v-2a4 4 0 0 0-4-4H9a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/>',
+  sign: '<path d="M12 20h9"/><path d="M16.376 3.622a1 1 0 0 1 3.002 3.002L7.368 18.635a2 2 0 0 1-.855.506l-2.872.838a.5.5 0 0 1-.62-.62l.838-2.872a2 2 0 0 1 .506-.854z"/>',
+  fuel: '<line x1="3" x2="15" y1="22" y2="22"/><line x1="4" x2="14" y1="9" y2="9"/><path d="M14 22V4a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v18"/><path d="M14 13h2a2 2 0 0 1 2 2v2a2 2 0 0 0 2 2a2 2 0 0 0 2-2V9.83a2 2 0 0 0-.59-1.42L18 5"/>',
+  gauge: '<path d="m12 14 4-4"/><path d="M3.34 19a10 10 0 1 1 17.32 0"/>',
+  clip: '<path d="m21.44 11.05-9.19 9.19a6 6 0 0 1-8.49-8.49l8.57-8.57A4 4 0 1 1 18 8.84l-8.59 8.57a2 2 0 0 1-2.83-2.83l8.49-8.48"/>',
+  scan: '<path d="M3 7V5a2 2 0 0 1 2-2h2"/><path d="M17 3h2a2 2 0 0 1 2 2v2"/><path d="M21 17v2a2 2 0 0 1-2 2h-2"/><path d="M7 21H5a2 2 0 0 1-2-2v-2"/><path d="M7 12h10"/>',
+  info: '<circle cx="12" cy="12" r="10"/><path d="M12 16v-4"/><path d="M12 8h.01"/>',
+  trend: '<polyline points="22 7 13.5 15.5 8.5 10.5 2 17"/><polyline points="16 7 22 7 22 13"/>',
+  link: '<path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/>',
+  more: '<circle cx="12" cy="12" r="1"/><circle cx="12" cy="5" r="1"/><circle cx="12" cy="19" r="1"/>',
+  warehouse: '<path d="M18 21V10a1 1 0 0 0-1-1H7a1 1 0 0 0-1 1v11"/><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V8a2 2 0 0 1 1.132-1.803l7.95-3.974a2 2 0 0 1 1.837 0l7.948 3.974A2 2 0 0 1 22 8z"/><path d="M6 13h12"/><path d="M6 17h12"/>',
+  key: '<path d="m15.5 7.5 2.3 2.3a1 1 0 0 0 1.4 0l2.1-2.1a1 1 0 0 0 0-1.4L19 4"/><path d="m21 2-9.6 9.6"/><circle cx="7.5" cy="15.5" r="5.5"/>',
+  gavel: '<path d="m14.5 12.5-8 8a2.119 2.119 0 1 1-3-3l8-8"/><path d="m16 16 6-6"/><path d="m8 8 6-6"/><path d="m9 7 8 8"/><path d="m21 11-8-8"/>',
+  tag: '<path d="M12.586 2.586A2 2 0 0 0 11.172 2H4a2 2 0 0 0-2 2v7.172a2 2 0 0 0 .586 1.414l8.704 8.704a2.426 2.426 0 0 0 3.42 0l6.58-6.58a2.426 2.426 0 0 0 0-3.42z"/><circle cx="7.5" cy="7.5" r=".5" fill="currentColor"/>',
+  sync: '<path d="M21 12a9 9 0 0 0-9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/><path d="M3 12a9 9 0 0 0 9 9 9.75 9.75 0 0 0 6.74-2.74L21 16"/><path d="M16 16h5v5"/>',
+  signal: '<path d="M2 20h.01"/><path d="M7 20v-4"/><path d="M12 20v-8"/><path d="M17 20V8"/>',
+  battery: '<rect width="16" height="10" x="2" y="7" rx="2" ry="2"/><line x1="22" x2="22" y1="11" y2="13"/><rect width="9" height="6" x="4" y="9" rx="1" fill="currentColor" stroke="none"/>'
+};
+function ic(n, s, extra) { s = s || 16; return '<svg width="' + s + '" height="' + s + '" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"' + (extra ? ' ' + extra : '') + '>' + (P[n] || '') + '</svg>'; }
+function esc(s) { return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]; }); }
+
+/* estado da maquete pela URL: #opcao=b&rel=remocoes&estado=vazio&captura=1 */
+const M = (function () {
+  const q = new URLSearchParams(location.hash.replace(/^#/, ''));
+  return { opcao: (q.get('opcao') || 'a').toLowerCase(), estado: q.get('estado') || 'normal', captura: q.get('captura') === '1', rel: q.get('rel') === 'remocoes' ? 'rg' : 'es' };
+})();
+function gravaHash() {
+  const q = new URLSearchParams();
+  q.set('opcao', M.opcao); if (M.rel === 'rg') q.set('rel', 'remocoes'); if (M.estado !== 'normal') q.set('estado', M.estado); if (M.captura) q.set('captura', '1');
+  history.replaceState(null, '', '#' + q.toString());
+}
+function toast(msg) {
+  const t = $('#toast'); if (!t || M.captura) return;
+  t.textContent = msg; t.hidden = false; clearTimeout(toast._t); toast._t = setTimeout(function () { t.hidden = true; }, 2600);
+}
+
+/* StatePanel (frontend/src/components/patterns/StatePanel.tsx): card branco, círculo 60, título 16/800, detalhe 13 */
+function statePanel(tone, title, detail, action) {
+  const T = {
+    error: { b: '#FECACA', c: '#FEF2F2', i: '#DC2626', ic: 'alert' },
+    forbidden: { b: '#E2E8F0', c: '#F1F5F9', i: '#94A3B8', ic: 'shield' },
+    empty: { b: '#E2E8F0', c: '#F1F5F9', i: '#94A3B8', ic: 'clipboard' }
+  }[tone];
+  return '<div class="sp" data-state="' + tone + '"' + (tone === 'error' ? ' role="alert"' : '') + ' style="border-color:' + T.b + '">' +
+    '<span class="sp__c" style="background:' + T.c + ';color:' + T.i + '">' + ic(T.ic, 28) + '</span>' +
+    '<b class="sp__t">' + esc(title) + '</b><p class="sp__d">' + detail + '</p>' +
+    (action ? '<button type="button" class="pat-btn pat-btn--primary" data-acao-estado>' + action + '</button>' : '') + '</div>';
+}
+
+/* liga seletor A/B/C, seletor de estados e quadro de notas; a página define ROT e render() */
+function liga(ROT, render) {
+  const corpo = document.body;
+  if (M.captura) corpo.classList.add('captura');
+  const sel = $('#seletor-opcoes');
+  function aplicaOpcao() {
+    $$('[data-view]').forEach(function (v) { v.hidden = v.getAttribute('data-view') !== M.opcao; });
+    $$('#seletor-opcoes button').forEach(function (b) { b.setAttribute('aria-pressed', String(b.dataset.opcao === M.opcao)); });
+    $$('.nota').forEach(function (n) { n.hidden = n.getAttribute('data-nota') !== M.opcao; });
+    const tag = $('#banner-tag'); if (tag) tag.textContent = ROT.tag + ' · Opção ' + M.opcao.toUpperCase();
+    const tit = $('#rv-titulo'); if (tit) tit.textContent = 'Opção ' + M.opcao.toUpperCase() + ' — ' + ROT[M.opcao];
+    $$('[data-estado]').forEach(function (b) { b.setAttribute('aria-pressed', String(b.dataset.estado === M.estado)); });
+    render(); gravaHash();
+  }
+  sel.addEventListener('click', function (e) { const b = e.target.closest('button[data-opcao]'); if (!b) return; M.opcao = b.dataset.opcao; aplicaOpcao(); });
+  $$('[data-estado]').forEach(function (b) { b.addEventListener('click', function () { M.estado = b.dataset.estado; aplicaOpcao(); }); });
+  const rec = $('#rv-recolher');
+  if (rec) rec.addEventListener('click', function () { const c = $('#rv-corpo'); const ab = !c.hidden; c.hidden = ab; rec.setAttribute('aria-expanded', String(!ab)); rec.textContent = ab ? 'Abrir notas' : 'Recolher notas'; });
+  document.addEventListener('keydown', function (e) {
+    if (e.target.closest('input,textarea,select')) return;
+    if (/^[abc]$/i.test(e.key) && e.altKey) { M.opcao = e.key.toLowerCase(); aplicaOpcao(); }
+  });
+  aplicaOpcao();
+}
+/* ─── ícones que esta tela soma (lucide) ─── */
+Object.assign(P, {
+  logIn: '<path d="m10 17 5-5-5-5"/><path d="M15 12H3"/><path d="M15 3h4a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2h-4"/>',
+  logOut: '<path d="m16 17 5-5-5-5"/><path d="M21 12H9"/><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/>',
+  calendar: '<path d="M8 2v4"/><path d="M16 2v4"/><rect width="18" height="18" x="3" y="4" rx="2"/><path d="M3 10h18"/>',
+  users: '<path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/>',
+  sheet: '<path d="M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z"/><path d="M14 2v4a2 2 0 0 0 2 2h4"/><path d="M8 13h2"/><path d="M14 13h2"/><path d="M8 17h2"/><path d="M14 17h2"/>'
+});
+
+/* ─── Relatórios · dados de exemplo (fictícios: placas com prefixo EX, nenhuma pessoa real; sem valor em dinheiro) ─── */
+/* hoje na maquete: sexta, 11/12/2026. Todo número da tela é CONTADO nestes processos, pelas regras do plano da 02a (§3.4 e §3.5). */
+const HOJE = '2026-12-11';
+function dia(iso, n) { const d = new Date(iso + 'T00:00:00Z'); d.setUTCDate(d.getUTCDate() + n); return d.toISOString().slice(0, 10); }
+function difDias(a, b) { return Math.round((Date.parse(b + 'T00:00:00Z') - Date.parse(a + 'T00:00:00Z')) / 864e5); }
+function br(iso) { return iso ? iso.slice(8, 10) + '/' + iso.slice(5, 7) + '/' + iso.slice(0, 4) : ''; }
+function dm(iso) { return iso.slice(8, 10) + '/' + iso.slice(5, 7); }
+function semana(iso) { return new Date(iso + 'T00:00:00Z').getUTCDay(); }
+/* percentual calculado como o servidor (1 casa; base zero = "—", nunca 100%) */
+function pct(q, t) { return t ? (Math.round(q / t * 1000) / 10).toLocaleString('pt-BR', { minimumFractionDigits: 1, maximumFractionDigits: 1 }) + '%' : '—'; }
+function plural(n, um, varios) { return n + ' ' + (n === 1 ? um : varios); }
+const R = (function (s) { return function () { s |= 0; s = s + 0x6D2B79F5 | 0; let t = Math.imul(s ^ s >>> 15, 1 | s); t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 4294967296; }; })(20261211);
+function pick(a) { return a[Math.floor(R() * a.length)]; }
+function pickW(a) { let r = R() * a.reduce(function (s, x) { return s + x.w; }, 0); for (let i = 0; i < a.length; i++) { r -= a[i].w; if (r < 0) return a[i]; } return a[a.length - 1]; }
+
+const TIPOS = [
+  { k: 'auto', l: 'Automóvel', c: '#2563EB', w: 50 }, { k: 'moto', l: 'Motocicleta', c: '#7C3AED', w: 27 },
+  { k: 'cami', l: 'Caminhonete', c: '#0891B2', w: 11 }, { k: 'caminhao', l: 'Caminhão', c: '#EA580C', w: 5 },
+  { k: 'reboque', l: 'Reboque e semirreboque', c: '#64748B', w: 3 }, { k: 'sem', l: 'Sem tipo informado', c: '#CBD5E1', w: 4 }
+];
+const MODELOS = {
+  auto: [['Volkswagen', 'Gol'], ['Fiat', 'Uno'], ['Chevrolet', 'Onix'], ['Hyundai', 'HB20'], ['Renault', 'Kwid'], ['Fiat', 'Palio'], ['Ford', 'Ka'], ['Toyota', 'Corolla'], ['Volkswagen', 'Voyage']],
+  moto: [['Honda', 'CG 160'], ['Yamaha', 'Factor 150'], ['Honda', 'Biz 125'], ['Honda', 'NXR 160 Bros'], ['Yamaha', 'Fazer 250']],
+  cami: [['Toyota', 'Hilux'], ['Ford', 'Ranger'], ['Fiat', 'Strada'], ['Chevrolet', 'S10'], ['Volkswagen', 'Saveiro']],
+  caminhao: [['Mercedes-Benz', 'Atego 2426'], ['Volkswagen', 'Delivery 11.180'], ['Ford', 'Cargo 1119']],
+  reboque: [['Randon', 'Semirreboque graneleiro'], ['Facchini', 'Reboque carga seca']],
+  sem: [['Fiat', 'Uno'], ['Volkswagen', 'Gol'], ['Honda', 'CG 160']]
+};
+const PATIOS = [{ k: 'central', l: 'Pátio Central', setor: 'matriz', c: '#2563EB', w: 50 }, { k: 'norte', l: 'Pátio Norte', setor: 'norte', c: '#7C3AED', w: 32 }, { k: 'leste', l: 'Pátio Leste', setor: 'matriz', c: '#0891B2', w: 18 }];
+const SETORES = [{ k: 'matriz', l: 'Matriz' }, { k: 'norte', l: 'Filial Norte' }];
+const UOPS = [{ k: 'uop1', l: 'UOP 01 · Centro', c: '#2563EB', w: 45 }, { k: 'uop2', l: 'UOP 02 · Rodovias', c: '#0891B2', w: 30 }, { k: 'uop3', l: 'UOP 03 · Zona Norte', c: '#7C3AED', w: 25 }];
+const DELEGS = [{ k: 'dtran', l: 'Delegacia de Trânsito', c: '#2563EB', w: 44 }, { k: 'dp1', l: '1ª Delegacia de Polícia', c: '#7C3AED', w: 22 }, { k: 'prv', l: 'Polícia Rodoviária', c: '#0891B2', w: 20 }, { k: 'fisc', l: 'Fiscalização Municipal de Trânsito', c: '#EA580C', w: 14 }];
+const ORIGENS = [{ k: 'transito', l: 'Agente de trânsito', w: 40 }, { k: 'pm', l: 'Polícia Militar', w: 30 }, { k: 'pc', l: 'Polícia Civil', w: 15 }, { k: 'prf', l: 'Polícia Rodoviária', w: 15 }];
+const EMPRESAS = ['Locadora Exemplo Ltda', 'Transportadora Exemplo Ltda', 'Financeira Exemplo S.A.', 'Comércio Exemplo Ltda'];
+function mapa(a) { const m = {}; a.forEach(function (x) { m[x.k] = x; }); return m; }
+const TIPO = mapa(TIPOS), PAT = mapa(PATIOS), SET = mapa(SETORES), UOP = mapa(UOPS), DEL = mapa(DELEGS), ORI = mapa(ORIGENS);
+/* rótulos e tons das situações = processes.adapter.ts (STATUS_LABELS / STATUS_TONES) */
+const TONS = { success: ['#ECFDF5', '#047857'], info: ['#EFF6FF', '#1D4ED8'], warning: ['#FFFBEB', '#B45309'], danger: ['#FEF2F2', '#B91C1C'], default: ['#F1F5F9', '#475569'] };
+const ST = {
+  RECEPTION: ['Recepção', 'info'], ACTIVE_CUSTODY: ['Custódia ativa', 'success'], JUDICIAL_HOLD: ['Bloqueio judicial', 'danger'],
+  AUCTION_ELIGIBLE: ['Elegível a leilão', 'warning'], AUCTION_PREP: ['Em preparação de leilão', 'warning'], LOTTED: ['Loteado', 'warning'],
+  AUCTIONED: ['Arrematado', 'warning'], AUCTION_CLOSED: ['Leilão encerrado', 'default'], RELEASED: ['Liberado', 'default'],
+  RELEASED_FOR_REPAIR: ['Liberado para reparo', 'info'], DIRECT_RECYCLING: ['Reciclagem direta', 'danger'], CLOSED: ['Encerrado', 'default']
+};
+/* "Em pátio" = statusesForQueue("in_yard") (impound.service.ts:189; Q4 = A); saídas físicas = EXIT_STATUSES do plano §3.5 */
+const IN_YARD = ['ACTIVE_CUSTODY', 'RECEPTION', 'JUDICIAL_HOLD', 'AUCTION_ELIGIBLE', 'AUCTION_PREP', 'LOTTED', 'AUCTIONED', 'AUCTION_CLOSED'];
+const EXIT = ['RELEASED', 'RELEASED_FOR_REPAIR', 'AUCTIONED', 'AUCTION_CLOSED', 'DIRECT_RECYCLING', 'CLOSED'];
+
+const PROC = [];
+function placa() { const L = 'ABCDEFGHJKLMNPRSTUVWXYZ'; return 'EX' + L[Math.floor(R() * 23)] + Math.floor(R() * 10) + L[Math.floor(R() * 23)] + String(Math.floor(R() * 100)).padStart(2, '0'); }
+function novo(ent) {
+  const tp = pickW(TIPOS), pt = pickW(PATIOS), mm = pick(MODELOS[tp.k]); const n = PROC.length + 1;
+  const p = {
+    id: 'p' + String(n).padStart(4, '0'), placa: placa(), marca: mm[0], modelo: mm[1], tipo: tp.k, patio: pt.k, setor: pt.setor,
+    uop: pickW(UOPS).k, deleg: pickW(DELEGS).k, origem: pickW(ORIGENS).k,
+    dono: R() < 0.14 ? pick(EMPRESAS) : 'Proprietário Exemplo ' + String(n).padStart(3, '0'),
+    cond: R() < 0.1 ? null : 'Condutor Exemplo ' + String(n).padStart(3, '0'),
+    drv: ent.slice(0, 4) + '/' + String(4000 + n * 3).padStart(6, '0'), ent: ent, sai: null, st: null, pag: null
+  };
+  PROC.push(p); return p;
+}
+function stPatio(p) {
+  const idade = difDias(p.ent, HOJE);
+  if (idade <= 1) return 'RECEPTION';
+  if (idade >= 60) return pickW([{ k: 'AUCTION_ELIGIBLE', w: 55 }, { k: 'ACTIVE_CUSTODY', w: 30 }, { k: 'JUDICIAL_HOLD', w: 15 }]).k;
+  return R() < 0.9 ? 'ACTIVE_CUSTODY' : 'JUDICIAL_HOLD';
+}
+/* estoque antigo (entrou no 1º semestre e continua) */
+for (let i = 0; i < 150; i++) { const p = novo(dia('2026-01-05', Math.floor(R() * 177))); p.st = stPatio(p); }
+/* fluxo de cada dia desde julho: parte sai em dias, parte em semanas, parte fica */
+for (let d = '2026-07-01'; d <= HOJE; d = dia(d, 1)) {
+  const fds = semana(d) === 0 || semana(d) === 6;
+  const n = fds ? 1 + Math.floor(R() * 2) : 2 + Math.floor(R() * 4);
+  for (let i = 0; i < n; i++) {
+    const p = novo(d); const r = R();
+    const fica = r < 0.42 ? Math.floor(R() * 7) : r < 0.68 ? 7 + Math.floor(R() * 34) : null;
+    if (fica !== null && dia(d, fica) <= HOJE) { p.sai = dia(d, fica); p.st = R() < 0.92 ? 'RELEASED' : 'RELEASED_FOR_REPAIR'; p.pag = p.sai; }
+    else p.st = stPatio(p);
+  }
+}
+/* leilões: o de 26/11 tirou veículos entre 27/11 e 03/12; o de 22/10, entre 23/10 e 29/10; mais lotes e reciclagem */
+(function () {
+  const el = PROC.filter(function (p) { return p.st === 'AUCTION_ELIGIBLE' && p.ent < '2026-08-15'; });
+  el.slice(0, 10).forEach(function (p, i) { p.st = 'AUCTION_CLOSED'; p.sai = dia('2026-11-27', i % 7); });
+  el.slice(10, 17).forEach(function (p, i) { p.st = 'AUCTION_CLOSED'; p.sai = dia('2026-10-23', i % 7); });
+  el.slice(17, 19).forEach(function (p, i) { p.st = 'DIRECT_RECYCLING'; p.sai = ['2026-11-18', '2026-12-04'][i]; });
+  el.slice(19, 33).forEach(function (p) { p.st = 'LOTTED'; });
+  el.slice(33, 38).forEach(function (p) { p.st = 'AUCTION_PREP'; });
+  /* pagos e ainda no pátio: no modo automático, a data que conta é a do pagamento */
+  PROC.filter(function (p) { return p.st === 'ACTIVE_CUSTODY' && p.ent < '2026-11-01'; }).slice(0, 4).forEach(function (p, i) { p.pag = ['2026-11-20', '2026-12-02', '2026-12-08', '2026-12-10'][i]; });
+  /* veículos sem identificação (placa e pessoas não identificadas) */
+  [PROC[40], PROC[PROC.length - 9]].forEach(function (p) { p.placa = null; p.dono = null; p.cond = null; });
+})();
+
+/* ─── regras do servidor (plano da 02a): blocos §3.4, data que conta §3.5, filtros §3.2 ─── */
+function noP(d, p) { return !!d && d >= p[0] && d <= p[1]; }
+const G = {
+  entered: { l: 'Entraram', pred: function (x, p) { return noP(x.ent, p); } },
+  exited: { l: 'Saíram', pred: function (x, p) { return noP(x.sai, p); } },
+  still: { l: 'Continuam no pátio', pred: function (x, p) { return IN_YARD.indexOf(x.st) >= 0 && x.ent <= p[1] && (!x.sai || x.sai > p[1]); } },
+  auction: { l: 'Saíram por leilão', pred: function (x, p) { return (x.st === 'AUCTIONED' || x.st === 'AUCTION_CLOSED') && noP(x.sai, p); } }
+};
+const DT = {
+  auto: { l: 'Automático pela situação', curto: 'automático pela situação', conta: function (x) { return EXIT.indexOf(x.st) >= 0 ? 'sai' : x.pag ? 'pag' : 'ent'; } },
+  entry: { l: 'Data de entrada', curto: 'data de entrada', conta: function () { return 'ent'; } },
+  exit: { l: 'Data de saída', curto: 'data de saída', conta: function () { return 'sai'; } },
+  payment: { l: 'Data de pagamento', curto: 'data de pagamento', conta: function () { return 'pag'; } }
+};
+function contaData(f, x) { if (f.grupo) return { entered: 'ent', exited: 'sai', still: null, auction: 'sai' }[f.grupo]; return DT[f.dt].conta(x); }
+const PER = {
+  '30d': { l: 'Últimos 30 dias', r: [dia(HOJE, -29), HOJE], ant: '30 dias antes' },
+  '7d': { l: 'Últimos 7 dias', r: [dia(HOJE, -6), HOJE], ant: '7 dias antes' },
+  mes: { l: 'Este mês', r: ['2026-12-01', HOJE], ant: 'mesmo trecho de novembro' },
+  mesant: { l: 'Mês passado', r: ['2026-11-01', '2026-11-30'], ant: 'outubro' }
+};
+function periodo(f) { return f.dia ? [f.dia, f.dia] : PER[f.per].r; }
+function anterior(f) {
+  if (f.per === 'mes' && !f.dia) return ['2026-11-01', '2026-11-11'];
+  if (f.per === 'mesant' && !f.dia) return ['2026-10-01', '2026-10-31'];
+  const p = periodo(f); const n = difDias(p[0], p[1]) + 1; return [dia(p[0], -n), dia(p[0], -1)];
+}
+function rotuloAnterior(f) { return f.dia ? 'dia anterior' : PER[f.per].ant; }
+const DIMS = { es: ['tipo', 'patio', 'deleg', 'uop', 'origem', 'setor', 'sit'], rg: ['tipo', 'patio', 'deleg', 'uop', 'origem', 'setor'] };
+function dados() { return M.estado === 'vazio' ? [] : PROC; }
+/* "sem" = a dimensão que o gráfico/quadro mostra inteira (a tela pede o agregado sem aquele filtro, para o item escolhido aparecer entre os outros) */
+function base(f, sem) {
+  const pl = (f.placa || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
+  return dados().filter(function (x) {
+    const dims = DIMS[f.rel];
+    for (let i = 0; i < dims.length; i++) {
+      const k = dims[i]; if (k === sem || !f[k]) continue;
+      if (k === 'sit') { if (f.sit === 'IN_YARD' ? IN_YARD.indexOf(x.st) < 0 : x.st !== f.sit) return false; }
+      else if (x[k] !== f[k]) return false;
+    }
+    return !pl || (x.placa || '').indexOf(pl) >= 0;
+  });
+}
+function ordena(a, b) { return a.ent < b.ent ? 1 : a.ent > b.ent ? -1 : (a.id < b.id ? 1 : -1); }
+function predLista(f) {
+  if (f.grupo) return G[f.grupo].pred;
+  const dt = f.dt;
+  return function (x, p) {
+    if (dt === 'entry') return noP(x.ent, p);
+    if (dt === 'exit') return noP(x.sai, p);
+    if (dt === 'payment') return noP(x.pag, p);
+    /* automático: saída física → data de saída; pago e não saiu → pagamento; o resto → entrada (ramos disjuntos) */
+    return EXIT.indexOf(x.st) >= 0 ? noP(x.sai, p) : x.pag ? noP(x.pag, p) : noP(x.ent, p);
+  };
+}
+function lista(f, sem) { const p = periodo(f); const pr = predLista(f); return base(f, sem).filter(function (x) { return pr(x, p); }).sort(ordena); }
+function conta(f, g, p, sem) { const pp = p || periodo(f); return base(f, sem).filter(function (x) { return G[g].pred(x, pp); }).length; }
+/* quadro por dimensão, como o byVehicleType do servidor: quantidade desc, nome asc; só o que existe */
+function agrupa(rows, k, cat) {
+  return cat.map(function (c) { return { k: c.k, l: c.l, c: c.c, q: rows.filter(function (x) { return x[k] === c.k; }).length }; })
+    .filter(function (c) { return c.q > 0; }).sort(function (a, b) { return b.q - a.q || a.l.localeCompare(b.l); });
+}
+/* Remoções e guarda: a lista vem do /reports/removals; o "por delegacia" é uma contagem por profile_id */
+function porDeleg(f) { const rows = lista(f, 'deleg'); return DELEGS.map(function (d) { return { k: d.k, l: d.l, c: d.c, q: rows.filter(function (x) { return x.deleg === d.k; }).length }; }); }
+
+/* ─── estado da maquete: por opção e por relatório ─── */
+function novoEstado(rel) { return { rel: rel, per: '30d', dt: rel === 'rg' ? 'entry' : 'auto', grupo: null, dia: null, tipo: null, patio: null, deleg: null, uop: null, origem: null, setor: null, sit: null, placa: '', aberto: null, pg: 0, filtros: false, exp: false }; }
+const F = {};
+['a', 'b', 'c'].forEach(function (o) { F[o] = { es: novoEstado('es'), rg: novoEstado('rg') }; });
+function S() { return F[M.opcao][M.rel]; }
+const POR_PAGINA = 25;
+const ROT = { tag: 'Relatórios', a: 'Lista com blocos', b: 'Painel analítico', c: 'Conferência do período' };
+const NOME_REL = { es: 'Entradas e saídas', rg: 'Remoções e guarda' };
+
+/* ─── células e campos ─── */
+function maskName(v) { return v.split(/\s+/).filter(Boolean).map(function (x) { return x[0].toUpperCase() + '.'; }).join(' '); }
+function nome(v) { if (!v) return '<span class="nada">Não identificado</span>'; const t = M.estado === 'mascarado' ? maskName(v) : v; return '<span title="' + esc(t) + '">' + esc(t) + '</span>'; }
+function celPlaca(x) { return x.placa ? '<b class="placa">' + x.placa + '</b>' : '<span class="nada">Sem identificação</span>'; }
+function pillSt(s) { const t = TONS[ST[s][1]]; return '<span class="rpill" style="background:' + t[0] + ';color:' + t[1] + '">' + ST[s][0] + '</span>'; }
+function celData(x, campo) {
+  const f = S(); const c = contaData(f, x); const v = x[campo];
+  if (!v) {
+    if (campo === 'sai' && x.pag && c === 'pag') return '<span class="pago" title="Pago em ' + br(x.pag) + ': esta é a data que conta no período">pago ' + dm(x.pag) + '</span>';
+    if (campo === 'sai' && IN_YARD.indexOf(x.st) >= 0) return '<span class="no-patio">no pátio</span>';
+    return '<span class="nada">—</span>';
+  }
+  return '<span class="pat-mono' + (c === campo ? ' conta' : '') + '"' + (c === campo ? ' title="Esta é a data que conta no período"' : '') + '>' + br(v) + '</span>';
+}
+const CHEV = { h: '', w: 34, v: function () { return '<span class="pat-chevron-icon">' + ic('chevD', 16) + '</span>'; } };
+const COLS = {
+  es: [
+    { h: 'PLACA', w: 92, v: celPlaca }, { h: 'MARCA', w: 104, v: function (x) { return esc(x.marca); } },
+    { h: 'MODELO', w: 124, v: function (x) { return '<span title="' + esc(x.modelo) + '">' + esc(x.modelo) + '</span>'; } },
+    { h: 'DRV', w: 104, v: function (x) { return '<span class="pat-mono">' + x.drv + '</span>'; } },
+    { h: 'PROPRIETÁRIO', w: null, v: function (x) { return nome(x.dono); } },
+    { h: 'SITUAÇÃO', w: 166, v: function (x) { return pillSt(x.st); } },
+    { h: 'PÁTIO', w: 108, v: function (x) { return PAT[x.patio].l; } },
+    { h: 'ENTRADA', w: 94, v: function (x) { return celData(x, 'ent'); } },
+    { h: 'SAÍDA', w: 98, v: function (x) { return celData(x, 'sai'); } }, CHEV
+  ],
+  rg: [
+    { h: 'PLACA', w: 92, v: celPlaca }, { h: 'MARCA', w: 96, v: function (x) { return esc(x.marca); } },
+    { h: 'MODELO', w: 110, v: function (x) { return '<span title="' + esc(x.modelo) + '">' + esc(x.modelo) + '</span>'; } },
+    { h: 'DRV', w: 104, v: function (x) { return '<span class="pat-mono">' + x.drv + '</span>'; } },
+    { h: 'PROPRIETÁRIO', w: null, v: function (x) { return nome(x.dono); } },
+    { h: 'CONDUTOR', w: null, v: function (x) { return nome(x.cond); } },
+    { h: 'UOP', w: 132, v: function (x) { return UOP[x.uop].l; } },
+    { h: 'PÁTIO', w: 106, v: function (x) { return PAT[x.patio].l; } },
+    { h: 'ENTRADA', w: 92, v: function (x) { return celData(x, 'ent'); } },
+    { h: 'SAÍDA', w: 96, v: function (x) { return celData(x, 'sai'); } }, CHEV
+  ]
+};
+/* C: o painel do lado aperta a lista; Marca e Modelo viram "Veículo", e DRV, Pátio e UOP vão para o detalhe e para o lado (o seletor de colunas devolve) */
+const VEIC = { h: 'VEÍCULO', w: 150, v: function (x) { return '<span title="' + esc(x.marca + ' ' + x.modelo) + '">' + esc(x.marca + ' ' + x.modelo) + '</span>'; } };
+const COLS_C = {
+  es: [COLS.es[0], VEIC, COLS.es[4], Object.assign({}, COLS.es[5], { w: 160 }), COLS.es[7], COLS.es[8], CHEV],
+  rg: [COLS.rg[0], VEIC, COLS.rg[4], COLS.rg[5], COLS.rg[8], COLS.rg[9], CHEV]
+};
+function campo(l, v) { return '<div class="pat-ab-detail-field"><span class="pat-ab-detail-label">' + l + '</span><span class="pat-ab-detail-val">' + v + '</span></div>'; }
+function detalhe(x) {
+  const f = S(); const c = contaData(f, x);
+  const contaTxt = c === 'ent' ? 'Entrada, em ' + br(x.ent) : c === 'sai' ? 'Saída, em ' + br(x.sai) : c === 'pag' ? 'Pagamento, em ' + br(x.pag) : 'Posição no fim do período';
+  const dias = difDias(x.ent, x.sai || HOJE);
+  const masc = M.estado === 'mascarado' ? '<div class="aviso-masc">' + ic('lock', 12) + '<span>Só as iniciais: o seu perfil não tem permissão de ver dado pessoal. O arquivo exportado sai igual.</span></div>' : '';
+  return '<div class="pat-ab-detail-content"><div class="pat-ab-detail-grid det4">' +
+    '<div class="pat-ab-detail-col"><div class="dcol-tit">' + ic('car', 14) + 'Veículo</div>' + campo('Placa', x.placa ? '<span class="pat-mono">' + x.placa + '</span>' : 'Sem identificação') + campo('Veículo', esc(x.marca + ' ' + x.modelo)) + campo('Tipo', TIPO[x.tipo].l) + campo('DRV', '<span class="pat-mono">' + x.drv + '</span>') + '</div>' +
+    '<div class="pat-ab-detail-col"><div class="dcol-tit">' + ic('warehouse', 14) + 'Custódia</div>' + campo('Situação', ST[x.st][0]) + campo('Pátio', PAT[x.patio].l + ' · ' + SET[x.setor].l) + campo('UOP', UOP[x.uop].l) + campo('Delegacia', DEL[x.deleg].l) + campo('Origem', ORI[x.origem].l) + '</div>' +
+    '<div class="pat-ab-detail-col"><div class="dcol-tit">' + ic('clock', 14) + 'Datas</div>' + campo('Entrada', br(x.ent)) + campo('Saída', x.sai ? br(x.sai) : 'Ainda no pátio') + campo('Pagamento', x.pag ? br(x.pag) : 'Não registrado') + campo('Conta no período', contaTxt) + campo('Dias no pátio', String(dias)) + '</div>' +
+    '<div class="pat-ab-detail-col"><div class="dcol-tit">' + ic('users', 14) + 'Pessoas</div>' + campo('Proprietário', nome(x.dono)) + campo('Condutor', nome(x.cond)) + masc + '</div>' +
+    '</div><div class="pat-ab-detail-actions"><button type="button" class="pat-btn pat-btn--primary" data-dossie>' + ic('file', 14) + 'Abrir o dossiê do processo</button><span class="acao-dica">O relatório só mostra. Qualquer mudança é feita no dossiê.</span></div></div>';
+}
+
+/* ─── cabeçalho: título, subtítulo e ações à direita (período, a busca única por placa, Filtrar, Imprimir, Exportar) ─── */
+function motivoSemArquivo(n) { return M.estado === 'carregando' ? 'Aguarde: a lista ainda está carregando.' : M.estado === 'erro' ? 'Nada para exportar: a lista não carregou.' : n === 0 ? 'Nenhuma linha para exportar no período.' : ''; }
+function cabecalho() {
+  const f = S(); const es = f.rel === 'es';
+  const tit = es ? 'Entradas e saídas de veículos' : 'Remoções e guarda de veículos';
+  const sub = es ? 'O que entrou, o que saiu e o que continua no pátio no período, por tipo de veículo.' : 'Prestação de contas ao órgão: os veículos removidos e guardados no período.';
+  let acoes = '';
+  if (M.estado !== 'acesso') {
+    const n = /^(carregando|erro)$/.test(M.estado) ? 0 : lista(f).length; const mot = motivoSemArquivo(n);
+    const abre = (f.exp || M.estado === 'exportar') && !mot;
+    acoes = '<div class="pat-page-header__actions">' +
+      '<label class="pat-header-select" title="Período do relatório">' + ic('calendar', 15) + '<select data-f="per" aria-label="Período">' + Object.keys(PER).map(function (k) { return '<option value="' + k + '"' + (f.per === k ? ' selected' : '') + '>' + PER[k].l + '</option>'; }).join('') + '</select></label>' +
+      '<label class="pat-header-search">' + ic('search', 15) + '<input type="search" data-f="placa" value="' + esc(f.placa) + '" placeholder="Buscar placa" aria-label="Buscar placa"></label>' +
+      '<button type="button" class="pat-btn' + (f.filtros || M.estado === 'filtrar' ? ' pat-btn--engaged' : '') + '" data-filtrar aria-expanded="' + Boolean(f.filtros || M.estado === 'filtrar') + '" aria-controls="rel-filtros">' + ic('filter', 14) + 'Filtrar</button>' +
+      '<button type="button" class="pat-btn" data-imprimir' + (mot ? ' disabled title="' + mot.replace('exportar', 'imprimir') + '"' : ' title="Imprimir no molde do relatório do sistema antigo"') + '>' + ic('printer', 14) + 'Imprimir</button>' +
+      '<div class="exp-wrap"><button type="button" class="pat-btn" data-exportar aria-haspopup="menu" aria-expanded="' + abre + '"' + (mot ? ' disabled title="' + mot + '"' : '') + '>' + ic('download', 14) + 'Exportar' + (mot ? '' : ' <span class="exp-n">' + plural(n, 'linha', 'linhas') + '</span>') + ic('chevD', 13) + '</button>' +
+      (abre ? menuExportar(n) : '') + '</div></div>';
+  }
+  return '<header class="pat-page-header"><div class="pat-page-header__lead"><div class="pat-page-header__kicker">RELATÓRIOS</div><h1 class="pat-page-header__title">' + tit + '</h1><p class="pat-page-header__subtitle">' + sub + '</p></div>' + acoes + '</header>' + cartaoFiltros() + desat();
+}
+function menuExportar(n) {
+  return '<div class="exp-menu" role="menu" aria-label="Formato do arquivo">' +
+    '<button type="button" role="menuitem" data-baixa="CSV">' + ic('file', 15) + 'Planilha em CSV<small>' + plural(n, 'linha', 'linhas') + '</small></button>' +
+    '<button type="button" role="menuitem" data-baixa="XLSX">' + ic('sheet', 15) + 'Planilha do Excel (XLSX)<small>' + plural(n, 'linha', 'linhas') + '</small></button>' +
+    '<p>As mesmas linhas e colunas da lista, com os filtros de agora' + (S().rel === 'es' ? ', e o quadro por tipo no fim' : '') + '. Acima de 10.000 linhas, o arquivo é preparado e fica disponível aqui quando estiver pronto. Todo download fica registrado na auditoria.</p></div>';
+}
+function sel(id, rot, k, ops, extra) {
+  const f = S();
+  return '<div class="pat-filter-field"><label for="' + id + '">' + rot + '</label><select id="' + id + '" data-f="' + k + '"' + (extra || '') + '>' + ops.map(function (o) { return '<option value="' + o[0] + '"' + ((f[k] || '') === o[0] ? ' selected' : '') + '>' + o[1] + '</option>'; }).join('') + '</select></div>';
+}
+function ops(todos, arr) { return [['', todos]].concat(arr.map(function (x) { return [x.k, x.l]; })); }
+function cartaoFiltros() {
+  const f = S(); if (!(f.filtros || M.estado === 'filtrar') || M.estado === 'acesso') return '';
+  const es = f.rel === 'es';
+  const dts = es ? ['auto', 'entry', 'exit', 'payment'] : ['entry', 'exit', 'auto'];
+  const dtSel = '<div class="pat-filter-field"><label for="rel-f-dt">Data considerada</label><select id="rel-f-dt" data-f="dt"' + (f.grupo ? ' disabled title="O bloco escolhido já define a data. Tire o bloco para escolher outra."' : '') + '>' + dts.map(function (k) { return '<option value="' + k + '"' + (f.dt === k ? ' selected' : '') + '>' + DT[k].l + '</option>'; }).join('') + '</select></div>';
+  const sit = es ? sel('rel-f-sit', 'Situação', 'sit', [['', 'Todas as situações'], ['IN_YARD', 'Em pátio (todas as situações de pátio)']].concat(Object.keys(ST).map(function (k) { return [k, ST[k][0]]; }))) : '';
+  return '<div class="pat-filter-card" id="rel-filtros" role="group" aria-label="Filtros do relatório"><div class="pat-filter-grid" style="grid-template-columns:repeat(4,minmax(0,1fr))">' +
+    dtSel + sel('rel-f-setor', 'Setor', 'setor', ops('Todos os setores', SETORES)) + sel('rel-f-patio', 'Pátio', 'patio', ops('Todos os pátios', PATIOS)) + sel('rel-f-uop', 'UOP', 'uop', ops('Todas as UOPs', UOPS)) +
+    sel('rel-f-deleg', 'Delegacia', 'deleg', ops('Todas as delegacias', DELEGS)) + sel('rel-f-origem', 'Origem', 'origem', ops('Todas as origens', ORIGENS)) + sel('rel-f-tipo', 'Tipo de veículo', 'tipo', ops('Todos os tipos', TIPOS)) +
+    (sit || '<div></div>') +
+    '</div><div style="display:flex;justify-content:flex-end;margin-top:10px"><button type="button" class="pat-btn" data-limpa="tudo"' + (nFiltros() ? '' : ' disabled') + '>Limpar filtros</button></div></div>';
+}
+function desat() { return M.estado === 'desatualizado' ? '<div class="pat-banner pat-banner--warning" role="status" data-state="stale">' + ic('alert', 14) + '<span>Dados desatualizados — última atualização às 10:42</span><button type="button" class="pat-link">Tentar novamente</button></div>' : ''; }
+
+/* ─── filtros ativos: aparecem acima da lista e saem com um clique ─── */
+function chipsAtivos() {
+  const f = S(); const c = [];
+  if (f.grupo) c.push(['grupo', G[f.grupo].l + ' no período']);
+  if (f.dia) c.push(['dia', 'Dia ' + br(f.dia)]);
+  if (f.tipo) c.push(['tipo', 'Tipo: ' + TIPO[f.tipo].l]);
+  if (f.patio) c.push(['patio', PAT[f.patio].l]);
+  if (f.setor) c.push(['setor', 'Setor: ' + SET[f.setor].l]);
+  if (f.uop) c.push(['uop', UOP[f.uop].l]);
+  if (f.deleg) c.push(['deleg', DEL[f.deleg].l]);
+  if (f.origem) c.push(['origem', 'Origem: ' + ORI[f.origem].l]);
+  if (f.sit) c.push(['sit', 'Situação: ' + (f.sit === 'IN_YARD' ? 'Em pátio' : ST[f.sit][0])]);
+  if (f.placa) c.push(['placa', 'Placa: ' + f.placa.toUpperCase()]);
+  if (f.dt !== (f.rel === 'rg' ? 'entry' : 'auto') && !f.grupo) c.push(['dt', DT[f.dt].l]);
+  return c;
+}
+function nFiltros() { return chipsAtivos().length; }
+function chips() {
+  const c = chipsAtivos(); if (!c.length) return '';
+  return '<div class="pat-filtro-chip-bar chips">' + c.map(function (k) { return '<span class="pat-filtro-chip" data-filtro-ativo>' + esc(k[1]) + '<button type="button" data-limpa="' + k[0] + '" aria-label="Tirar o filtro ' + esc(k[1]) + '" title="Tirar o filtro">' + ic('x', 11) + '</button></span>'; }).join('') +
+    (c.length > 1 ? '<button type="button" class="pat-link" data-limpa="tudo">Limpar tudo</button>' : '') + '</div>';
+}
+
+/* ─── blocos clicáveis (KpiStatCard / bloco da C) ─── */
+function kpiCard(o) {
+  if (o.deg) return '<div class="pat-kpi"><div class="pat-kpi__head"><span class="pat-kpi__tile" style="background:#F1F5F9;color:#94A3B8">' + ic(o.ico, 16) + '</span></div><div class="pat-kpi__value" style="color:#94A3B8">—</div><div class="pat-kpi__label">' + o.l + '</div><div class="pat-kpi__hint">dados indisponíveis</div></div>';
+  return '<button type="button" class="pat-kpi pat-kpi--clickable" ' + o.attr + (o.todos ? '' : ' aria-pressed="' + o.on + '"') + ' aria-label="' + esc(o.l) + ': ' + o.v + (o.todos ? ' — mostrar todos' : ' — filtrar a lista') + '">' +
+    '<div class="pat-kpi__head"><span class="pat-kpi__tile" style="background:' + o.tile + ';color:' + o.tom + '">' + ic(o.ico, 16) + '</span>' + (o.tag ? '<span class="pat-kpi__tag" style="background:' + o.tag[1] + ';color:' + o.tag[2] + '">' + o.tag[0] + '</span>' : '') + '</div>' +
+    '<div class="pat-kpi__value">' + o.v.toLocaleString('pt-BR') + '</div><div class="pat-kpi__label">' + o.l + '</div><div class="pat-kpi__hint' + (o.warn ? ' kpi-warn' : '') + '"' + (o.hintTitle ? ' title="' + esc(o.hintTitle) + '"' : '') + '>' + o.hint + '</div></button>';
+}
+function blocoC(o) {
+  if (o.deg) return '<div class="bloco-c" style="cursor:default"><span class="pat-kpi__tile" style="background:#F1F5F9;color:#94A3B8">' + ic(o.ico, 16) + '</span><span class="bloco-c__t"><b style="color:#94A3B8">—</b><span>' + o.l + '</span><small>dados indisponíveis</small></span></div>';
+  return '<button type="button" class="bloco-c" ' + o.attr + (o.todos ? '' : ' aria-pressed="' + o.on + '"') + ' aria-label="' + esc(o.l) + ': ' + o.v + (o.todos ? ' — mostrar todos' : ' — filtrar a lista') + '"><span class="pat-kpi__tile" style="background:' + o.tile + ';color:' + o.tom + '">' + ic(o.ico, 16) + '</span><span class="bloco-c__t"><b>' + o.v.toLocaleString('pt-BR') + '</b><span>' + o.l + '</span><small' + (o.warn ? ' class="kpi-warn"' : '') + '>' + o.hint + '</small></span></button>';
+}
+function delta(f, g) {
+  const a = conta(f, g), b = conta(f, g, anterior(f)); const d = a - b;
+  return [(d > 0 ? '+' : d < 0 ? '−' : '') + Math.abs(d) + ' vs ' + rotuloAnterior(f), d === 0 ? '#F1F5F9' : '#EFF6FF', d === 0 ? '#475569' : '#1D4ED8'];
+}
+function blocos(comTendencia, deg, estilo) {
+  const f = S(); const p = periodo(f); const passado = p[1] < HOJE; const card = estilo === 'c' ? blocoC : kpiCard;
+  if (f.rel === 'rg') {
+    const ds = porDeleg(f); const tot = ds.reduce(function (s, d) { return s + d.q; }, 0);
+    const itens = [{ l: 'Total de veículos', v: tot, ico: 'truck', tile: '#EFF6FF', tom: '#2563EB', todos: true, attr: 'data-todos', hint: 'removidos e guardados no período', tag: comTendencia && !deg ? deltaRg(f) : null }]
+      .concat(ds.map(function (d) { return { l: d.l, v: d.q, ico: 'landmark', tile: '#F8FAFC', tom: d.c, on: f.deleg === d.k, attr: 'data-deleg="' + d.k + '"', hint: pct(d.q, tot) + ' do total' }; }));
+    const h = itens.map(function (o) { o.deg = deg; return card(o); }).join('');
+    return estilo === 'c' ? '<div class="blocos-c blocos-c--5">' + h + '</div>' : '<div class="kpi-grid kpi-grid--5">' + h + '</div>';
+  }
+  const itens = [
+    { g: 'entered', ico: 'logIn', tile: '#EFF6FF', tom: '#2563EB', hint: 'entrada de ' + dm(p[0]) + ' a ' + dm(p[1]) },
+    { g: 'exited', ico: 'logOut', tile: '#ECFDF5', tom: '#059669', hint: 'liberados ou retirados no período' },
+    { g: 'still', ico: 'warehouse', tile: '#F5F3FF', tom: '#7C3AED', hint: passado ? 'situação de hoje · ver o aviso' : 'no pátio hoje', warn: passado, hintTitle: passado ? 'Para um período que já terminou, o número usa a situação de hoje dos processos: o sistema ainda não guarda a situação de cada dia.' : '' },
+    { g: 'auction', ico: 'gavel', tile: '#FFF7ED', tom: '#EA580C', hint: 'já contados em "Saíram"' }
+  ].map(function (b) {
+    return { l: G[b.g].l, v: conta(f, b.g), ico: b.ico, tile: b.tile, tom: b.tom, on: f.grupo === b.g, attr: 'data-grupo="' + b.g + '"', hint: b.hint, warn: b.warn, hintTitle: b.hintTitle, deg: deg,
+      tag: comTendencia && !deg ? (b.g === 'still' ? (passado ? ['situação de hoje', '#FFFBEB', '#B45309'] : ['estoque de hoje', '#F5F3FF', '#6D28D9']) : delta(f, b.g)) : null };
+  });
+  const h = itens.map(card).join('');
+  return estilo === 'c' ? '<div class="blocos-c">' + h + '</div>' : '<div class="kpi-grid kpi-grid--4">' + h + '</div>';
+}
+function deltaRg(f) { const a = lista(f, 'deleg').length; const pa = anterior(f); const pr = predLista(f); const b = base(f, 'deleg').filter(function (x) { return pr(x, pa); }).length; const d = a - b; return [(d > 0 ? '+' : d < 0 ? '−' : '') + Math.abs(d) + ' vs ' + rotuloAnterior(f), d === 0 ? '#F1F5F9' : '#EFF6FF', d === 0 ? '#475569' : '#1D4ED8']; }
+
+/* ─── quadro por tipo (byVehicleType): faixa na A, rosca na B, tabela do impresso na C ─── */
+function tiposDaLista(f) { const rows = lista(f, 'tipo'); return { rows: rows, g: agrupa(rows, 'tipo', TIPOS) }; }
+function faixaTipos() {
+  const f = S(); const t = tiposDaLista(f); const tot = t.rows.length;
+  if (!tot) return '<div class="tipos-faixa"><div class="tf-tit">Por tipo de veículo <small>Total de veículos: <b>0</b> · percentual: —</small></div></div>';
+  return '<div class="tipos-faixa"><div class="tf-tit">Por tipo de veículo<small>' + (f.tipo ? 'clique de novo no tipo para ver todos · ' : 'clique num tipo para filtrar · ') + 'Total de veículos: <b>' + tot + '</b></small></div>' +
+    '<div class="tf-bar" aria-hidden="true">' + t.g.map(function (x) { return '<i style="width:' + (x.q / tot * 100) + '%;background:' + x.c + ';opacity:' + (f.tipo && f.tipo !== x.k ? .3 : 1) + '"></i>'; }).join('') + '</div>' +
+    '<div class="tf-leg" role="group" aria-label="Filtrar por tipo de veículo">' + t.g.map(function (x) { return '<button type="button" class="tf-item" data-tipo="' + x.k + '" aria-pressed="' + (f.tipo === x.k) + '" aria-label="' + x.l + ': ' + x.q + ', ' + pct(x.q, tot) + ' — filtrar a lista"><span class="lg-sw" style="background:' + x.c + '"></span>' + x.l + ' <b>' + x.q + '</b><small>' + pct(x.q, tot) + '</small></button>'; }).join('') + '</div></div>';
+}
+function rosca(g, tot, chave, sel, rotCentro) {
+  let a0 = -Math.PI / 2, seg = '';
+  if (!tot) seg = '<circle cx="52" cy="52" r="42" fill="none" stroke="#e2e8f0" stroke-width="16"/>';
+  g.forEach(function (t) {
+    const a1 = a0 + t.q / tot * Math.PI * 2, r = 42, cx = 52, cy = 52, lg = a1 - a0 > Math.PI ? 1 : 0;
+    const full = t.q === tot;
+    const p = full ? '' : 'M' + (cx + r * Math.cos(a0)).toFixed(2) + ' ' + (cy + r * Math.sin(a0)).toFixed(2) + ' A' + r + ' ' + r + ' 0 ' + lg + ' 1 ' + (cx + r * Math.cos(a1)).toFixed(2) + ' ' + (cy + r * Math.sin(a1)).toFixed(2);
+    seg += full ? '<circle cx="52" cy="52" r="42" fill="none" stroke="' + t.c + '" stroke-width="16"/>' : '<path d="' + p + '" fill="none" stroke="' + t.c + '" stroke-width="16" opacity="' + (!sel || sel === t.k ? 1 : .3) + '"/>';
+    a0 = a1;
+  });
+  return '<div class="donut-wrap"><svg width="104" height="104" viewBox="0 0 104 104" aria-hidden="true">' + seg + '<text x="52" y="50" text-anchor="middle" font-size="18" font-weight="800" fill="#0f172a">' + tot + '</text><text x="52" y="65" text-anchor="middle" font-size="9.5" fill="#64748b">' + rotCentro + '</text></svg>' +
+    '<div class="lg-list">' + (g.length ? g.map(function (t) { return '<button type="button" class="lg-btn" data-' + chave + '="' + t.k + '" aria-pressed="' + (sel === t.k) + '" aria-label="' + t.l + ': ' + t.q + ', ' + pct(t.q, tot) + ' — filtrar a lista"><span class="lg-sw" style="background:' + t.c + '"></span><span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">' + t.l + '</span><b>' + t.q + '</b></button>'; }).join('') : '<span class="nada">Nada no período</span>') + '</div></div>';
+}
+function barras(g, chave, sel) {
+  const max = Math.max(1, ...g.map(function (x) { return x.q; }));
+  if (!g.length) return '<span class="nada" style="font-size:12px">Nada no período</span>';
+  return '<div class="pbars">' + g.map(function (x) { return '<button type="button" class="pbar" data-' + chave + '="' + x.k + '" aria-pressed="' + (sel === x.k) + '" aria-label="' + x.l + ': ' + x.q + ' — filtrar a lista"><span class="pbar__l">' + x.l + '</span><span class="pbar__t"><i style="width:' + Math.max(3, Math.round(x.q / max * 100)) + '%;background:' + x.c + '"></i></span><b>' + x.q + '</b></button>'; }).join('') + '</div>';
+}
+/* ColumnBars (tons inflow/outflow): entradas × saídas por dia do período; clicar num dia filtra */
+function graficoDias() {
+  const f = S(); const es = f.rel === 'es'; const per = PER[f.per].r; const b = base(Object.assign({}, f, { dia: null }));
+  const dias = []; for (let d = per[0]; d <= per[1]; d = dia(d, 1)) dias.push(d);
+  const ser = dias.map(function (d) { return { d: d, e: b.filter(function (x) { return x.ent === d; }).length, s: es ? b.filter(function (x) { return x.sai === d; }).length : 0 }; });
+  const max = Math.max(1, ...ser.map(function (v) { return Math.max(v.e, v.s); }));
+  const W = 560, H = 152, n = dias.length, slot = (W - 8) / n, bw = Math.max(3, Math.min(16, slot / (es ? 2.7 : 1.8))), base0 = 118, alt = 92;
+  const passo = n > 12 ? 5 : 1;
+  let g = '';
+  ser.forEach(function (v, i) {
+    const x0 = 4 + i * slot, cx = x0 + slot / 2, on = f.dia === v.d;
+    const he = v.e ? Math.max(2, Math.round(v.e / max * alt)) : 0, hs = v.s ? Math.max(2, Math.round(v.s / max * alt)) : 0;
+    const op = !f.dia || on ? 1 : .35;
+    const rotulo = br(v.d) + ': ' + plural(v.e, es ? 'entrada' : 'remoção', es ? 'entradas' : 'remoções') + (es ? ' e ' + plural(v.s, 'saída', 'saídas') : '') + '. Filtrar a lista por este dia';
+    g += '<g role="button" tabindex="0" data-dia="' + v.d + '" aria-pressed="' + on + '" aria-label="' + rotulo + '"><title>' + rotulo.replace('. Filtrar a lista por este dia', '') + '</title>' +
+      '<rect class="bar-bg" x="' + (x0 + .5) + '" y="4" width="' + (slot - 1) + '" height="' + (H - 6) + '" rx="4" fill="transparent"/>' +
+      (es ? '<rect x="' + (cx - bw - .5) + '" y="' + (base0 - he) + '" width="' + bw + '" height="' + he + '" rx="2" fill="#2563EB" opacity="' + op + '"/><rect x="' + (cx + .5) + '" y="' + (base0 - hs) + '" width="' + bw + '" height="' + hs + '" rx="2" fill="#10B981" opacity="' + op + '"/>'
+        : '<rect x="' + (cx - bw / 2) + '" y="' + (base0 - he) + '" width="' + bw + '" height="' + he + '" rx="2" fill="#2563EB" opacity="' + op + '"/>') +
+      ((i % passo === 0 || v.d === HOJE || on) ? '<text x="' + cx + '" y="' + (base0 + 14) + '" text-anchor="middle" font-size="10" font-weight="' + (on || v.d === HOJE ? 800 : 600) + '" fill="' + (on ? '#1D4ED8' : '#64748b') + '">' + (v.d === HOJE ? 'hoje' : v.d.slice(8, 10)) + '</text>' : '') +
+      (i === 0 || v.d.slice(8, 10) === '01' ? '<text x="' + cx + '" y="' + (base0 + 27) + '" text-anchor="middle" font-size="9" fill="#94a3b8">' + ['jan', 'fev', 'mar', 'abr', 'mai', 'jun', 'jul', 'ago', 'set', 'out', 'nov', 'dez'][+v.d.slice(5, 7) - 1] + '</text>' : '') + '</g>';
+  });
+  g = '<line x1="4" x2="' + (W - 4) + '" y1="' + (base0 + .5) + '" y2="' + (base0 + .5) + '" stroke="#e2e8f0"/>' + g;
+  const se = ser.reduce(function (s, v) { return s + v.e; }, 0), ss = ser.reduce(function (s, v) { return s + v.s; }, 0);
+  const leg = es ? '<span><i style="background:#2563EB"></i>Entradas <b>' + se + '</b></span><span><i style="background:#10B981"></i>Saídas <b>' + ss + '</b></span><span class="lg-mini__t">' + ic('trend', 13) + (se - ss >= 0 ? '+' : '−') + Math.abs(se - ss) + ' no estoque do pátio</span>'
+    : '<span><i style="background:#2563EB"></i>Remoções pela data de entrada <b>' + se + '</b></span>';
+  return '<svg class="bars-svg" viewBox="0 0 ' + W + ' ' + H + '" width="100%" height="' + H + '" role="group" aria-label="' + (es ? 'Entradas e saídas por dia' : 'Remoções por dia') + '">' + g + '</svg><div class="dias-leg">' + leg + '</div>';
+}
+/* ponte do pátio (BalanceBridge, com os rótulos por parâmetro): no início + entraram − saíram = continuam */
+function ponte() {
+  const f = S(); const p = periodo(f);
+  const ent = conta(f, 'entered'), sai = conta(f, 'exited'), fim = conta(f, 'still'), lei = conta(f, 'auction');
+  if (p[1] !== HOJE) return '<div class="indisp">' + ic('info', 13) + ' O balanço só fecha quando o período termina hoje. Para um período que já terminou, falta guardar a situação de cada dia; até lá, use os blocos.</div>';
+  const ini = fim - ent + sai;
+  const W = 268, H = 168, B0 = 124, TOP = 22, mx = Math.max(1, ini + ent);
+  const y = function (v) { return B0 - v / mx * (B0 - TOP); };
+  const col = [
+    { k: null, l: 'No início', v: ini, de: 0, ate: ini, c: '#94A3B8', t: String(ini) },
+    { k: 'entered', l: 'Entraram', v: ent, de: ini, ate: ini + ent, c: '#2563EB', t: '+' + ent },
+    { k: 'exited', l: 'Saíram', v: sai, de: ini + ent - sai, ate: ini + ent, c: '#10B981', t: '−' + sai },
+    { k: 'still', l: 'Continuam', v: fim, de: 0, ate: fim, c: '#7C3AED', t: String(fim) }
+  ];
+  const cw = 38, M0 = 16, gap = (W - 2 * M0 - cw * 4) / 3;
+  let s = '<line x1="4" x2="' + (W - 4) + '" y1="' + (B0 + .5) + '" y2="' + (B0 + .5) + '" stroke="#e2e8f0"/>';
+  col.forEach(function (c, i) {
+    const x = M0 + i * (cw + gap), y1 = y(c.ate), y0 = y(c.de), h = Math.max(2, y0 - y1);
+    const corpo = '<rect class="bar-bg" x="' + (x - 6) + '" y="2" width="' + (cw + 12) + '" height="' + (H - 4) + '" rx="6" fill="transparent"/>' +
+      '<rect x="' + x + '" y="' + y1.toFixed(1) + '" width="' + cw + '" height="' + h.toFixed(1) + '" rx="4" fill="' + c.c + '"/>' +
+      '<text x="' + (x + cw / 2) + '" y="' + (y1 - 6).toFixed(1) + '" text-anchor="middle" font-size="12" font-weight="800" fill="#0f172a">' + c.t + '</text>' +
+      '<text x="' + (x + cw / 2) + '" y="' + (B0 + 16) + '" text-anchor="middle" font-size="10.5" font-weight="700" fill="#334155">' + c.l + '</text>';
+    if (i < 3) s += '<line x1="' + (x + cw) + '" x2="' + (x + cw + gap) + '" y1="' + y(i === 0 ? ini : i === 1 ? ini + ent : ini + ent - sai).toFixed(1) + '" y2="' + y(i === 0 ? ini : i === 1 ? ini + ent : ini + ent - sai).toFixed(1) + '" stroke="#cbd5e1" stroke-dasharray="3 3"/>';
+    s += c.k ? '<g role="button" tabindex="0" data-grupo="' + c.k + '" aria-pressed="' + (f.grupo === c.k) + '" aria-label="' + c.l + ': ' + c.v + ' — filtrar a lista">' + corpo + '</g>' : '<g aria-label="No início do período: ' + c.v + '">' + corpo + '</g>';
+  });
+  return '<svg class="ponte" viewBox="0 0 ' + W + ' ' + H + '" width="100%" height="' + H + '" role="group" aria-label="Balanço do pátio no período">' + s + '</svg>' +
+    '<p class="ponte__nota">No início (' + dm(p[0]) + ') havia <b>' + ini + '</b>; entraram <b>' + ent + '</b> e saíram <b>' + sai + '</b>, <button type="button" class="lnk" data-grupo="auction" aria-pressed="' + (f.grupo === 'auction') + '">' + lei + ' delas por leilão</button>. Hoje continuam <b>' + fim + '</b>.</p>';
+}
+function quadroTabela(g, tot, chave, sel, rotulo, rotTotal) {
+  return '<div class="qt"><div class="qt__h"><span>' + rotulo + '</span><span class="num">QUANT.</span><span class="num">%</span></div>' +
+    (g.length ? g.map(function (t) { return '<button type="button" class="qt__l" data-' + chave + '="' + t.k + '" aria-pressed="' + (sel === t.k) + '" aria-label="' + t.l + ': ' + t.q + ', ' + pct(t.q, tot) + ' — filtrar a lista"><span><span class="lg-sw" style="background:' + t.c + '"></span><em>' + t.l + '</em></span><b class="num">' + t.q + '</b><span class="num">' + pct(t.q, tot) + '</span></button>'; }).join('') : '<div class="qt__vazio">Nada no período.</div>') +
+    '<div class="qt__t"><span>' + rotTotal + '</span><span class="num">' + tot + '</span><span class="num">' + (tot ? '100,0%' : '—') + '</span></div></div>';
+}
+
+/* ─── lista: barra do topo, tabela de linha única que abre o detalhe, paginador ─── */
+function topo(n) {
+  const f = S(); const p = periodo(f);
+  const tit = f.rel === 'rg' ? 'Veículos removidos e guardados' : f.grupo ? G[f.grupo].l + ' no período' : 'Veículos movimentados';
+  const sub = br(p[0]) + (p[0] !== p[1] ? ' a ' + br(p[1]) : '') + ' · ' + (f.grupo ? 'o bloco define a data' : 'data que conta: ' + DT[f.dt].curto);
+  return '<div class="pat-table__topbar"><div class="lst-tit"><b>' + tit + '</b><span class="pat-table__count">' + plural(n, 'veículo', 'veículos') + ' · ' + sub + '</span></div>' +
+    '<button type="button" class="pat-btn pat-btn--sm">' + ic('columns', 13) + 'Colunas</button></div>';
+}
+function linhas(rows, cols) {
+  const f = S();
+  return rows.map(function (x) {
+    const ab = f.aberto === x.id;
+    let h = '<tr class="pat-ab-row" tabindex="0" aria-expanded="' + ab + '" data-linha="' + x.id + '">' + cols.map(function (c) { return '<td' + (c.cls ? ' class="' + c.cls + '"' : '') + '>' + c.v(x) + '</td>'; }).join('') + '</tr>';
+    if (ab) h += '<tr class="pat-ab-detail-row"><td class="pat-ab-detail-cell" colspan="' + cols.length + '">' + detalhe(x) + '</td></tr>';
+    return h;
+  }).join('');
+}
+function tabela(rows, cols) {
+  return '<table class="pat-ab-table"><colgroup>' + cols.map(function (c) { return '<col' + (c.w ? ' style="width:' + c.w + 'px"' : '') + '>'; }).join('') + '</colgroup>' +
+    '<thead><tr>' + cols.map(function (c) { return '<th>' + c.h + '</th>'; }).join('') + '</tr></thead><tbody>' + linhas(rows, cols) + '</tbody></table>';
+}
+function pager(pg, total) {
+  const ini = total ? pg * POR_PAGINA + 1 : 0, fim = Math.min(total, (pg + 1) * POR_PAGINA);
+  return '<div class="pat-pager"><div class="pat-pager__size">Linhas por página <select aria-label="Linhas por página"><option>25</option><option>50</option><option>100</option></select></div>' +
+    '<div class="pat-pager__nav"><span class="pat-pager__range">' + (total ? ini + '–' + fim + ' de ' + total : '0 de 0') + '</span><button type="button" class="pat-pager__btn" data-pg="' + (pg - 1) + '"' + (pg <= 0 ? ' disabled' : '') + '>' + ic('chevL', 14) + 'Anterior</button><button type="button" class="pat-pager__btn" data-pg="' + (pg + 1) + '"' + (fim >= total ? ' disabled' : '') + '>Próxima' + ic('chevR', 14) + '</button></div></div>';
+}
+function cartaoLista(cols, comFaixa) {
+  const f = S(); const rows = lista(f); const pg = Math.min(f.pg, Math.max(0, Math.ceil(rows.length / POR_PAGINA) - 1));
+  const pag = rows.slice(pg * POR_PAGINA, (pg + 1) * POR_PAGINA);
+  const corpo = rows.length ? tabela(pag, cols) : (M.estado === 'vazio'
+    ? statePanel('empty', 'Nenhum veículo no período', 'Não houve ' + (f.rel === 'rg' ? 'remoção' : 'entrada, saída nem pagamento') + ' entre ' + br(periodo(f)[0]) + ' e ' + br(periodo(f)[1]) + '. Escolha outro período no alto da tela.', null).replace('class="sp"', 'class="sp sp--embutido"')
+    : '<div class="pat-table__empty"><div class="pat-table__empty-title">Nenhum veículo com estes filtros</div><div class="pat-table__empty-detail">Tire um dos filtros acima para ver mais.</div></div>');
+  return '<div class="pat-table">' + topo(rows.length) + (comFaixa && f.rel === 'es' ? faixaTipos() : '') + chips() + corpo + pager(pg, rows.length) + '</div>';
+}
+
+/* ─── esqueleto, erro, acesso ─── */
+function esqueleto(comFaixa, estiloC) {
+  const nb = S().rel === 'rg' ? 5 : 4;
+  let h = estiloC ? '<div class="blocos-c' + (nb === 5 ? ' blocos-c--5' : '') + '">' + Array.from({ length: nb }).map(function () { return '<div class="bloco-c"><span class="sk" style="width:32px;height:32px;border-radius:9px"></span><span style="flex:1"><span class="sk" style="width:40px;height:20px"></span><span class="sk" style="width:110px;height:11px;margin-top:6px"></span></span></div>'; }).join('') + '</div>'
+    : '<div class="kpi-grid kpi-grid--' + nb + '">' + Array.from({ length: nb }).map(function () { return '<div class="pat-kpi"><span class="sk" style="width:30px;height:30px;border-radius:9px"></span><span class="sk" style="width:60px;height:24px;margin-top:12px"></span><span class="sk" style="width:110px;height:11px;margin-top:8px"></span></div>'; }).join('') + '</div>';
+  if (comFaixa) h += '<div class="analitico analitico--rel">' + [1, 2, 3].map(function () { return '<div class="an-card"><span class="sk" style="width:160px;height:13px"></span><span class="sk" style="height:130px;margin-top:14px"></span></div>'; }).join('') + '</div>';
+  const tab = '<div class="pat-table" aria-busy="true"><div class="pat-table__topbar"><span class="sk" style="width:300px;height:16px"></span><span class="sk" style="width:90px;height:28px"></span></div>' +
+    Array.from({ length: 9 }).map(function () { return '<div class="sk-linha"><span class="sk" style="width:70px;height:12px"></span><span class="sk" style="width:120px;height:12px"></span><span class="sk" style="flex:1;height:12px"></span><span class="sk" style="width:120px;height:18px;border-radius:99px"></span><span class="sk" style="width:80px;height:12px"></span><span class="sk" style="width:80px;height:12px"></span></div>'; }).join('') + '</div>';
+  h += estiloC ? '<div class="mesa-c">' + tab + '<aside class="lado-c">' + [1, 2].map(function () { return '<div class="an-card"><span class="sk" style="width:140px;height:13px"></span><span class="sk" style="height:150px;margin-top:14px"></span></div>'; }).join('') + '</aside></div>' : tab;
+  return h + '<span class="ps-sr" role="status">Carregando o relatório…</span>';
+}
+function estadoEspecial(comFaixa, estiloC) {
+  const quem = S().rel === 'rg' ? 'as remoções' : 'as entradas e saídas';
+  if (M.estado === 'carregando') return cabecalho() + esqueleto(comFaixa, estiloC);
+  /* erro e sem acesso: os blocos ficam, com "—", neutros e sem clique (degraded); os gráficos saem, como na tela-modelo */
+  const deg = blocos(false, true, estiloC ? 'c' : 'a');
+  if (M.estado === 'erro') return cabecalho() + deg + statePanel('error', 'Não foi possível carregar o relatório', 'Verifique a conexão e tente novamente. Se o problema continuar, avise o suporte da organização.', ic('refresh', 14) + 'Tentar novamente');
+  if (M.estado === 'acesso') return cabecalho() + deg + statePanel('forbidden', 'Acesso não permitido', 'O seu perfil não tem permissão para ver ' + quem + '. Peça acesso ao administrador da organização.', null);
+  return null;
+}
+
+/* ─── as três opções ─── */
+function opA() {
+  const e = estadoEspecial(false, false); if (e) return e;
+  return cabecalho() + blocos(false, false, 'a') + cartaoLista(COLS[S().rel], true);
+}
+function opB() {
+  const e = estadoEspecial(true, false); if (e) return e;
+  const f = S(); const es = f.rel === 'es';
+  const t = tiposDaLista(f);
+  let an;
+  if (es) {
+    const pt = lista(f, 'patio');
+    an = '<div class="an-card"><div class="an-card__title">Entradas e saídas por dia <small>clique num dia para filtrar</small></div>' + graficoDias() + '</div>' +
+      '<div class="an-card"><div class="an-card__title">Por tipo de veículo <small>' + (f.grupo ? G[f.grupo].l.toLowerCase() : 'veículos da lista') + '</small></div>' + rosca(t.g, t.rows.length, 'tipo', f.tipo, 'veículos') + '</div>' +
+      '<div class="an-card"><div class="an-card__title">Por pátio <small>veículos da lista</small></div>' + barras(agrupa(pt, 'patio', PATIOS), 'patio', f.patio) + '</div>';
+  } else {
+    const uo = lista(f, 'uop');
+    an = '<div class="an-card"><div class="an-card__title">Remoções por dia <small>clique num dia para filtrar</small></div>' + graficoDias() + '</div>' +
+      '<div class="an-card"><div class="an-card__title">Por tipo de veículo <small>veículos da lista</small></div>' + rosca(t.g, t.rows.length, 'tipo', f.tipo, 'veículos') + '</div>' +
+      '<div class="an-card"><div class="an-card__title">Por UOP <small>veículos da lista</small></div>' + barras(agrupa(uo, 'uop', UOPS), 'uop', f.uop) + '</div>';
+  }
+  return cabecalho() + blocos(true, false, 'a') + '<div class="analitico analitico--rel">' + an + '</div>' + cartaoLista(COLS[f.rel], false);
+}
+function opC() {
+  const e = estadoEspecial(false, true); if (e) return e;
+  const f = S(); const es = f.rel === 'es';
+  let lado;
+  if (es) {
+    const t = tiposDaLista(f);
+    lado = '<aside class="lado-c">' +
+      '<div class="an-card"><div class="an-card__title">Balanço do pátio <small>' + PER[f.per].l.toLowerCase() + '</small></div>' + ponte() + '</div>' +
+      '<div class="an-card"><div class="an-card__title">Por tipo de veículo <small>como no impresso</small></div>' + quadroTabela(t.g, t.rows.length, 'tipo', f.tipo, 'TIPO DE VEÍCULO', 'Total de Veículos') +
+      '<button type="button" class="pat-btn pat-btn--sm" data-imprimir style="margin-top:10px">' + ic('printer', 13) + 'Imprimir o relatório</button></div></aside>';
+  } else {
+    const ds = porDeleg(f).filter(function (d) { return d.q > 0; }).sort(function (a, b) { return b.q - a.q; }); const tot = ds.reduce(function (s, d) { return s + d.q; }, 0);
+    const uo = agrupa(lista(f, 'uop'), 'uop', UOPS); const tu = uo.reduce(function (s, d) { return s + d.q; }, 0);
+    lado = '<aside class="lado-c">' +
+      '<div class="an-card"><div class="an-card__title">Prestação de contas <small>por delegacia</small></div>' + quadroTabela(ds, tot, 'deleg', f.deleg, 'DELEGACIA', 'Total de Veículos') + '</div>' +
+      '<div class="an-card"><div class="an-card__title">Por UOP <small>veículos da lista</small></div>' + quadroTabela(uo, tu, 'uop', f.uop, 'UOP', 'Total') +
+      '<button type="button" class="pat-btn pat-btn--sm" data-imprimir style="margin-top:10px">' + ic('printer', 13) + 'Imprimir para o órgão</button></div></aside>';
+  }
+  return cabecalho() + blocos(false, false, 'c') + '<div class="mesa-c">' + cartaoLista(COLS_C[f.rel], false) + lado + '</div>';
+}
+
+/* ─── impressão: o molde do relatório do sistema antigo (grade + quadro Tipo de Veículo | Quant. | % + Total de Veículos) ─── */
+function impresso() {
+  const f = S(); const es = f.rel === 'es'; const rows = lista(f); const p = periodo(f);
+  const tit = es ? 'Relação de Entrada e Saída de Veículos' : 'Relação de Remoção e Guarda de Veículos';
+  const cab = es ? ['Placa', 'Marca', 'Modelo', 'DRV', 'Proprietário', 'Status', 'Pátio', 'Entrada', 'Saída'] : ['Placa', 'Marca', 'Modelo', 'DRV', 'Proprietário', 'Condutor/Responsável', 'UOP', 'Pátio', 'Entrada', 'Saída'];
+  const larg = es ? [62, 70, 84, 72, null, 92, 74, 58, 58] : [58, 62, 72, 66, null, null, 82, 66, 54, 54];
+  const nm = function (v) { return v ? esc(M.estado === 'mascarado' ? maskName(v) : v) : 'Não identificado'; };
+  const linha = function (x) {
+    const c = [x.placa || 'Sem identificação', esc(x.marca), esc(x.modelo), x.drv, nm(x.dono)];
+    if (es) c.push(ST[x.st][0], PAT[x.patio].l); else c.push(nm(x.cond), UOP[x.uop].l, PAT[x.patio].l);
+    c.push(br(x.ent), x.sai ? br(x.sai) : '');
+    return '<tr>' + c.map(function (v) { return '<td>' + v + '</td>'; }).join('') + '</tr>';
+  };
+  const por1 = 14, porPag = 38, pags = Math.max(1, 1 + Math.ceil(Math.max(0, rows.length - por1) / porPag));
+  const filtros = chipsAtivos().map(function (c) { return c[1]; }).join(' · ') || 'nenhum';
+  const t = agrupa(rows, 'tipo', TIPOS);
+  const resumo = es ? '<table class="resumo"><thead><tr><th>Tipo de Veículo</th><th>Quant.</th><th>%</th></tr></thead><tbody>' + t.map(function (x) { return '<tr><td>' + x.l + '</td><td>' + x.q + '</td><td>' + pct(x.q, rows.length) + '</td></tr>'; }).join('') + '</tbody></table>' : '';
+  return '<div class="ui-overlay ui-overlay--center"><div class="ui-modal mdl imp-mdl" role="dialog" aria-modal="true" aria-labelledby="mdl-imp">' +
+    '<header><div><h2 id="mdl-imp">Prévia da impressão</h2><p>' + tit + ' · ' + plural(rows.length, 'linha', 'linhas') + ' · ' + plural(pags, 'página', 'páginas') + ' · mostra a primeira e o fim da última</p></div><button type="button" aria-label="Fechar" data-fecha>' + ic('x', 18) + '</button></header>' +
+    '<div class="imp-area"><div class="folha"><div class="org">Organização Exemplo</div><h1>' + tit + '</h1>' +
+    '<div class="meta"><span>Período: ' + br(p[0]) + ' a ' + br(p[1]) + ' · Data considerada: ' + (f.grupo ? G[f.grupo].l : DT[f.dt].l) + '</span><span>Filtros: ' + esc(filtros) + '</span></div>' +
+    '<table><colgroup>' + larg.map(function (w) { return '<col' + (w ? ' style="width:' + w + 'px"' : '') + '>'; }).join('') + '</colgroup><thead><tr>' + cab.map(function (c) { return '<th>' + c + '</th>'; }).join('') + '</tr></thead><tbody>' + rows.slice(0, por1).map(linha).join('') + '</tbody></table>' +
+    (rows.length > por1 ? '<div class="quebra">… páginas 2 a ' + pags + ': mais ' + (rows.length - por1) + ' linhas …</div>' : '') +
+    resumo + '<div class="tot">Total de Veículos: ' + rows.length + '</div>' +
+    '<div class="rodape"><span>Emitido em 11/12/2026 às 14:32 por Usuário Exemplo</span><span>Página ' + pags + ' de ' + pags + '</span></div></div></div>' +
+    '<footer><span class="resumo">' + ic('info', 13) + ' Mesmas linhas da lista; nomes conforme a sua permissão.</span><button type="button" class="pat-btn" data-fecha>Fechar</button><button type="button" class="pat-btn pat-btn--primary" data-fecha>' + ic('printer', 14) + 'Imprimir</button></footer></div></div>';
+}
+
+function render() {
+  const v = $('[data-view="' + M.opcao + '"]');
+  v.innerHTML = { a: opA, b: opB, c: opC }[M.opcao]();
+  let j = $('#janela'); if (!j) { j = document.createElement('div'); j.id = 'janela'; document.body.appendChild(j); }
+  j.innerHTML = M.estado === 'impressao' ? impresso() : '';
+  const tag = $('#banner-tag'); if (tag) tag.textContent = 'Relatórios · ' + NOME_REL[M.rel] + ' · Opção ' + M.opcao.toUpperCase();
+  $$('.ps-sb__menu [data-rel]').forEach(function (a) { if (a.dataset.rel === M.rel) a.setAttribute('aria-current', 'page'); else a.removeAttribute('aria-current'); });
+  $$('[data-rel-btn]').forEach(function (b) { b.setAttribute('aria-pressed', String(b.dataset.relBtn === M.rel)); });
+}
+
+/* ─── interação: bloco, gráfico e linha do quadro filtram; a linha abre o detalhe embaixo (um por vez); Escape fecha ─── */
+function poeEstado(s) { M.estado = s; $$('[data-estado]').forEach(function (b) { b.setAttribute('aria-pressed', String(b.dataset.estado === s)); }); render(); gravaHash(); }
+function reinicia(f) { f.pg = 0; f.aberto = null; f.exp = false; }
+function alterna(f, k, v) { f[k] = f[k] === v ? null : v; reinicia(f); }
+document.addEventListener('click', function (e) {
+  const t = e.target; const f = S();
+  if (t.closest('.seletor-opcoes')) return;
+  const rb = t.closest('[data-rel-btn]'); if (rb) { M.rel = rb.dataset.relBtn; render(); gravaHash(); return; }
+  if (t.closest('.review-layer')) return;
+  const sb = t.closest('.ps-sb__menu [data-rel]'); if (sb) { M.rel = sb.dataset.rel; render(); gravaHash(); return; }
+  if (t.closest('[data-fecha]')) { poeEstado('normal'); return; }
+  if (!t.closest('.exp-wrap') && (f.exp || M.estado === 'exportar')) { f.exp = false; if (M.estado === 'exportar') poeEstado('normal'); else render(); }
+  if (t.closest('[data-filtrar]')) { const aberto = f.filtros || M.estado === 'filtrar'; f.filtros = !aberto; if (M.estado === 'filtrar') poeEstado('normal'); else render(); return; }
+  if (t.closest('[data-exportar]')) { f.exp = !f.exp; render(); return; }
+  const bx = t.closest('[data-baixa]'); if (bx) { f.exp = false; render(); toast('Arquivo ' + bx.dataset.baixa + ' com ' + plural(lista(f).length, 'linha', 'linhas') + ': na tela de verdade, o download começa e fica registrado na auditoria.'); return; }
+  if (t.closest('[data-imprimir]')) { poeEstado('impressao'); return; }
+  if (t.closest('[data-dossie]')) { toast('Na tela de verdade, abre o dossiê do processo (quem tem permissão de ver processos).'); return; }
+  if (t.closest('[data-todos]')) { f.deleg = null; reinicia(f); render(); return; }
+  const gr = t.closest('[data-grupo]'); if (gr) { alterna(f, 'grupo', gr.dataset.grupo); if (f.grupo) f.dt = 'auto'; render(); return; }
+  const dd = t.closest('[data-dia]'); if (dd) { alterna(f, 'dia', dd.dataset.dia); render(); return; }
+  const ks = ['tipo', 'patio', 'uop', 'deleg'];
+  for (let i = 0; i < ks.length; i++) { const el = t.closest('[data-' + ks[i] + ']'); if (el) { alterna(f, ks[i], el.getAttribute('data-' + ks[i])); render(); return; } }
+  const lp = t.closest('[data-limpa]'); if (lp) {
+    const k = lp.dataset.limpa;
+    if (k === 'tudo') { ['grupo', 'dia', 'tipo', 'patio', 'setor', 'uop', 'deleg', 'origem', 'sit'].forEach(function (x) { f[x] = null; }); f.placa = ''; f.dt = f.rel === 'rg' ? 'entry' : 'auto'; }
+    else if (k === 'placa') f.placa = ''; else if (k === 'dt') f.dt = f.rel === 'rg' ? 'entry' : 'auto'; else f[k] = null;
+    reinicia(f); render(); return;
+  }
+  const pg = t.closest('[data-pg]'); if (pg && !pg.disabled) { f.pg = Number(pg.dataset.pg); f.aberto = null; render(); return; }
+  const ln = t.closest('[data-linha]'); if (ln) { f.aberto = f.aberto === ln.dataset.linha ? null : ln.dataset.linha; render(); const n = $('[data-view="' + M.opcao + '"] [data-linha="' + ln.dataset.linha + '"]'); if (n) n.focus(); return; }
+  if (t.closest('[data-acao-estado]')) { poeEstado('normal'); }
+});
+document.addEventListener('change', function (e) {
+  const el = e.target.closest('[data-f]'); if (!el || !el.closest('[data-view]')) return;
+  const f = S(); const k = el.dataset.f; const v = el.value || null;
+  if (k === 'per') { f.per = v; f.dia = null; } else if (k === 'dt') { f.dt = v; } else if (k !== 'placa') f[k] = v;
+  reinicia(f); render();
+});
+document.addEventListener('input', function (e) {
+  const el = e.target.closest('input[data-f="placa"]'); if (!el) return;
+  const f = S(); f.placa = el.value; reinicia(f); render();
+  const n = $('[data-view="' + M.opcao + '"] input[data-f="placa"]'); if (n) { n.focus(); n.setSelectionRange(n.value.length, n.value.length); }
+});
+document.addEventListener('keydown', function (e) {
+  const ln = e.target.closest && e.target.closest('[data-linha],g[role="button"]');
+  if (ln && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); ln.dispatchEvent(new MouseEvent('click', { bubbles: true })); }
+  if (e.key === 'Escape') {
+    const f = S();
+    if (M.estado === 'impressao') { poeEstado('normal'); return; }
+    if (f.exp || M.estado === 'exportar') { f.exp = false; if (M.estado === 'exportar') poeEstado('normal'); else render(); return; }
+    if (f.aberto) { const p = f.aberto; f.aberto = null; render(); const n = $('[data-linha="' + p + '"]'); if (n) n.focus(); }
+  }
+});
+
+/* abre um detalhe de exemplo em cada opção, para a captura mostrar o padrão; a B mostra um bloco escolhido */
+(function () {
+  F.b.es.grupo = 'exited';
+  F.a.es.aberto = (lista(F.a.es)[1] || {}).id || null;
+  F.b.es.aberto = (lista(F.b.es)[0] || {}).id || null;
+  F.c.es.aberto = (lista(F.c.es)[2] || {}).id || null;
+  F.a.rg.aberto = (lista(F.a.rg)[0] || {}).id || null;
+  F.b.rg.deleg = 'prv'; F.b.rg.aberto = (lista(F.b.rg)[0] || {}).id || null;
+  F.c.rg.aberto = (lista(F.c.rg)[1] || {}).id || null;
+})();
+liga(ROT, render);
+</script>
+</body>
+</html>
