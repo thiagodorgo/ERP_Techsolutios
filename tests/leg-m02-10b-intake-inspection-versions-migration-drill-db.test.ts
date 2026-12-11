@@ -256,11 +256,12 @@ if (!connectionString) {
       `SELECT migration_name FROM _prisma_migrations WHERE migration_name >= $1 ORDER BY migration_name`,
       MIGRACAO_ANTERIOR,
     )) as Array<{ migration_name: string }>;
-    assert.deepEqual(
-      ordem.map((row) => row.migration_name),
-      [MIGRACAO_ANTERIOR, "20261210120000_m09_03_tow_charge", MIGRATION_NAME],
-      "a migração do bloco é a última da sequência",
-    );
+    // Confere a ORDEM (a anterior aplicada, a do bloco depois dela), não que a do bloco seja a última: migração de
+    // carimbo maior que entre depois na `main` não pode quebrar este drill.
+    const nomes = ordem.map((row) => row.migration_name);
+    assert.equal(nomes[0], MIGRACAO_ANTERIOR, "a migração anterior da `main` foi aplicada e abre a sequência");
+    assert.ok(nomes.includes(MIGRATION_NAME), "a migração do bloco está na sequência aplicada");
+    assert.ok(nomes.indexOf(MIGRATION_NAME) > 0, "a migração do bloco vem depois da anterior da `main`");
 
     const indices = (await db.$queryRawUnsafe(`SELECT indexname, indexdef FROM pg_indexes WHERE schemaname = 'public' AND tablename = $1`, TABLE)) as Array<{
       indexname: string;
