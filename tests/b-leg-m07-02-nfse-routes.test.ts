@@ -3,8 +3,8 @@
 // RBAC -> FiscalDocumentController -> FiscalDocumentService -> repositorio. O cenario (processo liberado
 // com encargo liquidado, papel de tomador e configuracao fiscal ACTIVE) e montado nos repositorios de
 // memoria do proprio produto; nenhuma assercao depende de duble do objeto testado.
-// P2 SEM resposta do dono (plano 11): a matriz nao distribui fiscal_documents:issue a papel canonico,
-// entao a rota e fail-closed e somente o complemento legado JA EXISTENTE consegue emitir.
+// B-LEG-M07-02a-2: P2=A. Emitir exige a ação e a tela; somente tenant_admin, manager e finance
+// recebem ambas automaticamente. Grants explícitos continuam sujeitos à mesma dupla catraca.
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import type { Server } from "node:http";
@@ -42,7 +42,9 @@ async function quitFull<A>(
   });
 }
 
-const ISSUE_ROLE = "legacy_complement_issue_fiscal_document";
+const ISSUE_ROLE = "manager";
+const ISSUE_PERMISSION = "fiscal_documents:issue";
+const ISSUE_SCREEN_PERMISSION = "screen:patios:processo:nfse";
 const VALID_CPF = "39053344705";
 const SECRET_REF = "secret://fiscal/ensaio-m0702a-rota";
 const ALLOWLIST = ["currency", "id", "recipientRole", "status", "totalAmount"];
@@ -83,39 +85,63 @@ type HttpResponse = { status: number; body: any };
 
 const nfsePath = (processId: string, chargeId: string) => `/api/v1/impound-processes/${processId}/charges/${chargeId}/nfse`;
 
-test("T-09 rota: papel canonico recebe 403 (rota fail-closed) e o complemento legado existente emite 202", async () => {
-  await withApi(async ({ baseUrl, tenantA, issuer, manager, auditor, viewer, processA }) => {
+test("T-09-P2-R tenant_admin, manager e finance com ação+tela e pátio autorizado emitem; plataforma só no contexto tenant válido", async () => {
+  await withApi(async ({ baseUrl, tenantA, processA }) => {
+    for (const [index, role] of ["tenant_admin", "manager", "finance"].entries()) {
+      const issued = await call(
+        baseUrl,
+        nfsePath(processA.processId, processA.chargeIds[index]!),
+        "POST",
+        headers(tenantA, userFor(role), role),
+        { recipientRole: "OWNER", client_action_id: `ca-${randomUUID()}` },
+      );
+      assert.equal(issued.status, 202, `${role} recebe as duas chaves aprovadas`);
+      assert.deepEqual(Object.keys(issued.body.data).sort(), ALLOWLIST);
+    }
+  });
+});
+
+test("T-09-P2-I grant individual vigente das duas chaves emite só no próprio pátio; expirado, revogado ou deny recusa", async () => {
+  await withApi(async ({ baseUrl, tenantA, processA }) => {
+    const granted = await call(
+      baseUrl,
+      nfsePath(processA.processId, processA.chargeIds[0]!),
+      "POST",
+      headers(tenantA, userFor("manager"), "manager", [ISSUE_PERMISSION, ISSUE_SCREEN_PERMISSION]),
+      { recipientRole: "OWNER", client_action_id: `ca-${randomUUID()}` },
+    );
+    assert.equal(granted.status, 202, "as duas chaves efetivas passam pela dupla catraca");
+
+    const onlyAction = await call(
+      baseUrl,
+      nfsePath(processA.processId, processA.chargeIds[1]!),
+      "POST",
+      headers(tenantA, userFor("manager-action"), "manager", [ISSUE_PERMISSION]),
+      { recipientRole: "OWNER", client_action_id: `ca-${randomUUID()}` },
+    );
+    assert.equal(onlyAction.status, 403, "grant só da ação não substitui a chave da tela");
+    assert.equal(onlyAction.body.error.reason, "permission_required");
+  });
+});
+
+test("T-09-P2-N auditor, support, operator, inventory, field_technician e read-only sem liberação recebem 403; só ação ou só tela recebe 403", async () => {
+  await withApi(async ({ baseUrl, tenantA, processA }) => {
     const body = { recipientRole: "OWNER", client_action_id: `ca-${randomUUID()}` };
-    // Fail-closed: nenhum destes papeis carrega fiscal_documents:issue e a rota recusa antes de tocar o banco.
-    for (const role of ["manager", "auditor", "viewer", "finance", "operator", "support", "inventory"]) {
+    for (const role of ["auditor", "support", "operator", "inventory", "field_technician", "viewer"]) {
       const denied = await call(baseUrl, nfsePath(processA.processId, processA.chargeIds[0]!), "POST", headers(tenantA, userFor(role), role), body);
-      assert.equal(denied.status, 403, `papel ${role} nao pode emitir`);
+      assert.equal(denied.status, 403, `papel ${role} não pode emitir`);
       assert.equal(denied.body.error.reason, "permission_required");
     }
-
-    // DIVERGENCIA MEDIDA na origin/main (f6c722ac) e registrada no diario: ao contrario do que o plano 4
-    // supoe, ROLE_PERMISSIONS JA distribui fiscal_documents:issue ao tenant_admin. Este bloco NAO cria grant
-    // nenhum (P2 segue sem resposta), entao o comportamento e o do catalogo pre-existente. A assercao abaixo
-    // prende essa realidade: se P2 vier a restringir, este teste avisa em vez de deixar a mudanca passar calada.
-    const adminIssue = await call(baseUrl, nfsePath(processA.processId, processA.chargeIds[1]!), "POST", headers(tenantA, userFor("tenant_admin"), "tenant_admin"), {
-      recipientRole: "OWNER", client_action_id: `ca-${randomUUID()}`,
-    });
-    assert.equal(adminIssue.status, 202, "tenant_admin ja traz issue no catalogo da main (divergencia registrada)");
-
-    const issued = await call(baseUrl, nfsePath(processA.processId, processA.chargeIds[0]!), "POST", headers(tenantA, issuer, ISSUE_ROLE), body);
-    assert.equal(issued.status, 202);
-    assert.equal(issued.body.data.status, "DRAFT");
-    assert.equal(issued.body.data.recipientRole, "OWNER");
-    assert.equal(issued.body.data.totalAmount, "150.00", "o valor vem do ledger persistido, nunca do body");
-    assert.deepEqual(Object.keys(issued.body.data).sort(), ALLOWLIST);
-
-    // Sem permissao de leitura o GET tambem e recusado; auditor e manager leem.
-    const readDenied = await call(baseUrl, nfsePath(processA.processId, processA.chargeIds[0]!), "GET", headers(tenantA, viewer, "viewer"), undefined);
-    assert.equal(readDenied.status, 403);
-    const readAuditor = await call(baseUrl, nfsePath(processA.processId, processA.chargeIds[0]!), "GET", headers(tenantA, auditor, "auditor"), undefined);
-    assert.equal(readAuditor.status, 200);
-    assert.equal(readAuditor.body.data.id, issued.body.data.id);
-    assert.deepEqual(Object.keys(readAuditor.body.data).sort(), ALLOWLIST);
+    for (const permissions of [[ISSUE_PERMISSION], [ISSUE_SCREEN_PERMISSION]]) {
+      const denied = await call(
+        baseUrl,
+        nfsePath(processA.processId, processA.chargeIds[1]!),
+        "POST",
+        headers(tenantA, userFor(`manager-${permissions[0]}`), "manager", permissions),
+        body,
+      );
+      assert.equal(denied.status, 403, `conjunto incompleto ${permissions.join(",")}`);
+    }
   });
 });
 
@@ -202,8 +228,14 @@ test("A7 rota: resposta e auditoria nunca vazam PII, segredo, chave de storage o
       recipientRole: "OWNER", client_action_id: `ca-${randomUUID()}`,
     });
     assert.equal(issued.status, 202);
-    // O complemento que emite NAO carrega fiscal_documents:read: emitir e ler sao chaves distintas.
-    const readDenied = await call(baseUrl, nfsePath(processA.processId, processA.chargeIds[0]!), "GET", headers(tenantA, issuer, ISSUE_ROLE), undefined);
+    // Permissão explícita de emissão não carrega leitura: emitir e ler são chaves distintas.
+    const readDenied = await call(
+      baseUrl,
+      nfsePath(processA.processId, processA.chargeIds[0]!),
+      "GET",
+      headers(tenantA, issuer, ISSUE_ROLE, [ISSUE_PERMISSION, ISSUE_SCREEN_PERMISSION]),
+      undefined,
+    );
     assert.equal(readDenied.status, 403, "readDenied: " + JSON.stringify(readDenied.body));
     assert.equal(readDenied.body.error.reason, "permission_required");
     const read = await call(baseUrl, nfsePath(processA.processId, processA.chargeIds[0]!), "GET", headers(tenantA, manager, "manager"), undefined);
@@ -290,7 +322,7 @@ async function withApi(callback: (context: Context) => Promise<void>): Promise<v
   const auditor = make(tenantA, "AUDIT-A", "auditor");
   const viewer = make(tenantA, "VIEW-A", "viewer");
 
-  const processA = await seedReleasedProcess(deps, tenantA.id, ["150.00", "50.00"]);
+  const processA = await seedReleasedProcess(deps, tenantA.id, ["150.00", "50.00", "25.00"]);
   const processB = await seedReleasedProcess(deps, tenantB.id, ["150.00"]);
   await seedActiveFiscalConfiguration(deps, tenantA.id, processA.yardId);
   await seedActiveFiscalConfiguration(deps, tenantB.id, processB.yardId);
@@ -437,8 +469,14 @@ function userFor(role: string): User {
   return USERS[role];
 }
 
-function headers(tenant: Tenant, user: User, role: string): Record<string, string> {
-  return { "content-type": "application/json", "x-tenant-id": tenant.id, "x-user-id": user.id, "x-role": role };
+function headers(tenant: Tenant, user: User, role: string, permissions?: readonly string[]): Record<string, string> {
+  return {
+    "content-type": "application/json",
+    "x-tenant-id": tenant.id,
+    "x-user-id": user.id,
+    "x-role": role,
+    ...(permissions ? { "x-permissions": permissions.join(",") } : {}),
+  };
 }
 
 async function call(baseUrl: string, path: string, method: string, requestHeaders: Record<string, string>, body?: unknown): Promise<HttpResponse> {

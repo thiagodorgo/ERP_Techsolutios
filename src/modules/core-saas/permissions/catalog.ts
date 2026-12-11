@@ -701,6 +701,8 @@ export const ROLE_PERMISSIONS = {
     "inventory.read",
     "finance.read",
     "fiscal_documents:read",
+    "fiscal_documents:issue",
+    "screen:patios:processo:nfse",
     "fiscal_config:manage",
     "notifications:read",
     "notifications:update",
@@ -1189,6 +1191,8 @@ export const ROLE_PERMISSIONS = {
     "finance.manage",
     "finance.read",
     "fiscal_documents:read",
+    "fiscal_documents:issue",
+    "screen:patios:processo:nfse",
     // B-LEG-M03-01 — preserva a tela de Serviços já concedida ao Financeiro; o novo gate exige poder + tela.
     "screen:billing_catalog",
     "screen:financial_receipt_detail",

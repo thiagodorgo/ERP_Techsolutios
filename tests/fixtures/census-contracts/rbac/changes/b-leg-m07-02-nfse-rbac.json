@@ -1,0 +1,15 @@
+{
+  "schemaVersion": 1,
+  "id": "b-leg-m07-02-nfse-rbac",
+  "reason": "A emissão de NFS-e exige ação e tela, concedidas aos três perfis aprovados.",
+  "decisionRef": "D-DONO-0512-24-NA-RECOMENDACAO",
+  "operations": [
+    { "kind": "grant", "role": "manager", "permission": "fiscal_documents:issue", "after": "fiscal_documents:read" },
+    { "kind": "grant", "role": "manager", "permission": "screen:patios:processo:nfse", "after": "fiscal_documents:issue" },
+    { "kind": "grant", "role": "finance", "permission": "fiscal_documents:issue", "after": "fiscal_documents:read" },
+    { "kind": "grant", "role": "finance", "permission": "screen:patios:processo:nfse", "after": "fiscal_documents:issue" },
+    { "kind": "grant", "role": "super_admin", "permission": "screen:patios:processo:nfse", "after": "screen:patios:processo:fotos:invalidar" },
+    { "kind": "grant", "role": "tenant_admin", "permission": "screen:patios:processo:nfse", "after": "screen:patios:processo:fotos:invalidar" },
+    { "kind": "grant", "role": "platform_admin", "permission": "screen:patios:processo:nfse", "after": "screen:patios:processo:fotos:invalidar" }
+  ]
+}

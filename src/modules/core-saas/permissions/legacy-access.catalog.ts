@@ -142,6 +142,7 @@ export const LEGACY_ACCESS_PERMISSION_KEYS = [
   "impound:read_notifications",
   "screen:patios:processo:fotos",
   "screen:patios:processo:fotos:invalidar",
+  "screen:patios:processo:nfse",
   ...TENANT_SCREEN_PERMISSION_KEYS,
 ] as const;
 
