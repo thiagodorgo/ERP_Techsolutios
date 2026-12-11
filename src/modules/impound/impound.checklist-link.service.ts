@@ -6,6 +6,11 @@ import {
 } from "../core-saas/access-scope/user-access-scope.js";
 import { createDefaultChecklistService, type ChecklistService } from "../checklists/checklist.service.js";
 import type { ChecklistRun, ChecklistTemplate } from "../checklists/checklist.types.js";
+import {
+  compareYardEntryExit,
+  type YardComparisonRun,
+  type YardEntryExitDifference,
+} from "../checklists/yard-checklist-comparison.js";
 import type { YardChecklistRole, YardVehicleInspectionType } from "../checklists/yard-checklist.types.js";
 import type { ImpoundActorContext } from "./impound.types.js";
 import {
@@ -61,6 +66,24 @@ export type YardProcessListResult = {
   readonly total: number;
   readonly limit: number;
   readonly offset: number;
+};
+
+export type YardChecklistComparisonResult = {
+  readonly entryRunId: string | null;
+  readonly exitRunId: string | null;
+  readonly entryStatus: string | null;
+  readonly exitStatus: string | null;
+  readonly state: "comparable" | "missing_entry" | "missing_exit" | "incompatible_models";
+  readonly differences: readonly Pick<
+    YardEntryExitDifference,
+    "componentKey" | "label" | "entryValue" | "exitValue"
+  >[];
+  readonly acknowledgementStatus: "not_required" | "pending" | "acknowledged";
+};
+
+export type YardExitWriteContext = {
+  readonly comparison: YardChecklistComparisonResult;
+  readonly recipientPartyId?: string;
 };
 
 /**
@@ -443,6 +466,95 @@ export class ImpoundChecklistLinkService {
       throw new ImpoundChecklistLinkError(404, "IMPOUND_NOT_FOUND", "process_not_found", "Custody process was not found.");
     }
     return this.repository.listChecklistRunsForProcess(actor.tenantId, validProcessId);
+  }
+
+  async getYardChecklistComparison(
+    actor: ImpoundActorContext,
+    processId: string,
+  ): Promise<YardChecklistComparisonResult> {
+    const validProcessId = parseRequiredUuid(processId, "processId");
+    await this.assertYardProcessIsReachable(actor, validProcessId);
+
+    const linked = await this.repository.listChecklistRunsForProcess(actor.tenantId, validProcessId);
+    const checklists = await this.resolveChecklistService();
+    const loadCurrent = async (role: YardChecklistRole) => {
+      const root = linked.find((run) => run.role === role);
+      const currentId = root?.currentRunId ?? root?.id;
+      return currentId ? checklists.getRun(actor, currentId) : undefined;
+    };
+    const [entryDetails, exitDetails] = await Promise.all([
+      loadCurrent("custody_yard"),
+      loadCurrent("custody_exit"),
+    ]);
+    const [entry, exit] = await Promise.all([
+      this.toComparisonRun(actor, entryDetails),
+      this.toComparisonRun(actor, exitDetails),
+    ]);
+    const comparison = compareYardEntryExit({
+      ...(entry ? { entry } : {}),
+      ...(exit ? { exit } : {}),
+    });
+    const hasDivergence = comparison.state === "comparable" && comparison.differences.length > 0;
+    const acknowledged = (exitDetails?.acknowledgements.length ?? 0) > 0;
+
+    return {
+      entryRunId: entryDetails?.run.id ?? null,
+      exitRunId: exitDetails?.run.id ?? null,
+      entryStatus: entryDetails?.run.status ?? null,
+      exitStatus: exitDetails?.run.status ?? null,
+      state: comparison.state,
+      differences: comparison.differences.map(({ componentKey, label, entryValue, exitValue }) => ({
+        componentKey,
+        label,
+        entryValue,
+        exitValue,
+      })),
+      acknowledgementStatus:
+        !hasDivergence ? "not_required" : acknowledged ? "acknowledged" : "pending",
+    };
+  }
+
+  async getYardExitWriteContext(
+    actor: ImpoundActorContext,
+    processId: string,
+    runId: string,
+  ): Promise<YardExitWriteContext> {
+    const comparison = await this.getYardChecklistComparison(actor, processId);
+    if (comparison.exitRunId !== runId) {
+      throw new ImpoundChecklistLinkError(
+        409,
+        "YARD_EXIT_NOT_CURRENT",
+        "yard_exit_not_current",
+        "Only the current yard exit inspection can receive divergence or acknowledgement data.",
+      );
+    }
+    const recipient = await this.repository.getYardExitRecipientContext(actor.tenantId, processId);
+    return {
+      comparison,
+      ...(recipient?.recipientPartyId ? { recipientPartyId: recipient.recipientPartyId } : {}),
+    };
+  }
+
+  private async toComparisonRun(
+    actor: ImpoundActorContext,
+    details: Awaited<ReturnType<ChecklistService["getRun"]>> | undefined,
+  ): Promise<YardComparisonRun | undefined> {
+    if (!details) return undefined;
+    const checklists = await this.resolveChecklistService();
+    const comparisonSource = await checklists.getComparison(actor, details.run.id);
+    const answers = new Map(details.answers.map((answer) => [answer.componentId, answer.value]));
+
+    return {
+      runId: details.run.id,
+      templateId: details.run.templateId,
+      templateVersion: details.run.templateVersion,
+      components: (comparisonSource.template?.components ?? []).map((component) => ({
+        componentKey: component.componentKey,
+        label: component.label,
+        type: component.type,
+        value: answers.has(component.id) ? answers.get(component.id) : null,
+      })),
+    };
   }
 }
 

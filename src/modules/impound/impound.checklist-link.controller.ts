@@ -199,6 +199,18 @@ export class ImpoundChecklistLinkController {
     return { body: toChecklistRunSummaryListDto(runs) };
   }
 
+  async yardChecklistComparison(request: Request) {
+    const [service, actor] = await this.resolveServiceWithActor(request);
+    return {
+      body: {
+        data: await service.getYardChecklistComparison(
+          actor,
+          readRouteParam(request.params.processId),
+        ),
+      },
+    };
+  }
+
   private async resolveServiceWithActor(request: Request) {
     return [await this.resolveService(), requireTenantContext(request)] as const;
   }

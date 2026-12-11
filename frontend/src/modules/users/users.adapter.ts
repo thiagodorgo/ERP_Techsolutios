@@ -90,6 +90,23 @@ export function userRoleLabel(key: string): string {
   return label === key || label.trim() === "" ? UNDEFINED_PROFILE_LABEL : label;
 }
 
+// B-USERS-ACESSO-POR-MODULO (V4) — papéis de módulo (module_*_view, module_*_edit) não aparecem
+// como chip de perfil na lista de Usuários (§5.1 do plano: "sem chip, selo"). A contagem de
+// acessos extras é derivada daqui.
+const MODULE_ROLE_PREFIX = "module_";
+
+export function isModuleRole(key: string): boolean {
+  return key.startsWith(MODULE_ROLE_PREFIX);
+}
+
+export function profileRolesOnly(roles: readonly string[]): string[] {
+  return roles.filter((r) => !isModuleRole(r));
+}
+
+export function countModuleAccessRoles(roles: readonly string[]): number {
+  return roles.filter(isModuleRole).length;
+}
+
 // Papéis atribuíveis a usuários da organização (RBAC_MATRIX) com rótulos distintos.
 // Papéis de plataforma (super_admin/platform_admin) não entram — não são atribuídos por tenant.
 const ASSIGNABLE_ROLE_KEYS = [
@@ -110,9 +127,10 @@ export const USER_ROLE_OPTIONS: readonly { value: string; label: string }[] = AS
 }));
 
 // Junta os papéis do usuário em rótulos PT-BR (dedup preservando ordem), "—" quando vazio.
+// B-ACESSO-MODULO:sem-chip — papéis de módulo (module_*) nunca aparecem como chip de perfil.
 export function formatUserRoles(roles: readonly string[] | undefined): string {
   if (!roles || roles.length === 0) return "—";
-  const labels = [...new Set(roles.map((role) => userRoleLabel(role)))];
+  const labels = [...new Set(profileRolesOnly(roles).map((role) => userRoleLabel(role)))];
   return labels.length > 0 ? labels.join(" · ") : "—";
 }
 

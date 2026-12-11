@@ -59,6 +59,7 @@ import type {
   UpdateChecklistTemplateInput,
 } from "./checklist.validator.js";
 import { assertChecklistSignatureAnswer, assertChecklistSignatureUpload } from "./checklist.signature.js";
+import type { ImpoundChecklistLinkService, YardExitWriteContext } from "../impound/impound.checklist-link.service.js";
 
 type ActorContext = {
   readonly tenantId: string;
@@ -82,6 +83,29 @@ export type ChecklistRenderSchema = {
   readonly components: readonly ChecklistTemplateComponent[];
 };
 
+export function assertYardExitAcknowledgement(
+  context: YardExitWriteContext,
+  input: CreateChecklistAcknowledgementInput,
+): void {
+  const recipientPartyId = typeof input.metadata.recipientPartyId === "string"
+    ? input.metadata.recipientPartyId.trim()
+    : "";
+  if (!context.recipientPartyId || recipientPartyId !== context.recipientPartyId) {
+    throw new ChecklistError(422, "YARD_EXIT_RECIPIENT_REQUIRED", "yard_exit_recipient_required", "Acknowledgement must identify the current release recipient.");
+  }
+  if (!input.observation?.trim()) {
+    throw new ChecklistError(422, "DIVERGENCE_OBSERVATION_REQUIRED", "divergence_observation_required", "Divergence requires an observation.");
+  }
+  if (input.metadata.refused !== true) return;
+  const reason = typeof input.metadata.refusalReason === "string" ? input.metadata.refusalReason.trim() : "";
+  const witnesses = Array.isArray(input.metadata.witnesses)
+    ? input.metadata.witnesses.filter((value): value is string => typeof value === "string" && value.trim().length > 0)
+    : [];
+  if (!reason || new Set(witnesses).size !== 2) {
+    throw new ChecklistError(422, "YARD_EXIT_REFUSAL_INCOMPLETE", "yard_exit_refusal_incomplete", "Refusal requires a reason and two distinct witnesses.");
+  }
+}
+
 // B-O6R-07c-b1 (Ω6R-SEC-002, item 51 `P-SAN3-CHECKLIST-RUN-SEM-ESCOPO-POR-OBJETO`) — a recusa de escopo da
 // vistoria: 403 `not_assigned_to_actor`, como a da OS; carrega a marca "já foi técnico da OS" (`D2-07c`) para o
 // lote devolver conflito em vez de recusa.
@@ -100,6 +124,9 @@ export class ChecklistService {
   constructor(
     private readonly repository: ChecklistRepository,
     private readonly resolveWorkOrderServiceFn?: () => Promise<WorkOrderService>,
+    private readonly resolveYardServiceFn?: () => Promise<
+      Pick<ImpoundChecklistLinkService, "getYardExitWriteContext">
+    >,
   ) {}
 
   listComponents() {
@@ -770,15 +797,19 @@ export class ChecklistService {
     input: CompleteChecklistRunInput,
   ): Promise<RepositoryRunDetails> {
     const existing = await this.assertRunMutationScope(actor, runId);
+    const yardExit = await this.assertCurrentYardExit(actor, existing);
+    const hasDivergence = yardExit
+      ? yardExit.comparison.state === "comparable" && yardExit.comparison.differences.length > 0
+      : input.hasDivergence;
 
-    if (input.hasDivergence && !input.observation?.trim()) {
+    if (hasDivergence && !input.observation?.trim()) {
       throw new ChecklistError(422, "DIVERGENCE_OBSERVATION_REQUIRED", "divergence_observation_required", "Divergence requires an observation.");
     }
 
     // Concluir de novo o que já está concluído (ou cancelado) é mutação de prova assinada → 409.
     assertChecklistRunFieldWritable(existing.run);
 
-    const status = input.hasDivergence ? "pending_acknowledgement" : "completed";
+    const status = hasDivergence ? "pending_acknowledgement" : "completed";
     // B-O6R-06 / EMENDA E1.2 — ESTE e o unico dos tres chamadores de `repository.completeRun` que
     // FATURA hoje (e o unico que publica `checklist_run.completed`). A unidade e gravada DENTRO da
     // transacao do UPDATE de status, com chave derivada da run — nao mais pelo consumidor do evento.
@@ -792,7 +823,7 @@ export class ChecklistService {
 
     await this.audit(actor, CHECKLIST_AUDIT_ACTIONS.runCompleted, "checklist_run", run.run.id, {
       status: run.run.status,
-      hasDivergence: input.hasDivergence,
+      hasDivergence,
     });
 
     // Junta PR-03 (ALTA do critico-adversarial) — a premissa original estava ERRADA. Quem alimenta
@@ -814,7 +845,7 @@ export class ChecklistService {
         runId: run.run.id,
         templateId: run.run.templateId,
         status: run.run.status,
-        hasDivergence: input.hasDivergence,
+        hasDivergence,
         isReopenedRun,
         ...(isReopenedRun ? { reopenedFromRunId: run.run.reopenedFromRunId } : {}),
       },
@@ -934,6 +965,7 @@ export class ChecklistService {
     // divergência SEM arquivo (componente + observação): pula a criação de anexo para NUNCA gerar "anexo
     // fantasma" (schema exige file_url NOT NULL) e apenas marca a run como pending_acknowledgement.
     const existing = await this.assertRunMutationScope(actor, runId);
+    await this.assertCurrentYardExit(actor, existing);
     assertChecklistRunFieldWritable(existing.run);
 
     let attachment: ChecklistAttachment | null = null;
@@ -968,8 +1000,8 @@ export class ChecklistService {
     }
 
     await this.audit(actor, CHECKLIST_AUDIT_ACTIONS.runDivergenceRegistered, "checklist_run", run.run.id, {
-      observation: input.observation,
       attachmentId: attachment?.id ?? null,
+      observationPresent: Boolean(input.observation.trim()),
     });
 
     await publishDomainEvent(
@@ -998,10 +1030,13 @@ export class ChecklistService {
     readonly run: RepositoryRunDetails;
   }> {
     const existing = await this.assertRunMutationScope(actor, runId);
+    const yardExit = await this.assertCurrentYardExit(actor, existing);
 
     if (existing.run.status !== "pending_acknowledgement") {
       throw new ChecklistError(409, "ACKNOWLEDGEMENT_NOT_REQUIRED", "acknowledgement_not_required", "Checklist run is not pending acknowledgement.");
     }
+
+    if (yardExit) assertYardExitAcknowledgement(yardExit, input);
 
     const acknowledgement = await this.repository.createAcknowledgement(actor.tenantId, runId, actor.userId, input);
 
@@ -1043,6 +1078,42 @@ export class ChecklistService {
       acknowledgement,
       run,
     };
+  }
+
+  private async assertCurrentYardExit(
+    actor: ActorContext,
+    details: RepositoryRunDetails,
+  ): Promise<YardExitWriteContext | undefined> {
+    if (details.run.role !== "custody_exit") return undefined;
+    if (details.run.relatedEntityType !== "impound_process" || !details.run.relatedEntityId) {
+      throw new ChecklistError(409, "YARD_EXIT_INVALID", "yard_exit_invalid", "Yard exit inspection is not linked to a custody process.");
+    }
+    const current = await this.repository.getCurrentYardExitRun({
+      tenantId: actor.tenantId,
+      processId: details.run.relatedEntityId,
+    });
+    if (!current || current.run.id !== details.run.id) {
+      throw new ChecklistError(409, "YARD_EXIT_NOT_CURRENT", "yard_exit_not_current", "Only the current yard exit inspection can be changed.");
+    }
+    if (!this.resolveYardServiceFn) {
+      return {
+        comparison: {
+          entryRunId: null,
+          exitRunId: details.run.id,
+          entryStatus: null,
+          exitStatus: details.run.status,
+          state: "missing_entry",
+          differences: [],
+          acknowledgementStatus: "not_required",
+        },
+      };
+    }
+    const yard = await this.resolveYardServiceFn();
+    return yard.getYardExitWriteContext(
+      { ...actor, roles: actor.roles ?? [], permissions: actor.permissions ?? [] },
+      details.run.relatedEntityId,
+      details.run.id,
+    );
   }
 
   private async audit(
@@ -1137,7 +1208,10 @@ export function resetChecklistRuntimeForTests(): void {
 async function createPrismaChecklistService(): Promise<ChecklistService> {
   const { createPrismaChecklistRepository } = await import("./checklist-prisma.repository.js");
 
-  return new ChecklistService(await createPrismaChecklistRepository());
+  return new ChecklistService(await createPrismaChecklistRepository(), undefined, async () => {
+    const { createDefaultImpoundChecklistLinkService } = await import("../impound/impound.checklist-link.service.js");
+    return createDefaultImpoundChecklistLinkService();
+  });
 }
 
 export type ChecklistRunDetailsDto = {

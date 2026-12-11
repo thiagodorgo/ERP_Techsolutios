@@ -305,3 +305,83 @@ export type IntakeState = {
   readonly storedSets: readonly string[];
   readonly profileRequiredSets: readonly string[] | null;
 };
+
+// ── B-LEG-M02-10b — versões da vistoria de recepção ─────────────────────────────────────────────────────────
+// A vistoria CONCLUÍDA não se sobrescreve: a correção grava uma versão nova (motivo + autor + vínculo com a
+// anterior) e atualiza a projeção vigente (IntakeInspection) na mesma transação. A versão 1 é o laudo como foi
+// concluído, gravada na primeira correção. Enum validado na APP (sem enum-CHECK no banco).
+export const INSPECTION_VERSION_STATES = ["ORIGINAL", "CORRECTION"] as const;
+export type InspectionVersionState = (typeof INSPECTION_VERSION_STATES)[number];
+
+export const INSPECTION_CORRECTION_REASON_MIN = 5;
+export const INSPECTION_CORRECTION_REASON_MAX = 500;
+
+// Laudo congelado na versão. As fotos entram só por ID de anexo (Attachment verificado) + etapa/posição;
+// nunca storage key, caminho, bucket, base64 ou bytes (§2.8).
+export type InspectionVersionSnapshot = {
+  readonly inspectedAt: string;
+  readonly agentName: string | null;
+  readonly bodyworkState: string | null;
+  readonly paintState: string | null;
+  readonly tiresState: string | null;
+  readonly internalObjects: string | null;
+  readonly missingEquipment: string | null;
+  readonly odometerKm: string | null;
+  readonly observations: string | null;
+  readonly signerName: string | null;
+  readonly signatureStatus: SignatureStatus;
+  readonly signedAt: string | null;
+  readonly completedAt: string | null;
+  readonly completedBy: string | null;
+  readonly photos: readonly { readonly attachmentId: string; readonly stage: string; readonly position: string }[];
+};
+
+export type IntakeInspectionVersion = {
+  readonly id: string;
+  readonly tenantId: string;
+  readonly processId: string;
+  readonly inspectionId: string;
+  readonly version: number;
+  readonly state: InspectionVersionState;
+  readonly snapshot: InspectionVersionSnapshot;
+  readonly reason?: string;
+  readonly authorId?: string;
+  readonly previousVersionId?: string;
+  readonly createdAt: Date;
+};
+
+// Campos corrigíveis do laudo (mesma semântica de PATCH do PUT: undefined = mantém; null = limpa). A placa
+// confirmada (reconciliação de identidade) e o lacre NÃO entram na correção.
+export type InspectionCorrectionPatch = {
+  readonly inspectedAt?: Date;
+  readonly agentName?: string | null;
+  readonly bodyworkState?: string | null;
+  readonly paintState?: string | null;
+  readonly tiresState?: string | null;
+  readonly internalObjects?: string | null;
+  readonly missingEquipment?: string | null;
+  readonly odometerKm?: string | null;
+  readonly observations?: string | null;
+  readonly signerName?: string | null;
+  readonly signatureStatus?: SignatureStatus;
+  readonly signedAt?: Date | null;
+};
+
+// `expectedVersion` é a versão vigente que o cliente viu (1 antes de qualquer correção). Divergente da vigente
+// no momento da gravação = 409 sem mutação: duas correções concorrentes sobre a mesma base produzem no máximo
+// UMA versão nova (a outra relê e decide de novo).
+export type CorrectInspectionVersionInput = {
+  readonly tenantId: string;
+  readonly processId: string;
+  readonly expectedVersion: number;
+  readonly reason: string;
+  readonly patch: InspectionCorrectionPatch;
+  readonly actorId: string;
+  readonly occurredAt: Date;
+};
+
+export type CorrectInspectionVersionResult = {
+  readonly inspection: IntakeInspection;
+  readonly version: IntakeInspectionVersion;
+  readonly previous: IntakeInspectionVersion;
+};
