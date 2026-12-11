@@ -1,0 +1,121 @@
+// B-LEG-M01-01b — saída judicial dedicada (irmã de exitToOtherDestination, NÃO uma flag no consume padrão de
+// release). O débito é apurado pelo servidor (chargeState + getPublicSummary, read-only do ledger M03); a
+// quitação é DISPENSADA, a apuração NÃO. Guardas que sobrevivem (EM-3b): chargesMissing, noChargesPosted,
+// authorityMissing/recipientMissing (parse da ordem/oficial) + debtCalculated (não zero). Caem
+// reconciliationPending, debtsUnsettled, requirementUnmet. O snapshot reduzido (SEM overAccruedDailyIds) vai
+// no ato; NÃO chamo closeDailies/settle. A transação única (ato+status+evento+vaga+freeze+termo) é do repositório.
+import { centsToMoney } from "../charging/charge.validators.js";
+import type { ReleaseChargeState } from "../charging/charge.types.js";
+import type { ImpoundRepository } from "./impound.repository.js";
+import {
+  ImpoundError,
+  assertJudicialExitOrigin,
+  type CanonicalValue,
+  type ImpoundActorContext,
+  type ImpoundProcess,
+  type ImpoundProcessExitResult,
+  type JudicialExitInput,
+} from "./impound.types.js";
+import { parseJudicialExitBody } from "./impound.validators.js";
+
+// Port read-only do estado do ledger (mesma forma do ReleaseChargeStatePort de release.service; o dono é o
+// charging). Injetado no runtime; testável por DI. NÃO altera cobrança/quitação.
+export type JudicialExitChargeStatePort = (tenantId: string, processId: string, now: Date) => Promise<ReleaseChargeState | undefined>;
+// Port read-only do saldo ABERTO (getPublicSummary: Σ líquido das exigíveis não quitadas, clamp global, centavo
+// exato). É o debt_open_amount do ato — nunca um valor do corpo.
+export type JudicialExitOpenDebtPort = (tenantId: string, processId: string) => Promise<{ totalDueCents: number }>;
+
+const EXIT_FORWARD_SKEW_MS = 5 * 60_000;
+
+export class ImpoundExitService {
+  constructor(
+    private readonly repository: Pick<ImpoundRepository, "performJudicialExit">,
+    private readonly chargeState: JudicialExitChargeStatePort,
+    private readonly openDebt: JudicialExitOpenDebtPort,
+  ) {}
+
+  // O processo já veio resolvido sob o escopo do ator (getWithScope no ImpoundService: 404 cross-tenant/fora do
+  // recorte). Aqui: parse da ordem, origem, datas, apuração do débito, guardas e snapshot; o repo grava a tx.
+  async exitByCourtOrder(actor: ImpoundActorContext, process: ImpoundProcess, body: Record<string, unknown>): Promise<ImpoundProcessExitResult> {
+    const draft = parseJudicialExitBody(body);
+    assertJudicialExitOrigin(process.status);
+    const now = new Date();
+    if (draft.exitAt.getTime() > now.getTime() + EXIT_FORWARD_SKEW_MS) {
+      throw new ImpoundError(400, "IMPOUND_INVALID", "exit_at_in_future", "exit_at nao pode estar no futuro alem da tolerancia.");
+    }
+    if (process.enteredAt && draft.exitAt.getTime() < process.enteredAt.getTime()) {
+      throw new ImpoundError(400, "IMPOUND_INVALID", "exit_at_before_entry", "exit_at nao pode anteceder a entrada.");
+    }
+
+    // asOf = occurredAt (o instante da saída). Sem cálculo do ledger → 409 sem mutação (charges_missing).
+    const state = await this.chargeState(actor.tenantId, process.id, draft.exitAt);
+    if (!state) {
+      throw new ImpoundError(409, "IMPOUND_CONFLICT", "charges_missing", "Débito não apurado: as diárias precisam estar calculadas antes da saída judicial.");
+    }
+    const { totalDueCents } = await this.openDebt(actor.tenantId, process.id);
+    const debtCalculated = totalDueCents > 0;
+
+    // EM-3b — das 7 guardas da liberação padrão sobrevivem chargesMissing/noChargesPosted; authorityMissing/
+    // recipientMissing são o parse da ordem/oficial (400). debtsUnsettled é COMPUTADO mas NÃO imposto (a dispensa
+    // é da quitação, nunca da apuração); reconciliationPending/requirementUnmet não se aplicam ao judicial.
+    const gate = {
+      reconciliationPending: !state.reconciliationConsistent,
+      chargesMissing: state.dailyShortfall > 0,
+      noChargesPosted: state.exigibleCount === 0,
+      debtsUnsettled: !state.debtsSettled,
+      requirementUnmet: false,
+    };
+    if (gate.chargesMissing) {
+      throw new ImpoundError(409, "IMPOUND_CONFLICT", "charges_missing", "Diárias não calculadas: apure o débito antes da saída judicial.");
+    }
+    if (gate.noChargesPosted) {
+      throw new ImpoundError(409, "IMPOUND_CONFLICT", "no_charges_posted", "Sem linha de cobrança: o snapshot não tem o que fotografar.");
+    }
+    if (!debtCalculated) {
+      throw new ImpoundError(409, "IMPOUND_CONFLICT", "debt_not_calculated", "Débito apurado igual a zero: a saída judicial exige débito calculado e não zero.");
+    }
+
+    // Snapshot reduzido do ReleaseChargeState (EM-3b): SEM overAccruedDailyIds (IDs internos). Nenhum valor de
+    // linha individual entra. asOf já refletido em state (computado em occurredAt).
+    const debtSnapshot: CanonicalValue = {
+      debtsSettled: state.debtsSettled,
+      reconciliationConsistent: state.reconciliationConsistent,
+      settledTotal: state.settledTotal,
+      persistedDailyCount: state.persistedDailyCount,
+      nDueNow: state.nDueNow,
+      nAccrueAtFreeze: state.nAccrueAtFreeze,
+      dailyShortfall: state.dailyShortfall,
+      exigibleCount: state.exigibleCount,
+      enteredAt: state.enteredAt ? state.enteredAt.toISOString() : null,
+      frozenAt: state.frozenAt ? state.frozenAt.toISOString() : null,
+    };
+
+    const input: JudicialExitInput = {
+      tenantId: actor.tenantId,
+      processId: process.id,
+      courtCaseNumber: draft.courtCaseNumber,
+      courtName: draft.courtName,
+      officerName: draft.officerName,
+      officerFunctionalId: draft.officerFunctionalId,
+      orderReference: draft.orderReference,
+      exitAt: draft.exitAt,
+      debtOpenAmount: centsToMoney(totalDueCents),
+      debtSnapshot,
+      actorId: actor.userId,
+      recordedAt: now,
+    };
+    return this.repository.performJudicialExit(input);
+  }
+}
+
+// Runtime env-gate (memory×prisma), espelha os demais módulos. Os ports vêm do ChargeService MESMO singleton
+// (memória) / promise cacheada (prisma) — read-only, sem alterar o consume padrão de release nem o charging.
+export async function createDefaultImpoundExitService(repository: Pick<ImpoundRepository, "performJudicialExit">): Promise<ImpoundExitService> {
+  const { createDefaultChargeService } = await import("../charging/charge.service.js");
+  const chargeService = await createDefaultChargeService();
+  return new ImpoundExitService(
+    repository,
+    (tenantId, processId, now) => chargeService.getReleaseChargeState(tenantId, processId, now),
+    (tenantId, processId) => chargeService.getPublicSummary(tenantId, processId),
+  );
+}

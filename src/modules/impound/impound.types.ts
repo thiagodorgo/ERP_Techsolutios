@@ -25,6 +25,7 @@ export const IMPOUND_STATUSES = [
   "DIRECT_RECYCLING",
   "JUDICIAL_HOLD",
   "TRANSFERRED_OUT",
+  "RELEASED_BY_COURT",
   "CLOSED",
 ] as const;
 export type ImpoundStatus = (typeof IMPOUND_STATUSES)[number];
@@ -221,6 +222,24 @@ export function assertOtherDestinationExitOrigin(status: ImpoundStatus): void {
   }
 }
 
+// B-LEG-M01-01b — saída judicial. Origem SOMENTE custódia ativa (P1=A: o bloqueio judicial é retenção, não
+// entrega; JUDICIAL_HOLD exige levantamento formal ANTES, pela transição existente JUDICIAL_HOLD→ACTIVE_CUSTODY).
+// Leilão ativo e liberação em curso bloqueiam com os MESMOS reasons da saída para outro destino (A-14/A-15).
+export const JUDICIAL_EXIT_ORIGINS = ["ACTIVE_CUSTODY"] as const;
+export type JudicialExitOrigin = (typeof JUDICIAL_EXIT_ORIGINS)[number];
+
+export function assertJudicialExitOrigin(status: ImpoundStatus): void {
+  if (status === "AUCTION_ELIGIBLE" || status === "AUCTION_PREP" || status === "LOTTED" || status === "AUCTIONED") {
+    throw new ImpoundError(409, "IMPOUND_CONFLICT", "exit_blocked_by_active_auction", "Saída judicial bloqueada: processo em leilão ativo.");
+  }
+  if (status === "RELEASE_IN_PROGRESS") {
+    throw new ImpoundError(409, "IMPOUND_CONFLICT", "exit_blocked_by_active_release", "Saída judicial bloqueada: liberação em curso.");
+  }
+  if (!(JUDICIAL_EXIT_ORIGINS as readonly string[]).includes(status)) {
+    throw new ImpoundError(409, "IMPOUND_CONFLICT", "exit_origin_not_allowed", "Origem não permite saída judicial; levante o bloqueio formalmente antes.");
+  }
+}
+
 
 export type ProcessExit = {
   readonly id: string;
@@ -257,10 +276,41 @@ export type OtherDestinationExitInput = {
   readonly recordedAt: Date;
 };
 
+// B-LEG-M01-01b — entrada da saída judicial. O débito é apurado pelo servidor (chargeState), nunca pelo corpo.
+// debtOpenAmount = saldo devedor apurado (string decimal exata); debtSnapshot = retrato reduzido do ledger.
+export type JudicialExitInput = {
+  readonly tenantId: string;
+  readonly processId: string;
+  readonly courtCaseNumber: string;
+  readonly courtName: string;
+  readonly officerName: string;
+  readonly officerFunctionalId: string;
+  readonly orderReference: string;
+  readonly exitAt: Date;
+  readonly debtOpenAmount: string;
+  readonly debtSnapshot: CanonicalValue;
+  readonly actorId: string;
+  readonly recordedAt: Date;
+};
+
 export type ImpoundProcessExitResult = {
   readonly process: ImpoundProcess;
   readonly exit: ProcessExit;
   readonly linkedProcess?: ImpoundProcess;
+  // B-LEG-M01-01b — termo de liberação judicial emitido na saída (mecanismo versionado M01-07).
+  readonly termDocumentId?: string;
+};
+
+// B-LEG-M01-01b — resumo do ato de saída para a linha da lista (filas R/O). O campo judicial (courtCaseNumber)
+// só desce ao DTO para quem tem impound:read_judicial_removals E em item judicial (A-10/A-11); furto é
+// protegido na lista ("Destino restrito", EM-2a). O dado completo vive no detalhe autorizado.
+export type ImpoundProcessExitSummary = {
+  readonly kind: ImpoundExitKind;
+  readonly destinationType: ImpoundExitDestinationType;
+  readonly destinationLabel: string;
+  readonly exitAt: Date;
+  readonly reason?: string;
+  readonly courtCaseNumber?: string;
 };
 export type CreateImpoundProcessInput = {
   readonly tenantId: string;
@@ -389,7 +439,9 @@ export type UpdateImpoundProcessInput = {
 // B-LEG-M01-02 — filas da tela principal do velho (mesma grade, conjuntos de estados distintos). A fila
 // "em pátio" = custódia ativa + recepção + bloqueio + leilão (equivalente ao modo A do velho); "liberados"
 // = liberado (modo B). As filas R/O (outro destino/oficial de justiça) nascem no B-LEG-M01-01.
-export const IMPOUND_QUEUES = ["in_yard", "released"] as const;
+// B-LEG-M01-01b — filas R (outros destinos) e O (retirados por oficial de justiça). O ⊂ R: a saída judicial
+// aparece nas duas; a fila R agrega TRANSFERRED_OUT + RELEASED_BY_COURT, a O só RELEASED_BY_COURT.
+export const IMPOUND_QUEUES = ["in_yard", "released", "other_destinations", "judicial"] as const;
 export type ImpoundQueue = (typeof IMPOUND_QUEUES)[number];
 
 // B-LEG-M01-02 — ordenação de servidor. Campos ordenáveis = colunas que mapeiam direto para impound_processes
@@ -457,6 +509,9 @@ export type ImpoundProcessListRow = ImpoundProcess & {
   // B-LEG-M01-04a (A4) — motivos EM TEXTO das restrições ATIVAS do processo. Vetor vazio = nenhuma restrição
   // registrada; nunca significa "consultado e sem restrição" (T-03). case_number NUNCA entra aqui (A9).
   readonly restrictionAlerts?: readonly LegalRestrictionAlert[];
+  // B-LEG-M01-01b — resumo do ato de saída (filas R/O). O DTO mascara furto ("Destino restrito") e o número da
+  // ordem só desce para quem tem impound:read_judicial_removals em item judicial (A-10/A-11).
+  readonly exit?: ImpoundProcessExitSummary;
 };
 
 // Alerta textual da lista: tipo + motivo. Sem número de processo judicial, sem tenant, sem autor.

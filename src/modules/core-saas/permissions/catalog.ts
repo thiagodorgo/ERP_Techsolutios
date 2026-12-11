@@ -745,6 +745,10 @@ export const ROLE_PERMISSIONS = {
     "jurisdiction:read",
     "impound:read",
     "screen:patios:processo:fotos",
+    // B-LEG-M01-01b — gestão lê as filas de saída R/O (EM-3c). tenant_admin/super_admin/platform_admin herdam
+    // pelo catálogo integral; os perfis de pátio do legado recebem via YARD_WORK.
+    "impound:read_other_destinations",
+    "impound:read_judicial_removals",
     "charging:read",
     "charging:project",
     "charging:reverse_settlement",

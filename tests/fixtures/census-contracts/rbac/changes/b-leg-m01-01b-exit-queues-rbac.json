@@ -1,0 +1,140 @@
+{
+  "schemaVersion": 1,
+  "id": "b-leg-m01-01b-exit-queues-screens-rbac",
+  "reason": "B-LEG-M01-01b (EM-3c): chaves de tela screen:patios.otherDestinations/judicialRemovals a todos os perfis principais (menu/rota). Aplicado cedo: o predecessor screen:patios.tariffs é estável (nenhum evento insere após ele).",
+  "decisionRef": "plano-B-LEG-M01-01.md EM-3c + checklist 01b C3 passo 7 (em-m0101bc-qt4-1288)",
+  "operations": [
+    {
+      "kind": "grant",
+      "role": "super_admin",
+      "permission": "screen:patios.otherDestinations",
+      "after": "screen:patios.tariffs"
+    },
+    {
+      "kind": "grant",
+      "role": "super_admin",
+      "permission": "screen:patios.judicialRemovals",
+      "after": "screen:patios.otherDestinations"
+    },
+    {
+      "kind": "grant",
+      "role": "tenant_admin",
+      "permission": "screen:patios.otherDestinations",
+      "after": "screen:patios.tariffs"
+    },
+    {
+      "kind": "grant",
+      "role": "tenant_admin",
+      "permission": "screen:patios.judicialRemovals",
+      "after": "screen:patios.otherDestinations"
+    },
+    {
+      "kind": "grant",
+      "role": "platform_admin",
+      "permission": "screen:patios.otherDestinations",
+      "after": "screen:patios.tariffs"
+    },
+    {
+      "kind": "grant",
+      "role": "platform_admin",
+      "permission": "screen:patios.judicialRemovals",
+      "after": "screen:patios.otherDestinations"
+    },
+    {
+      "kind": "grant",
+      "role": "legacy_consultation",
+      "permission": "screen:patios.otherDestinations",
+      "after": "screen:patios.tariffs"
+    },
+    {
+      "kind": "grant",
+      "role": "legacy_consultation",
+      "permission": "screen:patios.judicialRemovals",
+      "after": "screen:patios.otherDestinations"
+    },
+    {
+      "kind": "grant",
+      "role": "legacy_management_consultation",
+      "permission": "screen:patios.otherDestinations",
+      "after": "screen:patios.tariffs"
+    },
+    {
+      "kind": "grant",
+      "role": "legacy_management_consultation",
+      "permission": "screen:patios.judicialRemovals",
+      "after": "screen:patios.otherDestinations"
+    },
+    {
+      "kind": "grant",
+      "role": "legacy_yard_operator",
+      "permission": "screen:patios.otherDestinations",
+      "after": "screen:patios.tariffs"
+    },
+    {
+      "kind": "grant",
+      "role": "legacy_yard_operator",
+      "permission": "screen:patios.judicialRemovals",
+      "after": "screen:patios.otherDestinations"
+    },
+    {
+      "kind": "grant",
+      "role": "legacy_release_operator",
+      "permission": "screen:patios.otherDestinations",
+      "after": "screen:patios.tariffs"
+    },
+    {
+      "kind": "grant",
+      "role": "legacy_release_operator",
+      "permission": "screen:patios.judicialRemovals",
+      "after": "screen:patios.otherDestinations"
+    },
+    {
+      "kind": "grant",
+      "role": "legacy_yard_supervisor",
+      "permission": "screen:patios.otherDestinations",
+      "after": "screen:patios.tariffs"
+    },
+    {
+      "kind": "grant",
+      "role": "legacy_yard_supervisor",
+      "permission": "screen:patios.judicialRemovals",
+      "after": "screen:patios.otherDestinations"
+    },
+    {
+      "kind": "grant",
+      "role": "legacy_unit_manager",
+      "permission": "screen:patios.otherDestinations",
+      "after": "screen:patios.tariffs"
+    },
+    {
+      "kind": "grant",
+      "role": "legacy_unit_manager",
+      "permission": "screen:patios.judicialRemovals",
+      "after": "screen:patios.otherDestinations"
+    },
+    {
+      "kind": "grant",
+      "role": "legacy_unit_authority_manager",
+      "permission": "screen:patios.otherDestinations",
+      "after": "screen:patios.tariffs"
+    },
+    {
+      "kind": "grant",
+      "role": "legacy_unit_authority_manager",
+      "permission": "screen:patios.judicialRemovals",
+      "after": "screen:patios.otherDestinations"
+    },
+    {
+      "kind": "grant",
+      "role": "legacy_finance",
+      "permission": "screen:patios.otherDestinations",
+      "after": "screen:patios.tariffs"
+    },
+    {
+      "kind": "grant",
+      "role": "legacy_finance",
+      "permission": "screen:patios.judicialRemovals",
+      "after": "screen:patios.otherDestinations"
+    }
+  ]
+}

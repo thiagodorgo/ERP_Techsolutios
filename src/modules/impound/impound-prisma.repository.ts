@@ -1,5 +1,7 @@
 import type { Prisma, PrismaClient, ProcessLegalRestriction as DbLegalRestriction, ProcessOperationalProfile as DbOperationalProfile } from "@prisma/client";
 
+import { randomUUID } from "node:crypto";
+
 import { endOfBusinessDay } from "../../config/business-time.js";
 import { setTenantRlsContext, withTenantRls } from "../../database/rls.js";
 import { buildChargeEventPayload, chargeEventType } from "../charging/charge.repository.js";
@@ -64,7 +66,9 @@ import type {
   ImpoundProcess,
   ImpoundProcessExitResult,
   ImpoundProcessListRow,
+  ImpoundProcessExitSummary,
   ImpoundStatus,
+  JudicialExitInput,
   ListImpoundProcessInput,
   ListImpoundProcessResult,
   ProcessLegalRestriction,
@@ -79,7 +83,8 @@ import type {
   UpsertOperationalProfileInput,
   VacateSpotAtomicInput,
 } from "./impound.types.js";
-import { IMPOUND_EXIT_DESTINATION_LABELS, ImpoundError, assertOtherDestinationExitOrigin } from "./impound.types.js";
+import { IMPOUND_EXIT_DESTINATION_LABELS, ImpoundError, assertJudicialExitOrigin, assertOtherDestinationExitOrigin } from "./impound.types.js";
+import { assertSafeDocumentPayload } from "./impound.document.types.js";
 
 type PrismaExecutor = PrismaClient | Prisma.TransactionClient;
 
@@ -436,19 +441,44 @@ export class PrismaImpoundRepository implements ImpoundRepository {
     if (!input.includeListColumns || processes.length === 0) {
       return { items: processes, total, limit: input.limit, offset: input.offset };
     }
-    const [releasedAtById, entryCountByIdentity] = await Promise.all([
+    const [releasedAtById, entryCountByIdentity, exitSummariesById] = await Promise.all([
       this.latestReleasedAt(input.tenantId, processes.map((process) => process.id)),
       this.entryCountsByIdentity(input.tenantId, processes),
+      this.exitSummariesByProcess(input.tenantId, processes.map((process) => process.id)),
     ]);
     const rows: ImpoundProcessListRow[] = processes.map((process) => {
       const releasedAt = releasedAtById.get(process.id);
+      const exit = exitSummariesById.get(process.id);
       return {
         ...process,
         entryCount: process.identityId === undefined ? 1 : entryCountByIdentity.get(process.identityId) ?? 1,
         ...(releasedAt !== undefined ? { releasedAt } : {}),
+        ...(exit !== undefined ? { exit } : {}),
       };
     });
     return { items: rows, total, limit: input.limit, offset: input.offset };
+  }
+
+  // B-LEG-M01-01b — resumo do ato de saída por processo da página (tenant-first). 1 ato final por processo
+  // (unique tenant_id,process_id). O DTO aplica a máscara de furto/judicial (A-10/A-11); aqui só o dado do ato.
+  private async exitSummariesByProcess(tenantId: string, processIds: readonly string[]): Promise<Map<string, ImpoundProcessExitSummary>> {
+    const result = new Map<string, ImpoundProcessExitSummary>();
+    if (processIds.length === 0) return result;
+    const rows = await this.client.processExit.findMany({
+      where: { tenant_id: tenantId, process_id: { in: [...processIds] } },
+      select: { process_id: true, kind: true, destination_type: true, destination_label: true, exit_at: true, reason: true, court_case_number: true },
+    });
+    for (const row of rows) {
+      result.set(row.process_id, {
+        kind: row.kind as ImpoundProcessExitSummary["kind"],
+        destinationType: row.destination_type as ImpoundProcessExitSummary["destinationType"],
+        destinationLabel: row.destination_label,
+        exitAt: row.exit_at,
+        reason: row.reason ?? undefined,
+        courtCaseNumber: row.court_case_number ?? undefined,
+      });
+    }
+    return result;
   }
 
   private async findProcessesMissingRequiredEntryPhotos(
@@ -1616,6 +1646,120 @@ export class PrismaImpoundRepository implements ImpoundRepository {
     return { process: appended.process, exit, ...(linkedProcess ? { linkedProcess } : {}) };
   }
 
+  // B-LEG-M01-01b — saída judicial numa ÚNICA tx (wrapper RLS): lock no processo (predicado tenant), revalida a
+  // origem (só ACTIVE_CUSTODY), grava o ProcessExit kind=JUDICIAL (append-only), encadeia STATUS_CHANGE, muda o
+  // status para RELEASED_BY_COURT, congela as diárias SÓ se ainda não congelado (frozen_at anterior sagrado — F2),
+  // libera a vaga ocupada e emite o termo versionado (JUDICIAL_RELEASE_TERM, version 1) — tudo na mesma tx. Erro
+  // em qualquer etapa → rollback total (A4). O débito (snapshot/saldo) já vem apurado pelo serviço; NÃO quitei.
+  async performJudicialExit(input: JudicialExitInput): Promise<ImpoundProcessExitResult> {
+    const locked = await this.lockProcess(input.tenantId, input.processId);
+    if (!locked) {
+      throw new ImpoundError(404, "IMPOUND_NOT_FOUND", "not_found", "Custody process was not found.");
+    }
+    assertJudicialExitOrigin(locked.status as ImpoundStatus);
+
+    const exitRow = await this.client.processExit.create({
+      data: {
+        tenant_id: input.tenantId,
+        process_id: input.processId,
+        kind: "JUDICIAL",
+        destination_type: "AUTHORITY",
+        destination_ref: input.officerFunctionalId,
+        destination_label: IMPOUND_EXIT_DESTINATION_LABELS.AUTHORITY,
+        exit_at: input.exitAt,
+        recorded_at: input.recordedAt,
+        court_case_number: input.courtCaseNumber,
+        court_name: input.courtName,
+        officer_name: input.officerName,
+        order_reference: input.orderReference,
+        debt_open_amount: input.debtOpenAmount,
+        debt_snapshot: input.debtSnapshot as Prisma.InputJsonValue,
+        created_by: input.actorId ?? null,
+      },
+    });
+
+    await this.client.impoundProcess.update({
+      where: { id: input.processId },
+      data: { status: "RELEASED_BY_COURT", ...(locked.frozen_at ? {} : { frozen_at: input.exitAt }) },
+    });
+
+    const appended = await this.insertEventTx(input.tenantId, input.processId, locked.custody_seq_head, locked.custody_hash_head, {
+      type: "STATUS_CHANGE",
+      payload: { from: locked.status, to: "RELEASED_BY_COURT", reason: null },
+      occurredAt: input.recordedAt,
+      actorId: input.actorId,
+    });
+
+    const spots = await this.client.$queryRaw<Array<{ id: string }>>`
+      SELECT id FROM yard_spots WHERE tenant_id = ${input.tenantId}::uuid AND current_process_id = ${input.processId}::uuid
+    `;
+    const yard = await this.yardRepository();
+    for (const spot of spots) {
+      await yard.vacate({ tenantId: input.tenantId, spotId: spot.id, actorId: input.actorId });
+    }
+
+    const processRow = await this.client.impoundProcess.findUnique({
+      where: { id: input.processId },
+      select: { vehicle_plate: true, vehicle_brand: true, vehicle_model: true, entered_at: true, yard_id: true },
+    });
+    const yardRow = processRow?.yard_id
+      ? await this.client.yard.findFirst({ where: { tenant_id: input.tenantId, id: processRow.yard_id }, select: { name: true } })
+      : null;
+    const { buildJudicialReleaseTermPayload } = await import("./impound.document.service.js");
+    const termPayload = assertSafeDocumentPayload(buildJudicialReleaseTermPayload({
+      yardName: yardRow?.name ?? undefined,
+      vehiclePlate: processRow?.vehicle_plate ?? undefined,
+      vehicleBrand: processRow?.vehicle_brand ?? undefined,
+      vehicleModel: processRow?.vehicle_model ?? undefined,
+      enteredAt: processRow?.entered_at ?? undefined,
+      exitAt: input.exitAt,
+      courtCaseNumber: input.courtCaseNumber,
+      courtName: input.courtName,
+      officerName: input.officerName,
+      officerFunctionalId: input.officerFunctionalId,
+      orderReference: input.orderReference,
+      debtOpenAmount: input.debtOpenAmount,
+    }));
+    const termRow = await this.client.impoundProcessDocument.create({
+      data: {
+        tenant_id: input.tenantId,
+        document_id: randomUUID(),
+        process_id: input.processId,
+        document_type: "JUDICIAL_RELEASE_TERM",
+        title: "TERMO DE LIBERAÇÃO DE VEÍCULO REMOVIDO AO PÁTIO",
+        version: 1,
+        reason: null,
+        payload: termPayload as Prisma.InputJsonValue,
+        issued_by: input.actorId ?? null,
+        issued_at: input.recordedAt,
+      },
+    });
+
+    const exit: ProcessExit = {
+      id: exitRow.id,
+      tenantId: exitRow.tenant_id,
+      processId: exitRow.process_id,
+      kind: exitRow.kind as ProcessExit["kind"],
+      destinationType: exitRow.destination_type as ProcessExit["destinationType"],
+      destinationRef: exitRow.destination_ref ?? undefined,
+      destinationLabel: exitRow.destination_label,
+      destinationYardId: exitRow.destination_yard_id ?? undefined,
+      exitAt: exitRow.exit_at,
+      recordedAt: exitRow.recorded_at,
+      reason: exitRow.reason ?? undefined,
+      courtCaseNumber: exitRow.court_case_number ?? undefined,
+      courtName: exitRow.court_name ?? undefined,
+      officerName: exitRow.officer_name ?? undefined,
+      orderReference: exitRow.order_reference ?? undefined,
+      debtOpenAmount: exitRow.debt_open_amount?.toString(),
+      debtSnapshot: (exitRow.debt_snapshot ?? null) as ProcessExit["debtSnapshot"],
+      createdBy: exitRow.created_by ?? undefined,
+      createdAt: exitRow.created_at,
+    };
+
+    return { process: appended.process, exit, termDocumentId: termRow.document_id };
+  }
+
   // Cria a passagem ligada (SAME_TENANT_YARD) copiando o perfil/regime/ve?culo da origem, com status IN_REMOVAL,
   // vinculo origin_process_id e abertura + ocupacao da vaga destino na MESMA tx.
   private async createLinkedProcess(input: OtherDestinationExitInput): Promise<ImpoundProcess> {
@@ -1879,6 +2023,10 @@ export class RlsPrismaImpoundRepository implements ImpoundRepository {
 
   performOtherDestinationExit(input: OtherDestinationExitInput): Promise<ImpoundProcessExitResult> {
     return withTenantRls(this.prismaClient, input.tenantId, (tx) => new PrismaImpoundRepository(tx).performOtherDestinationExit(input));
+  }
+
+  performJudicialExit(input: JudicialExitInput): Promise<ImpoundProcessExitResult> {
+    return withTenantRls(this.prismaClient, input.tenantId, (tx) => new PrismaImpoundRepository(tx).performJudicialExit(input));
   }
 
   moveSpotAtomic(input: MoveSpotAtomicInput): Promise<ImpoundProcess> {

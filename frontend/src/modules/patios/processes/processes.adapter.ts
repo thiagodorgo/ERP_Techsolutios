@@ -43,7 +43,7 @@ const REASON_MAX = 400;
 const STATUSES: readonly ImpoundStatus[] = [
   "IN_REMOVAL", "RECEPTION", "ACTIVE_CUSTODY", "RELEASE_IN_PROGRESS", "RELEASED_FOR_REPAIR", "RELEASED",
   "AUCTION_ELIGIBLE", "AUCTION_PREP", "LOTTED", "AUCTIONED", "AUCTION_CLOSED", "DIRECT_RECYCLING",
-  "JUDICIAL_HOLD", "TRANSFERRED_OUT", "CLOSED",
+  "JUDICIAL_HOLD", "TRANSFERRED_OUT", "RELEASED_BY_COURT", "CLOSED",
 ];
 
 const EVENT_TYPES: readonly CustodyEventType[] = [
@@ -70,6 +70,8 @@ const STATUS_LABELS: Record<ImpoundStatus, string> = {
   DIRECT_RECYCLING: "Reciclagem direta",
   JUDICIAL_HOLD: "Bloqueio judicial",
   TRANSFERRED_OUT: "Transferido",
+  // B-LEG-M01-01b — saída por ordem judicial (EM-1).
+  RELEASED_BY_COURT: "Ordem judicial",
   CLOSED: "Encerrado",
 };
 
@@ -108,6 +110,7 @@ const STATUS_TONES: Record<ImpoundStatus, ChipTone> = {
   DIRECT_RECYCLING: "danger",
   JUDICIAL_HOLD: "danger",
   TRANSFERRED_OUT: "default",
+  RELEASED_BY_COURT: "default",
   CLOSED: "default",
 };
 

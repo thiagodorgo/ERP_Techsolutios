@@ -20,6 +20,7 @@ export const IMPOUND_TRANSITIONS: Readonly<Record<ImpoundStatus, readonly Impoun
     "AUCTION_ELIGIBLE",
     "DIRECT_RECYCLING",
     "JUDICIAL_HOLD",
+    "RELEASED_BY_COURT",
   ],
   RELEASE_IN_PROGRESS: ["RELEASED"],
   RELEASED_FOR_REPAIR: ["ACTIVE_CUSTODY", "RELEASED"], // art. 23 §1º / CTB art. 271 §2
@@ -32,6 +33,10 @@ export const IMPOUND_TRANSITIONS: Readonly<Record<ImpoundStatus, readonly Impoun
   DIRECT_RECYCLING: ["CLOSED"],
   JUDICIAL_HOLD: ["ACTIVE_CUSTODY"], // §§14-15 ⇄
   TRANSFERRED_OUT: [], // sink (saída para outro destino — ato imutável ProcessExit)
+  // B-LEG-M01-01b — sink da saída judicial. A aresta ACTIVE_CUSTODY→RELEASED_BY_COURT é legal mas SEM guarda
+  // genérica: a saída judicial é dirigida pela rota dedicada (exitByCourtOrder), nunca pelo endpoint genérico de
+  // transição (que devolve transition_not_enabled_yet). JUDICIAL_HOLD é retenção, não entrega (P1=A).
+  RELEASED_BY_COURT: [],
   CLOSED: [], // sink
 };
 

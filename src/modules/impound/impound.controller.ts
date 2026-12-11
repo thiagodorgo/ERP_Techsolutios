@@ -39,7 +39,9 @@ export class ImpoundController {
   async list(request: Request) {
     const [service, actor] = await this.resolveServiceWithActor(request);
     const result = await service.list(actor, request.query as Record<string, unknown>);
-    return { body: toImpoundProcessListDto(result) };
+    // B-LEG-M01-01b (A-10/A-11) — o número da ordem na fila O/R só desce para quem tem a chave de operação
+    // judicial; a chave de tela NÃO basta (o middleware da rota já barrou o GET sem ela; aqui é o DTO).
+    return { body: toImpoundProcessListDto(result, { canReadJudicial: actor.permissions.includes("impound:read_judicial_removals") }) };
   }
 
   // B-LEG-M02-09 — fila de conferência de vistorias e fotos (leitura; impound:read + recorte do ator).
@@ -242,6 +244,31 @@ export class ImpoundController {
     });
     return { status: 201, data: toProcessExitDto(result.exit) };
   }
+
+  // B-LEG-M01-01b — saída judicial. Auditoria allowlist {processId,exitId,kind,destinationType,actorId,occurredAt}:
+  // NUNCA número da ordem, vara, oficial, motivo ou saldo no AuditLog/log/erro (M11). O detalhe autorizado
+  // (resposta) preserva a referência; o termo emitido vai como termDocumentId (mecanismo versionado M01-07).
+  async exitByCourtOrder(request: Request) {
+    const [service, actor] = await this.resolveServiceWithActor(request);
+    const result = await service.exitByCourtOrder(actor, readRouteParam(request.params.processId), request.body ?? {});
+    await recordRequestAuditBestEffort(request, {
+      action: "impound.exit_by_court_order",
+      resourceType: "process_exit",
+      resourceId: result.exit.id,
+      outcome: "success",
+      severity: "warning",
+      metadata: {
+        processId: result.exit.processId,
+        exitId: result.exit.id,
+        kind: result.exit.kind,
+        destinationType: result.exit.destinationType,
+        actorId: actor.userId,
+        occurredAt: result.exit.exitAt.toISOString(),
+      },
+    });
+    return { status: 201, data: { ...toProcessExitDto(result.exit), termDocumentId: result.termDocumentId ?? null } };
+  }
+
   // ── PR-06: vistoria de recepção (I3) ──────────────────────────────────────────────────────────────────────
   async getInspection(request: Request) {
     const [service, actor] = await this.resolveServiceWithActor(request);

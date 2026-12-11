@@ -20,6 +20,8 @@ const STATUS_LABELS: Record<ImpoundStatus, string> = {
   DIRECT_RECYCLING: "Encaminhado à reciclagem",
   JUDICIAL_HOLD: "Sob bloqueio judicial",
   TRANSFERRED_OUT: "Transferido",
+  // B-LEG-M01-01b — saída por ordem judicial (rótulo white-label, sem termo técnico).
+  RELEASED_BY_COURT: "Ordem judicial",
   CLOSED: "Encerrado",
 };
 
