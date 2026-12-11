@@ -53,9 +53,17 @@ let calls: Call[] = [];
 let queueResponse: unknown = { items: [], total: 0, page: 1, pageSize: 25, counts: { overdue: 0, dueSoon: 0, due8To14: 0, due15To21: 0, dueAfter21: 0, all: 0 } };
 let trailResponse: unknown = { items: [], total: 0, page: 1, pageSize: 25, counts: { DUE: 0, ISSUED: 0, WAIVED: 0, FAILED: 0 } };
 
+// B-LEG-M08-05b — rotas novas (envios, carta, pessoas do processo, endereço, processo): cada teste instala a sua.
+type ExtraRoute = (method: string, url: string, body: unknown) => Response | Promise<Response> | null;
+let extraRoute: ExtraRoute | null = null;
+
 globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
   const url = String(input);
-  calls.push({ method: init?.method ?? "GET", url, body: init?.body ? JSON.parse(String(init.body)) : undefined });
+  const method = init?.method ?? "GET";
+  const body = init?.body ? JSON.parse(String(init.body)) : undefined;
+  calls.push({ method, url, body });
+  const extra = extraRoute ? await extraRoute(method, url, body) : null;
+  if (extra) return extra;
   if (url.includes("/impound-notifications/to-notify")) return json(200, queueResponse);
   if (url.includes("/notifications/") && url.endsWith("/issue")) return json(200, {});
   if (url.includes("/notifications/") && url.endsWith("/waive")) return json(200, {});
@@ -139,7 +147,7 @@ const queueOf = (items: unknown[], extra: Record<string, unknown> = {}) => ({
   ...extra,
 });
 
-test("A2 · item futuro sem notificação materializada não oferece Registrar emissão (página real)", async () => {
+test("A2 · item futuro sem notificação materializada não oferece Registrar envio (página real)", async () => {
   queueResponse = queueOf([{ ...dueItem(), processId: "p-futuro", plate: "TST0F00", notificationId: null, notificationStatus: null, notificationStatusLabel: null, daysToDue: -1 }]);
   const page = await mountPage(["impound:read", "impound:notify"]);
   try {
@@ -148,32 +156,32 @@ test("A2 · item futuro sem notificação materializada não oferece Registrar e
     await click(row);
     await settle();
     const html = serialize(page.container);
-    assert.doesNotMatch(html, /Registrar emissão/);
+    assert.doesNotMatch(html, /Registrar envio/);
     assert.match(html, /O prazo venceu\. A notificação entra para registro/);
   } finally {
     await page.unmount();
   }
 });
 
-test("A2 · controle positivo: item DUE com id e impound:notify oferece Registrar emissão", async () => {
+test("A2 · controle positivo: item DUE com id e impound:notify oferece Registrar envio", async () => {
   queueResponse = queueOf([dueItem()]);
   const page = await mountPage(["impound:read", "impound:notify"]);
   try {
     await click(rowByKey(page.container, "p-due:OWNER_INITIAL"));
     await settle();
-    assert.match(serialize(page.container), /Registrar emissão/);
+    assert.match(serialize(page.container), /Registrar envio/);
   } finally {
     await page.unmount();
   }
 });
 
-test("A2 · controle de permissão: sem impound:notify o item DUE não oferece Registrar emissão", async () => {
+test("A2 · controle de permissão: sem impound:notify o item DUE não oferece Registrar envio", async () => {
   queueResponse = queueOf([dueItem()]);
   const page = await mountPage(["impound:read"]);
   try {
     await click(rowByKey(page.container, "p-due:OWNER_INITIAL"));
     await settle();
-    assert.doesNotMatch(serialize(page.container), /Registrar emissão/);
+    assert.doesNotMatch(serialize(page.container), /Registrar envio/);
   } finally {
     await page.unmount();
   }
@@ -185,7 +193,7 @@ test("t2-13 · o canal preferido da organização chega ao formulário de emiss�
   try {
     await click(rowByKey(page.container, "p-due:OWNER_INITIAL"));
     await settle();
-    await click(buttonByText(page.container, /Registrar emissão/));
+    await click(buttonByText(page.container, /Registrar envio/));
     await settle();
     const select = elements(page.container, (el) => el.localName === "select")[0];
     assert.ok(select, "o formulário de emissão abriu");
@@ -219,14 +227,14 @@ test("t2-13 · emissão abre com canal preferido SNE, data de hoje e envia a sel
   const done: string[] = [];
   const view = await mountActions("SNE", () => done.push("done"));
   try {
-    await click(buttonByText(view.container, /Registrar emissão/));
+    await click(buttonByText(view.container, /Registrar envio/));
     await settle();
     const select = elements(view.container, (el) => el.localName === "select")[0];
     assert.equal(propsOf(select).value, "SNE");
     const dateInput = elements(view.container, (el) => el.localName === "input" && propsOf(el).type === "date")[0];
     assert.ok(dateInput, "o campo de data da emissão abriu");
     assert.equal(propsOf(dateInput).value, todayBusinessDay(), "a data é a de hoje");
-    await click(buttonByText(view.container, /Confirmar emissão/));
+    await click(buttonByText(view.container, /Confirmar envio/));
     await settle();
     const issue = calls.find((call) => call.method === "POST" && call.url.endsWith("/issue"));
     assert.ok(issue, "a emissão foi enviada");
@@ -241,7 +249,7 @@ test("t2-13 · emissão abre com canal preferido SNE, data de hoje e envia a sel
 test("t2-13 · sem preferência o canal abre POSTAL", async () => {
   const view = await mountActions(null, () => undefined);
   try {
-    await click(buttonByText(view.container, /Registrar emissão/));
+    await click(buttonByText(view.container, /Registrar envio/));
     await settle();
     const select = elements(view.container, (el) => el.localName === "select")[0];
     assert.equal(propsOf(select).value, "POSTAL");
@@ -327,5 +335,402 @@ test("t2-10 · preferência inválida não bloqueia a tela", async () => {
     assert.equal(tabByText(page.container, "Veículos a notificar").getAttribute("aria-selected"), "true");
   } finally {
     await page.unmount();
+  }
+});
+
+// ── B-LEG-M08-05b — Notificações e AR (T1, T3, T4, T5). Dados sintéticos (placas EXM, rótulos mascarados). ─────────
+const daysAgo = (days: number) => new Date(Date.now() - days * 86_400_000).toISOString();
+const inputByLabel = (root: MiniDomElement, label: string) =>
+  elements(root, (el) => el.localName === "label" && text(el).trim().startsWith(label)).flatMap((labelEl) => elements(labelEl, (el) => ["input", "textarea", "select"].includes(el.localName)))[0];
+const byId = (root: MiniDomElement, id: string) => elements(root, (el) => el.getAttribute("id") === id)[0];
+const exactButton = (root: MiniDomElement, label: string) => elements(root, (el) => el.localName === "button" && text(el).trim() === label)[0];
+const isDisabled = (el: MiniDomElement | undefined) => Boolean(el && propsOf(el).disabled);
+const change = async (el: MiniDomElement, value: string) => {
+  await act(async () => {
+    (propsOf(el).onChange as (event: unknown) => void)({ target: { value } });
+  });
+};
+function deferred<T>() {
+  let resolve!: (value: T) => void;
+  const promise = new Promise<T>((done) => {
+    resolve = done;
+  });
+  return { promise, resolve };
+}
+
+const ISSUED_DELIVERY = { dispatchCount: 2, openDispatches: 1, firstSentAt: daysAgo(57), lastSentAt: daysAgo(6), lastReturnedAt: daysAgo(44), lastResult: null, lastResultLabel: null, returnedUndelivered: false, detailed: true };
+const issuedItem = (overrides: Record<string, unknown> = {}) => ({
+  id: "n-iss",
+  processId: "p-iss",
+  kind: "OWNER_INITIAL",
+  kindLabel: "Notificação inicial ao proprietário",
+  status: "ISSUED",
+  statusLabel: "Emitida",
+  dueAt: "2026-10-18T13:00:00.000Z",
+  issuedAt: "2026-10-15T13:00:00.000Z",
+  channel: "POSTAL",
+  channelLabel: "Postal",
+  recipientRef: "Proprietário · A. B.",
+  reason: null,
+  issueNote: null,
+  delivery: ISSUED_DELIVERY,
+  vehicle: { processId: "p-iss", plate: "EXM2B45", brand: "Marca X", model: "Modelo Y", color: "Prata", processStatus: "ACTIVE_CUSTODY" },
+  ...overrides,
+});
+const trailOf = (items: unknown[], extra: Record<string, unknown> = {}) => ({
+  items,
+  total: items.length,
+  page: 1,
+  pageSize: 25,
+  counts: { DUE: 0, ISSUED: items.length, WAIVED: 0, FAILED: 0 },
+  deliveryCounts: { awaitingReturn: 3, returnedUndelivered: 1 },
+  ...extra,
+});
+const dispatch = (overrides: Record<string, unknown>) => ({
+  id: "d-2",
+  sequence: 2,
+  channel: "POSTAL",
+  channelLabel: "Postal",
+  recipient: { role: "OWNER", roleLabel: "Proprietário", label: "Proprietário · A. B.", hasAddress: true, addressIsCurrent: true },
+  arNumber: "AB123456789BR",
+  sentAt: daysAgo(6),
+  returnedAt: null,
+  result: null,
+  resultLabel: null,
+  resultNote: null,
+  voidedAt: null,
+  voidReason: null,
+  createdAt: daysAgo(6),
+  ...overrides,
+});
+const TWO_DISPATCHES = [
+  dispatch({}),
+  dispatch({ id: "d-1", sequence: 1, arNumber: "AB000000001BR", sentAt: daysAgo(57), returnedAt: daysAgo(44), result: "WRONG_ADDRESS", resultLabel: "Endereço errado", recipient: { role: "OWNER", roleLabel: "Proprietário", label: "Proprietário · A. B.", hasAddress: true, addressIsCurrent: false } }),
+];
+const PARTIES = {
+  data: [
+    { id: "role-owner", processId: "p-iss", partyId: "party-1", role: "OWNER", roleLabel: "Proprietário", endedAt: null, party: { id: "party-1", displayName: "A. B.", contacts: [{ id: "c-1", kind: "ADDRESS", street: "R.", city: "C.", state: "SP", isCurrent: true, validFrom: "2026-12-02T13:00:00.000Z" }] } },
+    { id: "role-buyer", processId: "p-iss", partyId: "party-2", role: "BUYER", roleLabel: "Comprador", endedAt: null, party: { id: "party-2", displayName: "S. T.", contacts: [] } },
+    { id: "role-old", processId: "p-iss", partyId: "party-3", role: "OWNER", roleLabel: "Proprietário", endedAt: "2026-01-01T00:00:00.000Z", party: { id: "party-3", displayName: "X. Y.", contacts: [] } },
+  ],
+};
+const PROCESS = { data: { id: "p-iss", vehiclePlate: "EXM2B45", vehicleUnidentified: false, yardId: "yard-1", profileId: "prof-1", status: "ACTIVE_CUSTODY", enteredAt: "2026-10-03T10:00:00.000Z", custodySeqHead: 1, createdAt: "2026-10-03T10:00:00.000Z", updatedAt: "2026-10-03T10:00:00.000Z", vehicleBrand: "Marca X", vehicleModel: "Modelo Y", vehicleColor: "Prata" } };
+const letterFor = (street: string, restricted = false) => ({
+  data: {
+    source: "dispatch",
+    restricted,
+    ...(restricted ? { restrictedReason: "personal_data_permission_required" } : {}),
+    recipient: restricted
+      ? { roleLabel: null, label: "Proprietário · A. B.", hasAddress: true, name: null, address: null, documentType: null, documentNumber: null, phone: null }
+      : { roleLabel: "Proprietário", label: "Proprietário · A. B.", hasAddress: true, name: "NOME EXEMPLO", address: { street, number: "10", city: "Cidade Exemplo", state: "SP" }, documentType: null, documentNumber: null, phone: null },
+    buyer: null,
+    issuer: { organizationName: "Organização Exemplo", branchCity: null, branchAddress: null, branchPhone: null, branchEmail: null, footer: { address: "", phone: "", email: "" } },
+    marks: { primaryLogoAvailable: false },
+  },
+});
+const cartaText = (root: MiniDomElement, block: string) => text(elements(root, (el) => el.getAttribute("data-carta-bloco") === block)[0]!);
+
+async function openIssuedRow(permissions: readonly string[]) {
+  const page = await mountPage(permissions, "/patios/notificacoes?bloco=registradas");
+  await click(rowByKey(page.container, "n-iss"));
+  await settle();
+  return page;
+}
+
+test("T-F1 · formulário de envio escolhe destinatário, AR e observação e envia o corpo contratado", async () => {
+  queueResponse = queueOf([dueItem()]);
+  extraRoute = (method, url) => (method === "GET" && url.endsWith("/impound-processes/p-due/parties") ? json(200, PARTIES) : null);
+  const page = await mountPage(["impound:read", "impound:notify"]);
+  try {
+    await click(rowByKey(page.container, "p-due:OWNER_INITIAL"));
+    await settle();
+    await click(buttonByText(page.container, /Registrar envio/));
+    await settle();
+    const html = serialize(page.container);
+    assert.match(html, /Proprietário · A\. B\./, "a pessoa do processo aparece só com o rótulo mascarado");
+    assert.match(html, /Comprador · S\. T\./);
+    assert.doesNotMatch(html, /X\. Y\./, "papel encerrado não é destinatário");
+    assert.match(html, /sem endereço/, "o selo sem endereço aparece antes de enviar");
+    // o comprador sem endereço no canal postal não deixa confirmar
+    await click(buttonByText(page.container, /Comprador · S\. T\./));
+    assert.equal(isDisabled(buttonByText(page.container, /Confirmar envio/)), true, "sem endereço no postal: confirmar bloqueado");
+    assert.match(serialize(page.container), /no canal postal a carta não sai/);
+    await click(buttonByText(page.container, /Proprietário · A\. B\./));
+    await typeInto(inputByLabel(page.container, "Número do AR")!, "AB123456789BR");
+    await typeInto(inputByLabel(page.container, "Observação")!, "postado na agência central");
+    await click(buttonByText(page.container, /Confirmar envio/));
+    await settle();
+    const issue = calls.find((call) => call.method === "POST" && call.url.endsWith("/issue"));
+    assert.ok(issue, "o envio foi registrado pela emissão");
+    const body = issue!.body as Record<string, unknown>;
+    assert.equal(body.channel, "POSTAL");
+    assert.equal(body.recipient_role_id, "role-owner", "o destinatário é o papel do processo");
+    assert.equal(body.recipient_label, undefined, "com pessoa, nada de rótulo digitado");
+    assert.equal(body.ar_number, "AB123456789BR", "o número do AR vai no corpo");
+    assert.equal(body.note, "postado na agência central", "a observação vai no corpo");
+    assert.match(String(body.client_action_id), /^[0-9a-f-]{36}$/, "o clique leva a chave de idempotência");
+    assert.ok(body.issuedAt, "a data do envio vai no corpo");
+  } finally {
+    extraRoute = null;
+    await page.unmount();
+  }
+});
+
+test("T-F2 · detalhe lista envios e executa retorno, novo envio e anulação nos cinco estados", async () => {
+  trailResponse = trailOf([issuedItem()]);
+  let dispatches: unknown[] = TWO_DISPATCHES;
+  let listMode: "ok" | "erro" | "proibido" | "vazio" | "lento" = "ok";
+  const slow = deferred<Response>();
+  extraRoute = (method, url) => {
+    if (method === "GET" && url.endsWith("/notifications/n-iss/dispatches")) {
+      if (listMode === "erro") return json(500, { error: { code: "X", reason: "x", message: "x" } });
+      if (listMode === "proibido") return json(403, { error: { code: "FORBIDDEN", reason: "forbidden", message: "x" } });
+      if (listMode === "vazio") return json(200, { items: [] });
+      if (listMode === "lento") return slow.promise;
+      return json(200, { items: dispatches });
+    }
+    if (method === "GET" && url.endsWith("/impound-processes/p-iss/parties")) return json(200, PARTIES);
+    if (method === "POST" && url.endsWith("/dispatches/d-2/return")) {
+      dispatches = [dispatch({ returnedAt: daysAgo(0), result: "ABSENT", resultLabel: "Ausente" }), TWO_DISPATCHES[1]];
+      return json(200, {});
+    }
+    if (method === "POST" && url.endsWith("/notifications/n-iss/dispatches")) {
+      dispatches = [dispatch({ id: "d-3", sequence: 3, sentAt: daysAgo(0), createdAt: daysAgo(0) }), ...dispatches];
+      return json(201, dispatch({ id: "d-3", sequence: 3 }));
+    }
+    if (method === "POST" && url.endsWith("/dispatches/d-3/void")) {
+      dispatches = [dispatch({ id: "d-3", sequence: 3, voidedAt: daysAgo(0), voidReason: "AR digitado errado" }), ...dispatches.slice(1)];
+      return json(200, {});
+    }
+    return null;
+  };
+  // 1) com dados: os envios, o selo do endereço antigo e as ações
+  const page = await openIssuedRow(["impound:read", "impound:notify"]);
+  try {
+    let html = serialize(page.container);
+    assert.match(html, /Envios desta notificação/);
+    assert.match(html, /AB123456789BR/);
+    assert.match(html, /endereço antigo/, "o envio feito antes da correção leva o selo");
+    assert.match(html, /Endereço errado/);
+    assert.match(html, /Aguardando/);
+    assert.equal(isDisabled(buttonByText(page.container, /Novo envio/)), true, "com envio aguardando, novo envio fica bloqueado com o motivo");
+    // retorno
+    await click(buttonByText(page.container, /Registrar retorno/));
+    await change(inputByLabel(page.container, "Resultado")!, "ABSENT");
+    await click(buttonByText(page.container, /Confirmar retorno/));
+    await settle();
+    const ret = calls.find((call) => call.method === "POST" && call.url.endsWith("/dispatches/d-2/return"));
+    assert.ok(ret, "o retorno foi registrado no envio aberto");
+    assert.equal((ret!.body as { result: string }).result, "ABSENT");
+    assert.ok((ret!.body as { returned_at?: string }).returned_at, "a data do retorno vai no corpo");
+    html = serialize(page.container);
+    assert.match(html, /Ausente/, "a lista foi relida depois do retorno");
+    assert.match(html, /Carta devolvida \(ausente\)/, "o próximo passo vem do resultado registrado");
+    // novo envio
+    await click(buttonByText(page.container, /Novo envio/));
+    await settle();
+    await click(buttonByText(page.container, /Proprietário · A\. B\./));
+    await typeInto(inputByLabel(page.container, "Número do AR")!, "AB999999999BR");
+    await click(buttonByText(page.container, /Confirmar envio/));
+    await settle();
+    const created = calls.find((call) => call.method === "POST" && call.url.endsWith("/notifications/n-iss/dispatches"));
+    assert.ok(created, "o novo envio foi registrado");
+    const createdBody = created!.body as Record<string, unknown>;
+    assert.equal(createdBody.recipient_role_id, "role-owner");
+    assert.equal(createdBody.ar_number, "AB999999999BR");
+    assert.ok(createdBody.sent_at && createdBody.client_action_id, "data do envio e chave de idempotência");
+    // anulação
+    await click(buttonByText(page.container, /Anular envio/));
+    await typeInto(inputByLabel(page.container, "Motivo da anulação")!, "AR digitado errado");
+    await click(buttonByText(page.container, /Confirmar anulação/));
+    await settle();
+    const voided = calls.find((call) => call.method === "POST" && call.url.endsWith("/dispatches/d-3/void"));
+    assert.ok(voided, "a anulação foi registrada no envio mais novo");
+    assert.equal((voided!.body as { reason: string }).reason, "AR digitado errado");
+    assert.match(serialize(page.container), /Anulado/, "o envio anulado continua na lista");
+    // 5) desatualizado: a releitura falha depois de já ter dado
+    listMode = "erro";
+    await click(buttonByText(page.container, /Novo envio/));
+    await settle();
+    await click(buttonByText(page.container, /Confirmar envio/));
+    await settle();
+    assert.match(serialize(page.container), /Dados desatualizados/, "a lista fica e a faixa avisa");
+  } finally {
+    await page.unmount();
+  }
+  // 2) erro, 3) acesso não permitido, 4) vazio, 1') carregando — cada um na abertura do detalhe
+  for (const [mode, expected] of [
+    ["erro", /Não foi possível carregar os envios desta notificação/],
+    ["proibido", /não tem permissão para ver os envios/],
+    ["vazio", /Nenhum envio registrado nesta notificação/],
+    ["lento", /aria-busy="true"/],
+  ] as const) {
+    listMode = mode;
+    const view = await openIssuedRow(["impound:read", "impound:notify"]);
+    try {
+      const html = serialize(view.container);
+      assert.match(html, expected, `estado ${mode}`);
+      if (mode === "erro") assert.match(html, /role="alert"/, "o erro é anunciado");
+    } finally {
+      await view.unmount();
+    }
+  }
+  slow.resolve(json(200, { items: [] }));
+  extraRoute = null;
+});
+
+test("T-F3 · carta espera os dados, reimprime o endereço do envio e imprime o modo restrito com aviso", async () => {
+  trailResponse = trailOf([issuedItem()]);
+  const pending = deferred<Response>();
+  let restricted = false;
+  let first = true;
+  extraRoute = (method, url, body) => {
+    if (method === "GET" && url.endsWith("/notifications/n-iss/dispatches")) return json(200, { items: TWO_DISPATCHES });
+    if (method === "GET" && url.endsWith("/impound-processes/p-iss")) return json(200, PROCESS);
+    if (method === "POST" && url.endsWith("/notifications/n-iss/letter")) {
+      const id = (body as { dispatch_id?: string }).dispatch_id;
+      const response = json(200, letterFor(id === "d-1" ? "Rua Exemplo Antigo" : "Avenida Exemplo Nova", restricted));
+      if (first) {
+        first = false;
+        return pending.promise.then(() => response);
+      }
+      return response;
+    }
+    return null;
+  };
+  const page = await openIssuedRow(["impound:read", "impound:notify"]);
+  try {
+    await click(buttonByText(page.container, /Imprimir carta/));
+    await settle();
+    assert.equal(isDisabled(exactButton(page.container, "Imprimir")), true, "Imprimir espera os dados da carta");
+    assert.match(serialize(page.container), /Carregando os dados da carta/);
+    pending.resolve(json(200, {}));
+    await settle();
+    assert.equal(isDisabled(exactButton(page.container, "Imprimir")), false, "com a carta carregada, Imprimir libera");
+    const letterCall = calls.find((call) => call.method === "POST" && call.url.endsWith("/letter"));
+    assert.deepEqual(letterCall!.body, { dispatch_id: "d-2" }, "a carta é pedida pelo envio");
+    assert.match(cartaText(page.container, "endereco-valor"), /Avenida Exemplo Nova/);
+    // reimpressão do envio nº 1: o endereço daquele envio, não o vigente
+    await change(elements(page.container, (el) => el.localName === "select" && el.getAttribute("aria-label") === "Qual carta imprimir")[0]!, "d-1");
+    await settle();
+    assert.deepEqual([...calls].reverse().find((call) => call.url.endsWith("/letter"))!.body, { dispatch_id: "d-1" });
+    assert.match(cartaText(page.container, "endereco-valor"), /Rua Exemplo Antigo/, "a reimpressão usa o endereço do envio");
+    assert.doesNotMatch(cartaText(page.container, "endereco-valor"), /Avenida Exemplo Nova/);
+    // modo restrito: sem bloco de destinatário, com o aviso, Imprimir habilitado
+    restricted = true;
+    await change(elements(page.container, (el) => el.localName === "select" && el.getAttribute("aria-label") === "Qual carta imprimir")[0]!, "d-2");
+    await settle();
+    const html = serialize(page.container);
+    assert.match(html, /Seu perfil não abre o nome e o endereço completos\. A carta sai sem o bloco de destinatário\./);
+    assert.equal(cartaText(page.container, "destinatario-valor"), "", "sem nome no modo restrito");
+    assert.equal(cartaText(page.container, "endereco-valor"), "", "sem endereço no modo restrito");
+    assert.equal(isDisabled(exactButton(page.container, "Imprimir")), false, "no modo restrito Imprimir continua habilitado");
+    assert.match(html, /Nenhum dado pessoal foi aberto/);
+  } finally {
+    extraRoute = null;
+    await page.unmount();
+  }
+});
+
+test("T-F4 · Aguardando retorno e Cartas devolvidas filtram e o filtro sai com um clique", async () => {
+  trailResponse = trailOf([issuedItem()]);
+  const page = await mountPage(["impound:read"]);
+  try {
+    assert.match(serialize(page.container), /Aguardando retorno/);
+    await click(kpiButton(page.container, "Aguardando retorno"));
+    await settle();
+    let trailCall = [...calls].reverse().find((call) => call.url.includes("/impound-notifications?"));
+    assert.match(trailCall!.url, /delivery=awaiting_return/, "o bloco vira o filtro do servidor");
+    assert.equal(kpiButton(page.container, "Aguardando retorno").getAttribute("aria-pressed"), "true");
+    assert.match(serialize(page.container), /Filtro: Aguardando retorno/);
+    assert.equal(tabByText(page.container, "Notificações registradas").getAttribute("aria-selected"), "true", "a lista mostrada é a das cartas");
+    await click(elements(page.container, (el) => el.localName === "button" && el.getAttribute("aria-label") === "Remover o filtro Aguardando retorno")[0]!);
+    await settle();
+    assert.doesNotMatch(serialize(page.container), /Filtro: Aguardando retorno/, "o filtro saiu com um clique");
+    trailCall = [...calls].reverse().find((call) => call.url.includes("/impound-notifications?"));
+    assert.doesNotMatch(trailCall!.url, /delivery=/);
+    await click(kpiButton(page.container, "Cartas devolvidas"));
+    await settle();
+    trailCall = [...calls].reverse().find((call) => call.url.includes("/impound-notifications?"));
+    assert.match(trailCall!.url, /delivery=returned_undelivered/);
+    assert.match(serialize(page.container), /Filtro: Cartas devolvidas/);
+  } finally {
+    await page.unmount();
+  }
+});
+
+test("T-F7 · reapresentação vencida abre Notificar com data, canal e observação", async () => {
+  trailResponse = trailOf([issuedItem({ id: "n-reap", kind: "REPAIR_PRESENTATION_OVERDUE", kindLabel: "Reapresentação após reparo vencida", status: "DUE", statusLabel: "Devida", issuedAt: null, channel: null, channelLabel: null, delivery: { ...ISSUED_DELIVERY, dispatchCount: 0, openDispatches: 0, lastSentAt: null } })], { counts: { DUE: 1, ISSUED: 0, WAIVED: 0, FAILED: 0 } });
+  const page = await mountPage(["impound:read", "impound:notify"], "/patios/notificacoes?bloco=registradas");
+  try {
+    await click(rowByKey(page.container, "n-reap"));
+    await settle();
+    assert.doesNotMatch(serialize(page.container), /Registrar envio/, "reapresentação não tem carta com AR");
+    await click(buttonByText(page.container, /^Notificar$/));
+    await settle();
+    assert.ok(inputByLabel(page.container, "Data"), "o formulário tem a data");
+    assert.equal(propsOf(inputByLabel(page.container, "Canal")!).value, "IN_PERSON", "o canal começa em pessoalmente");
+    await typeInto(inputByLabel(page.container, "Observação")!, "avisado no balcão");
+    await click(buttonByText(page.container, /Confirmar notificação/));
+    await settle();
+    const issue = calls.find((call) => call.method === "POST" && call.url.endsWith("/notifications/n-reap/issue"));
+    assert.ok(issue, "a notificação foi registrada pela ação já entregue");
+    const body = issue!.body as Record<string, unknown>;
+    assert.equal(body.channel, "IN_PERSON");
+    assert.equal(body.note, "avisado no balcão");
+    assert.equal(body.recipient_role_id, undefined);
+    assert.equal(body.ar_number, undefined);
+  } finally {
+    await page.unmount();
+  }
+});
+
+test("T-F8 · Corrigir endereço exige parties:update_address, usa a rota estreita e preserva o anterior", async () => {
+  trailResponse = trailOf([issuedItem()]);
+  extraRoute = (method, url) => {
+    if (method === "GET" && url.endsWith("/notifications/n-iss/dispatches")) return json(200, { items: TWO_DISPATCHES });
+    if (method === "GET" && url.endsWith("/impound-processes/p-iss/parties")) return json(200, PARTIES);
+    if (method === "PATCH" && url.endsWith("/parties/party-1/address")) return json(200, { data: { partyId: "party-1", contactId: "c-9", unchanged: false, address: {}, validFrom: "2026-12-11T13:00:00.000Z" } });
+    return null;
+  };
+  try {
+    // sem a chave da rota (nem só com parties:update): nem botão, nem chamada
+    for (const permissions of [["impound:read", "impound:notify"], ["impound:read", "impound:notify", "parties:update"]]) {
+      const view = await openIssuedRow(permissions);
+      try {
+        assert.equal(buttonByText(view.container, /Corrigir endereço/), undefined, `sem parties:update_address: ${permissions.join(",")}`);
+      } finally {
+        await view.unmount();
+      }
+    }
+    assert.equal(calls.some((call) => call.url.includes("/parties/")), false, "nenhuma chamada de endereço sem a chave");
+    const page = await openIssuedRow(["impound:read", "impound:notify", "parties:update_address"]);
+    try {
+      await click(buttonByText(page.container, /Corrigir endereço/));
+      await settle();
+      let html = serialize(page.container);
+      assert.match(html, /Endereço atual/);
+      assert.match(html, /Proprietário · A\. B\./);
+      await typeInto(byId(page.container, "address-logradouro")!, "Avenida Exemplo");
+      await typeInto(byId(page.container, "address-numero")!, "200");
+      await typeInto(byId(page.container, "address-cidade")!, "Cidade Exemplo");
+      await typeInto(byId(page.container, "address-uf")!, "sp");
+      await click(buttonByText(page.container, /Salvar endereço/));
+      await settle();
+      const patch = calls.find((call) => call.method === "PATCH");
+      assert.ok(patch, "o endereço foi gravado");
+      assert.match(patch!.url, /\/parties\/party-1\/address$/, "pela rota estreita, nunca a ampla");
+      const body = patch!.body as Record<string, unknown>;
+      assert.equal(body.source, "notification_correction");
+      assert.equal(body.street, "Avenida Exemplo");
+      assert.equal(body.state, "SP");
+      assert.equal("name" in body || "displayName" in body || "document" in body, false, "nada além do endereço");
+      html = serialize(page.container);
+      assert.match(html, /Endereço anterior guardado em 11\/12\/2026/);
+    } finally {
+      await page.unmount();
+    }
+  } finally {
+    extraRoute = null;
   }
 });
