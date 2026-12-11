@@ -85,6 +85,7 @@ model Tenant {
   impound_presentations         ImpoundPresentation[] // B-LEG-M01-09 — obrigação após liberação para reparo
   process_charges               ProcessCharge[]
   process_charge_comments       ProcessChargeComment[]
+  charge_entry_receipts         ChargeEntryReceipt[]
   impound_manual_settlements    ImpoundManualSettlement[] // B-LEG-M03-04a — atos de quitação manual no balcão
   impound_manual_settlement_lines ImpoundManualSettlementLine[] // B-LEG-M03-04a — linhas quitadas por ato
   impound_payment_intents       ImpoundPaymentIntent[] // B-PATIO-REC-01 — cobranças on-line da taxa de pátio
@@ -468,6 +469,7 @@ model User {
   work_order_checklists_added      WorkOrderChecklist[]    @relation("WorkOrderChecklistAddedBy")
   work_order_checklists_removed    WorkOrderChecklist[]    @relation("WorkOrderChecklistRemovedBy")
   charge_comments_authored         ProcessChargeComment[]
+  charge_entry_receipts_actor      ChargeEntryReceipt[]
   custody_events                   CustodyEvent[]          @relation("CustodyEventActor")
   late_entry_grants_requested      ImpoundLateEntryGrant[] @relation("ImpoundLateEntryRequester")
   late_entry_grants_approved       ImpoundLateEntryGrant[] @relation("ImpoundLateEntryApprover")
@@ -4284,6 +4286,7 @@ model JurisdictionProfile {
   // recusadas no validador do perfil (422 daily_date_rules_combination_not_supported — §11 do plano).
   daily_date_midnight_rule    Boolean          @default(false)
   daily_date_overnight_rule   Boolean          @default(false)
+  entry_composition_required  Boolean          @default(false)
   release_requirements        Json             @default("[]")
   // Ω5P PR-06 (D-Ω5P-REC-09) — conjuntos fotográficos OBRIGATÓRIOS da vistoria de recepção (I3), PARAMETRIZADOS
   // por perfil (não hardcode). Json array de SET codes (subconjunto de FRONT|REAR|LEFT|RIGHT|ROOF|DASH_PANEL|
@@ -4757,6 +4760,7 @@ model ImpoundProcess {
   regime_daily_date_overnight_rule   Boolean                       @default(false)
   regime_daily_free_allowance        Decimal?                      @db.Decimal(20, 6)
   regime_daily_quantity_cap          Decimal?                      @db.Decimal(20, 6)
+  regime_entry_composition_required  Boolean                       @default(false)
   status                             String                        @default("IN_REMOVAL")
   entered_at                         DateTime?                     @db.Timestamptz(6)
   // B-LEG-M12-12C — data de entrada INFORMADA na criação (t4-07). Não alimenta o motor de diárias nem o de
@@ -4800,6 +4804,7 @@ model ImpoundProcess {
   parked_spots           YardSpot[]          @relation("YardSpotCurrentProcess") // Ω5P PR-06 — FK dura da ocupação (I1)
   charges                ProcessCharge[]     // Ω5P PR-07 — ledger de encargos (diárias I4 + remoção/adicional/ajuste)
   charge_comments        ProcessChargeComment[]
+  charge_entry_receipt   ChargeEntryReceipt?
   notifications          ProcessNotification[] // Ω5P PR-09 — trilha de notificações legais (I6)
   notification_dispatches ProcessNotificationDispatch[]
   releases               ImpoundRelease[]    // Ω5P PR-10a — liberações do veículo (I5)
@@ -5322,6 +5327,27 @@ model ProcessChargeComment {
   @@index([tenant_id, process_id, created_at])
   @@index([tenant_id, charge_id])
   @@map("process_charge_comments")
+}
+
+// B-LEG-M03-03c — recibo imutável da composição de entrada. A PK tenant+ator+ação impede
+// duplo clique por ator; o unique tenant+processo garante uma única composição por processo.
+model ChargeEntryReceipt {
+  tenant_id          String   @db.Uuid
+  actor_user_id      String   @db.Uuid
+  client_action_id   String
+  process_id         String   @db.Uuid
+  request_hash       String   @db.Char(64)
+  exempt             Boolean  @default(false)
+  exemption_reason   String?
+  result_charge_ids  Json     @db.JsonB
+  created_at         DateTime @default(now()) @db.Timestamptz(6)
+  tenant             Tenant   @relation(fields: [tenant_id], references: [id], onDelete: Restrict)
+  actor              User     @relation(fields: [tenant_id, actor_user_id], references: [tenant_id, id], onDelete: Restrict)
+  process            ImpoundProcess @relation(fields: [tenant_id, process_id], references: [tenant_id, id], onDelete: Restrict)
+
+  @@id([tenant_id, actor_user_id, client_action_id])
+  @@unique([tenant_id, process_id])
+  @@map("charge_entry_receipts")
 }
 
 // B-LEG-M03-04a — ATO de quitação manual no balcão (D-MIG-PARIDADE-MINIMA, fluxo 015/025): UMA linha por

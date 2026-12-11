@@ -41,6 +41,7 @@ export type JurisdictionProfile = {
   // B-LEG-M03-03a (R-6) — regras de data do modelo DATE_BASED (a combinação das duas é recusada, 422).
   readonly dailyDateMidnightRule: boolean;
   readonly dailyDateOvernightRule: boolean;
+  readonly entryCompositionRequired: boolean;
   readonly releaseRequirements: readonly ReleaseRequirement[];
   readonly notes?: string;
   readonly active: boolean;
@@ -62,6 +63,7 @@ export type CreateJurisdictionProfileInput = {
   readonly dailyCap: DailyCap;
   readonly dailyDateMidnightRule?: boolean;
   readonly dailyDateOvernightRule?: boolean;
+  readonly entryCompositionRequired?: boolean;
   readonly releaseRequirements: readonly ReleaseRequirement[];
   readonly notes?: string;
   readonly active?: boolean;
@@ -82,6 +84,7 @@ export type UpdateJurisdictionProfileInput = {
   readonly dailyCap?: DailyCap;
   readonly dailyDateMidnightRule?: boolean;
   readonly dailyDateOvernightRule?: boolean;
+  readonly entryCompositionRequired?: boolean;
   readonly releaseRequirements?: readonly ReleaseRequirement[];
   readonly notes?: string | null;
   readonly active?: boolean;

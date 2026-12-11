@@ -2113,6 +2113,7 @@ type ProcessRecord = {
   readonly regime_daily_date_overnight_rule: boolean;
   readonly regime_daily_free_allowance: Prisma.Decimal | null;
   readonly regime_daily_quantity_cap: Prisma.Decimal | null;
+  readonly regime_entry_composition_required: boolean;
   readonly status: string;
   readonly entered_at: Date | null;
   readonly declared_entered_at?: Date | null;
@@ -2208,6 +2209,7 @@ function mapProcess(record: ProcessRecord): ImpoundProcess {
       dailyDateOvernightRule: record.regime_daily_date_overnight_rule === true,
       dailyFreeAllowance: record.regime_daily_free_allowance?.toString(),
       dailyQuantityCap: record.regime_daily_quantity_cap?.toString(),
+      entryCompositionRequired: record.regime_entry_composition_required === true,
     },
     status: record.status as ImpoundStatus,
     enteredAt: record.entered_at ?? undefined,

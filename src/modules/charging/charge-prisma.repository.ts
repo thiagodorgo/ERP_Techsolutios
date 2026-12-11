@@ -26,12 +26,15 @@ import {
   type AccrueDailyChargeResult,
   type CreateChargeWithItemInput,
   type CreateManualChargeInput,
+  type EntryCompositionReceipt,
   type DailyAccrualRun,
   type InsertManualSettlementInput,
   type ListChargesInput,
   type ManualSettlementReceipt,
   type ManualSettlementStore,
   type ProcessCharge,
+  type RegisterEntryCompositionInput,
+  type RegisterEntryCompositionResult,
   type ReverseDailyChargesInput,
   type SettlementProcessRef,
   type SettlementUnitContext,
@@ -82,6 +85,68 @@ export class PrismaChargeRepository implements ChargeRepository {
       _max: { period_seq: true },
     });
     return agg._max.period_seq ?? 0;
+  }
+
+  async getEntryComposition(tenantId: string, processId: string): Promise<EntryCompositionReceipt | undefined> {
+    const row = await this.client.chargeEntryReceipt.findUnique({
+      where: { tenant_id_process_id: { tenant_id: tenantId, process_id: processId } },
+    });
+    return row ? mapEntryReceipt(row) : undefined;
+  }
+
+  async registerEntryComposition(input: RegisterEntryCompositionInput): Promise<RegisterEntryCompositionResult> {
+    const locked = await this.lockProcess(input.tenantId, input.processId);
+    if (!locked) throw new ChargeError(404, "CHARGE_PROCESS_NOT_FOUND", "process_not_found", "Custody process was not found.");
+    const actorUserId = input.actorUserId;
+    const clientActionId = input.clientActionId;
+    const requestHash = input.requestHash;
+    const identity = { actorUserId_clientActionId: { actorUserId, clientActionId } };
+    // M03-03c receipt lookup under process lock
+    const existingRow = await this.client.chargeEntryReceipt.findUnique({
+      where: { tenant_id_actor_user_id_client_action_id: {
+        tenant_id: input.tenantId,
+        actor_user_id: identity.actorUserId_clientActionId.actorUserId,
+        client_action_id: identity.actorUserId_clientActionId.clientActionId,
+      } },
+    });
+    if (existingRow) {
+      const existing = mapEntryReceipt(existingRow);
+      if (existing.requestHash !== requestHash || existing.processId !== input.processId) {
+        throw new ChargeError(409, "CHARGE_CONFLICT", "idempotency_key_reused", "The idempotency key was already used with another request.");
+      }
+      const charges = await this.client.processCharge.findMany({ where: { tenant_id: input.tenantId, id: { in: [...existing.chargeIds] } } });
+      return { receipt: existing, charges: charges.map(mapCharge), idempotentReplay: true };
+    }
+    if (await this.getEntryComposition(input.tenantId, input.processId)) {
+      throw new ChargeError(409, "CHARGE_CONFLICT", "entry_composition_already_registered", "Entry composition was already registered.");
+    }
+    const revalidated: CreateChargeWithItemInput[] = [];
+    for (const draft of input.charges) {
+      const catalog = await this.client.serviceCatalog.findFirst({ where: { tenant_id: input.tenantId, id: draft.serviceCatalogId, status: "active" } });
+      const tariff = draft.tariffId ? await this.client.tariff.findFirst({ where: {
+        tenant_id: input.tenantId, id: draft.tariffId, service_catalog_id: draft.serviceCatalogId, status: "active",
+      } }) : undefined;
+      if (!catalog || !tariff) throw new ChargeError(422, "CHARGE_INVALID", "no_current_tariff", "There is no current tariff for this service.");
+      if (!tariff.billing_mode) throw new ChargeError(422, "CHARGE_INVALID", "billing_mode_unset", "The tariff of this service has no billing mode.");
+      if (tariff.billing_mode === "DAILY") throw new ChargeError(422, "CHARGE_INVALID", "daily_item_is_engine_only", "Daily charges are produced by the accrual engine only.");
+      revalidated.push({
+        ...draft,
+        billingMode: tariff.billing_mode as CreateChargeWithItemInput["billingMode"],
+        franchise: catalog.free_allowance?.toString() ?? null,
+        itemCap: catalog.quantity_cap?.toString() ?? null,
+        unitAmount: tariff.billing_mode === "AMOUNT" ? draft.unitAmount : tariff.unit_price.toString(),
+        currency: tariff.currency,
+      });
+    }
+    const charges: ProcessCharge[] = [];
+    for (const draft of revalidated) charges.push(await this.createChargeWithItem(draft));
+    // M03-03c receipt last in same transaction
+    const receipt = await this.client.chargeEntryReceipt.create({ data: {
+      tenant_id: input.tenantId, actor_user_id: input.actorUserId, client_action_id: input.clientActionId,
+      process_id: input.processId, request_hash: input.requestHash, exempt: input.exemptionReason !== undefined,
+      exemption_reason: input.exemptionReason ?? null, result_charge_ids: charges.map((charge) => charge.id),
+    } });
+    return { receipt: mapEntryReceipt(receipt), charges, idempotentReplay: false };
   }
 
   async createManualCharge(input: CreateManualChargeInput): Promise<ProcessCharge> {
@@ -580,6 +645,14 @@ export class RlsPrismaChargeRepository implements ChargeRepository {
     return withTenantRls(this.prismaClient, input.tenantId, (tx) => new PrismaChargeRepository(tx).createChargeWithItem(input));
   }
 
+  registerEntryComposition(input: RegisterEntryCompositionInput): Promise<RegisterEntryCompositionResult> {
+    return withTenantRls(this.prismaClient, input.tenantId, (tx) => new PrismaChargeRepository(tx).registerEntryComposition(input));
+  }
+
+  getEntryComposition(tenantId: string, processId: string): Promise<EntryCompositionReceipt | undefined> {
+    return withTenantRls(this.prismaClient, tenantId, (tx) => new PrismaChargeRepository(tx).getEntryComposition(tenantId, processId));
+  }
+
   settleProcess(input: SettleProcessInput): Promise<SettleResult> {
     return withTenantRls(this.prismaClient, input.tenantId, (tx) => new PrismaChargeRepository(tx).settleProcess(input));
   }
@@ -615,6 +688,20 @@ export async function createPrismaChargeRepository(): Promise<RlsPrismaChargeRep
 }
 
 // ── mappers ─────────────────────────────────────────────────────────────────────────────────────────────────
+function mapEntryReceipt(row: {
+  tenant_id: string; actor_user_id: string; client_action_id: string; process_id: string;
+  request_hash: string; exempt: boolean; exemption_reason: string | null; result_charge_ids: Prisma.JsonValue; created_at: Date;
+}): EntryCompositionReceipt {
+  const chargeIds = Array.isArray(row.result_charge_ids)
+    ? row.result_charge_ids.filter((value): value is string => typeof value === "string")
+    : [];
+  return {
+    tenantId: row.tenant_id, actorUserId: row.actor_user_id, clientActionId: row.client_action_id,
+    processId: row.process_id, requestHash: row.request_hash, exempt: row.exempt,
+    exemptionReason: row.exemption_reason ?? undefined, chargeIds, createdAt: row.created_at,
+  };
+}
+
 type ChargeRecord = {
   readonly id: string;
   readonly tenant_id: string;

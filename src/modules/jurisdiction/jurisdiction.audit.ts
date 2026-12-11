@@ -18,6 +18,7 @@ const fields = [
   ["auction_edict_business_days", "auctionEdictBusinessDays"],
   ["daily_model", "dailyModel"],
   ["daily_cap", "dailyCap"],
+  ["entry_composition_required", "entryCompositionRequired"],
   ["release_requirements", "releaseRequirements"],
   ["notes", "notes"],
   ["active", "active"],

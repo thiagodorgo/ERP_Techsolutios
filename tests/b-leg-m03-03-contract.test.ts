@@ -11,8 +11,19 @@ import {
 } from "../src/modules/charging/m03-access.contract.js";
 import { PERMISSION_CATALOG } from "../src/modules/core-saas/permissions/catalog.js";
 
-test("T-42/A-34: versão do contrato é a da fatia 03b", () => {
-  assert.equal(M03_CONTRACT_VERSION, "m03_access@2026-12-07.b-leg-m03-04a");
+test("contrato M03 — chave 006 aditiva", () => {
+  assert.equal(M03_CONTRACT_VERSION, "m03_access@2026-12-11.b-leg-m03-03c");
+  assert.deepEqual(M03_FLOW_CONTRACTS["006"], {
+    implementation: "active",
+    errorCodes: [
+      "no_charge_items", "exemption_with_items", "zero_quantity", "quantity_below_allowance",
+      "invalid_unit_amount", "invalid_quantity", "daily_item_is_engine_only", "no_current_tariff",
+      "billing_mode_unset", "removal_already_charged", "idempotency_key_reused",
+      "entry_composition_already_registered", "entry_composition_missing", "process_not_found",
+    ],
+    idempotency: "tenant_actor_client_action",
+  });
+  assert.ok(Object.hasOwn(M03_FLOW_CONTRACTS, "012"));
 });
 
 test("T-42/A-34: fluxo 012 ativo, com os códigos do §4.2 e idempotência resource_state", () => {
@@ -26,8 +37,4 @@ test("T-42/A-34: fluxo 012 ativo, com os códigos do §4.2 e idempotência resou
 test("T-42: a simulação usa um poder que já existe no catálogo (nenhuma permissão nova, §5)", () => {
   assert.equal(M03_POWER_PERMISSIONS.project, "charging:project");
   assert.ok(PERMISSION_CATALOG.includes("charging:project"));
-});
-
-test("T-42: a chave 006 (entrada com itens) ainda não existe — é da fatia 03c", () => {
-  assert.equal(Object.hasOwn(M03_FLOW_CONTRACTS, "006"), false);
 });

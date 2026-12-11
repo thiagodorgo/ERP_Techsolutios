@@ -42,6 +42,7 @@ export function toJurisdictionProfileDto(profile: JurisdictionProfile) {
     dailyCapLabel: DAILY_CAP_LABELS[profile.dailyCap],
     dailyDateMidnightRule: profile.dailyDateMidnightRule,
     dailyDateOvernightRule: profile.dailyDateOvernightRule,
+    entryCompositionRequired: profile.entryCompositionRequired,
     releaseRequirements: profile.releaseRequirements.map((requirement) => ({
       code: requirement.code,
       label: requirement.label,

@@ -44,6 +44,23 @@ export function createChargeRouter(resolveService: ChargeServiceResolver = creat
   router.use(createPersistentRbacContextMiddleware());
 
   router.get(
+    "/impound-processes/:processId/entry-charges",
+    requirePermission(CHARGING_PERMISSIONS.read),
+    requirePermission(M03_SCREEN_PERMISSIONS.charges),
+    handleAsyncRoute(async (request, response) => {
+      sendResult(response, await controller.getEntryComposition(request));
+    }),
+  );
+  router.post(
+    "/impound-processes/:processId/entry-charges",
+    requirePermission(CHARGING_PERMISSIONS.create), // M03-03c entry create
+    requirePermission(M03_SCREEN_PERMISSIONS.charges), // M03-03c entry screen
+    handleAsyncRoute(async (request, response) => {
+      sendResult(response, await controller.registerEntryComposition(request));
+    }),
+  );
+
+  router.get(
     "/impound-processes/:processId/entry-charge-options",
     requirePermission(CHARGING_PERMISSIONS.create), // M03-03e options create
     requirePermission(M03_SCREEN_PERMISSIONS.charges), // M03-03e options screen
