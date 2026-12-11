@@ -163,6 +163,17 @@ export const APPEARANCE_SCREENS: readonly AppearanceScreen[] = [
       { value: "C", label: "Como o app vai ver" },
     ],
   },
+  // B-LEG-M08-05 (fatia 05b) — Notificações e AR (referência `screen-refs/notificacoes-ar-3opcoes.reference.html`, aprovada
+  // com as 3 opções em 11/12, D-CLAUDE-APROVA-MAQUETES-LOTE1-1112). Padrão A, sem entrada em SCREEN_DEFAULT_APPEARANCE.
+  {
+    key: "notificacoes-ar",
+    label: "Notificações e AR",
+    options: [
+      { value: "A", label: "Lista de hoje, com os envios no detalhe" },
+      { value: "B", label: "Painel analítico das cartas" },
+      { value: "C", label: "Fila de trabalho pelo próximo passo" },
+    ],
+  },
 ];
 
 /** O escopo da tela; tela fora do registro conta como da organização (o comportamento de antes do escopo). */
