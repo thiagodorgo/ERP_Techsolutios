@@ -7993,3 +7993,55 @@ Fonte: `PLANO/M10.md`, `PLANO/M10-rastreabilidade.csv` e o plano `plano-B-LEG-M1
 - **Palavras do dono:** *"Quando eu digo força total, usar todo a força de trabalho apressar o serviço, isso não tira de você a obrigação de ver a memória e o computador se aguenta a demanda que você está jogando para ele, para não correr o risco do computador travar e a gente perder o trabalho que estamos fazendo. [...] Isso é um guard-rail seu. Você que é o dono dessa premissa."* E: *"documente isso e difunda"*.
 - **Aplicação (do orquestrador, declarada):** só pelos sinais de saúde da máquina, medidos antes de cada lançamento: commit livre ≥ 4 GB (P8(c)), VM do Docker ≤ 8 GB e disco ≥ 10 GB; alerta de memória sempre vivo (alerta morto = não lança até religar); cada agente derruba os seus containers assim que termina a medição; se a medição apertar, o orquestrador para de lançar e avisa o dono. Sem teto fixo de agentes nem de trabalhos Docker, que o dono revogou em 2026-11-10 (`D-AGENTES-ATE-O-LIMITE-1011`).
 - **Contrato:** §C7 item 18, espelhado no `AGENTS.md`. Reforça o P8(c) do item 7; não o revoga.
+
+## Atualização 2026-12-11 — B-REG-1112: as decisões de 11/12 que faltavam no repositório
+
+Registro diário `B-REG-1112` (redator `reg-1112-cl`, Claude Opus 5.5, nível menor, declarado). Fonte: o registro de decisões do dono que o orquestrador mantém fora do repositório. O #827 já trouxe `D-CONSERTA-O-PONTO-E-SEGUE` e `D-FORCA-TOTAL-COM-GUARDA`; elas não se repetem aqui, só ganham o complemento de citação abaixo. As horas são de São Paulo.
+
+- **Complemento de citação de `D-FORCA-TOTAL-COM-GUARDA`:** a frase de difusão do dono, completa, é *"Documente isso e difunda, noticie para todo mundo."* A entrada acima e o §C7 item 18 traziam a forma curta *"documente isso e difunda"*; o §C7 item 18 do `CLAUDE.md` e do `AGENTS.md` passa a ter a forma completa neste PR (`P-GOV-827-CITACAO-TRUNCADA`).
+- **Complemento de `D-CONSERTA-O-PONTO-E-SEGUE`:** meta do dia dita pelo dono às ~14:10: 20 PRs na `main`.
+
+## D-CLAUDE-APROVA-MAQUETES-M0104B-M0203C (2026-12-11 ~12:20 SP) — Processos, Ficha do processo e Vistoria de pátio sem OS: as 3 opções aprovadas
+
+- **Delegação do dono, literal (11/12):** *"toda a tela que você for conferir, você aprova ou desaprova, mas eu quero ver a tela"* · *"nao vou me meter no seu julgamento, mas quero ver."* · *"posso ate dizer alguma coisa, mas vc que julga"*. E, de 03/12: *"tudo que você aprovar pode seguir"*.
+- **Maquetes do Claude** (`D-DESIGN-SO-CLAUDE`), a partir das telas-modelo e das 3 opções aprovadas de Pátios, da OS no app e da sidebar de produção: `processos-3opcoes.reference.html`, `processo-dossie-3opcoes.reference.html` e `vistoria-patio-sem-os-3opcoes.reference.html` (no repositório pelo #825). As capturas foram enviadas ao dono.
+- **Decisão do Claude, orquestrador:** as 3 opções APROVADAS nas três telas, como aparências pessoais (`D-APARENCIA-POR-USUARIO`, `D-TELAS-SAEM-COM-TRES`); a inicial é a A, a mais fiel à tela que já existe e que vive com o dado que o servidor já tem.
+- **Por quê:** shell e sidebar de produção; indicadores e blocos clicáveis que filtram; linha de uma altura que abre o detalhe embaixo (`D-PADRAO-BLOCOS-CLICAVEIS`); o motivo da restrição em texto além da cor; os estados do §7; PT-BR sem termo técnico; o BI na B; nenhum dado fingido (o quadro de cada opção declara o que falta no backend).
+- **Condições que viram emenda ANTES do código** (`D-EMENDA-ANTES-DO-CODIGO`): (1) M01-04b — "Com restrição ativa" e "Restrição a tratar" exigem contagem de qualquer tipo de restrição no servidor (hoje o filtro `restriction_type` aceita um tipo só); sem ela o número não aparece, e somar consultas por tipo é proibido; (2) M01-04b — os gráficos da B e os painéis da C dependem de agregados que não existem: "sem dado" honesto, ou a fatia de servidor vem antes; (3) M02-03c — o app ainda não chama `GET /mobile/yard-processes`, e a lista do servidor não traz a situação da vistoria nem o nome do pátio e do setor.
+- **Conflito registrado (§A2):** `docs/padrao-de-telas.md` (P2) diz que a tela sai com uma aparência; `D-TELAS-SAEM-COM-TRES` e o `CLAUDE.md` dizem três. Vale o `CLAUDE.md`. Pendência: `P-DOC-PADRAO-TELAS-P2-UMA-APARENCIA`.
+
+## D-CLAUDE-03C-SITUACAO-E-ENTRADA (2026-12-11 ~13:10 SP) — Vistoria de pátio sem OS: blocos da opção C e entrada da lista
+
+- **Decisão de TELA pelo Claude,** sob a delegação do dono de 11/12 (*"vc que julga"*).
+- **Q-03C-SITUACAO:** "A vistoriar" = sem vistoria; "Em andamento" = `in_progress`; "Concluída" = `completed` + `completed_with_divergence` + `pending_acknowledgement`; `cancelled` fica fora dos blocos e a linha mostra "Cancelada". É composição de tela sobre estados que já existem no servidor, sem regra nova. "Aguardando envio" continua estado LOCAL (fila do aparelho), que se sobrepõe ao do servidor na linha.
+- **Q-03C-ENTRADA:** a entrada da lista é um atalho no Início do app, como na maquete aprovada.
+- O dono pode reverter qualquer um dos dois numa linha. Origem: emenda 03c-M (`em-maq-cl-1253`).
+
+## D-CLAUDE-APROVA-MAQUETES-LOTE1-1112 (2026-12-11 ~15:05 SP) — maquetes adiantadas, lote 1: as 3 opções aprovadas
+
+- **Decisão do Claude, por delegação do dono** (*"vc que julga"*), depois do ajuste no ponto (`D-CONSERTA-O-PONTO-E-SEGUE`). As 3 opções aprovadas como aparências por usuário, A como inicial:
+  - `leiloes-3opcoes.reference.html` — APROVADA. Os números fecham entre indicador, gráfico e lista (dezembro: 2 leilões, 28 + 41 = 69 veículos).
+  - `notificacoes-ar-3opcoes.reference.html` (`B-LEG-M08-05`, 05b) — APROVADA. Uma busca só; 9 aguardando = 3 + 2 + 2 + 2 por faixa; detalhe abaixo da linha.
+  - `acervo-legado-3opcoes.reference.html` — APROVADA. Totais fecham (214); sem termo técnico; "Segurança da migração" como aviso.
+- Entraram em `docs/claude-code-handoff/screen-refs/` pelo #833, junto do lote 2.
+
+## D-CLAUDE-APROVA-MAQUETES-LOTE2-1112 (2026-12-11 ~15:20 SP) — maquetes adiantadas, lote 2: as 3 opções aprovadas
+
+- **Decisão do Claude, por delegação do dono** (*"vc que julga"*), depois do ajuste no ponto. As 3 opções aprovadas como aparências por usuário, A como inicial:
+  - `vistoria-correcao-3opcoes.reference.html` — APROVADA. Ressalva para o dev: o painel "Correções no pátio" da C traz o selo "Exemplo" porque a contagem por semana ainda não existe no servidor; na tela de produção ele só entra com o dado real (`P-VISTORIA-CORRECOES-POR-SEMANA`).
+  - `outros-destinos-ordens-judiciais-3opcoes.reference.html` — APROVADA. Todos os totais fecham em 106 (destinos 41 + 23 + 15 + 12 + 9 + 6; meses; faixas de dias; 64 + 42 por pátio).
+  - `nfse-3opcoes.reference.html` — APROVADA. 3 notas = R$ 848,02; com frete e desconto = R$ 934,44 quitados. As cores novas de situação (ciano para "Parada na prefeitura", cinza-escuro para "Sem confirmação") ficam aceitas; o roxo segue reservado a receita.
+- Entraram em `docs/claude-code-handoff/screen-refs/` pelo #833.
+
+## D-DONO-1112-CORRIGE-VISTORIA-IGUAL-AO-VELHO (2026-12-11 ~16:20 SP) — corrige a vistoria de recepção quem vistoria, como no sistema velho
+
+- **Pergunta do orquestrador:** o #824 diz que só gestão e admins corrigem a vistoria de recepção concluída, mas os perfis do legado Operador de pátio, Liberação, Supervisor de pátio e gestão de unidade já têm `impound:inspect` desde 02/12; o operador pode corrigir, ou só a gestão?
+- **Palavras do dono:** *"igual ao velho"*.
+- **Medido no estudo do legado** (fora do repositório, item 026 da conferência de vistoria, fotos e documentos): no sistema velho quem fazia a vistoria a corrigia reenviando-a (`services/salvaVistoria.php:13-30`, `services/recebeVistoria.php:13-41`), e o reenvio sobrescrevia sem rastro.
+- **Aplicação:** a correção da vistoria de recepção concluída fica com quem tem `impound:inspect` (os perfis que vistoriam), como no velho; o código do #824 já é assim. A melhoria do ERP fica: versão nova, motivo obrigatório, autor, nada sobrescrito. Corrige-se o TEXTO do contrato (`API_CONTRACTS.md`, §3.6.4), que dizia "gestão e admins" — feito neste PR (`P-M0210B-TEXTO-PERMISSAO`). **Não muda:** Q5/Q6 (a REABERTURA do checklist do guincheiro pela web é da gestão, e o guincheiro recebe a tarefa).
+
+## D-DONO-1112-M0101-BC1-RECOMENDACAO (2026-12-11 ~16:30 SP) — Outros destinos e Ordens judiciais: nada fica "sem dado"
+
+- **Pergunta:** `P-M01-01-BC-1`, as lacunas de servidor da maquete aprovada de Outros destinos e Ordens judiciais (`B-LEG-M01-01`, fatia 01c).
+- **Palavras do dono:** *"siga a recomendação, priorize nao deixar nada para traz, resolver tudo logo"*.
+- **Aplicação (do orquestrador, declarada):** nada fica como "sem dado". Os itens baratos (filtros por `destination_type`/tipo e por tempo no pátio, o vínculo `origin_process_id` na linha, a flag "termo já emitido") e os agregados dos painéis B e C (série mensal, por vara, por pátio, tendência) entram numa fatia de SERVIDOR própria, a 01b2, depois da 01b (que já está em dev e não é mexida) e antes da 01c (tela). A 01c entrega as 3 aparências com dado real. Somar consultas no navegador continua proibido.
