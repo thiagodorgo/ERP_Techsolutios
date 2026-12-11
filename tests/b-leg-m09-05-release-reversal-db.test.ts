@@ -349,8 +349,8 @@ async function seedRelease(admin: any, opts: { approved: boolean; corruptHash?: 
   const [catalog] = await admin.$queryRaw`INSERT INTO service_catalog (tenant_id, name, service_type, custody_profile_id) VALUES (${tenantId}::uuid, ${`Remoção ${suffix}`}, 'reboque', ${profile.id}::uuid) RETURNING id`;
   const [workOrder] = await admin.$queryRaw`INSERT INTO work_orders (tenant_id, code, title, status, completed_at, service_catalog_id) VALUES (${tenantId}::uuid, ${`WO-${suffix}`}, 'Remoção', 'completed', now(), ${catalog.id}::uuid) RETURNING id`;
   const [process] = await admin.$queryRaw`
-    INSERT INTO impound_processes (tenant_id, profile_id, service_order_id, origin_authority, vehicle_unidentified, unidentified_reason, status, entered_at, custody_seq_head, custody_hash_head)
-    VALUES (${tenantId}::uuid, ${profile.id}::uuid, ${workOrder.id}::uuid, 'Autoridade solicitante', false, NULL, 'RELEASE_IN_PROGRESS', now(), 1, ${"b".repeat(64)})
+    INSERT INTO impound_processes (tenant_id, profile_id, service_order_id, origin_authority, vehicle_plate, vehicle_unidentified, unidentified_reason, status, entered_at, custody_seq_head, custody_hash_head)
+    VALUES (${tenantId}::uuid, ${profile.id}::uuid, ${workOrder.id}::uuid, 'Autoridade solicitante', ${`PLA-${suffix}`}, false, NULL, 'RELEASE_IN_PROGRESS', now(), 1, ${"b".repeat(64)})
     RETURNING id
   `;
   await admin.$executeRaw`
@@ -511,7 +511,7 @@ async function seedOrg(admin: any): Promise<OrgSeed> {
   const [profile] = await admin.$queryRaw`INSERT INTO jurisdiction_profiles (tenant_id, name, scope) VALUES (${tenantId}::uuid, 'Perfil', 'PUBLIC_AGREEMENT') RETURNING id`;
   const [catalog] = await admin.$queryRaw`INSERT INTO service_catalog (tenant_id, name, service_type, custody_profile_id) VALUES (${tenantId}::uuid, 'Remoção', 'reboque', ${profile.id}::uuid) RETURNING id`;
   const [workOrder] = await admin.$queryRaw`INSERT INTO work_orders (tenant_id, code, title, status, completed_at, service_catalog_id, authority_unit_id) VALUES (${tenantId}::uuid, ${`WO-${suffix}`}, 'Remoção', 'completed', now(), ${catalog.id}::uuid, ${child}::uuid) RETURNING id`;
-  const [process] = await admin.$queryRaw`INSERT INTO impound_processes (tenant_id, profile_id, service_order_id, origin_authority, vehicle_unidentified, unidentified_reason, status, entered_at) VALUES (${tenantId}::uuid, ${profile.id}::uuid, ${workOrder.id}::uuid, 'Autoridade solicitante', false, NULL, 'ACTIVE_CUSTODY', now()) RETURNING id`;
+  const [process] = await admin.$queryRaw`INSERT INTO impound_processes (tenant_id, profile_id, service_order_id, origin_authority, vehicle_plate, vehicle_unidentified, unidentified_reason, status, entered_at) VALUES (${tenantId}::uuid, ${profile.id}::uuid, ${workOrder.id}::uuid, 'Autoridade solicitante', ${`PLA-${suffix}`}, false, NULL, 'ACTIVE_CUSTODY', now()) RETURNING id`;
   const [release] = await admin.$queryRaw`INSERT INTO impound_releases (tenant_id, process_id, kind, status, recipient_name) VALUES (${tenantId}::uuid, ${process.id}::uuid, 'STANDARD', 'IN_PROGRESS', 'Fulano') RETURNING id`;
   await admin.$executeRaw`INSERT INTO authority_removal_requests (tenant_id, credential_id, work_order_id, plate, status) VALUES (${tenantId}::uuid, ${credChild}::uuid, ${workOrder.id}::uuid, 'ABC1D23', 'DISPATCHED')`;
 

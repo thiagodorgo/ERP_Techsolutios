@@ -144,8 +144,7 @@ if (!connectionString) {
   }
 
   test("B-LEG-M09-05 D1: migrate deploy cria a tabela, RLS FORCE, policy, CHECKs, únicos, FKs e trigger", async () => {
-    const [{ PrismaPg }, { PrismaClient }] = await Promise.all([import("@prisma/adapter-pg"), import("@prisma/client")]);
-    admin = new PrismaClient({ adapter: new PrismaPg({ connectionString: connectionString! }) });
+    admin = createPrismaClient(connectionString!);
     const source = new URL(connectionString!);
     const base = decodeURIComponent(source.pathname.replace(/^\//, "")) || "postgres";
     databaseName = `${base}_m0905_release_reversal_${randomUUID().replaceAll("-", "").slice(0, 8)}`.slice(0, 63);
@@ -182,7 +181,7 @@ if (!connectionString) {
 
   test("B-LEG-M09-05 D3: papel NOSUPERUSER NOBYPASSRLS sem GUC vê zero; com o GUC de A não vê B", async () => {
     assert.ok(admin && db, "depende do D1/D2");
-    const role = await createEphemeralRole(admin, targetUrl(), (url: string) => createPrismaClient(url));
+    const role = await createEphemeralRole(db, targetUrl(), (url: string) => createPrismaClient(url));
     try {
       const posture = (await role.client.$queryRawUnsafe(
         `SELECT rolsuper, rolbypassrls FROM pg_roles WHERE rolname = current_user`,
