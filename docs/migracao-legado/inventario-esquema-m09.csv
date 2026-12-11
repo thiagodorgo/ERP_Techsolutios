@@ -27,7 +27,7 @@ atendimento.at_aberto;COL;F3v2/veiculos;trabalho → WorkOrder;sim;ativo;M09
 atendimento.at_em_atendimento;COL;F3v2/veiculos;trabalho → WorkOrder;sim;ativo;M09
 atendimento.at_chegou;COL;F3v2/veiculos;trabalho → WorkOrder;sim;ativo;M09
 atendimento.at_status;COL;F3v2/veiculos;correspondencia → LegacyRecordMap;sim;ativo;M09
-atendimento.at_tipo_guincho;COL;F3v2/veiculos;sem_destino → (sem destino);sim;sempre_vazia;M09
+atendimento.at_tipo_guincho;COL;F3v2/veiculos;trabalho → WorkOrder;sim;sempre_vazia;M09
 atendimento.at_tipo_ocorrencia;COL;F3v2/veiculos;trabalho → WorkOrder;sim;ativo;M09
 atendimento.at_motorista_latitude_atual;COL;F3v2/veiculos;trabalho → FieldDispatchEvent;sim;ativo;M09
 atendimento.at_motorista_longitude_atual;COL;F3v2/veiculos;trabalho → FieldDispatchEvent;sim;ativo;M09
@@ -36,13 +36,13 @@ atendimento.at_tempo_ate_chegada_atual;COL;F3v2/veiculos;historico → Historica
 atendimento.at_endereco;COL;F3v2/veiculos;trabalho → WorkOrder;sim;ativo;M09
 atendimento.at_usuario_visualizou;COL;F3v2/veiculos;historico → HistoricalRecord;nao;ativo;M09
 atendimento.at_hora_visualizacao;COL;F3v2/veiculos;historico → HistoricalRecord;nao;sempre_vazia;M09
-atendimento.at_veic_tipo;COL;F3v2/veiculos;correspondencia → LegacyRecordMap;nao;ativo;M09
+atendimento.at_veic_tipo;COL;F3v2/veiculos;trabalho → AuthorityRemovalRequest;nao;ativo;M09
 atendimento.at_veic_placa;COL;F3v2/veiculos;sem_destino → (sem destino);sim;sempre_vazia;M09
-atendimento.at_veic_marca;COL;F3v2/veiculos;sem_destino → (sem destino);sim;sempre_vazia;M09
-atendimento.at_veic_modelo;COL;F3v2/veiculos;sem_destino → (sem destino);sim;sempre_vazia;M09
-atendimento.at_veic_obs;COL;F3v2/veiculos;sem_destino → (sem destino);sim;sempre_vazia;M09
+atendimento.at_veic_marca;COL;F3v2/veiculos;trabalho → AuthorityRemovalRequest;sim;sempre_vazia;M09
+atendimento.at_veic_modelo;COL;F3v2/veiculos;trabalho → AuthorityRemovalRequest;sim;sempre_vazia;M09
+atendimento.at_veic_obs;COL;F3v2/veiculos;trabalho → AuthorityRemovalRequest;sim;sempre_vazia;M09
 atendimento.at_patio;COL;F3v2/veiculos;sem_destino → (sem destino);sim;sempre_vazia;M09
-atendimento.at_quant_veic;COL;F3v2/veiculos;sem_destino → (sem destino);sim;sempre_vazia;M09
+atendimento.at_quant_veic;COL;F3v2/veiculos;trabalho → AuthorityRemovalRequest;sim;sempre_vazia;M09
 atendimento_seguradora.at_id;COL;F3v2/veiculos;correspondencia → LegacyRecordMap;nao;sem_uso_no_codigo;M09
 atendimento_seguradora.at_usuario;COL;F3v2/veiculos;correspondencia → LegacyRecordMap;nao;sem_uso_no_codigo;M09
 atendimento_seguradora.at_data;COL;F3v2/veiculos;trabalho → WorkOrder;sim;sem_uso_no_codigo;M09
