@@ -1,6 +1,6 @@
 // B-LEG-M08-06 (§7.2) — documentos de saída contra o Postgres 16 real (job `backend-postgres`).
 //
-// O que este arquivo prova: os objetos de banco da migração 20261207120000 nascem com o NOME e o TEXTO
+// O que este arquivo prova: os objetos de banco da migração 20261211120000 nascem com o NOME e o TEXTO
 // INTEIRO esperados (constraintdef, indexdef, triggerdef, functiondef e o qual/with_check da policy),
 // a RLS é ENABLE+FORCE e isola de fato sob papel NOSUPERUSER NOBYPASSRLS, as FKs de três colunas
 // recusam id de outra organização, os CHECKs recusam tipo/papel fora do conjunto e o par papel×id,

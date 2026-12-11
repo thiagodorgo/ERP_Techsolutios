@@ -24,6 +24,7 @@ const ESTADOS = [
   "AUCTION_CLOSED",
   "DIRECT_RECYCLING",
   "JUDICIAL_HOLD",
+  "TRANSFERRED_OUT",
   "CLOSED",
 ] as const;
 
@@ -49,7 +50,7 @@ const PERMITIDOS: Record<string, readonly string[]> = {
   ],
 };
 
-const SEMPRE_RECUSADOS = ["IN_REMOVAL", "RECEPTION", "JUDICIAL_HOLD", "DIRECT_RECYCLING", "CLOSED"];
+const SEMPRE_RECUSADOS = ["IN_REMOVAL", "RECEPTION", "JUDICIAL_HOLD", "DIRECT_RECYCLING", "TRANSFERRED_OUT", "CLOSED"];
 
 function processo(status: string, enteredAt: Date | undefined) {
   return { status, enteredAt } as never;

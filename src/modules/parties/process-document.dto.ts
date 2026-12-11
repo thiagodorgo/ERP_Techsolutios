@@ -28,6 +28,7 @@ const STATUS_LABELS: Record<ImpoundStatus, string> = {
   AUCTION_CLOSED: "Leilão encerrado",
   DIRECT_RECYCLING: "Reciclagem direta",
   JUDICIAL_HOLD: "Bloqueio judicial",
+  TRANSFERRED_OUT: "Transferido",
   CLOSED: "Encerrado",
 };
 

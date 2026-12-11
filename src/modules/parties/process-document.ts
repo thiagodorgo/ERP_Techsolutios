@@ -19,15 +19,17 @@ import type { ProcessPartyRole, SnapshotContact } from "./process-party.types.js
 //
 // De-para declarado (§3.3 do plano): o velho guardava por ve_status numérico
 // (5 Em Pátio · 6 Retirado pelo proprietário · 7 Em processo de leilão · 9 Débitos quitados ·
-// 11 Liberado por leilão). O ERP tem 14 estados e não há tabela de de-para na main; a construção aqui
-// é por COMPLEMENTO: allowedStatusesFor devolve os 14 estados menos os sempre-recusados menos os
+// 11 Liberado por leilão). O ERP tem 15 estados e não há tabela de de-para na main; a construção aqui
+// é por COMPLEMENTO: allowedStatusesFor devolve os 15 estados menos os sempre-recusados menos os
 // recusados só daquele documento. RELEASED_FOR_REPAIR entra apenas no Termo da Oficina — superioridade
 // declarada (o ERP tem estado próprio de saída para reparo, que é exatamente o caso daquele termo).
+// TRANSFERRED_OUT (#805) ≈ velho 10 "Removido outros destinos", fora das guardas do velho ⇒ recusado nos três.
 export const ALWAYS_DENIED_EXIT_STATUSES: readonly ImpoundStatus[] = [
   "IN_REMOVAL",
   "RECEPTION",
   "JUDICIAL_HOLD",
   "DIRECT_RECYCLING",
+  "TRANSFERRED_OUT",
   "CLOSED",
 ];
 

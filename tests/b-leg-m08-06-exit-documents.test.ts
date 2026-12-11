@@ -83,6 +83,7 @@ const ESTADOS = [
   "AUCTION_CLOSED",
   "DIRECT_RECYCLING",
   "JUDICIAL_HOLD",
+  "TRANSFERRED_OUT",
   "CLOSED",
 ] as const;
 const PERMITIDOS: Record<string, readonly string[]> = {
