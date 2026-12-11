@@ -67,6 +67,10 @@ if (!connectionString) {
             firstDraft.id,
             { reason: "ativação inicial" },
           );
+          const firstActiveBeforeSwap =
+            await admin.payoutRule.findUniqueOrThrow({
+              where: { id: firstActive.id },
+            });
           const replacement = await baseService.createDraftRule(actor, {
             yardId: fixture.yardA,
             scope: "YARD",
@@ -107,8 +111,10 @@ if (!connectionString) {
             where: { id: firstActive.id },
           });
           assert.equal(archived.status, "ARCHIVED");
-          assert.equal(archived.percentage.toFixed(6), "10.250000");
-          assert.equal(archived.reason, "ativação inicial");
+          assert.deepEqual(
+            immutableRuleContent(archived),
+            immutableRuleContent(firstActiveBeforeSwap),
+          );
           assert.equal(activated.version, 2);
           assert.equal(activated.supersedesRuleId, firstActive.id);
           assert.equal(activated.reason, "troca confirmada");
@@ -479,6 +485,27 @@ async function snapshotRules(
     effectiveTo: row.effective_to?.toISOString() ?? null,
     updatedBy: row.updated_by,
   }));
+}
+
+function immutableRuleContent(row: Prisma.PayoutRuleGetPayload<object>) {
+  return {
+    id: row.id,
+    tenantId: row.tenant_id,
+    yardId: row.yard_id,
+    scope: row.scope,
+    yardPriceSheetId: row.yard_price_sheet_id,
+    priceSheetItemId: row.price_sheet_item_id,
+    recipientId: row.recipient_id,
+    percentage: row.percentage.toFixed(6),
+    version: row.version,
+    supersedesRuleId: row.supersedes_rule_id,
+    reason: row.reason,
+    confirmedBy: row.confirmed_by,
+    confirmedAt: row.confirmed_at?.toISOString() ?? null,
+    effectiveFrom: row.effective_from?.toISOString() ?? null,
+    createdBy: row.created_by,
+    createdAt: row.created_at.toISOString(),
+  };
 }
 
 async function insertDraftDirect(

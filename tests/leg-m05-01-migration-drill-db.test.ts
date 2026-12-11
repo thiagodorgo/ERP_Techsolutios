@@ -94,12 +94,18 @@ if (!connectionString) {
             await tx.$executeRawUnsafe(
               `SET LOCAL search_path TO "${schema}", public`,
             );
-            await tx.$executeRawUnsafe(`
-              CREATE TABLE tenants (id uuid PRIMARY KEY);
-              CREATE TABLE yards (id uuid NOT NULL, tenant_id uuid NOT NULL, PRIMARY KEY (id), UNIQUE (tenant_id, id));
-              CREATE TABLE yard_price_sheets (id uuid NOT NULL, tenant_id uuid NOT NULL, yard_id uuid NOT NULL, PRIMARY KEY (id), UNIQUE (tenant_id, id));
-              CREATE TABLE yard_price_sheet_items (id uuid NOT NULL, tenant_id uuid NOT NULL, yard_price_sheet_id uuid NOT NULL, PRIMARY KEY (id), UNIQUE (tenant_id, id));
-            `);
+            await tx.$executeRawUnsafe(
+              "CREATE TABLE tenants (id uuid PRIMARY KEY)",
+            );
+            await tx.$executeRawUnsafe(
+              "CREATE TABLE yards (id uuid NOT NULL, tenant_id uuid NOT NULL, PRIMARY KEY (id), UNIQUE (tenant_id, id))",
+            );
+            await tx.$executeRawUnsafe(
+              "CREATE TABLE yard_price_sheets (id uuid NOT NULL, tenant_id uuid NOT NULL, yard_id uuid NOT NULL, PRIMARY KEY (id), UNIQUE (tenant_id, id))",
+            );
+            await tx.$executeRawUnsafe(
+              "CREATE TABLE yard_price_sheet_items (id uuid NOT NULL, tenant_id uuid NOT NULL, yard_price_sheet_id uuid NOT NULL, PRIMARY KEY (id), UNIQUE (tenant_id, id))",
+            );
             for (const statement of statements.slice(0, prefix)) {
               await tx.$executeRawUnsafe(statement);
             }

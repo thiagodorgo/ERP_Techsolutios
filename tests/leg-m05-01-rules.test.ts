@@ -11,7 +11,10 @@ const actor = (tenantId: string) => ({ tenantId, userId: randomUUID() });
 
 test("T-01: DRAFT confirmado por pátio preserva zero ACTIVE e ausência continua ausente", async () => {
   const repository = new InMemoryPayoutRepository();
-  const service = new PayoutService(repository, () => new Date("2026-12-11T12:00:00.000Z"));
+  const service = new PayoutService(
+    repository,
+    () => new Date("2026-12-11T12:00:00.000Z"),
+  );
   const tenantId = randomUUID();
   const yardId = randomUUID();
   const user = actor(tenantId);
@@ -21,7 +24,6 @@ test("T-01: DRAFT confirmado por pátio preserva zero ACTIVE e ausência continu
     displayName: "Pátio sintético",
     paymentAccountRef: "acct_synthetic_01",
   });
-  await service.confirmRecipientAccount(user, recipient.id);
   const draft = await service.createDraftRule(user, {
     yardId,
     scope: "YARD",
@@ -31,15 +33,32 @@ test("T-01: DRAFT confirmado por pátio preserva zero ACTIVE e ausência continu
   });
 
   assert.equal(draft.status, "DRAFT");
-  assert.equal(await service.getActiveRule(user, { yardId, scope: "YARD" }), null);
+  assert.equal(
+    await service.getActiveRule(user, { yardId, scope: "YARD" }),
+    null,
+  );
+  await assert.rejects(
+    service.activateDraftRule(user, draft.id, {
+      reason: "não pode ativar antes da confirmação",
+    }),
+    (error: unknown) =>
+      typeof error === "object" &&
+      error !== null &&
+      "reason" in error &&
+      (error as { reason?: unknown }).reason === "recipient_not_eligible",
+  );
 
+  await service.confirmRecipientAccount(user, recipient.id);
   const active = await service.activateDraftRule(user, draft.id, {
     reason: "Percentual confirmado pelo cliente",
   });
   assert.equal(active.status, "ACTIVE");
   assert.equal(active.percentage, "0.000000");
   assert.equal(active.version, 1);
-  assert.equal((await service.getActiveRule(user, { yardId, scope: "YARD" }))?.id, active.id);
+  assert.equal(
+    (await service.getActiveRule(user, { yardId, scope: "YARD" }))?.id,
+    active.id,
+  );
   assert.equal(
     await service.getActiveRule(user, { yardId: randomUUID(), scope: "YARD" }),
     null,
@@ -70,6 +89,13 @@ test("T-08: campos mortos do legado não ativam nem importam regra operacional",
 
   assert.equal(draft.status, "DRAFT");
   assert.equal(draft.percentage, "12.500000");
-  assert.equal(await service.getActiveRule(user, { yardId, scope: "YARD" }), null);
-  assert.equal(repository.listRules(tenantId).length, 1, "não nasce regra paralela a partir dos campos mortos");
+  assert.equal(
+    await service.getActiveRule(user, { yardId, scope: "YARD" }),
+    null,
+  );
+  assert.equal(
+    repository.listRules(tenantId).length,
+    1,
+    "não nasce regra paralela a partir dos campos mortos",
+  );
 });
