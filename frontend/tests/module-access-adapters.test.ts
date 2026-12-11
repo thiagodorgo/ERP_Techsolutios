@@ -40,6 +40,22 @@ test("grantedModuleKeys deduplica módulos com view e edit", async () => {
   assert.deepEqual(keys.sort(), ["estoque", "financeiro"]);
 });
 
+test("claims de módulo malformados ou desconhecidos são ignorados", async () => {
+  const { extractModuleAccess, grantedModuleKeys } = await import("../src/modules/auth/auth.adapter");
+  const invalidRoles = [
+    "module_",
+    "module__view",
+    "module_financeiro",
+    "module_financeiro_admin",
+    "module_desconhecido_view",
+    "module_constructor_edit",
+    "module___proto___view",
+  ];
+
+  assert.deepEqual(extractModuleAccess(invalidRoles), []);
+  assert.deepEqual(grantedModuleKeys(invalidRoles), []);
+});
+
 // ── isModuleRole, profileRolesOnly, countModuleAccessRoles ──
 
 test("isModuleRole identifica papéis de módulo", async () => {
@@ -82,7 +98,7 @@ test("formatUserRoles omite papéis module_* dos chips de perfil", async () => {
   const { formatUserRoles } = await import("../src/modules/users/users.adapter");
 
   const label = formatUserRoles(["tenant_admin", "module_financeiro_view", "module_patios_edit"]);
-  assert.ok(!label.includes("module_"), `label não deve conter "module_": ${label}`);
+  assert.equal(label, "Administrador");
   assert.ok(label.length > 0 && label !== "—", "deve ter ao menos o rótulo do perfil");
 });
 
@@ -120,6 +136,33 @@ test("MODULE_NAV — cada módulo tem ao menos 1 NavItem com path", async () => 
       );
     }
   }
+});
+
+test("buildSidebarNav não duplica itens já presentes no menu do papel", async () => {
+  const { buildSidebarNav, MODULE_NAV } = await import("../src/layouts/appSidebarNav");
+  const nav = buildSidebarNav(["Financeiro"], new Set(), null, ["financeiro"]);
+  const paths = nav.flatMap((group) => group.items.map((item) => item.path));
+
+  for (const item of MODULE_NAV.financeiro) {
+    assert.equal(
+      paths.filter((path) => path === item.path).length,
+      1,
+      `${item.path} deve aparecer uma única vez`,
+    );
+  }
+});
+
+test("buildSidebarNav ignora chaves herdadas de Object.prototype", async () => {
+  const { buildSidebarNav } = await import("../src/layouts/appSidebarNav");
+  const base = buildSidebarNav(["Supervisor"]);
+  const withInvalidKeys = buildSidebarNav(
+    ["Supervisor"],
+    new Set(),
+    null,
+    ["constructor", "__proto__", "toString", "valueOf"],
+  );
+
+  assert.deepEqual(withInvalidKeys, base);
 });
 
 // ── ACCESS_MODULE_ROLE_PREFIX ──

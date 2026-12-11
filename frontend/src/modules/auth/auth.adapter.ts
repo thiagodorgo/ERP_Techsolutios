@@ -606,29 +606,55 @@ const rolePermissions: Record<string, string[]> = {
 // A sessão guarda a lista e a sidebar a consome (via buildSidebarNav grantedModules).
 export type ModuleAccess = { readonly module: string; readonly level: "view" | "edit" };
 
+const VALID_MODULE_KEYS = new Set([
+  "painel",
+  "os",
+  "despacho",
+  "orcamentos",
+  "vistorias",
+  "frota",
+  "cadastros",
+  "estoque",
+  "financeiro",
+  "remuneracoes",
+  "patios",
+  "telemetria",
+]);
+
+function parseModuleAccessRole(role: string): ModuleAccess | null {
+  const PREFIX = "module_";
+  if (!role.startsWith(PREFIX)) return null;
+
+  const rest = role.slice(PREFIX.length);
+  let module: string;
+  let level: ModuleAccess["level"];
+  if (rest.endsWith("_view")) {
+    module = rest.slice(0, -5);
+    level = "view";
+  } else if (rest.endsWith("_edit")) {
+    module = rest.slice(0, -5);
+    level = "edit";
+  } else {
+    return null;
+  }
+
+  return VALID_MODULE_KEYS.has(module) ? { module, level } : null;
+}
+
 export function extractModuleAccess(backendRoles: readonly string[]): ModuleAccess[] {
   const result: ModuleAccess[] = [];
-  const PREFIX = "module_";
   for (const role of backendRoles) {
-    if (!role.startsWith(PREFIX)) continue;
-    const rest = role.slice(PREFIX.length);
-    if (rest.endsWith("_view")) {
-      result.push({ module: rest.slice(0, -5), level: "view" });
-    } else if (rest.endsWith("_edit")) {
-      result.push({ module: rest.slice(0, -5), level: "edit" });
-    }
+    const access = parseModuleAccessRole(role);
+    if (access) result.push(access);
   }
   return result;
 }
 
 export function grantedModuleKeys(backendRoles: readonly string[]): string[] {
   const modules = new Set<string>();
-  const PREFIX = "module_";
   for (const role of backendRoles) {
-    if (!role.startsWith(PREFIX)) continue;
-    const rest = role.slice(PREFIX.length);
-    if (rest.endsWith("_view")) modules.add(rest.slice(0, -5));
-    else if (rest.endsWith("_edit")) modules.add(rest.slice(0, -5));
+    const access = parseModuleAccessRole(role);
+    if (access) modules.add(access.module);
   }
   return [...modules];
 }

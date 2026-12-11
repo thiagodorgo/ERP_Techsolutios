@@ -390,8 +390,8 @@ export function buildSidebarNav(
 
   const extraItems: NavItem[] = [];
   for (const moduleKey of grantedModules) {
+    if (!Object.hasOwn(MODULE_NAV, moduleKey)) continue;
     const items = MODULE_NAV[moduleKey];
-    if (!items) continue;
     for (const item of items) {
       if (!existingPaths.has(item.path) && MVP_NAV_PATHS.has(item.path) && !hidden.has(item.path)) {
         extraItems.push(item);
