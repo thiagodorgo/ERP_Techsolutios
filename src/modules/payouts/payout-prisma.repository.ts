@@ -18,6 +18,7 @@ type PrismaExecutor = PrismaClient | Prisma.TransactionClient;
 
 type PayoutRepositoryFaults = {
   readonly afterArchive?: () => void | Promise<void>;
+  readonly beforeActivationScopeLock?: () => void | Promise<void>;
   readonly afterActivationScopeLock?: () => void | Promise<void>;
 };
 
@@ -139,6 +140,7 @@ export class PrismaPayoutRepository {
     const draft = draftRows[0];
     if (!draft) return undefined;
 
+    await this.faults.beforeActivationScopeLock?.();
     await this.lockScope(mapRule(draft));
     await this.faults.afterActivationScopeLock?.();
     const activeRows = await this.client.$queryRaw<PayoutRuleRecord[]>`
@@ -152,15 +154,17 @@ export class PrismaPayoutRepository {
       FOR UPDATE
     `;
     const current = activeRows[0];
+    // A-01: o instante da troca so e lido agora, com a trava de escopo e a versao vigente em maos.
+    const occurredAt = input.now();
 
     if (current) {
       await this.client.payoutRule.update({
         where: { id: current.id },
         data: {
           status: "ARCHIVED",
-          effective_to: input.occurredAt,
+          effective_to: occurredAt,
           updated_by: input.actorId,
-          updated_at: input.occurredAt,
+          updated_at: occurredAt,
         },
       });
     }
@@ -169,7 +173,7 @@ export class PrismaPayoutRepository {
       data: {
         status: "ARCHIVED",
         updated_by: input.actorId,
-        updated_at: input.occurredAt,
+        updated_at: occurredAt,
       },
     });
     await this.faults.afterArchive?.();
@@ -188,12 +192,12 @@ export class PrismaPayoutRepository {
         supersedes_rule_id: current?.id ?? null,
         reason: input.reason,
         confirmed_by: input.actorId,
-        confirmed_at: input.occurredAt,
-        effective_from: input.occurredAt,
+        confirmed_at: occurredAt,
+        effective_from: occurredAt,
         created_by: input.actorId,
         updated_by: input.actorId,
-        created_at: input.occurredAt,
-        updated_at: input.occurredAt,
+        created_at: occurredAt,
+        updated_at: occurredAt,
       },
     });
     return mapRule(created);

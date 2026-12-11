@@ -77,6 +77,10 @@ CREATE TABLE "payout_rules" (
     "status" <> 'ACTIVE'
     OR ("version" > 0 AND "confirmed_by" IS NOT NULL AND "confirmed_at" IS NOT NULL AND "effective_from" IS NOT NULL)
   ),
+  CONSTRAINT "payout_rules_effective_order_check" CHECK (
+    "effective_to" IS NULL
+    OR ("effective_from" IS NOT NULL AND "effective_to" >= "effective_from")
+  ),
   CONSTRAINT "payout_rules_tenant_id_fkey"
     FOREIGN KEY ("tenant_id") REFERENCES "tenants"("id") ON DELETE RESTRICT ON UPDATE CASCADE,
   CONSTRAINT "payout_rules_tenant_yard_fkey"
@@ -180,6 +184,24 @@ $$;
 CREATE TRIGGER "payout_rules_eligible_recipient_trigger"
 BEFORE INSERT OR UPDATE OF "status", "recipient_id" ON "payout_rules"
 FOR EACH ROW EXECUTE FUNCTION "payout_rules_guard_eligible_recipient"();
+
+-- Sem DELETE fisico de regra, versao ou recebedor: a regra sai de cena por status, nunca some da tabela.
+CREATE FUNCTION "payout_guard_no_physical_delete"()
+RETURNS TRIGGER
+LANGUAGE plpgsql
+AS $$
+BEGIN
+  RAISE EXCEPTION 'payout_physical_delete_forbidden' USING ERRCODE = '23514';
+END;
+$$;
+
+CREATE TRIGGER "payout_rules_no_delete_trigger"
+BEFORE DELETE ON "payout_rules"
+FOR EACH ROW EXECUTE FUNCTION "payout_guard_no_physical_delete"();
+
+CREATE TRIGGER "payout_recipients_no_delete_trigger"
+BEFORE DELETE ON "payout_recipients"
+FOR EACH ROW EXECUTE FUNCTION "payout_guard_no_physical_delete"();
 
 ALTER TABLE "payout_recipients" ENABLE ROW LEVEL SECURITY;
 ALTER TABLE "payout_recipients" FORCE ROW LEVEL SECURITY;

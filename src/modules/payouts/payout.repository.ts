@@ -29,7 +29,12 @@ export type ActivatePayoutDraftRecord = {
   readonly draftRuleId: string;
   readonly reason: string;
   readonly actorId: string;
-  readonly occurredAt: Date;
+  /**
+   * Relogio da troca. O repositorio le o instante DEPOIS de pegar a trava de escopo e a versao vigente,
+   * dentro da transacao: lido antes, quem entra em segundo na trava pode arquivar a versao vigente com um
+   * `effective_to` anterior ao `effective_from` dela (vigencia invertida e sobreposta, A-01).
+   */
+  readonly now: () => Date;
 };
 
 export interface PayoutRepository {
@@ -132,9 +137,10 @@ export class InMemoryPayoutRepository implements PayoutRepository {
 
   async activateDraftRule(input: ActivatePayoutDraftRecord): Promise<PayoutRule | undefined> {
     const draft = await this.findRule(input.tenantId, input.draftRuleId);
-    if (!draft) return undefined;
+    if (!draft || draft.status !== "DRAFT") return undefined;
     const active = await this.getActiveRule(draft);
-    const archivedAt = input.occurredAt;
+    const occurredAt = input.now();
+    const archivedAt = occurredAt;
     if (active) {
       this.rules.set(active.id, {
         ...active,
@@ -158,12 +164,12 @@ export class InMemoryPayoutRepository implements PayoutRepository {
       supersedesRuleId: active?.id,
       reason: input.reason,
       confirmedBy: input.actorId,
-      confirmedAt: input.occurredAt,
-      effectiveFrom: input.occurredAt,
+      confirmedAt: occurredAt,
+      effectiveFrom: occurredAt,
       createdBy: input.actorId,
       updatedBy: input.actorId,
-      createdAt: input.occurredAt,
-      updatedAt: input.occurredAt,
+      createdAt: occurredAt,
+      updatedAt: occurredAt,
     };
     this.rules.set(activated.id, activated);
     return activated;

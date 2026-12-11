@@ -380,6 +380,198 @@ if (!connectionString) {
           );
         },
       );
+      await t.test(
+        "T-04 A-01/A-04 duas primeiras ativações concorrentes sem ACTIVE prévia: uma versão vigente em qualquer instante",
+        async () => {
+          await runActivationRace(admin, role, fixture, fixture.yardRaceFirst, {
+            withPriorActive: false,
+            clockStart: Date.parse("2026-12-11T15:00:00.000Z"),
+          });
+        },
+      );
+
+      await t.test(
+        "T-04 A-01 troca concorrente com ACTIVE prévia: instante lido dentro da trava, sem vigência invertida nem sobreposta",
+        async () => {
+          await runActivationRace(admin, role, fixture, fixture.yardRaceSwap, {
+            withPriorActive: true,
+            clockStart: Date.parse("2026-12-11T16:00:00.000Z"),
+          });
+        },
+      );
+
+      await t.test(
+        "T-02 A-01 banco recusa effective_to anterior a effective_from (CHECK de ordem da vigência)",
+        async () => {
+          const service = new PayoutService(
+            new RlsPrismaPayoutRepository(role.client),
+          );
+          const recipient = await service.createRecipient(fixture.actorA, {
+            yardId: fixture.yardOrder,
+            displayName: "Recebedor da ordem de vigência",
+          });
+          const from = new Date("2026-12-11T15:00:05.000Z");
+          await assert.rejects(
+            insertArchivedWindowDirect(role.client, fixture, {
+              recipientId: recipient.id,
+              effectiveFrom: from,
+              effectiveTo: new Date("2026-12-11T15:00:00.000Z"),
+            }),
+            (error: unknown) =>
+              postgresCode(error) === "23514" &&
+              String((error as { message?: unknown })?.message ?? error).includes(
+                "payout_rules_effective_order_check",
+              ),
+          );
+          await assert.rejects(
+            insertArchivedWindowDirect(role.client, fixture, {
+              recipientId: recipient.id,
+              effectiveFrom: null,
+              effectiveTo: from,
+            }),
+            (error: unknown) => postgresCode(error) === "23514",
+          );
+          assert.equal(
+            await countRules(admin, fixture.tenantA, fixture.yardOrder),
+            0,
+            "nenhuma linha invertida persistiu",
+          );
+          // controle positivo: a mesma escrita com a ordem certa (inclusive janela de duração zero) passa
+          await insertArchivedWindowDirect(role.client, fixture, {
+            recipientId: recipient.id,
+            effectiveFrom: from,
+            effectiveTo: from,
+          });
+          assert.equal(
+            await countRules(admin, fixture.tenantA, fixture.yardOrder),
+            1,
+          );
+          const checks = await admin.$queryRaw<
+            Array<{ conname: string; definition: string }>
+          >`
+          SELECT conname, pg_get_constraintdef(oid, true) AS definition
+          FROM pg_constraint
+          WHERE conname = 'payout_rules_effective_order_check'
+        `;
+          assert.deepEqual(
+            checks.map((row) => row.conname),
+            ["payout_rules_effective_order_check"],
+          );
+          assert.equal(
+            normalizeDefinition(checks[0]?.definition),
+            normalizeDefinition(
+              "CHECK (effective_to IS NULL OR effective_from IS NOT NULL AND effective_to >= effective_from)",
+            ),
+          );
+        },
+      );
+
+      await t.test(
+        "T-02 A-02 papel de runtime não apaga regra nem recebedor (sem DELETE físico)",
+        async () => {
+          const service = new PayoutService(
+            new RlsPrismaPayoutRepository(role.client),
+          );
+          const recipient = await createConfirmedRecipient(
+            service,
+            fixture.actorA,
+            fixture.yardDelete,
+          );
+          const firstDraft = await service.createDraftRule(fixture.actorA, {
+            yardId: fixture.yardDelete,
+            scope: "YARD",
+            recipientId: recipient.id,
+            percentage: "4",
+            reason: "regra que não pode sumir",
+          });
+          const active = await service.activateDraftRule(
+            fixture.actorA,
+            firstDraft.id,
+            { reason: "vigente" },
+          );
+          const pendingDraft = await service.createDraftRule(fixture.actorA, {
+            yardId: fixture.yardDelete,
+            scope: "YARD",
+            recipientId: recipient.id,
+            percentage: "5",
+            reason: "rascunho que não pode sumir",
+          });
+          const loneRecipient = await service.createRecipient(fixture.actorA, {
+            yardId: fixture.yardDelete,
+            displayName: "Recebedor sem regra",
+          });
+          const rulesBefore = await snapshotRules(
+            admin,
+            fixture.tenantA,
+            fixture.yardDelete,
+          );
+          const recipientsBefore = await countRecipients(
+            admin,
+            fixture.tenantA,
+            fixture.yardDelete,
+          );
+          assert.equal(rulesBefore.length, 3);
+          assert.equal(recipientsBefore, 2);
+
+          for (const id of [active.id, firstDraft.id, pendingDraft.id]) {
+            await assert.rejects(
+              deleteDirect(role.client, fixture.tenantA, "payout_rules", id),
+              (error: unknown) => isPhysicalDeleteRefusal(error),
+              `DELETE da regra ${id} tinha de ser recusado`,
+            );
+          }
+          await assert.rejects(
+            deleteAllDirect(role.client, fixture.tenantA, "payout_rules"),
+            (error: unknown) => isPhysicalDeleteRefusal(error),
+          );
+          for (const id of [loneRecipient.id, recipient.id]) {
+            await assert.rejects(
+              deleteDirect(role.client, fixture.tenantA, "payout_recipients", id),
+              (error: unknown) => isPhysicalDeleteRefusal(error),
+              `DELETE do recebedor ${id} tinha de ser recusado`,
+            );
+          }
+
+          assert.deepEqual(
+            await snapshotRules(admin, fixture.tenantA, fixture.yardDelete),
+            rulesBefore,
+          );
+          assert.equal(
+            await countRecipients(admin, fixture.tenantA, fixture.yardDelete),
+            recipientsBefore,
+          );
+
+          const triggers = await admin.$queryRaw<
+            Array<{ tgname: string; definition: string }>
+          >`
+          SELECT tgname, pg_get_triggerdef(oid, true) AS definition
+          FROM pg_trigger
+          WHERE tgname IN ('payout_rules_no_delete_trigger', 'payout_recipients_no_delete_trigger')
+            AND NOT tgisinternal
+          ORDER BY tgname
+        `;
+          assert.deepEqual(
+            triggers.map((row) => ({
+              tgname: row.tgname,
+              definition: normalizeDefinition(row.definition),
+            })),
+            [
+              {
+                tgname: "payout_recipients_no_delete_trigger",
+                definition: normalizeDefinition(
+                  "CREATE TRIGGER payout_recipients_no_delete_trigger BEFORE DELETE ON payout_recipients FOR EACH ROW EXECUTE FUNCTION payout_guard_no_physical_delete()",
+                ),
+              },
+              {
+                tgname: "payout_rules_no_delete_trigger",
+                definition: normalizeDefinition(
+                  "CREATE TRIGGER payout_rules_no_delete_trigger BEFORE DELETE ON payout_rules FOR EACH ROW EXECUTE FUNCTION payout_guard_no_physical_delete()",
+                ),
+              },
+            ],
+          );
+        },
+      );
     } finally {
       await role.drop();
     }
@@ -396,6 +588,10 @@ async function seedFixture(db: PrismaClient) {
   const yardIntegrity = randomUUID();
   const yardEligibility = randomUUID();
   const yardOther = randomUUID();
+  const yardRaceFirst = randomUUID();
+  const yardRaceSwap = randomUUID();
+  const yardOrder = randomUUID();
+  const yardDelete = randomUUID();
   const yardB = randomUUID();
   const suffix = randomUUID().slice(0, 8);
   await db.$executeRawUnsafe(
@@ -425,7 +621,11 @@ async function seedFixture(db: PrismaClient) {
       ($4::uuid,$2::uuid,'Pátio integridade','Endereço I'),
       ($5::uuid,$2::uuid,'Pátio aptidão','Endereço E'),
       ($6::uuid,$2::uuid,'Pátio outro','Endereço O'),
-      ($7::uuid,$8::uuid,'Pátio B','Endereço B')`,
+      ($7::uuid,$8::uuid,'Pátio B','Endereço B'),
+      ($9::uuid,$2::uuid,'Pátio corrida inicial','Endereço R1'),
+      ($10::uuid,$2::uuid,'Pátio corrida troca','Endereço R2'),
+      ($11::uuid,$2::uuid,'Pátio ordem de vigência','Endereço V'),
+      ($12::uuid,$2::uuid,'Pátio sem DELETE','Endereço D')`,
     yardA,
     tenantA,
     yardConcurrency,
@@ -434,6 +634,10 @@ async function seedFixture(db: PrismaClient) {
     yardOther,
     yardB,
     tenantB,
+    yardRaceFirst,
+    yardRaceSwap,
+    yardOrder,
+    yardDelete,
   );
   return {
     tenantA,
@@ -444,6 +648,10 @@ async function seedFixture(db: PrismaClient) {
     yardEligibility,
     yardOther,
     yardB,
+    yardRaceFirst,
+    yardRaceSwap,
+    yardOrder,
+    yardDelete,
     actorA: { tenantId: tenantA, userId: userA } satisfies PayoutActor,
     actorB: { tenantId: tenantB, userId: userB } satisfies PayoutActor,
   };
@@ -556,6 +764,200 @@ async function insertActiveDirect(
          CURRENT_TIMESTAMP, CURRENT_TIMESTAMP, ${fixture.actorA.userId}::uuid, ${fixture.actorA.userId}::uuid)
     `;
   });
+}
+
+type Fixture = Awaited<ReturnType<typeof seedFixture>>;
+type EphemeralRole = Awaited<ReturnType<typeof createEphemeralRole>>;
+
+/** Relógio que só anda para a frente (1 s por leitura), compartilhado pelos dois ativadores. */
+function steppingClock(startMs: number): () => Date {
+  let tick = 0;
+  return () => new Date(startMs + ++tick * 1000);
+}
+
+/**
+ * A-01/A-04: o ativador "atrasado" entra na transação, trava o próprio rascunho e PARA antes da trava de escopo
+ * (barreira determinística por promessa). Enquanto ele espera, o outro ativador conclui a troca inteira. Solto,
+ * o atrasado pega a trava e troca a versão que o outro acabou de criar. Se o instante da troca foi lido ANTES da
+ * trava, ele é anterior ao `effective_from` da versão que arquiva: a vigência inverte (e, com ACTIVE prévia,
+ * duas versões ficam vigentes no mesmo instante). Lido DENTRO da trava, as vigências ficam contíguas.
+ */
+async function runActivationRace(
+  admin: PrismaClient,
+  role: EphemeralRole,
+  fixture: Fixture,
+  yardId: string,
+  options: { readonly withPriorActive: boolean; readonly clockStart: number },
+) {
+  const actor = fixture.actorA;
+  const clock = steppingClock(options.clockStart);
+  const service = new PayoutService(
+    new RlsPrismaPayoutRepository(role.client),
+    clock,
+  );
+  const recipient = await createConfirmedRecipient(service, actor, yardId);
+  if (options.withPriorActive) {
+    const prior = await service.createDraftRule(actor, {
+      yardId,
+      scope: "YARD",
+      recipientId: recipient.id,
+      percentage: "1",
+      reason: "vigente antes da corrida",
+    });
+    await service.activateDraftRule(actor, prior.id, { reason: "base" });
+  }
+  const draftLate = await service.createDraftRule(actor, {
+    yardId,
+    scope: "YARD",
+    recipientId: recipient.id,
+    percentage: "3",
+    reason: "ativador atrasado",
+  });
+  const draftEarly = await service.createDraftRule(actor, {
+    yardId,
+    scope: "YARD",
+    recipientId: recipient.id,
+    percentage: "2",
+    reason: "ativador que passa na frente",
+  });
+
+  let reportPaused!: () => void;
+  let releasePaused!: () => void;
+  const paused = new Promise<void>((resolve) => (reportPaused = resolve));
+  const release = new Promise<void>((resolve) => (releasePaused = resolve));
+  const lateService = new PayoutService(
+    new RlsPrismaPayoutRepository(role.client, {
+      async beforeActivationScopeLock() {
+        reportPaused();
+        await release;
+      },
+    }),
+    clock,
+  );
+  const late = captureSettled(
+    lateService.activateDraftRule(actor, draftLate.id, { reason: "troca atrasada" }),
+  );
+  let early: Awaited<ReturnType<typeof captureSettled<unknown>>>;
+  try {
+    await paused;
+    early = await captureSettled(
+      service.activateDraftRule(actor, draftEarly.id, { reason: "troca da frente" }),
+    );
+  } finally {
+    releasePaused();
+  }
+  const outcomes = [early, await late];
+  expectAllFulfilled(outcomes, "as duas ativações concorrentes");
+
+  const rows = await snapshotRules(admin, fixture.tenantA, yardId);
+  const versions = rows
+    .filter((row) => row.version > 0)
+    .sort((a, b) => a.version - b.version);
+  const expectedVersions = options.withPriorActive ? [1, 2, 3] : [1, 2];
+  assert.deepEqual(
+    versions.map((row) => row.version),
+    expectedVersions,
+  );
+  assert.equal(rows.filter((row) => row.status === "ACTIVE").length, 1);
+  assert.equal(versions.at(-1)?.status, "ACTIVE");
+  assert.equal(versions.at(-1)?.percentage, "3.000000", "a troca atrasada é a vigente no fim");
+  assertSingleVigencyAtEveryInstant(versions);
+}
+
+function assertSingleVigencyAtEveryInstant(
+  versions: ReadonlyArray<{
+    version: number;
+    effectiveFrom: string | null;
+    effectiveTo: string | null;
+  }>,
+) {
+  const windows = versions.map((row) => {
+    assert.ok(row.effectiveFrom, `v${row.version} sem effective_from`);
+    const from = Date.parse(row.effectiveFrom);
+    const to = row.effectiveTo === null ? Number.POSITIVE_INFINITY : Date.parse(row.effectiveTo);
+    assert.ok(
+      to >= from,
+      `v${row.version} com vigência invertida: ${row.effectiveFrom} → ${row.effectiveTo}`,
+    );
+    return { version: row.version, from, to };
+  });
+  const instants = new Set<number>();
+  for (const window of windows) {
+    for (const edge of [window.from, window.to]) {
+      if (Number.isFinite(edge)) {
+        instants.add(edge - 1);
+        instants.add(edge);
+        instants.add(edge + 1);
+      }
+    }
+  }
+  const start = Math.min(...windows.map((window) => window.from));
+  for (const instant of [...instants].filter((value) => value >= start).sort((a, b) => a - b)) {
+    const vigentes = windows
+      .filter((window) => window.from <= instant && instant < window.to)
+      .map((window) => `v${window.version}`);
+    assert.equal(
+      vigentes.length,
+      1,
+      `em ${new Date(instant).toISOString()} vigentes = [${vigentes.join(", ")}]`,
+    );
+  }
+}
+
+async function insertArchivedWindowDirect(
+  client: PrismaClient,
+  fixture: Fixture,
+  input: { recipientId: string; effectiveFrom: Date | null; effectiveTo: Date | null },
+) {
+  return client.$transaction(async (tx) => {
+    await setTenantRlsContext(tx, fixture.tenantA);
+    return tx.$executeRaw`
+      INSERT INTO payout_rules
+        (tenant_id, yard_id, scope, recipient_id, percentage, status, version, reason,
+         effective_from, effective_to, created_by, updated_by)
+      VALUES
+        (${fixture.tenantA}::uuid, ${fixture.yardOrder}::uuid, 'YARD', ${input.recipientId}::uuid, 1,
+         'ARCHIVED', 0, 'prova da ordem de vigência', ${input.effectiveFrom}::timestamptz,
+         ${input.effectiveTo}::timestamptz, ${fixture.actorA.userId}::uuid, ${fixture.actorA.userId}::uuid)
+    `;
+  });
+}
+
+async function deleteDirect(
+  client: PrismaClient,
+  tenantId: string,
+  table: "payout_rules" | "payout_recipients",
+  id: string,
+) {
+  return client.$transaction(async (tx) => {
+    await setTenantRlsContext(tx, tenantId);
+    return tx.$executeRawUnsafe(`DELETE FROM "${table}" WHERE id = $1::uuid`, id);
+  });
+}
+
+async function deleteAllDirect(
+  client: PrismaClient,
+  tenantId: string,
+  table: "payout_rules" | "payout_recipients",
+) {
+  return client.$transaction(async (tx) => {
+    await setTenantRlsContext(tx, tenantId);
+    return tx.$executeRawUnsafe(`DELETE FROM "${table}"`);
+  });
+}
+
+function isPhysicalDeleteRefusal(error: unknown): boolean {
+  return String((error as { message?: unknown })?.message ?? error).includes(
+    "payout_physical_delete_forbidden",
+  );
+}
+
+async function countRules(db: PrismaClient, tenantId: string, yardId: string) {
+  return db.payoutRule.count({ where: { tenant_id: tenantId, yard_id: yardId } });
+}
+
+async function countRecipients(db: PrismaClient, tenantId: string, yardId: string) {
+  return db.payoutRecipient.count({ where: { tenant_id: tenantId, yard_id: yardId } });
 }
 
 function normalizeDefinition(value: string | undefined): string {

@@ -119,7 +119,7 @@ export class PayoutService {
       draftRuleId: id,
       reason: requiredText(input.reason, "reason", 500),
       actorId: actor.userId,
-      occurredAt: this.clock(),
+      now: this.clock,
     });
     if (!active) throw notFound("draft_rule_not_found");
     return active;

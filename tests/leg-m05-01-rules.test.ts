@@ -98,4 +98,48 @@ test("T-08: campos mortos do legado não ativam nem importam regra operacional",
     1,
     "não nasce regra paralela a partir dos campos mortos",
   );
+  assert.equal(
+    repository.listRules(tenantId)[0]?.status,
+    "DRAFT",
+    "o que ficou guardado no repositório é só o rascunho",
+  );
+});
+
+test("T-08 A-05: repositório em memória só ativa rascunho em DRAFT, como o do Prisma", async () => {
+  const repository = new InMemoryPayoutRepository();
+  let tick = 0;
+  const clock = () => new Date(Date.parse("2026-12-11T12:00:00.000Z") + ++tick * 1000);
+  const service = new PayoutService(repository, clock);
+  const tenantId = randomUUID();
+  const yardId = randomUUID();
+  const user = actor(tenantId);
+  const recipient = await service.createRecipient(user, {
+    yardId,
+    displayName: "Recebedor sintético",
+    paymentAccountRef: "acct_synthetic_02",
+  });
+  await service.confirmRecipientAccount(user, recipient.id);
+  const draft = await service.createDraftRule(user, {
+    yardId,
+    scope: "YARD",
+    recipientId: recipient.id,
+    percentage: "5",
+    reason: "Rascunho sintético",
+  });
+  const active = await service.activateDraftRule(user, draft.id, {
+    reason: "Ativação sintética",
+  });
+  const before = repository.listRules(tenantId).map((rule) => ({ ...rule }));
+
+  for (const notDraftId of [draft.id, active.id]) {
+    const result = await repository.activateDraftRule({
+      tenantId,
+      draftRuleId: notDraftId,
+      reason: "reativar o que não é rascunho",
+      actorId: user.userId,
+      now: clock,
+    });
+    assert.equal(result, undefined, `${notDraftId} não é DRAFT e não pode virar versão nova`);
+  }
+  assert.deepEqual(repository.listRules(tenantId), before, "nada mudou no repositório");
 });
