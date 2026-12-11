@@ -33,6 +33,9 @@ if (!connectionString) {
       new URL("../prisma/migrations/20261211150000_grant_nfse_issue_screen/migration.sql", import.meta.url),
       "utf8",
     );
+    const individualBefore = await client.userPermissionGrant.count({
+      where: { permission: { key: { in: ["fiscal_documents:issue", "screen:patios:processo:nfse"] } } },
+    });
     await withRoleCatalogLock(client, async (tx) => {
       await tx.$executeRawUnsafe(migrationSql);
       await tx.$executeRawUnsafe(migrationSql);
@@ -66,10 +69,10 @@ if (!connectionString) {
         GROUP BY role_id, permission_id HAVING count(*) > 1`,
     )) as Array<{ n: number }>;
     assert.deepEqual(duplicates, [], "o rerun idempotente não duplica grants");
-    const individual = await client.userPermissionGrant.count({
+    const individualAfter = await client.userPermissionGrant.count({
       where: { permission: { key: { in: ["fiscal_documents:issue", "screen:patios:processo:nfse"] } } },
     });
-    assert.equal(individual, 0, "a migração não cria concessão individual");
+    assert.equal(individualAfter, individualBefore, "a migração não cria concessão individual");
   });
 
   test("T-09-P2-I grant individual vigente das duas chaves emite só no próprio pátio; expirado, revogado ou deny recusa", async () => {
@@ -90,8 +93,9 @@ if (!connectionString) {
       });
       assert.equal(permissions.length, 2);
       const repository = new UserPermissionGrantRepository(tx);
+      const grants = [];
       for (const permission of permissions) {
-        await repository.upsert({
+        grants.push(await repository.upsert({
           tenant_id: tenant.id,
           user_id: user.id,
           permission_id: permission.id,
@@ -100,9 +104,9 @@ if (!connectionString) {
           expires_at: new Date("2026-12-12T00:00:00.000Z"),
           reason: "Liberação fiscal nominal",
           actor_user_id: user.id,
-        });
+        }));
       }
-      return { userId: user.id, permissions };
+      return { userId: user.id, permissions, grants };
     });
 
     const resolve = createPersistentAuthorizationResolver(client);
@@ -112,8 +116,58 @@ if (!connectionString) {
 
     await withRoleCatalogLock(client, async (tx) => {
       await setTenantRlsContext(tx, tenant.id);
-      const screen = seeded.permissions.find((permission) => permission.key === "screen:patios:processo:nfse")!;
+      const action = seeded.permissions.find((permission) => permission.key === "fiscal_documents:issue")!;
       await new UserPermissionGrantRepository(tx).upsert({
+        tenant_id: tenant.id,
+        user_id: seeded.userId,
+        permission_id: action.id,
+        effect: "allow",
+        starts_at: new Date("2026-12-01T00:00:00.000Z"),
+        expires_at: new Date("2026-12-10T00:00:00.000Z"),
+        reason: "Liberação fiscal expirada",
+        actor_user_id: seeded.userId,
+      });
+    });
+    const expired = await resolve({ tenantId: tenant.id, userId: seeded.userId });
+    assert.equal(expired.permissions.includes("fiscal_documents:issue"), false, "grant expirado não é efetivo");
+    assert.equal(expired.permissions.includes("screen:patios:processo:nfse"), true);
+
+    await withRoleCatalogLock(client, async (tx) => {
+      await setTenantRlsContext(tx, tenant.id);
+      const action = seeded.permissions.find((permission) => permission.key === "fiscal_documents:issue")!;
+      await new UserPermissionGrantRepository(tx).upsert({
+        tenant_id: tenant.id,
+        user_id: seeded.userId,
+        permission_id: action.id,
+        effect: "allow",
+        starts_at: new Date("2026-12-10T00:00:00.000Z"),
+        expires_at: new Date("2026-12-12T00:00:00.000Z"),
+        reason: "Liberação fiscal nominal",
+        actor_user_id: seeded.userId,
+      });
+      const screenGrant = seeded.grants.find((grant) => grant.permission.key === "screen:patios:processo:nfse")!;
+      const revoked = await new UserPermissionGrantRepository(tx).revoke(screenGrant.id, tenant.id, seeded.userId, new Date());
+      assert.equal(revoked.count, 1);
+    });
+    const revoked = await resolve({ tenantId: tenant.id, userId: seeded.userId });
+    assert.equal(revoked.permissions.includes("fiscal_documents:issue"), true);
+    assert.equal(revoked.permissions.includes("screen:patios:processo:nfse"), false, "grant revogado não é efetivo");
+
+    await withRoleCatalogLock(client, async (tx) => {
+      await setTenantRlsContext(tx, tenant.id);
+      const screen = seeded.permissions.find((permission) => permission.key === "screen:patios:processo:nfse")!;
+      const repository = new UserPermissionGrantRepository(tx);
+      await repository.upsert({
+        tenant_id: tenant.id,
+        user_id: seeded.userId,
+        permission_id: screen.id,
+        effect: "allow",
+        starts_at: new Date("2026-12-10T00:00:00.000Z"),
+        expires_at: new Date("2026-12-12T00:00:00.000Z"),
+        reason: "Liberação fiscal nominal",
+        actor_user_id: seeded.userId,
+      });
+      await repository.upsert({
         tenant_id: tenant.id,
         user_id: seeded.userId,
         permission_id: screen.id,
