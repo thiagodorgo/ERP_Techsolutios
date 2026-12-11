@@ -27,7 +27,7 @@ export type LegacyArchiveListInput = LegacyArchiveFilters & {
 export type LegacyArchiveCursor = { readonly businessDate: string | null; readonly id: string };
 
 export const SCREEN_SOURCES: Readonly<Record<LegacyArchiveScreen, readonly LegacyArchiveSourceTable[]>> = {
-  people: ["perfil", "usuarios"],
+  people: ["perfil", "usuarios", "pessoas"],
   access_log: ["log", "log_navegacao"],
   media: ["fotos"],
   yard: [
@@ -35,14 +35,14 @@ export const SCREEN_SOURCES: Readonly<Record<LegacyArchiveScreen, readonly Legac
     "itens_planilha", "itens_planilha_setor_antiga", "marcas_fipe", "mensagens", "modelos_fipe", "notificacao",
     "origem_veiculos_uf", "ramos", "situacoes", "status_notificacao", "status_veiculos", "teste",
     "tipo_veiculo_empresa", "tipo_veiculo_fipe", "token", "veiculos_renajud", "webhook",
-    "documentos_fiscais", "tabela_servicos", "unid_fed",
+    "documentos_fiscais", "tabela_servicos", "unid_fed", "patios", "patio_split", "itens_planilha_setor_split",
   ],
 };
 
 // B-LEG-M07-08 — o arquivo fiscal antigo é leitura financeira: exige `legacy_archive:read_financial`.
 export const FINANCIAL_LEGACY_SOURCES: readonly LegacyArchiveSourceTable[] = [
   "conta_corrente", "webhook", "itens_planilha", "itens_planilha_setor_antiga",
-  "documentos_fiscais", "tabela_servicos", "unid_fed",
+  "documentos_fiscais", "tabela_servicos", "unid_fed", "patios", "patio_split", "itens_planilha_setor_split", "pessoas",
 ];
 
 export function parseLegacyArchiveFilters(query: Record<string, unknown>, timeZone: string = BUSINESS_TIMEZONE): LegacyArchiveFilters {

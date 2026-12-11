@@ -74,11 +74,12 @@ test("T-A3 as 14 tabelas do acervo cobrem cada coluna exatamente uma vez", () =>
 });
 
 test("T-A4 oito credenciais só em redactedFields e treze mídias só em attachmentFields", () => {
-  const secretFields = ["pa_s2p_token", "pa_s2p_secretkey", "pa_s2p_tokensandbox", "pa_s2p_secretkeysandbox", "pp_token", "pp_secretkey", "pp_tokensandbox", "pp_secretkeysandbox"];
+  const secretFields = ["pa_url_cameras", "pa_s2p_token", "pa_s2p_secretkey", "pa_s2p_tokensandbox", "pa_s2p_secretkeysandbox", "pp_token", "pp_secretkey", "pp_tokensandbox", "pp_secretkeysandbox"];
   const mediaFields = ["ve_qnt_foto_reparo", "ve_qnt_foto_docto", ...Array.from({ length: 11 }, (_, index) => `ve_nome_foto_adicional${index + 1}`)];
   const schemas = LEGACY_M08_ARCHIVED_TABLES.map((table) => LEGACY_ARCHIVE_PAYLOAD_SCHEMAS[table]);
   assert.deepEqual(schemas.flatMap((schema) => [...schema.redactedFields]).sort(), secretFields.sort());
   assert.deepEqual(schemas.flatMap((schema) => [...schema.attachmentFields]).sort(), mediaFields.sort());
+  assert.ok(!LEGACY_ARCHIVE_PAYLOAD_SCHEMAS.patios.payloadFields.includes("pa_url_cameras"));
   for (const field of secretFields) {
     const table = field.startsWith("pa_") ? "patios" : "plataforma_pessoa";
     assert.throws(() => assertLegacyArchiveProjection(table, { [field]: "synthetic-secret" }), /field_not_allowed/);
