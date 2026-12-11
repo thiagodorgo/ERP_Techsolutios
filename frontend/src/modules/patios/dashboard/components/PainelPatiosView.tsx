@@ -1,11 +1,14 @@
-import { AlertTriangle, Coins, FileStack, Gavel, RefreshCw, Unlock, Warehouse } from "lucide-react";
+import { AlertTriangle, CarFront, Coins, FileStack, Gavel, LogOut, RefreshCw, ShieldAlert, Siren, Unlock, Wallet, Warehouse, X } from "lucide-react";
+import type { LucideIcon } from "lucide-react";
 import type { CSSProperties } from "react";
 import { useMemo } from "react";
 import { Link } from "react-router-dom";
 
+import { MonthSeriesChart } from "../../../../components/charts";
 import { ClickableKpiCard } from "../../../../components/kpi";
 import type { KpiDetail } from "../../../../components/kpi";
-import { Alert, Card, EmptyState, ErrorState, Skeleton } from "../../../../components/ui";
+import { KpiStatCard } from "../../../../components/patterns/KpiStatCard";
+import { Alert, Card, EmptyState, ErrorState, Input, Skeleton } from "../../../../components/ui";
 import {
   formatDateTime,
   formatMoney,
@@ -20,6 +23,9 @@ import {
   totalSpots,
 } from "../dashboard.adapter";
 import type { PatiosDashboardSummary } from "../dashboard.types";
+import { buildStatisticsMonthPoints, currentMonthPeriod, formatStatisticPercent } from "../usePatiosStatistics";
+import type { PatiosStatistics, PatiosStatisticsPeriod, StatisticIndicator, StatisticIndicatorKey, StatisticsExportFormat } from "../usePatiosStatistics";
+import { StatisticsList } from "./StatisticsList";
 
 // Ω5P PR-20 — presentational view do painel gerencial dos Pátios, extraída de PainelPatiosPage para ser
 // testável por props (mesmo padrão de GuiaDebitos: hook fica na page, os 5 estados obrigatórios (§7) viram
@@ -34,7 +40,53 @@ export type PainelPatiosViewProps = {
   stale: boolean;
   updatedAt: Date | null;
   onReload: () => void;
+  // B-LEG-M13-06 (06b) — estatísticas por período. Todas opcionais: sem `period` o painel é exatamente o de hoje (T-18).
+  period?: PatiosStatisticsPeriod;
+  periodError?: string | null;
+  onPeriodChange?: (period: PatiosStatisticsPeriod) => void;
+  onPeriodSubmit?: () => void;
+  statistics?: PatiosStatistics | null;
+  statisticsLoading?: boolean;
+  statisticsError?: string | null;
+  onStatisticsReload?: () => void;
+  activeIndicator?: StatisticIndicatorKey | null;
+  onIndicatorSelect?: (key: StatisticIndicatorKey) => void;
+  expandedProcessId?: string | null;
+  onRowSelect?: (processId: string) => void;
+  /** Ausente quando o perfil não exporta (sem `reports:export`): os botões somem; o servidor é quem confere. */
+  onExport?: (format: StatisticsExportFormat) => void;
+  exporting?: boolean;
+  exportError?: string | null;
 };
+
+// Ícone e cor de cada indicador (paleta das telas padronizadas, a mesma do `KpiStatCard` da Auditoria).
+const INDICATOR_LOOK: Record<StatisticIndicatorKey, { readonly icon: LucideIcon; readonly color: string; readonly bg: string }> = {
+  apprehended: { icon: CarFront, color: "#2563EB", bg: "#EFF6FF" },
+  released: { icon: LogOut, color: "#15803D", bg: "#F0FDF4" },
+  renajud: { icon: ShieldAlert, color: "#B45309", bg: "#FFFBEB" },
+  theft: { icon: Siren, color: "#B91C1C", bg: "#FEF2F2" },
+  financial_pending: { icon: Wallet, color: "#7C3AED", bg: "#F5F3FF" },
+};
+
+// E3.2 — a dica do card "Pendências Financeiras" (a união decidida pelo dono, D-DONO-0612-M13-06).
+const FINANCIAL_PENDING_HINT = "Veículos com financiamento ou gravame, ou com débito em aberto, no fim do período.";
+
+const statsStackStyle: CSSProperties = { display: "grid", gap: "var(--space-12, 12px)" };
+const periodFormStyle: CSSProperties = { display: "flex", alignItems: "flex-end", gap: "var(--space-10, 10px)", flexWrap: "wrap" };
+const periodFieldStyle: CSSProperties = { minWidth: 150 };
+const statsNoteStyle: CSSProperties = { margin: 0, fontSize: 12, color: "var(--text-secondary)" };
+const COLOR_ENTRIES = "#2563eb";
+const COLOR_RELEASES = "#ef4444";
+
+function indicatorHint(indicator: StatisticIndicator): string {
+  return indicator.percent === null ? "—" : `${formatStatisticPercent(indicator.percent)} dos apreendidos`;
+}
+
+function indicatorAriaLabel(indicator: StatisticIndicator): string {
+  const percent = indicator.percent === null ? "" : `, ${formatStatisticPercent(indicator.percent)} dos apreendidos`;
+  const hint = indicator.key === "financial_pending" ? ` ${FINANCIAL_PENDING_HINT}` : "";
+  return `${indicator.label}: ${indicator.count.toLocaleString("pt-BR")}${percent}.${hint} Filtrar a lista.`;
+}
 
 const kpiGridStyle: CSSProperties = { display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(210px, 1fr))", gap: "var(--space-10)" };
 const tablesGridStyle: CSSProperties = { display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(360px, 1fr))", gap: "var(--space-16)" };
@@ -43,7 +95,30 @@ const tabularStyle: CSSProperties = { fontVariantNumeric: "tabular-nums" };
 const rowStyle: CSSProperties = { display: "flex", alignItems: "center", justifyContent: "space-between", padding: "9px 0", borderTop: "1px solid var(--border-subtle, #F1F5F9)" };
 const cardActionLinkStyle: CSSProperties = { fontSize: "var(--text-sm)", fontWeight: 700, color: "var(--brand-primary, #2563EB)", textDecoration: "none" };
 
-export function PainelPatiosView({ summary, loading, error, denied, stale, updatedAt, onReload }: PainelPatiosViewProps) {
+export function PainelPatiosView({
+  summary,
+  loading,
+  error,
+  denied,
+  stale,
+  updatedAt,
+  onReload,
+  period,
+  periodError = null,
+  onPeriodChange,
+  onPeriodSubmit,
+  statistics = null,
+  statisticsLoading = false,
+  statisticsError = null,
+  onStatisticsReload,
+  activeIndicator = null,
+  onIndicatorSelect,
+  expandedProcessId = null,
+  onRowSelect,
+  onExport,
+  exporting = false,
+  exportError = null,
+}: PainelPatiosViewProps) {
   const now = new Date();
 
   const rate = summary ? occupancyRate(summary.occupancy) : null;
@@ -107,6 +182,26 @@ export function PainelPatiosView({ summary, loading, error, denied, stale, updat
         <Alert title="Dados podem estar desatualizados" tone="warning">
           Exibindo os últimos indicadores carregados{updatedAt ? ` (atualizados às ${formatDateTime(updatedAt.toISOString())})` : ""}. Tentaremos novamente em segundo plano.
         </Alert>
+      ) : null}
+
+      {period ? (
+        <StatisticsSection
+          period={period}
+          periodError={periodError}
+          onPeriodChange={onPeriodChange ?? noop}
+          onPeriodSubmit={onPeriodSubmit ?? noop}
+          statistics={statistics}
+          statisticsLoading={statisticsLoading}
+          statisticsError={statisticsError}
+          onStatisticsReload={onStatisticsReload ?? noop}
+          activeIndicator={activeIndicator}
+          onIndicatorSelect={onIndicatorSelect ?? noop}
+          expandedProcessId={expandedProcessId}
+          onRowSelect={onRowSelect ?? noop}
+          onExport={onExport}
+          exporting={exporting}
+          exportError={exportError}
+        />
       ) : null}
 
       {loading && !summary ? (
@@ -243,6 +338,178 @@ export function PainelPatiosView({ summary, loading, error, denied, stale, updat
             )}
           </Card>
         </div>
+      ) : null}
+    </section>
+  );
+}
+
+function noop(): void {}
+
+type StatisticsSectionProps = {
+  readonly period: PatiosStatisticsPeriod;
+  readonly periodError: string | null;
+  readonly onPeriodChange: (period: PatiosStatisticsPeriod) => void;
+  readonly onPeriodSubmit: () => void;
+  readonly statistics: PatiosStatistics | null;
+  readonly statisticsLoading: boolean;
+  readonly statisticsError: string | null;
+  readonly onStatisticsReload: () => void;
+  readonly activeIndicator: StatisticIndicatorKey | null;
+  readonly onIndicatorSelect: (key: StatisticIndicatorKey) => void;
+  readonly expandedProcessId: string | null;
+  readonly onRowSelect: (processId: string) => void;
+  readonly onExport?: (format: StatisticsExportFormat) => void;
+  readonly exporting: boolean;
+  readonly exportError: string | null;
+};
+
+/**
+ * B-LEG-M13-06 (06b) — o bloco de estatísticas por período, DENTRO do painel que já existe (tela-modelo): seletor
+ * De/Até, os 5 indicadores do sistema antigo (`KpiStatCard` que filtra, com `aria-pressed`), o gráfico de entradas ×
+ * liberações por mês (`MonthSeriesChart`) e a lista analítica (`StatisticsList`). Tudo vem do servidor; a UI não soma.
+ */
+function StatisticsSection({
+  period,
+  periodError,
+  onPeriodChange,
+  onPeriodSubmit,
+  statistics,
+  statisticsLoading,
+  statisticsError,
+  onStatisticsReload,
+  activeIndicator,
+  onIndicatorSelect,
+  expandedProcessId,
+  onRowSelect,
+  onExport,
+  exporting,
+  exportError,
+}: StatisticsSectionProps) {
+  const today = currentMonthPeriod().endDate;
+  const activeLabel = statistics?.indicators.find((indicator) => indicator.key === activeIndicator)?.label ?? null;
+  const monthPoints = statistics ? buildStatisticsMonthPoints(statistics.monthlySeries) : [];
+
+  return (
+    <section style={statsStackStyle} aria-labelledby="painel-patios-estatisticas">
+      <div className="pat-card">
+        <div className="pat-card__head">
+          <div>
+            <h2 className="pat-card__title" id="painel-patios-estatisticas">
+              Estatísticas do período
+            </h2>
+            <div className="pat-card__subtitle">Veículos que entraram no período: saídas, restrições e pendências.</div>
+          </div>
+          <form
+            style={periodFormStyle}
+            onSubmit={(event) => {
+              event.preventDefault();
+              onPeriodSubmit();
+            }}
+          >
+            <div style={periodFieldStyle}>
+              <Input label="De" type="date" value={period.startDate} max={today} onChange={(event) => onPeriodChange({ ...period, startDate: event.target.value })} aria-label="Início do período" />
+            </div>
+            <div style={periodFieldStyle}>
+              <Input label="Até" type="date" value={period.endDate} max={today} onChange={(event) => onPeriodChange({ ...period, endDate: event.target.value })} aria-label="Fim do período" />
+            </div>
+            <button type="submit" className="ui-button ui-button--secondary ui-button--sm" disabled={statisticsLoading}>
+              <RefreshCw size={14} aria-hidden style={{ verticalAlign: "-2px", marginRight: 4 }} /> Atualizar
+            </button>
+          </form>
+        </div>
+        {periodError ? (
+          <p role="alert" style={{ ...statsNoteStyle, color: "var(--color-danger, #DC2626)" }}>
+            {periodError}
+          </p>
+        ) : null}
+      </div>
+
+      {statisticsError ? (
+        <Alert title="Não foi possível carregar as estatísticas" tone="warning">
+          {statisticsError}{" "}
+          <button type="button" className="ui-button ui-button--secondary ui-button--sm" onClick={() => onStatisticsReload()} style={{ marginLeft: 8 }}>
+            <RefreshCw size={14} aria-hidden style={{ verticalAlign: "-2px", marginRight: 4 }} /> Tentar novamente
+          </button>
+        </Alert>
+      ) : null}
+
+      {statisticsLoading && !statistics ? (
+        <div className="pat-kpi-row pat-kpi-row--5" aria-hidden="true">
+          {Array.from({ length: 5 }).map((_, index) => (
+            <Card key={index}>
+              <Skeleton lines={2} />
+            </Card>
+          ))}
+        </div>
+      ) : null}
+
+      {statistics ? (
+        <>
+          <div className="pat-kpi-row pat-kpi-row--5" aria-live="polite" aria-busy={statisticsLoading}>
+            {statistics.indicators.map((indicator) => {
+              const look = INDICATOR_LOOK[indicator.key];
+              return (
+                <KpiStatCard
+                  key={indicator.key}
+                  icon={look.icon}
+                  iconColor={look.color}
+                  iconBg={look.bg}
+                  value={indicator.count.toLocaleString("pt-BR")}
+                  label={indicator.label}
+                  hint={indicatorHint(indicator)}
+                  ariaLabel={indicatorAriaLabel(indicator)}
+                  onClick={() => onIndicatorSelect(indicator.key)}
+                  pressed={activeIndicator === indicator.key}
+                />
+              );
+            })}
+          </div>
+          <p style={statsNoteStyle}>
+            Percentuais sobre os veículos apreendidos no período. Renajud, Furto/Roubo e Pendências Financeiras mostram a situação no fim do período.{" "}
+            <b>Pendências Financeiras:</b> {FINANCIAL_PENDING_HINT}
+          </p>
+
+          {monthPoints.length > 0 ? (
+            <div className="pat-card">
+              <div className="pat-card__head">
+                <div>
+                  <h2 className="pat-card__title">Entradas × liberações por mês</h2>
+                  <div className="pat-card__subtitle pat-card__subtitle--gap">Embaixo de cada mês, a taxa de liberação: liberações sobre entradas.</div>
+                </div>
+                <div className="pat-dash-legend" aria-hidden="true">
+                  <span className="pat-dash-legend__item">
+                    <span className="pat-dash-legend__swatch" style={{ background: COLOR_ENTRIES }} />
+                    Entradas
+                  </span>
+                  <span className="pat-dash-legend__item">
+                    <span className="pat-dash-legend__swatch" style={{ background: COLOR_RELEASES }} />
+                    Liberações
+                  </span>
+                </div>
+              </div>
+              <MonthSeriesChart mode="lines" points={monthPoints} currency="" ariaLabel="Entradas e liberações de veículos por mês no período" />
+            </div>
+          ) : null}
+
+          {activeLabel ? (
+            <div className="pat-filtro-chip-bar">
+              <span className="pat-filtro-chip">
+                {activeLabel}
+                <button type="button" aria-label={`Remover o filtro ${activeLabel}`} onClick={() => activeIndicator && onIndicatorSelect(activeIndicator)}>
+                  <X size={11} aria-hidden="true" />
+                </button>
+              </span>
+            </div>
+          ) : null}
+
+          {exportError ? (
+            <Alert title="Não foi possível exportar" tone="warning">
+              {exportError}
+            </Alert>
+          ) : null}
+
+          <StatisticsList rows={statistics.analyticalList} expandedProcessId={expandedProcessId} onRowSelect={onRowSelect} onExport={onExport} exporting={exporting} />
+        </>
       ) : null}
     </section>
   );

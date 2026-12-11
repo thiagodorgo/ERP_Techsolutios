@@ -8,6 +8,15 @@ import { MemoryRouter } from "react-router-dom";
 import { PainelPatiosView } from "../src/modules/patios/dashboard/components/PainelPatiosView";
 import type { PainelPatiosViewProps } from "../src/modules/patios/dashboard/components/PainelPatiosView";
 import type { PatiosDashboardSummary } from "../src/modules/patios/dashboard/dashboard.types";
+import {
+  buildStatisticsMonthPoints,
+  buildStatisticsQuery,
+  currentMonthPeriod,
+  formatStatisticPercent,
+  toggleIndicatorFilter,
+  validateStatisticsPeriod,
+} from "../src/modules/patios/dashboard/usePatiosStatistics";
+import type { PatiosStatistics, PatiosStatisticsPeriod } from "../src/modules/patios/dashboard/usePatiosStatistics";
 
 // Ω5P PR-20 — PainelPatiosPage (/patios/painel) era a ÚNICA das 13 telas de Pátios sem teste companheiro.
 // PainelPatiosView é a presentational (props-driven, extraída de PainelPatiosPage — mesmo padrão de
@@ -33,7 +42,7 @@ const SUMMARY: PatiosDashboardSummary = {
     ],
   },
   deadlineAlerts: [
-    { processId: "proc-1", kind: "OWNER_INITIAL", dueAt: "2026-06-01T12:00:00.000Z" }, // vencido
+    { processId: "proc-1", kind: "OWNER_INITIAL", dueAt: "2026-06-01" }, // vencido
     { processId: "proc-2", kind: "AUCTION_EDICT", dueAt: "2027-01-15T12:00:00.000Z" },
   ],
 };
@@ -47,8 +56,54 @@ function baseProps(overrides: Partial<PainelPatiosViewProps> = {}): PainelPatios
     stale: false,
     updatedAt: null,
     onReload: () => {},
+    // B-LEG-M13-06 (06b) — props novas, todas opcionais, com valores neutros: sem `period` o painel é o de hoje (T-18).
+    statistics: null,
+    statisticsLoading: false,
+    statisticsError: null,
+    activeIndicator: null,
+    expandedProcessId: null,
+    exporting: false,
+    onPeriodChange: () => {},
+    onPeriodSubmit: () => {},
+    onIndicatorSelect: () => {},
+    onRowSelect: () => {},
+    onExport: () => {},
+    onStatisticsReload: () => {},
     ...overrides,
   };
+}
+
+// B-LEG-M13-06 (06b) — massa do contrato da 06a (`toPatiosStatisticsDto`): 5 indicadores, 4 linhas, 2 meses.
+const PERIOD: PatiosStatisticsPeriod = { startDate: "2026-11-01", endDate: "2026-12-10" };
+
+const STATISTICS: PatiosStatistics = {
+  periodStart: "2026-11-01",
+  periodEnd: "2026-12-10",
+  indicators: [
+    { key: "apprehended", label: "Apreendidos", count: 4, percent: "100.00", enabled: true },
+    { key: "released", label: "Liberados", count: 2, percent: "50.00", enabled: true },
+    { key: "renajud", label: "Renajud", count: 1, percent: "25.00", enabled: true },
+    { key: "theft", label: "Furto/Roubo", count: 0, percent: "0.00", enabled: true },
+    { key: "financial_pending", label: "Pendências Financeiras", count: 3, percent: "75.00", enabled: true },
+  ],
+  analyticalList: [
+    { processId: "p-0001", plate: "ABC1D23", entryDate: "2026-11-03", exitDate: "2026-11-20", debts: "0.00", blockCode: null, autoCount: null, theftFlag: false, renajudFlag: false, financingFlag: true, status: "RELEASED", vehicleType: "Automóvel", removalReason: "Art. 230, V do CTB" },
+    { processId: "p-0002", plate: "XYZ9K88", entryDate: "2026-11-15", exitDate: null, debts: "1250.40", blockCode: "B-17", autoCount: null, theftFlag: false, renajudFlag: true, financingFlag: false, status: "ACTIVE_CUSTODY", vehicleType: "Motocicleta", removalReason: null },
+    { processId: "p-0003", plate: "QWE4R56", entryDate: "2026-12-02", exitDate: null, debts: "380.00", blockCode: null, autoCount: null, theftFlag: false, renajudFlag: false, financingFlag: false, status: "ACTIVE_CUSTODY", vehicleType: null, removalReason: "Estacionamento irregular" },
+    { processId: "p-0004", plate: "JKL7M89", entryDate: "2026-12-05", exitDate: "2026-12-08", debts: "0.00", blockCode: null, autoCount: null, theftFlag: false, renajudFlag: false, financingFlag: false, status: "RELEASED", vehicleType: "Automóvel", removalReason: null },
+  ],
+  monthlySeries: [
+    { month: "2026-11", entries: 2, releases: 1 },
+    { month: "2026-12", entries: 2, releases: 1 },
+  ],
+};
+
+function renderStats(overrides: Partial<PainelPatiosViewProps> = {}): string {
+  return renderPainel({ summary: SUMMARY, period: PERIOD, statistics: STATISTICS, ...overrides });
+}
+
+function countMatches(html: string, pattern: RegExp): number {
+  return (html.match(new RegExp(pattern.source, "g")) ?? []).length;
 }
 
 function renderPainel(overrides: Partial<PainelPatiosViewProps> = {}): string {
@@ -99,7 +154,7 @@ test("estado: dados desatualizados (stale) — preserva o último resumo carrega
   const html = renderPainel({
     summary: SUMMARY,
     stale: true,
-    updatedAt: new Date("2026-07-29T10:00:00.000Z"),
+    updatedAt: new Date("2026-07-29"),
   });
   assert.match(html, /Dados podem estar desatualizados/);
   assert.match(html, /Exibindo os últimos indicadores carregados/);
@@ -197,4 +252,227 @@ test("sem andaime de dev na UI (§11) — nenhum PLANNED/TODO/código de tela ou
   const denied = renderPainel({ denied: true });
   assert.doesNotMatch(denied, /\bPLANNED\b/);
   assert.doesNotMatch(denied, /\/patios\/dashboard\/summary/);
+});
+
+// ── B-LEG-M13-06 (06b) — período, 5 indicadores que filtram, lista analítica, gráfico mensal e exportação ─────────
+// O contrato é o da 06a (#783): a UI não soma nem refiltra; contagem, percentual, filtro e ordem vêm do servidor.
+
+function cardButton(html: string, label: string): string | null {
+  const match = html.match(new RegExp(`<button[^>]*class="pat-kpi pat-kpi--clickable"[^>]*aria-label="${label}[^"]*"[^>]*>`));
+  return match ? match[0] : null;
+}
+
+test("período: seletor De/Até nasce no mês corrente e a query leva startDate e endDate", () => {
+  assert.deepEqual(currentMonthPeriod(new Date(2026, 11, 11, 22, 30)), { startDate: "2026-12-01", endDate: "2026-12-11" });
+  assert.deepEqual(currentMonthPeriod(new Date(2026, 0, 1, 0, 5)), { startDate: "2026-01-01", endDate: "2026-01-01" });
+
+  const query = buildStatisticsQuery({ startDate: "2026-12-01", endDate: "2026-12-11" });
+  assert.equal(query, "/patios/dashboard/summary?startDate=2026-12-01&endDate=2026-12-11");
+  // o tenant vem do ator autenticado: nenhum parâmetro de organização vai na query (E4.5)
+  assert.doesNotMatch(query, /tenant/i);
+  // a mesma regra do 400 do servidor, conferida antes de pedir: início ≤ fim, nada depois de hoje, as duas datas
+  const today = new Date(2026, 11, 11, 10, 0);
+  assert.equal(validateStatisticsPeriod({ startDate: "2026-12-01", endDate: "2026-12-11" }, today), null);
+  assert.match(validateStatisticsPeriod({ startDate: "2026-12-05", endDate: "2026-12-01" }, today) ?? "", /data inicial não pode passar da final/);
+  assert.match(validateStatisticsPeriod({ startDate: "2026-12-01", endDate: "2026-12-12" }, today) ?? "", /passar de hoje/);
+  assert.match(validateStatisticsPeriod({ startDate: "", endDate: "2026-12-11" }, today) ?? "", /Informe as duas datas/);
+
+  const html = renderPainel({ summary: SUMMARY, period: { startDate: "2026-12-01", endDate: "2026-12-11" } });
+  assert.match(html, /<input[^>]*type="date"[^>]*value="2026-12-01"/);
+  assert.match(html, /<input[^>]*type="date"[^>]*value="2026-12-11"/);
+  assert.match(html, /aria-label="Início do período"/);
+  assert.match(html, /aria-label="Fim do período"/);
+  assert.match(html, /Atualizar/);
+});
+
+test("estatísticas: os 5 cards renderizam valor e percentual e são botões clicáveis", () => {
+  const html = renderStats();
+  assert.equal(countMatches(html, /class="pat-kpi pat-kpi--clickable"/), 5);
+  for (const label of ["Apreendidos", "Liberados", "Renajud", "Furto/Roubo", "Pendências Financeiras"]) {
+    assert.ok(cardButton(html, label), `o card ${label} tem de ser botão`);
+    assert.match(html, new RegExp(`<div class="pat-kpi__label">${label}</div>`));
+  }
+  // valor = count do servidor; percentual formatado em pt-BR sobre os apreendidos
+  assert.match(html, /<div class="pat-kpi__value">4<\/div>/);
+  assert.match(html, /<div class="pat-kpi__value">2<\/div>/);
+  assert.match(html, /50,00% dos apreendidos/);
+  assert.match(html, /25,00% dos apreendidos/);
+  assert.match(html, /0,00% dos apreendidos/);
+  // nenhum card desativado (E2.3/E3.1): os três de restrição são ativos, com zero honesto
+  assert.doesNotMatch(html, /<button[^>]*pat-kpi[^>]*disabled/);
+  assert.equal(formatStatisticPercent(null), "—");
+  assert.equal(formatStatisticPercent("12.50"), "12,50%");
+});
+
+test("filtro: card Apreendidos pressionado marca aria-pressed e a lista vem filtrada; segundo clique limpa", () => {
+  assert.equal(toggleIndicatorFilter(null, "apprehended"), "apprehended");
+  assert.equal(toggleIndicatorFilter("apprehended", "apprehended"), null);
+  assert.equal(toggleIndicatorFilter("apprehended", "released"), "released");
+  assert.equal(buildStatisticsQuery(PERIOD, "apprehended"), "/patios/dashboard/summary?startDate=2026-11-01&endDate=2026-12-10&indicator=apprehended");
+
+  const html = renderStats({ activeIndicator: "apprehended" });
+  assert.match(cardButton(html, "Apreendidos") ?? "", /aria-pressed="true"/);
+  for (const label of ["Liberados", "Renajud", "Furto/Roubo", "Pendências Financeiras"]) {
+    assert.match(cardButton(html, label) ?? "", /aria-pressed="false"/);
+  }
+  // o filtro aparece acima da lista e sai com um clique (D-PADRAO-BLOCOS-CLICAVEIS)
+  assert.match(html, /class="pat-filtro-chip"[^>]*>Apreendidos/);
+  assert.match(html, /aria-label="Remover o filtro Apreendidos"/);
+  // a lista é a que o servidor mandou, na ordem do servidor
+  const order = ["ABC1D23", "XYZ9K88", "QWE4R56", "JKL7M89"].map((plate) => html.indexOf(plate));
+  assert.ok(order.every((index) => index > 0));
+  assert.deepEqual([...order].sort((a, b) => a - b), order);
+
+  const idle = renderStats();
+  assert.doesNotMatch(cardButton(idle, "Apreendidos") ?? "", /aria-pressed="true"/);
+  assert.doesNotMatch(idle, /class="pat-filtro-chip"/);
+});
+
+test("lista analítica: 10 colunas, linha abre o detalhe inline e um detalhe por vez", () => {
+  const html = renderStats({ expandedProcessId: "p-0002" });
+  const headers = ["Placa", "Entrada", "Saída", "Débitos", "Bloqueio", "Qnt.Autos", "Furto/Roubo", "Situação", "Tipo Veículo", "Motivo da Remoção"];
+  const positions = headers.map((header) => html.indexOf(`>${header}</th>`));
+  assert.ok(positions.every((index) => index > 0), `faltou cabeçalho: ${headers.filter((_, i) => positions[i] < 0).join(", ")}`);
+  assert.deepEqual([...positions].sort((a, b) => a - b), positions);
+
+  // linha de uma altura que abre o detalhe logo abaixo; só um aberto
+  assert.equal(countMatches(html, /data-detalhe-de="/), 1);
+  assert.match(html, /data-detalhe-de="p-0002"/);
+  assert.match(html, /aria-expanded="true"/);
+  // células: data sem fuso, dinheiro em pt-BR, situação com rótulo, nulos viram "—" (D-007)
+  assert.match(html, /03\/11\/2026/);
+  assert.match(html, /1\.250,40/);
+  assert.match(html, /Custódia ativa/);
+  assert.doesNotMatch(html, /ACTIVE_CUSTODY/);
+  assert.match(html, /B-17/);
+  assert.match(html, />—</);
+
+  const closed = renderStats();
+  assert.equal(countMatches(closed, /data-detalhe-de="/), 0);
+});
+
+test("exportar: dropdown CSV/XLSX e o caminho do arquivo leva format, período e indicador", () => {
+  const html = renderStats();
+  assert.match(html, /Exportar CSV/);
+  assert.match(html, /Exportar XLSX/);
+
+  const csv = buildStatisticsQuery(PERIOD, "apprehended", "csv");
+  const params = new URLSearchParams(csv.split("?")[1]);
+  assert.ok(csv.startsWith("/patios/dashboard/summary?"));
+  assert.equal(params.get("format"), "csv");
+  assert.equal(params.get("startDate"), "2026-11-01");
+  assert.equal(params.get("endDate"), "2026-12-10");
+  assert.equal(params.get("indicator"), "apprehended");
+  assert.equal(new URLSearchParams(buildStatisticsQuery(PERIOD, null, "xlsx").split("?")[1]).get("format"), "xlsx");
+  assert.equal(new URLSearchParams(buildStatisticsQuery(PERIOD, null, "xlsx").split("?")[1]).get("indicator"), null);
+
+  // enquanto exporta, as duas opções ficam travadas (sem clique em dobro); sem permissão de exportar, elas somem
+  const exportButtons = (markup: string) => markup.match(/<button[^>]*>(?:(?!<\/button>)[\s\S])*?Exportar (?:CSV|XLSX)<\/button>/g) ?? [];
+  assert.equal(exportButtons(html).length, 2);
+  assert.ok(exportButtons(html).every((button) => !/disabled=""/.test(button)));
+  const busy = renderStats({ exporting: true });
+  assert.equal(exportButtons(busy).filter((button) => /disabled=""/.test(button)).length, 2);
+  assert.equal(exportButtons(renderStats({ onExport: undefined })).length, 0);
+});
+
+test("estados da estatística: skeleton, vazio honesto, erro com retry e acesso não permitido", () => {
+  const loading = renderPainel({ summary: SUMMARY, period: PERIOD, statistics: null, statisticsLoading: true });
+  assert.match(loading, /ui-skeleton/);
+  assert.equal(countMatches(loading, /class="pat-kpi pat-kpi--clickable"/), 0);
+
+  const empty = renderStats({ statistics: { ...STATISTICS, analyticalList: [] } });
+  assert.match(empty, /Nenhum veículo no período/);
+  assert.match(empty, /Ajuste o período ou o indicador/);
+
+  const failed = renderPainel({ summary: SUMMARY, period: PERIOD, statistics: null, statisticsError: "Não foi possível carregar as estatísticas do período." });
+  assert.match(failed, /Não foi possível carregar as estatísticas/);
+  assert.equal(countMatches(failed, /Tentar novamente/), 1);
+
+  const denied = renderStats({ denied: true });
+  assert.match(denied, /Acesso não permitido/);
+  assert.doesNotMatch(denied, /Estatísticas do período/);
+  assert.doesNotMatch(denied, /pat-kpi--clickable/);
+});
+
+test("regressão: sem período o painel renderiza o markup de hoje; com período nenhum card fica desativado", () => {
+  const todayProps = { summary: SUMMARY, loading: false, error: null, denied: false, stale: false, updatedAt: null, onReload: () => {} };
+  const today = renderToString(
+    <MemoryRouter>
+      <PainelPatiosView {...todayProps} />
+    </MemoryRouter>,
+  );
+  assert.equal(renderPainel({ summary: SUMMARY }), today);
+  assert.match(today, /Painel gerencial/);
+  assert.match(today, /Ocupação por pátio/);
+  assert.doesNotMatch(today, /type="date"/);
+  assert.doesNotMatch(today, /pat-kpi--clickable/);
+  assert.doesNotMatch(today, /Estatísticas do período/);
+  assert.match(renderPainel(), /Sem indicadores para exibir/);
+
+  const html = renderStats();
+  assert.doesNotMatch(html, /opacity-50/);
+  assert.doesNotMatch(html, /cursor-not-allowed/);
+  assert.doesNotMatch(html, /<button[^>]*pat-kpi[^>]*disabled/);
+  // o painel de hoje segue embaixo, inteiro
+  assert.match(html, /Ocupação por pátio/);
+  assert.match(html, /Processos ativos/);
+});
+
+test("gráfico: MonthSeriesChart recebe entradas e liberações por mês e a taxa de liberação no sublabel", () => {
+  const points = buildStatisticsMonthPoints([
+    { month: "2026-11", entries: 4, releases: 1 },
+    { month: "2026-12", entries: 0, releases: 2 },
+  ]);
+  assert.equal(points.length, 2);
+  assert.equal(points[0].key, "2026-11");
+  assert.equal(points[0].label, "nov/26");
+  assert.equal(points[0].a, 4);
+  assert.equal(points[0].b, 1);
+  assert.equal(points[0].sublabel, "25,0%");
+  assert.equal(points[0].state, "ok");
+  assert.match(points[0].ariaLabel, /Novembro de 2026: 4 entradas, 1 liberação/);
+  // sem entradas a taxa não é fabricada (D-007)
+  assert.equal(points[1].sublabel, "—");
+  assert.equal(points[1].sublabelTone, "muted");
+  assert.equal(points[1].label, "dez/26");
+
+  const html = renderStats();
+  assert.match(html, /class="ui-month-series ui-month-series--lines"/);
+  assert.match(html, /data-mes="2026-11"/);
+  assert.match(html, /data-mes="2026-12"/);
+  assert.match(html, />nov\/26</);
+  assert.match(html, /Entradas/);
+  assert.match(html, /Liberações/);
+  // contagem de veículo nunca aparece em reais no eixo
+  const chartStart = html.indexOf("ui-month-series--lines");
+  assert.doesNotMatch(html.slice(chartStart, html.indexOf("</svg>", chartStart)), /R\$/);
+});
+
+test("Pendências Financeiras: card ativo com dica da união, zero honesto e filtro da união", () => {
+  const html = renderStats();
+  const card = cardButton(html, "Pendências Financeiras");
+  assert.ok(card, "o card Pendências Financeiras tem de ser botão");
+  assert.match(card ?? "", /aria-pressed="false"/);
+  assert.match(card ?? "", /financiamento ou gravame, ou com débito em aberto/);
+  assert.match(html, /Veículos com financiamento ou gravame, ou com débito em aberto, no fim do período\./);
+  assert.match(html, /<div class="pat-kpi__value">3<\/div>/);
+  assert.match(html, /75,00% dos apreendidos/);
+
+  assert.equal(toggleIndicatorFilter(null, "financial_pending"), "financial_pending");
+  const pressed = renderStats({ activeIndicator: "financial_pending" });
+  assert.match(cardButton(pressed, "Pendências Financeiras") ?? "", /aria-pressed="true"/);
+  assert.match(pressed, /class="pat-filtro-chip"[^>]*>Pendências Financeiras/);
+
+  const zero = renderStats({
+    statistics: {
+      ...STATISTICS,
+      indicators: STATISTICS.indicators.map((indicator) => ({ ...indicator, count: 0, percent: null })),
+      analyticalList: [],
+    },
+  });
+  const zeroCard = cardButton(zero, "Pendências Financeiras");
+  assert.ok(zeroCard, "com zero o card continua botão, sem disabled");
+  assert.doesNotMatch(zeroCard ?? "", /disabled/);
+  assert.match(zero, /<div class="pat-kpi__value">0<\/div>/);
+  assert.match(zero, /<div class="pat-kpi__hint">—<\/div>/);
 });
