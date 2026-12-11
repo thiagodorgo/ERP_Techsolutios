@@ -2,12 +2,16 @@ import "dotenv/config";
 
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
+import { readFileSync } from "node:fs";
 import test from "node:test";
 import pg from "pg";
 
 const connectionString = process.env.DATABASE_URL;
+const migrationSql = readFileSync(new URL("../prisma/migrations/20261211150000_m03_03c_entry_composition/migration.sql", import.meta.url), "utf8");
 
 test("charging-entry-rls-db", async (t) => {
+  assert.equal(migrationSql.split("ALTER TABLE charge_entry_receipts FORCE ROW LEVEL SECURITY;").length - 1, 1);
+  assert.equal(migrationSql.split("USING (tenant_id = app_current_tenant_id())").length - 1, 1);
   if (!connectionString) return t.skip("PostgreSQL fixture required");
   const admin = new pg.Client({ connectionString }); await admin.connect();
   try {
