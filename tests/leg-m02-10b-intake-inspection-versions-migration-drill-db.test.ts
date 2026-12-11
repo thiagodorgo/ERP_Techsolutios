@@ -256,7 +256,11 @@ if (!connectionString) {
       `SELECT migration_name FROM _prisma_migrations WHERE migration_name >= $1 ORDER BY migration_name`,
       MIGRACAO_ANTERIOR,
     )) as Array<{ migration_name: string }>;
-    assert.deepEqual(ordem.map((row) => row.migration_name), [MIGRACAO_ANTERIOR, MIGRATION_NAME], "a migração do bloco é a última da sequência");
+    assert.deepEqual(
+      ordem.map((row) => row.migration_name),
+      [MIGRACAO_ANTERIOR, "20261210120000_m09_03_tow_charge", MIGRATION_NAME],
+      "a migração do bloco é a última da sequência",
+    );
 
     const indices = (await db.$queryRawUnsafe(`SELECT indexname, indexdef FROM pg_indexes WHERE schemaname = 'public' AND tablename = $1`, TABLE)) as Array<{
       indexname: string;
