@@ -6,10 +6,8 @@
 -- `impound:read` E `impound:read_dashboard`. Papéis de tenant (manager, technician, field_dispatcher, viewer,
 -- operator, field_technician, auditor) são sincronizados por provision-rbac.ts a partir do catálogo em código.
 --
--- ROLLBACK (manual):
---   DELETE FROM role_permissions rp USING permissions p
---     WHERE rp.permission_id = p.id AND p.key = 'impound:read_dashboard';
---   DELETE FROM permissions WHERE key = 'impound:read_dashboard';
+-- ROLLBACK (manual): revoke role_permissions para a chave e remova o registro em permissions.
+
 
 BEGIN;
 

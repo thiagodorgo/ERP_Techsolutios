@@ -9,7 +9,7 @@ import test from "node:test";
 const MIGRATION_NAME = "20261212100000_patios_dashboard_read_grants";
 const MIGRATION_URL = new URL(`../prisma/migrations/${MIGRATION_NAME}/migration.sql`, import.meta.url);
 const PERMISSION = "impound:read_dashboard";
-const GLOBAL_ROLES = [
+const NAMED_ROLES = [
   "legacy_consultation",
   "legacy_management_consultation",
   "legacy_release_operator",
@@ -21,6 +21,18 @@ const GLOBAL_ROLES = [
   "super_admin",
   "tenant_admin",
 ];
+// Num banco recém-migrado, os administradores (platform_admin/super_admin/tenant_admin) ainda não existem como
+// papel GLOBAL: nascem no provisionamento posterior (mesma nota do drill da tela Perfis de acesso). Por isso a
+// conferência de grants reais exige os 7 perfis principais do sistema antigo, e o arquivo nomeia os 10.
+const GLOBAL_ROLES = [
+  "legacy_consultation",
+  "legacy_management_consultation",
+  "legacy_release_operator",
+  "legacy_unit_authority_manager",
+  "legacy_unit_manager",
+  "legacy_yard_operator",
+  "legacy_yard_supervisor",
+];
 
 test("B-LEG-M01-11: migração de grants é transacional, aditiva e idempotente", async () => {
   const sql = (await readFile(MIGRATION_URL, "utf8")).replaceAll("\r\n", "\n");
@@ -31,7 +43,7 @@ test("B-LEG-M01-11: migração de grants é transacional, aditiva e idempotente"
   assert.doesNotMatch(sql, /(?:DROP|TRUNCATE|DELETE\s+FROM)/i);
   assert.match(sql, /\nCOMMIT;\s*$/);
   const named = [...sql.slice(sql.indexOf("r.key IN (")).matchAll(/'([a-z_]+)'/g)].map((match) => match[1]).sort();
-  assert.deepEqual(named, GLOBAL_ROLES, "papéis globais nomeados na migração");
+  assert.deepEqual(named, NAMED_ROLES, "papéis nomeados na migração");
 });
 
 test("B-LEG-M01-11: catálogo aplicado contém a chave, concedida aos papéis globais nomeados", async () => {
@@ -58,7 +70,7 @@ test("B-LEG-M01-11: catálogo aplicado contém a chave, concedida aos papéis gl
     assert.deepEqual(
       globalGrants.map((row) => row.key),
       GLOBAL_ROLES,
-      "papéis globais nomeados na migração têm a chave da tela",
+      "perfis principais do sistema antigo têm a chave da tela no papel global",
     );
   } finally {
     await db.$disconnect();

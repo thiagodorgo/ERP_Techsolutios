@@ -17,9 +17,6 @@ const GLOBAL_ROLES = [
   "legacy_unit_manager",
   "legacy_yard_operator",
   "legacy_yard_supervisor",
-  "platform_admin",
-  "super_admin",
-  "tenant_admin",
 ] as const;
 
 type BootstrapClient = Awaited<ReturnType<typeof bootstrap>>["client"];
@@ -127,7 +124,7 @@ async function seedProcessExit(client: BootstrapClient, ctx: TenantCtx, processI
       INSERT INTO process_exits
         (tenant_id, process_id, kind, destination_type, destination_label, exit_at, recorded_at)
       VALUES
-        (${ctx.tenantId}::uuid, ${processId}::uuid, 'OTHER_DESTINATION', 'YARD', 'Pátio destino', ${exitAt}, ${exitAt})
+        (${ctx.tenantId}::uuid, ${processId}::uuid, 'OTHER_DESTINATION', 'OTHER', 'Pátio destino', ${exitAt}, ${exitAt})
     `;
   });
 }
@@ -301,7 +298,7 @@ if (!connectionString) {
         PERMISSION,
         GLOBAL_ROLES,
       );
-      assert.deepEqual(grants.map((row) => row.key), GLOBAL_ROLES, "grant persistente concedido aos papéis globais");
+      assert.deepEqual(grants.map((row) => row.key), GLOBAL_ROLES, "grant persistente concedido aos perfis principais globais");
     } finally {
       await teardown(client, a.tenantId);
     }
