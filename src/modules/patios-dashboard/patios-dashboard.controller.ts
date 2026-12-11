@@ -31,7 +31,7 @@ export class PatiosDashboardController {
       });
       return { status: 200, file };
     }
-    const summary = await service.getSummary(actor, { period: query.period, indicator: query.indicator });
+    const summary = await service.getSummary(actor, { period: query.period, indicator: query.indicator, type: query.type });
 
     return {
       data: toPatiosDashboardSummaryEnvelope(summary),
@@ -47,11 +47,15 @@ export class PatiosDashboardController {
 export type PatiosStatisticsQuery = {
   readonly period?: PatiosDashboardPeriodInput;
   readonly indicator?: StatisticIndicatorKey;
+  readonly type?: "situation";
   readonly format?: ReportExportFormat;
 };
 
 const DATE_ONLY = /^\d{4}-\d{2}-\d{2}$/;
 const EXPORT_FORMATS: readonly ReportExportFormat[] = ["csv", "xlsx"];
+
+/** Janela máxima do relatório 047 (período + tipo). */
+const MAX_ANALYTICS_WINDOW_DAYS = 366;
 
 /**
  * `startDate`/`endDate` (YYYY-MM-DD) + `indicator` + `format`, todos opcionais. Sem as duas datas o painel devolve o
@@ -62,6 +66,7 @@ export function parsePatiosStatisticsQuery(query: Record<string, unknown>, now: 
   const startDate = readText(query.startDate);
   const endDate = readText(query.endDate);
   const indicator = readText(query.indicator);
+  const analyticsType = readText(query.type);
   const format = readText(query.format);
 
   let period: PatiosDashboardPeriodInput | undefined;
@@ -84,6 +89,22 @@ export function parsePatiosStatisticsQuery(query: Record<string, unknown>, now: 
     period = { startDate, endDate };
   }
 
+  let parsedType: "situation" | undefined;
+  if (analyticsType !== undefined) {
+    if (analyticsType !== "situation") {
+      throw invalidPeriod("invalid_report_type", `Unknown report type: ${analyticsType}.`);
+    }
+    if (period === undefined) {
+      throw invalidPeriod("period_required", "Report type requires startDate and endDate.");
+    }
+    const startMs = Date.parse(`${period.startDate}T00:00:00.000Z`);
+    const endMs = Date.parse(`${period.endDate}T00:00:00.000Z`);
+    if ((endMs - startMs) / 86_400_000 > MAX_ANALYTICS_WINDOW_DAYS) {
+      throw invalidPeriod("period_window_exceeded", `Analytics window must not exceed ${MAX_ANALYTICS_WINDOW_DAYS} days.`);
+    }
+    parsedType = analyticsType;
+  }
+
   let parsedIndicator: StatisticIndicatorKey | undefined;
   if (indicator !== undefined) {
     if (!STATISTIC_INDICATOR_KEYS.includes(indicator as StatisticIndicatorKey)) {
@@ -100,7 +121,7 @@ export function parsePatiosStatisticsQuery(query: Record<string, unknown>, now: 
     parsedFormat = format as ReportExportFormat;
   }
 
-  return { period, indicator: parsedIndicator, format: parsedFormat };
+  return { period, indicator: parsedIndicator, format: parsedFormat, ...(parsedType === undefined ? {} : { type: parsedType }) };
 }
 
 /** Envelope público: o resumo de sempre + `statistics` (allowlist §2.8) somente quando o período foi pedido. */
@@ -141,6 +162,36 @@ export function toPatiosStatisticsDto(statistics: PatiosStatistics) {
       entries: point.entries,
       releases: point.releases,
     })),
+    ...(statistics.groups
+      ? {
+          groups: statistics.groups.map((group) => ({
+            key: group.key,
+            label: group.label,
+            count: group.count,
+            percent: group.percent,
+            total: group.total,
+            filter: { type: group.filter.type, group: group.filter.group },
+          })),
+        }
+      : {}),
+    ...(statistics.legacyCards
+      ? {
+          legacyCards: {
+            totalEntries12m: statistics.legacyCards.totalEntries12m,
+            currentMonthEntries: statistics.legacyCards.currentMonthEntries,
+            inYard: statistics.legacyCards.inYard,
+            retired: statistics.legacyCards.retired,
+          },
+        }
+      : {}),
+    ...(statistics.twelveMonthEntries
+      ? {
+          twelveMonthEntries: statistics.twelveMonthEntries.map((point) => ({
+            month: point.month,
+            entries: point.entries,
+          })),
+        }
+      : {}),
   };
 }
 

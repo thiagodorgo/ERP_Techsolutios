@@ -131,6 +131,7 @@ export const PERMISSION_CATALOG = [
   // create/update/transition = gestão+admins. impound:transition é EIXO PRÓPRIO (dirigir a FSM = ato jurídico/
   // probatório, ≠ corrigir metadado). impound:manage NÃO existe (sem rota/guard = permissão morta).
   "impound:read",
+  "impound:read_dashboard",
   // Ω5P PR-07 (D-Ω5P-CHG) — Encargos/motor de diárias (ledger amount-imutável). charging:read = MESMA distribuição
   // ampla de impound:read (ver ledger + memória de cálculo). charging:update/:delete/:manage NÃO existem (ledger
   // append-only; DIÁRIA é acumulada pelo SISTEMA/job; correção = ADJUSTMENT via charging:create).
@@ -745,6 +746,7 @@ export const ROLE_PERMISSIONS = {
     "jurisdiction:read",
     "impound:read",
     "screen:patios:processo:fotos",
+    "impound:read_dashboard",
     "charging:read",
     "charging:project",
     "charging:reverse_settlement",
@@ -926,6 +928,7 @@ export const ROLE_PERMISSIONS = {
     "yard:read",
     "jurisdiction:read",
     "impound:read",
+    "impound:read_dashboard",
     "charging:read",
     "service_quotes:read",
     "work_order_financials:read",
@@ -985,6 +988,7 @@ export const ROLE_PERMISSIONS = {
     "yard:read",
     "jurisdiction:read",
     "impound:read",
+    "impound:read_dashboard",
     "charging:read",
     "service_quotes:read",
     "work_order_financials:read",
@@ -1042,6 +1046,7 @@ export const ROLE_PERMISSIONS = {
     "yard:read",
     "jurisdiction:read",
     "impound:read",
+    "impound:read_dashboard",
     "charging:read",
     "service_quotes:read",
     "work_order_financials:read",
@@ -1112,6 +1117,7 @@ export const ROLE_PERMISSIONS = {
     "parties:external_lookup",
     "screen:patios:processo:fotos",
     "impound:photos_upload_repairs",
+    "impound:read_dashboard",
     "charging:read",
     "service_quotes:read",
     "work_order_financials:read",
@@ -1342,6 +1348,7 @@ export const ROLE_PERMISSIONS = {
     "yard:read",
     "jurisdiction:read",
     "impound:read",
+    "impound:read_dashboard",
     "charging:read",
     "service_quotes:read",
     "work_order_financials:read",
@@ -1428,6 +1435,7 @@ export const ROLE_PERMISSIONS = {
     "yard:read",
     "jurisdiction:read",
     "impound:read",
+    "impound:read_dashboard",
     "charging:read",
     "service_quotes:read",
     "work_order_financials:read",

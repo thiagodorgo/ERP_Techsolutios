@@ -171,6 +171,15 @@ export type PatiosStatistics = {
   readonly indicators: readonly StatisticIndicator[];
   readonly analyticalList: readonly StatisticRow[];
   readonly monthlySeries: readonly StatisticsMonthPoint[];
+  /**
+   * B-LEG-M01-11 (fatia 11a) — grupos 047 por situação, presentes SOMENTE quando a chamada traz `type=situation`
+   * (contrato de clique). Ausente no painel de hoje e na estatística M13-06 sem tipo: contrato vigente intacto.
+   */
+  readonly groups?: readonly PatiosDashboardAnalyticsGroup[];
+  /** Os quatro indicadores do dashboard antigo (patio-demais-001) — presentes com `type=situation`. */
+  readonly legacyCards?: PatiosDashboardLegacyCards;
+  /** 12 buckets cronológicos reais de entradas (janela móvel de 12 meses até hoje) — com `type=situation`. */
+  readonly twelveMonthEntries?: readonly PatiosDashboardEntriesMonth[];
 };
 
 /** Período pedido pelo cliente (datas "YYYY-MM-DD", já validadas na fronteira HTTP). */
@@ -191,8 +200,47 @@ export type PatiosStatisticsInput = PatiosDashboardPeriodInput & {
   readonly cutoff: Date;
   /** Card clicado: a lista analítica devolve só os processos daquele indicador (§A3). Ausente = coorte do período. */
   readonly indicator?: StatisticIndicatorKey;
+  /** M05/M08-T-impl: grupos 047 pedidos (`"situation"`). */
+  readonly analyticsType?: "situation";
+  /** Relógio de referência dos quatro indicadores legados e da janela móvel de 12 meses. */
+  readonly analyticsNow?: Date;
+  /** Escopo do ator: pátios autorizados (ausente = organização inteira). */
+  readonly allowedYardIds?: readonly string[];
+  /** Escopo do ator: setores/filiais autorizados (ausente = organização inteira). */
+  readonly allowedBranchIds?: readonly string[];
 };
 
+/** B-LEG-M01-11 (11a) — descritor do filtro de grupo que a LISTA paginada consome para abrir a MESMA população. */
+export type AnalyticsFilterDescriptor = {
+  readonly type: "situation";
+  readonly group: string;
+};
+
+export type PatiosDashboardAnalyticsGroup = {
+  readonly key: string;
+  readonly label: string;
+  readonly count: number;
+  /** "12.50" com 2 casas; base zero = "0.00" — nunca NaN. */
+  readonly percent: string;
+  readonly total: number;
+  readonly filter: AnalyticsFilterDescriptor;
+};
+
+export type PatiosDashboardLegacyCards = {
+  /** Entradas na janela móvel dos últimos 12 meses até `analyticsNow` (patio-demais-001). */
+  readonly totalEntries12m: number;
+  /** Entradas no mês corrente de `analyticsNow`. */
+  readonly currentMonthEntries: number;
+  /** Em pátio: as 3 situações equivalentes do cartão legado {5,9,7}. */
+  readonly inYard: number;
+  /** Retirados: saída física consumada (posição por estado, sem status=CLOSED isolado). */
+  readonly retired: number;
+};
+
+export type PatiosDashboardEntriesMonth = {
+  readonly month: string; // "YYYY-MM"
+  readonly entries: number;
+};
 /** Metadado de auditoria da exportação (§2.8 allowlist: sem processId, sem placa, sem dado pessoal). */
 export type StatisticsExportRecord = {
   readonly tenantId: string;
