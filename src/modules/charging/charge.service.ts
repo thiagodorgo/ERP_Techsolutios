@@ -134,7 +134,7 @@ export class ChargeService {
         const resolveRemovalTariff = createRemovalTariffResolver(
           context.tariffRepo,
           context.scopedResolver,
-          context.recordTieBreak,
+          (trace) => context.recordTieBreak(trace, actor.userId),
         );
         const tariff = await resolveRemovalTariff({
           tenantId: actor.tenantId,

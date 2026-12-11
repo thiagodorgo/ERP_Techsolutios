@@ -18,7 +18,10 @@ export type RemovalTariffTieBreak = {
   };
 };
 
-export type RemovalTariffTieBreakRecorder = (trace: RemovalTariffTieBreak) => Promise<void> | void;
+export type RemovalTariffTieBreakRecorder = (
+  trace: RemovalTariffTieBreak,
+  actorUserId?: string,
+) => Promise<void> | void;
 
 // B-LEG-M09-03b — proxy estreito: o vencedor continua sendo calculado pelo resolveTariff canônico.
 // A enumeração adicional serve apenas à trilha allowlisted quando o bucket vencedor tem >=2 candidatas.

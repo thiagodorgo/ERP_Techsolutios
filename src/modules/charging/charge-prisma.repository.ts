@@ -185,7 +185,15 @@ export class PrismaChargeRepository implements ChargeRepository {
           action: "charging.removal.created",
           entity: "process_charge",
           entity_id: charge.id,
-          metadata: { tariffResolved: true, clientActionPresent: true },
+          metadata: {
+            actor_user_id: input.actorId,
+            tariff_id: input.tariffId,
+            unit_amount: input.unitAmount,
+            total_amount: input.unitAmount,
+            currency: input.currency,
+            tariffResolved: true,
+            clientActionPresent: true,
+          },
         },
       });
       return charge;
@@ -710,10 +718,11 @@ export class PrismaRemovalUnitRunner implements RemovalUnitRunner {
         resolveCatalog: createPrismaRemovalCatalogResolver(txFacade),
         tariffRepo,
         scopedResolver: (input) => resolvePublishedPriceTableIdsScoped(priceRepo, input),
-        recordTieBreak: async (trace) => {
+        recordTieBreak: async (trace, actorUserId) => {
           await tx.auditLog.create({
             data: {
               tenant_id: tenantId,
+              actor_user_id: actorUserId ?? null,
               action: "charging.removal_tariff.tie_break",
               entity: "process_charge",
               metadata: {
