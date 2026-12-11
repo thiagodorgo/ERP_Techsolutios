@@ -26,6 +26,7 @@ export type FinancialEntryActorContext = {
   readonly userId: string;
   readonly roles: readonly Role[];
   readonly permissions: readonly Permission[];
+  readonly deniedPermissions?: readonly Permission[];
 };
 
 export type FinancialEntry = {

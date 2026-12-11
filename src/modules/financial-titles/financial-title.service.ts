@@ -1033,6 +1033,7 @@ export class FinancialTitleService {
   // o título ainda não foi tocado). Retorna o título ESCREVÍVEL (direção/moeda que a liquidação lê).
   async assertPayable(actor: FinancialTitleActorContext, financialTitleId: string, amount: number): Promise<FinancialTitle> {
     const current = await this.getWritable(actor, financialTitleId);
+    assertTitleDirection(actor, "read", current.direction);
     this.guardPayable(current, amount);
     return current;
   }

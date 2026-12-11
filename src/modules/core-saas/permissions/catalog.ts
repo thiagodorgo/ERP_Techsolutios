@@ -235,6 +235,7 @@ export const PERMISSION_CATALOG = [
   "financial_payables:delete",
   "professional_statements:update",
   "financial_entries:update",
+  "financial_entries:reverse",
   // B-SAN3-12a (§4.4, decisão do dono 24/10: "admin, mas deve existir a opcao do financeiro receber esse privilegio")
   // — DESFAZER conciliação. Concessão: tenant_admin (herança, filtro não-`platform:`) e super_admin/platform_admin
   // (catálogo integral); `finance` NÃO — recebe só por política da organização (`finance.unreconcile_delegated_to_finance`).
@@ -1267,6 +1268,7 @@ export const ROLE_PERMISSIONS = {
     "professional_statements:update",
     "financial_entries:update",
     "holidays:manage",
+    "financial_entries:reverse",
     "cheques:update",
     // B-LEG-M12-08 — a main já publicou as chaves M11-03; FIN/GEST lê, cria e edita.
     "cost_centers:read",

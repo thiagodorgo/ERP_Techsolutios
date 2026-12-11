@@ -414,6 +414,7 @@ export const LEGACY_FIXED_ACCESS_PROFILES = [
       "financial_entries:read",
       "financial_entries:create",
       "financial_entries:update",
+      "financial_entries:reverse",
       "suppliers:read",
       "suppliers:create",
       "suppliers:update",

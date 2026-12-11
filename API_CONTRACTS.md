@@ -1019,7 +1019,7 @@ Fontes: `financial-accounts/`, `financial-titles/` (+ `payable-source.routes.ts`
 | GET/POST/DELETE | `/financial-titles/:id/payable` | `financial_titles:read`/`create`/`update` | Vínculo conta-a-pagar do título. |
 | POST | `/financial-titles/:id/pay` | `financial_entries:create` | Liquida título → gera lançamento no caixa (chokepoint de competência); `payment_method=check` → `422 cheque_required`. B-SAN3-12a: título com cheque vinculado pendente → `422 title_has_pending_cheque` com `details` (contrato abaixo). |
 | GET/POST/GET:id/PATCH:id/DELETE:id | `/financial-entries` | `financial_entries:read`/`create`/`update` | Lançamentos de caixa/extrato; criação avulsa com `payment_method=check` → `422 cheque_required`. |
-| POST | `/financial-entries/:id/reverse` | `financial_entries:update` | Estorna lançamento. |
+| POST | `/financial-entries/:id/reverse` | `financial_entries:reverse` | Estorna lançamento. Se houver `title_id`, conserva a autorização de lado do título; o 404 do lançamento precede o 403 `direction_forbidden`. |
 | PATCH | `/financial-entries/:id/reconcile` | `financial_entries:update` (+ `financial_entries:unreconcile` ou a política da organização para `reconciled:false`) | Concilia/desconcilia lançamento. B-SAN3-12a: CAS OBRIGATÓRIO por estado lógico (`expected_reconciled` + `expected_reconciled_at`). |
 | GET | `/financial-entries/reconciliation-policy` | `financial_entries:read` | B-SAN3-12a: `{ canUnreconcile, delegatedToFinance }` calculado para o ator. |
 | GET | `/financial-entries/aggregate` | `financial_entries:read` | B-SAN3-12a: contagem e somas do extrato no servidor, buckets no fuso do negócio. |
@@ -1367,6 +1367,8 @@ Erros saem no envelope de sempre `{ error: { code, reason, message } }`; os que 
   só escreve `paid_amount` por CAS incremental (o caminho de sobrescrita absoluta saiu do repositório).
 
 **Invariantes de desfazimento de lançamento (`financial_entry_undo@2026-10-21.b-san3-20`, sucede `@2026-09-02.b-o6r-02-c5`: no `DELETE`, `cheque_link` passa a vir antes de `title_settlement`):**
+
+**Permissão do estorno (`financial_entry_reverse_permission@2026-12-11.b-leg-m04-03b`):** a rota exige `financial_entries:reverse`. A validação mantém a ordem 400 de forma → 404 do lançamento na organização → 403 `direction_forbidden` quando o lançamento tem título e o ator não pode ler aquele lado → 422 das regras de negócio. Lançamento avulso não passa pela regra de lado.
 
 A regra única das duas rotas: **lançamento vinculado a um agregado só se desfaz PELO FLUXO DO
 AGREGADO.** `DELETE /financial-entries/:id` e `POST /financial-entries/:id/reverse` recusam com
