@@ -345,6 +345,9 @@
   "GET /api/v1/impound-processes/:processId/entry-charge-options": {
     "classe": "NAO-ALCANCADA"
   },
+  "GET /api/v1/impound-processes/:processId/entry-charges": {
+    "classe": "NAO-ALCANCADA"
+  },
   "GET /api/v1/impound-processes/:processId/events": {
     "classe": "SEM-DADO-DE-OS"
   },
