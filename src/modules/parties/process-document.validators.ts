@@ -1,6 +1,11 @@
 import { PartyError } from "./party.types.js";
 import { optional, uuid } from "./party.validators.js";
-import { EXIT_DOCUMENT_PATH_SEGMENTS, EXIT_DOCUMENT_TYPES, type ExitDocumentType } from "./process-document.types.js";
+import {
+  EXIT_DOCUMENT_PATH_SEGMENTS,
+  EXIT_DOCUMENT_TYPES,
+  type ExitDocumentType,
+  type ProcessDocumentPrintCursor,
+} from "./process-document.types.js";
 
 // B-LEG-M08-06 — parseamento do contrato HTTP dos documentos de saída (§4 do plano). Erro de corpo ou
 // de query é 400 DOCUMENT_VALIDATION_ERROR com o nome do campo; as guardas de domínio são do serviço.
@@ -36,7 +41,7 @@ export function requirePartyId(documentType: ExitDocumentType, partyId: string |
 export const PRINT_LIST_DEFAULT_LIMIT = 20;
 export const PRINT_LIST_MAX_LIMIT = 100;
 
-export function parsePrintListQuery(query: Record<string, unknown>): { limit: number; before?: Date } {
+export function parsePrintListQuery(query: Record<string, unknown>): { limit: number; before?: ProcessDocumentPrintCursor } {
   const rawLimit = optional(query.limit, "limit");
   let limit = PRINT_LIST_DEFAULT_LIMIT;
   if (rawLimit !== undefined) {
@@ -48,9 +53,19 @@ export function parsePrintListQuery(query: Record<string, unknown>): { limit: nu
   }
   const rawBefore = optional(query.before, "before");
   if (rawBefore === undefined) return { limit };
-  const before = new Date(rawBefore);
-  if (Number.isNaN(before.getTime())) invalid("before", "before must be an ISO-8601 timestamp.");
-  return { limit, before };
+  // NG-2 (junta do PR #828): cursor composto <printed_at>_<id>. O timestamp é ISO-8601 UTC com até 6
+  // decimais (a precisão do timestamptz(6)); nem o ISO nem o UUID contêm "_", então o último separa os dois.
+  const separator = rawBefore.lastIndexOf("_");
+  if (separator <= 0 || separator === rawBefore.length - 1) {
+    invalid("before", "before must be a composite cursor: <ISO-8601 UTC timestamp>_<print id>.");
+  }
+  const printedAt = rawBefore.slice(0, separator);
+  const id = rawBefore.slice(separator + 1);
+  if (!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d{1,6})?Z$/.test(printedAt) || Number.isNaN(new Date(printedAt).getTime())) {
+    invalid("before", "before must carry an ISO-8601 UTC timestamp with up to 6 decimal places.");
+  }
+  if (!isUuid(id)) invalid("before", "before must carry the print id (UUID) after the timestamp.");
+  return { limit, before: { printedAt, id } };
 }
 
 export function isExitDocumentType(value: string): value is ExitDocumentType {

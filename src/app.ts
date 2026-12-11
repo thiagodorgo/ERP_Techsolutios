@@ -213,7 +213,7 @@ export function createApp(service: ICoreSaasService, options: CreateAppOptions =
   app.use("/api/v1", attachAuthenticatedActor(), createProcessPartyRouter());
   // B-LEG-M08-06 — documentos de saída do veículo (Autorização de Transporte, Termo do Condutor, Termo
   // da Oficina) gerados das pessoas do processo, com guarda por estado no servidor e registro
-  // append-only de cada impressão. Router NOVO sob /api/v1 (git add src/app.ts, senão CI route_not_found).
+  // append-only de cada impressão. Router NOVO sob /api/v1.
   // Emitir exige release:process (existente); listar as impressões exige só impound:read. Montado junto
   // do router de pessoas do processo: o segmento exit-documents não colide com parties/release/charges.
   app.use("/api/v1", attachAuthenticatedActor(), createProcessDocumentRouter());

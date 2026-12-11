@@ -121,6 +121,9 @@ export function toPrintRecordDto(record: ProcessDocumentPrint) {
 export function toPrintListDto(result: ListProcessDocumentPrintsResult, limit: number) {
   return {
     data: result.rows.map(toPrintRecordDto),
-    meta: { limit, nextBefore: result.nextBefore ? result.nextBefore.toISOString() : null },
+    meta: {
+      limit,
+      nextBefore: result.nextBefore ? `${result.nextBefore.printedAt}_${result.nextBefore.id}` : null,
+    },
   };
 }

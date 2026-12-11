@@ -438,6 +438,34 @@ test("T-U13 — dado completo grava 1 acesso por pessoa (purpose exit_document) 
     assert.equal(accessesOf(transporter.id).length, 2);
   });
 });
+// ── T-U19 · NG-3 da junta do PR #828 — o registro de quem imprime mascarado ─────────────────────────
+test("T-U19 — quem imprime mascarado registra with_personal_data=false (MJ2: true fixo fica vermelho)", async () => {
+  await withApi(async (api) => {
+    const tenantId = api.seed.tenantA.id;
+    const process = seedProcess(tenantId, { status: "ACTIVE_CUSTODY" });
+    await seedRole(tenantId, process.id, DRIVER_BODY);
+    const printed = await requestJson(api.baseUrl, `${documentRoute(process.id, "driver-term")}/prints`, {
+      method: "POST",
+      who: maskedManager(api),
+    });
+    assert.equal(printed.status, 201, JSON.stringify(printed.body));
+    assert.equal(printed.body.data.withPersonalData, false, "a emissão mascarada não saiu com dado pessoal");
+    const rows = await printsOf(tenantId, process.id);
+    assert.equal(rows.length, 1);
+    assert.equal(rows[0]!.withPersonalData, false, "o registro gravado reflete a máscara da emissão");
+    const trilhaDaEmissao = accessesOf(rows[0]!.partyId).filter((row) => row.purpose === "exit_document");
+    assert.equal(trilhaDaEmissao.length, 0, "emissão mascarada não grava trilha de acesso (o cadastro do papel tem trilha própria, de outro propósito)");
+    const full = await requestJson(api.baseUrl, `${documentRoute(process.id, "driver-term")}/prints`, {
+      method: "POST",
+      who: admin(api),
+    });
+    assert.equal(full.status, 201, JSON.stringify(full.body));
+    assert.equal(full.body.data.withPersonalData, true, "controle positivo: quem tem parties:read_personal registra true");
+    const depois = await printsOf(tenantId, process.id);
+    assert.equal(depois.length, 2);
+    assert.equal(depois.find((row) => row.id === full.body.data.id)!.withPersonalData, true);
+  });
+});
 // ── T-U3 · Termo do Condutor sai do RETRATO do papel ──────────────────────────────────────────────────
 test("T-U3 — Termo do Condutor traz o contato do retrato (o cadastro tem outro) e sem papel ativo recusa", async () => {
   await withApi(async (api) => {
@@ -850,6 +878,47 @@ test("T-U14 — a lista sai em printed_at DESC id DESC, respeita limit e before 
     const badBefore = await requestJson(api.baseUrl, `${listRoute}?before=ontem`, { who: auditor(api) });
     assert.equal(badBefore.status, 400, JSON.stringify(badBefore.body));
     assert.equal(badBefore.body.error.reason, "before");
+  });
+});
+
+// ── T-U18 · NG-2 da junta do PR #828 — cursor composto no mesmo instante ─────────────────────────────
+test("T-U18 — 3 impressões no mesmo instante, página de 2: todas aparecem uma vez só seguindo o cursor", async () => {
+  await withApi(async (api) => {
+    const tenantId = api.seed.tenantA.id;
+    const process = seedProcess(tenantId, { status: "ACTIVE_CUSTODY" });
+    await seedRole(tenantId, process.id, DRIVER_BODY);
+    const prints = getMemoryProcessDocumentPrintRepositoryForTests();
+    const instant = new Date("2026-12-11T10:00:00.123Z");
+    const semeados = [randomUUID(), randomUUID(), randomUUID()];
+    for (const id of semeados) {
+      prints.seedPrintForTests({
+        id,
+        tenantId,
+        processId: process.id,
+        documentType: "DRIVER_TERM",
+        partyId: randomUUID(),
+        partyRole: "DRIVER",
+        partyRoleId: randomUUID(),
+        withPersonalData: false,
+        printedBy: randomUUID(),
+        printedAt: instant,
+      });
+    }
+    const listRoute = documentRoute(process.id, "prints");
+    const page1 = await requestJson(api.baseUrl, `${listRoute}?limit=2`, { who: auditor(api) });
+    assert.equal(page1.status, 200, JSON.stringify(page1.body));
+    assert.equal(page1.body.data.length, 2, "a primeira página vem cheia");
+    assert.ok(page1.body.meta.nextBefore, "página cheia traz cursor");
+    const page2 = await requestJson(
+      api.baseUrl,
+      `${listRoute}?limit=2&before=${encodeURIComponent(page1.body.meta.nextBefore)}`,
+      { who: auditor(api) },
+    );
+    assert.equal(page2.status, 200, JSON.stringify(page2.body));
+    const vistos = [...page1.body.data, ...page2.body.data].map((row: Json) => row.id);
+    assert.deepEqual([...vistos].sort(), [...semeados].sort(), "as 3 impressões do mesmo instante aparecem todas");
+    assert.equal(new Set(vistos).size, 3, "nenhuma aparece duas vezes");
+    assert.equal(page2.body.meta.nextBefore, null, "a última página não sinaliza próxima");
   });
 });
 

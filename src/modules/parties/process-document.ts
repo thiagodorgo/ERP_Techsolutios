@@ -16,14 +16,7 @@ import { DOCUMENT_PRINT_PARTY_ROLES } from "./process-document.types.js";
 import type { ProcessPartyRole, SnapshotContact } from "./process-party.types.js";
 
 // B-LEG-M08-06 — FUNÇÕES PURAS dos documentos de saída (sem I/O; o serviço faz a leitura).
-//
-// De-para declarado (§3.3 do plano): o velho guardava por ve_status numérico
-// (5 Em Pátio · 6 Retirado pelo proprietário · 7 Em processo de leilão · 9 Débitos quitados ·
-// 11 Liberado por leilão). O ERP tem 15 estados e não há tabela de de-para na main; a construção aqui
-// é por COMPLEMENTO: allowedStatusesFor devolve os 15 estados menos os sempre-recusados menos os
-// recusados só daquele documento. RELEASED_FOR_REPAIR entra apenas no Termo da Oficina — superioridade
-// declarada (o ERP tem estado próprio de saída para reparo, que é exatamente o caso daquele termo).
-// TRANSFERRED_OUT (#805) ≈ velho 10 "Removido outros destinos", fora das guardas do velho ⇒ recusado nos três.
+// De-para ve_status → ImpoundStatus por complemento; divergências declaradas no plano (§3.3 e §9.1).
 export const ALWAYS_DENIED_EXIT_STATUSES: readonly ImpoundStatus[] = [
   "IN_REMOVAL",
   "RECEPTION",
@@ -38,7 +31,7 @@ const DENIED_ONLY_FOR: Record<ExitDocumentType, readonly ImpoundStatus[]> = {
   TRANSPORT_AUTHORIZATION: ["RELEASED_FOR_REPAIR"],
   // velho 5, 7, 9 → em pátio, em leilão e débitos quitados. Quem conduz não é a oficina.
   DRIVER_TERM: ["RELEASED_FOR_REPAIR", "RELEASED", "AUCTIONED", "AUCTION_CLOSED"],
-  // idem + RELEASED_FOR_REPAIR (superioridade declarada).
+  // idem + RELEASED_FOR_REPAIR (divergência declarada no §9.1 do plano).
   REPAIR_SHOP_TERM: ["RELEASED", "AUCTIONED", "AUCTION_CLOSED"],
 };
 

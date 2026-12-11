@@ -651,6 +651,69 @@ if (!connectionString) {
     }
   });
 
+  // ── T-D12 · NG-2 da junta do PR #828 — cursor composto (printed_at, id) ────────────────────────────
+  test("T-D12 — paginação por (printed_at, id): impressões no mesmo instante aparecem uma vez só entre páginas", async () => {
+    const snapshotCondutor = { displayName: "Condutor Sintético A", documentType: "CPF", documentKey: "11144477735", contacts: [] };
+    const processoEmpate = await makeProcess(fx.tenantA, fx.profileA, "ACTIVE_CUSTODY");
+    const papelEmpate = await makeRole(fx.tenantA, processoEmpate, fx.driverA, "DRIVER", snapshotCondutor);
+    const processoMicros = await makeProcess(fx.tenantA, fx.profileA, "ACTIVE_CUSTODY");
+    const papelMicros = await makeRole(fx.tenantA, processoMicros, fx.driverA, "DRIVER", snapshotCondutor);
+    const insertAt = async (processId: string, roleId: string, at: string): Promise<string> => {
+      const rows = await query<{ id: string }>(
+        `INSERT INTO process_document_prints
+           (tenant_id, process_id, document_type, party_id, party_role, party_role_id, with_personal_data, printed_by, printed_at)
+         VALUES ($1::uuid, $2::uuid, 'DRIVER_TERM', $3::uuid, 'DRIVER', $4::uuid, false, $5::uuid, $6::timestamptz)
+         RETURNING id`,
+        [fx.tenantA, processId, fx.driverA, roleId, fx.userA, at],
+      );
+      return rows[0]!.id;
+    };
+    const repo = new RlsPrismaProcessDocumentPrintRepository(prisma as any);
+
+    // (a) Três impressões no MESMO instante (timestamptz(6) guarda microssegundos), página de 2.
+    const mesmoInstante = "2026-12-11 10:00:00.123456+00";
+    const idsEmpate = [
+      await insertAt(processoEmpate, papelEmpate, mesmoInstante),
+      await insertAt(processoEmpate, papelEmpate, mesmoInstante),
+      await insertAt(processoEmpate, papelEmpate, mesmoInstante),
+    ];
+    const pagina1 = await repo.listByProcess({ tenantId: fx.tenantA, processId: processoEmpate, limit: 2 });
+    assert.equal(pagina1.rows.length, 2, "a primeira página vem cheia");
+    assert.ok(pagina1.nextBefore, "página cheia traz cursor para a próxima");
+    const pagina2 = await repo.listByProcess({
+      tenantId: fx.tenantA,
+      processId: processoEmpate,
+      limit: 2,
+      before: pagina1.nextBefore!,
+    });
+    const vistosEmpate = [...pagina1.rows, ...pagina2.rows].map((row) => row.id);
+    assert.deepEqual([...vistosEmpate].sort(), [...idsEmpate].sort(), "as 3 impressões do mesmo instante aparecem todas");
+    assert.equal(new Set(vistosEmpate).size, 3, "nenhuma aparece duas vezes");
+
+    // (b) Microssegundos distintos DENTRO do mesmo milissegundo (repro da junta: .1232/.1233/.1234),
+    // página de 1 seguindo o cursor: o Date de JS truncaria para .123 e esconderia as demais.
+    const idsMicros = [
+      await insertAt(processoMicros, papelMicros, "2026-12-11 10:00:00.1232+00"),
+      await insertAt(processoMicros, papelMicros, "2026-12-11 10:00:00.1233+00"),
+      await insertAt(processoMicros, papelMicros, "2026-12-11 10:00:00.1234+00"),
+    ];
+    const colhidas: string[] = [];
+    let cursor: any = null;
+    for (let pagina = 0; pagina < 5; pagina += 1) {
+      const result = await repo.listByProcess({
+        tenantId: fx.tenantA,
+        processId: processoMicros,
+        limit: 1,
+        ...(cursor ? { before: cursor } : {}),
+      });
+      colhidas.push(...result.rows.map((row) => row.id));
+      if (!result.nextBefore) break;
+      cursor = result.nextBefore;
+    }
+    assert.deepEqual([...colhidas].sort(), [...idsMicros].sort(), "limit 1 seguindo o cursor recolhe as 3, uma vez cada");
+    assert.equal(new Set(colhidas).size, 3, "nenhuma repetida entre páginas");
+  });
+
   async function call(
     baseUrl: string,
     route: string,

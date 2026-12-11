@@ -1,6 +1,7 @@
 import type { Prisma, PrismaClient } from "@prisma/client";
 
 import { withTenantRls } from "../../database/rls.js";
+import type { PartyDataAccess } from "./party.types.js";
 import type { ProcessDocumentPrintRepository } from "./process-document.repository.js";
 import type {
   ExitDocumentType,
@@ -61,21 +62,48 @@ export class PrismaProcessDocumentPrintRepository implements ProcessDocumentPrin
     return map(row);
   }
 
+  // NG-1 (junta do PR #828): impressão + trilha de acesso na MESMA transação. O chamador RLS abaixo
+  // abre UM withTenantRls; se o INSERT da trilha falhar, o rollback leva a impressão junto.
+  async createWithAccessLog(
+    input: RegisterProcessDocumentPrintInput,
+    access: Omit<PartyDataAccess, "id" | "accessedAt">,
+  ): Promise<ProcessDocumentPrint> {
+    const record = await this.create(input);
+    await this.client.partyDataAccessLog.create({
+      data: {
+        tenant_id: access.tenantId,
+        party_id: access.partyId,
+        actor_id: access.actorId,
+        field_class: access.fieldClass,
+        purpose: access.purpose,
+      },
+    });
+    return record;
+  }
+
   async listByProcess(input: ListProcessDocumentPrintsInput): Promise<ListProcessDocumentPrintsResult> {
-    const where: Prisma.ProcessDocumentPrintWhereInput = {
-      tenant_id: input.tenantId,
-      process_id: input.processId,
-      ...(input.before ? { printed_at: { lt: input.before } } : {}),
-    };
-    const rows = (await this.client.processDocumentPrint.findMany({
-      where,
-      orderBy: [{ printed_at: "desc" }, { id: "desc" }],
-      take: input.limit,
-    })) as unknown as Row[];
+    // NG-2 (junta do PR #828): keyset por (printed_at, id) com a precisão INTEIRA do timestamptz(6).
+    // O Date de JS truncaria para milissegundo e esconderia impressões do mesmo milissegundo; o
+    // to_char devolve o microssegundo exato e a comparação de linha casa com a ordem da consulta.
+    const cursor = input.before;
+    const sql = `SELECT id, tenant_id, process_id, document_type, party_id, party_role, party_role_id,
+                        with_personal_data, printed_by, printed_at,
+                        to_char(printed_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US') || 'Z' AS printed_at_exact
+                   FROM process_document_prints
+                  WHERE tenant_id = $1::uuid AND process_id = $2::uuid
+                  ${cursor ? "AND (printed_at, id) < ($3::timestamptz, $4::uuid)" : ""}
+                  ORDER BY printed_at DESC, id DESC
+                  LIMIT $${cursor ? 5 : 3}`;
+    const params = cursor
+      ? [input.tenantId, input.processId, cursor.printedAt, cursor.id, input.limit]
+      : [input.tenantId, input.processId, input.limit];
+    const rows = (await this.client.$queryRawUnsafe(sql, ...params)) as Array<Row & { printed_at_exact: string }>;
     const mapped = rows.map(map);
+    const last = rows[rows.length - 1];
     return {
       rows: mapped,
-      nextBefore: mapped.length === input.limit ? mapped[mapped.length - 1]!.printedAt : null,
+      nextBefore:
+        mapped.length === input.limit && last ? { printedAt: last.printed_at_exact, id: last.id } : null,
     };
   }
 
@@ -89,6 +117,15 @@ export class RlsPrismaProcessDocumentPrintRepository implements ProcessDocumentP
 
   create(input: RegisterProcessDocumentPrintInput): Promise<ProcessDocumentPrint> {
     return withTenantRls(this.client, input.tenantId, (tx) => new PrismaProcessDocumentPrintRepository(tx).create(input));
+  }
+
+  createWithAccessLog(
+    input: RegisterProcessDocumentPrintInput,
+    access: Omit<PartyDataAccess, "id" | "accessedAt">,
+  ): Promise<ProcessDocumentPrint> {
+    return withTenantRls(this.client, input.tenantId, (tx) =>
+      new PrismaProcessDocumentPrintRepository(tx).createWithAccessLog(input, access),
+    );
   }
 
   listByProcess(input: ListProcessDocumentPrintsInput): Promise<ListProcessDocumentPrintsResult> {

@@ -124,14 +124,22 @@ export type RegisterProcessDocumentPrintInput = {
   readonly printedBy: string;
 };
 
+// Cursor composto da paginação (NG-2 da junta do PR #828): (printed_at, id). O printed_at carrega a
+// precisão INTEIRA do timestamptz(6) como texto ISO-8601 UTC (até 6 decimais) — o Date de JS só guarda
+// milissegundos e esconderia impressões do mesmo milissegundo entre páginas.
+export type ProcessDocumentPrintCursor = {
+  readonly printedAt: string;
+  readonly id: string;
+};
+
 export type ListProcessDocumentPrintsInput = {
   readonly tenantId: string;
   readonly processId: string;
   readonly limit: number;
-  readonly before?: Date;
+  readonly before?: ProcessDocumentPrintCursor;
 };
 
 export type ListProcessDocumentPrintsResult = {
   readonly rows: readonly ProcessDocumentPrint[];
-  readonly nextBefore: Date | null;
+  readonly nextBefore: ProcessDocumentPrintCursor | null;
 };

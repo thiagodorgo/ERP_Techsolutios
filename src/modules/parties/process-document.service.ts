@@ -6,7 +6,7 @@ import type { ReleaseRepository } from "../release/release.repository.js";
 import { getMemoryReleaseRepositoryForTests } from "../release/release.service.js";
 import type { PartyRepository } from "./party.repository.js";
 import { getMemoryPartyRepositoryForTests } from "./party.service.js";
-import { PartyError, type Party, type PartyActor } from "./party.types.js";
+import { PartyError, type Party, type PartyActor, type PartyDataAccess } from "./party.types.js";
 import { uuid } from "./party.validators.js";
 import { assertDocumentAllowed, buildExitDocumentPayload, toPrintRecord } from "./process-document.js";
 import { InMemoryProcessDocumentPrintRepository, type ProcessDocumentPrintRepository } from "./process-document.repository.js";
@@ -76,21 +76,21 @@ export class ProcessDocumentService {
     body: Raw,
   ): Promise<ProcessDocumentPrint> {
     const resolution = await this.resolve(actor, processId, documentType, body);
-    const record = await this.prints.create(
-      toPrintRecord({
-        tenantId: actor.tenantId,
-        processId: resolution.process.id,
-        documentType,
-        partyId: resolution.party.id,
-        role: resolution.role,
-        withPersonalData: resolution.personal,
-        printedBy: actor.userId,
-      }),
-    );
+    const record = toPrintRecord({
+      tenantId: actor.tenantId,
+      processId: resolution.process.id,
+      documentType,
+      partyId: resolution.party.id,
+      role: resolution.role,
+      withPersonalData: resolution.personal,
+      printedBy: actor.userId,
+    });
+    // NG-1 (junta do PR #828): a impressão e a trilha de acesso a dado pessoal nascem na MESMA
+    // transação — se a trilha falhar, a resposta é erro e a impressão não fica.
     if (resolution.personal) {
-      await this.logPersonalAccess(actor, resolution.party.id);
+      return this.prints.createWithAccessLog(record, this.personalAccessInput(actor, resolution.party.id));
     }
-    return record;
+    return this.prints.create(record);
   }
 
   // GET /impound-processes/:id/exit-documents/prints — só impound:read; a resposta não traz dado
@@ -211,13 +211,17 @@ export class ProcessDocumentService {
 
   // Um acesso por pessoa, ANTES de responder (§3.4). Servir mascarado não grava nada.
   private async logPersonalAccess(actor: PartyActor, partyId: string): Promise<void> {
-    await this.parties.logAccess({
+    await this.parties.logAccess(this.personalAccessInput(actor, partyId));
+  }
+
+  private personalAccessInput(actor: PartyActor, partyId: string): Omit<PartyDataAccess, "id" | "accessedAt"> {
+    return {
       tenantId: actor.tenantId,
       partyId,
       actorId: actor.userId,
       fieldClass: "PERSONAL_DATA",
       purpose: EXIT_DOCUMENT_ACCESS_PURPOSE,
-    });
+    };
   }
 }
 
@@ -253,7 +257,9 @@ function readPartyId(source: Raw): string | undefined {
 }
 
 // ── runtime (env-gate memory×prisma), espelha process-party.service.ts ──
-const memoryPrintRepository = new InMemoryProcessDocumentPrintRepository();
+const memoryPrintRepository = new InMemoryProcessDocumentPrintRepository((access) =>
+  getMemoryPartyRepositoryForTests().logAccess(access),
+);
 let defaultPromise: Promise<ProcessDocumentService> | undefined;
 
 export function createMemoryProcessDocumentService(): ProcessDocumentService {
