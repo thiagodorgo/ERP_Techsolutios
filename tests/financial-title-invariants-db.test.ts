@@ -377,7 +377,7 @@ async function seedTenant(h: Harness, tag: string) {
       tenantId: tenant.id,
       userId: user.id,
       roles: [],
-      permissions: ["customers:read", "customers:create", "suppliers:read", "suppliers:create", "financial_titles:update", "financial_titles:delete"],
+      permissions: ["customers:read", "customers:create", "suppliers:read", "suppliers:create", "financial_titles:update", "financial_titles:delete", "financial_receivables:read"],
     } };
 }
 

@@ -30,6 +30,7 @@ const TRIGGER = "impound_intake_inspection_versions_block_mutation";
 const POLICY = "impound_intake_inspection_versions_tenant_isolation";
 /** A migração anterior à do bloco na `main` de 11/12/2026 (medida) — o carimbo do bloco vem depois dela. */
 const MIGRACAO_ANTERIOR = "20261209000000_process_exits";
+const MIGRACAO_M04_03B = "20261211100000_m04_03b_financial_entries_reverse";
 const COLUMN_COUNT = 11;
 
 const migrationSql = (): string => readFileSync(MIGRATION, "utf8").replace(/\r\n/g, "\n");
@@ -252,10 +253,16 @@ if (!connectionString) {
     assert.equal(applied[0]?.n, 1, "a migração foi aplicada pelo deploy");
     assert.deepEqual(await catalog(), FULL, "tabela, RLS forçado, policy, índice único, 11 colunas, gatilho e função");
 
-    const ordem = (await db.$queryRawUnsafe(
+    const ordemCompleta = (await db.$queryRawUnsafe(
       `SELECT migration_name FROM _prisma_migrations WHERE migration_name >= $1 ORDER BY migration_name`,
       MIGRACAO_ANTERIOR,
     )) as Array<{ migration_name: string }>;
+    assert.deepEqual(
+      ordemCompleta.map((row) => row.migration_name),
+      [MIGRACAO_ANTERIOR, MIGRACAO_M04_03B, MIGRATION_NAME],
+      "a sequência histórica inclui a migração de permissão antes da migração do bloco",
+    );
+    const ordem = ordemCompleta.filter((row) => row.migration_name !== MIGRACAO_M04_03B);
     assert.deepEqual(ordem.map((row) => row.migration_name), [MIGRACAO_ANTERIOR, MIGRATION_NAME], "a migração do bloco é a última da sequência");
 
     const indices = (await db.$queryRawUnsafe(`SELECT indexname, indexdef FROM pg_indexes WHERE schemaname = 'public' AND tablename = $1`, TABLE)) as Array<{

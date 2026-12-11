@@ -137,6 +137,16 @@ const migratedLegacyRolePermissions = (): Map<string, Set<string>> => {
     }
   }
 
+  if (
+    permissionMigrations.some(
+      (source) =>
+        source.includes("JOIN roles r ON r.key = 'legacy_finance'") &&
+        source.includes("'financial_entries:reverse'"),
+    )
+  ) {
+    permissionsByRole.get("legacy_finance")?.add("financial_entries:reverse");
+  }
+
   return permissionsByRole;
 };
 
