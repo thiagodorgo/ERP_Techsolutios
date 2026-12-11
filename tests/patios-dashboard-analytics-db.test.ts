@@ -185,12 +185,13 @@ if (!connectionString) {
       await seedProcess(client, a, { plate: "A2", status: "ACTIVE_CUSTODY", enteredAt: new Date("2026-11-06T12:00:00.000Z"), yardId: a.yardIds[0], branchId: a.branchIds[0] });
       await seedProcess(client, a, { plate: "A3", status: "ACTIVE_CUSTODY", enteredAt: new Date("2026-10-30T12:00:00.000Z"), yardId: a.yardIds[0], branchId: a.branchIds[0] });
       await seedProcess(client, a, { plate: "A4", status: "ACTIVE_CUSTODY", enteredAt: new Date("2026-12-01T12:00:00.000Z"), yardId: a.yardIds[0], branchId: a.branchIds[0] });
+      await seedProcess(client, a, { plate: "E1", status: "RECEPTION", enteredAt: new Date("2026-11-30T12:00:00.000Z"), yardId: a.yardIds[0], branchId: a.branchIds[0] });
       await seedProcess(client, a, { plate: "R1", status: "RECEPTION", enteredAt: new Date("2026-11-07T12:00:00.000Z"), yardId: a.yardIds[1], branchId: a.branchIds[1] });
       await seedProcess(client, b, { plate: "B1", status: "ACTIVE_CUSTODY", enteredAt: new Date("2026-11-05T12:00:00.000Z"), yardId: b.yardIds[0], branchId: b.branchIds[0] });
 
       const statsA = await dashboard.getStatistics(statsInputFor(a));
       assert.equal(groupCount(statsA, "situation:active_custody"), 2, "somente as entradas de novembro do tenant A");
-      assert.equal(groupCount(statsA, "situation:reception"), 1);
+      assert.equal(groupCount(statsA, "situation:reception"), 2);
 
       let page = await impound.list(actorOf(a), {
         group: "situation:active_custody",
