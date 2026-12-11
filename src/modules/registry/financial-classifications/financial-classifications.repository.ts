@@ -59,18 +59,20 @@ async function memoryTitleSource(tenantId: string): Promise<readonly FinancialTi
 }
 
 // O MESMO predicado da base do SQL (financial-classifications-prisma.repository.ts): organização do ator, sem
-// excluídos, situações de aberto e, se pedido, o lado.
+// excluídos, situações de aberto e o conjunto de lados autorizados (VOLTA-823; vazio falha fechado).
 function isOpenUsageTitle(title: FinancialTitle, query: ClassificationUsageQuery): boolean {
   return (
     title.tenantId === query.tenantId &&
     title.deletedAt == null &&
     (FINANCIAL_TITLE_OPEN_STATUSES as readonly string[]).includes(title.status) &&
-    (query.direction === undefined || title.direction === query.direction)
+    (query.directions as readonly string[]).includes(title.direction)
   );
 }
 
-function openCents(title: FinancialTitle): number {
-  return Math.round(title.amount * 100) - Math.round(title.paidAmount * 100);
+// VOLTA-823 — cada valor individual ainda cabe no inteiro seguro (Decimal(12,2)); a conversão para BigInt
+// é por título, e a SOMA acumula em bigint para não perder centavo no agregado.
+function openCents(title: FinancialTitle): bigint {
+  return BigInt(Math.round(title.amount * 100)) - BigInt(Math.round(title.paidAmount * 100));
 }
 
 function usageRow(
@@ -82,13 +84,13 @@ function usageRow(
   for (const title of titles) {
     if (lastUsedAt === undefined || title.createdAt.getTime() > lastUsedAt.getTime()) lastUsedAt = title.createdAt;
   }
-  const monthly = months.map((month) => titles.filter((title) => title.competencia === month).reduce((sum, title) => sum + openCents(title), 0));
+  const monthly = months.map((month) => titles.filter((title) => title.competencia === month).reduce((sum, title) => sum + openCents(title), 0n));
   return {
     ...classification,
     openTitleCount: titles.length,
-    openAmountCents: titles.reduce((sum, title) => sum + openCents(title), 0),
+    openAmountCents: titles.reduce((sum, title) => sum + openCents(title), 0n).toString(),
     lastUsedAt,
-    monthlyOpenAmountCents: [monthly[0] ?? 0, monthly[1] ?? 0, monthly[2] ?? 0],
+    monthlyOpenAmountCents: [(monthly[0] ?? 0n).toString(), (monthly[1] ?? 0n).toString(), (monthly[2] ?? 0n).toString()],
   };
 }
 
@@ -104,7 +106,7 @@ function isSamePartyTitle(title: FinancialTitle, query: ClassificationSuggestion
     title.deletedAt == null &&
     title.partyType === query.partyType &&
     title.partyId === query.partyId &&
-    (query.direction === undefined || title.direction === query.direction)
+    (query.directions as readonly string[]).includes(title.direction)
   );
 }
 

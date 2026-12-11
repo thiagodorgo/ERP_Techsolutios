@@ -1,7 +1,7 @@
 import { Prisma, type PrismaClient } from "@prisma/client";
 
 import { withTenantRls } from "../../../database/rls.js";
-import { FINANCIAL_TITLE_OPEN_STATUSES } from "../../financial-titles/financial-title.types.js";
+import { FINANCIAL_TITLE_OPEN_STATUSES, type FinancialTitleDirection } from "../../financial-titles/financial-title.types.js";
 import type {
   ClassificationSuggestionQuery,
   ClassificationUsageQuery,
@@ -306,17 +306,24 @@ export async function createPrismaFinancialCategoryRepository(): Promise<RlsFina
 }
 
 // B-LEG-M12-08b-a (§3) — a BASE do agregado: títulos da organização do ator, sem excluídos, nas situações de
-// aberto (pago e cancelado ficam fora) e, se pedido, num lado. Saldo em centavos exatos (amount − paid_amount).
+// aberto (pago e cancelado ficam fora) e no conjunto de lados autorizados (VOLTA-823). Saldo em centavos
+// exatos (amount − paid_amount).
 // Uma base só para centros e origens: o predicado de organização, a lista de situações e o saldo vivem aqui.
 const USAGE_OPEN_STATUSES: readonly string[] = [...FINANCIAL_TITLE_OPEN_STATUSES];
+
+// VOLTA-823 (02a) — helper ÚNICO do recorte por lado, usado pela base do agregado E pelo histórico da
+// sugestão. Conjunto vazio = ANY('{}') = nenhuma linha (falha fechado); o repositório não decide autorização.
+function titleDirectionsFilter(query: { readonly directions: readonly FinancialTitleDirection[] }): Prisma.Sql {
+  return Prisma.sql`financial_titles.direction = ANY(${[...query.directions]}::text[])`;
+}
 
 function openTitleBase(query: ClassificationUsageQuery, keyColumn: Prisma.Sql): Prisma.Sql {
   const filters = [
     Prisma.sql`financial_titles.tenant_id = ${query.tenantId}::uuid`,
     Prisma.sql`deleted_at IS NULL`,
     Prisma.sql`status = ANY(${[...USAGE_OPEN_STATUSES]}::text[])`,
+    titleDirectionsFilter(query),
   ];
-  if (query.direction !== undefined) filters.push(Prisma.sql`direction = ${query.direction}`);
   return Prisma.sql`
     SELECT ${keyColumn} AS classification_id, competencia, created_at, ((amount - paid_amount) * 100)::bigint AS open_cents
       FROM financial_titles
@@ -337,13 +344,12 @@ function usageColumns(query: ClassificationUsageQuery): Prisma.Sql {
 
 // Histórico da MESMA parte (party_type + party_id; nunca o nome) na organização, sem excluídos.
 function samePartyFilters(query: ClassificationSuggestionQuery): Prisma.Sql[] {
-  const filters = [
+  return [
     Prisma.sql`financial_titles.tenant_id = ${query.tenantId}::uuid AND financial_titles.deleted_at IS NULL`,
     Prisma.sql`financial_titles.party_type = ${query.partyType}`,
     Prisma.sql`financial_titles.party_id = ${query.partyId}::uuid`,
+    titleDirectionsFilter(query),
   ];
-  if (query.direction !== undefined) filters.push(Prisma.sql`financial_titles.direction = ${query.direction}`);
-  return filters;
 }
 
 type UsageSqlRow = {
@@ -366,9 +372,11 @@ function mapUsageRow(row: UsageSqlRow): ClassificationUsageRow {
     isActive: row.is_active,
     isGlobal: row.is_global,
     openTitleCount: Number(row.open_title_count),
-    openAmountCents: Number(row.open_amount_cents),
+    // VOLTA-823 — o texto exato do banco (bigint::text) vai intacto até o JSON; proibido Number/parseInt
+    // sobre centavos agregados (a soma pode passar de Number.MAX_SAFE_INTEGER).
+    openAmountCents: row.open_amount_cents,
     lastUsedAt: row.last_used_at ?? undefined,
-    monthlyOpenAmountCents: [Number(row.month0_cents), Number(row.month1_cents), Number(row.month2_cents)],
+    monthlyOpenAmountCents: [row.month0_cents, row.month1_cents, row.month2_cents],
   };
 }
 

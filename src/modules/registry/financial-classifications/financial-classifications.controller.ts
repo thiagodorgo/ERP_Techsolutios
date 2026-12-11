@@ -1,6 +1,7 @@
 import type { Request } from "express";
 
 import { recordRequestAuditBestEffort } from "../../core-saas/audit/audit-request-context.js";
+import { readDeniedPermissions } from "../../core-saas/middleware/persistent-rbac-context.middleware.js";
 import { requireTenantContext } from "../../core-saas/middleware/rbac.middleware.js";
 import { readRouteParam } from "../../core-saas/routes/http.js";
 import {
@@ -111,6 +112,10 @@ export class FinancialClassificationController {
   }
 
   private async resolveServiceWithActor(request: Request) {
-    return [await this.resolveService(), requireTenantContext(request)] as const;
+    const context = requireTenantContext(request);
+    // VOLTA-823 (02a) — o ator leva as negações vigentes para a regra por lado do serviço, como no
+    // controller de títulos (financial-title.controller.ts).
+    const actor = { ...context, deniedPermissions: readDeniedPermissions(context) };
+    return [await this.resolveService(), actor] as const;
   }
 }

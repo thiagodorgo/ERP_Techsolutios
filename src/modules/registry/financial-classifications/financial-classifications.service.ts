@@ -1,5 +1,7 @@
 import { deriveCompetencia } from "../../../config/business-time.js";
 import { env } from "../../../config/env.js";
+import { allowedTitleDirections, canActOnTitle, directionForbiddenError } from "../../financial-titles/financial-title.access.js";
+import { FINANCIAL_TITLE_DIRECTIONS, type FinancialTitleDirection } from "../../financial-titles/financial-title.types.js";
 import {
   InMemoryCostCenterRepository,
   InMemoryFinancialCategoryRepository,
@@ -83,7 +85,7 @@ export class FinancialClassificationService {
       tenantId: actor.tenantId,
       partyType: parseSuggestionPartyType(query.party_type ?? query.partyType),
       partyId: parseRequiredUuid(query.party_id ?? query.partyId, "partyId"),
-      direction: parseUsageDirection(query.direction),
+      directions: resolveUsageDirections(actor, parseUsageDirection(query.direction)),
     };
     const [costCenter, originCategory] = await Promise.all([
       this.costCenters.suggestForParty(suggestionQuery),
@@ -93,7 +95,11 @@ export class FinancialClassificationService {
   }
 
   private usageQuery(actor: FinancialClassificationActorContext, query: RawRecord): ClassificationUsageQuery {
-    return { tenantId: actor.tenantId, direction: parseUsageDirection(query.direction), months: lastThreeCompetencias(new Date(this.now())) };
+    return {
+      tenantId: actor.tenantId,
+      directions: resolveUsageDirections(actor, parseUsageDirection(query.direction)),
+      months: lastThreeCompetencias(new Date(this.now())),
+    };
   }
 
   private usageReport(query: ClassificationUsageQuery, rows: readonly ClassificationUsageRow[]): ClassificationUsageReport {
@@ -240,9 +246,9 @@ function toUsage(row: ClassificationUsageRow, months: ClassificationUsageQuery["
     openAmountCents: row.openAmountCents,
     lastUsedAt: row.lastUsedAt,
     usedLast90Days: row.lastUsedAt !== undefined && row.lastUsedAt.getTime() >= unusedBefore,
-    monthlySeries: months.map((month, index) => ({ month, openAmountCents: row.monthlyOpenAmountCents[index] ?? 0 })),
-    // Média aritmética dos três meses, arredondada ao centavo inteiro (a tela só formata).
-    averageOpenAmountCents: Math.round((first + second + third) / 3),
+    monthlySeries: months.map((month, index) => ({ month, openAmountCents: row.monthlyOpenAmountCents[index] ?? "0" })),
+    // VOLTA-823 — média aritmética exata dos três meses em centavos inteiros (BigInt, sem float).
+    averageOpenAmountCents: averageCentsExact([first, second, third]),
   };
 }
 
@@ -257,9 +263,32 @@ function lastThreeCompetencias(now: Date): ClassificationUsageQuery["months"] {
   return [shift(2), shift(1), current];
 }
 
-// Lado da agregação/sugestão — LENIENTE como os filtros da lista de títulos: valor desconhecido não casa.
+// Lado da agregação/sugestão — o token é normalizado aqui; a decisão por lado (403 para lado negado ou
+// token fora do domínio, precedente da 02a) é do resolveUsageDirections.
 function parseUsageDirection(value: unknown): string | undefined {
   return typeof value === "string" && value.trim() !== "" ? value.trim().toLowerCase() : undefined;
+}
+
+// VOLTA-823 (02a) — recorte por lado único para agregado e sugestão: sem direction, os lados que o ator
+// pode ler (itens E total); lado pedido e negado, ou token desconhecido, é 403 ANTES de consultar; lado
+// conhecido e permitido volta somente ele. O repositório recebe o conjunto pronto e nunca decide acesso.
+function resolveUsageDirections(
+  actor: FinancialClassificationActorContext,
+  requestedDirection: string | undefined,
+): readonly FinancialTitleDirection[] {
+  const allowed = allowedTitleDirections(actor, "read");
+  if (requestedDirection !== undefined && !canActOnTitle(actor, "read", requestedDirection)) {
+    throw directionForbiddenError();
+  }
+  if (requestedDirection === undefined) return allowed;
+  return FINANCIAL_TITLE_DIRECTIONS.filter((direction) => direction === requestedDirection && allowed.includes(direction));
+}
+
+// VOLTA-823 — média exata em centavos: soma em BigInt e arredondamento da divisão não negativa por três
+// ((soma + 1) / 3), devolvendo string canônica. Nunca Math.round/float sobre dinheiro.
+function averageCentsExact(values: readonly [string, string, string]): string {
+  const sum = values.reduce((total, value) => total + BigInt(value), 0n);
+  return ((sum + 1n) / 3n).toString();
 }
 
 function parseSuggestionPartyType(value: unknown): string {

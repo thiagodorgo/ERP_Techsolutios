@@ -32,7 +32,7 @@ function actor(tenantId: string): FinancialClassificationActorContext {
     tenantId,
     userId: randomUUID(),
     roles: ["finance"],
-    permissions: ["cost_centers:read", "financial_categories:read"],
+    permissions: ["cost_centers:read", "financial_categories:read", "financial_titles:read"],
   };
 }
 
@@ -179,6 +179,22 @@ test("T-A6 sugestão por fornecedor/cliente, desempate e isolamento; nunca grava
   assert.equal(snapshotAfter, snapshotBefore, "a sugestão não grava nada nos títulos");
 });
 
+test("T-V823-M2 média exata arredonda dois centavos em três meses para um", async () => {
+  resetAll();
+  const tenantId = randomUUID();
+  const centers = getMemoryCostCenterRepositoryForTests();
+  const center = await centers.create({ tenantId, name: "Média" });
+  await getMemoryFinancialTitleRepositoryForTests().create(
+    titleInput({ tenantId, costCenterId: center.id, amount: 0.02, competencia: "2026-03" }),
+  );
+
+  const report = await serviceAt(Date.parse("2026-03-15T12:00:00Z")).aggregateCostCenterUsage(actor(tenantId), {});
+  const item = report.items.find((row) => row.id === center.id);
+  assert.deepEqual(item?.monthlySeries.map((point) => point.openAmountCents), ["0", "0", "2"]);
+  assert.equal(item?.averageOpenAmountCents, "1", "dois centavos em três meses arredondam para um, sem float");
+  assert.equal(typeof item?.averageOpenAmountCents, "string");
+});
+
 test("A8.1 rotas de agregação e sugestão: leitura do cadastro (200) e negação sem a chave (403), antes das rotas por id", async () => {
   await withApi(async ({ baseUrl, seed }) => {
     const manager = authHeaders(seed.tenantA, seed.managerA, "manager");
@@ -204,7 +220,7 @@ test("A8.1 rotas de agregação e sugestão: leitura do cadastro (200) e negaç�
       "openTitleCount",
       "usedLast90Days",
     ]);
-    assert.equal(center.openAmountCents, 0);
+    assert.equal(center.openAmountCents, "0");
     assert.equal(center.lastUsedAt, null);
     assert.equal(JSON.stringify(centers.body).includes("tenant"), false, "o DTO não carrega organização");
 

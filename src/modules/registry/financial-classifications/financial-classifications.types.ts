@@ -1,10 +1,14 @@
 import type { Permission, Role } from "../../core-saas/permissions/catalog.js";
+import type { FinancialTitleDirection } from "../../financial-titles/financial-title.types.js";
 
 export type FinancialClassificationActorContext = {
   readonly tenantId: string;
   readonly userId: string;
   readonly roles: readonly Role[];
   readonly permissions: readonly Permission[];
+  // VOLTA-823 (02a) — negações individuais vigentes, lidas pelo resolvedor persistente; a regra por
+  // lado do Financeiro as usa para recortar itens E total. Ausente = lista vazia (modo memória).
+  readonly deniedPermissions?: readonly Permission[];
 };
 
 // B-LEG-M12-08 — enum-app das classificações financeiras: ORIGEM (origem das contas) e HISTORICO
@@ -127,7 +131,9 @@ export type UpdateFinancialCategoryInput = Partial<
 // o serviço deriva do relógio injetado no fuso do negócio.
 export type ClassificationUsageQuery = {
   readonly tenantId: string;
-  readonly direction?: string;
+  // VOLTA-823 — o conjunto de lados autorizados já resolvido pelo serviço; o repositório nunca decide
+  // autorização. Conjunto vazio falha fechado (nada entra na base).
+  readonly directions: readonly FinancialTitleDirection[];
   readonly months: readonly [string, string, string];
 };
 
@@ -139,9 +145,10 @@ export type ClassificationUsageRow = {
   readonly isActive: boolean;
   readonly isGlobal: boolean;
   readonly openTitleCount: number;
-  readonly openAmountCents: number;
+  // VOLTA-823 — centavos como string canônica de inteiro decimal: a soma SQL pode passar de 2^53.
+  readonly openAmountCents: string;
   readonly lastUsedAt?: Date;
-  readonly monthlyOpenAmountCents: readonly [number, number, number];
+  readonly monthlyOpenAmountCents: readonly [string, string, string];
 };
 
 export type ClassificationUsage = {
@@ -150,11 +157,11 @@ export type ClassificationUsage = {
   readonly isActive: boolean;
   readonly isGlobal: boolean;
   readonly openTitleCount: number;
-  readonly openAmountCents: number;
+  readonly openAmountCents: string;
   readonly lastUsedAt?: Date;
   readonly usedLast90Days: boolean;
-  readonly monthlySeries: readonly { readonly month: string; readonly openAmountCents: number }[];
-  readonly averageOpenAmountCents: number;
+  readonly monthlySeries: readonly { readonly month: string; readonly openAmountCents: string }[];
+  readonly averageOpenAmountCents: string;
 };
 
 export type ClassificationUsageReport = {
@@ -169,7 +176,7 @@ export type ClassificationSuggestionQuery = {
   readonly tenantId: string;
   readonly partyType: string;
   readonly partyId: string;
-  readonly direction?: string;
+  readonly directions: readonly FinancialTitleDirection[];
 };
 
 export type SuggestedClassification = {

@@ -50,6 +50,7 @@ type TitleSeed = {
   readonly originCategoryId?: string;
   readonly deleted?: boolean;
   readonly createdAt?: string;
+  readonly partyId?: string;
 };
 
 async function seedTenant(db: Executor, label: string): Promise<string> {
@@ -81,9 +82,9 @@ async function seedTitle(db: Executor, seed: TitleSeed): Promise<string> {
   const rows = await db.$queryRawUnsafe<Array<{ id: string }>>(
     `INSERT INTO financial_titles
        (tenant_id, direction, party_type, party_name, amount, paid_amount, status, competencia, due_date,
-        cost_center_id, origin_category_id, deleted_at, created_at)
+        cost_center_id, origin_category_id, deleted_at, created_at, party_id)
      VALUES ($1::uuid, $2, 'supplier', 'Fornecedor de teste', $3::numeric, $4::numeric, $5, $6, '2026-06-20T12:00:00Z',
-             $7::uuid, $8::uuid, CASE WHEN $9 THEN now() ELSE NULL END, COALESCE($10::timestamptz, now()))
+             $7::uuid, $8::uuid, CASE WHEN $9 THEN now() ELSE NULL END, COALESCE($10::timestamptz, now()), $11::uuid)
      RETURNING id`,
     seed.tenantId,
     seed.direction ?? "payable",
@@ -95,6 +96,7 @@ async function seedTitle(db: Executor, seed: TitleSeed): Promise<string> {
     seed.originCategoryId ?? null,
     seed.deleted === true,
     seed.createdAt ?? null,
+    seed.partyId ?? null,
   );
   return rows[0]!.id;
 }
@@ -109,11 +111,16 @@ async function controlOpen(db: Executor, tenantId: string, column: "cost_center_
     id,
     OPEN_STATUSES,
   );
-  return { count: rows[0]!.n, cents: Number(rows[0]!.cents) };
+  return { count: rows[0]!.n, cents: rows[0]!.cents };
 }
 
 function classificationActor(tenantId: string): FinancialClassificationActorContext {
-  return { tenantId, userId: randomUUID(), roles: ["finance"], permissions: ["cost_centers:read", "financial_categories:read"] };
+  return {
+    tenantId,
+    userId: randomUUID(),
+    roles: ["finance"],
+    permissions: ["cost_centers:read", "financial_categories:read", "financial_titles:read"],
+  };
 }
 
 function titleActor(tenantId: string): FinancialTitleActorContext {
@@ -165,7 +172,7 @@ if (!connectionString) {
       assert.equal(item.openTitleCount, control.count, `contagem do centro ${item.name}`);
       assert.equal(item.openAmountCents, control.cents, `centavos do centro ${item.name}`);
     }
-    assert.equal(report.items.find((item) => item.id === centerA1)?.openAmountCents, 20000);
+    assert.equal(report.items.find((item) => item.id === centerA1)?.openAmountCents, "20000");
 
     const dto = JSON.stringify(toClassificationUsageReportDto(report));
     assert.equal(dto.includes(tenantA), false, "o DTO não carrega a organização");
@@ -182,17 +189,17 @@ if (!connectionString) {
       await seedTitle(tx, { tenantId: tenantB, amount: "60.00", originCategoryId: ownB });
 
       const months = ["2026-04", "2026-05", "2026-06"] as const;
-      const rows = await new PrismaFinancialCategoryRepository(tx).aggregateOriginUsage({ tenantId: tenantA, months });
+      const rows = await new PrismaFinancialCategoryRepository(tx).aggregateOriginUsage({ tenantId: tenantA, months, directions: ["receivable", "payable"] });
       const byId = new Map(rows.map((row) => [row.id, row]));
       assert.equal(byId.has(ownB), false, "a origem de outra organização não aparece");
       assert.equal(byId.get(global)?.isGlobal, true);
       const globalControlA = await controlOpen(tx, tenantA, "origin_category_id", global);
       const globalControlB = await controlOpen(tx, tenantB, "origin_category_id", global);
-      assert.equal(globalControlB.cents, 70000, "o controle prova que B usa a mesma origem comum");
+      assert.equal(globalControlB.cents, "70000", "o controle prova que B usa a mesma origem comum");
       assert.equal(byId.get(global)?.openAmountCents, globalControlA.cents, "a origem comum soma só os títulos de A");
-      assert.equal(byId.get(global)?.openAmountCents, 1000);
+      assert.equal(byId.get(global)?.openAmountCents, "1000");
       assert.equal(byId.get(global)?.openTitleCount, 1);
-      assert.equal(byId.get(ownA)?.openAmountCents, 555);
+      assert.equal(byId.get(ownA)?.openAmountCents, "555");
     });
   });
 
@@ -210,8 +217,8 @@ if (!connectionString) {
     const report = await serviceOn(db, "2026-06-15T15:00:00Z").aggregateCostCenterUsage(classificationActor(tenantId), {});
     const item = report.items.find((row) => row.id === center);
     assert.equal(item?.openTitleCount, 3, "pago, cancelado e excluído ficam fora da base");
-    assert.equal(item?.openAmountCents, 10000 + 17450 + 1000, "saldo = amount − paid_amount, em centavos exatos");
-    assert.equal(Number.isInteger(item?.openAmountCents), true);
+    assert.equal(item?.openAmountCents, "28450", "saldo = amount − paid_amount, em centavos exatos");
+    assert.match(item?.openAmountCents ?? "", /^[0-9]+$/, "centavos como string canônica de inteiro decimal");
   });
 
   test("T-A4 série mensal de três meses e média exata", async () => {
@@ -231,14 +238,14 @@ if (!connectionString) {
     assert.deepEqual(report.months, ["2026-04", "2026-05", "2026-06"]);
     const item = report.items.find((row) => row.id === center);
     assert.deepEqual(item?.monthlySeries, [
-      { month: "2026-04", openAmountCents: 7500 },
-      { month: "2026-05", openAmountCents: 15000 },
-      { month: "2026-06", openAmountCents: 30000 },
+      { month: "2026-04", openAmountCents: "7500" },
+      { month: "2026-05", openAmountCents: "15000" },
+      { month: "2026-06", openAmountCents: "30000" },
     ]);
-    assert.equal(item?.averageOpenAmountCents, 17500);
-    assert.equal(item?.openAmountCents, 56500, "o total em aberto inclui competências fora da série");
+    assert.equal(item?.averageOpenAmountCents, "17500");
+    assert.equal(item?.openAmountCents, "56500", "o total em aberto inclui competências fora da série");
     const receivableOnly = report.items.find((row) => row.id === otherCenter);
-    assert.equal(receivableOnly?.openAmountCents, 0, "o recorte payable deixa o recebível fora");
+    assert.equal(receivableOnly?.openAmountCents, "0", "o recorte payable deixa o recebível fora");
   });
 
   test("T-A5 filtro sem centro (IS NULL) e IDs de outra organização", async () => {
@@ -307,13 +314,13 @@ if (!connectionString) {
       const service = serviceOn(role.client, "2026-06-15T15:00:00Z");
       const centers = await service.aggregateCostCenterUsage(classificationActor(tenantA), {});
       assert.deepEqual(centers.items.map((item) => item.id), [centerA]);
-      assert.equal(centers.items[0]?.openAmountCents, 1234);
+      assert.equal(centers.items[0]?.openAmountCents, "1234");
       const origins = await service.aggregateOriginUsage(classificationActor(tenantA), {});
-      assert.equal(origins.items.find((item) => item.id === originA)?.openAmountCents, 1234);
+      assert.equal(origins.items.find((item) => item.id === originA)?.openAmountCents, "1234");
 
       const seenFromB = await service.aggregateCostCenterUsage(classificationActor(tenantB), {});
       assert.deepEqual(seenFromB.items.map((item) => item.id), [centerB]);
-      assert.equal(seenFromB.items[0]?.openAmountCents, 5678);
+      assert.equal(seenFromB.items[0]?.openAmountCents, "5678");
 
       // Sem o contexto da organização, o papel de runtime não enxerga linha nenhuma das duas tabelas.
       const invisible = await role.client.$queryRawUnsafe<Array<{ centers: number; titles: number }>>(
@@ -323,6 +330,63 @@ if (!connectionString) {
         [tenantA, tenantB],
       );
       assert.deepEqual(invisible, [{ centers: 0, titles: 0 }]);
+    } finally {
+      await role.drop();
+    }
+  });
+
+  test("T-V823-C0 classificação sem uso tem contagem zero", async () => {
+    const db = await getPrisma();
+    const tenantId = await seedTenant(db, "c0");
+    const center = await seedCostCenter(db, tenantId, "Sem uso");
+    const originName = `Origem sem uso ${randomUUID().slice(0, 8)}`;
+    const origin = await seedCategory(db, tenantId, "ORIGEM", originName);
+    const service = serviceOn(db, "2026-06-15T15:00:00Z");
+
+    const centers = await service.aggregateCostCenterUsage(classificationActor(tenantId), {});
+    const centerItem = centers.items.find((row) => row.id === center);
+    assert.equal(centerItem?.openTitleCount, 0, "centro sem título tem contagem zero, não um");
+    assert.equal(centerItem?.openAmountCents, "0");
+    assert.deepEqual(centerItem?.monthlySeries.map((point) => point.openAmountCents), ["0", "0", "0"]);
+    assert.equal(centerItem?.averageOpenAmountCents, "0");
+
+    const origins = await service.aggregateOriginUsage(classificationActor(tenantId), {});
+    const originItem = origins.items.find((row) => row.id === origin);
+    assert.equal(originItem?.openTitleCount, 0, "origem sem título tem contagem zero, não um");
+    assert.equal(originItem?.openAmountCents, "0");
+  });
+
+  test("T-V823-S1 sugestões Prisma isolam a mesma parte em duas organizações", async () => {
+    const db = await getPrisma();
+    const tenantA = await seedTenant(db, "s1a");
+    const tenantB = await seedTenant(db, "s1b");
+    const centerA = await seedCostCenter(db, tenantA, "Sugestão A");
+    const centerB = await seedCostCenter(db, tenantB, "Sugestão B");
+    const originAName = `Origem sugestão A ${randomUUID().slice(0, 8)}`;
+    const originBName = `Origem sugestão B ${randomUUID().slice(0, 8)}`;
+    const originA = await seedCategory(db, tenantA, "ORIGEM", originAName);
+    const originB = await seedCategory(db, tenantB, "ORIGEM", originBName);
+    const partyId = randomUUID();
+    await seedTitle(db, { tenantId: tenantA, amount: "10.00", costCenterId: centerA, originCategoryId: originA, partyId });
+    for (let index = 0; index < 3; index += 1) {
+      await seedTitle(db, { tenantId: tenantB, amount: "20.00", costCenterId: centerB, originCategoryId: originB, partyId });
+    }
+
+    const assertIsolated = async (service: FinancialClassificationService) => {
+      const suggestion = await service.suggestClassification(classificationActor(tenantA), { party_type: "supplier", party_id: partyId });
+      assert.deepEqual(suggestion.costCenter, { id: centerA, name: "Sugestão A" }, "A nunca recebe o centro de B, mesmo B tendo mais usos");
+      assert.deepEqual(suggestion.originCategory, { id: originA, name: originAName }, "A nunca recebe a origem de B, mesmo B tendo mais usos");
+    };
+
+    await assertIsolated(serviceOn(db, "2026-06-15T15:00:00Z"));
+
+    const role = await createEphemeralRole(db, connectionString!);
+    try {
+      const posture = await role.client.$queryRawUnsafe<Array<{ rolsuper: boolean; rolbypassrls: boolean }>>(
+        `SELECT rolsuper, rolbypassrls FROM pg_roles WHERE rolname = current_user`,
+      );
+      assert.deepEqual(posture, [{ rolsuper: false, rolbypassrls: false }]);
+      await assertIsolated(serviceOn(role.client, "2026-06-15T15:00:00Z"));
     } finally {
       await role.drop();
     }
