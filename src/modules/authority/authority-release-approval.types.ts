@@ -50,10 +50,12 @@ export type RecordRejectionInput = {
 };
 
 export interface AuthorityReleaseApprovalRepository {
-  // Fila PENDENTE (status IN_PROGRESS && authority_approved_at IS NULL), vinculada à credencial (D-08).
+  // Legado PR-19 (via credencial de origem) — preservado para a foto de reparo, que segue por proveniência.
   listPendingApprovals(tenantId: string, credentialId: string): Promise<readonly PendingApproval[]>;
-  // Resolve o vínculo (D-08) para 1 processId — undefined = sem vínculo OU sem release ATIVA (404 uniforme).
   findLinkedRelease(tenantId: string, credentialId: string, processId: string): Promise<LinkedRelease | undefined>;
+  // B-LEG-M09-05 (escopo C) — fila e vínculo por órgão/unidades (unitIds). unitIds VAZIO ⇒ VAZIO (fail-closed).
+  listPendingApprovalsForUnitScope(tenantId: string, unitIds: readonly string[]): Promise<readonly PendingApproval[]>;
+  findLinkedReleaseForUnitScope(tenantId: string, unitIds: readonly string[], processId: string): Promise<LinkedRelease | undefined>;
   // 1 tx: INSERT release_authority_decisions(APPROVED) + release.repository.approve() (reusado tal-qual).
   recordApproval(input: RecordApprovalInput): Promise<void>;
   // 1 tx: INSERT release_authority_decisions(REJECTED). ImpoundRelease intacto (D-10).

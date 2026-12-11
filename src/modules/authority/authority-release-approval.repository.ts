@@ -41,13 +41,34 @@ export class InMemoryAuthorityReleaseApprovalRepository implements AuthorityRele
     private readonly release: Pick<ReleaseRepository, "getActiveReleaseView" | "approve">,
   ) {}
 
-  // Só work_order_id ORIGINADOS pela PRÓPRIA credencial (D-08) — nunca "qualquer processo do tenant".
+  private readonly serviceOrderUnits = new Map<string, string>();
+
+  linkServiceOrderToUnit(serviceOrderId: string, unitId: string): void {
+    this.serviceOrderUnits.set(serviceOrderId, unitId);
+  }
+
+  // Legado PR-19 — work orders originados pela PRÓPRIA credencial (usado pela foto de reparo).
   private workOrderIdsFor(tenantId: string, credentialId: string): Set<string> {
     const ids = this.removals
       .readForTests()
       .filter((row) => row.tenantId === tenantId && row.credentialId === credentialId && row.workOrderId)
       .map((row) => row.workOrderId as string);
     return new Set(ids);
+  }
+
+  // B-LEG-M09-05 (escopo C) — work orders cuja unidade pertence ao escopo (self + descendentes).
+  private workOrderIdsForUnits(tenantId: string, unitIds: readonly string[]): Set<string> {
+    const scope = new Set(unitIds);
+    return new Set(
+      this.removals
+        .readForTests()
+        .filter((row) => row.tenantId === tenantId && row.workOrderId)
+        .map((row) => row.workOrderId as string)
+        .filter((workOrderId) => {
+          const unitId = this.serviceOrderUnits.get(workOrderId);
+          return unitId !== undefined && scope.has(unitId);
+        }),
+    );
   }
 
   async listPendingApprovals(tenantId: string, credentialId: string): Promise<readonly PendingApproval[]> {
@@ -81,6 +102,38 @@ export class InMemoryAuthorityReleaseApprovalRepository implements AuthorityRele
     return { releaseId: view.release.id, alreadyApproved: view.release.authorityApprovedAt !== undefined };
   }
 
+  async listPendingApprovalsForUnitScope(tenantId: string, unitIds: readonly string[]): Promise<readonly PendingApproval[]> {
+    if (unitIds.length === 0) return [];
+    const workOrderIds = this.workOrderIdsForUnits(tenantId, unitIds);
+    if (workOrderIds.size === 0) return [];
+    const { items } = await this.impound.listProcesses({ tenantId, limit: 1000, offset: 0 });
+    const out: PendingApproval[] = [];
+    for (const process of items) {
+      if (!process.serviceOrderId || !workOrderIds.has(process.serviceOrderId)) continue;
+      const view = await this.release.getActiveReleaseView(tenantId, process.id);
+      if (!view || view.release.status !== "IN_PROGRESS" || view.release.authorityApprovedAt) continue;
+      out.push({
+        processId: process.id,
+        releaseId: view.release.id,
+        kind: view.release.kind,
+        vehiclePlate: process.vehiclePlate,
+        requestedAt: view.release.createdAt,
+        pendingRequirements: view.checks.filter((check) => check.required && !check.satisfied).map((check) => check.code),
+      });
+    }
+    return out;
+  }
+
+  async findLinkedReleaseForUnitScope(tenantId: string, unitIds: readonly string[], processId: string): Promise<LinkedRelease | undefined> {
+    if (unitIds.length === 0) return undefined;
+    const workOrderIds = this.workOrderIdsForUnits(tenantId, unitIds);
+    if (workOrderIds.size === 0) return undefined;
+    const process = await this.impound.findProcessById(tenantId, processId);
+    if (!process || !process.serviceOrderId || !workOrderIds.has(process.serviceOrderId)) return undefined;
+    const view = await this.release.getActiveReleaseView(tenantId, processId);
+    if (!view || !ACTIVE_RELEASE_STATUSES.has(view.release.status)) return undefined;
+    return { releaseId: view.release.id, alreadyApproved: view.release.authorityApprovedAt !== undefined };
+  }
   async recordApproval(input: RecordApprovalInput): Promise<void> {
     this.decisions.push({
       id: randomUUID(),
@@ -130,6 +183,7 @@ export class InMemoryAuthorityReleaseApprovalRepository implements AuthorityRele
 
   reset(): void {
     this.decisions.length = 0;
+    this.serviceOrderUnits.clear();
   }
 }
 
@@ -141,15 +195,7 @@ export class PrismaAuthorityReleaseApprovalRepository implements AuthorityReleas
 
   async listPendingApprovals(tenantId: string, credentialId: string): Promise<readonly PendingApproval[]> {
     return withTenantRls(this.prismaClient, tenantId, async (tx) => {
-      const rows = await tx.$queryRaw<
-        Array<{
-          process_id: string;
-          release_id: string;
-          kind: string;
-          vehicle_plate: string | null;
-          created_at: Date;
-        }>
-      >`
+      const rows = await tx.$queryRaw<Array<{ process_id: string; release_id: string; kind: string; vehicle_plate: string | null; created_at: Date }>>`
         SELECT DISTINCT ip.id AS process_id, ir.id AS release_id, ir.kind, ip.vehicle_plate, ir.created_at
         FROM impound_releases ir
         JOIN impound_processes ip ON ip.tenant_id = ir.tenant_id AND ip.id = ir.process_id
@@ -188,6 +234,68 @@ export class PrismaAuthorityReleaseApprovalRepository implements AuthorityReleas
         JOIN impound_releases ir
           ON ir.tenant_id = ip.tenant_id AND ir.process_id = ip.id AND ir.status IN ('IN_PROGRESS', 'AUTHORIZED')
         WHERE ip.tenant_id = ${tenantId}::uuid AND ip.id = ${processId}::uuid
+        ORDER BY ir.created_at DESC
+        LIMIT 1
+      `;
+      const row = rows[0];
+      if (!row) return undefined;
+      return { releaseId: row.release_id, alreadyApproved: row.authority_approved_at !== null };
+    });
+  }
+
+  async listPendingApprovalsForUnitScope(tenantId: string, unitIds: readonly string[]): Promise<readonly PendingApproval[]> {
+    if (unitIds.length === 0) return [];
+    return withTenantRls(this.prismaClient, tenantId, async (tx) => {
+      const scope = [...unitIds];
+      const rows = await tx.$queryRaw<
+        Array<{
+          process_id: string;
+          release_id: string;
+          kind: string;
+          vehicle_plate: string | null;
+          created_at: Date;
+        }>
+      >`
+        SELECT DISTINCT ip.id AS process_id, ir.id AS release_id, ir.kind, ip.vehicle_plate, ir.created_at
+        FROM impound_releases ir
+        JOIN impound_processes ip ON ip.tenant_id = ir.tenant_id AND ip.id = ir.process_id
+        JOIN work_orders wo ON wo.tenant_id = ip.tenant_id AND wo.id = ip.service_order_id
+        WHERE ir.tenant_id = ${tenantId}::uuid AND wo.authority_unit_id = ANY(${scope}::uuid[])
+          AND ir.status = 'IN_PROGRESS' AND ir.authority_approved_at IS NULL
+        ORDER BY ir.created_at ASC
+      `;
+      const out: PendingApproval[] = [];
+      for (const row of rows) {
+        const pending = await tx.$queryRaw<Array<{ code: string }>>`
+          SELECT code FROM release_requirement_checks
+          WHERE tenant_id = ${tenantId}::uuid AND release_id = ${row.release_id}::uuid AND required = true AND satisfied = false
+          ORDER BY code ASC
+        `;
+        out.push({
+          processId: row.process_id,
+          releaseId: row.release_id,
+          kind: row.kind,
+          vehiclePlate: row.vehicle_plate ?? undefined,
+          requestedAt: row.created_at,
+          pendingRequirements: pending.map((p) => p.code),
+        });
+      }
+      return out;
+    });
+  }
+
+  async findLinkedReleaseForUnitScope(tenantId: string, unitIds: readonly string[], processId: string): Promise<LinkedRelease | undefined> {
+    if (unitIds.length === 0) return undefined;
+    return withTenantRls(this.prismaClient, tenantId, async (tx) => {
+      const scope = [...unitIds];
+      const rows = await tx.$queryRaw<LinkedProcessRow[]>`
+        SELECT ip.id AS process_id, ir.id AS release_id, ir.authority_approved_at
+        FROM impound_processes ip
+        JOIN work_orders wo ON wo.tenant_id = ip.tenant_id AND wo.id = ip.service_order_id
+        JOIN impound_releases ir
+          ON ir.tenant_id = ip.tenant_id AND ir.process_id = ip.id AND ir.status IN ('IN_PROGRESS', 'AUTHORIZED')
+        WHERE ip.tenant_id = ${tenantId}::uuid AND ip.id = ${processId}::uuid
+          AND wo.authority_unit_id = ANY(${scope}::uuid[])
         ORDER BY ir.created_at DESC
         LIMIT 1
       `;

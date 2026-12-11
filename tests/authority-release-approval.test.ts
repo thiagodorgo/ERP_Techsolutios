@@ -40,6 +40,7 @@ const LOG_SECRET = "test-approval-log-secret";
 const AUTHORITY_SECRET = "test-authority-session-secret";
 const OWNER_SECRET = "test-owner-session-secret";
 const UUID_RE = /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/i;
+const credentialUnits = new Map<string, string>();
 
 const BASE_ANTI_ABUSE: AntiAbuseConfig = {
   ipBucket: { capacity: 1000, refillTokens: 1000, refillIntervalMs: 60_000 },
@@ -64,6 +65,7 @@ async function reset(): Promise<string> {
   resetImpoundRuntimeForTests();
   resetChargeRuntimeForTests();
   resetReleaseRuntimeForTests();
+  credentialUnits.clear();
   return randomUUID();
 }
 
@@ -84,9 +86,11 @@ function buildHarness(tenantId: string, opts: { antiAbuse?: Partial<AntiAbuseCon
   const impound = getMemoryImpoundRepositoryForTests();
   const release = getMemoryReleaseRepositoryForTests();
   const approvals = new InMemoryAuthorityReleaseApprovalRepository(removals, impound, release);
+  const units = { descendantUnitIds: async (_tenantId: string, rootId: string): Promise<readonly string[]> => [rootId] };
   const service = new AuthorityReleaseApprovalService({
     tenantId,
     credentials,
+    units,
     approvals,
     accessLog,
     antiAbuse,
@@ -98,13 +102,16 @@ function buildHarness(tenantId: string, opts: { antiAbuse?: Partial<AntiAbuseCon
 }
 
 async function seedCredential(credentials: InMemoryAuthorityCredentialRepository, tenantId: string): Promise<string> {
+  const unitId = randomUUID();
   const cred = await credentials.create({
     tenantId,
     authorityName: "Órgão de Teste",
     username: `u-${randomUUID().slice(0, 8)}`,
     passwordHash: "scrypt$1024$8$1$c2FsdA$aGFzaA",
+    authorityUnitId: unitId,
     createdBy: null,
   });
+  credentialUnits.set(cred.id, unitId);
   return cred.id;
 }
 
@@ -117,10 +124,12 @@ function makeSession(credentialId: string, opts: { secret?: string; ttlSeconds?:
 async function makeLinkedPendingProcess(
   tenantId: string,
   credentialId: string,
-  removals: InMemoryAuthorityRemovalRepository,
+  h: Harness,
   opts: { plate?: string; recipientName?: string } = {},
 ): Promise<{ processId: string; releaseId: string }> {
-  const result = await removals.createRemoval({
+  const unitId = credentialUnits.get(credentialId);
+  if (!unitId) throw new Error("harness: credential sem unidade");
+  const result = await h.removals.createRemoval({
     tenantId,
     credentialId,
     plate: opts.plate ?? "ABC1D23",
@@ -128,6 +137,7 @@ async function makeLinkedPendingProcess(
     requestedAt: new Date(),
   });
   const workOrderId = result.workOrderId as string;
+  h.approvals.linkServiceOrderToUnit(workOrderId, unitId);
 
   const impound = getMemoryImpoundRepositoryForTests();
   const process = await impound.openFromRemovalAtomic({
@@ -199,7 +209,7 @@ test("(1) D-08: credencial A não vê nem decide o processo originado pela crede
   const h = buildHarness(tenantId);
   const credA = await seedCredential(h.credentials, tenantId);
   const credB = await seedCredential(h.credentials, tenantId);
-  const { processId } = await makeLinkedPendingProcess(tenantId, credB, h.removals, { plate: "BBB2B22" });
+  const { processId } = await makeLinkedPendingProcess(tenantId, credB, h, { plate: "BBB2B22" });
   const tokenA = await makeSession(credA);
 
   const list = await h.service.listApprovals({ authorization: `Bearer ${tokenA}`, ip: "203.0.113.1" });
@@ -230,7 +240,7 @@ test("(2) APPROVE carimba autoridade + credencial; grava decisão; idempotente n
   const tenantId = await reset();
   const h = buildHarness(tenantId);
   const credId = await seedCredential(h.credentials, tenantId);
-  const { processId, releaseId } = await makeLinkedPendingProcess(tenantId, credId, h.removals);
+  const { processId, releaseId } = await makeLinkedPendingProcess(tenantId, credId, h);
   const token = await makeSession(credId);
 
   const first = await h.service.decide({ authorization: `Bearer ${token}`, processId, body: { decision: "APPROVE", reference: "OF-123" }, ip: "203.0.113.3" });
@@ -267,7 +277,7 @@ test("(3) REJECT não muda ImpoundRelease (continua IN_PROGRESS, sem aprovação
   const tenantId = await reset();
   const h = buildHarness(tenantId);
   const credId = await seedCredential(h.credentials, tenantId);
-  const { processId, releaseId } = await makeLinkedPendingProcess(tenantId, credId, h.removals);
+  const { processId, releaseId } = await makeLinkedPendingProcess(tenantId, credId, h);
   const token = await makeSession(credId);
 
   const result = await h.service.decide({ authorization: `Bearer ${token}`, processId, body: { decision: "REJECT", note: "Documentação insuficiente" }, ip: "203.0.113.4" });
@@ -302,7 +312,7 @@ test("REJECT sobre release JÁ aprovada → 409 conflito (vínculo já provado; 
   const tenantId = await reset();
   const h = buildHarness(tenantId);
   const credId = await seedCredential(h.credentials, tenantId);
-  const { processId } = await makeLinkedPendingProcess(tenantId, credId, h.removals);
+  const { processId } = await makeLinkedPendingProcess(tenantId, credId, h);
   const token = await makeSession(credId);
 
   const approved = await h.service.decide({ authorization: `Bearer ${token}`, processId, body: { decision: "APPROVE" }, ip: "203.0.113.5" });
@@ -316,7 +326,7 @@ test("(5) sessão ausente/expirada/forjada/audience-owner → 401 UNIFORME (mesm
   const tenantId = await reset();
   const h = buildHarness(tenantId);
   const credId = await seedCredential(h.credentials, tenantId);
-  const { processId, releaseId } = await makeLinkedPendingProcess(tenantId, credId, h.removals);
+  const { processId, releaseId } = await makeLinkedPendingProcess(tenantId, credId, h);
   const expired = await makeSession(credId, { ttlSeconds: -10 });
   const forged = await makeSession(credId, { secret: "outro-secret-qualquer" });
   const ownerAudience = await signOwnerSession({ processId: randomUUID() }, { secret: OWNER_SECRET });
@@ -344,7 +354,7 @@ test("credencial REVOGADA/SUSPENSA com JWE válida → 401 uniforme; nada decidi
   const tenantId = await reset();
   const h = buildHarness(tenantId);
   const credId = await seedCredential(h.credentials, tenantId);
-  const { processId, releaseId } = await makeLinkedPendingProcess(tenantId, credId, h.removals);
+  const { processId, releaseId } = await makeLinkedPendingProcess(tenantId, credId, h);
   await h.credentials.updateStatus(tenantId, credId, "REVOKED");
   const token = await makeSession(credId);
 
@@ -359,7 +369,7 @@ test("(7) §2.8: lista/decisão minimizadas (sem releaseId/tenantId/UUID extra);
   const tenantId = await reset();
   const h = buildHarness(tenantId);
   const credId = await seedCredential(h.credentials, tenantId);
-  const { processId } = await makeLinkedPendingProcess(tenantId, credId, h.removals, { plate: "SEGREDO1" });
+  const { processId } = await makeLinkedPendingProcess(tenantId, credId, h, { plate: "SEGREDO1" });
   const token = await makeSession(credId);
 
   await withApp(h.service, async (baseUrl) => {
@@ -427,7 +437,7 @@ test("resposta pública nunca contém UUID cru fora de processId (regex de allow
   const tenantId = await reset();
   const h = buildHarness(tenantId);
   const credId = await seedCredential(h.credentials, tenantId);
-  const { processId } = await makeLinkedPendingProcess(tenantId, credId, h.removals);
+  const { processId } = await makeLinkedPendingProcess(tenantId, credId, h);
   const token = await makeSession(credId);
 
   await withApp(h.service, async (baseUrl) => {

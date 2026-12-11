@@ -1,0 +1,12 @@
+{
+  "schemaVersion": 1,
+  "id": "B-LEG-M09-05-release-reversal",
+  "reason": "B-LEG-M09-05 cria a tabela tenant-scoped append-only release_authority_reversals com FORCE RLS (revogacao do ato de liberacao da autoridade).",
+  "decisionRef": "prisma/migrations/20261211120000_m09_05_release_authority_reversal/migration.sql",
+  "operations": [
+    {
+      "kind": "include",
+      "table": "release_authority_reversals"
+    }
+  ]
+}
