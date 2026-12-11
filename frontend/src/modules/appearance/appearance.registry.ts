@@ -163,6 +163,18 @@ export const APPEARANCE_SCREENS: readonly AppearanceScreen[] = [
       { value: "C", label: "Como o app vai ver" },
     ],
   },
+  // B-LEG-M02-10 (fatia 10d, EMENDA 10d-AP) — Correção de vistoria no dossiê do veículo (referência
+  // `screen-refs/vistoria-correcao-3opcoes.reference.html`, D-CLAUDE-APROVA-MAQUETES-LOTE2-1112). Padrão A, sem entrada em
+  // SCREEN_DEFAULT_APPEARANCE. Contêiner: `VehicleDossieModal.tsx`.
+  {
+    key: "vistoria-correcao",
+    label: "Correção de vistoria",
+    options: [
+      { value: "A", label: "Nas abas de hoje, ação no cartão" },
+      { value: "B", label: "Indicadores, linha das versões e comparação" },
+      { value: "C", label: "Blocos clicáveis e linhas que abrem" },
+    ],
+  },
 ];
 
 /** O escopo da tela; tela fora do registro conta como da organização (o comportamento de antes do escopo). */

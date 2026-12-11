@@ -27,15 +27,15 @@
 
 | | qtde |
 |---|---:|
-| Cabecalhos `## P-` | **1551** |
-| IDs distintos | 1535 |
-| **ABERTAS** | **1201** |
+| Cabecalhos `## P-` | **1571** |
+| IDs distintos | 1555 |
+| **ABERTAS** | **1217** |
 | — das quais **diferidas** (balde C) | 61 |
-| — das quais **ativas nesta rodada** | **1140** |
+| — das quais **ativas nesta rodada** | **1156** |
 | **CONTRADITORIAS** (exigem decisao) | **0** |
-| FECHADAS | 346 |
+| FECHADAS | 350 |
 
-> O placar conta **cabecalhos**, nao pendencias distintas: **1551 cabecalhos para 1535 IDs**, porque
+> O placar conta **cabecalhos**, nao pendencias distintas: **1571 cabecalhos para 1555 IDs**, porque
 > **11 IDs aparecem mais de uma vez** (emendas apensadas, §A2). Quem citar "N pendencias abertas"
 > deve dizer qual das duas reguas esta usando.
 
@@ -70,7 +70,7 @@
 | ID | linha | severidade | dono | titulo |
 |---|--:|---|---|---|
 
-## ABERTAS · balde A — material — 467
+## ABERTAS · balde A — material — 470
 
 | ID | linha | severidade | dono | titulo |
 |---|--:|---|---|---|
@@ -541,8 +541,11 @@
 | `P-IMP-F2C-JUDICIAL-ITENS` | 18932 | MÉDIA | sim | P-IMP-F2C-JUDICIAL-ITENS (2026-12-06) — itens e saldo no termo judicial |
 | `P-INSTAVEL-APROVDUR-T3-5S` | 18944 | MÉDIA | sim | P-INSTAVEL-APROVDUR-T3-5S (2026-12-07) — `tests/b-aprov-duraveis-atomic-db.test.ts` T3(i |
 | `P-TERMO-MASCARADO-SEM-PAPEL-REAL` | 18984 | MÉDIA | sim | P-TERMO-MASCARADO-SEM-PAPEL-REAL (2026-12-07) — nenhum papel real do catálogo lê o termo |
+| `P-M0818-T-D16` | 19025 | MÉDIA | sim | P-M0818-T-D16 (2026-12-11) — T-D16 intermitente no teste de despacho de notificações |
+| `P-M0902-PORTAL-APARENCIA-UNICA` | 19043 | MÉDIA | sim | P-M0902-PORTAL-APARENCIA-UNICA (2026-12-11) — o portal externo saiu com uma aparência só |
+| `P-FIN-TITULOS-TOTAL-NUMBER` | 19079 | CRÍTICA | sim | P-FIN-TITULOS-TOTAL-NUMBER (2026-12-11) — o total da lista de títulos convertido com `Nu |
 
-## ABERTAS · balde B — processo/registro — 673
+## ABERTAS · balde B — processo/registro — 686
 
 | ID | linha | severidade | dono | titulo |
 |---|--:|---|---|---|
@@ -1219,6 +1222,19 @@
 | `P-IMP-F2B-ENDERECO-DO-EMITENTE` | 18902 | BAIXA | sim | P-IMP-F2B-ENDERECO-DO-EMITENTE (2026-12-06) — separadores do endereço no timbre do termo |
 | `P-IMP-F2C-EMENDA-RESPOSTA` | 18938 | BAIXA | sim | P-IMP-F2C-EMENDA-RESPOSTA (2026-12-06) — emenda de resposta às P-F2c-2 e P-F2c-3 não esc |
 | `P-FERR-PROVA-INTEGRACAO-MAIN-ERRADA` | 18972 | BAIXA | sim | P-FERR-PROVA-INTEGRACAO-MAIN-ERRADA (2026-12-07) — a prova de integração (M4) decide con |
+| `P-USERS-A4` | 19007 | BAIXA | sim | P-USERS-A4 (2026-12-11) — achado A4 da revisão do #819, não grave, ficou como pendência  |
+| `P-USERS-VALID-MODULE-KEYS` | 19013 | BAIXA | sim | P-USERS-VALID-MODULE-KEYS (2026-12-11) — a lista de módulos válidos repete à mão os 12 m |
+| `P-USERS-PR819-CONTAGEM` | 19019 | BAIXA | sim | P-USERS-PR819-CONTAGEM (2026-12-11) — o corpo do #819 diz 11 testes; no merge são 14 |
+| `P-M1306-FAIXA-SEM-CARTAO` | 19031 | BAIXA | sim | P-M1306-FAIXA-SEM-CARTAO (2026-12-11) — painel de pátios: a faixa de indicadores aparece |
+| `P-M0902-PORTAL-420PX` | 19037 | BAIXA | sim | P-M0902-PORTAL-420PX (2026-12-11) — portal da autoridade: colunas cortam a 420 px |
+| `P-M0902-PORTAL-ALLOWLIST-ENDPOINTS` | 19049 | BAIXA | sim | P-M0902-PORTAL-ALLOWLIST-ENDPOINTS (2026-12-11) — cliente do portal com regex genérica e |
+| `P-M1001C-MUTACOES-VACUAS` | 19061 | BAIXA | sim | P-M1001C-MUTACOES-VACUAS (2026-12-11) — mutações M-C3 e M-C5 do plano não mordem sobre o |
+| `P-M1001C-14-ESTADOS` | 19067 | BAIXA | sim | P-M1001C-14-ESTADOS (2026-12-11) — plano e comentário dizem 14 estados; a lista tem 15 |
+| `P-M1001C-PORTAL-PERMISSION-NULL` | 19073 | BAIXA | sim | P-M1001C-PORTAL-PERMISSION-NULL (2026-12-11) — canal portal com 4 ações de `permission:  |
+| `P-MAIN-SUITE-MEMORIA` | 19092 | BAIXA | sim | P-MAIN-SUITE-MEMORIA (2026-12-11) — a suíte em memória (job `backend`) da `main` não con |
+| `P-PRINCIPAL-COPIA-TESTE-10B` | 19103 | BAIXA | sim | P-PRINCIPAL-COPIA-TESTE-10B (2026-12-11) — cópia solta de um teste no diretório principa |
+| `P-VISTORIA-CORRECOES-POR-SEMANA` | 19109 | BAIXA | sim | P-VISTORIA-CORRECOES-POR-SEMANA (2026-12-11) — a contagem de correções de vistoria por s |
+| `P-DOC-PADRAO-TELAS-P2-UMA-APARENCIA` | 19120 | BAIXA | sim | P-DOC-PADRAO-TELAS-P2-UMA-APARENCIA (2026-12-11) — `docs/padrao-de-telas.md` (P2) diz qu |
 
 ## ABERTAS · balde C — DIFERIDO-LEVE (lista nominal, vetavel) — 61
 
@@ -1286,7 +1302,7 @@
 | `P-O6R-B05-REDIS-HOST-DNS-DIFERIDO` | 3754 | — | **a atribuir** | P-O6R-B05-REDIS-HOST-DNS-DIFERIDO (2026-08-15 — bloco B-O6R-05) |
 | `P-REDIS-DEV-LIXO-DE-FILA` | 3798 | — | **a atribuir** | P-REDIS-DEV-LIXO-DE-FILA (2026-08-15 — achado lateral da junta do PR #353) |
 
-## FECHADAS — 346
+## FECHADAS — 350
 
 | ID | linha | severidade | dono | titulo |
 |---|--:|---|---|---|
@@ -1636,3 +1652,7 @@
 | `P-M14-LOTE2-PERGUNTAS-ABERTAS` | 18951 | MÉDIA | sim | P-M14-LOTE2-PERGUNTAS-ABERTAS (2026-12-07) — importador do legado: 14 das 26 perguntas d |
 | `P-MAPA-1-4-RESPONDIDAS` | 18978 | — | sim | P-MAPA-1-4-RESPONDIDAS (2026-12-07) — perguntas P-MAPA-1..4 do pacote de mapa AWS respon |
 | `P-M02-02-404-ENTRE-ORGS` | 18994 | — | sim | P-M02-02-404-ENTRE-ORGS (2026-12-08) — usuário de outra organização respondia 403 em vez |
+| `P-GOV-827-CITACAO-TRUNCADA` | 19055 | BAIXA | sim | P-GOV-827-CITACAO-TRUNCADA (2026-12-11) — §C7 item 18 com a citação do dono incompleta |
+| `P-M0210B-TEXTO-PERMISSAO` | 19085 | BAIXA | sim | P-M0210B-TEXTO-PERMISSAO (2026-12-11) — o contrato da correção da vistoria dizia "só ges |
+| `P-REG-VOTOS-824` | 19098 | BAIXA | sim | P-REG-VOTOS-824 (2026-12-11) — a pré-revisão e os 2 votos do #824 no registro |
+| `P-M01-01-BC-1` | 19115 | — | sim | P-M01-01-BC-1 (2026-12-11) — lacunas de servidor da maquete de Outros destinos e Ordens  |
