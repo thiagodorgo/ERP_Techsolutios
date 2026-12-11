@@ -1229,6 +1229,21 @@ const NOVAS: ReadonlyMap<string, string> = new Map([
     k("L1", "src/modules/legacy-import/legacy-import-prisma.repository.ts", "-.persistPendingSignatureOnTx", "tx.historicalAttachment", "historicalAttachment.update", "historical_attachments", "PARAMETRO(tx)", "×1"),
     "B-LEG-M02-15b: persistPendingSignatureOnTx recebe tx de withTenantRls(client, tenantId, ...) (PrismaLegacyMediaPersistence.storePendingSignature e o executor M02); historicalAttachment.update filtra por tenant_id no where (tenant_id_id). O bloco nao publica rota nem instancia o repositorio com o cliente global.",
   ],
+
+  // B-LEG-M02-04a — as 3 chaves L2 do fechamento de diárias dentro da transação da liberação.
+  // Coladas da saída do gerador no head do bloco; gerador e WRAPPERS intocados.
+  [
+    k("L2", "src/modules/charging/charge.accrual.service.ts", "new PrismaChargeRepository(client)", "PARAMETRO(client)", "×1"),
+    "B-LEG-M02-04a: closeDailiesInReleaseTransaction recebe o client de consumeReleaseAtomic (PrismaReleaseRepository), que RlsPrismaReleaseRepository abre com withTenantRls(input.tenantId, ...) — o setter do GUC da organização é a primeira instrução da transação (src/database/rls.ts); ChargeService.accrueProcess grava as diárias da liberação na MESMA transação, sem client raiz. PARAMETRO(client) é a forma do cliente por parâmetro (o tx da liberação). Provado em tests/b-leg-m02-04-release-db.test.ts (T-07).",
+  ],
+  [
+    k("L2", "src/modules/charging/charge.accrual.service.ts", "new PrismaPriceTableRepository(client)", "PARAMETRO(client)", "×1"),
+    "B-LEG-M02-04a: mesmo client/tx de withTenantRls(input.tenantId, ...) de consumeReleaseAtomic; resolvePublishedPriceTableIdsScoped usa o PrismaPriceTableRepository escopado à organização dentro da MESMA transação da liberação, sem client raiz. PARAMETRO(client) é a forma do cliente por parâmetro (o tx da liberação). Provado em tests/b-leg-m02-04-release-db.test.ts (T-07).",
+  ],
+  [
+    k("L2", "src/modules/charging/charge.accrual.service.ts", "new PrismaTariffRepository(client)", "PARAMETRO(client)", "×1"),
+    "B-LEG-M02-04a: mesmo client/tx de withTenantRls(input.tenantId, ...) de consumeReleaseAtomic; resolveTariff usa o PrismaTariffRepository para resolver a tarifa ativa dentro da MESMA transação da liberação (serializada por FOR UPDATE do processo), sem client raiz. PARAMETRO(client) é a forma do cliente por parâmetro (o tx da liberação). Provado em tests/b-leg-m02-04-release-db.test.ts (T-07).",
+  ],
 ]);
 
 type GeneratorRun = { readonly status: number | null; readonly stdout: string; readonly stderr: string; readonly keys: string[] };

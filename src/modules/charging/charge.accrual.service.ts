@@ -2,6 +2,45 @@ import { createLogger } from "../../infra/logging/logger.js";
 
 import { env } from "../../config/env.js";
 import { createDefaultChargeService } from "./charge.service.js";
+import type { Prisma, PrismaClient } from "@prisma/client";
+import type { ConsumeReleaseInput } from "../release/release.types.js";
+import type { AccrueProcessResult } from "./charge.types.js";
+
+export async function closeDailiesInReleaseTransaction(
+  input: Pick<ConsumeReleaseInput, "tenantId" | "processId" | "occurredAt" | "actorId">,
+  client: Prisma.TransactionClient | PrismaClient,
+): Promise<AccrueProcessResult> {
+  const [
+    { PrismaChargeRepository },
+    { ChargeService },
+    { PrismaTariffRepository },
+    { PrismaPriceTableRepository },
+    { resolveTariff },
+    { resolvePublishedPriceTableIdsScoped },
+  ] = await Promise.all([
+    import("./charge-prisma.repository.js"),
+    import("./charge.service.js"),
+    import("../tariffs/tariff-prisma.repository.js"),
+    import("../price-tables/price-table-prisma.repository.js"),
+    import("../tariffs/tariff-resolution.js"),
+    import("../price-tables/price-table-resolution.js"),
+  ]);
+  const tariffs = new PrismaTariffRepository(client);
+  const priceTables = new PrismaPriceTableRepository(client);
+  const charges = new ChargeService(new PrismaChargeRepository(client), (tariffInput) =>
+    resolveTariff(
+      tariffs,
+      (scoped) => resolvePublishedPriceTableIdsScoped(priceTables, scoped),
+      tariffInput,
+    ),
+  );
+  return charges.accrueProcess(
+    input.tenantId,
+    input.processId,
+    input.occurredAt,
+    input.actorId,
+  );
+}
 
 // Ω5P PR-07 — SWEEP de acumulação de diárias (I4). Espelha runImpoundReconcileScan: reenfileiramento pelo worker
 // in-process (SEM node-cron). Correção INDEPENDE da cadência (backfill/catch-up pelo period_seq): worker caído não

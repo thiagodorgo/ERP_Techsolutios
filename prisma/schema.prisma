@@ -57,6 +57,8 @@ model Tenant {
   yard_spots                    YardSpot[]
   yard_price_sheets             YardPriceSheet[]
   yard_price_sheet_items        YardPriceSheetItem[]
+  payout_recipients             PayoutRecipient[]
+  payout_rules                  PayoutRule[]
   jurisdiction_profiles         JurisdictionProfile[]
   impound_processes             ImpoundProcess[]
   process_exits                 ProcessExit[]
@@ -79,6 +81,7 @@ model Tenant {
   impound_late_entry_grants     ImpoundLateEntryGrant[]
   custody_events                CustodyEvent[]
   intake_inspections            IntakeInspection[]
+  intake_inspection_versions    IntakeInspectionVersion[] // B-LEG-M02-10b — histórico da vistoria de recepção (correção com motivo)
   impound_received_documents    ImpoundReceivedDocument[] // B-LEG-M01-08 — ofícios recebidos pelo processo (anular nunca apaga)
   impound_process_documents     ImpoundProcessDocument[] // B-LEG-M01-07 — atos versionados (termo de liberação/termo do arrematante)
   impound_presentations         ImpoundPresentation[] // B-LEG-M01-09 — obrigação após liberação para reparo
@@ -4146,6 +4149,8 @@ model Yard {
   // B-LEG-M09-01 — pátio padrão de uma unidade da autoridade (FK composta no filho).
   authority_units    AuthorityUnit[]
   fiscal_tax_rules     FiscalTaxRule[]
+  payout_recipients    PayoutRecipient[]
+  payout_rules         PayoutRule[]
 
   @@unique([tenant_id, id])
   @@index([tenant_id])
@@ -4171,8 +4176,10 @@ model YardPriceSheet {
   tenant           Tenant               @relation(fields: [tenant_id], references: [id], onDelete: Restrict)
   yard             Yard                 @relation(fields: [tenant_id, yard_id], references: [tenant_id, id], onDelete: Cascade)
   items            YardPriceSheetItem[]
+  payout_rules     PayoutRule[]
 
   @@unique([tenant_id, id])
+  @@unique([tenant_id, yard_id, id], map: "yard_price_sheets_tenant_yard_id_key")
   @@unique([tenant_id, yard_id, vehicle_category])
   @@index([tenant_id, yard_id])
   @@map("yard_price_sheets")
@@ -4192,10 +4199,74 @@ model YardPriceSheetItem {
   updated_at          DateTime       @default(now()) @updatedAt @db.Timestamptz(6)
   tenant              Tenant         @relation(fields: [tenant_id], references: [id], onDelete: Restrict)
   yard_price_sheet    YardPriceSheet @relation(fields: [tenant_id, yard_price_sheet_id], references: [tenant_id, id], onDelete: Cascade)
+  payout_rules        PayoutRule[]
 
   @@unique([tenant_id, id])
+  @@unique([tenant_id, yard_price_sheet_id, id], map: "yard_price_sheet_items_tenant_sheet_id_key")
   @@unique([tenant_id, yard_price_sheet_id, name])
   @@map("yard_price_sheet_items")
+}
+
+// B-LEG-M05-01a — recebedor de repasse do pátio. A referência de conta é opaca e interna;
+// PENDING_ACCOUNT pode existir sem conta, mas ACTIVE exige conta confirmada pelo CHECK do banco.
+model PayoutRecipient {
+  id                   String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenant_id            String   @db.Uuid
+  yard_id              String   @db.Uuid
+  display_name         String
+  status               String   @default("PENDING_ACCOUNT")
+  payment_account_ref  String?
+  account_confirmed_at DateTime? @db.Timestamptz(6)
+  created_by           String   @db.Uuid
+  updated_by           String   @db.Uuid
+  created_at           DateTime @default(now()) @db.Timestamptz(6)
+  updated_at           DateTime @default(now()) @updatedAt @db.Timestamptz(6)
+  tenant               Tenant   @relation(fields: [tenant_id], references: [id], onDelete: Restrict, map: "payout_recipients_tenant_id_fkey")
+  yard                 Yard     @relation(fields: [tenant_id, yard_id], references: [tenant_id, id], onDelete: Restrict, map: "payout_recipients_tenant_yard_fkey")
+  payout_rules         PayoutRule[]
+
+  @@unique([tenant_id, id], map: "payout_recipients_tenant_id_id_key")
+  @@unique([tenant_id, yard_id, id], map: "payout_recipients_tenant_yard_id_key")
+  @@index([tenant_id, yard_id, status], map: "payout_recipients_tenant_yard_status_idx")
+  @@map("payout_recipients")
+}
+
+// B-LEG-M05-01a — regra versionada. DRAFT tem versão 0; cada confirmação insere uma nova
+// versão ACTIVE e arquiva a anterior na mesma transação. Conteúdo histórico é imutável por trigger.
+model PayoutRule {
+  id                  String              @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenant_id           String              @db.Uuid
+  yard_id             String              @db.Uuid
+  scope               String
+  yard_price_sheet_id String?             @db.Uuid
+  price_sheet_item_id String?             @db.Uuid
+  recipient_id        String              @db.Uuid
+  percentage          Decimal             @db.Decimal(9, 6)
+  status              String              @default("DRAFT")
+  version             Int                 @default(0)
+  supersedes_rule_id  String?             @db.Uuid
+  reason              String
+  confirmed_by        String?             @db.Uuid
+  confirmed_at        DateTime?           @db.Timestamptz(6)
+  effective_from      DateTime?           @db.Timestamptz(6)
+  effective_to        DateTime?           @db.Timestamptz(6)
+  created_by          String              @db.Uuid
+  updated_by          String              @db.Uuid
+  created_at          DateTime            @default(now()) @db.Timestamptz(6)
+  updated_at          DateTime            @default(now()) @updatedAt @db.Timestamptz(6)
+  tenant              Tenant              @relation(fields: [tenant_id], references: [id], onDelete: Restrict, map: "payout_rules_tenant_id_fkey")
+  yard                Yard                @relation(fields: [tenant_id, yard_id], references: [tenant_id, id], onDelete: Restrict, map: "payout_rules_tenant_yard_fkey")
+  recipient           PayoutRecipient     @relation(fields: [tenant_id, yard_id, recipient_id], references: [tenant_id, yard_id, id], onDelete: Restrict, map: "payout_rules_tenant_yard_recipient_fkey")
+  yard_price_sheet    YardPriceSheet?     @relation(fields: [tenant_id, yard_id, yard_price_sheet_id], references: [tenant_id, yard_id, id], onDelete: Restrict, map: "payout_rules_tenant_yard_sheet_fkey")
+  price_sheet_item    YardPriceSheetItem? @relation(fields: [tenant_id, yard_price_sheet_id, price_sheet_item_id], references: [tenant_id, yard_price_sheet_id, id], onDelete: Restrict, map: "payout_rules_tenant_sheet_item_fkey")
+  superseded_rule     PayoutRule?         @relation("PayoutRuleHistory", fields: [tenant_id, supersedes_rule_id], references: [tenant_id, id], onDelete: Restrict, map: "payout_rules_tenant_supersedes_fkey")
+  replacement_rules   PayoutRule[]        @relation("PayoutRuleHistory")
+
+  @@unique([tenant_id, id], map: "payout_rules_tenant_id_id_key")
+  @@index([tenant_id, yard_id, scope, status], map: "payout_rules_tenant_yard_scope_status_idx")
+  @@index([tenant_id, price_sheet_item_id, status], map: "payout_rules_tenant_item_status_idx")
+  @@index([tenant_id, recipient_id], map: "payout_rules_tenant_recipient_idx")
+  @@map("payout_rules")
 }
 
 // Ω5P PR-01 — Área hierárquica do pátio (árvore quadra→corredor→fileira). Self-ref via parent_id (onDelete
@@ -4795,6 +4866,7 @@ model ImpoundProcess {
   operational_profile    ProcessOperationalProfile?
   legal_restrictions     ProcessLegalRestriction[]
   intake_inspection      IntakeInspection?   // Ω5P PR-06 — 1 vistoria de recepção por processo (I3)
+  intake_inspection_versions IntakeInspectionVersion[] // B-LEG-M02-10b — versões da vistoria (original + correções)
   parked_spots           YardSpot[]          @relation("YardSpotCurrentProcess") // Ω5P PR-06 — FK dura da ocupação (I1)
   charges                ProcessCharge[]     // Ω5P PR-07 — ledger de encargos (diárias I4 + remoção/adicional/ajuste)
   charge_comments        ProcessChargeComment[]
@@ -5214,11 +5286,45 @@ model IntakeInspection {
   updated_at        DateTime       @default(now()) @updatedAt @db.Timestamptz(6)
   tenant            Tenant         @relation(fields: [tenant_id], references: [id], onDelete: Restrict)
   process           ImpoundProcess @relation(fields: [tenant_id, process_id], references: [tenant_id, id], onDelete: Restrict)
+  versions          IntakeInspectionVersion[] // B-LEG-M02-10b — histórico das versões desta vistoria
 
   @@unique([tenant_id, id])
   @@unique([tenant_id, process_id])
   @@index([tenant_id, process_id])
   @@map("impound_intake_inspections")
+}
+
+// B-LEG-M02-10b — versões da vistoria de recepção (migração 20261211134500_add_intake_inspection_versions).
+// A vistoria concluída não se sobrescreve: a correção grava uma versão NOVA com motivo e autor, apontando a
+// anterior, e atualiza a projeção vigente (IntakeInspection) na MESMA transação, com o evento INSPECTION na
+// cadeia de custódia. A versão 1 é o laudo como foi concluído, gravada na primeira correção a partir da
+// projeção (sem backfill). `state` validado na APP (ORIGINAL | CORRECTION, sem enum-CHECK, como `kind`). O
+// `snapshot` traz o laudo completo e as fotos por ID de anexo; nunca storage key, caminho, bucket, base64 ou
+// bytes. CHECKs no SQL: versão >= 1; motivo 5–500 e autor obrigatórios para versão > 1; só a versão 1 sem
+// anterior. Só-inserção (trigger no SQL). RLS ENABLE+FORCE.
+model IntakeInspectionVersion {
+  id                  String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenant_id           String   @db.Uuid
+  process_id          String   @db.Uuid
+  inspection_id       String   @db.Uuid
+  version             Int
+  state               String
+  snapshot            Json
+  reason              String?
+  author_id           String?  @db.Uuid // quem corrigiu (sem FK nativa, como completed_by)
+  previous_version_id String?  @db.Uuid
+  created_at          DateTime @default(now()) @db.Timestamptz(6)
+
+  tenant     Tenant                    @relation(fields: [tenant_id], references: [id], onDelete: Restrict)
+  process    ImpoundProcess            @relation(fields: [tenant_id, process_id], references: [tenant_id, id], onDelete: Restrict)
+  inspection IntakeInspection          @relation(fields: [tenant_id, inspection_id], references: [tenant_id, id], onDelete: Restrict)
+  previous   IntakeInspectionVersion?  @relation("IntakeInspectionVersionChain", fields: [tenant_id, previous_version_id], references: [tenant_id, id], onDelete: Restrict, map: "impound_intake_inspection_versions_previous_fkey")
+  next       IntakeInspectionVersion[] @relation("IntakeInspectionVersionChain")
+
+  @@unique([tenant_id, id])
+  @@unique([tenant_id, process_id, version], map: "impound_intake_inspection_versions_tenant_process_version_key")
+  @@index([tenant_id, inspection_id])
+  @@map("impound_intake_inspection_versions")
 }
 
 // Ω5P PR-07 — LEDGER de encargos do processo de custódia (base de cálculo da guia + da quitação PR-10). É a

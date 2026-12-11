@@ -29,6 +29,11 @@ import type {
   ProcessesFilters,
   ProcessesPagination,
   ProcessListItem,
+  InspectionCorrectionResult,
+  InspectionLaudo,
+  InspectionVersionItem,
+  InspectionVersionsData,
+  InspectionVersionState,
   RepairPresentationPage,
   SignatureStatus,
   VerifyResult,
@@ -1009,6 +1014,84 @@ export function adaptChecklistRunsResponse(response: unknown): ChecklistRunSumma
   const runs = itemsSource.map((item) => adaptChecklistRun(item)).filter((item): item is ChecklistRunSummaryItem => Boolean(item));
   // Mais recentes primeiro (startedAt desc) — o guincheiro/operador vê o último preenchimento no topo.
   return runs.sort((a, b) => b.startedAt.localeCompare(a.startedAt));
+}
+
+// ─────────────── B-LEG-M02-10 fatia 10d — versões da vistoria de recepção (EMENDA 10d-AP, item 4) ───────────────
+// Molde: `adaptChecklistRunsResponse` + `ChecklistRunContractError`. A versão é PROVA: chave obrigatória ausente ou
+// valor inválido não vira padrão silencioso — a resposta inteira é recusada (o hook mostra o estado de erro), porque um
+// item sem `version`/`state`/`createdAt` seria renderizado ERRADO (ex.: a correção passaria por original). Allowlist: só
+// o laudo e os metadados; `authorId`, `completedBy`, `tenantId` e os ids de anexo das fotos são descartados aqui.
+export class InspectionVersionContractError extends Error {
+  name = "InspectionVersionContractError";
+}
+
+const INSPECTION_VERSION_STATES: readonly InspectionVersionState[] = ["ORIGINAL", "CORRECTION"];
+
+function requireVersionString(record: Record<string, unknown>, keys: readonly string[]): string {
+  const value = readString(record, keys);
+  if (value === undefined) throw new InspectionVersionContractError(`campo da versão ausente: ${keys[0]}`);
+  return value;
+}
+
+function adaptInspectionLaudo(input: unknown): InspectionLaudo {
+  const record = readRecord(input);
+  if (!record) throw new InspectionVersionContractError("laudo da versão ausente");
+  return {
+    inspectedAt: requireVersionString(record, ["inspectedAt", "inspected_at"]),
+    agentName: readString(record, ["agentName", "agent_name"]) ?? null,
+    bodyworkState: readString(record, ["bodyworkState", "bodywork_state"]) ?? null,
+    paintState: readString(record, ["paintState", "paint_state"]) ?? null,
+    tiresState: readString(record, ["tiresState", "tires_state"]) ?? null,
+    internalObjects: readString(record, ["internalObjects", "internal_objects"]) ?? null,
+    missingEquipment: readString(record, ["missingEquipment", "missing_equipment"]) ?? null,
+    odometerKm: readString(record, ["odometerKm", "odometer_km"]) ?? null,
+    observations: readString(record, ["observations"]) ?? null,
+    signerName: readString(record, ["signerName", "signer_name"]) ?? null,
+    signatureStatus: coerceSignature(readString(record, ["signatureStatus", "signature_status"])),
+    signedAt: readString(record, ["signedAt", "signed_at"]) ?? null,
+    completedAt: readString(record, ["completedAt", "completed_at"]) ?? null,
+  };
+}
+
+function adaptInspectionVersion(input: unknown): InspectionVersionItem {
+  const record = readRecord(input);
+  if (!record) throw new InspectionVersionContractError("versão da vistoria inválida");
+  const version = readNumber(record, ["version"]);
+  if (version === undefined || !Number.isInteger(version) || version < 1) throw new InspectionVersionContractError("número da versão inválido");
+  const rawState = readString(record, ["state"]);
+  if (!rawState || !(INSPECTION_VERSION_STATES as readonly string[]).includes(rawState)) throw new InspectionVersionContractError("estado da versão inválido");
+  const state = rawState as InspectionVersionState;
+  return {
+    id: requireVersionString(record, ["id"]),
+    version,
+    state,
+    stateLabel: readString(record, ["stateLabel", "state_label"]) ?? (state === "CORRECTION" ? "Correção" : "Original"),
+    reason: readString(record, ["reason"]) ?? null,
+    previousVersionId: readString(record, ["previousVersionId", "previous_version_id"]) ?? null,
+    createdAt: requireVersionString(record, ["createdAt", "created_at"]),
+    laudo: adaptInspectionLaudo(record.inspection),
+  };
+}
+
+/** GET …/inspection/versions → `{ currentVersion, items }`, itens em ordem crescente de versão. */
+export function adaptInspectionVersionsResponse(response: unknown): InspectionVersionsData {
+  const payload = readRecord(response);
+  const data = readRecord(payload?.data) ?? payload;
+  const currentVersion = readNumber(data, ["currentVersion", "current_version"]);
+  if (currentVersion === undefined || !Number.isInteger(currentVersion) || currentVersion < 1) {
+    throw new InspectionVersionContractError("versão vigente ausente");
+  }
+  const itemsSource = readArray(data?.items);
+  if (!itemsSource) throw new InspectionVersionContractError("lista de versões ausente");
+  const items = itemsSource.map(adaptInspectionVersion).sort((a, b) => a.version - b.version);
+  return { currentVersion, items };
+}
+
+/** POST …/inspection/versions (201) → a versão nova e a corrigida. */
+export function adaptInspectionCorrectionResponse(response: unknown): InspectionCorrectionResult {
+  const payload = readRecord(response);
+  const data = readRecord(payload?.data) ?? payload;
+  return { version: adaptInspectionVersion(data?.version), previous: adaptInspectionVersion(data?.previous) };
 }
 
 // ─────────────────────── Ω-VID PR-09 — Histórico de Custódias (aba do dossiê) ───────────────────────

@@ -166,6 +166,7 @@ test("A2: livro vazio com tarifa T -> start lança 3 DAILY e consume bloqueia d�
   await release.start(actor(tenantId), ctx.processId, { recipient_name: "R" });
   const dailies = (await getMemoryChargeRepositoryForTests().listCharges({ tenantId, processId: ctx.processId })).filter((line) => line.kind === "DAILY");
   assert.equal(dailies.length, 3, "start deve lançar 3 diárias");
+  await release.approve(actor(tenantId), ctx.processId, { authority_reference: "AUT" });
   await expectReason(release.consume(actor(tenantId), ctx.processId), "release_debts_unsettled");
 });
 
@@ -226,6 +227,7 @@ test("B: controle (REMOVAL não quitada) -> permanece release_debts_unsettled", 
   await seedMemoryTariff(tenantId, ctx.dailyServiceCatalogId, 40);
   await addRemoval(tenantId, ctx.processId, "150.00");
   await release.start(actor(tenantId), ctx.processId, { recipient_name: "R" });
+  await release.approve(actor(tenantId), ctx.processId, { authority_reference: "AUT" });
   await expectReason(release.consume(actor(tenantId), ctx.processId), "release_debts_unsettled");
 });
 
@@ -239,6 +241,7 @@ test("C: REMOVAL quitada antes do start -> consume bloqueia até quitar diárias
   await addRemoval(tenantId, ctx.processId, "150.00");
   await quitFull(charge, tenantId, ctx.processId, actor(tenantId));
   await release.start(actor(tenantId), ctx.processId, { recipient_name: "R" });
+  await release.approve(actor(tenantId), ctx.processId, { authority_reference: "AUT" });
   await expectReason(release.consume(actor(tenantId), ctx.processId), "release_debts_unsettled");
 });
 
@@ -248,6 +251,7 @@ test("D: entrada há 1h e livro vazio -> consume recusa release_no_charges_poste
   const ctx = await makeActiveProcess(tenantId, t0);
   const release = createMemoryReleaseService();
   await release.start(actor(tenantId), ctx.processId, { recipient_name: "R" });
+  await release.approve(actor(tenantId), ctx.processId, { authority_reference: "AUT" });
   await expectReason(release.consume(actor(tenantId), ctx.processId), "release_no_charges_posted");
 });
 
@@ -394,6 +398,10 @@ test("U-4: consume prioriza release_daily_charges_missing quando shortfall>0 e h
   const frozenAt = new Date(Date.now() - (2 * MS_PER_DAY + 30 * 60 * 1000));
   const ctx = await makeActiveProcess(tenantId, t0);
   const releaseRepo = getMemoryReleaseRepositoryForTests();
+  releaseRepo.setConsumeGateForTests(
+    async () => ({ errors: 0 }),
+    async () => ({ persistedDailyCount: 0, exigibleCount: 1, debtsSettled: true, reconciliationConsistent: true }),
+  );
   const release = createMemoryReleaseService() as unknown as {
     chargeState: (tenantId: string, processId: string, now: Date) => Promise<{
       nDueNow: number;
@@ -403,8 +411,11 @@ test("U-4: consume prioriza release_daily_charges_missing quando shortfall>0 e h
       exigibleCount: number;
       debtsSettled: boolean;
       reconciliationConsistent: boolean;
+      settledTotal: string;
+      overAccruedDailyIds: readonly string[];
+      enteredAt?: Date;
+      frozenAt?: Date;
     }>;
-    closeDailies: (tenantId: string, processId: string, now: Date, actorId?: string) => Promise<{ examined: boolean; accrued: number; errors: number }>;
     consume: (actor: ReleaseActorContext, processId: string) => Promise<unknown>;
     approve: (actor: ReleaseActorContext, processId: string, body: Record<string, unknown>) => Promise<unknown>;
   };
@@ -417,10 +428,9 @@ test("U-4: consume prioriza release_daily_charges_missing quando shortfall>0 e h
     requirements: [],
     recipientName: "R",
     occurredAt: frozenAt,
-    chargeBasis: { expectedDailyCount: 0, enteredAt: t0, frozenAt },
+    chargeBasis: { expectedDailyCount: 3, enteredAt: t0, frozenAt },
   });
 
-  release.closeDailies = async () => ({ examined: true, accrued: 0, errors: 0 });
   release.chargeState = async () => ({
     nDueNow: 3,
     nAccrueAtFreeze: 3,
@@ -429,6 +439,10 @@ test("U-4: consume prioriza release_daily_charges_missing quando shortfall>0 e h
     exigibleCount: 1,
     debtsSettled: true,
     reconciliationConsistent: true,
+    settledTotal: "10.00",
+    overAccruedDailyIds: [],
+    enteredAt: t0,
+    frozenAt,
   });
 
   await release.approve(actor(tenantId), ctx.processId, { authority_reference: "AUT" });

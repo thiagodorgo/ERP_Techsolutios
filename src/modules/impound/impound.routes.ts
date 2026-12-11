@@ -319,6 +319,21 @@ export function createImpoundRouter(
       sendResult(response, await controller.saveInspection(request));
     }),
   );
+  // B-LEG-M02-10b — histórico (leitura) e correção por versão nova da vistoria CONCLUÍDA (gestão: impound:inspect).
+  router.get(
+    "/impound-processes/:processId/inspection/versions",
+    requirePermission(IMPOUND_PERMISSIONS.read),
+    handleAsyncRoute(async (request, response) => {
+      sendResult(response, await controller.listInspectionVersions(request));
+    }),
+  );
+  router.post(
+    "/impound-processes/:processId/inspection/versions",
+    requirePermission(IMPOUND_PERMISSIONS.inspect),
+    handleAsyncRoute(async (request, response) => {
+      sendResult(response, await controller.correctInspection(request));
+    }),
+  );
   router.post(
     "/impound-processes/:processId/inspection/photos",
     requirePermission(IMPOUND_PERMISSIONS.photosScreen),
@@ -505,6 +520,14 @@ export function createImpoundRouter(
         response,
         await checklistLinkController.listChecklistRuns(request),
       );
+    }),
+  );
+  router.get(
+    "/impound-processes/:processId/yard-checklist-comparison",
+    requirePermission(IMPOUND_PERMISSIONS.read),
+    requirePermission("checklist_runs:read"),
+    handleAsyncRoute(async (request, response) => {
+      sendResult(response, await checklistLinkController.yardChecklistComparison(request));
     }),
   );
 

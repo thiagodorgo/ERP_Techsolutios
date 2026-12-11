@@ -108,6 +108,9 @@
   "GET /api/v1/cost-centers/:costCenterId": {
     "classe": "NAO-ALCANCADA"
   },
+  "GET /api/v1/cost-centers/usage": {
+    "classe": "NAO-ALCANCADA"
+  },
   "GET /api/v1/customers": {
     "classe": "SEM-DADO-DE-OS"
   },
@@ -193,6 +196,12 @@
     "classe": "NAO-ALCANCADA"
   },
   "GET /api/v1/financial-categories/:financialCategoryId": {
+    "classe": "NAO-ALCANCADA"
+  },
+  "GET /api/v1/financial-categories/origin-usage": {
+    "classe": "NAO-ALCANCADA"
+  },
+  "GET /api/v1/financial-categories/suggestion": {
     "classe": "NAO-ALCANCADA"
   },
   "GET /api/v1/financial-entries": {
@@ -363,6 +372,9 @@
   "GET /api/v1/impound-processes/:processId/inspection/photos/history": {
     "classe": "SEM-DADO-DE-OS"
   },
+  "GET /api/v1/impound-processes/:processId/inspection/versions": {
+    "classe": "SEM-DADO-DE-OS"
+  },
   "GET /api/v1/impound-processes/:processId/legal-restrictions": {
     "classe": "SEM-DADO-DE-OS"
   },
@@ -394,6 +406,9 @@
     "classe": "NAO-ALCANCADA"
   },
   "GET /api/v1/impound-processes/:processId/verify": {
+    "classe": "SEM-DADO-DE-OS"
+  },
+  "GET /api/v1/impound-processes/:processId/yard-checklist-comparison": {
     "classe": "SEM-DADO-DE-OS"
   },
   "GET /api/v1/impound-processes/branch-options": {

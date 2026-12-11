@@ -6,7 +6,9 @@ import {
   adaptCustodyHistoryResponse,
   adaptEntryChargePreviewResponse,
   adaptEventsResponse,
+  adaptInspectionCorrectionResponse,
   adaptInspectionResponse,
+  adaptInspectionVersionsResponse,
   adaptInspectionPhotoHistoryResponse,
   adaptInspectionPhotoResponse,
   adaptProcessCreateResponse,
@@ -21,6 +23,10 @@ import type {
   CustodyHistoryItem,
   EntryChargePreview,
   EntryChargePreviewParams,
+  InspectionCorrectionField,
+  InspectionCorrectionInput,
+  InspectionCorrectionResult,
+  InspectionVersionsData,
   InspectionView,
   InspectionPhotoHistoryItem,
   InspectionPhotoItem,
@@ -235,6 +241,55 @@ export async function listProcessChecklistRuns(context: ProcessesApiContext, pro
   if (isMockMode()) return [];
   const response = await apiRequest<unknown>(`/impound-processes/${processId}/checklist-runs`, context);
   return adaptChecklistRunsResponse(response);
+}
+
+// B-LEG-M02-10 fatia 10d — versões da vistoria de recepção (contrato §3.6.4, `impound:read`). Mock → sem versão (D-007,
+// nada fabricado); 404 `inspection_not_found` (processo sem vistoria) → lista vazia honesta; o resto sobe para o hook.
+export async function listInspectionVersions(context: ProcessesApiContext, processId: string): Promise<InspectionVersionsData> {
+  if (isMockMode()) return { currentVersion: 1, items: [] };
+  try {
+    const response = await apiRequest<unknown>(`/impound-processes/${processId}/inspection/versions`, context);
+    return adaptInspectionVersionsResponse(response);
+  } catch (error) {
+    if (error instanceof ApiError && error.status === 404) return { currentVersion: 1, items: [] };
+    throw error;
+  }
+}
+
+// O corpo do POST em snake_case, só com os campos que mudaram (ausente mantém; `null` limpa) — o servidor recusa corpo
+// sem campo do laudo (`inspection_correction_empty`) e nunca recebe placa, lacre, organização ou autor daqui.
+const CORRECTION_BODY_KEYS: Readonly<Record<InspectionCorrectionField, string>> = {
+  agentName: "agent_name",
+  odometerKm: "odometer_km",
+  tiresState: "tires_state",
+  bodyworkState: "bodywork_state",
+  paintState: "paint_state",
+  internalObjects: "internal_objects",
+  missingEquipment: "missing_equipment",
+  observations: "observations",
+};
+
+export function buildInspectionCorrectionBody(input: InspectionCorrectionInput): Record<string, unknown> {
+  const body: Record<string, unknown> = { reason: input.reason.trim(), expected_version: input.expectedVersion };
+  for (const [field, key] of Object.entries(CORRECTION_BODY_KEYS) as [InspectionCorrectionField, string][]) {
+    if (!(field in input.changes)) continue;
+    const value = input.changes[field];
+    body[key] = value === null || value === undefined || value.trim() === "" ? null : value.trim();
+  }
+  return body;
+}
+
+// B-LEG-M02-10 fatia 10d — correção da vistoria concluída (`impound:inspect`, gestão e admins; o backend confere de novo).
+// Erros sobem como ApiError (o `reason` estável decide a mensagem na tela: 409 `inspection_version_stale` preserva o
+// formulário). No mock não há vistoria para corrigir: recusa honesta, nada inventado.
+export async function correctInspection(context: ProcessesApiContext, processId: string, input: InspectionCorrectionInput): Promise<InspectionCorrectionResult> {
+  if (isMockMode()) throw new ApiError(404, "Recurso não encontrado.", "IMPOUND_NOT_FOUND", "inspection_not_found");
+  const response = await apiRequest<unknown>(`/impound-processes/${processId}/inspection/versions`, {
+    ...context,
+    method: "POST",
+    body: buildInspectionCorrectionBody(input),
+  });
+  return adaptInspectionCorrectionResponse(response);
 }
 
 // Ω-VID PR-09 — Histórico de Custódias: os outros processos do MESMO veículo (identidade). GET /impound-processes/
