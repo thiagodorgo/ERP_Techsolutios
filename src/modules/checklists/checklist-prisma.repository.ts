@@ -41,6 +41,7 @@ import type {
 } from "./checklist.types.js";
 import type {
   ChecklistRepository,
+  CurrentYardExitRunInput,
   TemplateMutationResult,
   CompleteRunBilling,
   CreateRunData,
@@ -708,6 +709,37 @@ export class PrismaChecklistRepository implements ChecklistRepository {
     return record ? mapRunDetailsRecord(record) : null;
   }
 
+  async getCurrentYardExitRun(input: CurrentYardExitRunInput): Promise<RepositoryRunDetails | null> {
+    const selector = { role: "custody_exit" as const };
+    const rows = await this.client.$queryRaw<Array<{ id: string }>>`
+      WITH RECURSIVE exit_versions AS (
+        SELECT cr.id, cr.reopened_from_run_id, cr.created_at, 0 AS depth
+        FROM impound_process_checklist_links AS pcl
+        JOIN checklist_runs AS cr
+          ON cr.tenant_id = pcl.tenant_id AND cr.id = pcl.checklist_run_id
+        WHERE pcl.tenant_id = ${input.tenantId}::uuid
+          AND pcl.process_id = ${input.processId}::uuid
+          AND cr.tenant_id = ${input.tenantId}::uuid
+          AND cr.role = ${selector.role}
+        UNION ALL
+        SELECT successor.id, successor.reopened_from_run_id, successor.created_at, current.depth + 1
+        FROM checklist_runs AS successor
+        JOIN exit_versions AS current ON successor.reopened_from_run_id = current.id
+        WHERE successor.tenant_id = ${input.tenantId}::uuid
+      )
+      SELECT current.id
+      FROM exit_versions AS current
+      WHERE NOT EXISTS (
+        SELECT 1 FROM checklist_runs AS successor
+        WHERE successor.tenant_id = ${input.tenantId}::uuid
+          AND successor.reopened_from_run_id = current.id
+      )
+      ORDER BY current.depth DESC, current.created_at DESC
+      LIMIT 1
+    `;
+    return rows[0] ? this.getRun(input.tenantId, rows[0].id) : null;
+  }
+
   async updateRun(data: UpdateRunData): Promise<RepositoryRunDetails | null> {
     const existing = await this.getRun(data.tenantId, data.runId);
 
@@ -1287,6 +1319,10 @@ export class RlsPrismaChecklistRepository implements ChecklistRepository {
 
   getRun(tenantId: string, runId: string): Promise<RepositoryRunDetails | null> {
     return this.withTenant(tenantId, (repository) => repository.getRun(tenantId, runId));
+  }
+
+  getCurrentYardExitRun(input: CurrentYardExitRunInput): Promise<RepositoryRunDetails | null> {
+    return this.withTenant(input.tenantId, (repository) => repository.getCurrentYardExitRun(input));
   }
 
   getRunByClientKey(tenantId: string, clientRunKey: string): Promise<ChecklistRun | null> {

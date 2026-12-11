@@ -8,6 +8,10 @@ export type YardChecklistProcessContext = {
   readonly vehicleInspectionType: YardVehicleInspectionType;
 };
 
+export type YardExitRecipientContext = {
+  readonly recipientPartyId?: string;
+};
+
 // ── B-LEG-M02-03a · lista estreita de custódias para o app de campo ────────────────────────────────────────
 // O app do guincheiro precisa escolher a custódia ANTES de ter uma OS (o caminhão de terceiro chega sem
 // ordem de serviço). Esta é a superfície MÍNIMA para isso: identificação do processo, onde ele está e qual
@@ -98,6 +102,7 @@ export interface ImpoundChecklistLinkRepository {
   listYardProcesses(tenantId: string, query: YardProcessQuery): Promise<YardProcessPage>;
   /** Onde o processo está — base da checagem de escopo (404 uniforme para filial/pátio fora do recorte). */
   getYardProcessLocation(tenantId: string, processId: string): Promise<YardProcessLocation | undefined>;
+  getYardExitRecipientContext(tenantId: string, processId: string): Promise<YardExitRecipientContext | undefined>;
   /** Tipos de veículo com regra de aplicabilidade ativa e modelo PUBLICADO para a fase. */
   listYardInspectionTypesWithTemplate(
     tenantId: string,
@@ -150,6 +155,7 @@ export class InMemoryImpoundChecklistLinkRepository implements ImpoundChecklistL
   private readonly processContexts = new Map<string, YardChecklistProcessContext>();
   private readonly processRecords = new Map<string, YardProcessSummary>();
   private readonly yardTemplates = new Map<string, string>();
+  private readonly exitRecipients = new Map<string, YardExitRecipientContext>();
 
   async processExists(tenantId: string, processId: string): Promise<boolean> {
     return this.processes.has(`${tenantId}:${processId}`);
@@ -219,6 +225,13 @@ export class InMemoryImpoundChecklistLinkRepository implements ImpoundChecklistL
 
   async getYardProcessLocation(tenantId: string, processId: string): Promise<YardProcessLocation | undefined> {
     return this.processRecords.get(`${tenantId}:${processId}`);
+  }
+
+  async getYardExitRecipientContext(
+    tenantId: string,
+    processId: string,
+  ): Promise<YardExitRecipientContext | undefined> {
+    return this.exitRecipients.get(`${tenantId}:${processId}`);
   }
 
   async listYardInspectionTypesWithTemplate(
@@ -317,6 +330,10 @@ export class InMemoryImpoundChecklistLinkRepository implements ImpoundChecklistL
     this.yardTemplates.set(`${tenantId}:${vehicleInspectionType}:${role}`, templateId);
   }
 
+  registerYardExitRecipientForTests(tenantId: string, processId: string, recipientPartyId: string): void {
+    this.exitRecipients.set(`${tenantId}:${processId}`, { recipientPartyId });
+  }
+
   registerChecklistRunForTests(run: ChecklistRunSummary): void {
     this.runs.set(`${run.tenantId}:${run.id}`, run);
   }
@@ -332,5 +349,6 @@ export class InMemoryImpoundChecklistLinkRepository implements ImpoundChecklistL
     this.processContexts.clear();
     this.processRecords.clear();
     this.yardTemplates.clear();
+    this.exitRecipients.clear();
   }
 }

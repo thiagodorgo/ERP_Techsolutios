@@ -68,6 +68,13 @@ export class InMemoryReleaseRepository implements ReleaseRepository {
     private readonly impound: ReleaseImpoundDep,
     private readonly yard: ReleaseYardDep,
     private readonly listCustodyDocuments: (tenantId: string, processId: string) => Promise<readonly Attachment[]> = async () => [],
+    private closeDailiesForConsume?: (input: ConsumeReleaseInput) => Promise<{ readonly errors: number }>,
+    private readChargeStateForConsume?: (tenantId: string, processId: string) => Promise<{
+      readonly persistedDailyCount: number;
+      readonly exigibleCount: number;
+      readonly debtsSettled: boolean;
+      readonly reconciliationConsistent: boolean;
+    } | undefined>,
   ) {}
 
   async loadReleaseRequirements(tenantId: string, processId: string): Promise<readonly RequirementSnapshot[] | undefined> {
@@ -241,6 +248,31 @@ export class InMemoryReleaseRepository implements ReleaseRepository {
     if (!release.recipientName) {
       throw new ReleaseError(409, "RELEASE_GUARD_FAILED", "release_recipient_missing", "The person receiving the vehicle must be identified before release.");
     }
+    if (input.closeDailiesInsideTransaction) {
+      if (!this.closeDailiesForConsume) {
+        throw new ReleaseError(409, "RELEASE_GUARD_FAILED", "release_daily_charges_unpostable", "Could not post required daily charges due to missing service or active tariff.");
+      }
+      const closing = await this.closeDailiesForConsume(input);
+      if (closing.errors > 0) {
+        throw new ReleaseError(409, "RELEASE_GUARD_FAILED", "release_daily_charges_unpostable", "Could not post required daily charges due to missing service or active tariff.");
+      }
+      const chargeState = await this.readChargeStateForConsume?.(input.tenantId, input.processId);
+      if (!chargeState) {
+        throw new ReleaseError(409, "RELEASE_GUARD_FAILED", "release_gate_unresolved", "Release gate state could not be resolved.");
+      }
+      if (!chargeState.reconciliationConsistent) {
+        throw new ReleaseError(409, "RELEASE_GUARD_FAILED", "release_reconciliation_pending", "Over-accrued daily charges must be reconciled before release.");
+      }
+      if (chargeState.persistedDailyCount < input.chargeBasis.expectedDailyCount) {
+        throw new ReleaseError(409, "RELEASE_GUARD_FAILED", "release_daily_charges_missing", "Required daily charges are still missing from the ledger.");
+      }
+      if (chargeState.exigibleCount === 0) {
+        throw new ReleaseError(409, "RELEASE_GUARD_FAILED", "release_no_charges_posted", "At least one charge must be posted before releasing the vehicle.");
+      }
+      if (!chargeState.debtsSettled) {
+        throw new ReleaseError(409, "RELEASE_GUARD_FAILED", "release_debts_unsettled", "All chargeable debts must be settled before release.");
+      }
+    }
     const unmet = this.checksFor(input.tenantId, release.id).some((check) => check.required && !check.satisfied);
     if (unmet) {
       throw new ReleaseError(409, "RELEASE_GUARD_FAILED", "release_requirement_unmet", "All required release checklist items must be satisfied.");
@@ -399,6 +431,19 @@ export class InMemoryReleaseRepository implements ReleaseRepository {
   // ── setters de teste ──────────────────────────────────────────────────────────────────────────────────────
   setProfileRequirementsForTests(tenantId: string, profileId: string, requirements: readonly RequirementSnapshot[]): void {
     this.profileRequirements.set(`${tenantId}:${profileId}`, requirements);
+  }
+
+  setConsumeGateForTests(
+    closeDailies: (input: ConsumeReleaseInput) => Promise<{ readonly errors: number }>,
+    readChargeState: (tenantId: string, processId: string) => Promise<{
+      readonly persistedDailyCount: number;
+      readonly exigibleCount: number;
+      readonly debtsSettled: boolean;
+      readonly reconciliationConsistent: boolean;
+    } | undefined>,
+  ): void {
+    this.closeDailiesForConsume = closeDailies;
+    this.readChargeStateForConsume = readChargeState;
   }
 
   async syncCustodyDocumentRequirementForTests(mutation: CustodyDocumentMutation): Promise<void> {
