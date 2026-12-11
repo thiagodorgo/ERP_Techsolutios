@@ -363,6 +363,9 @@
   "GET /api/v1/impound-processes/:processId/inspection/photos/history": {
     "classe": "SEM-DADO-DE-OS"
   },
+  "GET /api/v1/impound-processes/:processId/inspection/versions": {
+    "classe": "SEM-DADO-DE-OS"
+  },
   "GET /api/v1/impound-processes/:processId/legal-restrictions": {
     "classe": "SEM-DADO-DE-OS"
   },

@@ -26,6 +26,7 @@ import {
   toInspectionViewDto,
   toIntakeInspectionDto,
 } from "./impound.intake.dto.js";
+import type { IntakeInspectionVersion } from "./impound.intake.types.js";
 import { toInspectionReviewDto } from "./impound.inspection-review.dto.js";
 import type { ImpoundService } from "./impound.service.js";
 import { ImpoundError } from "./impound.types.js";
@@ -262,6 +263,35 @@ export class ImpoundController {
     return { data: toIntakeInspectionDto(inspection) };
   }
 
+  // B-LEG-M02-10b — correção da vistoria concluída por versão nova (201). Auditoria só com versão e id: o
+  // texto do motivo, assinatura, storage key e organização externa NUNCA entram no metadado (§2.8/§3).
+  async correctInspection(request: Request) {
+    const [service, actor] = await this.resolveServiceWithActor(request);
+    const result = await service.correctInspection(actor, readRouteParam(request.params.processId), request.body ?? {});
+    await recordRequestAuditBestEffort(request, {
+      action: "impound.inspection.corrected",
+      resourceType: "impound_intake_inspection_version",
+      resourceId: result.version.id,
+      outcome: "success",
+      severity: "info",
+      metadata: { version: result.version.version, versionId: result.version.id },
+    });
+    return {
+      status: 201,
+      data: {
+        version: toInspectionVersionDto(result.version),
+        previous: toInspectionVersionDto(result.previous),
+        inspection: toIntakeInspectionDto(result.inspection),
+      },
+    };
+  }
+
+  async listInspectionVersions(request: Request) {
+    const [service, actor] = await this.resolveServiceWithActor(request);
+    const result = await service.listInspectionVersions(actor, readRouteParam(request.params.processId));
+    return { data: { currentVersion: result.currentVersion, items: result.items.map(toInspectionVersionDto) } };
+  }
+
   async addInspectionPhoto(request: Request) {
     const [service, actor] = await this.resolveServiceWithActor(request);
     if (!isMultipartAttachmentRequest(request)) {
@@ -379,4 +409,45 @@ export class ImpoundController {
   private async resolveServiceWithActor(request: Request) {
     return [await this.resolveService(), requireTenantContext(request)] as const;
   }
+}
+
+// B-LEG-M02-10b — versão da vistoria para o console autenticado. Allowlist: sem organização, sem storage key,
+// caminho, bucket ou bytes; fotos só por ID de anexo + etapa/posição. O motivo sai só aqui (histórico
+// autenticado), nunca em log nem em auditoria.
+const INSPECTION_VERSION_STATE_LABELS: Record<IntakeInspectionVersion["state"], string> = {
+  ORIGINAL: "Original",
+  CORRECTION: "Correção",
+};
+
+function toInspectionVersionDto(version: IntakeInspectionVersion) {
+  const snapshot = version.snapshot;
+  return {
+    id: version.id,
+    processId: version.processId,
+    inspectionId: version.inspectionId,
+    version: version.version,
+    state: version.state,
+    stateLabel: INSPECTION_VERSION_STATE_LABELS[version.state],
+    reason: version.reason ?? null,
+    authorId: version.authorId ?? null,
+    previousVersionId: version.previousVersionId ?? null,
+    createdAt: version.createdAt.toISOString(),
+    inspection: {
+      inspectedAt: snapshot.inspectedAt,
+      agentName: snapshot.agentName,
+      bodyworkState: snapshot.bodyworkState,
+      paintState: snapshot.paintState,
+      tiresState: snapshot.tiresState,
+      internalObjects: snapshot.internalObjects,
+      missingEquipment: snapshot.missingEquipment,
+      odometerKm: snapshot.odometerKm,
+      observations: snapshot.observations,
+      signerName: snapshot.signerName,
+      signatureStatus: snapshot.signatureStatus,
+      signedAt: snapshot.signedAt,
+      completedAt: snapshot.completedAt,
+      completedBy: snapshot.completedBy,
+      photos: snapshot.photos.map((photo) => ({ attachmentId: photo.attachmentId, stage: photo.stage, position: photo.position })),
+    },
+  };
 }
