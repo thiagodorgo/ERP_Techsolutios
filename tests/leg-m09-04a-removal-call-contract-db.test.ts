@@ -203,14 +203,15 @@ function uniq(): string {
 
 
 async function bootstrap(connection: string) {
-  const [{ PrismaPg }, { PrismaClient }] = await Promise.all([import("@prisma/adapter-pg"), import("@prisma/client")]);
+  const { PrismaClient } = await import("@prisma/client");
+  const { createPrismaClient } = await import("../src/database/pg-connection.js");
   const { PrismaAuthorityRemovalRepository, AuthorityRemovalConsumptionAdapter, createPrismaRemovalCatalogResolver } = await import(
     "../src/modules/authority/authority-removal.repository.js"
   );
   const { PrismaAuthorityCredentialRepository } = await import("../src/modules/authority/authority-credential.repository.js");
   const { AuthorityRemovalService } = await import("../src/modules/authority/authority-removal.service.js");
   const { PrismaPortalAccessLogRepository, AntiAbuse, signAuthoritySession } = await import("../src/modules/portal-shared/index.js");
-  const client = new PrismaClient({ adapter: new PrismaPg({ connectionString: connection }) });
+  const client = createPrismaClient(connection);
 
   const SESSION_SECRET = "m09-04a-authority-removal-session-secret";
   const buildService = (tenantId: string) => {

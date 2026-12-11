@@ -73,6 +73,6 @@ if (!connectionString) {
 }
 
 async function bootstrap(connection: string) {
-  const [{ PrismaPg }, { PrismaClient }] = await Promise.all([import("@prisma/adapter-pg"), import("@prisma/client")]);
-  return new PrismaClient({ adapter: new PrismaPg({ connectionString: connection }) });
+  const { createPrismaClient } = await import("../src/database/pg-connection.js");
+  return createPrismaClient(connection);
 }
