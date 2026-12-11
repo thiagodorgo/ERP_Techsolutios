@@ -98,6 +98,27 @@ test("T-09-P2-R tenant_admin, manager e finance com ação+tela e pátio autoriz
       assert.equal(issued.status, 202, `${role} recebe as duas chaves aprovadas`);
       assert.deepEqual(Object.keys(issued.body.data).sort(), ALLOWLIST);
     }
+
+    const platformHeaders = headers(tenantA, userFor("platform_admin"), "platform_admin");
+    delete platformHeaders["x-tenant-id"];
+    const withoutTenantContext = await call(
+      baseUrl,
+      nfsePath(processA.processId, processA.chargeIds[3]!),
+      "POST",
+      platformHeaders,
+      { recipientRole: "OWNER", client_action_id: `ca-${randomUUID()}` },
+    );
+    assert.equal(withoutTenantContext.status, 403, "plataforma sem organização ativa falha fechada");
+    assert.equal(withoutTenantContext.body.error.reason, "tenant_required");
+
+    const withTenantContext = await call(
+      baseUrl,
+      nfsePath(processA.processId, processA.chargeIds[3]!),
+      "POST",
+      headers(tenantA, userFor("platform_admin"), "platform_admin"),
+      { recipientRole: "OWNER", client_action_id: `ca-${randomUUID()}` },
+    );
+    assert.equal(withTenantContext.status, 202, "plataforma em contexto tenant válido mantém a dupla catraca");
   });
 });
 
@@ -322,7 +343,7 @@ async function withApi(callback: (context: Context) => Promise<void>): Promise<v
   const auditor = make(tenantA, "AUDIT-A", "auditor");
   const viewer = make(tenantA, "VIEW-A", "viewer");
 
-  const processA = await seedReleasedProcess(deps, tenantA.id, ["150.00", "50.00", "25.00"]);
+  const processA = await seedReleasedProcess(deps, tenantA.id, ["150.00", "50.00", "25.00", "30.00"]);
   const processB = await seedReleasedProcess(deps, tenantB.id, ["150.00"]);
   await seedActiveFiscalConfiguration(deps, tenantA.id, processA.yardId);
   await seedActiveFiscalConfiguration(deps, tenantB.id, processB.yardId);

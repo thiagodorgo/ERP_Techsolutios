@@ -20,7 +20,10 @@ if (!connectionString) {
   const { createPrismaClient } = await import("../src/database/pg-connection.js");
   const { withTenantRls } = await import("../src/database/rls.js");
   const { PrismaFiscalDocumentRepository } = await import("../src/modules/fiscal/fiscal-document-prisma.repository.js");
-  const { PrismaFiscalYardAuthorizer } = await import("../src/modules/fiscal/fiscal.service.js");
+  const { FiscalDocumentService } = await import("../src/modules/fiscal/fiscal-document.service.js");
+  const { FiscalService, PrismaFiscalYardAuthorizer } = await import("../src/modules/fiscal/fiscal.service.js");
+  const { RlsPrismaFiscalRepository } = await import("../src/modules/fiscal/fiscal-prisma.repository.js");
+  const { RlsPrismaProcessPartyRoleRepository } = await import("../src/modules/parties/process-party-prisma.repository.js");
   const { createEphemeralRole } = await import("./helpers/auth-identity-fixture.js");
 
   const client = createPrismaClient(connectionString);
@@ -449,6 +452,7 @@ if (!connectionString) {
 
   test("T-09-P2-Y grant válido no pátio A não alcança pátio B do mesmo tenant; outro tenant também 404; zero reserva/despacho", async () => {
     const ctx = await seed("t09");
+    const foreign = await seed("t09-foreign");
     const permissionRows = (await client.$queryRawUnsafe(
       `SELECT key FROM permissions WHERE key = 'fiscal_documents:issue'`,
     )) as Array<{ key: string }>;
@@ -515,5 +519,64 @@ if (!connectionString) {
       (error: unknown) => error as { reason?: string },
     );
     assert.equal(otherYard?.reason, "yard_scope_forbidden", "o escopo é por pátio: o segundo pátio continua negado");
+
+    // O segundo pátio recebe configuração e tomador válidos para que M16 chegue até a reserva:
+    // se somente a guarda geográfica for retirada, nenhuma validação posterior mascara a propriedade.
+    await withTenantRls(client, ctx.tenantId, async (tx: any) => {
+      await tx.fiscalTaxRule.create({
+        data: {
+          tenant_id: ctx.tenantId,
+          yard_id: ctx.secondYardId,
+          scope_type: "YARD",
+          tax_level: "MUNICIPAL",
+          tax_code: "ISS",
+          rate_percent: "5",
+          regime: "1",
+          status: "ACTIVE",
+          approved_by: ctx.userId,
+          approved_at: new Date(),
+          created_by: ctx.userId,
+        },
+      });
+      await tx.processPartyRole.create({
+        data: {
+          tenant_id: ctx.tenantId,
+          process_id: ctx.secondProcessId,
+          party_id: randomUUID(),
+          role: "OWNER",
+          source: "test",
+          snapshot: recipient(),
+          created_by: ctx.userId,
+        },
+      });
+    });
+    const service = new FiscalDocumentService(
+      repository,
+      new FiscalService(new RlsPrismaFiscalRepository(client)),
+      new RlsPrismaProcessPartyRoleRepository(client),
+      authorizer,
+    );
+    const before = await countDocuments(ctx.tenantId);
+    const deniedByService = await service.issue(
+      actor,
+      { processId: ctx.secondProcessId, chargeId: ctx.chargeIds[2]! },
+      { recipientRole: "OWNER", client_action_id: `ca-${randomUUID()}` },
+    ).then(
+      () => undefined,
+      (error: unknown) => error as { statusCode?: number; reason?: string },
+    );
+    assert.equal(deniedByService?.statusCode, 404, "o serviço converte o pátio fora do escopo em 404 uniforme");
+    assert.equal(await countDocuments(ctx.tenantId), before, "pátio alheio não reserva nem agenda documento");
+
+    const foreignDenied = await service.issue(
+      actor,
+      { processId: foreign.processId, chargeId: foreign.chargeIds[0]! },
+      { recipientRole: "OWNER", client_action_id: `ca-${randomUUID()}` },
+    ).then(
+      () => undefined,
+      (error: unknown) => error as { statusCode?: number; reason?: string },
+    );
+    assert.equal(foreignDenied?.statusCode, 404, "outro tenant recebe o mesmo 404 uniforme");
+    assert.equal(await countDocuments(foreign.tenantId), 0, "outro tenant permanece sem reserva ou despacho");
   });
 }
