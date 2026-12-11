@@ -222,7 +222,7 @@ test("T-U2 (função pura) — sem dado pessoal a carga sai com as máscaras de 
     issuedAt: new Date("2026-12-05T14:30:00.000Z"),
   });
 
-  const retrato = (role as { snapshot: { displayName: string; documentKey: string; contacts: readonly { kind: string; phone?: string; street?: string; city?: string; postalCode?: string }[] } }).snapshot;
+  const retrato = (role as { snapshot: { displayName: string; tradeName?: string; documentKey: string; contacts: readonly { kind: string; phone?: string; street?: string; city?: string; postalCode?: string }[] } }).snapshot;
   assert.equal(mascarado.personalData, false);
   assert.equal(completo.personalData, true);
   assert.equal(mascarado.party.displayName, m.maskName(retrato.displayName));

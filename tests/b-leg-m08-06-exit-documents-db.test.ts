@@ -560,9 +560,9 @@ if (!connectionString) {
 
     const suffix = randomUUID().slice(0, 8);
     const email = `operacao-${suffix}@example.invalid`;
-    const user = await withTenantRls(prisma as any, fx.tenantA, (tx: any) =>
+    const user = (await withTenantRls(prisma as any, fx.tenantA, (tx: any) =>
       tx.user.create({ data: { tenant_id: fx.tenantA, name: "Operação Sintética", email } }),
-    );
+    )) as { id: string; email: string };
     const role = await prisma.role.create({
       data: { tenant_id: fx.tenantA, key: "tenant_admin", name: `Operação ${suffix}`, scope: "tenant" },
     });

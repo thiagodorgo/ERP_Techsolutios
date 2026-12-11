@@ -249,7 +249,7 @@ if (!connectionString) {
       const broken = [...statements.slice(0, prefix), `SELECT * FROM m0806_prefix_failure_${prefix}`];
       await assert.rejects(
         db.$transaction(broken.map((sql: string) => db.$executeRawUnsafe(sql))),
-        undefined,
+        () => true,
         `o prefixo ${prefix} devia falhar`,
       );
       assert.deepEqual(await catalog(), EMPTY, `prefixo ${prefix} não deixa resíduo (BEGIN/COMMIT do arquivo)`);
