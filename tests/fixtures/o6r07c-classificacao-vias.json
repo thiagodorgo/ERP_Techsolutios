@@ -25,7 +25,7 @@
  },
  "MIDDLEWARE /api/v1 · (anônima)": {
   "classe": "MIDDLEWARE",
-  "n": 162
+  "n": 163
  },
  "MIDDLEWARE /api/v1 · moduleGate": {
   "classe": "MIDDLEWARE",
@@ -664,6 +664,14 @@
   "n": 1
  },
  "ROTA GET /api/v1/impound-processes/:processId/events": {
+  "classe": "LEITURA",
+  "n": 1
+ },
+ "ROTA GET /api/v1/impound-processes/:processId/exit-documents/:documentType": {
+  "classe": "LEITURA",
+  "n": 1
+ },
+ "ROTA GET /api/v1/impound-processes/:processId/exit-documents/prints": {
   "classe": "LEITURA",
   "n": 1
  },
@@ -2183,6 +2191,10 @@
   "classe": "SEM-ALCANCE-CAMPO",
   "n": 1
  },
+ "ROTA POST /api/v1/impound-processes/:processId/exit-documents/:documentType/prints": {
+  "classe": "SEM-ALCANCE-CAMPO",
+  "n": 1
+ },
  "ROTA POST /api/v1/impound-processes/:processId/exits": {
   "classe": "SEM-ALCANCE-CAMPO",
   "n": 1
@@ -2845,7 +2857,7 @@
  },
  "ROTEADOR /api/v1": {
   "classe": "ROTEADOR",
-  "n": 84
+  "n": 85
  },
  "ROTEADOR /api/v1/audit-events": {
   "classe": "ROTEADOR",
