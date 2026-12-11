@@ -390,16 +390,16 @@ export function vistoriaIndicators(rows: readonly VistoriaRow[], now: Date = new
   const previous = rows.filter((row) => !row.current).length;
   const checklistsText = `${currentChecklists} ${currentChecklists === 1 ? "checklist" : "checklists"}`;
   return [
-    { key: "vigentes", icon: ClipboardList, color: "#2563EB", bg: "#EFF6FF", value: current.length, label: "Vistorias vigentes", hint: hasInspection ? `recepção e ${checklistsText}` : checklistsText },
-    { key: "correcoes", icon: CheckCircle2, color: "#059669", bg: "#ECFDF5", value: done.length, label: "Correções concluídas", hint: last ? `última em ${dateOnly(last.when)}` : "nenhuma ainda" },
-    { key: "aguardando", icon: Clock, color: "#D97706", bg: "#FFFBEB", value: awaiting.length, label: "Aguardando o guincheiro", hint: oldest ? `pedida ${daysAgoText(oldest.when, now)}` : "nenhuma em aberto" },
-    { key: "anteriores", icon: History, color: "#64748B", bg: "#F1F5F9", value: previous, label: previous === 1 ? "Versão anterior" : "Versões anteriores", hint: "preservadas, só consulta" },
+    { key: "vigentes", icon: ClipboardList, color: "var(--color-status-info)", bg: "color-mix(in srgb, var(--color-status-info) 12%, var(--surface-panel))", value: current.length, label: "Vistorias vigentes", hint: hasInspection ? `recepção e ${checklistsText}` : checklistsText },
+    { key: "correcoes", icon: CheckCircle2, color: "var(--color-status-success)", bg: "color-mix(in srgb, var(--color-status-success) 12%, var(--surface-panel))", value: done.length, label: "Correções concluídas", hint: last ? `última em ${dateOnly(last.when)}` : "nenhuma ainda" },
+    { key: "aguardando", icon: Clock, color: "var(--color-status-warning)", bg: "color-mix(in srgb, var(--color-status-warning) 12%, var(--surface-panel))", value: awaiting.length, label: "Aguardando o guincheiro", hint: oldest ? `pedida ${daysAgoText(oldest.when, now)}` : "nenhuma em aberto" },
+    { key: "anteriores", icon: History, color: "var(--color-status-draft)", bg: "color-mix(in srgb, var(--color-status-draft) 12%, var(--surface-panel))", value: previous, label: previous === 1 ? "Versão anterior" : "Versões anteriores", hint: "preservadas, só consulta" },
   ];
 }
 
-const tableFrame: CSSProperties = { border: "1px solid #E2E8F0", borderRadius: 12, overflow: "hidden", background: "#fff" };
+const tableFrame: CSSProperties = { border: "1px solid var(--border-subtle)", borderRadius: 12, overflow: "hidden", background: "var(--surface-panel)" };
 const panelStack: CSSProperties = { display: "flex", flexDirection: "column", gap: 14 };
-const smallLegend: CSSProperties = { fontSize: 12, color: "#64748B" };
+const smallLegend: CSSProperties = { fontSize: 12, color: "var(--color-status-draft)" };
 
 function FilterChip({ filter, onClear }: { readonly filter: VistoriaFilter | null; readonly onClear: () => void }) {
   if (!filter) return null;
@@ -564,9 +564,9 @@ export function ChecklistCorrectionPanel({ runs, loading, error, denied, loadedA
   const byId = (id: string | null) => (id ? (runs.find((run) => run.id === id) ?? null) : null);
 
   const indicators: readonly { key: RunFilter; icon: LucideIcon; color: string; bg: string; value: number; label: string; hint: string }[] = [
-    { key: "todas", icon: ClipboardList, color: "#2563EB", bg: "#EFF6FF", value: runs.length, label: runs.length === 1 ? "Versão" : "Versões", hint: "todas as versões dos checklists" },
-    { key: "aguardando", icon: Clock, color: "#D97706", bg: "#FFFBEB", value: awaiting.length, label: "Aguardando o guincheiro", hint: firstAwaiting ? `pedida ${daysAgoText(firstAwaiting.startedAt, now)}` : "nenhuma em aberto" },
-    { key: "anteriores", icon: History, color: "#64748B", bg: "#F1F5F9", value: superseded.length, label: superseded.length === 1 ? "Versão anterior" : "Versões anteriores", hint: "preservadas, só consulta" },
+    { key: "todas", icon: ClipboardList, color: "var(--color-status-info)", bg: "color-mix(in srgb, var(--color-status-info) 12%, var(--surface-panel))", value: runs.length, label: runs.length === 1 ? "Versão" : "Versões", hint: "todas as versões dos checklists" },
+    { key: "aguardando", icon: Clock, color: "var(--color-status-warning)", bg: "color-mix(in srgb, var(--color-status-warning) 12%, var(--surface-panel))", value: awaiting.length, label: "Aguardando o guincheiro", hint: firstAwaiting ? `pedida ${daysAgoText(firstAwaiting.startedAt, now)}` : "nenhuma em aberto" },
+    { key: "anteriores", icon: History, color: "var(--color-status-draft)", bg: "color-mix(in srgb, var(--color-status-draft) 12%, var(--surface-panel))", value: superseded.length, label: superseded.length === 1 ? "Versão anterior" : "Versões anteriores", hint: "preservadas, só consulta" },
   ];
 
   const columns: readonly DenseColumn<ChecklistRunSummaryItem>[] = [
@@ -768,12 +768,12 @@ export function ChecklistReopenDialog({
         </Select>
       ) : null}
       {target ? (
-        <p style={{ fontSize: 13, color: "#334155", margin: "8px 0" }}>
+        <p style={{ fontSize: 13, color: "var(--text-primary)", margin: "8px 0" }}>
           <b>{runDisplayName(target)}</b>
           {` · versão ${runChainVersion(target, runs)}, concluída em ${formatDateTime(target.completedAt)}.`}
         </p>
       ) : null}
-      <p style={{ fontSize: 13, color: "#334155", margin: "0 0 10px", lineHeight: 1.5 }}>
+      <p style={{ fontSize: 13, color: "var(--text-primary)", margin: "0 0 10px", lineHeight: 1.5 }}>
         A versão atual fica preservada e passa a aparecer como substituída. Uma nova versão é criada, e o guincheiro recebe a tarefa de corrigir no aplicativo. Reabrir não
         muda cobrança nem valores.
       </p>
@@ -875,8 +875,8 @@ function ComparisonDetail({ row, chain, rows, actions }: { readonly row: Vistori
                 return (
                   <tr key={field.key} data-mudou={isChanged ? "sim" : "nao"}>
                     <td>{field.label}</td>
-                    <td style={isChanged ? { color: "#B45309", textDecoration: "line-through" } : undefined}>{laudoText(previous.laudo, field.key)}</td>
-                    <td style={isChanged ? { color: "#15803D", fontWeight: 700 } : undefined}>{laudoText(row.inspection?.laudo ?? previous.laudo, field.key)}</td>
+                    <td style={isChanged ? { color: "var(--color-status-warning)", textDecoration: "line-through" } : undefined}>{laudoText(previous.laudo, field.key)}</td>
+                    <td style={isChanged ? { color: "var(--color-status-success)", fontWeight: 700 } : undefined}>{laudoText(row.inspection?.laudo ?? previous.laudo, field.key)}</td>
                   </tr>
                 );
               })}
@@ -915,7 +915,7 @@ function ComparisonDetail({ row, chain, rows, actions }: { readonly row: Vistori
   return (
     <div className="pat-ab-detail-content" data-comparacao={row.key}>
       <div style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap" }}>
-        <strong style={{ fontSize: 14, color: "#0F172A" }}>{`${row.name} · versão ${row.version}`}</strong>
+        <strong style={{ fontSize: 14, color: "var(--text-strong)" }}>{`${row.name} · versão ${row.version}`}</strong>
         <Chip tone={row.statusTone}>{row.statusLabel}</Chip>
       </div>
       {row.reason ? (
@@ -949,7 +949,7 @@ function PropertiesDetail({ row, chain, rows, actions }: { readonly row: Vistori
       previous && changed.length > 0 ? (
         INSPECTION_LAUDO_FIELDS.filter((field) => changed.includes(field.key)).map((field) => (
           <Prop key={field.key} label={field.label}>
-            <s style={{ color: "#B45309" }}>{laudoText(previous.laudo, field.key)}</s> → <b style={{ color: "#15803D" }}>{laudoText(version.laudo, field.key)}</b>
+            <s style={{ color: "var(--color-status-warning)" }}>{laudoText(previous.laudo, field.key)}</s> → <b style={{ color: "var(--color-status-success)" }}>{laudoText(version.laudo, field.key)}</b>
           </Prop>
         ))
       ) : (
@@ -1035,40 +1035,40 @@ export function VersionLanes({ rows, selectedKey, onSelect, now }: { readonly ro
           const xx = LANE_X0 + ((day * dayMs) / span) * (LANE_X1 - LANE_X0);
           return (
             <g key={day}>
-              <line x1={xx} x2={xx} y1={8} y2={height - 18} stroke="#F1F5F9" />
+              <line x1={xx} x2={xx} y1={8} y2={height - 18} style={{ stroke: "var(--color-neutral-50)" }} />
               {xx < LANE_X1 - 20 ? (
-                <text x={xx + 4} y={height - 4} fontSize={10.5} fill="#94A3B8">
+                <text x={xx + 4} y={height - 4} fontSize={10.5} style={{ fill: "var(--color-chart-neutral)" }}>
                   {dateOnly(new Date(start + day * dayMs).toISOString()).slice(0, 5)}
                 </text>
               ) : null}
             </g>
           );
         })}
-        <line x1={xNow} x2={xNow} y1={6} y2={height - 18} stroke="#2563EB" strokeDasharray="3 3" />
-        <text x={xNow + 4} y={12} fontSize={10.5} fontWeight={700} fill="#2563EB">
+        <line x1={xNow} x2={xNow} y1={6} y2={height - 18} strokeDasharray="3 3" style={{ stroke: "var(--color-status-info)" }} />
+        <text x={xNow + 4} y={12} fontSize={10.5} fontWeight={700} style={{ fill: "var(--color-status-info)" }}>
           hoje
         </text>
         {lanes.map((lane, index) => {
           const y = 30 + index * 32;
           return (
             <g key={lane.key}>
-              <text x={0} y={y + 4} fontSize={12} fontWeight={700} fill="#334155">
+              <text x={0} y={y + 4} fontSize={12} fontWeight={700} style={{ fill: "var(--text-primary)" }}>
                 {lane.label.length > 26 ? `${lane.label.slice(0, 25)}…` : lane.label}
               </text>
-              <line x1={LANE_X0} x2={LANE_X1} y1={y} y2={y} stroke="#E2E8F0" />
+              <line x1={LANE_X0} x2={LANE_X1} y1={y} y2={y} style={{ stroke: "var(--border-subtle)" }} />
               {lane.rows.slice(1).map((row, i) => (
-                <line key={`l-${row.key}`} x1={x(lane.rows[i].when)} x2={x(row.when)} y1={y} y2={y} stroke="#94A3B8" strokeWidth={2} />
+                <line key={`l-${row.key}`} x1={x(lane.rows[i].when)} x2={x(row.when)} y1={y} y2={y} strokeWidth={2} style={{ stroke: "var(--color-chart-neutral)" }} />
               ))}
               {lane.rows.map((row) => {
                 const cx = x(row.when);
-                const color = row.awaiting ? "#D97706" : row.correction ? "#059669" : "#64748B";
+                const color = row.awaiting ? "var(--color-status-warning)" : row.correction ? "var(--color-status-success)" : "var(--color-status-draft)";
                 const selected = selectedKey === row.key;
                 return (
                   <g key={row.key}>
                     {row.awaiting ? (
                       <>
-                        <line x1={cx} x2={xNow} y1={y} y2={y} stroke="#D97706" strokeWidth={2} strokeDasharray="5 4" />
-                        <text x={(cx + xNow) / 2} y={y - 8} fontSize={10.5} fontWeight={700} fill="#B45309" textAnchor="middle">
+                        <line x1={cx} x2={xNow} y1={y} y2={y} strokeWidth={2} strokeDasharray="5 4" style={{ stroke: "var(--color-status-warning)" }} />
+                        <text x={(cx + xNow) / 2} y={y - 8} fontSize={10.5} fontWeight={700} textAnchor="middle" style={{ fill: "var(--color-status-warning)" }}>
                           {`aguardando o guincheiro ${daysAgoText(row.when, now)}`}
                         </text>
                       </>
@@ -1082,8 +1082,8 @@ export function VersionLanes({ rows, selectedKey, onSelect, now }: { readonly ro
                       onKeyDown={(event) => onKey(event, row.key)}
                       style={{ cursor: "pointer" }}
                     >
-                      <circle cx={cx} cy={y} r={selected ? 10 : 8} fill={row.awaiting ? "#FFFFFF" : color} stroke={selected ? "#2563EB" : color} strokeWidth={selected ? 3 : 2} />
-                      <text x={cx} y={y + 3.5} fontSize={9.5} fontWeight={800} fill={row.awaiting ? "#B45309" : "#FFFFFF"} textAnchor="middle">
+                      <circle cx={cx} cy={y} r={selected ? 10 : 8} strokeWidth={selected ? 3 : 2} style={{ fill: row.awaiting ? "var(--surface-panel)" : color, stroke: selected ? "var(--color-status-info)" : color }} />
+                      <text x={cx} y={y + 3.5} fontSize={9.5} fontWeight={800} textAnchor="middle" style={{ fill: row.awaiting ? "var(--color-status-warning)" : "var(--surface-panel)" }}>
                         {row.version}
                       </text>
                     </g>
@@ -1096,8 +1096,8 @@ export function VersionLanes({ rows, selectedKey, onSelect, now }: { readonly ro
       </svg>
       <div style={{ display: "flex", gap: 16, flexWrap: "wrap", ...smallLegend, marginTop: 6 }}>
         <span>● Original (cinza)</span>
-        <span style={{ color: "#059669" }}>● Correção concluída</span>
-        <span style={{ color: "#B45309" }}>○ Aguardando o guincheiro</span>
+        <span style={{ color: "var(--color-status-success)" }}>● Correção concluída</span>
+        <span style={{ color: "var(--color-status-warning)" }}>○ Aguardando o guincheiro</span>
         <span>O número é a versão</span>
       </div>
     </section>
@@ -1107,10 +1107,10 @@ export function VersionLanes({ rows, selectedKey, onSelect, now }: { readonly ro
 /** Opção C: a correção em andamento como passos (TimelineRow), do status e das datas que o servidor já entrega. */
 function CorrectionSteps({ row, now }: { readonly row: VistoriaRow; readonly now: Date }) {
   const steps: { color: string; done: boolean; title: string; detail: string }[] = [
-    { color: "#059669", done: true, title: "Reaberta para correção pela gestão", detail: formatDateTime(row.when) },
-    { color: "#059669", done: true, title: "Tarefa entregue no aplicativo", detail: "quem preenche: o guincheiro" },
-    { color: "#D97706", done: false, title: "Guincheiro corrigindo", detail: `pedida ${daysAgoText(row.when, now)}` },
-    { color: "#CBD5E1", done: false, title: "Nova versão vira a vigente", detail: "quando o guincheiro concluir" },
+    { color: "var(--color-status-success)", done: true, title: "Reaberta para correção pela gestão", detail: formatDateTime(row.when) },
+    { color: "var(--color-status-success)", done: true, title: "Tarefa entregue no aplicativo", detail: "quem preenche: o guincheiro" },
+    { color: "var(--color-status-warning)", done: false, title: "Guincheiro corrigindo", detail: `pedida ${daysAgoText(row.when, now)}` },
+    { color: "var(--color-neutral-200)", done: false, title: "Nova versão vira a vigente", detail: "quando o guincheiro concluir" },
   ];
   return (
     <section className="ui-card" aria-label="Correção em andamento">
@@ -1256,8 +1256,8 @@ export function VistoriasCorrecoesPanel({
                   <Icon size={16} />
                 </span>
                 <span style={{ display: "flex", flexDirection: "column", minWidth: 0 }}>
-                  <b style={{ fontSize: 20, fontWeight: 800, color: "#0F172A", lineHeight: 1.1 }}>{item.value}</b>
-                  <span style={{ fontSize: 12, color: "#334155", fontWeight: 600 }}>{item.label}</span>
+                  <b style={{ fontSize: 20, fontWeight: 800, color: "var(--text-strong)", lineHeight: 1.1 }}>{item.value}</b>
+                  <span style={{ fontSize: 12, color: "var(--text-primary)", fontWeight: 600 }}>{item.label}</span>
                 </span>
               </button>
             );

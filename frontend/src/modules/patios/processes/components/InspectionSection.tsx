@@ -252,13 +252,13 @@ export function inspectionVersionAct(version: InspectionVersionItem): string {
 /** O resultado de um envio de correção (vistoria ou checklist): o diálogo decide o que mostrar sem perder o preenchimento. */
 export type CorrectionSubmitResult = { readonly ok: true } | { readonly ok: false; readonly stale: boolean; readonly message: string };
 
-const corrigidoTag: CSSProperties = { marginLeft: 6, fontSize: 10, fontWeight: 800, color: "#B45309", background: "#FEF3C7", borderRadius: 99, padding: "1px 6px", textTransform: "none", letterSpacing: 0 };
-const antesStyle: CSSProperties = { fontSize: 12, color: "#64748B" };
-const changedField: CSSProperties = { ...fieldStyle, background: "#FFFBEB", borderRadius: 8, padding: "6px 8px", margin: "-6px -8px" };
+const corrigidoTag: CSSProperties = { marginLeft: 6, fontSize: 10, fontWeight: 800, color: "var(--color-status-warning)", background: "color-mix(in srgb, var(--color-status-warning) 18%, var(--surface-panel))", borderRadius: 99, padding: "1px 6px", textTransform: "none", letterSpacing: 0 };
+const antesStyle: CSSProperties = { fontSize: 12, color: "var(--color-status-draft)" };
+const changedField: CSSProperties = { ...fieldStyle, background: "color-mix(in srgb, var(--color-status-warning) 10%, var(--surface-panel))", borderRadius: 8, padding: "6px 8px", margin: "-6px -8px" };
 const headActions: CSSProperties = { display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" };
 const versionsList: CSSProperties = { listStyle: "none", margin: 0, padding: 0, display: "flex", flexDirection: "column" };
-const versionRow: CSSProperties = { display: "grid", gridTemplateColumns: "auto auto auto minmax(0, 1fr) auto", alignItems: "center", gap: 12, padding: "10px 0", borderTop: "1px solid #F1F5F9", fontSize: 13, color: "#334155" };
-const legendStyle: CSSProperties = { fontSize: 12, color: "#64748B" };
+const versionRow: CSSProperties = { display: "grid", gridTemplateColumns: "auto auto auto minmax(0, 1fr) auto", alignItems: "center", gap: 12, padding: "10px 0", borderTop: "1px solid var(--color-neutral-50)", fontSize: 13, color: "var(--text-primary)" };
+const legendStyle: CSSProperties = { fontSize: 12, color: "var(--color-status-draft)" };
 const ellipsis: CSSProperties = { whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis", minWidth: 0 };
 
 /**
@@ -401,7 +401,7 @@ export function InspectionVersionsTab({ view, versions, loading, error, loadedAt
               <li key={item.id} style={versionRow} data-versao={item.version}>
                 <Chip tone={isCurrent ? "info" : "default"}>{`Versão ${item.version}`}</Chip>
                 <strong>{item.stateLabel}</strong>
-                <span style={{ whiteSpace: "nowrap", color: "#64748B" }}>{formatDateTime(item.createdAt)}</span>
+                <span style={{ whiteSpace: "nowrap", color: "var(--color-status-draft)" }}>{formatDateTime(item.createdAt)}</span>
                 <span style={ellipsis} title={item.reason ?? undefined}>
                   {item.reason ? `“${item.reason}”` : "Laudo como foi concluído na recepção"}
                 </span>
@@ -483,7 +483,7 @@ export function correctionChanges(values: CorrectionValues, laudo: InspectionLau
 }
 
 const formGrid: CSSProperties = { display: "grid", gridTemplateColumns: "repeat(2, minmax(0, 1fr))", gap: 12, margin: "12px 0" };
-const dialogText: CSSProperties = { fontSize: 13, color: "#334155", margin: "0 0 10px", lineHeight: 1.5 };
+const dialogText: CSSProperties = { fontSize: 13, color: "var(--text-primary)", margin: "0 0 10px", lineHeight: 1.5 };
 const dialogFooter: CSSProperties = { display: "flex", alignItems: "center", justifyContent: "flex-end", gap: 8, marginTop: 14, flexWrap: "wrap" };
 
 /**
