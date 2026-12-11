@@ -9,7 +9,6 @@ import test from "node:test";
 
 import express from "express";
 
-import { createChargeRouter } from "../src/modules/charging/charge.routes.js";
 import type { ChargeActorContext } from "../src/modules/charging/charge.types.js";
 
 const connectionString = process.env.DATABASE_URL;
@@ -196,6 +195,7 @@ async function withChargeRouter(
   charge: Harness["charge"],
   callback: (baseUrl: string) => Promise<void>,
 ): Promise<void> {
+  const { createChargeRouter } = await import("../src/modules/charging/charge.routes.js");
   const app = express();
   app.use("/api/v1", createChargeRouter(async () => charge));
   const server = app.listen(0);
