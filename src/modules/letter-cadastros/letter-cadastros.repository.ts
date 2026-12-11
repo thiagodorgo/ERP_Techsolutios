@@ -8,6 +8,7 @@ export type SealWrite = Omit<OfficialAuthoritySeal, "id" | "createdAt" | "update
 export interface LetterCadastrosRepository {
   listAuctioneers(tenantId: string): Promise<readonly OfficialAuctioneer[]>;
   findAuctioneer(tenantId: string, id: string): Promise<OfficialAuctioneer | undefined>;
+  findAuctionEdict(tenantId: string, edictId: string): Promise<boolean>;
   createAuctioneer(input: AuctioneerWrite): Promise<OfficialAuctioneer>;
   updateAuctioneer(tenantId: string, id: string, patch: Partial<AuctioneerWrite>, actorUserId: string): Promise<OfficialAuctioneer | undefined>;
   deleteAuctioneer(tenantId: string, id: string, actorUserId: string): Promise<OfficialAuctioneer | undefined>;
@@ -29,11 +30,13 @@ export interface LetterCadastrosRepository {
 }
 export class InMemoryLetterCadastrosRepository implements LetterCadastrosRepository {
   private auctioneers = new Map<string, OfficialAuctioneer>(); private assignments = new Map<string, string>();
+  private auctionEdicts = new Set<string>();
   private signatories = new Map<string, OfficialSignatory>(); private seals = new Map<string, OfficialAuthoritySeal>();
   private contexts = new Map<string, IssuerContext>();
   private audits: Array<{ entityClass: string; purpose: string }> = [];
   async listAuctioneers(t: string) { return [...this.auctioneers.values()].filter((x) => x.tenantId === t); }
   async findAuctioneer(t: string, id: string) { const x = this.auctioneers.get(id); return x?.tenantId === t ? x : undefined; }
+  async findAuctionEdict(t: string, id: string) { return this.auctionEdicts.has(`${t}:${id}`); }
   async createAuctioneer(i: AuctioneerWrite) { const now = new Date(); const x: OfficialAuctioneer = { ...i, id: randomUUID(), createdAt: now, updatedAt: now }; this.auctioneers.set(x.id, x); this.audit("official_auctioneer"); return x; }
   async updateAuctioneer(t: string, id: string, p: Partial<AuctioneerWrite>) { const x = await this.findAuctioneer(t,id); if(!x)return undefined; const y={...x,...p,tenantId:t,id,updatedAt:new Date()}; this.auctioneers.set(id,y); return y; }
   async deleteAuctioneer(t:string,id:string){ return this.updateAuctioneer(t,id,{status:"INACTIVE"}); }
@@ -50,10 +53,11 @@ export class InMemoryLetterCadastrosRepository implements LetterCadastrosReposit
   async updateSeal(t:string,id:string,p:Partial<SealWrite>){const x=await this.findSeal(t,id);if(!x)return undefined;const y={...x,...p,tenantId:t,id,updatedAt:new Date()};this.seals.set(id,y);return y;}
   async deleteSeal(t:string,id:string){return this.updateSeal(t,id,{status:"REVOKED"});}
   async resolveIssuerContext(t:string,p:string){return this.contexts.get(`${t}:${p}`);}
+  registerAuctionEdictForTests(t:string,e:string){this.auctionEdicts.add(`${t}:${e}`);}
   registerIssuerContextForTests(t:string,p:string,c:IssuerContext){this.contexts.set(`${t}:${p}`,c);}
   async loadValidSignatories(t:string,p:string,_d:"NOTIFICATION_LETTER",date:Date){const c=await this.resolveIssuerContext(t,p);if(!c)return{};const out:{authority?:ValidSignatory;representative?:ValidSignatory}={};for(const x of await this.listSignatories(t)){if(x.branchId!==c.branchId||x.status!=="ACTIVE"||date<x.validFrom||date>x.validUntil||!x.attachmentId)continue;const v={id:x.id,fullName:x.fullName,position:x.position,registrationNumber:x.registrationNumber,functionalCard:x.functionalCard,attachmentId:x.attachmentId};if(x.signatoryRole==="AUTHORITY"&&c.authorityUnitId&&x.authorityUnitId===c.authorityUnitId)out.authority=v;if(x.signatoryRole==="REPRESENTATIVE"&&x.authorityUnitId===null)out.representative=v;}return out;}
   async loadAuthoritySeal(t:string,p:string,date:Date){const c=await this.resolveIssuerContext(t,p);if(!c?.authorityUnitId)return undefined;return (await this.listSeals(t)).find(x=>x.branchId===c.branchId&&x.authorityUnitId===c.authorityUnitId&&x.status==="ACTIVE"&&x.authorizedFrom<=date&&(x.authorizedUntil===null||x.authorizedUntil>=date));}
   listAuditMetadataForTests(){return [...this.audits];}
   private audit(entityClass:string){this.audits.push({entityClass,purpose:"notification_letter"});}
-  reset(){this.auctioneers.clear();this.assignments.clear();this.signatories.clear();this.seals.clear();this.contexts.clear();this.audits=[];}
+  reset(){this.auctioneers.clear();this.assignments.clear();this.auctionEdicts.clear();this.signatories.clear();this.seals.clear();this.contexts.clear();this.audits=[];}
 }

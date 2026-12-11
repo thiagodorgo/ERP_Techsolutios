@@ -203,6 +203,72 @@ test("vínculo do artefato valida entidade, tenant e status antes do PATCH", asy
 });
 
 if (process.env.DATABASE_URL) {
+  test("T-05C-A3 assignAuctioneer devolve 404 indistinguível para edital ausente/de outra organização e grava apenas para edital da organização", async () => {
+    const db = createPrismaClient(process.env.DATABASE_URL!);
+    try {
+      const seededA = await seedPrismaContext(db);
+      const seededB = await seedPrismaContext(db);
+      const repo = new PrismaLetterCadastrosRepository(db);
+      const service = new LetterCadastrosService(repo);
+      const auctioneerA = await repo.createAuctioneer({
+        tenantId: seededA.tenant.id,
+        branchId: seededA.branchX.id,
+        name: "Leiloeiro A3",
+        registrationNumber: null,
+        status: "ACTIVE",
+        actorUserId: seededA.user.id,
+      });
+      const headers = routeHeaders(seededA.tenant.id, seededA.user.id, "tenant_admin");
+      const snapshot = async () => ({
+        assignments: await db.auctionEdictOfficialAuctioneer.count({ where: { tenant_id: seededA.tenant.id } }),
+        audits: await db.auditLog.count({
+          where: {
+            tenant_id: seededA.tenant.id,
+            entity: "auction_edict_official_auctioneer",
+            action: "official_auctioneer.assigned",
+          },
+        }),
+      });
+      const before = await snapshot();
+      const assignmentBody = (edictId: string) => ({
+        auction_edict_id: edictId,
+        official_auctioneer_id: auctioneerA.id,
+      });
+
+      await withLetterCadastrosServer(service, async (baseUrl) => {
+        const route = "/api/v1/letter-cadastros/auctioneers/assignments/by-edict";
+        const missing = await requestJson(baseUrl, route, headers, "PUT", assignmentBody(randomUUID()));
+        assert.equal(missing.status, 404);
+        assert.deepEqual(missing.body, {
+          error: {
+            code: "LETTER_CADASTROS_NOT_FOUND",
+            reason: "not_found",
+            message: "Official letter record was not found.",
+          },
+        });
+        assert.deepEqual(await snapshot(), before);
+
+        const foreign = await requestJson(baseUrl, route, headers, "PUT", assignmentBody(seededB.edictX.id));
+        assert.equal(foreign.status, 404);
+        assert.deepEqual(foreign.body, missing.body);
+        assert.deepEqual(await snapshot(), before);
+
+        const own = await requestJson(baseUrl, route, headers, "PUT", assignmentBody(seededA.edictX.id));
+        assert.equal(own.status, 200);
+        assert.equal(await db.auctionEdictOfficialAuctioneer.count({
+          where: {
+            tenant_id: seededA.tenant.id,
+            auction_edict_id: seededA.edictX.id,
+            official_auctioneer_id: auctioneerA.id,
+          },
+        }), 1);
+        assert.deepEqual(await snapshot(), { assignments: before.assignments + 1, audits: before.audits + 1 });
+      });
+    } finally {
+      await db.$disconnect();
+    }
+  });
+
   test("T-05C-14 vínculo de artefato rejeita tenant/tipo/cadastro/status, POST direto e falha fechado na carta", async () => {
     const db = createPrismaClient(process.env.DATABASE_URL!);
     try {
