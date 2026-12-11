@@ -5,14 +5,19 @@ import { normalizeChassisKey, normalizePlateKey, normalizeRenavamKey } from "../
 import type { YardRepository } from "../yard/yard.repository.js";
 import type { EntryCorrectionScope } from "./impound-entry-correction.js";
 import { computeEventHash, genesisHash, type CrossAnchor } from "./impound.hashchain.js";
-import { resolveRequiredPhotoSets } from "./impound.intake.js";
+import { hasMinimumIntakeData, resolveRequiredPhotoSets } from "./impound.intake.js";
 import type { InspectionReviewFacts } from "./impound.inspection-review.js";
 import type {
   AddInspectionPhotoInput,
   CompleteInspectionInput,
+  CorrectInspectionVersionInput,
+  CorrectInspectionVersionResult,
+  InspectionCorrectionPatch,
   InspectionPhoto,
   InspectionPhotoAttachment,
+  InspectionVersionSnapshot,
   IntakeInspection,
+  IntakeInspectionVersion,
   IntakeState,
   InvalidateInspectionPhotoInput,
   UpsertIntakeInspectionInput,
@@ -49,6 +54,97 @@ import type {
   VacateSpotAtomicInput,
 } from "./impound.types.js";
 import { assertOtherDestinationExitOrigin, IMPOUND_EXIT_DESTINATION_LABELS, ImpoundError } from "./impound.types.js";
+
+// ── B-LEG-M02-10b — regras puras da correção da vistoria (compartilhadas pelos dois repositórios) ──────────
+export function inspectionAlreadyCompletedError(): ImpoundError {
+  return new ImpoundError(
+    409,
+    "IMPOUND_INSPECTION_COMPLETED",
+    "inspection_already_completed",
+    "A vistoria já foi concluída; a correção é feita por uma versão nova, com motivo.",
+  );
+}
+
+export function inspectionNotCompletedError(): ImpoundError {
+  return new ImpoundError(
+    409,
+    "IMPOUND_INSPECTION_NOT_COMPLETED",
+    "inspection_not_completed",
+    "A vistoria ainda não foi concluída; enquanto aberta, ela é editada diretamente.",
+  );
+}
+
+export function inspectionVersionStaleError(): ImpoundError {
+  return new ImpoundError(
+    409,
+    "IMPOUND_CONFLICT",
+    "inspection_version_stale",
+    "A vistoria foi corrigida por outra pessoa; recarregue a versão vigente antes de corrigir.",
+  );
+}
+
+export function assertExpectedInspectionVersion(currentVersion: number, expectedVersion: number): void {
+  if (currentVersion !== expectedVersion) throw inspectionVersionStaleError();
+}
+
+// A correção não pode esvaziar os dados mínimos (art. 9º I / art. 14 §1º) de uma vistoria que segue concluída.
+export function assertCorrectedInspectionHasMinimumData(inspection: IntakeInspection): void {
+  if (!hasMinimumIntakeData(inspection)) {
+    throw new ImpoundError(
+      409,
+      "IMPOUND_GUARD_FAILED",
+      "reception_inspection_incomplete",
+      "A correção deixaria a vistoria concluída sem os dados mínimos.",
+    );
+  }
+}
+
+// Aplica o patch da correção com a MESMA semântica do PUT (undefined = mantém; null = limpa).
+export function applyInspectionCorrection(base: IntakeInspection, patch: InspectionCorrectionPatch): IntakeInspection {
+  const apply = (field: string | undefined, value: string | null | undefined): string | undefined =>
+    value === undefined ? field : value ?? undefined;
+  const applyDate = (field: Date | undefined, value: Date | null | undefined): Date | undefined =>
+    value === undefined ? field : value ?? undefined;
+  return {
+    ...base,
+    inspectedAt: patch.inspectedAt ?? base.inspectedAt,
+    agentName: apply(base.agentName, patch.agentName),
+    bodyworkState: apply(base.bodyworkState, patch.bodyworkState),
+    paintState: apply(base.paintState, patch.paintState),
+    tiresState: apply(base.tiresState, patch.tiresState),
+    internalObjects: apply(base.internalObjects, patch.internalObjects),
+    missingEquipment: apply(base.missingEquipment, patch.missingEquipment),
+    odometerKm: apply(base.odometerKm, patch.odometerKm),
+    observations: apply(base.observations, patch.observations),
+    signerName: apply(base.signerName, patch.signerName),
+    signatureStatus: patch.signatureStatus ?? base.signatureStatus,
+    signedAt: applyDate(base.signedAt, patch.signedAt),
+  };
+}
+
+// Laudo congelado na versão: campos do laudo + fotos por ID de anexo/etapa/posição. Nada de storage key.
+export function buildInspectionVersionSnapshot(
+  inspection: IntakeInspection,
+  photos: readonly InspectionPhoto[],
+): InspectionVersionSnapshot {
+  return {
+    inspectedAt: inspection.inspectedAt.toISOString(),
+    agentName: inspection.agentName ?? null,
+    bodyworkState: inspection.bodyworkState ?? null,
+    paintState: inspection.paintState ?? null,
+    tiresState: inspection.tiresState ?? null,
+    internalObjects: inspection.internalObjects ?? null,
+    missingEquipment: inspection.missingEquipment ?? null,
+    odometerKm: inspection.odometerKm ?? null,
+    observations: inspection.observations ?? null,
+    signerName: inspection.signerName ?? null,
+    signatureStatus: inspection.signatureStatus,
+    signedAt: inspection.signedAt ? inspection.signedAt.toISOString() : null,
+    completedAt: inspection.completedAt ? inspection.completedAt.toISOString() : null,
+    completedBy: inspection.completedBy ?? null,
+    photos: photos.map((photo) => ({ attachmentId: photo.id, stage: photo.stage, position: photo.position })),
+  };
+}
 
 // Snapshot íntegro da cadeia (I2) lido num ÚNICO ponto consistente (Prisma: REPEATABLE READ) → o verifyChain
 // nunca vê head/events/anchors de instantes diferentes sob append concorrente (verify-snapshot, D-Ω5P-REC-07).
@@ -136,6 +232,10 @@ export interface ImpoundRepository {
   invalidateInspectionPhoto(input: InvalidateInspectionPhotoInput): Promise<InvalidateInspectionPhotoResult>;
   listInspectionPhotosHistory(tenantId: string, inspectionId: string): Promise<readonly InspectionPhoto[]>;
   completeInspection(input: CompleteInspectionInput): Promise<CompleteInspectionResult>;
+  // B-LEG-M02-10b — correção da vistoria CONCLUÍDA por versão nova: versão, projeção vigente e evento INSPECTION
+  // numa única transação (Prisma) / operação (memória). A versão 1 é materializada na primeira correção.
+  correctInspectionVersion(input: CorrectInspectionVersionInput): Promise<CorrectInspectionVersionResult>;
+  listInspectionVersions(tenantId: string, processId: string): Promise<readonly IntakeInspectionVersion[]>;
   // Estado bruto para a guarda I3 (inspeção + conjuntos armazenados + conjuntos obrigatórios configurados).
   getIntakeState(tenantId: string, processId: string): Promise<IntakeState | undefined>;
   // B-LEG-M02-09 — fatos da fila de conferência, em LOTE, para os processos já recortados pelo serviço: vistoria,
@@ -187,6 +287,7 @@ export class InMemoryImpoundRepository implements ImpoundRepository {
   private readonly events: CustodyEvent[] = [];
   private readonly anchors: CustodyAuditAnchor[] = [];
   private readonly inspections = new Map<string, IntakeInspection>(); // keyed by processId (1 por processo)
+  private readonly inspectionVersions: IntakeInspectionVersion[] = []; // B-LEG-M02-10b — só-inserção
   private readonly photos: StoredInspectionPhoto[] = [];
   private readonly profileRequiredSets = new Map<string, readonly string[] | null>();
   private readonly dailySuspensions: DailySuspensionRecord[] = [];
@@ -1106,6 +1207,72 @@ export class InMemoryImpoundRepository implements ImpoundRepository {
     return { inspection: completed, process: withEvent };
   }
 
+  // B-LEG-M02-10b — paridade de CAMINHO com o Prisma (mesma ordem, mesmas guardas, mesmos erros). Tudo é
+  // calculado e validado ANTES de qualquer escrita; depois, as escritas são síncronas (sem ponto de falha no meio).
+  // Durabilidade, concorrência e RLS só valem no -db (§2 do plano: Map não é prova).
+  async correctInspectionVersion(input: CorrectInspectionVersionInput): Promise<CorrectInspectionVersionResult> {
+    const process = await this.findProcessById(input.tenantId, input.processId);
+    if (!process) {
+      throw new ImpoundError(404, "IMPOUND_NOT_FOUND", "not_found", "Custody process was not found.");
+    }
+    const current = await this.findInspectionByProcess(input.tenantId, input.processId);
+    if (!current) {
+      throw new ImpoundError(404, "IMPOUND_INSPECTION_NOT_FOUND", "inspection_not_found", "Intake inspection was not found for this process.");
+    }
+    if (!current.completedAt) throw inspectionNotCompletedError();
+    const versions = await this.listInspectionVersions(input.tenantId, input.processId);
+    const latest = versions.at(-1);
+    assertExpectedInspectionVersion(latest?.version ?? 1, input.expectedVersion);
+    const corrected: IntakeInspection = {
+      ...applyInspectionCorrection(current, input.patch),
+      updatedBy: input.actorId,
+      updatedAt: new Date(),
+    };
+    assertCorrectedInspectionHasMinimumData(corrected);
+    const photos = await this.listInspectionPhotos(input.tenantId, current.id);
+    const now = new Date();
+    const previous: IntakeInspectionVersion = latest ?? {
+      id: randomUUID(),
+      tenantId: input.tenantId,
+      processId: input.processId,
+      inspectionId: current.id,
+      version: 1,
+      state: "ORIGINAL",
+      snapshot: buildInspectionVersionSnapshot(current, photos),
+      authorId: current.completedBy,
+      createdAt: now,
+    };
+    const version: IntakeInspectionVersion = {
+      id: randomUUID(),
+      tenantId: input.tenantId,
+      processId: input.processId,
+      inspectionId: current.id,
+      version: previous.version + 1,
+      state: "CORRECTION",
+      snapshot: buildInspectionVersionSnapshot(corrected, photos),
+      reason: input.reason,
+      authorId: input.actorId,
+      previousVersionId: previous.id,
+      createdAt: now,
+    };
+    if (!latest) this.inspectionVersions.push(previous);
+    this.inspections.set(input.processId, corrected);
+    this.inspectionVersions.push(version);
+    this.appendInternal(process, {
+      type: "INSPECTION",
+      payload: { inspectionId: current.id, versionId: version.id, version: version.version },
+      occurredAt: input.occurredAt,
+      actorId: input.actorId,
+    });
+    return { inspection: corrected, version, previous };
+  }
+
+  async listInspectionVersions(tenantId: string, processId: string): Promise<readonly IntakeInspectionVersion[]> {
+    return this.inspectionVersions
+      .filter((version) => version.tenantId === tenantId && version.processId === processId)
+      .sort((left, right) => left.version - right.version);
+  }
+
   async listInspectionReviewFacts(tenantId: string, processes: readonly ImpoundProcess[]): Promise<readonly InspectionReviewFacts[]> {
     const { getMemoryAttachmentRepositoryForTests } = await import("../attachments/attachment.service.js");
     const { getMemoryVehicleTypeRepositoryForTests } = await import("../vehicle-types/vehicle-types.service.js");
@@ -1327,6 +1494,7 @@ export class InMemoryImpoundRepository implements ImpoundRepository {
     this.events.length = 0;
     this.anchors.length = 0;
     this.inspections.clear();
+    this.inspectionVersions.length = 0;
     this.photos.length = 0;
     this.profileRequiredSets.clear();
     this.dailySuspensions.length = 0;
