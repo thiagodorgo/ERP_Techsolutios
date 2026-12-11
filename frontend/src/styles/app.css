@@ -8933,6 +8933,9 @@ button.financeiro-bc__group-head:focus-visible { outline: 2px solid #2563eb; out
 .ui-month-series__sublabel { font-size: 9.5px; font-weight: 700; }
 .ui-month-series--bars .ui-month-series__scale { font-size: 9.5px; }
 .ui-month-series--bars .ui-month-series__label { font-size: 10px; }
+.patios-statistics-chart { width: 100%; max-width: 760px; margin-inline: auto; }
+.patios-statistics-chart .ui-month-series { max-height: 280px; }
+.patios-statistics-chart .ui-month-series__scale { font-size: 11px; }
 /* J-567 (CV-3): a linha de tendência 200×30 do detalhe (a `spark` da referência, 56 px de altura) */
 .ui-month-trend { display: block; width: 100%; height: 56px; margin-top: 8px; }
 .ui-month-series__sublabel--positive { fill: #15803d; }
