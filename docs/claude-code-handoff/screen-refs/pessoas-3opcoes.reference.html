@@ -721,17 +721,24 @@ body.captura .seletor-opcoes,body.captura .toast{display:none!important}
 .ret-op b{font-weight:700;color:#0f172a}
 .rot{display:block;font-size:11.5px;font-weight:800;color:#334155;margin-bottom:6px}
 .ajuda{display:block;font-size:11.5px;color:#64748b;margin-top:5px;line-height:1.4}
-/* Gaveta "Registrar pessoa" (Drawer da biblioteca) */
-.gaveta-fundo{position:fixed;inset:0;z-index:70;background:rgb(18 26 34 / 42%);display:flex;justify-content:flex-end}
-.gaveta{width:460px;max-width:100%;height:100%;background:#fff;box-shadow:-18px 0 40px rgba(15,23,42,.25);display:flex;flex-direction:column}
-.gaveta__h{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:16px 18px;border-bottom:1px solid #e2e8f0}
+/* Pop-up "Registrar pessoa": modal centralizado em paisagem (D-DONO-1112-POPUP-PAISAGEM) */
+.gaveta-fundo{position:fixed;inset:0;z-index:70;background:rgb(18 26 34 / 48%);display:flex;align-items:center;justify-content:center;padding:2vh 2vw}
+.gaveta{width:min(1080px,90vw);max-height:90vh;background:#fff;border-radius:12px;box-shadow:0 24px 60px rgba(15,23,42,.32);display:flex;flex-direction:column;overflow:hidden}
+.gaveta__h{flex:none;display:flex;align-items:center;justify-content:space-between;gap:10px;padding:14px 20px;border-bottom:1px solid #e2e8f0}
 .gaveta__h h2{font-size:16px;font-weight:800;color:#0f172a}
 .gaveta__h p{font-size:12px;color:#64748b;margin-top:2px}
 .gaveta__x{width:44px;height:44px;border:0;background:none;border-radius:8px;cursor:pointer;color:#334155;display:inline-flex;align-items:center;justify-content:center}
 .gaveta__x:hover{background:#f1f5f9}
 .gaveta__x:focus-visible{outline:2px solid #2563eb;outline-offset:2px}
-.gaveta__b{flex:1;overflow-y:auto;padding:16px 18px;display:flex;flex-direction:column;gap:12px}
-.gaveta__f{display:flex;justify-content:flex-end;gap:8px;padding:12px 18px;border-top:1px solid #e2e8f0}
+.gaveta__b{flex:1 1 auto;min-height:0;overflow-y:auto;padding:14px 20px 16px;display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.45fr) minmax(0,.85fr);gap:14px 22px;align-content:start}
+.gaveta__papel{grid-column:1/-1}
+.gaveta__papel .seg{flex-wrap:wrap}
+.gaveta__col{display:flex;flex-direction:column;gap:12px;min-width:0}
+.gaveta__col + .gaveta__col{border-left:1px solid #eef2f7;padding-left:22px}
+.gaveta__tit{font-size:11px;font-weight:800;color:#64748b;letter-spacing:.06em;text-transform:uppercase}
+.gaveta__col .alerta-p{margin-top:0}
+.gaveta__f{flex:none;display:flex;justify-content:flex-end;gap:8px;padding:12px 20px;border-top:1px solid #e2e8f0;background:#f8fafc}
+@media (max-width:900px){.gaveta__b{grid-template-columns:1fr}.gaveta__col + .gaveta__col{border-left:0;padding-left:0}}
 .campo-f{display:flex;flex-direction:column;gap:5px}
 .campo-f .ui-input{font-size:13px;min-height:38px}
 .campo-f .ui-input:focus-visible{outline:2px solid #2563eb;outline-offset:1px}
@@ -935,7 +942,7 @@ body.captura .seletor-opcoes,body.captura .toast{display:none!important}
       <div class="review-box"><h3>O que vale para as três opções</h3><ul class="review-list">
         <li><strong>Máscara por padrão:</strong> quem só consulta (<code>impound:read</code> sem <code>parties:read_personal</code>) vê iniciais ("A. E."), o documento com o meio ("***.456.789-**"), a cidade abreviada e o telefone e o e-mail cortados. Quem mascara é o servidor; a tela nunca desmascara, e nome ou documento nunca vão para o endereço da página, o estado guardado ou a telemetria (A-10). No perfil Gestor aparece também quem registrou o papel, pelo nome, nunca o identificador (<code>t2-02</code>, A-11).</li>
         <li><strong>Ações só com permissão:</strong> Registrar pessoa, Corrigir o cadastro e Encerrar o papel com <code>impound:update</code>; escolher quem retira e quem recebe a nota com <code>release:process</code>. Sem elas, o cartão mostra o resumo e diz por quê. O servidor decide; a tela só esconde.</li>
-        <li><strong>Gaveta Registrar pessoa</strong> (perfil Gestor, botão do cartão): papel ativo repetido fica desabilitado com o motivo, busca de pessoa já cadastrada, cadastro na hora com CPF, CNPJ ou estrangeiro, procuração obrigatória para o procurador e a ajuda no ponto de uso (<code>t2-06</code>, <code>t2-07</code>, <code>t2-21</code>).</li>
+        <li><strong>Pop-up Registrar pessoa</strong> (perfil Gestor, botão do cartão; modal centralizado em paisagem, campos em 3 colunas e Cancelar/Registrar sempre à vista no rodapé, sem rolar em 1366×768, <code>D-DONO-1112-POPUP-PAISAGEM</code>): papel ativo repetido fica desabilitado com o motivo, busca de pessoa já cadastrada, cadastro na hora com CPF, CNPJ ou estrangeiro, procuração obrigatória para o procurador e a ajuda no ponto de uso (<code>t2-06</code>, <code>t2-07</code>, <code>t2-21</code>).</li>
         <li><strong>Quem retira</strong> sai das pessoas ativas, por identificador; "Outra pessoa" exige a autorização; "Quem recebe a nota" só entre Proprietário, Procurador e Condutor ativos, o resto desabilitado com o motivo; e o próximo passo leva ao requisito que falta (<code>t2-15</code>, <code>t2-16</code>, <code>t2-19</code>).</li>
         <li><strong>Lista de processos:</strong> "Sem proprietário" e "Proprietário sem endereço" filtram a lista pelo servidor (<code>person_gap</code>), com o total do servidor, chip que sai com um clique e "Do seu jeito" com "Começar do zero" (<code>t2-17</code>, <code>t2-18</code>).</li>
         <li><strong>Estados §7</strong> no seletor acima, no cartão (o resto da ficha segue de pé) e na lista: esqueleto, vazio, erro com "Tentar de novo", acesso não permitido e a faixa de dados desatualizados.</li>
@@ -1459,19 +1466,21 @@ function listaC() {
   return cabLista() + '<div class="l-mesa"><div>' + chipL(f) + tabelaL(f) + '</div>' + lado + '</div>';
 }
 
-/* ─── Gaveta "Registrar pessoa" (t2-06, t2-07, t2-21) ─── */
+/* ─── Pop-up "Registrar pessoa" (t2-06, t2-07, t2-21): modal em paisagem, D-DONO-1112-POPUP-PAISAGEM ─── */
 function gaveta() {
   if (!M.gaveta || M.tela !== 'ficha' || !GESTOR()) return '';
   const pap = [['OWNER', 'Proprietário', 'já registrado'], ['BUYER', 'Comprador', 'já registrado'], ['DRIVER', 'Condutor', 'já registrado'], ['ATTORNEY', 'Procurador', ''], ['PAYER', 'Pagador', '']];
   return '<div class="gaveta-fundo" data-fecha-gaveta><aside class="gaveta" role="dialog" aria-modal="true" aria-labelledby="g-tit"><div class="gaveta__h"><div><h2 id="g-tit">Registrar pessoa no processo</h2><p>' + D.placa + ' · o que você escreve vira o retrato desta entrada</p></div><button type="button" class="gaveta__x" data-fecha-gaveta aria-label="Fechar">' + ic('x', 18) + '</button></div>' +
-    '<div class="gaveta__b"><div><span class="rot">Papel *</span><div class="seg" role="group" aria-label="Papel">' + pap.map(function (p) { return '<button type="button" data-gpapel="' + p[0] + '" aria-pressed="' + (F.gPapel === p[0]) + '"' + (p[2] ? ' disabled title="' + p[1] + ' ' + p[2] + ' (encerre o papel para trocar)"' : '') + '>' + p[1] + '</button>'; }).join('') + '</div><span class="ajuda">Proprietário, comprador e condutor já têm papel ativo: para trocar, encerre o papel e registre outra pessoa.</span></div>' +
-    '<label class="campo-f"><span class="rot">Buscar pessoa já cadastrada</span><input class="ui-input" value="Exemplo" aria-label="Buscar por nome ou documento"></label>' +
-    '<div class="achado"><span><b>Elisa Exemplo Prado</b> <span class="mute">· CPF 000.555.666-00 · Campinas/SP</span></span><button type="button" class="pat-btn pat-btn--sm">Usar</button></div>' +
-    '<div class="ou">OU CADASTRE NA HORA</div>' +
+    '<div class="gaveta__b">' +
+    '<div class="gaveta__papel"><span class="rot">Papel *</span><div class="seg" role="group" aria-label="Papel">' + pap.map(function (p) { return '<button type="button" data-gpapel="' + p[0] + '" aria-pressed="' + (F.gPapel === p[0]) + '"' + (p[2] ? ' disabled title="' + p[1] + ' ' + p[2] + ' (encerre o papel para trocar)"' : '') + '>' + p[1] + '</button>'; }).join('') + '</div><span class="ajuda">Proprietário, comprador e condutor já têm papel ativo: para trocar, encerre o papel e registre outra pessoa.</span></div>' +
+    '<div class="gaveta__col"><span class="gaveta__tit">Usar pessoa já cadastrada</span>' +
+    '<label class="campo-f"><span class="rot">Buscar por nome ou documento</span><input class="ui-input" value="Exemplo" aria-label="Buscar por nome ou documento"></label>' +
+    '<div class="achado"><span><b>Elisa Exemplo Prado</b> <span class="mute">· CPF 000.555.666-00 · Campinas/SP</span></span><button type="button" class="pat-btn pat-btn--sm">Usar</button></div></div>' +
+    '<div class="gaveta__col"><span class="gaveta__tit">Ou cadastre na hora</span>' +
     '<div class="duas-f"><label class="campo-f"><span class="rot">Nome completo *</span><input class="ui-input" value=""></label><label class="campo-f"><span class="rot">Documento *</span><div class="seg" role="group" aria-label="Tipo de documento"><button type="button" aria-pressed="true">CPF</button><button type="button" aria-pressed="false">CNPJ</button><button type="button" aria-pressed="false">Estrangeiro</button></div></label></div>' +
     '<div class="duas-f"><label class="campo-f"><span class="rot">Número</span><input class="ui-input" value=""></label><label class="campo-f"><span class="rot">CEP</span><input class="ui-input" value="" placeholder="00000-000"></label></div>' +
-    '<label class="campo-f campo-f--erro"><span class="rot">Procuração *</span><input class="ui-input" value="" aria-invalid="true" aria-describedby="proc-erro"><span class="campo-f__erro" id="proc-erro">Informe a procuração: número, livro e folha, ou a referência do documento.</span></label>' +
-    '<div class="alerta-p tom-info">' + ic('help', 15) + '<div><b>Ajuda aqui</b>Procurador: tenha a procuração em mãos (livro e folha ou a referência). Condutor estrangeiro: documento do país, sem a regra do CPF. O que você escreve aqui vira o retrato desta entrada e não muda depois.</div></div>' +
+    '<label class="campo-f campo-f--erro"><span class="rot">Procuração *</span><input class="ui-input" value="" aria-invalid="true" aria-describedby="proc-erro"><span class="campo-f__erro" id="proc-erro">Informe a procuração: número, livro e folha, ou a referência do documento.</span></label></div>' +
+    '<div class="gaveta__col"><div class="alerta-p tom-info">' + ic('help', 15) + '<div><b>Ajuda aqui</b>Procurador: tenha a procuração em mãos (livro e folha ou a referência). Condutor estrangeiro: documento do país, sem a regra do CPF. O que você escreve aqui vira o retrato desta entrada e não muda depois.</div></div></div>' +
     '</div><div class="gaveta__f"><button type="button" class="pat-btn" data-fecha-gaveta>Cancelar</button><button type="button" class="pat-btn pat-btn--primary">' + ic('userPlus', 14) + 'Registrar</button></div></aside></div>';
 }
 
