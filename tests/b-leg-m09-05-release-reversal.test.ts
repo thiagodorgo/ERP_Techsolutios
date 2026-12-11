@@ -205,10 +205,15 @@ test("T-03 release/consume e saída para reparo recusam sem ato vigente (memóri
     "consume sem ato vigente deve recusar",
   );
 
-  // Sem ato vigente: a saída para reparo também recusa.
+  // Sem ato vigente: a saída para reparo também recusa. Monta o dossiê FOR_REPAIR (A-05) numa custódia nova
+  // e tenta a SAÍDA — a guarda de autoridade barra com release_authority_missing.
+  const repairTenantId = await reset();
+  const repairProcess = await makeActiveProcess(repairTenantId);
+  const repairRelease = createMemoryReleaseService();
   const deadline = new Date(Date.now() + 20 * MS_PER_DAY).toISOString();
+  await repairRelease.startForRepair(actor(repairTenantId), repairProcess.processId, { repair_deadline: deadline, recipient_name: "Transportadora" });
   await assert.rejects(
-    release.startForRepair(actor(tenantId), processId, { repair_deadline: deadline, recipient_name: "Transportadora" }),
+    repairRelease.startForRepair(actor(repairTenantId), repairProcess.processId, { repair_deadline: deadline, recipient_name: "Transportadora" }),
     (error: unknown) => (error as { reason?: string }).reason === "release_authority_missing",
     "saída para reparo sem ato vigente deve recusar",
   );
@@ -297,8 +302,10 @@ test("T-07 reimpressão do documento sem novo ato, conservando autoria e referê
 
   const first = await service.decide({ authorization: `Bearer ${token}`, processId: process.id, body: { decision: "APPROVE", reference: "OF-AUTORIA" }, ip: "203.0.113.40" });
   assert.equal(first.kind, "approved");
+  const approvedView = await releaseRepo.getActiveReleaseView(tenantId, process.id);
+  assert.ok(approvedView, "release ativa depois da aprovação");
 
-  const decisions = approvals.readDecisionsForTests().filter((d) => d.releaseId === first.releaseId);
+  const decisions = approvals.readDecisionsForTests().filter((d) => d.releaseId === approvedView?.release.id);
   assert.equal(decisions.length, 1);
   assert.equal(decisions[0].reference, "OF-AUTORIA");
   const releaseRow = await releaseRepo.findReleaseById(tenantId, decisions[0].releaseId);
@@ -323,7 +330,8 @@ test("T-09 condição de reparo gera obrigação e data (memória)", async () =>
   const { processId } = await makeActiveProcess(tenantId);
   const release = createMemoryReleaseService();
   const deadline = new Date(Date.now() + 30 * MS_PER_DAY);
-  const view = await release.startForRepair(actor(tenantId), processId, { repair_deadline: deadline.toISOString(), recipient_name: "Transportadora" });
+  const mounted = await release.startForRepair(actor(tenantId), processId, { repair_deadline: deadline.toISOString(), recipient_name: "Transportadora" });
+  const view = mounted.view;
   assert.equal(view.release.kind, "FOR_REPAIR", "dossiê de reparo criado");
   assert.ok(view.release.repairDeadline, "obrigação de reapresentação gravada com data");
   assert.equal(view.release.repairDeadline?.getTime(), deadline.getTime());
@@ -331,9 +339,11 @@ test("T-09 condição de reparo gera obrigação e data (memória)", async () =>
 
 async function withReleaseRouter(service: ReturnType<typeof createMemoryReleaseService>, run: (baseUrl: string) => Promise<void>): Promise<void> {
   const express = (await import("express")).default;
+  const { tenantContextMiddleware } = await import("../src/modules/core-saas/middleware/tenant-context.middleware.js");
   const { createReleaseRouter } = await import("../src/modules/release/release.routes.js");
   const app = express();
   app.use(express.json());
+  app.use(tenantContextMiddleware);
   app.use("/api/v1", createReleaseRouter(async () => service));
   const server: Server = app.listen(0);
   try {
@@ -346,7 +356,7 @@ async function withReleaseRouter(service: ReturnType<typeof createMemoryReleaseS
 async function postRevert(baseUrl: string, tenantId: string, userId: string, processId: string, permissions: string, body: unknown): Promise<{ status: number; text: string }> {
   const response = await fetch(`${baseUrl}/api/v1/impound-processes/${processId}/release/revert`, {
     method: "POST",
-    headers: { "content-type": "application/json", "x-tenant-id": tenantId, "x-user-id": userId, "x-permissions": permissions },
+    headers: { "content-type": "application/json", "x-tenant-id": tenantId, "x-user-id": userId, "x-role": "tenant_admin", "x-permissions": permissions },
     body: JSON.stringify(body),
   });
   return { status: response.status, text: await response.text() };
@@ -371,7 +381,7 @@ test("T-11 FSM em memória: revogação pré-saída retorna à custódia e relea
 
     const consume = await fetch(`${baseUrl}/api/v1/impound-processes/${processId}/release/consume`, {
       method: "POST",
-      headers: { "x-tenant-id": tenantId, "x-user-id": revokerId, "x-permissions": "impound:transition" },
+      headers: { "x-tenant-id": tenantId, "x-user-id": revokerId, "x-role": "tenant_admin", "x-permissions": "impound:transition" },
     });
     assert.equal(consume.status, 404, "consume recusa depois da revogação (sem release ativa)");
     const body = JSON.parse(await consume.text()) as { error: { reason?: string } };
@@ -388,25 +398,39 @@ test("T-23 positivo e negativo PELA ROTA: revogador distinto, permissionado e co
   await release.approve(actor(tenantId, approverId), processId, { authority_reference: "OF-APROV" });
   getMemoryReleaseRepositoryForTests().seedAuthorityDecisionForTests(tenantId, started.release.id, randomUUID());
 
-  await withReleaseRouter(release, async (baseUrl) => {
-    const revokerId = randomUUID();
-    const ok = await postRevert(baseUrl, tenantId, revokerId, processId, "release:revert,impound:transition", { reason: "Reanálise", reference: "OF-APROV" });
-    assert.equal(ok.status, 200, "positivo: revogador distinto, permissionado e com motivo");
+  const releaseRepo = getMemoryReleaseRepositoryForTests();
 
-    // Cada porta ausente → 403 (nunca esconde a ação).
-    for (const permissions of ["release:revert", "impound:transition", ""]) {
-      const denied = await postRevert(baseUrl, tenantId, randomUUID(), processId, permissions, { reason: "X", reference: "OF-APROV" });
-      assert.equal(denied.status, 403, `sem as duas portas (${permissions || "vazio"})`);
-    }
-  });
-
-  // Auto-reversão e motivo ausente: recusados pelo serviço (a rota só autoriza; o serviço valida).
+  // Auto-reversão: recusada pelo serviço sem escrita (o repositorio continua com zero reversões).
   await assert.rejects(
     release.revert(actor(tenantId, approverId), processId, { reason: "X", reference: "OF-APROV" }),
     (error: unknown) => (error as { reason?: string }).reason === "release_authority_self_revert",
   );
+
+  // Motivo ausente (e referência ausente): contrato 400 antes de qualquer escrita.
   await assert.rejects(
     release.revert(actor(tenantId, randomUUID()), processId, { reason: "", reference: "OF-APROV" }),
     (error: unknown) => (error as { statusCode?: number; reason?: string }).statusCode === 400 && (error as { reason?: string }).reason === "release_reason_required",
   );
+  await assert.rejects(
+    release.revert(actor(tenantId, randomUUID()), processId, { reason: "Motivo", reference: "" }),
+    (error: unknown) => (error as { statusCode?: number; reason?: string }).statusCode === 400 && (error as { reason?: string }).reason === "release_reference_required",
+  );
+  assert.equal(releaseRepo.readReversalsForTests().length, 0, "nenhuma escrita nos negativos");
+
+  await withReleaseRouter(release, async (baseUrl) => {
+    const revokerId = randomUUID();
+    const ok = await postRevert(baseUrl, tenantId, revokerId, processId, "release:revert,impound:transition", { reason: "Reanálise", reference: "OF-APROV" });
+    assert.equal(ok.status, 200, "positivo: revogador distinto, permissionado e com motivo");
+    assert.equal(releaseRepo.readReversalsForTests().length, 1);
+
+    // Porta ausente → 403 antes de alcançar o serviço (nunca esconde a ação).
+    for (const [label, permissions] of [
+      ["sem release:revert", "impound:transition"],
+      ["sem impound:transition", "release:revert"],
+      ["sem as duas", "impound:read"],
+    ] as const) {
+      const denied = await postRevert(baseUrl, tenantId, randomUUID(), processId, permissions, { reason: "X", reference: "OF-APROV" });
+      assert.equal(denied.status, 403, `${label} → 403`);
+    }
+  });
 });
