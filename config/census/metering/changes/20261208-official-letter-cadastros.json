@@ -1,0 +1,12 @@
+{
+  "schemaVersion": 1,
+  "id": "B-LEG-M08-05C-official-letter-cadastros",
+  "reason": "Inclui os quatro cadastros oficiais tenant-scoped usados na carta de notificação.",
+  "decisionRef": "prisma/migrations/20261208010100_official_letter_cadastros/migration.sql",
+  "operations": [
+    { "kind": "include", "table": "auction_edict_official_auctioneers" },
+    { "kind": "include", "table": "official_auctioneers" },
+    { "kind": "include", "table": "official_authority_seals" },
+    { "kind": "include", "table": "official_signatories" }
+  ]
+}

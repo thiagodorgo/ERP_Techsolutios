@@ -87,9 +87,6 @@ export class NotificationDispatchService {
     body: Raw,
   ): Promise<{ dispatch: NotificationDispatch; replayed: boolean }> {
     const ids = await this.requireIssued(actor, processId, notificationId);
-    const schedule = await this.notifications.loadScheduleContext(actor.tenantId, ids.processId);
-    if (ids.row.kind === "OWNER_INITIAL" && ["LOTTED", "AUCTIONED", "AUCTION_CLOSED"].includes(schedule?.status ?? ""))
-      throw new NotificationDispatchError(409, "NOTIFICATION_CONFLICT", "process_in_auction", "Owner notification cannot receive a new dispatch after auction starts.");
     const clientActionId = parseOptionalUuid(
       body.client_action_id ?? body.clientActionId,
       "clientActionId",
@@ -113,6 +110,9 @@ export class NotificationDispatchService {
         return { dispatch: await this.oneWithCurrentAddress(actor.tenantId, existing), replayed: true };
       }
     }
+    const schedule = await this.notifications.loadScheduleContext(actor.tenantId, ids.processId);
+    if (ids.row.kind === "OWNER_INITIAL" && ["LOTTED", "AUCTIONED", "AUCTION_CLOSED"].includes(schedule?.status ?? ""))
+      throw new NotificationDispatchError(409, "NOTIFICATION_CONFLICT", "process_in_auction", "Owner notification cannot receive a new dispatch after auction starts.");
     const recipient = await this.resolveRecipientFields(actor, ids.processId, body);
     const channel = parseNotificationChannel(body.channel);
     assertPostalAddress(channel, recipient.resolved);
@@ -374,14 +374,15 @@ export class NotificationDispatchService {
           "required_field",
           "dispatchId or recipientRoleId is required.",
         );
+      const requestedContactId = parseOptionalUuid(
+        body.recipient_contact_id ?? body.recipientContactId,
+        "recipientContactId",
+      );
       const resolved = await this.recipients.resolve(
         actor.tenantId,
         ids.processId,
         roleId,
-        parseOptionalUuid(
-          body.recipient_contact_id ?? body.recipientContactId,
-          "recipientContactId",
-        ),
+        requestedContactId,
       );
       if (!resolved)
         throw new NotificationDispatchError(
@@ -390,6 +391,7 @@ export class NotificationDispatchService {
           "recipient_role_not_found",
           "Recipient role was not found.",
         );
+      this.assertLetterRecipientContact(requestedContactId, resolved);
       selectedRole = roleId;
       selectedContact = resolved.contactId;
       label = resolved.maskedLabel;
@@ -495,6 +497,12 @@ export class NotificationDispatchService {
       issuer,
       marks,
     };
+  }
+
+  private assertLetterRecipientContact(contactId: string | undefined, resolved: ResolvedNotificationRecipient): void {
+    if (contactId && !resolved.hasAddress) {
+      throw new NotificationDispatchError(422, "NOTIFICATION_INVALID", "recipient_contact_mismatch", "The contact does not belong to this recipient.");
+    }
   }
   async summary(
     tenantId: string,

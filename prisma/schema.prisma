@@ -213,6 +213,10 @@ model Tenant {
   geographic_codes                GeographicCode[]
   // B-LEG-M09-01 — relações reversas exigidas pelo Prisma para a fundação de remoção (sem coluna em tenants).
   authority_units                 AuthorityUnit[]
+  official_auctioneers            OfficialAuctioneer[]
+  auction_edict_official_auctioneers AuctionEdictOfficialAuctioneer[]
+  official_signatories            OfficialSignatory[]
+  official_authority_seals        OfficialAuthoritySeal[]
   provider_vehicles               ProviderVehicle[]
   tow_drivers                     TowDriver[]
     fiscal_documents              FiscalDocument[]
@@ -241,6 +245,7 @@ model Branch {
   complement           String?
   district             String?
   city                 String?
+  letterhead_geometry  String?
   city_ibge            String?
   state                String?
   contact_name         String?
@@ -275,6 +280,9 @@ model Branch {
   impound_sector_processes ImpoundProcess[] @relation("ImpoundProcessSector")
   impound_uop_processes    ImpoundProcess[] @relation("ImpoundProcessUop")
   auction_events           AuctionEvent[]
+  official_auctioneers     OfficialAuctioneer[]
+  official_signatories     OfficialSignatory[]
+  official_authority_seals OfficialAuthoritySeal[]
 
   // Ω5P PR-01 (D-Ω5P-YARD-01) — habilita a FK composta tenant-first Yard.branch → branches(tenant_id, id).
   // Índice ADITIVO puro (nenhuma coluna nova/DROP em branches); mesma razão do users.@@unique([tenant_id, id]).
@@ -286,6 +294,101 @@ model Branch {
   @@index([tenant_id, yard_id])
   @@index([tenant_id, party_id])
   @@map("branches")
+}
+
+// B-LEG-M08-05C — fontes oficiais usadas pela carta. Todos os vínculos são tenant-first;
+// o artefato continua no Attachment e estas tabelas guardam apenas o id opaco.
+model OfficialAuctioneer {
+  id                  String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenant_id           String   @db.Uuid
+  branch_id           String?  @db.Uuid
+  name                String
+  registration_number String?
+  status              String   @default("ACTIVE")
+  created_by          String   @db.Uuid
+  updated_by          String   @db.Uuid
+  created_at          DateTime @default(now()) @db.Timestamptz(6)
+  updated_at          DateTime @default(now()) @updatedAt @db.Timestamptz(6)
+  tenant              Tenant   @relation(fields: [tenant_id], references: [id], onDelete: Restrict, onUpdate: NoAction, map: "official_auctioneers_tenant_fk")
+  branch              Branch?  @relation(fields: [tenant_id, branch_id], references: [tenant_id, id], onDelete: Restrict, onUpdate: NoAction, map: "official_auctioneers_branch_fk")
+  edict_assignments   AuctionEdictOfficialAuctioneer[]
+
+  @@unique([tenant_id, id])
+  @@index([tenant_id, name], map: "official_auctioneers_tenant_name_idx")
+  @@index([tenant_id, status], map: "official_auctioneers_tenant_status_idx")
+  @@map("official_auctioneers")
+}
+
+model AuctionEdictOfficialAuctioneer {
+  id                       String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenant_id                String   @db.Uuid
+  auction_edict_id         String   @db.Uuid
+  official_auctioneer_id   String   @db.Uuid
+  created_by               String   @db.Uuid
+  created_at               DateTime @default(now()) @db.Timestamptz(6)
+  tenant                   Tenant   @relation(fields: [tenant_id], references: [id], onDelete: Restrict, onUpdate: NoAction, map: "auction_edict_official_auctioneers_tenant_fk")
+  auction_edict            AuctionEdict @relation(fields: [tenant_id, auction_edict_id], references: [tenant_id, id], onDelete: Restrict, onUpdate: NoAction, map: "auction_edict_official_auctioneers_edict_fk")
+  official_auctioneer      OfficialAuctioneer @relation(fields: [tenant_id, official_auctioneer_id], references: [tenant_id, id], onDelete: Restrict, onUpdate: NoAction, map: "auction_edict_official_auctioneers_auctioneer_fk")
+
+  @@unique([tenant_id, id])
+  @@unique([tenant_id, auction_edict_id], map: "auction_edict_official_auctioneers_tenant_edict_key")
+  @@index([tenant_id, official_auctioneer_id], map: "auction_edict_official_auctioneers_tenant_auctioneer_idx")
+  @@map("auction_edict_official_auctioneers")
+}
+
+model OfficialSignatory {
+  id                  String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenant_id           String   @db.Uuid
+  branch_id           String   @db.Uuid
+  authority_unit_id   String?  @db.Uuid
+  signatory_role      String
+  document_type       String
+  full_name           String
+  position            String
+  registration_number String?
+  functional_card     String?
+  attachment_id       String?  @db.Uuid
+  status              String   @default("ACTIVE")
+  valid_from          DateTime @db.Timestamptz(6)
+  valid_until         DateTime @db.Timestamptz(6)
+  created_by          String   @db.Uuid
+  updated_by          String   @db.Uuid
+  created_at          DateTime @default(now()) @db.Timestamptz(6)
+  updated_at          DateTime @default(now()) @updatedAt @db.Timestamptz(6)
+  tenant              Tenant   @relation(fields: [tenant_id], references: [id], onDelete: Restrict, onUpdate: NoAction, map: "official_signatories_tenant_fk")
+  branch              Branch   @relation(fields: [tenant_id, branch_id], references: [tenant_id, id], onDelete: Restrict, onUpdate: NoAction, map: "official_signatories_branch_fk")
+  authority_unit      AuthorityUnit? @relation(fields: [tenant_id, authority_unit_id], references: [tenant_id, id], onDelete: Restrict, onUpdate: NoAction, map: "official_signatories_authority_fk")
+  attachment          Attachment? @relation(fields: [tenant_id, attachment_id], references: [tenant_id, id], onDelete: Restrict, onUpdate: NoAction, map: "official_signatories_attachment_fk")
+
+  @@unique([tenant_id, id])
+  @@unique([tenant_id, branch_id, document_type, signatory_role], map: "official_signatories_tenant_branch_document_role_key")
+  @@index([tenant_id, authority_unit_id], map: "official_signatories_tenant_authority_idx")
+  @@index([tenant_id, status], map: "official_signatories_tenant_status_idx")
+  @@map("official_signatories")
+}
+
+model OfficialAuthoritySeal {
+  id                  String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenant_id           String    @db.Uuid
+  branch_id           String    @db.Uuid
+  authority_unit_id   String    @db.Uuid
+  attachment_id       String?   @db.Uuid
+  status              String    @default("ACTIVE")
+  authorized_from     DateTime  @db.Timestamptz(6)
+  authorized_until    DateTime? @db.Timestamptz(6)
+  created_by          String    @db.Uuid
+  updated_by          String    @db.Uuid
+  created_at          DateTime  @default(now()) @db.Timestamptz(6)
+  updated_at          DateTime  @default(now()) @updatedAt @db.Timestamptz(6)
+  tenant              Tenant    @relation(fields: [tenant_id], references: [id], onDelete: Restrict, onUpdate: NoAction, map: "official_authority_seals_tenant_fk")
+  branch              Branch    @relation(fields: [tenant_id, branch_id], references: [tenant_id, id], onDelete: Restrict, onUpdate: NoAction, map: "official_authority_seals_branch_fk")
+  authority_unit      AuthorityUnit @relation(fields: [tenant_id, authority_unit_id], references: [tenant_id, id], onDelete: Restrict, onUpdate: NoAction, map: "official_authority_seals_authority_fk")
+  attachment          Attachment? @relation(fields: [tenant_id, attachment_id], references: [tenant_id, id], onDelete: Restrict, onUpdate: NoAction, map: "official_authority_seals_attachment_fk")
+
+  @@unique([tenant_id, id])
+  @@unique([tenant_id, branch_id, authority_unit_id], map: "official_authority_seals_tenant_branch_authority_key")
+  @@index([tenant_id, authority_unit_id], map: "official_authority_seals_tenant_authority_idx")
+  @@map("official_authority_seals")
 }
 // B-LEG-M12-01 — catalogo geografico. Linha global (tenant_id NULL) = catalogo IBGE (municipios/UF,
 // escrita so platform_admin); linha com tenant_id = cidade atendida da organizacao (is_attended=true).
@@ -1967,6 +2070,8 @@ model Attachment {
   created_at       DateTime  @default(now()) @db.Timestamptz(6)
   deleted_at       DateTime? @db.Timestamptz(6)
   tenant           Tenant    @relation(fields: [tenant_id], references: [id], onDelete: Restrict)
+  official_signatories OfficialSignatory[]
+  official_authority_seals OfficialAuthoritySeal[]
 
   @@unique([tenant_id, id])
   @@index([tenant_id, entity_type, entity_id])
@@ -5624,6 +5729,7 @@ model AuctionEdict {
   tenant           Tenant         @relation(fields: [tenant_id], references: [id], onDelete: Restrict)
   process          ImpoundProcess @relation(fields: [tenant_id, process_id], references: [tenant_id, id], onDelete: Restrict)
   event            AuctionEvent?  @relation(fields: [tenant_id, event_id], references: [tenant_id, id], onDelete: Restrict)
+  official_auctioneer_assignments AuctionEdictOfficialAuctioneer[]
 
   @@unique([tenant_id, id])
   @@index([tenant_id, process_id])
@@ -6862,6 +6968,8 @@ model AuthorityUnit {
   default_yard Yard?                 @relation(fields: [tenant_id, default_yard_id], references: [tenant_id, id], onDelete: Restrict)
   credentials  AuthorityCredential[]
   work_orders  WorkOrder[]
+  official_signatories OfficialSignatory[]
+  official_authority_seals OfficialAuthoritySeal[]
 
   @@unique([tenant_id, id])
   @@index([tenant_id, kind, is_active])
