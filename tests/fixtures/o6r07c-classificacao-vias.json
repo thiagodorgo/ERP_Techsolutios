@@ -731,6 +731,10 @@
   "classe": "LEITURA",
   "n": 1
  },
+ "ROTA GET /api/v1/impound-processes/:processId/yard-checklist-comparison": {
+  "classe": "LEITURA",
+  "n": 1
+ },
  "ROTA GET /api/v1/impound-processes/branch-options": {
   "classe": "LEITURA",
   "n": 1
