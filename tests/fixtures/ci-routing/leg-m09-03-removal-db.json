@@ -1,0 +1,6 @@
+{
+  "schemaVersion": 1,
+  "suite": "tests/leg-m09-03-removal-db.test.ts",
+  "destination": "postgres",
+  "reason": "B-LEG-M09-03b exige Postgres real para RLS, concorrência e atomicidade da remoção."
+}

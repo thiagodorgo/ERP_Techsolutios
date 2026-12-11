@@ -1,0 +1,6 @@
+{
+  "schemaVersion": 1,
+  "suite": "tests/leg-m09-03-removal-migration-drill-db.test.ts",
+  "destination": "postgres",
+  "reason": "B-LEG-M09-03b confere coluna e índice parcial pelo catálogo do Postgres."
+}

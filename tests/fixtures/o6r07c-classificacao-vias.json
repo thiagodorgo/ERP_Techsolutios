@@ -2171,6 +2171,10 @@
   "classe": "SEM-ALCANCE-CAMPO",
   "n": 1
  },
+ "ROTA POST /api/v1/impound-processes/:processId/charges/removal": {
+  "classe": "LOTE",
+  "n": 1
+ },
  "ROTA POST /api/v1/impound-processes/:processId/charges/settle": {
   "classe": "SEM-ALCANCE-CAMPO",
   "n": 1

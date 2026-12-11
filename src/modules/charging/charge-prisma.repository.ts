@@ -1,10 +1,14 @@
 import type { Prisma, PrismaClient } from "@prisma/client";
 
 import { withTenantRls } from "../../database/rls.js";
+import { createPrismaRemovalCatalogResolver } from "../authority/authority-removal.repository.js";
 import { createFinancialUowContextForTx } from "../financial-uow/financial-uow-prisma.js";
 import { computeEventHash, genesisHash } from "../impound/impound.hashchain.js";
 import type { CanonicalValue, CustodyEventType } from "../impound/impound.types.js";
 import type { DailyCap, DailyModel, ProfileScope } from "../jurisdiction/jurisdiction.types.js";
+import { PrismaPriceTableRepository } from "../price-tables/price-table-prisma.repository.js";
+import { resolvePublishedPriceTableIdsScoped } from "../price-tables/price-table-resolution.js";
+import { PrismaTariffRepository } from "../tariffs/tariff-prisma.repository.js";
 import { assertSettlementBeforeAuctionList } from "./charge.settlement-cutoff.js";
 import { buildAccrualParams, computeDuePeriods, summarizeAccrual, type AccrualSuspension } from "./charge.accrual.js";
 import { centsToMoney, moneyToCents, toMoneyString } from "./charge.validators.js";
@@ -21,17 +25,21 @@ import {
 import {
   ChargeError,
   ManualSettlementDuplicateActionError,
+  RemovalDuplicateActionError,
   type AccrualContext,
   type AccrueDailyChargeInput,
   type AccrueDailyChargeResult,
   type CreateChargeWithItemInput,
   type CreateManualChargeInput,
+  type CreateRemovalChargeInput,
   type DailyAccrualRun,
   type InsertManualSettlementInput,
   type ListChargesInput,
   type ManualSettlementReceipt,
   type ManualSettlementStore,
   type ProcessCharge,
+  type RemovalUnitContext,
+  type RemovalUnitRunner,
   type ReverseDailyChargesInput,
   type SettlementProcessRef,
   type SettlementUnitContext,
@@ -124,6 +132,69 @@ export class PrismaChargeRepository implements ChargeRepository {
       actorId: input.actorId,
     });
     return charge;
+  }
+
+  async findRemovalByClientAction(tenantId: string, clientActionId: string): Promise<ProcessCharge | undefined> {
+    const row = await this.client.processCharge.findFirst({
+      where: { tenant_id: tenantId, client_action_id: clientActionId, kind: "REMOVAL" },
+    });
+    return row ? mapCharge(row as unknown as ChargeRecord) : undefined;
+  }
+
+  async createRemovalCharge(input: CreateRemovalChargeInput): Promise<ProcessCharge> {
+    const locked = await this.lockProcess(input.tenantId, input.processId);
+    if (!locked) {
+      throw new ChargeError(404, "CHARGE_PROCESS_NOT_FOUND", "process_not_found", "Custody process was not found.");
+    }
+    const existingAction = await this.findRemovalByClientAction(input.tenantId, input.clientActionId);
+    if (existingAction) return existingAction;
+    const existingRemoval = await this.client.processCharge.findFirst({
+      where: { tenant_id: input.tenantId, process_id: input.processId, kind: "REMOVAL" },
+    });
+    if (existingRemoval) {
+      throw new ChargeError(409, "CHARGE_CONFLICT", "removal_already_charged", "A removal charge already exists for this process.");
+    }
+    try {
+      const row = await this.client.processCharge.create({
+        data: {
+          tenant_id: input.tenantId,
+          process_id: input.processId,
+          kind: "REMOVAL",
+          quantity: "1.00",
+          unit_amount: input.unitAmount,
+          total_amount: input.unitAmount,
+          currency: input.currency,
+          tariff_id: input.tariffId,
+          service_catalog_id: input.serviceCatalogId,
+          client_action_id: input.clientActionId,
+          created_by: input.actorId,
+          updated_by: input.actorId,
+        },
+      });
+      const charge = mapCharge(row as unknown as ChargeRecord);
+      await this.appendChargeEventTx(input.tenantId, input.processId, locked, {
+        type: chargeEventType(charge.kind),
+        payload: buildChargeEventPayload(charge),
+        occurredAt: input.occurredAt,
+        actorId: input.actorId,
+      });
+      await this.client.auditLog.create({
+        data: {
+          tenant_id: input.tenantId,
+          actor_user_id: input.actorId,
+          action: "charging.removal.created",
+          entity: "process_charge",
+          entity_id: charge.id,
+          metadata: { tariffResolved: true, clientActionPresent: true },
+        },
+      });
+      return charge;
+    } catch (error) {
+      if (typeof error === "object" && error !== null && (error as { code?: unknown }).code === "P2002") {
+        throw new RemovalDuplicateActionError();
+      }
+      throw error;
+    }
   }
 
 
@@ -576,6 +647,16 @@ export class RlsPrismaChargeRepository implements ChargeRepository {
     return withTenantRls(this.prismaClient, input.tenantId, (tx) => new PrismaChargeRepository(tx).createManualCharge(input));
   }
 
+  findRemovalByClientAction(tenantId: string, clientActionId: string): Promise<ProcessCharge | undefined> {
+    return withTenantRls(this.prismaClient, tenantId, (tx) =>
+      new PrismaChargeRepository(tx).findRemovalByClientAction(tenantId, clientActionId),
+    );
+  }
+
+  createRemovalCharge(input: CreateRemovalChargeInput): Promise<ProcessCharge> {
+    return withTenantRls(this.prismaClient, input.tenantId, (tx) => new PrismaChargeRepository(tx).createRemovalCharge(input));
+  }
+
   createChargeWithItem(input: CreateChargeWithItemInput): Promise<ProcessCharge> {
     return withTenantRls(this.prismaClient, input.tenantId, (tx) => new PrismaChargeRepository(tx).createChargeWithItem(input));
   }
@@ -614,6 +695,52 @@ export async function createPrismaChargeRepository(): Promise<RlsPrismaChargeRep
   return new RlsPrismaChargeRepository(prisma);
 }
 
+export class PrismaRemovalUnitRunner implements RemovalUnitRunner {
+  constructor(private readonly prismaClient: PrismaClient) {}
+
+  run<T>(tenantId: string, work: (context: RemovalUnitContext) => Promise<T>): Promise<T> {
+    return withTenantRls(this.prismaClient, tenantId, async (tx) => {
+      const tariffRepo = new PrismaTariffRepository(tx);
+      const priceRepo = new PrismaPriceTableRepository(tx);
+      const txFacade = {
+        $transaction: async <R>(callback: (inner: Prisma.TransactionClient) => Promise<R>) => callback(tx),
+      } as unknown as PrismaClient;
+      return work({
+        charges: new PrismaChargeRepository(tx),
+        resolveCatalog: createPrismaRemovalCatalogResolver(txFacade),
+        tariffRepo,
+        scopedResolver: (input) => resolvePublishedPriceTableIdsScoped(priceRepo, input),
+        recordTieBreak: async (trace) => {
+          await tx.auditLog.create({
+            data: {
+              tenant_id: tenantId,
+              action: "charging.removal_tariff.tie_break",
+              entity: "process_charge",
+              metadata: {
+                winnerId: trace.winnerId,
+                candidateIds: [...trace.candidateIds],
+                inputs: trace.inputs,
+                criterion: "customer_valid_from_created_at_id",
+              },
+            },
+          });
+        },
+      });
+    });
+  }
+
+  peekRemoval(tenantId: string, clientActionId: string): Promise<ProcessCharge | undefined> {
+    return withTenantRls(this.prismaClient, tenantId, (tx) =>
+      new PrismaChargeRepository(tx).findRemovalByClientAction(tenantId, clientActionId),
+    );
+  }
+}
+
+export async function createPrismaRemovalUnitRunner(): Promise<PrismaRemovalUnitRunner> {
+  const { prisma } = await import("../../database/prisma.js");
+  return new PrismaRemovalUnitRunner(prisma);
+}
+
 // ── mappers ─────────────────────────────────────────────────────────────────────────────────────────────────
 type ChargeRecord = {
   readonly id: string;
@@ -633,6 +760,7 @@ type ChargeRecord = {
   readonly informed_quantity: Prisma.Decimal | null;
   readonly franchise_applied: Prisma.Decimal | null;
   readonly cap_applied: Prisma.Decimal | null;
+  readonly client_action_id: string | null;
   readonly adjustment_of_charge_id: string | null;
   readonly settled_at: Date | null;
   readonly settlement_note: string | null;
@@ -661,6 +789,7 @@ function mapCharge(record: ChargeRecord): ProcessCharge {
     informedQuantity: record.informed_quantity !== null ? toMoneyString(Number(record.informed_quantity)) : undefined,
     franchiseApplied: record.franchise_applied !== null ? toMoneyString(Number(record.franchise_applied)) : undefined,
     capApplied: record.cap_applied !== null ? toMoneyString(Number(record.cap_applied)) : undefined,
+    clientActionId: record.client_action_id ?? undefined,
     adjustmentOfChargeId: record.adjustment_of_charge_id ?? undefined,
     settledAt: record.settled_at ?? undefined,
     settlementNote: record.settlement_note ?? undefined,
