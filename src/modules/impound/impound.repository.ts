@@ -426,9 +426,14 @@ export class InMemoryImpoundRepository implements ImpoundRepository {
     const authority = input.authority?.trim().toLowerCase();
     // A4/T-25 — o filtro por restrição ATIVA é resolvido ANTES da paginação e do total, num único percurso,
     // sempre com o tenant do chamador no predicado (M20). Índice por tipo: `Map.get`, sem despacho por `type`.
-    const restrictionProcessIds = input.restrictionType === undefined
-      ? undefined
-      : this.activeRestrictionProcessIdsByType(input.tenantId, new Date()).get(input.restrictionType) ?? new Set<string>();
+    const restrictionProcessIds = (() => {
+      if (input.restrictionType === undefined) return undefined;
+      if (input.restrictionType === "ANY") {
+        const byType = this.activeRestrictionProcessIdsByType(input.tenantId, new Date());
+        return new Set([...byType.values()].flatMap((ids) => [...ids]));
+      }
+      return this.activeRestrictionProcessIdsByType(input.tenantId, new Date()).get(input.restrictionType) ?? new Set<string>();
+    })();
     const filtered = [...this.processes.values()]
       .filter((process) => process.tenantId === input.tenantId)
       .filter((process) => input.statuses === undefined || (input.statuses as readonly string[]).includes(process.status))

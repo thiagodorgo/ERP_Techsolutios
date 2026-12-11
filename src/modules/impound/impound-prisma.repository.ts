@@ -411,9 +411,15 @@ export class PrismaImpoundRepository implements ImpoundRepository {
       : undefined;
     const conditions: Prisma.ImpoundProcessWhereInput[] = [baseWhere];
     if (missingIds !== undefined) conditions.push({ id: { in: [...missingIds] } });
-    if (input.restrictionType !== undefined) conditions.push({ legal_restrictions: { some: {
-      tenant_id: input.tenantId, type: input.restrictionType, valid_from: { lte: new Date() }, valid_to: null,
-    } } });
+    if (input.restrictionType === "ANY") {
+      conditions.push({ legal_restrictions: { some: {
+        tenant_id: input.tenantId, valid_from: { lte: new Date() }, valid_to: null,
+      } } });
+    } else if (input.restrictionType !== undefined) {
+      conditions.push({ legal_restrictions: { some: {
+        tenant_id: input.tenantId, type: input.restrictionType, valid_from: { lte: new Date() }, valid_to: null,
+      } } });
+    }
     const where: Prisma.ImpoundProcessWhereInput = { AND: conditions };
     const [items, total] = await Promise.all([
       this.client.impoundProcess.findMany({ where, orderBy: buildOrderBy(input), take: input.limit, skip: input.offset, include: { financial_institution: { select: { id: true, name: true } } } }),

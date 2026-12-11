@@ -1,0 +1,194 @@
+import "dotenv/config";
+
+import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
+import test from "node:test";
+
+import { createPrismaClient } from "../src/database/pg-connection.js";
+import { withTenantRls } from "../src/database/rls.js";
+import { type ImpoundActorContext } from "../src/modules/impound/impound.types.js";
+import { createEphemeralRole } from "./helpers/auth-identity-fixture.js";
+
+// -------------------------------------------------------------------------------------------------------------
+// B-LEG-M01-04b0 — contraprova de BANCO do filtro `restriction_type=ANY`. O que o PostgreSQL prova: o `total`
+// da lista é idêntico a `count(DISTINCT process_id)` das restrições ativas da organização no banco, o papel de
+// aplicação é NOSUPERUSER NOBYPASSRLS e a leitura passa pelo RLS forçado. Três organizações para provar o
+// isolamento. A camada de memória/rota mora em `b-leg-m01-04b0-restricao-qualquer.test.ts`.
+// -------------------------------------------------------------------------------------------------------------
+
+const connectionString = process.env.DATABASE_URL;
+
+const WRITE: ImpoundActorContext["permissions"] = ["impound:read", "impound:create", "impound:update", "impound:transition"];
+const READ_ONLY: ImpoundActorContext["permissions"] = ["impound:read"];
+
+type Admin = ReturnType<typeof createPrismaClient>;
+type Service = import("../src/modules/impound/impound.service.js").ImpoundService;
+type Repository = import("../src/modules/impound/impound-prisma.repository.js").RlsPrismaImpoundRepository;
+
+type TenantCtx = {
+  readonly tenantId: string;
+  readonly profileId: string;
+  readonly yardId: string;
+  readonly userId: string;
+  readonly manager: ImpoundActorContext;
+  readonly reader: ImpoundActorContext;
+};
+
+function uniq(): string {
+  return randomUUID().replaceAll("-", "").slice(0, 12);
+}
+
+async function bootstrap(connection: string): Promise<{ admin: Admin; service: Service; repository: Repository }> {
+  const { RlsPrismaImpoundRepository } = await import("../src/modules/impound/impound-prisma.repository.js");
+  const { ImpoundService } = await import("../src/modules/impound/impound.service.js");
+  const admin = createPrismaClient(connection);
+  const repository = new RlsPrismaImpoundRepository(admin);
+  return { admin, service: new ImpoundService(repository), repository };
+}
+
+async function seedTenant(admin: Admin, suffix: string): Promise<TenantCtx> {
+  const tenant = await admin.tenant.create({ data: { name: `Restricao Qualquer ${suffix}`, slug: `restricao-qualquer-${suffix}` } });
+  const { profileId, yardId, userId, readerId } = await withTenantRls(admin, tenant.id, async (tx) => {
+    const profiles = await tx.$queryRaw<Array<{ id: string }>>`
+      INSERT INTO jurisdiction_profiles (tenant_id, name, scope)
+      VALUES (${tenant.id}::uuid, ${`Setor ${suffix}`}, 'PUBLIC_AGREEMENT') RETURNING id
+    `;
+    const yards = await tx.$queryRaw<Array<{ id: string }>>`
+      INSERT INTO yards (tenant_id, name, address)
+      VALUES (${tenant.id}::uuid, ${`Pátio ${suffix}`}, 'Rua Sintética, 1') RETURNING id
+    `;
+    const users = await tx.$queryRaw<Array<{ id: string }>>`
+      INSERT INTO users (tenant_id, name, email)
+      VALUES (${tenant.id}::uuid, 'Gestor de Teste', ${`gestor-${suffix}@example.invalid`}) RETURNING id
+    `;
+    const readers = await tx.$queryRaw<Array<{ id: string }>>`
+      INSERT INTO users (tenant_id, name, email)
+      VALUES (${tenant.id}::uuid, 'Auditor de Teste', ${`auditor-${suffix}@example.invalid`}) RETURNING id
+    `;
+    return { profileId: profiles[0]!.id, yardId: yards[0]!.id, userId: users[0]!.id, readerId: readers[0]!.id };
+  });
+  return {
+    tenantId: tenant.id,
+    profileId,
+    yardId,
+    userId,
+    manager: { tenantId: tenant.id, userId, roles: ["manager"], permissions: WRITE },
+    reader: { tenantId: tenant.id, userId: readerId, roles: ["auditor"], permissions: READ_ONLY },
+  };
+}
+
+async function openProcess(service: Service, ctx: TenantCtx, plate = "ANY9A21"): Promise<string> {
+  const process = await service.create(ctx.manager, {
+    profile_id: ctx.profileId,
+    origin_authority: "Autoridade de teste",
+    vehicle_plate: plate,
+    vehicle_brand: "Fiat",
+    vehicle_model: "Uno",
+    vehicle_color: "Prata",
+    removal_document_number: "REM-2026-0001",
+    yard_id: ctx.yardId,
+  });
+  return process.id;
+}
+
+function isImpoundError(status: number, reason?: string) {
+  return (error: unknown): boolean =>
+    typeof error === "object" && error !== null && "statusCode" in error
+    && (error as { statusCode: number }).statusCode === status
+    && (reason === undefined || ("reason" in error && (error as { reason: string }).reason === reason));
+}
+
+if (!connectionString) {
+  test("B-LEG-M01-04b0 · filtro ANY contra o PostgreSQL exige DATABASE_URL", {
+    skip: "Defina DATABASE_URL, suba o PostgreSQL 16 e aplique as migrações para executar esta suíte.",
+  });
+} else {
+  const { admin, service } = await bootstrap(connectionString);
+  test.after(async () => {
+    await admin.$disconnect();
+  });
+
+  // ── T-29 -db · ANY no PostgreSQL, oráculo SQL e papel NOSUPERUSER NOBYPASSRLS ─────────────────────────────
+  test("T-29 -db: ANY no PostgreSQL sob papel sem bypass, com oráculo SQL", async () => {
+    const [a, b, c] = await Promise.all([seedTenant(admin, uniq()), seedTenant(admin, uniq()), seedTenant(admin, uniq())]);
+    const p1 = await openProcess(service, a, "ANY1A21");
+    const p2 = await openProcess(service, a, "ANY1A22");
+    const p3 = await openProcess(service, a, "ANY1A23");
+    const p4 = await openProcess(service, a, "ANY1A24");
+    const p5 = await openProcess(service, a, "ANY1A25");
+    const pB = await openProcess(service, b, "ANY1B21");
+    const pC = await openProcess(service, c, "ANY1C21");
+
+    const past = "2026-12-01T00:00:00.000Z";
+    const future = "2027-12-01T00:00:00.000Z";
+    const closedValidTo = "2026-12-10T00:00:00.000Z";
+
+    // P1: duas restrições ativas SEM fundir; P2: BLOCK ativo; P3: encerrada; P4: início futuro; P5: limpo.
+    await service.createLegalRestriction(a.manager, p1, { type: "RENAJUD", reason: "Renajud ativo", origin: "MANUAL", valid_from: past });
+    await service.createLegalRestriction(a.manager, p1, { type: "THEFT", reason: "Furto ativo", origin: "MANUAL", valid_from: past });
+    await service.createLegalRestriction(a.manager, p2, { type: "BLOCK", reason: "Bloqueio ativo", origin: "MANUAL", valid_from: past });
+    const closed = await service.createLegalRestriction(a.manager, p3, { type: "FINANCING", reason: "Financiamento baixado", origin: "MANUAL", valid_from: past });
+    await service.updateLegalRestriction(a.manager, p3, closed.id, { valid_to: closedValidTo, closure_reason: "Baixa fundamentada" });
+    await service.createLegalRestriction(a.manager, p4, { type: "THEFT", reason: "Furto futuro", origin: "MANUAL", valid_from: future });
+
+    // Organizações B e C com restrições ativas próprias para provar o isolamento do total.
+    await service.createLegalRestriction(b.manager, pB, { type: "RENAJUD", reason: "Renajud da B", origin: "MANUAL", valid_from: past });
+    await service.createLegalRestriction(c.manager, pC, { type: "JUDICIAL_CASE", reason: "Caso judicial da C", origin: "MANUAL", valid_from: past });
+
+    const anyA = await service.list(a.manager, { restriction_type: "ANY", limit: 50 });
+    assert.deepEqual(anyA.items.map((item) => item.id).sort(), [p1, p2].sort(), "só P1 e P2 qualificam na organização A");
+    assert.equal(anyA.total, 2, "total calculado DEPOIS do filtro");
+    assert.equal(anyA.items.filter((item) => item.id === p1).length, 1, "P1 não duplica");
+    assert.deepEqual(
+      anyA.items.find((item) => item.id === p1)?.restrictionAlerts?.map((alert) => `${alert.type}:${alert.reason}`).sort(),
+      ["RENAJUD:Renajud ativo", "THEFT:Furto ativo"],
+    );
+
+    const anyB = await service.list(b.manager, { restriction_type: "ANY", limit: 50 });
+    assert.deepEqual(anyB.items.map((item) => item.id), [pB], "organização B vê apenas o próprio processo");
+    assert.equal(anyB.total, 1);
+
+    const anyC = await service.list(c.manager, { restriction_type: "ANY", limit: 50 });
+    assert.deepEqual(anyC.items.map((item) => item.id), [pC]);
+    assert.equal(anyC.total, 1);
+
+    // Oráculo SQL: o total é a contagem DISTINTA por processo das restrições ativas da organização.
+    const oracleA = (await admin.$queryRawUnsafe(
+      `SELECT count(DISTINCT process_id)::int AS n FROM process_legal_restrictions
+       WHERE tenant_id = $1::uuid AND valid_from <= now() AND valid_to IS NULL`,
+      a.tenantId,
+    )) as Array<{ n: number }>;
+    assert.equal(oracleA[0]!.n, anyA.total, "o total da lista bate com o oráculo SQL da organização A");
+
+    const oracleB = (await admin.$queryRawUnsafe(
+      `SELECT count(DISTINCT process_id)::int AS n FROM process_legal_restrictions
+       WHERE tenant_id = $1::uuid AND valid_from <= now() AND valid_to IS NULL`,
+      b.tenantId,
+    )) as Array<{ n: number }>;
+    assert.equal(oracleB[0]!.n, anyB.total);
+
+    // Papel de aplicação NOSUPERUSER NOBYPASSRLS e a mesma leitura sob o RLS forçado.
+    const role = await createEphemeralRole(admin, connectionString!);
+    try {
+      const [atributos] = (await role.client.$queryRawUnsafe(
+        `SELECT rolsuper, rolbypassrls FROM pg_roles WHERE rolname = current_user`,
+      )) as Array<{ rolsuper: boolean; rolbypassrls: boolean }>;
+      assert.deepEqual(atributos, { rolsuper: false, rolbypassrls: false }, "o papel de aplicação é NOSUPERUSER NOBYPASSRLS");
+
+      const oracleSobRls = await withTenantRls(role.client, a.tenantId, async (tx) =>
+        (await tx.$queryRawUnsafe(
+          `SELECT count(DISTINCT process_id)::int AS n FROM process_legal_restrictions
+           WHERE tenant_id = $1::uuid AND valid_from <= now() AND valid_to IS NULL`,
+          a.tenantId,
+        )) as Array<{ n: number }>);
+      assert.equal(oracleSobRls[0]!.n, anyA.total, "sob o contexto da dona, o oráculo bate com o total da lista");
+    } finally {
+      await role.drop();
+    }
+
+    // Controle: os cinco processos de A existem mesmo com o filtro ANY (sem filtro, cinco linhas).
+    const semFiltro = await service.list(a.manager, { limit: 50 });
+    assert.equal(semFiltro.total, 5);
+    assert.equal(p5 !== p4 && p4 !== p3 && p3 !== p2 && p2 !== p1, true, "controle: processos distintos");
+  });
+}

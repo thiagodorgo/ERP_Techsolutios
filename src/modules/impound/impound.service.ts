@@ -167,8 +167,9 @@ type FinancialInstitutionResolver = (tenantId: string, financialInstitutionId: s
 // leilão (espelha o modo A do velho). "liberados" = liberado (definitivo ou para reparo).
 // B-LEG-M01-04a (E7/A17) — filtro da lista por tipo de restrição ATIVA. Valor fora da allowlist é 400; vazio
 // é "sem filtro" (nunca "sem restrição": a ausência de consulta não vira sinal verde — T-03).
-function parseOptionalRestrictionType(value: unknown): LegalRestrictionType | undefined {
+function parseOptionalRestrictionType(value: unknown): LegalRestrictionType | "ANY" | undefined {
   if (value === undefined || value === null || value === "") return undefined;
+  if (value === "ANY") return "ANY";
   if (typeof value !== "string" || !(LEGAL_RESTRICTION_TYPES as readonly string[]).includes(value)) {
     throw new ImpoundError(400, "IMPOUND_INVALID", "invalid_restriction_type", "Tipo de restrição inválido.");
   }
