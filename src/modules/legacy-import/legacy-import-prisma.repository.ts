@@ -611,6 +611,12 @@ export class PrismaLegacyImportRepository implements LegacyImportRepository {
             },
             update: {},
           });
+          if (historical.integrity_sha256 !== record.integritySha256) {
+            throw new LegacyImportError(
+              "legacy_import_checkpoint_identity_mismatch",
+              `source_record_changed:${record.sourceTable}:${record.sourceKey}`,
+            );
+          }
           for (const map of record.recordMaps) {
             await tx.legacyRecordMap.upsert({
               where: { tenant_id_source_system_source_table_source_key_target_model_target_id: {

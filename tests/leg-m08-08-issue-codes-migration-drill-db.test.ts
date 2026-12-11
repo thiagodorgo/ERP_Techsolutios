@@ -131,7 +131,7 @@ test("T-M2 drill por prefixo preserva 12 códigos e aceita 10 novos por INSERT r
   assert.equal(Number(rows[0]!.count), 22);
 });
 
-test("T-M3 pg_get_constraintdef coincide com o texto inteiro da lista de 22 códigos", async () => {
+test("T-M3 pg_get_constraintdef coincide com o texto inteiro da lista de 28 códigos", async () => {
   assert.deepEqual([...LEGACY_IMPORT_ISSUE_CODES], [...oldCodes, ...newCodes, ...laterCodes]);
   const actual = await definition();
   const expected = await db.$transaction(async (tx) => {

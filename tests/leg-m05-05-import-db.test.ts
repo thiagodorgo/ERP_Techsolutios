@@ -12,6 +12,7 @@ import { LEGACY_ARCHIVE_PAYLOAD_SCHEMAS } from "../src/modules/legacy-archive/le
 import { PrismaLegacyImportRepository } from "../src/modules/legacy-import/legacy-import-prisma.repository.js";
 import type { M05ArchiveInput } from "../src/modules/legacy-import/importers/m05.import.js";
 import { LEGACY_M05_KEY_COLUMNS, LEGACY_M05_TABLES } from "../src/modules/legacy-import/importers/m05.js";
+import { legacyIssueKeyRef } from "../src/modules/legacy-import/legacy-import-issues.service.js";
 import { createEphemeralRole, type EphemeralRole } from "./helpers/auth-identity-fixture.js";
 
 const connectionString = process.env.DATABASE_URL;
@@ -43,10 +44,10 @@ assert.ok(connectionString, "B-LEG-M05-05 -db exige DATABASE_URL em Postgres prÃ
 
   after(async () => {
     if (!admin) return;
-    await admin.legacyImportIssue.deleteMany({ where: { tenant_id: tenantA } });
-    await admin.legacyRecordMap.deleteMany({ where: { tenant_id: tenantA } });
-    await admin.historicalRecord.deleteMany({ where: { tenant_id: tenantA } });
-    await admin.legacyImportBatch.deleteMany({ where: { tenant_id: tenantA } });
+    await admin.legacyImportIssue.deleteMany({ where: { tenant_id: { in: [tenantA, tenantB] } } });
+    await admin.legacyRecordMap.deleteMany({ where: { tenant_id: { in: [tenantA, tenantB] } } });
+    await admin.historicalRecord.deleteMany({ where: { tenant_id: { in: [tenantA, tenantB] } } });
+    await admin.legacyImportBatch.deleteMany({ where: { tenant_id: { in: [tenantA, tenantB] } } });
     await admin.tenant.deleteMany({ where: { id: { in: [tenantA, tenantB] } } });
     await role?.drop();
     await admin.$disconnect();
@@ -117,5 +118,49 @@ assert.ok(connectionString, "B-LEG-M05-05 -db exige DATABASE_URL em Postgres prÃ
       ] },
     }), /unmapped_empresa/);
     assert.deepEqual(await snapshot(), beforeError);
+  });
+
+  test("N1 -db: reprocesso com original mudado recusa source_record_changed e preserva o guardado", async () => {
+    const repository = new PrismaLegacyImportRepository(role.client as PrismaClient);
+    await repository.projectM05Archive(tenantA, input());
+    const saved = await admin.historicalRecord.findUnique({ where: { tenant_id_source_table_source_key: { tenant_id: tenantA, source_table: "patios", source_key: "1" } } });
+    assert.ok(saved);
+    const base = input();
+    const changed = {
+      ...base,
+      rows: {
+        ...base.rows,
+        patios: base.rows.patios!.map((item) => (
+          String(item[LEGACY_M05_KEY_COLUMNS.patios]) === "1" ? { ...item, pa_descricao: "original mudado" } : item
+        )),
+      },
+    };
+    await assert.rejects(repository.projectM05Archive(tenantA, changed), /source_record_changed:patios:1/);
+    const after = await admin.historicalRecord.findUnique({ where: { tenant_id_source_table_source_key: { tenant_id: tenantA, source_table: "patios", source_key: "1" } } });
+    assert.equal(after!.integrity_sha256, saved!.integrity_sha256);
+    assert.equal((after!.payload as Record<string, unknown>).pa_descricao, null);
+  });
+
+  test("N3 -db: mapa operacional em outra organizaÃ§Ã£o nÃ£o satisfaz o hasMap de A", async () => {
+    const batchB = (await admin.$queryRawUnsafe<Array<{ id: string }>>(
+      `INSERT INTO legacy_import_batches (tenant_id, source_snapshot, extractor_version, transformer_version, dictionary_version, scope)
+       VALUES ($1::uuid, 'synthetic', '1', '1', '1', 'people') RETURNING id`, tenantB,
+    ))[0]!.id;
+    await admin.legacyRecordMap.create({
+      data: {
+        tenant_id: tenantB, source_system: sourceSystem, source_table: "patios", source_key: "99",
+        source_key_normalized: "99", target_model: "Branch", target_id: randomUUID(),
+        relation_type: "1:1", import_batch_id: batchB,
+      },
+    });
+    const repository = new PrismaLegacyImportRepository(admin);
+    await repository.projectM05Archive(tenantA, {
+      ...input(), rows: { patios: [row("patios", "99", { pa_perc: "10" })] },
+    });
+    const ref = legacyIssueKeyRef(sourceSystem, "patios", "99");
+    const e04 = await admin.legacyImportIssue.count({
+      where: { tenant_id: tenantA, import_batch_id: batchId, source_table: "patios", source_key_ref: ref, issue_code: "M05_E04" },
+    });
+    assert.equal(e04, 1);
   });
 }

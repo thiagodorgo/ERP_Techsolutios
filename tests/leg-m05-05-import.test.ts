@@ -192,17 +192,19 @@ test("B-LEG-M05-05 T-01/T-02/T-04/T-05/T-06: importa acervo e E01–E06 sem regr
         m05Row("patios", "1", { pa_perc: "0", pa_s2p_id: "gateway-old" }),
         m05Row("patios", "2", { pa_perc: "101" }),
         m05Row("patios", "3", { pa_perc: "75,25", pa_apagado: "S" }),
+        m05Row("patios", "7", { pa_perc: "", pa_s2p_id: "gateway-old" }),
       ],
       patio_split: [m05Row("patio_split", "4", { ps_patio: "1", ps_nome_pessoa: "Teste", ps_perc: "40" })],
       itens_planilha_setor_split: [m05Row("itens_planilha_setor_split", "5", { ips_patio: "1", ips_perc: "80" })],
       pessoas: [m05Row("pessoas", "6", { pe_percentual: "25" })],
     },
   }, target);
-  assert.equal(result.archived, 6);
-  assert.equal(records.length, 6);
+  assert.equal(result.archived, 7);
+  assert.equal(records.length, 7);
   assert.deepEqual(new Set(issues.map((issue) => issue.issueCode)), new Set([
     "M05_E01", "M05_E02", "M05_E03", "M05_E04", "M05_E05", "M05_E06",
   ]));
+  assert.equal(issues.filter((issue) => issue.issueCode === "M05_E01").length, 1);
   assert.equal(records.find((record) => record.sourceTable === "patio_split")?.recordClass, "test");
   for (const record of records) {
     assert.equal(record.recordMaps[0]?.sourceTable, record.sourceTable);
