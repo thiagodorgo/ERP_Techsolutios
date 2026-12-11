@@ -3,6 +3,8 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import test from "node:test";
 
+import type { FinancialEntryActorContext } from "../src/modules/financial-entries/financial-entry.types.js";
+
 const connectionString = process.env.DATABASE_URL;
 
 if (!connectionString) {
@@ -49,13 +51,13 @@ if (!connectionString) {
       const { createMemoryFinancialEntryService, resetFinancialEntryRuntimeForTests } = await import("../src/modules/financial-entries/financial-entry.service.js");
       const { createMemoryFinancialTitleService, resetFinancialTitleRuntimeForTests } = await import("../src/modules/financial-titles/financial-title.service.js");
       const tenantA = randomUUID();
-      const owner = {
+      const owner: FinancialEntryActorContext = {
         tenantId: tenantA,
         userId: randomUUID(),
         roles: ["finance"],
-        permissions: ["financial_entries:read", "financial_entries:create", "financial_entries:update", "financial_titles:read", "financial_titles:create"] as const,
+        permissions: ["financial_entries:read", "financial_entries:create", "financial_entries:update", "financial_titles:read", "financial_titles:create"],
       };
-      const outsider = { ...owner, tenantId: randomUUID(), userId: randomUUID(), deniedPermissions: ["financial_receivables:read"] as const };
+      const outsider: FinancialEntryActorContext = { ...owner, tenantId: randomUUID(), userId: randomUUID(), deniedPermissions: ["financial_receivables:read"] };
       const titles = createMemoryFinancialTitleService();
       const accounts = createMemoryFinancialAccountService();
       const entries = createMemoryFinancialEntryService();
