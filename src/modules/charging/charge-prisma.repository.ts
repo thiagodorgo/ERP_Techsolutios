@@ -9,6 +9,7 @@ import { assertSettlementBeforeAuctionList } from "./charge.settlement-cutoff.js
 import { buildAccrualParams, computeDuePeriods, summarizeAccrual, type AccrualSuspension } from "./charge.accrual.js";
 import { centsToMoney, moneyToCents, toMoneyString } from "./charge.validators.js";
 import { applyItemTerms, capBaseFor } from "./charge.item-terms.js";
+import { validateEntryComposition } from "./charge.entry.js";
 import {
   buildChargeEventPayload,
   buildSettlementEventPayload,
@@ -138,6 +139,16 @@ export class PrismaChargeRepository implements ChargeRepository {
         currency: tariff.currency,
       });
     }
+    // Revalida as regras R-4 com os termos relidos SOB a trava (tarifa/catálogo podem ter mudado desde o serviço).
+    validateEntryComposition({
+      items: revalidated.map((draft) => ({
+        serviceCatalogId: draft.serviceCatalogId, kind: draft.kind, billingMode: draft.billingMode,
+        informedQuantity: draft.informedQuantity, unitAmount: draft.unitAmount,
+        freeAllowance: draft.franchise === null ? null : String(draft.franchise),
+        quantityCap: draft.itemCap === null ? null : String(draft.itemCap),
+      })),
+      exemptionReason: input.exemptionReason,
+    });
     const charges: ProcessCharge[] = [];
     for (const draft of revalidated) charges.push(await this.createChargeWithItem(draft));
     // M03-03c receipt last in same transaction
@@ -145,7 +156,14 @@ export class PrismaChargeRepository implements ChargeRepository {
       tenant_id: input.tenantId, actor_user_id: input.actorUserId, client_action_id: input.clientActionId,
       process_id: input.processId, request_hash: input.requestHash, exempt: input.exemptionReason !== undefined,
       exemption_reason: input.exemptionReason ?? null, result_charge_ids: charges.map((charge) => charge.id),
-    } });
+    } }).catch((error: unknown) => {
+      // Corrida da mesma chave (ator + client_action_id) em OUTRO processo: a trava é por processo, então só a PK
+      // decide. O P2002 aborta a transação inteira (nenhum encargo, evento ou recibo fica) e vira 409, nunca 500.
+      if (typeof error === "object" && error !== null && (error as { code?: unknown }).code === "P2002") {
+        throw new ChargeError(409, "CHARGE_CONFLICT", "idempotency_key_reused", "The idempotency key was already used with another request.");
+      }
+      throw error;
+    });
     return { receipt: mapEntryReceipt(receipt), charges, idempotentReplay: false };
   }
 
