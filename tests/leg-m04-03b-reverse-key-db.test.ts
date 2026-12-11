@@ -1,11 +1,16 @@
 import "dotenv/config";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
+import { readFile } from "node:fs/promises";
 import test from "node:test";
 
 import type { FinancialEntryActorContext } from "../src/modules/financial-entries/financial-entry.types.js";
 
 const connectionString = process.env.DATABASE_URL;
+const migrationUrl = new URL(
+  "../prisma/migrations/20261211100000_m04_03b_financial_entries_reverse/migration.sql",
+  import.meta.url,
+);
 
 if (!connectionString) {
   test("T6 exige DATABASE_URL e PostgreSQL migrado", { skip: "Defina DATABASE_URL para a prova persistente." });
@@ -29,23 +34,55 @@ if (!connectionString) {
       assert.equal(individual[0]?.missing, 0);
 
       const persistedTenant = randomUUID();
-      const persistedUser = randomUUID();
+      const deniedUser = randomUUID();
+      const allowedUser = randomUUID();
       const persistedRole = randomUUID();
       await db.$executeRawUnsafe(`
         INSERT INTO tenants (id,name,slug) VALUES ('${persistedTenant}','T6 persistente','t6-${persistedTenant}');
-        INSERT INTO users (id,tenant_id,name,email) VALUES ('${persistedUser}','${persistedTenant}','T6','t6-${persistedTenant}@example.invalid');
+        INSERT INTO users (id,tenant_id,name,email) VALUES
+          ('${deniedUser}','${persistedTenant}','T6 negado','t6-deny-${persistedTenant}@example.invalid'),
+          ('${allowedUser}','${persistedTenant}','T6 permitido','t6-allow-${persistedTenant}@example.invalid');
         INSERT INTO roles (id,tenant_id,key,name,scope) VALUES ('${persistedRole}','${persistedTenant}','t6-${persistedRole}','T6','tenant');
-        INSERT INTO user_role_assignments (tenant_id,user_id,role_id) VALUES ('${persistedTenant}','${persistedUser}','${persistedRole}');
+        INSERT INTO user_role_assignments (tenant_id,user_id,role_id) VALUES ('${persistedTenant}','${deniedUser}','${persistedRole}');
         INSERT INTO role_permissions (role_id,permission_id)
-          SELECT '${persistedRole}',id FROM permissions WHERE key IN ('financial_entries:update','financial_entries:reverse');
+          SELECT '${persistedRole}',id FROM permissions WHERE key='financial_entries:update';
         INSERT INTO user_permission_grants (tenant_id,user_id,permission_id,effect,reason,created_by,updated_by)
-          SELECT '${persistedTenant}','${persistedUser}',id,'deny','T6 negação vigente','${persistedUser}','${persistedUser}'
-          FROM permissions WHERE key='financial_receivables:read';
+          SELECT '${persistedTenant}','${deniedUser}',id,'deny','T6 negação vigente','${deniedUser}','${deniedUser}'
+          FROM permissions WHERE key='financial_entries:update'
+          UNION ALL
+          SELECT '${persistedTenant}','${allowedUser}',id,'allow','T6 concessão vigente','${allowedUser}','${allowedUser}'
+          FROM permissions WHERE key='financial_entries:update';
       `);
+      const migrationSql = await readFile(migrationUrl, "utf8");
+      await db.$executeRawUnsafe(migrationSql);
+
+      await db.$executeRawUnsafe(`
+        DO $do$ BEGIN
+          IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname='m0403b_t6_app') THEN
+            CREATE ROLE m0403b_t6_app NOSUPERUSER NOBYPASSRLS;
+          END IF;
+        END $do$;
+        GRANT USAGE ON SCHEMA public TO m0403b_t6_app;
+        GRANT SELECT ON ALL TABLES IN SCHEMA public TO m0403b_t6_app;
+      `);
+      const applicationUrl = new URL(connectionString);
+      applicationUrl.searchParams.set("options", "-c role=m0403b_t6_app");
+      const applicationDb = createPrismaClient(applicationUrl.toString());
       const { createPersistentAuthorizationResolver } = await import("../src/modules/core-saas/middleware/persistent-rbac-context.middleware.js");
-      const authorization = await createPersistentAuthorizationResolver(db)({ tenantId: persistedTenant, userId: persistedUser });
-      assert.equal(authorization.permissions.includes("financial_entries:reverse"), true);
-      assert.equal(authorization.deniedPermissions?.includes("financial_receivables:read"), true);
+      try {
+        const roleAttributes = await applicationDb.$queryRawUnsafe<
+          Array<{ current_user: string; rolsuper: boolean; rolbypassrls: boolean }>
+        >(`SELECT current_user, r.rolsuper, r.rolbypassrls FROM pg_roles r WHERE r.rolname=current_user`);
+        assert.deepEqual(roleAttributes, [{ current_user: "m0403b_t6_app", rolsuper: false, rolbypassrls: false }]);
+        const resolveAuthorization = createPersistentAuthorizationResolver(applicationDb);
+        const denied = await resolveAuthorization({ tenantId: persistedTenant, userId: deniedUser });
+        assert.equal(denied.permissions.includes("financial_entries:reverse"), false);
+        assert.equal(denied.deniedPermissions?.includes("financial_entries:reverse"), true);
+        const allowed = await resolveAuthorization({ tenantId: persistedTenant, userId: allowedUser });
+        assert.equal(allowed.permissions.includes("financial_entries:reverse"), true);
+      } finally {
+        await applicationDb.$disconnect();
+      }
 
       const { createMemoryFinancialAccountService, resetFinancialAccountRuntimeForTests } = await import("../src/modules/financial-accounts/financial-account.service.js");
       const { createMemoryFinancialEntryService, resetFinancialEntryRuntimeForTests } = await import("../src/modules/financial-entries/financial-entry.service.js");
