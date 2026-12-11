@@ -89,6 +89,11 @@ export type ReleaseView = {
   readonly checks: readonly ReleaseRequirementCheck[];
 };
 
+export type YardExitProofPort = (
+  tenantId: string,
+  processId: string,
+) => Promise<boolean>;
+
 export type ReleaseTermReaders = {
   readonly accessScopes: UserAccessScopeReader;
   readonly yards: Pick<YardRepository, "findYardById">;
@@ -225,6 +230,8 @@ export type ConsumeReleaseInput = {
   readonly actorId?: string;
   readonly occurredAt: Date;
   readonly chargeBasis: ReleaseChargeBasis;
+  /** Somente a rota real ativa o fechamento; callers probatórios legados do repositório mantêm o snapshot. */
+  readonly closeDailiesInsideTransaction?: boolean;
 };
 
 // B-LEG-M08-03 — port de pessoas para a liberação (dono = módulo parties; release só consome). Opcional no
