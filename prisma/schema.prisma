@@ -5341,12 +5341,12 @@ model ChargeEntryReceipt {
   exemption_reason   String?
   result_charge_ids  Json     @db.JsonB
   created_at         DateTime @default(now()) @db.Timestamptz(6)
-  tenant             Tenant   @relation(fields: [tenant_id], references: [id], onDelete: Restrict)
-  actor              User     @relation(fields: [tenant_id, actor_user_id], references: [tenant_id, id], onDelete: Restrict)
-  process            ImpoundProcess @relation(fields: [tenant_id, process_id], references: [tenant_id, id], onDelete: Restrict)
+  tenant             Tenant   @relation(fields: [tenant_id], references: [id], onDelete: Restrict, onUpdate: NoAction, map: "charge_entry_receipts_tenant_fkey")
+  actor              User     @relation(fields: [tenant_id, actor_user_id], references: [tenant_id, id], onDelete: Restrict, onUpdate: NoAction, map: "charge_entry_receipts_actor_fkey")
+  process            ImpoundProcess @relation(fields: [tenant_id, process_id], references: [tenant_id, id], onDelete: Restrict, onUpdate: NoAction, map: "charge_entry_receipts_process_fkey")
 
   @@id([tenant_id, actor_user_id, client_action_id])
-  @@unique([tenant_id, process_id])
+  @@unique([tenant_id, process_id], map: "charge_entry_receipts_tenant_process_key")
   @@map("charge_entry_receipts")
 }
 
