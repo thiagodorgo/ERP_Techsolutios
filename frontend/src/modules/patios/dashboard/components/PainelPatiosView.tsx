@@ -493,7 +493,9 @@ function StatisticsSection({
                   </span>
                 </div>
               </div>
-              <MonthSeriesChart mode="lines" points={monthPoints} currency="" ariaLabel="Entradas e liberações de veículos por mês no período" />
+              <div className="patios-statistics-chart">
+                <MonthSeriesChart mode="lines" points={monthPoints} scale="count" currency="" ariaLabel="Entradas e liberações de veículos por mês no período" />
+              </div>
             </div>
           ) : null}
 

@@ -5,6 +5,7 @@ import React from "react";
 import { renderToString } from "react-dom/server";
 import { MemoryRouter } from "react-router-dom";
 
+import { MonthSeriesChart } from "../src/components/charts/MonthSeriesChart";
 import { PainelPatiosView } from "../src/modules/patios/dashboard/components/PainelPatiosView";
 import type { PainelPatiosViewProps } from "../src/modules/patios/dashboard/components/PainelPatiosView";
 import type { PatiosDashboardSummary } from "../src/modules/patios/dashboard/dashboard.types";
@@ -446,6 +447,46 @@ test("gráfico: MonthSeriesChart recebe entradas e liberações por mês e a tax
   // contagem de veículo nunca aparece em reais no eixo
   const chartStart = html.indexOf("ui-month-series--lines");
   assert.doesNotMatch(html.slice(chartStart, html.indexOf("</svg>", chartStart)), /R\$/);
+});
+
+const COUNT_SCALE_POINTS = [
+  { key: "2026-10", label: "out/26", sublabel: "40,0%", a: 5, b: 2, state: "ok" as const, ariaLabel: "Outubro: 5 entradas e 2 liberações" },
+  { key: "2026-11", label: "nov/26", sublabel: "64,3%", a: 14, b: 9, state: "ok" as const, ariaLabel: "Novembro: 14 entradas e 9 liberações" },
+  { key: "2026-12", label: "dez/26", sublabel: "40,0%", a: 5, b: 2, state: "ok" as const, ariaLabel: "Dezembro: 5 entradas e 2 liberações" },
+] as const;
+
+test("T-G1: escala count usa a metade superior e marcas inteiras", () => {
+  const html = renderToString(
+    <MonthSeriesChart mode="lines" points={COUNT_SCALE_POINTS} scale="count" currency="" ariaLabel="Contagem mensal" />,
+  );
+  const pointYs = [...html.matchAll(/<circle[^>]*\scy="([0-9.]+)"/g)].map((match) => Number(match[1]));
+  assert.ok(pointYs.length > 0, "o gráfico deve renderizar os pontos das séries");
+  assert.ok(Math.min(...pointYs) < 86, "o maior ponto deve ficar na metade superior da área do gráfico");
+  const axisLabels = [...html.matchAll(/data-escala="">([^<]+)<\/text>/g)].map((match) => match[1]);
+  assert.equal(axisLabels.length, 5);
+  assert.ok(axisLabels.every((label) => !/mil|,/.test(label)), `marcas de contagem inválidas: ${axisLabels.join(" | ")}`);
+});
+
+test("T-G2: escala padrão preserva o piso monetário de mil", () => {
+  const html = renderToString(<MonthSeriesChart mode="lines" points={COUNT_SCALE_POINTS} currency="" ariaLabel="Escala monetária padrão" />);
+  assert.match(html, /data-escala="">\s*1,0 mil<\/text>/);
+});
+
+test("T-G3: painel usa escala count no gráfico mensal", () => {
+  const html = renderStats({
+    statistics: {
+      ...STATISTICS,
+      monthlySeries: [
+        { month: "2026-10", entries: 5, releases: 2 },
+        { month: "2026-11", entries: 14, releases: 9 },
+        { month: "2026-12", entries: 5, releases: 2 },
+      ],
+    },
+  });
+  const chartStart = html.indexOf("ui-month-series--lines");
+  const chartHtml = html.slice(chartStart, html.indexOf("</svg>", chartStart));
+  assert.ok(chartStart >= 0, "o painel deve renderizar o gráfico mensal");
+  assert.doesNotMatch(chartHtml, /mil|data-escala="">[^<]*,/);
 });
 
 test("Pendências Financeiras: card ativo com dica da união, zero honesto e filtro da união", () => {
