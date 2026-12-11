@@ -615,6 +615,13 @@ Fonte: `src/modules/navigation/navigation.routes.ts` (montado em `/api/v1/naviga
 |---|---|---|---|
 | GET | `/navigation/menu` | Autenticado (deriva do ator) | Menu/rotas visíveis, derivadas do papel + permissões do ator. |
 
+> **Ações do menu ⋮ do veículo (M10-01c):** `src/modules/navigation/row-actions.registry.ts` é o registro declarativo da
+> tabela única "ação × perfil × estado" daquele menu. `YARD_VEHICLE_ROW_ACTIONS` lista cada ação (canal `web` ou `portal`;
+> permissão do catálogo; estados `"any"` ou subconjunto de `IMPOUND_STATUSES`; rota relativa a `/api/v1` ou a
+> `/portal/v1/authority`; dono de bloco quando ainda não há rota) e `resolveRowActions(channel, permissions, status)`
+> filtra por permissão × estado. Não cria rota: as telas do M10-05 consomem o registro, e a recusa real de cada ação
+> continua sendo a rota do servidor listada acima.
+
 ### 3.5 Ordens de Serviço (OS)
 
 Fontes: `work-orders/work-order.routes.ts` (+ `work-order-financials/`, `work-order-comments/`,
